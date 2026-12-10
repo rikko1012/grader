@@ -140,7 +140,7 @@ def build(con, platform, size, count, mode="mixed", no_overlap=True, exclude_rol
                       "entry_payout_basis": "Underdog standard table x pick payout modifiers" if payout else
                       ("PrizePicks payout table not public" if platform == "prizepicks" else "a leg's payout modifier is missing"),
                       "model_chance_all_hit": round(p_all, 4),
-                      "chance_note": "model estimate; legs from different series treated as independent; not a validated joint hit rate",
+                      "chance_note": "model estimate; legs from different series treated as independent; not a count of past slips won",
                       "line_check": check})
         if no_overlap:
             used_props |= props

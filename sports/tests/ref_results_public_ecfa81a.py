@@ -374,7 +374,7 @@ def tracked_picks():
             "leagues": {lg: dict({k: g.get(k) for k in keep},
                                  by_grade=None if _league_contained(lg) else bgl.get(lg))
                         for lg, g in ((agg.get("by") or {}).get("league") or {}).items()},
-            "note": "member picks only (test picks excluded); each pick at its own line; hit rate = wins / (wins + "
+            "note": "member picks only (test picks excluded); each pick at its own line; share won = wins / (wins + "
                     "losses); never a return"}
 
 
@@ -466,7 +466,7 @@ def build(con, now=None, base=None):
                         f"review; {GATE_RULE}"),
                ("projection", "error = settled value - projection mean; MAE and bias"),
                ("lean", "Grader models only: Over when its chance of Over is above 50% and its projection is above the "
-                        "line (Under mirrored); hit rate = wins / (wins + losses), pushes apart"),
+                        "line (Under mirrored); share won = wins / (wins + losses), pushes apart"),
                ("ci", "95% bootstrap over games (1,000 draws, seed 7)"),
                ("calibration", "chance of Over given no push in 10-point bands vs the observed Over share"))}}
     size = snapshots._write(path(base), doc)
@@ -604,6 +604,6 @@ def head_to_head(rows):
 
 HH_METHOD = ("Grader (sm-1 / mi-1) and each market estimate on the SAME props: same game, player, stat and line, so the "
              "same settlement; newest forecast of each; pushes and voids counted, not scored. Binary scores on the "
-             "chance of Over given no push: Brier (0.25 = always 50%), log loss, hit rate of the favoured side. "
+             "chance of Over given no push: Brier (0.25 = always 50%), log loss, share won by the favoured side. "
              "Difference = Grader minus market (Brier / log loss below 0 = Grader better), 95% bootstrap interval over "
              "games (1,000 draws, seed 7).")

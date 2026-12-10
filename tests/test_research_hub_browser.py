@@ -267,7 +267,7 @@ def test_responsive_record_loading_keyboard_and_no_overflow(ctx, env, size):
     no_h_scroll(p)
     p.locator(('.h-tabbar' if size==PHONE else '.h-sidebar')+' [data-id=record]').click()
     p.wait_for_selector('.h-record-card',timeout=30000)
-    assert 'Actual hit rate' in p.locator('#hub-record-body').inner_text()
+    assert 'Won of decided picks' in p.locator('#hub-record-body').inner_text()
     assert p.locator('.h-record-card').count()==4
     assert '112 decided picks' in p.locator('#hub-record-body').inner_text()
     assert '116 decided picks' not in p.locator('#hub-record-body').inner_text()

@@ -141,8 +141,8 @@ def check_block(p, nick, a, b, line, period="Maps 1-2", stat="kills", scope="12"
         split = f"{w['prop_maps']} compared with the Maps 1-2 line, {w['other_positions']} at other map positions (research context)."
         notes.append(split)
     notes.append({"12": f"Maps 1-2 line: a series is compared when {A} and {B} were maps 1 and 2 (either order); a series where they were at other map positions is research context, never compared. A forfeited map that is not selected never leaves a series out; a forfeited selected map always does.",
-                  "1": "Map 1 line: the selected-map total is never compared with a one-map line, so every row is research context: no Over / Under and no hit rate.",
-                  "123": "Maps 1-3 line: the selected-map total is never compared with a three-map line, so every row is research context: no Over / Under and no hit rate."}[scope])
+                  "1": "Map 1 line: the selected-map total is never compared with a one-map line, so every row is research context: no Over / Under and no share over the line.",
+                  "123": "Maps 1-3 line: the selected-map total is never compared with a three-map line, so every row is research context: no Over / Under and no share over the line."}[scope])
     lt = left_text(w["left_out"], "headshots" if stat == "hs" else "kills")
     if lt:
         notes.append(lt)
@@ -166,7 +166,7 @@ def check_block(p, nick, a, b, line, period="Maps 1-2", stat="kills", scope="12"
         else:
             stats = [["Average", w["avg"], f"Selected-map total · {n} series"], ["Median", w["median"], "Selected-map total"]]
         if w["comparable"]:
-            stats.append(["Hit rate", (w["hit_rate"] + "%") if w["hit_rate"] is not None else "—", f"Over {w['over']} of {w['over'] + w['under']} compared"])
+            stats.append(["Over share", (w["hit_rate"] + "%") if w["hit_rate"] is not None else "—", f"Over {w['over']} of {w['over'] + w['under']} compared"])
             stats.append(["Pushes", str(w["push"]), "counted apart" if w["push"] else ""])
         assert got["stats"] == stats
         if scope == "12" and w["other_positions"]:
@@ -275,7 +275,7 @@ def test_whole_line_pushes_and_map_1_line_has_no_over_under(browser, on):
         wait_pair(p, "mirage", "inferno")
         w = check_block(p, "sable", "mirage", "inferno", 7.5, stat="hs", scope="1")
         assert not w["comparable"] and w["n"] > 0
-        assert "At " not in " ".join(read_block(p)["head"]) and "Hit rate" not in read_block(p)["text"]
+        assert "At " not in " ".join(read_block(p)["head"]) and "Over share" not in read_block(p)["text"]
         assert "Over" not in " ".join(c for r in read_block(p)["rows"] for c in r)
         fits(p)
         assert not p.errors, p.errors
@@ -529,7 +529,7 @@ def test_other_positions_are_shown_as_context_never_compared(browser, on, size, 
         check_block(p, "vargo", "anubis", "mirage", 38.5)
         blk = read_block(p)
         assert len(blk["ctxRows"]) == 10 and not any(r[-1] in ("Over", "Under", "Push") for r in blk["rows"])
-        assert blk["stats"][2] == ["Hit rate", "—", "Over 0 of 0 compared"] and blk["stats"][0][1] == "—"
+        assert blk["stats"][2] == ["Over share", "—", "Over 0 of 0 compared"] and blk["stats"][0][1] == "—"
         fits(p)
         if SHOTS.parts:
             SHOTS.mkdir(parents=True, exist_ok=True)

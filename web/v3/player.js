@@ -540,7 +540,7 @@
       .concat([SCOPE_NOTE[r.sport] || '', series(doc).some(function (g) { return g.zero_filled; })
         ? 'A game where the source did not list this stat counts as 0 here and is marked in the results table; other missing results are left out.'
         : 'A missing result is left out, never counted as 0.', 'Pushes are listed apart from hits and misses.',
-        'Hit counts use today’s line, not past closing lines. A past hit rate is not a predicted chance.'])
+        'Hit counts use today’s line, not past closing lines. Past results are not a model estimate.'])
       .filter(Boolean);
     return '<div class="v3p-sumwrap"><dl class="v3p-sum" aria-label="Sample">' + cells.join('') + '</dl>'
       + '<details class="v3p-sum-how"><summary>How these counts work</summary><p>' + how.map(esc).join(' ') + '</p></details></div>';
@@ -895,8 +895,8 @@
   }
   var TM_SCOPE = {
     '12': function (a, b) { return 'Maps 1-2 line: a series is compared when ' + a + ' and ' + b + ' were maps 1 and 2 (either order); a series where they were at other map positions is research context, never compared. A forfeited map that is not selected never leaves a series out; a forfeited selected map always does.'; },
-    '1': function () { return 'Map 1 line: the selected-map total is never compared with a one-map line, so every row is research context: no Over / Under and no hit rate.'; },
-    '123': function () { return 'Maps 1-3 line: the selected-map total is never compared with a three-map line, so every row is research context: no Over / Under and no hit rate.'; }
+    '1': function () { return 'Map 1 line: the selected-map total is never compared with a one-map line, so every row is research context: no Over / Under and no share over the line.'; },
+    '123': function () { return 'Maps 1-3 line: the selected-map total is never compared with a three-map line, so every row is research context: no Over / Under and no share over the line.'; }
   };
   /* r5b: a context row of a Maps 1-2 line, in words for a screen reader ('Maps 1 and 3: not the prop's maps, not compared') */
   function tmCtxText(x) {
@@ -950,7 +950,7 @@
         if (cmp) {
           /* layout 3: the count leads ("1 of 1"); a percentage joins it only from five compared series up */
           if (L3) stats.push(cellS('Over ' + line, q.over + ' of ' + (q.over + q.under), 'compared series' + (q.hit_rate != null && q.over + q.under >= 5 ? ' · ' + q.hit_rate + '%' : '')));
-          else stats.push(cellS('Hit rate', q.hit_rate != null ? q.hit_rate + '%' : '—', 'Over ' + q.over + ' of ' + (q.over + q.under) + ' compared'));
+          else stats.push(cellS('Over share', q.hit_rate != null ? q.hit_rate + '%' : '—', 'Over ' + q.over + ' of ' + (q.over + q.under) + ' compared'));
           stats.push(cellS('Pushes', String(q.push), q.push ? 'counted apart' : ''));
         }
         if (q.other_positions) {
@@ -964,7 +964,7 @@
       if (ctxStats) html += '<div class="v3p-pooled-stats v3p-tmh-stats" data-v3p-tm-ctx-stats data-n="2">' + ctxStats.join('') + '</div>';
     }
     html += '<p class="sc-src">' + esc('HLTV, completed BO3s of the last 12 months, newest first, each series once. ' + word + ' on ' + A + ' and ' + B
-      + ' only, never the third map; the selected-map total is ' + A + ' plus ' + B + '. A series counts when both maps were played with verified HLTV ' + word.toLowerCase() + ' (a missing value is never read as 0); a forfeited map that is not selected never leaves a series out.' + (q.comparable ? ' Hit rate: Overs out of Overs and Unders, over the series compared with the line (' + A + ' and ' + B + ' as maps 1 and 2).' : '')) + '</p>'
+      + ' only, never the third map; the selected-map total is ' + A + ' plus ' + B + '. A series counts when both maps were played with verified HLTV ' + word.toLowerCase() + ' (a missing value is never read as 0); a forfeited map that is not selected never leaves a series out.' + (q.comparable ? ' Over share: Overs out of Overs and Unders, over the series compared with the line (' + A + ' and ' + B + ' as maps 1 and 2).' : '')) + '</p>'
       + '<p class="sc-src" data-v3p-tm-why>' + esc('Selected-map history against today’s line — not closing-line performance and not a forecast. Informational only — not used in the grade.') + '</p>';
     return '<div class="sc-surface v3p-tmh-in" aria-live="polite" data-v3p-tm-pair="' + esc(sel[0] + '+' + sel[1]) + '">' + html + '</div>';
   }
@@ -1442,7 +1442,7 @@
       + '<p class="v3p-c2__cap">Last ' + n + ' ' + esc(unitOf(r, n)) + esc(short) + ', oldest to newest' + (line != null ? ' · dashed line = ' + esc(line) : '') + '</p>'
       + detail + (L3 ? '<details class="v3p-c2__tbl"><summary>View as a table</summary><div class="v3p-c2__scroll"><table><thead><tr><th>Date</th><th>Opponent</th><th>' + esc(per || 'Period') + '</th><th class="r">' + esc(stat) + '</th><th class="r">Result</th></tr></thead><tbody>'
         + list.map(function (g) { return '<tr><td>' + esc(shortDate(g.date) || '') + '</td><td>' + esc(g.opponent || '—') + '</td><td>' + esc((g.maps || []).map(mapName).join(', ') || '—') + '</td><td class="r sc-num">' + esc(raw(g.value)) + '</td><td class="r">' + esc(line == null ? '—' : g.value === line ? 'Push' : g.value > line ? 'Over' : 'Under') + '</td></tr>'; }).join('') + '</tbody></table></div></details>' : '')
-      + '<p class="v3p-c2__foot"><span class="v3p-c2__legend">' + legend + '</span><span>Past results at today’s line. A past hit rate is not a predicted chance.</span></p></section>';
+      + '<p class="v3p-c2__foot"><span class="v3p-c2__legend">' + legend + '</span><span>Past results at today’s line. Past results are not a model estimate.</span></p></section>';
   }
   /* cl-2: what the results say. One finding that supports the side, one that works against it, one thing that is context or could
      change the read. Each says its sample. The projection, the chance and the letter are in the line panel once and are not repeated

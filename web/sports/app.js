@@ -1285,7 +1285,7 @@
               "<li>Games: <b>" + sm.n + "</b> (" + esc(S.shortDate(sm.from)) + " – " + esc(S.shortDate(sm.to)) + (sp ? ", " + esc(sp) : "") + ")</li>" +
               "<li>Average: <b>" + S.num(sm.mean, 1) + "</b> " + esc(mk.stat_label.toLowerCase()) + " · median " + S.num(sm.median, 1) + "</li>" +
               (ln !== null && ln !== undefined ? "<li>At " + S.line(ln) + ": <b>Over " + sm.over + "</b> · <b>Under " + sm.under + "</b>" + (sm.push ? " · Push " + sm.push : "") +
-                (dec ? " · hit rate Over " + S.pct0(sm.over / dec) + ' <span class="sw-faint">(n = ' + dec + ")</span>" : "") + "</li>" : "") +
+                (dec ? " · Over in " + S.pct0(sm.over / dec) + " of " + dec + " decided" : "") + "</li>" : "") +
               "</ul></div>";
           }
         }
@@ -1427,11 +1427,11 @@
       else h += '<section class="sw-panel"><p class="sw-muted">The summary is being prepared. The full numbers are in Details below.</p></section>';
       var det = [];
       if (RP && R.head_to_head)          // N5 hh-1: Grader vs market on the same props (full table)
-        det.push({id: "h2h", title: "Grader vs the market: full table", sub: RP.BRIER_SUB + " Log loss score: lower is better. Score difference below 0 = Grader closer; hit-rate difference above 0 = Grader hit more often.",
+        det.push({id: "h2h", title: "Grader vs the market: full table", sub: RP.BRIER_SUB + " Log loss score: lower is better. Score difference below 0 = Grader closer; share-won difference above 0 = Grader's picks won more often.",
                   html: RP.h2hHtml(R.head_to_head, statName, {h: "h3", id: "sw-r-h2h"})});
       if (RP && PL && !RP.isContained(PL) && PL.grades && PL.grades.rows && PL.grades.rows.length)
         det.push({id: "grades", title: "Graded picks in full", sub: L.GRADE_TAG + ". " + L.GRADE_BANDS + ". Stakes 0.",
-                  html: '<div class="sw-scroll"><table class="sw-mini"><thead><tr><th>Grade</th><th class="num">Settled (n)</th><th class="num">W-L-P</th><th class="num">Hit rate</th></tr></thead><tbody>' +
+                  html: '<div class="sw-scroll"><table class="sw-mini"><thead><tr><th>Grade</th><th class="num">Settled (n)</th><th class="num">W-L-P</th><th class="num">Share won</th></tr></thead><tbody>' +
                     PL.grades.rows.map(function (g) { return '<tr><th scope="row" data-grade="' + esc(g.grade) + '">' + esc(g.grade) + '</th><td class="num">' + S.int(g.n) + '</td><td class="num">' + S.int(g.wins) + "-" + S.int(g.losses) + "-" + S.int(g.pushes) + '</td><td class="num">' + RP.pct(g.hit_rate) + '<span class="sw-faint sw-small">' + esc(RP.ciText(g.hit_rate_ci95, true)) + "</span></td></tr>"; }).join("") + "</tbody></table></div>"});
       if (models.length) {
         det.push({id: "chances", title: "How good the chances were (by model)", sub: RP ? RP.BRIER_SUB + " Log loss score: lower is better." : "",

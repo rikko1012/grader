@@ -108,7 +108,7 @@ def test_my_picks_v3_keeps_every_field(browser, env, monkeypatch, size, theme):
         # v3: the server's own record (the tray's Record tab numbers): tiles, ticks and key reconcile with each other
         tiles = p.locator(f"{sec} .v3c-score .v3c-tile > b").all_inner_texts()
         assert tiles[0] == "50.0%" and tiles[1].replace("–", "-").replace(" ", "") == "1-1-1" and tiles[2] == "1" and tiles[3] == "2"
-        assert "Hit rate, 2 decided" in p.locator(f"{sec} .v3c-score").inner_text()
+        assert "Won of 2 decided" in p.locator(f"{sec} .v3c-score").inner_text()
         # the hit rate against the chance you saw on those decided picks (mock 09), signed, no arrow
         vs = p.locator(f"{sec} .v3c-tile.is-hero .v3c-vsaw").inner_text()
         assert re.match(r"^[+−]?\d+\.\d pts vs \d+\.\d% you saw$", vs), vs
@@ -176,7 +176,7 @@ def test_member_record_v3_keeps_every_field(browser, env, monkeypatch, size, the
         p.wait_for_selector("#hub-record-body .h-record-card .h-score", timeout=30000)
         card = p.locator("#hub-record-body .h-record-card").first
         txt = card.inner_text()
-        for k in ("Wins–losses", "Actual hit rate", "Average stated chance", "decided picks", "Updated"):   # one W–L format on every record page
+        for k in ("Wins–losses", "Won of decided picks", "Average stated chance", "decided picks", "Updated"):   # one W–L format on every record page
             assert k in txt, k
         assert p.locator("#hub-record-sport").count() == 1
         assert card.locator(".h-rel-row").count() >= 1 and card.locator(".h-record-calendar").count() == 1
@@ -260,7 +260,7 @@ def test_public_record_v3_keeps_every_field(browser, env, monkeypatch, size, the
             assert p.locator(f"nav[aria-label='Record sport'] button", has_text=b).count() == 1
         assert p.locator("main > header a[href='/reviews']").count() == 1 and p.locator("main > header a[href='/']").count() >= 1
         txt = p.locator("#record").inner_text()
-        for k in ("Wins–losses", "Actual hit rate", "Average stated chance", "How this record is counted", "Stated vs actual, by tier", "Snapshot"):
+        for k in ("Wins–losses", "Won of decided picks", "Average stated chance", "How this record is counted", "Stated vs actual, by tier", "Snapshot"):
             assert k in txt, k
         assert p.locator("main > footer").inner_text().startswith("Forecasts were saved before their games")
         assert p.evaluate("getComputedStyle(document.body).fontFamily").startswith("Outfit")

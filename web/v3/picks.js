@@ -122,7 +122,7 @@
       ticks = seg(hit, 'h', 'Hit') + seg(miss, 'm', 'Miss') + seg(push + vd, 'v', 'Push or void') + seg(pend, 'p', 'Pending');
     }
     return '<div class="v3c-score" aria-label="Your record">' +
-      '<div class="v3c-tile is-hero"><b class="sc-num">' + pct(rec.hit_rate) + '</b><span>Hit rate, ' + (num(rec.decided) ? rec.decided : '\u2014') + ' decided</span>' + sawHtml(rec) + '</div>' +
+      '<div class="v3c-tile is-hero"><b class="sc-num">' + pct(rec.hit_rate) + '</b><span>Won of ' + (num(rec.decided) ? rec.decided : '\u2014') + ' decided</span>' + sawHtml(rec) + '</div>' +
       '<div class="v3c-tile"><b class="sc-num">' + hit + '<em>' + EN + '</em>' + miss + '<em>' + EN + '</em>' + push + '</b><span>Hit, miss, push</span></div>' +
       '<div class="v3c-tile"><b class="sc-num">' + vd + '</b><span>Void</span></div>' +
       '<div class="v3c-tile"><b class="sc-num">' + pend + '</b><span>Pending</span></div></div>' +

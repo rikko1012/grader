@@ -639,7 +639,7 @@
   /* ---- render: board ---- */
   function renderHead() {
     const sortBtn = (k, label) => `<button type="button" class="hd-sort" aria-pressed="${S.f.sort === k}" ${act("sort", k)}>${label}${S.f.sort === k ? ICON.down : ""}</button>`;
-    keepFocus(() => { $("board-head").innerHTML = `<span class="h-player">${sortBtn("start", "Start")}${sortBtn("player", "Player")}</span><span>Line</span><span title="Grader chance (model estimate)">${sortBtn("chance", "Grader")}</span><span>Hit rate</span><span class="h-pp">PrizePicks</span><span class="h-ud">Underdog</span><span class="h-other">Other books</span><span></span>`; });
+    keepFocus(() => { $("board-head").innerHTML = `<span class="h-player">${sortBtn("start", "Start")}${sortBtn("player", "Player")}</span><span>Line</span><span title="Grader chance (model estimate)">${sortBtn("chance", "Grader")}</span><span>History</span><span class="h-pp">PrizePicks</span><span class="h-ud">Underdog</span><span class="h-other">Other books</span><span></span>`; });
   }
   function hitCell(n, t, side) {
     const hits = side === "under" ? t.under : t.over, decided = t.n - t.push, rate = decided ? hits / decided : 0;
@@ -647,7 +647,7 @@
   }
   function histCell(rec) {
     const h = rec.history, t = h.l10, side = rec.scout.side || "over", more = [[5, h.l5], [10, h.l10], [20, h.l20]].filter(([, x]) => x);
-    if (more.length > 1) return `<div class="hist cells"><span class="sr">Hit rate at this line for ${cap(side)}</span>${more.map(([n, x]) => hitCell(n, x, side)).join("")}</div>`;
+    if (more.length > 1) return `<div class="hist cells"><span class="sr">Past results at this line for ${cap(side)}</span>${more.map(([n, x]) => hitCell(n, x, side)).join("")}</div>`;
     if (!t) return '<div class="hist"><span class="hist-n none">No L10</span></div>';
     const hits = side === "under" ? t.under : t.over, cells = [];
     for (let i = 0; i < t.n; i++) cells.push(`<i class="${i < hits ? "m-hit" : i < hits + t.push ? "m-push" : ""}"></i>`);
@@ -939,7 +939,7 @@
     const ln = lineOf(rec).doc, m = ln && ln.market && ln.market.available ? (side === "under" ? ln.market.p_under : ln.market.p_over) : null;
     const tile = (val, label, extra) => `<div class="hit-tile${extra || ""}"><b>${val}</b><span>${label}</span></div>`;
     const windows = [5, 10, 20].map((n) => [n, tallyOf(rec, n)]).filter(([, t]) => t);
-    const hitTiles = windows.length ? windows.map(([, t]) => tile(`${side === "under" ? t.under : t.over}/${t.n}`, `Hit rate, last ${t.n}, ${cap(side)}`)).join("") : tile("--", "No past results at this line");
+    const hitTiles = windows.length ? windows.map(([, t]) => tile(`${side === "under" ? t.under : t.over}/${t.n}`, `Past results, last ${t.n}, ${cap(side)}`)).join("") : tile("--", "No past results at this line");
     return `<section class="sec strip-sec" aria-label="Key numbers"><div class="hit-strip">
       ${hitTiles}
       ${tile(chanceOf(rec, side) != null ? pct(chanceOf(rec, side)) : "--", `Forecast chance, ${cap(side)}`, " gold")}
@@ -1159,7 +1159,7 @@
   const picksShow = (r) => (S.picksSport === "all" || r.sport === S.picksSport) && (S.picksFilter === "all" || (S.picksFilter === "pending" ? r.status === "pending" : r.status !== "pending"));
   function summary(rec) {
     const rate = rec.hit_rate == null ? "--" : pct(rec.hit_rate);
-    return `<div class="rec-strip"><div><b>${rec.hit}-${rec.miss}-${rec.push}</b><span>Hit, miss, push</span></div><div><b>${rate}</b><span>Hit rate, ${rec.decided} decided</span></div><div><b>${rec.void}</b><span>Void</span></div><div><b>${rec.pending}</b><span>Pending</span></div><div><b>${rec.matches}</b><span>Matches</span></div></div>`;
+    return `<div class="rec-strip"><div><b>${rec.hit}-${rec.miss}-${rec.push}</b><span>Hit, miss, push</span></div><div><b>${rate}</b><span>Won of ${rec.decided} decided</span></div><div><b>${rec.void}</b><span>Void</span></div><div><b>${rec.pending}</b><span>Pending</span></div><div><b>${rec.matches}</b><span>Matches</span></div></div>`;
   }
   function renderPicks() {
     const box = $("view-picks"), doc = S.mine.doc;
@@ -1188,7 +1188,7 @@
   }
   function resRow(name, x) {
     const gap = (x.observed - x.printed) * 100;
-    return `<tr><td>${esc(name)}</td><td data-l="Picks">${x.picks}</td><td data-l="Won-lost">${x.wins}-${x.losses}</td><td data-l="Forecast chance">${pct(x.printed)}</td><td data-l="Hit rate">${pct(x.observed)}</td><td data-l="Gap">${gap >= 0 ? "+" : ""}${gap.toFixed(1)} pts</td><td class="w" data-l="Forecast v hit rate, 40% to 70%">${dumb(x.printed, x.observed)}</td></tr>`;
+    return `<tr><td>${esc(name)}</td><td data-l="Picks">${x.picks}</td><td data-l="Won-lost">${x.wins}-${x.losses}</td><td data-l="Forecast chance">${pct(x.printed)}</td><td data-l="Share won">${pct(x.observed)}</td><td data-l="Gap">${gap >= 0 ? "+" : ""}${gap.toFixed(1)} pts</td><td class="w" data-l="Forecast v share won, 40% to 70%">${dumb(x.printed, x.observed)}</td></tr>`;
   }
   function boardRecord() {
     const seg = `<div class="seg" role="group" aria-label="Group results by">${Object.entries(GROUPS).map(([k, g]) => `<button type="button" aria-pressed="${S.group === k}" ${act("group", k)}>${g[2]}</button>`).join("")}</div>`;
@@ -1199,10 +1199,10 @@
     const ci = p.observed_ci ? `95% interval ${pct(p.observed_ci[0])} to ${pct(p.observed_ci[1])}, whole matches resampled.` : "";
     const stale = S.results.cs2.status === "stale" ? '<p class="ln-note">Saved copy.</p>' : "";
     const asOf = R.as_of ? `As of ${esc(when(R.as_of))}.` : "";
-    return `${stale}<div class="res-top"><div class="rec-strip"><div><b>${p.wins}-${p.losses}</b><span>Won-lost, ${p.pushes === 1 ? "1 push" : `${p.pushes} pushes`} apart</span></div><div><b>${pct(p.observed)}</b><span>Hit rate, settled picks</span></div><div><b class="gold-t">${pct(p.printed)}</b><span>Forecast chance, average</span></div><div><b>${p.matches}</b><span>Matches</span></div></div></div>
+    return `${stale}<div class="res-top"><div class="rec-strip"><div><b>${p.wins}-${p.losses}</b><span>Won-lost, ${p.pushes === 1 ? "1 push" : `${p.pushes} pushes`} apart</span></div><div><b>${pct(p.observed)}</b><span>Share won, settled picks</span></div><div><b class="gold-t">${pct(p.printed)}</b><span>Forecast chance, average</span></div><div><b>${p.matches}</b><span>Matches</span></div></div></div>
       <p class="ln-note">${esc(R.rule)}. ${ci} ${asOf}</p><p class="ln-note">${esc(R.definition)}</p>
-      <div class="res-bar">${seg}<div class="res-legend"><span><i class="st"></i>Forecast chance</span><span><i class="ob"></i>Hit rate</span></div></div>
-      <table class="res-tbl"><thead><tr><th>${g[2]}</th><th>Picks</th><th>Won-lost</th><th>Forecast chance</th><th>Hit rate</th><th>Gap</th><th style="width:24%">Forecast v hit rate, 40% to 70%</th></tr></thead><tbody>${rowsOut}</tbody></table>
+      <div class="res-bar">${seg}<div class="res-legend"><span><i class="st"></i>Forecast chance</span><span><i class="ob"></i>Share won</span></div></div>
+      <table class="res-tbl"><thead><tr><th>${g[2]}</th><th>Picks</th><th>Won-lost</th><th>Forecast chance</th><th>Share won</th><th>Gap</th><th style="width:24%">Forecast v share won, 40% to 70%</th></tr></thead><tbody>${rowsOut}</tbody></table>
       <p class="ln-note" style="margin-top:8px">${esc(R.note)} Market chance is a third number: Research shows it for a line when both Underdog prices are present.</p>`;
   }
   function yourRecord() {
@@ -1210,13 +1210,13 @@
     if (!doc) return S.mine.status === "unavailable" ? `<p class="ln-note">Your record is unavailable right now.</p>` : '<div class="skel-line tall"></div>';
     const r = doc.record;
     const groups = doc.by_platform.map((g) => `<li>${esc(g.name)}: ${g.hit}-${g.miss}-${g.push}${g.hit_rate == null ? "" : `, ${pct(g.hit_rate)}`}</li>`).join("");
-    const sports = (doc.by_sport || []).length > 1 ? `<table class="res-tbl mine-tbl"><thead><tr><th>Sport</th><th>Hit-miss-push</th><th>Hit rate</th><th>Pending</th><th>Matches</th></tr></thead><tbody>${doc.by_sport.map((g) => `<tr><td>${esc(g.name)}</td><td data-l="Hit-miss-push">${g.hit}-${g.miss}-${g.push}</td><td data-l="Hit rate">${g.hit_rate == null ? "--" : pct(g.hit_rate)}</td><td data-l="Pending">${g.pending}</td><td data-l="Matches">${g.matches}</td></tr>`).join("")}</tbody></table>` : "";
+    const sports = (doc.by_sport || []).length > 1 ? `<table class="res-tbl mine-tbl"><thead><tr><th>Sport</th><th>Hit-miss-push</th><th>Share won</th><th>Pending</th><th>Matches</th></tr></thead><tbody>${doc.by_sport.map((g) => `<tr><td>${esc(g.name)}</td><td data-l="Hit-miss-push">${g.hit}-${g.miss}-${g.push}</td><td data-l="Share won">${g.hit_rate == null ? "--" : pct(g.hit_rate)}</td><td data-l="Pending">${g.pending}</td><td data-l="Matches">${g.matches}</td></tr>`).join("")}</tbody></table>` : "";
     return `${summary(r)}<p class="ln-note">${esc(r.rule)} ${esc(r.scope)}.${r.dupes ? ` ${plural(r.dupes, "pick")} repeat a player, stat and match on another platform.` : ""}</p>${sports}${groups ? `<ul class="plat-list">${groups}</ul>` : ""}${r.picks ? "" : '<p class="ln-note">No tracked picks yet.</p>'}`;
   }
   const num = (v) => (v == null ? "--" : esc(v));
   function otherRow(x) {
     const gap = x.printed != null && x.observed != null ? (x.observed - x.printed) * 100 : null, record = x.wins == null ? "--" : `${x.wins}-${x.losses}${x.pushes != null ? `-${x.pushes}` : ""}`;
-    return `<tr><td>${esc(x.name)}</td><td data-l="Picks">${x.picks}</td><td data-l="Won-lost-push">${record}</td><td data-l="Forecast chance">${x.printed == null ? "--" : pct(x.printed)}</td><td data-l="Hit rate">${x.observed == null ? "--" : pct(x.observed)}</td><td data-l="Gap">${gap == null ? "--" : `${gap >= 0 ? "+" : ""}${gap.toFixed(1)} pts`}</td><td class="w" data-l="Forecast v hit rate, 40% to 70%">${gap == null ? "" : dumb(x.printed, x.observed)}</td></tr>`;
+    return `<tr><td>${esc(x.name)}</td><td data-l="Picks">${x.picks}</td><td data-l="Won-lost-push">${record}</td><td data-l="Forecast chance">${x.printed == null ? "--" : pct(x.printed)}</td><td data-l="Share won">${x.observed == null ? "--" : pct(x.observed)}</td><td data-l="Gap">${gap == null ? "--" : `${gap >= 0 ? "+" : ""}${gap.toFixed(1)} pts`}</td><td class="w" data-l="Forecast v share won, 40% to 70%">${gap == null ? "" : dumb(x.printed, x.observed)}</td></tr>`;
   }
   function otherRecord(k) {
     const box = S.results[k], R = box.doc, name = D.sports[k];
@@ -1229,10 +1229,10 @@
     const seg = keys.length > 1 ? `<div class="seg" role="group" aria-label="Group results by">${keys.map((g) => `<button type="button" aria-pressed="${group === g}" ${act("group", g)}>${names[g]}</button>`).join("")}</div>` : "<span></span>";
     const ci = t.ci ? `95% interval ${pct(t.ci[0])} to ${pct(t.ci[1])}, whole ${word} resampled.` : "";
     const mk = R.market ? `<p class="ln-note">Same props, scored against the market estimate ${esc(R.market.market || "")}: Grader Brier ${num(R.market.scout_brier)}, market Brier ${num(R.market.market_brier)} on ${num(R.market.pairs)} props across ${num(R.market.games)} games. Lower is better.</p>` : "";
-    return `${stale}<div class="res-top"><div class="rec-strip"><div><b>${t.wins == null ? t.picks : `${t.wins}-${t.losses}`}</b><span>${t.wins == null ? "Settled forecasts" : "Won-lost"}, ${t.pushes == null ? "pushes apart" : t.pushes === 1 ? "1 push apart" : `${t.pushes} pushes apart`}</span></div><div><b>${t.observed == null ? "--" : pct(t.observed)}</b><span>Hit rate, settled forecasts</span></div><div><b class="gold-t">${t.printed == null ? "--" : pct(t.printed)}</b><span>Forecast chance, average</span></div><div><b>${t.matches == null ? "--" : t.matches}</b><span>${cap(word)}</span></div></div></div>
+    return `${stale}<div class="res-top"><div class="rec-strip"><div><b>${t.wins == null ? t.picks : `${t.wins}-${t.losses}`}</b><span>${t.wins == null ? "Settled forecasts" : "Won-lost"}, ${t.pushes == null ? "pushes apart" : t.pushes === 1 ? "1 push apart" : `${t.pushes} pushes apart`}</span></div><div><b>${t.observed == null ? "--" : pct(t.observed)}</b><span>Share won, settled forecasts</span></div><div><b class="gold-t">${t.printed == null ? "--" : pct(t.printed)}</b><span>Forecast chance, average</span></div><div><b>${t.matches == null ? "--" : t.matches}</b><span>${cap(word)}</span></div></div></div>
       <p class="ln-note">${esc(R.population)}</p><p class="ln-note">${esc(R.rule)} ${ci} ${R.as_of ? `As of ${esc(when(R.as_of))}.` : ""}</p>${R.gate ? `<p class="ln-note">${esc(R.gate)}</p>` : ""}
-      <div class="res-bar">${seg}<div class="res-legend"><span><i class="st"></i>Forecast chance</span><span><i class="ob"></i>Hit rate</span></div></div>
-      <table class="res-tbl"><thead><tr><th>${names[group]}</th><th>Picks</th><th>Won-lost-push</th><th>Forecast chance</th><th>Hit rate</th><th>Gap</th><th style="width:24%">Forecast v hit rate, 40% to 70%</th></tr></thead><tbody>${(R.groups[group] || []).map(otherRow).join("")}</tbody></table>${mk}`;
+      <div class="res-bar">${seg}<div class="res-legend"><span><i class="st"></i>Forecast chance</span><span><i class="ob"></i>Share won</span></div></div>
+      <table class="res-tbl"><thead><tr><th>${names[group]}</th><th>Picks</th><th>Won-lost-push</th><th>Forecast chance</th><th>Share won</th><th>Gap</th><th style="width:24%">Forecast v share won, 40% to 70%</th></tr></thead><tbody>${(R.groups[group] || []).map(otherRow).join("")}</tbody></table>${mk}`;
   }
   function renderResults() {
     const box = $("view-results"), on = sportsOn(), k = on.includes(S.resSport) ? S.resSport : "cs2";

@@ -52,7 +52,7 @@
       body.append(tr);
     }
     const sources = [...new Set(data.games.map(g => g.source === 'thescore' ? 'theScore' : g.source === 'espn' ? 'ESPN' : g.source === 'fotmob' ? 'FotMob' : g.source).filter(Boolean))];
-    table.append(body); box.append(table, el('p', `Source: ${sources.join(', ')}. Results use this line, not historical closing lines. No predicted chance is inferred from the hit rate.`, 'meta'));
+    table.append(body); box.append(table, el('p', `Source: ${sources.join(', ')}. Results use this line, not historical closing lines. Past results are not a model estimate.`, 'meta'));
   }
   function card(list, key) {
     list.sort((a, b) => a.label.localeCompare(b.label) || Number(b.scope === 'full_game') - Number(a.scope === 'full_game') ||

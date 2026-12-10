@@ -1056,8 +1056,8 @@
     if (!d) return T.mineState === "unavailable" ? '<p class="u-empty">Your record is unavailable right now.</p>' : '<p class="u-empty">Loading your record</p>';
     const r = d.record, rate = r.hit_rate == null ? "--" : pct(r.hit_rate);
     const row = (g) => `<tr><th scope="row">${esc(g.name)}</th><td>${g.hit}-${g.miss}-${g.push}</td><td>${g.hit_rate == null ? "--" : pct(g.hit_rate)}</td></tr>`;
-    return `<div class="u-tiles"><div><b>${r.hit}-${r.miss}-${r.push}</b><span>Hit, miss, push</span></div><div><b>${rate}</b><span>Hit rate, ${r.decided} decided</span></div><div><b>${r.void}</b><span>Void</span></div><div><b>${r.pending}</b><span>Pending</span></div></div>
-      <p class="u-dim">${esc(r.rule)} ${esc(r.scope)}.</p>${[...(d.by_sport || []), ...(d.by_platform || [])].length ? `<table class="u-tbl"><thead><tr><th scope="col">Group</th><th scope="col">Hit-miss-push</th><th scope="col">Hit rate</th></tr></thead><tbody>${[...(d.by_sport || []), ...(d.by_platform || [])].map(row).join("")}</tbody></table>` : ""}`;
+    return `<div class="u-tiles"><div><b>${r.hit}-${r.miss}-${r.push}</b><span>Hit, miss, push</span></div><div><b>${rate}</b><span>Won of ${r.decided} decided</span></div><div><b>${r.void}</b><span>Void</span></div><div><b>${r.pending}</b><span>Pending</span></div></div>
+      <p class="u-dim">${esc(r.rule)} ${esc(r.scope)}.</p>${[...(d.by_sport || []), ...(d.by_platform || [])].length ? `<table class="u-tbl"><thead><tr><th scope="col">Group</th><th scope="col">Hit-miss-push</th><th scope="col">Share won</th></tr></thead><tbody>${[...(d.by_sport || []), ...(d.by_platform || [])].map(row).join("")}</tbody></table>` : ""}`;
   }
   function paintTray() {
     if (HUB) HUB.refreshSlip();
@@ -1469,7 +1469,7 @@
   }
   function hitsHtml(rec, side) {
     const t = rec ? tallies(rec) : {}, sd = side || (rec && rec.scout.side) || "over", windows = [5, 10, 20];
-    return `<div class="u-hits"><span class="u-sr">Hit rate at this line for ${cap(sd)}</span>${windows.map((n) => hitCell(n, t["l" + n], sd)).join("")}</div>`;
+    return `<div class="u-hits"><span class="u-sr">Past results at this line for ${cap(sd)}</span>${windows.map((n) => hitCell(n, t["l" + n], sd)).join("")}</div>`;
   }
   function booksCell(rec) {
     if (!rec) return '<div class="u-books"><span class="u-bk none">--</span></div>';
@@ -1496,7 +1496,7 @@
         if (head && !head.dataset.u) {
           head.dataset.u = "1";
           head.setAttribute("aria-hidden", "false");
-          head.innerHTML = "<span>Grade</span><span>Player</span><span>Market</span><span>Line</span><span>Proj</span><span title=\"Pick · Grader chance (model estimate)\">Pick · chance</span><span>Hit rate</span><span>Books</span><span>Stake</span><span></span>";
+          head.innerHTML = "<span>Grade</span><span>Player</span><span>Market</span><span>Line</span><span>Proj</span><span title=\"Pick · Grader chance (model estimate)\">Pick · chance</span><span>History</span><span>Books</span><span>Stake</span><span></span>";
         }
         const groups = new Map();
         [...list.querySelectorAll(".brow2.crow[data-bl]")].forEach((el) => {
@@ -1574,7 +1574,7 @@
   function lolRows() {
     const shown = rows().slice(0, visibleLimit), groups = new Map();
     shown.forEach((x) => { const k = [matchKey(x), x.player, x.stat, x.scope].join("|"); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(x); });
-    const head = '<div class="u-row u-head"><span>Grade</span><span>Player</span><span>Market</span><span>Line</span><span>Proj</span><span title="Pick · Grader chance (model estimate)">Pick · chance</span><span>Hit rate</span><span>Books</span><span>Stake</span><span></span></div>';
+    const head = '<div class="u-row u-head"><span>Grade</span><span>Player</span><span>Market</span><span>Line</span><span>Proj</span><span title="Pick · Grader chance (model estimate)">Pick · chance</span><span>History</span><span>Books</span><span>Stake</span><span></span></div>';
     return `<div class="u-rows">${head}${[...groups.entries()].map(([k, g]) => {
       const id = "u-alt-" + hash(k), open = ALTS.has(k), more = g.length - 1;
       return lolRow(g[0], false, more ? altButton(k, id, more, open) : "") + (more ? `<div class="u-alts" id="${id}"${open ? "" : " hidden"}>${g.slice(1).map((x) => lolRow(x, true)).join("")}</div>` : "");

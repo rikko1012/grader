@@ -671,9 +671,9 @@ def _group(name, m):
             "printed": m.get("mean_displayed_p_side"), "observed": m.get("side_hit_rate"), "matches": m.get("series")}
 
 
-RECORD_RULE_LINES = "One result per platform, market and line. Hit rate is results for Grader's side over graded results. Pushes stay apart, voids and lines with no settled rule stay out."
+RECORD_RULE_LINES = "One result per platform, market and line. Share won is results for Grader's side over graded results. Pushes stay apart, voids and lines with no settled rule stay out."
 RECORD_RULE_PM = ("One result per player, stat and maps in each series: the last saved pre-match forecast, on whichever book or line it was. "
-                  "Hit rate is results for Grader's side over graded results. Pushes stay apart, voids and lines with no settled rule stay out.")
+                  "Share won is results for Grader's side over graded results. Pushes stay apart, voids and lines with no settled rule stay out.")
 
 
 def record_per_prop():

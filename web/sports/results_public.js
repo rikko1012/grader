@@ -40,10 +40,10 @@
     var rows = (hh && hh.rows) || [], tag = (opts && opts.h) || "h3", id = (opts && opts.id) ? ' id="' + escH(opts.id) + '"' : "";
     var head = "<" + tag + id + ">Grader vs market on the same props</" + tag + ">" +
       '<p class="sw-small sw-muted">Grader and one market estimate scored on exactly the same props (same game, player, stat and line, so the same result). ' +
-      "Brier and log loss are scores, lower is better (Brier 0.25 = always 50%); hit rates are percentages. Difference = Grader minus market: below 0 on Brier or log loss means Grader was closer.</p>";
+      "Brier and log loss are scores, lower is better (Brier 0.25 = always 50%); shares won are percentages. Difference = Grader minus market: below 0 on Brier or log loss means Grader was closer.</p>";
     if (!rows.length) return head + '<p class="sw-muted">No prop has settled with both a Grader chance and a market chance yet.</p>';
     var th = ["Grader", "Market", "Stat", "Props", "Games", "Brier score: Grader", "Brier score: market", "Brier score difference",
-              "Log loss score: Grader", "Log loss score: market", "Log loss score difference", "Hit rate: Grader", "Hit rate: market", "Hit rate difference"];
+              "Log loss score: Grader", "Log loss score: market", "Log loss score difference", "Share won: Grader", "Share won: market", "Share won difference"];
     function cell(v, extra) { return '<td class="num">' + v + (extra ? '<span class="sw-faint sw-small">' + escH(extra) + "</span>" : "") + "</td>"; }
     return head + '<div class="sw-scroll"><table class="sw-mini rp-h2h"><thead><tr>' + th.map(function (t, i) {
       return '<th scope="col"' + (i >= 3 ? ' class="num"' : "") + ">" + escH(t) + "</th>"; }).join("") + "</tr></thead><tbody>" +
@@ -113,7 +113,7 @@
             diff: d.hit_rate, ci: ci,
             headline: "Grader hit " + pct(r.scout_hit_rate) + " vs " + pct(r.market_hit_rate) + " for " + who + " on the same " + int(r.pairs) + " props",
             detail: word + (ci ? " (95% range of the gap " + signedPct(ci[0]) + " to " + signedPct(ci[1]) + ")" : "") +
-              ". Hit rate = how often each side's favoured pick won, over " + int(r.games) + (r.games === 1 ? " game." : " games.")};
+              ". Share won = how often each side's favoured pick won, over " + int(r.games) + (r.games === 1 ? " game." : " games.")};
   }
   function resultWord(x) { return x === "win" ? "Won" : x === "loss" ? "Lost" : x === "push" ? "Push" : "—"; }
   function lineText(x) { return x === null || x === undefined || !isFinite(x) ? "—" : String(Math.round(x * 10) / 10); }
@@ -169,7 +169,7 @@
       '<div class="rx-record" data-rx-record><div class="rx-k">Grader’s record</div>';
     if (rec.n) {
       h += '<div class="rx-big"><span data-rx-wlp>' + escH(rec.wlp) + '</span> <span class="rx-unit">W-L-P</span></div>' +
-        '<div class="rx-line"><b data-rx-rate>' + escH(rec.rateText) + "</b> hit rate on " + escH(int(rec.decided)) + " decided picks" +
+        '<div class="rx-line"><b data-rx-rate>' + escH(rec.rateText) + "</b> won of " + escH(int(rec.decided)) + " decided picks" +
         (rec.range ? ' <span class="rx-range" data-rx-range>(95% range ' + escH(rec.range) + ")</span>" : "") + "</div>" +
         '<div class="rx-line sw-small sw-muted" data-rx-counting>One pick per player, stat and game: the app line closest to Grader’s projection.</div>';
     } else h += '<div class="rx-line sw-muted">No settled Grader picks yet.</div>';
@@ -246,7 +246,7 @@
       '<span class="sw-faint sw-small">' + esc(ciText(P.bias_ci95)) + '</span></td><td class="num">' + int(L.wins || 0) + "-" + int(L.losses || 0) + (L.pushes ? "-" + int(L.pushes) : "") +
       '</td><td class="num">' + pct(L.hit_rate) + '<span class="sw-faint sw-small">' + esc(ciText(L.hit_rate_ci95, true)) + "</span></td></tr>";
   }
-  var SUMMARY_HEAD = [["", 0], ["Settled", 1], ["Props", 1], ["Games", 1], ["Proj. MAE", 1], ["Bias", 1], ["Lean W-L(-P)", 1], ["Lean hit rate", 1]];
+  var SUMMARY_HEAD = [["", 0], ["Settled", 1], ["Props", 1], ["Games", 1], ["Proj. MAE", 1], ["Bias", 1], ["Lean W-L(-P)", 1], ["Lean share won", 1]];
 
   function leagueDetails(lg, L, P) {                 // everything technical, collapsed (rx-1)
     var out = [];
@@ -255,7 +255,7 @@
                 (L.gate.rule ? '<p class="sw-small">' + esc(L.gate.rule) + "</p>" : "") +
                 '<p class="sw-small sw-muted">' + int(L.settled) + " settled forecasts · " + int(L.games) + " games · " + int(L.unresolved) + " unresolved · " + int(L.void) + " void.</p>"});
     if (!L.settled) return out;
-    out.push({id: "h2h", title: "Grader vs the market: full table", sub: BRIER_SUB + " Log loss score: lower is better. Score difference below 0 = Grader closer; hit-rate difference above 0 = Grader hit more often.",
+    out.push({id: "h2h", title: "Grader vs the market: full table", sub: BRIER_SUB + " Log loss score: lower is better. Score difference below 0 = Grader closer; share-won difference above 0 = Grader's picks won more often.",
               html: h2hHtml(L.head_to_head)});
     out.push({id: "grades", title: "Graded picks in full", sub: "Letters of each settled lean (A 60%+, B 55.59%+, C 53.45%+, else Lean). Stakes 0.",
               html: !isContained(L) && L.grades && L.grades.rows && L.grades.rows.length ? gradeTable(L.grades.rows, "hit_rate_ci95") : ""});
@@ -268,7 +268,7 @@
                 return "<tr><th scope=\"row\">" + esc(c.band) + '</th><td class="num">' + int(c.n) + '</td><td class="num">' + pct(c.stated) + '</td><td class="num">' + pct(c.observed) + '<span class="sw-faint sw-small">' + esc(ciText(c.observed_ci95, true)) + "</span></td></tr>";
               }))});
     out.push({id: "bands", title: "Leans by chance band", sub: "Settled leans grouped by the chance Grader gave its side (given no push).",
-              html: table([["Probability band", 0], ["Leans", 1], ["W-L(-P)", 1], ["Mean stated", 1], ["Hit rate", 1]], L.bands.map(function (b) {
+              html: table([["Probability band", 0], ["Leans", 1], ["W-L(-P)", 1], ["Mean stated", 1], ["Share won", 1]], L.bands.map(function (b) {
                 return "<tr><th scope=\"row\">" + esc(b.band) + '</th><td class="num">' + int(b.n) + '</td><td class="num">' + int(b.wins) + "-" + int(b.losses) + (b.pushes ? "-" + int(b.pushes) : "") + '</td><td class="num">' + pct(b.stated) + '</td><td class="num">' + pct(b.hit_rate) + '<span class="sw-faint sw-small">' + esc(ciText(b.hit_rate_ci95, true)) + "</span></td></tr>";
               }))});
     var pk = picksSection(P, lg, isContained(L));
@@ -276,7 +276,7 @@
     return out;
   }
   function gradeTable(rows, ciKey) {                 // rg-1 per-grade hit rate with the game-clustered 95% interval
-    return table([["Grade", 0], ["Settled (n)", 1], ["W-L(-P)", 1], ["Hit rate", 1]], rows.map(function (g) {
+    return table([["Grade", 0], ["Settled (n)", 1], ["W-L(-P)", 1], ["Share won", 1]], rows.map(function (g) {
       return '<tr><th scope="row" data-grade="' + esc(g.grade) + '">' + esc(g.grade) + '</th><td class="num">' + int(g.n) + '</td><td class="num">' + int(g.wins) + "-" + int(g.losses) + (g.pushes ? "-" + int(g.pushes) : "") + '</td><td class="num">' + pct(g.hit_rate) + '<span class="sw-faint sw-small">' + esc(ciText(g[ciKey], true)) + "</span></td></tr>";
     }));
   }
@@ -284,7 +284,7 @@
   function picksSection(P, lg, noGrade) {
     var g = P && P.leagues && P.leagues[lg];
     if (!g) return '<p class="sw-muted">No tracked picks settled yet.</p>';
-    return table([["Picks", 1], ["Games", 1], ["W-L-P", 1], ["Void", 1], ["Open", 1], ["Hit rate", 1]], [
+    return table([["Picks", 1], ["Games", 1], ["W-L-P", 1], ["Void", 1], ["Open", 1], ["Share won", 1]], [
       '<tr><td class="num">' + int(g.picks) + '</td><td class="num">' + int(g.games) + '</td><td class="num">' + int(g.wins) + "-" + int(g.losses) + "-" + int(g.pushes) +
         '</td><td class="num">' + int(g.voids) + '</td><td class="num">' + int(g.pending) + '</td><td class="num">' + pct(g.hit_rate) + '<span class="sw-faint sw-small">' + esc(ciText(g.hit_rate_ci95_games, true)) + "</span></td></tr>"]) +
       (!noGrade && g.by_grade && g.by_grade.rows ? '<p class="sw-small sw-muted">By grade when tracked (research):</p>' + gradeTable(g.by_grade.rows, "hit_rate_ci95_games") : "") +

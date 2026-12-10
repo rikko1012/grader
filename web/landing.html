@@ -752,7 +752,7 @@ footer.foot a:hover{color:#fff;background:#242d39}
       </div>
       <div class="stage">
         <div class="frame board-shot"><div class="bar" aria-hidden="true"><i></i><i></i><i></i><small>Grader · CS2</small></div>
-          <img src="/landing/board.webp" width="1140" height="855" alt="The Grader board: CS2 player props with the line, projection, Grader's chance, letter grade and hit rates" fetchpriority="high"></div>
+          <img src="/landing/board.webp" width="1140" height="855" alt="The Grader board: CS2 player props with the line, projection, Grader's chance, letter grade and past results at the line" fetchpriority="high"></div>
         <div class="card-shot"><img src="/landing/card.webp" width="372" height="726" alt="A Grader player card: the matchup, HLTV stats, Grader's chance and letter grade"></div>
         <div class="hc" id="hc" role="region" aria-roledescription="carousel" aria-label="Example prop card">
           <div class="hc-top">
@@ -835,7 +835,7 @@ footer.foot a:hover{color:#fff;background:#242d39}
    <div class="gl" aria-hidden="true"></div>
    <div class="wrap">
     <div class="head c rv"><p class="mk"><span><b>02</b> · The board</span></p><h2 id="demo-title">Tap a prop. See why.</h2>
-      <p>Rows from real Grader boards for all four sports, as members saw them. Pick a sport, then a player, to open the card: the lean, the chance at that exact line, the projection and the hit rates.</p></div>
+      <p>Rows from real Grader boards for all four sports, as members saw them. Pick a sport, then a player, to open the card: the lean, the chance at that exact line, the projection and past results at that line.</p></div>
     <div class="rv" style="--i:1">
       <div class="bd-top">
         <div class="seg tabs" id="bd-tabs" role="tablist" aria-label="Sport">
@@ -1397,7 +1397,7 @@ footer.foot a:hover{color:#fff;background:#242d39}
       if (r.median != null) plain("Median", String(r.median));
       if (r.range) plain("Range", r.range[0] + " to " + r.range[1]);
       trk.hidden = !trk.children.length;
-      note.textContent = r.hits || r.overHits ? "Hit rates at this line, as the board showed them." : (r.median != null ? "Median and range of recent games, as the board showed them." : "");
+      note.textContent = r.hits || r.overHits ? "Past results at this line, as the board showed them." : (r.median != null ? "Median and range of recent games, as the board showed them." : "");
       note.hidden = !note.textContent;
       live.textContent = r.player + ", " + r.side + " " + r.line + " " + r.stat.toLowerCase() + ", " + f1(r.chance) + " percent" + (r.letter ? ", grade " + r.letter : "") + ". Example.";
       if (!RM.matches) { card.classList.remove("swap"); void card.offsetWidth; card.classList.add("swap"); }

@@ -139,6 +139,11 @@ assert.deepStrictEqual(g.map(x => x.player), ["Bob", "Ann", "Cy"]);
 assert.deepStrictEqual(g[1].rows.map(x => x.stat), ["rebounds", "points"]);                  // one group per player
 const hr = [mkRow({hit: {l10: {o: 8, u: 2, n: 10}}, lean: "over"}), mkRow({hit: {l10: {o: 3, u: 7, n: 10}}, lean: "under", player: "Z"}), mkRow({hit: {l10: {o: 1, u: 9, n: 10}}, player: "Y"})];
 assert.deepStrictEqual(R.sortRows(hr, "l10").map(x => R.hitRate(x)), [0.8, 0.7, 0.1]);
+// no-hitrate-1210: "L10 % on Grader's side" - a row with no lean has no Grader's side, so it sorts last both ways (its Over
+// share is not what the label names); leaned rows keep their keys (the two no-lean rows tie, by player)
+const hr2 = hr.concat([mkRow({hit: {l10: {o: 9, u: 1, n: 10}}, player: "X"})]);
+assert.deepStrictEqual(R.sortRows(hr2, "l10").map(x => x.player), ["P", "Z", "X", "Y"]);
+assert.deepStrictEqual(R.sortRows(hr2, "l10", 1).map(x => x.player), ["Z", "P", "X", "Y"]);
 
 // ------------------------------------------------------------------ started games, primary quote, images, seasons
 assert.strictEqual(R.started({ev: {start_utc: "2026-10-23T20:00:00Z"}}, NOW), true);

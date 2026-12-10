@@ -249,7 +249,7 @@ def test_slip_leg_and_my_picks_render_the_letter(browser):
     page.goto("/sports#/picks?lg=nba")
     page.wait_for_selector(".sw-mp-grades")
     body = page.locator("#sw-main").inner_text()
-    assert "Hit rate by grade" in body and "research" not in body.lower() and "not validated" not in body.lower()
+    assert "Results by grade" in body and "research" not in body.lower() and "not validated" not in body.lower()
     page.locator('[data-mptab="settled"]').click()
     assert page.locator(".sw-mp-row .sw-grade").first.inner_text().strip() == "B Over"
     assert "gp_band:" not in body

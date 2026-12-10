@@ -713,7 +713,7 @@ def why_line(legs, pool_size, first, reused, spread=False):
     one = "one leg each" if matches == len(legs) else "same-match legs"
     research = sum(1 for l in legs if l["research"] and not l.get("band"))
     tail = f"; {research} NBA/NFL {'leg' if research == 1 else 'legs'} ranked by Grader chance (no settled record yet)" if research else ""
-    return f"{head}: {matches} matches, {one}; legs rank {ranks} of {pool_size} by settled hit rate{tail}."
+    return f"{head}: {matches} matches, {one}; legs rank {ranks} of {pool_size} by share of settled picks won{tail}."
 
 
 def build(legs, opts):

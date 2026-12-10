@@ -204,8 +204,8 @@
   function gradeTableHtml(G) {                         // rg-1 per-grade hit rate (letters recorded at tracking time)
     if (!G || !G.rows) return "";
     var ci = function (c) { return c ? " (95%: " + pct(c[0]) + " to " + pct(c[1]) + ")" : ""; };
-    return '<section class="sw-panel sw-mp-grades" aria-labelledby="sw-mp-gr-h"><h2 id="sw-mp-gr-h">Hit rate by grade</h2>' +
-      '<div class="sw-scroll"><table class="sw-mini"><thead><tr><th scope="col">Grade</th><th scope="col" class="num">Settled (n)</th><th scope="col" class="num">W-L-P</th><th scope="col" class="num">Hit rate (games-clustered 95%)</th></tr></thead><tbody>' +
+    return '<section class="sw-panel sw-mp-grades" aria-labelledby="sw-mp-gr-h"><h2 id="sw-mp-gr-h">Results by grade</h2>' +
+      '<div class="sw-scroll"><table class="sw-mini"><thead><tr><th scope="col">Grade</th><th scope="col" class="num">Settled (n)</th><th scope="col" class="num">W-L-P</th><th scope="col" class="num">Share won (games-clustered 95%)</th></tr></thead><tbody>' +
       G.rows.map(function (r) { return '<tr><th scope="row" data-grade="' + esc(r.grade) + '">' + esc(r.grade) + '</th><td class="num">' + r.n + '</td><td class="num">' + r.wins + "-" + r.losses + "-" + r.pushes + '</td><td class="num">' + (r.hit_rate === null || r.hit_rate === undefined ? "—" : pct(r.hit_rate)) + '<span class="sw-faint sw-small">' + esc(ci(r.hit_rate_ci95_games)) + "</span></td></tr>"; }).join("") +
       '</tbody></table></div><p class="sw-faint sw-small">The grade each pick showed when you tracked it. Stakes are 0.' + (G.ungraded ? " " + G.ungraded + " picks had no grade." : "") + "</p></section>";
   }
@@ -257,9 +257,9 @@
     var recHtml = '<section class="sw-panel sw-mp-sum" aria-labelledby="sw-mp-rec-h"><h2 id="sw-mp-rec-h">Your record</h2><div class="sw-kv sw-mp-rec">' +
       recs.map(function (r) {
         return '<span' + (r.current ? ' class="sw-mp-cur"' : "") + "><b>" + esc(r.league.toUpperCase()) + " " + esc(r.wlp) + "</b> W-L-P" +
-          (r.decided ? " · hit rate " + pct(r.hit) + " (n = " + St.int(r.decided) + ")" : "") + (r.open ? " · " + St.int(r.open) + " open" : "") + "</span>";
+          (r.decided ? " · won " + pct(r.hit) + " of " + St.int(r.decided) + " decided" : "") + (r.open ? " · " + St.int(r.open) + " open" : "") + "</span>";
       }).join("") + "</div>" +
-      '<p class="sw-faint sw-small">Pushes and voids are not counted in the hit rate.' + (d.hidden_test ? " " + d.hidden_test + (d.hidden_test === 1 ? " test record is" : " test records are") + " not shown." : "") + "</p></section>";
+      '<p class="sw-faint sw-small">Pushes and voids are not counted in the share won.' + (d.hidden_test ? " " + d.hidden_test + (d.hidden_test === 1 ? " test record is" : " test records are") + " not shown." : "") + "</p></section>";
     var valHtml = '<section class="sw-panel sw-mp-val" aria-labelledby="sw-mp-val-h"><h2 id="sw-mp-val-h">Model validation (all members, not your picks)</h2>' +
       (val.length ? '<ul class="sw-list sw-small">' + val.map(function (v) { return "<li>" + esc(v.text) + "</li>"; }).join("") + "</ul>" : '<p class="sw-small sw-muted">Model validation: ' + esc(validationState(0)) + ".</p>") +
       '<p class="sw-faint sw-small">' + esc(St.GATE_RULE) + " Your own record above says nothing about that.</p></section>";

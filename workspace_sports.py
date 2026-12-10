@@ -1740,7 +1740,7 @@ def results(srv, lg):
     hh = next((h for h in (d.get("head_to_head") or {}).get("rows") or [] if h.get("stat") == "all"), None)
     return {"sport": lg, "label": f"{lg.upper()} research record", "as_of": doc.get("as_of"), 'calendar':d.get('calendar'),
             "population": "Saved forward Grader forecasts with a lean, each scored at its own line from the final box score." + ("" if _letters(d) else " These are research estimates, with grades held."),
-            "rule": "Over when its chance of Over is above 50% and its projection is above the line, Under mirrored. Hit rate is wins over wins plus losses. Pushes stay apart, voids and unresolved props stay out.",
+            "rule": "Over when its chance of Over is above 50% and its projection is above the line, Under mirrored. Share won is wins over wins plus losses. Pushes stay apart, voids and unresolved props stay out.",
             "totals": {"picks": leans.get("n") or 0, "wins": leans.get("wins"), "losses": leans.get("losses"), "pushes": leans.get("pushes"), "observed": leans.get("hit_rate"), "ci": leans.get("hit_rate_ci95"),
                        "printed": stated, "matches": d.get("games"), "void": d.get("void"), "match_word": "games"},
             "groups": {"chance": by_band, "stat": by_stat}, "letters": _letters(d), "gate": (d.get("gate") or {}).get("text"),

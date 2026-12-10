@@ -247,7 +247,9 @@
     // cf-2 sort key when the server sent one (single-source / > 15-pt-gap rows never above multi-source rows)
     edge: {label: "Edge", dir: -1, val: function (r) { return r.held ? null : nn(r.sortKey) ? r.sortKey : nn(r.edge) ? r.edge : null; }},
     scout: {label: "Grader chance", dir: -1, val: function (r) { return nn(r.pLean) ? r.pLean : null; }},
-    l10: {label: "L10 % on Grader's side", dir: -1, val: hitRate},
+    // no-hitrate-1210: the label says Grader's side, so a row with no lean has no value here and sorts last (cmp: nulls
+    // always last); leaned rows keep hitRate's key. hitRate itself (Over when no lean) stays for the sheets' plain L10 column.
+    l10: {label: "L10 % on Grader's side", dir: -1, val: function (r) { return r.lean === "over" || r.lean === "under" ? hitRate(r) : null; }},
     start: {label: "Start time", dir: 1, val: function (r) { return r.start ? Date.parse(r.start) : null; }},
     player: {label: "Player", dir: 1, val: function (r) { return (r.player || "").toLowerCase(); }}
   };
