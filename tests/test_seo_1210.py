@@ -390,12 +390,12 @@ def test_head_answers_every_page_without_a_body(live):
         body = r.read()
         assert r.status == 200 and body == b"" and int(r.getheader("Content-Length")) > 0, p
         c.close()
-    # tools-14: every other page answers HEAD with its GET's status and no body; the sign-in steps answer 405
-    for p in ("/api/board", "/admin/reviews.json", "/no-such-page-1210"):
+    # tools-14: every other page answers HEAD with its GET's status and no body; the sign-in steps and admin routes answer 405
+    for p in ("/api/board", "/no-such-page-1210"):
         gst = req(live, p)[0]
         st, h, body = req(live, p, method="HEAD")
         assert st == gst and st != 501 and body == b"", (p, st, gst)
-    for p in ("/auth/login", "/auth/callback?code=abc&state=x"):
+    for p in ("/auth/login", "/auth/callback?code=abc&state=x", "/admin/reviews.json", "/admin/settle_now?token=x"):
         st, h, body = req(live, p, method="HEAD")
         assert st == 405 and body == b"" and h.get("allow") == "GET", p
     # a kept-alive connection still works after a HEAD (no stray body bytes on the wire)

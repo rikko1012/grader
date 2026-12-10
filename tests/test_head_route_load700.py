@@ -5,6 +5,7 @@ connection parses cleanly), every GET is 200 with identical bytes, and the share
 steps answer HEAD with 405 (a link scanner's HEAD never starts a Whop sign-in). Fixture upstreams only (no network)."""
 import hashlib
 import http.client
+import os
 import threading
 from concurrent.futures import ThreadPoolExecutor
 
@@ -75,6 +76,14 @@ def test_head_on_sign_in_steps_is_refused_and_an_unknown_path_keeps_its_answer(e
             c.request("HEAD", path)
             r = c.getresponse()
             assert r.status == 405 and r.read() == b"" and r.getheader("Allow") == "GET", path
+        # rel-1210b review: admin GETs that write (settle_now, reopen ...) never run on a HEAD, whatever the token
+        ran = []
+        monkeypatch.setattr(server, "settle_pass", lambda *a, **k: ran.append(1))
+        for path in ("/admin/settle_now?token=" + (os.environ.get("ADMIN_TOKEN") or "x"), "/admin/reopen?ids=1&token=x", "/admin"):
+            c.request("HEAD", path)
+            r = c.getresponse()
+            assert r.status == 405 and r.read() == b"" and r.getheader("Allow") == "GET", path
+        assert not ran
         c.request("HEAD", "/api/upgrade/no-such-route", headers={"Cookie": f"{whop_auth.COOKIE}=good-x"})
         r = c.getresponse()
         assert r.status == 404 and r.read() == b"" and int(r.getheader("Content-Length")) > 0

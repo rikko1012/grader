@@ -5554,10 +5554,13 @@ class Handler(BaseHTTPRequestHandler):
         """qa-1210 tools-14: HEAD answered 501 Not Implemented on every page (uptime monitors and some link unfurlers ask HEAD /). The
         GET routing answers it - same status, headers and Content-Length, no body (keep-alive stays in step). The sign-in steps
         (/auth/...) answer 405: a HEAD from a link scanner never starts or completes a Whop sign-in. This replaces seo-1210's narrower
-        rule (public pages only, 501 elsewhere): crawlers still get the public pages, with the GET's X-Robots-Tag."""
+        rule (public pages only, 501 elsewhere): crawlers still get the public pages, with the GET's X-Robots-Tag.
+        rel-1210b review: /admin... answers 405 too - several admin GETs write (settle_now, reopen, fix_scope_settlements?apply=1,
+        settlement_audit?apply=1), and a monitor or unfurler sending HEAD to a bookmarked admin link must never run them."""
         self._head = True
         try:
-            if urlparse(self.path).path.startswith("/auth/"):
+            path = urlparse(self.path).path
+            if path.startswith("/auth/") or path == "/admin" or path.startswith("/admin/"):
                 self._t0 = time.time()
                 return self.send(405, {"error": "method not allowed"}, headers={"Allow": "GET"})
             return self.do_GET()
