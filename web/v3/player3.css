@@ -429,3 +429,28 @@ html[data-ui-v3] #u-hub #hub-detail.v3p-l3>.h-player-markets button[aria-pressed
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3[data-v3side="under"] .v3p-c2__bar.is-under i,html[data-ui-v3] #u-hub #hub-detail.v3p-l3[data-v3side="under"] .v3p-c2__legend i.is-under,html[data-ui-v3] #u-hub #hub-detail.v3p-l3[data-v3side="under"] .v3p-o3__bar.is-under,html[data-ui-v3] #u-hub #hub-detail.v3p-l3[data-v3side="under"] .v3p-o3__key .is-under::before{background:var(--c-over);box-shadow:none}
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3[data-v3side="under"] .v3p-c2__bar.is-over i,html[data-ui-v3] #u-hub #hub-detail.v3p-l3[data-v3side="under"] .v3p-c2__legend i.is-over,html[data-ui-v3] #u-hub #hub-detail.v3p-l3[data-v3side="under"] .v3p-o3__bar.is-over,html[data-ui-v3] #u-hub #hub-detail.v3p-l3[data-v3side="under"] .v3p-o3__key .is-over::before{background:repeating-linear-gradient(135deg,var(--c-miss) 0 3px,transparent 3px 7px);box-shadow:inset 0 0 0 1.5px var(--c-miss)}
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3[data-v3side="under"] .v3p-c2__st.is-under{color:var(--c-over)}html[data-ui-v3] #u-hub #hub-detail.v3p-l3[data-v3side="under"] .v3p-c2__st.is-over{color:var(--c-miss)}
+/* ---- QA 2026-12-10 books-1: the layout-3 card follows the page's theme. With no saved theme and the OS in light it kept its dark surface while every hub
+   table, header, back link and date took the light page's ink (contrast ~1.0: 'FanDuel 23.5 1.82 1.93' unreadable); now it takes the
+   same light card as a saved light theme. In both light paths the hub's own dark-theme inks / panels read the card's light tokens. Dark
+   is unchanged (tests/test_qa_books_1210_browser.py: every text on every card tab at AA in light, OS light and dark). */
+html[data-ui-v3][data-theme="light"] #u-hub #hub-detail.v3p-l3 :is(.h-history-note,.h-gi-used,.h-gi-ctx caption,.h-sec-head small,.h-why-key span){color:var(--c-muted)!important}
+html[data-ui-v3][data-theme="light"] #u-hub #hub-detail.v3p-l3 p:not([class]){color:var(--c-muted)}
+html[data-ui-v3][data-theme="light"] #u-hub #hub-detail.v3p-l3 :is(.h-stat-group ul,.h-ask label,label:not([class]),li:not([class])){color:var(--c-text)}
+html[data-ui-v3][data-theme="light"] #u-hub #hub-detail.v3p-l3 a[href]:not([class]){color:var(--c-blue)}
+html[data-ui-v3][data-theme="light"] #u-hub #hub-detail.v3p-l3 :is(.h-fx,.h-stat-group,.h-mc-maps li,.h-dota-explain){background:var(--c-raise);border-color:var(--c-line2)}
+@media (prefers-color-scheme: light){
+html[data-ui-v3]:not([data-theme]) #u-hub #hub-detail.v3p-l3{--c-bg:#f6f7f9;--c-raise:#fff;--c-line:rgba(12,16,22,.1);--c-line2:rgba(12,16,22,.22);--c-text:#11151b;--c-muted:#4d5663;--c-faint:#69727e;--c-blue:#0b6fd6;--c-blue-ink:#fff;--c-over:#0f8f62;--c-under:#a86a08;--c-push:#6f7884;--c-miss:#c9303e}
+html[data-ui-v3]:not([data-theme]) #u-hub #hub-detail :is(.v3p-avatar,.h-card-head>.u-face){color:#0E1320;background:radial-gradient(110% 100% at 32% 12%,#fff 0%,#dfe6ff 70%)}
+html[data-ui-v3]:not([data-theme]) #u-hub #hub-detail .v3p-sum dd small{color:#5D6880}
+html[data-ui-v3]:not([data-theme]) #u-hub #hub-detail .v3p-map.sc-scene{background:linear-gradient(90deg,#fff 0%,#fff 50%,hsl(var(--h) 45% 94%) 100%)}
+html[data-ui-v3]:not([data-theme]) #u-hub #hub-detail .v3p-map.sc-scene.is-on{background:linear-gradient(90deg,#F4F7FA 0%,#F4F7FA 50%,hsl(var(--h) 45% 91%) 100%)}
+html[data-ui-v3]:not([data-theme]) #u-hub #hub-detail .v3p-map .sc-scene__art>svg>rect:first-of-type{opacity:0}
+html[data-ui-v3]:not([data-theme]) #u-hub :is(.sc-src,.sc-statgrid__legend,.v3p-lmeta,.v3p-facts small,.v3p-hits small){color:#5D6880!important}
+html[data-ui-v3]:not([data-theme]) #u-hub #hub-detail .v3p-outstats .sc-scene__stat i.sc-v-good{color:#147a4a}
+html[data-ui-v3]:not([data-theme]) #u-hub #hub-detail .v3p-outstats .sc-scene__stat i.sc-v-poor{color:#b3261e}
+html[data-ui-v3]:not([data-theme]) #u-hub #hub-detail.v3p-l3 :is(.h-history-note,.h-gi-used,.h-gi-ctx caption,.h-sec-head small,.h-why-key span){color:var(--c-muted)!important}
+html[data-ui-v3]:not([data-theme]) #u-hub #hub-detail.v3p-l3 p:not([class]){color:var(--c-muted)}
+html[data-ui-v3]:not([data-theme]) #u-hub #hub-detail.v3p-l3 :is(.h-stat-group ul,.h-ask label,label:not([class]),li:not([class])){color:var(--c-text)}
+html[data-ui-v3]:not([data-theme]) #u-hub #hub-detail.v3p-l3 a[href]:not([class]){color:var(--c-blue)}
+html[data-ui-v3]:not([data-theme]) #u-hub #hub-detail.v3p-l3 :is(.h-fx,.h-stat-group,.h-mc-maps li,.h-dota-explain){background:var(--c-raise);border-color:var(--c-line2)}
+}
