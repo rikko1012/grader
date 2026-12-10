@@ -283,8 +283,8 @@ def test_goblin_rule_all_matches_the_old_search():
 
 def test_goblin_rule_shortage_says_why_in_plain_words():
     recs = [rec("g", "e1", .8, line_type="goblin"), rec("a", "e2", .6)]
-    assert build(recs, lines="no_goblins")["shortage"] == "Only 1 eligible legs on PrizePicks without goblins right now."
-    assert build(recs, lines="standard")["shortage"] == "Only 1 eligible legs on PrizePicks without goblins or demons right now."
+    assert build(recs, lines="no_goblins")["shortage"] == "Only 1 eligible leg on PrizePicks without goblins right now."
+    assert build(recs, lines="standard")["shortage"] == "Only 1 eligible leg on PrizePicks without goblins or demons right now."
 
 
 def test_line_rule_values():
@@ -376,7 +376,7 @@ def test_why_line_names_matches_and_ranks():
 
 
 def test_shortage_says_which_rule_binds():
-    assert build([rec("a", "e1", .6)])["shortage"] == "Only 1 eligible legs on PrizePicks right now."
+    assert build([rec("a", "e1", .6)])["shortage"] == "Only 1 eligible leg on PrizePicks right now."
     two = [rec("a", "e1", .6), rec("b", "e1", .59), rec("c", "e1", .58)]
     assert "1 match;" in build(two)["shortage"]          # T18 (2026-11-12): singular
     ud = [rec("a", "e1", .6, book="underdog"), rec("b", "l1", .6, book="underdog", sport="lol")]

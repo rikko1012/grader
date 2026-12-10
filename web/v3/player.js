@@ -1588,7 +1588,13 @@
     if (!doc) return '';
     var fs = factsOf(r, doc);
     if (!fs.length) return '';
-    return '<section class="v3p-g3" aria-label="' + esc(GTITLE[r.sport] || 'Player profile') + '"><h4>' + esc(GTITLE[r.sport] || 'Player profile') + '</h4><dl class="v3p-g3__facts">'
+    var title = GTITLE[r.sport] || 'Player profile';
+    if (r.sport === 'tennis') {
+      var hasSurface = fs.some(function (f) { return /surface/i.test(f.k); });
+      var hasFormat = fs.some(function (f) { return /format|best of/i.test(f.k); });
+      title = hasSurface && hasFormat ? 'Surface and format' : hasSurface ? 'Surface and player context' : hasFormat ? 'Format and player context' : 'Player context';
+    }
+    return '<section class="v3p-g3" aria-label="' + esc(title) + '"><h4>' + esc(title) + '</h4><dl class="v3p-g3__facts">'
       + fs.map(function (f) { return '<div><dt>' + esc(f.k) + '</dt><dd><b class="sc-num">' + esc(f.v) + '</b>' + (f.n ? '<small>' + esc(f.n) + '</small>' : '') + '</dd></div>'; }).join('') + '</dl></section>';
   }
   /* NBA / NFL: the stat and the opportunity it came from in the same game (minutes, targets, carries, pass attempts), oldest left.

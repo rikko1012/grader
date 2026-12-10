@@ -35,7 +35,7 @@
   const grade = o => o.g ? `<span class="hx-g${/^A|B\+/.test(o.g) ? ' hi' : ''}">${o.g.replace('-', '−')}</span>`
     : `<span class="hx-lean">Lean</span>`;
   const side = s => `<span class="hx-side ${s === 'Over' ? 'ov' : 'un'}">${s}</span>`;
-  const inSlip = id => S.slip.some(l => l.id === id);
+  const inSlip = (id, app = S.app) => S.slip.some(l => l.id === id && l.app === app);
   const PLUS = '<svg viewBox="0 0 16 16" aria-hidden="true"><path class="p" d="M8 3v10M3 8h10"/><path class="c" d="M3.5 8.5l3 3 6-7"/></svg>';
 
   root.innerHTML = `
@@ -115,13 +115,13 @@
       : apps.size > 1 ? `<span class="hx-pay"><small>Two apps</small><b>1 slip per app</b></span>`
       : n === 1 ? `<span class="hx-pay"><small>Add one more</small><b>2+ picks</b></span>`
       : `<span class="hx-pay"><small>${APP[[...apps][0]]} · ${n} picks</small><b>Priced in Slip Studio</b></span>`;
-    t.innerHTML = `<ul class="hx-legs">${S.slip.map(l => { const r = byId[l.id], o = r[l.app]; return `<li class="hx-leg"><b>${esc(r.name)}</b><span>${o.side} ${o.line}</span><button type="button" data-act="drop" data-id="${l.id}" aria-label="Remove ${esc(r.name)}">×</button></li>`; }).join('')}</ul>${pay}`;
+    t.innerHTML = `<ul class="hx-legs">${S.slip.map(l => { const r = byId[l.id], o = r[l.app]; return `<li class="hx-leg"><b>${esc(r.name)}</b><span>${APP[l.app]} · ${o.side} ${o.line}</span><button type="button" data-act="drop" data-id="${l.id}" data-book="${l.app}" aria-label="Remove ${esc(r.name)} ${APP[l.app]} ${o.side} ${o.line}">×</button></li>`; }).join('')}</ul>${pay}`;
   }
 
-  function toggle(id) {
-    const i = S.slip.findIndex(l => l.id === id);
+  function toggle(id, app = S.app) {
+    const i = S.slip.findIndex(l => l.id === id && l.app === app);
     if (i >= 0) S.slip.splice(i, 1);
-    else if (S.slip.length < 4) S.slip.push({id, app: S.app});
+    else if (S.slip.length < 4) S.slip.push({id, app});
     paint();
     const li = $(`.hx-row[data-id="${id}"]`);
     if (!RM && li) { li.classList.remove('flash'); void li.offsetWidth; li.classList.add('flash'); }
@@ -132,7 +132,7 @@
     if (a === 'pick') { S.sel = t.closest('.hx-row').dataset.id; paint(); return; }
     if (a === 'add') { toggle(t.closest('.hx-row').dataset.id); return; }
     if (a === 'add-card') { toggle(S.sel); return; }
-    if (a === 'drop') { toggle(t.dataset.id); return; }
+    if (a === 'drop') { toggle(t.dataset.id, t.dataset.book); return; }
     if (a === 'slipbtn') { $('.hx-tray').scrollIntoView({block: 'nearest', behavior: RM ? 'auto' : 'smooth'}); return; }
     if (a === 'replay') play();
   }
