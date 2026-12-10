@@ -274,6 +274,19 @@ def test_an_older_win_behind_many_pending_slips_still_asks(srv):
     assert got["ask"] is True and got["kind"] == "won" and got["slip_id"] == "oldwin", got
 
 
+def test_a_win_from_months_ago_behind_hundreds_of_newer_lost_slips_still_asks(srv):
+    """Owner 2026-12-10 "make sure it's previous won slips also": a member's whole slip history is read, so an old win behind
+    300 newer lost / pending slips asks, and a cold read of that history stays fast."""
+    now = datetime.now(timezone.utc)
+    seed("u1", "oldwin", ["hit", "push"], tracked=now - timedelta(days=90), settled=now - timedelta(days=89))
+    for i in range(300):
+        seed("u1", f"l{i:03d}", ["hit", "miss"] if i % 2 else ["hit", None], tracked=now - timedelta(days=80) + timedelta(minutes=i))
+    t = time.time()
+    got = ask(srv)
+    assert time.time() - t < 2.0
+    assert got["ask"] is True and got["kind"] == "won" and got["slip_id"] == "oldwin", got
+
+
 def test_any_failure_answers_no_ask_and_is_not_cached(srv, monkeypatch):
     seed("u1", "s1", ["hit", "hit"])
 
