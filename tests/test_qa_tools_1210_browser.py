@@ -129,6 +129,32 @@ def test_sportsbooks_page_lists_every_book_with_lines_and_opens_it(browser, env,
         c.close()
 
 
+
+def test_sportsbooks_page_drops_a_book_whose_count_is_only_kept(browser, env, monkeypatch):  # noqa: F811
+    """rel-1210b review (tools-2 x boards-3): a sportsbook whose feed went stale keeps its last good count under "books" and is named
+    under "kept"; its tile showed "625 NBA · 352 NFL" and opened an empty board. The tiles read the board pill's rule (bookCount): a
+    kept count is unknown, so the book has no tile until a fresh count returns."""
+    monkeypatch.setenv("SCOUT_UI_V3", "1")
+    monkeypatch.setenv("UI_NEXT", "1")
+    for k in ("SCOUT_BOOK_FANDUEL", "SCOUT_BOOK_BETRIVERS"):
+        monkeypatch.setenv(k, "1")
+    c = ctx(browser, env, DESK)
+    try:
+        doc = {**BOOK_LINES, "kept": {"betrivers": ["nba", "nfl"]}}
+        c.route("**/api/upgrade/book-lines", lambda r: r.fulfill(json=doc))
+        c.route("**/api/upgrade/book-board?**", lambda r: r.fulfill(json={"records": [], "feed": {"state": "ok", "at": "2026-12-10T04:00:00Z"}}))
+        p = opened(c, env, "/#/books")
+        strip = p.locator("#hub-books-strip:not([hidden])")
+        strip.wait_for(timeout=30000)
+        p.wait_for_timeout(500)
+        txt = strip.inner_text()
+        assert "FanDuel" in txt and "1,018 NBA · 322 NFL" in txt
+        assert "BetRivers" not in txt and "625" not in txt, txt
+        assert p.locator('[data-hub="book-open"][data-id="betrivers"]').count() == 0
+        assert not p.errors, p.errors
+    finally:
+        c.close()
+
 def impossible_doc():
     doc = market_doc(empty=True)
     for s in ("nba", "nfl"):

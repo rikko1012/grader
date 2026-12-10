@@ -58,3 +58,25 @@ def test_chosen_book_with_a_stale_feed_says_why_once(browser, env, sleeper, size
     finally:
         c.close()
 
+
+
+def test_by_game_on_a_chosen_stale_book_says_why(ctx, env, sleeper):  # noqa: F811
+    """rel-1210b review: By game on an extra book's tab said "2 games hidden by filters" (the All board's games) and no reason at all -
+    the banner steps aside while the board is empty and #hub-empty is not on screen in By game. Now By game says the book's own reason."""
+    import server
+    p = page(ctx, env)
+    lines_read(p, '/#all-sports')
+    p.wait_for_function(f"{SHOWN_BOOKS}.includes('sleeper')", timeout=20000)
+    in_sheet(p, '#hub-platform [data-hub="book"][data-id="sleeper"]').click(); close_sheet(p)
+    p.wait_for_function("[...document.querySelectorAll('#hub-rows tr[data-record]')].length===2", timeout=20000)
+    p.locator('#hub-board-section [data-hub="view"][data-id="games"]').click()
+    p.wait_for_function("!document.getElementById('hub-games-body').hidden && document.querySelectorAll('#hub-games-body .h-game-card').length>0", timeout=20000)
+    sleeper['at'] = time.time() - 3600
+    server._RESULTS.clear()
+    refresh(p)
+    p.wait_for_function("document.getElementById('hub-games-body').innerText.includes('freshness limit')", timeout=20000)
+    body = p.locator('#hub-games-body').inner_text()
+    assert 'until the next good read' in body and 'hidden by' not in body and 'Clear filters' not in body, body
+    assert 'freshness limit' not in p.locator('#hub-health').inner_text()          # said once
+    assert p.locator('#hub-platform [data-id="sleeper"]').get_attribute('aria-pressed') == 'true'
+    assert not p.errors, p.errors

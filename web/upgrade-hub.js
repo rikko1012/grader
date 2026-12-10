@@ -2448,7 +2448,13 @@ export function mount(C) {
     const games=new Map();
     list.forEach(r=>{const k=gameKey(r);if(!games.has(k))games.set(k,[]);games.get(k).push(r);});
     const ordered=[...games.entries()].sort((a,b)=>Date.parse(a[1][0].event.start_utc)-Date.parse(b[1][0].event.start_utc));
-    const hidden=!ordered.length&&!H.loading?new Set(currentLines().filter(r=>H.sport==='all'||r.sport===H.sport).map(gameKey)).size:0;
+    /* rel-1210b review: on an extra book's tab By game says the same reason the list view says (the banner above steps aside while the
+       board is empty, and #hub-empty is not on screen in By game): reading / stale / failing / empty, and it counts only THIS book's
+       games against the filters (tabLines), never the All board's */
+    const extra=isExtra(H.book)&&!ordered.length&&!H.loading,u=extra?extraUnready():null;
+    if(u){box.innerHTML=`<div class="h-empty"><b class="h-empty-title" role="status">${u.text}</b>${u.loading?'':u.none?'<button data-hub="book" data-id="all">Show all books</button>':'<button data-hub="refresh">Refresh</button>'}</div>`;return;}
+    const hidden=!ordered.length&&!H.loading?new Set(tabLines().filter(r=>H.sport==='all'||r.sport===H.sport).map(gameKey)).size:0;
+    if(extra&&!hidden){box.innerHTML=`<div class="h-empty"><b class="h-empty-title">${noLinesText()}</b><button data-hub="book" data-id="all">Show all books</button></div>`;return;}
     box.innerHTML=ordered.length?ordered.map(([k,rs])=>{const r=rs[0],players=new Set(rs.map(x=>x.player.key)),markets=new Set(rs.map(x=>x.market.stat)),books=new Set(rs.map(x=>x.offer.platform_label));return `<article class="h-game-card"><header><span class="h-eyebrow">${eventTag(r)}</span><time>${esc(when(r.event.start_utc))} ${countdownHtml(r)}</time></header><h2>${esc(r.event.label)}</h2><p>${plural(players.size,'player')} · ${plural(markets.size,'market')} · ${plural(rs.length,'line')}</p><div class="h-game-books">${[...books].map(b=>`<span>${esc(b)}</span>`).join('')}</div><button data-hub="game-board" data-id="${esc(k)}">Show this game's props <span aria-hidden="true">→</span></button></article>`;}).join('')
       :H.loading?'<div class="h-empty"><b class="h-empty-title">Loading games…</b></div>'
       :hidden?`<div class="h-empty"><b class="h-empty-title">${hidden} ${hidden===1?'game':'games'} hidden by filters</b><button data-hub="clear-filters">Clear filters</button></div>`
@@ -2495,8 +2501,10 @@ export function mount(C) {
      leads the page with its server count per sport (book-lines, the same counts the board's toggle reads); a book counted 0 or not
      counted yet is left off (never an empty tab). Opening one shows the board on that book, exactly as its toggle does. */
   function sportsbookCounts(){
+    /* rel-1210b review: bookCount, the board pill's rule (boards-3) - a count the server only KEPT (stale / failing feed) or no longer
+       sends is unknown, so a stale book shows no tile with its old number over an empty board */
     return (EXTRA||[]).filter(x=>x.kind==='sportsbook').map(x=>{
-      const by=allowed().filter(s=>x.sports.includes(s)).map(s=>[s,H.bookLines?.[x.id]?.[s]]).filter(([,n])=>Number.isInteger(n)&&n>0);
+      const by=allowed().filter(s=>x.sports.includes(s)).map(s=>[s,bookCount(x.id,s)]).filter(([,n])=>Number.isInteger(n)&&n>0);
       return {id:x.id,label:x.label,by,n:by.reduce((a,[,n])=>a+n,0)};
     }).filter(b=>b.n>0);
   }
