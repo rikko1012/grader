@@ -688,6 +688,8 @@ def ops():
             "settle_stages": settle_stages(), "settle_post_stages": settle_stages("settle_post_stages.json"),
             "results_ledger_stages": settle_stages("results_ledger_stages.json"),
             "sheets_stages": sheets_stages(),
+            # results-public job (rc-1): its steps + results_cache {partial, chunks_done, chunks_total, ...}
+            "results_stages": settle_stages("results_stages.json"),
             "grades_daily": settle_stages("model/daily_state.json"),
             "forward_leagues": settle_stages("model/api/forward_leagues.json"),     # fo-1: per-league forward stamps
             "learning_state": settle_stages("model/learning_state.json"),

@@ -225,8 +225,11 @@ def test_a_fill_stopped_by_its_budget_keeps_the_last_file_and_resumes(season, mo
         if not res.get("partial"):
             break
         assert res["ok"] and rp.path().read_bytes() == b"last good file"     # a partial run never writes the file
+        assert res["results_cache"]["partial"] is True and res["results_cache"]["chunks_total"] == 6
+        assert res["results_cache"]["chunks_done"] == runs                    # one more chunk ready per run
         assert runs < 10
     assert runs == 6 and _files() == old
+    assert res["results_cache"]["partial"] is False and res["results_cache"]["chunks_done"] == 6
 
 
 def test_a_corrupt_cache_file_is_rebuilt(season, monkeypatch):
@@ -336,3 +339,248 @@ def test_an_unreadable_kept_reduction_falls_back_to_the_stream_and_is_read_again
     _same(monkeypatch, reads=3)                         # NBA from the full stream (3 chunk reads), NFL from the cache
     _same(monkeypatch, reads=1)                         # the dropped chunk is read again, once
     _same(monkeypatch, reads=0)
+
+
+# --------------------------------------------------------------------- review 2026-12-10 (PR #187): degraded archive reads
+def _entries():
+    import sqlite3
+    c = sqlite3.connect(str(rc.path()))
+    try:
+        return c.execute("SELECT COUNT(*) FROM entry").fetchone()[0], c.execute("SELECT COUNT(*) FROM fid").fetchone()[0]
+    finally:
+        c.close()
+
+
+@pytest.fixture
+def archived(season):
+    """The season with its cold offers moved to the archive (arch-2 index): forecasts link to archived offers, so the
+    chunk read goes through archive.identities_by_record_id / store.get -> archive._has_tables / _has2."""
+    from datetime import datetime, timezone
+    from sports import archive
+    with store.opened() as con:
+        out = archive.run_pass(con, now=datetime(2026, 11, 20, tzinfo=timezone.utc))
+        assert out["error"] is None and out["rows"] > 1000, out
+        assert con.execute("SELECT COUNT(*) FROM arch_revs").fetchone()[0] > 1000
+        assert con.execute("SELECT COUNT(*) FROM archive_rows").fetchone()[0] == 0     # arch-2 only: _has2 decides
+    return season
+
+
+def _swallowing(con):
+    """archive._has_tables / _has2's own shape when their sqlite_master lookup fails: sqlite3.Error -> 'no archive'."""
+    import sqlite3
+    try:
+        raise sqlite3.OperationalError("disk I/O error")
+    except sqlite3.Error:
+        return False
+
+
+@pytest.mark.parametrize("helper", ["_has_tables", "_has2"])
+def test_a_swallowed_archive_lookup_error_is_never_cached(archived, monkeypatch, helper):
+    from sports import archive
+    monkeypatch.setattr(rc, "_code", lambda: "fixed")   # the helper is hashed: only the degraded read may decide here
+    _, healthy = _build(monkeypatch, cache=False)
+    real = getattr(archive, helper)
+    monkeypatch.setattr(archive, helper, _swallowing)
+    _, degraded, n_read = _same(monkeypatch)            # this run = the full build under the same error, byte for byte
+    assert n_read == 6 and degraded != healthy          # the error really drops forecasts from the record
+    assert _entries() == (0, 0)                         # ... and nothing of it was kept
+    monkeypatch.setattr(archive, helper, real)
+    _, new, _ = _same(monkeypatch, reads=6)             # the next healthy run reads every chunk again
+    assert new == healthy
+    assert _entries()[0] == 6
+    _same(monkeypatch, reads=0)
+
+
+def test_an_archive_view_lost_when_the_store_opened_is_never_cached(archived, monkeypatch):
+    """archive.install swallows sqlite3.Error at connect: records_all = the hot table only (store.get -> None for every
+    archived offer). No helper fails during the chunk read, so the view itself is checked."""
+    from sports import archive
+    monkeypatch.setenv("SPORTS_PP_ONESIDED", "1")       # one_sided_forecast reads offers through store.get
+    monkeypatch.setattr(rc, "_code", lambda: "fixed")
+    _, healthy = _build(monkeypatch, cache=False)
+    real = archive.install
+
+    def hot_only(con, db_path=None):
+        con.execute("CREATE TEMP VIEW IF NOT EXISTS records_all AS SELECT * FROM main.records")
+        con.execute("CREATE TEMP VIEW IF NOT EXISTS records_meta_all AS SELECT * FROM main.records")
+        return False
+    monkeypatch.setattr(archive, "install", hot_only)
+    _same(monkeypatch)
+    assert _entries() == (0, 0)
+    monkeypatch.setattr(archive, "install", real)
+    _, new, _ = _same(monkeypatch, reads=6)
+    assert new == healthy
+    _same(monkeypatch, reads=0)
+
+
+def test_archive_helpers_answer_the_same_outside_and_inside_a_chunk_read(archived):
+    """The wrappers only note: same answers, and another caller (no chunk read in progress) notes nothing."""
+    from sports import archive
+    real = (archive._has_tables, archive._has2, store.get)
+    with store.opened(read_only=True) as con:
+        before = (archive._has_tables(con), archive._has2(con))
+        with rc._watch_reads() as failed:
+            assert archive._has2 is not real[1]
+            assert (archive._has_tables(con), archive._has2(con)) == before
+            assert failed == []
+            tok = rc._NOTE.set(None)                    # another thread: no chunk read of its own
+            assert archive._has2(con) == before[1]
+            rc._NOTE.reset(tok)
+        assert (archive._has_tables, archive._has2, store.get) == real      # the real functions are back
+
+
+# ----------------------------------------------------------------------------- review: the code hash (what it covers)
+def test_editing_league_block_tail_reads_nothing_editing_a_reducing_function_rereads_all(season, monkeypatch):
+    _same(monkeypatch)
+    lb, hh, mr = rp.league_block, rp._feed_head_to_head, rp._model_rank
+    monkeypatch.setattr(rp, "league_block", lambda *a, **k: lb(*a, **k))
+    monkeypatch.setattr(rp, "_feed_head_to_head", lambda *a, **k: hh(*a, **k))
+    monkeypatch.setattr(rp, "_model_rank", lambda *a, **k: mr(*a, **k))
+    _same(monkeypatch, reads=0)                         # league_block's tail runs on the assembled tables every build
+    cl = rp._closeness
+    monkeypatch.setattr(rp, "_closeness", lambda *a, **k: cl(*a, **k))
+    _same(monkeypatch, reads=6)                         # a reducing function: every chunk again
+    _same(monkeypatch, reads=0)
+
+
+@pytest.mark.parametrize("name,hashed", [
+    ("sports.results_public._spill_rows", True), ("sports.results_public._rows_from", True),
+    ("sports.snapshots.one_sided_forecast", True), ("sports.snapshots.settled_forecast_links", True),
+    ("sports.archive._has_tables", True), ("sports.archive._archived_rid", True),
+    ("sports.archive.identities_by_record_id", True), ("sports.model.shown.as_shown_many", True),
+    ("sports.settlement.at_line", True), ("sports.capabilities.is_one_sided", True),
+    ("sports.results_cache.reduce_rows", True),
+    ("sports.results_public.league_block", False), ("sports.results_public._feed_head_to_head", False),
+    ("sports.results_public.build", False), ("sports.results_public.summarize", False),
+    ("sports.settlement.record", False), ("sports.archive.run_pass", False), ("sports.model.shown.record", False),
+])
+def test_code_hash_moves_only_with_the_functions_a_chunk_read_runs(monkeypatch, name, hashed):
+    base = rc._code()
+    real = rc._source
+    monkeypatch.setattr(rc, "_source", lambda o: real(o) + ("# edited" if f"{o.__module__}.{o.__qualname__}" == name
+                                                            else ""))
+    assert (rc._code() != base) is hashed
+
+
+def test_every_function_a_chunk_read_runs_is_in_the_code_hash(archived, monkeypatch):
+    """Backstop for _hashed(): trace every sports function a chunk read + reduction executes (archive, one-sided rule,
+    latest line, nba8, shown rows all on) - each is hashed itself, inside a hashed function / class, or in a whole file."""
+    import inspect
+    import sys
+    from pathlib import Path
+    for k, v in (("SPORTS_PP_ONESIDED", "1"), ("SPORTS_PP_ONESIDED_FROM", "2026-10-21T00:00:00Z"),
+                 ("SPORTS_LATEST_LINE", "1"), ("NBA_STATS8", "1")):
+        monkeypatch.setenv(k, v)
+    objs, _consts, files = rc._hashed()
+    covered = {(str(Path(inspect.getsourcefile(inspect.unwrap(o))).resolve()), o.__qualname__) for o in objs}
+    whole = {str(Path(f).resolve()) for f in files}
+    pkg = Path(rc.__file__).resolve().parent
+    seen = set()
+
+    def prof(frame, ev, _arg):
+        if ev == "call":
+            f = Path(frame.f_code.co_filename)
+            if f.is_absolute() and pkg in f.resolve().parents and "tests" not in f.parts:
+                seen.add((str(f.resolve()), frame.f_code.co_qualname))
+    real = rc._read_chunk
+
+    def traced(*a, **k):
+        sys.setprofile(prof)
+        try:
+            return real(*a, **k)
+        finally:
+            sys.setprofile(None)
+    monkeypatch.setattr(rc, "_code", lambda: "fixed")
+    monkeypatch.setattr(rc, "_read_chunk", traced)
+    _same(monkeypatch, reads=6)
+    assert len(seen) > 40
+    missing = []
+    for f, q in sorted(seen):
+        top = q.split(".<locals>")[0]
+        if f in whole or (f, top) in covered or (f, top.split(".")[0]) in covered:
+            continue
+        missing.append((f, q))
+    assert not missing, missing
+
+
+def test_every_module_constant_the_hashed_code_reads_is_hashed():
+    """Backstop for _hashed()'s constants: every module-level value (not a function / class / module) a hashed function
+    loads as a global is listed, except process state that never changes a reduction."""
+    import dis
+    import inspect
+    import types
+    objs, consts, _files = rc._hashed()
+    listed = {(m.__name__, n) for m, ns in consts for n in ns}
+    state = {("sports.archive", "FILES"),            # the file LRU instance (its class _Files is hashed)
+             ("sports.archive", "LRU_BYTES"), ("sports.archive", "PREFIX_CAPS"),     # LRU sizes: memory, not content
+             ("sports.results_cache", "_MEM"), ("sports.results_cache", "_NOTE"),   # this run's state
+             ("sports.results_cache", "__name__")}
+
+    def codes(c):
+        yield c
+        for k in c.co_consts:
+            if isinstance(k, types.CodeType):
+                yield from codes(k)
+
+    def funcs(o):
+        if inspect.isclass(o):
+            for v in vars(o).values():
+                v = getattr(v, "__func__", v)
+                if inspect.isfunction(v):
+                    yield v
+        else:
+            yield inspect.unwrap(o)
+    missing = []
+    for o in objs:
+        for f in funcs(o):
+            g = f.__globals__
+            for c in codes(f.__code__):
+                for ins in dis.get_instructions(c):
+                    if ins.opname != "LOAD_GLOBAL" or ins.argval not in g:
+                        continue
+                    v = g[ins.argval]
+                    if inspect.ismodule(v) or inspect.isclass(v) or callable(v):
+                        continue
+                    if (g["__name__"], ins.argval) not in listed | state:
+                        missing.append((g["__name__"], f.__qualname__, ins.argval))
+    assert not missing, missing
+
+
+# ------------------------------------------------------------------- review: shown / shown_cf rows edited in place
+def test_an_in_place_edit_of_a_shown_chance_or_fallback_mark_is_seen(season, monkeypatch):
+    """shown / shown_cf have no update trigger (only shown_as does): an in-place UPDATE keeps the rowid triple, the
+    content check sees it."""
+    import sqlite3
+    _same(monkeypatch)
+    c = sqlite3.connect(str(shown.path()))
+    c.execute("UPDATE shown SET p_over = p_over - 0.05, p_under = p_under + 0.05 WHERE rowid = (SELECT MIN(rowid) "
+              "FROM shown)")
+    c.commit()
+    _same(monkeypatch, reads=1)
+    _same(monkeypatch, reads=0)
+    c.execute("UPDATE shown_cf SET why = 'edited' WHERE rowid = (SELECT MIN(rowid) FROM shown_cf)")
+    c.commit()
+    c.close()
+    _same(monkeypatch, reads=1)
+    _same(monkeypatch, reads=0)
+
+
+# ------------------------------------------------------------------------- review: partial runs visible on admin ops
+def test_a_partial_run_is_visible_in_results_stages_and_admin_ops(season, monkeypatch):
+    from sports import service, sheets
+    monkeypatch.setenv("SPORTS_INGEST", "1")
+    monkeypatch.setenv("SPORTS_RESULTS_CACHE_BUDGET_S", "0")          # one chunk per run
+    rp.path().parent.mkdir(parents=True, exist_ok=True)
+    rp.path().write_bytes(b"last good file")
+    out = sheets.main(["build", "nba", "nfl", "--only", "results", "--force"])
+    assert out["results"]["ok"] and out["results"]["partial"]
+    doc = json.loads((config.DATA_DIR / "results_stages.json").read_text())
+    rcs = doc["last_ok"]["results_cache"]
+    assert rcs["partial"] is True and rcs["chunks_done"] == 1 and rcs["chunks_total"] == 6 and rcs["chunks_read"] == 1
+    assert service.ops()["results_stages"]["last_ok"]["results_cache"] == rcs
+    assert rp.path().read_bytes() == b"last good file"
+    monkeypatch.setenv("SPORTS_RESULTS_CACHE_BUDGET_S", "600")
+    sheets.main(["build", "nba", "nfl", "--only", "results", "--force"])
+    rcs = json.loads((config.DATA_DIR / "results_stages.json").read_text())["last_ok"]["results_cache"]
+    assert rcs["partial"] is False and rcs["chunks_done"] == rcs["chunks_total"] == 6 and rcs["chunks_read"] == 5
+    assert rp.path().read_bytes() != b"last good file"

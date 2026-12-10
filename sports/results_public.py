@@ -826,10 +826,12 @@ def build(con, now=None, base=None):
     t0 = time.time()
     now = now or now_utc()
     from . import results_cache
+    rc_state = {}
     if results_cache.on():                              # rc-1: per-chunk reductions first, within a time budget
         fill = results_cache.fill(con)
+        rc_state = {"results_cache": fill.get("results_cache")}     # partial / chunks done of total (admin ops)
         if not fill["complete"]:                        # cold cache: progress is kept, the last file stays as it is
-            return {"ok": True, "partial": True, "build_s": round(time.time() - t0, 2), "cache": fill}
+            return {"ok": True, "partial": True, "build_s": round(time.time() - t0, 2), "cache": fill, **rc_state}
     leagues = {}
     mvp = None
     for lg in snapshots.LEAGUES:                        # one league at a time: its rows are freed before the next
@@ -853,7 +855,7 @@ def build(con, now=None, base=None):
     size = snapshots._write(path(base), doc)
     write_mv_record_preview(mvp, now, base)             # admin-only file beside it; never in results_public.json
     return {"ok": True, "bytes": size, "build_s": round(time.time() - t0, 2),
-            **{lg: leagues[lg]["gate"]["text"] for lg in leagues}}
+            **{lg: leagues[lg]["gate"]["text"] for lg in leagues}, **rc_state}
 
 
 def _league(con, lg, now, mv_preview=None):

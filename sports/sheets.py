@@ -311,7 +311,7 @@ class Stages:
     `current` is this run (finished false after a kill), `last_ok` the last run that finished."""
 
     def __init__(self, path):
-        self.path, self.t0, self.steps = path, time.time(), []
+        self.path, self.t0, self.steps, self.notes = path, time.time(), [], {}
         try:
             self.last_ok = json.loads(path.read_text(encoding="utf-8")).get("last_ok")
         except (OSError, ValueError):
@@ -320,7 +320,7 @@ class Stages:
 
     def _save(self, step, finished):
         cur = {"started_at": self.started, "step": step, "finished": finished, "ran_s": round(time.time() - self.t0, 1),
-               "steps": self.steps, "rss_mb": _rss_mb()}
+               "steps": self.steps, "rss_mb": _rss_mb(), **self.notes}
         doc = {"current": cur, "last_ok": cur if finished else self.last_ok}
         try:
             self.path.write_text(json.dumps(doc), encoding="utf-8")
@@ -333,6 +333,10 @@ class Stages:
         out = fn()
         self.steps = self.steps + [[name, round(time.time() - t, 1), _rss_mb()]]
         return out
+
+    def note(self, key, value):
+        """A small fact about this run kept beside its steps (e.g. results_cache: partial / chunks done of total)."""
+        self.notes[key] = value
 
     def done(self):
         self._save(None, True)
@@ -376,6 +380,10 @@ def main(argv=None):
                                   for lg in a.leagues}
             if a.only == "results" or (a.only is None and not a.skip_results):
                 out["results"] = st.run("results", lambda: _public_results(con, force=a.force))
+                if isinstance(out["results"], dict) and out["results"].get("results_cache") is not None:
+                    # rc-1: a partial run (the cache fill ran out of budget, no file written, exit 0) is visible in
+                    # results_stages.json -> admin ops "results_stages"
+                    st.note("results_cache", out["results"]["results_cache"])
     st.done()
     print(json.dumps(out, indent=1, default=str))
     return out
