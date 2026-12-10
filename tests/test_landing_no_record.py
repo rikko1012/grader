@@ -117,7 +117,7 @@ def test_the_record_route_and_member_nav_stay(srv, monkeypatch):
     assert callable(landing_v3.record_key) and callable(landing_v3._record_compute)     # /admin/post_drafts.json reads through them
     shell = (server.WEB / "v3" / "shell.js").read_text(encoding="utf-8")
     hub = server.web_file("upgrade-hub.js").decode("utf-8")
-    assert "Record" in hub and "['record', 'Record', 'record', '#/record']" in shell
+    assert "Record" in hub and "['record', 'Public Record', 'record', '#/record']" in shell
 
 
 def test_a_landing_v3_failure_serves_the_last_good_v3_page(srv, monkeypatch):

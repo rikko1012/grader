@@ -67,11 +67,11 @@ def generate(p, env, slips=2):
 def reopen(p, env):
     p.goto(env.url + "/#/slips?tab=build")
     p.reload()
-    p.wait_for_selector('#hub-generated .h-generated-card', timeout=30000)
+    p.wait_for_selector('#hub-generated .h-generated-card', timeout=30000, state="attached")   # a historical batch is folded
 
 
 def head_state(p):
-    return p.locator('#hub-generated .h-batch-head .h-batch-state').inner_text().strip()
+    return p.locator('#hub-generated .h-batch-head .h-batch-state').text_content().strip()   # also inside a folded batch
 
 
 def count_rechecks(p):
@@ -121,18 +121,25 @@ def test_saved_batch_with_started_legs_reads_historical(browser, env, monkeypatc
         legs = p.locator('#hub-generated .h-generated-card li')
         assert p.locator('#hub-generated .h-leg-state[data-state=started]').count() == legs.count()
         assert p.locator('#hub-generated .h-gen-at').count() == legs.count()
-        assert "All-hit chance at generation" in p.locator('#hub-generated .h-batch-range').first.inner_text()
+        assert "All-hit chance at generation" in p.locator('#hub-generated .h-batch-range').first.text_content()
         for b in p.locator('#hub-generated .h-generated-card footer [data-hub=use-generated], #hub-generated .h-generated-card footer [data-hub=open-generated]').all():
             assert b.is_disabled()
             reason = p.locator('#' + b.get_attribute('aria-describedby'))
-            assert "has started" in reason.inner_text() and "cannot be opened" in reason.inner_text()
+            assert "has started" in reason.text_content() and "cannot be opened" in reason.text_content()
         p.locator('#hub-generated [data-hub=use-generated]').first.dispatch_event('click')         # even a forced press sends nothing
         p.wait_for_timeout(300)
         assert seen == []
         assert p.locator('#hub-generated .h-batch-status [data-hub=fresh-batch]').is_visible()
         assert state(p)["studio"]["slips"] == studio["slips"]                                      # kept, never deleted
+        # audit-ev-1210: the expired batch folds under the generation controls (its status and fresh batch stay out); one tap opens it
+        fold = p.locator('#hub-generated details.h-batch-old')
+        assert fold.count() == 1 and fold.get_attribute('open') is None
+        assert 'Earlier batch' in fold.locator(':scope > summary').inner_text() and 'every game has started' in fold.locator(':scope > summary').inner_text()
+        assert not p.locator('#hub-generated .h-generated-card').first.is_visible()
         no_h_scroll(p)
         shot(p, f"after-historical-{theme}")
+        fold.locator(':scope > summary').click()
+        assert fold.get_attribute('open') is not None and p.locator('#hub-generated .h-generated-card').first.is_visible()
         p.locator('#hub-generated .h-generated-card').first.scroll_into_view_if_needed()
         shot(p, f"after-historical-card-{theme}")
         assert not p.errors, p.errors

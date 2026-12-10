@@ -64,7 +64,7 @@ const src = fs.readFileSync(process.argv[1], "utf8").replace(/\r\n/g, "\n");
 const cases = JSON.parse(process.argv[2]);
 function block(start, end) { const i = src.indexOf(start); if (i < 0) throw new Error("no " + start); const j = src.indexOf(end, i); return src.slice(i, j + end.length); }
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
-const code = block("  function age(iso) {", "\n  }\n") + block("  function summaryHtml(r, doc) {", "\n  }\n");
+const code = block("  function age(iso) {", "\n  }\n") + block("  var STALE_DAYS", ";") + block("  function historyThrough(doc) {", "\n  }\n") + block("  function summaryHtml(r, doc) {", "\n  }\n");
 const make = new Function("esc", "sampleInfo", "unitOf", "inputsOf", "series", "SCOPE_NOTE",
                           code + "\nreturn summaryHtml;");
 const summaryHtml = make(esc, () => ({model: {n: 12, unit: "games"}}), () => "games", () => null, () => [], {});

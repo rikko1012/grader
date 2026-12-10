@@ -1641,3 +1641,8 @@ section.h-odds{min-width:0;margin:0 0 16px}
 #u-hub .h-dota-eff.down{color:#a1b0c3}
 #u-hub .h-dota-cell .h-direction-options b{color:#9cc4ff}
 #u-hub #hub-table .h-dota-cell .h-scout-grade{margin-left:6px}   /* the shared gap:0 rule would glue the label to the chance */
+/* audit-ev-1210: an expired (historical) batch folds under the generation controls; its status line and Generate a fresh batch stay out */
+#u-hub .h-batch-old{margin:8px 0 0}
+#u-hub .h-batch-old>summary{min-height:44px;display:flex;align-items:center;flex-wrap:wrap;gap:4px 6px;cursor:pointer;padding:8px 12px;border:1px dashed var(--u-line,rgba(127,127,127,.4));border-radius:10px;color:var(--u-muted,inherit)}
+#u-hub .h-batch-old>summary b{color:var(--u-text,inherit)}
+#u-hub .h-batch-old[open]>summary{margin-bottom:10px}

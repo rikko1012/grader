@@ -346,6 +346,15 @@ function readyEmpty(ev, d, app, at) {
   const priced = byApp && typeof byApp[d.app] === 'number' ? byApp[d.app] : null;
   const where = S.f.sport !== 'all' ? ' in ' + esc(C.SPORTS[S.f.sport] || S.f.sport) : '';
   const checked = `${priced != null ? `Checked ${priced.toLocaleString()} priced ${esc(app)} legs` : 'Checked the priced legs'}${ev.books && ev.books.length ? ' at ' + esc(ev.books.join(', ')) : ''}${at ? ' · ' + esc(at) : ''}.`;
+  const withEl = mine.filter(e => e.eligibility && e.eligibility.supported && e.positive_legs > 0);
+  if (S.f.sport === 'all' && withEl.length && withEl.length === mine.filter(e => e.positive_legs > 0).length) {
+    const miss = e => Math.max(0, e.n - e.eligibility.supported.games);
+    const e = withEl.slice().sort((a, b) => miss(a) - miss(b) || b.n - a.n)[0], sc = e.eligibility;
+    const why = eligShort(sc, e.n, 1, true, app) || e.shortage || 'No slip could be formed from these legs on this pass; Grader tries again within a minute.';
+    return `<div class="ev-state ev-short" role="status"><b>Not enough eligible legs for these entries</b>`
+      + `<p>Closest: ${esc(e.entry_label)} ${e.n}-pick. ${esc(availText(sc))}. ${esc(why)}</p>`
+      + `<p>${checked} New slips appear here as prices change.</p></div>`;
+  }
   const short = mine.filter(e => typeof e.needed === 'number' && e.needed > 0 && e.positive_legs > 0).sort((a, b) => a.needed - b.needed || b.n - a.n);
   if (S.f.sport === 'all' && short.length) {
     const e = short[0], games = typeof e.games === 'number' ? e.games : null;
@@ -354,7 +363,7 @@ function readyEmpty(ev, d, app, at) {
       + `<p>${checked} New slips appear here as prices change.</p></div>`;
   }
   if (mine.length && mine.every(e => e.positive_legs === 0))
-    return `<p class="ev-state" role="status"><b>No ${esc(app)} leg beats an entry right now.</b> ${checked} New slips appear here as prices change.</p>`;
+    return `<p class="ev-state" role="status">${freshHtml('none', {at: Date.parse(ev.as_of), source: 'ready slips', html: `No ${esc(app)} leg beats an entry right now. ${checked} New slips appear here as prices change.`})}</p>`;
   return `<p class="ev-state" role="status">No ${esc(app)} slip can be built right now from legs that beat each entry${where}. ${checked} New slips appear here as prices change.</p>`;
 }
 function autoFind(id) {
@@ -391,8 +400,77 @@ function shortNote(d, sports) {
   if (g == null || !d.n || g >= d.n) return '';
   return `${g} ${g === 1 ? 'game has' : 'games have'} a leg that beats this ${d.n}-pick entry; ${d.n - g} more eligible ${d.n - g === 1 ? 'leg' : 'legs'} needed, each from a different game.`;
 }
+/* audit-ev-1210: ONE eligibility breakdown (server ev_eligibility.py, sent as d.eligibility per Sport scope and on each ready-slip
+   entry) behind the rows note, the ready-slip empty state and Generate: priced -> beats the entry -> can go in a slip -> one per
+   game -> no-repeat allocation. The page only words it; nothing here picks or changes a leg. The words match ev_eligibility.shortage. */
+const pl = (n, one, many) => `${Number(n).toLocaleString()} ${n === 1 ? one : (many || one + 's')}`;
+const appName = d => d.app_label || (d.app === 'prizepicks' ? 'PrizePicks' : 'Underdog');
+function eligScope(d) {
+  const e = d && d.eligibility;
+  if (!e || typeof e !== 'object') return null;
+  const sc = S.f.sport === 'all' ? e.all : e[S.f.sport];
+  return sc && sc.supported && sc.priced && sc.positive ? sc : null;
+}
+const availText = sc => `${pl(sc.supported.legs, 'leg')} · ${pl(sc.supported.games, 'game')} available`;
+function eligShort(sc, size, count, noRep, app) {
+  const s = sc.supported, p = sc.priced, v = sc.positive;
+  if (!s.legs) {
+    if (!p.legs) return `No ${app} leg has a current book price right now.`;
+    if (!v.legs) return `No ${app} leg beats this entry right now (${pl(p.legs, 'priced leg')} checked).`;
+    return `${pl(v.legs, 'leg')} ${v.legs === 1 ? 'beats' : 'beat'} this entry, but none can go in a ${app} slip right now (started, held, or not on the app's standard line).`;
+  }
+  if (s.games < size) return `A ${size}-pick entry needs ${size} different games; ${pl(s.games, 'game')} ${s.games === 1 ? 'has' : 'have'} a qualifying leg.`
+    + (sc.largest_n ? ` The largest entry that can be filled is ${sc.largest_n}-pick.` : '');
+  const fill = noRep ? sc.slips_no_repeat : sc.slips_repeat;
+  if (typeof fill === 'number' && fill < count) return `${fill} of ${pl(count, 'slip')} can be filled at ${size} picks${noRep ? ' without repeat props' : ''}.`;
+  return '';
+}
+/* the largest entry of this app the legs can fill (the same entry type first); offered as a button, never switched silently */
+function fitEntry(d, sc) {
+  if (!sc || !sc.largest_n || sc.supported.games >= d.n) return null;
+  const es = (d.options.entries || []).filter(e => e.app === d.app && e.n === sc.largest_n);
+  return es.find(e => e.entry === d.entry) || es[0] || null;
+}
+function eligStages(d, sc) {
+  const app = esc(appName(d)), p = sc.priced, v = sc.positive, s = sc.supported, many = n => n >= 12 ? ' or more' : '';
+  return `<details class="ev-elig"><summary>How this count is made</summary><ol>`
+    + `<li>Priced on ${app}: ${pl(p.legs, 'leg')} · ${pl(p.games, 'game')}</li>`
+    + `<li>Beat this ${esc(ENTRY[d.entry] || d.entry)} ${esc(d.n)}-pick entry: ${pl(v.legs, 'leg')} · ${pl(v.games, 'game')}</li>`
+    + `<li>Can go in a slip (open, the app's standard line, book prices inside the age rule): ${pl(s.legs, 'leg')} · ${pl(s.games, 'game')}</li>`
+    + `<li>One leg per game and player: up to ${pl(sc.max_picks, 'pick')} in one slip</li>`
+    + `<li>${noRepeats ? `No repeat props: ${pl(sc.slips_no_repeat, 'full slip')}${many(sc.slips_no_repeat)}` : `Repeats allowed: ${pl(sc.slips_repeat, 'different slip')}${many(sc.slips_repeat)}`} at ${esc(d.n)} picks</li></ol></details>`;
+}
+function eligHtml(d) {
+  const sc = eligScope(d);
+  if (!sc) return '';
+  const short = eligShort(sc, d.n, slipCount, noRepeats, appName(d)), fit = fitEntry(d, sc);
+  const fill = noRepeats ? sc.slips_no_repeat : sc.slips_repeat, opt = [1, 2, 4, 8, 12].filter(n => n <= fill).pop();
+  const btn = fit ? ` <button class="ev-link" data-ev="fit" data-id="${esc(fit.entry + '-' + fit.n)}">Use ${esc(ENTRY[fit.entry] || fit.entry)} ${esc(fit.n)}-pick</button>`
+    : sc.supported.games >= d.n && opt && opt < slipCount ? ` <button class="ev-link" data-ev="fit-count" data-id="${opt}">Ask for ${pl(opt, 'slip')}</button>` : '';
+  return `<div class="ev-avail" role="status"><p><b>${esc(availText(sc))}</b>${short ? ' ' + esc(short) : ''}${btn}</p>${eligStages(d, sc)}</div>`;
+}
+/* audit-ev-1210: one freshness language with Arbitrage and Moneylines (the hub's freshState): prices too old / no qualifying edge
+   right now / no games. A page opened without the hub's helper still says the sentence. */
+const freshHtml = (kind, o) => C.fresh ? C.fresh(kind, o) : (o.html != null ? o.html : esc(o.detail || ''));
+const sourceAt = (d, age) => typeof age === 'number' && Number.isFinite(Date.parse(d.as_of)) ? Date.parse(d.as_of) - age * 1000 : null;
+function emptyRows(d, live, aged) {
+  const app = appName(d), f = d.freshness || {}, hid = d.hidden || {}, by = hid.by || {};
+  if (!d.rows_total) {
+    if (by.stale && by.stale === hid.count)
+      return freshHtml('stale', {at: sourceAt(d, f.stale_newest_age_s), source: 'book prices', detail: `${pl(by.stale, `${app} leg`)} ${by.stale === 1 ? 'has' : 'have'} only book prices older than their limit.`});
+    if (!hid.count && !d.model_only_total) return freshHtml('no_games', {detail: `No ${app} leg is open for the sports on this page right now.`});
+    return null;
+  }
+  if (!live.length && aged) {
+    const ages = d.rows.flatMap(r => (r.sources || []).map(x => x.age_s)).filter(x => typeof x === 'number');
+    return freshHtml('stale', {at: sourceAt(d, ages.length ? Math.min(...ages) : null), source: 'book prices', detail: `${pl(aged, `${app} leg`)} had book prices that passed their age limit since the last check.`});
+  }
+  if (S.f.evOnly && !clientFiltered() && !live.some(r => typeof r.ev === 'number' && r.ev > 0))
+    return freshHtml('none', {at: sourceAt(d, f.newest_age_s), source: 'book prices', detail: `No leg beats the entry right now (${pl(live.length, 'priced leg')} checked).`});
+  return null;
+}
 function generatorHtml() {
-  return `<section class="ev-bar" aria-label="Generate EV slips"><label>Slips<select id="ev-slip-count">${[1,2,4,8,12].map(n=>`<option value="${n}"${n===slipCount?' selected':''}>${n===1?'1 slip':n+' slips'}</option>`).join('')}</select></label><label><input type="checkbox" id="ev-no-repeats"${noRepeats?' checked':''}> No repeat props</label><button data-ev="generate"${generating||S.loading||S.error||!S.doc?' disabled':''}>${generating?'Checking slips…':'Generate EV slips'}</button><p>Uses this app, entry size, sport and book settings. Only positive-EV standard lines that meet the entry rules; different players and games in each slip.</p><p role="status">${esc(generateMessage)}</p></section>`;
+  return `<section class="ev-bar" aria-label="Generate EV slips"><label>Slips<select id="ev-slip-count">${[1,2,4,8,12].map(n=>`<option value="${n}"${n===slipCount?' selected':''}>${n===1?'1 slip':n+' slips'}</option>`).join('')}</select></label><label><input type="checkbox" id="ev-no-repeats"${noRepeats?' checked':''}> No repeat props</label>${S.doc?eligHtml(S.doc):''}<button data-ev="generate"${generating||S.loading||S.error||!S.doc?' disabled':''}>${generating?'Checking slips…':'Generate EV slips'}</button><p>Uses this app, entry size, sport and book settings. Only positive-EV standard lines that meet the entry rules; different players and games in each slip.</p><p role="status">${esc(generateMessage)}</p></section>`;
 }
 function paintBox() {
   const d = S.doc;
@@ -419,9 +497,9 @@ function paintBox() {
     + generatedHtml()
     + `<section aria-label="Market priced legs"><div class="ev-quick"><button data-ev="evonly" aria-pressed="${S.f.evOnly}">Only picks that beat the entry</button>${S.f.evOnly ? '<span>Turn off to explore every priced line.</span>' : '<span>All priced lines, including those below break-even.</span>'}</div><h3>Market priced <small>${rows.length} of ${d.rows_total} legs${S.f.evOnly ? ' · only picks that beat the entry' : ''}</small></h3>`
     + (aged ? `<p class="ev-banner" role="status">${aged} ${aged === 1 ? 'leg is' : 'legs are'} hidden: ${aged === 1 ? 'its' : 'their'} book prices passed their age limit since the last check. Use Refresh for current prices.</p>` : '')
-    + (rows.length && S.f.evOnly && !clientFiltered() ? (n => n ? `<p class="ev-banner ev-short-note">Not enough eligible legs for this entry: ${esc(n)}</p>` : '')(shortNote(d)) : '')
+    + (rows.length && S.f.evOnly && !clientFiltered() ? (n => n ? `<p class="ev-banner ev-short-note">Not enough eligible legs for this entry: ${esc(n)}</p>` : '')(eligScope(d) ? eligShort(eligScope(d), d.n, 1, false, appName(d)) : shortNote(d)) : '')
     + (rows.length ? `<ol class="ev-list"><li class="ev-head" aria-hidden="true"><span>Play</span><span>App leg</span><span>To hit · need ${pct(d.break_even)}</span><span>Average return</span><span>Grader</span><span>Market</span><span></span></li>${rows.slice(marketPage * PAGE_SIZE, (marketPage + 1) * PAGE_SIZE).map(r => rowHtml(r, sports)).join('')}</ol>${pager('market', marketPage, rows.length)}`
-      : `<p class="ev-state">${d.rows_total ? (S.f.evOnly ? (clientFiltered() ? 'No leg beats the entry right now with these filters.' : 'No leg beats the entry right now.') : 'No priced leg matches these filters.') : d.params.min_books > 1 ? `No pick'em leg has ${d.params.min_books} independent books on its exact line right now.` : 'No pick\'em leg has a current book price right now.'}${S.f.evOnly && d.rows_total ? ' <button class="ev-link" data-ev="evonly">Show every priced leg</button>' : ''}</p>`)
+      : (x => x ? `<p class="ev-state" role="status">${x}</p>` : '')(emptyRows(d, live, aged)) || `<p class="ev-state">${d.rows_total ? (S.f.evOnly ? (clientFiltered() ? 'No leg beats the entry right now with these filters.' : 'No leg beats the entry right now.') : 'No priced leg matches these filters.') : d.params.min_books > 1 ? `No pick'em leg has ${d.params.min_books} independent books on its exact line right now.` : 'No pick\'em leg has a current book price right now.'}${S.f.evOnly && d.rows_total ? ' <button class="ev-link" data-ev="evonly">Show every priced leg</button>' : ''}</p>`)
     + `</section><section aria-label="Model only legs" class="ev-model"><h3>No book price <small>${model.length} legs · no book price to use on this exact line, ranked by Grader's chance</small></h3>`
     + (model.length ? `<button class="ev-link" data-ev="model" aria-expanded="${S.showModel}">${S.showModel ? 'Hide' : 'Show'} legs with no book price</button>${S.showModel ? `<ol class="ev-list ev-list-model"><li class="ev-head" aria-hidden="true"><span>Play</span><span>App leg</span><span>Grader</span><span>Average return on Grader's chance</span><span></span></li>${model.slice(modelPage * PAGE_SIZE, (modelPage + 1) * PAGE_SIZE).map(r => modelRowHtml(r, sports)).join('')}</ol>${pager('model', modelPage, model.length)}` : ''}` : '<p class="ev-state">None right now.</p>')
     + `</section><details class="ev-how"><summary>How this works</summary><p>To hit is the books' chance for this side at the app's exact line, with each book's cut taken out (the least favourable of three ways, so the chance is never flattered). A book counts only when it prices this exact line and settles a player who sits out the way the app does; nothing is moved over from another line. Exchange prices count only when buy and sell are within ${Math.round(d.options.max_spread * 100)}¢. Prices older than ${Math.round(d.options.freshness_s.sportsbook / 60)} minutes (exchanges ${Math.round(d.options.freshness_s.exchange / 60)}) are left out. Books that share one price feed count once, and by default a leg needs two independent books. Lower Fewest independent books to 1 to see legs that rest on a single book; they are marked 1 book.</p>`
@@ -434,7 +512,9 @@ function head() {
     + `<div class="ev-refresh"><button data-ev="refresh"${S.loading ? ' disabled' : ''}>${S.loading ? 'Checking…' : 'Refresh'}</button>${d ? `<small>Checked ${esc(C.when(d.as_of))} · updates every minute</small>` : ''}</div></div>`;
 }
 
-const CSS = '#u-hub .ev-gen-state{margin:6px 0 4px;font-size:12px;color:var(--u-muted)}#u-hub .ev-gen-state.is-expired{color:var(--u-text)}#u-hub .ev-gen-state b{display:block}'
+const CSS = '#u-hub .ev-avail{flex:1 1 100%;margin:0}#u-hub .ev-avail p{margin:0 0 4px}#u-hub .ev-avail b{color:var(--u-text)}'
+  + '#u-hub .ev-avail .ev-link{min-height:40px;margin-left:6px}#u-hub .ev-elig{font-size:12px;color:var(--u-muted)}#u-hub .ev-elig summary{min-height:32px;cursor:pointer}'
+  + '#u-hub .ev-elig ol{margin:4px 0 0;padding-left:18px}#u-hub .ev-gen-state{margin:6px 0 4px;font-size:12px;color:var(--u-muted)}#u-hub .ev-gen-state.is-expired{color:var(--u-text)}#u-hub .ev-gen-state b{display:block}'
   + '#u-hub .ev-gen-state button{min-height:40px;margin-top:6px}#u-hub .ev-generated-card.is-expired{border-style:dashed}#u-hub .ev-generated-card.is-expired ol{opacity:.6}'
   + '#u-hub .ev-short p{margin:4px 0 0}#u-hub .ev-short b,#u-hub .ev-state>b{color:var(--u-text)}'
   + '#u-hub .ev-ready{margin:0 0 16px}#u-hub .ev-ready-head p{color:var(--u-muted);font-size:13px;margin:0 0 10px}'
@@ -505,9 +585,11 @@ function onClick(e) {
     const sports=S.f.sport==='all'?S.doc.sports:[S.f.sport];
     Promise.resolve(C.generateEV({platform:S.doc.app,entryType:S.doc.entry,size:S.doc.n,count:slipCount,
       sports,noRepeatProps:noRepeats,evQuery:query()})).then(batch=>{generatedBatch=batch;generateMessage=(batch.slips.length===1?'1 slip':batch.slips.length+' slips')+' generated below.';})
-      .catch(e=>{generateMessage=e.message||'Could not verify current offers. Try again.';const n=shortNote(S.doc,sports);if(n)generateMessage+=' '+n;})
+      .catch(e=>{generateMessage=e.message||'Could not verify current offers. Try again.';const n=eligScope(S.doc)?'':shortNote(S.doc,sports);if(n)generateMessage+=' '+n;})
       .finally(()=>{generating=false;render();});return;
   }
+  if (a === 'fit') { const [en, n] = String(id).split('-'); S.p.entry = en; S.p.n = Number(n); generateMessage = ''; return fetchDoc(); }
+  if (a === 'fit-count') { slipCount = Number(id); generateMessage = ''; return render(); }
   if (a === 'refresh') return fetchDoc();
   if (a === 'app' && id !== S.p.app) { S.p.app = id; S.p.entry = ''; S.p.n = 0; return fetchDoc();   /* the server opens each app on the entry that needs the lowest chance */ }
   if (a === 'books') { S.open.has(id) ? S.open.delete(id) : S.open.add(id); return render(); }
@@ -546,8 +628,8 @@ function onClick(e) {
 }
 function onChange(e) {
   const t = e.target, id = t.id || '';
-  if(id==='ev-slip-count'){slipCount=Number(t.value);return;}
-  if(id==='ev-no-repeats'){noRepeats=t.checked;return;}
+  if(id==='ev-slip-count'){slipCount=Number(t.value);return render();}
+  if(id==='ev-no-repeats'){noRepeats=t.checked;return render();}
   if (t.dataset.evReq) { const b = t.dataset.evReq; S.p.req = t.checked ? [...new Set([...S.p.req, b])].slice(0, 2) : S.p.req.filter(x => x !== b); S.drawer = true; return fetchDoc(); }
   if (id === 'ev-entry') { const [en, n] = t.value.split('-'); S.p.entry = en; S.p.n = Number(n); return fetchDoc(); }
   if (id === 'ev-sport') { S.f.sport = t.value; return render(); }

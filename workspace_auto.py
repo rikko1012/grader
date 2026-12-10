@@ -143,6 +143,9 @@ def _entry_slips(srv, e, allowed, sports, known, now=None):
     games = len({(r.get("sport"), r.get("event")) for r in pos})
     head["games"] = games                                # distinct games with a leg that beats this entry
     head["needed"] = max(0, e["n"] - games)              # C11: how many more such games this entry still needs (0 = enough)
+    el = (d.get("eligibility") or {}).get("all")
+    if el:                                               # audit-ev-1210: the one breakdown the rows and Generate show too
+        head["eligibility"] = el
     if games < e["n"]:
         return head, d                                   # fewer matches with a leg that beats the entry than picks: no slip
     o, _why = wa._gen_opts({"platform": e["app"], "type": e["entry"], "slips": str(SLIPS_PER_ENTRY), "picks": str(e["n"]),

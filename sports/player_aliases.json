@@ -1,8 +1,31 @@
 {
-  "_note": "One group per player whose name two sources spell differently; the first spelling is the key. Only add a group after checking both sources show the same player (same team, same game). Checked 2026-10-23: each pair below is one player listed by Underdog under the first name and by PrizePicks / Kalshi under the second, same team and game.",
+  "_note": "One group per player whose name two sources spell differently; the first spelling is the key. Only add a group after checking both sources show the same player (same team, same game). Checked 2026-10-23: each pair below is one player listed by Underdog under the first name and by PrizePicks / Kalshi under the second, same team and game. Groups added 2026-12-10 (audit-matching-1210) put ESPN's displayName FIRST (the roster key does not move); each is listed in 'evidence' below and has a fixture test in sports/tests/test_audit_matching_1210.py.",
   "groups": [
     ["Luguentz Dort", "Lu Dort"],
     ["Miles McBride", "Deuce McBride"],
-    ["Zonovan Knight", "Bam Knight"]
-  ]
+    ["Zonovan Knight", "Bam Knight"],
+    ["Alex Sarr", "Alexandre Sarr"],
+    ["Nic Claxton", "Nicolas Claxton"],
+    ["Cameron Johnson", "Cam Johnson"],
+    ["Herbert Jones", "Herb Jones"],
+    ["Ronald Holland II", "Ron Holland"],
+    ["Chig Okonkwo", "Chigoziem Okonkwo"],
+    ["Cam Ward", "Cameron Ward"],
+    ["Matt Hibner", "Matthew Hibner"],
+    ["Greg Desrosiers Jr.", "Gregory Desrosiers Jr."],
+    ["Robert Williams III", "Robert Williams"]
+  ],
+  "evidence": {
+    "_rule": "Added only when the book's spelling was listed in ONE game whose two ESPN rosters hold exactly one player with that surname, and that player is the board's player of that game (same team, same start); league-wide that player is the only ESPN roster player with either spelling (all NBA + NFL rosters read 2026-12-10). Never fuzzy. Two candidates, a team mismatch or no roster candidate = no group (left unresolved).",
+    "Alex Sarr": "nba ESPN 5160992 WSH. 'Alexandre Sarr': Unibet AU + BetRivers (Kambi) IND @ WSH 2026-12-11T00:00Z (ESPN 401937109); Polymarket nba-ind-was-2026-12-10 'Pacers vs. Wizards' gameStartTime 2026-12-11 00:00Z; Dabble team WAS, fixture IND / WAS 2026-12-11T00:00Z.",
+    "Nic Claxton": "nba ESPN 4278067 CHI. 'Nicolas Claxton': Polymarket nba-chi-orl-2026-12-10 'Bulls vs. Magic' gameStartTime 2026-12-11 00:00Z = CHI @ ORL 2026-12-11T00:00Z (ESPN 401937108); board 'Nic Claxton' CHI at ORL.",
+    "Cameron Johnson": "nba ESPN 3138196 DEN. 'Cam Johnson': FanDuel DEN @ GS 2026-12-11T03:10Z (ESPN 401937114, start 03:00Z); Underdog team DEN, same game.",
+    "Herbert Jones": "nba ESPN 4277813 NO. 'Herb Jones': Underdog team NO, NO @ BKN 2026-12-11T00:30Z (ESPN 401937110).",
+    "Ronald Holland II": "nba ESPN 4683771 DET. 'Ron Holland': Underdog team DET, DET @ PHI 2026-12-11T00:00Z (ESPN 401938680).",
+    "Chig Okonkwo": "nfl ESPN 4360635 WSH. 'Chigoziem Okonkwo': Unibet AU + BetRivers + FanDuel HOU @ WSH 2026-12-13T18:00Z (ESPN 401873113).",
+    "Cam Ward": "nfl ESPN 4688380 TEN. 'Cameron Ward': Unibet AU + BetRivers TEN @ DET 2026-12-13T18:00Z (ESPN 401873117).",
+    "Matt Hibner": "nfl ESPN 4432260 BAL. 'Matthew Hibner': Unibet AU + BetRivers + FanDuel TB @ BAL 2026-12-13T18:00Z (ESPN 401873116).",
+    "Greg Desrosiers Jr.": "nfl ESPN 4691889 NYG. 'Gregory Desrosiers Jr.': PrizePicks team NYG, NYG @ SEA 2026-12-13T21:25Z (ESPN 401873121).",
+    "Robert Williams III": "nba ESPN 4066211 POR (the only Robert Williams on any NBA roster). 'Robert Williams': Dabble team POR, fixture DAL / POR 2026-12-11T01:00Z = POR @ DAL (ESPN 401938765). The sports key already drops the suffix; the group is for the book boards' exact match (workspace_books.name_key)."
+  }
 }

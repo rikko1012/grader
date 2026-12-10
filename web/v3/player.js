@@ -492,6 +492,16 @@
     return null;
   }
   var ymd = function (s) { var m = /^(\d{4})-(\d\d)-(\d\d)/.exec(String(s || '')); return m ? m[0] : ''; };
+  /* audit-cards-1210: a card whose newest result is more than 30 days old says how far its history reaches ("History through Sep 1,
+     2026"), on every sport's card, so a few old matches never read as a current L10. '' when the history is recent or empty. */
+  var STALE_DAYS = 30;
+  function historyThrough(doc) {
+    var d = '';
+    series(doc).forEach(function (g) { var y = ymd(g.date); if (y > d) d = y; });
+    var t = d ? Date.parse(d + 'T00:00:00Z') : NaN;
+    if (!isFinite(t) || (Date.now() - t) / 86400000 <= STALE_DAYS) return '';
+    return 'History through ' + shortDate(d) + ', ' + d.slice(0, 4);
+  }
   function sampleInfo(r, doc) {
     var all = series(doc), h = (doc && doc.history) || {}, m = h.matching, out = {shown: all.length};
     if (all.length) { out.latest = ymd(all[0].date); out.first = ymd(all[all.length - 1].date); }
@@ -529,8 +539,13 @@
     /* fc-confirm-1204: the forecast's made time, and the last run that re-made it from the same inputs (when later) */
     var cAt = f.confirmed_at || (r.scout && r.scout.confirmed_at), reAt = cAt && Date.parse(cAt) > Date.parse(fAt || '') ? age(cAt) : '';
     if (s.model) cells.push(cell('model', 'Model sample', s.model.n + ' ' + s.model.unit, fAt && age(fAt) ? 'Forecast made ' + age(fAt) + (reAt ? ' · re-checked ' + reAt + ' with the same inputs' : '') : 'The count the forecast used'));
-    if (s.latest) cells.push(cell('latest', 'Latest result', s.latest, ''));
+    var thru = historyThrough(doc);
+    if (s.latest) cells.push(cell('latest', 'Latest result', s.latest, thru ? 'No result in the last ' + STALE_DAYS + ' days' : ''));
     if (!cells.length) return '';
+    /* audit-cards-1210: research history and the model's own sample, one plain line where the two counts differ */
+    var rn = s.matching ? s.matching.n : s.shown, vd = String((r.scout && r.scout.validation && r.scout.validation.detail) || '');
+    var diff = s.model && rn && s.model.n !== rn ? '<p class="v3p-sum-note" data-v3p-sum-note>' + esc('Research: ' + rn + ' verified ' + unitOf(r, rn) + ' of this stat. Model estimate: '
+      + s.model.n + ' ' + s.model.unit + ' at the same stat and period' + (/similar players/i.test(vd) ? ', plus the average of similar players' : '') + '.') + '</p>' : '';
     var inp = inputsOf(r, doc);
     var rh = r.history || {}, scope = [r.market.stat_label, rh.scope && rh.scope_label && rh.scope !== r.market.period ? rh.scope_label : r.market.period_label].filter(Boolean).join(' · ');
     var how = ['Scope: ' + scope + '.', 'Shown: the newest completed ' + unitOf(r, 2) + ' on this card, newest first.']
@@ -542,7 +557,7 @@
         : 'A missing result is left out, never counted as 0.', 'Pushes are listed apart from hits and misses.',
         'Hit counts use today’s line, not past closing lines. Past results are not a model estimate.'])
       .filter(Boolean);
-    return '<div class="v3p-sumwrap"><dl class="v3p-sum" aria-label="Sample">' + cells.join('') + '</dl>'
+    return '<div class="v3p-sumwrap"><dl class="v3p-sum" aria-label="Sample">' + cells.join('') + '</dl>' + diff
       + '<details class="v3p-sum-how"><summary>How these counts work</summary><p>' + how.map(esc).join(' ') + '</p></details></div>';
   }
   function sparkHtml(r, doc, side) {
@@ -1396,6 +1411,8 @@
       var why = doc.history && typeof doc.history.unavailable === 'string' ? doc.history.unavailable : 'No completed ' + unitOf(r, 2) + ' of ' + (stat || 'this stat') + (per ? ', ' + per : '') + ' on file.';
       return '<section class="v3p-c2 is-empty" aria-label="Recent results"><header><div>' + title + sub + '</div></header><p class="v3p-c2__none">' + esc(why) + '</p></section>';
     }
+    var thru = historyThrough(doc);
+    if (thru) sub += '<p class="v3p-c2__ctx v3p-thru" data-v3p-thru>' + esc(thru) + '. No newer result on file.</p>';
     var w = chartN(id, all), n = w.n, sizes = w.sizes;
     var list = all.slice(0, n), vals = list.map(function (g) { return g.value; });
     var hi = niceTop(Math.max.apply(null, vals.concat(line != null ? [line] : [])) * 1.08);
@@ -1568,22 +1585,69 @@
         add('Lane played', DLANE[top], cnt[top] + ' of ' + lg.length + (lg.length === 1 ? ' map' : ' maps') + ' with lane data');
       }
     } else if (s === 'nba' || s === 'nfl') {
-      var S = doc.sports_card || {}, pg = partGames(doc), w = pg.slice(0, 10);
+      /* audit-cards-1210: the opportunity leads - NBA minutes and the minutes change, NFL the prop's own workload (targets / carries /
+         pass attempts) with snap share and the matching target or carry share - each only when the card's doc carries it */
+      var S = doc.sports_card || {}, pg = partGames(doc), w = pg.slice(0, 10), ENG = (S.engine && S.engine.rows) || [];
+      var eng = function (k) { for (var i = 0; i < ENG.length; i++) { var x = ENG[i]; if (x && x.key === k && num(x.value) && x.status !== 'proxy' && !HEDGE3.test(String(x.label || ''))) return x; } return null; };
+      var pc = function (v) { return (v * 100).toFixed(1) + '%'; };
+      if (w.length && S.part_label) add(S.part_label + ' a game', (w.reduce(function (a, g) { return a + g.p; }, 0) / w.length).toFixed(1), 'Last ' + w.length + (w.length === 1 ? ' game' : ' games') + ' played');
+      if (s === 'nba') {
+        var rc = eng('role_change'), sr = eng('starter_rate_l10');
+        if (rc) add('Minutes change', (rc.value > 0 ? '+' : rc.value < 0 ? MINUS : '') + Math.abs(rc.value).toFixed(1) + ' min', 'Last 3 games against last 10 · ' + RES3.toLowerCase());
+        if (sr) add('Started', pc(sr.value), 'Share of his last 10 games');
+      } else {
+        var share = S.part === 'targets' ? ['tgt_share_l3', 'Target share'] : S.part === 'rush_att' ? ['carry_share_l3', 'Carry share'] : null;
+        if (S.part === 'targets') ENG.forEach(function (x) { if (x && /route/i.test(String(x.key || '')) && num(x.value) && x.status !== 'proxy' && !HEDGE3.test(String(x.label || ''))) add(String(x.label), x.value > 0 && x.value <= 1 && /share|rate/i.test(String(x.label)) ? pc(x.value) : fx(x.value, 1), RES3); });
+        var sh = share && eng(share[0]), sn = eng('snap_share_l3');
+        if (sh) add(share[1], pc(sh.value), 'Last 3 games · ' + RES3.toLowerCase());
+        if (sn) add('Snap share', pc(sn.value), 'Last 3 games');
+      }
       if (role) add('Position', role, '');
       if (S.next_opp && S.next_opp === r.player.opponent && typeof S.next_home === 'boolean') add('This game', S.next_home ? 'Home' : 'Away', (S.next_home ? 'vs ' : 'at ') + S.next_opp);
-      if (w.length && S.part_label) add(S.part_label + ' a game', (w.reduce(function (a, g) { return a + g.p; }, 0) / w.length).toFixed(1), 'Last ' + w.length + (w.length === 1 ? ' game' : ' games') + ' played');
       var rg = pg.filter(function (g) { return num(g.v) && g.p > 0; }).slice(0, 10), tp = rg.reduce(function (a, g) { return a + g.p; }, 0);
       if (rg.length >= 3 && tp > 0 && PART1[S.part]) add((r.market.stat_label || 'Stat') + ' per ' + PART1[S.part], (rg.reduce(function (a, g) { return a + g.v; }, 0) / tp).toFixed(2), 'Last ' + rg.length + ' games played · ' + RES3.toLowerCase());
     } else if (s === 'soccer') {
+      /* audit-cards-1210: role-aware - the prop's own stat first, then the measures of the player's job (keepers saves and shots on
+         target faced, attackers shots, pass props passes), then minutes. Only averages the doc carries; exact names only. */
+      ctxRows(doc, /^Match\|Starting lineup$/).forEach(function (f) { add(f.label, f.value, 'This match'); });
       if (role) add('Role', role, '');
-      ctxRows(doc, /averages\|/i).slice(0, 4).forEach(function (f) { add(f.label, f.value, f.group); });
+      var st = String(r.market.stat || ''), rl = role.toLowerCase();
+      var keep = /keeper|^gk$/.test(rl) || /^(saves|fantasy_goalie|goals_conceded|goalie)/.test(st);
+      var set = /^pass/.test(st) ? ['Passes Attempted', 'Passes Completed', 'Touches']
+        : keep ? ['Saves', 'Goals Conceded']
+        : /attack|forward|striker|winger/.test(rl) ? ['Shots', 'Shots On Target', 'Goals']
+        : /defend|back/.test(rl) ? ['Clearances', 'Tackles', 'Interceptions']
+        : /mid/.test(rl) ? ['Passes Attempted', 'Shots', 'Tackles'] : [];
+      var avs = avgPick(doc, [titleKey(st)].concat(set));
+      avs.slice(0, 3).forEach(function (f) { add(f.label, f.value, f.group); });
+      if (keep && r.player.team) {
+        ctxRows(doc, /^Team form/).forEach(function (f) {
+          var m = /^(.*) · Shots on target for \/ against · last (\d+)$/.exec(String(f.label)), v = String(f.value).split(' / ');
+          if (m && m[1] === r.player.team && m[2] === '5' && v.length === 2) add('Team shots on target faced · last 5', v[1], f.group);
+        });
+      }
+      avgPick(doc, ['Minutes']).slice(0, 1).forEach(function (f) { add(f.label, f.value, f.group); });
+      if (!avs.length && !set.length) ctxRows(doc, /averages\|/i).filter(function (f) { return String(f.label).split(' · ')[0] !== 'Minutes'; }).slice(0, 3).forEach(function (f) { add(f.label, f.value, f.group); });
     } else if (s === 'tennis') {
-      ctxRows(doc, /^(Match|Used in forecast)\|/).forEach(function (f) { add(f.label, f.value, f.group === 'Used in forecast' ? 'Used in the forecast' : ''); });
-      ctxRows(doc, /averages\|/i).slice(0, 3).forEach(function (f) { add(f.label, f.value, f.group); });
+      /* audit-cards-1210: tonight's surface and best-of format only when the data states them for this match (never read off past
+         matches); the prop's own stat average leads the averages */
+      var seen = {};
+      ctxRows(doc, /^(Match|Used in forecast)\|(Surface|Match format)$/).forEach(function (f) { if (seen[f.label]) return; seen[f.label] = 1; add(f.label, f.value, f.group === 'Used in forecast' ? 'Used in the forecast' : 'This match'); });
+      if (!seen['Match format'] && num(r.event.best_of)) add('Match format', 'Best of ' + r.event.best_of + ' sets', 'This match');
+      var tav = avgPick(doc, [titleKey(r.market.stat)]);
+      tav.concat(ctxRows(doc, /averages\|/i).filter(function (f) { return tav.indexOf(f) < 0; })).slice(0, 3).forEach(function (f) { add(f.label, f.value, f.group); });
     }
     return out;
   }
   var DLANE = {safe: 'Safe lane', mid: 'Mid lane', off: 'Off lane'};
+  /* the server's average label is the stat key title-cased ('passes_attempted' -> 'Passes Attempted') then ' · last N'; matched exactly
+     on the part before ' · ', so 'Shots' never picks 'Shots On Target' */
+  var titleKey = function (k) { return String(k || '').split('_').map(function (w) { return w ? w.charAt(0).toUpperCase() + w.slice(1).toLowerCase() : w; }).join(' '); };
+  function avgPick(doc, names) {
+    var rows = ctxRows(doc, /averages\|/i), out = [];
+    names.forEach(function (k) { rows.forEach(function (f) { if (String(f.label).split(' · ')[0] === k && out.indexOf(f) < 0) out.push(f); }); });
+    return out;
+  }
   function prof3Html(r, doc) {
     if (!doc) return '';
     var fs = factsOf(r, doc);
@@ -1630,7 +1694,7 @@
   function ev3Html(r, doc, st, id, brief) {
     if (!doc) return '';
     var all = series(doc), line = lineNum(r.offer.line), side = sideOf(r, st), sc = r.scout || {}, up = side === 'under' ? -1 : 1;
-    var unit = function (n) { return unitOf(r, n); }, cand = [], ctx = [], RES = 'Research · not in the grade';
+    var thru = historyThrough(doc), unit = function (n) { return unitOf(r, n) + (thru ? ' · ' + thru.charAt(0).toLowerCase() + thru.slice(1) : ''); }, cand = [], ctx = [], RES = 'Research · not in the grade';
     if (all.length && line != null) {
       var n = chartN(id, all).n, win = all.slice(0, n), t = split(win, line);
       cand.push({d: side ? (side === 'under' ? t.under - t.over : t.over - t.under) : 0, html: 'Over ' + esc(line) + ' in <b class="sc-num">' + t.over + ' of ' + t.dec + '</b>' + (t.push ? ' (' + t.push + (t.push === 1 ? ' push' : ' pushes') + ' not counted)' : '') + '.', smp: 'Last ' + t.n + ' ' + unit(t.n), tag: RES});
@@ -1642,7 +1706,7 @@
       }
       var hh = doc.h2h;
       if (hh && hh.opponent && num(hh.n) && hh.n > 0 && num(hh.over) && num(hh.under))
-        cand.push({d: side ? (side === 'under' ? hh.under - hh.over : hh.over - hh.under) : 0, html: 'Against ' + esc(hh.opponent) + ': Over in <b class="sc-num">' + hh.over + '</b>, Under in <b class="sc-num">' + hh.under + '</b> at ' + esc(line) + '.', smp: hh.n + ' head-to-head ' + unit(hh.n), tag: RES});
+        cand.push({d: side ? (side === 'under' ? hh.under - hh.over : hh.over - hh.under) : 0, html: 'Against ' + esc(hh.opponent) + ': Over in <b class="sc-num">' + hh.over + '</b>, Under in <b class="sc-num">' + hh.under + '</b> at ' + esc(line) + '.', smp: hh.n + ' head-to-head ' + unitOf(r, hh.n), tag: RES});
     }
     if (r.sport === 'cs2') {
       var pool = mapPool(r, doc), sel = pool.state === 'ok' ? defaultPick(id, pool).filter(function (x) { return pool.by[x] && pool.by[x].n > 0; }) : [], p = pool.state === 'ok' ? pooled(r, pool, sel) : null;

@@ -1515,6 +1515,10 @@ section.h-odds{min-width:0;margin:0 0 16px}
 #u-hub .h-dota-eff.down{color:var(--n-t2)}
 #u-hub .h-dota-cell .h-direction-options b{color:var(--n-acc-t)}
 #u-hub #hub-table .h-dota-cell .h-scout-grade{margin-left:6px}
+#u-hub .h-batch-old{margin:8px 0 0}
+#u-hub .h-batch-old>summary{min-height:44px;display:flex;align-items:center;flex-wrap:wrap;gap:4px 6px;cursor:pointer;padding:8px 12px;border:1px dashed var(--u-line,color-mix(in srgb,var(--n-line3) 40%,transparent));border-radius:var(--n-r);color:var(--u-muted,inherit)}
+#u-hub .h-batch-old>summary b{color:var(--u-text,inherit)}
+#u-hub .h-batch-old[open]>summary{margin-bottom:10px}
 /* "Behind the grade" (web/upgrade-cards.js panels().grade; data: card_grade_inputs.py -> /line doc grade_inputs).
  * New-design hub only. Tokens used: --n-bg --n-s1 --n-s2 --n-line --n-line2 --n-t1 --n-t2 --n-t3 --n-acc --n-over --n-under
  * --n-warn --n-font --n-mono. 2px radius, 1px borders, no shadows, no gradients. Numbers: right-aligned, mono, tabular. */

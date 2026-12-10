@@ -1675,6 +1675,15 @@ def get_book_board(h, srv, q, member, scratch, name):
     if sport is None or sport not in book_providers.providers()[pid]["sports"]:
         return h.send(404, {"error": "not found"})
     book_providers.start(data_dir())
+    cur = q.get("cursor")
+    if cur is not None:
+        # audit-nbacap-1210: the next page of this book's rows the NBA / NFL board's row cap left out (workspace_books.cut_page)
+        if not isinstance(cur, str) or not cur.isdigit() or len(cur) > 6 or int(cur) > workspace_books.CUT_PAGE * workspace_books.CUT_PAGES_MAX:
+            return h.send(400, {"error": "bad cursor"})
+        if sport not in ("nba", "nfl") or book_providers.providers()[pid].get("source") != "sports_service":
+            return h.send(404, {"error": "not found"})
+        st, body = workspace_books.cut_page(srv, sport, pid, int(cur))
+        return h.send(st, body, "application/json")
     st, body = workspace_books.board(srv, sport, pid)
     return h.send(st, body, "application/json")
 
@@ -1688,6 +1697,24 @@ BOOK_LINES_STALE_S = 270
 
 BOOK_LINES_KEEP_S = 600                               # a last good count stands in for a blipped feed this long, then it is left out
 _BOOK_LINES_GOOD = {}                                 # (pid, sport) -> (count, epoch) - the last count read from a healthy feed
+_BOOK_LINES_AT = {}                                   # (pid, sport) -> the last feed read time (ISO) a build reported
+
+
+def _book_about(pid, p, sports):
+    """audit-books-1210: what kind of line a book gives and which price tools may use it, from the tools' own gates (never a guess):
+    group "reference" (ESPN-reported DraftKings props: no side, never a price input), "pickem" (a DFS app's multipliers / prices: shown
+    on its tab, never a standalone bet, slips stay PrizePicks / Underdog) or "sportsbook". "priced" = the sports where this sportsbook's
+    own prices can be a Price check single bet or a both-sides leg: a sports-service book whose price is comparable, not board-only,
+    one a US member can place (workspace_markets.NOT_FOR_US) and whose own settlement rule was read (book_rules.confirmed)."""
+    from gradecore import book_rules
+    import workspace_markets
+    group = "reference" if p.get("source") == "espn_reference" else "pickem" if p.get("kind") == "pickem" else "sportsbook"
+    priced = []
+    if (group == "sportsbook" and p.get("source") == "sports_service" and p.get("price_comparable", True) is not False
+            and not p.get("board_only") and pid not in workspace_markets.NOT_FOR_US):
+        plats = p.get("platforms") or ([] if p.get("platform_prefix") else [pid])
+        priced = [s for s in p["sports"] if s in sports and (not plats or any(book_rules.confirmed(b, s) for b in plats))]
+    return {"group": group, "priced": priced}
 
 
 def _book_lines(srv, sports):
@@ -1700,15 +1727,31 @@ def _book_lines(srv, sports):
     import workspace_books
 
     def compute():
-        out, kept, now = {}, {}, time.time()
+        out, kept, feeds, about, now = {}, {}, {}, {}, time.time()
         for pid in book_providers.enabled_ids():
-            for sport in book_providers.providers()[pid]["sports"]:
+            p = book_providers.providers()[pid]
+            try:
+                about[pid] = _book_about(pid, p, sports)
+            except Exception:                              # noqa: BLE001 - a missing rule table never hides the counts
+                pass
+            for sport in p["sports"]:
                 if sport not in sports:
                     continue
                 try:
                     n = workspace_books.open_lines(srv, sport, pid, now)
                 except Exception:                          # noqa: BLE001 - one book failing never hides the others
                     n = None
+                # audit-books-1210: the feed state (why a book shows nothing) and its last read time, noted beside the build
+                # open_lines just read (no second build). No count with a healthy note = this build failed and the note is an
+                # older build's: no state is named then (never "0 lines"), only the last read time it knew.
+                state, at = workspace_books.feed_note(sport, pid)
+                if n is None and state in workspace_books.HEALTHY:
+                    state = None
+                if at:
+                    _BOOK_LINES_AT[(pid, sport)] = at
+                f = {k: v for k, v in (("state", state), ("at", at or _BOOK_LINES_AT.get((pid, sport)))) if v}
+                if f:
+                    feeds.setdefault(pid, {})[sport] = f
                 if n is not None:
                     _BOOK_LINES_GOOD[(pid, sport)] = (n, now)
                 else:
@@ -1721,7 +1764,7 @@ def _book_lines(srv, sports):
                         kept.setdefault(pid, []).append(sport)
                 if n is not None:
                     out.setdefault(pid, {})[sport] = n
-        doc = {"as_of": datetime.now(timezone.utc).isoformat(timespec="seconds"), "books": out}
+        doc = {"as_of": datetime.now(timezone.utc).isoformat(timespec="seconds"), "books": out, "feeds": feeds, "about": about}
         if kept:
             doc["kept"] = kept
         return 200, json.dumps(doc, separators=(",", ":")).encode()
@@ -1750,6 +1793,12 @@ def get_book_lines(h, srv, q, member, scratch, name):
     kept = {pid: [s for s in v if s in sports] for pid, v in (doc.get("kept") or {}).items()}
     if any(kept.values()):
         out["kept"] = {pid: v for pid, v in kept.items() if v}
+    # audit-books-1210 (the Sportsbooks page's coverage table): each book's feed state and last read time per sport, and its kind and
+    # the sports its prices may enter Price check on - this member's sports only
+    feeds = {pid: {s: f for s, f in v.items() if s in sports and isinstance(f, dict)} for pid, v in (doc.get("feeds") or {}).items()}
+    out["feeds"] = {pid: v for pid, v in feeds.items() if v}
+    out["about"] = {pid: {"group": a.get("group"), "priced": [s for s in a.get("priced") or [] if s in sports]}
+                    for pid, a in (doc.get("about") or {}).items() if isinstance(a, dict)}
     return h.send(200, out)
 
 
@@ -2991,6 +3040,38 @@ def _log_generated(srv, o, slips, now, source, table=None):
         traceback.print_exc()
 
 
+def ev_supported(srv, app, sports, ev_doc, horizon=None):
+    """audit-ev-1210: the slip-pool legs of `app` in `sports` that an EV slip may use right now - the same steps _generate takes for
+    an EV batch with no member filter (open: not starting within LEAD_S; then workspace_price_slips.positive_pool on this EV board).
+    The pool is read through the cache the generator and the background scan keep warm (the table it was built with when it is
+    current, so the read never rebuilds it). Counts only: the legs are not ranked, priced or changed here."""
+    from workspace_price_slips import positive_pool
+    now = datetime.now(timezone.utc)
+    legs = []
+    for sport in sports:
+        snap = _sport_snap(srv, sport)
+        if snap is None:
+            continue
+        hit = _SLIP_POOL.get(sport)
+        table = hit[1] if hit and hit[0] is snap["body"] else _slip_table(srv)
+        got = _slip_pool(srv, sport, table)
+        if got is None:
+            continue
+        for l in got[0]:
+            st = sq._ts(l["start"])
+            if l["book"] == app and st is not None and (st - now).total_seconds() >= sq.LEAD_S:
+                legs.append(l)
+    return positive_pool(legs, ev_doc, horizon=GEN_TTL if horizon is None else horizon)
+
+
+def ev_eligibility(app, rows, supported, size, sports):
+    """The one EV eligibility breakdown (ev_eligibility.breakdown) with the app's verified entry sizes."""
+    import ev_eligibility as ee
+    import workspace_ev as we
+    sizes = sorted({e["n"] for e in we.entries() if e["app"] == app})
+    return ee.breakdown(rows, supported, size, sports, sizes)
+
+
 def _generate(srv, o, ev_doc=None, log=True):
     now = datetime.now(timezone.utc)
     table = _slip_table(srv)
@@ -3033,6 +3114,15 @@ def _generate(srv, o, ev_doc=None, log=True):
     legs = _ranked(legs)
     b = sq.build(legs, dict(o, filtered=filtered))
     mine = [l for l in legs if l["book"] == o["platform"]]
+    ev_scope = None
+    if ev_doc is not None:
+        # audit-ev-1210: an EV batch is explained by the same breakdown the EV rows and ready slips show (priced -> beats the entry
+        # -> can go in a slip -> one per game -> no-repeat allocation), never by a count of a different pool
+        import ev_eligibility as ee
+        rows = [r for r in ev_doc.get("rows") or () if r.get("sport") in o["sports"]]
+        ev_scope = ev_eligibility(o["platform"], rows, mine, o["size"], ())["all"]
+        if b["shortage"]:
+            b["shortage"] = ee.shortage(ev_scope, o["size"], o["count"], o["no_repeat"], rules.LABEL.get(o["platform"], o["platform"])) or b["shortage"]
     markets = {}
     for leg in mine:
         if not sq.line_ok(leg, o.get("lines", "all")):
@@ -3045,6 +3135,7 @@ def _generate(srv, o, ev_doc=None, log=True):
            "pool": {"legs": len(mine), "matches": len({(l["sport"], l["event"]) for l in mine}), "excluded": why, "unavailable": missing, "snapshots": snaps,
                     "stages": _stages(o, stages, filtered_by_book, before_ev, legs, ev_doc is not None),
                     "eligible": _eligible(o, legs), "banded": bool(table and table.get("cells")),
+                    **({"ev": ev_scope} if ev_scope is not None else {}),
                     "markets": sorted(markets.values(), key=lambda x: (x["sport"], -x["legs"], x["stat"]))},
            "slips": [_wire_slip(s, srv, now) for s in b["slips"]], "shortage": b["shortage"], "search": b["search"]}
     if log:                                 # workspace_auto's background scan builds unlogged: the record keeps member-generated slips only
@@ -3085,6 +3176,11 @@ def get_ev_slips(h, srv, q, member, scratch, name):
     d = json.loads(body)
     if (d['app'],d['entry'],d['n']) != (o['platform'],o['entry_type'],o['size']):
         return h.send(400, {'error': 'Choose a verified payout and entry size.'})
+    # audit-ev-1210: only a leg with a book price can beat the entry, so an EV batch reads the sports this board prices; a CS2 or
+    # LoL box sent along removed nothing an EV slip could use, yet its AWPer-headshot count reached the shortage line on NBA
+    priced = {r.get('sport') for r in d.get('rows') or () if r.get('basis') == 'market'}
+    if any(s in priced for s in o['sports']):
+        o = dict(o, sports=tuple(s for s in o['sports'] if s in priced))
     key = ('ws_ev_slips', hashlib.sha256(body).hexdigest(), json.dumps(o,sort_keys=True))
     try:
         st, body = srv.shared(key, lambda: _generate(srv,o,d), ttl=GEN_TTL)

@@ -988,28 +988,44 @@ def _sided_rank(doc, m, q):
 
 
 def _select(cands):
+    """(keep, omitted) of _select_full - see there."""
+    keep, omitted, _ = _select_full(cands)
+    return keep, omitted
+
+
+def _is_alt(q):
+    """A book's alternate line (a ladder rung or a named alternate), not its main line."""
+    v = q.get("v")
+    return v not in ORDINARY_V or v == "ladder_rung"
+
+
+def _select_full(cands):
     """boardfix-1130 (verification 2026-11-30 19:24Z: 6,524 current NBA quotes, the first 6,000 in feed order kept, 66 PrizePicks
-    and 63 Underdog lines never reached members). -> (indexes of the candidates to build, what was left out) - (None, None)
-    when every candidate fits under MAX_RECORDS, so a board under the cap is built exactly as before.
+    and 63 Underdog lines never reached members). -> (indexes of the candidates to build, what was left out, the left-out
+    candidate indexes most useful first) - (None, None, []) when every candidate fits under MAX_RECORDS, so a board under the
+    cap is built exactly as before.
 
     Over the cap the choice never depends on feed order:
       - every PrizePicks / Underdog line is kept (bounded only by PICKEM_MAX = MAX_RECORDS, ~6x any slate: then the latest
         starts leave, counted);
-      - the sportsbook / exchange rows fill what is left of MAX_RECORDS, most useful first: a game not yet started; a row
-        the Grader reads (letter A / B / C, then Lean, then a side without a letter - review 2026-11-30: lettered Bovada rows
-        were left out while unsided rows stayed); the book's line at a PrizePicks / Underdog line of the same player and
-        stat; then each book's nearest line to that line (or, for a prop no pick'em app lists, to the books' main lines),
-        one per book and prop before any second one; then further rungs by distance; ties by start, event, player, stat,
-        platform, line, quote id.
-    What is left out is counted per platform (the snapshot and the board body carry it), never silent."""
+      - the sportsbook / exchange rows fill what is left of MAX_RECORDS, most useful first: a game not yet started; then
+        (audit-nbacap-1210) a prop's primary line - a prop no pick'em app lists keeps one book's main line (a listed prop's
+        primary line is its pick'em line, always kept), so no prop leaves the board while extra-book quotes and alternates
+        stay; a row the Grader reads (letter A / B / C, then Lean, then a side without a letter - review 2026-11-30: lettered
+        Bovada rows were left out while unsided rows stayed); the book's line at a PrizePicks / Underdog line of the same
+        player and stat; then each book's main line, then its nearest line to that line (or, for a prop no pick'em app lists,
+        to the books' main lines), one per book and prop before any second one; then further rungs (alternates first out) by
+        distance; ties by start, event, player, stat, platform, line, quote id.
+    What is left out is counted per platform (the snapshot and the board body carry it), never silent; the left-out book rows
+    stay readable on that book's own tab (_cut_pack, workspace_books.cut_page)."""
     if len(cands) <= MAX_RECORDS:
-        return None, None
+        return None, None, []
     pick_lines, main_lines = {}, {}
     for d, m, q in cands:
         k = (m.get("e"), m.get("pid"), m.get("st"))
         if q.get("p") in PICKEM:
             pick_lines.setdefault(k, set()).add(_num_or(q["l"]))
-        elif q.get("v") in ORDINARY_V and q.get("v") != "ladder_rung":
+        elif not _is_alt(q):
             main_lines.setdefault(k, set()).add(_num_or(q["l"]))
 
     def when(d, m):
@@ -1029,27 +1045,108 @@ def _select(cands):
         ref = pick_lines.get(k) or main_lines.get(k)
         line = _num_or(q["l"])
         dist = min(abs(line - r) for r in ref) if ref else 0.0
-        extras.append([go, _sided_rank(d, m, q), 0 if (dist == 0 and k in pick_lines) else 1, 0, dist, start, ident(m, q),
-                       (q.get("p"), k), i])
-    by_prop = {}
+        # [0 go, 1 primary, 2 sided, 3 at pick line, 4 n-th of book+prop, 5 alternate, 6 dist, 7 start, 8 ident, 9 (platform, prop), 10 index]
+        extras.append([go, 1, _sided_rank(d, m, q), 0 if (dist == 0 and k in pick_lines) else 1, 0, 1 if _is_alt(q) else 0, dist,
+                       start, ident(m, q), (q.get("p"), k), i])
+    by_prop, bare = {}, {}
     for row in extras:
-        by_prop.setdefault(row[7], []).append(row)
-    for rows in by_prop.values():                   # n-th nearest line of this book for this prop: one per book and prop first
-        rows.sort(key=lambda r: (r[4], r[6]))
+        by_prop.setdefault(row[9], []).append(row)
+        if row[9][1] not in pick_lines:
+            bare.setdefault(row[9][1], []).append(row)
+    for rows in by_prop.values():                   # n-th line of this book for this prop: its main line, then the nearest
+        rows.sort(key=lambda r: (r[5], r[6], r[8]))
         for n, row in enumerate(rows):
-            row[3] = n
+            row[4] = n
+    for rows in bare.values():                      # a prop no pick'em app lists: one book's main line is its primary line
+        mains = [r for r in rows if not r[5]] or rows
+        min(mains, key=lambda r: (r[2], r[6], r[8]))[1] = 0
     picks.sort()
-    extras.sort(key=lambda r: (r[0], r[1], r[2], r[3], r[4], r[5], r[6]))
+    extras.sort(key=lambda r: (r[0], r[1], r[2], r[3], r[4], r[5], r[6], r[7], r[8]))
     picks_kept = picks[:PICKEM_MAX]
-    extras_kept = extras[:max(0, MAX_RECORDS - len(picks_kept))]
-    keep = {i for _, i in picks_kept} | {r[8] for r in extras_kept}
+    n_extra = max(0, MAX_RECORDS - len(picks_kept))
+    keep = {i for _, i in picks_kept} | {r[10] for r in extras[:n_extra]}
+    left = [i for _, i in picks[PICKEM_MAX:]] + [r[10] for r in extras[n_extra:]]
     by_platform = {}
-    for i, (d, m, q) in enumerate(cands):
-        if i not in keep:
-            by_platform[q.get("p")] = by_platform.get(q.get("p"), 0) + 1
+    for i in left:
+        p = cands[i][2].get("p")
+        by_platform[p] = by_platform.get(p, 0) + 1
     if not by_platform:
-        return None, None
-    return keep, {"records": sum(by_platform.values()), "limit": MAX_RECORDS, "by_platform": dict(sorted(by_platform.items()))}
+        return None, None, []
+    return keep, {"records": sum(by_platform.values()), "limit": MAX_RECORDS, "by_platform": dict(sorted(by_platform.items()))}, left
+
+
+# audit-nbacap-1210: the book rows the cap leaves out stay readable on that book's own tab, compressed - one blob per platform
+# holding its left-out quotes (most useful first), their markets without the quote lists, and only the events, forecasts, stat
+# names and hit-rate rows those quotes read. workspace_books.cut_page builds CUT_PAGE of them per read; the main board never
+# carries them. Measured on a 14,000-quote synthetic slate: see tests/test_audit_nbacap_1210.py (bytes held per left-out row).
+def cut_platform_ok():
+    """platform -> True when an enabled book tab reads it (book_providers: a sports-service provider whose flag is on). Rows of a
+    platform no tab shows (Polymarket, Kalshi) are counted on the board and not kept."""
+    import book_providers as bp
+    plats, prefixes = set(), []
+    for pid in bp.enabled_ids():
+        p = bp.providers()[pid]
+        if p.get("source") != "sports_service":
+            continue
+        plats.update(p.get("platforms") or ())
+        if p.get("platform_prefix"):
+            prefixes.append(p["platform_prefix"])
+    return lambda plat: isinstance(plat, str) and (plat in plats or any(plat.startswith(x) for x in prefixes))
+
+
+def _cut_pack(cands, left, view):
+    """{platform: (gzip blob, rows)} of the left-out book candidates a book tab shows, or None when there are none."""
+    if not left:
+        return None
+    try:
+        ok = cut_platform_ok()
+    except Exception:                               # noqa: BLE001 - no tab config readable: nothing kept, the count still stands
+        return None
+    groups = {}
+    for i in left:
+        d, m, q = cands[i]
+        if q.get("p") in PICKEM or not ok(q.get("p")):
+            continue                                # pick'em past PICKEM_MAX (never seen) or a platform with no tab: counted only
+        g = groups.setdefault(q.get("p"), {"events": {}, "fc": {}, "stats": {}, "view": {}, "markets": [], "rows": [], "_m": {}})
+        mi = g["_m"].get(id(m))
+        if mi is None:
+            mi = g["_m"][id(m)] = len(g["markets"])
+            g["markets"].append({k: v for k, v in m.items() if k != "q"})
+            if m.get("k") in view:
+                g["view"][m["k"]] = view[m["k"]]
+        ev = (d.get("events") or {}).get(m.get("e"))
+        if ev is not None:
+            g["events"][m.get("e")] = ev
+        st = (d.get("stats") or {}).get(m.get("st"))
+        if st is not None:
+            g["stats"][m.get("st")] = st
+        fc = d.get("fc") or {}
+        for f in (q.get("f"), (q.get("lr") or {}).get("f")):
+            if f and f in fc:
+                g["fc"][f] = fc[f]
+        g["rows"].append([mi, q])
+    out = {}
+    for p, g in groups.items():
+        g.pop("_m")
+        out[p] = (gzip.compress(json.dumps(g, default=str, separators=(",", ":")).encode(), 1), len(g["rows"]))
+    return out or None
+
+
+def cut_rows(snap, platform):
+    """([(doc, market, quote)], hit-rate view rows) of one platform's left-out rows in this snapshot, most useful first."""
+    c = ((snap or {}).get("cut") or {}).get(platform)
+    if not c:
+        return [], {}
+    g = json.loads(gzip.decompress(c[0]))
+    d = {"events": g.get("events") or {}, "fc": g.get("fc") or {}, "stats": g.get("stats") or {}}
+    ms = g.get("markets") or []
+    return [(d, ms[mi], q) for mi, q in g.get("rows") or []], g.get("view") or {}
+
+
+def cut_count(snap, platform):
+    """How many of this platform's rows the cap left out of the snapshot (0 when none)."""
+    c = ((snap or {}).get("cut") or {}).get(platform)
+    return c[1] if c else 0
 
 
 def _build(srv, lg):
@@ -1083,7 +1180,9 @@ def _build(srv, lg):
     now_iso = now.strftime("%Y-%m-%dT%H:%M:%SZ")
     cands, seen = _candidates(head, more)
     price_due = _price_age_pass(lg, cands, now) if price_age_hub_on() else None     # po-1204, before the cap ranks rows
-    keep, omitted = _select(cands)
+    keep, omitted, left = _select_full(cands)
+    cut = _cut_pack(cands, left, view)              # audit-nbacap-1210: the left-out book rows, per book, compressed
+    del left
     shared_books = {}                               # one (same, other) per market and line: every platform's quote at that line reads it
     for i, (d, m, q) in enumerate(cands):
         if keep is not None and i not in keep:
@@ -1121,7 +1220,7 @@ def _build(srv, lg):
         body = s["body"]
     _SNAP[lg] = dict(s, at=time.time(), body=body, index=index, props=props, feeds=feeds, as_of=as_of, gen=s["gen"] + 1, injuries=head.get("injuries") or {},
                      ua=units_all.key(), price_due=price_due,
-                     etags={"primary": tag, "view": v_tag, "more": m_tag}, counts=counts, omitted=omitted,
+                     etags={"primary": tag, "view": v_tag, "more": m_tag}, counts=counts, omitted=omitted, cut=cut,
                      parts={k: _pack(s, k, d, at) for k, d, at in (("view", v_doc, v_at), ("more", more, m_at)) if d is not None})
     return 200, body
 
