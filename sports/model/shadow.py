@@ -219,9 +219,10 @@ def put_row(con, row, inputs=()):
     """Write one shadow_forecasts row (the 24-column tuple every recorder builds, shadow_id first, model_version 2nd,
     offer_record_id 8th, forecast_at 11th) and its inputs rows [(table, tuple)], unless the latest row of the same
     (model_version, offer revision) has the same content. -> True when written. The caller commits (one transaction
-    per market, the inputs and shadow_last rows with it)."""
+    per market, the inputs and shadow_last rows with it). shadow_last is kept current with the switch off too, so
+    switching it back on never compares with a row that is no longer the latest (on A, off B, on A = A stored again)."""
     on = dedupe_on()
-    sha = _content_sha(row, [t for _, t in inputs]) if on else None
+    sha = _content_sha(row, [t for _, t in inputs])
     mv, rid, at = row[1], row[7], row[10]
     if on and rid is not None:
         last = con.execute("SELECT content_sha FROM shadow_last WHERE model_version = ? AND offer_record_id = ?",
@@ -233,9 +234,10 @@ def put_row(con, row, inputs=()):
     con.execute("INSERT OR IGNORE INTO shadow_forecasts VALUES (" + ",".join("?" * len(row)) + ")", row)
     for table, vals in inputs:
         con.execute(f"INSERT OR IGNORE INTO {table} VALUES (" + ",".join("?" * len(vals)) + ")", vals)
-    if on and rid is not None:
+    if rid is not None:
         con.execute("INSERT OR REPLACE INTO shadow_last (model_version, offer_record_id, content_sha, shadow_id, "
                     "forecast_at, confirmed_at) VALUES (?,?,?,?,?,?)", (mv, rid, sha, row[0], at, at))
+    if on:
         con.execute("INSERT OR IGNORE INTO shadow_meta (key, value) VALUES ('dedupe_since', ?)", (at,))
     return True
 

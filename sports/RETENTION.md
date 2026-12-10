@@ -193,13 +193,16 @@ decide among the options in section 3 from measured numbers.
 
 Measured on the live service (read-only routes): data dir 43.4 GB of the 52.8 GB ingestion-pause cap (`store_cap_mb` =
 max(SPORTS_STORE_MAX_MB, half the 105.6 GB disk)). `model/` 14.4 GB, of which `model/shadow.db` 11.6 GB
-(`/api/sports/admin/ro1_summary` file_bytes); one model-forward run (01:55-02:00 UTC) grew shadow.db by 12.8 MB and the
-rest of `model/` by ~1 MB, i.e. ~616 MB/day at 48 runs/day. Cause: the sm-2 / sm-nfl-2 / sn-1 / nrm-1 recorders put
-forecast_at in shadow_id, so every 30-min run stored every target offer's shadow forecast again in full (PMF JSON up
-to 671 values, plus the inputs-table copy: base PMF / full feature row) even when sm-1 reported the offer "unchanged"
-(NFL 842 of 878 that run). sd-1209 (`shadow.put_row`, switch SPORTS_SHADOW_DEDUPE, default on): a row equal in every
-stored column except shadow_id / forecast_at to the latest row of the same (model_version, offer revision) is not
-written again; `shadow_last` keeps that content hash + confirmed_at. Nothing stored is deleted or rewritten; held-out
-readers (last pre-start row per key) read identical values; shadow scorecard rows are one per distinct forecast from
-shadow_meta `dedupe_since` on. Reclaims 0 bytes now - the 11.6 GB stays; compacting old repeats into verified archive
-files (section 6 rules) + a VACUUM window is a separate owner-approved step.
+(`/api/sports/admin/ro1_summary` file_bytes); the model-forward run of 2026-12-10 ~01:53-01:59 UTC grew shadow.db by
+12.8 MB and the rest of `model/` by ~1 MB (one evening run x 48 runs/day = ~616 MB/day; `model/` averaged 415 MB/day
+Nov 16 -> Dec 9). Cause: the sm-2 / sm-nfl-2 / sn-1 / nrm-1 recorders put forecast_at in shadow_id, so every 30-min
+run stored every target offer's shadow forecast again in full (PMF JSON up to 671 values, plus the inputs-table copy:
+base PMF / full feature row) even when sm-1 reported the offer "unchanged" (NFL 842 of 878 in the 01:14 UTC run).
+sd-1209 (`shadow.put_row`, switch SPORTS_SHADOW_DEDUPE, default on): a row equal in every stored column except
+shadow_id / forecast_at to the latest row of the same (model_version, offer revision) is not written again;
+`shadow_last` keeps that content hash + confirmed_at (kept current with the switch off too; after a CODE revert and
+re-apply, `DELETE FROM shadow_last` first). The real recorders on frames rebuilt 30 min apart store nothing the second
+time (test). Nothing stored is deleted or rewritten; held-out readers (last pre-start row per key) read identical
+values; shadow scorecard rows are one per distinct forecast from shadow_meta `dedupe_since` on. Reclaims 0 bytes now -
+the 11.6 GB stays; compacting old repeats into verified archive files (section 6 rules) + a VACUUM window is a
+separate owner-approved step.

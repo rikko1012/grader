@@ -79,10 +79,102 @@ def test_off_switch_writes_a_row_every_run(tmp_path, monkeypatch):
     for i in range(4):
         assert shadow.put_row(con, _row(f"s{i}", f"2026-11-07T1{i}:00:00Z"), [_sn1_in(f"s{i}")])
     con.commit()
-    assert con.execute("SELECT COUNT(*) FROM shadow_last").fetchone()[0] == 0
+    assert con.execute("SELECT shadow_id FROM shadow_last").fetchall() == [("s3",)]     # kept current while off
     assert con.execute("SELECT COUNT(*) FROM shadow_meta WHERE key = 'dedupe_since'").fetchone()[0] == 0
     con.close()
     assert _count(p) == 4 and _count(p, "sn1_inputs") == 4
+
+
+def test_switch_off_then_on_compares_with_the_row_stored_while_off(tmp_path, monkeypatch):
+    con = sn1.db(tmp_path / "shadow.db")
+    monkeypatch.setenv("SPORTS_SHADOW_DEDUPE", "1")
+    assert shadow.put_row(con, _row("a", "2026-11-07T10:00:00Z", po=0.55))        # on: A
+    monkeypatch.setenv("SPORTS_SHADOW_DEDUPE", "0")
+    assert shadow.put_row(con, _row("b", "2026-11-07T10:30:00Z", po=0.60))        # off: B
+    monkeypatch.setenv("SPORTS_SHADOW_DEDUPE", "1")
+    assert shadow.put_row(con, _row("c", "2026-11-07T11:00:00Z", po=0.55))        # on: A again is the latest -> stored
+    assert not shadow.put_row(con, _row("d", "2026-11-07T11:30:00Z", po=0.55))
+    con.commit()
+    assert [r[0] for r in con.execute("SELECT shadow_id FROM shadow_forecasts ORDER BY rowid")] == ["a", "b", "c"]
+    con.close()
+
+
+# ----------------------------------------------------------- the real recorders: a run 30 min later writes nothing
+@pytest.fixture(scope="module")
+def hist_db(tmp_path_factory):
+    import gzip
+    import shutil
+    from sports.model import forward
+    gz = forward.ART_DIR / "history_ds1_2026-10-23.db.gz"
+    if not gz.exists():
+        pytest.skip("packaged history not present")
+    db = tmp_path_factory.mktemp("sd1209") / "h.db"
+    with gzip.open(gz, "rb") as src, open(db, "wb") as dst:
+        shutil.copyfileobj(src, dst)
+    shadow.install_extras(db)
+    return db
+
+
+class _O:
+    def __init__(self, eid, pid, line):
+        self.event_id, self.player_id, self.line, self.platform = eid, pid, line, "prizepicks"
+
+    def offered_sides(self):
+        return ("over", "under")
+
+
+@pytest.mark.parametrize("model", ["sm-2", "sm-nfl-2", "sn-1", "nrm-1"])
+def test_real_recorder_rerun_on_a_rebuilt_frame_writes_nothing(hist_db, tmp_path, monkeypatch, model):
+    """Each recorder on the packaged history, the frame REBUILT at T and at T + 30 min (as the forward job does): the
+    second run stores no row - every stored column (round-2 inputs, full feature row, base PMF, z values) repeats."""
+    from sports.model import datasets, featurize, forward, study
+    monkeypatch.setenv("SPORTS_SHADOW_DEDUPE", "1")
+    monkeypatch.setattr(shadow, "game_context", lambda *a, **k: {})
+    hcon = datasets.connect(hist_db)
+    pos, cond, mk, line, hl = {"sm-2": ("WR", "p.targets >= 6", "rec_yds", 55.5, None),
+                               "sm-nfl-2": ("WR", "p.targets >= 6", "rec_yds", 55.5, (8, 8)),
+                               "sn-1": ("WR", "p.targets >= 6", "rec_yds", 55.5, (8, 8)),
+                               "nrm-1": ("RB", "p.carries >= 8", "rush_att", 12.5, (2, 2))}[model]
+    if model == "sm-2":
+        art = shadow.load("nfl")
+        if art is None or mk not in art["markets"]:
+            pytest.skip("no packaged sm-2 NFL rec_yds artifact")
+        hl = tuple(art["markets"][mk]["half_lives"])
+    r = hcon.execute(f"SELECT p.player_id, p.team, p.opp, p.home, p.position, MAX(g.start_utc) s FROM nfl_pg p JOIN "
+                     f"games g ON g.game_id = p.game_id WHERE g.season = 2026 AND p.position = '{pos}' AND {cond} "
+                     f"GROUP BY p.player_id ORDER BY s DESC, p.player_id LIMIT 6").fetchall()
+    up = [{"game_id": f"UP_{i}", "player_id": x[0], "team": x[1], "opp": x[2], "home": x[3],
+           "start_utc": "2026-10-26T17:00:00Z", "position": x[4], "season": 2026, "week": 8,
+           "season_type": "regular"} for i, x in enumerate(r)]
+    sm1 = forward.load_artifact("nfl")
+    path, got = tmp_path / "shadow.db", []
+    for at in ("2026-10-24T20:00:00Z", "2026-10-24T20:30:00Z"):
+        df = study._nfl_fill(featurize.nfl_frame(hcon, h_opp=hl[0], upcoming=up, as_of=at, with_lags=False))
+        upi = np.flatnonzero(np.asarray(df["is_up"], float) == 1)
+        rowpos = {(df["game_id"][i], df["player_id"][i]): i for i in upi}
+        base_of, pmf_of = {}, {}
+        for gk, i in rowpos.items():
+            p, mu = forward.pmf_from_row(sm1["markets"][mk], forward._row_dict(df, i), mk, "nfl")
+            base_of[gk], pmf_of[gk] = p, (p, mu, True)
+        items = [(f"offer:{k}", _O(f"ev:{k}", f"pl:{k}", line), gk, 0.6) for k, gk in enumerate(rowpos)]
+        if model == "sm-2":
+            rec = shadow.Recorder("nfl", hcon, at, path=path)
+            rec.context = {}
+            n = rec.market(mk, df, hl, rowpos, items, {})
+        elif model == "sm-nfl-2":
+            rec = nflv2.Recorder(hcon, at, path=path)
+            n = rec.market(mk, df, hl, rowpos, items, {}, {rid: (0.4, 0.6, 0.0) for rid, *_ in items})
+        elif model == "sn-1":
+            rec = sn1.Recorder(at, path=path)
+            n = rec.market(mk, df, hl, rowpos, items, {}, base_of, pmf_of)
+        else:
+            rec = nrm1.Recorder(at, path=path)
+            n = rec.market(mk, df, hl, rowpos, items, {}, base_of, pmf_of)
+        out = rec.close()
+        assert not out["skipped"], out
+        got.append((n, out["unchanged"]))
+    hcon.close()
+    assert got[0][0] == len(items) >= 3 and got[1] == (0, len(items)), got
 
 
 # ------------------------------------------------------------------------------- held-out readers: same output
