@@ -121,7 +121,7 @@ class Recorder:
     def __init__(self, forecast_at, path=None, art=None):
         self.forecast_at = forecast_at
         self.art = art if art is not None else (load() if enabled() else None)
-        self.written, self.skipped = 0, {}
+        self.written, self.skipped, self.unchanged = 0, {}, 0
         self.con = db(path) if self.art else None
 
     def active(self, market):
@@ -132,6 +132,7 @@ class Recorder:
         pmf_of {gk: (pmf, mean, eligible)}."""
         if not self.active(market) or not items:
             return 0
+        from . import shadow
         from .forward import _row_dict, pmf_from_row
         am = self.art["markets"][market]
         if tuple(am["half_lives"]) != tuple(hl):
@@ -155,17 +156,18 @@ class Recorder:
                 ev = events.get(o.event_id)
                 sid = _sha([VERSION, self.art["sha"], rid, self.forecast_at])[:24]
                 sm1_side = (b_po if pol["chosen_side"] == "over" else b_pu) if pol["chosen_side"] else None
-                self.con.execute("INSERT OR IGNORE INTO shadow_forecasts VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,"
-                                 "?,?,?,?,?)",
-                                 (sid, VERSION, self.art["sha"], SPORT, market, o.event_id, o.player_id, rid, o.platform,
-                                  o.line, self.forecast_at, ev.start_utc if ev else None, mean, po, pu, pp,
-                                  ",".join(o.offered_sides()), pol["chosen_side"], pol.get("chosen_p"), pol["band"],
-                                  json.dumps({FEATURE: st}, default=float), int(lo),
-                                  json.dumps([round(float(x), 12) for x in pmf]), sm1_side))
-                self.con.execute("INSERT OR IGNORE INTO sn1_inputs VALUES (?,?,?,?,?,?,?,?,?,?)",
-                                 (sid, gk[0], gk[1], int(elig), st, bmean,
-                                  json.dumps([round(float(x), 12) for x in base]), b_po, b_pu, b_pp))
-                n += 1
+                if shadow.put_row(self.con,
+                                  (sid, VERSION, self.art["sha"], SPORT, market, o.event_id, o.player_id, rid,
+                                   o.platform, o.line, self.forecast_at, ev.start_utc if ev else None, mean, po, pu, pp,
+                                   ",".join(o.offered_sides()), pol["chosen_side"], pol.get("chosen_p"), pol["band"],
+                                   json.dumps({FEATURE: st}, default=float), int(lo),
+                                   json.dumps([round(float(x), 12) for x in pmf]), sm1_side),
+                                  [("sn1_inputs", (sid, gk[0], gk[1], int(elig), st, bmean,
+                                                   json.dumps([round(float(x), 12) for x in base]), b_po, b_pu,
+                                                   b_pp))]):
+                    n += 1
+                else:
+                    self.unchanged += 1                              # sd-1209: same content as its latest row
             self.con.commit()
             self.written += n
             return n
@@ -177,7 +179,8 @@ class Recorder:
         if self.con is not None:
             self.con.close()
         return {"model_version": VERSION, "artifact": (self.art or {}).get("sha"), "written": self.written,
-                "skipped": self.skipped, "enabled": enabled(), "markets": sorted((self.art or {}).get("markets", {}))}
+                "unchanged": self.unchanged, "skipped": self.skipped, "enabled": enabled(),
+                "markets": sorted((self.art or {}).get("markets", {}))}
 
 
 # --------------------------------------------------------------------------------------------------------- held-out

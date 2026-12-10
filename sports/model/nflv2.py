@@ -475,7 +475,7 @@ class Recorder:
         self.hcon, self.forecast_at, self.absences = hcon, forecast_at, absences or {}
         self.art = art if art is not None else (load() if enabled() else None)
         self.context = context if context is not None else {}
-        self.written, self.skipped = 0, {}
+        self.written, self.skipped, self.unchanged = 0, {}, 0
         self.con = _db(path) if self.art else None
 
     def active(self, market):
@@ -514,16 +514,17 @@ class Recorder:
                 ev = events.get(o.event_id)
                 sid = _sha([VERSION, self.art["sha"], rid, self.forecast_at])[:24]
                 s1 = sm1_probs.get(rid, (None, None, None))
-                self.con.execute("INSERT OR IGNORE INTO shadow_forecasts VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,"
-                                 "?,?,?,?,?)",
-                                 (sid, VERSION, self.art["sha"], SPORT, market, o.event_id, o.player_id, rid, o.platform,
-                                  o.line, self.forecast_at, ev.start_utc if ev else None, mean, po, pu, pp,
-                                  ",".join(o.offered_sides()), pol["chosen_side"], pol.get("chosen_p"), pol["band"],
-                                  json.dumps({"p_full_role": pi}, default=float), int(lo),
-                                  json.dumps([round(float(x), 12) for x in pmf]), items_p(items, rid)))
-                self.con.execute("INSERT OR IGNORE INTO shadow_inputs VALUES (?,?,?,?,?,?,?,?,?)",
-                                 (sid, VERSION, gk[0], gk[1], json.dumps(row, default=str), s1[0], s1[1], s1[2], pi))
-                n += 1
+                if shadow.put_row(self.con,
+                                  (sid, VERSION, self.art["sha"], SPORT, market, o.event_id, o.player_id, rid,
+                                   o.platform, o.line, self.forecast_at, ev.start_utc if ev else None, mean, po, pu, pp,
+                                   ",".join(o.offered_sides()), pol["chosen_side"], pol.get("chosen_p"), pol["band"],
+                                   json.dumps({"p_full_role": pi}, default=float), int(lo),
+                                   json.dumps([round(float(x), 12) for x in pmf]), items_p(items, rid)),
+                                  [("shadow_inputs", (sid, VERSION, gk[0], gk[1], json.dumps(row, default=str),
+                                                      s1[0], s1[1], s1[2], pi))]):
+                    n += 1
+                else:
+                    self.unchanged += 1                              # sd-1209: same content as its latest row
             self.con.commit()
             self.written += n
             return n
@@ -537,7 +538,8 @@ class Recorder:
         if self.con is not None:
             self.con.close()
         return {"model_version": VERSION, "artifact": (self.art or {}).get("sha"), "written": self.written,
-                "skipped": self.skipped, "enabled": enabled(), "markets": sorted((self.art or {}).get("markets", {}))}
+                "unchanged": self.unchanged, "skipped": self.skipped, "enabled": enabled(),
+                "markets": sorted((self.art or {}).get("markets", {}))}
 
 
 def items_p(items, rid):
