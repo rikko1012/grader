@@ -353,8 +353,18 @@ def default_jobs():
         # "season-results" (review 2026-11-08): never beside settle-post, the other full-season build, so the two
         # never hold both heavy slots at once
         "results-public": dict(argv=_py("-m", "sports.sheets", "build", *lg, "--only", "results", "--force"),
-                               every_s=1800, timeout_s=900, flag="SPORTS_INGEST", cap_mb=200, cls=HEAVY, prio=4,
-                               locks=("results-public", "season-results")),
+                               # rp-1210 (qa-health-1210 health-3), Standard only: live 2026-12-10 recent runs 840.6 / 900.1 /
+                               # 900.1 s, the last two killed at the 900 s timeout (last_ok none since the 03:30Z boot) - member
+                               # Results (NBA / NFL record) stayed 4.5 h old and every run was a wasted heavy slot. The full-season
+                               # build keeps growing (replay tables: 179 -> 460 -> 834 -> 900+ s since Nov 9), so the limit is
+                               # 1,800 s; making the build itself shorter is the lasting fix. Replayed on the live 2026-12-10
+                               # table (sched_sim.LIVE_1210_RUN_S, results-public 960 s, 6 h, 6 seeds): 0 -> every run finishes;
+                               # the board builds pay for the finished runs - longest gap 25.1 -> 30.8 min (NBA) and 25.8 -> 29.1
+                               # min (NFL), mean over seeds; capacity, not order, is the lever (module docstring). A 1-2 h cadence
+                               # instead moved the pinned single-seed bounds of the older replays (test_sports_stall_1108 prebuilt,
+                               # test_sched_starvation_1204), so it is not taken here. sports/tests/test_results_public_1210.py
+                               every_s=1800, timeout_s=1800 if std else 900, flag="SPORTS_INGEST", cap_mb=200,
+                               cls=HEAVY, prio=4, locks=("results-public", "season-results")),
         # locks (review 2026-11-08): a heavy job without locks starts only when NO heavy job runs, and the other slot is
         # always backfilled first - mapping-audit sat 4 h unstarted. It reads the store and writes only its own
         # snapshots/<lg>/mapping_audit.json, so it pairs like sheets
