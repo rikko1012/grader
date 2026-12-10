@@ -245,12 +245,16 @@ export function mount(C) {
   /* 'yes' = lines on this tab now; 'no' = the server counted 0 open lines on every sport here (or the book lists none of them);
      'unknown' = no count yet for a sport here (first read pending, or a feed blip with no earlier count). Unknown never moves a member
      off a book they chose (transient-failure rule); it only keeps a book they did not choose hidden. */
+  /* qa-boards-1210 (boards-3): an extra book's count is today's only when the last /book-lines answer sent it fresh. A count the
+     server kept from an earlier good read (its feed is stale or failing now, so the tab lists no line: "BV 609" over an empty board)
+     or no longer sends is unknown here: no chip count, and the book stays hidden unless the member chose it (rule above). */
+  const bookCount=(id,s)=>H.bookFresh&&!H.bookFresh.has(id+'|'+s)?undefined:H.bookLines?.[id]?.[s];
   function bookLinesState(id,sport=H.sport) {
     if(id==='all')return 'yes';
     const sports=sport==='all'?visibleSports():allowed().filter(s=>s===sport);
     if(isExtra(id)){
       const p=EXTRA.find(x=>x.id===id),here=sports.filter(s=>p.sports.includes(s));
-      const n=here.map(s=>H.bookLines?.[id]?.[s]);
+      const n=here.map(s=>bookCount(id,s));
       return n.some(v=>v>0)?'yes':n.some(v=>!Number.isInteger(v))?'unknown':'no';
     }
     if(!['prizepicks','underdog'].includes(id))return 'no';
@@ -274,7 +278,9 @@ export function mount(C) {
       /* merge only the counts the server sent: a book or sport it left out (its feed blipped before any good count) keeps our last copy */
       if(d&&d.books&&typeof d.books==='object'){const next={...(H.bookLines||{})};
         for(const [pid,v] of Object.entries(d.books))if(v&&typeof v==='object'){next[pid]={...(next[pid]||{})};for(const [s,n] of Object.entries(v))if(Number.isInteger(n)&&n>=0)next[pid][s]=n;}
-        H.bookLines=next;}
+        H.bookLines=next;
+        const kept=new Set(Object.entries(d.kept&&typeof d.kept==='object'?d.kept:{}).flatMap(([pid,v])=>Array.isArray(v)?v.map(s=>pid+'|'+s):[]));
+        H.bookFresh=new Set(Object.entries(d.books).flatMap(([pid,v])=>v&&typeof v==='object'?Object.keys(v).map(s=>pid+'|'+s):[]).filter(k=>!kept.has(k)));}
     }catch(e){H.bookLinesAt=0;/* keep the last good copy; try again on the next board refresh */}
     if(H.section==='board')paintBoard();else syncBooks();
   }
@@ -426,7 +432,9 @@ export function mount(C) {
   }
   /* SCOUT_PARITY_PLAYS: how many current lines each app has on this sport tab (extra books: the shared /book-lines count) */
   function playsCount(id) {
-    if(isExtra(id)){const sp=H.sport==='all'?visibleSports():[H.sport],v=sp.map(s=>H.bookLines?.[id]?.[s]).filter(Number.isInteger);return v.length?v.reduce((a,b)=>a+b,0):null;}
+    /* qa-boards-1210 (boards-3): the open extra book, once read, counts the lines its tab lists (its count and its board agree) */
+    if(isExtra(id)&&id===H.book&&H.extraState?.book===id&&H.extraState.state!=='loading')return H.extraRecs.filter(r=>(H.sport==='all'||r.sport===H.sport)&&!C.started(r)&&!unavailableReason(r)).length;
+    if(isExtra(id)){const sp=H.sport==='all'?visibleSports():[H.sport],v=sp.map(s=>bookCount(id,s)).filter(Number.isInteger);return v.length?v.reduce((a,b)=>a+b,0):null;}
     return H.records.filter(r=>r.offer.platform===id&&(H.sport==='all'||r.sport===H.sport)&&!C.started(r)&&!unavailableReason(r)).length;
   }
   function syncPlays() {
@@ -964,7 +972,15 @@ export function mount(C) {
      current line exists (with Refresh). Owner rule: a failed, stale or held line is left off, never labelled. When the visible boards
      did not load, it says so (not "No current lines"); when a source is delayed, the source line above names it. */
   function emptyReasons() {
-    const f=boardFilter(), hidden=currentLines().filter(r=>(H.sport==='all'||r.sport===H.sport)&&!matches(r,f)).length;
+    /* qa-boards-1210 (boards-3): an extra book's tab is read from its own book board. While that read runs, or when its feed is stale /
+       failing / empty, the banner above says so: the empty board says only that, never "4,101 lines hidden by filters" (those were the
+       other apps' lines, counted against this book's toggle) with a Clear filters that cannot help */
+    if(isExtra(H.book)){
+      const u=extraUnready();   /* the banner above steps aside while the board is empty: the reason is said once, here */
+      if(u)return `<b class="h-empty-title" role="status">${u.text}</b>${u.loading?'':'<button data-hub="refresh">Refresh</button>'}`;
+    }
+    const f=boardFilter(), base=isExtra(H.book)?boardSource().filter(r=>!C.started(r)&&!unavailableReason(r)):currentLines();
+    const hidden=base.filter(r=>(H.sport==='all'||r.sport===H.sport)&&!matches(r,f)).length;
     /* H17: an empty search says it is the search ("15 lines hidden by filters" with only a search typed) */
     const q=NEXT?String(H.q||'').trim():'',only=q&&!activeFilters()&&H.book==='all';
     if(hidden)return `<b class="h-empty-title">${hidden.toLocaleString()} ${hidden===1?'line':'lines'} hidden by ${only?`your search “${esc(q)}”`:q?'your search and filters':'filters'}</b><button data-hub="clear-filters">${only?'Clear search':'Clear filters'}</button>`;
@@ -1012,7 +1028,7 @@ export function mount(C) {
        the server holds; those rows read Lean Over/Under with the chance, no letter, 0U */
     const heldSports=[...new Set(list.filter(r=>r.scout.letter_held).map(r=>r.sport))];
     // the Sports grades note belongs to the NBA and NFL boards only
-    $('hub-health').innerHTML=(isExtra(H.book)?extraBanner():'')+heldSports.map(sp=>`<p class="h-letter-hold" role="status">${esc(SPORTS[sp]||sp.toUpperCase())} letters are held until stated chances match results.</p>`).join('')+(['nba','nfl'].includes(H.sport)&&list.some(r=>r.scout.validation?.kind==='research')?`<details><summary>About ${esc(SPORTS[H.sport])} grades</summary><p>Published letters rank the model’s current picks. ${list.some(r=>r.scout&&'units_model' in r.scout)?'Stakes follow the grade: A 1U · B 0.5U · C 0.5U · Lean 0.5U.'+(H.sport==='nba'?' A side stakes 0U when the market prices it at least as high, or when its grade holds only when pushes are excluded. Whole-number lines show the chance excluding pushes.':''):'Stakes are 0.'} See Record for stated chances and actual results.</p></details>`:'');
+    $('hub-health').innerHTML=(isExtra(H.book)&&!(!list.length&&!H.loading&&extraUnready())?extraBanner():'')+heldSports.map(sp=>`<p class="h-letter-hold" role="status">${esc(SPORTS[sp]||sp.toUpperCase())} letters are held until stated chances match results.</p>`).join('')+(['nba','nfl'].includes(H.sport)&&list.some(r=>r.scout.validation?.kind==='research')?`<details><summary>About ${esc(SPORTS[H.sport])} grades</summary><p>Published letters rank the model’s current picks. ${list.some(r=>r.scout&&'units_model' in r.scout)?'Stakes follow the grade: A 1U · B 0.5U · C 0.5U · Lean 0.5U.'+(H.sport==='nba'?' A side stakes 0U when the market prices it at least as high, or when its grade holds only when pushes are excluded. Whole-number lines show the chance excluding pushes.':''):'Stakes are 0.'} See Record for stated chances and actual results.</p></details>`:'');
     /* ST-4 (sweep 2026-11-23): no soccer/tennis coverage status note on the member board (no status labels on member pages);
        the counts stay in the board data (coverage) and the admin ops diagnostics */
     const games=H.view==='games';
@@ -1093,15 +1109,20 @@ export function mount(C) {
     for(const [id,label] of [['onlyDiff','Different lines'],['watched','Watchlist'],['freshOnly','Fresh only'],['soonOnly','Starting soon'],['movedOnly','Moved lines']])if(H[id])add(id,label);
     return gameChip()+chips.join('');
   }
-  function extraBanner() {
+  /* the open extra book's read when it has no lines to list (reading, stale, failing, empty ...): {loading, text}; null once it reads ok */
+  function extraUnready() {
     const x=H.extraState,p=EXTRA.find(e=>e.id===H.book),label=esc(p?.label||H.book);
-    if(!x||x.book!==H.book||x.state==='loading')return `<p class="h-extra-state" role="status">Reading ${label} lines…</p>`;
+    if(!x||x.book!==H.book||x.state==='loading')return {loading:true,text:`Reading ${label} lines…`};
     const msg={stale:`${label} lines are older than their freshness limit, so they are hidden until the next good read.`,
       starting:`${label} lines are being read for the first time. Check again in a minute.`,
       failing:`${label} lines could not be read just now. Grader retries on its own schedule.`,error:`${label} lines could not be loaded. Use Refresh to try again.`,
       backoff:`${label} asked Grader to slow down. Lines return after its retry time.`,empty:`${label} lists no lines for these sports right now.`,
       not_offered:`${label} lists no lines for this sport.`}[x.state];
-    if(msg)return `<p class="h-extra-state h-warning" role="status">${msg}</p>`;
+    return msg?{loading:false,text:msg}:null;
+  }
+  function extraBanner() {
+    const x=H.extraState,p=EXTRA.find(e=>e.id===H.book),label=esc(p?.label||H.book),u=extraUnready();
+    if(u)return `<p class="h-extra-state${u.loading?'':' h-warning'}" role="status">${u.text}</p>`;
     if(H.book==='draftkings')return `<details class="h-extra-state"><summary>${label} lines${x?.at?` · read ${esc(age(x.at))}`:''} · view only</summary><p>DraftKings player lines via ESPN, with the American odds ESPN reports. The feed does not say which side each price belongs to, so no price is assigned to Over or Under. Research only: slips stay PrizePicks or Underdog entries.</p></details>`;
     const r=p?.rules||{},src=(r.sources||[]).map(s=>/^https:\/\//.test(s.url)?`<a href="${esc(s.url)}" target="_blank" rel="noopener">${esc(s.url.replace(/^https:\/\//,''))}</a>`:esc(s.url)).join(' · ');
     /* dfs-1 (SCOUT_DFS_<PLATFORM>): the platform's rows are graded by the PrizePicks / Underdog rules; slips stay PrizePicks or Underdog */
