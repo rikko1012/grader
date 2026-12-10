@@ -107,7 +107,7 @@ def test_no_chip_without_a_record_and_hit_rate_sort_puts_them_last(tmp_path):
       return {order: [...$("#boardout").innerHTML.matchAll(/data-bl="(p\d)\|/g)].map(m => m[1]), chips: $("#bchips").innerHTML,
               none: l10Chip(boardRows.find(x => x.id === "ud:3")), gone: l10Chip(boardRows.find(x => x.id === "ud:5"))};""", {"rows": rows})
     assert out["order"][:4] == ["p4", "p2", "p1", "p3"] and out["none"] == "" and out["gone"] == ""
-    assert "Sorted by L10 % on the pick's side" in out["chips"] and "hit rate" not in out["chips"]   # rel-1210b: no "hit rate" on member pages
+    assert "Sorted by L10 % on the pick's side" in __import__("html").unescape(out["chips"]) and "hit rate" not in out["chips"]   # rel-1210b: no "hit rate" on member pages
 
 
 # ------------------------------------------------------------------ 4. grade / chance floors + quick filters
