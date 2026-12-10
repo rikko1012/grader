@@ -1677,6 +1677,10 @@ def get_book_board(h, srv, q, member, scratch, name):
 
 
 BOOK_LINES_TTL = 30
+# health-5 (qa-1210): past its 30 s the last count is served at once for up to this long while one background build replaces it
+# (server.shared stale=). A cold build walks every enabled book x sport board (DraftKings NBA alone is a 16 MB build) and took
+# 8-12 s live for a 0.5 KB answer, on the member who happened to ask. The hub reads it every 120 s; a count is at most 300 s old.
+BOOK_LINES_STALE_S = 270
 
 
 BOOK_LINES_KEEP_S = 600                               # a last good count stands in for a blipped feed this long, then it is left out
@@ -1710,7 +1714,7 @@ def _book_lines(srv, sports):
                 if n is not None:
                     out.setdefault(pid, {})[sport] = n
         return 200, json.dumps({"as_of": datetime.now(timezone.utc).isoformat(timespec="seconds"), "books": out}, separators=(",", ":")).encode()
-    return srv.shared(("ws_book_lines", tuple(sports)), compute, ttl=BOOK_LINES_TTL)
+    return srv.shared(("ws_book_lines", tuple(sports)), compute, ttl=BOOK_LINES_TTL, stale=BOOK_LINES_STALE_S)
 
 
 def get_book_lines(h, srv, q, member, scratch, name):

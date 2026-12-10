@@ -13,6 +13,7 @@ GET /api/grade?player=&line=&prop=kills|hs&line_type=standard|goblin|demon[&slug
 One grade runs at a time (keeps requests to BO3.gg polite). Standard library only.
 """
 import collections
+import contextvars
 import copy
 import gzip
 import hashlib
@@ -255,7 +256,7 @@ class SharedWaitTimeout(Exception):
     """shared(..., wait=s): the running computation did not finish within s seconds for this caller (it keeps running)."""
 
 
-def shared(key, compute, ttl=RESULT_TTL, wait=None):
+def shared(key, compute, ttl=RESULT_TTL, wait=None, stale=None):
     """Run compute() once per key: callers arriving while it runs wait for that answer, callers
     within `ttl` seconds after get it instantly. compute() returns (status, body_bytes).
     A failure (compute raised, or a status other than 200 / 404) goes to the callers that waited for it and to callers
@@ -265,27 +266,44 @@ def shared(key, compute, ttl=RESULT_TTL, wait=None):
     raises SharedWaitTimeout; the computation goes on and its answer is kept for the next caller. A member page that gives up
     on a read after 15 s and reads again later otherwise left one parked server thread per abandoned read (a 100 s stall with
     700 members x 4 sports: 10,500 threads). None = wait as before.
+    stale (health-5 qa-1210, opt-in): for this many seconds past `ttl` the last 200 answer is served at once while ONE background
+    computation replaces it (stale-while-revalidate), so no member waits for a rebuild that only refreshes an answer it already has
+    (book-lines: a 0.5 KB answer took 8-12 s whenever its 30 s window ran out). A failed refresh keeps the last answer until the
+    stale window ends (transient-failure rule); after it, callers wait for a computation as before. None = no stale serving.
     A request in the smoke-test namespace gets its own key for a build that appends to a production log (smoke_ns.LOGGED_KEYS)."""
     key = smoke_ns.shared_key(key)
     now = time.time()
+    bg = served = None
     with _RG:
         hit = _RESULTS.get(key)
         if hit and now - hit[0] < ttl:
             return hit[1], hit[2]
-        fail = _RESULTS.get(("!fail", key))            # kept next to the answers (same store, same sweep, same limit)
-        failed = fail[1] if fail and now < fail[3] else None
-        if failed is None:
-            ev = _INFLIGHT.get(key)
-            leader = ev is None
-            if leader:
-                ev = _INFLIGHT[key] = threading.Event()
+        if stale and hit and hit[1] == 200 and len(hit) > 3 and now < hit[3]:
+            served = (hit[1], hit[2])                   # inside the stale window: answer now, refresh behind it (one at a time)
+            fail = _RESULTS.get(("!fail", key))        # a refresh that just failed is not retried for FAIL_KEEP s
+            if key not in _INFLIGHT and not (fail and now < fail[3]):
+                bg = _INFLIGHT[key] = threading.Event()
+        else:
+            fail = _RESULTS.get(("!fail", key))        # kept next to the answers (same store, same sweep, same limit)
+            failed = fail[1] if fail and now < fail[3] else None
+            if failed is None:
+                ev = _INFLIGHT.get(key)
+                leader = ev is None
+                if leader:
+                    ev = _INFLIGHT[key] = threading.Event()
+    if served is not None:
+        if bg is not None:
+            ctx = contextvars.copy_context()           # the request's smoke namespace travels with its refresh
+            threading.Thread(target=ctx.run, args=(_lead_quietly, key, compute, ttl, bg, stale),
+                             name="shared-refresh", daemon=True).start()
+        return served
     if failed is not None:
         return _raise_or_return(failed)
     if not leader:
         if not ev.wait(900 if wait is None else wait):
             if wait is not None:
                 raise SharedWaitTimeout(key)            # this caller gives up; the leader keeps the key and stores its answer
-            return shared(key, compute, ttl)            # still running after 15 min: wait for it again
+            return shared(key, compute, ttl, stale=stale)   # still running after 15 min: wait for it again
         failed = getattr(ev, "failed", None)            # the leader's failure, handed to everyone who waited for it
         if failed is not None:
             return _raise_or_return(failed)
@@ -293,12 +311,19 @@ def shared(key, compute, ttl=RESULT_TTL, wait=None):
             hit = _RESULTS.get(key)
         if hit:
             return hit[1], hit[2]
-        return shared(key, compute, ttl, wait)
+        return shared(key, compute, ttl, wait, stale)
+    return _lead(key, compute, ttl, ev, stale)
+
+
+def _lead(key, compute, ttl, ev, stale=None):
+    """The one computation of `key` (shared's leader, or a stale-while-revalidate refresh): store a 200 / 404 answer for ttl
+    (+ the stale window), hand a failure to the waiters and keep it FAIL_KEEP s, then wake everyone waiting on ev."""
     failed = None
     try:
         out = compute()
         status, body = out[0], out[1]
-        keep = out[2] if len(out) > 2 and out[2] else ttl    # a result may ask to be reused for less time (outage grades)
+        asked = out[2] if len(out) > 2 and out[2] else None
+        keep = asked or ttl + (stale or 0)              # a result may ask to be reused for less time (outage grades): no stale window
         if status in (200, 404):
             cost = _result_size((0, status, body, 0))     # sizing a parsed document must not hold the global cache lock
             with _RG:
@@ -318,6 +343,14 @@ def shared(key, compute, ttl=RESULT_TTL, wait=None):
                 _RESULTS.pop(("!fail", key), None)
         ev.failed = failed
         ev.set()
+
+
+def _lead_quietly(key, compute, ttl, ev, stale):
+    """A background refresh: its failure is logged once and handed to any waiter; the last answer stays for the stale window."""
+    try:
+        _lead(key, compute, ttl, ev, stale)
+    except Exception as e:                              # noqa: BLE001 - never an unhandled thread exception
+        sys.stderr.write(f"  shared refresh {str(key)[:80]}: {type(e).__name__}: {str(e)[:200]}\n")
 
 
 # ---- member responses: gzip + ETag made ONCE per shared body (2026-10-21 QoL item 5). The board, the LoL board, the
