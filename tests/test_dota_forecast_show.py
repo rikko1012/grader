@@ -318,6 +318,19 @@ def test_stat_key_matches_the_engine():
 
 # ------------------------------------------------------------------------------------------------- flag off = origin/main
 
+def _qa1210_labels(text):
+    """main's output with the qa-boards-1210 boards-11 Dota label cleanup applied, as the same bytes (json.dumps of main's own
+    key order and separators): only market.stat_label / market.period_label strings change."""
+    import re as _re
+    def fix(m):
+        return '"stat_label": ' + json.dumps(d.stat_word(json.loads(m.group(1)), json.loads(m.group(3)))) + m.group(2) + \
+            '"period_label": ' + json.dumps(d.period_word(json.loads(m.group(3))))
+    raw = isinstance(text, bytes)
+    s = r'"(?:[^"\\]|\\.)*"'
+    out = _re.sub(r'"stat_label": (' + s + r')(, "period": ' + s + r', )"period_label": (' + s + ')', fix, text.decode('utf-8') if raw else text)
+    return out.encode('utf-8') if raw else out
+
+
 def _load_main(name, file):
     spec = importlib.util.spec_from_file_location(name, MAIN / file)
     mod = importlib.util.module_from_spec(spec)
@@ -379,8 +392,18 @@ def test_flag_off_board_and_cards_are_byte_identical_to_main(monkeypatch, tmp_pa
     (board_main, cards_main), (board_branch, cards_branch) = outs
     recs = json.loads(board_branch)['records']
     assert len(recs) == 2 and {r['offer']['platform'] for r in recs} == {'prizepicks', 'underdog'}
-    assert board_branch == board_main
-    assert cards_branch == cards_main and len(cards_main) == 2
+    # qa-boards-1210 (boards-11): the one intended display difference from that main - the stat label without the period the feed
+    # folds into it ('MAPS 1-2 Kills' -> 'Kills') and 'MAPS 1-2' -> 'Maps 1-2'; everything else byte-identical
+    assert board_branch == _qa1210_labels(board_main) and board_branch != board_main
+    def walk(o):        # the cards are sorted-key JSON: the same label fix on the parsed documents, everything else equal
+        if isinstance(o, dict):
+            o = {k: walk(v) for k, v in o.items()}
+            if isinstance(o.get('stat_label'), str) and isinstance(o.get('period_label'), str):
+                o.update(stat_label=d.stat_word(o['stat_label'], o['period_label']), period_label=d.period_word(o['period_label']))
+            return o
+        return [walk(v) for v in o] if isinstance(o, list) else o
+    assert {k: json.loads(v) for k, v in cards_branch.items()} == {k: walk(json.loads(v)) for k, v in cards_main.items()}
+    assert len(cards_main) == 2 and cards_branch != cards_main
     assert not any('dota_estimate' in r for r in recs) and not any('dota' in json.loads(c)[1] for c in cards_branch.values())
 
 

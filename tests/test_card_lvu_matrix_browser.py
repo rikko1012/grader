@@ -349,7 +349,7 @@ def test_line_vs_usual_card_matrix(browser, env, expansion, monkeypatch, sport, 
             assert len(got["why"]) == 1 and HEADLINE.match(got["why"][0]["text"]), got["why"]      # Also good to know: one item
             assert "is-for" not in got["why"][0]["cls"] and "is-against" not in got["why"][0]["cls"]   # neutral, weight 0
             assert context_only(got, sport)                                                              # item 6 + 5
-            definite = reason(sport)["text"] if sport != "cs2" else "win chance for this match 68%"
+            definite = reason(sport)["text"] if sport != "cs2" else "win chance for this match 68.0%"
             if case == "b_gap_only":
                 assert got["rows"] == 1, got["lvu"]                                                 # the gap alone
                 assert not re.search(r"no (known )?reason|unexplained|no cause|unknown", lvu_text, re.I)

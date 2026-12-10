@@ -134,7 +134,15 @@ def _basis_label(basis):
     if not isinstance(basis, str) or not basis.strip() or HEDGE.search(basis):
         return None
     t = basis.strip()
+    if " " in t and t.split(" ", 1)[0].lower() in PLATFORM_WORD:
+        # qa-boards-1210 (boards-10): the producers write the raw platform key ("prizepicks closing lines"): the app's own name
+        head, rest = t.split(" ", 1)
+        t = PLATFORM_WORD[head.lower()] + " " + rest
     return BASIS_LABEL.get(t, t if " " in t else None)
+
+
+PLATFORM_WORD = {"prizepicks": "PrizePicks", "underdog": "Underdog", "sleeper": "Sleeper", "dabble": "Dabble", "splash": "Splash",
+                 "epick": "EPICK", "betr": "Betr", "parlayplay": "ParlayPlay", "thunderpick": "Thunderpick"}
 
 
 LVU_WORDS = re.compile(r"\b(tonight|he|she|his|her|hers|him)\b", re.I)   # lu-1 member wording: no 'tonight' (rows can be days ahead), no gendered generic text
@@ -520,7 +528,7 @@ def _cm2_factors(rec_cm2, hs):
         out.append(_factor(name, label, value, True, eff, "pct"))
     if hs and _num(rec_cm2.get("hs_per_kill")):
         if _num(rec_cm2.get("lambda")):
-            out.append(_factor("kills_projection", "Kills projection (perf-cm2)", f"{rec_cm2['lambda']:.1f}", True))
+            out.append(_factor("kills_projection", "Kills projection", f"{rec_cm2['lambda']:.1f}", True))
         out.append(_factor("hs_per_kill", "Headshots per kill", _pct(rec_cm2["hs_per_kill"]), True))
     return out
 
@@ -584,7 +592,7 @@ def cs2(x, rec, saved=None, card=None, lvu=None):
                     "days_since_last_map": ck.get("days_since_last_map"), "p_team_market": card.get("p_win"),
                     "round_swing": (card.get("hltv") or {}).get("round_swing")}, **{k: v for k, v in gi.items() if _num(v) and k != "round_swing"})
         if src == "perf-cm2" and _num((pf.get("perf2") or {}).get("lambda")):
-            factors.append(_factor("perf2_projection", "perf-2 projection", f"{pf['perf2']['lambda']:.1f}", False))
+            factors.append(_factor("perf2_projection", "Previous model's projection", f"{pf['perf2']['lambda']:.1f}", False))
         for key, label, show in CS2_CONTEXT:
             if _num(ctx.get(key)):
                 factors.append(_factor(key, label, show(ctx[key]), False))
@@ -682,7 +690,7 @@ def lol(ix, rec, lvu=None):
         if name == "lpf-1" and l1:
             base = l1.get("lambda_lol1f")
             if _num(base):
-                factors.append(_factor("lol1f_projection", "Starting projection (lol-1f)", f"{base:.2f}", True))
+                factors.append(_factor("lol1f_projection", "Starting projection", f"{base:.2f}", True))
                 if _num(sc.get("projection")):
                     factors.append(_factor("lpf1_correction", "Projection after the full-history correction (lpf-1)", f"{sc['projection']:.2f}", True,
                                            sc["projection"] - base, "stat"))

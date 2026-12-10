@@ -430,7 +430,9 @@ def headline(b):
     if not b or not b.get("dir"):
         return None
     word = "above" if b["dir"] == "above" else "below"
-    return f"Line {b['line']:g} is {abs(b['gap']):g} {word} usual {b['usual']:g} (avg closing line, last {b['n']})"
+    # qa-boards-1210 (boards-17): one decimal at most, the gap from the printed usual (as the shared core's line_usual.gap_text)
+    u = round(float(b["usual"]), 1)
+    return f"Line {b['line']:g} is {round(abs(float(b['line']) - u), 1):g} {word} usual {u:g} (avg closing line, last {b['n']})"
 
 
 def is_standard(offer):

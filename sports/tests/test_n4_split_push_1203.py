@@ -432,7 +432,7 @@ def test_board_legend_hub_copy_and_hub_sort_name_the_0u_sides():
     assert '(lg === "nba" ? " · 0U where the market prices the side at least as high, or where the grade holds only when pushes are excluded · whole-number lines show the chance excluding pushes"' in app
     assert "x.pe === false" in app and "x.pb === true" in app and "NO_STAKE_TEXT" in app
     assert "A side stakes 0U when the market prices it at least as high, or when its grade holds only when pushes are excluded. Whole-number lines show the chance excluding pushes." in hub
-    assert "const noStakeTier=r=>r.scout&&r.scout.no_stake?1:0;" in hub
+    assert "const noStakeTier=r=>r.scout&&(r.scout.no_stake||r.scout.uncalibrated)?1:0;" in hub     # qa-boards-1210: + cf-1 rows
     edge = re.search(r"if\(H\.sortBy==='edge'\)\{.*?\n.*?\n", hub).group(0)
     chance = re.search(r"if\(H\.sortBy==='chance'\)\{.*?\n.*?\n", hub).group(0)
     for body in (edge, chance):                    # the tier sits before the value compare, outside the asc / desc flip

@@ -123,7 +123,12 @@ def member_stake_reason(f, saved_games=None, shown=None):
     shown: ua-1's stake for this line (the grade's stake, Lean 0.5U) - the same fact after it, the number is the shown stake."""
     text = _stake_reason_0(f, saved_games)
     if shown is not None and text.startswith('Stake 0U'):
-        return f'Stake {shown:g}U' + text[len('Stake 0U'):]
+        text = f'Stake {shown:g}U' + text[len('Stake 0U'):]
+    if (f.get('grade') == 'Lean' and not f.get('lean_cap') and 'no edge against break-even' in (f.get('grade_reason') or ())
+            and 'payout' not in text):
+        # qa-boards-1210 (boards-6): a high chance that reads Lean (87.5% Lean beside 71.9% A) is the policy's own rule - at this
+        # side's payout the chance does not clear break-even. Said on the row; letter, chance and stake unchanged.
+        text += ' · Lean: no edge at this payout'
     return text
 
 
@@ -307,7 +312,9 @@ def hold_of(kind, f, sport):
         what = f"Grader's projection {proj} is {rel} the line {line}" if proj else f"Grader's projection is {rel} the line"
         return {'short': short, 'reason': f'{what}, so Grader shows no chance on this line'}
     if kind == 'zero':
-        return {'short': f'No player {unit}', 'reason': f"The model used none of this player's past {unit} at this stat, so "
+        # qa-boards-1210 (boards-22): 'No player games' read as a contradiction beside the row's own L5 / L10 / L20 tallies (stored
+        # games the model did not read): the short label says what the model used
+        return {'short': f'Model used 0 past {unit}', 'reason': f"The model used none of this player's past {unit} at this stat, so "
                                                          'Grader shows no chance on this line'}
     if kind == 'coverage':
         return {'short': f'Under 5 player {unit}', 'reason': f"The model used under 5 of this player's past {unit} at this stat "
@@ -372,6 +379,14 @@ def member_games(research):
     return games[:20]
 
 
+def shown_name(name):
+    """qa-boards-1210 (boards-15): a feed's birth-year disambiguator ("Kenta (2004) Miyoshi") is not part of the name members read.
+    Identity, history and forecasts key on the player id, never this text."""
+    import re
+    t = str(name or '')
+    return re.sub(r'\s{2,}', ' ', re.sub(r'\s*\((?:19|20)\d\d\)\s*', ' ', t)).strip() or t
+
+
 def _record(o, research, forecast=None):
     identity = research['identity']
     games = member_games(research)
@@ -389,7 +404,7 @@ def _record(o, research, forecast=None):
                   'competition': identity['competition'], 'competition_label': expansion_leagues.label(identity['competition']),
                   'best_of': research.get('context', {}).get('best_of'),
                   'start_utc': o['start'], 'lock_utc': o['start'], 'status': 'scheduled'},
-        'player': {'id': identity['player_id'], 'key': identity['player_id'], 'name': o['player'],
+        'player': {'id': identity['player_id'], 'key': identity['player_id'], 'name': shown_name(o['player']),
                    'team': o.get('team') or '', 'opponent': o.get('opponent') or '', 'role': research.get('role') or o.get('role') or ''},
         'market': {'stat': o['stat'], 'stat_label': o['label'], 'period': period,
                    'period_label': PERIODS.get(period, period), 'line_type': line_type_of(o)},

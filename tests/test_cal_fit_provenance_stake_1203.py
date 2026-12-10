@@ -1,6 +1,6 @@
 """cf-1 (calibration identity fallback, 2026-12-03) in the workspace record: a compact-board quote Sports showed as Lean
 because its cal-mi parameters are the identity prior (q.x.cr = "cf-1", x.gr0 = the letter before) keeps its side, chance
-and projection as the model estimate, reads "Lean" with NO stake ("Stakes remain 0.", units 0 - not the ua-1 Lean stake
+and projection as the model estimate, reads "Lean" with NO stake (units 0, a member-readable reason, sorted after staked rows - not the ua-1 Lean stake
 and never the letter's), names no calibration in "Behind the grade", and is never a slip leg. Any other quote is unchanged.
 The board side is asserted in sports/tests/test_cal_fit_provenance_1203.py; this module may not import sports
 (test_sports_isolation). Every name, id, line and chance is a TEST FIXTURE."""
@@ -35,12 +35,13 @@ def test_marked_quote_is_a_lean_with_no_stake(monkeypatch):
     rec, x = _rec(MARKED, FB)
     s = rec["scout"]
     assert s["side"] == "under" and s["p_side"] == 0.7 and s["projection"] == 60.6      # side, chance, projection kept
-    assert s["grade"] == "Lean" and s["units"] == 0 and s["stake_reason"] == "Stakes remain 0."
+    assert s["grade"] == "Lean" and s["units"] == 0 and s["stake_reason"] == ws.CF1_STAKE_TEXT and s["uncalibrated"] is True
+    assert s["validation"]["detail"] == "Grader grade. " + ws.CF1_STAKE_TEXT     # qa-boards-1210 boards-6: the row says why
     assert "units_model" not in s
     assert "cal" not in x and x["gp"] == "sports-gp-1"               # no calibration named for an unfitted one
     # an unmarked quote is unchanged: the ua-1 stake of its letter and the calibration it names
     rec, x = _rec(PLAIN_A)
-    assert rec["scout"]["grade"] == "A" and rec["scout"]["units"] == 1.0 and rec["scout"]["units_model"] == 0
+    assert rec["scout"]["grade"] == "A" and rec["scout"]["units"] == 1.0 and rec["scout"]["units_model"] == 0 and "uncalibrated" not in rec["scout"]
     assert x["cal"] == "cal-mi-1:abc"
     rec, _ = _rec({k: v for k, v in MARKED.items() if k not in ("gr0", "cr", "cfb", "mw")}, CA)
     assert rec["scout"]["grade"] == "Lean" and rec["scout"]["units"] == 0.5                # an ordinary Lean: ua-1

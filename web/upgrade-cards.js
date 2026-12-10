@@ -263,7 +263,7 @@ export function panels(X) {
     const vs = games.filter(g => g.pl && num(g.v) && opp && g.o === opp), sm = vs.length ? summary(vs, ln, null) : null, dec = sm ? sm.over + sm.under : 0;
     const mu = (dv.length ? `<p class="h-fx-lab">${esc(opp || 'Opponent')} defense vs position</p><ul class="h-fx-ul">${dv.map(x => `<li>${esc(x.label)}: <b>${x.key === 'dvp' || x.key === 'opp_pos_allowed' ? n(x.value, 2) + '× the league average allowed' : /rank/.test(x.key) ? '#' + n(x.value, 0) : n(x.value, 1) + ' per game'}</b>${x.n ? ` <small>n=${esc(x.n)}</small>` : ''}</li>`).join('')}</ul>` : '')
       + (sm ? `<p class="h-fx-lab">${esc(r.player.name)} vs ${esc(opp)}</p>` + kv([['Games', `${sm.n} <small>${esc(sm.from || '')} – ${esc(sm.to || '')}</small>`], ['Average', `${n(sm.mean, 1)} ${stat.toLowerCase()} · median ${n(sm.median, 1)}`],
-        [`At ${esc(r.offer.line)}`, `Over ${sm.over} · Under ${sm.under}${sm.push ? ` · Push ${sm.push}` : ''}${dec ? ` · Over hit rate ${pc0(sm.over / dec)} <small>(n = ${dec})</small>` : ''}`]]) : '');
+        [`At ${esc(r.offer.line)}`, `Over ${sm.over} · Under ${sm.under}${sm.push ? ` · Push ${sm.push}` : ''}${dec ? ` · Over in ${pct(sm.over / dec)} of ${dec} decided` : ''}`]]) : '');
     if (mu) out.push(sec('sp-matchup', `Matchup · ${r.market.stat_label}`, mu + note('Descriptive: matchup numbers move the Grader projection only after a chronological test.')));
     /* minutes / opportunity trend and the opportunity averages by window */
     const tr = part.slice(0, 20).reverse();
@@ -325,7 +325,10 @@ export function panels(X) {
       add({platform: b.platform, label: b.platform_label, line: b.line, type: b.kind === 'mid' ? 'exchange' : '', kind: 'book', over: one(b.over), under: one(b.under), seen: b.seen_at});
     }
     for (const [label, line, bk, o, u] of ctx.extra || []) add({platform: bk, label, line, type: '', kind: 'pickem', over: o == null ? null : {offered: true, text: o || 'Listed'}, under: u == null ? null : {offered: true, text: u || 'Listed'}, seen: null});
-    return rows.filter(x => x.line != null && (x.over?.offered || x.under?.offered));
+    const out = rows.filter(x => x.line != null && (x.over?.offered || x.under?.offered));
+    /* qa-boards-1210 (boards-16): the market list repeats an app line the card already lists from its own feed (PrizePicks 17 as a
+       bare "Listed" row beside "PrizePicks Standard 17", checked 2 min ago): "4 lines · 4 pick'em" over 3 shown books. Listed once. */
+    return out.filter(x => !(x.seen == null && x.kind === 'pickem' && out.some(o => o !== x && o.seen != null && base(o.platform) === base(x.platform) && Number(o.line) === Number(x.line))));
   }
   /* best per side: the Over's lowest line, the Under's highest; at the same line the higher price (sportsbooks) or payout (apps) */
   function bestOf(rows, sd) {
@@ -394,6 +397,12 @@ export function panels(X) {
   const LVU_UP = ['teammate_out', 'player_returning', 'role_up', 'minutes_up', 'usage_up', 'format_longer', 'favourite_more', 'opponent_weaker', 'opponent_standin', 'form_up', 'pace_up'];
   const LVU_DOWN = ['format_shorter', 'underdog_more', 'opponent_stronger', 'form_down', 'pace_down'];
   const LVU_BASIS = {closing: 'Closing lines', closing_tile: 'Closing lines', pick_log: 'Board lines before start'};
+  /* qa-boards-1210 (boards-10): producers write the raw platform key ("prizepicks standard closing lines"): the app's own name */
+  /* qa-boards-1210 (boards-10): the Model row in members' words (the internal ids: card_grade_inputs model.name) */
+  const modelWord = id => {const s = String(id || '').toLowerCase();
+    return /^hs-/.test(s) ? 'Grader headshots model' : /^(perf|cm)/.test(s) ? 'Grader kills model' : /^(lpf|lol)/.test(s) ? 'Grader LoL model'
+      : /^dota/.test(s) ? 'Grader Dota model' : /^expansion/.test(s) ? 'Grader match-count model' : 'Grader stat model';};
+  const PLATFORM_WORD = {prizepicks: 'PrizePicks', underdog: 'Underdog', sleeper: 'Sleeper', dabble: 'Dabble', splash: 'Splash', epick: 'EPICK', betr: 'Betr', parlayplay: 'ParlayPlay', thunderpick: 'Thunderpick'};
   const LVU_WORDS = /\b(tonight|he|she|his|her|hers|him)\b/i;    /* lu-1: no 'tonight' (rows can be days ahead), no gendered generic text */
   const okStr = s => typeof s === 'string' && s.trim() !== '' && !LVU_HEDGE.test(s) && !LVU_WORDS.test(s);
   const lvuClosing = (basis, head) => (typeof basis === 'string' && /closing/i.test(basis)) || /closing line/i.test(head || '');
@@ -415,7 +424,7 @@ export function panels(X) {
     if (!b || typeof b !== 'object' || (b.dir !== 'above' && b.dir !== 'below')) return null;
     if (!num(b.line) || !num(b.usual) || !num(b.gap) || !num(b.n) || b.n < 3 || !Number.isFinite(line) || Math.abs(b.line - line) > 1e-9) return null;
     if (b.platform && r.offer?.platform && b.platform !== r.offer.platform) return null;
-    const neutral = `Line ${+b.line} is ${Math.abs(b.gap)} ${b.dir} usual ${+b.usual} (avg closing line, last ${b.n})`;
+    const u1 = Math.round(b.usual * 10) / 10, neutral = `Line ${+b.line} is ${Math.round(Math.abs(b.line - u1) * 10) / 10} ${b.dir} usual ${u1} (avg closing line, last ${b.n})`;   /* qa-boards-1210 (boards-17): one decimal, as line_usual.gap_text */
     const given = typeof b.headline === 'string' && b.headline.trim() ? b.headline.trim() : '';
     if (given && LVU_HEDGE.test(given)) return null;     /* a hedged producer headline: nothing (never re-worded into a definite one) */
     const head = given && !LVU_WORDS.test(given) ? given : neutral;
@@ -435,7 +444,7 @@ export function panels(X) {
     }
     const bs = typeof b.basis === 'string' ? b.basis.trim() : '';
     return {comparison: 'usual_line', label: LVU_LABEL, headline: head, dir: b.dir, n: +b.n, asOf: lvuAsOf(b, lh, head, r?.event?.start_utc),
-      basis: okStr(bs) ? (LVU_BASIS[bs] || (bs.includes(' ') ? bs : '')) : '', reasons};
+      basis: okStr(bs) ? (LVU_BASIS[bs] || (bs.includes(' ') ? bs.replace(/^(prizepicks|underdog|sleeper|dabble|splash|epick|betr|parlayplay|thunderpick)(?= )/i, w => PLATFORM_WORD[w.toLowerCase()]) : '')) : '', reasons};
   }
   function lvuTable(v, own) {     /* own: the panel's own heading names it (no second title) */
     const li = (text, src, when) => `<li><span>${esc(text)}</span>${src || when ? `<small>${[src ? esc(src) : '', when ? esc(when) : ''].filter(Boolean).join(' · ')}</small>` : ''}</li>`;
@@ -465,7 +474,9 @@ export function panels(X) {
       giRow('Side', side ? `<b class="h-gi-side-${side}">${esc(sideWord(side))}</b>` : ''),
       giRow('Letter', nf ? `<b>Not offered</b> <small>${esc(cx.notOfferedWhy || '')}</small>` : letter ? `<b>${esc(letter)}</b>${band ? ` <small>Why this letter: chance${rule.basis === 'excl_push' ? ' excluding pushes' : ''} ${band}</small>` : ''}` : ''),
       giRow('Stake', !nf && side && num(sc.units) ? `<span class="h-gi-num">${giN(sc.units)}U</span>${sc.stake_reason && stake?.rule ? ` <small>${esc(stake.rule)}</small>` : ''}${stake && num(stake.band_units) && stake.band_units !== sc.units ? ` <small>This chance band stakes ${giN(stake.band_units)}U before stake rules</small>` : ''}` : ''),
-      giRow('Model', model?.name ? `<b>${esc(model.name)}</b>${model.version ? ` <small>version ${esc(model.version)}</small>` : ''}${model.calibration ? ` <small>chance calibration ${esc(model.calibration)}</small>` : ''}${model.grade_policy ? ` <small>letter scale ${esc(model.grade_policy)}</small>` : ''}` : ''),
+      /* qa-boards-1210 (boards-10): members read what the model is, never its internal id or version hash ("Model hs-cm2 version
+         78646dfa25", "sm-1", "expansion-count-predictive-v1.1"); ids, versions and calibration tags stay in the admin pages */
+      giRow('Model', model?.name ? `<b>${esc(modelWord(model.name))}</b>` : ''),
       giRow('Sample', sample && num(sample.n) ? `<span class="h-gi-num">${esc(sample.n)}</span> ${esc(giUnit(sample))}${sample.first && sample.last ? ` <small>${esc(sample.first)} to ${esc(sample.last)}</small>` : sample.last ? ` <small>newest ${esc(sample.last)}</small>` : ''}${num(sample.window_days) ? ` <small>${esc(sample.window_days)}-day window</small>` : ''}` : ''),
     ].filter(Boolean);
     const fs = same && Array.isArray(g.factors) ? g.factors.filter(f => f && f.label && f.value != null) : [];
@@ -485,6 +496,7 @@ export function panels(X) {
 
   return {
     grade: gradeHtml,
+    modelWord,        /* qa-boards-1210 (boards-10): the hub's Stats / Forecast "Model" row reads the same member words */
     lvu: lvuOf,       /* the hub's facts list reads the same checked item (Why: "Also good to know") */
     factors(r, doc) {
       const list = r.sport === 'cs2' ? cs2(r, doc) : r.sport === 'lol' ? lol(r, doc) : sports(r, doc);

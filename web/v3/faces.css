@@ -34,3 +34,12 @@ html[data-ui-v3][data-theme="light"] #u-hub .sc-matchup__team>.v3f-team{box-shad
 html[data-ui-v3] #u-hub .sc-matchup__team--b>.v3f-team{margin-left:auto}
 html[data-ui-v3] #u-hub .sc-matchup__team>.v3f-team.is-in{opacity:1}
 @media (prefers-reduced-motion:reduce){html[data-ui-v3] .v3f>img,html[data-ui-v3] .v3f-team{transition:none}}
+/* qa-boards-1210 (boards-1): the light faces on OS light with no saved theme too (keyed on data-theme only) */
+@media (prefers-color-scheme: light){
+  html[data-ui-v3]:not([data-theme]) #u-hub .v3f.v3f-on,html[data-ui-v3]:not([data-theme]) .v3f.v3f-on{
+    background:radial-gradient(120% 100% at 50% 8%,#ffffff 0%,#e9edf4 64%,#dce2ec 100%)!important;
+    box-shadow:inset 0 0 0 1px rgba(16,24,48,.10),0 0 0 1.5px var(--v3f-ring)!important}
+  html[data-ui-v3]:not([data-theme]) .v3f>.v3f-badge{box-shadow:0 0 0 1.5px var(--sc-s1,#fff),0 1px 2px rgba(16,24,48,.18),inset 0 0 0 1px rgba(16,24,48,.08)}
+  html[data-ui-v3]:not([data-theme]) #u-hub #hub-detail .h-card-head>.v3f.v3f-on{box-shadow:inset 0 0 0 1px rgba(16,24,48,.10),0 0 0 2px var(--v3f-ring),0 8px 20px rgba(16,24,48,.14)!important}
+  html[data-ui-v3]:not([data-theme]) #u-hub .sc-matchup__team>.v3f-team{box-shadow:0 0 0 1px rgba(16,24,48,.08),0 1px 2px rgba(16,24,48,.14)}
+}

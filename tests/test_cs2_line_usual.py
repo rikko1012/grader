@@ -225,7 +225,7 @@ def test_favourite_more_is_a_dated_change_vs_the_tile_matches(data):
     b = block(board_row())
     r = b["reasons"][0]
     assert b["explained"] and r["code"] == "favourite_more" and r["used"] is False and r["as_of"] == iso(NOW - 600)
-    assert "70%" in r["text"] and "45%" in r["text"] and "4 of the matches behind the usual line" in r["text"]
+    assert "70.0%" in r["text"] and "45.0%" in r["text"] and "4 of the matches behind the usual line" in r["text"]
 
 
 def test_wrong_way_gives_no_reason_and_counts_unexplained(data):

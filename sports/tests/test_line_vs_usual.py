@@ -557,7 +557,7 @@ def test_pace_and_favourite_from_pickcenter_as_of_each_start():
     b = p.player(KAT, [])[0]["b"]
     codes = {r["code"]: r["text"] for r in b["reasons"]}
     assert codes["pace_up"] == "Game total 234.5 on 2026-11-20 (DraftKings) vs 220 median in the 4 games behind the usual line"
-    assert codes["favourite_more"].startswith("Team win chance 68% on 2026-11-20 (moneyline, DraftKings) vs 46% median in the 4 games behind")
+    assert codes["favourite_more"].startswith("Team win chance 68.2% on 2026-11-20 (moneyline, DraftKings) vs 45.7% median in the 4 games behind")
 
 
 def test_a_pickcenter_row_seen_after_a_past_start_is_never_used():

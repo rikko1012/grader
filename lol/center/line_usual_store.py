@@ -310,7 +310,9 @@ def headline(b):
     if not b or not b.get("dir"):
         return None
     word = "above" if b["dir"] == "above" else "below"
-    return f"Line {b['line']:g} is {abs(b['gap']):g} {word} usual {b['usual']:g} (avg closing line, last {b['n']})"
+    # qa-boards-1210 (boards-17): one decimal at most, the gap from the printed usual (as the shared core's line_usual.gap_text)
+    u = round(float(b["usual"]), 1)
+    return f"Line {b['line']:g} is {round(abs(float(b['line']) - u), 1):g} {word} usual {u:g} (avg closing line, last {b['n']})"
 
 
 def z(s):
@@ -545,7 +547,7 @@ def facts(stat, scope, now_ctx, prior_ctx, n, direction):
                 more = (d > 0) != (stat == "deaths")       # deaths: a bigger favourite dies less
                 out.append({"code": code, "points": "up" if more else "down", "source": "Polymarket" if k == "mkt" else "Grader Elo",
                             "as_of": now_ctx.get("at"),
-                            "text": f"Team win chance {now_ctx[k] * 100:.0f}% ({label}) vs a median of {m * 100:.0f}% in those {len(prior)} series"})
+                            "text": f"Team win chance {now_ctx[k] * 100:.1f}% ({label}) vs a median of {m * 100:.1f}% in those {len(prior)} series"})
             break
     # role change: only vs ONE role shared by every usual-line series
     ranks = ROLE_RANK.get(stat)

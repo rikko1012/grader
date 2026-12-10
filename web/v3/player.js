@@ -385,7 +385,7 @@
     'sco.1': 'Scottish Premiership', 'aus.1': 'A-League Men', 'bra.1': 'Brasileirão', 'ksa.1': 'Saudi Pro League'};
   function compText(r, comp) {
     comp = String(comp || '').trim();
-    if (!comp) return '';
+    if (!comp || comp.toLowerCase() === String(r.sport || '').toLowerCase()) return '';   /* qa-boards-1210 (boards-10): a raw sport key ('dota') is no competition name */
     if (r.sport === 'soccer' && LEAGUE[comp.toLowerCase()]) return LEAGUE[comp.toLowerCase()];
     if (/^(atp|wta|itf)/i.test(comp) && /^[a-z0-9_ ]+$/i.test(comp)) {
       return comp.replace(/_/g, ' ').replace(/^(atp|wta|itf)(?:\s*(\d+))?/i, function (a, t, n) { return t.toUpperCase() + (n ? ' ' + n : ''); })
@@ -1086,12 +1086,16 @@
         } else {
           lab('v3p-cl', 'Chance' + (word ? ' ' + word : ''), b, true);
           lab('v3p-me', fin ? 'Model estimate' : '', b, false);
+          /* qa-boards-1210 (boards-12): the hub's Grade cell on a Dota estimate is the same "Model estimate" words: said once, under
+             the chance; the Grade cell reads — (no letter on an estimate) */
+          var dup = ch.querySelector(':scope > .h-dec-pick');
+          if (dup) dup.classList.toggle('v3p-hide', fin && /^model estimate$/i.test(dup.textContent.trim()));
         }
       }
       lab('v3p-gl', 'Grade', null);
       lab('v3p-sk', '<span>Stake</span><b class="sc-num">' + esc(sv || '—') + '</b>', null);
       if (hubStake) hubStake.classList.add('v3p-sr');
-      if (!ch.querySelector(':scope > .h-dec-pick, :scope > .v3p-lean')) lab('v3p-nog', '—', null); else { var ng = ch.querySelector(':scope > .v3p-nog'); if (ng) ng.remove(); }
+      if (!ch.querySelector(':scope > .h-dec-pick:not(.v3p-hide), :scope > .v3p-lean')) lab('v3p-nog', '—', null); else { var ng = ch.querySelector(':scope > .v3p-nog'); if (ng) ng.remove(); }
       /* layout 3: a line with no chance to show (no forecast, a held one) gets the hub's own words, not a grid of dashes */
       if (L3) { var cb3 = ch.querySelector(':scope > b'); var no3 = !cb3 || !/\d/.test(cb3.textContent || ''), pk3 = ch.querySelector(':scope > .h-dec-pick, :scope > .v3p-lean'); ch.classList.toggle('is-nochance', no3); var hid3 = pk3 && pk3.querySelector('.v3p-hide'), say3 = pk3 ? pk3.textContent.replace(hid3 ? hid3.textContent : '', '').trim() : ''; var me3 = ch.querySelector(':scope > .v3p-me'); ch.classList.toggle('is-void', no3 && !say3 && !(me3 && me3.textContent.trim())); }
     }
@@ -1243,7 +1247,8 @@
       });
     }
     var h = body.querySelector('.h-best-lines h4');
-    if (h && h.textContent === 'Best line per side') h.textContent = 'Best sportsbook price per side';
+    /* qa-boards-1210 (boards-16): only when a sportsbook price is in it - a CS2 card with only pick'em apps keeps 'Best line per side' */
+    if (h && h.textContent === 'Best line per side' && h.closest('.h-best-lines[data-sportsbook]')) h.textContent = 'Best sportsbook price per side';
     /* qa 1120: the Books and lines table's Seen column in the same words ("5 min ago"), and "Across 1 books" in the singular */
     body.querySelectorAll('.h-line-shop tbody td:last-child').forEach(function (n) {
       if (n.children.length) return;
@@ -1666,7 +1671,7 @@
     var per = String(r.market.period_label || '').replace(/^(Maps?)\s+/i, function (a, w) { return w.charAt(0).toUpperCase() + w.slice(1).toLowerCase() + ' '; });
     var tiles = pool.list.map(function (m) {
       var on = sel.indexOf(m.key), has = m.n > 0, mv = hsP ? (m.t && m.t.hs_maps ? m.t.hs / m.t.hs_maps : null) : R.kpm(m.t), a = V.mapArt(m.key);
-      var veto = pool.veto ? (m.inP != null ? 'Veto estimate · ' + fx(m.inP, 0) + '% in ' + per : '') : (m.chance != null ? 'HLTV map chance · ' + fx(+m.chance, 0) + '%' : '');
+      var veto = pool.veto ? (m.inP != null ? 'Veto estimate · ' + fx(m.inP, 1) + '% in ' + per : '') : (m.chance != null ? 'HLTV map chance · ' + fx(+m.chance, 1) + '%' : '');
       var conf = m.conf ? 'Confirmed: ' + (m.conf.slot || 'in this series') + (m.conf.by ? ' · ' + m.conf.by + ' pick' : '') : '';
       return '<button type="button" class="v3p-t3' + (has ? '' : ' is-empty') + '" data-v3p-map="' + esc(m.key) + '" aria-pressed="' + (on >= 0) + '"' + (has ? '' : ' disabled')
         + ' aria-label="' + esc(m.name + (has ? ', ' + fx(mv, 1) + ' ' + word + ' a map over ' + m.n + (m.n === 1 ? ' map' : ' maps') + (on >= 0 ? ', Pick ' + (on + 1) + ', press to remove' : ', press to pick') : ', none of his maps here in the last 12 months')) + '">'
