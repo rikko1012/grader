@@ -1688,6 +1688,24 @@ BOOK_LINES_STALE_S = 270
 
 BOOK_LINES_KEEP_S = 600                               # a last good count stands in for a blipped feed this long, then it is left out
 _BOOK_LINES_GOOD = {}                                 # (pid, sport) -> (count, epoch) - the last count read from a healthy feed
+_BOOK_LINES_AT = {}                                   # (pid, sport) -> the last feed read time (ISO) a build reported
+
+
+def _book_about(pid, p, sports):
+    """audit-books-1210: what kind of line a book gives and which price tools may use it, from the tools' own gates (never a guess):
+    group "reference" (ESPN-reported DraftKings props: no side, never a price input), "pickem" (a DFS app's multipliers / prices: shown
+    on its tab, never a standalone bet, slips stay PrizePicks / Underdog) or "sportsbook". "priced" = the sports where this sportsbook's
+    own prices can be a Price check single bet or a both-sides leg: a sports-service book whose price is comparable, not board-only,
+    one a US member can place (workspace_markets.NOT_FOR_US) and whose own settlement rule was read (book_rules.confirmed)."""
+    from gradecore import book_rules
+    import workspace_markets
+    group = "reference" if p.get("source") == "espn_reference" else "pickem" if p.get("kind") == "pickem" else "sportsbook"
+    priced = []
+    if (group == "sportsbook" and p.get("source") == "sports_service" and p.get("price_comparable", True) is not False
+            and not p.get("board_only") and pid not in workspace_markets.NOT_FOR_US):
+        plats = p.get("platforms") or ([] if p.get("platform_prefix") else [pid])
+        priced = [s for s in p["sports"] if s in sports and (not plats or any(book_rules.confirmed(b, s) for b in plats))]
+    return {"group": group, "priced": priced}
 
 
 def _book_lines(srv, sports):
@@ -1700,15 +1718,31 @@ def _book_lines(srv, sports):
     import workspace_books
 
     def compute():
-        out, kept, now = {}, {}, time.time()
+        out, kept, feeds, about, now = {}, {}, {}, {}, time.time()
         for pid in book_providers.enabled_ids():
-            for sport in book_providers.providers()[pid]["sports"]:
+            p = book_providers.providers()[pid]
+            try:
+                about[pid] = _book_about(pid, p, sports)
+            except Exception:                              # noqa: BLE001 - a missing rule table never hides the counts
+                pass
+            for sport in p["sports"]:
                 if sport not in sports:
                     continue
                 try:
                     n = workspace_books.open_lines(srv, sport, pid, now)
                 except Exception:                          # noqa: BLE001 - one book failing never hides the others
                     n = None
+                # audit-books-1210: the feed state (why a book shows nothing) and its last read time, noted beside the build
+                # open_lines just read (no second build). No count with a healthy note = this build failed and the note is an
+                # older build's: no state is named then (never "0 lines"), only the last read time it knew.
+                state, at = workspace_books.feed_note(sport, pid)
+                if n is None and state in workspace_books.HEALTHY:
+                    state = None
+                if at:
+                    _BOOK_LINES_AT[(pid, sport)] = at
+                f = {k: v for k, v in (("state", state), ("at", at or _BOOK_LINES_AT.get((pid, sport)))) if v}
+                if f:
+                    feeds.setdefault(pid, {})[sport] = f
                 if n is not None:
                     _BOOK_LINES_GOOD[(pid, sport)] = (n, now)
                 else:
@@ -1721,7 +1755,7 @@ def _book_lines(srv, sports):
                         kept.setdefault(pid, []).append(sport)
                 if n is not None:
                     out.setdefault(pid, {})[sport] = n
-        doc = {"as_of": datetime.now(timezone.utc).isoformat(timespec="seconds"), "books": out}
+        doc = {"as_of": datetime.now(timezone.utc).isoformat(timespec="seconds"), "books": out, "feeds": feeds, "about": about}
         if kept:
             doc["kept"] = kept
         return 200, json.dumps(doc, separators=(",", ":")).encode()
@@ -1750,6 +1784,12 @@ def get_book_lines(h, srv, q, member, scratch, name):
     kept = {pid: [s for s in v if s in sports] for pid, v in (doc.get("kept") or {}).items()}
     if any(kept.values()):
         out["kept"] = {pid: v for pid, v in kept.items() if v}
+    # audit-books-1210 (the Sportsbooks page's coverage table): each book's feed state and last read time per sport, and its kind and
+    # the sports its prices may enter Price check on - this member's sports only
+    feeds = {pid: {s: f for s, f in v.items() if s in sports and isinstance(f, dict)} for pid, v in (doc.get("feeds") or {}).items()}
+    out["feeds"] = {pid: v for pid, v in feeds.items() if v}
+    out["about"] = {pid: {"group": a.get("group"), "priced": [s for s in a.get("priced") or [] if s in sports]}
+                    for pid, a in (doc.get("about") or {}).items() if isinstance(a, dict)}
     return h.send(200, out)
 
 
