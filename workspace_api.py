@@ -299,7 +299,7 @@ def reset():
     _hits_reset()
     _SLIP_POOL.clear()
     _LAST_BANDS.clear()
-    _TABLE_READS.update(failed=(), at=0.0)
+    _TABLE_READS.update(failed=(), at=0.0, times={})
     AUTOBUILD_WARM.update(boot_done=False, boot_s=None, boot_stages=None, refreshes=0, last_refresh_s=None, last_at=None, fail_streak=0,
                           errors=0, tried_at=0.0)
     _BOOK_LINES_GOOD.clear()
@@ -2521,19 +2521,24 @@ def bands_keep_on():
 
 
 SLIP_TABLE_KEY = ("ws_slip_cal",)
-_TABLE_READS = {"failed": (), "at": 0.0}   # the last table build's league reads that raised (ab-warm-1210 retry rhythm; never ranked on)
+_TABLE_READS = {"failed": (), "at": 0.0, "times": {}}   # the last table build: league reads that raised (ab-warm-1210 retry rhythm)
+                                                        # and each read's seconds (the warm's boot log line); never ranked on
 
 
 def _slip_table_compute(srv):
     """(200, the sq-1 band table[, a shorter keep]) - the one build behind _slip_table, also run ahead of expiry by the Auto-build warm."""
+    times, t = {}, time.perf_counter()
     units = sq.units_from_p1(srv._p1_export() or {})
+    times["p1"], t = round(time.perf_counter() - t, 3), time.perf_counter()
     try:
         units += sq.units_from_lol(_lol_settled(srv))
     except Exception:                       # no LoL record on this host: LoL legs rank at their published chance
         pass
+    times["lol"] = round(time.perf_counter() - t, 3)
     table = sq.calibration_table(units)
     bands, missed, failed = {}, False, []
     for lg in sq.RESEARCH_SPORTS:          # sb-1: NBA / NFL (and soccer / tennis) legs rank by their sport's settled chance band
+        t = time.perf_counter()
         try:
             mod = _adapter(lg)
             got = sq.sport_bands_from_results(mod.record(srv, lg) if lg in sq.EXPANSION_SPORTS else mod.results(srv, lg))
@@ -2547,10 +2552,11 @@ def _slip_table_compute(srv):
                                                 # never answered (no record yet) keeps the CAL_TTL rhythm
             if not got:
                 failed.append(lg)
+        times[lg] = round(time.perf_counter() - t, 3)
         if got:
             bands[lg] = got
     table["sport_bands"] = bands
-    _TABLE_READS.update(failed=tuple(failed), at=time.time())
+    _TABLE_READS.update(failed=tuple(failed), at=time.time(), times=times)
     return (200, table, BANDS_RETRY_S) if missed and bands_keep_on() else (200, table)
 
 
@@ -3755,7 +3761,9 @@ def autobuild_warm_once(srv, board_wait_s=AUTOBUILD_WARM_BOARD_WAIT_S, sleep=tim
             stage("build", lambda: _generate(srv, o, log=False))
     AUTOBUILD_WARM.update(boot_done=True, boot_s=round(time.perf_counter() - t_all, 3), boot_stages=dict(st, board_wait_s=waited),
                           last_at=round(time.time(), 1))
-    print("autobuild-warm: boot pass " + " ".join(f"{k} {v:.2f}s" for k, v in st.items()) + f" (board wait {waited}s)", flush=True)
+    reads = " ".join(f"{k} {v:.2f}s" for k, v in (_TABLE_READS.get("times") or {}).items())
+    print("autobuild-warm: boot pass " + " ".join(f"{k} {v:.2f}s" for k, v in st.items()) + f" (board wait {waited}s; table reads: {reads};"
+          f" failed: {','.join(_TABLE_READS['failed']) or 'none'})", flush=True)
     return st
 
 

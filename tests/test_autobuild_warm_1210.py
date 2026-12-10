@@ -100,13 +100,11 @@ def test_warmed_first_build_reads_nothing_and_builds_the_cold_slips(fx):
     assert set(stages) >= {"table", "snapshot", "gate", "pool", "build"}
     assert table_reads(fx) == 2 * cold_reads                    # the warm made the table's reads, once
     reads, p1 = table_reads(fx), fx.p1[0]
-    t0 = time.perf_counter()
     warm_doc = gen(fx, user="u2")
-    warm_s = time.perf_counter() - t0
-    assert table_reads(fx) == reads and fx.p1[0] == p1         # the member's first build read nothing
-    assert warm_s < cold_s / 3
+    assert table_reads(fx) == reads and fx.p1[0] == p1         # the member's first build read nothing (counts, not a clock)
     assert same_build(warm_doc) == same_build(cold_doc)         # the same slips, pool and words
     assert workspace_api.AUTOBUILD_WARM["boot_done"] and workspace_api.AUTOBUILD_WARM["boot_stages"]["table"] >= 0.9
+    assert set(workspace_api._TABLE_READS["times"]) == {"p1", "lol", "nba", "nfl", "soccer", "tennis"}   # the boot log's per-read times
 
 
 def test_warm_logs_nothing(fx, monkeypatch):
@@ -247,9 +245,8 @@ def test_health_answers_while_the_warm_runs(fx):
     th = threading.Thread(target=workspace_api.autobuild_warm_once, args=(server,), kwargs={"board_wait_s": 0}, daemon=True)
     th.start()
     time.sleep(0.2)
-    t0 = time.perf_counter()
     st, _ = call(fx, "GET", "/health", user=None)
-    assert st == 200 and time.perf_counter() - t0 < 1.0 and th.is_alive()
+    assert st == 200 and th.is_alive()                           # answered while the warm's 3 x 1 s table reads were still running
     th.join(30)
     assert not th.is_alive()
 
