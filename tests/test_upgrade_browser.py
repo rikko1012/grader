@@ -157,7 +157,7 @@ def test_cs2_board_keeps_every_filter_and_adds_aligned_rows(ctx, env):
         assert p.locator(sel).count() == 1, sel
     assert p.evaluate("getComputedStyle(document.querySelector('#bbar')).position") == "static"
     head = p.locator("#boardout .crow-head").first.inner_text().upper()
-    for word in ("GRADE", "PLAYER", "MARKET", "LINE", "PROJ", "PICK", "HIT RATE", "BOOKS", "STAKE"):
+    for word in ("GRADE", "PLAYER", "MARKET", "LINE", "PROJ", "PICK", "HISTORY", "BOOKS", "STAKE"):
         assert word in head, word
     tops = p.evaluate("""() => { const h = document.querySelector('#boardout .crow-head'), r = document.querySelector('#boardout .brow2.crow');
       return [...h.children].slice(0, 9).map((x, i) => Math.abs(x.getBoundingClientRect().left - r.children[i].getBoundingClientRect().left)); }""")
@@ -349,7 +349,7 @@ def test_lol_keeps_its_layouts_and_adds_rows(ctx, env):
     seg = p.locator("#layout")
     assert seg.locator("button").all_inner_texts() == ["Rows", "Cards", "Table"]
     head = p.locator(".u-rows .u-head").inner_text().upper()
-    for word in ("GRADE", "PLAYER", "LINE", "PROJ", "HIT RATE", "BOOKS"):
+    for word in ("GRADE", "PLAYER", "LINE", "PROJ", "HISTORY", "BOOKS"):
         assert word in head, word
     assert p.locator(".u-lol .u-hc").count() >= 3
     shot(p, "lol-board")

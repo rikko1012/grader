@@ -1029,7 +1029,7 @@ html[data-ua="1"] .ua-off{display:none}html:not([data-ua="1"]) .ua-on{display:no
       <b>Units:</b> A+ 3U · A 2U · A− 1.5U · B+ 1U · B 0.5U · B− 0.5U · Lean 0U. The chance is graded unrounded and shown to 0.1%.</p>
       <p class="ua-on"><b>What the grades mean</b> (the model's estimated chance the pick wins): A+ 80%+ · A 74%+ · A− 68%+ · B+ 63%+ · B 57%+ · B− 55%+ · <i>Lean</i> = under 55%. A pick the model holds at 0 units keeps its grade and says why (e.g. "B · 59.1% · 0.5U — same-match exposure cap"); only picks the model itself stakes are in "Bets only" and built slips.<br>
       <b>Units:</b> A+ 3U · A 2U · A− 1.5U · B+ 1U · B 0.5U · B− 0.5U · Lean 0.5U. The chance is graded unrounded and shown to 0.1%.</p>
-      <p class="muted">Every chance on this site is the model's estimate, not a count of past results – it has not yet been shown to match how often picks actually win, and a 60% pick still loses 4 times in 10 even when the estimate is right. The units are the grader's stake scale: a relative size set by the grade and the stake rules above, not a tested or optimal bankroll plan.</p>
+      <p class="muted">Every chance on this site is the model's estimate, not a measured share of picks won – it has not yet been shown to match how often picks actually win, and a 60% pick still loses 4 times in 10 even when the estimate is right. The units are the grader's stake scale: a relative size set by the grade and the stake rules above, not a tested or optimal bankroll plan.</p>
     </div>
   </details>
 
@@ -3030,7 +3030,7 @@ function drawCompare() {
         ${g.sort((a, b) => teamNorm(a.any.team_name || a.any.team).localeCompare(teamNorm(b.any.team_name || b.any.team))
             || String(a.any.nick || a.any.player).toLowerCase().localeCompare(String(b.any.nick || b.any.player).toLowerCase())
             || propOrder(a.any.prop) - propOrder(b.any.prop)).map(x => cmpRow(x, false)).join("")}</div></details>`; }).join("");
-  $("#boardout").innerHTML = html + `<div class="small muted" style="margin-top:10px">Book lines are betting thresholds, not projections; each chance is the model's estimate at that platform's line (pushes excluded on whole lines), not a count of past results; stakes are the grader's stake scale, not a bankroll plan.
+  $("#boardout").innerHTML = html + `<div class="small muted" style="margin-top:10px">Book lines are betting thresholds, not projections; each chance is the model's estimate at that platform's line (pushes excluded on whole lines), not a measured share of picks won; stakes are the grader's stake scale, not a bankroll plan.
     The easier line is the lower one for an Over and the higher one for an Under – easier, not automatically better value: payouts differ by platform and market type, and a return needs your entry's exact payout.
 </div>`;
 }
@@ -3773,7 +3773,7 @@ function studioRender() {
   const msg = short ? `<div class="studio-exp" style="border-color:#f5c54240"><b>${slips.length ? "Couldn't fill every size" : "No slips from this build"}</b>${short}${elig}${excl}</div>`
     : elig || excl ? `<div class="studio-note">${elig}${excl}</div>` : "";
   $("#st-out").innerHTML = (PPL.on ? studioTailsHtml() : "") + plo + msg + exp + (slips.length ? bySize : msg ? "" : `<div class="small muted">No slips yet – choose your settings and press Build.</div>`)
-    + `<div class="small muted" style="margin-top:6px">Each slip's chance is the model's estimate, not a count of past results.</div>`
+    + `<div class="small muted" style="margin-top:6px">Each slip's chance is the model's estimate, not a measured share of picks won.</div>`
     + `<details class="small muted" style="margin-top:8px"><summary>How the studio works</summary>
       ${(b.settings || studioCfg()).fill === "small" ? "Smaller slips are planned first (your Fill first choice), so 4-picks only get the picks that are left." : "Slip sizes are planned largest first, so 2-pick suggestions can't use up the picks a 4-pick needs."} Each slip takes the strongest eligible picks the batch rules allow:
       one pick per match, player and team in a slip, and – across the whole batch, every Build until you start a new batch – fresh players, props and matches first; with Repeats “When needed” the least-used picks are used again only to reach your count (never the same slip twice, never both sides of one player's stat). "Verify & copy" re-checks every line on the platform and against the current grade first; any change means a rebuild, never an old chance on a new line.

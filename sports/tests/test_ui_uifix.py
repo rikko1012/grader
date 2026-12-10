@@ -172,7 +172,7 @@ def test_my_picks_follows_the_league_toggle_and_hides_test_rows(browser):
     page.goto("/sports#/picks?lg=nba")
     page.wait_for_selector(".sw-mp-rec")
     body = page.locator("#sw-main").inner_text()
-    assert "NBA 1-1-0" in body and "NFL 1-0-0" in body and "hit rate 50.0% (n = 2)" in body
+    assert "NBA 1-1-0" in body and "NFL 1-0-0" in body and "won 50.0% of 2 decided" in body
     assert "NFL Player" not in body and "1 test record is not shown" in body
     assert "$" not in body and "EV" not in body and "profit" not in body.lower()
     page.click("#sw-league button[data-lg=nfl]")
@@ -360,7 +360,7 @@ def test_player_workspace_season_breaks_one_games_list_matchup_and_strip(browser
     k = main.lower().find("season 2030")
     assert k < 0 and "season 2029-30" in main.lower(), main[max(0, k - 200):k + 40]
     mu = page.locator("#sw-mu-h").locator("xpath=..").inner_text()
-    assert "1.08× the league average allowed" in mu and "n=20" in mu and "vs ny" in mu.lower() and "hit rate Over" in mu
+    assert "1.08× the league average allowed" in mu and "n=20" in mu and "vs ny" in mu.lower() and "Over in " in mu and " decided" in mu
     assert page.locator("#sw-without").count() == 1
     assert not page.locator(".sw-stripbtn.prev").is_visible()   # at the start: only "more lines"
     nxt = page.locator(".sw-stripbtn.next")

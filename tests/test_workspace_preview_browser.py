@@ -196,7 +196,7 @@ def test_full_cs2_flow_from_research_through_settlement(ctx, env):
     row.locator(".row-open").click()
     p.wait_for_selector("#panel .chart svg")
     body = p.inner_text("#panel")
-    assert "Hit rate, last 10, Over" in body and "Forecast chance, Over" in body and "Market chance, Over" in body
+    assert "Past results, last 10, Over" in body and "Forecast chance, Over" in body and "Market chance, Over" in body
     p.click('[data-act="p-add"]')
     p.keyboard.press("Escape")
     p.fill("#search", "")
@@ -703,9 +703,9 @@ def test_ids_stay_folded_under_details(ctx, env):
 
 def test_results_keeps_each_population_apart(ctx, env):
     p = open_page(ctx, env, path="#/results")
-    p.wait_for_function("document.getElementById('view-results').textContent.includes('Hit rate, settled picks')")
+    p.wait_for_function("document.getElementById('view-results').textContent.includes('Share won, settled picks')")
     text = p.inner_text("#view-results")
-    assert "Forecast chance" in text and "Hit rate" in text and "Market chance" in text and "never added together" in text
+    assert "Forecast chance" in text and "Share won" in text and "Market chance" in text and "never added together" in text
     assert "36-24" in text                                      # the fixture export
     assert not p.locator("#rail").is_visible()
     assert p.locator("#view-results thead").first.is_visible()
@@ -1446,7 +1446,7 @@ def test_a_phone_row_keeps_its_stat_and_maps(ctx, env):
 
 def test_the_board_record_label_claims_only_what_it_counts(ctx, env):
     p = open_page(ctx, env, path="#/results")
-    p.wait_for_function("document.getElementById('view-results').textContent.includes('Hit rate, settled picks')")
+    p.wait_for_function("document.getElementById('view-results').textContent.includes('Share won, settled picks')")
     text = p.inner_text("#view-results")
     assert "Every saved Grader forecast" not in text and "Saved Grader forecasts that meet the rule and definition below" in text
 
@@ -1504,7 +1504,7 @@ def test_four_sport_flow(browser, env, sports, size, tag, monkeypatch):
     p.wait_for_function("document.querySelector('#panel').textContent.includes('Market chance')")
     p.wait_for_selector("#panel .chart svg")
     body = p.inner_text("#panel")
-    assert "Research estimate" in body and "Hit rate, last 5" in body and "Hit rate, last 10" in body and "55.9%" in body
+    assert "Research estimate" in body and "Past results, last 5" in body and "Past results, last 10" in body and "55.9%" in body
     shot(p, f"{tag}-2-research-nba.png")
     p.click("#tab-context")
     p.wait_for_selector("#panel .ctx-list")
@@ -1575,7 +1575,7 @@ def test_four_sport_flow(browser, env, sports, size, tag, monkeypatch):
         p.click(f'[data-act="res-sport"][data-id="{k}"]')
         p.wait_for_function("w => document.querySelector('#view-results').textContent.includes(w)", arg=word)
         p.wait_for_selector("#view-results .res-tbl")
-        assert "Forecast chance" in p.inner_text("#view-results") and "Hit rate" in p.inner_text("#view-results")
+        assert "Forecast chance" in p.inner_text("#view-results") and "Share won" in p.inner_text("#view-results")
         shot(p, f"{tag}-7-results-{k}.png")
     assert p.errors == []
     c.close()
