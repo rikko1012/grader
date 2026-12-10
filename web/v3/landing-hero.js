@@ -30,12 +30,16 @@
       ud: {line: 29.5, side: 'Under', p: 60.0, g: 'B', hit: 6}, pp: {line: 30, side: 'Under', p: 63.1, g: 'B+', hit: 6}}
   ];
   const byId = Object.fromEntries(ROWS.map(r => [r.id, r]));
-  const S = {app: 'pp', sel: 'fl1', slip: []};          // slip: [{id, app}]
+  const S = {app: 'pp', sel: 'fl1', slip: []};          // slip: [{id, app, key}]
+  /* A leg is one exact offer: app + player + event + market + period + line + side (audit 2026-12-10: the player alone
+     marked another app's line "In your slip"). One leg per player: the same player's offer from the other app replaces it. */
+  const offerKey = (id, app) => { const r = byId[id], o = r[app]; return [app, id, r.match, 'kills', 'maps-1-2', o.line, o.side].join('|'); };
+  const leg = (id, app) => ({id, app, key: offerKey(id, app)});
 
   const grade = o => o.g ? `<span class="hx-g${/^A|B\+/.test(o.g) ? ' hi' : ''}">${o.g.replace('-', '−')}</span>`
     : `<span class="hx-lean">Lean</span>`;
   const side = s => `<span class="hx-side ${s === 'Over' ? 'ov' : 'un'}">${s}</span>`;
-  const inSlip = id => S.slip.some(l => l.id === id);
+  const inSlip = id => { const k = offerKey(id, S.app); return S.slip.some(l => l.key === k); };
   const PLUS = '<svg viewBox="0 0 16 16" aria-hidden="true"><path class="p" d="M8 3v10M3 8h10"/><path class="c" d="M3.5 8.5l3 3 6-7"/></svg>';
 
   root.innerHTML = `
@@ -115,13 +119,18 @@
       : apps.size > 1 ? `<span class="hx-pay"><small>Two apps</small><b>1 slip per app</b></span>`
       : n === 1 ? `<span class="hx-pay"><small>Add one more</small><b>2+ picks</b></span>`
       : `<span class="hx-pay"><small>${APP[[...apps][0]]} · ${n} picks</small><b>Priced in Slip Studio</b></span>`;
-    t.innerHTML = `<ul class="hx-legs">${S.slip.map(l => { const r = byId[l.id], o = r[l.app]; return `<li class="hx-leg"><b>${esc(r.name)}</b><span>${o.side} ${o.line}</span><button type="button" data-act="drop" data-id="${l.id}" aria-label="Remove ${esc(r.name)}">×</button></li>`; }).join('')}</ul>${pay}`;
+    t.innerHTML = `<ul class="hx-legs">${S.slip.map(l => { const r = byId[l.id], o = r[l.app]; return `<li class="hx-leg" data-id="${l.id}" data-leg-app="${l.app}"><b>${esc(r.name)}</b><span>${o.side} ${o.line}</span><button type="button" data-act="drop" data-key="${esc(l.key)}" aria-label="Remove ${esc(r.name)}">×</button></li>`; }).join('')}</ul>${pay}`;
   }
 
   function toggle(id) {
-    const i = S.slip.findIndex(l => l.id === id);
-    if (i >= 0) S.slip.splice(i, 1);
-    else if (S.slip.length < 4) S.slip.push({id, app: S.app});
+    const k = offerKey(id, S.app), i = S.slip.findIndex(l => l.key === k), j = S.slip.findIndex(l => l.id === id);
+    if (i >= 0) S.slip.splice(i, 1);                     // this exact offer: remove it
+    else if (j >= 0) S.slip[j] = leg(id, S.app);          // the same player from the other app: replace that leg in place
+    else if (S.slip.length < 4) S.slip.push(leg(id, S.app));
+    flash(id);
+  }
+  function drop(key) { S.slip = S.slip.filter(l => l.key !== key); paint(); }
+  function flash(id) {
     paint();
     const li = $(`.hx-row[data-id="${id}"]`);
     if (!RM && li) { li.classList.remove('flash'); void li.offsetWidth; li.classList.add('flash'); }
@@ -132,7 +141,7 @@
     if (a === 'pick') { S.sel = t.closest('.hx-row').dataset.id; paint(); return; }
     if (a === 'add') { toggle(t.closest('.hx-row').dataset.id); return; }
     if (a === 'add-card') { toggle(S.sel); return; }
-    if (a === 'drop') { toggle(t.dataset.id); return; }
+    if (a === 'drop') { drop(t.dataset.key); return; }
     if (a === 'slipbtn') { $('.hx-tray').scrollIntoView({block: 'nearest', behavior: RM ? 'auto' : 'smooth'}); return; }
     if (a === 'replay') play();
   }
@@ -170,7 +179,7 @@
     await click(k, $('.hx-add', row('fl1'))); await wait(k, 1000);
     await click(k, $('.hx-add', row('emi'))); await wait(k, 1200);
   }
-  function final() { S.app = 'pp'; S.sel = 'fl1'; S.slip = [{id: 'twi', app: 'pp'}, {id: 'fl1', app: 'pp'}, {id: 'emi', app: 'pp'}]; paint(); }
+  function final() { S.app = 'pp'; S.sel = 'fl1'; S.slip = [leg('twi', 'pp'), leg('fl1', 'pp'), leg('emi', 'pp')]; paint(); }
   async function play() {
     stop();
     S.app = 'pp'; S.sel = 'fl1'; S.slip = []; paint();

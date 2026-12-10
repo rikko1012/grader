@@ -599,6 +599,13 @@ def test_hero_window_controls_work_and_no_text_overlaps_on_the_upgraded_page(bro
     H.test_hero_controls_work_and_no_text_overlaps(browser, live, size)
 
 
+def test_hero_slip_identity_on_the_upgraded_page(browser, live):
+    """The exact-offer slip check (audit 2026-12-10) on the live page; its 390 px run is on the prior page, since the window
+    is hidden at 980 px and under here."""
+    import tests.test_landing_hero as H
+    H.test_slip_identity_is_the_exact_offer_across_apps(browser, live, (1440, 900))
+
+
 def test_a_visitor_click_takes_over_from_the_tour_on_the_upgraded_page(browser, live):
     """The hero's tour starts when 35% of its window is in view. On the upgraded page the window sits under a centred head, so
     in a wide fallback font the first screen can show less than that: the window is scrolled into view first, as a visitor
