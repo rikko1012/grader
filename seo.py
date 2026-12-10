@@ -371,7 +371,7 @@ def _build_sport(s, join_url):
     c, b = COPY[s], base()
     esc = landing_v3.esc
     _blurb, markets, adds = landing_v3.PRO_SPORTS[s]
-    long_ = landing_v3.LONG[s]
+    long_ = landing_v3.LONG[s] if s in ("cs2", "lol", "nba", "nfl") else landing_v3.LONG[s].lower()   # mid-sentence, as the landing
     url = b + SPORT_PATHS[s]
     others = "".join(
         f'<li><a class="sp-card" data-c="{o}" href="{SPORT_PATHS[o]}"><svg class="gl" viewBox="0 0 24 24" aria-hidden="true">{_glyph(o)}</svg>'
