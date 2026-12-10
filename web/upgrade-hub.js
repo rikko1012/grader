@@ -2327,7 +2327,7 @@ export function mount(C) {
     return `<section class="h-record-calendar" aria-label="30-day accuracy calendar"><header><h3>Last 30 days${span?` <small>${esc(span)}</small>`:''}</h3><span>${esc(doc.basis)}</span></header><div class="h-calendar-grid">${out.join('')}</div><p>Accuracy only, not profit. ${miss?`${miss===1?'1 record has':miss+' records have'} no saved date and ${miss===1?'is':'are'} excluded from this calendar.`:'Pushes are listed separately.'}</p></section>`;
   }
   /* qa-1210 tools-1: the sports the server keeps a record for (workspace_api.get_results: CS2, LoL, NBA, NFL). Soccer and tennis have
-     no pick tracking, and Dota 2 has no letters or results reader yet (DOTA-REL-1), so asking for their record was a 404 that every
+     no pick tracking, and Dota 2 has no letters or results reader yet, so asking for their record was a 404 that every
      member saw as "Dota 2 - Record unavailable. Retry". Neither the Record list nor its sport menu offers them. */
   const NO_RECORD=['soccer','tennis','dota'];
   const hasRecord=s=>!NO_RECORD.includes(s);
