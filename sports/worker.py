@@ -92,25 +92,33 @@ def _explicit_cap(env=None):
         return None
 
 
-def largest_file(base=None, fresh=False):
-    """(MB, relative path) of the largest single file under the data directory - the file a SQLite rewrite (VACUUM)
-    would have to copy. Cached LARGEST_TTL_S per directory (the walk is the same one data_mb does)."""
+def data_usage(base=None):
+    """ONE walk of the data directory -> (total MB, largest single file MB, its relative path). The largest file is the
+    one a SQLite rewrite (VACUUM) would have to copy; the walk refreshes largest_file's cache as it goes."""
     root = Path(base or config.DATA_DIR)
-    key = str(root)
-    hit = _LARGEST.get(key)
-    if hit and not fresh and time.monotonic() - hit[0] < LARGEST_TTL_S:
-        return hit[1], hit[2]
-    best, name = 0, None
+    tot, best, name = 0, 0, None
     for p in root.rglob("*"):
         try:
             if p.is_file():
                 n = p.stat().st_size
+                tot += n
                 if n > best:
                     best, name = n, p.relative_to(root).as_posix()
         except OSError:
             continue
-    _LARGEST[key] = (time.monotonic(), best / 1e6, name)
-    return best / 1e6, name
+    _LARGEST[str(root)] = (time.monotonic(), best / 1e6, name)
+    return tot / 1e6, best / 1e6, name
+
+
+def largest_file(base=None, fresh=False):
+    """(MB, relative path) of the largest single file under the data directory. Cached LARGEST_TTL_S per directory
+    (any data_usage walk refreshes it)."""
+    key = str(Path(base or config.DATA_DIR))
+    hit = _LARGEST.get(key)
+    if hit and not fresh and time.monotonic() - hit[0] < LARGEST_TTL_S:
+        return hit[1], hit[2]
+    _, mb, name = data_usage(base)
+    return mb, name
 
 
 def store_cap_detail(env_cap=None, base=None, largest_mb=None, explicit=None):
@@ -355,19 +363,12 @@ def bucket(minutes, now=None):
 def data_mb():
     """Every file under SPORTS_DATA_DIR - the disk that fills: canonical.db AND books.db / games.db (written by this
     loop since the books + games sources joined it), cache, forecasts, snapshots, spools. sports/RETENTION.md."""
-    tot = 0
-    for p in config.DATA_DIR.rglob("*"):
-        try:
-            if p.is_file():
-                tot += p.stat().st_size
-        except OSError:
-            continue
-    return tot / 1e6
+    return data_usage()[0]
 
 
 def _check_budget():
-    mb = data_mb()
-    cap, free = store_cap_mb()
+    mb, largest_mb, _ = data_usage()                    # one walk: the total AND the largest file the cap leaves room for
+    cap, free = store_cap_mb(None, None, largest_mb)
     if mb > cap:
         raise BudgetExceeded(f"sports data {mb:.0f} MB > cap {cap:.0f} MB: ingestion paused (canonical.db {store.size_mb():.0f} MB)")
     if free is not None and free < DISK_FREE_FLOOR_MB:

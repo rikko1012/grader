@@ -57,6 +57,41 @@ def test_largest_file_is_measured_from_the_data_dir(tmp_path, monkeypatch):
     assert d["largest_file"] == "model/shadow.db"
 
 
+def test_one_walk_measures_total_and_largest_and_the_cap_is_unchanged(tmp_path, monkeypatch):
+    """PR #185 review: _check_budget walks the data dir ONCE (data_usage) and hands the largest file to store_cap_mb;
+    the cap equals the one store_cap_mb derives from its own largest_file walk."""
+    (tmp_path / "model").mkdir()
+    (tmp_path / "model" / "shadow.db").write_bytes(b"x" * 3_000_000)
+    (tmp_path / "canonical.db").write_bytes(b"x" * 1_000_000)
+    (tmp_path / "books.db").write_bytes(b"x" * 500_000)
+    monkeypatch.setattr(worker.config, "DATA_DIR", tmp_path)
+    monkeypatch.setattr(worker, "STORE_MAX_MB", 1.0)
+    monkeypatch.setattr(worker, "DISK_FREE_FLOOR_MB", 100.0)
+    _disk(monkeypatch, types.SimpleNamespace(total=1_000e6, used=0, free=900e6))
+    total, largest, name = worker.data_usage()
+    assert total == pytest.approx(4.5) and largest == pytest.approx(3.0) and name == "model/shadow.db"
+    assert worker.data_mb() == pytest.approx(total)
+    assert worker.largest_file(fresh=True) == (largest, name)
+    worker._LARGEST.clear()
+    walked = worker.store_cap_mb()                                          # its own largest_file walk
+    worker._LARGEST.clear()
+    assert worker.store_cap_mb(None, None, largest) == walked               # same cap from the one-pass value
+    assert walked[0] == pytest.approx(1_000 - 2 * 3.0 - 100)
+
+    calls, real = [], worker.data_usage
+    monkeypatch.setattr(worker, "data_usage", lambda base=None: calls.append(base) or real(base))
+    monkeypatch.setattr(worker, "largest_file", lambda *a, **k: pytest.fail("a second walk"))
+    worker._check_budget()                                                  # 4.5 MB under the cap: runs
+    assert len(calls) == 1
+    monkeypatch.setattr(worker, "DISK_FREE_FLOOR_MB", 997.0)                # auto cap = 1000 - 6 - 997 < 4.5 MB
+    monkeypatch.setattr(worker.store, "size_mb", lambda: 1.0)
+    _disk(monkeypatch, types.SimpleNamespace(total=1_000e6, used=0, free=2_000e6))
+    expect = worker.store_cap_detail(None, tmp_path, largest)["cap_mb"]
+    with pytest.raises(worker.BudgetExceeded, match=rf"sports data \d+ MB > cap {expect:.0f} MB"):
+        worker._check_budget()
+    assert len(calls) == 2
+
+
 def test_small_disk_keeps_the_configured_cap(tmp_path, monkeypatch):
     _disk(monkeypatch, types.SimpleNamespace(total=5_000e6, used=1e6, free=4_000e6))
     assert worker.store_cap_mb(env_cap=4000, base=tmp_path, largest_mb=1_000)[0] == 4000
@@ -95,8 +130,8 @@ def test_unreadable_disk_falls_back_to_configured(tmp_path, monkeypatch):
 
 
 def test_low_free_disk_still_pauses(monkeypatch):
-    monkeypatch.setattr(worker, "data_mb", lambda: 100.0)
-    monkeypatch.setattr(worker, "store_cap_mb", lambda: (50_000.0, 1_000.0))
+    monkeypatch.setattr(worker, "data_usage", lambda base=None: (100.0, 10.0, "canonical.db"))
+    monkeypatch.setattr(worker, "store_cap_mb", lambda *a: (50_000.0, 1_000.0))
     with pytest.raises(worker.BudgetExceeded, match="disk free"):
         worker._check_budget()
 
@@ -105,7 +140,7 @@ def test_free_disk_floor_pauses_even_under_a_huge_explicit_cap(tmp_path, monkeyp
     monkeypatch.setattr(worker.config, "DATA_DIR", tmp_path)
     monkeypatch.setenv("SPORTS_STORE_CAP_MB", "1000000")
     _disk(monkeypatch, types.SimpleNamespace(total=105_583e6, used=101_000e6, free=4_583e6))
-    monkeypatch.setattr(worker, "data_mb", lambda: 100_000.0)
+    monkeypatch.setattr(worker, "data_usage", lambda base=None: (100_000.0, 16_888.0, "canonical/canonical.db"))
     with pytest.raises(worker.BudgetExceeded, match="disk free 4583 MB < floor 5000 MB"):
         worker._check_budget()
 
@@ -115,13 +150,13 @@ def test_pause_at_the_cap_is_unchanged(tmp_path, monkeypatch):
     monkeypatch.setattr(worker.config, "DATA_DIR", tmp_path)
     monkeypatch.setattr(worker, "STORE_MAX_MB", 4000.0)
     (tmp_path / "canonical.db").write_bytes(b"")
-    monkeypatch.setattr(worker, "largest_file", lambda base=None, fresh=False: (16_888.0, "canonical/canonical.db"))
+    monkeypatch.setattr(worker, "largest_file", lambda *a, **k: pytest.fail("_check_budget measures it in its own walk"))
     monkeypatch.setattr(worker.store, "size_mb", lambda: 16_888.0)
     _disk(monkeypatch, GB105)
-    monkeypatch.setattr(worker, "data_mb", lambda: 66_900.0)
+    monkeypatch.setattr(worker, "data_usage", lambda base=None: (66_900.0, 16_888.0, "canonical/canonical.db"))
     with pytest.raises(worker.BudgetExceeded, match=r"sports data 66900 MB > cap 66807 MB: ingestion paused"):
         worker._check_budget()
-    monkeypatch.setattr(worker, "data_mb", lambda: 44_094.0)
+    monkeypatch.setattr(worker, "data_usage", lambda base=None: (44_094.0, 16_888.0, "canonical/canonical.db"))
     worker._check_budget()                                                                  # the live store today: runs
 
 
