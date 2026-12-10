@@ -387,7 +387,7 @@ def test_ev_and_arbitrage_have_their_own_screens_with_the_api_rows(browser, env,
         p.locator("#hub-arb-section [data-hub=refresh-markets]").click()
         p.wait_for_selector("#hub-arb-section .h-pc-none")
         none = p.locator("#hub-arb-section .h-pc-none").inner_text()
-        assert "no arbitrage right now" in none.lower() and "last checked" in none.lower()
+        assert "no arbitrage right now" in none.lower() and "checked" in none.lower()   # audit-ev-1210: one freshness wording
         assert not p.errors
     finally:
         c.close()

@@ -624,7 +624,7 @@ def board_builds():
     return out
 
 
-def _age_s(iso_s, now):
+def _age_at_s(iso_s, now):
     try:
         return round(now - datetime.fromisoformat(str(iso_s).replace("Z", "+00:00")).timestamp(), 1) if iso_s else None
     except ValueError:
@@ -644,7 +644,7 @@ def league_freshness(lg, manifest, now=None):
     src = {}
     for name, s in sorted(((manifest or {}).get("sources") or {}).items()):
         if isinstance(s, dict) and (s.get("last_read_at") or s.get("offers")):
-            src[name] = {"last_read_at": s.get("last_read_at"), "age_s": _age_s(s.get("last_read_at"), now),
+            src[name] = {"last_read_at": s.get("last_read_at"), "age_s": _age_at_s(s.get("last_read_at"), now),
                          "offers": s.get("offers")}
     as_of = (manifest or {}).get("as_of")
     col = None
@@ -658,8 +658,8 @@ def league_freshness(lg, manifest, now=None):
                    "queued_s": round(now - j["queued_since"], 1) if j.get("queued_since") else None}
     except Exception:                                   # noqa: BLE001 - ops never fails on it
         col = None
-    return {"snapshot": {"as_of": as_of, "age_s": _age_s(as_of, now), "built_at": (manifest or {}).get("built_at"),
-                         "built_age_s": _age_s((manifest or {}).get("built_at"), now)},
+    return {"snapshot": {"as_of": as_of, "age_s": _age_at_s(as_of, now), "built_at": (manifest or {}).get("built_at"),
+                         "built_age_s": _age_at_s((manifest or {}).get("built_at"), now)},
             "source": src, "collector": col}
 
 
