@@ -3857,7 +3857,44 @@ def current_feed_row(r):
 
 _SLIP_SETTLED = [0.0]
 _DIAG = {}
-_DIAG_LOCK = threading.Lock()       # one diagnostics rebuild at a time (a second admin tab waits, never builds twice)
+_DIAG_LOCK = threading.Lock()       # guards _DIAG (data, at)
+# health-9 (qa-1210): the build (diagnostics.build_from_log, ~180 s live) runs in ONE background thread, never inside the request: a
+# read of /admin/diagnostics.json answered nothing for 180 s and timed out at the proxy (RUNBOOK known issue since 2026-10-29). An
+# older copy is served at once with its age while the next one builds; the first read waits up to DIAG_FIRST_WAIT_S, then says it
+# is building (202); ?fresh=1 waits for a build that started after it asked (up to DIAG_FRESH_WAIT_S).
+_DIAG_BUILD = {"thread": None, "started": None, "error": None}
+_DIAG_BUILD_LOCK = threading.Lock()
+DIAG_MAX_AGE_S = 600
+DIAG_FIRST_WAIT_S = 20.0
+DIAG_FRESH_WAIT_S = 900.0
+
+
+def _diag_run():
+    import diagnostics
+    try:
+        data = diagnostics.build_from_log(picklog, slip_batches.read())
+        with _DIAG_LOCK:
+            _DIAG.update(data=data, at=time.time())
+        _DIAG_BUILD["error"] = None
+    except Exception as e:                              # noqa: BLE001 - the last good copy stays; the error is named on the route
+        _DIAG_BUILD["error"] = type(e).__name__
+        sys.stderr.write(f"  diagnostics build: {type(e).__name__}: {str(e)[:300]}\n")
+
+
+def diag_build(after=None):
+    """Start the background diagnostics build unless one runs (single flight) -> its thread. after: a running build that started
+    before this time does not count (?fresh=1 wants data read after it asked): a new one starts once that one ends."""
+    while True:
+        with _DIAG_BUILD_LOCK:
+            t = _DIAG_BUILD.get("thread")
+            if t is None or not t.is_alive():
+                t = threading.Thread(target=_diag_run, name="diag-build", daemon=True)
+                _DIAG_BUILD.update(thread=t, started=time.time())
+                t.start()
+                return t
+            if after is None or (_DIAG_BUILD.get("started") or 0) >= after:
+                return t
+        t.join()                                        # an older build: let it finish first (one build at a time, lock not held)
 
 
 def board_gradable(feeds, now_ts=None):
@@ -5785,11 +5822,26 @@ class Handler(BaseHTTPRequestHandler):
                 # bounded pages, never the whole forecast history with inputs in memory (2026-10-21 audit 0)
                 asked = time.time()
                 with _DIAG_LOCK:
-                    stale = not _DIAG.get("at") or time.time() - _DIAG["at"] > 600 or (q.get("fresh") and _DIAG["at"] <= asked)
-                    if stale:
-                        _DIAG.update(data=diagnostics.build_from_log(picklog, slip_batches.read()), at=time.time())
-                extra = {"closing_lines": closing_lines_status()} if os.environ.get("SCOUT_CLOSING_LINES") == "1" else {}
-                return self.send(200, dict(_DIAG["data"], map1_results=map1_results_status(), map_chance_check=map_chance_check_status(),
+                    at = _DIAG.get("at")
+                if q.get("fresh"):
+                    diag_build(after=asked).join(DIAG_FRESH_WAIT_S)
+                elif not at:
+                    diag_build().join(DIAG_FIRST_WAIT_S)
+                elif asked - at > DIAG_MAX_AGE_S:
+                    diag_build()                          # this read gets the older copy with its age; the next one the new copy
+                with _DIAG_LOCK:
+                    data, at = _DIAG.get("data"), _DIAG.get("at")
+                running = bool(_DIAG_BUILD.get("thread") and _DIAG_BUILD["thread"].is_alive())
+                if not at:
+                    since = int(time.time() - (_DIAG_BUILD.get("started") or time.time()))
+                    return self.send(202, {"error": (f"Diagnostics are being built (started {since} s ago). Try again in a few minutes."
+                                                     if running else f"Diagnostics build failed ({_DIAG_BUILD.get('error') or 'unknown'}). Try again."),
+                                           "building": running})
+                extra = {"cache_age_s": round(time.time() - at), "rebuilding": running,
+                         **({"last_build_error": _DIAG_BUILD["error"]} if _DIAG_BUILD.get("error") else {})}
+                if os.environ.get("SCOUT_CLOSING_LINES") == "1":
+                    extra["closing_lines"] = closing_lines_status()
+                return self.send(200, dict(data, map1_results=map1_results_status(), map_chance_check=map_chance_check_status(),
                                            letter_containment=letter_containment.snapshot(), chance_calibration=esports_cal.status(),
                                            dota_release=dota_release_status(), dota_estimates=dota_estimates_status(), **extra))
             if u.path in ("/content-book", "/content-book.md"):
