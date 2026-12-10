@@ -3465,6 +3465,19 @@ FLAGGED_POST = {"report-problem": ("report", post_report_problem)}   # SCOUT_PAR
 GENIE = {"GET": get_genie, "POST": post_genie}       # SCOUT_GENIE=1 only: off, "genie" is the unknown-route answer
 
 
+def get_potd(h, srv, q, member, scratch, name):
+    """potd-1 (owner 2026-12-09): the frozen Pick of the Day of every sport this member sees, with the last few and their results.
+    Read only: potd.py's background pass chooses, freezes and settles; this answer is one shared body per (sports seen, owner) and
+    store generation, rebuilt at most once a minute (700 members cost one build). The owner's copy adds the X text (Copy post)."""
+    import potd
+    acc = access(h, srv, q)
+    sports = tuple(s for s in potd.SPORTS if acc.get(s))
+    owner = bool(scratch) or bool(h._sports_owner())
+    key = ("ws_potd", sports, owner, potd.gen())
+    st, body = srv.shared(key, lambda: (200, potd.body(sports, owner)), ttl=potd.BODY_TTL)
+    return h.send_shared(key, st, body, keep=60)
+
+
 def handle(h, srv, method, path, q, n=0, prefix=None):
     """Every workspace API route, under /preview/workspace/api/ or /api/upgrade/. The caller has already passed that prefix's gate."""
     name = path[len(prefix or srv.WORKSPACE_API):]
@@ -3475,6 +3488,8 @@ def handle(h, srv, method, path, q, n=0, prefix=None):
         fn = get_player_maps                         # v3 only: off, "player-maps" is the unknown-route answer
     if fn is None and method == "GET" and name == "player-series" and _v3_request(h) and os.environ.get("SCOUT_TWO_MAP_HISTORY") == "1":
         fn = get_player_series                       # tm-1, v3 + flag only: off, "player-series" is the unknown-route answer
+    if fn is None and method == "GET" and name == "potd" and os.environ.get("SCOUT_POTD", "").strip() == "1":
+        fn = get_potd                                # potd-1 (SCOUT_POTD): off, "potd" is the unknown-route answer
     if fn is None and method == "POST" and name in FLAGGED_POST and board_parity.on(FLAGGED_POST[name][0]):
         fn = FLAGGED_POST[name][1]
     if fn is None:
