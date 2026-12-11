@@ -299,7 +299,11 @@ def test_copy_rules_and_one_self_contained_response(page, monkeypatch):
     assert s.count('<a class="btn') >= 5 and 'class="dock"' in s    # the call to action repeats, and the phone bar is there
     assert '<ul class="pk"' in s                                    # the three plan cards (plans.grid_html)
     # the only pictures are the three checked member screens (below); nothing third-party: app and book names are text chips
-    assert re.findall(r'<img[^>]*src="([^"]+)"', s) == ["/" + rel[4:] for rel in CHECKED_MULTI_PICTURES] and "/landing/pro-" not in s
+    srcs = re.findall(r'<img[^>]*src="([^"]+)"', s)                  # in the markup: laptop, tablet and the phone tour's first frame (bar, board, tabs)
+    assert srcs == ["/landing/multi-laptop.webp", "/landing/multi-tablet.webp", "/landing/multi-tour-bar.webp", "/landing/multi-tour-nba.webp", "/landing/multi-tour-nav.webp"]
+    assert set(srcs) <= {"/" + rel[4:] for rel in CHECKED_MULTI_PICTURES} and "/landing/pro-" not in s
+    later = re.findall(r"pic\('([a-z0-9-]+)',", s) + ["card-" + k for k in re.findall(r"\['([a-z]+)', [\d.]+\]", s[s.index("const panes"):][:300])]
+    assert sorted(later) == sorted(rel[23:-5] for rel in CHECKED_MULTI_PICTURES if "tour-" in rel and rel[23:-5] not in ("bar", "nba", "nav"))   # the later strips, named by the page's script: checked pictures too
     assert len(raw) < 330_000                                       # lighter than the page it replaces (no demo engines)
 
 
@@ -342,8 +346,19 @@ def test_request_path_serves_one_body_and_follows_the_switches(page, monkeypatch
 # the Public Record tab, the long edge note, the notice a blocked save raised, team marks, and two market names the landing
 # never prints. Pixels are invisible to every text check here, so each file is pinned: a branch that swaps one reads the new
 # picture at full size for the landing's banned words and for games that have not started, then updates its hash.
+# tour-1211 (owner 2026-12-11: the hero phone is "a animated look at the inside of the project ... switching tabs scrolling down
+# click a player showing everything we display"): the phone's one still became strips of the same real app at 390 px - the app bar
+# and bottom tabs, the NBA board, the NFL board (its answer saved read-only 2026-12-10 23:52 UTC, clock held at 00:30; every row
+# MIN at NE, kickoff 01:15 UTC), the CS2 board (every row LAG vs Voca, 02:00 UTC) and Alex Caruso's card with its Results, Minutes,
+# Lines and Stats tabs. Same removals, plus two market rows of the Lines table, its line count and every line with a word the
+# landing never prints. The capture asserts each row's game; scripts in cs2_scout_ops/logs/landing_1211.
 CHECKED_MULTI_PICTURES = {"web/landing/multi-laptop.webp": "c5ba3c09f7d44acd", "web/landing/multi-tablet.webp": "96dc735e64f12cd3",
-                          "web/landing/multi-phone.webp": "0bf221d3c6bead0d"}
+                          "web/landing/multi-tour-bar.webp": "7594de99cd8a2395", "web/landing/multi-tour-nav.webp": "33fbf29afa377222",
+                          "web/landing/multi-tour-nba.webp": "05d22222f6a5b6ff", "web/landing/multi-tour-nfl.webp": "1749225867cb9d9f",
+                          "web/landing/multi-tour-cs2.webp": "ea3bfbcc591a2fb1", "web/landing/multi-tour-card.webp": "6bf728fff30f2a7a",
+                          "web/landing/multi-tour-tabs.webp": "b0d5a124b71dc000", "web/landing/multi-tour-card-results.webp": "fa6e62db5c255240",
+                          "web/landing/multi-tour-card-minutes.webp": "1a26ec533653c462", "web/landing/multi-tour-card-lines.webp": "d37f9d121f0fcd3e",
+                          "web/landing/multi-tour-card-stats.webp": "34984c51d7ca5f55"}
 
 
 @pytest.mark.parametrize("rel", list(CHECKED_MULTI_PICTURES))
@@ -351,7 +366,7 @@ def test_device_pictures_are_the_checked_ones(rel):
     import hashlib
     body = (ROOT / rel).read_bytes()
     assert hashlib.sha256(body).hexdigest()[:16] == CHECKED_MULTI_PICTURES[rel], rel
-    assert body[:4] == b"RIFF" and len(body) < 130_000                # three pictures, about 235 KB together, lazy
+    assert body[:4] == b"RIFF" and len(body) < 130_000                # each under 130 KB; the tour strips load after the first frame
     assert "/" + rel[4:] in server.LANDING_IMAGES                      # served as public, cacheable landing images
 
 
@@ -365,7 +380,8 @@ def test_device_pictures_markup_gate_and_flag_off(page, monkeypatch):
     s = build(page).decode("utf-8")
     blk = s[s.index('<div class="mdv" id="mdv">'):s.index('<p class="mdv-cap">')]
     imgs = re.findall(r"<img[^>]*>", blk)
-    assert [re.search(r'src="([^"]+)"', i).group(1) for i in imgs] == ["/landing/multi-laptop.webp", "/landing/multi-tablet.webp", "/landing/multi-phone.webp"]
+    assert [re.search(r'src="([^"]+)"', i).group(1) for i in imgs] == ["/landing/multi-laptop.webp", "/landing/multi-tablet.webp", "/landing/multi-tour-bar.webp", "/landing/multi-tour-nba.webp", "/landing/multi-tour-nav.webp"]
+    assert 'id="mtr"' in blk and "mdv-pan\" src=\"/landing/multi-tour" not in blk   # the phone: the tour's first frame, never the old pan
     for i in imgs:                                                    # a reserved box (no shift), eager (the hero is the first screen), described
         assert re.search(r'width="\d+" height="\d+"', i) and 'loading="eager"' in i and 'decoding="async"' in i and re.search(r'alt="[^"]{20,}"', i)
     assert f"Real member screens, saved {scr['date']}. Not current picks." in visible(s)

@@ -70,12 +70,10 @@ body.multi .mdv-cap{margin:8px 0 0;text-align:center;font-size:12.5px;line-heigh
 .motion body.multi .mdv.in .mdv-tab .mdv-fl{animation-duration:8.4s;animation-delay:-2s}
 .motion body.multi .mdv.in .mdv-ph .mdv-fl{animation-duration:6.2s;animation-delay:-4s}
 .motion body.multi .mdv.in .mdv-lap .mdv-pan{animation:mu-dv-pan-l 20s ease-in-out 1.2s infinite alternate;animation-play-state:paused}
-.motion body.multi .mdv.in .mdv-ph .mdv-pan{animation:mu-dv-pan-p 24s ease-in-out 1.2s infinite alternate;animation-play-state:paused}
 .motion body.multi .mdv.run .mdv-fl,.motion body.multi .mdv.run .mdv-pan{animation-play-state:running}
 @keyframes mu-dv-in{from{opacity:0;transform:translate3d(0,2.6em,0) scale(.965)}to{opacity:1;transform:none}}
 @keyframes mu-dv-float{from{transform:translateY(-.3em)}to{transform:translateY(.3em)}}
 @keyframes mu-dv-pan-l{0%,12%{transform:translateY(-14%)}88%,100%{transform:translateY(-42.6%)}}
-@keyframes mu-dv-pan-p{0%,12%{transform:translateY(0)}88%,100%{transform:translateY(-52.2%)}}
 
 /* ---- counts band ---- */
 body.multi .mu-facts{border-block:1px solid var(--pro-edge);background:linear-gradient(180deg,#0b111d,#090d17)}
@@ -370,11 +368,11 @@ body.multi .mu-head h1{font-size:clamp(33px,10vw,42px)}
 body.multi .mu-sub{max-width:30ch;margin-inline:auto}
 body.multi .mu-hero-in{gap:20px}
 body.multi .mdv{max-width:420px}
-body.multi .mdv-st{aspect-ratio:44/49;-webkit-mask-image:linear-gradient(#000 80%,transparent);mask-image:linear-gradient(#000 80%,transparent)}
+body.multi .mdv-st{aspect-ratio:44/64.4}
 body.multi .mdv-st:after,body.multi .mdv-lap,body.multi .mdv-tab{display:none}
 body.multi .mdv-glow{inset:8% 4% 6%}
 body.multi .mdv-ph{left:6.5em;top:.4em;width:31em;translate:none}
-body.multi .mdv-ph .mdv-scr{aspect-ratio:390/640;border-width:.7em;border-radius:3.6em}
+body.multi .mdv-ph .mdv-scr{border-width:.7em;border-radius:3.6em}
 body.multi .mdv-cap{margin-top:2px;font-size:12px}
 body.multi .mu-with{gap:8px;padding-top:14px}
 body.multi .mu-with>div{flex-wrap:nowrap;justify-content:flex-start;gap:10px;margin-inline:-16px;padding-inline:16px;width:auto;overflow-x:auto;scrollbar-width:none;-webkit-mask-image:linear-gradient(90deg,#000 88%,transparent);mask-image:linear-gradient(90deg,#000 88%,transparent)}
@@ -389,4 +387,16 @@ body.multi .sp-note{font-size:11.5px}
 body.multi .why-t td:not(.pg),body.multi .why-t thead th:not(.pg){display:none}
 body.pro.multi .final{padding:36px 0}
 }
+/* ---- tour-1211: the phone plays a tour of the member app (landing-multi.js). Real screens cut into strips: the app bar and the
+   bottom tabs stay put, the boards and the player card move between them. Without script or with reduced motion: the first frame. ---- */
+body.multi .mdv-ph .mdv-scr{aspect-ratio:auto}
+body.multi .mtr{position:relative;aspect-ratio:390/810;overflow:hidden;background:#080c14}
+body.multi .mtr img{position:absolute;left:0;top:0;width:100%;height:auto;max-width:none}
+body.multi .mtr .mtr-bar,body.multi .mtr .mtr-nav{z-index:2}
+body.multi .mtr .mtr-nav{top:auto;bottom:0}
+body.multi .mtr-vp{position:absolute;left:0;right:0;top:6.914%;height:85.679%;overflow:hidden}
+body.multi .mtr-vp img,body.multi .mtr-c,body.multi .mtr-tb{will-change:transform;backface-visibility:hidden}
+body.multi .mtr-c{position:absolute;inset:0;overflow:hidden;background:#0c0e12;opacity:0;visibility:hidden}
+body.multi .mtr-tb{position:absolute;left:0;top:0;width:100%;aspect-ratio:780/98;overflow:hidden;z-index:1}
+body.multi .mtr-tap{position:absolute;left:0;top:0;width:14%;aspect-ratio:1;margin:-7% 0 0 -7%;border-radius:50%;background:rgba(255,255,255,.3);border:1px solid rgba(255,255,255,.85);box-shadow:0 0 .6em rgba(76,200,240,.55);opacity:0;z-index:3;pointer-events:none}
 @media (prefers-reduced-motion:reduce){body.multi .mdv *,body.multi .bn *{animation:none!important;transition:none!important}}

@@ -4999,7 +4999,9 @@ LANDING_IMAGES = {"/landing/board.webp", "/landing/card.webp", "/landing/odds.we
                   # the upgraded landing's three-device hero (2026-12-01): real member screens, saved read-only that day
                   "/landing/pro-laptop.webp", "/landing/pro-tablet.webp", "/landing/pro-phone.webp",
                   # the multi-sport landing's device group (2026-12-10): the NBA board and one NBA card, real member screens
-                  "/landing/multi-laptop.webp", "/landing/multi-tablet.webp", "/landing/multi-phone.webp"}
+                  "/landing/multi-laptop.webp", "/landing/multi-tablet.webp",
+                  # its phone plays a tour of the member app (2026-12-11): real screens cut into strips (bars, three boards, one card and its tabs)
+                  *(f"/landing/multi-tour-{k}.webp" for k in ("bar", "nav", "nba", "nfl", "cs2", "card", "tabs", "card-results", "card-minutes", "card-lines", "card-stats"))}
 
 
 LANDING_NEXT_FONTS = (b'<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=IBM+Plex+Mono:wght@400;500'
