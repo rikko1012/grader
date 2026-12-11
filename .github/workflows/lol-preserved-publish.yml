@@ -1,0 +1,90 @@
+name: Recover preserved LoL history
+on:
+  push:
+    branches: [codex/lol-preserved-publish-1211]
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: lol-full-history-collector
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 130
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 7fbf0be6a35e653eca1fb8fb92b57700a2777a89
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r requirements.txt
+      - name: Require exact reviewed release checks and live web version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python - <<'PY'
+          import os,time,requests
+          sha='7fbf0be6a35e653eca1fb8fb92b57700a2777a89'
+          headers={'Authorization':'Bearer '+os.environ['GH_TOKEN']}
+          deadline=time.monotonic()+65*60
+          required={'offline-tests','sports-offline-tests','member-browser-tests','member-browser-tests-ported','member-browser-tests-mobile'}
+          while time.monotonic()<deadline:
+              full=requests.get('https://api.github.com/repos/rikko1012/grader/actions/runs/48766378139',headers=headers,timeout=20)
+              full.raise_for_status();full=full.json()
+              if full['head_sha']!=sha:raise SystemExit('Wrong validation commit')
+              if full['status']=='completed':
+                  if full['conclusion']!='success':raise SystemExit('Validation failed; no database writes')
+                  jobs=requests.get('https://api.github.com/repos/rikko1012/grader/actions/runs/48766378139/jobs?per_page=100',headers=headers,timeout=20)
+                  jobs.raise_for_status();done={j['name']:j['conclusion'] for j in jobs.json()['jobs']}
+                  if any(done.get(k)!='success' for k in required):raise SystemExit('Missing release check')
+                  pg=requests.get('https://api.github.com/repos/rikko1012/grader/actions/runs/48766378117',headers=headers,timeout=20)
+                  pg.raise_for_status();pg=pg.json()
+                  if pg['head_sha']!=sha or pg['conclusion']!='success':raise SystemExit('PostgreSQL check not passed')
+                  try:
+                      health=requests.get('https://propsgrader.com/health',timeout=15)
+                      if health.status_code==200 and health.json().get('ok') and health.json().get('commit')==sha:break
+                  except (requests.RequestException,ValueError):pass
+              time.sleep(30)
+          else:raise SystemExit('Release verification timeout; no database writes')
+          PY
+      - name: Restore the preserved source snapshot exactly
+        id: history
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ${{ runner.temp }}/lol/center/lol.db*
+            ${{ runner.temp }}/lol/cache.db*
+          key: lol-canonical-history-v1-48718714861-1
+          fail-on-cache-miss: true
+      - name: Check source integrity before publishing
+        env:
+          LOL_CENTER_DB: ${{ runner.temp }}/lol/center/lol.db
+        run: |
+          python - <<'PY'
+          import os,sqlite3
+          from pathlib import Path
+          p=Path(os.environ['LOL_CENTER_DB'])
+          if not p.is_file():raise SystemExit('Preserved history missing')
+          with sqlite3.connect(p.as_uri()+'?mode=ro',uri=True) as c:
+              if c.execute('PRAGMA quick_check').fetchall()!=[('ok',)]:raise SystemExit('Source integrity check failed')
+              if c.execute('SELECT 1 FROM lp_current LIMIT 1').fetchone() is None:raise SystemExit('Source snapshot is empty')
+          print('Preserved history integrity passed; bytes',p.stat().st_size)
+          PY
+      - name: Publish through reviewed bounded inbox writer
+        env:
+          LOL_DATA_DIR: ${{ runner.temp }}/lol
+          LOL_CENTER_DB: ${{ runner.temp }}/lol/center/lol.db
+          LOL_HANDOFF_DSN: ${{ secrets.LOL_DB_DSN }}
+          LOL_DB_DSN: ''
+          PYTHONUNBUFFERED: '1'
+        run: python -m lol.center.handoff
+      - name: Preserve source snapshot even on failure
+        if: always() && steps.history.outcome == 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: lol-preserved-history-recovery
+          retention-days: 90
+          if-no-files-found: error
+          path: ${{ runner.temp }}/lol/center/lol.db*
