@@ -1,4 +1,4 @@
-"""S2 ns-base-1 shadow forecast (sports/new_sports/forecast.py): as-of inputs, shrinkage, components, refusals, receipts."""
+"""S2 ns-base-2 shadow forecast (sports/new_sports/forecast.py): as-of inputs, shrinkage, components, refusals, receipts."""
 import math
 import sqlite3
 from datetime import datetime, timedelta, timezone
@@ -50,7 +50,7 @@ def offer(stat='points', line=14.5, sport='wnba', scope='full_game', start=START
 def test_distribution_and_line_probabilities_sum_to_one():
     mine = [bball('p1', i, pts=16) for i in range(20)]
     out = fc.forecast(offer(), ident(), mine, population(), forecast_at=AT)
-    assert out['status'] == 'ok' and out['version'] == 'ns-base-1' and out['member_visible'] is False
+    assert out['status'] == 'ok' and out['version'] == 'ns-base-2' and out['member_visible'] is False
     p = out['outcome_probs']
     assert math.isclose(sum(p.values()), 1.0, abs_tol=1e-12) and p['push'] == 0.0
     assert math.isclose(sum(out['pmf']), 1.0, abs_tol=1e-9)
@@ -223,7 +223,7 @@ def test_blocker1_quote_observed_after_forecast_is_refused():
     assert fc.forecast(offer(), ident(), mine, pop, forecast_at=AT)['status'] == 'ok'
     late = fc.forecast(offer(observed='2026-09-01T00:00:00+00:00'), ident(), mine, pop, forecast_at=AT)
     assert late['status'] == 'quote_after_forecast' and late['outcome_probs'] is None
-    assert fc.forecast(offer(observed=None), ident(), mine, pop, forecast_at=AT)['status'] == 'quote_after_forecast'
+    assert fc.forecast(offer(observed=None), ident(), mine, pop, forecast_at=AT)['status'] == 'quote_age_unknown'
 
 
 def test_blocker2_identity_proof_is_bound_to_the_exact_offer_and_forecast():
@@ -319,3 +319,71 @@ def test_blocker9_no_implied_registration_every_constant_hashed_and_replay_label
     assert refused['fitted_through'] is None                      # nothing is claimed for a refusal
     replay = fc.forecast(offer(), ident(), mine, pop, forecast_at=AT, mode='replay_event_start')
     assert replay['evidence'] == 'retrospective_timing_unverified'
+
+
+# ---------------------------------------------------------------- Codex receipt issues I / J (each fails on 2d274f66)
+
+def _at_age(seconds):
+    return iso(datetime.fromisoformat(AT) - timedelta(seconds=seconds))
+
+
+def test_leadI_stale_or_unknown_age_quote_is_refused_at_the_exact_boundary(tmp_path):
+    mine, pop = _ok_inputs()
+    t = fc.QUOTE_FRESH_S
+    assert t == 1800
+    for age, want in ((t - 1, 'ok'), (t, 'ok'), (t + 1, 'quote_stale')):
+        out = fc.forecast(offer(observed=_at_age(age)), ident(), mine, pop, forecast_at=AT)
+        assert out['status'] == want, age
+        assert out['quote']['fresh'] is (want == 'ok')
+    # Codex's repro: a quote observed a month before the forecast.
+    old = fc.forecast(offer(observed='2026-08-01T00:00:00+00:00'), ident(), mine, pop, forecast_at=AT)
+    assert old['status'] == 'quote_stale' and old['outcome_probs'] is None and old['inputs_hash'] is None
+    for unknown in (None, 'not a time', '2026-08-31T11:50:00'):
+        assert fc.forecast(offer(observed=unknown), ident(), mine, pop, forecast_at=AT)['status'] == 'quote_age_unknown'
+    # The refusal is kept as a diagnostic receipt; an 'ok' with a stale quote can never be captured.
+    db = tmp_path / fc.DB_NAME
+    assert fc.capture(db, old, captured_at=AT) == 'inserted'
+    fresh = fc.forecast(offer(), ident(), mine, pop, forecast_at=AT)
+    with pytest.raises(ValueError):
+        fc.capture(db, {**fresh, 'quote': {**fresh['quote'], 'fresh': False}}, captured_at=AT)
+    assert fc.ARTIFACT['quote_fresh_s'] == t
+
+
+def test_leadJ_source_revisions_are_bound_into_inputs_and_population_fingerprint():
+    mine, pop = _ok_inputs()
+    r1 = [{**r, '_revision': 'r1'} for r in mine]
+    r2 = [{**r, '_revision': 'r2'} for r in mine]
+    pop1 = [{**r, '_revision': 'r1'} for r in pop]
+    a = fc.forecast(offer(), ident(), r1, pop1, forecast_at=AT)
+    b = fc.forecast(offer(), ident(), r2, pop1, forecast_at=AT)
+    assert a['status'] == b['status'] == 'ok' and a['projection'] == b['projection']
+    assert {i['revision'] for i in a['inputs']} == {'r1'} and {i['revision'] for i in b['inputs']} == {'r2'}
+    assert a['inputs_hash'] != b['inputs_hash']                       # Codex's repro: r1 -> r2 changes the hash
+    # One population row corrected (new revision): the fingerprint and the hash change; same value -> same projection.
+    pop2 = [dict(r) for r in pop1]
+    pop2[7]['_revision'] = 'r2'
+    c = fc.forecast(offer(), ident(), r1, pop2, forecast_at=AT)
+    fa, fcp = a['prior'][0]['population_fingerprint'], c['prior'][0]['population_fingerprint']
+    assert fa['count'] == fcp['count'] == len(pop) and fa['sha256'] != fcp['sha256']
+    assert c['inputs_hash'] != a['inputs_hash'] and c['projection'] == a['projection']
+    assert fa['unrevisioned'] == 0 and len(fa['refs']) == fc.POP_REF_CAP
+
+
+def test_leadJ_population_rows_carry_the_stored_revision(tmp_path):
+    db = tmp_path / 'history.db'
+    store.append(db, population())
+    rows = fc.population_rows(db, 'wnba', AT)
+    assert rows and all(isinstance(r.get('_revision'), str) and r['_revision'] for r in rows)
+
+
+def test_leadJ_population_fingerprint_stays_bounded_for_a_large_population():
+    import json, tracemalloc
+    big = [{**r, '_revision': f'rev{n}'} for n, r in enumerate(population(n_players=300, games=100))]   # 30,000 rows
+    tracemalloc.start()
+    pr = fc.prior(big, 'wnba', 'points', 'min', fc.prior_group('wnba', 'points', big[0]))
+    peak = tracemalloc.get_traced_memory()[1] / 1e6
+    tracemalloc.stop()
+    fp = pr['population_fingerprint']
+    assert fp['count'] == 30000 and len(fp['refs']) == fc.POP_REF_CAP
+    assert len(json.dumps(pr)) < 8000                                 # the receipt carries a bounded reference
+    assert peak < 64, peak                                            # MB above the population itself

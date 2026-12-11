@@ -1,4 +1,4 @@
-"""ns-base-1: the BASELINE exposure x rate count forecast for the seven hidden new sports. Shadow only, never shown.
+"""ns-base-2: the BASELINE exposure x rate count forecast for the seven hidden new sports. Shadow only, never shown.
 
 What it is (and is not):
   - A baseline. Expected count = (exposure drawn from the player's own recent games) x (per-exposure rate shrunk toward the
@@ -55,7 +55,7 @@ from .history import number
 from .research import MARKETS
 from .settle import IDENTITY_MAX_AGE_S, START_TOLERANCE_S, identity_problem, instant, positions
 
-VERSION = "ns-base-1"
+VERSION = "ns-base-2"
 MIN_GAMES = 5                                      # usable player games (maps for esports) below this: insufficient
 RATE_WINDOW = 20                                   # most recent usable games feeding the rate
 EXPOSURE_WINDOW = 10                               # most recent exposures forming the exposure distribution
@@ -65,7 +65,8 @@ MIN_POP_ROWS, MIN_POP_PLAYERS = 50, 10
 DISPERSION_MIN_GAMES = 5
 TAIL = 1e-12
 REPLAY_LAG_H = 12                                  # replay mode only (retrospective, timing unverified): known 12 h after start
-QUOTE_FRESH_S = 1800                               # a quote older than this at the forecast time is marked fresh=False
+QUOTE_FRESH_S = 1800                               # quote age at the forecast time above this (or unknown): refused
+POP_REF_CAP = 25                                   # population revision references listed per prior (all are hashed)
 SUPPORT_SD, SUPPORT_PAD = 12, 20                   # pmf support: mean + 12 sd + 20
 MODES = ("observed", "replay_event_start")
 EVIDENCE = {"observed": "prospective", "replay_event_start": "retrospective_timing_unverified"}
@@ -103,7 +104,7 @@ def _source_sha256():
 ARTIFACT = {"version": VERSION, "min_games": MIN_GAMES, "rate_window": RATE_WINDOW,
             "exposure_window": EXPOSURE_WINDOW, "population_days": POPULATION_DAYS, "population_limit": POPULATION_LIMIT,
             "min_pop": [MIN_POP_ROWS, MIN_POP_PLAYERS], "dispersion_min_games": DISPERSION_MIN_GAMES, "tail": TAIL,
-            "replay_lag_h": REPLAY_LAG_H, "quote_fresh_s": QUOTE_FRESH_S, "support": [SUPPORT_SD, SUPPORT_PAD],
+            "replay_lag_h": REPLAY_LAG_H, "quote_fresh_s": QUOTE_FRESH_S, "pop_ref_cap": POP_REF_CAP, "support": [SUPPORT_SD, SUPPORT_PAD],
             "start_tolerance_s": START_TOLERANCE_S, "identity_max_age_s": IDENTITY_MAX_AGE_S, "modes": list(MODES),
             "k": K, "binomial": {s: sorted(v) for s, v in BINOMIAL.items()},
             "unsupported": {s: sorted(v) for s, v in UNSUPPORTED.items()}, "missing_exposure": MISSING_EXPOSURE,
@@ -298,13 +299,14 @@ def population_rows(path, sport, at, *, mode="observed"):
             raise ValueError("unknown availability mode")
         avail = ("(SELECT i.imported_at FROM import_availability i WHERE i.revision=observations.revision)"
                  if imported else "NULL")
-        rows = con.execute("SELECT payload,imported_at FROM (SELECT payload,start," + avail + " AS imported_at,"
+        rows = con.execute("SELECT payload,imported_at,revision FROM (SELECT payload,start,revision," + avail + " AS imported_at,"
                            " ROW_NUMBER() OVER (PARTITION BY player,event,scope"
                            " ORDER BY observed DESC,rowid DESC) AS rn FROM observations WHERE sport=?" + where +
                            ") WHERE rn=1 ORDER BY start DESC LIMIT ?", [sport, *params, POPULATION_LIMIT]).fetchall()
     out = []
-    for payload, imported_at in rows:
+    for payload, imported_at, revision in rows:
         r = json.loads(payload)
+        r["_revision"] = revision                # the stored source revision, as store.history reports it
         if imported_at:                      # effective availability, as store.history reports it
             r["source_known_at"], r["imported_at"] = r["known_at"], imported_at
             r["known_at"] = max(r["known_at"], imported_at, key=instant)
@@ -348,9 +350,20 @@ def prior(population, sport, stat, field, group, *, cod_mode=None, title_id=None
     disp = max(1.0, num / den) if den > 0 else 1.0
     known = [r["known_at"] for v in per_player.values() for _, r in v]
     starts = [r["start"] for v in per_player.values() for _, r in v]
+    # Exact population provenance, bounded: sha256 over the sorted (player, event, scope, source revision) of every row
+    # used, its count, and the first POP_REF_CAP of them. A corrected source row (new revision) changes the fingerprint.
+    refs = sorted((str(r["player_id"]), str(r["event_id"]), str(r.get("scope")), str(r.get("_revision")))
+                  for v in per_player.values() for _, r in v)
+    h = hashlib.sha256()
+    for ref in refs:
+        h.update(json.dumps(ref, separators=(",", ":")).encode() + b"\n")
     return {"group": list(group), "rate": rate, "dispersion": disp, "rows": len(rows), "players": len(per_player),
             "known_through": max(known, key=instant), "first_start": min(starts, key=instant),
-            "last_start": max(starts, key=instant)}
+            "last_start": max(starts, key=instant),
+            "population_fingerprint": {"sha256": h.hexdigest(), "count": len(refs),
+                                       "key": ["player_id", "event_id", "scope", "revision"],
+                                       "unrevisioned": sum(1 for x in refs if x[3] == "None"),
+                                       "refs": [list(x) for x in refs[:POP_REF_CAP]]}}
 
 
 # ---------------------------------------------------------------- the forecast (pure)
@@ -408,12 +421,17 @@ def forecast(offer, identity, player_rows, population, *, forecast_at, title_id=
     if at >= start:
         return _refuse(base, "not_prospective")
     try:
-        quote_ok = observed is not None and instant(observed) <= at
-    except ValueError:
-        quote_ok = False
-    if not quote_ok:
+        seen = instant(observed) if observed is not None else None
+    except (TypeError, ValueError):
+        seen = None
+    if seen is None:
+        return _refuse(base, "quote_age_unknown")            # no (readable) capture time: unknown age
+    if seen > at:
         # A quote first seen after the forecast time cannot have been the quote this forecast was made for.
         return _refuse(base, "quote_after_forecast")
+    if not quote["fresh"]:
+        # Per offer: a fresh snapshot (built_at) does not prove each offer in it is fresh.
+        return _refuse(base, "quote_stale", detail=f"quote age above {QUOTE_FRESH_S} s at the forecast time")
     problem = identity_problem(offer, identity, at=at, max_age_s=IDENTITY_MAX_AGE_S if mode == "observed" else None)
     if problem:
         return _refuse(base, problem[0], detail=problem[1])
@@ -507,7 +525,8 @@ def forecast(offer, identity, player_rows, population, *, forecast_at, title_id=
             leg_mean = rate * sum(exposures) / len(exposures)
             models[cod_mode] = (part, leg_mean)
             inputs.extend({"event_id": g["event_id"], "scope": g["scope"], "start": g["start"], "known_at": g["known_at"],
-                           "observed_at": g.get("observed_at"), "value": u[0], "exposure": u[1],
+                           "observed_at": g.get("observed_at"), "revision": g.get("_revision"), "value": u[0],
+                           "exposure": u[1],
                            "used_for": ["rate"] + (["exposure"] if i < EXPOSURE_WINDOW else []),
                            "mode": cod_mode} for i, (g, u) in enumerate(rate_games))
             priors.append({**pr, "mode": cod_mode, "exposure_field": field, "distribution": kind,
@@ -592,7 +611,9 @@ def capture(path, result, *, captured_at):
     after the start, or a forecast time after the capture time. -> 'inserted' | 'duplicate'."""
     if result.get("version") != VERSION or result.get("availability_mode") != "observed" \
             or result.get("evidence") != "prospective" or result.get("artifact_sha256") != ARTIFACT_SHA256:
-        raise ValueError("only strict as-of ns-base-1 forecasts of this exact artifact are captured")
+        raise ValueError("only strict as-of forecasts of this exact version and artifact are captured")
+    if result.get("status") == "ok" and (result.get("quote") or {}).get("fresh") is not True:
+        raise ValueError("an ok forecast needs a fresh quote")
     made, start, written = instant(result["forecast_at"]), instant(result["start_at"]), instant(captured_at)
     if not made <= written < start:
         raise ValueError("forecast receipts are prospective only")

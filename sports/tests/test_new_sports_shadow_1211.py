@@ -18,35 +18,35 @@ def iso(d):
     return d.isoformat()
 
 
-def game(pid, i, pts=12, event=None, start=None):
+def game(pid, i, pts=12, event=None, start=None, sport='wnba'):
     start = start or (NOW - timedelta(days=2 * i + 1))
-    return {'sport': 'wnba', 'source': 'espn', 'event_id': event or f'wnba:espn:h{i}:{pid}', 'player_id': f'wnba:espn:{pid}',
+    return {'sport': sport, 'source': 'espn', 'event_id': event or f'{sport}:espn:h{i}:{pid}', 'player_id': f'{sport}:espn:{pid}',
             'name': pid, 'team': 'AAA', 'opponent': 'BBB', 'start': iso(start), 'observed_at': iso(start + timedelta(hours=4)),
             'known_at': iso(start + timedelta(hours=4)), 'scope': 'full_game',
             'stats': {'min': 25, 'pts': pts, 'reb': 4, 'ast': 3, 'stl': 1, 'blk': 0, 'tov': 1, 'fg3m': 1},
             'context': {'position': 'G', 'completed': True}}
 
 
-def offer(oid='o1', line=14.5, start=START, **kw):
-    return {'sport': 'wnba', 'platform': 'prizepicks', 'offer_id': oid, 'event_id': 'wnba:prizepicks:g1',
-            'player_id': 'wnba:prizepicks:p1', 'player': 'Pat One', 'role': 'G', 'team': 'AAA', 'team_name': 'Aces',
+def offer(oid='o1', line=14.5, start=START, sport='wnba', **kw):
+    return {'sport': sport, 'platform': 'prizepicks', 'offer_id': oid, 'event_id': f'{sport}:prizepicks:g1',
+            'player_id': f'{sport}:prizepicks:p1', 'player': 'Pat One', 'role': 'G', 'team': 'AAA', 'team_name': 'Aces',
             'teams': ['AAA', 'BBB'], 'opponent': 'BBB', 'stat': 'points', 'scope': 'full_game', 'line': line,
             'variant': 'standard', 'start': iso(start), 'sides': {'over': {'multiplier': None}, 'under': {'multiplier': None}},
             'observed_at': iso(NOW - timedelta(minutes=1)), 'revision': f'rev-{oid}-{line}', **kw}
 
 
-def build(root, offers, at=NOW, history=True):
-    d = root / 'wnba'
+def build(root, offers, at=NOW, history=True, sport='wnba', start=START):
+    d = root / sport
     (d / 'calendar').mkdir(parents=True, exist_ok=True)
     (d / 'rosters').mkdir(parents=True, exist_ok=True)
     seen = iso(at - timedelta(minutes=5))
-    (d / 'offers.json').write_text(json.dumps({'sport': 'wnba', 'built_at': iso(at - timedelta(minutes=1)), 'offers': offers}))
-    event = {'id': 'wnba:espn:E1', 'sport': 'wnba', 'source': 'espn', 'status': 'scheduled', 'start': iso(START),
+    (d / 'offers.json').write_text(json.dumps({'sport': sport, 'built_at': iso(at - timedelta(minutes=1)), 'offers': offers}))
+    event = {'id': f'{sport}:espn:E1', 'sport': sport, 'source': 'espn', 'status': 'scheduled', 'start': iso(start),
              'observed_at': seen, 'teams': [{'id': 'T1', 'aliases': ['AAA', 'Aces']}, {'id': 'T2', 'aliases': ['BBB']}]}
     (d / 'calendar' / '2026-09-01.json').write_text(json.dumps({'observed_at': seen, 'events': [event]}))
     (d / 'rosters' / 'T1.json').write_text(json.dumps({'observed_at': seen, 'players': [
-        {'id': 'wnba:espn:p1', 'sport': 'wnba', 'team_id': 'T1', 'name': 'Pat One', 'aliases': [], 'observed_at': seen}]}))
-    if history:
+        {'id': f'{sport}:espn:p1', 'sport': sport, 'team_id': 'T1', 'name': 'Pat One', 'aliases': [], 'observed_at': seen}]}))
+    if history and sport == 'wnba':
         store.append(d / 'history.db', [game(f'q{j}', i, pts=10 + j % 3) for j in range(12) for i in range(6)]
                      + [game('p1', i, pts=16) for i in range(10)])
 
@@ -123,9 +123,10 @@ def test_settles_after_the_final_and_appends_receipts_once(tmp_path):
     got = receipts(tmp_path, 'receipts', settle.DB_NAME)
     latest = {r['side']: r for r in got if r['seq'] == 2}
     assert latest['over']['status'] == 'win' and latest['under']['status'] == 'loss' and latest['over']['value'] == 19
-    # Rerun: within the re-settle interval nothing is read; after it, the same final writes nothing.
-    assert shadow.run(tmp_path, env=ON, now=iso(at + timedelta(minutes=5)))['settle'] == {'recently_attempted': 1}
-    assert shadow.run(tmp_path, env=ON, now=iso(at + timedelta(hours=1)))['settle'] == {'unchanged:loss': 1, 'unchanged:win': 1}
+    # Rerun: before the re-check is due nothing is read; when due, the same final writes nothing.
+    assert shadow.run(tmp_path, env=ON, now=iso(at + timedelta(minutes=5)))['settle'] == {}
+    assert shadow.run(tmp_path, env=ON, now=iso(at + timedelta(days=1, minutes=1)))['settle'] == \
+        {'unchanged:loss': 1, 'unchanged:win': 1}
     assert len(receipts(tmp_path, 'receipts', settle.DB_NAME)) == 4
 
 
@@ -152,7 +153,8 @@ def test_budget_and_memory_guards_stop_cleanly(tmp_path):
     assert out['status'] == 'budget' and out['capture'] == {'inserted:ok': 1, 'not_attempted_budget': 2}
     assert len(receipts(tmp_path)) == 1 and json.loads((tmp_path / shadow.REPORT).read_text().splitlines()[-1])['status'] == 'budget'
     mem = shadow.run(tmp_path, env=ON, now=iso(NOW + timedelta(minutes=1)), rss=lambda: 9999.0)
-    assert mem['status'] == 'memory' and mem['capture'] == {'not_attempted_memory': 3} and len(receipts(tmp_path)) == 1
+    assert mem['status'] == 'memory' and mem['capture'] == {'not_attempted_memory': 2, 'recent_capture': 1}
+    assert len(receipts(tmp_path)) == 1
     capped = shadow.run(tmp_path, env=ON, now=iso(NOW + timedelta(minutes=2)), max_offers=1)
     assert capped['capture'] == {'inserted:ok': 1, 'not_attempted_max_offers': 1, 'recent_capture': 1}
 
@@ -223,3 +225,101 @@ def test_real_underdog_snapshots_run_end_to_end(tmp_path):
     after = '2026-12-12T06:30:00+00:00'
     settled = shadow.run(tmp_path, env=ON, now=after)
     assert settled['settle'] == {'inserted:pending:no_final_for_event': 2}
+
+
+# ---------------------------------------------------------------- Codex re-review of 2d274f66 (each fails on 2d274f66)
+
+def test_leadA_a_heavy_first_sport_cannot_starve_a_later_one(tmp_path):
+    late = START + timedelta(days=1)                               # the later sport's game is AFTER every wnba game
+    for run_i in range(3):
+        at = NOW + timedelta(minutes=2 * run_i)
+        # 10 wnba quotes that change every run (new revision each time) - the busiest possible first sport.
+        build(tmp_path, [offer(f'w{i}', 10.5 + i, revision=f'r{run_i}', observed_at=iso(at - timedelta(minutes=1)))
+                         for i in range(10)], at=at, history=run_i == 0)
+        build(tmp_path, [offer('c1', 12.5, sport='cbb', start=late, observed_at=iso(at - timedelta(minutes=1)))],
+              at=at, sport='cbb', start=late)
+        out = shadow.run(tmp_path, env=ON, now=iso(at), max_offers=3, sports=('wnba', 'cbb'))
+        if run_i == 0:
+            assert any(r['sport'] == 'cbb' for r in receipts(tmp_path))    # served in the very first run
+            assert out['capture_order'] == ['wnba', 'cbb']
+        if run_i == 1:
+            assert out['capture_order'] == ['cbb', 'wnba']                # durable rotation across runs
+    assert out['capture']['not_attempted_max_offers'] > 0
+
+
+def _captured_then_due(tmp_path, offers):
+    build(tmp_path, offers)
+    shadow.run(tmp_path, env=ON, now=iso(NOW))
+
+
+def test_leadB_settlement_queue_is_paged_fair_and_resumable(tmp_path, monkeypatch):
+    monkeypatch.setattr(shadow, 'QUEUE_PAGE', 3)
+    _captured_then_due(tmp_path, [offer(f'o{i}', 10.5 + i) for i in range(7)])
+    store.append(tmp_path / 'wnba' / 'history.db', [game('p1', 0, pts=19, event='wnba:espn:E1', start=START)])
+    seen, at = set(), START + timedelta(hours=5)
+    for k in range(5):
+        out = shadow.run(tmp_path, env=ON, now=iso(at + timedelta(minutes=k)), max_settle=2)
+        assert out['queue_fed'] <= 3 and out['queue_due_taken'] <= 2          # bounded pages, never all payloads
+        seen |= {r['offer_id'] for r in receipts(tmp_path, 'receipts', settle.DB_NAME)}
+    assert seen == {f'o{i}' for i in range(7)}                                 # every offer reached, none starved
+
+
+def test_leadC_settlement_uses_the_full_identity_with_sides(tmp_path):
+    _captured_then_due(tmp_path, [offer()])
+    # The same offer id / line re-quoted Over-only: a second forecast identity; the earlier two-sided one still settles.
+    later = NOW + timedelta(minutes=3)
+    build(tmp_path, [offer(sides={'over': {'multiplier': None}}, observed_at=iso(later - timedelta(minutes=1)))], at=later,
+          history=False)
+    shadow.run(tmp_path, env=ON, now=iso(later))
+    assert len(receipts(tmp_path)) == 2
+    store.append(tmp_path / 'wnba' / 'history.db', [game('p1', 0, pts=19, event='wnba:espn:E1', start=START)])
+    shadow.run(tmp_path, env=ON, now=iso(START + timedelta(hours=5)))
+    sides = sorted(r['side'] for r in receipts(tmp_path, 'receipts', settle.DB_NAME))
+    assert 'under' in sides
+
+
+def test_leadD_late_corrections_and_late_finals_still_progress(tmp_path):
+    _captured_then_due(tmp_path, [offer()])
+    db = tmp_path / 'wnba' / 'history.db'
+    # No final for 20 days (beyond the old 14-day window): the record keeps retrying with a capped backoff.
+    for day in (1, 5, 12, 19):
+        shadow.run(tmp_path, env=ON, now=iso(START + timedelta(days=day)))
+    final = game('p1', 0, pts=19, event='wnba:espn:E1', start=START)
+    store.append(db, [{**final, 'observed_at': iso(START + timedelta(days=20)), 'known_at': iso(START + timedelta(days=20))}])
+    out = shadow.run(tmp_path, env=ON, now=iso(START + timedelta(days=20, hours=7)))
+    assert out['settle'] == {'correction:loss': 1, 'correction:win': 1}
+    # A correction published 10 days after the decided result (beyond the old 72 h) is still appended.
+    fixed = {**final, 'stats': {**final['stats'], 'pts': 9}, 'observed_at': iso(START + timedelta(days=30)),
+             'known_at': iso(START + timedelta(days=30))}
+    store.append(db, [fixed])
+    for day in (21, 22, 25, 31, 38):
+        shadow.run(tmp_path, env=ON, now=iso(START + timedelta(days=day)))
+    latest = {}
+    for r in receipts(tmp_path, 'receipts', settle.DB_NAME):
+        if r['seq'] > latest.get(r['side'], {}).get('seq', 0):
+            latest[r['side']] = r
+    assert latest['over']['status'] == 'loss' and latest['under']['status'] == 'win' and latest['over']['value'] == 9
+
+
+def test_leadE_every_store_stops_before_its_cap_with_archive_required(tmp_path):
+    build(tmp_path, [offer('o1'), offer('o2', 15.5)])
+    out = shadow.run(tmp_path, env=ON, now=iso(NOW), store_caps_mb={'forecasts': 0.000001})
+    assert out['status'] == 'archive_required' and out['archive_required'] == ['forecasts']
+    assert out['capture'].get('archive_required') == 1 and len(receipts(tmp_path)) == 1       # stopped before growing
+    store.append(tmp_path / 'wnba' / 'history.db', [game('p1', 0, pts=19, event='wnba:espn:E1', start=START)])
+    s1 = shadow.run(tmp_path, env=ON, now=iso(START + timedelta(hours=5)), store_caps_mb={'settlements': 0.000001})
+    assert len(receipts(tmp_path, 'receipts', settle.DB_NAME)) <= 2
+    s2 = shadow.run(tmp_path, env=ON, now=iso(START + timedelta(hours=12)), store_caps_mb={'ledger': 0.000001})
+    assert s2['status'] == 'archive_required' and 'ledger' in s2['archive_required']
+    assert s1['status'] in ('ok', 'archive_required')
+
+
+def test_phase_failure_is_reported_and_exits_zero(tmp_path, monkeypatch, capsys):
+    _captured_then_due(tmp_path, [offer()])
+    def broken(*a, **k):
+        raise sqlite3.OperationalError('database is locked')
+    monkeypatch.setattr(shadow, '_ledger', broken)
+    out = shadow.run(tmp_path, env=ON, now=iso(START + timedelta(hours=5)))
+    assert out['status'] == 'error' and {e['phase'] for e in out['errors']} == {'phase:capture', 'phase:settle'}
+    monkeypatch.setenv(shadow.ENV_FLAG, '1')
+    assert shadow.main(['--root', str(tmp_path), '--now', iso(START + timedelta(hours=6))]) == 0

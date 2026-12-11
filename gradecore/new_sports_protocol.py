@@ -1,4 +1,4 @@
-"""NS-REL-1: the frozen evaluation protocol for the seven hidden new sports (ns-base-1). Registered before ANY forward
+"""NS-REL-1: the frozen evaluation protocol for the seven hidden new sports (ns-base-2). Registered before ANY forward
 forecast is scored. Human text: gradecore/new_sports_protocol_1211.md (it quotes PROTOCOL_SHA256).
 
 PROTOCOL_DOC is literals only (no clock, no imports) and its canonical JSON sha256 is PROTOCOL_SHA256; a test pins the hex,
@@ -16,14 +16,15 @@ from datetime import datetime, timezone
 PROTOCOL = "NS-REL-1"
 ARTIFACT_SCHEMA = "ns-release-eval-1"
 ELIGIBLE = "eligible_for_owner_review"
-MODEL_VERSION = "ns-base-1"
+MODEL_VERSION = "ns-base-2"
 # sports/new_sports/forecast.py ARTIFACT_SHA256 at the commit below (a sports-side test checks they are equal).
-MODEL_ARTIFACT_SHA256 = "7cefd7cea4aefddcf41180da0d4ba0f06c6c88c75ad5f2dae10bd8af9d996ccb"
-MODEL_REGISTRATION = {"commit": "b06a3e256eec25ff0eb5f2081bd94547b6fc4223",
-                      "committed_at": "2026-12-11T11:34:05+00:00",
-                      "evidence": "git show -s --format=%cI b06a3e256eec25ff0eb5f2081bd94547b6fc4223 "
+MODEL_ARTIFACT_SHA256 = "5785bc8893d2318a6bdd0afef19e88775a46d0e07b55d75e5bf2149769aa37f6"
+MODEL_REGISTRATION = {"commit": "589d903892c2fd04f0b808384a2516d1ab66f061",
+                      "committed_at": "2026-12-11T11:47:01+00:00",
+                      "evidence": "git show -s --format=%cI 589d903892c2fd04f0b808384a2516d1ab66f061 "
                                   "(branch claude/newsports-settle-1211); the commit that introduced this ARTIFACT_SHA256"}
 MIN_LEAD_S = 600
+QUOTE_FRESH_S = 1800                 # per offer: quote age at forecast_at (forecast_at - quote_known_at)
 MIN_SETTLED, MIN_EVENTS = 300, 60
 CAL_REGION, CAL_TOL, CAL_MIN_REGION, CAL_MIN_BIN = 0.57, 0.05, 100, 30
 CAL_BINS = [[0.57, 0.62], [0.62, 0.67], [0.67, 0.72], [0.72, 1.0]]
@@ -47,6 +48,10 @@ PROTOCOL_DOC = {
                           "<= start - min_lead_s; ties broken by receipt id; chosen from capture fields only, before any "
                           "outcome is read",
         "min_lead_s": MIN_LEAD_S,
+        "quote_freshness": {"max_age_s": QUOTE_FRESH_S,
+                            "rule": "per offer, not per snapshot: age = forecast_at - quote_known_at must be within "
+                                    "[0, max_age_s] (exactly max_age_s is fresh) and quote.fresh true; a stale or unknown-age "
+                                    "capture is excluded before selection (counted stale_quote / quote_age_unknown)"},
         "status_scored": "ok; any other forecast status is counted as forecast_refused:<status> and not scored",
     },
     "cohorts": {"keys": list(COHORT_KEYS), "pooling": "none: every sport x platform x variant x stat x scope is its own "
@@ -90,8 +95,9 @@ PROTOCOL_DOC = {
          "region": CAL_REGION, "bins": CAL_BINS, "min_region_n": CAL_MIN_REGION, "min_bin_n": CAL_MIN_BIN,
          "tolerance": CAL_TOL,
          "decision": "region n >= min_region_n (else FAIL, never vacuous) AND |pooled observed - pooled mean q| <= tolerance "
-                     "AND for every bin with n >= min_bin_n the 95% event-clustered CI of (observed - mean q) overlaps "
-                     "[-tolerance, +tolerance]; pooled and every bin are reported with their CIs"},
+                     "AND for every bin with n >= min_bin_n: |observed - mean q| <= tolerance AND its 95% event-clustered "
+                     "CI overlaps [-tolerance, +tolerance]; bins under min_bin_n are reported, not judged; pooled and "
+                     "every bin are reported with their CIs"},
         {"id": 5, "rule": "over and under reported separately (counts, Brier, calibration bins); presence required, "
                           "no balance requirement"},
     ],
@@ -162,6 +168,12 @@ def select_captures(receipts):
             skip("malformed_receipt"); continue
         if made < first:
             skip("before_registration"); continue
+        try:
+            age = (made - _t(r["quote_known_at"])).total_seconds()
+        except (KeyError, TypeError, ValueError):
+            skip("quote_age_unknown"); continue
+        if not 0 <= age <= QUOTE_FRESH_S or (r.get("quote") or {}).get("fresh") is not True:
+            skip("stale_quote"); continue
         if not made <= written or (start - written).total_seconds() < MIN_LEAD_S:
             skip("inside_lead_window"); continue
         key = selection_key(r)
@@ -237,7 +249,8 @@ def _problems(doc, cohort):
             if not isinstance(b, dict) or b.get("low") != edges[0] or b.get("high") != edges[1] or not _num(b.get("n")):
                 cal_ok = False
                 break
-            if b["n"] >= CAL_MIN_BIN and not (_ci(b.get("ci95")) and b["ci95"][0] <= CAL_TOL and b["ci95"][1] >= -CAL_TOL):
+            if b["n"] >= CAL_MIN_BIN and not (_num(b.get("gap")) and abs(b["gap"]) <= CAL_TOL and _ci(b.get("ci95"))
+                                              and b["ci95"][0] <= CAL_TOL and b["ci95"][1] >= -CAL_TOL):
                 cal_ok = False
                 break
     if not cal_ok:

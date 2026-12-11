@@ -371,3 +371,75 @@ def test_blocker10_underdog_nhl_shots_settle_with_the_official_rule_recorded():
     for name in ('pitcher_or_goalie_start_rule', 'zero_exposure_appearance'):
         assert settle.RULES['underdog'][name]['outcome'] is None
     assert settle.RULES['underdog']['overtime_in_box_total']['basis'] == 'search_summary'
+
+
+# ---------------------------------------------------------------- Codex re-review of 2d274f66 (each fails on 2d274f66)
+
+def dnp_row(sport='wnba', **ctx):
+    r = basketball_row(sport)
+    return {**r, 'stats': {}, '_revision': 'rev-dnp', '_observed': r['observed_at'],
+            'context': {'completed': True, 'did_not_play': True, 'participation': 'did_not_play',
+                        'participation_source': 'boxscore.players.statistics.athletes.didNotPlay', **ctx}}
+
+
+def test_leadF_explicit_espn_dnp_row_is_bound_void_proof():
+    for sport in ('wnba', 'cbb'):
+        d = dnp_row(sport)
+        for platform in ('prizepicks', 'underdog'):
+            out = run(offer(sport, 'points', 9.5, d['start'], platform=platform), d)
+            assert out['status'] == 'void' and out['rule'] == 'did_not_play_proven' and out['rule_basis'] == 'official'
+            proof = out['participation']
+            assert proof['revision'] == 'rev-dnp' and proof['source'] == 'espn' and proof['event_id'] == d['event_id']
+            assert proof['player_id'] == d['player_id'] and proof['observed_at'] == d['observed_at']
+    d = dnp_row()
+    # The explicit proof passed alongside the source DNP row is consistent, not a conflict.
+    passed = {'status': 'did_not_play', 'source': 'espn', 'ref': 'x', 'observed_at': d['observed_at']}
+    assert run(offer('wnba', 'points', 9.5, d['start']), d, participation=passed)['status'] == 'void'
+    # Not the contract (stats present, other source, partial marks) -> never a void; an absent player -> no_final_row.
+    assert run(offer('wnba', 'points', 9.5, d['start']), {**d, 'stats': {'min': 3, 'pts': 2}})['reason'] == 'participation_conflict'
+    assert run(offer('wnba', 'points', 9.5, d['start']), {**d, 'source': 'other'})['status'] == 'pending'
+    other = {**basketball_row(), 'player_id': 'wnba:espn:p9'}
+    assert run(offer('wnba', 'points', 9.5, d['start']), d, rows=[other])['reason'] == 'no_final_row'
+    # A DNP row of another event is not proof for this one.
+    assert run(offer('wnba', 'points', 9.5, d['start']), d, rows=[{**d, 'event_id': 'wnba:espn:e2'}])['status'] == 'pending'
+
+
+def nhl_rows():
+    rows = fixture_rows('nhl')
+    return rows, next(r for r in rows if r['context']['role'] == 'skater'), next(r for r in rows if r['context']['role'] == 'goalie')
+
+
+def test_leadG_underdog_nhl_goalie_start_and_ice_time_clauses():
+    rows, skater, goalie = nhl_rows()
+    at = '2026-12-11T03:20:00+00:00'
+    ud = lambda stat, row, rs: settle.settle(offer('nhl', stat, 20.5, row['start'], platform='underdog'), proof(row), 'over',
+                                             rs, settled_at=at)
+    started = {**goalie, 'context': {**goalie['context'], 'goalie_started': True, 'goalie_started_source': 'NHL goalie/summary.gamesStarted'}}
+    benched = {**goalie, 'context': {**goalie['context'], 'goalie_started': False}}
+    out = ud('saves', started, [started])
+    assert out['status'] in ('win', 'loss', 'push') and {'nhl_goalie_started', 'nhl_ice_time'} <= {x['rule'] for x in out['rules_applied']}
+    void = ud('saves', benched, [benched])
+    assert void['status'] == 'void' and void['rule'] == 'nhl_goalie_not_started' and 'underdog-nhl-rules.txt' in void['rule_ref']
+    unknown = ud('saves', goalie, [goalie])
+    assert unknown['status'] == 'pending' and unknown['reason'] == 'starter_unknown'
+    no_ice = {**skater, 'stats': {**skater['stats'], 'minutes': 0.0}}
+    assert ud('shots_on_goal', no_ice, [no_ice])['rule'] == 'nhl_no_ice_time'
+    assert ud('shots_on_goal', no_ice, [no_ice])['status'] == 'void'
+    one_second = {**skater, 'stats': {**skater['stats'], 'minutes': 1 / 60}}
+    assert ud('shots_on_goal', one_second, [one_second])['status'] in ('win', 'loss')
+    # PrizePicks keeps the unverified rules: the same facts change nothing there.
+    pp = settle.settle(offer('nhl', 'saves', 20.5, goalie['start']), proof(started), 'over', [started], settled_at=at)
+    assert pp['reason'] == 'rule_unverified' and pp['rule'] == 'pitcher_or_goalie_start_rule'
+    pp0 = settle.settle(offer('nhl', 'shots_on_goal', 1.5, skater['start']), proof(no_ice), 'over', [no_ice], settled_at=at)
+    assert pp0['reason'] == 'rule_unverified' and pp0['rule'] == 'zero_exposure_appearance'
+
+
+def test_leadH_mlb_pitcher_start_is_recorded_but_no_rule_is_applied():
+    rows = fixture_rows('mlb')
+    pitcher = next(r for r in rows if r['context'].get('pitcher_started') is not None)
+    for platform in ('prizepicks', 'underdog'):
+        out = settle.settle(offer('mlb', 'pitcher_strikeouts', 4.5, pitcher['start'], platform=platform), proof(pitcher),
+                            'over', rows, settled_at='2026-12-11T04:00:00+00:00')
+        assert out['status'] == 'pending' and out['reason'] == 'rule_unverified' and out['rule'] == 'pitcher_or_goalie_start_rule'
+        assert out['participation_facts']['pitcher_started'] == pitcher['context']['pitcher_started']
+        assert out['participation_facts']['pitcher_started_source'] == 'stats.pitching.gamesStarted'

@@ -1,16 +1,17 @@
 # NS-REL-1 — frozen evaluation protocol for the seven hidden new sports (2026-12-11)
 
 Machine-readable source of truth: `gradecore/new_sports_protocol.py` `PROTOCOL_DOC`.
-Its canonical-JSON sha256 is **`c938c4017dac5c34e2003209e4c81e6328e10fa0eeac7fcecbdc2cea5df75ee9`**
+Its canonical-JSON sha256 is **`37e09cd624192514c111fb2217a3e25e028dcc8350c0a983605ce7d9f7c86692`**
 (pinned in `gradecore/tests/test_new_sports_policy_1211.py`). This text explains the dict; where they differ, the dict wins.
 Frozen before any forward ns-base-1 forecast is scored. Any change is a new protocol id with a new registration.
 
 ## Model under evaluation
 
-- `ns-base-1`, ARTIFACT_SHA256 `7cefd7cea4aefddcf41180da0d4ba0f06c6c88c75ad5f2dae10bd8af9d996ccb`
-  (hashes every behaviour-changing constant and the normalised source of `sports/new_sports/forecast.py`).
-- Registered by commit `b06a3e256eec25ff0eb5f2081bd94547b6fc4223`, committed 2026-12-11T11:34:05Z
-  (`git show -s --format=%cI b06a3e25`). Only forecasts made at or after that instant count.
+- `ns-base-1`, ARTIFACT_SHA256 `8f147ea7d17e6074139915681bc37c71be2fa2c45065405c20ded60a39d63681`
+  (hashes every behaviour-changing constant, the research.MARKETS stat components and the normalised source of
+  `sports/new_sports/forecast.py`). The registering commit must reach main unsquashed, or the model is re-registered.
+- Registered by commit `589d903892c2fd04f0b808384a2516d1ab66f061`, committed 2026-12-11T11:47:01Z
+  (`git show -s --format=%cI 589d9038`). Only forecasts made at or after that instant count.
 - It is a baseline (exposure x shrunk rate, no matchup / lineup / pace / patch terms). Nothing here claims accuracy.
 - Settlement: `ns-settle-1`.
 
@@ -50,8 +51,9 @@ sport x platform x payout variant x stat x scope. Never pooled; each is evaluate
 3. Paired per-offer Brier difference (model - baseline): event-clustered 95% CI upper bound below 0.
 4. Calibration in the stated >= 57% region (decided chance q = p_side / (p_over + p_under), every offered side of each
    non-push decided offer). Bins [0.57, 0.62), [0.62, 0.67), [0.67, 0.72), [0.72, 1.0]. Requires region n >= 100 (never
-   passes vacuously), |pooled observed - pooled mean q| <= 5 points, and for each bin with n >= 30 a 95% event-clustered
-   CI of (observed - mean q) that overlaps [-5, +5] points. Pooled and every bin reported with CIs.
+   passes vacuously), |pooled observed - pooled mean q| <= 5 points, and for each bin with n >= 30 both
+   |observed - mean q| <= 5 points and a 95% event-clustered CI of (observed - mean q) that overlaps [-5, +5] points.
+   Bins under 30 are reported, not judged. Pooled and every bin reported with CIs.
 5. Over and Under each reported separately. There is NO side-balance requirement.
 
 ## Gate wiring

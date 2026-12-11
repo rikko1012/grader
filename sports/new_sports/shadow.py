@@ -1,6 +1,6 @@
 """ns-shadow-1: bounded shadow capture + settlement runner for the seven hidden new sports. Never member-visible.
 
-    python -m sports.new_sports.shadow [--root DIR] [--max-offers N] [--budget-s S] [--max-rss-mb MB]
+    python -m sports.new_sports.shadow [--root DIR] [--max-offers N] [--max-settle N] [--budget-s S] [--max-rss-mb MB]
 
 Gated: unless SCOUT_NEW_SPORTS_SHADOW == '1' it prints {"status": "disabled"} and exits 0 having written NOTHING (no
 directory, no database, no report). When on, one bounded invocation against <root> (default DATA_DIR/new_sports):
@@ -8,17 +8,31 @@ directory, no database, no report). When on, one bounded invocation against <roo
   1. capture  reads the stored offer snapshots exactly as preview.py does (<sport>/offers.json and
               <sport>/underdog-offers.json, refused when older than SNAPSHOT_FRESH_S); for each offer whose start is still in
               the future and whose identity resolves (identity.resolve over discover.load, as preview.py), writes an
-              ns-base-1 receipt with forecast.capture. Idempotent: the receipt id binds the offer revision / quote, the
-              forecast version + artifact and the inputs hash, so a rerun writes nothing new; a quote already captured
-              within RECAPTURE_MIN_S is not re-forecast (bounds receipt growth when only the league prior moved).
-  2. settle   for captured offers whose start is SETTLE_AFTER_S in the past (up to SETTLE_WINDOW_D days), settles every
-              offered side with settle.settle_from_history and appends with settle.record (unchanged reads write
-              nothing; a later pending never replaces a decided receipt).
+              forecast receipt (forecast.VERSION) with forecast.capture. Idempotent: the receipt id binds the offer revision / quote, the
+              forecast version + artifact and the inputs hash, so a rerun writes nothing new. A quote attempted within
+              RECAPTURE_MIN_S (last attempt, kept in the ledger) is not re-forecast, which bounds receipt growth.
+              Fairness: the forecast slots are dealt ROUND-ROBIN across sports (soonest start first within a sport),
+              starting from a durable per-run rotating sport cursor, and sports are processed in that rotated order, so
+              neither a busy first sport nor a slow one can starve a later sport (of slots or of the time budget).
+  2. settle   a durable settlement queue in the ledger, one row per FULL forecast identity (sport, platform, offer id,
+              resolved event, resolved player, stat, scope, line, offered side set), fed from forecast receipts through
+              a rowid cursor in bounded pages (QUEUE_PAGE ids + side sets per run; never all payloads). Due rows are taken
+              by next_due (oldest first, bounded by max_settle) and only their payloads are read. Every offered side is
+              settled with settle.settle_from_history and appended with settle.record (unchanged reads write nothing; a
+              later pending never replaces a decided receipt). Nothing is dropped: pending rows retry with a backoff
+              capped at RETRY_PENDING_S[-1], decided rows are re-read for late corrections with a backoff capped at
+              RECHECK_DECIDED_S[-1], forever, inside the per-run bound.
+
+Storage: each store (forecast receipts, settlement receipts, ledger) has its own cap (STORE_CAPS_MB). At ARCHIVE_AT of a
+cap the runner stops writing to that store and reports status 'archive_required' with the store named - before the cap,
+never deleting anything. Plan (not built here): seal the receipt databases into dated segments, write an archive manifest
+(segment sha256, row counts, id ranges), verify a restore of each segment, and only then start a fresh segment; no row
+is deleted before its restore is verified.
 
 Bounded: at most max_offers forecasts and max_settle settlements per run, a wall-time budget (capture may use
-CAPTURE_SHARE of it), an RSS guard checked before every offer, and a receipt-store size guard. Fail closed per offer: an
-exception is recorded in the report and the run moves on. Exit 0 with a JSON report line (stdout and <root>/shadow-runs.jsonl)
-unless storage is corrupt (sqlite DatabaseError proper, not 'locked'), which stops the run with exit 2.
+CAPTURE_SHARE of it), an RSS guard checked before every offer, and the store states above. Fail closed per offer and per
+phase: an exception is recorded in the report and the run moves on. Exit 0 with a JSON report line (stdout and
+<root>/shadow-runs.jsonl) unless storage is corrupt (sqlite DatabaseError proper, not 'locked'), which stops with exit 2.
 
 A supplied clock (--now) exists for rehearsals only: it is stamped into every receipt (shadow.clock 'supplied', never scored
 by NS-REL-1) and refused on the default data directory.
@@ -42,13 +56,14 @@ MAX_SETTLE = 300
 BUDGET_S = 120.0
 CAPTURE_SHARE = 0.7
 MAX_RSS_MB = 280.0
-MAX_STORE_MB = 512.0
+STORE_CAPS_MB = {"forecasts": 512.0, "settlements": 256.0, "ledger": 128.0}
+ARCHIVE_AT = 0.9
 SNAPSHOT_FRESH_S = 1800
 RECAPTURE_MIN_S = 3600
 SETTLE_AFTER_S = 3 * 3600
-SETTLE_WINDOW_D = 14
-RECHECK_DECIDED_S = 72 * 3600
-RESETTLE_MIN_S = 1800
+QUEUE_PAGE = 2000
+RETRY_PENDING_S = (1800, 3600, 3 * 3600, 6 * 3600)
+RECHECK_DECIDED_S = (6 * 3600, 24 * 3600, 72 * 3600, 7 * 86400)
 REPORT = "shadow-runs.jsonl"
 REPORT_MAX_BYTES = 2 * 1024 * 1024
 LEDGER = "shadow-ledger.db"
@@ -106,6 +121,34 @@ def _size_mb(path):
     return sum(p.stat().st_size for p in (Path(path), Path(str(path) + "-wal")) if p.exists()) / 1e6
 
 
+def _ledger(path):
+    """Operational state only (not receipts): capture attempts, cursors, the settlement queue."""
+    con = sqlite3.connect(path, timeout=5)
+    con.execute("CREATE TABLE IF NOT EXISTS capture_attempts(offer_key TEXT NOT NULL, quote_hash TEXT NOT NULL,"
+                " last_attempt TEXT NOT NULL, PRIMARY KEY(offer_key, quote_hash))")
+    con.execute("CREATE TABLE IF NOT EXISTS cursors(name TEXT PRIMARY KEY, value TEXT NOT NULL)")
+    con.execute("CREATE TABLE IF NOT EXISTS settle_queue(qkey TEXT PRIMARY KEY, forecast_rowid INTEGER NOT NULL,"
+                " start TEXT NOT NULL, next_due TEXT NOT NULL, attempts INTEGER NOT NULL, decided INTEGER NOT NULL)")
+    con.execute("CREATE INDEX IF NOT EXISTS settle_due ON settle_queue(next_due, qkey)")
+    con.commit()
+    return con
+
+
+def _cursor(led, name, default):
+    row = led.execute("SELECT value FROM cursors WHERE name=?", (name,)).fetchone()
+    return row[0] if row else default
+
+
+def _set_cursor(led, name, value):
+    with led:
+        led.execute("INSERT OR REPLACE INTO cursors VALUES(?,?)", (name, str(value)))
+
+
+def queue_key(sport, platform, offer_id, event_id, player_id, stat, scope, line, sides):
+    return json.dumps([sport, platform, str(offer_id), event_id, player_id, stat, scope, line, sorted(sides or ())],
+                      separators=(",", ":"))
+
+
 # ---------------------------------------------------------------- inputs
 
 def read_offers(root, sport, now, counts):
@@ -134,20 +177,26 @@ def read_offers(root, sport, now, counts):
     return out
 
 
-def _latest_receipt(path, offer):
-    if not Path(path).exists():
-        return None
-    with closing(sqlite3.connect(Path(path).resolve().as_uri() + "?mode=ro", uri=True, timeout=5)) as con:
-        row = con.execute("SELECT payload FROM forecasts WHERE sport=? AND platform=? AND offer_id=? AND line=?"
-                          " ORDER BY forecast_at DESC, rowid DESC LIMIT 1",
-                          (offer.get("sport"), offer.get("platform"), str(offer.get("offer_id")), offer.get("line"))).fetchone()
-    return json.loads(row[0]) if row else None
+def deal_round_robin(queues, order, limit):
+    """queues: {sport: [items soonest first]}. One item per sport per round, sports in `order`, until `limit`."""
+    picked, idx = [], {s: 0 for s in order}
+    while len(picked) < limit:
+        took = False
+        for s in order:
+            q = queues.get(s) or []
+            if idx[s] < len(q) and len(picked) < limit:
+                picked.append(q[idx[s]])
+                idx[s] += 1
+                took = True
+        if not took:
+            break
+    return picked
 
 
 # ---------------------------------------------------------------- the run
 
 def run(root, *, now=None, env=None, max_offers=MAX_OFFERS, max_settle=MAX_SETTLE, budget_s=BUDGET_S,
-        max_rss_mb=MAX_RSS_MB, max_store_mb=MAX_STORE_MB, rss=rss_mb, clock=time.monotonic, sports=None):
+        max_rss_mb=MAX_RSS_MB, store_caps_mb=None, rss=rss_mb, clock=time.monotonic, sports=None):
     """One bounded invocation. -> report dict (status 'disabled' writes nothing)."""
     env = os.environ if env is None else env
     if env.get(ENV_FLAG) != "1":
@@ -155,18 +204,29 @@ def run(root, *, now=None, env=None, max_offers=MAX_OFFERS, max_settle=MAX_SETTL
     from . import discover, forecast, identity, settle
     from .catalog import NEW_SPORTS
     root = Path(root)
+    caps = {**STORE_CAPS_MB, **(store_caps_mb or {})}
     t0 = clock()
     supplied = now is not None
     at = identity.instant(now) if supplied else datetime.now(timezone.utc)
     at_iso = _iso(at)
+    clock_name = "supplied" if supplied else "wall"
     cap, stl, errors = Counter(), Counter(), []
-    report = {"job": RUNNER, "status": "ok", "now": at_iso, "clock": "supplied" if supplied else "wall",
+    report = {"job": RUNNER, "status": "ok", "now": at_iso, "clock": clock_name,
               "forecast_version": forecast.VERSION, "artifact_sha256": forecast.ARTIFACT_SHA256,
               "settle_version": settle.VERSION, "limits": {"max_offers": max_offers, "max_settle": max_settle,
                                                            "budget_s": budget_s, "max_rss_mb": max_rss_mb,
-                                                           "max_store_mb": max_store_mb}}
-    fpath, spath, lpath = root / forecast.DB_NAME, root / settle.DB_NAME, root / LEDGER
+                                                           "store_caps_mb": caps}}
+    paths = {"forecasts": root / forecast.DB_NAME, "settlements": root / settle.DB_NAME, "ledger": root / LEDGER}
+    fpath, spath, lpath = paths["forecasts"], paths["settlements"], paths["ledger"]
+    archive = []
     stop = None
+
+    def full(store):
+        if _size_mb(paths[store]) >= caps[store] * ARCHIVE_AT:
+            if store not in archive:
+                archive.append(store)
+            return True
+        return False
 
     def guard(share):
         nonlocal stop
@@ -189,144 +249,190 @@ def run(root, *, now=None, env=None, max_offers=MAX_OFFERS, max_settle=MAX_SETTL
         if len(errors) < 20:
             errors.append({"phase": where, "key": key, "error": type(exc).__name__, "message": str(exc)[:200]})
 
-    try:
-        # ------------------------------------------------ 1. capture
-        forecasts_done = 0
-        for sport in (sports or NEW_SPORTS):
-            if stop:
-                break
-            # One sport's population (up to forecast.POPULATION_LIMIT rows, ~200 MB measured at 55k NHL rows) at a time:
-            # drop the previous sport's before loading the next, so the peak is one population, not two.
-            forecast._POP_CACHE.clear()
-            gc.collect()
-            offers = read_offers(root, sport, at, cap)
-            if not offers:
-                continue
-            try:
-                events, players = discover.load(root / sport, at_iso)
-            except Exception as exc:                    # noqa: BLE001
-                fail(cap, "entities", exc, sport)
-                continue
-            by_event = {e.get("id"): e for e in events}
-            for offer in sorted(offers, key=lambda o: str(o.get("start"))):
-                key = f"{sport}|{offer.get('platform')}|{offer.get('offer_id')}|{offer.get('line')}"
-                halt = guard(CAPTURE_SHARE)
-                if halt or forecasts_done >= max_offers:
-                    cap[f"not_attempted_{halt or 'max_offers'}"] += 1
+    def capture_phase():
+        all_sports = list(sports or NEW_SPORTS)
+        with closing(_ledger(lpath)) as led:
+            rot = int(_cursor(led, "capture_sport", "0")) % len(all_sports)
+            order = all_sports[rot:] + all_sports[:rot]
+            report["capture_order"] = order
+            led.execute("DELETE FROM capture_attempts WHERE last_attempt<?", (_iso(at - timedelta(days=30)),))
+            led.commit()
+            # (a) cheap pass: started / unresolved / recently attempted never take a forecast slot.
+            queues = {}
+            for sport in order:
+                if stop:
+                    break
+                offers = read_offers(root, sport, at, cap)
+                if not offers:
                     continue
                 try:
-                    if offer.get("sport") != sport:
-                        cap["cross_sport_offer"] += 1
-                        continue
-                    if identity.instant(offer["start"]) <= at:
-                        cap["started"] += 1
-                        continue
-                    proof = identity.resolve(offer, events, players, now=at_iso)
-                    if not proof.get("resolved"):
-                        cap[f"identity:{proof.get('reason')}"] += 1
-                        continue
-                    if _size_mb(fpath) > max_store_mb:
-                        cap["store_cap"] += 1
-                        continue
-                    _, qhash, _ = forecast.quote_of(offer, at)
-                    last = _latest_receipt(fpath, offer)
-                    if last and last.get("quote_hash") == qhash and last.get("artifact_sha256") == forecast.ARTIFACT_SHA256 \
-                            and 0 <= (at - identity.instant(last["captured_at"])).total_seconds() < RECAPTURE_MIN_S:
-                        cap["recent_capture"] += 1
-                        continue
-                    title = None
-                    if sport == "cod":
-                        title = ((by_event.get(proof["event_id"]) or {}).get("context") or {}).get("title_id")
-                    forecasts_done += 1
+                    events, players = discover.load(root / sport, at_iso)
+                except Exception as exc:                # noqa: BLE001
+                    fail(cap, "entities", exc, sport)
+                    continue
+                by_event = {e.get("id"): e for e in events}
+                for offer in offers:
+                    key = f"{sport}|{offer.get('platform')}|{offer.get('offer_id')}|{offer.get('line')}"
+                    try:
+                        if offer.get("sport") != sport:
+                            cap["cross_sport_offer"] += 1
+                            continue
+                        start = identity.instant(offer["start"])
+                        if start <= at:
+                            cap["started"] += 1
+                            continue
+                        proof = identity.resolve(offer, events, players, now=at_iso)
+                        if not proof.get("resolved"):
+                            cap[f"identity:{proof.get('reason')}"] += 1
+                            continue
+                        _, qhash, _ = forecast.quote_of(offer, at)
+                        last = led.execute("SELECT last_attempt FROM capture_attempts WHERE offer_key=? AND quote_hash=?",
+                                           (key, qhash)).fetchone()
+                        # Throttled on the last ATTEMPT, not the receipt time (an unchanged forecast stays one receipt).
+                        if last and 0 <= (at - identity.instant(last[0])).total_seconds() < RECAPTURE_MIN_S:
+                            cap["recent_capture"] += 1
+                            continue
+                        title = None
+                        if sport == "cod":
+                            title = ((by_event.get(proof["event_id"]) or {}).get("context") or {}).get("title_id")
+                        queues.setdefault(sport, []).append((start, key, sport, offer, proof, title, qhash))
+                    except Exception as exc:            # noqa: BLE001 - one bad offer never stops the batch
+                        fail(cap, "capture", exc, key)
+            for q in queues.values():
+                q.sort(key=lambda c: (c[0], c[1]))
+            # (b) slots dealt round-robin from the rotated sport order; (c) processed sport by sport in that order.
+            chosen = deal_round_robin(queues, order, max_offers)
+            left = sum(len(q) for q in queues.values()) - len(chosen)
+            if left:
+                cap["not_attempted_max_offers"] += left
+            chosen.sort(key=lambda c: (order.index(c[2]), c[0], c[1]))
+            current, done = None, 0
+            for start, key, sport, offer, proof, title, qhash in chosen:
+                if sport != current:
+                    # One sport's population (up to forecast.POPULATION_LIMIT rows, peak 231 MB measured at 54.6k rows)
+                    # at a time: drop the previous sport's before loading the next.
+                    forecast._POP_CACHE.clear()
+                    gc.collect()
+                    current = sport
+                halt = guard(CAPTURE_SHARE)
+                if halt:
+                    cap[f"not_attempted_{halt}"] += 1
+                    continue
+                if full("forecasts") or full("ledger"):
+                    cap["archive_required"] += 1
+                    continue
+                try:
+                    done += 1
                     result = forecast.forecast_from_history(root, offer, proof, forecast_at=at_iso, title_id=title)
-                    result["shadow"] = {"runner": RUNNER, "clock": "supplied" if supplied else "wall",
+                    result["shadow"] = {"runner": RUNNER, "clock": clock_name,
                                         "offer": {k: offer.get(k) for k in OFFER_KEYS}}
                     written = at_iso if supplied else _iso(datetime.now(timezone.utc))
                     outcome = forecast.capture(fpath, result, captured_at=written)
                     cap[f"{outcome}:{result['status']}"] += 1
-                except StorageCorrupt:
-                    raise
+                    with led:
+                        led.execute("INSERT OR REPLACE INTO capture_attempts VALUES(?,?,?)", (key, qhash, at_iso))
                 except Exception as exc:                # noqa: BLE001 - one bad offer never stops the batch
                     fail(cap, "capture", exc, key)
-        report["forecasts_attempted"] = forecasts_done
+            forecast._POP_CACHE.clear()
+            _set_cursor(led, "capture_sport", (rot + 1) % len(all_sports))
+        report["forecasts_attempted"] = done
 
-        # ------------------------------------------------ 2. settle
+    def enqueue(led):
+        """Feed the settlement queue from new forecast receipts: ids and side sets only, QUEUE_PAGE rows per run."""
+        if not fpath.exists():
+            return 0
+        last = int(_cursor(led, "settle_rowid", "0"))
+        with closing(sqlite3.connect(fpath.resolve().as_uri() + "?mode=ro", uri=True, timeout=5)) as con:
+            page = con.execute("SELECT rowid, sport, platform, offer_id, event_id, player_id, stat, scope, line, start,"
+                               " json_extract(payload, '$.quote.sides') FROM forecasts WHERE rowid>? ORDER BY rowid LIMIT ?",
+                               (last, QUEUE_PAGE)).fetchall()
+        if not page:
+            return 0
+        with led:
+            for rowid, sp, pl, oid, eid, pid, stat, scope, line, start, sides in page:
+                k = queue_key(sp, pl, oid, eid, pid, stat, scope, line, json.loads(sides) if sides else ())
+                due = _iso(identity.instant(start) + timedelta(seconds=SETTLE_AFTER_S))
+                led.execute("INSERT INTO settle_queue VALUES(?,?,?,?,0,0) ON CONFLICT(qkey) DO UPDATE SET"
+                            " forecast_rowid=MAX(forecast_rowid, excluded.forecast_rowid)", (k, rowid, start, due))
+            led.execute("INSERT OR REPLACE INTO cursors VALUES('settle_rowid', ?)", (str(page[-1][0]),))
+        return len(page)
+
+    def settle_phase():
+        report["settlements_attempted"] = 0
+        if not fpath.exists() or stop:
+            return
         settled = 0
-        if fpath.exists() and not stop:
-            low, high = _iso(at - timedelta(days=SETTLE_WINDOW_D)), _iso(at - timedelta(seconds=SETTLE_AFTER_S))
+        with closing(_ledger(lpath)) as led:
+            if full("ledger"):
+                stl["archive_required"] += 1
+                return
+            report["queue_fed"] = enqueue(led)
+            due = led.execute("SELECT qkey, forecast_rowid, start, attempts FROM settle_queue WHERE next_due<=?"
+                              " ORDER BY next_due, qkey LIMIT ?", (at_iso, max_settle)).fetchall()
+            report["queue_due_taken"] = len(due)
             with closing(sqlite3.connect(fpath.resolve().as_uri() + "?mode=ro", uri=True, timeout=5)) as con:
-                rows = [json.loads(p) for (p,) in con.execute(
-                    "SELECT payload FROM (SELECT payload, ROW_NUMBER() OVER (PARTITION BY sport,platform,offer_id,line"
-                    " ORDER BY forecast_at DESC, rowid DESC) AS rn FROM forecasts WHERE start>=? AND start<=?)"
-                    " WHERE rn=1 LIMIT 20000", (low, high))]
-            with closing(sqlite3.connect(lpath, timeout=5)) as led:
-                led.execute("CREATE TABLE IF NOT EXISTS settle_attempts(offer_key TEXT PRIMARY KEY, last_attempt TEXT,"
-                            " decided INTEGER NOT NULL)")
-                seen = {k: (t, d) for k, t, d in led.execute("SELECT offer_key,last_attempt,decided FROM settle_attempts")}
-                # Fair rotation: never-attempted first, then the longest-waiting.
-                rows.sort(key=lambda r: (seen.get(_okey(r), ("",))[0] or "", str(r.get("start_at"))))
-                for r in rows:
-                    k = _okey(r)
-                    last_t, decided = seen.get(k, (None, 0))
-                    try:
-                        if last_t and (at - identity.instant(last_t)).total_seconds() < RESETTLE_MIN_S:
-                            stl["recently_attempted"] += 1
-                            continue
-                        if decided and (at - identity.instant(r["start_at"])).total_seconds() > RECHECK_DECIDED_S:
-                            stl["settled_final"] += 1
-                            continue
-                    except Exception as exc:            # noqa: BLE001
-                        fail(stl, "settle", exc, k)
-                        continue
+                for qkey, rowid, start, attempts in due:
                     halt = guard(1.0)
-                    if halt or settled >= max_settle:
-                        stl[f"not_attempted_{halt or 'max_settle'}"] += 1
+                    if halt:
+                        stl[f"not_attempted_{halt}"] += 1
+                        continue
+                    if full("settlements"):
+                        stl["archive_required"] += 1
                         continue
                     try:
+                        row = con.execute("SELECT payload FROM forecasts WHERE rowid=?", (rowid,)).fetchone()
+                        r = json.loads(row[0]) if row else {}
                         offer = (r.get("shadow") or {}).get("offer")
+                        decided = False
                         if not isinstance(offer, dict) or not offer.get("sides"):
                             stl["no_offer_snapshot"] += 1
-                            continue
-                        settled += 1
-                        all_decided = True
-                        for side in sorted(offer["sides"]):
-                            receipt = settle.settle_from_history(root, offer, r.get("identity"), side, settled_at=at_iso)
-                            receipt["shadow"] = {"runner": RUNNER, "clock": "supplied" if supplied else "wall",
-                                                 "forecast_id_inputs_hash": r.get("inputs_hash")}
-                            res = settle.record(spath, receipt)
-                            stl[f"{res}:{receipt['status']}" + (f":{receipt['reason']}" if receipt["status"] == "pending"
-                                                                else "")] += 1
-                            all_decided &= receipt["status"] in settle.DECIDED or res == "kept"
+                        else:
+                            settled += 1
+                            decided = True
+                            for side in sorted(offer["sides"]):
+                                receipt = settle.settle_from_history(root, offer, r.get("identity"), side, settled_at=at_iso)
+                                receipt["shadow"] = {"runner": RUNNER, "clock": clock_name,
+                                                     "forecast_inputs_hash": r.get("inputs_hash")}
+                                res = settle.record(spath, receipt)
+                                stl[f"{res}:{receipt['status']}" + (f":{receipt['reason']}" if receipt["status"] == "pending"
+                                                                    else "")] += 1
+                                decided = decided and (receipt["status"] in settle.DECIDED or res == "kept")
+                        wait = (RECHECK_DECIDED_S if decided else RETRY_PENDING_S)[min(attempts, 3)]
                         with led:
-                            led.execute("INSERT OR REPLACE INTO settle_attempts VALUES(?,?,?)", (k, at_iso, int(all_decided)))
-                    except StorageCorrupt:
-                        raise
+                            led.execute("UPDATE settle_queue SET next_due=?, attempts=attempts+1, decided=? WHERE qkey=?",
+                                        (_iso(at + timedelta(seconds=wait)), int(decided), qkey))
                     except Exception as exc:            # noqa: BLE001
-                        fail(stl, "settle", exc, k)
+                        fail(stl, "settle", exc, qkey)
         report["settlements_attempted"] = settled
+
+    try:
+        for name, phase in (("capture", capture_phase), ("settle", settle_phase)):
+            try:
+                phase()
+            except StorageCorrupt:
+                raise
+            except Exception as exc:                    # noqa: BLE001 - a broken phase is reported, never a crash
+                fail(cap if name == "capture" else stl, f"phase:{name}", exc, name)
+                report["status"] = "error"
         if stop:
             report["status"] = stop
-        elif cap.get("not_attempted_budget") or stl.get("not_attempted_budget"):
+        elif report["status"] == "ok" and archive:
+            report["status"] = "archive_required"
+        elif report["status"] == "ok" and (cap.get("not_attempted_budget") or stl.get("not_attempted_budget")):
             report["status"] = "budget"
     except StorageCorrupt as exc:
         report.update(status="storage_corrupt", detail=str(exc)[:300])
-    except sqlite3.DatabaseError as exc:
-        if not corrupt(exc):
-            raise
-        report.update(status="storage_corrupt", detail=str(exc)[:300])
+    if archive:
+        report["archive_required"] = archive
     peak = peak_rss_mb()
     report.update(capture=dict(sorted(cap.items())), settle=dict(sorted(stl.items())), errors=errors,
                   elapsed_s=round(clock() - t0, 3), rss_peak_mb=round(peak, 1) if peak else None)
     try:
-        report["store_mb"] = {"forecasts": round(_size_mb(fpath), 3), "settlements": round(_size_mb(spath), 3)}
+        report["store_mb"] = {k: round(_size_mb(v), 3) for k, v in paths.items()}
     except OSError:
         pass
     _append_report(root, report)
     return report
-
-
-def _okey(r):
-    return "|".join(str(r.get(k)) for k in ("sport", "platform", "offer_id", "line"))
 
 
 def _append_report(root, report):

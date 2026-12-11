@@ -9,9 +9,13 @@ final rows of its event (history.db, latest revision available at settle time) t
   - missing is not zero: no final row for the player -> pending 'no_final_row' (a missing box row is NOT a DNP); a component
     of the stat absent from the row -> pending 'stat_not_recorded' (CFB stores only the box groups a player appears in;
     the NFL path's group-absence-means-zero contract is deliberately NOT applied here).
-  - void needs proof passed explicitly (history.db stores neither non-participants nor unplayed maps today):
-    {'status': 'did_not_play'} or, for esports, {'status': 'map_not_played', 'positions': [...]}. A map with no rows is NOT
-    proof it was not played. A full listed team without the player (stand-in) stays pending 'player_absent_from_played_map'
+  - void needs explicit proof, never absence: the source's own ESPN WNBA / CBB DNP row (history.espn_box's didNotPlay
+    contract: empty stats, context did_not_play / participation / participation_source), bound to the proof's event and
+    player and known at settle time; or a proof passed explicitly: {'status': 'did_not_play'} or, for esports,
+    {'status': 'map_not_played', 'positions': [...]}. A player or map with no rows is NOT proof of anything.
+  - Underdog NHL only: goalie not started -> void, started -> graded, unknown -> pending; no ice time -> void, any ice
+    time -> valid (official page text, underdog-nhl-rules.txt). MLB pitcher / PrizePicks goalie starts are recorded as
+    participation_facts but no rule is documented, so those stay rule_unverified. A full listed team without the player (stand-in) stays pending 'player_absent_from_played_map'
     with Underdog's official void rule recorded, until that inference is approved.
   - a rule that is not documented in this repo for this platform / sport -> pending 'rule_unverified' with the rule name.
   - corrections: the caller reads finals as of settle time (event_rows); every receipt records the revisions it used, and
@@ -97,6 +101,10 @@ RULES = {
         # The same page's goalie-start, time-on-ice (DNP) and overtime clauses are NOT adopted here: those stay on their
         # own unverified rules above (pitcher_or_goalie_start_rule, zero_exposure_appearance, overtime_in_box_total).
         "nhl_shots_definition": _r(GRADE, OFFICIAL, _UD_NHL),
+        "nhl_goalie_not_started": _r(VOID, OFFICIAL, _UD_NHL + ": 'A goalie who does not start will be void.'"),
+        "nhl_goalie_started": _r(GRADE, OFFICIAL, _UD_NHL + ": goalie start from NHL goalie/summary.gamesStarted"),
+        "nhl_no_ice_time": _r(VOID, OFFICIAL, _UD_NHL + ": 'If a player does not receive any time on the ice ... void'"),
+        "nhl_ice_time": _r(GRADE, OFFICIAL, _UD_NHL + ": 'Once the player has one second of ice time, all selections are valid'"),
         "scoped_map_not_played": _r(VOID, DERIVED, _UD_ESPORTS + ": a player must play every stated map"),
         "player_missed_a_scoped_map": _r(VOID, OFFICIAL, _UD_ESPORTS),
         "maps_beyond_scope_played": _r(GRADE, OFFICIAL, _UD_ESPORTS + ": 'Projections are only for the maps listed'"),
@@ -217,6 +225,23 @@ def _rule(platform, name):
     return RULES[platform].get(name) or _r(None, UNKNOWN, "no rule recorded")
 
 
+ESPN_DNP_SOURCE = "boxscore.players.statistics.athletes.didNotPlay"
+
+
+def _dnp_row(sport, row):
+    """The exact explicit-DNP contract of sports/new_sports/history.espn_box + store.validate (WNBA / CBB only)."""
+    c = row.get("context") or {}
+    return (sport in ("wnba", "cbb") and row.get("sport") == sport and row.get("source") == "espn"
+            and row.get("scope") == "full_game" and row.get("stats") == {} and c.get("completed") is True
+            and c.get("did_not_play") is True and c.get("participation") == "did_not_play"
+            and c.get("participation_source") == ESPN_DNP_SOURCE)
+
+
+def _facts(ctx):
+    return {k: ctx.get(k) for k in ("pitcher_started", "pitcher_started_source", "goalie_started", "goalie_started_source")
+            if k in ctx}
+
+
 def _value(sport, stat, row):
     parts = MARKETS[sport][stat]
     vals = [number((row.get("stats") or {}).get(p)) for p in parts]
@@ -281,7 +306,7 @@ def settle(offer, identity, side, rows, *, settled_at, participation=None):
                 or not (start < instant(participation["observed_at"]) <= at):
             return done("pending", "invalid_participation_proof")
         if kind == "did_not_play":
-            if mine:
+            if any(not _dnp_row(sport, r) for r in mine.values()):
                 return done("pending", "participation_conflict")
             return done("void", "did_not_play_proven", "did_not_play_proven")
         # A source states that scoped map(s) were never played (forfeit / series ended early).
@@ -305,10 +330,46 @@ def settle(offer, identity, side, rows, *, settled_at, participation=None):
     if scoped is None:
         row = mine.get("full_game")
         if row is None:
-            return done("pending", "no_final_row")
-        if stat in STARTER_STATS.get(sport, ()):
-            return done("pending", "rule_unverified", "pitcher_or_goalie_start_rule", revisions=revs([row]))
+            return done("pending", "no_final_row")          # an absent player is never a DNP
+        ctx = row.get("context") or {}
+        if _dnp_row(sport, row):
+            # The source's own explicit final DNP row for exactly this event and player (rows are filtered to the proof's
+            # event / player and to what was known at settle time above).
+            observed = row.get("_observed") or row.get("observed_at")
+            proof = {"status": "did_not_play", "source": row.get("source"), "ref": ESPN_DNP_SOURCE,
+                     "revision": row.get("_revision"), "observed_at": observed, "event_id": row.get("event_id"),
+                     "player_id": row.get("player_id")}
+            if not (start < instant(observed) <= at):
+                return done("pending", "invalid_participation_proof", revisions=revs([row]))
+            return done("void", "did_not_play_proven", "did_not_play_proven", revisions=revs([row]), participation=proof)
+        if ctx.get("did_not_play") is True or ctx.get("participation") == "did_not_play":
+            return done("pending", "participation_conflict", revisions=revs([row]))     # a DNP mark that is not the contract
         field = EXPOSURE.get(sport) or ("plate_appearances" if sport == "mlb" else None)
+        if sport == "nhl" and platform == "underdog":
+            # Underdog NHL clauses (official help 10361760, page text in cs2_scout_ops/logs/retention_1211/
+            # source-gap-evidence/underdog-nhl-rules.txt): "A goalie who does not start will be void."; "If a player does
+            # not receive any time on the ice, then all selections on that player will be void. Once the player has one
+            # second of ice time, all selections are valid." Applied to Underdog NHL only; a missing start fact is pending.
+            if stat in STARTER_STATS["nhl"]:
+                started = ctx.get("goalie_started")
+                if started is False:
+                    return done("void", "nhl_goalie_not_started", "nhl_goalie_not_started", revisions=revs([row]),
+                                participation_facts=_facts(ctx))
+                if started is not True:
+                    return done("pending", "starter_unknown", "nhl_goalie_started", revisions=revs([row]))
+                applied.append("nhl_goalie_started")
+            toi = number(row["stats"].get("minutes"))
+            if toi is None:
+                return done("pending", "stat_not_recorded", revisions=revs([row]))
+            if toi <= 0:
+                return done("void", "nhl_no_ice_time", "nhl_no_ice_time", revisions=revs([row]))
+            applied.append("nhl_ice_time")
+            field = None
+        elif stat in STARTER_STATS.get(sport, ()):
+            # MLB pitcher_started / NHL goalie_started facts exist, but no documented rule for this platform: recorded,
+            # never applied.
+            return done("pending", "rule_unverified", "pitcher_or_goalie_start_rule", revisions=revs([row]),
+                        participation_facts=_facts(ctx))
         if field is not None:
             exposure = number(row["stats"].get(field))
             if exposure is None:

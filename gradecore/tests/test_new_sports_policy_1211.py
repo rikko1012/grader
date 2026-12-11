@@ -1,18 +1,25 @@
 """S3 gradecore/new_sports_policy.py + S3b gradecore/new_sports_protocol.py: fail closed until a registered NS-REL-1
 evaluation of the EXACT cohort (sport, platform, variant, stat, scope, model version, model artifact sha) passes."""
+import hashlib
 import json
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import pytest
 
 from gradecore import new_sports_policy as nsp
-from gradecore import new_sports_protocol as proto
 
-MV, SHA = proto.MODEL_VERSION, proto.MODEL_ARTIFACT_SHA256
+# Reached through the policy (not imported at the top) so this file still COLLECTS on 1cce5859, where the blocker tests
+# below then fail inside the test instead of erroring at import.
+proto = getattr(nsp, "protocol", None)
+MV = "ns-base-2"
+# The frozen protocol's and model's hashes. Changing PROTOCOL_DOC in any way is a NEW protocol: update only with a new
+# registration (and the model hash only with a new MODEL_REGISTRATION commit).
+PINNED_PROTOCOL_SHA256 = "37e09cd624192514c111fb2217a3e25e028dcc8350c0a983605ce7d9f7c86692"
+SHA = "5785bc8893d2318a6bdd0afef19e88775a46d0e07b55d75e5bf2149769aa37f6"
 SIDES = ("over", "under")
 COHORT = dict(platform="prizepicks", variant="standard", stat="points", scope="full_game", model_artifact_sha256=SHA)
-# The frozen protocol's hash. Changing PROTOCOL_DOC in any way is a NEW protocol: update this only with a new registration.
-PINNED_PROTOCOL_SHA256 = "c938c4017dac5c34e2003209e4c81e6328e10fa0eeac7fcecbdc2cea5df75ee9"
+BINS = [[0.57, 0.62], [0.62, 0.67], [0.67, 0.72], [0.72, 1.0]]
 
 
 @pytest.fixture(autouse=True)
@@ -30,20 +37,25 @@ def withheld(out):
 def passing_doc(sport="wnba", **cohort_over):
     c = {"sport": sport, "platform": "prizepicks", "variant": "standard", "stat": "points", "scope": "full_game",
          "model_version": MV, "model_artifact_sha256": SHA, **cohort_over}
-    return {"schema": proto.ARTIFACT_SCHEMA, "protocol": proto.PROTOCOL, "protocol_sha256": proto.PROTOCOL_SHA256,
-            "now_source": "wall_clock", "kind": "look", "verdict": proto.ELIGIBLE, "cohort": c,
+    return {"schema": "ns-release-eval-1", "protocol": "NS-REL-1", "protocol_sha256": PINNED_PROTOCOL_SHA256,
+            "now_source": "wall_clock", "kind": "look", "verdict": "eligible_for_owner_review", "cohort": c,
             "counts": {"settled_offers": 320, "events": 64},
             "metrics": {"brier_delta": {"mean": -0.01, "ci95": [-0.02, -0.001]},
                         "calibration": {"pooled": {"n": 140, "gap": -0.02, "ci95": [-0.09, 0.05]},
                                         "bins": [{"low": lo, "high": hi, "n": n, "gap": 0.0, "ci95": [-0.1, 0.1]}
-                                                 for (lo, hi), n in zip(proto.CAL_BINS, (60, 40, 25, 15))]},
+                                                 for (lo, hi), n in zip(BINS, (60, 40, 25, 15))]},
                         "sides": {"over": {"n": 160}, "under": {"n": 160}}},
-            "thresholds": [{"id": i, "pass": True} for i in proto.THRESHOLD_IDS]}
+            "thresholds": [{"id": i, "pass": True} for i in (1, 2, 3, 4, 5)]}
+
+
+def digest(doc):
+    return hashlib.sha256(json.dumps({k: v for k, v in doc.items() if k != "digest"}, sort_keys=True,
+                                     separators=(",", ":"), allow_nan=False).encode()).hexdigest()
 
 
 def write(tmp_path, doc, name="art.json", digest=True):
     if digest:
-        doc = {**doc, "digest": proto.body_digest(doc)}
+        doc = {**doc, "digest": digest(doc)}
     path = tmp_path / name
     path.write_text(json.dumps(doc), encoding="utf-8")
     return {nsp.ARTIFACT_ENV: str(path)}
@@ -57,7 +69,7 @@ def g(env, sport="wnba", version=MV, **kw):
 # ---------------------------------------------------------------- protocol
 
 def test_protocol_sha_is_stable_and_pinned():
-    assert proto.PROTOCOL_SHA256 == PINNED_PROTOCOL_SHA256
+    assert proto.PROTOCOL_SHA256 == PINNED_PROTOCOL_SHA256 and proto.MODEL_ARTIFACT_SHA256 == SHA
     again = __import__("hashlib").sha256(proto.canonical(json.loads(json.dumps(proto.PROTOCOL_DOC))).encode()).hexdigest()
     assert again == proto.PROTOCOL_SHA256
     assert nsp.REGISTERED_PROTOCOLS == {proto.PROTOCOL: PINNED_PROTOCOL_SHA256}
@@ -67,7 +79,7 @@ def test_protocol_sha_is_stable_and_pinned():
 
 def test_protocol_rules_are_the_frozen_ones():
     d = proto.PROTOCOL_DOC
-    assert d["model"]["version"] == "ns-base-1" and d["what_is_scored"]["min_lead_s"] == 600
+    assert d["model"]["version"] == "ns-base-2" and d["what_is_scored"]["min_lead_s"] == 600
     assert [r["id"] for r in d["pass_rules"]] == list(proto.THRESHOLD_IDS)
     assert d["pass_rules"][0]["min"] == 300 and d["pass_rules"][1]["min"] == 60
     assert "NO side-balance requirement" in d["metrics"]["sides"]
@@ -79,7 +91,11 @@ def test_selection_one_capture_per_offer_last_before_lead_window():
     base = {"version": MV, "artifact_sha256": SHA, "availability_mode": "observed", "evidence": "prospective",
             "shadow": {"clock": "wall"}, "sport": "wnba", "platform": "prizepicks", "event_id": "wnba:espn:1",
             "player_id": "wnba:espn:p", "market": "points", "period": "full_game", "line": 14.5,
-            "quote": {"sides": {"over": {}, "under": {}}}, "start_at": "2026-12-20T00:00:00+00:00"}
+            "quote": {"sides": {"over": {}, "under": {}}, "fresh": True}, "start_at": "2026-12-20T00:00:00+00:00"}
+
+    def q(r, age=60):
+        made = datetime.fromisoformat(r["forecast_at"])
+        return {**r, "quote_known_at": (made - timedelta(seconds=age)).isoformat()} if age is not None else r
     rows = [{**base, "id": "a", "forecast_at": "2026-12-19T10:00:00+00:00", "captured_at": "2026-12-19T10:00:01+00:00"},
             {**base, "id": "b", "forecast_at": "2026-12-19T23:40:00+00:00", "captured_at": "2026-12-19T23:40:00+00:00"},
             {**base, "id": "c", "forecast_at": "2026-12-19T23:55:00+00:00", "captured_at": "2026-12-19T23:55:00+00:00"},
@@ -88,9 +104,19 @@ def test_selection_one_capture_per_offer_last_before_lead_window():
             {**base, "id": "e", "shadow": {"clock": "supplied"}, "forecast_at": "2026-12-19T23:45:00+00:00",
              "captured_at": "2026-12-19T23:45:00+00:00"},
             {**base, "id": "f", "forecast_at": "2026-12-01T00:00:00+00:00", "captured_at": "2026-12-01T00:00:00+00:00"}]
+    rows = [q(r) for r in rows]
+    # Lead I: stale / unknown-age quotes are excluded BEFORE selection (else g/h/i/j, later than b, would replace it).
+    late = {**base, "forecast_at": "2026-12-19T23:48:00+00:00", "captured_at": "2026-12-19T23:48:00+00:00"}
+    rows += [q({**late, "id": "g"}, 1801), q({**late, "id": "h"}, None), q({**late, "id": "i"}, -1),
+             q({**late, "id": "j", "quote": {**base["quote"], "fresh": False}})]
+    # The exact boundary on separate offers: 1799 s and 1800 s are fresh; 1801 s and a missing time are not.
+    for line, age in ((16.5, 1799), (17.5, 1800), (18.5, 1801), (19.5, None)):
+        rows.append(q({**late, "id": f"k{line}", "line": line}, age))
     chosen, counts = proto.select_captures(rows)
-    assert sorted(r["id"] for r in chosen.values()) == ["b", "d"]
-    assert counts == {"inside_lead_window": 1, "supplied_clock": 1, "before_registration": 1, "selected": 2}
+    assert sorted(r["id"] for r in chosen.values()) == ["b", "d", "k16.5", "k17.5"]
+    assert counts == {"inside_lead_window": 1, "supplied_clock": 1, "before_registration": 1, "stale_quote": 4,
+                      "quote_age_unknown": 2, "selected": 4}
+    assert proto.PROTOCOL_DOC["what_is_scored"]["quote_freshness"]["max_age_s"] == 1800
 
 
 # ---------------------------------------------------------------- the gate
@@ -107,7 +133,7 @@ def test_a_fully_valid_artifact_opens_exactly_its_cohort(tmp_path):
     assert ok["letters"] is True and ok["chosen_side"] == "over"
     # The same artifact never unlocks a neighbouring cohort.
     for change in ({"sport": "cbb"}, {"platform": "underdog"}, {"stat": "rebounds"}, {"scope": "1h"},
-                   {"variant": "demon"}, {"version": "ns-base-2"}, {"model_artifact_sha256": "b" * 64}):
+                   {"variant": "demon"}, {"version": "ns-base-3"}, {"model_artifact_sha256": "b" * 64}):
         out = g(env, **change)
         assert withheld(out), change
     # Missing cohort parts (old 7-argument call) fail closed.
@@ -138,6 +164,12 @@ def test_policy_rederives_brier_and_calibration(tmp_path):
     d = passing_doc()
     d["metrics"]["calibration"]["bins"][0]["ci95"] = [-0.2, -0.06]    # a 60-offer bin shown > 5 pts overconfident
     assert "calibration in the >= 57% region not shown within 5 points" in g(write(tmp_path, d, "d.json"))["withheld"]
+    d = passing_doc()
+    d["metrics"]["calibration"]["bins"][1].update(gap=-0.08, ci95=[-0.2, 0.04])   # CI touches the band, point is 8 pts off
+    assert "calibration in the >= 57% region not shown within 5 points" in g(write(tmp_path, d, "d2.json"))["withheld"]
+    d = passing_doc()
+    d["metrics"]["calibration"]["bins"][3].update(gap=-0.3, ci95=[-0.5, -0.1])    # n 15 < 30: reported, not judged
+    assert g(write(tmp_path, d, "d3.json"))["letters"] is True
     d = passing_doc()
     del d["metrics"]["sides"]["under"]
     assert "over and under are not reported separately" in g(write(tmp_path, d, "e.json"))["withheld"]
@@ -176,16 +208,30 @@ def test_malformed_artifacts_fail_closed_without_raising(tmp_path, mutate):
     doc = mutate(passing_doc())
     assert nsp.artifact_problems(doc, "wnba", MV, **COHORT)                       # never raises
     if isinstance(doc, dict):
-        doc = {**doc, "digest": proto.body_digest(doc)}
+        doc = {**doc, "digest": digest(doc)}
     path = tmp_path / "m.json"
     path.write_text(json.dumps(doc), encoding="utf-8")
     assert withheld(g({nsp.ARTIFACT_ENV: str(path)}))
 
 
-def test_codex_reproducer_shapes_do_not_raise():
+def test_blocker5_codex_reproducer_shapes_fail_closed_without_raising():
     # review_new_sports.py: the cohort list raised AttributeError and the protocol list TypeError on 1cce5859.
-    assert nsp.artifact_problems({"cohort": ["bad"]}, "wnba", MV)
-    assert nsp.artifact_problems({"protocol": ["bad"]}, "wnba", MV)
+    for doc in ({"cohort": ["bad"]}, {"protocol": ["bad"]}, {"protocol": {"a": 1}, "cohort": "x", "thresholds": 7},
+                {"thresholds": [None, 3]}, ["x"], None):
+        assert nsp.artifact_problems(doc, "wnba", MV)
+
+
+def test_blocker6_a_sport_and_version_artifact_alone_never_authorises(tmp_path, monkeypatch):
+    # On 1cce5859 an artifact naming only sport + version (with its protocol registered) authorised EVERY market, period
+    # and platform of that sport. Now the cohort must be named exactly, so the bare (sport, version) call is refused.
+    monkeypatch.setattr(nsp, "REGISTERED_PROTOCOLS", {"NS-REL-1": PINNED_PROTOCOL_SHA256})
+    doc = passing_doc()
+    doc["digest"] = digest(doc)
+    assert nsp.artifact_problems(doc, "wnba", MV) != []
+    env = write(tmp_path, passing_doc())
+    assert withheld(nsp.grade("wnba", 0.7, 0.3, 0.0, SIDES, "prizepicks", MV, env=env))
+    assert withheld(nsp.grade("wnba", 0.7, 0.3, 0.0, SIDES, "underdog", MV, env=env, stat="points", scope="full_game",
+                              model_artifact_sha256=SHA))
 
 
 def test_invalid_chances_rejected():
