@@ -1,5 +1,6 @@
 """Verification must retain integrity checks without rescanning all rows per file."""
 import lzma
+from datetime import datetime, timezone, timedelta
 
 from sports import archive
 from sports.tests.test_archive import world, NOW
@@ -44,3 +45,49 @@ def test_invalid_json_is_reported_without_stamping_archive_healthy(world):
     result = archive.verify(con)
     assert result["bad"][0]["file"] == name and "error" in result["bad"][0]
     assert con.execute("SELECT COUNT(*) FROM archive_files WHERE verified_at IS NOT NULL").fetchone()[0] == 0
+
+
+def test_restart_reuses_recent_verification_without_scanning_archive_indices(world, monkeypatch):
+    con=world[0]
+    archive.run_pass(con, now=NOW)
+    assert not archive.verify(con)['bad']
+    queries=[]
+    con.set_trace_callback(queries.append)
+    monkeypatch.setattr(archive,'_read_file',lambda *a: (_ for _ in ()).throw(AssertionError('unnecessary reread')))
+    try:
+        result=archive.verify(con,fresh_for_s=86400)
+    finally:
+        con.set_trace_callback(None)
+    assert result['files']==0 and result['skipped_fresh']>0
+    assert not any('GROUP BY' in q.upper() for q in queries)
+
+
+def test_expired_or_future_stamp_does_not_hide_corrupt_archive(world):
+    con=world[0]
+    archive.run_pass(con, now=NOW)
+    name=con.execute('SELECT file FROM archive_files LIMIT 1').fetchone()[0]
+    (archive.archive_dir()/name).write_bytes(lzma.compress(b'not-json\n'))
+    for stamp in (None,'invalid',(datetime.now(timezone.utc)-timedelta(days=2)).isoformat(),
+                  (datetime.now(timezone.utc)+timedelta(days=2)).isoformat()):
+        con.execute('UPDATE archive_files SET verified_at=?',(stamp,));con.commit()
+        result=archive.verify(con,fresh_for_s=86400)
+        assert result['bad'] and result['files']>0
+
+
+def test_manual_verify_checks_recent_files_and_new_files_are_not_falsely_stamped(world, monkeypatch):
+    con=world[0]
+    archive.run_pass(con,now=NOW)
+    assert not archive.verify(con)['bad']
+    read=archive._read_file
+    inserted=[]
+    def add_after_snapshot(path):
+        if not inserted:
+            con.execute("INSERT INTO archive_files(file,kind,league,day,seq,rows,sha256,bytes,min_rid,max_rid,archived_at,version,verified_at) "
+                        "SELECT 'new-unchecked',kind,league,day,seq+1,0,'missing',0,0,0,archived_at,version,NULL "
+                        "FROM archive_files LIMIT 1")
+            inserted.append(True)
+        return read(path)
+    monkeypatch.setattr(archive,'_read_file',add_after_snapshot)
+    result=archive.verify(con)  # default is FULL even when verified moments ago
+    assert result['files']>0 and not result['bad']
+    assert con.execute("SELECT verified_at FROM archive_files WHERE file='new-unchecked'").fetchone()[0] is None

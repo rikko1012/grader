@@ -584,7 +584,7 @@ def default_jobs():
                         flag="SPORTS_INGEST", cap_mb=200, cls=HEAVY, prio=6,
                         starve_after_s=ARCHIVE_STARVE_S,      # heavy-1118: not the global hour
                         locks=("canonical", "archive")),      # 140 MB (80k rows)
-        "archive-verify": dict(argv=_py("-m", "sports.archive", "verify"), every_s=86400, timeout_s=1800,
+        "archive-verify": dict(argv=_py("-m", "sports.archive", "verify", "--fresh-for-s", "86400"), every_s=86400, timeout_s=1800,
                                flag="SPORTS_INGEST", cap_mb=120, cls=HEAVY, prio=8, locks=("canonical", "archive")),
     }
     # Separate opt-in collectors and stores; never feed an existing sport's model.
