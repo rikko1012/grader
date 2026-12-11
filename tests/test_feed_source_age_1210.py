@@ -22,7 +22,7 @@ def iso(minutes_ago):
 @pytest.fixture
 def on(monkeypatch):
     monkeypatch.delenv("SPORTS_SCHED_LAUNCH_1210", raising=False)
-    monkeypatch.delenv("SCOUT_FEED_SOURCE_AGE_1210", raising=False)
+    monkeypatch.setenv("SCOUT_FEED_SOURCE_AGE_1210", "1")             # rel-1210e: default off; these tests pin the rule itself
 
 
 def test_the_board_age_counts_from_the_build_finish(on):
@@ -106,3 +106,10 @@ def test_the_source_rule_has_its_own_switch(monkeypatch):
     as_of = iso(33)
     assert ws._feeds(as_of, ["prizepicks"], built_at=iso(26), src={"prizepicks": iso(70)})["prizepicks"] == \
         {"state": "ok", "at": as_of, "error": None}                    # built_at measure kept, source rule off
+
+
+def test_the_source_rule_is_off_by_default(monkeypatch):
+    monkeypatch.delenv("SPORTS_SCHED_LAUNCH_1210", raising=False)
+    monkeypatch.delenv("SCOUT_FEED_SOURCE_AGE_1210", raising=False)
+    as_of = iso(2)
+    assert ws._feeds(as_of, ["prizepicks"], built_at=iso(1), src={"prizepicks": iso(47)})["prizepicks"]["state"] == "ok"

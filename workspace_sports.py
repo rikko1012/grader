@@ -782,10 +782,11 @@ def feed_age_1210_on():
 
 
 def source_age_1210_on():
-    """The source-read half alone: SCOUT_FEED_SOURCE_AGE_1210=0 keeps the built_at measure and drops the source rule (it hides
+    """The source-read half alone, DEFAULT OFF (rel-1210e: replays hid a platform's lines 33-56% of an NBA slate - the
+    blanking members saw; =1 turns it on). Off keeps the built_at measure and drops the source rule (it hides
     every line of a pick'em platform whose last read is over STALE_S old, which the sports scheduler cannot always prevent
     while model-forward runs 900 s)."""
-    return feed_age_1210_on() and os.environ.get("SCOUT_FEED_SOURCE_AGE_1210", "1").strip().lower() not in ("0", "false", "off", "no")
+    return feed_age_1210_on() and os.environ.get("SCOUT_FEED_SOURCE_AGE_1210", "0").strip().lower() in ("1", "true", "on", "yes")
 
 
 def _snap_t(as_of, built_at=None):
