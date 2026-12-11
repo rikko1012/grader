@@ -380,8 +380,11 @@ def alerts(o):
         # collectors they had no success-age check. A healthy HTTP server alone
         # does not mean new forecasts or settlements are being produced.
         # sg-stability: the soccer / tennis learning jobs publish those sports' grades (forecasts.json) - same rule
-        if name in {"model-forward", "books", "settle", "settle-post", "picks-settle", "slips-settle", "grades-daily",
-                    "soccer-learning", "tennis-learning"}:
+        # Every enabled periodic stage matters: source capture, imports, snapshots,
+        # settlement, results and archives. A name whitelist silently missed new
+        # sports and maintenance jobs. On-demand jobs have no cadence and are skipped.
+        collector_has_own_alert = name == "ingest" or (name.startswith("ingest-") and name != "ingest-kalshi")
+        if j.get("every_s") and not collector_has_own_alert:
             every = j.get("every_s")
             if every:
                 limit = max(3 * every, every + (j.get("timeout_s") or 0), 1800)
@@ -771,11 +774,14 @@ def ops():
 
 def ops_with_alerts():
     o = ops()
+    from .config import DATA_DIR
+    from .new_sports.capture_health import status as capture_status, alerts as capture_alerts
+    o["new_sports_capture"] = capture_status(DATA_DIR / "new_sports")
     if os.environ.get("SCOUT_NEW_SPORTS_HISTORY", "0") == "1":
         from .config import DATA_DIR
         from .new_sports.automatic import status as new_sports_status
         o["new_sports_history"] = new_sports_status(DATA_DIR / "new_sports", recent_only=True)
-    o["alerts"] = alerts(o)
+    o["alerts"] = alerts(o) + capture_alerts(o["new_sports_capture"], (o.get("service") or {}).get("uptime_s", 0))
     return o
 
 

@@ -9,6 +9,25 @@ FIX=Path(__file__).parent/'fixtures/new_sports_1210/ud_cbb.json'
 AT='2026-12-11T04:00:00+00:00'
 
 
+def test_scheduled_sweep_has_headroom_for_all_enabled_leagues(tmp_path,monkeypatch):
+    from sports import scheduler
+    monkeypatch.setenv('SCOUT_NEW_SPORTS_UNDERDOG','1')
+    every=scheduler.default_jobs()['new-sports-underdog']['every_s']
+    monkeypatch.setattr(quotes,'ensure_quote_history',lambda *a:None)
+    monkeypatch.setattr(quotes,'record_quote_history',lambda *a,**kw:{'state':'ok'})
+    monkeypatch.setattr(underdog,'parse',lambda body,sport,at:{'received':1,'offers':[],'excluded':{}})
+    seen={sport:[] for sport in underdog.SPORT_IDS}
+    start=datetime.fromisoformat(AT).timestamp()
+    # Worst positive cadence jitter; provider pacing and durable fair queue are real.
+    for tick in range(30):
+        now=start+tick*every*1.1
+        r=quotes.tick(tmp_path,now=now,platform='underdog',reader=lambda sport:{})
+        if r['status']=='captured':seen[r['sport']].append(now)
+    for times in seen.values():
+        assert len(times)>=3
+        assert max(b-a for a,b in zip(times,times[1:]))<300
+
+
 def test_real_one_sided_offer_keeps_only_supplied_side():
     body=json.loads(FIX.read_text());result=underdog.parse(body,'cbb',AT)
     assert len(result['offers'])==2
