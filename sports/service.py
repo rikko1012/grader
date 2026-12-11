@@ -774,7 +774,7 @@ def ops_with_alerts():
     if os.environ.get("SCOUT_NEW_SPORTS_HISTORY", "0") == "1":
         from .config import DATA_DIR
         from .new_sports.automatic import status as new_sports_status
-        o["new_sports_history"] = new_sports_status(DATA_DIR / "new_sports")
+        o["new_sports_history"] = new_sports_status(DATA_DIR / "new_sports", recent_only=True)
     o["alerts"] = alerts(o)
     return o
 

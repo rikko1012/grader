@@ -32,6 +32,28 @@ def test_partial_day_does_not_advance_backfill(tmp_path):
         assert con.execute('SELECT day FROM jobs WHERE sport=? AND kind=?',(a['sport'],a['kind'])).fetchone()[0]=='2026-12-09'
 
 
+@pytest.mark.parametrize('sport',automatic.NEW_SPORTS)
+def test_serving_worker_never_runs_historical_backfills(tmp_path,sport):
+    with automatic.connect(tmp_path) as con:
+        automatic.seed(con,datetime.fromtimestamp(NOW,timezone.utc).date(),NOW)
+        before=[tuple(r) for r in con.execute("SELECT * FROM jobs WHERE kind IN ('backfill','archive','priority')")]
+    def forbidden(*args,**kwargs):
+        raise AssertionError('Historical collection belongs on GitHub, not the serving worker')
+    selected=[]
+    for _ in range(4):
+        result=automatic.tick(tmp_path,now=NOW,sport=sport,recent_only=True,
+                              collector=success,entity_collector=success,
+                              archive_collector=forbidden,priority_collector=forbidden)
+        if result.get('kind'):selected.append(result['kind'])
+    assert selected and set(selected)<= {'recent','previous','entities'}
+    with automatic.connect(tmp_path) as con:
+        after=[tuple(r) for r in con.execute("SELECT * FROM jobs WHERE kind IN ('backfill','archive','priority')")]
+    assert before==after
+    status=automatic.status(tmp_path,now=NOW,recent_only=True)
+    assert status['historical_backfill_location']=='github'
+    assert all(j['kind'] in ('recent','previous','entities') for j in status['jobs'])
+
+
 def test_killed_worker_lease_recovers_and_prevents_concurrency(tmp_path):
     with automatic.connect(tmp_path) as con:
         con.execute('INSERT INTO lease VALUES(1,?,?)',('killed',NOW+240))
@@ -89,6 +111,7 @@ def test_scheduler_does_not_change_without_enable_switch(monkeypatch):
     spec=scheduler.default_jobs()['new-sports-history']
     assert spec['timeout_s']<automatic.LEASE_SECONDS
     assert spec['cls']==scheduler.LIGHT and not spec.get('lane')
+    assert '--recent-only' in spec['argv']
 
 
 @pytest.mark.parametrize('sport',['mlb','nhl','wnba','cbb','cfb'])

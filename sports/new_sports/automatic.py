@@ -49,7 +49,7 @@ def seed(con, today, now):
 
 
 def tick(root, *, now=None, collector=collect, archive_collector=None, entity_collector=None, priority_collector=None,
-         sport=None, kind=None, catch_up=False):
+         sport=None, kind=None, catch_up=False, recent_only=False):
     """Persistent single-writer lease, automatic retry, no deletes of player data.
 
     The parent scheduler's 180 s kill is shorter than the 240 s lease. A killed
@@ -70,7 +70,8 @@ def tick(root, *, now=None, collector=collect, archive_collector=None, entity_co
         jobs=con.execute('SELECT * FROM jobs WHERE due<=? ORDER BY due, sport, kind',(now,)).fetchall()
         holds={r['source']:r['until'] for r in con.execute('SELECT * FROM source_holds')}
         job=next((r for r in jobs if holds.get(source(r['sport']),0)<=now
-                  and (sport is None or r['sport']==sport) and (kind is None or r['kind']==kind)),None)
+                  and (sport is None or r['sport']==sport) and (kind is None or r['kind']==kind)
+                  and (not recent_only or r['kind'] in ('recent','previous','entities'))),None)
         if job is None:
             con.commit();return {'status':'idle'}
         con.execute('INSERT OR REPLACE INTO lease VALUES(1,?,?)',(token,now+LEASE_SECONDS))
@@ -136,6 +137,8 @@ def main():
     from ..config import DATA_DIR
     p=argparse.ArgumentParser();p.add_argument('--root',type=Path,default=DATA_DIR/'new_sports')
     p.add_argument('--batches',type=int,default=6)
+    p.add_argument('--recent-only',action='store_true',
+                   help='Serving workers refresh current data; historical backfills run on GitHub')
     args=p.parse_args()
     if not 1<=args.batches<=6:p.error('batches must be 1..6')
     # Amortize scheduler startup without one long uncheckpointed backfill. Each
@@ -144,11 +147,11 @@ def main():
     started=time.monotonic()
     for _ in range(args.batches):
         if time.monotonic()-started>=90:break
-        result=tick(args.root);print(json.dumps(result,sort_keys=True),flush=True)
+        result=tick(args.root,recent_only=args.recent_only);print(json.dumps(result,sort_keys=True),flush=True)
         if result.get('status') in ('idle','busy','lease_lost'):break
 
 
-def status(root, *, now=None):
+def status(root, *, now=None, recent_only=False):
     """Small, read-only owner status. A successful empty slate is not fresh stats."""
     path=Path(root)/'automation.db'
     now=time.time() if now is None else float(now)
@@ -159,12 +162,15 @@ def status(root, *, now=None):
             jobs=[]
             for row in con.execute('SELECT * FROM jobs ORDER BY sport,kind LIMIT 32'):
                 r=dict(row)
+                if recent_only and r['kind'] not in ('recent','previous','entities'):
+                    continue
                 r['report']=json.loads(r['report']) if r['report'] else None
                 r['overdue_s']=max(0,now-r['due'])
                 r['state']='retrying' if r['last_error'] else 'never_completed' if r['last_success'] is None else 'coverage_gaps' if (r['report'] or {}).get('errors') else 'overdue' if r['overdue_s']>3600 else 'scheduled'
                 jobs.append(r)
             return {'state':'attention' if any(r['state']!='scheduled' for r in jobs) else 'scheduled',
-                    'jobs':jobs,'history_only':True,'esports_archive_backfill':'scheduled'}
+                    'jobs':jobs,'history_only':True,
+                    'historical_backfill_location':'github' if recent_only else 'this_worker'}
     except (sqlite3.Error,ValueError):
         return {'state':'unavailable','jobs':[]}
 

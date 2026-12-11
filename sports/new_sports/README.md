@@ -40,6 +40,9 @@ Call of Duty League. Valorant sources: VLR and THESPIKE.
   existing memory admission, 180-second child timeout, and owner ops alerts.
   Default is off during integration. No workstation or manual trigger is needed
   once deployed/enabled. Disabled leaves the existing job table unchanged.
+  The serving job uses `--recent-only`: current/previous games and rosters only.
+  Historical, priority-player and esports archive backfills run on GitHub, never
+  on the serving worker. Historical cursors are retained unchanged there.
 
 Local captured-data evidence: 104 standard PrizePicks CBB lines joined to player
 history; 119 Underdog CBB lines parsed with their actual offered sides. This is
@@ -71,7 +74,7 @@ Do not publish new empty tabs or invent missing data to mark this checklist done
 ## Commands
 
 `python -m sports.new_sports.automatic --root <persistent-directory>` runs up to
-six independently checkpointed batches, starting none after 90 seconds; the Render scheduler repeats it. The standalone per-sport
+six independently checkpointed batches, starting none after 90 seconds; the Render scheduler repeats it with `--recent-only`. The standalone per-sport
 collector remains available for controlled diagnostics. The automation database
 stores operational state separately from each sport's `history.db`.
 

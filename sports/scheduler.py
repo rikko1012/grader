@@ -632,7 +632,7 @@ def default_jobs():
     # it never bypasses the collector lane or an exclusive model job.
     if os.environ.get("SCOUT_NEW_SPORTS_HISTORY", "0") == "1":
         J["new-sports-history"] = dict(
-            argv=_py("-m", "sports.new_sports.automatic"), every_s=60,
+            argv=_py("-m", "sports.new_sports.automatic", "--recent-only"), every_s=60,
             timeout_s=180, flag="SCOUT_NEW_SPORTS_HISTORY", cap_mb=100,
             cls=LIGHT, prio=7, locks=("new-sports-history",))
         J["new-sports-quotes"] = dict(
