@@ -1,0 +1,431 @@
+"""ns-member-1: the web side of the hidden new sports (WNBA, CBB, CFB, MLB, NHL, Valorant, CoD) for the existing board, research
+card, slip checks, tracking and settlement. Mirrors workspace_expansion's adapter contract; no new UI.
+
+Switches (exact names, "1" = on, default OFF, read per call, zero I/O):
+  SCOUT_NEWSPORT_MEMBER_<SPORT>   WNBA CBB CFB MLB NHL VALORANT COD - set on this web service AND the sports service. Off: the sport
+                                  is not readable or slip-able here, its tab is absent from /me, and every route answers it exactly as an
+                                  unknown sport. On: its rows come from the sports service's persisted member snapshot
+                                  (/api/sports/newsports/board, sports/new_sports/member.py); a missing / stale snapshot shows no tab
+                                  and the board answers 503 board_unavailable, as for the existing sports.
+
+Nothing here grades, fits or forecasts: a row's letter / stake / slip_ok are the sports service's gradecore.new_sports_policy answer
+for that row's exact cohort, and this side only ever REMOVES them (structural checks: sport, ids, revision, line, sides, variant,
+ages). A slip leg is re-validated on the sports service (/api/sports/newsports/validate) against the current snapshot and policy;
+a failed read refuses the leg (fail closed). Tracked legs settle from the sports service's append-only settlement receipts
+(/api/sports/newsports/settle), also after a switch goes off.
+"""
+import hashlib
+import json
+import math
+import os
+import re
+import time
+from datetime import datetime, timezone
+
+import workspace_sports as remote
+
+NEW_SPORTS = ("wnba", "cbb", "cfb", "mlb", "nhl", "valorant", "cod")
+LABEL = {"wnba": "WNBA", "cbb": "CBB", "cfb": "CFB", "mlb": "MLB", "nhl": "NHL", "valorant": "Valorant", "cod": "CoD"}
+ESPORTS = ("valorant", "cod")
+SWITCH_PREFIX = "SCOUT_NEWSPORT_MEMBER_"
+SCHEMA = "ns-member-snapshot-1"
+Down = remote.Down
+SNAP_TTL = 20                       # one shared read per sport per 20 s (single flight)
+SNAPSHOT_MAX_AGE_S = 180            # = sports/new_sports/member.SNAPSHOT_MAX_AGE_S (pinned by a test)
+SHOW_MAX_AGE_S = 120                # the tab shows only while the last good read is this recent
+QUOTE_MAX_AGE_S = 300               # = member.QUOTE_MAX_AGE_S
+MAX_ROWS = 2000
+SETTLE_IDS = 40                     # = member.SETTLE_IDS_MAX
+SETTLE_CALLS = 6
+VARIANTS = ("standard",)
+_FID_RE = re.compile(r"^nsf-[0-9a-f]{32}$")
+_RID_RE = re.compile(r"^n-[0-9a-f]{24}$")
+FULL = {"full_game": "Full game"}
+_SNAP = {}
+
+
+def switch_name(sport):
+    return SWITCH_PREFIX + sport.upper()
+
+
+def enabled(env=None):
+    """The new sports whose member switch is on (env only, no I/O)."""
+    env = os.environ if env is None else env
+    return tuple(s for s in NEW_SPORTS if (env.get(switch_name(s)) or "").strip() == "1")
+
+
+def reset():
+    _SNAP.clear()
+
+
+def _ts(v):
+    try:
+        d = datetime.fromisoformat(str(v).replace("Z", "+00:00"))
+    except (TypeError, ValueError):
+        return None
+    return d.timestamp() if d.tzinfo is not None else None
+
+
+def _num(v):
+    return not isinstance(v, bool) and isinstance(v, (int, float)) and math.isfinite(v)
+
+
+def period_label(scope):
+    """full_game -> Full game; map1 -> Map 1; maps1_2 -> Maps 1-2 (the esports scopes the other esports show)."""
+    if scope in FULL:
+        return FULL[scope]
+    m = re.fullmatch(r"map(\d)", str(scope or ""))
+    if m:
+        return f"Map {m[1]}"
+    m = re.fullmatch(r"maps(\d)_(\d)", str(scope or ""))
+    if m:
+        return f"Maps {m[1]}-{m[2]}"
+    return str(scope)
+
+
+def _row_problem(row, sport, now):
+    """None when a snapshot row is structurally this sport's current, fresh, joined row; else why it is left off."""
+    try:
+        o, f, j, pol, ident = row["offer"], row["forecast"], row["join"], row["policy"], row["identity"]
+        if o["sport"] != sport or not str(ident["event_id"]).startswith(sport + ":") \
+                or not str(ident["player_id"]).startswith(sport + ":"):
+            return "cross_sport"
+        if not _RID_RE.match(row["row_id"]) or row["row_id"] != "n-" + hashlib.sha256(
+                f"{sport}|{o['platform']}|{o['offer_id']}".encode()).hexdigest()[:24]:
+            return "row_id"
+        if o["platform"] not in remote.PICKEM or o["variant"] not in VARIANTS:
+            return "variant"
+        sides = o["sides"]
+        if not isinstance(sides, dict) or not sides or any(s not in ("over", "under") for s in sides):
+            return "sides"
+        if j["offer_revision"] != o["revision"] or j["forecast_receipt_id"] != f["id"] or not _FID_RE.match(f["id"]):
+            return "join"
+        if j["model_version"] != f["version"] or j["artifact_sha256"] != f["artifact_sha256"]:
+            return "join"
+        start, seen, exp = _ts(o["start"]), _ts(o["observed_at"]), _ts(j["expires_at"])
+        if start is None or seen is None or exp is None or start <= now or exp <= now or not 0 <= now - seen <= QUOTE_MAX_AGE_S:
+            return "expired"
+        if not _num(o["line"]):
+            return "line"
+        ps = [f["p_over"], f["p_under"], f["p_push"]]
+        if not all(_num(p) and 0 <= p <= 1 for p in ps) or abs(sum(ps) - 1) > 1e-6 or ps[2] >= 1:
+            return "chances"
+        if not isinstance(pol, dict):
+            return "policy"
+    except (KeyError, TypeError):
+        return "malformed"
+    return None
+
+
+def _graded(row):
+    """(letter, stake, side, p_side, slip_ok) only when the policy authorised this row AND its side is offered; else Nones."""
+    pol, o = row["policy"], row["offer"]
+    side = pol.get("chosen_side")
+    if not (pol.get("letters") and pol.get("letter") and pol.get("slip_ok") and side in (o.get("sides") or {})
+            and _num(pol.get("chosen_p")) and _num(pol.get("stake_units"))):
+        return None
+    return pol["letter"], float(pol["stake_units"]), side, float(pol["chosen_p"])
+
+
+def _record(row, sport):
+    o, f, h = row["offer"], row["forecast"], row.get("history") or {}
+    ident = row["identity"]
+    g = _graded(row)
+    decided = 1 - f["p_push"]
+
+    def side(name):
+        v = (o.get("sides") or {}).get(name)
+        return {"offered": v is not None, "payout": (v or {}).get("multiplier"), "price": None}
+    windows = h.get("windows") or {}
+    tally = {k: windows.get(k) or {"n": 0, "over": 0, "under": 0, "push": 0} for k in ("l5", "l10", "l20")}
+    unit = "series" if sport in ESPORTS else "games"
+    sample = f.get("sample") or 0
+    rec = {"sport": sport,
+           "key": "|".join([ident["event_id"], ident["player_id"], o["stat"], o["scope"], str(o["line"])]),
+           "event": {"id": ident["event_id"], "id_kind": "canonical", "label": o.get("match") or " vs ".join(
+                         v for v in (o.get("team"), o.get("opponent")) if v),
+                     "teams": [v for v in (o.get("team"), o.get("opponent")) if v],
+                     "competition": LABEL[sport], "competition_label": LABEL[sport], "best_of": None,
+                     "start_utc": o["start"], "lock_utc": o["start"], "status": "scheduled"},
+           "player": {"id": ident["player_id"], "key": ident["player_id"], "name": o.get("player") or "",
+                      "team": o.get("team") or "", "opponent": o.get("opponent") or "", "role": o.get("role") or ""},
+           "market": {"stat": o["stat"], "stat_label": o.get("label") or o["stat"].replace("_", " ").title(),
+                      "period": o["scope"], "period_label": period_label(o["scope"]), "line_type": "standard"},
+           "offer": {"platform": o["platform"], "platform_label": remote.LABEL.get(o["platform"], o["platform"]),
+                     "offer_id": row["row_id"], "revision": o["revision"], "revision_kind": "exact", "line": o["line"],
+                     "seen_at": o["observed_at"], "over": side("over"), "under": side("under"),
+                     "moved_from": None, "moved_at": None},
+           "scout": {"side": None, "read_rev": f["id"], "p_side": None, "p_over": None, "p_under": None, "p_push": None,
+                     "projection": f.get("projection"), "range80": None, "grade": None, "units": None, "stake_reason": None,
+                     "model_version": f["version"], "forecast_at": f["forecast_at"],
+                     "hold": {"short": "Model estimate", "reason": "No grade for this line."},
+                     "validation": {"kind": "model_estimate", "label": "Model estimate",
+                                    "detail": f"Model estimate from {sample} completed {unit} at the same stat and period."}},
+           "history": {**tally, "avg": h.get("avg"), "recent": None, "scope": o["scope"], "scope_label": period_label(o["scope"])},
+           "market_chance": None, "state": {"kind": "ok", "reason": None}, "research_only": True, "slip_ok": False}
+    if g is not None:
+        letter, stake, s, p = g
+        rec["scout"].update(side=s, p_side=p, grade=letter, units=stake, stake_reason=f"Stake {stake:g}U", hold=None,
+                            p_over=f["p_over"] / decided, p_under=f["p_under"] / decided, p_push=f["p_push"])
+        rec["slip_ok"] = True
+    return rec
+
+
+def _build(srv, sport):
+    doc, _ = remote.call(srv, "/api/sports/newsports/board", {"sport": sport})
+    now = time.time()
+    if not isinstance(doc, dict) or doc.get("schema") != SCHEMA or doc.get("sport") != sport:
+        raise remote.Down("wrong sport")
+    built = _ts(doc.get("built_at"))
+    if built is None or not 0 <= now - built <= SNAPSHOT_MAX_AGE_S:
+        raise remote.Down("stale snapshot")
+    records, index, props, left = [], {}, {}, {}
+    for row in (doc.get("rows") or [])[:MAX_ROWS]:
+        why = _row_problem(row, sport, now)
+        if why:
+            left[why] = left.get(why, 0) + 1
+            continue
+        rec = _record(row, sport)
+        k = (row["offer"]["platform"], row["row_id"])
+        if k in index:
+            continue
+        records.append(rec)
+        index[k] = {"rec": rec, "row": row, "offer": row["offer"]}
+        pk = (rec["event"]["id"], rec["player"]["key"], rec["market"]["stat"], rec["market"]["period"])
+        props.setdefault(pk, []).append(k)
+    feeds = {p: {"state": v.get("state") if v.get("state") in ("ok", "stale", "failed") else "failed", "at": v.get("at"),
+                 "error": None if v.get("state") == "ok" else "Source unavailable"}
+             for p, v in (doc.get("feeds") or {}).items() if p in remote.PICKEM and isinstance(v, dict)}
+    body = json.dumps({"sport": sport, "records": records, "feeds": feeds,
+                       "coverage": {"current_offers": len(records), "with_history": len(records), "pending_history": 0,
+                                    "history_at": doc.get("built_at")},
+                       "platforms": {k: {"label": v, "kind": "pickem"} for k, v in remote.LABEL.items()}},
+                      separators=(",", ":")).encode()
+    _SNAP[sport] = {"body": body, "index": index, "props": props, "at": now, "built_at": built, "feeds": feeds,
+                    "rows": len(records), "left": left}
+    return 200, body
+
+
+def snapshot(srv, sport):
+    """The current snapshot of one switched-on new sport, or None (switch off, sports service down, stale or wrong file)."""
+    if sport not in enabled():
+        return None
+    try:
+        srv.shared(("ws_newsports", sport), lambda: _build(srv, sport), ttl=SNAP_TTL)
+    except Exception:
+        return None
+    s = _SNAP.get(sport)
+    if s is None or not 0 <= time.time() - s["built_at"] <= SNAPSHOT_MAX_AGE_S:
+        return None
+    return s
+
+
+def visible(sport):
+    """The tab may show: switch on, and the last good read is recent, current and not empty (in memory only, no I/O)."""
+    s = _SNAP.get(sport)
+    now = time.time()
+    return (sport in enabled() and s is not None and s["rows"] > 0 and 0 <= now - s["at"] <= SHOW_MAX_AGE_S
+            and 0 <= now - s["built_at"] <= SNAPSHOT_MAX_AGE_S)
+
+
+def line_doc(srv, sport, book, rid):
+    snap = _SNAP.get(sport) or {}
+    x = snap.get("index", {}).get((book, rid))
+    if not x or _row_problem(x["row"], sport, time.time()):
+        return 404, {"error": "offer_unavailable"}
+    r, row = x["rec"], x["row"]
+    f, h = row["forecast"], row.get("history") or {}
+    games = [{"date": str(g.get("start") or "")[:10], "value": g.get("value"), "opponent": "",
+              "source": str(g.get("event_id") or "").split(":")[1] if str(g.get("event_id") or "").count(":") >= 2 else ""}
+             for g in (h.get("games") or [])[:20] if _num(g.get("value"))]
+    unit = "series" if sport in ESPORTS else "games"
+    context = [{"label": "History period", "value": period_label(row["offer"]["scope"]), "group": "Game log"},
+               {"label": "Verified results", "value": len(games), "group": "Game log"},
+               {"label": "Forecast sample", "value": f"{f.get('sample') or 0} completed {unit}", "group": "Used in forecast"}]
+    if r["player"]["role"]:
+        context.append({"label": "Role", "value": r["player"]["role"], "group": "Player"})
+    pk = (r["event"]["id"], r["player"]["key"], r["market"]["stat"], r["market"]["period"])
+    books = []
+    for k in snap["props"].get(pk, []):
+        item = snap["index"][k]["rec"]
+        books.append({**item["offer"], "row_id": item["offer"]["offer_id"], "key": item["key"],
+                      "line_type": item["market"]["line_type"], "scout_side": item["scout"]["side"],
+                      "p_side": item["scout"]["p_side"], "grade": item["scout"]["grade"]})
+    sc = r["scout"]
+    fc = {"id": f["id"], "made_at": f["forecast_at"], "model_version": f["version"], "sample": f.get("sample") or 0,
+          "side": sc["side"], "line": row["offer"]["line"], "projection": f.get("projection"), "grade": sc["grade"],
+          **({"p_side": sc["p_side"]} if sc["grade"] else {})}
+    doc = {"record": r, "forecast": fc,
+           "history": {"series": games, "tally": r["history"]["l10"], "avg": r["history"]["avg"], "scope": row["offer"]["scope"]},
+           "context": {"rows": context}, "books": books, "market_books": {"same": [], "other": []}, "h2h": None,
+           "market": {"available": False, "reason": "No verified price for this exact player market."}}
+    return 200, doc
+
+
+# ---------------------------------------------------------------------------------------------------------------- slips
+
+def slip_team(rec):
+    return (rec.get("player") or {}).get("team") or ""
+
+
+def check_leg(srv, leg, sport, now):
+    """One new-sport leg: the local snapshot (structural), then the sports service's own re-validation against its current snapshot
+    and the current policy. Any failed read refuses the leg."""
+    from workspace_api import SIDE_WORD, _n, _pr, DISPLAY_MAX_GAP
+    snap = snapshot(srv, sport)
+    book, side = leg["book"], leg["side"]
+    if snap is None:
+        return {"ok": False, "problems": [_pr(1, "retry", "Grader could not check this line just now.", retry=True)], "current": None}
+    x = snap["index"].get((book, leg["row_id"]))
+    if x is None:
+        return {"ok": False, "problems": [_pr(1, "gone", "This line is no longer on the board.")], "current": None}
+    if book not in remote.PICKEM:
+        return {"ok": False, "problems": [_pr(1, "gone", "Slips cover PrizePicks and Underdog.")], "current": None}
+    r, row = x["rec"], x["row"]
+    o, sc, label = r["offer"], r["scout"], remote.LABEL.get(book, book)
+    problems = []
+    if (snap["feeds"].get(book) or {}).get("state") != "ok" or now.timestamp() - snap["at"] > 120:
+        problems.append(_pr(1, "board_failed", f"Grader could not read the {LABEL[sport]} board just now.", retry=True))
+    lock = remote._ts(r["event"].get("lock_utc"))
+    if lock is None:
+        problems.append(_pr(0, "start_unknown", "No start time on the feed for this line."))
+    elif lock <= now:
+        problems.append(_pr(0, "locked", "Match started."))
+    moved = float(leg["line"]) != float(o["line"])
+    if o["revision"] != leg.get("rev") or moved:
+        problems.append(_pr(1, "moved", f"Line moved from {_n(leg['line'])} to {_n(o['line'])}." if moved else f"This offer changed on {label}.", swap=True))
+    if not o[side]["offered"]:
+        problems.append(_pr(1, "side", f"{SIDE_WORD[side]} is not offered on {label}."))
+    if not r.get("slip_ok") or not sc.get("grade") or sc.get("side") not in ("over", "under"):
+        problems.append(_pr(2, "no_forecast", "No grade for this line, so it cannot be tracked."))
+    elif side != sc["side"]:
+        problems.append(_pr(2, "not_gradable", "Grader grades the other side of this line."))
+    else:
+        shown_p = leg.get("shown_p")
+        if leg.get("read_rev") != sc["read_rev"] or shown_p is None or abs(shown_p - sc["p_side"]) > DISPLAY_MAX_GAP:
+            problems.append(_pr(2, "display_mismatch", f"Grader's read changed: now {SIDE_WORD[side]} {sc['p_side'] * 100:.1f}%.", swap=True))
+    if not problems:
+        # the authority: the sports service re-checks this exact leg against ITS current snapshot and the current policy
+        try:
+            doc, _ = remote.call(srv, "/api/sports/newsports/validate",
+                                 {"sport": sport, "id": leg["row_id"], "side": side, "rev": leg.get("rev") or "",
+                                  "line": repr(float(leg["line"])), "variant": row["offer"]["variant"]})
+        except Exception:
+            doc = None
+        if not isinstance(doc, dict) or doc.get("ok") is not True:
+            codes = set((doc or {}).get("problems") or ["retry"])
+            if "moved" in codes:
+                problems.append(_pr(1, "moved", f"This offer changed on {label}.", swap=True))
+            elif "side" in codes:
+                problems.append(_pr(1, "side", f"{SIDE_WORD[side]} is not offered on {label}."))
+            elif "variant" in codes:
+                problems.append(_pr(1, "gone", "This line type is not on the board."))
+            elif codes & {"started", "expired", "stale", "gone"}:
+                problems.append(_pr(1, "gone", "This line is no longer on the board."))
+            elif "withheld" in codes:
+                problems.append(_pr(2, "no_forecast", "No grade for this line, so it cannot be tracked."))
+            else:
+                problems.append(_pr(1, "retry", "Grader could not check this line just now.", retry=True))
+    team = slip_team(r)
+    return {"ok": not problems, "problems": problems,
+            "current": {"row_id": o["offer_id"], "line": o["line"], "rev": o["revision"], "read_rev": sc.get("read_rev"),
+                        "scout_side": sc.get("side"), "p_side": sc.get("p_side"), "forecast_id": row["forecast"]["id"],
+                        "forecast_at": sc.get("forecast_at"), "model_version": sc.get("model_version"),
+                        "start_utc": r["event"].get("start_utc"), "lock_utc": r["event"].get("lock_utc")},
+            "_x": x,
+            "_ident": {"nick": r["player"]["key"], "prop": r["market"]["stat"], "scope": r["market"]["period"], "match_slug": r["event"]["id"],
+                       "match_key": r["event"]["id"], "platform": book, "line": o["line"], "side": side},
+            "_rule": {"sport": sport, "book": book, "team": f"{sport}:{team}" if team else "", "nick": r["player"]["name"], "side": side,
+                      "event": f"{sport}|{r['event']['id']}"},
+            "_ev": {"name": r["player"]["name"], "sport": sport, "match": r["event"]["id"], "line": o["line"],
+                    "multiplier": o[side].get("payout"), "on_side": side == sc.get("side"), "p": sc.get("p_side"),
+                    "tag": sc.get("model_version"), "prop": r["market"]["stat"], "scope": r["market"]["period"]}}
+
+
+def payload(x, leg, e):
+    r = x["rec"]
+    sc, side = r["scout"], leg["side"]
+    on = side == sc.get("side")
+    grade = sc.get("grade") if on else None
+    p = sc.get("p_side") if on else None
+    return {"player": r["player"]["name"], "team": r["player"]["team"], "opponent": r["player"]["opponent"], "matchup": r["event"]["label"],
+            "competition": r["event"]["competition_label"], "stat_label": r["market"]["stat_label"],
+            "period_label": r["market"]["period_label"], "platform_label": r["offer"]["platform_label"], "scout_side": sc.get("side"),
+            "on_side": on, "displayed_p": p, "grade": grade, "units": sc.get("units") if grade else None,
+            "stake_reason": sc.get("stake_reason") if grade else None, "research": True, "hold": None,
+            "projection": sc.get("projection"), "forecast_p": p, "forecast_at": sc.get("forecast_at"), "forecast_grade": grade,
+            "forecast_units": sc.get("units") if grade else None, "l10": r["history"]["l10"], "feed_at": r["offer"]["seen_at"],
+            "rules_version": e.get("rules_version"), "entry_type": e.get("entry_type"),
+            # the exact join the member's leg was checked against (snapshot provenance, kept with the receipt)
+            "join": {k: x["row"]["join"].get(k) for k in ("offer_revision", "forecast_receipt_id", "model_version", "artifact_sha256",
+                                                          "protocol", "protocol_sha256", "quote_observed_at", "evaluated_at",
+                                                          "expires_at")},
+            "identity_sha256": x["row"]["identity"].get("proof_sha256")}
+
+
+def receipt_fields(x, leg, sport, res, e):
+    r, row = x["rec"], x["row"]
+    o, side, fid = r["offer"], leg["side"], row["forecast"]["id"]
+    return {"sport": sport, "row_id": o["offer_id"], "offer_rev": o["revision"], "side": side, "line": o["line"],
+            "line_type": "standard", "pick_id": None, "forecast_id": fid, "match_slug": r["event"]["id"],
+            "match_id": r["event"]["id"], "match_key": r["event"]["id"], "nick": r["player"]["key"], "prop": r["market"]["stat"],
+            "scope": r["market"]["period"], "start_utc": r["event"].get("lock_utc") or r["event"].get("start_utc"),
+            "model_version": r["scout"].get("model_version"), "payload": payload(x, leg, e),
+            "settle_key": f"{sport}|{fid}|{side}|{o['line']}",
+            "settle_ref": {"sport": sport, "forecast_id": fid, "platform": o["platform"], "offer_id": str(row["offer"]["offer_id"]),
+                           "side": side, "line": o["line"]}}
+
+
+def entry_link(x, side):
+    return None
+
+
+def entry_projection(x, side):
+    o = x["offer"]
+    if o.get("platform") != "prizepicks":
+        return None
+    return {"book": "prizepicks", "projection_id": str(o.get("offer_id")), "side": side, "line": o.get("line"),
+            "odds_type": o.get("variant") or "standard"}
+
+
+RESULT = {"win": "hit", "loss": "miss", "push": "push", "void": "void"}
+
+
+def settle(srv, sport, rows, now=None):
+    """Each due leg's result from the latest settlement receipt of its own forecast's offered side and line (sports service,
+    append-only, read-through to the receipt archive). No receipt / pending = no answer: the leg stays pending. remote.Down raises."""
+    if sport not in NEW_SPORTS:
+        return {}
+    now = now or datetime.now(timezone.utc)
+    due = {}
+    for w in rows:
+        t, ref = remote._ts(w.get("start_utc")), w.get("ref") or {}
+        if (t is not None and t <= now and ref.get("sport") == sport and _FID_RE.match(str(ref.get("forecast_id") or ""))
+                and ref.get("side") in ("over", "under")):
+            due.setdefault(ref["forecast_id"], []).append(w)
+    out, ids = {}, list(due)
+    for i in range(0, min(len(ids), SETTLE_IDS * SETTLE_CALLS), SETTLE_IDS):
+        part = ids[i:i + SETTLE_IDS]
+        doc, _ = remote.call(srv, "/api/sports/newsports/settle", {"sport": sport, "ids": ",".join(part)})
+        if doc.get("sport") != sport:
+            raise remote.Down("wrong sport")
+        got = doc.get("results") or {}
+        for fid in part:
+            a = got.get(fid)
+            if not isinstance(a, dict):
+                continue
+            for w in due[fid]:
+                line, side = w["ref"].get("line"), w["ref"]["side"]
+                if not _num(line) or a.get("line") != line:
+                    continue                 # never settle a leg at a line its forecast did not hold
+                s = (a.get("sides") or {}).get(side)
+                if not isinstance(s, dict) or s.get("status") not in RESULT:
+                    continue
+                res = RESULT[s["status"]]
+                actual = s.get("value") if _num(s.get("value")) else None
+                if res != "void" and actual is None:
+                    continue
+                out[w["settle_key"]] = {"result": res, "actual": actual, "source": "grader-settlement",
+                                        "settled_at": s.get("settled_at"), "final": True,
+                                        "mark": remote._hash(res, actual, s.get("receipt_id"))}
+    return out

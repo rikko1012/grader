@@ -61,12 +61,16 @@ VOID_SIBLING_CHECKS = 20
 SETTLE_LEGS = 400                       # other-sport keys read per sport per pass; a longer list takes more passes
 REOPENED = "reopened"
 FINAL = ("settled", "push", "void")
-SPORTS = ("cs2", "lol", "nba", "nfl", "soccer", "tennis", "dota")
-SPORT_LABEL = {"cs2": "CS2", "lol": "LoL", "nba": "NBA", "nfl": "NFL", "soccer": "Soccer", "tennis": "Tennis", "dota": "Dota 2"}
+# ns-member-1 (2026-12-11): the hidden new sports are accepted the way dota / soccer / tennis are, so a receipt tracked while a
+# SCOUT_NEWSPORT_MEMBER_<SPORT> switch is on is stored and keeps settling after the switch goes off. Taking a sport here shows
+# nothing: workspace_newsports gates every read and slip.
+SPORTS = ("cs2", "lol", "nba", "nfl", "soccer", "tennis", "dota", "wnba", "cbb", "cfb", "mlb", "nhl", "valorant", "cod")
+SPORT_LABEL = {"cs2": "CS2", "lol": "LoL", "nba": "NBA", "nfl": "NFL", "soccer": "Soccer", "tennis": "Tennis", "dota": "Dota 2",
+               "wnba": "WNBA", "cbb": "CBB", "cfb": "CFB", "mlb": "MLB", "nhl": "NHL", "valorant": "Valorant", "cod": "CoD"}
 
 RECEIPTS_DDL = """CREATE TABLE IF NOT EXISTS receipts(
   receipt_id TEXT PRIMARY KEY, member TEXT NOT NULL, slip_id TEXT NOT NULL, leg_no INTEGER NOT NULL, tracked_at TEXT NOT NULL,
-  sport TEXT NOT NULL CHECK(sport IN ('cs2','lol','nba','nfl','soccer','tennis','dota')), platform TEXT NOT NULL, row_id TEXT NOT NULL, offer_rev TEXT NOT NULL, side TEXT NOT NULL,
+  sport TEXT NOT NULL CHECK(sport IN ('cs2','lol','nba','nfl','soccer','tennis','dota','wnba','cbb','cfb','mlb','nhl','valorant','cod')), platform TEXT NOT NULL, row_id TEXT NOT NULL, offer_rev TEXT NOT NULL, side TEXT NOT NULL,
   line REAL NOT NULL, line_type TEXT NOT NULL, pick_id INTEGER, forecast_id NOT NULL, match_slug TEXT NOT NULL,
   match_id TEXT, match_key TEXT NOT NULL, nick TEXT NOT NULL, prop TEXT NOT NULL, scope TEXT NOT NULL, start_utc TEXT, model_version TEXT,
   scratch INTEGER NOT NULL DEFAULT 0, payload TEXT NOT NULL, settle_key TEXT,
@@ -158,7 +162,7 @@ class Store:
     @staticmethod
     def _migrate(con):
         """A database written while receipts took fewer sports (CS2 only, then the four of 2026-10; soccer / tennis since
-        2026-11-26; dota since 2026-12-11): one transaction copies every row into the table that takes every sport, or changes nothing. The append-only
+        2026-11-26; dota since 2026-12-11; the seven new sports since ns-member-1): one transaction copies every row into the table that takes every sport, or changes nothing. The append-only
         triggers are made again by the caller, and receipts stay as written."""
         cols = [r[1] for r in con.execute("PRAGMA table_info(member_state)")]
         if cols and "watch" not in cols:
@@ -166,7 +170,7 @@ class Store:
         if cols and "studio" not in cols:
             con.execute("ALTER TABLE member_state ADD COLUMN studio TEXT")
         row = con.execute("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'receipts'").fetchone()
-        if row is None or "'dota'" in row["sql"]:
+        if row is None or all(f"'{s}'" in row["sql"] for s in SPORTS):      # already takes every sport
             return
         have = {r[1] for r in con.execute("PRAGMA table_info(receipts)")}
         names = ", ".join(RECEIPT_COLS + (("settle_key",) if "settle_key" in have else ()))   # settle_key: the four-sport table's own column

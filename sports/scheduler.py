@@ -679,6 +679,14 @@ def default_jobs():
             argv=_py("-m", "sports.new_sports.shadow"), every_s=300,
             timeout_s=180, flag="SCOUT_NEW_SPORTS_SHADOW", cap_mb=320,
             cls=LIGHT, prio=8, locks=("new-sports-shadow",))
+    # ns-member-1: the persisted member snapshot per new sport (sports/new_sports/member.py) from the shadow forecast receipts
+    # and the current offers. Default OFF; the child refuses to write unless SCOUT_NEWSPORT_MEMBER_SNAPSHOT=1. Reads
+    # forecast-receipts.db and the offer files read-only (no history store, no forecasting); bounded 2,000 rows / 8 MB per sport.
+    if os.environ.get("SCOUT_NEWSPORT_MEMBER_SNAPSHOT", "0") == "1":
+        J["new-sports-member"] = dict(
+            argv=_py("-m", "sports.new_sports.member"), every_s=60,
+            timeout_s=90, flag="SCOUT_NEWSPORT_MEMBER_SNAPSHOT", cap_mb=120,
+            cls=LIGHT, prio=6, locks=("new-sports-member",))
     scale, two = cap_scale(), max_heavy() >= 2
     for name, spec in J.items():
         key = "SPORTS_JOB_" + name.upper().replace("-", "_")

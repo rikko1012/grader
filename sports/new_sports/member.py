@@ -1,0 +1,673 @@
+"""ns-member-1: the persisted member snapshot of each hidden new sport (WNBA, CBB, CFB, MLB, NHL, Valorant, CoD), and the
+read-only member routes over it. Plumbing only: every switch below is default OFF and nothing here grades or forecasts.
+
+SWITCHES (exact names; "1" = on, anything else = off; read per call)
+  SCOUT_NEWSPORT_MEMBER_SNAPSHOT     sports service: the background builder (python -m sports.new_sports.member, scheduler job
+                                     new-sports-member). Off -> {"status": "disabled"} and NOTHING is written.
+  SCOUT_NEWSPORT_MEMBER_<SPORT>      SPORT in WNBA CBB CFB MLB NHL VALORANT COD. Set on BOTH services: the web shows the tab /
+                                     answers its routes only with it on (workspace_newsports.py); here the board and validate
+                                     routes answer that sport only with it on. Off -> exactly the answer of an unknown sport.
+  The route family (board / validate / settle) is registered in sports/web.py ROUTES only while the snapshot switch or any
+  sport switch is on; all off -> every one of these paths is the service's own unknown route (404 {"error": "not found"}).
+
+THE SNAPSHOT (<root>/<sport>/member-snapshot.json, written atomically: temp file, fsync, os.replace)
+  Built ONLY by the background job from (a) the sport's current offer snapshots (offers.json, underdog-offers.json; file and
+  per-offer quote at most QUOTE_MAX_AGE_S old, start in the future) and (b) the shadow forecast receipts
+  (forecast-receipts.db, written by sports.new_sports.shadow). A request never builds, fits or forecasts: it reads this file.
+  One row per offer that joins EXACTLY one ok forecast receipt of the current model:
+    sport, platform, offer id, stat, scope, line, start, offer revision, variant, offered sides (with payouts), provider
+    event / player ids  ==  the receipt's quote;  receipt version / ARTIFACT_SHA256 == sports.new_sports.forecast's;
+    observed + prospective + wall clock;  settle.identity_problem(offer, receipt identity) is None (the proof is bound to this
+    offer's provider ids and start, pregame);  outcome probabilities finite and summing to 1.
+  Each row carries the join: offer revision, identity proof (sha256 + source event / player ids), forecast receipt id,
+  model version, ARTIFACT_SHA256, protocol id + sha256, quote observed_at + age + fresh, evaluated_at and expires_at
+  (min(start, quote observed_at + QUOTE_MAX_AGE_S)). Bounded: MAX_ROWS rows (soonest start first) and MAX_BYTES encoded.
+  Research history is the receipt's OWN inputs (the exact-stat values the forecast used; esports: one value per series over
+  the scoped maps, only series where every scoped map is present - missing is never zero). No history store is read.
+
+POLICY
+  Each row's letter / stake / slip_ok / side come from gradecore.new_sports_policy.grade for its EXACT cohort (sport,
+  platform, variant, stat, scope, the receipt's model version and model artifact sha256). The routes re-derive the policy at
+  read time (remove only: a row the current policy does not authorise loses its letter, stake and slip_ok). Withheld rows are
+  "Model estimate": no letter, no stake, not slip_ok.
+
+ROUTES (sports/api_newsports.py, MEMBER)
+  /api/sports/newsports/board?sport=       the persisted snapshot (403-free: unknown / off sport = 404 not found; missing,
+                                           unreadable or older than SNAPSHOT_MAX_AGE_S = 503 board_unavailable)
+  /api/sports/newsports/validate?sport=&id=&side=&rev=&line=&variant=   slip-time re-validation of one leg against the current
+                                           snapshot AND the current policy: problems gone / stale / started / expired / moved /
+                                           side / variant / withheld
+  /api/sports/newsports/settle?sport=&ids=  per forecast receipt id, the latest settlement receipt of each offered side
+                                           (sports.new_sports.settle receipts, live + archived via receipt_archive). Append-only:
+                                           a correction is a new receipt; nothing is rewritten here.
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import math
+import os
+import re
+import sqlite3
+import sys
+import threading
+import time
+from contextlib import closing
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+from .catalog import NEW_SPORTS
+
+VERSION = "ns-member-1"
+SCHEMA = "ns-member-snapshot-1"
+SNAPSHOT_ENV = "SCOUT_NEWSPORT_MEMBER_SNAPSHOT"
+SWITCH_PREFIX = "SCOUT_NEWSPORT_MEMBER_"
+SNAPSHOT_NAME = "member-snapshot.json"
+SNAPSHOT_MAX_AGE_S = 180            # the job runs every 60 s; older than this the board is unavailable (never a stale board)
+QUOTE_MAX_AGE_S = 300               # an offer file / quote older than this is not on the board; also each row's expiry
+MAX_ROWS = 2000
+MAX_BYTES = 8 * 1024 * 1024
+RECEIPTS_PER_OFFER = 8              # newest ok receipts read per offer (one indexed query, payloads bounded)
+OFFER_FILE_MAX_BYTES = 16 * 1024 * 1024
+OFFER_ROWS_MAX = 10000
+BUDGET_S = 60.0
+SNAPSHOTS = (("prizepicks", "offers.json"), ("underdog", "underdog-offers.json"))
+VARIANTS = ("standard",)            # the only variants the new-sport collectors keep (offers.prizepicks / underdog.parse)
+SETTLE_IDS_MAX = 40
+HISTORY_MAX = 20
+REPORT = "member-runs.jsonl"
+REPORT_MAX_BYTES = 1024 * 1024
+OUTCOMES = {"win": "win", "loss": "loss", "push": "push", "void": "void"}
+_ID_RE = re.compile(r"^n-[0-9a-f]{24}$")
+_FID_RE = re.compile(r"^nsf-[0-9a-f]{32}$")
+_REV_RE = re.compile(r"^[A-Za-z0-9_.:-]{1,128}$")
+
+
+def switch_name(sport):
+    return SWITCH_PREFIX + str(sport).upper()
+
+
+def member_on(sport, env=None):
+    env = os.environ if env is None else env
+    return sport in NEW_SPORTS and (env.get(switch_name(sport)) or "").strip() == "1"
+
+
+def snapshot_on(env=None):
+    env = os.environ if env is None else env
+    return (env.get(SNAPSHOT_ENV) or "").strip() == "1"
+
+
+def routes_on(env=None):
+    """The member route family exists at all (sports/web.py ROUTES, read at import)."""
+    return snapshot_on(env) or any(member_on(s, env) for s in NEW_SPORTS)
+
+
+def row_id(sport, platform, offer_id):
+    """The member row id: sport-namespaced, so the same provider id in two sports is two rows."""
+    return "n-" + hashlib.sha256(f"{sport}|{platform}|{offer_id}".encode()).hexdigest()[:24]
+
+
+def _instant(v):
+    d = datetime.fromisoformat(str(v).replace("Z", "+00:00"))
+    if d.tzinfo is None:
+        raise ValueError("timezone required")
+    return d.astimezone(timezone.utc)
+
+
+def _iso(d):
+    return d.astimezone(timezone.utc).isoformat()
+
+
+def _num(v):
+    return not isinstance(v, bool) and isinstance(v, (int, float)) and math.isfinite(v)
+
+
+def _canon(x):
+    return json.dumps(x, sort_keys=True, separators=(",", ":"), allow_nan=False)
+
+
+def _default_root():
+    from ..config import DATA_DIR
+    return DATA_DIR / "new_sports"
+
+
+# ---------------------------------------------------------------- inputs
+
+def read_offers(root, sport, now, counts, feeds):
+    """Current offers of one sport: each snapshot file under OFFER_FILE_MAX_BYTES, of this sport, built at most
+    QUOTE_MAX_AGE_S ago. A bad or stale file is a feed state, never an empty board in disguise."""
+    out = []
+    for platform, name in SNAPSHOTS:
+        path = Path(root) / sport / name
+        if not path.exists():
+            continue
+        try:
+            if path.stat().st_size > OFFER_FILE_MAX_BYTES:
+                feeds[platform] = {"state": "failed", "at": None}
+                counts["offers_oversize"] = counts.get("offers_oversize", 0) + 1
+                continue
+            board = json.loads(path.read_text(encoding="utf-8"))
+            if board.get("sport") != sport:
+                raise ValueError("snapshot sport mismatch")
+            built = _instant(board["built_at"])
+            offers = board.get("offers") or []
+            if not isinstance(offers, list) or len(offers) > OFFER_ROWS_MAX:
+                raise ValueError("snapshot row bound")
+        except Exception:                               # noqa: BLE001 - the collector rewrites it every cycle
+            feeds[platform] = {"state": "failed", "at": None}
+            counts["offers_unreadable"] = counts.get("offers_unreadable", 0) + 1
+            continue
+        age = (now - built).total_seconds()
+        feeds[platform] = {"state": "ok" if 0 <= age <= QUOTE_MAX_AGE_S else "stale", "at": _iso(built)}
+        if feeds[platform]["state"] != "ok":
+            counts["offers_stale"] = counts.get("offers_stale", 0) + len(offers)
+            continue
+        out.extend((platform, o) for o in offers if isinstance(o, dict))
+    return out
+
+
+def _offer_ok(sport, platform, o, now, counts):
+    def no(why):
+        counts[why] = counts.get(why, 0) + 1
+        return False
+    if o.get("sport") != sport:
+        return no("cross_sport_offer")
+    if o.get("platform") != platform:
+        return no("platform_mismatch")
+    if o.get("variant") not in VARIANTS:
+        return no("variant_not_member")
+    sides = o.get("sides")
+    if not isinstance(sides, dict) or not sides or any(s not in ("over", "under") for s in sides):
+        return no("sides_unknown")
+    if not o.get("offer_id") or not isinstance(o.get("revision"), str) or not _REV_RE.match(o["revision"]):
+        return no("offer_identity_missing")
+    try:
+        start, seen = _instant(o["start"]), _instant(o["observed_at"])
+    except (KeyError, TypeError, ValueError):
+        return no("offer_time_missing")
+    if start <= now:
+        return no("started")
+    if not 0 <= (now - seen).total_seconds() <= QUOTE_MAX_AGE_S:
+        return no("quote_stale")
+    return True
+
+
+def _receipts_for(con, sport, platform, offer_id):
+    return con.execute("SELECT id, payload FROM forecasts WHERE sport=? AND platform=? AND offer_id=? AND status='ok'"
+                       " ORDER BY forecast_at DESC, rowid DESC LIMIT ?",
+                       (sport, platform, str(offer_id), RECEIPTS_PER_OFFER)).fetchall()
+
+
+def join_problem(offer, r, now):
+    """None when forecast receipt payload `r` is the exact forecast of `offer` under the current model, else the reason."""
+    from . import forecast
+    from .history import number
+    from .settle import identity_problem
+    if r.get("version") != forecast.VERSION or r.get("artifact_sha256") != forecast.ARTIFACT_SHA256:
+        return "other_model"
+    if r.get("availability_mode") != "observed" or r.get("evidence") != "prospective" \
+            or (r.get("shadow") or {}).get("clock") != "wall":
+        return "not_prospective_wall_clock"
+    if r.get("status") != "ok":
+        return "forecast_not_ok"
+    sport = offer["sport"]
+    if r.get("sport") != sport:
+        return "cross_sport_receipt"
+    q = r.get("quote") or {}
+    want = {"platform": offer.get("platform"), "offer_id": str(offer.get("offer_id")), "event_id": offer.get("event_id"),
+            "player_id": offer.get("player_id"), "stat": offer.get("stat"), "scope": offer.get("scope"),
+            "line": number(offer.get("line")), "start": offer.get("start"), "sides": offer.get("sides"),
+            "revision": offer.get("revision"), "variant": offer.get("variant")}
+    if any(q.get(k) != v for k, v in want.items()):
+        return "quote_differs"
+    if (r.get("platform"), r.get("offer_id"), r.get("market"), r.get("period"), r.get("line"), r.get("start_at")) != \
+            (want["platform"], want["offer_id"], want["stat"], want["scope"], want["line"], want["start"]):
+        return "receipt_differs"
+    ident = r.get("identity") or {}
+    if identity_problem(offer, ident):
+        return "identity_not_bound"
+    if r.get("event_id") != ident.get("event_id") or r.get("player_id") != ident.get("player_id"):
+        return "identity_not_bound"
+    try:
+        made = _instant(r["forecast_at"])
+    except (KeyError, TypeError, ValueError):
+        return "malformed_receipt"
+    if not made <= now or made >= _instant(offer["start"]):
+        return "not_prospective_wall_clock"
+    probs = r.get("outcome_probs") or {}
+    ps = [probs.get(k) for k in ("over", "under", "push")]
+    if not all(_num(p) and 0 <= p <= 1 for p in ps) or abs(sum(ps) - 1) > 1e-6 or ps[2] >= 1:
+        return "probabilities_invalid"
+    if not _num(r.get("projection")):
+        return "probabilities_invalid"
+    return None
+
+
+def positions(scope):
+    from .settle import positions as p
+    return p(scope)
+
+
+def history_of(r, line):
+    """(games newest first, windows) from the receipt's own rate inputs. Esports: one value per series, the sum over the
+    scoped map positions, only series where every scoped position is present (NS-REL-2's baseline rule)."""
+    try:
+        scoped = positions(r.get("period"))
+    except ValueError:
+        return [], {}
+    rows = [i for i in (r.get("inputs") or []) if isinstance(i, dict) and "rate" in (i.get("used_for") or ())
+            and _num(i.get("value"))]
+    games = []
+    if scoped is None:
+        seen = set()
+        for i in rows:
+            if i.get("event_id") in seen:
+                continue
+            seen.add(i.get("event_id"))
+            games.append({"event_id": i.get("event_id"), "start": i.get("start"), "value": i["value"]})
+    else:
+        by = {}
+        for i in rows:
+            m = re.fullmatch(r"map(\d)", str(i.get("scope") or ""))
+            if m:
+                by.setdefault(i.get("event_id"), {}).setdefault(int(m[1]), i)
+        for eid, maps in by.items():
+            if all(p in maps for p in scoped):
+                games.append({"event_id": eid, "start": maps[scoped[0]].get("start"),
+                              "value": sum(maps[p]["value"] for p in scoped)})
+    games.sort(key=lambda g: str(g.get("start") or ""), reverse=True)
+    games = games[:HISTORY_MAX]
+
+    def tally(n):
+        w = games[:n]
+        return {"n": len(w), "over": sum(g["value"] > line for g in w), "under": sum(g["value"] < line for g in w),
+                "push": sum(g["value"] == line for g in w)}
+    return games, {f"l{n}": tally(n) for n in (5, 10, 20)}
+
+
+def _policy(sport, offer, r, env):
+    """gradecore.new_sports_policy.grade for this row's exact cohort (the receipt's own model version and artifact)."""
+    from gradecore import new_sports_policy as nsp
+    p = r["outcome_probs"]
+    try:
+        g = nsp.grade(sport, p["over"], p["under"], p["push"], tuple(offer["sides"]), offer["platform"], r["version"],
+                      env=env, variant=offer["variant"], stat=offer["stat"], scope=offer["scope"],
+                      model_artifact_sha256=r["artifact_sha256"])
+    except ValueError:
+        return None
+    return {"policy": g["policy"], "letters": bool(g["letters"]), "letter": g["letter"], "stake_units": g["stake_units"],
+            "slip_ok": bool(g["slip_ok"]), "chosen_side": g["chosen_side"], "chosen_p": g["chosen_p"],
+            "label": g["label"], "chances": g["chances"]}
+
+
+def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_BYTES, budget_s=BUDGET_S, clock=time.monotonic):
+    """-> the snapshot doc of one sport (not written). Pure read of the offer files and the forecast receipts."""
+    if sport not in NEW_SPORTS:
+        raise ValueError("unknown new sport")
+    from gradecore import new_sports_protocol as protocol
+    from . import forecast
+    from .history import number
+    env = os.environ if env is None else env
+    t0 = clock()
+    now = _instant(now) if now is not None else datetime.now(timezone.utc)
+    root = Path(root)
+    counts, feeds = {}, {}
+
+    def count(k, n=1):
+        counts[k] = counts.get(k, 0) + n
+    offers = [(p, o) for p, o in read_offers(root, sport, now, counts, feeds) if _offer_ok(sport, p, o, now, counts)]
+    offers.sort(key=lambda po: (str(po[1]["start"]), str(po[1]["platform"]), str(po[1]["offer_id"])))
+    if len(offers) > max_rows:
+        count("over_row_cap", len(offers) - max_rows)
+        offers = offers[:max_rows]
+    rows, seen = [], set()
+    fpath = root / forecast.DB_NAME
+    con = None
+    if fpath.exists():
+        con = sqlite3.connect(fpath.resolve().as_uri() + "?mode=ro", uri=True, timeout=5)
+    try:
+        for platform, o in offers:
+            if clock() - t0 > budget_s:
+                count("not_examined_budget")
+                continue
+            rid = row_id(sport, platform, o["offer_id"])
+            if rid in seen:
+                count("duplicate_offer")
+                continue
+            seen.add(rid)
+            if con is None:
+                count("no_forecast_receipts")
+                continue
+            chosen, why = None, "no_forecast"
+            for fid, payload in _receipts_for(con, sport, platform, o["offer_id"]):
+                try:
+                    r = json.loads(payload)
+                except ValueError:
+                    why = "malformed_receipt"
+                    continue
+                why = join_problem(o, r, now)
+                if why is None:
+                    chosen = (fid, r)
+                    break
+            if chosen is None:
+                count(why)
+                continue
+            fid, r = chosen
+            line = number(o["line"])
+            pol = _policy(sport, o, r, env)
+            if pol is None:
+                count("probabilities_invalid")
+                continue
+            games, windows = history_of(r, line)
+            ident = r["identity"]
+            seen_at = _instant(o["observed_at"])
+            expires = min(_instant(o["start"]), seen_at + timedelta(seconds=QUOTE_MAX_AGE_S))
+            probs = r["outcome_probs"]
+            rows.append({
+                "row_id": rid,
+                "offer": {k: o.get(k) for k in ("sport", "platform", "offer_id", "event_id", "player_id", "player", "role",
+                                                 "team", "team_name", "teams", "opponent", "match", "stat", "label", "scope",
+                                                 "line", "variant", "start", "sides", "revision", "observed_at")},
+                "forecast": {"id": fid, "version": r["version"], "artifact_sha256": r["artifact_sha256"],
+                             "forecast_at": r["forecast_at"], "captured_at": r.get("captured_at"),
+                             "p_over": probs["over"], "p_under": probs["under"], "p_push": probs["push"],
+                             "projection": r["projection"], "quote_hash": r.get("quote_hash"),
+                             "sample": len([i for i in r.get("inputs") or [] if "rate" in (i.get("used_for") or ())])},
+                "identity": {"event_id": ident["event_id"], "player_id": ident["player_id"], "source": ident.get("source"),
+                             "checked_at": ident.get("checked_at"),
+                             "proof_sha256": hashlib.sha256(_canon(ident).encode()).hexdigest()},
+                "join": {"offer_revision": o["revision"], "forecast_receipt_id": fid, "model_version": r["version"],
+                         "artifact_sha256": r["artifact_sha256"], "protocol": protocol.PROTOCOL,
+                         "protocol_sha256": protocol.PROTOCOL_SHA256, "quote_observed_at": o["observed_at"],
+                         "quote_age_s": round((now - seen_at).total_seconds(), 1),
+                         "quote_fresh": True, "evaluated_at": _iso(now), "expires_at": _iso(expires)},
+                "policy": pol,
+                "history": {"games": games, "windows": windows,
+                            "avg": (sum(g["value"] for g in games[:10]) / len(games[:10])) if games else None},
+            })
+    finally:
+        if con is not None:
+            con.close()
+    doc = {"schema": SCHEMA, "version": VERSION, "sport": sport, "built_at": _iso(now),
+           "expires_at": _iso(now + timedelta(seconds=SNAPSHOT_MAX_AGE_S)),
+           "model": {"version": forecast.VERSION, "artifact_sha256": forecast.ARTIFACT_SHA256},
+           "protocol": {"id": protocol.PROTOCOL, "sha256": protocol.PROTOCOL_SHA256}, "feeds": feeds,
+           "counts": counts, "rows": rows}
+    while rows and len(_canon(doc).encode()) > max_bytes:        # bounded bytes: the latest starts leave first, counted
+        drop = max(1, len(rows) // 10)
+        del rows[-drop:]
+        count("over_byte_cap", drop)
+    counts["rows"] = len(rows)
+    return doc
+
+
+def write(path, doc):
+    """Atomic: a reader sees the old file or the new one, never a part."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + f".{os.getpid()}.{threading.get_ident()}.tmp")
+    data = _canon(doc).encode("utf-8")
+    try:
+        with open(tmp, "wb") as f:
+            f.write(data)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, path)
+    finally:
+        if tmp.exists():
+            tmp.unlink()
+    try:                                                # POSIX: persist the rename (Windows cannot open a directory)
+        fd = os.open(str(path.parent), os.O_RDONLY)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+    except OSError:
+        pass
+    return len(data)
+
+
+def run(root=None, *, now=None, env=None, sports=None, **kw):
+    """One background pass over the sports. Switch off -> {"status": "disabled"}, nothing created or written."""
+    env = os.environ if env is None else env
+    if not snapshot_on(env):
+        return {"job": VERSION, "status": "disabled"}
+    root = Path(root) if root is not None else _default_root()
+    report = {"job": VERSION, "status": "ok", "sports": {}}
+    for sport in sports or NEW_SPORTS:
+        if not (root / sport).is_dir():
+            report["sports"][sport] = {"status": "no_data"}
+            continue
+        try:
+            doc = build(root, sport, now=now, env=env, **kw)
+            n = write(root / sport / SNAPSHOT_NAME, doc)
+            report["sports"][sport] = {"status": "ok", "rows": len(doc["rows"]), "bytes": n, "counts": doc["counts"]}
+        except Exception as exc:                        # noqa: BLE001 - one sport never stops the others
+            report["status"] = "error"
+            report["sports"][sport] = {"status": "error", "error": type(exc).__name__, "message": str(exc)[:200]}
+    try:
+        path = root / REPORT
+        if path.exists() and path.stat().st_size > REPORT_MAX_BYTES:
+            path.replace(path.with_suffix(".jsonl.1"))
+        with open(path, "a", encoding="utf-8") as f:
+            f.write(json.dumps(report, sort_keys=True) + "\n")
+    except OSError:
+        pass
+    return report
+
+
+# ---------------------------------------------------------------- readers (requests: read only)
+
+_READ = {}
+_READ_LOCK = threading.Lock()
+
+
+def read_snapshot(root, sport, now=None):
+    """The persisted snapshot doc, or None when missing / unreadable / not this sport / older than SNAPSHOT_MAX_AGE_S.
+    Parsed once per file version (path, mtime, size)."""
+    path = Path(root) / sport / SNAPSHOT_NAME
+    try:
+        st = path.stat()
+    except OSError:
+        return None
+    key = (str(path), st.st_mtime_ns, st.st_size)
+    with _READ_LOCK:
+        hit = _READ.get(sport)
+    if hit is not None and hit[0] == key:
+        doc = hit[1]
+    else:
+        try:
+            doc = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+        with _READ_LOCK:
+            _READ[sport] = (key, doc)
+    if not isinstance(doc, dict) or doc.get("schema") != SCHEMA or doc.get("sport") != sport:
+        return None
+    now = now or datetime.now(timezone.utc)
+    try:
+        age = (now - _instant(doc["built_at"])).total_seconds()
+    except (KeyError, TypeError, ValueError):
+        return None
+    if not 0 <= age <= SNAPSHOT_MAX_AGE_S:
+        return None
+    return doc
+
+
+def _withheld(pol):
+    return dict(pol, letters=False, letter=None, stake_units=0.0, slip_ok=False, chosen_side=None, chosen_p=None,
+                label="Model estimate")
+
+
+def regate(doc, env=None):
+    """A copy whose rows keep a letter / stake / slip_ok only where the CURRENT policy still authorises that row's exact
+    cohort (remove only: nothing is ever added here)."""
+    from gradecore import new_sports_policy as nsp
+    env = os.environ if env is None else env
+    memo, rows = {}, []
+    for row in doc.get("rows") or []:
+        pol = row.get("policy") or {}
+        if pol.get("letters"):
+            o, f = row["offer"], row["forecast"]
+            k = (doc["sport"], o["platform"], o["variant"], o["stat"], o["scope"], f["version"], f["artifact_sha256"])
+            if k not in memo:
+                memo[k] = nsp.status(k[0], k[5], env, platform=k[1], variant=k[2], stat=k[3], scope=k[4],
+                                     model_artifact_sha256=k[6])["letters"]
+            if not memo[k]:
+                row = dict(row, policy=_withheld(pol))
+        rows.append(row)
+    return dict(doc, rows=rows)
+
+
+_BOARD = {}
+
+
+def board(root, sport, env=None, now=None):
+    """(status, body). The encoded member board of one sport, re-encoded only when the file or the policy state changes."""
+    env = os.environ if env is None else env
+    if not member_on(sport, env):
+        return 404, {"error": "not found"}
+    doc = read_snapshot(root, sport, now)
+    if doc is None:
+        return 503, {"error": "board_unavailable"}
+    from gradecore import new_sports_policy as nsp
+    art = (env.get(nsp.ARTIFACT_ENV) or "").strip()
+    if art:
+        nsp.load(art)                                   # stat per call (re-read when the file changes): the key below follows it
+    key = (doc["built_at"], id(doc), art, nsp._cache.get("key") if art else None)
+    hit = _BOARD.get(sport)
+    if hit is not None and hit[0] == key:
+        return 200, hit[1]
+    body = _canon(regate(doc, env)).encode("utf-8")
+    _BOARD[sport] = (key, body)
+    return 200, body
+
+
+def _find(doc, rid):
+    for row in doc.get("rows") or []:
+        if row.get("row_id") == rid:
+            return row
+    return None
+
+
+def validate(root, sport, q, env=None, now=None):
+    """Slip-time re-validation of one leg against the current snapshot and the current policy. -> (status, body)."""
+    env = os.environ if env is None else env
+    if not member_on(sport, env):
+        return 404, {"error": "not found"}
+    rid, side = q.get("id"), q.get("side")
+    if not isinstance(rid, str) or not _ID_RE.match(rid) or side not in ("over", "under"):
+        return 400, {"error": "bad leg"}
+    now = now or datetime.now(timezone.utc)
+    doc = read_snapshot(root, sport, now)
+    if doc is None:
+        return 200, {"ok": False, "problems": ["stale"], "current": None}
+    row = _find(doc, rid)
+    if row is None or (row.get("offer") or {}).get("sport") != sport:
+        return 200, {"ok": False, "problems": ["gone"], "current": None}
+    o, j = row["offer"], row["join"]
+    problems = []
+    if _instant(o["start"]) <= now:
+        problems.append("started")
+    if _instant(j["expires_at"]) <= now:
+        problems.append("expired")
+    try:
+        line = float(q.get("line"))
+    except (TypeError, ValueError):
+        line = None
+    if q.get("rev") != o["revision"] or line is None or line != float(o["line"]):
+        problems.append("moved")
+    if side not in (o.get("sides") or {}):
+        problems.append("side")
+    if (q.get("variant") not in (None, "") and q.get("variant") != o["variant"]) or o["variant"] not in VARIANTS:
+        problems.append("variant")
+    pol = _policy(sport, o, {"outcome_probs": {"over": row["forecast"]["p_over"], "under": row["forecast"]["p_under"],
+                                               "push": row["forecast"]["p_push"]},
+                             "version": row["forecast"]["version"], "artifact_sha256": row["forecast"]["artifact_sha256"]},
+                  env)
+    stored = row.get("policy") or {}
+    if pol is None or not pol["slip_ok"] or not stored.get("slip_ok") or pol["letter"] != stored.get("letter") \
+            or pol["chosen_side"] != stored.get("chosen_side"):
+        problems.append("withheld")
+    return 200, {"ok": not problems, "problems": problems,
+                 "current": {"row_id": rid, "rev": o["revision"], "line": o["line"], "variant": o["variant"],
+                             "sides": sorted(o.get("sides") or {}), "forecast_id": row["forecast"]["id"],
+                             "letter": pol["letter"] if pol else None, "slip_ok": bool(pol and pol["slip_ok"]),
+                             "chosen_side": pol["chosen_side"] if pol else None, "expires_at": j["expires_at"]}}
+
+
+def _forecast_by_id(path, fid):
+    """The forecast receipt payload of id `fid`, live first, then the sealed archive (receipt_archive read-through)."""
+    from . import receipt_archive
+    path = Path(path)
+    if not path.exists():
+        return None
+    with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=5)) as con:
+        con.execute("BEGIN")
+        try:
+            row = con.execute("SELECT payload FROM forecasts WHERE id=?", (fid,)).fetchone()
+            if row is None:
+                found = receipt_archive._lookup(con, receipt_archive._root_of(path), "forecasts", "payload", "id=?", (fid,))
+                row = found[0] if found else None
+        finally:
+            con.rollback()
+    return json.loads(row[0]) if row else None
+
+
+def settle_answers(root, sport, ids):
+    """{forecast id: {"line", "sides": {side: latest settlement receipt summary}}} for decided sides only. Each settlement
+    receipt must be of the forecast's own sport, platform, offer, line and resolved event / player."""
+    from . import forecast, settle
+    from .history import number
+    root = Path(root)
+    fpath, spath = root / forecast.DB_NAME, root / settle.DB_NAME
+    out = {}
+    for fid in ids:
+        r = _forecast_by_id(fpath, fid)
+        if not r or r.get("sport") != sport or r.get("status") != "ok":
+            continue
+        ident = r.get("identity") or {}
+        line = number(r.get("line"))
+        sides = {}
+        for side in sorted(((r.get("quote") or {}).get("sides") or {})):
+            key = settle.offer_key({"sport": sport, "platform": r["platform"], "offer_id": str(r["offer_id"]),
+                                    "side": side, "line": line})
+            chain = settle.history_of(spath, key)
+            if not chain:
+                continue
+            last = chain[-1]
+            if last.get("status") not in OUTCOMES or last.get("event_id") != ident.get("event_id") \
+                    or last.get("player_id") != ident.get("player_id") or last.get("sport") != sport:
+                continue
+            sides[side] = {"status": last["status"], "value": last.get("value"), "outcome": last.get("outcome"),
+                           "receipt_id": last.get("id"), "seq": last.get("seq"), "settled_at": last.get("settled_at")}
+        if sides:
+            out[fid] = {"line": line, "sides": sides}
+    return out
+
+
+def settle_route(root, sport, q):
+    if sport not in NEW_SPORTS:
+        return 404, {"error": "not found"}
+    ids = [x for x in (q.get("ids") or "").split(",") if x]
+    if not ids or len(ids) > SETTLE_IDS_MAX or any(not _FID_RE.match(x) for x in ids):
+        return 400, {"error": "bad ids"}
+    return 200, {"sport": sport, "results": settle_answers(root, sport, list(dict.fromkeys(ids)))}
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(prog="python -m sports.new_sports.member")
+    p.add_argument("--root", type=Path, default=None)
+    p.add_argument("--sport", choices=NEW_SPORTS, action="append")
+    a = p.parse_args(argv)
+    if not snapshot_on():
+        print(json.dumps({"job": VERSION, "status": "disabled"}))
+        return 0
+    report = run(a.root, sports=a.sport)
+    print(json.dumps(report, sort_keys=True))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

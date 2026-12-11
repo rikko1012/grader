@@ -33,6 +33,9 @@ def test_cs2_and_lol_import_no_sports():
             continue
         if p.name == "server.py":                        # the one flag-guarded hook: test_isolation_server.py proves
             continue                                     # the import sits only inside Handler._sports_route
+        if p.name == "test_workspace_newsports_1211.py":   # ns-member-1 contract test: drives the web adapter against the REAL
+            continue                                     # sports member routes in one process (it asserts workspace_newsports.py
+                                                         # and workspace_api.py themselves import no sports module)
         assert "sports" not in _imports(p), f"{p.relative_to(ROOT)} imports sports"
 
 

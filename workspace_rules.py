@@ -44,9 +44,14 @@ EV_NOT_VALIDATED = {"lol": "LoL chances have no settled record at real lines yet
                     "nfl": "Grader rates EV only on chances that passed its settled-results check; NFL chances have not.",
                     "soccer": "Grader rates EV only on chances that passed its settled-results check; soccer chances have not.",
                     "tennis": "Grader rates EV only on chances that passed its settled-results check; tennis chances have not.",
-                    "dota": "Grader rates EV only on chances that passed its settled-results check; Dota 2 chances have not."}
+                    "dota": "Grader rates EV only on chances that passed its settled-results check; Dota 2 chances have not.",
+                    # ns-member-1: the hidden new sports (workspace_newsports) are never EV-rated
+                    **{s: f"Grader rates EV only on chances that passed its settled-results check; {w} chances have not."
+                       for s, w in (("wnba", "WNBA"), ("cbb", "CBB"), ("cfb", "CFB"), ("mlb", "MLB"), ("nhl", "NHL"),
+                                    ("valorant", "Valorant"), ("cod", "CoD"))}}
 
-SPORT = {"cs2": "CS2", "lol": "LoL", "nba": "NBA", "nfl": "NFL", "soccer": "Soccer", "tennis": "Tennis", "dota": "Dota 2"}
+SPORT = {"cs2": "CS2", "lol": "LoL", "nba": "NBA", "nfl": "NFL", "soccer": "Soccer", "tennis": "Tennis", "dota": "Dota 2",
+         "wnba": "WNBA", "cbb": "CBB", "cfb": "CFB", "mlb": "MLB", "nhl": "NHL", "valorant": "Valorant", "cod": "CoD"}
 LABEL = {"prizepicks": "PrizePicks", "underdog": "Underdog"}
 STATUS_VALID, STATUS_REFUSED, STATUS_NOT_PUBLISHED = "valid", "refused", "not_published"
 CHECK_COMBINATION = 3                   # index in the five member checks
