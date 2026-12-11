@@ -641,6 +641,19 @@ def admission(reserve):
     return membudget.worker_headroom(membudget.process_memory(), reserve_mb=reserve)
 
 
+def pass_ok_at(st, prev):
+    """es-stale-1211: the time of the last SUCCESSFUL pass (finished, neither failed nor refused), carried unchanged across failed /
+    refused passes - finished_at is stamped on those too, so it is not a success time. A pass killed by PASS_TIMEOUT writes nothing,
+    so the carried time stays. The member display stops using forecasts once this is too old (dota_estimates / esports_stale)."""
+    if not st.get('failed') and not st.get('refused'):
+        return st.get('finished_at')
+    prev = prev if isinstance(prev, dict) else {}
+    if 'ok_at' in prev:
+        return prev.get('ok_at')
+    # a status written before ok_at existed: its finished_at was a success only when it neither failed nor was refused
+    return prev.get('finished_at') if prev.get('finished_at') and not prev.get('failed') and not prev.get('refused') else None
+
+
 def run_pass(read_maps_fn=None, read_fixtures_fn=None, now_fn=None, read_lh_fn=None):
     """One forecast pass (the child process). Returns the pass status (also written to pass_status.json). Holds pass.lock for
     its whole run: a second pass (an orphan left by a restarted worker, or a duplicate) is refused, never run beside it."""
@@ -663,6 +676,7 @@ def run_pass(read_maps_fn=None, read_fixtures_fn=None, now_fn=None, read_lh_fn=N
         st['wall_s'] = round(time.time() - t0, 1)
         st['rss_mb'], st['peak_rss_mb'] = rss_mb()
         st['finished_at'] = now_iso()
+        st['ok_at'] = pass_ok_at(st, _read_json(cap.journal_dir() / 'pass_status.json'))
         st = json.loads(json.dumps(st, default=lambda x: dict(x) if isinstance(x, Counter) else str(x)))
         _write_json(cap.journal_dir() / 'pass_status.json', st)
         return st

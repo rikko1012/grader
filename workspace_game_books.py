@@ -2,6 +2,8 @@
 import json
 import math
 from datetime import datetime, timezone
+
+import esports_stale
 from gradecore import winner
 
 
@@ -132,6 +134,15 @@ def moneylines(srv, league):
                 doc = json.loads((srv.LOL_CENTER / "moneylines.json").read_bytes())
             except FileNotFoundError:
                 return 200, b'{"league":"lol","pending":true,"games":[]}'
+            # es-stale-1211: the document's own observed_at (the Polymarket read time - never the file time, never refreshed) older
+            # than esports_stale.LOL_MONEYLINE_MAX_AGE_S, or missing: no game is offered; observed_at stays as it is. A game
+            # that has started is never offered either (its price is no longer pre-match).
+            now_ts = esports_stale.clock()
+            if not esports_stale.fresh(doc.get("observed_at"), esports_stale.LOL_MONEYLINE_MAX_AGE_S, now_ts):
+                doc["games"] = []
+            else:
+                doc["games"] = [g for g in doc.get("games") or []
+                                if (esports_stale.ts(g.get("start")) or 0) > now_ts]
             for game in doc["games"]:
                 game["pick"] = winner.game_pick(game, game.get("winner_matchup"))
             return 200, json.dumps(doc, separators=(",", ":")).encode()

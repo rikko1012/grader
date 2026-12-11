@@ -199,7 +199,10 @@ def test_worker_step_switch_and_error_is_logged(wcon, monkeypatch):
     r = worker.lc1_autofit(wcon, now=_at(9), run=bad)
     assert r["code"] == 1 and "boom" in r["error"]
     assert cal.read_log(cal.log_path())[-1]["action"] == "error"
-    assert worker.lc1_autofit(wcon, now=_at(10), run=bad) is None                     # one attempt per day
+    # es-stale-1211 (deliberate contract change): a failed run no longer ends the day - it is retried after AUTOFIT_RETRY_S, doubling,
+    # at most AUTOFIT_MAX_TRIES a day (tests/test_esports_stale_1211.py covers the backoff, the timeout and the no-second-fit rule)
+    assert worker.lc1_autofit(wcon, now=_at(9).replace(minute=20), run=bad) is None   # waits its 30 min
+    assert worker.lc1_autofit(wcon, now=_at(10), run=bad)["code"] == 1 and len(bad.calls) == 2
 
 
 def test_worker_calls_the_step_right_after_settlement():

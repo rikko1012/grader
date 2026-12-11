@@ -189,14 +189,26 @@ def _write(name, obj):
 
 
 AUTOFIT_TIMEOUT_S = 900
+# es-stale-1211: the day is stamped only after a run SUCCEEDS (exit 0, or a skip because nothing new settled). A failed or timed-out
+# run is retried AUTOFIT_RETRY_S later, doubling (30 min, then 60 min), at most AUTOFIT_MAX_TRIES a UTC day. Each try is recorded
+# in meta BEFORE its child starts, so a worker that dies mid-fit still uses up that try (never an unbounded retry loop). A second
+# fit on the same settlements never happens: the child itself skips when the stored signature equals the last completed run's.
+AUTOFIT_RETRY_S = 1800
+AUTOFIT_MAX_TRIES = 3
 REPO = __import__("pathlib").Path(__file__).resolve().parents[2]
+
+
+def _lc1_error(cal, today, out, why):
+    cal.append_log(cal.log_path(), [{"date": today, "at": out["at"], "market": "*", "action": "error", "why": why[-300:]}])
+    return out
 
 
 def lc1_autofit(con, now=None, run=None):
     """A16 1: once per UTC day (first cycle at or after cal.AUTOFIT_HOUR), right after settlement, the A14 lc-1 decision.
     Nothing new settled -> one skip line, no child. Otherwise `python -m lol.cal autofit` runs as a child process (numpy and the
-    fit never enter this worker's memory), single-threaded, bounded by AUTOFIT_TIMEOUT_S. One attempt per day, success or not.
-    -> summary dict, or None when not due / disabled."""
+    fit never enter this worker's memory), single-threaded, bounded by AUTOFIT_TIMEOUT_S. Done for the day only on success; a failed
+    or timed-out run is retried with bounded backoff (AUTOFIT_RETRY_S, AUTOFIT_MAX_TRIES). -> summary dict, or None when not due /
+    disabled / waiting for its retry."""
     import subprocess
     from datetime import datetime, timezone
     from .. import cal
@@ -206,22 +218,42 @@ def lc1_autofit(con, now=None, run=None):
     today = now.strftime("%Y-%m-%d")
     if now.hour < cal.AUTOFIT_HOUR or store.get_meta(con, "lc1_autofit_day") == today:
         return None
-    store.set_meta(con, "lc1_autofit_day", today)
+    tries = store.get_meta(con, "lc1_autofit_try")
+    if not isinstance(tries, dict) or tries.get("day") != today:
+        tries = {"day": today, "n": 0, "next": None}
+    if tries["n"] >= AUTOFIT_MAX_TRIES or (tries.get("next") and now.timestamp() < tries["next"]):
+        return None
+    tries = dict(tries, n=tries["n"] + 1, next=now.timestamp() + AUTOFIT_RETRY_S * 2 ** tries["n"])
+    store.set_meta(con, "lc1_autofit_try", tries)
     con.commit()
+    retry = {"try": tries["n"], "retry_at": store.now_iso(tries["next"]) if tries["n"] < AUTOFIT_MAX_TRIES else None}
+
+    def done():
+        store.set_meta(con, "lc1_autofit_day", today)
+        con.commit()
     sig = cal.settle_signature(con)
     if cal.skip_if_unchanged(sig, today):
+        done()
         return {"at": store.now_iso(), "skipped": True, "signature": sig}
     env = dict(os.environ, OPENBLAS_NUM_THREADS="1", OMP_NUM_THREADS="1", MKL_NUM_THREADS="1")
     run = run or subprocess.run
     t0 = time.time()
-    r = run([sys.executable, "-m", "lol.cal", "autofit", "--db", str(store.db_path())], cwd=str(REPO), env=env,
-            capture_output=True, text=True, timeout=AUTOFIT_TIMEOUT_S)
+    try:
+        r = run([sys.executable, "-m", "lol.cal", "autofit", "--db", str(store.db_path())], cwd=str(REPO), env=env,
+                capture_output=True, text=True, timeout=AUTOFIT_TIMEOUT_S)
+    except subprocess.TimeoutExpired:
+        out = dict({"at": store.now_iso(), "seconds": round(time.time() - t0, 1), "code": None,
+                    "error": f"timeout after {AUTOFIT_TIMEOUT_S} s"}, **retry)
+        return _lc1_error(cal, today, out, f"autofit timeout after {AUTOFIT_TIMEOUT_S} s")
+    except Exception as e:                              # the child could not be started: a failed try like any other
+        out = dict({"at": store.now_iso(), "seconds": round(time.time() - t0, 1), "code": None,
+                    "error": f"{type(e).__name__}: {str(e)[:300]}"}, **retry)
+        return _lc1_error(cal, today, out, f"autofit not started: {type(e).__name__}")
     out = {"at": store.now_iso(), "seconds": round(time.time() - t0, 1), "code": r.returncode}
     if r.returncode != 0:
-        out["error"] = (r.stderr or "")[-400:]
-        cal.append_log(cal.log_path(), [{"date": today, "at": out["at"], "market": "*", "action": "error",
-                                         "why": f"autofit exit {r.returncode}: {(r.stderr or '').strip()[-200:]}"}])
-        return out
+        out.update(error=(r.stderr or "")[-400:], **retry)
+        return _lc1_error(cal, today, out, f"autofit exit {r.returncode}: {(r.stderr or '').strip()[-200:]}")
+    done()                                              # exit 0: the child completed (its own state file is written)
     try:
         res = json.loads((r.stdout or "").strip().splitlines()[-1])
     except (ValueError, IndexError):
@@ -364,6 +396,59 @@ def mark_rebuild_on_code_change(con):
     return False
 
 
+# es-stale-1211: a failed export (the local history rewrite raising, or its Postgres mirror not written) used to wait for the next
+# source change - the build had already cleared 'dirty', so nothing asked for it again. A successful build now records a durable
+# 'export_pending' (meta, survives a worker restart); the export runs right after the build and, on failure, alone again after
+# EXPORT_RETRY_S, doubling per failure up to BUILD_EVERY_S (5, 10, 20, then every 30 min - never more often than a build could
+# have run it before). The build is not repeated for it. A success clears the flag; 'last_export' keeps its true time.
+EXPORT_RETRY_S = 300
+
+
+def build_window(con, build, coverage):
+    """One build window: the canonical build, then the coverage report (own stage), then the export is due."""
+    try:
+        with stage("build"):
+            STATE["build"] = build.build(con)
+    except Exception as e:
+        _err("build", e)
+        _rollback(con)
+        return False
+    _step(con, "coverage", lambda: _write("coverage.json", coverage.refresh(con)))
+    store.set_meta(con, "export_pending", {"since": store.now_iso(), "tries": 0, "next": 0})
+    con.commit()
+    return True
+
+
+def export_step(con, export, now=None):
+    """The pending export when it is due -> its counts, or None (nothing pending / not due / failed: retried later)."""
+    now = time.time() if now is None else now
+    p = store.get_meta(con, "export_pending")
+    if not isinstance(p, dict) or now < (p.get("next") or 0):
+        return None
+    err = None
+    try:
+        with stage("export"):
+            counts = export.export(con)
+        STATE["export"] = counts
+        pg = counts.get("postgres") if isinstance(counts, dict) else None
+        if isinstance(pg, dict) and pg.get("ok") is False:
+            err = f"postgres mirror: {pg.get('error') or 'row counts differ'}"[:300]
+    except Exception as e:
+        _err("export", e)
+        _rollback(con)
+        counts, err = None, f"{type(e).__name__}: {str(e)[:200]}"
+    if err is None:
+        store.set_meta(con, "export_pending", None)
+        con.commit()
+        return counts
+    n = int(p.get("tries") or 0) + 1
+    store.set_meta(con, "export_pending", dict(p, tries=n, last_error=err, last_try=store.now_iso(now),
+                                               next=now + min(BUILD_EVERY_S, EXPORT_RETRY_S * 2 ** (n - 1))))
+    con.commit()
+    STATE["export_pending"] = store.get_meta(con, "export_pending")
+    return None
+
+
 def build_loop():
     """When any source changed: the canonical build, the coverage report and the export to the one LoL history (at
     most every BUILD_EVERY_S, the first after 5 min). Every LINK_EVERY_S: offer -> series / player links, the pre-match
@@ -391,16 +476,9 @@ def build_loop():
                 # audit 12: an attempt always advances the clock - a failing build is retried at the next build window,
                 # never every minute - and the links / forecasts / board below still run on the last good build
                 t_build, t_link = time.time(), 0.0
-                try:
-                    with stage("build"):
-                        STATE["build"] = build.build(con)
-                    with stage("coverage"):
-                        _write("coverage.json", coverage.refresh(con))
-                    with stage("export"):
-                        STATE["export"] = export.export(con)
-                except Exception as e:
-                    _err("build", e)
-                    _rollback(con)
+                build_window(con, build, coverage)
+            # es-stale-1211: the export a build asked for (or its bounded retry) - its own stage, never blocks the loop
+            _step(con, "export_retry", lambda: export_step(con, export))
             if time.time() - t_link > LINK_EVERY_S and store.get_meta(con, "built_at"):
                 t_link = time.time()
                 # each stage on its own: one failing stage never skips settlement, board.json, learning or slips
@@ -430,6 +508,9 @@ def build_loop():
                     except Exception as e:                              # never blocks the board itself
                         _err("slips_member", e)
                         _rollback(con)
+                    # es-stale-1211: the last SUCCESSFUL forecast cycle's own time (STATE keeps it when a cycle fails; None until
+                    # this worker's first cycle succeeds). Members' pages stop acting on rows once it is too old (esports_stale.py).
+                    b["forecasts_at"] = (STATE.get("forecasts") or {}).get("at")
                     _step(con, "board_write", lambda: _write("board.json", b))
                 _step(con, "learning", lambda: _write("learning.json", learning.dashboard(con)))
                 _step(con, "slips_preview", lambda: _write("slips.json", {
@@ -478,7 +559,8 @@ def write_status():
                "last_build": store.get_meta(con, "last_build"), "links": STATE["links"],
                "riot_live_at": store.get_meta(con, "le_live_at"),     # esm-1211: the LoL Esports live read's own stored time
                "last_export": store.get_meta(con, "last_export"), "forecasts": STATE.get("forecasts"), "settled": STATE.get("settled"),
-               "lc1_autofit": STATE.get("lc1_autofit"),
+               "lc1_autofit": STATE.get("lc1_autofit"), "lc1_autofit_try": store.get_meta(con, "lc1_autofit_try"),
+               "export_pending": store.get_meta(con, "export_pending"),
                "history_handoff": STATE.get("handoff"), "last_history_import": store.get_meta(con, "last_handoff"),
                "quarantine": {r[0]: r[1] for r in con.execute(
                    "SELECT kind || ':' || reason, COUNT(*) FROM quarantine WHERE resolved_at IS NULL GROUP BY kind, reason")},

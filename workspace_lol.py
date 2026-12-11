@@ -10,6 +10,7 @@ module only says which side of it the member took. The stake is the member row's
 model's own 0 kept as units_model; ua-1 off: 0 units)."""
 import board_parity
 import card_grade_inputs
+import esports_stale
 import hashlib
 import letter_containment
 import offer_sides
@@ -287,15 +288,19 @@ def _build(srv):
     except OSError:
         raise Down("board.json") from None
     aged = any(f["state"] == "ok" and _ts(f["at"]) is not None and (datetime.now(timezone.utc) - _ts(f["at"])).total_seconds() > QUOTE_MAX_AGE_S for f in _SNAP["feeds"].values())
-    if _SNAP["mtime"] == mt and _SNAP["body"] is not None and not aged:
-        _SNAP["at"] = time.time()
-        return 200, _SNAP["body"]
+    # es-stale-1211: the server's member body (cached bytes) is rebuilt when board.json changes AND when one of its rows stops being
+    # actionable (esports_stale.py): a new body object = a new snapshot, even with board.json unchanged (a stopped worker)
     body = srv.lol_member_board()
     if body is None:
         raise Down("member board")
+    if _SNAP["mtime"] == mt and _SNAP["body"] is not None and not aged and _SNAP.get("src") is body:
+        _SNAP["at"] = time.time()
+        return 200, _SNAP["body"]
     member = json.loads(body)
     raw = {}
-    for r in json.loads(path.read_text(encoding="utf-8")).get("rows") or []:
+    bdoc = json.loads(path.read_text(encoding="utf-8"))
+    fresh_board = {"forecasts_at": bdoc.get("forecasts_at")} if "forecasts_at" in bdoc else {}
+    for r in bdoc.get("rows") or []:
         if r.get("market_key"):
             raw[srv._lol_key(r.get("platform"), r["market_key"])] = {"market_key": r["market_key"], "link": r.get("link") or {}, "fid": (r.get("forecast") or {}).get("id"), "line_id": r.get("line_id"),
                                                                      "fc_line": (r.get("forecast") or {}).get("line"), "market_type": r.get("market_type"), "stat": r.get("stat"), "ud_link": None,
@@ -328,7 +333,8 @@ def _build(srv):
               "eid": rec["event"]["id"], "projection_id": r.get("line_id"), "member": {k: x.get(k) for k in RESEARCH_KEYS},
               "nb": r.get("nb"), "lam": x.get("projection"),     # the saved NB (server side only): another book's line is read from it
               # "Behind the grade" (card_grade_inputs.py, server side only - never in the board body): the saved forecast's own inputs
-              "gi": r.get("gi") or {}, "lean": str(x.get("grade") or "").startswith("Lean")}
+              "gi": r.get("gi") or {}, "lean": str(x.get("grade") or "").startswith("Lean"),
+              "fresh_board": fresh_board}      # es-stale-1211: the board's forecast-cycle time, for check_leg's actionable rule
         lu = _line_usual(r.get("lu"), x, r.get("fid"))
         if lu:
             ix["lu"] = lu                      # lu-1 card block, server side only (never in the board body)
@@ -347,7 +353,7 @@ def _build(srv):
     out = json.dumps({"sport": "lol", "version": None, "board_at": at, "feeds": feeds, "records": records}, default=str, separators=(",", ":")).encode()
     if _SNAP["body"] == out:
         out = _SNAP["body"]
-    _SNAP.update(at=time.time(), mtime=mt, body=out, index=index, props=props, feeds=feeds, series=series, gen=_SNAP["gen"] + 1, ua=_ua_key())
+    _SNAP.update(at=time.time(), mtime=mt, body=out, index=index, props=props, feeds=feeds, series=series, gen=_SNAP["gen"] + 1, ua=_ua_key(), src=body)
     return 200, out
 
 
@@ -421,6 +427,9 @@ def check_leg(srv, leg, now):
     checked = _ts(x["checked"])
     if checked is None or not -60 <= (now - checked).total_seconds() <= QUOTE_MAX_AGE_S:
         problems.append(_pr(1, "stale", "This line has not been re-read in the last 15 minutes.", retry=True))
+    elif not esports_stale.lol_row_fresh(x["checked"], x.get("fresh_board"), esports_stale.clock()):
+        # es-stale-1211: the worker's forecast cycle has not succeeded within its limit - the saved forecast is not re-confirmed
+        problems.append(_pr(1, "forecast_old", "Grader's forecast for this line has not been re-checked recently.", retry=True))
     lock = _ts(x["start"])
     if lock is None:
         problems.append(_pr(0, "start_unknown", "No start time on the feed for this line."))

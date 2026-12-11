@@ -67,6 +67,7 @@ from bo3 import DATA_DIR, prune, storage_report      # the BO3.gg disk cache too
 import cs2_source
 CS2Data = cs2_source.client     # the CS2 data client: HLTV database (CS2_SOURCE=hltv, default) / BO3.gg (=bo3, rollback)
 import letter_containment
+import esports_stale          # es-stale-1211: when an esports row stops being actionable (source / forecast time limits)
 letter_containment.configure(DATA_DIR)              # lc-1: CS2 / LoL letter containment state (display only)
 import esports_cal
 esports_cal.configure(DATA_DIR)                     # ec-1: printed chance = calibrated chance (SCOUT_CAL_CHANCE, display layer)
@@ -2579,7 +2580,10 @@ def lol_public():
     if time.time() - _LOL_PUB["at"] > 15:
         _LOL_PUB.update(at=time.time(), on=(LOL_CENTER / "public.flag").exists())
     return _LOL_PUB["on"]
-_LOL_MEMBER = {"mtime": None, "body": None, "lock": threading.Lock()}   # mtime = (board.json mtime, lc-1 state)
+_LOL_MEMBER = {"mtime": None, "body": None, "lock": threading.Lock(), "until": None}   # mtime = (board.json mtime, lc-1 state)
+# es-stale-1211: "until" = the epoch at which the earliest still-actionable row of the cached body goes stale (esports_stale.py). The
+# body is rebuilt once at that moment (single flight) even when board.json has not changed - the outage case: a stopped worker leaves
+# the file as it was, and its rows must stop being actionable on their own source times.
 LOL_STAKE_NOTE = "0U: LoL stakes start once LoL picks have a settled record at real lines. The grade is the model's grade for this line."
 # ua-1 (owner 2026-11-30 "Every prop, Leans 0.5U"): the stake follows the grade; the worker's own saved stake stays 0 (logs unchanged)
 LOL_UNITS_NOTE = "Stake from the grade: " + units_all.CS2_TABLE_TEXT + ". The grade is the model's grade for this line."
@@ -2597,10 +2601,13 @@ def lol_member_board():
         mt = (path.stat().st_mtime, letter_containment.key("lol"), units_all.key())   # a containment / ua-1 change rebuilds once
     except OSError:
         return None
-    if _LOL_MEMBER["mtime"] == mt and _LOL_MEMBER["body"] is not None:
+    def cached():
+        u = _LOL_MEMBER.get("until")
+        return _LOL_MEMBER["mtime"] == mt and _LOL_MEMBER["body"] is not None and (u is None or esports_stale.clock() < u)
+    if cached():
         return _LOL_MEMBER["body"]
     with _LOL_MEMBER["lock"]:                                   # single flight: concurrent members wait for one rebuild
-        if _LOL_MEMBER["mtime"] == mt and _LOL_MEMBER["body"] is not None:
+        if cached():
             return _LOL_MEMBER["body"]
         return _lol_member_rebuild(path, mt)
 
@@ -2716,6 +2723,7 @@ def _lol_member_rebuild(path, mt):
     except (OSError, ValueError):
         return _LOL_MEMBER["body"]
     rows, label = [], {}
+    now_ts, until, gated = esports_stale.clock(), [], set()             # es-stale-1211: rows whose source / forecast time is too old
     for x in b.get("rows") or []:                               # one match label per series, from both teams' names
         sid = (x.get("link") or {}).get("sid")
         if sid and x.get("team") and x.get("opponent"):
@@ -2757,6 +2765,13 @@ def _lol_member_rebuild(path, mt):
                             units=None, stake_reason=LOL_ONE_SIDED_NOTE.format(one), p_over=None, p_under=None, p_push=None,
                             projection=None, median=None, range80=None, drivers=[], factors=None, model_version=None,
                             forecast_at=None)
+        q_at = x.get("quote_checked_at") or x.get("quote_seen_at")
+        if esports_stale.lol_row_fresh(q_at, b, now_ts):
+            until.append(esports_stale.lol_row_until(q_at, b))
+        else:           # es-stale-1211: kept as research (true times, chances), never actionable: no letter, no stake, no slip leg
+            rows[-1].pop("units_model", None)
+            rows[-1].update(grade=None, units=None)
+            gated.add(rows[-1]["key"])
         if PP_OPEN_LINK and x.get("platform") == "prizepicks":     # the PrizePicks projection id of the CURRENT offer (lineup link)
             rows[-1]["pp_projection_id"] = pplink.projection_id(x.get("line_id"))
         if PP_OPEN_LINK and x.get("platform") == "underdog":       # Underdog's link to this line's market screen (2026-10-29)
@@ -2776,12 +2791,15 @@ def _lol_member_rebuild(path, mt):
                 lt, _ = _lol_line_type(ln.get("platform"), ln.get("odds_type"), ln.get("market"))
                 one = lol_one_sided_label(ln.get("platform"), ln.get("sides"), ln.get("one_sided"))
                 fc = ln.get("projection") is not None and ln.get("current") is not False and not one
+                act = esports_stale.lol_row_fresh(ln.get("checked_at"), b, now_ts)        # es-stale-1211: no letter once stale
+                if act:
+                    until.append(esports_stale.lol_row_until(ln.get("checked_at"), b))
                 lines.append({"platform": LOL_PLATFORM.get(ln.get("platform"), ln.get("platform")), "line_type": lt, "line": ln.get("line"),
                               "sides": _lol_sides(ln.get("platform"), ln.get("sides")), "checked": ln.get("checked_at"),
                               "projection": ln.get("projection") if fc else None, "p_over": ln.get("p_over") if fc else None,
                               "p_under": ln.get("p_under") if fc else None,
                               "p_push": ln.get("p_push") if fc else None,
-                              "grade": ln.get("grade") if fc and _lol_side_offered(ln.get("platform"), ln.get("sides"), ln.get("model_side")) else None,
+                              "grade": ln.get("grade") if fc and act and _lol_side_offered(ln.get("platform"), ln.get("sides"), ln.get("model_side")) else None,
                               "pick_side": ({"over": "Over", "under": "Under"}.get(ln.get("model_side")) if fc else None),
                               **({"one_sided": one} if one else {})})
             lines.sort(key=lambda z: (z["line"] if z["line"] is not None else 1e9, z["platform"]))
@@ -2792,10 +2810,14 @@ def _lol_member_rebuild(path, mt):
                        "start": t.get("start"), "markets": markets})
     tables.sort(key=lambda z: z["start"] or "")
     feeds = {LOL_PLATFORM.get(k, k): v for k, v in (b.get("feeds") or {}).items()}
+    slips = _lol_member_slips(b.get("slips_member") or {})
+    if gated:           # es-stale-1211: a recommended slip with a leg that is no longer actionable is not offered
+        for d in slips.values():
+            d["recommended"] = [s for s in d["recommended"] if not any(lg.get("key") in gated for lg in s.get("legs") or [])]
     doc = {"at": b.get("at"), "feeds": feeds, "rows": rows, "match_tables": tables, "stake_note": lol_stake_note(),
-           "slips": _lol_member_slips(b.get("slips_member") or {})}
+           "slips": slips}
     body = json.dumps(letter_containment.lol_member_doc(doc)).encode()     # lc-1: held letters read Lean (display only)
-    _LOL_MEMBER.update(mtime=mt, body=body)
+    _LOL_MEMBER.update(mtime=mt, body=body, until=min((u for u in until if u is not None), default=None))
     return body
 
 
