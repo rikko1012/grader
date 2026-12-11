@@ -36,7 +36,9 @@ POLICY
   Each row's letter / stake / slip_ok / side come from gradecore.new_sports_policy.grade for its EXACT cohort (sport,
   platform, variant, stat, scope, the receipt's model version and model artifact sha256). The routes re-derive the policy at
   read time (remove only: a row the current policy does not authorise loses its letter, stake and slip_ok). Withheld rows
-  have no letter, no stake and are not slip_ok; the shared policy's sub-threshold "Lean" is withheld too (MEMBER_LETTERS).
+  have no letter, no stake and are not slip_ok. Sub-threshold picks stay "Lean" (shared policy, 0U) like every sport; a line
+  whose MODEL side is not offered (a one-sided line, the model's own chances favouring the missing side - os-3
+  model_side_not_offered) gets no letter and no Lean: "Model estimate", view only, never a slip leg.
 
 ROUTES (sports/api_newsports.py, MEMBER)
   /api/sports/newsports/board?sport=       the persisted snapshot (403-free: unknown / off sport = 404 not found; missing,
@@ -99,7 +101,6 @@ HISTORY_MAX = 20
 REPORT = "member-runs.jsonl"
 STATUS_NAME = "member-status.json"        # per sport, read like capture_health reads quote-status.json (checked_at = epoch s)
 REPORT_MAX_BYTES = 1024 * 1024
-MEMBER_LETTERS = ("A+", "A", "A-", "B+", "B")   # = gradecore.policy.LETTER_CUTS (pinned by a test); never "Lean"
 OUTCOMES = {"win": "win", "loss": "loss", "push": "push", "void": "void"}
 _ID_RE = re.compile(r"^n-[0-9a-f]{24}$")
 _FID_RE = re.compile(r"^nsf-[0-9a-f]{32}$")
@@ -368,12 +369,20 @@ def _policy(sport, offer, r, env):
     out = {"policy": g["policy"], "letters": bool(g["letters"]), "letter": g["letter"], "stake_units": g["stake_units"],
            "slip_ok": bool(g["slip_ok"]), "chosen_side": g["chosen_side"], "chosen_p": g["chosen_p"],
            "label": g["label"], "chances": g["chances"]}
-    # review 2026-12-11: a new-sport member row carries a REAL letter or nothing. The shared policy's sub-threshold "Lean" (0U)
-    # is withheld here: no letter, no stake, not slip-eligible. On a one-sided line it would otherwise make the offered side
-    # slip-eligible at any chance (an Over-only line at 30% Over graded "Lean Over"). Remove only.
-    if out["letter"] not in MEMBER_LETTERS:
+    # review 2026-12-11 (os-3 model_side_not_offered, as offer_sides.classify on every other sport): the shared policy grades
+    # the best OFFERED side, so an Over-only line where the model favours Under reads "Lean Over" at 30%. The model's own side
+    # is the larger of its two decided chances (a tie = no side); when that side is not offered there is no pick on this line:
+    # no letter, no Lean, no stake, never a slip leg. A Lean on the model's own (offered) side stays a Lean. Remove only.
+    if out["letters"] and model_side(p["over"], p["under"]) not in (None, *offer["sides"]):
         out = _withheld(out)
     return out
+
+
+def model_side(p_over, p_under):
+    """The side the model itself favours: the larger chance; a tie (or an unusable pair) = None. = offer_sides.model_side."""
+    if not (_num(p_over) and _num(p_under)):
+        return None
+    return "over" if p_over > p_under else "under" if p_under > p_over else None
 
 
 def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_BYTES, budget_s=BUDGET_S, clock=time.monotonic):

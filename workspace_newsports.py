@@ -22,6 +22,7 @@ import re
 import time
 from datetime import datetime, timezone
 
+import offer_sides
 import workspace_sports as remote
 
 NEW_SPORTS = ("wnba", "cbb", "cfb", "mlb", "nhl", "valorant", "cod")
@@ -40,7 +41,6 @@ MAX_ROWS = 2000
 SETTLE_IDS = 40                     # = member.SETTLE_IDS_MAX
 SETTLE_CALLS = 6
 VARIANTS = ("standard",)
-MEMBER_LETTERS = ("A+", "A", "A-", "B+", "B")   # = member.MEMBER_LETTERS: a real letter or none (never "Lean" on a new sport)
 _FID_RE = re.compile(r"^nsf-[0-9a-f]{32}$")
 _RID_RE = re.compile(r"^n-[0-9a-f]{24}$")
 FULL = {"full_game": "Full game"}
@@ -127,11 +127,15 @@ def _row_problem(row, sport, now):
 
 
 def _graded(row):
-    """(letter, stake, side, p_side, slip_ok) only when the policy authorised this row AND its side is offered; else Nones."""
-    pol, o = row["policy"], row["offer"]
+    """(letter, stake, side, p_side, slip_ok) only when the policy authorised this row, its side is offered AND the model's own
+    side is offered (os-3 model_side_not_offered: offer_sides.model_side on the forecast's two chances); else None."""
+    pol, o, f = row["policy"], row["offer"], row["forecast"]
     side = pol.get("chosen_side")
-    if not (pol.get("letters") and pol.get("letter") in MEMBER_LETTERS and pol.get("slip_ok") and side in (o.get("sides") or {})
+    if not (pol.get("letters") and pol.get("letter") and pol.get("slip_ok") and side in (o.get("sides") or {})
             and _num(pol.get("chosen_p")) and _num(pol.get("stake_units"))):
+        return None
+    ms, _ = offer_sides.model_side({"p_over": f.get("p_over"), "p_under": f.get("p_under")})
+    if ms is not None and ms not in (o.get("sides") or {}):
         return None
     return pol["letter"], float(pol["stake_units"]), side, float(pol["chosen_p"])
 
@@ -167,10 +171,11 @@ def _record(row, sport):
            "scout": {"side": None, "read_rev": f["id"], "p_side": None, "p_over": None, "p_under": None, "p_push": None,
                      "projection": f.get("projection"), "range80": None, "grade": None, "units": None, "stake_reason": None,
                      "model_version": f["version"], "forecast_at": f["forecast_at"],
-                     # member wording (review 2026-12-11): a fact, never a hedge / status label ("Model estimate", "Lean")
-                     "hold": {"short": "Player research", "reason": "No grade for this line."},
-                     "validation": {"kind": "research", "label": "Player research",
-                                    "detail": f"Projection from {sample} completed {unit} at the same stat and period."}},
+                     # member wording = main's soccer / tennis rows (workspace_expansion._record): "Model estimate"; the reason
+                     # states a fact, never a status label (no-unsure-labels, owner 2026-10-16)
+                     "hold": {"short": "Model estimate", "reason": f"Model estimate from {sample} completed {unit} at the same stat and period."},
+                     "validation": {"kind": "model_estimate", "label": "Model estimate",
+                                    "detail": f"Model estimate from {sample} completed {unit} at the same stat and period."}},
            "history": {**tally, "avg": h.get("avg"), "recent": None, "scope": o["scope"], "scope_label": period_label(o["scope"])},
            "market_chance": None, "state": {"kind": "ok", "reason": None}, "research_only": True, "slip_ok": False}
     if g is not None:
@@ -307,7 +312,7 @@ def check_leg(srv, leg, sport, now):
     if not o[side]["offered"]:
         problems.append(_pr(1, "side", f"{SIDE_WORD[side]} is not offered on {label}."))
     if not r.get("slip_ok") or not sc.get("grade") or sc.get("side") not in ("over", "under"):
-        problems.append(_pr(2, "no_forecast", "No grade for this line, so it cannot be tracked."))
+        problems.append(_pr(2, "no_forecast", "No graded forecast for this line, so it cannot be tracked."))
     elif side != sc["side"]:
         problems.append(_pr(2, "not_gradable", "Grader grades the other side of this line."))
     else:
@@ -333,7 +338,7 @@ def check_leg(srv, leg, sport, now):
             elif codes & {"started", "expired", "stale", "gone"}:
                 problems.append(_pr(1, "gone", "This line is no longer on the board."))
             elif "withheld" in codes:
-                problems.append(_pr(2, "no_forecast", "No grade for this line, so it cannot be tracked."))
+                problems.append(_pr(2, "no_forecast", "No graded forecast for this line, so it cannot be tracked."))
             else:
                 problems.append(_pr(1, "retry", "Grader could not check this line just now.", retry=True))
     team = slip_team(r)

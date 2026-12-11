@@ -569,7 +569,7 @@ def test_storage_names_and_letters_match_the_writers(tmp_path):
     con = automatic.connect(tmp_path)
     assert "last_success" in [c[1] for c in con.execute("PRAGMA table_info(jobs)")]
     con.close()
-    assert member.MEMBER_LETTERS == tuple(c for c, _ in policy.LETTER_CUTS) and policy.LEAN not in member.MEMBER_LETTERS
+    assert not hasattr(member, "MEMBER_LETTERS") and policy.LEAN == "Lean"     # every shared letter incl. Lean (owner rule)
 
 
 def test_stale_forecast_is_off_the_board_unless_the_shadow_reconfirmed_it(tmp_path):
@@ -695,13 +695,31 @@ def test_over_only_line_where_the_model_favours_under_has_no_letter(tmp_path):
     put(tmp_path, receipt(o, p_over=0.30))
     art = artifact(tmp_path, sport="valorant", stat="kills", scope="maps1_2", platform="underdog")
     pol = member.build(tmp_path, "valorant", env=on("valorant", art=art), now=iso(NOW))["rows"][0]["policy"]
-    # the shared policy grades the only offered side "Lean Over" at 30%: on a new sport that is no letter, no stake, no slip
+    # the shared policy grades the only offered side "Lean Over" at 30% while the model's side is Under, which is not offered
+    # (os-3 model_side_not_offered): no letter, no Lean, no stake, no slip - "Model estimate"
+    assert pol["label"] == "Model estimate"
     assert (pol["letter"], pol["stake_units"], pol["slip_ok"], pol["chosen_side"], pol["letters"]) == (None, 0.0, False, None, False)
     o2 = offer("valorant", "v8", stat="kills", scope="maps1_2", line=30.5, platform="underdog", sides=("over",))
     offers_file(tmp_path, "valorant", [o, o2], platform="underdog")
     put(tmp_path, receipt(o2, p_over=0.74))
     rows = {r["offer"]["offer_id"]: r for r in member.build(tmp_path, "valorant", env=on("valorant", art=art), now=iso(NOW))["rows"]}
     assert rows["v8"]["policy"]["letter"] and rows["v8"]["policy"]["chosen_side"] == "over" and rows["v8"]["policy"]["slip_ok"]
+
+
+def test_a_lean_on_the_model_side_stays_a_lean(tmp_path):
+    """Sub-threshold picks stay "Lean" with the shared policy's 0U (owner rule, like every sport): a two-sided line at 53% and an
+    Over-only line whose model side IS Over at 53% are both "Lean Over", slip-eligible at 0U."""
+    o = offer()
+    offers_file(tmp_path, "wnba", [o])
+    put(tmp_path, receipt(o, p_over=0.53))
+    pol = member.build(tmp_path, "wnba", env=on("wnba", art=artifact(tmp_path)), now=iso(NOW))["rows"][0]["policy"]
+    assert (pol["letter"], pol["chosen_side"], pol["stake_units"], pol["slip_ok"], pol["letters"]) == ("Lean", "over", 0.0, True, True)
+    v = offer("valorant", "v7", stat="kills", scope="maps1_2", line=31.5, platform="underdog", sides=("over",))
+    offers_file(tmp_path, "valorant", [v], platform="underdog")
+    put(tmp_path, receipt(v, p_over=0.53))
+    art = artifact(tmp_path, sport="valorant", stat="kills", scope="maps1_2", platform="underdog")
+    pol = member.build(tmp_path, "valorant", env=on("valorant", art=art), now=iso(NOW))["rows"][0]["policy"]
+    assert (pol["letter"], pol["chosen_side"], pol["stake_units"], pol["slip_ok"]) == ("Lean", "over", 0.0, True)
 
 
 def test_settlement_of_another_stat_period_or_line_never_answers(tmp_path):

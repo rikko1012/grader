@@ -167,11 +167,12 @@ def test_board_rows_policy_and_member_wording(ns, monkeypatch, tmp_path):
     reb = next(r for r in rows.values() if r["market"]["stat"] == "rebounds")
     assert pts["scout"]["grade"] and pts["slip_ok"] and pts["scout"]["side"] == "over" and pts["scout"]["units"] is not None
     assert (reb["scout"]["grade"], reb["scout"]["units"], reb["slip_ok"], reb["scout"]["side"], reb["scout"]["p_side"]) == (None, None, False, None, None)
-    # member wording (review 2026-12-11): a withheld row states a fact - never "Model estimate", "Lean" or "hit rate"
-    assert reb["scout"]["hold"] == {"short": "Player research", "reason": "No grade for this line."}
-    assert reb["scout"]["validation"]["label"] == "Player research"
+    # member wording = main's soccer / tennis rows: "Model estimate"; the reason is a fact, never a status label
+    assert reb["scout"]["hold"]["short"] == "Model estimate" and reb["scout"]["hold"]["reason"].startswith("Model estimate from ")
+    assert reb["scout"]["validation"]["kind"] == "model_estimate" and reb["scout"]["validation"]["label"] == "Model estimate"
     text = json.dumps(rows)
-    for banned in ("hit rate", "Hit rate", "Model estimate", "model estimate", "Lean", "pending review", "not yet", "unvalidated",
+    assert "Model estimate" in text
+    for banned in ("hit rate", "Hit rate", "Player research", "No grade", "pending review", "not yet", "unvalidated",
                    "shadow", "pmf", "artifact_sha256", "identity_sha"):
         assert banned not in text, banned                            # no hedge / status words; the join block stays server-side
     st, doc = call(ns, "GET", API + f"line?sport=wnba&book=prizepicks&id={pts['offer']['offer_id']}")
@@ -458,17 +459,40 @@ def test_web_drops_a_row_whose_forecast_or_source_is_stale(ns, monkeypatch, tmp_
     assert recs(ns, "wnba") == {} and wn._SNAP["wnba"]["left"] == {why: 2}
 
 
-def test_a_lean_in_the_snapshot_is_never_a_letter_or_a_slip_leg(ns, monkeypatch, tmp_path):
-    """An older snapshot row carrying the shared policy's sub-threshold "Lean" (slip_ok true, 0U) is shown with no letter, no stake
-    and cannot be tracked."""
-    a = S.artifact(tmp_path)
-    publish(ns, monkeypatch, "wnba", [offer()], art=a)
-    monkeypatch.setenv(SW["wnba"], "1")
-    snap = json.loads((ns.root / "wnba" / member.SNAPSHOT_NAME).read_text())
-    snap["rows"][0]["policy"].update(letter="Lean", stake_units=0.0, slip_ok=True, label="Lean Over")
-    member.write(ns.root / "wnba" / member.SNAPSHOT_NAME, snap)
+def test_lean_stays_a_lean_and_a_line_off_the_model_side_is_a_model_estimate(ns, monkeypatch, tmp_path):
+    """Owner rules: a sub-threshold pick on the model's own (offered) side stays "Lean Over" (0U, trackable like every sport);
+    an Over-only line where the model favours Under (os-3 model_side_not_offered) is "Model estimate": no letter, no Lean, no
+    stake, never a slip leg - also when an older snapshot row still carries "Lean Over" for it (the web re-checks)."""
+    import offer_sides
+    for po, pu in ((0.3, 0.7), (0.7, 0.3), (0.5, 0.5), (0.53, 0.47), (None, 0.4)):
+        assert member.model_side(po, pu) == offer_sides.model_side({"p_over": po, "p_under": pu})[0]
+    art = S.artifact(tmp_path, sport="valorant", stat="kills", scope="maps1_2", platform="underdog")
+    mk = lambda oid, line: offer("valorant", oid, stat="kills", scope="maps1_2", line=line, platform="underdog", sides=("over",),
+                                 player="P" + oid, team="Paper Rex", opponent="Sentinels", teams=["Paper Rex", "Sentinels"],
+                                 match="Paper Rex vs Sentinels")
+    lean, off = mk("v1", 30.5), mk("v2", 34.5)
+    S.offers_file(ns.root, "valorant", [lean, off], platform="underdog")
+    S.put(ns.root, S.receipt(lean, p_over=0.53, inputs_hash="h-v1"))
+    S.put(ns.root, S.receipt(off, p_over=0.30, inputs_hash="h-v2"))
+    monkeypatch.setenv(nsp.ARTIFACT_ENV, str(art))
+    monkeypatch.setenv(member.SNAPSHOT_ENV, "1")
+    assert member.run(ns.root, sports=["valorant"])["sports"]["valorant"]["status"] == "ok"
+    monkeypatch.setenv(SW["valorant"], "1")
     fresh()
-    r = next(iter(recs(ns, "wnba").values()))
-    assert (r["scout"]["grade"], r["scout"]["units"], r["slip_ok"]) == (None, None, False) and "Lean" not in json.dumps(r)
-    st, chk = recheck(ns, [wire(r, "over")])
-    assert st == 200 and "no_forecast" in codes(chk, wire(r, "over"))
+    rows = {r["player"]["name"]: r for r in recs(ns, "valorant").values()}
+    a, b = rows["Pv1"], rows["Pv2"]
+    assert (a["scout"]["grade"], a["scout"]["side"], a["scout"]["units"], a["slip_ok"]) == ("Lean", "over", 0.0, True)
+    assert (b["scout"]["grade"], b["scout"]["side"], b["scout"]["units"], b["slip_ok"]) == (None, None, None, False)
+    assert b["scout"]["hold"]["short"] == "Model estimate" and "Lean" not in json.dumps(b)
+    st, chk = recheck(ns, [wire(b, "over")])
+    assert st == 200 and "no_forecast" in codes(chk, wire(b, "over"))
+    # an older snapshot row that still says "Lean Over" on the off-model-side line: the web withholds it too
+    snap = json.loads((ns.root / "valorant" / member.SNAPSHOT_NAME).read_text())
+    for row in snap["rows"]:
+        if row["offer"]["offer_id"] == "v2":
+            row["policy"].update(letters=True, letter="Lean", stake_units=0.0, slip_ok=True, chosen_side="over", chosen_p=0.3,
+                                 label="Lean Over")
+    member.write(ns.root / "valorant" / member.SNAPSHOT_NAME, snap)
+    fresh()
+    b = {r["player"]["name"]: r for r in recs(ns, "valorant").values()}["Pv2"]
+    assert (b["scout"]["grade"], b["slip_ok"]) == (None, False) and "Lean" not in json.dumps(b)

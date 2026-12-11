@@ -1,6 +1,6 @@
 """ns-member-1 in a real browser (phone 390 px and desktop, the redesign members see): with SCOUT_NEWSPORT_MEMBER_WNBA / _VALORANT on in
 this test env only, over a fixture snapshot built by the real sports member job, the existing board shows the sport tabs, a lettered
-row and a Player research row (no grade), the research card opens, Valorant reads Maps 1-2 Over only; switches off, no tab. No network.
+row and a Model estimate row (no letter), the research card opens, Valorant reads Maps 1-2 Over only; switches off, no tab. No network.
 NS_SHOTS=<folder> keeps the screenshots."""
 import os
 import re
@@ -14,7 +14,7 @@ from tests.test_workspace_newsports_1211 import S, SW, ns, offer, publish  # noq
 
 SHOTS = Path(os.environ.get("NS_SHOTS") or "")
 BAD = re.compile(r"\bundefined\b|\bNaN\b|\[object|\bhit rate\b|\bunvalidated\b|\bshadow\b|\bpending review\b|\bbeta\b"
-                 r"|\bmodel estimate\b|\blean\b", re.I)          # member wording: never "Model estimate" / "Lean" on a new sport
+                 r"|\bplayer research\b|\bno grade\b", re.I)      # member wording = main's: "Model estimate", never a status label
 
 
 # main's shared card footer (every sport, not this branch) - not a label on the row; see the review report
@@ -94,7 +94,7 @@ def test_new_sport_board_and_card_match_the_existing_sports(browser, env, ns, mo
         tabs_clean(page)
         table = page.locator("#hub-table").inner_text()
         assert "Jordan Avery-Holloway" in table and "Sam Reyes" in table
-        assert "player research" in page.locator("#hub-table tr[data-record]").filter(has_text="Sam Reyes").first.inner_text().casefold()
+        assert "model estimate" in page.locator("#hub-table tr[data-record]").filter(has_text="Sam Reyes").first.inner_text().casefold()
         assert not BAD.search(table), BAD.search(table).group(0)
         no_h_scroll(page)
         shot(page, f"ns-board-wnba-{size['width']}")
