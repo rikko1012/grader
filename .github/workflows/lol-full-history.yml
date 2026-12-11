@@ -20,6 +20,13 @@ on:
 permissions:
   contents: read
 
+# A newer commit supersedes checks for the same PR/ref. Do not spend runner
+# slots validating abandoned heads while the releasable head waits behind them.
+# Manual LoL collection gets its own group and is never cancelled by a push.
+concurrency:
+  group: scout-validation-${{ github.event_name == 'workflow_dispatch' && github.run_id || github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' }}
+
 defaults:
   run:
     shell: bash
