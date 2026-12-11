@@ -11,8 +11,9 @@ What may leave the live store (closed rows only, older than an age floor; everyt
                older than FORECAST_DAYS.
   settlements  settled_at older than SETTLEMENT_DAYS AND (decided status, or superseded by a later receipt of the same
                offered side). The latest PENDING receipt of a side is never archived.
-  ledger       settle_queue rows with decided=1 and start older than QUEUE_DAYS. Archiving one ENDS its late-correction
-               rechecks (the horizon; ns-shadow-2). Pending rows are never archived.
+  ledger       settle_queue rows with decided=1 and start older than QUEUE_DAYS. Their late-correction rechecks continue
+               through the runner's round-robin archive sweep (shadow.SWEEP_PER_RUN per run, archived_queue_page), not
+               the 7-day backoff. Pending rows are never archived.
   The highest rowid of every table always stays live, so SQLite never reuses a rowid (the settlement feed cursor and
   settle_queue.forecast_rowid rely on rowids). The live stores are never VACUUMed (VACUUM may renumber rowids); freed
   pages are reused, and capacity is measured on live pages (live_bytes).
@@ -21,16 +22,24 @@ One rotation (bounded: SEGMENT_ROWS rows / SEGMENT_MAX_BYTES, rows streamed in c
   1. candidates      read-only selection of closed rowids (scan cursor per store, wraps)
   2. reserve         refuse ('disk_reserve') unless free >= 2 x estimated segment + RESERVE_BYTES; nothing written
   3. seal            rows (original rowid kept as _rowid, every column verbatim) written to archive/.../.tmp-<id>.sqlite
-                     (rollback journal, no WAL), fsynced, closed, renamed to <id>.sqlite
+                     (rollback journal, no WAL), closed, FILE fsync, renamed to <id>.sqlite, DIRECTORY fsync
   4. verify          sha256 of the file; read back (immutable, read-only): row count and every per-row hash equal the
                      hashes of the live rows. Any difference -> the segment file is deleted, nothing else changes.
-  5. delete          ONE live transaction: re-hash the live rows (unchanged and present), append the manifest entry
-                     (archive_manifest, append-only by trigger), drop the no-delete trigger, DELETE the rows, re-create the
-                     trigger from its stored SQL verbatim, COMMIT. Rows and manifest entry change together or not at all.
-  6. mirror          the entry is appended to archive/shadow-receipts/manifest.jsonl (human copy, reconciled from the DB)
-Recovery (recover(), every run before anything else): .tmp files removed; a sealed segment with no manifest entry in the
-live DB is an interrupted rotation (its rows were never deleted) and is removed; the jsonl mirror gains any committed entry
-it lacks; a manifest entry whose file is missing or the wrong size is reported 'segment_missing' (never repaired silently).
+  5. intent          the entry is appended to archive/shadow-receipts/manifest.jsonl as state 'intent'; file fsync, directory
+                     fsync. Durability is FAIL CLOSED: any fsync error at 3 or 5 removes the segment and returns
+                     'durability_failed' before step 6 (the one exception: Windows cannot open a directory at all -
+                     os.open EACCES - which is recorded 'unsupported_windows_directory'; every other error raises).
+  6. delete          ONE live transaction: re-hash the live rows (unchanged and present), append the manifest entry
+                     (archive_manifest, append-only by trigger, the AUTHORITY), drop the no-delete trigger, DELETE the rows,
+                     re-create the trigger from its stored SQL verbatim, COMMIT. Rows and entry change together or not at all.
+  7. confirm         a 'committed' line is appended to the jsonl mirror (recovery adds it if this step never ran).
+Steps 1-7 and recover() hold an exclusive per-root OS file lock (archive/shadow-receipts/.lock; msvcrt / fcntl, released by
+the OS when a process dies); a second process skips with status 'locked' (or waits wait_s). Segment ids carry a random
+suffix, so an abandoned attempt's id is never reused.
+Recovery (recover(), every run before anything else, under the lock): .tmp files removed; a sealed segment with no manifest
+entry in the live DB is an interrupted rotation (its rows were never deleted) and is removed; the jsonl mirror gains a
+'committed' line for every DB entry it has not confirmed and an 'abandoned' line for every intent that never committed; a
+manifest entry whose file is missing or the wrong size is reported 'segment_missing' (never repaired silently).
 
 Read-through: every reader opens ONE read transaction on the live DB and takes the manifest from that same snapshot, so a
 row is seen exactly once - either live (rotation not committed) or in a segment listed by that snapshot's manifest.
@@ -42,19 +51,23 @@ row is seen exactly once - either live (rotation not committed) or in a segment 
   queue_row(path, qkey)              one settlement-queue row by identity
 Forecasts are unchanged by archiving: no forecast input is read from these stores, and forecast.py is not edited.
 """
+import errno
 import hashlib
 import heapq
 import json
 import os
 import shutil
 import sqlite3
-from contextlib import closing
+import time
+import uuid
+from contextlib import closing, contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 VERSION = "ns-archive-1"
 ARCHIVE_DIR = ("archive", "shadow-receipts")
 MIRROR = "manifest.jsonl"
+LOCK = ".lock"
 SEGMENT_ROWS = 20000
 SEGMENT_MAX_BYTES = 64 * 1024 * 1024
 SCAN_ROWS = 50000
@@ -274,6 +287,27 @@ def queue_row(path, qkey):
     return dict(zip(cols, row)) if row else None
 
 
+def archived_queue_page(path, seg_index, after, limit):
+    """For the runner's archive sweep: -> (n_segments, archived_rows_total, [(_rowid, qkey, forecast_rowid)]) of the
+    settle_queue segment number seg_index (manifest order), rows after `after`, at most `limit`; [] past its end."""
+    path = Path(path)
+    if not path.exists():
+        return 0, 0, []
+    with closing(_ro(path)) as con:
+        con.execute("BEGIN")
+        try:
+            entries = manifest(con, "settle_queue")
+            total = sum(e["rows"] for e in entries)
+            if seg_index >= len(entries):
+                return len(entries), total, []
+            with closing(_open_segment(_root_of(path), entries[seg_index])) as s:
+                rows = s.execute("SELECT _rowid, qkey, forecast_rowid FROM seg_rows WHERE _rowid>? ORDER BY _rowid LIMIT ?",
+                                 (after, limit)).fetchall()
+        finally:
+            con.rollback()
+    return len(entries), total, rows
+
+
 # ---------------------------------------------------------------- selection
 
 def _scan(con, name):
@@ -356,18 +390,101 @@ def _set_scan(path, store, value):
         con.execute("INSERT OR REPLACE INTO archive_scan VALUES(?,?)", (store, int(value)))
 
 
-# ---------------------------------------------------------------- one rotation
+# ---------------------------------------------------------------- durability (fail closed) and the per-root lock
 
-def _fsync(path):
+class Locked(Exception):
+    """Another process holds this root's archive lock."""
+
+
+def _fsync_file(path):
+    """fsync a regular file. ANY failure raises: nothing may be deleted on the strength of an unsynced copy. (Opened
+    read-write: Windows refuses fsync on a read-only descriptor with EBADF.)"""
+    fd = os.open(str(path), os.O_RDWR | getattr(os, "O_BINARY", 0))
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def _fsync_dir(path):
+    """fsync a directory (makes a create / rename durable). Linux / POSIX: open + fsync, any failure raises. The ONE
+    exception: Windows cannot open a directory at all (os.open -> PermissionError EACCES), so there is no directory sync
+    to perform -> 'unsupported_windows_directory'. Any other error, on any platform, raises."""
     try:
         fd = os.open(str(path), os.O_RDONLY | getattr(os, "O_BINARY", 0))
-        try:
-            os.fsync(fd)
-        finally:
-            os.close(fd)
-    except OSError:
-        pass
+    except PermissionError as exc:
+        if os.name == "nt" and exc.errno == errno.EACCES and Path(path).is_dir():
+            return "unsupported_windows_directory"
+        raise
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+    return "ok"
 
+
+def _try_lock(f):
+    if os.name == "nt":
+        import msvcrt
+        f.seek(0)
+        msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+    else:
+        import fcntl
+        fcntl.flock(f.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+
+def _unlock(f):
+    if os.name == "nt":
+        import msvcrt
+        f.seek(0)
+        msvcrt.locking(f.fileno(), msvcrt.LK_UNLCK, 1)
+    else:
+        import fcntl
+        fcntl.flock(f.fileno(), fcntl.LOCK_UN)
+
+
+@contextmanager
+def root_lock(root, wait_s=0.0):
+    """Exclusive OS file lock (msvcrt / fcntl) on <root>/archive/shadow-receipts/.lock, spanning recovery, sealing, the
+    manifest and the delete. Released by the OS if the process dies (no stale lock). Raises Locked after wait_s."""
+    folder = archive_dir(root)
+    folder.mkdir(parents=True, exist_ok=True)
+    f = open(folder / LOCK, "a+b")
+    deadline = time.monotonic() + max(0.0, wait_s)
+    try:
+        while True:
+            try:
+                _try_lock(f)
+                break
+            except OSError:
+                if time.monotonic() >= deadline:
+                    raise Locked(str(folder))
+                time.sleep(0.05)
+        try:
+            yield
+        finally:
+            _unlock(f)
+    finally:
+        f.close()
+
+
+# ---------------------------------------------------------------- one rotation
+
+def _discard(root, store, seg_path):
+    """Remove an UNCOMMITTED segment file. Re-reads the committed manifest (live DB, under the lock) immediately before
+    the unlink and refuses - raising - if the segment is listed: a committed segment is never deleted."""
+    spec = STORES[store]
+    path = Path(root) / spec["db"]
+    sid = Path(seg_path).name
+    sid = sid[len(".tmp-"):] if sid.startswith(".tmp-") else sid
+    sid = sid[:-len(".sqlite")] if sid.endswith(".sqlite") else sid
+    if path.exists():
+        with closing(sqlite3.connect(path, timeout=5)) as con:
+            con.execute("PRAGMA busy_timeout=5000")
+            if any(e["segment_id"] == sid for e in manifest(con, spec["table"])):
+                raise ArchiveCorrupt(f"refused to delete committed segment {sid}")
+    Path(seg_path).unlink(missing_ok=True)
+    Path(str(seg_path) + "-journal").unlink(missing_ok=True)
 
 def _chunks(seq, n=CHUNK):
     for i in range(0, len(seq), n):
@@ -381,17 +498,24 @@ def _live_rows(con, table, columns, rowids):
         yield from con.execute(f"SELECT rowid,{cols} FROM {table} WHERE rowid IN ({marks}) ORDER BY rowid", part)
 
 
-def rotate(root, store, *, now=None, max_rows=SEGMENT_ROWS, reserve_bytes=RESERVE_BYTES):
-    """Seal, verify, then delete ONE bounded segment of closed rows of `store`. -> report dict (status:
-    archived | nothing_to_archive | disk_reserve | segment_mismatch | live_changed | missing)."""
+def rotate(root, store, *, now=None, max_rows=SEGMENT_ROWS, reserve_bytes=RESERVE_BYTES, wait_s=0.0):
+    """Seal, verify, then delete ONE bounded segment of closed rows of `store`, holding the root lock. -> report dict
+    (status: archived | nothing_to_archive | disk_reserve | durability_failed | segment_mismatch | live_changed |
+    missing | locked)."""
+    try:
+        with root_lock(root, wait_s):
+            return _rotate(Path(root), store, now or _clock(), max_rows, reserve_bytes)
+    except Locked:
+        return {"store": store, "status": "locked"}
+
+
+def _rotate(root, store, now, max_rows, reserve_bytes):
     spec = STORES[store]
-    root = Path(root)
     path = root / spec["db"]
     table = spec["table"]
-    now = now or _clock()
     if not path.exists():
         return {"store": store, "status": "missing"}
-    recover(root)
+    _recover(root)
     rowids, est, next_scan = _candidates(root, store, now, max_rows)
     _step("candidates")
     if not rowids:
@@ -409,10 +533,8 @@ def rotate(root, store, *, now=None, max_rows=SEGMENT_ROWS, reserve_bytes=RESERV
         entries = manifest(con, table)
         columns = _columns(con, table)
         n_seg = len(entries) + 1
-        seg_id = f"{store}-{n_seg:06d}"
+        seg_id = f"{store}-{n_seg:06d}-{uuid.uuid4().hex[:8]}"      # unique even if an attempt is abandoned
         tmp, final = folder / f".tmp-{seg_id}.sqlite", folder / f"{seg_id}.sqlite"
-        for p in (tmp, Path(str(tmp) + "-journal")):
-            p.unlink(missing_ok=True)
         hashes, tlo, thi = [], None, None
         ti = columns.index(spec["time"]) + 1
         with closing(sqlite3.connect(tmp)) as seg:
@@ -428,19 +550,27 @@ def rotate(root, store, *, now=None, max_rows=SEGMENT_ROWS, reserve_bytes=RESERV
             seg.commit()
         con.rollback()
     if len(hashes) != len(rowids):
-        tmp.unlink(missing_ok=True)
+        _discard(root, store, tmp)
         return {"store": store, "status": "live_changed"}
-    _fsync(tmp)
-    _step("segment_written")
-    os.replace(tmp, final)
-    _fsync(folder)
+    durability = {}
+    try:                                                  # fail closed: nothing below runs on an unsynced segment
+        point = "segment_file"
+        _fsync_file(tmp)
+        _step("segment_written")
+        os.replace(tmp, final)
+        point = "segment_dir"
+        durability["segment_dir"] = _fsync_dir(folder)
+    except OSError as exc:
+        _discard(root, store, tmp)
+        _discard(root, store, final)
+        return {"store": store, "status": "durability_failed", "point": point, "errno": exc.errno}
     _step("segment_renamed")
     # read back: count + every per-row hash must equal what the live rows hashed to
     digest = file_sha256(final)
     with closing(_seg_ro(final)) as seg:
         back = [row_hash(r) for r in seg.execute(f"SELECT _rowid,{','.join(columns)} FROM seg_rows ORDER BY _rowid")]
     if back != hashes:
-        final.unlink(missing_ok=True)
+        _discard(root, store, final)
         return {"store": store, "status": "segment_mismatch", "segment_id": seg_id}
     _step("segment_verified")
     entry = {"version": VERSION, "segment_id": seg_id, "store": store, "table": table, "file": f"{store}/{seg_id}.sqlite",
@@ -449,6 +579,13 @@ def rotate(root, store, *, now=None, max_rows=SEGMENT_ROWS, reserve_bytes=RESERV
              "sha256": digest, "bytes": final.stat().st_size,
              "rows_sha256": hashlib.sha256("".join(hashes).encode()).hexdigest(),
              "columns": columns, "created_at": now.astimezone(timezone.utc).isoformat()}
+    try:                                                  # the manifest intent line must be durable BEFORE any delete
+        durability["manifest_dir"] = _mirror_append(root, [{**entry, "state": "intent"}])
+    except OSError as exc:
+        _discard(root, store, final)
+        return {"store": store, "status": "durability_failed", "point": getattr(exc, "point", "manifest_file"),
+                "errno": exc.errno}
+    _step("manifest_durable")
     with closing(sqlite3.connect(path, timeout=5)) as con:
         con.execute("PRAGMA busy_timeout=5000")
         con.execute("BEGIN IMMEDIATE")
@@ -460,7 +597,7 @@ def rotate(root, store, *, now=None, max_rows=SEGMENT_ROWS, reserve_bytes=RESERV
             top = con.execute(f"SELECT MAX(rowid) FROM {table}").fetchone()[0]
             if again != hashes or top in rowids or len(manifest(con, table)) != n_seg - 1:
                 con.rollback()
-                final.unlink(missing_ok=True)
+                _discard(root, store, final)
                 return {"store": store, "status": "live_changed"}
             con.execute("INSERT INTO archive_manifest VALUES(?,?,?,?,?,?)",
                         (seg_id, table, rowids[0], rowids[-1], len(hashes), json.dumps(entry, sort_keys=True)))
@@ -487,77 +624,107 @@ def rotate(root, store, *, now=None, max_rows=SEGMENT_ROWS, reserve_bytes=RESERV
                 con.rollback()
             raise
     _step("committed")
-    _mirror(root)
+    _mirror_append(root, [{"segment_id": seg_id, "state": "committed"}])     # the DB entry is authoritative already
     _step("mirrored")
     try:
         with closing(sqlite3.connect(path, timeout=1)) as con:
             con.execute("PRAGMA wal_checkpoint(TRUNCATE)")
     except sqlite3.Error:
-        pass
+        pass                                              # a busy checkpoint is retried by SQLite later; no data at stake
     return {"store": store, "status": "archived", "segment_id": seg_id, "rows": len(hashes),
-            "segment_bytes": entry["bytes"]}
+            "segment_bytes": entry["bytes"], "durability": durability}
 
 
-# ---------------------------------------------------------------- recovery / verification
+# ---------------------------------------------------------------- the manifest mirror, recovery
 
-def _mirror(root):
-    """Append to manifest.jsonl every committed entry it lacks (DB order). Never rewrites existing lines."""
-    root = Path(root)
+def _mirror_append(root, lines):
+    """Append JSON lines to archive/shadow-receipts/manifest.jsonl and make them durable (file fsync, then directory
+    fsync with the narrow Windows case). Raises OSError (with .point) on any durability failure."""
     folder = archive_dir(root)
     folder.mkdir(parents=True, exist_ok=True)
     mirror = folder / MIRROR
-    have = set()
+    with open(mirror, "a", encoding="utf-8") as f:
+        for e in lines:
+            f.write(json.dumps(e, sort_keys=True) + "\n")
+    try:
+        _fsync_file(mirror)
+    except OSError as exc:
+        exc.point = "manifest_file"
+        raise
+    try:
+        return _fsync_dir(folder)
+    except OSError as exc:
+        exc.point = "manifest_dir"
+        raise
+
+
+def mirror_states(root):
+    """{segment_id: last state} from manifest.jsonl (intent / committed / abandoned)."""
+    mirror = archive_dir(root) / MIRROR
+    out = {}
     if mirror.exists():
         for line in mirror.read_text(encoding="utf-8").splitlines():
             try:
-                have.add(json.loads(line)["segment_id"])
+                e = json.loads(line)
+                out[e["segment_id"]] = e.get("state", "committed")
             except (ValueError, KeyError):
                 continue
-    add = []
-    for spec in STORES.values():
-        p = root / spec["db"]
-        if p.exists():
-            with closing(_ro(p)) as con:
-                add += [e for e in manifest(con, spec["table"]) if e["segment_id"] not in have]
+    return out
+
+
+def _reconcile_mirror(root, committed):
+    """committed: {segment_id: entry} from the live DBs (the authority). Appends 'committed' for every DB entry the mirror
+    has not confirmed and 'abandoned' for every intent that never committed. Never rewrites a line."""
+    states = mirror_states(root)
+    add = [{**e, "state": "committed"} for sid, e in committed.items() if states.get(sid) != "committed"]
+    add += [{"segment_id": sid, "state": "abandoned"} for sid, st in states.items()
+            if st == "intent" and sid not in committed]
     if add:
-        with open(mirror, "a", encoding="utf-8") as f:
-            for e in add:
-                f.write(json.dumps(e, sort_keys=True) + "\n")
-            f.flush()
-            os.fsync(f.fileno())
+        _mirror_append(root, add)
     return len(add)
 
 
-def recover(root):
-    """Finish / undo an interrupted rotation. -> {'removed_tmp', 'removed_orphans', 'mirrored', 'missing'}."""
-    root = Path(root)
+def recover(root, wait_s=0.0):
+    """Finish / undo an interrupted rotation under the root lock.
+    -> {'removed_tmp', 'removed_orphans', 'mirrored', 'missing'} (+ status 'locked' when another process holds it)."""
+    try:
+        with root_lock(root, wait_s):
+            return _recover(Path(root))
+    except Locked:
+        return {"status": "locked", "removed_tmp": 0, "removed_orphans": 0, "mirrored": 0, "missing": []}
+
+
+def _recover(root):
     out = {"removed_tmp": 0, "removed_orphans": 0, "mirrored": 0, "missing": []}
+    committed = {}
     for store, spec in STORES.items():
         folder = archive_dir(root) / store
-        if not folder.exists():
-            continue
-        for p in folder.glob(".tmp-*"):
-            p.unlink(missing_ok=True)
-            out["removed_tmp"] += 1
         path = root / spec["db"]
-        if not path.exists():                         # no live DB to prove a segment orphaned: touch nothing
-            out["missing"] += [f"live_store_missing:{store}"]
+        if not path.exists():
+            if folder.exists() and any(folder.glob("*.sqlite")):
+                out["missing"] += [f"live_store_missing:{store}"]   # no live DB to prove a segment orphaned
             continue
         # read-write open: a rollback-journal store (the ledger) left with a hot journal by a killed rotation is rolled
         # back here before anything is read
         with closing(sqlite3.connect(path, timeout=5)) as con:
             con.execute("PRAGMA busy_timeout=5000")
             listed = {e["segment_id"]: e for e in manifest(con, spec["table"])}
+        committed.update(listed)
+        if not folder.exists():
+            continue
+        for p in folder.glob(".tmp-*"):
+            _discard(root, store, p)
+            out["removed_tmp"] += 1
         for p in folder.glob("*.sqlite"):
-            if p.stem not in listed:                  # sealed but never committed: its rows are still live
-                p.unlink(missing_ok=True)
-                Path(str(p) + "-journal").unlink(missing_ok=True)
+            if p.stem not in listed:                  # sealed but never committed (we hold the lock): rows still live
+                _discard(root, store, p)              # re-checks the committed manifest right before the unlink
                 out["removed_orphans"] += 1
         for sid, e in listed.items():
             p = _seg_path(root, e)
             if not p.is_file() or p.stat().st_size != e["bytes"]:
                 out["missing"].append(sid)
-    out["mirrored"] = _mirror(root) if archive_dir(root).exists() else 0
+    if archive_dir(root).exists() and (committed or (archive_dir(root) / MIRROR).exists()):
+        out["mirrored"] = _reconcile_mirror(root, committed)
     return out
 
 

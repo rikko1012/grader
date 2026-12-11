@@ -1,6 +1,7 @@
 """ns-archive-1 (sports/new_sports/receipt_archive.py): lossless sealed-segment archive of the shadow runner's own stores.
 Round trip byte-identical through every reader, hot rows stay, a kill at every step recovers with nothing lost or
 duplicated, a corrupt segment deletes nothing, the disk reserve refuses, and the runner archives then captures again."""
+import errno
 import json
 import os
 import shutil
@@ -121,13 +122,11 @@ def archive_files(root):
 
 def assert_consistent(root):
     segs = ra.segments(root)
-    files = [x for x in archive_files(root) if x != ra.MIRROR]
+    files = [x for x in archive_files(root) if x not in (ra.MIRROR, ra.LOCK)]
     assert sorted(e['file'].replace('/', os.sep) for e in segs) == sorted(files)      # no orphan, no temp, none missing
-    mirror = ra.archive_dir(root) / ra.MIRROR
-    if segs:
-        lines = [json.loads(x) for x in mirror.read_text().splitlines()]
-        assert [e['segment_id'] for e in lines] == [e['segment_id'] for e in segs] or \
-            sorted(e['segment_id'] for e in lines) == sorted(e['segment_id'] for e in segs)
+    states = ra.mirror_states(root)
+    assert {k for k, v in states.items() if v == 'committed'} == {e['segment_id'] for e in segs}
+    assert 'intent' not in states.values()                                          # every intent resolved
     assert ra.verify(root) == []
     assert {'forecasts_no_delete', 'forecasts_no_update', 'receipts_no_delete', 'receipts_no_update'} <= triggers(root)
 
@@ -236,8 +235,8 @@ def test_runner_settles_a_decided_row_whose_forecast_was_archived(prepared, tmp_
 
 # ---------------------------------------------------------------- crash safety: a real process kill at every step
 
-STEPS = ('candidates', 'reserve_ok', 'segment_written', 'segment_renamed', 'segment_verified', 'manifest_inserted',
-         'rows_deleted', 'committed', 'mirrored')
+STEPS = ('candidates', 'reserve_ok', 'segment_written', 'segment_renamed', 'segment_verified', 'manifest_durable',
+         'manifest_inserted', 'rows_deleted', 'committed', 'mirrored')
 KILL = """
 import os, sys
 from datetime import datetime
@@ -292,7 +291,7 @@ def test_a_corrupt_segment_is_detected_and_nothing_is_deleted(prepared, tmp_path
     r = ra.rotate(root, 'forecasts', now=LATER, max_rows=3)
     assert r['status'] == 'segment_mismatch'
     assert live_counts(root) == counts and snapshot(root, ks) == before and ra.segments(root) == []
-    assert archive_files(root) == []
+    assert [x for x in archive_files(root) if x not in (ra.MIRROR, ra.LOCK)] == []
     # corruption AFTER a committed rotation: verify() names it and the runner stops as storage_corrupt
     monkeypatch.setattr(ra, '_step', lambda name: None)
     assert ra.rotate(root, 'forecasts', now=LATER, max_rows=3)['status'] == 'archived'
@@ -315,7 +314,8 @@ def test_disk_reserve_refuses_before_writing_anything(prepared, tmp_path, monkey
     monkeypatch.setattr(ra.shutil, 'disk_usage', lambda p: real(p)._replace(free=ra.RESERVE_BYTES + 1000))
     r = ra.rotate(root, 'forecasts', now=LATER, max_rows=3)
     assert r['status'] == 'disk_reserve' and r['need_bytes'] > r['free_bytes']
-    assert live_counts(root) == counts and snapshot(root, ks) == before and archive_files(root) == []
+    assert live_counts(root) == counts and snapshot(root, ks) == before
+    assert [x for x in archive_files(root) if x not in (ra.MIRROR, ra.LOCK)] == []
 
 
 # ---------------------------------------------------------------- the runner end to end
@@ -335,3 +335,189 @@ def test_runner_at_90_percent_archives_then_captures_again(prepared, tmp_path):
     assert out['store_live_mb']['forecasts'] < cap * shadow.ARCHIVE_AT
     assert out['status'] in ('ok', 'archive_required') and 'forecasts' not in out.get('archive_required', [])
     assert_consistent(root)
+
+
+# ---------------------------------------------------------------- Codex review of dc24a140 (each fails on dc24a140)
+
+def test_M_archived_decided_pick_gets_a_late_correction_exactly_once_and_reruns_are_idempotent(prepared, tmp_path):
+    """A decided pick archived after 60 days (queue row, forecast and receipts sealed), then a source correction: the runner
+    appends exactly one corrected receipt per offered side, keeps the old chain, and unchanged reruns write nothing."""
+    root = fresh(prepared, tmp_path)
+    ks = keys(root)
+    drain(root)
+    f, s, l = _paths(root)
+    with closing(sqlite3.connect(l)) as c:
+        live_q = {k for (k,) in c.execute('SELECT qkey FROM settle_queue')}
+    archived_wnba = [k for k in ks[2] if '"wnba"' in k and k not in live_q]
+    assert archived_wnba                                                            # decided picks really archived
+    wnba = [k for k in ks[1] if k.startswith('wnba')]
+    chains = {k: settle.history_of(s, k) for k in wnba}
+    assert all(chains.values())
+    at = LATER + timedelta(days=1)
+    corr = game('p1', 0, pts=25, event='wnba:espn:E1', start=START)
+    store.append(root / 'wnba' / 'history.db', [{**corr, 'observed_at': iso(at), 'known_at': iso(at)}])
+    out = shadow.run(root, env=ON, now=iso(at + timedelta(hours=1)))
+    assert out['archive_sweep']['taken'] >= len(archived_wnba)
+    after = {k: settle.history_of(s, k) for k in wnba}
+    for k in wnba:
+        assert after[k][:-1] == chains[k]                                            # the old receipts preserved
+        assert len(after[k]) == len(chains[k]) + 1                                   # exactly ONE corrected receipt
+        assert after[k][-1]['supersedes'] == chains[k][-1]['id'] and after[k][-1]['value'] == 25
+    for h in (2, 3):                                                                # nothing changed: idempotent
+        shadow.run(root, env=ON, now=iso(at + timedelta(hours=h)))
+        assert {k: settle.history_of(s, k) for k in wnba} == after
+
+
+def _fsync_injector(monkeypatch, root, tmp_path, point, err):
+    """Make os.fsync raise `err` for exactly one durability point, identified by the file it syncs (fstat inode), and
+    give directories a stand-in descriptor so the directory fsync path is exercised on Windows too."""
+    adir = ra.archive_dir(root)
+    seg_dir = adir / 'forecasts'
+    real_open, real_fsync = os.open, os.fsync
+    dir_fds = {}
+
+    def fake_open(path, flags, *a, **k):
+        if Path(path).is_dir():
+            fd = real_open(str(tmp_path / f'dirfd-{len(dir_fds)}'), os.O_RDWR | os.O_CREAT)
+            dir_fds[fd] = Path(path).resolve()
+            return fd
+        return real_open(path, flags, *a, **k)
+
+    def ino(p):
+        try:
+            return os.stat(p).st_ino
+        except OSError:
+            return None
+
+    def fake_fsync(fd):
+        hit = False
+        if fd in dir_fds:
+            d = dir_fds.pop(fd)
+            hit = (point == 'segment_dir' and d == seg_dir.resolve()) or (point == 'manifest_dir' and d == adir.resolve())
+        else:
+            me = os.fstat(fd).st_ino
+            if point == 'segment_file':
+                hit = any(ino(x) == me for x in seg_dir.glob('*.sqlite')) if seg_dir.exists() else False
+            elif point == 'manifest_file':
+                hit = ino(adir / ra.MIRROR) == me
+        if hit:
+            raise OSError(err, os.strerror(err))
+        return real_fsync(fd)
+    monkeypatch.setattr(os, 'open', fake_open)
+    monkeypatch.setattr(os, 'fsync', fake_fsync)
+
+
+@pytest.mark.parametrize('err', [errno.EIO, errno.ENOSPC])
+@pytest.mark.parametrize('point', ['segment_file', 'segment_dir', 'manifest_file', 'manifest_dir'])
+def test_K_fsync_failure_at_any_point_deletes_nothing(prepared, tmp_path, monkeypatch, point, err):
+    root = fresh(prepared, tmp_path)
+    ks = keys(root)
+    before, counts = snapshot(root, ks), live_counts(root)
+    _fsync_injector(monkeypatch, root, tmp_path, point, err)
+    try:
+        r = ra.rotate(root, 'forecasts', now=LATER, max_rows=3)
+    except OSError:
+        r = {'status': 'raised'}
+    monkeypatch.undo()
+    assert r['status'] == 'durability_failed' and r['errno'] == err and r['point'] == point, r
+    assert live_counts(root) == counts                                              # zero live deletions
+    assert ra.segments(root) == []                                                  # no manifest commit
+    assert snapshot(root, ks) == before                                             # originals intact
+    assert [x for x in archive_files(root) if x not in (ra.MIRROR, ra.LOCK)] == []
+    ra.recover(root)
+    drain(root)
+    assert snapshot(root, ks) == before
+    assert_consistent(root)
+
+
+def test_fsync_dir_handles_only_the_windows_directory_case(tmp_path, monkeypatch):
+    if os.name == 'nt':
+        assert ra._fsync_dir(tmp_path) == 'unsupported_windows_directory'
+    else:
+        assert ra._fsync_dir(tmp_path) == 'ok'
+
+    def boom(*a, **k):
+        raise PermissionError(errno.EACCES, 'denied')
+    monkeypatch.setattr(os, 'open', boom)
+    f = tmp_path / 'file.bin'
+    f.write_bytes(b'x')
+    with pytest.raises(PermissionError):
+        ra._fsync_dir(f)                                                            # not a directory: never excused
+    with pytest.raises(PermissionError):
+        ra._fsync_file(f)
+
+
+COLLIDE = """
+import json, sys, time
+from datetime import datetime
+from sports.new_sports import receipt_archive as ra
+root = sys.argv[1]
+def hook(name):
+    if name in ('segment_renamed', 'segment_verified', 'manifest_durable'):
+        time.sleep(0.15)
+ra._step = hook
+out, deadline = [], time.time() + 90
+while time.time() < deadline:
+    ra.recover(root)
+    r = ra.rotate(root, 'forecasts', now=datetime.fromisoformat(sys.argv[2]), max_rows=2)
+    out.append(r['status'])
+    if r['status'] == 'nothing_to_archive':
+        break
+    if r['status'] == 'locked':
+        time.sleep(0.02)
+print(json.dumps(out))
+"""
+
+
+def test_L_two_processes_rotating_one_root_collide_safely(prepared, tmp_path):
+    root = fresh(prepared, tmp_path)
+    ks = keys(root)
+    before = snapshot(root, ks)
+    procs = [subprocess.Popen([sys.executable, '-c', COLLIDE, str(root), LATER.isoformat()], cwd=REPO,
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) for _ in range(2)]
+    results = [p.communicate(timeout=180) for p in procs]
+    for p, (out, err) in zip(procs, results):
+        assert p.returncode == 0, err[-2000:]
+    statuses = [json.loads(out.strip().splitlines()[-1]) for out, _ in results]
+    flat = [x for st in statuses for x in st]
+    assert 'locked' in flat                                                         # they really contended
+    assert set(flat) <= {'archived', 'locked', 'nothing_to_archive'}
+    assert flat.count('archived') == len(ra.segments(root)) >= 3
+    ra.recover(root)
+    assert snapshot(root, ks) == before                                             # nothing lost or duplicated
+    assert_consistent(root)                                                         # no orphan, manifest consistent
+    seen = []
+    for e in ra.segments(root):
+        with closing(ra._seg_ro(ra._seg_path(root, e))) as c:
+            seen += [r[0] for r in c.execute('SELECT _rowid FROM seg_rows')]
+    assert len(seen) == len(set(seen))                                              # no row in two segments
+
+
+def test_L_nested_rotate_at_segment_verified_cannot_overlap(prepared, tmp_path, monkeypatch):
+    """Codex repro on dc24a140: a second rotate started at the outer rotate's segment_verified committed its own segment,
+    the outer one then unlinked it -> segment_missing. With the per-root lock the nested rotate is refused ('locked')."""
+    root = fresh(prepared, tmp_path)
+    ks = keys(root)
+    before = snapshot(root, ks)
+    nested = []
+
+    def hook(name):
+        if name == 'segment_verified' and not nested:
+            nested.append(ra.rotate(root, 'forecasts', now=LATER, max_rows=15))
+    monkeypatch.setattr(ra, '_step', hook)
+    outer = ra.rotate(root, 'forecasts', now=LATER, max_rows=3)
+    monkeypatch.setattr(ra, '_step', lambda name: None)
+    assert nested and nested[0]['status'] == 'locked' and outer['status'] == 'archived'
+    rec = ra.recover(root)
+    assert rec['missing'] == [] and ra.verify(root) == []                            # no segment_missing
+    assert snapshot(root, ks) == before                                             # no lost rows
+    assert_consistent(root)
+
+
+def test_a_committed_segment_is_never_unlinked(prepared, tmp_path):
+    root = fresh(prepared, tmp_path)
+    assert ra.rotate(root, 'forecasts', now=LATER, max_rows=3)['status'] == 'archived'
+    seg = ra._seg_path(root, ra.segments(root)[0])
+    with pytest.raises(ra.ArchiveCorrupt):
+        ra._discard(root, 'forecasts', seg)
+    assert seg.is_file() and ra.verify(root) == []

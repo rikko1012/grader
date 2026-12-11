@@ -20,8 +20,13 @@ directory, no database, no report). When on, one bounded invocation against <roo
               by next_due (oldest first, bounded by max_settle) and only their payloads are read. Every offered side is
               settled with settle.settle_from_history and appended with settle.record (unchanged reads write nothing; a
               later pending never replaces a decided receipt). Nothing is dropped: pending rows retry with a backoff
-              capped at RETRY_PENDING_S[-1] (72 h), decided rows are re-read for late corrections with a backoff capped
-              at RECHECK_DECIDED_S[-1] (7 d), forever, inside the per-run bound. The report carries queue_overdue /
+              capped at RETRY_PENDING_S[-1] (72 h) and are never archived; decided rows are re-read for late corrections
+              with a backoff capped at RECHECK_DECIDED_S[-1] (7 d) while they are live, i.e. until receipt_archive.QUEUE_DAYS
+              (60 d) after start. After that they are sealed into the archive and revisited by a ROUND-ROBIN SWEEP of
+              SWEEP_PER_RUN (100) archived picks per run with a durable cursor: each archived pick is re-settled once per
+              ceil(archived / 100) runs (report archive_sweep.revisit_every_runs; e.g. 100k archived picks at one run per
+              300 s -> every ~3.5 days, growing with the archive). A correction is appended once (settle.record reads the
+              archived chain), unchanged reads write nothing. The report carries queue_overdue /
               queue_oldest_due / queue_rows so saturation is visible (at 300 per 5-min run the tails saturate near
               ~250k permanently pending rows).
 
@@ -32,8 +37,9 @@ segment of its closed rows (receipt_archive.rotate: seal -> read back and verify
 append the manifest entry in one transaction), inside ARCHIVE_SHARE of the budget and the RSS guard; one segment per run
 is re-hashed against the manifest (round robin) and a mismatch stops the run as storage_corrupt. Readers read through the
 manifest (forecast payloads by rowid, settlement history / previous receipt by side). Pending settlements and unsettled
-forecasts never leave the live store; decided queue rows leave after receipt_archive.QUEUE_DAYS, which ENDS their
-late-correction rechecks (the horizon). At ARCHIVE_AT of a cap the runner still stops writing to that store and reports
+forecasts never leave the live store; decided queue rows leave after receipt_archive.QUEUE_DAYS and are then rechecked by
+the round-robin archive sweep (above), not by the 7-day backoff. Rotation holds a per-root OS lock (a second process skips
+with archive.status 'locked') and fails closed on any fsync error before deleting. At ARCHIVE_AT of a cap the runner still stops writing to that store and reports
 'archive_required' (nothing closed is left to archive, or the disk reserve refused).
 
 Bounded: at most max_offers forecasts and max_settle settlements per run, a wall-time budget (capture may use
@@ -59,7 +65,7 @@ from pathlib import Path
 from . import receipt_archive
 
 ENV_FLAG = "SCOUT_NEW_SPORTS_SHADOW"
-RUNNER = "ns-shadow-2"                # ns-shadow-1 + sealed-segment archive (decided queue rows end rechecks at QUEUE_DAYS)
+RUNNER = "ns-shadow-2"                # ns-shadow-1 + sealed-segment archive; archived decided picks rechecked by the sweep
 MAX_OFFERS = 400
 MAX_SETTLE = 300
 BUDGET_S = 120.0
@@ -70,6 +76,7 @@ RSS_EVERY = 64                        # cheap pass: the RSS guard is sampled eve
 MAX_RSS_MB = 280.0
 STORE_CAPS_MB = {"forecasts": 512.0, "settlements": 256.0, "ledger": 128.0}
 ARCHIVE_AT = 0.9
+SWEEP_PER_RUN = 100                   # archived decided picks re-settled per run (round robin, durable cursor)
 ROTATE_AT = 0.6                       # a store at this share of its cap seals one segment of closed rows per run
 ARCHIVE_SHARE = 0.15                  # the archive step stops at this share of the run budget
 SNAPSHOT_FRESH_S = 1800
@@ -413,6 +420,43 @@ def run(root, *, now=None, env=None, max_offers=MAX_OFFERS, max_settle=MAX_SETTL
             led.execute("INSERT OR REPLACE INTO cursors VALUES('settle_rowid', ?)", (str(page[-1][0]),))
         return len(page)
 
+    def sweep_archived(led, settle_one):
+        """Late corrections for ARCHIVED decided picks (queue rows sealed after receipt_archive.QUEUE_DAYS): a durable
+        round-robin cursor (segment, _rowid) over the archived settle_queue rows re-settles up to SWEEP_PER_RUN of them
+        per run; settle.record appends only a real correction (unchanged / kept write nothing). Every archived pick is
+        revisited once per ceil(archived_rows / SWEEP_PER_RUN) runs."""
+        sw = Counter()
+        cur = json.loads(_cursor(led, "archive_sweep", '{"seg": 0, "rowid": 0, "cycles": 0}'))
+        taken, wrapped, total, halted = 0, False, 0, None
+        while taken < SWEEP_PER_RUN and not halted:
+            n, total, rows = receipt_archive.archived_queue_page(lpath, cur["seg"], cur["rowid"], SWEEP_PER_RUN - taken)
+            if n == 0:
+                break
+            if not rows:
+                if cur["seg"] + 1 < n:
+                    cur = {**cur, "seg": cur["seg"] + 1, "rowid": 0}
+                    continue
+                if wrapped:
+                    break
+                cur, wrapped = {"seg": 0, "rowid": 0, "cycles": cur["cycles"] + 1}, True
+                continue
+            for _rowid, qkey, frowid in rows:
+                halted = guard(1.0) or ("archive_required" if full("settlements") else None)
+                if halted:
+                    sw[f"not_attempted_{halted}"] += 1
+                    break
+                try:
+                    settle_one(frowid, sw)
+                except Exception as exc:                # noqa: BLE001
+                    fail(sw, "sweep", exc, qkey)
+                cur["rowid"] = _rowid
+                taken += 1
+        _set_cursor(led, "archive_sweep", json.dumps(cur, sort_keys=True))
+        if total or taken:
+            report["archive_sweep"] = {"taken": taken, "archived_rows": total, "position": cur,
+                                       "revisit_every_runs": -(-total // SWEEP_PER_RUN) if total else 0,
+                                       "outcomes": dict(sorted(sw.items()))}
+
     def settle_phase():
         report["settlements_attempted"] = 0
         if not fpath.exists() or stop:
@@ -432,6 +476,29 @@ def run(root, *, now=None, env=None, max_offers=MAX_OFFERS, max_settle=MAX_SETTL
             report["queue_overdue"], report["queue_oldest_due"] = overdue, oldest
             report["queue_rows"] = led.execute("SELECT COUNT(*) FROM settle_queue").fetchone()[0]
             with closing(sqlite3.connect(fpath.resolve().as_uri() + "?mode=ro", uri=True, timeout=5)) as con:
+
+                def settle_one(rowid, counter):
+                    """Settle every offered side of forecast receipt `rowid` (payload live, else from its segment).
+                    -> decided (None when the receipt has no offer snapshot)."""
+                    nonlocal settled
+                    payload = receipt_archive.forecast_payload(fpath, rowid, con)
+                    r = json.loads(payload) if payload else {}
+                    offer = (r.get("shadow") or {}).get("offer")
+                    if not isinstance(offer, dict) or not offer.get("sides"):
+                        counter["no_offer_snapshot"] += 1
+                        return None
+                    settled += 1
+                    decided = True
+                    for side in sorted(offer["sides"]):
+                        receipt = settle.settle_from_history(root, offer, r.get("identity"), side, settled_at=at_iso)
+                        receipt["shadow"] = {"runner": RUNNER, "clock": clock_name,
+                                             "forecast_inputs_hash": r.get("inputs_hash")}
+                        res = settle.record(spath, receipt)
+                        counter[f"{res}:{receipt['status']}" + (f":{receipt['reason']}" if receipt["status"] == "pending"
+                                                                else "")] += 1
+                        decided = decided and (receipt["status"] in settle.DECIDED or res == "kept")
+                    return decided
+
                 for qkey, rowid, start, attempts in due:
                     halt = guard(1.0)
                     if halt:
@@ -441,23 +508,7 @@ def run(root, *, now=None, env=None, max_offers=MAX_OFFERS, max_settle=MAX_SETTL
                         stl["archive_required"] += 1
                         continue
                     try:
-                        payload = receipt_archive.forecast_payload(fpath, rowid, con)    # live, else its segment
-                        r = json.loads(payload) if payload else {}
-                        offer = (r.get("shadow") or {}).get("offer")
-                        decided = False
-                        if not isinstance(offer, dict) or not offer.get("sides"):
-                            stl["no_offer_snapshot"] += 1
-                        else:
-                            settled += 1
-                            decided = True
-                            for side in sorted(offer["sides"]):
-                                receipt = settle.settle_from_history(root, offer, r.get("identity"), side, settled_at=at_iso)
-                                receipt["shadow"] = {"runner": RUNNER, "clock": clock_name,
-                                                     "forecast_inputs_hash": r.get("inputs_hash")}
-                                res = settle.record(spath, receipt)
-                                stl[f"{res}:{receipt['status']}" + (f":{receipt['reason']}" if receipt["status"] == "pending"
-                                                                    else "")] += 1
-                                decided = decided and (receipt["status"] in settle.DECIDED or res == "kept")
+                        decided = bool(settle_one(rowid, stl))
                         ladder = RECHECK_DECIDED_S if decided else RETRY_PENDING_S
                         wait = ladder[min(attempts, len(ladder) - 1)]
                         with led:
@@ -465,11 +516,16 @@ def run(root, *, now=None, env=None, max_offers=MAX_OFFERS, max_settle=MAX_SETTL
                                         (_iso(at + timedelta(seconds=wait)), int(decided), qkey))
                     except Exception as exc:            # noqa: BLE001
                         fail(stl, "settle", exc, qkey)
+                sweep_archived(led, settle_one)
         report["settlements_attempted"] = settled
 
     def archive_phase():
         """Recover, seal one segment per store at ROTATE_AT of its cap, re-hash one segment (round robin)."""
         out = {"recover": receipt_archive.recover(root)}
+        if out["recover"].get("status") == "locked":
+            out["status"] = "locked"                   # another process is rotating this root: skip, never collide
+            report["archive"] = out
+            return
         if out["recover"]["missing"]:
             raise StorageCorrupt("archive: " + ",".join(out["recover"]["missing"])[:200])
         for store in ("forecasts", "settlements", "ledger"):
