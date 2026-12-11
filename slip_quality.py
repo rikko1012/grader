@@ -48,15 +48,16 @@ import workspace_rules as rules
 VERSION = "sq-1"
 PLATFORMS = ("prizepicks", "underdog")
 ENTRY_TYPES = {"prizepicks": ("power", "flex"), "underdog": ("standard", "flex")}
-SPORTS = ("cs2", "lol", "nba", "nfl", "soccer", "tennis")
+SPORTS = ("cs2", "lol", "nba", "nfl", "soccer", "tennis", "dota")
 # soccer / tennis (owner 2026-11-26 "add soccer & tennis to the auto builder"): new 0U models, ranked like NBA / NFL - each sport's
 # settled chance band from its own forecast reviews (sports/expansion_settle.record), shrunk toward the research weight
 EXPANSION_SPORTS = ("soccer", "tennis")
 RESEARCH_SPORTS = ("nba", "nfl") + EXPANSION_SPORTS
-SPORT_LABEL = {"cs2": "CS2", "lol": "LoL", "nba": "NBA", "nfl": "NFL", "soccer": "Soccer", "tennis": "Tennis"}
+SPORT_LABEL = {"cs2": "CS2", "lol": "LoL", "nba": "NBA", "nfl": "NFL", "soccer": "Soccer", "tennis": "Tennis", "dota": "Dota 2"}
 CS2_GRADES = ("A+", "A", "A-", "B+", "B")          # B- left out, as the studio and batch builders (no evidence it belongs in slips)
 LOL_GRADES = ("A+", "A", "A-", "B+", "B")
 EXPANSION_GRADES = ("A+", "A", "A-", "B+", "B")    # gradecore.policy letters; a "Lean" is not a quality leg
+DOTA_GRADES = ("A+", "A", "A-", "B+", "B")         # dota-grades-on-1211: the shared gradecore.policy letters, as LoL; a Lean is not a leg
 RESEARCH_GRADES = ("A", "B", "C")                   # a research "Lean" is not a quality leg
 # Stake gate per sport, explicit (audit 2026-11-28; behaviour unchanged). A leg needs its sport's published letter (the GRADES lists
 # above) and, where the sport publishes stakes, a stake:
@@ -65,7 +66,7 @@ RESEARCH_GRADES = ("A", "B", "C")                   # a research "Lean" is not a
 #   lol / nba / nfl / soccer / tennis  "letter": every letter of these sports is published at 0U by the owner's decisions (LoL
 #         letters carry 0 units; ct-1b NBA / NFL "stakes remain 0"; EXPANSION_GRADES.md decision 3), so the letter is the gate.
 # Changing a sport's rule (e.g. the LoL worker's own "no slip at 0U") is an owner decision, not made here.
-STAKE_RULE = {"cs2": "staked", "lol": "letter", "nba": "letter", "nfl": "letter", "soccer": "letter", "tennis": "letter"}
+STAKE_RULE = {"cs2": "staked", "lol": "letter", "nba": "letter", "nfl": "letter", "soccer": "letter", "tennis": "letter", "dota": "letter"}
 BANDS = ((0.50, 0.55), (0.55, 0.60), (0.60, 0.65), (0.65, 0.70), (0.70, 0.80), (0.80, 1.0001))
 PRIOR_K = 150                                       # settled picks of shrinkage of a band toward its stat's line
 LINE_K = 300                                        # settled picks of shrinkage of a stat's line toward "the published chance is right"
@@ -278,6 +279,8 @@ def exclusion(rec, now, feeds=None, research_ok=False):
         return "side"                               # owner 2026-11-06: a one-sided line is never on a slip
     if sport in EXPANSION_SPORTS and not rec.get("slip_ok"):
         return "settle"                             # no forecast to settle from, or a total that may include extra time
+    if sport == "dota" and not rec.get("slip_ok"):
+        return "settle"                             # dota-grades-on-1211: no letter, or a leg the DLTV results cannot settle
     p = sc.get("p_over") if side == "over" else sc.get("p_under")
     if not _num(p) or not 0 < p < 1:
         return "chance"
@@ -297,6 +300,9 @@ def exclusion(rec, now, feeds=None, research_ok=False):
             return "stake"
     elif sport == "lol":
         if grade not in LOL_GRADES:
+            return "grade"
+    elif sport == "dota":
+        if grade not in DOTA_GRADES:
             return "grade"
     elif sport in EXPANSION_SPORTS:
         if grade not in EXPANSION_GRADES:
@@ -331,8 +337,9 @@ def make_leg(rec, table):
     # ec-1: the band table is fitted on the model's own chance, so a calibrated row is ranked at its raw chance (p_raw); the
     # printed chance p is unchanged
     p_rank = sc["p_raw"] if isinstance(sc.get("p_raw"), (int, float)) and not isinstance(sc.get("p_raw"), bool) else p
-    q, band = ranked_chance(rec["sport"], m["stat"], side, p_rank, sc.get("p_push"), research, table)
-    if rec["sport"] in EXPANSION_SPORTS and _num(sc.get("p_push")) and 0 < sc["p_push"] < 1:
+    dota = rec["sport"] == "dota"                   # Dota chances are stated on a decided result (push and void apart), as soccer / tennis
+    q, band = ranked_chance(rec["sport"], m["stat"], side, p_rank, 0.0 if dota else sc.get("p_push"), research, table)
+    if (dota or rec["sport"] in EXPANSION_SPORTS) and _num(sc.get("p_push")) and 0 < sc["p_push"] < 1:
         q *= 1 - sc["p_push"]                       # soccer / tennis chances are stated on a non-push result; all_hit multiplies rank_p
     elif rec["sport"] in ("nba", "nfl") and research_push_on() and _num(sc.get("p_push")) and 0 < sc["p_push"] < 1:
         q *= 1 - sc["p_push"]                       # sp-1 (default OFF): a whole-number NBA / NFL line's push is not a win either

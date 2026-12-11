@@ -29,6 +29,10 @@ ARTIFACT_SCHEMA = "dota-release-eval-1"
 ELIGIBLE = "eligible_for_owner_review"
 THRESHOLD_IDS = (1, 2, 3, 4, 5, 6)          # EVAL_PROTOCOL section 7: a look must carry all six, each passed
 PROMOTE_ENV = "SCOUT_DOTA_GRADES_PROMOTED"
+# Owner order 2026-12-11 ("Turn on grades"), after the DOTA-REL-1 look of 2026-12-11 04:34Z did NOT pass (rules 4 and 5): an
+# explicit owner override. SCOUT_DOTA_GRADES_OWNER_ON=<the forecast's exact model_version> gives letters for that cohort with no
+# release artifact; the decision is marked "override": "owner". Unset, empty or any other value: exactly the gate above.
+OWNER_ENV = "SCOUT_DOTA_GRADES_OWNER_ON"
 MEMBER_LABEL = "Model estimate"
 CARD_EXPLANATION = ("Dota predictions are being evaluated against upcoming match results. "
                     "Letter grades and stakes are not available yet.")
@@ -123,8 +127,16 @@ def promotion_problems(doc, env=None):
     return []
 
 
+def owner_override(model_version, env=None):
+    """True only when SCOUT_DOTA_GRADES_OWNER_ON names this exact, non-empty model version."""
+    flag = (os.environ if env is None else env).get(OWNER_ENV, "").strip()
+    return bool(flag) and bool(model_version) and flag == str(model_version)
+
+
 def status(doc, model_version, env=None):
-    """{"letters": bool, "reasons": [...]} - both the artifact and the owner flag are required."""
+    """{"letters": bool, "reasons": [...]} - both the artifact and the owner flag are required (or the owner override)."""
+    if owner_override(model_version, env):
+        return {"policy": POLICY, "letters": True, "reasons": [], "override": "owner"}
     reasons = artifact_problems(doc, model_version) + promotion_problems(doc, env)
     return {"policy": POLICY, "letters": not reasons, "reasons": reasons}
 
@@ -177,7 +189,9 @@ def grade(p_over, p_under, p_push, offered_sides, book, model_version, artifact=
     sides = tuple(s for s in ("over", "under") if s in (offered_sides or ()))
     po, pu = _decided(p_over, p_under, p_push)
     chances = {s: (po if s == "over" else pu) for s in sides}
-    if isinstance(artifact, dict) and artifact.get("schema") == A1_SCHEMA:
+    if owner_override(model_version, env):
+        st = {"policy": POLICY, "letters": True, "reasons": [], "override": "owner"}
+    elif isinstance(artifact, dict) and artifact.get("schema") == A1_SCHEMA:
         # cohort c2 (amendment A1): the cell is (platform, stat, scope) of the offer plus the side the shared policy chooses
         st = {"policy": POLICY, "letters": False, "reasons": []}
         if sides and po is not None and cell:
@@ -196,7 +210,8 @@ def grade(p_over, p_under, p_push, offered_sides, book, model_version, artifact=
     g = policy.grade_offer(po, pu, sides, book, variant=variant, flags=flags)
     gr = g["grade"]
     letter = gr.letter if gr is not None else None
-    return {**base, "letters": True, "withheld": [], "chosen_side": g["chosen_side"], "chosen_p": g["chosen_p"],
+    return {**base, **({"override": st["override"]} if st.get("override") else {}),
+            "letters": True, "withheld": [], "chosen_side": g["chosen_side"], "chosen_p": g["chosen_p"],
             "letter": letter, "stake_units": gr.stake_units if gr is not None else 0.0,
             "slip_ok": letter is not None, "label": g["label"] if letter is not None else MEMBER_LABEL,
             "reasons": list(gr.reasons) if gr is not None else [], "shared_policy": g["policy"]}

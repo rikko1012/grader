@@ -44,7 +44,7 @@ SPORTS = ("cs2", "lol", "nba", "nfl")
 READ_SPORTS = SPORTS + ("soccer", "tennis", "dota")
 # owner 2026-11-26 "add soccer & tennis to the auto builder": the sports a slip leg can be (recheck, track, settle, Auto-build, adder).
 # SPORTS stays the list every other route reads (book lines, results, grade review).
-SLIP_SPORTS = SPORTS + ("soccer", "tennis")
+SLIP_SPORTS = SPORTS + ("soccer", "tennis", "dota")     # dota: owner 2026-12-11 "Wire into it" (lettered / Lean legs only)
 LEAGUES = ("nba", "nfl")
 BOOKS = ("underdog", "prizepicks")
 SCOPE = {"1": ("map1", "Map 1"), "12": ("maps12", "Maps 1-2"), "123": ("maps13", "Maps 1-3")}
@@ -208,7 +208,11 @@ def _sources():
             return workspace_expansion.settle(_ST["srv"], sport, rows) if _ST.get("srv") and _ST.get("sports") else {}
         read.page = LEG_PAGE
         return read
-    return {"lol": lol, "nba": league("nba"), "nfl": league("nfl"), "soccer": expansion("soccer"), "tennis": expansion("tennis")}
+    def dota(rows):
+        import workspace_dota
+        return workspace_dota.settle(rows)
+    dota.page = LEG_PAGE
+    return {"lol": lol, "nba": league("nba"), "nfl": league("nfl"), "soccer": expansion("soccer"), "tennis": expansion("tennis"), "dota": dota}
 
 
 def test_store_path():
@@ -2793,7 +2797,7 @@ def _slip_pool_of(snap, sport, table, books_out=None):
             b = books.setdefault(book, empty())
             b["source"] += 1
             try:
-                rec = record_of(x) if sport == "cs2" else x["rec"] if isinstance(x["rec"], dict) else json.loads(x["rec"])
+                rec = record_of(x) if sport == "cs2" else x if sport == "dota" else x["rec"] if isinstance(x["rec"], dict) else json.loads(x["rec"])
                 if canon:
                     eid, kind = event_id(x)
                     if kind == "derived" and canon.get(eid):
@@ -2824,7 +2828,7 @@ def _slip_pool_of(snap, sport, table, books_out=None):
 # out (default) = no CS2 headshot leg of an AWPer in a generated slip or a suggested swap; allow = the old pool. Grades are untouched.
 AWP_HS_RULES = ("out", "allow")
 STATS_MAX = 60
-_STAT_TOKEN_RE = re.compile(r"^[a-z0-9]{2,8}:[a-z0-9_+\-]{1,40}$")
+_STAT_TOKEN_RE = re.compile(r"^[a-z0-9]{2,8}:[a-z0-9_+\-]{1,40}$|^dota:[A-Za-z0-9_+\- ]{1,40}$")   # Dota stats read as the feed lists them ('MAPS 1-2 Kills')
 AWP_HS_DEFAULT = "out"
 
 
@@ -3011,6 +3015,15 @@ def _settle_of(l):
             return None
         unit = f"{x['platform']}|{x['market_key']}|{x['line']}"
         return {"key": f"lol|{unit}|{side}", "start": x["start"], "ref": {"unit": unit, "side": side}}
+    if sport == "dota":
+        import workspace_dota as wd
+        snap = wd._SNAP or {}
+        r, est = (snap.get("index") or {}).get(key), (snap.get("estimates") or {}).get(key)
+        if not r or not est or not est.get("forecast_id"):
+            return None
+        o = r["offer"]
+        return {"key": f"dota|{est['forecast_id']}|{o['platform']}|{side}|{o['line']}", "start": r["event"].get("lock_utc") or r["event"].get("start_utc"),
+                "ref": wd.settle_ref(r, est, side)}
     return None
 
 
