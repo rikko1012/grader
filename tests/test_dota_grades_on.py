@@ -478,3 +478,28 @@ def test_settle_once_keeps_legs_pending_on_a_source_error(show, env, monkeypatch
     workspace_api.store().settle_once()
     st, m = call(env, 'GET', API + 'mine', user='u4')
     assert st == 200 and {x['status'] for x in m['receipts']} <= {'pending', 'open', 'tracked', None}, m['receipts']
+
+
+def test_rollback_keeps_tracked_receipts_and_still_settles_them(show, env, monkeypatch):
+    """Owner rule: a rollback preserves data. Track two Dota legs with the override on, unset it (the board is today's again, no
+    letters), then the store still holds the receipts and their leg refs, and the settle pass still settles them from DLTV."""
+    monkeypatch.setenv('SCOUT_DOTA_ENABLED', '1')
+    records, _ = _http_snap(monkeypatch, show)
+    workspace_api.reset()
+    legs = [wire(r, 'over') for r in records]
+    st, tr = call(env, 'POST', API + 'track', {'idem': 'idem-dota-rb', 'legs': legs, 'entry_key': 'underdog', 'entry_type': 'standard'}, user='u5')
+    assert st == 200 and tr['ok'], tr
+    monkeypatch.delenv(OWNER)
+    b = build_with(monkeypatch, show['body'], loaded_index(show))       # the rolled-back board: no letters, nothing addable
+    assert all(r['scout']['grade'] is None and r['slip_ok'] is False for r in b['records'])
+    st, m = call(env, 'GET', API + 'mine', user='u5')
+    assert st == 200 and len(m['receipts']) == 2 and {x['player'] for x in m['receipts']} == {'11', 'Clone'}
+    con = sqlite3.connect(workspace_api.store().path)
+    con.execute("UPDATE leg_watch SET start_utc = '2026-01-01T00:00:00Z'")
+    con.commit()
+    con.close()
+    monkeypatch.setattr(d, '_source', lambda: dltv('2026-12-11T08:16:42+00:00', kills=((1, 0), (1, 0))))
+    out = workspace_api.store().settle_once()
+    assert out['first'] == 2, out
+    st, m = call(env, 'GET', API + 'mine', user='u5')
+    assert {x['status'] for x in m['receipts']} == {'miss'}, m['receipts']      # 2 kills under 4.5: both settled, both kept

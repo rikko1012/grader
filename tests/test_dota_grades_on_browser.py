@@ -31,15 +31,30 @@ def _est(r, letter, p, stake):
                                             "scope": "maps_1_2", "scoped_maps": 2, "start_utc": r["event"]["start_utc"]}}
 
 
-def _board(monkeypatch, forced=False):
+def _board(monkeypatch, forced=False, mode="on", long_name=False):
+    """mode "on": the owner override (letters through dota._graded). mode "off": today's board, the same rows with the withheld
+    "Model estimate" (the shape workspace_dota._apply_estimates writes with the override unset)."""
     for f in board_parity.FLAGS.values():
         monkeypatch.setenv(f, "1")                       # production: every 4.16 parity flag on (Edge column numbers)
     monkeypatch.setenv("SCOUT_UI_V3", "1")
     records = dcb.board(monkeypatch, entry(series=8, early_days=3))
     ests = {}
+    if long_name:
+        for r in records:
+            if r["player"]["name"] == "Player":
+                r["player"]["name"] = "PlayerWithAVeryLongNickname"
+                r["player"]["team"] = "Nigma Galaxy Esports Club"
     for r in records:
         if "Fantasy" in r["market"]["stat"]:
             continue                                      # fantasy rows: no estimate, today's row
+        if mode == "off":
+            from gradecore import dota_policy
+            p = 0.612 if r["offer"]["platform"] == "prizepicks" else 0.548
+            r["dota_estimate"] = {"label": dota_policy.MEMBER_LABEL, "explanation": dota_policy.CARD_EXPLANATION,
+                                  "chances": {s_: (p if s_ == "over" else 1 - p) for s_ in ("over", "under") if r["offer"][s_]["offered"]},
+                                  "projection": 16.9, "median": 17, "range80": [10, 24], "p_push": 0.0, "p_void": 0.0, "made_at": "2026-12-11T00:00:00+00:00"}
+            r["scout"]["hold"] = {"short": dota_policy.MEMBER_LABEL, "reason": dota_policy.CARD_EXPLANATION}
+            continue
         e = _est(r, "B+", 0.612, 1.0) if r["offer"]["platform"] == "prizepicks" else _est(r, "Lean", 0.334 if forced else 0.548, 0.0)
         r["dota_estimate"] = {k: e[k] for k in ("label", "explanation", "chances", "projection", "median", "range80", "p_push", "p_void", "made_at")}
         dota._graded(r, e)                                # the server's own scout fill (os-3, parity, ua-1)
@@ -192,6 +207,55 @@ def test_plus_adds_lettered_and_lean_dota_legs_and_by_game_reads_the_letter(brow
         p.locator('[data-hub="view"][data-id="games"]').first.click()
         p.wait_for_selector("#hub-games-body .h-game-card", timeout=15000)
         assert "Model estimate" not in p.locator("#hub-games-body").inner_text()
+        assert not p.errors, p.errors
+    finally:
+        c.close()
+
+
+@pytest.mark.parametrize("mode", ["off", "on"], ids=["before", "after"])
+@pytest.mark.parametrize("size", [PHONE, {"width": 1440, "height": 900}], ids=["390", "1440"])
+def test_before_after_shots_layout3(browser, env, monkeypatch, size, mode):  # noqa: F811
+    """Owner review shots (DOTA_GRADES_SHOTS): the same Dota rows before (override unset: "Model estimate") and after (letters),
+    card layout 3, phone and desktop, with a long player / team name row and a no-estimate (fantasy) row. Both states: no horizontal
+    scroll, no hedge words, no undefined / NaN; after: the letter; before: no letter and no stake."""
+    _board(monkeypatch, mode=mode, long_name=True)
+    c, p = _page(browser, env, size)
+    try:
+        p.goto(env.url + "/#/board?sport=dota")
+        p.locator('[data-hub="sport"][data-id="dota"]').click()
+        rows = p.locator("#hub-table tr[data-record]")
+        long_row = rows.filter(has_text="PlayerWithAVeryLongNickname").filter(has_text="Kills").first
+        long_row.wait_for(timeout=15000)
+        p.wait_for_timeout(600)
+        t = long_row.inner_text()
+        if mode == "on":
+            assert "B+" in t and "Stake" in t and "Model estimate" not in t, t
+        else:
+            assert "Model estimate" in t and "B+" not in t and "Stake" not in t, t
+        long_row.locator(".h-prop-toggle").first.click()          # the player's other prop (Fantasy Score: no estimate) opens below
+        fp = rows.filter(has_text="Fantasy").first
+        fp.wait_for(timeout=10000)
+        p.wait_for_timeout(300)
+        ft = fp.inner_text()
+        assert "Stake" not in ft and "B+" not in ft, ft
+        board = p.locator("#hub-table").inner_text().lower()
+        for w in ("undefined", "nan%", "hit rate", "not validated", "unconfirmed"):
+            assert w not in board, w
+        no_h_scroll(p)
+        if SHOTS:
+            d = os.path.join(SHOTS, "before_after")
+            os.makedirs(d, exist_ok=True)
+            w_ = size["width"]
+            p.screenshot(path=os.path.join(d, f"{mode}_board_{w_}.png"), full_page=True)
+            long_row.screenshot(path=os.path.join(d, f"{mode}_long_name_row_{w_}.png"))
+            rows.filter(has_text="MidOne").filter(has_text="Kills").first.screenshot(path=os.path.join(d, f"{mode}_ud_row_{w_}.png"))
+            fp.screenshot(path=os.path.join(d, f"{mode}_no_estimate_row_{w_}.png"))
+        long_row.locator(".h-player").first.click()
+        p.wait_for_selector("#hub-detail #hub-decision", timeout=20000)
+        p.wait_for_timeout(600)
+        no_h_scroll(p)
+        if SHOTS:
+            p.screenshot(path=os.path.join(d, f"{mode}_card_{w_}.png"))
         assert not p.errors, p.errors
     finally:
         c.close()
