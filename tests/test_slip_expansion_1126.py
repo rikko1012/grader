@@ -237,7 +237,7 @@ def test_store_migrates_a_four_sport_receipts_table_without_losing_rows(tmp_path
     transaction, keeps every row, and the append-only triggers still refuse edits."""
     import sqlite3
     import workspace_store
-    old = workspace_store.RECEIPTS_DDL.replace(",'soccer','tennis'", "")
+    old = workspace_store.RECEIPTS_DDL.replace(",'soccer','tennis','dota'", "")
     assert "'tennis'" not in old
     path = tmp_path / "workspace.db"
     con = sqlite3.connect(path)

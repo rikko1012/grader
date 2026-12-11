@@ -11,6 +11,7 @@ promotion: independent chronological and prospective evidence remains required.
 from contextlib import closing
 import hashlib
 import json
+import lzma
 import math
 import os
 import sqlite3
@@ -130,6 +131,73 @@ SLIM_REQUIRED = ('model_version', 'baseline', 'candidate', 'line_for_review', 'i
                  'made_at', 'source_event_start', 'shadow_only', 'release_allowed')
 
 
+def compact_archived(c, adir, deadline):
+    """Keep runtime fields live; retain the full original in its verified archive.
+
+    Older slimming kept every individual value below 1 KB, which can still leave
+    several KB per row. Never trim such a row unless the original archive matches
+    its manifest AND contains the identical original runtime fields and identity.
+    A whole file is verified before its bounded batch is changed atomically.
+    """
+    from pathlib import Path
+    adir = Path(adir)
+    changed = 0
+    while time.monotonic() < deadline:
+        rows = c.execute('''SELECT * FROM predictions WHERE
+            json_extract(payload,'$.archived') IS NOT NULL AND
+            coalesce(json_extract(payload,'$.storage_version'),0)<2
+            ORDER BY start_at,id LIMIT 200''').fetchall()
+        if not rows:
+            break
+        name = json.loads(rows[0]['payload'])['archived']
+        if not isinstance(name, str) or Path(name).name != name:
+            raise ValueError('invalid learning archive reference')
+        path = (adir/name).resolve()
+        if not path.is_relative_to(adir.resolve()):
+            raise ValueError('learning archive outside archive directory')
+        manifest = c.execute('SELECT rows,sha256 FROM exp_archive WHERE file=? AND tbl=?',
+                             (name,'predictions')).fetchone()
+        if manifest is None:
+            raise ValueError('learning archive manifest missing')
+        selected = {r['id']:r for r in rows if json.loads(r['payload'])['archived']==name}
+        changes = {}
+        checksum = hashlib.sha256()
+        count = 0
+        with lzma.open(path,'rb') as stream:
+            for raw in stream:
+                if time.monotonic() >= deadline:
+                    return changed  # no edits from a partially verified file
+                if not raw.strip():
+                    continue
+                if not raw.endswith(b'\n'):
+                    raw += b'\n'
+                checksum.update(raw)
+                count += 1
+                original = json.loads(raw)
+                current = selected.get(original['id'])
+                if current is None:
+                    continue
+                if original['id'] in changes:
+                    raise ValueError('duplicate learning archive identity')
+                if any(original[k] != current[k] for k in current.keys() if k != 'payload'):
+                    raise ValueError('learning archive identity mismatch')
+                full, live = json.loads(original['payload']), json.loads(current['payload'])
+                if any(full.get(k) != live.get(k) for k in SLIM_REQUIRED):
+                    raise ValueError('learning archive runtime fields mismatch')
+                compacted = {k:v for k,v in live.items() if k in SLIM_REQUIRED}
+                compacted.update(archived=name,storage_version=2)
+                changes[original['id']] = (encode(compacted),original['id'],current['payload'])
+        if count != manifest['rows'] or checksum.hexdigest() != manifest['sha256']:
+            raise ValueError('learning archive checksum mismatch')
+        if set(changes) != set(selected):
+            raise ValueError('learning archive does not contain every selected row')
+        with c:
+            before = c.total_changes
+            c.executemany('UPDATE predictions SET payload=? WHERE id=? AND payload=?', changes.values())
+            changed += c.total_changes-before
+    return changed
+
+
 def compact(sport, now=None, budget_s=4, days=SLIM_AFTER_DAYS):
     """Slim reviewed predictions of events that started more than `days` ago: the full row goes to a verified archive
     file (<sport>/archive/learning/), the store keeps every key residual_fit / settle_reviews read (model_version,
@@ -168,6 +236,7 @@ def compact(sport, now=None, budget_s=4, days=SLIM_AFTER_DAYS):
             out['rows'] += res['rows']
             out['parts'] += 1
         out['archived'] = xa.stats(c)
+        out['runtime_rows_compacted'] = compact_archived(c, adir, t0+budget_s)
     out['reclaim'] = xa.reclaim_space(boards.root(sport)/'learning.db', MAX_BYTES,
                                     budget_s=max(0, budget_s-(time.monotonic()-t0)))
     out['seconds'] = round(time.monotonic()-t0, 2)
@@ -295,7 +364,7 @@ def _step(fn, *a, **k):
     above all never the publication of the grades."""
     try:
         return fn(*a, **k)
-    except (sqlite3.Error, OSError, ValueError, RuntimeError, KeyError, TypeError) as e:
+    except (sqlite3.Error, OSError, ValueError, RuntimeError, KeyError, TypeError, lzma.LZMAError, EOFError) as e:
         return {'error': f'{type(e).__name__}: {str(e)[:200]}'}
 
 

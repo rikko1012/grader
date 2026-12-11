@@ -36,6 +36,17 @@ def test_other_platform_counts_match_a_build_there(pool_env, platform):
                                 dict(platform="underdog", entry_type="standard", size=6, count=2)])
 def test_slips_identical_without_the_new_field(pool_env, monkeypatch, kw):
     """No selection change: the batch (legs, sides, chances, ranks, order) is the same as with the pre-1209 _eligible."""
+    real_datetime = workspace_api.datetime
+    fixed_now = real_datetime.now(workspace_api.timezone.utc)
+
+    class FixedDatetime(real_datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return fixed_now.astimezone(tz) if tz else fixed_now.replace(tzinfo=None)
+
+    # Compare both implementations at the same instant, including built_at.
+    # Real elapsed seconds are not a selection change.
+    monkeypatch.setattr(workspace_api, "datetime", FixedDatetime)
     new = _gen(_opts(**kw))
     workspace_api._SLIP_POOL.clear()
 

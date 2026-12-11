@@ -2,12 +2,7 @@ name: Parallel sport history backfill
 on:
   workflow_dispatch:
   schedule:
-    - cron: '17 */6 * * *'
-  push:
-    branches: [codex/sport-expansion-1210]
-    paths:
-      - '.github/workflows/sport-history-backfill.yml'
-      - 'scripts/github_sport_backfill.py'
+    - cron: '17 * * * *'
 permissions:
   contents: read
   actions: read
@@ -31,7 +26,12 @@ jobs:
       SCOUT_TENNIS_ENABLED: '1'
       # These flags affect the isolated runner only; no serving config or DSN.
     steps:
+      # Collection code stays isolated from the member-serving application.
+      # Pin the reviewed collector revision; changing the research branch cannot
+      # silently alter the default-branch automation or enable member features.
       - uses: actions/checkout@v4
+        with:
+          ref: a36f3171f9caf3d54cc9ad08ff272acfc0f02d8d
       - name: Isolate collection from every serving database
         run: echo "SPORTS_DATA_DIR=$RUNNER_TEMP/history-$SPORT" >> "$GITHUB_ENV"
       - uses: actions/setup-python@v5
@@ -59,7 +59,7 @@ jobs:
             const candidates = result.data.artifacts.filter(a => !a.expired &&
               a.workflow_run?.id !== context.runId &&
               a.workflow_run?.head_repository_id === context.payload.repository.id &&
-              ['main', 'codex/sport-expansion-1210'].includes(a.workflow_run?.head_branch)
+              ['main', 'codex/sport-expansion-1210', 'codex/backfill-schedule-1211'].includes(a.workflow_run?.head_branch)
             ).sort((a,b) => b.id-a.id);
             for (const kept of candidates) {
               const {data: run} = await github.rest.actions.getWorkflowRun({
