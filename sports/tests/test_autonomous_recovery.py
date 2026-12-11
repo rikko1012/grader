@@ -86,7 +86,9 @@ def test_scheduler_receives_failure_exit_status(monkeypatch,result,code):
     assert daily.main(['run']) == code
 
 
-@pytest.mark.parametrize('name', ['model-forward','books','settle','settle-post','picks-settle','slips-settle','grades-daily'])
+@pytest.mark.parametrize('name', ['model-forward','books','settle','settle-post','picks-settle','slips-settle','grades-daily',
+    'history','new-sports-import','new-sports-history','new-sports-quotes','new-sports-underdog','new-sports-shadow',
+    'new-sports-member','results-ledger','archive','archive-verify','future-periodic-stage'])
 def test_stale_jobs_alert_even_before_three_failures(name,monkeypatch):
     from sports import service
     from sports.tests.test_service import _ops
@@ -126,3 +128,32 @@ def test_daily_failure_remains_visible_after_a_not_due_success():
     assert {'daily_grading_incomplete','daily_report_unpublished'} <= codes()
     data['grades_daily']={'last_error':None,'publish_pending':False}
     assert not codes()
+
+
+def test_on_demand_job_does_not_have_a_false_freshness_deadline(monkeypatch):
+    from sports import service
+    from sports.tests.test_service import _ops
+    data = _ops(scheduler={'uptime_s':999999, 'jobs':{'on-demand':{'enabled':True, 'every_s':None}}})
+    assert not any(a['code']=='grading_job_stale' for a in service.alerts(data))
+
+
+@pytest.mark.parametrize('name,cap', [('new-sports-import',120),('new-sports-history',300),
+    ('new-sports-quotes',120),('new-sports-underdog',120),('new-sports-shadow',300)])
+def test_new_sport_failures_retry_within_maintenance_budget(monkeypatch, name, cap):
+    from sports import scheduler
+    for flag in ('IMPORT','HISTORY','PRIZEPICKS','UNDERDOG','SHADOW'):
+        monkeypatch.setenv('SCOUT_NEW_SPORTS_'+flag, '1')
+    monkeypatch.setattr(scheduler, 'JOBS', {})
+    spec = scheduler.default_jobs()[name]
+    clock = [100000.]
+    sch = scheduler.Scheduler(jobs={name:spec}, now=lambda:clock[0])
+    state = scheduler.JOBS[name]
+    for _ in range(12):
+        sch._finish(name, 1, 1.)
+        wait = state['next_start'] - clock[0]
+        assert 0 < wait <= max(cap, spec['every_s'] * 1.1)
+        assert state['last_ok_at'] is None
+        clock[0] = state['next_start']
+    sch._finish(name, 0, 1.)
+    assert state['failures_in_a_row'] == 0 and state['last_ok_at'] == clock[0]
+    assert state['next_start'] - clock[0] <= spec['every_s'] * 1.1

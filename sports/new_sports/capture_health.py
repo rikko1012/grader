@@ -1,0 +1,65 @@
+"""Bounded, read-only provider status for ops; a successful worker exit isn't feed success."""
+import json
+import math
+import os
+import time
+from pathlib import Path
+
+MAX_BYTES = 65536
+
+
+def status(root, *, env=None, now=None):
+    env = os.environ if env is None else env
+    now = time.time() if now is None else now
+    from .offers import PP_LEAGUES
+    from .underdog import SPORT_IDS
+    out = []
+    for platform, suffix, sports, flag in (
+        ('prizepicks', 'quote-status.json', PP_LEAGUES, 'SCOUT_NEW_SPORTS_PRIZEPICKS'),
+        ('underdog', 'underdog-quote-status.json', SPORT_IDS, 'SCOUT_NEW_SPORTS_UNDERDOG'),
+    ):
+        if env.get(flag, env.get('SCOUT_NEW_SPORTS_HISTORY', '0')) != '1':
+            continue
+        for sport in sports:
+            row = {'platform':platform, 'sport':sport}
+            p = Path(root) / sport / suffix
+            try:
+                with p.open('rb') as f:
+                    raw = f.read(MAX_BYTES + 1)
+                if len(raw) > MAX_BYTES:
+                    raise ValueError('oversized status')
+                data = json.loads(raw)
+                stamp = data['checked_at']
+                if isinstance(stamp, bool) or not isinstance(stamp, (int,float)) or not math.isfinite(stamp):
+                    raise ValueError('invalid timestamp')
+                age = now - stamp
+                if age < -5 or data.get('sport') != sport:
+                    raise ValueError('future timestamp or wrong sport')
+                row['age_s'] = round(max(0,age))
+                if data.get('status') == 'retry_scheduled':
+                    row.update(state='provider_retry', error=data.get('error'), retry_at=data.get('retry_at'))
+                elif data.get('status') != 'captured':
+                    row['state'] = 'invalid_status'
+                elif data.get('history_error'):
+                    row.update(state='history_write_failed', error=data['history_error'])
+                else:
+                    # Empty source polls are valid results, but still need refresh.
+                    empty = data.get('received') == 0
+                    limit = 600
+                    row.update(state='stale' if age > limit else ('empty' if empty else 'fresh'), limit_s=limit)
+            except FileNotFoundError:
+                row['state'] = 'missing'
+            except (OSError, ValueError, TypeError, KeyError):
+                row['state'] = 'unreadable'
+            out.append(row)
+    return out
+
+
+def alerts(rows, uptime_s=0):
+    out = []
+    for row in rows:
+        state = row.get('state')
+        if state in ('fresh','empty') or (state == 'missing' and uptime_s <= 1800):
+            continue
+        out.append({'level':'warn', 'code':'new_sports_capture_unhealthy', 'detail':row})
+    return out

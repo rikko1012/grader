@@ -280,6 +280,14 @@ Rules now (scheduling only; no grade, chance, stake, projection or settlement ch
   waiting on the archive's canonical lock held the free slot for the archive's whole run (c31637d too).
 - settle is urgent after 15 min overdue on Standard; any other non-exclusive job overdue past `SPORTS_JOB_STARVE_S`
   (3,600 s) counts as urgent and ages from then on, so it takes a turn between the board builds.
+- `DATA_DIR/scheduler_due.json` (hist-starve-1211, kill switch `SPORTS_SCHED_STARVE_CARRY=0`, default on): the 1-h
+  starve clock survives a deploy. It stores `{job: epoch seconds}` - the scheduled start each queued, non-exclusive
+  interval job has waited since. Written by the scheduler thread once a wait is 300 s old (at most every 30 s while
+  the set changes) and at shutdown before the children stop; a job's entry is cleared when it starts (a run a deploy
+  cuts short is NOT carried). Read once at boot: only the starve rule counts from it (next_start, member urgency, the
+  model-forward drain and yields are unchanged). Ignored entries: unknown / disabled / exclusive / collector-lane jobs,
+  values that are not finite numbers, in the future, or older than 24 h; a missing, corrupt or non-object file is
+  ignored entirely. Deleting it is safe: the scheduler falls back to boot behaviour (every wait starts at boot).
 - heavy-1118 (live 2026-11-18, c7e7114): 36 min after a deploy archive / settle-post / history / player-context /
   Kalshi / archive-verify had 0 starts. All share a store lock (canonical / model-daily / games) with settle or the
   collectors, and on live run times that lane is oversubscribed (replayed with `sched_sim.LIVE_1118_RUN_S`: both heavy

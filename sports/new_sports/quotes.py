@@ -73,7 +73,10 @@ def tick(root,*,now=None,reader=None,platform='prizepicks'):
             except Exception as exc:history_error=type(exc).__name__
             result={'status':'captured','platform':platform,'sport':sport,'offers':len(parsed['offers']),
                     'received':parsed['received'],'excluded':parsed['excluded'],'history_error':history_error}
-            due=now+(180 if parsed['received'] else 3600)
+            # An empty board can gain markets at any time. Revisit in five
+            # minutes instead of leaving newly listed lines unseen for an hour.
+            # The durable provider pacing and Retry-After holds still win.
+            due=now+(180 if parsed['received'] else 300)
             error=history_error
         except Exception as exc:
             code=getattr(exc,'status',None)
