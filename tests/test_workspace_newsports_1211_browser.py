@@ -36,6 +36,31 @@ def fixture_board(ns, monkeypatch, tmp_path):
     monkeypatch.setenv(SW["valorant"], "1")
 
 
+TAB_BOXES = """() => { const st = document.querySelector('#hub-sports'), sr = st.getBoundingClientRect();
+  return {strip: [sr.left, sr.right], tabs: [...st.querySelectorAll('[data-hub=sport]')].map(b => { const r = b.getBoundingClientRect();
+    return {id: b.dataset.id, left: r.left, right: r.right, top: r.top, bottom: r.bottom, on: b.getAttribute('aria-pressed') === 'true',
+            clipped: [b, ...b.children].filter(e => e.scrollWidth > e.clientWidth + 0.5).map(e => e.textContent),
+            text: (() => { const g = document.createRange(); g.selectNodeContents(b); const q = g.getBoundingClientRect();
+                           return [q.left, q.right]; })()}; })}; }"""
+
+
+def tabs_clean(page, clear=3):
+    """Every sport tab keeps its full width: no two tab boxes intersect (a segmented strip's tabs may touch at their divider),
+    each label sits inside its own box with `clear` px to spare on both sides (so it never runs into the next tab), no label is
+    cut (scrollWidth <= clientWidth on the tab and its parts), and the open tab is entirely inside the strip's visible area."""
+    m = page.evaluate(TAB_BOXES)
+    tabs = sorted(m["tabs"], key=lambda t: t["left"])
+    for a, b in zip(tabs, tabs[1:]):
+        overlap_y = a["top"] < b["bottom"] and b["top"] < a["bottom"]
+        assert not overlap_y or b["left"] >= a["right"] - 0.5, (a, b)
+    for t in tabs:
+        assert t["text"][0] >= t["left"] + clear - 0.5 and t["text"][1] <= t["right"] - clear + 0.5, t
+    assert not [t for t in tabs if t["clipped"]], [t for t in tabs if t["clipped"]]
+    on = [t for t in tabs if t["on"]]
+    assert on and on[0]["left"] >= m["strip"][0] - 0.5 and on[0]["right"] <= m["strip"][1] + 0.5, (on, m["strip"])
+    return [t["id"] for t in m["tabs"]]
+
+
 def open_board(browser, env, size, sport):
     c = context(browser, env, size)
     c.add_cookies([{"name": server.UI_NEXT_COOKIE, "value": "next", "url": env.url}])
@@ -57,6 +82,7 @@ def test_new_sport_board_and_card_match_the_existing_sports(browser, env, ns, mo
     try:
         tabs = page.locator("#hub-sports").inner_text().upper()          # the redesign upper-cases tab labels
         assert "WNBA" in tabs and "VALORANT" in tabs and "MLB" not in tabs
+        tabs_clean(page)
         table = page.locator("#hub-table").inner_text()
         assert "Jordan Avery-Holloway" in table and "Sam Reyes" in table
         assert "model estimate" in page.locator("#hub-table tr[data-record]").filter(has_text="Sam Reyes").first.inner_text().casefold()
@@ -74,6 +100,7 @@ def test_new_sport_board_and_card_match_the_existing_sports(browser, env, ns, mo
         page.locator('[data-hub="sport"][data-id="valorant"]').click()
         row = page.locator("#hub-table tr[data-record]").filter(has_text="Kaito").first
         row.wait_for(timeout=10000)
+        tabs_clean(page)
         text = row.inner_text()
         assert "maps 1-2" in text.casefold() and not BAD.search(text), text
         no_h_scroll(page)
@@ -89,6 +116,37 @@ def test_new_sport_board_and_card_match_the_existing_sports(browser, env, ns, mo
         assert "view only." in card.casefold() and "not connected" not in card.casefold()   # a Model estimate row: no status words
         no_h_scroll(page)
         shot(page, f"ns-card-valorant-{size['width']}")
+        assert not page.errors, page.errors
+    finally:
+        c.close()
+
+
+@pytest.mark.parametrize("ui", ["v3", "classic-next"])
+@pytest.mark.parametrize("width", [390, 360])
+@pytest.mark.parametrize("new", [True, False], ids=["with-new", "existing-only"])
+def test_phone_sport_strip_never_overlaps_with_many_sports(browser, env, ns, monkeypatch, tmp_path, width, ui, new):
+    """Soccer, tennis and Dota on (the existing 8-tab strip) with and without WNBA + Valorant: on a 390 / 360 phone, in the v3
+    interface and the SCOUT_UI_V3=0 rollback, every tab keeps its width and label, and the open tab (first and last) is in view."""
+    monkeypatch.setenv("SCOUT_UI_V3", "1" if ui == "v3" else "0")
+    for flag in ("SCOUT_SOCCER_ENABLED", "SCOUT_TENNIS_ENABLED", "SCOUT_DOTA_ENABLED"):
+        monkeypatch.setenv(flag, "1")
+    fixture_board(ns, monkeypatch, tmp_path)
+    if not new:
+        monkeypatch.delenv(SW["wnba"])
+        monkeypatch.delenv(SW["valorant"])
+    c, page = open_board(browser, env, dict(PHONE, width=width), "wnba" if new else "cs2")
+    try:
+        ids = tabs_clean(page)
+        assert {"soccer", "tennis", "dota"} <= set(ids) and (("wnba" in ids and "valorant" in ids) == new), ids
+        shot(page, f"ns-tabs-{'new' if new else 'existing'}-{ui}-{width}")
+        last = ids[-1] if ids[-1] != "all" else ids[-2]
+        page.locator(f'[data-hub="sport"][data-id="{last}"]').click()
+        page.wait_for_timeout(300)
+        tabs_clean(page)
+        page.locator('[data-hub="sport"][data-id="cs2"]').click()
+        page.wait_for_timeout(300)
+        tabs_clean(page)
+        no_h_scroll(page)
         assert not page.errors, page.errors
     finally:
         c.close()
