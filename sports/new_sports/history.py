@@ -254,14 +254,24 @@ def selected_series(rows, player_id, positions, stat):
             continue
         groups.setdefault(row['event_id'],[]).append(row)
     out = []
+    def instant(value):
+        result = datetime.fromisoformat(value.replace('Z','+00:00'))
+        if result.tzinfo is None:
+            raise ValueError('series timestamp requires timezone')
+        return result
     for event, maps in groups.items():
         if len(maps)!=len(positions) or {m['context']['map_position'] for m in maps}!=set(positions):
             continue
+        if len({instant(m['start']) for m in maps}) != 1 or any(
+            len({m.get(field) for m in maps}) != 1 for field in ('sport','team','opponent')
+        ):
+            continue
+        maps = sorted(maps, key=lambda m: positions.index(m['context']['map_position']))
         values=[m['stats'].get(stat) for m in maps]
         if any(number(x) is None for x in values):
             continue
         out.append(dict(event_id=event,start=maps[0]['start'],value=sum(values),positions=list(positions),
-                        known_at=max(m['known_at'] for m in maps),maps=[m['context'].get('map_name') for m in maps],
+                        known_at=max((m['known_at'] for m in maps),key=instant),maps=[m['context'].get('map_name') for m in maps],
                         opponent=maps[0].get('opponent'),
                         context={'map_contexts':[m['context'] for m in maps]}))
-    return sorted(out,key=lambda x:x['start'],reverse=True)
+    return sorted(out,key=lambda x:instant(x['start']),reverse=True)

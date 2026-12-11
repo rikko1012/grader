@@ -68,3 +68,21 @@ Rocket League is excluded by the owner. No new member sport is enabled here.
    verify actual deployed artifacts and several autonomous data cycles.
 
 No empirical projection improvement has yet been established by this branch.
+
+## Follow-up integrity repairs (2026-12-10 America/Chicago)
+
+- Result capture rejects observations before event start and backdated revisions;
+  a rejected revision rolls back its entire batch, preserving earlier history.
+- Recent-result and selected-map histories compare actual timestamps across time
+  zones. Selected maps retain the requested order and the latest availability
+  time; inconsistent opponent, team or series-start identities cannot be summed.
+- Six new reproducing regression cases passed after the fixes; the combined
+  history, replay, preview and automatic collection checks passed (44 tests).
+- Canonical SQLite readers now escape filesystem paths correctly; missing optional
+  match catalogs no longer hide verified history. Phone/desktop checks passed.
+- Soccer exposure/rate and tennis point-level matchup candidate engines have
+  mechanism tests, but still need real-data fitting and registered evaluation.
+  They are not member models and do not establish improved prediction accuracy.
+- Full combined sports regression and GitHub CI are still running. New sport
+  settlement, complete coverage, production activation and model promotion remain
+  incomplete. This is not a release-readiness sign-off.

@@ -22,6 +22,8 @@ def validate(row):
             raise ValueError('timezone required')
     if row['known_at'] != row['observed_at']:
         raise ValueError('newly collected history cannot be backdated')
+    if datetime.fromisoformat(row['observed_at'].replace('Z','+00:00')) <= datetime.fromisoformat(row['start'].replace('Z','+00:00')):
+        raise ValueError('result cannot be observed before the game starts')
     if not row.get('scope') or not row.get('stats') or any(number(x) is None for x in row['stats'].values()):
         raise ValueError('invalid stats')
 
@@ -72,8 +74,10 @@ def append(path, rows, max_mb=512):
         con.execute('BEGIN IMMEDIATE')
         before=con.total_changes
         for encoded,item in items:
-            previous=con.execute('SELECT payload FROM observations WHERE sport=? AND player=? AND event=? AND scope=? ORDER BY observed DESC,rowid DESC LIMIT 1',item[1:5]).fetchone()
+            previous=con.execute('SELECT payload,observed FROM observations WHERE sport=? AND player=? AND event=? AND scope=? ORDER BY observed DESC,rowid DESC LIMIT 1',item[1:5]).fetchone()
             if previous:
+                if previous[1] > item[6]:
+                    raise ValueError('cannot append a backdated history revision')
                 prior={k:v for k,v in json.loads(previous[0]).items() if k not in ('observed_at','known_at')}
                 if json.dumps(prior,sort_keys=True,separators=(',',':'),allow_nan=False)==encoded:
                     continue

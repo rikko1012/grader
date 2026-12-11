@@ -65,7 +65,7 @@ def card(rows, sport, player_id, market, line, scope='full_game', positions=None
         latest={}
         for g in games:
             if g['event_id'] not in latest or latest[g['event_id']]['known_at']<g['known_at']:latest[g['event_id']]=g
-        games=sorted(latest.values(),key=lambda g:g['start'],reverse=True)
+        games=sorted(latest.values(),key=lambda g:datetime.fromisoformat(g['start'].replace('Z','+00:00')),reverse=True)
     def tally(n):
         w=games[:n]
         return {'n':len(w),'over':sum(g['value']>line for g in w),'under':sum(g['value']<line for g in w),
