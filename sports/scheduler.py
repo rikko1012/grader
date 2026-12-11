@@ -634,6 +634,16 @@ def default_jobs():
         J["new-sports-import"] = dict(argv=_py("-m", "sports.new_sports.handoff"),every_s=60,
             timeout_s=90,flag="SCOUT_NEW_SPORTS_IMPORT",cap_mb=100,cls=LIGHT,prio=7,
             locks=("new-sports-history",))
+    # existing-history-1211: GitHub -> Render additive history for NBA / NFL / soccer / tennis (sports/
+    # existing_history_handoff). Off: no job added. Each drain holds the lock of the store's own writers, one short
+    # packet transaction at a time.
+    if os.environ.get("SCOUT_EXISTING_HISTORY_IMPORT", "0") == "1":
+        J["existing-history-games"] = dict(argv=_py("-m", "sports.existing_history_handoff", "games"), every_s=300,
+            timeout_s=60, flag="SCOUT_EXISTING_HISTORY_IMPORT", cap_mb=120, cls=LIGHT, prio=7, locks=("games",))
+        for sport in ("soccer", "tennis"):
+            J[f"existing-history-{sport}"] = dict(argv=_py("-m", "sports.existing_history_handoff", sport),
+                every_s=120, timeout_s=60, flag="SCOUT_EXISTING_HISTORY_IMPORT", cap_mb=120, cls=LIGHT, prio=7,
+                locks=(f"{sport}-history",), serial_group=f"expansion:{sport}")
     if os.environ.get("SCOUT_NEW_SPORTS_HISTORY", "0") == "1":
         J["new-sports-history"] = dict(
             argv=_py("-m", "sports.new_sports.automatic", "--recent-only"), every_s=60,

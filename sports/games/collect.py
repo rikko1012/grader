@@ -159,17 +159,24 @@ def rederive(db, league, refit_ep=False, train_seasons=None, progress=print):
             marks = ",".join("?" * len(train))
             keep = ("league", "event_id", "seq", "period", "type", "text", "down", "distance", "yte", "scoring",
                     "turnover", "offense_id", "defense_id")
+            train_games = db.all(f"SELECT event_id FROM sports_game_games WHERE league = ? AND completed = 1 AND "
+                                 f"season IN ({marks})", (lg["key"], *train))
             rows = [{k: p[k] for k in keep}
-                    for g in db.all(f"SELECT event_id FROM sports_game_games WHERE league = ? AND completed = 1 AND "
-                                    f"season IN ({marks})", (lg["key"], *train))
+                    for g in train_games
                     for p in store.plays(db, lg["key"], g["event_id"])]
             ep = derive.fit_ep(rows)
             last = db.one(f"SELECT MAX(COALESCE(ended_at, start)) AS t FROM sports_game_games WHERE league = ? AND "
                           f"completed = 1 AND season IN ({marks})", (lg["key"], *train))
-            ep.update(trained_seasons=list(train), trained_through=last["t"], version="ep-1")
+            through = last["t"]
+            from . import imported
+            imp = imported.imports(db, lg["key"])
+            late = [imp[str(g["event_id"])] for g in train_games if str(g["event_id"]) in imp]
+            if late:                # a handed-off game was held only from its import time: the table is no older
+                through = iso(max(late + ([imported.utc(through)] if through else [])))
+            ep.update(trained_seasons=list(train), trained_through=through, version="ep-1")
             derive.EP_FILE.write_text(_json.dumps(ep, indent=1, sort_keys=True))
             progress(f"  expected points fitted on {ep['n_plays']} plays from {ep['n_games']} games of seasons "
-                     f"{train} (through {last['t']}) -> {derive.EP_FILE}")
+                     f"{train} (through {through}) -> {derive.EP_FILE}")
         ep = ep or derive.load_ep()
     games = db.all("SELECT * FROM sports_game_games WHERE league = ? AND completed = 1", (lg["key"],))
     for i, g in enumerate(games):

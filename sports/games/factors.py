@@ -113,12 +113,14 @@ class LeagueData:
         games = db.all("SELECT event_id, season, season_type, start, ended_at, home_id, away_id, home_score, "
                        "away_score FROM sports_game_games WHERE league = ? AND completed = 1 AND start < ? AND "
                        "start >= ?", args)
+        from . import imported
+        late = imported.hidden(imported.imports(db, self.lg["key"]), as_of)    # handed off after as_of: not yet held
         keep = []
         for g in games:
             # a result counts only once it was in: the game ENDED before as_of (last play's wall clock; without one,
             # start + RESULT_AFTER_H)
             end = dt(g["ended_at"]) if g.get("ended_at") else dt(g["start"]) + timedelta(hours=RESULT_AFTER_H[fam])
-            if end < as_of:
+            if end < as_of and g["event_id"] not in late:
                 keep.append(g)
         keep.sort(key=lambda g: g["start"])
         self.games = {g["event_id"]: g for g in keep}
