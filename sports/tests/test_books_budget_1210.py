@@ -273,3 +273,31 @@ def test_the_caps_fit_inside_the_scheduler_timeout_and_the_lease():
     # worst case: the budget, plus one capped call and one game's write (2 x 30 s busy timeout) past it
     assert worker.RUN_BUDGET_S + worker.CALL_TIMEOUT_S + 60 < 600
     assert worker.CALL_TIMEOUT_S < worker.LEASE_TTL_S   # one capped call never outlives the lease between renewals
+
+
+def test_a_hung_game_list_is_named_and_the_others_still_read(books_env, monkeypatch, release):
+    monkeypatch.setattr(worker, "CALL_TIMEOUT_S", 0.3)
+    calls = []
+
+    class HungList(Feed):
+        def events(self, lg):
+            release.wait(30)
+            return super().events(lg)
+    books_env["fanduel"] = HungList("fanduel", _soon(2), calls)
+    books_env["betrivers"] = Feed("betrivers", _soon(2), calls)
+    out = _run_job()
+    assert [(s["provider"], s["league"]) for s in out["time"]["skipped"]] == [("fanduel", "nba")]
+    assert "no answer within" in out["time"]["skipped"][0]["reason"]
+    assert calls == [("betrivers", "nba0"), ("betrivers", "nba1")]
+
+
+def test_no_thread_falls_back_to_an_inline_call(monkeypatch):
+    class NoThread:
+        def __init__(self, *a, **k):
+            pass
+
+        def start(self):
+            raise RuntimeError("can't start new thread")
+    monkeypatch.setattr(worker.threading, "Thread", NoThread)
+    res = worker._bounded(lambda: base.FetchResult(requests=1))
+    assert res.error is None and res.requests == 1

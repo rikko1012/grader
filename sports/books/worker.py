@@ -144,7 +144,10 @@ def _bounded(call, *args, timeout=None):
         box["res"] = _guarded(call, *args)
 
     th = threading.Thread(target=run, name="books-call", daemon=True)
-    th.start()
+    try:
+        th.start()
+    except (RuntimeError, MemoryError):                 # no thread under the job's limits: inline, as before
+        return _guarded(call, *args)
     th.join(cap)
     if th.is_alive() or "res" not in box:
         res = FetchResult(error=f"no answer within {cap:g} s (call abandoned)")
@@ -307,7 +310,7 @@ def _league_reads(db, name, prov, leagues, now, info, sink=None, fixed=True, lea
         if budget is not None:                          # booksfix-1210: this league's part of the provider's share
             if budget.over(share_end):
                 budget.skip(name, key, "time budget")
-                info.setdefault("skipped", {})[key] = "time budget"
+                info.setdefault("time_skipped", {})[key] = "time budget"
                 continue
             parts, t = len(with_games) - i, budget.clock()
             lease.until = budget.share(1, parts) if share_end is None else t + max(0.0, share_end - t) / parts
@@ -368,7 +371,7 @@ def _league_reads(db, name, prov, leagues, now, info, sink=None, fixed=True, lea
                 t0 = t1
                 if cut:                                 # this batch is stored; the rest of the league waits for the
                     budget.skip(name, key, cut)         # next run: not a failure (no backoff) and no due time set,
-                    info.setdefault("skipped", {})[key] = cut   # so the league is read again on the next run
+                    info.setdefault("time_skipped", {})[key] = cut   # so the league is read again on the next run
                     break
         else:
             store.set_due(db, name, key, "league", now + _td(minutes=prov.interval_min(db, len(with_games), now)))
@@ -554,9 +557,14 @@ def _direct_reads(db, group, leagues, now, sink, fixed, lease, prepared=None):
                 for g in group:
                     if g[0] not in failed and key in g[1].leagues:
                         budget.skip(g[0], key, "time budget")
-                        g[3].setdefault("skipped", {})[key] = "time budget"
+                        g[3].setdefault("time_skipped", {})[key] = "time budget"
                 continue
+        before = set(failed)
         work = _due_work(db, group, key, lg, now, failed)
+        if budget is not None:                          # a game list that never answered: named in the summary too
+            for n in sorted(set(failed) - before):
+                if getattr(failed[n], "hung", False):
+                    budget.skip(n, key, failed[n].error)
         timed_out = {}                                  # provider -> why its remaining games of the league wait
         done = set()                                    # (provider, game) read in this run
         last_game = None
@@ -624,7 +632,7 @@ def _direct_reads(db, group, leagues, now, sink, fixed, lease, prepared=None):
             budget.skip(name, key, why, left)
             for g in group:
                 if g[0] == name:
-                    g[3].setdefault("skipped", {})[key] = why
+                    g[3].setdefault("time_skipped", {})[key] = why
     return failed
 
 
