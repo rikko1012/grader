@@ -2039,22 +2039,40 @@ def write_results(con, league, now=None, base=None):
     after it settles (sports/worker.py cmd_settle), so Results moves when games settle, not with the 3-minute board
     build (which no longer decodes every settlement). -> {"rows", "settled_by_model"}."""
     now = now or now_utc()
-    root = snap_root(base) / league
-    meta = {"version": SNAP_VERSION, "league": league, "built_at": now_utc(), "as_of": now}
     # STREAMED event by event (settle job cap 120 MB): only events holding a forecast are read, and only the current
     # settlements of those events are decoded (a game's pick'em board settles ~2,000 sides; most carry no forecast)
+    st_events = results_events(con, league)
+    return write_results_from_rows(con, league, (
+        row for i in range(0, len(st_events), RESULTS_EVENTS_PER_PASS)
+        for row in results_view(con, league, _event_settlements(con, st_events[i:i + RESULTS_EVENTS_PER_PASS]),
+                                now, None, rows_only=True)), now=now, base=base)
+
+
+def results_events(con, league):
+    """The events of the results ledger, sorted: those holding a forecast of this league AND a settlement."""
     fc_events = {r[0] for r in con.execute("SELECT DISTINCT event_id FROM records WHERE kind='forecast' AND league = ?",
                                            (league,))}
-    st_events = sorted(fc_events & {r[0] for r in con.execute(
+    return sorted(fc_events & {r[0] for r in con.execute(
         "SELECT DISTINCT event_id FROM records WHERE kind='settlement' AND event_id LIKE ?", (f"{league}:%",))})
-    obj = _ledger_streamed((row for i in range(0, len(st_events), RESULTS_EVENTS_PER_PASS)
-                            for row in results_view(con, league,
-                                                    _event_settlements(con, st_events[i:i + RESULTS_EVENTS_PER_PASS]),
-                                                    now, meta, rows_only=True)), meta)
+
+
+def write_results_from_rows(con, league, rows, now=None, base=None, timings=None):
+    """<league>/results.json from ledger rows (results_view rows of the ledger events, in event order) - the one
+    assembly of the full rebuild (write_results) and the incremental one (sports/ledger_incr.py). Written atomically.
+    timings (a dict) gets the seconds of the summary build and of the names + write."""
+    now = now or now_utc()
+    root = snap_root(base) / league
+    meta = {"version": SNAP_VERSION, "league": league, "built_at": now_utc(), "as_of": now}
+    t = time.time()
+    obj = _ledger_streamed(rows, meta)
+    t1 = time.time()
     names = player_names(con, {r["player_id"] for r in obj["rows"] if r.get("player_id")}, now)
     for r in obj["rows"]:                              # N7: the player's record name, never the lowercase key
         r["player"] = names.get(r.get("player_id"))
     _write(root / "results.json", obj)
+    if timings is not None:
+        timings["summary_s"] = round(t1 - t, 2)
+        timings["names_write_s"] = round(time.time() - t1, 2)
     return {"rows": obj["total_rows"], "settled_by_model": {k: v["settled"] for k, v in obj["summary"].items()}}
 
 
