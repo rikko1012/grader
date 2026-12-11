@@ -1,13 +1,18 @@
 """Pregame event/roster records from the same authoritative IDs as result parsers."""
 from .offers import utc
 
+# Corroborated official schedule + Underdog game/roster fixtures, 2026-12-11.
+# Exact aliases only; never use prefix matching for team abbreviations.
+NHL_BOOK_ALIASES={'SJS':('SJ','San Jose Sharks'),'LAK':('LA','Los Angeles Kings')}
+
 
 def team(sport,source,t):
     if source=='espn':
         return {'id':str(t['id']),'aliases':[t[k] for k in ('abbreviation','displayName','name','location') if t.get(k)]}
     if source=='nhl':
         return {'id':t['id'],'aliases':[v for v in (t.get('abbrev'),t.get('name',{}).get('default'),
-                                                   t.get('placeName',{}).get('default'),t.get('commonName',{}).get('default')) if v]}
+                                                   t.get('placeName',{}).get('default'),t.get('commonName',{}).get('default')) if v]
+                +list(NHL_BOOK_ALIASES.get(t.get('abbrev'),()))}
     return {'id':t['id'],'aliases':[t[k] for k in ('abbreviation','name','teamName','clubName') if t.get(k)]}
 
 

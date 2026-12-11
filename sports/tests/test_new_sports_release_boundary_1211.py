@@ -30,3 +30,23 @@ def test_collection_jobs_are_off_without_explicit_enable(monkeypatch):
     assert 'new-sports-history' not in jobs
     assert 'new-sports-quotes' not in jobs
     assert 'new-sports-underdog' not in jobs
+
+
+def test_provider_pause_keeps_history_and_other_provider_running(monkeypatch):
+    monkeypatch.setenv('SCOUT_NEW_SPORTS_HISTORY','1')
+    monkeypatch.setenv('SCOUT_NEW_SPORTS_PRIZEPICKS','0')
+    monkeypatch.setenv('SCOUT_NEW_SPORTS_UNDERDOG','1')
+    jobs=scheduler.default_jobs()
+    assert 'new-sports-history' in jobs
+    assert 'new-sports-quotes' not in jobs
+    assert jobs['new-sports-underdog']['flag']=='SCOUT_NEW_SPORTS_UNDERDOG'
+    assert jobs['new-sports-underdog']['cls']==scheduler.LIGHT
+
+
+def test_provider_capture_does_not_enable_backfill_or_other_provider(monkeypatch):
+    monkeypatch.delenv('SCOUT_NEW_SPORTS_HISTORY',raising=False)
+    monkeypatch.setenv('SCOUT_NEW_SPORTS_UNDERDOG','1')
+    monkeypatch.setenv('SCOUT_NEW_SPORTS_PRIZEPICKS','0')
+    jobs=scheduler.default_jobs()
+    assert 'new-sports-history' not in jobs and 'new-sports-quotes' not in jobs
+    assert 'new-sports-underdog' in jobs

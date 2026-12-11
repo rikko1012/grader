@@ -1,5 +1,33 @@
 # New sport coverage — implementation status, 2026-12-10
 
+## Verification update — 2026-12-11 UTC
+
+The earlier build notes below describe their original checkpoints. Current verified
+state supersedes their deployment wording:
+
+- Source-only import is live. GitHub run `48763383005` completed all seven preserved
+  transfers: WNBA 7,494; CBB 20,431; CoD 22,729; NHL 34,952; Valorant 35,638;
+  MLB 37,223; CFB 60,395 observations. These are receipt totals, not unique matches
+  or proof of full-year source coverage. Original snapshots remain preserved.
+- This branch adds Underdog NHL exact full-game markets and Valorant Maps 1–2
+  kills. A real feed check returned 370 NHL and 90 Valorant accepted standard
+  offers. All 90 Valorant offers were Over-only; no Under is manufactured.
+  These source fixes are reviewed but not yet deployed at this checkpoint.
+- `SCOUT_NEW_SPORTS_PRIZEPICKS` and `SCOUT_NEW_SPORTS_UNDERDOG` independently
+  control provider jobs. An absent override inherits `SCOUT_NEW_SPORTS_HISTORY`;
+  an explicitly empty value or `0` disables that provider. `1` enables it.
+  None of these switches enables a member tab, letters or stakes. Keep the
+  PrizePicks override at `0` while shared provider coverage is rate-limited.
+- Schedule fact timestamps are taken after the response arrives. This represents
+  information-received time, not an exact database commit-visibility timestamp.
+- Source captures are still disabled on Render pending combined release and
+  capacity checks. Member integration and validated projections remain incomplete.
+  Pregame facts have a 128 MB guard and history a 512 MB guard; automatic lossless
+  archival is still required. A capacity guard is not a finished retention system.
+
+Do not disable existing NBA/NFL history jobs: the separate handoff under review
+updates games/card inputs, not the canonical NBA/NFL model training stores.
+
 The verified Outlier / PickFinder union is 14 sports. Existing member sports are
 CS2, LoL, NBA, NFL, soccer, tennis and Dota. This package adds source adapters for
 MLB, NHL, WNBA, college basketball, college football, Valorant and Call of Duty.

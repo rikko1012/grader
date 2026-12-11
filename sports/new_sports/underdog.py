@@ -1,4 +1,4 @@
-"""Verified college/WNBA Underdog offers in the same exact identity contract."""
+"""Verified Underdog offers in the same exact sport, period and side contract."""
 import hashlib
 import json
 from .. import markets,net
@@ -6,7 +6,14 @@ from ..lines import UD_URL,UD_HEADERS
 from .history import number
 from .offers import utc
 
-SPORT_IDS={'cbb':'CBB','cfb':'CFB','wnba':'WNBA'}
+SPORT_IDS={'cbb':'CBB','cfb':'CFB','wnba':'WNBA','nhl':'NHL','valorant':'VAL'}
+
+# Names and scopes observed in the public feed, retained in dated fixtures.
+EXACT_MARKETS={
+    'nhl':{k:(v,'full_game') for k,v in {'goals':'goals','assists':'assists',
+           'points':'points','shots':'shots_on_goal','plus_minus':'plus_minus'}.items()},
+    'valorant':{'kills_on_maps_1_2':('kills','maps1_2')},
+}
 
 
 def fetch(sport):
@@ -25,7 +32,8 @@ def parse(body,sport,observed_at):
     for line in body['over_under_lines']:
         ou=line.get('over_under') or {};stat=ou.get('appearance_stat') or {}
         app=apps.get(str(stat.get('appearance_id'))) or {};player=players.get(str(app.get('player_id'))) or {}
-        game=games.get(str(app.get('match_id'))) or {};mk=markets.UD[family].get(stat.get('stat'))
+        game=games.get(str(app.get('match_id'))) or {}
+        mk,scope=EXACT_MARKETS[sport].get(stat.get('stat'),(None,None)) if sport in EXACT_MARKETS else (markets.UD[family].get(stat.get('stat')),'full_game')
         if player.get('sport_id')!=SPORT_IDS[sport] or game.get('sport_id')!=SPORT_IDS[sport]:skip('league_mismatch');continue
         if not mk or app.get('match_type')!='Game' or stat.get('match_type')!='Game' or str(stat.get('match_id'))!=str(app.get('match_id')):
             skip('unsupported_market_period');continue
@@ -55,7 +63,7 @@ def parse(body,sport,observed_at):
              'player':name,'role':player.get('position_name'),'team':pair[index],
              'team_name':full[index] if len(full)==2 else pair[index],'teams':pair,'opponent':pair[1-index],
              'match':game.get('abbreviated_title'),'stat':mk,'label':stat.get('display_stat'),
-             'scope':'full_game','line':value,'variant':'standard','start':start,'sides':sides,
+             'scope':scope,'line':value,'variant':'standard','start':start,'sides':sides,
              'observed_at':now,'source_updated_at':utc(line.get('updated_at')),'identity_status':'provider_only'}
         row['revision']=hashlib.sha256(json.dumps({k:v for k,v in row.items() if k not in ('observed_at','source_updated_at')},sort_keys=True).encode()).hexdigest()
         rows.append(row)

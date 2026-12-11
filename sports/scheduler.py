@@ -639,13 +639,21 @@ def default_jobs():
             argv=_py("-m", "sports.new_sports.automatic", "--recent-only"), every_s=60,
             timeout_s=180, flag="SCOUT_NEW_SPORTS_HISTORY", cap_mb=100,
             cls=LIGHT, prio=7, locks=("new-sports-history",))
+    # Each provider can be enabled or paused independently. This permits
+    # Underdog capture while PrizePicks is rate-limited, without changing any
+    # member flag or the established collector's settings. Absent overrides
+    # retain the original HISTORY switch behavior.
+    pp_capture_flag = "SCOUT_NEW_SPORTS_PRIZEPICKS" if "SCOUT_NEW_SPORTS_PRIZEPICKS" in os.environ else "SCOUT_NEW_SPORTS_HISTORY"
+    ud_capture_flag = "SCOUT_NEW_SPORTS_UNDERDOG" if "SCOUT_NEW_SPORTS_UNDERDOG" in os.environ else "SCOUT_NEW_SPORTS_HISTORY"
+    if os.environ.get(pp_capture_flag, "0") == "1":
         J["new-sports-quotes"] = dict(
             argv=_py("-m", "sports.new_sports.quotes"), every_s=20,
-            timeout_s=60, flag="SCOUT_NEW_SPORTS_HISTORY", cap_mb=80,
+            timeout_s=60, flag=pp_capture_flag, cap_mb=80,
             cls=LIGHT, prio=5, locks=("new-sports-quotes",))
+    if os.environ.get(ud_capture_flag, "0") == "1":
         J["new-sports-underdog"] = dict(
             argv=_py("-m", "sports.new_sports.quotes", "--platform", "underdog"), every_s=60,
-            timeout_s=60, flag="SCOUT_NEW_SPORTS_HISTORY", cap_mb=80,
+            timeout_s=60, flag=ud_capture_flag, cap_mb=80,
             cls=LIGHT, prio=5, locks=("new-sports-quotes",))
     scale, two = cap_scale(), max_heavy() >= 2
     for name, spec in J.items():

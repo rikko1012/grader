@@ -34,6 +34,9 @@ def batch(sport,day,root,max_details=4,client=None):
     elif sport=='nhl':url=f'https://api-web.nhle.com/v1/score/{date}'
     else:url=f'https://statsapi.mlb.com/api/v1/schedule?sportId=1&date={date}&hydrate=team,probablePitcher'
     raw=json.loads(client.get(url))
+    # Availability starts after the response is received, not when the request
+    # began. Slow fetches must not leak new event facts into earlier forecasts.
+    at=datetime.now(timezone.utc).isoformat()
     expected='events' if sport in ESPN else 'games' if sport=='nhl' else 'dates'
     if not isinstance(raw.get(expected),list):raise ValueError('source schedule schema missing')
     events=entities.schedule(raw,sport,at)

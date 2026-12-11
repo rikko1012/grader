@@ -113,13 +113,16 @@ def history(path, sport, player, limit=200, *, as_of=None):
             restriction += (' AND NOT EXISTS (SELECT 1 FROM import_availability i '
                             'WHERE i.revision=observations.revision AND i.imported_at>?)')
             params = (sport, player, cutoff, cutoff, cutoff, limit)
-        rows=con.execute('SELECT payload,imported_at FROM (SELECT payload,start,'+availability+''' AS imported_at,ROW_NUMBER() OVER
+        rows=con.execute('SELECT payload,imported_at,revision FROM (SELECT payload,start,revision,'+availability+''' AS imported_at,ROW_NUMBER() OVER
             (PARTITION BY event,scope ORDER BY observed DESC,rowid DESC) AS rn
             FROM observations WHERE sport=? AND player=?''' + restriction +
             ') WHERE rn=1 ORDER BY start DESC LIMIT ?', params).fetchall()
     result=[]
-    for payload, imported_at in rows:
+    for payload, imported_at, revision in rows:
         row=json.loads(payload)
+        # Read metadata only: preserve the canonical payload and its hash. A
+        # forecast can now name the exact revision used, including corrections.
+        row['_revision']=revision
         if imported_at:
             # Downstream feature receipts also need effective availability, even
             # when a caller requests today's history without an as_of cutoff.

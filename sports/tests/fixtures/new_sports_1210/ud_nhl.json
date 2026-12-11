@@ -1,0 +1,217 @@
+{
+  "appearances": [
+    {
+      "id": "f8902a84-5215-4a61-9c2f-ecc94f174ef5",
+      "badges": [],
+      "lineup_status_id": null,
+      "match_id": 201649,
+      "match_type": "Game",
+      "multiple_picks_allowed": true,
+      "player_id": "4971341e-75bb-4825-8a61-5bdbcc539734",
+      "position_id": "e18313fd-04ed-4174-b3b8-3b2c943fc4f1",
+      "sort_by": -163,
+      "team_id": "3d90c616-020e-4d1c-81c7-b3a2ae66b222",
+      "type": "Player"
+    }
+  ],
+  "players": [
+    {
+      "id": "4971341e-75bb-4825-8a61-5bdbcc539734",
+      "action_path": {
+        "behavior": "navigate",
+        "key": "Player:player_id=4971341e-75bb-4825-8a61-5bdbcc539734",
+        "search": {
+          "enabled": false,
+          "parameters": {}
+        },
+        "url": "https://api.underdogfantasy.com/v1/lobbies/scaffolds/players?player_id=4971341e-75bb-4825-8a61-5bdbcc539734&tab_id=picks"
+      },
+      "country": null,
+      "dark_image_url": "https://assets.underdogfantasy.com/player-images/nhl/20251014_18-4ade9aec-61a6-4391-9ef1-cbfc1c92a9e3.png",
+      "first_name": "Macklin",
+      "image_url": "https://assets.underdogfantasy.com/player-images/nhl/20251014_18-4ade9aec-61a6-4391-9ef1-cbfc1c92a9e3.png",
+      "jersey_number": "71",
+      "last_name": "Celebrini",
+      "light_image_url": "https://assets.underdogfantasy.com/player-images/nhl/20251014_18-4ade9aec-61a6-4391-9ef1-cbfc1c92a9e3.png",
+      "position_display_name": "Center",
+      "position_id": "e18313fd-04ed-4174-b3b8-3b2c943fc4f1",
+      "position_name": "C",
+      "sport_id": "NHL",
+      "team_id": "3d90c616-020e-4d1c-81c7-b3a2ae66b222"
+    }
+  ],
+  "games": [
+    {
+      "id": 201649,
+      "abbreviated_title": "LA @ SJ",
+      "away_team_id": "2904aaa7-ffcf-4717-a723-28521efcc8e0",
+      "away_team_score": 0,
+      "full_team_names_title": "Los Angeles Kings @ San Jose Sharks",
+      "hide_scoreboard": false,
+      "home_team_id": "3d90c616-020e-4d1c-81c7-b3a2ae66b222",
+      "home_team_score": 0,
+      "manually_created": false,
+      "match_progress": "Fri 10:00pm",
+      "matchup_color_roles": {
+        "home": {
+          "light_mode": "primary",
+          "dark_mode": "primary"
+        },
+        "away": {
+          "light_mode": "primary",
+          "dark_mode": "primary"
+        }
+      },
+      "matchup_text": null,
+      "period": 0,
+      "play_by_play_available": true,
+      "pre_game_data": {
+        "broadcasts": [
+          "ESPN+",
+          "NBCS-CA"
+        ]
+      },
+      "rank": 99,
+      "rescheduled_from": null,
+      "scheduled_at": "2026-12-12T03:00:00Z",
+      "scoreboard": {
+        "state": "pregame",
+        "scheduled_at": "2026-12-11T22:00:00-05:00",
+        "broadcasts": [
+          "ESPN+",
+          "NBCS-CA"
+        ]
+      },
+      "scoreboard_data": null,
+      "scoreboard_text": null,
+      "season_type": "regular",
+      "short_title": "Kings @ Sharks",
+      "sport_group_id": null,
+      "sport_group_name": null,
+      "sport_id": "NHL",
+      "sport_name": "NHL",
+      "status": "scheduled",
+      "title": "LA @ SJ",
+      "title_suffix": null,
+      "type": "Game",
+      "updated_at": "2026-12-06T00:03:59Z",
+      "year": 2026
+    }
+  ],
+  "over_under_lines": [
+    {
+      "id": "3aae3421-7842-476f-968f-28cadf512342",
+      "contract_terms_url": null,
+      "contract_url": null,
+      "entry_stable_id": "4b9af915-a2f1-4987-92a5-085cd534dc5d|3.5",
+      "expires_at": null,
+      "line_type": "balanced",
+      "live_event": false,
+      "live_event_stat": null,
+      "non_discounted_stat_value": null,
+      "options": [
+        {
+          "id": "d13b75db-cf84-4741-a800-813a2a4aa0c6",
+          "american_price": "+100",
+          "appearance_id": null,
+          "choice": "higher",
+          "choice_display": "Over",
+          "choice_display_name_shorter": "4+",
+          "choice_display_short": "Over",
+          "choice_id": "over__",
+          "decimal_price": "2",
+          "grouping_id": null,
+          "lookup_id": "396d9793-40cb-5ac5-806d-fdbc62b149ea",
+          "odds": {
+            "fantasy": {
+              "american": "-107",
+              "decimal": "1.94",
+              "probability": "48",
+              "type": "precision"
+            },
+            "prediction": null,
+            "sportsbook": null
+          },
+          "over_under_line_id": "3aae3421-7842-476f-968f-28cadf512342",
+          "payout_multiplier": "1.04",
+          "raw_probability": null,
+          "rfq_combinable": true,
+          "selection_header": "Macklin Celebrini",
+          "selection_subheader": "Over 3.5 Shots on Goal",
+          "status": "active",
+          "type": "OverUnderOption",
+          "updated_at": "2026-12-11T05:22:40.335Z"
+        },
+        {
+          "id": "6928c89e-f9b2-4a7f-acb8-c12dd54a6da6",
+          "american_price": "-124",
+          "appearance_id": null,
+          "choice": "lower",
+          "choice_display": "Under",
+          "choice_display_name_shorter": "3-",
+          "choice_display_short": "Under",
+          "choice_id": "under__",
+          "decimal_price": "1.81",
+          "grouping_id": null,
+          "lookup_id": "25a98091-76fb-51cd-b43c-b8cc11440bfe",
+          "odds": {
+            "fantasy": {
+              "american": "-129",
+              "decimal": "1.78",
+              "probability": "53",
+              "type": "precision"
+            },
+            "prediction": null,
+            "sportsbook": null
+          },
+          "over_under_line_id": "3aae3421-7842-476f-968f-28cadf512342",
+          "payout_multiplier": "0.95",
+          "raw_probability": null,
+          "rfq_combinable": true,
+          "selection_header": "Macklin Celebrini",
+          "selection_subheader": "Under 3.5 Shots on Goal",
+          "status": "active",
+          "type": "OverUnderOption",
+          "updated_at": "2026-12-11T05:22:40.341Z"
+        }
+      ],
+      "over_under": {
+        "id": "4b9af915-a2f1-4987-92a5-085cd534dc5d",
+        "appearance_stat": {
+          "id": "f8902a84-5215-4a61-9c2f-ecc94f174ef5-ede020ac-df91-4e6d-889c-4724aee89678",
+          "appearance_id": "f8902a84-5215-4a61-9c2f-ecc94f174ef5",
+          "display_stat": "Shots on Goal",
+          "graded_by": "high_score",
+          "hide_current_stat_value": false,
+          "match_id": 201649,
+          "match_type": "Game",
+          "pickem_stat_id": "ede020ac-df91-4e6d-889c-4724aee89678",
+          "rank": 3,
+          "show_current_stat_value_on_track": false,
+          "stat": "shots"
+        },
+        "boost": null,
+        "category": "player_prop",
+        "display_mode": "default",
+        "grid_display_title": null,
+        "has_alternates": true,
+        "multi_provider": false,
+        "option_priority": "none",
+        "prediction_market": false,
+        "scoring_type_id": null,
+        "supercharge_type": null,
+        "team_divider": null,
+        "title": "Macklin Celebrini Shots on Goal O/U"
+      },
+      "over_under_id": "4b9af915-a2f1-4987-92a5-085cd534dc5d",
+      "provider_id": "swish",
+      "provider_type": "probability",
+      "rank": 135199103003004,
+      "sort_by": -39,
+      "stable_id": "4b9af915-a2f1-4987-92a5-085cd534dc5d|balanced",
+      "stat_value": "3.5",
+      "status": "active",
+      "updated_at": "2026-12-11T05:22:40.333Z"
+    }
+  ]
+}
