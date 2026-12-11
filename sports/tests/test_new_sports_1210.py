@@ -26,7 +26,7 @@ def test_real_completed_fixtures_have_identified_stats(sport):
     records=rows(sport)
     assert records
     assert all(r['known_at']==r['observed_at']==AT for r in records)
-    assert all(r['stats'] and r['event_id'].startswith(sport+':') and r['player_id'].startswith(sport+':') for r in records)
+    assert all((r['stats'] or r['context'].get('participation')=='did_not_play') and r['event_id'].startswith(sport+':') and r['player_id'].startswith(sport+':') for r in records)
     assert len({(r['event_id'],r['player_id'],r['scope']) for r in records})==len(records)
     for r in records:store.validate(r)
 

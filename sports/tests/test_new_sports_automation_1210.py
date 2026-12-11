@@ -89,6 +89,7 @@ def test_collect_checkpoints_each_event_before_later_error(tmp_path,monkeypatch)
     monkeypatch.setattr(collect.history,'nhl_box',lambda *a:fixture)
     class Client:
         def get(self,url):
+            if 'api.nhle.com/stats/rest' in url:return '{"data":[],"total":0}'
             if url=='two':raise TimeoutError()
             return '{}'
     with pytest.raises(TimeoutError):collect.collect('nhl',datetime(2026,12,10).date(),tmp_path,client=Client())
@@ -126,7 +127,9 @@ def test_missing_match_stats_do_not_starve_remaining_games(tmp_path,monkeypatch)
     monkeypatch.setattr(collect,'targets',lambda *a:[('one',{'id':'1'}),('two',{'id':'2'})])
     monkeypatch.setattr(collect.history,'nhl_box',lambda raw,at:[] if raw['id']==1 else fixture)
     class Client:
-        def get(self,url):return json.dumps({'id':1 if url=='one' else 2})
+        def get(self,url):
+            if 'api.nhle.com/stats/rest' in url:return '{"data":[],"total":0}'
+            return json.dumps({'id':1 if url=='one' else 2})
     report=collect.collect('nhl',datetime(2026,12,10).date(),tmp_path,client=Client())
     assert report['fetched']==2 and report['new_rows']==1 and report['cycle_complete']
     assert report['errors']==[{'event':'1','reason':'completed_event_without_stats'}]
