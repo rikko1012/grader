@@ -84,6 +84,8 @@ OTHER_TIERS = tuple(sorted({*PRIORITY.values(), 1} - {PAIR_TIER}))     # then th
 
 
 def _tier(name):
+    if name == "hardrockbet" and os.environ.get("SPORTS_HARDROCK_RELAY") == "1":
+        return -1                 # local spool first; never wait behind slow external feeds
     return PRIORITY.get(name, 1)
 
 

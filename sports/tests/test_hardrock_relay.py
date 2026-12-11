@@ -99,3 +99,24 @@ def test_collector_secret_cannot_open_any_other_route(monkeypatch):
     finally:
         srv.shutdown()
         srv.server_close()
+
+
+def test_relay_import_precedes_slow_books_without_suppressing_them(monkeypatch):
+    from types import SimpleNamespace
+    from sports import worker
+    from sports.books import worker as books
+    monkeypatch.setenv("SPORTS_HARDROCK_RELAY", "1")
+    monkeypatch.setenv("SPORTS_INGEST", "1")
+    monkeypatch.setattr(worker, "_BookResolvers", lambda *a: SimpleNamespace(builds=0))
+    monkeypatch.setattr(worker, "_print", lambda x: None)
+    calls = []
+    def run(con, lg, **kwargs):
+        calls.append((lg, kwargs["tiers"]))
+        return {"due": True}
+    monkeypatch.setattr(worker, "books_league", run)
+    worker.cmd_books(SimpleNamespace(leagues=["nba", "nfl"]), None)
+    assert calls[0] == ("nfl", (-1,))
+    assert ("nba", (books.PAIR_TIER,)) in calls and ("nfl", (books.PAIR_TIER,)) in calls
+    assert books._tier("hardrockbet") == -1 and books._tier("fanduel") == 0
+    monkeypatch.delenv("SPORTS_HARDROCK_RELAY")
+    assert books._tier("hardrockbet") == 1

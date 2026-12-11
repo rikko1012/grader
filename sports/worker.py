@@ -648,6 +648,13 @@ def cmd_books(a, con):
     out = {}
     resolvers = _BookResolvers(con, now_utc())
     leagues = list(a.leagues)
+    if os.environ.get("SPORTS_HARDROCK_RELAY") == "1" and "nfl" in leagues:
+        # Local, bounded transport import before any external book call. Keep its report separate
+        # so an empty/failed relay cannot suppress the normal pair/other league passes.
+        try:
+            out["hardrock_relay"] = books_league(con, "nfl", tiers=(-1,), resolvers=resolvers, probe=False)
+        except Exception as e:
+            out["hardrock_relay"] = {"state": "failed", "error": f"{type(e).__name__}: {str(e)[:200]}"}
     for phase, order in (("pair", leagues), ("other", leagues[::-1])):
         tiers = (book_worker.PAIR_TIER,) if phase == "pair" else book_worker.OTHER_TIERS
         for lg in order:
