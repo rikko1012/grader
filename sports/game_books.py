@@ -6,6 +6,7 @@ import os
 import re
 from datetime import datetime, timedelta, timezone
 from . import config
+from .games import imported as _imported
 
 
 def path(league):
@@ -111,6 +112,8 @@ def recent_matchup(history, event, seen_at, league):
     for row in history:
         if row["fetched_at"] > seen_at or row["start"] >= seen_at:
             continue
+        if row.get("available_at") is not None and row["available_at"] > _imported.utc(seen_at):
+            continue                                    # handed off after this quote (games/imported.py)
         home, away = row["home_id"], row["away_id"]
         gap = row["home_score"] - row["away_score"]
         for i, team in enumerate(ids):
@@ -133,10 +136,16 @@ def refresh(db, league, now=None):
     now = now or datetime.now(timezone.utc)
     try:
         rows = db.all("SELECT s.data, st.last_seen_at FROM sports_game_line_state st JOIN sports_game_snapshots s ON s.id=st.last_id WHERE st.tbl='sports_game_snapshots' AND s.league=? AND s.kind='book_game_prices' AND s.source='espn' AND s.late=0 ORDER BY st.last_seen_at DESC LIMIT 500", (league,))
-        history = db.all("SELECT start,fetched_at,home_id,away_id,home_score,away_score FROM sports_game_games "
+        imp = _imported.imports(db, league)             # handoff ledger: each handed-off game's own import time
+        history = db.all("SELECT start,fetched_at,home_id,away_id,home_score,away_score"
+                         + (",event_id" if imp else "") + " FROM sports_game_games "
                          "WHERE league=? AND start>=? AND start<? AND completed=1 AND fetched_at IS NOT NULL "
                          "AND home_score IS NOT NULL AND away_score IS NOT NULL ORDER BY start DESC,event_id",
                          (league, store.iso(now-timedelta(days=120)), store.iso(now)))
+        if imp:
+            late = _imported.hidden(imp, now)
+            history = [dict(r, available_at=imp.get(str(r["event_id"]))) for r in history
+                       if str(r["event_id"]) not in late]
         events = []
         for r in rows:
             e = json.loads(r["data"])

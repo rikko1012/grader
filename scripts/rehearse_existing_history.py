@@ -249,18 +249,28 @@ def scenario_games(artifacts, work, sport, drop=25):
     led = con.execute("SELECT COUNT(*), MIN(imported_at), SUM(source_ended_at < imported_at) FROM history_handoff_games"
                       ).fetchone()
     gate = con.execute("SELECT COUNT(*) FROM sports_game_games g JOIN history_handoff_games h USING (league, event_id) "
-                       "WHERE g.ended_at = h.imported_at").fetchone()[0]
+                       "WHERE g.ended_at IS h.source_ended_at AND g.fetched_at IS h.source_fetched_at").fetchone()[0]
+    sample = con.execute("SELECT h.event_id, p.athlete_id FROM history_handoff_games h JOIN sports_game_players p "
+                         "USING (league, event_id) ORDER BY h.event_id LIMIT 1").fetchone()
     con.close()
     db = gstore.connect(path)
     from sports.games import factors
     t_imp = datetime.fromisoformat(led[1].replace("Z", "+00:00")) if led[1] else None
     elig = {}
     if t_imp:
+        from sports.line_vs_usual import GameStore
         elig = {"league_games_before_import": len(factors.LeagueData(db, sport, t_imp - timedelta(seconds=1)).games),
                 "league_games_after_import": len(factors.LeagueData(db, sport, t_imp + timedelta(minutes=1)).games)}
+        for label, at in (("before_import", t_imp - timedelta(seconds=1)), ("after_import", t_imp + timedelta(minutes=1))):
+            gs = GameStore(sport, at)
+            gs.db = db
+            rows_ = gs.player_rows(sample[1], at.isoformat(), limit=1000)
+            elig[f"line_vs_usual_sample_{label}"] = {"game_visible": gs.game(sample[0]) is not None,
+                                                     "player_rows_has_game": any(r["event"] == sample[0] for r in rows_),
+                                                     "played_flags": len(gs.played({sample[1]}, {sample[0]}))}
     db.close()
     return {"shaped": shaped, "before": before, "first_run": first, "after": after,
-            "receipts": receipts(work, "games"), "ledger_games": led[0], "ended_at_set_to_import": gate,
+            "receipts": receipts(work, "games"), "ledger_games": led[0], "source_times_verbatim": gate,
             "factor_reader": elig, "second_run": second, "second_run_zero_duplicates": again == after}
 
 

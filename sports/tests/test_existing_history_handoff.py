@@ -385,10 +385,10 @@ def test_games_import_whole_game_with_import_availability(tmp_path, nba_game):
         assert got[t] == src[t]                                              # verbatim
     g = dict(zip(gstore.GAME_COLS, got["sports_game_games"][0]))
     s = dict(zip(gstore.GAME_COLS, src["sports_game_games"][0]))
-    assert g["ended_at"] == IMPORTED and {k: v for k, v in g.items() if k != "ended_at"} == \
-        {k: v for k, v in s.items() if k != "ended_at"}
+    assert g == s                                       # every source column verbatim: ended_at keeps its meaning
     con = sqlite3.connect(prod)
-    assert con.execute("SELECT source_ended_at FROM history_handoff_games").fetchone()[0] == s["ended_at"]
+    assert con.execute("SELECT source_ended_at, imported_at FROM history_handoff_games").fetchone() == \
+        (s["ended_at"], IMPORTED)                       # availability stored separately
     con.close()
     db = gstore.connect(prod)
     assert not factors.LeagueData(db, "nba", after_end).games               # not retroactively eligible
@@ -420,6 +420,135 @@ def test_games_existing_differences_never_overwrite(tmp_path, nba_game, prod_fet
     assert receipt["state"] == ("held" if state == "held" else "applied")
     if state == "superseded":
         assert receipt["superseded"] == 1 and receipt["added"] == 0
+
+
+def _imported_game(tmp_path, game, now=NOW):
+    (tmp_path / "gh").mkdir()
+    (tmp_path / "prod").mkdir()
+    gdb(tmp_path / "gh" / "games.db", [game])
+    prod = gdb(tmp_path / "prod" / "games.db")
+    out = Harness(tmp_path, now=now).upload(tmp_path / "gh", "nba")
+    assert out["packets"] == 1 and out["held"] == 0
+    return prod
+
+
+def test_every_game_store_reader_applies_import_time(tmp_path, nba_game, monkeypatch):
+    """Codex review 2: the source end time is kept, so each as-of reader must drop a game imported after its as_of -
+    factors.LeagueData, player_context (via LeagueData), line_vs_usual.GameStore (player_rows / played / game)."""
+    from sports import line_vs_usual as lvu, player_context
+    prod = _imported_game(tmp_path, nba_game)
+    ev, ath, team = "401809234", "4066328", "5"
+    pre, post = NOW - timedelta(minutes=1), NOW + timedelta(minutes=1)
+    db = gstore.connect(prod)
+    assert not factors.LeagueData(db, "nba", pre).games and list(factors.LeagueData(db, "nba", post).games) == [ev]
+    for at, seen in ((pre, False), (post, True)):
+        gs = lvu.GameStore("nba", at)
+        gs.db = db
+        assert (ev in [r["event"] for r in gs.player_rows(ath, at.isoformat())]) is seen
+        assert bool(gs.played({ath}, {ev})) is seen
+        assert (gs.game(ev) is not None) is seen
+    # a reader whose own as_of is unset still drops the game for an earlier `before`
+    gs = lvu.GameStore("nba")
+    gs.db = db
+    assert gs.player_rows(ath, "2026-11-19T23:00:00Z") == [] and gs.player_rows(ath, "2026-11-20T01:00:00Z")
+    # mixed offsets compare as instants: 01:00+02:00 is 23:00Z the day before the import
+    assert gs.player_rows(ath, "2026-11-20T01:00:00+02:00") == []
+    db.close()
+    seen = []
+
+    class Spy(factors.LeagueData):
+        def __init__(self, *a, **k):
+            super().__init__(*a, **k)
+            seen.append(sorted(self.games))
+    monkeypatch.setattr(factors, "LeagueData", Spy)
+    monkeypatch.setattr(config, "DATA_DIR", tmp_path / "prod")
+    monkeypatch.delenv("SPORTS_DB_DSN", raising=False)
+    want = {f"nba:player:espn:{ath}": {"team_id": team, "opp_id": "18", "event_id": "401900000",
+                                         "start_utc": "2026-11-25T00:00:00Z", "home": False, "stats": ["points"]}}
+    player_context.build("nba", "basketball", "2026-11-19T23:59:00Z", want)
+    player_context.build("nba", "basketball", "2026-11-20T00:01:00Z", want)
+    assert seen == [[], [ev]]
+
+
+def test_game_books_matchup_waits_for_import_time(tmp_path, nba_game, monkeypatch):
+    """game_books.refresh / recent_matchup: a handed-off result counts for a quote only once it was imported (its
+    source fetched_at is earlier)."""
+    from sports import game_books
+    game = copy.deepcopy(nba_game)
+    game["game"]["fetched_at"] = "2025-10-23T03:00:00Z"
+    t_imp = datetime(2025, 11, 1, tzinfo=timezone.utc)
+    prod = _imported_game(tmp_path, game, now=t_imp)
+    monkeypatch.setattr(config, "DATA_DIR", tmp_path / "out")
+    quote = {"id": "espn:401900000", "league": "nba", "start_utc": "2025-11-10T00:00:00Z", "winner_team_ids": ["18", "5"]}
+
+    def matchup(seen, now):
+        db = gstore.connect(prod)
+        gstore.save_snapshot(db, "nba", "401900000", "book_game_prices", "espn", dict(quote, n=seen.isoformat()),
+                             now=seen)
+        assert game_books.refresh(db, "nba", now=now) == {"events": 1}
+        db.close()
+        doc = json.loads(game_books.path("nba").read_text())
+        return doc["events"][0]["winner_matchup"]
+    assert "Recent head-to-head" not in matchup(t_imp - timedelta(days=2), t_imp - timedelta(days=1))
+    assert "Recent head-to-head" not in matchup(t_imp - timedelta(hours=1), t_imp + timedelta(hours=1))
+    assert "Recent head-to-head" in matchup(t_imp + timedelta(hours=2), t_imp + timedelta(hours=3))
+    row = {"start": "2025-10-22T23:00:00Z", "fetched_at": "2025-10-23T03:00:00Z", "home_id": "18", "away_id": "5",
+           "home_score": 119, "away_score": 111, "available_at": t_imp}
+    assert not game_books.recent_matchup([row], quote, "2025-11-01T01:00:00+02:00", "nba")    # 23:00Z the day before
+    assert game_books.recent_matchup([row], quote, "2025-11-01T03:00:00+02:00", "nba")
+
+
+def test_games_fetched_at_compares_instants_not_offset_text(tmp_path, nba_game):
+    """Codex review 3: production read at 2026-10-24T00:30+03:00 (= 21:30Z) is OLDER than the artifact's 22:00Z read,
+    so a differing production game is a conflict (held), not 'superseded' as a text comparison would say."""
+    (tmp_path / "gh").mkdir()
+    (tmp_path / "prod").mkdir()
+    gdb(tmp_path / "gh" / "games.db", [nba_game])
+    corrected = copy.deepcopy(nba_game)
+    corrected["game"]["home_score"] = (corrected["game"]["home_score"] or 0) + 1
+    corrected["game"]["fetched_at"] = "2026-10-24T00:30:00+03:00"
+    prod = gdb(tmp_path / "prod" / "games.db", [corrected])
+    snap = game_rows(prod)
+    h = Harness(tmp_path)
+    assert h.upload(tmp_path / "gh", "nba")["held"] == 1 and game_rows(prod) == snap
+    later = copy.deepcopy(corrected)
+    later["game"]["fetched_at"] = "2026-10-24T01:30:00+03:00"              # 22:30Z: later than the artifact
+    assert hh._instant(later["game"]["fetched_at"]) > hh._instant(nba_game["game"]["fetched_at"])
+    assert hh._instant("2026-10-24T00:30:00") is None and hh._instant("garbage") is None
+
+
+@pytest.mark.parametrize("family,rows_value", [("nba", 7), ("nba", None), ("tennis", 0), ("tennis", "3")])
+def test_receipt_with_wrong_or_missing_rows_keeps_the_cursor(tmp_path, nba_game, family, rows_value):
+    """Codex review 1: an applied receipt must carry the packet's exact row count before the cursor advances."""
+    if family == "nba":
+        (tmp_path / "gh").mkdir()
+        (tmp_path / "prod").mkdir()
+        gdb(tmp_path / "gh" / "games.db", [nba_game])
+        gdb(tmp_path / "prod" / "games.db")
+    else:
+        canon(tmp_path / "gh", [[event(), obs(11)]])
+        canon(tmp_path / "prod", [[event()]])
+    h = Harness(tmp_path)
+    real = h.send
+
+    def lying(body=None, packet_id=None, family=None):
+        answer = real(body=body, packet_id=packet_id, family=family)
+        if answer.get("state") in ("applied", "held"):
+            answer = dict(answer)
+            if rows_value is None:
+                answer.pop("rows", None)
+            else:
+                answer["rows"] = rows_value
+        return answer
+    statefile = tmp_path / "gh" / "existing-handoff" / (family + ".json")
+    with pytest.raises(ValueError, match="row count"):
+        sender.upload(tmp_path / "gh", family, seconds=4, send=lying, pause=lambda s: None)
+    st = json.loads(statefile.read_text()) if statefile.exists() else {}
+    assert not st.get("games") and not st.get("stores")                     # cursor never moved
+    out = h.upload(tmp_path / "gh", family)                                  # honest receipts: completes, 0 extra rows
+    assert out["state"] == "caught_up"
+    st = json.loads(statefile.read_text())
+    assert st.get("games") or st.get("stores")
 
 
 def test_games_interrupted_packet_writes_nothing(tmp_path, nba_game, monkeypatch):

@@ -99,7 +99,7 @@ def _packets_games(units, sport):
 
 
 def _packets_canonical(con, sport, comp, cursor, limit=100):
-    """Yield (last_rid, last_record_id, skipped, body or None) in rid order from the cursor."""
+    """Yield (last_rid, last_record_id, skipped, body or None, rows sent) in rid order from the cursor."""
     rid = cursor
     while True:
         rows = con.execute('SELECT rid, * FROM records WHERE rid > ? ORDER BY rid LIMIT ?', (rid, limit)).fetchall()
@@ -121,7 +121,7 @@ def _packets_canonical(con, sport, comp, cursor, limit=100):
                     raise ValueError('one identity chain exceeds the packet bound')
                 rows = rows[:max(1, len(rows) // 2)]
                 send = [r for r in rows if r['kind'] not in hh.EXCLUDED_KINDS]
-        yield rows[-1]['rid'], rows[-1]['record_id'], len(rows) - len(send), body
+        yield rows[-1]['rid'], rows[-1]['record_id'], len(rows) - len(send), body, len(wire)
         rid = rows[-1]['rid']
 
 
@@ -138,6 +138,10 @@ def _settle(pending, family, send, pause, deadline, commit):
             raise ValueError('history receipt identity mismatch')
         if answer['state'] == 'rejected':
             raise ValueError('server rejected a history packet')
+        rows = answer.get('rows')
+        if body['id'] is not None and (type(rows) is not int or rows != unit['rows']):
+            # the receipt must account for exactly the rows this packet carried before the cursor moves
+            raise ValueError('history receipt row count mismatch')
         commit(unit, answer)
     return True
 
@@ -162,7 +166,7 @@ def upload(root, sport, seconds=240, send=request, pause=time.sleep):
         while True:
             pending = []
             for batch, body in stream:
-                pending.append((body, {'batch': batch, 'answer': send(body=body)}))
+                pending.append((body, {'batch': batch, 'rows': len(batch), 'answer': send(body=body)}))
                 if len(pending) >= WINDOW or time.monotonic() >= deadline:
                     break
             if not pending:
@@ -196,9 +200,9 @@ def upload(root, sport, seconds=240, send=request, pause=time.sleep):
             stream = _packets_canonical(con, sport, comp, cur['rid'])
             while True:
                 pending = []
-                for last_rid, last_id, skipped, body in stream:
-                    unit = {'rid': last_rid, 'record_id': last_id, 'skipped': skipped, 'answer': {'state': 'applied',
-                                                                                                    'id': None}}
+                for last_rid, last_id, skipped, body, n_rows in stream:
+                    unit = {'rid': last_rid, 'record_id': last_id, 'skipped': skipped, 'rows': n_rows,
+                            'answer': {'state': 'applied', 'id': None}}
                     if body is not None:
                         unit['answer'] = send(body=body)
                     else:

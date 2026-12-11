@@ -24,8 +24,9 @@ INVENTORY (base 0fd9b2c9, artifacts of sport-history-backfill.yml run 4874287777
   Render serving read paths (scout-sports-api, SPORTS_DATA_DIR=/sports-data):
     nba / nfl   <DATA_DIR>/games.db (sports/games/store.connect; PostgreSQL only if SPORTS_DB_DSN, which the sports
                 service does not set - refused here). Readers: games/factors.LeagueData (result used only once
-                ended_at < as_of), player_context, line_vs_usual.player_rows / played / game (start < before,
-                completed = 1), game_books.recent_matchup (no time gate). All production callers pass as_of = now.
+                ended_at < as_of), player_context (LeagueData), line_vs_usual.GameStore player_rows / played / game
+                (start < before, completed = 1), game_books.refresh / recent_matchup (fetched_at vs quote time),
+                collect expected-points trained_through. Each also drops games imported after its as_of.
                 NOT this path: model/fwd/history.db (frozen packaged ds-1 copy, refresh_nba / refresh_nfl) and the
                 NBA/NFL canonical.db (`snapshots history` job) - neither is in a GitHub artifact.
     soccer /    <DATA_DIR>/expansion/<sport>/<competition>/canonical.db via expansion.isolated_database;
@@ -42,9 +43,13 @@ RULES (Codex + owner, 2026-12-11)
   Append only: an INSERT of rows production does not hold; never UPDATE / DELETE / replace a production row or file,
   never store.put (its duplicate path updates production sighting columns), never games.store.save_game (deletes).
   Availability: an imported row is eligible only from its import time - canonical: the records.known_at column (the
-  cutoff every reader compares) = imported_at; games: sports_game_games.ended_at (the factor cutoff) =
-  max(source ended_at, imported_at). The original known_at / stored_at / ended_at / fetched_at are kept in the ledger
-  tables (and canonical payloads are stored byte for byte), so no source time is lost.
+  cutoff every reader compares) = imported_at, the original known_at / stored_at kept in history_handoff_records (and
+  the payload byte for byte); games: every source column is stored verbatim (start / ended_at / fetched_at keep their
+  meaning) and availability is history_handoff_games.imported_at, applied by EVERY as-of reader of the game store
+  through sports/games/imported.py (factors.LeagueData, player_context via LeagueData, line_vs_usual.GameStore
+  player_rows / played / game, game_books.refresh / recent_matchup, collect's expected-points trained_through).
+  Times are compared as parsed UTC instants. Scope: games.db for cards / factors only; model/fwd/history.db and the
+  canonical NBA/NFL stores are separate and NOT refreshed by this handoff.
   Verification before any write: packet sha256, exact wire schema, bounded decompression, per row re-derivation
   (canonical: from_dict + validate, identity(), content_hash(), record_id, index columns, competition / event prefix,
   kind + source allowlists; games: column sets, league, completed final, child-row identity, packed plays decode),
@@ -135,6 +140,16 @@ def _utc(value, now, required=True):
     if t > now + SKEW:
         raise ValueError("future timestamp")
     return t
+
+
+def _instant(value):
+    """A stored or incoming timestamp as a UTC instant (offsets compared as instants, never as text); None when it is
+    missing, unparseable or has no offset (the caller then fails closed)."""
+    try:
+        t = datetime.fromisoformat(str(value).strip().replace("Z", "+00:00"))
+    except (TypeError, ValueError):
+        return None
+    return t.astimezone(timezone.utc) if t.tzinfo is not None else None
 
 
 def _scalar(v):
@@ -684,7 +699,8 @@ def apply_games(packet, packet_id, path=None, now=None):
                     present += 1
                     continue
                 prod_fetched = dict(zip(GAME, prod["game"]))["fetched_at"]
-                if prod_fetched and game["fetched_at"] and prod_fetched >= game["fetched_at"]:
+                pt, it = _instant(prod_fetched), _instant(game["fetched_at"])
+                if pt is not None and it is not None and pt >= it:
                     superseded += 1            # production holds a later read: never regressed by an older snapshot
                     continue
                 conflicts.append({"league": league, "event_id": ev, "reason": "production_differs",
@@ -704,11 +720,10 @@ def apply_games(packet, packet_id, path=None, now=None):
                 raise Capacity("game store cap reached; packet kept queued")
             n = 0
             for b, game, digest in adds:
-                row = dict(game)
-                ended = game["ended_at"]
-                row["ended_at"] = max(ended, imported_at) if ended else imported_at
+                # every source column verbatim (start / ended_at / fetched_at keep their meaning); availability is
+                # the ledger's imported_at, which every as-of reader applies (sports/games/imported.py)
                 con.execute("INSERT INTO sports_game_games (%s) VALUES (%s)" % (", ".join(GAME), ",".join("?" * len(GAME))),
-                            [row[c] for c in GAME])
+                            [game[c] for c in GAME])
                 for table, cols, key in (("sports_game_teams", TEAM, "teams"), ("sports_game_players", PLAYER, "players"),
                                          ("sports_game_plays", PLAY, "plays"),
                                          ("sports_game_derived", DERIVED_COLS, "derived")):
@@ -720,7 +735,8 @@ def apply_games(packet, packet_id, path=None, now=None):
                                 (league, game["event_id"], *b["plays_z"]))
                 con.execute("INSERT INTO history_handoff_games (league, event_id, packet_id, digest, source_fetched_at, "
                             "source_ended_at, imported_at) VALUES (?,?,?,?,?,?,?)",
-                            (league, game["event_id"], packet_id, digest, game["fetched_at"], ended, imported_at))
+                            (league, game["event_id"], packet_id, digest, game["fetched_at"], game["ended_at"],
+                             imported_at))
                 n += 1
                 _after_insert(n)
             con.execute("INSERT INTO history_handoff_packets (packet_id, imported_at, rows, added, present, superseded) "
