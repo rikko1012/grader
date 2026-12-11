@@ -654,7 +654,7 @@ def pass_ok_at(st, prev):
     return prev.get('finished_at') if prev.get('finished_at') and not prev.get('failed') and not prev.get('refused') else None
 
 
-def run_pass(read_maps_fn=None, read_fixtures_fn=None, now_fn=None, read_lh_fn=None):
+def run_pass(read_maps_fn=None, read_fixtures_fn=None, now_fn=None, read_lh_fn=None, read_map3_fixtures_fn=None):
     """One forecast pass (the child process). Returns the pass status (also written to pass_status.json). Holds pass.lock for
     its whole run: a second pass (an orphan left by a restarted worker, or a duplicate) is refused, never run beside it."""
     t0 = time.time()
@@ -669,7 +669,7 @@ def run_pass(read_maps_fn=None, read_fixtures_fn=None, now_fn=None, read_lh_fn=N
         if _mark_fit_interrupted('interrupted'):
             st['fit_interrupted_before'] = True
         try:
-            _run_pass(st, read_maps_fn, read_fixtures_fn, now_fn, read_lh_fn)
+            _run_pass(st, read_maps_fn, read_fixtures_fn, now_fn, read_lh_fn, read_map3_fixtures_fn)
         except Exception as e:
             st['failed'] = cap.safe_error(e)
             st['errors'][type(e).__name__] += 1
@@ -760,7 +760,7 @@ def _withdraw(st, fcon, s, reason):
         st['errors']['withdraw:' + type(e).__name__] += 1
 
 
-def _run_pass(st, read_maps_fn, read_fixtures_fn, now_fn, read_lh_fn=None):
+def _run_pass(st, read_maps_fn, read_fixtures_fn, now_fn, read_lh_fn=None, read_map3_fixtures_fn=None):
     from dota_projection import History
     from dota_projection_candidate import project
     from dota_projection_job import timed_maps
@@ -889,6 +889,17 @@ def _run_pass(st, read_maps_fn, read_fixtures_fn, now_fn, read_lh_fn=None):
                 fs = _fantasy_st(st)
                 fs['failed'] = cap.safe_error(e)
                 fs['errors']['fantasy:' + type(e).__name__] += 1
+        if map3_on():
+            # SCOUT_DOTA_MAP3_SHADOW=1 only: PrizePicks MAP 3 Kills, a separate shadow cohort in its own journal (map3.db). Off:
+            # dota_map3 is never imported, no live-series fixture is read and map3.db is never opened. Errors stay in st['map3'].
+            try:
+                _map3_pass(st, listed, history, maps_by_id, maps_read_at, bundle, version, now, now_fn, read_map3_fixtures_fn)
+            except MemoryError:
+                raise
+            except Exception as e:      # the map-3 cohort never stops the existing one
+                ms = _map3_st(st)
+                ms['failed'] = cap.safe_error(e)
+                ms['errors']['map3:' + type(e).__name__] += 1
     finally:
         fcon.close()
 
@@ -1105,6 +1116,131 @@ def _fantasy_pass(st, listed, resolved, history, selected, maps_by_id, maps_read
         fcon.close()
 
 
+# ------------------------------------------------------------------------------------------------------------ map-3 cohort
+
+MAP3_FLAG = 'SCOUT_DOTA_MAP3_SHADOW'      # = dota_map3.FLAG; kept here so the worker parent never imports the model
+
+
+def map3_on():
+    """SCOUT_DOTA_MAP3_SHADOW=1 (default off), checked before any import of dota_map3."""
+    return os.environ.get(MAP3_FLAG) == '1'
+
+
+def _map3_st(st):
+    ms = st.setdefault('map3', {})
+    for k in ('excluded', 'skipped', 'errors', 'identity'):
+        ms.setdefault(k, Counter())
+    ms.setdefault('written', 0)
+    ms.setdefault('withdrawn', 0)
+    return ms
+
+
+def map3_db():
+    """The map-3 cohort's own append-only journal (same schema as forecasts.db; never read by the member display, DOTA-REL-1
+    or the fantasy cohort)."""
+    return cap.connect('map3.db', FORECAST_SCHEMA)
+
+
+def read_map3_fixtures():
+    """Upcoming and live DLTV series (dota_map3.read_fixtures) over a forced read-only session."""
+    import dota_map3
+    con = cap.ro_connect()
+    try:
+        return dota_map3.read_fixtures(con)
+    finally:
+        con.close()
+
+
+def _map3_withdraw(ms, mcon, s, reason):
+    try:
+        if withdraw(mcon, s, reason):
+            ms['withdrawn'] += 1
+    except Exception as e:
+        ms['errors']['withdraw:' + type(e).__name__] += 1
+
+
+def _map3_pass(st, listed, history, maps_by_id, maps_read_at, bundle, version, now, now_fn, read_fixtures_fn=None):
+    """The map-3 cohort (SCOUT_DOTA_MAP3_SHADOW=1): listed MAP 3 Kills offers, identity by dota_map3.resolve (read-only aliases,
+    upcoming + live series), inputs as of the series start, frozen receipts appended to map3.db. The existing cohort's rows,
+    aliases and counters are never touched."""
+    import dota_map3
+    ms = _map3_st(st)
+    mversion = dota_map3.model_version(version)
+    ms['model_version'] = mversion
+    todo = []
+    for s in listed:
+        if not dota_map3.is_map3(s):
+            continue
+        why = dota_map3.supported(s)
+        if why:
+            ms['excluded'][why] += 1
+            continue
+        todo.append(s)
+    ms['offers'] = len(todo)
+    if not todo:
+        return
+    fixtures = (read_fixtures_fn or read_map3_fixtures)()
+    fixtures_read_at = now_iso()
+    aliases = dota_map3.read_aliases(cap.journal_dir() / 'aliases.db')
+    resolved = dota_map3.resolve(todo, fixtures, aliases)
+    for r in resolved.values():
+        ms['identity'][f"{r['status']}:{r['reason']}"] += 1
+    _guard(st, 'map3_fixtures')
+    mcon = map3_db()
+    try:
+        for s in todo:
+            r = resolved.get(s.get('state_id') or s['offer_id']) or {'status': 'unmatched', 'reason': 'not_resolved'}
+            if r['status'] != 'matched':
+                ms['excluded'][f"identity_{r['status']}"] += 1
+                _map3_withdraw(ms, mcon, s, f"identity_{r['status']}")
+                continue
+            made = datetime.now(timezone.utc) if now_fn is None else datetime.fromtimestamp(now_fn(), timezone.utc)
+            try:
+                fc = dota_map3.project(s, r, history, bundle, made.isoformat())
+                prov = dota_map3.provenance(fc, s, r, maps_by_id, maps_read_at, fixtures_read_at, bundle)
+                if not prov['all_inputs_before_made_at']:
+                    ms['excluded']['input_after_made_at'] += 1
+                    _map3_withdraw(ms, mcon, s, 'input_after_made_at')
+                    continue
+                doc = dota_map3.compact(fc, s, r, bundle, mversion, prov)
+                if datetime.now(timezone.utc) >= _ts(s['start_utc']) and now_fn is None:
+                    ms['excluded']['started'] += 1
+                    continue
+                out = write_forecast(mcon, doc, now)
+                if out == 'written':
+                    ms['written'] += 1
+                else:
+                    ms['skipped'][out] += 1
+            except ValueError as e:
+                ms['excluded']['engine:' + str(e)[:60]] += 1
+                _map3_withdraw(ms, mcon, s, 'engine')
+            except Exception as e:
+                ms['errors']['map3_offer:' + type(e).__name__] += 1
+                ms['last_offer_error'] = cap.safe_error(e)
+                _map3_withdraw(ms, mcon, s, 'error')
+        _guard(st, 'map3_forecasts')
+    finally:
+        mcon.close()
+
+
+def _map3_status():
+    """Owner status of the map-3 cohort; nothing while SCOUT_DOTA_MAP3_SHADOW is off. Never imports dota_map3."""
+    if not map3_on():
+        return {}
+    try:
+        con = map3_db()
+        try:
+            return {'map3': {'flag': MAP3_FLAG, 'total': con.execute('SELECT count(*) FROM forecasts').fetchone()[0],
+                             'by_model_version': dict(con.execute('SELECT model_version,count(*) FROM forecasts GROUP BY 1').fetchall()),
+                             'last_made_at': con.execute('SELECT max(made_at) FROM forecasts').fetchone()[0],
+                             'withdrawals': con.execute('SELECT count(*) FROM withdrawals').fetchone()[0],
+                             'bytes': cap.db_bytes('map3.db'), 'release_allowed': False}}
+        finally:
+            con.close()
+    except Exception as e:
+        return {'map3': {'flag': MAP3_FLAG, 'error': cap.safe_error(e), 'release_allowed': False}}
+
+
 def _c2_enabled():
     return os.environ.get('SCOUT_DOTA_FORECAST_C2') == '1' and enabled()
 
@@ -1157,7 +1293,7 @@ def status_doc(capture, worker):
             'budget': {n: {'bytes': cap.db_bytes(n), 'soft_budget': b, 'over': cap.db_bytes(n) > b}
                        for n, b in (('lines.db', cap.LINES_SOFT_BUDGET), ('forecasts.db', FORECAST_SOFT_BUDGET))},
             **({'c2': _c2_status()} if _c2_enabled() else {}),
-            **_fantasy_status()}
+            **_fantasy_status(), **_map3_status()}
 
 
 def _fantasy_status():

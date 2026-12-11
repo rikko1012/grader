@@ -78,6 +78,14 @@ def test_only_explicit_forecast_capture_boundaries_import_core():
                 assert nodes and {(n.module, tuple(a.name for a in n.names)) for n in nodes} == {('gradecore', ('dota_release',))}
                 assert not any(isinstance(n, ast.Import) and any(a.name.startswith('gradecore') for a in n.names) for n in ast.walk(tree))
                 continue
+            if p.relative_to(ROOT).as_posix() == 'dota_map3.py':
+                # dota-shadow-1211: the MAP 3 Kills shadow cohort settles its receipts by the unchanged Dota settlement table
+                # (DOTA-M3-1); never capture, calibration, policy, letters or stakes.
+                tree = ast.parse(p.read_text(encoding='utf-8'))
+                nodes = [n for n in ast.walk(tree) if isinstance(n, ast.ImportFrom) and (n.module or '').startswith('gradecore')]
+                assert nodes and {(n.module, tuple(a.name for a in n.names)) for n in nodes} == {('gradecore', ('dota_settlement',))}
+                assert not any(isinstance(n, ast.Import) and any(a.name.startswith('gradecore') for a in n.names) for n in ast.walk(tree))
+                continue
             if p.name == 'dota_projection_candidate.py':
                 # Dota's isolated research writer reuses policy, never capture or
                 # live calibration. Its behavioral tests require no public letter.
