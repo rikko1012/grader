@@ -58,8 +58,16 @@ def main():
         successes+=int(state=='collected');failures+=int(state=='failed')
         summary={'sport':a.sport,'batches':successes,'failed_batches':failures,
                  'reports':reports,'production_changed':False}
+        # The NBA/NFL collector persists its next relist time. Reopening it every
+        # 30 seconds cannot advance history once every section is deferred.
+        no_work_due = a.sport in ('nba','nfl') and state == 'idle' and report.get('budget') == 'left'
+        if no_work_due:
+            summary['stop_reason']='no_work_due_until_collector_relist'
+            summary['coverage_complete']=False
         (root/'backfill-report.json').write_text(json.dumps(summary,indent=2),encoding='utf-8')
         print(json.dumps(report),flush=True)
+        if no_work_due:
+            break
         time.sleep(min(30,max(0,end-time.monotonic())))
     if failures and not successes:raise SystemExit('No successful collection batch; inspect preserved progress report')
 
