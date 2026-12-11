@@ -6,6 +6,7 @@ checkpoints its catalog; scheduled archive verification; alerts."""
 import json
 import lzma
 import sqlite3
+import time
 from copy import deepcopy
 from pathlib import Path
 
@@ -299,6 +300,66 @@ def test_cycle_steps_are_isolated_publish_failure_does_not_stop_learning(setup, 
     out = learn.cycle('tennis', '2026-11-17T21:00:00Z')
     assert 'disk I/O error' in out['published_model']['error']
     assert out['forecasts']['saved'] == 1 and out['storage']['learning']['live_mb'] is not None
+
+
+def test_learning_old_slim_rows_release_space_without_losing_originals(setup):
+    learn.cycle('tennis', '2026-11-17T21:00:00Z')
+    result(setup)
+    learn.cycle('tennis', '2026-11-18T18:00:00Z')
+    with closing(learn.connect('tennis')) as c:
+        row = c.execute('SELECT id,payload FROM predictions').fetchone()
+        original = json.loads(row['payload'])
+        # Each field passes the legacy per-value threshold, but their sum is large.
+        original.update({f'research_context_{n}':'x'*900 for n in range(20)})
+        c.execute('UPDATE predictions SET payload=? WHERE id=?',(learn.encode(original),row['id']))
+        c.commit()
+    out = learn.compact('tennis', LATER, budget_s=10)
+    with closing(learn.connect('tennis')) as c:
+        live = json.loads(c.execute('SELECT payload FROM predictions').fetchone()[0])
+        archived = list(xa.read(c, setup[0]/'archive'/'learning','predictions'))
+        assert json.loads(archived[0]['payload']) == original
+        assert all(live[k] == original[k] for k in learn.SLIM_REQUIRED if k in original)
+        assert len(learn.encode(live)) < len(learn.encode(original))/4
+        assert c.execute('SELECT count(*) FROM reviews').fetchone()[0] == 1
+    assert out['runtime_rows_compacted'] == 1
+    result(setup, 3, '2026-11-30T13:00:00Z')
+    with closing(learn.connect('tennis')) as c:
+        assert learn.settle_reviews(c,'tennis','2026-11-30T13:30:00Z',1e12)['added'] == 1
+
+
+@pytest.mark.parametrize('damage',['corrupt','missing','wrong_runtime','wrong_identity'])
+def test_learning_cleanup_refuses_corrupt_archive_without_changing_live_row(setup, monkeypatch, damage):
+    learn.cycle('tennis', '2026-11-17T21:00:00Z')
+    result(setup)
+    learn.cycle('tennis', '2026-11-18T18:00:00Z')
+    cleanup = learn.compact_archived
+    monkeypatch.setattr(learn,'compact_archived',lambda *args:0)
+    learn.compact('tennis',LATER,budget_s=10)
+    with closing(learn.connect('tennis')) as c:
+        old = c.execute('SELECT payload FROM predictions').fetchone()[0]
+        name = json.loads(old)['archived']
+        path = setup[0]/'archive'/'learning'/name
+        if damage == 'corrupt':
+            path.write_bytes(b'broken archive')
+        elif damage == 'missing':
+            path.unlink()
+        else:
+            with lzma.open(path,'rb') as stream:
+                records = [json.loads(line) for line in stream if line.strip()]
+            if damage == 'wrong_runtime':
+                payload = json.loads(records[0]['payload'])
+                payload['baseline'] += 1
+                records[0]['payload'] = learn.encode(payload)
+            else:
+                records[0]['player_id'] = 'another-player'
+            with lzma.open(path,'wb') as stream:
+                stream.write(b''.join((json.dumps(r)+'\n').encode() for r in records))
+            n, sha = xa._read(path)
+            c.execute('UPDATE exp_archive SET rows=?,sha256=? WHERE file=?',(n,sha,name))
+            c.commit()
+        with pytest.raises((OSError,lzma.LZMAError,EOFError,ValueError)):
+            cleanup(c,path.parent,time.monotonic()+10)
+        assert c.execute('SELECT payload FROM predictions').fetchone()[0] == old
 
 
 def test_learning_capture_stops_at_its_cap_but_never_raises(setup, monkeypatch):
