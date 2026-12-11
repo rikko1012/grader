@@ -578,16 +578,39 @@ def _stage(con, packet, packet_id, ledgers):
 
 
 def _begin_activation(con, packet_id, fixed):
-    """ACTIVATE transaction start. -> (availability text, staged packet or None when already activated)."""
-    from . import publication
+    """ACTIVATE transaction start. -> (provisional stamp, staged packet or None when already activated). The real
+    availability is sampled by _finish_activation, after every check and insert."""
     con.execute("BEGIN IMMEDIATE")
-    stamp = _imported_at(fixed if fixed is not None else publication.activation_stamp(_clock()))
+    stamp = _imported_at(fixed if fixed is not None else _clock())
     r = con.execute("SELECT packet, digest FROM history_handoff_staged WHERE packet_id = ?", (packet_id,)).fetchone()
     if r is None:
         return stamp, None
     if hashlib.sha256(r[0].encode()).hexdigest() != r[1]:
         raise ValueError("staged packet corrupted")
     return stamp, json.loads(r[0])
+
+
+def _set_stamp(con, family, packet_id, stamp):
+    """Every row this packet inserted (found by its ledger rows) gets availability `stamp`."""
+    if family != "games":
+        con.execute("UPDATE records SET known_at = ?, stored_at = ? WHERE record_id IN (SELECT record_id FROM "
+                    "history_handoff_records WHERE packet_id = ?)", (stamp, stamp, packet_id))
+        con.execute("UPDATE history_handoff_records SET imported_at = ? WHERE packet_id = ?", (stamp, packet_id))
+    else:
+        con.execute("UPDATE history_handoff_games SET imported_at = ? WHERE packet_id = ?", (stamp, packet_id))
+    con.execute("UPDATE history_handoff_packets SET imported_at = ? WHERE packet_id = ?", (stamp, packet_id))
+
+
+def _finish_activation(con, family, packet_id, fixed):
+    """Last step of ACTIVATE: availability sampled NOW (after conflict checks, capacity and every insert), the
+    packet's rows re-stamped to it, the staged packet deleted, COMMIT. -> availability text."""
+    from . import publication
+    _step("activated_rows")
+    stamp = _imported_at(fixed if fixed is not None else publication.activation_stamp(_clock()))
+    _set_stamp(con, family, packet_id, stamp)
+    _unstage(con, packet_id)
+    _commit(con)
+    return stamp
 
 
 def _done(con, packet_id):
@@ -709,8 +732,7 @@ def apply_canonical(packet, packet_id, expansion_root=None, now=None):
                 _after_insert(i + 1)
             con.execute("INSERT INTO history_handoff_packets (packet_id, imported_at, rows, added, present, superseded) "
                         "VALUES (?,?,?,?,?,0)", (packet_id, imported_at, len(rows), len(adds), present))
-            _unstage(con, packet_id)
-            _commit(con)
+            imported_at = _finish_activation(con, sport, packet_id, fixed)
         except BaseException:
             if con.in_transaction:
                 con.rollback()
@@ -828,8 +850,7 @@ def apply_games(packet, packet_id, path=None, now=None):
                 _after_insert(n)
             con.execute("INSERT INTO history_handoff_packets (packet_id, imported_at, rows, added, present, superseded) "
                         "VALUES (?,?,?,?,?,?)", (packet_id, imported_at, len(bundles), len(adds), present, superseded))
-            _unstage(con, packet_id)
-            _commit(con)
+            imported_at = _finish_activation(con, "games", packet_id, fixed)
         except BaseException:
             if con.in_transaction:
                 con.rollback()
@@ -880,12 +901,13 @@ def drain(family, directory=None, seconds=20, games_path=None, expansion_root=No
         try:
             receipt = apply(packet, body["id"], games_path, expansion_root, now)
         except (Capacity, OSError, sqlite3.Error, RuntimeError, ValueError) as exc:
+            # stop the run on any failure: a packet may already be staged (pending, durable); staging the rest of the
+            # queue behind it would grow the target unboundedly. The packet stays queued and is resumed next run.
             out["errors"] += 1
             out["last_error_type"] = type(exc).__name__
             if isinstance(exc, Capacity):
                 out["capacity"] = True
-                break
-            continue
+            break
         if receipt["state"] == "held":
             (directory / "held").mkdir(parents=True, exist_ok=True)
             _atomic(directory / "reports" / (body["id"] + ".json"), receipt)

@@ -288,3 +288,49 @@ def test_manual_availability_correction_is_audited_and_off_by_default(tmp_path, 
     assert sorted(audit) == [(NOW.isoformat(), '2026-12-11T01:00:00+00:00')] * 2
     assert import_history.correct_availability(dst, 3600, apply=True, now=NOW)['rows'] == 0
     assert store.history(dst,'mlb','mlb:mlb:7',as_of='2026-12-11T00:30:00Z') == []
+
+
+def test_slow_activation_inserts_are_stamped_after_them(tmp_path, monkeypatch):
+    """Codex 3b009bff advisor check: 30 s inside ACTIVATE after the inserts; the availability is sampled after them,
+    so no as-of read before the ACTIVATE COMMIT sees the rows."""
+    src,dst=tmp_path/'source.db',tmp_path/'live.db'
+    store.append(src,[row(),row(12,event='2')])
+    clk, committed = _fake(monkeypatch)
+    start = clk.t
+    monkeypatch.setattr(import_history,'_step',lambda name: clk.advance(30) if name == 'activated_rows' else None)
+    result = import_history.merge(src,dst,sport='mlb',sha256=checksum(src))
+    stamp = datetime.fromisoformat(result['available_from'])
+    assert stamp >= start + timedelta(seconds=30) and stamp >= committed[1]
+    assert store.history(dst,'mlb','mlb:mlb:7',as_of=_iso(committed[1] - timedelta(microseconds=1))) == []
+
+
+def test_worker_stopped_after_stage_resumes_through_the_live_drain(tmp_path, monkeypatch):
+    """handoff.drain rebuilds its temporary snapshot per attempt; a batch staged by a stopped worker is activated by
+    the next drain whatever the snapshot checksum, and nothing is visible before that."""
+    from sports.new_sports import handoff
+    source=tmp_path/'source.db'
+    store.append(source,[row(),row(2,event='2')])
+    body=handoff.pack('mlb',records(source));directory=tmp_path/'spool';target=tmp_path/'destination'
+    handoff.flush(body,directory)
+    clk, _ = _fake(monkeypatch)
+
+    def stop(name):
+        if name == 'staged':
+            raise Killed()
+    monkeypatch.setattr(import_history,'_step',stop)
+    with pytest.raises(Killed):
+        handoff.drain(directory,target)
+    dst = target/'mlb'/'history.db'
+    crash = clk.t
+    assert records(dst) == [] and _pending(dst) == 2 and store.history(dst,'mlb','mlb:mlb:7') == []
+    assert handoff.status(body['id'],directory)['state'] == 'queued'
+    with closing(sqlite3.connect(dst)) as c:                       # a different snapshot checksum next time
+        c.execute("UPDATE history_import_pending_batches SET sha256='f'||substr(sha256,2)")
+        c.execute("UPDATE history_import_pending SET sha256='f'||substr(sha256,2)")
+        c.commit()
+    clk.advance(600)
+    monkeypatch.setattr(import_history,'_step',lambda name: None)
+    assert handoff.drain(directory,target)['applied'] == 1
+    assert _pending(dst) == 0 and len(records(dst)) == 2
+    ev = lambda at: store.history(dst,'mlb','mlb:mlb:7',as_of=_iso(at))  # noqa: E731
+    assert ev(crash + timedelta(minutes=9)) == [] and len(ev(clk.t + timedelta(seconds=1))) == 2

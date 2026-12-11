@@ -31,7 +31,7 @@ def _commit(con):
 
 
 def _step(name):
-    """Test hook between phases ('copied', 'validated', 'locked', 'staged'); no-op in production."""
+    """Test hook between phases ('copied', 'validated', 'locked', 'staged', 'activated_rows'); no-op in production."""
 
 
 def _fmt(t):
@@ -75,8 +75,8 @@ def merge(source, destination, *, sport, sha256, max_rows=2000, max_mb=512, now=
     Publication is pending -> activation (sports/publication.py): the batch's new rows are
     committed to history_import_pending (durable, read by no reader), then a second
     transaction samples import_availability.imported_at AFTER that commit returned and
-    publishes them. A staged batch left by a stopped process is activated on the next call
-    with the same snapshot before anything new is staged. now= is a TEST CLOCK only (used
+    publishes them, sampling the availability as its last step. A staged batch left by a
+    stopped process is activated on the next call (any snapshot) before anything new is staged. now= is a TEST CLOCK only (used
     verbatim), never production backdating.
     """
     source, destination = Path(source).resolve(), Path(destination).resolve()
@@ -130,6 +130,11 @@ def merge(source, destination, *, sport, sha256, max_rows=2000, max_mb=512, now=
                 live.commit()
                 # a batch of this snapshot that was staged but not activated (process stopped in between) is
                 # activated first; nothing new is staged before it
+                # first any batch left staged by a stopped process, whatever snapshot it came from (the worker
+                # rebuilds its temporary snapshot per attempt, so the checksum may differ)
+                for (other,) in live.execute('SELECT sha256 FROM history_import_pending_batches WHERE sha256!=? '
+                                             'ORDER BY staged_at, sha256', (sha256,)).fetchall():
+                    _activate(live, other, fixed)
                 if live.execute('SELECT 1 FROM history_import_pending_batches WHERE sha256=?', (sha256,)).fetchone() is None:
                     _stage(live, incoming, sha256, max_rows, max_mb, destination)
                 return _activate(live, sha256, fixed)
@@ -184,10 +189,11 @@ def _unstage(live, sha256):
 
 
 def _activate(live, sha256, fixed):
-    """ACTIVATE transaction: availability sampled now (after the STAGE COMMIT returned), production re-checked, the
-    staged rows published with it, the cursor advanced, the staged batch deleted - one COMMIT."""
+    """ACTIVATE transaction: production re-checked, the staged rows published, the cursor advanced, the staged batch
+    deleted; LAST, the availability is sampled (after the STAGE COMMIT returned and after every insert) and the
+    batch's import_availability rows stamped with it - one COMMIT."""
     live.execute('BEGIN IMMEDIATE')
-    stamp = _fmt(fixed if fixed is not None else publication.activation_stamp(_clock()))
+    provisional = _fmt(fixed if fixed is not None else _clock())
     try:
         meta = live.execute('SELECT cursor, complete, examined FROM history_import_pending_batches WHERE sha256=?',
                             (sha256,)).fetchone()
@@ -205,9 +211,14 @@ def _activate(live, sha256, fixed):
             if previous is None:
                 additions.append(r)
         live.executemany('INSERT INTO observations VALUES (?,?,?,?,?,?,?,?)', additions)
-        live.executemany('INSERT INTO import_availability VALUES (?,?,?)', ((r[0], stamp, sha256) for r in additions))
+        live.executemany('INSERT INTO import_availability VALUES (?,?,?)',
+                         ((r[0], provisional, sha256) for r in additions))
         live.execute('INSERT OR REPLACE INTO history_imports VALUES (?,?,?)', (sha256, meta[0], meta[1]))
         _unstage(live, sha256)
+        _step('activated_rows')
+        stamp = _fmt(fixed if fixed is not None else publication.activation_stamp(_clock()))
+        live.executemany('UPDATE import_availability SET imported_at=? WHERE revision=? AND sha256=?',
+                         ((stamp, r[0], sha256) for r in additions))
         _commit(live)
     except BaseException:
         if live.in_transaction:

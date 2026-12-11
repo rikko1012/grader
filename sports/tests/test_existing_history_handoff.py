@@ -670,6 +670,67 @@ def test_slow_stage_write_activation_after_the_durable_stage(tmp_path, nba_game,
     con.close()
 
 
+def test_slow_activation_inserts_are_stamped_after_them(tmp_path, nba_game, monkeypatch):
+    """3 s per game INSIDE the ACTIVATE transaction (after STAGE): the availability is sampled after every insert, so
+    no as-of read before the ACTIVATE COMMIT sees the games."""
+    prod, body, packet = _games_packet(tmp_path, _two_games(nba_game))
+    clk = FakeClock(datetime(2026, 12, 11, 10, 0, 0, 250000, tzinfo=timezone.utc))
+    start = clk.t
+    monkeypatch.setattr(hh, "_clock", clk)
+    monkeypatch.setattr(hh, "_after_insert", lambda n: clk.advance(3))
+    commits = _timed(monkeypatch, clk)
+    receipt = hh.apply_games(packet, body["id"], path=prod)
+    stamp = datetime.fromisoformat(receipt["available_from"].replace("Z", "+00:00"))
+    assert commits[1] - start == timedelta(seconds=6) and stamp >= commits[1]
+    for at in (start, commits[0], commits[1] - timedelta(microseconds=1)):
+        assert _visible_games(prod, at) == []
+    assert _visible_games(prod, stamp) == ["401809234", "401809999"]
+
+
+def test_canonical_slow_activation_inserts_are_stamped_after_them(tmp_path, monkeypatch):
+    canon(tmp_path / "gh", [[event(), obs(11), obs(7, pid="atp:player:espn:2")]])
+    prod = canon(tmp_path / "prod", [[event()]])
+    stream = sender._packets_canonical(sender._ro(isolated_database(tmp_path / "gh" / "expansion", "atp")),
+                                       "tennis", "atp", 0)
+    body = next(b for *_, b, _n in stream if b)
+    clk = FakeClock(datetime(2026, 12, 11, 10, 0, 0, 250000, tzinfo=timezone.utc))
+    monkeypatch.setattr(hh, "_clock", clk)
+    monkeypatch.setattr(hh, "_after_insert", lambda n: clk.advance(3))
+    commits = _timed(monkeypatch, clk)
+    receipt = hh.apply_canonical(hh.decode(body), body["id"], expansion_root=tmp_path / "prod" / "expansion")
+    stamp = datetime.fromisoformat(receipt["available_from"].replace("Z", "+00:00"))
+    assert stamp >= commits[1] and commits[1] - commits[0] >= timedelta(seconds=6)
+    assert reads(prod, (commits[1] - timedelta(seconds=1)).isoformat().replace("+00:00", "Z")) == []
+    con = sqlite3.connect(prod)
+    assert {r[0] for r in con.execute("SELECT known_at FROM records r JOIN history_handoff_records h USING "
+                                      "(record_id)")} == {receipt["available_from"]}
+    con.close()
+
+
+def test_drain_stops_after_a_failed_packet(tmp_path, nba_game, monkeypatch):
+    """A failure after STAGE ends the run: the rest of the queue is not staged behind it (bounded disk)."""
+    second = _two_games(nba_game)[1]
+    (tmp_path / "gh").mkdir()
+    (tmp_path / "prod").mkdir()
+    gdb(tmp_path / "gh" / "games.db", [nba_game, second])
+    prod = gdb(tmp_path / "prod" / "games.db")
+    con = sqlite3.connect(tmp_path / "gh" / "games.db")
+    con.row_factory = sqlite3.Row
+    bodies = [hh.pack("games", "nba", "nba", [hh.game_bundle(con, "nba", ev)]) for ev in ("401809234", "401809999")]
+    con.close()
+    d = tmp_path / "spool"
+    for b in bodies:
+        hh.flush(b, d)
+
+    def boom(n):
+        raise sqlite3.OperationalError("disk I/O error")
+    monkeypatch.setattr(hh, "_after_insert", boom)
+    out = hh.drain("games", d, games_path=prod)
+    assert out["errors"] == 1 and out["applied"] == 0 and _staged_count(prod) == 1
+    monkeypatch.setattr(hh, "_after_insert", lambda n: None)
+    assert hh.drain("games", d, games_path=prod)["applied"] == 2 and _staged_count(prod) == 0
+
+
 def test_process_stopped_after_stage_then_retry_resumes_activation(tmp_path, nba_game, monkeypatch):
     """Codex 5b52e699: a process that stops after the bulk (STAGE) COMMIT leaves only a pending, invisible packet; the
     retry RESUMES activation (not 'done') and samples the availability then - no as-of read before it sees the game."""

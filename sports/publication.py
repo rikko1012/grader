@@ -7,21 +7,22 @@ Two transactions in the TARGET SQLite file, never one:
      Staged rows are durable but PENDING: no reader of the store reads a staging table, so no as-of read (serving,
      research, line_vs_usual, player_context, factors, game_books, store.history) and no current read can see them.
   2. ACTIVATE.  Starts only after the STAGE COMMIT has returned (the staged data is durable). BEGIN IMMEDIATE ->
-     T = activation_stamp(clock()) (sampled now, rounded UP to a whole second, so T is later than the STAGE COMMIT)
-     -> production conflict check against the staged rows (production may have moved since staging) -> rows copied
-     into the serving tables with availability T (canonical known_at / stored_at, games ledger imported_at, new-seven
-     import_availability.imported_at) and the staged rows deleted -> COMMIT.
+     production conflict check against the staged rows (production may have moved since staging) -> rows copied into
+     the serving tables (provisional stamp) -> LAST STEP: T = activation_stamp(clock()) sampled now, after every check
+     and insert, rounded UP to a whole second -> the batch's rows re-stamped to T (canonical known_at / stored_at,
+     games ledger imported_at, new-seven import_availability.imported_at), staged rows deleted -> COMMIT.
 
 Timestamps:
   durable data   the STAGE COMMIT (staged_at records the clock just before it; informational only).
-  availability   T, the value every as-of reader compares. T is sampled after the durable STAGE COMMIT.
-  visibility     live readers see the rows from the ACTIVATE COMMIT, which ends after T. A replay at an instant in
-                 [T, ACTIVATE COMMIT) treats the rows as available: at that instant they were durably in the target
-                 file (staged), but the live view did not show them yet. Nothing is visible anywhere before T.
-  A process killed after STAGE and before ACTIVATE leaves only staged rows (invisible); a retry RESUMES activation
-  (the packet / batch is not 'done' until ACTIVATE committed) and samples T at that later time. A stalled ACTIVATE
-  COMMIT delays visibility only. No margins are added; `fixed` (a caller's now=) is a TEST CLOCK used verbatim,
-  never production backdating.
+  availability   T, the value every as-of reader compares: sampled after the STAGE COMMIT returned AND after all of
+                 ACTIVATE's checks and inserts.
+  visibility     live readers see the rows from the ACTIVATE COMMIT. T precedes it only by the COMMIT itself (writing
+                 the batch's pages); a replay at an instant inside that COMMIT treats the rows as available while the
+                 live view did not show them yet. Exact atomic visibility at T is NOT claimed.
+  A process stopped after STAGE and before the ACTIVATE COMMIT leaves only staged rows (invisible; an interrupted
+  ACTIVATE rolls back); a retry RESUMES activation (the batch is not 'done' until ACTIVATE committed) and samples T
+  then. A stalled ACTIVATE COMMIT delays visibility. No margins are added. `fixed` (a caller's now=) is a TEST CLOCK
+  used verbatim, never production backdating.
 """
 from datetime import datetime, timedelta, timezone
 
