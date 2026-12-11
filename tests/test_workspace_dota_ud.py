@@ -113,7 +113,7 @@ def test_kills_land_on_the_prizepicks_stat_and_period_labels():
     assert dota_history.scope_numbers(ud['market']['period']) == [1, 2]      # never 'Maps 1+2' (which reads as Map 1 only)
     assert ud['market']['line_type'] == 'standard' and ud['offer']['platform'] == 'underdog'
     assert ud['event']['id'] == 'ud-7' and ud['player']['id'] == 'ud-P1' and ud['event']['id_kind'] == 'underdog'
-    assert ud['scout']['hold'] == pp['scout']['hold'] == {'short': 'Line available', 'reason': 'Dota projections are not published yet.'}
+    assert ud['scout']['hold'] == pp['scout']['hold'] == {'short': 'No forecast', 'reason': 'Grader has no forecast for this line.'}     # dw-1211
     assert ud['slip_ok'] is False and ud['scout']['grade'] is None and ud['scout']['side'] is None
     assert ud['offer']['offer_id'] != 'L1' and ud['offer']['offer_id'].startswith('e-')    # the shared contract's row id
 
@@ -612,3 +612,33 @@ def test_one_match_label_per_underdog_game():
     topson = next(r for r in recs if r['player']['name'] == 'Topson')
     assert topson['player']['team'] == 'OG' and topson['player']['opponent'] and topson['player']['opponent'] != 'OG'
     assert topson['event']['label'] in (f"OG vs {topson['player']['opponent']}", f"{topson['player']['opponent']} vs OG")
+
+
+# ------------------------------------------------------------------------------------------ dw-1211: ungraded row wording
+
+# never on a Dota row with no letter: Dota letters are live (owner override), so "not published" / "Player research" were false
+DW_BANNED = ('not published', 'not released', 'Player research', 'Line available', 'hit rate', 'Hit rate', 'still building',
+             'not yet', 'pending review', 'unvalidated')
+
+
+def test_ungraded_dota_rows_read_like_main_ungraded_sports_rows():
+    """dw-1211: a Dota row without a letter names why in main's own sports words (workspace_sports.no_forecast): a stat Grader's
+    model does not cover (Underdog fantasy points) reads "Stat not graded"; any other row with no forecast (an unmatched player, a
+    line with no saved forecast) reads "No forecast". Same fields as before (hold short + reason, validation kind / label / detail);
+    the history note stays; no status or hedge words."""
+    import workspace_sports as ws
+    recs = d.ud_normalize(du.parse(sample(), SAMPLE_AT.timestamp()), '2026-12-03T02:45:00+00:00') + d.normalize(feed(), time.time())
+    assert {r['market']['stat_label'] for r in recs} >= {'Kills', 'Fantasy Points'}
+    text = json.dumps(recs)
+    for banned in DW_BANNED:
+        assert banned not in text, banned
+    reason, short = ws.no_forecast('Market not supported', 'Fantasy Points')
+    reason_nf, short_nf = ws.no_forecast(None, 'Kills')
+    for r in recs:
+        s = r['scout']
+        want = (short, reason) if r['market']['stat_label'] == 'Fantasy Points' else (short_nf, reason_nf)
+        assert s['hold'] == {'short': want[0], 'reason': want[1]}
+        assert s['validation'] == {'kind': 'history', 'label': want[0], 'detail': 'Historical results at this line, not a predicted chance.'}
+        assert (s['grade'], s['side'], s['p_side'], s['units'], r['slip_ok'], r['research_only']) == (None, None, None, None, False, True)
+    assert (short, reason) == ('Stat not graded', "Grader's model does not cover Fantasy Points.")
+    assert (short_nf, reason_nf) == ('No forecast', 'Grader has no forecast for this line.')

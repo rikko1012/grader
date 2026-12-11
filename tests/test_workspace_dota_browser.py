@@ -64,7 +64,8 @@ def test_dota_underdog_row_over_only(browser,env,monkeypatch,size):
         page.locator('#hub-card-title').wait_for(timeout=10000)
         card=page.locator('#hub-card').inner_text()
         assert 'Maps 1-2' in page.locator('#hub-card-title').inner_text()
-        assert 'Underdog 15.5' in card and 'Line available' in card
+        assert 'Underdog 15.5' in card and 'No forecast' in card    # dw-1211: main's sports words for a row with no forecast
+        assert 'not published' not in card and 'Player research' not in card and 'still building' not in card
         assert 'undefined' not in card and 'Open in Underdog' not in card and 'NaN' not in card
         # view only, like the PrizePicks Dota rows: no add button for either side and no app link (never a wrong link)
         assert page.locator('#hub-card [data-hub="open-line"]').count()==0
