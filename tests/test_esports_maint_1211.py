@@ -307,20 +307,43 @@ def test_lol_market_polls_back_off_per_platform_and_reset():
 
 # ------------------------------------------------------------------- the alert document itself must not go silently stale
 
-def test_health_snapshot_that_stops_refreshing_turns_ops_fail_and_recovers():
+def test_health_snapshot_that_hangs_or_fails_turns_ops_fail_and_recovers():
     from health_snapshot import HealthSnapshot
     snap = HealthSnapshot(ttl=60)
     snap._refresh(lambda: {"ops": {"state": "ok", "at": "2026-12-11T14:19:26+00:00", "checks": {}}})
     snap.attempted = time.monotonic()                                               # no new refresh starts on this read
     out = snap.read(lambda: {})
     assert out["ops"]["state"] == "ok" and not out["diagnostics"]["stale"]
-    snap.updated = time.monotonic() - snap.STALE_S - 5                              # the refresh hung / kept failing
-    snap.running = True                                                             # (still 'pending': exit-0-like silence)
+    snap.updated = time.monotonic() - snap.STALE_S - 5                              # nobody read for a while (refresh is lazy):
+    out = snap.read(lambda: {})                                                     # flagged with its age, state kept
+    assert out["diagnostics"]["stale"] and out["ops"]["state"] == "ok"
+    snap.running, snap.attempted = True, time.monotonic() - snap.HANG_S - 5         # a refresh that never returns
     out = snap.read(lambda: {})
-    assert out["diagnostics"]["stale"] and out["ops"]["state"] == "fail"
+    assert out["diagnostics"]["hung"] and out["ops"]["state"] == "fail"
     assert out["ops"]["at"] == "2026-12-11T14:19:26+00:00"                          # the true time of the last checks
     snap.running = False
+
+    def broken():
+        raise RuntimeError("db")
+    snap._refresh(broken)                                                           # the last attempt failed
+    snap.attempted = time.monotonic()
+    assert snap.read(lambda: {})["ops"]["state"] == "fail"
     snap._refresh(lambda: {"ops": {"state": "ok", "at": "2026-12-11T15:00:00+00:00", "checks": {}}})
     snap.attempted = time.monotonic()
     out = snap.read(lambda: {})
     assert out["ops"]["state"] == "ok" and not out["diagnostics"]["stale"]
+
+
+def test_dota_empty_board_is_valid_and_failed_passes_are_not_success(ops):
+    server, dota, now = ops
+    doc = dota_status(now)
+    lp = doc["status"]["last_pass"]
+    lp.update(idle=True, listed={"prizepicks": {"read_at": iso(now - 200), "offers": 0},
+                                 "underdog": {"read_at": None, "offers": 0}})
+    del lp["maps"]                                                                  # an idle pass does not load the maps
+    dota["doc"] = doc
+    assert check(server, "dota_history", now) == "ok"
+    assert check(server, "dota_capture_prizepicks", now) == "ok"
+    assert check(server, "dota_capture_underdog", now) == "warn"                   # no ok read within 15 min: warned, not hidden
+    lp["failed"] = "OperationalError"                                               # finished_at is stamped on a failed pass too
+    assert check(server, "dota_forecast_pass", now) == "warn"

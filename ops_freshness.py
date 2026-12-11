@@ -129,7 +129,8 @@ def _guard(out, name, fn):
 
 # ------------------------------------------------------------------------------------------------------------------ CS2
 
-def cs2_checks(preload_on, preload_status, learning_on, learning_last_at, letters_job, matchid_status, now_ts, started):
+def cs2_checks(preload_on, preload_status, learning_on, learning_last_at, letters_job, matchid_status, now_ts, started,
+               letters_on=True):
     out = {}
     ps = preload_status or {}
     out["cs2_preload"] = limit_check("cs2_preload", ps.get("last_pass"), now_ts, enabled=preload_on, started=started,
@@ -140,6 +141,10 @@ def cs2_checks(preload_on, preload_status, learning_on, learning_last_at, letter
     job = letters_job or {}
     ok_at = job.get("ok_at") or {}
     checks = {s: limit_check("cs2_letters", ok_at.get(s), now_ts, started=started) for s in (job.get("sports") or ok_at)}
+    if not letters_on:                               # SCOUT_LETTER_CONTAINMENT off: its verdicts reach no member page - warn only
+        for c in checks.values():
+            if c["state"] == "fail":
+                c.update(state="warn", would_be="fail")
     out["cs2_letters"] = {"state": worst("ok", *(c["state"] for c in checks.values())), "sports": checks,
                           "errors": job.get("errors") or None, "runs": job.get("runs")}
     srcs = {}
@@ -231,13 +236,26 @@ def dota_checks(job_on, admin, pp_on, pp_status, ud_on, now_ts, server_started):
     out["dota_worker"] = hb
     wstart = max([x for x in (ts(server_started), ts(sup.get("started_at"))) if x is not None], default=None)
     lp = st.get("last_pass") or {}
-    out["dota_forecast_pass"] = limit_check("dota_forecast_pass", lp.get("finished_at"), now_ts, started=wstart,
-                                            failed=lp.get("failed"), errors=lp.get("errors") or None)
+    fp = limit_check("dota_forecast_pass", lp.get("finished_at"), now_ts, started=wstart,
+                     failed=lp.get("failed"), refused=lp.get("refused"), errors=lp.get("errors") or None)
+    if (lp.get("failed") or lp.get("refused")) and fp["state"] == "ok" and not fp.get("starting"):
+        fp["state"] = "warn"                         # finished_at is stamped on a failed / refused pass too: not a success
+    out["dota_forecast_pass"] = fp
+    listed = lp.get("listed") or {}
     for p, on in (("prizepicks", pp_on), ("underdog", ud_on)):
-        out[f"dota_capture_{p}"] = limit_check("dota_capture", ((lp.get("listed") or {}).get(p) or {}).get("read_at"), now_ts,
-                                               enabled=on, started=wstart)
+        c = limit_check("dota_capture", (listed.get(p) or {}).get("read_at"), now_ts, enabled=on, started=wstart)
+        if c.get("missing") and c["state"] == "fail" and lp.get("finished_at"):
+            # the pass saw no successful read within LISTED_MAX_AGE (900 s): those offers are excluded from forecasts; the true
+            # last-ok time is not in the status, so this is a warning (the PrizePicks read has its own check, dota_pp_direct)
+            c.update(state="warn", no_ok_read_within_s=900)
+        out[f"dota_capture_{p}"] = c
     maps = lp.get("maps") or {}
-    out["dota_history"] = limit_check("dota_history", maps.get("read_at"), now_ts, started=wstart, from_cache=maps.get("from_cache"))
+    needed = any((listed.get(p) or {}).get("offers") for p in listed) and not (lp.get("failed") or lp.get("refused"))
+    if not maps and not needed:                      # an idle pass (nothing listed) does not load the maps: nothing expected
+        out["dota_history"] = dict(state="ok", idle=True, enabled=True, last_success_at=None)
+    else:
+        out["dota_history"] = limit_check("dota_history", maps.get("read_at"), now_ts, started=wstart,
+                                          from_cache=maps.get("from_cache"))
     return out
 
 
@@ -281,7 +299,8 @@ def collect(srv, now):
             last, lerr = None, _err(e)
         job = {"ok_at": dict(lc._JOB.get("ok_at") or {}), "errors": lc._JOB.get("errors"), "runs": lc._JOB.get("runs"),
                "sports": list(lc.SPORTS)}
-        res = cs2_checks(srv.PRELOAD, srv.PRELOAD_STATUS, learning_on, last, job, matchid.status(), now_ts, started)
+        res = cs2_checks(srv.PRELOAD, srv.PRELOAD_STATUS, learning_on, last, job, matchid.status(), now_ts, started,
+                         letters_on=lc.enabled())
         if lerr:
             res["cs2_learning"] = dict(res["cs2_learning"], state=worst(res["cs2_learning"]["state"], "warn"), error=lerr)
         if learning_on:
