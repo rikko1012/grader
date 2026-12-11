@@ -357,4 +357,36 @@ body.multi .mc-t{padding:8px}
 body.multi .mc-t b{font-size:17px}
 body.multi .mu-head h1{font-size:30px}
 }
+/* ---- mob-1211: bigger devices on desktop; on phones one large readable phone, centred hero, one-line chip rows, shorter sections ---- */
+body.multi .mu-sub2{display:none}
+@media (min-width:1101px){
+body.multi .mdv-st{aspect-ratio:44/30.4}
+body.multi .mdv-tab{top:8.4em;width:13.8em}
+body.multi .mdv-ph{left:-.4em;top:10.6em;width:9.2em}
+}
+@media (max-width:767px){
+body.multi .mu-head{align-items:center;text-align:center}
+body.multi .mu-head h1{font-size:clamp(33px,10vw,42px)}
+body.multi .mu-sub{max-width:30ch;margin-inline:auto}
+body.multi .mu-hero-in{gap:20px}
+body.multi .mdv{max-width:420px}
+body.multi .mdv-st{aspect-ratio:44/49;-webkit-mask-image:linear-gradient(#000 80%,transparent);mask-image:linear-gradient(#000 80%,transparent)}
+body.multi .mdv-st:after,body.multi .mdv-lap,body.multi .mdv-tab{display:none}
+body.multi .mdv-glow{inset:8% 4% 6%}
+body.multi .mdv-ph{left:6.5em;top:.4em;width:31em;translate:none}
+body.multi .mdv-ph .mdv-scr{aspect-ratio:390/640;border-width:.7em;border-radius:3.6em}
+body.multi .mdv-cap{margin-top:2px;font-size:12px}
+body.multi .mu-with{gap:8px;padding-top:14px}
+body.multi .mu-with>div{flex-wrap:nowrap;justify-content:flex-start;gap:10px;margin-inline:-16px;padding-inline:16px;width:auto;overflow-x:auto;scrollbar-width:none;-webkit-mask-image:linear-gradient(90deg,#000 88%,transparent);mask-image:linear-gradient(90deg,#000 88%,transparent)}
+body.multi .mu-with>div::-webkit-scrollbar{display:none}
+body.multi .mu-with p{flex:none;font-size:10px}
+body.multi .mu-with ul{flex-wrap:nowrap;justify-content:flex-start;padding-right:28px}
+body.multi .mu-facts li{padding:12px 4px}
+body.pro.multi .pro-sec,body.pro.multi .sec{padding:32px 0}
+body.multi .mu-hd h2{font-size:28px}
+body.multi .ml-pts{display:none}
+body.multi .sp-note{font-size:11.5px}
+body.multi .why-t td:not(.pg),body.multi .why-t thead th:not(.pg){display:none}
+body.pro.multi .final{padding:36px 0}
+}
 @media (prefers-reduced-motion:reduce){body.multi .mdv *,body.multi .bn *{animation:none!important;transition:none!important}}

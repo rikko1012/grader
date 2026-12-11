@@ -76,7 +76,7 @@ def test_multi_landing_fits_and_works(browser, base, size):
     assert pg.evaluate("document.documentElement.scrollWidth") <= size["width"]
     pg.locator("#mb-t-nba").click()
     # nothing in the board window is cut off sideways
-    over = pg.evaluate("""() => [...document.querySelectorAll('#board *, .mu-with *, .mt-grid *, .mc *, .ml *, .ms *, .bn-t *, .mdv-cap')].filter(e => {
+    over = pg.evaluate("""() => [...document.querySelectorAll('#board *, .mt-grid *, .mc *, .ml *, .ms *, .bn-t *, .mdv-cap')].filter(e => {
         const r = e.getBoundingClientRect(); return r.width > 0 && (r.right > innerWidth + 1 || r.left < -1); }).length""")
     assert over == 0
     # the sports switcher (the upgrade pass's own script) opens a sport's prop lists
@@ -84,7 +84,7 @@ def test_multi_landing_fits_and_works(browser, base, size):
     assert pg.locator("#sp-p-nfl").is_visible() and "Pass completions" in pg.locator("#sp-p-nfl").inner_text()
     # the three devices hold the three real screens in a reserved box (the pictures are lazy: the box never depends on them)
     box = pg.locator("#mdv .mdv-st").bounding_box()
-    assert box["width"] > 250 and 0.6 < box["height"] / box["width"] < 0.7
+    assert box["width"] > 250 and (1.05 < box["height"] / box["width"] < 1.2 if size["width"] < 768 else 0.6 < box["height"] / box["width"] < 0.72)   # phones: one large phone (mob-1211)
     assert pg.locator("#mdv img").count() == 3 and "Not current picks" in pg.locator(".mdv-cap").inner_text()
     # the card demo's recount: opening another window moves the sentence to that window's own tally
     t20 = pg.locator(".mc-t").nth(2)

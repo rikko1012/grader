@@ -366,8 +366,8 @@ def test_device_pictures_markup_gate_and_flag_off(page, monkeypatch):
     blk = s[s.index('<div class="mdv" id="mdv">'):s.index('<p class="mdv-cap">')]
     imgs = re.findall(r"<img[^>]*>", blk)
     assert [re.search(r'src="([^"]+)"', i).group(1) for i in imgs] == ["/landing/multi-laptop.webp", "/landing/multi-tablet.webp", "/landing/multi-phone.webp"]
-    for i in imgs:                                                    # a reserved box (no shift), lazy, described
-        assert re.search(r'width="\d+" height="\d+"', i) and 'loading="lazy"' in i and 'decoding="async"' in i and re.search(r'alt="[^"]{20,}"', i)
+    for i in imgs:                                                    # a reserved box (no shift), eager (the hero is the first screen), described
+        assert re.search(r'width="\d+" height="\d+"', i) and 'loading="eager"' in i and 'decoding="async"' in i and re.search(r'alt="[^"]{20,}"', i)
     assert f"Real member screens, saved {scr['date']}. Not current picks." in visible(s)
     # just before the last game locks the prior page is served, and it has none of this
     monkeypatch.setattr(landing_multi, "_now", lambda: landing_multi._ts(scr["lock"]) - timedelta(seconds=1))

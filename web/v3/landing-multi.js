@@ -72,7 +72,7 @@
       seen = es[0].isIntersecting;
       if (seen) mdv.classList.add('in');
       sync();
-    }, {threshold: 0.12}).observe(mdv);
+    }, {threshold: 0.01, rootMargin: "0px 0px 200px 0px"}).observe(mdv);
     D.addEventListener('visibilitychange', sync);
     if (matchMedia('(hover: hover) and (pointer: fine)').matches) {    /* parallax: the near devices move a little more */
       const layers = [['.mdv-lap', 6], ['.mdv-tab', 12], ['.mdv-ph', 16]].map(([s, k]) => [$(s, mdv), k]).filter(x => x[0]);
