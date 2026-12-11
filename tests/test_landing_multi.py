@@ -228,7 +228,7 @@ def test_saved_examples_are_trimmed_dated_and_played(page, monkeypatch):
         assert st["date"] and 3 <= len(st["rows"]) <= 6 and len({r["name"] for r in st["rows"]}) == len(st["rows"])
         for r in st["rows"]:
             if r.get("lock"):
-                assert by >= landing_multi._ts(r["lock"]) + timedelta(hours=4), r["name"]     # the game is over before the page shows it
+                assert by > landing_multi._ts(r["lock"]), r["name"]     # the game has locked before the page shows it (owner 2026-12-10: live now)
             assert r["side"] in ("over", "under") and 0 < r["p"] < 100 and r["app"] in ("prizepicks", "underdog")
             assert all(labels[x["app"]] == x["label"] for x in r["lines"])
     monkeypatch.setenv("SCOUT_LANDING_MULTI", "1")
