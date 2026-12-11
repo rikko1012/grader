@@ -9,7 +9,7 @@ jobs:
     if: vars.SPORT_HISTORY_RELAY == '1'
     name: Deliver ${{ matrix.sport }}
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       max-parallel: 7
@@ -23,7 +23,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 0fd9b2c91f2fdf565d65c98cbbceed4af9b8b29c
+          ref: 36b1e977
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -48,7 +48,7 @@ jobs:
           python - <<'PYCODE'
           import os,json
           from scripts.upload_sport_history import upload
-          result=upload(os.environ['SPORTS_DATA_DIR'],os.environ['SPORT'],seconds=1200)
+          result=upload(os.environ['SPORTS_DATA_DIR'],os.environ['SPORT'],seconds=3000)
           print(json.dumps(result))
           if result['state']!='caught_up': raise SystemExit('Delivery partially complete; saved cursor will resume')
           PYCODE
