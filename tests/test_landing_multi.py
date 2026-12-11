@@ -226,6 +226,13 @@ def test_saved_examples_are_trimmed_dated_and_played(page, monkeypatch):
         for r in st["rows"]:
             assert r["name"] in t and f"{r['p']}%" in t
     assert t.count("Not current lines") + t.count("Not a current line") >= 5 and "Saved example" in t
+    # how it works: step 1 sits under the PrizePicks toggle and step 3 is a PrizePicks slip, so both use PrizePicks rows of the
+    # NBA / NFL boards only (one day, one app) - never an Underdog-only row, never the older CS2 example
+    pp = {r["name"]: r for k in ("nba", "nfl") for r in doc["sets"][k]["rows"] if r["app"] == "prizepicks"}
+    step1 = re.findall(r'<span class="hw-who"><b>([^<]+)</b>', s)
+    legs = re.findall(r'<span class="leg l\d"><b>([^<]+)</b> (Over|Under) ([\d.]+)<i class="hw-g">([^<]+)</i>', s)
+    assert len(step1) == 3 and all(n in pp for n in step1)
+    assert 2 <= len(legs) <= 3 and all(n in pp and pp[n]["g"] == g and pp[n]["side"] == sd.lower() and float(ln) == pp[n]["line"] for n, sd, ln, g in legs)
     # NBA leads the board window and is the open tab; CS2 is one tab among them
     assert re.findall(r'id="mb-t-(\w+)" aria-controls="mb-p-\w+" aria-selected="(\w+)"', s) == [("nba", "true"), ("nfl", "false"), ("cs2", "false")]
     assert "Built for CS2" not in t and "HLTV" in t                 # the map tools are one sport highlight, not a headline section

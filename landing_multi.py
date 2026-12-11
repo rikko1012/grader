@@ -301,9 +301,13 @@ def lines_panel(esc, doc):
 
 def how(esc, doc):
     """How it works: three fragments from the saved rows (the board, one card, a slip of PrizePicks rows from three sports)."""
-    nba = (((doc or {}).get("sets") or {}).get("nba") or {}).get("rows") or []
-    r2 = _pick(doc, "nfl") or _pick(doc, "nba")
-    if len(nba) < 3 or not r2:
+    pp = lambda x: x.get("app") == "prizepicks"                                              # noqa: E731
+    lettered = lambda x: pp(x) and x.get("g") not in (None, "Lean")                          # noqa: E731
+    sets = (doc or {}).get("sets") or {}
+    nba = [r for r in (sets.get("nba") or {}).get("rows") or [] if pp(r)]      # step 1 sits under the PrizePicks toggle
+    nfl = [r for r in (sets.get("nfl") or {}).get("rows") or [] if pp(r)]
+    r2 = _pick(doc, "nfl", pp) or _pick(doc, "nba", pp)
+    if len(nba) < 3 or not r2 or not pp(r2):
         return {}
     rows = "".join(
         f'<div class="hw-row{" pick" if i == 2 else ""}"><i class="hw-av">{esc(r["name"][:1])}</i><span class="hw-who"><b>{esc(r["name"])}</b><small>{esc(r.get("team") or "")}</small></span>'
@@ -311,8 +315,9 @@ def how(esc, doc):
         f'<i class="hw-g{" lean" if _gcls(r.get("g")) == "lean" else ""}">{esc(r.get("g") if r.get("g") != "Lean" else "Lean")}</i></div>'
         for i, r in enumerate(nba[:3]))
     l10 = _on_side(r2) or (0, 10)
-    pp = lambda x: x.get("app") == "prizepicks"                                              # noqa: E731
-    legs = [x for x in (_pick(doc, "nba", pp), _pick(doc, "nfl", pp), _pick(doc, "cs2", pp)) if x and pp(x) and x.get("g") not in (None, "Lean")]
+    # step 3: PrizePicks rows of the same day only (NBA, NFL, NBA), so the slip never mixes dates or apps
+    a_, b_ = [r for r in nba if lettered(r)], [r for r in nfl if lettered(r)]
+    legs = (a_[:1] + b_[:1] + a_[1:2])[:3]
     leg_html = "".join(f'<span class="leg l{i + 1}"><b>{esc(x["name"])}</b> {_side(x["side"])} {esc(_num(x["line"]))}<i class="hw-g">{esc(x["g"])}</i></span>'
                        for i, x in enumerate(legs))
     date = (((doc or {}).get("sets") or {}).get("nba") or {}).get("date", "")
