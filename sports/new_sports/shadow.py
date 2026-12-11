@@ -23,10 +23,14 @@ directory, no database, no report). When on, one bounded invocation against <roo
               capped at RETRY_PENDING_S[-1] (72 h) and are never archived; decided rows are re-read for late corrections
               with a backoff capped at RECHECK_DECIDED_S[-1] (7 d) while they are live, i.e. until receipt_archive.QUEUE_DAYS
               (60 d) after start. After that they are sealed into the archive and revisited by a ROUND-ROBIN SWEEP of
-              SWEEP_PER_RUN (100) archived picks per run with a durable cursor: each archived pick is re-settled once per
-              ceil(archived / 100) runs (report archive_sweep.revisit_every_runs; e.g. 100k archived picks at one run per
-              300 s -> every ~3.5 days, growing with the archive). A correction is appended once (settle.record reads the
-              archived chain), unchanged reads write nothing. The report carries queue_overdue /
+              SWEEP_PER_RUN (100) archived picks per run with a durable cursor. The sweep runs FIRST in the settle phase
+              inside a reserved SWEEP_SHARE (20%) of the budget, so a live backlog cannot starve it; live due rows get the
+              rest. ceil(archived / 100) runs (report archive_sweep.ideal_min_revisit_runs; e.g. 100k archived picks at one
+              run per 300 s -> ~3.5 days, growing with the archive) is an IDEAL MINIMUM, not a guarantee: a run under
+              budget pressure checks fewer rows; archive_sweep.rows_checked / cursor_from / cursor report the actual
+              progress. A correction is appended once (settle.record reads the archived chain), unchanged reads write
+              nothing. Measured: 100 archived picks (200 sides) per run at 60k archived rows ~3.8 s, 32 MB peak (Windows,
+              synthetic, no finals). The report carries queue_overdue /
               queue_oldest_due / queue_rows so saturation is visible (at 300 per 5-min run the tails saturate near
               ~250k permanently pending rows).
 
@@ -77,6 +81,7 @@ MAX_RSS_MB = 280.0
 STORE_CAPS_MB = {"forecasts": 512.0, "settlements": 256.0, "ledger": 128.0}
 ARCHIVE_AT = 0.9
 SWEEP_PER_RUN = 100                   # archived decided picks re-settled per run (round robin, durable cursor)
+SWEEP_SHARE = 0.2                     # the sweep runs FIRST in the settle phase with its own reserved slice of the budget
 ROTATE_AT = 0.6                       # a store at this share of its cap seals one segment of closed rows per run
 ARCHIVE_SHARE = 0.15                  # the archive step stops at this share of the run budget
 SNAPSHOT_FRESH_S = 1800
@@ -427,7 +432,11 @@ def run(root, *, now=None, env=None, max_offers=MAX_OFFERS, max_settle=MAX_SETTL
         revisited once per ceil(archived_rows / SWEEP_PER_RUN) runs."""
         sw = Counter()
         cur = json.loads(_cursor(led, "archive_sweep", '{"seg": 0, "rowid": 0, "cycles": 0}'))
+        start_cur = dict(cur)
         taken, wrapped, total, halted = 0, False, 0, None
+        # Reserved slice: the sweep runs BEFORE the live due rows and may use SWEEP_SHARE of the budget (and at most
+        # SWEEP_PER_RUN rows), so a live backlog that exhausts the rest can never starve archived corrections.
+        sweep_end = clock() + budget_s * SWEEP_SHARE
         while taken < SWEEP_PER_RUN and not halted:
             n, total, rows = receipt_archive.archived_queue_page(lpath, cur["seg"], cur["rowid"], SWEEP_PER_RUN - taken)
             if n == 0:
@@ -441,7 +450,8 @@ def run(root, *, now=None, env=None, max_offers=MAX_OFFERS, max_settle=MAX_SETTL
                 cur, wrapped = {"seg": 0, "rowid": 0, "cycles": cur["cycles"] + 1}, True
                 continue
             for _rowid, qkey, frowid in rows:
-                halted = guard(1.0) or ("archive_required" if full("settlements") else None)
+                halted = ("budget" if clock() >= sweep_end else None) or guard(1.0) \
+                    or ("archive_required" if full("settlements") else None)
                 if halted:
                     sw[f"not_attempted_{halted}"] += 1
                     break
@@ -453,8 +463,10 @@ def run(root, *, now=None, env=None, max_offers=MAX_OFFERS, max_settle=MAX_SETTL
                 taken += 1
         _set_cursor(led, "archive_sweep", json.dumps(cur, sort_keys=True))
         if total or taken:
-            report["archive_sweep"] = {"taken": taken, "archived_rows": total, "position": cur,
-                                       "revisit_every_runs": -(-total // SWEEP_PER_RUN) if total else 0,
+            # ideal_min_revisit_runs is the floor (every run sweeping SWEEP_PER_RUN rows), NOT a guarantee: under budget
+            # pressure a run checks fewer rows; rows_checked and the cursor are the actual progress of this run.
+            report["archive_sweep"] = {"rows_checked": taken, "archived_rows": total, "cursor_from": start_cur,
+                                       "cursor": cur, "ideal_min_revisit_runs": -(-total // SWEEP_PER_RUN) if total else 0,
                                        "outcomes": dict(sorted(sw.items()))}
 
     def settle_phase():
@@ -499,6 +511,7 @@ def run(root, *, now=None, env=None, max_offers=MAX_OFFERS, max_settle=MAX_SETTL
                         decided = decided and (receipt["status"] in settle.DECIDED or res == "kept")
                     return decided
 
+                sweep_archived(led, settle_one)            # first: its reserved share is honoured whatever is due
                 for qkey, rowid, start, attempts in due:
                     halt = guard(1.0)
                     if halt:
@@ -516,7 +529,6 @@ def run(root, *, now=None, env=None, max_offers=MAX_OFFERS, max_settle=MAX_SETTL
                                         (_iso(at + timedelta(seconds=wait)), int(decided), qkey))
                     except Exception as exc:            # noqa: BLE001
                         fail(stl, "settle", exc, qkey)
-                sweep_archived(led, settle_one)
         report["settlements_attempted"] = settled
 
     def archive_phase():

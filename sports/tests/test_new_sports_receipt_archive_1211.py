@@ -357,7 +357,7 @@ def test_M_archived_decided_pick_gets_a_late_correction_exactly_once_and_reruns_
     corr = game('p1', 0, pts=25, event='wnba:espn:E1', start=START)
     store.append(root / 'wnba' / 'history.db', [{**corr, 'observed_at': iso(at), 'known_at': iso(at)}])
     out = shadow.run(root, env=ON, now=iso(at + timedelta(hours=1)))
-    assert out['archive_sweep']['taken'] >= len(archived_wnba)
+    assert out['archive_sweep']['rows_checked'] >= len(archived_wnba)
     after = {k: settle.history_of(s, k) for k in wnba}
     for k in wnba:
         assert after[k][:-1] == chains[k]                                            # the old receipts preserved
@@ -521,3 +521,43 @@ def test_a_committed_segment_is_never_unlinked(prepared, tmp_path):
     with pytest.raises(ra.ArchiveCorrupt):
         ra._discard(root, 'forecasts', seg)
     assert seg.is_file() and ra.verify(root) == []
+
+
+def test_M2_live_backlog_cannot_starve_the_archive_sweep(prepared, tmp_path, monkeypatch):
+    """Codex review of 8ed04e9e: runs whose budget is exhausted by live due work must advance BOTH the live queue and
+    the archive sweep cursor (the sweep has a reserved share and runs first)."""
+    root = fresh(prepared, tmp_path)
+    drain(root)
+    f, s, l = _paths(root)
+    with closing(sqlite3.connect(f)) as c:
+        frow = c.execute('SELECT MAX(rowid) FROM forecasts').fetchone()[0]
+    with closing(sqlite3.connect(l)) as c:                        # a live backlog of 60 pending due picks
+        c.executemany('INSERT INTO settle_queue VALUES(?,?,?,?,0,0)',
+                      [(f'backlog-{i:03d}', frow, iso(START), iso(START)) for i in range(60)])
+        c.commit()
+    t = [0.0]
+    real = settle.settle_from_history
+
+    def slow(*a, **k):                                            # every settled side costs 1 s of the run budget
+        t[0] += 1.0
+        return real(*a, **k)
+    monkeypatch.setattr(settle, 'settle_from_history', slow)
+    cursors, live = [], []
+    for k in range(3):
+        at = LATER + timedelta(days=k + 1)
+        def sweep_cursor():
+            with closing(sqlite3.connect(l)) as c:
+                row = c.execute("SELECT value FROM cursors WHERE name='archive_sweep'").fetchone()
+            return row[0] if row else None
+        was = sweep_cursor()
+        out = shadow.run(root, env=ON, now=iso(at), budget_s=40, clock=lambda: t[0], sports=('wnba',))
+        assert out['status'] == 'budget'                                            # live work exhausted the budget
+        now_c = sweep_cursor()
+        assert now_c is not None and now_c != was                                   # the durable archive cursor advanced
+        assert out['archive_sweep']['rows_checked'] >= 1
+        cursors.append(now_c)
+        with closing(sqlite3.connect(l)) as c:
+            live.append(c.execute("SELECT SUM(attempts) FROM settle_queue WHERE qkey LIKE 'backlog-%'").fetchone()[0])
+        assert out['queue_due_taken'] > 0 and out['settle'].get('not_attempted_budget', 0) > 0
+    assert live[0] > 0 and live[0] < live[1] < live[2]                              # the live queue advanced too
+    assert len(set(cursors)) == 3
