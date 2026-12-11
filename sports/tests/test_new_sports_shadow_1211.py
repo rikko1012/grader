@@ -153,12 +153,15 @@ def test_one_bad_offer_does_not_stop_the_batch(tmp_path, monkeypatch):
 
 def test_budget_and_memory_guards_stop_cleanly(tmp_path):
     build(tmp_path, [offer('o1'), offer('o2', 15.5), offer('o3', 16.5)])
-    ticks = iter([0.0, 0.0] + [1000.0] * 50)                     # run start, offer 1, then past the budget
+    # run start, the cheap pass (wnba: sport, after the read, 3 offers; 6 sports without files: 1 each), capture offer 1,
+    # then past the budget
+    ticks = iter([0.0] * 13 + [1000.0] * 50)
     out = shadow.run(tmp_path, env=ON, now=iso(NOW), budget_s=10, clock=lambda: next(ticks))
     assert out['status'] == 'budget' and out['capture'] == {'inserted:ok': 1, 'not_attempted_budget': 2}
     assert len(receipts(tmp_path)) == 1 and json.loads((tmp_path / shadow.REPORT).read_text().splitlines()[-1])['status'] == 'budget'
     mem = shadow.run(tmp_path, env=ON, now=iso(NOW + timedelta(minutes=1)), rss=lambda: 9999.0)
-    assert mem['status'] == 'memory' and mem['capture'] == {'not_attempted_memory': 2, 'recent_capture': 1}
+    # the RSS guard now also covers the cheap pass: nothing is even examined (was not_attempted_memory 2 + recent 1)
+    assert mem['status'] == 'memory' and mem['capture'] == {'not_examined_memory:sport': 7}
     assert len(receipts(tmp_path)) == 1
     capped = shadow.run(tmp_path, env=ON, now=iso(NOW + timedelta(minutes=2)), max_offers=1)
     assert capped['capture'] == {'inserted:ok': 1, 'not_attempted_max_offers': 1, 'recent_capture': 1}
@@ -332,3 +335,69 @@ def test_phase_failure_is_reported_and_exits_zero(tmp_path, monkeypatch, capsys)
     assert out['status'] == 'error' and {e['phase'] for e in out['errors']} == {'phase:capture', 'phase:settle'}
     monkeypatch.setenv(shadow.ENV_FLAG, '1')
     assert shadow.main(['--root', str(tmp_path), '--now', iso(START + timedelta(hours=6))]) == 0
+
+
+# ---------------------------------------------------------------- Codex shadow recheck (43fc7949): the CHEAP candidate pass
+# (discovery + offer preselection) honours the run budget and the RSS guard, with bounded reads. Each fails on 98901a0f.
+
+def _counting_resolve(monkeypatch):
+    from sports.new_sports import identity
+    seen, real = [], identity.resolve
+
+    def resolve(o, *a, **k):
+        seen.append(o['offer_id'])
+        return real(o, *a, **k)
+    monkeypatch.setattr(identity, 'resolve', resolve)
+    return seen
+
+
+def test_cheap_pass_huge_offer_file_and_tiny_budget_stops_cleanly_with_the_reason(tmp_path, monkeypatch):
+    build(tmp_path, [offer(f'h{i}', 10.5 + i % 40) for i in range(5000)])
+    seen = _counting_resolve(monkeypatch)
+    tick = iter(range(10**6))
+    out = shadow.run(tmp_path, env=ON, now=iso(NOW), budget_s=100, clock=lambda: float(next(tick)), sports=('wnba',))
+    assert out['status'] == 'budget'
+    assert 0 < len(seen) < 100                                   # stopped inside the cheap pass, not after 5,000 resolves
+    assert out['capture']['not_examined_budget'] == 5000 - len(seen)
+    assert out['forecasts_attempted'] <= len(seen) and len(receipts(tmp_path)) == out['forecasts_attempted']
+    # an offer file above the byte cap is never parsed (no full materialisation)
+    monkeypatch.setattr(shadow, 'OFFER_FILE_MAX_BYTES', 1024)
+    out = shadow.run(tmp_path, env=ON, now=iso(NOW), sports=('wnba',))
+    assert out['capture'].get('snapshot_oversize:prizepicks') == 1 and out['forecasts_attempted'] == 0
+
+
+def test_cheap_pass_is_rss_guarded(tmp_path, monkeypatch):
+    build(tmp_path, [offer(f'm{i}', 10.5 + i) for i in range(50)])
+    seen = _counting_resolve(monkeypatch)
+    loads = []
+    from sports.new_sports import discover
+    real_load = discover.load
+    monkeypatch.setattr(discover, 'load', lambda *a, **k: loads.append(1) or real_load(*a, **k))
+    out = shadow.run(tmp_path, env=ON, now=iso(NOW), rss=lambda: 9999.0, sports=('wnba',))
+    assert out['status'] == 'memory' and seen == [] and loads == []      # neither discovery nor preselection ran
+    assert out['capture'].get('not_examined_memory:sport') == 1 and out['settlements_attempted'] == 0
+    # memory crossing the guard mid-pass stops the pass there (sampled every RSS_EVERY offers)
+    monkeypatch.setattr(shadow, 'RSS_EVERY', 8)
+    levels = iter([10.0] * 3 + [9999.0] * 10**4)
+    seen.clear()
+    out = shadow.run(tmp_path, env=ON, now=iso(NOW), rss=lambda: next(levels), sports=('wnba',))
+    assert out['status'] == 'memory' and len(seen) < 50 and out['capture'].get('not_examined_memory', 0) + len(seen) == 50
+
+
+def test_cheap_pass_fairness_cursor_progresses_under_a_tiny_budget(tmp_path, monkeypatch):
+    build(tmp_path, [offer(f'f{i:03d}', 10.5 + i) for i in range(60)])
+    build(tmp_path, [offer('c1', 12.5, sport='cbb', start=START + timedelta(days=1))], sport='cbb',
+          start=START + timedelta(days=1))
+    seen = _counting_resolve(monkeypatch)
+    orders, firsts = [], []
+    for k in range(4):
+        tick = iter(range(10**6))
+        before = len(seen)
+        out = shadow.run(tmp_path, env=ON, now=iso(NOW + timedelta(seconds=k)), budget_s=60,
+                         clock=lambda: float(next(tick)), sports=('wnba', 'cbb'))
+        orders.append(out['capture_order'])
+        firsts.append([o for o in seen[before:] if o.startswith('f')][:1])
+    assert orders[0] == ['wnba', 'cbb'] and orders[1] == ['cbb', 'wnba'] and orders[2] == ['wnba', 'cbb']
+    assert 'c1' in seen                                            # the later sport is reached
+    wnba_firsts = [f[0] for f in firsts if f]
+    assert len(set(wnba_firsts)) == len(wnba_firsts) >= 2          # each run resumes where the last one stopped

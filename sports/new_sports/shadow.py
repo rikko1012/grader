@@ -57,6 +57,9 @@ MAX_OFFERS = 400
 MAX_SETTLE = 300
 BUDGET_S = 120.0
 CAPTURE_SHARE = 0.7
+CANDIDATE_SHARE = 0.3                 # the cheap candidate pass (discovery + offer preselection) stops at this share
+OFFER_FILE_MAX_BYTES = 16 * 1024 * 1024   # a snapshot file above this is never read (10,000 rows x ~1 KB fits easily)
+RSS_EVERY = 64                        # cheap pass: the RSS guard is sampled every RSS_EVERY offers (clock every offer)
 MAX_RSS_MB = 280.0
 STORE_CAPS_MB = {"forecasts": 512.0, "settlements": 256.0, "ledger": 128.0}
 ARCHIVE_AT = 0.9
@@ -154,7 +157,8 @@ def queue_key(sport, platform, offer_id, event_id, player_id, stat, scope, line,
 # ---------------------------------------------------------------- inputs
 
 def read_offers(root, sport, now, counts):
-    """Fresh snapshot offers of one sport (preview.py's files and freshness rule); a bad snapshot is a counted reason."""
+    """Fresh snapshot offers of one sport (preview.py's files and freshness rule); a bad snapshot is a counted reason.
+    Bounded read: a file above OFFER_FILE_MAX_BYTES is refused from its size alone (snapshot_oversize), never parsed."""
     from .identity import instant
     out = []
     for platform, name in SNAPSHOTS:
@@ -162,6 +166,9 @@ def read_offers(root, sport, now, counts):
         if not path.exists():
             continue
         try:
+            if path.stat().st_size > OFFER_FILE_MAX_BYTES:
+                counts[f"snapshot_oversize:{platform}"] += 1
+                continue
             board = json.loads(path.read_text(encoding="utf-8"))
             if board.get("sport") != sport:
                 raise ValueError("snapshot sport mismatch")
@@ -230,10 +237,12 @@ def run(root, *, now=None, env=None, max_offers=MAX_OFFERS, max_settle=MAX_SETTL
             return True
         return False
 
-    def guard(share):
+    def guard(share, memory=True):
         nonlocal stop
         if clock() - t0 >= budget_s * share:
             return "budget"
+        if not memory:
+            return None
         mb = rss()
         if mb is None:
             report["rss_unknown"] = True
@@ -259,13 +268,22 @@ def run(root, *, now=None, env=None, max_offers=MAX_OFFERS, max_settle=MAX_SETTL
             report["capture_order"] = order
             led.execute("DELETE FROM capture_attempts WHERE last_attempt<?", (_iso(at - timedelta(days=30)),))
             led.commit()
-            # (a) cheap pass: started / unresolved / recently attempted never take a forecast slot.
-            queues = {}
+            # (a) cheap pass: started / unresolved / recently attempted never take a forecast slot. It honours the run
+            # budget (CANDIDATE_SHARE) and the RSS guard before every sport and every offer (RSS every RSS_EVERY offers),
+            # reads offer files only below OFFER_FILE_MAX_BYTES, keeps at most max_offers candidates per sport, and resumes
+            # each sport's scan from a durable per-sport offset, so a tiny budget cannot re-examine the same prefix forever.
+            queues, dropped = {}, 0
             for sport in order:
-                if stop:
-                    break
+                halt = None if stop else guard(CANDIDATE_SHARE)
+                if stop or halt:
+                    cap[f"not_examined_{stop or halt}:sport"] += 1
+                    continue
                 offers = read_offers(root, sport, at, cap)
                 if not offers:
+                    continue
+                halt = guard(CANDIDATE_SHARE)
+                if halt:
+                    cap[f"not_examined_{halt}"] += len(offers)
                     continue
                 try:
                     events, players = discover.load(root / sport, at_iso)
@@ -273,7 +291,16 @@ def run(root, *, now=None, env=None, max_offers=MAX_OFFERS, max_settle=MAX_SETTL
                     fail(cap, "entities", exc, sport)
                     continue
                 by_event = {e.get("id"): e for e in events}
-                for offer in offers:
+                n = len(offers)
+                first = int(_cursor(led, f"cheap_offset:{sport}", "0")) % n
+                examined = 0
+                for i in range(n):
+                    halt = guard(CANDIDATE_SHARE, memory=(i % RSS_EVERY == 0))
+                    if halt:
+                        cap[f"not_examined_{halt}"] += n - i
+                        break
+                    examined += 1
+                    offer = offers[(first + i) % n]
                     key = f"{sport}|{offer.get('platform')}|{offer.get('offer_id')}|{offer.get('line')}"
                     try:
                         if offer.get("sport") != sport:
@@ -283,10 +310,6 @@ def run(root, *, now=None, env=None, max_offers=MAX_OFFERS, max_settle=MAX_SETTL
                         if start <= at:
                             cap["started"] += 1
                             continue
-                        proof = identity.resolve(offer, events, players, now=at_iso)
-                        if not proof.get("resolved"):
-                            cap[f"identity:{proof.get('reason')}"] += 1
-                            continue
                         _, qhash, _ = forecast.quote_of(offer, at)
                         last = led.execute("SELECT last_attempt FROM capture_attempts WHERE offer_key=? AND quote_hash=?",
                                            (key, qhash)).fetchone()
@@ -294,17 +317,29 @@ def run(root, *, now=None, env=None, max_offers=MAX_OFFERS, max_settle=MAX_SETTL
                         if last and 0 <= (at - identity.instant(last[0])).total_seconds() < RECAPTURE_MIN_S:
                             cap["recent_capture"] += 1
                             continue
+                        proof = identity.resolve(offer, events, players, now=at_iso)
+                        if not proof.get("resolved"):
+                            cap[f"identity:{proof.get('reason')}"] += 1
+                            continue
                         title = None
                         if sport == "cod":
                             title = ((by_event.get(proof["event_id"]) or {}).get("context") or {}).get("title_id")
-                        queues.setdefault(sport, []).append((start, key, sport, offer, proof, title, qhash))
+                        q = queues.setdefault(sport, [])
+                        q.append((start, key, sport, offer, proof, title, qhash))
+                        if len(q) >= 2 * max(1, max_offers):          # bounded: keep the soonest max_offers only
+                            q.sort(key=lambda c: (c[0], c[1]))
+                            dropped += len(q) - max_offers
+                            del q[max_offers:]
                     except Exception as exc:            # noqa: BLE001 - one bad offer never stops the batch
                         fail(cap, "capture", exc, key)
+                if examined < n:
+                    _set_cursor(led, f"cheap_offset:{sport}", (first + examined) % n)
+                del offers, events, players, by_event
             for q in queues.values():
                 q.sort(key=lambda c: (c[0], c[1]))
             # (b) slots dealt round-robin from the rotated sport order; (c) processed sport by sport in that order.
             chosen = deal_round_robin(queues, order, max_offers)
-            left = sum(len(q) for q in queues.values()) - len(chosen)
+            left = sum(len(q) for q in queues.values()) - len(chosen) + dropped
             if left:
                 cap["not_attempted_max_offers"] += left
             chosen.sort(key=lambda c: (order.index(c[2]), c[0], c[1]))
@@ -428,7 +463,8 @@ def run(root, *, now=None, env=None, max_offers=MAX_OFFERS, max_settle=MAX_SETTL
             report["status"] = stop
         elif report["status"] == "ok" and archive:
             report["status"] = "archive_required"
-        elif report["status"] == "ok" and (cap.get("not_attempted_budget") or stl.get("not_attempted_budget")):
+        elif report["status"] == "ok" and any(k.startswith(("not_attempted_budget", "not_examined_budget"))
+                                              for k in (*cap, *stl)):
             report["status"] = "budget"
     except StorageCorrupt as exc:
         report.update(status="storage_corrupt", detail=str(exc)[:300])
