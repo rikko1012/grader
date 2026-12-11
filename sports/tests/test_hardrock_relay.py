@@ -73,3 +73,29 @@ def test_scoped_secret_requires_enabled_and_full_matching_value(monkeypatch):
     assert not collector_authorized({})
     monkeypatch.setenv("SPORTS_HARDROCK_RELAY", "0")
     assert not collector_authorized({"X-Hardrock-Token": "x" * 40})
+
+
+def test_collector_secret_cannot_open_any_other_route(monkeypatch):
+    import threading
+    import hashlib
+    import hmac
+    from sports import service
+    from sports.tests.test_service import _get
+    monkeypatch.setenv("SPORTS_API", "1")
+    monkeypatch.setenv("SPORTS_TOKEN_SECRET", "s" * 40)
+    monkeypatch.setenv("SPORTS_HARDROCK_RELAY", "1")
+    monkeypatch.delenv("HARDROCK_COLLECTOR_TOKEN", raising=False)
+    monkeypatch.setenv("ADMIN_TOKEN", "a" * 40)
+    secret = hmac.new(b"a" * 40, b"hardrock-collector-v1", hashlib.sha256).hexdigest()
+    srv = service.Server(("127.0.0.1", 0), threads=2)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    headers = {"X-Hardrock-Token": secret}
+    try:
+        port = srv.server_address[1]
+        assert _get(port, "/api/sports/admin/hardrock/collect", headers)[0] == 200
+        assert _get(port, "/api/sports/admin/hardrock/collect")[0] == 401
+        for route in ("/api/sports/admin/ops", "/api/sports/admin/coverage", "/api/sports/offers"):
+            assert _get(port, route, headers)[0] in (401, 403)
+    finally:
+        srv.shutdown()
+        srv.server_close()
