@@ -375,8 +375,11 @@ def run(con, leagues, budget_s=None, t0=None, stage_s=None, write_stages=None):
             s, c = st[lg], caches[lg]
             if pending[lg]:
                 continue
-            if deadline is not None and time.time() + assembly_estimate(c, budget_s) > deadline:
+            est = assembly_estimate(c, budget_s) if deadline is not None else 0.0
+            if deadline is not None and time.time() + est > deadline:
                 s["assembly_deferred"] = True           # all current, no time left: published by the next run
+                if est > budget_s:                      # ... unless the budget is below the assembly time: ops must see it
+                    s["assembly_over_budget_s"] = round(est, 1)
                 continue
             t = time.time()
             bad, tm = [], {}
