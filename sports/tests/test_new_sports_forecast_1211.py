@@ -313,6 +313,7 @@ def test_blocker9_no_implied_registration_every_constant_hashed_and_replay_label
                        ('start_tolerance_s', fc.START_TOLERANCE_S)):
         assert fc.ARTIFACT[key] == value
     assert len(fc.ARTIFACT['source_sha256']) == 64
+    assert fc.ARTIFACT['markets']['wnba']['pra'] == ['pts', 'reb', 'ast']
     mine, pop = _ok_inputs()
     refused = fc.forecast(offer(), ident(), mine[:2], pop, forecast_at=AT)
     assert refused['fitted_through'] is None                      # nothing is claimed for a refusal

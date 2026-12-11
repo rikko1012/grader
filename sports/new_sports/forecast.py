@@ -25,7 +25,8 @@ over the player's recent exposures, convolved across scoped maps. P(over / under
 exactly (push only on whole lines).
 
 Frozen constants: EVERY behaviour-changing constant (k, windows, minimums, population cap, dispersion minimum, tail, replay
-lag, start / quote / identity tolerances, the binomial / unsupported tables) plus this module's own source text are hashed
+lag, start / quote / identity tolerances, the binomial / unsupported tables, research.MARKETS' stat components) plus this
+module's own source text are hashed
 into ARTIFACT_SHA256. There are no fitted parameters: each forecast estimates its rates from inputs known through its own
 `inputs_known_through` (reported as `fitted_through`, per forecast). The model's registration time is NOT a constant here:
 it is the commit time of the commit that introduced this ARTIFACT_SHA256, recorded with that commit's id in
@@ -106,7 +107,9 @@ ARTIFACT = {"version": VERSION, "min_games": MIN_GAMES, "rate_window": RATE_WIND
             "start_tolerance_s": START_TOLERANCE_S, "identity_max_age_s": IDENTITY_MAX_AGE_S, "modes": list(MODES),
             "k": K, "binomial": {s: sorted(v) for s, v in BINOMIAL.items()},
             "unsupported": {s: sorted(v) for s, v in UNSUPPORTED.items()}, "missing_exposure": MISSING_EXPOSURE,
-            "mlb_pitcher": sorted(MLB_PITCHER), "cod_snd": SND, "source_sha256": _source_sha256()}
+            "mlb_pitcher": sorted(MLB_PITCHER), "cod_snd": SND, "source_sha256": _source_sha256(),
+            # research.MARKETS decides which recorded components each stat sums (it lives in a shared file): hashed too.
+            "markets": {s: {m: list(parts) for m, parts in sorted(MARKETS[s].items())} for s in sorted(NEW_SPORTS)}}
 ARTIFACT_SHA256 = hashlib.sha256(json.dumps(ARTIFACT, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
