@@ -48,7 +48,8 @@ RULES (Codex + owner, 2026-12-11)
   meaning) and availability is history_handoff_games.imported_at, applied by EVERY as-of reader of the game store
   through sports/games/imported.py (factors.LeagueData, player_context via LeagueData, line_vs_usual.GameStore
   player_rows / played / game, game_books.refresh / recent_matchup, collect's expected-points trained_through).
-  imported_at is stamped after the write lock is held, rounded up past the commit. Game start / fetched_at / ended_at
+  imported_at is set AFTER the bulk work, later than the actual COMMIT, with an enforced deadline (see "Publication
+  timing" below). Game start / fetched_at / ended_at
   must be the store's own UTC form (readers compare them as text). Times are compared as parsed UTC instants. Scope: games.db for cards / factors only; model/fwd/history.db and the
   canonical NBA/NFL stores are separate and NOT refreshed by this handoff.
   Verification before any write: packet sha256, exact wire schema, bounded decompression, per row re-derivation
@@ -531,14 +532,74 @@ def _imported_at(now):
     return now.astimezone(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
 
 
-def _stamp(fixed):
-    """Import availability, taken AFTER the write lock is held: a fixed time (tests / rehearsal clock) as given, else
-    the wall clock rounded UP to the next whole second plus one second, so the stamp is never earlier than the commit
-    (a forecast made before the commit can never be replayed as having seen these rows)."""
+# Publication timing (one packet = one SQLite transaction):
+#   BEGIN IMMEDIATE (write lock) -> verify / conflict checks -> bulk INSERTs carrying a provisional stamp
+#   -> B = the clock AFTER the bulk work, rounded up to the next whole second, + PUBLISH_MARGIN  (the availability)
+#   -> every row of the packet re-stamped to B (known_at / stored_at of canonical rows, imported_at of the ledgers)
+#   -> deadline: if the clock is already past B - COMMIT_RESERVE, ABORT (rollback; packet stays queued, retried)
+#   -> COMMIT -> if the clock after COMMIT is at or past B (a commit slower than COMMIT_RESERVE), a second short
+#      transaction moves the packet's stamp to the post-commit clock rounded up + PUBLISH_MARGIN (receipt 'restamped').
+# So the committed availability is always later than the actual commit: an as-of read at any instant before the rows
+# were committed - live or a later replay - never sees them. Rows are visible to nobody before COMMIT (one
+# transaction). Residual: a process killed inside the few statements between a commit slower than COMMIT_RESERVE and
+# the re-stamp keeps B (B is still later than the start of COMMIT).
+PUBLISH_MARGIN = timedelta(seconds=10)
+COMMIT_RESERVE = timedelta(seconds=5)
+
+
+class Late(RuntimeError):
+    """The worker deadline passed before COMMIT: rolled back, packet kept queued."""
+
+
+def _clock():
+    return datetime.now(timezone.utc)
+
+
+def _commit(con):
+    """COMMIT (a hook so tests can time it)."""
+    con.commit()
+
+
+def _boundary(fixed):
+    """-> (availability stamp text, deadline instant or None). Called AFTER the bulk work. fixed: a test clock."""
     if fixed is not None:
-        return _imported_at(fixed)
-    t = datetime.now(timezone.utc)
-    return _imported_at(t.replace(microsecond=0) + timedelta(seconds=2 if t.microsecond else 1))
+        return _imported_at(fixed), None
+    b = _clock().replace(microsecond=0) + timedelta(seconds=1) + PUBLISH_MARGIN
+    return _imported_at(b), b - COMMIT_RESERVE
+
+
+def _set_stamp(con, family, packet_id, stamp):
+    """Every row of this packet gets availability `stamp` (only rows this packet inserted: by its ledger rows)."""
+    if family != "games":
+        con.execute("UPDATE records SET known_at = ?, stored_at = ? WHERE record_id IN (SELECT record_id FROM "
+                    "history_handoff_records WHERE packet_id = ?)", (stamp, stamp, packet_id))
+        con.execute("UPDATE history_handoff_records SET imported_at = ? WHERE packet_id = ?", (stamp, packet_id))
+    else:
+        con.execute("UPDATE history_handoff_games SET imported_at = ? WHERE packet_id = ?", (stamp, packet_id))
+    con.execute("UPDATE history_handoff_packets SET imported_at = ? WHERE packet_id = ?", (stamp, packet_id))
+
+
+def _publish(con, family, packet_id, fixed):
+    """Stamp after the bulk work, enforce the deadline, COMMIT, re-stamp after a slow COMMIT. -> (stamp, restamped)."""
+    stamp, deadline = _boundary(fixed)
+    _set_stamp(con, family, packet_id, stamp)
+    if deadline is not None and _clock() > deadline:
+        raise Late("publication deadline passed before commit")
+    _commit(con)
+    if fixed is None:
+        after = _clock()
+        if after >= datetime.fromisoformat(stamp.replace("Z", "+00:00")):
+            stamp = _imported_at(after.replace(microsecond=0) + timedelta(seconds=1) + PUBLISH_MARGIN)
+            con.execute("BEGIN IMMEDIATE")
+            try:
+                _set_stamp(con, family, packet_id, stamp)
+                _commit(con)
+            except BaseException:
+                if con.in_transaction:
+                    con.rollback()
+                raise
+            return stamp, True
+    return stamp, False
 
 
 # ------------------------------------------------------------------------------------------- apply: canonical
@@ -588,10 +649,11 @@ def apply_canonical(packet, packet_id, expansion_root=None, now=None):
         g.sort(key=lambda r: r["revision"])
     with closing(store.connect(path)) as con:
         con.execute("BEGIN IMMEDIATE")
-        imported_at = _stamp(fixed)
+        imported_at = _imported_at(_clock() if fixed is None else fixed)   # provisional; replaced by _publish
         try:
             con.execute(LEDGER_PACKETS)
             con.execute(LEDGER_RECORDS)
+            con.execute("CREATE INDEX IF NOT EXISTS history_handoff_records_packet ON history_handoff_records (packet_id)")
             done = con.execute("SELECT rows, added, present, superseded FROM history_handoff_packets WHERE packet_id = ?",
                                (packet_id,)).fetchone()
             if done:
@@ -643,13 +705,13 @@ def apply_canonical(packet, packet_id, expansion_root=None, now=None):
                 _after_insert(i + 1)
             con.execute("INSERT INTO history_handoff_packets (packet_id, imported_at, rows, added, present, superseded) "
                         "VALUES (?,?,?,?,?,0)", (packet_id, imported_at, len(rows), len(adds), present))
-            con.commit()
+            stamp, restamped = _publish(con, sport, packet_id, fixed)
         except BaseException:
             if con.in_transaction:
                 con.rollback()
             raise
     return {"id": packet_id, "state": "applied", "rows": len(rows), "added": len(adds), "present": present,
-            "superseded": 0}
+            "superseded": 0, "available_from": stamp, "restamped": restamped}
 
 
 # ----------------------------------------------------------------------------------------------- apply: games
@@ -686,10 +748,11 @@ def apply_games(packet, packet_id, path=None, now=None):
         con.execute("PRAGMA busy_timeout=30000")
         _check_game_schema(con)
         con.execute("BEGIN IMMEDIATE")
-        imported_at = _stamp(fixed)
+        imported_at = _imported_at(_clock() if fixed is None else fixed)   # provisional; replaced by _publish
         try:
             con.execute(LEDGER_PACKETS)
             con.execute(LEDGER_GAMES)
+            con.execute("CREATE INDEX IF NOT EXISTS history_handoff_games_packet ON history_handoff_games (packet_id)")
             done = con.execute("SELECT rows, added, present, superseded FROM history_handoff_packets WHERE packet_id = ?",
                                (packet_id,)).fetchone()
             if done:
@@ -757,13 +820,13 @@ def apply_games(packet, packet_id, path=None, now=None):
                 _after_insert(n)
             con.execute("INSERT INTO history_handoff_packets (packet_id, imported_at, rows, added, present, superseded) "
                         "VALUES (?,?,?,?,?,?)", (packet_id, imported_at, len(bundles), len(adds), present, superseded))
-            con.commit()
+            stamp, restamped = _publish(con, "games", packet_id, fixed)
         except BaseException:
             if con.in_transaction:
                 con.rollback()
             raise
     return {"id": packet_id, "state": "applied", "rows": len(bundles), "added": len(adds), "present": present,
-            "superseded": superseded}
+            "superseded": superseded, "available_from": stamp, "restamped": restamped}
 
 
 # -------------------------------------------------------------------------------------------------- worker

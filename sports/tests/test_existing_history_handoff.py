@@ -576,6 +576,135 @@ def test_import_time_is_stamped_after_the_write_lock_and_never_before_commit(tmp
     assert stamp > released["at"] and stamp >= done.replace(microsecond=0)  # never earlier than the commit
 
 
+class FakeClock:
+    """The handoff's clock (hh._clock); advance() models slow bulk work / a slow COMMIT."""
+
+    def __init__(self, t):
+        self.t = t
+
+    def __call__(self):
+        return self.t
+
+    def advance(self, seconds):
+        self.t += timedelta(seconds=seconds)
+
+
+def _two_games(nba_game):
+    second = copy.deepcopy(nba_game)
+    second["game"]["event_id"] = "401809999"
+    for part in ("teams", "players", "plays"):
+        for r in second[part]:
+            r["event_id"] = "401809999"
+    return [nba_game, second]
+
+
+def _games_packet(tmp_path, games):
+    (tmp_path / "gh").mkdir()
+    (tmp_path / "prod").mkdir()
+    gdb(tmp_path / "gh" / "games.db", games)
+    prod = gdb(tmp_path / "prod" / "games.db")
+    con = sqlite3.connect(tmp_path / "gh" / "games.db")
+    con.row_factory = sqlite3.Row
+    body = hh.pack("games", "nba", "nba", [hh.game_bundle(con, "nba", g["game"]["event_id"]) for g in games])
+    con.close()
+    return prod, body, hh.decode(body)
+
+
+def _visible_games(prod, at):
+    db = gstore.connect(prod)
+    try:
+        return sorted(factors.LeagueData(db, "nba", at).games)
+    finally:
+        db.close()
+
+
+def test_slow_bulk_work_publishes_only_after_the_actual_commit(tmp_path, nba_game, monkeypatch):
+    """Codex slow-write review: the clock advances 6 s during the bulk INSERTs (3 s per game). The availability is
+    computed after the bulk work and lies after the actual COMMIT, so no as-of read at any instant before the commit
+    sees the games; a read at the availability does."""
+    prod, body, packet = _games_packet(tmp_path, _two_games(nba_game))
+    clk = FakeClock(datetime(2026, 12, 11, 10, 0, 0, 250000, tzinfo=timezone.utc))
+    start = clk.t
+    committed = {}
+    monkeypatch.setattr(hh, "_clock", clk)
+    monkeypatch.setattr(hh, "_after_insert", lambda n: clk.advance(3))
+
+    def commit(con):
+        committed.setdefault("at", clk.t)
+        con.commit()
+    monkeypatch.setattr(hh, "_commit", commit)
+    receipt = hh.apply_games(packet, body["id"], path=prod)                  # production path: no fixed time
+    stamp = datetime.fromisoformat(receipt["available_from"].replace("Z", "+00:00"))
+    assert committed["at"] - start == timedelta(seconds=6) and stamp > committed["at"]
+    assert stamp - committed["at"] >= hh.PUBLISH_MARGIN - timedelta(seconds=1) and not receipt["restamped"]
+    for at in (start, start + timedelta(seconds=2), committed["at"] - timedelta(microseconds=1), committed["at"]):
+        assert _visible_games(prod, at) == []                                # nothing before the commit
+    assert _visible_games(prod, stamp + timedelta(seconds=1)) == ["401809234", "401809999"]
+    con = sqlite3.connect(prod)
+    assert {r[0] for r in con.execute("SELECT imported_at FROM history_handoff_games")} == {receipt["available_from"]}
+    assert con.execute("SELECT imported_at FROM history_handoff_packets").fetchone()[0] == receipt["available_from"]
+    assert {r[0] for r in con.execute("SELECT ended_at FROM sports_game_games")} == {nba_game["game"]["ended_at"]}
+    con.close()
+
+
+def test_deadline_passed_before_commit_rolls_back_and_keeps_the_packet(tmp_path, nba_game, monkeypatch):
+    """A stall between the stamp and COMMIT beyond the reserve aborts: nothing written, the packet stays queued and a
+    later drain applies it."""
+    prod, body, packet = _games_packet(tmp_path, [nba_game])
+    snap = game_rows(prod)
+    calls = []
+    base = datetime(2026, 12, 11, 10, 0, tzinfo=timezone.utc)
+
+    def stalling():
+        calls.append(1)
+        return base + timedelta(seconds=60 * (len(calls) - 1))              # each read a minute later
+    monkeypatch.setattr(hh, "_clock", stalling)
+    with pytest.raises(hh.Late):
+        hh.apply_games(packet, body["id"], path=prod)
+    assert game_rows(prod) == snap
+    con = sqlite3.connect(prod)
+    assert con.execute("SELECT COUNT(*) FROM sqlite_master WHERE name LIKE 'history_handoff%' AND type = 'table'"
+                       ).fetchone()[0] == 0                                  # even the ledger DDL rolled back
+    con.close()
+    d = tmp_path / "spool"
+    hh.flush(body, d)
+    assert hh.drain("games", d, games_path=prod)["errors"] == 1 and len(list((d / "pending").glob("*.json"))) == 1
+    monkeypatch.setattr(hh, "_clock", lambda: datetime.now(timezone.utc))
+    assert hh.drain("games", d, games_path=prod)["applied"] == 1 and len(game_rows(prod)["sports_game_games"]) == 1
+
+
+def test_slow_commit_is_restamped_after_the_commit(tmp_path, monkeypatch):
+    """A COMMIT slower than the reserve: the packet's availability (canonical known_at / stored_at and the ledgers)
+    is moved past the observed end of COMMIT."""
+    canon(tmp_path / "gh", [[event(), obs(11), obs(7, pid="atp:player:espn:2")]])
+    prod = canon(tmp_path / "prod", [[event()]])
+    stream = sender._packets_canonical(sender._ro(isolated_database(tmp_path / "gh" / "expansion", "atp")),
+                                       "tennis", "atp", 0)
+    body = next(b for *_, b, _n in stream if b)
+    packet = hh.decode(body)
+    clk = FakeClock(datetime(2026, 12, 11, 10, 0, 0, 500000, tzinfo=timezone.utc))
+    seen = []
+    monkeypatch.setattr(hh, "_clock", clk)
+
+    def slow_commit(con):
+        con.commit()
+        clk.advance(30)                                                      # COMMIT returned 30 s later
+        seen.append(clk.t)
+    monkeypatch.setattr(hh, "_commit", slow_commit)
+    receipt = hh.apply_canonical(packet, body["id"], expansion_root=tmp_path / "prod" / "expansion")
+    stamp = datetime.fromisoformat(receipt["available_from"].replace("Z", "+00:00"))
+    assert receipt["restamped"] and stamp > seen[0]
+    con = sqlite3.connect(prod)
+    led = {r[0]: r[1] for r in con.execute("SELECT record_id, imported_at FROM history_handoff_records")}
+    got = {r[0]: (r[1], r[2]) for r in con.execute("SELECT record_id, known_at, stored_at FROM records")}
+    con.close()
+    assert led and set(led.values()) == {receipt["available_from"]}
+    assert all(got[rid] == (receipt["available_from"],) * 2 for rid in led)
+    before = (seen[0] - timedelta(seconds=1)).isoformat().replace("+00:00", "Z")
+    assert reads(prod, before) == []                                         # not before the slow commit ended
+    assert [g["value"] for g in reads(prod, (stamp + timedelta(seconds=1)).isoformat().replace("+00:00", "Z"))] == [11]
+
+
 def test_games_fetched_at_compares_instants_not_offset_text(tmp_path, nba_game):
     """Codex review 3: production read at 2026-10-24T00:30+03:00 (= 21:30Z) is OLDER than the artifact's 22:00Z read,
     so a differing production game is a conflict (held), not 'superseded' as a text comparison would say."""
