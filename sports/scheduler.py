@@ -239,6 +239,51 @@ def launch_1210_on(env=None):
     return _flag_on("SPORTS_SCHED_LAUNCH_1210", True, env)
 
 
+# hist-starve-1211 (SPORTS_SCHED_STARVE_CARRY, DEFAULT ON; "0" = the scheduler exactly as before). Live 2026-12-11
+# 11:35-12:41Z (7fbf0be6 -> 2c91f192, sports admin/ops): the NBA / NFL `history` job (heavy, prio 6, 49-58 s runs, every
+# 900 s) sat queued 66 min with 0 starts - deferred held 6,473 / excl_hold 2,351 / drain 1,270 / exclusive_running 1,132
+# / heavy_slot 994 / lock 356 ticks - while archive-verify (1,732 s) and results-ledger (1,338-1,500 s) held the heavy
+# slots, model-forward drained / ran twice and the board builds / collectors took every free turn. A non-urgent heavy job
+# there starts only through the 1-h starve rule (SPORTS_JOB_STARVE_S) plus its turn among the urgent jobs (replayed:
+# 70-90 min after it falls due with no restart), and that rule's clock was the job's next_start - in memory, reset to
+# boot + a few seconds by every deploy. That process lived 68 min (11:34:51 -> 12:43:30Z): the rule matured at ~60 min
+# and the deploy cut the turn ~8 min later, so the next process began a fresh hour. Restart gaps since 00:07Z: 77, 99,
+# 253, 56, 72, 2, 51, 77, 69 min. Replayed (sports/tests/test_sched_hist_starve_1211.py, today's longest recent runs, 4 h,
+# seeds 1118 / 2 / 3): deploys every 30 / 40 / 45 min -> history, grades-daily and model-report 0 starts on 2c91f192;
+# the incident's single deploy at 68 min -> history's first start 147-156 min after it fell due (6 seeds).
+# With the flag on, a QUEUED WAIT SURVIVES A RESTART:
+#   * the starve anchor of a due, not running, non-exclusive interval job (the scheduled start it has waited since) is
+#     written to DATA_DIR/scheduler_due.json (beside scheduler_runs.json) once it is CARRY_MIN_S overdue, at most every
+#     CARRY_SAVE_S when it changed, and at shutdown (terminate_all, before the children are stopped);
+#   * a new process reads it back and the starve rule - and a starved job's place among the urgent ones - counts from
+#     that anchor instead of the boot. Only the starve rule reads it: next_start, the member urgency, the priority aging
+#     of a job that is not starved, the exclusive drain (model-forward is never carried) and the yields are unchanged.
+#     The anchor ends at the job's first start;
+#   * a missing / unreadable / non-object file, a value that is not a finite number, one in the future or older than
+#     CARRY_MAX_AGE_S, an unknown, disabled, exclusive or lane job is ignored: that wait starts at boot, as before.
+# Same replay, flag on: history first start 47-98 min and 2-4 starts per 4 h across the deploys; the incident 76-78 min;
+# grades-daily / model-report / player-context run again. Member-facing longest gaps: board builds <= 30 min, collectors
+# <= 28, settle <= 79, model-forward <= 83 (30-min deploys; 40-45 min: settle / model-forward <= 51). Those jobs got
+# more than that on 2c91f192 only because the reset maintenance jobs never ran.
+# Replayed and NOT shipped: (1) keeping the anchor of a run a restart cuts short - every long starved job (results-ledger
+# 1,500 s, archive-verify 1,732 s, grades-daily) then restarts first at every boot and is cut again: settle / model-forward
+# longest gap 117-152 min at 30-min deploys; (2) a short starved job first among the urgent ones - ~15 min earlier first
+# start, but the NFL board's longest gap +5-9 min on 4 of 5 seeds and 6 existing replay pins broken.
+# The Scheduler only uses the file when given a runs_path (the service); the replays in sched_sim pass none, and inside
+# one process the anchor is never read - so every existing replay is unchanged with the flag on (pinned against
+# 2c91f192). NOT changed: capacity - without restarts history still runs only through the starve rule (about every
+# 70-100 min against its 900 s cadence).
+CARRY_MIN_S = 300.0
+CARRY_SAVE_S = 30.0
+CARRY_MAX_AGE_S = 86400.0
+DUE_FILE = "scheduler_due.json"
+
+
+def starve_carry_on(env=None):
+    """SPORTS_SCHED_STARVE_CARRY (hist-starve-1211, default ON): "0" / "off" = the scheduler exactly as before."""
+    return _flag_on("SPORTS_SCHED_STARVE_CARRY", True, env)
+
+
 def _env_num(name, default, cast=float):
     try:
         return cast(os.environ.get(name, default))
@@ -880,6 +925,11 @@ class Scheduler:
         self.triggers = triggers or TRIGGERS
         self._hold_pass = {}                            # sched-launch-1210: job -> exclusive wait it passed (hold_max_s)
         self.launch = launch_1210_on()                  # sched-launch-1210: due() turn for a build owing a fresh read
+        # hist-starve-1211 (CARRY_* above): starve anchors carried over a restart, written beside the run-times file
+        self.carry_on = starve_carry_on()
+        self.due_path = (Path(runs_path).with_name(DUE_FILE) if (runs_path and self.carry_on) else None)
+        self._carry = {}                                # job -> starve anchor read at boot (dropped at its first start)
+        self._carry_saved, self._carry_saved_at = None, None
         self.running = {}                               # name -> (Popen, start_t)
         self.stop_ev = threading.Event()
         self.history = []                               # (t, event, name, detail) - bounded, for tests / ops
@@ -910,6 +960,7 @@ class Scheduler:
                           "lane": name in self.lane, "deferred_by": {g: 0 for g in DEFER_GATES},
                           "late_s": None, "late_max_s": None}
         self._load_runs()
+        self._load_carry()
 
     # -- recent run times (the fill-in rule, review 2026-11-09) ----------------------------------------------------
     def _load_runs(self):
@@ -939,6 +990,69 @@ class Scheduler:
             with open(tmp, "w", encoding="utf-8") as f:
                 json.dump(data, f)
             os.replace(tmp, self.runs_path)
+        except OSError:                                 # a full / read-only disk never stops the scheduler
+            pass
+
+    # -- starve anchors carried over a restart (hist-starve-1211) -------------------------------------------------
+    def _carries(self, name):
+        """May `name`'s starve anchor be carried over a restart: an enabled interval job the starve rule applies to (not
+        exclusive - the drain has its own clock - and not on the collector lane)."""
+        spec, st = self.specs[name], JOBS.get(name) or {}
+        return (spec.get("every_s") is not None and spec["cls"] != EXCLUSIVE and name not in self.lane
+                and bool(st.get("enabled")))
+
+    def _load_carry(self):
+        if not self.due_path:
+            return
+        try:
+            import json
+            import math
+            with open(self.due_path, encoding="utf-8") as f:
+                saved = json.load(f)
+        except (OSError, ValueError):
+            return                                      # no file yet / unreadable: every wait starts at boot
+        if not isinstance(saved, dict):
+            return
+        t = self.now()
+        for name, v in saved.items():
+            if name not in self.specs or name not in JOBS or not self._carries(name):
+                continue
+            if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v):
+                continue
+            if v > t or t - v > CARRY_MAX_AGE_S:        # a future anchor (clock / file trouble) or a stale one
+                continue
+            self._carry[name] = float(v)
+            JOBS[name]["starve_carry"] = float(v)       # ops (additive): the anchor this process started with
+
+    def _starve_ns(self, name):
+        """The time the starve rule counts from: next_start, or the anchor carried over a restart when earlier."""
+        ns = JOBS[name]["next_start"]
+        c = self._carry.get(name)
+        return ns if (c is None or ns is None) else min(ns, c)
+
+    def _save_carry(self, t, force=False):
+        """Write the anchor (_starve_ns) of every carried job that is due, not running and CARRY_MIN_S overdue or more
+        - when they changed and at most every CARRY_SAVE_S (force: at shutdown)."""
+        if not self.due_path:
+            return
+        cur = {}
+        for name in self.specs:
+            if name in self.running or name not in JOBS or not self._carries(name):
+                continue
+            a = self._starve_ns(name)
+            if a is not None and t - a >= CARRY_MIN_S:
+                cur[name] = round(a, 3)
+        if cur == self._carry_saved:
+            return
+        if not force and self._carry_saved_at is not None and t - self._carry_saved_at < CARRY_SAVE_S:
+            return
+        try:
+            import json
+            tmp = f"{self.due_path}.tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump(cur, f)
+            os.replace(tmp, self.due_path)
+            self._carry_saved, self._carry_saved_at = cur, t
         except OSError:                                 # a full / read-only disk never stops the scheduler
             pass
 
@@ -1043,7 +1157,8 @@ class Scheduler:
         if after and t - ns >= after:
             return "member"
         starve = self._starve_after(name)
-        if starve and spec["cls"] != EXCLUSIVE and t - ns >= starve:
+        # hist-starve-1211: counted from the anchor carried over a restart when there is one (_carry empty = next_start)
+        if starve and spec["cls"] != EXCLUSIVE and t - self._starve_ns(name) >= starve:
             return "starved"
         return None
 
@@ -1211,7 +1326,8 @@ class Scheduler:
             if kind == "starved":
                 # among urgent jobs a starved one ages from the moment it became urgent: it takes its turn between
                 # the member-facing jobs (each slot it waits for is held), it does not jump all of them at once
-                over -= self._starve_after(n)
+                # (hist-starve-1211: from the carried anchor when there is one - identical to `over` without it)
+                over = max(0.0, t - self._starve_ns(n)) - self._starve_after(n)
             # sched-launch-1210 (flag on; off: the middle term is always 0, the order unchanged): a board build that owes
             # members a fresh pick'em read (_build_owed) is urgent and sorts ahead of every other urgent job
             tier = 0
@@ -1282,6 +1398,7 @@ class Scheduler:
         ns = st["next_start"] if spec["every_s"] is not None else st["queued_since"]
         late = round(max(0.0, t - ns), 3) if ns is not None else 0.0
         self.running[name] = (p, t)
+        self._carry.pop(name, None)                     # hist-starve-1211: the carried wait ends at the first start
         st.update(pid=p.pid, starts=st["starts"] + 1, last_start=t, queued_since=None, rss_mb=None,
                   last_peak_rss_mb=0.0, late_s=late, late_max_s=max(late, st.get("late_max_s") or 0.0))
         with _LOCK:
@@ -1445,6 +1562,7 @@ class Scheduler:
                 continue
             if held is None and name in self._due_urgent:
                 held = name                             # nothing may take the slot it is waiting for
+        self._save_carry(t)                             # hist-starve-1211 (no-op without a runs_path / flag off)
 
     def run(self):
         while not self.stop_ev.is_set():
@@ -1461,6 +1579,7 @@ class Scheduler:
         cursor on it - and only then the kill. Before, children were killed at once and a history run lost its
         in-memory catalog marks and cursor (the next runs re-read those summaries). -> {name: exit}."""
         grace = _env_num("SPORTS_CHILD_TERM_GRACE_S", 8.0) if grace_s is None else grace_s
+        self._save_carry(self.now(), force=True)        # hist-starve-1211: the queued waits survive this restart
         out = {}
         procs = list(self.running.items())
         for _name, (p, _t0) in procs:
