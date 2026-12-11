@@ -1,6 +1,7 @@
 """Bounded upcoming event roster capture, sharing the history worker's source holds."""
 import json
 import re
+from requests import HTTPError
 from datetime import datetime,timezone
 from pathlib import Path
 from bs4 import BeautifulSoup
@@ -9,7 +10,7 @@ from .archive import save
 from .collect import Client
 
 
-def targets(sport,html):
+def targets(sport,html,*,unresolved=None):
     if sport=='cod':
         page=history.cod_page(html);out={};found=False
         for q in page.get('trpcState',{}).get('json',{}).get('queries',[]):
@@ -19,6 +20,10 @@ def targets(sport,html):
             if not isinstance(rows,list):raise ValueError('CoD upcoming index schema changed')
             for m in rows:
                 if m.get('status')=='upcoming' and str(m.get('id','')).isdigit():
+                    if unresolved is not None and any(
+                            k in m and m[k] is None and m.get(f'team{i}') is None
+                            for i,k in ((1,'team_1_id'),(2,'team_2_id'))):
+                        unresolved.add(str(m['id']))
                     out[str(m['id'])]=f'https://breakingpoint.gg/match/{m["id"]}'
         if not found:raise ValueError('CoD upcoming index missing')
         return out
@@ -29,6 +34,10 @@ def targets(sport,html):
     for a in anchors:
         if a.select_one('.mod-live'):continue
         mid=re.match(r'^/(\d+)/[a-zA-Z0-9-]+$',a['href'])
+        if mid and unresolved is not None:
+            teams=a.select('.match-item-vs-team-name')
+            if len(teams)==2 and any(t.get_text(strip=True).upper()=='TBD' for t in teams):
+                unresolved.add(mid[1])
         if mid:out[mid[1]]='https://www.vlr.gg'+a['href']
     return out
 
@@ -67,16 +76,32 @@ def waiting_for_teams(sport, raw, mid):
 def batch(sport,day,root,max_details=4,client=None):
     client=client or Client(max_details+1);directory=Path(root)/sport/'upcoming'
     url='https://breakingpoint.gg/matches' if sport=='cod' else 'https://www.vlr.gg/matches'
-    todo=targets(sport,client.get(url))
+    unresolved=set()
+    todo=targets(sport,client.get(url),unresolved=unresolved)
     if len(todo)>500:raise ValueError('upcoming index exceeds bounded catalog')
     at=datetime.now(timezone.utc).isoformat()
     # This replaces eligibility immediately: removed/live events cannot survive
     # through an older cached detail while a later batch refreshes other events.
-    save(directory/'index.json',{'observed_at':at,'ids':list(todo)})
-    ordered=sorted(todo,key=lambda mid:(directory/(mid+'.json')).stat().st_mtime if (directory/(mid+'.json')).exists() else 0)
-    fetched=0;errors=[];pending=[]
+    eligible=[mid for mid in todo if mid not in unresolved]
+    save(directory/'index.json',{'observed_at':at,'ids':eligible,'pending_teams':sorted(unresolved)})
+    for mid in unresolved:
+        # Never resurrect a prior roster when the index becomes concrete again.
+        if (directory/(mid+'.json')).exists():
+            save(directory/(mid+'.json'),{'pending_teams':True,'observed_at':at})
+    ordered=sorted(eligible,key=lambda mid:(directory/(mid+'.json')).stat().st_mtime if (directory/(mid+'.json')).exists() else 0)
+    fetched=0;errors=[];pending=sorted(unresolved)
     for mid in ordered[:max_details]:
-        raw=client.get(todo[mid]);seen=datetime.now(timezone.utc).isoformat()
+        try:
+            raw=client.get(todo[mid])
+        except HTTPError as exc:
+            code=getattr(exc.response,'status_code',None)
+            if code not in (404,410):
+                raise
+            error={'event':mid,'reason':'detail_unavailable','http':code}
+            errors.append(error)
+            save(directory/(mid+'.json'),{'error':error,'observed_at':datetime.now(timezone.utc).isoformat()})
+            continue
+        seen=datetime.now(timezone.utc).isoformat()
         try:
             event,players=esports_entities.cod(raw,seen) if sport=='cod' else esports_entities.valorant(raw,mid,seen)
             if event['id'].rsplit(':',1)[-1]!=mid:raise ValueError('event detail identity mismatch')
@@ -98,7 +123,7 @@ def batch(sport,day,root,max_details=4,client=None):
         facts.append(directory.parent,sport,'roster',event['id'],players,seen)
         save(directory/(mid+'.json'),{'event':event,'players':players});fetched+=1
     return {'sport':sport,'events':len(todo),'fetched':fetched,'errors':errors,'pending_teams':pending,
-            'checked_at':datetime.now(timezone.utc).isoformat(),'cycle_complete':len(todo)<=max_details}
+            'checked_at':datetime.now(timezone.utc).isoformat(),'cycle_complete':len(eligible)<=max_details}
 
 
 def load(directory,now):
