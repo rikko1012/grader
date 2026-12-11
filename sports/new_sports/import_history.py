@@ -117,3 +117,21 @@ def merge(source, destination, *, sport, sha256, max_rows=2000, max_mb=512, now=
                     complete = incoming.execute('SELECT 1 FROM observations WHERE rowid>? LIMIT 1', (cursor,)).fetchone() is None
                     live.execute('INSERT OR REPLACE INTO history_imports VALUES (?,?,?)', (sha256,cursor,int(complete)))
                 return {'added':len(additions),'examined':len(batch),'complete':complete,'sha256':sha256,'cursor':cursor}
+
+
+def main():
+    import argparse
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--source', type=Path, required=True)
+    parser.add_argument('--root', type=Path, required=True)
+    parser.add_argument('--sport', choices=NEW_SPORTS, required=True)
+    parser.add_argument('--sha256', required=True)
+    parser.add_argument('--max-rows', type=int, default=2000)
+    args = parser.parse_args()
+    result = merge(args.source, args.root/args.sport/'history.db', sport=args.sport,
+                   sha256=args.sha256, max_rows=args.max_rows)
+    print(json.dumps(result, sort_keys=True))
+
+
+if __name__ == '__main__':
+    main()
