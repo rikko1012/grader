@@ -252,20 +252,47 @@ def moneylines_loop():
         time.sleep(300)
 
 
+# esm-1211 bounded failure backoff per platform: after the second consecutive failed poll a platform skips polls for
+# EVERY_S, doubling per further failure up to MKT_BACKOFF_MAX (well under the 15-minute quote limit and its 30-minute alert);
+# a successful poll resets it. The other platform is unaffected. A failed poll still writes its market_polls row as before.
+MKT_BACKOFF = {}
+MKT_BACKOFF_MAX = 600
+
+
+def market_due(platform, now):
+    return now >= (MKT_BACKOFF.get(platform) or {}).get("next", 0.0)
+
+
+def market_result(platform, ok, now):
+    if ok:
+        MKT_BACKOFF.pop(platform, None)
+        return
+    from . import markets
+    b = MKT_BACKOFF.setdefault(platform, {"fails": 0, "next": 0.0})
+    b["fails"] += 1
+    wait = 0.0 if b["fails"] <= 1 else min(MKT_BACKOFF_MAX, markets.EVERY_S * 2 ** (b["fails"] - 2))
+    b["next"] = now + wait
+
+
 def markets_loop():
     from . import markets
     con = store.connect()
     while True:
         for platform in ("underdog", "prizepicks"):
+            if not market_due(platform, time.time()):
+                continue
+            ok = False
             try:
                 with stage(f"markets:{platform}"):
                     STATE["markets"][platform] = dict(markets.poll(con, platform), at=store.now_iso())
+                ok = bool(STATE["markets"][platform].get("ok"))
             except Exception as e:                 # a failure of one poll never stops the archive
                 _err(f"markets:{platform}", e)
                 try:
                     con.rollback()
                 except Exception:
                     pass
+            market_result(platform, ok, time.time())
         time.sleep(markets.EVERY_S + random.uniform(-10, 10))
 
 
@@ -449,6 +476,7 @@ def write_status():
                "ingest": ingest.progress(con), "pacer": cargo.PACER.view(),
                "leaguepedia_login": dict(cargo.LOGIN, configured=bool(cargo.credentials())),
                "last_build": store.get_meta(con, "last_build"), "links": STATE["links"],
+               "riot_live_at": store.get_meta(con, "le_live_at"),     # esm-1211: the LoL Esports live read's own stored time
                "last_export": store.get_meta(con, "last_export"), "forecasts": STATE.get("forecasts"), "settled": STATE.get("settled"),
                "lc1_autofit": STATE.get("lc1_autofit"),
                "history_handoff": STATE.get("handoff"), "last_history_import": store.get_meta(con, "last_handoff"),

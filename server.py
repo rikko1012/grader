@@ -1375,6 +1375,11 @@ def ops_checks(now=None):
         out["perf_input"] = perf_input_check(now)
     except Exception as e:
         out["perf_input"] = _check("warn", error=type(e).__name__)
+    try:                                   # esm-1211: success age of every periodic CS2 / LoL / Dota stage (ops_freshness.py)
+        import ops_freshness
+        out.update(ops_freshness.collect(sys.modules[__name__], now))
+    except Exception as e:
+        out["freshness"] = _check("warn", error=type(e).__name__)
     rank = {"ok": 0, "warn": 1, "fail": 2}
     res = {"state": max((c.get("state", "warn") for c in out.values()), key=lambda x: rank.get(x, 1)), "at": now.isoformat(timespec="seconds"),
            "checks": out}
