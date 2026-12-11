@@ -141,26 +141,33 @@ def tmpdir_mod(tmp_path_factory):
     return tmp_path_factory.mktemp("hist_starve")
 
 
-@pytest.fixture(scope="module")
-def deploys(mp, tmpdir_mod):
-    """Restarts every 30 / 40 / 45 min, 4 h, three seeds: 2c91f192 vs this head (carry on)."""
-    old = _old_scheduler()
+def _deploy_runs(mod, mp, tmp, label):
     out = {}
     for every in (30, 40, 45):
         for s in SEEDS:
-            out[("ref", every, s)] = replay(old, mp, tmpdir_mod / f"ref{every}_{s}", restarts=_every(every), seed=s)
-            out[("on", every, s)] = replay(scheduler, mp, tmpdir_mod / f"on{every}_{s}", restarts=_every(every), seed=s)
-    for k, r in sorted(out.items(), key=str):
-        print(f"\n{k}: history starts {[round(x / 60, 1) for x in r['starts'].get('history', [])]} | "
-              + " ".join(f"{n} {_gap_min(r, n):.1f}" for n in MEMBER))
+            r = out[(every, s)] = replay(mod, mp, tmp / f"{label}{every}_{s}", restarts=_every(every), seed=s)
+            print(f"\n{label} {every} {s}: history starts {[round(x / 60, 1) for x in r['starts'].get('history', [])]} | "
+                  + " ".join(f"{n} {_gap_min(r, n):.1f}" for n in MEMBER))
     return out
 
 
+@pytest.fixture(scope="module")
+def deploys(mp, tmpdir_mod):
+    """This head (carry on): deploys every 30 / 40 / 45 min, 4 h, three seeds. Never depends on the reference."""
+    return _deploy_runs(scheduler, mp, tmpdir_mod, "on")
+
+
+@pytest.fixture(scope="module")
+def ref_deploys(mp, tmpdir_mod):
+    """The same on 2c91f192 (skipped without that git history)."""
+    return _deploy_runs(_old_scheduler(), mp, tmpdir_mod, "ref")
+
+
 # ---------------------------------------------------------------------------------------------- the stall itself
-def test_ref_reproduces_the_stall_with_deploys_every_30_to_45_min(deploys):
+def test_ref_reproduces_the_stall_with_deploys_every_30_to_45_min(ref_deploys):
     for every in (30, 40, 45):
         for s in SEEDS:
-            r = deploys[("ref", every, s)]
+            r = ref_deploys[(every, s)]
             assert r["starts"].get("history", []) == [], (every, s, r["starts"].get("history"))
             for n in ("grades-daily", "model-report"):                     # the same rule, the same reset
                 assert r["starts"].get(n, []) == [], (every, s, n)
@@ -171,7 +178,7 @@ def test_history_starts_within_the_bound_across_deploys(deploys):
     (measured: first start 47-98 min, 2-4 starts, longest gap 87-107 min)."""
     for every in (30, 40, 45):
         for s in SEEDS:
-            r = deploys[("on", every, s)]
+            r = deploys[(every, s)]
             assert _first_min(r, "history") <= 105, (every, s, r["starts"].get("history"))
             assert len(r["starts"]["history"]) >= 2, (every, s, r["starts"]["history"])
             assert _gap_min(r, "history") <= 115, (every, s, _gap_min(r, "history"))
@@ -180,36 +187,41 @@ def test_history_starts_within_the_bound_across_deploys(deploys):
 
 
 def test_member_facing_jobs_and_memory_hold_across_deploys(deploys):
-    """The jobs the carry lets run again take turns the reset had left to the member-facing jobs. Bounds: the
+    """The jobs the carry lets run again take turns that went to the member-facing jobs on 2c91f192. Bounds: the
     sched-launch-1210 pins (collectors <= 50 min, settle <= 120 min), the board builds <= 35 min and model-forward
-    <= 90 min longest gap (measured 30 / 28 / 79 / 83 at 30-min deploys - without deploys this table gives settle 45-65,
-    model-forward 59-65); memory never over the child budget, never more than two heavy slots."""
+    <= 90 min longest gap (measured 30 / 28 / 79 / 83 at 30-min deploys; 2c91f192 there: ~30 for settle /
+    model-forward; without deploys this table gives settle 45-65, model-forward 59-65); memory never over the child
+    budget, never more than two heavy slots."""
     for every in (30, 40, 45):
         for s in SEEDS:
-            r = deploys[("on", every, s)]
+            r = deploys[(every, s)]
             assert r["reserved_ok"] and r["heavy_ok"], (every, s)
             for n, g in (("ui-snapshots-nba", 35), ("ui-snapshots-nfl", 35), ("ingest-nba", 50), ("ingest-nfl", 50),
                          ("settle", 120), ("model-forward", 90)):
                 assert _gap_min(r, n) <= g, (every, s, n, _gap_min(r, n))
 
 
+INCIDENT_S = 68 * 60                  # the process lived 68 min (11:34:51 -> 12:43:30Z)
+
+
 def test_the_incidents_single_deploy(mp, tmpdir_mod):
-    """The process lived 68 min. 2c91f192: the rule matured, the deploy cut the turn, the next process waited another
-    hour - first start 147-156 min after history fell due. With the carry: 76-78 min (the new process starts it
-    within ~10 min of the boot)."""
-    old = _old_scheduler()
-    checked = 0
+    """FAILS on 2c91f192. One deploy at 68 min: the starve rule would have matured at ~60 min and the deploy cuts its
+    turn. With the carry the new process starts history within ~10 min of the boot (measured 76-78 min after it first
+    fell due, seeds 1118 / 2-6)."""
     for s in SEEDS:
-        ref = replay(old, mp, tmpdir_mod / f"inc_ref_{s}", hours=3.0, restarts=[68 * 60], seed=s)
-        on = replay(scheduler, mp, tmpdir_mod / f"inc_on_{s}", hours=3.0, restarts=[68 * 60], seed=s)
-        print(f"\nincident seed {s}: ref {[round(x / 60, 1) for x in ref['starts'].get('history', [])]} "
-              f"on {[round(x / 60, 1) for x in on['starts'].get('history', [])]}")
-        if _first_min(on, "history") < 68:
-            continue                                                     # this seed's first process won a turn
-        checked += 1
-        assert _first_min(ref, "history") >= 120, (s, ref["starts"].get("history"))
+        on = replay(scheduler, mp, tmpdir_mod / f"inc_on_{s}", hours=3.0, restarts=[INCIDENT_S], seed=s)
+        print(f"\nincident seed {s}: on {[round(x / 60, 1) for x in on['starts'].get('history', [])]}")
         assert _first_min(on, "history") <= 85, (s, on["starts"].get("history"))
-    assert checked >= 2, checked
+
+
+def test_the_incidents_single_deploy_on_ref(mp, tmpdir_mod):
+    """2c91f192 on the same replay: the next process waits a fresh hour - first start 147-156 min (seeds 1118 / 2-6).
+    A worst case on the modelled table: live, the process after 12:43:30Z started history at uptime ~700 s (~12:55Z),
+    ~80 min after it first queued, through a turn the replay does not give it."""
+    old = _old_scheduler()
+    for s in SEEDS:
+        ref = replay(old, mp, tmpdir_mod / f"inc_ref_{s}", hours=3.0, restarts=[INCIDENT_S], seed=s)
+        assert _first_min(ref, "history") >= 120, (s, ref["starts"].get("history"))
 
 
 # ------------------------------------------------------------------------------------- unchanged where it should be

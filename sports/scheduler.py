@@ -246,11 +246,13 @@ def launch_1210_on(env=None):
 # slots, model-forward drained / ran twice and the board builds / collectors took every free turn. A non-urgent heavy job
 # there starts only through the 1-h starve rule (SPORTS_JOB_STARVE_S) plus its turn among the urgent jobs (replayed:
 # 70-90 min after it falls due with no restart), and that rule's clock was the job's next_start - in memory, reset to
-# boot + a few seconds by every deploy. That process lived 68 min (11:34:51 -> 12:43:30Z): the rule matured at ~60 min
-# and the deploy cut the turn ~8 min later, so the next process began a fresh hour. Restart gaps since 00:07Z: 77, 99,
+# boot + a few seconds by every deploy. That process lived 68 min (11:34:51 -> 12:43:30Z): the rule would have matured
+# at ~60 min and the deploy cut the turn, so the next process began a fresh hour (live it then won a turn at uptime ~700 s,
+# ~12:55Z - ~80 min after history first queued). Restart gaps since 00:07Z: 77, 99,
 # 253, 56, 72, 2, 51, 77, 69 min. Replayed (sports/tests/test_sched_hist_starve_1211.py, today's longest recent runs, 4 h,
 # seeds 1118 / 2 / 3): deploys every 30 / 40 / 45 min -> history, grades-daily and model-report 0 starts on 2c91f192;
-# the incident's single deploy at 68 min -> history's first start 147-156 min after it fell due (6 seeds).
+# the incident's single deploy at 68 min -> history's first start 147-156 min after it fell due (6 seeds; a worst case
+# on the modelled table - live a turn came sooner, above).
 # With the flag on, a QUEUED WAIT SURVIVES A RESTART:
 #   * the starve anchor of a due, not running, non-exclusive interval job (the scheduled start it has waited since) is
 #     written to DATA_DIR/scheduler_due.json (beside scheduler_runs.json) once it is CARRY_MIN_S overdue, at most every
@@ -263,8 +265,9 @@ def launch_1210_on(env=None):
 #     CARRY_MAX_AGE_S, an unknown, disabled, exclusive or lane job is ignored: that wait starts at boot, as before.
 # Same replay, flag on: history first start 47-98 min and 2-4 starts per 4 h across the deploys; the incident 76-78 min;
 # grades-daily / model-report / player-context run again. Member-facing longest gaps: board builds <= 30 min, collectors
-# <= 28, settle <= 79, model-forward <= 83 (30-min deploys; 40-45 min: settle / model-forward <= 51). Those jobs got
-# more than that on 2c91f192 only because the reset maintenance jobs never ran.
+# <= 28, settle <= 79, model-forward <= 83 (30-min deploys; 40-45 min: settle / model-forward <= 51). On 2c91f192 the
+# same deploys gave settle / model-forward ~30 min - the turns the reset maintenance jobs never took; without deploys
+# this table gives settle 45-65, model-forward 59-65 either way.
 # Replayed and NOT shipped: (1) keeping the anchor of a run a restart cuts short - every long starved job (results-ledger
 # 1,500 s, archive-verify 1,732 s, grades-daily) then restarts first at every boot and is cut again: settle / model-forward
 # longest gap 117-152 min at 30-min deploys; (2) a short starved job first among the urgent ones - ~15 min earlier first
