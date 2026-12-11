@@ -73,6 +73,8 @@
   var MORE_LINKS = [['Edge', [['moneyline', 'Moneylines', '/?view=classic#moneylines', 1]]],
     ['Research', [['games', 'By game', '#/games', 0], ['tools', 'All tools', '#/tools', 0], ['alerts', 'Alerts', '#/alerts', 0], ['grader', 'Single prop grader', '/?view=classic#one', 1],
       ['board', 'Match research', '/?view=classic#matches', 1]]], ['Grader', [['classic', 'Classic board', '/?view=classic', 1]]]];
+  /* legal-1210: Terms / Privacy / Contact at the foot of the More sheet in both builds (hub list and plain links): public pages */
+  var LEGAL_LINKS = [['help', 'Terms of Service', '/terms'], ['help', 'Privacy Policy', '/privacy'], ['help', 'Contact', '/contact']];
   var ART = ['dust2', 'mirage', 'inferno', 'nuke', 'ancient', 'anubis', 'train', 'overpass', 'cache', 'nba', 'nba-home', 'nfl', 'soccer',
     'tennis-hard', 'tennis-clay', 'tennis-grass', 'tennis-indoor', 'rift-blue', 'rift-red'];
   var HUE = {dust2: 30, mirage: 18, inferno: 10, nuke: 212, ancient: 150, anubis: 182, train: 214, overpass: 176, cache: 80};
@@ -319,6 +321,9 @@
         }).join('')];
       });
     }
+    groups.push(['Legal', LEGAL_LINKS.map(function (i) {
+      return '<a class="sc-more__a" href="' + i[2] + '">' + ICON[i[0]] + '<span>' + i[1] + '</span></a>';
+    }).join('')]);
     sheet.innerHTML = '<div class="sc-more__grab" aria-hidden="true"></div>' + groups.filter(function (g) { return g[1]; }).map(function (g) {
       return '<div class="sc-more__g" role="group" aria-label="' + g[0] + '"><div class="sc-more__h" aria-hidden="true">' + g[0] + '</div><div class="sc-more__list">' + g[1] + '</div></div>';
     }).join('');

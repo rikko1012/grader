@@ -1,0 +1,130 @@
+"""legal-1210 (launch blocker: no Privacy Policy or Terms of Service on the public site): legal.py + its route in server.py.
+
+- /terms, /privacy and /contact answer 200 with server-rendered HTML on both hosts (propsgrader.com and the Render host), signed
+  out, with SCOUT_SEO on or off; indexable on the canonical host only (noindex on the Render host), listed in the sitemap;
+- the pages state the facts the code shows (Whop sign-in scope, cookies, no analytics, Whop billing) and the required terms
+  (information only, 18+ / 21+, not affiliated, auto-renew + cancel in Whop, refunds per Whop checkout, acceptable use, public
+  reviews, as-is, limitation of liability, changes, 1-800-GAMBLER), dated December 10, 2026;
+- every public footer (landing templates, sport pages, /reviews, /record) and the member app's More sheet link them; /reviews and
+  /record carry the landing's 18+ / 1-800-GAMBLER line."""
+import re
+
+import pytest
+
+import legal
+import seo
+import whop_auth
+from tests.test_seo_1210 import BRAND, RENDER, live, req, site  # noqa: F401
+from tests.test_landing_v3 import srv  # noqa: F401
+
+ROOT = seo.ROOT
+PAGES = ("/terms", "/privacy", "/contact")
+LINKS = ('href="/terms"', 'href="/privacy"', 'href="/contact"')
+
+
+def _text(b):
+    s = b.decode("utf-8") if isinstance(b, bytes) else b
+    s = re.sub(r"(?s)<(script|style)\b.*?</\1>", " ", s)
+    return re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", s))
+
+
+@pytest.mark.parametrize("host", [BRAND, RENDER])
+@pytest.mark.parametrize("path", PAGES)
+def test_pages_answer_on_both_hosts_signed_out(live, host, path):
+    st, h, body = req(live, path, host=host)
+    assert st == 200 and h["content-type"].startswith("text/html")
+    assert b'<link rel="canonical" href="https://propsgrader.com' + path.encode() + b'"' in body
+    assert h.get("x-robots-tag") == (None if host == BRAND else "noindex")
+    assert all(x.encode() in body for x in LINKS)                       # each page links the other two
+    st, h, body = req(live, path, host=host, method="HEAD")
+    assert st == 200 and body == b""
+
+
+def test_pages_do_not_depend_on_the_seo_flag(live, monkeypatch):
+    monkeypatch.setenv("SCOUT_SEO", "0")
+    for p in PAGES:
+        st, _h, body = req(live, p)
+        assert st == 200 and b"Prop Grader" in body
+
+
+def test_sitemap_lists_terms_and_privacy(live):
+    st, _h, body = req(live, "/sitemap.xml")
+    locs = re.findall(r"<loc>([^<]+)</loc>", body.decode("utf-8"))
+    assert st == 200 and locs[-2:] == ["https://propsgrader.com/terms", "https://propsgrader.com/privacy"]
+    assert {"/terms", "/privacy", "/contact"} <= seo.public_paths()
+
+
+def test_terms_cover_the_required_points():
+    t = _text(legal.page("/terms"))
+    assert "Last updated December 10, 2026" in t
+    for need in ("Nothing on Prop Grader is betting, financial or professional advice", "promise of any outcome", "at least 18 years old",
+                 "21 where local law requires", "laws where you live", "not affiliated with or endorsed by PrizePicks, Underdog",
+                 "sold and billed by Whop", "renew automatically", "cancel at any time from your Whop account",
+                 "Refunds follow the terms shown at Whop checkout", "Do not share your account", "Do not scrape",
+                 "resell", "shown publicly", '"as is"', "Limitation of liability", "not liable", "Changes to these terms",
+                 "1-800-GAMBLER", "Contact"):
+        assert need in t, need
+
+
+def test_privacy_states_the_checked_facts():
+    t = _text(legal.page("/privacy"))
+    assert "Last updated December 10, 2026" in t
+    assert whop_auth.SESSION_DAYS == 7 and "up to 7 days" in t           # the session cookie's real lifetime
+    for need in ("Whop user id", "username or display name", "membership is active", "never receive or store your card",
+                 "Picks and slips you track", "Reviews, ratings and photos", "metadata", "no advertising or analytics cookies",
+                 "no analytics scripts", "site-verification", "Google Fonts", "do not sell your personal information",
+                 "How long we keep it", "deleted", "under 18", "Changes to this policy"):
+        assert need in t, need
+
+
+def test_privacy_claims_match_the_served_code():
+    """No analytics / ad script in any public template, and sign-in asks Whop for the basic profile only."""
+    src = (ROOT / "whop_auth.py").read_text(encoding="utf-8")
+    assert '"scope": "openid profile"' in src
+    trackers = re.compile(r"googletagmanager|google-analytics|gtag\(|plausible|posthog|hotjar|clarity\.ms|fbq\(|mixpanel|umami", re.I)
+    for rel in ("web/landing.html", "web/v3/landing-story.html", "web/v3/landing.html", "web/v3/landing-demo.html",
+                "web/seo/sport.html", "web/reviews.html", "web/record.html"):
+        assert not trackers.search((ROOT / rel).read_text(encoding="utf-8")), rel
+
+
+def test_member_wording_rules_on_the_legal_pages():
+    for p in PAGES:
+        t = _text(legal.page(p)).lower()
+        assert "hit rate" not in t and "bo3" not in t
+    assert "Lean Over / Lean Under" in _text(legal.page("/terms"))
+
+
+@pytest.mark.parametrize("rel", ["web/landing.html", "web/v3/landing-story.html", "web/v3/landing.html", "web/v3/landing-demo.html",
+                                 "web/seo/sport.html"])
+def test_public_footers_link_the_legal_pages(rel):
+    s = (ROOT / rel).read_text(encoding="utf-8")
+    foot = re.search(r'(?s)<footer class="(?:lad-)?foot">(.*?)</footer>', s).group(1)
+    assert all(x in foot for x in LINKS), rel
+    assert '<nav aria-label="Footer">' in foot                           # seo.landing_extras still finds its anchor
+
+
+@pytest.mark.parametrize("rel", ["web/reviews.html", "web/record.html"])
+def test_reviews_and_record_footers_carry_links_and_the_age_line(rel):
+    s = (ROOT / rel).read_text(encoding="utf-8")
+    foot = re.search(r"(?s)<footer>(.*?)</footer>", s).group(1)
+    assert all(x in foot for x in LINKS)
+    assert "18+ only (21+ where local law requires). Gambling problem? Call" in foot and 'href="tel:18004262537"' in foot
+
+
+def test_member_more_sheet_lists_the_legal_pages():
+    s = (ROOT / "web/v3/shell.js").read_text(encoding="utf-8")
+    assert "['help', 'Terms of Service', '/terms'], ['help', 'Privacy Policy', '/privacy'], ['help', 'Contact', '/contact']" in s
+    assert "groups.push(['Legal', LEGAL_LINKS.map(" in s                  # after both branches (hub list and plain links)
+
+
+def test_served_landing_footer_has_the_links(live):
+    st, _h, body = req(live, "/")
+    foot = re.search(r'(?s)<footer class="foot">(.*?)</footer>', body.decode("utf-8")).group(1)
+    assert st == 200 and all(x in foot for x in LINKS) and 'aria-label="Sports"' in foot   # the seo sport links still added
+    for p in ("/reviews", "/cs2-props"):
+        st, _h, body = req(live, p)
+        assert st == 200 and all(x.encode() in body for x in LINKS), p
+
+
+def test_pages_are_built_once():
+    assert legal.page("/terms") is legal.page("/terms")

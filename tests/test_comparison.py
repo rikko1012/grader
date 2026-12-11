@@ -260,3 +260,23 @@ def test_so2_low_disk_writes_nothing_and_counts_it(tmp_path, monkeypatch):
     assert not path.exists() and cmp.STATS["skipped_low_disk"] == 1
     monkeypatch.setattr(cmp, "_disk_free_mb", lambda p: cmp.DISK_FLOOR_MB + 1)
     assert cmp.snapshot(res, cmp.panel(res, [_row()], now=NOW), "TAG") is True                       # written once space is back
+
+
+def test_hltv_stale_text_is_an_hltv_only_fact():
+    """legal-1210 (launch blocker): an HLTV STALE flag read 'his newer matches are only on BO3.gg' (false, BO3.gg off since Dec 5).
+    The concern and the board's data status now state the HLTV maps the projection used; no member-facing text names BO3.gg."""
+    flag = "HLTV STALE: the projection's HLTV history ends 2025-10-30 - 4 newer matches (to 2026-12-06) are not in it"
+    g = {"flags": [flag], "hltv_ends": "2025-10-30"}
+    assert cmp.data_status(g, {}) == ["verify", "Projection uses his HLTV maps up to 2025-10-30"]
+    assert cmp.data_status({"flags": [flag]}, {}) == ["verify", "Projection uses his HLTV maps"]      # no date: no "up to early"
+    res = _res()
+    res["grade"]["flags"] = [flag]
+    res["grade"]["hltv_ends"] = "2025-10-30"
+    p = cmp.panel(res, [_row()], board_at=NOW.timestamp(), now=NOW)
+    texts = [x["text"] for x in p["supports"] + p["evidence_against"]] + [(p["concern"] or {}).get("text") or ""]
+    assert "Projection uses his HLTV maps up to 2025-10-30" in texts
+    assert not any("BO3" in t for t in texts)
+    assert "BO3" not in json.dumps({k: p[k] for k in ("supports", "evidence_against", "concern")})
+    # the classic board keeps this line's badge suppressed (a definite HLTV fact, not a warning badge)
+    src = open(os.path.join(os.path.dirname(cmp.__file__), "web", "index.html"), encoding="utf-8").read()
+    assert '/roster|HLTV history ends|HLTV maps/i.test(why || "") ? ""' in src

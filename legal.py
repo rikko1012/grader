@@ -1,0 +1,221 @@
+"""legal-1210 (launch blocker: no Privacy Policy or Terms of Service on the public site). Three static, server-rendered public
+pages - /terms, /privacy and /contact - served the same on https://propsgrader.com and https://cs2-scout.onrender.com, before
+the signed-out landing gate (like /reviews and /record). They are compliance pages, so they are always on: no flag, and they
+do not depend on SCOUT_SEO (seo.py only adds them to the sitemap and lets the canonical host index them).
+
+Facts the privacy page states were checked in the code on 2026-12-10: Whop sign-in asks for scope "openid profile"
+(whop_auth.py) and the session cookie keeps the Whop user id, display name and membership check for 7 days; reviews and review
+photos are public and photos are re-encoded with all metadata dropped (reviews.py); the served public pages carry no analytics
+or advertising script (only the optional Google / Bing site-verification meta tags, seo.VERIFY_ENV); some pages load fonts
+from Google Fonts. There is no support email address anywhere in the product, so contact goes through Whop.
+
+Capacity: each page is built once per canonical origin and kept (one bytes object; send_shared keys its ETag and gzip on it).
+Display only: nothing here is read by the grader, stakes, forecasts or settlement."""
+import html
+import threading
+
+UPDATED = "December 10, 2026"
+WHOP_STORE = "https://whop.com/1timeesports/"
+PATHS = ("/terms", "/privacy", "/contact")
+
+_CACHE = {}
+_LOCK = threading.Lock()
+
+CSS = (":root{color-scheme:dark;font-family:Arial,Helvetica,sans-serif;background:#0c1016;color:#eef3fb}*{box-sizing:border-box}"
+       "body{margin:0}main{max-width:820px;margin:auto;padding:36px 24px 56px}a{color:#8bb8ff}"
+       "header{display:flex;align-items:center;justify-content:space-between;gap:12px 20px;flex-wrap:wrap}"
+       "header a{text-decoration:none;font-weight:700;min-height:44px;display:inline-flex;align-items:center;gap:.3em}"
+       "header b{letter-spacing:.12em}header nav{display:flex;gap:4px 18px;flex-wrap:wrap}"
+       "h1{font-size:clamp(32px,5vw,52px);letter-spacing:-.04em;line-height:1.08;margin:44px 0 8px}"
+       "h2{font-size:20px;margin:34px 0 8px}p,li{color:#c3cede;line-height:1.65}ul{padding-left:22px}"
+       ".upd{color:#8d9bb0;font-size:14px;margin:0 0 24px}.box{border:1px solid #2a3c55;border-left:4px solid #2471ed;"
+       "background:#121b28;border-radius:7px;padding:14px 18px;margin:20px 0}"
+       "footer{margin-top:48px;border-top:1px solid #29313d;padding-top:20px;color:#a8b5c8;font-size:13px}"
+       "footer nav{display:flex;gap:4px 18px;flex-wrap:wrap;margin-bottom:10px}footer a{min-height:32px;display:inline-flex;align-items:center}"
+       "a:focus-visible{outline:3px solid #8bb8ff;outline-offset:3px}"
+       "a.skip{position:absolute;left:-9999px;top:8px;background:#2471ed;color:#fff;padding:12px 16px;border-radius:7px;z-index:9}"
+       "a.skip:focus{left:16px}@media(max-width:640px){main{padding:24px 16px 48px}h1{margin-top:32px}}")
+
+AGE_LINE = ('Not affiliated with PrizePicks or Underdog. 18+ only (21+ where local law requires). Gambling problem? Call '
+            '<a href="tel:18004262537">1-800-GAMBLER</a>.')
+
+CONTACT_HTML = (f'<p>Prop Grader is sold through Whop. To reach us about your account, billing, a review or your data, message '
+                f'1Time Esports through Whop: open your Whop account, or the <a href="{WHOP_STORE}" rel="noopener">1Time Esports '
+                f'store on Whop</a>, and send us a message there. Billing questions can also go to Whop support from your Whop '
+                f'account.</p>')
+
+TERMS = [
+    ("Who we are", [
+        "Prop Grader is a service of 1Time Esports, available at propsgrader.com and cs2-scout.onrender.com. These terms apply "
+        "to everyone who visits or uses Prop Grader. By using it, you agree to them. If you do not agree, do not use Prop Grader."]),
+    ("Information only, not betting advice", [
+        "Prop Grader gives information and analysis: model estimates, letter grades, Lean Over / Lean Under reads, projections, "
+        "past results and the reasons behind them. A model estimate is a chance, not a certainty.",
+        "Nothing on Prop Grader is betting, financial or professional advice, and nothing is a promise of any outcome, result or "
+        "profit. Past results do not guarantee future results. Units shown on the site are simulated. Every entry, pick or bet "
+        "you make is your own decision and your own responsibility."]),
+    ("Age and local law", [
+        "You must be at least 18 years old to use Prop Grader, or 21 where local law requires it. You are responsible for knowing "
+        "and following the laws where you live, including whether daily fantasy, pick'em contests or sports betting are legal "
+        "for you there."]),
+    ("No affiliation", [
+        "Prop Grader is independent. It is not affiliated with or endorsed by PrizePicks, Underdog or any sportsbook, DFS or "
+        "pick'em app, and it does not take bets or entries. Their names and marks belong to their owners and are used only to "
+        "identify the lines shown. When you follow a link to one of those apps, its own terms apply."]),
+    ("Subscriptions and billing", [
+        "Memberships are sold and billed by Whop. Whop's checkout shows the price, the billing period and the final terms before "
+        "you pay. Memberships renew automatically at the end of each billing period until you cancel.",
+        "You can cancel at any time from your Whop account; cancelling stops future renewals. Refunds follow the terms shown at "
+        "Whop checkout. We never see or store your card details."]),
+    ("Your account", [
+        "You sign in with your Whop account. Keep it to yourself: one membership is for one person. You are responsible for "
+        "activity on your account."]),
+    ("Acceptable use", [
+        "Do not resell, redistribute, republish or share Prop Grader's grades, data or content, in whole or in part, without our "
+        "written permission. Do not share your account or sign-in with anyone else. Do not scrape, crawl or copy the site with "
+        "bots or other automated tools, and do not try to get around sign-in, membership checks or other limits, or disrupt the "
+        "service.",
+        "We can suspend or end access for anyone who breaks these terms."]),
+    ("Reviews and content you post", [
+        "Reviews, ratings and photos you post are shown publicly on Prop Grader (for example on the Reviews page and the home "
+        "page) with the display name on the review. By posting, you allow 1Time Esports to host, show and share that content "
+        "in connection with Prop Grader. Post only your own honest experience and only photos you have the right to share, and "
+        "leave out personal information. We remove reviews that are spam, abuse or contain personal information. You can edit "
+        "or delete your review at any time."]),
+    ("Our content", [
+        "The site, its software, grades, text and design belong to 1Time Esports. Your membership gives you a personal, "
+        "non-transferable right to use them for your own use while your membership is active."]),
+    ("Service provided as is", [
+        "Prop Grader is provided \"as is\" and \"as available\". Lines, stats and results come from outside sources and can be "
+        "delayed, changed or wrong, and the service can be interrupted. We make no warranties of any kind, express or implied, "
+        "including accuracy, fitness for a particular purpose or uninterrupted service, to the fullest extent the law allows."]),
+    ("Limitation of liability", [
+        "To the fullest extent the law allows, 1Time Esports and the people who run Prop Grader are not liable for any loss or "
+        "damage from using or relying on Prop Grader, including money lost on entries, picks or bets, lost profits, or "
+        "indirect, incidental or consequential damages. Some places do not allow these limits; where that is so, they apply only "
+        "as far as the law there allows."]),
+    ("Changes to these terms", [
+        "We can update these terms. The date at the top shows the latest version. Continuing to use Prop Grader after a change "
+        "means you accept the updated terms."]),
+    ("Play responsibly", [
+        "Only play what you can afford to lose. If gambling stops being fun or you feel you cannot stop, call "
+        "<a href=\"tel:18004262537\">1-800-GAMBLER</a> for free, confidential help."]),
+]
+
+PRIVACY = [
+    ("Who we are", [
+        "This policy explains what Prop Grader (a service of 1Time Esports, at propsgrader.com and cs2-scout.onrender.com) "
+        "collects about you, how it is used and the choices you have."]),
+    ("What we collect", [
+        "<b>Whop sign-in.</b> When you sign in with Whop, we ask Whop only for your basic profile: your Whop user id and "
+        "username or display name. If Whop includes your email address in that profile, it is used only to run your account. "
+        "We also check with Whop whether your membership is active.",
+        "<b>Payments.</b> Checkout and billing happen on Whop. We never receive or store your card or bank details.",
+        "<b>What you save.</b> Picks and slips you track, watchlists, alerts and your settings, stored with your Whop user id.",
+        "<b>Reviews and photos.</b> Reviews, ratings and photos you post, with the display name on the review. Photos are "
+        "re-encoded on upload and all metadata (including location data) is removed.",
+        "<b>Cookies and local storage.</b> A sign-in cookie that keeps you signed in for up to 7 days, and a short-lived cookie "
+        "used only during Whop sign-in. Your browser's local storage keeps display choices such as the theme. We use no "
+        "advertising or analytics cookies.",
+        "<b>Server logs.</b> Like most websites, our hosting provider keeps standard request logs (such as IP address, browser "
+        "type, the page requested and the time) used for security and fixing problems."]),
+    ("Trackers and third parties", [
+        "Prop Grader runs no advertising trackers and no analytics scripts. The home page can carry Google and Bing "
+        "site-verification tags, which only prove we own the site and do not track visitors. Some pages load fonts from Google "
+        "Fonts, which receives your IP address when your browser fetches them. Player photos are served from our own address."]),
+    ("How we use it", [
+        "To sign you in and check your membership, to run the features you use (such as tracked picks, slips, alerts and "
+        "prompts based on your tracked results), to show reviews, to keep the service secure and to fix problems."]),
+    ("Sharing", [
+        "We do not sell your personal information and do not share it for advertising. We share it only with the services that "
+        "run Prop Grader for us (Whop for sign-in and billing, and our hosting provider), when the law requires it, or to "
+        "protect the service and its members. Reviews you post are public by design."]),
+    ("How long we keep it", [
+        "We keep account data for as long as you use Prop Grader and as needed to run the service. A review stays until you "
+        "delete it or we remove it. Server logs are kept by our hosting provider for a limited time."]),
+    ("Your choices", [
+        "You can edit or delete your review at any time on the Reviews page. You can cancel your membership from your Whop "
+        "account. To ask for a copy of your data, or to have your account data deleted, contact us through Whop (see "
+        "Contact below)."]),
+    ("Children", [
+        "Prop Grader is not for anyone under 18 (or 21 where local law requires). We do not knowingly collect information from "
+        "anyone under 18. If you believe a minor has used Prop Grader, contact us and we will delete the account data."]),
+    ("Security", [
+        "The site is served only over HTTPS, and the sign-in cookie cannot be read by page scripts. No method of storing or "
+        "sending data is completely secure, but we work to protect yours."]),
+    ("Changes to this policy", [
+        "We can update this policy. The date at the top shows the latest version."]),
+]
+
+PAGES = {
+    "/terms": ("Terms of Service", "The terms for using Prop Grader by 1Time Esports: information only, 18+, billing through Whop.", TERMS),
+    "/privacy": ("Privacy Policy", "What Prop Grader by 1Time Esports collects, how it is used and your choices.", PRIVACY),
+    "/contact": ("Contact", "How to contact Prop Grader by 1Time Esports.", None),
+}
+
+
+def handles(path):
+    return path in PAGES
+
+
+def footer_links():
+    return '<a href="/terms">Terms</a><a href="/privacy">Privacy</a><a href="/contact">Contact</a>'
+
+
+def _origin():
+    try:
+        import seo
+        return seo.base()
+    except Exception:
+        return "https://propsgrader.com"
+
+
+def _body(path, origin):
+    title, desc, sections = PAGES[path]
+    esc = html.escape
+    out = []
+    if sections is None:
+        out.append(f"<h1>{esc(title)}</h1>{CONTACT_HTML}"
+                   '<p>To cancel, change or check a membership, use your Whop account. See also our <a href="/terms">Terms of '
+                   'Service</a> and <a href="/privacy">Privacy Policy</a>.</p>')
+    else:
+        out.append(f'<h1>{esc(title)}</h1><p class="upd">Last updated {UPDATED}</p>')
+        if path == "/terms":
+            out.append('<p class="box">Prop Grader gives information and model estimates, not betting advice, and no outcome is '
+                       'guaranteed. 18+ only (21+ where local law requires).</p>')
+        for i, (h, paras) in enumerate(sections, 1):
+            out.append(f'<h2 id="s{i}">{esc(h)}</h2>' + "".join(f"<p>{p}</p>" for p in paras))   # paragraphs: our own fixed copy
+        out.append(f'<h2 id="contact">Contact</h2>{CONTACT_HTML}')
+    url = origin + path
+    return ('<!doctype html><html lang="en"><head><meta charset="utf-8">'
+            '<meta name="viewport" content="width=device-width,initial-scale=1">'
+            f'<title>{esc(title)} | Prop Grader</title><meta name="description" content="{esc(desc)}">'
+            f'<link rel="canonical" href="{esc(url)}">'
+            '<link rel="icon" href="/favicon.ico" sizes="any"><link rel="apple-touch-icon" href="/apple-touch-icon.png">'
+            f'<style>{CSS}</style></head><body><a class="skip" href="#main">Skip to content</a><main id="main">'
+            '<header><a href="/">PROP <b>GRADER</b></a><nav aria-label="Site"><a href="/reviews">Reviews</a>'
+            '<a href="/auth/login">Sign in</a></nav></header>'
+            + "".join(out)
+            + f'<footer><nav aria-label="Footer">{footer_links()}<a href="/reviews">Reviews</a></nav><p>Prop Grader by 1Time '
+              f'Esports. Prop Grader gives chances, not certainties. Play only what you can afford to lose.</p><p>{AGE_LINE}</p>'
+              '</footer></main></body></html>').encode("utf-8")
+
+
+def page(path):
+    """The bytes for one legal page (one object per page and canonical origin)."""
+    key = (path, _origin())
+    hit = _CACHE.get(key)
+    if hit is None:
+        with _LOCK:
+            hit = _CACHE.get(key)
+            if hit is None:
+                if len(_CACHE) > 16:
+                    _CACHE.clear()
+                hit = _CACHE[key] = _body(path, key[1])
+    return hit
+
+
+def handle_get(h, path):
+    h._seo_index = True                                 # a public page: indexable on the canonical host, noindex elsewhere
+    return h.send_shared(("legal", path, _origin()), 200, page(path), "text/html; charset=utf-8",
+                         {"Cache-Control": "public, max-age=3600"}, keep=600)

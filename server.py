@@ -58,6 +58,7 @@ import whop_auth
 import plans                    # membership plans shown on the site (display only; access stays whop_auth)
 import reviews                  # member reviews (/reviews): its own SQLite file + photo store; never grades
 import ui_v3                    # v3 interface, SCOUT_UI_V3 / owner preview only (web/UI_V3.md); display only, off = nothing changes
+import legal                    # legal-1210: /terms /privacy /contact (static public pages, always on)
 import seo                      # seo-1210: robots / sitemap / icons / sport pages / X-Robots-Tag (SCOUT_SEO; off = nothing changes)
 import bo3
 import bo3_bridge
@@ -5627,6 +5628,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(200, web_file("icons/" + f), ct, {"Cache-Control": "public, max-age=604800"})
             if u.path == "/landing/og.png":                 # the link-preview image (original art, no numbers): public, cached like the screenshots
                 return self.send(200, web_file("landing/og.png"), "image/png", {"Cache-Control": "public, max-age=86400"})
+            if legal.handles(u.path):                       # legal-1210: /terms /privacy /contact, public on every host (no flag)
+                return legal.handle_get(self, u.path)
             if reviews.handles_get(u.path):                 # public like /record: served before the signed-out landing gate
                 return reviews.handle_get(self, sys.modules[__name__], u.path, q)
             if u.path in ('/record','/record.js','/api/record','/api/record/slips'):
