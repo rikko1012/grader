@@ -272,6 +272,11 @@ def launch_1210_on(env=None):
 # 1,500 s, archive-verify 1,732 s, grades-daily) then restarts first at every boot and is cut again: settle / model-forward
 # longest gap 117-152 min at 30-min deploys; (2) a short starved job first among the urgent ones - ~15 min earlier first
 # start, but the NFL board's longest gap +5-9 min on 4 of 5 seeds and 6 existing replay pins broken.
+# Re-replayed on the PR211 table (45df96bf: incremental results-ledger, archive-verify --fresh-for-s; WARM = verify 10 s /
+# ledger 120 s, COLD = verify 1,732 s at every boot / ledger 1,200 s every run), deploys every 30 / 40 / 45 min, 3 seeds,
+# 45df96bf -> this: history first start never / 37-44 min -> 37-88 (warm), never -> 47-98 (cold); settle longest gap
+# 30-46 -> 42-56 (warm) / 41-75 (cold), model-forward 30-46 -> 36-50 / 45-65, board builds <= 23 -> <= 27 / <= 35,
+# collectors <= 25 -> <= 36 / <= 35. Incident (one deploy at 68 min), cold: 147-157 -> 76.5-78 min; warm: 37-44 both.
 # The Scheduler only uses the file when given a runs_path (the service); the replays in sched_sim pass none, and inside
 # one process the anchor is never read - so every existing replay is unchanged with the flag on (pinned against
 # 2c91f192). NOT changed: capacity - without restarts history still runs only through the starve rule (about every

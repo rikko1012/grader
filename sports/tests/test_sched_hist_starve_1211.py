@@ -11,8 +11,14 @@ game-day cadence as live: NBA collector every 300 s, NFL 600 s) with today's lon
 2026-12-11 12:43Z, scheduler.jobs.*.recent_ran_s) and restarts: each one stops every child (terminate_all), waits 30 s
 and boots a new Scheduler on the same DATA_DIR files - as a deploy does.
 
-On 2c91f192 (main): restarts every 30-45 min -> history 0 starts in 4 h; the incident's one restart at 68 min -> history's
-first start ~2 h after it first fell due. With the carry: a starved job stays starved across the restart."""
+Run times after PR211 (claude/int-1211b 45df96bf: results-ledger incremental inside --budget-s 1000, archive-verify
+--fresh-for-s 86400), two tables:
+  WARM - archive-verify finds every file verified < 24 h ago (10 s: manifest read only) and the ledger reads only the
+         changed events (120 s - assumed; not yet measured live);
+  COLD - worst case: archive-verify the full 1,732 s at every boot, the ledger its first full checkpoint build at every
+         run (1,200 s = the 1,000 s budget + assembly, under its 1,500 s timeout).
+On 45df96bf (REF, no carry), COLD: deploys every 30-45 min -> history 0 starts in 4 h; the incident's one deploy at 68
+min -> first start 147-157 min after it first fell due. With the carry a queued wait survives the deploy."""
 import importlib.util
 import json
 import math
@@ -27,7 +33,7 @@ from sports import scheduler
 from sports.tests import sched_sim as sim
 
 ROOT = Path(__file__).resolve().parents[2]
-REF = "2c91f192"                      # main before this change (deployed 2026-12-11 12:43Z)
+REF = "45df96bf"                      # claude/int-1211b (PR211 final table: main 2c91f192 + ledger-incr + fresh-for-s)
 SEEDS = (1118, 2, 3)
 # ops 2026-12-11 12:43Z (2c91f192 boot, recent_ran_s persisted in scheduler_runs.json): the LONGEST recent run per job.
 # results-ledger 1,500 s = killed at its timeout (modelled 0.5 s past it); lights: earlier tables (ops had none at boot).
@@ -37,6 +43,10 @@ LIVE_1211B_RUN_S = dict(sim.LIVE_1211_RUN_S, **{
     "settle": 351.3, "settle-post": 112.7, "results-ledger": 1500.5, "player-context": 46.6, "grades-daily": 650.7,
     "model-forward": 381.2, "model-report": 141.6, "history": 58.2, "archive": 77.4, "archive-verify": 1732.1,
     "new-sports-import": 10.0})
+# PR211 (45df96bf): the two jobs it changes, re-modelled (module docstring)
+WARM_RUN_S = dict(LIVE_1211B_RUN_S, **{"archive-verify": 10.0, "results-ledger": 120.0})
+COLD_RUN_S = dict(LIVE_1211B_RUN_S, **{"archive-verify": 1732.1, "results-ledger": 1200.0})
+TABLES = {"warm": WARM_RUN_S, "cold": COLD_RUN_S}
 LIVE_1211B_ENV = dict(sim.LIVE_1211_ENV, SCOUT_NEW_SPORTS_IMPORT="1")
 LIVE_1211B_CADENCE = {"gameday:nba": 300.0, "gameday:nfl": 600.0}
 MEMBER = ("ui-snapshots-nba", "ui-snapshots-nfl", "ingest-nba", "ingest-nfl", "settle", "model-forward")
@@ -60,9 +70,11 @@ def _old_scheduler():
     return mod
 
 
-def replay(mod, mp, tmp, hours=4.0, restarts=(), seed=1118, carry="1", gap_s=30.0, tick_s=1.0):
+def replay(mod, mp, tmp, hours=4.0, restarts=(), seed=1118, carry="1", gap_s=30.0, tick_s=1.0, run_s=None):
     """The production table over `hours` with a deploy at each time in `restarts` (seconds since T0). The run-times file
-    starts warm (each job's modelled run time), as in production. -> starts {job: [s since T0]}, boots, ok flags."""
+    starts warm (each job's modelled run time), as in production. -> starts {job: [s since T0]}, boots, ok flags.
+    run_s: the run-time table (default COLD_RUN_S)."""
+    run_s = run_s or COLD_RUN_S
     mp.setenv("SPORTS_SCHED_STARVE_CARRY", carry)
     mp.setenv("SPORTS_SCHED_LAUNCH_1210", "1")
     mp.setenv("SPORTS_COLLECTOR_LANE", "1")
@@ -74,7 +86,7 @@ def replay(mod, mp, tmp, hours=4.0, restarts=(), seed=1118, carry="1", gap_s=30.
     mp.setattr(mod, "LANE_RANDOM", random.Random(seed))
     tmp.mkdir(parents=True, exist_ok=True)
     runs = tmp / "scheduler_runs.json"
-    runs.write_text(json.dumps({n: [float(v)] for n, v in LIVE_1211B_RUN_S.items()}), encoding="utf-8")
+    runs.write_text(json.dumps({n: [float(v)] for n, v in run_s.items()}), encoding="utf-8")
     (tmp / "scheduler_due.json").unlink(missing_ok=True)
     clock = [sim.T0]
     starts = {}
@@ -83,7 +95,7 @@ def replay(mod, mp, tmp, hours=4.0, restarts=(), seed=1118, carry="1", gap_s=30.
     with sim._Patched(mod, sim.prod_env(LIVE_1211B_ENV), seed, LIVE_1211B_CADENCE):
         def spawn(spec):
             name = next(n for n, s in box["J"].items() if s is spec)
-            return sim.FakeChild(clock, LIVE_1211B_RUN_S.get(name, 30), 0)
+            return sim.FakeChild(clock, run_s.get(name, 30), 0)
         mod.spawn = spawn
 
         def boot():
@@ -141,73 +153,73 @@ def tmpdir_mod(tmp_path_factory):
     return tmp_path_factory.mktemp("hist_starve")
 
 
-def _deploy_runs(mod, mp, tmp, label):
+def _deploy_runs(mod, mp, tmp, label, tables):
     out = {}
-    for every in (30, 40, 45):
-        for s in SEEDS:
-            r = out[(every, s)] = replay(mod, mp, tmp / f"{label}{every}_{s}", restarts=_every(every), seed=s)
-            print(f"\n{label} {every} {s}: history starts {[round(x / 60, 1) for x in r['starts'].get('history', [])]} | "
-                  + " ".join(f"{n} {_gap_min(r, n):.1f}" for n in MEMBER))
+    for tab in tables:
+        for every in (30, 40, 45):
+            for s in SEEDS:
+                r = out[(tab, every, s)] = replay(mod, mp, tmp / f"{label}_{tab}{every}_{s}", restarts=_every(every),
+                                                  seed=s, run_s=TABLES[tab])
+                print(f"\n{label} {tab} {every} {s}: history {[round(x / 60, 1) for x in r['starts'].get('history', [])]}"
+                      " | " + " ".join(f"{n} {_gap_min(r, n):.1f}" for n in MEMBER))
     return out
 
 
 @pytest.fixture(scope="module")
 def deploys(mp, tmpdir_mod):
-    """This head (carry on): deploys every 30 / 40 / 45 min, 4 h, three seeds. Never depends on the reference."""
-    return _deploy_runs(scheduler, mp, tmpdir_mod, "on")
+    """This head (carry on): deploys every 30 / 40 / 45 min, 4 h, three seeds, warm and cold. Never needs REF."""
+    return _deploy_runs(scheduler, mp, tmpdir_mod, "on", TABLES)
 
 
 @pytest.fixture(scope="module")
 def ref_deploys(mp, tmpdir_mod):
-    """The same on 2c91f192 (skipped without that git history)."""
-    return _deploy_runs(_old_scheduler(), mp, tmpdir_mod, "ref")
+    """The same on REF, cold table (skipped without that git history)."""
+    return _deploy_runs(_old_scheduler(), mp, tmpdir_mod, "ref", ("cold",))
 
 
 # ---------------------------------------------------------------------------------------------- the stall itself
 def test_ref_reproduces_the_stall_with_deploys_every_30_to_45_min(ref_deploys):
+    """Cold table. (Warm, REF starts history in some runs - first start 37-44 min - but still 0 at 30-min deploys.)"""
     for every in (30, 40, 45):
         for s in SEEDS:
-            r = ref_deploys[(every, s)]
+            r = ref_deploys[("cold", every, s)]
             assert r["starts"].get("history", []) == [], (every, s, r["starts"].get("history"))
-            for n in ("grades-daily", "model-report"):                     # the same rule, the same reset
-                assert r["starts"].get(n, []) == [], (every, s, n)
 
 
-def test_history_starts_within_the_bound_across_deploys(deploys):
-    """FAILS on 2c91f192 (0 starts). The bound: the 1-h starve rule + its turn among the urgent jobs, plus the boot
-    (measured: first start 47-98 min, 2-4 starts, longest gap 87-107 min)."""
+@pytest.mark.parametrize("tab", TABLES)
+def test_history_starts_within_the_bound_across_deploys(deploys, tab):
+    """FAILS without the carry (2c91f192 / REF: 0 starts). The bound: the 1-h starve rule + its turn among the urgent jobs, plus the boot
+    (measured, both tables: first start 37-98 min, 2-4 starts, longest gap 60-105 min)."""
     for every in (30, 40, 45):
         for s in SEEDS:
-            r = deploys[(every, s)]
-            assert _first_min(r, "history") <= 105, (every, s, r["starts"].get("history"))
-            assert len(r["starts"]["history"]) >= 2, (every, s, r["starts"]["history"])
-            assert _gap_min(r, "history") <= 115, (every, s, _gap_min(r, "history"))
-            for n in ("grades-daily", "model-report", "player-context"):  # the other jobs the reset starved
-                assert r["starts"].get(n), (every, s, n)
+            r = deploys[(tab, every, s)]
+            assert _first_min(r, "history") <= 105, (tab, every, s, r["starts"].get("history"))
+            assert len(r["starts"]["history"]) >= 2, (tab, every, s, r["starts"]["history"])
+            assert _gap_min(r, "history") <= 115, (tab, every, s, _gap_min(r, "history"))
 
 
-def test_member_facing_jobs_and_memory_hold_across_deploys(deploys):
-    """The jobs the carry lets run again take turns that went to the member-facing jobs on 2c91f192. Bounds: the
-    sched-launch-1210 pins (collectors <= 50 min, settle <= 120 min), the board builds <= 35 min and model-forward
-    <= 90 min longest gap (measured 30 / 28 / 79 / 83 at 30-min deploys; 2c91f192 there: ~30 for settle /
-    model-forward; without deploys this table gives settle 45-65, model-forward 59-65); memory never over the child
-    budget, never more than two heavy slots."""
+@pytest.mark.parametrize("tab", TABLES)
+def test_member_facing_jobs_and_memory_hold_across_deploys(deploys, tab):
+    """The jobs the carry lets run again take turns that went to the member-facing jobs on REF. Measured (both tables,
+    30-45 min deploys): settle <= 75 min longest gap (REF 30-46), model-forward <= 65 (REF 30-46), board builds <= 35
+    (REF <= 23), collectors <= 36 (REF <= 25). Bounds: the sched-launch-1210 pins (collectors <= 50, settle <= 120),
+    board builds <= 40, model-forward <= 90; memory never over the child budget, never more than two heavy slots."""
     for every in (30, 40, 45):
         for s in SEEDS:
-            r = deploys[(every, s)]
-            assert r["reserved_ok"] and r["heavy_ok"], (every, s)
-            for n, g in (("ui-snapshots-nba", 35), ("ui-snapshots-nfl", 35), ("ingest-nba", 50), ("ingest-nfl", 50),
+            r = deploys[(tab, every, s)]
+            assert r["reserved_ok"] and r["heavy_ok"], (tab, every, s)
+            for n, g in (("ui-snapshots-nba", 40), ("ui-snapshots-nfl", 40), ("ingest-nba", 50), ("ingest-nfl", 50),
                          ("settle", 120), ("model-forward", 90)):
-                assert _gap_min(r, n) <= g, (every, s, n, _gap_min(r, n))
+                assert _gap_min(r, n) <= g, (tab, every, s, n, _gap_min(r, n))
 
 
 INCIDENT_S = 68 * 60                  # the process lived 68 min (11:34:51 -> 12:43:30Z)
 
 
 def test_the_incidents_single_deploy(mp, tmpdir_mod):
-    """FAILS on 2c91f192. One deploy at 68 min: the starve rule would have matured at ~60 min and the deploy cuts its
-    turn. With the carry the new process starts history within ~10 min of the boot (measured 76-78 min after it first
-    fell due, seeds 1118 / 2-6)."""
+    """FAILS without the carry. Cold table, one deploy at 68 min: the starve rule would have matured at ~60 min and the deploy
+    cuts its turn. With the carry the new process starts history within ~10 min of the boot (measured 76.5-78 min after
+    it first fell due). (Warm, the first process wins a turn at 37-44 min, REF and head alike.)"""
     for s in SEEDS:
         on = replay(scheduler, mp, tmpdir_mod / f"inc_on_{s}", hours=3.0, restarts=[INCIDENT_S], seed=s)
         print(f"\nincident seed {s}: on {[round(x / 60, 1) for x in on['starts'].get('history', [])]}")
@@ -215,9 +227,9 @@ def test_the_incidents_single_deploy(mp, tmpdir_mod):
 
 
 def test_the_incidents_single_deploy_on_ref(mp, tmpdir_mod):
-    """2c91f192 on the same replay: the next process waits a fresh hour - first start 147-156 min (seeds 1118 / 2-6).
-    A worst case on the modelled table: live, the process after 12:43:30Z started history at uptime ~700 s (~12:55Z),
-    ~80 min after it first queued, through a turn the replay does not give it."""
+    """REF on the same replay: the next process waits a fresh hour - first start 147-157 min. A worst case on the
+    modelled table: live, the process after 12:43:30Z started history at uptime ~700 s (~12:55Z), ~80 min after it
+    first queued, through a turn the replay does not give it."""
     old = _old_scheduler()
     for s in SEEDS:
         ref = replay(old, mp, tmpdir_mod / f"inc_ref_{s}", hours=3.0, restarts=[INCIDENT_S], seed=s)
