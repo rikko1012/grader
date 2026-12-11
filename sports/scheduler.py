@@ -556,7 +556,11 @@ def default_jobs():
         # keeps it off results-public (the other full-season build). Oldest league first, so a kill never starves one.
         # Admin-only file: hourly (the stall replays - test_sports_stall_1108 / test_sports_heavy_1118 - keep every
         # board-build / collector bound at prio 6 + 3,600 s; at 1,800 s one of them slides past its bound)
-        "results-ledger": dict(argv=_py("-m", "sports.worker", "results-ledger", *lg), every_s=3600,
+        # ledger-incr-1211 (live 2026-12-11: killed at 1,500 s, NBA alone 1,492.8 s, RSS 205 MB): INCREMENTAL now -
+        # only events whose settlements / forecasts changed are read again, inside --budget-s (assembly included),
+        # resumed by the next run; the file stays byte-identical to the full rebuild (`--full`, manual only)
+        "results-ledger": dict(argv=_py("-m", "sports.worker", "results-ledger", *lg, "--budget-s",
+                                        str(_env_num("SPORTS_RESULTS_LEDGER_BUDGET_S", 1000, int))), every_s=3600,
                                timeout_s=1500 if std else 1800, flag="SPORTS_INGEST", cap_mb=150, cls=HEAVY, prio=6,
                                locks=("results-ledger", "season-results"),
                                env={"SPORTS_WORKER_MAX_VM_MB": str(_env_num("SPORTS_JOB_SETTLE_VM_MB", 1280, int))}
@@ -632,7 +636,7 @@ def default_jobs():
                         flag="SPORTS_INGEST", cap_mb=200, cls=HEAVY, prio=6,
                         starve_after_s=ARCHIVE_STARVE_S,      # heavy-1118: not the global hour
                         locks=("canonical", "archive")),      # 140 MB (80k rows)
-        "archive-verify": dict(argv=_py("-m", "sports.archive", "verify"), every_s=86400, timeout_s=1800,
+        "archive-verify": dict(argv=_py("-m", "sports.archive", "verify", "--fresh-for-s", "86400"), every_s=86400, timeout_s=1800,
                                flag="SPORTS_INGEST", cap_mb=120, cls=HEAVY, prio=8, locks=("canonical", "archive")),
     }
     # Separate opt-in collectors and stores; never feed an existing sport's model.
