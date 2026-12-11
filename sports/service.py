@@ -298,6 +298,12 @@ ALERT_RULES = {                                         # sports/RUNBOOK.md sect
 def alerts(o):
     """-> [{"level": "page"|"warn", "code", "detail"}] from an ops() snapshot. Pure function (tested)."""
     out = []
+    new_history=o.get("new_sports_history")
+    if new_history and new_history.get("state") != "scheduled":
+        out.append({"level":"warn","code":"new_sports_history_attention",
+                    "detail":{"state":new_history.get("state"),"jobs":[
+                        {"sport":j["sport"],"kind":j["kind"],"state":j["state"],"last_error":j.get("last_error")}
+                        for j in new_history.get("jobs",[]) if j.get("state")!="scheduled"]}})
     ingest_on = o["flags"].get("SPORTS_INGEST")
     sched = o.get("scheduler") or {}
     jobs = sched.get("jobs") or {}
@@ -765,6 +771,10 @@ def ops():
 
 def ops_with_alerts():
     o = ops()
+    if os.environ.get("SCOUT_NEW_SPORTS_HISTORY", "0") == "1":
+        from .config import DATA_DIR
+        from .new_sports.automatic import status as new_sports_status
+        o["new_sports_history"] = new_sports_status(DATA_DIR / "new_sports")
     o["alerts"] = alerts(o)
     return o
 

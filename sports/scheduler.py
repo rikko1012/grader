@@ -579,6 +579,14 @@ def default_jobs():
         J[f"{sport}-learning"] = dict(argv=_py("-m", "sports.expansion_learning", sport), every_s=180,
             timeout_s=45, flag=f"SCOUT_{sport.upper()}_ENABLED", cap_mb=100, cls=LIGHT, prio=8,
             locks=(f"{sport}-history",f"{sport}-learning"), serial_group=f"expansion:{sport}")
+    # Opt-in while the new coverage is verified. No change to the existing job
+    # table when off. A single bounded child shares the normal memory admission;
+    # it never bypasses the collector lane or an exclusive model job.
+    if os.environ.get("SCOUT_NEW_SPORTS_HISTORY", "0") == "1":
+        J["new-sports-history"] = dict(
+            argv=_py("-m", "sports.new_sports.automatic"), every_s=60,
+            timeout_s=180, flag="SCOUT_NEW_SPORTS_HISTORY", cap_mb=100,
+            cls=LIGHT, prio=7, locks=("new-sports-history",))
     scale, two = cap_scale(), max_heavy() >= 2
     for name, spec in J.items():
         key = "SPORTS_JOB_" + name.upper().replace("-", "_")

@@ -1,0 +1,135 @@
+"""Bounded new-sport collection CLI. Separate per-sport research stores, no grades.
+
+python -m sports.new_sports.collect --sport nhl --date 2026-12-10 --root PATH
+At most 1 index + 8 detail requests, rate limited, no browser or proxy required.
+"""
+import argparse
+import json
+import time
+from datetime import date,datetime,timezone
+from pathlib import Path
+from urllib.parse import urljoin
+
+from . import history,store
+from .catalog import NEW_SPORTS
+
+ESPN={'wnba':'basketball/wnba','cbb':'basketball/mens-college-basketball','cfb':'football/college-football'}
+
+
+class Client:
+    def __init__(self, budget=9):
+        self.remaining=budget
+        self.last=0
+
+    def get(self,url):
+        import requests
+        if self.remaining<=0:
+            raise RuntimeError('request budget exhausted')
+        self.remaining-=1
+        time.sleep(max(0,1.0-(time.monotonic()-self.last)))
+        self.last=time.monotonic()
+        with requests.get(url,timeout=(5,20),stream=True,headers={'User-Agent':'PropGrader research collector/1.0'}) as r:
+            r.raise_for_status()  # 403/429 stop; never rotate IPs or retry blocked requests
+            parts=[];size=0
+            for part in r.iter_content(65536):
+                size+=len(part)
+                if size>2_000_000:
+                    raise ValueError('source response exceeds 2 MB')
+                parts.append(part)
+        return b''.join(parts).decode('utf-8')
+
+
+def targets(sport, day, client):
+    """Yield completed detail targets. IDs come from returned indexes, never names."""
+    if sport in ESPN:
+        base='https://site.api.espn.com/apis/site/v2/sports/'+ESPN[sport]
+        groups='&groups=80' if sport=='cfb' else '&groups=50' if sport=='cbb' else ''
+        d=json.loads(client.get(f'{base}/scoreboard?dates={day:%Y%m%d}&limit=500{groups}'))
+        if not isinstance(d.get('events'),list):raise ValueError('ESPN event index missing')
+        return [(f'{base}/summary?event={e["id"]}',e) for e in d.get('events',[]) if e.get('status',{}).get('type',{}).get('completed')]
+    if sport=='mlb':
+        d=json.loads(client.get(f'https://statsapi.mlb.com/api/v1/schedule?sportId=1&date={day}'))
+        if not isinstance(d.get('dates'),list):raise ValueError('MLB date index missing')
+        return [(f'https://statsapi.mlb.com/api/v1/game/{e["gamePk"]}/boxscore',e) for x in d.get('dates',[]) for e in x.get('games',[])
+                if e.get('status',{}).get('abstractGameState')=='Final']
+    if sport=='nhl':
+        d=json.loads(client.get(f'https://api-web.nhle.com/v1/score/{day}'))
+        if not isinstance(d.get('games'),list):raise ValueError('NHL game index missing')
+        return [(f'https://api-web.nhle.com/v1/gamecenter/{e["id"]}/boxscore',e) for e in d.get('games',[]) if e.get('gameState') in ('FINAL','OFF')]
+    if sport=='valorant':
+        from bs4 import BeautifulSoup
+        s=BeautifulSoup(client.get('https://www.vlr.gg/matches/results'),'html.parser')
+        out={}
+        for a in s.select('a.match-item[href]'):
+            href=a['href'];mid=href.split('/')[1]
+            if mid.isdigit():
+                out[mid]=(urljoin('https://www.vlr.gg',href),{'id':mid})
+        if not out:raise ValueError('Valorant result index missing')
+        return list(out.values())
+    if sport=='cod':
+        p=history.cod_page(client.get('https://breakingpoint.gg/stats'))
+        out={};found=False
+        for q in p.get('trpcState',{}).get('json',{}).get('queries',[]):
+            if q.get('queryKey',[[]])[0][-1:]!=['fetchCompletedMatches']:
+                continue
+            found=True
+            for m in q.get('state',{}).get('data') or []:
+                if str(m.get('id','')).isdigit() and m.get('status')=='complete':
+                    out[str(m['id'])]=(f'https://breakingpoint.gg/match/{m["id"]}',m)
+        if not found:raise ValueError('CoD result index missing')
+        return list(out.values())
+    raise ValueError('unsupported sport')
+
+
+def collect(sport, day, root, max_details=8, client=None):
+    if sport not in NEW_SPORTS or not 1<=max_details<=8:
+        raise ValueError('unsupported sport or request budget')
+    client=client or Client(max_details+1)
+    path=Path(root)/sport/'history.db'
+    todo=targets(sport,day,client)
+    report={'sport':sport,'date':str(day),'found':len(todo),'fetched':0,'new_rows':0,'errors':[]}
+    # Rotate within a day's slate so bounded runs do not starve later games.
+    # One cursor per day: alternating current slates and backfill must not reset
+    # each other's progress. Recent esports indexes are not historical day APIs.
+    cursor=path.parent/'cursors'/(('recent' if sport in ('cod','valorant') else str(day))+'.json');offset=0
+    if cursor.exists():
+        c=json.loads(cursor.read_text());offset=int(c.get('offset',0))
+    offset=offset%max(1,len(todo))
+    picked=(todo[offset:]+todo[:offset])[:max_details]
+    cursor.parent.mkdir(parents=True,exist_ok=True)
+    for url,event in picked:
+        raw=client.get(url)
+        at=datetime.now(timezone.utc).isoformat()
+        if sport in ESPN:rows=history.espn_box(json.loads(raw),sport,at)
+        elif sport=='mlb':rows=history.mlb_box(json.loads(raw),event['gamePk'],event['gameDate'],at,completed=True)
+        elif sport=='nhl':rows=history.nhl_box(json.loads(raw),at)
+        elif sport=='valorant':rows=history.vlr_match(raw,str(event['id']),at)
+        else:rows=history.cod_match(raw,at)
+        report['new_rows']+=store.append(path,rows)
+        source_event=event.get('id',event.get('gamePk'))
+        store.coverage(path,source_event,at,len(rows))
+        if not rows:
+            # Forfeits and low-tier matches sometimes have no player box score.
+            # Record the gap and continue; one missing match must not starve an
+            # entire sport. The next slate/correction sweep retries the page.
+            report['errors'].append({'event':str(source_event),'reason':'completed_event_without_stats'})
+        report['fetched']+=1
+        # Save after EACH durable event. A later failure or killed worker resumes
+        # here; append-only content hashes make a crash before this write harmless.
+        next_offset=(offset+report['fetched'])%max(1,len(todo))
+        tmp=cursor.with_suffix('.tmp')
+        tmp.write_text(json.dumps({'date':str(day),'offset':next_offset}))
+        tmp.replace(cursor)
+    report['cycle_complete']=not todo or offset+report['fetched']>=len(todo)
+    return report
+
+
+def main():
+    p=argparse.ArgumentParser();p.add_argument('--sport',choices=NEW_SPORTS,required=True)
+    p.add_argument('--date',type=date.fromisoformat,required=True);p.add_argument('--root',type=Path,required=True)
+    p.add_argument('--max-details',type=int,default=8);a=p.parse_args()
+    print(json.dumps(collect(a.sport,a.date,a.root,a.max_details),sort_keys=True))
+
+
+if __name__=='__main__':
+    main()

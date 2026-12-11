@@ -1,0 +1,70 @@
+"""Player-card research from exact historical observations; never a grade fallback."""
+from statistics import mean, median
+from datetime import datetime
+from .catalog import CATALOG
+from .history import number,selected_series
+
+MARKETS = {
+ 'mlb': {'hits':('hits',),'total_bases':('total_bases',),'home_runs':('home_runs',),'runs':('runs',),
+         'rbi':('rbi',),'hits_runs_rbi':('hits','runs','rbi'),'stolen_bases':('stolen_bases',),
+         'pitcher_strikeouts':('pitcher_strikeouts',),'pitcher_outs':('pitcher_outs',),
+         'earned_runs':('earned_runs',),'hits_allowed':('hits_allowed',),'walks_allowed':('walks_allowed',)},
+ 'nhl': {k:(k,) for k in ('goals','assists','points','shots_on_goal','blocked_shots','hits','saves','goals_allowed','penalty_minutes')},
+ 'valorant': {k:(k,) for k in ('kills','deaths','assists','first_kills','first_deaths')},
+ 'cod': {k:(k,) for k in ('kills','deaths','assists','damage','hill_time','first_blood_count')},
+}
+for sport in ('wnba','cbb'):
+    MARKETS[sport]={'points':('pts',),'rebounds':('reb',),'assists':('ast',),'threes':('fg3m',),
+                   'pra':('pts','reb','ast'),'pr':('pts','reb'),'pa':('pts','ast'),'ra':('reb','ast'),
+                   'steals':('stl',),'blocks':('blk',),'stocks':('stl','blk'),'turnovers':('tov',)}
+MARKETS['cfb']={k:(k,) for k in ('pass_yds','pass_att','pass_cmp','pass_td','pass_int','rush_yds','rush_att','rec','rec_yds','targets')}
+MARKETS['cfb'].update(rush_rec_yds=('rush_yds','rec_yds'),pass_rush_yds=('pass_yds','rush_yds'))
+
+
+def card(rows, sport, player_id, market, line, scope='full_game', positions=None, *, before):
+    """A line-specific log, actual denominators and data provenance for the existing card.
+
+    before is the prop's start time. Current research can use records collected later
+    than their games; backtesting must additionally enforce known_at separately.
+    """
+    if sport not in MARKETS or market not in MARKETS[sport] or number(line) is None:
+        raise ValueError('unsupported research market or line')
+    line = number(line)
+    cutoff=datetime.fromisoformat(before.replace('Z','+00:00'))
+    if cutoff.tzinfo is None:raise ValueError('timezone required')
+    # Resolve revisions before filtering stat availability: a correction may remove
+    # a previously supplied stat. Do not resurrect the superseded value.
+    revisions={}
+    for r in rows:
+        if r['sport']!=sport or r['player_id']!=player_id:continue
+        if datetime.fromisoformat(r['start'].replace('Z','+00:00'))>=cutoff:continue
+        key=(r['event_id'],r['scope'])
+        old=revisions.get(key)
+        if old is None or datetime.fromisoformat(r['known_at'].replace('Z','+00:00')) >= datetime.fromisoformat(old['known_at'].replace('Z','+00:00')):
+            revisions[key]=r
+    selected=[]
+    for r in revisions.values():
+        vals=[r['stats'].get(k) for k in MARKETS[sport][market]]
+        if any(number(v) is None for v in vals):continue
+        selected.append({**r,'stats':{**r['stats'],'_target':sum(vals)}})
+    if positions is not None:
+        if sport not in ('valorant','cod'):raise ValueError('maps only apply to esports')
+        games=selected_series(selected,player_id,positions,'_target')
+    else:
+        games=[{'event_id':r['event_id'],'start':r['start'],'opponent':r['opponent'],
+                'value':r['stats']['_target'],'known_at':r['known_at'],'context':r['context']} for r in selected if r['scope']==scope]
+        # Latest correction wins; this also protects callers that pass raw revision rows.
+        latest={}
+        for g in games:
+            if g['event_id'] not in latest or latest[g['event_id']]['known_at']<g['known_at']:latest[g['event_id']]=g
+        games=sorted(latest.values(),key=lambda g:g['start'],reverse=True)
+    def tally(n):
+        w=games[:n]
+        return {'n':len(w),'over':sum(g['value']>line for g in w),'under':sum(g['value']<line for g in w),
+                'push':sum(g['value']==line for g in w)}
+    values=[g['value'] for g in games[:10]]
+    return {'sport':sport,'player_id':player_id,'market':market,'line':line,'scope':scope,'positions':positions,
+            'games':games[:200],'windows':{f'l{n}':tally(n) for n in (5,10,20)},
+            'average':mean(values) if values else None,'median':median(values) if values else None,
+            'context_panels':list(CATALOG[sport].card),'history_through':games[0]['start'] if games else None,
+            'probability':None,'grade':None,'basis':'past results at the selected line'}

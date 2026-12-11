@@ -1,0 +1,235 @@
+"""Pure source parsers for new-sport research. Missing fields are never zero-filled.
+
+Map observations retain map position, source ID and patch. Series aggregation only
+uses the requested positions, never the all-map total alongside individual maps.
+"""
+import json
+import math
+import re
+from datetime import datetime, timezone
+
+
+def number(value):
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        n = float(str(value).strip().replace('%', ''))
+        return n if math.isfinite(n) else None
+    except (TypeError, ValueError):
+        return None
+
+
+def minutes(value):
+    if not isinstance(value, str) or ':' not in value:
+        return number(value)
+    a, b = value.split(':', 1)
+    a, b = number(a), number(b)
+    return a + b/60 if a is not None and b is not None and a >= 0 and 0 <= b < 60 else None
+
+
+def _row(sport, source, event, player, name, team, opponent, start, observed_at, stats, **context):
+    if not all((event, player, start, observed_at)):
+        raise ValueError('missing source identity or time')
+    return dict(sport=sport, source=source, event_id=f'{sport}:{source}:{event}',
+                player_id=f'{sport}:{source}:{player}', name=name, team=team, opponent=opponent,
+                start=start, observed_at=observed_at, known_at=observed_at,
+                scope=context.pop('scope', 'full_game'), stats={k:v for k,v in stats.items() if v is not None},
+                context=context)
+
+
+def mlb_box(body, event, start, observed_at, *, completed):
+    if not completed:
+        return []
+    out = []
+    fields = {'batting': {'hits':'hits','totalBases':'total_bases','runs':'runs','rbi':'rbi',
+                         'homeRuns':'home_runs','stolenBases':'stolen_bases','strikeOuts':'batter_strikeouts',
+                         'baseOnBalls':'batter_walks','plateAppearances':'plate_appearances','atBats':'at_bats'},
+              'pitching': {'strikeOuts':'pitcher_strikeouts','outs':'pitcher_outs','hits':'hits_allowed',
+                          'earnedRuns':'earned_runs','baseOnBalls':'walks_allowed','numberOfPitches':'pitch_count',
+                          'battersFaced':'batters_faced'}}
+    for side, other in (('home','away'),('away','home')):
+        t = body.get('teams', {}).get(side, {})
+        opponent = body.get('teams', {}).get(other, {}).get('team', {}).get('id')
+        for p in t.get('players', {}).values():
+            stats = {}
+            for group, mapping in fields.items():
+                for src, dest in mapping.items():
+                    stats[dest] = number((p.get('stats', {}).get(group) or {}).get(src))
+            # MLB innings are base-three outs notation: 5.2 means 17 outs, never 5.2 * 3.
+            innings = (p.get('stats', {}).get('pitching') or {}).get('inningsPitched')
+            if stats.get('pitcher_outs') is None and isinstance(innings, str) and re.fullmatch(r'\d+\.[012]', innings):
+                a,b = innings.split('.'); stats['pitcher_outs'] = int(a)*3+int(b)
+            if not any(v is not None for v in stats.values()):
+                continue  # roster-only entries do not establish participation
+            out.append(_row('mlb','mlb',event,p['person']['id'],p['person'].get('fullName'),t['team']['id'],
+                opponent,start,observed_at,stats,position=p.get('position',{}).get('abbreviation'),
+                batting_order=p.get('battingOrder'),home=side=='home',completed=True))
+    return out
+
+
+def nhl_box(body, observed_at):
+    if body.get('gameState') not in ('FINAL','OFF'):
+        return []
+    out = []
+    mapping = {'goals':'goals','assists':'assists','points':'points','sog':'shots_on_goal','hits':'hits',
+               'blockedShots':'blocked_shots','pim':'penalty_minutes','saves':'saves',
+               'goalsAgainst':'goals_allowed','shotsAgainst':'shots_against','powerPlayGoals':'pp_goals'}
+    for side, other in (('homeTeam','awayTeam'),('awayTeam','homeTeam')):
+        for group, players in body.get('playerByGameStats', {}).get(side, {}).items():
+            if group not in ('forwards','defense','goalies'):
+                continue
+            for p in players:
+                stats = {dest:number(p.get(src)) for src,dest in mapping.items()}
+                stats['minutes'] = minutes(p.get('toi'))
+                if stats['minutes'] is None or stats['minutes'] <= 0:
+                    continue  # dressed backup goalies are not zero-save appearances
+                out.append(_row('nhl','nhl',body['id'],p['playerId'],p.get('name',{}).get('default'),
+                    body[side]['id'],body[other]['id'],body['startTimeUTC'],observed_at,stats,
+                    position=p.get('position'),role='goalie' if group=='goalies' else 'skater',
+                    home=side=='homeTeam',season=body.get('season'),completed=True))
+    return out
+
+
+def espn_box(body, sport, observed_at):
+    from .. import espn, markets
+    if sport not in ('wnba','cbb','cfb'):
+        raise ValueError('not an expansion ESPN sport')
+    family = 'football' if sport=='cfb' else 'basketball'
+    parsed = espn.parse_summary(body, family)
+    if not parsed['completed']:
+        return []
+    comp = body['header']['competitions'][0]
+    teams = [x.get('team',{}).get('abbreviation') for x in comp.get('competitors',[])]
+    out = []
+    explicit = {}
+    for team in body.get('boxscore',{}).get('players',[]):
+        for group in team.get('statistics',[]):
+            cols = group.get('keys') or group.get('names') or group.get('labels') or []
+            for athlete in group.get('athletes',[]):
+                explicit.setdefault(athlete.get('athlete',{}).get('id'),{}).update(
+                    markets.espn_parts(cols,athlete.get('stats'),group.get('name')))
+    for players in parsed['players'].values():
+        for p in players:
+            if not p['played'] or not explicit.get(p['id']):
+                continue
+            out.append(_row(sport,'espn',comp['id'],p['id'],p['name'],p['team'],
+                next((x for x in teams if x != p['team']),None),parsed['start'],observed_at,explicit.get(p['id'],{}),completed=True))
+    return out
+
+
+def vlr_match(html, match_id, observed_at):
+    from bs4 import BeautifulSoup
+    soup = BeautifulSoup(html,'html.parser')
+    date = soup.select_one('.match-header-date [data-utc-ts]')
+    status = soup.select_one('.match-header-vs-note')
+    if not date or not status or 'final' not in status.get_text(' ',strip=True).lower():
+        return []
+    start = datetime.strptime(date['data-utc-ts'],'%Y-%m-%d %H:%M:%S').replace(tzinfo=timezone.utc).isoformat()
+    header = soup.select_one('.match-header-date').get_text(' ',strip=True)
+    patch = re.search(r'Patch\s+([\d.]+)',header)
+    out, position = [], 0
+    fields = {'kills':'kills','deaths':'deaths','assists':'assists','acs':'acs','adr':'adr',
+              'kast':'kast_pct','hsp':'headshot_pct','fb':'first_kills','fd':'first_deaths','rating2':'rating'}
+    for game in soup.select('.vm-stats-game'):
+        gid = game.get('data-game-id')
+        if not gid or gid == 'all':
+            continue
+        position += 1
+        map_node = game.select_one('.map')
+        map_name = map_node.get_text(' ',strip=True).replace('PICK','').strip() if map_node else None
+        scores = [number(x.get_text(strip=True)) for x in game.select('.vm-stats-game-header .score')]
+        rounds = sum(scores) if len(scores)==2 and None not in scores else None
+        rows = game.select('.ovw-row')
+        teams = {x.get_text(strip=True) for x in game.select('.ovw-player-tag')}
+        for r in rows:
+            player = r.select_one('a[href^="/player/"]')
+            if not player:
+                continue
+            pid = re.match(r'/player/(\d+)',player['href'])
+            if not pid:
+                continue
+            name = r.select_one('.ovw-player-name'); team = r.select_one('.ovw-player-tag')
+            team = team.get_text(strip=True) if team else None
+            stats = {}
+            for src,dest in fields.items():
+                n = r.select_one(f'[data-col="{src}"] .mod-both')
+                stats[dest] = number(n.get_text(strip=True)) if n else None
+            if stats.get('kills') is None or rounds is None or rounds <= 0:
+                continue
+            stats['rounds'] = rounds
+            stats['kills_per_round'] = stats['kills']/rounds
+            agents = [x.get('alt') for x in r.select('.mod-agents img')]
+            out.append(_row('valorant','vlr',match_id,pid[1],name.get_text(strip=True) if name else None,
+                team,next((x for x in teams if x!=team),None),start,observed_at,stats,
+                scope=f'map{position}',map_id=gid,map_name=map_name,map_position=position,
+                agents=agents,patch=patch[1] if patch else None,completed=True))
+    return out
+
+
+def cod_page(html):
+    """Public server-rendered state only; no private API, auth or inferred endpoints."""
+    from bs4 import BeautifulSoup
+    node = BeautifulSoup(html,'html.parser').select_one('script#__NEXT_DATA__')
+    if not node:
+        raise ValueError('Breaking Point did not return its public page data')
+    return json.loads(node.string or node.get_text())['props']['pageProps']
+
+
+def cod_match(html, observed_at):
+    page = cod_page(html)
+    match = page.get('initialMatchState') or {}
+    if match.get('status') != 'complete':
+        return []
+    out = []
+    for game in match.get('games',[]):
+        pos = game.get('game_num')
+        if not isinstance(pos,int) or pos<1 or not game.get('winner_id'):
+            continue
+        mode = game.get('modes',{}).get('name')
+        for p in game.get('player_stats',[]):
+            if p.get('deleted_at') or p.get('match_id') != match['id'] or p.get('game_id') != game['id']:
+                continue
+            if p.get('team_id') not in (match['team_1_id'],match['team_2_id']):
+                continue
+            fields = ('kills','deaths','assists','damage','hill_time','first_blood_count','first_death_count','snd_rounds')
+            stats = {k:number(p.get(k)) for k in fields}
+            if stats['kills'] is None:
+                continue
+            m,s = number(game.get('gametime_min')),number(game.get('gametime_sec'))
+            stats['minutes'] = m+s/60 if m is not None and s is not None and m>=0 and 0<=s<60 else None
+            if mode == 'Search & Destroy':
+                scores = [number(game.get('team_1_score')),number(game.get('team_2_score'))]
+                stats['rounds'] = sum(scores) if None not in scores else None
+                if stats.get('rounds') and stats['rounds']>0:
+                    stats['kills_per_round'] = stats['kills']/stats['rounds']
+            elif stats['minutes'] and stats['minutes']>0:
+                stats['kills_per_10_minutes'] = stats['kills']/stats['minutes']*10
+            opponent = match['team_2_id'] if p['team_id']==match['team_1_id'] else match['team_1_id']
+            out.append(_row('cod','breakingpoint',match['id'],p['player_id'],p.get('player_tag'),p['team_id'],
+                opponent,match['datetime'],observed_at,stats,scope=f'map{pos}',map_position=pos,
+                map_id=game['map_id'],map_name=game.get('maps',{}).get('name'),mode=mode,
+                mode_id=game.get('mode_id'),season=p.get('season_id'),event_type=p.get('event_type'),
+                best_of=match.get('best_of'),completed=True))
+    return out
+
+
+def selected_series(rows, player_id, positions, stat):
+    """Exact map-position totals; incomplete or duplicated maps cannot become a series total."""
+    positions = tuple(positions)
+    if not positions or len(set(positions)) != len(positions) or any(type(p) is not int or p<1 for p in positions):
+        raise ValueError('invalid map positions')
+    groups = {}
+    for row in rows:
+        if row['player_id'] != player_id or row.get('context',{}).get('map_position') not in positions:
+            continue
+        groups.setdefault(row['event_id'],[]).append(row)
+    out = []
+    for event, maps in groups.items():
+        if len(maps)!=len(positions) or {m['context']['map_position'] for m in maps}!=set(positions):
+            continue
+        values=[m['stats'].get(stat) for m in maps]
+        if any(number(x) is None for x in values):
+            continue
+        out.append(dict(event_id=event,start=maps[0]['start'],value=sum(values),positions=list(positions),
+                        known_at=max(m['known_at'] for m in maps),maps=[m['context'].get('map_name') for m in maps]))
+    return sorted(out,key=lambda x:x['start'],reverse=True)

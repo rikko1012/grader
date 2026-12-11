@@ -1,0 +1,96 @@
+"""Append-only, bounded research store, separate from member and settlement databases."""
+import hashlib
+import json
+import sqlite3
+from contextlib import closing
+from datetime import datetime, timezone
+from pathlib import Path
+
+from .catalog import NEW_SPORTS
+from .history import number
+
+
+def validate(row):
+    if row.get('sport') not in NEW_SPORTS:
+        raise ValueError('unknown expansion sport')
+    for key in ('event_id','player_id'):
+        if not str(row.get(key,'')).startswith(row['sport']+':'):
+            raise ValueError('cross-sport identity')
+    for key in ('start','observed_at','known_at'):
+        dt = datetime.fromisoformat(str(row.get(key,'')).replace('Z','+00:00'))
+        if dt.tzinfo is None:
+            raise ValueError('timezone required')
+    if row['known_at'] != row['observed_at']:
+        raise ValueError('newly collected history cannot be backdated')
+    if not row.get('scope') or not row.get('stats') or any(number(x) is None for x in row['stats'].values()):
+        raise ValueError('invalid stats')
+
+
+def open_store(path):
+    path=Path(path);path.parent.mkdir(parents=True,exist_ok=True)
+    con=sqlite3.connect(path,timeout=5)
+    con.execute('PRAGMA journal_mode=WAL')
+    con.execute('PRAGMA busy_timeout=5000')
+    con.execute('CREATE TABLE IF NOT EXISTS observations (revision TEXT PRIMARY KEY, sport TEXT NOT NULL, player TEXT NOT NULL, event TEXT NOT NULL, scope TEXT NOT NULL, start TEXT NOT NULL, observed TEXT NOT NULL, payload TEXT NOT NULL)')
+    con.execute('CREATE INDEX IF NOT EXISTS player_history ON observations(sport,player,start DESC)')
+    con.execute('CREATE INDEX IF NOT EXISTS event_history ON observations(sport,event)')
+    con.execute('CREATE TABLE IF NOT EXISTS coverage (source_event TEXT PRIMARY KEY, checked_at TEXT NOT NULL, player_rows INTEGER NOT NULL, problem TEXT)')
+    return con
+
+
+def coverage(path, source_event, observed_at, player_rows):
+    """Explicit missing results, never fabricated zeros; future cycles can resolve gaps."""
+    with closing(open_store(path)) as con,con:
+        con.execute('INSERT OR REPLACE INTO coverage VALUES(?,?,?,?)',
+                    (str(source_event),observed_at,player_rows,None if player_rows else 'completed_event_without_stats'))
+
+
+def append(path, rows, max_mb=512):
+    """Content-identical re-reads dedupe; corrections append. Never prune results."""
+    if len(rows)>2000:
+        raise ValueError('batch exceeds 2000 rows')
+    path=Path(path)
+    size=sum(p.stat().st_size for p in (path,Path(str(path)+'-wal')) if p.exists())
+    if size>max_mb*1024*1024:
+        raise RuntimeError('research store capacity reached; archive before continuing')
+    items=[]
+    for row in rows:
+        validate(row)
+        row=dict(row)
+        for key in ('start','observed_at','known_at'):
+            row[key]=datetime.fromisoformat(row[key].replace('Z','+00:00')).astimezone(timezone.utc).isoformat()
+        content={k:v for k,v in row.items() if k not in ('observed_at','known_at')}
+        encoded=json.dumps(content,sort_keys=True,separators=(',',':'),allow_nan=False)
+        if len(encoded)>32768:
+            raise ValueError('observation too large')
+        # A -> B -> A is a real correction too. Global content-only dedupe would
+        # discard that last A and leave B incorrectly shown forever.
+        revision=hashlib.sha256((encoded+'|'+row['observed_at']).encode()).hexdigest()
+        items.append((encoded,(revision,row['sport'],row['player_id'],row['event_id'],row['scope'],row['start'],row['observed_at'],json.dumps(row,allow_nan=False))))
+    with closing(open_store(path)) as con,con:
+        con.execute('BEGIN IMMEDIATE')
+        before=con.total_changes
+        for encoded,item in items:
+            previous=con.execute('SELECT payload FROM observations WHERE sport=? AND player=? AND event=? AND scope=? ORDER BY observed DESC,rowid DESC LIMIT 1',item[1:5]).fetchone()
+            if previous:
+                prior={k:v for k,v in json.loads(previous[0]).items() if k not in ('observed_at','known_at')}
+                if json.dumps(prior,sort_keys=True,separators=(',',':'),allow_nan=False)==encoded:
+                    continue
+            con.execute('INSERT OR IGNORE INTO observations VALUES (?,?,?,?,?,?,?,?)',item)
+        return con.total_changes-before
+
+
+def history(path, sport, player, limit=200):
+    """Latest correction per event/period, bounded; read-only requests do not create a DB."""
+    if sport not in NEW_SPORTS or not player.startswith(sport+':'):
+        raise ValueError('wrong sport/player')
+    limit=max(1,min(500,int(limit)))
+    if not Path(path).exists():
+        return []
+    uri=Path(path).resolve().as_uri()+'?mode=ro'
+    with closing(sqlite3.connect(uri,uri=True,timeout=3)) as con:
+        rows=con.execute('''SELECT payload FROM (SELECT payload,start,ROW_NUMBER() OVER
+            (PARTITION BY event,scope ORDER BY observed DESC,rowid DESC) AS rn
+            FROM observations WHERE sport=? AND player=?) WHERE rn=1 ORDER BY start DESC LIMIT ?''',
+            (sport,player,limit)).fetchall()
+    return [json.loads(r[0]) for r in rows]
