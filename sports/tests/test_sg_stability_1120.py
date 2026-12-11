@@ -368,6 +368,24 @@ def test_learning_capture_stops_at_its_cap_but_never_raises(setup, monkeypatch):
     assert out['forecasts'] == {'saved': 0, 'reason': 'storage_full'}
 
 
+def test_near_cap_cleanup_reserves_time_to_reclaim_pages(setup, monkeypatch):
+    clock=[100.0];reclaim_budgets=[]
+    monkeypatch.setattr(learn.time,'monotonic',lambda:clock[0])
+    monkeypatch.setattr(learn,'storage',lambda sport:{'live_mb':99,'full':False})
+    def busy_cleanup(con,adir,deadline):
+        clock[0]=deadline
+        return 200
+    def reclaim(path,cap_bytes,budget_s):
+        reclaim_budgets.append(budget_s)
+        return {'state':'repacked'}
+    monkeypatch.setattr(learn,'compact_archived',busy_cleanup)
+    monkeypatch.setattr(xa,'reclaim_space',reclaim)
+    report=learn.compact('tennis',NOW,budget_s=5)
+    assert report['runtime_rows_compacted']==200
+    assert reclaim_budgets[0]>=3
+    assert report['seconds']<=5
+
+
 def test_forecast_store_hard_stop_publishes_saved_forecasts_only(setup, monkeypatch):
     offer, _ = _tennis_forecast(setup, monkeypatch)
     assert fc.publish('tennis', '2026-11-17T23:00:00Z')['published'] == 1

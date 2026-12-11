@@ -206,7 +206,13 @@ def compact(sport, now=None, budget_s=4, days=SLIM_AFTER_DAYS):
     from . import expansion_archive as xa
     now = now or now_utc()
     t0 = time.monotonic()
-    if storage(sport)['live_mb'] >= 0.5 * MAX_BYTES / 1048576:
+    live_mb = storage(sport)['live_mb']
+    # Live recovery showed archive cleanup consuming all five seconds, leaving
+    # no time to repack the newly freed pages. Reserve part of the SAME budget;
+    # otherwise capture remains full until every old archive has been processed.
+    reclaim_reserve = min(3.0, max(0, budget_s)*.6) if live_mb >= .8*MAX_BYTES/1048576 else 0
+    work_deadline = t0 + max(0, budget_s-reclaim_reserve)
+    if live_mb >= 0.5 * MAX_BYTES / 1048576:
         days = min(days, 1)             # past half the cap: reviewed predictions slim after a day
     cutoff = (parse_utc(now) - timedelta(days=days)).strftime('%Y-%m-%dT%H:%M:%SZ')
     adir = boards.root(sport)/'archive'/'learning'
@@ -216,7 +222,7 @@ def compact(sport, now=None, budget_s=4, days=SLIM_AFTER_DAYS):
         xa.ensure(c)
         c.commit()
         out['leftovers_removed'] = xa.remove_leftovers(c, adir, 'learning')
-        while time.monotonic() - t0 < budget_s:
+        while time.monotonic() < work_deadline:
             rows = c.execute('''SELECT id,competition,event_id,player_id,stat,scope,start_at,made_at,payload
                 FROM predictions p WHERE start_at<? AND json_extract(payload,'$.archived') IS NULL
                 AND EXISTS (SELECT 1 FROM reviews r WHERE r.prediction_id=p.id) ORDER BY start_at,id LIMIT 2000''',
@@ -236,7 +242,7 @@ def compact(sport, now=None, budget_s=4, days=SLIM_AFTER_DAYS):
             out['rows'] += res['rows']
             out['parts'] += 1
         out['archived'] = xa.stats(c)
-        out['runtime_rows_compacted'] = compact_archived(c, adir, t0+budget_s)
+        out['runtime_rows_compacted'] = compact_archived(c, adir, work_deadline)
     out['reclaim'] = xa.reclaim_space(boards.root(sport)/'learning.db', MAX_BYTES,
                                     budget_s=max(0, budget_s-(time.monotonic()-t0)))
     out['seconds'] = round(time.monotonic()-t0, 2)
