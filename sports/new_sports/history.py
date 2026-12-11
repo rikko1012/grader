@@ -61,9 +61,14 @@ def mlb_box(body, event, start, observed_at, *, completed):
                 a,b = innings.split('.'); stats['pitcher_outs'] = int(a)*3+int(b)
             if not any(v is not None for v in stats.values()):
                 continue  # roster-only entries do not establish participation
+            participation = {}
+            started = number((p.get('stats', {}).get('pitching') or {}).get('gamesStarted'))
+            if started in (0, 1):
+                participation = {'pitcher_started': started == 1,
+                                 'pitcher_started_source': 'stats.pitching.gamesStarted'}
             out.append(_row('mlb','mlb',event,p['person']['id'],p['person'].get('fullName'),t['team']['id'],
                 opponent,start,observed_at,stats,position=p.get('position',{}).get('abbreviation'),
-                batting_order=p.get('battingOrder'),home=side=='home',completed=True))
+                batting_order=p.get('battingOrder'),home=side=='home',completed=True,**participation))
     return out
 
 
@@ -91,6 +96,37 @@ def nhl_box(body, observed_at):
     return out
 
 
+def nhl_goalie_starts(rows, summary, observed_at):
+    """Join explicit NHL per-game starts by game AND player, never goalie order.
+
+    This report supplements final box scores. Absence establishes neither a
+    non-start nor DNP; it leaves that fact unknown. Original stat values survive.
+    """
+    records = summary.get('data')
+    if not isinstance(records, list) or summary.get('total') != len(records):
+        raise ValueError('incomplete NHL goalie summary')
+    by_id = {}
+    for item in records:
+        key = (str(item.get('gameId')), str(item.get('playerId')))
+        value = number(item.get('gamesStarted'))
+        if value not in (0, 1):
+            continue
+        if key in by_id and by_id[key] != value:
+            raise ValueError('conflicting NHL goalie starts')
+        by_id[key] = value
+    enriched = []
+    for row in rows:
+        value = by_id.get((row['event_id'].rsplit(':', 1)[-1], row['player_id'].rsplit(':', 1)[-1]))
+        if row['sport'] == 'nhl' and row['context'].get('role') == 'goalie' and value is not None:
+            row = {**row, 'context': {**row['context'], 'goalie_started': value == 1,
+                   'goalie_started_source': 'NHL goalie/summary.gamesStarted'}}
+            known = max((row['known_at'], observed_at),
+                        key=lambda v: datetime.fromisoformat(v.replace('Z', '+00:00')))
+            row['known_at'] = row['observed_at'] = known
+        enriched.append(row)
+    return enriched
+
+
 def espn_box(body, sport, observed_at):
     from .. import espn, markets
     if sport not in ('wnba','cbb','cfb'):
@@ -110,6 +146,7 @@ def espn_box(body, sport, observed_at):
                 person=athlete.get('athlete',{});pid=person.get('id')
                 details[pid]={'position':(person.get('position') or {}).get('abbreviation'),
                               'starter':athlete.get('starter'),'ejected':athlete.get('ejected'),
+                              'did_not_play':athlete.get('didNotPlay') is True,
                               'headshot':(person.get('headshot') or {}).get('href')}
                 explicit.setdefault(athlete.get('athlete',{}).get('id'),{}).update(
                     markets.espn_parts(cols,athlete.get('stats'),group.get('name')))
@@ -138,6 +175,18 @@ def espn_box(body, sport, observed_at):
                     explicit[athlete['athlete']['id']].update(extra)
     for players in parsed['players'].values():
         for p in players:
+            if sport in ('wnba', 'cbb') and details.get(p['id'], {}).get('did_not_play'):
+                # Preserve an explicit final DNP as a participation observation,
+                # not as a zero-stat game. Missing players and zero minutes alone
+                # never enter this path. Conflicting participation cannot settle.
+                if any(number(v) not in (None, 0) for v in explicit.get(p['id'], {}).values()):
+                    raise ValueError('ESPN DNP contradicts recorded stats')
+                out.append(_row(sport,'espn',comp['id'],p['id'],p['name'],p['team'],
+                    next((x for x in teams if x != p['team']),None),parsed['start'],observed_at,{},
+                    completed=True,participation='did_not_play',
+                    participation_source='boxscore.players.statistics.athletes.didNotPlay',
+                    **details.get(p['id'],{})))
+                continue
             if not p['played'] or not explicit.get(p['id']):
                 continue
             out.append(_row(sport,'espn',comp['id'],p['id'],p['name'],p['team'],
@@ -156,16 +205,37 @@ def vlr_match(html, match_id, observed_at):
     start = datetime.strptime(date['data-utc-ts'],'%Y-%m-%d %H:%M:%S').replace(tzinfo=timezone.utc).isoformat()
     header = soup.select_one('.match-header-date').get_text(' ',strip=True)
     patch = re.search(r'Patch\s+([\d.]+)',header)
-    out, position = [], 0
+    out, map_positions = [], {}
+    for item in soup.select('.vm-stats-gamesnav-item[data-game-id]'):
+        gid = item['data-game-id']
+        if gid == 'all':
+            continue
+        label = re.match(r'^([1-7])\s+', item.get_text(' ', strip=True))
+        if not label:
+            raise ValueError('VLR map position missing')
+        pos = int(label[1])
+        if gid in map_positions or pos in map_positions.values():
+            raise ValueError('VLR map position ambiguous')
+        map_positions[gid] = pos
+    if not map_positions:
+        raise ValueError('VLR map navigation missing; cannot prove map positions')
     fields = {'kills':'kills','deaths':'deaths','assists':'assists','acs':'acs','adr':'adr',
               'kast':'kast_pct','hsp':'headshot_pct','fb':'first_kills','fd':'first_deaths','rating2':'rating'}
     for game in soup.select('.vm-stats-game'):
         gid = game.get('data-game-id')
         if not gid or gid == 'all':
             continue
-        position += 1
+        if gid not in map_positions:
+            raise ValueError('VLR game is absent from map navigation')
+        position = map_positions[gid]
         map_node = game.select_one('.map')
-        map_name = map_node.get_text(' ',strip=True).replace('PICK','').strip() if map_node else None
+        # The parent also contains elapsed game time; it is not map identity.
+        name_node = map_node.select_one('.map-name') if map_node else None
+        if name_node is None and map_node is not None:
+            for duration in map_node.select('.map-duration'):
+                duration.decompose()
+            name_node = map_node
+        map_name = ' '.join(re.sub(r'\bPICK\b', '', name_node.get_text(' ',strip=True)).split()) if name_node else None
         scores = [number(x.get_text(strip=True)) for x in game.select('.vm-stats-game-header .score')]
         rounds = sum(scores) if len(scores)==2 and None not in scores else None
         rows = game.select('.ovw-row')

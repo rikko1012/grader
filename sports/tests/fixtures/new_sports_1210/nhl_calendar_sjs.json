@@ -1,0 +1,228 @@
+{
+  "games": [
+    {
+      "id": 2026020513,
+      "season": 20262027,
+      "gameType": 2,
+      "gameDate": "2026-12-11",
+      "venue": {
+        "default": "SAP Center at San Jose"
+      },
+      "startTimeUTC": "2026-12-12T03:00:00Z",
+      "easternUTCOffset": "-05:00",
+      "venueUTCOffset": "-08:00",
+      "tvBroadcasts": [
+        {
+          "id": 282,
+          "market": "N",
+          "countryCode": "CA",
+          "network": "SN",
+          "sequenceNumber": 107,
+          "parentId": 282,
+          "logoUrls": {
+            "light": "https://assets.nhle.com/logos/broadcast/282-light.svg",
+            "dark": "https://assets.nhle.com/logos/broadcast/282-dark.svg"
+          }
+        },
+        {
+          "id": 281,
+          "market": "N",
+          "countryCode": "CA",
+          "network": "TVAS",
+          "sequenceNumber": 120,
+          "logoUrls": {
+            "light": "https://assets.nhle.com/logos/broadcast/281-light.svg",
+            "dark": "https://assets.nhle.com/logos/broadcast/281-dark.svg"
+          }
+        },
+        {
+          "id": 651,
+          "market": "A",
+          "countryCode": "US",
+          "network": "ABTV ",
+          "sequenceNumber": 202
+        },
+        {
+          "id": 314,
+          "market": "H",
+          "countryCode": "US",
+          "network": "NBCSCA",
+          "sequenceNumber": 406
+        }
+      ],
+      "gameState": "FUT",
+      "gameScheduleState": "OK",
+      "awayTeam": {
+        "id": 26,
+        "name": {
+          "default": "Kings"
+        },
+        "abbrev": "LAK",
+        "record": "13-13-2",
+        "logo": "https://assets.nhle.com/logos/nhl/svg/LAK_light.svg",
+        "odds": [
+          {
+            "providerId": 6,
+            "value": "2.12"
+          },
+          {
+            "providerId": 9,
+            "value": "-135"
+          },
+          {
+            "providerId": 3,
+            "value": "1.69"
+          },
+          {
+            "providerId": 8,
+            "value": "-134"
+          },
+          {
+            "providerId": 7,
+            "value": "-134"
+          },
+          {
+            "providerId": 10,
+            "value": "2.25"
+          }
+        ]
+      },
+      "homeTeam": {
+        "id": 28,
+        "name": {
+          "default": "Sharks"
+        },
+        "abbrev": "SJS",
+        "record": "14-18-3",
+        "logo": "https://assets.nhle.com/logos/nhl/svg/SJS_light.svg",
+        "odds": [
+          {
+            "providerId": 6,
+            "value": "1.72"
+          },
+          {
+            "providerId": 9,
+            "value": "+114"
+          },
+          {
+            "providerId": 3,
+            "value": "2.15"
+          },
+          {
+            "providerId": 8,
+            "value": "+110"
+          },
+          {
+            "providerId": 7,
+            "value": "+112"
+          },
+          {
+            "providerId": 10,
+            "value": "2.85"
+          }
+        ]
+      },
+      "gameCenterLink": "/gamecenter/lak-vs-sjs/2026/12/11/2026020513",
+      "neutralSite": false,
+      "venueTimezone": "US/Pacific",
+      "ticketsLink": "https://www.ticketmaster.com/event/1C0064E79B109C23?brand=nhl&wt.mc_id=NHL_LEAGUE_SJS_SCORES_PG_GM17&utm_source=NHL.com&utm_medium=client&utm_campaign=NHL_LEAGUE_SJS&utm_content=SCORES_PG_GM17",
+      "ticketsLinkFr": "https://www.ticketmaster.com/event/1C0064E79B109C23?brand=nhl&wt.mc_id=NHL_LEAGUE_SJS_SCORES_PG_GM17&utm_source=NHL.com&utm_medium=client&utm_campaign=NHL_LEAGUE_SJS&utm_content=SCORES_PG_GM17",
+      "teamLeaders": [
+        {
+          "id": 8478550,
+          "firstName": {
+            "default": "Artemi",
+            "cs": "Art\u011bmij",
+            "sk": "Artemij"
+          },
+          "lastName": {
+            "default": "Panarin"
+          },
+          "headshot": "https://assets.nhle.com/mugs/nhl/20262027/LAK/8478550.png",
+          "teamAbbrev": "LAK",
+          "sweaterNumber": 10,
+          "position": "L",
+          "category": "goals",
+          "value": 12
+        },
+        {
+          "id": 8484801,
+          "firstName": {
+            "default": "Macklin"
+          },
+          "lastName": {
+            "default": "Celebrini"
+          },
+          "headshot": "https://assets.nhle.com/mugs/nhl/20262027/SJS/8484801.png",
+          "teamAbbrev": "SJS",
+          "sweaterNumber": 71,
+          "position": "C",
+          "category": "goals",
+          "value": 15
+        },
+        {
+          "id": 8478550,
+          "firstName": {
+            "default": "Artemi",
+            "cs": "Art\u011bmij",
+            "sk": "Artemij"
+          },
+          "lastName": {
+            "default": "Panarin"
+          },
+          "headshot": "https://assets.nhle.com/mugs/nhl/20262027/LAK/8478550.png",
+          "teamAbbrev": "LAK",
+          "sweaterNumber": 10,
+          "position": "L",
+          "category": "assists",
+          "value": 18
+        },
+        {
+          "id": 8484801,
+          "firstName": {
+            "default": "Macklin"
+          },
+          "lastName": {
+            "default": "Celebrini"
+          },
+          "headshot": "https://assets.nhle.com/mugs/nhl/20262027/SJS/8484801.png",
+          "teamAbbrev": "SJS",
+          "sweaterNumber": 71,
+          "position": "C",
+          "category": "assists",
+          "value": 30
+        },
+        {
+          "id": 8475311,
+          "firstName": {
+            "default": "Darcy"
+          },
+          "lastName": {
+            "default": "Kuemper"
+          },
+          "headshot": "https://assets.nhle.com/mugs/nhl/20262027/LAK/8475311.png",
+          "teamAbbrev": "LAK",
+          "sweaterNumber": 35,
+          "position": "G",
+          "category": "wins",
+          "value": 11
+        },
+        {
+          "id": 8482137,
+          "firstName": {
+            "default": "Yaroslav"
+          },
+          "lastName": {
+            "default": "Askarov"
+          },
+          "headshot": "https://assets.nhle.com/mugs/nhl/20262027/SJS/8482137.png",
+          "teamAbbrev": "SJS",
+          "sweaterNumber": 30,
+          "position": "G",
+          "category": "wins",
+          "value": 8
+        }
+      ]
+    }
+  ]
+}

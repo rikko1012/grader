@@ -1,0 +1,176 @@
+{
+  "appearances": [
+    {
+      "id": "6a8847ab-744e-4253-a392-1438cc83ca3f",
+      "badges": [],
+      "lineup_status_id": null,
+      "match_id": 294219,
+      "match_type": "Game",
+      "multiple_picks_allowed": false,
+      "player_id": "6c7f682a-e007-422d-8a98-d43d85a2c68a",
+      "position_id": "3e39fac7-cdf6-4590-a4e2-0e66d124cfd4",
+      "sort_by": -22,
+      "team_id": "e9500489-6b0b-469a-9af2-cf62ef57d03b",
+      "type": "Player"
+    }
+  ],
+  "players": [
+    {
+      "id": "6c7f682a-e007-422d-8a98-d43d85a2c68a",
+      "action_path": {
+        "behavior": "navigate",
+        "key": "Player:player_id=6c7f682a-e007-422d-8a98-d43d85a2c68a",
+        "search": {
+          "enabled": false,
+          "parameters": {}
+        },
+        "url": "https://api.underdogfantasy.com/v1/lobbies/scaffolds/players?player_id=6c7f682a-e007-422d-8a98-d43d85a2c68a&tab_id=picks"
+      },
+      "country": "",
+      "dark_image_url": "https://storage.googleapis.com/underdog-inc/player-images/esports/Valorant.png",
+      "first_name": "",
+      "image_url": "https://storage.googleapis.com/underdog-inc/player-images/esports/Valorant.png",
+      "jersey_number": "",
+      "last_name": "marteen",
+      "light_image_url": "https://storage.googleapis.com/underdog-inc/player-images/esports/Valorant.png",
+      "position_display_name": "Gamer",
+      "position_id": "3e39fac7-cdf6-4590-a4e2-0e66d124cfd4",
+      "position_name": "Gamer",
+      "sport_id": "VAL",
+      "team_id": "e9500489-6b0b-469a-9af2-cf62ef57d03b"
+    }
+  ],
+  "games": [
+    {
+      "id": 294219,
+      "abbreviated_title": "FNC @ G2",
+      "away_team_id": "e9500489-6b0b-469a-9af2-cf62ef57d03b",
+      "away_team_score": 0,
+      "full_team_names_title": "Fnatic @ G2 Esports",
+      "hide_scoreboard": true,
+      "home_team_id": "e045e213-3051-4588-8f39-f36c08918d25",
+      "home_team_score": 0,
+      "manually_created": true,
+      "match_progress": "Fri 01:00pm",
+      "matchup_color_roles": {
+        "home": {
+          "light_mode": "primary",
+          "dark_mode": "primary"
+        },
+        "away": {
+          "light_mode": "secondary",
+          "dark_mode": "secondary"
+        }
+      },
+      "matchup_text": "",
+      "period": 0,
+      "play_by_play_available": false,
+      "pre_game_data": null,
+      "rank": 99,
+      "rescheduled_from": null,
+      "scheduled_at": "2026-12-11T18:00:00Z",
+      "scoreboard": {
+        "state": "pregame",
+        "scheduled_at": "2026-12-11T13:00:00-05:00"
+      },
+      "scoreboard_data": null,
+      "scoreboard_text": null,
+      "season_type": "regular",
+      "short_title": "FNC @ G2",
+      "sport_group_id": null,
+      "sport_group_name": null,
+      "sport_id": "VAL",
+      "sport_name": "Valorant",
+      "status": "scheduled",
+      "title": "FNATIC vs. G2 Esports",
+      "title_suffix": null,
+      "type": "Game",
+      "updated_at": "2026-12-11T03:30:45Z",
+      "year": 2026
+    }
+  ],
+  "over_under_lines": [
+    {
+      "id": "39e2b5f6-007f-473d-895a-41c018a140ec",
+      "contract_terms_url": null,
+      "contract_url": null,
+      "entry_stable_id": null,
+      "expires_at": null,
+      "line_type": "balanced",
+      "live_event": false,
+      "live_event_stat": null,
+      "non_discounted_stat_value": null,
+      "options": [
+        {
+          "id": "6470270f-273e-4bbd-931a-36ef16cd8b86",
+          "american_price": "-112",
+          "appearance_id": null,
+          "choice": "higher",
+          "choice_display": "Over",
+          "choice_display_name_shorter": "36+",
+          "choice_display_short": "Over",
+          "choice_id": "over__",
+          "decimal_price": "1.9",
+          "grouping_id": null,
+          "lookup_id": null,
+          "odds": {
+            "fantasy": {
+              "american": "-115",
+              "decimal": "1.87",
+              "probability": "50",
+              "type": "precision"
+            },
+            "prediction": null,
+            "sportsbook": null
+          },
+          "over_under_line_id": "39e2b5f6-007f-473d-895a-41c018a140ec",
+          "payout_multiplier": "1.0",
+          "raw_probability": null,
+          "rfq_combinable": true,
+          "selection_header": " marteen",
+          "selection_subheader": "Over 35.5 Kills on Maps 1+2",
+          "status": "active",
+          "type": "OverUnderOption",
+          "updated_at": "2026-12-11T05:14:34.542Z"
+        }
+      ],
+      "over_under": {
+        "id": "54f105ec-96e9-4f48-b81e-1ce77a2e9962",
+        "appearance_stat": {
+          "id": "6a8847ab-744e-4253-a392-1438cc83ca3f-eae5b4ae-bd60-46bd-849d-775daa87eabc",
+          "appearance_id": "6a8847ab-744e-4253-a392-1438cc83ca3f",
+          "display_stat": "Kills on Maps 1+2",
+          "graded_by": "high_score",
+          "hide_current_stat_value": false,
+          "match_id": 294219,
+          "match_type": "Game",
+          "pickem_stat_id": "eae5b4ae-bd60-46bd-849d-775daa87eabc",
+          "rank": 9,
+          "show_current_stat_value_on_track": false,
+          "stat": "kills_on_maps_1_2"
+        },
+        "boost": null,
+        "category": "player_prop",
+        "display_mode": "default",
+        "grid_display_title": null,
+        "has_alternates": false,
+        "multi_provider": false,
+        "option_priority": "none",
+        "prediction_market": false,
+        "scoring_type_id": null,
+        "supercharge_type": null,
+        "team_divider": null,
+        "title": " marteen Kills on Maps 1+2 O/U"
+      },
+      "over_under_id": "54f105ec-96e9-4f48-b81e-1ce77a2e9962",
+      "provider_id": null,
+      "provider_type": "probability",
+      "rank": 185199101009004,
+      "sort_by": -17,
+      "stable_id": "54f105ec-96e9-4f48-b81e-1ce77a2e9962|balanced",
+      "stat_value": "35.5",
+      "status": "active",
+      "updated_at": "2026-12-11T05:26:17.830Z"
+    }
+  ]
+}

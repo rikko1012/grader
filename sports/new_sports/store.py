@@ -24,8 +24,15 @@ def validate(row):
         raise ValueError('newly collected history cannot be backdated')
     if datetime.fromisoformat(row['observed_at'].replace('Z','+00:00')) <= datetime.fromisoformat(row['start'].replace('Z','+00:00')):
         raise ValueError('result cannot be observed before the game starts')
-    if not row.get('scope') or not row.get('stats') or any(number(x) is None for x in row['stats'].values()):
+    context = row.get('context') or {}
+    explicit_dnp = (row['sport'] in ('wnba', 'cbb') and row.get('source') == 'espn'
+                    and row.get('scope') == 'full_game' and context.get('completed') is True
+                    and context.get('did_not_play') is True and context.get('participation') == 'did_not_play'
+                    and context.get('participation_source') == 'boxscore.players.statistics.athletes.didNotPlay')
+    if not row.get('scope') or not isinstance(row.get('stats'), dict) or (not row['stats'] and not explicit_dnp) or any(number(x) is None for x in row['stats'].values()):
         raise ValueError('invalid stats')
+    if explicit_dnp and row['stats']:
+        raise ValueError('DNP must not create stat results')
 
 
 def open_store(path):
@@ -113,13 +120,16 @@ def history(path, sport, player, limit=200, *, as_of=None):
             restriction += (' AND NOT EXISTS (SELECT 1 FROM import_availability i '
                             'WHERE i.revision=observations.revision AND i.imported_at>?)')
             params = (sport, player, cutoff, cutoff, cutoff, limit)
-        rows=con.execute('SELECT payload,imported_at FROM (SELECT payload,start,'+availability+''' AS imported_at,ROW_NUMBER() OVER
+        rows=con.execute('SELECT payload,imported_at,revision FROM (SELECT payload,start,revision,'+availability+''' AS imported_at,ROW_NUMBER() OVER
             (PARTITION BY event,scope ORDER BY observed DESC,rowid DESC) AS rn
             FROM observations WHERE sport=? AND player=?''' + restriction +
             ') WHERE rn=1 ORDER BY start DESC LIMIT ?', params).fetchall()
     result=[]
-    for payload, imported_at in rows:
+    for payload, imported_at, revision in rows:
         row=json.loads(payload)
+        # Read metadata only: preserve the canonical payload and its hash. A
+        # forecast can now name the exact revision used, including corrections.
+        row['_revision']=revision
         if imported_at:
             # Downstream feature receipts also need effective availability, even
             # when a caller requests today's history without an as_of cutoff.
