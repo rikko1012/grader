@@ -321,9 +321,10 @@ def _refuse(base, status, **kw):
     return {**base, "status": status, "projection": None, "outcome_probs": None, "pmf": None, **kw}
 
 
-def forecast(offer, identity, player_rows, population, *, forecast_at, title_id=None, mode="observed"):
+def forecast(offer, identity, player_rows, population, *, forecast_at, title_id=None, mode="observed", cache=None):
     """One offered line -> forecast dict. player_rows: the identity's player history available before forecast_at
-    (store.history as_of). population: population_rows(...). title_id: CoD game title from pregame facts (required)."""
+    (store.history as_of). population: population_rows(...). title_id: CoD game title from pregame facts (required).
+    cache: optional dict shared by calls with the SAME population, forecast_at and mode (speed only; same results)."""
     sport, stat, scope, line = offer.get("sport"), offer.get("stat"), offer.get("scope"), number(offer.get("line"))
     at = instant(forecast_at)
     base = {"version": VERSION, "artifact_sha256": ARTIFACT_SHA256, "fitted_through": FROZEN_AT, "availability_mode": mode,
@@ -354,8 +355,23 @@ def forecast(offer, identity, player_rows, population, *, forecast_at, title_id=
         return instant(r["known_at"]) <= at
 
     mine = sorted((r for r in player_rows if available(r)), key=lambda r: instant(r["start"]), reverse=True)
-    pop = [r for r in population if (instant(r["start"]) + timedelta(hours=REPLAY_LAG_H) <= at if mode == "replay_event_start"
-                                     else instant(r["known_at"]) <= at and instant(r["start"]) < at)]
+    cache = {} if cache is None else cache
+    if cache.get("key") != (at.isoformat(), mode, id(population)):
+        cache.clear()
+        cache["key"] = (at.isoformat(), mode, id(population))
+        cache["pop"] = [r for r in population if (instant(r["start"]) + timedelta(hours=REPLAY_LAG_H) <= at
+                                                  if mode == "replay_event_start"
+                                                  else instant(r["known_at"]) <= at and instant(r["start"]) < at)]
+        cache["priors"] = {}
+    pop = cache["pop"]
+
+    def prior_cached(rows, group, flat=False):
+        key = (sport, stat, field, group, cod_mode, title_id, flat)
+        if key not in cache["priors"]:
+            cache["priors"][key] = prior(rows() if callable(rows) else rows, sport, stat, field, group,
+                                         cod_mode=cod_mode, title_id=title_id)
+        found = cache["priors"][key]
+        return None if found is None else json.loads(json.dumps(found))
 
     # Which (mode, positions) to model. CoD: the mode of each scoped position comes from the player's own latest row at
     # that position in the same title; Valorant: one per-map model for every scoped map; others: full game.
@@ -395,10 +411,10 @@ def forecast(offer, identity, player_rows, population, *, forecast_at, title_id=
             if len(usable) < MIN_GAMES:
                 return _refuse(base, "insufficient_history", usable_games=len(usable), min_games=MIN_GAMES)
             group = prior_group(sport, stat, usable[0][0])
-            pr = prior(pop, sport, stat, field, group, cod_mode=cod_mode, title_id=title_id)
+            pr = prior_cached(pop, group)
             if pr is None and group[0] == "position":
                 group = ("league", None)
-                pr = prior([{**r, "context": {}} for r in pop], sport, stat, field, ("position", None))
+                pr = prior_cached(lambda: [{**r, "context": {}} for r in pop], ("position", None), flat=True)
                 if pr is not None:
                     pr["group"] = ["league", None]
             if pr is None:
@@ -457,15 +473,15 @@ def forecast_from_history(root, offer, identity, *, forecast_at, title_id=None, 
     except OSError:
         stamp = None
     if stamp is not None and stamp in _POP_CACHE:
-        pop = _POP_CACHE[stamp]
+        pop, memo = _POP_CACHE[stamp]
         _POP_CACHE.move_to_end(stamp)
     else:
-        pop = population_rows(path, sport, forecast_at, mode=mode)
+        pop, memo = population_rows(path, sport, forecast_at, mode=mode), {}
         if stamp is not None:
-            _POP_CACHE[stamp] = pop
+            _POP_CACHE[stamp] = (pop, memo)
             while len(_POP_CACHE) > 2:
                 _POP_CACHE.popitem(last=False)
-    return forecast(offer, identity, rows, pop, forecast_at=forecast_at, title_id=title_id, mode=mode)
+    return forecast(offer, identity, rows, pop, forecast_at=forecast_at, title_id=title_id, mode=mode, cache=memo)
 
 
 # ---------------------------------------------------------------- prospective receipts (append-only, shadow)

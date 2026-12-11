@@ -195,3 +195,13 @@ def test_forecast_from_history_uses_as_of_reads(tmp_path):
     # Everything was collected 4 h after each game: as of before the 5th game became known, only 4 games -> refuse.
     early = iso(T0 + timedelta(days=8, hours=3))
     assert fc.forecast_from_history(tmp_path, offer(), ident(), forecast_at=early)['status'] == 'insufficient_history'
+
+
+def test_shared_cache_changes_nothing():
+    pop = population()
+    memo = {}
+    for pts in (16, 30):
+        mine = [bball('p1', i, pts=pts) for i in range(20)]
+        fresh = fc.forecast(offer(), ident(), mine, pop, forecast_at=AT)
+        shared = fc.forecast(offer(), ident(), mine, pop, forecast_at=AT, cache=memo)
+        assert fresh == shared
