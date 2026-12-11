@@ -23,7 +23,7 @@ BANNED = ((r"\bstak(?:e|es|ed|ing)\b", re.I), (r"\bunits?\b", re.I), (r"\b\d+(?:
 # a script that appends the unit letter to a number: `${x}U`, x + 'U', "U" as its own string
 JS_UNIT = (r"\}U\b", r"\+\s*['\"]U['\"]", r"['\"]\s*U\s*['\"]")
 LANDING_JS = ("web/v3/landing-features.js", "web/v3/landing-hero.js", "web/v3/landing-story.js", "web/v3/landing-page.js",
-              "web/v3/landing-pro.js",
+              "web/v3/landing-pro.js", "web/v3/landing-multi.js",
               "web/v3/landing-demo.js", "web/v3/landing.js")
 STORY = {  # (SCOUT_LANDING_STORY, SCOUT_LANDING_FEATURES, SCOUT_LANDING_HERO[, SCOUT_LANDING_PRO]); "story" is the default page
     # (the 2026-12-01 upgrade pass on), "story-prior" the same page with SCOUT_LANDING_PRO=0

@@ -1,0 +1,1010 @@
+{
+ "about": "Saved examples for the multi-sport landing (SCOUT_LANDING_MULTI). NBA and NFL: rows copied from the member board (/api/upgrade/board) as it stood shortly before those games locked on 2026-12-11 UTC (board times below), picked by a fixed rule: standard PrizePicks / Underdog markets with a letter or Lean in the first games to lock, ordered by markets both apps list first, then the player's name A-Z; the first A, the first B, the first C and the first Lean in that order lead (so the rows show the range of what the Grader says, not its best plays), then the rest in order, one per player (NBA: at most two per game). Each row keeps every line the board listed for that player and stat on PrizePicks, Underdog, FanDuel, BetRivers and Unibet; the model's side, estimate and letter as shown; the projection; and the results at that line. Left out: stake sizes, hold reasons, prices, member data. CS2: the Nov 25, 2026 saved example rows of web/v3/landing-demo.json, unchanged. The page shows these only after played_by (every game here has started and finished), labelled as saved examples.",
+ "played_by": "2026-12-11T06:00:00Z",
+ "sets": {
+  "nba": {
+   "date": "Dec 10, 2026",
+   "board_at": "2026-12-10T23:22:54Z",
+   "rows": [
+    {
+     "sport": "nba",
+     "match": "IND at WAS",
+     "lock": "2026-12-11T00:00:00Z",
+     "name": "Andrew Nembhard",
+     "team": "IND",
+     "opp": "WAS",
+     "role": "SG",
+     "stat": "Assists",
+     "per": "Full game",
+     "app": "underdog",
+     "line": 5.5,
+     "side": "over",
+     "p": 62.2,
+     "g": "A",
+     "proj": 7.5,
+     "hist": {
+      "l5": {
+       "over": 3,
+       "under": 2,
+       "push": 0,
+       "n": 5
+      },
+      "l10": {
+       "over": 8,
+       "under": 2,
+       "push": 0,
+       "n": 10
+      },
+      "l20": {
+       "over": 14,
+       "under": 6,
+       "push": 0,
+       "n": 20
+      }
+     },
+     "lines": [
+      {
+       "app": "underdog",
+       "label": "Underdog",
+       "line": 5.5,
+       "side": "over",
+       "p": 62.2,
+       "g": "A"
+      },
+      {
+       "app": "fanduel",
+       "label": "FanDuel",
+       "line": 5.5
+      },
+      {
+       "app": "unibet_au",
+       "label": "Unibet",
+       "line": 5.5
+      }
+     ],
+     "h2h": {
+      "over": 1,
+      "under": 1,
+      "n": 2,
+      "opponent": "WAS"
+     }
+    },
+    {
+     "sport": "nba",
+     "match": "NYK at CHA",
+     "lock": "2026-12-11T00:00:00Z",
+     "name": "Dennis Schroder",
+     "team": "CHA",
+     "opp": "NYK",
+     "role": "PG",
+     "stat": "Assists",
+     "per": "Full game",
+     "app": "prizepicks",
+     "line": 2.5,
+     "side": "over",
+     "p": 58.4,
+     "g": "B",
+     "proj": 3.4,
+     "hist": {
+      "l5": {
+       "over": 3,
+       "under": 2,
+       "push": 0,
+       "n": 5
+      },
+      "l10": {
+       "over": 8,
+       "under": 2,
+       "push": 0,
+       "n": 10
+      },
+      "l20": {
+       "over": 15,
+       "under": 5,
+       "push": 0,
+       "n": 20
+      }
+     },
+     "lines": [
+      {
+       "app": "prizepicks",
+       "label": "PrizePicks",
+       "line": 2.5,
+       "side": "over",
+       "p": 58.4,
+       "g": "B"
+      },
+      {
+       "app": "underdog",
+       "label": "Underdog",
+       "line": 2.5,
+       "side": "over",
+       "p": 58.4,
+       "g": "B"
+      },
+      {
+       "app": "betrivers",
+       "label": "BetRivers",
+       "line": 2.5
+      },
+      {
+       "app": "unibet_au",
+       "label": "Unibet",
+       "line": 2.5
+      }
+     ],
+     "h2h": {
+      "over": 3,
+      "under": 1,
+      "n": 4,
+      "opponent": "NYK"
+     }
+    },
+    {
+     "sport": "nba",
+     "match": "IND at WAS",
+     "lock": "2026-12-11T00:00:00Z",
+     "name": "Aaron Nesmith",
+     "team": "IND",
+     "opp": "WAS",
+     "role": "SF",
+     "stat": "Points",
+     "per": "Full game",
+     "app": "prizepicks",
+     "line": 12.5,
+     "side": "under",
+     "p": 54.3,
+     "g": "C",
+     "proj": 12.3,
+     "hist": {
+      "l5": {
+       "over": 3,
+       "under": 2,
+       "push": 0,
+       "n": 5
+      },
+      "l10": {
+       "over": 4,
+       "under": 6,
+       "push": 0,
+       "n": 10
+      },
+      "l20": {
+       "over": 9,
+       "under": 11,
+       "push": 0,
+       "n": 20
+      }
+     },
+     "lines": [
+      {
+       "app": "prizepicks",
+       "label": "PrizePicks",
+       "line": 12.5,
+       "side": "under",
+       "p": 54.3,
+       "g": "C"
+      },
+      {
+       "app": "underdog",
+       "label": "Underdog",
+       "line": 12.5,
+       "side": "under",
+       "p": 54.3,
+       "g": "C"
+      },
+      {
+       "app": "fanduel",
+       "label": "FanDuel",
+       "line": 12.5
+      },
+      {
+       "app": "unibet_au",
+       "label": "Unibet",
+       "line": 12.5
+      }
+     ],
+     "h2h": {
+      "over": 0,
+      "under": 2,
+      "n": 2,
+      "opponent": "WAS"
+     }
+    },
+    {
+     "sport": "nba",
+     "match": "DET at PHI",
+     "lock": "2026-12-11T00:00:00Z",
+     "name": "Anfernee Simons",
+     "team": "PHI",
+     "opp": "DET",
+     "role": "PG",
+     "stat": "Points",
+     "per": "Full game",
+     "app": "prizepicks",
+     "line": 7.5,
+     "side": "over",
+     "p": 52.0,
+     "g": "Lean",
+     "proj": 8.8,
+     "hist": {
+      "l5": {
+       "over": 3,
+       "under": 2,
+       "push": 0,
+       "n": 5
+      },
+      "l10": {
+       "over": 6,
+       "under": 4,
+       "push": 0,
+       "n": 10
+      },
+      "l20": {
+       "over": 12,
+       "under": 8,
+       "push": 0,
+       "n": 20
+      }
+     },
+     "lines": [
+      {
+       "app": "prizepicks",
+       "label": "PrizePicks",
+       "line": 7.5,
+       "side": "over",
+       "p": 52.0,
+       "g": "Lean"
+      },
+      {
+       "app": "underdog",
+       "label": "Underdog",
+       "line": 7.5,
+       "side": "over",
+       "p": 52.0,
+       "g": "Lean"
+      },
+      {
+       "app": "fanduel",
+       "label": "FanDuel",
+       "line": 7.5
+      },
+      {
+       "app": "betrivers",
+       "label": "BetRivers",
+       "line": 7.5
+      },
+      {
+       "app": "unibet_au",
+       "label": "Unibet",
+       "line": 7.5
+      }
+     ],
+     "h2h": {
+      "over": 2,
+      "under": 3,
+      "n": 5,
+      "opponent": "DET"
+     }
+    },
+    {
+     "sport": "nba",
+     "match": "CHI at ORL",
+     "lock": "2026-12-11T00:00:00Z",
+     "name": "Anthony Black",
+     "team": "ORL",
+     "opp": "CHI",
+     "role": "SG",
+     "stat": "Points",
+     "per": "Full game",
+     "app": "prizepicks",
+     "line": 12.5,
+     "side": "under",
+     "p": 51.5,
+     "g": "Lean",
+     "proj": 11.1,
+     "hist": {
+      "l5": {
+       "over": 1,
+       "under": 4,
+       "push": 0,
+       "n": 5
+      },
+      "l10": {
+       "over": 5,
+       "under": 5,
+       "push": 0,
+       "n": 10
+      },
+      "l20": {
+       "over": 11,
+       "under": 9,
+       "push": 0,
+       "n": 20
+      }
+     },
+     "lines": [
+      {
+       "app": "prizepicks",
+       "label": "PrizePicks",
+       "line": 12.5,
+       "side": "under",
+       "p": 51.5,
+       "g": "Lean"
+      },
+      {
+       "app": "underdog",
+       "label": "Underdog",
+       "line": 12.5,
+       "side": "under",
+       "p": 51.5,
+       "g": "Lean"
+      },
+      {
+       "app": "fanduel",
+       "label": "FanDuel",
+       "line": 12.5
+      },
+      {
+       "app": "betrivers",
+       "label": "BetRivers",
+       "line": 12.5
+      },
+      {
+       "app": "unibet_au",
+       "label": "Unibet",
+       "line": 12.5
+      }
+     ],
+     "h2h": {
+      "over": 1,
+      "under": 1,
+      "n": 2,
+      "opponent": "CHI"
+     }
+    },
+    {
+     "sport": "nba",
+     "match": "DET at PHI",
+     "lock": "2026-12-11T00:00:00Z",
+     "name": "Ausar Thompson",
+     "team": "DET",
+     "opp": "PHI",
+     "role": "PF",
+     "stat": "Assists",
+     "per": "Full game",
+     "app": "prizepicks",
+     "line": 5.5,
+     "side": "over",
+     "p": 53.8,
+     "g": "Lean",
+     "proj": 5.6,
+     "hist": {
+      "l5": {
+       "over": 4,
+       "under": 1,
+       "push": 0,
+       "n": 5
+      },
+      "l10": {
+       "over": 6,
+       "under": 4,
+       "push": 0,
+       "n": 10
+      },
+      "l20": {
+       "over": 9,
+       "under": 11,
+       "push": 0,
+       "n": 20
+      }
+     },
+     "lines": [
+      {
+       "app": "prizepicks",
+       "label": "PrizePicks",
+       "line": 5.5,
+       "side": "over",
+       "p": 53.8,
+       "g": "Lean"
+      },
+      {
+       "app": "underdog",
+       "label": "Underdog",
+       "line": 5.5,
+       "side": "over",
+       "p": 53.8,
+       "g": "Lean"
+      },
+      {
+       "app": "fanduel",
+       "label": "FanDuel",
+       "line": 5.5
+      },
+      {
+       "app": "betrivers",
+       "label": "BetRivers",
+       "line": 5.5
+      },
+      {
+       "app": "unibet_au",
+       "label": "Unibet",
+       "line": 5.5
+      }
+     ],
+     "h2h": {
+      "over": 0,
+      "under": 2,
+      "n": 2,
+      "opponent": "PHI"
+     }
+    }
+   ]
+  },
+  "nfl": {
+   "date": "Dec 10, 2026",
+   "board_at": "2026-12-10T23:52:54Z",
+   "rows": [
+    {
+     "sport": "nfl",
+     "match": "MIN at NE",
+     "lock": "2026-12-11T01:15:00Z",
+     "name": "Jordan Addison",
+     "team": "MIN",
+     "opp": "NE",
+     "role": "WR",
+     "stat": "Receiving yards",
+     "per": "Full game",
+     "app": "prizepicks",
+     "line": 40.5,
+     "side": "under",
+     "p": 62.1,
+     "g": "A",
+     "proj": 39.0,
+     "hist": {
+      "l5": {
+       "over": 2,
+       "under": 3,
+       "push": 0,
+       "n": 5
+      },
+      "l10": {
+       "over": 3,
+       "under": 7,
+       "push": 0,
+       "n": 10
+      },
+      "l20": {
+       "over": 7,
+       "under": 13,
+       "push": 0,
+       "n": 20
+      }
+     },
+     "lines": [
+      {
+       "app": "prizepicks",
+       "label": "PrizePicks",
+       "line": 40.5,
+       "side": "under",
+       "p": 62.1,
+       "g": "A"
+      },
+      {
+       "app": "underdog",
+       "label": "Underdog",
+       "line": 40.5,
+       "side": "under",
+       "p": 62.1,
+       "g": "A"
+      },
+      {
+       "app": "fanduel",
+       "label": "FanDuel",
+       "line": 40.5
+      },
+      {
+       "app": "betrivers",
+       "label": "BetRivers",
+       "line": 40.5
+      },
+      {
+       "app": "unibet_au",
+       "label": "Unibet",
+       "line": 40.5
+      }
+     ]
+    },
+    {
+     "sport": "nfl",
+     "match": "MIN at NE",
+     "lock": "2026-12-11T01:15:00Z",
+     "name": "Corey Kiner",
+     "team": "NE",
+     "opp": "MIN",
+     "role": "RB",
+     "stat": "Rush yards",
+     "per": "Full game",
+     "app": "prizepicks",
+     "line": 19.5,
+     "side": "over",
+     "p": 56.5,
+     "g": "B",
+     "proj": 27.9,
+     "hist": {
+      "l5": {
+       "over": 4,
+       "under": 1,
+       "push": 0,
+       "n": 5
+      },
+      "l10": {
+       "over": 6,
+       "under": 4,
+       "push": 0,
+       "n": 10
+      },
+      "l20": {
+       "over": 7,
+       "under": 9,
+       "push": 0,
+       "n": 16
+      }
+     },
+     "lines": [
+      {
+       "app": "prizepicks",
+       "label": "PrizePicks",
+       "line": 19.5,
+       "side": "over",
+       "p": 56.5,
+       "g": "B"
+      },
+      {
+       "app": "underdog",
+       "label": "Underdog",
+       "line": 19.5,
+       "side": "over",
+       "p": 56.5,
+       "g": "B"
+      },
+      {
+       "app": "fanduel",
+       "label": "FanDuel",
+       "line": 19.5
+      },
+      {
+       "app": "betrivers",
+       "label": "BetRivers",
+       "line": 19.5
+      },
+      {
+       "app": "unibet_au",
+       "label": "Unibet",
+       "line": 19.5
+      }
+     ]
+    },
+    {
+     "sport": "nfl",
+     "match": "MIN at NE",
+     "lock": "2026-12-11T01:15:00Z",
+     "name": "Eli Raridon",
+     "team": "NE",
+     "opp": "MIN",
+     "role": "TE",
+     "stat": "Receiving yards",
+     "per": "Full game",
+     "app": "prizepicks",
+     "line": 18.5,
+     "side": "over",
+     "p": 55.2,
+     "g": "C",
+     "proj": 28.1,
+     "hist": {
+      "l5": {
+       "over": 3,
+       "under": 2,
+       "push": 0,
+       "n": 5
+      },
+      "l10": {
+       "over": 6,
+       "under": 4,
+       "push": 0,
+       "n": 10
+      },
+      "l20": {
+       "over": 6,
+       "under": 5,
+       "push": 0,
+       "n": 11
+      }
+     },
+     "lines": [
+      {
+       "app": "prizepicks",
+       "label": "PrizePicks",
+       "line": 18.5,
+       "from": 16.5,
+       "side": "over",
+       "p": 55.2,
+       "g": "C"
+      },
+      {
+       "app": "underdog",
+       "label": "Underdog",
+       "line": 17.5,
+       "side": "over",
+       "p": 57.0,
+       "g": "B"
+      },
+      {
+       "app": "fanduel",
+       "label": "FanDuel",
+       "line": 17.5
+      },
+      {
+       "app": "betrivers",
+       "label": "BetRivers",
+       "line": 17.5
+      },
+      {
+       "app": "unibet_au",
+       "label": "Unibet",
+       "line": 17.5
+      }
+     ]
+    },
+    {
+     "sport": "nfl",
+     "match": "MIN at NE",
+     "lock": "2026-12-11T01:15:00Z",
+     "name": "Jordan Mason",
+     "team": "MIN",
+     "opp": "NE",
+     "role": "RB",
+     "stat": "Rush attempts",
+     "per": "Full game",
+     "app": "prizepicks",
+     "line": 12.0,
+     "side": "under",
+     "p": 51.2,
+     "g": "Lean",
+     "proj": 11.7,
+     "hist": {
+      "l5": {
+       "over": 2,
+       "under": 2,
+       "push": 1,
+       "n": 5
+      },
+      "l10": {
+       "over": 5,
+       "under": 4,
+       "push": 1,
+       "n": 10
+      },
+      "l20": {
+       "over": 7,
+       "under": 12,
+       "push": 1,
+       "n": 20
+      }
+     },
+     "lines": [
+      {
+       "app": "prizepicks",
+       "label": "PrizePicks",
+       "line": 12.0,
+       "side": "under",
+       "p": 51.2,
+       "g": "Lean"
+      },
+      {
+       "app": "underdog",
+       "label": "Underdog",
+       "line": 12.5,
+       "side": "under",
+       "p": 59.1,
+       "g": "B"
+      },
+      {
+       "app": "betrivers",
+       "label": "BetRivers",
+       "line": 12.5
+      },
+      {
+       "app": "unibet_au",
+       "label": "Unibet",
+       "line": 12.5
+      }
+     ]
+    },
+    {
+     "sport": "nfl",
+     "match": "MIN at NE",
+     "lock": "2026-12-11T01:15:00Z",
+     "name": "DeMario Douglas",
+     "team": "NE",
+     "opp": "MIN",
+     "role": "WR",
+     "stat": "Receiving yards",
+     "per": "Full game",
+     "app": "prizepicks",
+     "line": 24.5,
+     "side": "over",
+     "p": 57.2,
+     "g": "B",
+     "proj": 36.4,
+     "hist": {
+      "l5": {
+       "over": 3,
+       "under": 2,
+       "push": 0,
+       "n": 5
+      },
+      "l10": {
+       "over": 6,
+       "under": 4,
+       "push": 0,
+       "n": 10
+      },
+      "l20": {
+       "over": 9,
+       "under": 11,
+       "push": 0,
+       "n": 20
+      }
+     },
+     "lines": [
+      {
+       "app": "prizepicks",
+       "label": "PrizePicks",
+       "line": 24.5,
+       "side": "over",
+       "p": 57.2,
+       "g": "B"
+      },
+      {
+       "app": "underdog",
+       "label": "Underdog",
+       "line": 24.5,
+       "side": "over",
+       "p": 57.2,
+       "g": "B"
+      },
+      {
+       "app": "fanduel",
+       "label": "FanDuel",
+       "line": 24.5
+      },
+      {
+       "app": "betrivers",
+       "label": "BetRivers",
+       "line": 25.5
+      },
+      {
+       "app": "unibet_au",
+       "label": "Unibet",
+       "line": 25.5
+      }
+     ]
+    }
+   ]
+  },
+  "cs2": {
+   "date": "Nov 25, 2026",
+   "board_at": "2026-11-25T18:32:00Z",
+   "rows": [
+    {
+     "sport": "cs2",
+     "match": "FaZe vs HEROIC",
+     "name": "Twistzz",
+     "team": "FaZe",
+     "role": "IGL · Rifler",
+     "stat": "Kills",
+     "per": "Maps 1–2",
+     "app": "prizepicks",
+     "line": 30.5,
+     "side": "under",
+     "p": 58.8,
+     "g": "B",
+     "proj": 28.8,
+     "hist": {
+      "l10": {
+       "over": 3,
+       "under": 7,
+       "push": 0,
+       "n": 10
+      }
+     },
+     "lines": [
+      {
+       "app": "prizepicks",
+       "label": "PrizePicks",
+       "line": 30.5,
+       "side": "under",
+       "p": 58.8,
+       "g": "B"
+      },
+      {
+       "app": "underdog",
+       "label": "Underdog",
+       "line": 29.5,
+       "from": 30.5,
+       "side": "under",
+       "p": 53.8,
+       "g": null
+      }
+     ]
+    },
+    {
+     "sport": "cs2",
+     "match": "FaZe vs HEROIC",
+     "name": "JBOEN",
+     "team": "FaZe",
+     "role": "AWPer",
+     "stat": "Kills",
+     "per": "Maps 1–2",
+     "app": "prizepicks",
+     "line": 30,
+     "side": "under",
+     "p": 58.6,
+     "g": "B",
+     "proj": 28.4,
+     "hist": {
+      "l10": {
+       "over": 5,
+       "under": 5,
+       "push": 0,
+       "n": 10
+      }
+     },
+     "lines": [
+      {
+       "app": "prizepicks",
+       "label": "PrizePicks",
+       "line": 30,
+       "side": "under",
+       "p": 58.6,
+       "g": "B"
+      },
+      {
+       "app": "underdog",
+       "label": "Underdog",
+       "line": 29.5,
+       "from": 31.5,
+       "side": "under",
+       "p": 55.7,
+       "g": "B-"
+      }
+     ]
+    },
+    {
+     "sport": "cs2",
+     "match": "FaZe vs HEROIC",
+     "name": "jcobbb",
+     "team": "FaZe",
+     "role": "Entry",
+     "stat": "Kills",
+     "per": "Maps 1–2",
+     "app": "prizepicks",
+     "line": 28.5,
+     "side": "under",
+     "p": 59.3,
+     "g": "B",
+     "proj": 26.7,
+     "hist": {
+      "l10": {
+       "over": 3,
+       "under": 7,
+       "push": 0,
+       "n": 10
+      }
+     },
+     "lines": [
+      {
+       "app": "prizepicks",
+       "label": "PrizePicks",
+       "line": 28.5,
+       "side": "under",
+       "p": 59.3,
+       "g": "B"
+      },
+      {
+       "app": "underdog",
+       "label": "Underdog",
+       "line": 28.5,
+       "side": "under",
+       "p": 59.3,
+       "g": "B"
+      }
+     ]
+    },
+    {
+     "sport": "cs2",
+     "match": "Lynn Vision vs PARIVISION",
+     "name": "C4LLM3SU3",
+     "team": "Lynn Vision",
+     "role": "Rifler",
+     "stat": "Kills",
+     "per": "Maps 1–2",
+     "app": "underdog",
+     "line": 23.5,
+     "side": "over",
+     "p": 61.7,
+     "g": "B",
+     "proj": 25.7,
+     "hist": {
+      "l10": {
+       "over": 7,
+       "under": 3,
+       "push": 0,
+       "n": 10
+      }
+     },
+     "lines": [
+      {
+       "app": "prizepicks",
+       "label": "PrizePicks",
+       "line": 25,
+       "side": "over",
+       "p": 54.1,
+       "g": null
+      },
+      {
+       "app": "underdog",
+       "label": "Underdog",
+       "line": 23.5,
+       "side": "over",
+       "p": 61.7,
+       "g": "B"
+      }
+     ]
+    },
+    {
+     "sport": "cs2",
+     "match": "Lynn Vision vs PARIVISION",
+     "name": "EmiliaQAQ",
+     "team": "Lynn Vision",
+     "role": "Rifler",
+     "stat": "Kills",
+     "per": "Maps 1–2",
+     "app": "prizepicks",
+     "line": 24.5,
+     "side": "over",
+     "p": 57.6,
+     "g": "B",
+     "proj": 25.9,
+     "hist": {
+      "l10": {
+       "over": 7,
+       "under": 3,
+       "push": 0,
+       "n": 10
+      }
+     },
+     "lines": [
+      {
+       "app": "prizepicks",
+       "label": "PrizePicks",
+       "line": 24.5,
+       "side": "over",
+       "p": 57.6,
+       "g": "B"
+      },
+      {
+       "app": "underdog",
+       "label": "Underdog",
+       "line": 23.5,
+       "side": "over",
+       "p": 62.7,
+       "g": "B"
+      }
+     ]
+    }
+   ]
+  }
+ }
+}

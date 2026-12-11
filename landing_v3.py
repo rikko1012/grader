@@ -107,6 +107,20 @@ def pro_enabled():
     return hero_enabled() and os.environ.get("SCOUT_LANDING_PRO", "1").strip().lower() not in ("0", "false", "off")
 
 
+# The 2026-12-10 multi-sport page (owner: "We have more books than just PrizePicks and Underdog ... You're focusing on CS2 instead
+# of what the product actually is"): its own template, assets and saved examples (landing_multi.py, web/v3/landing-multi.*).
+# SCOUT_LANDING_MULTI on (the running server's default, server.DEFAULT_ON) over the upgrade pass (pro_enabled, so each older
+# rollback switch still restores its page); "0" or unset = every other variant's bytes unchanged (tests/test_landing_multi.py).
+def multi_enabled():
+    if os.environ.get("SCOUT_LANDING_MULTI", "").strip().lower() not in ("1", "true", "on", "yes"):
+        return False
+    try:
+        import landing_multi
+        return not ad_enabled() and pro_enabled() and landing_multi.ready()
+    except Exception:
+        return False
+
+
 # The sports switcher: what the member board lists per sport. Markets are the stat names on the member boards of 2026-12-01
 # (CS2, NBA, NFL, soccer, tennis read that day; LoL's board was between events, its three markets are the ones lol/center/markets.py
 # maps: kills, assists, deaths). Only stats whose rows carried a side and a chance that day are listed: the NBA combos, steals, blocks
@@ -239,6 +253,9 @@ def _mt():
             return None
     if ad_enabled():
         return ("ad", m(AD_TEMPLATE)) + tuple(m(f) for f in AD_ASSETS.values()) + (m(AD_DATA),)
+    if multi_enabled():
+        import landing_multi
+        return landing_multi.mtimes() + tuple(m(f) for f in {**STORY_ASSETS, **HERO_ASSETS, **PRO_ASSETS}.values())
     story = story_enabled()
     template, assets = (STORY_TEMPLATE, STORY_ASSETS) if story else (TEMPLATE, ASSETS)
     feat, hero, pro = features_enabled(), hero_enabled(), pro_enabled()
@@ -1109,6 +1126,12 @@ def build(srv, join_url, fetch=True):
     checkout every Join button opens (server.landing_monthly_url; never the free trial, owner 2026-11-30)."""
     if ad_enabled():
         return build_ad(srv, join_url, fetch)
+    if multi_enabled():
+        try:
+            import landing_multi
+            return landing_multi.build(srv, join_url, fetch)
+        except Exception:                             # the new page never takes the landing down: the prior page serves
+            pass
     inp = _inputs(srv, fetch)
     sp = sports_on()
     live = open_only(inp["board"])                    # live rows only while their match has not started (never a stale line)
@@ -1199,6 +1222,9 @@ def page(srv, join_url):
     """The current page bytes (one object per build). Request path: never computes; at most one background rebuild runs."""
     key = (join_url, weekly_url(srv), " ".join(sports_on()), _mt(), os.environ.get("PUBLIC_URL"),
            os.environ.get("LANDING_PUBLIC_URL"), ad_enabled(), plans.cache_key()) + ((_seo_on(),) if _seo_on() else ())
+    if multi_enabled():                                 # the apps / books / sports the page names follow their own switches
+        import landing_multi
+        key += ("multi", tuple(landing_multi.apps()), tuple(landing_multi.books()), os.environ.get("SCOUT_DOTA_ENABLED"))
     pg = _STATE["page"]
     if pg is None or _STATE["key"] != key:
         with _LOCK:
