@@ -72,12 +72,19 @@ def merge(source, destination, *, sport, sha256, max_rows=2000, max_mb=512, now=
     Original timestamps and revisions survive; import availability is recorded
     separately so importing old data cannot leak it into earlier model replays.
     Existing observations (including later corrections) are never overwritten.
-    Publication is pending -> activation (sports/publication.py): the batch's new rows are
-    committed to history_import_pending (durable, read by no reader), then a second
-    transaction samples import_availability.imported_at AFTER that commit returned and
-    publishes them, sampling the availability as its last step. A staged batch left by a
-    stopped process is activated on the next call (any snapshot) before anything new is staged. now= is a TEST CLOCK only (used
-    verbatim), never production backdating.
+    Publication is STAGE -> ACTIVATE -> STAMP (three transactions, ns-import-2):
+      STAGE     the batch's new rows go to history_import_pending (durable, read by no reader); COMMIT.
+      ACTIVATE  re-checked against production, copied into observations with import_availability.imported_at =
+                UNSTAMPED (9999-12-31T23:59:59+00:00, after every as-of cutoff, so no as-of reader admits them); the
+                cursor moves, the staged batch goes; COMMIT. From here the rows are physically visible.
+      STAMP     only after the ACTIVATE COMMIT returned: lock, sample T = clock() rounded UP to a whole second, set every
+                UNSTAMPED row to T; COMMIT. So T >= the instant the rows became visible: an as-of read at any
+                forecast_at earlier than the end of the ACTIVATE COMMIT never admits them, however slow the copy,
+                validation, lock wait, inserts or commit were.
+    A process stopped after ACTIVATE leaves UNSTAMPED rows (invisible to every as-of read); the next merge() stamps them
+    with ITS activation time before anything else (later than the real commit: conservative, never backdated). A staged
+    batch left by a stopped process is activated on the next call (any snapshot) before anything new is staged. Source
+    timestamps and revisions are stored verbatim. now= is a TEST CLOCK only (used verbatim), never production backdating.
     """
     source, destination = Path(source).resolve(), Path(destination).resolve()
     if sport not in NEW_SPORTS or source == destination:
@@ -96,6 +103,8 @@ def merge(source, destination, *, sport, sha256, max_rows=2000, max_mb=512, now=
     if now.tzinfo is None:
         raise ValueError('import time must be timezone-aware')
     destination.parent.mkdir(parents=True, exist_ok=True)
+    if destination.is_file():
+        _stamp_left_unstamped(destination, fixed)     # an activation a stopped process never stamped: stamp it first
     if shutil.disk_usage(destination.parent).free < RESERVE_BYTES + source.stat().st_size:
         raise RuntimeError('disk reserve reached; preserved source and destination')
     # Validate a private copy so a downloader cannot swap the input mid-import.
@@ -127,6 +136,7 @@ def merge(source, destination, *, sport, sha256, max_rows=2000, max_mb=512, now=
                 live.execute('CREATE TABLE IF NOT EXISTS import_availability (revision TEXT PRIMARY KEY, imported_at TEXT NOT NULL, sha256 TEXT NOT NULL)')
                 live.execute(PENDING_ROWS)
                 live.execute(PENDING_BATCHES)
+                live.execute(UNSTAMPED_INDEX)
                 live.commit()
                 # a batch of this snapshot that was staged but not activated (process stopped in between) is
                 # activated first; nothing new is staged before it
@@ -145,6 +155,11 @@ PENDING_ROWS = ('CREATE TABLE IF NOT EXISTS history_import_pending (sha256 TEXT 
                 'observed TEXT NOT NULL, payload TEXT NOT NULL, PRIMARY KEY (sha256, revision))')
 PENDING_BATCHES = ('CREATE TABLE IF NOT EXISTS history_import_pending_batches (sha256 TEXT PRIMARY KEY, cursor INTEGER '
                    'NOT NULL, complete INTEGER NOT NULL, examined INTEGER NOT NULL, staged_at TEXT NOT NULL)')
+# Activated but not yet stamped: later than any as-of cutoff (string and instant order), so every as-of reader
+# (store.history, forecast.population_rows, settle.event_rows) excludes the row until STAMP commits.
+UNSTAMPED = '9999-12-31T23:59:59+00:00'
+UNSTAMPED_INDEX = ("CREATE INDEX IF NOT EXISTS import_availability_unstamped ON import_availability(imported_at) "
+                   "WHERE imported_at='9999-12-31T23:59:59+00:00'")
 
 
 def _stage(live, incoming, sha256, max_rows, max_mb, destination):
@@ -189,11 +204,9 @@ def _unstage(live, sha256):
 
 
 def _activate(live, sha256, fixed):
-    """ACTIVATE transaction: production re-checked, the staged rows published, the cursor advanced, the staged batch
-    deleted; LAST, the availability is sampled (after the STAGE COMMIT returned and after every insert) and the
-    batch's import_availability rows stamped with it - one COMMIT."""
+    """ACTIVATE transaction: production re-checked, the staged rows published with imported_at = UNSTAMPED (no as-of
+    reader admits them), the cursor advanced, the staged batch deleted - one COMMIT. Then the STAMP transaction."""
     live.execute('BEGIN IMMEDIATE')
-    provisional = _fmt(fixed if fixed is not None else _clock())
     try:
         meta = live.execute('SELECT cursor, complete, examined FROM history_import_pending_batches WHERE sha256=?',
                             (sha256,)).fetchone()
@@ -212,20 +225,49 @@ def _activate(live, sha256, fixed):
                 additions.append(r)
         live.executemany('INSERT INTO observations VALUES (?,?,?,?,?,?,?,?)', additions)
         live.executemany('INSERT INTO import_availability VALUES (?,?,?)',
-                         ((r[0], provisional, sha256) for r in additions))
+                         ((r[0], UNSTAMPED, sha256) for r in additions))
         live.execute('INSERT OR REPLACE INTO history_imports VALUES (?,?,?)', (sha256, meta[0], meta[1]))
         _unstage(live, sha256)
         _step('activated_rows')
-        stamp = _fmt(fixed if fixed is not None else publication.activation_stamp(_clock()))
-        live.executemany('UPDATE import_availability SET imported_at=? WHERE revision=? AND sha256=?',
-                         ((stamp, r[0], sha256) for r in additions))
         _commit(live)
     except BaseException:
         if live.in_transaction:
             live.rollback()
         raise
+    _step('activated')                   # visible now; still UNSTAMPED, so no as-of read admits the rows
+    stamp, _ = _stamp(live, fixed)
     return {'added': len(additions), 'examined': meta[2], 'complete': bool(meta[1]), 'sha256': sha256,
             'cursor': meta[0], 'available_from': stamp if additions else None}
+
+
+def _stamp(live, fixed):
+    """STAMP transaction. Runs only after the ACTIVATE COMMIT returned; T is sampled after this transaction holds the
+    write lock, rounded UP to a whole second, so T is never earlier than the moment the rows became visible. Every
+    UNSTAMPED row (this batch, or one a stopped process left) gets T. -> (T, rows stamped)."""
+    live.execute('BEGIN IMMEDIATE')
+    try:
+        stamp = _fmt(fixed if fixed is not None else publication.activation_stamp(_clock()))
+        n = live.execute('UPDATE import_availability SET imported_at=? WHERE imported_at=?', (stamp, UNSTAMPED)).rowcount
+        _commit(live)
+    except BaseException:
+        if live.in_transaction:
+            live.rollback()
+        raise
+    return stamp, n
+
+
+def _stamp_left_unstamped(destination, fixed):
+    """Recovery at merge() entry: stamp rows a stopped process activated but never stamped (no-op otherwise)."""
+    with closing(sqlite3.connect(destination, timeout=5)) as live:
+        live.execute('PRAGMA busy_timeout=5000')
+        names = {r[0] for r in live.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        if 'import_availability' not in names:
+            return 0
+        live.execute(UNSTAMPED_INDEX)
+        live.commit()
+        if live.execute('SELECT 1 FROM import_availability WHERE imported_at=? LIMIT 1', (UNSTAMPED,)).fetchone() is None:
+            return 0
+        return _stamp(live, fixed)[1]
 
 
 def correct_availability(destination, shift_seconds, *, apply=False, now=None, reason='publication-boundary-1211'):
