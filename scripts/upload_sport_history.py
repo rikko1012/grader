@@ -12,6 +12,10 @@ from sports.new_sports import handoff
 from sports.new_sports.catalog import NEW_SPORTS
 
 URL='https://scout-sports-api.onrender.com/api/sports/admin/history/collect'
+# Queue a bounded window so the once-a-minute worker can commit several packets
+# together. Waiting for each individual packet would limit catch-up to 100 rows
+# per worker cycle, even when there is ample unused capacity.
+WINDOW=16
 
 
 def request(body=None, packet_id=None):
@@ -39,24 +43,34 @@ def upload(root,sport,seconds=240,send=request,pause=time.sleep):
             if prior is None or prior[0]!=state['revision']:
                 raise ValueError('history cursor no longer matches source; refusing to skip data')
         while time.monotonic()<deadline:
-            rows=con.execute('SELECT rowid,* FROM observations WHERE rowid>? ORDER BY rowid LIMIT ?',
-                             (state['rowid'],handoff.MAX_ROWS)).fetchall()
-            if not rows:return {'state':'caught_up','uploaded':uploaded,'rowid':state['rowid']}
-            while True:
-                try:body=handoff.pack(sport,[r[1:] for r in rows]);break
-                except ValueError:
-                    if len(rows)==1:raise
-                    rows=rows[:max(1,len(rows)//2)]
-            answer=send(body=body)
-            while answer.get('state')!='applied':
-                if time.monotonic()>=deadline:
-                    return {'state':'awaiting_commit','uploaded':uploaded,'rowid':state['rowid']}
-                pause(2);answer=send(packet_id=body['id'])
-            if answer.get('id')!=body['id'] or answer.get('rows')!=len(rows):
-                raise ValueError('history receipt identity/count mismatch')
-            state={'rowid':rows[-1][0],'revision':rows[-1][1]}
-            handoff._atomic(statefile,state)
-            uploaded+=len(rows)
+            pending=[];read_cursor=state['rowid']
+            for _ in range(WINDOW):
+                if time.monotonic()>=deadline:break
+                rows=con.execute('SELECT rowid,* FROM observations WHERE rowid>? ORDER BY rowid LIMIT ?',
+                                 (read_cursor,handoff.MAX_ROWS)).fetchall()
+                if not rows:break
+                while True:
+                    try:body=handoff.pack(sport,[r[1:] for r in rows]);break
+                    except ValueError:
+                        if len(rows)==1:raise
+                        rows=rows[:max(1,len(rows)//2)]
+                answer=send(body=body)
+                pending.append((body,rows,answer));read_cursor=rows[-1][0]
+            if not pending:
+                state_name='caught_up' if time.monotonic()<deadline else 'partial'
+                return {'state':state_name,'uploaded':uploaded,'rowid':state['rowid']}
+            # Commit progress only in source order. A later packet completing
+            # first can never make the cursor skip an uncommitted earlier one.
+            for body,rows,answer in pending:
+                while answer.get('state')!='applied':
+                    if time.monotonic()>=deadline:
+                        return {'state':'awaiting_commit','uploaded':uploaded,'rowid':state['rowid']}
+                    pause(2);answer=send(packet_id=body['id'])
+                if answer.get('id')!=body['id'] or answer.get('rows')!=len(rows):
+                    raise ValueError('history receipt identity/count mismatch')
+                state={'rowid':rows[-1][0],'revision':rows[-1][1]}
+                handoff._atomic(statefile,state)
+                uploaded+=len(rows)
     return {'state':'partial','uploaded':uploaded,'rowid':state['rowid']}
 
 

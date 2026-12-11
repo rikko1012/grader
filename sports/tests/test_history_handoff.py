@@ -134,3 +134,41 @@ def test_bad_receipt_never_advances_sender_cursor(tmp_path):
     with pytest.raises(ValueError,match='receipt'):
         upload(tmp_path,'mlb',send=send,pause=lambda _:None)
     assert not (source.parent/'handoff-cursor.json').exists()
+
+
+def test_sender_queues_window_before_waiting_for_worker(tmp_path):
+    from scripts.upload_sport_history import upload
+    source=tmp_path/'new_sports'/'mlb'/'history.db'
+    store.append(source,[row(i,event=str(i)) for i in range(206)])
+    posted=[];polls=[]
+    def send(body=None,packet_id=None):
+        if body is not None:
+            posted.append(body)
+            return {'state':'accepted_not_committed'}
+        assert len(posted)==3
+        polls.append(packet_id)
+        saved=next(b for b in posted if b['id']==packet_id)
+        return {'id':packet_id,'state':'applied','rows':len(handoff.decode(saved)['records'])}
+    result=upload(tmp_path,'mlb',send=send,pause=lambda _:None)
+    assert result['uploaded']==206 and len(polls)==3
+
+
+def test_out_of_order_receipt_cannot_skip_uncommitted_packet(tmp_path,monkeypatch):
+    from scripts import upload_sport_history as sender
+    source=tmp_path/'new_sports'/'mlb'/'history.db'
+    store.append(source,[row(i,event=str(i)) for i in range(106)])
+    clock=[0];posted=[]
+    monkeypatch.setattr(sender.time,'monotonic',lambda:clock[0])
+    def send(body=None,packet_id=None):
+        if body is not None:
+            posted.append(body)
+            if len(posted)==2:
+                return {'id':body['id'],'state':'applied','rows':6}
+            return {'state':'accepted_not_committed'}
+        return {'id':packet_id,'state':'queued'}
+    result=sender.upload(tmp_path,'mlb',seconds=10,send=send,
+                         pause=lambda _:clock.__setitem__(0,clock[0]+2))
+    assert len(posted)==2 and result['state']=='awaiting_commit'
+    assert result['rowid']==0 and result['uploaded']==0
+    assert not (source.parent/'handoff-cursor.json').exists()
+    assert len(records(source))==106
