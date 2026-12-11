@@ -1228,11 +1228,6 @@ html[data-ui-tokens] #u-hub.h-board-mode .h-top{position:static;width:auto;heigh
  #u-hub .h-toolbar .h-sports button{flex-direction:column;gap:1px;padding:2px 2px 0;font-size:12px;line-height:15px}
  #u-hub .h-toolbar .h-sports button>span{padding:0 3px;font-size:9.5px;line-height:13px}
 }
-/* ns-member-1 (2026-12-11): with more sports than fit (soccer + tennis + Dota, or a new sport on) the equal columns squeezed every tab
-   below its label, so tabs overlapped and labels were cut ("WNBA" over "VALORANT"). A column is now never narrower than its tab: equal
-   tabs while they fit (the five-sport strip is unchanged), a sideways-scrolling strip when they don't (no scrollbar drawn); the open
-   tab is scrolled into view by the board (upgrade-hub.js).
-   Scoped to html[data-new-sports] (set only while the server lists a new sport): with every switch off the strip is exactly main's. */
 @media(max-width:1100px){
  html[data-new-sports] #u-hub .h-toolbar .h-sports{grid-auto-columns:minmax(max-content,1fr);overflow-x:auto;overflow-y:hidden;scrollbar-width:none;overscroll-behavior-x:contain}
  html[data-new-sports] #u-hub .h-toolbar .h-sports::-webkit-scrollbar{display:none}

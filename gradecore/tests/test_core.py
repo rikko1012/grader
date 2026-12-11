@@ -99,6 +99,16 @@ def test_only_explicit_forecast_capture_boundaries_import_core():
                 assert nodes and all(n.module == 'gradecore' and [a.name for a in n.names] == ['policy'] for n in nodes)
                 assert not any(isinstance(n, ast.Import) and any(a.name.startswith('gradecore') for a in n.names) for n in ast.walk(tree))
                 continue
+            if p.relative_to(ROOT).as_posix() == 'sports/new_sports/member.py':
+                # newsports-member-1211: the background member snapshot reads SAVED ns-shadow receipts and asks only the
+                # new-sports policy (fail closed, exact cohort) and the frozen protocol identity. Never capture, engine,
+                # calibration, stakes or another sport's policy.
+                tree = ast.parse(p.read_text(encoding='utf-8'))
+                nodes = [n for n in ast.walk(tree) if isinstance(n, ast.ImportFrom) and (n.module or '').startswith('gradecore')]
+                assert nodes and {(n.module, tuple(a.name for a in n.names)) for n in nodes} <= {
+                    ('gradecore', ('new_sports_policy',)), ('gradecore', ('new_sports_protocol',))}
+                assert not any(isinstance(n, ast.Import) and any(a.name.startswith('gradecore') for a in n.names) for n in ast.walk(tree))
+                continue
             if p.relative_to(ROOT).as_posix() == 'workspace_game_books.py':
                 # The member Moneylines read path can select a research winner. It has no stake or letter imports.
                 tree = ast.parse(p.read_text(encoding='utf-8'))
