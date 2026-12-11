@@ -223,3 +223,63 @@ def test_postgres_delayed_upload_cannot_replace_newer_source_state(pg_db, tmp_pa
         old.close()
         target.close()
         fresh.close()
+
+
+def test_postgres_partial_publish_is_durable_and_replay_safe(pg_db, tmp_path, monkeypatch):
+    collector = store.connect(tmp_path / "collector.db")
+    target = store.connect(tmp_path / "target.db")
+    try:
+        data = [{"Page": f"Team-{i:04d}", "Name": f"Team {i}"} for i in range(1001)]
+        store.put_rows(collector, "Teams", data, lambda r: r["Page"], None, None, "2026-12-10T01:00:00Z")
+        collector.commit()
+        original = handoff._publish_batch
+        calls = 0
+
+        def interrupted(cur, batch):
+            nonlocal calls
+            calls += 1
+            result = original(cur, batch)
+            if calls == 2:
+                raise RuntimeError("interrupted before batch commit")
+            return result
+
+        monkeypatch.setattr(handoff, "_publish_batch", interrupted)
+        with pytest.raises(RuntimeError, match="interrupted"):
+            handoff.publish(collector, pg_db.dsn)
+        assert pg_db.query("SELECT count(*) AS n FROM lol_source_inbox")[0]["n"] == 500
+        assert handoff.consume(target, pg_db.dsn, limit=2000)["imported"] == 500
+        monkeypatch.setattr(handoff, "_publish_batch", original)
+        result = handoff.publish(collector, pg_db.dsn)
+        assert result["committed_batches"] == 3
+        assert result["inserted_records"] == 501
+        assert handoff.consume(target, pg_db.dsn, limit=2000)["imported"] == 501
+        assert handoff.publish(collector, pg_db.dsn)["inserted_records"] == 0
+        assert pg_db.query("SELECT count(*) AS n FROM lol_source_inbox")[0]["n"] == 1001
+        assert len(store.current_rows(target, "Teams")) == 1001
+        assert collector.execute("SELECT count(*) FROM lp_rows").fetchone()[0] == 1001
+    finally:
+        collector.close()
+        target.close()
+
+
+def test_postgres_new_sightings_reach_existing_cursor_without_growing_inbox(pg_db, tmp_path):
+    collector = store.connect(tmp_path / "collector.db")
+    target = store.connect(tmp_path / "target.db")
+    try:
+        data = {"Page": "A", "Name": "Corrected"}
+        store.put_rows(collector, "Teams", [data], lambda r: r["Page"], None, None, "2026-12-10T01:00:00Z")
+        collector.commit()
+        handoff.publish(collector, pg_db.dsn)
+        handoff.consume(target, pg_db.dsn)
+        old_cursor = store.get_meta(target, "handoff_cursor")
+        store.put_rows(collector, "Teams", [data], lambda r: r["Page"], None, None, "2026-12-10T02:00:00Z")
+        collector.commit()
+        result = handoff.publish(collector, pg_db.dsn)
+        assert result["inserted_records"] == result["superseded_removed"] == 1
+        handoff.consume(target, pg_db.dsn)
+        assert store.get_meta(target, "handoff_cursor") > old_cursor
+        assert target.execute("SELECT last_seen FROM lp_current").fetchone()[0] == "2026-12-10T02:00:00Z"
+        assert pg_db.query("SELECT count(*) AS n FROM lol_source_inbox")[0]["n"] == 1
+    finally:
+        collector.close()
+        target.close()

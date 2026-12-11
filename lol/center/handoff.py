@@ -14,6 +14,38 @@ SCHEMA = """CREATE TABLE IF NOT EXISTS lol_source_inbox (
     sha TEXT NOT NULL, data TEXT NOT NULL, event_time TEXT, seen_at TEXT NOT NULL,
     gone_at TEXT, producer TEXT NOT NULL, observation_key TEXT NOT NULL UNIQUE)"""
 FIELDS = ("id", "tbl", "skey", "sha", "data", "event_time", "seen_at", "gone_at")
+BATCH_SIZE = 500
+
+
+def _publish_batch(cur, batch):
+    """Replace transport observations atomically, never the canonical history.
+
+    The caller commits each bounded batch. A failed later batch can be retried
+    without retaining a transaction containing the entire history and its WAL.
+    """
+    from psycopg2.extras import execute_values
+    cur.execute("SET LOCAL statement_timeout = 30000")
+    cur.execute("SELECT pg_advisory_xact_lock(hashtext('1time-lol-source-handoff'))")
+    values = [tuple(r) + ("github-history", store.sha([r[0], r[1], r[2], r[5], r[6]])) for r in batch]
+    # Reject delayed/equal observations BEFORE allocating another copy. A new
+    # source sighting still gets a new id so existing consumers see the update.
+    execute_values(cur, "WITH incoming(tbl,skey,sha,data,event_time,seen_at,gone_at,producer,observation_key) "
+                   "AS (VALUES %s) INSERT INTO lol_source_inbox "
+                   "(tbl,skey,sha,data,event_time,seen_at,gone_at,producer,observation_key) "
+                   "SELECT * FROM incoming i WHERE NOT EXISTS (SELECT 1 FROM lol_source_inbox n "
+                   "WHERE n.tbl=i.tbl AND n.skey=i.skey AND "
+                   "GREATEST(n.seen_at,n.gone_at) >= GREATEST(i.seen_at,i.gone_at)) "
+                   "ON CONFLICT (observation_key) DO NOTHING", values, page_size=BATCH_SIZE)
+    inserted = cur.rowcount
+    # Only inspect keys in this batch. No full-table self join or history-sized
+    # transaction; original source revisions remain in collector/Scout stores.
+    execute_values(cur, "WITH keys(tbl,skey) AS (VALUES %s) "
+                   "DELETE FROM lol_source_inbox o USING lol_source_inbox n, keys k "
+                   "WHERE o.tbl=k.tbl AND o.skey=k.skey AND n.tbl=o.tbl AND n.skey=o.skey AND "
+                   "(GREATEST(n.seen_at,n.gone_at) > GREATEST(o.seen_at,o.gone_at) OR "
+                   "(GREATEST(n.seen_at,n.gone_at) = GREATEST(o.seen_at,o.gone_at) AND n.id < o.id))",
+                   [(r[0], r[1]) for r in batch], page_size=BATCH_SIZE)
+    return inserted, cur.rowcount
 
 
 def _connect(dsn):
@@ -32,33 +64,23 @@ def publish(con, dsn=None):
     rows = con.execute("SELECT c.tbl, c.skey, c.sha, r.data, c.event_time, c.last_seen, c.gone_at "
                        "FROM lp_current c JOIN lp_rows r ON r.tbl=c.tbl AND r.skey=c.skey AND r.rev=c.rev")
     pg = _connect(dsn)
-    count = 0
+    count = inserted = superseded = batches = 0
     try:
-        from psycopg2.extras import execute_values
         with pg:
             with pg.cursor() as cur:
                 cur.execute("SET LOCAL statement_timeout = 30000")
                 cur.execute("SELECT pg_advisory_xact_lock(hashtext('1time-lol-source-handoff'))")
                 cur.execute(SCHEMA)
                 cur.execute("CREATE INDEX IF NOT EXISTS lol_source_inbox_key ON lol_source_inbox (tbl, skey, id)")
-                while batch := rows.fetchmany(500):
-                    execute_values(cur, "INSERT INTO lol_source_inbox "
-                                   "(tbl,skey,sha,data,event_time,seen_at,gone_at,producer,observation_key) VALUES %s "
-                                   "ON CONFLICT (observation_key) DO NOTHING",
-                                   [tuple(r) + ("github-history", store.sha([r[0], r[1], r[2], r[5], r[6]]))
-                                    for r in batch], page_size=500)
-                    count += len(batch)
-                # Keep the newest SOURCE observation, not the last upload: a delayed
-                # or restored collector can publish older data after a correction.
-                # For equal source times keep the first observation (matching the
-                # consumer's <= guard). A reset Scout must see the same state.
-                cur.execute("SET LOCAL statement_timeout = 600000")
-                cur.execute("DELETE FROM lol_source_inbox o USING lol_source_inbox n "
-                            "WHERE n.tbl = o.tbl AND n.skey = o.skey AND "
-                            "(GREATEST(n.seen_at, n.gone_at) > GREATEST(o.seen_at, o.gone_at) OR "
-                            "(GREATEST(n.seen_at, n.gone_at) = GREATEST(o.seen_at, o.gone_at) AND n.id < o.id))")
-                superseded = cur.rowcount
-        return {"published_records": count, "superseded_removed": superseded, "destination": "Scout source inbox"}
+        while batch := rows.fetchmany(BATCH_SIZE):
+            with pg, pg.cursor() as cur:
+                added, removed = _publish_batch(cur, batch)
+            count += len(batch)
+            inserted += added
+            superseded += removed
+            batches += 1
+        return {"published_records": count, "inserted_records": inserted, "committed_batches": batches,
+                "superseded_removed": superseded, "destination": "Scout source inbox"}
     finally:
         pg.close()
 
