@@ -12,6 +12,11 @@ ready() says so. Everything it names is read from the product's own lists, never
   "graded" = the stats the live model grades, "more" = stats the board lists with the line and the results at that line.
 - examples: web/v3/landing-multi.json - dated rows copied from the member board, shown only after every game in the file has
   been played (played_by), labelled "Saved example ... Not current lines". Never a current line, a result, a win or a payout.
+- device pictures: web/landing/multi-*.webp, three real member screens (the NBA board at 1120 px and 390 px, one NBA player card at
+  820 px) rendered by the member app from its own answers saved read-only on 2026-12-11 01:53 UTC, every row from OKC at PHX
+  (tip 02:00 UTC, "screens" in the examples file; played_by is past it). Removed from the pictures, nothing added: stake labels,
+  the Public Record tab, the long edge note, team marks, two market names the landing never prints. Hash-pinned in
+  tests/test_landing_multi.py.
 Display only: nothing here is read by the grader, forecasts or settlement. No board, feed or database read: the request path
 returns the bytes landing_v3.page() keeps."""
 import json
@@ -74,16 +79,6 @@ SPORT_COPY = {
     "dota": ("Dota 2 series lines from PrizePicks and Underdog.",
              ("Maps 1–2 kills lines", "Series history for kills", "Both apps’ lines side by side")),
 }
-# sport-specific highlights (one card each; CS2's map tools are one of several)
-HIGHLIGHTS = (
-    ("nba", "Matchup and minutes", "Opponent pace and defense beside the player’s last 5, 10 and 20 at tonight’s exact line, plus head-to-head results."),
-    ("nfl", "Usage and matchup", "Yards allowed to the position, the line beside the player’s usual line, and results at the exact number."),
-    ("cs2", "Map-by-map history", "Pick the maps, see the kills. HLTV history, the likely veto and results against the opponent’s current players."),
-    ("soccer", "Team context", "Team shots and xG, for and against, beside the player’s own results at the line."),
-    ("lol", "Series history", "Kills, assists and deaths against the exact line, with the projection beside it."),
-    ("tennis", "Match history", "Each player’s recent matches counted against the line the app posts."),
-)
-
 
 def _flag(name):
     return os.environ.get(name, "").strip().lower() in _ON
@@ -264,11 +259,15 @@ def card(esc, doc):
     if not r:
         return {}
     g = _grade(r.get("g"), r.get("side"))
-    wins = []
-    for w, lab in (("l5", "Last 5"), ("l10", "Last 10"), ("l20", "Last 20")):
-        got = _on_side(r, w)
-        if got:
-            wins.append(f'<li><span>{lab}</span><b>{got[0]}<small>/{got[1]}</small></b><i aria-hidden="true"><u style="transform:scaleX({got[0] / got[1]:.3f})"></u></i></li>')
+    wins, say = [], ""
+    have = [(w, lab, _on_side(r, w)) for w, lab in (("l5", "last 5"), ("l10", "last 10"), ("l20", "last 20")) if _on_side(r, w)]
+    lead = "l10" if any(w == "l10" for w, _l, _g in have) else (have[0][0] if have else "")
+    for w, lab, got in have:
+        on = w == lead
+        if on:
+            say = f"{got[0]} of the {lab if got[1] == int(lab.split()[1]) else f'last {got[1]}'}"
+        wins.append(f'<li><button type="button" class="mc-t{" on" if on else ""}" aria-pressed="{"true" if on else "false"}" data-k="{got[0]}" data-n="{got[1]}" data-w="{lab}">'
+                    f'<span>{lab.capitalize()}</span><b><em>{got[0]}</em><small>/{got[1]}</small></b><i aria-hidden="true"><u style="transform:scaleX({got[0] / got[1]:.3f})"></u></i></button></li>')
     lines = "".join(
         f'<li><span>{esc(x["label"])}</span><b>{esc(_num(x["line"]))}</b>'
         + (f'<em class="mg {_gcls(x.get("g"))}">{esc(_grade(x.get("g"), x.get("side")))}</em>' if x.get("side") else "<em></em>") + "</li>"
@@ -276,7 +275,8 @@ def card(esc, doc):
     st = (((doc or {}).get("sets") or {}).get(r["sport"]) or {})
     return {"CARD_WHO": esc(r["name"]), "CARD_SUB": esc(f'{r.get("team") or ""} · {r["match"]} · {LABEL[r["sport"]]}'.strip(" ·")),
             "CARD_PROP": esc(f'{_side(r["side"])} {_num(r["line"])} {r["stat"]}'), "CARD_P": esc(r["p"]), "CARD_G": esc(g), "CARD_GCLS": _gcls(r.get("g")),
-            "CARD_PROJ": esc(_num(r.get("proj"))), "CARD_LINE": esc(_num(r["line"])), "CARD_WINS": "".join(wins), "CARD_LINES": lines,
+            "CARD_PROJ": esc(_num(r.get("proj"))), "CARD_LINE": esc(_num(r["line"])), "CARD_WINS": "".join(wins), "CARD_LINES": lines, "CARD_SAY": esc(say),
+            "CARD_OFF": f'{100 - float(r["p"]):.1f}', "CARD_STAT": esc(r["stat"]),
             "CARD_SIDE": _side(r["side"]), "CARD_CAP": esc(f'Saved example from the member board, {st.get("date", "")}. Not a current line. A model estimate is a chance, not a promise.')}
 
 
@@ -289,42 +289,41 @@ def lines_panel(esc, doc):
         for r in st.get("rows") or []:
             ls = r.get("lines") or []
             if len({x["line"] for x in ls if not apps_only or x["app"] in pickem}) > 1:
-                tiles = "".join(
-                    f'<li><span>{esc(x["label"])}</span><b>{esc(_num(x["line"]))}</b>'
-                    + (f'<small>Opened {esc(_num(x["from"]))}</small>' if x.get("from") is not None and x["from"] != x["line"] else "")
-                    + (f'<em class="mg {_gcls(x.get("g"))}">{esc(_grade(x.get("g"), x.get("side")))} · {esc(x["p"])}%</em>' if x.get("side") else "")
-                    + "</li>" for x in ls)
+                from collections import Counter
+                top = Counter(x["line"] for x in ls).most_common(2)        # the line most apps list; a tie has none (every tile differs)
+                common = top[0][0] if len(top) < 2 or top[0][1] > top[1][1] else None
+                tiles = ""
+                for x in ls:
+                    moved = x.get("from") is not None and x["from"] != x["line"]
+                    cls = " ".join(c for c in ("mv" if moved else "", "df" if x["line"] != common else "") if c)
+                    attr = (f' class="{cls}"' if cls else "") + (f' data-from="{esc(_num(x["from"]))}"' if moved else "")
+                    tiles += (f'<li{attr}><span>{esc(x["label"])}</span><b>{esc(_num(x["line"]))}</b>'
+                              + (f'<small>Opened {esc(_num(x["from"]))}</small>' if moved else "")
+                              + ('<i class="ml-d">Line differs</i>' if x["line"] != common else "")
+                              + (f'<em class="mg {_gcls(x.get("g"))}">{esc(_grade(x.get("g"), x.get("side")))} · {esc(x["p"])}%</em>' if x.get("side") else "")
+                              + "</li>")
                 return {"GAP_WHO": esc(f'{r["name"]} · {r["stat"]} · {r["match"]}'), "GAP_TILES": tiles,
                         "GAP_CAP": esc(f'Saved example from the member board, {st.get("date", "")}. Not a current line.')}
     return {}
 
 
-def how(esc, doc):
-    """How it works: three fragments from the saved rows (the board, one card, a slip of PrizePicks rows from three sports)."""
-    pp = lambda x: x.get("app") == "prizepicks"                                              # noqa: E731
-    lettered = lambda x: pp(x) and x.get("g") not in (None, "Lean")                          # noqa: E731
+def slip(esc, doc):
+    """The slip demo: PrizePicks rows of the same day only (NBA, NFL, NBA), each with a letter, so the slip never mixes dates or
+    apps. {} = fewer than two such rows."""
+    lettered = lambda x: x.get("app") == "prizepicks" and x.get("g") not in (None, "Lean")   # noqa: E731
     sets = (doc or {}).get("sets") or {}
-    nba = [r for r in (sets.get("nba") or {}).get("rows") or [] if pp(r)]      # step 1 sits under the PrizePicks toggle
-    nfl = [r for r in (sets.get("nfl") or {}).get("rows") or [] if pp(r)]
-    r2 = _pick(doc, "nfl", pp) or _pick(doc, "nba", pp)
-    if len(nba) < 3 or not r2 or not pp(r2):
-        return {}
-    rows = "".join(
-        f'<div class="hw-row{" pick" if i == 2 else ""}"><i class="hw-av">{esc(r["name"][:1])}</i><span class="hw-who"><b>{esc(r["name"])}</b><small>{esc(r.get("team") or "")}</small></span>'
-        f'<span class="hw-sd">{_side(r["side"])} {esc(_num(r["line"]))}</span><span class="hw-p">{esc(r["p"])}%</span>'
-        f'<i class="hw-g{" lean" if _gcls(r.get("g")) == "lean" else ""}">{esc(r.get("g") if r.get("g") != "Lean" else "Lean")}</i></div>'
-        for i, r in enumerate(nba[:3]))
-    l10 = _on_side(r2) or (0, 10)
-    # step 3: PrizePicks rows of the same day only (NBA, NFL, NBA), so the slip never mixes dates or apps
-    a_, b_ = [r for r in nba if lettered(r)], [r for r in nfl if lettered(r)]
+    a_ = [r for r in (sets.get("nba") or {}).get("rows") or [] if lettered(r)]
+    b_ = [r for r in (sets.get("nfl") or {}).get("rows") or [] if lettered(r)]
     legs = (a_[:1] + b_[:1] + a_[1:2])[:3]
-    leg_html = "".join(f'<span class="leg l{i + 1}"><b>{esc(x["name"])}</b> {_side(x["side"])} {esc(_num(x["line"]))}<i class="hw-g">{esc(x["g"])}</i></span>'
-                       for i, x in enumerate(legs))
-    date = (((doc or {}).get("sets") or {}).get("nba") or {}).get("date", "")
-    return {"HOW_ROWS": rows, "HOW_P": esc(r2["p"]), "HOW_OFF": f'{100 - float(r2["p"]):.1f}', "HOW_SIDE": esc(f'{_side(r2["side"])} {_num(r2["line"])}'),
-            "HOW_WHO": esc(f'{r2["name"]} · {r2["stat"]}'), "HOW_G": esc(r2["g"]), "HOW_PROJ": esc(_num(r2.get("proj"))), "HOW_LINE": esc(_num(r2["line"])),
-            "HOW_L10": str(l10[0]), "HOW_L10N": str(l10[1]), "HOW_FILL": f"{100 * l10[0] / l10[1]:.0f}", "HOW_LEGS": leg_html,
-            "HOW_CAP": esc(f"Saved examples from the member board, {date}. Not current lines. A model estimate is a chance, not a promise.")}
+    if len(legs) < 2:
+        return {}
+    html = "".join(
+        f'<li class="ms-leg" data-sp="{x["sport"]}"><i aria-hidden="true"></i><span><b>{esc(x["name"])}</b>'
+        f'<small>{_side(x["side"])} {esc(_num(x["line"]))} {esc(x["stat"])} · {esc(x["match"])}</small></span>'
+        f'<span class="ms-p">{esc(x["p"])}%</span><em class="mg {_gcls(x["g"])}">{esc(x["g"])}</em></li>' for x in legs)
+    date = (sets.get("nba") or {}).get("date", "")
+    return {"SLIP_LEGS": html, "SLIP_N": str(len(legs)),
+            "SLIP_CAP": esc(f"Saved examples from the member board, {date}. Not current lines. A model estimate is a chance, not a promise.")}
 
 
 def sports_tabs(esc, sp, glyph):
@@ -402,9 +401,10 @@ def build(srv, join_url, fetch=True):
     app_names, book_names = [b for _a, b in ap], [b for _a, b in bk]
     brands = app_names + book_names
     cs2_apps = [b for a_, b in ap if a_ in dict(BASE_APPS) or "cs2" in _provider_sports(a_)]
+    scr = (doc or {}).get("screens") or {}
     doc = shown(doc, ap, bk)
     mb_tabs, mb_panels = board(esc, doc, sp)
-    cd, gp, hw = card(esc, doc), lines_panel(esc, doc), how(esc, doc)
+    cd, gp, hw = card(esc, doc), lines_panel(esc, doc), slip(esc, doc)
     low = lambda s: LONG[s] if s in ("cs2", "lol", "nba", "nfl", "dota") else LONG[s].lower()   # noqa: E731
     cover = f"Grades cover {_list([low(s) for s in graded])}." if graded else ""
     if rest:
@@ -420,8 +420,7 @@ def build(srv, join_url, fetch=True):
         "BRANDS": esc(_list(brands) if len(brands) < 3 else ", ".join(brands[:-1]) + " or " + brands[-1]),
         "COVER": esc(cover), "CS2_APPS": esc(_list(cs2_apps)),
         "MB_TABS": mb_tabs, "MB_PANELS": mb_panels, "SP_TABS": sp_tabs, "SP_PANELS": sp_panels,
-        "HL_CARDS": "".join(f'<li data-sp="{s}"><svg viewBox="0 0 24 24" aria-hidden="true">{lv.PRO_GLYPH.get(s, "")}</svg><p class="hl-k">{esc(LONG[s])}</p>'
-                            f'<h3>{esc(t)}</h3><p>{esc(d)}</p></li>' for s, t, d in HIGHLIGHTS if s in sp),
+        "SCREEN_DATE": esc(scr.get("date", "")),
         **cd, **gp, **hw,
         "RV_HEAD": head, "RV_CARDS": cards, "RV_N": str(nrv), "RV_AVG": f"{avg:.1f}" if avg is not None else "",
         "RV_LINE": (f'<span aria-hidden="true"><span class="star">★</span>&nbsp;{avg:.1f} ·&nbsp;</span><span class="sr-only">Rated {avg:.1f} out of 5 from </span>'
@@ -430,7 +429,7 @@ def build(srv, join_url, fetch=True):
     out = _template()
     for name, on in (("BASE", bool(base)), ("RATING", avg is not None and nrv > 0), ("REVIEWS", bool(nrv)), ("RVCARDS", bool(cards)),
                      ("PLANS", bool(grid)), ("BOOKS", bool(bk)), ("BOARD", bool(mb_tabs)), ("CARD", bool(cd)), ("GAP", bool(gp)),
-                     ("HOW", bool(hw)), ("SPORTS", bool(sp_tabs))):
+                     ("SLIP", bool(hw)), ("SPORTS", bool(sp_tabs)), ("SCREENS", bool(scr.get("date")))):
         out = re.sub(rf"<!--if:{name}-->(.*?)<!--/if:{name}-->", (lambda m: m.group(1)) if on else "", out, flags=re.S)
     out = re.sub(r"\{\{([A-Z_0-9]+)\}\}", lambda m: fill.get(m.group(1), ""), out)
     return lv._seo(out.encode("utf-8"))
