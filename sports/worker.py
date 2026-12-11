@@ -9,6 +9,7 @@ at import time. Run it as its own service / cron:
   python -m sports.worker settle [nba nfl]              settle stored offers of final games           (SPORTS_INGEST)
   python -m sports.worker settle-post [nba nfl]         model + shadow scorecards (--budget-s)        (SPORTS_INGEST)
   python -m sports.worker results-ledger [nba nfl]      <league>/results.json from the settlements    (SPORTS_INGEST)
+                         [--budget-s S] [--full]      incremental within S seconds; --full = old full rebuild
   python -m sports.worker verify nba --date YYYY-MM-DD  Kalshi settled values vs ESPN box scores      (SPORTS_INGEST)
   python -m sports.worker forecast [nba nfl]            sharp-2 market-only research forecasts         (SPORTS_INGEST)
   python -m sports.worker coverage [--json]             coverage report from the store (read-only, no flag)
@@ -1125,13 +1126,23 @@ def _ledger_order(leagues):
 def cmd_results_ledger(a, con):
     """python -m sports.worker results-ledger nba nfl: <league>/results.json (admin Results ledger + the board's
     settled-by-model counts) from the stored settlements - its own scheduler job since 2026-11-20 (it was the second
-    half of settle-post). Reads the store only; writes only results.json - the same file (snapshots.write_results)."""
+    half of settle-post). Reads the store only; writes only results.json - the same file (snapshots.write_results).
+    ledger-incr-1211 (live 2026-12-11: killed at its 1,500 s timeout, NBA alone 1,492.8 s): incremental by default -
+    only events whose settlements / forecasts changed are read again, within --budget-s, resumed by the next run
+    (sports/ledger_incr.py; the file is byte-identical to the full rebuild). --full = the old unbounded full rebuild
+    (manual / admin; ignores --budget-s and the checkpoint)."""
     flags.require("SPORTS_INGEST")
-    leagues = _ledger_order(list(a.leagues or ["nba", "nfl"]))
+    from . import ledger_incr, snapshots
+    leagues = [lg for lg in _ledger_order(list(a.leagues or ["nba", "nfl"])) if lg in snapshots.LEAGUES]
     stage_s = []
     t0 = time.time()
-    out = {"results": _write_ledgers(leagues, con, stage_s, t0, "results_ledger_stages.json")}
-    _write_stages("results_ledger_stages.json", stage_s)
+    name = "results_ledger_stages.json"
+    if getattr(a, "full", False):
+        out = {"results": _write_ledgers(leagues, con, stage_s, t0, name)}
+        _write_stages(name, stage_s, extra={"mode": "full"})
+    else:
+        out = ledger_incr.run(con, leagues, budget_s=getattr(a, "budget_s", None), t0=t0, stage_s=stage_s,
+                              write_stages=lambda s, fin, extra: _write_stages(name, s, finished=fin, extra=extra))
     _print(out)
     return out
 
@@ -1225,6 +1236,10 @@ def main(argv=None):
                    help="stop the scorecards after this many seconds (checked per forecast; resumed next run)")
     s = sub.add_parser("results-ledger")
     s.add_argument("leagues", nargs="*")
+    s.add_argument("--budget-s", type=float, default=None,
+                   help="stop reading changed events after this many seconds, assembly included (resumed next run)")
+    s.add_argument("--full", action="store_true",
+                   help="the old full rebuild of every league (unbounded; no checkpoint) - manual / admin")
     s = sub.add_parser("forecast")
     s.add_argument("leagues", nargs="*")
     s = sub.add_parser("coverage")

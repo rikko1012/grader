@@ -618,6 +618,9 @@ def test_settle_no_post_writes_the_same_settlements_and_post_does_the_rest(monke
                 ps = json.loads((config.DATA_DIR / "settle_post_stages.json").read_text())
                 assert [x[0] for x in ps["stage_s"]] == ["model_learning"] and ps["finished"]
                 assert ps["model_learning"]["scorecard_rows_added"] == 1        # counters for ops
+                real_wr = snapshots.write_results_from_rows    # ledger-incr-1211: the job assembles through it
+                monkeypatch.setattr(snapshots, "write_results_from_rows",
+                                    lambda *a, **k: touched.append("results") or real_wr(*a, **k))
                 led = worker.cmd_results_ledger(argparse.Namespace(leagues=["nba"]), con)   # its own job now
                 assert touched == ["learning", "results"]
                 assert led["results"]["nba"]["settled_by_model"] == {"sm-1": 1}
