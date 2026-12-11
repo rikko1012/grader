@@ -96,6 +96,37 @@ def nhl_box(body, observed_at):
     return out
 
 
+def nhl_goalie_starts(rows, summary, observed_at):
+    """Join explicit NHL per-game starts by game AND player, never goalie order.
+
+    This report supplements final box scores. Absence establishes neither a
+    non-start nor DNP; it leaves that fact unknown. Original stat values survive.
+    """
+    records = summary.get('data')
+    if not isinstance(records, list) or summary.get('total') != len(records):
+        raise ValueError('incomplete NHL goalie summary')
+    by_id = {}
+    for item in records:
+        key = (str(item.get('gameId')), str(item.get('playerId')))
+        value = number(item.get('gamesStarted'))
+        if value not in (0, 1):
+            continue
+        if key in by_id and by_id[key] != value:
+            raise ValueError('conflicting NHL goalie starts')
+        by_id[key] = value
+    enriched = []
+    for row in rows:
+        value = by_id.get((row['event_id'].rsplit(':', 1)[-1], row['player_id'].rsplit(':', 1)[-1]))
+        if row['sport'] == 'nhl' and row['context'].get('role') == 'goalie' and value is not None:
+            row = {**row, 'context': {**row['context'], 'goalie_started': value == 1,
+                   'goalie_started_source': 'NHL goalie/summary.gamesStarted'}}
+            known = max((row['known_at'], observed_at),
+                        key=lambda v: datetime.fromisoformat(v.replace('Z', '+00:00')))
+            row['known_at'] = row['observed_at'] = known
+        enriched.append(row)
+    return enriched
+
+
 def espn_box(body, sport, observed_at):
     from .. import espn, markets
     if sport not in ('wnba','cbb','cfb'):

@@ -1,14 +1,14 @@
 """Bounded new-sport collection CLI. Separate per-sport research stores, no grades.
 
 python -m sports.new_sports.collect --sport nhl --date 2026-12-10 --root PATH
-At most 1 index + 8 detail requests, rate limited, no browser or proxy required.
+At most 1 index + 8 detail requests (+ 1 NHL starter report), rate limited.
 """
 import argparse
 import json
 import time
 from datetime import date,datetime,timezone
 from pathlib import Path
-from urllib.parse import urljoin, urlsplit
+from urllib.parse import urljoin, urlsplit, urlencode
 
 from . import history,store
 from .catalog import NEW_SPORTS
@@ -93,7 +93,7 @@ def targets(sport, day, client, page=1):
 def collect(sport, day, root, max_details=8, client=None, *, target_list=None, cursor_name=None):
     if sport not in NEW_SPORTS or not 1<=max_details<=8:
         raise ValueError('unsupported sport or request budget')
-    client=client or Client(max_details+1)
+    client=client or Client(max_details+1+(sport=='nhl'))
     path=Path(root)/sport/'history.db'
     todo=targets(sport,day,client) if target_list is None else target_list
     report={'sport':sport,'date':str(day),'found':len(todo),'fetched':0,'new_rows':0,'errors':[]}
@@ -108,6 +108,17 @@ def collect(sport, day, root, max_details=8, client=None, *, target_list=None, c
     offset=offset%max(1,len(todo))
     if offset==0:newest=None
     picked=(todo[offset:]+todo[:offset])[:max_details]
+    goalie_summary = None
+    if sport == 'nhl' and picked:
+        ids = [str(event['id']) for _, event in picked]
+        if not all(mid.isdigit() for mid in ids):
+            raise ValueError('invalid NHL game identifier')
+        query = urlencode({'isAggregate': 'false', 'isGame': 'true', 'limit': 100,
+                           'cayenneExp': ' or '.join('gameId='+mid for mid in ids)})
+        goalie_summary = json.loads(client.get('https://api.nhle.com/stats/rest/en/goalie/summary?'+query))
+        goalie_observed = datetime.now(timezone.utc).isoformat()
+        # Reject a partial/error response before advancing any event cursor.
+        history.nhl_goalie_starts([], goalie_summary, goalie_observed)
     cursor.parent.mkdir(parents=True,exist_ok=True)
     for url,event in picked:
         raw=client.get(url)
@@ -117,6 +128,8 @@ def collect(sport, day, root, max_details=8, client=None, *, target_list=None, c
         elif sport=='nhl':rows=history.nhl_box(json.loads(raw),at)
         elif sport=='valorant':rows=history.vlr_match(raw,str(event['id']),at)
         else:rows=history.cod_match(raw,at)
+        if goalie_summary is not None:
+            rows=history.nhl_goalie_starts(rows,goalie_summary,goalie_observed)
         report['new_rows']+=store.append(path,rows)
         for row in rows:
             start=datetime.fromisoformat(row['start'].replace('Z','+00:00')).astimezone(timezone.utc).isoformat()
