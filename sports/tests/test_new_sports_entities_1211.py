@@ -119,3 +119,86 @@ def test_schedule_fact_is_not_available_before_response_arrives(tmp_path,monkeyp
     assert facts.as_of(tmp_path/'mlb','mlb','event','mlb:mlb:1','2026-12-11T00:00:10Z') is None
     stored=facts.as_of(tmp_path/'mlb','mlb','event','mlb:mlb:1','2026-12-11T00:00:20Z')
     assert stored['known_at']=='2026-12-11T00:00:20+00:00'
+
+
+@pytest.mark.parametrize("sport", ["cod", "valorant"])
+def test_placeholder_is_revisited_and_never_graded(tmp_path, sport):
+    from datetime import date
+    from sports.new_sports.history import cod_page
+    from scripts.github_sport_backfill import outcome
+
+    def page(data):
+        return '<script id="__NEXT_DATA__">' + json.dumps({'props': {'pageProps': data}}) + '</script>'
+
+    if sport == 'cod':
+        good = (FIX/'cod_upcoming.html').read_text(encoding='utf8')
+        data = cod_page(good)
+        match = data['initialMatchState']
+        mid = str(match['id'])
+        index = page({'trpcState': {'json': {'queries': [{'queryKey': [['fetchUpcomingMatches']],
+            'state': {'data': [{'id': mid, 'status': 'upcoming'}]}}]}}})
+        match.update(team1={'record': {}}, team2={'record': {}}, team_1_id=None, team_2_id=None)
+        placeholder = page(data)
+        broken = page({'initialMatchState': {**match, 'id': 'wrong'}})
+    else:
+        good = (FIX/'vlr_upcoming.html').read_text(encoding='utf8')
+        mid = '795965'
+        index = '<a class="match-item" href="/795965/example"></a>'
+        placeholder = ('<div class="match-header-date"><span data-utc-ts="2027-01-01 12:00:00"></span></div>'
+                       '<div class="match-header-vs-note mod-upcoming"></div>' + '<a class="match-header-link">TBD</a>' * 2)
+        broken = placeholder.replace('TBD', 'unknown')
+
+    class Client:
+        detail = placeholder
+        def get(self, url):
+            return index if url.endswith('/matches') else self.detail
+
+    client = Client()
+    def collect():
+        return esports_discover.batch(sport, date(2026,12,11), tmp_path, client=client)
+    first = collect()
+    assert first['pending_teams'] == [mid] and not first['errors']
+    assert outcome(sport, dict(first, status='collected')) == 'collected'
+    assert esports_discover.load(tmp_path/sport, first['checked_at']) == ([], [])
+    client.detail = good
+    second = collect()
+    events, players = esports_discover.load(tmp_path/sport, second['checked_at'])
+    assert len(events) == 1 and players
+    client.detail = placeholder
+    assert esports_discover.load(tmp_path/sport, collect()['checked_at']) == ([], [])
+    client.detail = broken
+    assert collect()['errors'] == [{'event':mid,'reason':'invalid_event_or_roster'}]
+
+
+def test_index_pending_is_not_a_detail_request():
+    pending=set()
+    row=dict(id=12, status="upcoming", team_1_id=None, team1=None)
+    data={"trpcState":{"json":{"queries":[{"queryKey":[["fetchUpcomingMatches"]],"state":{"data":[row]}}]}}}
+    html='<script id="__NEXT_DATA__">'+json.dumps({"props":{"pageProps":data}})+'</script>'
+    esports_discover.targets("cod",html,unresolved=pending)
+    assert pending=={"12"}
+
+
+def test_detail_missing_rotates_but_throttle_stops_batch(tmp_path):
+    import requests
+    class Client:
+        status=404
+        def get(self,url):
+            if url.endswith('/matches'):
+                return ('<a class="match-item" href="/11/a">'+
+                        '<div class="match-item-vs-team-name">TBD</div>'*2+
+                        '</a><a class="match-item" href="/12/b"></a><a class="match-item" href="/795965/c"></a>')
+            assert '/11/' not in url
+            if '/12/' in url:
+                response=requests.Response()
+                response.status_code=self.status
+                raise requests.HTTPError(response=response)
+            return (FIX/'vlr_upcoming.html').read_text(encoding='utf8')
+    client=Client()
+    result=esports_discover.batch('valorant',None,tmp_path,client=client)
+    assert result['pending_teams']==['11']
+    assert result['errors']==[{'event':'12','reason':'detail_unavailable','http':404}]
+    assert len(esports_discover.load(tmp_path/'valorant',result['checked_at'])[0])==1
+    client.status=429
+    with pytest.raises(requests.HTTPError):
+        esports_discover.batch('valorant',None,tmp_path,client=client)

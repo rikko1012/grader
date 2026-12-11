@@ -114,8 +114,12 @@ def test_rollback_unset_or_another_value_is_byte_identical_to_main(show, monkeyp
         monkeypatch.setenv(OWNER, flag)
     branch = _board_and_cards(monkeypatch, d, est, show, body)
     assert len(json.loads(main[0])['records']) == 2 and all('dota_estimate' in r for r in json.loads(main[0])['records'])
-    assert branch[0] == main[0]
-    assert branch[1] == main[1]
+    # dw-1211: the one intended difference - a row with a model estimate and no letter no longer carries the 'Player research'
+    # validation label; it names the estimate's own label ('Model estimate'). Everything else byte-identical.
+    old, new = '"kind": "history", "label": "Player research"', '"kind": "history", "label": "Model estimate"'
+    assert old.encode() in main[0] and old.encode() not in branch[0]
+    assert branch[0] == main[0].replace(old.encode(), new.encode())
+    assert branch[1] == {k: v.replace(old, new) for k, v in main[1].items()}
 
 
 # ------------------------------------------------------------------------------------------------------- board and card
@@ -503,3 +507,22 @@ def test_rollback_keeps_tracked_receipts_and_still_settles_them(show, env, monke
     assert out['first'] == 2, out
     st, m = call(env, 'GET', API + 'mine', user='u5')
     assert {x['status'] for x in m['receipts']} == {'miss'}, m['receipts']      # 2 kills under 4.5: both settled, both kept
+
+
+def test_dw1211_graded_rows_unchanged_and_ungraded_rows_never_say_unpublished(show, monkeypatch):
+    """dw-1211: the wording change touches rows with no estimate only. A lettered row keeps hold None and validation live; a row
+    on the same board with no forecast (moved line) reads main's 'No forecast', never 'not published' / 'Player research'."""
+    recs, b = lettered(monkeypatch, show)
+    graded = [r for r in recs.values() if r['scout']['grade']]
+    assert graded and all(r['scout']['hold'] is None and r['scout']['validation'] == {'kind': 'live'} for r in graded)
+    assert 'not published' not in json.dumps(b) and 'Player research' not in json.dumps(b)
+    body = copy.deepcopy(show['body'])
+    for ln in body['over_under_lines']:
+        ln['stat_value'] = '9.5'
+    moved = build_with(monkeypatch, body, loaded_index(show))
+    text = json.dumps(moved)
+    assert 'not published' not in text and 'Player research' not in text and 'Line available' not in text
+    for r in moved['records']:
+        assert r['scout']['hold'] == {'short': 'No forecast', 'reason': 'Grader has no forecast for this line.'}
+        st, doc = d.line_doc(None, 'dota', r['offer']['platform'], r['offer']['offer_id'])
+        assert st == 200 and 'not published' not in json.dumps(doc) and 'Player research' not in json.dumps(doc)

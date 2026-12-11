@@ -80,7 +80,7 @@ def normalize(body, now):
         rec = _record(offer, research)
         rec['market']['period_label'] = period_word(rec['market']['period_label'])
         rec['event']['id_kind'] = 'prizepicks'
-        rec['scout']['hold'] = {'short':'Line available','reason':'Dota projections are not published yet.'}
+        no_grade(rec)
         rec['history'] = {k: None for k in ('l5','l10','l20','avg','recent')}
         rec['slip_ok'] = False
         records.append(rec)
@@ -161,6 +161,7 @@ def _apply_estimates(rows):
             _graded(r, est)
         else:
             r['scout']['hold'] = {'short': est['label'], 'reason': est['explanation']}
+            r['scout']['validation'] = dict(r['scout']['validation'], label=est['label'])   # dw-1211: the estimate's own label
         _pest()[(r['offer']['platform'], r['offer']['offer_id'])] = est
     return loading
 
@@ -276,7 +277,24 @@ def _build():
 
 # ------------------------------------------------------------------------------------------------ Underdog (SCOUT_DOTA_UD)
 
-HOLD = {'short':'Line available','reason':'Dota projections are not published yet.'}
+# dw-1211 (Dota letters live under the owner override): a row with no letter names why in main's own sports words
+# (workspace_sports.no_forecast, pinned equal by tests/test_workspace_dota_ud.py), never "not published" / a status label.
+# A row that later gets an estimate or a letter (_apply_estimates / _graded) replaces this hold, so graded rows are untouched.
+HOLD = {'short':'No forecast','reason':'Grader has no forecast for this line.'}
+NO_STAT_SHORT = 'Stat not graded'
+
+
+def no_grade(rec):
+    """The hold and validation label of a Dota row with no Grader forecast. A stat the model does not cover (fantasy points:
+    dota_estimates.stat_key None) reads "Stat not graded"; any other row "No forecast" (a definite fact, no guessed reason).
+    validation keeps its kind and its history note (the card's historical research view); its label is the same fact."""
+    import dota_estimates
+    if dota_estimates.stat_key(rec['market']['stat']) is None:
+        hold = {'short': NO_STAT_SHORT, 'reason': f"Grader's model does not cover {rec['market']['stat_label']}."}
+    else:
+        hold = dict(HOLD)
+    rec['scout']['hold'] = hold
+    rec['scout']['validation'] = dict(rec['scout']['validation'], label=hold['short'])
 SOURCE = {'prizepicks':'PrizePicks','underdog':'Underdog'}
 PLATFORMS = {'prizepicks':{'label':'PrizePicks','kind':'pickem'},'underdog':{'label':'Underdog','kind':'pickem'}}
 SAME_START_S = 30 * 60          # a PrizePicks and an Underdog line are one prop only with starts this close (and the rest of same_prop)
@@ -301,7 +319,7 @@ def ud_normalize(rows, observed):
         rec = _record(offer, research)
         rec['market']['period_label'] = period_word(rec['market']['period_label'])
         rec['event']['id_kind'] = 'underdog'
-        rec['scout']['hold'] = dict(HOLD)
+        no_grade(rec)
         rec['history'] = {k: None for k in ('l5','l10','l20','avg','recent')}
         rec['slip_ok'] = False
         records.append(rec)

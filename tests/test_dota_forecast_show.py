@@ -200,7 +200,7 @@ def test_only_the_exact_offer_revision_gets_the_forecast(show, monkeypatch):
     # no estimate: the row and the card stay main's (no 'No model estimate' status label: owner rule, hide rather than label)
     plain = [x for x in build_with(monkeypatch, moved, {})['records'] if x['player']['name'] == '11'][0]
     assert 'dota_estimate' not in r and r['scout']['hold'] == plain['scout']['hold']
-    assert r['scout']['hold']['short'] == 'Line available'
+    assert r['scout']['hold']['short'] == 'No forecast'          # dw-1211: main's sports words
     st, doc = d.line_doc(None, 'dota', 'underdog', r['offer']['offer_id'])
     assert 'dota' not in doc and 'No model estimate' not in json.dumps(doc)
     # same line, but the app now offers the Under too: a new revision (sides are part of it), so no forecast yet
@@ -331,6 +331,19 @@ def _qa1210_labels(text):
     return out.encode('utf-8') if raw else out
 
 
+DW_OLD_HOLD = {'short': 'Line available', 'reason': 'Dota projections are not published yet.'}
+
+
+def _dw1211(text):
+    """main's board bytes with dw-1211's wording on Kills rows with no forecast (json.dumps of main's own key order)."""
+    old = '"hold": {"short": "Line available", "reason": "Dota projections are not published yet."}'
+    new = '"hold": ' + json.dumps(d.HOLD)
+    out = text.decode('utf-8') if isinstance(text, bytes) else text
+    assert old in out
+    out = out.replace(old, new).replace('"kind": "history", "label": "Player research"', '"kind": "history", "label": "No forecast"')
+    return out.encode('utf-8') if isinstance(text, bytes) else out
+
+
 def _load_main(name, file):
     spec = importlib.util.spec_from_file_location(name, MAIN / file)
     mod = importlib.util.module_from_spec(spec)
@@ -394,10 +407,16 @@ def test_flag_off_board_and_cards_are_byte_identical_to_main(monkeypatch, tmp_pa
     assert len(recs) == 2 and {r['offer']['platform'] for r in recs} == {'prizepicks', 'underdog'}
     # qa-boards-1210 (boards-11): the one intended display difference from that main - the stat label without the period the feed
     # folds into it ('MAPS 1-2 Kills' -> 'Kills') and 'MAPS 1-2' -> 'Maps 1-2'; everything else byte-identical
-    assert board_branch == _qa1210_labels(board_main) and board_branch != board_main
+    # dw-1211: and main's old 'Line available' / 'Dota projections are not published yet.' / 'Player research' on these rows (both
+    # Kills, no forecast) reads main's sports words 'No forecast' / 'Grader has no forecast for this line.'
+    assert board_branch == _dw1211(_qa1210_labels(board_main)) and board_branch != board_main
     def walk(o):        # the cards are sorted-key JSON: the same label fix on the parsed documents, everything else equal
         if isinstance(o, dict):
             o = {k: walk(v) for k, v in o.items()}
+            if o == DW_OLD_HOLD:
+                return dict(d.HOLD)
+            if o.get('label') == 'Player research' and o.get('kind') == 'history':
+                o['label'] = d.HOLD['short']
             if isinstance(o.get('stat_label'), str) and isinstance(o.get('period_label'), str):
                 o.update(stat_label=d.stat_word(o['stat_label'], o['period_label']), period_label=d.period_word(o['period_label']))
             return o
