@@ -261,10 +261,20 @@ def population_rows(path, sport, at, *, mode="observed"):
             where, params = " AND start<=? AND start>=?", [(cut - timedelta(hours=REPLAY_LAG_H)).isoformat(), low]
         else:
             raise ValueError("unknown availability mode")
-        rows = con.execute("SELECT payload FROM (SELECT payload,start,ROW_NUMBER() OVER (PARTITION BY player,event,scope"
+        avail = ("(SELECT i.imported_at FROM import_availability i WHERE i.revision=observations.revision)"
+                 if imported else "NULL")
+        rows = con.execute("SELECT payload,imported_at FROM (SELECT payload,start," + avail + " AS imported_at,"
+                           " ROW_NUMBER() OVER (PARTITION BY player,event,scope"
                            " ORDER BY observed DESC,rowid DESC) AS rn FROM observations WHERE sport=?" + where +
                            ") WHERE rn=1 ORDER BY start DESC LIMIT ?", [sport, *params, POPULATION_LIMIT]).fetchall()
-    return [json.loads(p) for (p,) in rows]
+    out = []
+    for payload, imported_at in rows:
+        r = json.loads(payload)
+        if imported_at:                      # effective availability, as store.history reports it
+            r["source_known_at"], r["imported_at"] = r["known_at"], imported_at
+            r["known_at"] = max(r["known_at"], imported_at, key=instant)
+        out.append(r)
+    return out
 
 
 def prior(population, sport, stat, field, group, *, cod_mode=None, title_id=None):
@@ -490,7 +500,9 @@ def capture(path, result, *, captured_at):
         raise ValueError("forecast receipts are prospective only")
     body = {**result, "captured_at": written.isoformat(), "member_visible": False}
     payload = json.dumps(body, sort_keys=True, separators=(",", ":"), allow_nan=False)
-    rid = "nsf-" + _digest([VERSION, result["platform"], result["offer_id"], result["line"], result["forecast_at"],
+    # No forecast time in the id: an unchanged forecast (same inputs, same line) is stored once - the FIRST capture wins,
+    # so a re-run every cycle cannot grow the store. A new input, line or status is a new receipt.
+    rid = "nsf-" + _digest([VERSION, result["platform"], result["offer_id"], result["line"],
                             result.get("inputs_hash"), result["status"]])[:32]
     with closing(_connect(path)) as con, con:
         n = con.execute("INSERT OR IGNORE INTO forecasts VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",

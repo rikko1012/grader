@@ -225,17 +225,31 @@ def test_map_not_proven_unplayed_stays_pending():
     assert out['status'] == 'pending' and out['reason'] == 'scoped_map_absent_unproven'
 
 
-def test_player_missing_from_a_played_map():
-    # A stand-in played map 2 for A0: the source lists a full team of five without the player.
+def test_map_not_played_void_only_with_source_proof():
+    proof_ = {'status': 'map_not_played', 'positions': [2], 'source': 'vlr', 'ref': 'forfeit',
+              'observed_at': '2026-11-01T15:00:00+00:00'}
+    ud = settle.settle(vo(), V_ID, 'over', series(maps=(1,)), settled_at=V_AT, participation=proof_)
+    assert ud['status'] == 'void' and ud['rule'] == 'scoped_map_not_played' and ud['rule_basis'] == 'derived_official'
+    pp = settle.settle(vo('prizepicks'), V_ID, 'over', series(maps=(1,)), settled_at=V_AT, participation=proof_)
+    assert pp['status'] == 'pending' and pp['reason'] == 'rule_unverified' and pp['rule'] == 'scoped_map_not_played'
+    # The proof is contradicted by map-2 rows, or names a map outside the scope: never a void.
+    assert settle.settle(vo(), V_ID, 'over', series(), settled_at=V_AT, participation=proof_)['reason'] == 'participation_conflict'
+    bad = {**proof_, 'positions': [3]}
+    assert settle.settle(vo(), V_ID, 'over', series(maps=(1,)), settled_at=V_AT, participation=bad)['reason'] == \
+        'invalid_participation_proof'
+
+
+def test_player_missing_from_a_played_map_is_held_not_voided():
+    # A stand-in played map 2 for A0: the source lists a full team of five without the player. Underdog's official rule
+    # would void it; held until that inference is approved (coordinator: void only on explicit source proof).
     rows = series(missing=(2,)) + [synthetic_map('valorant:vlr:A5', 'A', 2)]
-    ud = settle.settle(vo(), V_ID, 'over', rows, settled_at=V_AT)
-    assert ud['status'] == 'void' and ud['rule'] == 'player_missed_a_scoped_map' and ud['rule_basis'] == 'official'
-    pp = settle.settle(vo('prizepicks'), V_ID, 'over', rows, settled_at=V_AT)
-    assert pp['status'] == 'pending' and pp['reason'] == 'rule_unverified'
-    # Without the stand-in only four teammates are listed: the player's row may just be missing -> pending, not void.
+    for platform in ('underdog', 'prizepicks'):
+        out = settle.settle(vo(platform), V_ID, 'over', rows, settled_at=V_AT)
+        assert out['status'] == 'pending' and out['reason'] == 'player_absent_from_played_map'
+        assert out['rule'] == 'player_missed_a_scoped_map'
+    assert settle.RULES['underdog']['player_missed_a_scoped_map']['outcome'] == 'void'
+    # Without the stand-in only four teammates are listed: the player's row may just be missing.
     assert settle.settle(vo(), V_ID, 'over', series(missing=(2,)), settled_at=V_AT)['reason'] == 'no_final_row'
-    thin = [r for r in rows if not (r['scope'] == 'map2' and r['player_id'] == 'valorant:vlr:A1')]
-    assert settle.settle(vo(), V_ID, 'over', thin, settled_at=V_AT)['reason'] == 'no_final_row'
 
 
 def test_valorant_overtime_rule_unverified():

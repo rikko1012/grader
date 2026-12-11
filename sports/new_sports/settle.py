@@ -8,8 +8,10 @@ final rows of its event (history.db, latest revision available at settle time) t
   - missing is not zero: no final row for the player -> pending 'no_final_row' (a missing box row is NOT a DNP); a component
     of the stat absent from the row -> pending 'stat_not_recorded' (CFB stores only the box groups a player appears in;
     the NFL path's group-absence-means-zero contract is deliberately NOT applied here).
-  - void needs proof: a did-not-play record passed explicitly (history.db does not store non-participants today), or, for
-    esports, a scoped map whose source lists the player's full team without the player (rule-dependent, see RULES).
+  - void needs proof passed explicitly (history.db stores neither non-participants nor unplayed maps today):
+    {'status': 'did_not_play'} or, for esports, {'status': 'map_not_played', 'positions': [...]}. A map with no rows is NOT
+    proof it was not played. A full listed team without the player (stand-in) stays pending 'player_absent_from_played_map'
+    with Underdog's official void rule recorded, until that inference is approved.
   - a rule that is not documented in this repo for this platform / sport -> pending 'rule_unverified' with the rule name.
   - corrections: the caller reads finals as of settle time (event_rows); every receipt records the revisions it used, and
     record() appends a new receipt that names the one it supersedes. Receipts are never rewritten or deleted.
@@ -224,12 +226,21 @@ def settle(offer, identity, side, rows, *, settled_at, participation=None):
     rows = [r for r in rows if r.get("sport") == sport and r.get("event_id") == eid and instant(r["known_at"]) <= at]
     mine = {r["scope"]: r for r in rows if r.get("player_id") == pid}
     if participation is not None:
-        if participation.get("status") != "did_not_play" or not participation.get("source") \
+        kind = participation.get("status")
+        if kind not in ("did_not_play", "map_not_played") or not participation.get("source") \
                 or not (start < instant(participation["observed_at"]) <= at):
             return done("pending", "invalid_participation_proof")
-        if mine:
+        if kind == "did_not_play":
+            if mine:
+                return done("pending", "participation_conflict")
+            return done("void", "did_not_play_proven", "did_not_play_proven")
+        # A source states that scoped map(s) were never played (forfeit / series ended early).
+        missing = participation.get("positions")
+        if scoped is None or not isinstance(missing, (list, tuple)) or not missing or not set(missing) <= set(scoped):
+            return done("pending", "invalid_participation_proof")
+        if any(r.get("scope") == f"map{p}" for r in rows for p in missing):
             return done("pending", "participation_conflict")
-        return done("void", "did_not_play_proven", "did_not_play_proven")
+        return by_rule("scoped_map_not_played") or done("pending", "rule_unverified", "scoped_map_not_played")
     if not rows:
         return done("pending", "no_final_for_event")
     ref_start = instant(identity.get("source_start") or offer["start"])
@@ -274,8 +285,11 @@ def settle(offer, identity, side, rows, *, settled_at, participation=None):
                 team = next(iter(teams)) if len(teams) == 1 else None
                 mates = {x["player_id"] for x in others if team is not None and x.get("team") == team}
                 if team is not None and len(mates) >= TEAM_SIZE[sport]:
-                    return by_rule("player_missed_a_scoped_map", revisions=revs(used)) \
-                        or done("pending", "rule_unverified", "player_missed_a_scoped_map")
+                    # The source lists a full team without the player (a stand-in). Underdog's official rule would void
+                    # this, but coordinator 2026-12-11: void only on an explicit source proof. Held with its own reason
+                    # and the rule recorded, ready to enable once that inference is approved.
+                    return done("pending", "player_absent_from_played_map", "player_missed_a_scoped_map",
+                                revisions=revs(used))
                 return done("pending", "no_final_row", revisions=revs(used))
             used.append(r)
         if len({(instant(r["start"]), r.get("team"), r.get("opponent")) for r in used}) != 1:
