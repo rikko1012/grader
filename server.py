@@ -6060,6 +6060,11 @@ class Handler(BaseHTTPRequestHandler):
                 # dr-1209 owner tools: the release-check run (state, last output) and the saved DOTA-REL-1 summary
                 return self.send(200, {"run": __import__("dota_release_run").status(), "latest": dota_release_status()},
                                  headers={"Cache-Control": "no-store"})
+            if u.path == "/admin/dota/cal_legs.json" and self.authed(q.get("token")):
+                # DOTA-CAL-1 owner tools: the legs-export run state and the saved settled legs (read-only file, <= 8 MB)
+                import dota_cal_run
+                return self.send(200, {"run": dota_cal_run.status(), "saved": dota_cal_run.saved()},
+                                 headers={"Cache-Control": "no-store"})
             if u.path == "/admin/dota/capture.json" and self.authed(q.get("token")):
                 # owner tools: Dota line capture / forecast worker health (counts and timings only; never on member pages)
                 return self.send(200, __import__("dota_forecast_worker").admin_status(), headers={"Cache-Control": "no-store"})
@@ -7445,6 +7450,15 @@ class Handler(BaseHTTPRequestHandler):
                 if n > 4096:
                     self.close_connection = True
             return self.send(200, __import__("dota_release_run").start())
+        if u.path == "/admin/dota/cal_legs_run":         # DOTA-CAL-1: export settled legs only (no look, no grading)
+            if not self.authed(None):                    # X-Admin-Token header only, checked before any body
+                self.close_connection = True
+                return self.send(403, {"error": "forbidden"})
+            if n:
+                self.rfile.read(min(n, 4096))
+                if n > 4096:
+                    self.close_connection = True
+            return self.send(200, __import__("dota_cal_run").start())
         if u.path == "/admin/storage/comparison_trim":   # storage-1123 E3: X-Admin-Token header only, checked before the body
             import storage_ops                           # is read; dry run unless the JSON body says "dry_run": false
             if not self.authed(None):
