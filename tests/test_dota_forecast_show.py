@@ -109,6 +109,7 @@ def build_with(monkeypatch, body, index):
     monkeypatch.setattr(dota_history, 'board', lambda max_age=0: (_ for _ in ()).throw(OSError('pp down')))
     monkeypatch.setattr(dota_history, 'read', lambda rows: {})
     monkeypatch.setattr(est, 'current', lambda now=None: (index, False))
+    monkeypatch.setitem(est._S, 'loaded_at', time.time())      # a load has completed (dota-coldstart-1211: else rows are held)
     ud_loaded(body)
     st, raw = d._build()
     join_ud_threads()
