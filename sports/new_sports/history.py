@@ -61,9 +61,14 @@ def mlb_box(body, event, start, observed_at, *, completed):
                 a,b = innings.split('.'); stats['pitcher_outs'] = int(a)*3+int(b)
             if not any(v is not None for v in stats.values()):
                 continue  # roster-only entries do not establish participation
+            participation = {}
+            started = number((p.get('stats', {}).get('pitching') or {}).get('gamesStarted'))
+            if started in (0, 1):
+                participation = {'pitcher_started': started == 1,
+                                 'pitcher_started_source': 'stats.pitching.gamesStarted'}
             out.append(_row('mlb','mlb',event,p['person']['id'],p['person'].get('fullName'),t['team']['id'],
                 opponent,start,observed_at,stats,position=p.get('position',{}).get('abbreviation'),
-                batting_order=p.get('battingOrder'),home=side=='home',completed=True))
+                batting_order=p.get('battingOrder'),home=side=='home',completed=True,**participation))
     return out
 
 
