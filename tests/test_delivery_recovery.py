@@ -274,6 +274,18 @@ def test_reconcile_waits_while_busy_and_retries_soon(monkeypatch):
     assert "reconcile" not in out                            # next one only after RECONCILE_EVERY_S
 
 
+def test_recover_and_reconcile_in_one_step_dispatch_once_before_run_is_listed(monkeypatch):
+    gh = failed_hour()
+    gh.visible = False                                       # 204, but GitHub lists the run only later
+    monkeypatch.setattr(sk, "_req", gh)
+    rec = sk.Recovery()
+    out = rec.step(T0, log=quiet)                            # fresh keeper: both due in the same step
+    assert out == {"recover": "dispatched", "reconcile": "busy"}
+    for k in range(1, 4):                                    # still not listed: no second dispatch
+        rec.step(T0 + k * 60, log=quiet)
+    assert len(gh.posts) == 1
+
+
 def test_reconcile_skips_no_history(monkeypatch):
     gh = caught_up_board()
     gh.jobs[300][0] = bjob("mlb", "failure", no_history="success")

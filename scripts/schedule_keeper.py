@@ -299,6 +299,10 @@ class Recovery:
         return self._dispatch(behind, marker, now, conts, log)
 
     def reconcile(self, now: float, log=print) -> str:
+        # A run dispatched moments ago may not be listed yet: treat it as in
+        # flight, or recover + reconcile in one step would dispatch twice.
+        if any(now - t < CONFIRM_S for t in self.sent):
+            return "busy"
         code, bruns = _runs(BACKFILL)
         if code != 200:
             return "read_failed"
