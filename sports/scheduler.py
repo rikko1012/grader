@@ -655,10 +655,11 @@ def default_jobs():
             argv=_py("-m", "sports.new_sports.quotes", "--platform", "underdog"), every_s=60,
             timeout_s=60, flag=ud_capture_flag, cap_mb=80,
             cls=LIGHT, prio=5, locks=("new-sports-quotes",))
-    # ns-shadow-1: shadow-only ns-base-1 capture + ns-settle-1 settlement (never member-visible). Default OFF; the child
+    # ns-shadow-1: shadow-only ns-base-2 capture + ns-settle-1 settlement (never member-visible). Default OFF; the child
     # also refuses to write unless SCOUT_NEW_SPORTS_SHADOW=1. Bounded per run (400 forecasts, 300 settlements, 120 s,
-    # RSS guard 280 MB, receipt store 512 MB). Peak 231 MB measured with a 54.6k-row (synthetic) population, one sport's
-    # population held at a time. Reads history.db read-only, so it takes no history lock.
+    # RSS guard 280 MB; stores 512 / 256 / 128 MB, 'archive_required' at 90%). Peak 241 MB measured with a 54.6k-row
+    # (synthetic) population, one sport's population held at a time; settlement ~32 MB over a 483 MB receipt store.
+    # Reads history.db read-only, so it takes no history lock.
     if os.environ.get("SCOUT_NEW_SPORTS_SHADOW", "0") == "1":
         J["new-sports-shadow"] = dict(
             argv=_py("-m", "sports.new_sports.shadow"), every_s=300,

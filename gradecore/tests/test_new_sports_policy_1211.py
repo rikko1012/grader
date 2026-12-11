@@ -15,8 +15,8 @@ proto = getattr(nsp, "protocol", None)
 MV = "ns-base-2"
 # The frozen protocol's and model's hashes. Changing PROTOCOL_DOC in any way is a NEW protocol: update only with a new
 # registration (and the model hash only with a new MODEL_REGISTRATION commit).
-PINNED_PROTOCOL_SHA256 = "37e09cd624192514c111fb2217a3e25e028dcc8350c0a983605ce7d9f7c86692"
-SHA = "5785bc8893d2318a6bdd0afef19e88775a46d0e07b55d75e5bf2149769aa37f6"
+PINNED_PROTOCOL_SHA256 = "97ff4871579d071d827d26d9e9fce083d3cc232c20b7c13970899c5822d4ada7"
+SHA = "1c9dae34475bab456447676e98306827c0a744f1e6c689394be926c3e8f9dbe8"
 SIDES = ("over", "under")
 COHORT = dict(platform="prizepicks", variant="standard", stat="points", scope="full_game", model_artifact_sha256=SHA)
 BINS = [[0.57, 0.62], [0.62, 0.67], [0.67, 0.72], [0.72, 1.0]]
@@ -53,8 +53,8 @@ def digest(doc):
                                      separators=(",", ":"), allow_nan=False).encode()).hexdigest()
 
 
-def write(tmp_path, doc, name="art.json", digest=True):
-    if digest:
+def write(tmp_path, doc, name="art.json", sign=True):
+    if sign:
         doc = {**doc, "digest": digest(doc)}
     path = tmp_path / name
     path.write_text(json.dumps(doc), encoding="utf-8")

@@ -1,17 +1,20 @@
 # NS-REL-1 — frozen evaluation protocol for the seven hidden new sports (2026-12-11)
 
 Machine-readable source of truth: `gradecore/new_sports_protocol.py` `PROTOCOL_DOC`.
-Its canonical-JSON sha256 is **`37e09cd624192514c111fb2217a3e25e028dcc8350c0a983605ce7d9f7c86692`**
+Its canonical-JSON sha256 is **`97ff4871579d071d827d26d9e9fce083d3cc232c20b7c13970899c5822d4ada7`**
 (pinned in `gradecore/tests/test_new_sports_policy_1211.py`). This text explains the dict; where they differ, the dict wins.
-Frozen before any forward ns-base-1 forecast is scored. Any change is a new protocol id with a new registration.
+Frozen before any forward ns-base-2 forecast is scored. Any change is a new protocol id with a new registration.
 
 ## Model under evaluation
 
-- `ns-base-1`, ARTIFACT_SHA256 `8f147ea7d17e6074139915681bc37c71be2fa2c45065405c20ded60a39d63681`
+- `ns-base-2`, ARTIFACT_SHA256 `1c9dae34475bab456447676e98306827c0a744f1e6c689394be926c3e8f9dbe8`
   (hashes every behaviour-changing constant, the research.MARKETS stat components and the normalised source of
   `sports/new_sports/forecast.py`). The registering commit must reach main unsquashed, or the model is re-registered.
-- Registered by commit `589d903892c2fd04f0b808384a2516d1ab66f061`, committed 2026-12-11T11:47:01Z
-  (`git show -s --format=%cI 589d9038`). Only forecasts made at or after that instant count.
+- Registered by commit `43fc794949e226588bb41d55657e3b4f5d489ef2`, committed 2026-12-11T11:58:44Z
+  (`git show -s --format=%cI 43fc7949`). Only forecasts made at or after that instant count.
+- Supersedes `ns-base-1` (`8f147ea7…`, registered by 589d9038), which was never scored: its receipts keep their own
+  version and are excluded as `other_model`, never relabelled. ns-base-2 refuses stale / unknown-age quotes and binds every
+  input row's source revision plus a population fingerprint into `inputs_hash`.
 - It is a baseline (exposure x shrunk rate, no matchup / lineup / pace / patch terms). Nothing here claims accuracy.
 - Settlement: `ns-settle-1`.
 
@@ -23,6 +26,9 @@ Frozen before any forward ns-base-1 forecast is scored. Any change is a new prot
 - Exactly ONE capture per (sport, platform, resolved event, resolved player, stat, scope, line, offered side set): the
   capture with the latest `captured_at` among those written at least 10 minutes (600 s) before the event start, with
   `forecast_at <= captured_at`. Chosen from capture fields only (`select_captures` has no outcome argument).
+- Quote freshness is per offer, not per snapshot: `forecast_at - quote_known_at` must be within [0, 1800 s] (exactly
+  1800 s is fresh) and `quote.fresh` true. Stale or unknown-age captures are excluded before selection and counted as
+  `stale_quote` / `quote_age_unknown`.
 - Forecast status `ok` is scored; any other status is counted as `forecast_refused:<status>`.
 
 ## Cohorts

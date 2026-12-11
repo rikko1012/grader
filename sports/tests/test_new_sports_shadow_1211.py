@@ -312,6 +312,9 @@ def test_leadE_every_store_stops_before_its_cap_with_archive_required(tmp_path):
     s2 = shadow.run(tmp_path, env=ON, now=iso(START + timedelta(hours=12)), store_caps_mb={'ledger': 0.000001})
     assert s2['status'] == 'archive_required' and 'ledger' in s2['archive_required']
     assert s1['status'] in ('ok', 'archive_required')
+    # A store over its threshold is reported on every run, even when no phase had anything to write to it.
+    s3 = shadow.run(tmp_path, env=ON, now=iso(START + timedelta(days=3)), store_caps_mb={'forecasts': 0.000001})
+    assert s3['status'] == 'archive_required' and s3['archive_required'] == ['forecasts']
 
 
 def test_phase_failure_is_reported_and_exits_zero(tmp_path, monkeypatch, capsys):

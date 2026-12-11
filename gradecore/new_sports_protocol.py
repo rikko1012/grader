@@ -18,11 +18,14 @@ ARTIFACT_SCHEMA = "ns-release-eval-1"
 ELIGIBLE = "eligible_for_owner_review"
 MODEL_VERSION = "ns-base-2"
 # sports/new_sports/forecast.py ARTIFACT_SHA256 at the commit below (a sports-side test checks they are equal).
-MODEL_ARTIFACT_SHA256 = "5785bc8893d2318a6bdd0afef19e88775a46d0e07b55d75e5bf2149769aa37f6"
-MODEL_REGISTRATION = {"commit": "589d903892c2fd04f0b808384a2516d1ab66f061",
-                      "committed_at": "2026-12-11T11:47:01+00:00",
-                      "evidence": "git show -s --format=%cI 589d903892c2fd04f0b808384a2516d1ab66f061 "
-                                  "(branch claude/newsports-settle-1211); the commit that introduced this ARTIFACT_SHA256"}
+MODEL_ARTIFACT_SHA256 = "1c9dae34475bab456447676e98306827c0a744f1e6c689394be926c3e8f9dbe8"
+MODEL_REGISTRATION = {"commit": "43fc794949e226588bb41d55657e3b4f5d489ef2",
+                      "committed_at": "2026-12-11T11:58:44+00:00",
+                      "evidence": "git show -s --format=%cI 43fc794949e226588bb41d55657e3b4f5d489ef2 "
+                                  "(branch claude/newsports-settle-1211); the commit that introduced this ARTIFACT_SHA256",
+                      "supersedes": {"version": "ns-base-1",
+                                     "artifact_sha256": "8f147ea7d17e6074139915681bc37c71be2fa2c45065405c20ded60a39d63681",
+                                     "note": "never scored; its receipts stay ns-base-1 (other_model), not relabelled"}}
 MIN_LEAD_S = 600
 QUOTE_FRESH_S = 1800                 # per offer: quote age at forecast_at (forecast_at - quote_known_at)
 MIN_SETTLED, MIN_EVENTS = 300, 60

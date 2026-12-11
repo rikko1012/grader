@@ -414,6 +414,8 @@ def run(root, *, now=None, env=None, max_offers=MAX_OFFERS, max_settle=MAX_SETTL
             except Exception as exc:                    # noqa: BLE001 - a broken phase is reported, never a crash
                 fail(cap if name == "capture" else stl, f"phase:{name}", exc, name)
                 report["status"] = "error"
+        for store_name in paths:                         # report every store near its cap, whichever phase ran
+            full(store_name)
         if stop:
             report["status"] = stop
         elif report["status"] == "ok" and archive:
