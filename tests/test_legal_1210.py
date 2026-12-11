@@ -72,7 +72,8 @@ def test_privacy_states_the_checked_facts():
     assert whop_auth.SESSION_DAYS == 7 and "up to 7 days" in t           # the session cookie's real lifetime
     for need in ("Whop user id", "username or display name", "membership is active", "never receive or store your card",
                  "Picks and slips you track", "Reviews, ratings and photos", "metadata", "no advertising or analytics cookies",
-                 "no analytics scripts", "site-verification", "Google Fonts", "do not sell your personal information",
+                 "no analytics scripts", "site-verification", "Google Fonts", "a.espncdn.com", "15 minutes", "90 days",
+                 "never a phone number or email address", "do not sell your personal information",
                  "How long we keep it", "deleted", "under 18", "Changes to this policy"):
         assert need in t, need
 
@@ -81,6 +82,15 @@ def test_privacy_claims_match_the_served_code():
     """No analytics / ad script in any public template, and sign-in asks Whop for the basic profile only."""
     src = (ROOT / "whop_auth.py").read_text(encoding="utf-8")
     assert '"scope": "openid profile"' in src
+    srv_src = (ROOT / "server.py").read_text(encoding="utf-8")                # the cookies the policy lists, with their lifetimes
+    assert "Max-Age=900" in srv_src and "Max-Age=7776000" in srv_src and "UI_NEXT_COOKIE" in srv_src
+    # every external host a page asks the browser to load is named in the policy (Google Fonts, ESPN's image host)
+    hosts = set()
+    for f in (ROOT / "web").rglob("*"):
+        if f.suffix in (".html", ".js", ".css") and f.is_file():
+            hosts |= set(re.findall(r"https://([a-z0-9.-]+\.[a-z]{2,})", f.read_text(encoding="utf-8", errors="ignore")))
+    loaded = hosts - {"app.underdogsports.com", "app.prizepicks.com", "www.prizepicks.com", "underdogfantasy.onelink.me"}   # links
+    assert "fonts.googleapis.com" in loaded and loaded <= {"fonts.googleapis.com", "fonts.gstatic.com", "a.espncdn.com"}, loaded
     trackers = re.compile(r"googletagmanager|google-analytics|gtag\(|plausible|posthog|hotjar|clarity\.ms|fbq\(|mixpanel|umami", re.I)
     for rel in ("web/landing.html", "web/v3/landing-story.html", "web/v3/landing.html", "web/v3/landing-demo.html",
                 "web/seo/sport.html", "web/reviews.html", "web/record.html"):

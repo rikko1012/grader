@@ -4,10 +4,15 @@ the signed-out landing gate (like /reviews and /record). They are compliance pag
 do not depend on SCOUT_SEO (seo.py only adds them to the sitemap and lets the canonical host index them).
 
 Facts the privacy page states were checked in the code on 2026-12-10: Whop sign-in asks for scope "openid profile"
-(whop_auth.py) and the session cookie keeps the Whop user id, display name and membership check for 7 days; reviews and review
-photos are public and photos are re-encoded with all metadata dropped (reviews.py); the served public pages carry no analytics
-or advertising script (only the optional Google / Bing site-verification meta tags, seo.VERIFY_ENV); some pages load fonts
-from Google Fonts. There is no support email address anywhere in the product, so contact goes through Whop.
+(whop_auth.py) and the session cookie (cs2s) keeps the Whop user id, display name and membership check for 7 days, renewed
+while the member uses the site (server.py); the other cookies are cs2s_pkce and the reviews return-page cookie (15 minutes,
+sign-in only) and scout_design (90 days, only when a member switches the design); alert delivery is opt-in Whop push keyed by
+the Whop user id (workspace_alerts.py: no email, phone or webhook); reviews and review photos are public and photos are
+re-encoded with all metadata dropped (reviews.py); no page carries an analytics or advertising script (only the optional
+Google / Bing site-verification meta tags, seo.VERIFY_ENV); the only hosts a browser loads from are Google Fonts and, in the
+classic / sports views and the POTD tab, ESPN's image host a.espncdn.com (web/sports/table.js, web/upgrade.js,
+web/upgrade-potd.js); v3 card pictures (HLTV, ESPN, PrizePicks) are fetched by the server and served from /img (img_cache.py).
+There is no support email address anywhere in the product, so contact goes through Whop.
 
 Capacity: each page is built once per canonical origin and kept (one bytes object; send_shared keys its ETag and gzip on it).
 Display only: nothing here is read by the grader, stakes, forecasts or settlement."""
@@ -111,18 +116,23 @@ PRIVACY = [
         "username or display name. If Whop includes your email address in that profile, it is used only to run your account. "
         "We also check with Whop whether your membership is active.",
         "<b>Payments.</b> Checkout and billing happen on Whop. We never receive or store your card or bank details.",
-        "<b>What you save.</b> Picks and slips you track, watchlists, alerts and your settings, stored with your Whop user id.",
+        "<b>What you save.</b> Picks and slips you track, watchlists, alerts and your settings, stored with your Whop user id. "
+        "If you turn on alert notifications, they are sent to your Whop account through Whop; we keep only your Whop user id for "
+        "that, never a phone number or email address.",
         "<b>Reviews and photos.</b> Reviews, ratings and photos you post, with the display name on the review. Photos are "
         "re-encoded on upload and all metadata (including location data) is removed.",
-        "<b>Cookies and local storage.</b> A sign-in cookie that keeps you signed in for up to 7 days, and a short-lived cookie "
-        "used only during Whop sign-in. Your browser's local storage keeps display choices such as the theme. We use no "
-        "advertising or analytics cookies.",
+        "<b>Cookies and local storage.</b> A sign-in cookie that keeps you signed in (each visit renews it for up to 7 days); "
+        "two short-lived cookies (15 minutes) used only during Whop sign-in, to secure it and to bring you back to the page you "
+        "came from; and, only if you switch the site's design, a cookie that remembers that choice for 90 days. Your browser's "
+        "local storage keeps display choices such as the theme. We use no advertising or analytics cookies.",
         "<b>Server logs.</b> Like most websites, our hosting provider keeps standard request logs (such as IP address, browser "
         "type, the page requested and the time) used for security and fixing problems."]),
     ("Trackers and third parties", [
         "Prop Grader runs no advertising trackers and no analytics scripts. The home page can carry Google and Bing "
         "site-verification tags, which only prove we own the site and do not track visitors. Some pages load fonts from Google "
-        "Fonts, which receives your IP address when your browser fetches them. Player photos are served from our own address."]),
+        "Fonts, and some NBA and NFL views load player photos and team logos from ESPN's image server (a.espncdn.com); those "
+        "services receive your IP address when your browser fetches the files. Other player photos and team logos are served "
+        "from our own address."]),
     ("How we use it", [
         "To sign you in and check your membership, to run the features you use (such as tracked picks, slips, alerts and "
         "prompts based on your tracked results), to show reviews, to keep the service secure and to fix problems."]),
