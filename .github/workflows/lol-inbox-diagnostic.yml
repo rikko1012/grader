@@ -36,6 +36,8 @@ jobs:
                   print('relations',json.dumps(q.fetchall()))
                   q.execute("SELECT relname,n_live_tup,n_dead_tup,last_autovacuum,last_autoanalyze FROM pg_stat_user_tables WHERE relname = 'lol_source_inbox'")
                   print('inbox_estimated_row_stats',json.dumps(q.fetchone(),default=str))
+                  q.execute('SELECT max(id) FROM lol_source_inbox')
+                  print('inbox_high_water_id',json.dumps(q.fetchone()))
               c.close()
           except Exception as e:
               print('diagnostic_error',type(e).__name__,'sqlstate',getattr(e,'pgcode',None),'categories',[k for k in ('timeout','password','authentication','storage','disk','connection limit','disabled','resolve','refused','socket','does not exist','ssl','closed unexpectedly','certificate','verify failed','not enabled','unknown ca','endpoint','quota','exceed','reset','syscall') if k in str(e).lower()])
