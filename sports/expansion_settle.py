@@ -251,11 +251,17 @@ def http_record(req):
 # oldest first, one page at a time (owner 2026-11-26 "hows the hit rates been"; audit_1121 SCHEMA.md: no GET export of published
 # reviews existed). ADMIN only. Nothing is aggregated here: the reader decides the population and dedupe.
 EXPORT_MAX = 2000
+EVIDENCE_MAX = 25
+EVIDENCE_ROW_BYTES = 32_000
 EXPORT_FIELDS = ("platform", "offer_id", "stat", "scope", "line", "side", "p_side", "p_push", "grade", "units", "model_version",
                  "letter_basis", "made_at", "start", "sample")
 
 
-def export(sport, after=0, limit=EXPORT_MAX):
+def export(sport, after=0, limit=EXPORT_MAX, *, evidence=False):
+    # Detailed evidence is an explicit owner-only opt-in. Bound the page before
+    # reading payloads, rather than multiplying normal export traffic/memory.
+    if evidence:
+        limit = min(limit, EVIDENCE_MAX)
     c = _reader(sport)
     if c is None:
         return {"sport": sport, "rows": [], "next": None}
@@ -279,6 +285,23 @@ def export(sport, after=0, limit=EXPORT_MAX):
             # tpay-1 (tennis-sample-1210): the graded side's real payout / line type saved with the forecast (a forward test
             # of letters at the payout members get); rows saved before tpay-1 carry neither key
             row.update(offered_payout=f["offered_payout"], offer_revision=f.get("offer_revision"))
+        if evidence:
+            import hashlib
+            raw = g['payload'].encode('utf-8')
+            row['evidence'] = {
+                'version': 'expansion-evidence-1',
+                'payload_sha256': hashlib.sha256(raw).hexdigest(),
+                'missing_fields': [k for k in ('projection', 'identity', 'inputs', 'p_over', 'p_under')
+                                   if k not in f or f[k] is None],
+                'review_id': reviews.get(g['id'], (None, {}))[0],
+                'review_basis': 'latest saved model review; not verified book settlement',
+            }
+            if len(raw) <= EVIDENCE_ROW_BYTES:
+                # Original saved values only: no current names, odds, contexts,
+                # reconstructed inputs or backdated timestamps are substituted.
+                row['evidence']['forecast'] = f
+            else:
+                row['evidence']['omitted'] = 'saved payload exceeds evidence row byte limit'
         rows.append(row)
     return {"sport": sport, "rows": rows, "next": got[-1]["rid"] if len(got) == limit else None}
 
@@ -293,4 +316,7 @@ def http_admin_results(req):
         return 400, {"error": "bad page"}
     if after < 0 or not 1 <= limit <= EXPORT_MAX:
         return 400, {"error": "bad page"}
-    return 200, export(sport, after, limit)
+    evidence = req.query.get('evidence', '0')
+    if evidence not in ('0', '1'):
+        return 400, {'error': 'bad evidence option'}
+    return 200, export(sport, after, limit, evidence=evidence == '1')

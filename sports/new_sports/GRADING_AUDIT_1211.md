@@ -157,3 +157,16 @@ means, input snapshots and some player/opponent identities. They cannot establis
 out-of-sample improvement for the new models. No historic receipts, forecast
 records, canonical databases or backfill data were overwritten. No accuracy gain,
 completed 14-sport expansion, production activation or live repair is claimed.
+
+### Recovering the evidence already stored
+
+The owner-only results export accepts `evidence=1` to include the original saved
+forecast payload and its SHA-256, missing-field list, and latest review id. The
+normal response is unchanged. Detailed pages are capped at 25 rows, each payload
+at 32 KB; an oversized payload is explicitly marked omitted, not silently
+truncated. This makes stored projections/identities/input timestamps auditable
+without reconstructing them from today's data. Old compacted payloads remain
+missing if their evidence was already removed; nothing is invented or backdated.
+Authorization, bounded pagination, hash and preserved-payload checks passed
+(9 tests including existing export/settlement checks). The two 700-member
+fixture load checks for soccer and NBA research/cards passed.
