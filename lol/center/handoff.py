@@ -35,11 +35,8 @@ def _publish_batch(cur, batch):
     """
     from psycopg2.extras import execute_values
     cur.execute("SET LOCAL statement_timeout = 30000")
+    cur.execute("SET LOCAL TimeZone = 'UTC'")
     cur.execute("SELECT pg_advisory_xact_lock(hashtext('1time-lol-source-handoff'))")
-    for row in batch:
-        _observed_time(row[5])
-        if row[6] is not None:
-            _observed_time(row[6])
     values = [tuple(r) + ("github-history", store.sha([r[0], r[1], r[2], r[5], r[6]])) for r in batch]
     # Reject delayed/equal observations BEFORE allocating another copy. A new
     # source sighting still gets a new id so existing consumers see the update.
@@ -78,7 +75,7 @@ def publish(con, dsn=None):
     rows = con.execute("SELECT c.tbl, c.skey, c.sha, r.data, c.event_time, c.last_seen, c.gone_at "
                        "FROM lp_current c JOIN lp_rows r ON r.tbl=c.tbl AND r.skey=c.skey AND r.rev=c.rev")
     pg = _connect(dsn)
-    count = inserted = superseded = batches = 0
+    count = inserted = superseded = batches = invalid = 0
     try:
         with pg:
             with pg.cursor() as cur:
@@ -87,14 +84,32 @@ def publish(con, dsn=None):
                 cur.execute(SCHEMA)
                 cur.execute("CREATE INDEX IF NOT EXISTS lol_source_inbox_key ON lol_source_inbox (tbl, skey, id)")
         while batch := rows.fetchmany(BATCH_SIZE):
+            valid = []
+            for row in batch:
+                try:
+                    _observed_time(row[5])
+                    if row[6] is not None:
+                        _observed_time(row[6])
+                except (TypeError, ValueError):
+                    # Preserve the original row, diagnose it separately, and let
+                    # unrelated valid keys continue instead of blocking all history.
+                    store.quarantine(con, "handoff_publish", f"{row[0]}:{row[1]}",
+                                     "invalid_source_timestamp", {"tbl": row[0], "skey": row[1]})
+                    invalid += 1
+                else:
+                    valid.append(row)
+            con.commit()
+            if not valid:
+                continue
             with pg, pg.cursor() as cur:
-                added, removed = _publish_batch(cur, batch)
-            count += len(batch)
+                added, removed = _publish_batch(cur, valid)
+            count += len(valid)
             inserted += added
             superseded += removed
             batches += 1
         return {"published_records": count, "inserted_records": inserted, "committed_batches": batches,
-                "superseded_removed": superseded, "destination": "Scout source inbox"}
+                "superseded_removed": superseded, "invalid_source_timestamps": invalid,
+                "destination": "Scout source inbox"}
     finally:
         pg.close()
 
@@ -123,10 +138,16 @@ def apply_records(con, records):
             try:
                 incoming_seen = _observed_time(r["seen_at"])
                 incoming_time = max(incoming_seen, _observed_time(r["gone_at"]) if r["gone_at"] else incoming_seen)
+            except (TypeError, ValueError):
+                store.quarantine(con, "handoff", str(r["id"]), "invalid_source_timestamp", {"tbl": r["tbl"]})
+                result["rejected"] += 1
+                continue
+            try:
                 local_seen = _observed_time(current["last_seen"]) if current else None
                 local_time = max(local_seen, _observed_time(current["gone_at"]) if current["gone_at"] else local_seen) if current else None
             except (TypeError, ValueError):
-                store.quarantine(con, "handoff", str(r["id"]), "invalid_source_timestamp", {"tbl": r["tbl"]})
+                store.quarantine(con, "handoff", str(r["id"]), "invalid_local_timestamp",
+                                 {"tbl": r["tbl"], "skey": r["skey"]})
                 result["rejected"] += 1
                 continue
             if current and incoming_time <= local_time:
@@ -177,7 +198,10 @@ def consume(con, dsn=None, limit=500):
 if __name__ == "__main__":
     con = store.connect()
     try:
-        print(json.dumps(publish(con)))
+        report = publish(con)
+        print(json.dumps(report))
+        if report.get("invalid_source_timestamps"):
+            raise SystemExit("history handoff incomplete: source timestamps quarantined; originals preserved")
     except Exception as exc:
         # Database errors can contain credentials: report only the type.
         raise SystemExit("history handoff failed: " + type(exc).__name__) from None

@@ -311,3 +311,31 @@ def test_postgres_offset_source_times_do_not_replace_newer_data(pg_db, tmp_path)
         assert len(rows) == 1 and json.loads(rows[0]["data"])["Name"] == "new"
     finally:
         con.close()
+
+
+def test_postgres_invalid_timestamp_keeps_original_and_does_not_block_valid_keys(pg_db, tmp_path):
+    con = store.connect(tmp_path / "collector.db")
+    try:
+        for name, stamp in [("bad", "2026-12-10T01:00:00"), ("good", "2026-12-10T01:00:00Z")]:
+            store.put_rows(con, "Teams", [{"Page": name}], lambda r: r["Page"], None, None, stamp)
+        con.commit()
+        result = handoff.publish(con, pg_db.dsn)
+        assert result["invalid_source_timestamps"] == result["inserted_records"] == 1
+        assert pg_db.query("SELECT skey FROM lol_source_inbox")[0]["skey"] == "good"
+        assert con.execute("SELECT count(*) FROM lp_rows").fetchone()[0] == 2
+        assert con.execute("SELECT count(*) FROM quarantine WHERE kind='handoff_publish'").fetchone()[0] == 1
+    finally:
+        con.close()
+
+
+def test_invalid_local_timestamp_is_reported_separately(tmp_path):
+    con = store.connect(tmp_path / "target.db")
+    try:
+        store.put_rows(con, "Teams", [{"Page": "A"}], lambda r: r["Page"], None, None, "broken")
+        con.commit()
+        result = handoff.apply_records(con, [record(1, {"Page": "A", "Name": "new"})])
+        assert result["rejected"] == 1
+        assert con.execute("SELECT reason FROM quarantine").fetchone()[0] == "invalid_local_timestamp"
+        assert store.current_rows(con, "Teams") == [{"Page": "A"}]
+    finally:
+        con.close()
