@@ -1279,15 +1279,20 @@ def verify(con=None, adir=None):
     try:
         if not _has_tables(con):
             return out
+        # Counting once per file rescanned the complete, unindexed archive for
+        # every part. Aggregate each index once; retain the same per-file check.
+        indexed = dict(con.execute("SELECT file, COUNT(*) FROM archive_rows GROUP BY file"))
+        if _has2(con):
+            for fid, count in con.execute(
+                    "SELECT g.file, COUNT(*) FROM arch_revs r JOIN arch_segs g ON g.id = r.seg GROUP BY g.file"):
+                indexed[fid] = indexed.get(fid, 0) + count
         for fid, name, rows, sha in con.execute("SELECT id, file, rows, sha256 FROM archive_files").fetchall():
             try:
                 n, d, _ = _read_file(base / name)
-                idx = con.execute("SELECT COUNT(*) FROM archive_rows WHERE file = ?", (fid,)).fetchone()[0] + (
-                    con.execute("SELECT COUNT(*) FROM arch_revs r JOIN arch_segs g ON g.id = r.seg WHERE g.file = ?",
-                                (fid,)).fetchone()[0] if _has2(con) else 0)
+                idx = indexed.get(fid, 0)
                 if n != rows or d != sha or idx != rows:
                     out["bad"].append({"file": name, "rows": [rows, n, idx], "sha_ok": d == sha})
-            except OSError as e:
+            except (OSError, ValueError, EOFError, lzma.LZMAError) as e:
                 out["bad"].append({"file": name, "error": str(e)[:200]})
             out["files"] += 1
             out["rows"] += rows
