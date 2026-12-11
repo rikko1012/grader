@@ -169,6 +169,18 @@ Finish and test the missing connections rather than adding duplicate screens.
   `fantasy` blocks. The c2 fit child is the only other child kind (one child at a time); fantasy has no child of its own.
   A pass refused for memory keeps its place: the c2 fit is not spawned until that pass has been admitted (so a fit can
   never take the slot ahead of a waiting pass), and a fantasy.db read fault stays inside the `fantasy` status block.
+- Dota MAP 3 Kills shadow (2026-12-11, branch claude/dota-shadow-1211, flag `SCOUT_DOTA_MAP3_SHADOW`, default off, needs
+  `SCOUT_DOTA_FORECAST_JOB=1`): PrizePicks lists MAP 3 Kills as its own game, in play (first seen during map 1/2 for ~80% of
+  props), so the live chain (900 s window, upcoming fixtures, made-before-start) never matched it. `dota_map3` forecasts it
+  with exact identity only (read-only stable alias or exact DLTV nickname; upcoming or live series within 8 h; team proven by
+  exact name, exact opponent name or 3+ roster core), inputs frozen at the series start, the engine per-map rate and the
+  Poisson-PIT bootstrap; P(map 3 played) is reported apart and the kills distribution is conditional on it. Settlement is the
+  unchanged table: unplayed map 3 on PrizePicks = `unknown_rule` (never scored). Receipts go to their own append-only
+  `map3.db` (model_version `dota-map3-1+<hash>`, artifact id, quote revision); forecasts.db and the live model version
+  (dota-lane-2+9338c51d5391) are byte-identical with the flag on or off; flag off = module never imported. Promotion test:
+  `gradecore/dota_protocol/MAP3_EVAL_PROTOCOL.md` (DOTA-M3-1, sha-pinned). Fantasy letters test for the existing fantasy
+  cohort: `FANTASY_LETTERS_PROTOCOL.md` (DOTA-FAN-L1, sha-pinned; DOTA-FAN-1 unchanged). No automatic promotion. Walk-forward
+  (development only): research/dota_shadow_1211/walkforward.py, results in ops logs dota_shadow_1211.
 - **Accuracy and profit are separate.** Calibration says stated chances match results; profit needs results above break-even. Neither proves the other, and each is reported on its own.
 - **Coverage is reported with accuracy.** Every grade change shows the accuracy change and how many letters changed. Fewer grades is not an accuracy gain.
 - **Unknown payouts stay unknown.** Verified official PrizePicks base payout tiers are shown as a reference, not an entry-specific promise. Goblin/demon overrides and live EV/stakes still require the applicable contest payout and validated probabilities.
