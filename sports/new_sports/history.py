@@ -218,7 +218,15 @@ def vlr_match(html, match_id, observed_at):
             raise ValueError('VLR map position ambiguous')
         map_positions[gid] = pos
     if not map_positions:
-        raise ValueError('VLR map navigation missing; cannot prove map positions')
+        # VLR omits navigation for an explicitly labelled Bo1. Its single
+        # non-aggregate game is map 1; a missing map in a Bo3 is NOT equivalent.
+        bo1 = any(re.fullmatch(r'Bo\s*1', n.get_text(' ', strip=True), re.I)
+                  for n in soup.select('.match-header-vs-note'))
+        games = [g for g in soup.select('.vm-stats-game')
+                 if g.get('data-game-id') and g['data-game-id'] != 'all']
+        if not bo1 or len(games) != 1:
+            raise ValueError('VLR map navigation missing; cannot prove map positions')
+        map_positions[games[0]['data-game-id']] = 1
     fields = {'kills':'kills','deaths':'deaths','assists':'assists','acs':'acs','adr':'adr',
               'kast':'kast_pct','hsp':'headshot_pct','fb':'first_kills','fd':'first_deaths','rating2':'rating'}
     for game in soup.select('.vm-stats-game'):

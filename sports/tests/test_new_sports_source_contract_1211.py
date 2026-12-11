@@ -131,3 +131,23 @@ def test_missing_valorant_map_cannot_renumber_remaining_maps():
         nav.decompose()
     with pytest.raises(ValueError,match='navigation missing'):
         history.vlr_match(str(soup),'798094',AT)
+
+
+def test_explicit_bo1_without_navigation_has_one_map_only():
+    from bs4 import BeautifulSoup
+    raw=(FIX/'valorant_bo1_747648.html').read_text(encoding='utf-8')
+    rows=history.vlr_match(raw,'747648',AT)
+    assert len(rows)==10
+    assert {r['scope'] for r in rows}=={'map1'}
+    assert {r['context']['map_id'] for r in rows}=={'281881'}
+    assert {r['context']['map_name'] for r in rows}=={'Split'}
+    soup=BeautifulSoup(raw,'html.parser')
+    for node in soup.select('.match-header-vs-note'):
+        if node.get_text(strip=True)=='Bo1':node.string='Bo3'
+    with pytest.raises(ValueError,match='navigation missing'):
+        history.vlr_match(str(soup),'747648',AT)
+    soup=BeautifulSoup(raw,'html.parser')
+    game=soup.select_one('.vm-stats-game');extra=copy.deepcopy(game)
+    extra['data-game-id']='unproven-second-map';soup.append(extra)
+    with pytest.raises(ValueError,match='navigation missing'):
+        history.vlr_match(str(soup),'747648',AT)
