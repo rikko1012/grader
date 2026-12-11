@@ -322,8 +322,9 @@ export function mount(C) {
        toolbar's search, platform and filters), so the open tab always equals the count over the list */
     const tabCount=s=>{const f=boardFilter(s);return boardSource().filter(r=>!C.started(r)&&!unavailableReason(r)&&matches(r,f)).length;};
     $('hub-sports').innerHTML=['all',...allowed()].map(s=>`<button type="button" data-hub="sport" data-id="${s}" aria-pressed="${H.sport===s}">${s==='all'?'All':SPORTS[s]}${read(s)?`<span>${tabCount(s)}</span>`:'<span class="h-n-wait" aria-hidden="true"></span>'}</button>`).join('');
-    /* ns-member-1: a strip wider than the screen scrolls sideways; keep the open tab fully in view (8 px clear of either edge) */
-    {const st=$('hub-sports'),on=st.querySelector('[aria-pressed="true"]');if(on&&st.scrollWidth>st.clientWidth+1){const sr=st.getBoundingClientRect(),br=on.getBoundingClientRect();
+    /* ns-member-1: a strip wider than the screen scrolls sideways; keep the open tab fully in view (8 px clear of either edge).
+       Only while a new sport is listed (html[data-new-sports]); every switch off = main's strip */
+    if(document.documentElement.hasAttribute('data-new-sports')){const st=$('hub-sports'),on=st.querySelector('[aria-pressed="true"]');if(on&&st.scrollWidth>st.clientWidth+1){const sr=st.getBoundingClientRect(),br=on.getBoundingClientRect();
       if(br.left<sr.left+8)st.scrollLeft-=sr.left+8-br.left;else if(br.right>sr.right-8)st.scrollLeft+=br.right-(sr.right-8);}}
     const sportRows=H.records.filter(r=>!C.started(r)&&(H.sport==='all'||r.sport===H.sport));
     const markets=[...new Map(sportRows.map(r=>[statKey(r),r.market.stat_label+(H.sport==='all'?' · '+SPORTS[r.sport]:'')])).entries()];

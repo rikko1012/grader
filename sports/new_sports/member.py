@@ -9,6 +9,10 @@ SWITCHES (exact names; "1" = on, anything else = off; read per call)
                                      routes answer that sport only with it on. Off -> exactly the answer of an unknown sport.
   The route family (board / validate / settle) is registered in sports/web.py ROUTES only while the snapshot switch or any
   sport switch is on; all off -> every one of these paths is the service's own unknown route (404 {"error": "not found"}).
+  ROLLBACK NOTE (review 2026-12-11): legs tracked while a sport was on settle through /settle. Turning ONE sport off keeps
+  them settling (the route family stays while any switch is on). Turning EVERY switch off (snapshot switch included) removes
+  the route: those legs stay pending (never voided) and the web's settle health names the sport failing until a switch
+  (SCOUT_NEWSPORT_MEMBER_SNAPSHOT=1 on the sports service is enough) is back on.
 
 THE SNAPSHOT (<root>/<sport>/member-snapshot.json, written atomically: temp file, fsync, os.replace)
   Built ONLY by the background job from (a) the sport's current offer snapshots (offers.json, underdog-offers.json; file and
@@ -19,17 +23,20 @@ THE SNAPSHOT (<root>/<sport>/member-snapshot.json, written atomically: temp file
     event / player ids  ==  the receipt's quote;  receipt version / ARTIFACT_SHA256 == sports.new_sports.forecast's;
     observed + prospective + wall clock;  settle.identity_problem(offer, receipt identity) is None (the proof is bound to this
     offer's provider ids and start, pregame);  outcome probabilities finite and summing to 1.
+  The forecast is the NEWEST receipt of the current model for the current quote (a later refusal withholds an older ok
+  one); an offer id twice in one platform's snapshot with different copies is no row (duplicate_conflict).
   Each row carries the join: offer revision, identity proof (sha256 + source event / player ids), forecast receipt id,
-  model version, ARTIFACT_SHA256, protocol id + sha256, quote observed_at + age + fresh, evaluated_at and expires_at
-  (min(start, quote observed_at + QUOTE_MAX_AGE_S)). Bounded: MAX_ROWS rows (soonest start first) and MAX_BYTES encoded.
+  model version, ARTIFACT_SHA256, protocol id + sha256, quote observed_at + age + fresh, forecast_confirmed_at + age,
+  source_checked_at + age, evaluated_at and expires_at (the first of: start, quote + QUOTE_MAX_AGE_S, forecast confirmation
+  + FORECAST_MAX_AGE_S, source success + SOURCE_MAX_AGE_S). Bounded: MAX_ROWS rows (soonest start first) and MAX_BYTES.
   Research history is the receipt's OWN inputs (the exact-stat values the forecast used; esports: one value per series over
   the scoped maps, only series where every scoped map is present - missing is never zero). No history store is read.
 
 POLICY
   Each row's letter / stake / slip_ok / side come from gradecore.new_sports_policy.grade for its EXACT cohort (sport,
   platform, variant, stat, scope, the receipt's model version and model artifact sha256). The routes re-derive the policy at
-  read time (remove only: a row the current policy does not authorise loses its letter, stake and slip_ok). Withheld rows are
-  "Model estimate": no letter, no stake, not slip_ok.
+  read time (remove only: a row the current policy does not authorise loses its letter, stake and slip_ok). Withheld rows
+  have no letter, no stake and are not slip_ok; the shared policy's sub-threshold "Lean" is withheld too (MEMBER_LETTERS).
 
 ROUTES (sports/api_newsports.py, MEMBER)
   /api/sports/newsports/board?sport=       the persisted snapshot (403-free: unknown / off sport = 404 not found; missing,
@@ -66,9 +73,22 @@ SWITCH_PREFIX = "SCOUT_NEWSPORT_MEMBER_"
 SNAPSHOT_NAME = "member-snapshot.json"
 SNAPSHOT_MAX_AGE_S = 180            # the job runs every 60 s; older than this the board is unavailable (never a stale board)
 QUOTE_MAX_AGE_S = 300               # an offer file / quote older than this is not on the board; also each row's expiry
+# Each source is age-checked from its OWN timestamp, independently (review 2026-12-11). Any one stale or unknown -> no row:
+# no letter, no stake, no slip (missing is never zero, never "fresh").
+#   quote     the offer's observed_at and its file's built_at              <= QUOTE_MAX_AGE_S (above)
+#   forecast  the forecast's last confirmation: max(receipt forecast_at, shadow ledger capture_attempts.last_attempt of this
+#             exact offer key + quote hash). The shadow re-forecasts an unchanged quote at most every shadow.RECAPTURE_MIN_S
+#             (3600 s) and an unchanged result keeps the FIRST receipt (forecast.capture), so forecast_at alone is not the age;
+#             each confirmation re-resolves the identity proof under settle.IDENTITY_MAX_AGE_S.   <= FORECAST_MAX_AGE_S
+#   source    the sport's history worker (automation.db jobs, kind 'recent') last_success (epoch s)  <= SOURCE_MAX_AGE_S
+FORECAST_MAX_AGE_S = 3 * 3600
+SOURCE_MAX_AGE_S = 6 * 3600
+FORECAST_DB = "forecast-receipts.db"   # = forecast.DB_NAME (pinned by a test; requests never import the forecaster)
+LEDGER_DB = "shadow-ledger.db"         # = shadow.LEDGER
+AUTOMATION_DB = "automation.db"        # sports.new_sports.automatic
 MAX_ROWS = 2000
 MAX_BYTES = 8 * 1024 * 1024
-RECEIPTS_PER_OFFER = 8              # newest ok receipts read per offer (one indexed query, payloads bounded)
+RECEIPTS_PER_OFFER = 8              # newest receipts (any status) read per offer (one indexed query, payloads bounded)
 OFFER_FILE_MAX_BYTES = 16 * 1024 * 1024
 OFFER_ROWS_MAX = 10000
 BUDGET_S = 60.0
@@ -79,6 +99,7 @@ HISTORY_MAX = 20
 REPORT = "member-runs.jsonl"
 STATUS_NAME = "member-status.json"        # per sport, read like capture_health reads quote-status.json (checked_at = epoch s)
 REPORT_MAX_BYTES = 1024 * 1024
+MEMBER_LETTERS = ("A+", "A", "A-", "B+", "B")   # = gradecore.policy.LETTER_CUTS (pinned by a test); never "Lean"
 OUTCOMES = {"win": "win", "loss": "loss", "push": "push", "void": "void"}
 _ID_RE = re.compile(r"^n-[0-9a-f]{24}$")
 _FID_RE = re.compile(r"^nsf-[0-9a-f]{32}$")
@@ -195,9 +216,56 @@ def _offer_ok(sport, platform, o, now, counts):
 
 
 def _receipts_for(con, sport, platform, offer_id):
-    return con.execute("SELECT id, payload FROM forecasts WHERE sport=? AND platform=? AND offer_id=? AND status='ok'"
+    """The newest receipts of this offer, ANY status: a refusal written after an ok forecast of the same quote is the current
+    state of that quote (the ok one is history), so it must be seen here."""
+    return con.execute("SELECT id, payload FROM forecasts WHERE sport=? AND platform=? AND offer_id=?"
                        " ORDER BY forecast_at DESC, rowid DESC LIMIT ?",
                        (sport, platform, str(offer_id), RECEIPTS_PER_OFFER)).fetchall()
+
+
+def quote_matches(offer, r):
+    """The receipt was made for exactly this offer's current quote (every identity field of the quote)."""
+    from .history import number
+    q = r.get("quote") or {}
+    want = {"platform": offer.get("platform"), "offer_id": str(offer.get("offer_id")), "event_id": offer.get("event_id"),
+            "player_id": offer.get("player_id"), "stat": offer.get("stat"), "scope": offer.get("scope"),
+            "line": number(offer.get("line")), "start": offer.get("start"), "sides": offer.get("sides"),
+            "revision": offer.get("revision"), "variant": offer.get("variant")}
+    return r.get("sport") == offer.get("sport") and all(q.get(k) == v for k, v in want.items())
+
+
+def _ro(path):
+    return sqlite3.connect(Path(path).resolve().as_uri() + "?mode=ro", uri=True, timeout=5)
+
+
+def source_success(root, sport):
+    """The sport's history worker's last successful 'recent' pass (epoch s), or None when unknown / never / unreadable."""
+    path = Path(root) / AUTOMATION_DB
+    if not path.exists():
+        return None
+    try:
+        with closing(_ro(path)) as con:
+            row = con.execute("SELECT last_success FROM jobs WHERE sport=? AND kind='recent'", (sport,)).fetchone()
+    except sqlite3.Error:
+        return None
+    v = row[0] if row else None
+    return float(v) if _num(v) else None
+
+
+def confirmed_at(ledger, offer, r):
+    """The forecast's last confirmation: max(its forecast_at, the shadow's last capture attempt of this exact offer key and
+    quote hash). An attempt is recorded only after its capture was written (a new receipt or the unchanged one)."""
+    made = _instant(r["forecast_at"])
+    if ledger is None or not r.get("quote_hash"):
+        return made
+    key = f"{offer['sport']}|{offer.get('platform')}|{offer.get('offer_id')}|{offer.get('line')}"     # = shadow's offer key
+    try:
+        row = ledger.execute("SELECT last_attempt FROM capture_attempts WHERE offer_key=? AND quote_hash=?",
+                             (key, r["quote_hash"])).fetchone()
+        last = _instant(row[0]) if row else None
+    except (sqlite3.Error, TypeError, ValueError):
+        last = None
+    return max(made, last) if last is not None else made
 
 
 def join_problem(offer, r, now):
@@ -297,9 +365,15 @@ def _policy(sport, offer, r, env):
                       model_artifact_sha256=r["artifact_sha256"])
     except ValueError:
         return None
-    return {"policy": g["policy"], "letters": bool(g["letters"]), "letter": g["letter"], "stake_units": g["stake_units"],
-            "slip_ok": bool(g["slip_ok"]), "chosen_side": g["chosen_side"], "chosen_p": g["chosen_p"],
-            "label": g["label"], "chances": g["chances"]}
+    out = {"policy": g["policy"], "letters": bool(g["letters"]), "letter": g["letter"], "stake_units": g["stake_units"],
+           "slip_ok": bool(g["slip_ok"]), "chosen_side": g["chosen_side"], "chosen_p": g["chosen_p"],
+           "label": g["label"], "chances": g["chances"]}
+    # review 2026-12-11: a new-sport member row carries a REAL letter or nothing. The shared policy's sub-threshold "Lean" (0U)
+    # is withheld here: no letter, no stake, not slip-eligible. On a one-sided line it would otherwise make the offered side
+    # slip-eligible at any chance (an Over-only line at 30% Over graded "Lean Over"). Remove only.
+    if out["letter"] not in MEMBER_LETTERS:
+        out = _withheld(out)
+    return out
 
 
 def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_BYTES, budget_s=BUDGET_S, clock=time.monotonic):
@@ -318,15 +392,38 @@ def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_B
     def count(k, n=1):
         counts[k] = counts.get(k, 0) + n
     offers = [(p, o) for p, o in read_offers(root, sport, now, counts, feeds) if _offer_ok(sport, p, o, now, counts)]
+    # Duplicates: one offer id twice in a platform's snapshot. Identical copies are one row; copies that differ in anything
+    # (line, revision, sides, start ...) are ambiguous - neither is on the board.
+    by_id = {}
+    for p, o in offers:
+        by_id.setdefault(row_id(sport, p, o["offer_id"]), []).append(o)
+    keep = []
+    for p, o in offers:
+        copies = by_id[row_id(sport, p, o["offer_id"])]
+        if len(copies) > 1 and any(_canon(c) != _canon(copies[0]) for c in copies):
+            count("duplicate_conflict")
+            continue
+        keep.append((p, o))
+    offers = keep
     offers.sort(key=lambda po: (str(po[1]["start"]), str(po[1]["platform"]), str(po[1]["offer_id"])))
+    rows, seen = [], set()
+    fpath, lpath = root / forecast.DB_NAME, root / LEDGER_DB
+    src = source_success(root, sport)
+    src_age = (now.timestamp() - src) if src is not None else None
+    if src_age is None or not 0 <= src_age <= SOURCE_MAX_AGE_S:
+        # the history source is stale or unknown: every forecast of this sport rests on it - no row at all
+        count("source_unknown" if src is None else "source_stale", len(offers))
+        offers = []
     if len(offers) > max_rows:
         count("over_row_cap", len(offers) - max_rows)
         offers = offers[:max_rows]
-    rows, seen = [], set()
-    fpath = root / forecast.DB_NAME
-    con = None
-    if fpath.exists():
-        con = sqlite3.connect(fpath.resolve().as_uri() + "?mode=ro", uri=True, timeout=5)
+    con = _ro(fpath) if fpath.exists() and offers else None
+    ledger = None
+    if lpath.exists() and offers:
+        try:
+            ledger = _ro(lpath)
+        except sqlite3.Error:
+            ledger = None
     try:
         for platform, o in offers:
             if clock() - t0 > budget_s:
@@ -347,14 +444,27 @@ def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_B
                 except ValueError:
                     why = "malformed_receipt"
                     continue
+                if r.get("version") != forecast.VERSION or r.get("artifact_sha256") != forecast.ARTIFACT_SHA256:
+                    why = "other_model"
+                    continue
+                if not quote_matches(o, r):
+                    why = "quote_differs"
+                    continue
+                # the NEWEST receipt of the current model for this exact quote is the forecast's current state: a later
+                # refusal (identity stale, history short, quote stale ...) withholds it; an older ok one never stands in
                 why = join_problem(o, r, now)
                 if why is None:
                     chosen = (fid, r)
-                    break
+                break
             if chosen is None:
                 count(why)
                 continue
             fid, r = chosen
+            confirmed = confirmed_at(ledger, o, r)
+            f_age = (now - confirmed).total_seconds()
+            if not 0 <= f_age <= FORECAST_MAX_AGE_S:
+                count("forecast_stale")
+                continue
             line = number(o["line"])
             pol = _policy(sport, o, r, env)
             if pol is None:
@@ -363,7 +473,10 @@ def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_B
             games, windows = history_of(r, line)
             ident = r["identity"]
             seen_at = _instant(o["observed_at"])
-            expires = min(_instant(o["start"]), seen_at + timedelta(seconds=QUOTE_MAX_AGE_S))
+            src_at = datetime.fromtimestamp(src, timezone.utc)
+            # the row's life ends at the first of: the start, the quote's, the forecast's and the source's own expiry
+            expires = min(_instant(o["start"]), seen_at + timedelta(seconds=QUOTE_MAX_AGE_S),
+                          confirmed + timedelta(seconds=FORECAST_MAX_AGE_S), src_at + timedelta(seconds=SOURCE_MAX_AGE_S))
             probs = r["outcome_probs"]
             rows.append({
                 "row_id": rid,
@@ -383,7 +496,9 @@ def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_B
                          "artifact_sha256": r["artifact_sha256"], "protocol": protocol.PROTOCOL,
                          "protocol_sha256": protocol.PROTOCOL_SHA256, "quote_observed_at": o["observed_at"],
                          "quote_age_s": round((now - seen_at).total_seconds(), 1),
-                         "quote_fresh": True, "evaluated_at": _iso(now), "expires_at": _iso(expires)},
+                         "quote_fresh": True, "forecast_confirmed_at": _iso(confirmed),
+                         "forecast_age_s": round(f_age, 1), "source_checked_at": _iso(src_at),
+                         "source_age_s": round(src_age, 1), "evaluated_at": _iso(now), "expires_at": _iso(expires)},
                 "policy": pol,
                 "history": {"games": games, "windows": windows,
                             "avg": (sum(g["value"] for g in games[:10]) / len(games[:10])) if games else None},
@@ -391,10 +506,14 @@ def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_B
     finally:
         if con is not None:
             con.close()
+        if ledger is not None:
+            ledger.close()
     doc = {"schema": SCHEMA, "version": VERSION, "sport": sport, "built_at": _iso(now),
            "expires_at": _iso(now + timedelta(seconds=SNAPSHOT_MAX_AGE_S)),
            "model": {"version": forecast.VERSION, "artifact_sha256": forecast.ARTIFACT_SHA256},
            "protocol": {"id": protocol.PROTOCOL, "sha256": protocol.PROTOCOL_SHA256}, "feeds": feeds,
+           "source": {"last_success": _iso(datetime.fromtimestamp(src, timezone.utc)) if src is not None else None,
+                      "age_s": round(src_age, 1) if src_age is not None else None, "max_age_s": SOURCE_MAX_AGE_S},
            "counts": counts, "rows": rows}
     while rows and len(_canon(doc).encode()) > max_bytes:        # bounded bytes: the latest starts leave first, counted
         drop = max(1, len(rows) // 10)
@@ -598,6 +717,16 @@ def validate(root, sport, q, env=None, now=None):
         problems.append("started")
     if _instant(j["expires_at"]) <= now:
         problems.append("expired")
+    # each source re-checked from its own timestamp (a row written before these fields existed is stale, never fresh)
+    for k, limit in (("quote_observed_at", QUOTE_MAX_AGE_S), ("forecast_confirmed_at", FORECAST_MAX_AGE_S),
+                     ("source_checked_at", SOURCE_MAX_AGE_S)):
+        try:
+            age = (now - _instant(j[k])).total_seconds()
+        except (KeyError, TypeError, ValueError):
+            age = None
+        if age is None or not 0 <= age <= limit:
+            if "stale" not in problems:
+                problems.append("stale")
     try:
         line = float(q.get("line"))
     except (TypeError, ValueError):
@@ -644,10 +773,10 @@ def _forecast_by_id(path, fid):
 def settle_answers(root, sport, ids):
     """{forecast id: {"line", "sides": {side: latest settlement receipt summary}}} for decided sides only. Each settlement
     receipt must be of the forecast's own sport, platform, offer, line and resolved event / player."""
-    from . import forecast, settle
+    from . import settle                                # never the forecaster: a request reads receipts only
     from .history import number
     root = Path(root)
-    fpath, spath = root / forecast.DB_NAME, root / settle.DB_NAME
+    fpath, spath = root / FORECAST_DB, root / settle.DB_NAME
     out = {}
     for fid in ids:
         r = _forecast_by_id(fpath, fid)
@@ -663,8 +792,11 @@ def settle_answers(root, sport, ids):
             if not chain:
                 continue
             last = chain[-1]
+            # the settlement must be of this forecast's EXACT market: sport, resolved event and player, stat, period, line
             if last.get("status") not in OUTCOMES or last.get("event_id") != ident.get("event_id") \
-                    or last.get("player_id") != ident.get("player_id") or last.get("sport") != sport:
+                    or last.get("player_id") != ident.get("player_id") or last.get("sport") != sport \
+                    or last.get("stat") != r.get("market") or last.get("scope") != r.get("period") \
+                    or number(last.get("line")) != line:
                 continue
             sides[side] = {"status": last["status"], "value": last.get("value"), "outcome": last.get("outcome"),
                            "receipt_id": last.get("id"), "seq": last.get("seq"), "settled_at": last.get("settled_at")}

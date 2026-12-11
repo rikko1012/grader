@@ -1786,6 +1786,7 @@
       if (!/^[a-z]{2,12}$/.test(k) || own(SPORTS, k) || !isStr(ns[k]) || ns[k].length > 24) return;
       SPORTS[k] = ns[k];
       R.boards[k] = { at: 0, busy: null, recs: new Map(), props: new Map(), keys: new Map() };    /* as every sport's board slot */
+      document.documentElement.setAttribute("data-new-sports", "");    /* scopes the wider sport strip CSS: absent while every switch is off */
     });
     try {
       await window.scoutStylesReady;

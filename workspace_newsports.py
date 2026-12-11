@@ -34,10 +34,13 @@ SNAP_TTL = 20                       # one shared read per sport per 20 s (single
 SNAPSHOT_MAX_AGE_S = 180            # = sports/new_sports/member.SNAPSHOT_MAX_AGE_S (pinned by a test)
 SHOW_MAX_AGE_S = 120                # the tab shows only while the last good read is this recent
 QUOTE_MAX_AGE_S = 300               # = member.QUOTE_MAX_AGE_S
+FORECAST_MAX_AGE_S = 3 * 3600       # = member.FORECAST_MAX_AGE_S (the forecast's last confirmation)
+SOURCE_MAX_AGE_S = 6 * 3600         # = member.SOURCE_MAX_AGE_S (the sport's history worker's last success)
 MAX_ROWS = 2000
 SETTLE_IDS = 40                     # = member.SETTLE_IDS_MAX
 SETTLE_CALLS = 6
 VARIANTS = ("standard",)
+MEMBER_LETTERS = ("A+", "A", "A-", "B+", "B")   # = member.MEMBER_LETTERS: a real letter or none (never "Lean" on a new sport)
 _FID_RE = re.compile(r"^nsf-[0-9a-f]{32}$")
 _RID_RE = re.compile(r"^n-[0-9a-f]{24}$")
 FULL = {"full_game": "Full game"}
@@ -105,6 +108,12 @@ def _row_problem(row, sport, now):
         start, seen, exp = _ts(o["start"]), _ts(o["observed_at"]), _ts(j["expires_at"])
         if start is None or seen is None or exp is None or start <= now or exp <= now or not 0 <= now - seen <= QUOTE_MAX_AGE_S:
             return "expired"
+        # the forecast and the source, each from its own timestamp (missing = stale, never fresh)
+        conf, src = _ts(j.get("forecast_confirmed_at")), _ts(j.get("source_checked_at"))
+        if conf is None or not 0 <= now - conf <= FORECAST_MAX_AGE_S:
+            return "forecast_stale"
+        if src is None or not 0 <= now - src <= SOURCE_MAX_AGE_S:
+            return "source_stale"
         if not _num(o["line"]):
             return "line"
         ps = [f["p_over"], f["p_under"], f["p_push"]]
@@ -121,7 +130,7 @@ def _graded(row):
     """(letter, stake, side, p_side, slip_ok) only when the policy authorised this row AND its side is offered; else Nones."""
     pol, o = row["policy"], row["offer"]
     side = pol.get("chosen_side")
-    if not (pol.get("letters") and pol.get("letter") and pol.get("slip_ok") and side in (o.get("sides") or {})
+    if not (pol.get("letters") and pol.get("letter") in MEMBER_LETTERS and pol.get("slip_ok") and side in (o.get("sides") or {})
             and _num(pol.get("chosen_p")) and _num(pol.get("stake_units"))):
         return None
     return pol["letter"], float(pol["stake_units"]), side, float(pol["chosen_p"])
@@ -158,9 +167,10 @@ def _record(row, sport):
            "scout": {"side": None, "read_rev": f["id"], "p_side": None, "p_over": None, "p_under": None, "p_push": None,
                      "projection": f.get("projection"), "range80": None, "grade": None, "units": None, "stake_reason": None,
                      "model_version": f["version"], "forecast_at": f["forecast_at"],
-                     "hold": {"short": "Model estimate", "reason": "No grade for this line."},
-                     "validation": {"kind": "model_estimate", "label": "Model estimate",
-                                    "detail": f"Model estimate from {sample} completed {unit} at the same stat and period."}},
+                     # member wording (review 2026-12-11): a fact, never a hedge / status label ("Model estimate", "Lean")
+                     "hold": {"short": "Player research", "reason": "No grade for this line."},
+                     "validation": {"kind": "research", "label": "Player research",
+                                    "detail": f"Projection from {sample} completed {unit} at the same stat and period."}},
            "history": {**tally, "avg": h.get("avg"), "recent": None, "scope": o["scope"], "scope_label": period_label(o["scope"])},
            "market_chance": None, "state": {"kind": "ok", "reason": None}, "research_only": True, "slip_ok": False}
     if g is not None:

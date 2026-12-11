@@ -158,7 +158,7 @@ def test_one_switch_does_not_open_another_sport(ns, monkeypatch, tmp_path):
 
 # ---------------------------------------------------------------------------------------------------------------- switch on
 
-def test_board_rows_policy_and_model_estimate_wording(ns, monkeypatch, tmp_path):
+def test_board_rows_policy_and_member_wording(ns, monkeypatch, tmp_path):
     a = S.artifact(tmp_path)                                         # wnba / prizepicks / points / full_game only
     publish(ns, monkeypatch, "wnba", [offer(oid="pts"), offer(oid="reb", stat="rebounds", line=6.5)], art=a)
     monkeypatch.setenv(SW["wnba"], "1")
@@ -167,10 +167,12 @@ def test_board_rows_policy_and_model_estimate_wording(ns, monkeypatch, tmp_path)
     reb = next(r for r in rows.values() if r["market"]["stat"] == "rebounds")
     assert pts["scout"]["grade"] and pts["slip_ok"] and pts["scout"]["side"] == "over" and pts["scout"]["units"] is not None
     assert (reb["scout"]["grade"], reb["scout"]["units"], reb["slip_ok"], reb["scout"]["side"], reb["scout"]["p_side"]) == (None, None, False, None, None)
-    assert reb["scout"]["hold"] == {"short": "Model estimate", "reason": "No grade for this line."}
-    assert reb["scout"]["validation"]["label"] == "Model estimate"
+    # member wording (review 2026-12-11): a withheld row states a fact - never "Model estimate", "Lean" or "hit rate"
+    assert reb["scout"]["hold"] == {"short": "Player research", "reason": "No grade for this line."}
+    assert reb["scout"]["validation"]["label"] == "Player research"
     text = json.dumps(rows)
-    for banned in ("hit rate", "Hit rate", "pending review", "not yet", "unvalidated", "shadow", "pmf", "artifact_sha256", "identity_sha"):
+    for banned in ("hit rate", "Hit rate", "Model estimate", "model estimate", "Lean", "pending review", "not yet", "unvalidated",
+                   "shadow", "pmf", "artifact_sha256", "identity_sha"):
         assert banned not in text, banned                            # no hedge / status words; the join block stays server-side
     st, doc = call(ns, "GET", API + f"line?sport=wnba&book=prizepicks&id={pts['offer']['offer_id']}")
     assert st == 200 and doc["record"]["offer"]["offer_id"] == pts["offer"]["offer_id"] and doc["forecast"]["grade"] == pts["scout"]["grade"]
@@ -262,7 +264,7 @@ def test_expired_evaluation_withholds_and_refuses(ns, monkeypatch, tmp_path):
     assert st == 200 and "no_forecast" in codes(chk, leg)            # the sports service's slip-time policy check refuses it
     fresh()
     again = next(iter(recs(ns, "wnba").values()))
-    assert again["scout"]["grade"] is None and not again["slip_ok"]  # and the board shows the Model estimate
+    assert again["scout"]["grade"] is None and not again["slip_ok"]  # and the board shows the row without a grade
 
 
 def test_sports_service_down_fails_closed(ns, monkeypatch, tmp_path):
@@ -400,3 +402,73 @@ def test_store_migrates_a_dota_era_receipts_table_without_losing_rows(tmp_path):
         c.close()
     finally:
         st.close()
+
+
+# ---------------------------------------------------------------------------------------------------------------- review 2026-12-11
+
+def test_logged_out_and_non_member_get_nothing_with_a_switch_on(ns, monkeypatch, tmp_path):
+    """A current lettered WNBA snapshot and its switch on: a request with no session, or a session that is not a member, gets
+    exactly what it gets for NBA (a released sport) - never a row, a card, a recheck or a tab - and the sports service is never asked."""
+    import whop_auth
+    a = S.artifact(tmp_path)
+    publish(ns, monkeypatch, "wnba", [offer()], art=a)
+    monkeypatch.setenv(SW["wnba"], "1")
+    rid = next(iter(recs(ns, "wnba").values()))["offer"]["offer_id"]
+    ns.ns["calls"].clear()
+    fresh()
+    monkeypatch.setattr(whop_auth, "session", lambda v: {"user": v[5:], "name": "Tester", "ok": True} if v and v.startswith("good-")
+                        else {"user": v[3:], "name": "Lapsed", "ok": False} if v and v.startswith("nm-") else None)
+    for who in (None, "nm-lapsed"):
+        hdr = {"Cookie": f"{whop_auth.COOKIE}={who}"} if who else None
+        for path in ("board?sport={s}", "line?sport={s}&book=prizepicks&id=" + rid, "me"):
+            got = call(ns, "GET", API + path.format(s="wnba"), user=None, headers=hdr)
+            ref = call(ns, "GET", API + path.format(s="nba"), user=None, headers=hdr)
+            assert got[0] == ref[0] and got[0] in (401, 403), (who, path, got, ref)
+            assert "wnba" not in json.dumps(got[1]).lower(), (who, path, got)
+        leg = {"id": "x", "sport": "wnba", "book": "prizepicks", "row_id": rid, "side": "over", "line": 14.5}
+        st, body = call(ns, "POST", API + "recheck", {"idem": "idem-anon", "legs": [leg]}, user=None, headers=hdr)
+        assert st in (401, 403), (who, st, body)
+    assert not ns.ns["calls"]
+
+
+@pytest.mark.parametrize("owner", [True, False])
+def test_owner_sees_exactly_what_a_member_sees_with_flags_off(ns, monkeypatch, tmp_path, owner):
+    a = S.artifact(tmp_path)
+    publish(ns, monkeypatch, "wnba", [offer()], art=a)
+    monkeypatch.delenv(member.SNAPSHOT_ENV)
+    monkeypatch.setattr(server.Handler, "_sports_owner", lambda self: owner)
+    st, me = call(ns, "GET", API + "me")
+    assert st == 200 and not set(me["sports"]) & set(wn.NEW_SPORTS) and "new_sports" not in me["features"]
+    for s in wn.NEW_SPORTS:
+        assert call(ns, "GET", API + f"board?sport={s}") == call(ns, "GET", API + "board?sport=zzz")
+    assert not ns.ns["calls"]
+
+
+@pytest.mark.parametrize("field,why", [("forecast_confirmed_at", "forecast_stale"), ("source_checked_at", "source_stale")])
+def test_web_drops_a_row_whose_forecast_or_source_is_stale(ns, monkeypatch, tmp_path, field, why):
+    """Defence in depth: the web re-checks each source's own timestamp in the snapshot row (old or missing -> left off)."""
+    a = S.artifact(tmp_path)
+    publish(ns, monkeypatch, "wnba", [offer(), offer(oid="w2")], art=a)
+    monkeypatch.setenv(SW["wnba"], "1")
+    snap = json.loads((ns.root / "wnba" / member.SNAPSHOT_NAME).read_text())
+    snap["rows"][0]["join"][field] = (now() - timedelta(days=1)).isoformat()
+    snap["rows"][1]["join"].pop(field)
+    member.write(ns.root / "wnba" / member.SNAPSHOT_NAME, snap)
+    fresh()
+    assert recs(ns, "wnba") == {} and wn._SNAP["wnba"]["left"] == {why: 2}
+
+
+def test_a_lean_in_the_snapshot_is_never_a_letter_or_a_slip_leg(ns, monkeypatch, tmp_path):
+    """An older snapshot row carrying the shared policy's sub-threshold "Lean" (slip_ok true, 0U) is shown with no letter, no stake
+    and cannot be tracked."""
+    a = S.artifact(tmp_path)
+    publish(ns, monkeypatch, "wnba", [offer()], art=a)
+    monkeypatch.setenv(SW["wnba"], "1")
+    snap = json.loads((ns.root / "wnba" / member.SNAPSHOT_NAME).read_text())
+    snap["rows"][0]["policy"].update(letter="Lean", stake_units=0.0, slip_ok=True, label="Lean Over")
+    member.write(ns.root / "wnba" / member.SNAPSHOT_NAME, snap)
+    fresh()
+    r = next(iter(recs(ns, "wnba").values()))
+    assert (r["scout"]["grade"], r["scout"]["units"], r["slip_ok"]) == (None, None, False) and "Lean" not in json.dumps(r)
+    st, chk = recheck(ns, [wire(r, "over")])
+    assert st == 200 and "no_forecast" in codes(chk, wire(r, "over"))

@@ -1,6 +1,6 @@
 """ns-member-1 in a real browser (phone 390 px and desktop, the redesign members see): with SCOUT_NEWSPORT_MEMBER_WNBA / _VALORANT on in
 this test env only, over a fixture snapshot built by the real sports member job, the existing board shows the sport tabs, a lettered
-row and a Model estimate row, the research card opens, Valorant reads Maps 1-2 Over only; switches off, no tab. No network.
+row and a Player research row (no grade), the research card opens, Valorant reads Maps 1-2 Over only; switches off, no tab. No network.
 NS_SHOTS=<folder> keeps the screenshots."""
 import os
 import re
@@ -13,7 +13,16 @@ from tests.test_upgrade_browser import browser, env, context, DESK, PHONE, no_h_
 from tests.test_workspace_newsports_1211 import S, SW, ns, offer, publish  # noqa: F401  (ns is the fixture)
 
 SHOTS = Path(os.environ.get("NS_SHOTS") or "")
-BAD = re.compile(r"\bundefined\b|\bNaN\b|\[object|\bhit rate\b|\bunvalidated\b|\bshadow\b|\bpending review\b|\bbeta\b", re.I)
+BAD = re.compile(r"\bundefined\b|\bNaN\b|\[object|\bhit rate\b|\bunvalidated\b|\bshadow\b|\bpending review\b|\bbeta\b"
+                 r"|\bmodel estimate\b|\blean\b", re.I)          # member wording: never "Model estimate" / "Lean" on a new sport
+
+
+# main's shared card footer (every sport, not this branch) - not a label on the row; see the review report
+SHARED = re.compile(r"Past results are not a model estimate\.", re.I)
+
+
+def clean(text):
+    return SHARED.sub("", text)
 
 
 def shot(p, name):
@@ -85,14 +94,14 @@ def test_new_sport_board_and_card_match_the_existing_sports(browser, env, ns, mo
         tabs_clean(page)
         table = page.locator("#hub-table").inner_text()
         assert "Jordan Avery-Holloway" in table and "Sam Reyes" in table
-        assert "model estimate" in page.locator("#hub-table tr[data-record]").filter(has_text="Sam Reyes").first.inner_text().casefold()
+        assert "player research" in page.locator("#hub-table tr[data-record]").filter(has_text="Sam Reyes").first.inner_text().casefold()
         assert not BAD.search(table), BAD.search(table).group(0)
         no_h_scroll(page)
         shot(page, f"ns-board-wnba-{size['width']}")
         page.locator("#hub-table tr[data-record]").filter(has_text="Jordan Avery-Holloway").locator(".h-player").first.click()
         page.locator("#hub-card-title").wait_for(timeout=10000)
         page.wait_for_function("!document.querySelector('#hub-card .h-detail-loading')||!/Loading/.test(document.querySelector('#hub-card .h-detail-loading').textContent)", timeout=10000)
-        card = page.locator("#hub-card").inner_text()
+        card = clean(page.locator("#hub-card").inner_text())
         assert "points" in card.casefold() and not BAD.search(card), card[:400]
         no_h_scroll(page)
         shot(page, f"ns-card-wnba-{size['width']}")
@@ -108,12 +117,12 @@ def test_new_sport_board_and_card_match_the_existing_sports(browser, env, ns, mo
         row.locator(".h-player").first.click()
         page.locator("#hub-card-title").wait_for(timeout=10000)
         page.wait_for_function("!document.querySelector('#hub-card .h-detail-loading')||!/Loading/.test(document.querySelector('#hub-card .h-detail-loading').textContent)", timeout=10000)
-        card = page.locator("#hub-card").inner_text()
+        card = clean(page.locator("#hub-card").inner_text())
         assert "maps 1-2" in card.casefold() and not BAD.search(card), card[:400]
         assert page.locator("#hub-card .v3p-maps-list, #hub-card [data-v3p-map], #hub-card .v3p-mapdetail").count() == 0   # no CS2 map panel
         adds = page.locator("#hub-card button").filter(has_text=re.compile(r"Add Under", re.I))
         assert all(not adds.nth(i).is_enabled() for i in range(adds.count()))        # Over only: Under can never be added
-        assert "view only." in card.casefold() and "not connected" not in card.casefold()   # a Model estimate row: no status words
+        assert "view only." in card.casefold() and "not connected" not in card.casefold()   # an ungraded row: no status words
         no_h_scroll(page)
         shot(page, f"ns-card-valorant-{size['width']}")
         assert not page.errors, page.errors
@@ -125,8 +134,9 @@ def test_new_sport_board_and_card_match_the_existing_sports(browser, env, ns, mo
 @pytest.mark.parametrize("width", [390, 360])
 @pytest.mark.parametrize("new", [True, False], ids=["with-new", "existing-only"])
 def test_phone_sport_strip_never_overlaps_with_many_sports(browser, env, ns, monkeypatch, tmp_path, width, ui, new):
-    """Soccer, tennis and Dota on (the existing 8-tab strip) with and without WNBA + Valorant: on a 390 / 360 phone, in the v3
-    interface and the SCOUT_UI_V3=0 rollback, every tab keeps its width and label, and the open tab (first and last) is in view."""
+    """Soccer, tennis and Dota on (the existing 8-tab strip) with WNBA + Valorant: on a 390 / 360 phone, in the v3 interface and the
+    SCOUT_UI_V3=0 rollback, every tab keeps its width and label, and the open tab (first and last) is in view. Without them (every
+    new-sport switch off) the strip is main's, unchanged (the wider strip is scoped to html[data-new-sports])."""
     monkeypatch.setenv("SCOUT_UI_V3", "1" if ui == "v3" else "0")
     for flag in ("SCOUT_SOCCER_ENABLED", "SCOUT_TENNIS_ENABLED", "SCOUT_DOTA_ENABLED"):
         monkeypatch.setenv(flag, "1")
@@ -136,6 +146,14 @@ def test_phone_sport_strip_never_overlaps_with_many_sports(browser, env, ns, mon
         monkeypatch.delenv(SW["valorant"])
     c, page = open_board(browser, env, dict(PHONE, width=width), "wnba" if new else "cs2")
     try:
+        if not new:
+            # review 2026-12-11 (flag-off identity): every switch off, the strip is exactly main's - no new-sport scope, main's columns
+            assert page.evaluate("document.documentElement.hasAttribute('data-new-sports')") is False
+            cols = page.evaluate("getComputedStyle(document.querySelector('#hub-sports')).gridAutoColumns")
+            assert "max-content" not in cols, cols
+            shot(page, f"ns-tabs-existing-{ui}-{width}")
+            assert not page.errors, page.errors
+            return
         ids = tabs_clean(page)
         assert {"soccer", "tennis", "dota"} <= set(ids) and (("wnba" in ids and "valorant" in ids) == new), ids
         shot(page, f"ns-tabs-{'new' if new else 'existing'}-{ui}-{width}")
@@ -168,5 +186,101 @@ def test_switches_off_show_no_new_sport_tab(browser, env, ns, monkeypatch, tmp_p
         for word in ("WNBA", "CBB", "CFB", "MLB", "NHL", "VALORANT", "COD"):
             assert word not in tabs, tabs
         shot(page, f"ns-off-{size['width']}")
+    finally:
+        c.close()
+
+
+def _share_url(env, r):
+    from urllib.parse import urlencode
+    return env.url + "/?" + urlencode({"sport": "wnba", "player": r["player"], "stat": "points", "period": "full_game",
+                                       "book": "prizepicks", "line": "14.5"})
+
+
+@pytest.mark.parametrize("size", [PHONE, DESK], ids=["390", "1440"])
+def test_share_link_to_a_new_sport_prop(browser, env, ns, monkeypatch, tmp_path, size):
+    """The card's Copy link for a WNBA prop opens that card for a member while the switch is on; with the switch off the same link
+    opens the board without the sport (no card, no error, no 'undefined'); logged out it shows nothing of the prop."""
+    fixture_board(ns, monkeypatch, tmp_path)
+    r = {"player": "wnba:espn:P-w1"}
+    c = context(browser, env, size)
+    c.add_cookies([{"name": server.UI_NEXT_COOKIE, "value": "next", "url": env.url}])
+    page = c.new_page()
+    page.errors = []
+    page.on("pageerror", lambda e: page.errors.append(str(e)))
+    try:
+        page.goto(_share_url(env, r))
+        page.locator("#hub-card-title").wait_for(timeout=20000)
+        assert "jordan avery-holloway" in page.locator("#hub-card-title").inner_text().casefold()
+        card = clean(page.locator("#hub-card").inner_text())
+        assert "points" in card.casefold() and not BAD.search(card), card[:400]
+        shot(page, f"ns-share-on-{size['width']}")
+        btn = page.locator('#hub-card [data-hub="copy-link"]')
+        if btn.count():
+            page.evaluate("() => { try { Object.defineProperty(navigator, 'clipboard', {value: undefined, configurable: true}); } catch (e) {} }")
+            btn.first.click()
+            f = page.locator("#hub-share-field")
+            f.wait_for(timeout=5000)
+            assert "sport=wnba" in f.input_value() and "player=wnba%3Aespn%3AP-w1" in f.input_value()
+        assert not page.errors, page.errors
+        monkeypatch.delenv(SW["wnba"])
+        page.goto(_share_url(env, r))
+        page.locator("#hub-sports [data-hub=sport]").first.wait_for(timeout=20000)
+        page.wait_for_timeout(800)
+        assert "WNBA" not in page.locator("#hub-sports").inner_text().upper()
+        assert page.locator("#hub-card-title").count() == 0 or not page.locator("#hub-card-title").is_visible()
+        body = page.locator("body").inner_text()
+        assert not re.search(r"\bundefined\b|\bNaN\b", body), body[:300]
+        shot(page, f"ns-share-off-{size['width']}")
+        assert not page.errors, page.errors
+    finally:
+        c.close()
+    monkeypatch.setenv(SW["wnba"], "1")
+    anon = browser.new_context(viewport={"width": size["width"], "height": size["height"]})
+    try:
+        page = anon.new_page()
+        page.goto(_share_url(env, r))
+        page.wait_for_timeout(1500)
+        body = page.locator("body").inner_text()
+        assert "Jordan Avery-Holloway" not in body and "14.5" not in body
+        shot(page, f"ns-share-anon-{size['width']}")
+    finally:
+        anon.close()
+
+
+@pytest.mark.parametrize("size", [PHONE, DESK], ids=["390", "1440"])
+def test_tracked_new_sport_pick_after_the_switch_goes_off(browser, env, ns, monkeypatch, tmp_path, size):
+    """A WNBA leg tracked while the switch was on: the switch goes off and the member opens My Picks - no error, no 'undefined', no
+    WNBA tab (the receipt stays stored; its settlement keeps running server-side)."""
+    from tests.test_upgrade_browser import OWNER
+    from tests.test_workspace_newsports_1211 import call, API, wire
+    fixture_board(ns, monkeypatch, tmp_path)
+    publish(ns, monkeypatch, "wnba", [offer(oid="w1", player="Jordan Avery-Holloway"),
+                                      offer(oid="w3", player="Rae Okafor", team="CCC", opponent="DDD", teams=["CCC", "DDD"],
+                                            match="CCC @ DDD")], art=S.artifact(tmp_path))
+    ns.port = int(env.url.rsplit(":", 1)[1])
+    st, b = call(ns, "GET", API + "board?sport=wnba", user=OWNER)
+    assert st == 200, b
+    legs = [wire(x, "over") for x in b["records"] if x["slip_ok"]]
+    assert len(legs) == 2
+    st, tr = call(ns, "POST", API + "track", {"idem": "idem-t-browser", "legs": legs, "entry_key": "prizepicks",
+                                               "entry_type": "power"}, user=OWNER)
+    assert st == 200 and tr["ok"], {k: v for k, v in tr.items() if k != "legs"}
+    monkeypatch.delenv(SW["wnba"])
+    monkeypatch.delenv(SW["valorant"])
+    c = context(browser, env, size)
+    c.add_cookies([{"name": server.UI_NEXT_COOKIE, "value": "next", "url": env.url}])
+    page = c.new_page()
+    page.errors = []
+    page.on("pageerror", lambda e: page.errors.append(str(e)))
+    try:
+        for route in ("/#/picks", "/#/slips", "/#/board"):
+            page.goto(env.url + route)
+            page.locator("#hub-sports [data-hub=sport]").first.wait_for(state="attached", timeout=20000)
+            page.wait_for_timeout(1200)
+            body = page.locator("body").inner_text()
+            assert not re.search(r"\bundefined\b|\bNaN\b|\[object", body), (route, body[:400])
+            assert "WNBA" not in (page.locator("#hub-sports").text_content() or "").upper()
+            shot(page, f"ns-after-off{route.replace('/#/', '-')}-{size['width']}")
+        assert not page.errors, page.errors
     finally:
         c.close()

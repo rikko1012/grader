@@ -112,9 +112,25 @@ def put(root, r, rid=None):
     return rid
 
 
-def offers_file(root, sport, offers, platform="prizepicks", built=None, raw_sport=None):
+def source_ok(root, sport, at=None):
+    """The sport's history worker (sports.new_sports.automatic) recorded a successful 'recent' pass at `at` (default: 2 min ago);
+    at=False removes it (never ran)."""
+    from sports.new_sports import automatic
+    con = automatic.connect(root)
+    with con:
+        con.execute("DELETE FROM jobs WHERE sport=? AND kind='recent'", (sport,))
+        if at is not False:
+            t = (at or datetime.now(timezone.utc) - timedelta(minutes=2)).timestamp()
+            con.execute("INSERT INTO jobs(sport, kind, day, due, attempts, last_success) VALUES(?, 'recent', ?, ?, 0, ?)",
+                        (sport, "2026-12-11", t + 900, t))
+    con.close()
+
+
+def offers_file(root, sport, offers, platform="prizepicks", built=None, raw_sport=None, source=True):
     d = root / sport
     d.mkdir(parents=True, exist_ok=True)
+    if source:
+        source_ok(root, sport)
     name = "offers.json" if platform == "prizepicks" else "underdog-offers.json"
     (d / name).write_text(json.dumps({"sport": raw_sport or sport, "built_at": iso(built or NOW - timedelta(seconds=40)),
                                       "offers": offers}), encoding="utf-8")
@@ -190,6 +206,7 @@ def test_real_shadow_receipt_joins_with_every_join_field(tmp_path):
     S.build(tmp_path, [o], at=NOW, start=start)
     rep = shadow.run(tmp_path, env={shadow.ENV_FLAG: "1"})
     assert rep["capture"].get("inserted:ok") == 1, rep
+    source_ok(tmp_path, "wnba")
     out = member.run(tmp_path, env=on("wnba"), sports=["wnba"])
     assert out["sports"]["wnba"]["status"] == "ok" and out["sports"]["wnba"]["rows"] == 1, out
     doc = snap(tmp_path, "wnba")
@@ -341,7 +358,7 @@ def test_expired_evaluation_is_refused_at_slip_time(tmp_path):
     assert st == 200 and ok["ok"], ok
     after = datetime.fromisoformat(row["join"]["expires_at"]) + timedelta(seconds=1)   # still inside the snapshot window
     assert (after - NOW).total_seconds() <= member.SNAPSHOT_MAX_AGE_S
-    assert member.validate(tmp_path, "wnba", q, env=on("wnba", art=art), now=after)[1]["problems"] == ["expired"]
+    assert member.validate(tmp_path, "wnba", q, env=on("wnba", art=art), now=after)[1]["problems"] == ["expired", "stale"]   # the quote's own age too
     assert "withheld" in member.validate(tmp_path, "wnba", q, env=on("wnba"), now=NOW)[1]["problems"]   # evaluation withdrawn
     for bad, code in (({"line": "15.5"}, "moved"), ({"rev": "other"}, "moved"), ({"variant": "goblin"}, "variant")):
         assert code in member.validate(tmp_path, "wnba", dict(q, **bad), env=on("wnba", art=art), now=NOW)[1]["problems"]
@@ -531,3 +548,203 @@ def test_no_request_time_forecasting(tmp_path, monkeypatch):
     assert member.board(tmp_path, "wnba", env=env)[0] == 200
     assert member.validate(tmp_path, "wnba", {"id": rid, "side": "over", "rev": o["revision"], "line": "14.5"}, env=env)[1]["ok"]
     assert member.settle_route(tmp_path, "wnba", {"ids": fid})[0] == 200
+
+
+# ---------------------------------------------------------------- review 2026-12-11: freshness per source, current state, identity
+
+def ledger_attempt(root, o, r, at):
+    """The shadow runner's capture-attempt row for this offer + quote (written after each successful capture)."""
+    con = shadow._ledger(root / shadow.LEDGER)
+    with con:
+        con.execute("INSERT OR REPLACE INTO capture_attempts VALUES(?,?,?)",
+                    (f"{o['sport']}|{o['platform']}|{o['offer_id']}|{o['line']}", r["quote_hash"], iso(at)))
+    con.close()
+
+
+def test_storage_names_and_letters_match_the_writers(tmp_path):
+    from gradecore import policy
+    from sports.new_sports import automatic
+    assert member.FORECAST_DB == fc.DB_NAME and member.LEDGER_DB == shadow.LEDGER
+    assert member.FORECAST_MAX_AGE_S > shadow.RECAPTURE_MIN_S                  # a confirmed forecast never ages out between runs
+    con = automatic.connect(tmp_path)
+    assert "last_success" in [c[1] for c in con.execute("PRAGMA table_info(jobs)")]
+    con.close()
+    assert member.MEMBER_LETTERS == tuple(c for c, _ in policy.LETTER_CUTS) and policy.LEAN not in member.MEMBER_LETTERS
+
+
+def test_stale_forecast_is_off_the_board_unless_the_shadow_reconfirmed_it(tmp_path):
+    """An unchanged forecast keeps its FIRST receipt (forecast.capture), so its age is the last confirmation: the receipt time
+    or the shadow's last capture attempt of this exact quote, whichever is later. Older than FORECAST_MAX_AGE_S -> no row."""
+    o = offer()
+    offers_file(tmp_path, "wnba", [o])
+    old = NOW - timedelta(seconds=member.FORECAST_MAX_AGE_S + 60)
+    r = receipt(o, forecast_at=iso(old), captured_at=iso(old))
+    put(tmp_path, r)
+    doc = member.build(tmp_path, "wnba", env={}, now=iso(NOW))
+    assert doc["rows"] == [] and doc["counts"].get("forecast_stale") == 1, doc["counts"]
+    ledger_attempt(tmp_path, dict(o, line=15.5), r, NOW - timedelta(minutes=10))     # another line's attempt never confirms it
+    assert member.build(tmp_path, "wnba", env={}, now=iso(NOW))["rows"] == []
+    ledger_attempt(tmp_path, o, r, NOW - timedelta(minutes=10))                    # re-forecast 10 min ago: same quote, same result
+    doc = member.build(tmp_path, "wnba", env={}, now=iso(NOW))
+    j = doc["rows"][0]["join"]
+    assert j["forecast_confirmed_at"] == iso(NOW - timedelta(minutes=10)) and j["forecast_age_s"] == 600.0
+    assert j["expires_at"] <= iso(NOW - timedelta(minutes=10) + timedelta(seconds=member.FORECAST_MAX_AGE_S))
+
+
+@pytest.mark.parametrize("state", ["never", "stale", "no_db"])
+def test_stale_or_unknown_history_source_gives_no_row(tmp_path, state):
+    o = offer()
+    offers_file(tmp_path, "wnba", [o], source=(state != "no_db"))
+    put(tmp_path, receipt(o, p_over=0.72))
+    if state == "never":
+        source_ok(tmp_path, "wnba", at=False)
+    elif state == "stale":
+        source_ok(tmp_path, "wnba", at=NOW - timedelta(seconds=member.SOURCE_MAX_AGE_S + 60))
+    art = artifact(tmp_path)
+    doc = member.build(tmp_path, "wnba", env=on("wnba", art=art), now=iso(NOW))
+    assert doc["rows"] == [], doc["rows"]
+    assert doc["counts"].get("source_stale" if state == "stale" else "source_unknown") == 1, doc["counts"]
+    source_ok(tmp_path, "wnba")
+    doc = member.build(tmp_path, "wnba", env=on("wnba", art=art), now=iso(NOW))
+    assert len(doc["rows"]) == 1 and doc["rows"][0]["policy"]["letter"] and doc["source"]["age_s"] <= 180
+
+
+def test_validate_rechecks_each_source_age_from_its_own_timestamp(tmp_path):
+    o = offer()
+    offers_file(tmp_path, "wnba", [o])
+    put(tmp_path, receipt(o, p_over=0.72))
+    art = artifact(tmp_path)
+    env = on("wnba", art=art)
+    member.run(tmp_path, env=env, sports=["wnba"], now=iso(NOW))
+    doc = snap(tmp_path, "wnba")
+    q = {"id": doc["rows"][0]["row_id"], "side": "over", "rev": o["revision"], "line": "14.5", "variant": "standard"}
+    assert member.validate(tmp_path, "wnba", q, env=env, now=NOW)[1]["ok"]
+    for field in ("forecast_confirmed_at", "source_checked_at", "quote_observed_at"):
+        for bad in (None, iso(NOW - timedelta(days=2))):
+            d = json.loads(json.dumps(doc))
+            if bad is None:
+                d["rows"][0]["join"].pop(field)                               # missing is never fresh
+            else:
+                d["rows"][0]["join"][field] = bad
+            member.write(tmp_path / "wnba" / member.SNAPSHOT_NAME, d)
+            member._READ.clear()
+            got = member.validate(tmp_path, "wnba", q, env=env, now=NOW)[1]
+            assert not got["ok"] and "stale" in got["problems"], (field, bad, got)
+
+
+def test_a_later_refusal_of_the_same_quote_withholds_the_older_ok_forecast(tmp_path):
+    """The newest receipt of the current model for the current quote is its state: an identity proof that went stale (or a short
+    history) after an ok forecast removes the row; a receipt of ANOTHER quote never decides it."""
+    o = offer()
+    offers_file(tmp_path, "wnba", [o])
+    put(tmp_path, receipt(o, p_over=0.72, forecast_at=iso(NOW - timedelta(minutes=30)), inputs_hash="h-ok"))
+    assert len(member.build(tmp_path, "wnba", env={}, now=iso(NOW))["rows"]) == 1
+    moved = dict(o, line=15.5)
+    put(tmp_path, receipt(moved, p_over=0.6, forecast_at=iso(NOW - timedelta(minutes=2)), inputs_hash="h-other"))  # other quote
+    assert len(member.build(tmp_path, "wnba", env={}, now=iso(NOW))["rows"]) == 1
+    put(tmp_path, receipt(o, status="identity_stale", outcome_probs=None, projection=None, inputs_hash=None,
+                          forecast_at=iso(NOW - timedelta(minutes=1))))
+    doc = member.build(tmp_path, "wnba", env={}, now=iso(NOW))
+    assert doc["rows"] == [] and doc["counts"].get("forecast_not_ok") == 1, doc["counts"]
+
+
+def test_duplicate_offer_ids_conflicting_copies_give_no_row(tmp_path):
+    a = offer(oid="d1")
+    put(tmp_path, receipt(a, p_over=0.72))
+    offers_file(tmp_path, "wnba", [a, dict(a)])                               # the same copy twice: one row
+    doc = member.build(tmp_path, "wnba", env={}, now=iso(NOW))
+    assert len(doc["rows"]) == 1 and doc["counts"].get("duplicate_offer") == 1
+    offers_file(tmp_path, "wnba", [a, dict(a, line=15.5)])                    # two different quotes under one id: neither
+    doc = member.build(tmp_path, "wnba", env={}, now=iso(NOW))
+    assert doc["rows"] == [] and doc["counts"].get("duplicate_conflict") == 2, doc["counts"]
+
+
+def test_empty_and_partial_inputs(tmp_path):
+    offers_file(tmp_path, "nhl", [])                                          # empty slate: an empty board, never an error
+    rep = member.run(tmp_path, env=SNAP, sports=["nhl"], now=iso(NOW))
+    assert rep["sports"]["nhl"]["status"] == "ok" and rep["sports"]["nhl"]["rows"] == 0 and snap(tmp_path, "nhl")["rows"] == []
+    o = offer("nhl", "h1", stat="shots_on_goal", line=2.5)
+    put(tmp_path, receipt(o))
+    for missing in ("player_id", "event_id", "line", "start", "observed_at", "revision", "sides"):
+        part = {k: v for k, v in o.items() if k != missing}
+        offers_file(tmp_path, "nhl", [part])
+        assert member.build(tmp_path, "nhl", env={}, now=iso(NOW))["rows"] == [], missing
+    # one feed's file unreadable, the other fine: the fine one's rows stand, the bad one is a failed feed (not an empty one)
+    offers_file(tmp_path, "nhl", [o])
+    (tmp_path / "nhl" / "underdog-offers.json").write_text("{not json", encoding="utf-8")
+    doc = member.build(tmp_path, "nhl", env={}, now=iso(NOW))
+    assert len(doc["rows"]) == 1 and doc["feeds"]["underdog"]["state"] == "failed" and doc["feeds"]["prizepicks"]["state"] == "ok"
+
+
+def test_payout_only_change_needs_a_new_forecast(tmp_path):
+    """Underdog changes a multiplier, nothing else: the quote shown is not the quote forecast, so no row until the shadow
+    forecasts the new quote."""
+    u = offer("wnba", "u1", platform="underdog")
+    put(tmp_path, receipt(u))
+    changed = dict(u, sides={"over": {"multiplier": 1.08}, "under": {"multiplier": 0.92}})
+    offers_file(tmp_path, "wnba", [changed], platform="underdog")
+    doc = member.build(tmp_path, "wnba", env={}, now=iso(NOW))
+    assert doc["rows"] == [] and doc["counts"].get("quote_differs") == 1
+    put(tmp_path, receipt(changed, inputs_hash="h-new"))
+    assert doc is not None and len(member.build(tmp_path, "wnba", env={}, now=iso(NOW))["rows"]) == 1
+
+
+def test_over_only_line_where_the_model_favours_under_has_no_letter(tmp_path):
+    o = offer("valorant", "v9", stat="kills", scope="maps1_2", line=32.5, platform="underdog", sides=("over",))
+    offers_file(tmp_path, "valorant", [o], platform="underdog")
+    put(tmp_path, receipt(o, p_over=0.30))
+    art = artifact(tmp_path, sport="valorant", stat="kills", scope="maps1_2", platform="underdog")
+    pol = member.build(tmp_path, "valorant", env=on("valorant", art=art), now=iso(NOW))["rows"][0]["policy"]
+    # the shared policy grades the only offered side "Lean Over" at 30%: on a new sport that is no letter, no stake, no slip
+    assert (pol["letter"], pol["stake_units"], pol["slip_ok"], pol["chosen_side"], pol["letters"]) == (None, 0.0, False, None, False)
+    o2 = offer("valorant", "v8", stat="kills", scope="maps1_2", line=30.5, platform="underdog", sides=("over",))
+    offers_file(tmp_path, "valorant", [o, o2], platform="underdog")
+    put(tmp_path, receipt(o2, p_over=0.74))
+    rows = {r["offer"]["offer_id"]: r for r in member.build(tmp_path, "valorant", env=on("valorant", art=art), now=iso(NOW))["rows"]}
+    assert rows["v8"]["policy"]["letter"] and rows["v8"]["policy"]["chosen_side"] == "over" and rows["v8"]["policy"]["slip_ok"]
+
+
+def test_settlement_of_another_stat_period_or_line_never_answers(tmp_path):
+    o = offer(start=NOW - timedelta(hours=5))
+    r = receipt(o, forecast_at=iso(NOW - timedelta(hours=6)), captured_at=iso(NOW - timedelta(hours=6)))
+    fid = put(tmp_path, r)
+    spath = tmp_path / settle.DB_NAME
+    base = {"settle_version": settle.VERSION, "sport": "wnba", "platform": "prizepicks", "offer_id": o["offer_id"], "line": 14.5,
+            "stat": "points", "scope": "full_game", "event_id": r["identity"]["event_id"], "player_id": r["identity"]["player_id"],
+            "outcome": "over", "reason": None, "rule": None, "revisions": [], "rules_applied": [], "member_visible": False,
+            "side": "over", "status": "win", "value": 18.0, "settled_at": iso(NOW - timedelta(hours=1))}
+    settle.record(spath, dict(base, stat="rebounds"))                         # same provider offer id + line, other stat
+    assert member.settle_answers(tmp_path, "wnba", [fid]) == {}
+    settle.record(spath, dict(base, stat="points", scope="half1", value=19.0))   # right stat, other period (a correction row)
+    assert member.settle_answers(tmp_path, "wnba", [fid]) == {}
+    settle.record(spath, dict(base, value=20.0))                              # the exact market: answered
+    assert member.settle_answers(tmp_path, "wnba", [fid])[fid]["sides"]["over"]["status"] == "win"
+
+
+def test_member_routes_never_import_the_forecaster(tmp_path):
+    """In a fresh interpreter: serving board, validate and settle through the real sports routes loads no forecasting module."""
+    import subprocess
+    import sys
+    from pathlib import Path
+    o = offer(start=NOW + timedelta(hours=3))
+    offers_file(tmp_path, "wnba", [o])
+    fid = put(tmp_path, receipt(o, p_over=0.72))
+    art = artifact(tmp_path)
+    member.run(tmp_path, env=on("wnba", art=art), sports=["wnba"])
+    rid = snap(tmp_path, "wnba")["rows"][0]["row_id"]
+    code = f"""
+import json, os, sys
+os.environ.update({json.dumps(on("wnba", art=art))})
+from sports.new_sports import member
+root = {str(tmp_path)!r}
+assert member.board(root, "wnba")[0] == 200
+assert member.validate(root, "wnba", {{"id": {rid!r}, "side": "over", "rev": {o["revision"]!r}, "line": "14.5"}})[1]["ok"]
+assert member.settle_route(root, "wnba", {{"ids": {fid!r}}})[0] == 200
+bad = sorted(m for m in sys.modules if m.split(".")[-1] in ("forecast", "shadow", "collect", "automatic", "import_history", "history_import")
+             and m.startswith("sports"))
+print(json.dumps(bad))
+"""
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=120,
+                         cwd=str(Path(__file__).resolve().parents[2]))
+    assert out.returncode == 0, out.stderr[-2000:]
+    assert json.loads(out.stdout.strip().splitlines()[-1]) == []
