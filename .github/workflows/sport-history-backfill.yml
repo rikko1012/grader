@@ -1,0 +1,113 @@
+name: Parallel sport history backfill
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '17 * * * *'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  backfill:
+    name: Backfill ${{ matrix.sport }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    strategy:
+      fail-fast: false
+      max-parallel: 11
+      matrix:
+        sport: [nba, nfl, soccer, tennis, mlb, nhl, wnba, cbb, cfb, valorant, cod]
+    concurrency:
+      group: history-backfill-${{ matrix.sport }}
+      cancel-in-progress: false
+    env:
+      SPORT: ${{ matrix.sport }}
+      SPORTS_INGEST: '1'
+      SCOUT_SOCCER_ENABLED: '1'
+      SCOUT_TENNIS_ENABLED: '1'
+      # These flags affect the isolated runner only; no serving config or DSN.
+    steps:
+      # Collection code stays isolated from the member-serving application.
+      # Pin the reviewed collector revision; changing the research branch cannot
+      # silently alter the default-branch automation or enable member features.
+      - uses: actions/checkout@v4
+        with:
+          ref: af2226b28f7882d0cc30bb4466433db13d68543c
+      - name: Isolate collection from every serving database
+        run: echo "SPORTS_DATA_DIR=$RUNNER_TEMP/history-$SPORT" >> "$GITHUB_ENV"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r requirements.txt
+      - name: Restore this sport's resumable state
+        id: state
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ env.SPORTS_DATA_DIR }}
+          key: sport-history-v1-${{ matrix.sport }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: sport-history-v1-${{ matrix.sport }}-
+      - name: Locate preserved history if the cache was evicted
+        if: steps.state.outputs.cache-matched-key == ''
+        id: previous
+        uses: actions/github-script@v7
+        env:
+          SPORT: ${{ matrix.sport }}
+        with:
+          script: |
+            const result = await github.rest.actions.listArtifactsForRepo({
+              ...context.repo, name: `history-${process.env.SPORT}`, per_page: 100
+            });
+            const candidates = result.data.artifacts.filter(a => !a.expired &&
+              a.workflow_run?.id !== context.runId &&
+              a.workflow_run?.head_repository_id === context.payload.repository.id &&
+              ['main', 'codex/sport-expansion-1210', 'codex/backfill-schedule-1211'].includes(a.workflow_run?.head_branch)
+            ).sort((a,b) => b.id-a.id);
+            for (const kept of candidates) {
+              const {data: run} = await github.rest.actions.getWorkflowRun({
+                ...context.repo, run_id: kept.workflow_run.id
+              });
+              if (run.path === '.github/workflows/sport-history-backfill.yml') {
+                core.setOutput('run_id', String(kept.workflow_run.id));
+                break;
+              }
+            }
+      - name: Recover preserved history
+        if: steps.previous.outputs.run_id != ''
+        uses: actions/download-artifact@v4
+        with:
+          name: history-${{ matrix.sport }}
+          path: ${{ env.SPORTS_DATA_DIR }}
+          run-id: ${{ steps.previous.outputs.run_id }}
+          github-token: ${{ github.token }}
+      - name: Verify restored state before making any changes
+        id: restored
+        run: python -m scripts.backfill_integrity --root "$SPORTS_DATA_DIR" --verify
+      - name: Continue this sport's history
+        run: python -m scripts.github_sport_backfill --sport '${{ matrix.sport }}' --minutes 40
+      - name: Check databases and record checksums before preserving state
+        id: integrity
+        if: always() && steps.restored.outcome == 'success'
+        run: python -m scripts.backfill_integrity --root "$SPORTS_DATA_DIR"
+      - name: Preserve cursor and data even after a source failure
+        if: always() && steps.integrity.outcome == 'success'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ env.SPORTS_DATA_DIR }}
+          key: sport-history-v1-${{ matrix.sport }}-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Keep a second recoverable copy
+        if: always() && steps.integrity.outcome == 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: history-${{ matrix.sport }}
+          path: ${{ env.SPORTS_DATA_DIR }}
+          include-hidden-files: true
+          if-no-files-found: warn
+          retention-days: 90
+      - name: Preserve damaged files separately for repair, never as resume state
+        if: always() && (steps.integrity.outcome == 'failure' || steps.restored.outcome == 'failure')
+        uses: actions/upload-artifact@v4
+        with:
+          name: history-quarantine-${{ matrix.sport }}
+          path: ${{ env.SPORTS_DATA_DIR }}
+          include-hidden-files: true
+          if-no-files-found: warn
+          retention-days: 90
