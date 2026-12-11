@@ -1,0 +1,70 @@
+name: Preserved history delivery retry
+on:
+  push:
+    branches: [codex/history-relay-retry-1211]
+permissions:
+  contents: read
+jobs:
+  deliver:
+    if: vars.SPORT_HISTORY_RELAY == '1'
+    name: Deliver ${{ matrix.sport }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      max-parallel: 7
+      matrix:
+        sport: [mlb, nhl, wnba, cbb, cfb, valorant, cod]
+    concurrency:
+      group: history-backfill-${{ matrix.sport }}
+      cancel-in-progress: false
+    env:
+      SPORT: ${{ matrix.sport }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 0fd9b2c91f2fdf565d65c98cbbceed4af9b8b29c
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r requirements.txt
+      - name: Isolated cached history only
+        run: echo "SPORTS_DATA_DIR=$RUNNER_TEMP/history-$SPORT" >> "$GITHUB_ENV"
+      - uses: actions/cache/restore@v4
+        id: state
+        with:
+          path: ${{ env.SPORTS_DATA_DIR }}
+          key: sport-history-v1-${{ matrix.sport }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: sport-history-v1-${{ matrix.sport }}-
+      - name: Require and verify preserved source
+        id: restored
+        run: |
+          test -n '${{ steps.state.outputs.cache-matched-key }}'
+          python -m scripts.backfill_integrity --root "$SPORTS_DATA_DIR" --verify
+      - name: Deliver bounded packets and wait for committed receipts
+        env:
+          SPORT_HISTORY_COLLECTOR_TOKEN: ${{ secrets.SPORT_HISTORY_COLLECTOR_TOKEN }}
+        run: |
+          python - <<'PYCODE'
+          import os,json
+          from scripts.upload_sport_history import upload
+          result=upload(os.environ['SPORTS_DATA_DIR'],os.environ['SPORT'],seconds=1200)
+          print(json.dumps(result))
+          if result['state']!='caught_up': raise SystemExit('Delivery partially complete; saved cursor will resume')
+          PYCODE
+      - name: Verify state after delivery
+        id: integrity
+        if: always() && steps.restored.outcome == 'success'
+        run: python -m scripts.backfill_integrity --root "$SPORTS_DATA_DIR"
+      - uses: actions/cache/save@v4
+        if: always() && steps.integrity.outcome == 'success'
+        with:
+          path: ${{ env.SPORTS_DATA_DIR }}
+          key: sport-history-v1-${{ matrix.sport }}-${{ github.run_id }}-${{ github.run_attempt }}
+      - uses: actions/upload-artifact@v4
+        if: always() && steps.integrity.outcome == 'success'
+        with:
+          name: history-relay-retry-${{ matrix.sport }}
+          path: ${{ env.SPORTS_DATA_DIR }}
+          include-hidden-files: true
+          retention-days: 90
