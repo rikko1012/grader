@@ -14,7 +14,7 @@ from contextlib import closing
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from . import store
+from . import source_archive, store
 from .catalog import NEW_SPORTS
 from .. import publication
 
@@ -144,10 +144,10 @@ def merge(source, destination, *, sport, sha256, max_rows=2000, max_mb=512, now=
                 # rebuilds its temporary snapshot per attempt, so the checksum may differ)
                 for (other,) in live.execute('SELECT sha256 FROM history_import_pending_batches WHERE sha256!=? '
                                              'ORDER BY staged_at, sha256', (sha256,)).fetchall():
-                    _activate(live, other, fixed)
+                    _activate(live, other, fixed, destination)
                 if live.execute('SELECT 1 FROM history_import_pending_batches WHERE sha256=?', (sha256,)).fetchone() is None:
                     _stage(live, incoming, sha256, max_rows, max_mb, destination)
-                return _activate(live, sha256, fixed)
+                return _activate(live, sha256, fixed, destination)
 
 
 PENDING_ROWS = ('CREATE TABLE IF NOT EXISTS history_import_pending (sha256 TEXT NOT NULL, revision TEXT NOT NULL, '
@@ -172,16 +172,18 @@ def _stage(live, incoming, sha256, max_rows, max_mb, destination):
         cursor = progress[0] if progress else 0
         batch = incoming.execute('SELECT rowid,* FROM observations WHERE rowid>? ORDER BY rowid LIMIT ?', (cursor,max_rows)).fetchall()
         additions = []
+        existing = source_archive.Revisions(live, destination)      # live + archived segments (ns-src-archive-1)
         for record in batch:
-            previous = live.execute('SELECT * FROM observations WHERE revision=?', (record[1],)).fetchone()
+            previous = existing(record[1])
             if previous is not None and tuple(previous) != tuple(record[1:]):
                 raise ValueError('existing history revision conflicts with import')
             if previous is None:
                 additions.append(record[1:])
-        size = sum(p.stat().st_size for p in (destination,Path(str(destination)+'-wal')) if p.exists())
+        size = source_archive.live_bytes(live, destination)     # live pages + WAL (sealed rows free reusable pages)
         # Conservative allowance covers staged + published row/index/WAL overhead. No pruning.
         required = sum(len(r[7].encode())+2048 for r in additions)*4
         if additions and size+required > max_mb*1024**2:
+            source_archive.request(destination)
             raise RuntimeError('history import capacity reached; originals retained')
         live.executemany('INSERT INTO history_import_pending VALUES (?,?,?,?,?,?,?,?,?)',
                          ((sha256,)+tuple(r) for r in additions))
@@ -203,7 +205,7 @@ def _unstage(live, sha256):
     live.execute('DELETE FROM history_import_pending_batches WHERE sha256=?', (sha256,))
 
 
-def _activate(live, sha256, fixed):
+def _activate(live, sha256, fixed, destination=None):
     """ACTIVATE transaction: production re-checked, the staged rows published with imported_at = UNSTAMPED (no as-of
     reader admits them), the cursor advanced, the staged batch deleted - one COMMIT. Then the STAMP transaction."""
     live.execute('BEGIN IMMEDIATE')
@@ -215,8 +217,9 @@ def _activate(live, sha256, fixed):
         staged = live.execute('SELECT revision,sport,player,event,scope,start,observed,payload FROM '
                               'history_import_pending WHERE sha256=? ORDER BY rowid', (sha256,)).fetchall()
         additions = []
+        existing = source_archive.Revisions(live, destination)      # live + archived segments (ns-src-archive-1)
         for r in staged:
-            previous = live.execute('SELECT * FROM observations WHERE revision=?', (r[0],)).fetchone()
+            previous = existing(r[0])
             if previous is not None and tuple(previous) != tuple(r):
                 _unstage(live, sha256)           # nothing published; the staged copy goes, the error is raised
                 _commit(live)
@@ -293,6 +296,9 @@ def correct_availability(destination, shift_seconds, *, apply=False, now=None, r
         return {'rows': n, 'applied': False, 'shift_seconds': shift_seconds}
     if os.environ.get(CORRECTION_FLAG) != '1':
         raise RuntimeError('availability correction is off')
+    if source_archive.archived_revision_count(destination):
+        # sealed segments are immutable: a correction could reach live rows only and split the history
+        raise RuntimeError('imported revisions are archived; availability correction refused')
     at = _fmt(now or _clock())
     with closing(sqlite3.connect(destination, timeout=5)) as con:
         con.execute('PRAGMA busy_timeout=5000')

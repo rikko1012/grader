@@ -1,5 +1,24 @@
 # Lossless archive plan for the Codex-owned new-sports stores (2026-12-11)
 
+## Implementation status (ns-src-archive-1, branch claude/source-archive-1211)
+
+Implemented + tested (synthetic stores, Windows), NOT enabled: `sports/new_sports/source_archive.py`, job
+`new-sports-source-archive` behind `SCOUT_NEW_SPORTS_SOURCE_ARCHIVE` (default OFF). Codex ACKed the hooks in store.py,
+facts.py and the import path. Deviations from the plan text below:
+- Segments live at `<sport dir>/archive/source/<store>/<store>-<seq>-<rand>.sqlite` (lock and manifest.jsonl in
+  `<sport dir>/archive/source/`), not `<root>/archive/<sport>/`. A segment uses the live DDL verbatim (same table and index
+  names) with the original rowids, so each reader's SQL runs unchanged on a union copy.
+- Read-through: `source_archive.view` (store.history, facts.as_of, settle.event_rows, forecast.population_rows), `Previous`
+  (store.append), `FactPrevious` (facts.append), `Revisions` (import_history _stage / _activate), `revision_at` (upload
+  cursor). forecast.population_rows adopting it is ns-base-3 / NS-REL-3 (a registered model-artifact change).
+- Caps measure live pages + WAL (store.append, facts.append, import_history._stage); a writer at its cap leaves a
+  rotation request the job honours. scripts/github_sport_backfill.storage_check (collector side, never rotated) unchanged.
+- Imported revisions are held unless corrected or `SCOUT_NEW_SPORTS_SOURCE_ARCHIVE_IMPORTED=1` (section 8);
+  correct_availability refuses once imported revisions are archived. On Render the old (> 430 day) history rows arrive
+  through the importer (backfill), so history rotation archives almost nothing until the owner makes that decision;
+  pregame rotation is not affected.
+- The section 9 rehearsal on a COPY of the real Render stores has NOT been run (synthetic 600 MB / 150 MB only).
+
 Status: **PLAN ONLY. Not implemented. No Codex-owned file has been edited** (facts.py, store.py, history.py, collect.py,
 quotes.py, offers.py are unchanged on this branch). Codex owns the code and decides the implementation. This plan reuses the
 protocol already implemented and tested for the shadow runner's own receipt stores in `sports/new_sports/receipt_archive.py`

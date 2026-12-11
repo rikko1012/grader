@@ -675,6 +675,15 @@ def default_jobs():
             argv=_py("-m", "sports.new_sports.shadow"), every_s=300,
             timeout_s=180, flag="SCOUT_NEW_SPORTS_SHADOW", cap_mb=320,
             cls=LIGHT, prio=8, locks=("new-sports-shadow",))
+    # ns-src-archive-1: lossless rotation of the new-seven SOURCE stores (history.db / pregame.db) into verified,
+    # immutable segments (sports/new_sports/source_archive.py). Default OFF; the child also refuses unless
+    # SCOUT_NEW_SPORTS_SOURCE_ARCHIVE=1. Rotates a store only at >= 80% of its cap (or when a writer hit the cap), at most
+    # 4 segments per store per run inside a 240 s budget; verifies one segment per run. Holds the history writers' lock.
+    if os.environ.get("SCOUT_NEW_SPORTS_SOURCE_ARCHIVE", "0") == "1":
+        J["new-sports-source-archive"] = dict(
+            argv=_py("-m", "sports.new_sports.source_archive"), every_s=900,
+            timeout_s=300, flag="SCOUT_NEW_SPORTS_SOURCE_ARCHIVE", cap_mb=200,
+            cls=LIGHT, prio=8, locks=("new-sports-history",))
     scale, two = cap_scale(), max_heavy() >= 2
     for name, spec in J.items():
         key = "SPORTS_JOB_" + name.upper().replace("-", "_")
