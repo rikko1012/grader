@@ -76,6 +76,7 @@ def parse(body, league, now):
 
 class Bovada(Provider):
     name, books, kind = "bovada", ("bovada",), "feed_league"
+    network_only = True                  # read_batches never touches db (booksfix-1210)
 
     def configured(self):
         return os.getenv("SPORTS_BOVADA", os.getenv("SPORTS_INGEST", "0")) == "1", "SPORTS_BOVADA is off"

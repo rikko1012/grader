@@ -64,6 +64,10 @@ class Provider:
     books = ()
     leagues = ("nba", "nfl")
     kind = "direct"                 # "feed" = documented, metered API; "direct" = a book's own public feed
+    # booksfix-1210: a "feed_league" provider whose read_batches / read never touches the db it is handed (network and
+    # parsing only) - the books worker then caps each batch's wall-clock time on a separate thread (worker._bounded).
+    # events() / props() never take a db and are always capped.
+    network_only = False
 
     def configured(self):
         return True, ""
