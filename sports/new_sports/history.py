@@ -146,6 +146,7 @@ def espn_box(body, sport, observed_at):
                 person=athlete.get('athlete',{});pid=person.get('id')
                 details[pid]={'position':(person.get('position') or {}).get('abbreviation'),
                               'starter':athlete.get('starter'),'ejected':athlete.get('ejected'),
+                              'did_not_play':athlete.get('didNotPlay') is True,
                               'headshot':(person.get('headshot') or {}).get('href')}
                 explicit.setdefault(athlete.get('athlete',{}).get('id'),{}).update(
                     markets.espn_parts(cols,athlete.get('stats'),group.get('name')))
@@ -174,6 +175,18 @@ def espn_box(body, sport, observed_at):
                     explicit[athlete['athlete']['id']].update(extra)
     for players in parsed['players'].values():
         for p in players:
+            if sport in ('wnba', 'cbb') and details.get(p['id'], {}).get('did_not_play'):
+                # Preserve an explicit final DNP as a participation observation,
+                # not as a zero-stat game. Missing players and zero minutes alone
+                # never enter this path. Conflicting participation cannot settle.
+                if any(number(v) not in (None, 0) for v in explicit.get(p['id'], {}).values()):
+                    raise ValueError('ESPN DNP contradicts recorded stats')
+                out.append(_row(sport,'espn',comp['id'],p['id'],p['name'],p['team'],
+                    next((x for x in teams if x != p['team']),None),parsed['start'],observed_at,{},
+                    completed=True,participation='did_not_play',
+                    participation_source='boxscore.players.statistics.athletes.didNotPlay',
+                    **details.get(p['id'],{})))
+                continue
             if not p['played'] or not explicit.get(p['id']):
                 continue
             out.append(_row(sport,'espn',comp['id'],p['id'],p['name'],p['team'],

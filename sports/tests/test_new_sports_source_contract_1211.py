@@ -3,7 +3,7 @@ import json
 from pathlib import Path
 import pytest
 
-from sports.new_sports import history, store
+from sports.new_sports import history, store, research
 
 FIX = Path(__file__).parent / 'fixtures' / 'new_sports_1210'
 AT = '2026-12-11T03:20:00+00:00'
@@ -69,3 +69,30 @@ def test_goalie_starter_requires_exact_game_player_and_explicit_start(tmp_path):
     assert store.append(db, result) == len(result)
     again = history.nhl_goalie_starts(rows, summary, '2026-12-11T05:20:00+00:00')
     assert store.append(db, again) == 0  # timestamps cannot grow unchanged history
+
+
+@pytest.mark.parametrize('sport,expected', [('wnba',4), ('cbb',11)])
+def test_explicit_dnp_is_saved_without_becoming_a_zero_result(tmp_path,sport,expected):
+    body=json.loads((FIX/(sport+'.json')).read_text(encoding='utf-8'))
+    rows=history.espn_box(body,sport,AT)
+    dnp=[r for r in rows if r['context'].get('participation')=='did_not_play']
+    assert len(dnp)==expected and all(r['stats']=={} for r in dnp)
+    db=tmp_path/'history.db'
+    store.append(db,rows)
+    row=store.history(db,sport,dnp[0]['player_id'])[0]
+    card=research.card([row],sport,row['player_id'],'points',0.5,before='2026-12-12T00:00:00Z')
+    assert card['games']==[] and card['windows']['l10']['n']==0
+    bad=copy.deepcopy(row);bad['context']['did_not_play']=False
+    with pytest.raises(ValueError):store.validate(bad)
+    bad=copy.deepcopy(row);bad['stats']={'pts':0}
+    with pytest.raises(ValueError):store.validate(bad)
+
+
+def test_missing_or_zero_minutes_never_proves_dnp():
+    body=json.loads((FIX/'wnba.json').read_text(encoding='utf-8'))
+    for team in body['boxscore']['players']:
+        for group in team['statistics']:
+            for athlete in group['athletes']:
+                if athlete.get('didNotPlay') is True:
+                    athlete.pop('didNotPlay')
+    assert not any(r['context'].get('participation')=='did_not_play' for r in history.espn_box(body,'wnba',AT))
