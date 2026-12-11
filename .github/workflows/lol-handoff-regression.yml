@@ -1,0 +1,37 @@
+name: LoL history handoff regression
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'lol/center/handoff.py'
+      - 'lol/tests/test_history_handoff.py'
+      - '.github/workflows/lol-handoff-regression.yml'
+permissions:
+  contents: read
+concurrency:
+  group: lol-handoff-regression-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  postgres-handoff:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: lol_test
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd pg_isready --health-interval 5s
+          --health-timeout 5s --health-retries 10
+    env:
+      LOL_TEST_PG_DSN: postgresql://postgres:postgres@localhost:5432/lol_test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r requirements-test.txt
+      - name: Bounded publish, interruption, replay and source correction checks
+        run: python -m pytest lol/tests/test_history_handoff.py -q -p no:cacheprovider

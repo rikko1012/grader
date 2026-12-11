@@ -223,3 +223,119 @@ def test_postgres_delayed_upload_cannot_replace_newer_source_state(pg_db, tmp_pa
         old.close()
         target.close()
         fresh.close()
+
+
+def test_postgres_partial_publish_is_durable_and_replay_safe(pg_db, tmp_path, monkeypatch):
+    collector = store.connect(tmp_path / "collector.db")
+    target = store.connect(tmp_path / "target.db")
+    try:
+        data = [{"Page": f"Team-{i:04d}", "Name": f"Team {i}"} for i in range(1001)]
+        store.put_rows(collector, "Teams", data, lambda r: r["Page"], None, None, "2026-12-10T01:00:00Z")
+        collector.commit()
+        original = handoff._publish_batch
+        calls = 0
+
+        def interrupted(cur, batch):
+            nonlocal calls
+            calls += 1
+            result = original(cur, batch)
+            if calls == 2:
+                raise RuntimeError("interrupted before batch commit")
+            return result
+
+        monkeypatch.setattr(handoff, "_publish_batch", interrupted)
+        with pytest.raises(RuntimeError, match="interrupted"):
+            handoff.publish(collector, pg_db.dsn)
+        assert pg_db.query("SELECT count(*) AS n FROM lol_source_inbox")[0]["n"] == 500
+        assert handoff.consume(target, pg_db.dsn, limit=2000)["imported"] == 500
+        monkeypatch.setattr(handoff, "_publish_batch", original)
+        result = handoff.publish(collector, pg_db.dsn)
+        assert result["committed_batches"] == 3
+        assert result["inserted_records"] == 501
+        assert handoff.consume(target, pg_db.dsn, limit=2000)["imported"] == 501
+        assert handoff.publish(collector, pg_db.dsn)["inserted_records"] == 0
+        assert pg_db.query("SELECT count(*) AS n FROM lol_source_inbox")[0]["n"] == 1001
+        assert len(store.current_rows(target, "Teams")) == 1001
+        assert collector.execute("SELECT count(*) FROM lp_rows").fetchone()[0] == 1001
+    finally:
+        collector.close()
+        target.close()
+
+
+def test_postgres_new_sightings_reach_existing_cursor_without_growing_inbox(pg_db, tmp_path):
+    collector = store.connect(tmp_path / "collector.db")
+    target = store.connect(tmp_path / "target.db")
+    try:
+        data = {"Page": "A", "Name": "Corrected"}
+        store.put_rows(collector, "Teams", [data], lambda r: r["Page"], None, None, "2026-12-10T01:00:00Z")
+        collector.commit()
+        handoff.publish(collector, pg_db.dsn)
+        handoff.consume(target, pg_db.dsn)
+        old_cursor = store.get_meta(target, "handoff_cursor")
+        store.put_rows(collector, "Teams", [data], lambda r: r["Page"], None, None, "2026-12-10T02:00:00Z")
+        collector.commit()
+        result = handoff.publish(collector, pg_db.dsn)
+        assert result["inserted_records"] == result["superseded_removed"] == 1
+        handoff.consume(target, pg_db.dsn)
+        assert store.get_meta(target, "handoff_cursor") > old_cursor
+        assert target.execute("SELECT last_seen FROM lp_current").fetchone()[0] == "2026-12-10T02:00:00Z"
+        assert pg_db.query("SELECT count(*) AS n FROM lol_source_inbox")[0]["n"] == 1
+    finally:
+        collector.close()
+        target.close()
+
+
+def test_consumer_orders_offset_source_times_as_instants(tmp_path):
+    con = store.connect(tmp_path / "target.db")
+    try:
+        handoff.apply_records(con, [record(1, {"Page": "A", "Name": "new"}, seen="2026-12-10T01:00:00Z")])
+        result = handoff.apply_records(con, [record(2, {"Page": "A", "Name": "old"}, seen="2026-12-10T02:00:00+02:00")])
+        assert result["older"] == 1
+        assert store.current_rows(con, "Teams")[0]["Name"] == "new"
+        result = handoff.apply_records(con, [record(3, {"Page": "A"}, seen="2026-12-10T03:00:00")])
+        assert result["rejected"] == 1
+        assert store.current_rows(con, "Teams")[0]["Name"] == "new"
+    finally:
+        con.close()
+
+
+def test_postgres_offset_source_times_do_not_replace_newer_data(pg_db, tmp_path):
+    con = store.connect(tmp_path / "collector.db")
+    try:
+        for stamp, name in [("2026-12-10T01:00:00Z", "new"), ("2026-12-10T02:00:00+02:00", "old")]:
+            store.put_rows(con, "Teams", [{"Page": "A", "Name": name}], lambda r: r["Page"], None, None, stamp)
+            con.commit()
+            result = handoff.publish(con, pg_db.dsn)
+        assert result["inserted_records"] == 0
+        rows = pg_db.query("SELECT data FROM lol_source_inbox")
+        assert len(rows) == 1 and json.loads(rows[0]["data"])["Name"] == "new"
+    finally:
+        con.close()
+
+
+def test_postgres_invalid_timestamp_keeps_original_and_does_not_block_valid_keys(pg_db, tmp_path):
+    con = store.connect(tmp_path / "collector.db")
+    try:
+        for name, stamp in [("bad", "2026-12-10T01:00:00"), ("good", "2026-12-10T01:00:00Z")]:
+            store.put_rows(con, "Teams", [{"Page": name}], lambda r: r["Page"], None, None, stamp)
+        con.commit()
+        result = handoff.publish(con, pg_db.dsn)
+        assert result["invalid_source_timestamps"] == result["inserted_records"] == 1
+        assert pg_db.query("SELECT skey FROM lol_source_inbox")[0]["skey"] == "good"
+        assert con.execute("SELECT count(*) FROM lp_rows").fetchone()[0] == 2
+        assert con.execute("SELECT count(*) FROM quarantine WHERE kind='handoff_publish'").fetchone()[0] == 1
+    finally:
+        con.close()
+
+
+def test_invalid_local_timestamp_is_reported_separately(tmp_path):
+    con = store.connect(tmp_path / "target.db")
+    try:
+        store.put_rows(con, "Teams", [{"Page": "A"}], lambda r: r["Page"], None, None, "broken")
+        con.commit()
+        result = handoff.apply_records(con, [record(1, {"Page": "A", "Name": "new"})])
+        assert result["rejected"] == 1
+        assert con.execute("SELECT reason FROM quarantine").fetchone()[0] == "invalid_local_timestamp"
+        assert store.current_rows(con, "Teams") == [{"Page": "A"}]
+    finally:
+        con.close()
