@@ -538,6 +538,15 @@ def current(now=None):
     return index, first and (start or busy)
 
 
+def ready():
+    """True once a forecast load has completed in this process (or estimates are off). dota-coldstart-1211: until then the board
+    holds back every row a forecast would decide (transient-failure rule: a cold start never shows a lettered line as ungraded)."""
+    if not show_enabled():
+        return True
+    with _LOCK:
+        return _S['loaded_at'] is not None
+
+
 def status():
     with _LOCK:
         return {'loaded_at': _S['loaded_at'], 'stats': dict(_S['stats']), 'error': _S['error'], 'indexed': len(_S['index']),
