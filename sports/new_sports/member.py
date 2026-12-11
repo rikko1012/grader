@@ -77,6 +77,7 @@ VARIANTS = ("standard",)            # the only variants the new-sport collectors
 SETTLE_IDS_MAX = 40
 HISTORY_MAX = 20
 REPORT = "member-runs.jsonl"
+STATUS_NAME = "member-status.json"        # per sport, read like capture_health reads quote-status.json (checked_at = epoch s)
 REPORT_MAX_BYTES = 1024 * 1024
 OUTCOMES = {"win": "win", "loss": "loss", "push": "push", "void": "void"}
 _ID_RE = re.compile(r"^n-[0-9a-f]{24}$")
@@ -373,7 +374,8 @@ def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_B
                              "forecast_at": r["forecast_at"], "captured_at": r.get("captured_at"),
                              "p_over": probs["over"], "p_under": probs["under"], "p_push": probs["push"],
                              "projection": r["projection"], "quote_hash": r.get("quote_hash"),
-                             "sample": len([i for i in r.get("inputs") or [] if "rate" in (i.get("used_for") or ())])},
+                             # games (esports: series) the rate used - one per source event, never a count of map rows
+                             "sample": len({i.get("event_id") for i in r.get("inputs") or [] if "rate" in (i.get("used_for") or ())})},
                 "identity": {"event_id": ident["event_id"], "player_id": ident["player_id"], "source": ident.get("source"),
                              "checked_at": ident.get("checked_at"),
                              "proof_sha256": hashlib.sha256(_canon(ident).encode()).hexdigest()},
@@ -434,6 +436,7 @@ def run(root=None, *, now=None, env=None, sports=None, **kw):
     if not snapshot_on(env):
         return {"job": VERSION, "status": "disabled"}
     root = Path(root) if root is not None else _default_root()
+    now = _instant(now) if now is not None else datetime.now(timezone.utc)
     report = {"job": VERSION, "status": "ok", "sports": {}}
     for sport in sports or NEW_SPORTS:
         if not (root / sport).is_dir():
@@ -442,10 +445,16 @@ def run(root=None, *, now=None, env=None, sports=None, **kw):
         try:
             doc = build(root, sport, now=now, env=env, **kw)
             n = write(root / sport / SNAPSHOT_NAME, doc)
+            if read_snapshot(root, sport, now) is None:  # written != valid: success only for a snapshot a reader accepts
+                raise ValueError("written snapshot does not read back")
             report["sports"][sport] = {"status": "ok", "rows": len(doc["rows"]), "bytes": n, "counts": doc["counts"]}
+            _status(root, sport, "written", rows=len(doc["rows"]), built_at=doc["built_at"])
         except Exception as exc:                        # noqa: BLE001 - one sport never stops the others
             report["status"] = "error"
             report["sports"][sport] = {"status": "error", "error": type(exc).__name__, "message": str(exc)[:200]}
+            _status(root, sport, "failed", error=f"{type(exc).__name__}: {str(exc)[:200]}")
+    if report["status"] == "ok" and not any(v["status"] == "ok" for v in report["sports"].values()):
+        report["status"] = "skipped"                    # nothing written anywhere: never a success
     try:
         path = root / REPORT
         if path.exists() and path.stat().st_size > REPORT_MAX_BYTES:
@@ -455,6 +464,23 @@ def run(root=None, *, now=None, env=None, sports=None, **kw):
     except OSError:
         pass
     return report
+
+
+def _status(root, sport, state, **kw):
+    """The sport's stage status (atomic, small). checked_at is the wall clock of this attempt (epoch s), never the data time:
+    status 'written' = a snapshot that reads back was written by this pass; 'failed' = this pass wrote nothing (the old
+    snapshot, if any, stays and ages out by SNAPSHOT_MAX_AGE_S)."""
+    doc = {"schema": "ns-member-status-1", "sport": sport, "stage": "member_snapshot", "status": state,
+           "checked_at": time.time(), **kw}
+    try:
+        write(Path(root) / sport / STATUS_NAME, doc)
+    except OSError:
+        pass
+
+
+def exit_code(report):
+    """The job's exit status: 0 only when every sport with data wrote a valid snapshot (the scheduler records success on 0)."""
+    return {"ok": 0, "disabled": 0, "skipped": 3}.get(report.get("status"), 2)
 
 
 # ---------------------------------------------------------------- readers (requests: read only)
@@ -666,7 +692,7 @@ def main(argv=None):
         return 0
     report = run(a.root, sports=a.sport)
     print(json.dumps(report, sort_keys=True))
-    return 0
+    return exit_code(report)
 
 
 if __name__ == "__main__":

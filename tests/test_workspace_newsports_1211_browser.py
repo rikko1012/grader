@@ -78,6 +78,17 @@ def test_new_sport_board_and_card_match_the_existing_sports(browser, env, ns, mo
         assert "maps 1-2" in text.casefold() and not BAD.search(text), text
         no_h_scroll(page)
         shot(page, f"ns-board-valorant-{size['width']}")
+        row.locator(".h-player").first.click()
+        page.locator("#hub-card-title").wait_for(timeout=10000)
+        page.wait_for_function("!document.querySelector('#hub-card .h-detail-loading')||!/Loading/.test(document.querySelector('#hub-card .h-detail-loading').textContent)", timeout=10000)
+        card = page.locator("#hub-card").inner_text()
+        assert "maps 1-2" in card.casefold() and not BAD.search(card), card[:400]
+        assert page.locator("#hub-card .v3p-maps-list, #hub-card [data-v3p-map], #hub-card .v3p-mapdetail").count() == 0   # no CS2 map panel
+        adds = page.locator("#hub-card button").filter(has_text=re.compile(r"Add Under", re.I))
+        assert all(not adds.nth(i).is_enabled() for i in range(adds.count()))        # Over only: Under can never be added
+        assert "view only." in card.casefold() and "not connected" not in card.casefold()   # a Model estimate row: no status words
+        no_h_scroll(page)
+        shot(page, f"ns-card-valorant-{size['width']}")
         assert not page.errors, page.errors
     finally:
         c.close()

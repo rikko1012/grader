@@ -34,6 +34,7 @@ def offer(sport="wnba", oid="w1", **kw):
 
 @pytest.fixture
 def ns(env, monkeypatch, tmp_path):
+    S.clock()                                    # the sports helpers' NOW / START: fresh for this test, not the import time
     for s in SW.values():
         monkeypatch.delenv(s, raising=False)
     monkeypatch.delenv(member.SNAPSHOT_ENV, raising=False)

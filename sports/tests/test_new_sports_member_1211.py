@@ -30,8 +30,20 @@ def on(*sports, art=None):
     return env
 
 
+member_write = member.write
+
+
+def clock():
+    """NOW / START per test (not per import): the job, board and validate read the wall clock, so test data must be fresh when the
+    test runs, however long the suite has run before it."""
+    global NOW, START
+    NOW = datetime.now(timezone.utc).replace(microsecond=0)
+    START = NOW + timedelta(hours=20)
+
+
 @pytest.fixture(autouse=True)
 def fresh():
+    clock()
     nsp._cache.update(key=None, doc=None, t=0.0)
     member._READ.clear()
     member._BOARD.clear()
@@ -42,12 +54,12 @@ def fresh():
 
 
 def offer(sport="wnba", oid="o1", line=14.5, stat="points", scope="full_game", platform="prizepicks",
-          sides=("over", "under"), start=START, seen=None, **kw):
+          sides=("over", "under"), start=None, seen=None, **kw):
     pv = "pp" if platform == "prizepicks" else "ud"
     o = {"sport": sport, "platform": platform, "offer_id": oid, "event_id": f"{sport}:{platform}:g-{oid}",
          "player_id": f"{sport}:{platform}:p-{oid}", "player": f"Player {oid}", "role": "G", "team": "AAA", "team_name": "Aces",
          "teams": ["AAA", "BBB"], "opponent": "BBB", "match": "AAA @ BBB", "stat": stat, "label": stat.title(), "scope": scope,
-         "line": line, "variant": "standard", "start": iso(start),
+         "line": line, "variant": "standard", "start": iso(start or START),
          "sides": {s: {"multiplier": 1.0 if platform == "underdog" else None} for s in sides},
          "observed_at": iso(seen or NOW - timedelta(seconds=30)), "source_updated_at": None}
     o.update(kw)
@@ -255,6 +267,7 @@ def test_over_only_valorant_stays_over_only(tmp_path, monkeypatch):
     assert row["policy"]["chosen_side"] in ("over", None)                 # never Under on an Over-only line
     # series history: one value per series over maps 1 + 2 only, and the series missing map 2 is left out (never zero)
     assert row["history"]["windows"]["l10"]["n"] == 5 and all(g["value"] == 16 + 17 for g in row["history"]["games"])
+    assert row["forecast"]["sample"] == 6                                 # series the rate read, not its 17 map rows
     member.write(tmp_path / "valorant" / member.SNAPSHOT_NAME, doc)
     st, body = member.validate(tmp_path, "valorant", {"id": row["row_id"], "side": "under", "rev": o["revision"],
                                                       "line": "32.5", "variant": "standard"}, env=on("valorant", art=art))
@@ -372,6 +385,51 @@ def test_disabled_sport_answers_exactly_like_an_unknown_sport(monkeypatch, tmp_p
         assert get("/api/sports/newsports/board", "wnba")[0] == 503                    # on, but no snapshot: unavailable
     finally:
         _route_env(monkeypatch)
+
+
+def test_settle_route_answers_every_new_sport_while_the_family_is_registered(monkeypatch, tmp_path):
+    """The one deliberate exception to "off = unknown": a tracked pick keeps settling after its sport's switch goes off, so the
+    settle route answers any NEW sport (its own receipts only) while the route family is registered; an unknown or existing sport
+    is still the unknown-sport answer."""
+    from sports import config
+    monkeypatch.setattr(config, "DATA_DIR", tmp_path)
+    _route_env(monkeypatch, SCOUT_NEWSPORT_MEMBER_WNBA="1")
+    try:
+        def get(sport):
+            return web.dispatch(web.Request(path="/api/sports/newsports/settle", role="member",
+                                            query={"sport": sport, "ids": "nsf-" + "0" * 32}))
+        assert get("mlb")[0] == 200 and json.loads(get("mlb")[1]) == {"sport": "mlb", "results": {}}
+        assert get("zzz") == get("nba") and get("zzz")[0] == 404
+    finally:
+        _route_env(monkeypatch)
+
+
+def test_job_success_only_for_a_written_valid_snapshot(monkeypatch, tmp_path):
+    """Codex maintenance contract: exit 0 never hides a failed or skipped build. Each sport with data gets a stage status file
+    (checked_at = epoch s, like quote-status.json); the scheduler entry has every_s (generic stale alert) + fail_wait_max_s."""
+    env = {member.SNAPSHOT_ENV: "1"}
+    rep = member.run(tmp_path, env=env, now=iso(NOW))                       # no sport has data: nothing written
+    assert rep["status"] == "skipped" and member.exit_code(rep) != 0
+    o = offer()
+    offers_file(tmp_path, "wnba", [o])
+    put(tmp_path, receipt(o))
+    rep = member.run(tmp_path, env=env, now=iso(NOW), sports=["wnba"])
+    st = json.loads((tmp_path / "wnba" / member.STATUS_NAME).read_text())
+    assert rep["status"] == "ok" and member.exit_code(rep) == 0
+    assert st["status"] == "written" and st["sport"] == "wnba" and isinstance(st["checked_at"], float) and st["rows"] == 1
+    def failing(path, doc):
+        if path.name == member.SNAPSHOT_NAME:
+            raise OSError("disk full")
+        return member_write(path, doc)
+    monkeypatch.setattr(member, "write", failing)
+    rep = member.run(tmp_path, env=env, now=iso(NOW), sports=["wnba"])
+    st = json.loads((tmp_path / "wnba" / member.STATUS_NAME).read_text())
+    assert rep["status"] == "error" and member.exit_code(rep) != 0
+    assert st["status"] == "failed" and "disk full" in st["error"]
+    assert member.exit_code({"status": "disabled"}) == 0
+    monkeypatch.setenv(member.SNAPSHOT_ENV, "1")
+    spec = scheduler.default_jobs()["new-sports-member"]
+    assert spec["every_s"] and 0 < spec["fail_wait_max_s"] <= member.SNAPSHOT_MAX_AGE_S
 
 
 # ---------------------------------------------------------------- settlement (read-through, append-only)
