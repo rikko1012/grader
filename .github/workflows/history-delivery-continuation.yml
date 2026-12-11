@@ -56,8 +56,9 @@ jobs:
           fi
       - uses: actions/checkout@v4
         with:
-          # Reviewed retry-safe sender, verified live DNP-compatible importer.
-          ref: 2c91f192d3b572f4e1e04f40ca4f7f61a753c69f
+          # d4ba88de = main f9d3da72 + fc6f084e strict sender exit (any state but
+          # caught_up fails) + delivery-auto-1211. Same pin as the backfill.
+          ref: d4ba88deaab107dab7f0bf9bf166c8bdc15d084c
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
