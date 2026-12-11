@@ -71,3 +71,18 @@ def test_new_underdog_formats_do_not_accept_other_markets(sport,filename,mutatio
     elif mutation=='alternate':body['over_under_lines'][0]['line_type']='alternate'
     else:body['games'][0]['scheduled_at']='2026-12-10T00:00:00Z'
     assert not underdog.parse(body,sport,AT)['offers']
+
+
+def test_real_nhl_offer_resolves_to_official_player_and_game_only():
+    from sports.new_sports import entities,identity
+    observed='2026-12-11T10:00:00+00:00'
+    load=lambda filename:json.loads((FIX.parent/filename).read_text())
+    offer=underdog.parse(load('ud_nhl.json'),'nhl',observed)['offers'][0]
+    events=entities.schedule(load('nhl_calendar_sjs.json'),'nhl',observed)
+    players=entities.roster(load('nhl_roster_sjs.json'),'nhl',28,observed)
+    proof=identity.resolve(offer,events,players,now=observed)
+    assert proof['resolved'] and proof['event_id']=='nhl:nhl:2026020513'
+    assert proof['team_id']==28 and proof['opponent_id']==26
+    assert next(p['name'] for p in players if p['id']==proof['player_id'])=='Macklin Celebrini'
+    assert not identity.resolve({**offer,'opponent':'NYR','teams':['NYR','SJ']},events,players,now=observed)['resolved']
+    assert not identity.resolve({**offer,'player':'Unknown Player'},events,players,now=observed)['resolved']
