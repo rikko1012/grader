@@ -19,6 +19,7 @@ Run times after PR211 (claude/int-1211b 45df96bf: results-ledger incremental ins
          run (1,200 s = the 1,000 s budget + assembly, under its 1,500 s timeout).
 On 45df96bf (REF, no carry), COLD: deploys every 30-45 min -> history 0 starts in 4 h; the incident's one deploy at 68
 min -> first start 147-157 min after it first fell due. With the carry a queued wait survives the deploy."""
+import copy
 import importlib.util
 import json
 import math
@@ -50,6 +51,18 @@ TABLES = {"warm": WARM_RUN_S, "cold": COLD_RUN_S}
 LIVE_1211B_ENV = dict(sim.LIVE_1211_ENV, SCOUT_NEW_SPORTS_IMPORT="1")
 LIVE_1211B_CADENCE = {"gameday:nba": 300.0, "gameday:nfl": 600.0}
 MEMBER = ("ui-snapshots-nba", "ui-snapshots-nfl", "ingest-nba", "ingest-nfl", "settle", "model-forward")
+
+
+@pytest.fixture(autouse=True)
+def isolated_scheduler_stats(monkeypatch):
+    """Fake children must not leave process-lifetime telemetry in later real-child tests.
+
+    The production scheduler intentionally retains its peaks across Scheduler instances.
+    In particular, the unwritable-directory test starts a 360 MB fake history job;
+    without isolation a later 200 MB scheduler test reads that unrelated peak.
+    Keep nested timeout records isolated too, and restore the original object on teardown.
+    """
+    monkeypatch.setattr(scheduler, "STATS", copy.deepcopy(scheduler.STATS))
 
 
 # ------------------------------------------------------------------------------------------------ restart replay
