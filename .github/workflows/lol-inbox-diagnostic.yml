@@ -22,6 +22,7 @@ jobs:
           import psycopg2
           from urllib.parse import urlsplit
           dsn=os.environ['LOL_HANDOFF_DSN']
+          print('provider', 'neon' if (urlsplit(dsn).hostname or '').endswith('neon.tech') else 'render' if (urlsplit(dsn).hostname or '').endswith('render.com') else 'other')
           print('configured',bool(dsn),'host_fingerprint',hashlib.sha256((urlsplit(dsn).hostname or '').encode()).hexdigest()[:16])
           try:
               c=psycopg2.connect(dsn,connect_timeout=10)
@@ -37,6 +38,6 @@ jobs:
                   print('inbox',json.dumps(q.fetchone()))
               c.close()
           except Exception as e:
-              print('diagnostic_error',type(e).__name__,'sqlstate',getattr(e,'pgcode',None),'categories',[k for k in ('timeout','password','authentication','storage','disk','connection limit','disabled','resolve','refused','socket','does not exist','ssl') if k in str(e).lower()])
+              print('diagnostic_error',type(e).__name__,'sqlstate',getattr(e,'pgcode',None),'categories',[k for k in ('timeout','password','authentication','storage','disk','connection limit','disabled','resolve','refused','socket','does not exist','ssl','closed unexpectedly','certificate','verify failed','not enabled','unknown ca','endpoint','quota','exceed','reset','syscall') if k in str(e).lower()])
               raise SystemExit(1)
           PY
