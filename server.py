@@ -1286,7 +1286,8 @@ def ops_checks(now=None):
         ub = underdog._BOARD
         a = _age_s(ub.get("at"), now) if ub.get("at") else None
         out["feed_underdog"] = _check("fail" if a is None or a > 1800 else "warn" if a > 600 or ub.get("error") else "ok",
-                                      age_s=a, warn_s=600, fail_s=1800, error=member_source_note(ub.get("error")), lines=len(ub.get("rows") or []))
+                                      age_s=a, warn_s=600, fail_s=1800, error=member_source_note(ub.get("error")), lines=len(ub.get("rows") or []),
+                                      consecutive_failures=ub.get("fails", 0), next_read_wait_s=underdog.next_wait())   # esgaps-1211 backoff
     except Exception as e:
         out["feed_underdog"] = _check("fail", error=type(e).__name__)
     try:
@@ -7486,6 +7487,18 @@ class Handler(BaseHTTPRequestHandler):
                 if n > 4096:
                     self.close_connection = True
             return self.send(200, __import__("dota_cal_run").start())
+        if u.path in ("/admin/storage/backup_snapshot", "/admin/storage/backup_release"):   # esgaps-1211 (esports_backup.py):
+            if not self.authed(None):                    # X-Admin-Token header only, checked before the body is read
+                self.close_connection = True
+                return self.send(403, {"error": "forbidden"})
+            if n > 4096:
+                self.close_connection = True
+                return self.send(413, {"error": "request too large"})
+            try:
+                body = json.loads(self.rfile.read(n) or b"null")
+            except ValueError:
+                return self.send(400, {"error": "JSON body required"})
+            return __import__("esports_backup").handle_post(self, u.path, body)
         if u.path == "/admin/storage/comparison_trim":   # storage-1123 E3: X-Admin-Token header only, checked before the body
             import storage_ops                           # is read; dry run unless the JSON body says "dry_run": false
             if not self.authed(None):
