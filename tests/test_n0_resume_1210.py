@@ -139,7 +139,10 @@ def test_ops_check_alerts_on_a_stuck_n0(env, monkeypatch):
     c = server.perf_input_check(datetime.now(timezone.utc))
     assert c["state"] == "fail" and c["evaluated_age_h"] >= 2.9 and c["fail_h"] == server.PERF_INPUT_FAIL_H
     server._OPS.update(at=0.0, out=None)
-    assert server.ops_checks(now=datetime.now(timezone.utc))["checks"]["perf_input"]["state"] == "fail"
+    try:
+        assert server.ops_checks(now=datetime.now(timezone.utc))["checks"]["perf_input"]["state"] == "fail"
+    finally:
+        server._OPS.update(at=0.0, out=None)                                       # no cached 'fail' left for other tests
 
 
 def test_switch_parsing():
