@@ -24,7 +24,7 @@ ADMIN_ONLY = {"diagnostics.html", "lol_admin.html", "learning.html", "reviews-ad
 
 # Python modules whose strings render on member pages / the landing (record rules, slip reasons, results notes, the landing
 # and SEO builders, POTD, the two-map history block, LoL slips)
-MEMBER_PY = ("landing_v3.py", "seo.py", "public_record.py", "records.py", "potd.py", "ui_v3.py", "workspace_lol.py",
+MEMBER_PY = ("landing_v3.py", "landing_multi.py", "seo.py", "public_record.py", "records.py", "potd.py", "ui_v3.py", "workspace_lol.py",
              "workspace_sports.py", "workspace_expansion.py", "workspace_api.py", "slip_quality.py", "two_map_history.py",
              "sports/results_public.py", "sports/picks.py", "lol/center/slips.py")
 PY_ALLOW = {

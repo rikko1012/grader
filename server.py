@@ -7637,7 +7637,12 @@ DEFAULT_ON = ("SCOUT_BOARD_H2H", "SCOUT_GENIE", "SCOUT_SLIP_HEADER", "SCOUT_PUBL
               # link" (ra-1210, review_ask.py): a one-time card linking to /reviews#write for a paid member whose tracked slip WON and
               # who has no review (winners only). Render SCOUT_REVIEW_ASK=0 = no script, no route (member pages and APIs are main's
               # bytes); the owner's shareable /reviews#write link keeps opening the form either way
-              "SCOUT_REVIEW_ASK")
+              "SCOUT_REVIEW_ASK",
+              # owner 2026-12-10 "Upgrade the landing page. We have more books than just PrizePicks and Underdog, we also have more
+              # props for games than listed ... You're focusing on CS2 instead of what the product actually is" (landing_multi.py):
+              # the signed-out page names every sport, app, sportsbook and prop from the product's own lists, on saved NBA / NFL /
+              # CS2 examples. Render "0" serves the prior landing byte for byte
+              "SCOUT_LANDING_MULTI")
 # NOT default-on (owner 2026-11-05, "dont turn on letter containment"): SCOUT_LETTER_CONTAINMENT stays OFF, so CS2 / LoL letters
 # show exactly as before. CS2_MAP_WEIGHTED stays OFF (shadow only); SCOUT_CAL_CHANCE / SPORTS_CHANCE_CAL stay OFF.
 # SCOUT_BOOK_DABBLE (owner 2026-11-05, "simply code it we are partnered"): api.dabble.com answered 200 without credentials, so it is
