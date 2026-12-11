@@ -1,11 +1,27 @@
 name: Complete preserved sport history delivery
+# run-name carries the recovery marker; the schedule keeper reads it back from
+# the runs API so each failed backfill gets at most one continuation.
+run-name: Finish delivery ${{ inputs.source || 'manual' }}
 
+# Started ONLY by workflow_dispatch. The old workflow_run trigger never fired:
+# GitHub creates no workflow_run event for runs started by GITHUB_TOKEN, and
+# the schedule keeper starts every backfill that way (failed runs 48784279080,
+# 48794122599, 48804732910, 48816163741, 48827584574 got no continuation).
+# scripts/schedule_keeper.py now dispatches this workflow after a failed
+# backfill and on a bounded reconcile; nothing here can start another run.
 on:
-  workflow_run:
-    workflows: [Parallel sport history backfill]
-    branches: [main]
-    types: [completed]
   workflow_dispatch:
+    inputs:
+      sports:
+        description: JSON list of sports to deliver
+        default: '["mlb","nhl","wnba","cbb","cfb","valorant","cod"]'
+      source:
+        description: Recovery marker (backfill-<run id> or reconcile-<UTC stamp>)
+        default: manual
+      skip_cache:
+        description: TEST ONLY (refused on main) - ignore the cache, recover from the verified main artifact, persist nothing
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -13,13 +29,7 @@ permissions:
 
 jobs:
   deliver:
-    # workflow_run receives secrets: never accept a fork or non-main producer.
-    if: >-
-      vars.SPORT_HISTORY_RELAY == '1' &&
-      (github.event_name == 'workflow_dispatch' ||
-       (github.event.workflow_run.head_repository.full_name == github.repository &&
-        github.event.workflow_run.head_branch == 'main' &&
-        github.event.workflow_run.conclusion == 'failure'))
+    if: vars.SPORT_HISTORY_RELAY == '1'
     name: Finish delivery ${{ matrix.sport }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
@@ -27,7 +37,7 @@ jobs:
       fail-fast: false
       max-parallel: 7
       matrix:
-        sport: [mlb, nhl, wnba, cbb, cfb, valorant, cod]
+        sport: ${{ fromJSON(inputs.sports) }}
     # Same lock as collection: restore the newest cache AFTER taking the lock.
     # Never let an older delivery snapshot replace newer collected history.
     concurrency:
@@ -36,10 +46,19 @@ jobs:
     env:
       SPORT: ${{ matrix.sport }}
     steps:
+      - name: Refuse unknown sports and test mode on main
+        env:
+          SKIP_CACHE: ${{ inputs.skip_cache }}
+        run: |
+          case "$SPORT" in mlb|nhl|wnba|cbb|cfb|valorant|cod) ;; *) echo "::error::unsupported sport"; exit 1;; esac
+          if [ "$SKIP_CACHE" = "true" ] && [ "$GITHUB_REF" = "refs/heads/main" ]; then
+            echo "::error::skip_cache is a test-only mode and is refused on main"; exit 1
+          fi
       - uses: actions/checkout@v4
         with:
-          # Reviewed retry-safe sender, verified live DNP-compatible importer.
-          ref: 2c91f192d3b572f4e1e04f40ca4f7f61a753c69f
+          # d4ba88de = main f9d3da72 + fc6f084e strict sender exit (any state but
+          # caught_up fails) + delivery-auto-1211. Same pin as the backfill.
+          ref: d4ba88deaab107dab7f0bf9bf166c8bdc15d084c
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -48,6 +67,7 @@ jobs:
         run: echo "SPORTS_DATA_DIR=$RUNNER_TEMP/history-$SPORT" >> "$GITHUB_ENV"
       - uses: actions/cache/restore@v4
         id: state
+        if: ${{ !inputs.skip_cache }}
         with:
           path: ${{ env.SPORTS_DATA_DIR }}
           key: sport-history-v1-${{ matrix.sport }}-${{ github.run_id }}-${{ github.run_attempt }}-delivery
@@ -93,32 +113,51 @@ jobs:
           MATCHED_CACHE: ${{ steps.state.outputs.cache-matched-key }}
           RECOVERED_RUN: ${{ steps.previous.outputs.run_id }}
         run: |
-          test -n "$MATCHED_CACHE$RECOVERED_RUN"
-          test -f "$SPORTS_DATA_DIR/integrity.json"
+          # Fail closed: never upload from scratch or with a reset cursor.
+          if [ -z "$MATCHED_CACHE$RECOVERED_RUN" ]; then
+            echo "::error title=No preserved history::No cache and no unexpired verified main artifact for $SPORT. Nothing was uploaded and no cursor was reset. Restore the preserved history (cache or history-$SPORT artifact) before delivering."
+            exit 1
+          fi
+          if [ ! -f "$SPORTS_DATA_DIR/integrity.json" ]; then
+            echo "::error title=No integrity manifest::Recovered $SPORT history has no integrity.json; refusing to deliver it."
+            exit 1
+          fi
+          echo "restored from cache='$MATCHED_CACHE' artifact_run='$RECOVERED_RUN'"
           python -m scripts.backfill_integrity --root "$SPORTS_DATA_DIR" --verify
       - name: Resume delivery without collecting or regrading
+        id: deliver
         env:
           SPORT_HISTORY_COLLECTOR_TOKEN: ${{ secrets.SPORT_HISTORY_COLLECTOR_TOKEN }}
         run: |
           python - <<'PYCODE'
-          import os, json
+          import os, json, pathlib
           from scripts.upload_sport_history import upload
+          cursor = pathlib.Path(os.environ['SPORTS_DATA_DIR'], 'new_sports', os.environ['SPORT'], 'handoff-cursor.json')
+          before = json.loads(cursor.read_text()).get('rowid') if cursor.exists() else 0
           result = upload(os.environ['SPORTS_DATA_DIR'], os.environ['SPORT'], seconds=2700)
           print(json.dumps(result))
+          with open(os.environ['GITHUB_OUTPUT'], 'a') as out:
+              out.write(f"state={result['state']}\n")
+          print(f"::notice title=Delivery receipt {os.environ['SPORT']}::state={result['state']} "
+                f"cursor_before={before} cursor_after={result.get('rowid', before)} uploaded={result.get('uploaded', 0)}")
           if result['state'] != 'caught_up':
               raise SystemExit('Delivery remains incomplete; original data and committed cursor preserved')
           PYCODE
+      # Its conclusion is read by scripts/schedule_keeper.py (NO_HISTORY_STEP).
+      - name: Delivery state no_history
+        if: always() && steps.deliver.outputs.state == 'no_history'
+        run: echo "::warning title=No source history::$SPORT has no history store; delivery cannot create rows, so recovery will not re-dispatch it. Check collection."
       - name: Verify state before preserving progress
         id: integrity
         if: always() && steps.restored.outcome == 'success'
         run: python -m scripts.backfill_integrity --root "$SPORTS_DATA_DIR"
       - uses: actions/cache/save@v4
-        if: always() && steps.integrity.outcome == 'success'
+        if: always() && steps.integrity.outcome == 'success' && !inputs.skip_cache
         with:
           path: ${{ env.SPORTS_DATA_DIR }}
           key: sport-history-v1-${{ matrix.sport }}-${{ github.run_id }}-${{ github.run_attempt }}-delivery
       - uses: actions/upload-artifact@v4
-        if: always() && steps.integrity.outcome == 'success'
+        if: always() && steps.integrity.outcome == 'success' && !inputs.skip_cache
         with:
           name: history-delivery-${{ matrix.sport }}
           path: ${{ env.SPORTS_DATA_DIR }}

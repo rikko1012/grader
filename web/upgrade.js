@@ -1779,6 +1779,15 @@
     (PAGE === "cs2" ? hookCs2 : PAGE === "lol" ? hookLol : hookSports)();     /* on before the first await: a draw in the meantime is not missed */
     try { R.me = await api("me"); } catch (e) { R.me = null; }
     if (!R.me) { $("u-tray-btn").hidden = true; window.scoutClassicMount?.(); window.scoutBootDone?.(); return; }        /* not a member the API knows: the page stays as it is */
+    /* ns-member-1: a hidden new sport (WNBA ... CoD) is named only when the server sends it (its SCOUT_NEWSPORT_MEMBER_<SPORT> switch is
+       on and its snapshot is current); never a key the page already has */
+    const ns = R.me.features && R.me.features.new_sports;
+    if (isObj(ns)) Object.keys(ns).forEach((k) => {
+      if (!/^[a-z]{2,12}$/.test(k) || own(SPORTS, k) || !isStr(ns[k]) || ns[k].length > 24) return;
+      SPORTS[k] = ns[k];
+      R.boards[k] = { at: 0, busy: null, recs: new Map(), props: new Map(), keys: new Map() };    /* as every sport's board slot */
+      document.documentElement.setAttribute("data-new-sports", "");    /* scopes the wider sport strip CSS: absent while every switch is off */
+    });
     try {
       await window.scoutStylesReady;
       const hub = await import("/upgrade/hub.js");

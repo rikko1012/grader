@@ -356,21 +356,7 @@ def projector_for(hdb, con, version_key, art=None):
 
 
 # ============================================================================================ the child process
-def peak_rss_mb():
-    """This process's peak resident memory (Linux VmHWM; psutil peak working set elsewhere when installed)."""
-    try:
-        with open("/proc/self/status") as f:
-            for line in f:
-                if line.startswith("VmHWM:"):
-                    return round(int(line.split()[1]) / 1024, 1)
-    except OSError:
-        pass
-    try:
-        import psutil
-        mi = psutil.Process().memory_info()
-        return round(getattr(mi, "peak_wset", mi.rss) / 2 ** 20, 1)
-    except Exception:       # noqa: BLE001
-        return None
+from lol.rss import peak_rss_mb  # noqa: E402,F401  (VmHWM with unit check; shared with lol.cal)
 
 
 def predict_main(argv=None):

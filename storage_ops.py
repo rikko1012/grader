@@ -1039,6 +1039,9 @@ POST_TRIM = "/admin/storage/comparison_trim"
 
 def handle_get(h, path, q):
     """h: the request handler (already authenticated). Sends exactly one answer."""
+    if path.startswith("/admin/storage/backup_"):      # esgaps-1211: LoL / Dota backup snapshots (esports_backup.py)
+        import esports_backup
+        return esports_backup.handle_get(h, path, q)
     if path == "/admin/storage/file_digest":
         return h.send(*file_digest(q))
     if path == "/admin/storage/file_range":

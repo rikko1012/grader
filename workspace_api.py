@@ -45,6 +45,24 @@ READ_SPORTS = SPORTS + ("soccer", "tennis", "dota")
 # owner 2026-11-26 "add soccer & tennis to the auto builder": the sports a slip leg can be (recheck, track, settle, Auto-build, adder).
 # SPORTS stays the list every other route reads (book lines, results, grade review).
 SLIP_SPORTS = SPORTS + ("soccer", "tennis", "dota")     # dota: owner 2026-12-11 "Wire into it" (lettered / Lean legs only)
+# ns-member-1: the hidden new sports (workspace_newsports). READ_SPORTS / SLIP_SPORTS stay the released list; a new sport joins the
+# reads / slip legs below only while its own SCOUT_NEWSPORT_MEMBER_<SPORT> switch is on (env only, no I/O when every switch is off).
+NEW_SPORTS = ("wnba", "cbb", "cfb", "mlb", "nhl", "valorant", "cod")
+
+
+def _new_on():
+    if not any(os.environ.get("SCOUT_NEWSPORT_MEMBER_" + s.upper()) for s in NEW_SPORTS):
+        return ()
+    import workspace_newsports
+    return workspace_newsports.enabled()
+
+
+def read_sports():
+    return READ_SPORTS + _new_on()
+
+
+def slip_sports():
+    return SLIP_SPORTS + _new_on()
 LEAGUES = ("nba", "nfl")
 BOOKS = ("underdog", "prizepicks")
 SCOPE = {"1": ("map1", "Map 1"), "12": ("maps12", "Maps 1-2"), "123": ("maps13", "Maps 1-3")}
@@ -212,7 +230,16 @@ def _sources():
         import workspace_dota
         return workspace_dota.settle(rows)
     dota.page = LEG_PAGE
-    return {"lol": lol, "nba": league("nba"), "nfl": league("nfl"), "soccer": expansion("soccer"), "tennis": expansion("tennis"), "dota": dota}
+
+    def newsport(sport):
+        # ns-member-1: tracked new-sport legs keep settling whatever the member switch says (append-only receipts, sports service)
+        def read(rows):
+            import workspace_newsports
+            return workspace_newsports.settle(_ST["srv"], sport, rows) if _ST.get("srv") else {}
+        read.page = LEG_PAGE
+        return read
+    return {"lol": lol, "nba": league("nba"), "nfl": league("nfl"), "soccer": expansion("soccer"), "tennis": expansion("tennis"), "dota": dota,
+            **{s: newsport(s) for s in NEW_SPORTS}}
 
 
 def test_store_path():
@@ -310,7 +337,7 @@ def reset():
     _LINE_TYPE_CACHE.clear()
     for d in _HITS.values():
         d.clear()
-    for name in ("workspace_lol", "workspace_sports", "workspace_expansion", "workspace_dota", "workspace_genie", "workspace_books", "review_ask"):
+    for name in ("workspace_lol", "workspace_sports", "workspace_expansion", "workspace_dota", "workspace_genie", "workspace_books", "review_ask", "workspace_newsports"):
         mod = sys.modules.get(name)
         if mod is not None:
             mod.reset()
@@ -330,7 +357,8 @@ def access(h, srv, q):
     if league:
         _ST["sports"] = True                    # the settler reads the sports API only once a member has been let in to it
     return {"cs2": True, "lol": bool(srv.lol_public() or owner), "nba": league, "nfl": league, **({"dota": True} if os.getenv("SCOUT_DOTA_ENABLED") == "1" else {}),
-            **{s: league for s in ('soccer', 'tennis') if os.getenv(f'SCOUT_{s.upper()}_ENABLED') == '1'}}
+            **{s: league for s in ('soccer', 'tennis') if os.getenv(f'SCOUT_{s.upper()}_ENABLED') == '1'},
+            **{s: league for s in _new_on()}}       # ns-member-1: as soccer / tennis, behind each sport's own switch
 
 
 def _token_in_use(h, q):
@@ -752,7 +780,7 @@ def _legs_of(d):
         return None
     out = []
     for l in legs:
-        if not isinstance(l, dict) or l.get("sport") not in SLIP_SPORTS or l.get("side") not in ("over", "under"):
+        if not isinstance(l, dict) or l.get("sport") not in slip_sports() or l.get("side") not in ("over", "under"):
             return None
         if not isinstance(l.get("id"), str) or not _LEG_ID_RE.match(l["id"]) or not isinstance(l.get("book"), str) or len(l["book"]) > 32:
             return None
@@ -980,6 +1008,9 @@ def _slip_header_v2(platform, ls, results, ev_for=None, srv=None):
 
 
 def _adapter(sport):
+    if sport in NEW_SPORTS:
+        import workspace_newsports
+        return workspace_newsports
     if sport == "dota":
         import workspace_dota
         return workspace_dota
@@ -1600,10 +1631,23 @@ def get_me(h, srv, q, member, scratch, name):
     import workspace_alerts
     import workspace_market_edge
     expansion = [s for s in ('soccer', 'tennis') if os.getenv(f'SCOUT_{s.upper()}_ENABLED') == '1']
-    return h.send(200, {"member": member, "name": name, "scratch": scratch, "sports": access(h, srv, q), "rules_version": rules.RULES_VERSION,
+    sports, new = access(h, srv, q), {}
+    if _new_on():
+        # ns-member-1: a switched-on new sport is listed (tab + label) only while its snapshot is current and not empty - never an
+        # empty tab. One shared read per sport per 20 s (single flight); a missing / stale snapshot drops the tab, as a failed read.
+        import workspace_newsports as wn
+        for s in _new_on():
+            if sports.get(s):
+                wn.snapshot(srv, s)
+            if sports.get(s) and wn.visible(s):
+                new[s] = wn.LABEL[s]
+            else:
+                sports.pop(s, None)
+    return h.send(200, {"member": member, "name": name, "scratch": scratch, "sports": sports, "rules_version": rules.RULES_VERSION,
                         "owner": bool(scratch) or bool(h._sports_owner()),
                         "features": {"workspace_v2": os.environ.get("SCOUT_WORKSPACE_V2") == "1",
                                      **({'expansion_sports': expansion} if expansion else {}),
+                                     **({'new_sports': new} if new else {}),
                                      "public_record": os.environ.get('SCOUT_PUBLIC_RECORD') == '1',
                                      **({"reviews": True} if _reviews_page_on() else {}),
                                      "background_alerts": bool(workspace_alerts.configured()),
@@ -1894,7 +1938,7 @@ def post_alert_delivery(h, srv, q, member, scratch, name, n):
 def _sport_q(h, srv, q):
     """The sport a read asks for, or None when this member does not see it. CS2 is the default."""
     sport = q.get("sport") or "cs2"
-    if sport not in READ_SPORTS or (sport != "cs2" and not access(h, srv, q).get(sport)):
+    if sport not in read_sports() or (sport != "cs2" and not access(h, srv, q).get(sport)):
         return None
     return sport
 

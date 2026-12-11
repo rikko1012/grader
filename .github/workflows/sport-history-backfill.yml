@@ -31,7 +31,7 @@ jobs:
       # silently alter the default-branch automation or enable member features.
       - uses: actions/checkout@v4
         with:
-          ref: 2c91f192d3b572f4e1e04f40ca4f7f61a753c69f
+          ref: d4ba88deaab107dab7f0bf9bf166c8bdc15d084c
       - name: Isolate collection from every serving database
         run: echo "SPORTS_DATA_DIR=$RUNNER_TEMP/history-$SPORT" >> "$GITHUB_ENV"
       - uses: actions/setup-python@v5
@@ -83,13 +83,27 @@ jobs:
         run: python -m scripts.backfill_integrity --root "$SPORTS_DATA_DIR" --verify
       - name: Continue this sport's history
         run: python -m scripts.github_sport_backfill --sport '${{ matrix.sport }}' --minutes 40
+      # The schedule keeper reads this step's conclusion (and the no_history
+      # step below) from the jobs API to decide which sports need a
+      # continuation. The sender fails on every state except caught_up.
       - name: Hand off new-sport history after collection
+        id: handoff
         if: always() && steps.restored.outcome == 'success' && vars.SPORT_HISTORY_RELAY == '1' && contains(fromJSON('["mlb","nhl","wnba","cbb","cfb","valorant","cod"]'), matrix.sport)
         env:
           SPORT_HISTORY_COLLECTOR_TOKEN: ${{ secrets.SPORT_HISTORY_COLLECTOR_TOKEN }}
         run: |
           python -m scripts.backfill_integrity --root "$SPORTS_DATA_DIR"
-          python -m scripts.upload_sport_history --sport '${{ matrix.sport }}'
+          set +e
+          python -m scripts.upload_sport_history --sport "$SPORT" > "$RUNNER_TEMP/delivery-receipt.json"
+          rc=$?
+          set -e
+          cat "$RUNNER_TEMP/delivery-receipt.json"
+          state=$(tail -n 1 "$RUNNER_TEMP/delivery-receipt.json" | python -c "import json,sys; print(json.load(sys.stdin).get('state',''))" 2>/dev/null || true)
+          echo "state=$state" >> "$GITHUB_OUTPUT"
+          exit $rc
+      - name: Delivery state no_history
+        if: always() && steps.handoff.outputs.state == 'no_history'
+        run: echo "::warning title=No source history::$SPORT has no history store; delivery cannot create rows, so recovery will not dispatch a continuation for it. Check collection."
       # existing-history-1211: additive NBA/NFL/soccer/tennis handoff (sports/existing_history_handoff.py). Off unless
       # the repository variable EXISTING_HISTORY_RELAY is '1'. Activation also needs the pinned checkout above to
       # include scripts/upload_existing_history.py, and SCOUT_EXISTING_HISTORY_IMPORT=1 on the sports service.

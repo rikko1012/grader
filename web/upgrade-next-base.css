@@ -1228,6 +1228,12 @@ html[data-ui-tokens] #u-hub.h-board-mode .h-top{position:static;width:auto;heigh
  #u-hub .h-toolbar .h-sports button{flex-direction:column;gap:1px;padding:2px 2px 0;font-size:12px;line-height:15px}
  #u-hub .h-toolbar .h-sports button>span{padding:0 3px;font-size:9.5px;line-height:13px}
 }
+@media(max-width:1100px){
+ html[data-new-sports] #u-hub .h-toolbar .h-sports{grid-auto-columns:minmax(max-content,1fr);overflow-x:auto;overflow-y:hidden;scrollbar-width:none;overscroll-behavior-x:contain}
+ html[data-new-sports] #u-hub .h-toolbar .h-sports::-webkit-scrollbar{display:none}
+ html[data-new-sports] #u-hub .h-toolbar .h-sports button{overflow:visible}
+}
+@media(max-width:420px){html[data-new-sports] #u-hub .h-toolbar .h-sports{gap:4px}html[data-new-sports] #u-hub .h-toolbar .h-sports button{padding:2px 6px 0}}
 #u-hub #hub-table .h-c-medge{width:78px;text-align:center}
 #u-hub #hub-table>thead>tr>th.h-c-medge small{display:block;margin:0;font-size:8px;letter-spacing:0;white-space:nowrap}
 #u-hub #hub-table .h-c-medge .h-th-sort{flex-direction:column;align-items:center}

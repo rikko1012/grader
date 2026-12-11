@@ -940,7 +940,9 @@ def test_the_store_takes_only_the_four_sports(tmp_path):
     try:
         con.execute("INSERT INTO receipts(receipt_id, member, slip_id, leg_no, tracked_at, sport, platform, row_id, offer_rev, side, line, line_type, forecast_id, match_slug, match_key, nick, prop, scope, payload, settle_key) "
                     "VALUES('d','m','s',0,'t','dota','underdog','r','o','over',1,'standard',1,'m','k','n','kills','12','{}','k')")
-        for sport in ('valorant', 'mlb', 'DOTA', ''):
+        # ns-member-1: the seven new sports are accepted like dota / soccer / tennis (workspace_newsports gates every read and slip;
+        # a receipt tracked while a switch was on keeps settling after it goes off) - see tests/test_workspace_newsports_1211.py
+        for sport in ('zzz', 'VALORANT', 'DOTA', ''):
             with pytest.raises(sqlite3.IntegrityError):
                 con.execute("INSERT INTO receipts(receipt_id, member, slip_id, leg_no, tracked_at, sport, platform, row_id, offer_rev, side, line, line_type, forecast_id, match_slug, match_key, nick, prop, scope, payload, settle_key) "
                             f"VALUES('a-{sport}','m','s',1,'t','{sport}','underdog','r','o','over',1,'standard',1,'m','k','n','kills','12','{{}}','k2')")
