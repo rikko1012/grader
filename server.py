@@ -1252,6 +1252,22 @@ def _check(state, **kw):
 
 
 MEM_WARMUP_MIN = 20
+PERF_INPUT_FAIL_H = 1.0      # a STALE N0 whose last verified evaluation is older than this fails (the monitor runs every 2-3 h)
+
+
+def perf_input_check(now):
+    """The CS2 performance-model input revision N0 (perf_live): warn while it is STALE (a refused or failed re-evaluation
+    keeps the last verified set, newer matches out), fail once that set is PERF_INPUT_FAIL_H old. Reads the status only -
+    never evaluates N0. Not loaded yet / not stale = ok (an idle evaluation is not refreshed, so its age alone means nothing)."""
+    import perf_live
+    st = perf_live.input_status()
+    ev, stale = st.get("evaluated_at"), bool(st.get("stale"))
+    age_h = round((now.timestamp() - ev) / 3600, 2) if isinstance(ev, (int, float)) and ev else None
+    state = ("fail" if age_h is None or age_h >= PERF_INPUT_FAIL_H else "warn") if stale else "ok"
+    ref = st.get("last_refused") or {}
+    return _check(state, stale=stale, evaluated_age_h=age_h, fail_h=PERF_INPUT_FAIL_H, sha=(st.get("pinned") or "").split("sha=")[-1][:12] or None,
+                  last_error=(st.get("last_error") or None) and str(st["last_error"])[:240],
+                  refused_in=[x.get("matchid") for x in (ref.get("in") or [])][:5] or None, resume_switch=st.get("resume_switch"))
 
 
 def ops_checks(now=None):
@@ -1354,6 +1370,10 @@ def ops_checks(now=None):
         out["cm2_tables"] = _check(st_, **fr)
     except Exception as e:
         out["cm2_tables"] = _check("warn", error=type(e).__name__)
+    try:                                   # 2026-12-10: N0 sat STALE for 6 days (shrink guard refusing) and nothing alerted
+        out["perf_input"] = perf_input_check(now)
+    except Exception as e:
+        out["perf_input"] = _check("warn", error=type(e).__name__)
     rank = {"ok": 0, "warn": 1, "fail": 2}
     res = {"state": max((c.get("state", "warn") for c in out.values()), key=lambda x: rank.get(x, 1)), "at": now.isoformat(timespec="seconds"),
            "checks": out}
