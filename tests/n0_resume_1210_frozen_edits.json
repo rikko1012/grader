@@ -1,0 +1,74 @@
+{
+ "perf_live.py": [
+  [
+   "team, like the rest of the grader). Cached 15 minutes per player / team.\"\"\"\nimport hashlib, json, threading, time\nfrom datetime import date, timedelta\n",
+   "team, like the rest of the grader). Cached 15 minutes per player / team.\"\"\"\nimport hashlib, json, os, threading, time\nfrom datetime import date, timedelta\n"
+  ],
+  [
+   "_SNAP_SQL = \"SELECT date, count(*) FROM team_rankings GROUP BY date ORDER BY date\"\n_IN = {\"val\": None, \"next\": 0.0, \"loading\": False, \"error\": None, \"loaded_at\": None, \"stale_since\": None}\n_IN_COND = threading.Condition()\n",
+   "_SNAP_SQL = \"SELECT date, count(*) FROM team_rankings GROUP BY date ORDER BY date\"\n_IN = {\"val\": None, \"next\": 0.0, \"loading\": False, \"error\": None, \"loaded_at\": None, \"stale_since\": None, \"refused\": None}\nSTORE_KEY = (\"perf_n0\", INPUT_REV, INPUT_RULE)\n# 2026-12-10: the stored verified set is the shrink guard's baseline after a restart. With the default 7-day store age a\n# restart 7 days into a refusal had NO baseline and silently accepted the shrunk set (a board-wide grade change, no preview)\nSTORE_MAX_AGE_DAYS = 60\n_IN_COND = threading.Condition()\n"
+  ],
+  [
+   "    return {\"pre\": pre, \"late_in\": frozenset(m for m, w, _ in late if w == \"in\"), \"counts\": counts, \"snapshots\": snaps,\n            \"snapshots_used\": sorted({str(s) for _, w, s in late if s is not None}), \"sha\": sha, \"rule\": INPUT_RULE}\n\n",
+   "    return {\"pre\": pre, \"late_in\": frozenset(m for m, w, _ in late if w == \"in\"), \"counts\": counts, \"snapshots\": snaps,\n            \"snapshots_used\": sorted({str(s) for _, w, s in late if s is not None}), \"sha\": sha, \"rule\": INPUT_RULE,\n            \"_why\": {m: w for m, w, _ in late if w != \"in\"}}    # popped by n0() before use: never stored or shown\n\n"
+  ],
+  [
+   "                raise hltv.Unavailable(\"HLTV database unreachable - performance-model input revision still loading\")\n    err, stored = None, None\n    try:\n",
+   "                raise hltv.Unavailable(\"HLTV database unreachable - performance-model input revision still loading\")\n    err, stored, refused = None, None, None\n    try:\n"
+  ],
+  [
+   "    if new is None or _IN[\"val\"] is None:\n        stored = hltv_store.load((\"perf_n0\", INPUT_REV, INPUT_RULE))\n    if new is not None:\n",
+   "    if new is None or _IN[\"val\"] is None:\n        stored = hltv_store.load(STORE_KEY, max_age_days=STORE_MAX_AGE_DAYS)\n    if new is not None:\n"
+  ],
+  [
+   "    if new is not None:\n        base = _IN[\"val\"] if _IN[\"val\"] is not None else (\n",
+   "    if new is not None:\n        why = new.pop(\"_why\", None) or {}\n        base = _IN[\"val\"] if _IN[\"val\"] is not None else (\n"
+  ],
+  [
+   "            stored[1] if stored is not None and (stored[1] or {}).get(\"rule\") == INPUT_RULE else None)\n        lost = _shrunk(base, new)\n",
+   "            stored[1] if stored is not None and (stored[1] or {}).get(\"rule\") == INPUT_RULE else None)\n        if resume_on():         # CS2_N0_RESUME_1210: a re-fetched match keeps the verdict of its first fetch\n            new = _carry(base, new, why)\n        lost = _shrunk(base, new)\n"
+  ],
+  [
+   "        if lost:                # refused like a failed evaluation: the last verified set stays, marked STALE\n            new, err = None, Shrunk(lost)\n",
+   "        if lost:                # refused like a failed evaluation: the last verified set stays, marked STALE\n            refused = _lost_detail(base, new, why)\n            new, err = None, Shrunk(lost)\n"
+  ],
+  [
+   "        if new is not None:\n            _IN.update(val=new, next=time.time() + INCL_TTL, error=None, loaded_at=time.time(), stale_since=None)\n        else:\n",
+   "        if new is not None:\n            _IN.update(val=new, next=time.time() + INCL_TTL, error=None, loaded_at=time.time(), stale_since=None,\n                       refused=None)\n        else:\n"
+  ],
+  [
+   "                       error=str(err) if shrunk else f\"{type(err).__name__}: {hltv.err_text(err)}\")\n            if _IN[\"val\"] is None and stored is not None and (stored[1] or {}).get(\"rule\") == INPUT_RULE:\n",
+   "                       error=str(err) if shrunk else f\"{type(err).__name__}: {hltv.err_text(err)}\")\n            if refused is not None:\n                _IN[\"refused\"] = dict(refused, at=time.time())\n            if _IN[\"val\"] is None and stored is not None and (stored[1] or {}).get(\"rule\") == INPUT_RULE:\n"
+  ],
+  [
+   "            if _IN[\"val\"] is None and stored is not None and (stored[1] or {}).get(\"rule\") == INPUT_RULE:\n                _IN.update(val=stored[1], loaded_at=stored[0])\n            if _IN[\"val\"] is not None and _IN[\"stale_since\"] is None:\n",
+   "            if _IN[\"val\"] is None and stored is not None and (stored[1] or {}).get(\"rule\") == INPUT_RULE:\n                _IN.update(val=stored[1], loaded_at=stored[1].get(\"verified_at\") or stored[0])\n            if _IN[\"val\"] is not None and _IN[\"stale_since\"] is None:\n"
+  ],
+  [
+   "        val = _IN[\"val\"]\n    if new is not None:\n",
+   "        val = _IN[\"val\"]\n        keep = dict(val, verified_at=_IN[\"loaded_at\"]) if new is None and refused is not None and val is not None else None\n    if new is not None:\n"
+  ],
+  [
+   "    if new is not None:\n        hltv_store.save((\"perf_n0\", INPUT_REV, INPUT_RULE), new)\n    if val is None:\n",
+   "    if new is not None:\n        hltv_store.save(STORE_KEY, dict(new, verified_at=time.time()))\n    elif keep is not None:      # 2026-12-10: a refused evaluation re-saves the last VERIFIED set (its own verified_at) so\n        hltv_store.save(STORE_KEY, keep)    # the 7-day store age / 14-day prune never drop the baseline of the guard\n    if val is None:\n"
+  ],
+  [
+   "\ndef _in_n0(mid, s):\n",
+   "\ndef resume_on(env=None):\n    \"\"\"CS2_N0_RESUME_1210 (default OFF - it changes every CS2 kills / HS grade board-wide, owner preview first): \"1\" lets a\n    re-fetched match keep the verdict of its first fetch (_carry), so N0 re-evaluates again after the 2026-12-04 refusal.\"\"\"\n    return ((os.environ if env is None else env).get(\"CS2_N0_RESUME_1210\") or \"\").strip().lower() in (\"1\", \"true\", \"yes\", \"on\")\n\n\ndef _carry(old, new, why):\n    \"\"\"n0-r4 judges a later arrival on the snapshot of its FIRST fetch, but the scraper's raw_pages upsert rewrites\n    fetched_at on every re-fetch (hltv-scraper db.py: ON CONFLICT ... fetched_at = now(); a correction requeue after a\n    kills mismatch, a failsafe row replaced by HLTV), so the database only knows the LAST fetch. The last verified set is\n    the record of the first verdicts: a verified seed match that is still evaluated (now listed as a later arrival) stays\n    in 'pre', and a verified IN later arrival now judged 'outside_top' (re-judged on a later snapshot) stays IN. Anything\n    else the last verified set had - gone from the evaluation, no raw page, no teams, a seed match with no row at all, a\n    later arrival now dated before NEW_FROM - is not carried: the shrink guard still refuses real data loss.\"\"\"\n    if not old or not old.get(\"pre\"):\n        return new\n    o_pre, o_in = set(old[\"pre\"]), set(old.get(\"late_in\") or ())\n    n_all = set(new[\"pre\"]) | set(new.get(\"late_in\") or ())\n    keep_pre = {m for m in o_pre - set(new[\"pre\"]) if m in new.get(\"late_in\", ()) or why.get(m) in (\"history\", \"outside_top\")}\n    keep_in = {m for m in o_in - n_all if why.get(m) == \"outside_top\"}\n    if not keep_pre and not keep_in:\n        return new\n    sha = hashlib.sha256(json.dumps([new[\"sha\"], sorted(keep_pre), sorted(keep_in)]).encode()).hexdigest()[:12]\n    return dict(new, pre=frozenset(set(new[\"pre\"]) | keep_pre), late_in=frozenset((set(new[\"late_in\"]) | keep_in) - keep_pre),\n                carried_pre=frozenset(keep_pre), carried_in=frozenset(keep_in), sha=sha, db_sha=new[\"sha\"])\n\n\ndef _lost_detail(old, new, why, limit=20):\n    \"\"\"Which matches a refused evaluation would drop and how it judged them now ('absent' = not in the evaluation at all) -\n    shown in input_status()[\"last_refused\"] (2026-12-10: the 12-04 refusal named no match).\"\"\"\n    if not old or not old.get(\"pre\"):\n        return {}\n    o_pre, o_in = set(old[\"pre\"]), set(old.get(\"late_in\") or ())\n    n_pre, n_all = set(new[\"pre\"]), set(new[\"pre\"]) | set(new.get(\"late_in\") or ())\n    seed = sorted(o_pre - n_pre)\n    gone = sorted((o_pre | o_in) - n_all)\n    now = lambda m: \"in\" if m in n_all else why.get(m, \"absent\")\n    return {\"seed\": [{\"matchid\": m, \"now\": now(m)} for m in seed[:limit]], \"seed_n\": len(seed),\n            \"in\": [{\"matchid\": m, \"now\": now(m)} for m in gone[:limit]], \"in_n\": len(gone),\n            \"old_sha\": old.get(\"sha\"), \"new_sha\": new.get(\"sha\")}\n\n\ndef _in_n0(mid, s):\n"
+  ],
+  [
+   "           f\"snapshots={sn[0] + '..' + sn[-1] if sn else '-'};sha={v['sha']}\")\n    if _IN[\"stale_since\"]:\n",
+   "           f\"snapshots={sn[0] + '..' + sn[-1] if sn else '-'};sha={v['sha']}\")\n    if v.get(\"carried_pre\") or v.get(\"carried_in\"):       # CS2_N0_RESUME_1210: re-fetched matches kept on their first verdict\n        rev += f\";carried={len(v.get('carried_pre') or ()) + len(v.get('carried_in') or ())}\"\n    if _IN[\"stale_since\"]:\n"
+  ],
+  [
+   "            \"ranking_snapshots\": v.get(\"snapshots\"), \"snapshots_used\": v.get(\"snapshots_used\"),\n            \"evaluated_at\": _IN[\"loaded_at\"], \"last_error\": _IN[\"error\"],\n            \"applies_to\": \"performance-model queries only (player maps, opponent maps, rr-1 team rounds)\",\n",
+   "            \"ranking_snapshots\": v.get(\"snapshots\"), \"snapshots_used\": v.get(\"snapshots_used\"),\n            \"evaluated_at\": _IN[\"loaded_at\"], \"last_error\": _IN[\"error\"], \"last_refused\": _IN.get(\"refused\"),\n            \"stale_since\": _IN[\"stale_since\"], \"resume_switch\": resume_on(),\n            \"carried\": {\"pre\": sorted(v.get(\"carried_pre\") or ()), \"in\": sorted(v.get(\"carried_in\") or ())} if v else None,\n            \"applies_to\": \"performance-model queries only (player maps, opponent maps, rr-1 team rounds)\",\n"
+  ]
+ ],
+ "picklog.py": [
+  [
+   "                      (\"CS2_CAP_UNMAPPED_TEAM\", \"0\"))",
+   "                      (\"CS2_CAP_UNMAPPED_TEAM\", \"0\"),\n                      (\"CS2_N0_RESUME_1210\", \"0\"))   # 2026-12-10: perf_live N0 re-fetched matches keep their first verdict"
+  ]
+ ]
+}

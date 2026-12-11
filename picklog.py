@@ -75,7 +75,8 @@ GRADE_ENV_SWITCHES = (("CM2_LIVE", "1"), ("CM2_HS_LIVE", "1"), ("SR_BO3_1", "1")
                       ("CS2_SOURCE", "hltv"),   # 2026-12-05: the CS2 data client (hltv = HLTV database only; bo3 = rollback)
                       # audit 2026-11-28 switches (default off)
                       ("CM2_MAX_AGE_H", ""), ("CS2_NAMESAKE_REFUSE", "0"), ("CS2_NO_LEGACY", "0"),
-                      ("CS2_CAP_UNMAPPED_TEAM", "0"))
+                      ("CS2_CAP_UNMAPPED_TEAM", "0"),
+                      ("CS2_N0_RESUME_1210", "0"))   # 2026-12-10: perf_live N0 re-fetched matches keep their first verdict
 
 
 MODEL_VERSION = _model_version()
