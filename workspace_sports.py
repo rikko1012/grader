@@ -775,12 +775,57 @@ def _book_rows(mk, line):
 
 # ---------------------------------------------------------------------------------------------------------------- snapshots
 
-def _feeds(as_of, platforms):
+def feed_age_1210_on():
+    """sched-launch-1210 (SPORTS_SCHED_LAUNCH_1210 on THIS service, default on; "0" = _feeds exactly as before): a pick'em
+    feed is stale when its SOURCE read is older than STALE_S, and the board's own age counts from its build's finish."""
+    return os.environ.get("SPORTS_SCHED_LAUNCH_1210", "1").strip().lower() not in ("0", "false", "off", "no")
+
+
+def source_age_1210_on():
+    """The source-read half alone: SCOUT_FEED_SOURCE_AGE_1210=0 keeps the built_at measure and drops the source rule (it hides
+    every line of a pick'em platform whose last read is over STALE_S old, which the sports scheduler cannot always prevent
+    while model-forward runs 900 s)."""
+    return feed_age_1210_on() and os.environ.get("SCOUT_FEED_SOURCE_AGE_1210", "1").strip().lower() not in ("0", "false", "off", "no")
+
+
+def _snap_t(as_of, built_at=None):
+    """The board time its age counts from: with sched-launch-1210 the build's finish (built_at - a 7-minute build no
+    longer eats the window), else / without one its start (as_of)."""
+    return (_ts(built_at) if feed_age_1210_on() else None) or _ts(as_of)
+
+
+def _feeds(as_of, platforms, built_at=None, src=None):
+    """{platform: {state, at, error}}. 'stale' when the board is older than STALE_S; with sched-launch-1210 also when the
+    platform's newest line on the board was last read (offer seen_at, `src`) more than STALE_S ago - live 2026-12-10/11
+    the NBA / NFL collectors went 45-70 min without a read while a rebuilt board said 'ok', so 70-min-old lines kept
+    letters, stakes and Auto-build. 'at' is then that read time (the hub's 'checked ... ago')."""
     state, at = "ok", as_of
-    t = _ts(as_of)
-    if t is None or (datetime.now(timezone.utc) - t).total_seconds() > STALE_S:
+    now = datetime.now(timezone.utc)
+    t = _snap_t(as_of, built_at)
+    if t is None or (now - t).total_seconds() > STALE_S:
         state = "stale"
-    return {p: {"state": state, "at": at, "error": None} for p in platforms}
+    if not source_age_1210_on() or not src:
+        return {p: {"state": state, "at": at, "error": None} for p in platforms}
+    out = {}
+    for p in platforms:
+        rt = _ts(src.get(p))
+        if state == "ok" and rt is not None and (now - rt).total_seconds() > STALE_S:
+            out[p] = {"state": "stale", "at": src.get(p), "error": None}
+        else:
+            out[p] = {"state": state, "at": at, "error": None}
+    return out
+
+
+def _source_reads(cands):
+    """sched-launch-1210: {pick'em platform: its newest offer seen_at on this board} (every candidate, kept or not)."""
+    best = {}
+    for _d, _m, q in cands:
+        p = q.get("p")
+        if p in PICKEM:
+            t = _ts(q.get("t"))
+            if t is not None and (p not in best or t > best[p]):
+                best[p] = t
+    return {p: t.strftime("%Y-%m-%dT%H:%M:%SZ") for p, t in best.items()}
 
 
 def _ts(s):
@@ -875,7 +920,7 @@ def _keep_last(s, counts):
     the board. (A secondary part that failed never holds the primary lines back: see _part_or_last.)"""
     if s["body"] is None:
         return False
-    t = _ts(s["as_of"])
+    t = _snap_t(s["as_of"], s.get("built_at"))
     if t is None or (datetime.now(timezone.utc) - t).total_seconds() > STALE_S:
         return False
     return any(n >= KEEP_MIN and not counts.get(p) for p, n in (s.get("counts") or {}).items() if p in PICKEM)
@@ -1151,7 +1196,8 @@ def cut_count(snap, platform):
 
 def _build(srv, lg):
     s = _SNAP[lg]
-    aging = any(f["state"] == "ok" for f in s["feeds"].values()) and all(f["state"] != "ok" for f in _feeds(s["as_of"], list(s["feeds"])).values())
+    fresh = _feeds(s["as_of"], list(s["feeds"]), s.get("built_at"), s.get("src"))     # sched-launch-1210: per platform (a source can age alone)
+    aging = any(f["state"] == "ok" and (fresh.get(p) or {}).get("state") != "ok" for p, f in s["feeds"].items())
     aging = aging or (s["body"] is not None and s.get("ua") != units_all.key())     # ua-1 toggled: every part read again
     # po-1204: a quote on the served board has crossed the price-age limit since that build - read in full and hold it now
     aging = aging or (s["body"] is not None and s.get("price_due") is not None and price_age_hub_on() and time.time() >= s["price_due"])
@@ -1210,7 +1256,8 @@ def _build(srv, lg):
         # po-1204: the kept body's price_due stays as it was - while it is kept every build reads every part anyway (old etags)
         return 200, s["body"]
     as_of = head.get("as_of") or head.get("built_at")
-    feeds = _feeds(as_of, [p for p in PICKEM if p in platforms])
+    src = _source_reads(cands)
+    feeds = _feeds(as_of, [p for p in PICKEM if p in platforms], head.get("built_at"), src)
     out = {"sport": lg, "version": head.get("version"), "board_at": as_of, "feeds": feeds, "platforms": platforms, "records": records}
     if omitted:
         out["omitted"] = omitted                    # never silent: what the cap left out (extra-book rows only), absent when nothing was
@@ -1219,6 +1266,7 @@ def _build(srv, lg):
     if s["body"] == body:
         body = s["body"]
     _SNAP[lg] = dict(s, at=time.time(), body=body, index=index, props=props, feeds=feeds, as_of=as_of, gen=s["gen"] + 1, injuries=head.get("injuries") or {},
+                     built_at=head.get("built_at"), src=src,
                      ua=units_all.key(), price_due=price_due,
                      etags={"primary": tag, "view": v_tag, "more": m_tag}, counts=counts, omitted=omitted, cut=cut,
                      parts={k: _pack(s, k, d, at) for k, d, at in (("view", v_doc, v_at), ("more", more, m_at)) if d is not None})

@@ -71,6 +71,20 @@ LIVE_1210_RUN_S = {
     "soccer-quotes": 15, "tennis-quotes": 7, "soccer-history": 96, "tennis-history": 76, "soccer-learning": 22,
     "tennis-learning": 13, "slips-ingest": 1, "picks-ingest": 2, "pregame-news": 5, "picks-settle": 2, "slips-settle": 1,
 }
+# sched-launch-1210: live 2026-12-11 00:52Z (0262f17f, uptime 2,668 s, sports admin/ops scheduler.jobs.*.recent_ran_s) - the
+# LONGEST of each job's recent runs, tonight's NBA / NFL slate. model-forward, books and results-ledger ran into their 900 /
+# 600 / 1,500 s kills (modelled 0.5 s past the timeout: really killed); ui-snapshots-nba 418 s (its 420.1 s run was killed
+# at 420; 417.9 s finished 2.1 s under it); archive-verify 1,751 s.
+LIVE_1211_RUN_S = {
+    "prebuilt": 450, "ui-snapshots-nba": 418, "ui-snapshots-nfl": 209, "sheets": 161, "results-public": 619,
+    "mapping-audit": 240.5, "ingest-nba": 170, "ingest-nfl": 144, "books": 600.5, "ingest-kalshi": 166, "settle": 273,
+    "settle-post": 104, "results-ledger": 1500.5, "player-context": 123, "games-backfill": 3, "grades-daily": 4,
+    "model-forward": 900.5, "model-report": 156, "history": 182, "archive": 355, "archive-verify": 1751,
+    "soccer-quotes": 6, "tennis-quotes": 5, "soccer-history": 76, "tennis-history": 79, "soccer-learning": 21,
+    "tennis-learning": 20, "slips-ingest": 1, "picks-ingest": 2, "pregame-news": 8, "picks-settle": 1, "slips-settle": 4,
+}
+LIVE_1211_ENV = dict(LIVE_1118_ENV, SPORTS_JOB_UI_SNAPSHOTS_NBA_CAP_MB="640")   # the live Render cap (nba-snapshot-cap-1210)
+LIVE_1211_CADENCE = {"gameday:nba": 180.0, "gameday:nfl": 300.0}                # both leagues hot (games on)
 FIRST_SETTLE_POST_S = 2400.5          # the first run (no marks) - longer than its timeout
 LEDGER_S = 200                        # results ledger, both leagues (settle_stages 2026-11-07: 263.5 - 64.3 s)
 FIXED_CADENCE = {"gameday:nba": 180.0, "gameday:nfl": 300.0, "kalshi": 3600.0, "books": 60.0}
@@ -217,7 +231,8 @@ def simulate(mod, hours=6.0, tick_s=1.0, run_s=None, rc=None, env=None, jobs_hoo
                 idle_board += tick_s * _board_slot_idle(mod, sch, clock[0], run_s)
             if sch.reserved() > sch.budget:
                 reserved_ok = False
-            if sum(1 for n in sch.running if J[n]["cls"] == mod.HEAVY) > sch.max_heavy:
+            # sched-launch-1210: a slotless job (the pick'em collectors, flag on) takes no heavy slot by design
+            if sum(1 for n in sch.running if J[n]["cls"] == mod.HEAVY and not J[n].get("slotless")) > sch.max_heavy:
                 heavy_ok = False
             clock[0] += tick_s
         end = clock[0] - T0
