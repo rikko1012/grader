@@ -21,7 +21,10 @@ Timestamps:
                  live view did not show them yet. Exact atomic visibility at T is NOT claimed.
   A process stopped after STAGE and before the ACTIVATE COMMIT leaves only staged rows (invisible; an interrupted
   ACTIVATE rolls back); a retry RESUMES activation (the batch is not 'done' until ACTIVATE committed) and samples T
-  then. A stalled ACTIVATE COMMIT delays visibility. No margins are added. `fixed` (a caller's now=) is a TEST CLOCK
+  then. A stalled ACTIVATE COMMIT delays visibility. No margins are added.
+  New seven (import_history.py, ns-import-2, 2026-12-11): a third STAMP transaction closes the COMMIT gap there - ACTIVATE
+  writes imported_at = UNSTAMPED (after every as-of cutoff), and T is sampled only after the ACTIVATE COMMIT returned,
+  under the STAMP transaction's lock. The existing-four path above is unchanged. `fixed` (a caller's now=) is a TEST CLOCK
   used verbatim, never production backdating.
 """
 from datetime import datetime, timedelta, timezone

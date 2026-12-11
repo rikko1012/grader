@@ -264,8 +264,10 @@ def test_stalled_activation_commit_shows_nothing_until_it_commits(tmp_path, monk
     clk, committed = _fake(monkeypatch, during)
     result = import_history.merge(src,dst,sport='mlb',sha256=checksum(src))
     stamp = datetime.fromisoformat(result['available_from'])
-    assert during_stall == [0] and committed[0] <= stamp < committed[1]
-    assert store.history(dst,'mlb','mlb:mlb:7',as_of=_iso(committed[0] - timedelta(microseconds=1))) == []
+    # ns-import-2: T is sampled after the stalled ACTIVATE COMMIT returned (was: committed[0] <= T < committed[1])
+    assert during_stall == [0] and committed[1] <= stamp < committed[2] + timedelta(seconds=1)
+    for at in (committed[0] - timedelta(microseconds=1), committed[1] - timedelta(microseconds=1)):
+        assert store.history(dst,'mlb','mlb:mlb:7',as_of=_iso(at)) == []
 
 
 def test_manual_availability_correction_is_audited_and_off_by_default(tmp_path, monkeypatch):
@@ -334,3 +336,80 @@ def test_worker_stopped_after_stage_resumes_through_the_live_drain(tmp_path, mon
     assert _pending(dst) == 0 and len(records(dst)) == 2
     ev = lambda at: store.history(dst,'mlb','mlb:mlb:7',as_of=_iso(at))  # noqa: E731
     assert ev(crash + timedelta(minutes=9)) == [] and len(ev(clk.t + timedelta(seconds=1))) == 2
+
+
+# ---- new-seven activation boundary (Codex "new-seven import timing review" 2026-12-11). Production path (no now=),
+# 2,000-row batch, all three as-of readers. Both fail on 98901a0f: T was sampled BEFORE the ACTIVATE COMMIT returned.
+def _bulk(src, n=2000):
+    store.append(src, [row(i, event=str(i)) for i in range(n)])
+
+
+def _seen(dst, at):
+    """What each as-of reader admits at `at`: store.history (player), forecast.population_rows (sport), settle.event_rows."""
+    from sports.new_sports import forecast, settle
+    t = _iso(at)
+    return (len(store.history(dst, 'mlb', 'mlb:mlb:7', as_of=t, limit=500)),
+            len(forecast.population_rows(dst, 'mlb', t)),
+            len(settle.event_rows(dst, 'mlb', 'mlb:mlb:5', t)))
+
+
+def test_new7_slow_validation_and_slow_writes_never_admit_rows_before_they_are_visible(tmp_path, monkeypatch):
+    src, dst = tmp_path/'source.db', tmp_path/'live.db'
+    _bulk(src)
+    probes = []
+
+    def during(n, clk):
+        clk.advance(30 if n == 0 else 120 if n == 1 else 0)     # slow STAGE write, stalled ACTIVATE COMMIT
+        probes.append(clk.t - timedelta(microseconds=1))
+    clk, committed = _fake(monkeypatch, during)
+    start = clk.t
+
+    def slow(name):                                            # slow copy / whole-source validation / lock / inserts
+        probes.append(clk.t)
+        clk.advance(30)
+    monkeypatch.setattr(import_history, '_step', slow)
+    result = import_history.merge(src, dst, sport='mlb', sha256=checksum(src))
+    assert result['added'] == 2000 and result['complete']
+    visible = committed[1]                                     # the ACTIVATE COMMIT returned: rows physically visible
+    stamp = datetime.fromisoformat(result['available_from'])
+    assert stamp >= visible and stamp.microsecond == 0
+    for at in [start, *probes, visible - timedelta(microseconds=1)]:
+        if at < visible:
+            assert _seen(dst, at) == (0, 0, 0), at
+    assert _seen(dst, stamp) == (500, 2000, 1)
+    assert set(records(src)) <= set(records(dst))              # source rows byte for byte (timestamps verbatim)
+
+
+def test_new7_stop_after_activation_commit_resumes_with_its_actual_activation_time(tmp_path, monkeypatch):
+    src, dst = tmp_path/'source.db', tmp_path/'live.db'
+    _bulk(src)
+
+    def during(n, clk):
+        if n == 1:
+            clk.advance(120)                                   # stalled ACTIVATE COMMIT
+    clk, committed = _fake(monkeypatch, during)
+    real = import_history._commit
+
+    def stop_after_activation(con):
+        real(con)
+        if len(committed) == 2:
+            raise Killed()                                     # process stopped right after the ACTIVATE COMMIT returned
+    monkeypatch.setattr(import_history, '_commit', stop_after_activation)
+    with pytest.raises(Killed):
+        import_history.merge(src, dst, sport='mlb', sha256=checksum(src))
+    visible = committed[1]
+    for at in (visible - timedelta(seconds=121), visible - timedelta(microseconds=1), visible, visible + timedelta(minutes=59)):
+        assert _seen(dst, at) == (0, 0, 0), at                 # nothing admitted while the activation is unconfirmed
+    clk.advance(3600)
+    resumed = clk.t
+    monkeypatch.setattr(import_history, '_commit', real)
+    again = import_history.merge(src, dst, sport='mlb', sha256=checksum(src))
+    assert again['added'] == 0 and again['complete']
+    with closing(sqlite3.connect(dst)) as c:
+        stamps = {r[0] for r in c.execute('SELECT imported_at FROM import_availability')}
+        assert c.execute('SELECT COUNT(*) FROM observations').fetchone()[0] == 2000
+    assert len(stamps) == 1
+    stamp = datetime.fromisoformat(stamps.pop())
+    assert resumed <= stamp < resumed + timedelta(seconds=1)  # the resume's own activation time, never backdated
+    assert _seen(dst, stamp - timedelta(microseconds=1)) == (0, 0, 0) and _seen(dst, stamp) == (500, 2000, 1)
+    assert set(records(src)) <= set(records(dst))
