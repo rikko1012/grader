@@ -1,5 +1,6 @@
 import copy
 import json
+import pytest
 from pathlib import Path
 from datetime import datetime
 from sports.new_sports import underdog,quotes,preview
@@ -37,3 +38,36 @@ def test_underdog_worker_isolated_from_prizepicks_and_logs_history(tmp_path):
     report=preview.build(tmp_path,'cbb',now=AT)
     assert report['sources']['underdog']['fresh']
     assert len(report['rows'])==2 and not report['member_ready']
+
+
+@pytest.mark.parametrize('sport,filename,stat,scope,sides',[
+    ('nhl','ud_nhl.json','shots_on_goal','full_game',{'over','under'}),
+    ('valorant','ud_val.json','kills','maps1_2',{'over'}),
+])
+def test_real_nhl_and_valorant_preserve_exact_offer(sport,filename,stat,scope,sides):
+    body=json.loads((FIX.parent/filename).read_text())
+    rows=underdog.parse(body,sport,AT)['offers']
+    assert len(rows)==1
+    row=rows[0]
+    assert row['sport']==sport and row['stat']==stat and row['scope']==scope
+    assert row['player_id'].startswith(sport+':underdog:')
+    assert row['event_id'].startswith(sport+':underdog:')
+    assert set(row['sides'])==sides
+    assert row['line']==float(body['over_under_lines'][0]['stat_value'])
+    for side,offer in row['sides'].items():
+        option=next(o for o in body['over_under_lines'][0]['options']
+                    if o['choice']=={'over':'higher','under':'lower'}[side])
+        assert offer['option_id']==option['id']
+        assert offer['multiplier']==float(option['payout_multiplier'])
+
+
+@pytest.mark.parametrize('sport,filename',[('nhl','ud_nhl.json'),('valorant','ud_val.json')])
+@pytest.mark.parametrize('mutation',['wrong_sport','wrong_period','alternate','started'])
+def test_new_underdog_formats_do_not_accept_other_markets(sport,filename,mutation):
+    body=json.loads((FIX.parent/filename).read_text())
+    if mutation=='wrong_sport':body['games'][0]['sport_id']='NBA'
+    elif mutation=='wrong_period':
+        body['over_under_lines'][0]['over_under']['appearance_stat']['stat']='kills_on_maps_1_3' if sport=='valorant' else 'period_1_shots'
+    elif mutation=='alternate':body['over_under_lines'][0]['line_type']='alternate'
+    else:body['games'][0]['scheduled_at']='2026-12-10T00:00:00Z'
+    assert not underdog.parse(body,sport,AT)['offers']
