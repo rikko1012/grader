@@ -52,6 +52,24 @@ Found and fixed (tests in `sports/tests/test_new_sports_source_archive_1211.py`,
    is now REQUIRED: flag ON with an empty list rotates nothing; unlisted directories are never locked, recovered or touched.
 6. **Read-only count report** for Render: `python -m sports.new_sports.source_archive --report [--digest] [--only <sport>]`.
 
+Per consumer, hot-only vs archived (evidence):
+- forecast (store.history incl. as_of, population_rows every mode), settle (event_rows), shadow (uses exactly those
+  three reads): byte-identical outputs in `test_rotation_is_byte_identical_for_every_reader_and_lossless`; rowid / revision
+  order kept (original rowids in segments, max rowid stays live, aux max rowid stays live - review fix 2).
+- import (`import_history.merge`) and handoff (goes through merge): re-import of sealed revisions is a no-op, conflicts
+  still refuse (`test_reimport_of_archived_revisions_is_a_noop...`; bench: 1,000 sealed re-imported -> 0 added).
+- store.append / facts.append (collectors write only through these): dedupe and backdating refusal against sealed groups,
+  OR-IGNORE parity for a sealed revision (review fix 3).
+- upload_sport_history: rows at or above the upload cursor never leave (`test_upload_cursor_keeps_working...`); the
+  rowid-cursor audit test lists every reader.
+- backfill_integrity (scripts/backfill_integrity.py): runs on the collector-side backfill copy, hashes every file and counts
+  rows per file; with segments present it lists them as additional SQLite files (sum of counts = rows before). It has no
+  row-count or date threshold, so sealing cannot flip it.
+- readiness.database: hot-only and says so (`scope: hot_store_only`). Its only problem flags are sqlite_integrity,
+  cross_sport_identity, empty_history (cannot fire: the max rowid stays live) and invalid_sampled_payload (samples the
+  newest 1,000 rowids, which are hot). `observations` and `earliest_start` drop / move forward after sealing: informational
+  numbers only, no consumer thresholds them (grep: readiness is not imported by any job).
+
 Hot-only by design (not read-through; equivalence NOT claimed): `readiness.database` (labelled `scope: hot_store_only`;
 its counts drop by the archived rows, the max rowid stays live so `empty_history` cannot fire), the dry-run count in
 `correct_availability` (refuses to apply once anything imported is archived), `scripts/github_sport_backfill.storage_check`
@@ -88,8 +106,8 @@ process's own TMP/SQLITE_TMPDIR. "rehash" = every segment open re-hashes the who
 | store.history (forecast input, 3 players) | 36.7 / 10.5 | 46.0 / 35.6 | 46.3 / 1.3 | 4 / 12 |
 | store.history as_of (settle / shadow) | 37.8 / 1.1 | 48.8 / 3.4 | 48.8 / 1.3 | 6 / 10 |
 | preview (8 players, member preview) | 68.9 / 91.3 | 78.2 / 279.1 | 79.3 / 4.9 | 4 / 12 |
-| population_rows, live T (forecast prior) | 945.4 / 209 | same path as hot: no segment is relevant (sealed starts < T-430 d < window) | - | 504 / - |
-| population_rows, T-600 d (whole window archived) | 945.3 / 428 | union phase 58 MB peak, run stopped at the 1 h bench timeout (HDD temp, 3.8 GB temp I/O) before the reader's own fetch | - | 504 / >856 |
+| population_rows, live T (forecast prior) | 945.4 / 209 | no segment opened (measured: 0 of 18 opened, live connection yielded, 0.04 s); the rest is the reader's own query | - | 504 / - |
+| population_rows, T-600 d (whole window archived) | 945.3 / 428 | union build alone (temp on SSD): 86 MB / 331 s, 251,494 rows, temp 2.0 GB, 5.6 GB written; full call not completed (HDD temp: stopped at the 1 h timeout) | - | 504 / 2,030 |
 | settle.event_rows (3 events) | 29.8 / 56.4 | 31.7 / 698.7 | 31.2 / 1.8 | 0 / 0 |
 | facts.as_of (pregame, 3 ids) | 29.1 / 1.1 | 30.6 / 2.0 | 30.3 / 0.15 | 0 / 0 |
 | revision_at (archived revision) | - | 30.0 / 0.22 | 30.4 / 0.22 | 0 |
@@ -99,24 +117,30 @@ process's own TMP/SQLITE_TMPDIR. "rehash" = every segment open re-hashes the who
 | facts.append | (hot store over cap: refused before the read) | 29.9 / 1.6 | 30.3 / 0.18 | 0 |
 | import_history.merge (1,000 sealed revisions re-imported = no-op + 1,000 new) | 62.5 / 21.4 (2,000 new) | - | 79.6 / 28.2 (added 1,000: sealed ones ignored) | 13 / 4 |
 | maintain() = the job: recover, rotate up to 4 segments, verify 1 (fresh 2.2 GB copy) | - | 60.3 / 223 (rotated, inside the 240 s budget; scheduler cap 200 MB) | - | 3 |
-| restore() (offline rehearsal) | 35.4 / 186 | 36.4 peak, stopped after 20+ min | - | 21 / - |
+| restore() (offline rehearsal) | 35.4 / 186 (HDD target) | 32.4 / 90.7 to an SSD target (HDD target: stopped after 20+ min) | - | 21 / - |
 | rotate(), 50k-row candidate scan, no candidates | - | 7.0 s (SSD copy; 500 s on the HDD) | - | - |
 
 Reading the table:
-- RSS is bounded by the reader, not the archive: the archive adds 1-11 MB (the union is a disk-backed temp DB with an
-  8 MB page cache; rows are streamed cursor -> executemany). Results were identical hot vs archived for every consumer that completed (population_rows at T-600 d is covered
-  by the functional equivalence tests instead).
+- RSS is bounded by the reader, not the archive: the archive adds 1-17 MB (59 MB for the worst-case union build; the union is a disk-backed temp DB with an
+  8 MB page cache; rows are streamed cursor -> executemany). At bench scale the comparison is of result counts (identical for every consumer that completed); content equivalence
+  per consumer is proven by the fixture tests (byte-identical outputs hot vs archived).
 - `population_rows` peaks at ~945 MB **with or without the archive**: it is the reader's own `fetchall()` of up to 60,000
   JSON payloads (pre-existing on origin/main, unchanged here). Not an archive regression, but it is the largest memory
   user on the sports API; flagged for Codex.
 - Rehash cost is real: every open hashes the full segment (store.history 1.3 s -> 36 s, event_rows 1.8 s -> 699 s on this
   disk). Keep the POSIX cache on Render; `..._REHASH=1` is an emergency setting, not a steady state.
-- `restore()` (offline rehearsal tool) is memory-bounded (36 MB) but slow when segments interleave rowids (random B-tree
-  inserts): hot-only 186 s; archived run stopped after 20+ min at 6.7 GB read / 4 GB written on this disk. Run the
-  rehearsal on SSD with time to spare; it is never on the job path.
+- Worst case is a read at an OLD time (population_rows with T far back, e.g. a replay with a supplied clock): the union
+  copies the whole 400-day window (2 GB temp, ~5.5 min here, 2.8x write amplification from the revision primary-key
+  B-tree being maintained while rows arrive in rowid order). Live forecasting never pays it (pruned, measured above).
+  Possible later optimisation (not done; performance only): build the union with a larger cache or add the unique
+  index after the copy.
+- Restore rehearsal at scale (archived bench store -> SSD target): 90.7 s, 32 MB; quick_check ok; 275,289 observations +
+  9,000 availability rows restored = hot + every segment, and the per-table order-independent row digest equals the
+  `--report --digest` digest of hot + segments for all three tables. With the target on the spinning disk it was
+  stopped after 20+ min (random B-tree inserts): run the rehearsal to SSD. It is never on the job path.
 - Rotation on this disk: ~30-60 s per 83 MB segment. A run with nothing eligible scans one 50,000-row window
   (SCAN_ROWS) per call: 6-7 s on SSD (profiled: all of it is the window read), 500 s on the spinning disk. Render
-  persistent disks are SSD-backed; if a run ever approaches the 240 s budget, lower SCAN_ROWS. Convergence after a big backlog takes several
+  persistent disks are assumed SSD-backed (unverified: rollout step 1 times `--report`, which does the same reads); if a run ever approaches the 240 s budget, lower SCAN_ROWS. Convergence after a big backlog takes several
   runs (one window per run), which is by design (bounded work per run).
 - On Render, read the job's peak RSS from the scheduler log of the first rotation before widening beyond one store.
 
@@ -129,7 +153,7 @@ All commands run in the **scout-sports-api** Shell (not cs2-scout), from the rep
    ```
    python -c "import tempfile,os;print(tempfile.gettempdir(),os.environ.get('SQLITE_TMPDIR'),os.environ.get('TMPDIR'))"
    df -h /tmp /var/tmp "$(python -c 'from sports.config import DATA_DIR;print(DATA_DIR)')"
-   python -m sports.new_sports.source_archive --report --digest > /tmp/srcarch-before.json; echo exit=$?
+   time python -m sports.new_sports.source_archive --report --digest > /tmp/srcarch-before.json; echo exit=$?
    ```
    Keep `/tmp/srcarch-before.json` (per sport and table: `hot`, `total`, `rows_digest`; `segments` = 0). The temp dir must be
    a disk with free space >= the largest sport's history.db (worst case: population_rows at an old T copies a 400-day
