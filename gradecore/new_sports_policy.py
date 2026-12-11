@@ -2,7 +2,7 @@
 
 Every new-sport offer gets: letter None, stake 0, slip_ok False, chosen side None, label "Model estimate" - UNLESS the
 environment variable SCOUT_NEWSPORTS_EVAL_ARTIFACT names a release-evaluation artifact that
-  1. names the registered protocol NS-REL-1 with its exact sha256 (gradecore/new_sports_protocol.py, frozen before any
+  1. names the registered protocol NS-REL-2 with its exact sha256 (gradecore/new_sports_protocol.py, frozen before any
      forward data is scored);
   2. is intact (its digest re-checks over the whole body), evaluated on the wall clock;
   3. names this offer's EXACT cohort - sport, platform, payout variant, stat (market) and scope (period) - and the exact

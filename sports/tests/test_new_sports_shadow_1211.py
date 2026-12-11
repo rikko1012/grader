@@ -81,6 +81,11 @@ def test_future_offer_is_captured_once_and_idempotent_on_rerun(tmp_path):
     got = receipts(tmp_path)
     assert len(got) == 1 and got[0]['shadow']['clock'] == 'supplied' and got[0]['shadow']['offer']['sides']
     assert got[0]['identity']['event_id'] == 'wnba:espn:E1' and got[0]['member_visible'] is False
+    # Lead J through the real path (store.append -> store.history / population_rows -> capture): every input row and
+    # every population row carries its stored source revision.
+    assert got[0]['inputs'] and all(isinstance(i['revision'], str) and i['revision'] for i in got[0]['inputs'])
+    fp = got[0]['prior'][0]['population_fingerprint']
+    assert fp['count'] > 0 and fp['unrevisioned'] == 0 and all(r[3] != 'None' for r in fp['refs'])
     again = shadow.run(tmp_path, env=ON, now=iso(NOW + timedelta(minutes=5)))
     assert again['capture'] == {'recent_capture': 1} and len(receipts(tmp_path)) == 1
     # Past the re-capture interval the forecast is recomputed: same quote + same inputs -> the same receipt, nothing new.
@@ -260,6 +265,7 @@ def test_leadB_settlement_queue_is_paged_fair_and_resumable(tmp_path, monkeypatc
     for k in range(5):
         out = shadow.run(tmp_path, env=ON, now=iso(at + timedelta(minutes=k)), max_settle=2)
         assert out['queue_fed'] <= 3 and out['queue_due_taken'] <= 2          # bounded pages, never all payloads
+        assert out['queue_overdue'] >= out['queue_due_taken'] and out['queue_rows'] <= 7    # saturation visible
         seen |= {r['offer_id'] for r in receipts(tmp_path, 'receipts', settle.DB_NAME)}
     assert seen == {f'o{i}' for i in range(7)}                                 # every offer reached, none starved
 

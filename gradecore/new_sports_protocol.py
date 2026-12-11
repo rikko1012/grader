@@ -1,4 +1,4 @@
-"""NS-REL-1: the frozen evaluation protocol for the seven hidden new sports (ns-base-2). Registered before ANY forward
+"""NS-REL-2: the frozen evaluation protocol for the seven hidden new sports (ns-base-2). Registered before ANY forward
 forecast is scored. Human text: gradecore/new_sports_protocol_1211.md (it quotes PROTOCOL_SHA256).
 
 PROTOCOL_DOC is literals only (no clock, no imports) and its canonical JSON sha256 is PROTOCOL_SHA256; a test pins the hex,
@@ -13,7 +13,7 @@ import json
 import math
 from datetime import datetime, timezone
 
-PROTOCOL = "NS-REL-1"
+PROTOCOL = "NS-REL-2"
 ARTIFACT_SCHEMA = "ns-release-eval-1"
 ELIGIBLE = "eligible_for_owner_review"
 MODEL_VERSION = "ns-base-2"
@@ -198,7 +198,7 @@ def _ci(v):
 
 
 def artifact_problems(doc, cohort):
-    """-> [] when `doc` is an intact, passing NS-REL-1 evaluation of exactly `cohort` (dict with COHORT_KEYS plus
+    """-> [] when `doc` is an intact, passing NS-REL-2 evaluation of exactly `cohort` (dict with COHORT_KEYS plus
     model_version and model_artifact_sha256), else the reasons. Never raises: anything malformed is a reason."""
     try:
         return _problems(doc, cohort)

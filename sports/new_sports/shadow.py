@@ -20,8 +20,10 @@ directory, no database, no report). When on, one bounded invocation against <roo
               by next_due (oldest first, bounded by max_settle) and only their payloads are read. Every offered side is
               settled with settle.settle_from_history and appended with settle.record (unchanged reads write nothing; a
               later pending never replaces a decided receipt). Nothing is dropped: pending rows retry with a backoff
-              capped at RETRY_PENDING_S[-1], decided rows are re-read for late corrections with a backoff capped at
-              RECHECK_DECIDED_S[-1], forever, inside the per-run bound.
+              capped at RETRY_PENDING_S[-1] (72 h), decided rows are re-read for late corrections with a backoff capped
+              at RECHECK_DECIDED_S[-1] (7 d), forever, inside the per-run bound. The report carries queue_overdue /
+              queue_oldest_due / queue_rows so saturation is visible (at 300 per 5-min run the tails saturate near
+              ~250k permanently pending rows).
 
 Storage: each store (forecast receipts, settlement receipts, ledger) has its own cap (STORE_CAPS_MB). At ARCHIVE_AT of a
 cap the runner stops writing to that store and reports status 'archive_required' with the store named - before the cap,
@@ -35,7 +37,7 @@ phase: an exception is recorded in the report and the run moves on. Exit 0 with 
 <root>/shadow-runs.jsonl) unless storage is corrupt (sqlite DatabaseError proper, not 'locked'), which stops with exit 2.
 
 A supplied clock (--now) exists for rehearsals only: it is stamped into every receipt (shadow.clock 'supplied', never scored
-by NS-REL-1) and refused on the default data directory.
+by NS-REL-2) and refused on the default data directory.
 """
 import argparse
 import gc
@@ -62,7 +64,7 @@ SNAPSHOT_FRESH_S = 1800
 RECAPTURE_MIN_S = 3600
 SETTLE_AFTER_S = 3 * 3600
 QUEUE_PAGE = 2000
-RETRY_PENDING_S = (1800, 3600, 3 * 3600, 6 * 3600)
+RETRY_PENDING_S = (1800, 3600, 3 * 3600, 6 * 3600, 24 * 3600, 72 * 3600)
 RECHECK_DECIDED_S = (6 * 3600, 24 * 3600, 72 * 3600, 7 * 86400)
 REPORT = "shadow-runs.jsonl"
 REPORT_MAX_BYTES = 2 * 1024 * 1024
@@ -370,6 +372,11 @@ def run(root, *, now=None, env=None, max_offers=MAX_OFFERS, max_settle=MAX_SETTL
             due = led.execute("SELECT qkey, forecast_rowid, start, attempts FROM settle_queue WHERE next_due<=?"
                               " ORDER BY next_due, qkey LIMIT ?", (at_iso, max_settle)).fetchall()
             report["queue_due_taken"] = len(due)
+            # Saturation signal: rows already due (incl. those this run takes) and the oldest due time.
+            overdue, oldest = led.execute("SELECT COUNT(*), MIN(next_due) FROM settle_queue WHERE next_due<=?",
+                                          (at_iso,)).fetchone()
+            report["queue_overdue"], report["queue_oldest_due"] = overdue, oldest
+            report["queue_rows"] = led.execute("SELECT COUNT(*) FROM settle_queue").fetchone()[0]
             with closing(sqlite3.connect(fpath.resolve().as_uri() + "?mode=ro", uri=True, timeout=5)) as con:
                 for qkey, rowid, start, attempts in due:
                     halt = guard(1.0)
@@ -397,7 +404,8 @@ def run(root, *, now=None, env=None, max_offers=MAX_OFFERS, max_settle=MAX_SETTL
                                 stl[f"{res}:{receipt['status']}" + (f":{receipt['reason']}" if receipt["status"] == "pending"
                                                                     else "")] += 1
                                 decided = decided and (receipt["status"] in settle.DECIDED or res == "kept")
-                        wait = (RECHECK_DECIDED_S if decided else RETRY_PENDING_S)[min(attempts, 3)]
+                        ladder = RECHECK_DECIDED_S if decided else RETRY_PENDING_S
+                        wait = ladder[min(attempts, len(ladder) - 1)]
                         with led:
                             led.execute("UPDATE settle_queue SET next_due=?, attempts=attempts+1, decided=? WHERE qkey=?",
                                         (_iso(at + timedelta(seconds=wait)), int(decided), qkey))

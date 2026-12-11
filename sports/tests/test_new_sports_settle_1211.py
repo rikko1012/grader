@@ -443,3 +443,42 @@ def test_leadH_mlb_pitcher_start_is_recorded_but_no_rule_is_applied():
         assert out['status'] == 'pending' and out['reason'] == 'rule_unverified' and out['rule'] == 'pitcher_or_goalie_start_rule'
         assert out['participation_facts']['pitcher_started'] == pitcher['context']['pitcher_started']
         assert out['participation_facts']['pitcher_started_source'] == 'stats.pitching.gamesStarted'
+
+
+def test_leadF_real_espn_dnp_rows_void_through_the_stored_history(tmp_path):
+    """The ESPN DNP rows exactly as history.espn_box produces them, stored, then read back by settle_from_history."""
+    for sport in ('wnba', 'cbb'):
+        rows = fixture_rows(sport)
+        store.append(tmp_path / sport / 'history.db', rows)
+        dnp = [r for r in rows if r['context'].get('participation') == 'did_not_play']
+        assert dnp
+        for d in dnp:
+            out = settle.settle_from_history(tmp_path, offer(sport, 'points', 0.5, d['start']), proof(d), 'over',
+                                             settled_at='2026-12-12T00:00:00+00:00')
+            assert out['status'] == 'void' and out['rule'] == 'did_not_play_proven', (sport, d['player_id'], out)
+            assert out['participation']['revision'] and out['participation']['observed_at']
+            assert out['participation']['event_id'] == d['event_id'] and out['participation']['player_id'] == d['player_id']
+        # A player with a real stat line in the same stored game is graded, not voided.
+        played = next(r for r in rows if r['stats'].get('min'))
+        out = settle.settle_from_history(tmp_path, offer(sport, 'points', 0.5, played['start']), proof(played), 'over',
+                                         settled_at='2026-12-12T00:00:00+00:00')
+        assert out['status'] in ('win', 'loss')
+
+
+def test_leadG_real_goalie_start_join_reaches_underdog_settlement(tmp_path):
+    """history.nhl_goalie_starts enriches the stored box-score row; settle reads that revision."""
+    body = json.loads((FIX / 'nhl.json').read_text(encoding='utf-8'))
+    rows = history.nhl_box(body, AT)
+    goalies = [r for r in rows if r['context']['role'] == 'goalie']
+    later = '2026-12-11T04:20:00+00:00'
+    summary = {'data': [{'gameId': body['id'], 'playerId': int(g['player_id'].split(':')[-1]),
+                         'gamesStarted': 1 if n == 0 else 0} for n, g in enumerate(goalies)], 'total': len(goalies)}
+    db = tmp_path / 'nhl' / 'history.db'
+    store.append(db, rows)
+    ud = lambda g, at: settle.settle_from_history(tmp_path, offer('nhl', 'saves', 20.5, g['start'], platform='underdog'),
+                                                  proof(g), 'over', settled_at=at)
+    assert ud(goalies[0], '2026-12-11T04:00:00+00:00')['reason'] == 'starter_unknown'      # before the start fact exists
+    store.append(db, history.nhl_goalie_starts(rows, summary, later))
+    assert ud(goalies[0], '2026-12-11T05:00:00+00:00')['status'] in ('win', 'loss', 'push')
+    if len(goalies) > 1 and goalies[1]['stats'].get('minutes'):
+        assert ud(goalies[1], '2026-12-11T05:00:00+00:00')['status'] == 'void'

@@ -1,9 +1,11 @@
-# NS-REL-1 — frozen evaluation protocol for the seven hidden new sports (2026-12-11)
+# NS-REL-2 — frozen evaluation protocol for the seven hidden new sports (2026-12-11)
 
 Machine-readable source of truth: `gradecore/new_sports_protocol.py` `PROTOCOL_DOC`.
-Its canonical-JSON sha256 is **`97ff4871579d071d827d26d9e9fce083d3cc232c20b7c13970899c5822d4ada7`**
+Its canonical-JSON sha256 is **`3a5f8b70f7df7e0a7615cc2b165071f3057bb062d9030dbb3c195573208a52b3`**
 (pinned in `gradecore/tests/test_new_sports_policy_1211.py`). This text explains the dict; where they differ, the dict wins.
 Frozen before any forward ns-base-2 forecast is scored. Any change is a new protocol id with a new registration.
+Supersedes NS-REL-1 (sha `37e09cd6…` for ns-base-1, then `97ff4871…` for ns-base-2 at commit 9835783e), replaced
+before anything was scored; no artifact naming NS-REL-1 is accepted.
 
 ## Model under evaluation
 
@@ -64,7 +66,7 @@ sport x platform x payout variant x stat x scope. Never pooled; each is evaluate
 
 ## Gate wiring
 
-A cohort passes only through a release-evaluation artifact (`ns-release-eval-1`) that names `NS-REL-1` with the sha256
+A cohort passes only through a release-evaluation artifact (`ns-release-eval-1`) that names `NS-REL-2` with the sha256
 above, is digest-intact, wall-clock, and names exactly one cohort plus `model_version` and `model_artifact_sha256`.
 `gradecore/new_sports_policy.py` loads it from `SCOUT_NEWSPORTS_EVAL_ARTIFACT` and re-derives every rule from the artifact's
 own counts and metrics; a pass flag alone is never trusted, and one passing cohort never unlocks another. Malformed

@@ -1,4 +1,4 @@
-"""S3 gradecore/new_sports_policy.py + S3b gradecore/new_sports_protocol.py: fail closed until a registered NS-REL-1
+"""S3 gradecore/new_sports_policy.py + S3b gradecore/new_sports_protocol.py: fail closed until a registered NS-REL-2
 evaluation of the EXACT cohort (sport, platform, variant, stat, scope, model version, model artifact sha) passes."""
 import hashlib
 import json
@@ -15,7 +15,7 @@ proto = getattr(nsp, "protocol", None)
 MV = "ns-base-2"
 # The frozen protocol's and model's hashes. Changing PROTOCOL_DOC in any way is a NEW protocol: update only with a new
 # registration (and the model hash only with a new MODEL_REGISTRATION commit).
-PINNED_PROTOCOL_SHA256 = "97ff4871579d071d827d26d9e9fce083d3cc232c20b7c13970899c5822d4ada7"
+PINNED_PROTOCOL_SHA256 = "3a5f8b70f7df7e0a7615cc2b165071f3057bb062d9030dbb3c195573208a52b3"
 SHA = "1c9dae34475bab456447676e98306827c0a744f1e6c689394be926c3e8f9dbe8"
 SIDES = ("over", "under")
 COHORT = dict(platform="prizepicks", variant="standard", stat="points", scope="full_game", model_artifact_sha256=SHA)
@@ -37,7 +37,7 @@ def withheld(out):
 def passing_doc(sport="wnba", **cohort_over):
     c = {"sport": sport, "platform": "prizepicks", "variant": "standard", "stat": "points", "scope": "full_game",
          "model_version": MV, "model_artifact_sha256": SHA, **cohort_over}
-    return {"schema": "ns-release-eval-1", "protocol": "NS-REL-1", "protocol_sha256": PINNED_PROTOCOL_SHA256,
+    return {"schema": "ns-release-eval-1", "protocol": "NS-REL-2", "protocol_sha256": PINNED_PROTOCOL_SHA256,
             "now_source": "wall_clock", "kind": "look", "verdict": "eligible_for_owner_review", "cohort": c,
             "counts": {"settled_offers": 320, "events": 64},
             "metrics": {"brier_delta": {"mean": -0.01, "ci95": [-0.02, -0.001]},
@@ -224,7 +224,7 @@ def test_blocker5_codex_reproducer_shapes_fail_closed_without_raising():
 def test_blocker6_a_sport_and_version_artifact_alone_never_authorises(tmp_path, monkeypatch):
     # On 1cce5859 an artifact naming only sport + version (with its protocol registered) authorised EVERY market, period
     # and platform of that sport. Now the cohort must be named exactly, so the bare (sport, version) call is refused.
-    monkeypatch.setattr(nsp, "REGISTERED_PROTOCOLS", {"NS-REL-1": PINNED_PROTOCOL_SHA256})
+    monkeypatch.setattr(nsp, "REGISTERED_PROTOCOLS", {"NS-REL-2": PINNED_PROTOCOL_SHA256})
     doc = passing_doc()
     doc["digest"] = digest(doc)
     assert nsp.artifact_problems(doc, "wnba", MV) != []
