@@ -67,7 +67,7 @@ def check(p, sport, size):
     assert how.count() == 1 and not how.evaluate("d => d.open")
     how.locator("summary").click()
     t = how.inner_text()
-    assert "Scope: " in t and "Pushes are listed apart" in t and "not past closing lines" in t and "Past results are not a model estimate" in t, t
+    assert "Scope: " in t and "Pushes are listed apart" in t and "not past closing lines" in t and "The forecast is shown separately" in t, t
     assert not re.search(r"(may|might|likely|probably|tonight)", t, re.I), t
     if sport == "soccer":
         # a full-match soccer line's history is regulation time (record.history.scope_label): the legend and the scope say so

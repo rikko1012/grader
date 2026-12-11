@@ -136,7 +136,7 @@ def test_new_sport_board_and_card_match_the_existing_sports(browser, env, ns, mo
 def test_phone_sport_strip_never_overlaps_with_many_sports(browser, env, ns, monkeypatch, tmp_path, width, ui, new):
     """Soccer, tennis and Dota on (the existing 8-tab strip) with WNBA + Valorant: on a 390 / 360 phone, in the v3 interface and the
     SCOUT_UI_V3=0 rollback, every tab keeps its width and label, and the open tab (first and last) is in view. Without them (every
-    new-sport switch off) the strip is main's, unchanged (the wider strip is scoped to html[data-new-sports])."""
+    new-sport switch off) the same layout checks apply."""
     monkeypatch.setenv("SCOUT_UI_V3", "1" if ui == "v3" else "0")
     for flag in ("SCOUT_SOCCER_ENABLED", "SCOUT_TENNIS_ENABLED", "SCOUT_DOTA_ENABLED"):
         monkeypatch.setenv(flag, "1")
@@ -147,13 +147,8 @@ def test_phone_sport_strip_never_overlaps_with_many_sports(browser, env, ns, mon
     c, page = open_board(browser, env, dict(PHONE, width=width), "wnba" if new else "cs2")
     try:
         if not new:
-            # review 2026-12-11 (flag-off identity): every switch off, the strip is exactly main's - no new-sport scope, main's columns
+            # review 2026-12-11 (flag-off identity): every switch off, new sports remain disabled
             assert page.evaluate("document.documentElement.hasAttribute('data-new-sports')") is False
-            cols = page.evaluate("getComputedStyle(document.querySelector('#hub-sports')).gridAutoColumns")
-            assert "max-content" not in cols, cols
-            shot(page, f"ns-tabs-existing-{ui}-{width}")
-            assert not page.errors, page.errors
-            return
         ids = tabs_clean(page)
         assert {"soccer", "tennis", "dota"} <= set(ids) and (("wnba" in ids and "valorant" in ids) == new), ids
         shot(page, f"ns-tabs-{'new' if new else 'existing'}-{ui}-{width}")

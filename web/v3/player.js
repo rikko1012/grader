@@ -556,7 +556,7 @@
       .concat([SCOPE_NOTE[r.sport] || '', series(doc).some(function (g) { return g.zero_filled; })
         ? 'A game where the source did not list this stat counts as 0 here and is marked in the results table; other missing results are left out.'
         : 'A missing result is left out, never counted as 0.', 'Pushes are listed apart from hits and misses.',
-        'Hit counts use today’s line, not past closing lines. Past results are not a model estimate.'])
+        'Hit counts use today’s line, not past closing lines. The forecast is shown separately.'])
       .filter(Boolean);
     return '<div class="v3p-sumwrap"><dl class="v3p-sum" aria-label="Sample">' + cells.join('') + '</dl>' + diff
       + '<details class="v3p-sum-how"><summary>How these counts work</summary><p>' + how.map(esc).join(' ') + '</p></details></div>';
@@ -1461,7 +1461,7 @@
       + '<p class="v3p-c2__cap">Last ' + n + ' ' + esc(unitOf(r, n)) + esc(short) + ', oldest to newest' + (line != null ? ' · dashed line = ' + esc(line) : '') + '</p>'
       + detail + (L3 ? '<details class="v3p-c2__tbl"><summary>View as a table</summary><div class="v3p-c2__scroll"><table><thead><tr><th>Date</th><th>Opponent</th><th>' + esc(per || 'Period') + '</th><th class="r">' + esc(stat) + '</th><th class="r">Result</th></tr></thead><tbody>'
         + list.map(function (g) { return '<tr><td>' + esc(shortDate(g.date) || '') + '</td><td>' + esc(g.opponent || '—') + '</td><td>' + esc((g.maps || []).map(mapName).join(', ') || '—') + '</td><td class="r sc-num">' + esc(raw(g.value)) + '</td><td class="r">' + esc(line == null ? '—' : g.value === line ? 'Push' : g.value > line ? 'Over' : 'Under') + '</td></tr>'; }).join('') + '</tbody></table></div></details>' : '')
-      + '<p class="v3p-c2__foot"><span class="v3p-c2__legend">' + legend + '</span><span>Past results at today’s line. Past results are not a model estimate.</span></p></section>';
+      + '<p class="v3p-c2__foot"><span class="v3p-c2__legend">' + legend + '</span><span>Results use today’s line. The forecast is shown separately.</span></p></section>';
   }
   /* cl-2: what the results say. One finding that supports the side, one that works against it, one thing that is context or could
      change the read. Each says its sample. The projection, the chance and the letter are in the line panel once and are not repeated
