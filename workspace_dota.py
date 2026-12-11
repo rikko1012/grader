@@ -686,17 +686,18 @@ RESULT = {'win': 'hit', 'loss': 'miss', 'void': 'void'}
 
 
 def leg_result(platform, row, ref, series_start=None):
-    """(result or None, actual) of one leg from one result_rows row, by gradecore.dota_settlement (the release check's rules).
+    """(result or None, actual) of one leg from one result_rows row, by gradecore.dota_settlement (the release check's rules),
+    reached through dota_estimates.settlement_status (workspace_dota never imports gradecore).
     A scoped map never played voids the leg on both apps (owner order 2026-12-11; Underdog's own rule, PrizePicks unpublished).
     Every other unknown_rule / unknown / pending answer settles nothing: the leg stays pending."""
-    from gradecore import dota_settlement as ds
+    import dota_estimates                 # the Dota member boundary to gradecore (dota_policy -> dota_settlement)
 
     def ts(v):
         try:
             return datetime.fromisoformat(str(v).replace('Z', '+00:00')) if v else None
         except ValueError:
             return None
-    status, event, _ = ds.status(platform, state=row.get('state'), actual=row.get('actual'), line=ref.get('line'), side=ref.get('side'),
+    status, event, _ = dota_estimates.settlement_status(platform, state=row.get('state'), actual=row.get('actual'), line=ref.get('line'), side=ref.get('side'),
                                  scheduled_start=ts(ref.get('start_utc')), actual_start=ts(series_start),
                                  absent_maps=row.get('absent_maps'), scoped_maps=row.get('scoped_maps'), graded_by=ref.get('graded_by'))
     if status == 'unknown_rule' and event == 'scoped_map_not_played':

@@ -215,3 +215,10 @@ def grade(p_over, p_under, p_push, offered_sides, book, model_version, artifact=
             "letter": letter, "stake_units": gr.stake_units if gr is not None else 0.0,
             "slip_ok": letter is not None, "label": g["label"] if letter is not None else MEMBER_LABEL,
             "reasons": list(gr.reasons) if gr is not None else [], "shared_policy": g["policy"]}
+
+
+def settlement_status(platform, **kw):
+    """dota-grades-on-1211: one Dota slip leg's settlement by the release check's own rules (gradecore.dota_settlement.status,
+    unchanged), so member code reaches it through this policy boundary (dota_estimates) and never imports gradecore core itself."""
+    from . import dota_settlement
+    return dota_settlement.status(platform, **kw)

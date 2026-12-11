@@ -532,3 +532,9 @@ def identity_conflict(est, dltv_id):
 def board_block(est):
     """The small part the board body carries (700 members read it): label and numbers, no reasons, no lane, no inputs."""
     return {k: est[k] for k in ('label', 'explanation', 'chances', 'projection', 'median', 'range80', 'p_push', 'p_void', 'made_at')}
+
+
+def settlement_status(platform, **kw):
+    """Dota slip settlement (workspace_dota.leg_result) through this module's one gradecore boundary, gradecore.dota_policy."""
+    from gradecore import dota_policy
+    return dota_policy.settlement_status(platform, **kw)
