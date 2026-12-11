@@ -1,0 +1,41 @@
+name: Read-only LoL inbox storage check
+on:
+  push:
+    branches: [codex/lol-inbox-diagnostic-1211]
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install psycopg2-binary
+      - name: Read storage and inbox counts only
+        env:
+          LOL_HANDOFF_DSN: ${{ secrets.LOL_DB_DSN }}
+        run: |
+          python - <<'PY'
+          import os,json,hashlib
+          import psycopg2
+          from urllib.parse import urlsplit
+          dsn=os.environ['LOL_HANDOFF_DSN']
+          try:
+              c=psycopg2.connect(dsn,connect_timeout=10)
+              c.set_session(readonly=True)
+              with c.cursor() as q:
+                  q.execute('SET LOCAL statement_timeout=15000')
+                  q.execute('SELECT current_database(),pg_database_size(current_database())')
+                  print('database',json.dumps(q.fetchone()))
+                  print('host_fingerprint',hashlib.sha256((urlsplit(dsn).hostname or '').encode()).hexdigest()[:16])
+                  q.execute("SELECT schemaname,relname,pg_total_relation_size(relid) FROM pg_statio_user_tables ORDER BY pg_total_relation_size(relid) DESC LIMIT 10")
+                  print('relations',json.dumps(q.fetchall()))
+                  q.execute("SELECT count(*),count(distinct (tbl,skey)),min(seen_at),max(seen_at) FROM lol_source_inbox")
+                  print('inbox',json.dumps(q.fetchone()))
+              c.close()
+          except Exception as e:
+              print('diagnostic_error',type(e).__name__)
+              raise SystemExit(1)
+          PY
