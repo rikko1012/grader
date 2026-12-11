@@ -4,8 +4,9 @@ import json
 import pathlib
 import urllib.error
 
+import re
+
 import pytest
-import yaml
 
 _root = pathlib.Path(__file__).resolve().parents[1]
 _p = _root / "scripts" / "schedule_keeper.py"
@@ -211,10 +212,11 @@ def test_handoff_bounded_and_reports_stop(monkeypatch):
 
 
 def test_main_loop_plus_handoff_fits_timeout():
-    wf = yaml.safe_load((_root / ".github/workflows/schedule-keeper.yml").read_text())
-    job = wf["jobs"]["keep"]
-    assert job["timeout-minutes"] * 60 >= sk.RUN_S + sk.TICK_S + 20 * 60
-    assert wf["concurrency"]["cancel-in-progress"] is False
+    text = (_root / ".github/workflows/schedule-keeper.yml").read_text()
+    timeout_min = int(re.search(r"timeout-minutes:\s*(\d+)", text).group(1))
+    assert timeout_min * 60 >= sk.RUN_S + sk.TICK_S + 20 * 60
+    assert re.search(r"cancel-in-progress:\s*false", text)
+    assert "actions: write" in text
 
 
 def test_token_never_logged(monkeypatch, capsys):
