@@ -41,14 +41,14 @@ def source(sport):
 
 def seed(con, today, now):
     for sport in NEW_SPORTS:
-        kinds=('recent','previous','backfill') if sport in DATE_SPORTS else ('recent',)
+        kinds=('recent','previous','backfill','entities','priority') if sport in DATE_SPORTS else ('recent','archive','entities')
         for kind in kinds:
             day=today-timedelta(days=1 if kind=='previous' else 2 if kind=='backfill' else 0)
             con.execute('INSERT OR IGNORE INTO jobs(sport,kind,day,due) VALUES(?,?,?,?)',
                         (sport,kind,str(day),now))
 
 
-def tick(root, *, now=None, collector=collect):
+def tick(root, *, now=None, collector=collect, archive_collector=None, entity_collector=None, priority_collector=None):
     """Persistent single-writer lease, automatic retry, no deletes of player data.
 
     The parent scheduler's 180 s kill is shorter than the 240 s lease. A killed
@@ -73,7 +73,17 @@ def tick(root, *, now=None, collector=collect):
         sport,kind=job['sport'],job['kind']
         day=today if kind=='recent' else today-timedelta(days=1) if kind=='previous' else datetime.fromisoformat(job['day']).date()
         try:
-            report=collector(sport,day,root,max_details=4)
+            if kind=='priority':
+                from .priority import batch
+                report=(priority_collector or batch)(sport,today,root,max_details=4)
+            elif kind=='archive':
+                from .archive import batch
+                report=(archive_collector or batch)(sport,today,root,max_details=4)
+            elif kind=='entities':
+                from .discover import batch
+                report=(entity_collector or batch)(sport,today,root,max_details=4)
+            else:
+                report=collector(sport,day,root,max_details=4)
             if not isinstance(report,dict) or 'cycle_complete' not in report:
                 raise ValueError('collector did not report coverage progress')
         except Exception as exc:
@@ -103,7 +113,8 @@ def tick(root, *, now=None, collector=collect):
             if kind=='backfill' and complete:
                 day-=timedelta(days=1)
                 if day<today-timedelta(days=365):day=today-timedelta(days=2)
-            interval=300 if not complete or kind=='backfill' else 900 if kind=='recent' else 1800
+            interval=300 if not complete or kind in ('backfill','archive') else 900 if kind in ('recent','entities') else 1800
+            if kind=='archive' and report.get('year_cycle_complete'):interval=86400
             con.execute('BEGIN IMMEDIATE')
             current=con.execute('SELECT token FROM lease WHERE id=1').fetchone()
             if not current or current['token']!=token:
@@ -117,8 +128,17 @@ def tick(root, *, now=None, collector=collect):
 def main():
     from ..config import DATA_DIR
     p=argparse.ArgumentParser();p.add_argument('--root',type=Path,default=DATA_DIR/'new_sports')
+    p.add_argument('--batches',type=int,default=6)
     args=p.parse_args()
-    print(json.dumps(tick(args.root),sort_keys=True))
+    if not 1<=args.batches<=6:p.error('batches must be 1..6')
+    # Amortize scheduler startup without one long uncheckpointed backfill. Each
+    # tick retains its own durable progress and lease. Never start another batch
+    # after 90 s; the parent hard timeout remains 180 s for a slow final request.
+    started=time.monotonic()
+    for _ in range(args.batches):
+        if time.monotonic()-started>=90:break
+        result=tick(args.root);print(json.dumps(result,sort_keys=True),flush=True)
+        if result.get('status') in ('idle','busy','lease_lost'):break
 
 
 def status(root, *, now=None):
@@ -137,7 +157,7 @@ def status(root, *, now=None):
                 r['state']='retrying' if r['last_error'] else 'never_completed' if r['last_success'] is None else 'coverage_gaps' if (r['report'] or {}).get('errors') else 'overdue' if r['overdue_s']>3600 else 'scheduled'
                 jobs.append(r)
             return {'state':'attention' if any(r['state']!='scheduled' for r in jobs) else 'scheduled',
-                    'jobs':jobs,'history_only':True,'esports_archive_backfill':'not_connected'}
+                    'jobs':jobs,'history_only':True,'esports_archive_backfill':'scheduled'}
     except (sqlite3.Error,ValueError):
         return {'state':'unavailable','jobs':[]}
 

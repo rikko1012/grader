@@ -39,7 +39,7 @@ class Client:
         return b''.join(parts).decode('utf-8')
 
 
-def targets(sport, day, client):
+def targets(sport, day, client, page=1):
     """Yield completed detail targets. IDs come from returned indexes, never names."""
     if sport in ESPN:
         base='https://site.api.espn.com/apis/site/v2/sports/'+ESPN[sport]
@@ -58,7 +58,7 @@ def targets(sport, day, client):
         return [(f'https://api-web.nhle.com/v1/gamecenter/{e["id"]}/boxscore',e) for e in d.get('games',[]) if e.get('gameState') in ('FINAL','OFF')]
     if sport=='valorant':
         from bs4 import BeautifulSoup
-        s=BeautifulSoup(client.get('https://www.vlr.gg/matches/results'),'html.parser')
+        s=BeautifulSoup(client.get('https://www.vlr.gg/matches/results'+(f'/?page={int(page)}' if page!=1 else '')),'html.parser')
         out={}
         for a in s.select('a.match-item[href]'):
             href=a['href'];mid=href.split('/')[1]
@@ -81,20 +81,23 @@ def targets(sport, day, client):
     raise ValueError('unsupported sport')
 
 
-def collect(sport, day, root, max_details=8, client=None):
+def collect(sport, day, root, max_details=8, client=None, *, target_list=None, cursor_name=None):
     if sport not in NEW_SPORTS or not 1<=max_details<=8:
         raise ValueError('unsupported sport or request budget')
     client=client or Client(max_details+1)
     path=Path(root)/sport/'history.db'
-    todo=targets(sport,day,client)
+    todo=targets(sport,day,client) if target_list is None else target_list
     report={'sport':sport,'date':str(day),'found':len(todo),'fetched':0,'new_rows':0,'errors':[]}
     # Rotate within a day's slate so bounded runs do not starve later games.
     # One cursor per day: alternating current slates and backfill must not reset
     # each other's progress. Recent esports indexes are not historical day APIs.
-    cursor=path.parent/'cursors'/(('recent' if sport in ('cod','valorant') else str(day))+'.json');offset=0
+    name=cursor_name or ('recent' if sport in ('cod','valorant') else str(day))
+    if not all(c.isalnum() or c in '-_' for c in name):raise ValueError('invalid cursor name')
+    cursor=path.parent/'cursors'/(name+'.json');offset=0;newest=None
     if cursor.exists():
-        c=json.loads(cursor.read_text());offset=int(c.get('offset',0))
+        c=json.loads(cursor.read_text());offset=int(c.get('offset',0));newest=c.get('newest_start')
     offset=offset%max(1,len(todo))
+    if offset==0:newest=None
     picked=(todo[offset:]+todo[:offset])[:max_details]
     cursor.parent.mkdir(parents=True,exist_ok=True)
     for url,event in picked:
@@ -106,6 +109,9 @@ def collect(sport, day, root, max_details=8, client=None):
         elif sport=='valorant':rows=history.vlr_match(raw,str(event['id']),at)
         else:rows=history.cod_match(raw,at)
         report['new_rows']+=store.append(path,rows)
+        for row in rows:
+            start=datetime.fromisoformat(row['start'].replace('Z','+00:00')).astimezone(timezone.utc).isoformat()
+            newest=max(newest or start,start)
         source_event=event.get('id',event.get('gamePk'))
         store.coverage(path,source_event,at,len(rows))
         if not rows:
@@ -118,9 +124,10 @@ def collect(sport, day, root, max_details=8, client=None):
         # here; append-only content hashes make a crash before this write harmless.
         next_offset=(offset+report['fetched'])%max(1,len(todo))
         tmp=cursor.with_suffix('.tmp')
-        tmp.write_text(json.dumps({'date':str(day),'offset':next_offset}))
+        tmp.write_text(json.dumps({'date':str(day),'offset':next_offset,'newest_start':newest}))
         tmp.replace(cursor)
     report['cycle_complete']=not todo or offset+report['fetched']>=len(todo)
+    report['newest_start']=newest
     return report
 
 

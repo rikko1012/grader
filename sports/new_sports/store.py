@@ -34,6 +34,7 @@ def open_store(path):
     con.execute('CREATE TABLE IF NOT EXISTS observations (revision TEXT PRIMARY KEY, sport TEXT NOT NULL, player TEXT NOT NULL, event TEXT NOT NULL, scope TEXT NOT NULL, start TEXT NOT NULL, observed TEXT NOT NULL, payload TEXT NOT NULL)')
     con.execute('CREATE INDEX IF NOT EXISTS player_history ON observations(sport,player,start DESC)')
     con.execute('CREATE INDEX IF NOT EXISTS event_history ON observations(sport,event)')
+    con.execute('CREATE INDEX IF NOT EXISTS revision_latest ON observations(sport,player,event,scope,observed DESC)')
     con.execute('CREATE TABLE IF NOT EXISTS coverage (source_event TEXT PRIMARY KEY, checked_at TEXT NOT NULL, player_rows INTEGER NOT NULL, problem TEXT)')
     return con
 
@@ -80,17 +81,27 @@ def append(path, rows, max_mb=512):
         return con.total_changes-before
 
 
-def history(path, sport, player, limit=200):
+def history(path, sport, player, limit=200, *, as_of=None):
     """Latest correction per event/period, bounded; read-only requests do not create a DB."""
     if sport not in NEW_SPORTS or not player.startswith(sport+':'):
         raise ValueError('wrong sport/player')
     limit=max(1,min(500,int(limit)))
     if not Path(path).exists():
         return []
+    cutoff = None
+    if as_of is not None:
+        cutoff = datetime.fromisoformat(str(as_of).replace('Z','+00:00'))
+        if cutoff.tzinfo is None:
+            raise ValueError('as_of requires timezone')
+        cutoff = cutoff.astimezone(timezone.utc).isoformat()
     uri=Path(path).resolve().as_uri()+'?mode=ro'
+    # Filter BEFORE ranking revisions. Otherwise a correction collected tomorrow
+    # could either leak into yesterday's forecast or erase the original input.
+    restriction = ' AND observed<=? AND start<?' if cutoff else ''
+    params = (sport, player, cutoff, cutoff, limit) if cutoff else (sport, player, limit)
     with closing(sqlite3.connect(uri,uri=True,timeout=3)) as con:
         rows=con.execute('''SELECT payload FROM (SELECT payload,start,ROW_NUMBER() OVER
             (PARTITION BY event,scope ORDER BY observed DESC,rowid DESC) AS rn
-            FROM observations WHERE sport=? AND player=?) WHERE rn=1 ORDER BY start DESC LIMIT ?''',
-            (sport,player,limit)).fetchall()
+            FROM observations WHERE sport=? AND player=?''' + restriction +
+            ') WHERE rn=1 ORDER BY start DESC LIMIT ?', params).fetchall()
     return [json.loads(r[0]) for r in rows]

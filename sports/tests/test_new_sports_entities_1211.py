@@ -1,0 +1,69 @@
+import copy
+import json
+from pathlib import Path
+import pytest
+from sports.new_sports import esports_entities as es, entities, esports_discover, identity
+from sports.new_sports.archive import save
+
+FIX=Path(__file__).parent/'fixtures/new_sports_1210'
+AT='2026-12-10T21:00:00+00:00'
+
+
+def test_real_cod_event_roster_and_title():
+    e,p=es.cod((FIX/'cod_upcoming.html').read_text(),AT)
+    assert e['context']['title_id']==15 and e['context']['best_of']==5
+    assert len(p)==8 and all(x['event_id']==e['id'] for x in p)
+    offer={'sport':'cod','player':'CleanX','team':'TOR','opponent':'M8',
+           'start':e['start'],'event_id':'cod:prizepicks:1','player_id':'cod:prizepicks:2'}
+    assert identity.resolve(offer,[e],p,now=AT)['resolved']
+    other={**e,'id':'cod:breakingpoint:999'}
+    assert not identity.resolve(offer,[other],p,now=AT)['resolved']
+
+
+def test_cod_wrong_tournament_roster_does_not_resolve():
+    from bs4 import BeautifulSoup
+    s=BeautifulSoup((FIX/'cod_upcoming.html').read_text(),'html.parser')
+    data=json.loads(s.script.string)
+    for q in data['props']['pageProps']['trpcState']['json']['queries']:
+        q['queryKey'][1]['input']['eventId']=123
+    e,p=es.cod('<script id="__NEXT_DATA__">'+json.dumps(data)+'</script>',AT)
+    assert not p
+
+
+def test_real_valorant_rosters_are_deduped_and_pregame_agents_not_invented():
+    e,p=es.valorant((FIX/'vlr_upcoming.html').read_text(encoding='utf-8'),'795965',AT)
+    assert len(p)==10 and len({x['id'] for x in p})==10
+    assert e['teams'][0]['aliases']==['Murash Gaming','MRG']
+    assert all(x['context']['agents_known'] is False for x in p)
+    assert e['context']['best_of']==3
+
+
+def test_removed_or_live_event_does_not_survive_cached_roster(tmp_path):
+    d=tmp_path/'cod';e,p=es.cod((FIX/'cod_upcoming.html').read_text(),AT)
+    save(d/'upcoming/358257.json',{'event':e,'players':p})
+    save(d/'upcoming/index.json',{'observed_at':AT,'ids':['358257']})
+    assert len(esports_discover.load(d,AT)[0])==1
+    save(d/'upcoming/index.json',{'observed_at':AT,'ids':[]})
+    assert esports_discover.load(d,AT)==([],[])
+
+
+def test_espn_rejects_wrong_roster_and_preserves_actual_roles():
+    body={'team':{'id':'1'},'athletes':[{'items':[{'id':'5','displayName':'Test QB','position':{'abbreviation':'QB'}}]}]}
+    p=entities.roster(body,'cfb','1',AT)
+    assert p[0]['id']=='cfb:espn:5' and p[0]['role']=='QB'
+    with pytest.raises(ValueError):entities.roster(body,'cfb','2',AT)
+
+
+def test_nhl_roster_supplies_full_names_with_same_box_score_id():
+    body={'forwards':[{'id':8484145,'firstName':{'default':'Zach'},'lastName':{'default':'Benson'},'positionCode':'L'}]}
+    p=entities.roster(body,'nhl',7,AT)
+    assert p[0]['id']=='nhl:nhl:8484145' and p[0]['name']=='Zach Benson'
+
+
+def test_mlb_doubleheader_keeps_distinct_game_identity():
+    game={'gamePk':1,'gameDate':'2026-12-11T19:00:00Z','status':{'abstractGameState':'Preview'},
+          'teams':{'home':{'team':{'id':1,'name':'A'}},'away':{'team':{'id':2,'name':'B'}}},'doubleHeader':'Y','gameNumber':1}
+    second={**copy.deepcopy(game),'gamePk':2,'gameNumber':2,'gameDate':'2026-12-12T00:00:00Z'}
+    e=entities.schedule({'dates':[{'games':[game,second]}]},'mlb',AT)
+    assert len({x['id'] for x in e})==2
+    assert [x['context']['game_number'] for x in e]==[1,2]

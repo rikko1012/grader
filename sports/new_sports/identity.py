@@ -1,0 +1,65 @@
+"""Exact identity proof for new sports. No fuzzy name-only join or cross-sport fallback."""
+import unicodedata
+from datetime import datetime,timezone
+
+
+def key(value):
+    # Case/spacing/punctuation normalisation only. Collisions remain ambiguous.
+    return ''.join(c for c in unicodedata.normalize('NFKD',str(value or '')).casefold()
+                   if c.isalnum() and not unicodedata.combining(c))
+
+
+def instant(value):
+    d=datetime.fromisoformat(str(value).replace('Z','+00:00'))
+    if d.tzinfo is None:raise ValueError('identity timestamp requires timezone')
+    return d.astimezone(timezone.utc)
+
+
+def resolve(offer,events,players,*,now,max_age_s=21600,start_tolerance_s=900):
+    """Prove one player on one current team in one upcoming two-team event.
+
+    Every event contains two team objects {id, aliases}. Player records contain
+    {id,name,aliases,team_id,sport,observed_at}. Source namespace IDs are retained.
+    No match is better than silently joining the wrong player or map history.
+    """
+    sport=offer['sport'];at=instant(now);start=instant(offer['start'])
+    if start<=at:
+        return {'resolved':False,'reason':'event_started'}
+    own={key(offer.get('team')),key(offer.get('team_name'))}-{''}
+    opponent=key(offer.get('opponent'))
+    pair={key(v) for v in offer.get('teams',[]) if key(v)}
+    matched=[]
+    for e in events:
+        if e.get('sport')!=sport or not str(e.get('id','')).startswith(sport+':'):continue
+        age=(at-instant(e['observed_at'])).total_seconds()
+        if not 0<=age<=max_age_s or e.get('status')!='scheduled':continue
+        if instant(e['start'])<=at:continue
+        if abs((instant(e['start'])-start).total_seconds())>start_tolerance_s:continue
+        teams=e.get('teams') or []
+        if len(teams)!=2 or teams[0].get('id')==teams[1].get('id'):continue
+        sets=[{key(v) for v in t.get('aliases',[]) if key(v)} for t in teams]
+        for index,team in enumerate(teams):
+            if not own & sets[index]:continue
+            other=1-index
+            if pair:
+                # The book may use GC while the stat feed uses GCU. The player's
+                # own full team label has already matched this side exactly.
+                if len(pair)!=2 or not all(v==key(offer.get('team')) or any(v in s for s in sets) for v in pair) or not pair&sets[other]:continue
+            elif not opponent or opponent not in sets[other]:continue
+            for p in players:
+                if p.get('sport')!=sport or p.get('team_id')!=team['id']:continue
+                if p.get('event_id') and p['event_id']!=e['id']:continue
+                if not str(p.get('id','')).startswith(sport+':'):continue
+                if not 0<=(at-instant(p['observed_at'])).total_seconds()<=max_age_s:continue
+                names={key(p.get('name')),*[key(v) for v in p.get('aliases',[])]}-{''}
+                if key(offer.get('player')) not in names:continue
+                matched.append((e,p,team,teams[other]))
+    distinct={(e['id'],p['id']):(e,p,t,o) for e,p,t,o in matched}
+    if len(distinct)!=1:
+        return {'resolved':False,'reason':'ambiguous_identity' if distinct else 'unverified_player_event_team'}
+    e,p,t,o=next(iter(distinct.values()))
+    return {'resolved':True,'sport':sport,'event_id':e['id'],'player_id':p['id'],
+            'team_id':t['id'],'opponent_id':o['id'],'source_start':e['start'],
+            'role':p.get('role'),'source':e.get('source'),'checked_at':now,
+            'proof':{'event_observed_at':e['observed_at'],'player_observed_at':p['observed_at'],
+                     'provider_event_id':offer['event_id'],'provider_player_id':offer['player_id']}}

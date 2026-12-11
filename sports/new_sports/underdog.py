@@ -1,0 +1,62 @@
+"""Verified college/WNBA Underdog offers in the same exact identity contract."""
+import hashlib
+import json
+from .. import markets,net
+from ..lines import UD_URL,UD_HEADERS
+from .history import number
+from .offers import utc
+
+SPORT_IDS={'cbb':'CBB','cfb':'CFB','wnba':'WNBA'}
+
+
+def fetch(sport):
+    return net.get_json(UD_URL,params={'sport_id':SPORT_IDS[sport]},headers=UD_HEADERS,
+                        timeout=25,tries=1,max_bytes=8_000_000)
+
+
+def parse(body,sport,observed_at):
+    if sport not in SPORT_IDS or not utc(observed_at):raise ValueError('unsupported sport/time')
+    if any(not isinstance(body.get(k),list) for k in ('appearances','games','players','over_under_lines')):
+        raise ValueError('Underdog index schema missing')
+    now=utc(observed_at);apps={str(a['id']):a for a in body['appearances']};players={str(p['id']):p for p in body['players']}
+    games={str(g['id']):g for g in body['games']};rows=[];excluded={}
+    family='football' if sport=='cfb' else 'basketball'
+    def skip(why):excluded[why]=excluded.get(why,0)+1
+    for line in body['over_under_lines']:
+        ou=line.get('over_under') or {};stat=ou.get('appearance_stat') or {}
+        app=apps.get(str(stat.get('appearance_id'))) or {};player=players.get(str(app.get('player_id'))) or {}
+        game=games.get(str(app.get('match_id'))) or {};mk=markets.UD[family].get(stat.get('stat'))
+        if player.get('sport_id')!=SPORT_IDS[sport] or game.get('sport_id')!=SPORT_IDS[sport]:skip('league_mismatch');continue
+        if not mk or app.get('match_type')!='Game' or stat.get('match_type')!='Game' or str(stat.get('match_id'))!=str(app.get('match_id')):
+            skip('unsupported_market_period');continue
+        start=utc(game.get('scheduled_at'));value=number(line.get('stat_value'))
+        if not start or start<=now or game.get('status')!='scheduled' or line.get('status')!='active' or line.get('live_event'):
+            skip('not_pregame');continue
+        if value is None or line.get('line_type')!='balanced' or line.get('non_discounted_stat_value') is not None or ou.get('boost') or ou.get('supercharge_type') or ou.get('category')!='player_prop':
+            skip('not_standard');continue
+        pair=(game.get('abbreviated_title') or '').split(' @ ')
+        full=(game.get('full_team_names_title') or '').split(' @ ')
+        team_ids=[game.get('away_team_id'),game.get('home_team_id')]
+        if len(pair)!=2 or app.get('team_id') not in team_ids or not app.get('team_id'):
+            skip('unverified_team');continue
+        index=team_ids.index(app['team_id']);sides={};invalid=False
+        for option in line.get('options') or []:
+            if option.get('status')!='active':continue
+            side={'higher':'over','lower':'under'}.get(option.get('choice'))
+            mult=number(option.get('payout_multiplier'))
+            if side is None or side in sides or mult is None or mult<=0:invalid=True;break
+            sides[side]={'multiplier':mult,'option_id':option.get('id'),
+                         'display_decimal_price':number(option.get('decimal_price'))}
+        if invalid or not sides:skip('unknown_offered_sides');continue
+        name=' '.join(x for x in (player.get('first_name'),player.get('last_name')) if x)
+        if not name or not line.get('id'):skip('missing_identity');continue
+        row={'sport':sport,'platform':'underdog','offer_id':str(line['id']),
+             'event_id':f'{sport}:underdog:{game["id"]}','player_id':f'{sport}:underdog:{player["id"]}',
+             'player':name,'role':player.get('position_name'),'team':pair[index],
+             'team_name':full[index] if len(full)==2 else pair[index],'teams':pair,'opponent':pair[1-index],
+             'match':game.get('abbreviated_title'),'stat':mk,'label':stat.get('display_stat'),
+             'scope':'full_game','line':value,'variant':'standard','start':start,'sides':sides,
+             'observed_at':now,'source_updated_at':utc(line.get('updated_at')),'identity_status':'provider_only'}
+        row['revision']=hashlib.sha256(json.dumps({k:v for k,v in row.items() if k not in ('observed_at','source_updated_at')},sort_keys=True).encode()).hexdigest()
+        rows.append(row)
+    return {'offers':rows,'excluded':excluded,'received':len(body['over_under_lines'])}

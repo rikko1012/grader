@@ -9,7 +9,7 @@ MARKETS = {
          'rbi':('rbi',),'hits_runs_rbi':('hits','runs','rbi'),'stolen_bases':('stolen_bases',),
          'pitcher_strikeouts':('pitcher_strikeouts',),'pitcher_outs':('pitcher_outs',),
          'earned_runs':('earned_runs',),'hits_allowed':('hits_allowed',),'walks_allowed':('walks_allowed',)},
- 'nhl': {k:(k,) for k in ('goals','assists','points','shots_on_goal','blocked_shots','hits','saves','goals_allowed','penalty_minutes')},
+ 'nhl': {k:(k,) for k in ('goals','assists','points','shots_on_goal','blocked_shots','hits','saves','goals_allowed','penalty_minutes','plus_minus')},
  'valorant': {k:(k,) for k in ('kills','deaths','assists','first_kills','first_deaths')},
  'cod': {k:(k,) for k in ('kills','deaths','assists','damage','hill_time','first_blood_count')},
 }
@@ -19,9 +19,10 @@ for sport in ('wnba','cbb'):
                    'steals':('stl',),'blocks':('blk',),'stocks':('stl','blk'),'turnovers':('tov',)}
 MARKETS['cfb']={k:(k,) for k in ('pass_yds','pass_att','pass_cmp','pass_td','pass_int','rush_yds','rush_att','rec','rec_yds','targets')}
 MARKETS['cfb'].update(rush_rec_yds=('rush_yds','rec_yds'),pass_rush_yds=('pass_yds','rush_yds'))
+MARKETS['cfb'].update({k:(k,) for k in ('rush_td','rec_td','longest_rush','longest_reception','longest_completion','field_goals','extra_points','kicking_points','tackles','solo_tackles','sacks')})
 
 
-def card(rows, sport, player_id, market, line, scope='full_game', positions=None, *, before):
+def card(rows, sport, player_id, market, line, scope='full_game', positions=None, *, before,context_filter=None,known_by=None):
     """A line-specific log, actual denominators and data provenance for the existing card.
 
     before is the prop's start time. Current research can use records collected later
@@ -32,11 +33,15 @@ def card(rows, sport, player_id, market, line, scope='full_game', positions=None
     line = number(line)
     cutoff=datetime.fromisoformat(before.replace('Z','+00:00'))
     if cutoff.tzinfo is None:raise ValueError('timezone required')
+    knowledge = datetime.fromisoformat(known_by.replace('Z','+00:00')) if known_by else None
+    if knowledge is not None and (knowledge.tzinfo is None or knowledge > cutoff):
+        raise ValueError('knowledge cutoff must be timezone-aware and no later than event start')
     # Resolve revisions before filtering stat availability: a correction may remove
     # a previously supplied stat. Do not resurrect the superseded value.
     revisions={}
     for r in rows:
         if r['sport']!=sport or r['player_id']!=player_id:continue
+        if knowledge is not None and datetime.fromisoformat(r['known_at'].replace('Z','+00:00'))>knowledge:continue
         if datetime.fromisoformat(r['start'].replace('Z','+00:00'))>=cutoff:continue
         key=(r['event_id'],r['scope'])
         old=revisions.get(key)
@@ -44,6 +49,7 @@ def card(rows, sport, player_id, market, line, scope='full_game', positions=None
             revisions[key]=r
     selected=[]
     for r in revisions.values():
+        if any(r.get('context',{}).get(k)!=v for k,v in (context_filter or {}).items()):continue
         vals=[r['stats'].get(k) for k in MARKETS[sport][market]]
         if any(number(v) is None for v in vals):continue
         selected.append({**r,'stats':{**r['stats'],'_target':sum(vals)}})
@@ -67,4 +73,5 @@ def card(rows, sport, player_id, market, line, scope='full_game', positions=None
             'games':games[:200],'windows':{f'l{n}':tally(n) for n in (5,10,20)},
             'average':mean(values) if values else None,'median':median(values) if values else None,
             'context_panels':list(CATALOG[sport].card),'history_through':games[0]['start'] if games else None,
+            'history_filter':context_filter or {},
             'probability':None,'grade':None,'basis':'past results at the selected line'}

@@ -20,8 +20,8 @@ def test_automatic_restarts_continue_history_and_do_not_lose_queue(tmp_path):
     assert a['kind']=='backfill' and a['date']=='2026-12-09'
     with automatic.connect(tmp_path) as con:
         assert con.execute('SELECT day FROM jobs WHERE sport=? AND kind=?',(a['sport'],a['kind'])).fetchone()[0]=='2026-12-08'
-        assert con.execute('SELECT COUNT(*) FROM jobs').fetchone()[0]==17
-    b=automatic.tick(tmp_path,now=NOW,collector=success)
+        assert con.execute('SELECT COUNT(*) FROM jobs').fetchone()[0]==31
+    b=automatic.tick(tmp_path,now=NOW,collector=success,entity_collector=success)
     assert (a['sport'],a['kind'])!=(b['sport'],b['kind'])
 
 
@@ -46,7 +46,7 @@ def test_rate_limit_is_persistent_shared_source_hold_not_busy_retry(tmp_path):
     a=automatic.tick(tmp_path,now=NOW,collector=blocked)
     assert a['status']=='retry_scheduled' and a['retry_at']==NOW+7200
     assert 'secret' not in json.dumps(a)
-    b=automatic.tick(tmp_path,now=NOW+1,collector=success)
+    b=automatic.tick(tmp_path,now=NOW+1,collector=success,archive_collector=success)
     assert b['sport'] not in ('wnba','cbb','cfb')
     with automatic.connect(tmp_path) as con:
         assert con.execute("SELECT until FROM source_holds WHERE source='espn'").fetchone()[0]==NOW+7200

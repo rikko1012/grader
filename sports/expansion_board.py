@@ -189,11 +189,9 @@ def fit(rows, limit=SNAPSHOT_BYTES):
     return [r for i, r in enumerate(rows) if i not in drop]
 
 
-def save(sport, rows, sources, observed_at, directory=None, game_odds=None):
-    directory = Path(directory) if directory else root(sport)
-    game_odds=game_odds or []
-    if any(r.get("sport") != sport for r in rows+game_odds):
-        raise ValueError("mixed sport batch refused")
+def ensure_quote_history(directory, sport):
+    """Initialize the shared quote archive contract without publishing a board."""
+    directory = Path(directory)
     directory.mkdir(parents=True, exist_ok=True)
     db = directory / "quotes.db"
     try:
@@ -210,7 +208,15 @@ def save(sport, rows, sources, observed_at, directory=None, game_odds=None):
         finally:
             con.close()
     except sqlite3.Error:
-        pass        # a locked / damaged quote history never stops the board; record_quote_history records the error
+        pass        # record_quote_history records the database failure
+
+
+def save(sport, rows, sources, observed_at, directory=None, game_odds=None):
+    directory = Path(directory) if directory else root(sport)
+    game_odds=game_odds or []
+    if any(r.get("sport") != sport for r in rows+game_odds):
+        raise ValueError("mixed sport batch refused")
+    ensure_quote_history(directory, sport)
     history_rows = rows+[dict(r,platform='odds:'+r['platform']) for r in game_odds]
     rows = fit(rows, SNAPSHOT_BYTES - len(json.dumps(game_odds, separators=(",", ":"))))
     snapshot = {"sport": sport, "built_at": observed_at, "sources": sources, "offers": rows,
@@ -314,7 +320,7 @@ def record_quote_history(directory, history_rows, observed_at, now=None, budget_
     try:
         t = time.time()
         pressed = live > 0.6 * cap or out["state"] == "paused_at_cap"
-        due = arch.get("pending") or t - float(arch.get("ran_at_epoch") or 0) >= (300 if pressed else QUOTE_ARCHIVE_EVERY_S)
+        due = arch.get("pending") or t - float(arch.get("ran_at_epoch") or 0) >= (300 if pressed or arch.get("error") else QUOTE_ARCHIVE_EVERY_S)
         if due:
             arch = archive_quotes(directory, {(r['platform'], r['offer_id']) for r in history_rows},
                                   now=now, budget_s=QUOTE_ARCHIVE_BUDGET_S if budget_s is None else budget_s,

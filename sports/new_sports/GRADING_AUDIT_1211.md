@@ -1,0 +1,70 @@
+# Grading expansion and existing-model audit — 2026-12-11
+
+Status: implementation and evidence inventory, not a completed accuracy audit or
+release approval. Based on this branch's code; latest main must be integrated and
+the runtime flags/artifact hashes checked before claims about production behavior.
+Rocket League is excluded by the owner. No new member sport is enabled here.
+
+## What actually computes predictions
+
+| Sport | Inspected implementation | What must be verified or built |
+| --- | --- | --- |
+| CS2 | `grader.py:grade_leg` — rounds, KPR/HS, map and opponent adjustments; fitted-performance path is conditional | Record which path/artifact ran; test exposure and player-rate errors separately, preserve veto/map positions, do not add role multipliers without evidence. |
+| LoL | `lol/center/forecast.py:forecast_one` — player/team/opponent history, role, team-win estimate, fitted factor adjustment and optional simulation | Verify selected model and patch/league/roster populations; distinguish predraft champion mixtures from confirmed draft; exact guaranteed-map identity. |
+| Dota | `dota_projection_candidate.py:project` — existing fitted distribution and team layer, ten-player roster, position checks, explicitly predraft features | Verify live promotion/capture state separately; opposing lanes, support rotations and hero uncertainty must use facts available before prediction. Fantasy rules require their own verified contract. |
+| NBA | `sports/model/forward.py`, `model.py`, `nba8.py` — opportunity/rate models plus separately fitted component distributions | Audit actual role/minutes inputs versus archived pregame reports. NBA8 history currently converts missing components to zero: investigate upstream semantics before changing. Do not claim the candidate role recorders already improve the live model. |
+| NFL | Same forward path; `model.py` SPEC and separate `nflv2.py` challenger | Starter/depth-chart changes need predictive inputs, not merely withheld grades. Separate passing/rushing/receiving opportunity from efficiency; distinguish live artifacts from shadow candidates. |
+| Soccer | `expansion_forecasts.py:fit` — exact-history count distribution, position priors and separately dispatched component models | The inspected ordinary count path is chiefly historical counts, not a full minutes × tactical-opportunity model. Build/test minutes, confirmed lineup and opponent possession effects; a research panel is not proof of use. |
+| Tennis | `expansion_forecasts.py:fit` — surface/format selection and finite-score history distributions with optional population shrink | The inspected ordinary path does not implement a serve/return matchup simulation. Test opponent return, service opportunities, surface and format jointly; do not infer accuracy from shrinkage alone. |
+| WNBA | New history, identity, offers and pregame capture | Fit league-specific minutes/usage/rates, lineup changes and opponent possessions. NBA artifacts cannot be reused as validated WNBA models. |
+| CBB | New history, identity, offers and pregame capture | College rotations, conference strength, transfers and neutral venues; train only on prior seasons/games with proper availability evidence. |
+| CFB | New history, identity, offers and pregame capture | QB rotation, snaps/routes/carries, tempo, opponent strength, weather and conference/transfer shifts. NFL artifacts are not validation. |
+| MLB | Official schedule/box-score and roster adapters | Separate hitter PA/batting-order and pitcher batters-faced/leash models; platoon, pitch mix, park/weather and bullpen. Verify current market/odds collection. |
+| NHL | Official schedule/box-score and roster adapters | Separate skater EV/PP time and goalie shot workload; line/PP assignment, opponent suppression, expected goalie and score effects. |
+| Valorant | VLR map results and event-specific roster identities | Map/agent/role-specific rounds × rates, attack/defense, entry opportunities, opponent and patch. VLR/THESPIKE availability and source agreement still need full coverage checks. |
+| CoD | Breaking Point title/mode/map results and event-specific roster identities | Different exposure models for respawn minutes and Search rounds; title isolation, actual map order, role and opponent. Unverified player aliases and absent event rosters must remain unresolved. |
+
+## Repairs and evidence in this branch
+
+- Added point-in-time history reads that select the latest revision **available at
+  forecast time**, not today's latest correction. Tests cover correction replay,
+  newly backfilled old matches and timezone/future-cutoff refusal.
+- Added `gradecore/projection_study.py`, a shared paired evaluation contract for
+  all sports. It rejects late fitting, future inputs, duplicate offer captures,
+  changing model versions and invalid values. It reports projection MAE/bias and
+  point-side diagnostics separately, keeps voids/equal outcomes separate, and
+  resamples whole events with bounded memory.
+- Identical player projections repeated across books/alternate lines are not
+  counted as extra projection observations. Side diagnostics remain explicitly
+  offer-level diagnostics, not a claimed public pick record or betting return.
+- This evaluator never releases a model. Probability calibration, distribution
+  quality and platform payout/settlement validation are additional requirements.
+- New source/identity/automation/evaluation focused suite: 95 passed at this step.
+  Full sports suite remains in progress and has failures to investigate. No
+  assertion of complete regression success, deployment or improved accuracy.
+
+## Required evidence before model promotion
+
+1. Inventory inputs with source time, first observed time, exact identity and
+   whether each is a predictor, research-only context or missing.
+2. Freeze model/artifact, feature candidates, cohort exclusions, primary metric,
+   comparison baseline and test windows before examining test outcomes. Historical
+   replay from newly collected data is development evidence, not a frozen forward test.
+3. Fit exposure and efficiency separately where appropriate. Test factor groups
+   and their interactions on chronological development splits; avoid hand-picked
+   percentage boosts and selection based on the final holdout.
+4. Evaluate paired forecasts on the same offered lines and match cohorts, with
+   missing-forecast coverage reported. Report MAE/bias, distribution score,
+   calibration, Over/Under results, exact payouts and event-clustered intervals.
+   Do not enforce a balanced side ratio or a minimum attractive probability.
+5. Distinguish genuine role shifts, cold starts, transfers, changed formats and
+   missing stats from ordinary high/low projections. Never substitute missing
+   inputs with zero unless the source's stat contract proves zero.
+6. Preserve forecast receipts and append corrections. Settlement follows each
+   platform's verified participation, push, void, overtime and map rules.
+7. Automatic learning creates a versioned challenger and evaluates it. A settled
+   game does not automatically authorize new coefficients or grade policies.
+8. Run final combined regression/CI, memory/load checks and member journeys; then
+   verify actual deployed artifacts and several autonomous data cycles.
+
+No empirical projection improvement has yet been established by this branch.

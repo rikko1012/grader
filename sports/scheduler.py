@@ -587,6 +587,14 @@ def default_jobs():
             argv=_py("-m", "sports.new_sports.automatic"), every_s=60,
             timeout_s=180, flag="SCOUT_NEW_SPORTS_HISTORY", cap_mb=100,
             cls=LIGHT, prio=7, locks=("new-sports-history",))
+        J["new-sports-quotes"] = dict(
+            argv=_py("-m", "sports.new_sports.quotes"), every_s=20,
+            timeout_s=60, flag="SCOUT_NEW_SPORTS_HISTORY", cap_mb=80,
+            cls=LIGHT, prio=5, locks=("new-sports-quotes",))
+        J["new-sports-underdog"] = dict(
+            argv=_py("-m", "sports.new_sports.quotes", "--platform", "underdog"), every_s=60,
+            timeout_s=60, flag="SCOUT_NEW_SPORTS_HISTORY", cap_mb=80,
+            cls=LIGHT, prio=5, locks=("new-sports-quotes",))
     scale, two = cap_scale(), max_heavy() >= 2
     for name, spec in J.items():
         key = "SPORTS_JOB_" + name.upper().replace("-", "_")

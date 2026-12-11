@@ -73,7 +73,8 @@ def nhl_box(body, observed_at):
     out = []
     mapping = {'goals':'goals','assists':'assists','points':'points','sog':'shots_on_goal','hits':'hits',
                'blockedShots':'blocked_shots','pim':'penalty_minutes','saves':'saves',
-               'goalsAgainst':'goals_allowed','shotsAgainst':'shots_against','powerPlayGoals':'pp_goals'}
+               'goalsAgainst':'goals_allowed','shotsAgainst':'shots_against','powerPlayGoals':'pp_goals',
+               'plusMinus':'plus_minus','shifts':'shifts','giveaways':'giveaways','takeaways':'takeaways'}
     for side, other in (('homeTeam','awayTeam'),('awayTeam','homeTeam')):
         for group, players in body.get('playerByGameStats', {}).get(side, {}).items():
             if group not in ('forwards','defense','goalies'):
@@ -101,19 +102,47 @@ def espn_box(body, sport, observed_at):
     comp = body['header']['competitions'][0]
     teams = [x.get('team',{}).get('abbreviation') for x in comp.get('competitors',[])]
     out = []
-    explicit = {}
+    explicit = {};details={}
     for team in body.get('boxscore',{}).get('players',[]):
         for group in team.get('statistics',[]):
             cols = group.get('keys') or group.get('names') or group.get('labels') or []
             for athlete in group.get('athletes',[]):
+                person=athlete.get('athlete',{});pid=person.get('id')
+                details[pid]={'position':(person.get('position') or {}).get('abbreviation'),
+                              'starter':athlete.get('starter'),'ejected':athlete.get('ejected'),
+                              'headshot':(person.get('headshot') or {}).get('href')}
                 explicit.setdefault(athlete.get('athlete',{}).get('id'),{}).update(
                     markets.espn_parts(cols,athlete.get('stats'),group.get('name')))
+                if sport in ('cbb','wnba'):
+                    values=dict(zip(cols,athlete.get('stats') or []));extra={}
+                    for src,made,attempt in [('fieldGoalsMade-fieldGoalsAttempted','fgm','fga'),
+                                             ('freeThrowsMade-freeThrowsAttempted','ftm','fta')]:
+                        value=str(values.get(src,''))
+                        if re.fullmatch(r'\d+-\d+',value):extra[made],extra[attempt]=map(float,value.split('-'))
+                    for src,dest in [('offensiveRebounds','oreb'),('defensiveRebounds','dreb'),('fouls','fouls'),('plusMinus','plus_minus')]:
+                        if number(values.get(src)) is not None:extra[dest]=number(values[src])
+                    explicit[pid].update(extra)
+                if sport=='cfb':
+                    values=dict(zip(cols,athlete.get('stats') or []))
+                    extra={}
+                    mapping={'rushingTouchdowns':'rush_td','receivingTouchdowns':'rec_td',
+                             'longRushing':'longest_rush','longReception':'longest_reception',
+                             'longPassing':'longest_completion','totalKickingPoints':'kicking_points',
+                             'fumblesLost':'fumbles_lost','totalTackles':'tackles','soloTackles':'solo_tackles',
+                             'sacks':'sacks','tacklesForLoss':'tackles_for_loss'}
+                    for src,dest in mapping.items():
+                        if number(values.get(src)) is not None:extra[dest]=number(values[src])
+                    for src,dest in [('fieldGoalsMade/fieldGoalAttempts','field_goals'),('extraPointsMade/extraPointAttempts','extra_points')]:
+                        val=str(values.get(src,''))
+                        if re.fullmatch(r'\d+/\d+',val):extra[dest]=float(val.split('/')[0])
+                    explicit[athlete['athlete']['id']].update(extra)
     for players in parsed['players'].values():
         for p in players:
             if not p['played'] or not explicit.get(p['id']):
                 continue
             out.append(_row(sport,'espn',comp['id'],p['id'],p['name'],p['team'],
-                next((x for x in teams if x != p['team']),None),parsed['start'],observed_at,explicit.get(p['id'],{}),completed=True))
+                next((x for x in teams if x != p['team']),None),parsed['start'],observed_at,explicit.get(p['id'],{}),
+                completed=True,**details.get(p['id'],{})))
     return out
 
 
@@ -209,6 +238,7 @@ def cod_match(html, observed_at):
                 opponent,match['datetime'],observed_at,stats,scope=f'map{pos}',map_position=pos,
                 map_id=game['map_id'],map_name=game.get('maps',{}).get('name'),mode=mode,
                 mode_id=game.get('mode_id'),season=p.get('season_id'),event_type=p.get('event_type'),
+                title_id=((match.get('events') or {}).get('seasons') or {}).get('title_id'),
                 best_of=match.get('best_of'),completed=True))
     return out
 
@@ -231,5 +261,7 @@ def selected_series(rows, player_id, positions, stat):
         if any(number(x) is None for x in values):
             continue
         out.append(dict(event_id=event,start=maps[0]['start'],value=sum(values),positions=list(positions),
-                        known_at=max(m['known_at'] for m in maps),maps=[m['context'].get('map_name') for m in maps]))
+                        known_at=max(m['known_at'] for m in maps),maps=[m['context'].get('map_name') for m in maps],
+                        opponent=maps[0].get('opponent'),
+                        context={'map_contexts':[m['context'] for m in maps]}))
     return sorted(out,key=lambda x:x['start'],reverse=True)

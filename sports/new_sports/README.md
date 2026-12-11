@@ -6,6 +6,12 @@ MLB, NHL, WNBA, college basketball, college football, Valorant and Call of Duty.
 `catalog.py` names candidate factors and card content; it is not proof that those
 inputs exist, improve forecasts, or are included in a released model.
 
+Owner clarification: no new sport may appear on the member Grader until the correct
+data is connected to its exact players/events/markets/periods and the complete
+card, grading and settlement path is verified. Collection does not enable tabs.
+Rocket League is explicitly excluded. CoD sources: Breaking Point and official
+Call of Duty League. Valorant sources: VLR and THESPIKE.
+
 ## Implemented, not deployed
 
 - Seven source parsers tested on real completed-match responses. No absent stats
@@ -17,15 +23,27 @@ inputs exist, improve forecasts, or are included in a released model.
 - A durable history job with a single-writer lease, restart recovery, per-day
   progress, source cooldowns, bounded requests and independent retry state.
 - Real sports: today's finals, yesterday's late finals and rolling one-year
-  backfill/correction sweeps. Valorant/CoD currently refresh recent results only;
-  their archive pagination/backfill remains to be connected.
+  backfill/correction sweeps. Valorant result pagination and CoD event archives
+  now have resumable cursors. Active real-sport teams receive priority backfill.
+- PrizePicks captures for all seven sports and Underdog captures for CBB, CFB
+  and WNBA use isolated snapshots, pacing, offered-side checks and durable quote
+  history. Live Underdog validation so far covers CBB; the other two need live checks.
+- Future schedules and canonical rosters resolve identities without fuzzy guesses.
+  CoD uses the roster from the specific event and isolates game titles. Missing
+  rosters/aliases remain excluded. VLR's actual event time must also be pregame.
+- Immutable pregame event/roster capture and point-in-time history reads preserve
+  original revisions. Backfilled historical games cannot become retroactively
+  available inputs for a past forecast.
+- Private research previews connect quotes to exact historical stat/period rows.
+  They never create grades, member tabs or slip eligibility.
 - Optional existing Render scheduler registration (`SCOUT_NEW_SPORTS_HISTORY=1`),
   existing memory admission, 180-second child timeout, and owner ops alerts.
   Default is off during integration. No workstation or manual trigger is needed
   once deployed/enabled. Disabled leaves the existing job table unchanged.
 
-First real automatic batch: CBB 2026-12-09, 4 of 54 games, 81 new observations.
-Cursor is durable and deliberately reports `cycle_complete=false`.
+Local captured-data evidence: 104 standard PrizePicks CBB lines joined to player
+history; 119 Underdog CBB lines parsed with their actual offered sides. This is
+not full-season coverage, validated projections, or a production deployment.
 
 ## Required before calling the expansion complete
 
@@ -52,8 +70,8 @@ Do not publish new empty tabs or invent missing data to mark this checklist done
 
 ## Commands
 
-`python -m sports.new_sports.automatic --root <persistent-directory>` runs one
-bounded queue batch; the Render scheduler repeats it. The standalone per-sport
+`python -m sports.new_sports.automatic --root <persistent-directory>` runs up to
+six independently checkpointed batches, starting none after 90 seconds; the Render scheduler repeats it. The standalone per-sport
 collector remains available for controlled diagnostics. The automation database
 stores operational state separately from each sport's `history.db`.
 
