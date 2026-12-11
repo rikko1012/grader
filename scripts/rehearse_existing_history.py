@@ -75,18 +75,29 @@ def games_digest(path, league):
             h.update(repr(tuple(r)).encode())
             n += 1
         out[t] = [n, h.hexdigest()[:16]]
+    out["staged_left"] = _staged(con)
     con.close()
     return out
 
 
+def _staged(con):
+    """Packets still pending (staged, not activated) in one target file."""
+    if not con.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'history_handoff_staged'").fetchone():
+        return 0
+    return con.execute("SELECT COUNT(*) FROM history_handoff_staged").fetchone()[0]
+
+
 def sport_digest(exp, sport):
     stores = sorted((Path(exp) / sport).glob("*/canonical.db"))
-    rows, h = 0, hashlib.sha256()
+    rows, h, staged = 0, hashlib.sha256(), 0
     for p in stores:
         n, d = canon_digest(p)
         rows += n
         h.update(f"{p.parent.name}:{n}:{d}".encode())
-    return {"stores": len(stores), "rows": rows, "digest": h.hexdigest()[:16]}
+        con = sqlite3.connect(p.resolve().as_uri() + "?mode=ro", uri=True)
+        staged += _staged(con)
+        con.close()
+    return {"stores": len(stores), "rows": rows, "digest": h.hexdigest()[:16], "staged_left": staged}
 
 
 def copy_runner(artifacts, label, work, name):
