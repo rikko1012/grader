@@ -30,7 +30,10 @@ def append(directory,sport,kind,object_id,value,observed_at):
                              (sport,kind,str(object_id))).fetchone()
         if previous and previous[1]>at:raise ValueError('cannot append a backdated pregame fact')
         if previous and previous[0]==digest:return False
-        if sum(p.stat().st_size for p in (path,Path(str(path)+'-wal')) if p.exists())>MAX_BYTES:
+        # Reserve the incoming payload plus index/WAL overhead while holding the
+        # writer lock. Checking only the old size let a large fact cross the cap.
+        reserved = 3 * (len(payload.encode('utf-8')) + 2048)
+        if sum(p.stat().st_size for p in (path,Path(str(path)+'-wal')) if p.exists()) + reserved > MAX_BYTES:
             raise RuntimeError('pregame capacity reached; archive required')
         con.execute('INSERT INTO facts(sport,kind,object_id,known_at,digest,payload) VALUES(?,?,?,?,?,?)',
                     (sport,kind,str(object_id),at,digest,payload))
