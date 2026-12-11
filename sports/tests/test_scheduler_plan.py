@@ -63,7 +63,9 @@ def test_budget_caps_and_heavy_slots_scale_with_the_plan(monkeypatch):
     monkeypatch.setenv("SPORTS_MEMORY_MB", "2048")
     big = scheduler.default_jobs()
     assert big["ui-snapshots-nba"]["cap_mb"] == big["ui-snapshots-nfl"]["cap_mb"] == 673
-    assert big["ingest-nba"]["cls"] == "heavy" and big["ingest-nba"]["cap_mb"] == 673
+    # sched-launch-1210 (default on): a collector's declared cap is LAUNCH_COLLECTOR_CAP_MB (320; peaks 167-229 MB)
+    assert big["ingest-nba"]["cls"] == "heavy" and big["ingest-nba"]["cap_mb"] == (
+        scheduler.LAUNCH_COLLECTOR_CAP_MB if scheduler.launch_1210_on() else 673)
     assert big["model-forward"]["cls"] == "exclusive" and big["lab"]["cls"] == "exclusive"
     assert scheduler.SERVICE_MB + scheduler.budget_mb(2048) <= 0.75 * 2048
     pair = big["ui-snapshots-nba"]["cap_mb"] + big["ingest-nfl"]["cap_mb"]
@@ -81,7 +83,8 @@ def test_the_owners_saved_standard_env_is_coherent(monkeypatch):
     monkeypatch.setenv("SPORTS_LEAGUES", "nba nfl")
     assert scheduler.budget_mb() == 1200 and scheduler.max_heavy() == 2
     j = scheduler.default_jobs()
-    assert j["ui-snapshots-nba"]["cap_mb"] == j["ingest-nfl"]["cap_mb"] == 540
+    assert j["ui-snapshots-nba"]["cap_mb"] == 540
+    assert j["ingest-nfl"]["cap_mb"] == (scheduler.LAUNCH_COLLECTOR_CAP_MB if scheduler.launch_1210_on() else 540)
     assert j["ui-snapshots-nba"]["cap_mb"] + j["ingest-nfl"]["cap_mb"] + scheduler.LIGHT_RESERVE_MB <= 1200
     monkeypatch.setenv("SPORTS_HEAVY_SLOTS", "1")
     assert scheduler.max_heavy() == 1 and scheduler.default_jobs()["ingest-nba"]["cls"] == "exclusive"
@@ -192,8 +195,10 @@ def test_long_jobs_can_share_the_second_heavy_slot_but_never_a_collector_write(m
     assert not pair(jobs["settle"], jobs["grades-daily"])
     assert jobs["sheets"]["timeout_s"] >= 420
     assert jobs["settle"]["timeout_s"] == 1500
-    assert jobs["prebuilt"]["urgent_after_s"] == 300
-    assert jobs["ingest-nba"]["urgent_after_s"] == jobs["ingest-nfl"]["urgent_after_s"] == 900
+    launch = scheduler.launch_1210_on()     # sched-launch-1210: prebuilt not member-urgent, collectors urgent after 60 s
+    assert jobs["prebuilt"].get("urgent_after_s") == (None if launch else 300)
+    assert jobs["ingest-nba"]["urgent_after_s"] == jobs["ingest-nfl"]["urgent_after_s"] == (
+        scheduler.LAUNCH_URGENT_S if launch else 900)
 
 
 def test_a_collector_gets_one_long_attempt_inside_the_scheduler_kill(monkeypatch):
