@@ -44,6 +44,7 @@ from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
 
+from . import receipt_archive
 from .catalog import NEW_SPORTS
 from .history import number
 from .research import MARKETS
@@ -481,6 +482,10 @@ def record(path, receipt):
         try:
             prev = con.execute("SELECT id,seq,status,payload FROM receipts WHERE offer_key=? ORDER BY seq DESC LIMIT 1",
                                (key,)).fetchone()
+            # read-through (receipt_archive, ns-archive-1): the previous receipt may sit in a sealed segment
+            archived = receipt_archive.latest_archived_receipt(con, path, key)
+            if archived is not None and (prev is None or archived[1] > prev[1]):
+                prev = archived
             if prev is not None:
                 old = json.loads(prev[3])
                 if instant(old["settled_at"]) > instant(receipt["settled_at"]):
@@ -507,12 +512,7 @@ def record(path, receipt):
 def history_of(path, receipt_or_key):
     """Every receipt of one offered side, oldest first (read only)."""
     key = receipt_or_key if isinstance(receipt_or_key, str) else offer_key(receipt_or_key)
-    path = Path(path)
-    if not path.exists():
-        return []
-    with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=3)) as con:
-        return [{**json.loads(p), "id": i} for i, p in
-                con.execute("SELECT id,payload FROM receipts WHERE offer_key=? ORDER BY seq", (key,))]
+    return receipt_archive.settlement_history(path, key)      # live + sealed segments, one live read snapshot
 
 
 def default_path():

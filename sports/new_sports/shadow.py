@@ -25,11 +25,16 @@ directory, no database, no report). When on, one bounded invocation against <roo
               queue_oldest_due / queue_rows so saturation is visible (at 300 per 5-min run the tails saturate near
               ~250k permanently pending rows).
 
-Storage: each store (forecast receipts, settlement receipts, ledger) has its own cap (STORE_CAPS_MB). At ARCHIVE_AT of a
-cap the runner stops writing to that store and reports status 'archive_required' with the store named - before the cap,
-never deleting anything. Plan (not built here): seal the receipt databases into dated segments, write an archive manifest
-(segment sha256, row counts, id ranges), verify a restore of each segment, and only then start a fresh segment; no row
-is deleted before its restore is verified.
+Storage (ns-shadow-2): each store (forecast receipts, settlement receipts, ledger) has its own cap (STORE_CAPS_MB),
+measured on LIVE pages (receipt_archive.live_bytes; freed pages are reused, the files are never VACUUMed). Every run first
+recovers any interrupted rotation (receipt_archive.recover), then, for a store at ROTATE_AT of its cap, seals ONE bounded
+segment of its closed rows (receipt_archive.rotate: seal -> read back and verify every row hash -> delete those rows and
+append the manifest entry in one transaction), inside ARCHIVE_SHARE of the budget and the RSS guard; one segment per run
+is re-hashed against the manifest (round robin) and a mismatch stops the run as storage_corrupt. Readers read through the
+manifest (forecast payloads by rowid, settlement history / previous receipt by side). Pending settlements and unsettled
+forecasts never leave the live store; decided queue rows leave after receipt_archive.QUEUE_DAYS, which ENDS their
+late-correction rechecks (the horizon). At ARCHIVE_AT of a cap the runner still stops writing to that store and reports
+'archive_required' (nothing closed is left to archive, or the disk reserve refused).
 
 Bounded: at most max_offers forecasts and max_settle settlements per run, a wall-time budget (capture may use
 CAPTURE_SHARE of it), an RSS guard checked before every offer, and the store states above. Fail closed per offer and per
@@ -51,8 +56,10 @@ from contextlib import closing
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+from . import receipt_archive
+
 ENV_FLAG = "SCOUT_NEW_SPORTS_SHADOW"
-RUNNER = "ns-shadow-1"
+RUNNER = "ns-shadow-2"                # ns-shadow-1 + sealed-segment archive (decided queue rows end rechecks at QUEUE_DAYS)
 MAX_OFFERS = 400
 MAX_SETTLE = 300
 BUDGET_S = 120.0
@@ -63,6 +70,8 @@ RSS_EVERY = 64                        # cheap pass: the RSS guard is sampled eve
 MAX_RSS_MB = 280.0
 STORE_CAPS_MB = {"forecasts": 512.0, "settlements": 256.0, "ledger": 128.0}
 ARCHIVE_AT = 0.9
+ROTATE_AT = 0.6                       # a store at this share of its cap seals one segment of closed rows per run
+ARCHIVE_SHARE = 0.15                  # the archive step stops at this share of the run budget
 SNAPSHOT_FRESH_S = 1800
 RECAPTURE_MIN_S = 3600
 SETTLE_AFTER_S = 3 * 3600
@@ -123,7 +132,17 @@ def _iso(d):
 
 
 def _size_mb(path):
+    """File bytes on disk (MB): reported only. Capacity decisions use _live_mb."""
     return sum(p.stat().st_size for p in (Path(path), Path(str(path) + "-wal")) if p.exists()) / 1e6
+
+
+def _live_mb(path):
+    try:
+        return receipt_archive.live_bytes(path) / 1e6
+    except sqlite3.DatabaseError as exc:
+        if corrupt(exc):
+            raise StorageCorrupt(f"store size: {exc}") from exc
+        raise
 
 
 def _ledger(path):
@@ -231,7 +250,7 @@ def run(root, *, now=None, env=None, max_offers=MAX_OFFERS, max_settle=MAX_SETTL
     stop = None
 
     def full(store):
-        if _size_mb(paths[store]) >= caps[store] * ARCHIVE_AT:
+        if _live_mb(paths[store]) >= caps[store] * ARCHIVE_AT:
             if store not in archive:
                 archive.append(store)
             return True
@@ -422,8 +441,8 @@ def run(root, *, now=None, env=None, max_offers=MAX_OFFERS, max_settle=MAX_SETTL
                         stl["archive_required"] += 1
                         continue
                     try:
-                        row = con.execute("SELECT payload FROM forecasts WHERE rowid=?", (rowid,)).fetchone()
-                        r = json.loads(row[0]) if row else {}
+                        payload = receipt_archive.forecast_payload(fpath, rowid, con)    # live, else its segment
+                        r = json.loads(payload) if payload else {}
                         offer = (r.get("shadow") or {}).get("offer")
                         decided = False
                         if not isinstance(offer, dict) or not offer.get("sides"):
@@ -448,14 +467,38 @@ def run(root, *, now=None, env=None, max_offers=MAX_OFFERS, max_settle=MAX_SETTL
                         fail(stl, "settle", exc, qkey)
         report["settlements_attempted"] = settled
 
+    def archive_phase():
+        """Recover, seal one segment per store at ROTATE_AT of its cap, re-hash one segment (round robin)."""
+        out = {"recover": receipt_archive.recover(root)}
+        if out["recover"]["missing"]:
+            raise StorageCorrupt("archive: " + ",".join(out["recover"]["missing"])[:200])
+        for store in ("forecasts", "settlements", "ledger"):
+            if not paths[store].exists() or _live_mb(paths[store]) < caps[store] * ROTATE_AT:
+                continue
+            halt = guard(ARCHIVE_SHARE)
+            if halt:
+                out[store] = {"status": f"not_attempted_{halt}"}
+                continue
+            out[store] = receipt_archive.rotate(root, store, now=at)
+        segs = receipt_archive.segments(root)
+        if segs:
+            with closing(_ledger(lpath)) as led:
+                i = int(_cursor(led, "archive_verify", "0")) % len(segs)
+                _set_cursor(led, "archive_verify", i + 1)
+            problems = receipt_archive.verify(root, segment_id=segs[i]["segment_id"])
+            out["verified"] = segs[i]["segment_id"]
+            if problems:
+                raise StorageCorrupt("archive: " + ",".join(problems)[:200])
+        report["archive"] = out
+
     try:
-        for name, phase in (("capture", capture_phase), ("settle", settle_phase)):
+        for name, phase in (("archive", archive_phase), ("capture", capture_phase), ("settle", settle_phase)):
             try:
                 phase()
             except StorageCorrupt:
                 raise
             except Exception as exc:                    # noqa: BLE001 - a broken phase is reported, never a crash
-                fail(cap if name == "capture" else stl, f"phase:{name}", exc, name)
+                fail(stl if name == "settle" else cap, f"phase:{name}", exc, name)
                 report["status"] = "error"
         for store_name in paths:                         # report every store near its cap, whichever phase ran
             full(store_name)
@@ -475,7 +518,8 @@ def run(root, *, now=None, env=None, max_offers=MAX_OFFERS, max_settle=MAX_SETTL
                   elapsed_s=round(clock() - t0, 3), rss_peak_mb=round(peak, 1) if peak else None)
     try:
         report["store_mb"] = {k: round(_size_mb(v), 3) for k, v in paths.items()}
-    except OSError:
+        report["store_live_mb"] = {k: round(_live_mb(v), 3) for k, v in paths.items()}
+    except (OSError, sqlite3.Error, StorageCorrupt):
         pass
     _append_report(root, report)
     return report
