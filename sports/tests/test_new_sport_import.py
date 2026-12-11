@@ -106,3 +106,10 @@ def test_repeat_import_does_not_move_first_available_time(tmp_path):
                          now=datetime(2026,12,20,tzinfo=timezone.utc))
     assert store.history(dst,'mlb','mlb:mlb:7',as_of='2026-12-10T00:00:00Z')==[]
     assert len(store.history(dst,'mlb','mlb:mlb:7',as_of='2026-12-12T00:00:00Z'))==1
+    current=store.history(dst,'mlb','mlb:mlb:7')[0]
+    assert current['known_at']==NOW.isoformat()
+    assert current['source_known_at']=='2026-12-01T12:00:00+00:00'
+    from sports.new_sports.research import card
+    research=card([current],'mlb','mlb:mlb:7','hits',1.5,
+                  before='2026-12-10T12:00:00Z',known_by='2026-12-10T00:00:00Z')
+    assert research['games']==[]

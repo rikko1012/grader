@@ -106,12 +106,25 @@ def history(path, sport, player, limit=200, *, as_of=None):
     restriction = ' AND observed<=? AND start<?' if cutoff else ''
     params = (sport, player, cutoff, cutoff, limit) if cutoff else (sport, player, limit)
     with closing(sqlite3.connect(uri,uri=True,timeout=3)) as con:
-        if cutoff and con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='import_availability'").fetchone():
+        imported = con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='import_availability'").fetchone()
+        availability = ('(SELECT i.imported_at FROM import_availability i WHERE i.revision=observations.revision)'
+                        if imported else 'NULL')
+        if cutoff and imported:
             restriction += (' AND NOT EXISTS (SELECT 1 FROM import_availability i '
                             'WHERE i.revision=observations.revision AND i.imported_at>?)')
             params = (sport, player, cutoff, cutoff, cutoff, limit)
-        rows=con.execute('''SELECT payload FROM (SELECT payload,start,ROW_NUMBER() OVER
+        rows=con.execute('SELECT payload,imported_at FROM (SELECT payload,start,'+availability+''' AS imported_at,ROW_NUMBER() OVER
             (PARTITION BY event,scope ORDER BY observed DESC,rowid DESC) AS rn
             FROM observations WHERE sport=? AND player=?''' + restriction +
             ') WHERE rn=1 ORDER BY start DESC LIMIT ?', params).fetchall()
-    return [json.loads(r[0]) for r in rows]
+    result=[]
+    for payload, imported_at in rows:
+        row=json.loads(payload)
+        if imported_at:
+            # Downstream feature receipts also need effective availability, even
+            # when a caller requests today's history without an as_of cutoff.
+            row['source_known_at']=row['known_at']
+            row['imported_at']=imported_at
+            row['known_at']=max(row['known_at'],imported_at)
+        result.append(row)
+    return result
