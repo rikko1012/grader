@@ -383,7 +383,7 @@ def test_extra_book_copies_carry_no_stake_words_and_the_flag_joins_their_key(ua_
 
 def test_sports_selection_stays_on_the_letter():
     assert slip_quality.STAKE_RULE == {"cs2": "staked", "lol": "letter", "nba": "letter", "nfl": "letter", "soccer": "letter",
-                                       "tennis": "letter"}
+                                       "tennis": "letter", "dota": "letter"}  # dota-grades-on-1211
 
 
 # ------------------------------------------------------------------------------------------------------------- soccer / tennis

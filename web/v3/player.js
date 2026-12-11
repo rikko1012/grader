@@ -1092,10 +1092,11 @@
       };
       if (b) {
         var fin = isFinite(parseFloat(b.textContent));
-        if (L3 && r.sport !== 'dota' && !r.dota_estimate) {
+        var dotaEst = (r.sport === 'dota' || r.dota_estimate) && !(r.scout && r.scout.side);   /* dota-grades-on-1211: a lettered Dota row reads as graded */
+        if (L3 && !dotaEst) {
           lab('v3p-cl', 'Grader estimate', b, true);
           lab('v3p-me', fin ? esc('chance of ' + (word ? word + ' ' : '') + (r.offer.line != null ? r.offer.line : '')) : r.scout && r.scout.chance_withheld ? 'Grader shows no chance on this line.' : '', b, false);
-        } else if (L2 && r.sport !== 'dota' && !r.dota_estimate) {   /* the Dota strip keeps its owner-approved "Model estimate" caption */
+        } else if (L2 && !dotaEst) {   /* the Dota strip keeps its owner-approved "Model estimate" caption */
           lab('v3p-cl', 'Grader chance (model estimate)', b, true);
           lab('v3p-me', fin ? esc((word ? word + ' ' : '') + (r.offer.line != null ? r.offer.line : '')) : r.scout && r.scout.chance_withheld ? 'Grader shows no chance on this line.' : '', b, false);
         } else {
@@ -1725,7 +1726,7 @@
     };
     var body = grp('is-for', 'Supports ' + S, sup) + grp('is-against', 'Works against ' + S, ag) + grp('is-ctx', 'Context', ctx);
     if (!body) return '';
-    var used = num(sc.projection) && line != null && !sc.chance_withheld && r.sport !== 'dota' ? '<p class="v3p-ev3__used"><span class="v3p-tag3 is-g">Used in the grade</span> Projection ' + esc(sc.projection.toFixed(1)) + ' against the ' + esc(line) + ' line. The items above are past results and research.</p>' : '';
+    var used = num(sc.projection) && line != null && !sc.chance_withheld && (r.sport !== 'dota' || sc.side) ? '<p class="v3p-ev3__used"><span class="v3p-tag3 is-g">Used in the grade</span> Projection ' + esc(sc.projection.toFixed(1)) + ' against the ' + esc(line) + ' line. The items above are past results and research.</p>' : '';
     return '<section class="v3p-ev3" aria-label="Evidence"><header><h4>Evidence</h4><p>' + (side ? 'What the record says about ' + esc(S + ' ' + line) + '.' : 'What the record says at this line.') + '</p></header>' + body + used
       + (brief ? '<button type="button" class="v3p-more3" data-v3p-tab="evidence">All evidence and model inputs</button>' : '') + '</section>';
   }
