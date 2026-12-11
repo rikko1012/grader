@@ -491,6 +491,10 @@ def test_phone_rows_keep_the_card_button_and_the_stat_name_beside_a_long_scout_c
         p.wait_for_function("document.querySelector('#hub-sports').textContent.includes('NFL') && !document.querySelector('#hub-sports .h-n-wait')", timeout=30000)
         is_next(p)
         assert p.locator('#hub-table').evaluate("t => t.classList.contains('h-by-player')") is (mode == 'player')
+        # Sport counts can finish before the asynchronous market-edge response
+        # redraws the NBA cells. Measure the long-cell layout only once the
+        # actual fixture cell exists; keep all geometry assertions below.
+        p.wait_for_selector('#hub-rows .h-scout .h-below-alt, #hub-rows .h-scout .h-below', timeout=30000)
         rows = p.evaluate(LONG_SCOUT)
         assert len(rows) >= 10 and any(r['long'] for r in rows), rows          # the fixture has the long rows (NBA research lines)
         for r in rows:

@@ -76,7 +76,13 @@ def test_capacity_does_not_reject_identical_reread_or_delete_history(tmp_path):
     changed=copy.deepcopy(row);changed['stats']['kills']+=1
     changed['known_at']=changed['observed_at']='2026-12-11T06:00:00+00:00'
     with pytest.raises(RuntimeError,match='capacity'):store.append(path,[changed],max_mb=0)
-    assert store.history(path,'valorant',row['player_id'])==[row]
+    returned=store.history(path,'valorant',row['player_id'])
+    assert len(returned)==1
+    with store.open_store(path) as con:
+        revision,payload=con.execute('SELECT revision,payload FROM observations').fetchone()
+    assert returned[0]['_revision']==revision
+    assert {k:v for k,v in returned[0].items() if k!='_revision'}==row
+    assert json.loads(payload)==row  # read metadata never rewrites the saved source
 
 
 def test_seven_history_writers_run_concurrently_without_cross_sport_rows(tmp_path):

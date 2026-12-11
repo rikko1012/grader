@@ -31,7 +31,7 @@ jobs:
       # silently alter the default-branch automation or enable member features.
       - uses: actions/checkout@v4
         with:
-          ref: 2618b1656192b618a648e90507deecadda9d0736
+          ref: 36b1e9770cd9cb62d23bd9218bd5c7e0de2be205
       - name: Isolate collection from every serving database
         run: echo "SPORTS_DATA_DIR=$RUNNER_TEMP/history-$SPORT" >> "$GITHUB_ENV"
       - uses: actions/setup-python@v5
@@ -90,6 +90,16 @@ jobs:
         run: |
           python -m scripts.backfill_integrity --root "$SPORTS_DATA_DIR"
           python -m scripts.upload_sport_history --sport '${{ matrix.sport }}'
+      # existing-history-1211: additive NBA/NFL/soccer/tennis handoff (sports/existing_history_handoff.py). Off unless
+      # the repository variable EXISTING_HISTORY_RELAY is '1'. Activation also needs the pinned checkout above to
+      # include scripts/upload_existing_history.py, and SCOUT_EXISTING_HISTORY_IMPORT=1 on the sports service.
+      - name: Hand off existing-sport history after collection
+        if: always() && steps.restored.outcome == 'success' && vars.EXISTING_HISTORY_RELAY == '1' && contains(fromJSON('["nba","nfl","soccer","tennis"]'), matrix.sport)
+        env:
+          SPORT_HISTORY_COLLECTOR_TOKEN: ${{ secrets.SPORT_HISTORY_COLLECTOR_TOKEN }}
+        run: |
+          python -m scripts.backfill_integrity --root "$SPORTS_DATA_DIR"
+          python -m scripts.upload_existing_history --sport '${{ matrix.sport }}'
       - name: Check databases and record checksums before preserving state
         id: integrity
         if: always() && steps.restored.outcome == 'success'

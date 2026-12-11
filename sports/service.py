@@ -1041,6 +1041,11 @@ class Handler(BaseHTTPRequestHandler):
             from .api_history_handoff import authorized
             if authorized(self.headers):
                 claims = {"sub": "sport-history-collector", "role": "admin"}
+        if u.path == "/api/sports/admin/history/existing" and method in ("GET", "POST") and \
+                os.environ.get("SCOUT_EXISTING_HISTORY_IMPORT") == "1":
+            from .api_existing_history import authorized as existing_authorized
+            if existing_authorized(self.headers):
+                claims = {"sub": "existing-history-collector", "role": "admin"}
         if claims is None and web.public_open(u.path, method):     # PUBLIC_WHEN flag on: no token needed
             claims = {"sub": None, "role": None}
         if claims is None:

@@ -172,3 +172,51 @@ def test_out_of_order_receipt_cannot_skip_uncommitted_packet(tmp_path,monkeypatc
     assert result['rowid']==0 and result['uploaded']==0
     assert not (source.parent/'handoff-cursor.json').exists()
     assert len(records(source))==106
+
+
+@pytest.mark.parametrize('failure_on',['post','poll'])
+def test_sender_recovers_transient_restart_without_skipping(tmp_path,failure_on):
+    import urllib.error
+    from scripts.upload_sport_history import upload
+    source=tmp_path/'new_sports'/'mlb'/'history.db';store.append(source,[row()])
+    directory=tmp_path/'spool';target=tmp_path/'serving';failed=[]
+    def send(body=None,packet_id=None):
+        if body is not None:handoff.flush(body,directory)
+        stage='post' if body is not None else 'poll'
+        if stage==failure_on and not failed:
+            failed.append(stage)
+            raise urllib.error.HTTPError('redacted',503,'restart',{},None)
+        if body is not None:return {'state':'queued'}
+        handoff.drain(directory,target)
+        return handoff.status(packet_id,directory)
+    result=upload(tmp_path,'mlb',send=send,pause=lambda _:None)
+    assert result['state']=='caught_up' and result['uploaded']==1
+    assert len(records(target/'mlb'/'history.db'))==1
+    assert upload(tmp_path,'mlb',send=send)['uploaded']==0
+
+
+def test_sender_outage_expires_without_advancing_cursor(tmp_path,monkeypatch):
+    import urllib.error
+    from scripts import upload_sport_history as sender
+    source=tmp_path/'new_sports'/'mlb'/'history.db';store.append(source,[row()])
+    clock=[0];calls=[]
+    monkeypatch.setattr(sender.time,'monotonic',lambda:clock[0])
+    def send(**kwargs):
+        calls.append(1)
+        raise urllib.error.HTTPError('redacted',503,'restart',{},None)
+    result=sender.upload(tmp_path,'mlb',seconds=9,send=send,
+        pause=lambda seconds:clock.__setitem__(0,clock[0]+seconds))
+    assert result=={'state':'awaiting_commit','uploaded':0,'rowid':0}
+    assert clock[0]==9 and len(calls)==3
+    assert not (source.parent/'handoff-cursor.json').exists()
+    assert len(records(source))==1
+
+
+def test_sender_does_not_retry_bad_credentials(tmp_path):
+    import urllib.error
+    from scripts.upload_sport_history import upload
+    source=tmp_path/'new_sports'/'mlb'/'history.db';store.append(source,[row()])
+    def send(**kwargs):raise urllib.error.HTTPError('redacted',401,'auth',{},None)
+    with pytest.raises(urllib.error.HTTPError):
+        upload(tmp_path,'mlb',send=send,pause=lambda _:pytest.fail('must not retry'))
+    assert not (source.parent/'handoff-cursor.json').exists()

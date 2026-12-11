@@ -2022,8 +2022,9 @@ class GameStore:
     """Bounded reads of the game store (sports/games): starter / played flags and the pickcenter row as of a time. Every read
     is one indexed query; a missing or failing store answers nothing (no fact), never an error."""
 
-    def __init__(self, league):
-        self.league, self.db = league, None
+    def __init__(self, league, as_of=None):
+        # as_of: the build time; a game the history handoff added after it is not read (games/imported.py)
+        self.league, self.db, self.as_of, self._imp = league, None, as_of, None
         try:
             if os.environ.get("SPORTS_DB_DSN") or (config.DATA_DIR / "games.db").exists():
                 from .games import store as game_store
@@ -2031,6 +2032,16 @@ class GameStore:
         except Exception:                               # noqa: BLE001
             self.db = None
         self._pc, self._games = {}, {}
+
+    def _late(self, as_of):
+        """Event ids handed off after as_of (and after the store's own as_of); empty without a handoff ledger. A ledger
+        that cannot be read raises (the callers answer nothing, never a fact that was not yet held)."""
+        from .games import imported
+        if self._imp is None:
+            self._imp = imported.imports(self.db, self.league)
+        if not self._imp:
+            return frozenset()
+        return imported.hidden(self._imp, as_of) | imported.hidden(self._imp, self.as_of)
 
     def close(self):
         try:
@@ -2045,13 +2056,15 @@ class GameStore:
         if self.db is None:
             return []
         try:
+            late = self._late(before)
             return [{"event": r["event_id"], "start": r["start"], "starter": r["starter"], "played": r["played"],
                      "team": r["team_id"]}
                     for r in self.db.all("SELECT p.event_id, p.starter, p.played, p.team_id, g.start FROM sports_game_players p "
                                          "JOIN sports_game_games g ON g.league = p.league AND g.event_id = p.event_id "
                                          "WHERE p.league = ? AND p.athlete_id = ? AND g.start < ? AND g.completed = 1 "
                                          "ORDER BY g.start DESC LIMIT ?",
-                                         (self.league, _espn(pid), before, limit))]
+                                         (self.league, _espn(pid), before, limit + len(late)))
+                    if str(r["event_id"]) not in late][:limit]
         except Exception:                               # noqa: BLE001
             return []
 
@@ -2060,8 +2073,9 @@ class GameStore:
         out = {}
         if self.db is None or not athletes or not events:
             return out
-        ev, ath = sorted(events), sorted(athletes)
         try:
+            late = self._late(None)
+            ev, ath = sorted(e for e in events if str(e) not in late), sorted(athletes)
             for i in range(0, len(ev), 200):
                 part = ev[i:i + 200]
                 for r in self.db.all(f"SELECT event_id, athlete_id, played FROM sports_game_players WHERE league = ? AND "
@@ -2078,8 +2092,9 @@ class GameStore:
         g = None
         if self.db is not None:
             try:
-                g = self.db.one("SELECT home_id, away_id, start FROM sports_game_games WHERE league = ? AND event_id = ?",
-                                (self.league, espn_event))
+                g = None if str(espn_event) in self._late(None) else self.db.one(
+                    "SELECT home_id, away_id, start FROM sports_game_games WHERE league = ? AND event_id = ?",
+                    (self.league, espn_event))
             except Exception:                           # noqa: BLE001
                 g = None
         self._games[espn_event] = g
@@ -2265,7 +2280,7 @@ class BoardPass:
         finally:
             lcon.close()
         if self.keys:
-            self.gs = GameStore(self.league)
+            self.gs = GameStore(self.league, self.now)
             self._load_mates()
         return self
 
