@@ -142,9 +142,13 @@ def _apply_estimates(rows):
     scout.side / p_side / p_over / p_under / grade / units stay None and slip_ok stays False: nothing becomes a pick, a Lean, a
     stake or a slip leg. -> True while the first load runs."""
     import dota_estimates
+    _TL.cold = False
     if not dota_estimates.show_enabled():
         return False
     index, loading = dota_estimates.current()
+    # dota-coldstart-1211: no forecast load has completed since boot (the first one running, or it failed): an empty index is
+    # not an answer about any line, so _hold_cold keeps the rows a forecast would decide off this board (never "No forecast")
+    _TL.cold = not dota_estimates.ready() and (loading or not index)
     for r in rows:
         est = dota_estimates.estimate_for(r, index)
         if est is None:
@@ -164,6 +168,27 @@ def _apply_estimates(rows):
             r['scout']['validation'] = dict(r['scout']['validation'], label=est['label'])   # dw-1211: the estimate's own label
         _pest()[(r['offer']['platform'], r['offer']['offer_id'])] = est
     return loading
+
+
+def _hold_cold(rows, feeds):
+    """dota-coldstart-1211 (transient-failure rule): while no forecast load has completed since boot, a row a forecast would decide
+    (a graded stat, its feed current, no estimate on it) is held off the board instead of reading "No forecast"; its platform's
+    feed reads 'loading' (the first read after a restart). Fantasy / stale rows read as they always do. -> (rows shown, held keys).
+    After the first completed load nothing is held: the board is exactly what it was."""
+    if not getattr(_TL, 'cold', False):
+        return rows, frozenset()
+    import dota_estimates
+    shown, held = [], set()
+    for r in rows:
+        if (dota_estimates.stat_key(r['market']['stat']) is not None and not r.get('stale') and 'dota_estimate' not in r
+                and r['scout'].get('grade') is None):
+            held.add((r['offer']['platform'], r['offer']['offer_id']))
+        else:
+            shown.append(r)
+    for p in {k[0] for k in held}:
+        if (feeds.get(p) or {}).get('state') == 'ok':
+            feeds[p] = {**feeds[p], 'state': 'loading'}
+    return shown, frozenset(held)
 
 
 # ------------------------------------------------------------------------------- letters (dota-grades-on-1211, owner override)
@@ -265,10 +290,13 @@ def _build():
     _SHORT[0] = dota_pp_direct.enabled() and dota_pp_direct.reading()   # a direct read is running: rebuild in SHORT_KEEP s
     _SHORT[0] = _SHORT[0] or loading                                     # the first estimate load is running: the same
     feeds = {'prizepicks':feed}
+    rows, held = _hold_cold(rows, feeds)
     body = json.dumps({'sport':'dota','records':rows,'feeds':feeds,
                       'platforms':{'prizepicks':{'label':'PrizePicks','kind':'pickem'}}}).encode()
     snap = {'at':now,'body':body,'index':{('prizepicks',r['offer']['offer_id']):r for r in rows},'feeds':feeds,'histories':histories,
             'lane_contexts':lanes,'player_src':dict(_psrc())}
+    if held:
+        snap['held'] = held
     if _pest():
         snap['estimates'] = dict(_pest())      # complete before it is published: a card never sees a record without its estimate
     _SNAP = snap
@@ -420,9 +448,12 @@ def _build_both():
     rows = pp_rows + ud_rows
     _SHORT[0] = _apply_estimates(rows) or _SHORT[0]
     feeds = {'prizepicks':pp_feed,'underdog':ud_feed}
+    rows, held = _hold_cold(rows, feeds)
     body = json.dumps({'sport':'dota','records':rows,'feeds':feeds,'platforms':PLATFORMS}).encode()
     snap = {'at':now,'body':body,'index':{(r['offer']['platform'],r['offer']['offer_id']):r for r in rows},'feeds':feeds,
             'histories':{**histories, **ud_hist},'lane_contexts':lanes,'player_src':dict(_psrc())}
+    if held:
+        snap['held'] = held
     if _pest():
         snap['estimates'] = dict(_pest())      # complete before it is published: a card never sees a record without its estimate
     _SNAP = snap
@@ -603,6 +634,8 @@ def check_leg(srv, leg, sport, now):
     if snap is None:
         return {'ok': False, 'problems': [_pr(1, 'retry', 'Grader could not check this line just now.', retry=True)], 'current': None}
     r = (snap.get('index') or {}).get((book, leg['row_id']))
+    if r is None and (book, leg['row_id']) in snap.get('held', ()):     # dota-coldstart-1211: held until the first forecast load
+        return {'ok': False, 'problems': [_pr(1, 'retry', 'Grader could not check this line just now.', retry=True)], 'current': None}
     if r is None:
         return {'ok': False, 'problems': [_pr(1, 'gone', 'This line is no longer on the board.')], 'current': None}
     if book not in ('prizepicks', 'underdog'):
