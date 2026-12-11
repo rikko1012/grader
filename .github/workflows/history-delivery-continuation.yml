@@ -1,0 +1,88 @@
+name: Complete preserved sport history delivery
+
+on:
+  workflow_run:
+    workflows: [Parallel sport history backfill]
+    branches: [main]
+    types: [completed]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  deliver:
+    # workflow_run receives secrets: never accept a fork or non-main producer.
+    if: >-
+      vars.SPORT_HISTORY_RELAY == '1' &&
+      (github.event_name == 'workflow_dispatch' ||
+       (github.event.workflow_run.head_repository.full_name == github.repository &&
+        github.event.workflow_run.head_branch == 'main' &&
+        github.event.workflow_run.conclusion == 'failure'))
+    name: Finish delivery ${{ matrix.sport }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      max-parallel: 7
+      matrix:
+        sport: [mlb, nhl, wnba, cbb, cfb, valorant, cod]
+    # Same lock as collection: restore the newest cache AFTER taking the lock.
+    # Never let an older delivery snapshot replace newer collected history.
+    concurrency:
+      group: history-backfill-${{ matrix.sport }}
+      cancel-in-progress: false
+    env:
+      SPORT: ${{ matrix.sport }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # Reviewed retry-safe sender, verified live DNP-compatible importer.
+          ref: 2c91f192d3b572f4e1e04f40ca4f7f61a753c69f
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r requirements.txt
+      - name: Isolate preserved source
+        run: echo "SPORTS_DATA_DIR=$RUNNER_TEMP/history-$SPORT" >> "$GITHUB_ENV"
+      - uses: actions/cache/restore@v4
+        id: state
+        with:
+          path: ${{ env.SPORTS_DATA_DIR }}
+          key: sport-history-v1-${{ matrix.sport }}-${{ github.run_id }}-${{ github.run_attempt }}-delivery
+          restore-keys: sport-history-v1-${{ matrix.sport }}-
+      - name: Require and verify preserved source
+        id: restored
+        env:
+          MATCHED_CACHE: ${{ steps.state.outputs.cache-matched-key }}
+        run: |
+          test -n "$MATCHED_CACHE"
+          python -m scripts.backfill_integrity --root "$SPORTS_DATA_DIR" --verify
+      - name: Resume delivery without collecting or regrading
+        env:
+          SPORT_HISTORY_COLLECTOR_TOKEN: ${{ secrets.SPORT_HISTORY_COLLECTOR_TOKEN }}
+        run: |
+          python - <<'PYCODE'
+          import os, json
+          from scripts.upload_sport_history import upload
+          result = upload(os.environ['SPORTS_DATA_DIR'], os.environ['SPORT'], seconds=2700)
+          print(json.dumps(result))
+          if result['state'] != 'caught_up':
+              raise SystemExit('Delivery remains incomplete; original data and committed cursor preserved')
+          PYCODE
+      - name: Verify state before preserving progress
+        id: integrity
+        if: always() && steps.restored.outcome == 'success'
+        run: python -m scripts.backfill_integrity --root "$SPORTS_DATA_DIR"
+      - uses: actions/cache/save@v4
+        if: always() && steps.integrity.outcome == 'success'
+        with:
+          path: ${{ env.SPORTS_DATA_DIR }}
+          key: sport-history-v1-${{ matrix.sport }}-${{ github.run_id }}-${{ github.run_attempt }}-delivery
+      - uses: actions/upload-artifact@v4
+        if: always() && steps.integrity.outcome == 'success'
+        with:
+          name: history-delivery-${{ matrix.sport }}
+          path: ${{ env.SPORTS_DATA_DIR }}
+          include-hidden-files: true
+          retention-days: 90

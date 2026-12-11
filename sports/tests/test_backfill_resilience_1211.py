@@ -1,6 +1,7 @@
 import copy
 import json
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 from types import SimpleNamespace
 
 import pytest
@@ -99,6 +100,27 @@ def test_seven_history_writers_run_concurrently_without_cross_sport_rows(tmp_pat
         return first
     with ThreadPoolExecutor(max_workers=7) as pool:
         assert all(n>0 for n in pool.map(run,sports))
+
+
+def test_capacity_reserves_entire_batch_and_rolls_back_without_losing_old_rows(tmp_path):
+    path=tmp_path/'history.db'
+    original=rows('valorant')[0]
+    store.append(path,[original])
+    with closing(store.open_store(path)) as con:
+        saved=con.execute('SELECT * FROM observations').fetchall()
+        current=sum(p.stat().st_size for p in (path,tmp_path/'history.db-wal') if p.exists())
+        additions=[]
+        for i in range(20):
+            row=copy.deepcopy(original)
+            row['event_id']=f"valorant:vlr:capacity-{i}"
+            row['context']={**row.get('context',{}),'source_note':'x'*1000}
+            additions.append(row)
+        # There is room at entry, but not for the whole batch. The old check
+        # reused only the starting file size and accepted every new row.
+        with pytest.raises(RuntimeError,match='capacity'):
+            store.append(path,additions,max_mb=(current+20000)/1024**2)
+        assert con.execute('SELECT * FROM observations').fetchall()==saved
+        assert con.execute('PRAGMA quick_check').fetchall()==[('ok',)]
 
 
 def test_pregame_capacity_keeps_old_facts_and_accepts_identical_poll(tmp_path,monkeypatch):

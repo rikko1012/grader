@@ -52,8 +52,8 @@ def card(rows, sport, player_id, market, line, scope='full_game', positions=None
     selected=[]
     for r in revisions.values():
         if any(r.get('context',{}).get(k)!=v for k,v in (context_filter or {}).items()):continue
-        vals=[r['stats'].get(k) for k in MARKETS[sport][market]]
-        if any(number(v) is None for v in vals):continue
+        vals=[number(r['stats'].get(k)) for k in MARKETS[sport][market]]
+        if any(v is None for v in vals):continue
         selected.append({**r,'stats':{**r['stats'],'_target':sum(vals)}})
     if positions is not None:
         if sport not in ('valorant','cod'):raise ValueError('maps only apply to esports')
