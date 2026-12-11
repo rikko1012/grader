@@ -93,7 +93,7 @@ def test_privacy_claims_match_the_served_code():
     assert "fonts.googleapis.com" in loaded and loaded <= {"fonts.googleapis.com", "fonts.gstatic.com", "a.espncdn.com"}, loaded
     trackers = re.compile(r"googletagmanager|google-analytics|gtag\(|plausible|posthog|hotjar|clarity\.ms|fbq\(|mixpanel|umami", re.I)
     for rel in ("web/landing.html", "web/v3/landing-story.html", "web/v3/landing.html", "web/v3/landing-demo.html",
-                "web/seo/sport.html", "web/reviews.html", "web/record.html"):
+                "web/v3/landing-multi.html", "web/seo/sport.html", "web/reviews.html", "web/record.html"):
         assert not trackers.search((ROOT / rel).read_text(encoding="utf-8")), rel
 
 
@@ -105,7 +105,7 @@ def test_member_wording_rules_on_the_legal_pages():
 
 
 @pytest.mark.parametrize("rel", ["web/landing.html", "web/v3/landing-story.html", "web/v3/landing.html", "web/v3/landing-demo.html",
-                                 "web/seo/sport.html"])
+                                 "web/v3/landing-multi.html", "web/seo/sport.html"])
 def test_public_footers_link_the_legal_pages(rel):
     s = (ROOT / rel).read_text(encoding="utf-8")
     foot = re.search(r'(?s)<footer class="(?:lad-)?foot">(.*?)</footer>', s).group(1)
