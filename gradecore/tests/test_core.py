@@ -70,6 +70,14 @@ def test_only_explicit_forecast_capture_boundaries_import_core():
                 assert nodes and {(n.module, tuple(a.name for a in n.names)) for n in nodes} == {('gradecore', ('dota_policy',))}
                 assert not any(isinstance(n, ast.Import) and any(a.name.startswith('gradecore') for a in n.names) for n in ast.walk(tree))
                 continue
+            if p.relative_to(ROOT).as_posix() == 'dota_cal_export.py':
+                # DOTA-CAL-1 (2026-12-11): owner-only legs export. Reuses the release check's select / settle / pool
+                # (gradecore.dota_release) to rebuild settled legs; never capture, calibration tables, policy or stakes.
+                tree = ast.parse(p.read_text(encoding='utf-8'))
+                nodes = [n for n in ast.walk(tree) if isinstance(n, ast.ImportFrom) and (n.module or '').startswith('gradecore')]
+                assert nodes and {(n.module, tuple(a.name for a in n.names)) for n in nodes} == {('gradecore', ('dota_release',))}
+                assert not any(isinstance(n, ast.Import) and any(a.name.startswith('gradecore') for a in n.names) for n in ast.walk(tree))
+                continue
             if p.name == 'dota_projection_candidate.py':
                 # Dota's isolated research writer reuses policy, never capture or
                 # live calibration. Its behavioral tests require no public letter.
