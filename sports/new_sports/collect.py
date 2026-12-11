@@ -8,12 +8,21 @@ import json
 import time
 from datetime import date,datetime,timezone
 from pathlib import Path
-from urllib.parse import urljoin
+from urllib.parse import urljoin, urlsplit
 
 from . import history,store
 from .catalog import NEW_SPORTS
 
 ESPN={'wnba':'basketball/wnba','cbb':'basketball/mens-college-basketball','cfb':'football/college-football'}
+
+
+def response_limit(url):
+    """Large college slates need more room than individual player box scores."""
+    parsed=urlsplit(url)
+    indexes={'/apis/site/v2/sports/'+path+'/scoreboard' for path in ESPN.values()}
+    if parsed.scheme=='https' and parsed.hostname=='site.api.espn.com' and parsed.path in indexes:
+        return 8_000_000
+    return 2_000_000
 
 
 class Client:
@@ -30,11 +39,11 @@ class Client:
         self.last=time.monotonic()
         with requests.get(url,timeout=(5,20),stream=True,headers={'User-Agent':'PropGrader research collector/1.0'}) as r:
             r.raise_for_status()  # 403/429 stop; never rotate IPs or retry blocked requests
-            parts=[];size=0
+            parts=[];size=0;limit=response_limit(url)
             for part in r.iter_content(65536):
                 size+=len(part)
-                if size>2_000_000:
-                    raise ValueError('source response exceeds 2 MB')
+                if size>limit:
+                    raise ValueError('source response exceeds bounded size limit')
                 parts.append(part)
         return b''.join(parts).decode('utf-8')
 
