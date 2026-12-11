@@ -86,8 +86,10 @@ def main():
             report=collect(a.sport,max_requests=12,max_seconds=min(120,end-time.monotonic()-20))
         else:
             from sports.new_sports.automatic import tick
-            report=tick(root/'new_sports',sport=a.sport,
-                        kind='archive' if a.sport in ('valorant','cod') else 'backfill',catch_up=True)
+            # Let the durable queue run roster discovery and active-team history
+            # as well as the full historical sweep. Selecting only "backfill"
+            # stranded those prerequisite jobs after moving history off Render.
+            report=tick(root/'new_sports',sport=a.sport,catch_up=True)
         reports.append(report)
         # Keep a bounded progress report. Databases/cursors contain full history.
         reports=reports[-100:]

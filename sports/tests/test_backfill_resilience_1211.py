@@ -32,6 +32,28 @@ def test_disk_reserve_stops_before_collector_and_preserves_saved_files(monkeypat
     assert report['stop_reason']=='disk_reserve' and not report['coverage_complete']
 
 
+def test_github_advances_rosters_and_active_team_history_not_only_calendar(monkeypatch,tmp_path):
+    from sports.new_sports import automatic
+    root=setup_worker(monkeypatch,tmp_path)
+    monkeypatch.setattr('sys.argv',['backfill','--sport','cbb','--minutes','2'])
+    monkeypatch.setattr(worker,'storage_check',lambda root:{'state':'ok'})
+    elapsed=[0.0]
+    monkeypatch.setattr(worker.time,'monotonic',lambda:elapsed[0])
+    monkeypatch.setattr(worker.time,'sleep',lambda seconds:elapsed.__setitem__(0,elapsed[0]+seconds))
+    original=automatic.tick
+    def collected(sport,day,root,max_details):
+        return {'sport':sport,'cycle_complete':True,'new_rows':1}
+    def tick(root,**kwargs):
+        return original(root,now=1796947200+elapsed[0],collector=collected,
+                        entity_collector=collected,priority_collector=collected,**kwargs)
+    monkeypatch.setattr(automatic,'tick',tick)
+    worker.main()
+    with automatic.connect(root/'new_sports') as con:
+        done={r['kind'] for r in con.execute("SELECT kind FROM jobs WHERE sport='cbb' AND last_success IS NOT NULL")}
+        assert {'entities','priority','backfill'}<=done
+        assert con.execute("SELECT COUNT(*) FROM jobs WHERE sport!='cbb' AND last_success IS NOT NULL").fetchone()[0]==0
+
+
 def test_partial_failure_does_not_turn_green_after_idle(monkeypatch,tmp_path):
     root=setup_worker(monkeypatch,tmp_path)
     from sports.games import store as games,backfill_job
