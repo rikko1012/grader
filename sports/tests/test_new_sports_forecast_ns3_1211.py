@@ -9,6 +9,8 @@ import hashlib
 import json
 import math
 import shutil
+import subprocess
+import sys
 from datetime import timedelta
 from pathlib import Path
 
@@ -50,8 +52,16 @@ def _canon(v):
 
 
 def _same(a, b, path="", out=None):
-    """-> list of paths where a and b differ: floats beyond REL (relative, abs floor 1e-15), anything else unequal."""
+    """-> list of paths where a and b differ: floats beyond REL (relative, abs floor 1e-15), anything else unequal.
+    A 'pmf' is cut by forecast.trim where its running total reaches 1 - TAIL, so a last-bit difference can move the cut
+    by one bin (CI 48896615682: 140 vs 141 bins). Such a pmf may differ by ONE trailing bin, worth at most TAIL."""
     out = [] if out is None else out
+    if path.endswith(".pmf") and isinstance(a, list) and isinstance(b, list) and abs(len(a) - len(b)) == 1:
+        longer = a if len(a) > len(b) else b
+        if longer[-1] > fc.TAIL + 1e-12:
+            out.append(f"{path}: extra trailing bin {longer[-1]!r} > TAIL")
+        n = min(len(a), len(b))
+        return _same(a[:n], b[:n], path + "[:n]", out)
     if isinstance(a, bool) or isinstance(b, bool) or not (isinstance(a, (int, float)) and isinstance(b, (int, float))):
         if type(a) is not type(b):
             out.append(f"{path}: type {type(a).__name__} != {type(b).__name__}")
@@ -145,14 +155,28 @@ def test_full_outputs_are_the_golden_checksums():
     assert all(_canon(v) == g["cases"][k]["sha256"] for k, v in f["forecasts"].items())
 
 
-def matches_ns_base_2(root):
+def diffs_vs_ns_base_2(root):
     """Populations: exact checksum (stored rows, no arithmetic). Forecasts: every field, floats to REL."""
     g, f, got = json.loads(GOLDEN.read_text(encoding="utf-8"))["cases"], full()["forecasts"], raw_cases(root)
-    assert set(got) == set(g)
+    if set(got) != set(g):
+        return [f"case keys differ: {sorted(set(got) ^ set(g))[:5]}"]
     diffs = [f"{k}: population checksum" for k, v in got.items() if k.startswith("population|") and _canon(v) != g[k]["sha256"]]
     for k, v in got.items():
         if k.startswith("forecast|"):
             diffs += [f"{k}{d}" for d in _same(v, f[k])]
+    return diffs
+
+
+def matches_ns_base_2(root):
+    """Runs in a CHILD process: the comparison holds ~170 forecasts, 6 populations and the full fixture, and the shadow
+    tests later in this pytest process guard on the process's own VmRSS (CI 48896615682: 'memory' stops after this file
+    left the shared process above shadow.MAX_RSS_MB)."""
+    code = ("import json, sys; from sports.tests import test_new_sports_forecast_ns3_1211 as t; "
+            "print(json.dumps(t.diffs_vs_ns_base_2(sys.argv[1])))")
+    r = subprocess.run([sys.executable, "-c", code, str(root)], capture_output=True, text=True, timeout=600,
+                       cwd=str(Path(__file__).resolve().parents[2]))
+    assert r.returncode == 0, r.stderr[-2000:]
+    diffs = json.loads(r.stdout.strip().splitlines()[-1])
     assert diffs == [], diffs[:20]
 
 
@@ -168,6 +192,10 @@ def test_tolerance_still_catches_a_real_change():
     v = json.loads(json.dumps(f[k]))
     v["outcome_probs"]["over"] = v["outcome_probs"]["over"] * (1 + 1e-9)
     assert _same(v, f[k]) and not _same(json.loads(json.dumps(f[k])), f[k])
+    # pmf: one trailing bin within TAIL passes; a bigger extra bin, or two extra bins, fail
+    pm = [x for x in v["pmf"]]
+    assert not _same(pm + [fc.TAIL / 2], pm, ".pmf")
+    assert _same(pm + [fc.TAIL * 10], pm, ".pmf") and _same(pm + [0.0, 0.0], pm, ".pmf")
 
 
 def test_ns_base_3_is_identical_after_archiving(root, tmp_path):
