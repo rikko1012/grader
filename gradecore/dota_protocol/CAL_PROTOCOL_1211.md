@@ -66,6 +66,11 @@ both sides. Fewer than 150 decided training legs -> the leg is scored with K0 (i
 
 - Rule 5 needs the match-clustered EV interval of the last 300 picked legs above 0. EV depends only on outcomes, the picked
   side and the break-even (about 57.7% for a 3x two-pick). A calibrator that keeps every picked side cannot change it; only
-  side changes (K2, K3) can. Look 1 had EV interval [-0.157, 0.103], mean about -0.027 (hit about 56%).
+  side changes (K2, K3) can. Look 1 (ct-3 scores the last 300 of its 689 decided legs) had EV interval [-0.157, 0.103]
+  and gap -0.040 on that window. Mean EV, hit rate and stated chance were not in the saved summary; any figure for them
+  written before the legs are exported is an inference, not a look-1 number.
+- Amendment 1 (2026-12-11, before any leg was exported or scored): the line above was corrected to say which look-1
+  numbers are read and which are inferred; the held-out report also splits two-sided lines from one-sided lines. No
+  candidate, split, rule or decision changed.
 - Rule 4 has no minimum bin size: a bin holding one or two legs (for example a one-sided Over-only line whose Over chance is
   under 50%) can fail it alone.
