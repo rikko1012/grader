@@ -116,3 +116,18 @@ def test_dnp_survives_history_transport_and_replay(tmp_path):
     assert got['_revision']==records[0][0]
     handoff.flush(packet,spool)
     assert handoff.drain(spool,target)['added']==0
+
+
+def test_missing_valorant_map_cannot_renumber_remaining_maps():
+    from bs4 import BeautifulSoup
+    raw=(FIX/'valorant.html').read_text(encoding='utf-8')
+    # Source navigation IDs/positions from the complete VLR 798094 page.
+    soup=BeautifulSoup(raw,'html.parser')
+    soup.select_one('.vm-stats-game[data-game-id="300468"]').decompose()
+    rows=history.vlr_match(str(soup),'798094',AT)
+    assert {r['scope'] for r in rows}=={'map1','map3'}
+    assert not history.selected_series(rows,rows[0]['player_id'],[1,2],'kills')
+    for nav in soup.select('.vm-stats-gamesnav-item'):
+        nav.decompose()
+    with pytest.raises(ValueError,match='navigation missing'):
+        history.vlr_match(str(soup),'798094',AT)

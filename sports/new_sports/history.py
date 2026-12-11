@@ -205,14 +205,29 @@ def vlr_match(html, match_id, observed_at):
     start = datetime.strptime(date['data-utc-ts'],'%Y-%m-%d %H:%M:%S').replace(tzinfo=timezone.utc).isoformat()
     header = soup.select_one('.match-header-date').get_text(' ',strip=True)
     patch = re.search(r'Patch\s+([\d.]+)',header)
-    out, position = [], 0
+    out, map_positions = [], {}
+    for item in soup.select('.vm-stats-gamesnav-item[data-game-id]'):
+        gid = item['data-game-id']
+        if gid == 'all':
+            continue
+        label = re.match(r'^([1-7])\s+', item.get_text(' ', strip=True))
+        if not label:
+            raise ValueError('VLR map position missing')
+        pos = int(label[1])
+        if gid in map_positions or pos in map_positions.values():
+            raise ValueError('VLR map position ambiguous')
+        map_positions[gid] = pos
+    if not map_positions:
+        raise ValueError('VLR map navigation missing; cannot prove map positions')
     fields = {'kills':'kills','deaths':'deaths','assists':'assists','acs':'acs','adr':'adr',
               'kast':'kast_pct','hsp':'headshot_pct','fb':'first_kills','fd':'first_deaths','rating2':'rating'}
     for game in soup.select('.vm-stats-game'):
         gid = game.get('data-game-id')
         if not gid or gid == 'all':
             continue
-        position += 1
+        if gid not in map_positions:
+            raise ValueError('VLR game is absent from map navigation')
+        position = map_positions[gid]
         map_node = game.select_one('.map')
         # The parent also contains elapsed game time; it is not map identity.
         name_node = map_node.select_one('.map-name') if map_node else None
