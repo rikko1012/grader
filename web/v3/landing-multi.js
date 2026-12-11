@@ -47,7 +47,7 @@
     }
   };
   let touched = false;
-  wins.forEach(b => b.addEventListener('click', () => { touched = true; open(b, true); }));
+  wins.forEach(b => b.addEventListener('click', () => { touched = true; if (say) say.setAttribute('aria-live', 'polite'); open(b, true); }));   /* announced only when the visitor opens a window, never by the timer */
 
   if (RM) return;
 

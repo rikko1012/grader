@@ -253,7 +253,7 @@ def test_saved_examples_are_trimmed_dated_and_played(page, monkeypatch):
     wins = re.findall(r'data-k="(\d+)" data-n="(\d+)" data-w="last (\d+)"', s)
     assert [(int(k), int(n)) for k, n, _w in wins] == [(rows[who]["hist"][w][rows[who]["side"]], rows[who]["hist"][w]["n"]) for w in ("l5", "l10", "l20")]
     k10, n10 = rows[who]["hist"]["l10"][rows[who]["side"]], rows[who]["hist"]["l10"]["n"]
-    assert f'<b id="mc-say" aria-live="polite">{k10} of the last {n10}</b>' in s
+    assert f'<b id="mc-say">{k10} of the last {n10}</b>' in s
     # the lines demo: a tile says "Opened" only where the saved row has an opening line, and "Line differs" only off the common line
     gap = re.search(r'<ul class="ml-t">(.*?)</ul>', s).group(1)
     name = re.search(r'<p class="ml-who">([^<·]+) ·', s).group(1).strip()
