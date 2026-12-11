@@ -2,10 +2,35 @@
 import argparse
 import json
 import os
+import shutil
 from pathlib import Path
 import time
 
 SPORTS=('nba','nfl','soccer','tennis','mlb','nhl','wnba','cbb','cfb','valorant','cod')
+DISK_RESERVE_BYTES=2*1024**3
+
+
+def persist_report(root,summary):
+    """A stopped worker must leave either the old or the new complete report."""
+    target=root/'backfill-report.json';temporary=root/'backfill-report.tmp'
+    with temporary.open('w',encoding='utf-8') as stream:
+        json.dump(summary,stream,indent=2);stream.flush();os.fsync(stream.fileno())
+    temporary.replace(target)
+
+
+def storage_check(root):
+    free=shutil.disk_usage(root).free
+    warnings=[]
+    # These are the isolated expansion stores' actual writer limits. Report
+    # approaching them before a write is refused, without deleting any history.
+    for path in (root/'new_sports').glob('*/*.db'):
+        cap={'history.db':512*1024**2,'pregame.db':128*1024**2}.get(path.name)
+        if cap is None:continue
+        used=sum(p.stat().st_size for p in (path,Path(str(path)+'-wal')) if p.exists())
+        if used>=cap*.75:
+            warnings.append({'sport':path.parent.name,'store':path.name,'bytes':used,'cap_bytes':cap})
+    return {'free_bytes':free,'reserve_bytes':DISK_RESERVE_BYTES,
+            'state':'ok' if free>=DISK_RESERVE_BYTES else 'disk_reserve','capacity_warnings':warnings}
 
 
 def outcome(sport, report):
@@ -13,13 +38,16 @@ def outcome(sport, report):
     if sport in ('nba','nfl'):
         sections=[v for k,v in report.items() if k.startswith(sport+':') and isinstance(v,dict)]
         if not sections:return 'idle'
-        return 'failed' if all(v.get('errors',0)>0 and not (v.get('stored',0) or v.get('have',0))
-                               for v in sections) else 'collected'
+        if any(v.get('errors',0)>0 for v in sections):
+            return 'degraded' if any(v.get('stored',0) or v.get('have',0) for v in sections) else 'failed'
+        return 'collected'
     if sport in ('soccer','tennis'):
-        return 'failed' if not report.get('records') and (report.get('errors') or
-                            report.get('storage') in ('full','backfill_paused')) else 'collected'
+        bad=report.get('errors') or report.get('storage') in ('full','backfill_paused')
+        if bad:return 'degraded' if report.get('records') else 'failed'
+        return 'collected'
     if report.get('status')=='collected':
-        return 'failed' if report.get('errors') and not report.get('new_rows') else 'collected'
+        if report.get('errors'):return 'degraded' if report.get('new_rows') else 'failed'
+        return 'collected'
     return 'failed' if report.get('status') in ('retry_scheduled','lease_lost') else 'idle'
 
 
@@ -37,8 +65,17 @@ def main():
     if os.environ.get('SPORTS_DB_DSN') or os.environ.get('CS2_DATA_DIR'):
         raise SystemExit('production database configuration is forbidden')
     root.mkdir(parents=True,exist_ok=True)
-    end=time.monotonic()+a.minutes*60; successes=0;failures=0;reports=[]
+    end=time.monotonic()+a.minutes*60; successes=0;failures=0;reports=[];degraded=0;capacity_warned=False
     while time.monotonic()<end-25:
+        capacity=storage_check(root)
+        if capacity.get('capacity_warnings') and not capacity_warned:
+            print('::warning title=History capacity::A sport history store is above 75% of its limit; inspect the preserved capacity report.',flush=True)
+            capacity_warned=True
+        if capacity['state']!='ok':
+            persist_report(root,{'sport':a.sport,'batches':successes,'failed_batches':failures,
+                'degraded_batches':degraded,'reports':reports,'production_changed':False,
+                'stop_reason':'disk_reserve','coverage_complete':False,'storage':capacity})
+            raise SystemExit('Disk reserve reached; collection paused with data and cursors preserved')
         if a.sport in ('nba','nfl'):
             from sports.games import backfill_job,store
             db=store.connect()
@@ -56,20 +93,24 @@ def main():
         reports=reports[-100:]
         state=outcome(a.sport,report)
         successes+=int(state=='collected');failures+=int(state=='failed')
+        degraded+=int(state=='degraded')
         summary={'sport':a.sport,'batches':successes,'failed_batches':failures,
-                 'reports':reports,'production_changed':False}
+                 'degraded_batches':degraded,'reports':reports,'production_changed':False,
+                 'coverage_complete':False,'storage':capacity,
+                 'state':'attention' if failures or degraded else 'collecting'}
         # The NBA/NFL collector persists its next relist time. Reopening it every
         # 30 seconds cannot advance history once every section is deferred.
         no_work_due = a.sport in ('nba','nfl') and state == 'idle' and report.get('budget') == 'left'
         if no_work_due:
             summary['stop_reason']='no_work_due_until_collector_relist'
             summary['coverage_complete']=False
-        (root/'backfill-report.json').write_text(json.dumps(summary,indent=2),encoding='utf-8')
+        persist_report(root,summary)
         print(json.dumps(report),flush=True)
         if no_work_due:
             break
         time.sleep(min(30,max(0,end-time.monotonic())))
-    if failures and not successes:raise SystemExit('No successful collection batch; inspect preserved progress report')
+    if failures or degraded:
+        raise SystemExit('Collection had failed or incomplete batches; inspect preserved progress report')
 
 
 if __name__=='__main__':main()

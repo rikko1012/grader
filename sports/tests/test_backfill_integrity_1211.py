@@ -24,7 +24,7 @@ def test_bad_database_cannot_be_saved_as_resume_state(tmp_path):
     ('nfl',{'nfl:2026:2':{'errors':0,'stored':0,'have':0}},'collected'),
     ('nba',{'budget':'left'},'idle'),
     ('soccer',{'records':0,'errors':['TimeoutError'],'storage':'ok'},'failed'),
-    ('tennis',{'records':12,'errors':['TimeoutError'],'storage':'ok'},'collected'),
+    ('tennis',{'records':12,'errors':['TimeoutError'],'storage':'ok'},'degraded'),
     ('cod',{'status':'collected','errors':[{'reason':'missing'}],'new_rows':0},'failed'),
     ('mlb',{'status':'collected','errors':[],'new_rows':0},'collected'),
     ('nhl',{'status':'retry_scheduled'},'failed')])

@@ -6,6 +6,7 @@ from contextlib import closing
 from pathlib import Path
 from .identity import instant
 from .catalog import NEW_SPORTS
+MAX_BYTES=128*1024*1024
 
 
 def content(value):
@@ -19,8 +20,6 @@ def append(directory,sport,kind,object_id,value,observed_at):
     at=instant(observed_at).isoformat();path=Path(directory)/'pregame.db';path.parent.mkdir(parents=True,exist_ok=True)
     payload=json.dumps(content(value),sort_keys=True,separators=(',',':'),allow_nan=False)
     if len(payload.encode())>1_000_000:raise ValueError('pregame fact exceeds size bound')
-    if sum(p.stat().st_size for p in (path,Path(str(path)+'-wal')) if p.exists())>128*1024*1024:
-        raise RuntimeError('pregame capacity reached; archive required')
     digest=hashlib.sha256(payload.encode()).hexdigest()
     with closing(sqlite3.connect(path,timeout=3)) as con,con:
         con.execute('PRAGMA journal_mode=WAL')
@@ -31,6 +30,8 @@ def append(directory,sport,kind,object_id,value,observed_at):
                              (sport,kind,str(object_id))).fetchone()
         if previous and previous[1]>at:raise ValueError('cannot append a backdated pregame fact')
         if previous and previous[0]==digest:return False
+        if sum(p.stat().st_size for p in (path,Path(str(path)+'-wal')) if p.exists())>MAX_BYTES:
+            raise RuntimeError('pregame capacity reached; archive required')
         con.execute('INSERT INTO facts(sport,kind,object_id,known_at,digest,payload) VALUES(?,?,?,?,?,?)',
                     (sport,kind,str(object_id),at,digest,payload))
         return True

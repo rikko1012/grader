@@ -54,8 +54,6 @@ def append(path, rows, max_mb=512):
         raise ValueError('batch exceeds 2000 rows')
     path=Path(path)
     size=sum(p.stat().st_size for p in (path,Path(str(path)+'-wal')) if p.exists())
-    if size>max_mb*1024*1024:
-        raise RuntimeError('research store capacity reached; archive before continuing')
     items=[]
     for row in rows:
         validate(row)
@@ -81,6 +79,10 @@ def append(path, rows, max_mb=512):
                 prior={k:v for k,v in json.loads(previous[0]).items() if k not in ('observed_at','known_at')}
                 if json.dumps(prior,sort_keys=True,separators=(',',':'),allow_nan=False)==encoded:
                     continue
+            # Identical rereads need no extra history space. A full store must
+            # still accept them without turning healthy source data into errors.
+            if size>max_mb*1024*1024:
+                raise RuntimeError('research store capacity reached; archive before continuing')
             con.execute('INSERT OR IGNORE INTO observations VALUES (?,?,?,?,?,?,?,?)',item)
         return con.total_changes-before
 

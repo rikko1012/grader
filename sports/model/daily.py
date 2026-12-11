@@ -28,6 +28,7 @@ import os
 import sqlite3
 import sys
 import time
+from collections import deque
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -304,7 +305,7 @@ def admin_view():
     tail = []
     try:
         with open(p["cal_log"], encoding="utf-8") as f:
-            tail = [json.loads(x) for x in f.readlines()[-40:]]
+            tail = [json.loads(x) for x in deque(f, maxlen=40)]
     except (OSError, ValueError):
         pass
     obj, _ = containment.load()
