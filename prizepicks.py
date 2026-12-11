@@ -550,6 +550,32 @@ def status_detail():
     return dict(_S.get("detail") or {}, scraper_error=(_S["status"] or {}).get("error"))
 
 
+def next_wait(now=None):
+    now = time.time() if now is None else now
+    last = (_S.get("status") or {}).get("last_ok")
+    failures = _S.get("fails", 0)
+    wait = REFRESH
+    if failures > 1 and (not last or now - last > STALE_MIN * 60):
+        wait = min(600, REFRESH * 2 ** min(3, failures - 1))
+    return max(wait, _S.get("retry_after", 0))
+
+
+def _provider_delay(exc, now):
+    headers = getattr(getattr(exc, "response", None), "headers", {}) or {}
+    raw = headers.get("Retry-After")
+    if not raw:
+        return 0
+    try:
+        delay = float(raw)
+    except (ValueError, TypeError):
+        from email.utils import parsedate_to_datetime
+        try:
+            delay = parsedate_to_datetime(str(raw)).timestamp() - now
+        except (ValueError, TypeError, OverflowError, OSError):
+            return 0
+    return min(600, max(0, delay))
+
+
 def _load():
     now = time.time()
     records = status = None
@@ -560,8 +586,11 @@ def _load():
         records = parse_direct(body, datetime.fromtimestamp(now, timezone.utc))
         status = {"ok": True, "lines": len(records), "source": DIRECT_SOURCE, "error": None, "checked_at": now, "last_ok": now}
     except Exception as e:
+        _S.update(fails=min(4, _S.get("fails", 0) + 1), retry_after=_provider_delay(e, now))
         direct_err = _safe_err(e)
         detail["direct"] = f"{type(e).__name__}: {str(e)[:300]}"
+    else:
+        _S.update(fails=0, retry_after=0)
     db_records = []
     if hltv.dsn():                               # 2. the scraper's copy: line history, or the whole board as backup
         try:
@@ -635,7 +664,7 @@ def board(now=None, wait=False):
     refresh; wait=True only for the board loop's first read)."""
     now = now or time.time()
     with _START:                                       # 700 members at once: only the first stale read starts a load
-        start = now - max(_S["at"], _S["tried"]) > REFRESH and not _S["busy"]
+        start = now - max(_S["at"], _S["tried"]) >= next_wait(now) and not _S["busy"]
         if start:
             _S["busy"] = True
     if start:
