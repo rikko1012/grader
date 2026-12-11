@@ -132,6 +132,10 @@ def pp_429_counts():
 def _held(sport, url, send):
     path = _path(sport)
     host = urlsplit(url).hostname
+    if host == PP_HOST and sport in ('soccer', 'tennis'):
+        # These are short scheduled jobs. Defer a hold to the next cycle
+        # instead of sleeping through the remaining board build budget.
+        return pp_consumer_read(sport, url, send, budget=[0.0])
     before = net.count_429(urlsplit(url).netloc) if host == PP_HOST else 0
     with sqlite3.connect(path, timeout=3) as con:
         con.execute('CREATE TABLE IF NOT EXISTS holds (host TEXT PRIMARY KEY, until REAL NOT NULL)')
@@ -165,6 +169,9 @@ MAX_JSON_BYTES = 32_000_000    # sg-stability: the largest answers seen are ~7 M
 def get_json(sport, url, max_bytes=MAX_JSON_BYTES, reader=None, **kwargs):
     """reader (soccer-board-1125): the answer is NOT held whole - `reader(chunks)` is given the body's byte chunks as they
     arrive and its return value is the answer (get_json_stream). Without it: the whole body, at most max_bytes."""
+    if sport in ('soccer', 'tennis') and urlsplit(url).hostname == PP_HOST:
+        from .lines import PP_HEADERS
+        kwargs.setdefault('headers', PP_HEADERS)
     if reader is not None:
         return get_json_stream(sport, url, reader, **kwargs)
     return _held(sport, url, lambda: net.get_json(url, max_bytes=max_bytes, **kwargs))
@@ -226,7 +233,7 @@ COOL_S = 60                     # lines-holds-1204: a PrizePicks 429 with NO Ret
 
 
 def _pp_shared_until(path, host):
-    """Epoch seconds before which the NBA / NFL read must not send to `host`, from the shared store, else 0.0:
+    """Epoch seconds before which a PrizePicks read must not send to `host`, from the shared store, else 0.0:
     the shared Retry-After hold (copied into this process's net hold too) and, for PrizePicks with the 429 log on,
     the latest 429 logged WITHOUT a Retry-After by any consumer (soccer, tennis, nba_nfl - another ingest process
     included) + COOL_S. A 429 that carried a Retry-After is governed by its hold only. Fails open: a missing / locked /
