@@ -56,9 +56,9 @@ jobs:
           fi
       - uses: actions/checkout@v4
         with:
-          # d4ba88de = main f9d3da72 + fc6f084e strict sender exit (any state but
+          # Pinned collector includes explicit TBD handling and strict sender exit (any state but
           # caught_up fails) + delivery-auto-1211. Same pin as the backfill.
-          ref: d4ba88deaab107dab7f0bf9bf166c8bdc15d084c
+          ref: 2f81abb1ec89c8165daa37b432829f73f48fc00b
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
