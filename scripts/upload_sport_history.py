@@ -105,7 +105,10 @@ def main():
         raise SystemExit('isolated runner history required')
     try:
         result=upload(root,args.sport);print(json.dumps(result))
-        if result['state']=='awaiting_commit':raise SystemExit('History preserved; import not confirmed yet')
+        # A bounded run can commit a prefix and exhaust its budget. Reporting
+        # that as success hides unfinished work from failure-trigger recovery.
+        if result['state'] != 'caught_up':
+            raise SystemExit('History preserved; delivery not confirmed complete')
     except Exception as exc:
         # Never print HTTP exceptions: they can include credentials or URLs.
         raise SystemExit('History handoff failed: '+type(exc).__name__) from None
