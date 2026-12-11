@@ -191,7 +191,9 @@ def _league_reads(db, name, prov, leagues, now, info, sink=None, fixed=True, lea
                 store.note_result(db, name, res, now=now, cooldown_until=iso(until))
                 info["error"], info["cooling_down_until"] = res.error, iso(until)
                 return
-            seen = _seen_at(now, fixed)
+            seen = dt(res.observed_at) if res.observed_at else _seen_at(now, fixed)
+            if seen is None or seen > _seen_at(now, fixed) + _td(seconds=30):
+                raise ValueError("invalid provider observation time")
             keys = canon.keys_for(lg, name, res.events, now=now) if res.events else {}
             store.record_events(db, name, key, res.events, keys, now=seen)
             by_ev = {}

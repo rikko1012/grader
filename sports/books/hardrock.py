@@ -172,13 +172,17 @@ class HardRock(Provider):
         return enabled(), "SPORTS_HARDROCK is off"
 
     def interval_min(self, db, leagues_today, now):
-        return INTERVAL_MIN
+        return 1 if os.environ.get("SPORTS_HARDROCK_RELAY") == "1" else INTERVAL_MIN
 
     def read_batches(self, db, lg, now=None):
         """The league's games one page (= one complete game) at a time. The ladder is read first; a failed ladder or
         listing read fails the league read (nothing is stored, the provider backs off)."""
         now = now or datetime.now(timezone.utc)
         league = lg["key"]
+        if os.environ.get("SPORTS_HARDROCK_RELAY") == "1":
+            from .hardrock_relay import read_batches
+            yield from read_batches(db, league, now)
+            return
         res = FetchResult()
         params = {"compIds": COMP[league], "segment": state(), "region": "us", "language": "enus",
                   "outright": "false", "inplay": "false", "limit": 1}

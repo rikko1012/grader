@@ -56,6 +56,7 @@ class FetchResult:
     not_before: str = None          # the provider's Retry-After as a UTC time: nothing is sent to it before then
     budget_denied: str = None       # a metered call NOT made because the quota guard said no (not a provider failure)
     unmapped: list = field(default_factory=list)   # provider market names that mapped to no stat (shown in health)
+    observed_at: str = None         # external collector's original observation; never the upload/replay time
 
 
 class Provider:

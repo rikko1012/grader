@@ -1,0 +1,75 @@
+import copy
+import json
+from datetime import timedelta
+
+import pytest
+
+from sports.books import hardrock_relay as relay, store
+from sports.tests.test_hardrock_1209 import F, NOW, game, hr
+from scripts.collect_hardrock import compact
+
+
+def capture(at=NOW):
+    return relay.pack(dict(observed_at=at.isoformat(), league="nfl", state="oh", ladder=F["ladder"], event=compact(game())))
+
+
+def test_compaction_keeps_every_price_and_alternate_identity():
+    ev = hr.event_of(game(), "nfl", NOW)
+    assert hr.parse_props(compact(game(), hr.ladder(F["ladder"]), NOW), ev, "nfl", hr.ladder(F["ladder"])) == hr.parse_props(game(), ev, "nfl", hr.ladder(F["ladder"]))
+
+
+@pytest.mark.parametrize("delta", [-601, 31])
+def test_old_or_future_prices_refused(delta):
+    with pytest.raises(ValueError):
+        relay.decode(capture(NOW + timedelta(seconds=delta)), now=NOW, max_age=600)
+
+
+@pytest.mark.parametrize("body", [{}, {"capture": "!!!"}, {"capture": "x" * 60001}, {"capture": None}])
+def test_malformed_bounded(body):
+    with pytest.raises((ValueError, KeyError, TypeError)):
+        relay.decode(body, now=NOW)
+
+
+def test_restart_duplicate_old_upload_and_expiry(tmp_path, monkeypatch):
+    monkeypatch.setattr(relay, "root", lambda: tmp_path / "spool")
+    monkeypatch.setattr(relay, "now_utc", lambda: NOW)
+    db = store.connect(path=tmp_path / "books.db", dsn="")
+    try:
+        entry = relay.decode(capture(), now=NOW)
+        relay.flush(entry)
+        batches = list(relay.read_batches(db, "nfl", NOW + timedelta(seconds=20)))
+        assert len(batches) == 1 and batches[0].offers
+        assert batches[0].observed_at == NOW.isoformat()
+        relay.flush(relay.decode(capture(NOW - timedelta(seconds=30)), now=NOW))
+        relay.flush(entry)
+        again = list(relay.read_batches(db, "nfl", NOW + timedelta(seconds=30)))
+        assert len(again) == 1 and again[0].observed_at == NOW.isoformat()
+        assert list(relay.read_batches(db, "nfl", NOW + timedelta(seconds=601))) == []
+        assert list(relay.read_batches(db, "nba", NOW)) == []
+    finally:
+        db.close()
+
+
+def test_member_cannot_upload(monkeypatch):
+    from sports.api_hardrock import collect
+    from sports.web import Request
+    monkeypatch.setenv("SPORTS_HARDROCK_RELAY", "1")
+    assert collect(Request(path="/api/sports/admin/hardrock/collect", role="member", method="POST"))[0] == 403
+
+
+def test_off_switch_does_not_accept(monkeypatch):
+    from sports.api_hardrock import collect
+    from sports.web import Request
+    monkeypatch.delenv("SPORTS_HARDROCK_RELAY", raising=False)
+    assert collect(Request(path="/api/sports/admin/hardrock/collect", role="admin", method="POST"))[0] == 404
+
+
+def test_scoped_secret_requires_enabled_and_full_matching_value(monkeypatch):
+    from sports.api_hardrock import collector_authorized
+    monkeypatch.setenv("SPORTS_HARDROCK_RELAY", "1")
+    monkeypatch.setenv("HARDROCK_COLLECTOR_TOKEN", "x" * 40)
+    assert collector_authorized({"X-Hardrock-Token": "x" * 40})
+    assert not collector_authorized({"X-Hardrock-Token": "y" * 40})
+    assert not collector_authorized({})
+    monkeypatch.setenv("SPORTS_HARDROCK_RELAY", "0")
+    assert not collector_authorized({"X-Hardrock-Token": "x" * 40})

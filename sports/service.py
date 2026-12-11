@@ -1023,6 +1023,10 @@ class Handler(BaseHTTPRequestHandler):
                 code, data = ro1_summary()
                 return self._send(code, data, headers=cors)
             return self._send(403, {"error": "admin_only"}, headers=cors)
+        if u.path == "/api/sports/admin/hardrock/collect" and method in ("GET", "POST"):
+            from .api_hardrock import collector_authorized
+            if collector_authorized(self.headers):
+                claims = {"sub": "hardrock-collector", "role": "admin"}
         if claims is None and web.public_open(u.path, method):     # PUBLIC_WHEN flag on: no token needed
             claims = {"sub": None, "role": None}
         if claims is None:

@@ -56,6 +56,7 @@ MEMBER, ADMIN = "member", "admin"
 
 # ------------------------------------------------------------------------------------------------------- ROUTE TABLE
 ROUTES = {
+    "/api/sports/admin/hardrock/collect": ("sports.api_hardrock:collect", ADMIN, ("GET", "POST")),
     "/api/sports/expansion/board": ("sports.expansion_board:http_board", MEMBER, ("GET",)),
     "/api/sports/expansion/history": ("sports.expansion_history:history", MEMBER, ("GET",)),
     "/api/sports/expansion/settle": ("sports.expansion_settle:http_settle", MEMBER, ("GET",)),
