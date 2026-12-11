@@ -630,6 +630,10 @@ def default_jobs():
     # Opt-in while the new coverage is verified. No change to the existing job
     # table when off. A single bounded child shares the normal memory admission;
     # it never bypasses the collector lane or an exclusive model job.
+    if os.environ.get("SCOUT_NEW_SPORTS_IMPORT", "0") == "1":
+        J["new-sports-import"] = dict(argv=_py("-m", "sports.new_sports.handoff"),every_s=60,
+            timeout_s=90,flag="SCOUT_NEW_SPORTS_IMPORT",cap_mb=100,cls=LIGHT,prio=7,
+            locks=("new-sports-history",))
     if os.environ.get("SCOUT_NEW_SPORTS_HISTORY", "0") == "1":
         J["new-sports-history"] = dict(
             argv=_py("-m", "sports.new_sports.automatic", "--recent-only"), every_s=60,

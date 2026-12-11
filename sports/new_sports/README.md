@@ -83,9 +83,17 @@ accepting an arbitrary file and its own checksum is not authentication.
 
 An isolated rehearsal imported all 127,483 observations from the seven preserved
 GitHub copies with zero missing or changed source rows, clean SQLite checks,
-and zero duplicate additions on replay. The 36 import/as-of/history/preview tests
-passed. These are local copies only. The authenticated download/scheduler wiring,
-existing NBA/NFL/soccer/tennis handoff adapters and live verification remain open.
+and zero duplicate additions on replay. The 39 import/as-of/history/preview tests
+passed. These are local copies only.
+
+The new scoped upload route, durable spool, background import job and incremental
+GitHub sender are built and tested, disabled by default (`SCOUT_NEW_SPORTS_IMPORT`).
+Its domain-separated credential opens only the history upload/status route, never
+general admin or member endpoints. Requests cannot write a database. Sender cursors
+advance only after a committed receipt with the matching packet ID and row count;
+queue, storage, network or worker failures retain the source for retry.
+Workflow/credential configuration, live verification and existing NBA/NFL/soccer/
+tennis handoff adapters remain open. Do not disable those live history jobs yet.
 
 ## Commands
 

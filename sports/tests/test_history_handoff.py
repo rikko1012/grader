@@ -1,0 +1,136 @@
+import base64
+import hashlib
+import hmac
+import json
+import sqlite3
+import threading
+import zlib
+
+import pytest
+
+from sports.new_sports import handoff, store
+from sports.tests.test_new_sport_import import row, records
+
+
+def packet(tmp_path):
+    source=tmp_path/'source.db'
+    store.append(source,[row(),row(2,event='2')])
+    return handoff.pack('mlb',records(source))
+
+
+def test_durable_receipt_only_after_import_and_replay_safe(tmp_path):
+    body=packet(tmp_path);directory=tmp_path/'spool';target=tmp_path/'destination'
+    assert handoff.status(body['id'],directory)['state']=='not_received'
+    handoff.flush(body,directory)
+    assert handoff.status(body['id'],directory)['state']=='queued'
+    result=handoff.drain(directory,target)
+    assert result=={'applied':1,'added':2,'errors':0}
+    assert handoff.status(body['id'],directory)['state']=='applied'
+    original=records(target/'mlb'/'history.db')
+    handoff.flush(body,directory)
+    assert handoff.drain(directory,target)['added']==0
+    assert records(target/'mlb'/'history.db')==original
+
+
+def test_failed_worker_retains_pending_packet(tmp_path,monkeypatch):
+    body=packet(tmp_path);directory=tmp_path/'spool';target=tmp_path/'destination'
+    handoff.flush(body,directory)
+    real=handoff.import_history.merge
+    def full(*a,**kw):raise RuntimeError('capacity')
+    monkeypatch.setattr(handoff.import_history,'merge',full)
+    assert handoff.drain(directory,target)['errors']==1
+    assert handoff.status(body['id'],directory)['state']=='queued'
+    monkeypatch.setattr(handoff.import_history,'merge',real)
+    assert handoff.drain(directory,target)['added']==2
+
+
+@pytest.mark.parametrize('body',[{}, {'packet':'!!','id':'0'*64},
+    {'packet':None}, {'packet':'a'*60001},
+    {'packet':base64.b64encode(zlib.compress(b'a'*(handoff.MAX_RAW+1))).decode(),'id':'0'*64}])
+def test_malformed_and_decompression_bomb_rejected(body):
+    with pytest.raises((ValueError,KeyError,TypeError)):
+        handoff.decode(body)
+
+
+def test_wrong_sport_and_revision_rejected(tmp_path):
+    body=packet(tmp_path);data=handoff.decode(body)
+    for sport,rows in [('nhl',data['records']),('mlb',[data['records'][0]]*2)]:
+        with pytest.raises(ValueError):handoff.decode(handoff.pack(sport,rows))
+
+
+def test_handler_rejects_member_disabled_and_bad_id(monkeypatch):
+    from sports.api_history_handoff import collect
+    from sports.web import Request
+    monkeypatch.setenv('SCOUT_NEW_SPORTS_IMPORT','1')
+    assert collect(Request(path='/api/sports/admin/history/collect',role='member',method='POST'))[0]==403
+    assert collect(Request(path='/api/sports/admin/history/collect',role='admin',query={'id':'../../test'}))[0]==400
+    monkeypatch.setenv('SCOUT_NEW_SPORTS_IMPORT','0')
+    assert collect(Request(path='/api/sports/admin/history/collect',role='admin',method='POST'))[0]==404
+
+
+def test_history_credential_cannot_open_other_routes(monkeypatch,tmp_path):
+    from sports import service
+    from sports.tests.test_service import _get
+    monkeypatch.setenv('SCOUT_NEW_SPORTS_IMPORT','1')
+    monkeypatch.setenv('SPORTS_API','1')
+    monkeypatch.setenv('SPORTS_TOKEN_SECRET','s'*40)
+    monkeypatch.setenv('ADMIN_TOKEN','a'*40)
+    monkeypatch.delenv('SPORT_HISTORY_COLLECTOR_TOKEN',raising=False)
+    monkeypatch.setattr(handoff,'root',lambda:tmp_path/'spool')
+    token=hmac.new(b'a'*40,b'sport-history-collector-v1',hashlib.sha256).hexdigest()
+    headers={'X-Sport-History-Token':token}
+    server=service.Server(('127.0.0.1',0),threads=2)
+    threading.Thread(target=server.serve_forever,daemon=True).start()
+    try:
+        port=server.server_address[1]
+        route='/api/sports/admin/history/collect?id='+'0'*64
+        assert _get(port,route,headers)[0]==200
+        assert _get(port,route)[0]==401
+        for other in ('/api/sports/admin/ops','/api/sports/offers','/api/sports/admin/hardrock/collect'):
+            assert _get(port,other,headers)[0] in (401,403)
+    finally:server.shutdown();server.server_close()
+
+
+def test_new_credential_disabled_by_default(monkeypatch):
+    monkeypatch.delenv('SCOUT_NEW_SPORTS_IMPORT',raising=False)
+    from sports.api_history_handoff import authorized
+    monkeypatch.setenv('SPORT_HISTORY_COLLECTOR_TOKEN','x'*40)
+    assert not authorized({'X-Sport-History-Token':'x'*40})
+
+
+def test_import_job_requires_flag_and_shares_history_lock(monkeypatch):
+    from sports import scheduler
+    monkeypatch.delenv('SCOUT_NEW_SPORTS_IMPORT',raising=False)
+    assert 'new-sports-import' not in scheduler.default_jobs()
+    monkeypatch.setenv('SCOUT_NEW_SPORTS_IMPORT','1')
+    job=scheduler.default_jobs()['new-sports-import']
+    assert job['locks']==('new-sports-history',)
+    assert job['cap_mb']==100 and job['timeout_s']==90
+
+
+def test_github_sender_waits_for_committed_receipt_and_resumes(tmp_path):
+    from scripts.upload_sport_history import upload
+    source=tmp_path/'runner'/'new_sports'/'mlb'/'history.db'
+    store.append(source,[row(i,event=str(i)) for i in range(106)])
+    directory=tmp_path/'spool';target=tmp_path/'serving'
+    posted=[]
+    def send(body=None,packet_id=None):
+        if body is not None:
+            posted.append(body['id']);handoff.flush(body,directory)
+            return {'id':body['id'],'state':'accepted_not_committed'}
+        handoff.drain(directory,target)
+        return handoff.status(packet_id,directory)
+    result=upload(tmp_path/'runner','mlb',send=send,pause=lambda _:None)
+    assert result['state']=='caught_up' and result['uploaded']==106 and len(posted)==2
+    assert records(source)==records(target/'mlb'/'history.db')
+    again=upload(tmp_path/'runner','mlb',send=send,pause=lambda _:None)
+    assert again['uploaded']==0 and len(posted)==2
+
+
+def test_bad_receipt_never_advances_sender_cursor(tmp_path):
+    from scripts.upload_sport_history import upload
+    source=tmp_path/'new_sports'/'mlb'/'history.db';store.append(source,[row()])
+    def send(**kw):return {'id':'0'*64,'state':'applied','rows':1}
+    with pytest.raises(ValueError,match='receipt'):
+        upload(tmp_path,'mlb',send=send,pause=lambda _:None)
+    assert not (source.parent/'handoff-cursor.json').exists()

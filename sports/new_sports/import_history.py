@@ -19,6 +19,8 @@ from .catalog import NEW_SPORTS
 COLUMNS = ('revision', 'sport', 'player', 'event', 'scope', 'start', 'observed', 'payload')
 MAX_SOURCE_BYTES = 512 * 1024**2
 RESERVE_BYTES = 2 * 1024**3
+SOURCES = {'mlb':'mlb','nhl':'nhl','wnba':'espn','cbb':'espn','cfb':'espn',
+           'valorant':'vlr','cod':'breakingpoint'}
 
 
 def checked_row(record, sport, now):
@@ -26,6 +28,9 @@ def checked_row(record, sport, now):
     store.validate(row)
     if row['sport'] != sport:
         raise ValueError('mixed sport snapshot')
+    prefix=sport+':'+SOURCES[sport]+':'
+    if row.get('source')!=SOURCES[sport] or any(not row[k].startswith(prefix) for k in ('player_id','event_id')):
+        raise ValueError('unexpected history source identity')
     actual = (row['sport'], row['player_id'], row['event_id'], row['scope'], row['start'], row['observed_at'])
     if tuple(record[1:7]) != actual:
         raise ValueError('history index does not match payload')

@@ -1037,6 +1037,10 @@ class Handler(BaseHTTPRequestHandler):
             from .api_hardrock import collector_authorized
             if collector_authorized(self.headers):
                 claims = {"sub": "hardrock-collector", "role": "admin"}
+        if u.path == "/api/sports/admin/history/collect" and method in ("GET", "POST"):
+            from .api_history_handoff import authorized
+            if authorized(self.headers):
+                claims = {"sub": "sport-history-collector", "role": "admin"}
         if claims is None and web.public_open(u.path, method):     # PUBLIC_WHEN flag on: no token needed
             claims = {"sub": None, "role": None}
         if claims is None:

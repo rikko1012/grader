@@ -1,0 +1,172 @@
+"""Bounded transport for verified GitHub history; no database work in requests."""
+import base64
+import hashlib
+import json
+import os
+import queue
+import re
+import shutil
+import sqlite3
+import tempfile
+import threading
+import time
+import zlib
+from contextlib import closing
+from datetime import datetime, timezone
+from pathlib import Path
+
+from . import import_history, store
+from .catalog import NEW_SPORTS
+
+MAX_PACKED = 60000
+MAX_RAW = 1024*1024
+MAX_PENDING = 1000
+MAX_ROWS = 100
+_QUEUE = queue.Queue(maxsize=32)
+_LOCK = threading.Lock()
+_WRITER = None
+_STATS = {'written':0,'errors':0}
+
+
+def root():
+    from ..config import DATA_DIR
+    return DATA_DIR/'new_sports_handoff'
+
+
+def pack(sport, records):
+    raw=json.dumps({'version':1,'sport':sport,'records':records},separators=(',', ':'),allow_nan=False).encode()
+    if len(raw)>MAX_RAW:raise ValueError('history packet too large')
+    encoded=base64.b64encode(zlib.compress(raw)).decode()
+    if len(encoded)>MAX_PACKED:raise ValueError('compressed history packet too large')
+    return {'packet':encoded,'id':hashlib.sha256(raw).hexdigest()}
+
+
+def decode(body, now=None):
+    now=now or datetime.now(timezone.utc)
+    encoded=body['packet']
+    if not isinstance(encoded,str) or len(encoded)>MAX_PACKED:
+        raise ValueError('invalid packet length')
+    try:
+        dec=zlib.decompressobj()
+        raw=dec.decompress(base64.b64decode(encoded,validate=True),MAX_RAW+1)
+        if len(raw)>MAX_RAW or not dec.eof or dec.unused_data:
+            raise ValueError('invalid compressed bounds')
+        packet=json.loads(raw)
+        if packet['version']!=1 or packet['sport'] not in NEW_SPORTS:
+            raise ValueError('invalid packet version or sport')
+        rows=packet['records']
+        if not isinstance(rows,list) or not 1<=len(rows)<=MAX_ROWS:
+            raise ValueError('invalid row count')
+        seen=set()
+        for record in rows:
+            if not isinstance(record,list) or len(record)!=8 or record[0] in seen:
+                raise ValueError('invalid or duplicate revision')
+            seen.add(record[0]);import_history.checked_row(record,packet['sport'],now)
+        if hashlib.sha256(raw).hexdigest()!=body['id']:
+            raise ValueError('packet checksum mismatch')
+    except (zlib.error,UnicodeError,IndexError,AttributeError) as exc:
+        raise ValueError('invalid history packet') from exc
+    return packet
+
+
+def status(packet_id, directory=None):
+    if not isinstance(packet_id,str) or not re.fullmatch('[0-9a-f]{64}',packet_id):
+        raise ValueError('invalid packet id')
+    directory=Path(directory) if directory is not None else root()
+    receipt=directory/'receipts'/(packet_id+'.json')
+    if receipt.is_file():
+        return json.loads(receipt.read_text())
+    return {'id':packet_id,'state':'queued' if (directory/'pending'/(packet_id+'.json')).is_file() else 'not_received'}
+
+
+def _atomic(path, value):
+    path.parent.mkdir(parents=True,exist_ok=True)
+    fd,temp=tempfile.mkstemp(prefix='packet-',suffix='.tmp',dir=path.parent)
+    try:
+        with os.fdopen(fd,'w',encoding='utf-8') as stream:
+            json.dump(value,stream,separators=(',',':'));stream.flush();os.fsync(stream.fileno())
+        os.replace(temp,path)
+    finally:
+        if os.path.exists(temp):os.unlink(temp)
+
+
+def flush(body, directory=None):
+    """Writer-thread only. A receipt is issued only after the worker commits."""
+    decode(body)
+    directory=Path(directory) if directory is not None else root()
+    directory.mkdir(parents=True,exist_ok=True)
+    current=status(body['id'],directory)
+    if current['state'] in ('applied','queued'):return
+    pending=directory/'pending'
+    if sum(1 for _ in pending.glob('*.json'))>=MAX_PENDING:
+        raise RuntimeError('history queue capacity reached')
+    if shutil.disk_usage(directory).free<import_history.RESERVE_BYTES:
+        raise RuntimeError('history queue disk reserve reached')
+    _atomic(pending/(body['id']+'.json'),body)
+
+
+def enqueue(body):
+    global _WRITER
+    try:_QUEUE.put_nowait(body)
+    except queue.Full:return False
+    with _LOCK:
+        if _WRITER is None or not _WRITER.is_alive():
+            _WRITER=threading.Thread(target=_write,name='history-spool',daemon=True);_WRITER.start()
+    return True
+
+
+def _write():
+    while True:
+        body=_QUEUE.get()
+        try:
+            flush(body)
+            with _LOCK:_STATS['written']+=1
+        except Exception:
+            # Sender retains originals and requires a durable applied receipt.
+            # No arbitrary exception text (which could carry credentials) is logged.
+            with _LOCK:_STATS['errors']+=1
+        finally:_QUEUE.task_done()
+
+
+def drain(directory, target, seconds=30):
+    """Background worker; retries keep queued source records and existing history."""
+    directory,target=Path(directory),Path(target)
+    if not 0<seconds<=60:raise ValueError('invalid worker time budget')
+    deadline=time.monotonic()+seconds
+    result={'applied':0,'added':0,'errors':0}
+    pending=sorted((directory/'pending').glob('*.json'),key=lambda p:p.stat().st_mtime)
+    for path in pending:
+        if time.monotonic()>=deadline:break
+        try:
+            if path.stat().st_size>MAX_PACKED+256:raise ValueError('queued packet too large')
+            body=json.loads(path.read_text())
+            packet=decode(body)
+            if path.stem!=body['id']:raise ValueError('packet path mismatch')
+            with tempfile.TemporaryDirectory(prefix='history-worker-',dir=directory) as temp:
+                source=Path(temp)/'snapshot.db'
+                with closing(sqlite3.connect(source)) as con,con:
+                    con.execute('CREATE TABLE observations (revision TEXT PRIMARY KEY,sport TEXT,player TEXT,event TEXT,scope TEXT,start TEXT,observed TEXT,payload TEXT)')
+                    con.executemany('INSERT INTO observations VALUES (?,?,?,?,?,?,?,?)',packet['records'])
+                merged=import_history.merge(source,target/packet['sport']/'history.db',sport=packet['sport'],
+                    sha256=hashlib.sha256(source.read_bytes()).hexdigest(),max_rows=MAX_ROWS)
+                if not merged['complete']:raise RuntimeError('incomplete packet import')
+            _atomic(directory/'receipts'/(body['id']+'.json'),
+                    {'id':body['id'],'state':'applied','rows':len(packet['records']),'added':merged['added']})
+            path.unlink(missing_ok=True)  # transport only; observations committed and source remains on GitHub
+            result['applied']+=1;result['added']+=merged['added']
+        except (OSError,sqlite3.Error,ValueError,KeyError,TypeError,RuntimeError) as exc:
+            result['errors']+=1
+            result['last_error_type']=type(exc).__name__
+    return result
+
+
+def main():
+    from ..config import DATA_DIR
+    if os.environ.get('SCOUT_NEW_SPORTS_IMPORT')!='1':
+        print(json.dumps({'state':'disabled'}));return
+    result=drain(root(),DATA_DIR/'new_sports')
+    print(json.dumps(result))
+    if result['errors']:raise SystemExit(1)
+
+
+if __name__=='__main__':main()
