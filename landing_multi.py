@@ -35,7 +35,7 @@ ORDER = ("nba", "nfl", "cs2", "lol", "soccer", "tennis", "dota")       # the pag
 BASE_APPS = (("prizepicks", "PrizePicks"), ("underdog", "Underdog"))   # the member board's own two feeds, every sport
 SHORT = {"prizepicks": "PP", "underdog": "UD", "fanduel": "FD", "betrivers": "BR", "unibet_au": "UB"}
 # never printed on a landing page: tests/test_landing_words.py bans the first by name; the second is a paid feed that is off
-LANDING_SKIP = ("bovada", "oddsapi")
+LANDING_SKIP = ("bovada", "oddsapi", "hardrockbet")
 
 # What each sport's board lists. "graded": the stats that carry a side, a model estimate and a letter or Lean. "more": stats the
 # board lists with each app's line and the last 5 / 10 / 20 results at that line, no grade. Sources (tests check each name):

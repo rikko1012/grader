@@ -165,7 +165,7 @@ def test_a_switched_off_app_or_book_is_not_named(page, monkeypatch):
     landing_v3.reset()
     s = build(page).decode("utf-8")
     assert "FanDuel" not in s and "Bovada" not in s and "Splash" not in words(s) and "Sleeper" in words(s)
-    assert "Hard Rock" in visible(s)                              # a book the owner turns on is named (its flag is the product's list)
+    assert "Hard Rock" not in visible(s)                          # Hard Rock's feed refuses the server (no lines): never named on the landing, even with its flag on
     # every flag unset (a bare import): the two board feeds only, and no sportsbook block
     for k in list(server.DEFAULT_ON) + ["SCOUT_BOOK_HARDROCK"]:
         if k.startswith(("SCOUT_BOOK_", "SCOUT_DFS_")):
