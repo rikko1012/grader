@@ -57,6 +57,7 @@ MEMBER, ADMIN = "member", "admin"
 # ------------------------------------------------------------------------------------------------------- ROUTE TABLE
 ROUTES = {
     "/api/sports/admin/history/collect": ("sports.api_history_handoff:collect", ADMIN, ("GET", "POST")),
+    **({"/api/sports/admin/history/existing": ("sports.api_existing_history:collect", ADMIN, ("GET", "POST"))} if os.environ.get("SCOUT_EXISTING_HISTORY_IMPORT") == "1" else {}),
     "/api/sports/admin/hardrock/collect": ("sports.api_hardrock:collect", ADMIN, ("GET", "POST")),
     "/api/sports/expansion/board": ("sports.expansion_board:http_board", MEMBER, ("GET",)),
     "/api/sports/expansion/history": ("sports.expansion_history:history", MEMBER, ("GET",)),
