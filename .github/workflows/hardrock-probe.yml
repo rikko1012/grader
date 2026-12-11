@@ -1,0 +1,28 @@
+name: Hard Rock public feed connectivity
+on:
+  push:
+    branches: [codex/hardrock-collector-1210]
+    paths: [.github/workflows/hardrock-probe.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Read public price ladder and one NFL page
+        shell: python
+        run: |
+          import urllib.request, urllib.error, json
+          base = 'https://api.hardrocksportsbook.com'
+          paths = ['/sportsbook/v1/api/getRootLadder', '/java-graphql/operation/GetEvents?compIds=2295257447167426824&segment=oh&region=us&language=enus&outright=false&inplay=false&limit=1&offset=0']
+          for path in paths:
+              req = urllib.request.Request(base+path, headers={'User-Agent':'sports_scout/0.1 (player-prop research tool; python-requests)', 'Accept':'application/json'})
+              try:
+                  with urllib.request.urlopen(req,timeout=25) as r:
+                      d=json.load(r)
+                      print(path.split('?')[0],r.status,'JSON keys',list(d))
+              except urllib.error.HTTPError as e:
+                  print(path.split('?')[0],e.code,e.headers.get('Content-Type'))
+                  raise SystemExit('Public feed unavailable to this GitHub runner; nothing published')
