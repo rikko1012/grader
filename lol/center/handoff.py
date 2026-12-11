@@ -6,6 +6,7 @@ Older observations cannot overwrite newer local corrections. Nothing promotes a 
 """
 import json
 import os
+from datetime import datetime, timezone
 
 from . import store
 
@@ -17,6 +18,15 @@ FIELDS = ("id", "tbl", "skey", "sha", "data", "event_time", "seen_at", "gone_at"
 BATCH_SIZE = 500
 
 
+def _observed_time(value):
+    if not isinstance(value, str):
+        raise ValueError("missing source timestamp")
+    stamp = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    if stamp.tzinfo is None:
+        raise ValueError("source timestamp needs timezone")
+    return stamp.astimezone(timezone.utc)
+
+
 def _publish_batch(cur, batch):
     """Replace transport observations atomically, never the canonical history.
 
@@ -26,6 +36,10 @@ def _publish_batch(cur, batch):
     from psycopg2.extras import execute_values
     cur.execute("SET LOCAL statement_timeout = 30000")
     cur.execute("SELECT pg_advisory_xact_lock(hashtext('1time-lol-source-handoff'))")
+    for row in batch:
+        _observed_time(row[5])
+        if row[6] is not None:
+            _observed_time(row[6])
     values = [tuple(r) + ("github-history", store.sha([r[0], r[1], r[2], r[5], r[6]])) for r in batch]
     # Reject delayed/equal observations BEFORE allocating another copy. A new
     # source sighting still gets a new id so existing consumers see the update.
@@ -34,7 +48,7 @@ def _publish_batch(cur, batch):
                    "(tbl,skey,sha,data,event_time,seen_at,gone_at,producer,observation_key) "
                    "SELECT * FROM incoming i WHERE NOT EXISTS (SELECT 1 FROM lol_source_inbox n "
                    "WHERE n.tbl=i.tbl AND n.skey=i.skey AND "
-                   "GREATEST(n.seen_at,n.gone_at) >= GREATEST(i.seen_at,i.gone_at)) "
+                   "GREATEST(n.seen_at::timestamptz,n.gone_at::timestamptz) >= GREATEST(i.seen_at::timestamptz,i.gone_at::timestamptz)) "
                    "ON CONFLICT (observation_key) DO NOTHING", values, page_size=BATCH_SIZE)
     inserted = cur.rowcount
     # Only inspect keys in this batch. No full-table self join or history-sized
@@ -42,8 +56,8 @@ def _publish_batch(cur, batch):
     execute_values(cur, "WITH keys(tbl,skey) AS (VALUES %s) "
                    "DELETE FROM lol_source_inbox o USING lol_source_inbox n, keys k "
                    "WHERE o.tbl=k.tbl AND o.skey=k.skey AND n.tbl=o.tbl AND n.skey=o.skey AND "
-                   "(GREATEST(n.seen_at,n.gone_at) > GREATEST(o.seen_at,o.gone_at) OR "
-                   "(GREATEST(n.seen_at,n.gone_at) = GREATEST(o.seen_at,o.gone_at) AND n.id < o.id))",
+                   "(GREATEST(n.seen_at::timestamptz,n.gone_at::timestamptz) > GREATEST(o.seen_at::timestamptz,o.gone_at::timestamptz) OR "
+                   "(GREATEST(n.seen_at::timestamptz,n.gone_at::timestamptz) = GREATEST(o.seen_at::timestamptz,o.gone_at::timestamptz) AND n.id < o.id))",
                    [(r[0], r[1]) for r in batch], page_size=BATCH_SIZE)
     return inserted, cur.rowcount
 
@@ -106,12 +120,19 @@ def apply_records(con, records):
                 continue
             current = con.execute("SELECT sha,last_seen,gone_at FROM lp_current WHERE tbl=? AND skey=?",
                                   (r["tbl"], r["skey"])).fetchone()
-            incoming_time = max(r["seen_at"], r["gone_at"] or "")
-            local_time = max(current["last_seen"], current["gone_at"] or "") if current else ""
+            try:
+                incoming_seen = _observed_time(r["seen_at"])
+                incoming_time = max(incoming_seen, _observed_time(r["gone_at"]) if r["gone_at"] else incoming_seen)
+                local_seen = _observed_time(current["last_seen"]) if current else None
+                local_time = max(local_seen, _observed_time(current["gone_at"]) if current["gone_at"] else local_seen) if current else None
+            except (TypeError, ValueError):
+                store.quarantine(con, "handoff", str(r["id"]), "invalid_source_timestamp", {"tbl": r["tbl"]})
+                result["rejected"] += 1
+                continue
             if current and incoming_time <= local_time:
                 result["older"] += 1
                 continue
-            if current and r["seen_at"] <= current["last_seen"]:
+            if current and incoming_seen <= local_seen:
                 # only the removal is newer (a tombstone): mark it gone, never put the collector's older data over
                 # a newer local revision
                 if current["gone_at"]:

@@ -283,3 +283,31 @@ def test_postgres_new_sightings_reach_existing_cursor_without_growing_inbox(pg_d
     finally:
         collector.close()
         target.close()
+
+
+def test_consumer_orders_offset_source_times_as_instants(tmp_path):
+    con = store.connect(tmp_path / "target.db")
+    try:
+        handoff.apply_records(con, [record(1, {"Page": "A", "Name": "new"}, seen="2026-12-10T01:00:00Z")])
+        result = handoff.apply_records(con, [record(2, {"Page": "A", "Name": "old"}, seen="2026-12-10T02:00:00+02:00")])
+        assert result["older"] == 1
+        assert store.current_rows(con, "Teams")[0]["Name"] == "new"
+        result = handoff.apply_records(con, [record(3, {"Page": "A"}, seen="2026-12-10T03:00:00")])
+        assert result["rejected"] == 1
+        assert store.current_rows(con, "Teams")[0]["Name"] == "new"
+    finally:
+        con.close()
+
+
+def test_postgres_offset_source_times_do_not_replace_newer_data(pg_db, tmp_path):
+    con = store.connect(tmp_path / "collector.db")
+    try:
+        for stamp, name in [("2026-12-10T01:00:00Z", "new"), ("2026-12-10T02:00:00+02:00", "old")]:
+            store.put_rows(con, "Teams", [{"Page": "A", "Name": name}], lambda r: r["Page"], None, None, stamp)
+            con.commit()
+            result = handoff.publish(con, pg_db.dsn)
+        assert result["inserted_records"] == 0
+        rows = pg_db.query("SELECT data FROM lol_source_inbox")
+        assert len(rows) == 1 and json.loads(rows[0]["data"])["Name"] == "new"
+    finally:
+        con.close()
