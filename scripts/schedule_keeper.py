@@ -118,16 +118,27 @@ def tick(now: float, log=print) -> dict:
 
 
 def successor_exists(since: float, own_id: str) -> bool:
-    """A keeper run on main created at/after `since` that is not this run."""
+    """A pending/running successor, never a cancelled or finished attempt."""
     code, runs = _runs(SELF)
     if code != 200:
         return False
-    return any(str(r.get("id")) != str(own_id) and r.get("created_at")
-               and _ts(r["created_at"]) >= since - 5 for r in runs)
+    for r in runs:
+        if not isinstance(r, dict) or r.get('head_branch') != BRANCH:
+            continue
+        if r.get('status') not in ('queued','in_progress','waiting','pending','requested'):
+            continue
+        if not str(r.get('id','')).isdigit() or str(r['id']) == str(own_id):
+            continue
+        try:
+            if _ts(r['created_at']) >= since - 5:
+                return True
+        except (KeyError, TypeError, ValueError, AttributeError):
+            continue
+    return False
 
 
 def handoff(own_id: str, log=print, sleep=time.sleep, clock=time.time) -> bool:
-    """Dispatch exactly one successor, with bounded retries.
+    """Request a successor with bounded retries and identity confirmation.
 
     Before every retry it checks whether an earlier, ambiguous attempt already
     created a successor, so a lost 204 does not produce two successors.
@@ -156,8 +167,8 @@ def handoff(own_id: str, log=print, sleep=time.sleep, clock=time.time) -> bool:
 
 def main() -> int:
     run_for = int(os.environ.get("KEEPER_RUN_S", str(RUN_S)))
-    start = time.time()
-    while time.time() - start < run_for:
+    start = time.monotonic()
+    while time.monotonic() - start < run_for:
         try:
             tick(time.time())
         except Exception as e:

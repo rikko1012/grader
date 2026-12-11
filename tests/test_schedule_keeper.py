@@ -25,7 +25,7 @@ def _env(monkeypatch):
 
 
 def run(at, branch="main", rid=1):
-    return {"id": rid, "created_at": at, "head_branch": branch}
+    return {"id": rid, "created_at": at, "head_branch": branch, "status":"queued"}
 
 
 # --- due / history -----------------------------------------------------------
@@ -178,7 +178,7 @@ def test_ambiguous_post_confirmed_no_second_successor(monkeypatch):
         if m == "POST":
             posts.append(p)
             return 0, {}  # timed out, but the run was actually created
-        succ = {"id": 100, "created_at": "2026-12-11T08:00:02Z", "head_branch": "main"}
+        succ = {"id": 100, "created_at": "2026-12-11T08:00:02Z", "head_branch": "main", "status":"queued"}
         own = {"id": 99, "created_at": "2026-12-11T02:00:00Z", "head_branch": "main"}
         return 200, {"workflow_runs": [succ, own]}
 
@@ -191,6 +191,18 @@ def test_own_run_is_not_a_successor(monkeypatch):
     monkeypatch.setattr(sk, "_req", lambda m, p, b=None: (
         200, {"workflow_runs": [run("2026-12-11T08:00:30Z", rid=99)]}))
     assert not sk.successor_exists(T0, "99")
+
+
+@pytest.mark.parametrize('change',[
+    {'status':'completed','conclusion':'cancelled'},
+    {'status':'completed','conclusion':'failure'},
+    {'id':None}, {'created_at':'invalid'}, {'head_branch':'another-branch'},
+])
+def test_stopped_or_invalid_successor_does_not_end_keeper_chain(monkeypatch,change):
+    candidate=run('2026-12-11T08:00:02Z',rid=100)
+    candidate.update(change)
+    monkeypatch.setattr(sk,'_req',lambda *a,**kw:(200,{'workflow_runs':[candidate]}))
+    assert not sk.successor_exists(T0,'99')
 
 
 def test_handoff_bounded_and_reports_stop(monkeypatch):
