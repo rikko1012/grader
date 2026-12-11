@@ -105,7 +105,11 @@ def reclaim_space(path, cap_bytes, budget_s=2):
         c.execute('PRAGMA wal_checkpoint(TRUNCATE)').fetchone()
         total, unused = c.execute('SELECT coalesce(sum(pgsize),0), coalesce(sum(unused),0) FROM dbstat').fetchone()
         result['unused_bytes'] = unused
-        if total and unused >= total * .2 and live_bytes(path) >= cap_bytes * .8:
+        # Near the hard capture cap, waiting for 20% fragmentation can stop new
+        # records despite recoverable space (live tennis: 98.9/100 MB, 19.8%
+        # unused). Keep the same disk reserve, writer lock and time budget.
+        minimum_unused = .1 if before >= cap_bytes * .95 else .2
+        if total and unused >= total * minimum_unused and live_bytes(path) >= cap_bytes * .8:
             c.execute('VACUUM')
             result['state'] = 'repacked'
         c.execute('PRAGMA wal_checkpoint(TRUNCATE)').fetchone()
