@@ -23,7 +23,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 36b1e977
+          ref: 36b1e9770cd9cb62d23bd9218bd5c7e0de2be205
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
