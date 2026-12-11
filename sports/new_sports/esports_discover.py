@@ -43,15 +43,26 @@ def batch(sport,day,root,max_details=4,client=None):
     # through an older cached detail while a later batch refreshes other events.
     save(directory/'index.json',{'observed_at':at,'ids':list(todo)})
     ordered=sorted(todo,key=lambda mid:(directory/(mid+'.json')).stat().st_mtime if (directory/(mid+'.json')).exists() else 0)
-    fetched=0
+    fetched=0;errors=[]
     for mid in ordered[:max_details]:
         raw=client.get(todo[mid]);seen=datetime.now(timezone.utc).isoformat()
-        event,players=esports_entities.cod(raw,seen) if sport=='cod' else esports_entities.valorant(raw,mid,seen)
-        if event['id'].rsplit(':',1)[-1]!=mid:raise ValueError('event detail identity mismatch')
+        try:
+            event,players=esports_entities.cod(raw,seen) if sport=='cod' else esports_entities.valorant(raw,mid,seen)
+            if event['id'].rsplit(':',1)[-1]!=mid:raise ValueError('event detail identity mismatch')
+        except (ValueError,KeyError,TypeError):
+            # A TBD opponent or malformed detail must not pin the oldest-first
+            # cursor forever. Invalidate its eligibility, save the attempted time,
+            # and retry after the other events. Immutable facts remain untouched.
+            error={'event':mid,'reason':'invalid_event_or_roster'}
+            errors.append(error)
+            save(directory/(mid+'.json'),{'error':error,'observed_at':seen})
+            fetched+=1
+            continue
         facts.append(directory.parent,sport,'event',event['id'],event,seen)
         facts.append(directory.parent,sport,'roster',event['id'],players,seen)
         save(directory/(mid+'.json'),{'event':event,'players':players});fetched+=1
-    return {'sport':sport,'events':len(todo),'fetched':fetched,'cycle_complete':len(todo)<=max_details}
+    return {'sport':sport,'events':len(todo),'fetched':fetched,'errors':errors,
+            'checked_at':datetime.now(timezone.utc).isoformat(),'cycle_complete':len(todo)<=max_details}
 
 
 def load(directory,now):
@@ -64,7 +75,9 @@ def load(directory,now):
         if not str(mid).isdigit():raise ValueError('invalid event file identity')
         p=directory/(str(mid)+'.json')
         if not p.exists():continue
-        d=json.loads(p.read_text());e=d['event']
+        d=json.loads(p.read_text())
+        if d.get('error'):continue
+        e=d['event']
         if not 0<=(at-datetime.fromisoformat(e['observed_at'])).total_seconds()<=21600:continue
         events.append(e);players.extend(d['players'])
     return events,players

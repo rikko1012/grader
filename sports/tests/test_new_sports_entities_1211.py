@@ -67,3 +67,32 @@ def test_mlb_doubleheader_keeps_distinct_game_identity():
     e=entities.schedule({'dates':[{'games':[game,second]}]},'mlb',AT)
     assert len({x['id'] for x in e})==2
     assert [x['context']['game_number'] for x in e]==[1,2]
+
+def test_bad_upcoming_match_cannot_starve_other_rosters(tmp_path):
+    from datetime import date
+    from sports.new_sports.history import cod_page
+    good=cod_page((FIX/'cod_upcoming.html').read_text())
+    bad=copy.deepcopy(good);bad['initialMatchState']['id']=358261
+    bad['initialMatchState']['team1']=None;bad['initialMatchState']['team2']=None
+    def page(p):return '<script id="__NEXT_DATA__">'+json.dumps({'props':{'pageProps':p}})+'</script>'
+    index=page({'trpcState':{'json':{'queries':[{'queryKey':[['fetchUpcomingMatches']],
+        'state':{'data':[{'id':358261,'status':'upcoming'},{'id':358257,'status':'upcoming'}]}}]}}})
+    class Client:
+        def get(self,url):
+            if url.endswith('/matches'):return index
+            return page(bad if url.endswith('/358261') else good)
+    first=esports_discover.batch('cod',date(2026,12,11),tmp_path,max_details=1,client=Client())
+    assert first['errors']==[{'event':'358261','reason':'invalid_event_or_roster'}]
+    assert esports_discover.load(tmp_path/'cod',first['checked_at'])==([],[])
+    second=esports_discover.batch('cod',date(2026,12,11),tmp_path,max_details=1,client=Client())
+    events,players=esports_discover.load(tmp_path/'cod',second['checked_at'])
+    assert [e['id'] for e in events]==['cod:breakingpoint:358257']
+    assert len(players)==8
+
+def test_cod_team_payload_must_match_match_team_id():
+    from sports.new_sports.history import cod_page
+    page=cod_page((FIX/'cod_upcoming.html').read_text())
+    page['initialMatchState']['team1']['id']=999999
+    raw='<script id="__NEXT_DATA__">'+json.dumps({'props':{'pageProps':page}})+'</script>'
+    with pytest.raises(ValueError,match='team mismatch'):
+        es.cod(raw,AT)

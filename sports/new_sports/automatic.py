@@ -48,12 +48,16 @@ def seed(con, today, now):
                         (sport,kind,str(day),now))
 
 
-def tick(root, *, now=None, collector=collect, archive_collector=None, entity_collector=None, priority_collector=None):
+def tick(root, *, now=None, collector=collect, archive_collector=None, entity_collector=None, priority_collector=None,
+         sport=None, kind=None, catch_up=False):
     """Persistent single-writer lease, automatic retry, no deletes of player data.
 
     The parent scheduler's 180 s kill is shorter than the 240 s lease. A killed
     invocation is safely reclaimable; an expired owner may not update job state.
     """
+    if sport is not None and sport not in NEW_SPORTS:raise ValueError('unsupported sport worker')
+    if kind is not None and kind not in ('recent','previous','backfill','entities','priority','archive'):
+        raise ValueError('unsupported worker kind')
     now=time.time() if now is None else float(now)
     today=datetime.fromtimestamp(now,timezone.utc).date()
     token=uuid.uuid4().hex
@@ -65,7 +69,8 @@ def tick(root, *, now=None, collector=collect, archive_collector=None, entity_co
             con.commit();return {'status':'busy'}
         jobs=con.execute('SELECT * FROM jobs WHERE due<=? ORDER BY due, sport, kind',(now,)).fetchall()
         holds={r['source']:r['until'] for r in con.execute('SELECT * FROM source_holds')}
-        job=next((r for r in jobs if holds.get(source(r['sport']),0)<=now),None)
+        job=next((r for r in jobs if holds.get(source(r['sport']),0)<=now
+                  and (sport is None or r['sport']==sport) and (kind is None or r['kind']==kind)),None)
         if job is None:
             con.commit();return {'status':'idle'}
         con.execute('INSERT OR REPLACE INTO lease VALUES(1,?,?)',(token,now+LEASE_SECONDS))
@@ -115,6 +120,8 @@ def tick(root, *, now=None, collector=collect, archive_collector=None, entity_co
                 if day<today-timedelta(days=365):day=today-timedelta(days=2)
             interval=300 if not complete or kind in ('backfill','archive') else 900 if kind in ('recent','entities') else 1800
             if kind=='archive' and report.get('year_cycle_complete'):interval=86400
+            if catch_up and kind in ('backfill','archive') and not report.get('year_cycle_complete'):
+                interval=30
             con.execute('BEGIN IMMEDIATE')
             current=con.execute('SELECT token FROM lease WHERE id=1').fetchone()
             if not current or current['token']!=token:

@@ -117,3 +117,19 @@ def test_status_does_not_create_a_store_and_surfaces_failures(tmp_path):
     status=automatic.status(p,now=NOW)
     assert status['state']=='attention'
     assert any(j['state']=='retrying' for j in status['jobs'])
+
+def test_isolated_github_worker_only_advances_requested_sport(tmp_path):
+    a=automatic.tick(tmp_path,now=NOW,collector=success,sport='nhl',kind='backfill',catch_up=True)
+    assert a['sport']=='nhl' and a['kind']=='backfill'
+    with automatic.connect(tmp_path) as con:
+        assert con.execute("SELECT due FROM jobs WHERE sport='nhl' AND kind='backfill'").fetchone()[0]==NOW+30
+        assert con.execute("SELECT COUNT(*) FROM jobs WHERE sport!='nhl' AND last_success IS NOT NULL").fetchone()[0]==0
+    assert automatic.tick(tmp_path,now=NOW+1,collector=success,sport='nhl',kind='backfill')['status']=='idle'
+
+
+def test_github_backfill_keeps_persistent_source_hold_in_catchup(tmp_path):
+    def blocked(*args,**kwargs):
+        r=requests.Response();r.status_code=429;r.headers['Retry-After']='7200'
+        raise requests.HTTPError(response=r)
+    automatic.tick(tmp_path,now=NOW,collector=blocked,sport='cbb',kind='backfill',catch_up=True)
+    assert automatic.tick(tmp_path,now=NOW+60,collector=success,sport='cbb',kind='backfill',catch_up=True)['status']=='idle'

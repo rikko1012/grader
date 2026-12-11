@@ -1,0 +1,50 @@
+"""Bounded GitHub-only history worker. Never writes to a serving database."""
+import argparse
+import json
+import os
+from pathlib import Path
+import time
+
+SPORTS=('nba','nfl','soccer','tennis','mlb','nhl','wnba','cbb','cfb','valorant','cod')
+
+
+def main():
+    p=argparse.ArgumentParser()
+    p.add_argument('--sport',choices=SPORTS,required=True)
+    p.add_argument('--minutes',type=int,default=40)
+    a=p.parse_args()
+    if os.environ.get('GITHUB_ACTIONS')!='true':
+        raise SystemExit('This backfill worker runs in GitHub Actions only')
+    if not 1<=a.minutes<=180:raise SystemExit('minutes must be 1..180')
+    root=Path(os.environ['SPORTS_DATA_DIR']).resolve()
+    runner=Path(os.environ['RUNNER_TEMP']).resolve()
+    if not root.is_relative_to(runner):raise SystemExit('isolated runner data directory required')
+    if os.environ.get('SPORTS_DB_DSN') or os.environ.get('CS2_DATA_DIR'):
+        raise SystemExit('production database configuration is forbidden')
+    root.mkdir(parents=True,exist_ok=True)
+    end=time.monotonic()+a.minutes*60; successes=0;reports=[]
+    while time.monotonic()<end-25:
+        if a.sport in ('nba','nfl'):
+            from sports.games import backfill_job,store
+            db=store.connect()
+            try:report=backfill_job.run(db,[a.sport],min(120,end-time.monotonic()-20))
+            finally:db.close()
+        elif a.sport in ('soccer','tennis'):
+            from sports.expansion_history import collect
+            report=collect(a.sport,max_requests=12,max_seconds=min(120,end-time.monotonic()-20))
+        else:
+            from sports.new_sports.automatic import tick
+            report=tick(root/'new_sports',sport=a.sport,
+                        kind='archive' if a.sport in ('valorant','cod') else 'backfill',catch_up=True)
+        reports.append(report)
+        # Keep a bounded progress report. Databases/cursors contain full history.
+        reports=reports[-100:]
+        successes+=int(report.get('status') not in ('retry_scheduled','idle','busy','lease_lost'))
+        summary={'sport':a.sport,'batches':successes,'reports':reports,'production_changed':False}
+        (root/'backfill-report.json').write_text(json.dumps(summary,indent=2),encoding='utf-8')
+        print(json.dumps(report),flush=True)
+        time.sleep(min(30,max(0,end-time.monotonic())))
+    if not successes:raise SystemExit('No successful collection batch; inspect preserved progress report')
+
+
+if __name__=='__main__':main()

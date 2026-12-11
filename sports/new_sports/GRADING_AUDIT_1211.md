@@ -86,3 +86,41 @@ No empirical projection improvement has yet been established by this branch.
 - Full combined sports regression and GitHub CI are still running. New sport
   settlement, complete coverage, production activation and model promotion remain
   incomplete. This is not a release-readiness sign-off.
+
+### Probability evidence checks
+
+`gradecore/distribution_study.py` now evaluates frozen exact-line three-outcome
+probabilities (Over/Under/Push) separately from point-projection error. It reports
+Brier score, log loss, explicit impossible observed outcomes, fixed-bin non-push
+calibration and event-clustered paired Brier differences. Platforms/stat/period
+cohorts stay separate; voids are excluded; duplicate evidence, future inputs and
+invalid probabilities are rejected. It does not change predictions, promote a
+model or establish payout profitability. Full gradecore suite: 551 passed.
+
+### CoD automatic roster repair
+
+A real bounded collection run failed on upcoming match 358261 because both teams
+were still null in the source. The oldest-first retry then starved later events.
+Invalid detail now saves a retry marker, removes only current eligibility, and
+lets subsequent events refresh. Append-only facts remain intact. The next live
+batch advanced through four unresolved matches (358261–358264), recording each
+exclusion rather than stopping. Team payload IDs must also match the match's
+explicit team IDs, not just its tournament. Collector and entity regression checks
+passed; missing source teams are still missing, never inferred from old rosters.
+
+### GitHub backfill execution and preservation
+
+The owner requires GitHub Actions execution and preservation of existing data.
+The new workflow has independent, non-cancelling sport jobs for NBA, NFL, soccer,
+tennis, MLB, NHL, WNBA, CBB, CFB, Valorant and CoD. Each runner has a separate data
+folder and sport-specific cache. A second artifact copy can restore an evicted
+cache. Both copies are saved after partial source failures. No production DSN is
+provided and no serving database is replaced. These artifacts still need a
+verified additive handoff before they extend live history; they are not deployment.
+
+The existing local expansion data was copied with SQLite's consistent backup API
+on 2026-12-11 at 05:04 UTC: 104 files, 14 databases, 4,224,359 bytes. Database
+quick-checks passed. The separate backup has per-file SHA-256 hashes and table
+counts in its manifest. Existing local and production stores remain untouched.
+Existing CS2/Dota collectors live in the scraper repository; Dota's latest run
+48673281130 completed successfully. This does not mean every sport is running yet.

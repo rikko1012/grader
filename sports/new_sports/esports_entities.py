@@ -11,9 +11,10 @@ def cod(html, observed):
     page=cod_page(html);m=page.get('initialMatchState') or {}
     if not m.get('id') or not utc(m.get('datetime')):raise ValueError('CoD match identity missing')
     teams=[];players=[]
-    for field in ('team1','team2'):
+    for field, identity_field in (('team1','team_1_id'),('team2','team_2_id')):
         t=m.get(field) or {}
-        if not t.get('id') or t.get('event_id')!=m.get('event_id'):raise ValueError('CoD tournament team mismatch')
+        if not t.get('id') or t.get('id')!=m.get(identity_field) or t.get('event_id')!=m.get('event_id'):
+            raise ValueError('CoD tournament team mismatch')
         teams.append({'id':t['id'],'aliases':[t[k] for k in ('name','name_short','name_medium','name_mascot') if t.get(k)],'logo':t.get('logo_main')})
     valid={t['id'] for t in teams}
     for q in page.get('trpcState',{}).get('json',{}).get('queries',[]):
