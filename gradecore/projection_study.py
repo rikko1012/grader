@@ -7,6 +7,7 @@ This evaluates point forecasts, not betting profit or calibrated probabilities.
 from collections import defaultdict
 from datetime import datetime, timezone
 import math
+import re
 import numpy as np
 from .projection_review import review
 
@@ -36,6 +37,8 @@ def validate(rows, *, registered_at, test_start):
         made, start, settled = map(instant, (r['forecast_at'],r['start_at'],r['settled_at']))
         if not registration <= made < start <= settled or start < beginning:
             raise ValueError('prediction is not in the registered forward window')
+        if instant(r['quote_known_at']) > made:
+            raise ValueError('offered line was captured after prediction')
         if r.get('status') not in ('played','void'):
             raise ValueError('resolved participation status required')
         pair = []
@@ -43,13 +46,15 @@ def validate(rows, *, registered_at, test_start):
             p = r[model]
             if not isinstance(p.get('version'),str) or not p['version'].strip():
                 raise ValueError('frozen model version required')
+            if not re.fullmatch(r'[0-9a-f]{64}',str(p.get('artifact_sha256',''))):
+                raise ValueError('model artifact hash required')
             if instant(p['fitted_through']) > registration:
                 raise ValueError('model fitted after registration')
             if instant(p['inputs_known_through']) > made:
                 raise ValueError('future input leakage')
             if isinstance(p['projection'],bool) or not isinstance(p['projection'],(int,float)) or not math.isfinite(p['projection']):
                 raise ValueError('finite projection required')
-            pair.append(p['version'])
+            pair.append((p['version'],p['artifact_sha256']))
         group = (r['sport'],r['market'],r['period'])
         if group in versions and versions[group] != pair:
             raise ValueError('model versions mixed within evaluation cohort')

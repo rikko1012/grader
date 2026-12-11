@@ -9,9 +9,10 @@ def row(sport='nhl',event='1'):
     return {'sport':sport,'event_id':event,'player_id':'p','market':'shots','period':'full_game',
             'platform':'prizepicks','offer_id':event+'-offer','line':3.5,
             'forecast_at':'2026-12-02T00:00:00Z','start_at':'2026-12-03T00:00:00Z',
+            'quote_known_at':'2026-12-02T00:00:00Z',
             'settled_at':'2026-12-03T04:00:00Z','status':'played','actual':4,
-            'baseline':{'version':'baseline-1','projection':2,'fitted_through':REG,'inputs_known_through':REG},
-            'candidate':{'version':'candidate-1','projection':3,'fitted_through':REG,'inputs_known_through':REG}}
+            'baseline':{'version':'baseline-1','artifact_sha256':'a'*64,'projection':2,'fitted_through':REG,'inputs_known_through':REG},
+            'candidate':{'version':'candidate-1','artifact_sha256':'b'*64,'projection':3,'fitted_through':REG,'inputs_known_through':REG}}
 
 
 def run(rows):return compare(rows,registered_at=REG,test_start=REG,reps=100)
@@ -35,7 +36,7 @@ def test_multibook_repetitions_do_not_inflate_projection_sample():
     with pytest.raises(ValueError,match='duplicate'):run([a,a])
 
 
-@pytest.mark.parametrize('change', ['future_input','later_fit','pre_registration','missing_line','mixed_versions','nan'])
+@pytest.mark.parametrize('change', ['future_input','later_fit','pre_registration','missing_line','mixed_versions','nan','future_quote','changed_artifact'])
 def test_invalid_evidence_cannot_pass(change):
     a=row();b=row(event='2')
     if change=='future_input':b['candidate']['inputs_known_through']='2026-12-03T00:00:00Z'
@@ -44,6 +45,8 @@ def test_invalid_evidence_cannot_pass(change):
     if change=='missing_line':b['line']=None
     if change=='mixed_versions':b['candidate']['version']='changed-after-seeing-test'
     if change=='nan':b['actual']=float('nan')
+    if change=='future_quote':b['quote_known_at']='2026-12-03T00:00:00Z'
+    if change=='changed_artifact':b['candidate']['artifact_sha256']='c'*64
     with pytest.raises(ValueError):run([a,b])
 
 

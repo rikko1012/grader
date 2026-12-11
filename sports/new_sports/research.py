@@ -22,7 +22,7 @@ MARKETS['cfb'].update(rush_rec_yds=('rush_yds','rec_yds'),pass_rush_yds=('pass_y
 MARKETS['cfb'].update({k:(k,) for k in ('rush_td','rec_td','longest_rush','longest_reception','longest_completion','field_goals','extra_points','kicking_points','tackles','solo_tackles','sacks')})
 
 
-def card(rows, sport, player_id, market, line, scope='full_game', positions=None, *, before,context_filter=None,known_by=None):
+def card(rows, sport, player_id, market, line, scope='full_game', positions=None, *, before,context_filter=None,known_by=None,game_limit=200):
     """A line-specific log, actual denominators and data provenance for the existing card.
 
     before is the prop's start time. Current research can use records collected later
@@ -30,6 +30,8 @@ def card(rows, sport, player_id, market, line, scope='full_game', positions=None
     """
     if sport not in MARKETS or market not in MARKETS[sport] or number(line) is None:
         raise ValueError('unsupported research market or line')
+    if isinstance(game_limit,bool) or not isinstance(game_limit,int) or not 20<=game_limit<=200:
+        raise ValueError('research game limit must be 20..200')
     line = number(line)
     cutoff=datetime.fromisoformat(before.replace('Z','+00:00'))
     if cutoff.tzinfo is None:raise ValueError('timezone required')
@@ -70,7 +72,7 @@ def card(rows, sport, player_id, market, line, scope='full_game', positions=None
                 'push':sum(g['value']==line for g in w)}
     values=[g['value'] for g in games[:10]]
     return {'sport':sport,'player_id':player_id,'market':market,'line':line,'scope':scope,'positions':positions,
-            'games':games[:200],'windows':{f'l{n}':tally(n) for n in (5,10,20)},
+            'games':games[:game_limit],'windows':{f'l{n}':tally(n) for n in (5,10,20)},
             'average':mean(values) if values else None,'median':median(values) if values else None,
             'context_panels':list(CATALOG[sport].card),'history_through':games[0]['start'] if games else None,
             'history_filter':context_filter or {},

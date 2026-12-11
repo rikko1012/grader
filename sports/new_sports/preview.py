@@ -6,7 +6,7 @@ slate. Source work belongs to collectors; this builder only reads bounded files.
 import argparse
 import json
 import re
-from collections import Counter
+from collections import Counter, OrderedDict
 from datetime import datetime,timezone
 from pathlib import Path
 from . import discover,identity,research,store
@@ -41,7 +41,7 @@ def build(root,sport,*,now=None):
         fresh=True;offers.extend(board.get('offers',[]));exclusions[source]=board.get('excluded',{})
     report['sources']=source_states
     if not fresh:return {**report,'state':'stale_offers'}
-    events,players=discover.load(directory,now);cache={};reasons=Counter()
+    events,players=discover.load(directory,now);cache=OrderedDict();reasons=Counter()
     by_event={e['id']:e for e in events}
     if len(offers)>10000:raise ValueError('quote snapshot exceeds row bound')
     for offer in offers:
@@ -59,9 +59,12 @@ def build(root,sport,*,now=None):
                 if title is None:
                     row['reason']='missing_game_title';reasons[row['reason']]+=1;report['rows'].append(row);continue
                 filters={'title_id':title}
-            if pid not in cache:cache[pid]=store.history(directory/'history.db',sport,pid,500)
+            if pid not in cache:
+                if len(cache)>=8:cache.popitem(last=False)
+                cache[pid]=store.history(directory/'history.db',sport,pid,500)
+            cache.move_to_end(pid)
             card=research.card(cache[pid],sport,pid,offer['stat'],offer['line'],scope=offer['scope'],
-                               positions=positions(offer['scope']),before=offer['start'],context_filter=filters)
+                               positions=positions(offer['scope']),before=offer['start'],context_filter=filters,game_limit=20)
             row['research']=card
             row['reason']='research_connected' if card['games'] else 'missing_exact_stat_period_history'
             if card['games']:report['research_ready']+=1
