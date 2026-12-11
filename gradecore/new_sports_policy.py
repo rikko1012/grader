@@ -2,72 +2,62 @@
 
 Every new-sport offer gets: letter None, stake 0, slip_ok False, chosen side None, label "Model estimate" - UNLESS the
 environment variable SCOUT_NEWSPORTS_EVAL_ARTIFACT names a release-evaluation artifact that
-  1. is a registered protocol: its (protocol, protocol_sha256) is listed in REGISTERED_PROTOCOLS below. The list is EMPTY:
-     no new-sport evaluation protocol has been frozen yet, so no artifact can pass today;
+  1. names the registered protocol NS-REL-1 with its exact sha256 (gradecore/new_sports_protocol.py, frozen before any
+     forward data is scored);
   2. is intact (its digest re-checks over the whole body), evaluated on the wall clock;
-  3. names this exact sport AND this exact model version (one version string such as ns-base-1 spans seven sports, so the
-     gate is keyed on the pair);
-  4. carries verdict "eligible_for_owner_review" with a non-empty threshold table where every row passed.
-Then the letter, stake and side come from the shared policy.grade_offer, unchanged. There is no owner-override switch here
-(unlike dota_policy): member visibility is decided separately by the owner through the per-sport board flags.
-Nothing in this module imports sports code; the live sports never read it.
+  3. names this offer's EXACT cohort - sport, platform, payout variant, stat (market) and scope (period) - and the exact
+     model version AND model ARTIFACT_SHA256 the forecast was made with. One passing cohort never unlocks another;
+  4. passes when re-derived: all threshold ids present and passed, at least 300 settled offers across at least 60 events
+     (from the artifact's own counts), the event-clustered Brier-difference CI upper bound below 0, calibration in the
+     >= 57% region within 5 points as the protocol defines it, Over and Under reported separately.
+Anything malformed fails closed to withheld (never raises). Then the letter, stake and side come from the shared
+policy.grade_offer, unchanged. There is no owner-override switch here (unlike dota_policy): member visibility is decided
+separately by the owner through the per-sport board flags. Nothing in this module imports sports code.
 """
-import hashlib
 import json
 import math
 import os
 import time
 from pathlib import Path
 
+from . import new_sports_protocol as protocol
 from . import payouts, policy
 
 POLICY = "ns-gp-1"
 SPORTS = ("wnba", "cbb", "cfb", "mlb", "nhl", "valorant", "cod")
 ARTIFACT_ENV = "SCOUT_NEWSPORTS_EVAL_ARTIFACT"
-ARTIFACT_SCHEMA = "ns-release-eval-1"
-ELIGIBLE = "eligible_for_owner_review"
-# protocol id -> sha256 of its frozen protocol text. Registering one is a reviewed code change made BEFORE any scoring.
-REGISTERED_PROTOCOLS = {}
+ARTIFACT_SCHEMA = protocol.ARTIFACT_SCHEMA
+ELIGIBLE = protocol.ELIGIBLE
+# protocol id -> sha256 of its frozen protocol. Registering one is a reviewed code change made BEFORE any scoring.
+REGISTERED_PROTOCOLS = {protocol.PROTOCOL: protocol.PROTOCOL_SHA256}
 MEMBER_LABEL = "Model estimate"
 CARD_EXPLANATION = ("Predictions for this sport are being evaluated against upcoming results. "
                     "Letter grades and stakes are not available yet.")
 CHECK_S = 30.0
 
 _cache = {"key": None, "doc": None, "t": 0.0}
+body_digest = protocol.body_digest
 
 
-def body_digest(doc):
-    body = {k: v for k, v in doc.items() if k != "digest"}
-    return hashlib.sha256(json.dumps(body, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()).hexdigest()
+def cohort(sport, platform, variant, stat, scope, model_version, model_artifact_sha256):
+    return {"sport": sport, "platform": platform, "variant": variant, "stat": stat, "scope": scope,
+            "model_version": model_version, "model_artifact_sha256": model_artifact_sha256}
 
 
-def artifact_problems(doc, sport, model_version):
-    """-> [] when the artifact authorises letters for (sport, model_version), else the reasons."""
-    if not isinstance(doc, dict):
-        return ["no release evaluation"]
-    out = []
-    if doc.get("schema") != ARTIFACT_SCHEMA:
-        out.append("not a new-sports release evaluation")
-    proto = doc.get("protocol")
-    if not proto or proto not in REGISTERED_PROTOCOLS or REGISTERED_PROTOCOLS[proto] != doc.get("protocol_sha256"):
-        out.append("evaluation protocol is not registered")
+def artifact_problems(doc, sport, model_version, *, platform=None, variant=payouts.STANDARD_VARIANT, stat=None, scope=None,
+                      model_artifact_sha256=None):
+    """-> [] when the artifact authorises letters for exactly this cohort, else the reasons. Never raises."""
     try:
-        if doc.get("digest") != body_digest(doc):
-            out.append("artifact digest does not match its contents")
-    except (TypeError, ValueError):
-        out.append("artifact digest does not match its contents")
-    if doc.get("now_source") != "wall_clock":
-        out.append("evaluated with a supplied clock")
-    cohort = doc.get("cohort") or {}
-    if sport not in SPORTS or cohort.get("sport") != sport:
-        out.append("evaluated sport differs from the offer's")
-    if not model_version or cohort.get("model_version") != model_version:
-        out.append("evaluated model version differs from the forecast's")
-    rows = doc.get("thresholds")
-    if doc.get("kind") != "look" or doc.get("verdict") != ELIGIBLE or not isinstance(rows, list) or not rows \
-            or not all(isinstance(r, dict) and r.get("pass") is True for r in rows):
-        out.append("release evaluation has not passed")
-    return list(dict.fromkeys(out))
+        want = cohort(sport, platform, variant, stat, scope, model_version, model_artifact_sha256)
+        out = []
+        if sport not in SPORTS:
+            out.append("evaluated cohort differs from the offer's")
+        if isinstance(doc, dict) and isinstance(doc.get("protocol"), str) \
+                and REGISTERED_PROTOCOLS.get(doc["protocol"]) != doc.get("protocol_sha256"):
+            out.append("evaluation protocol is not registered")
+        return list(dict.fromkeys(out + protocol.artifact_problems(doc, want)))
+    except Exception:                                   # noqa: BLE001 - malformed input fails closed
+        return ["malformed release evaluation"]
 
 
 def load(path):
@@ -93,12 +83,12 @@ def load(path):
     return _cache["doc"]
 
 
-def status(sport, model_version, env=None):
+def status(sport, model_version, env=None, **cohort_kw):
     env = os.environ if env is None else env
     path = (env.get(ARTIFACT_ENV) or "").strip()
     if not path:
         return {"policy": POLICY, "letters": False, "reasons": ["no registered evaluation named"]}
-    reasons = artifact_problems(load(path), sport, model_version)
+    reasons = artifact_problems(load(path), sport, model_version, **cohort_kw)
     return {"policy": POLICY, "letters": not reasons, "reasons": reasons}
 
 
@@ -113,13 +103,16 @@ def _decided(p_over, p_under, p_push):
 
 
 def grade(sport, p_over, p_under, p_push, offered_sides, book, model_version, env=None,
-          variant=payouts.STANDARD_VARIANT, flags=()):
-    """One new-sport offer. Chances shown are conditional on a decided result, for offered sides only."""
+          variant=payouts.STANDARD_VARIANT, flags=(), *, stat=None, scope=None, model_artifact_sha256=None):
+    """One new-sport offer. Chances shown are conditional on a decided result, for offered sides only. `book` is the
+    platform; stat, scope and the forecast's model_artifact_sha256 complete the cohort (missing -> withheld)."""
     sides = tuple(s for s in ("over", "under") if s in (offered_sides or ()))
     po, pu = _decided(p_over, p_under, p_push)
     chances = {s: (po if s == "over" else pu) for s in sides} if po is not None else {}
-    st = status(sport, model_version, env)
-    base = {"policy": POLICY, "sport": sport, "model_version": model_version, "offered_sides": list(sides),
+    st = status(sport, model_version, env, platform=book, variant=variant, stat=stat, scope=scope,
+                model_artifact_sha256=model_artifact_sha256)
+    base = {"policy": POLICY, "sport": sport, "model_version": model_version, "stat": stat, "scope": scope,
+            "platform": book, "variant": variant, "offered_sides": list(sides),
             "chances": chances, "label": MEMBER_LABEL, "explanation": CARD_EXPLANATION, "letter": None,
             "stake_units": 0.0, "slip_ok": False, "chosen_side": None, "chosen_p": None, "letters": False}
     if not st["letters"] or not sides or po is None:
