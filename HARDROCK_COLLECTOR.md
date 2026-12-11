@@ -10,7 +10,7 @@ Enable after the tested commit is deployed:
 1. Save HARDROCK_COLLECTOR_TOKEN in GitHub Actions secrets. Use an independent random secret also set
    on sports, or HMAC-SHA256 of `hardrock-collector-v1` keyed by sports ADMIN_TOKEN. GitHub never gets
    the admin token. Admin rotation requires refreshing the derived GitHub secret.
-2. Sports: SPORTS_HARDROCK_RELAY=1 and SPORTS_HARDROCK=1. Web: SPORTS_HARDROCK=1.
+2. Sports: SPORTS_HARDROCK_RELAY=1 and SPORTS_HARDROCK=1. Web: SCOUT_BOOK_HARDROCK=1.
 3. Dispatch hardrock-collector.yml. Verify upload acknowledgements, books worker writes, canonical
    matches and member prices. Upload success alone is not proof of serving.
 4. Clear only Hard Rock's old cooldown/league due time if a previous direct 403 left it backed off,
