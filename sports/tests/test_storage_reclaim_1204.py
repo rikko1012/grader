@@ -72,3 +72,37 @@ def test_capture_cap_alert_survives_later_storage_drop():
         'storage': {'learning': {'live_mb': 99, 'cap_mb': 100, 'full': False}}}}}}
     assert any(a['code'] == 'expansion_capture_storage_full' and a['detail']['sport'] == 'tennis'
                for a in service.alerts(o))
+
+
+def test_near_cap_reclaims_less_than_twenty_percent_without_losing_rows(tmp_path):
+    p=tmp_path/'near-cap.db'
+    with sqlite3.connect(p) as c:
+        c.execute('CREATE TABLE records(id INTEGER PRIMARY KEY,payload TEXT)')
+        c.executemany('INSERT INTO records VALUES (?,?)',[(i,'x'*3900) for i in range(300)])
+        c.execute('UPDATE records SET payload=substr(payload,1,3400)')
+        try:total,unused=c.execute('SELECT sum(pgsize),sum(unused) FROM dbstat').fetchone()
+        except sqlite3.OperationalError:pytest.skip('SQLite lacks dbstat')
+    assert .1 <= unused/total < .2
+    before=rows(p);size=xa.live_bytes(p)
+    out=xa.reclaim_space(p,size,budget_s=5)
+    assert out['state']=='repacked',out
+    assert rows(p)==before
+
+
+def test_live_fragmentation_ratio_triggers_real_repack_near_cap(tmp_path,monkeypatch):
+    p=fragmented(tmp_path);before=rows(p);size=xa.live_bytes(p)
+    original=sqlite3.connect
+    class Connection:
+        def __init__(self,*a,**k):self.con=original(*a,**k)
+        def __getattr__(self,name):return getattr(self.con,name)
+        def execute(self,sql,*a):
+            if 'FROM dbstat' in sql:
+                class Result:
+                    def fetchone(self):return 103747584,20544317
+                return Result()
+            return self.con.execute(sql,*a)
+    monkeypatch.setattr(xa.sqlite3,'connect',Connection)
+    out=xa.reclaim_space(p,size/.989,budget_s=5)
+    monkeypatch.setattr(xa.sqlite3,'connect',original)
+    assert out['state']=='repacked',out
+    assert rows(p)==before and xa.live_bytes(p)<size*.5
