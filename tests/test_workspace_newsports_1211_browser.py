@@ -284,3 +284,45 @@ def test_tracked_new_sport_pick_after_the_switch_goes_off(browser, env, ns, monk
         assert not page.errors, page.errors
     finally:
         c.close()
+
+
+DRAWN = "window.__drawn = []; const f = CanvasRenderingContext2D.prototype.fillText; " \
+        "CanvasRenderingContext2D.prototype.fillText = function (t, ...a) { window.__drawn.push(String(t)); return f.call(this, t, ...a); }; 0;"
+
+
+@pytest.mark.parametrize("size", [PHONE, DESK], ids=["390", "1440"])
+def test_slip_share_card_with_new_sport_legs(browser, env, ns, monkeypatch, tmp_path, size):
+    """A 2-leg WNBA PrizePicks entry built on the board: the lineup share card downloads as a PNG, every line drawn on it names the
+    sport and player (no 'undefined' / 'NaN' / hedge words), nothing is tracked, and the page logs no error."""
+    fixture_board(ns, monkeypatch, tmp_path)
+    publish(ns, monkeypatch, "wnba", [offer(oid="w1", player="Jordan Avery-Holloway"),
+                                      offer(oid="w3", player="Rae Okafor", team="CCC", opponent="DDD", teams=["CCC", "DDD"],
+                                            match="CCC @ DDD")], art=S.artifact(tmp_path))
+    monkeypatch.setenv("SCOUT_WORKSPACE_V2", "1")          # the share-card button's own switch (as tests/test_workspace_v2_browser.py)
+    c, page = open_board(browser, env, size, "wnba")
+    try:
+        page.evaluate(DRAWN)                                   # the board is a single page: hash routes never reload
+        for name in ("Jordan Avery-Holloway", "Rae Okafor"):
+            page.locator("#hub-table tr[data-record]").filter(has_text=name).first.locator("[data-hub=add]").first.click()
+        page.wait_for_function("+document.getElementById('hub-slip-count')?.textContent === 2", timeout=10000)
+        page.evaluate("location.hash='/slips'")
+        page.wait_for_function("document.querySelector('#hub-studio-body').textContent.includes('1 of 1 entry ready')", timeout=20000)
+        page.wait_for_function("document.querySelector('#hub-studio-sync').textContent.includes('Saved to your account')", timeout=20000)
+        shot(page, f"ns-slip-{size['width']}")
+        try:
+            with page.expect_download(timeout=15000) as dl:
+                page.locator("#hub-studio-section [data-hub=share-card], [data-hub=share-card]").first.click()
+        except Exception:
+            pytest.fail("no download: " + page.evaluate("[...document.querySelectorAll('.u-toast')].map(t => t.textContent).join(' | ')"))
+        assert dl.value.suggested_filename == "1Time-Grader-lineup.png"
+        path = tmp_path / "lineup.png"
+        dl.value.save_as(path)
+        assert path.read_bytes().startswith(b"\x89PNG\r\n\x1a\n")
+        drawn = page.evaluate("window.__drawn")
+        legs = [t for t in drawn if " / " in t]
+        assert sorted(legs) == sorted(["WNBA  /  Jordan Avery-Holloway", "WNBA  /  Rae Okafor"]), drawn
+        assert not [t for t in drawn if BAD.search(t)], drawn
+        assert page.evaluate("fetch('/api/upgrade/mine').then(r => r.json())")["receipts"] == []      # sharing never tracks
+        assert not page.errors, page.errors
+    finally:
+        c.close()
