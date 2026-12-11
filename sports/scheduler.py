@@ -690,7 +690,7 @@ def default_jobs():
     if os.environ.get("SCOUT_NEW_SPORTS_IMPORT", "0") == "1":
         J["new-sports-import"] = dict(argv=_py("-m", "sports.new_sports.handoff"),every_s=60,
             timeout_s=90,flag="SCOUT_NEW_SPORTS_IMPORT",cap_mb=100,cls=LIGHT,prio=7,
-            locks=("new-sports-history",))
+            locks=("new-sports-history",), fail_wait_max_s=120)
     # existing-history-1211: GitHub -> Render additive history for NBA / NFL / soccer / tennis (sports/
     # existing_history_handoff). Off: no job added. Each drain holds the lock of the store's own writers, one short
     # packet transaction at a time.
@@ -705,7 +705,7 @@ def default_jobs():
         J["new-sports-history"] = dict(
             argv=_py("-m", "sports.new_sports.automatic", "--recent-only"), every_s=60,
             timeout_s=180, flag="SCOUT_NEW_SPORTS_HISTORY", cap_mb=100,
-            cls=LIGHT, prio=7, locks=("new-sports-history",))
+            cls=LIGHT, prio=7, locks=("new-sports-history",), fail_wait_max_s=300)
     # Each provider can be enabled or paused independently. This permits
     # Underdog capture while PrizePicks is rate-limited, without changing any
     # member flag or the established collector's settings. Absent overrides
@@ -716,12 +716,14 @@ def default_jobs():
         J["new-sports-quotes"] = dict(
             argv=_py("-m", "sports.new_sports.quotes"), every_s=20,
             timeout_s=60, flag=pp_capture_flag, cap_mb=80,
-            cls=LIGHT, prio=5, locks=("new-sports-quotes",))
+            cls=LIGHT, prio=5, locks=("new-sports-quotes",), fail_wait_max_s=120)
     if os.environ.get(ud_capture_flag, "0") == "1":
         J["new-sports-underdog"] = dict(
-            argv=_py("-m", "sports.new_sports.quotes", "--platform", "underdog"), every_s=60,
+            # Five leagues, one request per invocation: 60s left no headroom
+            # against the member quote TTL of 300s. Provider pacing still applies.
+            argv=_py("-m", "sports.new_sports.quotes", "--platform", "underdog"), every_s=40,
             timeout_s=60, flag=ud_capture_flag, cap_mb=80,
-            cls=LIGHT, prio=5, locks=("new-sports-quotes",))
+            cls=LIGHT, prio=5, locks=("new-sports-quotes",), fail_wait_max_s=120)
     # ns-shadow-1: shadow-only ns-base-2 capture + ns-settle-1 settlement (never member-visible). Default OFF; the child
     # also refuses to write unless SCOUT_NEW_SPORTS_SHADOW=1. Bounded per run (400 forecasts, 300 settlements, 120 s,
     # RSS guard 280 MB; stores 512 / 256 / 128 MB, 'archive_required' at 90%). Peak 241 MB measured with a 54.6k-row
@@ -731,7 +733,7 @@ def default_jobs():
         J["new-sports-shadow"] = dict(
             argv=_py("-m", "sports.new_sports.shadow"), every_s=300,
             timeout_s=180, flag="SCOUT_NEW_SPORTS_SHADOW", cap_mb=320,
-            cls=LIGHT, prio=8, locks=("new-sports-shadow",))
+            cls=LIGHT, prio=8, locks=("new-sports-shadow",), fail_wait_max_s=300)
     scale, two = cap_scale(), max_heavy() >= 2
     for name, spec in J.items():
         key = "SPORTS_JOB_" + name.upper().replace("-", "_")
