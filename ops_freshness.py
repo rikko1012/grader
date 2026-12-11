@@ -46,6 +46,15 @@ LIMITS = {
     "dota_pp_direct": (600, 1800, 660),                        # REFRESH 120 s; the board turns 'stale' at FRESH_S 1800 s
     # tracked legs (all sports' workspace legs, Dota's included)
     "workspace_settle": (1800, 7200, 1800),                    # workspace_store SETTLE_EVERY 120 s
+    # esgaps-1211: EXTERNAL collectors' own watermarks (hltv-scraper, Dota collector - repos outside this one). Their cadence is
+    # not defined here, so these warn only (fail_s None) and never change a grade; limits are assumptions stated per row.
+    "hltv_collector_schedule": (6 * 3600, None, 1800),         # upcoming_matches.scraped_at; hltv.SCHEDULE_MAX_AGE_H = 6 h
+    "hltv_collector_state": (6 * 3600, None, 1800),            # newest scraper_state.updated_at (assumed: written every sweep)
+    "hltv_collector_match_pages": (48 * 3600, None, 1800),     # newest raw_pages.fetched_at (event-driven: new match pages)
+    "hltv_collector_mapstats": (48 * 3600, None, 1800),        # newest mapstats_pages.fetched_at (event-driven)
+    "dota_collector_series": (6 * 3600, None, 1800),           # newest dota.series.scraped_at (assumed: every DLTV sweep)
+    "dota_collector_state": (6 * 3600, None, 1800),            # newest dota.scraper_state.updated_at, when that column exists
+    "dota_collector_pp_snapshots": (2 * 3600, None, 1800),     # newest dota.prop_line_snapshots.observed_at (research/eval input)
 }
 
 
@@ -278,6 +287,184 @@ def workspace_settle_check(store, now_ts):
     return c
 
 
+# ---------------------------------------------------------------------------------------------- external collectors
+# esgaps-1211. What the grader can SEE of the collectors that run outside this repo, read-only, in the HLTV / Dota Postgres:
+# the newest time each one wrote. A watermark is read only through an index (max() of an indexed column, or the newest rows of
+# an indexed key) under a 2 s statement timeout - never a full scan; with no usable index it is reported as not observable
+# (state ok, observable False, the reason), not guessed. Cached WM_TTL; a failed read keeps the last values with their own
+# true times and flags the error (warn). The collectors' process health, queue depth, provider errors and run logs are not in
+# these databases and stay unobservable from here.
+
+WM_TTL = 600
+WM_TIMEOUT_MS = 2000
+WM_BOUND_ROWS = 500                  # newest rows of an indexed key that are looked at when the time column has no index
+_WM = {"at": 0.0, "val": None}
+
+HLTV_SPECS = (  # (name, schema, table, time column, indexed key the newest rows are read by)
+    ("schedule", "public", "upcoming_matches", "scraped_at", None),       # small table: the grader already reads max() of it
+    ("state", "public", "scraper_state", "updated_at", None),             # small key/value table
+    ("match_pages", "public", "raw_pages", "fetched_at", "matchid"),
+    ("mapstats", "public", "mapstats_pages", "fetched_at", "mapstatsid"),
+)
+DOTA_SPECS = (
+    ("series", "dota", "series", "scraped_at", "series_id"),
+    ("state", "dota", "scraper_state", "updated_at", None),
+    ("pp_snapshots", "dota", "prop_line_snapshots", "observed_at", None),
+)
+SMALL_TABLES = {("public", "upcoming_matches"), ("public", "scraper_state"), ("dota", "scraper_state")}
+
+
+def _lead_cols(indexdefs):
+    """{leading column of each btree index}. 'CREATE INDEX x ON s.t USING btree (col DESC, ...)' -> 'col'."""
+    import re
+    out = set()
+    for d in indexdefs:
+        m = re.search(r"USING\s+btree\s*\(\s*\"?([A-Za-z_][A-Za-z0-9_]*)", d or "")
+        if m:
+            out.add(m.group(1))
+    return out
+
+
+def _iso_any(v):
+    if v is None:
+        return None
+    return v.isoformat() if hasattr(v, "isoformat") else str(v)
+
+
+def _read_specs(con, specs):
+    out = {}
+    with con.cursor() as cur:
+        cur.execute(f"SET statement_timeout = {WM_TIMEOUT_MS}")
+        by_schema = {}
+        for _, schema, table, _, _ in specs:
+            by_schema.setdefault(schema, []).append(table)
+        idx = {}
+        for schema, tables in by_schema.items():
+            cur.execute("SELECT tablename, indexdef FROM pg_indexes WHERE schemaname = %s AND tablename = ANY(%s)", (schema, tables))
+            for t, d in cur.fetchall() or []:
+                idx.setdefault(t, []).append(d)
+        for name, schema, table, col, key in specs:
+            q = f"{schema}.{table}" if schema != "public" else table
+            try:
+                if schema != "public":
+                    cur.execute("SELECT to_regclass(%s) IS NOT NULL", (f"{schema}.{table}",))
+                    if not (cur.fetchone() or [False])[0]:
+                        out[name] = {"observable": False, "reason": f"{q} does not exist"}
+                        continue
+                if col == "updated_at" and schema != "public":
+                    cur.execute("SELECT column_name FROM information_schema.columns WHERE table_schema = %s AND table_name = %s",
+                                (schema, table))
+                    if col not in {r[0] for r in cur.fetchall() or []}:
+                        out[name] = {"observable": False, "reason": f"{q} has no {col} column"}
+                        continue
+                lead = _lead_cols(idx.get(table, []))
+                if col in lead or (schema, table) in SMALL_TABLES:
+                    cur.execute(f"SELECT max({col}) FROM {q}")
+                    out[name] = {"at": _iso_any((cur.fetchone() or [None])[0]), "bounded_by": col if col in lead else "small table"}
+                elif key and key in lead:
+                    cur.execute(f"SELECT max({col}) FROM (SELECT {col} FROM {q} ORDER BY {key} DESC LIMIT {WM_BOUND_ROWS}) t")
+                    out[name] = {"at": _iso_any((cur.fetchone() or [None])[0]), "bounded_by": key}
+                else:
+                    out[name] = {"observable": False, "reason": f"no index on {q}.{col}" + (f" or {key}" if key else "")
+                                 + " (a full scan is never run for a health check)"}
+            except Exception as e:                     # this watermark only; the others are still read
+                out[name] = {"error": _err(e)}
+                try:
+                    if not getattr(con, "autocommit", True):
+                        con.rollback()
+                except Exception:
+                    pass
+    return out
+
+
+def read_hltv_watermarks(con):
+    return _read_specs(con, HLTV_SPECS)
+
+
+def read_dota_watermarks(con):
+    return _read_specs(con, DOTA_SPECS)
+
+
+def _hltv_configured():
+    import hltv
+    return bool(hltv.dsn())
+
+
+def _hltv_con():
+    import hltv                                         # the pooled read-only connection (breaker respected, never tripped
+    return hltv._connect()                              # by a statement timeout); its statement timeout is reset on return
+
+
+def _dota_con():
+    import hltv
+    import psycopg2                                     # as dota_history.board: its own short read-only session
+    con = psycopg2.connect(os.environ.get("DOTA_READ_DSN") or hltv.dsn(), connect_timeout=5)
+    con.set_session(readonly=True, autocommit=True)
+    return con
+
+
+def collector_watermarks(now_ts, hltv_con=None, dota_con=None, hltv_on=True, dota_on=True):
+    """{'hltv': {name: {...}}, 'dota': {...}} cached WM_TTL. A failed read keeps the last values (their own times) + the error."""
+    if _WM["val"] is not None and now_ts - _WM["at"] < WM_TTL:
+        return _WM["val"]
+    prev = _WM["val"] or {}
+    val = {}
+    for side, on, opener, reader in (("hltv", hltv_on, hltv_con or _hltv_con, read_hltv_watermarks),
+                                     ("dota", dota_on, dota_con or _dota_con, read_dota_watermarks)):
+        if not on:
+            continue
+        t0 = time.time()
+        try:
+            con = opener()
+            try:
+                got = reader(con)
+            finally:
+                con.close()
+            err = None
+        except Exception as e:
+            got, err = {}, _err(e)
+        old = prev.get(side) or {}
+        for name, _, _, _, _ in (HLTV_SPECS if side == "hltv" else DOTA_SPECS):
+            g = got.get(name) or ({"error": err} if err else None)
+            if g is None:
+                continue
+            if g.get("error") and (old.get(name) or {}).get("at"):          # keep the last good time, never a refreshed one
+                g = dict(g, at=old[name]["at"], kept_from=old[name].get("kept_from") or old.get("read_at"))
+            got[name] = g
+        got["read_at"] = datetime.fromtimestamp(now_ts, timezone.utc).isoformat(timespec="seconds")
+        got["took_ms"] = round((time.time() - t0) * 1000)
+        val[side] = got
+    _WM.update(at=now_ts, val=val)
+    return val
+
+
+def collector_checks(wm, now_ts, started, hltv_on=True, dota_on=True):
+    """The external collectors' watermark checks (warn only). wm: collector_watermarks()."""
+    out = {}
+    for side, on, specs in (("hltv", hltv_on, HLTV_SPECS), ("dota", dota_on, DOTA_SPECS)):
+        got = (wm or {}).get(side) or {}
+        for name, schema, table, col, _ in specs:
+            key = f"{side}_collector_{name}"
+            w = got.get(name) or ({"error": got["error"]} if got.get("error") else {})
+            src = f"{schema}.{table}.{col}"
+            if not on:
+                out[key] = dict(state="ok", enabled=False, source=src)
+                continue
+            if w.get("observable") is False:
+                out[key] = dict(state="ok", enabled=True, observable=False, reason=w.get("reason"), source=src)
+                continue
+            c = limit_check(key, w.get("at"), now_ts, started=started, source=src, bounded_by=w.get("bounded_by"),
+                            read_at=got.get("read_at"))
+            if c["state"] == "fail":                     # warn only: a missing watermark is unknown, not an outage proven here
+                c.update(state="warn", would_be="fail")
+            if w.get("error"):
+                c.update(error=w["error"], kept_from=w.get("kept_from"))
+                if c["state"] == "ok" and not c.get("starting"):
+                    c["state"] = "warn"                  # an unreadable watermark is an unknown state, never ok
+            out[key] = c
+    return out
+
+
 # ----------------------------------------------------------------------------------------------------------- wiring
 
 def collect(srv, now):
@@ -337,4 +524,11 @@ def collect(srv, now):
         import workspace_api
         return workspace_settle_check(workspace_api._ST.get("store"), now_ts)
     _guard(out, "workspace_settle", ws)
+
+    def collectors():
+        hltv_on = _hltv_configured()
+        dota_on = hltv_on and (env.get("SCOUT_DOTA_ENABLED") == "1" or env.get("SCOUT_DOTA_FORECAST_JOB") == "1")
+        wm = collector_watermarks(now_ts, hltv_on=hltv_on, dota_on=dota_on)
+        return collector_checks(wm, now_ts, started, hltv_on=hltv_on, dota_on=dota_on)
+    _guard(out, "collector_watermarks", collectors)
     return out
