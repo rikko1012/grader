@@ -64,6 +64,17 @@ def visible(s):
     return re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", s))
 
 
+class _consts:
+    """Named top-level literal constants of a source file, parsed without importing it."""
+    def __init__(self, rel, *names):
+        import ast
+        tree = ast.parse((ROOT / rel).read_text(encoding="utf-8"))
+        for node in tree.body:
+            if isinstance(node, ast.Assign) and len(node.targets) == 1 and getattr(node.targets[0], "id", None) in names:
+                setattr(self, node.targets[0].id, ast.literal_eval(node.value))
+        assert all(hasattr(self, n) for n in names), (rel, names)
+
+
 def chips(s, label):
     m = re.search(rf"<p>{label}</p><ul>(.*?)</ul>", s)
     return re.findall(r"<li>(.*?)</li>", m.group(1)) if m else []
@@ -166,8 +177,11 @@ def test_a_switched_off_app_or_book_is_not_named(page, monkeypatch):
 
 
 def test_every_prop_printed_exists_in_the_code_lists(page, monkeypatch):
-    from sports import capabilities, expansion_offers, markets
-    from lol.center import forecast
+    # the lists are read from the modules' source (a root test never imports the sports or LoL packages: isolation rule)
+    markets = _consts("sports/markets.py", "MARKETS", "PP", "UD")
+    capabilities = _consts("sports/capabilities.py", "SUPPORTED")
+    expansion_offers = _consts("sports/expansion_offers.py", "PP_MARKETS")
+    forecast = _consts("lol/center/forecast.py", "STATS")
     P = landing_multi.PROPS
     for sp, fam in (("nba", "basketball"), ("nfl", "football")):
         label = {k: v["label"] for k, v in markets.MARKETS[fam].items()}
