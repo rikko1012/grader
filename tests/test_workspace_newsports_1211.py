@@ -1,0 +1,498 @@
+"""ns-member-1 web side (workspace_newsports.py + workspace_api wiring), over real HTTP with server.Handler (test_workspace_all_sports'
+env). The sports service is the REAL sports/new_sports/member.py over a tmp data root, reached through a stub of workspace_sports.call
+(the same contract the private connection carries). Switches are set in this test env only."""
+import hashlib
+import json
+import sqlite3
+from datetime import datetime, timedelta, timezone
+
+import pytest
+
+import server
+import workspace_api
+import workspace_newsports as wn
+import workspace_sports
+import workspace_store
+from gradecore import new_sports_policy as nsp
+from sports.new_sports import forecast as fc, member, settle
+from sports.tests import test_new_sports_member_1211 as S
+from tests.test_workspace_all_sports import API, env  # noqa: F401  (env is the fixture)
+from tests.test_workspace_api import call
+
+SW = {s: wn.switch_name(s) for s in wn.NEW_SPORTS}
+
+
+def now():
+    return datetime.now(timezone.utc)
+
+
+def offer(sport="wnba", oid="w1", **kw):
+    kw.setdefault("seen", now() - timedelta(seconds=20))
+    kw.setdefault("start", now() + timedelta(hours=6))
+    return S.offer(sport, oid, **kw)
+
+
+@pytest.fixture
+def ns(env, monkeypatch, tmp_path):
+    S.clock()                                    # the sports helpers' NOW / START: fresh for this test, not the import time
+    for s in SW.values():
+        monkeypatch.delenv(s, raising=False)
+    monkeypatch.delenv(member.SNAPSHOT_ENV, raising=False)
+    monkeypatch.delenv(nsp.ARTIFACT_ENV, raising=False)
+    monkeypatch.setattr(server.Handler, "_sports_owner", lambda self: True)
+    root = tmp_path / "ns_root"
+    root.mkdir()
+    state = {"calls": [], "down": False}
+    original = workspace_sports.call
+
+    def stub(srv, path, query=None, **kw):
+        if not path.startswith("/api/sports/newsports/"):
+            return original(srv, path, query, **kw)
+        state["calls"].append((path, dict(query or {})))
+        if state["down"]:
+            raise workspace_sports.Down("down")
+        q = dict(query or {})
+        if path.endswith("/board"):
+            st, body = member.board(root, q.get("sport", ""))
+        elif path.endswith("/validate"):
+            st, body = member.validate(root, q.get("sport", ""), q)
+        elif path.endswith("/settle"):
+            st, body = member.settle_route(root, q.get("sport", ""), q)
+        else:
+            raise workspace_sports.Down("unknown")
+        if st != 200:
+            raise workspace_sports.Down(str(st))
+        return (json.loads(body) if isinstance(body, (bytes, bytearray)) else body), None
+    monkeypatch.setattr(workspace_sports, "call", stub)
+    nsp._cache.update(key=None, doc=None, t=0.0)
+    member._READ.clear()
+    member._BOARD.clear()
+    wn.reset()
+    workspace_api.reset()
+    env.root, env.ns = root, state
+    yield env
+    nsp._cache.update(key=None, doc=None, t=0.0)
+    member._READ.clear()
+    member._BOARD.clear()
+    wn.reset()
+
+
+def publish(fx, monkeypatch, sport, offers, p_over=0.72, platform="prizepicks", art=None):
+    """The background job's output for `sport`: offers file + shadow receipts, then member.run (wall clock)."""
+    S.offers_file(fx.root, sport, offers, platform=platform)
+    for o in offers:
+        S.put(fx.root, S.receipt(o, p_over=p_over, inputs_hash="h-" + o["offer_id"] + str(o["line"])))
+    if art is not None:
+        monkeypatch.setenv(nsp.ARTIFACT_ENV, str(art))
+    monkeypatch.setenv(member.SNAPSHOT_ENV, "1")
+    out = member.run(fx.root, sports=[sport])
+    assert out["sports"][sport]["status"] == "ok", out
+    fresh()
+    return out
+
+
+def fresh():
+    """Tests only: forget every cached read (the web's single-flight answers included), as a new board build would."""
+    member._BOARD.clear()
+    wn.reset()
+    workspace_api.reset()
+    server._RESULTS.clear()
+
+
+def board(fx, sport, user="u1"):
+    return call(fx, "GET", API + f"board?sport={sport}", user=user)
+
+
+def recs(fx, sport):
+    st, b = board(fx, sport)
+    assert st == 200, b
+    return {r["offer"]["offer_id"]: r for r in b["records"]}
+
+
+def wire(r, side):
+    sc = r["scout"]
+    return {"id": "|".join(str(x) for x in (r["sport"], r["event"]["id"], r["player"]["id"], r["market"]["stat"], r["market"]["period"],
+                                            r["offer"]["platform"], side, r["offer"]["line"])),
+            "sport": r["sport"], "book": r["offer"]["platform"], "row_id": r["offer"]["offer_id"], "side": side, "line": r["offer"]["line"],
+            "rev": r["offer"]["revision"], "read_rev": sc["read_rev"], "shown_p": sc["p_side"] if side == sc["side"] else None,
+            "team": r["player"]["team"], "player": r["player"]["name"], "event": r["event"]["id"]}
+
+
+def recheck(fx, legs, idem="idem-ns-1"):
+    return call(fx, "POST", API + "recheck", {"idem": idem, "legs": legs, "entry_types": {legs[0]["book"]: "power"}}, user="u1")
+
+
+def codes(chk, leg):
+    return {p["code"] for p in chk["legs"][leg["id"]]["problems"]}
+
+
+# ---------------------------------------------------------------------------------------------------------------- switches off
+
+READS = ("board?sport={s}", "line?sport={s}&book=prizepicks&id=n-" + "0" * 24, "results?sport={s}", "mine?sport={s}")
+
+
+def test_switch_off_answers_exactly_like_an_unknown_sport(ns, monkeypatch, tmp_path):
+    a = S.artifact(tmp_path)
+    publish(ns, monkeypatch, "wnba", [offer()], art=a)             # a real, current, lettered snapshot exists on the sports side
+    monkeypatch.delenv(member.SNAPSHOT_ENV)
+    for path in READS:
+        assert call(ns, "GET", API + path.format(s="wnba")) == call(ns, "GET", API + path.format(s="zzz"))
+    st, me = call(ns, "GET", API + "me")
+    assert "wnba" not in me["sports"] and "new_sports" not in me["features"]
+    assert workspace_api.read_sports() == workspace_api.READ_SPORTS and workspace_api.slip_sports() == workspace_api.SLIP_SPORTS
+    assert not ns.ns["calls"]                                        # all off: the sports service is never asked
+    leg = {"id": "x", "sport": "wnba", "book": "prizepicks", "row_id": "n-" + "0" * 24, "side": "over", "line": 14.5}
+    assert call(ns, "POST", API + "recheck", {"idem": "idem-ns-off", "legs": [leg]})[0] == 400        # as an unknown sport's leg
+    assert call(ns, "POST", API + "recheck", {"idem": "idem-ns-off", "legs": [dict(leg, sport="zzz")]})[0] == 400
+
+
+def test_one_switch_does_not_open_another_sport(ns, monkeypatch, tmp_path):
+    publish(ns, monkeypatch, "wnba", [offer()])
+    publish(ns, monkeypatch, "mlb", [offer("mlb", "m1", stat="hits", line=1.5)])
+    monkeypatch.setenv(SW["wnba"], "1")
+    for path in READS[:2]:
+        assert call(ns, "GET", API + path.format(s="mlb")) == call(ns, "GET", API + path.format(s="zzz"))
+    st, me = call(ns, "GET", API + "me")
+    assert me["features"]["new_sports"] == {"wnba": "WNBA"} and me["sports"]["wnba"] is True and "mlb" not in me["sports"]
+
+
+# ---------------------------------------------------------------------------------------------------------------- switch on
+
+def test_board_rows_policy_and_member_wording(ns, monkeypatch, tmp_path):
+    a = S.artifact(tmp_path)                                         # wnba / prizepicks / points / full_game only
+    publish(ns, monkeypatch, "wnba", [offer(oid="pts"), offer(oid="reb", stat="rebounds", line=6.5)], art=a)
+    monkeypatch.setenv(SW["wnba"], "1")
+    rows = recs(ns, "wnba")
+    pts = next(r for r in rows.values() if r["market"]["stat"] == "points")
+    reb = next(r for r in rows.values() if r["market"]["stat"] == "rebounds")
+    assert pts["scout"]["grade"] and pts["slip_ok"] and pts["scout"]["side"] == "over" and pts["scout"]["units"] is not None
+    assert (reb["scout"]["grade"], reb["scout"]["units"], reb["slip_ok"], reb["scout"]["side"], reb["scout"]["p_side"]) == (None, None, False, None, None)
+    # member wording = main's soccer / tennis rows: "Model estimate"; the reason is a fact, never a status label
+    assert reb["scout"]["hold"]["short"] == "Model estimate" and reb["scout"]["hold"]["reason"].startswith("Model estimate from ")
+    assert reb["scout"]["validation"]["kind"] == "model_estimate" and reb["scout"]["validation"]["label"] == "Model estimate"
+    text = json.dumps(rows)
+    assert "Model estimate" in text
+    for banned in ("hit rate", "Hit rate", "Player research", "No grade", "pending review", "not yet", "unvalidated",
+                   "shadow", "pmf", "artifact_sha256", "identity_sha"):
+        assert banned not in text, banned                            # no hedge / status words; the join block stays server-side
+    st, doc = call(ns, "GET", API + f"line?sport=wnba&book=prizepicks&id={pts['offer']['offer_id']}")
+    assert st == 200 and doc["record"]["offer"]["offer_id"] == pts["offer"]["offer_id"] and doc["forecast"]["grade"] == pts["scout"]["grade"]
+    assert doc["history"]["series"] and "p_side" not in call(ns, "GET", API + f"line?sport=wnba&book=prizepicks&id={reb['offer']['offer_id']}")[1]["forecast"]
+
+
+def test_no_tab_without_a_current_snapshot_and_board_degrades(ns, monkeypatch):
+    monkeypatch.setenv(SW["nhl"], "1")
+    st, me = call(ns, "GET", API + "me")
+    assert "nhl" not in me["sports"] and "new_sports" not in me["features"]       # no snapshot: no tab
+    assert board(ns, "nhl") == (503, {"error": "board_unavailable"})              # the direct read degrades as the other sports
+    publish(ns, monkeypatch, "nhl", [offer("nhl", "h1", stat="shots_on_goal", line=2.5)])
+    st, me = call(ns, "GET", API + "me")
+    assert me["sports"]["nhl"] is True and me["features"]["new_sports"] == {"nhl": "NHL"}
+    # the snapshot goes stale (the job stopped): the tab goes, the board is unavailable, a leg is refused
+    r = next(iter(recs(ns, "nhl").values()))
+    old = json.loads((ns.root / "nhl" / member.SNAPSHOT_NAME).read_text())
+    old["built_at"] = (now() - timedelta(seconds=member.SNAPSHOT_MAX_AGE_S + 5)).isoformat()
+    member.write(ns.root / "nhl" / member.SNAPSHOT_NAME, old)
+    fresh()
+    assert board(ns, "nhl") == (503, {"error": "board_unavailable"})
+    st, me = call(ns, "GET", API + "me")
+    assert "nhl" not in me["sports"]
+    st, chk = recheck(ns, [wire(r, "over")])
+    assert st == 200 and not chk["legs"][wire(r, "over")["id"]]["ok"]
+
+
+def test_cross_sport_leg_and_mixed_identity_are_refused(ns, monkeypatch, tmp_path):
+    a = S.artifact(tmp_path)
+    publish(ns, monkeypatch, "wnba", [offer()], art=a)
+    publish(ns, monkeypatch, "mlb", [offer("mlb", "m1", stat="hits", line=1.5)])
+    monkeypatch.setenv(SW["wnba"], "1")
+    monkeypatch.setenv(SW["mlb"], "1")
+    w = next(iter(recs(ns, "wnba").values()))
+    leg = dict(wire(w, "over"), sport="mlb")                         # a WNBA row sent on the MLB route
+    st, chk = recheck(ns, [leg])
+    assert st == 200 and codes(chk, leg) == {"gone"}
+    # a snapshot row whose identity is another sport's never reaches a member (web structural check, remove only)
+    snap = json.loads((ns.root / "mlb" / member.SNAPSHOT_NAME).read_text())
+    snap["rows"][0]["identity"]["event_id"] = "wnba:espn:E-x"
+    member.write(ns.root / "mlb" / member.SNAPSHOT_NAME, snap)
+    fresh()
+    assert recs(ns, "mlb") == {} and wn._SNAP["mlb"]["left"] == {"cross_sport": 1}
+
+
+def test_changed_line_is_refused_at_slip_time(ns, monkeypatch, tmp_path):
+    a = S.artifact(tmp_path)
+    o = offer()
+    publish(ns, monkeypatch, "wnba", [o], art=a)
+    monkeypatch.setenv(SW["wnba"], "1")
+    r = next(iter(recs(ns, "wnba").values()))
+    leg = wire(r, "over")
+    st, chk = recheck(ns, [leg])
+    assert st == 200 and chk["legs"][leg["id"]]["ok"], chk
+    publish(ns, monkeypatch, "wnba", [dict(o, line=15.5, revision="rev-moved")], art=a)   # the book moved the line; the job re-ran
+    st, chk = recheck(ns, [leg], idem="idem-ns-2")
+    assert "moved" in codes(chk, leg)
+    st, tr = call(ns, "POST", API + "track", {"idem": "idem-t-moved", "legs": [leg], "entry_key": "prizepicks", "entry_type": "power"})
+    assert st == 409 and not tr["ok"] and "moved" in codes(tr, leg)
+    # the sports service is the authority even when the web's copy is a moment old: it refuses its own moved quote
+    assert member.validate(ns.root, "wnba", {"id": leg["row_id"], "side": "over", "rev": leg["rev"], "line": "14.5"})[1]["problems"] == ["moved"]
+
+
+def test_over_only_valorant_stays_over_only(ns, monkeypatch, tmp_path):
+    a = S.artifact(tmp_path, sport="valorant", stat="kills", scope="maps1_2", platform="underdog")
+    o = offer("valorant", "v1", stat="kills", scope="maps1_2", line=32.5, platform="underdog", sides=("over",))
+    publish(ns, monkeypatch, "valorant", [o], p_over=0.74, platform="underdog", art=a)
+    monkeypatch.setenv(SW["valorant"], "1")
+    r = next(iter(recs(ns, "valorant").values()))
+    assert r["offer"]["over"]["offered"] and not r["offer"]["under"]["offered"]
+    assert r["market"]["period"] == "maps1_2" and r["market"]["period_label"] == "Maps 1-2"
+    under = wire(r, "under")
+    st, chk = recheck(ns, [under])
+    assert st == 200 and "side" in codes(chk, under)
+    st, tr = call(ns, "POST", API + "track", {"idem": "idem-t-under", "legs": [under], "entry_key": "underdog", "entry_type": "standard"})
+    assert st == 409 and "side" in codes(tr, under)
+
+
+def test_expired_evaluation_withholds_and_refuses(ns, monkeypatch, tmp_path):
+    a = S.artifact(tmp_path)
+    publish(ns, monkeypatch, "wnba", [offer()], art=a)
+    monkeypatch.setenv(SW["wnba"], "1")
+    r = next(iter(recs(ns, "wnba").values()))
+    leg = wire(r, "over")
+    a.unlink()                                                       # the evaluation is withdrawn after the board was read
+    nsp._cache.update(key=None, doc=None, t=0.0)
+    server._RESULTS.clear()
+    st, chk = recheck(ns, [leg])
+    assert st == 200 and "no_forecast" in codes(chk, leg)            # the sports service's slip-time policy check refuses it
+    fresh()
+    again = next(iter(recs(ns, "wnba").values()))
+    assert again["scout"]["grade"] is None and not again["slip_ok"]  # and the board shows the row without a grade
+
+
+def test_sports_service_down_fails_closed(ns, monkeypatch, tmp_path):
+    a = S.artifact(tmp_path)
+    publish(ns, monkeypatch, "wnba", [offer()], art=a)
+    monkeypatch.setenv(SW["wnba"], "1")
+    leg = wire(next(iter(recs(ns, "wnba").values())), "over")
+    ns.ns["down"] = True
+    st, chk = recheck(ns, [leg])
+    assert st == 200 and not chk["legs"][leg["id"]]["ok"]
+
+
+def test_track_settle_and_receipts_survive_the_switch_going_off(ns, monkeypatch, tmp_path):
+    a = S.artifact(tmp_path)
+    publish(ns, monkeypatch, "wnba", [offer(), offer(oid="w2", team="CCC", team_name="Lynx", opponent="DDD", teams=["CCC", "DDD"],
+                                               match="CCC @ DDD")], art=a)
+    monkeypatch.setenv(SW["wnba"], "1")
+    rows = list(recs(ns, "wnba").values())
+    r = next(x for x in rows if x["player"]["team"] == "AAA")
+    legs = [wire(x, "over") for x in rows]
+    st, tr = call(ns, "POST", API + "track", {"idem": "idem-t-ok", "legs": legs, "entry_key": "prizepicks", "entry_type": "power"})
+    assert st == 200 and tr["ok"], tr
+    with workspace_api.store().reader(wait=5.0) as c:
+        rc = dict(c.execute("SELECT * FROM receipts WHERE row_id = ?", (r["offer"]["offer_id"],)).fetchone())
+        assert c.execute("SELECT COUNT(*) FROM receipts").fetchone()[0] == 2
+    fid = r["scout"]["read_rev"]
+    assert rc["sport"] == "wnba" and rc["forecast_id"] == fid and rc["settle_key"] == f"wnba|{fid}|over|{r['offer']['line']}"
+    pay = json.loads(rc["payload"])
+    assert pay["grade"] == r["scout"]["grade"] and pay["join"]["forecast_receipt_id"] == fid and "pmf" not in rc["payload"]
+    # the game is played; the shadow settler appends a settlement receipt; the member switch is now OFF
+    monkeypatch.delenv(SW["wnba"])
+    with sqlite3.connect(ns.root / fc.DB_NAME) as con:
+        f = json.loads(con.execute("SELECT payload FROM forecasts WHERE id=?", (fid,)).fetchone()[0])
+    base = {"settle_version": settle.VERSION, "sport": "wnba", "platform": f["platform"], "offer_id": f["offer_id"], "line": f["line"],
+            "stat": f["market"], "scope": f["period"], "event_id": f["identity"]["event_id"], "player_id": f["identity"]["player_id"],
+            "outcome": "over", "reason": None, "rule": None, "revisions": [], "rules_applied": [], "member_visible": False}
+    settle.record(ns.root / settle.DB_NAME, dict(base, side="over", status="win", value=19.0, settled_at=now().isoformat()))
+    con = sqlite3.connect(workspace_api.store().path)
+    con.execute("UPDATE leg_watch SET start_utc = '2026-01-01T00:00:00Z'")
+    con.commit()
+    con.close()
+    out = workspace_api.store().settle_once()
+    assert out["first"] == 1, out                                    # the other leg has no settlement receipt: it stays pending
+    with workspace_api.store().reader(wait=5.0) as c:
+        s1 = [dict(x) for x in c.execute("SELECT * FROM settlements")]
+    assert [(x["result"], x["actual"], x["revision"]) for x in s1] == [("hit", 19.0, 1)]
+    # a late stat correction appends a new settlement receipt; the member's settlement appends revision 2, nothing rewritten
+    settle.record(ns.root / settle.DB_NAME, dict(base, side="over", status="loss", value=12.0, outcome="under",
+                                                  revisions=[{"scope": "full_game", "revision": "r2", "observed_at": now().isoformat()}],
+                                                  settled_at=(now() + timedelta(seconds=1)).isoformat()))
+    assert workspace_api.store().settle_once()["corrected"] == 1
+    with workspace_api.store().reader(wait=5.0) as c:
+        s2 = [dict(x) for x in c.execute("SELECT * FROM settlements ORDER BY revision")]
+        assert dict(c.execute("SELECT * FROM receipts WHERE receipt_id = ?", (rc["receipt_id"],)).fetchone()) == rc   # never rewritten
+    assert [(x["result"], x["revision"]) for x in s2] == [("hit", 1), ("miss", 2)] and s2[0] == s1[0]
+
+
+def test_no_request_time_forecasting(ns, monkeypatch, tmp_path):
+    a = S.artifact(tmp_path)
+    publish(ns, monkeypatch, "wnba", [offer()], art=a)
+    monkeypatch.setenv(SW["wnba"], "1")
+
+    def never(*a_, **k):
+        raise AssertionError("a request reached the forecaster")
+    for name in ("forecast", "forecast_from_history", "population_rows", "capture"):
+        monkeypatch.setattr(fc, name, never)
+    monkeypatch.setattr(member, "build", never)
+    monkeypatch.setattr(member, "run", never)
+    r = next(iter(recs(ns, "wnba").values()))
+    assert call(ns, "GET", API + "me")[0] == 200
+    assert call(ns, "GET", API + f"line?sport=wnba&book=prizepicks&id={r['offer']['offer_id']}")[0] == 200
+    st, chk = recheck(ns, [wire(r, "over")])
+    assert st == 200 and chk["legs"][wire(r, "over")["id"]]["ok"], chk
+
+
+def test_web_modules_import_no_sports_module():
+    import ast
+    from pathlib import Path
+    for name in ("workspace_newsports.py", "workspace_api.py", "workspace_store.py", "workspace_rules.py"):
+        tree = ast.parse((Path(__file__).resolve().parents[1] / name).read_text(encoding="utf-8"))
+        mods = {a.name.split(".")[0] for n in ast.walk(tree) if isinstance(n, ast.Import) for a in n.names}
+        mods |= {n.module.split(".")[0] for n in ast.walk(tree) if isinstance(n, ast.ImportFrom) and n.module and n.level == 0}
+        assert "sports" not in mods, name
+        if name == "workspace_newsports.py":
+            assert "gradecore" not in mods                    # no policy, no forecasting on the web: it only removes
+
+
+def test_web_and_sports_constants_agree():
+    assert wn.NEW_SPORTS == member.NEW_SPORTS == workspace_api.NEW_SPORTS
+    assert wn.SNAPSHOT_MAX_AGE_S == member.SNAPSHOT_MAX_AGE_S and wn.QUOTE_MAX_AGE_S == member.QUOTE_MAX_AGE_S
+    assert wn.SETTLE_IDS == member.SETTLE_IDS_MAX and wn.SCHEMA == member.SCHEMA
+    assert [wn.switch_name(s) for s in wn.NEW_SPORTS] == [member.switch_name(s) for s in member.NEW_SPORTS]
+    assert all(s in workspace_store.SPORTS for s in wn.NEW_SPORTS)
+    assert workspace_api.READ_SPORTS == ("cs2", "lol", "nba", "nfl", "soccer", "tennis", "dota")
+    assert all(s not in workspace_api.SLIP_SPORTS for s in wn.NEW_SPORTS)
+
+
+def test_store_migrates_a_dota_era_receipts_table_without_losing_rows(tmp_path):
+    """A workspace.db written while receipts took the seven released sports: opening it rebuilds the receipts table in one transaction
+    (every receipt and its settlements kept, triggers back), and only then does it take a new-sport receipt."""
+    old = workspace_store.RECEIPTS_DDL.replace(",'wnba','cbb','cfb','mlb','nhl','valorant','cod'", "")
+    assert "'wnba'" not in old and "'dota'" in old
+    path = tmp_path / "workspace.db"
+    st = workspace_store.Store(path)
+    st.close()
+    con = sqlite3.connect(path)
+    for t in ("receipts_no_update", "receipts_no_delete", "receipts_settle"):
+        con.execute(f"DROP TRIGGER IF EXISTS {t}")
+    con.execute("ALTER TABLE receipts RENAME TO receipts_new")
+    con.execute(old)
+    cols = ("receipt_id, member, slip_id, leg_no, tracked_at, sport, platform, row_id, offer_rev, side, line, line_type, "
+            "forecast_id, match_slug, match_key, nick, prop, scope, payload, settle_key")
+    con.execute(f"INSERT INTO receipts({cols}) VALUES('rc-1','m','sl-1',0,'2026-12-01T00:00:00Z','dota','underdog','r1','v1','over',"
+                "20.5,'standard','f1','g1','g1','p1','kills','maps1_2','{}','dota|f1|over|20.5')")
+    with pytest.raises(sqlite3.IntegrityError):
+        con.execute(f"INSERT INTO receipts({cols}) VALUES('rc-2','m','sl-2',0,'2026-12-01T00:00:00Z','wnba','prizepicks','r2','v1','over',"
+                    "14.5,'standard','f2','g2','g2','p2','points','full_game','{}','wnba|f2|over|14.5')")
+    con.execute("DROP TABLE receipts_new")
+    con.commit()
+    settled = [r[1] for r in con.execute("PRAGMA table_info(settlements)")]
+    con.close()
+    st = workspace_store.Store(path)
+    try:
+        with st.reader(wait=5.0) as c:
+            assert "'cod'" in c.execute("SELECT sql FROM sqlite_master WHERE name = 'receipts'").fetchone()[0]
+            assert [r[0] for r in c.execute("SELECT receipt_id FROM receipts")] == ["rc-1"]
+            names = {r[0] for r in c.execute("SELECT name FROM sqlite_master WHERE type IN ('trigger', 'index') AND tbl_name = 'receipts'")}
+        assert {"receipts_no_update", "receipts_no_delete"} <= names and settled
+        c = sqlite3.connect(path)
+        c.execute(f"INSERT INTO receipts({cols}) VALUES('rc-2','m','sl-2',0,'2026-12-01T00:00:00Z','wnba','prizepicks','r2','v1','over',"
+                  "14.5,'standard','f2','g2','g2','p2','points','full_game','{}','wnba|f2|over|14.5')")
+        c.commit()
+        with pytest.raises(sqlite3.DatabaseError):
+            c.execute("UPDATE receipts SET line = 1")
+        c.close()
+    finally:
+        st.close()
+
+
+# ---------------------------------------------------------------------------------------------------------------- review 2026-12-11
+
+def test_logged_out_and_non_member_get_nothing_with_a_switch_on(ns, monkeypatch, tmp_path):
+    """A current lettered WNBA snapshot and its switch on: a request with no session, or a session that is not a member, gets
+    exactly what it gets for NBA (a released sport) - never a row, a card, a recheck or a tab - and the sports service is never asked."""
+    import whop_auth
+    a = S.artifact(tmp_path)
+    publish(ns, monkeypatch, "wnba", [offer()], art=a)
+    monkeypatch.setenv(SW["wnba"], "1")
+    rid = next(iter(recs(ns, "wnba").values()))["offer"]["offer_id"]
+    ns.ns["calls"].clear()
+    fresh()
+    monkeypatch.setattr(whop_auth, "session", lambda v: {"user": v[5:], "name": "Tester", "ok": True} if v and v.startswith("good-")
+                        else {"user": v[3:], "name": "Lapsed", "ok": False} if v and v.startswith("nm-") else None)
+    for who in (None, "nm-lapsed"):
+        hdr = {"Cookie": f"{whop_auth.COOKIE}={who}"} if who else None
+        for path in ("board?sport={s}", "line?sport={s}&book=prizepicks&id=" + rid, "me"):
+            got = call(ns, "GET", API + path.format(s="wnba"), user=None, headers=hdr)
+            ref = call(ns, "GET", API + path.format(s="nba"), user=None, headers=hdr)
+            assert got[0] == ref[0] and got[0] in (401, 403), (who, path, got, ref)
+            assert "wnba" not in json.dumps(got[1]).lower(), (who, path, got)
+        leg = {"id": "x", "sport": "wnba", "book": "prizepicks", "row_id": rid, "side": "over", "line": 14.5}
+        st, body = call(ns, "POST", API + "recheck", {"idem": "idem-anon", "legs": [leg]}, user=None, headers=hdr)
+        assert st in (401, 403), (who, st, body)
+    assert not ns.ns["calls"]
+
+
+@pytest.mark.parametrize("owner", [True, False])
+def test_owner_sees_exactly_what_a_member_sees_with_flags_off(ns, monkeypatch, tmp_path, owner):
+    a = S.artifact(tmp_path)
+    publish(ns, monkeypatch, "wnba", [offer()], art=a)
+    monkeypatch.delenv(member.SNAPSHOT_ENV)
+    monkeypatch.setattr(server.Handler, "_sports_owner", lambda self: owner)
+    st, me = call(ns, "GET", API + "me")
+    assert st == 200 and not set(me["sports"]) & set(wn.NEW_SPORTS) and "new_sports" not in me["features"]
+    for s in wn.NEW_SPORTS:
+        assert call(ns, "GET", API + f"board?sport={s}") == call(ns, "GET", API + "board?sport=zzz")
+    assert not ns.ns["calls"]
+
+
+@pytest.mark.parametrize("field,why", [("forecast_confirmed_at", "forecast_stale"), ("source_checked_at", "source_stale")])
+def test_web_drops_a_row_whose_forecast_or_source_is_stale(ns, monkeypatch, tmp_path, field, why):
+    """Defence in depth: the web re-checks each source's own timestamp in the snapshot row (old or missing -> left off)."""
+    a = S.artifact(tmp_path)
+    publish(ns, monkeypatch, "wnba", [offer(), offer(oid="w2")], art=a)
+    monkeypatch.setenv(SW["wnba"], "1")
+    snap = json.loads((ns.root / "wnba" / member.SNAPSHOT_NAME).read_text())
+    snap["rows"][0]["join"][field] = (now() - timedelta(days=1)).isoformat()
+    snap["rows"][1]["join"].pop(field)
+    member.write(ns.root / "wnba" / member.SNAPSHOT_NAME, snap)
+    fresh()
+    assert recs(ns, "wnba") == {} and wn._SNAP["wnba"]["left"] == {why: 2}
+
+
+def test_lean_stays_a_lean_and_a_line_off_the_model_side_is_a_model_estimate(ns, monkeypatch, tmp_path):
+    """Owner rules: a sub-threshold pick on the model's own (offered) side stays "Lean Over" (0U, trackable like every sport);
+    an Over-only line where the model favours Under (os-3 model_side_not_offered) is "Model estimate": no letter, no Lean, no
+    stake, never a slip leg - also when an older snapshot row still carries "Lean Over" for it (the web re-checks)."""
+    import offer_sides
+    for po, pu in ((0.3, 0.7), (0.7, 0.3), (0.5, 0.5), (0.53, 0.47), (None, 0.4)):
+        assert member.model_side(po, pu) == offer_sides.model_side({"p_over": po, "p_under": pu})[0]
+    art = S.artifact(tmp_path, sport="valorant", stat="kills", scope="maps1_2", platform="underdog")
+    mk = lambda oid, line: offer("valorant", oid, stat="kills", scope="maps1_2", line=line, platform="underdog", sides=("over",),
+                                 player="P" + oid, team="Paper Rex", opponent="Sentinels", teams=["Paper Rex", "Sentinels"],
+                                 match="Paper Rex vs Sentinels")
+    lean, off = mk("v1", 30.5), mk("v2", 34.5)
+    S.offers_file(ns.root, "valorant", [lean, off], platform="underdog")
+    S.put(ns.root, S.receipt(lean, p_over=0.53, inputs_hash="h-v1"))
+    S.put(ns.root, S.receipt(off, p_over=0.30, inputs_hash="h-v2"))
+    monkeypatch.setenv(nsp.ARTIFACT_ENV, str(art))
+    monkeypatch.setenv(member.SNAPSHOT_ENV, "1")
+    assert member.run(ns.root, sports=["valorant"])["sports"]["valorant"]["status"] == "ok"
+    monkeypatch.setenv(SW["valorant"], "1")
+    fresh()
+    rows = {r["player"]["name"]: r for r in recs(ns, "valorant").values()}
+    a, b = rows["Pv1"], rows["Pv2"]
+    assert (a["scout"]["grade"], a["scout"]["side"], a["scout"]["units"], a["slip_ok"]) == ("Lean", "over", 0.0, True)
+    assert (b["scout"]["grade"], b["scout"]["side"], b["scout"]["units"], b["slip_ok"]) == (None, None, None, False)
+    assert b["scout"]["hold"]["short"] == "Model estimate" and "Lean" not in json.dumps(b)
+    st, chk = recheck(ns, [wire(b, "over")])
+    assert st == 200 and "no_forecast" in codes(chk, wire(b, "over"))
+    # an older snapshot row that still says "Lean Over" on the off-model-side line: the web withholds it too
+    snap = json.loads((ns.root / "valorant" / member.SNAPSHOT_NAME).read_text())
+    for row in snap["rows"]:
+        if row["offer"]["offer_id"] == "v2":
+            row["policy"].update(letters=True, letter="Lean", stake_units=0.0, slip_ok=True, chosen_side="over", chosen_p=0.3,
+                                 label="Lean Over")
+    member.write(ns.root / "valorant" / member.SNAPSHOT_NAME, snap)
+    fresh()
+    b = {r["player"]["name"]: r for r in recs(ns, "valorant").values()}["Pv2"]
+    assert (b["scout"]["grade"], b["slip_ok"]) == (None, False) and "Lean" not in json.dumps(b)

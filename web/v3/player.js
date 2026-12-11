@@ -46,7 +46,8 @@
   document.documentElement.setAttribute('data-hltv-only', 'cs2');
   var num = function (v) { return typeof v === 'number' && isFinite(v); };
   var MINUS = '−';
-  var SPORT = {cs2: 'CS2', lol: 'LoL', nba: 'NBA', nfl: 'NFL', soccer: 'Soccer', tennis: 'Tennis', dota: 'Dota 2'};
+  var SPORT = {cs2: 'CS2', lol: 'LoL', nba: 'NBA', nfl: 'NFL', soccer: 'Soccer', tennis: 'Tennis', dota: 'Dota 2',
+    wnba: 'WNBA', cbb: 'CBB', cfb: 'CFB', mlb: 'MLB', nhl: 'NHL', valorant: 'Valorant', cod: 'CoD'};   /* ns-member-1: shown only while the server lists the sport */
 
   /* ---------------------------------------------------------------- the hub's own line docs (teed, never re-fetched) */
   var DOCS = {}, ORDER = [];
