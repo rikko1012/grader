@@ -8,6 +8,21 @@ import time
 SPORTS=('nba','nfl','soccer','tennis','mlb','nhl','wnba','cbb','cfb','valorant','cod')
 
 
+def outcome(sport, report):
+    """A source outage cannot become a green empty collection."""
+    if sport in ('nba','nfl'):
+        sections=[v for k,v in report.items() if k.startswith(sport+':') and isinstance(v,dict)]
+        if not sections:return 'idle'
+        return 'failed' if all(v.get('errors',0)>0 and not (v.get('stored',0) or v.get('have',0))
+                               for v in sections) else 'collected'
+    if sport in ('soccer','tennis'):
+        return 'failed' if not report.get('records') and (report.get('errors') or
+                            report.get('storage') in ('full','backfill_paused')) else 'collected'
+    if report.get('status')=='collected':
+        return 'failed' if report.get('errors') and not report.get('new_rows') else 'collected'
+    return 'failed' if report.get('status') in ('retry_scheduled','lease_lost') else 'idle'
+
+
 def main():
     p=argparse.ArgumentParser()
     p.add_argument('--sport',choices=SPORTS,required=True)
@@ -22,7 +37,7 @@ def main():
     if os.environ.get('SPORTS_DB_DSN') or os.environ.get('CS2_DATA_DIR'):
         raise SystemExit('production database configuration is forbidden')
     root.mkdir(parents=True,exist_ok=True)
-    end=time.monotonic()+a.minutes*60; successes=0;reports=[]
+    end=time.monotonic()+a.minutes*60; successes=0;failures=0;reports=[]
     while time.monotonic()<end-25:
         if a.sport in ('nba','nfl'):
             from sports.games import backfill_job,store
@@ -39,12 +54,14 @@ def main():
         reports.append(report)
         # Keep a bounded progress report. Databases/cursors contain full history.
         reports=reports[-100:]
-        successes+=int(report.get('status') not in ('retry_scheduled','idle','busy','lease_lost'))
-        summary={'sport':a.sport,'batches':successes,'reports':reports,'production_changed':False}
+        state=outcome(a.sport,report)
+        successes+=int(state=='collected');failures+=int(state=='failed')
+        summary={'sport':a.sport,'batches':successes,'failed_batches':failures,
+                 'reports':reports,'production_changed':False}
         (root/'backfill-report.json').write_text(json.dumps(summary,indent=2),encoding='utf-8')
         print(json.dumps(report),flush=True)
         time.sleep(min(30,max(0,end-time.monotonic())))
-    if not successes:raise SystemExit('No successful collection batch; inspect preserved progress report')
+    if failures and not successes:raise SystemExit('No successful collection batch; inspect preserved progress report')
 
 
 if __name__=='__main__':main()
