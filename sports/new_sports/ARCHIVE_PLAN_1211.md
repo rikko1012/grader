@@ -125,13 +125,20 @@ Reading the table:
   8 MB page cache; rows are streamed cursor -> executemany). At bench scale the comparison is of result counts (identical for every consumer that completed); content equivalence
   per consumer is proven by the fixture tests (byte-identical outputs hot vs archived).
 - `population_rows` peaks at ~945 MB **with or without the archive**: it is the reader's own `fetchall()` of up to 60,000
-  JSON payloads (pre-existing on origin/main, unchanged here). Not an archive regression, but it is the largest memory
-  user on the sports API; flagged for Codex.
+  JSON payloads (pre-existing on origin/main, unchanged here). The bench pads payloads to ~8 KB, so this is not a
+  production figure (the scheduler comment records 241 MB at 54.6k real-size rows); it is not an archive regression.
 - Rehash cost is real: every open hashes the full segment (store.history 1.3 s -> 36 s, event_rows 1.8 s -> 699 s on this
   disk). Keep the POSIX cache on Render; `..._REHASH=1` is an emergency setting, not a steady state.
+- **Flag-ON scaling limit:** the fingerprint cache lives in one process, and every scheduler job is a fresh process.
+  Only population_rows prunes segments by time; store.history, event_rows and facts.as_of probe every segment of the
+  store, so the FIRST read of a sport in each process hashes that sport's whole archive once (the "cache" column is
+  exactly that: one hash of every touched segment, here from a warm OS file cache, ~1 s per 1.4 GB). A shadow run every
+  300 s therefore re-hashes each read sport's archive every 300 s. Fine at one sport / one table; before widening to
+  every sport, measure the shadow job's wall time on Render, and if needed persist verified fingerprints (POSIX only)
+  or add key-range pruning for player / event lookups.
 - Worst case is a read at an OLD time (population_rows with T far back, e.g. a replay with a supplied clock): the union
-  copies the whole 400-day window (2 GB temp, ~5.5 min here, 2.8x write amplification from the revision primary-key
-  B-tree being maintained while rows arrive in rowid order). Live forecasting never pays it (pruned, measured above).
+  copies the whole 400-day window (2 GB temp, ~5.5 min here, 2.8x write amplification; likely cause, not measured: the
+  revision primary-key B-tree being maintained while rows arrive in rowid order). Live forecasting never pays it (pruned, measured above).
   Possible later optimisation (not done; performance only): build the union with a larger cache or add the unique
   index after the copy.
 - Restore rehearsal at scale (archived bench store -> SSD target): 90.7 s, 32 MB; quick_check ok; 275,289 observations +
