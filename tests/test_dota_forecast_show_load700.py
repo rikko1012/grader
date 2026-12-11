@@ -59,12 +59,18 @@ def body_for(rec, made_at, bump=0.0):
     return doc
 
 
-def test_700_members_with_estimates_and_a_refreshing_journal(big_queue, env, monkeypatch, tmp_path):
+@pytest.mark.parametrize('owner_on', [False, True], ids=['estimates', 'owner-letters'])
+def test_700_members_with_estimates_and_a_refreshing_journal(big_queue, env, monkeypatch, tmp_path, owner_on):
+    # owner-letters (dota-grades-on-1211): SCOUT_DOTA_GRADES_OWNER_ON = the cohort, every kills card carries the shared policy's letter
     monkeypatch.setenv("SCOUT_DOTA_ENABLED", "1")
     monkeypatch.setenv("SCOUT_DOTA_FORECAST_SHOW", "1")
     monkeypatch.setenv("DOTA_FORECAST_DIR", str(tmp_path / "forecast"))
     monkeypatch.setenv("DOTA_RELEASE_DIR", str(tmp_path / "release"))
     monkeypatch.delenv("SCOUT_DOTA_UD", raising=False)
+    if owner_on:
+        monkeypatch.setenv("SCOUT_DOTA_GRADES_OWNER_ON", MV)
+    else:
+        monkeypatch.delenv("SCOUT_DOTA_GRADES_OWNER_ON", raising=False)
     monkeypatch.setattr(est, "CHECK_S", 0.5)
     import dota_pp_direct
     monkeypatch.setattr(dota_pp_direct, "enabled", lambda: False)
@@ -153,7 +159,7 @@ def test_700_members_with_estimates_and_a_refreshing_journal(big_queue, env, mon
                     if "Fantasy" in d["record"]["market"]["stat"]:
                         ok = 200 if e is None and "dota" not in d else 597
                     else:
-                        ok = 200 if e and set(e["chances"]) == {"over"} and e["letter"] is None else 599
+                        ok = 200 if e and set(e["chances"]) == {"over"} and (e["letter"] is not None) == owner_on else 599
                 out.append(ok)
         finally:
             h.close()

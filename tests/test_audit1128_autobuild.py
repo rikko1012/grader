@@ -407,7 +407,8 @@ def test_generated_nba_leg_logs_the_settle_ref_a_tracked_receipt_gets(monkeypatc
 def test_stake_rule_is_explicit_per_sport_and_unchanged():
     """CS2 legs need a stake (or a 0U from the same-match cap only); every other sport publishes its letters at 0U, so the letter is
     the gate. Pinned so a change is a visible owner decision; no sport is dropped."""
-    assert sq.STAKE_RULE == {"cs2": "staked", "lol": "letter", "nba": "letter", "nfl": "letter", "soccer": "letter", "tennis": "letter"}
+    assert sq.STAKE_RULE == {"cs2": "staked", "lol": "letter", "nba": "letter", "nfl": "letter", "soccer": "letter", "tennis": "letter",
+        "dota": "letter"}  # dota-grades-on-1211 (owner "Turn on grades", "Wire into it")
     assert set(sq.STAKE_RULE) == set(sq.SPORTS)
     now = datetime.now(timezone.utc)
     assert sq.exclusion(rec("cs2", units=0.0, now=now), now) == "stake"

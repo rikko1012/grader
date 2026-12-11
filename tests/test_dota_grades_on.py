@@ -175,17 +175,59 @@ def test_rows_without_an_estimate_stay_exactly_as_today(show, monkeypatch):
         assert r['research_only'] is True and r['slip_ok'] is False
 
 
-def test_model_side_not_offered_is_no_pick(show, monkeypatch):
-    """An Over-only Underdog line the model reads Under on: the shared policy grades the offered Over (a Lean), os-3 marks it not
-    actionable - no stake, never a slip leg."""
-    recs, _ = lettered(monkeypatch, show)
+def _forced(recs, p_over):
+    """The Over-only '11' row re-graded from an estimate whose model chance of Over is p_over (the shared policy on the offered side)."""
     r = copy.deepcopy(recs['11'])
-    r['scout'].update(p_over=0.3, p_under=0.7, p_side=0.3, grade='Lean', units=0.5, units_model=0.0)
-    r['scout'].pop('offer_fact', None)
-    import offer_sides
-    offer_sides.apply(r)
-    assert r['scout']['offer_fact']['kind'] == 'model_side_not_offered' and r['scout']['units'] is None
-    assert sq.exclusion(dict(r, slip_ok=True), datetime.now(timezone.utc)) == 'side'
+    for k in ('offer_fact', 'units_model'):
+        r['scout'].pop(k, None)
+    g = dota_policy.grade(p_over, 1 - p_over, 0.0, ('over',), 'underdog', mv(), env={OWNER: mv()})
+    e = {'letter': g['letter'], 'stake_units': g['stake_units'], 'slip_ok': g['slip_ok'], 'chosen_side': g['chosen_side'],
+         'chosen_p': dota_policy.display_chance(g['chosen_p']), 'decided': {'over': p_over, 'under': 1 - p_over}, 'forecast_id': 'fc-x',
+         'model_version': mv(), 'made_at': '2026-12-11T00:00:00+00:00', 'p_push': 0.0, 'projection': 9.0, 'range80': [4, 15],
+         'settle': {'series_id': 900, 'dltv_player_id': 11, 'graded_by': 'high_score', 'stat': 'kills', 'scope': 'maps_1_2', 'scoped_maps': 2}}
+    d._graded(r, e)
+    return r, g
+
+
+def test_model_side_not_offered_is_no_pick(show, monkeypatch):
+    """MieRo` 11.5 (Underdog, Over only, model 33.4% Over): the shared policy grades the only offered side ("Lean Over"); os-3's
+    documented rule for a forced side on a one-sided line (soccer / tennis, model_side_not_offered) applies - never a letter, no
+    stake, no slip add; members read "Model: Under 66.6% · only Over offered"."""
+    recs, _ = lettered(monkeypatch, show)
+    r, g = _forced(recs, 0.334)
+    assert g['letter'] == 'Lean' and g['chosen_side'] == 'over'                  # never a letter below 50%
+    s = r['scout']
+    assert s['offer_fact']['kind'] == 'model_side_not_offered' and s['offer_fact']['actionable'] is False
+    assert s['units'] is None and s['units_model'] == 0.0 and r['slip_ok'] is False
+    now = datetime.now(timezone.utc)
+    assert sq.exclusion(r, now) is not None
+    assert sq.pool([r], now=now, research_ok=True)[0] == []
+    # the same line with the model on Over is a normal, actionable one-sided pick
+    ok, _ = _forced(recs, 0.70)
+    assert ok['scout']['offer_fact']['kind'] == 'one_sided' and ok['slip_ok'] is True and ok['scout']['grade'] == 'A'
+
+
+@pytest.mark.parametrize('p_over,book,letter,model,shown', [
+    (0.52, 'underdog', 'Lean', 0.0, 0.5),          # Lean: 0U Kelly -> the ua-1 floor
+    (0.56, 'underdog', 'B', 0.0, 0.5),             # B under Underdog break-even: 0U Kelly -> the B table stake
+    (0.60, 'prizepicks', 'B+', 0.0, 1.0),          # 0U Kelly -> the B+ table stake
+    (0.62, 'underdog', 'A-', None, None),          # Kelly above 0: shown as the model's own (cs2_apply / LoL rule)
+])
+def test_stakes_follow_ua1_like_cs2_and_lol(show, monkeypatch, p_over, book, letter, model, shown):
+    import units_all
+    g = dota_policy.grade(p_over, 1 - p_over, 0.0, ('over', 'under'), book, mv(), env={OWNER: mv()})
+    assert g['letter'] == letter
+    sc = {'grade': g['letter'], 'units': g['stake_units']}
+    units_all.dota_apply(sc)
+    assert sc['units_model'] == g['stake_units']
+    if model is not None:
+        assert g['stake_units'] == model and sc['units'] == shown
+    else:
+        assert g['stake_units'] > 0 and sc['units'] == g['stake_units']
+    assert sc['units'] == units_all.shown(g['stake_units'], g['letter'])     # exactly the shared ua-1 rule
+    monkeypatch.setenv('SCOUT_UNITS_ALL', '0')                                # ua-1 rollback: the policy's own stake
+    sc = {'grade': g['letter'], 'units': g['stake_units']}
+    assert units_all.dota_apply(sc) == {'grade': g['letter'], 'units': g['stake_units']}
 
 
 def test_underdog_line_without_high_score_grading_is_not_a_slip_leg(show, monkeypatch):

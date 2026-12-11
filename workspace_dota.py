@@ -199,9 +199,7 @@ def _graded(r, est):
               p_push=est.get('p_push'), projection=est.get('projection'), range80=est.get('range80'), grade=letter,
               units=stake, stake_reason=None, model_version=est.get('model_version'), forecast_at=est.get('made_at'), hold=None,
               validation={'kind': 'live'})
-    if units_all.enabled():
-        # ua-1 (owner 2026-11-30 "Every prop, Leans 0.5U"), as CS2 / LoL: the letter's stake, the model's own kept beside it
-        sc.update(units=units_all.shown(stake, letter), units_model=stake)
+    units_all.dota_apply(sc)        # ua-1 (owner 2026-11-30 "Every prop, Leans 0.5U"), routed as CS2 / LoL
     r['research_only'] = False
     r['slip_ok'] = bool(est.get('slip_ok')) and settleable(r, est)
     offer_sides.apply(r)            # os-3: Grader's side not offered / the model favours the side the app leaves out: no stake, no add
