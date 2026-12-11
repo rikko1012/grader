@@ -115,7 +115,11 @@ def test_700_members_with_estimates_and_a_refreshing_journal(big_queue, env, mon
     shown = [r for r in recs if r.get("dota_estimate")]
     assert st == 200 and len(shown) == len(ud), (len(shown), len(ud))
     assert all(set(r["dota_estimate"]["chances"]) == {"over"} for r in shown)      # Over-only lines: the Over only
-    assert all(r["scout"]["side"] is None and r["scout"]["grade"] is None and r["slip_ok"] is False for r in recs)
+    if owner_on:                                               # lettered: the shared policy's side and letter on every estimate row
+        assert all(r["scout"]["side"] == "over" and r["scout"]["grade"] for r in shown)
+        assert all(r["scout"]["grade"] is None for r in recs if not r.get("dota_estimate"))
+    else:
+        assert all(r["scout"]["side"] is None and r["scout"]["grade"] is None and r["slip_ok"] is False for r in recs)
     kills = [r for r in shown][:3]
     fantasy = next(r for r in recs if "Fantasy" in r["market"]["stat"])
     paths = ["board?sport=dota"] + [f"line?sport=dota&book=underdog&id={r['offer']['offer_id']}" for r in kills + [fantasy]]
