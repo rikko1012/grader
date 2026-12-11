@@ -428,8 +428,9 @@ def run(root, *, now=None, env=None, max_offers=MAX_OFFERS, max_settle=MAX_SETTL
     def sweep_archived(led, settle_one):
         """Late corrections for ARCHIVED decided picks (queue rows sealed after receipt_archive.QUEUE_DAYS): a durable
         round-robin cursor (segment, _rowid) over the archived settle_queue rows re-settles up to SWEEP_PER_RUN of them
-        per run; settle.record appends only a real correction (unchanged / kept write nothing). Every archived pick is
-        revisited once per ceil(archived_rows / SWEEP_PER_RUN) runs."""
+        per run; settle.record appends only a real correction (unchanged / kept write nothing). ceil(archived_rows /
+        SWEEP_PER_RUN) runs per full pass is an IDEAL MINIMUM, not a guarantee: under budget or RSS pressure a run checks
+        fewer rows, so a pass takes longer. The report's archive_sweep.rows_checked / cursor show actual progress."""
         sw = Counter()
         cur = json.loads(_cursor(led, "archive_sweep", '{"seg": 0, "rowid": 0, "cycles": 0}'))
         start_cur = dict(cur)
