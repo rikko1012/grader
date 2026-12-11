@@ -1268,9 +1268,13 @@ def _drain(con, now, deadline, max_parts, out, prog, do_part, save, stage, state
     return stopped
 
 
-def verify(con=None, adir=None):
+def verify(con=None, adir=None, *, fresh_for_s=0):
     """Re-read every manifest-listed file: rows, sha256 and the archive_rows count per file must match. adir: the
-    store's archive directory (default: the NBA / NFL store's; a soccer / tennis store passes its own)."""
+    store's archive directory (default: the NBA / NFL store's; a soccer / tennis store passes its own).
+    Scheduled runs may reuse successful verification for at most one day; manual
+    calls default to a full check. Future/invalid timestamps are never fresh."""
+    if not 0 <= fresh_for_s <= 86400:
+        raise ValueError('verification freshness must be between 0 and 86400 seconds')
     from . import store
     own = con is None
     con = con or store.connect()
@@ -1279,6 +1283,22 @@ def verify(con=None, adir=None):
     try:
         if not _has_tables(con):
             return out
+        manifest = con.execute("SELECT id,file,rows,sha256,verified_at FROM archive_files").fetchall()
+        if fresh_for_s:
+            now = datetime.now(timezone.utc)
+            def fresh(stamp):
+                try:
+                    age = (now - datetime.fromisoformat(stamp.replace('Z', '+00:00'))).total_seconds()
+                    return 0 <= age < fresh_for_s
+                except (AttributeError, TypeError, ValueError):
+                    return False
+            due = [row for row in manifest if not fresh(row[4])]
+            out['skipped_fresh'] = len(manifest) - len(due)
+            manifest = due
+            # Avoid the large archive-index aggregation when a restart has no
+            # new or overdue files. A failed prior check never stamps success.
+            if not manifest:
+                return out
         # Counting once per file rescanned the complete, unindexed archive for
         # every part. Aggregate each index once; retain the same per-file check.
         indexed = dict(con.execute("SELECT file, COUNT(*) FROM archive_rows GROUP BY file"))
@@ -1286,7 +1306,7 @@ def verify(con=None, adir=None):
             for fid, count in con.execute(
                     "SELECT g.file, COUNT(*) FROM arch_revs r JOIN arch_segs g ON g.id = r.seg GROUP BY g.file"):
                 indexed[fid] = indexed.get(fid, 0) + count
-        for fid, name, rows, sha in con.execute("SELECT id, file, rows, sha256 FROM archive_files").fetchall():
+        for fid, name, rows, sha, _ in manifest:
             try:
                 n, d, _ = _read_file(base / name)
                 idx = indexed.get(fid, 0)
@@ -1297,8 +1317,11 @@ def verify(con=None, adir=None):
             out["files"] += 1
             out["rows"] += rows
         if not out["bad"]:
-            con.execute("UPDATE archive_files SET verified_at = ?",
-                        (datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),))
+            stamp = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+            # Never mark a file added after our snapshot as verified. Bind the
+            # update to the exact manifest content that was actually checked.
+            con.executemany("UPDATE archive_files SET verified_at = ? WHERE id=? AND file=? AND rows=? AND sha256=?",
+                            ((stamp, fid, name, rows, sha) for fid, name, rows, sha, _ in manifest))
             con.commit()
     finally:
         if own:
@@ -1323,13 +1346,14 @@ def main(argv=None):
     p.add_argument("cmd", choices=("pass", "verify", "stats"))
     p.add_argument("--max-parts", type=int, default=None)
     p.add_argument("--time-budget-s", type=int, default=1200)
+    p.add_argument("--fresh-for-s", type=int, default=0)
     a = p.parse_args(argv)
     from . import flags, store
     if a.cmd == "pass":
         flags.require("SPORTS_INGEST")
         out = run_pass(max_parts=a.max_parts, time_budget_s=a.time_budget_s)
     elif a.cmd == "verify":
-        out = verify()
+        out = verify(fresh_for_s=a.fresh_for_s)
     else:
         with store.opened(read_only=True) as con:
             out = stats(con)
