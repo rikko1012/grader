@@ -163,3 +163,35 @@ def test_forced_side_on_an_over_only_line_is_not_a_pick(browser, env, monkeypatc
         assert not p.errors, p.errors
     finally:
         c.close()
+
+
+def test_plus_adds_lettered_and_lean_dota_legs_and_by_game_reads_the_letter(browser, env, monkeypatch):  # noqa: F811
+    """'+' on the B+ row and the Lean row puts both in the slip (the server's recheck reads them, no refusal); By game lists the game
+    and the list it opens shows the letter, not "Model estimate"."""
+    _board(monkeypatch)
+    c, p = _page(browser, env, {"width": 1440, "height": 900})
+    try:
+        p.goto(env.url + "/#/board?sport=dota")
+        p.locator('[data-hub="sport"][data-id="dota"]').click()
+        rows = p.locator("#hub-table tr[data-record]")
+        rows.filter(has_text="Player").first.wait_for(timeout=15000)
+        for name in ("Player", "MidOne"):
+            rows.filter(has_text=name).filter(has_text="Kills").first.locator(".h-add:not(.h-add-info)").click()
+            p.wait_for_timeout(300)
+        p.wait_for_selector("#hub-slip-content .u-leg", timeout=20000)
+        p.wait_for_function("document.querySelectorAll('#hub-slip-content .u-leg').length === 2", timeout=20000)
+        p.wait_for_selector("#hub-slip-content .u-leg .sb-read", timeout=20000)
+        p.wait_for_timeout(800)
+        slip = p.locator("#hub-slip-content").inner_text()
+        for w in ("cannot be tracked", "cannot settle", "not offered", "no longer on the board", "undefined", "NaN"):
+            assert w.lower() not in slip.lower(), (w, slip)
+        assert "Player" in slip and "MidOne" in slip, slip
+        if SHOTS:
+            os.makedirs(SHOTS, exist_ok=True)
+            p.locator("#u-hub .h-slip").screenshot(path=os.path.join(SHOTS, "dota_slip_1440.png"))
+        p.locator('[data-hub="view"][data-id="games"]').first.click()
+        p.wait_for_selector("#hub-games-body .h-game-card", timeout=15000)
+        assert "Model estimate" not in p.locator("#hub-games-body").inner_text()
+        assert not p.errors, p.errors
+    finally:
+        c.close()

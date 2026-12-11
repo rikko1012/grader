@@ -107,6 +107,8 @@ export function mount(C) {
   const fold=s=>String(s??'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/\s+/g,' ').trim();
   const textHas=(text,q)=>{const t=fold(text);return fold(q).split(/\s+/).filter(Boolean).every(w=>t.includes(w));};
   const allowed = () => Object.keys(SPORTS).filter(s => R.me.sports && R.me.sports[s]);
+  /* dota-grades-on-1211: the Generator lists Dota only once its board has a slip leg (letters on); otherwise as before (no Dota box) */
+  const dotaSlips = () => { const b = R.boards && R.boards.dota; return !!(b && b.recs && [...b.recs.values()].some(r => r && r.slip_ok)); };
   const key = r => [r.sport,r.offer.platform,r.offer.offer_id].join('|');
   const playerKey = r => r.sport+'|'+r.player.key;
   const num = n => typeof n === 'number' && Number.isFinite(n);
@@ -2468,7 +2470,7 @@ export function mount(C) {
     paintGenMarkets();generationSummary();
   }
   function generatorHtml() {
-    return `<section class="h-generator" aria-label="Generate slips"><span class="h-eyebrow">LINEUP GENERATOR</span><h2>Build your batch</h2><p>Choose your sports and entry size. Review each generated slip before adding it to your picks. Slips are built from PrizePicks and Underdog lines.</p><fieldset id="hub-generation-sports"><legend>Eligible sports</legend>${allowed().map(s=>`<label><input type="checkbox" value="${s}"${['soccer','tennis'].includes(s)?'':' checked'}><span>${SPORTS[s]}</span></label>`).join('')}</fieldset><div class="h-generator-controls">
+    return `<section class="h-generator" aria-label="Generate slips"><span class="h-eyebrow">LINEUP GENERATOR</span><h2>Build your batch</h2><p>Choose your sports and entry size. Review each generated slip before adding it to your picks. Slips are built from PrizePicks and Underdog lines.</p><fieldset id="hub-generation-sports"><legend>Eligible sports</legend>${allowed().filter(s=>s!=='dota'||dotaSlips()).map(s=>`<label><input type="checkbox" value="${s}"${['soccer','tennis'].includes(s)?'':' checked'}><span>${SPORTS[s]}</span></label>`).join('')}</fieldset><div class="h-generator-controls">
       <div class="h-generator-step"><span>01</span><h3>Entry setup</h3></div><label>Platform<select id="hub-generation-book"><option value="prizepicks">PrizePicks</option><option value="underdog">Underdog</option></select></label>
       <label>Entry type<select id="hub-generation-type" aria-describedby="hub-generation-type-help"><option value="power">Power</option><option value="flex">Flex</option></select><small id="hub-generation-type-help">${entryHelp('prizepicks')}</small></label>
       <label>Number of slips<select id="hub-generation-slips">${[1,2,4,8,12].map(n=>`<option value="${n}" ${n===8?'selected':''}>${n===1?'1 slip':n+' slips'}</option>`).join('')}</select></label>

@@ -612,6 +612,8 @@ def check_leg(srv, leg, sport, now):
         problems.append(_pr(2, 'no_forecast', 'No graded forecast for this line, so it cannot be tracked.'))
     elif not r.get('slip_ok'):
         problems.append(_pr(1, 'not_gradable', 'Grader cannot settle this line on slips.'))
+    elif side != sc.get('side'):            # a Dota leg is Grader's side only: the other side is under 50% by the model
+        problems.append(_pr(1, 'side', f"Grader's side on this line is {SIDE_WORD.get(sc.get('side'), sc.get('side'))}."))
     else:
         shown_p = leg.get('shown_p')
         if leg.get('read_rev') != sc['read_rev'] or shown_p is None or abs(shown_p - now_p) > DISPLAY_MAX_GAP:

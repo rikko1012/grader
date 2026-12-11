@@ -417,3 +417,64 @@ def test_store_migrates_a_receipts_table_without_dota(tmp_path):
             assert [r[0] for r in c.execute('SELECT receipt_id FROM receipts')] == ['rc-1']
     finally:
         st.close()
+
+
+def test_a_lean_leg_is_added_and_saved_but_never_auto_built(show, env, monkeypatch):
+    """The shared policy marks Leans slip_ok (as LoL / CS2 Leans): a member can add one with "+", recheck and track it; Auto-build
+    takes letters only (DOTA_GRADES). The other side of a graded line (under 50% by the model) is never a Dota leg."""
+    monkeypatch.setenv('SCOUT_DOTA_ENABLED', '1')
+    g = dota_policy.grade(0.52, 0.48, 0.0, ('over', 'under'), 'underdog', mv(), env={OWNER: mv()})
+    assert g['letter'] == 'Lean' and g['slip_ok'] is True
+    records, snap = _http_snap(monkeypatch, show)
+    for r in records:
+        r['scout']['grade'] = 'Lean'
+    for e in snap['estimates'].values():
+        e['letter'] = 'Lean'
+    workspace_api.reset()
+    assert sq.pool(records, now=datetime.now(timezone.utc), research_ok=True)[0] == []
+    legs = [wire(r, 'over') for r in records]
+    st, chk = call(env, 'POST', API + 'recheck', {'idem': 'idem-dota-lean', 'legs': legs, 'entry_types': {'underdog': 'standard'}}, user='u2')
+    assert st == 200 and all(chk['legs'][l['id']]['ok'] for l in legs), chk
+    st, tr = call(env, 'POST', API + 'track', {'idem': 'idem-dota-lean-2', 'legs': legs, 'entry_key': 'underdog', 'entry_type': 'standard'}, user='u2')
+    assert st == 200 and tr['ok'] and len(tr['receipts']) == 2, tr
+
+
+def test_off_side_leg_on_a_two_sided_line_is_refused(show, env, monkeypatch):
+    monkeypatch.setenv('SCOUT_DOTA_ENABLED', '1')
+    records, snap = _http_snap(monkeypatch, show)
+    r = records[0]
+    r['offer']['under'] = dict(r['offer']['over'], offered=True)       # two-sided copy of the line; Grader's side stays Over
+    workspace_api.reset()
+    leg = wire(r, 'under')
+    st, chk = call(env, 'POST', API + 'recheck', {'idem': 'idem-dota-off', 'legs': [leg]}, user='u3')
+    assert st == 200 and any(p['code'] == 'side' for p in chk['legs'][leg['id']]['problems']), chk
+
+
+def test_settlement_outage_and_missing_game_rows_never_void():
+    start = '2026-12-01T10:05:00+00:00'
+
+    class Down(FakeSource):
+        def table(self, name):
+            raise OSError('postgres down')
+    with pytest.raises(OSError):                       # raises: workspace_store.settle_once keeps that sport's legs pending
+        d.settle([due(ref())], source=Down([], [], []))
+    # the series says 2 maps were played but the scraper has only map 1 so far: no answer (pending), not a void
+    lag = dltv(start, maps=(1,), kills=((5, 5),))
+    assert d.settle([due(ref())], source=lag) == {}
+
+
+def test_settle_once_keeps_legs_pending_on_a_source_error(show, env, monkeypatch):
+    monkeypatch.setenv('SCOUT_DOTA_ENABLED', '1')
+    records, _ = _http_snap(monkeypatch, show)
+    workspace_api.reset()
+    legs = [wire(r, 'over') for r in records]
+    st, tr = call(env, 'POST', API + 'track', {'idem': 'idem-dota-down', 'legs': legs, 'entry_key': 'underdog', 'entry_type': 'standard'}, user='u4')
+    assert st == 200 and tr['ok'], tr
+    con = sqlite3.connect(workspace_api.store().path)
+    con.execute("UPDATE leg_watch SET start_utc = '2026-01-01T00:00:00Z'")
+    con.commit()
+    con.close()
+    monkeypatch.setattr(d, '_source', lambda: (_ for _ in ()).throw(OSError('postgres down')))
+    workspace_api.store().settle_once()
+    st, m = call(env, 'GET', API + 'mine', user='u4')
+    assert st == 200 and {x['status'] for x in m['receipts']} <= {'pending', 'open', 'tracked', None}, m['receipts']
