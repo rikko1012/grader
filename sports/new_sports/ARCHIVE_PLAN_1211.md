@@ -19,7 +19,150 @@ facts.py and the import path. Deviations from the plan text below:
   pregame rotation is not affected.
 - The section 9 rehearsal on a COPY of the real Render stores has NOT been run (synthetic 600 MB / 150 MB only).
 
-Status: **PLAN ONLY. Not implemented. No Codex-owned file has been edited** (facts.py, store.py, history.py, collect.py,
+## Independent review (Dec 11, claude/source-archive-1211) - read this before the rest
+
+Found and fixed (tests in `sports/tests/test_new_sports_source_archive_1211.py`, section "independent review"):
+1. **Tamper cache was unsound.** `_open_segment` cached "verified" per (path, mtime, ctime, size, inode). On Windows
+   `st_ctime` is the creation time and every timestamp can be set back, so a same-size in-place change with restored
+   timestamps was served from the cache IN THE SAME PROCESS (reproduced). Now:
+   - Windows (dev only): every open re-hashes, through a handle that denies write and delete sharing and is held until the
+     read closes, so the bytes hashed are the bytes read (a writer or a rename-over fails meanwhile).
+   - POSIX (Render): a fingerprint (st_dev, st_ino, size, mtime_ns, ctime_ns) is cached only when mtime and ctime are 2 s
+     older than the start of the hash (the "racy git" rule), and after every read the fingerprint is re-checked
+     (`segment_changed`). Sound because ctime is the kernel's change time: any write / truncate / rename sets it to the
+     current clock and no syscall sets it back.
+   - Bounded residual risk (POSIX only): a change made by stepping the system clock back to the exact old ctime
+     nanosecond, a raw block-device write, a filesystem with >= 2 s timestamp granularity, or a network filesystem serving
+     cached attributes. Render's disk is ext4 (ns timestamps). `SCOUT_NEW_SPORTS_SOURCE_ARCHIVE_REHASH=1` turns the cache
+     off (re-hash on every open) if that bound is not acceptable; its cost is in the RSS table (Windows column = REHASH).
+   - The POSIX cache path was exercised here only through a model test (this host has no Linux); the Windows path ran
+     for real. Rollout step 4 below (`--report` after the first rotation) exercises the real POSIX path read-only.
+2. **Availability rowid reuse.** `import_availability` / `import_availability_corrections` are rowid tables; archiving
+   their max-rowid row let the next import reuse that rowid, after which store.history, population_rows, event_rows and
+   restore() all raised `UNIQUE constraint failed: import_availability.rowid` (reproduced). The aux max rowid now stays live
+   (selection and the commit-time re-check).
+3. **store.append vs a sealed revision.** `INSERT OR IGNORE` relied on the revision key across ALL history; after sealing,
+   A@t re-appended after B@t (same observed) was inserted a second time and every later read of that player raised
+   IntegrityError (reproduced). A sealed revision is now ignored exactly as before.
+4. **Write failures** that used to escape as exceptions are refusals with nothing deleted: ENOSPC / SQLITE_FULL while
+   writing the .tmp segment (`segment_write`), on the rename (`segment_rename`), inside the live transaction
+   (`live_commit`, rolled back). A torn mirror line no longer swallows the next one; a failed `committed` mirror line
+   (after the live commit) or verify-cursor write is reported, not raised (recover() re-mirrors).
+5. **No staged rollout existed** (`run()` rotated every sport and both stores). `SCOUT_NEW_SPORTS_SOURCE_ARCHIVE_ONLY`
+   is now REQUIRED: flag ON with an empty list rotates nothing; unlisted directories are never locked, recovered or touched.
+6. **Read-only count report** for Render: `python -m sports.new_sports.source_archive --report [--digest] [--only <sport>]`.
+
+Hot-only by design (not read-through; equivalence NOT claimed): `readiness.database` (labelled `scope: hot_store_only`;
+its counts drop by the archived rows, the max rowid stays live so `empty_history` cannot fire), the dry-run count in
+`correct_availability` (refuses to apply once anything imported is archived), `scripts/github_sport_backfill.storage_check`
+and `scripts/upload_sport_history.py` (collector side; the job never runs there; rows at/above a cursor are never sealed).
+
+Flag OFF: with no archive every reader is byte-identical to origin/main (store.history incl. as_of, population_rows in
+every mode, event_rows, facts.as_of: one sha256 over all outputs on the fixture store, equal on both trees). What ships
+with the flag OFF regardless: the read-through hooks (a no-op without segments), caps measured as live pages + WAL
+(slightly more permissive than file size: freelist pages no longer count), and a `rotation-requested` marker file when a
+writer hits its cap.
+
+Rules for operators:
+- Back up the live DB FIRST (SQLite online backup API), THEN the archive folder. Live-then-archive leaves at worst an
+  orphan segment that recover() removes (tested: reads identical, totals equal). Archive-then-live can list a segment the
+  backup lacks: recovery reports it missing and every read fails closed (tested) - restore would need the newer archive.
+- Never `VACUUM` / `VACUUM INTO` history.db (it may renumber rowids of a table without INTEGER PRIMARY KEY; readers and the
+  rowid cursors depend on them). Use the backup API.
+- Never open a live DB with `immutable=1`; read it with `mode=ro` (a mode=ro open of a WAL store may create an empty -wal
+  and the -shm, like every reader does). Segments are always opened `mode=ro&immutable=1` by the code.
+- The union copy is a private SQLite temp database (`sqlite3.connect("")`): on Linux it lives in SQLITE_TMPDIR / TMPDIR /
+  /var/tmp / /usr/tmp / /tmp (first writable). Check on Render that it is disk, not RAM (step 1 below).
+
+### Measurements (review bench, Dec 11; Windows host, stores on a spinning D: disk)
+
+Bench store (synthetic WNBA, built with the real writers): history.db 2.2 GB (274,287 observations + 8,000
+import_availability rows) and pregame.db (159,263 facts). After rotation: 18 history segments, 1.4 GB (166,629 rows + 4,860
+availability rows sealed; 107,658 hot) and 4 pregame segments, 153 MB (146,576 sealed; 12,687 hot). Every consumer ran
+as a fresh process; peak RSS from the OS peak working set (base ~27 MB = interpreter + imports); temp = peak size of the
+process's own TMP/SQLITE_TMPDIR. "rehash" = every segment open re-hashes the whole file (Windows behaviour and
+`..._REHASH=1`); "cache" = the POSIX fingerprint cache, simulated (one hash per segment per process).
+
+| consumer (path) | hot only: RSS MB / s | archived, rehash: RSS / s | archived, cache: RSS / s | temp MB hot / arch |
+|---|---|---|---|---|
+| store.history (forecast input, 3 players) | 36.7 / 10.5 | 46.0 / 35.6 | 46.3 / 1.3 | 4 / 12 |
+| store.history as_of (settle / shadow) | 37.8 / 1.1 | 48.8 / 3.4 | 48.8 / 1.3 | 6 / 10 |
+| preview (8 players, member preview) | 68.9 / 91.3 | 78.2 / 279.1 | 79.3 / 4.9 | 4 / 12 |
+| population_rows, live T (forecast prior) | 945.4 / 209 | same path as hot: no segment is relevant (sealed starts < T-430 d < window) | - | 504 / - |
+| population_rows, T-600 d (whole window archived) | 945.3 / 428 | union phase 58 MB peak, run stopped at the 1 h bench timeout (HDD temp, 3.8 GB temp I/O) before the reader's own fetch | - | 504 / >856 |
+| settle.event_rows (3 events) | 29.8 / 56.4 | 31.7 / 698.7 | 31.2 / 1.8 | 0 / 0 |
+| facts.as_of (pregame, 3 ids) | 29.1 / 1.1 | 30.6 / 2.0 | 30.3 / 0.15 | 0 / 0 |
+| revision_at (archived revision) | - | 30.0 / 0.22 | 30.4 / 0.22 | 0 |
+| counts --report (all stores, check) | - | 42.7 / 41.8 | 42.4 / 9.5 | 0 |
+| verify_all (every segment, row by row) | - | 42.1 / 8.1 | - | 0 |
+| store.append (correction to a sealed group + new row) | 29.5 / 1.6 | 31.0 / 2.6 | 31.2 / 1.2 | 0 |
+| facts.append | (hot store over cap: refused before the read) | 29.9 / 1.6 | 30.3 / 0.18 | 0 |
+| import_history.merge (1,000 sealed revisions re-imported = no-op + 1,000 new) | 62.5 / 21.4 (2,000 new) | - | 79.6 / 28.2 (added 1,000: sealed ones ignored) | 13 / 4 |
+| maintain() = the job: recover, rotate up to 4 segments, verify 1 (fresh 2.2 GB copy) | - | 60.3 / 223 (rotated, inside the 240 s budget; scheduler cap 200 MB) | - | 3 |
+| restore() (offline rehearsal) | 35.4 / 186 | 36.4 peak, stopped after 20+ min | - | 21 / - |
+| rotate(), 50k-row candidate scan, no candidates | - | 7.0 s (SSD copy; 500 s on the HDD) | - | - |
+
+Reading the table:
+- RSS is bounded by the reader, not the archive: the archive adds 1-11 MB (the union is a disk-backed temp DB with an
+  8 MB page cache; rows are streamed cursor -> executemany). Results were identical hot vs archived for every consumer that completed (population_rows at T-600 d is covered
+  by the functional equivalence tests instead).
+- `population_rows` peaks at ~945 MB **with or without the archive**: it is the reader's own `fetchall()` of up to 60,000
+  JSON payloads (pre-existing on origin/main, unchanged here). Not an archive regression, but it is the largest memory
+  user on the sports API; flagged for Codex.
+- Rehash cost is real: every open hashes the full segment (store.history 1.3 s -> 36 s, event_rows 1.8 s -> 699 s on this
+  disk). Keep the POSIX cache on Render; `..._REHASH=1` is an emergency setting, not a steady state.
+- `restore()` (offline rehearsal tool) is memory-bounded (36 MB) but slow when segments interleave rowids (random B-tree
+  inserts): hot-only 186 s; archived run stopped after 20+ min at 6.7 GB read / 4 GB written on this disk. Run the
+  rehearsal on SSD with time to spare; it is never on the job path.
+- Rotation on this disk: ~30-60 s per 83 MB segment. A run with nothing eligible scans one 50,000-row window
+  (SCAN_ROWS) per call: 6-7 s on SSD (profiled: all of it is the window read), 500 s on the spinning disk. Render
+  persistent disks are SSD-backed; if a run ever approaches the 240 s budget, lower SCAN_ROWS. Convergence after a big backlog takes several
+  runs (one window per run), which is by design (bounded work per run).
+- On Render, read the job's peak RSS from the scheduler log of the first rotation before widening beyond one store.
+
+### Staged rollout (flag stays OFF until the owner flips it; no Render write in any check)
+
+All commands run in the **scout-sports-api** Shell (not cs2-scout), from the repo root. Steps 1, 2, 4, 6 are READ-ONLY.
+`--report` takes no lock, runs no recovery and writes nothing (live DB `mode=ro`, segments immutable).
+
+1. Read-only pre-checks:
+   ```
+   python -c "import tempfile,os;print(tempfile.gettempdir(),os.environ.get('SQLITE_TMPDIR'),os.environ.get('TMPDIR'))"
+   df -h /tmp /var/tmp "$(python -c 'from sports.config import DATA_DIR;print(DATA_DIR)')"
+   python -m sports.new_sports.source_archive --report --digest > /tmp/srcarch-before.json; echo exit=$?
+   ```
+   Keep `/tmp/srcarch-before.json` (per sport and table: `hot`, `total`, `rows_digest`; `segments` = 0). The temp dir must be
+   a disk with free space >= the largest sport's history.db (worst case: population_rows at an old T copies a 400-day
+   window).
+2. Back up (live first, then archive): copy each `<sport>/history.db` and `pregame.db` with the online backup API to a
+   backup location, then the (empty) `archive/` folders. (Owner action; this is the restore point.)
+3. Enable for ONE sport and ONE table (owner, Render env): `SCOUT_NEW_SPORTS_SOURCE_ARCHIVE=1`,
+   `SCOUT_NEW_SPORTS_SOURCE_ARCHIVE_ONLY=<sport>:pregame` (pregame first: no availability decision involved). Leave
+   `SCOUT_NEW_SPORTS_SOURCE_ARCHIVE_IMPORTED` unset. The job rotates only when that store is at >= 80 % of its cap or a writer
+   asked for it.
+4. Verify after the first `rotated` outcome (read-only):
+   ```
+   python -m sports.new_sports.source_archive --report --digest --only <sport> > /tmp/srcarch-after.json; echo exit=$?
+   python - <<'EOF'
+   import json
+   b, a = json.load(open('/tmp/srcarch-before.json')), json.load(open('/tmp/srcarch-after.json'))
+   for sport, stores in a.items():
+       for s, v in stores.items():
+           ok = (v['total'] == b[sport][s]['total'] and v['rows_digest'] == b[sport][s]['rows_digest']
+                 and v['archived_in_segments'] == v['archived_manifest'] and not v['verify_problems'])
+           print(sport, s, 'OK' if ok else 'MISMATCH', v['hot'], v['archived_manifest'], v['total'])
+   EOF
+   ```
+   Every line must say OK: hot + archived == before per table, the same row digest, segment rows == manifest rows,
+   verify clean. (Rows written between the two reports change `total`/`rows_digest`; take the before-report right before
+   enabling, or compare the archived rows' digest by restoring on a copy.) Also spot-check readers on that sport:
+   `python -c "from sports.new_sports import facts;print(facts.as_of('<DATA_DIR>/new_sports/<sport>','<sport>','event','<id>','<iso now>'))"`.
+5. Widen one step at a time, repeating step 4 each time: `<sport>:history` (only after the owner's section 8 decision -
+   without `..._IMPORTED=1` imported revisions stay hot), then further sports, then `*`.
+6. Rollback: unset `SCOUT_NEW_SPORTS_SOURCE_ARCHIVE` (or empty `..._ONLY`). Readers keep reading through existing
+   segments; nothing needs to move back. `--report` stays the health check.
+
+(Original plan text, written before the implementation:) Status: **PLAN ONLY. Not implemented. No Codex-owned file has been edited** (facts.py, store.py, history.py, collect.py,
 quotes.py, offers.py are unchanged on this branch). Codex owns the code and decides the implementation. This plan reuses the
 protocol already implemented and tested for the shadow runner's own receipt stores in `sports/new_sports/receipt_archive.py`
 (ns-archive-1, tests in `sports/tests/test_new_sports_receipt_archive_1211.py`). Treat that module as the reference pattern,
