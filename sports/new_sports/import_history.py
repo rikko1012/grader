@@ -6,15 +6,36 @@ It supports the seven expansion observation stores only, not NBA/NFL or soccer.
 """
 import hashlib
 import json
+import os
 import shutil
 import sqlite3
 import tempfile
 from contextlib import closing
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from . import store
 from .catalog import NEW_SPORTS
+from .. import publication
+
+CORRECTION_FLAG = 'SCOUT_NEW_SPORTS_AVAILABILITY_CORRECTION'
+
+
+def _clock():
+    return publication.clock()
+
+
+def _commit(con):
+    """COMMIT (a hook so tests can time it)."""
+    con.commit()
+
+
+def _step(name):
+    """Test hook between phases ('copied', 'validated', 'locked', 'staged'); no-op in production."""
+
+
+def _fmt(t):
+    return t.astimezone(timezone.utc).isoformat()
 
 COLUMNS = ('revision', 'sport', 'player', 'event', 'scope', 'start', 'observed', 'payload')
 MAX_SOURCE_BYTES = 512 * 1024**2
@@ -51,6 +72,12 @@ def merge(source, destination, *, sport, sha256, max_rows=2000, max_mb=512, now=
     Original timestamps and revisions survive; import availability is recorded
     separately so importing old data cannot leak it into earlier model replays.
     Existing observations (including later corrections) are never overwritten.
+    Publication is pending -> activation (sports/publication.py): the batch's new rows are
+    committed to history_import_pending (durable, read by no reader), then a second
+    transaction samples import_availability.imported_at AFTER that commit returned and
+    publishes them. A staged batch left by a stopped process is activated on the next call
+    with the same snapshot before anything new is staged. now= is a TEST CLOCK only (used
+    verbatim), never production backdating.
     """
     source, destination = Path(source).resolve(), Path(destination).resolve()
     if sport not in NEW_SPORTS or source == destination:
@@ -64,10 +91,10 @@ def merge(source, destination, *, sport, sha256, max_rows=2000, max_mb=512, now=
     wal = Path(str(source)+'-wal')
     if wal.exists() and wal.stat().st_size:
         raise ValueError('snapshot must be checkpointed before transfer')
-    now = now or datetime.now(timezone.utc)
+    fixed = now
+    now = now or _clock()
     if now.tzinfo is None:
         raise ValueError('import time must be timezone-aware')
-    imported_at = now.astimezone(timezone.utc).isoformat()
     destination.parent.mkdir(parents=True, exist_ok=True)
     if shutil.disk_usage(destination.parent).free < RESERVE_BYTES + source.stat().st_size:
         raise RuntimeError('disk reserve reached; preserved source and destination')
@@ -82,6 +109,7 @@ def merge(source, destination, *, sport, sha256, max_rows=2000, max_mb=512, now=
                 if copied > MAX_SOURCE_BYTES:
                     raise ValueError('snapshot grew beyond import limit')
                 digest.update(chunk); dst.write(chunk)
+        _step('copied')
         if digest.hexdigest() != sha256:
             raise ValueError('snapshot checksum mismatch')
         with closing(sqlite3.connect(snapshot.as_uri()+'?mode=ro', uri=True, timeout=3)) as incoming:
@@ -93,35 +121,147 @@ def merge(source, destination, *, sport, sha256, max_rows=2000, max_mb=512, now=
                 raise ValueError('unsupported history schema')
             for record in incoming.execute('SELECT * FROM observations'):
                 checked_row(record, sport, now)
+            _step('validated')
             with closing(store.open_store(destination)) as live:
                 live.execute('CREATE TABLE IF NOT EXISTS history_imports (sha256 TEXT PRIMARY KEY, cursor INTEGER NOT NULL, complete INTEGER NOT NULL)')
                 live.execute('CREATE TABLE IF NOT EXISTS import_availability (revision TEXT PRIMARY KEY, imported_at TEXT NOT NULL, sha256 TEXT NOT NULL)')
+                live.execute(PENDING_ROWS)
+                live.execute(PENDING_BATCHES)
                 live.commit()
-                with live:
-                    live.execute('BEGIN IMMEDIATE')
-                    progress = live.execute('SELECT cursor,complete FROM history_imports WHERE sha256=?', (sha256,)).fetchone()
-                    cursor = progress[0] if progress else 0
-                    batch = incoming.execute('SELECT rowid,* FROM observations WHERE rowid>? ORDER BY rowid LIMIT ?', (cursor,max_rows)).fetchall()
-                    additions = []
-                    for record in batch:
-                        previous = live.execute('SELECT * FROM observations WHERE revision=?', (record[1],)).fetchone()
-                        if previous is not None and tuple(previous) != tuple(record[1:]):
-                            raise ValueError('existing history revision conflicts with import')
-                        if previous is None:
-                            additions.append(record[1:])
-                    size = sum(p.stat().st_size for p in (destination,Path(str(destination)+'-wal')) if p.exists())
-                    # Conservative allowance covers row/index/WAL overhead. No pruning.
-                    required = sum(len(r[7].encode())+2048 for r in additions)*3
-                    if additions and size+required > max_mb*1024**2:
-                        raise RuntimeError('history import capacity reached; originals retained')
-                    live.executemany('INSERT INTO observations VALUES (?,?,?,?,?,?,?,?)', additions)
-                    live.executemany('INSERT INTO import_availability VALUES (?,?,?)',
-                                     ((r[0],imported_at,sha256) for r in additions))
-                    if batch:
-                        cursor = batch[-1][0]
-                    complete = incoming.execute('SELECT 1 FROM observations WHERE rowid>? LIMIT 1', (cursor,)).fetchone() is None
-                    live.execute('INSERT OR REPLACE INTO history_imports VALUES (?,?,?)', (sha256,cursor,int(complete)))
-                return {'added':len(additions),'examined':len(batch),'complete':complete,'sha256':sha256,'cursor':cursor}
+                # a batch of this snapshot that was staged but not activated (process stopped in between) is
+                # activated first; nothing new is staged before it
+                if live.execute('SELECT 1 FROM history_import_pending_batches WHERE sha256=?', (sha256,)).fetchone() is None:
+                    _stage(live, incoming, sha256, max_rows, max_mb, destination)
+                return _activate(live, sha256, fixed)
+
+
+PENDING_ROWS = ('CREATE TABLE IF NOT EXISTS history_import_pending (sha256 TEXT NOT NULL, revision TEXT NOT NULL, '
+                'sport TEXT NOT NULL, player TEXT NOT NULL, event TEXT NOT NULL, scope TEXT NOT NULL, start TEXT NOT NULL, '
+                'observed TEXT NOT NULL, payload TEXT NOT NULL, PRIMARY KEY (sha256, revision))')
+PENDING_BATCHES = ('CREATE TABLE IF NOT EXISTS history_import_pending_batches (sha256 TEXT PRIMARY KEY, cursor INTEGER '
+                   'NOT NULL, complete INTEGER NOT NULL, examined INTEGER NOT NULL, staged_at TEXT NOT NULL)')
+
+
+def _stage(live, incoming, sha256, max_rows, max_mb, destination):
+    """STAGE transaction (sports/publication.py): the next batch's new rows go to history_import_pending, which no
+    reader reads; the cursor moves only at activation."""
+    live.execute('BEGIN IMMEDIATE')
+    _step('locked')
+    try:
+        progress = live.execute('SELECT cursor,complete FROM history_imports WHERE sha256=?', (sha256,)).fetchone()
+        cursor = progress[0] if progress else 0
+        batch = incoming.execute('SELECT rowid,* FROM observations WHERE rowid>? ORDER BY rowid LIMIT ?', (cursor,max_rows)).fetchall()
+        additions = []
+        for record in batch:
+            previous = live.execute('SELECT * FROM observations WHERE revision=?', (record[1],)).fetchone()
+            if previous is not None and tuple(previous) != tuple(record[1:]):
+                raise ValueError('existing history revision conflicts with import')
+            if previous is None:
+                additions.append(record[1:])
+        size = sum(p.stat().st_size for p in (destination,Path(str(destination)+'-wal')) if p.exists())
+        # Conservative allowance covers staged + published row/index/WAL overhead. No pruning.
+        required = sum(len(r[7].encode())+2048 for r in additions)*4
+        if additions and size+required > max_mb*1024**2:
+            raise RuntimeError('history import capacity reached; originals retained')
+        live.executemany('INSERT INTO history_import_pending VALUES (?,?,?,?,?,?,?,?,?)',
+                         ((sha256,)+tuple(r) for r in additions))
+        if batch:
+            cursor = batch[-1][0]
+        complete = incoming.execute('SELECT 1 FROM observations WHERE rowid>? LIMIT 1', (cursor,)).fetchone() is None
+        live.execute('INSERT INTO history_import_pending_batches VALUES (?,?,?,?,?)',
+                     (sha256, cursor, int(complete), len(batch), _fmt(_clock())))
+        _commit(live)
+    except BaseException:
+        if live.in_transaction:
+            live.rollback()
+        raise
+    _step('staged')
+
+
+def _unstage(live, sha256):
+    live.execute('DELETE FROM history_import_pending WHERE sha256=?', (sha256,))
+    live.execute('DELETE FROM history_import_pending_batches WHERE sha256=?', (sha256,))
+
+
+def _activate(live, sha256, fixed):
+    """ACTIVATE transaction: availability sampled now (after the STAGE COMMIT returned), production re-checked, the
+    staged rows published with it, the cursor advanced, the staged batch deleted - one COMMIT."""
+    live.execute('BEGIN IMMEDIATE')
+    stamp = _fmt(fixed if fixed is not None else publication.activation_stamp(_clock()))
+    try:
+        meta = live.execute('SELECT cursor, complete, examined FROM history_import_pending_batches WHERE sha256=?',
+                            (sha256,)).fetchone()
+        if meta is None:
+            raise RuntimeError('staged history batch vanished before activation')
+        staged = live.execute('SELECT revision,sport,player,event,scope,start,observed,payload FROM '
+                              'history_import_pending WHERE sha256=? ORDER BY rowid', (sha256,)).fetchall()
+        additions = []
+        for r in staged:
+            previous = live.execute('SELECT * FROM observations WHERE revision=?', (r[0],)).fetchone()
+            if previous is not None and tuple(previous) != tuple(r):
+                _unstage(live, sha256)           # nothing published; the staged copy goes, the error is raised
+                _commit(live)
+                raise ValueError('existing history revision conflicts with import')
+            if previous is None:
+                additions.append(r)
+        live.executemany('INSERT INTO observations VALUES (?,?,?,?,?,?,?,?)', additions)
+        live.executemany('INSERT INTO import_availability VALUES (?,?,?)', ((r[0], stamp, sha256) for r in additions))
+        live.execute('INSERT OR REPLACE INTO history_imports VALUES (?,?,?)', (sha256, meta[0], meta[1]))
+        _unstage(live, sha256)
+        _commit(live)
+    except BaseException:
+        if live.in_transaction:
+            live.rollback()
+        raise
+    return {'added': len(additions), 'examined': meta[2], 'complete': bool(meta[1]), 'sha256': sha256,
+            'cursor': meta[0], 'available_from': stamp if additions else None}
+
+
+def correct_availability(destination, shift_seconds, *, apply=False, now=None, reason='publication-boundary-1211'):
+    """Manual, flag-gated metadata correction for rows imported BEFORE the publication fix, whose imported_at may
+    precede their physical commit. Moves import_availability.imported_at LATER by shift_seconds (never earlier);
+    observations and source timestamps are untouched; every change is recorded in
+    import_availability_corrections (revision, sha256, old / new imported_at, corrected_at, reason) and a revision
+    is corrected at most once. Default is a read-only dry run that only counts. Applying requires
+    SCOUT_NEW_SPORTS_AVAILABILITY_CORRECTION=1 and apply=True."""
+    destination = Path(destination)
+    if not 0 < shift_seconds <= 86400:
+        raise ValueError('invalid shift')
+    if not destination.is_file():
+        return {'rows': 0, 'applied': False, 'store': 'missing'}
+    if not apply:
+        with closing(sqlite3.connect(destination.resolve().as_uri()+'?mode=ro', uri=True, timeout=3)) as con:
+            names = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+            if 'import_availability' not in names:
+                return {'rows': 0, 'applied': False}
+            done = ('import_availability_corrections' in names)
+            n = con.execute('SELECT COUNT(*) FROM import_availability' + (
+                ' WHERE revision NOT IN (SELECT revision FROM import_availability_corrections)' if done else '')).fetchone()[0]
+        return {'rows': n, 'applied': False, 'shift_seconds': shift_seconds}
+    if os.environ.get(CORRECTION_FLAG) != '1':
+        raise RuntimeError('availability correction is off')
+    at = _fmt(now or _clock())
+    with closing(sqlite3.connect(destination, timeout=5)) as con:
+        con.execute('PRAGMA busy_timeout=5000')
+        con.execute('BEGIN IMMEDIATE')
+        try:
+            con.execute('CREATE TABLE IF NOT EXISTS import_availability_corrections (revision TEXT PRIMARY KEY, '
+                        'sha256 TEXT NOT NULL, old_imported_at TEXT NOT NULL, new_imported_at TEXT NOT NULL, '
+                        'corrected_at TEXT NOT NULL, reason TEXT NOT NULL)')
+            todo = con.execute('SELECT revision, sha256, imported_at FROM import_availability WHERE revision NOT IN '
+                               '(SELECT revision FROM import_availability_corrections)').fetchall()
+            for rev, sha, old in todo:
+                new = _fmt(datetime.fromisoformat(old.replace('Z', '+00:00')) + timedelta(seconds=shift_seconds))
+                con.execute('INSERT INTO import_availability_corrections VALUES (?,?,?,?,?,?)',
+                            (rev, sha, old, new, at, reason))
+                con.execute('UPDATE import_availability SET imported_at=? WHERE revision=? AND imported_at=?',
+                            (new, rev, old))
+            con.commit()
+        except BaseException:
+            if con.in_transaction:
+                con.rollback()
+            raise
+    return {'rows': len(todo), 'applied': True, 'shift_seconds': shift_seconds}
 
 
 def main():

@@ -113,3 +113,178 @@ def test_repeat_import_does_not_move_first_available_time(tmp_path):
     research=card([current],'mlb','mlb:mlb:7','hits',1.5,
                   before='2026-12-10T12:00:00Z',known_by='2026-12-10T00:00:00Z')
     assert research['games']==[]
+
+
+# ---- publication boundary (Codex availability review 2026-12-11): now= is a test clock only; these use the
+# production path (no now=) with a fake handoff clock
+from datetime import timedelta  # noqa: E402
+
+
+class FakeClock:
+    def __init__(self, t):
+        self.t = t
+
+    def __call__(self):
+        return self.t
+
+    def advance(self, seconds):
+        self.t += timedelta(seconds=seconds)
+
+
+class Killed(BaseException):
+    """A process stopped between the STAGE and ACTIVATE transactions."""
+
+
+def _fake(monkeypatch, during=None):
+    """Fake importer clock; _commit records the clock after each COMMIT (0 = STAGE, 1 = ACTIVATE) and runs
+    during(n) just before COMMIT n."""
+    clk = FakeClock(datetime(2026,12,11,10,0,0,500000,tzinfo=timezone.utc))
+    committed = []
+    monkeypatch.setattr(import_history,'_clock',clk)
+
+    def commit(con):
+        if during:
+            during(len(committed), clk)
+        con.commit()
+        committed.append(clk.t)
+    monkeypatch.setattr(import_history,'_commit',commit)
+    return clk, committed
+
+
+def _iso(t):
+    return t.astimezone(timezone.utc).isoformat()
+
+
+def _raw(dst):
+    """Observation rows any reader could see right now (read-only, no availability filter)."""
+    with closing(sqlite3.connect(dst.resolve().as_uri()+'?mode=ro', uri=True, timeout=5)) as c:
+        return c.execute('SELECT COUNT(*) FROM observations').fetchone()[0]
+
+
+def _pending(dst):
+    with closing(sqlite3.connect(dst)) as c:
+        return c.execute('SELECT COUNT(*) FROM history_import_pending').fetchone()[0]
+
+
+def _assert_activated_after_stage(dst, result, start, stage_commit):
+    stamp = datetime.fromisoformat(result['available_from'])
+    assert stamp >= stage_commit
+    for at in (start, stage_commit - timedelta(microseconds=1), stamp - timedelta(microseconds=1)):
+        assert store.history(dst,'mlb','mlb:mlb:7',as_of=_iso(at)) == []          # nothing before activation
+    assert len(store.history(dst,'mlb','mlb:mlb:7',as_of=_iso(stamp))) == 2
+    with closing(sqlite3.connect(dst)) as c:
+        assert {r[0] for r in c.execute('SELECT imported_at FROM import_availability')} == {result['available_from']}
+    assert _pending(dst) == 0
+    return stamp
+
+
+@pytest.mark.parametrize('phase',['copied','validated','locked','write'])
+def test_slow_copy_validation_lock_or_write_activates_after_the_durable_stage(tmp_path, monkeypatch, phase):
+    """30 s spent copying, validating, holding the lock or writing the staged batch: availability is sampled after the
+    STAGE COMMIT returned, so after all of it."""
+    src,dst=tmp_path/'source.db',tmp_path/'live.db'
+    store.append(src,[row(),row(12,event='2')])
+    clk, committed = _fake(monkeypatch, lambda n, c: c.advance(30) if (phase == 'write' and n == 0) else None)
+    start = clk.t
+    monkeypatch.setattr(import_history,'_step',lambda name: clk.advance(30) if name == phase else None)
+    result = import_history.merge(src,dst,sport='mlb',sha256=checksum(src))
+    assert result['added'] == 2 and committed[0] - start == timedelta(seconds=30)
+    _assert_activated_after_stage(dst, result, start, committed[0])
+    assert set(records(src)) <= set(records(dst))                                   # originals byte for byte
+
+
+def test_lock_wait_activates_after_the_lock(tmp_path, monkeypatch):
+    import threading
+    import time
+    src,dst=tmp_path/'source.db',tmp_path/'live.db'
+    store.append(src,[row(),row(12,event='2')])
+    with closing(store.open_store(dst)) as c:
+        for ddl in ('CREATE TABLE IF NOT EXISTS history_imports (sha256 TEXT PRIMARY KEY, cursor INTEGER NOT NULL, complete INTEGER NOT NULL)',
+                    'CREATE TABLE IF NOT EXISTS import_availability (revision TEXT PRIMARY KEY, imported_at TEXT NOT NULL, sha256 TEXT NOT NULL)',
+                    import_history.PENDING_ROWS, import_history.PENDING_BATCHES):
+            c.execute(ddl)
+        c.commit()
+    clk, committed = _fake(monkeypatch)
+    start = clk.t
+    holder = sqlite3.connect(dst, timeout=5, check_same_thread=False)
+    holder.execute('BEGIN IMMEDIATE')
+
+    def release():
+        time.sleep(1.0)
+        clk.advance(60)                                    # the other writer held the lock for a "minute"
+        holder.rollback()
+    th = threading.Thread(target=release)
+    th.start()
+    result = import_history.merge(src,dst,sport='mlb',sha256=checksum(src))
+    th.join()
+    holder.close()
+    stamp = _assert_activated_after_stage(dst, result, start, committed[0])
+    assert stamp >= start + timedelta(seconds=60)
+
+
+def test_process_stopped_after_stage_then_retry_resumes_activation(tmp_path, monkeypatch):
+    """Codex 5b52e699: a stop after the STAGE COMMIT leaves pending rows no reader sees; the next merge of the same
+    snapshot RESUMES activation and samples the availability then."""
+    src,dst=tmp_path/'source.db',tmp_path/'live.db'
+    store.append(src,[row(),row(12,event='2')]);store.append(dst,[row(14,event='3')])
+    before = records(dst)
+    clk, committed = _fake(monkeypatch)
+
+    def stop(name):
+        if name == 'staged':
+            raise Killed()
+    monkeypatch.setattr(import_history,'_step',stop)
+    with pytest.raises(Killed):
+        import_history.merge(src,dst,sport='mlb',sha256=checksum(src))
+    crash = clk.t
+    assert records(dst) == before and _pending(dst) == 2
+    assert [r['event_id'] for r in store.history(dst,'mlb','mlb:mlb:7')] == ['mlb:mlb:3']        # current read too
+    with closing(sqlite3.connect(dst)) as c:
+        assert c.execute('SELECT COUNT(*) FROM history_imports').fetchone()[0] == 0              # not 'done'
+    clk.advance(3600)
+    monkeypatch.setattr(import_history,'_step',lambda name: None)
+    result = import_history.merge(src,dst,sport='mlb',sha256=checksum(src))
+    stamp = datetime.fromisoformat(result['available_from'])
+    assert result['added'] == 2 and result['complete'] and clk.t <= stamp < clk.t + timedelta(seconds=1) and stamp > crash and _pending(dst) == 0
+    ev = lambda at: sorted(r['event_id'] for r in store.history(dst,'mlb','mlb:mlb:7',as_of=_iso(at)))  # noqa: E731
+    assert ev(crash + timedelta(minutes=59)) == ['mlb:mlb:3']                  # production's own row only
+    assert ev(stamp) == ['mlb:mlb:1','mlb:mlb:2','mlb:mlb:3']
+    assert import_history.merge(src,dst,sport='mlb',sha256=checksum(src))['added'] == 0
+
+
+def test_stalled_activation_commit_shows_nothing_until_it_commits(tmp_path, monkeypatch):
+    src,dst=tmp_path/'source.db',tmp_path/'live.db'
+    store.append(src,[row(),row(12,event='2')])
+    during_stall = []
+
+    def during(n, clk):
+        if n == 1:
+            clk.advance(120)
+            during_stall.append(_raw(dst))
+    clk, committed = _fake(monkeypatch, during)
+    result = import_history.merge(src,dst,sport='mlb',sha256=checksum(src))
+    stamp = datetime.fromisoformat(result['available_from'])
+    assert during_stall == [0] and committed[0] <= stamp < committed[1]
+    assert store.history(dst,'mlb','mlb:mlb:7',as_of=_iso(committed[0] - timedelta(microseconds=1))) == []
+
+
+def test_manual_availability_correction_is_audited_and_off_by_default(tmp_path, monkeypatch):
+    """Rows imported before the fix: a manual, flag-gated metadata correction moves availability later only, keeps
+    every observation, records each change, and never corrects a revision twice."""
+    src,dst=tmp_path/'source.db',tmp_path/'live.db'
+    store.append(src,[row(),row(12,event='2')])
+    import_history.merge(src,dst,sport='mlb',sha256=checksum(src),now=NOW)
+    obs = records(dst)
+    assert import_history.correct_availability(dst, 3600) == {'rows': 2, 'applied': False, 'shift_seconds': 3600}
+    monkeypatch.delenv(import_history.CORRECTION_FLAG, raising=False)
+    with pytest.raises(RuntimeError):
+        import_history.correct_availability(dst, 3600, apply=True)
+    monkeypatch.setenv(import_history.CORRECTION_FLAG, '1')
+    assert import_history.correct_availability(dst, 3600, apply=True, now=NOW)['rows'] == 2
+    assert records(dst) == obs                                                      # observations untouched
+    with closing(sqlite3.connect(dst)) as c:
+        assert {r[0] for r in c.execute('SELECT imported_at FROM import_availability')} == {'2026-12-11T01:00:00+00:00'}
+        audit = c.execute('SELECT old_imported_at, new_imported_at FROM import_availability_corrections').fetchall()
+    assert sorted(audit) == [(NOW.isoformat(), '2026-12-11T01:00:00+00:00')] * 2
+    assert import_history.correct_availability(dst, 3600, apply=True, now=NOW)['rows'] == 0
+    assert store.history(dst,'mlb','mlb:mlb:7',as_of='2026-12-11T00:30:00Z') == []

@@ -540,42 +540,6 @@ def test_game_timestamps_must_be_the_store_utc_form(tmp_path, nba_game):
             hh.check_game(bundle, "nba", NOW)
 
 
-def test_import_time_is_stamped_after_the_write_lock_and_never_before_commit(tmp_path, nba_game):
-    """A packet that waits for the write lock is stamped after it gets the lock (rounded up), so no forecast made
-    before the rows were committed can be replayed as having seen them."""
-    import threading
-    import time as _time
-    (tmp_path / "gh").mkdir()
-    (tmp_path / "prod").mkdir()
-    gdb(tmp_path / "gh" / "games.db", [nba_game])
-    prod = gdb(tmp_path / "prod" / "games.db")
-    con = sqlite3.connect(tmp_path / "gh" / "games.db")
-    con.row_factory = sqlite3.Row
-    body = hh.pack("games", "nba", "nba", [hh.game_bundle(con, "nba", "401809234")])
-    con.close()
-    packet = hh.decode(body)
-    holder = sqlite3.connect(prod, timeout=30, check_same_thread=False)
-    holder.execute("BEGIN IMMEDIATE")
-    released = {}
-
-    def release():
-        _time.sleep(1.5)
-        released["at"] = datetime.now(timezone.utc)
-        holder.rollback()
-    th = threading.Thread(target=release)
-    th.start()
-    receipt = hh.apply_games(packet, body["id"], path=prod)                  # waits for the lock, real clock
-    th.join()
-    holder.close()
-    done = datetime.now(timezone.utc)
-    assert receipt["state"] == "applied" and receipt["added"] == 1
-    con = sqlite3.connect(prod)
-    stamp = datetime.fromisoformat(con.execute("SELECT imported_at FROM history_handoff_games").fetchone()[0]
-                                   .replace("Z", "+00:00"))
-    con.close()
-    assert stamp > released["at"] and stamp >= done.replace(microsecond=0)  # never earlier than the commit
-
-
 class FakeClock:
     """The handoff's clock (hh._clock); advance() models slow bulk work / a slow COMMIT."""
 
@@ -618,91 +582,167 @@ def _visible_games(prod, at):
         db.close()
 
 
-def test_slow_bulk_work_publishes_only_after_the_actual_commit(tmp_path, nba_game, monkeypatch):
-    """Codex slow-write review: the clock advances 6 s during the bulk INSERTs (3 s per game). The availability is
-    computed after the bulk work and lies after the actual COMMIT, so no as-of read at any instant before the commit
-    sees the games; a read at the availability does."""
+FAR = datetime(2030, 1, 1, tzinfo=timezone.utc)
+
+
+class Killed(BaseException):
+    """A process stopped between the two transactions (not caught by the worker)."""
+
+
+def _staged_count(path):
+    con = sqlite3.connect(path)
+    try:
+        return con.execute("SELECT COUNT(*) FROM history_handoff_staged").fetchone()[0]
+    finally:
+        con.close()
+
+
+def _raw_games(path):
+    """Every game row any reader could see right now (read-only connection; no as-of filter at all)."""
+    con = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=5)
+    try:
+        return sorted(r[0] for r in con.execute("SELECT event_id FROM sports_game_games"))
+    finally:
+        con.close()
+
+
+def _timed(monkeypatch, clk, during=None):
+    """_commit hook: records the clock after each COMMIT; during(n) runs before COMMIT n (0 = STAGE, 1 = ACTIVATE)."""
+    commits = []
+
+    def commit(con):
+        if during:
+            during(len(commits))
+        con.commit()
+        commits.append(clk.t)
+    monkeypatch.setattr(hh, "_commit", commit)
+    return commits
+
+
+def test_lock_wait_activation_is_sampled_after_the_lock(tmp_path, nba_game):
+    """Both transactions wait for the write lock; the availability is sampled after the STAGE commit, so after the
+    other writer released the lock."""
+    import threading
+    import time as _time
+    prod, body, packet = _games_packet(tmp_path, [nba_game])
+    holder = sqlite3.connect(prod, timeout=30, check_same_thread=False)
+    holder.execute("BEGIN IMMEDIATE")
+    released = {}
+
+    def release():
+        _time.sleep(1.5)
+        released["at"] = datetime.now(timezone.utc)
+        holder.rollback()
+    th = threading.Thread(target=release)
+    th.start()
+    receipt = hh.apply_games(packet, body["id"], path=prod)                  # waits for the lock, real clock
+    th.join()
+    holder.close()
+    stamp = datetime.fromisoformat(receipt["available_from"].replace("Z", "+00:00"))
+    assert receipt["state"] == "applied" and receipt["added"] == 1 and stamp > released["at"]
+    assert _visible_games(prod, released["at"]) == [] and _visible_games(prod, stamp) == ["401809234"]
+
+
+def test_slow_stage_write_activation_after_the_durable_stage(tmp_path, nba_game, monkeypatch):
+    """A 30 s bulk STAGE write: availability is sampled after the STAGE COMMIT returned; nothing is visible before
+    it, and nothing is visible to any reader while the ACTIVATE transaction is open."""
     prod, body, packet = _games_packet(tmp_path, _two_games(nba_game))
     clk = FakeClock(datetime(2026, 12, 11, 10, 0, 0, 250000, tzinfo=timezone.utc))
     start = clk.t
-    committed = {}
     monkeypatch.setattr(hh, "_clock", clk)
-    monkeypatch.setattr(hh, "_after_insert", lambda n: clk.advance(3))
+    seen_during_activation = []
 
-    def commit(con):
-        committed.setdefault("at", clk.t)
-        con.commit()
-    monkeypatch.setattr(hh, "_commit", commit)
-    receipt = hh.apply_games(packet, body["id"], path=prod)                  # production path: no fixed time
+    def during(n):
+        if n == 0:
+            clk.advance(30)                                                  # slow bulk write before STAGE COMMIT
+        else:
+            seen_during_activation.append((_raw_games(prod), _staged_count(prod)))
+    commits = _timed(monkeypatch, clk, during)
+    receipt = hh.apply_games(packet, body["id"], path=prod)
     stamp = datetime.fromisoformat(receipt["available_from"].replace("Z", "+00:00"))
-    assert committed["at"] - start == timedelta(seconds=6) and stamp > committed["at"]
-    assert stamp - committed["at"] >= hh.PUBLISH_MARGIN - timedelta(seconds=1) and not receipt["restamped"]
-    for at in (start, start + timedelta(seconds=2), committed["at"] - timedelta(microseconds=1), committed["at"]):
-        assert _visible_games(prod, at) == []                                # nothing before the commit
-    assert _visible_games(prod, stamp + timedelta(seconds=1)) == ["401809234", "401809999"]
+    assert commits[0] - start == timedelta(seconds=30) and stamp >= commits[0]
+    assert seen_during_activation == [([], 1)]                               # staged, durable, invisible
+    for at in (start, commits[0] - timedelta(microseconds=1), commits[0], stamp - timedelta(microseconds=1)):
+        assert _visible_games(prod, at) == []
+    assert _visible_games(prod, stamp) == ["401809234", "401809999"] and _staged_count(prod) == 0
     con = sqlite3.connect(prod)
-    assert {r[0] for r in con.execute("SELECT imported_at FROM history_handoff_games")} == {receipt["available_from"]}
-    assert con.execute("SELECT imported_at FROM history_handoff_packets").fetchone()[0] == receipt["available_from"]
     assert {r[0] for r in con.execute("SELECT ended_at FROM sports_game_games")} == {nba_game["game"]["ended_at"]}
     con.close()
 
 
-def test_deadline_passed_before_commit_rolls_back_and_keeps_the_packet(tmp_path, nba_game, monkeypatch):
-    """A stall between the stamp and COMMIT beyond the reserve aborts: nothing written, the packet stays queued and a
-    later drain applies it."""
+def test_process_stopped_after_stage_then_retry_resumes_activation(tmp_path, nba_game, monkeypatch):
+    """Codex 5b52e699: a process that stops after the bulk (STAGE) COMMIT leaves only a pending, invisible packet; the
+    retry RESUMES activation (not 'done') and samples the availability then - no as-of read before it sees the game."""
     prod, body, packet = _games_packet(tmp_path, [nba_game])
     snap = game_rows(prod)
-    calls = []
-    base = datetime(2026, 12, 11, 10, 0, tzinfo=timezone.utc)
+    clk = FakeClock(datetime(2026, 12, 11, 10, 0, tzinfo=timezone.utc))
+    monkeypatch.setattr(hh, "_clock", clk)
 
-    def stalling():
-        calls.append(1)
-        return base + timedelta(seconds=60 * (len(calls) - 1))              # each read a minute later
-    monkeypatch.setattr(hh, "_clock", stalling)
-    with pytest.raises(hh.Late):
-        hh.apply_games(packet, body["id"], path=prod)
-    assert game_rows(prod) == snap
-    con = sqlite3.connect(prod)
-    assert con.execute("SELECT COUNT(*) FROM sqlite_master WHERE name LIKE 'history_handoff%' AND type = 'table'"
-                       ).fetchone()[0] == 0                                  # even the ledger DDL rolled back
-    con.close()
+    def stop(name):
+        if name == "staged":
+            raise Killed()
+    monkeypatch.setattr(hh, "_step", stop)
     d = tmp_path / "spool"
     hh.flush(body, d)
-    assert hh.drain("games", d, games_path=prod)["errors"] == 1 and len(list((d / "pending").glob("*.json"))) == 1
-    monkeypatch.setattr(hh, "_clock", lambda: datetime.now(timezone.utc))
-    assert hh.drain("games", d, games_path=prod)["applied"] == 1 and len(game_rows(prod)["sports_game_games"]) == 1
+    with pytest.raises(Killed):
+        hh.drain("games", d, games_path=prod)
+    crash = clk.t
+    assert game_rows(prod) == snap and _staged_count(prod) == 1                # durable pending only
+    assert not (d / "receipts").exists() or not list((d / "receipts").glob("*.json"))
+    assert hh.status(body["id"], "games", d)["state"] != "applied"
+    assert _visible_games(prod, FAR) == []
+    clk.advance(3600)
+    monkeypatch.setattr(hh, "_step", lambda name: None)
+    assert hh.drain("games", d, games_path=prod)["applied"] == 1
+    receipt = hh.status(body["id"], "games", d)
+    stamp = datetime.fromisoformat(receipt["available_from"].replace("Z", "+00:00"))
+    assert stamp == clk.t and stamp > crash and _staged_count(prod) == 0
+    assert _visible_games(prod, crash + timedelta(minutes=59)) == [] and _visible_games(prod, stamp) == ["401809234"]
+    assert hh.drain("games", d, games_path=prod)["applied"] == 0                # a third run: nothing
 
 
-def test_slow_commit_is_restamped_after_the_commit(tmp_path, monkeypatch):
-    """A COMMIT slower than the reserve: the packet's availability (canonical known_at / stored_at and the ledgers)
-    is moved past the observed end of COMMIT."""
+def test_stalled_activation_commit_shows_nothing_until_it_commits(tmp_path, nba_game, monkeypatch):
+    """ACTIVATE COMMIT stalls 120 s: during the stall no reader sees the game; availability is the activation stamp,
+    sampled after the durable STAGE COMMIT (documented: visibility starts at the ACTIVATE COMMIT)."""
+    prod, body, packet = _games_packet(tmp_path, [nba_game])
+    clk = FakeClock(datetime(2026, 12, 11, 10, 0, 0, 500000, tzinfo=timezone.utc))
+    monkeypatch.setattr(hh, "_clock", clk)
+    during_stall = []
+
+    def during(n):
+        if n == 1:
+            clk.advance(120)
+            during_stall.append(_raw_games(prod))
+    commits = _timed(monkeypatch, clk, during)
+    receipt = hh.apply_games(packet, body["id"], path=prod)
+    stamp = datetime.fromisoformat(receipt["available_from"].replace("Z", "+00:00"))
+    assert during_stall == [[]] and commits[0] <= stamp < commits[1]
+    assert _visible_games(prod, commits[0]) == [] and _visible_games(prod, stamp) == ["401809234"]
+
+
+def test_canonical_stop_after_stage_then_resume(tmp_path, monkeypatch):
     canon(tmp_path / "gh", [[event(), obs(11), obs(7, pid="atp:player:espn:2")]])
     prod = canon(tmp_path / "prod", [[event()]])
+    before_rows = rows(prod)
     stream = sender._packets_canonical(sender._ro(isolated_database(tmp_path / "gh" / "expansion", "atp")),
                                        "tennis", "atp", 0)
     body = next(b for *_, b, _n in stream if b)
     packet = hh.decode(body)
-    clk = FakeClock(datetime(2026, 12, 11, 10, 0, 0, 500000, tzinfo=timezone.utc))
-    seen = []
+    clk = FakeClock(datetime(2026, 12, 11, 10, 0, tzinfo=timezone.utc))
     monkeypatch.setattr(hh, "_clock", clk)
-
-    def slow_commit(con):
-        con.commit()
-        clk.advance(30)                                                      # COMMIT returned 30 s later
-        seen.append(clk.t)
-    monkeypatch.setattr(hh, "_commit", slow_commit)
-    receipt = hh.apply_canonical(packet, body["id"], expansion_root=tmp_path / "prod" / "expansion")
-    stamp = datetime.fromisoformat(receipt["available_from"].replace("Z", "+00:00"))
-    assert receipt["restamped"] and stamp > seen[0]
-    con = sqlite3.connect(prod)
-    led = {r[0]: r[1] for r in con.execute("SELECT record_id, imported_at FROM history_handoff_records")}
-    got = {r[0]: (r[1], r[2]) for r in con.execute("SELECT record_id, known_at, stored_at FROM records")}
-    con.close()
-    assert led and set(led.values()) == {receipt["available_from"]}
-    assert all(got[rid] == (receipt["available_from"],) * 2 for rid in led)
-    before = (seen[0] - timedelta(seconds=1)).isoformat().replace("+00:00", "Z")
-    assert reads(prod, before) == []                                         # not before the slow commit ended
-    assert [g["value"] for g in reads(prod, (stamp + timedelta(seconds=1)).isoformat().replace("+00:00", "Z"))] == [11]
+    monkeypatch.setattr(hh, "_step", lambda name: (_ for _ in ()).throw(Killed()) if name == "staged" else None)
+    exp = tmp_path / "prod" / "expansion"
+    with pytest.raises(Killed):
+        hh.apply_canonical(packet, body["id"], expansion_root=exp)
+    assert rows(prod) == before_rows and _staged_count(prod) == 1
+    assert reads(prod, "2030-01-01T00:00:00Z") == []
+    clk.advance(600)
+    monkeypatch.setattr(hh, "_step", lambda name: None)
+    receipt = hh.apply_canonical(packet, body["id"], expansion_root=exp)
+    assert receipt["state"] == "applied" and receipt["available_from"] == "2026-12-11T10:10:00Z"
+    assert reads(prod, "2026-12-11T10:09:59Z") == []
+    assert [g["value"] for g in reads(prod, "2026-12-11T10:10:00Z")] == [11] and _staged_count(prod) == 0
+    assert hh.apply_canonical(packet, body["id"], expansion_root=exp)["replayed"]
 
 
 def test_games_fetched_at_compares_instants_not_offset_text(tmp_path, nba_game):

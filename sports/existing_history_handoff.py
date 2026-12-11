@@ -48,10 +48,12 @@ RULES (Codex + owner, 2026-12-11)
   meaning) and availability is history_handoff_games.imported_at, applied by EVERY as-of reader of the game store
   through sports/games/imported.py (factors.LeagueData, player_context via LeagueData, line_vs_usual.GameStore
   player_rows / played / game, game_books.refresh / recent_matchup, collect's expected-points trained_through).
-  imported_at is set AFTER the bulk work, later than the actual COMMIT, with an enforced deadline (see "Publication
-  timing" below). Game start / fetched_at / ended_at
-  must be the store's own UTC form (readers compare them as text). Times are compared as parsed UTC instants. Scope: games.db for cards / factors only; model/fwd/history.db and the
-  canonical NBA/NFL stores are separate and NOT refreshed by this handoff.
+  Publication is pending -> activation (sports/publication.py): the verified packet is first committed to a staging
+  table of the target file (durable, read by no reader), then a second transaction samples the availability AFTER that
+  commit returned, re-checks production, copies the rows with it and deletes the staged packet. A retry resumes a
+  staged packet's activation. Game start / fetched_at / ended_at must be the store's own UTC form (readers compare
+  them as text). Times are compared as parsed UTC instants. Scope: games.db for cards / factors only;
+  model/fwd/history.db and the canonical NBA/NFL stores are separate and NOT refreshed by this handoff.
   Verification before any write: packet sha256, exact wire schema, bounded decompression, per row re-derivation
   (canonical: from_dict + validate, identity(), content_hash(), record_id, index columns, competition / event prefix,
   kind + source allowlists; games: column sets, league, completed final, child-row identity, packed plays decode),
@@ -524,82 +526,81 @@ LEDGER_GAMES = ("CREATE TABLE IF NOT EXISTS history_handoff_games (league TEXT N
                 "imported_at TEXT NOT NULL, PRIMARY KEY (league, event_id))")
 
 
+LEDGER_STAGED = ("CREATE TABLE IF NOT EXISTS history_handoff_staged (packet_id TEXT PRIMARY KEY, packet TEXT NOT NULL, "
+                 "digest TEXT NOT NULL, staged_at TEXT NOT NULL)")
+
+
 def _after_insert(n):
-    """Test / rehearsal hook (interruption mid-packet); no-op in production."""
+    """Test / rehearsal hook (interruption mid-activation); no-op in production."""
+
+
+def _step(name):
+    """Test hook between the two transactions ('staged' = the STAGE COMMIT returned); no-op in production."""
 
 
 def _imported_at(now):
     return now.astimezone(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
 
 
-# Publication timing (one packet = one SQLite transaction):
-#   BEGIN IMMEDIATE (write lock) -> verify / conflict checks -> bulk INSERTs carrying a provisional stamp
-#   -> B = the clock AFTER the bulk work, rounded up to the next whole second, + PUBLISH_MARGIN  (the availability)
-#   -> every row of the packet re-stamped to B (known_at / stored_at of canonical rows, imported_at of the ledgers)
-#   -> deadline: if the clock is already past B - COMMIT_RESERVE, ABORT (rollback; packet stays queued, retried)
-#   -> COMMIT -> if the clock after COMMIT is at or past B (a commit slower than COMMIT_RESERVE), a second short
-#      transaction moves the packet's stamp to the post-commit clock rounded up + PUBLISH_MARGIN (receipt 'restamped').
-# So the committed availability is always later than the actual commit: an as-of read at any instant before the rows
-# were committed - live or a later replay - never sees them. Rows are visible to nobody before COMMIT (one
-# transaction). Residual: a process killed inside the few statements between a commit slower than COMMIT_RESERVE and
-# the re-stamp keeps B (B is still later than the start of COMMIT).
-PUBLISH_MARGIN = timedelta(seconds=10)
-COMMIT_RESERVE = timedelta(seconds=5)
-
-
-class Late(RuntimeError):
-    """The worker deadline passed before COMMIT: rolled back, packet kept queued."""
-
-
+# Publication: sports/publication.py (pending -> activation, shared with the new-seven importer). Transaction 1 stages
+# the verified packet in the target file (durable, read by no reader); transaction 2 (activation) samples the
+# availability AFTER the stage commit returned, checks production, copies the rows with that availability, deletes the
+# staged packet and writes the ledgers. A retry of a staged-but-not-activated packet resumes activation.
 def _clock():
-    return datetime.now(timezone.utc)
+    from . import publication
+    return publication.clock()
 
 
 def _commit(con):
-    """COMMIT (a hook so tests can time it)."""
+    """COMMIT (a hook so tests can time it / fail it)."""
     con.commit()
 
 
-def _boundary(fixed):
-    """-> (availability stamp text, deadline instant or None). Called AFTER the bulk work. fixed: a test clock."""
-    if fixed is not None:
-        return _imported_at(fixed), None
-    b = _clock().replace(microsecond=0) + timedelta(seconds=1) + PUBLISH_MARGIN
-    return _imported_at(b), b - COMMIT_RESERVE
+def _stage(con, packet, packet_id, ledgers):
+    """STAGE transaction. -> False when the packet was already activated (nothing staged), else True."""
+    con.execute("BEGIN IMMEDIATE")
+    try:
+        for ddl in (LEDGER_PACKETS, LEDGER_STAGED) + tuple(ledgers):
+            con.execute(ddl)
+        if con.execute("SELECT 1 FROM history_handoff_packets WHERE packet_id = ?", (packet_id,)).fetchone():
+            con.rollback()
+            return False
+        text = json.dumps(packet, separators=(",", ":"), allow_nan=False)
+        con.execute("INSERT OR IGNORE INTO history_handoff_staged (packet_id, packet, digest, staged_at) VALUES (?,?,?,?)",
+                    (packet_id, text, hashlib.sha256(text.encode()).hexdigest(), _imported_at(_clock())))
+        _commit(con)
+    except BaseException:
+        if con.in_transaction:
+            con.rollback()
+        raise
+    _step("staged")
+    return True
 
 
-def _set_stamp(con, family, packet_id, stamp):
-    """Every row of this packet gets availability `stamp` (only rows this packet inserted: by its ledger rows)."""
-    if family != "games":
-        con.execute("UPDATE records SET known_at = ?, stored_at = ? WHERE record_id IN (SELECT record_id FROM "
-                    "history_handoff_records WHERE packet_id = ?)", (stamp, stamp, packet_id))
-        con.execute("UPDATE history_handoff_records SET imported_at = ? WHERE packet_id = ?", (stamp, packet_id))
-    else:
-        con.execute("UPDATE history_handoff_games SET imported_at = ? WHERE packet_id = ?", (stamp, packet_id))
-    con.execute("UPDATE history_handoff_packets SET imported_at = ? WHERE packet_id = ?", (stamp, packet_id))
+def _begin_activation(con, packet_id, fixed):
+    """ACTIVATE transaction start. -> (availability text, staged packet or None when already activated)."""
+    from . import publication
+    con.execute("BEGIN IMMEDIATE")
+    stamp = _imported_at(fixed if fixed is not None else publication.activation_stamp(_clock()))
+    r = con.execute("SELECT packet, digest FROM history_handoff_staged WHERE packet_id = ?", (packet_id,)).fetchone()
+    if r is None:
+        return stamp, None
+    if hashlib.sha256(r[0].encode()).hexdigest() != r[1]:
+        raise ValueError("staged packet corrupted")
+    return stamp, json.loads(r[0])
 
 
-def _publish(con, family, packet_id, fixed):
-    """Stamp after the bulk work, enforce the deadline, COMMIT, re-stamp after a slow COMMIT. -> (stamp, restamped)."""
-    stamp, deadline = _boundary(fixed)
-    _set_stamp(con, family, packet_id, stamp)
-    if deadline is not None and _clock() > deadline:
-        raise Late("publication deadline passed before commit")
-    _commit(con)
-    if fixed is None:
-        after = _clock()
-        if after >= datetime.fromisoformat(stamp.replace("Z", "+00:00")):
-            stamp = _imported_at(after.replace(microsecond=0) + timedelta(seconds=1) + PUBLISH_MARGIN)
-            con.execute("BEGIN IMMEDIATE")
-            try:
-                _set_stamp(con, family, packet_id, stamp)
-                _commit(con)
-            except BaseException:
-                if con.in_transaction:
-                    con.rollback()
-                raise
-            return stamp, True
-    return stamp, False
+def _done(con, packet_id):
+    done = con.execute("SELECT rows, added, present, superseded, imported_at FROM history_handoff_packets "
+                       "WHERE packet_id = ?", (packet_id,)).fetchone()
+    if done is None:
+        return None
+    return {"id": packet_id, "state": "applied", "rows": done[0], "added": done[1], "present": done[2],
+            "superseded": done[3], "available_from": done[4], "replayed": True}
+
+
+def _unstage(con, packet_id):
+    con.execute("DELETE FROM history_handoff_staged WHERE packet_id = ?", (packet_id,))
 
 
 # ------------------------------------------------------------------------------------------- apply: canonical
@@ -636,34 +637,36 @@ def _split(content_hash):
 
 
 def apply_canonical(packet, packet_id, expansion_root=None, now=None):
-    """-> receipt dict (state applied | held). Raises Capacity / sqlite3 errors (packet stays queued)."""
+    """STAGE then ACTIVATE (sports/publication.py) -> receipt dict (state applied | held). Raises Capacity / sqlite3
+    errors before activation commits (the packet stays queued; staged rows stay pending and are resumed)."""
     from . import store
     fixed, now = now, now or datetime.now(timezone.utc)
     sport, comp = packet["sport"], packet["store"]
-    rows = [check_canonical(r, sport, comp, now)[0] for r in packet["records"]]
+    for r in packet["records"]:
+        check_canonical(r, sport, comp, now)
     path = canonical_target(sport, comp, expansion_root)
-    groups = {}
-    for r in rows:
-        groups.setdefault((r["kind"], r["source"], r["source_key"]), []).append(r)
-    for g in groups.values():
-        g.sort(key=lambda r: r["revision"])
     with closing(store.connect(path)) as con:
-        con.execute("BEGIN IMMEDIATE")
-        imported_at = _imported_at(_clock() if fixed is None else fixed)   # provisional; replaced by _publish
+        if not _stage(con, packet, packet_id, (LEDGER_RECORDS, "CREATE INDEX IF NOT EXISTS "
+                                               "history_handoff_records_packet ON history_handoff_records (packet_id)")):
+            return _done(con, packet_id)
+        imported_at, staged = _begin_activation(con, packet_id, fixed)
         try:
-            con.execute(LEDGER_PACKETS)
-            con.execute(LEDGER_RECORDS)
-            con.execute("CREATE INDEX IF NOT EXISTS history_handoff_records_packet ON history_handoff_records (packet_id)")
-            done = con.execute("SELECT rows, added, present, superseded FROM history_handoff_packets WHERE packet_id = ?",
-                               (packet_id,)).fetchone()
-            if done:
+            if staged is None:
                 con.rollback()
-                return {"id": packet_id, "state": "applied", "rows": done[0], "added": done[1], "present": done[2],
-                        "superseded": done[3], "replayed": True}
+                done = _done(con, packet_id)
+                if done is None:
+                    raise RuntimeError("staged packet vanished before activation")
+                return done
+            rows = [check_canonical(r, sport, comp, now)[0] for r in staged["records"]]
+            groups = {}
+            for r in rows:
+                groups.setdefault((r["kind"], r["source"], r["source_key"]), []).append(r)
+            for g in groups.values():
+                g.sort(key=lambda r: r["revision"])
             adds, present, conflicts = [], 0, []
             for ident, incoming in groups.items():
                 # incoming = the identity's complete chain 1..k (decode enforces it); production = every stored
-                # revision, hot or archived (records_all)
+                # revision, hot or archived (records_all), as of THIS activation (it may have moved since staging)
                 prod = con.execute("SELECT revision, content_hash FROM records_all WHERE kind = ? AND "
                                    "source = ? AND source_key = ? ORDER BY revision", ident).fetchall()
                 if not prod:
@@ -673,7 +676,7 @@ def apply_canonical(packet, packet_id, expansion_root=None, now=None):
                 chain = [(p[0], p[1]) for p in prod]
                 if chain == [(r["revision"], r["content_hash"]) for r in incoming[:len(chain)]]:
                     # production's chain is a prefix of the artifact's: the rest are later revisions of the same
-                    # lineage (appended with their own numbers top+1.., available from import time)
+                    # lineage (appended with their own numbers top+1.., available from activation)
                     present += len(chain)
                     adds.extend(incoming[len(chain):])
                     continue
@@ -684,7 +687,8 @@ def apply_canonical(packet, packet_id, expansion_root=None, now=None):
                                   "production": [[p[0], _split(p[1])] for p in prod],
                                   "incoming": [[r["revision"], _split(r["content_hash"])] for r in incoming]})
             if conflicts:
-                con.rollback()
+                _unstage(con, packet_id)            # held: nothing published, the staged copy goes (the spool keeps it)
+                _commit(con)
                 return {"id": packet_id, "state": "held", "rows": len(rows), "added": 0, "present": present,
                         "conflicts": conflicts[:200], "conflict_count": len(conflicts),
                         "store": f"{sport}/{comp}"}
@@ -705,13 +709,14 @@ def apply_canonical(packet, packet_id, expansion_root=None, now=None):
                 _after_insert(i + 1)
             con.execute("INSERT INTO history_handoff_packets (packet_id, imported_at, rows, added, present, superseded) "
                         "VALUES (?,?,?,?,?,0)", (packet_id, imported_at, len(rows), len(adds), present))
-            stamp, restamped = _publish(con, sport, packet_id, fixed)
+            _unstage(con, packet_id)
+            _commit(con)
         except BaseException:
             if con.in_transaction:
                 con.rollback()
             raise
     return {"id": packet_id, "state": "applied", "rows": len(rows), "added": len(adds), "present": present,
-            "superseded": 0, "available_from": stamp, "restamped": restamped}
+            "superseded": 0, "available_from": imported_at}
 
 
 # ----------------------------------------------------------------------------------------------- apply: games
@@ -733,13 +738,12 @@ def _check_game_schema(con):
 
 
 def apply_games(packet, packet_id, path=None, now=None):
+    """STAGE then ACTIVATE (sports/publication.py) -> receipt dict (state applied | held)."""
     GAME, TEAM, PLAYER, PLAY, PACK = _cols()
     fixed, now = now, now or datetime.now(timezone.utc)
     league = packet["sport"]
-    bundles = []
     for b in packet["records"]:
-        game, digest = check_game(b, league, now)
-        bundles.append((b, game, digest))
+        check_game(b, league, now)
     path = Path(path) if path else games_target()
     if not path.is_file():
         raise RuntimeError("game store missing; refusing to create one")
@@ -747,18 +751,21 @@ def apply_games(packet, packet_id, path=None, now=None):
         con.row_factory = sqlite3.Row
         con.execute("PRAGMA busy_timeout=30000")
         _check_game_schema(con)
-        con.execute("BEGIN IMMEDIATE")
-        imported_at = _imported_at(_clock() if fixed is None else fixed)   # provisional; replaced by _publish
+        if not _stage(con, packet, packet_id, (LEDGER_GAMES, "CREATE INDEX IF NOT EXISTS history_handoff_games_packet "
+                                               "ON history_handoff_games (packet_id)")):
+            return _done(con, packet_id)
+        imported_at, staged = _begin_activation(con, packet_id, fixed)
         try:
-            con.execute(LEDGER_PACKETS)
-            con.execute(LEDGER_GAMES)
-            con.execute("CREATE INDEX IF NOT EXISTS history_handoff_games_packet ON history_handoff_games (packet_id)")
-            done = con.execute("SELECT rows, added, present, superseded FROM history_handoff_packets WHERE packet_id = ?",
-                               (packet_id,)).fetchone()
-            if done:
+            if staged is None:
                 con.rollback()
-                return {"id": packet_id, "state": "applied", "rows": done[0], "added": done[1], "present": done[2],
-                        "superseded": done[3], "replayed": True}
+                done = _done(con, packet_id)
+                if done is None:
+                    raise RuntimeError("staged packet vanished before activation")
+                return done
+            bundles = []
+            for b in staged["records"]:
+                game, digest = check_game(b, league, now)
+                bundles.append((b, game, digest))
             adds, present, superseded, conflicts = [], 0, 0, []
             for b, game, digest in bundles:
                 ev = game["event_id"]
@@ -786,7 +793,8 @@ def apply_games(packet, packet_id, path=None, now=None):
                                   "production_digest": prod_digest, "incoming_digest": digest,
                                   "production_fetched_at": prod_fetched, "incoming_fetched_at": game["fetched_at"]})
             if conflicts:
-                con.rollback()
+                _unstage(con, packet_id)
+                _commit(con)
                 return {"id": packet_id, "state": "held", "rows": len(bundles), "added": 0, "present": present,
                         "superseded": superseded, "conflicts": conflicts, "conflict_count": len(conflicts),
                         "store": league}
@@ -820,13 +828,14 @@ def apply_games(packet, packet_id, path=None, now=None):
                 _after_insert(n)
             con.execute("INSERT INTO history_handoff_packets (packet_id, imported_at, rows, added, present, superseded) "
                         "VALUES (?,?,?,?,?,?)", (packet_id, imported_at, len(bundles), len(adds), present, superseded))
-            stamp, restamped = _publish(con, "games", packet_id, fixed)
+            _unstage(con, packet_id)
+            _commit(con)
         except BaseException:
             if con.in_transaction:
                 con.rollback()
             raise
     return {"id": packet_id, "state": "applied", "rows": len(bundles), "added": len(adds), "present": present,
-            "superseded": superseded, "available_from": stamp, "restamped": restamped}
+            "superseded": superseded, "available_from": imported_at}
 
 
 # -------------------------------------------------------------------------------------------------- worker
