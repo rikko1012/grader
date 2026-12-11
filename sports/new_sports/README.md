@@ -71,6 +71,22 @@ not full-season coverage, validated projections, or a production deployment.
 Collector success is not evidence that odds, grades, settlement or cards are live.
 Do not publish new empty tabs or invent missing data to mark this checklist done.
 
+## Additive history handoff (built, not connected to production)
+
+`import_history.merge` imports a checksum-verified seven-sport observation snapshot
+in resumable batches. It preserves every original row and later destination
+correction; it never replaces a database. Full input validation precedes writes,
+capacity and disk reserves are enforced, and imported availability is recorded
+separately from source timestamps to prevent retrospective input leakage.
+The checksum must come from an authenticated, verified artifact downloader;
+accepting an arbitrary file and its own checksum is not authentication.
+
+An isolated rehearsal imported all 127,483 observations from the seven preserved
+GitHub copies with zero missing or changed source rows, clean SQLite checks,
+and zero duplicate additions on replay. The 36 import/as-of/history/preview tests
+passed. These are local copies only. The authenticated download/scheduler wiring,
+existing NBA/NFL/soccer/tennis handoff adapters and live verification remain open.
+
 ## Commands
 
 `python -m sports.new_sports.automatic --root <persistent-directory>` runs up to

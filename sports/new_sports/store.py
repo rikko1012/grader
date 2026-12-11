@@ -106,6 +106,10 @@ def history(path, sport, player, limit=200, *, as_of=None):
     restriction = ' AND observed<=? AND start<?' if cutoff else ''
     params = (sport, player, cutoff, cutoff, limit) if cutoff else (sport, player, limit)
     with closing(sqlite3.connect(uri,uri=True,timeout=3)) as con:
+        if cutoff and con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='import_availability'").fetchone():
+            restriction += (' AND NOT EXISTS (SELECT 1 FROM import_availability i '
+                            'WHERE i.revision=observations.revision AND i.imported_at>?)')
+            params = (sport, player, cutoff, cutoff, cutoff, limit)
         rows=con.execute('''SELECT payload FROM (SELECT payload,start,ROW_NUMBER() OVER
             (PARTITION BY event,scope ORDER BY observed DESC,rowid DESC) AS rn
             FROM observations WHERE sport=? AND player=?''' + restriction +
