@@ -33,6 +33,37 @@ def targets(sport,html):
     return out
 
 
+def waiting_for_teams(sport, raw, mid):
+    """Only explicit upcoming placeholders qualify. Schema errors remain errors."""
+    if sport == 'cod':
+        m = history.cod_page(raw).get('initialMatchState') or {}
+        if (str(m.get('id')) != str(mid) or m.get('status') != 'upcoming'
+                or not m.get('event_id') or not esports_entities.utc(m.get('datetime'))):
+            return False
+        pending = False
+        for i in (1, 2):
+            field = f'team_{i}_id'
+            team = m.get(f'team{i}')
+            if field not in m or not isinstance(team, dict):
+                return False
+            if m[field] is None and not team.get('id') and not team.get('name'):
+                pending = True
+            elif not m[field] or team.get('id') != m[field] or team.get('event_id') != m['event_id']:
+                return False
+        return pending
+    page = BeautifulSoup(raw, 'html.parser')
+    sides = page.select('.match-header-link')
+    if len(sides) != 2 or not page.select_one('.match-header-vs-note.mod-upcoming'):
+        return False
+    pending = False
+    for side in sides:
+        if not side.get('href') and side.get_text(strip=True).upper() == 'TBD':
+            pending = True
+        elif not re.match(r'^/team/\d+/', side.get('href', '')) or not side.select_one('.wf-title-med'):
+            return False
+    return pending
+
+
 def batch(sport,day,root,max_details=4,client=None):
     client=client or Client(max_details+1);directory=Path(root)/sport/'upcoming'
     url='https://breakingpoint.gg/matches' if sport=='cod' else 'https://www.vlr.gg/matches'
@@ -43,13 +74,18 @@ def batch(sport,day,root,max_details=4,client=None):
     # through an older cached detail while a later batch refreshes other events.
     save(directory/'index.json',{'observed_at':at,'ids':list(todo)})
     ordered=sorted(todo,key=lambda mid:(directory/(mid+'.json')).stat().st_mtime if (directory/(mid+'.json')).exists() else 0)
-    fetched=0;errors=[]
+    fetched=0;errors=[];pending=[]
     for mid in ordered[:max_details]:
         raw=client.get(todo[mid]);seen=datetime.now(timezone.utc).isoformat()
         try:
             event,players=esports_entities.cod(raw,seen) if sport=='cod' else esports_entities.valorant(raw,mid,seen)
             if event['id'].rsplit(':',1)[-1]!=mid:raise ValueError('event detail identity mismatch')
-        except (ValueError,KeyError,TypeError):
+        except (ValueError,KeyError,TypeError) as exc:
+            if str(exc) in ('CoD tournament team mismatch', 'Valorant teams missing') and waiting_for_teams(sport,raw,mid):
+                pending.append(mid)
+                save(directory/(mid+'.json'),{'pending_teams':True,'observed_at':seen})
+                fetched+=1
+                continue
             # A TBD opponent or malformed detail must not pin the oldest-first
             # cursor forever. Invalidate its eligibility, save the attempted time,
             # and retry after the other events. Immutable facts remain untouched.
@@ -61,7 +97,7 @@ def batch(sport,day,root,max_details=4,client=None):
         facts.append(directory.parent,sport,'event',event['id'],event,seen)
         facts.append(directory.parent,sport,'roster',event['id'],players,seen)
         save(directory/(mid+'.json'),{'event':event,'players':players});fetched+=1
-    return {'sport':sport,'events':len(todo),'fetched':fetched,'errors':errors,
+    return {'sport':sport,'events':len(todo),'fetched':fetched,'errors':errors,'pending_teams':pending,
             'checked_at':datetime.now(timezone.utc).isoformat(),'cycle_complete':len(todo)<=max_details}
 
 
@@ -76,7 +112,7 @@ def load(directory,now):
         p=directory/(str(mid)+'.json')
         if not p.exists():continue
         d=json.loads(p.read_text())
-        if d.get('error'):continue
+        if d.get('error') or d.get('pending_teams'):continue
         e=d['event']
         if not 0<=(at-datetime.fromisoformat(e['observed_at'])).total_seconds()<=21600:continue
         events.append(e);players.extend(d['players'])

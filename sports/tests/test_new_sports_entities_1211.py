@@ -119,3 +119,52 @@ def test_schedule_fact_is_not_available_before_response_arrives(tmp_path,monkeyp
     assert facts.as_of(tmp_path/'mlb','mlb','event','mlb:mlb:1','2026-12-11T00:00:10Z') is None
     stored=facts.as_of(tmp_path/'mlb','mlb','event','mlb:mlb:1','2026-12-11T00:00:20Z')
     assert stored['known_at']=='2026-12-11T00:00:20+00:00'
+
+
+@pytest.mark.parametrize("sport", ["cod", "valorant"])
+def test_placeholder_is_revisited_and_never_graded(tmp_path, sport):
+    from datetime import date
+    from sports.new_sports.history import cod_page
+    from scripts.github_sport_backfill import outcome
+
+    def page(data):
+        return '<script id="__NEXT_DATA__">' + json.dumps({'props': {'pageProps': data}}) + '</script>'
+
+    if sport == 'cod':
+        good = (FIX/'cod_upcoming.html').read_text(encoding='utf8')
+        data = cod_page(good)
+        match = data['initialMatchState']
+        mid = str(match['id'])
+        index = page({'trpcState': {'json': {'queries': [{'queryKey': [['fetchUpcomingMatches']],
+            'state': {'data': [{'id': mid, 'status': 'upcoming'}]}}]}}})
+        match.update(team1={'record': {}}, team2={'record': {}}, team_1_id=None, team_2_id=None)
+        placeholder = page(data)
+        broken = page({'initialMatchState': {**match, 'id': 'wrong'}})
+    else:
+        good = (FIX/'vlr_upcoming.html').read_text(encoding='utf8')
+        mid = '795965'
+        index = '<a class="match-item" href="/795965/example"></a>'
+        placeholder = ('<div class="match-header-date"><span data-utc-ts="2027-01-01 12:00:00"></span></div>'
+                       '<div class="match-header-vs-note mod-upcoming"></div>' + '<a class="match-header-link">TBD</a>' * 2)
+        broken = placeholder.replace('TBD', 'unknown')
+
+    class Client:
+        detail = placeholder
+        def get(self, url):
+            return index if url.endswith('/matches') else self.detail
+
+    client = Client()
+    def collect():
+        return esports_discover.batch(sport, date(2026,12,11), tmp_path, client=client)
+    first = collect()
+    assert first['pending_teams'] == [mid] and not first['errors']
+    assert outcome(sport, dict(first, status='collected')) == 'collected'
+    assert esports_discover.load(tmp_path/sport, first['checked_at']) == ([], [])
+    client.detail = good
+    second = collect()
+    events, players = esports_discover.load(tmp_path/sport, second['checked_at'])
+    assert len(events) == 1 and players
+    client.detail = placeholder
+    assert esports_discover.load(tmp_path/sport, collect()['checked_at']) == ([], [])
+    client.detail = broken
+    assert collect()['errors'] == [{'event':mid,'reason':'invalid_event_or_roster'}]
