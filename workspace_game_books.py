@@ -141,8 +141,8 @@ def moneylines(srv, league):
             if not esports_stale.fresh(doc.get("observed_at"), esports_stale.LOL_MONEYLINE_MAX_AGE_S, now_ts):
                 doc["games"] = []
             else:
-                doc["games"] = [g for g in doc.get("games") or []
-                                if (esports_stale.ts(g.get("start")) or 0) > now_ts]
+                doc["games"] = [g for g in doc.get("games") or []           # the writer (lol/odds.py) always sets start;
+                                if (esports_stale.ts(g.get("start")) or now_ts + 1) > now_ts]   # only a known, passed start drops
             for game in doc["games"]:
                 game["pick"] = winner.game_pick(game, game.get("winner_matchup"))
             return 200, json.dumps(doc, separators=(",", ":")).encode()
