@@ -43,7 +43,8 @@ REFRESH_S = 6 * 3600
 FIRST_DELAY_S = 90
 _ON = {"1", "on", "true", "yes"}
 
-_JOB = {"thread": None, "at": None, "results": None, "applied": None, "errors": {}, "runs": 0}
+_JOB = {"thread": None, "at": None, "results": None, "applied": None, "errors": {}, "runs": 0,
+        "ok_at": {}}                      # esm-1211: per sport, the last run whose source was read (at moves on failure too)
 _LOCK = threading.Lock()
 
 
@@ -333,6 +334,8 @@ def run_once(srv, now=None, log=print):
             results[sport] = v
             sums[sport] = summary(rows)
         applied = gc.apply_verdicts(results, now.strftime("%Y-%m-%d"), f"letter containment job {VERSION}") if results else {}
+        for s_ in results:
+            _JOB["ok_at"][s_] = now.strftime("%Y-%m-%dT%H:%M:%SZ")
         _JOB.update(at=now.strftime("%Y-%m-%dT%H:%M:%SZ"), errors=errors, runs=_JOB["runs"] + 1,
                     results={s: {k: v.get(k) for k in ("verdict", "why", "n", "window", "matches", "hit", "stated", "gap",
                                                        "hit_ci", "ev_ci", "sides", "stats_failed")} | {"legs": sums[s]}

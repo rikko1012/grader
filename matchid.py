@@ -428,7 +428,8 @@ def _refresh_source(name, force=False):
     if ok:
         with _LOCK:
             _S[name], _S[name + "_at"], _S[name + "_ok"] = val, time.time(), True
-            _S["errors"].pop(name, None)
+            _S[name + "_ok_at"] = _S[name + "_at"]      # esm-1211: the true success time (the failure path below moves
+            _S["errors"].pop(name, None)                # name_at to schedule its retry; this never moves on failure)
         hltv_store.save(("matchid", name), val)
         if name == "schedule" and val:
             _persist_schedule(val)
@@ -531,6 +532,7 @@ def _reset():
     with _LOCK:
         for n in _SOURCES:
             _S[n], _S[n + "_at"], _S[n + "_ok"] = None, 0.0, False
+            _S.pop(n + "_ok_at", None)
         _S.update(index=None, pairs={}, busy=False, loaded=False, errors={})
         _ROWS.clear()
         _IDENT.clear()
@@ -544,7 +546,7 @@ def status():
     now = time.time()
     with _LOCK:
         return {n: {"ok": _S[n + "_ok"], "rows": len(_S[n] or ()), "age_s": round(now - _S[n + "_at"]) if _S[n + "_at"] else None,
-                    "error": _S["errors"].get(n)} for n in _SOURCES} | {"pairs": len(_S["pairs"])}
+                    "ok_at": _S.get(n + "_ok_at"), "error": _S["errors"].get(n)} for n in _SOURCES} | {"pairs": len(_S["pairs"])}
 
 
 def ready():

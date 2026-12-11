@@ -204,6 +204,31 @@ def test_an_event_that_loses_every_settlement_leaves_the_ledger(world, tmp_path)
         assert _live() == _full(con, tmp_path, "x")
 
 
+def test_discovery_finds_exactly_the_full_rebuilds_events(world):
+    """event_sigs (index seeks) == snapshots.results_events (the full rebuild's set), odd rows included: a settled event
+    with no forecast, a forecast stored under another league than its event id, a settlement-only league prefix."""
+    world(events=4)
+    with store.opened() as con:
+        cols = [r[1] for r in con.execute("PRAGMA table_info(records)") if r[1] not in ("rid",)]
+        sel = ",".join(c if c not in ("event_id", "record_id", "source_key", "league") else
+                       {"event_id": "?", "record_id": "record_id || ?", "source_key": "source_key || ?",
+                        "league": "?"}[c] for c in cols)
+
+        def clone(kind, ev_from, ev_to, league, tag):
+            con.execute(f"INSERT INTO records ({','.join(cols)}) SELECT {sel} FROM records WHERE kind=? AND event_id=? "
+                        f"LIMIT 3", [x for c in cols for x in ((ev_to,) if c == "event_id" else (tag,) if c in
+                         ("record_id", "source_key") else (league,) if c == "league" else ())] + [kind, ev_from])
+        nba0 = _events(con, "nba")[0]
+        clone("settlement", nba0, "nba:espn:777", "nba", "-a")          # settled, no forecast
+        clone("settlement", nba0, "nba:espn:888", "nba", "-b")          # settled, forecast filed under nfl
+        clone("forecast", nba0, "nba:espn:888", "nfl", "-b")
+        clone("forecast", nba0, "nfl:espn:999", "nba", "-c")            # nba forecast on an nfl event, no settlement
+        con.commit()
+        for lg in LEAGUES:
+            assert sorted(_li().event_sigs(con, lg)) == snapshots.results_events(con, lg)
+        assert "nba:espn:777" not in _li().event_sigs(con, "nba")
+
+
 def test_full_rebuild_does_not_depend_on_its_event_chunk(world, tmp_path, monkeypatch):
     """The incremental ledger reads ONE event at a time; the full rebuild reads 4 per pass. The rows of an event do not
     depend on its neighbours (a forecast belongs to one event), so the file is the same at any chunk size."""
@@ -287,6 +312,32 @@ def test_killed_mid_run_resumes_without_rereading_and_ends_identical(world, tmp_
         out = worker.cmd_results_ledger(_ns(), con)
         assert len(reads) == 10 - 3                     # the 3 committed events are not read again
         assert all(out["ledger"][lg]["complete"] for lg in LEAGUES)
+    assert _live() == ref
+
+
+def test_a_small_budget_never_stalls_the_cold_fill(world, tmp_path, monkeypatch):
+    """2x-season rehearsal 2026-12-11 (budget 150 s): once the reserve held back for not-yet-measured assemblies grew past
+    the budget, every later run read 0 events - the fill stalled for good. A league's assembly is only held back when
+    the league can finish its reads in this run, the per-event time comes from the checkpoint's history, and a run
+    always reads at least one event while time is left."""
+    world(events=6)
+    clock = Clock()
+    li = _li()
+    monkeypatch.setattr(li, "UNMEASURED_S_PER_ROW", 0.5)      # reserves far over the budget, like the rehearsal's
+    with store.opened() as con:
+        ref = _full(con, tmp_path, "ref")
+        seen = _slow_events(monkeypatch, clock, 10.0)
+        out, runs = None, 0
+        while out is None or not all(out["ledger"][lg]["complete"] for lg in LEAGUES):
+            before = len(seen)
+            t0 = clock.t
+            out = worker.cmd_results_ledger(_ns(budget_s=60.0), con)
+            runs += 1
+            assert clock.t - t0 <= 60.0 + 10.0                 # still bounded
+            pending = sum(out["ledger"][lg]["pending_left"] for lg in LEAGUES)
+            assert len(seen) > before or pending == 0          # every run moves while events are pending
+            assert runs < 20
+        assert len(seen) == 12
     assert _live() == ref
 
 
