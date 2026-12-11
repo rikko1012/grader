@@ -1,4 +1,4 @@
-"""NS-REL-2: the frozen evaluation protocol for the seven hidden new sports (ns-base-2). Registered before ANY forward
+"""NS-REL-3: the frozen evaluation protocol for the seven hidden new sports (ns-base-3). Registered before ANY forward
 forecast is scored. Human text: gradecore/new_sports_protocol_1211.md (it quotes PROTOCOL_SHA256).
 
 PROTOCOL_DOC is literals only (no clock, no imports) and its canonical JSON sha256 is PROTOCOL_SHA256; a test pins the hex,
@@ -13,19 +13,24 @@ import json
 import math
 from datetime import datetime, timezone
 
-PROTOCOL = "NS-REL-2"
+PROTOCOL = "NS-REL-3"
 ARTIFACT_SCHEMA = "ns-release-eval-1"
 ELIGIBLE = "eligible_for_owner_review"
-MODEL_VERSION = "ns-base-2"
+MODEL_VERSION = "ns-base-3"
 # sports/new_sports/forecast.py ARTIFACT_SHA256 at the commit below (a sports-side test checks they are equal).
-MODEL_ARTIFACT_SHA256 = "1c9dae34475bab456447676e98306827c0a744f1e6c689394be926c3e8f9dbe8"
-MODEL_REGISTRATION = {"commit": "43fc794949e226588bb41d55657e3b4f5d489ef2",
-                      "committed_at": "2026-12-11T11:58:44+00:00",
-                      "evidence": "git show -s --format=%cI 43fc794949e226588bb41d55657e3b4f5d489ef2 "
-                                  "(branch claude/newsports-settle-1211); the commit that introduced this ARTIFACT_SHA256",
-                      "supersedes": {"version": "ns-base-1",
-                                     "artifact_sha256": "8f147ea7d17e6074139915681bc37c71be2fa2c45065405c20ded60a39d63681",
-                                     "note": "never scored; its receipts stay ns-base-1 (other_model), not relabelled"}}
+MODEL_ARTIFACT_SHA256 = "e0ca1d26d4b51d2a3457fb06603e9016087d891eb5fe7c13cd9520e856c7de63"
+# ns-base-2 (NS-REL-2, sha 3a5f8b70f7df7e0a7615cc2b165071f3057bb062d9030dbb3c195573208a52b3): superseded by ns-base-3 before any scoring.
+SUPERSEDED_ARTIFACT_SHA256 = "1c9dae34475bab456447676e98306827c0a744f1e6c689394be926c3e8f9dbe8"
+MODEL_REGISTRATION = {"commit": "77fc5975edff8b011bac4b118815523754179c78",
+                      "committed_at": "2026-12-11T14:02:38+00:00",
+                      "evidence": "git show -s --format=%cI 77fc5975edff8b011bac4b118815523754179c78 "
+                                  "(branch claude/source-archive-1211); the commit that introduced this ARTIFACT_SHA256",
+                      "change": "population_rows reads the live history store plus its sealed archive segments "
+                                "(source_archive.view, ns-src-archive-1); numerically identical to ns-base-2 when nothing "
+                                "is archived (sports/tests/test_new_sports_forecast_ns3_1211.py golden)",
+                      "supersedes": {"version": "ns-base-2", "artifact_sha256": SUPERSEDED_ARTIFACT_SHA256,
+                                     "protocol": "NS-REL-2", "protocol_sha256": "3a5f8b70f7df7e0a7615cc2b165071f3057bb062d9030dbb3c195573208a52b3",
+                                     "note": "never scored; its receipts stay ns-base-2 (other_model), not relabelled"}}
 MIN_LEAD_S = 600
 QUOTE_FRESH_S = 1800                 # per offer: quote age at forecast_at (forecast_at - quote_known_at)
 MIN_SETTLED, MIN_EVENTS = 300, 60
@@ -37,7 +42,7 @@ THRESHOLD_IDS = (1, 2, 3, 4, 5)
 PROTOCOL_DOC = {
     "protocol": PROTOCOL,
     "doc": "gradecore/new_sports_protocol_1211.md",
-    "scope": "shadow evaluation of ns-base-1 for wnba, cbb, cfb, mlb, nhl, valorant, cod; member visibility is a separate "
+    "scope": "shadow evaluation of ns-base-3 for wnba, cbb, cfb, mlb, nhl, valorant, cod; member visibility is a separate "
              "owner decision (per-sport board flags)",
     "model": {"version": MODEL_VERSION, "artifact_sha256": MODEL_ARTIFACT_SHA256, "registration": MODEL_REGISTRATION,
               "settle_version": "ns-settle-1", "kind": "baseline; no advanced factors"},
@@ -198,7 +203,7 @@ def _ci(v):
 
 
 def artifact_problems(doc, cohort):
-    """-> [] when `doc` is an intact, passing NS-REL-2 evaluation of exactly `cohort` (dict with COHORT_KEYS plus
+    """-> [] when `doc` is an intact, passing NS-REL-3 evaluation of exactly `cohort` (dict with COHORT_KEYS plus
     model_version and model_artifact_sha256), else the reasons. Never raises: anything malformed is a reason."""
     try:
         return _problems(doc, cohort)

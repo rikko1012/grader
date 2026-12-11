@@ -1,22 +1,24 @@
-# NS-REL-2 — frozen evaluation protocol for the seven hidden new sports (2026-12-11)
+# NS-REL-3 — frozen evaluation protocol for the seven hidden new sports (2026-12-11)
 
 Machine-readable source of truth: `gradecore/new_sports_protocol.py` `PROTOCOL_DOC`.
-Its canonical-JSON sha256 is **`3a5f8b70f7df7e0a7615cc2b165071f3057bb062d9030dbb3c195573208a52b3`**
+Its canonical-JSON sha256 is **`8d2f978e09d34958758b0b5ee18862e8e78d0d103a0c2ab38e8da2ad9442594d`**
 (pinned in `gradecore/tests/test_new_sports_policy_1211.py`). This text explains the dict; where they differ, the dict wins.
-Frozen before any forward ns-base-2 forecast is scored. Any change is a new protocol id with a new registration.
-Supersedes NS-REL-1 (sha `37e09cd6…` for ns-base-1, then `97ff4871…` for ns-base-2 at commit 9835783e), replaced
-before anything was scored; no artifact naming NS-REL-1 is accepted.
+Frozen before any forward ns-base-3 forecast is scored. Any change is a new protocol id with a new registration.
+Supersedes NS-REL-2 (sha `3a5f8b70f7df7e0a7615cc2b165071f3057bb062d9030dbb3c195573208a52b3`, ns-base-2), replaced before anything was scored; no artifact naming
+NS-REL-2 (or NS-REL-1) is accepted.
 
 ## Model under evaluation
 
-- `ns-base-2`, ARTIFACT_SHA256 `1c9dae34475bab456447676e98306827c0a744f1e6c689394be926c3e8f9dbe8`
+- `ns-base-3`, ARTIFACT_SHA256 `e0ca1d26d4b51d2a3457fb06603e9016087d891eb5fe7c13cd9520e856c7de63`
   (hashes every behaviour-changing constant, the research.MARKETS stat components and the normalised source of
   `sports/new_sports/forecast.py`). The registering commit must reach main unsquashed, or the model is re-registered.
-- Registered by commit `43fc794949e226588bb41d55657e3b4f5d489ef2`, committed 2026-12-11T11:58:44Z
-  (`git show -s --format=%cI 43fc7949`). Only forecasts made at or after that instant count.
-- Supersedes `ns-base-1` (`8f147ea7…`, registered by 589d9038), which was never scored: its receipts keep their own
-  version and are excluded as `other_model`, never relabelled. ns-base-2 refuses stale / unknown-age quotes and binds every
-  input row's source revision plus a population fingerprint into `inputs_hash`.
+- Registered by commit `77fc5975edff8b011bac4b118815523754179c78`, committed 2026-12-11T14:02:38Z
+  (`git show -s --format=%cI 77fc5975`). Only forecasts made at or after that instant count.
+- The one change from ns-base-2: `population_rows` reads the live history store plus its sealed archive segments
+  (`sports/new_sports/source_archive.py`, ns-src-archive-1) and ranks over the union with the unchanged SQL. With nothing
+  archived it is numerically identical to ns-base-2 (golden: `sports/tests/test_new_sports_forecast_ns3_1211.py`).
+- Supersedes `ns-base-2` (`1c9dae34…`, registered by 43fc7949), never scored: its receipts keep their own version and
+  are excluded as `other_model`, never relabelled. (ns-base-1 `8f147ea7…` likewise.)
 - It is a baseline (exposure x shrunk rate, no matchup / lineup / pace / patch terms). Nothing here claims accuracy.
 - Settlement: `ns-settle-1`.
 
@@ -66,7 +68,7 @@ sport x platform x payout variant x stat x scope. Never pooled; each is evaluate
 
 ## Gate wiring
 
-A cohort passes only through a release-evaluation artifact (`ns-release-eval-1`) that names `NS-REL-2` with the sha256
+A cohort passes only through a release-evaluation artifact (`ns-release-eval-1`) that names `NS-REL-3` with the sha256
 above, is digest-intact, wall-clock, and names exactly one cohort plus `model_version` and `model_artifact_sha256`.
 `gradecore/new_sports_policy.py` loads it from `SCOUT_NEWSPORTS_EVAL_ARTIFACT` and re-derives every rule from the artifact's
 own counts and metrics; a pass flag alone is never trusted, and one passing cohort never unlocks another. Malformed

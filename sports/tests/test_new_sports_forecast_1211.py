@@ -50,7 +50,7 @@ def offer(stat='points', line=14.5, sport='wnba', scope='full_game', start=START
 def test_distribution_and_line_probabilities_sum_to_one():
     mine = [bball('p1', i, pts=16) for i in range(20)]
     out = fc.forecast(offer(), ident(), mine, population(), forecast_at=AT)
-    assert out['status'] == 'ok' and out['version'] == 'ns-base-2' and out['member_visible'] is False
+    assert out['status'] == 'ok' and out['version'] == fc.VERSION and out['member_visible'] is False
     p = out['outcome_probs']
     assert math.isclose(sum(p.values()), 1.0, abs_tol=1e-12) and p['push'] == 0.0
     assert math.isclose(sum(out['pmf']), 1.0, abs_tol=1e-9)
