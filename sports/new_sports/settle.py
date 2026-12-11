@@ -173,8 +173,9 @@ def _value(sport, stat, row):
 
 def settle(offer, identity, side, rows, *, settled_at, participation=None):
     """-> receipt dict (not yet stored). `rows`: event_rows(...) for the identity's event as of settled_at.
-    `participation`: optional proof {'status': 'did_not_play', 'source', 'ref', 'observed_at'} from a source that lists the
-    player as a non-participant (no history module records this yet)."""
+    `participation`: optional source proof, {'status': 'did_not_play', 'source', 'ref', 'observed_at'} (the player took no
+    part) or, esports only, {'status': 'map_not_played', 'positions': [...], 'source', 'ref', 'observed_at'}. No history
+    module records either yet; without one, nothing is voided."""
     sport, platform = offer.get("sport"), offer.get("platform")
     stat, scope, line = offer.get("stat"), offer.get("scope"), number(offer.get("line"))
     at = instant(settled_at)
