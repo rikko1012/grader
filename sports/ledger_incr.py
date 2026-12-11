@@ -40,7 +40,7 @@ VERSION = "li-1"
 MARGIN_S = 300.0              # timeout - budget: one event past the last check, the stage writes, process start / store open
 ASSEMBLY_PAD = 1.25           # reserve 1.25 x the last measured assembly (+ ASSEMBLY_PAD_S) before starting one
 ASSEMBLY_PAD_S = 5.0
-UNMEASURED_S_PER_ROW = 0.0005
+UNMEASURED_S_PER_ROW = 0.0003
 
 
 def cache_dir():
@@ -88,19 +88,32 @@ def rules_key():
                      "pp1s_from=" + str(grade_rules._from("SPORTS_PP_ONESIDED_FROM"))))
 
 
-def event_sigs(con, league):
-    """{event: signature} of the ledger events (snapshots.results_events - the full rebuild's set). Index-only."""
-    from . import snapshots
-    evs = snapshots.results_events(con, league)
-    sig = {e: ["0:None:None", "0:None:None"] for e in evs}
+def event_sigs(con, league, timings=None):
+    """{event: signature} of the ledger events - exactly snapshots.results_events' set (events with a settlement whose
+    id starts '<league>:' AND a forecast of this league), found without its scan of every forecast row of the league
+    (live 2026-12-11: discovery 181 s NFL / 256 s NBA, the run's largest fixed cost): one index-only pass over the
+    settlement entries gives the settlement events and their signatures, then one index seek per event asks whether it
+    holds a forecast of this league, then the forecast signatures (index-only). timings (a dict) gets the seconds."""
+    t = time.time()
+    st = {ev: f"{n}:{top}:{tot}" for ev, n, top, tot in con.execute(
+        "SELECT event_id, COUNT(*), MAX(rid), SUM(rid) FROM records INDEXED BY records_event WHERE kind='settlement' AND "
+        "event_id LIKE ? GROUP BY event_id", (f"{league}:%",))}
+    t1 = time.time()
+    evs = [ev for ev in sorted(st) if con.execute(
+        "SELECT 1 FROM records INDEXED BY records_event WHERE kind='forecast' AND event_id=? AND league=? LIMIT 1",
+        (ev, league)).fetchone()]
+    t2 = time.time()
+    fc = dict.fromkeys(evs, "0:None:None")
     for i in range(0, len(evs), 400):
         part = evs[i:i + 400]
-        for k, kind in enumerate(("settlement", "forecast")):
-            for ev, n, top, tot in con.execute(f"SELECT event_id, COUNT(*), MAX(rid), SUM(rid) FROM records WHERE kind=? "
-                                               f"AND event_id IN ({','.join('?' * len(part))}) GROUP BY event_id",
-                                               [kind, *part]):
-                sig[ev][k] = f"{n}:{top}:{tot}"
-    return {e: "|".join(v) for e, v in sig.items()}
+        for ev, n, top, tot in con.execute(f"SELECT event_id, COUNT(*), MAX(rid), SUM(rid) FROM records INDEXED BY "
+                                           f"records_event WHERE kind='forecast' AND event_id IN "
+                                           f"({','.join('?' * len(part))}) GROUP BY event_id", part):
+            fc[ev] = f"{n}:{top}:{tot}"
+    if timings is not None:
+        timings.update(settlement_scan_s=round(t1 - t, 2), forecast_check_s=round(t2 - t1, 2),
+                       forecast_sig_s=round(time.time() - t2, 2))
+    return {e: f"{st[e]}|{fc[e]}" for e in evs}
 
 
 def event_rows(con, league, ev):
@@ -234,14 +247,22 @@ class BadEvent(Exception):
 
 
 # --------------------------------------------------------------------------------------------------------- the run
-def assembly_estimate(cache):
+def assembly_estimate(cache, budget_s=None):
     """Seconds to reserve for one league's assembly: 1.25 x the last measured one + 5 s; before the first, the cached
-    rows x UNMEASURED_S_PER_ROW (conservative: ~10x the local 2x-season benchmark's rate)."""
+    rows x UNMEASURED_S_PER_ROW (conservative: ~2-4x the 2x-season rehearsal's and the live NFL rate), at most half the
+    budget (a guess must never hold a league's first assembly back for good)."""
     last = cache.meta("assemble_s")
     if last is not None:
         return ASSEMBLY_PAD * float(last) + ASSEMBLY_PAD_S
     n = cache.con.execute("SELECT COALESCE(SUM(n), 0) FROM ev").fetchone()[0]
-    return n * UNMEASURED_S_PER_ROW + ASSEMBLY_PAD_S
+    est = n * UNMEASURED_S_PER_ROW + ASSEMBLY_PAD_S
+    return min(est, 0.5 * budget_s) if budget_s else est
+
+
+def history_per_event(cache):
+    """Mean seconds per event read in earlier runs (the checkpoint keeps each event's read time), or None."""
+    r = cache.con.execute("SELECT AVG(read_s) FROM ev WHERE read_s IS NOT NULL").fetchone()
+    return float(r[0]) if r and r[0] is not None else None
 
 
 def _rss():
@@ -262,7 +283,7 @@ def run(con, leagues, budget_s=None, t0=None, stage_s=None, write_stages=None):
     stage_s = [] if stage_s is None else stage_s
     deadline = (t0 + budget_s) if budget_s else None
     key = rules_key()
-    caches, st, pending, current = {}, {}, {}, {}
+    caches, st, pending, current, hist = {}, {}, {}, {}, {}
 
     def stages(finished):
         if write_stages:
@@ -274,7 +295,8 @@ def run(con, leagues, budget_s=None, t0=None, stage_s=None, write_stages=None):
             t = time.time()
             try:
                 c = caches[lg] = Cache(lg, key).open()
-                cur = event_sigs(con, lg)
+                dtm = {}
+                cur = event_sigs(con, lg, dtm)
                 have = c.sigs()
                 gone = sorted(set(have) - set(cur))
                 c.drop(gone)
@@ -288,7 +310,8 @@ def run(con, leagues, budget_s=None, t0=None, stage_s=None, write_stages=None):
             st[lg] = {"events": len(cur), "pending_before": len(pending[lg]), "processed": 0, "removed": len(gone),
                       "pending_left": len(pending[lg]), "reset": c.reset, "complete": False, "published": False,
                       "discover_s": round(time.time() - t, 2), "read_s": 0.0, "rows_read": 0, "bad_events": 0,
-                      "slowest_event_s": 0.0}
+                      "slowest_event_s": 0.0, "discover": dtm}
+            hist[lg] = history_per_event(c)
         stages(False)
 
         # event reads: the league with the least time spent this run goes next (one event at a time). Before each,
@@ -296,21 +319,35 @@ def run(con, leagues, budget_s=None, t0=None, stage_s=None, write_stages=None):
         failed = set()                                  # a league whose event read raised: left for the next run
 
         def per_event(x):
-            done = st[x]["processed"] or sum(st[y]["processed"] for y in leagues)
-            spent = st[x]["read_s"] if st[x]["processed"] else sum(st[y]["read_s"] for y in leagues)
-            return spent / done if done else 0.0
+            """This run's mean read time of the league, else its checkpoint history, else this run's overall mean."""
+            if st[x]["processed"]:
+                return st[x]["read_s"] / st[x]["processed"]
+            if hist.get(x) is not None:
+                return hist[x]
+            done = sum(st[y]["processed"] for y in leagues)
+            return sum(st[y]["read_s"] for y in leagues) / done if done else 0.0
 
         def reserve(now):
+            """The assemblies to hold time back for: of the leagues that can finish their reads AND assemble in the
+            time left (a league that cannot finish this run gets no reservation - it would only stall the reads)."""
             left = max(0.0, deadline - now)
-            return sum(assembly_estimate(caches[x]) for x in leagues
-                       if x not in failed and per_event(x) * len(pending[x]) <= left)
+            tot = 0.0
+            for x in leagues:
+                if x in failed:
+                    continue
+                a = assembly_estimate(caches[x], budget_s)
+                if per_event(x) * len(pending[x]) + a <= left:
+                    tot += a
+            return tot
+        read_any = False
         while any(pending[lg] for lg in leagues if lg not in failed):
             lg = min((x for x in leagues if pending[x] and x not in failed),
                      key=lambda x: (st[x]["read_s"], leagues.index(x)))
             if deadline is not None:
                 now = time.time()
                 if now + per_event(lg) > deadline - reserve(now):
-                    break
+                    if read_any or now + per_event(lg) > deadline:
+                        break                           # a run always reads one event while it has the time
             ev = pending[lg][0]
             t = time.time()
             try:
@@ -322,6 +359,7 @@ def run(con, leagues, budget_s=None, t0=None, stage_s=None, write_stages=None):
                 continue
             dt = time.time() - t
             caches[lg].put(ev, current[lg][ev], rows, dt)
+            read_any = True
             pending[lg].pop(0)
             s = st[lg]
             s["processed"] += 1
@@ -337,7 +375,7 @@ def run(con, leagues, budget_s=None, t0=None, stage_s=None, write_stages=None):
             s, c = st[lg], caches[lg]
             if pending[lg]:
                 continue
-            if deadline is not None and time.time() + assembly_estimate(c) > deadline:
+            if deadline is not None and time.time() + assembly_estimate(c, budget_s) > deadline:
                 s["assembly_deferred"] = True           # all current, no time left: published by the next run
                 continue
             t = time.time()
