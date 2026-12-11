@@ -34,8 +34,8 @@ jobs:
                   print('host_fingerprint',hashlib.sha256((urlsplit(dsn).hostname or '').encode()).hexdigest()[:16])
                   q.execute("SELECT schemaname,relname,pg_total_relation_size(relid) FROM pg_statio_user_tables ORDER BY pg_total_relation_size(relid) DESC LIMIT 10")
                   print('relations',json.dumps(q.fetchall()))
-                  q.execute("SELECT count(*),count(distinct (tbl,skey)),min(seen_at),max(seen_at) FROM lol_source_inbox")
-                  print('inbox',json.dumps(q.fetchone()))
+                  q.execute("SELECT relname,n_live_tup,n_dead_tup,last_autovacuum,last_autoanalyze FROM pg_stat_user_tables WHERE relname = 'lol_source_inbox'")
+                  print('inbox_estimated_row_stats',json.dumps(q.fetchone(),default=str))
               c.close()
           except Exception as e:
               print('diagnostic_error',type(e).__name__,'sqlstate',getattr(e,'pgcode',None),'categories',[k for k in ('timeout','password','authentication','storage','disk','connection limit','disabled','resolve','refused','socket','does not exist','ssl','closed unexpectedly','certificate','verify failed','not enabled','unknown ca','endpoint','quota','exceed','reset','syscall') if k in str(e).lower()])
