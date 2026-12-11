@@ -14,6 +14,7 @@ import shutil
 import sqlite3
 import subprocess
 import sys
+import time
 from contextlib import closing
 from datetime import timedelta
 from pathlib import Path
@@ -435,8 +436,9 @@ def test_job_is_off_by_default_and_reports(prepared, tmp_path, monkeypatch):
     root = tmp_path / "ns"
     shutil.copytree(prepared, root / SPORT)
     assert sa.run(root, env={})["status"] == "disabled"
+    assert sa.run(root, env={sa.ENV_FLAG: "1"})["status"] == "disabled"         # flag ON alone: no allow-list, no work
     assert sa.segments(root / SPORT) == []
-    out = sa.run(root, env={sa.ENV_FLAG: "1"}, now=NOW, caps={"history": 1, "pregame": 1})
+    out = sa.run(root, env={sa.ENV_FLAG: "1", sa.ONLY_ENV: "*"}, now=NOW, caps={"history": 1, "pregame": 1})
     assert out["sports"][SPORT]["history"]["rotations"] and out["status"] in ("ok", "archive_required")
     from sports import scheduler
     monkeypatch.delenv(sa.ENV_FLAG, raising=False)
@@ -452,7 +454,7 @@ def test_outcomes_separate_rotated_nothing_due_and_refused(prepared, tmp_path, m
     """automatic-maintenance-1211: rotated / nothing_due exit 0; every refusal exits non-zero (so the scheduler's
     success-age alert and failure back-off see it) and is named in 'refusals'."""
     def job(root, **kw):
-        out = sa.run(root, env={sa.ENV_FLAG: "1"}, now=NOW, **kw)
+        out = sa.run(root, env={sa.ENV_FLAG: "1", sa.ONLY_ENV: "*"}, now=NOW, **kw)
         return out["outcome"], sa.exit_code(out), [r["reason"] for r in out["refusals"]]
 
     root = tmp_path / "ns"
@@ -464,7 +466,7 @@ def test_outcomes_separate_rotated_nothing_due_and_refused(prepared, tmp_path, m
     assert sa.exit_code(sa.run(root, env={})) == 0                                 # disabled
     full = {"history": 1, "pregame": 1 << 40}
     monkeypatch.setattr(sa, "MAX_SEGMENTS_PER_RUN", 1)
-    out = sa.run(root, env={sa.ENV_FLAG: "1", sa.IMPORTED_ENV: "1"}, now=NOW, caps=full)
+    out = sa.run(root, env={sa.ENV_FLAG: "1", sa.ONLY_ENV: "*", sa.IMPORTED_ENV: "1"}, now=NOW, caps=full)
     assert out["outcome"] == "rotated" and sa.exit_code(out) == 0 and out["refusals"] == []
     # a writer's request marker is per directory: history (at its cap) rotates, pregame (under its threshold, nothing
     # eligible under the default rules) is nothing_due - the run is 'rotated', exit 0, not a false refusal
@@ -475,7 +477,7 @@ def test_outcomes_separate_rotated_nothing_due_and_refused(prepared, tmp_path, m
     sa.request(root3 / SPORT / "history.db")
     with closing(sqlite3.connect(root3 / SPORT / "pregame.db")) as c:
         pg = sa.live_bytes(c, root3 / SPORT / "pregame.db")
-    out = sa.run(root3, env={sa.ENV_FLAG: "1", sa.IMPORTED_ENV: "1"}, now=NOW,
+    out = sa.run(root3, env={sa.ENV_FLAG: "1", sa.ONLY_ENV: "*", sa.IMPORTED_ENV: "1"}, now=NOW,
                  caps={"history": 1, "pregame": int(pg / sa.ARCHIVE_AT) + (1 << 20)})
     assert out["outcome"] == "rotated" and sa.exit_code(out) == 0 and out["refusals"] == [], out["refusals"]
     assert out["sports"][SPORT]["pregame"]["outcome"] == "nothing_due"
@@ -500,10 +502,10 @@ def test_outcomes_separate_rotated_nothing_due_and_refused(prepared, tmp_path, m
     seg = sa._seg_path(d, sa.segments(d)[0])
     data = bytearray(seg.read_bytes()); data[len(data) // 2] ^= 1; seg.write_bytes(bytes(data))
     sa._VERIFIED.clear()
-    out = sa.run(root, env={sa.ENV_FLAG: "1"}, now=NOW, caps=big)
+    out = sa.run(root, env={sa.ENV_FLAG: "1", sa.ONLY_ENV: "*"}, now=NOW, caps=big)
     assert out["outcome"] == "refused" and sa.exit_code(out) == 2 and "storage_corrupt" in [r["reason"] for r in out["refusals"]]
     proc = subprocess.run([sys.executable, "-m", "sports.new_sports.source_archive", "--root", str(root)], cwd=REPO,
-                          env={**os.environ, sa.ENV_FLAG: "1"}, capture_output=True, text=True, timeout=300)
+                          env={**os.environ, sa.ENV_FLAG: "1", sa.ONLY_ENV: "*"}, capture_output=True, text=True, timeout=300)
     assert proc.returncode == 2 and json.loads(proc.stdout)["outcome"] == "refused"
 
 
@@ -798,3 +800,447 @@ def test_same_size_same_mtime_tamper_is_refused_by_a_new_process(prepared, tmp_p
                            "store.history(sys.argv[1], 'wnba', sys.argv[2], 500)", str(H(d)), r[3]],
                           cwd=REPO, capture_output=True, text=True, timeout=120)
     assert proc.returncode != 0 and "segment_sha256" in proc.stderr
+
+
+# ---------------------------------------------------------------- independent review (claude/source-archive-1211, Dec 11)
+# Tamper detection must hold IN ONE PROCESS (no cache clear) for: same mtime, mtime + ctime restored, rename-over with
+# copied timestamps, a new process; plus a change while a read is in flight.
+
+def _restore_times(path, st):
+    """Set atime/mtime back and, on Windows (st_ctime = creation time there), the creation time too."""
+    os.utime(path, ns=(st.st_atime_ns, st.st_mtime_ns))
+    if os.name == "nt":
+        import ctypes
+        from ctypes import wintypes
+        k = ctypes.WinDLL("kernel32", use_last_error=True)
+        k.CreateFileW.restype = wintypes.HANDLE
+        h = k.CreateFileW(str(path), 0x100, 0x7, None, 3, 0x80, None)          # FILE_WRITE_ATTRIBUTES
+        assert h not in (None, wintypes.HANDLE(-1).value)
+        ft = st.st_ctime_ns // 100 + 116444736000000000
+        created = wintypes.FILETIME(ft & 0xFFFFFFFF, ft >> 32)
+        try:
+            assert k.SetFileTime(h, ctypes.byref(created), None, None)
+        finally:
+            k.CloseHandle(h)
+
+
+def _tamper_in_place(path, restore):
+    st = path.stat()
+    data = bytearray(path.read_bytes())
+    data[len(data) // 2] ^= 0x01
+    with open(path, "r+b") as f:                     # same file, same inode
+        f.write(bytes(data))
+    if restore:
+        _restore_times(path, st)
+        st2 = path.stat()
+        assert (st2.st_size, st2.st_mtime_ns, st2.st_ino) == (st.st_size, st.st_mtime_ns, st.st_ino)
+        if os.name == "nt":
+            assert st2.st_ctime_ns == st.st_ctime_ns                          # Windows: every timestamp restored
+
+
+def _tamper_rename_over(path):
+    st = path.stat()
+    data = bytearray(path.read_bytes())
+    data[len(data) // 2] ^= 0x01
+    new = path.with_name(path.name + ".new")
+    new.write_bytes(bytes(data))
+    _restore_times(new, st)
+    os.replace(new, path)
+    _restore_times(path, st)
+    assert path.stat().st_size == st.st_size and path.stat().st_mtime_ns == st.st_mtime_ns
+
+
+@pytest.mark.parametrize("how", ["same_mtime", "mtime_ctime_restored", "rename_over_timestamps_copied"])
+def test_tamper_is_refused_in_the_same_process_without_a_cache_clear(prepared, tmp_path, how):
+    d = fresh(prepared, tmp_path)
+    drain(d, "history", max_rows=900, archive_imported=True)
+    drain(d, "pregame", max_rows=60)
+    r, f = _archived_keys(d)
+    for _ in range(2):                                                          # verified (and cached where allowed)
+        assert set(_every_read_through(d, r, f).values()) == {"returned"}
+    for e in sa.segments(d):
+        p = sa._seg_path(d, e)
+        if how == "rename_over_timestamps_copied":
+            _tamper_rename_over(p)
+        else:
+            _tamper_in_place(p, restore=True)
+    assert _every_read_through(d, r, f) == REFUSED                              # no sa._VERIFIED.clear()
+
+
+def test_tamper_is_refused_by_a_new_process_after_a_full_timestamp_restore(prepared, tmp_path):
+    d = fresh(prepared, tmp_path)
+    drain(d, "history", max_rows=900, archive_imported=True)
+    r, _ = _archived_keys_history(d)
+    for e in sa.segments(d):
+        _tamper_in_place(sa._seg_path(d, e), restore=True)
+    proc = subprocess.run([sys.executable, "-c", "import sys; from sports.new_sports import store; "
+                           "store.history(sys.argv[1], 'wnba', sys.argv[2], 500)", str(H(d)), r[3]],
+                          cwd=REPO, capture_output=True, text=True, timeout=120)
+    assert proc.returncode != 0 and "segment_sha256" in proc.stderr
+
+
+def _archived_keys_history(d):
+    seg = sa.segments(d, "history")[0]
+    with closing(ra._seg_ro(sa._seg_path(d, seg))) as s:
+        return s.execute("SELECT rowid,revision,sport,player,event,scope,payload FROM observations LIMIT 1").fetchone(), seg
+
+
+def test_a_change_while_a_read_is_open_is_blocked_or_refused(prepared, tmp_path):
+    """Windows: the verified segment is held deny-write/deny-delete until the read closes (a writer or a rename-over
+    fails). POSIX: the post-read fingerprint check refuses (ctime moved)."""
+    d = fresh(prepared, tmp_path)
+    drain(d, "history", max_rows=900, archive_imported=True)
+    e = sa.segments(d, "history")[0]
+    p = sa._seg_path(d, e)
+    s = sa._open_segment(d, e)
+    try:
+        assert s.execute("SELECT COUNT(*) FROM observations").fetchone()[0] == e["rows"]
+        if os.name == "nt":
+            with pytest.raises(PermissionError):
+                with open(p, "r+b") as fh:
+                    fh.write(b"x")
+            other = p.with_name("x.sqlite")
+            other.write_bytes(p.read_bytes())
+            with pytest.raises(PermissionError):
+                os.replace(other, p)
+            other.unlink()
+            s.check()                                                           # nothing could change it
+        else:
+            st = p.stat()
+            with open(p, "r+b") as fh:
+                fh.seek(st.st_size // 2)
+                b = fh.read(1)
+                fh.seek(st.st_size // 2)
+                fh.write(bytes([b[0] ^ 1]))
+            os.utime(p, ns=(st.st_atime_ns, st.st_mtime_ns))
+            with pytest.raises(sa.ArchiveCorrupt, match="segment_changed"):
+                s.check()
+    finally:
+        s.close()
+
+
+def test_posix_cache_logic_hits_only_an_unchanged_old_fingerprint(prepared, tmp_path, monkeypatch):
+    """Model of the POSIX cache (this host may be Windows): a kernel change counter stands in for ctime. Untouched and old
+    -> no re-hash; a content change with mtime restored -> ctime moved -> re-hash -> refused; a fingerprint younger than
+    RACY_NS at hash time is never cached."""
+    d = fresh(prepared, tmp_path)
+    drain(d, "history", max_rows=900, archive_imported=True)
+    r, e = _archived_keys_history(d)
+    p = sa._seg_path(d, e)
+    old = time.time_ns() - 3600 * 10 ** 9
+    os.utime(p, ns=(old, old))                          # sealed an hour ago
+    ctime = {"v": old}                                  # the model's kernel change time
+    monkeypatch.setattr(sa, "_cacheable", lambda: True)
+    monkeypatch.setattr(sa, "_fingerprint", lambda st: (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, ctime["v"]))
+    calls = []
+    real_fd, real_file = sa._sha256_fd, ra.file_sha256
+    monkeypatch.setattr(sa, "_sha256_fd", lambda fd: calls.append(1) or real_fd(fd))
+    monkeypatch.setattr(sa.ra, "file_sha256", lambda q: calls.append(1) or real_file(q))
+    sa._VERIFIED.clear()
+    with closing(sa._open_segment(d, e)):
+        pass
+    with closing(sa._open_segment(d, e)):
+        pass
+    assert len(calls) == 1                                                       # cached: hashed once
+    _tamper_in_place(p, restore=True)
+    ctime["v"] = old + 1                                                         # the kernel moved ctime on that write
+    with pytest.raises(sa.ArchiveCorrupt, match="segment_sha256"):
+        sa._open_segment(d, e)
+    assert len(calls) == 2
+    sa._VERIFIED.clear()
+    _tamper_in_place(p, restore=True)                                            # flip back: content valid again
+    ctime["v"] = time.time_ns()                                                  # changed just now (racy)
+    for _ in range(2):
+        with closing(sa._open_segment(d, e)):
+            pass
+    assert len(calls) == 4 and not sa._VERIFIED                                  # racy fingerprint: never cached
+    monkeypatch.setenv(sa.REHASH_ENV, "1")
+    monkeypatch.setattr(sa, "_cacheable", lambda: os.name != "nt" and os.environ.get(sa.REHASH_ENV) != "1")
+    ctime["v"] = old
+    for _ in range(2):
+        with closing(sa._open_segment(d, e)):
+            pass
+    assert len(calls) == 6                                                       # REHASH=1: every open re-hashes
+
+
+# ---------------------------------------------------------------- rowid reuse of the availability tables
+
+def _snap(path, rows):
+    path.unlink(missing_ok=True)
+    with closing(sqlite3.connect(path)) as c:
+        c.execute("CREATE TABLE observations (revision TEXT PRIMARY KEY,sport TEXT,player TEXT,event TEXT,scope TEXT,"
+                  "start TEXT,observed TEXT,payload TEXT)")
+        c.executemany("INSERT INTO observations VALUES (?,?,?,?,?,?,?,?)", rows)
+        c.commit()
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def test_the_availability_max_rowid_stays_live_so_a_later_import_never_reuses_an_archived_rowid(tmp_path):
+    d = tmp_path / SPORT
+    old = NOW - timedelta(days=800)
+    r1 = fx.obs("p1", "e1", "full_game", old, old + timedelta(hours=3), 10)
+    r2 = fx.obs("p1", "e2", "full_game", old + timedelta(days=2), old + timedelta(days=2, hours=3), 11)
+    hot = fx.obs("p2", "e9", "full_game", NOW - timedelta(days=2), NOW - timedelta(days=1), 12)
+    import_history.merge(tmp_path / "s1.db", H(d), sport=SPORT, sha256=_snap(tmp_path / "s1.db", [r1, r2]),
+                         now=NOW - timedelta(days=100))
+    with closing(sqlite3.connect(H(d))) as c:
+        c.execute("INSERT INTO observations VALUES (?,?,?,?,?,?,?,?)", hot)
+        c.execute("UPDATE import_availability SET imported_at=?", (fx.iso((NOW - timedelta(days=100)).replace(microsecond=0)),))
+        c.commit()
+        top = c.execute("SELECT MAX(rowid) FROM import_availability").fetchone()[0]
+    n, last = drain(d, "history", archive_imported=True)
+    assert n == 1 and last["held"]["max_rowid"] >= 1                             # the group holding aux max stays live
+    with closing(sqlite3.connect(H(d))) as c:
+        assert c.execute("SELECT 1 FROM import_availability WHERE rowid=?", (top,)).fetchone()
+    r3 = fx.obs("p1", "e3", "full_game", old + timedelta(days=4), old + timedelta(days=4, hours=3), 12)
+    import_history.merge(tmp_path / "s2.db", H(d), sport=SPORT, sha256=_snap(tmp_path / "s2.db", [r3]), now=NOW)
+    assert len(store.history(H(d), SPORT, r1[2], 500)) == 3                      # union: no rowid collision
+    assert fc.population_rows(H(d), SPORT, fx.iso(old + timedelta(days=10)), mode="observed") is not None
+    sa.restore(d, "history", tmp_path / "restored.db")
+    with closing(sqlite3.connect(tmp_path / "restored.db")) as c:
+        assert c.execute("SELECT COUNT(*) FROM import_availability").fetchone()[0] == 3
+
+
+def test_store_append_ignores_a_sealed_revision_like_or_ignore_did(tmp_path):
+    """A@t, B@t (same observed), group sealed, A@t again: hot-only and archived stores answer the same (0 rows added, B
+    stays the latest); before the fix the archived store inserted a second copy of A's revision and every later read of
+    that player raised IntegrityError."""
+    start = NOW - timedelta(days=800)
+    t = start + timedelta(hours=3)
+
+    def row(pts, event="e1", observed=t, st=start):
+        return {"sport": SPORT, "source": "espn", "event_id": f"{SPORT}:espn:{event}", "player_id": f"{SPORT}:espn:p1",
+                "name": "p1", "team": "AAA", "opponent": "BBB", "start": fx.iso(st), "observed_at": fx.iso(observed),
+                "known_at": fx.iso(observed), "scope": "full_game",
+                "stats": {"min": 25, "pts": pts, "reb": 4, "ast": 3, "stl": 1, "blk": 0, "tov": 1, "fg3m": 1},
+                "context": {"position": "G", "completed": True}}
+    out = {}
+    for mode in ("hot", "archived"):
+        d = tmp_path / mode / SPORT
+        store.append(H(d), [row(10)])
+        store.append(H(d), [row(20)])
+        store.append(H(d), [row(5, "e9", NOW - timedelta(days=1), NOW - timedelta(days=2))])
+        if mode == "archived":
+            assert sa.rotate(d, "history", now=NOW)["status"] == "archived"
+        n = store.append(H(d), [row(10)])
+        out[mode] = (n, [(h["stats"]["pts"], h["event_id"]) for h in store.history(H(d), SPORT, f"{SPORT}:espn:p1", 500)])
+    assert out["hot"] == out["archived"] and out["hot"][0] == 0
+
+
+# ---------------------------------------------------------------- write failures at every step (ENOSPC / SQLITE_FULL)
+
+def _full():
+    return sqlite3.OperationalError("database or disk is full")
+
+
+def _assert_untouched_then_converges(d, ks, before, orig, store_name="history"):
+    assert originals(d, store_name) == orig and sa.segments(d, store_name) == []
+    assert not seg_files(d)
+    assert battery(d, ks, light=True) == before
+    sa.recover(d)
+    drain(d, store_name, max_rows=900, archive_imported=True)
+    assert battery(d, ks, light=True) == before and sa.verify(d) == [] and multiset(d, store_name) == orig
+
+
+def test_enospc_while_writing_the_tmp_segment(prepared, tmp_path, monkeypatch):
+    d = fresh(prepared, tmp_path)
+    ks = keys(d)
+    before, orig = battery(d, ks, light=True), originals(d, "history")
+    real, n = sa._insert, []
+
+    def insert(dst, table, columns, rows):
+        n.append(1)
+        if len(n) == 2:
+            raise _full()
+        return real(dst, table, columns, rows)
+    monkeypatch.setattr(sa, "_insert", insert)
+    r = sa.rotate(d, "history", now=NOW, max_rows=900, archive_imported=True)
+    monkeypatch.undo()
+    assert r["status"] == "durability_failed" and r["point"] == "segment_write", r
+    _assert_untouched_then_converges(d, ks, before, orig)
+
+
+def test_enospc_on_the_rename(prepared, tmp_path, monkeypatch):
+    d = fresh(prepared, tmp_path)
+    ks = keys(d)
+    before, orig = battery(d, ks, light=True), originals(d, "history")
+
+    def boom(a, b):
+        raise OSError(errno.ENOSPC, "No space left on device")
+    monkeypatch.setattr(sa.os, "replace", boom)
+    r = sa.rotate(d, "history", now=NOW, max_rows=900, archive_imported=True)
+    monkeypatch.undo()
+    assert r["status"] == "durability_failed" and r["point"] == "segment_rename" and r["errno"] == errno.ENOSPC
+    _assert_untouched_then_converges(d, ks, before, orig)
+
+
+def test_a_torn_intent_line_deletes_nothing_and_the_mirror_stays_parseable(prepared, tmp_path, monkeypatch):
+    d = fresh(prepared, tmp_path)
+    ks = keys(d)
+    before, orig = battery(d, ks, light=True), originals(d, "history")
+
+    def torn(directory, lines):
+        m = sa.archive_dir(directory) / sa.MIRROR
+        with open(m, "a", encoding="utf-8") as f:
+            f.write(json.dumps(lines[0])[:40])                                  # ENOSPC part-way: no newline
+        raise OSError(errno.ENOSPC, "No space left on device")
+    monkeypatch.setattr(sa, "_mirror_append", torn)
+    r = sa.rotate(d, "history", now=NOW, max_rows=900, archive_imported=True)
+    monkeypatch.undo()
+    assert r["status"] == "durability_failed" and r["errno"] == errno.ENOSPC
+    _assert_untouched_then_converges(d, ks, before, orig)
+    states = sa.mirror_states(d)
+    assert states and all(states[e["segment_id"]] == "committed" for e in sa.segments(d))
+
+
+def test_sqlite_full_inside_the_live_transaction_rolls_back_and_deletes_nothing(prepared, tmp_path, monkeypatch):
+    d = fresh(prepared, tmp_path)
+    ks = keys(d)
+    before, orig = battery(d, ks, light=True), originals(d, "history")
+
+    def hook(name):
+        if name in ("manifest_inserted", "rows_deleted"):
+            raise _full()
+    for step in ("manifest_inserted", "rows_deleted"):
+        monkeypatch.setattr(sa, "_step", lambda name, s=step: hook(name) if name == s else None)
+        r = sa.rotate(d, "history", now=NOW, max_rows=900, archive_imported=True)
+        monkeypatch.setattr(sa, "_step", lambda name: None)
+        assert r["status"] == "durability_failed" and r["point"] == "live_commit", r
+        assert originals(d, "history") == orig and sa.segments(d) == [] and not seg_files(d)
+    _assert_untouched_then_converges(d, ks, before, orig)
+
+
+def test_a_failed_committed_mirror_line_is_not_a_failure_and_recover_writes_it(prepared, tmp_path, monkeypatch):
+    d = fresh(prepared, tmp_path)
+    ks = keys(d)
+    before, orig = battery(d, ks, light=True), originals(d, "history")
+    real = sa._mirror_append
+
+    def mirror(directory, lines):
+        if lines and lines[0].get("state") == "committed" and len(lines[0]) == 2:
+            raise OSError(errno.ENOSPC, "No space left on device")
+        return real(directory, lines)
+    monkeypatch.setattr(sa, "_mirror_append", mirror)
+    r = sa.rotate(d, "history", now=NOW, max_rows=900, archive_imported=True)
+    monkeypatch.undo()
+    assert r["status"] == "archived" and r["durability"]["mirror_committed"] == "deferred"
+    assert sa.mirror_states(d)[r["segment_id"]] == "intent"
+    assert sa.recover(d)["mirrored"] == 1 and sa.mirror_states(d)[r["segment_id"]] == "committed"
+    assert battery(d, ks, light=True) == before and multiset(d, "history") == orig
+
+
+def test_a_failed_verify_cursor_write_is_reported_not_raised(prepared, tmp_path, monkeypatch):
+    d = fresh(prepared, tmp_path)
+    drain(d, "history", max_rows=900, archive_imported=True)
+
+    def boom(a, b):
+        raise OSError(errno.ENOSPC, "No space left on device")
+    monkeypatch.setattr(sa.os, "replace", boom)
+    rep = sa.maintain(d, now=NOW, caps={"history": 1 << 40, "pregame": 1 << 40})
+    monkeypatch.undo()
+    assert rep["verify_cursor"] == "not_saved" and rep["verified"]["problems"] == [] and rep["outcome"] == "nothing_due"
+    assert not list(sa.archive_dir(d).glob("*.tmp"))
+
+
+def test_partial_segment_files_never_reach_a_reader(prepared, tmp_path):
+    """A half-written .tmp segment and a truncated orphan are removed by recovery; a truncated COMMITTED segment is
+    reported missing (never deleted, never read)."""
+    d = fresh(prepared, tmp_path)
+    ks = keys(d)
+    before = battery(d, ks, light=True)
+    drain(d, "history", max_rows=900, archive_imported=True)
+    e = sa.segments(d, "history")[0]
+    p = sa._seg_path(d, e)
+    data = p.read_bytes()
+    (p.parent / ".tmp-history-000099-deadbeef.sqlite").write_bytes(data[: len(data) // 3])
+    (p.parent / "history-000098-deadbeef.sqlite").write_bytes(data[: len(data) // 2])
+    rec = sa.recover(d)
+    assert rec["removed_tmp"] == 1 and rec["removed_orphans"] == 1 and rec["missing"] == []
+    assert battery(d, ks, light=True) == before
+    p.write_bytes(data[:-4096])
+    assert sa.recover(d)["missing"] == [e["segment_id"]] and p.exists()
+    with pytest.raises(sa.ArchiveCorrupt, match="segment_missing"):
+        sa._open_segment(d, e)
+    with pytest.raises(sa.ArchiveCorrupt, match="segment_missing"):
+        for pl in ks["players"]:
+            store.history(H(d), SPORT, pl, 500)
+
+
+# ---------------------------------------------------------------- backup / restore rehearsal
+
+def _backup_db(src, dst):
+    with closing(sqlite3.connect(src)) as a, closing(sqlite3.connect(dst)) as b:
+        a.backup(b)                                     # the online backup API keeps rowids (never VACUUM INTO)
+
+
+def test_backup_live_first_then_segments_restores_identical_reads_either_skew(prepared, tmp_path):
+    d = fresh(prepared, tmp_path)
+    ks = keys(d)
+    before = battery(d, ks, light=True)
+    orig_counts = {s: {t: len(v) for t, v in originals(d, s).items()} for s in ("history", "pregame")}
+    drain(d, "history", max_rows=900, archive_imported=True)
+    # (1) the plan's order: live DBs first, a rotation lands, then the archive folder -> archive NEWER than live
+    b1 = tmp_path / "b1" / SPORT
+    b1.mkdir(parents=True)
+    for db in ("history.db", "pregame.db"):
+        _backup_db(d / db, b1 / db)
+    assert sa.rotate(d, "pregame", now=NOW, max_rows=60)["status"] == "archived"
+    shutil.copytree(sa.archive_dir(d), sa.archive_dir(b1))
+    rec = sa.recover(b1)
+    assert rec["missing"] == [] and rec["removed_orphans"] == 1               # the newer segment is an orphan there
+    assert battery(b1, ks, light=True) == before and sa.verify(b1) == []
+    assert {s: v["total"] for s, v in sa.counts(b1).items()} == orig_counts    # no row lost or doubled
+    # (2) the wrong order: archive folder first, a rotation lands, then live -> live lists a segment the backup lacks:
+    # recovery reports it missing and every read of that store fails closed (never a silent partial history)
+    b2 = tmp_path / "b2" / SPORT
+    b2.mkdir(parents=True)
+    shutil.copytree(sa.archive_dir(d), sa.archive_dir(b2))
+    assert sa.rotate(d, "pregame", now=NOW, max_rows=60)["status"] == "archived"
+    for db in ("history.db", "pregame.db"):
+        _backup_db(d / db, b2 / db)
+    assert sa.recover(b2)["missing"]
+    assert sa.maintain(b2, now=NOW)["status"] == "storage_corrupt"
+    with pytest.raises(sa.ArchiveCorrupt):
+        for o in ks["objects"]:
+            facts.as_of(b2, o[0], o[1], o[2], fx.iso(NOW))
+
+
+# ---------------------------------------------------------------- staged rollout + the read-only count report
+
+def test_allow_list_rotates_only_the_named_sport_and_store(prepared, tmp_path):
+    root = tmp_path / "ns"
+    shutil.copytree(prepared, root / SPORT)
+    shutil.copytree(prepared, root / "nhl")
+    caps = {"history": 1, "pregame": 1}
+    assert sa.allow_list("") == set() and sa.allow_list(" wnba:pregame , nhl:* ,bad, x:nope") == {"wnba:pregame", "nhl:*"}
+    out = sa.run(root, env={sa.ENV_FLAG: "1", sa.ONLY_ENV: f"{SPORT}:pregame"}, now=NOW, caps=caps)
+    assert out["allow"] == [f"{SPORT}:pregame"] and list(out["sports"]) == [SPORT]
+    assert "history" not in out["sports"][SPORT] and out["sports"][SPORT]["pregame"]["outcome"] == "rotated"
+    assert sa.segments(root / SPORT, "history") == [] and sa.segments(root / SPORT, "pregame")
+    assert not sa.archive_dir(root / "nhl").exists()                             # never locked, recovered or touched
+    assert sa.run(root, env={sa.ENV_FLAG: "1", sa.ONLY_ENV: " "}, now=NOW, caps=caps)["status"] == "disabled"
+
+
+def test_counts_report_is_read_only_and_adds_up(prepared, tmp_path):
+    root = tmp_path / "ns"
+    d = root / SPORT
+    shutil.copytree(prepared, d)
+    before = {s: {t: len(v) for t, v in originals(d, s).items()} for s in ("history", "pregame")}
+    dig0 = {s: v["rows_digest"] for s, v in sa.counts(d, digest=True).items()}
+    drain(d, "history", max_rows=900, archive_imported=True)
+    drain(d, "pregame", max_rows=60)
+    def files():       # a mode=ro open of a WAL database may create an EMPTY -wal and the -shm index, like every reader
+        return {p: (p.stat().st_size, p.stat().st_mtime_ns) for p in d.rglob("*")
+                if p.is_file() and not p.name.endswith(("-shm", "-wal"))}
+    snap = files()
+    proc = subprocess.run([sys.executable, "-m", "sports.new_sports.source_archive", "--report", "--digest", "--only",
+                           SPORT, "--root", str(root)], cwd=REPO, capture_output=True, text=True, timeout=300)
+    assert proc.returncode == 0, proc.stderr[-2000:]
+    rep = json.loads(proc.stdout)[SPORT]
+    assert {s: rep[s]["rows_digest"] for s in dig0} == dig0                      # same rows, hot + archived
+    assert files() == snap                                                       # no DB, segment or manifest write
+    assert all(w.stat().st_size == 0 for w in d.glob("*-wal"))
+    for s in ("history", "pregame"):
+        assert rep[s]["verify_problems"] == [] and rep[s]["segments"] >= 1
+        assert rep[s]["archived_in_segments"] == rep[s]["archived_manifest"]
+        assert rep[s]["total"] == before[s], (s, rep[s])                          # hot + archived == before, per table

@@ -99,6 +99,10 @@ def append(path, rows, max_mb=512):
             if reserved+required>max_mb*1024*1024:
                 source_archive.request(path)
                 raise RuntimeError('research store capacity reached; archive before continuing')
+            # OR IGNORE covered every revision while all history was live; a sealed revision is ignored the same way.
+            if lookup.archived(item[0]):
+                reserved+=required
+                continue
             con.execute('INSERT OR IGNORE INTO observations VALUES (?,?,?,?,?,?,?,?)',item)
             reserved+=required
         return con.total_changes-before

@@ -55,6 +55,7 @@ import json
 import os
 import shutil
 import sqlite3
+import stat
 import time
 import uuid
 from contextlib import closing, contextmanager
@@ -84,6 +85,7 @@ CAPS = {"history": 512 * 1024 ** 2, "pregame": 128 * 1024 ** 2}
 ARCHIVE_AT = 0.80                                  # the job rotates a store whose live bytes reach 80% of its cap
 MAX_SEGMENTS_PER_RUN = 4
 ENV_FLAG = "SCOUT_NEW_SPORTS_SOURCE_ARCHIVE"
+ONLY_ENV = "SCOUT_NEW_SPORTS_SOURCE_ARCHIVE_ONLY"      # staged rollout allow-list: "wnba:pregame,nhl:history" or "*"
 IMPORTED_ENV = "SCOUT_NEW_SPORTS_SOURCE_ARCHIVE_IMPORTED"
 FORCE_COPY = False                                 # tests only: build the union copy even when no segment matches
 
@@ -115,29 +117,118 @@ def _seg_path(directory, entry):
     return archive_dir(directory) / entry["file"]
 
 
-_VERIFIED = {}                              # (path, mtime_ns, ctime_ns, size, inode, manifest sha256) -> True
+# ---------------------------------------------------------------- verified segment opens (tamper detection on read)
+#
+# Every read of a listed segment returns rows only from bytes that hash to the manifest sha256 (ns-src-archive-1 review):
+#   - Windows: the segment is opened with a deny-write / deny-delete share mode (_hold) BEFORE it is hashed and kept until
+#     the connection closes, so the bytes hashed are the bytes SQLite reads (no writer, no rename-over, no delete can
+#     succeed meanwhile). Every open re-hashes: Windows st_ctime is the CREATION time and every timestamp can be set back
+#     (SetFileTime), so no stat fingerprint can prove the content unchanged.
+#   - POSIX: a process-local cache keyed on (st_dev, st_ino, size, mtime_ns, ctime_ns) skips the re-hash. ctime is the
+#     kernel's change time: any write, truncate, rename or chmod sets it to the current clock and no syscall sets it back
+#     (utime/utimensat cannot). A key is cached only when the file's mtime and ctime are RACY_NS older than the moment the
+#     hash started ("racy git" rule), so a change inside the same timestamp granule as the hash cannot reuse the key on
+#     a filesystem whose timestamp granularity is under 2 s (ext4 / xfs / btrfs / tmpfs: ns; Render disks are ext4).
+#     After every read the fingerprint is re-checked (_Segment.check): a write during the read moves ctime -> refused.
+#   Residual (documented, ARCHIVE_PLAN_1211.md section 'Tamper detection'): a POSIX change made by setting the system clock
+#   back to the exact old ctime nanosecond, by writing the raw block device, or on a network filesystem that serves cached
+#   attributes. SCOUT_NEW_SPORTS_SOURCE_ARCHIVE_REHASH=1 disables the cache (re-hash on every open, every platform).
+_VERIFIED = {}                              # POSIX only: (st_dev, st_ino, size, mtime_ns, ctime_ns, sha256) -> True
+RACY_NS = 2 * 10 ** 9
+REHASH_ENV = "SCOUT_NEW_SPORTS_SOURCE_ARCHIVE_REHASH"
+
+
+def _cacheable():
+    return os.name != "nt" and os.environ.get(REHASH_ENV) != "1"
+
+
+def _fingerprint(st):
+    return (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
+
+
+def _hold(p, sid):
+    """Windows: a read handle that denies write and delete sharing (FILE_SHARE_READ only) -> an fd, or None elsewhere."""
+    if os.name != "nt":
+        return None
+    import _winapi
+    import msvcrt
+    try:
+        h = _winapi.CreateFile(str(p), _winapi.GENERIC_READ, 0x00000001, _winapi.NULL, _winapi.OPEN_EXISTING, 0x80,
+                               _winapi.NULL)
+    except FileNotFoundError:
+        raise ArchiveCorrupt(f"segment_missing:{sid}")
+    except OSError as exc:                       # sharing violation: someone holds it open for writing
+        raise ArchiveCorrupt(f"segment_busy:{sid}") from exc
+    return msvcrt.open_osfhandle(h, os.O_RDONLY)
+
+
+def _sha256_fd(fd):
+    h = hashlib.sha256()
+    os.lseek(fd, 0, os.SEEK_SET)
+    while chunk := os.read(fd, 1024 * 1024):
+        h.update(chunk)
+    return h.hexdigest()
+
+
+class _Segment:
+    """A verified read-only + immutable connection to one listed segment. execute() delegates; check() must be called
+    after the rows of a read are consumed and BEFORE they are used: it refuses if the file changed since verification."""
+
+    def __init__(self, path, entry):
+        self.path, self.sid, self.con, self.fd = path, entry["segment_id"], None, None
+        try:
+            self.fd = _hold(path, self.sid)
+            try:
+                st = os.stat(path)
+            except OSError:
+                raise ArchiveCorrupt(f"segment_missing:{self.sid}")
+            if not stat.S_ISREG(st.st_mode) or st.st_size != entry["bytes"]:
+                raise ArchiveCorrupt(f"segment_missing:{self.sid}")
+            self.fp = _fingerprint(st)
+            key = self.fp + (entry["sha256"],)
+            if not (_cacheable() and key in _VERIFIED):
+                started = time.time_ns()
+                if self.fd is not None:
+                    digest = _sha256_fd(self.fd)
+                else:
+                    digest = ra.file_sha256(path)
+                if digest != entry["sha256"]:
+                    raise ArchiveCorrupt(f"segment_sha256:{self.sid}")
+                self.check()                                       # unchanged while it was hashed
+                if _cacheable() and max(self.fp[3], self.fp[4]) < started - RACY_NS:   # (mtime, ctime) not racy
+                    if len(_VERIFIED) > 4096:
+                        _VERIFIED.clear()
+                    _VERIFIED[key] = True
+            self.con = ra._seg_ro(path)
+        except BaseException:
+            self.close()
+            raise
+
+    def execute(self, *a):
+        return self.con.execute(*a)
+
+    def check(self):
+        try:
+            now = _fingerprint(os.stat(self.path))
+        except OSError:
+            raise ArchiveCorrupt(f"segment_missing:{self.sid}")
+        if now != self.fp:
+            raise ArchiveCorrupt(f"segment_changed:{self.sid}")
+
+    def close(self):
+        if self.con is not None:
+            self.con.close()
+            self.con = None
+        if self.fd is not None:
+            os.close(self.fd)
+            self.fd = None
 
 
 def _open_segment(directory, entry):
-    """Open a listed segment read-only + immutable, only after its bytes hash to the manifest sha256. A missing, resized or
-    altered (even same-size) segment raises ArchiveCorrupt: a read fails closed, it never returns tampered rows. The hash
-    is cached per (path, mtime, ctime, size, inode, expected sha) for this process, so a change to the file re-hashes it
-    (POSIX ctime cannot be set back by utime)."""
-    p = _seg_path(directory, entry)
-    try:
-        st = p.stat()
-    except OSError:
-        st = None
-    if st is None or not p.is_file() or st.st_size != entry["bytes"]:
-        raise ArchiveCorrupt(f"segment_missing:{entry['segment_id']}")
-    key = (str(p.resolve()), st.st_mtime_ns, st.st_ctime_ns, st.st_size, st.st_ino, entry["sha256"])
-    if key not in _VERIFIED:
-        if ra.file_sha256(p) != entry["sha256"]:
-            raise ArchiveCorrupt(f"segment_sha256:{entry['segment_id']}")
-        if len(_VERIFIED) > 4096:
-            _VERIFIED.clear()
-        _VERIFIED[key] = True
-    return ra._seg_ro(p)
+    """Open a listed segment only after its bytes hash to the manifest sha256 (see the block above). A missing, resized or
+    altered (even same-size, same-timestamps) segment raises ArchiveCorrupt: a read fails closed, it never returns tampered
+    rows. -> _Segment (execute / check / close)."""
+    return _Segment(_seg_path(directory, entry), entry)
 
 
 def _names(con, kind="table"):
@@ -194,7 +285,14 @@ def _mirror_append(directory, lines):
     folder = archive_dir(directory)
     folder.mkdir(parents=True, exist_ok=True)
     mirror = folder / MIRROR
+    torn = False
+    if mirror.exists() and mirror.stat().st_size:          # a write cut by ENOSPC / a kill left a line without '\n':
+        with open(mirror, "rb") as f:                      # start a fresh line so the next entry stays parseable
+            f.seek(-1, os.SEEK_END)
+            torn = f.read(1) != b"\n"
     with open(mirror, "a", encoding="utf-8") as f:
+        if torn:
+            f.write("\n")
         for e in lines:
             f.write(json.dumps(e, sort_keys=True) + "\n")
     try:
@@ -267,25 +365,43 @@ def view(path, store, where, params, *, start_from=None):
     table = spec["table"]
     with closing(ra._ro(path)) as live:
         live.execute("BEGIN")
+        hits = []
         try:
-            hits = []
             for e in _relevant(live, store, start_from):
-                with closing(_open_segment(path.parent, e)) as s:
-                    if s.execute(f"SELECT 1 FROM {table} WHERE {where} LIMIT 1", params).fetchone():
-                        hits.append(e)
+                s = _open_segment(path.parent, e)
+                try:
+                    hit = s.execute(f"SELECT 1 FROM {table} WHERE {where} LIMIT 1", params).fetchone() is not None
+                    s.check()                         # a 'no match' answer is trusted only from verified bytes too
+                except BaseException:
+                    s.close()
+                    raise
+                if hit:
+                    hits.append(s)                    # kept open (verified once) for the union copy
+                else:
+                    s.close()
             if not hits and not FORCE_COPY:
                 yield live
                 return
-            with closing(_union(live, path.parent, store, where, params, hits)) as u:
+            u = _union(live, store, where, params, hits)
+            try:
+                for s in hits:                        # every archived row copied came from the verified bytes
+                    s.check()
+                    s.close()
+                hits = []
                 yield u
+            finally:
+                u.close()
         finally:
+            for s in hits:
+                s.close()
             if live.in_transaction:
                 live.rollback()
 
 
-def _union(live, directory, store, where, params, hits):
+def _union(live, store, where, params, hits):
     """A private temporary database (on disk, freed on close; 8 MB page cache) with the live DDL and the matching live +
-    archived rows plus their availability rows, original rowids kept. Streamed."""
+    archived rows (from the verified, already-open segment connections `hits`) plus their availability rows, original
+    rowids kept. Streamed."""
     spec = STORES[store]
     table = spec["table"]
     names = _names(live)
@@ -307,9 +423,8 @@ def _union(live, directory, store, where, params, hits):
                         f"SELECT rowid,{','.join(cols[a])} FROM {a} WHERE revision IN"
                         f" (SELECT revision FROM {table} WHERE {where})", params))
         copy(live, names)
-        for e in hits:
-            with closing(_open_segment(directory, e)) as s:
-                copy(s, _names(s))
+        for s in hits:
+            copy(s, _names(s))
         for _, _, sql in indexes:
             u.execute(sql)
         u.commit()
@@ -331,16 +446,28 @@ class _Lookup:
 
     def segments(self):
         if self._segs is None:
-            self._segs = [_open_segment(self.dir, e) for e in self.entries]
+            self._segs = []
+            for e in self.entries:
+                self._segs.append(_open_segment(self.dir, e))
         return self._segs
 
     def top(self, params):
         best = self.con.execute(self.sql, params).fetchone()
         for s in self.segments():
             r = s.execute(self.sql, params).fetchone()
+            s.check()
             if r is not None and (best is None or (r[0], r[1]) > (best[0], best[1])):
                 best = r
         return best
+
+    def archived(self, revision):
+        """True when `revision` is sealed in a listed segment (history only)."""
+        for s in self.segments():
+            r = s.execute(f"SELECT 1 FROM {STORES[self.store]['table']} WHERE revision=? LIMIT 1", (revision,)).fetchone()
+            s.check()
+            if r is not None:
+                return True
+        return False
 
     def close(self):
         for s in self._segs or ():
@@ -397,9 +524,12 @@ class Revisions:
         if row is not None or not self.entries:
             return row
         if self._segs is None:
-            self._segs = [_open_segment(self.dir, e) for e in self.entries]
+            self._segs = []
+            for e in self.entries:
+                self._segs.append(_open_segment(self.dir, e))
         for s in self._segs:
             row = s.execute("SELECT * FROM observations WHERE revision=?", (revision,)).fetchone()
+            s.check()
             if row is not None:
                 return row
         return None
@@ -447,6 +577,7 @@ def revision_at(path, rowid):
                 if e["key_range"]["rowid_lo"] <= rowid <= e["key_range"]["rowid_hi"]:
                     with closing(_open_segment(path.parent, e)) as s:
                         row = s.execute("SELECT revision FROM observations WHERE rowid=?", (rowid,)).fetchone()
+                        s.check()
                     if row:
                         return row[0]
         finally:
@@ -498,6 +629,9 @@ def _history_candidates(con, directory, now, limit, archive_imported, after):
     names = _names(con)
     has_av, has_corr = "import_availability" in names, "import_availability_corrections" in names
     has_pending = "history_import_pending" in names
+    # The availability tables are rowid tables too: their max-rowid row must stay live or the next import reuses that
+    # rowid and the union / restore would hold two rows with one rowid (review fix).
+    aux_top = _aux_tops(con, [a for a in STORES["history"]["aux"] if a in names])
     rows = con.execute("SELECT rowid,sport,player,event,scope,start,observed FROM observations WHERE rowid>?"
                        " ORDER BY rowid LIMIT ?", (after, SCAN_ROWS)).fetchall()
     picked, groups, est, seen = [], [], 0, set()
@@ -522,6 +656,10 @@ def _history_candidates(con, directory, now, limit, archive_imported, after):
             continue
         why = None
         for x in g:
+            if any(con.execute(f"SELECT 1 FROM {a} WHERE revision=? AND rowid=?", (x[1], top_a)).fetchone()
+                   for a, top_a in aux_top.items()):
+                why = "max_rowid"
+                break
             if has_av:
                 av = con.execute("SELECT imported_at FROM import_availability WHERE revision=?", (x[1],)).fetchone()
                 if av is not None:
@@ -546,6 +684,16 @@ def _history_candidates(con, directory, now, limit, archive_imported, after):
         groups.append((key, sorted(x[0] for x in g)))
         est += sum(x[4] + 400 for x in g)
     return sorted(picked), est, (0 if len(rows) < SCAN_ROWS else rows[-1][0]), groups, held
+
+
+def _aux_tops(con, tables):
+    """{table: MAX(rowid)} of the non-empty availability tables."""
+    out = {}
+    for a in tables:
+        top = con.execute(f"SELECT MAX(rowid) FROM {a}").fetchone()[0]
+        if top is not None:
+            out[a] = top
+    return out
 
 
 def _pregame_candidates(con, now, limit, after):
@@ -621,41 +769,8 @@ def rotate(directory, store, *, now=None, max_rows=SEGMENT_ROWS, reserve_bytes=R
         return {"store": store, "status": "locked"}
 
 
-def _rotate(directory, store, now, max_rows, reserve_bytes, archive_imported):
-    spec = STORES[store]
-    path = directory / spec["db"]
-    table = spec["table"]
-    if not path.exists():
-        return {"store": store, "status": "missing"}
-    rec = _recover(directory)
-    if rec["missing"]:
-        return {"store": store, "status": "segment_missing", "missing": rec["missing"]}
-    with closing(sqlite3.connect(path, timeout=5)) as con:
-        con.execute("PRAGMA busy_timeout=5000")
-        after = ra._scan(con, store)
-        con.commit()
-        con.execute("BEGIN")
-        try:
-            if store == "history":
-                rowids, est, next_scan, groups, held = _history_candidates(con, directory, now, max_rows,
-                                                                          archive_imported, after)
-            else:
-                rowids, est, next_scan, groups, held = _pregame_candidates(con, now, max_rows, after)
-        finally:
-            con.rollback()
-    _step("candidates")
-    if not rowids:
-        with closing(sqlite3.connect(path, timeout=5)) as con, con:
-            con.execute(ra.SCAN_DDL)
-            con.execute("INSERT OR REPLACE INTO archive_scan VALUES(?,?)", (store, int(next_scan)))
-        return {"store": store, "status": "nothing_to_archive", "held": held, "scan_from": after, "scan_next": next_scan}
-    folder = archive_dir(directory) / store
-    folder.mkdir(parents=True, exist_ok=True)
-    need = 2 * (2 * est) + reserve_bytes            # segment measured up to 1.75x the payload estimate (page slack)
-    free = shutil.disk_usage(folder).free
-    if free < need:
-        return {"store": store, "status": "disk_reserve", "free_bytes": free, "need_bytes": need}
-    _step("reserve_ok")
+def _seal(path, folder, store, table, spec, rowids):
+    """Write the rows (+ their availability rows) to a .tmp segment from one read snapshot of the live store."""
     with closing(ra._ro(path)) as con:
         con.execute("BEGIN")
         names = _names(con)
@@ -697,6 +812,52 @@ def _rotate(directory, store, now, max_rows, reserve_bytes, archive_imported):
                 seg.execute(sql)
             seg.commit()
         con.rollback()
+    return seg_id, tmp, final, n_seg, columns, aux, aux_cols, hashes, revisions, rng, aux_h
+
+
+def _rotate(directory, store, now, max_rows, reserve_bytes, archive_imported):
+    spec = STORES[store]
+    path = directory / spec["db"]
+    table = spec["table"]
+    if not path.exists():
+        return {"store": store, "status": "missing"}
+    rec = _recover(directory)
+    if rec["missing"]:
+        return {"store": store, "status": "segment_missing", "missing": rec["missing"]}
+    with closing(sqlite3.connect(path, timeout=5)) as con:
+        con.execute("PRAGMA busy_timeout=5000")
+        after = ra._scan(con, store)
+        con.commit()
+        con.execute("BEGIN")
+        try:
+            if store == "history":
+                rowids, est, next_scan, groups, held = _history_candidates(con, directory, now, max_rows,
+                                                                          archive_imported, after)
+            else:
+                rowids, est, next_scan, groups, held = _pregame_candidates(con, now, max_rows, after)
+        finally:
+            con.rollback()
+    _step("candidates")
+    if not rowids:
+        with closing(sqlite3.connect(path, timeout=5)) as con, con:
+            con.execute(ra.SCAN_DDL)
+            con.execute("INSERT OR REPLACE INTO archive_scan VALUES(?,?)", (store, int(next_scan)))
+        return {"store": store, "status": "nothing_to_archive", "held": held, "scan_from": after, "scan_next": next_scan}
+    folder = archive_dir(directory) / store
+    folder.mkdir(parents=True, exist_ok=True)
+    need = 2 * (2 * est) + reserve_bytes            # segment measured up to 1.75x the payload estimate (page slack)
+    free = shutil.disk_usage(folder).free
+    if free < need:
+        return {"store": store, "status": "disk_reserve", "free_bytes": free, "need_bytes": need}
+    _step("reserve_ok")
+    try:
+        sealed = _seal(path, folder, store, table, spec, rowids)
+    except (OSError, sqlite3.Error) as exc:                # ENOSPC / EIO / SQLITE_FULL while writing the .tmp segment
+        for p in folder.glob(".tmp-*"):
+            _discard(directory, store, p)
+        return {"store": store, "status": "durability_failed", "point": "segment_write",
+                "errno": getattr(exc, "errno", None), "error": type(exc).__name__}
+    (seg_id, tmp, final, n_seg, columns, aux, aux_cols, hashes, revisions, rng, aux_h) = sealed
     if len(hashes) != len(rowids):
         _discard(directory, store, tmp)
         return {"store": store, "status": "live_changed"}
@@ -705,6 +866,7 @@ def _rotate(directory, store, now, max_rows, reserve_bytes, archive_imported):
         point = "segment_file"
         ra._fsync_file(tmp)
         _step("segment_written")
+        point = "segment_rename"
         os.replace(tmp, final)
         point = "segment_dir"
         durability["segment_dir"] = ra._fsync_dir(folder)
@@ -749,8 +911,10 @@ def _rotate(directory, store, now, max_rows, reserve_bytes, archive_imported):
                 con.execute(g)
             again = [ra.row_hash(r) for r in _live_rows(con, table, columns, rowids)]
             top = con.execute(f"SELECT MAX(rowid) FROM {table}").fetchone()[0]
+            aux_top = _aux_tops(con, aux)
             unchanged = (again == hashes and top not in rowids and len(_entries(con, store)) == n_seg - 1
                          and _aux_hashes(con, aux, revisions) == aux_h
+                         and all(aux_top[a] not in {r for r, _ in aux_h[a]} for a in aux_top)
                          and all(sorted(x for (x,) in con.execute(f"SELECT rowid FROM {table} WHERE {GROUP}", k)) == ids
                                  for k, ids in groups))
             if not unchanged:
@@ -782,12 +946,29 @@ def _rotate(directory, store, now, max_rows, reserve_bytes, archive_imported):
             con.execute(ra.SCAN_DDL)
             con.execute("INSERT OR REPLACE INTO archive_scan VALUES(?,?)", (store, int(next_scan)))
             con.commit()
+        except sqlite3.Error as exc:                       # SQLITE_FULL / IOERR in the live transaction: rolled back
+            if con.in_transaction:
+                con.rollback()
+            failed = exc
         except BaseException:
             if con.in_transaction:
                 con.rollback()
             raise
+        else:
+            failed = None
+    if failed is not None:
+        try:
+            _discard(directory, store, final)              # refuses (raises) if the manifest lists it = it committed
+        except ArchiveCorrupt:
+            failed = None
+        if failed is not None:
+            return {"store": store, "status": "durability_failed", "point": "live_commit",
+                    "error": type(failed).__name__, "detail": str(failed)[:200]}
     _step("committed")
-    _mirror_append(directory, [{"segment_id": seg_id, "state": "committed"}])
+    try:
+        _mirror_append(directory, [{"segment_id": seg_id, "state": "committed"}])
+    except OSError:                                        # the live manifest is authoritative; recover() re-mirrors
+        durability["mirror_committed"] = "deferred"
     _step("mirrored")
     try:
         with closing(sqlite3.connect(path, timeout=1)) as con:
@@ -904,6 +1085,7 @@ def restore(directory, store, target):
                 for t in tables:
                     if t in _names(s):
                         _insert(out, t, cols[t], s.execute(f"SELECT rowid,{','.join(cols[t])} FROM {t}"))
+                s.check()
         for _, _, sql in indexes:
             out.execute(sql)
         out.commit()
@@ -933,7 +1115,7 @@ def _outcome(parts):
 
 
 def maintain(directory, *, now=None, caps=None, archive_imported=False, deadline=None, max_segments=MAX_SEGMENTS_PER_RUN,
-             reserve_bytes=RESERVE_BYTES):
+             reserve_bytes=RESERVE_BYTES, stores=None):
     """One directory: recover; rotate each store while its live bytes are at or above ARCHIVE_AT x cap (or a writer
     requested rotation), at most max_segments per store; verify one segment round-robin. -> report with 'outcome'
     (rotated / nothing_due / refused) and 'refusals' [{store, reason}]."""
@@ -951,7 +1133,7 @@ def maintain(directory, *, now=None, caps=None, archive_imported=False, deadline
     status = "ok"
     for store, spec in STORES.items():
         path = directory / spec["db"]
-        if not path.exists():
+        if not path.exists() or (stores is not None and store not in stores):
             continue
         out = rep[store] = {"live_bytes_before": _live_size(path), "cap_bytes": caps[store], "rotations": []}
         # A refusal is judged on the store's OWN size: the request marker is per directory, so the other store may be
@@ -995,8 +1177,12 @@ def maintain(directory, *, now=None, caps=None, archive_imported=False, deadline
             i = 0
         problems = verify(directory, segment_id=segs[i]["segment_id"])
         tmp = state.with_suffix(".tmp")
-        tmp.write_text(json.dumps({"next": i + 1}), encoding="utf-8")
-        os.replace(tmp, state)
+        try:                                              # round-robin position only: a failed write re-verifies the
+            tmp.write_text(json.dumps({"next": i + 1}), encoding="utf-8")      # same segment next run, nothing else
+            os.replace(tmp, state)
+        except OSError:
+            tmp.unlink(missing_ok=True)
+            rep["verify_cursor"] = "not_saved"
         rep["verified"] = {"segment_id": segs[i]["segment_id"], "problems": problems}
         if problems:
             status = "storage_corrupt"
@@ -1013,16 +1199,23 @@ def run(root, *, env=None, now=None, budget_s=240.0, caps=None):
     env = os.environ if env is None else env
     if env.get(ENV_FLAG) != "1":
         return {"status": "disabled", "flag": ENV_FLAG}
+    only = allow_list(env.get(ONLY_ENV))
+    if not only:
+        return {"status": "disabled", "flag": ENV_FLAG, "reason": f"{ONLY_ENV} is empty (staged rollout: name each"
+                                                                    " <sport dir>:<store>, or '*')"}
     root = Path(root)
     deadline = time.monotonic() + budget_s
     imported = env.get(IMPORTED_ENV) == "1"
-    report = {"version": VERSION, "archive_imported": imported, "sports": {}}
+    report = {"version": VERSION, "archive_imported": imported, "allow": sorted(only), "sports": {}}
     worst = "ok"
     parts, refusals = [], []
     dirs = sorted({p.parent for pat in ("*/history.db", "*/pregame.db", "*/*/pregame.db") for p in root.glob(pat)})
     for d in dirs:
         rel = d.relative_to(root).as_posix()
-        r = maintain(d, now=now, caps=caps, archive_imported=imported, deadline=deadline)
+        stores = {s for s in STORES if "*" in only or f"{rel}:{s}" in only or f"{rel}:*" in only}
+        if not stores:
+            continue                                     # not in the rollout: never locked, recovered or touched
+        r = maintain(d, now=now, caps=caps, archive_imported=imported, deadline=deadline, stores=stores)
         report["sports"][rel] = r
         if r["status"] == "storage_corrupt" or (r["status"] != "ok" and worst == "ok"):
             worst = r["status"]
@@ -1034,6 +1227,21 @@ def run(root, *, env=None, now=None, budget_s=240.0, caps=None):
     return report
 
 
+def allow_list(value):
+    """SCOUT_NEW_SPORTS_SOURCE_ARCHIVE_ONLY -> set of '<sport dir>:<store>' ('<dir>:*' = both stores, '*' = all). Empty or
+    unset -> empty set: the job rotates NOTHING until the rollout names a store (ARCHIVE_PLAN_1211.md, staged rollout)."""
+    out = set()
+    for part in (value or "").split(","):
+        part = part.strip()
+        if part == "*":
+            out.add("*")
+        elif ":" in part:
+            rel, store = part.rsplit(":", 1)
+            if rel and (store in STORES or store == "*"):
+                out.add(f"{rel}:{store}")
+    return out
+
+
 def exit_code(report):
     """0 = rotated / nothing_due / disabled; 2 = storage_corrupt; 3 = any other refusal (never a silent success)."""
     if report.get("status") == "storage_corrupt":
@@ -1041,14 +1249,74 @@ def exit_code(report):
     return 3 if report.get("outcome") == REFUSED else 0
 
 
+def _rowsum(con, table, columns):
+    """Order-independent digest of a table's rows: sum of int(row_hash) mod 2**256 over (rowid, *columns). Streaming."""
+    total = 0
+    for r in con.execute(f"SELECT rowid,{','.join(columns)} FROM {table}"):
+        total = (total + int(ra.row_hash(r), 16)) % (1 << 256)
+    return total
+
+
+def counts(directory, *, check=True, digest=False):
+    """READ-ONLY (no lock, no recover, no write; live DB mode=ro, segments immutable): per store and table the hot rows,
+    the archived rows the manifest lists, the rows actually in the segments, and verify() problems. The rollout check:
+    hot + archived == the count before rotation, per table (ARCHIVE_PLAN_1211.md)."""
+    directory = Path(directory)
+    out = {}
+    for store, spec in STORES.items():
+        path = directory / spec["db"]
+        if not path.exists():
+            continue
+        with closing(ra._ro(path)) as con:
+            con.execute("BEGIN")
+            names = _names(con)
+            tables = [spec["table"]] + [a for a in spec["aux"] if a in names]
+            hot = {t: con.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0] for t in tables}
+            cols = {t: _columns(con, t) for t in tables}
+            sums = {t: _rowsum(con, t, cols[t]) for t in tables} if digest else {}
+            entries = _entries(con, store)
+            con.rollback()
+        listed = {t: 0 for t in tables}
+        inseg = {t: 0 for t in tables}
+        for e in entries:
+            listed[spec["table"]] += e["rows"]
+            for a, n in e.get("aux_rows", {}).items():
+                listed[a] = listed.get(a, 0) + n
+            if check or digest:
+                with closing(_open_segment(directory, e)) as sg:
+                    for t in tables:
+                        if t in _names(sg):
+                            inseg[t] += sg.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0]
+                            if digest:
+                                sums[t] = (sums[t] + _rowsum(sg, t, cols[t])) % (1 << 256)
+                    sg.check()
+        out[store] = {"segments": len(entries), "hot": hot, "archived_manifest": listed,
+                      **({"archived_in_segments": inseg, "verify_problems": verify(directory, store)} if check else {}),
+                      "total": {t: hot[t] + listed.get(t, 0) for t in tables},
+                      **({"rows_digest": {t: f"{sums[t]:064x}" for t in tables}} if digest else {})}
+    return out
+
+
 def main(argv=None):
     import argparse
     parser = argparse.ArgumentParser(description="ns-src-archive-1 source-store rotation (default OFF)")
     parser.add_argument("--root", type=Path, default=None)
+    parser.add_argument("--report", action="store_true",
+                        help="READ-ONLY counts + verify for every sport directory (no rotation, no recovery, no writes)")
+    parser.add_argument("--digest", action="store_true",
+                        help="with --report: an order-independent digest of every row (hot + archived), per table")
+    parser.add_argument("--only", default=None, help="with --report: one sport directory, e.g. wnba")
     args = parser.parse_args(argv)
     if args.root is None:
         from ..config import DATA_DIR
         args.root = Path(DATA_DIR) / "new_sports"
+    if args.report:
+        dirs = sorted({p.parent for pat in ("*/history.db", "*/pregame.db", "*/*/pregame.db") for p in args.root.glob(pat)})
+        rep = {d.relative_to(args.root).as_posix(): counts(d, digest=args.digest) for d in dirs
+               if args.only is None or d.relative_to(args.root).as_posix() == args.only}
+        print(json.dumps(rep, sort_keys=True, default=str))
+        bad = any(v.get("verify_problems") for r in rep.values() for v in r.values())
+        return 2 if bad else 0
     out = run(args.root)
     print(json.dumps(out, sort_keys=True, default=str))
     return exit_code(out)
