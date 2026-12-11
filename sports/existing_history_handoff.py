@@ -48,7 +48,8 @@ RULES (Codex + owner, 2026-12-11)
   meaning) and availability is history_handoff_games.imported_at, applied by EVERY as-of reader of the game store
   through sports/games/imported.py (factors.LeagueData, player_context via LeagueData, line_vs_usual.GameStore
   player_rows / played / game, game_books.refresh / recent_matchup, collect's expected-points trained_through).
-  Times are compared as parsed UTC instants. Scope: games.db for cards / factors only; model/fwd/history.db and the
+  imported_at is stamped after the write lock is held, rounded up past the commit. Game start / fetched_at / ended_at
+  must be the store's own UTC form (readers compare them as text). Times are compared as parsed UTC instants. Scope: games.db for cards / factors only; model/fwd/history.db and the
   canonical NBA/NFL stores are separate and NOT refreshed by this handoff.
   Verification before any write: packet sha256, exact wire schema, bounded decompression, per row re-derivation
   (canonical: from_dict + validate, identity(), content_hash(), record_id, index columns, competition / event prefix,
@@ -111,6 +112,7 @@ GAME_SOURCES = frozenset({"full", "none"})
 DERIVED_COLS = ("league", "event_id", "level", "entity_id", "team_id", "stats", "version")
 _ID = re.compile(r"[0-9A-Za-z_.-]{1,40}")
 _PACKET_ID = re.compile(r"[0-9a-f]{64}")
+_ZTIME = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ")    # the game store's own format (store.iso), all 2,151 real games
 
 
 def on():
@@ -323,6 +325,10 @@ def check_game(bundle, league, now):
     _utc(game["start"], now)
     _utc(game["fetched_at"], now)
     _utc(game["ended_at"], now, required=False)
+    for k in ("start", "fetched_at", "ended_at"):
+        # readers compare these columns as text: only the store's exact UTC form keeps text order = time order
+        if game[k] is not None and not _ZTIME.fullmatch(game[k]):
+            raise ValueError("game timestamp not in the store's UTC form")
     for name, cols, key in (("teams", TEAM, (2,)), ("players", PLAYER, (2,)), ("plays", PLAY, (2,)),
                             ("derived", DERIVED_COLS, (2, 3))):
         rows = bundle[name]
@@ -525,6 +531,16 @@ def _imported_at(now):
     return now.astimezone(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
 
 
+def _stamp(fixed):
+    """Import availability, taken AFTER the write lock is held: a fixed time (tests / rehearsal clock) as given, else
+    the wall clock rounded UP to the next whole second plus one second, so the stamp is never earlier than the commit
+    (a forecast made before the commit can never be replayed as having seen these rows)."""
+    if fixed is not None:
+        return _imported_at(fixed)
+    t = datetime.now(timezone.utc)
+    return _imported_at(t.replace(microsecond=0) + timedelta(seconds=2 if t.microsecond else 1))
+
+
 # ------------------------------------------------------------------------------------------- apply: canonical
 def _expansion_root():
     from . import expansion_board
@@ -561,8 +577,7 @@ def _split(content_hash):
 def apply_canonical(packet, packet_id, expansion_root=None, now=None):
     """-> receipt dict (state applied | held). Raises Capacity / sqlite3 errors (packet stays queued)."""
     from . import store
-    now = now or datetime.now(timezone.utc)
-    imported_at = _imported_at(now)
+    fixed, now = now, now or datetime.now(timezone.utc)
     sport, comp = packet["sport"], packet["store"]
     rows = [check_canonical(r, sport, comp, now)[0] for r in packet["records"]]
     path = canonical_target(sport, comp, expansion_root)
@@ -573,6 +588,7 @@ def apply_canonical(packet, packet_id, expansion_root=None, now=None):
         g.sort(key=lambda r: r["revision"])
     with closing(store.connect(path)) as con:
         con.execute("BEGIN IMMEDIATE")
+        imported_at = _stamp(fixed)
         try:
             con.execute(LEDGER_PACKETS)
             con.execute(LEDGER_RECORDS)
@@ -656,8 +672,7 @@ def _check_game_schema(con):
 
 def apply_games(packet, packet_id, path=None, now=None):
     GAME, TEAM, PLAYER, PLAY, PACK = _cols()
-    now = now or datetime.now(timezone.utc)
-    imported_at = _imported_at(now)
+    fixed, now = now, now or datetime.now(timezone.utc)
     league = packet["sport"]
     bundles = []
     for b in packet["records"]:
@@ -671,6 +686,7 @@ def apply_games(packet, packet_id, path=None, now=None):
         con.execute("PRAGMA busy_timeout=30000")
         _check_game_schema(con)
         con.execute("BEGIN IMMEDIATE")
+        imported_at = _stamp(fixed)
         try:
             con.execute(LEDGER_PACKETS)
             con.execute(LEDGER_GAMES)

@@ -498,6 +498,84 @@ def test_game_books_matchup_waits_for_import_time(tmp_path, nba_game, monkeypatc
     assert game_books.recent_matchup([row], quote, "2025-11-01T03:00:00+02:00", "nba")
 
 
+@pytest.mark.parametrize("handed_off", [True, False])
+def test_expected_points_stamp_waits_for_import_time(tmp_path, monkeypatch, handed_off):
+    """collect.rederive(refit_ep): trained_through (the gate factors applies to EPA factors) is no earlier than the
+    import time of a handed-off training game; without a ledger it is the source end time, as before."""
+    from sports.games import derive
+    g = espn_game.parse(fixture("games/espn_summary_nfl_401872996.json"), "nfl", "football",
+                        core_plays=fixture("games/espn_core_plays_nfl_401872996.json"), venue={"indoor": False},
+                        now_iso="2025-12-01T00:00:00Z")
+    (tmp_path / "gh").mkdir()
+    (tmp_path / "prod").mkdir()
+    for root in (("gh",) if handed_off else ("prod",)):
+        db = gstore.connect(tmp_path / root / "games.db")
+        gstore.save_game(db, g)
+        db.close()
+    if handed_off:
+        gstore.connect(tmp_path / "prod" / "games.db").close()
+        assert Harness(tmp_path).upload(tmp_path / "gh", "nfl")["packets"] == 1
+    monkeypatch.setattr(derive, "EP_FILE", tmp_path / "ep.json")
+    db = gstore.connect(tmp_path / "prod" / "games.db")
+    season = g["game"]["season"]
+    collect.rederive(db, "nfl", refit_ep=True, train_seasons=[season], progress=lambda *a: None)
+    db.close()
+    stamp = json.loads((tmp_path / "ep.json").read_text())["trained_through"]
+    assert stamp == (IMPORTED if handed_off else g["game"]["ended_at"] or g["game"]["start"])
+
+
+def test_game_timestamps_must_be_the_store_utc_form(tmp_path, nba_game):
+    """Readers compare start / fetched_at as text: an offset form (+02:00) is refused before any write."""
+    for k, v in (("start", "2025-10-23T01:00:00+02:00"), ("fetched_at", "2026-10-23T22:00:00.5Z"),
+                 ("ended_at", "2025-10-23T01:42:40+00:00")):
+        bad = copy.deepcopy(nba_game)
+        bad["game"][k] = v
+        (tmp_path / k).mkdir()
+        gdb(tmp_path / k / "games.db", [bad])
+        con = sqlite3.connect(tmp_path / k / "games.db")
+        con.row_factory = sqlite3.Row
+        bundle = hh.game_bundle(con, "nba", "401809234")
+        con.close()
+        with pytest.raises(ValueError, match="UTC form"):
+            hh.check_game(bundle, "nba", NOW)
+
+
+def test_import_time_is_stamped_after_the_write_lock_and_never_before_commit(tmp_path, nba_game):
+    """A packet that waits for the write lock is stamped after it gets the lock (rounded up), so no forecast made
+    before the rows were committed can be replayed as having seen them."""
+    import threading
+    import time as _time
+    (tmp_path / "gh").mkdir()
+    (tmp_path / "prod").mkdir()
+    gdb(tmp_path / "gh" / "games.db", [nba_game])
+    prod = gdb(tmp_path / "prod" / "games.db")
+    con = sqlite3.connect(tmp_path / "gh" / "games.db")
+    con.row_factory = sqlite3.Row
+    body = hh.pack("games", "nba", "nba", [hh.game_bundle(con, "nba", "401809234")])
+    con.close()
+    packet = hh.decode(body)
+    holder = sqlite3.connect(prod, timeout=30, check_same_thread=False)
+    holder.execute("BEGIN IMMEDIATE")
+    released = {}
+
+    def release():
+        _time.sleep(1.5)
+        released["at"] = datetime.now(timezone.utc)
+        holder.rollback()
+    th = threading.Thread(target=release)
+    th.start()
+    receipt = hh.apply_games(packet, body["id"], path=prod)                  # waits for the lock, real clock
+    th.join()
+    holder.close()
+    done = datetime.now(timezone.utc)
+    assert receipt["state"] == "applied" and receipt["added"] == 1
+    con = sqlite3.connect(prod)
+    stamp = datetime.fromisoformat(con.execute("SELECT imported_at FROM history_handoff_games").fetchone()[0]
+                                   .replace("Z", "+00:00"))
+    con.close()
+    assert stamp > released["at"] and stamp >= done.replace(microsecond=0)  # never earlier than the commit
+
+
 def test_games_fetched_at_compares_instants_not_offset_text(tmp_path, nba_game):
     """Codex review 3: production read at 2026-10-24T00:30+03:00 (= 21:30Z) is OLDER than the artifact's 22:00Z read,
     so a differing production game is a conflict (held), not 'superseded' as a text comparison would say."""
