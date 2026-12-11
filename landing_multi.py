@@ -15,7 +15,10 @@ ready() says so. Everything it names is read from the product's own lists, never
 - device pictures: web/landing/multi-*.webp, three real member screens (the NBA board at 1120 px and 390 px, one NBA player card at
   820 px) rendered by the member app from its own answers saved read-only on 2026-12-11 01:53 UTC, every row from OKC at PHX
   (tip 02:00 UTC, "screens" in the examples file; played_by is past it). Removed from the pictures, nothing added: stake labels,
-  the Public Record tab, the long edge note, team marks, two market names the landing never prints. Hash-pinned in
+  the Public Record tab, the long edge note, team marks, two market names the landing never prints.
+  The phone plays a tour of the app (web/landing/multi-tour-*.webp, 2026-12-11): the app bar and bottom tabs stay, the NBA, NFL
+  (MIN at NE, saved 23:52 UTC before the 01:15 kickoff) and CS2 (LAG vs Voca, 02:00) boards and Alex Caruso's card with four of
+  its tabs move between them, driven by landing-multi.js; same removals plus every line naming a landing-banned word. Hash-pinned in
   tests/test_landing_multi.py.
 Display only: nothing here is read by the grader, forecasts or settlement. No board, feed or database read: the request path
 returns the bytes landing_v3.page() keeps."""
