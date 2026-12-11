@@ -1,0 +1,29 @@
+name: Schedule keeper
+# GitHub has never fired a `schedule` event in this repo. This job starts
+# hardrock-collector (every 5 min) and sport-history-backfill (hourly) only
+# when they are due, counting runs started any other way. It chains itself
+# before the 6 h job limit. The cron below just restarts the chain if
+# GitHub's scheduler ever starts working.
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '41 */6 * * *'
+permissions:
+  contents: read
+  actions: write
+concurrency:
+  group: schedule-keeper
+  cancel-in-progress: false
+jobs:
+  keep:
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Dispatch due workflows, then chain the next keeper
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python scripts/schedule_keeper.py
