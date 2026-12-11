@@ -146,3 +146,25 @@ def test_cal_run_exports_only_and_never_runs_the_release_check(monkeypatch, tmp_
     assert not any("gradecore" in c or "dota-release" in c for c in seen)
     assert seen[1][-1] == str(dcr.legs_path()) and dcr._S["result"] == "ok"
     assert dcr.saved()["state"] == "not_run"                                          # the fake run wrote nothing
+
+
+def test_protocol_file_is_the_registered_one():
+    assert dc.protocol_sha256() == dc.PROTOCOL_SHA256
+
+
+def test_end_to_end_rows_file_to_legs_file_to_report(tmp_path):
+    import dota_cal_export
+    rows = synthetic(330, seed=11)
+    src = tmp_path / "rows.jsonl"
+    src.write_text("\n".join(json.dumps(r) for r in rows), encoding="utf-8")
+    legs = tmp_path / "legs.json"
+    assert dota_cal_export.main(["--rows", str(src), "--out", str(legs)]) == 0
+    rep = tmp_path / "report.json"
+    after = (T0 + timedelta(hours=3 * 300)).isoformat()
+    assert dc.main(["--legs", str(legs), "--out", str(rep), "--after", after]) == 0
+    doc = json.loads(rep.read_text(encoding="utf-8"))
+    assert doc["digest"] == dc.digest(doc) and doc["split"]["held_out"] == 300 and doc["split"]["development"] == 30
+    assert doc["candidates"]["K0"]["after"]["pooled"]["n"] == 30
+    assert {"two_sided", "one_sided", "two_sided|over"} <= set(doc["candidates"]["K0"]["held_out"])
+    with pytest.raises(SystemExit):
+        dc.main(["--legs", str(legs), "--out", str(rep)])                          # never overwritten

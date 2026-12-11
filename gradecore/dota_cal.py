@@ -28,8 +28,12 @@ CLIP = 1e-3
 A_RANGE, B_RANGE = (-2.0, 2.0), (0.0, 1.5)
 
 
+PROTOCOL_SHA256 = "b12cbd4bdbdd3d11366ccf78f6d063276ca36ba4b1e2a752ab9bf580692cc93c"      # CAL_PROTOCOL_1211.md as registered (amendment 1), LF line endings
+
+
 def protocol_sha256():
-    return hashlib.sha256(PROTOCOL_FILE.read_bytes()).hexdigest()
+    """sha256 of the protocol file with LF line endings (a CRLF checkout hashes the same)."""
+    return hashlib.sha256(PROTOCOL_FILE.read_bytes().replace(b"\r\n", b"\n")).hexdigest()
 
 
 # ------------------------------------------------------------------------------------------------ calibrators
@@ -191,6 +195,10 @@ def _breakdown(legs):
     out = {"pooled": _summary(legs)}
     for side in ("over", "under"):
         out[side] = _summary([x for x in legs if x.get("side") == side])
+    for kind, test in (("two_sided", lambda x: len(dota_release._sides(x)) == 2), ("one_sided", lambda x: len(dota_release._sides(x)) == 1)):
+        out[kind] = _summary([x for x in legs if test(x)])
+        for side in ("over", "under"):
+            out[f"{kind}|{side}"] = _summary([x for x in legs if test(x) and x.get("side") == side])
     for plat in sorted({x["platform"] for x in legs}):
         out["platform:" + plat] = _summary([x for x in legs if x["platform"] == plat])
         for side in ("over", "under"):
@@ -236,7 +244,9 @@ def evaluate(legs, cohort, generated_at, after=None):
     passed = bool(chosen) and len(held_ids) >= HELD_OUT and len(rules) == 4 and all(r["pass"] for r in rules)
     tr = [x for x in legs if _over_outcome(x) is not None and x.get("p_over_decided") is not None]
     final = fit(chosen, [x["p_over_decided"] for x in tr], [_over_outcome(x) for x in tr]) if chosen else None
-    doc = {"schema": SCHEMA, "protocol": PROTOCOL, "protocol_sha256": protocol_sha256(), "method": METHOD,
+    if protocol_sha256() != PROTOCOL_SHA256:
+        raise ValueError("CAL_PROTOCOL_1211.md differs from the registered protocol")
+    doc = {"schema": SCHEMA, "protocol": PROTOCOL, "protocol_sha256": PROTOCOL_SHA256, "method": METHOD,
            "kind": "walkforward", "generated_at": generated_at,
            "cohort": {"base": cohort, "id": f"{cohort}+cal-dota-1"},
            "note": "Walk-forward historical evidence on legs DOTA-REL-1 look 1 already scored: not untouched, never a "
