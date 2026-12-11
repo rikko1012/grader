@@ -457,6 +457,7 @@ h3{font-size:30px;line-height:1.2;font-weight:600;letter-spacing:-.02em;text-wra
 .foot .rg{flex:1;text-align:center}
 .foot nav{display:flex;gap:24px;flex:none}
 .foot nav a{display:inline-flex;align-items:center;min-height:44px;color:var(--color-text-link)}
+.foot .legal a{display:inline-flex;align-items:center;min-height:44px;color:var(--color-text-link)}
 
 /* sticky bar: phones only */
 .dock{display:none}

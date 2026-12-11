@@ -558,7 +558,7 @@ def ingest_league(con, league, sources=SOURCES):
     return out
 
 
-def _ingest_books(con, lg, resolver=None, resolver_for=None, tiers=None, probe=True):
+def _ingest_books(con, lg, resolver=None, resolver_for=None, tiers=None, probe=True, budget=None, until=None):
     """FanDuel / BetRivers / OddsPapi through the books worker; every successful game read also becomes sc-1 offers.
     resolver: built by the ingest cycle; resolver_for(league): the books job's lazy one (_BookResolvers). tiers /
     probe: books.worker.run_once (the books job reads the pair tier of every league first)."""
@@ -567,7 +567,8 @@ def _ingest_books(con, lg, resolver=None, resolver_for=None, tiers=None, probe=T
         bdb = book_store.connect()
         try:
             sink = bridge.sink(con, resolver_for or (lambda league: resolver))
-            res = book_worker.run_once(bdb, (lg["key"],), sink=sink, tiers=tiers, probe=probe)
+            res = book_worker.run_once(bdb, (lg["key"],), sink=sink, tiers=tiers, probe=probe, budget=budget,
+                                       until=until)
             res["sc1_offers"] = sink.totals
             return res
         except Exception as e:                          # noqa: BLE001 - one source never stops the cycle
@@ -576,7 +577,7 @@ def _ingest_books(con, lg, resolver=None, resolver_for=None, tiers=None, probe=T
             bdb.close()
 
 
-def books_league(con, league, now=None, tiers=None, resolvers=None, probe=True):
+def books_league(con, league, now=None, tiers=None, resolvers=None, probe=True, budget=None, until=None):
     """The books job for one league (scheduler "books"): exits at once - no provider request, no ESPN read, no canonical
     write - unless books.worker.pending says a game list, a game on the direct ladder or a probe is due. Otherwise
     books.worker.run_once with the sc-1 sink (only `tiers` when given); the canonical resolver (ESPN events / rosters
@@ -595,7 +596,8 @@ def books_league(con, league, now=None, tiers=None, resolvers=None, probe=True):
     observed_at = now_utc()
     out = {"league": league, "due": True, "observed_at": observed_at}
     resolvers = resolvers or _BookResolvers(con, observed_at)
-    out["books"] = _ingest_books(con, lg, resolver_for=resolvers.bind(league, out), tiers=tiers, probe=probe)
+    out["books"] = _ingest_books(con, lg, resolver_for=resolvers.bind(league, out), tiers=tiers, probe=probe,
+                                 budget=budget, until=until)
     out["resolver_built"] = "espn_events" in out
     return out
 
@@ -642,10 +644,16 @@ def cmd_books(a, con):
     arbfresh-1130 review: two passes over the leagues - first the pair tier (FanDuel / BetRivers, the only arbitrage
     legs) of EVERY league, then the other books (Bovada / OddsPapi, the AU books) in reverse league order, so the last
     league's resolver is reused. Before, NBA's Bovada and Unibet AU reads all ran before NFL's first FanDuel read. The
-    same games are read on the same ladder - only the order changes."""
+    same games are read on the same ladder - only the order changes.
+
+    booksfix-1210: the whole job runs on one wall-clock budget (books.worker.RUN_BUDGET_S, default 240 s; the scheduler
+    kills it at 600 s). Each league x pass gets an even share of the time left (unused time rolls forward); a provider /
+    league that runs out of time stops at a game boundary - everything read so far is already stored - and is listed in
+    out["time"]["skipped"]; its games stay due for the next run (every minute). The job then exits 0."""
     from .books import worker as book_worker
     flags.require("SPORTS_INGEST")
     out = {}
+    budget = book_worker.TimeBudget()
     resolvers = _BookResolvers(con, now_utc())
     leagues = list(a.leagues)
     if os.environ.get("SPORTS_HARDROCK_RELAY") == "1" and "nfl" in leagues:
@@ -655,27 +663,41 @@ def cmd_books(a, con):
             out["hardrock_relay"] = books_league(con, "nfl", tiers=(-1,), resolvers=resolvers, probe=False)
         except Exception as e:
             out["hardrock_relay"] = {"state": "failed", "error": f"{type(e).__name__}: {str(e)[:200]}"}
-    for phase, order in (("pair", leagues), ("other", leagues[::-1])):
+    plan = [(phase, lg) for phase, order in (("pair", leagues), ("other", leagues[::-1])) for lg in order]
+    for i, (phase, lg) in enumerate(plan):
         tiers = (book_worker.PAIR_TIER,) if phase == "pair" else book_worker.OTHER_TIERS
-        for lg in order:
-            prev = out.get(lg)
-            if prev is not None and (prev.get("state") == "failed" or not prev.get("due")):
-                continue                                # paused / nothing due in the pair pass: not re-checked
-            try:
-                r = books_league(con, lg, tiers=tiers, resolvers=resolvers, probe=phase == "other")
-            except BudgetExceeded as e:
-                r = {"state": "failed", "error": str(e)}
-            except Exception as e:                      # noqa: BLE001 - one league never stops the other
-                r = {"state": "failed", "error": f"{type(e).__name__}: {str(e)[:200]}"}
+        prev = out.get(lg)
+        if prev is not None and (prev.get("state") == "failed" or
+                                 (not prev.get("due") and prev.get("state") != "skipped")):
+            continue                                # paused / nothing due in the pair pass: not re-checked
+        if budget.over():                           # no time left: not started (its games stay due)
+            names = sorted(n for n, pv in book_worker.providers.PROVIDERS.items()
+                           if book_worker._tier(n) in tiers and pv.configured()[0])
+            for n in names:
+                budget.skip(n, lg, "run time budget")
+            r = {"league": lg, "state": "skipped", "reason": "run time budget", "providers": names}
             if prev is None:
                 out[lg] = r
             else:
-                prev["books_other"] = r.get("books", r)
-                prev["resolver_built"] = bool(prev.get("resolver_built") or r.get("resolver_built"))
-                for k in ("espn_events", "espn_rosters"):
-                    if k in r and k not in prev:
-                        prev[k] = r[k]
+                prev["books_other"] = r
+            continue
+        try:
+            r = books_league(con, lg, tiers=tiers, resolvers=resolvers, probe=phase == "other", budget=budget,
+                             until=budget.share(1, len(plan) - i))
+        except BudgetExceeded as e:
+            r = {"state": "failed", "error": str(e)}
+        except Exception as e:                      # noqa: BLE001 - one league never stops the other
+            r = {"state": "failed", "error": f"{type(e).__name__}: {str(e)[:200]}"}
+        if prev is None:
+            out[lg] = r
+        else:
+            prev["books_other"] = r.get("books", r)
+            prev["resolver_built"] = bool(prev.get("resolver_built") or r.get("resolver_built"))
+            for k in ("espn_events", "espn_rosters"):
+                if k in r and k not in prev:
+                    prev[k] = r[k]
     out["resolver_builds"] = resolvers.builds
+    out["time"] = budget.report()
     out["rss_mb"] = rss_mb()
     _print(out)
     if a.leagues and all("ingestion paused" in str((out.get(lg) or {}).get("error") or "") for lg in a.leagues):

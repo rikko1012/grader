@@ -191,6 +191,9 @@ def _r9_full(monkeypatch, lane, sample):
     snap = FIX[sample]
     clock = [snap["t"]]
     _env(monkeypatch, lane)
+    # sched-launch-1210: these are the recorded 2026-12-04 queues on THAT job table (collectors in a heavy slot, 540 MB):
+    # replayed with the launch rules off, as recorded (tests/test_sched_launch_1210 covers the launch table)
+    monkeypatch.setenv("SPORTS_SCHED_LAUNCH_1210", "0")
     _patch(monkeypatch)
     sch = scheduler.Scheduler(jobs=scheduler.default_jobs(), now=lambda: clock[0])
     enabled = {n for n in sch.specs if scheduler.JOBS[n]["enabled"]}

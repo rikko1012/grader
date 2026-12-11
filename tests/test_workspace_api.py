@@ -1694,9 +1694,12 @@ def test_model_hash_files_are_untouched():
     # rf-1205 (2026-12-05, owner: "next1me is now rifler and leen is now awper"; MODEL_VERSIONS.md): roles.py carries exactly
     # the recorded edits (tests/role_fix_1205_frozen_edits.json: role_fix, rr-1205 week_role / changed_role, their calls) - with them it equals the baseline
     rf1205 = json.loads((ROOT / "tests" / "role_fix_1205_frozen_edits.json").read_text(encoding="utf-8"))
-    strict = [f for f in files if f not in ("cs2_scout.py", "bo3.py", "roles.py")]
+    # n0-resume-1210 (2026-12-10 launch blocker, MODEL_VERSIONS.md): perf_live.py carries exactly the recorded edits
+    # (tests/n0_resume_1210_frozen_edits.json: CS2_N0_RESUME_1210 carry, named refusals, durable guard baseline)
+    n01210 = json.loads((ROOT / "tests" / "n0_resume_1210_frozen_edits.json").read_text(encoding="utf-8"))
+    strict = [f for f in files if f not in ("cs2_scout.py", "bo3.py", "roles.py", "perf_live.py")]
     assert subprocess.run(["git", "diff", "--exit-code", "--quiet", "4877218", "--", *strict], cwd=ROOT).returncode == 0
-    for name, edits in (("cs2_scout.py", hltv1205), ("bo3.py", hltv1205), ("roles.py", rf1205)):
+    for name, edits in (("cs2_scout.py", hltv1205), ("bo3.py", hltv1205), ("roles.py", rf1205), ("perf_live.py", n01210)):
         base = subprocess.run(["git", "show", f"4877218:{name}"], cwd=ROOT, capture_output=True, text=True, encoding="utf-8",
                               check=True).stdout
         for old_, new_ in edits[name]:
@@ -1747,6 +1750,9 @@ def test_model_hash_files_are_untouched():
         assert baseline_picklog.count(old) == 1
         baseline_picklog = baseline_picklog.replace(old, new)
     for old, new in hltv1205["picklog.py"]:        # hltv-only-1205: CS2_SOURCE switch, legacy-row adoption, HLTV settle
+        assert baseline_picklog.count(old) == 1
+        baseline_picklog = baseline_picklog.replace(old, new)
+    for old, new in n01210["picklog.py"]:          # n0-resume-1210: CS2_N0_RESUME_1210 hashed into the tag when on
         assert baseline_picklog.count(old) == 1
         baseline_picklog = baseline_picklog.replace(old, new)
     vm2_pick_row = ('try:\n    import vm2\n    row["_vm2"] = vm2.inputs_of(res, g, gi, match_id=(row.get("_vm1") or {}).get("match_id"))\n'

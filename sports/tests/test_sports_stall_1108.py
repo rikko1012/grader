@@ -51,6 +51,7 @@ def six_hours():
 # ---------------------------------------------------------------------------------------------- the incident itself
 def test_the_old_rules_reproduce_the_stall(monkeypatch):
     """Lights blocked by a waiting exclusive job (the pre-fix _beside) and no drain: the live picture after 72 min."""
+    monkeypatch.setenv("SPORTS_SCHED_LAUNCH_1210", "0")     # c31637d's table and rules: no sched-launch-1210 either
     monkeypatch.setattr(scheduler.Scheduler, "_beside", staticmethod(lambda spec: bool(spec.get("beside_exclusive"))))
 
     def c31637d(J):                                         # the job table as deployed
@@ -87,7 +88,10 @@ def test_picks_ingest_and_every_light_job_wait_minutes_not_an_hour(six_hours):
 def test_model_forward_starts_within_its_drain_bound(six_hours):
     r = six_hours
     drain, longest_heavy = 600, max(sim.RUN_S["ingest-nfl"], 600 + sim.LEDGER_S)   # + the slowest job to drain
-    assert r["waits"]["model-forward"] <= drain + longest_heavy + 120, r["waits"]["model-forward"]
+    # sched-launch-1210 (intended): a collector / board build waiting LAUNCH_HOLD_MAX_S behind the drain starts once -
+    # the drain may last that much longer (measured 1,626 s, bound 1,820; flag off 947 s, bound 1,520 unchanged)
+    hold = scheduler.LAUNCH_HOLD_MAX_S if scheduler.launch_1210_on() else 0
+    assert r["waits"]["model-forward"] <= drain + longest_heavy + 120 + hold, r["waits"]["model-forward"]
     assert len(r["starts"]["model-forward"]) >= 7                           # every_s 1800: ~every 42 min
     iv = _intervals(r)
     for other in r["specs"]:                                                # still alone among the non-light jobs
@@ -117,7 +121,9 @@ def test_nothing_starves_and_the_earlier_fixes_hold(six_hours):
     for n in ("sheets", "results-public", "mapping-audit", "archive", "history", "player-context", "grades-daily"):
         assert r["waits"][n] <= 100 * 60, (n, r["waits"][n])               # bounded (live: 0 starts / 4 h)
     # heavy-1118: prebuilt every 600 s (was 45 s): ~18-36 runs in 6 h; at 45 s this replay gave 25+
-    assert len(r["starts"]["prebuilt"]) >= 18
+    # sched-launch-1210 (intended): prebuilt is maintenance with the flag on (unread: SPORTS_UI off) - 16 runs measured,
+    # at least one every 50 min (the gap pin below)
+    assert len(r["starts"]["prebuilt"]) >= (7 if scheduler.launch_1210_on() else 18)
     assert "--skip-results" in r["specs"]["sheets"]["argv"]
     assert r["specs"]["settle"]["then"] == ("settle-post",) and "--no-post" in r["specs"]["settle"]["argv"]
 
@@ -154,13 +160,22 @@ def test_board_builds_and_prebuilt_keep_c31637d_gaps_and_collectors_are_bounded(
     sc, r = replay
     for n, base in C31637D_GAP[sc].items():
         assert r["max_gap"][n] <= (base + 1.0) * 60, (sc, n, r["max_gap"][n] / 60, base)
-    assert r["max_gap"]["prebuilt"] <= PREBUILT_GAP[sc] * 60, (sc, r["max_gap"]["prebuilt"] / 60)
+    # sched-launch-1210 (intended): prebuilt feeds only the /sports slips page (SPORTS_UI off; live ops hits 0 / misses
+    # 0), so it lost its member urgency - measured 47.6 min on both tables; flag off keeps the c31637d bound
+    pb = 50.0 if scheduler.launch_1210_on() else PREBUILT_GAP[sc]
+    assert r["max_gap"]["prebuilt"] <= pb * 60, (sc, r["max_gap"]["prebuilt"] / 60)
     for n in ("ui-snapshots-nba", "ui-snapshots-nfl"):
         assert len(r["starts"][n]) >= (25 if sc == "ok" else 20), (sc, n)
     for n in ("ingest-nba", "ingest-nfl"):
-        assert r["max_gap"][n] <= COLLECTOR_GAP[sc] * 60, (sc, n, r["max_gap"][n] / 60)
+        # sched-launch-1210: +1 min with the flag on - on this table (no budget env, 360 s collector runs) the light
+        # reserve beside a slotless collector costs ingest-nfl: 25.3 -> 34.1 min longest gap (ok), 46.4 -> 37.8 (long)
+        cg = COLLECTOR_GAP[sc] + (1.0 if scheduler.launch_1210_on() else 0.0)
+        assert r["max_gap"][n] <= cg * 60, (sc, n, r["max_gap"][n] / 60)
     assert len(r["starts"]["model-forward"]) >= 7                           # c31637d: 4 in 6 h
-    assert r["waits"]["model-forward"] <= (20 if sc == "ok" else 32) * 60, r["waits"]["model-forward"]
+    # sched-launch-1210 (intended): + one bounded pass - LAUNCH_HOLD_MAX_S + the longest passer (ingest-nfl 360 s here);
+    # measured 27.1 / 37.1 min, bound 31 / 43 (flag off 15.8 / 27.4, bound 20 / 32 unchanged)
+    extra = (scheduler.LAUNCH_HOLD_MAX_S + sim.RUN_S["ingest-nfl"]) if scheduler.launch_1210_on() else 0
+    assert r["waits"]["model-forward"] <= (20 if sc == "ok" else 32) * 60 + extra, r["waits"]["model-forward"]
     assert r["reserved_ok"] and r["heavy_ok"]
 
 

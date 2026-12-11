@@ -499,7 +499,9 @@ def test_heavy_maintenance_jobs_declare_locks_and_get_a_slot_beside_back_to_back
     for n in ("mapping-audit", "archive", "archive-verify"):
         assert pair(J[n], J["ui-snapshots-nba"]) and pair(J[n], J["ui-snapshots-nfl"]) and pair(J[n], J["sheets"])
     for writer in ("ingest-nba", "ingest-nfl", "ingest-kalshi", "settle", "history"):
-        assert not pair(J["archive"], J[writer]) and not pair(J["archive-verify"], J[writer])   # store writers
+        assert not pair(J["archive"], J[writer])                                             # store writers
+        # sched-launch-1210: archive-verify only reads the store + one short UPDATE: off "canonical" with the flag on
+        assert pair(J["archive-verify"], J[writer]) == scheduler.launch_1210_on()
     assert not pair(J["archive"], J["archive-verify"])
     assert not pair(J["results-ledger"], J["results-public"])   # settlepost-1120: the ledger left settle-post
 

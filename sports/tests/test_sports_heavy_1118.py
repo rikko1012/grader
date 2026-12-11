@@ -32,6 +32,15 @@ from sports import picks, scheduler, web
 from sports.tests import sched_sim as sim
 
 BOUND_MIN = 45                         # archive / settle-post first start after a deploy (replays: 30-41 min)
+# sched-launch-1210 (default on, intended cost): the pick'em collectors and board builds go ahead of maintenance and pass a
+# waiting model-forward once after 300 s, so the drains last longer and these two admin jobs start later after a deploy:
+# archive 43-51 min, settle-post 37-101 min on these replays (settle-post yields to settle and waits out the drains; it
+# writes the model scorecards, nothing members see). Flag off: BOUND_MIN as before.
+BOUND_LAUNCH = {"archive": 55, "settle-post": 105}
+
+
+def _bound(name):
+    return BOUND_LAUNCH.get(name, BOUND_MIN) if scheduler.launch_1210_on() else BOUND_MIN
 NAMED = ("archive", "settle-post", "history", "player-context", "ingest-kalshi", "archive-verify")
 LONG_RUN_S = {"settle-post": 900, "grades-daily": 1200, "archive": 1500}
 
@@ -63,7 +72,7 @@ def nov9(request):
 def test_archive_and_settle_post_start_within_the_bound_after_boot_on_live_run_times(live):
     for n in ("archive", "settle-post"):
         f = _first_min(live, n)
-        assert f is not None and f <= BOUND_MIN, (n, f)                  # c7e7114: archive 84 min, settle-post 39
+        assert f is not None and f <= _bound(n), (n, f)                  # c7e7114: archive 84 min, settle-post 39
     for n in NAMED:                                                      # the rest still bounded (1-h rule + turn)
         f = _first_min(live, n)
         assert f is not None and f <= 120, (n, f)
@@ -75,14 +84,14 @@ def test_the_bound_holds_over_jitter_seeds(seed):
     r = _live(hours=1.5, seed=seed)
     for n in ("archive", "settle-post"):
         f = _first_min(r, n)
-        assert f is not None and f <= BOUND_MIN, (seed, n, f)
+        assert f is not None and f <= _bound(n), (seed, n, f)
 
 
 def test_the_bound_holds_on_the_nov9_replays(nov9):
     sc, r = nov9
     for n in ("archive", "settle-post"):
         f = _first_min(r, n)
-        assert f is not None and f <= BOUND_MIN, (sc, n, f)              # c7e7114 (prebuilt 59 s): archive 76-81
+        assert f is not None and f <= _bound(n), (sc, n, f)              # c7e7114 (prebuilt 59 s): archive 76-81
     assert r["reserved_ok"] and r["heavy_ok"]
 
 
@@ -94,7 +103,9 @@ def test_member_facing_jobs_keep_running_on_live_run_times(live):
     for n, starts, gap in (("ui-snapshots-nba", 11, 38), ("ui-snapshots-nfl", 14, 32)):
         assert len(r["starts"][n]) >= starts, n
         assert r["max_gap"][n] <= gap * 60, (n, r["max_gap"][n] / 60)
-    for n, gap in (("ingest-nba", 46), ("ingest-nfl", 46), ("settle", 50), ("model-forward", 50)):
+    # sched-launch-1210 (intended): model-forward + LAUNCH_HOLD_MAX_S (one bounded pass; measured 49.4-51.0 min)
+    mf_gap = 50 + (scheduler.LAUNCH_HOLD_MAX_S / 60 if scheduler.launch_1210_on() else 0)
+    for n, gap in (("ingest-nba", 46), ("ingest-nfl", 46), ("settle", 50), ("model-forward", mf_gap)):
         assert r["max_gap"][n] <= gap * 60, (n, r["max_gap"][n] / 60)
     for n in ("picks-ingest", "slips-ingest", "picks-settle", "slips-settle", "pregame-news", "books"):
         assert r["waits"][n] <= 6 * 60, (n, r["waits"][n])
@@ -109,7 +120,9 @@ def test_prebuilt_cadence_and_the_slip_pool_age_fit_the_line_rule(monkeypatch):
     assert J["prebuilt"]["every_s"] == refresh_s == 600
     live_run = max(sim.LIVE_1118_RUN_S["prebuilt"], 419.0)               # ops: 362.6 / 419.0 s
     assert J["prebuilt"]["every_s"] + live_run <= max_age_s < picks.STALE_S
-    assert J["prebuilt"]["urgent_after_s"] == 300 and J["prebuilt"]["cap_mb"] == 288      # unchanged
+    assert J["prebuilt"]["cap_mb"] == 288                                                 # unchanged
+    # sched-launch-1210: prebuilt (unread, SPORTS_UI off) has no member urgency with the flag on
+    assert J["prebuilt"].get("urgent_after_s") == (None if scheduler.launch_1210_on() else 300)
 
 
 # no replay test of prebuilt's slot share: on the live replay c7e7114 already starts it only 11 times in 4 h (min gap

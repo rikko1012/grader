@@ -55,6 +55,9 @@ ICONS = {"/favicon.ico": ("favicon.ico", "image/x-icon"), "/apple-touch-icon.png
          "/apple-touch-icon-precomposed.png": ("apple-touch-icon.png", "image/png"),
          "/icon-192.png": ("icon-192.png", "image/png"), "/icon-512.png": ("icon-512.png", "image/png")}
 TEXT_ROUTES = ("/robots.txt", "/sitemap.xml", "/site.webmanifest")
+# legal-1210: the legal pages (legal.py serves them on every host, with or without this module) and the day their copy last changed
+LEGAL_PATHS = ("/terms", "/privacy", "/contact")
+LEGAL_DATE = "2026-12-10"
 
 # Each sport page's own words. Facts only: the markets and card lines come from landing_v3.PRO_SPORTS (read off the member boards);
 # no number, no result, no claim. Wording rules: "model estimate", "letter grade or Lean", none of the landing's banned words.
@@ -164,7 +167,8 @@ def sport_for(path):
 
 def public_paths():
     """Paths that are public pages by path alone (the landing at '/' is marked by its send site: '/' is also the member board)."""
-    return {SPORT_PATHS[s] for s in sports()} | ({"/reviews"} if _reviews_on() else set())
+    return ({SPORT_PATHS[s] for s in sports()} | ({"/reviews"} if _reviews_on() else set())
+            | set(LEGAL_PATHS))                     # legal-1210: /terms /privacy /contact are always public pages
 
 
 def _reviews_on():
@@ -260,11 +264,13 @@ def robots_txt():
 
 
 def sitemap_urls():
-    """(path, lastmod, priority) for every public indexable page: the landing, the sport pages that are on, the reviews page."""
+    """(path, lastmod, priority) for every public indexable page: the landing, the sport pages that are on, the reviews page,
+    the Terms and Privacy pages (legal-1210)."""
     out = [("/", CONTENT_DATE, "1.0")]
     out += [(SPORT_PATHS[s], CONTENT_DATE, "0.8") for s in sports()]
     if _reviews_on():                                # REVIEWS_PAGE off: /reviews is not a page, so it is not listed
         out.append(("/reviews", CONTENT_DATE, "0.5"))
+    out += [(p, LEGAL_DATE, "0.3") for p in ("/terms", "/privacy")]   # legal-1210
     return out
 
 
