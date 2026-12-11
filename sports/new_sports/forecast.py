@@ -24,15 +24,24 @@ binomial by the population's within-player dispersion D (a dated input, recorded
 over the player's recent exposures, convolved across scoped maps. P(over / under / push) at the offered line sum to 1
 exactly (push only on whole lines).
 
-Frozen constants (k = prior strength in exposure units, windows, minimums) are part of the version and hashed into
-ARTIFACT_SHA256; nothing is fitted after registration. Receipts (capture) are append-only, prospective only (forecast time
+Frozen constants: EVERY behaviour-changing constant (k, windows, minimums, population cap, dispersion minimum, tail, replay
+lag, start / quote / identity tolerances, the binomial / unsupported tables) plus this module's own source text are hashed
+into ARTIFACT_SHA256. There are no fitted parameters: each forecast estimates its rates from inputs known through its own
+`inputs_known_through` (reported as `fitted_through`, per forecast). The model's registration time is NOT a constant here:
+it is the commit time of the commit that introduced this ARTIFACT_SHA256, recorded with that commit's id in
+gradecore/new_sports_protocol.py MODEL_REGISTRATION. Receipts (capture) are append-only, prospective only (forecast time
 before the event start), member_visible False.
+
+This is a BASELINE only. No advanced factor (matchup, lineup, pace, park, patch, opponent, role change) is implemented, and
+nothing here is a claim of accuracy. Replay mode (REPLAY_LAG_H) is retrospective with unverified timing, never forward
+evidence: its output is labelled evidence='retrospective_timing_unverified' and capture() refuses it.
 """
 from __future__ import annotations
 
 import hashlib
 import json
 import math
+import re
 import sqlite3
 from collections import OrderedDict
 from contextlib import closing
@@ -43,10 +52,9 @@ from . import store
 from .catalog import NEW_SPORTS
 from .history import number
 from .research import MARKETS
-from .settle import instant, positions
+from .settle import IDENTITY_MAX_AGE_S, START_TOLERANCE_S, identity_problem, instant, positions
 
 VERSION = "ns-base-1"
-FROZEN_AT = "2026-12-11T00:00:00+00:00"           # constants below fixed before any forecast was captured
 MIN_GAMES = 5                                      # usable player games (maps for esports) below this: insufficient
 RATE_WINDOW = 20                                   # most recent usable games feeding the rate
 EXPOSURE_WINDOW = 10                               # most recent exposures forming the exposure distribution
@@ -55,17 +63,23 @@ POPULATION_LIMIT = 60000
 MIN_POP_ROWS, MIN_POP_PLAYERS = 50, 10
 DISPERSION_MIN_GAMES = 5
 TAIL = 1e-12
-REPLAY_LAG_H = 12                                  # replay mode only: a row counts as known 12 h after its start
+REPLAY_LAG_H = 12                                  # replay mode only (retrospective, timing unverified): known 12 h after start
+QUOTE_FRESH_S = 1800                               # a quote older than this at the forecast time is marked fresh=False
+SUPPORT_SD, SUPPORT_PAD = 12, 20                   # pmf support: mean + 12 sd + 20
+MODES = ("observed", "replay_event_start")
+EVIDENCE = {"observed": "prospective", "replay_event_start": "retrospective_timing_unverified"}
 
 # k: prior strength in exposure units (minutes, PA, BF, shots against, attempts, rounds, games).
 K = {"min": 60.0, "minutes": 120.0, "shots_against": 300.0, "plate_appearances": 60.0, "batters_faced": 100.0,
      "pass_att": 60.0, "rush_att": 30.0, "game": 3.0, "rounds": 100.0, "cod_minutes": 40.0}
 # Stats with at most one per exposure unit (binomial); everything else counted is Poisson / NB.
 BINOMIAL = {
-    "mlb": {"hits", "home_runs", "pitcher_strikeouts", "pitcher_outs", "hits_allowed", "walks_allowed"},
+    # pitcher_outs is NOT here: outs are not bounded by batters faced (double plays, pickoffs) -> unsupported below.
+    "mlb": {"hits", "home_runs", "pitcher_strikeouts", "hits_allowed", "walks_allowed"},
     "nhl": {"saves", "goals_allowed"},
     "cfb": {"pass_cmp", "pass_td", "pass_int", "rush_td"},
-    "valorant": {"deaths", "first_kills", "first_deaths"},
+    # Valorant deaths are NOT bounded by rounds (resurrection): counted (Poisson / NB) like kills.
+    "valorant": {"first_kills", "first_deaths"},
     "cod": {"first_blood_count"},
 }
 UNSUPPORTED = {
@@ -73,16 +87,26 @@ UNSUPPORTED = {
             "longest_completion", "kicking_points", "field_goals", "extra_points"},
     "nhl": {"plus_minus", "penalty_minutes"},
     "cod": {"damage", "hill_time"},
+    "mlb": {"pitcher_outs"},
 }
 MISSING_EXPOSURE = {"cfb": {"rec": "targets", "rec_td": "targets", "tackles": "snaps", "solo_tackles": "snaps",
                             "sacks": "snaps"}}
 MLB_PITCHER = {"pitcher_strikeouts", "pitcher_outs", "earned_runs", "hits_allowed", "walks_allowed"}
 SND = "Search & Destroy"
 
-ARTIFACT = {"version": VERSION, "frozen_at": FROZEN_AT, "min_games": MIN_GAMES, "rate_window": RATE_WINDOW,
-            "exposure_window": EXPOSURE_WINDOW, "population_days": POPULATION_DAYS, "min_pop": [MIN_POP_ROWS, MIN_POP_PLAYERS],
+def _source_sha256():
+    """sha256 of this module's text with line endings normalised (identical on Windows and Render checkouts)."""
+    return hashlib.sha256(Path(__file__).read_bytes().replace(b"\r\n", b"\n")).hexdigest()
+
+
+ARTIFACT = {"version": VERSION, "min_games": MIN_GAMES, "rate_window": RATE_WINDOW,
+            "exposure_window": EXPOSURE_WINDOW, "population_days": POPULATION_DAYS, "population_limit": POPULATION_LIMIT,
+            "min_pop": [MIN_POP_ROWS, MIN_POP_PLAYERS], "dispersion_min_games": DISPERSION_MIN_GAMES, "tail": TAIL,
+            "replay_lag_h": REPLAY_LAG_H, "quote_fresh_s": QUOTE_FRESH_S, "support": [SUPPORT_SD, SUPPORT_PAD],
+            "start_tolerance_s": START_TOLERANCE_S, "identity_max_age_s": IDENTITY_MAX_AGE_S, "modes": list(MODES),
             "k": K, "binomial": {s: sorted(v) for s, v in BINOMIAL.items()},
-            "unsupported": {s: sorted(v) for s, v in UNSUPPORTED.items()}, "missing_exposure": MISSING_EXPOSURE}
+            "unsupported": {s: sorted(v) for s, v in UNSUPPORTED.items()}, "missing_exposure": MISSING_EXPOSURE,
+            "mlb_pitcher": sorted(MLB_PITCHER), "cod_snd": SND, "source_sha256": _source_sha256()}
 ARTIFACT_SHA256 = hashlib.sha256(json.dumps(ARTIFACT, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
@@ -142,6 +166,12 @@ def prior_group(sport, stat, row):
     return ("league", None)
 
 
+def scope_ok(sport, row):
+    """The scope family a prior / history row must have: one map for esports, the full game otherwise."""
+    scope = str(row.get("scope") or "")
+    return bool(re.fullmatch(r"map\d", scope)) if sport in ("valorant", "cod") else scope == "full_game"
+
+
 def _usable(sport, stat, field, row):
     """(target, exposure) when both are recorded and exposure > 0, else None. Never zero-fills."""
     vals = [number((row.get("stats") or {}).get(p)) for p in MARKETS[sport][stat]]
@@ -186,7 +216,7 @@ def _binomial(n, q, n_max):
 
 
 def _support(mean, var):
-    return int(math.ceil(mean + 12 * math.sqrt(max(var, mean, 1.0)) + 20))
+    return int(math.ceil(mean + SUPPORT_SD * math.sqrt(max(var, mean, 1.0)) + SUPPORT_PAD))
 
 
 def per_unit_pmf(kind, rate, exposures, disp):
@@ -244,6 +274,8 @@ def population_rows(path, sport, at, *, mode="observed"):
     captured) treats a row as known REPLAY_LAG_H after its start."""
     if sport not in NEW_SPORTS:
         raise ValueError("unknown expansion sport")
+    if mode not in MODES:
+        raise ValueError("unknown availability mode")
     path = Path(path)
     if not path.exists():
         return []
@@ -278,9 +310,12 @@ def population_rows(path, sport, at, *, mode="observed"):
 
 
 def prior(population, sport, stat, field, group, *, cod_mode=None, title_id=None):
-    """Pooled rate and within-player dispersion of the group. -> dict or None when too thin."""
+    """Pooled rate and within-player dispersion of the group: rows of this sport, this scope family, this role group and
+    with every component of this stat recorded (plus, for CoD, this mode and title). -> dict or None when too thin."""
     per_player = {}
     for r in population:
+        if r.get("sport") != sport or not scope_ok(sport, r):
+            continue
         if sport == "cod":
             c = r.get("context") or {}
             if c.get("mode") != cod_mode or c.get("title_id") != title_id:
@@ -321,18 +356,40 @@ def _refuse(base, status, **kw):
     return {**base, "status": status, "projection": None, "outcome_probs": None, "pmf": None, **kw}
 
 
+def quote_of(offer, forecast_at):
+    """The offered quote exactly as shown: provider ids, start, offered sides with their prices / multipliers, source
+    revision, variant, the platform's own update time and whether it was fresh at the forecast time. The capture time of the
+    snapshot (observed_at) is kept but not hashed, so an unchanged quote re-read every minute is one quote."""
+    observed = offer.get("observed_at")
+    try:
+        age = (instant(forecast_at) - instant(observed)).total_seconds() if observed else None
+    except ValueError:
+        age = None
+    q = {"platform": offer.get("platform"), "offer_id": str(offer.get("offer_id")), "event_id": offer.get("event_id"),
+         "player_id": offer.get("player_id"), "stat": offer.get("stat"), "scope": offer.get("scope"),
+         "line": number(offer.get("line")), "start": offer.get("start"), "sides": offer.get("sides"),
+         "revision": offer.get("revision"), "variant": offer.get("variant"),
+         "source_updated_at": offer.get("source_updated_at"), "fresh": age is not None and 0 <= age <= QUOTE_FRESH_S}
+    return q, _digest(q), observed
+
+
 def forecast(offer, identity, player_rows, population, *, forecast_at, title_id=None, mode="observed", cache=None):
     """One offered line -> forecast dict. player_rows: the identity's player history available before forecast_at
     (store.history as_of). population: population_rows(...). title_id: CoD game title from pregame facts (required).
     cache: optional dict shared by calls with the SAME population, forecast_at and mode (speed only; same results)."""
+    if mode not in MODES:
+        raise ValueError("unknown availability mode")
     sport, stat, scope, line = offer.get("sport"), offer.get("stat"), offer.get("scope"), number(offer.get("line"))
     at = instant(forecast_at)
-    base = {"version": VERSION, "artifact_sha256": ARTIFACT_SHA256, "fitted_through": FROZEN_AT, "availability_mode": mode,
+    quote, quote_hash, observed = quote_of(offer, at)
+    ident = identity if isinstance(identity, dict) else {}
+    base = {"version": VERSION, "artifact_sha256": ARTIFACT_SHA256, "fitted_through": None, "availability_mode": mode,
+            "evidence": EVIDENCE[mode], "advanced_factors": "none (baseline)",
             "sport": sport, "platform": offer.get("platform"), "offer_id": str(offer.get("offer_id")), "market": stat,
             "period": scope, "line": line, "forecast_at": at.isoformat(), "start_at": offer.get("start"),
-            "quote_known_at": offer.get("observed_at"), "event_id": (identity or {}).get("event_id"),
-            "player_id": (identity or {}).get("player_id"), "identity": identity, "member_visible": False,
-            "inputs": [], "prior": None, "k": None, "inputs_known_through": None}
+            "quote_known_at": observed, "quote": quote, "quote_hash": quote_hash, "event_id": ident.get("event_id"),
+            "player_id": ident.get("player_id"), "identity": identity, "member_visible": False,
+            "inputs": [], "prior": None, "k": None, "inputs_known_through": None, "inputs_hash": None}
     if sport not in NEW_SPORTS or line is None or stat not in MARKETS.get(sport, {}):
         return _refuse(base, "unsupported_market")
     try:
@@ -341,10 +398,22 @@ def forecast(offer, identity, player_rows, population, *, forecast_at, title_id=
         return _refuse(base, "unsupported_period")
     if (scoped is not None) != (sport in ("valorant", "cod")):
         return _refuse(base, "unsupported_period")
-    if not identity or identity.get("resolved") is not True or not str(identity.get("player_id", "")).startswith(sport + ":"):
-        return _refuse(base, "identity_unresolved")
-    if at >= instant(offer["start"]):
+    try:
+        start = instant(offer["start"])
+    except (KeyError, TypeError, ValueError):
+        return _refuse(base, "unsupported_market", detail="offer start missing or without a timezone")
+    if at >= start:
         return _refuse(base, "not_prospective")
+    try:
+        quote_ok = observed is not None and instant(observed) <= at
+    except ValueError:
+        quote_ok = False
+    if not quote_ok:
+        # A quote first seen after the forecast time cannot have been the quote this forecast was made for.
+        return _refuse(base, "quote_after_forecast")
+    problem = identity_problem(offer, identity, at=at, max_age_s=IDENTITY_MAX_AGE_S if mode == "observed" else None)
+    if problem:
+        return _refuse(base, problem[0], detail=problem[1])
     pid = identity["player_id"]
 
     def available(r):
@@ -356,13 +425,18 @@ def forecast(offer, identity, player_rows, population, *, forecast_at, title_id=
 
     mine = sorted((r for r in player_rows if available(r)), key=lambda r: instant(r["start"]), reverse=True)
     cache = {} if cache is None else cache
-    if cache.get("key") != (at.isoformat(), mode, id(population)):
+    if cache.get("key") != (at.isoformat(), mode, id(population), sport):
         cache.clear()
-        cache["key"] = (at.isoformat(), mode, id(population))
+        cache["key"] = (at.isoformat(), mode, id(population), sport)
+        # A population is one sport's rows. Rows of another sport mean the caller joined the wrong store: refuse, never
+        # silently drop or pool them.
+        cache["foreign"] = sum(1 for r in population if r.get("sport") != sport)
         cache["pop"] = [r for r in population if (instant(r["start"]) + timedelta(hours=REPLAY_LAG_H) <= at
                                                   if mode == "replay_event_start"
                                                   else instant(r["known_at"]) <= at and instant(r["start"]) < at)]
         cache["priors"] = {}
+    if cache["foreign"]:
+        return _refuse(base, "population_sport_mismatch", detail=f"{cache['foreign']} rows of another sport")
     pop = cache["pop"]
 
     def prior_cached(rows, group, flat=False):
@@ -401,10 +475,8 @@ def forecast(offer, identity, player_rows, population, *, forecast_at, title_id=
             if sport == "cod":
                 games = [r for r in mine if (r.get("context") or {}).get("mode") == cod_mode
                          and (r.get("context") or {}).get("title_id") == title_id]
-            elif sport == "valorant":
-                games = [r for r in mine if r["scope"].startswith("map")]
             else:
-                games = [r for r in mine if r["scope"] == "full_game"]
+                games = [r for r in mine if scope_ok(sport, r)]
             if games and field != "game" and all(number((g.get("stats") or {}).get(field)) is None for g in games):
                 return _refuse(base, "missing_exposure", detail=field)
             usable = [(g, u) for g in games for u in [_usable(sport, stat, field, g)] if u is not None]
@@ -414,7 +486,8 @@ def forecast(offer, identity, player_rows, population, *, forecast_at, title_id=
             pr = prior_cached(pop, group)
             if pr is None and group[0] == "position":
                 group = ("league", None)
-                pr = prior_cached(lambda: [{**r, "context": {}} for r in pop], ("position", None), flat=True)
+                pr = prior_cached(lambda: [{**r, "context": {}} for r in pop if r.get("sport") == sport], ("position", None),
+                                  flat=True)
                 if pr is not None:
                     pr["group"] = ["league", None]
             if pr is None:
@@ -446,9 +519,14 @@ def forecast(offer, identity, player_rows, population, *, forecast_at, title_id=
         raise AssertionError("future input leakage")       # cannot happen: every input is filtered above
     out = {**base, "status": "ok", "projection": mean_total, "outcome_probs": probs,
            "pmf": [round(v, 12) for v in pmf], "inputs": inputs, "prior": priors, "k": ks,
-           "inputs_known_through": through, "conditional_on": "every scoped map played" if scoped else "participation"}
-    out["inputs_hash"] = _digest({"inputs": inputs, "prior": priors, "offer": [sport, stat, scope, line, pid],
-                                  "version": VERSION, "mode": mode})
+           "inputs_known_through": through, "fitted_through": through,
+           "conditional_on": "every scoped map played" if scoped else "participation"}
+    # Binds the inputs AND the exact quote shown (event, start, offered sides with prices / multipliers, source revision,
+    # variant, freshness): a changed quote or a distinct market is never deduplicated into another forecast.
+    out["inputs_hash"] = _digest({"inputs": inputs, "prior": priors, "version": VERSION, "artifact": ARTIFACT_SHA256,
+                                  "offer": [sport, offer.get("platform"), str(offer.get("offer_id")), stat, scope, line,
+                                            identity["event_id"], pid, offer.get("start")],
+                                  "quote_hash": quote_hash, "mode": mode})
     return out
 
 
@@ -509,8 +587,9 @@ def _connect(path):
 def capture(path, result, *, captured_at):
     """Append one prospective receipt. Refuses replay output, a forecast made at / after the start, a capture written
     after the start, or a forecast time after the capture time. -> 'inserted' | 'duplicate'."""
-    if result.get("version") != VERSION or result.get("availability_mode") != "observed":
-        raise ValueError("only strict as-of ns-base-1 forecasts are captured")
+    if result.get("version") != VERSION or result.get("availability_mode") != "observed" \
+            or result.get("evidence") != "prospective" or result.get("artifact_sha256") != ARTIFACT_SHA256:
+        raise ValueError("only strict as-of ns-base-1 forecasts of this exact artifact are captured")
     made, start, written = instant(result["forecast_at"]), instant(result["start_at"]), instant(captured_at)
     if not made <= written < start:
         raise ValueError("forecast receipts are prospective only")
@@ -518,8 +597,14 @@ def capture(path, result, *, captured_at):
     payload = json.dumps(body, sort_keys=True, separators=(",", ":"), allow_nan=False)
     # No forecast time in the id: an unchanged forecast (same inputs, same line) is stored once - the FIRST capture wins,
     # so a re-run every cycle cannot grow the store. A new input, line or status is a new receipt.
-    rid = "nsf-" + _digest([VERSION, result["platform"], result["offer_id"], result["line"],
-                            result.get("inputs_hash"), result["status"]])[:32]
+    # Complete identity even when inputs_hash is None (refused forecasts): sport, platform, offer, resolved event and player,
+    # stat, period, line, the exact quote shown, and the refusal itself.
+    if not result.get("quote_hash"):
+        raise ValueError("forecast receipt needs the quote it was made for")
+    rid = "nsf-" + _digest([VERSION, result["artifact_sha256"], result["sport"], result["platform"], result["offer_id"],
+                            result["event_id"], result["player_id"], result["market"], result["period"], result["line"],
+                            result["quote_hash"], result.get("inputs_hash"), result["status"], result.get("detail"),
+                            result.get("usable_games")])[:32]
     with closing(_connect(path)) as con, con:
         n = con.execute("INSERT OR IGNORE INTO forecasts VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                         (rid, VERSION, result["sport"], result["platform"], result["offer_id"], result["event_id"],

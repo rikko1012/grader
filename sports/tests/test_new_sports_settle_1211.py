@@ -26,14 +26,22 @@ def fixture_rows(sport):
 
 
 def offer(sport, stat, line, start, scope='full_game', platform='prizepicks', sides=('over', 'under')):
-    return {'sport': sport, 'platform': platform, 'offer_id': 'o1', 'event_id': f'{sport}:{platform}:g1',
-            'player_id': f'{sport}:{platform}:p1', 'stat': stat, 'scope': scope, 'line': line, 'start': start,
+    return {'sport': sport, 'platform': platform, 'offer_id': 'o1', 'event_id': f'{sport}:book:g1',
+            'player_id': f'{sport}:book:p1', 'stat': stat, 'scope': scope, 'line': line, 'start': start,
             'sides': {s: {} for s in sides}, 'observed_at': '2026-01-01T00:00:00+00:00'}
 
 
+def bound(sport, event_id, player_id, start, checked=None):
+    """A resolve()-shaped proof bound to offer(sport, ...): provider ids, source start, pregame check time."""
+    from datetime import timedelta
+    checked = checked or (settle.instant(start) - timedelta(hours=1)).isoformat()
+    return {'resolved': True, 'sport': sport, 'event_id': event_id, 'player_id': player_id, 'source_start': start,
+            'checked_at': checked, 'proof': {'provider_event_id': f'{sport}:book:g1', 'provider_player_id': f'{sport}:book:p1',
+                                             'event_observed_at': checked, 'player_observed_at': checked}}
+
+
 def proof(row):
-    return {'resolved': True, 'sport': row['sport'], 'event_id': row['event_id'], 'player_id': row['player_id'],
-            'source_start': row['start']}
+    return bound(row['sport'], row['event_id'], row['player_id'], row['start'])
 
 
 def basketball_row(sport='wnba', **stats):
@@ -116,7 +124,7 @@ def test_identity_side_and_timing_guards():
     o = offer('wnba', 'points', 19.5, r['start'])
     assert settle.settle(o, None, 'over', [r], settled_at=SETTLED)['reason'] == 'identity_unresolved'
     assert settle.settle(o, {'resolved': False}, 'over', [r], settled_at=SETTLED)['reason'] == 'identity_unresolved'
-    assert settle.settle(o, {**proof(r), 'player_id': 'nba:espn:p1'}, 'over', [r], settled_at=SETTLED)['reason'] == 'identity_unresolved'
+    assert settle.settle(o, {**proof(r), 'player_id': 'nba:espn:p1'}, 'over', [r], settled_at=SETTLED)['reason'] == 'identity_mismatch'
     one = offer('wnba', 'points', 19.5, r['start'], sides=('over',))
     assert run(one, r, 'under')['reason'] == 'side_not_offered'
     assert run(o, r, at='2026-07-01T22:00:00+00:00')['reason'] == 'event_not_started'
@@ -145,7 +153,7 @@ def test_hockey_zero_toi_never_reaches_settle_and_goalie_rule_is_unverified():
     assert out['status'] in ('win', 'loss', 'push') and out['value'] == skater['stats']['shots_on_goal']
     ud = settle.settle(offer('nhl', 'shots_on_goal', 1.5, skater['start'], platform='underdog'), proof(skater), 'over', rows,
                        settled_at='2026-12-11T03:20:00+00:00')
-    assert ud['reason'] == 'rule_unverified' and ud['rule'] == 'nhl_shots_definition'
+    assert ud['status'] == out['status'] and ud['value'] == out['value']        # UD 'Shots' = shots on goal (official)
     goalie = next(r for r in rows if r['context']['role'] == 'goalie')
     g = settle.settle(offer('nhl', 'saves', 20.5, goalie['start']), proof(goalie), 'over', rows,
                       settled_at='2026-12-11T03:20:00+00:00')
@@ -200,8 +208,7 @@ def series(maps=(1, 2), missing=(), overtime=()):
 
 
 V_AT = '2026-11-02T00:00:00+00:00'
-V_ID = {'resolved': True, 'sport': 'valorant', 'event_id': 'valorant:vlr:9', 'player_id': 'valorant:vlr:A0',
-        'source_start': '2026-11-01T10:00:00+00:00'}
+V_ID = bound('valorant', 'valorant:vlr:9', 'valorant:vlr:A0', '2026-11-01T10:00:00+00:00')
 
 
 def vo(platform='underdog', scope='maps1_2', line=19.5):
@@ -321,3 +328,46 @@ def test_event_rows_respects_import_availability(tmp_path):
     # Same semantics as store.history's as-of read for the player.
     assert [x['known_at'] for x in store.history(db, 'wnba', r['player_id'], as_of='2026-07-06T00:00:00+00:00')] == \
            [got[0]['known_at']]
+
+
+# ---------------------------------------------------------------- Codex S1-S3 review blockers (each fails on 1cce5859)
+
+def test_blocker2_settlement_proof_is_bound_to_the_exact_offer():
+    r = basketball_row()
+    o = offer('wnba', 'points', 19.5, r['start'])
+    assert run(o, r)['status'] == 'win'
+    good = proof(r)
+    bad = {
+        'other sport': {**good, 'sport': 'mlb'},
+        'no sport': {k: v for k, v in good.items() if k != 'sport'},
+        'other provider event': {**good, 'proof': {**good['proof'], 'provider_event_id': 'wnba:book:zz'}},
+        'other provider player': {**good, 'proof': {**good['proof'], 'provider_player_id': 'wnba:book:zz'}},
+        'no proof block': {k: v for k, v in good.items() if k != 'proof'},
+        'checked after start': {**good, 'checked_at': '2026-07-01T23:30:00+00:00'},
+        'no checked_at': {k: v for k, v in good.items() if k != 'checked_at'},
+    }
+    for name, ident in bad.items():
+        out = settle.settle(o, ident, 'over', [r], settled_at=SETTLED)
+        assert out['status'] == 'pending' and out['reason'] == 'identity_mismatch' and out['identity_detail'], name
+
+
+def test_blocker3_settlement_proof_with_moved_source_start_is_refused():
+    r = basketball_row()
+    o = offer('wnba', 'points', 19.5, r['start'])
+    moved = bound('wnba', r['event_id'], r['player_id'], '2026-07-03T23:00:00+00:00', checked='2026-07-01T20:00:00+00:00')
+    out = settle.settle(o, moved, 'over', [r], settled_at=SETTLED)
+    assert out['status'] == 'pending' and out['reason'] == 'identity_mismatch'
+
+
+def test_blocker10_underdog_nhl_shots_settle_with_the_official_rule_recorded():
+    rows = fixture_rows('nhl')
+    skater = next(r for r in rows if r['context']['role'] == 'skater')
+    ud = settle.settle(offer('nhl', 'shots_on_goal', 1.5, skater['start'], platform='underdog'), proof(skater), 'over', rows,
+                       settled_at='2026-12-11T03:20:00+00:00')
+    assert ud['status'] in ('win', 'loss', 'push') and ud['value'] == skater['stats']['shots_on_goal']
+    rule = next(x for x in ud['rules_applied'] if x['rule'] == 'nhl_shots_definition')
+    assert rule['basis'] == 'official' and 'underdog-nhl-rules.txt' in rule['ref']
+    # The same page's starter / time-on-ice / overtime clauses are still not adopted.
+    for name in ('pitcher_or_goalie_start_rule', 'zero_exposure_appearance'):
+        assert settle.RULES['underdog'][name]['outcome'] is None
+    assert settle.RULES['underdog']['overtime_in_box_total']['basis'] == 'search_summary'

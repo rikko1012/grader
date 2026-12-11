@@ -4,7 +4,8 @@ settle(offer, identity, side, rows, settled_at=..., participation=None) is a pur
 final rows of its event (history.db, latest revision available at settle time) to one outcome:
   win | loss | push | void | pending (with a reason). Nothing is ever guessed:
   - identity: the offer carries provider ids (sport:prizepicks:..., sport:underdog:...); history carries source ids. Only a
-    resolved identity.resolve() proof (captured pregame) links them. No proof -> pending 'identity_unresolved'.
+    resolved identity.resolve() proof (captured pregame) links them, and it must be bound to this exact offer
+    (identity_problem). No proof -> pending 'identity_unresolved'; a proof for anything else -> 'identity_mismatch'.
   - missing is not zero: no final row for the player -> pending 'no_final_row' (a missing box row is NOT a DNP); a component
     of the stat absent from the row -> pending 'stat_not_recorded' (CFB stores only the box groups a player appears in;
     the NFL path's group-absence-means-zero contract is deliberately NOT applied here).
@@ -23,6 +24,9 @@ Rule sources (all already in this repo; nothing new was read for this module):
                          sports/settlement.py SETTLE_RULES (help 10982402)
   UD esports maps        gradecore/dota_settlement.py RULES['underdog'] (UD_ESPORTS official: a player must play every
                          stated map; maps outside the scope do not count; 'For LoL, Dota, and CoD, there is no overtime')
+  UD NHL shots           underdog 10361760 pick-em-scoring-nhl (official; page text saved by Codex 2026-12-11 in
+                         cs2_scout_ops/logs/retention_1211/source-gap-evidence/underdog-nhl-rules.txt): Shots = shots on
+                         goal. Its goalie-start / time-on-ice / overtime clauses are not adopted (rules stay unverified).
   overtime included      gradecore/book_rules.py PICKEM (search-summary sourced 2026-11-12, NOT a page read): official
                          box-score totals already include overtime / extra innings; recorded with that basis.
 """
@@ -60,6 +64,8 @@ _PP_DNP = "prizepicks dnps-reboots-and-ties (gradecore/dota_settlement.PP_DNP, r
 _UD_TIES = "underdog 8974260 tied-or-voided-picks (gradecore/dota_settlement.UD_TIES)"
 _UD_VOIDS = "underdog 10982402 (gradecore/dota_settlement.UD_VOIDS; sports/settlement.SETTLE_RULES)"
 _UD_ESPORTS = "underdog 10905524 pick-em-scoring-esports (gradecore/dota_settlement.UD_ESPORTS)"
+_UD_NHL = ("underdog 10361760 pick-em-scoring-nhl 'Shots: counts the number of shots on goal' (page text: cs2_scout_ops/logs/"
+           "retention_1211/source-gap-evidence/underdog-nhl-rules.txt, verified by Codex 2026-12-11)")
 _PICKEM = "gradecore/book_rules.PICKEM overtime 'included' (web search summary 2026-11-12, page not opened)"
 
 RULES = {
@@ -86,8 +92,11 @@ RULES = {
         "pitcher_or_goalie_start_rule": _r(None, UNKNOWN, "no Underdog page on file"),
         "zero_exposure_appearance": _r(None, UNKNOWN, "no Underdog page on file"),
         "start_changed": _r(None, UNKNOWN, "Underdog's 36 h rule on file is esports-only (UD_DELAYS)"),
-        # Coordinator 2026-12-11: Underdog 'shots' -> shots_on_goal stays unverified until a documented source says so.
-        "nhl_shots_definition": _r(None, UNKNOWN, "Underdog 'Shots' = NHL shots on goal is not documented in the repo"),
+        # Official Underdog help (pick-em-scoring-nhl, article 10361760): "Shots: counts the number of shots on goal."
+        # Page text saved 2026-12-11 by Codex: cs2_scout_ops/logs/retention_1211/source-gap-evidence/underdog-nhl-rules.txt.
+        # The same page's goalie-start, time-on-ice (DNP) and overtime clauses are NOT adopted here: those stay on their
+        # own unverified rules above (pitcher_or_goalie_start_rule, zero_exposure_appearance, overtime_in_box_total).
+        "nhl_shots_definition": _r(GRADE, OFFICIAL, _UD_NHL),
         "scoped_map_not_played": _r(VOID, DERIVED, _UD_ESPORTS + ": a player must play every stated map"),
         "player_missed_a_scoped_map": _r(VOID, OFFICIAL, _UD_ESPORTS),
         "maps_beyond_scope_played": _r(GRADE, OFFICIAL, _UD_ESPORTS + ": 'Projections are only for the maps listed'"),
@@ -161,6 +170,49 @@ def event_rows(path, sport, event_id, at):
 
 # ---------------------------------------------------------------- the pure settlement
 
+IDENTITY_MAX_AGE_S = 21600              # identity.resolve's max_age_s: the facts behind a proof are at most 6 h old
+
+
+def identity_problem(offer, identity, *, at=None, max_age_s=None):
+    """None when `identity` is a resolve() proof for exactly this offer, else (reason, detail).
+    Bound fields: resolved; the offer's sport (no default); source-namespaced event / player ids of that sport (and of the
+    proof's source when it names one); the proof's provider event / player ids equal the offer's; source start within
+    START_TOLERANCE_S of the offer's start; checked_at present, before the start (a pregame proof) and, given `at`, not after
+    it (and not older than max_age_s); the proof's event / player observation times present and not after checked_at."""
+    if not isinstance(identity, dict) or identity.get("resolved") is not True:
+        return "identity_unresolved", "no resolved proof"
+    sport = offer.get("sport")
+    if identity.get("sport") != sport:
+        return "identity_mismatch", "proof sport differs from the offer's"
+    eid, pid, src = str(identity.get("event_id") or ""), str(identity.get("player_id") or ""), identity.get("source")
+    if not eid.startswith(f"{sport}:") or not pid.startswith(f"{sport}:") or len(eid.split(":")) < 3 or len(pid.split(":")) < 3:
+        return "identity_mismatch", "source ids are not of the offer's sport"
+    if src and not eid.startswith(f"{sport}:{src}:"):
+        return "identity_mismatch", "event id is not of the proof's source"
+    proof = identity.get("proof")
+    if not isinstance(proof, dict) or proof.get("provider_event_id") != offer.get("event_id") \
+            or proof.get("provider_player_id") != offer.get("player_id") or not offer.get("event_id") \
+            or not offer.get("player_id"):
+        return "identity_mismatch", "proof is for a different provider event / player"
+    try:
+        start, source_start = instant(offer["start"]), instant(identity["source_start"])
+        checked = instant(identity["checked_at"])
+        seen = [instant(proof["event_observed_at"]), instant(proof["player_observed_at"])]
+    except (KeyError, TypeError, ValueError):
+        return "identity_mismatch", "proof times missing or without a timezone"
+    if abs((source_start - start).total_seconds()) > START_TOLERANCE_S:
+        return "identity_mismatch", "source start differs from the offer's start beyond the tolerance"
+    if not checked < start or any(t > checked for t in seen):
+        return "identity_mismatch", "proof not checked pregame or built from later observations"
+    if at is not None:
+        at = instant(at)
+        if checked > at:
+            return "identity_mismatch", "proof checked after the forecast time"
+        if max_age_s is not None and (at - checked).total_seconds() > max_age_s:
+            return "identity_mismatch", "proof older than its age limit"
+    return None
+
+
 def _rule(platform, name):
     return RULES[platform].get(name) or _r(None, UNKNOWN, "no rule recorded")
 
@@ -214,12 +266,9 @@ def settle(offer, identity, side, rows, *, settled_at, participation=None):
         return done("pending", "invalid_offer")
     if stat not in MARKETS.get(sport, {}):
         return done("pending", "stat_not_in_history")             # e.g. Valorant headshots: offered, never collected
-    if sport == "nhl" and platform == "underdog" and stat == "shots_on_goal":
-        return done("pending", "rule_unverified", "nhl_shots_definition")
-    if not identity or identity.get("resolved") is not True or identity.get("sport", sport) != sport \
-            or not str(identity.get("event_id", "")).startswith(sport + ":") \
-            or not str(identity.get("player_id", "")).startswith(sport + ":"):
-        return done("pending", "identity_unresolved")
+    problem = identity_problem(offer, identity)
+    if problem:
+        return done("pending", problem[0], identity_detail=problem[1])
     start = instant(offer["start"])
     if at <= start:
         return done("pending", "event_not_started")
@@ -252,7 +301,7 @@ def settle(offer, identity, side, rows, *, settled_at, participation=None):
         return [{"revision": r.get("_revision"), "scope": r["scope"], "observed_at": r.get("_observed") or r.get("observed_at"),
                  "known_at": r["known_at"]} for r in used]
 
-    applied = ["played"]
+    applied = ["played"] + (["nhl_shots_definition"] if (sport, platform, stat) == ("nhl", "underdog", "shots_on_goal") else [])
     if scoped is None:
         row = mine.get("full_game")
         if row is None:
