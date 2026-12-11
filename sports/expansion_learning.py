@@ -377,22 +377,33 @@ def _step(fn, *a, **k):
 def cycle(sport,now=None,budget_s=20):
     now=now or now_utc();deadline=time.monotonic()+budget_s
     from . import expansion_forecasts as fc
-    published=(_step(fc.publish, sport, now, budget_s=budget_s/3) if os.environ.get('SPORTS_FORECAST')=='1'
+    # The old per-step allowances added up to 120% of the cycle on tennis:
+    # a busy store repeatedly reached capture after its deadline. Reserve 15%
+    # for prospective records without extending the job or changing forecasts.
+    capture_reserve=max(0, budget_s*.15)
+    def stage(fn, fraction):
+        allowance=max(0, min(budget_s*fraction, deadline-time.monotonic()-capture_reserve))
+        if allowance<=0:
+            return {'state':'deferred_cycle_budget'}
+        return _step(fn, sport, now, budget_s=allowance)
+    published=(stage(fc.publish, .30) if os.environ.get('SPORTS_FORECAST')=='1'
                else {'state':'forecast_disabled'})
-    settled=_step(fc.settle, sport, now, budget_s=budget_s/6)
-    upkeep={'forecasts': _step(fc.compact, sport, now, budget_s=budget_s/10),
+    settled=stage(fc.settle, .10)
+    upkeep={'forecasts': stage(fc.compact, .05),
             # Page repacking took 2.17s on the live 100 MB tennis store. Keep it
             # within the existing cycle deadline, with room beyond archive reads.
-            'learning': _step(compact, sport, now, budget_s=min(budget_s/4, max(0, deadline-time.monotonic())))}
+            'learning': stage(compact, .25)}
     if sport == 'tennis':
         # Codex F (2026-12-03): appended record corrections (relinked offers, two-store identity links), read by
         # expansion_settle.record only - never a forecast input. At most one run per RUN_EVERY_S.
         from . import expansion_record_links as record_links
-        upkeep['record_corrections'] = _step(record_links.append_corrections, sport, now, budget_s=budget_s/10)
+        upkeep['record_corrections'] = stage(record_links.append_corrections, .05)
 
     def learning_steps():
         with closing(connect(sport)) as c:
-            reviewed=_step(settle_reviews,c,sport,now,min(deadline,time.monotonic()+budget_s/4))
+            review_deadline=min(deadline-capture_reserve,time.monotonic()+budget_s*.10)
+            reviewed=(_step(settle_reviews,c,sport,now,review_deadline)
+                      if review_deadline>time.monotonic() else {'state':'deferred_cycle_budget'})
             captured=_step(capture,c,sport,now,deadline)
             totals={name:c.execute('SELECT COUNT(*) FROM '+name).fetchone()[0] for name in ('predictions','reviews')}
         return reviewed, captured, totals
