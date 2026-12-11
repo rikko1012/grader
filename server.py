@@ -58,6 +58,7 @@ import whop_auth
 import plans                    # membership plans shown on the site (display only; access stays whop_auth)
 import reviews                  # member reviews (/reviews): its own SQLite file + photo store; never grades
 import ui_v3                    # v3 interface, SCOUT_UI_V3 / owner preview only (web/UI_V3.md); display only, off = nothing changes
+import legal                    # legal-1210: /terms /privacy /contact (static public pages, always on)
 import seo                      # seo-1210: robots / sitemap / icons / sport pages / X-Robots-Tag (SCOUT_SEO; off = nothing changes)
 import bo3
 import bo3_bridge
@@ -1252,6 +1253,22 @@ def _check(state, **kw):
 
 
 MEM_WARMUP_MIN = 20
+PERF_INPUT_FAIL_H = 1.0      # a STALE N0 whose last verified evaluation is older than this fails (the monitor runs every 2-3 h)
+
+
+def perf_input_check(now):
+    """The CS2 performance-model input revision N0 (perf_live): warn while it is STALE (a refused or failed re-evaluation
+    keeps the last verified set, newer matches out), fail once that set is PERF_INPUT_FAIL_H old. Reads the status only -
+    never evaluates N0. Not loaded yet / not stale = ok (an idle evaluation is not refreshed, so its age alone means nothing)."""
+    import perf_live
+    st = perf_live.input_status()
+    ev, stale = st.get("evaluated_at"), bool(st.get("stale"))
+    age_h = round((now.timestamp() - ev) / 3600, 2) if isinstance(ev, (int, float)) and ev else None
+    state = ("fail" if age_h is None or age_h >= PERF_INPUT_FAIL_H else "warn") if stale else "ok"
+    ref = st.get("last_refused") or {}
+    return _check(state, stale=stale, evaluated_age_h=age_h, fail_h=PERF_INPUT_FAIL_H, sha=(st.get("pinned") or "").split("sha=")[-1][:12] or None,
+                  last_error=(st.get("last_error") or None) and str(st["last_error"])[:240],
+                  refused_in=[x.get("matchid") for x in (ref.get("in") or [])][:5] or None, resume_switch=st.get("resume_switch"))
 
 
 def ops_checks(now=None):
@@ -1354,6 +1371,10 @@ def ops_checks(now=None):
         out["cm2_tables"] = _check(st_, **fr)
     except Exception as e:
         out["cm2_tables"] = _check("warn", error=type(e).__name__)
+    try:                                   # 2026-12-10: N0 sat STALE for 6 days (shrink guard refusing) and nothing alerted
+        out["perf_input"] = perf_input_check(now)
+    except Exception as e:
+        out["perf_input"] = _check("warn", error=type(e).__name__)
     rank = {"ok": 0, "warn": 1, "fail": 2}
     res = {"state": max((c.get("state", "warn") for c in out.values()), key=lambda x: rank.get(x, 1)), "at": now.isoformat(timespec="seconds"),
            "checks": out}
@@ -4978,7 +4999,9 @@ LANDING_IMAGES = {"/landing/board.webp", "/landing/card.webp", "/landing/odds.we
                   # the upgraded landing's three-device hero (2026-12-01): real member screens, saved read-only that day
                   "/landing/pro-laptop.webp", "/landing/pro-tablet.webp", "/landing/pro-phone.webp",
                   # the multi-sport landing's device group (2026-12-10): the NBA board and one NBA card, real member screens
-                  "/landing/multi-laptop.webp", "/landing/multi-tablet.webp", "/landing/multi-phone.webp"}
+                  "/landing/multi-laptop.webp", "/landing/multi-tablet.webp",
+                  # its phone plays a tour of the member app (2026-12-11): real screens cut into strips (bars, three boards, one card and its tabs)
+                  *(f"/landing/multi-tour-{k}.webp" for k in ("bar", "nav", "nba", "nfl", "cs2", "card", "tabs", "card-results", "card-minutes", "card-lines", "card-stats"))}
 
 
 LANDING_NEXT_FONTS = (b'<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=IBM+Plex+Mono:wght@400;500'
@@ -5629,6 +5652,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(200, web_file("icons/" + f), ct, {"Cache-Control": "public, max-age=604800"})
             if u.path == "/landing/og.png":                 # the link-preview image (original art, no numbers): public, cached like the screenshots
                 return self.send(200, web_file("landing/og.png"), "image/png", {"Cache-Control": "public, max-age=86400"})
+            if legal.handles(u.path):                       # legal-1210: /terms /privacy /contact, public on every host (no flag)
+                return legal.handle_get(self, u.path)
             if reviews.handles_get(u.path):                 # public like /record: served before the signed-out landing gate
                 return reviews.handle_get(self, sys.modules[__name__], u.path, q)
             if u.path in ('/record','/record.js','/api/record','/api/record/slips'):

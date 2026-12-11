@@ -106,6 +106,13 @@ def source_label(g):
     return "older model (HLTV unreachable)" if "unreachable" in ps else "older model (BO3.gg)"
 
 
+def hltv_maps_text(g):
+    """The member text for an HLTV STALE flag (legal-1210, owner rule: HLTV is the only CS2 source on member pages): the definite
+    fact of which HLTV maps the projection used. Never a claim about another source (BO3.gg has been off since 2026-12-05)."""
+    ends = g.get("hltv_ends")
+    return f"Projection uses his HLTV maps up to {ends}" if ends else "Projection uses his HLTV maps"
+
+
 def data_status(g, v):
     """Data QUALITY, kept apart from the source and from the model's confidence: ["ok" | "limited" | "verify", reason].
     "verify" only for a concrete unresolved issue: no match found (identity), roster not confirmed, stand-in, or stale
@@ -117,7 +124,7 @@ def data_status(g, v):
         if key in fl:
             return ["verify", why]
     if "HLTV STALE" in fl:
-        return ["verify", f"HLTV history ends {g.get('hltv_ends') or 'early'} - newer matches only on BO3.gg"]
+        return ["verify", hltv_maps_text(g)]
     if "thin history" in fl or "Gate D" in fl or "Thin data" in fl:
         return ["limited", "small recent sample"]
     return ["ok", ""]
@@ -315,7 +322,7 @@ def panel(res, rows, board_at=None, now=None, id_map=None):
         elif f.startswith("OLD PROJECTION"):
             add(against, "Projection from the older model (no HLTV data for this player or matchup)", "data")
         elif f.startswith("HLTV STALE"):
-            add(against, f"HLTV history ends {g.get('hltv_ends') or 'early'} - his newer matches are only on BO3.gg", "data")
+            add(against, hltv_maps_text(g), "data")
         elif f.startswith("PROVISIONAL"):
             add(against, "Projection from BO3.gg history (HLTV has none)", "data")
         elif "thin history" in f:

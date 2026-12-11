@@ -194,6 +194,50 @@ def yield_aging_on(env=None):
     return _flag_on("SPORTS_SCHED_YIELD_AGING", True, env)
 
 
+# sched-launch-1210 (SPORTS_SCHED_LAUNCH_1210, DEFAULT ON; "0" = the scheduler exactly as before, replay-tested against
+# 0262f17f). Live 2026-12-10 23:00Z - 2026-12-11 00:50Z (0262f17f, sports admin/ops): ingest-nba / ingest-nfl sat queued
+# 14-50 min (deferred held 4,220 / exclusive_running 2,651 / heavy_slot 1,715 / drain 777 ticks) behind model-forward
+# (EXCLUSIVE, 843 / 896 / 900 s runs), archive-verify (canonical lock, 1,683-1,751 s), results-ledger / results-public,
+# prebuilt and the board builds; PrizePicks / Underdog source reads went 45-70 min old and ui-snapshots-nba hit its 420 s
+# timeout (418 s builds). With the flag on:
+#   * every job's timeout is env-overridable (SPORTS_JOB_<NAME>_TIMEOUT_S - with either flag, unset = unchanged) and the
+#     NBA board build's default timeout on Standard is LAUNCH_NBA_BUILD_TIMEOUT_S (600 s; NFL keeps 420);
+#   * the pick'em collectors (ingest-<lg>, two heavy slots only) take no heavy slot (slotless: the child budget still
+#     holds them; declared cap LAUNCH_COLLECTOR_CAP_MB 320 MB against live peaks 167-229 MB), may run beside their own
+#     league's board build (pair_same_league: the build reads the store, as it already does beside Kalshi / books /
+#     history writes), are member-urgent LAUNCH_URGENT_S after falling due (prio 1) and are never held behind a
+#     maintenance job (_may_pass). They do NOT run beside a running model-forward: 850 + 320 leaves no room for the light
+#     jobs and it did not shorten the NBA board's age. While a slotless job is starting or running, a heavy start leaves
+#     LIGHT_RESERVE_MB (120) beside the non-light caps for the light jobs (without it: lights waited 5.6-6.8 min);
+#   * a board build that owes members a fresh pick'em read (its collector ended OK after the build's last start) and
+#     whose last good build ended LAUNCH_BUILD_TURN_S (600 s) ago is urgent and sorts ahead of every other urgent job
+#     (_build_owed);
+#   * a collector or board build that has waited LAUNCH_HOLD_MAX_S (300 s) behind a waiting exclusive job (excl_hold /
+#     drain) starts once it fits - once per job per exclusive wait, so model-forward waits for at most one run of each;
+#   * archive-verify keeps only its "archive" lock: it reads the store (WAL) and stamps verified_at in ONE short UPDATE
+#     at the end (30 s busy timeout), so it no longer holds the collectors' "canonical" lock for ~28 min;
+#   * prebuilt (only reader the /sports slips page, SPORTS_UI off; ops hits 0 / misses 0) loses its member urgency
+#     (prio 5): it held a heavy slot 332-450 s of every 600 s ahead of the boards (without this: NBA board 48-54 min).
+# Replays (sports/tests/test_sched_launch_1210.py, tonight's run times sched_sim.LIVE_1211_RUN_S, 6 seeds), OFF -> ON:
+# NBA board age from its last build's finish 88-90 -> 27-29 min; collectors 8-9 -> 21-25 starts / 6 h, longest gap
+# 82-89 -> 35-48 min. COSTS: settle 6-7 -> 4-5 starts (longest gap 86 -> 106-113 min: it shares canonical with the
+# collectors); model-forward 8 -> 6-7 starts; on the Nov 9 / Nov 18 replays model-forward waits up to one bounded pass
+# longer and archive / settle-post start later after a deploy (archive <= 51, settle-post <= 101 min; see the pins).
+# NOT reached: a collector every ~5 min - both share the canonical lock with settle / history / Kalshi / archive, and
+# neither a collector nor the NBA build (640 + 850 > 1,200) fits beside model-forward, so its 900 s run is a floor.
+# Not shown by any replay: CPU - a third child (a collector beside two heavy jobs) stretches run times on 1 CPU.
+LAUNCH_COLLECTOR_CAP_MB = 320
+LAUNCH_URGENT_S = 60.0
+LAUNCH_HOLD_MAX_S = 300.0
+LAUNCH_NBA_BUILD_TIMEOUT_S = 600
+LAUNCH_BUILD_TURN_S = 600.0
+
+
+def launch_1210_on(env=None):
+    """SPORTS_SCHED_LAUNCH_1210 (sched-launch-1210, default ON): "0" / "off" = the scheduler exactly as before."""
+    return _flag_on("SPORTS_SCHED_LAUNCH_1210", True, env)
+
+
 def _env_num(name, default, cast=float):
     try:
         return cast(os.environ.get(name, default))
@@ -318,6 +362,7 @@ def default_jobs():
     lg = os.environ.get("SPORTS_LEAGUES", "nba nfl").split()
     books_job = books_job_on()
     std = standard()                    # Standard plan cadences (2026-10-25); Starter values after "else"
+    launch = launch_1210_on()           # sched-launch-1210 (see LAUNCH_* above)
     J = {
         # on demand, member-facing first
         "assistant": dict(argv=_py("-m", "sports.assistant.runner", "--once"), every_s=None, trigger="assistant_queued",
@@ -339,7 +384,9 @@ def default_jobs():
                                      every_s=60 if std else 180,
                                      # 2026-10-31: NBA hit 240 s on the grown store and each timeout threw the whole
                                      # build away (board 64 min old); urgent_after_s = what members read goes first
-                                     timeout_s=420 if std else 240, urgent_after_s=300,
+                                     # sched-launch-1210: NBA builds took 348-420 s live (killed at 420) -> 600 s
+                                     timeout_s=(LAUNCH_NBA_BUILD_TIMEOUT_S if launch and x == "nba" else 420) if std
+                                     else 240, urgent_after_s=300,
                                      flag="SPORTS_INGEST", cap_mb=300, cls=HEAVY, prio=2,
                                      league=x, locks=(f"snapshots:{x}",)) for x in lg},
         # locks (2026-10-31): a heavy job without them runs alone, so the other slot sat empty and sheets / settle / history
@@ -601,6 +648,20 @@ def default_jobs():
         spec["cap_mb"] = int(round(spec["cap_mb"] * scale))
         if two and spec.get("collector"):               # a collector may run beside the OTHER league's board build
             spec["cls"] = HEAVY
+            if launch:                                  # sched-launch-1210: see LAUNCH_* above
+                spec.update(slotless=True, pair_same_league=True, prio=1, urgent_after_s=LAUNCH_URGENT_S,
+                            hold_max_s=LAUNCH_HOLD_MAX_S, cap_mb=min(spec["cap_mb"], LAUNCH_COLLECTOR_CAP_MB))
+        if launch and two and name.startswith("ui-snapshots-"):
+            spec.update(pair_same_league=True, hold_max_s=LAUNCH_HOLD_MAX_S)
+        if launch and name == "archive-verify":
+            spec["locks"] = ("archive",)
+        if launch and two and name == "prebuilt":
+            # its only reader is the /sports slips page (SPORTS_UI, off; ops prebuilt hits 0 / misses 0 on 2026-12-11):
+            # maintenance priority, no member urgency - it held a heavy slot 332-450 s of every 600 s ahead of the boards
+            spec.pop("urgent_after_s", None)
+            spec["prio"] = 5
+        if spec.get("timeout_s") is not None and os.environ.get(key + "_TIMEOUT_S"):
+            spec["timeout_s"] = _env_num(key + "_TIMEOUT_S", spec["timeout_s"])     # sched-launch-1210 (any flag)
         if spec["every_s"] is not None:
             spec["every_s"] = _env_num(key + "_EVERY_S", spec["every_s"])
             if os.environ.get(key + "_EVERY_S"):        # an explicit override pins the interval (no game-day cadence)
@@ -794,6 +855,8 @@ class Scheduler:
         self.yield_aging = yield_aging_on()
         self.yield_max_s = _env_num("SPORTS_JOB_YIELD_MAX_S", 600.0)
         self.triggers = triggers or TRIGGERS
+        self._hold_pass = {}                            # sched-launch-1210: job -> exclusive wait it passed (hold_max_s)
+        self.launch = launch_1210_on()                  # sched-launch-1210: due() turn for a build owing a fresh read
         self.running = {}                               # name -> (Popen, start_t)
         self.stop_ev = threading.Event()
         self.history = []                               # (t, event, name, detail) - bounded, for tests / ops
@@ -891,6 +954,8 @@ class Scheduler:
         la, lb = a.get("locks"), b.get("locks")
         if not la or not lb or set(la) & set(lb):
             return False
+        if a.get("pair_same_league") and b.get("pair_same_league"):
+            return True                                 # sched-launch-1210: a collector beside its own league's build
         return not (a.get("league") and a.get("league") == b.get("league"))
 
     @staticmethod
@@ -924,10 +989,20 @@ class Scheduler:
             return None if (alone or self.reserved() + spec["cap_mb"] <= self.budget) else "budget"
         if spec["cls"] == HEAVY:
             heavy = [self.specs[n] for n in self.running if self.specs[n]["cls"] == HEAVY]
-            if len(heavy) >= self.max_heavy:
+            # sched-launch-1210: a slotless job (the pick'em collectors) neither takes nor waits for a heavy slot; its
+            # store locks still pair against every running heavy job and the child budget still holds it
+            if not spec.get("slotless") and sum(1 for h in heavy if not h.get("slotless")) >= self.max_heavy:
                 return "heavy_slot"
             if not all(self._pairable(spec, h) for h in heavy):
                 return "lock"
+            # sched-launch-1210: with a slotless job (a third heavy child) starting or running, a heavy start leaves
+            # LIGHT_RESERVE_MB beside the non-light caps for the light jobs (picks / slips ingest, books); without it the
+            # Nov 9 replay's lights waited up to 5.6-6.8 min (2 min before). A board build + collector is 960 MB: fits.
+            if spec.get("slotless") or any(h.get("slotless") for h in heavy):
+                held_mb = sum(self.specs[n]["cap_mb"] for n in self.running
+                              if n not in self.lane and self.specs[n]["cls"] != LIGHT)
+                if held_mb + spec["cap_mb"] + LIGHT_RESERVE_MB > self.budget:
+                    return "budget"
         return None if self.reserved() + spec["cap_mb"] <= self.budget else "budget"
 
     def _urgent(self, name, t):
@@ -1013,11 +1088,16 @@ class Scheduler:
         spec, want = self.specs[name], self.specs[held]
         if spec["cls"] == LIGHT:
             return True
+        if spec.get("slotless") and not want.get("hold_max_s"):
+            return True     # sched-launch-1210: a pick'em collector is never held behind a maintenance job
         if spec["cls"] == EXCLUSIVE:
             return False
         if self._pairable(spec, want):
-            heavy = sum(1 for n in self.running if self.specs[n]["cls"] == HEAVY)
-            if heavy + 1 < self.max_heavy and self.reserved() + spec["cap_mb"] + want["cap_mb"] <= self.budget:
+            heavy = sum(1 for n in self.running if self.specs[n]["cls"] == HEAVY and not self.specs[n].get("slotless"))
+            heavy += (0 if spec.get("slotless") else 1) + (0 if want.get("slotless") else 1)
+            # (a slotless passer leaves every heavy slot as it is: only the memory for both counts)
+            if (spec.get("slotless") or heavy <= self.max_heavy) and \
+                    self.reserved() + spec["cap_mb"] + want["cap_mb"] <= self.budget:
                 return True
         return self._ends_first(name, self._blocking(held))
 
@@ -1109,7 +1189,12 @@ class Scheduler:
                 # among urgent jobs a starved one ages from the moment it became urgent: it takes its turn between
                 # the member-facing jobs (each slot it waits for is held), it does not jump all of them at once
                 over -= self._starve_after(n)
-            return (kind is None, self.specs[n]["prio"] - over / self.aging_s, ns)
+            # sched-launch-1210 (flag on; off: the middle term is always 0, the order unchanged): a board build that owes
+            # members a fresh pick'em read (_build_owed) is urgent and sorts ahead of every other urgent job
+            tier = 0
+            if self.launch and self._build_owed(n, t):
+                kind, tier = kind or "member", -1
+            return (kind is None, tier, self.specs[n]["prio"] - over / self.aging_s, ns)
         priorities = {n: eff(n) for n in out}
         # Opt-in priority inheritance: a starved follow-up yields to its prerequisite,
         # so that prerequisite must carry its urgency. Otherwise maintenance can
@@ -1131,6 +1216,23 @@ class Scheduler:
         self._due_urgent = {n for n in out if not priorities[n][0]}
         out.sort(key=priorities.__getitem__)
         return out
+
+    def _build_owed(self, name, t):
+        """sched-launch-1210: the board build `name` (hold_max_s, not a collector) owes members a fresh pick'em read - its
+        league's collector ended OK after the build's last start - and its last good build ended LAUNCH_BUILD_TURN_S ago
+        or more (so the turn is taken at most once per that interval, leaving slots to settle and the rest)."""
+        spec = self.specs[name]
+        if not spec.get("hold_max_s") or spec.get("collector") or not spec.get("league"):
+            return False
+        col = next((n for n, s in self.specs.items() if s.get("collector") and s.get("league") == spec["league"]), None)
+        if col is None:
+            return False
+        ok, st = JOBS[col].get("last_ok_at"), JOBS[name].get("last_start")
+        if ok is None or (st is not None and st >= ok):
+            return False
+        le = JOBS[name].get("last_exit") or {}
+        done = le.get("at") if le.get("code") == 0 else None
+        return done is None or t - done >= LAUNCH_BUILD_TURN_S
 
     @staticmethod
     def _deferred(name, gate):
@@ -1285,6 +1387,16 @@ class Scheduler:
                 # one heavy slot empty while a collector finished)
                 if (held is None or self._may_pass(name, held)) and self._fits(name) and \
                         self._ends_first(name, self._blocking(excl)):
+                    self.start(name)
+                    continue
+                # sched-launch-1210: a collector / board build (hold_max_s) waits behind a waiting exclusive job at most
+                # that long, then starts once it fits - once per job per exclusive wait (keyed by the exclusive job's
+                # queued_since), so the exclusive job waits for at most one run of each
+                hm, qs = spec.get("hold_max_s"), JOBS[name]["queued_since"]
+                ep = (excl, JOBS[excl]["queued_since"])
+                if hm and qs is not None and t - qs >= hm and self._hold_pass.get(name) != ep and \
+                        (held is None or self._may_pass(name, held)) and self._fits(name):
+                    self._hold_pass[name] = ep
                     self.start(name)
                     continue
                 if JOBS[name]["queued_since"] is None:

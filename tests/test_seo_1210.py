@@ -290,7 +290,8 @@ def test_sitemap_lists_only_public_pages_on_the_brand_domain(live):
     assert st == 200 and h["content-type"] == "application/xml; charset=utf-8"
     s = body.decode()
     locs = re.findall(r"<loc>(.*?)</loc>", s)
-    assert locs == ["https://propsgrader.com/"] + ["https://propsgrader.com" + p for p in SPORT_PATHS] + ["https://propsgrader.com/reviews"]
+    assert locs == (["https://propsgrader.com/"] + ["https://propsgrader.com" + p for p in SPORT_PATHS] + ["https://propsgrader.com/reviews"]
+                    + ["https://propsgrader.com/terms", "https://propsgrader.com/privacy"])          # legal-1210
     assert re.findall(r"<lastmod>(.*?)</lastmod>", s) == [seo.CONTENT_DATE] * len(locs)
     assert re.fullmatch(r"\d{4}-\d{2}-\d{2}", seo.CONTENT_DATE)
     assert req(live, "/sitemap.xml")[2] == body                # stable: never 'now'
@@ -300,7 +301,7 @@ def test_sitemap_lists_only_public_pages_on_the_brand_domain(live):
 # template and style). A change moves the fingerprint: bump seo.CONTENT_DATE to the day of the change and re-pin both here, so
 # the sport pages' lastmod never goes stale silently. (The landing's and /reviews' entries share the date but are not pinned:
 # the landing template changes with other releases.)
-CONTENT_PIN = ("2026-12-10", "16bbac70c83e3301")
+CONTENT_PIN = ("2026-12-10", "3818fa0c2ab26ad5")   # legal-1210: sport.html footer links Terms / Privacy / Contact
 
 
 def _sport_sources_fingerprint():

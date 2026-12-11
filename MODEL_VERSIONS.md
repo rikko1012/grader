@@ -361,6 +361,24 @@
 - **Rollback:** `SCOUT_UNITS_ALL=0` (read per call, joins every cache key it changes): the exact pre-ua-1 output
   (tests/test_units_all_1130.py compares it with origin/main 0ea6178a's own output).
 
+## `ecfd065ea4` — n0-resume-1210: N0 stuck STALE since 2026-12-04 (launch blocker; branch claude/n0fix-1210, NOT shipped)
+
+- **Why:** from 2026-12-04 19:20Z every N0 re-evaluation was refused (`_shrunk`: 0 seed, 1 IN match lost, sha 711a9caa40c5 ->
+  b30df7a5f7de), so the performance model read no HLTV match after that evaluation. The hltv-scraper raw_pages upsert sets
+  `fetched_at = now()` on a re-fetch (correction requeue, failsafe row replaced), so a verified IN later arrival was re-judged
+  on a later ranking snapshot (`outside_top`). Most likely match 2401065 (EMPIRE, rank 200 -> 209); not verified - the
+  refusal now names the ids (`/admin/hltv_status` perf_input.last_refused).
+- **Rule:** still `n0-r4`. With `CS2_N0_RESUME_1210=1` a verified IN later arrival now judged `outside_top` keeps its first
+  verdict and a verified seed match still in the evaluation stays in `pre` (revision `;carried=N`); absent / no_raw_page /
+  no_teams / history / no_snapshot are still refused.
+- **Also (default on, no grade change):** the guard's stored baseline is read with a 60-day age and re-saved on each refusal
+  (with the 7-day store age, a restart after 2026-12-11 19:20Z had no baseline and silently accepted the shrunk set);
+  `/health` ops `perf_input` warns while STALE and fails once the last verified set is 1 h old.
+- **Grades:** OFF none move (revision string and sha unchanged). ON moves CS2 kills / HS grades board-wide - preview in
+  cs2_scout_ops/logs/n0_preview_1210.md. Tag `78646dfa25` -> `ecfd065ea4` (perf_live.py edits in
+  tests/n0_resume_1210_frozen_edits.json); ON is hashed into the tag (picklog.GRADE_ENV_SWITCHES).
+- **Rollback:** `CS2_N0_RESUME_1210=0` re-freezes at the last accepted set (it does not restore 711a9caa40c5), or revert.
+
 ## `78646dfa25` — rr-1205: this week's HLTV weapon stats decide roles first (owner 2026-12-05; branch claude/role-recent-1205)
 
 - **Why:** owner: "You need to be reading this week of data". After a fresh read on Dec 5 the 90-day weapon page still had

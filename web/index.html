@@ -2635,7 +2635,7 @@ function boardCard(r) {     // a board row in the shape addToSlip / pickLine exp
 const agoTxt = t => { if (!t) return ""; const m = Math.round((Date.now() - Date.parse(t)) / 60000); return m < 1 ? "just now" : m < 60 ? m + " min ago" : Math.round(m / 60) + " h ago"; };
 const DSTAT = {ok: ["ok", "Data complete"], limited: ["mid", "Limited history"]};
 // owner 2026-10-16: only definite facts get a badge (stand-in, long break) - never "not confirmed" / "out of date"
-const issueLabel = why => /stand-in/i.test(why || "") ? "Stand-in" : /roster|HLTV history ends/i.test(why || "") ? ""
+const issueLabel = why => /stand-in/i.test(why || "") ? "Stand-in" : /roster|HLTV history ends|HLTV maps/i.test(why || "") ? ""
   : /gap|stale|break/i.test(why || "") ? "Long break" : "";
 // flagged = an open data issue on the line (the server's own flag when it sends one)
 const isFlagged = r => r.flagged != null ? !!r.flagged : !!(((r.dstat || [])[0] && r.dstat[0] !== "ok") || r.stale);

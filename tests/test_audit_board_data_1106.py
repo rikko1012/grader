@@ -66,7 +66,8 @@ def test_a_refresh_that_comes_back_without_lines_keeps_the_last_good_board(feed)
 
 def test_an_empty_board_is_taken_once_the_last_good_one_is_past_its_age(feed):
     st, good = ws._build(None, "nba")
-    ws._SNAP["nba"]["as_of"] = (datetime.now(timezone.utc) - timedelta(seconds=ws.STALE_S + 60)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    old = (datetime.now(timezone.utc) - timedelta(seconds=ws.STALE_S + 60)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    ws._SNAP["nba"]["as_of"] = ws._SNAP["nba"]["built_at"] = old      # sched-launch-1210: the age counts from built_at
     feed.primary = dict(feed.primary, markets=[])                 # a slate that really emptied never freezes the board
     st, body = ws._build(None, "nba")
     assert _records(body) == []

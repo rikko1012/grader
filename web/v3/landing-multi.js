@@ -62,17 +62,92 @@
     requestAnimationFrame(step);
   };
 
+  /* ---- the phone: a tour of the member app, looped. Real screens cut into strips (web/landing/multi-tour-*.webp): the NBA
+     board scrolls, a tap opens the NFL board, then CS2, then back to NBA; a tap on a player opens the card, which scrolls and
+     opens its own tabs; Back returns to the board. Every frame is a function of one clock that only runs while the phone is
+     on screen and the tab is visible, and that waits before the first switch until the later strips have loaded. Sizes are
+     the app's own, in CSS px of a 390 x 810 phone (the window between the two bars is 694 high). ---- */
+  const mkTour = root => {
+    const vp = $('.mtr-vp', root), first = vp && $('img', vp);
+    if (!first) return null;
+    const T = 28, VH = 694, VW = 390, HEAD = 770.5, TB = 49, later = [];
+    const pic = (k, w, h, into) => { const i = new Image(w, h); i.decoding = 'async'; i.alt = ''; i.style.opacity = '0'; i.src = '/landing/multi-tour-' + k + '.webp'; (into || vp).appendChild(i); later.push(i); return i; };
+    const nba = [first, 1340], nfl = [pic('nfl', 780, 2360), 1180], cs2 = [pic('cs2', 780, 2240), 1120];
+    const card = D.createElement('div'); card.className = 'mtr-c'; vp.appendChild(card);
+    const head = pic('card', 780, 1541, card);
+    const panes = [['results', 1005], ['minutes', 1499.5], ['lines', 1449.5], ['stats', 1899.5]].map(([k, h]) => [pic('card-' + k, 780, h * 2, card), h]);
+    const bar = D.createElement('div'); bar.className = 'mtr-tb'; card.appendChild(bar);
+    const bars = pic('tabs', 780, 392, bar);
+    const tap = D.createElement('i'); tap.className = 'mtr-tap'; vp.appendChild(tap);
+    /* [second, scroll offset] */
+    const S_NBA = [[0.7, 0], [2.7, 560], [2.8, 560], [3.45, 0], [10.45, 0], [11.35, 330], [12.6, 330], [12.6, 0]];
+    const S_NFL = [[4.3, 0], [5.95, 480], [6.05, 480], [6.65, 0]];
+    const S_CS2 = [[7.5, 0], [9.0, 420], [9.1, 420], [9.65, 0]];
+    const S_CARD = [[13.0, 0], [14.3, HEAD], [14.7, HEAD], [15.9, 1130], [16.4, 1130], [16.4, HEAD], [16.7, HEAD], [18.4, 1560], [18.9, 1560], [18.9, HEAD], [19.2, HEAD], [21.0, 1520],
+      [21.5, 1520], [21.5, HEAD], [21.8, HEAD], [25.0, 2020], [25.15, 2020], [26.15, 0]];
+    /* [second, x, y] inside the window: the NFL, CS2 and NBA tabs, the player's row, the card's own tabs, Back */
+    const TAPS = [[3.75, 316, 95], [6.95, 108, 95], [9.95, 245, 95], [11.75, 96, 358], [16.2, 128, 25], [18.7, 291, 25], [21.3, 354, 25], [26.5, 49, 34]];
+    const ez = x => x < 0.5 ? 4 * x * x * x : 1 - Math.pow(2 - 2 * x, 3) / 2;
+    const at = (kf, t) => {
+      for (let i = 0; i < kf.length; i++) {
+        if (t < kf[i][0]) return i ? kf[i - 1][1] + (kf[i][1] - kf[i - 1][1]) * ez((t - kf[i - 1][0]) / (kf[i][0] - kf[i - 1][0])) : kf[0][1];
+      }
+      return kf[kf.length - 1][1];
+    };
+    const up = (t, a, d) => Math.min(1, Math.max(0, (t - a) / d));
+    const move = (el, y, h) => { el.style.transform = 'translate3d(0,' + (y / h * 100).toFixed(3) + '%,0)'; };
+    const render = t => {
+      move(nba[0], -at(S_NBA, t), nba[1]);
+      move(nfl[0], -at(S_NFL, t), nfl[1]);
+      move(cs2[0], -at(S_CS2, t), cs2[1]);
+      nfl[0].style.opacity = up(t, 3.95, 0.16) * (t < 7.4 ? 1 : 0);
+      cs2[0].style.opacity = up(t, 7.15, 0.16) * (1 - up(t, 10.15, 0.16));
+      const o = up(t, 11.95, 0.24) * (1 - up(t, 26.7, 0.24)), s = at(S_CARD, t);
+      const p = t < 16.4 ? 0 : t < 18.9 ? 1 : t < 21.5 ? 2 : t < 27 ? 3 : 0;
+      card.style.opacity = ez(o); card.style.visibility = o ? 'visible' : 'hidden';
+      card.style.transform = 'translate3d(0,' + ((1 - ez(o)) * 6).toFixed(3) + '%,0)';
+      move(head, -s, HEAD); head.style.opacity = '1';
+      move(bar, Math.max(HEAD - s, 0), TB);
+      bars.style.opacity = '1'; bars.style.transform = 'translate3d(0,' + (-25 * p) + '%,0)';
+      panes.forEach(([el, h], i) => { el.style.opacity = i === p ? '1' : '0'; if (i === p) move(el, HEAD + TB - s, h); });
+      let a = 0, k = 1;
+      for (const [tp, x, y] of TAPS) {
+        if (t > tp - 0.5 && t < tp + 0.45) {
+          a = t < tp ? up(t, tp - 0.5, 0.2) : 1 - up(t, tp, 0.45);
+          k = t < tp ? 1.3 - 0.45 * up(t, tp - 0.3, 0.3) : 0.85 + 0.9 * up(t, tp, 0.45);
+          tap.style.left = (x / VW * 100).toFixed(2) + '%'; tap.style.top = (y / VH * 100).toFixed(2) + '%';
+        }
+      }
+      tap.style.opacity = a.toFixed(3); tap.style.transform = 'scale(' + k.toFixed(3) + ')';
+    };
+    let t = 0, last = 0, on = false, ready = false, raf = 0;
+    Promise.all(later.map(i => new Promise((ok, no) => { if (i.complete && i.naturalWidth) ok(); else { i.onload = ok; i.onerror = no; } })
+      .then(() => i.decode ? i.decode().catch(() => 0) : 0))).then(() => { ready = true; }, () => 0);
+    const frame = now => {
+      raf = 0;
+      if (!on) return;
+      t += Math.min(0.1, Math.max(0, (now - last) / 1000)); last = now;
+      if (!ready && t > 3.5) t = 3.5;                                   /* the board waits at its top for the other screens */
+      if (t >= T) t -= T;
+      render(t);
+      raf = requestAnimationFrame(frame);
+    };
+    render(0);
+    return v => { on = v; if (on && !raf) { last = performance.now(); raf = requestAnimationFrame(frame); } };
+  };
+
   /* ---- the three devices ---- */
   const mdv = D.getElementById('mdv');
   if (mdv) {
     let seen = false;
+    const mtr = D.getElementById('mtr'), tour = mtr ? mkTour(mtr) : null;
     mdv.classList.add('arm');
-    const sync = () => mdv.classList.toggle('run', seen && !D.hidden);
+    const sync = () => { const on = seen && !D.hidden; mdv.classList.toggle('run', on); if (tour) tour(on); };
     new IntersectionObserver(es => {
       seen = es[0].isIntersecting;
       if (seen) mdv.classList.add('in');
       sync();
-    }, {threshold: 0.12}).observe(mdv);
+    }, {threshold: 0.01, rootMargin: "0px 0px 200px 0px"}).observe(mdv);
     D.addEventListener('visibilitychange', sync);
     if (matchMedia('(hover: hover) and (pointer: fine)').matches) {    /* parallax: the near devices move a little more */
       const layers = [['.mdv-lap', 6], ['.mdv-tab', 12], ['.mdv-ph', 16]].map(([s, k]) => [$(s, mdv), k]).filter(x => x[0]);

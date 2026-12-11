@@ -257,9 +257,11 @@ def test_frozen_files_untouched():
                 # hltv-only-1205 (owner order 2026-12-05, BO3.gg removed; tag c1cbd15d33, MODEL_VERSIONS.md)
                 "cs2_scout.py": "c2a4c0a8ec360f8f50e547df2153e595d2c79caf",
                 "bo3.py": "12dfd66443b74b58a08d60566b43721c9b851721",
-                "picklog.py": "879c9cba919ae454813e7b238a42bbb9dbfca6da",
+                "picklog.py": "430089e23bd0171df03b9dbec56c31474c413ebb",   # n0-resume-1210: + CS2_N0_RESUME_1210 switch (was 879c9cba)
                 # rf-1205 (owner 2026-12-05: confirmed role changes first, role_overrides.json; MODEL_VERSIONS.md)
-                "roles.py": "25906ea837347b5d621d117adb64b4a3a41a0e01"}   # rr-1205: + this week's HLTV weapon stats (week_role)
+                "roles.py": "25906ea837347b5d621d117adb64b4a3a41a0e01",   # rr-1205: + this week's HLTV weapon stats (week_role)
+                # n0-resume-1210 (2026-12-10 launch blocker; CS2_N0_RESUME_1210 default OFF; MODEL_VERSIONS.md)
+                "perf_live.py": "0f9dca5ddc0d27dc16c38df95b27bc2d9405e19f"}
     changed = [p for p in out.stdout.split() if p]
     for p in list(changed):
         blob = subprocess.run(["git", "rev-parse", "HEAD:" + p], cwd=root, capture_output=True, text=True).stdout.strip()
