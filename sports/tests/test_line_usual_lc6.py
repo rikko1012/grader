@@ -464,6 +464,14 @@ def test_admin_cache_shows_a_correction_on_the_next_read_and_the_board_on_its_ne
     usual line (prior closings through el-1) reflects a correction on its next pass: a side row is appended, the earlier
     one stays."""
     from sports import api_line_usual, web
+    from datetime import datetime, timezone
+    class FixtureClock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            fixed = datetime.fromisoformat(_t(NOW, 27).replace("Z", "+00:00"))
+            return fixed.astimezone(tz) if tz else fixed.replace(tzinfo=None)
+    # The cache test's November fixtures must not age out of its 30-day window as CI's date advances.
+    monkeypatch.setattr(lvu, "datetime", FixtureClock)
     monkeypatch.setattr(web, "_CACHE", {})
     monkeypatch.setattr(web, "_FLIGHTS", {})
     con = store.connect()
