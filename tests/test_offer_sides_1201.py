@@ -252,7 +252,12 @@ def test_frozen_files_untouched():
     # f610bf7a (tennis-sample-1210, tpay-1): publish() saves offered_payout (the graded side's real multiplier / line type /
     # break-even) on new tennis rows - record only: make_forecast and the id unchanged, left out of forecasts.json
     # (TENNIS_PAYOUT_CAPTURE=0 -> saved payloads byte-identical to 1e5c4b7f; sports/tests/test_tennis_sample_1210.py).
-    reviewed = {"sports/expansion_forecasts.py": "f610bf7a0a468defa8540a1b942ab33ff0a8cd8e",
+    # b902e6e3 (history-order-1211): fit.pick orders real UTC instants and the latest
+    # pre-cutoff correction. Future rows are still excluded before event dedupe.
+    # Independently reviewed by Claude main on 2026-12-11; regressions are in
+    # sports/tests/test_expansion_time_order_1211.py. This corrects input ordering,
+    # not evidence of improved accuracy; coefficients and grade policy unchanged.
+    reviewed = {"sports/expansion_forecasts.py": "b902e6e3ba785e0fcac9f77f0bd1a1798c317dba",
                 "sports/expansion_elig.py": "a93eb42b79365472e30e9cbd8f8183adba14266e",
                 # hltv-only-1205 (owner order 2026-12-05, BO3.gg removed; tag c1cbd15d33, MODEL_VERSIONS.md)
                 "cs2_scout.py": "c2a4c0a8ec360f8f50e547df2153e595d2c79caf",
