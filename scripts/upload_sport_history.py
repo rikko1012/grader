@@ -5,6 +5,7 @@ import os
 import sqlite3
 import time
 import urllib.request
+import urllib.error
 from contextlib import closing
 from pathlib import Path
 
@@ -37,6 +38,21 @@ def upload(root,sport,seconds=240,send=request,pause=time.sleep):
     state=json.loads(statefile.read_text()) if statefile.exists() else {'rowid':0,'revision':None}
     if not source.exists():return {'state':'no_history','uploaded':0}
     deadline=time.monotonic()+seconds;uploaded=0
+    def deliver(**kwargs):
+        # Replaying the same content-addressed packet is safe even when the
+        # server committed it but its response was lost during a restart.
+        delay=2
+        while time.monotonic()<deadline:
+            try:return send(**kwargs)
+            except urllib.error.HTTPError as exc:
+                if exc.code not in (408,429,500,502,503,504):raise
+            except (urllib.error.URLError,TimeoutError,ConnectionError):
+                pass
+            remaining=deadline-time.monotonic()
+            if remaining<=0:break
+            pause(min(delay,remaining));delay=min(delay*2,30)
+        return None
+
     with closing(sqlite3.connect(source.resolve().as_uri()+'?mode=ro',uri=True,timeout=3)) as con:
         if state['rowid']:
             prior=con.execute('SELECT revision FROM observations WHERE rowid=?',(state['rowid'],)).fetchone()
@@ -54,7 +70,9 @@ def upload(root,sport,seconds=240,send=request,pause=time.sleep):
                     except ValueError:
                         if len(rows)==1:raise
                         rows=rows[:max(1,len(rows)//2)]
-                answer=send(body=body)
+                answer=deliver(body=body)
+                if answer is None:
+                    return {'state':'awaiting_commit','uploaded':uploaded,'rowid':state['rowid']}
                 pending.append((body,rows,answer));read_cursor=rows[-1][0]
             if not pending:
                 state_name='caught_up' if time.monotonic()<deadline else 'partial'
@@ -65,7 +83,10 @@ def upload(root,sport,seconds=240,send=request,pause=time.sleep):
                 while answer.get('state')!='applied':
                     if time.monotonic()>=deadline:
                         return {'state':'awaiting_commit','uploaded':uploaded,'rowid':state['rowid']}
-                    pause(2);answer=send(packet_id=body['id'])
+                    pause(min(2,max(0,deadline-time.monotonic())))
+                    answer=deliver(packet_id=body['id'])
+                    if answer is None:
+                        return {'state':'awaiting_commit','uploaded':uploaded,'rowid':state['rowid']}
                 if answer.get('id')!=body['id'] or answer.get('rows')!=len(rows):
                     raise ValueError('history receipt identity/count mismatch')
                 state={'rowid':rows[-1][0],'revision':rows[-1][1]}
