@@ -1,6 +1,7 @@
 import copy
 import json
 from pathlib import Path
+import sqlite3
 import pytest
 
 from sports.new_sports import history, store, research
@@ -96,3 +97,22 @@ def test_missing_or_zero_minutes_never_proves_dnp():
                 if athlete.get('didNotPlay') is True:
                     athlete.pop('didNotPlay')
     assert not any(r['context'].get('participation')=='did_not_play' for r in history.espn_box(body,'wnba',AT))
+
+
+def test_dnp_survives_history_transport_and_replay(tmp_path):
+    from sports.new_sports import handoff
+    body=json.loads((FIX/'wnba.json').read_text(encoding='utf-8'))
+    dnp=next(r for r in history.espn_box(body,'wnba',AT) if r['context'].get('participation')=='did_not_play')
+    source=tmp_path/'source.db';store.append(source,[dnp])
+    with sqlite3.connect(source) as con:
+        records=con.execute('SELECT * FROM observations').fetchall()
+    packet=handoff.pack('wnba',records)
+    spool,target=tmp_path/'spool',tmp_path/'destination'
+    handoff.flush(packet,spool)
+    assert handoff.drain(spool,target)=={'applied':1,'added':1,'errors':0}
+    assert handoff.status(packet['id'],spool)['state']=='applied'
+    got=store.history(target/'wnba/history.db','wnba',dnp['player_id'])[0]
+    assert got['stats']=={} and got['context']['participation']=='did_not_play'
+    assert got['_revision']==records[0][0]
+    handoff.flush(packet,spool)
+    assert handoff.drain(spool,target)['added']==0
