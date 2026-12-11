@@ -186,6 +186,7 @@ def _shape_conflict_and_correction(exp):
                                      known_at="2026-12-11T09:00:00Z", observed_at="2026-12-11T09:00:00Z"))
     store.put(con, corr)
     con.execute("DELETE FROM records WHERE record_id = ?", (b[0],))         # fixture shaping on the copy
+    con.commit()
     bad = from_dict(store._unpack(b[1]))
     bad = type(bad).from_dict(dict(bad.to_dict(), value=(bad.value or 0) + 7))
     store.put(con, bad)
