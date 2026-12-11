@@ -1,6 +1,13 @@
 {
  "about": "Saved examples for the multi-sport landing (SCOUT_LANDING_MULTI). NBA and NFL: rows copied from the member board (/api/upgrade/board) as it stood shortly before those games locked on 2026-12-11 UTC (board times below), picked by a fixed rule: standard PrizePicks / Underdog markets with a letter or Lean in the first games to lock, ordered by markets both apps list first, then the player's name A-Z; the first A, the first B, the first C and the first Lean in that order lead (so the rows show the range of what the Grader says, not its best plays), then the rest in order, one per player (NBA: at most two per game). Each row keeps every line the board listed for that player and stat on PrizePicks, Underdog, FanDuel, BetRivers and Unibet; the model's side, estimate and letter as shown; the projection; and the results at that line. Left out: stake sizes, hold reasons, prices, member data. CS2: the Nov 25, 2026 saved example rows of web/v3/landing-demo.json, unchanged. The page shows these only after played_by (every game here has locked: no line here can still be played), labelled as saved examples.",
- "played_by": "2026-12-11T01:30:00Z",
+ "played_by": "2026-12-11T02:00:00Z",
+ "screens": {
+  "about": "The three device pictures (web/landing/multi-laptop.webp, multi-tablet.webp, multi-phone.webp): the member app's NBA board (All apps, Starts within 1h, sorted by model estimate) at 1120 px and 390 px, and Alex Caruso's card at 820 px, rendered from the app's own answers saved read-only at saved_at. Every row is from OKC at PHX, which tipped at lock.",
+  "date": "Dec 10, 2026",
+  "saved_at": "2026-12-11T01:53:12Z",
+  "match": "OKC at PHX",
+  "lock": "2026-12-11T02:00:00Z"
+ },
  "sets": {
   "nba": {
    "date": "Dec 10, 2026",

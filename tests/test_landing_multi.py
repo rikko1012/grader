@@ -150,8 +150,8 @@ def test_every_app_and_sportsbook_printed_is_on_and_in_the_product_lists(page, m
         assert p["flag"] in server.DEFAULT_ON or p.get("default_flag") in server.DEFAULT_ON
     assert set(books) == {"DraftKings", "FanDuel", "BetRivers", "Unibet (AU)"}
     # the counts are the lists' own lengths
-    assert f"<li><span>Lines from</span><b>{len(apps)}</b><em>Pick’em apps</em></li>" in s
-    assert f"<li><span>Prices from</span><b>{len(books)}</b><em>Sportsbooks</em></li>" in s
+    assert f"<li><b>{len(apps)}</b><em>Pick’em apps</em></li>" in s
+    assert f"<li><b>{len(books)}</b><em>Sportsbooks</em></li>" in s
     assert f"props from {len(apps)} pick’em apps on one board" in s
     # the footer disclaims every brand named
     cmp = re.search(r'<p class="cmp">(.*?)</p>', s).group(1)
@@ -208,7 +208,7 @@ def test_every_prop_printed_exists_in_the_code_lists(page, monkeypatch):
         assert got == list(P[k]["graded"]) + list(P[k]["more"]), k
         assert ("Graded: side, model estimate, letter grade or Lean" in panel) == bool(P[k]["graded"]), k
     n = sum(len(P[k]["graded"]) + len(P[k]["more"]) for k in sp)
-    assert f"<li><span>Tracking</span><b>{n}</b><em>Prop types</em></li>" in s and f"{n} prop types across" in s
+    assert f"<li><b>{n}</b><em>Prop types</em></li>" in s and f"{n} prop types across" in s
     assert "Grades cover NBA, NFL, CS2, League of Legends and soccer. Tennis and Dota 2 show each app’s line with player history." in s
     # Dota 2 off: not named anywhere
     monkeypatch.delenv("SCOUT_DOTA_ENABLED")
@@ -240,13 +240,35 @@ def test_saved_examples_are_trimmed_dated_and_played(page, monkeypatch):
         for r in st["rows"]:
             assert r["name"] in t and f"{r['p']}%" in t
     assert t.count("Not current lines") + t.count("Not a current line") >= 5 and "Saved example" in t
-    # how it works: step 1 sits under the PrizePicks toggle and step 3 is a PrizePicks slip, so both use PrizePicks rows of the
-    # NBA / NFL boards only (one day, one app) - never an Underdog-only row, never the older CS2 example
+    # the slip demo is a PrizePicks slip, so it uses lettered PrizePicks rows of the NBA / NFL boards only (one day, one app) -
+    # never an Underdog-only row, never the older CS2 example
     pp = {r["name"]: r for k in ("nba", "nfl") for r in doc["sets"][k]["rows"] if r["app"] == "prizepicks"}
-    step1 = re.findall(r'<span class="hw-who"><b>([^<]+)</b>', s)
-    legs = re.findall(r'<span class="leg l\d"><b>([^<]+)</b> (Over|Under) ([\d.]+)<i class="hw-g">([^<]+)</i>', s)
-    assert len(step1) == 3 and all(n in pp for n in step1)
-    assert 2 <= len(legs) <= 3 and all(n in pp and pp[n]["g"] == g and pp[n]["side"] == sd.lower() and float(ln) == pp[n]["line"] for n, sd, ln, g in legs)
+    legs = re.findall(r'<li class="ms-leg" data-sp="\w+"><i aria-hidden="true"></i><span><b>([^<]+)</b><small>(Over|Under) ([\d.]+) [^<]*</small></span>'
+                      r'<span class="ms-p">([\d.]+)%</span><em class="mg \w+">([^<]+)</em></li>', s)
+    assert 2 <= len(legs) <= 3 and f'<em id="ms-n">{len(legs)}</em> picks' in s
+    assert all(n in pp and pp[n]["g"] == g and pp[n]["side"] == sd.lower() and float(ln) == pp[n]["line"] and float(p) == pp[n]["p"] for n, sd, ln, p, g in legs)
+    # the card demo: the three windows are the saved row's own tallies on the Grader's side, and the sentence is the open one
+    rows = {r["name"]: r for k in ("nba", "nfl") for r in doc["sets"][k]["rows"]}
+    who = re.search(r'<div class="mc-top"><div><b>([^<]+)</b>', s).group(1)
+    wins = re.findall(r'data-k="(\d+)" data-n="(\d+)" data-w="last (\d+)"', s)
+    assert [(int(k), int(n)) for k, n, _w in wins] == [(rows[who]["hist"][w][rows[who]["side"]], rows[who]["hist"][w]["n"]) for w in ("l5", "l10", "l20")]
+    k10, n10 = rows[who]["hist"]["l10"][rows[who]["side"]], rows[who]["hist"]["l10"]["n"]
+    assert f'<b id="mc-say" aria-live="polite">{k10} of the last {n10}</b>' in s
+    # the lines demo: a tile says "Opened" only where the saved row has an opening line, and "Line differs" only off the common line
+    gap = re.search(r'<ul class="ml-t">(.*?)</ul>', s).group(1)
+    name = re.search(r'<p class="ml-who">([^<·]+) ·', s).group(1).strip()
+    shown = re.findall(r"<span>([^<]+)</span><b>", gap)                # this build names the two board feeds only (no flag set)
+    src = [x for x in rows[name]["lines"] if x["app"] in ("prizepicks", "underdog")]
+    assert shown == ["PrizePicks", "Underdog"] and len(src) == 2 and src[0]["line"] != src[1]["line"]
+    assert gap.count("Opened ") == sum(1 for x in src if x.get("from") not in (None, x["line"])) >= 1
+    assert gap.count("Line differs") == 2                             # two apps, two lines: neither is the common one
+    _flags(monkeypatch)                                               # with the sportsbooks on, the line most of them list is the common one
+    landing_v3.reset()
+    gap = re.search(r'<ul class="ml-t">(.*?)</ul>', build(page).decode("utf-8")).group(1)
+    src = rows[name]["lines"]
+    lines = [x["line"] for x in src]
+    common = max(set(lines), key=lines.count)
+    assert gap.count("<li") == len(src) > 2 and gap.count("Line differs") == sum(1 for x in lines if x != common) >= 1
     # NBA leads the board window and is the open tab; CS2 is one tab among them
     assert re.findall(r'id="mb-t-(\w+)" aria-controls="mb-p-\w+" aria-selected="(\w+)"', s) == [("nba", "true"), ("nfl", "false"), ("cs2", "false")]
     assert "Built for CS2" not in t and "HLTV" in t                 # the map tools are one sport highlight, not a headline section
@@ -276,7 +298,8 @@ def test_copy_rules_and_one_self_contained_response(page, monkeypatch):
         assert href == JOIN.replace("&", "&amp;")                   # every Join button: the Monthly checkout
     assert s.count('<a class="btn') >= 5 and 'class="dock"' in s    # the call to action repeats, and the phone bar is there
     assert '<ul class="pk"' in s                                    # the three plan cards (plans.grid_html)
-    assert not re.search(r"<img\b", s) and "/landing/pro-" not in s   # no new picture, nothing third-party: names are text chips
+    # the only pictures are the three checked member screens (below); nothing third-party: app and book names are text chips
+    assert re.findall(r'<img[^>]*src="([^"]+)"', s) == ["/" + rel[4:] for rel in CHECKED_MULTI_PICTURES] and "/landing/pro-" not in s
     assert len(raw) < 330_000                                       # lighter than the page it replaces (no demo engines)
 
 
@@ -308,3 +331,70 @@ def test_request_path_serves_one_body_and_follows_the_switches(page, monkeypatch
     monkeypatch.setenv("SCOUT_BOOK_SLEEPER", "1")
     b = landing_v3.page(page, JOIN)
     assert b is not a and b"<li>Sleeper</li>" in b and b"<li>Sleeper</li>" not in a
+
+
+# ------------------------------------------------------------------------------------------------------------------ the device pictures
+# Three real member screens (owner 2026-12-10, on the prior page's laptop / tablet / phone group: "I like these with the
+# animation too but UPGRADE THESE"): the member app's NBA board at 1120 px and at 390 px (All apps, "Starts within 1h", sorted by
+# model estimate) and Alex Caruso's card at 820 px, rendered by the app itself from its own answers saved read-only (GET only,
+# the test identity) on 2026-12-11 at 01:53 UTC, the clock held at that minute. Every row is from OKC at PHX, which tipped at
+# 02:00 UTC, before the page may show them (played_by). Removed from the pictures before saving, nothing added: stake labels,
+# the Public Record tab, the long edge note, the notice a blocked save raised, team marks, and two market names the landing
+# never prints. Pixels are invisible to every text check here, so each file is pinned: a branch that swaps one reads the new
+# picture at full size for the landing's banned words and for games that have not started, then updates its hash.
+CHECKED_MULTI_PICTURES = {"web/landing/multi-laptop.webp": "c5ba3c09f7d44acd", "web/landing/multi-tablet.webp": "96dc735e64f12cd3",
+                          "web/landing/multi-phone.webp": "0bf221d3c6bead0d"}
+
+
+@pytest.mark.parametrize("rel", list(CHECKED_MULTI_PICTURES))
+def test_device_pictures_are_the_checked_ones(rel):
+    import hashlib
+    body = (ROOT / rel).read_bytes()
+    assert hashlib.sha256(body).hexdigest()[:16] == CHECKED_MULTI_PICTURES[rel], rel
+    assert body[:4] == b"RIFF" and len(body) < 130_000                # three pictures, about 235 KB together, lazy
+    assert "/" + rel[4:] in server.LANDING_IMAGES                      # served as public, cacheable landing images
+
+
+def test_device_pictures_markup_gate_and_flag_off(page, monkeypatch):
+    doc = json.loads(landing_multi.DATA.read_text(encoding="utf-8"))
+    scr = doc["screens"]
+    # every game in the pictures has started before the page may be served at all
+    assert landing_multi._ts(scr["lock"]) <= landing_multi._ts(doc["played_by"]) and landing_multi._ts(scr["saved_at"]) < landing_multi._ts(scr["lock"])
+    monkeypatch.setenv("SCOUT_LANDING_MULTI", "1")
+    landing_v3.reset()
+    s = build(page).decode("utf-8")
+    blk = s[s.index('<div class="mdv" id="mdv">'):s.index('<p class="mdv-cap">')]
+    imgs = re.findall(r"<img[^>]*>", blk)
+    assert [re.search(r'src="([^"]+)"', i).group(1) for i in imgs] == ["/landing/multi-laptop.webp", "/landing/multi-tablet.webp", "/landing/multi-phone.webp"]
+    for i in imgs:                                                    # a reserved box (no shift), lazy, described
+        assert re.search(r'width="\d+" height="\d+"', i) and 'loading="lazy"' in i and 'decoding="async"' in i and re.search(r'alt="[^"]{20,}"', i)
+    assert f"Real member screens, saved {scr['date']}. Not current picks." in visible(s)
+    # just before the last game locks the prior page is served, and it has none of this
+    monkeypatch.setattr(landing_multi, "_now", lambda: landing_multi._ts(scr["lock"]) - timedelta(seconds=1))
+    landing_v3.reset()
+    early = build(page).decode("utf-8")
+    assert "body.multi" not in early and "/landing/multi-" not in early
+    # the switch off: the prior page, with its own three pictures and none of these
+    monkeypatch.setattr(landing_multi, "_now", lambda: AFTER)
+    monkeypatch.setenv("SCOUT_LANDING_MULTI", "0")
+    landing_v3.reset()
+    off = build(page).decode("utf-8")
+    assert "/landing/multi-" not in off and "mdv" not in off and "/landing/pro-laptop.webp" in off
+
+
+def test_device_pictures_are_served(page):
+    import hashlib
+    import threading
+    from http.server import ThreadingHTTPServer
+
+    from tests.test_landing_v3 import get
+    httpd = ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
+    httpd.daemon_threads = True
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    try:
+        for rel in CHECKED_MULTI_PICTURES:
+            st, h, body = get(httpd.server_address[1], "/" + rel[4:])
+            assert st == 200 and h["content-type"] == "image/webp" and "max-age=86400" in h["cache-control"], rel
+            assert hashlib.sha256(body).hexdigest()[:16] == CHECKED_MULTI_PICTURES[rel]
+    finally:
+        httpd.shutdown(); httpd.server_close()

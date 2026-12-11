@@ -76,12 +76,23 @@ def test_multi_landing_fits_and_works(browser, base, size):
     assert pg.evaluate("document.documentElement.scrollWidth") <= size["width"]
     pg.locator("#mb-t-nba").click()
     # nothing in the board window is cut off sideways
-    over = pg.evaluate("""() => [...document.querySelectorAll('#board *, .mu-with *, .mt-grid *, .hl *, .mc *, .ml *')].filter(e => {
+    over = pg.evaluate("""() => [...document.querySelectorAll('#board *, .mu-with *, .mt-grid *, .mc *, .ml *, .ms *, .bn-t *, .mdv-cap')].filter(e => {
         const r = e.getBoundingClientRect(); return r.width > 0 && (r.right > innerWidth + 1 || r.left < -1); }).length""")
     assert over == 0
     # the sports switcher (the upgrade pass's own script) opens a sport's prop lists
     pg.locator("#sp-t-nfl").click()
     assert pg.locator("#sp-p-nfl").is_visible() and "Pass completions" in pg.locator("#sp-p-nfl").inner_text()
+    # the three devices hold the three real screens in a reserved box (the pictures are lazy: the box never depends on them)
+    box = pg.locator("#mdv .mdv-st").bounding_box()
+    assert box["width"] > 250 and 0.6 < box["height"] / box["width"] < 0.7
+    assert pg.locator("#mdv img").count() == 3 and "Not current picks" in pg.locator(".mdv-cap").inner_text()
+    # the card demo's recount: opening another window moves the sentence to that window's own tally
+    t20 = pg.locator(".mc-t").nth(2)
+    t20.scroll_into_view_if_needed()
+    t20.click()
+    assert t20.get_attribute("aria-pressed") == "true" and pg.locator(".mc-t").nth(1).get_attribute("aria-pressed") == "false"
+    assert pg.locator("#mc-say").inner_text() == f"{t20.get_attribute('data-k')} of the last {t20.get_attribute('data-n')}"
+    assert pg.locator(".ms-leg").count() >= 2 and pg.locator(".ml-t li").count() >= 2
     joins = pg.locator("a.btn:visible")
     assert joins.count() >= 3 and all(joins.nth(i).get_attribute("href") == JOIN for i in range(joins.count()))
     if size["width"] < 768:
