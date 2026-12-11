@@ -41,7 +41,7 @@ def _ds1(league, stat, cutoff, path=None):
     p = Path(path) if path else ds1_path()
     if not p.exists():
         raise FileNotFoundError(f"ds-1 history not built yet ({p.name}); run the model agent's dataset job")
-    con = sqlite3.connect(f"file:{p}?mode=ro", uri=True, timeout=30)
+    con = sqlite3.connect(Path(p).resolve().as_uri() + "?mode=ro", uri=True, timeout=30)
     con.row_factory = sqlite3.Row
     try:
         tbl = "nba_pg" if league == "nba" else "nfl_pg"

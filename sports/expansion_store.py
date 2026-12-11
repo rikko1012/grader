@@ -110,7 +110,7 @@ def pending(directory):
     todo = []
     for p in Path(directory).glob("*/canonical.db"):
         try:
-            con = sqlite3.connect(f"file:{p}?mode=ro", uri=True, timeout=2)
+            con = sqlite3.connect(Path(p).resolve().as_uri() + "?mode=ro", uri=True, timeout=2)
             try:
                 done = is_tidy(con)
             finally:

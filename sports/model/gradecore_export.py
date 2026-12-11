@@ -19,8 +19,8 @@ def export(data_dir, league, model_version='sm-1'):
     if league not in ('nba', 'nfl') or model_version != 'sm-1':
         raise ValueError('export selects the saved sm-1 model only')
     root = Path(data_dir)
-    learning = sqlite3.connect('file:' + (root/'model/learning.db').as_posix() + '?mode=ro', uri=True)
-    canonical = sqlite3.connect('file:' + (root/'canonical.db').as_posix() + '?mode=ro', uri=True)
+    learning = sqlite3.connect((root/'model/learning.db').resolve().as_uri() + '?mode=ro', uri=True)
+    canonical = sqlite3.connect((root/'canonical.db').resolve().as_uri() + '?mode=ro', uri=True)
     shown_path = root/'model/shown.db'
     shown = sqlite3.connect(shown_path.resolve().as_uri()+'?mode=ro', uri=True) if shown_path.exists() else None
     if shown:

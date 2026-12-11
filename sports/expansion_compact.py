@@ -226,7 +226,7 @@ def _verify_one(sport_dir, name):
     if name.startswith("side:"):
         db, sub = side[name[5:]]
         path = Path(sport_dir) / db
-        con = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=5)
+        con = sqlite3.connect(Path(path).resolve().as_uri() + "?mode=ro", uri=True, timeout=5)
         try:
             r = xa.verify(con, Path(sport_dir) / sub, stamp=False)
         finally:

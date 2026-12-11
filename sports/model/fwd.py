@@ -170,7 +170,7 @@ def install_history(man=None, art_dir=None, dest=None):
 def open_history(path=None):
     """Read-only connection to the installed copy (the forecast never writes it)."""
     p = Path(path) if path else history_path()
-    con = sqlite3.connect(f"file:{p.as_posix()}?mode=ro", uri=True, timeout=30, check_same_thread=False)
+    con = sqlite3.connect(Path(p.as_posix()).resolve().as_uri() + "?mode=ro", uri=True, timeout=30, check_same_thread=False)
     con.row_factory = sqlite3.Row
     return con
 
@@ -299,7 +299,7 @@ def build_history(src, out_gz):
     tmpd = Path(tempfile.mkdtemp())
     try:
         full = tmpd / "full.db"
-        con = sqlite3.connect(f"file:{Path(src).as_posix()}?mode=ro", uri=True)
+        con = sqlite3.connect(Path(Path(src).as_posix()).resolve().as_uri() + "?mode=ro", uri=True)
         con.execute("VACUUM INTO ?", (str(full),))
         con.close()
         c2 = sqlite3.connect(full)

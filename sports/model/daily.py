@@ -101,7 +101,7 @@ def latest_settled(learning):
     if not p.exists():
         return None
     try:
-        con = sqlite3.connect(f"file:{p.as_posix()}?mode=ro", uri=True, timeout=30)
+        con = sqlite3.connect(Path(p.as_posix()).resolve().as_uri() + "?mode=ro", uri=True, timeout=30)
         try:
             row = con.execute("SELECT MAX(settled_at) FROM scorecard WHERE superseded = 0").fetchone()
         finally:
@@ -184,8 +184,8 @@ def hysteresis(rep, prev_params, fails):
 def autofit(p, day, state, log=print):
     from . import cal
     lp, ip = p["learning"], p["inputs"]
-    lcon = sqlite3.connect(f"file:{Path(lp).as_posix()}?mode=ro", uri=True, timeout=30)
-    icon = sqlite3.connect(f"file:{Path(ip).as_posix()}?mode=ro", uri=True, timeout=30) if Path(ip).exists() else None
+    lcon = sqlite3.connect(Path(Path(lp).as_posix()).resolve().as_uri() + "?mode=ro", uri=True, timeout=30)
+    icon = sqlite3.connect(Path(Path(ip).as_posix()).resolve().as_uri() + "?mode=ro", uri=True, timeout=30) if Path(ip).exists() else None
     try:
         rows = cal.rows_from_learning(lcon, icon)
     finally:

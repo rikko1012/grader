@@ -26,6 +26,7 @@ each read is a keyed lookup or one scan joined here (review 2026-11-27: a groupe
   Rollback SOCCER_TENNIS_RECORD_DEDUPE=0 (the corrections are ignored, the table stays).
 """
 from __future__ import annotations
+from pathlib import Path
 
 import json
 import os
@@ -77,7 +78,7 @@ def _reader(sport):
     path = boards.root(sport) / "forecasts.db"
     if not path.exists():
         return None
-    c = sqlite3.connect(f"file:{path.as_posix()}?mode=ro", uri=True, timeout=2)
+    c = sqlite3.connect(Path(path.as_posix()).resolve().as_uri() + "?mode=ro", uri=True, timeout=2)
     c.row_factory = sqlite3.Row
     return c
 

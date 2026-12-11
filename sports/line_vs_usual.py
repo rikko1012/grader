@@ -454,7 +454,7 @@ def connect(read_only=False):
     if read_only:
         if not p.exists():
             return None
-        con = sqlite3.connect(f"file:{p.as_posix()}?mode=ro", uri=True, timeout=10, check_same_thread=False)
+        con = sqlite3.connect(Path(p.as_posix()).resolve().as_uri() + "?mode=ro", uri=True, timeout=10, check_same_thread=False)
         con.row_factory = sqlite3.Row
         con.execute("PRAGMA busy_timeout = 10000")
         return con

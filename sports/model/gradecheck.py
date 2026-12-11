@@ -51,7 +51,7 @@ def _ro(path):
     p = Path(path)
     if not p.exists():
         return None
-    con = sqlite3.connect(f"file:{p.as_posix()}?mode=ro", uri=True, timeout=30)
+    con = sqlite3.connect(Path(p.as_posix()).resolve().as_uri() + "?mode=ro", uri=True, timeout=30)
     con.row_factory = sqlite3.Row
     return con
 

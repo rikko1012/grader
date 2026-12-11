@@ -1883,7 +1883,7 @@ def forward_run(league):
     if hp and Path(hp).exists():
         try:
             import sqlite3
-            c = sqlite3.connect(f"file:{Path(hp).as_posix()}?mode=ro", uri=True, timeout=5)
+            c = sqlite3.connect(Path(Path(hp).as_posix()).resolve().as_uri() + "?mode=ro", uri=True, timeout=5)
             r = c.execute("SELECT MAX(start_utc) FROM games WHERE league = ? AND status = 'final'", (league,)).fetchone()
             c.close()
             out["history_through"] = r[0] if r else None

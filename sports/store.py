@@ -225,7 +225,7 @@ def connect(path=None, read_only=False):
     if read_only:
         if not p.exists():
             raise FileNotFoundError(f"sports store not created yet: {p}")
-        con = sqlite3.connect(f"file:{p}?mode=ro", uri=True, timeout=10, check_same_thread=False)
+        con = sqlite3.connect(p.resolve().as_uri() + '?mode=ro', uri=True, timeout=10, check_same_thread=False)
         con.row_factory = sqlite3.Row
         try:                                       # a store the worker has not migrated yet (level < 3) is read
             cols = {r[1] for r in con.execute("PRAGMA main.table_info(records)").fetchall()}

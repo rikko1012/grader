@@ -475,7 +475,7 @@ def _publish(sport, budget_s=20, results_at=None):
                 if component:
                     if comp not in catalogs:
                         catalog = path.parent / 'matches.json'
-                        catalogs[comp] = json.loads(catalog.read_text(encoding='utf-8')) if catalog.stat().st_size <= 5_000_000 else {}
+                        catalogs[comp] = json.loads(catalog.read_text(encoding='utf-8')) if catalog.exists() and catalog.stat().st_size <= 5_000_000 else {}
                     from contextlib import closing
                     with closing(history.store.connect(path, read_only=True)) as con:
                         entry['games'] = component_games(con, _MemoStore(history, path), offer,
@@ -487,7 +487,7 @@ def _publish(sport, budget_s=20, results_at=None):
                         *((history.HISTORY_DEPTH,) if deep else ()))
                 if comp not in catalogs:
                     catalog = path.parent / 'matches.json'
-                    catalogs[comp] = json.loads(catalog.read_text(encoding='utf-8')) if catalog.stat().st_size <= 5_000_000 else {}
+                    catalogs[comp] = json.loads(catalog.read_text(encoding='utf-8')) if catalog.exists() and catalog.stat().st_size <= 5_000_000 else {}
                 if deep and comp in history.FORMAT_COMPETITIONS and comp not in formats:
                     formats[comp] = history.load_formats(path.parent)
                 enriched = []

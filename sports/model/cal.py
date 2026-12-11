@@ -601,8 +601,8 @@ def main(argv=None):
     from .. import config
     lp = Path(a.learning) if a.learning else config.DATA_DIR / "model" / "learning.db"
     ip = Path(a.inputs) if a.inputs else config.DATA_DIR / "model" / "forecasts.db"
-    lcon = sqlite3.connect(f"file:{lp.as_posix()}?mode=ro", uri=True, timeout=30)
-    icon = sqlite3.connect(f"file:{ip.as_posix()}?mode=ro", uri=True, timeout=30) if ip.exists() else None
+    lcon = sqlite3.connect(Path(lp.as_posix()).resolve().as_uri() + "?mode=ro", uri=True, timeout=30)
+    icon = sqlite3.connect(Path(ip.as_posix()).resolve().as_uri() + "?mode=ro", uri=True, timeout=30) if ip.exists() else None
     rows = rows_from_learning(lcon, icon)
     rep = run_eval(rows)
     res = {"version": VERSION, "label": LABEL, "register": REGISTER, "rows": len(rows),

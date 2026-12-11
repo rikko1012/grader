@@ -14,6 +14,7 @@ The 3,656 NBA / 3,247 NFL rows reported on 2026-10-23 live in the originating cl
     python -m sports.legacy /path/to/sports.db
 """
 from __future__ import annotations
+from pathlib import Path
 
 import json
 import sqlite3
@@ -49,7 +50,7 @@ def to_forecast(row):
 
 
 def import_file(path, con):
-    src = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+    src = sqlite3.connect(Path(path).resolve().as_uri() + "?mode=ro", uri=True)
     src.row_factory = sqlite3.Row
     c = {"rows": 0, "inserted": 0, "duplicate": 0, "invalid": 0}
     try:

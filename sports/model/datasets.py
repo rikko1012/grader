@@ -103,7 +103,7 @@ def db_path():
 def connect(path=None, read_only=False):
     p = Path(path) if path else db_path()
     if read_only:
-        con = sqlite3.connect(f"file:{p}?mode=ro", uri=True, timeout=30, check_same_thread=False)
+        con = sqlite3.connect(p.resolve().as_uri() + '?mode=ro', uri=True, timeout=30, check_same_thread=False)
     else:
         p.parent.mkdir(parents=True, exist_ok=True)
         con = sqlite3.connect(p, timeout=30, check_same_thread=False)

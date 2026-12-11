@@ -199,7 +199,11 @@ def test_real_servers_player_history_and_navigation(ctx, env, monkeypatch, tmp_p
         page.on('pageerror',lambda e:errors.append(str(e)))
         page.goto(env.url+'/sports/expansion.html?sport=tennis')
         page.wait_for_url('**/#scout/board?sport=tennis')
-        page.locator('#hub-rows .h-player').wait_for(timeout=15000)
+        try:
+            page.locator('#hub-rows .h-player').wait_for(timeout=15000)
+        except Exception:
+            print(json.dumps({'body':page.locator('body').inner_text()[:4000],'errors':errors},ensure_ascii=True))
+            raise
         assert 'Test Server' in page.locator('#hub-rows').inner_text()
         page.locator('#hub-rows .h-player').first.click()
         page.locator('#hub-detail .h-history-panel').wait_for(timeout=15000)

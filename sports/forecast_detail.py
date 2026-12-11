@@ -50,7 +50,7 @@ def _db():
     if not p.exists():
         return None
     try:
-        return sqlite3.connect(f"file:{p.as_posix()}?mode=ro", uri=True, timeout=10)
+        return sqlite3.connect(p.resolve().as_uri() + '?mode=ro', uri=True, timeout=10)
     except sqlite3.Error:
         return None
 

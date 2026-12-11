@@ -184,7 +184,7 @@ def _news_con():
     p = db_path()
     if not p.exists():
         return None
-    con = sqlite3.connect(f"file:{p.as_posix()}?mode=ro", uri=True, timeout=5)
+    con = sqlite3.connect(p.resolve().as_uri() + '?mode=ro', uri=True, timeout=5)
     con.execute("PRAGMA busy_timeout = 5000")
     return con
 

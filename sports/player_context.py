@@ -14,6 +14,7 @@ the same point-in-time rule as the model (game start + 6 h <= as_of).
 Everything is best effort: no games store, no history copy or any error -> the section says why, the build never fails.
 """
 from __future__ import annotations
+from pathlib import Path
 
 import os
 import sqlite3
@@ -69,7 +70,7 @@ def _snap_share(hist_path, athlete_ids, as_of):
     if not athlete_ids or not hist_path.exists():
         return out
     cut = (parse_utc(as_of) - timedelta(hours=SNAP_KNOWN_AFTER_H)).strftime("%Y-%m-%dT%H:%M:%SZ")
-    con = sqlite3.connect(f"file:{hist_path.as_posix()}?mode=ro", uri=True, timeout=10)
+    con = sqlite3.connect(Path(hist_path.as_posix()).resolve().as_uri() + "?mode=ro", uri=True, timeout=10)
     try:
         ids = sorted(athlete_ids)
         for i in range(0, len(ids), 400):

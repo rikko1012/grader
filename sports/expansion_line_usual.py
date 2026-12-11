@@ -281,7 +281,7 @@ def establish_sides(con, directory, now, limit=SIDES_PER_PASS, deadline=None):
     qcon = None
     if q.exists():
         try:
-            qcon = sqlite3.connect(f"file:{q.as_posix()}?mode=ro", uri=True, timeout=2)
+            qcon = sqlite3.connect(Path(q.as_posix()).resolve().as_uri() + "?mode=ro", uri=True, timeout=2)
         except sqlite3.Error:
             qcon = None
     add = []
@@ -751,7 +751,7 @@ def read_participation(directory, keys, deadline):
         by.setdefault(str(e).split(":")[0] if c and c.endswith("_doubles") else c, set()).add(e)
     fids, latest = {}, {}
     try:
-        con = sqlite3.connect(f"file:{path.as_posix()}?mode=ro", uri=True, timeout=2)
+        con = sqlite3.connect(Path(path.as_posix()).resolve().as_uri() + "?mode=ro", uri=True, timeout=2)
         try:
             for comp, evs in by.items():
                 evs = sorted(evs)
@@ -1179,7 +1179,7 @@ def summary(directory, sport, limit=LATEST_UNEXPLAINED):
     path = Path(directory) / DB_NAME
     if not path.exists():
         return {"sport": sport, "rows": 0, "note": "not written yet"}
-    con = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=10)
+    con = sqlite3.connect(Path(path).resolve().as_uri() + "?mode=ro", uri=True, timeout=10)
     try:
         return _summary(con, sport, limit)
     finally:

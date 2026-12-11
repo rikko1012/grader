@@ -24,7 +24,7 @@ from . import config
 
 
 def _ro(path):
-    return sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=5)
+    return sqlite3.connect(Path(path).resolve().as_uri() + "?mode=ro", uri=True, timeout=5)
 
 
 def _tables(con):

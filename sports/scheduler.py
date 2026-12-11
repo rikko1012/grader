@@ -132,6 +132,7 @@ started, keyed by the gate that held it (DEFER_GATES) - late_s (last start minus
 peak_reserved_mb with the lane off) and stats.collector_lane. All in state() -> /api/sports/admin/ops.
 """
 from __future__ import annotations
+from pathlib import Path
 
 import os
 import random
@@ -736,7 +737,7 @@ def assistant_queued():
     if not p.exists():
         return False
     try:
-        con = sqlite3.connect(f"file:{p}?mode=ro", uri=True, timeout=1)
+        con = sqlite3.connect(Path(p).resolve().as_uri() + "?mode=ro", uri=True, timeout=1)
         try:
             return con.execute("SELECT 1 FROM runs WHERE state='queued' LIMIT 1").fetchone() is not None
         finally:

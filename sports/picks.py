@@ -473,7 +473,7 @@ def connect_ro(path=None):
     p = Path(path) if path else db_path()
     if not p.exists():
         raise FileNotFoundError(p)
-    con = sqlite3.connect(f"file:{p}?mode=ro", uri=True, timeout=5, check_same_thread=False)
+    con = sqlite3.connect(Path(p).resolve().as_uri() + "?mode=ro", uri=True, timeout=5, check_same_thread=False)
     con.row_factory = sqlite3.Row
     return con
 

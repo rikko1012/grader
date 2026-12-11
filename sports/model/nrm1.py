@@ -356,7 +356,7 @@ def main(argv=None):
     if a.cmd == "status":
         print(json.dumps(status(), indent=1, default=str))
         return
-    hcon = sqlite3.connect(f"file:{Path(a.history).as_posix()}?mode=ro", uri=True)
+    hcon = sqlite3.connect(Path(Path(a.history).as_posix()).resolve().as_uri() + "?mode=ro", uri=True)
     print(json.dumps(heldout(hcon), indent=1, default=float))
 
 
