@@ -521,8 +521,10 @@ def test_lol_side_not_offered_and_one_sided_rows_have_no_stake(tmp_path, monkeyp
     def row(key, sides, side, grade, policy):
         return {"platform": "underdog", "market_key": key, "market_type": "single", "player": key, "team": "T1", "opponent": "T2",
                 "series_start": "2099-01-02T18:00:00Z", "stat": "kills", "scope": "Maps 1-2", "line": 7.5, "sides": sides,
-                "link": {"sid": "s1"}, "forecast": {"current": True, "model_side": side, "grade": grade, "units_policy": policy,
-                                                     "p_over": 0.4, "p_under": 0.6, "inputs": {}}}
+                "link": {"sid": "s1"}, "quote_checked_at": _recent(),       # es-stale-1211: re-read a minute ago
+                "forecast": {"current": True, "model_side": side, "grade": grade, "units_policy": policy,
+                             "p_over": 0.4, "p_under": 0.6, "inputs": {}}}
+    from tests.test_lol_member_page import _recent
     both = {"higher": {"status": "active"}, "lower": {"status": "active"}}
     doc = {"rows": [row("lean", both, "under", "Lean", 0.0),
                     row("notoffered", {"higher": {"status": "active"}, "lower": {"status": "suspended"}}, "under", "B", 0.5),

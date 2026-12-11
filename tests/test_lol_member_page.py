@@ -5,12 +5,18 @@ import json
 import server
 
 
+def _recent():
+    """es-stale-1211: a line re-read a minute ago (a row whose quote time is missing or old is shown without its letter / stake)."""
+    from datetime import datetime, timedelta, timezone
+    return (datetime.now(timezone.utc) - timedelta(minutes=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
 def _board(tmp_path):
     rows = [{"platform": "underdog", "market_key": "ud:x", "player": "Test Mid", "team": "Test Team", "role": "Mid",
              "opponent": "Other Team", "competition": "Test League", "best_of": 5, "series_start": "2026-10-20T18:00:00Z",
              "stat": "kills", "scope": "Maps 1-3", "stat_label": "Kills on Maps 1+2+3", "market_type": "single", "odds_type": "balanced",
              "line": 9.5, "sides": {"higher": {"status": "active", "payout_multiplier": "1.0"}, "lower": {"status": "active"}},
-             "quote_seen_at": "2026-10-19T10:00:00Z", "link": {"status": "matched", "sid": "lol:series:000001", "pid": "lol:player:000001"},
+             "quote_seen_at": "2026-10-19T10:00:00Z", "quote_checked_at": _recent(), "link": {"status": "matched", "sid": "lol:series:000001", "pid": "lol:player:000001"},
              "forecast": {"id": 7, "at": "2026-10-19T10:01:00Z", "line": 9.5, "projection": 10.4, "p_over": 0.58, "p_under": 0.42,
                           "p_push": 0.0, "model_side": "over", "side_offered": 1, "model": "lol-1", "current": True, "grade": "B",
                           "units": 0.0, "units_policy": 0.5, "stake_restriction": "admin text", "slip_eligible": False,

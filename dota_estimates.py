@@ -38,7 +38,14 @@ LANE_NAMES = {'safe': 'Safe lane', 'mid': 'Mid lane', 'off': 'Off lane'}
 
 _LOCK = threading.Lock()
 _S = {'key': None, 'checked': 0.0, 'busy': 0.0, 'gen': 0, 'index': {}, 'loaded_at': None, 'stats': {}, 'error': None,
-      'reasons': {}, 'conflicts': 0}
+      'reasons': {}, 'conflicts': 0, 'pass': None}
+# es-stale-1211: a forecast is appended only when its inputs change, so its made_at says nothing about whether the worker still
+# stands behind it. The worker's last SUCCESSFUL pass (pass_status.json ok_at, carried unchanged across failed / refused passes)
+# does: each successful pass re-checks every listed offer (writes, keeps or withdraws). Once that time is older than
+# esports_stale.DOTA_PASS_MAX_AGE_S (or missing) no estimate is handed to the board, card or slips - the rows read as rows without an
+# estimate (owner rule: hide, never label). The forecasts and their true times are unchanged.
+PASS_FILE = 'pass_status.json'
+PASS_MAX_BYTES = 1024 * 1024
 
 
 def show_enabled():
@@ -51,6 +58,56 @@ def reset():
     with _LOCK:
         _S.update(key=None, checked=0.0, busy=0.0, gen=_S['gen'] + 1, index={}, loaded_at=None, stats={}, error=None,
                   reasons={}, conflicts=0)
+        _S['pass'] = None
+
+
+def read_pass():
+    """{'ok_at', 'read_at'} from the worker's pass_status.json (bounded read). A missing file = no known success (ok_at None); an
+    unreadable one raises (the caller keeps what it had). A status written before ok_at existed counts its finished_at only when
+    that pass neither failed nor was refused."""
+    path = journal_path().with_name(PASS_FILE)
+    try:
+        if path.stat().st_size > PASS_MAX_BYTES:
+            raise ValueError('pass status too large')
+    except FileNotFoundError:
+        return {'ok_at': None, 'read_at': time.time()}
+    doc = json.loads(path.read_text(encoding='utf-8'))
+    if not isinstance(doc, dict):
+        raise ValueError('pass status is not an object')
+    ok = doc.get('ok_at') if 'ok_at' in doc else (
+        doc.get('finished_at') if not doc.get('failed') and not doc.get('refused') else None)
+    return {'ok_at': ok, 'read_at': time.time()}
+
+
+def _pass_refresh():
+    try:
+        p = read_pass()
+    except (OSError, ValueError) as e:
+        with _LOCK:                         # unreadable now: the last good read (its true ok_at) stays; none yet = no known success
+            if _S['pass'] is None:
+                _S['pass'] = {'ok_at': None, 'read_at': time.time(), 'error': type(e).__name__}
+        return
+    with _LOCK:
+        _S['pass'] = p
+
+
+def _pass():
+    """The last pass read. Reads the file once if this process has not read it yet (the background loader keeps it current every
+    CHECK_S; after a first read, even a failed one, a request never reads the file)."""
+    with _LOCK:
+        p = _S['pass']
+    if p is None:
+        _pass_refresh()
+        with _LOCK:
+            p = _S['pass']
+    return p or {}
+
+
+def forecasts_fresh(now_ts=None):
+    """True while the worker's last successful pass is known and within esports_stale.DOTA_PASS_MAX_AGE_S."""
+    import esports_stale
+    return esports_stale.fresh(_pass().get('ok_at'), esports_stale.DOTA_PASS_MAX_AGE_S,
+                               esports_stale.clock() if now_ts is None else now_ts)
 
 
 def journal_path():
@@ -436,6 +493,7 @@ def load(path, now=None, cache=None):
 
 
 def _refresh(gen):
+    _pass_refresh()                         # every CHECK_S, also when the journal did not change (a stopped worker changes nothing)
     try:
         path = journal_path()
         key = _file_key(path)
@@ -475,13 +533,15 @@ def current(now=None):
         index, first = _S['index'], _S['loaded_at'] is None
     if start:
         threading.Thread(target=_refresh, args=(gen,), daemon=True, name='dota-estimates').start()
+    if index and not forecasts_fresh():
+        index = {}                          # es-stale-1211: no successful pass within its limit - nothing is handed out
     return index, first and (start or busy)
 
 
 def status():
     with _LOCK:
         return {'loaded_at': _S['loaded_at'], 'stats': dict(_S['stats']), 'error': _S['error'], 'indexed': len(_S['index']),
-                'identity_conflicts': _S['conflicts']}
+                'identity_conflicts': _S['conflicts'], 'pass_ok_at': (_S['pass'] or {}).get('ok_at')}
 
 
 def count_conflict():

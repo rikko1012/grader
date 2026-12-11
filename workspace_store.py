@@ -34,6 +34,7 @@ import json
 import queue
 import sqlite3
 import threading
+import time
 from collections import OrderedDict
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
@@ -135,6 +136,12 @@ class Store:
         self._cursor = {0: 0, 1: 0}             # where each pick_watch tier resumes: settler thread only
         self._leg_cursor = {}                   # where each sport's leg_watch tier resumes: settler thread only
         self.sources = {}                       # sport -> reader of that sport's settled results, set by the API
+        # esm-1211 success stamps for /health ops (ops_freshness.workspace_settle_check): epoch times of the last pass that
+        # completed and of each sport's last settled read; a failing sport keeps its old time and is named in settle_sport_failing
+        self.opened_at = time.time()
+        self.settle_ok_at = None
+        self.settle_sport_ok_at = {}
+        self.settle_sport_failing = {}
         con = self._open()
         con.execute("PRAGMA journal_mode=WAL")
         con.execute("PRAGMA synchronous=FULL")
@@ -528,7 +535,10 @@ class Store:
         for sport in sorted(self.sources):
             try:
                 self._settle_sport(sport, now, out)
-            except Exception:                       # that sport's results stay as they were; it is asked again next pass
+                self.settle_sport_ok_at[sport] = time.time()
+                self.settle_sport_failing.pop(sport, None)
+            except Exception as e:                  # that sport's results stay as they were; it is asked again next pass
+                self.settle_sport_failing[sport] = type(e).__name__
                 import traceback
                 traceback.print_exc()
         watch = self._watch_page(1) + self._watch_page(0)
@@ -548,6 +558,7 @@ class Store:
                 import traceback
                 traceback.print_exc()
         self._prune(now)
+        self.settle_ok_at = time.time()
         return out
 
     def _watch_page(self, active):

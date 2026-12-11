@@ -199,7 +199,10 @@ def test_worker_step_switch_and_error_is_logged(wcon, monkeypatch):
     r = worker.lc1_autofit(wcon, now=_at(9), run=bad)
     assert r["code"] == 1 and "boom" in r["error"]
     assert cal.read_log(cal.log_path())[-1]["action"] == "error"
-    assert worker.lc1_autofit(wcon, now=_at(10), run=bad) is None                     # one attempt per day
+    # es-stale-1211 (deliberate contract change): a failed run no longer ends the day - it is retried after AUTOFIT_RETRY_S, doubling,
+    # at most AUTOFIT_MAX_TRIES a day (tests/test_esports_stale_1211.py covers the backoff, the timeout and the no-second-fit rule)
+    assert worker.lc1_autofit(wcon, now=_at(9).replace(minute=20), run=bad) is None   # waits its 30 min
+    assert worker.lc1_autofit(wcon, now=_at(10), run=bad)["code"] == 1 and len(bad.calls) == 2
 
 
 def test_worker_calls_the_step_right_after_settlement():
@@ -228,3 +231,17 @@ def test_admin_view_and_learning_dashboard_carry_lc1(tmp_path, wcon):
 def test_admin_page_has_the_calibration_view():
     html = (REPO / "web" / "lol_admin.html").read_text(encoding="utf-8")
     assert 'data-v="cal"' in html and "/admin/lol/learning.json" in html and "Last 10 decisions" in html
+
+
+# ------------------------------------------------------------------- peak memory is the child's own (VmHWM), not the parent's
+def test_peak_rss_reads_linux_vmhwm_and_ignores_unusable_status(tmp_path):
+    """ru_maxrss survives execve on Linux (a vfork child inherits its parent's high-water mark); VmHWM does not."""
+    p = tmp_path / "status"
+    p.write_text("Name:\tpython\nVmPeak:\t  900000 kB\nVmHWM:\t   51200 kB\nVmRSS:\t   40000 kB\n")
+    assert cal._linux_vmhwm_mb(str(p)) == 50.0
+    p.write_text("Name:\tpython\nVmRSS:\t   40000 kB\n")
+    assert cal._linux_vmhwm_mb(str(p)) is None
+    p.write_text("VmHWM:\t garbage kB\n")
+    assert cal._linux_vmhwm_mb(str(p)) is None
+    assert cal._linux_vmhwm_mb(str(tmp_path / "missing")) is None
+    assert cal.peak_rss_mb() is not None and cal.peak_rss_mb() > 0

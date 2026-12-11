@@ -40,13 +40,19 @@ KEEP_S = prizepicks.STALE_MIN * 60      # older than this the board is dropped (
 RESEARCH_MAX_S = 30 * 60    # research forecasts use only a board this young (the old collector rule)
 POLL_S = 20                 # poll_forever wake-up (a 120 s sleep would skip every other read: 'at' is the read's end)
 BUSY_MAX = 120              # a read still running after this long no longer blocks the next one (its answer is ignored)
+# esm-1211 bounded failure backoff: the first retry after a failed read waits REFRESH as before, each further consecutive failure
+# doubles the wait up to BACKOFF_MAX; a provider Retry-After is honoured up to RETRY_AFTER_MAX. Both stay under FRESH_S, so a
+# recovered feed is read again before its board turns stale. A success resets it. The last good read keeps its own time.
+BACKOFF_MAX = 600
+RETRY_AFTER_MAX = 900
 TIMEOUT = 25                # prizepicks._direct_page's read timeout (background only)
 LINES_MAX_BYTES = 200 * 1024 * 1024
 FAILED = "Grader could not read this feed just now"
 SNAPSHOT = Path(DATA_DIR) / ".cache" / "dota_pp_last.json"
 LINES = Path(DATA_DIR) / ".cache" / "dota_pp_lines.jsonl"
 
-_B = {"at": 0.0, "tried": 0.0, "body": None, "seen": None, "error": None, "busy": 0.0, "gen": 0, "loaded": False}
+_B = {"at": 0.0, "tried": 0.0, "body": None, "seen": None, "error": None, "busy": 0.0, "gen": 0, "loaded": False,
+      "fails": 0, "retry_after": 0.0}
 _LOCK = threading.Lock()
 _SEEN = {"by": None}        # projection id -> last written line-state digest (rebuilt from LINES once)
 STATS = {"lines_written": 0, "lines_skipped_cap": 0, "save_errors": 0, "lines_errors": 0, "polls": 0}
@@ -58,7 +64,8 @@ def enabled():
 
 def reset():
     with _LOCK:
-        _B.update(at=0.0, tried=0.0, body=None, seen=None, error=None, busy=0.0, gen=_B["gen"] + 1, loaded=False)
+        _B.update(at=0.0, tried=0.0, body=None, seen=None, error=None, busy=0.0, gen=_B["gen"] + 1, loaded=False, fails=0,
+                  retry_after=0.0)
         _SEEN["by"] = None
 
 
@@ -169,7 +176,7 @@ def _refresh(gen):
         with _LOCK:
             if gen != _B["gen"]:
                 return
-            _B.update(at=now, body=body, seen=seen, error=None)
+            _B.update(at=now, body=body, seen=seen, error=None, fails=0, retry_after=0.0)
         try:                                            # persistence never fails the read; counted instead
             _save_snapshot(body, seen)
         except Exception:
@@ -178,14 +185,32 @@ def _refresh(gen):
             _record_lines(body, seen)
         except Exception:
             STATS["lines_errors"] += 1
-    except Exception as e:                              # keep the last good board; the next read waits REFRESH
+    except Exception as e:                              # keep the last good board; the next read waits next_wait()
         with _LOCK:
             if gen == _B["gen"]:
                 _B["error"] = f"{type(e).__name__}: {str(e)[:160]}"
+                _B["fails"] = _B.get("fails", 0) + 1
+                _B["retry_after"] = _retry_after(e)
     finally:
         with _LOCK:
             if gen == _B["gen"]:
                 _B["busy"] = 0.0
+
+
+def _retry_after(e):
+    """A provider's Retry-After in seconds (requests' HTTPError carries the response), bounded; 0 when absent or unreadable."""
+    try:
+        v = float(str(((getattr(getattr(e, "response", None), "headers", None) or {}).get("Retry-After")) or 0).strip())
+    except (TypeError, ValueError):
+        return 0.0
+    return max(0.0, min(v, RETRY_AFTER_MAX))
+
+
+def next_wait():
+    """Seconds after the last read or attempt before the next read may start (REFRESH, or the bounded failure backoff)."""
+    n = _B.get("fails", 0)
+    wait = REFRESH if n <= 1 else min(BACKOFF_MAX, REFRESH * 2 ** (n - 1))
+    return max(wait, _B.get("retry_after") or 0.0)
 
 
 def board(now=None):
@@ -199,7 +224,7 @@ def board(now=None):
             if saved and not _B["at"]:
                 _B.update(body=saved[0], seen=saved[1], at=_epoch(saved[1]))
         busy = _B["busy"] and now - _B["busy"] < BUSY_MAX
-        start = not busy and now - max(_B["at"], _B["tried"]) > REFRESH
+        start = not busy and now - max(_B["at"], _B["tried"]) > next_wait()
         if start:
             _B["gen"] += 1
             _B.update(busy=now, tried=now)

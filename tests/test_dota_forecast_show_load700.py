@@ -93,6 +93,10 @@ def test_700_members_with_estimates_and_a_refreshing_journal(big_queue, env, mon
         old = {**r, 'offer': {**r['offer'], 'revision': f'old-{i}'}}
         assert w.write_forecast(con, body_for(old, made.isoformat()), now=time.time()) == 'written'
     con.close()
+    # es-stale-1211: the worker's last successful pass (a real pass writes it beside the journal) - estimates are handed out only
+    # while it is within esports_stale.DOTA_PASS_MAX_AGE_S
+    ok = datetime.now(timezone.utc).isoformat()
+    w._write_json(w.cap.journal_dir() / 'pass_status.json', {'started_at': ok, 'finished_at': ok, 'ok_at': ok})
     # who opens the journal: only the loader thread
     opened = []
     real_connect = sqlite3.connect
