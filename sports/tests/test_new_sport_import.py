@@ -76,3 +76,33 @@ def test_conflict_and_capacity_rollback_import_cursor(tmp_path):
         import_history.merge(src,empty,sport='mlb',sha256=checksum(src),max_mb=.001,now=NOW)
     assert records(empty)==[]
     with sqlite3.connect(empty) as c:assert c.execute('SELECT COUNT(*) FROM history_imports').fetchone()[0]==0
+    recovered=import_history.merge(src,empty,sport='mlb',sha256=checksum(src),now=NOW)
+    assert recovered['added']==2 and recovered['complete']
+
+
+def test_preexisting_identical_record_keeps_original_availability(tmp_path):
+    src,dst=tmp_path/'source.db',tmp_path/'live.db'
+    store.append(src,[row()]);store.append(dst,[row()])
+    result=import_history.merge(src,dst,sport='mlb',sha256=checksum(src),now=NOW)
+    assert result['added']==0
+    assert len(store.history(dst,'mlb','mlb:mlb:7',as_of='2026-12-02T00:00:00Z'))==1
+
+
+def test_pending_wal_refused_without_touching_destination(tmp_path):
+    src,dst=tmp_path/'source.db',tmp_path/'live.db'
+    with closing(store.open_store(src)) as c:
+        c.execute("INSERT INTO coverage VALUES ('event','2026-12-01',0,NULL)")
+        c.commit()
+        with pytest.raises(ValueError,match='checkpointed'):
+            import_history.merge(src,dst,sport='mlb',sha256=checksum(src),now=NOW)
+    assert not dst.exists()
+
+
+def test_repeat_import_does_not_move_first_available_time(tmp_path):
+    src,dst=tmp_path/'source.db',tmp_path/'live.db'
+    store.append(src,[row()]);digest=checksum(src)
+    import_history.merge(src,dst,sport='mlb',sha256=digest,now=NOW)
+    import_history.merge(src,dst,sport='mlb',sha256=digest,
+                         now=datetime(2026,12,20,tzinfo=timezone.utc))
+    assert store.history(dst,'mlb','mlb:mlb:7',as_of='2026-12-10T00:00:00Z')==[]
+    assert len(store.history(dst,'mlb','mlb:mlb:7',as_of='2026-12-12T00:00:00Z'))==1
