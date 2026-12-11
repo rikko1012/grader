@@ -165,7 +165,13 @@ def vlr_match(html, match_id, observed_at):
             continue
         position += 1
         map_node = game.select_one('.map')
-        map_name = map_node.get_text(' ',strip=True).replace('PICK','').strip() if map_node else None
+        # The parent also contains elapsed game time; it is not map identity.
+        name_node = map_node.select_one('.map-name') if map_node else None
+        if name_node is None and map_node is not None:
+            for duration in map_node.select('.map-duration'):
+                duration.decompose()
+            name_node = map_node
+        map_name = ' '.join(re.sub(r'\bPICK\b', '', name_node.get_text(' ',strip=True)).split()) if name_node else None
         scores = [number(x.get_text(strip=True)) for x in game.select('.vm-stats-game-header .score')]
         rounds = sum(scores) if len(scores)==2 and None not in scores else None
         rows = game.select('.ovw-row')

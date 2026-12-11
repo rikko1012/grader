@@ -112,3 +112,27 @@ def test_all_competitor_sports_have_specific_model_and_card_contracts():
     for sport,spec in catalog.CATALOG.items():
         assert spec.sources and len(spec.factors)>len(catalog.COMMON) and len(spec.card)>=5
         assert spec.partitions and spec.exposure
+
+
+def test_valorant_map_identity_excludes_duration_and_pick_labels():
+    from bs4 import BeautifulSoup
+    html=(FIX/'valorant.html').read_text(encoding='utf-8')
+    soup=BeautifulSoup(html,'html.parser')
+    expected=[]
+    for game in soup.select('.vm-stats-game'):
+        if game.get('data-game-id') in (None,'all'):continue
+        map_node=game.select_one('.map')
+        map_node.clear()
+        name=soup.new_tag('div',attrs={'class':'map-name'})
+        name.string='Abyss' if not expected else 'Haven'
+        expected.append(name.string)
+        pick=soup.new_tag('span',attrs={'class':'pick'})
+        pick.string='PICK';name.append(pick)
+        duration=soup.new_tag('div',attrs={'class':'map-duration'})
+        duration.string='42:06'
+        map_node.append(name);map_node.append(duration)
+    parsed=history.vlr_match(str(soup),'798094',AT)
+    assert parsed
+    assert {r['context']['map_name'] for r in parsed} <= set(expected)
+    assert all('42:06' not in r['context']['map_name'] for r in parsed)
+    assert [r['stats'] for r in parsed]==[r['stats'] for r in history.vlr_match(html,'798094',AT)]
