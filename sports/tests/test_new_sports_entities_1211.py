@@ -96,3 +96,26 @@ def test_cod_team_payload_must_match_match_team_id():
     raw='<script id="__NEXT_DATA__">'+json.dumps({'props':{'pageProps':page}})+'</script>'
     with pytest.raises(ValueError,match='team mismatch'):
         es.cod(raw,AT)
+
+
+def test_schedule_fact_is_not_available_before_response_arrives(tmp_path,monkeypatch):
+    from datetime import datetime,timezone,date,timedelta
+    from sports.new_sports import discover,facts
+    class Clock(datetime):
+        current=datetime(2026,12,11,0,0,tzinfo=timezone.utc)
+        @classmethod
+        def now(cls,tz=None):return cls.current
+    monkeypatch.setattr(discover,'datetime',Clock)
+    start='2026-12-11T19:00:00+00:00'
+    save(tmp_path/'mlb/offers.json',{'offers':[{'team':'A','start':start}]})
+    game={'gamePk':1,'gameDate':start,'status':{'abstractGameState':'Preview'},
+          'teams':{'home':{'team':{'id':1,'name':'A'}},'away':{'team':{'id':2,'name':'B'}}}}
+    class Client:
+        def get(self,url):
+            Clock.current+=timedelta(seconds=20)
+            if '/schedule?' in url:return json.dumps({'dates':[{'games':[game]}]})
+            return json.dumps({'roster':[{'person':{'id':10,'fullName':'Player'}}]})
+    discover.batch('mlb',date(2026,12,11),tmp_path,client=Client())
+    assert facts.as_of(tmp_path/'mlb','mlb','event','mlb:mlb:1','2026-12-11T00:00:10Z') is None
+    stored=facts.as_of(tmp_path/'mlb','mlb','event','mlb:mlb:1','2026-12-11T00:00:20Z')
+    assert stored['known_at']=='2026-12-11T00:00:20+00:00'
