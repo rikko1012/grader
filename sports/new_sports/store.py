@@ -60,7 +60,6 @@ def append(path, rows, max_mb=512):
     if len(rows)>2000:
         raise ValueError('batch exceeds 2000 rows')
     path=Path(path)
-    size=sum(p.stat().st_size for p in (path,Path(str(path)+'-wal')) if p.exists())
     items=[]
     for row in rows:
         validate(row)
@@ -77,6 +76,10 @@ def append(path, rows, max_mb=512):
         items.append((encoded,(revision,row['sport'],row['player_id'],row['event_id'],row['scope'],row['start'],row['observed_at'],json.dumps(row,allow_nan=False))))
     with closing(open_store(path)) as con,con:
         con.execute('BEGIN IMMEDIATE')
+        # Measure after opening/locking: schema/WAL creation and any preceding
+        # writer must be included. Reserve index and WAL space for every new row
+        # in this transaction; the on-disk size alone can lag uncommitted pages.
+        reserved=sum(p.stat().st_size for p in (path,Path(str(path)+'-wal')) if p.exists())
         before=con.total_changes
         for encoded,item in items:
             previous=con.execute('SELECT payload,observed FROM observations WHERE sport=? AND player=? AND event=? AND scope=? ORDER BY observed DESC,rowid DESC LIMIT 1',item[1:5]).fetchone()
@@ -88,9 +91,11 @@ def append(path, rows, max_mb=512):
                     continue
             # Identical rereads need no extra history space. A full store must
             # still accept them without turning healthy source data into errors.
-            if size>max_mb*1024*1024:
+            required=3*(len(item[7].encode('utf-8'))+2048)
+            if reserved+required>max_mb*1024*1024:
                 raise RuntimeError('research store capacity reached; archive before continuing')
             con.execute('INSERT OR IGNORE INTO observations VALUES (?,?,?,?,?,?,?,?)',item)
+            reserved+=required
         return con.total_changes-before
 
 
