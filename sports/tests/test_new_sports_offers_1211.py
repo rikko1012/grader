@@ -97,3 +97,16 @@ def test_recovered_quote_archive_retries_after_five_minutes(tmp_path,monkeypatch
     monkeypatch.setattr(board.time,'time',lambda:401)
     result=board.record_quote_history(tmp_path,[],AT,budget_s=3)
     assert result['state']=='ok' and 'error' not in result['archive']
+
+
+def test_empty_market_is_rechecked_in_five_minutes(tmp_path,monkeypatch):
+    now=datetime.fromisoformat(AT).timestamp()
+    monkeypatch.setattr(quotes,'record_quote_history',lambda *a,**kw:{'state':'ok'})
+    assert quotes.tick(tmp_path,now=now,reader=lambda sport:{'data':[]})['sport']=='cbb'
+    with quotes.sqlite3.connect(tmp_path/'quote-jobs.db') as con:
+        due=con.execute("SELECT due FROM jobs WHERE sport='cbb'").fetchone()[0]
+        assert due==now+300
+        con.execute("UPDATE jobs SET due=? WHERE sport!='cbb'",(now+9999,))
+    body=json.loads((FIX/'pp_cbb.json').read_text())
+    result=quotes.tick(tmp_path,now=due,reader=lambda sport:body)
+    assert result['status']=='captured' and result['offers']>0

@@ -915,17 +915,35 @@ def _live_size(path):
     return ra.live_bytes(path) if Path(path).exists() else 0
 
 
+# Job outcomes (automatic-maintenance-1211): a refusal never looks like success. Per store and per run:
+#   rotated      - at least one segment sealed, verified and committed (exit 0)
+#   nothing_due  - below ARCHIVE_AT x cap and no writer request (exit 0)
+#   refused      - due or attempted but not done: disk_reserve, locked (lock busy), durability_failed, segment_mismatch,
+#                  live_changed, segment_missing, storage_corrupt (verify / recovery), nothing_eligible (due, but every
+#                  row is held by a sealing rule) - exit 3 (storage_corrupt 2); 'refusals' names each one.
+ROTATED, NOTHING_DUE, REFUSED = "rotated", "nothing_due", "refused"
+REFUSAL_STATUSES = frozenset({"disk_reserve", "locked", "durability_failed", "segment_mismatch", "live_changed",
+                              "segment_missing", "missing"})
+
+
+def _outcome(parts):
+    return REFUSED if REFUSED in parts else (ROTATED if ROTATED in parts else NOTHING_DUE)
+
+
 def maintain(directory, *, now=None, caps=None, archive_imported=False, deadline=None, max_segments=MAX_SEGMENTS_PER_RUN,
              reserve_bytes=RESERVE_BYTES):
     """One directory: recover; rotate each store while its live bytes are at or above ARCHIVE_AT x cap (or a writer
-    requested rotation), at most max_segments per store; verify one segment round-robin. -> report."""
+    requested rotation), at most max_segments per store; verify one segment round-robin. -> report with 'outcome'
+    (rotated / nothing_due / refused) and 'refusals' [{store, reason}]."""
     directory = Path(directory)
     caps = caps or CAPS
     rep = {"recover": recover(directory)}
     if rep["recover"].get("status") == "locked":
-        return {**rep, "status": "locked"}
+        return {**rep, "status": "locked", "outcome": REFUSED, "refusals": [{"store": None, "reason": "locked"}]}
     if rep["recover"]["missing"]:
-        return {**rep, "status": "storage_corrupt", "detail": rep["recover"]["missing"]}
+        return {**rep, "status": "storage_corrupt", "detail": rep["recover"]["missing"], "outcome": REFUSED,
+                "refusals": [{"store": None, "reason": "storage_corrupt"}]}
+    refusals, parts = [], []
     marker = archive_dir(directory) / REQUEST
     requested = marker.exists()
     status = "ok"
@@ -934,6 +952,7 @@ def maintain(directory, *, now=None, caps=None, archive_imported=False, deadline
         if not path.exists():
             continue
         out = rep[store] = {"live_bytes_before": _live_size(path), "cap_bytes": caps[store], "rotations": []}
+        due = requested or out["live_bytes_before"] >= ARCHIVE_AT * caps[store]
         for _ in range(max_segments):
             if deadline is not None and time.monotonic() >= deadline:
                 out["stopped"] = "budget"
@@ -948,6 +967,19 @@ def maintain(directory, *, now=None, caps=None, archive_imported=False, deadline
         if out["live_bytes_after"] >= ARCHIVE_AT * caps[store]:
             out["capacity"] = "archive_required"                 # nothing more is eligible: reported, never deleted
             status = "archive_required"
+        last = out["rotations"][-1]["status"] if out["rotations"] else None
+        archived = any(r["status"] == "archived" for r in out["rotations"])
+        if last in REFUSAL_STATUSES:
+            out["outcome"] = REFUSED
+            refusals.append({"store": store, "reason": last})
+        elif archived:
+            out["outcome"] = ROTATED
+        elif due and (last == "nothing_to_archive" or out.get("stopped") == "budget"):
+            out["outcome"] = REFUSED
+            refusals.append({"store": store, "reason": "nothing_eligible" if last else "budget"})
+        else:
+            out["outcome"] = NOTHING_DUE
+        parts.append(out["outcome"])
     if requested:
         marker.unlink(missing_ok=True)
     segs = segments(directory)
@@ -964,8 +996,12 @@ def maintain(directory, *, now=None, caps=None, archive_imported=False, deadline
         rep["verified"] = {"segment_id": segs[i]["segment_id"], "problems": problems}
         if problems:
             status = "storage_corrupt"
+            refusals.append({"store": None, "reason": "storage_corrupt"})
+            parts.append(REFUSED)
     rep["segments"] = len(segs)
     rep["status"] = status
+    rep["outcome"] = _outcome(parts)
+    rep["refusals"] = refusals
     return rep
 
 
@@ -978,14 +1014,27 @@ def run(root, *, env=None, now=None, budget_s=240.0, caps=None):
     imported = env.get(IMPORTED_ENV) == "1"
     report = {"version": VERSION, "archive_imported": imported, "sports": {}}
     worst = "ok"
+    parts, refusals = [], []
     dirs = sorted({p.parent for pat in ("*/history.db", "*/pregame.db", "*/*/pregame.db") for p in root.glob(pat)})
     for d in dirs:
+        rel = d.relative_to(root).as_posix()
         r = maintain(d, now=now, caps=caps, archive_imported=imported, deadline=deadline)
-        report["sports"][d.relative_to(root).as_posix()] = r
+        report["sports"][rel] = r
         if r["status"] == "storage_corrupt" or (r["status"] != "ok" and worst == "ok"):
             worst = r["status"]
+        parts.append(r["outcome"])
+        refusals += [{"dir": rel, **x} for x in r["refusals"]]
     report["status"] = worst
+    report["outcome"] = _outcome(parts)
+    report["refusals"] = refusals
     return report
+
+
+def exit_code(report):
+    """0 = rotated / nothing_due / disabled; 2 = storage_corrupt; 3 = any other refusal (never a silent success)."""
+    if report.get("status") == "storage_corrupt":
+        return 2
+    return 3 if report.get("outcome") == REFUSED else 0
 
 
 def main(argv=None):
@@ -998,7 +1047,7 @@ def main(argv=None):
         args.root = Path(DATA_DIR) / "new_sports"
     out = run(args.root)
     print(json.dumps(out, sort_keys=True, default=str))
-    return 2 if out.get("status") == "storage_corrupt" else 0
+    return exit_code(out)
 
 
 if __name__ == "__main__":

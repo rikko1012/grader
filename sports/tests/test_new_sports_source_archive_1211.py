@@ -445,6 +445,52 @@ def test_job_is_off_by_default_and_reports(prepared, tmp_path, monkeypatch):
     j = scheduler.default_jobs()["new-sports-source-archive"]
     assert j["argv"][-2:] == ["-m", "sports.new_sports.source_archive"]
     assert j["flag"] == sa.ENV_FLAG and "new-sports-history" in j["locks"] and j["timeout_s"] <= 600
+    assert j["every_s"] == 900 and j["fail_wait_max_s"] == 900                 # automatic-maintenance-1211
+
+
+def test_outcomes_separate_rotated_nothing_due_and_refused(prepared, tmp_path, monkeypatch):
+    """automatic-maintenance-1211: rotated / nothing_due exit 0; every refusal exits non-zero (so the scheduler's
+    success-age alert and failure back-off see it) and is named in 'refusals'."""
+    def job(root, **kw):
+        out = sa.run(root, env={sa.ENV_FLAG: "1"}, now=NOW, **kw)
+        return out["outcome"], sa.exit_code(out), [r["reason"] for r in out["refusals"]]
+
+    root = tmp_path / "ns"
+    shutil.copytree(prepared, root / SPORT)
+    d = root / SPORT
+    big = {"history": 1 << 40, "pregame": 1 << 40}
+    assert job(root, caps=big) == ("nothing_due", 0, [])                          # below 80 % of cap, no request
+    assert sa.segments(d) == []
+    assert sa.exit_code(sa.run(root, env={})) == 0                                 # disabled
+    full = {"history": 1, "pregame": 1 << 40}
+    monkeypatch.setattr(sa, "MAX_SEGMENTS_PER_RUN", 1)
+    out = sa.run(root, env={sa.ENV_FLAG: "1", sa.IMPORTED_ENV: "1"}, now=NOW, caps=full)
+    assert out["outcome"] == "rotated" and sa.exit_code(out) == 0 and out["refusals"] == []
+    # due, but nothing left that a sealing rule lets go -> refused (nothing_eligible), never a quiet success
+    while sa.rotate(d, "history", now=NOW, archive_imported=True)["status"] == "archived":
+        pass
+    assert job(root, caps=full) == ("refused", 3, ["nothing_eligible"])
+    # lock busy
+    with sa.dir_lock(d):
+        o, code, why = job(root, caps=full)
+    assert (o, code) == ("refused", 3) and why == ["locked"]
+    # disk reserve (fresh store so a rotation is attempted)
+    root2 = tmp_path / "ns2"
+    shutil.copytree(prepared, root2 / SPORT)
+    real = shutil.disk_usage
+    monkeypatch.setattr(sa.shutil, "disk_usage", lambda p: real(p)._replace(free=1000))
+    assert job(root2, caps=full) == ("refused", 3, ["disk_reserve"])
+    assert sa.segments(root2 / SPORT) == []
+    monkeypatch.setattr(sa.shutil, "disk_usage", real)
+    # verify failure (a sealed segment altered) -> storage_corrupt, exit 2
+    seg = sa._seg_path(d, sa.segments(d)[0])
+    data = bytearray(seg.read_bytes()); data[len(data) // 2] ^= 1; seg.write_bytes(bytes(data))
+    sa._VERIFIED.clear()
+    out = sa.run(root, env={sa.ENV_FLAG: "1"}, now=NOW, caps=big)
+    assert out["outcome"] == "refused" and sa.exit_code(out) == 2 and "storage_corrupt" in [r["reason"] for r in out["refusals"]]
+    proc = subprocess.run([sys.executable, "-m", "sports.new_sports.source_archive", "--root", str(root)], cwd=REPO,
+                          env={**os.environ, sa.ENV_FLAG: "1"}, capture_output=True, text=True, timeout=300)
+    assert proc.returncode == 2 and json.loads(proc.stdout)["outcome"] == "refused"
 
 
 # ---------------------------------------------------------------- crash safety
