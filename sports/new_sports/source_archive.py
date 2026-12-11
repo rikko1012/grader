@@ -114,10 +114,27 @@ def _seg_path(directory, entry):
     return archive_dir(directory) / entry["file"]
 
 
+_VERIFIED = {}                                     # (path, mtime_ns, size, inode, manifest sha256) -> True
+
+
 def _open_segment(directory, entry):
+    """Open a listed segment read-only + immutable, only after its bytes hash to the manifest sha256. A missing, resized or
+    altered (even same-size) segment raises ArchiveCorrupt: a read fails closed, it never returns tampered rows. The hash
+    is cached per (path, mtime, size, inode, expected sha) for this process, so a change to the file re-hashes it."""
     p = _seg_path(directory, entry)
-    if not p.is_file() or p.stat().st_size != entry["bytes"]:
+    try:
+        st = p.stat()
+    except OSError:
+        st = None
+    if st is None or not p.is_file() or st.st_size != entry["bytes"]:
         raise ArchiveCorrupt(f"segment_missing:{entry['segment_id']}")
+    key = (str(p.resolve()), st.st_mtime_ns, st.st_size, st.st_ino, entry["sha256"])
+    if key not in _VERIFIED:
+        if ra.file_sha256(p) != entry["sha256"]:
+            raise ArchiveCorrupt(f"segment_sha256:{entry['segment_id']}")
+        if len(_VERIFIED) > 4096:
+            _VERIFIED.clear()
+        _VERIFIED[key] = True
     return ra._seg_ro(p)
 
 
@@ -241,36 +258,32 @@ def _rev_index(columns):
 
 @contextmanager
 def view(path, store, where, params, *, start_from=None):
-    """Yield a connection on which a reader's unchanged SQL sees the live + archived rows of `where` (see module doc)."""
+    """Yield a connection on which a reader's unchanged SQL sees the live + archived rows of `where` (see module doc).
+    Rows are streamed (cursor -> executemany) into the disk-backed union; nothing is fetched whole into memory."""
     spec = STORES[store]
     path = Path(path)
     table = spec["table"]
     with closing(ra._ro(path)) as live:
         live.execute("BEGIN")
         try:
-            parts = []
-            columns = None
+            hits = []
             for e in _relevant(live, store, start_from):
                 with closing(_open_segment(path.parent, e)) as s:
-                    columns = columns or _columns(live, table)
-                    rows = s.execute(f"SELECT rowid,{','.join(columns)} FROM {table} WHERE {where}", params).fetchall()
-                    if rows:
-                        ri = _rev_index(columns)
-                        names = _names(s)
-                        aux = {a: _aux_rows(s, a, [r[ri] for r in rows]) for a in spec["aux"] if a in names and ri}
-                        parts.append((rows, aux))
-            if not parts and not FORCE_COPY:
+                    if s.execute(f"SELECT 1 FROM {table} WHERE {where} LIMIT 1", params).fetchone():
+                        hits.append(e)
+            if not hits and not FORCE_COPY:
                 yield live
                 return
-            with closing(_union(live, store, where, params, parts)) as u:
+            with closing(_union(live, path.parent, store, where, params, hits)) as u:
                 yield u
         finally:
             if live.in_transaction:
                 live.rollback()
 
 
-def _union(live, store, where, params, parts):
-    """A private temporary database (on disk, freed on close) with the live DDL and the matching live + archived rows."""
+def _union(live, directory, store, where, params, hits):
+    """A private temporary database (on disk, freed on close; 8 MB page cache) with the live DDL and the matching live +
+    archived rows plus their availability rows, original rowids kept. Streamed."""
     spec = STORES[store]
     table = spec["table"]
     names = _names(live)
@@ -282,16 +295,19 @@ def _union(live, store, where, params, parts):
         for _, _, sql in creates:
             u.execute(sql)
         cols = {t: _columns(live, t) for t in tables}
-        ri = _rev_index(cols[table])
-        live_rows = live.execute(f"SELECT rowid,{','.join(cols[table])} FROM {table} WHERE {where}", params).fetchall()
-        _insert(u, table, cols[table], live_rows)
-        for a in tables[1:]:
-            _insert(u, a, cols[a], _aux_rows(live, a, [r[ri] for r in live_rows]))
-        for rows, aux in parts:
-            _insert(u, table, cols[table], rows)
-            for a, arows in aux.items():
-                if a in cols:
-                    _insert(u, a, cols[a], arows)
+
+        def copy(src, src_names):
+            _insert(u, table, cols[table], src.execute(
+                f"SELECT rowid,{','.join(cols[table])} FROM {table} WHERE {where}", params))
+            for a in tables[1:]:
+                if a in src_names:
+                    _insert(u, a, cols[a], src.execute(
+                        f"SELECT rowid,{','.join(cols[a])} FROM {a} WHERE revision IN"
+                        f" (SELECT revision FROM {table} WHERE {where})", params))
+        copy(live, names)
+        for e in hits:
+            with closing(_open_segment(directory, e)) as s:
+                copy(s, _names(s))
         for _, _, sql in indexes:
             u.execute(sql)
         u.commit()
@@ -633,7 +649,7 @@ def _rotate(directory, store, now, max_rows, reserve_bytes, archive_imported):
         return {"store": store, "status": "nothing_to_archive", "held": held, "scan_from": after, "scan_next": next_scan}
     folder = archive_dir(directory) / store
     folder.mkdir(parents=True, exist_ok=True)
-    need = 2 * int(est * 1.3) + reserve_bytes
+    need = 2 * (2 * est) + reserve_bytes            # segment measured up to 1.75x the payload estimate (page slack)
     free = shutil.disk_usage(folder).free
     if free < need:
         return {"store": store, "status": "disk_reserve", "free_bytes": free, "need_bytes": need}

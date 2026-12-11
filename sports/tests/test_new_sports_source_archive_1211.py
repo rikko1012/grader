@@ -395,6 +395,8 @@ def test_rowid_cursor_audit_every_reader_is_listed():
         "sports/new_sports/source_archive.py",
         "scripts/upload_sport_history.py",      # collector-side cursor: rows >= cursor rowid are never sealed (tested)
         "sports/new_sports/receipt_archive.py", "sports/new_sports/shadow.py",
+        "sports/new_sports/readiness.py",       # Codex's checker: latest 1000 by rowid of the HOT store, labelled
+                                                # 'hot_store_only'; rotation never touches the max rowid or edits rows
     }, hits
 
 
@@ -644,3 +646,95 @@ def test_disk_reserve_refuses_before_writing_anything(prepared, tmp_path, monkey
     r = sa.rotate(d, "history", now=NOW, max_rows=900, archive_imported=True)
     assert r["status"] == "disk_reserve" and r["need_bytes"] > r["free_bytes"]
     assert originals(d, "history") == orig and not seg_files(d)
+
+
+# ---------------------------------------------------------------- Codex review: same-size tampering is refused ON READ
+
+def _archived_keys(d):
+    seg = sa.segments(d, "history")[0]
+    with closing(ra._seg_ro(sa._seg_path(d, seg))) as s:            # raw open (no check) just to pick archived keys
+        r = s.execute("SELECT rowid,revision,sport,player,event,scope,payload FROM observations LIMIT 1").fetchone()
+    fseg = sa.segments(d, "pregame")[0]
+    with closing(ra._seg_ro(sa._seg_path(d, fseg))) as s:
+        f = s.execute("SELECT sport,kind,object_id,known_at FROM facts LIMIT 1").fetchone()
+    return r, f
+
+
+def _every_read_through(d, r, f):
+    """Call each read-through function once in a way that needs the archived rows; -> {name: outcome}."""
+    old = fx.iso(NOW - timedelta(days=800))
+    calls = {
+        "store.history": lambda: store.history(H(d), SPORT, r[3], 500),
+        "store.history_as_of": lambda: store.history(H(d), SPORT, r[3], 500, as_of=fx.iso(NOW)),
+        "population_rows": lambda: fc.population_rows(H(d), SPORT, old),
+        "event_rows": lambda: settle.event_rows(H(d), SPORT, r[4], fx.iso(NOW)),
+        "facts.as_of": lambda: facts.as_of(d, f[0], f[1], f[2], f[3]),
+        "revision_at": lambda: sa.revision_at(H(d), r[0]),
+    }
+    out = []
+    for name, fn in calls.items():
+        try:
+            fn()
+            out.append((name, "returned"))
+        except sa.ArchiveCorrupt as exc:
+            out.append((name, str(exc).split(":")[0]))
+    for name, mk, key in (("Previous", lambda c: sa.Previous(c, H(d)), r[2:6]),
+                          ("Revisions", lambda c: sa.Revisions(c, H(d)), r[1]),
+                          ("FactPrevious", lambda c: sa.FactPrevious(c, d), f[:3])):
+        db = d / ("pregame.db" if name == "FactPrevious" else "history.db")
+        with closing(ra._ro(db)) as c:
+            c.execute("BEGIN")
+            try:
+                mk(c)(key)
+                out.append((name, "returned"))
+            except sa.ArchiveCorrupt as exc:
+                out.append((name, str(exc).split(":")[0]))
+            c.rollback()
+    return dict(out)
+
+
+def _flip(path, keep_mtime):
+    data = bytearray(path.read_bytes())
+    data[len(data) // 2] ^= 0x01
+    st = path.stat()
+    path.write_bytes(bytes(data))
+    if keep_mtime:
+        os.utime(path, ns=(st.st_atime_ns, st.st_mtime_ns))
+    assert path.stat().st_size == st.st_size
+
+
+REFUSED = {k: "segment_sha256" for k in ("store.history", "store.history_as_of", "population_rows", "event_rows",
+                                          "facts.as_of", "revision_at", "Previous", "Revisions", "FactPrevious")}
+
+
+def test_same_size_tamper_is_refused_on_the_next_read_by_every_read_through(prepared, tmp_path):
+    d = fresh(prepared, tmp_path)
+    drain(d, "history", max_rows=900, archive_imported=True)
+    drain(d, "pregame", max_rows=60)
+    r, f = _archived_keys(d)
+    assert set(_every_read_through(d, r, f).values()) == {"returned"}          # verified and cached in this process
+    for e in sa.segments(d):
+        _flip(sa._seg_path(d, e), keep_mtime=False)
+    assert _every_read_through(d, r, f) == REFUSED                              # the very next read, same process
+    n0 = live_count(d)
+    with pytest.raises(sa.ArchiveCorrupt):                                       # writers refuse too
+        store.append(H(d), [{**json.loads(r[6]), "observed_at": fx.iso(NOW), "known_at": fx.iso(NOW)}])
+    assert live_count(d) == n0
+    assert sa.maintain(d, now=NOW)["status"] == "storage_corrupt"
+
+
+def test_same_size_same_mtime_tamper_is_refused_by_a_new_process(prepared, tmp_path):
+    """The per-process hash cache is keyed by (path, mtime, size, inode); a rewrite that also restores the mtime is caught
+    by the next process (every job run is a new process) and by maintain()'s verify."""
+    d = fresh(prepared, tmp_path)
+    drain(d, "history", max_rows=900, archive_imported=True)
+    drain(d, "pregame", max_rows=60)
+    r, f = _archived_keys(d)
+    for e in sa.segments(d):
+        _flip(sa._seg_path(d, e), keep_mtime=True)
+    sa._VERIFIED.clear()                                                        # = a new process
+    assert _every_read_through(d, r, f) == REFUSED
+    proc = subprocess.run([sys.executable, "-c", "import sys; from sports.new_sports import store; "
+                           "store.history(sys.argv[1], 'wnba', sys.argv[2], 500)", str(H(d)), r[3]],
+                          cwd=REPO, capture_output=True, text=True, timeout=120)
+    assert proc.returncode != 0 and "segment_sha256" in proc.stderr
