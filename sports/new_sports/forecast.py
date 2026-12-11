@@ -1,4 +1,4 @@
-"""ns-base-2: the BASELINE exposure x rate count forecast for the seven hidden new sports. Shadow only, never shown.
+"""ns-base-3: the BASELINE exposure x rate count forecast for the seven hidden new sports. Shadow only, never shown.
 
 What it is (and is not):
   - A baseline. Expected count = (exposure drawn from the player's own recent games) x (per-exposure rate shrunk toward the
@@ -6,6 +6,9 @@ What it is (and is not):
     frozen, prospectively captured comparison, not because it is believed to be accurate.
   - Inputs are only rows AVAILABLE before the forecast time (store.history's as-of read for the player; the same
     observed / start / import-availability restrictions for the population prior). Every input is listed with its dates.
+  - ns-base-3 = ns-base-2 + one change: population_rows reads the live history store AND its sealed archive segments
+    (source_archive.view, ns-src-archive-1), ranking over the union with the unchanged SQL. With nothing archived it is
+    numerically identical to ns-base-2 (golden test); with segments it equals the unarchived store.
   - Missing is never zero: a game counts only when both the target stat (every component) and the exposure are recorded.
   - Thin history -> status 'insufficient_history' (fewer than MIN_GAMES usable games); no confidence is invented.
   - Stats without a count model here (yards, longest-*, damage, plus/minus, kicking, defensive stats without snaps) ->
@@ -49,13 +52,13 @@ from contextlib import closing
 from datetime import timedelta
 from pathlib import Path
 
-from . import store
+from . import source_archive, store
 from .catalog import NEW_SPORTS
 from .history import number
 from .research import MARKETS
 from .settle import IDENTITY_MAX_AGE_S, START_TOLERANCE_S, identity_problem, instant, positions
 
-VERSION = "ns-base-2"
+VERSION = "ns-base-3"
 MIN_GAMES = 5                                      # usable player games (maps for esports) below this: insufficient
 RATE_WINDOW = 20                                   # most recent usable games feeding the rate
 EXPOSURE_WINDOW = 10                               # most recent exposures forming the exposure distribution
@@ -285,7 +288,8 @@ def population_rows(path, sport, at, *, mode="observed"):
         return []
     cut = instant(at)
     low = (cut - timedelta(days=POPULATION_DAYS)).isoformat()
-    with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=3)) as con:
+    # live + archived segments (ns-base-3): segments are pruned by the same string comparison as `start>=?` below
+    with source_archive.view(path, "history", "sport=? AND start>=?", (sport, low), start_from=low) as con:
         imported = con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='import_availability'").fetchone()
         if mode == "observed":
             where, params = " AND observed<=? AND start<? AND start>=?", [cut.isoformat(), cut.isoformat(), low]
