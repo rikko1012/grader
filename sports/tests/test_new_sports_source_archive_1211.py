@@ -466,6 +466,20 @@ def test_outcomes_separate_rotated_nothing_due_and_refused(prepared, tmp_path, m
     monkeypatch.setattr(sa, "MAX_SEGMENTS_PER_RUN", 1)
     out = sa.run(root, env={sa.ENV_FLAG: "1", sa.IMPORTED_ENV: "1"}, now=NOW, caps=full)
     assert out["outcome"] == "rotated" and sa.exit_code(out) == 0 and out["refusals"] == []
+    # a writer's request marker is per directory: history (at its cap) rotates, pregame (under its threshold, nothing
+    # eligible under the default rules) is nothing_due - the run is 'rotated', exit 0, not a false refusal
+    root3 = tmp_path / "ns3"
+    shutil.copytree(prepared, root3 / SPORT)
+    while sa.rotate(root3 / SPORT, "pregame", now=NOW)["status"] == "archived":   # pregame: nothing eligible left
+        pass
+    sa.request(root3 / SPORT / "history.db")
+    with closing(sqlite3.connect(root3 / SPORT / "pregame.db")) as c:
+        pg = sa.live_bytes(c, root3 / SPORT / "pregame.db")
+    out = sa.run(root3, env={sa.ENV_FLAG: "1", sa.IMPORTED_ENV: "1"}, now=NOW,
+                 caps={"history": 1, "pregame": int(pg / sa.ARCHIVE_AT) + (1 << 20)})
+    assert out["outcome"] == "rotated" and sa.exit_code(out) == 0 and out["refusals"] == [], out["refusals"]
+    assert out["sports"][SPORT]["pregame"]["outcome"] == "nothing_due"
+    assert out["sports"][SPORT]["pregame"]["rotations"][-1]["status"] == "nothing_to_archive"   # it was tried
     # due, but nothing left that a sealing rule lets go -> refused (nothing_eligible), never a quiet success
     while sa.rotate(d, "history", now=NOW, archive_imported=True)["status"] == "archived":
         pass

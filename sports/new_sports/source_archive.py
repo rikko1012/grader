@@ -75,7 +75,8 @@ HOT_DAYS = 430
 QUIET_DAYS = 30
 FACT_OLD_DAYS = 400
 SEGMENT_ROWS = 50000
-SEGMENT_MAX_BYTES = 64 * 1024 * 1024
+SEGMENT_MAX_BYTES = 64 * 1024 * 1024        # bounds the row-payload ESTIMATE; the sealed file measures ~1.75-1.8x it
+                                           # (indexes + page slack: 116 MB history segments on the bench)
 SCAN_ROWS = 50000
 CHUNK = 500
 RESERVE_BYTES = 2 * 1024 ** 3                      # import_history.RESERVE_BYTES: the same disk takes history imports
@@ -114,13 +115,14 @@ def _seg_path(directory, entry):
     return archive_dir(directory) / entry["file"]
 
 
-_VERIFIED = {}                                     # (path, mtime_ns, size, inode, manifest sha256) -> True
+_VERIFIED = {}                              # (path, mtime_ns, ctime_ns, size, inode, manifest sha256) -> True
 
 
 def _open_segment(directory, entry):
     """Open a listed segment read-only + immutable, only after its bytes hash to the manifest sha256. A missing, resized or
     altered (even same-size) segment raises ArchiveCorrupt: a read fails closed, it never returns tampered rows. The hash
-    is cached per (path, mtime, size, inode, expected sha) for this process, so a change to the file re-hashes it."""
+    is cached per (path, mtime, ctime, size, inode, expected sha) for this process, so a change to the file re-hashes it
+    (POSIX ctime cannot be set back by utime)."""
     p = _seg_path(directory, entry)
     try:
         st = p.stat()
@@ -128,7 +130,7 @@ def _open_segment(directory, entry):
         st = None
     if st is None or not p.is_file() or st.st_size != entry["bytes"]:
         raise ArchiveCorrupt(f"segment_missing:{entry['segment_id']}")
-    key = (str(p.resolve()), st.st_mtime_ns, st.st_size, st.st_ino, entry["sha256"])
+    key = (str(p.resolve()), st.st_mtime_ns, st.st_ctime_ns, st.st_size, st.st_ino, entry["sha256"])
     if key not in _VERIFIED:
         if ra.file_sha256(p) != entry["sha256"]:
             raise ArchiveCorrupt(f"segment_sha256:{entry['segment_id']}")
@@ -952,7 +954,9 @@ def maintain(directory, *, now=None, caps=None, archive_imported=False, deadline
         if not path.exists():
             continue
         out = rep[store] = {"live_bytes_before": _live_size(path), "cap_bytes": caps[store], "rotations": []}
-        due = requested or out["live_bytes_before"] >= ARCHIVE_AT * caps[store]
+        # A refusal is judged on the store's OWN size: the request marker is per directory, so the other store may be
+        # under its threshold with nothing eligible - that is nothing_due, not a refusal (a writer at its cap is >= 80%).
+        due = out["live_bytes_before"] >= ARCHIVE_AT * caps[store]
         for _ in range(max_segments):
             if deadline is not None and time.monotonic() >= deadline:
                 out["stopped"] = "budget"
