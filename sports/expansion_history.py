@@ -1532,7 +1532,7 @@ def zero_fill(games, minutes, limit=20):
              and isinstance(m.get('value'), (int, float)) and 0 < m['value'] <= 90]
     if not extra:
         return games
-    return sorted(games + extra, key=lambda r: r['date'], reverse=True)[:limit]
+    return sorted(games + extra, key=lambda r: parse_utc(r['date']), reverse=True)[:limit]
 
 
 def history_games(path, signature, player, stat, scope, before, limit=20):
@@ -1556,7 +1556,7 @@ def _history(path, signature, player, stat, scope, before, limit=20):
             if obs.scope != scope:
                 continue
             event = _event(con, path, signature, obs.event_id, before)
-            if event and event.start_utc and event.start_utc < before:
+            if event and event.start_utc and parse_utc(event.start_utc) < parse_utc(before):
                 by_event.setdefault(obs.event_id, []).append((obs, event))
         result = []
         for observations in by_event.values():
@@ -1567,8 +1567,9 @@ def _history(path, signature, player, stat, scope, before, limit=20):
                 continue
             obs, event = sorted(observations, key=lambda item: item[0].source)[0]
             result.append({'event_id': obs.event_id, 'date': event.start_utc, 'value': obs.value,
-                           'source': obs.source, 'known_at': obs.known_at})
-        return sorted(result, key=lambda r:r['date'], reverse=True)[:limit]
+                           'source': obs.source,
+                           'known_at': max((o.known_at for o, _ in observations), key=parse_utc)})
+        return sorted(result, key=lambda r:parse_utc(r['date']), reverse=True)[:limit]
     finally:
         if owned:
             con.close()

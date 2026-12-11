@@ -19,6 +19,47 @@ FRACTIONS={'Break Points Won':'breakpoints_won','Service Games':'service_games_w
            '1st Serve Points Won':'first_serve_points_won','2nd Serve Points Won':'second_serve_points_won'}
 
 
+def service_opportunities(statistics, ids):
+    """Verified paired match counts, never comparison-share denominators.
+
+    In particular, `Service Games` is each player's share of both players' won
+    service games, NOT games served. Keep it out of this contract. Service-point
+    totals must sum to the same match total reported for both players, and each
+    player's total points won must reconcile with the other player's service.
+    Ambiguous/duplicate rows leave these additional facts absent.
+    """
+    if len(ids) != 2:
+        return {}
+    rows = {}
+    for row in statistics:
+        pid = ids.get(str(row.get('competitorId')))
+        name = row.get('name')
+        if not pid or name not in ('Service Points', 'Total Points Won') or row.get('filterId') not in (None, -1):
+            continue
+        key = (pid, name)
+        if key in rows:
+            return {}
+        part = re.fullmatch(r'(\d+)/(\d+) \((\d+(?:\.\d+)?)%\)', str(row.get('value', '')))
+        if not part:
+            return {}
+        won, total = int(part[1]), int(part[2])
+        if not 0 <= won <= total or total == 0:
+            return {}
+        rows[key] = (won, total)
+    players = list(ids.values())
+    if any((p, name) not in rows for p in players for name in ('Service Points', 'Total Points Won')):
+        return {}
+    a, b = players
+    sa, sb = rows[a, 'Service Points'], rows[b, 'Service Points']
+    ta, tb = rows[a, 'Total Points Won'], rows[b, 'Total Points Won']
+    if not ta[1] == tb[1] == sa[1] + sb[1] == ta[0] + tb[0]:
+        return {}
+    if ta[0] != sa[0] + sb[1] - sb[0] or tb[0] != sb[0] + sa[1] - sa[0]:
+        return {}
+    return {a: {'service_points': sa[1], 'return_points': sb[1], 'return_points_won': sb[1]-sb[0]},
+            b: {'service_points': sb[1], 'return_points': sa[1], 'return_points_won': sa[1]-sa[0]}}
+
+
 def parse_games(body,observed):
     observed=utc(observed);out={}
     countries={c.get('id'):c.get('name') for c in body.get('countries') or []}
@@ -102,6 +143,10 @@ def parse_stats(body,match,observed):
         seen.add((pid,stat))
         out.records.append(StatObservation(match['event_id'],tour,pid,'player','full_game','no',stat,'count',n,
             'played','365scores',str(match['source_event_id']),True,utc(observed),utc(observed)))
+    for pid, counts in service_opportunities(body.get('statistics') or [], ids).items():
+        for stat, value in counts.items():
+            out.records.append(StatObservation(match['event_id'],tour,pid,'player','full_game','no',stat,'count',value,
+                'played','365scores',str(match['source_event_id']),True,utc(observed),utc(observed)))
     return out
 
 

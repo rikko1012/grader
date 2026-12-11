@@ -473,7 +473,10 @@ def fit(offer, facts, now):
 
     def pick(candidates):
         games, seen = [], set()
-        for g in sorted(candidates, key=lambda x: x['date'], reverse=True):
+        # Compare instants, not offset-bearing text; for a repeated event prefer
+        # the latest correction available at the forecast cutoff below.
+        for g in sorted(candidates, key=lambda x: (parse_utc(x['date']),
+                         parse_utc(x.get('known_at') or x['date'])), reverse=True):
             if (g['event_id'] in seen or not g.get('known_at') or parse_utc(g['known_at']) > parse_utc(now) or
                     parse_utc(g['date']) >= parse_utc(now) or
                     not history_input_kept(g, ident, sport, stat, scope, context, support)):

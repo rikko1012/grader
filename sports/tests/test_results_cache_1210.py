@@ -476,12 +476,17 @@ def test_every_function_a_chunk_read_runs_is_in_the_code_hash(archived, monkeypa
     whole = {str(Path(f).resolve()) for f in files}
     pkg = Path(rc.__file__).resolve().parent
     seen = set()
+    paths = {}
 
     def prof(frame, ev, _arg):
         if ev == "call":
-            f = Path(frame.f_code.co_filename)
-            if f.is_absolute() and pkg in f.resolve().parents and "tests" not in f.parts:
-                seen.add((str(f.resolve()), frame.f_code.co_qualname))
+            filename = frame.f_code.co_filename
+            if filename not in paths:
+                f = Path(filename)
+                resolved = f.resolve() if f.is_absolute() else None
+                paths[filename] = str(resolved) if resolved is not None and pkg in resolved.parents and "tests" not in f.parts else None
+            if paths[filename] is not None:
+                seen.add((paths[filename], frame.f_code.co_qualname))
     real = rc._read_chunk
 
     def traced(*a, **k):

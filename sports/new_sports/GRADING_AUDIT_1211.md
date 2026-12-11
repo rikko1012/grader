@@ -124,3 +124,36 @@ quick-checks passed. The separate backup has per-file SHA-256 hashes and table
 counts in its manifest. Existing local and production stores remain untouched.
 Existing CS2/Dota collectors live in the scraper repository; Dota's latest run
 48673281130 completed successfully. This does not mean every sport is running yet.
+
+## Direct repairs after the owner's correction
+
+The owner correctly rejected calling the modeling gaps fixed. Codex retains
+implementation ownership. The following additional changes are implemented on
+the branch, not verified live:
+
+- Serving soccer/tennis history and component models now compare UTC instants
+  rather than timestamp strings. Eligible corrections are selected newest-first;
+  future corrections are still excluded. The history aggregate carries the latest
+  contributing provider's availability time instead of only the alphabetically
+  first provider's time. Five regression cases failed before these changes.
+- The existing 365Scores tennis collector retains service-point and return-point
+  opportunities when both players' counts reconcile to the same match total.
+  It rejects duplicate, incomplete, wrong-period and inconsistent fractions.
+  `Service Games` comparison shares are explicitly not treated as games served.
+  Six capture tests exercise the saved provider fixture and corruptions.
+- `projection_candidates/tennis_fit.py` fits server and opponent-return effects
+  jointly from point counts for one competition and verified surface. It feeds
+  the existing point simulator and requires dated, frozen artifacts. Eight tests
+  cover opponent effects and evidence rejection. It is not a promoted model:
+  complete surface-matched real-data cohorts and forward evaluation are outstanding.
+- The results-cache regression's profiler now resolves each filename once while
+  still recording every called function. The production time budget is unchanged.
+  The relevant results-cache/component/collector run passed 75 tests; the broader
+  soccer/tennis serving-history run passed 138 tests. These runs overlap and must
+  not be added together as a unique total.
+
+The existing frozen November exports also explicitly mark missing projection
+means, input snapshots and some player/opponent identities. They cannot establish
+out-of-sample improvement for the new models. No historic receipts, forecast
+records, canonical databases or backfill data were overwritten. No accuracy gain,
+completed 14-sport expansion, production activation or live repair is claimed.

@@ -22,6 +22,7 @@ walk-forward tier (STAKE_TIERS, from C:/Users/tikic/cs2_scout_ops/logs/soccer_gr
 stats the count model already handles are untouched (their payloads and ids stay byte-identical).
 """
 import math
+from .contracts import parse_utc
 
 VERSION = 'expansion-components-v1'
 
@@ -154,7 +155,7 @@ def _rows(con, store, player, stat, scope, before):
         if obs.scope != scope:
             continue
         event = store._any_event(con, obs.event_id, before)
-        if event and event.start_utc and event.start_utc < before:
+        if event and event.start_utc and parse_utc(event.start_utc) < parse_utc(before):
             by_event.setdefault(obs.event_id, []).append((obs, event))
     out = {}
     for eid, observations in by_event.items():
@@ -162,7 +163,7 @@ def _rows(con, store, player, stat, scope, before):
                 len({o.value for o, _ in observations}) != 1:
             continue
         obs, event = sorted(observations, key=lambda item: item[0].source)[0]
-        out[eid] = (obs.value, obs.source, max(o.known_at for o, _ in observations), event.start_utc)
+        out[eid] = (obs.value, obs.source, max((o.known_at for o, _ in observations), key=parse_utc), event.start_utc)
     return out
 
 
@@ -272,8 +273,8 @@ def games(con, store, offer, player, before, catalog=None, limit=20):
                 value = sum(w * vals[p] for p, w in parts.items())
             value = round(value, 4)
             out.append({'event_id': eid, 'date': start, 'value': value, 'source': srcs[0][0],
-                        'known_at': max(known), 'sources': pack_sources(srcs)})
-    return sorted(out, key=lambda r: (r['date'], r['event_id']), reverse=True)[:limit]
+                        'known_at': max(known, key=parse_utc), 'sources': pack_sources(srcs)})
+    return sorted(out, key=lambda r: (parse_utc(r['date']), r['event_id']), reverse=True)[:limit]
 
 
 # ---------------------------------------------------------------- predictive distributions (pure)
@@ -524,7 +525,8 @@ def fit(offer, facts, now, inputs, parse_utc, min_games):
 
     def pick(candidates):
         picked, seen = [], set()
-        for g in sorted(candidates, key=lambda x: x['date'], reverse=True):
+        for g in sorted(candidates, key=lambda x: (parse_utc(x['date']),
+                         parse_utc(x.get('known_at') or x['date'])), reverse=True):
             value = g.get('value')
             srcs = unpack_sources(g.get('sources'))
             comp = g.get('competition') or ident.get('competition')

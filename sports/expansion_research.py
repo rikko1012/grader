@@ -468,7 +468,7 @@ def _publish(sport, budget_s=20, results_at=None):
         entry = {'identity': identity, 'scope': scope, 'games': [], 'checked_at': now_utc()}
         if identity:
             path = isolated_database(boards.root(sport).parent, identity['competition'])
-            before = min(now_utc(), offer['start'])
+            before = min(now_utc(), offer['start'], key=parse_utc)
             before = parse_utc(before).replace(second=0, microsecond=0).isoformat().replace('+00:00', 'Z')
             try:
                 comp = identity['competition']

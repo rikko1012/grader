@@ -18,10 +18,11 @@ def test_native_challenger_identity_scores_and_stats():
     vals={r.stat:r.value for r in f.records if isinstance(r,StatObservation) and r.scope=='full_game' and r.participant_id.endswith(':74804')}
     assert vals=={'games_won':5,'games_played':17,'sets_won':0,'sets_played':2,'tie_breakers_played':0}
     stats=parse_stats(b,m,NOW).records
-    assert all(not r.validate() for r in stats) and len(stats)==16
+    assert all(not r.validate() for r in stats) and len(stats)==22
     vals={r.stat:r.value for r in stats if r.participant_id.endswith(':74804')}
     assert vals['aces']==4 and vals['double_faults']==4 and vals['breakpoints_won']==1
     assert vals['service_games_won']==4 # 4/11 is NOT the player's hold probability.
+    assert vals['service_points']==52 and vals['return_points']==58 and vals['return_points_won']==21
 
 @pytest.mark.parametrize('bad',['doubles','wrong_sport','retired','wrong_country','duplicate_player'])
 def test_unsupported_format_rejected(bad):
