@@ -503,7 +503,7 @@ html[data-ui=next] #u-hub :is(.h-slip,#hub-studio-body) .u-leg.u-leg-below{box-s
 
 /* triage 2026-11-12 (roles / research, F5), desktop 1101-1499px. Layout only.
    (1) The base sheet keeps 42px beside the name for the face (td.h-c-player .u-face+.h-player); the redesign hides the face under
-       1500px, so the name lost those 42px for nothing and was cut ("Karl Andâ€¦", three letters at 1200px). The name takes the cell.
+       1500px, so the name lost those 42px for nothing and was cut ("Karl And…", three letters at 1200px). The name takes the cell.
    (2) 1101-1180px: the base sheet hides the Compare column there. On the redesign that column is the Lines cell, the only way to
        open a prop's ladder (there is no "+N props" toggle), so the other lines could not be reached from the board. It is shown,
        compact (the count; apps and range stay in its label), and the hit strip gives it the room by showing L5 and L10 up to 1279px
@@ -643,7 +643,7 @@ html[data-ui=next] #u-hub .h-player-head span{flex:1 1 0;min-width:0;white-space
 html[data-ui=next] #u-hub .h-player-head .h-role{flex:0 0 auto}
 html[data-ui=next] #u-hub .h-player-head small{white-space:nowrap}
 html[data-ui=next] #u-hub .h-player-head .h-star{flex:0 0 auto}
-/* the bump note keeps its own line in the Line column at every width (a later span rule made it inline: "UD Â· 20mwas 37.5") */
+/* the bump note keeps its own line in the Line column at every width (a later span rule made it inline: "UD · 20mwas 37.5") */
 html[data-ui=next] #u-hub#u-hub #hub-table#hub-table .h-c-line small .h-was{display:block;white-space:nowrap}
 /* UI sweep 2026-11-12 #23: every app pill reachable at every width (NBA / NFL list 8 apps). The pill row was a hidden-scrollbar strip
    squeezed to 170-180px on desktop (UA..BV cut off, the toolbar never wrapped) and squeezed pills with their counts clipped on phones.
@@ -730,21 +730,21 @@ html[data-ui=next] .u-book-dialog::backdrop{background:var(--n-scrim)}
 }
 html[data-ui=next] .u-book-dialog :is(a,button):is(.u-btn,.u-gold){background:var(--n-acc)!important;border-color:var(--n-acc)!important;color:var(--n-acc-on)!important}
 /* ---------- UI sweep 2026-11-12 batch D (board / card / tools hunts) ---------- */
-/* H7: the Lines button's meta ("2 apps Â· 34.5â€“42.5") ran past its border at 1280 (card open) and 1440: it wraps inside the button */
+/* H7: the Lines button's meta ("2 apps · 34.5–42.5") ran past its border at 1280 (card open) and 1440: it wraps inside the button */
 html[data-ui=next] #u-hub .h-lines-btn{min-width:0;max-width:100%;box-sizing:border-box;overflow:hidden}
 html[data-ui=next] #u-hub .h-lines-btn small{white-space:normal;overflow-wrap:anywhere;max-width:100%}
 /* H10: the opened Lines button's meta (2.7:1): the button's own ink, at full strength */
 html[data-ui=next] #u-hub#u-hub #hub-table .h-lines-btn[aria-expanded=true] :is(b,small,em){color:var(--n-bg);opacity:1}
-/* H8: the by-player header's face is a fixed box; only the matchup text gives way ("CHI vs â€¦" with room to spare) */
+/* H8: the by-player header's face is a fixed box; only the matchup text gives way ("CHI vs …" with room to spare) */
 html[data-ui=next] #u-hub .h-player-head span.u-face,html[data-ui=next] #u-hub .h-player-head .h-face{flex:none}
-/* H9: "Card â€º" clears the row's left bar in By player */
+/* H9: "Card ›" clears the row's left bar in By player */
 html[data-ui=next] #u-hub #hub-table.h-by-player tr.h-row .h-c-player .h-player::before{padding-left:12px}
 @media(max-width:1100px){html[data-ui=next] #u-hub #hub-table.h-by-player tr.h-row .h-c-player .h-player{padding-left:8px}}
 /* H18: the projection and its "PROJ." label never touch (line-height 1 let them overlap by 4px, more at 115% text) */
 html[data-ui=next] #u-hub .h-dec-proj{display:inline-flex;flex-direction:column;gap:3px;line-height:1.15}
 html[data-ui=next] #u-hub .h-dec-proj b{line-height:1.15}
 html[data-ui=next] #u-hub .h-dec-proj span{line-height:1.2}
-/* H12: desktop 1101-1280 with the card open: the matchup wraps instead of "Halcyoâ€¦", the search keeps its full placeholder */
+/* H12: desktop 1101-1280 with the card open: the matchup wraps instead of "Halcyo…", the search keeps its full placeholder */
 @media(min-width:1101px) and (max-width:1280px){
  html[data-ui=next] #u-hub.h-card-open #hub-table .h-c-player small{white-space:normal;overflow:visible;text-overflow:clip}
  html[data-ui=next] #u-hub.h-card-open .h-toolbar .h-search{min-width:210px}
@@ -832,7 +832,7 @@ html[data-ui=next] #u-hub#u-hub #hub-table#hub-table#hub-table .h-m-vs{display:n
  html[data-ui=next] #u-hub .h-phone-more .h-sortbar select{flex:1}
  html[data-ui=next] #u-hub .h-phone-more :is(.h-groupmode,.h-viewmode){display:flex}
  html[data-ui=next] #u-hub .h-phone-more :is(.h-groupmode,.h-viewmode) button{flex:1}
- /* -- the board row: photo, name, stat + scope Â· matchup on the left; line, side + chance, letter on the right; one + -- */
+ /* -- the board row: photo, name, stat + scope · matchup on the left; line, side + chance, letter on the right; one + -- */
  /* the name column keeps at least 33% of the row (the pre-#74 narrow-phone value): #74 cut it to 30%, so NBA names were cut on
     390px phones (owner Nov 6: names are never cut). 36% (the older wide-phone value) is too much now that NBA / NFL rows carry the
     odds line: a long Grader cell then wraps past the 104px phone row (2026-11-30). */
@@ -865,7 +865,7 @@ html[data-ui=next] #u-hub#u-hub #hub-table#hub-table#hub-table .h-m-vs{display:n
  html[data-ui=next] #u-hub#u-hub#u-hub #hub-table#hub-table#hub-table#hub-table>tbody>tr[data-record]>.h-c-market :is(b,small){display:inline;font:400 12px/1.3 var(--n-font);color:var(--n-t3);margin:0;overflow:hidden;text-overflow:ellipsis}
  html[data-ui=next] #u-hub#u-hub#u-hub #hub-table#hub-table#hub-table#hub-table>tbody>tr[data-record]>.h-c-market b{color:var(--n-t2);flex:none;max-width:55%;white-space:nowrap}
  html[data-ui=next] #u-hub#u-hub#u-hub #hub-table#hub-table#hub-table#hub-table>tbody>tr[data-record]>.h-c-market small{flex:1 1 auto;min-width:0;white-space:nowrap}
- html[data-ui=next] #u-hub#u-hub#u-hub #hub-table#hub-table#hub-table#hub-table>tbody>tr[data-record]>.h-c-market b::after{content:" Â·"}
+ html[data-ui=next] #u-hub#u-hub#u-hub #hub-table#hub-table#hub-table#hub-table>tbody>tr[data-record]>.h-c-market b::after{content:" ·"}
  html[data-ui=next] #u-hub#u-hub#u-hub #hub-table#hub-table#hub-table#hub-table>tbody>tr[data-record]>.h-c-market .h-m-vs{display:inline}
  html[data-ui=next] #u-hub#u-hub#u-hub #hub-table#hub-table#hub-table#hub-table>tbody>tr[data-record]>.h-c-market :is(.h-gap,.h-prop-toggle){display:none}
  html[data-ui=next] #u-hub#u-hub#u-hub #hub-table#hub-table#hub-table#hub-table>tbody>tr[data-record]>.h-c-line{grid-area:line;justify-self:end;text-align:right}
