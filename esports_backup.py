@@ -376,6 +376,7 @@ def read_range(q):
         return 400, {"error": "offset >= 0 and length >= 1"}
     expire()
     with _LOCK:
+        _sweep_leftovers()
         job = dict(_JOB)
     if not job or job.get("id") != jid or job.get("state") != "ready":
         return 409, {"error": "no ready snapshot with this id", "state": job.get("state") if job else None}
@@ -402,6 +403,7 @@ def read_range(q):
 def release(body):
     jid = body.get("id") if isinstance(body, dict) else None
     with _LOCK:
+        _sweep_leftovers()
         if not _JOB or _JOB.get("id") != jid:
             return 409, {"error": "no snapshot with this id"}
         if _JOB.get("state") == "running":

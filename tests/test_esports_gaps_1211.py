@@ -50,7 +50,7 @@ def ud(monkeypatch):
 def test_underdog_backoff_is_bounded_keeps_last_good_time_and_resets(ud, monkeypatch):
     import comparison
     import requests
-    good = time.time() - 50
+    good = time.time() - 2000                                          # the board is already stale: the backoff applies
     rows = [{"id": "L1", "player": "jame", "prop": "kills", "seen_at": "2026-12-11T00:00:00+00:00"}]
     ud._BOARD.update(at=good, rows=rows, error=None)
 
@@ -67,18 +67,49 @@ def test_underdog_backoff_is_bounded_keeps_last_good_time_and_resets(ud, monkeyp
     assert waits[0] == ud.REFRESH                                      # the first retry is unchanged
     assert waits == sorted(waits) and waits[1] > ud.REFRESH and max(waits) == ud.BACKOFF_MAX
     stale_s = comparison.STALE_MIN * 60                                  # the member-facing "Underdog feed not fresh" limit
-    assert ud.BACKOFF_MAX < stale_s and ud.RETRY_AFTER_MAX < stale_s
+    assert ud.STALE_S == stale_s and ud.BACKOFF_MAX < stale_s and ud.RETRY_AFTER_MAX < stale_s
+    ud._BOARD["at"] = time.time() - 60                                   # a fresh board keeps the old REFRESH cadence
+    assert ud.next_wait() == ud.REFRESH
+    ud._BOARD["at"] = good
 
     # inside the backoff board() starts no read; past it, exactly one
     calls = []
     monkeypatch.setattr(ud, "_refresh", lambda: (calls.append(1), ud._BUSY.__setitem__(0, False)))
     t = time.time()
-    ud._BOARD.update(at=t - ud.REFRESH - 5, tried=t - ud.REFRESH - 5)
+    ud._BOARD.update(at=t - 2000, tried=t - ud.REFRESH - 5)               # stale board, inside the backoff
     ud.board()
     assert calls == [] and not ud._BUSY[0]
-    ud._BOARD.update(at=t - ud.BACKOFF_MAX - 5, tried=t - ud.BACKOFF_MAX - 5)
+    ud._BOARD.update(tried=t - ud.BACKOFF_MAX - 5)
     ud.board(wait=True)
     assert calls == [1]
+
+
+def test_underdog_outage_timeline_keeps_old_cadence_until_stale_and_rereads_a_recovered_feed(ud, monkeypatch):
+    """board_forever asks every 60 s. The feed fails from t=0 (last good read) until t=1500, then recovers."""
+    import requests
+    clock = [0.0]
+    monkeypatch.setattr(ud.time, "time", lambda: 1_800_000_000.0 + clock[0])
+    t0 = 1_800_000_000.0
+    ud._BOARD.update(at=t0, rows=[], error=None)
+    attempts, ok_at = [], []
+
+    def get(*a, **k):
+        attempts.append(clock[0])
+        if clock[0] < 1500:
+            raise requests.ConnectionError("down")
+        ok_at.append(clock[0])
+        return _Resp({"over_under_lines": []})
+    monkeypatch.setattr(requests, "get", get)
+    for step in range(1, 60):                                           # one hour of 60 s polls
+        clock[0] = step * 60.0
+        ud.board(wait=True)
+    before_stale = [a for a in attempts if a <= ud.STALE_S]
+    assert before_stale == [360.0, 720.0]                               # the pre-change cadence: REFRESH (strictly after 300 s)
+    gaps = [b - a for a, b in zip(attempts, attempts[1:]) if b <= 1500]
+    assert max(gaps) <= ud.BACKOFF_MAX + 60 and any(g > ud.REFRESH + 60 for g in gaps)   # backed off, bounded
+    assert ok_at and ok_at[0] - 1500 <= ud.BACKOFF_MAX + 60             # a recovered feed is read again within the bound
+    after = [a for a in attempts if a > ok_at[0]]
+    assert all(b - a <= ud.REFRESH + 60 for a, b in zip([ok_at[0]] + after, after))   # success reset the cadence
 
 
 def test_underdog_retry_after_is_honoured_and_capped_then_success_resets(ud, monkeypatch):
@@ -108,6 +139,7 @@ def test_underdog_retry_after_is_honoured_and_capped_then_success_resets(ud, mon
     ud._BUSY[0] = True
     ud._refresh()
     assert ud._BOARD["error"] is None and ud._BOARD["at"] >= t0 and ud.next_wait() == ud.REFRESH
+    assert ud._BOARD["fails"] == 0
 
 
 def test_ops_feed_underdog_shows_consecutive_failures(ud, monkeypatch):
@@ -295,6 +327,8 @@ def test_export_restore_round_trip_is_byte_identical(srv, bk, tmp_path, name):
     assert j["state"] == "ready" and j["name"] == name
     j, blob = _pull(srv, 64 * 1024)
     assert hashlib.sha256(blob).hexdigest() == j["sha256"] and len(blob) == j["bytes"]
+    ch = j["chunk_bytes"]                                                    # the per-piece sha list the puller reuses by
+    assert j["chunks"] == [hashlib.sha256(blob[i:i + ch]).hexdigest() for i in range(0, len(blob), ch)]
     out = tmp_path / "restored.db"
     out.write_bytes(blob)
     con = sqlite3.connect(sqlite_uri(out), uri=True)

@@ -21,10 +21,13 @@ HEADERS = {"Origin": "https://underdogfantasy.com", "Referer": "https://underdog
            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
                          "Chrome/140.0.0.0 Safari/537.36", "Accept": "application/json"}
 REFRESH = 5 * 60
-# esgaps-1211 bounded failure backoff (the dota_pp_direct esm-1211 rule): the first retry after a failed read waits REFRESH as
-# before, each further consecutive failure doubles the wait up to BACKOFF_MAX; a provider Retry-After is honoured up to
-# RETRY_AFTER_MAX. Both stay under comparison.STALE_MIN (15 min, the member-facing "Underdog feed not fresh" limit), so once the
-# feed is back it is read again within BACKOFF_MAX. A success resets it. The last good read keeps its own time (at / seen_at).
+# esgaps-1211 bounded failure backoff (the dota_pp_direct esm-1211 rule, fitted to this feed's freshness limit): while the last
+# good board is still fresh (younger than STALE_S = comparison.STALE_MIN, the member-facing "Underdog feed not fresh" limit) a
+# failed read is retried every REFRESH exactly as before, so a feed that comes back is re-read before its board turns stale.
+# Only once the board is already stale does each further consecutive failure double the wait, up to BACKOFF_MAX (< STALE_S: a
+# recovered feed is re-read within 10 minutes). A provider Retry-After is honoured up to RETRY_AFTER_MAX at any time. A success
+# resets it. The last good read keeps its own time (at / seen_at); nothing here refreshes a timestamp.
+STALE_S = 15 * 60
 BACKOFF_MAX = 10 * 60
 RETRY_AFTER_MAX = 10 * 60
 _BOARD = {"at": 0.0, "rows": [], "error": None, "fails": 0, "retry_after": 0.0}
@@ -349,17 +352,21 @@ def _retry_after(e):
     return max(0.0, min(v, RETRY_AFTER_MAX))
 
 
-def next_wait():
-    """Seconds after the last read or attempt before the next read may start (REFRESH, or the bounded failure backoff)."""
+def next_wait(now=None):
+    """Seconds after the last read or attempt before the next read may start: REFRESH while the last good board is fresh (or
+    after a success), the bounded failure backoff once it is stale; never less than a (bounded) provider Retry-After."""
+    now = time.time() if now is None else now
     n = _BOARD.get("fails", 0)
-    wait = REFRESH if n <= 1 else min(BACKOFF_MAX, REFRESH * 2 ** (n - 1))
+    fresh = bool(_BOARD.get("at")) and now - _BOARD["at"] < STALE_S
+    wait = REFRESH if n <= 1 or fresh else min(BACKOFF_MAX, REFRESH * 2 ** (n - 1))
     return max(wait, _BOARD.get("retry_after") or 0.0)
 
 
 def board(wait=False):
     """The current board. Stale -> refreshed in the background (or inline with wait=True). After consecutive failed reads the
     next read waits the bounded backoff (next_wait), whoever asks."""
-    stale = time.time() - max(_BOARD["at"], _BOARD.get("tried", 0)) > next_wait()
+    now = time.time()
+    stale = now - max(_BOARD["at"], _BOARD.get("tried", 0)) > next_wait(now)
     wait = wait or not (_BOARD["at"] or _BOARD.get("tried"))      # very first load: wait for it
     with _START:                                       # 700 members at once: only the first stale read starts a refresh
         start = stale and not _BUSY[0]
