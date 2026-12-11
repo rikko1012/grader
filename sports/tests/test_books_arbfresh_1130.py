@@ -119,6 +119,9 @@ def _iso(t):
 
 
 def test_renewal_follows_the_real_clock(db, espn, monkeypatch):
+    # booksfix-1210: this fake reads books.db INSIDE props (a real provider never touches storage) and sqlite connections
+    # are thread-bound, so its calls run inline instead of on the capped call thread (worker._bounded)
+    monkeypatch.setattr(worker, "CALL_TIMEOUT_S", 0)
     clock = [NOW]
 
     def tick():
@@ -137,7 +140,8 @@ def test_renewal_follows_the_real_clock(db, espn, monkeypatch):
     assert bstore.lease(db) is None                     # released at the end
 
 
-def test_a_lost_lease_stops_the_pass_and_is_not_released(db, espn):
+def test_a_lost_lease_stops_the_pass_and_is_not_released(db, espn, monkeypatch):
+    monkeypatch.setattr(worker, "CALL_TIMEOUT_S", 0)    # the fake writes books.db inside props (see above)
     calls = []
 
     def thief(name, ev):

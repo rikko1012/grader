@@ -27,6 +27,8 @@ import argparse
 import os
 import socket
 import sys
+import threading
+import time
 from datetime import datetime, timedelta, timezone
 
 from .. import config, net
@@ -57,13 +59,113 @@ def _now():
     return datetime.now(timezone.utc)
 
 
+# booksfix-1210 - the books job ran into the scheduler's 600 s timeout on every run (live Dec 10-11: every provider was
+# still writing, but the whole pass took > 10 min, so the tail of the order - Bovada / Unibet NBA, then NFL - was cut by
+# the kill every time, the lease was left to a dead holder and the scheduler's failure backoff added ~8 min before the
+# next start). Now:
+#   * RUN_BUDGET_S: one wall-clock budget for the whole job (sports.worker.cmd_books), split into shares per league x
+#     tier and, inside a tier, per provider (FanDuel + BetRivers share one: they are read game by game together); an
+#     unused share rolls forward. A provider / league whose share runs out stops at the next game boundary, is listed in
+#     the summary ("skipped") and keeps its due games for the next run - not a failure: no backoff, no removals. The
+#     job then exits 0 well under the scheduler timeout. 0 = no budget (rollback: SPORTS_BOOKS_RUN_BUDGET_S=0).
+#   * PROVIDER_BUDGET_S: the most one provider spends on one league in one run, whatever its share.
+#   * CALL_TIMEOUT_S: a hard wall-clock cap on ONE network-only provider call (a requests timeout only bounds silence
+#     between bytes, a trickling answer never ends): the call runs on a daemon thread; when it has not answered in time
+#     it is abandoned (it never touches books.db or the canonical store - those stay on this thread) and recorded as
+#     that provider's failure for the run. 0 = calls inline as before.
+RUN_BUDGET_S = float(os.environ.get("SPORTS_BOOKS_RUN_BUDGET_S", "240"))
+PROVIDER_BUDGET_S = float(os.environ.get("SPORTS_BOOKS_PROVIDER_BUDGET_S", "150"))
+CALL_TIMEOUT_S = float(os.environ.get("SPORTS_BOOKS_CALL_TIMEOUT_S", "60"))
+_mono = time.monotonic                                  # the budget clock (tests inject a fake one)
+
+
+class TimeBudget:
+    """The books job's wall-clock budget (booksfix-1210). end: monotonic deadline of the whole job (None = unlimited).
+    share(weight, total) -> the end of a slice: now + the time left x weight / total, never past the job end, so a
+    slice that finishes early leaves its time to the later ones. Records what was skipped and where the time went."""
+
+    def __init__(self, seconds=None, clock=None):
+        self.clock = clock or _mono
+        seconds = RUN_BUDGET_S if seconds is None else seconds
+        self.start = self.clock()
+        self.end = self.start + seconds if seconds and seconds > 0 else None
+        self.seconds = seconds if seconds and seconds > 0 else None
+        self.skipped = []                               # [{provider, league, reason, games_left}]
+        self.timing = {}                                # "provider:league" -> {fetch_s, write_s, reads}
+        self.resolver_s = {}                            # league -> seconds building the canonical resolver
+
+    def left(self, until=None):
+        end = self.end if until is None else until
+        return None if end is None else end - self.clock()
+
+    def over(self, until=None):
+        left = self.left(until)
+        return left is not None and left <= 0
+
+    def share(self, weight=1, total=1, start=None):
+        if self.end is None:
+            return None
+        now = self.clock() if start is None else start
+        return min(self.end, now + max(0.0, self.end - now) * weight / max(total, weight, 1e-9))
+
+    def skip(self, provider, league, reason, games_left=None):
+        self.skipped.append({"provider": provider, "league": league, "reason": reason, "games_left": games_left})
+
+    def spent(self, provider, league, fetch_s=0.0, write_s=0.0, reads=0):
+        t = self.timing.setdefault(f"{provider}:{league}", {"fetch_s": 0.0, "write_s": 0.0, "reads": 0})
+        t["fetch_s"] = round(t["fetch_s"] + fetch_s, 2)
+        t["write_s"] = round(t["write_s"] + write_s, 2)
+        t["reads"] += reads
+
+    def provider_s(self, provider, league):
+        t = self.timing.get(f"{provider}:{league}")
+        return (t["fetch_s"] + t["write_s"]) if t else 0.0
+
+    def provider_over(self, provider, league, extra=0.0):
+        """PROVIDER_BUDGET_S used up by this provider on this league in this run (never with the budget off)."""
+        return self.end is not None and self.provider_s(provider, league) + extra >= PROVIDER_BUDGET_S
+
+    def report(self):
+        return {"budget_s": self.seconds, "elapsed_s": round(self.clock() - self.start, 1),
+                "skipped": list(self.skipped), "timing": dict(self.timing), "resolver_s": dict(self.resolver_s)}
+
+
+def _bounded(call, *args, timeout=None):
+    """One NETWORK-ONLY provider call (events / props / a db-free league batch) with a hard wall-clock cap -> its
+    FetchResult (exceptions become a recorded failure, as _guarded). When it has not answered within the cap it is
+    abandoned on its daemon thread (nothing it does later is stored: storage is written by the caller, on this thread)
+    and FetchResult(error='no answer within N s') with hung=True comes back."""
+    cap = CALL_TIMEOUT_S if timeout is None else timeout
+    if not cap or cap <= 0:
+        return _guarded(call, *args)
+    box = {}
+
+    def run():
+        box["res"] = _guarded(call, *args)
+
+    th = threading.Thread(target=run, name="books-call", daemon=True)
+    th.start()
+    th.join(cap)
+    if th.is_alive() or "res" not in box:
+        res = FetchResult(error=f"no answer within {cap:g} s (call abandoned)")
+        res.hung = True
+        return res
+    return box["res"]
+
+
 class _Lease:
     """The pass's lease: renew() before each game / league batch with the REAL clock (a fixed test / replay clock is
     kept) - the former renewal used the pass start, so a live pass's lease always ran out 15 min after it began. A
     renewal never takes a lease another worker holds: when one has it (ours expired and was taken) the pass stops."""
 
-    def __init__(self, db, fixed, now):
+    def __init__(self, db, fixed, now, budget=None, until=None):
         self.db, self.fixed, self.now, self.lost = db, fixed, now, False
+        self.budget = budget                            # TimeBudget (booksfix-1210) or None
+        self.until = until                              # monotonic end of the current share (None = the job end)
+
+    def out_of_time(self):
+        """booksfix-1210: the current share (or the whole job budget) is used up."""
+        return self.budget is not None and (self.budget.over() or self.budget.over(self.until))
 
     def renew(self):
         if not self.lost:
@@ -103,7 +205,7 @@ def _cooldown(failures, blocked, now, not_before=None):
     return max(until, nb) if nb else until
 
 
-def _prepare(sink, lg, prepared):
+def _prepare(sink, lg, prepared, lease=None):
     """arbfresh-1130 review: the sink's preflight (bridge.sink's prepare: builds the canonical resolver - ESPN events /
     rosters) BEFORE the league's first provider read, once per league and pass (`prepared`: league -> None or the
     error). A failure skips that league's book reads for the pass - no request is sent, as when the resolver was built
@@ -114,10 +216,17 @@ def _prepare(sink, lg, prepared):
         prepared[key] = None
         prep = getattr(sink, "prepare", None) if sink is not None else None
         if prep is not None:
+            budget = getattr(lease, "budget", None)
+            t0 = budget.clock() if budget is not None else None
             try:
                 prep(lg)
             except Exception as e:                      # noqa: BLE001 - reported in the summary, the league is skipped
                 prepared[key] = f"{type(e).__name__}: {str(e)[:200]}"
+            if budget is not None:                      # booksfix-1210: the build's time is reported and does not eat
+                took = budget.clock() - t0              # the share of the reads it was built for (the job end stays)
+                budget.resolver_s[key] = round(budget.resolver_s.get(key, 0.0) + took, 2)
+                if lease.until is not None:
+                    lease.until = min(budget.end, lease.until + took) if budget.end is not None else lease.until + took
     return prepared[key] is None
 
 
@@ -152,15 +261,35 @@ def _seen_at(now, fixed):
     return now if fixed else _now()
 
 
+_END = object()
+
+
 def _league_batches(prov, db, lg, now):
-    """Stream event batches when supported; exceptions still become ordinary provider backoff."""
+    """Stream event batches when supported; exceptions still become ordinary provider backoff. booksfix-1210: a
+    network-only provider (Bovada, Hard Rock: read_batches never touches db) gets every batch through _bounded - a
+    hung batch ends the league read as a failure after CALL_TIMEOUT_S. Others (OddsPapi: its quota guard writes
+    books.db) run on this thread as before."""
+    net_only = getattr(prov, "network_only", False)
     if not hasattr(prov, "read_batches"):
-        yield _guarded(prov.read, db, lg, now)
+        yield _bounded(prov.read, db, lg, now) if net_only else _guarded(prov.read, db, lg, now)
         return
-    try:
-        yield from prov.read_batches(db, lg, now)
-    except Exception as e:
-        yield FetchResult(error=f"{type(e).__name__}: {str(e)[:200]}")
+    if not net_only:
+        try:
+            yield from prov.read_batches(db, lg, now)
+        except Exception as e:
+            yield FetchResult(error=f"{type(e).__name__}: {str(e)[:200]}")
+        return
+    gen = prov.read_batches(db, lg, now)
+
+    def step():
+        return next(gen, _END)
+    while True:
+        res = _bounded(step)
+        if res is _END:
+            return
+        yield res
+        if getattr(res, "hung", False):
+            return                                      # abandoned: the generator is never resumed
 
 
 def _league_reads(db, name, prov, leagues, now, info, sink=None, fixed=True, lease=None, prepared=None):
@@ -168,14 +297,31 @@ def _league_reads(db, name, prov, leagues, now, info, sink=None, fixed=True, lea
     own quota guard; a budget refusal is not a failure (no backoff), it just waits for the next due time."""
     from datetime import timedelta as _td
     with_games = [k for k in leagues if k in prov.leagues]
-    for key in with_games:
+    budget = getattr(lease, "budget", None)
+    share_end = getattr(lease, "until", None)
+    for i, key in enumerate(with_games):
         lg = config.league(key)
         nd = store.due(db, name, key, "league")
         if nd and dt(nd) > now:
             continue
-        if not _prepare(sink, lg, {} if prepared is None else prepared):
+        if budget is not None:                          # booksfix-1210: this league's part of the provider's share
+            if budget.over(share_end):
+                budget.skip(name, key, "time budget")
+                info.setdefault("skipped", {})[key] = "time budget"
+                continue
+            parts, t = len(with_games) - i, budget.clock()
+            lease.until = budget.share(1, parts) if share_end is None else t + max(0.0, share_end - t) / parts
+        if not _prepare(sink, lg, {} if prepared is None else prepared, lease):
             continue                                    # the canonical resolver failed: no read of this league
+        t0 = budget.clock() if budget is not None else None
+        cut = None
         for res in _league_batches(prov, db, lg, now):
+            if budget is not None:
+                fetched = budget.clock() - t0
+                if lease.out_of_time():
+                    cut = "time budget"
+                elif budget.provider_over(name, key, fetched):
+                    cut = "provider time budget"
             if lease is not None and not lease.renew():
                 return                                  # another worker holds the lease now: stop, write nothing
             fid = store.start_fetch(db, name, key, "league", now=now)
@@ -186,6 +332,8 @@ def _league_reads(db, name, prov, leagues, now, info, sink=None, fixed=True, lea
                 break
             if res.error is not None:
                 store.finish_fetch(db, fid, res, now=now)
+                if budget is not None and getattr(res, "hung", False):
+                    budget.skip(name, key, res.error)
                 fails = store.provider_state(db, name)["failures"]
                 until = _cooldown(fails, res.blocked, now, res.not_before)
                 store.note_result(db, name, res, now=now, cooldown_until=iso(until))
@@ -214,6 +362,14 @@ def _league_reads(db, name, prov, leagues, now, info, sink=None, fixed=True, lea
             if res.unmapped:
                 warnings = info.setdefault("unmapped_markets", {}).setdefault(key, [])
                 warnings.extend(res.unmapped[:max(0, 20 - len(warnings))])
+            if budget is not None:
+                t1 = budget.clock()
+                budget.spent(name, key, fetch_s=fetched, write_s=t1 - t0 - fetched, reads=1)
+                t0 = t1
+                if cut:                                 # this batch is stored; the rest of the league waits for the
+                    budget.skip(name, key, cut)         # next run: not a failure (no backoff) and no due time set,
+                    info.setdefault("skipped", {})[key] = cut   # so the league is read again on the next run
+                    break
         else:
             store.set_due(db, name, key, "league", now + _td(minutes=prov.interval_min(db, len(with_games), now)))
 
@@ -224,7 +380,7 @@ def _games(db, prov, lg, now):
     last = store.setting(db, key)
     if not last or dt(last) < now - timedelta(minutes=schedule.EVENTS_EVERY_MIN):
         fid = store.start_fetch(db, prov.name, lg["key"], "events", now=now)
-        res = _guarded(prov.events, lg)
+        res = _bounded(prov.events, lg)                 # booksfix-1210: hard wall-clock cap (network only)
         keys = canon.keys_for(lg, prov.name, res.events) if res.events else {}
         if res.error is None:
             store.record_events(db, prov.name, lg["key"], res.events, keys, now=now)
@@ -278,7 +434,7 @@ def _probe_blocked(db, now):
         if last and dt(last) > now - timedelta(hours=providers.PROBE_EVERY_H):
             continue
         fid = store.start_fetch(db, name, None, "probe", now=now)
-        res = providers.probe(book)
+        res = _bounded(providers.probe, book)
         store.finish_fetch(db, fid, res, now=now)
         store.note_result(db, name, res, now=now)
         store.set_setting(db, f"probe_at:{book}", iso(now), now=now)
@@ -386,14 +542,41 @@ def _direct_reads(db, group, leagues, now, sink, fixed, lease, prepared=None):
     the former provider-by-provider loop; only the order changes. -> {provider: failed FetchResult}."""
     failed = {}
     prepared = {} if prepared is None else prepared
-    for key in leagues:
+    budget = getattr(lease, "budget", None)
+    share_end = getattr(lease, "until", None)
+    for li, key in enumerate(leagues):
         lg = config.league(key)
         stopped = set()                                 # a metered feed that hit its credit guard (this league)
-        for _k, name, prov, ladder, info, ev, event_key in _due_work(db, group, key, lg, now, failed):
-            if name in failed or name in stopped:
+        if budget is not None:                          # booksfix-1210: this league's part of the tier's share
+            parts, t = len(leagues) - li, budget.clock()
+            lease.until = budget.share(1, parts) if share_end is None else t + max(0.0, share_end - t) / parts
+            if lease.out_of_time():                     # nothing left: not even the game lists are read
+                for g in group:
+                    if g[0] not in failed and key in g[1].leagues:
+                        budget.skip(g[0], key, "time budget")
+                        g[3].setdefault("skipped", {})[key] = "time budget"
                 continue
-            if not _prepare(sink, lg, prepared):
+        work = _due_work(db, group, key, lg, now, failed)
+        timed_out = {}                                  # provider -> why its remaining games of the league wait
+        done = set()                                    # (provider, game) read in this run
+        last_game = None
+        for wi, (_k, name, prov, ladder, info, ev, event_key) in enumerate(work):
+            if name in failed or name in stopped or name in timed_out:
+                continue
+            if not _prepare(sink, lg, prepared, lease):
                 break                                   # the canonical resolver failed: no read of this league
+            if budget is not None:
+                # the share is checked between GAMES: a game FanDuel was read for is read at BetRivers too (one pair)
+                why = ("time budget" if _k[:2] != last_game and lease.out_of_time() else
+                       "provider time budget" if budget.provider_over(name, key) else None)
+                if why == "time budget":                # the share is used up: every provider of the tier waits
+                    for _w in work[wi:]:
+                        if _w[1] not in failed and _w[1] not in stopped:
+                            timed_out.setdefault(_w[1], why)
+                elif why:
+                    timed_out[name] = why
+                if name in timed_out:
+                    continue
             if prov.kind == "feed":
                 ok, why = _budget_ok(db, prov, lg, now)
                 if not ok:
@@ -403,7 +586,11 @@ def _direct_reads(db, group, leagues, now, sink, fixed, lease, prepared=None):
             if not lease.renew():
                 return failed
             fid = store.start_fetch(db, name, key, "props", ev.provider_event_id, event_key, now=now)
-            res = _guarded(prov.props, lg, ev)
+            t0 = budget.clock() if budget is not None else None
+            res = _bounded(prov.props, lg, ev)          # booksfix-1210: hard wall-clock cap (network only)
+            t1 = budget.clock() if budget is not None else None
+            done.add((name, ev.provider_event_id))
+            last_game = _k[:2]
             seen = _seen_at(now, fixed)
             complete = res.error is None
             new, removed = store.save_offers(db, fid, name, key, ev.provider_event_id, event_key, res.offers,
@@ -415,6 +602,10 @@ def _direct_reads(db, group, leagues, now, sink, fixed, lease, prepared=None):
             info["removed"] += removed
             if not complete:
                 failed[name] = res                              # a failure is noted once, by the caller
+                if budget is not None:
+                    budget.spent(name, key, fetch_s=t1 - t0, write_s=budget.clock() - t1, reads=1)
+                    if getattr(res, "hung", False):
+                        budget.skip(name, key, res.error, sum(1 for w in work[wi + 1:] if w[1] == name))
                 continue
             store.note_result(db, name, res, now=now)
             nd = schedule.next_due(ladder, ev.start, now)
@@ -426,27 +617,48 @@ def _direct_reads(db, group, leagues, now, sink, fixed, lease, prepared=None):
             if sink is not None:
                 sink(name, lg, event_key, res.offers, True, iso(seen))
             _ok_at(db, name, key, seen, now)
+            if budget is not None:
+                budget.spent(name, key, fetch_s=t1 - t0, write_s=budget.clock() - t1, reads=1)
+        for name, why in timed_out.items():             # not a failure: no backoff, the games stay due (read first
+            left = sum(1 for w in work if w[1] == name and (name, w[5].provider_event_id) not in done)   # next run)
+            budget.skip(name, key, why, left)
+            for g in group:
+                if g[0] == name:
+                    g[3].setdefault("skipped", {})[key] = why
     return failed
 
 
-def run_once(db, leagues=LEAGUES, now=None, provs=None, probe=True, sink=None, tiers=None):
+def run_once(db, leagues=LEAGUES, now=None, provs=None, probe=True, sink=None, tiers=None, budget=None, until=None):
     """One pass. -> summary dict. Returns {"busy": holder} when another worker holds the lease. sink(provider, lg,
     event_key, offers, complete, observed_at) receives every successful game read - the canonical ingest
     (sports.worker) passes bridge.sink so the same fetch also lands in the sc-1 store; no second request is made.
     tiers: read only these PRIORITY tiers (None = all) - the books job reads the pair tier of EVERY league before the
-    other tiers (sports.worker.cmd_books). A sink's prepare(lg) runs before a league's first read (_prepare)."""
+    other tiers (sports.worker.cmd_books). A sink's prepare(lg) runs before a league's first read (_prepare).
+    budget / until (booksfix-1210): the job's TimeBudget (None = a new one of RUN_BUDGET_S for this pass) and the
+    monotonic end of this pass's share (None = the budget's end). The share is split evenly over the tiers, inside a
+    tier over its league-wide providers and its per-game group (FanDuel + BetRivers read together), unused time rolling
+    forward; summary["time"] says what was skipped and where the time went."""
     fixed = now is not None
     now = now or _now()
     if not store.take_lease(db, HOLDER, LEASE_TTL_S, now=now):
         return {"busy": True}
     summary = {"at": iso(now), "providers": {}}
-    lease = _Lease(db, fixed, now)
+    budget = budget if budget is not None else TimeBudget()
+    call_end = until if until is not None else budget.end
+    lease = _Lease(db, fixed, now, budget)
     prepared = {}
+
+    def share_of(end, parts):
+        if end is None:
+            return None
+        t = budget.clock()
+        return t + max(0.0, end - t) / max(1, parts)
     try:
         load_holds(db, now)                             # inside the try: the lease is released whatever happens
         ordered = _collection_order(db, providers.PROVIDERS if provs is None else provs)
-        for tier in sorted(t for t in {_tier(name) for name, _ in ordered} if tiers is None or t in tiers):
-            group = []
+        tier_list = sorted(t for t in {_tier(name) for name, _ in ordered} if tiers is None or t in tiers)
+        for ti, tier in enumerate(tier_list):
+            group, units = [], []
             for name, prov in ordered:
                 if _tier(name) != tier:
                     continue
@@ -461,9 +673,7 @@ def run_once(db, leagues=LEAGUES, now=None, provs=None, probe=True, sink=None, t
                     info["cooling_down_until"] = st["cooldown_until"]
                     continue
                 if prov.kind == "feed_league":
-                    _league_reads(db, name, prov, leagues, now, info, sink, fixed, lease, prepared)
-                    if lease.lost:
-                        break
+                    units.append((name, prov, info))
                     continue
                 ladder = _feed_ladder(db, now) if prov.kind == "feed" else schedule.direct_ladder()
                 if ladder is None:
@@ -471,25 +681,38 @@ def run_once(db, leagues=LEAGUES, now=None, provs=None, probe=True, sink=None, t
                     continue
                 info["ladder"] = ladder
                 group.append((name, prov, ladder, info))
+            tier_end = share_of(call_end, len(tier_list) - ti)
+            n_units = len(units) + (1 if group else 0)
+            for ui, (name, prov, info) in enumerate(units):
+                lease.until = share_of(tier_end, n_units - ui)
+                _league_reads(db, name, prov, leagues, now, info, sink, fixed, lease, prepared)
+                if lease.lost:
+                    break
             if group and not lease.lost:
+                lease.until = share_of(tier_end, 1)
                 for name, failed in _direct_reads(db, group, leagues, now, sink, fixed, lease, prepared).items():
                     info = summary["providers"][name]
                     fails = store.provider_state(db, name)["failures"]
-                    until = _cooldown(fails, failed.blocked, now, failed.not_before)
-                    store.note_result(db, name, failed, now=now, cooldown_until=iso(until))
+                    until_ = _cooldown(fails, failed.blocked, now, failed.not_before)
+                    store.note_result(db, name, failed, now=now, cooldown_until=iso(until_))
                     info["error"] = failed.error
-                    info["cooling_down_until"] = iso(until)
+                    info["cooling_down_until"] = iso(until_)
             if lease.lost:
                 summary["lease_lost"] = True
                 break
         if probe and not lease.lost:
-            summary["probes"] = _probe_blocked(db, now)
+            if budget.over():
+                budget.skip("probes", None, "time budget")
+                summary["probes"] = "skipped: time budget"
+            else:
+                summary["probes"] = _probe_blocked(db, now)
         errs = {k: v for k, v in prepared.items() if v}
         if errs:
             summary["resolver_error"] = errs            # those leagues' book reads were skipped: no request sent
     finally:
         save_holds(db, now)
         store.release_lease(db, HOLDER)
+    summary["time"] = budget.report()
     return summary
 
 
