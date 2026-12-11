@@ -115,6 +115,25 @@ def _pest():
     return _TL.pest
 
 
+def _udg():
+    """record offer_id -> Underdog's own appearance_stat.graded_by of that line in the board this thread builds (never in the body)."""
+    if not hasattr(_TL, 'udg'):
+        _TL.udg = {}
+    return _TL.udg
+
+
+def _ud_graded_by(body, parsed, records):
+    """Remember each Underdog record's graded_by from the feed it was read from (settlement: gradecore.dota_settlement grades only
+    'high_score' as an ordinary Over / Under). ud_normalize keeps one record per parsed row, in order."""
+    try:
+        graded = {str(ln.get('id')): ((ln.get('over_under') or {}).get('appearance_stat') or {}).get('graded_by')
+                  for ln in (body or {}).get('over_under_lines') or [] if isinstance(ln, dict)}
+        for row, rec in zip(parsed, records):
+            _udg()[rec['offer']['offer_id']] = graded.get(str(row.get('line_id')))
+    except (AttributeError, TypeError, KeyError):
+        pass
+
+
 def _apply_estimates(rows):
     """SCOUT_DOTA_FORECAST_SHOW=1 only (off: nothing here runs, the board is today's). Each row gets the latest frozen forecast of
     its exact offer revision from the in-memory index (dota_estimates; no SQLite read, no fit here) as a separate
@@ -134,9 +153,59 @@ def _apply_estimates(rows):
             dota_estimates.count_conflict()
             continue
         r['dota_estimate'] = dota_estimates.board_block(est)
-        r['scout']['hold'] = {'short': est['label'], 'reason': est['explanation']}
+        if est.get('letter'):
+            st = est.get('settle') or {}
+            if r['offer']['platform'] == 'underdog' and not st.get('graded_by'):
+                # the forecast body froze no graded_by (cohorts before c2): the line's own graded_by as Underdog lists it now
+                est = {**est, 'settle': {**st, 'graded_by': _udg().get(r['offer']['offer_id'])}}
+            _graded(r, est)
+        else:
+            r['scout']['hold'] = {'short': est['label'], 'reason': est['explanation']}
         _pest()[(r['offer']['platform'], r['offer']['offer_id'])] = est
     return loading
+
+
+# ------------------------------------------------------------------------------- letters (dota-grades-on-1211, owner override)
+# Owner 2026-12-11 "Turn on grades" + "Wire into it": a forecast the gradecore Dota policy letters (the owner override
+# SCOUT_DOTA_GRADES_OWNER_ON=<model_version>, or a passing look + promotion) fills the row's scout block the way the other esports
+# boards do (side, chances, letter or Lean, stake, projection), passes the same os-3 side facts (offer_sides) and 4.16 parity numbers
+# (board_parity), and is a slip leg when its result can be settled (settleable). Unset override: nothing here runs.
+UD_GRADED_BY = 'high_score'     # gradecore.dota_settlement.UD_GRADED_BY_BASELINE: the only Underdog grading settled as Over/Under
+
+
+def settleable(rec, est):
+    """True when Grader can settle this leg from stored DLTV results the way the release check does (dota_release_export
+    .result_rows + gradecore.dota_settlement): the DLTV series and player the forecast was made from, a settled stat and scope, and
+    on Underdog the captured graded_by the settlement rules grade as an ordinary Over / Under. Otherwise the leg would pend for ever."""
+    st = est.get('settle') or {}
+    if not st.get('series_id') or not st.get('dltv_player_id') or not st.get('stat') or not st.get('scope'):
+        return False
+    if st['stat'] not in ('kills', 'assists', 'deaths', 'kills_assists'):
+        return False
+    if rec['offer']['platform'] == 'underdog' and st.get('graded_by') != UD_GRADED_BY:
+        return False
+    return rec['offer']['platform'] in ('prizepicks', 'underdog')
+
+
+def _graded(r, est):
+    import board_parity
+    import offer_sides
+    import units_all
+    letter, side = est['letter'], est['chosen_side']
+    dec = est.get('decided') or {}
+    stake = float(est.get('stake_units') or 0.0)
+    sc = r['scout']
+    sc.update(side=side, read_rev=est.get('forecast_id'), p_side=est['chosen_p'], p_over=dec.get('over'), p_under=dec.get('under'),
+              p_push=est.get('p_push'), projection=est.get('projection'), range80=est.get('range80'), grade=letter,
+              units=stake, stake_reason=None, model_version=est.get('model_version'), forecast_at=est.get('made_at'), hold=None,
+              validation={'kind': 'live'})
+    units_all.dota_apply(sc)        # ua-1 (owner 2026-11-30 "Every prop, Leans 0.5U"), routed as CS2 / LoL
+    r['research_only'] = False
+    r['slip_ok'] = bool(est.get('slip_ok')) and settleable(r, est)
+    offer_sides.apply(r)            # os-3: Grader's side not offered / the model favours the side the app leaves out: no stake, no add
+    if (sc.get('offer_fact') or {}).get('actionable') is False:
+        r['slip_ok'] = False
+    board_parity.attach(r)          # the Edge column's break-even numbers, only while a SCOUT_PARITY_* row flag is on
 
 
 class NoPPBoard(ValueError):
@@ -185,6 +254,7 @@ def _build():
     global _SNAP
     _psrc().clear()
     _pest().clear()
+    _udg().clear()
     import dota_underdog
     if dota_underdog.enabled():
         return _build_both()
@@ -290,7 +360,9 @@ def _ud_part(now):
         feed, usable = dota_underdog.feed(b, now)
         if not usable or not b['body']:
             return [], {}, feed
-        rows = ud_normalize(dota_underdog.parse(b['body'], now), b['seen'])
+        parsed = dota_underdog.parse(b['body'], now)
+        rows = ud_normalize(parsed, b['seen'])
+        _ud_graded_by(b['body'], parsed, rows)
         # Kills rows; with SCOUT_DOTA_CARD_DATA on also the fantasy-point rows (owner-confirmed Underdog scoring,
         # dota_history.UD_FANTASY). Off: kills only, exactly as before (fantasy: the line and HISTORY_UNAVAILABLE).
         fantasy = card_data_enabled()
@@ -443,7 +515,9 @@ def card_player_data(rec, pd, now=None):
 
 
 def _book_row(rec, rid):
-    return {**rec['offer'],'row_id':rid,'key':rec['key'],'line_type':'standard','scout_side':None,'p_side':None,'grade':None}
+    sc = rec.get('scout') or {}
+    return {**rec['offer'],'row_id':rid,'key':rec['key'],'line_type':'standard','scout_side':sc.get('side'),'p_side':sc.get('p_side'),
+            'grade':sc.get('grade')}
 
 
 def line_doc(srv, sport, book, rid):
@@ -493,5 +567,188 @@ def line_doc(srv, sport, book, rid):
         if 'player_data' in doc:
             doc['player_data'] = None
         return 200, doc
-    doc['dota'] = {'estimate': {k: v for k, v in est.items() if k not in ('identity', 'model_version', 'policy')}}
+    doc['dota'] = {'estimate': {k: v for k, v in est.items() if k not in ('identity', 'model_version', 'policy') + dota_estimates._LETTER_KEYS}}
     return 200, doc
+
+
+# ------------------------------------------------------------------------------- slips (dota-grades-on-1211, owner "Wire into it")
+# A lettered / Lean Dota row with slip_ok (settleable, Grader's side offered) is a slip leg like a CS2 / LoL row: recheck, track and
+# settle below. Ungraded, fantasy and withheld rows are never legs (slip_ok False).
+SNAP_MAX_AGE_S = 120            # line_doc's own rule: an older snapshot is not a current board
+
+
+def check_leg(srv, leg, sport, now):
+    """One Dota leg against the current snapshot. -> {ok, problems, current} plus what the entry needs (workspace_api.run_check)."""
+    from workspace_api import DISPLAY_MAX_GAP, SIDE_WORD, _n, _pr
+    snap = snapshot(srv, 'dota')
+    book, side = leg['book'], leg['side']
+    if snap is None:
+        return {'ok': False, 'problems': [_pr(1, 'retry', 'Grader could not check this line just now.', retry=True)], 'current': None}
+    r = (snap.get('index') or {}).get((book, leg['row_id']))
+    if r is None:
+        return {'ok': False, 'problems': [_pr(1, 'gone', 'This line is no longer on the board.')], 'current': None}
+    if book not in ('prizepicks', 'underdog'):
+        return {'ok': False, 'problems': [_pr(1, 'gone', 'Slips cover PrizePicks and Underdog.')], 'current': None}
+    est = (snap.get('estimates') or {}).get((book, leg['row_id'])) or {}
+    o, sc, label = r['offer'], r['scout'], SOURCE.get(book, book)
+    problems = []
+    if (snap['feeds'].get(book) or {}).get('state') != 'ok' or r.get('stale') or now.timestamp() - snap['at'] > SNAP_MAX_AGE_S:
+        problems.append(_pr(1, 'board_failed', 'Grader could not read the Dota board just now.', retry=True))
+    try:
+        lock = datetime.fromisoformat(str(r['event'].get('lock_utc') or r['event'].get('start_utc')).replace('Z', '+00:00'))
+    except ValueError:
+        lock = None
+    if lock is None:
+        problems.append(_pr(0, 'start_unknown', 'No start time on the feed for this line.'))
+    elif lock <= now:
+        problems.append(_pr(0, 'locked', 'Match started.'))
+    if o['revision'] != leg.get('rev') or float(leg['line']) != float(o['line']):
+        moved = float(leg['line']) != float(o['line'])
+        problems.append(_pr(1, 'moved', f"Line moved from {_n(leg['line'])} to {_n(o['line'])}." if moved else f'This offer changed on {label}.', swap=True))
+    if not (o.get(side) or {}).get('offered'):
+        problems.append(_pr(1, 'side', f'{SIDE_WORD[side]} is not offered on {label}.'))
+    now_p = sc.get('p_over') if side == 'over' else sc.get('p_under')
+    if not est.get('letter') or sc.get('read_rev') in (None, 'history-only') or now_p is None:
+        problems.append(_pr(2, 'no_forecast', 'No graded forecast for this line, so it cannot be tracked.'))
+    elif not r.get('slip_ok'):
+        problems.append(_pr(1, 'not_gradable', 'Grader cannot settle this line on slips.'))
+    elif side != sc.get('side'):            # a Dota leg is Grader's side only: the other side is under 50% by the model
+        problems.append(_pr(1, 'side', f"Grader's side on this line is {SIDE_WORD.get(sc.get('side'), sc.get('side'))}."))
+    else:
+        shown_p = leg.get('shown_p')
+        if leg.get('read_rev') != sc['read_rev'] or shown_p is None or abs(shown_p - now_p) > DISPLAY_MAX_GAP:
+            problems.append(_pr(2, 'display_mismatch', f"Grader's read changed: now {SIDE_WORD[side]} {now_p * 100:.1f}%.", swap=True))
+    team = r['player'].get('team') or ''
+    return {'ok': not problems, 'problems': problems,
+            'current': {'row_id': o['offer_id'], 'line': o['line'], 'rev': o['revision'], 'read_rev': sc.get('read_rev'), 'scout_side': sc.get('side'),
+                        'p_side': now_p, 'forecast_id': est.get('forecast_id'), 'forecast_at': sc.get('forecast_at'),
+                        'model_version': sc.get('model_version'), 'start_utc': r['event'].get('start_utc'), 'lock_utc': r['event'].get('lock_utc')},
+            '_x': {'rec': r, 'est': est},
+            '_ident': {'nick': r['player']['key'], 'prop': r['market']['stat'], 'scope': r['market']['period'], 'match_slug': r['event']['id'],
+                       'match_key': r['event']['id'], 'platform': book, 'line': o['line'], 'side': side},
+            '_rule': {'sport': 'dota', 'book': book, 'team': f'dota:{team}' if team else '', 'nick': r['player']['name'], 'side': side,
+                      'event': f"dota|{r['event']['id']}"},
+            '_ev': {'name': r['player']['name'], 'sport': 'dota', 'match': r['event']['id'], 'line': o['line'],
+                    'multiplier': (o.get(side) or {}).get('payout'), 'on_side': side == sc.get('side'), 'p': now_p,
+                    'tag': sc.get('model_version'), 'prop': r['market']['stat'], 'scope': r['market']['period'],
+                    'line_type': r['market'].get('line_type') or 'standard'}}
+
+
+def payload(x, leg, e):
+    """What the member saw, frozen: the letter and stake on Grader's side only."""
+    r = x['rec']
+    sc, side = r['scout'], leg['side']
+    on = side == sc.get('side')
+    grade = sc.get('grade') if on else None
+    p = sc.get('p_over') if side == 'over' else sc.get('p_under')
+    return {'player': r['player']['name'], 'team': r['player']['team'], 'opponent': r['player']['opponent'], 'matchup': r['event']['label'],
+            'competition': r['event'].get('competition_label') or r['event']['competition'], 'stat_label': r['market']['stat_label'],
+            'period_label': r['market']['period_label'], 'platform_label': r['offer']['platform_label'], 'scout_side': sc.get('side'), 'on_side': on,
+            'displayed_p': p, 'grade': grade, 'units': sc.get('units') if on else None, 'stake_reason': None,
+            **({'units_model': sc['units_model']} if on and 'units_model' in sc else {}),
+            'projection': sc.get('projection'), 'forecast_p': p, 'forecast_at': sc.get('forecast_at'), 'forecast_grade': grade,
+            'forecast_units': (sc.get('units_model', sc.get('units')) if on else None), 'l10': (r.get('history') or {}).get('l10'),
+            'feed_at': r['offer']['seen_at'], 'rules_version': e.get('rules_version'), 'entry_type': e.get('entry_type')}
+
+
+def receipt_fields(x, leg, sport, res, e):
+    r, est = x['rec'], x['est']
+    o, side, st = r['offer'], leg['side'], est.get('settle') or {}
+    fid = est['forecast_id']
+    return {'sport': 'dota', 'row_id': o['offer_id'], 'offer_rev': o['revision'], 'side': side, 'line': o['line'],
+            'line_type': r['market'].get('line_type') or 'standard', 'pick_id': None, 'forecast_id': fid, 'match_slug': r['event']['id'],
+            'match_id': r['event']['id'], 'match_key': r['event']['id'], 'nick': r['player']['key'], 'prop': r['market']['stat'],
+            'scope': r['market']['period'], 'start_utc': r['event'].get('lock_utc') or r['event'].get('start_utc'),
+            'model_version': r['scout'].get('model_version'), 'payload': payload(x, leg, e),
+            'settle_key': f"dota|{fid}|{o['platform']}|{side}|{o['line']}",
+            'settle_ref': settle_ref(r, est, side)}
+
+
+def settle_ref(r, est, side):
+    """What settlement reads for one leg: the forecast's DLTV series and player, stat / scope keys, the line, the side, the
+    platform, Underdog's captured graded_by and the listed start (the reschedule rules)."""
+    st = est.get('settle') or {}
+    return {'sport': 'dota', 'forecast_id': est.get('forecast_id'), 'platform': r['offer']['platform'], 'side': side,
+            'line': r['offer']['line'], 'series_id': st.get('series_id'), 'dltv_player_id': st.get('dltv_player_id'),
+            'stat': st.get('stat'), 'scope': st.get('scope'), 'scoped_maps': st.get('scoped_maps'), 'graded_by': st.get('graded_by'),
+            'start_utc': r['event'].get('start_utc') or st.get('start_utc')}
+
+
+def entry_link(x, side):
+    return None                     # the Dota board carries no per-line app link (none existed for Dota rows): never invented
+
+
+def entry_projection(x, side):
+    return None                     # the PrizePicks projection id is not kept on a Dota row: no pre-filled link
+
+
+RESULT = {'win': 'hit', 'loss': 'miss', 'void': 'void'}
+
+
+def leg_result(platform, row, ref, series_start=None):
+    """(result or None, actual) of one leg from one result_rows row, by gradecore.dota_settlement (the release check's rules),
+    reached through dota_estimates.settlement_status (workspace_dota never imports gradecore).
+    A scoped map never played voids the leg on both apps (owner order 2026-12-11; Underdog's own rule, PrizePicks unpublished).
+    Every other unknown_rule / unknown / pending answer settles nothing: the leg stays pending."""
+    import dota_estimates                 # the Dota member boundary to gradecore (dota_policy -> dota_settlement)
+
+    def ts(v):
+        try:
+            return datetime.fromisoformat(str(v).replace('Z', '+00:00')) if v else None
+        except ValueError:
+            return None
+    status, event, _ = dota_estimates.settlement_status(platform, state=row.get('state'), actual=row.get('actual'), line=ref.get('line'), side=ref.get('side'),
+                                 scheduled_start=ts(ref.get('start_utc')), actual_start=ts(series_start),
+                                 absent_maps=row.get('absent_maps'), scoped_maps=row.get('scoped_maps'), graded_by=ref.get('graded_by'))
+    if status == 'unknown_rule' and event == 'scoped_map_not_played':
+        return 'void', None
+    res = RESULT.get(status)
+    return res, (row.get('actual') if res in ('hit', 'miss') else None)
+
+
+def _source():
+    import dota_release_export
+    return dota_release_export.DbSource()
+
+
+def settle(rows, now=None, source=None):
+    """Each due leg's result from stored DLTV results (dota_release_export.result_rows, read-only Postgres), by the release check's
+    settlement rules (leg_result). Runs on the settler thread only (the engine module it imports never loads on a member request).
+    A read failure raises: every result stays as it was."""
+    now = now or datetime.now(timezone.utc)
+    due = []
+    for w in rows:
+        ref = w.get('ref') or {}
+        try:
+            t = datetime.fromisoformat(str(w.get('start_utc')).replace('Z', '+00:00'))
+        except ValueError:
+            continue
+        if t <= now and ref.get('series_id') and ref.get('dltv_player_id') and ref.get('stat') and ref.get('scope') \
+                and ref.get('side') in ('over', 'under'):
+            due.append(w)
+    if not due:
+        return {}
+    import dota_release_export
+    legs = [{'series_id': str(w['ref']['series_id']), 'dltv_player_id': str(w['ref']['dltv_player_id']), 'stat': w['ref']['stat'],
+             'scope': w['ref']['scope']} for w in due]
+    own = source is None
+    src = _source() if own else source
+    try:
+        results, starts = dota_release_export.result_rows(src, legs)
+    finally:
+        if own:
+            src.close()
+    by = {(r['series_id'], r['dltv_player_id'], r['stat'], r['scope']): r for r in results}
+    out = {}
+    for w in due:
+        ref = w['ref']
+        row = by.get((str(ref['series_id']), str(ref['dltv_player_id']), ref['stat'], ref['scope']))
+        if row is None:
+            continue
+        res, actual = leg_result(ref.get('platform'), row, ref, starts.get(str(ref['series_id'])))
+        if res is None:
+            continue
+        mark = hashlib.sha256(json.dumps([res, actual, row.get('state')], default=str).encode()).hexdigest()[:16]
+        out[w['settle_key']] = {'result': res, 'actual': actual, 'source': 'dota-dltv', 'settled_at': now.isoformat(timespec='seconds'),
+                                'final': True, 'mark': mark}
+    return out

@@ -230,20 +230,20 @@ def test_unoffered_side_never_shown_and_stale_rows_hide_the_estimate(show):
     assert est.estimate_for(stale, index) is None
 
 
-def test_a_promoted_cohort_still_writes_no_member_letter(show, monkeypatch):
-    """The policy answers 'letters' only with a passing look AND the owner flag; even then this display path keeps scout empty,
-    no letter, no stake, slip_ok False (promoted rendering is not wired: the owner decides that release separately)."""
+def test_a_promoted_cohort_now_writes_the_shared_policy_letter(show, monkeypatch):
+    """dota-grades-on-1211 (owner "Turn on grades"): a decision with letters (passing look + owner flag, or the owner override) is
+    now wired to members - the record's scout carries the shared policy's side, letter and stake (tests/test_dota_grades_on.py).
+    Before this release this test pinned the opposite (scout empty, slip_ok False)."""
     real = dota_policy.status
     monkeypatch.setattr(dota_policy, 'status', lambda doc, mv, env=None: {**real(doc, mv, env), 'letters': True, 'reasons': []})
     index, stats = est.load(show['dir'] / 'forecasts.db')
     assert stats['policy_letters'] == 2
     b = build_with(monkeypatch, show['body'], index)
     for r in b['records']:
-        assert all(r['scout'][k] is None for k in PICK_FIELDS) and r['slip_ok'] is False
-        assert r['dota_estimate']['label'] == 'Model estimate' and r['dota_estimate']['explanation'] == EXPLANATION
+        assert r['scout']['grade'] and r['scout']['side'] == 'over' and r['scout']['hold'] is None
+        assert r['dota_estimate']['label'] != 'Model estimate' and r['dota_estimate']['explanation'] == ''
         st, doc = d.line_doc(None, 'dota', 'underdog', r['offer']['offer_id'])
-        assert doc['dota']['estimate']['letter'] is None and doc['dota']['estimate']['stake_units'] == 0.0
-        assert doc['dota']['estimate']['slip_ok'] is False
+        assert doc['dota']['estimate']['letter'] == r['scout']['grade']
 
 
 def test_the_gate_decision_comes_from_the_gradecore_policy(show, monkeypatch):

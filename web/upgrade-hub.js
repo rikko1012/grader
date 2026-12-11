@@ -107,6 +107,8 @@ export function mount(C) {
   const fold=s=>String(s??'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/\s+/g,' ').trim();
   const textHas=(text,q)=>{const t=fold(text);return fold(q).split(/\s+/).filter(Boolean).every(w=>t.includes(w));};
   const allowed = () => Object.keys(SPORTS).filter(s => R.me.sports && R.me.sports[s]);
+  /* dota-grades-on-1211: the Generator lists Dota only once its board has a slip leg (letters on); otherwise as before (no Dota box) */
+  const dotaSlips = () => { const b = R.boards && R.boards.dota; return !!(b && b.recs && [...b.recs.values()].some(r => r && r.slip_ok)); };
   const key = r => [r.sport,r.offer.platform,r.offer.offer_id].join('|');
   const playerKey = r => r.sport+'|'+r.player.key;
   const num = n => typeof n === 'number' && Number.isFinite(n);
@@ -511,7 +513,7 @@ export function mount(C) {
      offered, the row, ladder and card point to it ("Under 8.5 on Underdog") and add it from there; that line keeps its own grade.
      Display and slip eligibility only: the logged grade and the projection are unchanged (the server's slip pool and Auto-build already
      take offered sides only, slip_quality.py). */
-  const NOT_OFFERED_SPORTS=['nba','nfl','cs2','lol','soccer','tennis'];
+  const NOT_OFFERED_SPORTS=['nba','nfl','cs2','lol','soccer','tennis','dota'];
   /* os-3 (owner 2026-12-01 item 4): the server's own fact (scout.offer_fact, offer_sides.py) marks a row with no pick members can take:
      Grader's side not offered, or a one-sided line whose graded side is the offered one while the model favours the side the app
      leaves out (soccer / tennis: "Only Over offered", Model: Under 88.2%). Such a row reads like "Not offered": the model's own
@@ -693,9 +695,12 @@ export function mount(C) {
         ${num(ln.pred_gold_diff10)?`<div><dt>Predicted lane gold at 10:00 <small>${ln.gold_diff_consumed?'used in this estimate':'context, not used in this estimate'}</small></dt><dd>${signed(ln.pred_gold_diff10)}${num(ln.sd_gold_diff10)?` ± ${Math.round(ln.sd_gold_diff10).toLocaleString('en-US')}`:''}</dd></div>`:''}
       </dl><p class="h-history-note">${ln.basis==='confirmed'?'Lanes confirmed.':'Lanes from listed positions.'} Predictions use past games only.</p></section>`:'';
     const note=sides.length===1?`<p class="h-history-note">${esc(r.offer.platform_label||'This app')} lists ${sideWord(sides[0])} only on this line: its chance is information, not a pick.</p>`:'';
-    return `<section class="h-dota-est" aria-label="${esc(e.label)}"><div class="h-sec-head"><h4>${esc(e.label)}</h4><small>${esc(r.market.period_label||'')}</small></div>
+    /* dota-grades-on-1211: a lettered estimate (e.letter) keeps these numbers under the "Model estimate" heading; its letter, side and
+       stake are in the card's decision strip like every other graded line, so no withheld sentence and no "information, not a pick" note */
+    const head=e.letter?'Model estimate':e.label;
+    return `<section class="h-dota-est" aria-label="${esc(head)}"><div class="h-sec-head"><h4>${esc(head)}</h4><small>${esc(r.market.period_label||'')}</small></div>
       <div class="h-history-summary">${tiles.join('')}</div>
-      <p class="h-dota-explain">${esc(e.explanation)}</p>${note}
+      ${e.letter?'':`<p class="h-dota-explain">${esc(e.explanation)}</p>${note}`}
       <p class="h-history-note">${num(e.p_void)?'Chances are for a decided result with every scoped map played; a push and a void are shown apart.':'Chances are for a decided result with every scoped map played.'}</p>
       <div class="h-stat-groups">${reasons?`<section class="h-stat-group"><h5>What moved this estimate most</h5><ul class="h-dota-reasons">${reasons}</ul><p>Each figure: how much this input moves the estimate compared with a typical value for it.</p></section>`:''}${lane}${(e.not_used||[]).length?`<section class="h-stat-group"><h5>Not used in this estimate</h5><p>${(e.not_used||[]).map(esc).join(' · ')}</p></section>`:''}</div></section>`;
   }
@@ -707,7 +712,7 @@ export function mount(C) {
   /* ONE Grader cell: side, chance and the letter (or Lean Over/Under) together. No published side = both chances, no side shown */
   function scoutCell(r) {
     const s=r.scout;
-    if(r.dota_estimate)return dotaCell(r);   /* SCOUT_DOTA_FORECAST_SHOW: the offered side(s) chance as information, never a pick */
+    if(r.dota_estimate&&!s.side)return dotaCell(r);   /* SCOUT_DOTA_FORECAST_SHOW: the offered side(s) chance as information, never a pick; a lettered / Lean Dota row (dota-grades-on-1211: scout.side set) reads like every other graded row below */
     /* an extra book's line with no saved chance: the cell stays empty (no status sentence, owner rule 2026-10-16); with both chances
        it reads like any other row without a side */
     /* DraftKings (PR #66, reported odds without a side): the Grader cell's own parts - the prices where a chance sits, and the small-caps
@@ -1634,7 +1639,7 @@ export function mount(C) {
   function decisionHtml(r) {
     const side=H.histSide, line=r.offer.line, s=r.scout, quotes=C.siblings(r), on=C.onSlip(r);
     const eligible=!r.extra&&!offFact(r)&&H.detailState==='ready'&&!unavailableReason(r)&&!C.started(r)&&r.offer[side].offered;   /* os-3: a line with no pick is never added */
-    const de=r.dota_estimate, chance=de?(num(de.chances?.[side])?de.chances[side]:null):C.printedChanceOf(r,side), cnote=de?null:C.chanceNote(r);   /* pb-2: the printed chance (excluding pushes on an excl_push record); Dota: the model estimate's offered-side chance */
+    const de=r.dota_estimate&&!s.side?r.dota_estimate:null, chance=de?(num(de.chances?.[side])?de.chances[side]:null):C.printedChanceOf(r,side), cnote=de?null:C.chanceNote(r);   /* pb-2: the printed chance (excluding pushes on an excl_push record); Dota: the model estimate's offered-side chance */
     const pick=C.oneSided(r)||offFact(r)?gradeChip(r):s.side&&side===s.side?gradeChip(r):s.side?`<span class="h-grade-text">Grader side is ${sideWord(s.side)}</span>`:s.hold?holdChip(s):'';
     /* #24: Grader's side is not offered on this app (Over-only demon, PrizePicks one-way lines): no main Add button. The board row
        says "Side" there; the card says plainly which side the app offers, and adding that side is a secondary, labelled action. */
@@ -2465,7 +2470,7 @@ export function mount(C) {
     paintGenMarkets();generationSummary();
   }
   function generatorHtml() {
-    return `<section class="h-generator" aria-label="Generate slips"><span class="h-eyebrow">LINEUP GENERATOR</span><h2>Build your batch</h2><p>Choose your sports and entry size. Review each generated slip before adding it to your picks. Slips are built from PrizePicks and Underdog lines.</p><fieldset id="hub-generation-sports"><legend>Eligible sports</legend>${allowed().filter(s=>s!=='dota').map(s=>`<label><input type="checkbox" value="${s}"${['soccer','tennis'].includes(s)?'':' checked'}><span>${SPORTS[s]}</span></label>`).join('')}</fieldset><div class="h-generator-controls">
+    return `<section class="h-generator" aria-label="Generate slips"><span class="h-eyebrow">LINEUP GENERATOR</span><h2>Build your batch</h2><p>Choose your sports and entry size. Review each generated slip before adding it to your picks. Slips are built from PrizePicks and Underdog lines.</p><fieldset id="hub-generation-sports"><legend>Eligible sports</legend>${allowed().filter(s=>s!=='dota'||dotaSlips()).map(s=>`<label><input type="checkbox" value="${s}"${['soccer','tennis'].includes(s)?'':' checked'}><span>${SPORTS[s]}</span></label>`).join('')}</fieldset><div class="h-generator-controls">
       <div class="h-generator-step"><span>01</span><h3>Entry setup</h3></div><label>Platform<select id="hub-generation-book"><option value="prizepicks">PrizePicks</option><option value="underdog">Underdog</option></select></label>
       <label>Entry type<select id="hub-generation-type" aria-describedby="hub-generation-type-help"><option value="power">Power</option><option value="flex">Flex</option></select><small id="hub-generation-type-help">${entryHelp('prizepicks')}</small></label>
       <label>Number of slips<select id="hub-generation-slips">${[1,2,4,8,12].map(n=>`<option value="${n}" ${n===8?'selected':''}>${n===1?'1 slip':n+' slips'}</option>`).join('')}</select></label>

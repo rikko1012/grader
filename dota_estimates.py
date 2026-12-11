@@ -8,8 +8,10 @@ index, never SQLite, and never fits or projects anything. A member request never
 Per board row the index gives the LATEST forecast made for that exact offer revision (platform + platform offer id + board
 revision, then event, player, stat, scope and line re-checked against the row). What a member sees is decided by the registered
 gradecore Dota policy (gradecore.dota_policy.grade, dota-gp-1, fail closed): label "Model estimate", the exact card explanation,
-chances for OFFERED sides only, no letter, no stake, no pick. A promoted cohort (release look + owner flag) is NOT wired to member
-letters here: the record's scout fields stay empty and slip_ok stays False whatever the policy returns (see estimate_for).
+chances for OFFERED sides only, no letter, no stake, no pick. A decision WITH letters (dota-grades-on-1211: the owner override
+SCOUT_DOTA_GRADES_OWNER_ON=<model_version>, or a passing look + SCOUT_DOTA_GRADES_PROMOTED) carries the shared policy's letter /
+Lean, stake, side and label (gradecore.policy.grade_offer, unchanged) and the private fields the board's scout block and slip
+settlement read (_LETTER_KEYS); workspace_dota fills scout from them. A withheld decision's view is exactly main's.
 
 "Strongest measured reasons" come from the forecast's own stored inputs (inputs.values: only the keys the fitted artifact
 consumed) and that artifact's coefficients: for each input, how far the model's mean for this scope moves when that one input is
@@ -75,7 +77,7 @@ def _stat(path):
 def _file_key(path):
     from gradecore import dota_policy
     return (str(path), _stat(path), _stat(path.with_name(path.name + '-wal')), _stat(release_dir() / 'looks.json'),
-            os.environ.get(dota_policy.PROMOTE_ENV, ''))
+            os.environ.get(dota_policy.PROMOTE_ENV, ''), os.environ.get(dota_policy.OWNER_ENV, ''))
 
 
 # ------------------------------------------------------------------------------------------------------------ reasons
@@ -321,11 +323,9 @@ def _view(body, facts, artifact, decision, reasons_list):
     dltv = (body.get('dltv') or {}).get('player_id')
     identity = {k: ident.get(k) for k in ('platform', 'offer_key', 'revision', 'event_id', 'player_id', 'stat', 'scope', 'line')}
     identity['dltv_player_id'] = None if dltv in (None, '') else str(dltv)      # the DLTV player the worker's proof chain named
-    return {'identity': identity,
+    view = {'identity': identity,
             'model_version': ident.get('model_version'), 'made_at': body.get('made_at'), 'start_utc': body.get('start_utc'),
-            # a promoted decision's letter label is not wired to members (module doc): the withheld label and explanation stay
-            'label': dota_policy.MEMBER_LABEL if decision.get('letters') else decision['label'],
-            'explanation': dota_policy.CARD_EXPLANATION if decision.get('letters') else decision['explanation'], 'chances': chances,
+            'label': decision['label'], 'explanation': decision['explanation'], 'chances': chances,
             'offered_sides': sides, 'letter': None, 'stake_units': 0.0, 'slip_ok': False,
             'policy': decision.get('policy'),
             'projection': body.get('projection'), 'median': body.get('median'), 'range80': body.get('range80'),
@@ -333,6 +333,30 @@ def _view(body, facts, artifact, decision, reasons_list):
             'reasons': reasons_list,
             'not_used': not_used(body),
             'lane': lane}
+    if not (decision.get('letters') and decision.get('letter') and decision.get('chosen_side') in sides):
+        # withheld (or a letter decision the shared policy could not grade): the withheld label and explanation, as on main
+        view.update(label=dota_policy.MEMBER_LABEL, explanation=dota_policy.CARD_EXPLANATION)
+        return view
+    dec = {s: decision['chances'][s] for s in ('over', 'under') if _num((decision.get('chances') or {}).get(s))}
+    po, pu = body.get('p_over'), body.get('p_under')
+    both = {'over': po / (po + pu), 'under': pu / (po + pu)} if _num(po) and _num(pu) and po + pu > 0 else dec
+    dltv = body.get('dltv') or {}
+    view.update(label=decision['label'], explanation='', letter=decision['letter'], stake_units=float(decision['stake_units'] or 0.0),
+                slip_ok=bool(decision.get('slip_ok')), chosen_side=decision['chosen_side'],
+                chosen_p=dota_policy.display_chance(decision['chosen_p']),
+                # private (never on the board body or the card, see board_block / workspace_dota.line_doc): the model's decided
+                # chance of BOTH sides (offer_sides reads them on an Over-only line), the forecast id and what slip settlement needs
+                decided={k: dota_policy.display_chance(v) for k, v in both.items() if _num(v)},
+                forecast_id=body.get('id'), override=decision.get('override'),
+                settle={'series_id': dltv.get('series_id'), 'dltv_player_id': dltv.get('player_id'),
+                        'graded_by': body.get('graded_by'), 'stat': stat_key(ident.get('stat')),
+                        'scope': 'maps_' + '_'.join(map(str, maps)) if maps else None, 'scoped_maps': len(maps),
+                        'start_utc': body.get('start_utc')})
+    return view
+
+
+# what a lettered view adds (dota-grades-on-1211); never on the board body or the card
+_LETTER_KEYS = ('chosen_side', 'chosen_p', 'decided', 'forecast_id', 'override', 'settle')
 
 
 def load(path, now=None, cache=None):
@@ -508,3 +532,9 @@ def identity_conflict(est, dltv_id):
 def board_block(est):
     """The small part the board body carries (700 members read it): label and numbers, no reasons, no lane, no inputs."""
     return {k: est[k] for k in ('label', 'explanation', 'chances', 'projection', 'median', 'range80', 'p_push', 'p_void', 'made_at')}
+
+
+def settlement_status(platform, **kw):
+    """Dota slip settlement (workspace_dota.leg_result) through this module's one gradecore boundary, gradecore.dota_policy."""
+    from gradecore import dota_policy
+    return dota_policy.settlement_status(platform, **kw)

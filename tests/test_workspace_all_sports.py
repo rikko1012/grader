@@ -932,12 +932,21 @@ def test_a_failed_move_changes_nothing(tmp_path, monkeypatch):
 
 
 def test_the_store_takes_only_the_four_sports(tmp_path):
+    """The receipts CHECK lists the slip sports and nothing else. dota-grades-on-1211 (owner "Turn on grades" + "Wire into it"):
+    Dota is now a slip sport (lettered / Lean legs, settled from DLTV results), so a Dota receipt WITH its settle key is accepted;
+    a sport the store does not know is still refused, and a non-CS2 receipt still needs a settle key (Dota included)."""
     s = workspace_store.Store(tmp_path / "w.db")
     con = s._open()
     try:
-        with pytest.raises(sqlite3.IntegrityError):
-            con.execute("INSERT INTO receipts(receipt_id, member, slip_id, leg_no, tracked_at, sport, platform, row_id, offer_rev, side, line, line_type, forecast_id, match_slug, match_key, nick, prop, scope, payload, settle_key) "
-                        "VALUES('a','m','s',0,'t','dota','underdog','r','o','over',1,'standard',1,'m','k','n','kills','12','{}','k')")
+        con.execute("INSERT INTO receipts(receipt_id, member, slip_id, leg_no, tracked_at, sport, platform, row_id, offer_rev, side, line, line_type, forecast_id, match_slug, match_key, nick, prop, scope, payload, settle_key) "
+                    "VALUES('d','m','s',0,'t','dota','underdog','r','o','over',1,'standard',1,'m','k','n','kills','12','{}','k')")
+        for sport in ('valorant', 'mlb', 'DOTA', ''):
+            with pytest.raises(sqlite3.IntegrityError):
+                con.execute("INSERT INTO receipts(receipt_id, member, slip_id, leg_no, tracked_at, sport, platform, row_id, offer_rev, side, line, line_type, forecast_id, match_slug, match_key, nick, prop, scope, payload, settle_key) "
+                            f"VALUES('a-{sport}','m','s',1,'t','{sport}','underdog','r','o','over',1,'standard',1,'m','k','n','kills','12','{{}}','k2')")
+        with pytest.raises(sqlite3.IntegrityError):                 # Dota settles by its key too: no key, no receipt
+            con.execute("INSERT INTO receipts(receipt_id, member, slip_id, leg_no, tracked_at, sport, platform, row_id, offer_rev, side, line, line_type, forecast_id, match_slug, match_key, nick, prop, scope, payload) "
+                        "VALUES('d2','m','s',2,'t','dota','underdog','r','o','over',1,'standard',1,'m','k','n','kills','12','{}')")
         with pytest.raises(sqlite3.IntegrityError):                 # a sport other than CS2 settles by its key, so it must have one
             con.execute("INSERT INTO receipts(receipt_id, member, slip_id, leg_no, tracked_at, sport, platform, row_id, offer_rev, side, line, line_type, forecast_id, match_slug, match_key, nick, prop, scope, payload) "
                         "VALUES('a','m','s',0,'t','nba','underdog','r','o','over',1,'standard',1,'m','k','n','kills','12','{}')")

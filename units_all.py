@@ -227,6 +227,18 @@ def cs2_apply(x, cap=None):
     return x
 
 
+def dota_apply(sc):
+    """In place on a Dota record's scout block (dota-grades-on-1211), routed as CS2 (cs2_apply) and LoL (server.py, shown(units_policy,
+    grade)): units_model = the shared policy's own stake, units = shown(that stake, the letter) - the model's stake when above 0,
+    else the ESPORTS table (A+ 3, A 2, A- 1.5, B+ 1, B / B- 0.5), a Lean FLOOR (0.5U). A no-op with ua-1 off. Returns sc."""
+    if not enabled() or not isinstance(sc, dict) or "units_model" in sc:
+        return sc
+    m = sc.get("units")
+    sc["units_model"] = float(m) if m is not None else 0.0
+    sc["units"] = shown(sc["units_model"], sc.get("grade"), ESPORTS)
+    return sc
+
+
 def cs2_rows(rows):
     """board_payload's last step (after ec-1, the same-match cap and the cap_reason loop). Each row's private _ua_cap (the
     smallest stake cap among its grade flags, saved with the board grade) is popped either way."""
