@@ -344,11 +344,20 @@ def _build(srv, sport):
     if built is None or not 0 <= now - built <= SNAPSHOT_MAX_AGE_S:
         raise remote.Down("stale snapshot")
     records, index, props, left = [], {}, {}, {}
+    shown, expired = {}, {}                  # per book: rows on the board / rows that aged out (newest observed_at)
     for row in (doc.get("rows") or [])[:MAX_ROWS]:
         why = _row_problem(row, sport, now)
         if why:
             left[why] = left.get(why, 0) + 1
+            if why == "expired":
+                try:
+                    p, t = row["offer"]["platform"], _ts(row["offer"]["observed_at"])
+                except (KeyError, TypeError):
+                    continue
+                if p in remote.PICKEM and t is not None:
+                    expired[p] = max(expired.get(p, t), t)
             continue
+        shown[row["offer"]["platform"]] = shown.get(row["offer"]["platform"], 0) + 1
         rec = _record(row, sport)
         k = (row["offer"]["platform"], row["row_id"])
         if k in index:
@@ -360,6 +369,16 @@ def _build(srv, sport):
     feeds = {p: {"state": v.get("state") if v.get("state") in ("ok", "stale", "failed") else "failed", "at": v.get("at"),
                  "error": None if v.get("state") == "ok" else "Source unavailable"}
              for p, v in (doc.get("feeds") or {}).items() if p in remote.PICKEM and isinstance(v, dict)}
+    # ns-sweep-1212: a book never says 'ok' with nothing on the board. Every row of it aged out (quote older than
+    # QUOTE_MAX_AGE_S) -> 'stale' since its newest read (the hub's "Lines older than ... stay off the board until the next good
+    # read"); no row at all -> 'empty' (nothing listed), as the CS2 / books feeds.
+    for p, f in feeds.items():
+        if f["state"] != "ok" or shown.get(p):
+            continue
+        if p in expired:
+            f.update(state="stale", at=datetime.fromtimestamp(expired[p], timezone.utc).isoformat(), error=None)
+        else:
+            f.update(state="empty", error=None)
     body = json.dumps({"sport": sport, "records": records, "feeds": feeds,
                        "coverage": {"current_offers": len(records),
                                     "with_history": sum(1 for x in index.values() if "forecast" in x["row"] or x["rec"]["history"]["l10"]),
