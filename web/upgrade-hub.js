@@ -195,7 +195,14 @@ export function mount(C) {
       if(!starts.has(raw))starts.set(raw,Date.parse(raw));
       return starts.get(raw);
     };
-    const byStart=(a,b)=>start(a)-start(b)||gameKey(a).localeCompare(gameKey(b))||a.player.name.localeCompare(b.player.name);
+    // At a shared kickoff, show events with player research first. Keep each
+    // event contiguous even when only some players have a matching history.
+    const researched=new Set();
+    if(list.some(r=>r.view_only))for(const r of list)if(!r.view_only)researched.add(gameKey(r));
+    const byStart=(a,b)=>start(a)-start(b)
+      ||(researched.size?Number(researched.has(gameKey(b)))-Number(researched.has(gameKey(a))):0)
+      ||gameKey(a).localeCompare(gameKey(b))
+      ||Number(!!a.view_only)-Number(!!b.view_only)||a.player.name.localeCompare(b.player.name);
     /* an empty cell (no side, no games at this line, no edge) sorts after every filled one, in either direction */
     const byValue=(x,y)=>x==null&&y==null?0:x==null?1:y==null?-1:(asc?x-y:y-x);
     return mapsFirst(list.sort((a,b)=> {

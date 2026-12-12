@@ -120,7 +120,11 @@ def research_body(sport, data):
     images = for_board(directory, out.get('offers') if isinstance(out, dict) else None)
     if images:                         # v3 card pictures (expansion_images.py); no file / no match = the same bytes as before
         out = {**out, 'images': images}
-    body = json.dumps(out, default=str, separators=(',', ':') if sport == 'soccer' else None).encode('utf-8')
+    # Keep normal responses byte-for-byte stable. Only compact oversized
+    # soccer slates before they reach the 16 MiB member proxy ceiling.
+    body = json.dumps(out, default=str).encode('utf-8')
+    if sport == 'soccer' and len(body) > 15 * 1024 * 1024:
+        body = json.dumps(out, default=str, separators=(',', ':')).encode('utf-8')
     with _SNAPSHOT_LOCK:
         _RESEARCH_BODIES.pop(key, None)
         while len(_RESEARCH_BODIES) >= 2:
