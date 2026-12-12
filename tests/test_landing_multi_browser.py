@@ -118,3 +118,56 @@ def test_without_script_every_saved_board_shows(browser, base):
     pg.goto(base + "/", wait_until="load")
     assert all(pg.locator(f"#mb-p-{s}").is_visible() for s in ("nba", "nfl", "cs2"))
     ctx.close()
+
+
+def test_saved_prop_practice(browser, base):
+    ctx = browser.new_context(viewport={"width": 360, "height": 780}, has_touch=True, reduced_motion="reduce")
+    try:
+        pg = ctx.new_page()
+        pg.goto(base + "/?sport=NFL&utm_source=mobile")
+        assert pg.locator("#mb-p-nfl").is_visible()
+        assert not pg.locator(".walk").is_visible()
+        pg.locator("#mb-t-nba").tap()
+        pg.locator("#mb-p-nba .study-link").first.tap()
+        dialog = pg.locator("#study")
+        assert dialog.is_visible() and "Andrew Nembhard" in dialog.inner_text()
+        assert "8 of the last 10" in dialog.inner_text()
+        dialog.get_by_text("L20", exact=True).tap()
+        assert "14 of the last 20" in dialog.inner_text()
+        dialog.get_by_text("Add to practice slip").tap()
+        assert "Underdog practice slip" in dialog.inner_text()
+        assert dialog.locator(".study-leg").count() == 2
+        assert "Dennis Schroder" in dialog.inner_text()
+        dialog.get_by_text("Swap second pick").tap()
+        assert "Dennis Schroder" not in dialog.inner_text()
+        assert "Andrew Nembhard" in dialog.inner_text()
+        dialog.get_by_text("See membership plans").tap()
+        assert not dialog.is_visible()
+        assert pg.url.endswith("#pricing")
+        assert pg.locator("#hero-cta .btn").get_attribute("href") == JOIN
+        for button in pg.locator("#tools summary").all():
+            button.tap()
+            assert button.locator("..").locator("p").is_visible()
+            button.tap()
+        assert pg.evaluate("document.documentElement.scrollWidth") <= 360
+    finally:
+        ctx.close()
+
+
+def test_phone_tour_control(browser, base):
+    ctx = browser.new_context(viewport=SIZES[0])
+    try:
+        pg = ctx.new_page()
+        pg.goto(base + "/?sport=cs2")
+        pg.locator(".walk").wait_for(state="visible", timeout=7000)
+        for i, label in enumerate(("grades", "projection", "across apps", "stats")):
+            pg.locator(".walk button").nth(i).click()
+            assert label in pg.locator(".walk p").inner_text()
+            assert pg.locator("#walk-play").inner_text() == "Play"
+        pg.locator("#walk-play").click()
+        assert pg.locator("#walk-play").inner_text() == "Pause"
+        pg.locator("#mb-p-cs2 .study-link").first.click()
+        assert "Twistzz" in pg.locator("#study").inner_text()
+        assert pg.locator("#study .study-bands button").count() == 1
+    finally:
+        ctx.close()
