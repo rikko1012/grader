@@ -63,7 +63,7 @@ def test_multi_landing_fits_and_works(browser, base, size):
     errors = []
     pg.on("pageerror", lambda e: errors.append(str(e)))
     pg.goto(base + "/", wait_until="load")
-    assert pg.locator("h1").inner_text().replace("\n", " ") == "Every player prop. Every app. One graded board."
+    assert pg.locator("h1").inner_text().replace("\n", " ") == "Check the line. See the grade."
     assert pg.evaluate("document.documentElement.scrollWidth") <= size["width"]            # no sideways scroll
     assert pg.evaluate("document.body.classList.contains('multi')")
     # the sport tabs: NBA open first, a click opens NFL, the arrow key moves on to CS2
@@ -118,3 +118,23 @@ def test_without_script_every_saved_board_shows(browser, base):
     pg.goto(base + "/", wait_until="load")
     assert all(pg.locator(f"#mb-p-{s}").is_visible() for s in ("nba", "nfl", "cs2"))
     ctx.close()
+
+
+def test_ad_campaign_and_touch_preview(browser, base):
+    ctx = browser.new_context(viewport={"width": 360, "height": 780}, has_touch=True)
+    try:
+        pg = ctx.new_page()
+        pg.goto(base + "/?sport=NFL&utm_source=mobile")
+        assert pg.locator("#mb-p-nfl").is_visible()
+        assert "Jordan Addison" in pg.locator(".peek:visible").inner_text()
+        pg.locator("[data-example=cs2]").tap()
+        assert "Twistzz" in pg.locator(".peek:visible").inner_text()
+        assert pg.locator("#mb-p-cs2").is_visible()
+        assert pg.locator(".peek:visible .pk-stats").bounding_box()["y"] < 780
+        assert pg.locator("#hero-cta .btn").get_attribute("href") == JOIN
+        pg.locator(".mt-grid summary").nth(2).tap()
+        assert pg.locator(".mt-grid details").nth(2).locator("p").is_visible()
+        pg.goto(base + "/?sport=unknown")
+        assert pg.locator("[data-example=nba]").get_attribute("aria-pressed") == "true"
+    finally:
+        ctx.close()

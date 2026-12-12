@@ -255,6 +255,43 @@ def _pick(doc, sport, want=None):
     return rows[0] if rows else None
 
 
+def spotlight(esc, doc, sp):
+    """Reuse only completed, provider-filtered board examples. No request-time data reads."""
+    controls, cards = [], []
+    for sport in ORDER:
+        if sport not in sp:
+            continue
+        row = _pick(doc, sport)
+        if not row or row.get("proj") is None or not row.get("g"):
+            continue
+        book = next((x["label"] for x in row["lines"] if x["app"] == row["app"] and x["line"] == row["line"]), None)
+        if not book or not _on_side(row):
+            continue
+        k, n = _on_side(row)
+        side, line = _side(row["side"]), _num(row["line"])
+        gap = row["proj"] - row["line"]
+        position = ("above" if gap > 0 else "below") if gap else "at"
+        delta = f"{_num(abs(gap))} " if gap else ""
+        date = doc["sets"][sport]["date"]
+        active = not cards
+        controls.append(f'<button type="button" data-example="{sport}" aria-pressed="{str(active).lower()}">{esc(LABEL[sport])}</button>')
+        cards.append(
+            f'<article class="peek" data-game="{sport}"{"" if active else " hidden"}>'
+            f'<div class="pk-player"><div><small>{esc(row["match"])} &nbsp;&middot;&nbsp; {esc(row["role"])}</small>'
+            f'<h2>{esc(row["name"])}</h2></div><span>Grade<b>{esc(row["g"])}</b></span></div>'
+            f'<div class="pk-line"><strong>{side} {line}</strong> {esc(row["stat"])}'
+            f'<small>{esc(book)} &middot; {esc(row["per"])}</small></div>'
+            f'<div class="pk-stats"><span>Model estimate<b>{esc(row["p"])}%</b></span>'
+            f'<span>Projection<b>{_num(row["proj"])}</b></span><span>{side} {line}<b>{k}/{n}</b></span></div>'
+            f'<div class="pk-bar" style="--count:{n};--share:{k / n:.4f}" aria-hidden="true"></div>'
+            f'<p>The projection is <b>{delta}{position} the line</b>. {esc(row["name"].split()[-1])} went {side} in {k} of the last {n} {"series" if sport == "cs2" else "games"} at {line}.</p>'
+            f'<small>Saved {esc(date)} &middot; Example only</small></article>')
+    if not cards:
+        return ""
+    return ('<div id="preview"><div class="pk-switch" hidden><b>Try a sport</b>' + "".join(controls)
+            + '</div><div aria-live="polite">' + "".join(cards) + '</div></div>')
+
+
 def card(esc, doc):
     """The player-card section's picture: the first lettered NFL row (else NBA) with its projection, results at the line and
     every app's line. {} = no row."""
@@ -379,6 +416,9 @@ def _template():
     text = TEMPLATE.read_text(encoding="utf-8")
     for k, f in {**lv.STORY_ASSETS, "HERO_CSS": lv.HERO_ASSETS["HERO_CSS"], **lv.PRO_ASSETS, **ASSETS}.items():
         body = f.read_text(encoding="utf-8")
+        # Only the shared page styles apply here. Skip the retired hero and its widgets.
+        if k == "HERO_CSS" and "/* ==== CRO pass" in body:
+            body = body[body.index("/* ==== CRO pass"):]
         if f.suffix == ".css":
             body = re.sub(r"(?s)/\*.*?\*/", "", body)
         text = text.replace("{{" + k + "}}", body)
@@ -406,6 +446,8 @@ def build(srv, join_url, fetch=True):
     cs2_apps = [b for a_, b in ap if a_ in dict(BASE_APPS) or "cs2" in _provider_sports(a_)]
     scr = (doc or {}).get("screens") or {}
     doc = shown(doc, ap, bk)
+    import workspace_newsports as ns
+    extra = [ns.LABEL[k] for k in ns.enabled()]
     mb_tabs, mb_panels = board(esc, doc, sp)
     cd, gp, hw = card(esc, doc), lines_panel(esc, doc), slip(esc, doc)
     low = lambda s: LONG[s] if s in ("cs2", "lol", "nba", "nfl", "dota") else LONG[s].lower()   # noqa: E731
@@ -422,6 +464,7 @@ def build(srv, join_url, fetch=True):
         "APP_CHIPS": "".join(f"<li>{esc(b)}</li>" for b in app_names), "BOOK_CHIPS": "".join(f"<li>{esc(b)}</li>" for b in book_names),
         "BRANDS": esc(_list(brands) if len(brands) < 3 else ", ".join(brands[:-1]) + " or " + brands[-1]),
         "COVER": esc(cover), "CS2_APPS": esc(_list(cs2_apps)),
+        "PREVIEW": spotlight(esc, doc, sp), "ADDITIONAL": esc(_list(extra)),
         "MB_TABS": mb_tabs, "MB_PANELS": mb_panels, "SP_TABS": sp_tabs, "SP_PANELS": sp_panels,
         "SCREEN_DATE": esc(scr.get("date", "")),
         **cd, **gp, **hw,
@@ -431,6 +474,7 @@ def build(srv, join_url, fetch=True):
     }
     out = _template()
     for name, on in (("BASE", bool(base)), ("RATING", avg is not None and nrv > 0), ("REVIEWS", bool(nrv)), ("RVCARDS", bool(cards)),
+                     ("ADDITIONAL", bool(extra)), ("GENIE", _flag("SCOUT_GENIE")), ("EV", _flag("SCOUT_PICKEM_EV")),
                      ("PLANS", bool(grid)), ("BOOKS", bool(bk)), ("BOARD", bool(mb_tabs)), ("CARD", bool(cd)), ("GAP", bool(gp)),
                      ("SLIP", bool(hw)), ("SPORTS", bool(sp_tabs)), ("SCREENS", bool(scr.get("date")))):
         out = re.sub(rf"<!--if:{name}-->(.*?)<!--/if:{name}-->", (lambda m: m.group(1)) if on else "", out, flags=re.S)

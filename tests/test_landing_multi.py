@@ -287,7 +287,7 @@ def test_copy_rules_and_one_self_contained_response(page, monkeypatch):
     assert not NEVER.search(words(raw)), NEVER.search(words(raw))
     assert "{{" not in s and "<!--if:" not in s and "<!--/if:" not in s
     t = visible(s)
-    assert "<h1>Every player prop. Every app.<br><span>One graded board.</span></h1>" in s
+    assert "<h1>Check the line.<br><span>See the grade.</span></h1>" in s
     assert "model estimate" in t and "letter grade or Lean" in t and "Lean Over" in t
     assert "PrizePicks and Underdog." not in re.search(r'<p class="mu-sub">(.*?)</p>', s).group(1)
     ids = re.findall(r'\sid="([^"]+)"', s)
@@ -322,7 +322,7 @@ def test_seo_layer_still_describes_the_page(page, monkeypatch):
     qs = [q["name"] for q in kinds["FAQPage"]["mainEntity"]]
     assert len(qs) == 10 and qs[0] == "Which sports and apps are covered?"
     assert '<nav class="foot-sp" aria-label="Sports">' in s and 'href="/nba-props"' in s
-    assert "<title>Prop Grader · Every player prop, every app, one graded board</title>" in s
+    assert "<title>Prop Grader · Player prop research for sports and esports</title>" in s
 
 
 def test_request_path_serves_one_body_and_follows_the_switches(page, monkeypatch):
@@ -382,8 +382,8 @@ def test_device_pictures_markup_gate_and_flag_off(page, monkeypatch):
     imgs = re.findall(r"<img[^>]*>", blk)
     assert [re.search(r'src="([^"]+)"', i).group(1) for i in imgs] == ["/landing/multi-laptop.webp", "/landing/multi-tablet.webp", "/landing/multi-tour-bar.webp", "/landing/multi-tour-nba.webp", "/landing/multi-tour-nav.webp"]
     assert 'id="mtr"' in blk and "mdv-pan\" src=\"/landing/multi-tour" not in blk   # the phone: the tour's first frame, never the old pan
-    for i in imgs:                                                    # a reserved box (no shift), eager (the hero is the first screen), described
-        assert re.search(r'width="\d+" height="\d+"', i) and 'loading="eager"' in i and 'decoding="async"' in i and re.search(r'alt="[^"]{20,}"', i)
+    for i in imgs:                                                    # a reserved box (no shift), lazy (the full tour follows the examples), described
+        assert re.search(r'width="\d+" height="\d+"', i) and 'loading="lazy"' in i and 'decoding="async"' in i and re.search(r'alt="[^"]{20,}"', i)
     assert f"Real member screens, saved {scr['date']}. Not current picks." in visible(s)
     # just before the last game locks the prior page is served, and it has none of this
     monkeypatch.setattr(landing_multi, "_now", lambda: landing_multi._ts(scr["lock"]) - timedelta(seconds=1))
@@ -414,3 +414,21 @@ def test_device_pictures_are_served(page):
             assert hashlib.sha256(body).hexdigest()[:16] == CHECKED_MULTI_PICTURES[rel]
     finally:
         httpd.shutdown(); httpd.server_close()
+
+
+def test_ad_preview_uses_only_saved_sides_and_enabled_features(page, monkeypatch):
+    _flags(monkeypatch, SCOUT_GENIE="1", SCOUT_PICKEM_EV="1", SCOUT_NEWSPORT_MEMBER_CBB="1", SCOUT_NEWSPORT_MEMBER_CFB="0")
+    landing_v3.reset()
+    s = build(page).decode("utf-8")
+    assert "Ask the Genie" in s and "Expected value (EV)" in s and "CBB" in visible(s) and "CFB" not in visible(s)
+    for sport, st in landing_multi.data()["sets"].items():
+        r = st["rows"][0]
+        body = s.split('data-game="' + sport + '"')[1].split("</article>")[0]
+        tally = r["hist"]["l10"]
+        assert r["name"] in body and f'{r["p"]}%' in body and f'{tally[r["side"]]}/{tally["n"]}' in body
+        assert st["date"] in body and "Example only" in body
+    for flag in ("SCOUT_GENIE", "SCOUT_PICKEM_EV", "SCOUT_NEWSPORT_MEMBER_CBB"):
+        monkeypatch.setenv(flag, "0")
+    landing_v3.reset()
+    t = visible(build(page).decode("utf-8"))
+    assert "Ask the Genie" not in t and "Expected value (EV)" not in t and "CBB" not in t

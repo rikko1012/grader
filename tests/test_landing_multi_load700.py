@@ -27,7 +27,7 @@ def test_700_visitors_get_one_multi_sport_page(page, monkeypatch):
     port = httpd.server_address[1]
     try:
         want = get(port, "/")[2]
-        assert b'class="hx-page pro multi"' in want and b"One graded board." in want
+        assert b'class="hx-page pro multi"' in want and b"See the grade." in want and b'id="preview"' in want
         for _ in range(100):
             if not landing_v3._BUILDER["busy"]:
                 break

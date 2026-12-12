@@ -9,6 +9,22 @@
   const IO = 'IntersectionObserver' in window;
   const RM = matchMedia('(prefers-reduced-motion: reduce)').matches || !IO;
 
+  // Only choose among the pre-rendered sports. Campaign parameters never supply page content.
+  const demo = $('#preview');
+  if (demo) {
+    const options = $$('[data-example]', demo);
+    const choose = id => {
+      options.forEach(el => el.setAttribute('aria-pressed', String(el.dataset.example === id)));
+      $$('[data-game]', demo).forEach(el => el.hidden = el.dataset.game !== id);
+      const tab = D.getElementById('mb-t-' + id);
+      if (tab) queueMicrotask(() => tab.click());
+    };
+    options.forEach(el => el.addEventListener('click', () => choose(el.dataset.example)));
+    if (options.length > 1) $('.pk-switch', demo).hidden = false;
+    const campaign = (new URLSearchParams(location.search).get('sport') || '').toLowerCase();
+    if (options.some(el => el.dataset.example === campaign)) choose(campaign);
+  }
+
   /* ---- the saved-example board: sport tabs ---- */
   const root = D.getElementById('board');
   if (root) {
