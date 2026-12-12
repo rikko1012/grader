@@ -30,7 +30,8 @@ THE SNAPSHOT (<root>/<sport>/member-snapshot.json, written atomically: temp file
   A JOINED row (every field below exactly as before) is an offer that joins EXACTLY one ok forecast receipt of the current model:
     sport, platform, offer id, stat, scope, line, start, offer revision, variant, offered sides (with payouts), provider
     event / player ids  ==  the receipt's quote;  receipt version / ARTIFACT_SHA256 == sports.new_sports.forecast's
-    (ns-stats-1, forecast_stats's, for a stat in its FORMS when SCOUT_NEWSPORTS_STATS_ESTIMATES=1; default OFF - always
+    (ns-stats-1, forecast_stats's, for a stat in its FORMS when stats_switches.display_on: SCOUT_NEWSPORTS_STATS_SHADOW=1 AND
+    SCOUT_NEWSPORTS_STATS_ESTIMATES=1; both default OFF - always
     "Model estimate", the policy never letters it; with the switch off such a stat stays "stat_not_graded");
     observed + prospective + wall clock;  settle.identity_problem(offer, receipt identity) is None (the proof is bound to this
     offer's provider ids and start, pregame);  outcome probabilities finite and summing to 1.
@@ -290,10 +291,10 @@ def confirmed_at(ledger, offer, r):
 
 def current_model(sport, stat, env=None):
     """(version, artifact sha256) of the model whose receipts this offer joins: ns-stats-1 for a stat in
-    forecast_stats.FORMS when SCOUT_NEWSPORTS_STATS_ESTIMATES=1 (default OFF), else ns-base-3 (forecast.py). Its rows are
+    forecast_stats.FORMS when stats_switches.display_on (shadow AND display switch; default OFF), else ns-base-3. Its rows are
     "Model estimate" only: the policy authorises ns-base-3 alone."""
-    from . import forecast, forecast_stats
-    if forecast_stats.enabled(env) and forecast_stats.covers(sport, stat):
+    from . import forecast, forecast_stats, stats_switches
+    if stats_switches.display_on(env) and forecast_stats.covers(sport, stat):
         return forecast_stats.VERSION, forecast_stats.ARTIFACT_SHA256
     return forecast.VERSION, forecast.ARTIFACT_SHA256
 
@@ -445,8 +446,8 @@ def coverage(sport, stat, scope, env=None):
         return "line_not_graded"
     if (scoped is not None) != (sport in ("valorant", "cod")):
         return "line_not_graded"
-    from . import forecast_stats
-    if forecast_stats.enabled(env) and forecast_stats.covers(sport, stat):
+    from . import forecast_stats, stats_switches
+    if stats_switches.display_on(env) and forecast_stats.covers(sport, stat):
         return "no_forecast"                            # ns-stats-1 forecasts it (switch on)
     kind, _ = forecast.exposure_field(sport, stat, forecast.SND if sport == "cod" else None)
     return "stat_not_graded" if kind in ("distribution_unsupported", "missing_exposure") else "no_forecast"
@@ -964,12 +965,15 @@ def settle_answers(root, sport, ids):
     return out
 
 
-def settle_route(root, sport, q):
+def settle_route(root, sport, q, env=None):
     if sport not in NEW_SPORTS:
         return 404, {"error": "not found"}
+    from . import stats_switches
     ids = [x for x in (q.get("ids") or "").split(",") if x]
     if not ids or len(ids) > SETTLE_IDS_MAX or any(not _FID_RE.match(x) for x in ids):
         return 400, {"error": "bad ids"}
+    if not stats_switches.display_on(env) and any(x.startswith("nss-") for x in ids):
+        return 400, {"error": "bad ids"}            # ns-stats-1 receipts reach members only with the display switch
     return 200, {"sport": sport, "results": settle_answers(root, sport, list(dict.fromkeys(ids)))}
 
 

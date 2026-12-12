@@ -26,7 +26,7 @@ directory, no database, no report). When on, one bounded invocation against <roo
                              in the rotated order gets an equal share of the capture time still left (unused time flows on to
                              the next sport), and inside its share it forecasts as many of its candidates as fit, so the
                              per-sport fixed cost (one population load + its priors) is paid once for many offers.
-              ns-stats-1 (SCOUT_NEWSPORTS_STATS_ESTIMATES=1, default OFF): an offer of a stat in forecast_stats.FORMS is
+              ns-stats-1 (SCOUT_NEWSPORTS_STATS_SHADOW=1, default OFF; stats_switches): an offer of a stat in forecast_stats.FORMS is
               forecast and captured by forecast_stats (own version / artifact, same receipts table) instead of ns-base-3,
               whose refusal of it then counts as never attempted. OFF: exactly the ns-base-3 path above.
               Every attempt records its outcome status in the ledger (table capture_outcomes, beside capture_attempts);
@@ -271,11 +271,11 @@ def run(root, *, now=None, env=None, max_offers=MAX_OFFERS, max_settle=MAX_SETTL
     env = os.environ if env is None else env
     if env.get(ENV_FLAG) != "1":
         return {"job": RUNNER, "status": "disabled"}
-    from . import discover, forecast, forecast_stats, identity, settle, shadow_population
+    from . import discover, forecast, forecast_stats, identity, settle, shadow_population, stats_switches
     from .catalog import NEW_SPORTS
-    # ns-stats-1 (SCOUT_NEWSPORTS_STATS_ESTIMATES, default OFF): the stats in forecast_stats.FORMS are forecast by it (its own
+    # ns-stats-1 (SCOUT_NEWSPORTS_STATS_SHADOW, default OFF): the stats in forecast_stats.FORMS are forecast by it (its own
     # version / artifact in the receipt). OFF: not one line below behaves differently.
-    stats_on = forecast_stats.enabled(env)
+    stats_on = stats_switches.shadow_on(env)
     root = Path(root)
     caps = {**STORE_CAPS_MB, **(store_caps_mb or {})}
     t0 = clock()

@@ -104,3 +104,7 @@ Dec 11 ops copy: weak evidence until settled forward receipts exist.
 Harness note: after the run, `stats_eval.load` was changed to read through `source_archive.view` (the repo's rowid-reader
 audit requires it). On both copies it returns byte-identical rows (sha256 of the sorted rows: cfb `3d4b5759...`, nhl
 `efadb08b...`), so the result above is unchanged.
+
+## Switch split (2026-12-12 follow-up)
+
+The single switch above is now two (sports/new_sports/stats_switches.py, both default OFF): `SCOUT_NEWSPORTS_STATS_SHADOW=1` captures ns-stats-1 receipts only (no board row, no validate, the settle route refuses nss- ids, never a letter); `SCOUT_NEWSPORTS_STATS_ESTIMATES=1` (display) needs the shadow switch too. Artifact unchanged (6e939ce3...). Forward test: NS_STATS_2.md.

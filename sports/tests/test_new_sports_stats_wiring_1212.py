@@ -7,11 +7,12 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from gradecore import new_sports_policy as nsp
-from sports.new_sports import automatic, forecast as fc, forecast_stats as fs, member, shadow, store
+from sports.new_sports import automatic, forecast as fc, forecast_stats as fs, member, shadow, stats_switches as sw, store
 
 SPORT = "nhl"
 ON = {shadow.ENV_FLAG: "1"}
-STATS_ON = {**ON, fs.SWITCH: "1"}
+STATS_ON = {**ON, sw.SHADOW: "1"}                   # capture only (forward evidence)
+DISPLAY = {sw.SHADOW: "1", sw.DISPLAY: "1"}          # member display needs both
 
 
 def iso(d):
@@ -93,7 +94,7 @@ def test_switch_off_is_exactly_the_ns_base_3_path(tmp_path, now):
     for root in (a, b):
         build(root, now)
     ra = shadow.run(a, env=ON, now=iso(now))
-    rb = shadow.run(b, env={**ON, fs.SWITCH: "0"}, now=iso(now))
+    rb = shadow.run(b, env={**ON, sw.SHADOW: "0", sw.DISPLAY: "1"}, now=iso(now))   # display alone captures nothing
     assert strip(ra) == strip(rb) and "stats_forecast" not in ra
     got_a, got_b = receipts(a), receipts(b)
     assert [(r["version"], r["market"], r["status"]) for r in got_a] == [(r["version"], r["market"], r["status"])
@@ -139,7 +140,11 @@ def test_member_board_shows_model_estimate_only_with_the_switch(tmp_path, now):
     for oid in ("pm", "pim"):
         assert "forecast" not in rows[oid] and rows[oid]["no_forecast"] == "stat_not_graded"
     assert off["counts"].get("other_model") == 2 and off["model"]["version"] == fc.VERSION
-    on = member.build(tmp_path, SPORT, now=datetime.now(timezone.utc), env={**base_env, fs.SWITCH: "1"})
+    # shadow switch alone: receipts exist, the board is exactly as with everything off
+    shadow_only = member.build(tmp_path, SPORT, now=datetime.now(timezone.utc), env={**base_env, sw.SHADOW: "1"})
+    assert [r.get("no_forecast") for r in shadow_only["rows"]] == [r.get("no_forecast") for r in off["rows"]]
+    assert {k: v for k, v in shadow_only["counts"].items()} == off["counts"]
+    on = member.build(tmp_path, SPORT, now=datetime.now(timezone.utc), env={**base_env, **DISPLAY})
     rows = {r["offer"]["offer_id"]: r for r in on["rows"]}
     for oid in ("pm", "pim"):
         f, pol = rows[oid]["forecast"], rows[oid]["policy"]
@@ -148,9 +153,11 @@ def test_member_board_shows_model_estimate_only_with_the_switch(tmp_path, now):
             (False, None, 0.0, False, "Model estimate")
         assert rows[oid]["history"]["games"] and pol["chances"]
     assert rows["sog"]["forecast"]["version"] == fc.VERSION
-    assert member.coverage(SPORT, "plus_minus", "full_game", {fs.SWITCH: "1"}) == "no_forecast"
+    assert member.coverage(SPORT, "plus_minus", "full_game", DISPLAY) == "no_forecast"
     assert member.coverage(SPORT, "plus_minus", "full_game", {}) == "stat_not_graded"
-    assert member.coverage("cfb", "rec", "full_game", {fs.SWITCH: "1"}) == "stat_not_graded"      # excluded stays not graded
+    assert member.coverage(SPORT, "plus_minus", "full_game", {sw.SHADOW: "1"}) == "stat_not_graded"
+    assert member.coverage(SPORT, "plus_minus", "full_game", {sw.DISPLAY: "1"}) == "stat_not_graded"
+    assert member.coverage("cfb", "rec", "full_game", DISPLAY) == "stat_not_graded"      # excluded stays not graded      # excluded stays not graded
 
 
 def test_served_path_board_validate_and_workspace_show_model_estimate_only(tmp_path, now):
@@ -176,7 +183,7 @@ def test_served_path_board_validate_and_workspace_show_model_estimate_only(tmp_p
     doc["digest"] = proto.body_digest(doc)
     art = tmp_path / "art.json"
     art.write_text(json.dumps(doc), encoding="utf-8")
-    env = {member.SNAPSHOT_ENV: "1", member.switch_name(SPORT): "1", fs.SWITCH: "1", nsp.ARTIFACT_ENV: str(art)}
+    env = {member.SNAPSHOT_ENV: "1", member.switch_name(SPORT): "1", **DISPLAY, nsp.ARTIFACT_ENV: str(art)}
     snap = member.build(tmp_path, SPORT, now=datetime.now(timezone.utc), env=env)
     member.write(tmp_path / SPORT / member.SNAPSHOT_NAME, snap)
     st, body = member.board(tmp_path, SPORT, env=env)
@@ -196,5 +203,22 @@ def test_served_path_board_validate_and_workspace_show_model_estimate_only(tmp_p
     assert rec["scout"]["validation"]["label"] == "Model estimate" and rec["scout"]["p_over"] is not None
     assert rec["scout"]["model_version"] == fs.VERSION
     # settlement lookups accept the receipt id (ns-stats-1 receipts settle through the same route)
-    st, res = member.settle_route(tmp_path, SPORT, {"ids": rows["pm"]["forecast"]["id"]})
-    assert st == 200
+    fid = rows["pm"]["forecast"]["id"]
+    assert member.settle_route(tmp_path, SPORT, {"ids": fid}, env)[0] == 200
+    for no in ({}, {sw.SHADOW: "1"}, {sw.DISPLAY: "1"}):            # no display: never answered to a member
+        assert member.settle_route(tmp_path, SPORT, {"ids": fid}, no) == (400, {"error": "bad ids"})
+
+
+def test_switch_names_and_receipts_carry_the_real_offered_line(tmp_path, now):
+    assert sw.DISPLAY == fs.SWITCH
+    assert not sw.display_on({sw.DISPLAY: "1"}) and sw.display_on(DISPLAY) and sw.shadow_on({sw.SHADOW: "1"})
+    assert not sw.shadow_on({}) and not sw.shadow_on({sw.SHADOW: "true"})
+    build(tmp_path, now)
+    shadow.run(tmp_path, env=STATS_ON, now=iso(now))
+    for r in receipts(tmp_path):
+        if r["version"] != fs.VERSION:
+            continue
+        o = r["shadow"]["offer"]
+        # the forecast is made AT the offered line: the quote (line, sides with payouts, revision, variant) is in the receipt
+        assert r["line"] == r["quote"]["line"] == o["line"] and r["quote"]["sides"] == o["sides"]
+        assert r["quote"]["revision"] == o["revision"] and r["quote"]["variant"] == "standard"
