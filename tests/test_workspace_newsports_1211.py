@@ -666,3 +666,12 @@ def test_no_new_sport_row_is_ever_a_generated_slip_leg(ns, monkeypatch, tmp_path
     assert legs == [] and why == {"sport": 2}
     for r in got:
         assert sq.exclusion(dict(r, sport="nba"), datetime.now(timezone.utc), None, True) == "held"
+
+
+def test_web_accepts_sports_snapshot_limits_and_labels_exact_scope():
+    import workspace_newsports as wn
+    import workspace_sports
+    from sports.new_sports import member
+    assert wn.MAX_ROWS == member.MAX_ROWS == workspace_sports.MAX_RECORDS
+    assert member.MAX_BYTES < workspace_sports.RESP_MAX
+    assert wn.period_label("maps1_3") == "Maps 1-3"

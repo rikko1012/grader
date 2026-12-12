@@ -113,7 +113,6 @@ def test_member_board_keeps_every_current_line_past_2000(tmp_path):
 def test_fully_joined_large_board_fits_the_byte_bound(tmp_path):
     """Every CBB line WITH an estimate (20-game history each, ~4.9 KB a row): the old 8 MiB bound dropped ~550 of 2,168
     (over_byte_cap); 12 MiB keeps all of them and stays under the web's 16 MiB response bound."""
-    import workspace_sports
     M.clock()
     offers = [M.offer("cbb", oid=f"j{i}", line=10.5 + i % 9, start=M.START + timedelta(minutes=i % 300)) for i in range(2168)]
     M.offers_file(tmp_path, "cbb", offers)
@@ -132,13 +131,7 @@ def test_fully_joined_large_board_fits_the_byte_bound(tmp_path):
     doc = member.build(tmp_path, "cbb", env={})
     size = len(member._canon(doc).encode())
     assert len(M.joined(doc)) == 2168 and "over_byte_cap" not in doc["counts"]
-    assert 8 * 1024 * 1024 < size <= member.MAX_BYTES < workspace_sports.RESP_MAX
-
-
-def test_web_row_bound_follows_the_member_bound():
-    import workspace_newsports as wn
-    import workspace_sports
-    assert wn.MAX_ROWS == member.MAX_ROWS == workspace_sports.MAX_RECORDS
+    assert 8 * 1024 * 1024 < size <= member.MAX_BYTES
 
 
 # ---------------------------------------------------------------- Underdog Valorant: Kills on Maps 1+2+3 is the exact maps1_3 stat
@@ -147,14 +140,13 @@ def test_underdog_valorant_kills_on_maps_1_2_3_maps_to_the_modelled_maps1_3_peri
     """Live 2026-12-12: all 10 UD Valorant lines were kills_on_maps_1_2_3|Game|Game -> unsupported_market_period, 0 rows. Same
     exact stat / period as PrizePicks 'MAPS 1-3 Kills' (offers.period): modelled per map over maps 1-3, conditional on every
     scoped map played; Underdog voids a pick whose stated map is not played."""
-    import workspace_newsports as wn
     body = json.loads((FIX / "ud_val_real_1211.json").read_text(encoding="utf-8"))
     body["over_under_lines"][0]["over_under"]["appearance_stat"]["stat"] = "kills_on_maps_1_2_3"
     out = underdog.parse(body, "valorant", "2026-12-11T10:00:00+00:00")
     (row,) = out["offers"]
     assert (row["stat"], row["scope"]) == ("kills", "maps1_3") and not out["excluded"]
     assert settle.positions("maps1_3") == (1, 2, 3) and member.coverage("valorant", "kills", "maps1_3") == "no_forecast"
-    assert fc.exposure_field("valorant", "kills") == ("rounds", "rounds") and wn.period_label("maps1_3") == "Maps 1-3"
+    assert fc.exposure_field("valorant", "kills") == ("rounds", "rounds")
     assert settle.RULES["underdog"]["scoped_map_not_played"]["outcome"] == settle.VOID
     # the made-up name stays unsupported (no near match)
     body["over_under_lines"][0]["over_under"]["appearance_stat"]["stat"] = "kills_on_maps_1_3"
