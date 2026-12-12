@@ -13,14 +13,12 @@ import argparse
 import json
 import math
 import random
-import sqlite3
 import statistics
 from collections import Counter, defaultdict
-from contextlib import closing
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from . import forecast, forecast_stats as fs
+from . import forecast, forecast_stats as fs, source_archive
 
 PROTOCOL = "NS-STATS-1"
 SPLITS = {"cfb": ("2026-08-01T00:00:00+00:00", "2026-10-15T00:00:00+00:00", "2026-12-12T00:00:00+00:00"),
@@ -37,8 +35,9 @@ def _t(s):
 
 
 def load(path, sport):
-    """Latest revision per (player, event, scope), as the store ranks them."""
-    with closing(sqlite3.connect(Path(path).resolve().as_uri() + "?mode=ro", uri=True)) as con:
+    """Latest revision per (player, event, scope), as the store ranks them, over live + archived segments
+    (source_archive.view, as store.history reads them)."""
+    with source_archive.view(path, "history", "sport=?", (sport,)) as con:
         rows = con.execute("SELECT payload, revision FROM (SELECT payload, revision, ROW_NUMBER() OVER (PARTITION BY"
                            " player, event, scope ORDER BY observed DESC, rowid DESC) AS rn FROM observations WHERE sport=?)"
                            " WHERE rn=1", (sport,)).fetchall()

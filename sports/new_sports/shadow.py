@@ -26,6 +26,9 @@ directory, no database, no report). When on, one bounded invocation against <roo
                              in the rotated order gets an equal share of the capture time still left (unused time flows on to
                              the next sport), and inside its share it forecasts as many of its candidates as fit, so the
                              per-sport fixed cost (one population load + its priors) is paid once for many offers.
+              ns-stats-1 (SCOUT_NEWSPORTS_STATS_ESTIMATES=1, default OFF): an offer of a stat in forecast_stats.FORMS is
+              forecast and captured by forecast_stats (own version / artifact, same receipts table) instead of ns-base-3,
+              whose refusal of it then counts as never attempted. OFF: exactly the ns-base-3 path above.
               Every attempt records its outcome status in the ledger (table capture_outcomes, beside capture_attempts);
               report capture_by_sport splits the capture counts per sport.
   2. settle   a durable settlement queue in the ledger, one row per FULL forecast identity (sport, platform, offer id,
@@ -268,8 +271,11 @@ def run(root, *, now=None, env=None, max_offers=MAX_OFFERS, max_settle=MAX_SETTL
     env = os.environ if env is None else env
     if env.get(ENV_FLAG) != "1":
         return {"job": RUNNER, "status": "disabled"}
-    from . import discover, forecast, identity, settle, shadow_population
+    from . import discover, forecast, forecast_stats, identity, settle, shadow_population
     from .catalog import NEW_SPORTS
+    # ns-stats-1 (SCOUT_NEWSPORTS_STATS_ESTIMATES, default OFF): the stats in forecast_stats.FORMS are forecast by it (its own
+    # version / artifact in the receipt). OFF: not one line below behaves differently.
+    stats_on = forecast_stats.enabled(env)
     root = Path(root)
     caps = {**STORE_CAPS_MB, **(store_caps_mb or {})}
     t0 = clock()
@@ -284,6 +290,8 @@ def run(root, *, now=None, env=None, max_offers=MAX_OFFERS, max_settle=MAX_SETTL
               "settle_version": settle.VERSION, "limits": {"max_offers": max_offers, "max_settle": max_settle,
                                                            "budget_s": budget_s, "max_rss_mb": max_rss_mb,
                                                            "store_caps_mb": caps}}
+    if stats_on:
+        report["stats_forecast"] = {"version": forecast_stats.VERSION, "artifact_sha256": forecast_stats.ARTIFACT_SHA256}
     paths = {"forecasts": root / forecast.DB_NAME, "settlements": root / settle.DB_NAME, "ledger": root / LEDGER}
     fpath, spath, lpath = paths["forecasts"], paths["settlements"], paths["ledger"]
     archive = []
@@ -386,6 +394,9 @@ def run(root, *, now=None, env=None, max_offers=MAX_OFFERS, max_settle=MAX_SETTL
                         last = led.execute("SELECT a.last_attempt, o.status FROM capture_attempts a LEFT JOIN capture_outcomes o"
                                            " ON o.offer_key=a.offer_key AND o.quote_hash=a.quote_hash"
                                            " WHERE a.offer_key=? AND a.quote_hash=?", (key, qhash)).fetchone()
+                        if stats_on and last and last[1] in forecast_stats.BASE_REFUSALS \
+                                and forecast_stats.covers(sport, offer.get("stat")):
+                            last = None     # ns-base-3's refusal of a stat ns-stats-1 now forecasts: never attempted by it
                         # Throttled on the last ATTEMPT, not the receipt time (an unchanged forecast stays one receipt).
                         if last and 0 <= (at - identity.instant(last[0])).total_seconds() < RECAPTURE_MIN_S:
                             cap["recent_capture"] += 1
@@ -455,17 +466,21 @@ def run(root, *, now=None, env=None, max_offers=MAX_OFFERS, max_settle=MAX_SETTL
                 try:
                     done += 1
                     shadow_population.warm(root, sport, at_iso)
-                    result = forecast.forecast_from_history(root, offer, proof, forecast_at=at_iso, title_id=title)
+                    model = forecast_stats if stats_on and forecast_stats.covers(sport, offer.get("stat")) else forecast
+                    result = model.forecast_from_history(root, offer, proof, forecast_at=at_iso, title_id=title)
                     result["shadow"] = {"runner": RUNNER, "clock": clock_name,
                                         "offer": {k: offer.get(k) for k in OFFER_KEYS}}
                     written = at_iso if supplied else _iso(datetime.now(timezone.utc))
-                    outcome = forecast.capture(fpath, result, captured_at=written)
+                    outcome = model.capture(fpath, result, captured_at=written)
                     cap[f"{outcome}:{result['status']}"] += 1
                     by_sport[(sport, f"{outcome}:{result['status']}")] += 1
                     with led:
                         led.execute("INSERT OR REPLACE INTO capture_attempts VALUES(?,?,?)", (key, qhash, at_iso))
+                        # an ns-stats-1 refusal is recorded under its version, so it is never mistaken for ns-base-3's
+                        status = result["status"] if model is forecast or result["status"] == "ok" \
+                            else f"{forecast_stats.VERSION}:{result['status']}"
                         led.execute("INSERT OR REPLACE INTO capture_outcomes VALUES(?,?,?,?)",
-                                    (key, qhash, result["status"], at_iso))
+                                    (key, qhash, status, at_iso))
                 except Exception as exc:                # noqa: BLE001 - one bad offer never stops the batch
                     fail(cap, "capture", exc, key)
             forecast._POP_CACHE.clear()

@@ -414,6 +414,7 @@ def test_rowid_cursor_audit_every_reader_is_listed():
     assert hits <= {
         "sports/new_sports/store.py",           # rowid only as a ranking tie-break (read-through keeps original rowids)
         "sports/new_sports/forecast.py",        # same (population_rows)
+        "sports/new_sports/stats_eval.py",      # same tie-break via source_archive.view (NS-STATS-1 evaluation, read only)
         "sports/new_sports/shadow_population.py",  # same tie-break via source_archive.view, verified across rotation
         "sports/new_sports/settle.py",          # same (event_rows)
         "sports/new_sports/import_history.py",  # rowid of the INCOMING snapshot + pending table, never the live store

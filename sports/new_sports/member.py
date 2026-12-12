@@ -29,7 +29,9 @@ THE SNAPSHOT (<root>/<sport>/member-snapshot.json, written atomically: temp file
   "no forecast" would not be a fact for it.
   A JOINED row (every field below exactly as before) is an offer that joins EXACTLY one ok forecast receipt of the current model:
     sport, platform, offer id, stat, scope, line, start, offer revision, variant, offered sides (with payouts), provider
-    event / player ids  ==  the receipt's quote;  receipt version / ARTIFACT_SHA256 == sports.new_sports.forecast's;
+    event / player ids  ==  the receipt's quote;  receipt version / ARTIFACT_SHA256 == sports.new_sports.forecast's
+    (ns-stats-1, forecast_stats's, for a stat in its FORMS when SCOUT_NEWSPORTS_STATS_ESTIMATES=1; default OFF - always
+    "Model estimate", the policy never letters it; with the switch off such a stat stays "stat_not_graded");
     observed + prospective + wall clock;  settle.identity_problem(offer, receipt identity) is None (the proof is bound to this
     offer's provider ids and start, pregame);  outcome probabilities finite and summing to 1.
   The forecast is the NEWEST receipt of the current model for the current quote (a later refusal withholds an older ok
@@ -286,12 +288,24 @@ def confirmed_at(ledger, offer, r):
     return max(made, last) if last is not None else made
 
 
-def join_problem(offer, r, now):
-    """None when forecast receipt payload `r` is the exact forecast of `offer` under the current model, else the reason."""
+def current_model(sport, stat, env=None):
+    """(version, artifact sha256) of the model whose receipts this offer joins: ns-stats-1 for a stat in
+    forecast_stats.FORMS when SCOUT_NEWSPORTS_STATS_ESTIMATES=1 (default OFF), else ns-base-3 (forecast.py). Its rows are
+    "Model estimate" only: the policy authorises ns-base-3 alone."""
+    from . import forecast, forecast_stats
+    if forecast_stats.enabled(env) and forecast_stats.covers(sport, stat):
+        return forecast_stats.VERSION, forecast_stats.ARTIFACT_SHA256
+    return forecast.VERSION, forecast.ARTIFACT_SHA256
+
+
+def join_problem(offer, r, now, model=None):
+    """None when forecast receipt payload `r` is the exact forecast of `offer` under the current model, else the reason.
+    model: (version, artifact sha256), default ns-base-3's."""
     from . import forecast
     from .history import number
     from .settle import identity_problem
-    if r.get("version") != forecast.VERSION or r.get("artifact_sha256") != forecast.ARTIFACT_SHA256:
+    model = model or (forecast.VERSION, forecast.ARTIFACT_SHA256)
+    if (r.get("version"), r.get("artifact_sha256")) != tuple(model):
         return "other_model"
     if r.get("availability_mode") != "observed" or r.get("evidence") != "prospective" \
             or (r.get("shadow") or {}).get("clock") != "wall":
@@ -416,7 +430,7 @@ OFFER_KEYS = ("sport", "platform", "offer_id", "event_id", "player_id", "player"
               "match", "stat", "label", "scope", "line", "variant", "start", "sides", "revision", "observed_at")
 
 
-def coverage(sport, stat, scope):
+def coverage(sport, stat, scope, env=None):
     """Why a line with no forecast has none, from the model's own fixed tables (never a guess): "stat_not_graded" when the model
     does not cover this stat (research.MARKETS, forecast.UNSUPPORTED / MISSING_EXPOSURE / exposure_field), "line_not_graded"
     for a period it never models, else "no_forecast". CoD is judged under Search & Destroy (the mode every CoD stat is modelled
@@ -431,15 +445,18 @@ def coverage(sport, stat, scope):
         return "line_not_graded"
     if (scoped is not None) != (sport in ("valorant", "cod")):
         return "line_not_graded"
+    from . import forecast_stats
+    if forecast_stats.enabled(env) and forecast_stats.covers(sport, stat):
+        return "no_forecast"                            # ns-stats-1 forecasts it (switch on)
     kind, _ = forecast.exposure_field(sport, stat, forecast.SND if sport == "cod" else None)
     return "stat_not_graded" if kind in ("distribution_unsupported", "missing_exposure") else "no_forecast"
 
 
-def _bare_row(sport, rid, o, now):
+def _bare_row(sport, rid, o, now, env=None):
     """An unjoined row: the offer and its quote ages only (no forecast, identity, join or policy). Never a chance or a leg."""
     seen = _instant(o["observed_at"])
     return {"row_id": rid, "offer": {k: o.get(k) for k in OFFER_KEYS},
-            "no_forecast": coverage(sport, o.get("stat"), o.get("scope")),
+            "no_forecast": coverage(sport, o.get("stat"), o.get("scope"), env),
             "quote": {"observed_at": o["observed_at"], "age_s": round((now - seen).total_seconds(), 1), "fresh": True,
                       "evaluated_at": _iso(now),
                       "expires_at": _iso(min(_instant(o["start"]), seen + timedelta(seconds=QUOTE_MAX_AGE_S)))}}
@@ -509,7 +526,7 @@ def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_B
                 elif not _num(number(o.get("line"))):
                     count("unjoined_line_missing")
                 else:
-                    bare.append(_bare_row(sport, rid, o, now))
+                    bare.append(_bare_row(sport, rid, o, now, env))
             if not src_ok:
                 unjoined()
                 continue
@@ -518,13 +535,14 @@ def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_B
                 unjoined()
                 continue
             chosen, why = None, "no_forecast"
+            model = current_model(sport, o.get("stat"), env)
             for fid, payload in _receipts_for(con, sport, platform, o["offer_id"]):
                 try:
                     r = json.loads(payload)
                 except ValueError:
                     why = "malformed_receipt"
                     continue
-                if r.get("version") != forecast.VERSION or r.get("artifact_sha256") != forecast.ARTIFACT_SHA256:
+                if (r.get("version"), r.get("artifact_sha256")) != model:
                     why = "other_model"
                     continue
                 if not quote_matches(o, r):
@@ -532,7 +550,7 @@ def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_B
                     continue
                 # the NEWEST receipt of the current model for this exact quote is the forecast's current state: a later
                 # refusal (identity stale, history short, quote stale ...) withholds it; an older ok one never stands in
-                why = join_problem(o, r, now)
+                why = join_problem(o, r, now, model)
                 if why is None:
                     chosen = (fid, r)
                 break
