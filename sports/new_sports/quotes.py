@@ -72,7 +72,9 @@ def tick(root,*,now=None,reader=None,platform='prizepicks'):
                     history_error='quote_archive_error'
             except Exception as exc:history_error=type(exc).__name__
             result={'status':'captured','platform':platform,'sport':sport,'offers':len(parsed['offers']),
-                    'received':parsed['received'],'excluded':parsed['excluded'],'history_error':history_error}
+                    'received':parsed['received'],'excluded':parsed['excluded'],
+                    **({'excluded_markets':parsed['excluded_markets']} if parsed.get('excluded_markets') else {}),
+                    'history_error':history_error}
             # An empty board can gain markets at any time. Revisit in five
             # minutes instead of leaving newly listed lines unseen for an hour.
             # The durable provider pacing and Retry-After holds still win.
