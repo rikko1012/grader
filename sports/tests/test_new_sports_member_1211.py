@@ -169,7 +169,7 @@ def joined(doc):
 def unjoined(doc, n, code="no_forecast"):
     """Exactly n rows, every one an unjoined offer: no forecast, identity, join or policy block - no chance, letter or leg."""
     rows = doc["rows"]
-    assert len(rows) == n and all(set(r) == {"row_id", "offer", "no_forecast", "quote"} and r["no_forecast"] == code
+    assert len(rows) == n and all(set(r) - {"link"} == {"row_id", "offer", "no_forecast", "quote"} and r["no_forecast"] == code
                                   for r in rows), rows
     return True
 
@@ -866,3 +866,19 @@ def test_bounds_keep_joined_rows_first_then_the_soonest_start(tmp_path):
 ])
 def test_coverage_code_comes_from_the_model_tables(sport, stat, scope, code):
     assert member.coverage(sport, stat, scope) == code
+
+
+def test_unjoined_offer_of_a_joined_game_and_player_shares_their_canonical_ids(tmp_path):
+    """One game, one player: an unjoined offer whose provider event / player id a joined row bound to its proof carries the same
+    canonical ids (so the board groups it with that game and player); an unknown provider id links nothing."""
+    j = offer(oid="k1", event_id="wnba:prizepicks:g-77", player_id="wnba:prizepicks:p-9")
+    same = offer(oid="k2", stat="rebounds", line=6.5, event_id="wnba:prizepicks:g-77", player_id="wnba:prizepicks:p-9")
+    mate = offer(oid="k3", stat="assists", line=4.5, event_id="wnba:prizepicks:g-77", player_id="wnba:prizepicks:p-10")
+    lone = offer(oid="k4", event_id="wnba:prizepicks:g-88", player_id="wnba:prizepicks:p-11")
+    offers_file(tmp_path, "wnba", [j, same, mate, lone])
+    put(tmp_path, receipt(j))
+    rows = {r["offer"]["offer_id"]: r for r in member.build(tmp_path, "wnba", env={}, now=iso(NOW))["rows"]}
+    ident = rows["k1"]["identity"]
+    assert rows["k2"]["link"] == {"event_id": ident["event_id"], "player_id": ident["player_id"]}
+    assert rows["k3"]["link"] == {"event_id": ident["event_id"]}                 # same game, another player
+    assert "link" not in rows["k4"] and "link" not in rows["k1"]

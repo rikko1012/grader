@@ -24,7 +24,9 @@ THE SNAPSHOT (<root>/<sport>/member-snapshot.json, written atomically: temp file
   another model, a stale forecast or history source) is an UNJOINED row: offer + quote ages + "no_forecast" (the coverage code,
   coverage() below: "stat_not_graded" / "line_not_graded" when the model never covers this stat / period, else "no_forecast") and
   NO forecast, identity, join or policy block - no chance, no letter, no stake, never a slip leg (validate answers "withheld").
-  An offer the time budget never examined is left off (counted): "no forecast" would not be a fact for it.
+  An unjoined row whose provider event / player id a joined row of the same build bound to its identity proof carries that
+  canonical id ("link"), so one game / player keeps one key. An offer the time budget never examined is left off (counted):
+  "no forecast" would not be a fact for it.
   A JOINED row (every field below exactly as before) is an offer that joins EXACTLY one ok forecast receipt of the current model:
     sport, platform, offer id, stat, scope, line, start, offer revision, variant, offered sides (with payouts), provider
     event / player ids  ==  the receipt's quote;  receipt version / ARTIFACT_SHA256 == sports.new_sports.forecast's;
@@ -582,6 +584,18 @@ def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_B
             con.close()
         if ledger is not None:
             ledger.close()
+    # one game / player, one key: a provider event / player id that a joined row of this build bound to its identity proof gives
+    # an unjoined row of the same provider id the same canonical id ("link"; an id bound to two canonical ids links nothing)
+    links = {}
+    for r in rows:
+        for k in ("event_id", "player_id"):
+            links.setdefault((k, r["offer"].get(k)), set()).add(r["identity"][k])
+    for b in bare:
+        got = {k: next(iter(links[(k, b["offer"][k])])) for k in ("event_id", "player_id")
+               if len(links.get((k, b["offer"][k])) or ()) == 1}
+        if got:
+            b["link"] = got
+            count("unjoined_linked")
     # bounds: joined rows first, then the soonest start (both lists are already in start order); unjoined rows leave first
     rows.extend(bare)
     if len(rows) > max_rows:
