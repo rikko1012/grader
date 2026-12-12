@@ -6,6 +6,8 @@ import time
 from pathlib import Path
 
 MAX_BYTES = 65536
+MEMBER_TTL_S = 300      # = member.QUOTE_MAX_AGE_S (not imported: member pulls in gradecore; pinned by a test)
+EMPTY_LIMIT_S = 1200    # PrizePicks empty rows under quotes' 15 min empty backoff (900 s + queue/pacing margin)
 
 
 def status(root, *, env=None, now=None):
@@ -46,7 +48,22 @@ def status(root, *, env=None, now=None):
                     # Empty source polls are valid results, but still need refresh.
                     empty = data.get('received') == 0
                     limit = 600
+                    if empty and platform == 'prizepicks' and env.get('SCOUT_NEW_SPORTS_EMPTY_BACKOFF', '1') != '0':
+                        limit = EMPTY_LIMIT_S       # nsx-empty-1212: an off-season league is rechecked every 15 min
                     row.update(state='stale' if age > limit else ('empty' if empty else 'fresh'), limit_s=limit)
+                # nsx-held-1212: on a captured row, what the read kept and why the
+                # rest was refused (offers.py reasons), and whether the file is
+                # already past the member quote TTL (300 s; checked_at is the tick
+                # start, so it can flag up to ~30 s early) while 'fresh' here.
+                # Report-only: no state or alert depends on these fields.
+                for key in ('received', 'offers'):
+                    if isinstance(data.get(key), int) and not isinstance(data.get(key), bool):
+                        row[key] = data[key]
+                if isinstance(data.get('excluded'), dict) and len(data['excluded']) <= 32:
+                    row['excluded'] = {str(k): v for k, v in data['excluded'].items()
+                                       if isinstance(v, int) and not isinstance(v, bool)}
+                if data.get('status') == 'captured':    # checked_at = the capture: the file's own age
+                    row['over_member_ttl'] = age > MEMBER_TTL_S
             except FileNotFoundError:
                 row['state'] = 'missing'
             except (OSError, ValueError, TypeError, KeyError):

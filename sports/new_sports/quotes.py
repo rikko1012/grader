@@ -20,6 +20,37 @@ from .offers import PP_LEAGUES,prizepicks
 from .archive import save
 
 
+def held_retry_on():
+    """SCOUT_NEW_SPORTS_HELD_RETRY=1 (default OFF): a held PrizePicks read retries
+    at the hold end instead of 300 s later. OFF by default because it turns idle
+    starts into sends (more PrizePicks load); Codex / owner decide when to enable.
+    Real 429 / 403 / other failures keep their schedule either way."""
+    import os
+    return os.environ.get('SCOUT_NEW_SPORTS_HELD_RETRY','0')=='1'
+
+
+EMPTY_BACKOFF_S=900
+
+
+def empty_backoff_on():
+    """SCOUT_NEW_SPORTS_EMPTY_BACKOFF (default on; =0 keeps every empty league on the 5 min recheck). PrizePicks
+    only (it frees shared PrizePicks slots); capture_health.EMPTY_LIMIT_S keeps these rows 'empty', not 'stale'."""
+    import os
+    return os.environ.get('SCOUT_NEW_SPORTS_EMPTY_BACKOFF','1')!='0'
+
+
+def _prior_empty(path,sport):
+    """True only when this sport's last status was a captured answer with 0 projections. Missing / unreadable /
+    failed / non-empty -> False (missing is not zero)."""
+    try:
+        with open(path,'rb') as f:raw=f.read(65537)
+        if len(raw)>65536:return False
+        data=json.loads(raw)
+        return data.get('sport')==sport and data.get('status')=='captured' and data.get('received')==0
+    except (OSError,ValueError,TypeError,AttributeError):
+        return False
+
+
 def fetch(sport):
     return pp_consumer_read('new_sports_'+sport,PP_URL,
         lambda:net.get_json(PP_URL,params={'league_id':PP_LEAGUES[sport],'per_page':1000,
@@ -55,6 +86,8 @@ def tick(root,*,now=None,reader=None,platform='prizepicks'):
         con.execute('INSERT OR REPLACE INTO lease VALUES(1,?,?)',(token,now+90))
         con.execute('INSERT OR REPLACE INTO pacing VALUES(1,?)',(now+30,));con.commit()
         sport=job['sport'];directory=root/sport
+        status_path=directory/('quote-status.json' if platform=='prizepicks' else 'underdog-quote-status.json')
+        prior_empty=_prior_empty(status_path,sport)
         try:
             body=reader(sport)
             observed=datetime.fromtimestamp(now,timezone.utc).isoformat() if fixed_now else datetime.now(timezone.utc).isoformat()
@@ -77,12 +110,27 @@ def tick(root,*,now=None,reader=None,platform='prizepicks'):
             # minutes instead of leaving newly listed lines unseen for an hour.
             # The durable provider pacing and Retry-After holds still win.
             due=now+(180 if parsed['received'] else 300)
+            if platform=='prizepicks' and not parsed['received'] and prior_empty and empty_backoff_on():
+                # nsx-empty-1212: a second empty answer in a row (an off-season
+                # league) is rechecked in 15 min, freeing shared PrizePicks
+                # slots for leagues with lines. The first empty after lines
+                # keeps the 5 min recheck.
+                due=now+EMPTY_BACKOFF_S
             error=history_error
         except Exception as exc:
             code=getattr(exc,'status',None)
             held=getattr(exc,'not_before',None)
-            due=max(now+(3600 if code==403 else 300),held or 0)
-            error=type(exc).__name__+(f' HTTP {code}' if code else '')
+            if platform=='prizepicks' and getattr(exc,'held',False) and held and held_retry_on():
+                # nsx-held-1212: a shared hold / 429 pause was still in force,
+                # so NOTHING was sent. Retry when the hold ends (the shared
+                # pacing still decides the send), not 300 s later: 300 s is the
+                # member quote TTL, so the old delay took this sport off the
+                # member board unless its last capture was still very recent.
+                due=max(now+1,held+1)
+                error='HttpError held'
+            else:
+                due=max(now+(3600 if code==403 else 300),held or 0)
+                error=type(exc).__name__+(f' HTTP {code}' if code else '')
             result={'status':'retry_scheduled','sport':sport,'error':error,'retry_at':due}
         con.execute('BEGIN IMMEDIATE')
         current=con.execute('SELECT token FROM lease WHERE id=1').fetchone()
@@ -91,7 +139,7 @@ def tick(root,*,now=None,reader=None,platform='prizepicks'):
                         (due,now if result['status']=='captured' else None,error,sport))
             con.execute('DELETE FROM lease WHERE token=?',(token,));con.commit()
         else:con.rollback()
-        save(directory/('quote-status.json' if platform=='prizepicks' else 'underdog-quote-status.json'),{**result,'checked_at':now})
+        save(status_path,{**result,'checked_at':now})
         return result
 
 
