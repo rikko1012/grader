@@ -39,7 +39,7 @@ ONE_SIDED_LABELS = ("Over only", "Under only")     # a pick'em line offering one
 CAP_VERSION = "cap-3"
 CAP_MAX_SIDE_MARKET = 0.65
 CAP_TEXT = "Grader grades lines priced near even."
-CAP_HOLD_LABEL = "Research estimate"               # = workspace_sports.HOLD_LABEL: the hub board's label for a held book row
+CAP_HOLD_LABEL = "Model estimate"                  # = workspace_sports.HOLD_LABEL: the hub board's label for a held book row
 _PARSED = {}
 
 

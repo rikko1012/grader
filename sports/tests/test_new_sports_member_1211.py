@@ -5,6 +5,7 @@ import hashlib
 import importlib
 import json
 import sqlite3
+from pathlib import Path
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -252,7 +253,10 @@ def test_changed_offer_never_joins_an_older_forecast(tmp_path, change, reason):
     offers_file(tmp_path, "wnba", [dict(o, **change)])
     doc = member.build(tmp_path, "wnba", env={})
     assert joined(doc) == [] and doc["counts"].get(reason) == 1, doc["counts"]
-    assert unjoined(doc, 0 if reason == "variant_not_member" else 1)       # the offer itself still shows, never the old forecast
+    # ns-sweep-1212 (owner rule: a transient failure keeps the last state or hides the line, never downgrades it): the offer
+    # HAS a current-model ok forecast (of its previous quote), so until the shadow forecasts the new quote the line is off the
+    # board - never the old forecast, and never a "No forecast" row
+    assert unjoined(doc, 0)
 
 
 def test_cross_sport_offer_and_mixed_identity_are_rejected(tmp_path):
@@ -615,7 +619,9 @@ def test_stale_forecast_is_off_the_board_unless_the_shadow_reconfirmed_it(tmp_pa
     r = receipt(o, forecast_at=iso(old), captured_at=iso(old))
     put(tmp_path, r)
     doc = member.build(tmp_path, "wnba", env={}, now=iso(NOW))
-    assert joined(doc) == [] and unjoined(doc, 1) and doc["counts"].get("forecast_stale") == 1, doc["counts"]
+    # ns-sweep-1212: a stale confirmation (the shadow starved) hides the line - it is never downgraded to "No forecast"
+    assert joined(doc) == [] and unjoined(doc, 0) and doc["counts"].get("forecast_stale") == 1, doc["counts"]
+    assert doc["counts"].get("withheld_transient") == 1, doc["counts"]
     ledger_attempt(tmp_path, dict(o, line=15.5), r, NOW - timedelta(minutes=10))     # another line's attempt never confirms it
     assert joined(member.build(tmp_path, "wnba", env={}, now=iso(NOW))) == []
     ledger_attempt(tmp_path, o, r, NOW - timedelta(minutes=10))                    # re-forecast 10 min ago: same quote, same result
@@ -626,9 +632,12 @@ def test_stale_forecast_is_off_the_board_unless_the_shadow_reconfirmed_it(tmp_pa
 
 
 @pytest.mark.parametrize("state", ["never", "stale", "no_db"])
-def test_stale_or_unknown_history_source_gives_no_forecast(tmp_path, state):
-    o = offer()
-    offers_file(tmp_path, "wnba", [o], source=(state != "no_db"))
+def test_stale_or_unknown_history_source_hides_forecast_lines_never_no_forecast(tmp_path, state):
+    """ns-sweep-1212 (owner rule: a transient failure keeps the last state or hides the line, never downgrades it): with the
+    history source stale / unknown no forecast joins; an offer that HAS a current-model ok forecast is left off the board
+    (counted), never shown as "No forecast"; an offer that never had one is still an unjoined row."""
+    o, other = offer(), offer(oid="o-none", line=9.5)
+    offers_file(tmp_path, "wnba", [o, other], source=(state != "no_db"))
     put(tmp_path, receipt(o, p_over=0.72))
     if state == "never":
         source_ok(tmp_path, "wnba", at=False)
@@ -636,8 +645,11 @@ def test_stale_or_unknown_history_source_gives_no_forecast(tmp_path, state):
         source_ok(tmp_path, "wnba", at=NOW - timedelta(seconds=member.SOURCE_MAX_AGE_S + 60))
     art = artifact(tmp_path)
     doc = member.build(tmp_path, "wnba", env=on("wnba", art=art), now=iso(NOW))
-    assert joined(doc) == [] and unjoined(doc, 1), doc["rows"]          # the offer shows; no forecast rests on a stale source
-    assert doc["counts"].get("source_stale" if state == "stale" else "source_unknown") == 1, doc["counts"]
+    assert joined(doc) == [] and unjoined(doc, 1), doc["rows"]          # no forecast rests on a stale source
+    assert doc["rows"][0]["offer"]["offer_id"] == "o-none", doc["rows"]  # the forecast line is hidden, not "No forecast"
+    assert doc["counts"].get("source_stale" if state == "stale" else "source_unknown") == 2, doc["counts"]
+    assert doc["counts"].get("withheld_transient") == 1, doc["counts"]
+    offers_file(tmp_path, "wnba", [o])
     source_ok(tmp_path, "wnba")
     doc = member.build(tmp_path, "wnba", env=on("wnba", art=art), now=iso(NOW))
     assert len(doc["rows"]) == 1 and doc["rows"][0]["policy"]["letter"] and doc["source"]["age_s"] <= 180
@@ -719,7 +731,8 @@ def test_payout_only_change_needs_a_new_forecast(tmp_path):
     changed = dict(u, sides={"over": {"multiplier": 1.08}, "under": {"multiplier": 0.92}})
     offers_file(tmp_path, "wnba", [changed], platform="underdog")
     doc = member.build(tmp_path, "wnba", env={}, now=iso(NOW))
-    assert joined(doc) == [] and unjoined(doc, 1) and doc["counts"].get("quote_differs") == 1
+    # ns-sweep-1212: the offer has an ok forecast of its previous quote - off the board until re-forecast, never "No forecast"
+    assert joined(doc) == [] and unjoined(doc, 0) and doc["counts"].get("quote_differs") == 1
     put(tmp_path, receipt(changed, inputs_hash="h-new"))
     assert doc is not None and len(joined(member.build(tmp_path, "wnba", env={}, now=iso(NOW)))) == 1
 
@@ -902,3 +915,46 @@ def test_unjoined_offer_of_a_joined_game_and_player_shares_their_canonical_ids(t
     assert rows["k2"]["link"] == {"event_id": ident["event_id"], "player_id": ident["player_id"]}
     assert rows["k3"]["link"] == {"event_id": ident["event_id"]}                 # same game, another player
     assert "link" not in rows["k4"] and "link" not in rows["k1"]
+
+
+# ---------------------------------------------------------------- ns-sweep-1212: transient failures never become "No forecast"
+
+def test_automation_db_read_error_fails_the_pass_and_keeps_the_last_snapshot(tmp_path, monkeypatch):
+    """A sqlite error reading automation.db is not 'source unknown': the build raises, nothing is written, and the previous
+    snapshot (with its forecast rows) stays until its own SNAPSHOT_MAX_AGE_S life ends."""
+    o = offer()
+    offers_file(tmp_path, "wnba", [o])
+    put(tmp_path, receipt(o, p_over=0.72))
+    rep = member.run(tmp_path, env=SNAP, sports=["wnba"], now=iso(NOW))
+    assert rep["sports"]["wnba"]["status"] == "ok" and len(joined(snap(tmp_path, "wnba"))) == 1
+    before = (tmp_path / "wnba" / member.SNAPSHOT_NAME).read_bytes()
+    real = member._ro
+
+    def broken(path):
+        if Path(path).name == member.AUTOMATION_DB:
+            raise sqlite3.OperationalError("database is locked")
+        return real(path)
+    monkeypatch.setattr(member, "_ro", broken)
+    with pytest.raises(sqlite3.Error):
+        member.source_success(tmp_path, "wnba")
+    with pytest.raises(sqlite3.Error):
+        member.build(tmp_path, "wnba", env={}, now=iso(NOW))
+    rep = member.run(tmp_path, env=SNAP, sports=["wnba"], now=iso(NOW))
+    assert rep["sports"]["wnba"]["status"] == "error" and member.exit_code(rep) != 0
+    assert (tmp_path / "wnba" / member.SNAPSHOT_NAME).read_bytes() == before          # the last good board stays
+    # never-ran / no automation store stay "unknown" (not an error)
+    monkeypatch.setattr(member, "_ro", real)
+    source_ok(tmp_path, "wnba", at=False)
+    assert member.source_success(tmp_path, "wnba") is None
+
+
+def test_quote_change_hides_only_lines_that_had_a_forecast(tmp_path):
+    """quote_differs / forecast_stale with a current-model ok receipt on file: hidden and counted. The same failure on an offer
+    whose only receipts are another model's (or refusals) is an unjoined row as before."""
+    a, b = offer(oid="a1"), offer(oid="b1", line=8.5)
+    put(tmp_path, receipt(a))
+    put(tmp_path, receipt(b, version="ns-base-1"))                                    # another model's forecast only
+    offers_file(tmp_path, "wnba", [dict(a, line=15.5), dict(b, line=9.5)])
+    doc = member.build(tmp_path, "wnba", env={}, now=iso(NOW))
+    assert joined(doc) == [] and unjoined(doc, 1) and doc["rows"][0]["offer"]["offer_id"] == "b1", doc["rows"]
+    assert doc["counts"].get("withheld_transient") == 1, doc["counts"]

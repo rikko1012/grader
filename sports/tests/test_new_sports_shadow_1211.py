@@ -194,7 +194,9 @@ def test_scheduler_entry_is_off_by_default_and_bounded(monkeypatch):
     assert 'new-sports-shadow' not in scheduler.default_jobs()
     monkeypatch.setenv('SCOUT_NEW_SPORTS_SHADOW', '1')
     spec = scheduler.default_jobs()['new-sports-shadow']
-    assert spec['argv'][-2:] == ['-m', 'sports.new_sports.shadow'] and spec['flag'] == 'SCOUT_NEW_SPORTS_SHADOW'
+    # ns-shadow-wait-1212: the child's own RSS guard follows the job cap (--max-rss-mb cap - margin)
+    assert spec['argv'][-4:] == ['-m', 'sports.new_sports.shadow', '--max-rss-mb', str(spec['cap_mb'] - 20)] \
+        and spec['flag'] == 'SCOUT_NEW_SPORTS_SHADOW'
     assert spec['timeout_s'] > shadow.BUDGET_S and spec['locks'] == ('new-sports-shadow',)
 
 
