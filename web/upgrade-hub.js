@@ -304,34 +304,40 @@ export function mount(C) {
     if(H.section==='board')paintBoard();else syncBooks();
     if(H.section==='books')paintBookStrip();
   }
-  // Line availability belongs to the underlying slate, independent of user filters.
-  // An unread or failed board is not proof of an empty slate. Keep polling all entitled sports.
+  // A direct link loads only one board. Request book names for the others.
+  const slateHints=new Map(), hintBusy=new Set();
+  function refreshHints(){
+    if(!isOpen()||H.section!=='board'||H.sport==='all'||document.hidden)return;
+    for(const sport of allowed()){
+      if(sport===H.sport||hintBusy.has(sport)||Date.now()-Math.max(R.boards[sport]?.at||0,slateHints.get(sport)?.at||0)<120000)continue;
+      hintBusy.add(sport);
+      api('sport-lines?sport='+encodeURIComponent(sport)).then(d=>{
+        if(d?.sport===sport&&Array.isArray(d.books))slateHints.set(sport,{books:d.books,at:Date.now()});
+      }).catch(()=>slateHints.set(sport,{books:[],at:Date.now()})).finally(()=>{
+        hintBusy.delete(sport);
+        if(isOpen()&&H.section==='board')syncSportTabs();
+      });
+    }
+  }
   function listedSports(){
     return allowed().filter(s=>{
       const b=R.boards[s];
-      if(!b?.at||b.error)return true;
-      if(isExtra(H.book))return bookLinesState(H.book,s)!=='no';
-      // A separate board reader can finish before H.records is refreshed.
-      // Consult the completed snapshot itself. Keep a selected degraded feed
-      // selected so a refresh failure never substitutes bets from another sport.
+      if(isExtra(H.book)){
+        if(H.extraState?.book===H.book&&H.extraState.state!=='loading'&&H.extraState.want?.split('|')[1]?.split(',').includes(s))
+          return H.extraRecs.some(r=>r.sport===s&&!C.started(r)&&!unavailableReason(r));
+        return bookLinesState(H.book,s)==='yes';
+      }
+      const hint=slateHints.get(s);
+      if(s!==H.sport&&H.sport!=='all'&&hint&&hint.at>(b?.at||0))
+        return H.book==='all'?hint.books.length>0:hint.books.includes(H.book);
+      if(!b?.at||b.error)return false;
       for(const r of b.recs.values()){
-        if(C.started(r))continue;
-        if(!unavailableReason(r)||s===H.sport)return true;
+        if((H.book==='all'||H.book===r.offer.platform)&&!C.started(r)&&!unavailableReason(r))return true;
       }
       return false;
     });
   }
-  function syncFields() {
-    H.graded=new Set(currentLines().filter(graded).map(r=>r.sport));
-    $('hub-minGrade').closest('label').hidden=!gradeFilterOn();
-    for(const n of ['side','q','minGrade']) $('hub-'+n).value=H[n];
-    $('hub-sort').value=SORT_KEYS.includes(H.sort)?H.sort:DEFAULT_SORT;
-    const dirBtn=$('hub-sort-dir');if(dirBtn){const asc=H.sortDir==='asc';dirBtn.setAttribute('aria-label',`${sortName(H.sort)}: ${asc?'low to high':'high to low'}. Reverse order`);dirBtn.dataset.dir=asc?'asc':'desc';dirBtn.textContent=asc?'↑':'↓';}
-    syncBooks();
-    $('hub-platform').querySelectorAll('[data-hub="book"]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.id===H.book)));
-    $('hub-diff').setAttribute('aria-pressed',String(H.onlyDiff));
-    $('hub-watch').setAttribute('aria-pressed',String(H.watched));
-    if(V2)for(const f of ['freshOnly','soonOnly','movedOnly'])$('hub-'+f).setAttribute('aria-pressed',String(H[f]));
+  function syncSportTabs(){
     /* #29: counts for every tab or for none. A tab showed its count only once its sport had been opened ("NFL 4957", LoL and NBA blank),
        which read as "no lines there". Every sport's board is read on the All tab; until each one is, no tab shows a count. */
     const everyRead=allowed().every(x=>R.boards[x]?.at),read=()=>everyRead;
@@ -346,6 +352,19 @@ export function mount(C) {
        Existing sports can also exceed the available width. */
     {const st=$('hub-sports'),on=st.querySelector('[aria-pressed="true"]');if(on&&st.scrollWidth>st.clientWidth+1){const sr=st.getBoundingClientRect(),br=on.getBoundingClientRect();
       if(br.left<sr.left+8)st.scrollLeft-=sr.left+8-br.left;else if(br.right>sr.right-8)st.scrollLeft+=br.right-(sr.right-8);}}
+  }
+  function syncFields() {
+    H.graded=new Set(currentLines().filter(graded).map(r=>r.sport));
+    $('hub-minGrade').closest('label').hidden=!gradeFilterOn();
+    for(const n of ['side','q','minGrade']) $('hub-'+n).value=H[n];
+    $('hub-sort').value=SORT_KEYS.includes(H.sort)?H.sort:DEFAULT_SORT;
+    const dirBtn=$('hub-sort-dir');if(dirBtn){const asc=H.sortDir==='asc';dirBtn.setAttribute('aria-label',`${sortName(H.sort)}: ${asc?'low to high':'high to low'}. Reverse order`);dirBtn.dataset.dir=asc?'asc':'desc';dirBtn.textContent=asc?'↑':'↓';}
+    syncBooks();
+    $('hub-platform').querySelectorAll('[data-hub="book"]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.id===H.book)));
+    $('hub-diff').setAttribute('aria-pressed',String(H.onlyDiff));
+    $('hub-watch').setAttribute('aria-pressed',String(H.watched));
+    if(V2)for(const f of ['freshOnly','soonOnly','movedOnly'])$('hub-'+f).setAttribute('aria-pressed',String(H[f]));
+    syncSportTabs();
     const sportRows=H.records.filter(r=>!C.started(r)&&(H.sport==='all'||r.sport===H.sport));
     const markets=[...new Map(sportRows.map(r=>[statKey(r),r.market.stat_label+(H.sport==='all'?' · '+SPORTS[r.sport]:'')])).entries()];
     $('hub-stat').innerHTML='<option value="all">All markets</option>'+markets.sort((a,b)=>a[1].localeCompare(b[1])).map(([id,name])=>`<option value="${esc(id)}">${esc(name)}</option>`).join('');
@@ -1086,7 +1105,7 @@ export function mount(C) {
   }
   function paintBoard() {
     if(!isOpen()||H.section!=='board') return;
-    if(!H.loading&&H.sport!=='all'&&!listedSports().includes(H.sport)){
+    if(!H.loading&&H.sport!=='all'&&R.boards[H.sport]?.at&&!R.boards[H.sport].error&&!isExtra(H.book)&&![...R.boards[H.sport].recs.values()].some(r=>!C.started(r))){
       Object.assign(H,{sport:'all',stat:'all',league:'all',game:'all',page:0});
       if(!H.detail&&!H.pending&&location.hash.includes('sport=')){
         const [prefix,query]=location.hash.split('?'),params=new URLSearchParams(query);
@@ -1361,7 +1380,7 @@ export function mount(C) {
         C.researchDoc(current).then(doc=>{if(seq!==H.detailSeq||H.detail!==id)return;H.detailDoc=doc;H.detailState='ready';H.detailReload=null;paintDetail();},
           ()=>{if(seq!==H.detailSeq||H.detail!==id)return;H.detailDoc=null;H.detailState='error';H.detailReload=null;paintDetail();});}
     }
-    H.loading=false; busyRefresh(false); paintBoard(); checkAlerts();
+    H.loading=false; busyRefresh(false); paintBoard(); refreshHints(); checkAlerts();
     if(isExtra(H.book))loadExtra();
     loadBookLines();
     if(edgeVisible())loadMarketEdge(sports);
@@ -3772,10 +3791,8 @@ export function mount(C) {
      due. The Refresh button still reads every on-screen sport at once (actions.refresh). */
   const POLL_MS={nba:120000,nfl:120000}, POLL_DEFAULT=60000;
   function pollDue(){
-    const active=visibleSports(), shown=listedSports(), now=Date.now();
-    return allowed().filter(s=>active.includes(s)
-      ? now-(H.polledAt[s]||0)>=(POLL_MS[s]||POLL_DEFAULT)-1500
-      : !shown.includes(s)&&!isExtra(H.book)&&now-(H.polledAt[s]||0)>=300000);
+    const active=visibleSports(), now=Date.now();refreshHints();
+    return active.filter(s=>now-(H.polledAt[s]||0)>=(POLL_MS[s]||POLL_DEFAULT)-1500);
   }
   function pollBoards(){if(!isOpen()||document.hidden||H.section!=='board')return;const due=pollDue();if(due.length)load(true,due);}
   setInterval(pollBoards,30000);

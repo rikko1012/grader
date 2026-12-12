@@ -89,6 +89,8 @@ def test_new_sport_board_and_card_match_the_existing_sports(browser, env, ns, mo
     fixture_board(ns, monkeypatch, tmp_path)
     c, page = open_board(browser, env, size, "wnba")
     try:
+        for sport in ("valorant", "cs2", "nba"):
+            page.locator(f'#hub-sports [data-id="{sport}"]').wait_for(timeout=10000)
         tabs = page.locator("#hub-sports").inner_text().upper()          # the redesign upper-cases tab labels
         assert "WNBA" in tabs and "VALORANT" in tabs and "MLB" not in tabs
         ids = tabs_clean(page)
@@ -146,14 +148,32 @@ def test_phone_sport_strip_never_overlaps_with_many_sports(browser, env, ns, mon
     if not new:
         monkeypatch.delenv(SW["wnba"])
         monkeypatch.delenv(SW["valorant"])
+    # This geometry test needs positive inventory for each extra tab; the empty
+    # soccer, tennis and Dota fixtures now correctly have no tabs by default.
+    import workspace_api
+    original = workspace_api.GET["sport-lines"]
+    def with_inventory(h, srv, q, *args):
+        if q.get("sport") in {"soccer", "tennis", "dota"}:
+            return h.send(200, {"sport": q["sport"], "books": ["underdog"]})
+        return original(h, srv, q, *args)
+    monkeypatch.setitem(workspace_api.GET, "sport-lines", with_inventory)
     c, page = open_board(browser, env, dict(PHONE, width=width), "wnba" if new else "cs2")
     try:
         if not new:
             # review 2026-12-11 (flag-off identity): every switch off, new sports remain disabled
             assert page.evaluate("document.documentElement.hasAttribute('data-new-sports')") is False
+        page.locator('#hub-sports [data-id="tennis"]').wait_for()
         ids = tabs_clean(page)
         assert {"soccer", "tennis", "dota"} <= set(ids) and (("wnba" in ids and "valorant" in ids) == new), ids
         shot(page, f"ns-tabs-{'new' if new else 'existing'}-{ui}-{width}")
+        # Give the synthetic last tab a real, nonempty response on selection too.
+        if not new:
+            def populated(route):
+                doc = route.fetch(url=route.request.url.split("?")[0]).json()
+                for row in doc["records"]:
+                    row["sport"] = last
+                route.fulfill(json=doc)
+            page.route("**/board?sport=" + ids[-1], populated)
         last = ids[-1] if ids[-1] != "all" else ids[-2]
         page.locator(f'[data-hub="sport"][data-id="{last}"]').click()
         page.wait_for_timeout(300)
@@ -177,7 +197,7 @@ def test_switches_off_show_no_new_sport_tab(browser, env, ns, monkeypatch, tmp_p
     page = c.new_page()
     try:
         page.goto(env.url + "/#/board")
-        page.locator("#hub-sports [data-hub=sport]").first.wait_for(timeout=20000)
+        page.locator("#hub-sports [data-id=cs2]").first.wait_for(timeout=20000)
         tabs = page.locator("#hub-sports").inner_text().upper().split()
         assert "CS2" in tabs
         for word in ("WNBA", "CBB", "CFB", "MLB", "NHL", "VALORANT", "COD"):
@@ -324,6 +344,23 @@ def test_slip_share_card_with_new_sport_legs(browser, env, ns, monkeypatch, tmp_
         assert not page.errors, page.errors
     finally:
         c.close()
+
+def test_sport_tabs_follow_selected_book(browser, env, ns, monkeypatch, tmp_path):
+    fixture_board(ns, monkeypatch, tmp_path)
+    c, page = open_board(browser, env, DESK, "wnba")
+    try:
+        page.locator('#hub-sports [data-id="all"]').click()
+        for book, present, absent in (("prizepicks", "wnba", "valorant"), ("underdog", "valorant", "wnba")):
+            page.locator(f'#hub-platform [data-id="{book}"]').click()
+            page.locator(f'#hub-sports [data-id="{present}"]').wait_for(timeout=10000)
+            page.locator(f'#hub-sports [data-id="{absent}"]').wait_for(state="detached", timeout=10000)
+        page.locator('#hub-platform [data-id="all"]').click()
+        for sport in ("wnba", "valorant"):
+            page.locator(f'#hub-sports [data-id="{sport}"]').wait_for(timeout=10000)
+        assert not page.errors
+    finally:
+        c.close()
+
 
 def test_empty_sport_drops_and_returns_with_lines(browser, env, ns, monkeypatch, tmp_path):
     fixture_board(ns, monkeypatch, tmp_path)
