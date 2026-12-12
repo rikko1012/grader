@@ -422,3 +422,51 @@ def test_empty_sport_drops_and_returns_with_lines(browser, env, ns, monkeypatch,
         assert not page.errors
     finally:
         c.close()
+
+
+@pytest.mark.parametrize("size", [PHONE, DESK], ids=["390", "1440"])
+def test_all_lines_board_with_no_forecast_and_model_estimate_rows(browser, env, ns, monkeypatch, tmp_path, size):
+    """ns-all-lines-1212: every fresh offer is on the board. An offer with no forecast reads "No forecast" / "Stat not graded"
+    (main's ungraded wording), a no-letter forecast reads its side and chance with "Model estimate", a lettered one its letter;
+    the cards of each open with no page error and no status words."""
+    art = S.artifact(tmp_path)
+    lettered = offer(oid="w1", player="Jordan Avery-Holloway")
+    estimate = offer(oid="w2", stat="rebounds", line=6.5, player="Sam Reyes", team="CCC", opponent="DDD", teams=["CCC", "DDD"],
+                     match="CCC @ DDD")
+    bare = offer(oid="w3", stat="assists", line=4.5, player="Riley Moreno-Castellanos")
+    other = offer(oid="w4", stat="fantasy_score", label="Fantasy Score", line=30.5, player="Avery Kim")
+    S.offers_file(ns.root, "wnba", [lettered, estimate, bare, other])
+    S.put(ns.root, S.receipt(lettered, p_over=0.72, inputs_hash="h-w1"))
+    S.put(ns.root, S.receipt(estimate, p_over=0.31, inputs_hash="h-w2"))
+    monkeypatch.setenv(S.nsp.ARTIFACT_ENV, str(art))
+    monkeypatch.setenv(S.member.SNAPSHOT_ENV, "1")
+    assert S.member.run(ns.root, sports=["wnba"])["sports"]["wnba"]["rows"] == 4
+    monkeypatch.setenv(SW["wnba"], "1")
+    c, page = open_board(browser, env, size, "wnba")
+    try:
+        table = page.locator("#hub-table")
+        for name in ("Jordan Avery-Holloway", "Sam Reyes", "Riley Moreno-Castellanos", "Avery Kim"):
+            table.locator("tr[data-record]").filter(has_text=name).first.wait_for(timeout=10000)
+        row = lambda name: table.locator("tr[data-record]").filter(has_text=name).first.inner_text()
+        assert "no forecast" in row("Riley Moreno-Castellanos").casefold() and "%" not in row("Riley Moreno-Castellanos")
+        assert "stat not graded" in row("Avery Kim").casefold()
+        est = row("Sam Reyes")
+        assert "model estimate" in est.casefold() and "69.0%" in est and "under" in est.casefold() and "lean" not in est.casefold()
+        text = table.inner_text()
+        assert not BAD.search(text), BAD.search(text).group(0)
+        no_h_scroll(page)
+        shot(page, f"ns-all-lines-board-{size['width']}")
+        for name, want in (("Riley Moreno-Castellanos", "no forecast"), ("Sam Reyes", "model estimate")):
+            table.locator("tr[data-record]").filter(has_text=name).locator(".h-player").first.click()
+            page.locator("#hub-card-title").wait_for(timeout=10000)
+            page.wait_for_function("!document.querySelector('#hub-card .h-detail-loading')||!/Loading/.test(document.querySelector('#hub-card .h-detail-loading').textContent)", timeout=10000)
+            card = clean(page.locator("#hub-card").inner_text())
+            assert name.casefold() in card.casefold() and want in card.casefold() and not BAD.search(card), card[:500]
+            assert "view only." in card.casefold()
+            no_h_scroll(page)
+            shot(page, f"ns-all-lines-card-{name.split()[0].lower()}-{size['width']}")
+            page.keyboard.press("Escape")
+            page.wait_for_timeout(200)
+        assert not page.errors, page.errors
+    finally:
+        c.close()

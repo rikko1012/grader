@@ -18,7 +18,14 @@ THE SNAPSHOT (<root>/<sport>/member-snapshot.json, written atomically: temp file
   Built ONLY by the background job from (a) the sport's current offer snapshots (offers.json, underdog-offers.json; file and
   per-offer quote at most QUOTE_MAX_AGE_S old, start in the future) and (b) the shadow forecast receipts
   (forecast-receipts.db, written by sports.new_sports.shadow). A request never builds, fits or forecasts: it reads this file.
-  One row per offer that joins EXACTLY one ok forecast receipt of the current model:
+  ns-all-lines-1212 (owner 2026-12-12 "we should have all lines for all sports"): EVERY fresh offer that passes the offer checks
+  below (sport, platform, member variant, sides, offer id + revision, sport-prefixed provider event / player ids, start in the
+  future, quote at most QUOTE_MAX_AGE_S old, no duplicate_conflict) is a row. A row that joins no forecast (no receipt, a refusal,
+  another model, a stale forecast or history source) is an UNJOINED row: offer + quote ages + "no_forecast" (the coverage code,
+  coverage() below: "stat_not_graded" / "line_not_graded" when the model never covers this stat / period, else "no_forecast") and
+  NO forecast, identity, join or policy block - no chance, no letter, no stake, never a slip leg (validate answers "withheld").
+  An offer the time budget never examined is left off (counted): "no forecast" would not be a fact for it.
+  A JOINED row (every field below exactly as before) is an offer that joins EXACTLY one ok forecast receipt of the current model:
     sport, platform, offer id, stat, scope, line, start, offer revision, variant, offered sides (with payouts), provider
     event / player ids  ==  the receipt's quote;  receipt version / ARTIFACT_SHA256 == sports.new_sports.forecast's;
     observed + prospective + wall clock;  settle.identity_problem(offer, receipt identity) is None (the proof is bound to this
@@ -28,7 +35,8 @@ THE SNAPSHOT (<root>/<sport>/member-snapshot.json, written atomically: temp file
   Each row carries the join: offer revision, identity proof (sha256 + source event / player ids), forecast receipt id,
   model version, ARTIFACT_SHA256, protocol id + sha256, quote observed_at + age + fresh, forecast_confirmed_at + age,
   source_checked_at + age, evaluated_at and expires_at (the first of: start, quote + QUOTE_MAX_AGE_S, forecast confirmation
-  + FORECAST_MAX_AGE_S, source success + SOURCE_MAX_AGE_S). Bounded: MAX_ROWS rows (soonest start first) and MAX_BYTES.
+  + FORECAST_MAX_AGE_S, source success + SOURCE_MAX_AGE_S). Bounded: MAX_ROWS rows and MAX_BYTES - joined rows are kept
+  first, then the soonest start (unjoined rows leave before any joined row); the kept rows are written soonest start first.
   Research history is the receipt's OWN inputs (the exact-stat values the forecast used; esports: one value per series over
   the scoped maps, only series where every scoped map is present - missing is never zero). No history store is read.
 
@@ -75,8 +83,8 @@ SWITCH_PREFIX = "SCOUT_NEWSPORT_MEMBER_"
 SNAPSHOT_NAME = "member-snapshot.json"
 SNAPSHOT_MAX_AGE_S = 180            # the job runs every 60 s; older than this the board is unavailable (never a stale board)
 QUOTE_MAX_AGE_S = 300               # an offer file / quote older than this is not on the board; also each row's expiry
-# Each source is age-checked from its OWN timestamp, independently (review 2026-12-11). Any one stale or unknown -> no row:
-# no letter, no stake, no slip (missing is never zero, never "fresh").
+# Each source is age-checked from its OWN timestamp, independently (review 2026-12-11). Any one stale or unknown -> no joined row
+# (a stale forecast or source: the offer shows unjoined - no chance, letter, stake or slip; a stale quote: no row at all).
 #   quote     the offer's observed_at and its file's built_at              <= QUOTE_MAX_AGE_S (above)
 #   forecast  the forecast's last confirmation: max(receipt forecast_at, shadow ledger capture_attempts.last_attempt of this
 #             exact offer key + quote hash). The shadow re-forecasts an unchanged quote at most every shadow.RECAPTURE_MIN_S
@@ -395,6 +403,39 @@ def model_side(p_over, p_under):
     return "over" if p_over > p_under else "under" if p_under > p_over else None
 
 
+OFFER_KEYS = ("sport", "platform", "offer_id", "event_id", "player_id", "player", "role", "team", "team_name", "teams", "opponent",
+              "match", "stat", "label", "scope", "line", "variant", "start", "sides", "revision", "observed_at")
+
+
+def coverage(sport, stat, scope):
+    """Why a line with no forecast has none, from the model's own fixed tables (never a guess): "stat_not_graded" when the model
+    does not cover this stat (research.MARKETS, forecast.UNSUPPORTED / MISSING_EXPOSURE / exposure_field), "line_not_graded"
+    for a period it never models, else "no_forecast". CoD is judged under Search & Destroy (the mode every CoD stat is modelled
+    in), so a stat modelled in one mode is never called not graded."""
+    from . import forecast
+    from .research import MARKETS
+    if stat not in MARKETS.get(sport, {}):
+        return "stat_not_graded"
+    try:
+        scoped = positions(scope)
+    except ValueError:
+        return "line_not_graded"
+    if (scoped is not None) != (sport in ("valorant", "cod")):
+        return "line_not_graded"
+    kind, _ = forecast.exposure_field(sport, stat, forecast.SND if sport == "cod" else None)
+    return "stat_not_graded" if kind in ("distribution_unsupported", "missing_exposure") else "no_forecast"
+
+
+def _bare_row(sport, rid, o, now):
+    """An unjoined row: the offer and its quote ages only (no forecast, identity, join or policy). Never a chance or a leg."""
+    seen = _instant(o["observed_at"])
+    return {"row_id": rid, "offer": {k: o.get(k) for k in OFFER_KEYS},
+            "no_forecast": coverage(sport, o.get("stat"), o.get("scope")),
+            "quote": {"observed_at": o["observed_at"], "age_s": round((now - seen).total_seconds(), 1), "fresh": True,
+                      "evaluated_at": _iso(now),
+                      "expires_at": _iso(min(_instant(o["start"]), seen + timedelta(seconds=QUOTE_MAX_AGE_S)))}}
+
+
 def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_BYTES, budget_s=BUDGET_S, clock=time.monotonic):
     """-> the snapshot doc of one sport (not written). Pure read of the offer files and the forecast receipts."""
     if sport not in NEW_SPORTS:
@@ -425,20 +466,18 @@ def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_B
         keep.append((p, o))
     offers = keep
     offers.sort(key=lambda po: (str(po[1]["start"]), str(po[1]["platform"]), str(po[1]["offer_id"])))
-    rows, seen = [], set()
+    rows, bare, seen = [], [], set()
     fpath, lpath = root / forecast.DB_NAME, root / LEDGER_DB
     src = source_success(root, sport)
     src_age = (now.timestamp() - src) if src is not None else None
-    if src_age is None or not 0 <= src_age <= SOURCE_MAX_AGE_S:
-        # the history source is stale or unknown: every forecast of this sport rests on it - no row at all
+    src_ok = src_age is not None and 0 <= src_age <= SOURCE_MAX_AGE_S
+    if not src_ok:
+        # the history source is stale or unknown: every forecast of this sport rests on it - no forecast joins (the offers
+        # themselves are still rows, unjoined: no chance, no letter, no leg)
         count("source_unknown" if src is None else "source_stale", len(offers))
-        offers = []
-    if len(offers) > max_rows:
-        count("over_row_cap", len(offers) - max_rows)
-        offers = offers[:max_rows]
-    con = _ro(fpath) if fpath.exists() and offers else None
+    con = _ro(fpath) if fpath.exists() and offers and src_ok else None
     ledger = None
-    if lpath.exists() and offers:
+    if lpath.exists() and offers and src_ok:
         try:
             ledger = _ro(lpath)
         except sqlite3.Error:
@@ -453,8 +492,21 @@ def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_B
                 count("duplicate_offer")
                 continue
             seen.add(rid)
+
+            def unjoined():
+                # the member key of a row with no identity proof is this sport's provider event / player ids; a line must be a number
+                if not all(str(o.get(k) or "").startswith(sport + ":") for k in ("event_id", "player_id")):
+                    count("unjoined_ids_missing")
+                elif not _num(number(o.get("line"))):
+                    count("unjoined_line_missing")
+                else:
+                    bare.append(_bare_row(sport, rid, o, now))
+            if not src_ok:
+                unjoined()
+                continue
             if con is None:
                 count("no_forecast_receipts")
+                unjoined()
                 continue
             chosen, why = None, "no_forecast"
             for fid, payload in _receipts_for(con, sport, platform, o["offer_id"]):
@@ -477,17 +529,20 @@ def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_B
                 break
             if chosen is None:
                 count(why)
+                unjoined()
                 continue
             fid, r = chosen
             confirmed = confirmed_at(ledger, o, r)
             f_age = (now - confirmed).total_seconds()
             if not 0 <= f_age <= FORECAST_MAX_AGE_S:
                 count("forecast_stale")
+                unjoined()
                 continue
             line = number(o["line"])
             pol = _policy(sport, o, r, env)
             if pol is None:
                 count("probabilities_invalid")
+                unjoined()
                 continue
             games, windows = history_of(r, line)
             ident = r["identity"]
@@ -527,6 +582,11 @@ def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_B
             con.close()
         if ledger is not None:
             ledger.close()
+    # bounds: joined rows first, then the soonest start (both lists are already in start order); unjoined rows leave first
+    rows.extend(bare)
+    if len(rows) > max_rows:
+        count("over_row_cap", len(rows) - max_rows)
+        del rows[max_rows:]
     doc = {"schema": SCHEMA, "version": VERSION, "sport": sport, "built_at": _iso(now),
            "expires_at": _iso(now + timedelta(seconds=SNAPSHOT_MAX_AGE_S)),
            "model": {"version": forecast.VERSION, "artifact_sha256": forecast.ARTIFACT_SHA256},
@@ -534,11 +594,13 @@ def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_B
            "source": {"last_success": _iso(datetime.fromtimestamp(src, timezone.utc)) if src is not None else None,
                       "age_s": round(src_age, 1) if src_age is not None else None, "max_age_s": SOURCE_MAX_AGE_S},
            "counts": counts, "rows": rows}
-    while rows and len(_canon(doc).encode()) > max_bytes:        # bounded bytes: the latest starts leave first, counted
+    while rows and len(_canon(doc).encode()) > max_bytes:        # bounded bytes: unjoined, then the latest starts leave first
         drop = max(1, len(rows) // 10)
         del rows[-drop:]
         count("over_byte_cap", drop)
+    rows.sort(key=lambda r: (str(r["offer"]["start"]), str(r["offer"]["platform"]), str(r["offer"]["offer_id"])))
     counts["rows"] = len(rows)
+    counts["rows_joined"] = sum(1 for r in rows if "forecast" in r)
     return doc
 
 
@@ -730,6 +792,8 @@ def validate(root, sport, q, env=None, now=None):
     row = _find(doc, rid)
     if row is None or (row.get("offer") or {}).get("sport") != sport:
         return 200, {"ok": False, "problems": ["gone"], "current": None}
+    if "forecast" not in row:
+        return 200, _validate_bare(row, q, side, now)
     o, j = row["offer"], row["join"]
     problems = []
     if _instant(o["start"]) <= now:
@@ -769,6 +833,40 @@ def validate(root, sport, q, env=None, now=None):
                              "sides": sorted(o.get("sides") or {}), "forecast_id": row["forecast"]["id"],
                              "letter": pol["letter"] if pol else None, "slip_ok": bool(pol and pol["slip_ok"]),
                              "chosen_side": pol["chosen_side"] if pol else None, "expires_at": j["expires_at"]}}
+
+
+def _validate_bare(row, q, side, now):
+    """An unjoined row is never a leg: always "withheld", plus every offer-side problem it has (same codes as a joined row)."""
+    o, qt = row.get("offer") or {}, row.get("quote") or {}
+    problems = []
+    try:
+        if _instant(o["start"]) <= now:
+            problems.append("started")
+    except (KeyError, TypeError, ValueError):
+        problems.append("started")
+    try:
+        if _instant(qt["expires_at"]) <= now:
+            problems.append("expired")
+        age = (now - _instant(qt["observed_at"])).total_seconds()
+    except (KeyError, TypeError, ValueError):
+        age = None
+    if age is None or not 0 <= age <= QUOTE_MAX_AGE_S:
+        problems.append("stale")
+    try:
+        line = float(q.get("line"))
+    except (TypeError, ValueError):
+        line = None
+    if q.get("rev") != o.get("revision") or line is None or not _num(o.get("line")) or line != float(o["line"]):
+        problems.append("moved")
+    if side not in (o.get("sides") or {}):
+        problems.append("side")
+    if (q.get("variant") not in (None, "") and q.get("variant") != o.get("variant")) or o.get("variant") not in VARIANTS:
+        problems.append("variant")
+    problems.append("withheld")
+    return {"ok": False, "problems": problems,
+            "current": {"row_id": row.get("row_id"), "rev": o.get("revision"), "line": o.get("line"), "variant": o.get("variant"),
+                        "sides": sorted(o.get("sides") or {}), "forecast_id": None, "letter": None, "slip_ok": False,
+                        "chosen_side": None, "expires_at": qt.get("expires_at")}}
 
 
 def _forecast_by_id(path, fid):

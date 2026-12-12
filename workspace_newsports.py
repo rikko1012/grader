@@ -13,6 +13,11 @@ for that row's exact cohort, and this side only ever REMOVES them (structural ch
 ages). A slip leg is re-validated on the sports service (/api/sports/newsports/validate) against the current snapshot and policy;
 a failed read refuses the leg (fail closed). Tracked legs settle from the sports service's append-only settlement receipts
 (/api/sports/newsports/settle), also after a switch goes off.
+
+ns-all-lines-1212 (owner 2026-12-12): every fresh offer of a switched-on sport is a row. An offer the snapshot could not join to a
+forecast reads as main's ungraded rows ("No forecast" / "Stat not graded" / "Line not graded", workspace_sports.no_forecast): no
+chance, view only. A joined row the policy gives no letter shows the model's own side and chances as soccer / tennis "Model
+estimate" rows do (_estimate); letters, stakes and slips stay the policy's alone.
 """
 import hashlib
 import json
@@ -23,6 +28,7 @@ import time
 from datetime import datetime, timezone
 
 import offer_sides
+import units_all
 import workspace_sports as remote
 
 NEW_SPORTS = ("wnba", "cbb", "cfb", "mlb", "nhl", "valorant", "cod")
@@ -44,6 +50,10 @@ VARIANTS = ("standard",)
 _FID_RE = re.compile(r"^nsf-[0-9a-f]{32}$")
 _RID_RE = re.compile(r"^n-[0-9a-f]{24}$")
 FULL = {"full_game": "Full game"}
+# ns-all-lines-1212: an unjoined row's coverage code (sports/new_sports/member.coverage) -> the pipeline text main's
+# workspace_sports.no_forecast reads ("Stat not graded" / "Line not graded" / "No forecast")
+NO_FORECAST = {"no_forecast": "", "stat_not_graded": "Market not supported", "line_not_graded": "Line not modelled"}
+DISPLAY_MIN, DISPLAY_MAX = 0.001, 0.999   # = gradecore.dota_policy.DISPLAY_MIN / DISPLAY_MAX (pinned by a test)
 _SNAP = {}
 
 
@@ -86,8 +96,38 @@ def period_label(scope):
     return str(scope)
 
 
+def _bare_problem(row, sport, now):
+    """ns-all-lines-1212: the same structural checks for an UNJOINED row (an offer with no forecast): sport, row id, provider ids,
+    platform / variant, sides, start in the future, quote age, line. It never carries a chance, a letter or a leg."""
+    try:
+        o, qt = row["offer"], row["quote"]
+        if o["sport"] != sport or not str(o["event_id"]).startswith(sport + ":") or not str(o["player_id"]).startswith(sport + ":"):
+            return "cross_sport"
+        if not _RID_RE.match(row["row_id"]) or row["row_id"] != "n-" + hashlib.sha256(
+                f"{sport}|{o['platform']}|{o['offer_id']}".encode()).hexdigest()[:24]:
+            return "row_id"
+        if o["platform"] not in remote.PICKEM or o["variant"] not in VARIANTS:
+            return "variant"
+        sides = o["sides"]
+        if not isinstance(sides, dict) or not sides or any(s not in ("over", "under") for s in sides):
+            return "sides"
+        if not isinstance(o["revision"], str) or not o["revision"] or row.get("no_forecast") not in NO_FORECAST:
+            return "malformed"
+        start, seen, exp = _ts(o["start"]), _ts(o["observed_at"]), _ts(qt["expires_at"])
+        if start is None or seen is None or exp is None or start <= now or exp <= now or not 0 <= now - seen <= QUOTE_MAX_AGE_S:
+            return "expired"
+        if not _num(o["line"]):
+            return "line"
+    except (KeyError, TypeError):
+        return "malformed"
+    return None
+
+
 def _row_problem(row, sport, now):
-    """None when a snapshot row is structurally this sport's current, fresh, joined row; else why it is left off."""
+    """None when a snapshot row is structurally this sport's current, fresh row (joined, or an unjoined offer); else why it is
+    left off."""
+    if isinstance(row, dict) and "forecast" not in row and "quote" in row:
+        return _bare_problem(row, sport, now)
     try:
         o, f, j, pol, ident = row["offer"], row["forecast"], row["join"], row["policy"], row["identity"]
         if o["sport"] != sport or not str(ident["event_id"]).startswith(sport + ":") \
@@ -140,7 +180,74 @@ def _graded(row):
     return pol["letter"], float(pol["stake_units"]), side, float(pol["chosen_p"])
 
 
+def shown_chance(p):
+    """The chance a member sees (0.1% .. 99.9%, = gradecore.dota_policy.display_chance, pinned by a test). Display only."""
+    return min(DISPLAY_MAX, max(DISPLAY_MIN, float(p)))
+
+
+def _bare_record(row, sport):
+    """ns-all-lines-1212: an offer with no forecast, worded as main's ungraded rows (workspace_sports.no_forecast): "No forecast"
+    / "Stat not graded" / "Line not graded". No projection, no chance, no letter, no stake, view only."""
+    o = row["offer"]
+    stat_label = o.get("label") or o["stat"].replace("_", " ").title()
+    reason, short = remote.no_forecast(NO_FORECAST[row["no_forecast"]], stat_label)
+
+    def side(name):
+        v = (o.get("sides") or {}).get(name)
+        return {"offered": v is not None, "payout": (v or {}).get("multiplier"), "price": None}
+    return {"sport": sport,
+            "key": "|".join([o["event_id"], o["player_id"], o["stat"], o["scope"], str(o["line"])]),
+            "event": {"id": o["event_id"], "id_kind": "provider", "label": o.get("match") or " vs ".join(
+                          v for v in (o.get("team"), o.get("opponent")) if v),
+                      "teams": [v for v in (o.get("team"), o.get("opponent")) if v],
+                      "competition": LABEL[sport], "competition_label": LABEL[sport], "best_of": None,
+                      "start_utc": o["start"], "lock_utc": o["start"], "status": "scheduled"},
+            "player": {"id": o["player_id"], "key": o["player_id"], "name": o.get("player") or "",
+                       "team": o.get("team") or "", "opponent": o.get("opponent") or "", "role": o.get("role") or ""},
+            "market": {"stat": o["stat"], "stat_label": stat_label, "period": o["scope"], "period_label": period_label(o["scope"]),
+                       "line_type": "standard"},
+            "offer": {"platform": o["platform"], "platform_label": remote.LABEL.get(o["platform"], o["platform"]),
+                      "offer_id": row["row_id"], "revision": o["revision"], "revision_kind": "exact", "line": o["line"],
+                      "seen_at": o["observed_at"], "over": side("over"), "under": side("under"),
+                      "moved_from": None, "moved_at": None},
+            "scout": {"side": None, "read_rev": "no-forecast", "p_side": None, "p_over": None, "p_under": None, "p_push": None,
+                      "projection": None, "range80": None, "grade": None, "units": None, "stake_reason": None,
+                      "model_version": None, "forecast_at": None,
+                      "hold": {"short": short, "reason": reason},
+                      "validation": {"kind": "no_forecast", "label": short, "detail": reason}},
+            # no tallies (main's _tally(None)): this offer has no saved game log, never a "0 of 0"
+            "history": {"l5": None, "l10": None, "l20": None, "avg": None, "recent": None, "scope": o["scope"],
+                        "scope_label": period_label(o["scope"])},
+            "market_chance": None, "state": {"kind": "ok", "reason": None}, "research_only": True, "slip_ok": False}
+
+
+def _estimate(rec, f, sides):
+    """ns-all-lines-1212 (owner 2026-12-12 "grading logic connected for model estimates"): a joined row the policy gave no letter
+    shows the model's own side and chances, as soccer / tennis "Model estimate" rows do (workspace_expansion._record): the model's
+    side = the larger of its two chances (a tie = no side), p_side its chance, p_over / p_under conditional on a non-push result,
+    shown 0.1% .. 99.9%. No letter, no Lean, no stake, never a slip leg. When the model's side is not offered (a one-sided line,
+    os-3 model_side_not_offered) there is no side: offer_sides.apply adds "Model: Under 70.0% · only Over offered". ecw-1: a line
+    the expansion ratio guard would hold (EXPANSION_RATIO_GUARD=1, default OFF) shows no chance, with the same fact."""
+    decided = 1 - f["p_push"]
+    po, pu = f["p_over"] / decided, f["p_under"] / decided
+    ms = "over" if po > pu else "under" if pu > po else None
+    side = ms if ms in sides else None
+    sc = rec["scout"]
+    sc.update(side=side, p_side=shown_chance(po if side == "over" else pu) if side else None,
+              p_over=shown_chance(po), p_under=shown_chance(pu), p_push=f["p_push"])
+    offer_sides.apply(rec)
+    if side and units_all.ratio_guard_on() and units_all.expansion_chance_withhold_on():
+        import workspace_expansion as wx
+        held = {"side": side, "p_side": po if side == "over" else pu, "projection": f.get("projection"),
+                "line": rec["offer"]["line"]}
+        if wx.ratio_extreme(held):
+            wx.withhold_record(rec, wx.hold_of("ratio", held, rec["sport"]))
+    return rec
+
+
 def _record(row, sport):
+    if "forecast" not in row:
+        return _bare_record(row, sport)
     o, f, h = row["offer"], row["forecast"], row.get("history") or {}
     ident = row["identity"]
     g = _graded(row)
@@ -183,6 +290,8 @@ def _record(row, sport):
         rec["scout"].update(side=s, p_side=p, grade=letter, units=stake, stake_reason=f"Stake {stake:g}U", hold=None,
                             p_over=f["p_over"] / decided, p_under=f["p_under"] / decided, p_push=f["p_push"])
         rec["slip_ok"] = True
+    else:
+        _estimate(rec, f, o.get("sides") or {})
     return rec
 
 
@@ -212,7 +321,9 @@ def _build(srv, sport):
                  "error": None if v.get("state") == "ok" else "Source unavailable"}
              for p, v in (doc.get("feeds") or {}).items() if p in remote.PICKEM and isinstance(v, dict)}
     body = json.dumps({"sport": sport, "records": records, "feeds": feeds,
-                       "coverage": {"current_offers": len(records), "with_history": len(records), "pending_history": 0,
+                       "coverage": {"current_offers": len(records),
+                                    "with_history": sum(1 for x in index.values() if "forecast" in x["row"]),
+                                    "pending_history": 0,
                                     "history_at": doc.get("built_at")},
                        "platforms": {k: {"label": v, "kind": "pickem"} for k, v in remote.LABEL.items()}},
                       separators=(",", ":")).encode()
@@ -249,6 +360,18 @@ def line_doc(srv, sport, book, rid):
     if not x or _row_problem(x["row"], sport, time.time()):
         return 404, {"error": "offer_unavailable"}
     r, row = x["rec"], x["row"]
+    if "forecast" not in row:
+        # an unjoined offer: the line and why there is no forecast; no history the model read, no chance
+        context = [{"label": "History period", "value": period_label(row["offer"]["scope"]), "group": "Game log"}]
+        if r["player"]["role"]:
+            context.append({"label": "Role", "value": r["player"]["role"], "group": "Player"})
+        return 200, {"record": r, "forecast": None,
+                     "history": {"series": [], "tally": r["history"]["l10"], "avg": None, "scope": row["offer"]["scope"]},
+                     "context": {"rows": context}, "books": [{**r["offer"], "row_id": r["offer"]["offer_id"], "key": r["key"],
+                                                               "line_type": r["market"]["line_type"], "scout_side": None,
+                                                               "p_side": None, "grade": None}],
+                     "market_books": {"same": [], "other": []}, "h2h": None,
+                     "market": {"available": False, "reason": "No verified price for this exact player market."}}
     f, h = row["forecast"], row.get("history") or {}
     games = [{"date": str(g.get("start") or "")[:10], "value": g.get("value"), "opponent": "",
               "source": str(g.get("event_id") or "").split(":")[1] if str(g.get("event_id") or "").count(":") >= 2 else ""}
@@ -271,7 +394,8 @@ def line_doc(srv, sport, book, rid):
     sc = r["scout"]
     fc = {"id": f["id"], "made_at": f["forecast_at"], "model_version": f["version"], "sample": f.get("sample") or 0,
           "side": sc["side"], "line": row["offer"]["line"], "projection": f.get("projection"), "grade": sc["grade"],
-          **({"p_side": sc["p_side"]} if sc["grade"] else {})}
+          # the card prints a chance exactly where the board shows one (a lettered row, or a model estimate on the model's side)
+          **({"p_side": sc["p_side"]} if sc["p_side"] is not None else {})}
     doc = {"record": r, "forecast": fc,
            "history": {"series": games, "tally": r["history"]["l10"], "avg": r["history"]["avg"], "scope": row["offer"]["scope"]},
            "context": {"rows": context}, "books": books, "market_books": {"same": [], "other": []}, "h2h": None,
@@ -346,7 +470,7 @@ def check_leg(srv, leg, sport, now):
     team = slip_team(r)
     return {"ok": not problems, "problems": problems,
             "current": {"row_id": o["offer_id"], "line": o["line"], "rev": o["revision"], "read_rev": sc.get("read_rev"),
-                        "scout_side": sc.get("side"), "p_side": sc.get("p_side"), "forecast_id": row["forecast"]["id"],
+                        "scout_side": sc.get("side"), "p_side": sc.get("p_side"), "forecast_id": (row.get("forecast") or {}).get("id"),
                         "forecast_at": sc.get("forecast_at"), "model_version": sc.get("model_version"),
                         "start_utc": r["event"].get("start_utc"), "lock_utc": r["event"].get("lock_utc")},
             "_x": x,

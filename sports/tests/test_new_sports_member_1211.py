@@ -161,6 +161,19 @@ def snap(root, sport):
     return json.loads((root / sport / member.SNAPSHOT_NAME).read_text(encoding="utf-8"))
 
 
+def joined(doc):
+    """The rows that joined a forecast (ns-all-lines-1212: every other fresh offer is an unjoined row)."""
+    return [r for r in doc["rows"] if "forecast" in r]
+
+
+def unjoined(doc, n, code="no_forecast"):
+    """Exactly n rows, every one an unjoined offer: no forecast, identity, join or policy block - no chance, letter or leg."""
+    rows = doc["rows"]
+    assert len(rows) == n and all(set(r) == {"row_id", "offer", "no_forecast", "quote"} and r["no_forecast"] == code
+                                  for r in rows), rows
+    return True
+
+
 # ---------------------------------------------------------------- switches / job
 
 def test_snapshot_switch_off_writes_nothing(tmp_path):
@@ -238,7 +251,8 @@ def test_changed_offer_never_joins_an_older_forecast(tmp_path, change, reason):
     put(tmp_path, receipt(o))
     offers_file(tmp_path, "wnba", [dict(o, **change)])
     doc = member.build(tmp_path, "wnba", env={})
-    assert doc["rows"] == [] and doc["counts"].get(reason) == 1, doc["counts"]
+    assert joined(doc) == [] and doc["counts"].get(reason) == 1, doc["counts"]
+    assert unjoined(doc, 0 if reason == "variant_not_member" else 1)       # the offer itself still shows, never the old forecast
 
 
 def test_cross_sport_offer_and_mixed_identity_are_rejected(tmp_path):
@@ -246,12 +260,12 @@ def test_cross_sport_offer_and_mixed_identity_are_rejected(tmp_path):
     offers_file(tmp_path, "mlb", [w], raw_sport="mlb")                    # a WNBA row inside the MLB file
     put(tmp_path, receipt(w))
     doc = member.build(tmp_path, "mlb", env={})
-    assert doc["rows"] == [] and doc["counts"] == {"cross_sport_offer": 1, "rows": 0}
+    assert doc["rows"] == [] and doc["counts"] == {"cross_sport_offer": 1, "rows": 0, "rows_joined": 0}
     m = offer("mlb", "m1", stat="hits", line=1.5)
     offers_file(tmp_path, "mlb", [m])
     put(tmp_path, receipt(m, ident=proof(m, sport="wnba")))               # an MLB offer with a WNBA identity proof
     doc = member.build(tmp_path, "mlb", env={})
-    assert doc["rows"] == [] and doc["counts"].get("identity_not_bound") == 1, doc["counts"]
+    assert joined(doc) == [] and unjoined(doc, 1) and doc["counts"].get("identity_not_bound") == 1, doc["counts"]
     # a whole snapshot file of the wrong sport is never read as this sport
     offers_file(tmp_path, "nhl", [offer("nhl", "h1", stat="shots_on_goal", line=2.5)], raw_sport="wnba")
     assert member.build(tmp_path, "nhl", env={})["feeds"]["prizepicks"]["state"] == "failed"
@@ -268,9 +282,9 @@ def test_receipt_must_be_this_model_wall_clock_and_ok(tmp_path):
     put(tmp_path, receipt(o, clock="supplied", inputs_hash="h2"))
     put(tmp_path, receipt(o, outcome_probs={"over": 0.9, "under": 0.3, "push": 0.0}, inputs_hash="h3"))
     doc = member.build(tmp_path, "wnba", env={})
-    assert doc["rows"] == []
+    assert joined(doc) == [] and unjoined(doc, 1)
     assert put(tmp_path, receipt(o, inputs_hash="h4"))
-    assert len(member.build(tmp_path, "wnba", env={})["rows"]) == 1
+    assert len(joined(member.build(tmp_path, "wnba", env={}))) == 1
 
 
 def test_over_only_valorant_stays_over_only(tmp_path, monkeypatch):
@@ -581,9 +595,9 @@ def test_stale_forecast_is_off_the_board_unless_the_shadow_reconfirmed_it(tmp_pa
     r = receipt(o, forecast_at=iso(old), captured_at=iso(old))
     put(tmp_path, r)
     doc = member.build(tmp_path, "wnba", env={}, now=iso(NOW))
-    assert doc["rows"] == [] and doc["counts"].get("forecast_stale") == 1, doc["counts"]
+    assert joined(doc) == [] and unjoined(doc, 1) and doc["counts"].get("forecast_stale") == 1, doc["counts"]
     ledger_attempt(tmp_path, dict(o, line=15.5), r, NOW - timedelta(minutes=10))     # another line's attempt never confirms it
-    assert member.build(tmp_path, "wnba", env={}, now=iso(NOW))["rows"] == []
+    assert joined(member.build(tmp_path, "wnba", env={}, now=iso(NOW))) == []
     ledger_attempt(tmp_path, o, r, NOW - timedelta(minutes=10))                    # re-forecast 10 min ago: same quote, same result
     doc = member.build(tmp_path, "wnba", env={}, now=iso(NOW))
     j = doc["rows"][0]["join"]
@@ -592,7 +606,7 @@ def test_stale_forecast_is_off_the_board_unless_the_shadow_reconfirmed_it(tmp_pa
 
 
 @pytest.mark.parametrize("state", ["never", "stale", "no_db"])
-def test_stale_or_unknown_history_source_gives_no_row(tmp_path, state):
+def test_stale_or_unknown_history_source_gives_no_forecast(tmp_path, state):
     o = offer()
     offers_file(tmp_path, "wnba", [o], source=(state != "no_db"))
     put(tmp_path, receipt(o, p_over=0.72))
@@ -602,7 +616,7 @@ def test_stale_or_unknown_history_source_gives_no_row(tmp_path, state):
         source_ok(tmp_path, "wnba", at=NOW - timedelta(seconds=member.SOURCE_MAX_AGE_S + 60))
     art = artifact(tmp_path)
     doc = member.build(tmp_path, "wnba", env=on("wnba", art=art), now=iso(NOW))
-    assert doc["rows"] == [], doc["rows"]
+    assert joined(doc) == [] and unjoined(doc, 1), doc["rows"]          # the offer shows; no forecast rests on a stale source
     assert doc["counts"].get("source_stale" if state == "stale" else "source_unknown") == 1, doc["counts"]
     source_ok(tmp_path, "wnba")
     doc = member.build(tmp_path, "wnba", env=on("wnba", art=art), now=iso(NOW))
@@ -638,14 +652,14 @@ def test_a_later_refusal_of_the_same_quote_withholds_the_older_ok_forecast(tmp_p
     o = offer()
     offers_file(tmp_path, "wnba", [o])
     put(tmp_path, receipt(o, p_over=0.72, forecast_at=iso(NOW - timedelta(minutes=30)), inputs_hash="h-ok"))
-    assert len(member.build(tmp_path, "wnba", env={}, now=iso(NOW))["rows"]) == 1
+    assert len(joined(member.build(tmp_path, "wnba", env={}, now=iso(NOW)))) == 1
     moved = dict(o, line=15.5)
     put(tmp_path, receipt(moved, p_over=0.6, forecast_at=iso(NOW - timedelta(minutes=2)), inputs_hash="h-other"))  # other quote
-    assert len(member.build(tmp_path, "wnba", env={}, now=iso(NOW))["rows"]) == 1
+    assert len(joined(member.build(tmp_path, "wnba", env={}, now=iso(NOW)))) == 1
     put(tmp_path, receipt(o, status="identity_stale", outcome_probs=None, projection=None, inputs_hash=None,
                           forecast_at=iso(NOW - timedelta(minutes=1))))
     doc = member.build(tmp_path, "wnba", env={}, now=iso(NOW))
-    assert doc["rows"] == [] and doc["counts"].get("forecast_not_ok") == 1, doc["counts"]
+    assert joined(doc) == [] and unjoined(doc, 1) and doc["counts"].get("forecast_not_ok") == 1, doc["counts"]
 
 
 def test_duplicate_offer_ids_conflicting_copies_give_no_row(tmp_path):
@@ -668,7 +682,8 @@ def test_empty_and_partial_inputs(tmp_path):
     for missing in ("player_id", "event_id", "line", "start", "observed_at", "revision", "sides"):
         part = {k: v for k, v in o.items() if k != missing}
         offers_file(tmp_path, "nhl", [part])
-        assert member.build(tmp_path, "nhl", env={}, now=iso(NOW))["rows"] == [], missing
+        doc = member.build(tmp_path, "nhl", env={}, now=iso(NOW))
+        assert joined(doc) == [] and unjoined(doc, 0), missing           # an offer missing any of these is never a row
     # one feed's file unreadable, the other fine: the fine one's rows stand, the bad one is a failed feed (not an empty one)
     offers_file(tmp_path, "nhl", [o])
     (tmp_path / "nhl" / "underdog-offers.json").write_text("{not json", encoding="utf-8")
@@ -684,9 +699,9 @@ def test_payout_only_change_needs_a_new_forecast(tmp_path):
     changed = dict(u, sides={"over": {"multiplier": 1.08}, "under": {"multiplier": 0.92}})
     offers_file(tmp_path, "wnba", [changed], platform="underdog")
     doc = member.build(tmp_path, "wnba", env={}, now=iso(NOW))
-    assert doc["rows"] == [] and doc["counts"].get("quote_differs") == 1
+    assert joined(doc) == [] and unjoined(doc, 1) and doc["counts"].get("quote_differs") == 1
     put(tmp_path, receipt(changed, inputs_hash="h-new"))
-    assert doc is not None and len(member.build(tmp_path, "wnba", env={}, now=iso(NOW))["rows"]) == 1
+    assert doc is not None and len(joined(member.build(tmp_path, "wnba", env={}, now=iso(NOW)))) == 1
 
 
 def test_over_only_line_where_the_model_favours_under_has_no_letter(tmp_path):
@@ -778,3 +793,76 @@ def test_workload_stays_with_exact_map_and_mode():
     assert games[0]["value"] == 27
     assert [(s["position"], s["volume"], s["unit"]) for s in games[0]["splits"]] == [
         (1, 9, "minutes"), (2, 11, "rounds")]
+
+
+# ---------------------------------------------------------------- ns-all-lines-1212: every fresh offer is a row
+
+def test_every_fresh_offer_is_a_row_and_unjoined_rows_carry_no_forecast(tmp_path):
+    """Owner 2026-12-12 "we should have all lines for all sports": a fresh offer with no forecast receipt is a row (fails on the
+    old build, which dropped it). It carries the offer and its quote ages only - no forecast, identity, join or policy - and
+    its coverage code. A stale or started offer, a non-member variant and an offer without this sport's provider ids are not."""
+    lettered = offer(oid="j1", start=START + timedelta(hours=2))
+    bare = offer(oid="n1", start=START, seen=NOW - timedelta(seconds=250))
+    other = offer(oid="n2", stat="fantasy_score", label="Fantasy Score", start=START + timedelta(minutes=5))
+    stale = offer(oid="s1", seen=NOW - timedelta(seconds=member.QUOTE_MAX_AGE_S + 5))
+    started = offer(oid="s2", start=NOW - timedelta(minutes=1))
+    goblin = offer(oid="s3", variant="goblin")
+    no_ids = offer(oid="s4", event_id="12345", player_id="678")
+    offers_file(tmp_path, "wnba", [lettered, bare, other, stale, started, goblin, no_ids])
+    put(tmp_path, receipt(lettered, p_over=0.72))
+    art = artifact(tmp_path)
+    env = on("wnba", art=art)
+    doc = member.build(tmp_path, "wnba", env=env, now=iso(NOW))
+    rows = {r["offer"]["offer_id"]: r for r in doc["rows"]}
+    assert set(rows) == {"j1", "n1", "n2"}, doc["counts"]
+    assert [r["offer"]["offer_id"] for r in doc["rows"]] == ["n1", "n2", "j1"]                   # soonest start first
+    assert rows["j1"]["policy"]["letter"] and rows["j1"]["forecast"]["id"]
+    for k, code in (("n1", "no_forecast"), ("n2", "stat_not_graded")):
+        r = rows[k]
+        assert set(r) == {"row_id", "offer", "no_forecast", "quote"} and r["no_forecast"] == code
+        assert r["row_id"] == member.row_id("wnba", "prizepicks", k) and r["offer"]["revision"]
+        assert r["quote"]["fresh"] is True and r["quote"]["expires_at"] <= iso(NOW + timedelta(seconds=member.QUOTE_MAX_AGE_S))
+    c = doc["counts"]
+    assert (c["quote_stale"], c["started"], c["variant_not_member"], c["unjoined_ids_missing"]) == (1, 1, 1, 1), c
+    assert (c["rows"], c["rows_joined"]) == (3, 1)
+    # the board serves them; the policy pass never adds anything to an unjoined row; validate never makes one a leg
+    member.write(tmp_path / "wnba" / member.SNAPSHOT_NAME, doc)
+    st, body = member.board(tmp_path, "wnba", env=env, now=NOW)
+    served = {r["offer"]["offer_id"]: r for r in json.loads(body)["rows"]}
+    assert st == 200 and served["n1"] == rows["n1"] and served["n2"] == rows["n2"]
+    for side in ("over", "under"):
+        q = {"id": rows["n1"]["row_id"], "side": side, "rev": bare["revision"], "line": "14.5", "variant": "standard"}
+        got = member.validate(tmp_path, "wnba", q, env=env, now=NOW)[1]
+        assert not got["ok"] and got["problems"] == ["withheld"] and got["current"]["forecast_id"] is None, got
+    late = datetime.fromisoformat(rows["n1"]["quote"]["expires_at"]) + timedelta(seconds=1)
+    assert member.validate(tmp_path, "wnba", q, env=env, now=late)[1]["problems"] == ["expired", "stale", "withheld"]
+
+
+def test_bounds_keep_joined_rows_first_then_the_soonest_start(tmp_path):
+    joined_late = [offer(oid=f"j{i}", start=START + timedelta(hours=5, minutes=i)) for i in range(3)]
+    bare_soon = [offer(oid=f"b{i}", start=START + timedelta(minutes=i)) for i in range(6)]
+    offers_file(tmp_path, "wnba", joined_late + bare_soon)
+    for o in joined_late:
+        put(tmp_path, receipt(o))
+    doc = member.build(tmp_path, "wnba", env={}, now=iso(NOW), max_rows=5)
+    assert [r["offer"]["offer_id"] for r in doc["rows"]] == ["b0", "b1", "j0", "j1", "j2"]
+    assert doc["counts"]["over_row_cap"] == 4 and doc["counts"]["rows_joined"] == 3
+    full = member.build(tmp_path, "wnba", env={}, now=iso(NOW))
+    size = len(json.dumps(full, sort_keys=True, separators=(",", ":")).encode())
+    small = member.build(tmp_path, "wnba", env={}, now=iso(NOW), max_bytes=size - 100)       # (counts.rows* are added after the byte check)
+    assert small["counts"]["over_byte_cap"] and len(joined(small)) == 3 and len(small["rows"]) < len(full["rows"])
+
+
+@pytest.mark.parametrize("sport,stat,scope,code", [
+    ("cfb", "pass_yds", "full_game", "stat_not_graded"),       # forecast.UNSUPPORTED
+    ("cfb", "rec", "full_game", "stat_not_graded"),            # forecast.MISSING_EXPOSURE
+    ("wnba", "fantasy_score", "full_game", "stat_not_graded"), # not in research.MARKETS
+    ("cod", "damage", "maps1_3", "stat_not_graded"),
+    ("cod", "kills", "maps1_3", "no_forecast"),                # modelled (Search & Destroy and the timed modes)
+    ("cod", "first_blood_count", "map1", "no_forecast"),       # modelled under Search & Destroy
+    ("valorant", "kills", "full_game", "line_not_graded"),     # an esports line is per map / maps
+    ("nhl", "shots_on_goal", "map1", "line_not_graded"),
+    ("nhl", "shots_on_goal", "full_game", "no_forecast"),
+])
+def test_coverage_code_comes_from_the_model_tables(sport, stat, scope, code):
+    assert member.coverage(sport, stat, scope) == code
