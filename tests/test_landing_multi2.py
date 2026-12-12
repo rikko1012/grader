@@ -213,8 +213,10 @@ def test_new_sport_switch_names_are_the_member_tab_switches():
 
 
 def test_dota_kills_are_graded_only_while_the_member_board_publishes_letters(page, monkeypatch):
-    from gradecore import dota_policy
+    dota_policy = _consts("gradecore/dota_policy.py", "OWNER_ENV", "PROMOTE_ENV")     # read from source: nothing here imports gradecore
     assert (dota_policy.OWNER_ENV, dota_policy.PROMOTE_ENV) == ("SCOUT_DOTA_GRADES_OWNER_ON", "SCOUT_DOTA_GRADES_PROMOTED")
+    assert landing_multi2.DOTA_OWNER_ENV == dota_policy.OWNER_ENV
+    assert "gradecore" not in re.sub(r'(?s)""".*?"""|#[^\n]*', "", (ROOT / "landing_multi2.py").read_text(encoding="utf-8"))
     assert "Dota" not in visible(text(page))                        # the Dota 2 tab off: not named
     monkeypatch.setenv("SCOUT_DOTA_ENABLED", "1")
     s = text(page)

@@ -48,6 +48,9 @@ ORDER = lm.ORDER + NEW                                    # the page leads with 
 ESPORTS = ("cs2", "lol", "dota", "valorant", "cod")       # the member tab strip's two groups: ESPORTS, then SPORTS
 SHORT = {**lm.SHORT, "draftkings": "DK", "sleeper": "SL", "dabble": "DB", "splash": "SP", "epick": "EP", "hotstreak": "HS"}
 ESTIMATE = "lines and results at the line, with a model estimate where the model has one"
+# the owner's Dota letters switch, by name: gradecore.dota_policy.OWNER_ENV (pinned by tests/test_landing_multi2.py). Named here,
+# not imported: only the forecast capture boundaries import gradecore (gradecore/tests/test_core.py)
+DOTA_OWNER_ENV = "SCOUT_DOTA_GRADES_OWNER_ON"
 
 # What each sport's board lists (see the module doc). Sources, each checked by tests/test_landing_multi2.py:
 #   nba / nfl  landing_multi.PROPS (sports.capabilities.SUPPORTED / sports.markets.MARKETS), re-read on the board of 2026-12-12
@@ -163,9 +166,7 @@ def dota_letters():
     under-claim, never over-claim. Otherwise Dota 2 is lines and history only."""
     try:
         import dota_estimates
-        from gradecore import dota_policy as dp
-        env = os.environ
-        return bool(dota_estimates.show_enabled() and (env.get(dp.OWNER_ENV) or "").strip())
+        return bool(dota_estimates.show_enabled() and (os.environ.get(DOTA_OWNER_ENV) or "").strip())
     except Exception:
         return False
 
