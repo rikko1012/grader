@@ -442,6 +442,7 @@
     if (started(rec)) return `${startWord(rec)} at ${when(rec.event.start_utc)}.`;
     if (!slipOffer(rec)) return `${rec.offer.platform_label} is shown for comparison. Slips cover PrizePicks and Underdog.`;
     if (oneSided(rec)) return oneSidedNote(rec);
+    if (rec.sport==='soccer' && rec.offer.platform==='underdog' && (!rec.offer.over.offered || !rec.offer.under.offered)) return 'One side offered. Open this line in Underdog instead.';
     if (!side) return "Choose a side first.";
     if (!rec.offer[side].offered) return `${cap(side)} is not offered on ${rec.offer.platform_label}.`;
     if (held(rec)) return "The grade on this line is held.";
@@ -766,7 +767,7 @@
       if(!safeBookLink(d.url,'underdog'))throw Error('invalid link');
       let box=$('u-book-line');if(!box){box=document.createElement('dialog');box.id='u-book-line';box.className='u-book-dialog';box.setAttribute('aria-label','Open book line');document.body.appendChild(box);}
       box.innerHTML=`<form method="dialog"><button class="u-x" aria-label="Close book link">×</button></form><h2>${esc(l.player)}</h2><p>${cap(l.side)} ${esc(l.line)} ${esc(l.stat_label)} · ${esc(l.period_label)}</p><p>Choose the side in Underdog.</p><a class="u-btn u-gold" href="${esc(d.url)}" target="_blank" rel="noopener noreferrer">Open in Underdog</a>`;copyableBookLinks(box,"underdog");box.showModal();
-    }catch(e){say(e.message||'The current line could not be opened. Refresh and try again.');}
+    }catch(e){say(e.status===409?'We could not verify this Underdog line. Refresh the board and check the current offer.':e.status===429?'Please wait a minute before opening another line.':'Could not open Underdog. Refresh and try again.');}
   }
   async function checkGenerated(slip){     /* -> the recheck answer (see checkResult); throws with .check on a refusal or a failed check */
     if(!slip||!Array.isArray(slip.legs)||!slip.legs.length)throw new Error('Generate a new slip first.');

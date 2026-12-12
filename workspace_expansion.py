@@ -393,6 +393,26 @@ def rule_name(player):
     return player.get('feed_name') or player.get('name') or ''
 
 
+def _display_opponent(o):
+    if o.get('opponent') or o['sport'] != 'soccer':
+        return o.get('opponent') or ''
+    teams = o.get('teams')
+    if not isinstance(teams, (list, tuple)) or len(teams) != 2 or not all(isinstance(t, str) and t.strip() for t in teams):
+        return ''
+
+    def names(values):
+        if not isinstance(values, (list, tuple)):
+            return set()
+        return {v.strip().casefold() for v in values if isinstance(v, str) and v.strip()}
+
+    aliases = o.get('team_aliases')
+    if not isinstance(aliases, (list, tuple)) or len(aliases) != 2:
+        aliases = ((), ())
+    club = names([o.get('team')]) | names(o.get('team_names'))
+    matches = [i for i in range(2) if club & (names([teams[i]]) | names(aliases[i]))]
+    return teams[1 - matches[0]].strip() if len(matches) == 1 else ''
+
+
 def _record(o, research, forecast=None):
     identity = research['identity']
     games = member_games(research)
@@ -407,14 +427,18 @@ def _record(o, research, forecast=None):
     # rel-1210b review: soccer / tennis only - Dota's history, card-data and cross-platform joins match on this name (workspace_dota,
     # dota_history), so a Dota record keeps the feed's name exactly as on main
     shown = shown_name(o['player']) if o['sport'] in ('soccer', 'tennis') else o['player']
+    opponent = _display_opponent(o)
+    role = research.get('role') or o.get('role') or ''
+    if o['sport'] == 'soccer' and role == 'Midfielider':
+        role = 'Midfielder'
     record = {'sport': o['sport'], 'key': '|'.join([identity['event_id'], identity['player_id'], o['stat'], period, str(o['line'])]),
         'event': {'id': identity['event_id'], 'id_kind': 'canonical', 'label': o['match'],
-                  'teams': [v for v in (o.get('team'), o.get('opponent')) if v],
+                  'teams': [v for v in (o.get('team'), opponent) if v],
                   'competition': identity['competition'], 'competition_label': expansion_leagues.label(identity['competition']),
                   'best_of': research.get('context', {}).get('best_of'),
                   'start_utc': o['start'], 'lock_utc': o['start'], 'status': 'scheduled'},
         'player': {'id': identity['player_id'], 'key': identity['player_id'], 'name': shown,
-                   'team': o.get('team') or '', 'opponent': o.get('opponent') or '', 'role': research.get('role') or o.get('role') or '',
+                   'team': o.get('team') or '', 'opponent': opponent, 'role': role,
                    # rel-1210b review: the feed's own name (year tag kept) only where it differs - the slip rules (Underdog both-sides,
                    # tennis 'team') and EV keys read it, as before boards-15, so a display tweak never merges two same-named players
                    **({'feed_name': o['player']} if shown != o['player'] else {})},
@@ -826,7 +850,7 @@ def _side_p(rec, side):
     return sc.get('p_over') if side == 'over' else sc.get('p_under')
 
 
-def check_leg(srv, leg, sport, now):
+def check_leg(srv, leg, sport, now, *, open_market=False):
     """One soccer / tennis leg against the current snapshot. -> {ok, problems, current} plus what the entry needs."""
     from workspace_api import SIDE_WORD, _n, _pr, DISPLAY_MAX_GAP
     snap = snapshot(srv, sport)
@@ -857,7 +881,11 @@ def check_leg(srv, leg, sport, now):
         problems.append(_pr(1, 'moved', f"Line moved from {_n(leg['line'])} to {_n(o['line'])}." if moved else f'This offer changed on {label}.', swap=True))
     if not o[side]['offered']:
         problems.append(_pr(1, 'side', f'{SIDE_WORD[side]} is not offered on {label}.'))
-    if not (o['over']['offered'] and o['under']['offered']):       # owner 2026-11-06: one-sided lines are never on a slip
+    # Only the single-market endpoint can open a one-sided soccer offer.
+    if open_market and sport == 'soccer' and book == 'underdog':
+        if not _eligible(x['offer'], sport, now.timestamp()):
+            problems.append(_pr(1, 'gone', 'Refresh this line before opening it.'))
+    elif not (o['over']['offered'] and o['under']['offered']):       # owner 2026-11-06: one-sided lines are never on a slip
         only = 'Over only' if o['over']['offered'] else 'Under only'
         problems.append(_pr(1, 'not_gradable', f'{only}: Grader grades lines that offer both sides.'))
     now_p = _side_p(r, side)
