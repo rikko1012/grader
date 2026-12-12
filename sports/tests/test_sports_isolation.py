@@ -36,6 +36,8 @@ def test_cs2_and_lol_import_no_sports():
         if p.name == "test_workspace_newsports_1211.py":   # ns-member-1 contract test: drives the web adapter against the REAL
             continue                                     # sports member routes in one process (it asserts workspace_newsports.py
                                                          # and workspace_api.py themselves import no sports module)
+        if p.name == "test_ns_sweep_1212.py":            # ns-sweep-1212: the same contract-test pattern (feed state of the web
+            continue                                     # adapter over the REAL member.py), built on test_workspace_newsports_1211
         assert "sports" not in _imports(p), f"{p.relative_to(ROOT)} imports sports"
 
 

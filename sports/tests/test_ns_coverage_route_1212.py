@@ -46,7 +46,7 @@ def summary_file(root, doc=None):
 def test_shadow_run_writes_the_coverage_summary(tmp_path):
     """FAILS on old code (no summary). The table covers every sport and names this run's capture."""
     build(tmp_path, [offer("o1"), offer("o2", line=16.5)])
-    rep = shadow.run(tmp_path, now=NOW.isoformat(), env=ON, sports=["wnba"])
+    rep = shadow.run(tmp_path, now=NOW.isoformat(), env=ON, sports=["wnba"], rss=lambda: 50.0)   # the guard has its own tests
     assert rep["coverage_summary"]["status"] == "written", rep["coverage_summary"]
     doc = json.loads((tmp_path / ca.SUMMARY).read_text(encoding="utf-8"))
     assert doc["schema"] == ca.SUMMARY_SCHEMA and set(doc["sports"]) == {"wnba"}
@@ -63,7 +63,7 @@ def test_a_failing_summary_never_loses_the_run_report(tmp_path, monkeypatch):
     def boom(*a, **kw):
         raise MemoryError("summary")
     monkeypatch.setattr(ca, "summary", boom)
-    rep = shadow.run(tmp_path, now=NOW.isoformat(), env=ON, sports=["wnba"])
+    rep = shadow.run(tmp_path, now=NOW.isoformat(), env=ON, sports=["wnba"], rss=lambda: 50.0)   # the guard has its own tests
     assert rep["coverage_summary"]["status"] == "error" and not (tmp_path / ca.SUMMARY).exists()
     assert (tmp_path / shadow.REPORT).read_text(encoding="utf-8").strip()
 
