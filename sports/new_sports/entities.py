@@ -16,6 +16,42 @@ def team(sport,source,t):
     return {'id':t['id'],'aliases':[t[k] for k in ('abbreviation','name','teamName','clubName') if t.get(k)]}
 
 
+def pregame_market(competition):
+    """The pregame scoreboard's two prices from one book, keyed by source team ID.
+    Keep the snapshot for later model tests. Never infer a missing side from a spread.
+    """
+    try:
+        participants = competition['competitors']
+        teams = {x['homeAway']: str(x['team']['id']) for x in participants}
+        if len(participants) != 2 or len(set(teams.values())) != 2:
+            return {}
+        pairs = [v for v in competition.get('odds') or []
+                 if str(v['provider']['id']) == '100' and v['provider']['name'] == 'DraftKings']
+        if len(pairs) != 1:
+            return {}
+        pair = pairs[0]
+        prices, implied = {}, {}
+        for side in ('home', 'away'):
+            team_id = teams[side]
+            if str(pair[side+'TeamOdds']['team']['id']) != team_id:
+                return {}
+            raw = str(pair['moneyline'][side]['close']['odds'])
+            if not raw.lstrip('+-').isdigit():
+                return {}
+            price = int(raw)
+            if not 100 <= abs(price) <= 100000:
+                return {}
+            prices[team_id] = price
+            implied[team_id] = 100/(100+price) if price > 0 else -price/(100-price)
+        total = sum(implied.values())
+        if not 1 <= total <= 1.2:
+            return {}
+        return {'match_market': {'book': 'DraftKings', 'american': prices,
+                                 'fair': {k: v/total for k, v in implied.items()}}}
+    except (TypeError, KeyError, ValueError, AttributeError):
+        return {}
+
+
 def schedule(body,sport,observed):
     events=[]
     if sport in ('wnba','cbb','cfb'):
@@ -26,7 +62,7 @@ def schedule(body,sport,observed):
                 if len(ts)!=2 or state!='pre':continue
                 events.append({'id':f'{sport}:espn:{c["id"]}','sport':sport,'source':'espn','teams':ts,
                     'start':utc(c.get('date') or e.get('date')),'status':'scheduled','observed_at':observed,
-                    'context':{'neutral_venue':c.get('neutralSite'),'venue':c.get('venue'),
+                    'context':{**pregame_market(c),'neutral_venue':c.get('neutralSite'),'venue':c.get('venue'),
                                'weather':c.get('weather'),'season':e.get('season')}})
     elif sport=='nhl':
         for e in body.get('games',[]):

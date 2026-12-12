@@ -58,8 +58,14 @@ def resolve(offer,events,players,*,now,max_age_s=21600,start_tolerance_s=900):
     if len(distinct)!=1:
         return {'resolved':False,'reason':'ambiguous_identity' if distinct else 'unverified_player_event_team'}
     e,p,t,o=next(iter(distinct.values()))
+    # Research only. This is the scoreboard snapshot at capture, never a current prop quote.
+    market = (e.get('context') or {}).get('match_market')
+    evidence = {}
+    if sport in ('cbb', 'cfb', 'wnba') and e.get('source') == 'espn' and market:
+        if set(market['fair']) == {str(t['id']), str(o['id'])} and 0 <= (at-instant(e['observed_at'])).total_seconds() <= 900:
+            evidence['pregame_market'] = dict(market, observed_at=e['observed_at'])
     return {'resolved':True,'sport':sport,'event_id':e['id'],'player_id':p['id'],
             'team_id':t['id'],'opponent_id':o['id'],'source_start':e['start'],
             'role':p.get('role'),'source':e.get('source'),'checked_at':now,
-            'proof':{'event_observed_at':e['observed_at'],'player_observed_at':p['observed_at'],
+            'proof':{**evidence,'event_observed_at':e['observed_at'],'player_observed_at':p['observed_at'],
                      'provider_event_id':offer['event_id'],'provider_player_id':offer['player_id']}}
