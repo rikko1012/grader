@@ -60,7 +60,7 @@ import shutil
 import sqlite3
 import time
 import uuid
-from contextlib import closing, contextmanager
+from contextlib import closing, contextmanager, nullcontext
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -71,6 +71,9 @@ LOCK = ".lock"
 SEGMENT_ROWS = 20000
 SEGMENT_MAX_BYTES = 64 * 1024 * 1024
 SCAN_ROWS = 50000
+# A forecast payload can exceed 15 KB. Reading 50k JSON documents before
+# checking the 14-day retention cutoff can exhaust a whole worker cycle.
+FORECAST_SCAN_ROWS = 1500
 CHUNK = 500
 RESERVE_BYTES = 512 * 1024 * 1024
 FORECAST_DAYS = 14
@@ -119,14 +122,18 @@ def archive_dir(root):
     return Path(root).joinpath(*ARCHIVE_DIR)
 
 
-def live_bytes(path):
+def live_bytes(path, *, connection=None):
     """Bytes the live store actually holds: (page_count - freelist_count) x page_size + WAL. Rows deleted by a rotation
     free pages that SQLite reuses, so this (not the file size, which never shrinks without VACUUM) is the capacity."""
     path = Path(path)
     if not path.exists():
         return 0
     wal = Path(str(path) + "-wal")
-    with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=5)) as con:
+    # The capture loop owns both connections for this phase. Reuse them for
+    # current page counts without opening two additional databases per offer.
+    handle = (nullcontext(connection) if connection is not None else
+              closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=5)))
+    with handle as con:
         pages, free, size = (con.execute(f"PRAGMA {p}").fetchone()[0] for p in ("page_count", "freelist_count", "page_size"))
     return (pages - free) * size + (wal.stat().st_size if wal.exists() else 0)
 
@@ -338,10 +345,11 @@ def _candidates(root, store, now, limit):
             with closing(_ro(ledger)) as led:
                 cur = led.execute("SELECT value FROM cursors WHERE name='settle_rowid'").fetchone()
                 fed = int(cur[0]) if cur else 0
+                scan = min(SCAN_ROWS, FORECAST_SCAN_ROWS)
                 rows = con.execute("SELECT rowid, sport, platform, offer_id, event_id, player_id, stat, scope, line, start,"
                                    " json_extract(payload, '$.quote.sides'), length(payload) FROM forecasts"
                                    " WHERE rowid>? AND rowid<? AND rowid<=? ORDER BY rowid LIMIT ?",
-                                   (after, top, fed, SCAN_ROWS)).fetchall()
+                                   (after, top, fed, scan)).fetchall()
 
                 def closed(r):
                     if _instant(r[9]) >= cutoff:
@@ -356,7 +364,7 @@ def _candidates(root, store, now, limit):
                     finally:
                         led.rollback()
                     return bool(archived) and archived[0][0] == 1
-                return _pick(rows, closed, lambda r: r[11] + 512, limit, len(rows) < SCAN_ROWS)
+                return _pick(rows, closed, lambda r: r[11] + 512, limit, len(rows) < scan)
         if store == "settlements":
             cutoff = now - timedelta(days=SETTLEMENT_DAYS)
             rows = con.execute("SELECT rowid, status, settled_at, length(payload),"

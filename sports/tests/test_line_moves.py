@@ -243,3 +243,42 @@ def test_sports_slip_settle_says_the_line_moved(monkeypatch):
                                              member="m_owner", role="member"))
     lr = json.loads(body)["leg_results"][0]
     assert code == 200 and lr["status"] == "win" and lr["line_move"]["text"] == "Opened 20.5 (Over won) · closed 21 (push)"
+
+
+def test_concurrent_archived_notes_stream_once_without_filling_file_cache(monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    import threading
+    _put("pp:burst", [(15.5, -6), (16.0, -1)])
+    con = store.connect()
+    try:
+        assert archive.run_pass(con, now=datetime(2026, 11, 7, tzinfo=timezone.utc))["error"] is None
+        assert con.execute("SELECT COUNT(*) FROM arch_revs").fetchone()[0] >= 2
+    finally:
+        con.close()
+    key = ("prizepicks", "pp:burst")
+    real, calls = archive.stream_payloads, []
+    barrier = threading.Barrier(8)
+
+    def stream(*args, **kwargs):
+        calls.append(kwargs["field"])
+        yield from real(*args, **kwargs)
+
+    def run(_):
+        barrier.wait(timeout=10)
+        return line_moves.offer_moves([key], _opener(), now=AFTER)
+
+    monkeypatch.setattr(archive, "stream_payloads", stream)
+    monkeypatch.setattr(archive.FILES, "rows", lambda *a: pytest.fail("full archive load"))
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        answers = list(pool.map(run, range(8)))
+    assert answers == [{key: (15.5, 16.0)}] * 8
+    assert calls == ["line"]
+
+
+def test_timeout_does_not_poison_move_cache(monkeypatch):
+    key = ("prizepicks", "pp:retry")
+    _put(key[1], [(15.5, -6), (16.0, -1)])
+    with monkeypatch.context() as m:
+        m.setattr(line_moves, "READ_BUDGET_S", 0)
+        assert line_moves.offer_moves([key], _opener(), now=AFTER) == {}
+    assert line_moves.offer_moves([key], _opener(), now=AFTER) == {key: (15.5, 16.0)}

@@ -337,8 +337,8 @@ def _locate(con, rids):
     return where
 
 
-def stream_payloads(con, rids):
-    """Archived rows among `rids` -> (rid, payload JSON text), the same payload records_all returns, one file at a time
+def stream_payloads(con, rids, *, field="payload", deadline=None):
+    """Archived rows among `rids` -> (rid, requested field, default payload JSON text), the same payload records_all returns, one file at a time
     and STREAMED: lzma line by line up to the last wanted line of each file, never through the shared FILES LRU.
 
     arbfresh-1130: the books sink's withdrawal check reads each game's current offers per platform. An NFL game is listed
@@ -365,9 +365,11 @@ def stream_payloads(con, rids):
         last = max(want)
         with lzma.open(base / row[0], "rb") as f:
             for i, raw in enumerate(f):
+                if deadline is not None and i % 64 == 0 and time.monotonic() >= deadline:
+                    raise TimeoutError("archive read budget")
                 rid = want.get(i)
                 if rid is not None:
-                    yield rid, json.loads(raw)["payload"]
+                    yield rid, json.loads(raw)[field]
                 if i >= last:
                     break
 

@@ -188,6 +188,44 @@ def shown_chance(p):
     return min(DISPLAY_MAX, max(DISPLAY_MIN, float(p)))
 
 
+def _past_games(row, sport):
+    """Only the exact market in the verified snapshot. Never read a chance from a game log."""
+    log = row.get("research_log")
+    if not isinstance(log, dict):
+        return []
+    o = row["offer"]
+    link = row.get("link") or {}
+    try:
+        if (log["scope"], log["stat"]) != (o["scope"], o["stat"]):
+            return []
+        for k in ("player_id", "event_id"):
+            if not str(log[k]).startswith(sport + ":") or (k in link and log[k] != link[k]):
+                return []
+        out, seen = [], set()
+        for eid, date, opp, value in log["games"][:20]:
+            if not str(eid).startswith(sport + ":") or eid == log["event_id"] or eid in seen or not _num(value):
+                return []
+            if not _ts(date) or _ts(date) >= _ts(row["quote"]["evaluated_at"]):
+                return []
+            seen.add(eid)
+            out.append({"date": date[:10], "opponent": str(opp or ""), "value": value, "source": eid.split(":")[1]})
+        return out
+    except (ValueError, KeyError, TypeError, IndexError):
+        return []
+
+
+def _past_tally(games, offer):
+    values = [g["value"] for g in games]
+    line = offer["line"]
+    h = {"scope": offer["scope"], "scope_label": period_label(offer["scope"]), "recent": None,
+         "avg": sum(values[:10]) / len(values[:10]) if values else None}
+    for size in (5, 10, 20):
+        xs = values[:size]
+        h[f"l{size}"] = ({"n": len(xs), "over": sum(v > line for v in xs),
+                          "under": sum(v < line for v in xs), "push": sum(v == line for v in xs)} if xs else None)
+    return h
+
+
 def _bare_record(row, sport):
     """ns-all-lines-1212: an offer with no forecast, worded as main's ungraded rows (workspace_sports.no_forecast): "No forecast"
     / "Stat not graded" / "Line not graded". No projection, no chance, no letter, no stake, view only."""
@@ -219,9 +257,7 @@ def _bare_record(row, sport):
                       "model_version": None, "forecast_at": None,
                       "hold": {"short": short, "reason": reason},
                       "validation": {"kind": "no_forecast", "label": short, "detail": reason}},
-            # no tallies (main's _tally(None)): this offer has no saved game log, never a "0 of 0"
-            "history": {"l5": None, "l10": None, "l20": None, "avg": None, "recent": None, "scope": o["scope"],
-                        "scope_label": period_label(o["scope"])},
+            "history": _past_tally(_past_games(row, sport), o),
             "market_chance": None, "state": {"kind": "ok", "reason": None}, "research_only": True, "slip_ok": False}
 
 
@@ -326,7 +362,7 @@ def _build(srv, sport):
              for p, v in (doc.get("feeds") or {}).items() if p in remote.PICKEM and isinstance(v, dict)}
     body = json.dumps({"sport": sport, "records": records, "feeds": feeds,
                        "coverage": {"current_offers": len(records),
-                                    "with_history": sum(1 for x in index.values() if "forecast" in x["row"]),
+                                    "with_history": sum(1 for x in index.values() if "forecast" in x["row"] or x["rec"]["history"]["l10"]),
                                     "pending_history": 0,
                                     "history_at": doc.get("built_at")},
                        "platforms": {k: {"label": v, "kind": "pickem"} for k, v in remote.LABEL.items()}},
@@ -365,12 +401,14 @@ def line_doc(srv, sport, book, rid):
         return 404, {"error": "offer_unavailable"}
     r, row = x["rec"], x["row"]
     if "forecast" not in row:
-        # an unjoined offer: the line and why there is no forecast; no history the model read, no chance
+        games = _past_games(row, sport)
         context = [{"label": "History period", "value": period_label(row["offer"]["scope"]), "group": "Game log"}]
+        if games:
+            context.append({"label": "Verified results", "value": len(games), "group": "Game log"})
         if r["player"]["role"]:
             context.append({"label": "Role", "value": r["player"]["role"], "group": "Player"})
         return 200, {"record": r, "forecast": None,
-                     "history": {"series": [], "tally": r["history"]["l10"], "avg": None, "scope": row["offer"]["scope"]},
+                     "history": {"series": games, "tally": r["history"]["l10"], "avg": r["history"]["avg"], "scope": row["offer"]["scope"]},
                      "context": {"rows": context}, "books": [{**r["offer"], "row_id": r["offer"]["offer_id"], "key": r["key"],
                                                                "line_type": r["market"]["line_type"], "scout_side": None,
                                                                "p_side": None, "grade": None}],

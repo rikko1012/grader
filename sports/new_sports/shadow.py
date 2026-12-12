@@ -76,7 +76,7 @@ import sqlite3
 import sys
 import time
 from collections import Counter
-from contextlib import closing
+from contextlib import closing, ExitStack
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -163,9 +163,9 @@ def _size_mb(path):
     return sum(p.stat().st_size for p in (Path(path), Path(str(path) + "-wal")) if p.exists()) / 1e6
 
 
-def _live_mb(path):
+def _live_mb(path, connection=None):
     try:
-        return receipt_archive.live_bytes(path) / 1e6
+        return receipt_archive.live_bytes(path, connection=connection) / 1e6
     except sqlite3.DatabaseError as exc:
         if corrupt(exc):
             raise StorageCorrupt(f"store size: {exc}") from exc
@@ -291,8 +291,8 @@ def run(root, *, now=None, env=None, max_offers=MAX_OFFERS, max_settle=MAX_SETTL
     stop = None
     elapsed = [0.0]                                       # the last clock reading of guard() (seconds since t0)
 
-    def full(store):
-        if _live_mb(paths[store]) >= caps[store] * ARCHIVE_AT:
+    def full(store, connection=None):
+        if _live_mb(paths[store], connection) >= caps[store] * ARCHIVE_AT:
             if store not in archive:
                 archive.append(store)
             return True
@@ -324,7 +324,21 @@ def run(root, *, now=None, env=None, max_offers=MAX_OFFERS, max_settle=MAX_SETTL
 
     def capture_phase():
         all_sports = list(sports or NEW_SPORTS)
-        with closing(_ledger(lpath)) as led:
+        with closing(_ledger(lpath)) as led, ExitStack() as handles:
+            keepalive = None
+            pending = []
+
+            def commit_attempts():
+                # Only after successful durable capture. A crash before commit
+                # retries up to 16 idempotent receipts. No locks during inference.
+                if pending:
+                    with led:
+                        led.executemany("INSERT OR REPLACE INTO capture_attempts VALUES(?,?,?)",
+                                        [(k, h, at_iso) for k, h, _ in pending])
+                        led.executemany("INSERT OR REPLACE INTO capture_outcomes VALUES(?,?,?,?)",
+                                        [(k, h, status, at_iso) for k, h, status in pending])
+                    pending.clear()
+
             rot = int(_cursor(led, "capture_sport", "0")) % len(all_sports)
             order = all_sports[rot:] + all_sports[:rot]
             report["capture_order"] = order
@@ -354,6 +368,8 @@ def run(root, *, now=None, env=None, max_offers=MAX_OFFERS, max_settle=MAX_SETTL
                     fail(cap, "entities", exc, sport)
                     continue
                 by_event = {e.get("id"): e for e in events}
+                # Reuse proof only inside this immutable event/roster snapshot.
+                proofs = {}
                 n = len(offers)
                 first = int(_cursor(led, f"cheap_offset:{sport}", "0")) % n
                 examined = 0
@@ -374,11 +390,13 @@ def run(root, *, now=None, env=None, max_offers=MAX_OFFERS, max_settle=MAX_SETTL
                             cap["started"] += 1
                             by_sport[(sport, "started")] += 1
                             continue
-                        # Research-only UD entries must not displace modelable
-                        # offers from the bounded queue or create hourly refusals.
-                        if sport in ("cfb", "nhl") and offer.get("platform") == "underdog" and (
+                        # Same unsupported distributions/exposures as the frozen model.
+                        # Keep view-only offers on the board without consuming forecast slots.
+                        if sport in ("cfb", "nhl") and offer.get("platform") in ("underdog", "prizepicks") and (
                             offer.get("scope") != "full_game" or
-                            offer.get("stat") not in forecast.MARKETS[sport]
+                            offer.get("stat") not in forecast.MARKETS[sport] or
+                            forecast.exposure_field(sport, offer["stat"])[0] in (
+                                "distribution_unsupported", "missing_exposure")
                         ):
                             cap["unmodelled_market_period"] += 1
                             by_sport[(sport, "unmodelled_market_period")] += 1
@@ -392,7 +410,7 @@ def run(root, *, now=None, env=None, max_offers=MAX_OFFERS, max_settle=MAX_SETTL
                             cap["recent_capture"] += 1
                             by_sport[(sport, "recent_capture")] += 1
                             continue
-                        proof = identity.resolve(offer, events, players, now=at_iso)
+                        proof = identity.resolve(offer, events, players, now=at_iso, memo=proofs)
                         if not proof.get("resolved"):
                             cap[f"identity:{proof.get('reason')}"] += 1
                             by_sport[(sport, f"identity:{proof.get('reason')}")] += 1
@@ -413,7 +431,7 @@ def run(root, *, now=None, env=None, max_offers=MAX_OFFERS, max_settle=MAX_SETTL
                         fail(cap, "capture", exc, key)
                 if examined < n:
                     _set_cursor(led, f"cheap_offset:{sport}", (first + examined) % n)
-                del offers, events, players, by_event
+                del offers, events, players, by_event, proofs
             for q in queues.values():
                 q.sort(key=lambda c: c[0])
             # (b) slots dealt round-robin from the rotated sport order; (c) processed sport by sport in that order, each
@@ -449,26 +467,33 @@ def run(root, *, now=None, env=None, max_offers=MAX_OFFERS, max_settle=MAX_SETTL
                     cap[f"not_attempted_{halt}"] += 1
                     by_sport[(sport, f"not_attempted_{halt}")] += 1
                     continue
-                if full("forecasts") or full("ledger"):
+                if full("forecasts", keepalive) or full("ledger", led):
                     cap["archive_required"] += 1
                     by_sport[(sport, "archive_required")] += 1
                     continue
                 try:
                     done += 1
+                    began = time.monotonic()
                     shadow_population.warm(root, sport, at_iso)
+                    times = report.setdefault("warm_s", {})
+                    times[sport] = times.get(sport, 0) + (time.monotonic() - began)
                     result = forecast.forecast_from_history(root, offer, proof, forecast_at=at_iso, title_id=title)
                     result["shadow"] = {"runner": RUNNER, "clock": clock_name,
                                         "offer": {k: offer.get(k) for k in OFFER_KEYS}}
                     written = at_iso if supplied else _iso(datetime.now(timezone.utc))
+                    # Keep the WAL open until the batch ends. Each receipt still has
+                    # its own durable commit; avoid a last-close checkpoint per quote.
+                    if keepalive is None:
+                        keepalive = handles.enter_context(closing(forecast._connect(fpath)))
                     outcome = forecast.capture(fpath, result, captured_at=written)
                     cap[f"{outcome}:{result['status']}"] += 1
                     by_sport[(sport, f"{outcome}:{result['status']}")] += 1
-                    with led:
-                        led.execute("INSERT OR REPLACE INTO capture_attempts VALUES(?,?,?)", (key, qhash, at_iso))
-                        led.execute("INSERT OR REPLACE INTO capture_outcomes VALUES(?,?,?,?)",
-                                    (key, qhash, result["status"], at_iso))
+                    pending.append((key, qhash, result["status"]))
                 except Exception as exc:                # noqa: BLE001 - one bad offer never stops the batch
                     fail(cap, "capture", exc, key)
+                if len(pending) >= 16:
+                    commit_attempts()
+            commit_attempts()
             forecast._POP_CACHE.clear()
             _set_cursor(led, "capture_sport", (rot + 1) % len(all_sports))
         report["forecasts_attempted"] = done
@@ -631,7 +656,9 @@ def run(root, *, now=None, env=None, max_offers=MAX_OFFERS, max_settle=MAX_SETTL
     try:
         for name, phase in (("archive", archive_phase), ("capture", capture_phase), ("settle", settle_phase)):
             try:
+                began = time.monotonic()
                 phase()
+                report.setdefault("phase_s", {})[name] = round(time.monotonic() - began, 3)
             except StorageCorrupt:
                 raise
             except Exception as exc:                    # noqa: BLE001 - a broken phase is reported, never a crash

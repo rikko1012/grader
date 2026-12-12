@@ -45,7 +45,18 @@ def held_until(sport, url):
     return until if until > time.time() else None
 
 
-def _pace(con, host):
+def _adaptive_gap(con, host, base, now):
+    """Only actual HTTP rejections count. Relax automatically after a clean window."""
+    if (host != PP_HOST or not base or not _events_on() or
+            os.environ.get("SCOUT_PP_ADAPTIVE_PACING", "1") == "0"):
+        return base
+    _events_table(con)
+    hits = con.execute("SELECT COALESCE(SUM(n),0) FROM pp_events WHERE at>? AND at<=?",
+                       (now - 600, now)).fetchone()[0]
+    return max(base, 20 if hits >= 4 else 12 if hits >= 2 else 0)
+
+
+def _pace(con, host, *, adaptive=False, wait_limit=0):
     """Reserve the next send slot for host across processes (same idea as net._wait, but shared through the holds
     db): read the last reserved slot, take max(now, last + gap), store it, then sleep until it."""
     gap = pace_gap_s(host)
@@ -55,8 +66,18 @@ def _pace(con, host):
     con.execute('BEGIN IMMEDIATE')
     row = con.execute('SELECT at FROM pace WHERE host=?', (host,)).fetchone()
     now = time.time()
-    last = row[0] if row and row[0] <= now + 4 * gap else None     # a slot far ahead = a clock jump: start afresh
+    base = gap
+    if adaptive:
+        gap = _adaptive_gap(con, host, base, now)
+    # A longer reservation can survive the switch back to normal spacing.
+    horizon = max(4 * gap, 90) if adaptive else 4 * gap
+    last = row[0] if row and row[0] <= now + horizon else None     # a slot far ahead = a clock jump: start afresh
     at = max(now, last + gap) if last is not None else now
+    if adaptive and gap > base and at - now > max(6.0, min(wait_limit, 22.0)):
+        # A short collector defers to its own scheduler. Leave no phantom
+        # reservation behind and do not register an HTTP 429 for this wait.
+        con.execute("COMMIT")
+        return at
     con.execute('INSERT INTO pace(host,at) VALUES(?,?) ON CONFLICT(host) DO UPDATE SET at=excluded.at', (host, at))
     con.execute('COMMIT')
     if at > now:
@@ -294,7 +315,9 @@ def pp_consumer_read(consumer, url, send, budget=None, not_before=0.0):
         try:
             con = sqlite3.connect(path, timeout=10, isolation_level=None)
             try:
-                _pace(con, host)
+                deferred = _pace(con, host, adaptive=True, wait_limit=budget[0])
+                if deferred is not None:
+                    raise net.HttpError(429, url, "", not_before=deferred, held=True)
             finally:
                 con.close()
         except (sqlite3.Error, OSError):

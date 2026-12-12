@@ -15,7 +15,56 @@ def instant(value):
     return d.astimezone(timezone.utc)
 
 
-def resolve(offer,events,players,*,now,max_age_s=21600,start_tolerance_s=900):
+# Alternate feed spellings verified against the same ESPN ID and canonical label.
+_CBB_TEAMS = {
+    '84': ('IU', 'IND'), '2086': ('BTLR', 'BUT'), '245': ('TA&M', 'TAMU', 'TXAM'),
+    '333': ('ALA', 'BAMA'), '77': ('NU', 'NW'), '142': ('MIZ', 'MIZZ'),
+}
+_CBB_PLAYERS = {
+    '5177691': 'David Terrell Jr.', '5176464': 'Jason Fontenet II',
+    '5060708': 'John Mobley Jr.', '5107148': 'Roddie Anderson III',
+    '5144086': 'Nigel James Jr.', '5142715': 'Jason Crowe Jr.',
+    '5314225': 'Leroy Blyden Jr.', '5254174': 'KJ Martin Jr.',
+}
+
+
+def team_keys(event, team):
+    aliases = team.get('aliases') or []
+    keys = {key(v) for v in aliases} - {''}
+    if event.get('sport') == 'cbb' and event.get('source') == 'espn':
+        names = _CBB_TEAMS.get(str(team.get('id')))
+        if names and names[0] in aliases:
+            keys.update(key(v) for v in names[1:])
+    return keys
+
+
+def player_keys(player, *, espn):
+    names = {key(player.get('name')), *map(key, player.get('aliases') or [])} - {''}
+    pid = str(player.get('id'))
+    if espn and player.get('sport') == 'cbb' and pid.startswith('cbb:espn:'):
+        official = _CBB_PLAYERS.get(pid.split(':', 2)[2])
+        if official and key(official) == key(player.get('name')):
+            names.add(key(official.rsplit(' ', 1)[0]))
+    return names
+
+
+def resolve(offer,events,players,*,now,max_age_s=21600,start_tolerance_s=900,memo=None):
+    """Optional memo belongs to one immutable snapshot in the shadow worker."""
+    if memo is None:
+        return _resolve(offer, events, players, now, max_age_s, start_tolerance_s)
+    person = tuple(offer.get(k) for k in (
+        "sport", "platform", "player_id", "event_id", "player", "team",
+        "team_name", "opponent", "start"))
+    token = (person, tuple(offer.get("teams", [])), now, max_age_s, start_tolerance_s,
+             id(events), id(players))
+    if token not in memo:
+        if len(memo) >= 1024:
+            memo.clear()
+        memo[token] = _resolve(offer, events, players, now, max_age_s, start_tolerance_s)
+    return memo[token]
+
+
+def _resolve(offer, events, players, now, max_age_s, start_tolerance_s):
     """Prove one player on one current team in one upcoming two-team event.
 
     Every event contains two team objects {id, aliases}. Player records contain
@@ -48,7 +97,7 @@ def resolve(offer,events,players,*,now,max_age_s=21600,start_tolerance_s=900):
         if abs((instant(e['start'])-start).total_seconds())>start_tolerance_s:continue
         teams=e.get('teams') or []
         if len(teams)!=2 or teams[0].get('id')==teams[1].get('id'):continue
-        sets=[{key(v) for v in t.get('aliases',[]) if key(v)} for t in teams]
+        sets=[team_keys(e, t) for t in teams]
         for index,team in enumerate(teams):
             if not own & sets[index]:continue
             other=1-index
@@ -66,7 +115,7 @@ def resolve(offer,events,players,*,now,max_age_s=21600,start_tolerance_s=900):
                 if p.get('event_id') and p['event_id']!=e['id']:continue
                 if not str(p.get('id','')).startswith(sport+':'):continue
                 if not 0<=(at-instant(p['observed_at'])).total_seconds()<=max_age_s:continue
-                names={key(p.get('name')),*[key(v) for v in p.get('aliases',[])]}-{''}
+                names=player_keys(p, espn=e.get('source') == 'espn')
                 if key(offer.get('player')) not in names:continue
                 matched.append((e,p,team,teams[other]))
     distinct={(e['id'],p['id']):(e,p,t,o) for e,p,t,o in matched}

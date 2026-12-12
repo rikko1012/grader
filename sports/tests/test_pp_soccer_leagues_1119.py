@@ -285,7 +285,7 @@ def test_shared_pace_reserves_slots_across_processes(tmp_path, monkeypatch):
 def test_a_broken_holds_db_never_stops_a_request(tmp_path, monkeypatch):
     monkeypatch.setenv('SCOUT_EXPANSION_DATA_DIR', str(tmp_path))
     monkeypatch.setenv('SCOUT_PP_GAP_S', '3')
-    def broken(con, host):
+    def broken(con, host, **kwargs):
         raise sqlite3.OperationalError('database is locked')
     monkeypatch.setattr(sources, '_pace', broken)
     assert sources._held('soccer', board.PP_URL, lambda: 'sent') == 'sent'
