@@ -15,7 +15,7 @@ NOW = '2026-11-19T16:00:00Z'
 START = '2030-01-01T20:00:00Z'
 
 
-def pp_tab(lid, name, rows, teams=('San Luis', 'Puebla'), full=(('Atlético San Luis', 'Atlético de San Luis'),
+def pp_tab(lid, name, rows, teams=('San Luis', 'Puebla'), full=(('AtlÃ©tico San Luis', 'AtlÃ©tico de San Luis'),
                                                                      ('Puebla', 'Club Puebla')), start=START):
     """A PrizePicks /projections answer for one tab. rows: [(projection id, player id, stat, line, odds_type)]."""
     data, inc, players = [], [], set()
@@ -59,7 +59,7 @@ LISTED = {82: ('SOCCER', 10, 'soccer', None), 14: ('EPL', 50, 'soccer', None), 6
 
 def tabs():
     return {82: pp_tab(82, 'SOCCER', [('82a', 'p1', 'Shots', 2.5, 'standard'), ('82b', 'p1', 'Shots', 4.5, 'demon')],
-                       teams=('Sao Paulo', 'Vitoria'), full=(('São Paulo', 'São Paulo FC'), ('Vitória', 'EC Vitória'))),
+                       teams=('Sao Paulo', 'Vitoria'), full=(('SÃ£o Paulo', 'SÃ£o Paulo FC'), ('VitÃ³ria', 'EC VitÃ³ria'))),
             14: pp_tab(14, 'EPL', [('14a', 'p2', 'Shots', 1.5, 'demon')], teams=('Arsenal', 'Spurs'),
                        full=(('Arsenal', 'Arsenal FC'), ('Tottenham', 'Tottenham Hotspur'))),
             6: pp_tab(6, 'MLS', [('6a', 'p3', 'Passes Attempted', 42.5, 'standard')], teams=('Cincinnati', 'Orlando'),
@@ -130,7 +130,7 @@ def test_tab_82_reader_is_unchanged_and_per_league_reader_goes_by_numeric_id():
     assert [r['offer_id'] for r in rows] == ['536a', '536b']
     r = rows[0]
     assert (r['pp_league'], r['competition_code']) == ('Liga MX', 'mex.1')
-    assert r['team_aliases'] == [['Atlético San Luis', 'Atlético de San Luis'], ['Puebla', 'Club Puebla']]
+    assert r['team_aliases'] == [['AtlÃ©tico San Luis', 'AtlÃ©tico de San Luis'], ['Puebla', 'Club Puebla']]
     legacy = offers.prizepicks(tabs()[82], 'soccer', NOW)
     assert all(k not in legacy[0] for k in ('pp_league', 'competition_code', 'team_aliases'))
     other = json.loads(json.dumps(body))
@@ -155,7 +155,7 @@ def test_full_team_names_only_when_the_team_objects_are_the_same_two_teams():
 
 def match(competition, event, start=START):
     return {'event_id': f'soccer:espn:{competition}:{event}:{event}', 'competition': competition, 'start': start,
-            'participants': [{'id': 'soccer:team:espn:1', 'name': 'Atlético de San Luis', 'abbreviation': 'ASL',
+            'participants': [{'id': 'soccer:team:espn:1', 'name': 'AtlÃ©tico de San Luis', 'abbreviation': 'ASL',
                               'short_name': 'Atl. San Luis'},
                              {'id': 'soccer:team:espn:2', 'name': 'Puebla', 'abbreviation': 'PUE', 'short_name': 'Puebla'}],
             'players': [{'id': 'soccer:player:espn:9', 'name': 'Player p4', 'team_id': 'soccer:team:espn:1'}]}
@@ -285,7 +285,7 @@ def test_shared_pace_reserves_slots_across_processes(tmp_path, monkeypatch):
 def test_a_broken_holds_db_never_stops_a_request(tmp_path, monkeypatch):
     monkeypatch.setenv('SCOUT_EXPANSION_DATA_DIR', str(tmp_path))
     monkeypatch.setenv('SCOUT_PP_GAP_S', '3')
-    def broken(con, host):
+    def broken(con, host, **kwargs):
         raise sqlite3.OperationalError('database is locked')
     monkeypatch.setattr(sources, '_pace', broken)
     assert sources._held('soccer', board.PP_URL, lambda: 'sent') == 'sent'

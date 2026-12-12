@@ -257,3 +257,33 @@ def test_soccer_stream_uses_common_headers_and_keeps_reader(pp, monkeypatch):
     monkeypatch.setattr(net,"get_stream",stream)
     assert sources.get_json("soccer",lines.PP_URL,reader=list,tries=1)==[b"one",b"two"]
     assert sent==[{"headers":lines.PP_HEADERS,"tries":1},"closed"]
+
+
+def test_cross_consumer_throttle_releases_and_deferrals_do_not_burn_slots(pp):
+    for consumer in ("new_sports_nhl", "tennis"):
+        assert sources.record_429(consumer)
+    pp["clock"][0] += 61
+    send = lambda: pp["clock"][0]
+    first = sources.pp_consumer_read("tennis", lines.PP_URL, send, budget=[0])
+    for name in ("new_sports_cbb", "soccer"):
+        with pytest.raises(net.HttpError) as exc:
+            sources.pp_consumer_read(name, lines.PP_URL, send, budget=[0])
+        assert exc.value.held and exc.value.not_before == first + 12
+    assert len(events()) == 2
+    pp["clock"][0] += 12
+    assert sources.pp_consumer_read("soccer", lines.PP_URL, send) == first + 12
+    assert sources.record_429("new_sports_cod", 2)
+    pp["clock"][0] += 61
+    early = sources.pp_consumer_read("nba_nfl", lines.PP_URL, send)
+    assert sources.pp_consumer_read("nba_nfl", lines.PP_URL, send) == early + 20
+    pp["clock"][0] += 601
+    clear = sources.pp_consumer_read("tennis", lines.PP_URL, send)
+    assert sources.pp_consumer_read("soccer", lines.PP_URL, send) == clear + 3
+
+
+def test_longer_prizepicks_hold_still_wins_after_throttling(pp):
+    sources.record_429("soccer", 4)
+    net.hold(sources.PP_HOST, pp["clock"][0] + 180)
+    with pytest.raises(net.HttpError) as exc:
+        sources.pp_consumer_read("new_sports_cbb", lines.PP_URL, lambda: pytest.fail("early"), budget=[5])
+    assert exc.value.held and exc.value.not_before == pp["clock"][0] + 180

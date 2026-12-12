@@ -51,12 +51,12 @@ def test_capture_commits_complete_and_partial_batches_after_receipts(tmp_path):
     from sports.tests.test_new_sports_shadow_1211 import NOW, ON, build, iso, offer, receipts
 
     build(tmp_path, [offer(str(i), 10.5 + i) for i in range(35)])
-    result = shadow.run(tmp_path, env=ON, now=iso(NOW))
+    result = shadow.run(tmp_path, env=ON, now=iso(NOW), rss=lambda: 50.0)
     assert result["forecasts_attempted"] == len(receipts(tmp_path)) == 35
     path = tmp_path / shadow.LEDGER
     with closing(sqlite3.connect(path)) as con:
         assert receipt_archive.live_bytes(path) == receipt_archive.live_bytes(path, connection=con)
         assert con.execute("SELECT count(*) FROM capture_attempts JOIN capture_outcomes "
                            "USING(offer_key,quote_hash) WHERE last_attempt=at AND status='ok'").fetchone()[0] == 35
-    retry = shadow.run(tmp_path, env=ON, now=iso(NOW))
+    retry = shadow.run(tmp_path, env=ON, now=iso(NOW), rss=lambda: 50.0)
     assert retry["capture"]["recent_capture"] == 35 and retry["forecasts_attempted"] == 0
