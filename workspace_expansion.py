@@ -662,6 +662,8 @@ def _build(srv, sport):
             else:
                 linked_now.add(ok_)
         r = _record(o, research, forecast)
+        if o.get('platform') == 'underdog' and entry_link({'offer': o}, None):
+            r['offer']['has_entry_link'] = True
         if view_only:
             no_forecast(r, view_only)
             shown_view += 1

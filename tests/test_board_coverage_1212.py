@@ -128,6 +128,7 @@ def test_view_only_rollback_restores_the_hide(boards, sport, monkeypatch):
 def test_underdog_line_opens_its_own_market_and_never_a_guess(boards, sport):
     snap = wexp.snapshot(_Srv(), sport)
     x = snap['index'][('underdog', 'e-' + __import__('hashlib').sha256(b'ud1').hexdigest()[:24])]
+    assert x['rec']['offer']['has_entry_link'] is True
     url = wexp.entry_link(x, 'over')
     assert url == pplink.ud_link(OU, 987, 'Game') and pplink.ud_link_ok(url)
     assert wexp.entry_link({'offer': dict(x['offer'], ud_ids=None)}, 'over') is None          # a board written before the ids
@@ -175,12 +176,14 @@ def test_dota_underdog_line_opens_its_own_market(monkeypatch):
         d._build()
         rid = 'e-' + __import__('hashlib').sha256(b'L1').hexdigest()[:24]
         rec = d._SNAP['index'][('underdog', rid)]
+        assert rec['offer']['has_entry_link'] is True
         url = d.entry_link({'rec': rec, 'est': None}, 'over')
         assert url == pplink.ud_link(OU, 7, None) and pplink.ud_link_ok(url)
         # an id that is not Underdog's uuid: no link (the page's refusal stays)
         body['over_under_lines'][0]['over_under']['id'] = 'OU1'
         ud_loaded(body)
         d._build()
+        assert 'has_entry_link' not in d._SNAP['index'][('underdog', rid)]['offer']
         assert d.entry_link({'rec': d._SNAP['index'][('underdog', rid)], 'est': None}, 'over') is None
         assert 'ud_ids' not in json.dumps(json.loads(d._SNAP['body']))        # kept beside the board, never in its rows
     finally:

@@ -397,9 +397,6 @@ def _ud_saved(records, board_at, now):
     return saved, busy or start
 
 
-_UD_IDS = [{}]                  # bc-1212: {row id: (over_under_id, match_id, match_type)} of the last Underdog build (one swap)
-
-
 def _ud_link_ids(body, rows):
     """bc-1212: Underdog's link ids (underdog.ids_of's rule) of the board's own Underdog rows, by row id. Kept beside the board,
     never in its rows (the board body, cards and receipts are unchanged)."""
@@ -423,7 +420,7 @@ def _ud_part(now):
             return [], {}, feed
         parsed = dota_underdog.parse(b['body'], now)
         rows = ud_normalize(parsed, b['seen'])
-        _UD_IDS[0] = _ud_link_ids(b['body'], rows)
+        _TL.ud_ids = _ud_link_ids(b['body'], rows)
         _ud_graded_by(b['body'], parsed, rows)
         # Kills rows; with SCOUT_DOTA_CARD_DATA on also the fantasy-point rows (owner-confirmed Underdog scoring,
         # dota_history.UD_FANTASY). Off: kills only, exactly as before (fantasy: the line and HISTORY_UNAVAILABLE).
@@ -455,7 +452,15 @@ def _build_both():
         pp_rows, histories, lanes, now = [], {}, [], time.time()
         pp_feed = {'state':'failed','at':None,'error':dota_underdog.FAILED}
     _SHORT[0] = False
+    _TL.ud_ids = {}
     ud_rows, ud_hist, ud_feed = _ud_part(time.time())
+    ud_ids, _TL.ud_ids = _TL.ud_ids, {}
+    if ud_rows and ud_ids:
+        import pplink
+        for row in ud_rows:
+            ids = ud_ids.get(row['offer']['offer_id'])
+            if ids and pplink.ud_link(*ids):
+                row['offer']['has_entry_link'] = True
     import dota_pp_direct
     _SHORT[0] = (_SHORT[0] or ud_feed['state'] == 'loading' or pp_feed['state'] == 'loading'
                  or (dota_pp_direct.enabled() and dota_pp_direct.reading()))
@@ -467,7 +472,7 @@ def _build_both():
     rows, held = _hold_cold(rows, feeds)
     body = json.dumps({'sport':'dota','records':rows,'feeds':feeds,'platforms':PLATFORMS}).encode()
     snap = {'at':now,'body':body,'index':{(r['offer']['platform'],r['offer']['offer_id']):r for r in rows},'feeds':feeds,
-            'ud_ids':dict(_UD_IDS[0]) if ud_rows else {},
+            'ud_ids':ud_ids if ud_rows else {},
             'histories':{**histories, **ud_hist},'lane_contexts':lanes,'player_src':dict(_psrc())}
     if held:
         snap['held'] = held
