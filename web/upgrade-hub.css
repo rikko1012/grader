@@ -1660,7 +1660,7 @@ section.h-odds{min-width:0;margin:0 0 16px}
 
 #hub-sports .ns-group{display:inline-flex;flex:none;align-items:center;align-self:center;font:700 11px/1.25 var(--sc-font,system-ui);letter-spacing:.09em;text-transform:uppercase;padding:6px 9px;margin-left:6px;border-left:2px solid #408aff}
 #hub-sports .ns-arena{border-color:#22bcaa}
-.ns-study{padding:18px;margin:0 0 16px;background:linear-gradient(115deg,rgba(65,133,255,.11),transparent 75%);border-block:1px solid rgba(128,148,184,.24);font-variant-numeric:tabular-nums}
+.ns-study{padding:18px;margin:0 0 16px;background:rgba(65,133,255,.07);border-block:1px solid rgba(128,148,184,.24);font-variant-numeric:tabular-nums}
 .ns-study h3{font-size:18px;letter-spacing:-.02em;margin:0 0 4px}
 .ns-study small{display:block;font-size:13px;line-height:1.5;color:var(--sc-muted,inherit)}
 .ns-rate{display:grid;grid-template-columns:minmax(0,1fr) minmax(54px,25%) auto;align-items:center;gap:12px;margin-top:14px;overflow-wrap:anywhere}

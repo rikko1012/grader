@@ -1525,6 +1525,17 @@ section.h-odds{min-width:0;margin:0 0 16px}
 #u-hub .h-batch-old>summary{min-height:44px;display:flex;align-items:center;flex-wrap:wrap;gap:4px 6px;cursor:pointer;padding:8px 12px;border:1px dashed var(--u-line,color-mix(in srgb,var(--n-line3) 40%,transparent));border-radius:var(--n-r);color:var(--u-muted,inherit)}
 #u-hub .h-batch-old>summary b{color:var(--u-text,inherit)}
 #u-hub .h-batch-old[open]>summary{margin-bottom:10px}
+#hub-sports .ns-group{display:inline-flex;flex:none;align-items:center;align-self:center;font:700 11px/1.25 var(--sc-font,system-ui);letter-spacing:.09em;text-transform:uppercase;padding:6px 9px;margin-left:6px;border-left:2px solid var(--n-acc-line)}
+#hub-sports .ns-arena{border-color:var(--n-over-line)}
+.ns-study{padding:18px;margin:0 0 16px;background:color-mix(in srgb,var(--n-acc-hi) 7%,transparent);border-block:1px solid color-mix(in srgb,var(--n-line3) 24%,transparent);font-variant-numeric:tabular-nums}
+.ns-study h3{font-size:18px;letter-spacing:-.02em;margin:0 0 4px}
+.ns-study small{display:block;font-size:13px;line-height:1.5;color:var(--sc-muted,inherit)}
+.ns-rate{display:grid;grid-template-columns:minmax(0,1fr) minmax(54px,25%) auto;align-items:center;gap:12px;margin-top:14px;overflow-wrap:anywhere}
+.ns-rate>b{text-align:right;font-size:22px}
+.ns-bars{display:flex;height:36px;gap:2px;align-items:flex-end}
+.ns-bars i{background:var(--n-acc-hi);flex:1;max-width:20px;border-radius:2px 2px 0 0}
+.ns-bars i:last-child{background:var(--n-over-fill)}
+#u-hub #hub-sports:has(.ns-group){overflow-x:auto;overscroll-behavior-x:contain}
 /* "Behind the grade" (web/upgrade-cards.js panels().grade; data: card_grade_inputs.py -> /line doc grade_inputs).
  * New-design hub only. Tokens used: --n-bg --n-s1 --n-s2 --n-line --n-line2 --n-t1 --n-t2 --n-t3 --n-acc --n-over --n-under
  * --n-warn --n-font --n-mono. 2px radius, 1px borders, no shadows, no gradients. Numbers: right-aligned, mono, tabular. */
