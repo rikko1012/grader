@@ -21,3 +21,19 @@ def test_training_hash_is_streamed():
             tracemalloc.stop()
     with pytest.raises(ValueError):
         digest([{'invalid': float('nan')}])
+
+
+def test_streaming_cache_preserves_previous_document_on_failure(tmp_path, monkeypatch):
+    import dota_forecast_worker as worker
+    path = tmp_path / 'bundle.json'
+    data = {'maps': [{'id': i} for i in range(100)]}
+    expected = json.dumps(data, indent=1, sort_keys=True, default=str)
+    monkeypatch.setattr(json, 'dumps', lambda *a, **kw: pytest.fail('whole document allocated'))
+    worker._write_json(path, data)
+    assert path.read_text(encoding='utf8') == expected
+    cyclic = []
+    cyclic.append(cyclic)
+    with pytest.raises(ValueError):
+        worker._write_json(path, cyclic)
+    assert not list(tmp_path.glob('*.part'))
+    assert worker._read_json(path) == data

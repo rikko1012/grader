@@ -142,8 +142,15 @@ def rss_mb():
 def _write_json(path, doc):
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(path.name + f'.{os.getpid()}.part')
-    tmp.write_text(json.dumps(doc, indent=1, sort_keys=True, default=str), encoding='utf-8')
-    os.replace(tmp, path)
+    # A large map export or residual bundle must not coexist with a list of
+    # every JSON token plus the joined string in the memory-limited child.
+    try:
+        with tmp.open('w', encoding='utf-8') as out:
+            json.dump(doc, out, indent=1, sort_keys=True, default=str)
+        os.replace(tmp, path)
+    except Exception:
+        tmp.unlink(missing_ok=True)
+        raise
 
 
 def _read_json(path):
@@ -798,8 +805,11 @@ def _run_pass(st, read_maps_fn, read_fixtures_fn, now_fn, read_lh_fn=None):
             return
         loaded = None
         if due:
+            # The immutable previous bundle can be reloaded on failure.
+            # Do not carry its full held-out rows through the next fit.
+            bundle = None
             fresh, loaded = _fit(st, fs, version, fcon, read_maps_fn)
-            bundle = fresh or bundle
+            bundle = fresh or load_bundle()
             _guard(st, 'fit')
         if bundle is None or bundle.get('model_version') != version:
             st['refused'] = 'no_bundle_for_this_model_version'
