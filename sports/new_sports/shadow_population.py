@@ -40,9 +40,11 @@ CACHE_SCHEMA = "ns-prior-cache-1"
 PRIORS_KEEP = 4                       # priors sets kept per sport (the newest by save time)
 
 
-def _as_of_query(con, sport, at, mode, select):
-    """The as-of population query of ns-base-3 population_rows (same WHERE, window, order and LIMIT), `select` from the ranked
-    rows (payload / imported_at / revision)."""
+def _as_of_query(con, sport, at, mode, *, payload):
+    """The as-of population query of ns-base-3 population_rows (same WHERE, window, order and LIMIT). Codex 483799e4: rank
+    narrow row references first (carrying every JSON payload through both SQLite sorts spilled hundreds of MB for a full
+    season), then look the payload up by rowid in the same snapshot (archive unions retain original rowids).
+    payload=True -> (payload, imported_at, revision) rows; False -> (revision, imported_at) only (the exact population key)."""
     cut = instant(at)
     low = (cut - timedelta(days=POPULATION_DAYS)).isoformat()
     imported = con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='import_availability'").fetchone()
@@ -58,10 +60,12 @@ def _as_of_query(con, sport, at, mode, select):
         raise ValueError("unknown availability mode")
     avail = ("(SELECT i.imported_at FROM import_availability i WHERE i.revision=observations.revision)"
              if imported else "NULL")
-    return con.execute("SELECT " + select + " FROM (SELECT payload,start,revision," + avail + " AS imported_at,"
-                       " ROW_NUMBER() OVER (PARTITION BY player,event,scope"
+    head = ("SELECT (SELECT p.payload FROM observations p WHERE p.rowid=chosen.rid), chosen.imported_at, chosen.revision"
+            if payload else "SELECT chosen.revision, chosen.imported_at")
+    return con.execute(head + " FROM (SELECT rid,imported_at,revision FROM (SELECT rowid AS rid,start,revision," + avail +
+                       " AS imported_at, ROW_NUMBER() OVER (PARTITION BY player,event,scope"
                        " ORDER BY observed DESC,rowid DESC) AS rn FROM observations WHERE sport=?" + where +
-                       ") WHERE rn=1 ORDER BY start DESC LIMIT ?", [sport, *params, POPULATION_LIMIT])
+                       ") WHERE rn=1 ORDER BY start DESC LIMIT ?) chosen", [sport, *params, POPULATION_LIMIT])
 
 
 def _view(path, sport, at):
@@ -87,7 +91,7 @@ def stream_rows(path, sport, at, *, mode="observed"):
     if not path.exists():
         return []
     with _view(path, sport, at) as con:
-        rows = _as_of_query(con, sport, at, mode, "payload,imported_at,revision")
+        rows = _as_of_query(con, sport, at, mode, payload=True)
         # Stream the cursor instead of keeping 60k serialized and decoded rows at once.
         out, pool = [], {}
 
@@ -112,7 +116,7 @@ def population_keys(path, sport, at, *, mode="observed"):
     if not path.exists():
         return []
     with _view(path, sport, at) as con:
-        return [(rev, imp) for rev, imp in _as_of_query(con, sport, at, mode, "revision,imported_at")]
+        return [(rev, imp) for rev, imp in _as_of_query(con, sport, at, mode, payload=False)]
 
 
 def warm(root, sport, at):
@@ -309,6 +313,11 @@ class RunPopulations:
                     st["stored"] = True
         except sqlite3.Error as exc:
             self._cache_error(st, exc)
+
+    def spent(self, sport):
+        """Seconds this run spent reading the sport's population (key read + loads)."""
+        st = self.stats.get(sport) or {}
+        return st.get("key_s", 0.0) + st.get("load_s", 0.0)
 
     def close(self):
         if self.cur is not None:

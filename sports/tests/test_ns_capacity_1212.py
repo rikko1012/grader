@@ -60,3 +60,57 @@ def test_capture_commits_complete_and_partial_batches_after_receipts(tmp_path):
                            "USING(offer_key,quote_hash) WHERE last_attempt=at AND status='ok'").fetchone()[0] == 35
     retry = shadow.run(tmp_path, env=ON, now=iso(NOW), rss=lambda: 50.0)
     assert retry["capture"]["recent_capture"] == 35 and retry["forecasts_attempted"] == 0
+
+
+def test_cold_league_can_finish_more_than_one_quote_and_rotates(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from sports.new_sports import shadow, shadow_population, forecast
+    from sports.tests.test_new_sports_shadow_1211 import NOW, ON, build, iso, offer
+    from sports.new_sports import store
+    from sports.tests.test_new_sports_shadow_1211 import game
+    for sport in ("wnba", "cbb"):
+        build(tmp_path, [offer(sport + str(i), sport=sport) for i in range(50)], sport=sport)
+    # ns-sweep-1212: cbb gets the same history as wnba, so its forecasts really need its population (the shadow now reads
+    # a population only when a forecast asks for a prior: a league whose offers all refuse earlier pays no cold read)
+    store.append(tmp_path / "cbb" / "history.db", [game(f"q{j}", i, pts=10 + j % 3, sport="cbb") for j in range(12)
+                                                   for i in range(6)] + [game("p1", i, pts=16, sport="cbb") for i in range(10)])
+    t, warmed = [0.0], set()
+    def clock():
+        return t[0]
+    real_stream = shadow_population.stream_rows
+
+    def cold(path, sport, at, **kw):
+        # ns-sweep-1212: the cold read is the population load itself (RunPopulations reads it lazily, inside the first
+        # forecast that needs a prior); same simulated 40 s cost per league as before
+        if sport not in warmed:
+            warmed.add(sport)
+            t[0] += 40
+        return real_stream(path, sport, at, **kw)
+    real = forecast.forecast_from_history
+    def score(*args, **kwargs):
+        t[0] += 1
+        return real(*args, **kwargs)
+    monkeypatch.setattr(shadow, "time", SimpleNamespace(monotonic=clock))
+    monkeypatch.setattr(shadow_population, "stream_rows", cold)
+    monkeypatch.setattr(forecast, "forecast_from_history", score)
+    for sport in ("wnba", "cbb"):
+        warmed.clear()
+        out = shadow.run(tmp_path, env=ON, now=iso(NOW), rss=lambda: 50.0, budget_s=100,
+                         sports=("mlb", "wnba", "cbb"), clock=clock)
+        assert out["forecasts_attempted"] == 30
+        assert out["warm_s"] == {sport: 40.0}
+        assert out["elapsed_s"] == 70
+
+
+def test_skinny_population_sort_matches_frozen_limit_ties(tmp_path, monkeypatch):
+    from sports.new_sports import forecast, shadow_population, store
+    from sports.tests.test_new_sports_shadow_1211 import NOW, game, iso
+    path = tmp_path / "test.db"
+    rows = [game(p, i) for i in range(10) for p in ("z", "x", "a", "c")]
+    store.append(path, rows)
+    for module in (forecast, shadow_population):
+        monkeypatch.setattr(module, "POPULATION_LIMIT", 17)
+    for mode in ("observed", "replay_event_start"):
+        expected = forecast.population_rows(path, "wnba", iso(NOW), mode=mode)
+        assert len(expected) == 17
+        assert shadow_population.stream_rows(path, "wnba", iso(NOW), mode=mode) == expected
