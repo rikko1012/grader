@@ -501,21 +501,32 @@ def _summary(con, out, lgs):
         done += st["hits"] + st["read"]
         read += st["read"]
         uncached += st.get("uncached", 0)
+    phases = {f"{lg}_{k}": out[lg][k] for lg in lgs if isinstance(out.get(lg), dict)
+              for k in ("batches_s", "fps_s", "sig_s") if k in out[lg]}    # sched-sweep-1212 telemetry (additive)
     return {"version": VERSION, "partial": not out["complete"], "chunks_done": done, "chunks_total": total,
-            "chunks_read": read, "chunks_uncached": uncached, "fill_s": out["fill_s"]}
+            "chunks_read": read, "chunks_uncached": uncached, "fill_s": out["fill_s"], **phases}
 
 
 def _fill_league(con, cc, tabs, lg, code, t0, budget):
     from . import results_public as rp
+    # sched-sweep-1212 (telemetry only, never read by the build): where an all-hit fill spends its time - live
+    # 2026-12-12 14:39Z fill_s 498 of a 583.8 s run with 106 / 106 chunks cached and 0 read
+    tm = time.monotonic()
     ctx = _context(lg, code)
     batches = rp.event_batches(con, lg)
+    t_batches = time.monotonic() - tm
     have = {bkey: (eid, c, s, fp) for eid, bkey, c, s, fp in cc.execute(
         "SELECT id, bkey, ctx, sig, fp FROM entry WHERE lg = ?", (lg,))}
+    tm = time.monotonic()
     fps = _fps(cc, tabs, lg)
-    plan, st = [], {"chunks": len(batches), "hits": 0, "read": 0, "uncached": 0, "read_s": 0.0}
+    t_fps = time.monotonic() - tm
+    plan, st = [], {"chunks": len(batches), "hits": 0, "read": 0, "uncached": 0, "read_s": 0.0,
+                    "batches_s": round(t_batches, 2), "fps_s": round(t_fps, 2), "sig_s": 0.0}
     for part in batches:
         bkey = json.dumps(part)
+        tm = time.monotonic()
         sig = _sig(con, part)
+        st["sig_s"] = round(st["sig_s"] + time.monotonic() - tm, 3)
         e = have.get(bkey)
         if e is not None and e[1] == ctx and e[2] == sig and e[3] == fps.get(e[0], _EMPTY_FP):
             plan.append(e[0])

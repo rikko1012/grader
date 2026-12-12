@@ -65,6 +65,18 @@ _SLOCK = threading.Lock()
 _STATE = {"draining": False}
 _PATHS = {}                                             # thread id -> path being served (named in the exit record)
 TRIM_FRAC = 0.8                                         # malloc_trim when RSS passes this share of MAX_MB (<= 1/min)
+# sched-sweep-1212 (memory): live 2026-12-12 the service's own RSS ran a 250-320 MB sawtooth under steady member traffic
+# (4,129 requests in 1,012 s) and was restarted at 427.8 MB (two /offers/moves requests on a ~320 MB base, before
+# f08a9ae3's moves fix). The bounded caches it holds add up to ~100-150 MB at most (sports/RUNBOOK.md, this sweep's
+# breakdown); trims above 320 MB freed 25-83 MB at a time, i.e. freed heap the allocator kept. As the esports server has
+# done since 2026-10-18 (membudget.tune_allocator): at most ARENA_MAX glibc arenas (SPORTS_SERVICE_ARENA_MAX, 0 = glibc's
+# default) and a malloc_trim every TRIM_EVERY_S whatever the RSS (SPORTS_SERVICE_TRIM_EVERY_S, 0 = only above
+# TRIM_FRAC as before), plus one last trim before a drain-and-restart. No response, data or computation changes; no-op
+# off glibc. The saving is NOT measured (no glibc here): the next rss_high / exit record's `malloc` block (mallinfo2:
+# in use vs free-but-held) says how much of the RSS is retained heap.
+ARENA_MAX = _int("SPORTS_SERVICE_ARENA_MAX", "2")
+TRIM_EVERY_S = float(_int("SPORTS_SERVICE_TRIM_EVERY_S", "60"))
+ALLOC = {"arena_max": None, "platform": None, "trims": 0, "last_trim_freed_mb": None}
 BUSY_RESPONSE = (b"HTTP/1.1 503 Service Unavailable\r\nContent-Type: application/json\r\nContent-Length: 23\r\n"
                  b"Retry-After: 2\r\nConnection: close\r\n\r\n{\"error\":\"sports_busy\"}")
 
@@ -1163,6 +1175,64 @@ class Server(ThreadingHTTPServer):
 
 
 # ------------------------------------------------------------------------------------------- memory watchdog
+def tune_allocator(libc=None):
+    """Cap glibc's malloc arenas at ARENA_MAX before the request threads start (membudget.tune_allocator's rule).
+    -> the cap set, or None (off / not glibc)."""
+    if ARENA_MAX <= 0:
+        ALLOC["platform"] = "off"
+        return None
+    try:
+        import ctypes
+        libc = libc or ctypes.CDLL("libc.so.6")
+        ALLOC["arena_max"] = ARENA_MAX if libc.mallopt(-8, ARENA_MAX) == 1 else None     # M_ARENA_MAX
+        ALLOC["platform"] = "glibc"
+    except (OSError, AttributeError):
+        ALLOC["platform"] = "no glibc - not tuned"
+    return ALLOC["arena_max"]
+
+
+def _malloc_info():
+    """glibc mallinfo2 (2.33+): heap in use vs free-but-held vs mmapped, MB - None off glibc / older glibc."""
+    try:
+        import ctypes
+
+        class MI2(ctypes.Structure):
+            _fields_ = [(n, ctypes.c_size_t) for n in ("arena", "ordblks", "smblks", "hblks", "hblkhd", "usmblks",
+                                                        "fsmblks", "uordblks", "fordblks", "keepcost")]
+        f = ctypes.CDLL("libc.so.6").mallinfo2
+        f.restype = MI2
+        m = f()
+        mb = 1e6
+        return {"arena_mb": round(m.arena / mb, 1), "in_use_mb": round(m.uordblks / mb, 1),
+                "free_held_mb": round(m.fordblks / mb, 1), "mmapped_mb": round(m.hblkhd / mb, 1),
+                "top_releasable_mb": round(m.keepcost / mb, 1)}
+    except (OSError, AttributeError):
+        return None
+
+
+def _holders():
+    """sched-sweep-1212 (admin diagnostics): the service's own bounded caches, read through sys.modules (nothing is
+    imported here). Each part optional; never raises."""
+    d = {}
+
+    def mod(name):
+        return sys.modules.get(f"sports.{name}")
+    for key, fn in (
+            ("board_cache", lambda: mod("api_board").cache_info()),
+            ("parsed_snapshots", lambda: len(mod("api_board")._PARSED)),
+            ("compare_index", lambda: {lg: len(v[1]) for lg, v in list(mod("api_compare")._INDEX.items())}),
+            ("line_moves_cache", lambda: len(mod("line_moves")._CACHE)),
+            ("archive_files_mb", lambda: round(mod("archive").FILES.size / 1e6, 1)),
+            ("python_blocks", sys.getallocatedblocks),
+            ("malloc", _malloc_info),
+            ("alloc", lambda: dict(ALLOC))):
+        try:
+            d[key] = fn()
+        except Exception:                               # noqa: BLE001 - a module not loaded yet / renamed field
+            d[key] = None
+    return d
+
+
 def _exit_detail(mb):
     """What the service held when the watchdog fired (every part optional; never raises)."""
     d = {"rss_mb": round(mb or 0, 1), "max_mb": MAX_MB, "inflight": STATS.get("inflight"),
@@ -1180,6 +1250,7 @@ def _exit_detail(mb):
         d["expansion_prepared"] = len(expansion_board._PREPARED)
     except Exception:                                   # noqa: BLE001
         pass
+    d["holders"] = _holders()                           # sched-sweep-1212: live vs retained memory, per cache
     return d
 
 
@@ -1241,6 +1312,17 @@ def _note_high(mb, now=None):
         return False
 
 
+def _trim(mb):
+    """malloc_trim and the RSS after it (ALLOC counts the trims and the last one's saving)."""
+    if not service_life.trim():
+        return mb
+    after = rss_mb()
+    ALLOC["trims"] += 1
+    if mb and after:
+        ALLOC["last_trim_freed_mb"] = round(mb - after, 1)
+    return after
+
+
 def _watchdog(srv, every=5.0):
     last_trim = 0.0
     while True:
@@ -1249,10 +1331,14 @@ def _watchdog(srv, every=5.0):
         service_life.sample(mb)
         if mb and mb > TRIM_FRAC * MAX_MB:
             _note_high(mb)
-        if mb and mb > TRIM_FRAC * MAX_MB and time.time() - last_trim >= 60:
+        # sched-sweep-1212: a trim every TRIM_EVERY_S whatever the RSS (0 = only above TRIM_FRAC, as before)
+        if mb and (mb > TRIM_FRAC * MAX_MB or TRIM_EVERY_S > 0) and \
+                time.time() - last_trim >= max(60.0, TRIM_EVERY_S):
             last_trim = time.time()                     # freed heap back to the OS before deciding to restart
-            if service_life.trim():
-                mb = rss_mb()
+            mb = _trim(mb)
+        if mb and mb > MAX_MB and not _STATE["draining"] and TRIM_EVERY_S > 0 and time.time() - last_trim >= 5:
+            last_trim = time.time()                     # sched-sweep-1212: one last trim before a drain-and-restart
+            mb = _trim(mb)
         if mb and mb > MAX_MB and not _STATE["draining"]:
             sys.stderr.write(f"sports service rss {mb:.0f} MB > {MAX_MB} MB: draining for a restart\n")
             _STATE["draining"] = True                   # stop taking work first; the record can never delay the exit
@@ -1290,6 +1376,7 @@ def supervise(stop=None, jobs=None):
 
 def serve(host="0.0.0.0", port=None):
     port = int(port or os.environ.get("PORT", "10000"))
+    tune_allocator()                                    # sched-sweep-1212: before the request threads start
     srv = Server((host, port))
     boot = service_life.boot(VERSION)                   # names the previous exit (or "unclean") on disk + in ops
     if boot and boot.get("previous_exit") == "unclean":

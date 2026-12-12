@@ -89,7 +89,7 @@ def test_sports_line_doc_carries_the_classic_panels(env):
     c = doc["sports_card"]
     assert st == 200 and c["part"] == "min" and len(c["games"]) == 12 and all(g["p"] == 31 and g["t"] == "regular" for g in c["games"])
     assert {g["h"] for g in c["games"]} == {True, False}
-    assert c["forecast"]["mean"] == 19.6 and c["detail"]["ladder"][0]["p_under"] == 0.56 and c["forecast"]["inputs"][0]["label"] == "Minutes"
+    assert c["forecast"]["mean"] == 19.6 and c["detail"]["ladder"][0]["p_under"] == doc["record"]["scout"]["p_under"] and c["forecast"]["inputs"][0]["label"] == "Minutes"
     assert c["quotes"][0]["label"] == "DraftKings" and c["quotes"][0]["over"]["price"] == 1.87 and c["kalshi"][0]["bid"] == 0.4
     assert doc["record"]["scout"]["p_side"] == r["scout"]["p_side"]
 

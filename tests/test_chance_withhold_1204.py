@@ -185,7 +185,9 @@ def _card(monkeypatch, wh_lines, opened=("polymarket", "pm-1745"), opened_wh=Fal
                "scout": {"p_side": None, "grade": None}, "key": f"k-{rid}"}
         return dict({"rec": json.dumps(rec), "st": "pass_yds", "scope": "full_game", "pid": "nfl:player:espn:4432762",
                      "l": line, "e": "ev", "pkey": "pk", "fid": "f1745", "books": ([], []), "at": None, "model": "sm-1",
-                     "lean": None}, **({"wh": 1} if wh else {}))
+                     "lean": None}, **({"wh": 1} if wh else
+                                       # sweep-1212: an unheld record prints its own chance (the rung at its line = the board)
+                                       {"po": r["p_over"], "pu": r["p_under"], "pp": 0.0} if (r := next((r for r in LADDER if r["line"] == line), None)) else {}))
     recs = {("polymarket", "pm-1745"): ix("polymarket", "pm-1745", 174.5, opened_wh),
             ("polymarket", "pm-1995"): ix("polymarket", "pm-1995", 199.5, 199.5 in wh_lines),
             ("prizepicks", "pp-2025"): ix("prizepicks", "pp-2025", 202.5, 202.5 in wh_lines),

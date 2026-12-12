@@ -257,17 +257,52 @@ def _ro(path):
 
 
 def source_success(root, sport):
-    """The sport's history worker's last successful 'recent' pass (epoch s), or None when unknown / never / unreadable."""
+    """The sport's history worker's last successful 'recent' pass (epoch s), or None when there is no automation store / the
+    worker never succeeded. ns-sweep-1212 (owner rule: a transient failure keeps the last state or hides the line, never
+    downgrades it): a sqlite error reading automation.db RAISES - the build fails, the previous snapshot stays until its
+    SNAPSHOT_MAX_AGE_S life ends - instead of reading as 'unknown' and taking every forecast of the sport off the board."""
     path = Path(root) / AUTOMATION_DB
     if not path.exists():
         return None
-    try:
-        with closing(_ro(path)) as con:
-            row = con.execute("SELECT last_success FROM jobs WHERE sport=? AND kind='recent'", (sport,)).fetchone()
-    except sqlite3.Error:
-        return None
+    with closing(_ro(path)) as con:
+        row = con.execute("SELECT last_success FROM jobs WHERE sport=? AND kind='recent'", (sport,)).fetchone()
     v = row[0] if row else None
     return float(v) if _num(v) else None
+
+
+# ns-sweep-1212: the join failures that are transient (the forecast exists; its confirmation, the history source or the quote
+# moved on). A row failing on one of these whose offer HAS a current-model ok receipt is dropped and counted - never shown as
+# "No forecast" (that would downgrade a forecast line to a no-forecast line on a blip). Without such a receipt it is an
+# unjoined row as before.
+TRANSIENT = ("forecast_stale", "source_stale", "source_unknown", "quote_differs")
+OK_RECEIPTS_READ = 16                   # newest current-version ok receipts examined per offer (one indexed query)
+
+
+def has_ok_receipt(con, sport, platform, offer_id):
+    """True when this offer has a receipt of the CURRENT model (version + artifact) that is an ok, prospective, wall-clock
+    forecast of this sport with usable chances - for any quote of the offer. Quote / time agnostic on purpose (see TRANSIENT)."""
+    from . import forecast
+    if con is None:
+        return False
+    rows = con.execute("SELECT payload FROM forecasts WHERE sport=? AND platform=? AND offer_id=? AND version=? AND status='ok'"
+                       " ORDER BY forecast_at DESC, rowid DESC LIMIT ?",
+                       (sport, platform, str(offer_id), forecast.VERSION, OK_RECEIPTS_READ)).fetchall()
+    for (payload,) in rows:
+        try:
+            r = json.loads(payload)
+        except ValueError:
+            continue
+        if r.get("version") != forecast.VERSION or r.get("artifact_sha256") != forecast.ARTIFACT_SHA256 \
+                or r.get("status") != "ok" or r.get("sport") != sport or (r.get("identity") or {}).get("sport") != sport:
+            continue
+        if r.get("availability_mode") != "observed" or r.get("evidence") != "prospective" \
+                or (r.get("shadow") or {}).get("clock") != "wall":
+            continue
+        probs = r.get("outcome_probs") or {}
+        ps = [probs.get(k) for k in ("over", "under", "push")]
+        if all(_num(p) and 0 <= p <= 1 for p in ps) and abs(sum(ps) - 1) <= 1e-6 and ps[2] < 1 and _num(r.get("projection")):
+            return True
+    return False
 
 
 def confirmed_at(ledger, offer, r):
@@ -460,7 +495,19 @@ def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_B
 
     def count(k, n=1):
         counts[k] = counts.get(k, 0) + n
-    offers = [(p, o) for p, o in read_offers(root, sport, now, counts, feeds) if _offer_ok(sport, p, o, now, counts)]
+    offers, aged = [], {}
+    for p, o in read_offers(root, sport, now, counts, feeds):
+        before = counts.get("quote_stale", 0)
+        if _offer_ok(sport, p, o, now, counts):
+            offers.append((p, o))
+        elif counts.get("quote_stale", 0) > before:
+            seen = _instant(o["observed_at"])
+            aged[p] = max(aged.get(p, seen), seen)
+    # ns-sweep-1212: a fresh offer file whose every quote is older than QUOTE_MAX_AGE_S is a stale feed (since its newest
+    # quote), never 'ok' with nothing on the board
+    for p, t in aged.items():
+        if (feeds.get(p) or {}).get("state") == "ok" and not any(q == p for q, _ in offers):
+            feeds[p] = {"state": "stale", "at": _iso(t)}
     # Duplicates: one offer id twice in a platform's snapshot. Identical copies are one row; copies that differ in anything
     # (line, revision, sides, start ...) are ambiguous - neither is on the board.
     by_id = {}
@@ -477,14 +524,16 @@ def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_B
     offers.sort(key=lambda po: (str(po[1]["start"]), str(po[1]["platform"]), str(po[1]["offer_id"])))
     rows, bare, seen = [], [], set()
     fpath, lpath = root / forecast.DB_NAME, root / LEDGER_DB
-    src = source_success(root, sport)
+    src = source_success(root, sport)                   # raises on a sqlite error: no snapshot this pass, the last one stays
     src_age = (now.timestamp() - src) if src is not None else None
     src_ok = src_age is not None and 0 <= src_age <= SOURCE_MAX_AGE_S
+    src_why = None if src_ok else "source_unknown" if src is None else "source_stale"
     if not src_ok:
-        # the history source is stale or unknown: every forecast of this sport rests on it - no forecast joins (the offers
-        # themselves are still rows, unjoined: no chance, no letter, no leg)
-        count("source_unknown" if src is None else "source_stale", len(offers))
-    con = _ro(fpath) if fpath.exists() and offers and src_ok else None
+        # the history source is stale or unknown: every forecast of this sport rests on it - no forecast joins. An offer that
+        # has a current-model ok forecast is left off (transient, never "No forecast"); any other offer is an unjoined row.
+        count(src_why, len(offers))
+    # the receipts are read even when the source is stale: they decide which offers have a forecast to protect
+    con = _ro(fpath) if fpath.exists() and offers else None
     ledger = None
     if lpath.exists() and offers and src_ok:
         try:
@@ -502,7 +551,12 @@ def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_B
                 continue
             seen.add(rid)
 
-            def unjoined():
+            def unjoined(why=None):
+                # ns-sweep-1212: a transient failure of an offer that HAS a current-model ok forecast hides the line (counted
+                # under its reason, as before); it never becomes a "No forecast" row
+                if why in TRANSIENT and has_ok_receipt(con, sport, platform, o["offer_id"]):
+                    count("withheld_transient")
+                    return
                 # the member key of a row with no identity proof is this sport's provider event / player ids; a line must be a number
                 if not all(str(o.get(k) or "").startswith(sport + ":") for k in ("event_id", "player_id")):
                     count("unjoined_ids_missing")
@@ -511,7 +565,7 @@ def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_B
                 else:
                     bare.append(_bare_row(sport, rid, o, now))
             if not src_ok:
-                unjoined()
+                unjoined(src_why)
                 continue
             if con is None:
                 count("no_forecast_receipts")
@@ -538,14 +592,14 @@ def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_B
                 break
             if chosen is None:
                 count(why)
-                unjoined()
+                unjoined(why)
                 continue
             fid, r = chosen
             confirmed = confirmed_at(ledger, o, r)
             f_age = (now - confirmed).total_seconds()
             if not 0 <= f_age <= FORECAST_MAX_AGE_S:
                 count("forecast_stale")
-                unjoined()
+                unjoined("forecast_stale")
                 continue
             line = number(o["line"])
             pol = _policy(sport, o, r, env)

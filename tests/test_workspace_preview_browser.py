@@ -1504,7 +1504,7 @@ def test_four_sport_flow(browser, env, sports, size, tag, monkeypatch):
     p.wait_for_function("document.querySelector('#panel').textContent.includes('Market chance')")
     p.wait_for_selector("#panel .chart svg")
     body = p.inner_text("#panel")
-    assert "Research estimate" in body and "Past results, last 5" in body and "Past results, last 10" in body and "55.9%" in body
+    assert "Model estimate" in body and "Past results, last 5" in body and "Past results, last 10" in body and "55.9%" in body
     shot(p, f"{tag}-2-research-nba.png")
     p.click("#tab-context")
     p.wait_for_selector("#panel .ctx-list")
@@ -1638,7 +1638,7 @@ def test_held_rows_show_no_letter_and_lol_letters_show_0u(octx, env, monkeypatch
     p = open_page(octx, env)
     all_days(p)
     held = p.locator('.row:has-text("Sam Field")').first.inner_text()
-    assert "Research estimate" in held and not re.search(r"\b[ABC][+-]?\s+(Over|Under)", held)
+    assert "Model estimate" in held and not re.search(r"\b[ABC][+-]?\s+(Over|Under)", held)
     assert "0U" in p.locator('.row:has-text("Harky")').first.inner_text()
 
 
@@ -1649,6 +1649,6 @@ def test_ua1_lol_letters_show_their_grade_stake_and_held_rows_none(octx, env, mo
     p = open_page(octx, env)
     all_days(p)
     held = p.locator('.row:has-text("Sam Field")').first.inner_text()
-    assert "Research estimate" in held and not re.search(r"\b[ABC][+-]?\s+(Over|Under)", held) and not re.search(r"\b\d+(\.\d+)?U\b", held)
+    assert "Model estimate" in held and not re.search(r"\b[ABC][+-]?\s+(Over|Under)", held) and not re.search(r"\b\d+(\.\d+)?U\b", held)
     harky = p.locator('.row:has-text("Harky")').first.inner_text()
     assert "1.5U" in harky and not re.search(r"(?<![\d.])0U", harky)

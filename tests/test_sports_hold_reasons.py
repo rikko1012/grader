@@ -30,7 +30,7 @@ def test_missing_forecast_is_not_a_containment_claim():
 
 
 def test_sg2_degenerate_projection_is_a_research_estimate_with_its_reason():
-    """sg-2 (2026-11-05): a floor / degenerate / thin-history hold reaches the member board as a Research estimate with
+    """sg-2 (2026-11-05): a floor / degenerate / thin-history hold reaches the member board as a Model estimate with
     the reason, no letter, no stake - even though the published row carries a 100% chance."""
     for code, text in (('floor', "Held: projection is at the model's floor (no usable inputs)"),
                        ('certain', 'Held: the forecast puts all its weight on one side (degenerate distribution)'),
@@ -41,7 +41,7 @@ def test_sg2_degenerate_projection_is_a_research_estimate_with_its_reason():
         rec,x=ws.record_of('nfl',doc,m,q,{})
         s=rec['scout']
         assert s['grade'] is None and s['units'] is None and s['side'] is None and x['lean'] is None
-        assert s['hold']=={'label':'Research estimate','reason':text,'short':ws.HOLD_SHORT[code]} and s['validation']['label']=='Research estimate'
+        assert s['hold']=={'label':'Model estimate','reason':text,'short':ws.HOLD_SHORT[code]} and s['validation']['label']=='Model estimate'
 
 
 def test_explicit_containment_and_sanity_reasons_are_preserved():

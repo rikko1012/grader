@@ -65,7 +65,7 @@ def one_sided_label(q):
 
 def full_game_key(k):
     return ((k or "").rsplit("|", 1)[-1] or "full_game") == "full_game"
-HOLD_LABEL = "Research estimate"
+HOLD_LABEL = "Model estimate"     # sweep-1212: the approved owner wording (was "Research estimate"; old receipts are reworded where printed)
 # ua-1 (owner 2026-11-30 "Every prop, Leans 0.5U"): a lettered line, and a side with no letter yet, carries the grade's stake. Display
 # only: the sports forecast's own stake (in its content hash) stays 0 and Auto-build keeps gating on the letter.
 UA_REASON = "Stake from the grade: " + units_all.SPORTS_TABLE_TEXT + "."
@@ -351,6 +351,11 @@ def offer_id(record_id, platform):
     if x.startswith(platform + ":"):
         x = x[len(platform) + 1:]
     return _REV_RE.sub("", x)
+
+
+def row_id_of(platform, record_id):
+    """The board row id of one feed offer (offer:<platform>:<id>[:r<rev>] -> s-<24 hex>): stable across revisions."""
+    return "s-" + hashlib.sha256(f"{platform}|{offer_id(record_id, platform)}".encode()).hexdigest()[:24]
 
 
 def book_label(p):
@@ -650,7 +655,7 @@ def record_of(lg, doc, m, q, view):
     line = q.get("l")
     v = view.get(m.get("k")) or {}
     a = (v.get("lines") or {}).get(line_key(line)) if line is not None else None
-    rid = "s-" + hashlib.sha256(f"{p}|{offer_id(q.get('r'), p)}".encode()).hexdigest()[:24]
+    rid = row_id_of(p, q.get("r"))
     pkey = _norm(m.get("pid"))
     period_label = PERIOD.get(scope, scope.replace("_", " ").title())
     side_p = None if not sc or not lean else (sc["po"] if lean == "over" else sc["pu"])
@@ -988,11 +993,11 @@ def _prune_moves(lg, now):
             moves.pop(k, None)
 
 
-def _candidates(head, more):
+def _candidates(head, more, alias=None):
     """Every board row of the two parts in feed order: (doc for its events, market, quote) for each full-game quote with a line
     and a start. -> (candidates, the per-platform-market count of standard lines). The count covers every candidate, kept or
     not, so a market that lists two standard lines never reads as one moved line when the cap keeps only one of them."""
-    cands, seen = [], {}
+    cands, seen, best = [], {}, {}
     for doc in (head, more or {}):
         d = doc if doc.get("events") else head
         events = d.get("events") or {}
@@ -1005,11 +1010,43 @@ def _candidates(head, more):
             for q in m.get("q") or []:
                 if q.get("l") is None:
                     continue
-                cands.append((d, m, q))
-                if line_type_of(q) == "standard":
-                    k = (q.get("p"), m.get("e"), _norm(m.get("pid")), m.get("st"), "full_game")
-                    seen[k] = seen.get(k, 0) + 1
+                # sweep-1212 (NFL PP Kyle Pitts rec 2.5 twice): one row per platform + record key + line type - two feed offers
+                # of one line (a re-listed projection) keep the most recently seen, ties by feed offer id
+                k = (q.get("p"), m.get("e"), _norm(m.get("pid")), m.get("st"), _line6(q.get("l")), line_type_of(q))
+                j = best.get(k)
+                if j is None:
+                    best[k] = len(cands)
+                    cands.append((d, m, q))
+                elif _dup_rank(q) > _dup_rank(cands[j][2]):
+                    drop, cands[j] = cands[j][2], (d, m, q)
+                    _alias(alias, drop, q)
+                else:
+                    _alias(alias, q, cands[j][2])
+    for d, m, q in cands:
+        if line_type_of(q) == "standard":
+            k = (q.get("p"), m.get("e"), _norm(m.get("pid")), m.get("st"), "full_game")
+            seen[k] = seen.get(k, 0) + 1
     return cands, seen
+
+
+def _alias(alias, drop, keep):
+    """{(platform, dropped row id): kept row id} - a slip leg still naming the dropped row resolves to the kept one (check_leg)."""
+    if alias is not None:
+        p = drop.get("p")
+        a, b = row_id_of(p, drop.get("r")), row_id_of(keep.get("p"), keep.get("r"))
+        if a != b:
+            alias[(p, a)] = b
+            for k, v in list(alias.items()):        # an earlier dropped row that pointed at this one now points at the kept row
+                if v == a and k[0] == p:
+                    alias[k] = b
+
+
+def _dup_rank(q):
+    """Which of two feed offers of one board line stays: the later seen_at, then the larger feed offer id (numeric ids by
+    value: a longer id first), so the kept row never depends on feed order."""
+    t = _ts(q.get("t"))
+    oid = offer_id(q.get("r"), q.get("p"))
+    return (t.timestamp() if t else 0.0, len(oid), oid)
 
 
 def _num_or(v, default=0.0):
@@ -1225,7 +1262,8 @@ def _build(srv, lg):
     records, index, props, platforms, counts, built = [], {}, {}, {}, {}, []
     now = datetime.now(timezone.utc)
     now_iso = now.strftime("%Y-%m-%dT%H:%M:%SZ")
-    cands, seen = _candidates(head, more)
+    alias = {}                                      # sweep-1212: (platform, dropped duplicate row id) -> kept row id
+    cands, seen = _candidates(head, more, alias)
     price_due = _price_age_pass(lg, cands, now) if price_age_hub_on() else None     # po-1204, before the cap ranks rows
     keep, omitted, left = _select_full(cands)
     cut = _cut_pack(cands, left, view)              # audit-nbacap-1210: the left-out book rows, per book, compressed
@@ -1269,7 +1307,7 @@ def _build(srv, lg):
     _SNAP[lg] = dict(s, at=time.time(), body=body, index=index, props=props, feeds=feeds, as_of=as_of, gen=s["gen"] + 1, injuries=head.get("injuries") or {},
                      built_at=head.get("built_at"), src=src,
                      ua=units_all.key(), price_due=price_due,
-                     etags={"primary": tag, "view": v_tag, "more": m_tag}, counts=counts, omitted=omitted, cut=cut,
+                     etags={"primary": tag, "view": v_tag, "more": m_tag}, counts=counts, omitted=omitted, cut=cut, alias=alias,
                      parts={k: _pack(s, k, d, at) for k, d, at in (("view", v_doc, v_at), ("more", more, m_at)) if d is not None})
     return 200, body
 
@@ -1321,6 +1359,10 @@ def check_leg(srv, leg, lg, now):
     if snap is None:
         return {"ok": False, "problems": [_pr(1, "retry", "Grader could not check this line just now.", retry=True)], "current": None}
     x = snap["index"].get((book, leg["row_id"]))
+    if x is None and (snap.get("alias") or {}).get((book, leg["row_id"])):
+        # sweep-1212: a leg picked from a duplicate feed offer of this line (now one row) resolves to the row kept; its
+        # revision differs, so the member is offered the swap below ("This offer changed")
+        x = snap["index"].get((book, snap["alias"][(book, leg["row_id"])]))
     label = LABEL.get(book, book)
     if x is None:
         return {"ok": False, "problems": [_pr(1, "gone", "This line is no longer on the board.")], "current": None}
@@ -1761,6 +1803,8 @@ def line_doc(srv, lg, book, rid, snap=None):
             # cw-1204b review (2026-12-04): the distribution chart of a ue-1204 / role-held prop is withheld on every card
             # (its bins add up to the withheld chances; covers a player file built before Sports dropped it)
             doc["sports_card"] = dict(doc["sports_card"], detail=dict(doc["sports_card"]["detail"], bins=[]))
+    if isinstance(doc.get("sports_card"), dict):
+        doc["sports_card"] = board_ladder(doc["sports_card"], rec, x)
     lvu = line_vs_usual(x, player)                  # lu-1 (weight 0): absent when Sports sent no usual line for this exact line
     if lvu:
         doc["line_vs_usual"] = lvu
@@ -1773,6 +1817,42 @@ def line_doc(srv, lg, book, rid, snap=None):
     if "line_vs_usual" in doc:                      # the card contract: the member-safe item (registered codes, no hedge,
         card_grade_inputs.attach_line_vs_usual(doc)  # direction re-checked), also copied into grade_inputs; never raises
     return 200, doc
+
+
+GP_CODE_RE = re.compile(r"^gp(?:_band)?:")
+
+
+def board_ladder(card, rec, x):
+    """sweep-1212 (owner rule: board and card agree): every chance the card's forecast panel prints is the board's.
+      - the ladder rung at this row's own line prints the record's own chances (the shown basis when the record has one -
+        pb-2 excl_push), exactly what the board and the card header print;
+      - when the board's chance at this quote is calibrated (x.cal: cal-mi-1 / pc-1 on the quote, not a cf-1 identity
+        fallback), the other rungs are dropped: the calibration reads each quote (its market chance at that quote), so no
+        rung at another line has a board chance to print; the ladder is marked "ladder_scope": "this_line";
+      - the forecast's raw letter-band codes (gp: / gp_band:, the raw chance's band) are dropped from its reasons.
+    New dicts only (the cached player file is shared by every book's card). Runs after the cw-1204 filters, never adds a rung."""
+    fc, det = card.get("forecast"), card.get("detail")
+    out = card
+    if isinstance(fc, dict) and any(GP_CODE_RE.match(str(c)) for c in fc.get("reasons") or []):
+        out = dict(out, forecast=dict(fc, reasons=[c for c in fc["reasons"] if not GP_CODE_RE.match(str(c))]))
+    if not isinstance(det, dict) or not det.get("ladder"):
+        return out
+    sc = rec.get("scout") or {}
+    sh = sc.get("shown") if isinstance(sc.get("shown"), dict) else None
+    src = sh or sc
+    po, pu, pp = src.get("p_over"), src.get("p_under"), src.get("p_push")
+    if po is None and pu is None and not x.get("wh"):
+        po, pu, pp = x.get("po"), x.get("pu"), x.get("pp")      # the index entry's chances = the record's (same sc)
+    own, cal = _line6(x.get("l")), bool(x.get("cal"))
+    rows = []
+    for r in det["ladder"]:
+        if _line6(r.get("line")) == own:
+            if po is not None or pu is not None:
+                rows.append(dict(r, p_over=po, p_under=pu, p_push=pp))
+        elif not cal:
+            rows.append(r)
+    extra = {"ladder_scope": "this_line"} if cal else {}
+    return dict(out, detail=dict(det, ladder=rows, **extra))
 
 
 LU_MAX = 120          # lu-1 entries kept per cached player file (one per offered standard line; a player has a few dozen)

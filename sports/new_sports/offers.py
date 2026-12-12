@@ -51,6 +51,16 @@ def prizepicks(body,sport,observed_at):
     inc={(x.get('type'),str(x.get('id'))):x for x in body.get('included',[])}
     rows=[];excluded={}
     def skip(why):excluded[why]=excluded.get(why,0)+1
+    # ns-refusals-1212: each game's teams as the provider itself labels them (abbreviation -> market + nickname, e.g.
+    # IND -> 'Indiana Hoosiers'), read from the players it lists in that same game. Exact provider labels, identity only;
+    # an abbreviation with two different labels in one game names nobody.
+    labels={}
+    for p in body['data']:
+        r=((p.get('relationships') or {}).get('new_player') or {}).get('data') or {}
+        g=((p.get('relationships') or {}).get('game') or {}).get('data') or {}
+        pl=(inc.get((r.get('type'),str(r.get('id')))) or {}).get('attributes') or {}
+        if g.get('id') and pl.get('team') and pl.get('market') and pl.get('team_name') and not pl.get('combo'):
+            labels.setdefault((str(g['id']),pl['team']),set()).add(f"{pl['market']} {pl['team_name']}".strip())
     for p in body['data']:
         a=p.get('attributes') or {};rel=p.get('relationships') or {}
         def ref(k):return (rel.get(k) or {}).get('data') or {}
@@ -89,6 +99,9 @@ def prizepicks(body,sport,observed_at):
              'stat':stat,'label':a['stat_type'],'scope':scope,'line':line,'variant':variant,'start':start,
              'sides':{s:{'multiplier':None} for s in sides},'observed_at':now,
              'source_updated_at':utc(a.get('updated_at')),'identity_status':'provider_only'}
-        row['revision']=hashlib.sha256(json.dumps({k:v for k,v in row.items() if k not in ('observed_at','source_updated_at')},sort_keys=True).encode()).hexdigest()
+        other=[x for x in pair if x and x!=player.get('team')]
+        named=labels.get((str(ref('game')['id']),other[0])) if len(other)==1 and len(pair)==2 else None
+        if named and len(named)==1:row['opponent_name']=next(iter(named))   # kept out of the revision (no quote re-queued)
+        row['revision']=hashlib.sha256(json.dumps({k:v for k,v in row.items() if k not in ('observed_at','source_updated_at','opponent_name')},sort_keys=True).encode()).hexdigest()
         rows.append(row)
     return {'offers':rows,'excluded':excluded,'received':len(body['data'])}

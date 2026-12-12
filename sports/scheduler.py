@@ -165,8 +165,9 @@ STATS = {"started": 0, "over_cap_kills": 0, "timeouts": 0, "deferred_ticks": 0, 
 #   lock               a heavy job it may not pair with runs (shared store lock / same league / no locks declared)
 #   budget             reserved caps + its cap > the child budget
 #   lane_busy, stopping  (lane jobs only) another lane child runs / a running job holds its lock; the scheduler stops
+#   handoff            (sched-sweep-1212) it would take a store lock the hand-off target waits for (_handoff_holds)
 DEFER_GATES = ("yield", "excl_hold", "drain", "held", "serial_group", "exclusive_running", "excl_waits", "heavy_slot",
-               "lock", "budget", "lane_busy", "stopping")
+               "lock", "budget", "lane_busy", "stopping", "handoff")
 
 
 LANE_RANDOM = random.Random()  # r9-1204: the lane jobs' jitter (seeded from the OS, never from the shared generator)
@@ -290,6 +291,57 @@ DUE_FILE = "scheduler_due.json"
 def starve_carry_on(env=None):
     """SPORTS_SCHED_STARVE_CARRY (hist-starve-1211, default ON): "0" / "off" = the scheduler exactly as before."""
     return _flag_on("SPORTS_SCHED_STARVE_CARRY", True, env)
+
+
+# sched-sweep-1212 (production bug sweep 2026-12-12, sports admin/ops 15:35-15:46Z on f08a9ae3; each part behind its own
+# flag, "0" = the scheduler exactly as before - replay-pinned in sports/tests/test_sched_sweep_1212.py). The hand-off is
+# default ON; the next-start carry is default OFF (see (1): it moves model-forward's exclusive run, which costs board
+# freshness in the hour after a restart):
+#
+# (1) NEXT-START CARRY (SPORTS_SCHED_NEXT_CARRY). Every job's first run was boot + 5 + 3 x prio, so a deploy made every job
+#     due at once whatever it had just done: model-forward ran 15:18-15:23Z, the deploy came 15:29Z and it was due again
+#     8 s after boot; its exclusive drain then stopped every other heavy start (+1,177 'drain' ticks) and 17 min after
+#     boot prebuilt, history, results-ledger, Kalshi, sheets, results-public ... had 0 starts (Kalshi 106 min old, the
+#     slips pool 3,800-4,450 s old against its 1,200 s limit -> member slips-pool / Auto-build 503). Now the next start
+#     an OK run scheduled (rc 0 only - a failed, killed or restart-cut run never writes one) is kept in
+#     DATA_DIR/scheduler_next.json for every interval job of every_s >= NEXT_CARRY_MIN_EVERY_S that is not on the
+#     collector lane, and a new process starts the job no earlier than that (at most 1.1 x every_s ahead: the jitter
+#     range; anything else - missing / unreadable file, non-finite, past, too far ahead, unknown / disabled job - is
+#     ignored and the job runs at boot + 5 + 3 x prio as before). A run the restart cut short never wrote its record (its
+#     last saved next start is before its own start), so it runs again right after boot.
+#     DEFAULT OFF (coordinator, 2026-12-12): replayed per flag (today's restart, seeds 1118 / 2-6), it moves
+#     model-forward's 11-min exclusive run from boot + 20 min to boot + 40-48 min, and in the hour after the restart the
+#     board builds / collectors wait behind it: NFL board longest gap 18.8 -> 28.4 min, NFL collector 25.9 -> 34.3, one
+#     restart at 35-65 min NBA board 33.6 -> 40.0. Over two hours it is the other way (NBA / NFL board 48.6 / 48.6 ->
+#     33.9 / 45.3: f08a9ae3 runs the next model-forward just after the first hour), but boards must not get worse in
+#     any window, so it stays off until a rule keeps the exclusive run off the boards. "1" turns it on.
+# (2) LOCK HAND-OFF (SPORTS_SCHED_LOCK_HANDOFF). Live, settle was starved (its wait carried over) and member-urgent, but
+#     the pick'em collectors - slotless, prio 1, urgent 60 s after falling due, passed by _may_pass whatever waits -
+#     took the "canonical" lock back to back (NBA 8-126 s, NFL 126-326 s, NBA 326-444 s after the boot): settle deferred
+#     'lock' 1,460 ticks, then 'budget' 582, first start at uptime ~553 s, its gap 76 min against a 900 s cadence. Now
+#     the HAND-OFF TARGET - the first due job in queue order that is heavy, member-facing (urgent_after_s), not slotless,
+#     STARVED (overdue past the starve rule, counting the wait carried over a restart) and shares a store lock with a slotless collector: settle on Standard. A maintenance job
+#     (history, Kalshi, archive) is never one (as one it took settle's turn in the replay). On a tick where the target
+#     FITS NOW (the lock just freed), no heavy job that would take its lock (a collector, another canonical writer)
+#     starts ahead of it, so it starts. A target still waiting (on the lock, a slot, the budget) holds nobody: holding
+#     the collectors then only aged the boards (replay, test_sched_launch_1210: NBA board 33-42 min). Board builds and
+#     jobs on other stores are never held. BOUNDED: a job is held this way at most HANDOFF_MAX_S
+#     (SPORTS_JOB_HANDOFF_MAX_S) per wait of its own (its scheduled start), then starts as before. Telemetry gate
+#     'handoff'.
+NEXT_FILE = "scheduler_next.json"
+NEXT_CARRY_MIN_EVERY_S = 300.0
+HANDOFF_MAX_S = 300.0
+
+
+def lock_handoff_on(env=None):
+    """SPORTS_SCHED_LOCK_HANDOFF (sched-sweep-1212, default ON): "0" / "off" = no hand-off (the scheduler as before)."""
+    return _flag_on("SPORTS_SCHED_LOCK_HANDOFF", True, env)
+
+
+def next_carry_on(env=None):
+    """SPORTS_SCHED_NEXT_CARRY (sched-sweep-1212, default OFF): "1" / "on" = carry each interval job's next start over a
+    restart; unset / "0" = every job's first run at boot as before."""
+    return _flag_on("SPORTS_SCHED_NEXT_CARRY", False, env)
 
 
 def _env_num(name, default, cast=float):
@@ -416,7 +468,41 @@ BOOKS_CAP_MB = 60                   # Starter cap of the books job (x cap_scale)
 # Tried and NOT shipped: making the shadow leave a waiting member-urgent job its memory (_may_pass / due board builds) -
 # the board builds are due almost always, so it fell back to 0-3 starts per 90 min, and a starved shadow then held settle
 # back (6 h: settle longest gap 52 -> 67-80 min).
+# ns-shadow-wait-1212 (live 2026-12-12 12:00-14:30Z on 15a5f73c, sports admin/ops): the shadow still waited up to 1,527 s
+# (late_max_s; 14 starts in 9,888 s) - deferred 'budget' 20,814 ticks, 'drain' 867, 'excl_hold' 435. 400 MB never fits
+# beside model-forward (850 MB, live 575-675 s every 1,800 s) and the books job (108, almost always running): 850 + 108 +
+# 400 = 1,358 > 1,200, and the exclusive drain's beside check (beside + cap + 850 <= 1,200) refuses it the same way, so
+# each model-forward cycle (drain up to 600 s + run ~600 s) plus the races it loses to the heavy jobs left it 25-44 min
+# without a turn. Since d91c86ee (2026-12-12 05:32Z) the child streams its population (shadow_population.stream_rows):
+# every live run since then peaked at 165.3-186.5 MB (ops last_exit.peak_rss_mb / peak_rss_mb over 14 runs; Codex: first
+# run 182.7 MB), against 341-345 MB before. The same rule as above (measured peak + 55 MB) now gives 186.5 + 55 = 241.5 ->
+# NS_SHADOW_CAP_MB = 240, which fits beside model-forward + books (850 + 108 + 240 = 1,198 <= 1,200). A synthetic
+# 60,000-row population (forecast.POPULATION_LIMIT, the bound of one sport) streams in +77 MB over the imports (Windows,
+# scratch measurement). The child's own guard runs NS_SHADOW_GUARD_MARGIN_MB under the final cap (--max-rss-mb, set after
+# any override), so a slow climb stops the run cleanly (status 'memory', its receipts kept) before the scheduler's kill.
+# Replay (sports/tests/test_ns_shadow_wait_1212.py: 16 seeds x 90 min on the live 2026-12-12 14:20Z run table): shadow
+# longest gap (boot included) 34.6 / 44.2 min mean / worst -> 14.2 / 18.0; starts 5.1 -> 10.6 per 90 min; see that file.
+# Tried and NOT shipped (same replay): a drain pass for the shadow (start in the drain's idle memory when it ends before the
+# jobs model-forward waits for) 34.6 -> 28.5 at 400 MB, and at 240 MB it cost the NFL board +5 min; a shorter starve rule
+# (60-600 s) 19-22 min at 400 MB; the shadow leaving a held job its memory starved it (38 min worst).
+# sweep-combined-1212: 240 is NOT shipped - NS_SHADOW_CAP_MB stays 400; the measured floor is NS_SHADOW_MIN_CAP_MB 240.
+# Replay with the sched-sweep-1212 harness (sports/tests/test_sched_sweep_1212.py: today's live restart, 6 seeds x 60 min
+# after boot; and a deploy at 35/45/55/65 min x 6 seeds), longest gap mean / worst in min, REF f08a9ae3 (400) -> 240:
+#   live:   ingest-nba 20.1 / 20.4 -> 22.9 / 26.7, ingest-nfl 25.6 / 25.9 -> 28.4 / 32.2, boards unchanged (18.7-19.1);
+#   deploy: ui-snapshots-nfl 22.6 / 29.2 -> 25.7 / 39.3, ingest-nba 22.8 / 38.1 -> 24.8 / 46.8, ingest-nfl 26.2 / 38.6 ->
+#           29.7 / 42.8, ui-snapshots-nba 20.3 / 33.6 -> 21.3 / 33.3;
+#   shadow gap 29.4 / 30.9 -> 13.6 / 15.8 (live), 33.8 / 46.6 -> 15.6 / 19.6 (deploy); 4.0 -> 7.5 starts per hour.
+# The members see the board builds and collectors (prices); the shadow is a forward log whose forecasts live 3 h, so
+# the owner's coordinator chose fresh boards (2026-12-12): at 400 every board / collector gap equals REF on all 6 x 5 runs.
+# Tried and NOT shipped at 240 (same harness): the shadow yielding its memory to an owed collector / board (3 variants)
+# and 'needs 400 MB free unless an exclusive job runs or drains' - none brought boards AND collectors back to REF (live
+# NBA board worst up to 27, deploy collectors 42-49): the collectors wait on locks / drain, the shadow's 240 MB only
+# reorders who takes the canonical / games locks.
+# The 240 option: SPORTS_JOB_NEW_SPORTS_SHADOW_CAP_MB=240 (shadow ~every 15 min at the cost above; the guard follows the
+# cap: 220). An override may not go under NS_SHADOW_MIN_CAP_MB (the post-streaming peak 186.5 + 55, cap_floor_mb).
 NS_SHADOW_CAP_MB = 400
+NS_SHADOW_MIN_CAP_MB = 240
+NS_SHADOW_GUARD_MARGIN_MB = 20
 
 
 def books_job_on(env=None):
@@ -762,7 +848,8 @@ def default_jobs():
             cls=LIGHT, prio=8, locks=("new-sports-shadow",), fail_wait_max_s=300,
             # Reserve a turn after two missed cycles. A busy board can
             # otherwise postpone every forecast for an hour across restarts.
-            cap_fixed_mb=NS_SHADOW_CAP_MB, starve_after_s=600)
+            cap_fixed_mb=NS_SHADOW_CAP_MB, cap_floor_mb=NS_SHADOW_MIN_CAP_MB, starve_after_s=600,
+            rss_guard_margin_mb=NS_SHADOW_GUARD_MARGIN_MB)
     # ns-src-archive-1: lossless rotation of the new-seven SOURCE stores (history.db / pregame.db) into verified,
     # immutable segments (sports/new_sports/source_archive.py). Default OFF; the child also refuses unless
     # SCOUT_NEW_SPORTS_SOURCE_ARCHIVE=1. Rotates a store only at >= 80% of its cap (or when a writer hit the cap), at most
@@ -814,10 +901,13 @@ def default_jobs():
             if name in ("soccer-quotes", "tennis-quotes"):
                 spec["every_s"] = max(30.0, spec["every_s"])   # never a PrizePicks run more often than every 30 s
         spec["cap_mb"] = _env_num(key + "_CAP_MB", spec["cap_mb"], int)
-        if fixed:                                       # an override may raise it, never put the kill under a measured run
-            spec["cap_mb"] = max(spec["cap_mb"], int(fixed))
+        floor = spec.get("cap_floor_mb") or fixed        # sweep-combined-1212: a measured floor under the shipped cap
+        if floor:                                       # an override may raise it, never put the kill under a measured run
+            spec["cap_mb"] = max(spec["cap_mb"], int(floor))
         if spec["cls"] == EXCLUSIVE:
             spec["cap_mb"] = max(spec["cap_mb"], 1)
+        if spec.get("rss_guard_margin_mb"):             # ns-shadow-wait-1212: the child stops itself under the final cap
+            spec["argv"] = [*spec["argv"], "--max-rss-mb", str(spec["cap_mb"] - int(spec["rss_guard_margin_mb"]))]
     # A busy board kept the new quote readers waiting beyond the 300 s quote life.
     # Share the existing single collector slot, never reserve another one. Check
     # final caps AFTER overrides. Large readers stay in the ordinary budget.
@@ -1023,6 +1113,14 @@ class Scheduler:
         self.due_path = (Path(runs_path).with_name(DUE_FILE) if (runs_path and self.carry_on) else None)
         self._carry = {}                                # job -> starve anchor read at boot (dropped at its first start)
         self._carry_saved, self._carry_saved_at = None, None
+        # sched-sweep-1212 (1): the next start each OK run scheduled, carried over a restart (NEXT_FILE)
+        self.next_path = (Path(runs_path).with_name(NEXT_FILE) if (runs_path and next_carry_on()) else None)
+        self._next_saved = {}
+        self._next_drain = {}
+        # sched-sweep-1212 (2): the lock hand-off (_handoff_target / _handoff_holds)
+        self.handoff_on = lock_handoff_on()
+        self.handoff_max_s = _env_num("SPORTS_JOB_HANDOFF_MAX_S", HANDOFF_MAX_S)
+        self._handoff_since = {}                        # job held by a hand-off -> (its scheduled start, held since)
         self.running = {}                               # name -> (Popen, start_t)
         self.stop_ev = threading.Event()
         self.history = []                               # (t, event, name, detail) - bounded, for tests / ops
@@ -1054,6 +1152,60 @@ class Scheduler:
                           "late_s": None, "late_max_s": None}
         self._load_runs()
         self._load_carry()
+        self._load_next()
+
+    # -- next starts carried over a restart (sched-sweep-1212 (1)) -------------------------------------------------
+    def _next_carries(self, name):
+        spec, st = self.specs[name], JOBS.get(name) or {}
+        return (spec.get("every_s") is not None and float(spec["every_s"]) >= NEXT_CARRY_MIN_EVERY_S
+                and name not in self.lane and bool(st.get("enabled")))
+
+    def _load_next(self):
+        if not self.next_path:
+            return
+        try:
+            import json
+            import math
+            with open(self.next_path, encoding="utf-8") as f:
+                saved = json.load(f)
+        except (OSError, ValueError):
+            return                                      # no file yet / unreadable: every job runs at boot as before
+        if not isinstance(saved, dict):
+            return
+        t = self.now()
+        for name, v in saved.items():
+            if name not in self.specs or name not in JOBS or not self._next_carries(name):
+                continue
+            if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v):
+                continue
+            every = float(self.specs[name]["every_s"])
+            if v <= t:
+                # due before this boot and never run OK since (a run would have written a later entry): it was waiting
+                # when the deploy came. It runs at boot as before, and an exclusive job's drain counts from that
+                # carried start, so a deploy no longer resets the drain each time - replay (test_sched_hist_starve_1211,
+                # deploys every 30 min): model-forward's longest gap 93.6 min without this (bound 90, REF 64.8)
+                if t - v <= every:
+                    self._next_drain[name] = float(v)
+                continue
+            if v - t > 1.1 * every + 1.0:
+                continue                                # clock or file trouble
+            self._next_saved[name] = float(v)
+            st = JOBS[name]
+            st["next_start"] = max(st["next_start"], float(v))
+            st["next_carry"] = float(v)                 # ops (additive): the next start this process started with
+
+    def _save_next(self, name):
+        if not self.next_path or not self._next_carries(name):
+            return
+        self._next_saved[name] = round(JOBS[name]["next_start"], 3)
+        try:
+            import json
+            tmp = f"{self.next_path}.tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump({n: v for n, v in self._next_saved.items() if n in self.specs}, f)
+            os.replace(tmp, self.next_path)
+        except OSError:                                 # a full / read-only disk never stops the scheduler
+            pass
 
     # -- recent run times (the fill-in rule, review 2026-11-09) ----------------------------------------------------
     def _load_runs(self):
@@ -1273,6 +1425,8 @@ class Scheduler:
             return None
         for n in due:
             qs = JOBS[n]["queued_since"]
+            if qs is not None and n in self._next_drain:   # sched-sweep-1212: a wait cut by a deploy keeps its drain
+                qs = min(qs, self._next_drain[n])           # clock (see _load_next)
             if self.specs[n]["cls"] == EXCLUSIVE and qs is not None and t - qs >= self.drain_s:
                 return n
         return None
@@ -1449,6 +1603,53 @@ class Scheduler:
         out.sort(key=priorities.__getitem__)
         return out
 
+    def _handoff_target(self, due, t):
+        """sched-sweep-1212 (2): the first due job (queue order) that is heavy, member-facing (urgent_after_s), not
+        slotless, not on the lane, starved (the starve rule, carried wait included), shares a store lock with a slotless
+        collector (settle on Standard) and fits now - or None (flag off / none). A maintenance job (history, Kalshi,
+        archive) is never a target: as one it took settle's turn in the replay (settle yielded to a starved history)."""
+        if not (self.handoff_on and self.handoff_max_s):
+            return None
+        col = set()
+        for s in self.specs.values():
+            if s.get("slotless"):
+                col.update(s.get("locks") or ())
+        if not col:
+            return None
+        for n in due:
+            sp = self.specs[n]
+            if n in self.lane or sp["cls"] != HEAVY or sp.get("slotless") or not sp.get("urgent_after_s") \
+                    or not (set(sp.get("locks") or ()) & col):
+                continue
+            starve = self._starve_after(n)              # STARVED only (overdue past the starve rule, the carried wait
+            if not starve or t - self._starve_ns(n) < starve:   # counted): the live failure; a member-urgent settle
+                continue                                # still takes its usual turn (holding for it aged the boards)
+            # only on a tick where it can start NOW (the lock just freed): the collectors that sort ahead of it wait that
+            # tick and it takes the lock. Holding them while it still waited (on the lock, a slot or the budget) only
+            # aged the boards - replay (test_sched_launch_1210): NBA board 33-42 min old instead of <= 30.
+            if self._fit_gate(n) is None:
+                return n
+            return None                                 # the first urgent candidate decides: no later one jumps it
+        return None
+
+    def _handoff_holds(self, name, target, t):
+        """May the heavy job `name` not start now because the hand-off target can start this tick and `name` would take
+        its store lock? Only a heavy job sharing a lock with the target, and at most handoff_max_s per wait of its own (keyed by its
+        scheduled start): after that it starts as before."""
+        if target is None or name == target or name in self.lane:
+            return False
+        sp = self.specs[name]
+        # only a job that would take the target's lock (a collector, another canonical writer): a board build or any job
+        # on other stores never delays it - replay (test_sched_launch_1210) put the NBA board 33-42 min old otherwise
+        if sp["cls"] != HEAVY or not (set(sp.get("locks") or ()) & set(self.specs[target].get("locks") or ())):
+            return False
+        key = JOBS[name]["next_start"]
+        k0, since = self._handoff_since.get(name, (None, None))
+        if k0 != key:
+            self._handoff_since[name] = (key, t)
+            since = t
+        return t - since < self.handoff_max_s
+
     def _build_owed(self, name, t):
         """sched-launch-1210: the board build `name` (hold_max_s, not a collector) owes members a fresh pick'em read - its
         league's collector ended OK after the build's last start - and its last good build ended LAUNCH_BUILD_TURN_S ago
@@ -1492,6 +1693,7 @@ class Scheduler:
         late = round(max(0.0, t - ns), 3) if ns is not None else 0.0
         self.running[name] = (p, t)
         self._carry.pop(name, None)                     # hist-starve-1211: the carried wait ends at the first start
+        self._next_drain.pop(name, None)                # sched-sweep-1212: so does the carried drain clock
         st.update(pid=p.pid, starts=st["starts"] + 1, last_start=t, queued_since=None, rss_mb=None,
                   last_peak_rss_mb=0.0, late_s=late, late_max_s=max(late, st.get("late_max_s") or 0.0))
         with _LOCK:
@@ -1532,6 +1734,8 @@ class Scheduler:
                 wait = max(wait, back)
         st["next_start"] = self.now() + wait
         if rc == 0:
+            if spec["every_s"] is not None:
+                self._save_next(name)                   # sched-sweep-1212 (1): OK runs only (no-op without a runs_path)
             for nxt in spec.get("then") or ():          # e.g. the board build right after each collector cycle
                 ns = JOBS.get(nxt) or {}
                 if ns.get("enabled") and nxt not in self.running and ns.get("next_start") is not None:
@@ -1583,6 +1787,7 @@ class Scheduler:
         # the top of the queue (urgent ones too), not only the starts after it
         excl = self._draining(due, t)
         excl_gate = "drain" if excl is not None else None   # r9-1204 telemetry: which hold (never read by admission)
+        handoff = self._handoff_target(due, t)          # sched-sweep-1212 (2): None with the flag off
         for name in due:
             spec = self.specs[name]
             if name in self.lane:
@@ -1604,6 +1809,12 @@ class Scheduler:
                 if JOBS[name]["queued_since"] is None:
                     JOBS[name]["queued_since"] = t
                 self._deferred(name, "yield")
+                continue
+            if handoff is not None and self._handoff_holds(name, handoff, t):
+                # sched-sweep-1212 (2): the store lock stays free for the waiting hand-off target (bounded per wait)
+                if JOBS[name]["queued_since"] is None:
+                    JOBS[name]["queued_since"] = t
+                self._deferred(name, "handoff")
                 continue
             if excl is not None and name != excl:
                 # behind a waiting exclusive job only a job that may run beside it (books, the light jobs) may start,
