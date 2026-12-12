@@ -166,7 +166,9 @@ def test_board_rows_policy_and_member_wording(ns, monkeypatch, tmp_path):
     pts = next(r for r in rows.values() if r["market"]["stat"] == "points")
     reb = next(r for r in rows.values() if r["market"]["stat"] == "rebounds")
     assert pts["scout"]["grade"] and pts["slip_ok"] and pts["scout"]["side"] == "over" and pts["scout"]["units"] is not None
-    assert (reb["scout"]["grade"], reb["scout"]["units"], reb["slip_ok"], reb["scout"]["side"], reb["scout"]["p_side"]) == (None, None, False, None, None)
+    # ns-all-lines-1212: a joined row with no letter shows the model's side and chances (as soccer / tennis), never a letter / leg
+    assert (reb["scout"]["grade"], reb["scout"]["units"], reb["slip_ok"], reb["scout"]["side"]) == (None, None, False, "over")
+    assert reb["scout"]["p_side"] == pytest.approx(0.72) and reb["scout"]["p_under"] == pytest.approx(0.28)
     # member wording = main's soccer / tennis rows: "Model estimate"; the reason is a fact, never a status label
     assert reb["scout"]["hold"]["short"] == "Model estimate" and reb["scout"]["hold"]["reason"].startswith("Model estimate from ")
     assert reb["scout"]["validation"]["kind"] == "model_estimate" and reb["scout"]["validation"]["label"] == "Model estimate"
@@ -177,7 +179,8 @@ def test_board_rows_policy_and_member_wording(ns, monkeypatch, tmp_path):
         assert banned not in text, banned                            # no hedge / status words; the join block stays server-side
     st, doc = call(ns, "GET", API + f"line?sport=wnba&book=prizepicks&id={pts['offer']['offer_id']}")
     assert st == 200 and doc["record"]["offer"]["offer_id"] == pts["offer"]["offer_id"] and doc["forecast"]["grade"] == pts["scout"]["grade"]
-    assert doc["history"]["series"] and "p_side" not in call(ns, "GET", API + f"line?sport=wnba&book=prizepicks&id={reb['offer']['offer_id']}")[1]["forecast"]
+    # the card prints a chance exactly where the board shows one
+    assert doc["history"]["series"] and call(ns, "GET", API + f"line?sport=wnba&book=prizepicks&id={reb['offer']['offer_id']}")[1]["forecast"]["p_side"] == reb["scout"]["p_side"]
 
 
 def test_no_tab_without_a_current_snapshot_and_board_degrades(ns, monkeypatch):
@@ -496,3 +499,143 @@ def test_lean_stays_a_lean_and_a_line_off_the_model_side_is_a_model_estimate(ns,
     fresh()
     b = {r["player"]["name"]: r for r in recs(ns, "valorant").values()}["Pv2"]
     assert (b["scout"]["grade"], b["slip_ok"]) == (None, False) and "Lean" not in json.dumps(b)
+
+
+# ---------------------------------------------------------------------------------------------------------------- ns-all-lines-1212
+
+def _job(fx, monkeypatch, sport, offers, receipts, platform="prizepicks", art=None):
+    """The sports job over `offers`, with shadow receipts for `receipts` only (most live offers have none)."""
+    S.offers_file(fx.root, sport, offers, platform=platform)
+    for o, p_over in receipts:
+        S.put(fx.root, S.receipt(o, p_over=p_over, inputs_hash="h-" + o["offer_id"] + str(o["line"])))
+    if art is not None:
+        monkeypatch.setenv(nsp.ARTIFACT_ENV, str(art))
+    monkeypatch.setenv(member.SNAPSHOT_ENV, "1")
+    out = member.run(fx.root, sports=[sport])
+    assert out["sports"][sport]["status"] == "ok", out
+    monkeypatch.setenv(SW[sport], "1")
+    fresh()
+    return out
+
+
+def test_an_unjoined_fresh_offer_shows_as_no_forecast(ns, monkeypatch, tmp_path):
+    """Fails on the old code (an offer with no forecast receipt was no row). Wording = main's ungraded rows
+    (workspace_sports.no_forecast); no chance, letter or stake; view only; recheck / track refuse it; its card opens."""
+    a = S.artifact(tmp_path)
+    j = offer(oid="j1", player="Lettered Player")
+    n = offer(oid="n1", player="Bare Player", stat="rebounds", line=6.5)
+    x = offer(oid="x1", player="Other Stat", stat="fantasy_score", label="Fantasy Score", line=30.5)
+    stale = offer(oid="s1", player="Stale Quote", seen=now() - timedelta(seconds=member.QUOTE_MAX_AGE_S + 5))
+    started = offer(oid="s2", player="Started Game", start=now() - timedelta(minutes=2))
+    _job(ns, monkeypatch, "wnba", [j, n, x, stale, started], [(j, 0.72)], art=a)
+    rows = {r["player"]["name"]: r for r in recs(ns, "wnba").values()}
+    assert set(rows) == {"Lettered Player", "Bare Player", "Other Stat"}          # a stale or started offer never shows
+    assert rows["Lettered Player"]["scout"]["grade"] and rows["Lettered Player"]["slip_ok"]
+    for name, short, reason in (("Bare Player", "No forecast", "Grader has no forecast for this line."),
+                                ("Other Stat", "Stat not graded", "Grader's model does not cover Fantasy Score.")):
+        r = rows[name]
+        sc = r["scout"]
+        assert sc["hold"] == {"short": short, "reason": reason} and sc["validation"]["label"] == short
+        assert (sc["side"], sc["p_side"], sc["p_over"], sc["p_under"], sc["grade"], sc["units"], sc["projection"]) == (None,) * 7
+        assert r["research_only"] and r["slip_ok"] is False and r["offer"]["over"]["offered"] and r["offer"]["under"]["offered"]
+        st, doc = call(ns, "GET", API + f"line?sport=wnba&book=prizepicks&id={r['offer']['offer_id']}")
+        assert st == 200 and doc["forecast"] is None and doc["record"]["scout"]["hold"]["short"] == short
+        for side in ("over", "under"):
+            leg = wire(r, side)
+            st, chk = recheck(ns, [leg], idem=f"idem-bare-{name[:3]}-{side}")
+            assert st == 200 and not chk["legs"][leg["id"]]["ok"] and "no_forecast" in codes(chk, leg), chk
+            st, tr = call(ns, "POST", API + "track", {"idem": f"idem-tb-{name[:3]}-{side}", "legs": [leg], "entry_key": "prizepicks",
+                                                      "entry_type": "power"})
+            assert st == 409 and not tr["ok"]
+    text = json.dumps(rows)
+    for banned in ("hit rate", "Hit rate", "Player research", "No grade", "pending review", "not yet", "unvalidated", "shadow"):
+        assert banned not in text, banned
+    assert wn._SNAP["wnba"]["rows"] == 3 and json.loads(wn._SNAP["wnba"]["body"])["coverage"]["with_history"] == 1
+    # the web re-checks the offer itself: an unjoined row whose game has started is left off (defence in depth)
+    snap = json.loads((ns.root / "wnba" / member.SNAPSHOT_NAME).read_text())
+    for row in snap["rows"]:
+        if row["offer"]["offer_id"] == "n1":
+            row["offer"]["start"] = (now() - timedelta(minutes=1)).isoformat()
+        if row["offer"]["offer_id"] == "x1":
+            row["quote"]["expires_at"] = (now() - timedelta(seconds=1)).isoformat()
+    member.write(ns.root / "wnba" / member.SNAPSHOT_NAME, snap)
+    fresh()
+    assert {r["player"]["name"] for r in recs(ns, "wnba").values()} == {"Lettered Player"} and wn._SNAP["wnba"]["left"] == {"expired": 2}
+
+
+def test_model_estimate_rows_show_the_model_side_and_chances(ns, monkeypatch, tmp_path):
+    """A joined row the policy gives no letter (no artifact) shows the model's side, its chance and P(Over) / P(Under) excluding
+    pushes, shown 0.1% .. 99.9% - never a letter, a Lean, a stake or a leg. Letters come only with the passing artifact."""
+    from gradecore import dota_policy
+    assert (wn.DISPLAY_MIN, wn.DISPLAY_MAX) == (dota_policy.DISPLAY_MIN, dota_policy.DISPLAY_MAX)
+    o1, o2, o3 = offer(oid="m1", player="Over Read"), offer(oid="m2", player="Under Read", line=20.5), offer(oid="m3", player="Sure")
+    S.offers_file(ns.root, "wnba", [o1, o2, o3])
+    S.put(ns.root, S.receipt(o1, p_over=0.54, p_push=0.1, inputs_hash="h1"))
+    S.put(ns.root, S.receipt(o2, p_over=0.2, inputs_hash="h2"))
+    S.put(ns.root, S.receipt(o3, p_over=0.99995, inputs_hash="h3"))
+    _job(ns, monkeypatch, "wnba", [o1, o2, o3], [])
+    rows = {r["player"]["name"]: r for r in recs(ns, "wnba").values()}
+    a, b, c = rows["Over Read"]["scout"], rows["Under Read"]["scout"], rows["Sure"]["scout"]
+    assert (a["side"], a["grade"], a["units"], rows["Over Read"]["slip_ok"]) == ("over", None, None, False)
+    assert a["p_over"] == pytest.approx(0.6) and a["p_under"] == pytest.approx(0.4) and a["p_side"] == a["p_over"] and a["p_push"] == 0.1
+    assert (b["side"], b["p_side"], b["p_under"]) == ("under", pytest.approx(0.8), pytest.approx(0.8))
+    assert (c["side"], c["p_side"], c["p_over"], c["p_under"]) == ("over", 0.999, 0.999, 0.001)     # display clamp
+    for sc in (a, b, c):
+        assert sc["hold"]["short"] == "Model estimate" and sc["validation"]["kind"] == "model_estimate"
+    assert "Lean" not in json.dumps(rows)
+    leg = wire(rows["Over Read"], "over")                                 # the model's own side: still never a leg without a letter
+    st, chk = recheck(ns, [leg])
+    assert st == 200 and "no_forecast" in codes(chk, leg)
+    # the same rows with the passing artifact named: letters (policy-gated, sports side), nothing else changes how they are read
+    _job(ns, monkeypatch, "wnba", [o1, o2, o3], [], art=S.artifact(tmp_path))
+    lettered = {r["player"]["name"]: r for r in recs(ns, "wnba").values()}
+    assert lettered["Under Read"]["scout"]["grade"] and lettered["Under Read"]["scout"]["side"] == "under"
+    assert lettered["Under Read"]["slip_ok"] and lettered["Under Read"]["scout"]["hold"] is None
+
+
+def test_one_sided_line_off_the_model_side_has_no_side_and_no_leg(ns, monkeypatch, tmp_path):
+    """Over-only line, the model favours Under (os-3 model_side_not_offered): no side, no p_side, no slip; the row reads the
+    model's real estimate "Model: Under 70.0% · only Over offered", never a Lean."""
+    o = offer("valorant", "v7", stat="kills", scope="maps1_2", line=34.5, platform="underdog", sides=("over",), player="Off Side",
+              team="Paper Rex", opponent="Sentinels", teams=["Paper Rex", "Sentinels"], match="Paper Rex vs Sentinels")
+    _job(ns, monkeypatch, "valorant", [o], [(o, 0.30)], platform="underdog")
+    r = next(iter(recs(ns, "valorant").values()))
+    sc = r["scout"]
+    assert (sc["side"], sc["p_side"], sc["grade"], sc["units"], r["slip_ok"]) == (None, None, None, None, False)
+    assert sc["p_under"] == pytest.approx(0.7) and sc["offer_fact"]["kind"] == "model_side_not_offered"
+    assert sc["offer_fact"]["actionable"] is False and sc["offer_fact"]["label"] == "Model: Under 70.0% · only Over offered"
+    assert "Lean" not in json.dumps(r)
+    leg = wire(r, "over")
+    st, chk = recheck(ns, [leg])
+    assert st == 200 and "no_forecast" in codes(chk, leg)
+    st, doc = call(ns, "GET", API + f"line?sport=valorant&book=underdog&id={r['offer']['offer_id']}")
+    assert st == 200 and "p_side" not in doc["forecast"]                  # the card prints no side chance where the board shows none
+
+
+def test_joined_rows_change_only_by_the_newly_shown_chance_fields(ns, monkeypatch, tmp_path):
+    """Byte-for-byte: a lettered row's record is untouched, and a no-letter row's record differs from the old one (the same
+    builder without the model-estimate step) only in side / p_side / p_over / p_under / p_push (+ the os-3 fact). Fails on the
+    old code (no model-estimate step)."""
+    a = S.artifact(tmp_path)
+    rows = [offer(oid="g1"), offer(oid="g2", stat="rebounds", line=6.5),
+            offer("wnba", "g3", platform="underdog", sides=("over",), line=12.5)]
+    S.offers_file(ns.root, "wnba", rows[:2])
+    _job(ns, monkeypatch, "wnba", rows[2:], [(rows[0], 0.72), (rows[1], 0.66), (rows[2], 0.58)], platform="underdog", art=a)
+    snap = member.read_snapshot(ns.root, "wnba")
+    assert snap and len(snap["rows"]) == 3
+
+    def flat(d, p=""):
+        out = {}
+        for k, v in d.items():
+            out.update(flat(v, p + k + ".") if isinstance(v, dict) else {p + k: v})
+        return out
+    new = {r["offer"]["offer_id"]: json.dumps(wn._record(r, "wnba"), sort_keys=True) for r in snap["rows"]}
+    monkeypatch.setattr(wn, "_estimate", lambda rec, f, sides: rec)
+    old = {r["offer"]["offer_id"]: json.dumps(wn._record(r, "wnba"), sort_keys=True) for r in snap["rows"]}
+    assert new["g1"] == old["g1"] and json.loads(new["g1"])["scout"]["grade"]           # lettered: byte-identical
+    allowed = {"scout.side", "scout.p_side", "scout.p_over", "scout.p_under", "scout.p_push"}
+    for k in ("g2", "g3"):
+        fn, fo = flat(json.loads(new[k])), flat(json.loads(old[k]))
+        diff = {x for x in set(fn) | set(fo) if fn.get(x, "<none>") != fo.get(x, "<none>")}
+        assert allowed <= diff and diff - allowed <= {"scout.offer_fact.kind", "scout.offer_fact.actionable",
+                                                      "scout.offer_fact.text"}, (k, diff)
