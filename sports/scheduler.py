@@ -416,7 +416,26 @@ BOOKS_CAP_MB = 60                   # Starter cap of the books job (x cap_scale)
 # Tried and NOT shipped: making the shadow leave a waiting member-urgent job its memory (_may_pass / due board builds) -
 # the board builds are due almost always, so it fell back to 0-3 starts per 90 min, and a starved shadow then held settle
 # back (6 h: settle longest gap 52 -> 67-80 min).
-NS_SHADOW_CAP_MB = 400
+# ns-shadow-wait-1212 (live 2026-12-12 12:00-14:30Z on 15a5f73c, sports admin/ops): the shadow still waited up to 1,527 s
+# (late_max_s; 14 starts in 9,888 s) - deferred 'budget' 20,814 ticks, 'drain' 867, 'excl_hold' 435. 400 MB never fits
+# beside model-forward (850 MB, live 575-675 s every 1,800 s) and the books job (108, almost always running): 850 + 108 +
+# 400 = 1,358 > 1,200, and the exclusive drain's beside check (beside + cap + 850 <= 1,200) refuses it the same way, so
+# each model-forward cycle (drain up to 600 s + run ~600 s) plus the races it loses to the heavy jobs left it 25-44 min
+# without a turn. Since d91c86ee (2026-12-12 05:32Z) the child streams its population (shadow_population.stream_rows):
+# every live run since then peaked at 165.3-186.5 MB (ops last_exit.peak_rss_mb / peak_rss_mb over 14 runs; Codex: first
+# run 182.7 MB), against 341-345 MB before. The same rule as above (measured peak + 55 MB) now gives 186.5 + 55 = 241.5 ->
+# NS_SHADOW_CAP_MB = 240, which fits beside model-forward + books (850 + 108 + 240 = 1,198 <= 1,200). A synthetic
+# 60,000-row population (forecast.POPULATION_LIMIT, the bound of one sport) streams in +77 MB over the imports (Windows,
+# scratch measurement). The child's own guard runs NS_SHADOW_GUARD_MARGIN_MB under the final cap (--max-rss-mb, set after
+# any override), so a slow climb stops the run cleanly (status 'memory', its receipts kept) before the scheduler's kill.
+# Replay (sports/tests/test_ns_shadow_wait_1212.py: 16 seeds x 90 min on the live 2026-12-12 14:20Z run table): shadow
+# longest gap (boot included) 34.6 / 44.2 min mean / worst -> 14.2 / 18.0; starts 5.1 -> 10.6 per 90 min; see that file.
+# Tried and NOT shipped (same replay): a drain pass for the shadow (start in the drain's idle memory when it ends before the
+# jobs model-forward waits for) 34.6 -> 28.5 at 400 MB, and at 240 MB it cost the NFL board +5 min; a shorter starve rule
+# (60-600 s) 19-22 min at 400 MB; the shadow leaving a held job its memory starved it (38 min worst).
+# Rollback: SPORTS_JOB_NEW_SPORTS_SHADOW_CAP_MB=400 (the reservation before; the guard follows the cap).
+NS_SHADOW_CAP_MB = 240
+NS_SHADOW_GUARD_MARGIN_MB = 20
 
 
 def books_job_on(env=None):
@@ -762,7 +781,7 @@ def default_jobs():
             cls=LIGHT, prio=8, locks=("new-sports-shadow",), fail_wait_max_s=300,
             # Reserve a turn after two missed cycles. A busy board can
             # otherwise postpone every forecast for an hour across restarts.
-            cap_fixed_mb=NS_SHADOW_CAP_MB, starve_after_s=600)
+            cap_fixed_mb=NS_SHADOW_CAP_MB, starve_after_s=600, rss_guard_margin_mb=NS_SHADOW_GUARD_MARGIN_MB)
     # ns-src-archive-1: lossless rotation of the new-seven SOURCE stores (history.db / pregame.db) into verified,
     # immutable segments (sports/new_sports/source_archive.py). Default OFF; the child also refuses unless
     # SCOUT_NEW_SPORTS_SOURCE_ARCHIVE=1. Rotates a store only at >= 80% of its cap (or when a writer hit the cap), at most
@@ -818,6 +837,8 @@ def default_jobs():
             spec["cap_mb"] = max(spec["cap_mb"], int(fixed))
         if spec["cls"] == EXCLUSIVE:
             spec["cap_mb"] = max(spec["cap_mb"], 1)
+        if spec.get("rss_guard_margin_mb"):             # ns-shadow-wait-1212: the child stops itself under the final cap
+            spec["argv"] = [*spec["argv"], "--max-rss-mb", str(spec["cap_mb"] - int(spec["rss_guard_margin_mb"]))]
     # A busy board kept the new quote readers waiting beyond the 300 s quote life.
     # Share the existing single collector slot, never reserve another one. Check
     # final caps AFTER overrides. Large readers stay in the ordinary budget.

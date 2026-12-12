@@ -66,21 +66,32 @@ def test_cold_league_can_finish_more_than_one_quote_and_rotates(tmp_path, monkey
     from types import SimpleNamespace
     from sports.new_sports import shadow, shadow_population, forecast
     from sports.tests.test_new_sports_shadow_1211 import NOW, ON, build, iso, offer
+    from sports.new_sports import store
+    from sports.tests.test_new_sports_shadow_1211 import game
     for sport in ("wnba", "cbb"):
         build(tmp_path, [offer(sport + str(i), sport=sport) for i in range(50)], sport=sport)
+    # ns-sweep-1212: cbb gets the same history as wnba, so its forecasts really need its population (the shadow now reads
+    # a population only when a forecast asks for a prior: a league whose offers all refuse earlier pays no cold read)
+    store.append(tmp_path / "cbb" / "history.db", [game(f"q{j}", i, pts=10 + j % 3, sport="cbb") for j in range(12)
+                                                   for i in range(6)] + [game("p1", i, pts=16, sport="cbb") for i in range(10)])
     t, warmed = [0.0], set()
     def clock():
         return t[0]
-    def cold(root, sport, at):
+    real_stream = shadow_population.stream_rows
+
+    def cold(path, sport, at, **kw):
+        # ns-sweep-1212: the cold read is the population load itself (RunPopulations reads it lazily, inside the first
+        # forecast that needs a prior); same simulated 40 s cost per league as before
         if sport not in warmed:
             warmed.add(sport)
             t[0] += 40
+        return real_stream(path, sport, at, **kw)
     real = forecast.forecast_from_history
     def score(*args, **kwargs):
         t[0] += 1
         return real(*args, **kwargs)
     monkeypatch.setattr(shadow, "time", SimpleNamespace(monotonic=clock))
-    monkeypatch.setattr(shadow_population, "warm", cold)
+    monkeypatch.setattr(shadow_population, "stream_rows", cold)
     monkeypatch.setattr(forecast, "forecast_from_history", score)
     for sport in ("wnba", "cbb"):
         warmed.clear()
