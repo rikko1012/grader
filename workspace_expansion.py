@@ -26,6 +26,7 @@ _SNAP = {}
 
 def reset():
     _SNAP.clear()
+    _LINKED.clear()
 
 
 def _key(offer):
@@ -516,6 +517,51 @@ def _record(o, research, forecast=None):
     return record
 
 
+def view_only_on():
+    """bc-1212: unlinked / no-history offers are shown as view-only rows (default ON; EXPANSION_VIEW_ONLY=0 = main's hide)."""
+    return os.environ.get('EXPANSION_VIEW_ONLY', '1') != '0'
+
+
+# bc-1212: main's own sports words for a row with no forecast (workspace_sports.no_forecast / workspace_dota.HOLD)
+NO_FORECAST = {'short': 'No forecast', 'reason': 'Grader has no forecast for this line.'}
+_LINKED = {}            # sport -> {(platform, offer_id)} current offers that had research (history or a letter) on a build
+
+
+def _saved_forecast(o, forecasts):
+    """True when the sports service published any forecast for this exact offer revision (the _forecast key), whatever its
+    identity or letter: the line is linked, so missing research now is a load blip, not "no forecast"."""
+    key = hashlib.sha256(json.dumps([o.get(k) for k in ('sport', 'platform', 'offer_id', 'revision')],
+        sort_keys=True, separators=(',', ':'), allow_nan=False).encode()).hexdigest()
+    return bool(forecasts.get(key))
+
+
+def provider_research(o, research=None):
+    """The research block of an offer whose player / match is not linked to our results: the feed's own ids (never a guessed
+    link), no games. The scope is research's when the sports service sent one, else the offer's."""
+    research = research or {}
+    return {'identity': {'event_id': o['event_id'], 'player_id': o['player_id'],
+                         'competition': o.get('competition_code') or None},
+            'games': [], 'scope': research.get('scope') or o['scope']}
+
+
+def no_forecast(rec, kind):
+    """A view-only row (bc-1212): no letter, no stake, no chance, no history tally; the hold names the fact in main's words.
+    kind 'unlinked' = the feed's player / match is not linked to our results (the event id is the feed's own)."""
+    sc = rec['scout']
+    sc.update(side=None, read_rev='history-only', p_side=None, p_over=None, p_under=None, p_push=None, projection=None,
+              range80=None, grade=None, units=None, stake_reason=None, model_version=None, forecast_at=None,
+              hold=dict(NO_FORECAST))
+    sc['validation'] = {'kind': 'history', 'label': sc['hold']['short'], 'detail': sc['hold']['reason']}
+    if kind == 'unlinked':
+        rec['event']['id_kind'] = rec['offer']['platform']
+    # no saved games: no 0-of-0 tallies (the Dota view-only rows' shape), the period labels stay
+    rec['history'] = {**{k: None for k in ('l5', 'l10', 'l20', 'avg', 'recent')},
+                      'scope': rec['history'].get('scope'), 'scope_label': rec['history'].get('scope_label')}
+    rec['slip_ok'] = False
+    rec['view_only'] = True
+    return rec
+
+
 def _line_usual(o, blocks, forecast=None):
     """lu-1: the sports worker's "line vs usual" block for this exact standard line (sports/expansion_line_usual.py), or None.
     Only for the line it was computed at (a line that moved since the research run gets none) and while SCOUT_LINE_USUAL is
@@ -577,26 +623,48 @@ def _build(srv, sport):
     if doc.get('sport') != sport:
         raise remote.Down('wrong sport')
     records, index, props = [], {}, {}
-    eligible = no_identity = no_history = 0
-    pending = set()
+    eligible = no_identity = no_history = shown_view = 0
+    pending, linked_now, current = set(), set(), set()
     now = time.time()
     for o in doc.get('offers', []):
         if not _eligible(o, sport, now):
             continue
         eligible += 1
+        current.add((o['platform'], o['offer_id']))
         research = (doc.get('research') or {}).get(_key(o)) or {}
-        # Do not publish an empty prop card: a saved, verified exact-stat log is required - or (soccer-grades-1120, every
-        # offered prop graded) a current lettered forecast for this exact revision (thin-history / player-only models).
+        # bc-1212 (owner 2026-12-12 "we should have all lines for all sports"): every current standard line the book offers is
+        # on the board. A line whose player / match is not linked to our results yet, or that has no saved games and no
+        # lettered forecast, is a view-only row (no letter, no stake, no chance: "No forecast"); before, it was left off and
+        # only counted. It is never tracked or put on a slip (check_leg: no saved forecast). Rollback EXPANSION_VIEW_ONLY=0.
+        view_only = None
+        ok_ = (o['platform'], o['offer_id'])
+        # transient-failure rule (soccer-collapse-1201): a line that was linked / had history on an earlier build, or that has a
+        # saved forecast of this exact revision, and lost its research now is a load blip - it stays off the board and rechecks
+        # as "retry" (never shown as "No forecast" while its forecast exists)
+        blip = ok_ in _LINKED.get(sport, ()) or _saved_forecast(o, doc.get('forecasts') or {})
         if not research.get('identity'):
             no_identity += 1
-            pending.add((o['platform'], 'e-' + hashlib.sha256(str(o['offer_id']).encode()).hexdigest()[:24]))
-            continue
-        forecast = _forecast(o, research, doc.get('forecasts') or {}, doc.get('forecasts_at'))
-        if not member_games(research) and not (forecast and forecast.get('grade')):
-            no_history += 1
-            pending.add((o['platform'], 'e-' + hashlib.sha256(str(o['offer_id']).encode()).hexdigest()[:24]))
-            continue
+            if not view_only_on() or blip:
+                pending.add((o['platform'], 'e-' + hashlib.sha256(str(o['offer_id']).encode()).hexdigest()[:24]))
+                continue
+            view_only = 'unlinked'
+            research = provider_research(o, research)
+            forecast = None
+        else:
+            forecast = _forecast(o, research, doc.get('forecasts') or {}, doc.get('forecasts_at'))
+            if not member_games(research) and not (forecast and forecast.get('grade')):
+                no_history += 1
+                if not view_only_on() or blip:
+                    pending.add((o['platform'], 'e-' + hashlib.sha256(str(o['offer_id']).encode()).hexdigest()[:24]))
+                    continue
+                view_only = 'no_history'
+                forecast = None
+            else:
+                linked_now.add(ok_)
         r = _record(o, research, forecast)
+        if view_only:
+            no_forecast(r, view_only)
+            shown_view += 1
         records.append(r)
         k = (o['platform'], r['offer']['offer_id'])
         index[k] = {'rec': r, 'research': research, 'offer': o, 'forecast': forecast,
@@ -606,10 +674,15 @@ def _build(srv, sport):
             index[k]['lu'] = lu
         pk = (r['event']['id'], r['player']['key'], r['market']['stat'], r['market']['period'])
         props.setdefault(pk, []).append(k)
+    # remembered only while the offer is current (bounded by the board itself)
+    _LINKED[sport] = {k for k in _LINKED.get(sport, set()) | linked_now if k in current}
     feeds = {k: {'state': 'ok' if v.get('ok') else 'failed', 'at': v.get('checked_at'),
                  'error': None if v.get('ok') else 'Source unavailable'} for k, v in doc.get('sources', {}).items()}
     body = json.dumps({'sport': sport, 'records': records, 'feeds': feeds,
-        'coverage': {'current_offers': eligible, 'with_history': len(records), 'pending_history': eligible-len(records),
+        # bc-1212: with_history / pending_history keep their meaning (lines with a saved history or forecast); view_only = the
+        # pending lines now shown without a forecast
+        'coverage': {'current_offers': eligible, 'with_history': len(records)-shown_view, 'pending_history': eligible-len(records)+shown_view,
+                     **({'view_only': shown_view} if shown_view else {}),     # absent when none: the answer is as before
                      # when results were last stored, not when research.json was rebuilt (2026-11-18)
                      'history_at': doc.get('results_at') if 'results_at' in doc else doc.get('research_at')},
         'platforms': {k: {'label': v, 'kind': 'pickem'} for k, v in remote.LABEL.items()}}, separators=(',', ':')).encode()
@@ -617,7 +690,7 @@ def _build(srv, sport):
     images = doc.get('images') if isinstance(doc.get('images'), dict) else {}
     _SNAP[sport] = {'body': body, 'index': index, 'props': props, 'at': now, 'images': images, 'feeds': feeds,   # feeds: slip pool + recheck
                     'ua': units_all.key(), 'pending': pending}
-    _watch(sport, {'current_offers': eligible, 'with_history': len(records), 'no_identity': no_identity,
+    _watch(sport, {'current_offers': eligible, 'with_history': len(records)-shown_view, 'no_identity': no_identity,
                    'no_history': no_history}, now)
     return 200, body
 
@@ -848,7 +921,16 @@ def receipt_fields(x, leg, sport, res, e):
 
 
 def entry_link(x, side):
-    return None                                  # the soccer / tennis feeds carry no per-line Underdog link
+    """bc-1212: Underdog's link to this line's market screen (pplink.ud_link) from the ids the sports service read with the line
+    (offer 'ud_ids' = [over_under_id, match_id, match_type], sports/expansion_offers). None when the feed carried none (a
+    board written before the ids, or a PrizePicks row): no link is better than a wrong market. Before, always None, so every
+    soccer / tennis "Open in Underdog" answered 409."""
+    o = (x or {}).get('offer') or {}
+    ids = o.get('ud_ids')
+    if o.get('platform') != 'underdog' or not isinstance(ids, (list, tuple)) or len(ids) != 3:
+        return None
+    import pplink
+    return pplink.ud_link(*ids)
 
 
 def entry_projection(x, side):

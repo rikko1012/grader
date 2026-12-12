@@ -90,6 +90,7 @@ def env(monkeypatch, tmp_path):
     for k in ('SCOUT_SOCCER_PP_LEAGUES', 'SCOUT_SOCCER_PP_MLS', 'SCOUT_SOCCER_UNDERDOG', 'SCOUT_SOCCER_PP_MAX_CALLS',
               'SPORTS_JOB_SOCCER_QUOTES_EVERY_S', 'SCOUT_SOCCER_PP_BACKOFF_S'):
         monkeypatch.delenv(k, raising=False)
+    monkeypatch.setenv('SCOUT_SOCCER_UNDERDOG', '0')       # bc-1212: Underdog soccer is ON by default; these pin the PrizePicks calls
     for k in ('SCOUT_SOCCER_PP_MAX_LEVEL', 'SCOUT_SOCCER_PP_GROW_S', 'SCOUT_SOCCER_PP_START_LEVEL',
               'SCOUT_SOCCER_PP_SPACE_S', 'SCOUT_SOCCER_PP_CEILING_S'):
         monkeypatch.delenv(k, raising=False)

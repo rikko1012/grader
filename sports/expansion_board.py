@@ -1818,6 +1818,13 @@ def _carry(sport, platform, seen, now=None):
     return out
 
 
+def soccer_underdog_on():
+    """bc-1212 (owner 2026-12-12 "we should have all lines for all sports"): Underdog soccer (sport_id FIFA) is read with the
+    soccer quotes, default ON. Before, OFF until SCOUT_SOCCER_UNDERDOG=1 (2026-11-18: parked for an owner preview of the board
+    size; board.json's fit() now keeps every sport under its read limit). Rollback SCOUT_SOCCER_UNDERDOG=0."""
+    return os.environ.get("SCOUT_SOCCER_UNDERDOG", "1").strip() != "0"
+
+
 def collect(sport):
     from . import net
     from .expansion_sources import get_json
@@ -1839,7 +1846,7 @@ def collect(sport):
         jobs.append(("prizepicks_mls", "prizepicks", pp(6)))
     if sport == "tennis":
         jobs.append(("underdog", "underdog", ("https://api.underdogfantasy.com/v1/over_under_lines", {"sport_id": "TENNIS"})))
-    if sport == "soccer" and os.environ.get("SCOUT_SOCCER_UNDERDOG") == "1":
+    if sport == "soccer" and soccer_underdog_on():
         # Always filtered by sport_id: the unfiltered answer is ~26 MB.
         jobs.append(("underdog", "underdog", ("https://api.underdogfantasy.com/v1/over_under_lines", {"sport_id": "FIFA"})))
     seen = {(r["platform"], r["offer_id"]) for r in rows}
@@ -1852,6 +1859,8 @@ def collect(sport):
                 picked = pp_reduce(body, bound, asked)
             else:
                 body = get_json(sport, url, params=params, timeout=25, tries=1)
+                # bc-1212 report-only: how many lines the provider listed (beside 'offers', what the adapter kept)
+                received = len(body.get("over_under_lines") or []) if isinstance(body, dict) else 0
             observed = now_utc()
             if provider == "prizepicks":
                 found = adapters.prizepicks(body, sport, observed)
@@ -1865,7 +1874,11 @@ def collect(sport):
             found = [r for r in found if (r["platform"], r["offer_id"]) not in seen]   # one projection id once
             seen.update((r["platform"], r["offer_id"]) for r in found)
             rows.extend(found)
-            sources[source] = {"ok": True, "checked_at": observed, "offers": len(found)}
+            sources[source] = {"ok": True, "checked_at": observed, "offers": len(found),
+                               # bc-1212 report-only: what the provider listed in this answer (PrizePicks: projections in
+                               # the league's body; Underdog: lines for the sport), so "the book offers none" and "the
+                               # adapter kept none" are told apart in ops. No request, no row and no member field changes.
+                               "received": picked.get("seen", 0) if provider == "prizepicks" else received}
             if provider == "prizepicks" and picked.get("alt_kept", 0) < picked.get("alt_seen", 0):
                 sources[source].update(seen=picked["seen"], alt_seen=picked["alt_seen"], alt_kept=picked["alt_kept"])
         except (net.HttpError, ValueError, OSError) as e:

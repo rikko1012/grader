@@ -70,9 +70,12 @@ def test_adapter_only_publishes_supported_history(expansion, sport):
     import server
     snap = adapter.snapshot(server, sport)
     doc = json.loads(snap['body'])
-    assert doc['coverage'] == {'current_offers': 3, 'with_history': 2, 'pending_history': 1,
+    assert doc['coverage'] == {'current_offers': 3, 'with_history': 2, 'pending_history': 1, 'view_only': 1,
                                'history_at': expansion[sport]['research_at']}
-    assert len(doc['records']) == 2
+    # bc-1212 (owner "all lines for all sports"): the unlinked offer is on the board as a view-only "No forecast" row
+    assert len(doc['records']) == 3
+    empty = [x for x in doc['records'] if x.get('view_only')]
+    assert len(empty) == 1 and empty[0]['scout']['grade'] is None and empty[0]['scout']['hold']['short'] == 'No forecast'
     r = doc['records'][0]
     assert r['history']['l5'] == {'n': 5, 'over': 2, 'under': 3, 'push': 0}
     assert r['scout']['projection'] is None and r['scout']['grade'] is None
@@ -101,7 +104,7 @@ def test_saved_forecast_uses_existing_readable_board_and_card(ctx, env, expansio
     doc['forecasts']={forecast_key(offer):forecast}
     p=open_page(ctx,env,'/#scout/board?sport=soccer',size)
     expect(p.locator('#hub-rows')).to_contain_text('Verified Player',timeout=30000)
-    p.locator('#hub-rows .h-player').first.click()
+    p.locator('#hub-rows .h-player', has_text='Verified Player').first.click()
     expect(p.locator('#hub-detail')).to_contain_text('Model estimate',timeout=20000)
     expect(p.locator('#hub-detail')).to_contain_text(forecast['grade'])
     expect(p.locator('#hub-detail')).to_contain_text('Opponent 0')
@@ -125,10 +128,10 @@ def test_same_sport_tabs_player_cards_history_and_stats(ctx, env, expansion, siz
     assert '/sports/expansion' not in p.url
     assert p.locator('#hub-sports [data-hub="expansion"]').count() == 0
     assert p.locator('#hub-sports [data-id="soccer"]').get_attribute('aria-pressed') == 'true'
-    assert 'Unsupported Player' not in p.locator('#hub-rows').inner_text()
+    assert 'Unsupported Player' in p.locator('#hub-rows').inner_text()      # bc-1212: unlinked line shown view-only
     assert 'Verified Player' in p.locator('#hub-rows').inner_text()
     assert 'await' not in p.locator('#hub-health').inner_text()          # ST-4 2026-11-23: no member status note
-    p.locator('#hub-rows .h-player').first.click()
+    p.locator('#hub-rows .h-player', has_text='Verified Player').first.click()
     p.wait_for_selector('#hub-detail .h-history-panel', timeout=20000)
     expect(p.locator('#hub-detail')).to_contain_text('Opponent 0', timeout=20000)
     assert 'Regulation time' in p.locator('#hub-detail').inner_text() or 'regulation time' in p.locator('#hub-detail').inner_text()
@@ -143,7 +146,7 @@ def test_same_sport_tabs_player_cards_history_and_stats(ctx, env, expansion, siz
     p.locator('#hub-sports [data-id="tennis"]').click()
     p.wait_for_function("document.querySelector('#hub-rows').textContent.includes('Aces')")
     assert '/sports/expansion' not in p.url
-    p.locator('#hub-rows .h-player').first.click()
+    p.locator('#hub-rows .h-player', has_text='Verified Player').first.click()
     p.wait_for_selector('#hub-detail .h-history-panel')
     p.locator('#hub-detail [data-hub="card-tab"][data-id="stats"]').click()
     expect(p.locator('#hub-detail')).to_contain_text('Hard', timeout=15000)
@@ -204,7 +207,7 @@ def test_board_and_direct_cards_exclude_nonstandard_lines(expansion,sport):
         doc['offers'].append(dict(standard,offer_id='alt-'+str(variant),variant=variant))
     snap=adapter.snapshot(server,sport)
     records=json.loads(snap['body'])['records']
-    assert len(records)==2
+    assert len([r for r in records if not r.get('view_only')])==2      # bc-1212: + the unlinked offer as a view-only row
     assert all(r['market']['line_type']=='standard' for r in records)
     assert all(not x['offer']['offer_id'].startswith('alt-') for x in snap['index'].values())
     # A previously opened card also closes if its source becomes an alternate.
@@ -225,7 +228,7 @@ def test_unoffered_model_direction_is_clear_without_reversing_the_pick(ctx,env,e
     assert adapter._forecast(offer,facts,doc['forecasts'])==f
     p=open_page(ctx,env,'/#scout/board?sport='+sport,size)
     expect(p.locator('#hub-rows')).to_contain_text('Under not offered',timeout=30000)     # os-3: the definite fact names the side
-    p.locator('#hub-rows .h-player').first.click()
+    p.locator('#hub-rows .h-player', has_text='Verified Player').first.click()
     expect(p.locator('#hub-detail')).to_contain_text('1.3',timeout=20000)
     no_h_scroll(p)
     # decision 1 (2026-11-20): the offered side with its own (low) chance is the honest grade of a one-sided line
@@ -337,3 +340,22 @@ def test_st1_board_reads_the_publication_time(expansion):
     doc['forecasts_at'] = (now - timedelta(hours=26)).isoformat()
     rec = rec()
     assert rec['scout']['grade'] is None
+
+
+@pytest.mark.parametrize('size', [DESK, PHONE])
+@pytest.mark.parametrize('sport', adapter.SPORTS)
+def test_bc1212_unlinked_line_renders_view_only_no_forecast(ctx, env, expansion, sport, size):
+    """bc-1212: an offered line with no linked player / history is on the board with main's 'No forecast' words; its card opens
+    with no letter, no stake, no chance and no add button (fails on origin/main: the row was left off the board)."""
+    p = open_page(ctx, env, f'/#scout/board?sport={sport}', size)
+    row = p.locator('#hub-rows .h-player', has_text='Unsupported Player')
+    expect(row.first).to_be_visible(timeout=30000)
+    expect(p.locator('#hub-rows')).to_contain_text('No forecast')
+    row.first.click()
+    expect(p.locator('#hub-detail')).to_contain_text('No forecast', timeout=20000)
+    detail = p.locator('#hub-detail').inner_text()
+    assert p.locator('#hub-detail .h-dec-stake').count() == 0 and p.locator('#hub-detail .h-dec-chance b').first.inner_text() == '—'
+    assert p.locator('#hub-detail [data-hub="detail-add"]').count() == 0
+    assert p.locator('#hub-detail [data-hub="open-line"]').count() == 0
+    no_h_scroll(p)
+    assert not p.errors

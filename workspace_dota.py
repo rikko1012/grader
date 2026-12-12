@@ -397,6 +397,21 @@ def _ud_saved(records, board_at, now):
     return saved, busy or start
 
 
+_UD_IDS = [{}]                  # bc-1212: {row id: (over_under_id, match_id, match_type)} of the last Underdog build (one swap)
+
+
+def _ud_link_ids(body, rows):
+    """bc-1212: Underdog's link ids (underdog.ids_of's rule) of the board's own Underdog rows, by row id. Kept beside the board,
+    never in its rows (the board body, cards and receipts are unchanged)."""
+    import underdog
+    want = {r['offer']['offer_id'] for r in rows}
+    rid = lambda line_id: 'e-' + hashlib.sha256(str(line_id).encode()).hexdigest()[:24]    # = _record's row id of a line id
+    try:
+        return {rid(k): v for k, v in underdog.ids_of(body).items() if rid(k) in want}
+    except Exception:          # noqa: BLE001 - no link is better than a failed board
+        return {}
+
+
 def _ud_part(now):
     """(records, histories, feed) of the Underdog lines. Never raises and never waits on Underdog: the board in memory now."""
     import dota_history
@@ -408,6 +423,7 @@ def _ud_part(now):
             return [], {}, feed
         parsed = dota_underdog.parse(b['body'], now)
         rows = ud_normalize(parsed, b['seen'])
+        _UD_IDS[0] = _ud_link_ids(b['body'], rows)
         _ud_graded_by(b['body'], parsed, rows)
         # Kills rows; with SCOUT_DOTA_CARD_DATA on also the fantasy-point rows (owner-confirmed Underdog scoring,
         # dota_history.UD_FANTASY). Off: kills only, exactly as before (fantasy: the line and HISTORY_UNAVAILABLE).
@@ -451,6 +467,7 @@ def _build_both():
     rows, held = _hold_cold(rows, feeds)
     body = json.dumps({'sport':'dota','records':rows,'feeds':feeds,'platforms':PLATFORMS}).encode()
     snap = {'at':now,'body':body,'index':{(r['offer']['platform'],r['offer']['offer_id']):r for r in rows},'feeds':feeds,
+            'ud_ids':dict(_UD_IDS[0]) if ud_rows else {},
             'histories':{**histories, **ud_hist},'lane_contexts':lanes,'player_src':dict(_psrc())}
     if held:
         snap['held'] = held
@@ -731,7 +748,17 @@ def settle_ref(r, est, side):
 
 
 def entry_link(x, side):
-    return None                     # the Dota board carries no per-line app link (none existed for Dota rows): never invented
+    """bc-1212: Underdog's link to this Dota line's market screen (pplink.ud_link) from the ids read with the snapshot that
+    checked it. Before, always None, so every Dota "Open in Underdog" answered 409. None when the ids are missing (never invented)."""
+    r = (x or {}).get('rec') or {}
+    o = r.get('offer') or {}
+    if o.get('platform') != 'underdog':
+        return None
+    t = ((_SNAP or {}).get('ud_ids') or {}).get(str(o.get('offer_id')))
+    if not t:
+        return None
+    import pplink
+    return pplink.ud_link(*t)
 
 
 def entry_projection(x, side):
