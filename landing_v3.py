@@ -121,6 +121,22 @@ def multi_enabled():
         return False
 
 
+# The 2026-12-12 second pass of that page (owner: "Upgrade/ Update the landing page with the new additions we added and the new
+# look"): landing_multi2.py, web/v3/landing-multi2.*, web/landing/multi2-*.webp. It serves only where the 2026-12-10 page would
+# (multi_enabled) AND its own switch is on (SCOUT_LANDING_MULTI2, server.DEFAULT_ON) AND every game in its own saved examples and
+# pictures has been played (landing_multi2.ready). Otherwise - before that hour, with the switch "0", or if it cannot be built -
+# the 2026-12-10 page serves byte for byte (tests/test_landing_multi2.py). _mt() and page() read this on each request, so the
+# page changes over at played_by by itself, with no restart.
+def multi2_enabled():
+    if not multi_enabled():
+        return False
+    try:
+        import landing_multi2
+        return landing_multi2.ready()
+    except Exception:
+        return False
+
+
 # The sports switcher: what the member board lists per sport. Markets are the stat names on the member boards of 2026-12-01
 # (CS2, NBA, NFL, soccer, tennis read that day; LoL's board was between events, its three markets are the ones lol/center/markets.py
 # maps: kills, assists, deaths). Only stats whose rows carried a side and a chance that day are listed: the NBA combos, steals, blocks
@@ -253,6 +269,9 @@ def _mt():
             return None
     if ad_enabled():
         return ("ad", m(AD_TEMPLATE)) + tuple(m(f) for f in AD_ASSETS.values()) + (m(AD_DATA),)
+    if multi2_enabled():
+        import landing_multi2
+        return landing_multi2.mtimes() + tuple(m(f) for f in {**STORY_ASSETS, **HERO_ASSETS, **PRO_ASSETS}.values())
     if multi_enabled():
         import landing_multi
         return landing_multi.mtimes() + tuple(m(f) for f in {**STORY_ASSETS, **HERO_ASSETS, **PRO_ASSETS}.values())
@@ -1126,6 +1145,12 @@ def build(srv, join_url, fetch=True):
     checkout every Join button opens (server.landing_monthly_url; never the free trial, owner 2026-11-30)."""
     if ad_enabled():
         return build_ad(srv, join_url, fetch)
+    if multi2_enabled():
+        try:
+            import landing_multi2
+            return landing_multi2.build(srv, join_url, fetch)
+        except Exception:                             # the second pass never takes the landing down: the 2026-12-10 page serves
+            pass
     if multi_enabled():
         try:
             import landing_multi
@@ -1225,6 +1250,9 @@ def page(srv, join_url):
     if multi_enabled():                                 # the apps / books / sports the page names follow their own switches
         import landing_multi
         key += ("multi", tuple(landing_multi.apps()), tuple(landing_multi.books()), os.environ.get("SCOUT_DOTA_ENABLED"))
+    if multi2_enabled():                                # + the new sport boards' member switches and the Dota 2 letters switch
+        import landing_multi2
+        key += ("multi2",) + landing_multi2.switches()
     pg = _STATE["page"]
     if pg is None or _STATE["key"] != key:
         with _LOCK:
