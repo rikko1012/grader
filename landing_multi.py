@@ -232,9 +232,19 @@ def board(esc, doc, sp):
                     f'{"" if not i else " tabindex=-1"} data-sp="{s}"><i aria-hidden="true"></i>{esc(LABEL[s])}</button>')
         rows = []
         for r in st["rows"]:
+            # The public tour uses only a completed example at its exact line. An extra
+            # leg must itself carry a saved side, estimate and grade on the same app.
+            source = next((x["label"] for x in r["lines"] if x["app"] == r["app"] and x["line"] == r["line"]), None)
+            info = ""
+            if source and r.get("proj") is not None:
+                preview = dict(name=r["name"], match=r["match"], per=r["per"], stat=r["stat"], role=r.get("role"),
+                               book=source, line=r["line"], side=_side(r["side"]), p=r["p"], grade=r.get("g") or "Lean",
+                               proj=r["proj"], hist=[_on_side(r, w) for w in ("l5", "l10", "l20")], date=st["date"],
+                               lines=[[x["label"], x["line"], x.get("side"), x.get("p"), x.get("g")] for x in r["lines"]])
+                info = ' data-study="' + esc(json.dumps(preview, separators=(",", ":"))) + '"'
             g = _grade(r.get("g"), r.get("side"))
             rows.append(
-                f'<li class="mb-r"><span class="mb-who"><b>{esc(r["name"])}</b><small>{esc(r["stat"])} · {esc(r["per"])} · {esc(r["match"])}</small></span>'
+                f'<li class="mb-r"{info}><span class="mb-who"><b>{esc(r["name"])}</b><small>{esc(r["stat"])} · {esc(r["per"])} · {esc(r["match"])}</small></span>'
                 f'<span class="mb-ln" aria-label="Line by app">{_chips(esc, r)}</span>'
                 f'<span class="mb-sd">{_side(r["side"])} {esc(_num(r["line"]))}</span>'
                 f'<span class="mb-p"><b>{esc(r["p"])}%</b><i aria-hidden="true"><u style="transform:scaleX({max(0.0, min(1.0, float(r["p"]) / 100)):.3f})"></u></i></span>'
@@ -379,6 +389,12 @@ def _template():
     text = TEMPLATE.read_text(encoding="utf-8")
     for k, f in {**lv.STORY_ASSETS, "HERO_CSS": lv.HERO_ASSETS["HERO_CSS"], **lv.PRO_ASSETS, **ASSETS}.items():
         body = f.read_text(encoding="utf-8")
+        # The old three-scene demo and its tools tiles have their own replacement here.
+        if k == "PRO_CSS":
+            start = body.find("body.pro .pro-how{")
+            finish = body.find("body.pro .why-t{", start)
+            if 0 <= start < finish:
+                body = body[:start] + body[finish:]
         if f.suffix == ".css":
             body = re.sub(r"(?s)/\*.*?\*/", "", body)
         text = text.replace("{{" + k + "}}", body)
@@ -406,6 +422,8 @@ def build(srv, join_url, fetch=True):
     cs2_apps = [b for a_, b in ap if a_ in dict(BASE_APPS) or "cs2" in _provider_sports(a_)]
     scr = (doc or {}).get("screens") or {}
     doc = shown(doc, ap, bk)
+    import workspace_newsports as ns
+    extra = [ns.LABEL[k] for k in ns.enabled()]
     mb_tabs, mb_panels = board(esc, doc, sp)
     cd, gp, hw = card(esc, doc), lines_panel(esc, doc), slip(esc, doc)
     low = lambda s: LONG[s] if s in ("cs2", "lol", "nba", "nfl", "dota") else LONG[s].lower()   # noqa: E731
@@ -422,7 +440,7 @@ def build(srv, join_url, fetch=True):
         "APP_CHIPS": "".join(f"<li>{esc(b)}</li>" for b in app_names), "BOOK_CHIPS": "".join(f"<li>{esc(b)}</li>" for b in book_names),
         "BRANDS": esc(_list(brands) if len(brands) < 3 else ", ".join(brands[:-1]) + " or " + brands[-1]),
         "COVER": esc(cover), "CS2_APPS": esc(_list(cs2_apps)),
-        "MB_TABS": mb_tabs, "MB_PANELS": mb_panels, "SP_TABS": sp_tabs, "SP_PANELS": sp_panels,
+        "ADDITIONAL": esc(_list(extra)), "MB_TABS": mb_tabs, "MB_PANELS": mb_panels, "SP_TABS": sp_tabs, "SP_PANELS": sp_panels,
         "SCREEN_DATE": esc(scr.get("date", "")),
         **cd, **gp, **hw,
         "RV_HEAD": head, "RV_CARDS": cards, "RV_N": str(nrv), "RV_AVG": f"{avg:.1f}" if avg is not None else "",
@@ -431,6 +449,7 @@ def build(srv, join_url, fetch=True):
     }
     out = _template()
     for name, on in (("BASE", bool(base)), ("RATING", avg is not None and nrv > 0), ("REVIEWS", bool(nrv)), ("RVCARDS", bool(cards)),
+                     ("ADDITIONAL", bool(extra)), ("GENIE", _flag("SCOUT_GENIE")), ("EV", _flag("SCOUT_PICKEM_EV")),
                      ("PLANS", bool(grid)), ("BOOKS", bool(bk)), ("BOARD", bool(mb_tabs)), ("CARD", bool(cd)), ("GAP", bool(gp)),
                      ("SLIP", bool(hw)), ("SPORTS", bool(sp_tabs)), ("SCREENS", bool(scr.get("date")))):
         out = re.sub(rf"<!--if:{name}-->(.*?)<!--/if:{name}-->", (lambda m: m.group(1)) if on else "", out, flags=re.S)

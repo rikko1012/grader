@@ -414,3 +414,26 @@ def test_device_pictures_are_served(page):
             assert hashlib.sha256(body).hexdigest()[:16] == CHECKED_MULTI_PICTURES[rel]
     finally:
         httpd.shutdown(); httpd.server_close()
+
+
+def test_practice_data_matches_the_saved_apps(page, monkeypatch):
+    import html
+    _flags(monkeypatch, SCOUT_GENIE="1", SCOUT_PICKEM_EV="1", SCOUT_NEWSPORT_MEMBER_CBB="1", SCOUT_NEWSPORT_MEMBER_CFB="0")
+    landing_v3.reset()
+    s = build(page).decode("utf-8")
+    assert "Ask the Genie" in s and "Expected value (EV)" in s and "CBB" in visible(s) and "CFB" not in visible(s)
+    doc = landing_multi.data()
+    rows = {r["name"]: r for st in doc["sets"].values() for r in st["rows"]}
+    studies = [json.loads(html.unescape(m)) for m in re.findall('data-study="([^"]+)"', s)]
+    assert len(studies) == len(rows)
+    for study in studies:
+        r = rows[study["name"]]
+        assert study["line"] == r["line"] and study["p"] == r["p"] and study["proj"] == r["proj"]
+        assert study["hist"][1] == [r["hist"]["l10"][r["side"]], r["hist"]["l10"]["n"]]
+        for _, line, side, chance, grade in study["lines"]:
+            assert any([line, side, chance, grade] == [x["line"], x.get("side"), x.get("p"), x.get("g")] for x in r["lines"])
+    for flag in ("SCOUT_GENIE", "SCOUT_PICKEM_EV", "SCOUT_NEWSPORT_MEMBER_CBB"):
+        monkeypatch.setenv(flag, "0")
+    landing_v3.reset()
+    t = visible(build(page).decode("utf-8"))
+    assert "Ask the Genie" not in t and "Expected value (EV)" not in t and "CBB" not in t

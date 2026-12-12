@@ -32,6 +32,111 @@
     });
   }
 
+  // Use cached, finished examples only. No member endpoints or checkouts in the practice slip.
+  const requested = (new URLSearchParams(location.search).get('sport') || '').toLowerCase();
+  const initial = $$('.mb-tabs button').find(b => b.dataset.sp === requested);
+  if (initial) initial.click();
+  const study = $('#study'), samples = $$('[data-study]');
+  if (study && study.showModal && samples.length) {
+    const body = $('.study-body', study);
+    const el = (tag, value, cls) => {
+      const e = D.createElement(tag);
+      if (cls) e.className = cls;
+      if (value != null) e.textContent = value;
+      return e;
+    };
+    const btn = (label,act,cls) => {
+      const b = el('button', label, cls);
+      b.type = 'button';
+      b.onclick = act;
+      return b;
+    };
+    const rows = samples.map(e=>JSON.parse(e.dataset.study));
+    const describe = r => r.side+' '+r.line+' '+r.stat;
+    $('.study-top button').onclick = () => study.close();
+    study.addEventListener('click', e => { if(e.target === study) study.close(); });
+    const openStudy = (r,sport) => {
+      study.dataset.sp = sport;
+      const title = $('#study-title');
+      title.textContent = 'Player card';
+      const heading = el('div',null,'study-name');
+      const name = el('b',r.name);
+      name.append(el('small',[r.role,r.match,r.per].filter(Boolean).join(' / ')));
+      heading.append(name,el('strong',r.grade,'mg big '+r.grade[0].toLowerCase()));
+      const bands = el('div',null,'study-bands');
+      const results = el('p'), meter = el('div',null,'study-meter');
+      const select = i => {
+        const [k,n] = r.hist[i];
+        results.textContent = r.side+' '+r.line+' in '+k+' of the last '+n+(sport==='cs2'?' series':' games');
+        meter.style.setProperty('--pct',100*k/n+'%');
+        $$('button',bands).forEach(b=>b.setAttribute('aria-pressed',String(+b.dataset.idx===i)));
+      };
+      r.hist.forEach((h,i)=>{
+        if(!h) return;
+        const b=btn(['L5','L10','L20'][i],()=>select(i));
+        b.dataset.idx=i;
+        bands.append(b);
+      });
+      results.setAttribute('aria-live','polite');
+      if (r.hist[1]) select(1);
+      const gap = +(r.proj-r.line).toFixed(2);
+      const reason = gap ? Math.abs(gap)+(gap>0?' above':' below')+' the line' : 'at the line';
+      const offers = el('div',null,'study-apps');
+      for(const [label,line] of r.lines) {
+        const item=el('span',label+' ');
+        item.append(el('b',line));
+        offers.append(item);
+      }
+      const date = el('small','Saved '+r.date+' / Example only');
+      const showCard = () => {
+        title.textContent='Player card';
+        body.replaceChildren(heading,el('h3',describe(r)),el('p',r.book+' / '+r.p+'% model estimate'),
+          el('p','Projection '+r.proj+', '+reason+'.'),bands,results,meter,
+          el('small','Past results at this line. The model estimate is separate.'),offers,
+          btn('Add to practice slip',()=>showSlip(0),'study-next'),date);
+      };
+      // Second leg must be from the same saved day and app, a different event, and a
+      // real letter on that exact line. Never transfer an estimate across apps.
+      const others = [];
+      for(const x of rows) {
+        if(x.date!==r.date || x.match===r.match || x.name===r.name)continue;
+        const line = x.lines.find(l=>l[0]===r.book && ['over','under'].includes(l[2]) && l[3]>0 && l[4] && l[4]!=='Lean');
+        if(line) others.push({name:x.name,line:line[1],side:line[2]==='over'?'Over':'Under',p:line[3],grade:line[4],stat:x.stat});
+      }
+      const showSlip = index => {
+        title.textContent='Slip Studio';
+        const legs = others.length ? [r,others[index]] : [r];
+        body.replaceChildren(el('h3',r.book+' practice slip'),el('p',legs.length===2?'Your pick and a second pick from another matchup.':'Your first pick is in the draft.'));
+        legs.forEach((x,i)=>{
+          const leg = el('div',null,'study-leg');
+          const player=el('b',x.name);
+          player.append(el('small',describe(x)));
+          leg.append(player,el('b',x.p+'%'),el('strong',x.grade,'mg'));
+          leg.style.setProperty('--delay',i*160+'ms');
+          body.append(leg);
+        });
+        body.append(el('small','Saved model estimates. This demo places and saves nothing.'));
+        if(others.length>1) body.append(btn('Swap second pick',()=>showSlip((index+1)%others.length),'study-next'));
+        body.append(btn('Back to player',()=>{showCard();$('.study-next',body).focus();},'study-return'),date);
+        const plans = el('a','See membership plans','study-plans');
+        plans.href='#pricing';
+        plans.onclick=()=>study.close();
+        body.insertBefore(plans,date);
+        $('button',body).focus();
+      };
+      showCard();
+      study.showModal();
+    };
+    samples.forEach((e,i)=>{
+      const b = $('.mb-who b',e), r=rows[i], sport=e.closest('[data-sp]').dataset.sp;
+      const link=btn(r.name,()=>openStudy(r,sport),'study-link');
+      link.setAttribute('aria-haspopup','dialog');
+      b.replaceChildren(link);
+      e.onclick=ev=>{if(!link.contains(ev.target))link.click();};
+    });
+    $('.study-note').hidden=false;
+  }
+
   /* ---- the player card: the three windows are buttons; the open one sets the sentence above them ---- */
   const say = D.getElementById('mc-say'), wins = $$('.mc-t');
   const open = (b, grow) => {
@@ -97,6 +202,7 @@
     const up = (t, a, d) => Math.min(1, Math.max(0, (t - a) / d));
     const move = (el, y, h) => { el.style.transform = 'translate3d(0,' + (y / h * 100).toFixed(3) + '%,0)'; };
     const render = t => {
+      describe(t);
       move(nba[0], -at(S_NBA, t), nba[1]);
       move(nfl[0], -at(S_NFL, t), nfl[1]);
       move(cs2[0], -at(S_CS2, t), cs2[1]);
@@ -121,11 +227,47 @@
       tap.style.opacity = a.toFixed(3); tap.style.transform = 'scale(' + k.toFixed(3) + ')';
     };
     let t = 0, last = 0, on = false, ready = false, raf = 0;
+    const controls = $('.walk'), toggle = $('#walk-play');
+    const chapters = $$('button:not(#walk-play)',controls);
+    const captions = [
+      'Compare grades across apps on a single board.',
+      'Open a player to see the projection and recent results.',
+      'Compare the line across apps before choosing a side.',
+      'Look closer at the player stats behind the projection.'
+    ];
+    let chapter = -1, paused = false;
+    const describe = t => {
+      if (!ready) return;
+      const next = t < 12 || t >= 26.8 ? 0 : t < 18.9 ? 1 : t < 21.5 ? 2 : 3;
+      if (chapter === next) return;
+      chapter=next;
+      chapters.forEach((b,i)=>b.setAttribute('aria-pressed',String(i===next)));
+      $('p',controls).textContent=captions[next];
+    };
+    const update = () => {
+      toggle.textContent = paused ? 'Play' : 'Pause';
+      root.closest('.mdv').classList.toggle('walk-paused',paused);
+      if (on && !paused && !raf) { last=performance.now();raf=requestAnimationFrame(frame); }
+    };
+    const start = requested==='nfl' ? 4.2 : requested==='cs2' ? 7.45 : 0;
+    chapters.forEach((b,i)=>b.onclick=()=>{
+      paused=true;
+      t=[start || 1.65,12.75,19.5,22.2][i];
+      render(t);
+      update();
+    });
+    toggle.onclick=()=>{paused=!paused;update();};
+    const loaded = () => {
+      ready=true;
+      if(typeof start==='number' && start)t=start;
+      controls.hidden=false;
+      render(t);
+    };
     Promise.all(later.map(i => new Promise((ok, no) => { if (i.complete && i.naturalWidth) ok(); else { i.onload = ok; i.onerror = no; } })
-      .then(() => i.decode ? i.decode().catch(() => 0) : 0))).then(() => { ready = true; }, () => 0);
+      .then(() => i.decode ? i.decode().catch(() => 0) : 0))).then(loaded, () => 0);
     const frame = now => {
       raf = 0;
-      if (!on) return;
+      if (!on || paused) return;
       t += Math.min(0.1, Math.max(0, (now - last) / 1000)); last = now;
       if (!ready && t > 3.5) t = 3.5;                                   /* the board waits at its top for the other screens */
       if (t >= T) t -= T;
@@ -133,7 +275,7 @@
       raf = requestAnimationFrame(frame);
     };
     render(0);
-    return v => { on = v; if (on && !raf) { last = performance.now(); raf = requestAnimationFrame(frame); } };
+    return v => { on = v; update(); };
   };
 
   /* ---- the three devices ---- */
