@@ -1,8 +1,7 @@
 """Pregame esports identity from event-specific public rosters, never old results."""
 import re
-from datetime import datetime,timezone
 from bs4 import BeautifulSoup
-from .history import cod_page
+from .history import cod_page, vlr_start
 from .identity import key
 from .offers import utc
 
@@ -42,7 +41,7 @@ def valorant(html,match_id,observed):
     s=BeautifulSoup(html,'html.parser');teams=[];players={}
     date=s.select_one('.match-header-date [data-utc-ts]')
     if not date:raise ValueError('Valorant start missing')
-    start=datetime.strptime(date['data-utc-ts'],'%Y-%m-%d %H:%M:%S').replace(tzinfo=timezone.utc).isoformat()
+    start=vlr_start(date['data-utc-ts'])
     for a in s.select('.match-header-link[href]'):
         mid=re.match(r'^/team/(\d+)/',a['href']);name=a.select_one('.wf-title-med')
         if mid and name:teams.append({'id':mid[1],'aliases':[name.get_text(' ',strip=True)]})

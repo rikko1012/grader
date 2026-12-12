@@ -195,6 +195,25 @@ def espn_box(body, sport, observed_at):
     return out
 
 
+VLR_ZONE = 'America/New_York'
+
+
+def vlr_start(value):
+    """vlr.gg's data-utc-ts attribute is US Eastern wall time, not UTC, despite its name. Its own server-rendered text proves
+    it: data-utc-ts "2026-12-10 06:35:00" is printed as "5:35 AM CST" (fixture valorant.html), and PrizePicks lists the
+    match carried by vlr_upcoming.html (data-utc-ts 23:00) at 04:00Z. A wall time that is skipped or repeated at a DST change
+    cannot be placed exactly and is refused."""
+    from zoneinfo import ZoneInfo
+    zone = ZoneInfo(VLR_ZONE)
+    naive = datetime.strptime(value, '%Y-%m-%d %H:%M:%S')
+    first, second = naive.replace(tzinfo=zone, fold=0), naive.replace(tzinfo=zone, fold=1)
+    if first.utcoffset() != second.utcoffset():
+        raise ValueError('VLR start is ambiguous at a DST change')
+    if first.astimezone(timezone.utc).astimezone(zone).replace(tzinfo=None) != naive:
+        raise ValueError('VLR start does not exist at a DST change')
+    return first.astimezone(timezone.utc).isoformat()
+
+
 def vlr_match(html, match_id, observed_at):
     from bs4 import BeautifulSoup
     soup = BeautifulSoup(html,'html.parser')
@@ -202,7 +221,7 @@ def vlr_match(html, match_id, observed_at):
     status = soup.select_one('.match-header-vs-note')
     if not date or not status or 'final' not in status.get_text(' ',strip=True).lower():
         return []
-    start = datetime.strptime(date['data-utc-ts'],'%Y-%m-%d %H:%M:%S').replace(tzinfo=timezone.utc).isoformat()
+    start = vlr_start(date['data-utc-ts'])
     header = soup.select_one('.match-header-date').get_text(' ',strip=True)
     patch = re.search(r'Patch\s+([\d.]+)',header)
     out, map_positions = [], {}
