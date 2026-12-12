@@ -304,6 +304,18 @@ export function mount(C) {
     if(H.section==='board')paintBoard();else syncBooks();
     if(H.section==='books')paintBookStrip();
   }
+  // Line availability belongs to the underlying slate, independent of user filters.
+  // An unread or failed board is not proof of an empty slate. Keep polling all entitled sports.
+  function listedSports(){
+    const open=new Set();
+    for(const r of H.records)if(!open.has(r.sport)&&!C.started(r)&&!unavailableReason(r))open.add(r.sport);
+    return allowed().filter(s=>{
+      const b=R.boards[s];
+      if(!b?.at||b.error)return true;
+      if(isExtra(H.book))return bookLinesState(H.book,s)!=='no';
+      return open.has(s);
+    });
+  }
   function syncFields() {
     H.graded=new Set(currentLines().filter(graded).map(r=>r.sport));
     $('hub-minGrade').closest('label').hidden=!gradeFilterOn();
@@ -321,7 +333,7 @@ export function mount(C) {
     /* N13 (site audit 2026-11-06): a tab's count is the lines that tab lists, by the board's own rule (current lines only, the
        toolbar's search, platform and filters), so the open tab always equals the count over the list */
     const tabCount=s=>{const f=boardFilter(s);return boardSource().filter(r=>!C.started(r)&&!unavailableReason(r)&&matches(r,f)).length;};
-    const esports=['cs2','lol','dota','valorant','cod'], sports=allowed();
+    const esports=['cs2','lol','dota','valorant','cod'], sports=listedSports();
     const field=sports.filter(s=>!esports.includes(s)), arena=sports.filter(s=>esports.includes(s));
     const group=s=>sports.length<5||!field.length||!arena.length?'':s===field[0]?'<strong class="ns-group">Sports</strong>':s===arena[0]?'<strong class="ns-group ns-arena">Esports</strong>':'';
     $('hub-sports').innerHTML=['all',...field,...arena].map(s=>group(s)+`<button type="button" data-hub="sport" data-id="${s}" aria-pressed="${H.sport===s}">${s==='all'?'All':SPORTS[s]}${read(s)?`<span>${tabCount(s)}</span>`:'<span class="h-n-wait" aria-hidden="true"></span>'}</button>`).join('');
@@ -1069,6 +1081,15 @@ export function mount(C) {
   }
   function paintBoard() {
     if(!isOpen()||H.section!=='board') return;
+    if(!H.loading&&H.sport!=='all'&&!listedSports().includes(H.sport)){
+      Object.assign(H,{sport:'all',stat:'all',league:'all',game:'all',page:0});
+      if(!H.detail&&!H.pending&&location.hash.includes('sport=')){
+        const [prefix,query]=location.hash.split('?'),params=new URLSearchParams(query);
+        params.delete('sport');
+        history.replaceState(history.state,'',prefix+(params.size?'?'+params:''));
+      }
+      if(allowed().some(s=>!R.boards[s]?.at))queueMicrotask(()=>{if(H.sport==='all'&&!H.loading)load(false);});
+    }
     hubTitle();
     const restoreFocus=focusAfter($('hub-board-section'));
     syncFields();
@@ -3745,7 +3766,12 @@ export function mount(C) {
      (0.5-0.6 MB a changed board) every 120 s - and nothing while the page is hidden. Coming back to the page reads the sports that are
      due. The Refresh button still reads every on-screen sport at once (actions.refresh). */
   const POLL_MS={nba:120000,nfl:120000}, POLL_DEFAULT=60000;
-  const pollDue=()=>visibleSports().filter(s=>Date.now()-(H.polledAt[s]||0)>=(POLL_MS[s]||POLL_DEFAULT)-1500);
+  function pollDue(){
+    const active=visibleSports(), shown=listedSports(), now=Date.now();
+    return allowed().filter(s=>active.includes(s)
+      ? now-(H.polledAt[s]||0)>=(POLL_MS[s]||POLL_DEFAULT)-1500
+      : !shown.includes(s)&&!isExtra(H.book)&&now-(H.polledAt[s]||0)>=300000);
+  }
   function pollBoards(){if(!isOpen()||document.hidden||H.section!=='board')return;const due=pollDue();if(due.length)load(true,due);}
   setInterval(pollBoards,30000);
   document.addEventListener('visibilitychange',pollBoards);

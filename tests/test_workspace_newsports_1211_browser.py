@@ -324,3 +324,20 @@ def test_slip_share_card_with_new_sport_legs(browser, env, ns, monkeypatch, tmp_
         assert not page.errors, page.errors
     finally:
         c.close()
+
+def test_empty_sport_drops_and_returns_with_lines(browser, env, ns, monkeypatch, tmp_path):
+    fixture_board(ns, monkeypatch, tmp_path)
+    c, page = open_board(browser, env, DESK, "wnba")
+    try:
+        tab = page.locator('#hub-sports [data-id="wnba"]')
+        pattern = "**/api/upgrade/board?sport=wnba*"
+        page.route(pattern, lambda route: route.fulfill(json={"records": [], "feeds": {}}))
+        page.locator('#hub-board-section [data-hub="refresh"]').first.evaluate("b=>b.click()")
+        tab.wait_for(state="detached", timeout=10000)
+        assert page.locator('#hub-sports [data-id="all"]').get_attribute('aria-pressed') == 'true'
+        page.unroute(pattern)
+        page.locator('#hub-board-section [data-hub="refresh"]').first.evaluate("b=>b.click()")
+        tab.wait_for(state="visible", timeout=10000)
+        assert not page.errors
+    finally:
+        c.close()
