@@ -186,6 +186,7 @@ class RunPopulations:
         con = sqlite3.connect(self.cache_path, timeout=5)
         con.execute("CREATE TABLE IF NOT EXISTS known(sport TEXT NOT NULL, revision TEXT NOT NULL, known_at TEXT NOT NULL,"
                     " start TEXT NOT NULL, row_sport TEXT, PRIMARY KEY(sport, revision))")
+        con.execute("CREATE TABLE IF NOT EXISTS source_state(sport TEXT PRIMARY KEY, state TEXT NOT NULL)")
         con.execute("CREATE TABLE IF NOT EXISTS priors(sport TEXT NOT NULL, digest TEXT NOT NULL, saved_at TEXT NOT NULL,"
                     " foreign_rows INTEGER NOT NULL, body TEXT NOT NULL, PRIMARY KEY(sport, digest))")
         return con
@@ -225,7 +226,22 @@ class RunPopulations:
         self.cur = e
         return e
 
+    def _source_state(self, path):
+        """A cheap 'did history.db get new rows' marker (newest observation / availability rowid; a rotation into segments
+        never moves either). Only decides whether the exact key read is worth doing - never whether priors are reused."""
+        with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=5)) as con:
+            obs = con.execute("SELECT max(rowid) FROM observations").fetchone()[0]
+            imp = con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='import_availability'").fetchone()
+            ia = con.execute("SELECT max(rowid) FROM import_availability").fetchone()[0] if imp else None
+        return json.dumps([obs, ia])
+
     def _seed(self, sport, e, st):
+        e["state"] = self._source_state(e["path"])
+        with closing(self._db()) as con:
+            row = con.execute("SELECT state FROM source_state WHERE sport=?", (sport,)).fetchone()
+        if row is None or row[0] != e["state"]:
+            st["cache"] = "cold" if row is None else "source_changed"     # a sure miss: skip the key read, load lazily
+            return
         keys = population_keys(e["path"], sport, self.at_iso, mode=self.mode)
         with closing(self._db()) as con:
             want = {}
@@ -311,6 +327,8 @@ class RunPopulations:
                     con.execute("DELETE FROM priors WHERE sport=? AND digest NOT IN (SELECT digest FROM priors WHERE sport=?"
                                 " ORDER BY saved_at DESC LIMIT ?)", (sport, sport, PRIORS_KEEP))
                     st["stored"] = True
+                if e.get("state") is not None:
+                    con.execute("INSERT OR REPLACE INTO source_state VALUES(?,?)", (sport, e["state"]))
         except sqlite3.Error as exc:
             self._cache_error(st, exc)
 
