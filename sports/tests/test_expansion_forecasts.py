@@ -140,13 +140,29 @@ def test_reviews_append_corrections_without_rewriting_forecasts(setup,monkeypatc
     for game in facts['games']:game.update(best_of=3,source='thescore')   # ATP aces: a FORECAST_INPUTS source
     monkeypatch.setattr(boards,'board',lambda req:(200,{'offers':[offer]}))
     monkeypatch.setattr(research,'saved',lambda sport:{'players':{research.key(offer):facts}})
-    assert model.publish('tennis',NOW)['published']==1
+    from sports import settled_feedback as fb
+    import sqlite3
+    from contextlib import closing
+    class Clock(datetime):
+        stamp = NOW
+
+        @classmethod
+        def now(cls, tz=None):
+            return datetime.fromisoformat(cls.stamp.replace('Z', '+00:00'))
+
+    monkeypatch.setattr(fb, 'datetime', Clock)
+    published = model.publish('tennis', NOW)
+    assert published['published'] == 1 and published['feedback']['predicted'] == 1
+    Clock.stamp = '2026-11-18T18:30:00Z'
     with model.connect('tennis') as c:original=c.execute('SELECT payload FROM forecasts').fetchone()[0]
     result(setup,10,'2026-11-18T18:00:00Z')
     assert model.settle('tennis','2026-11-18T18:30:00Z')['added']==1
     assert model.settle('tennis','2026-11-18T18:31:00Z')['added']==0
     result(setup,3,'2026-11-18T19:00:00Z')
+    Clock.stamp = '2026-11-18T19:30:00Z'
     assert model.settle('tennis','2026-11-18T19:30:00Z')['added']==1
+    with closing(sqlite3.connect(boards.root('tennis')/'residual-v1.db')) as feedback:
+        assert feedback.execute('SELECT actual FROM trials').fetchall() == [(3,)]
     with model.connect('tennis') as c:
         assert c.execute('SELECT payload FROM forecasts').fetchone()[0]==original
         reviews=[json.loads(r[0]) for r in c.execute('SELECT payload FROM reviews ORDER BY rowid')]

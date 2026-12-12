@@ -883,7 +883,9 @@ def publish(sport, now=None, budget_s=8):
         counts['carried_off_board'] = len(off)
         current = {**current, **off}
     atomic_json(path, {'sport':sport,'at':now,'forecasts':current})
-    return {'published':len(current),'letters':sum(bool(v['grade']) for v in current.values()),'pending':counts,
+    from . import settled_feedback
+    feedback = settled_feedback.batch(boards.root(sport), [(v, None) for k, v in current.items() if k in eligible])
+    return {'feedback': feedback, 'published':len(current),'letters':sum(bool(v['grade']) for v in current.values()),'pending':counts,
             'pending_by':dict(sorted(detail.items(), key=lambda kv:(-kv[1],kv[0]))[:60])}
 
 
@@ -1128,6 +1130,7 @@ def settle(sport, now=None, budget_s=3):
     now = now or now_utc()
     deadline = time.monotonic()+budget_s
     added = 0
+    feedback = []
     with closing(connect(sport)) as c:
         c.execute('CREATE TABLE IF NOT EXISTS checked(event_key TEXT PRIMARY KEY, at TEXT)')
         rows = _settle_queue(c, now)
@@ -1149,6 +1152,7 @@ def settle(sport, now=None, budget_s=3):
                               'won':None if outcome=='push' else outcome==f['side'],
                               'projection_error':f['projection']-actual,'result_ids':result_ids,'known_at':now,
                               'kind':'model_evaluation','book_settlement':False}
+                    feedback.append(({k: v for k, v in f.items() if k != 'inputs'}, report))
                     added += c.execute('INSERT OR IGNORE INTO reviews VALUES (?,?,?,?)',
                                        (rid,f['id'],now,encode(report))).rowcount
                 c.execute('INSERT OR REPLACE INTO checked VALUES (?,?)',(comp+'|'+eid,now))
@@ -1212,8 +1216,11 @@ def settle(sport, now=None, budget_s=3):
                           'kind':'model_evaluation','book_settlement':False,
                           # slip legs (expansion_settle): every source saying "did not play" voids a member's leg
                           'participation':sorted({str(o.participation) for _,o in candidates})}
+                feedback.append(({k: v for k, v in f.items() if k != 'inputs'}, report))
                 added += c.execute('INSERT OR IGNORE INTO reviews VALUES (?,?,?,?)',
                                    (rid,f['id'],now,encode(report))).rowcount
             c.execute('INSERT OR REPLACE INTO checked VALUES (?,?)',(comp+'|'+eid,now))
             c.commit()
+    from . import settled_feedback
+    settled_feedback.batch(boards.root(sport), feedback)
     return {'added':added}
