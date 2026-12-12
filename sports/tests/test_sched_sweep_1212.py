@@ -55,6 +55,7 @@ LIVE_1212B_ENV = dict(sim.LIVE_1211_ENV, SCOUT_NEW_SPORTS_IMPORT="1", SCOUT_NEW_
                       SCOUT_NEW_SPORTS_SOURCE_ARCHIVE="", SCOUT_EXISTING_HISTORY_IMPORT="",
                       SPORTS_JOB_NEW_SPORTS_SHADOW_CAP_MB="", SPORTS_SCHED_LAUNCH_1210="1", SPORTS_COLLECTOR_LANE="1",
                       SPORTS_SCHED_YIELD_AGING="1", SPORTS_SCHED_STARVE_CARRY="1")
+CARRY_ON = {"SPORTS_SCHED_NEXT_CARRY": "1"}               # the next-start carry is opt-in (default off)
 LIVE_1212B_CADENCE = {"gameday:nba": 300.0, "gameday:nfl": 600.0, "kalshi": 3600.0, "books": 60.0}
 # ops 2026-12-12 15:35Z (uptime 390 s): scheduler.jobs.*.starve_carry minus the boot (s) - the waits carried over
 LIVE_DUE_REL = {"prebuilt": -2998.6, "ui-snapshots-nfl": -1160.5, "sheets": -2672.2, "results-public": -2290.3,
@@ -236,7 +237,7 @@ def mini(monkeypatch, tmp_path):
 
 # (1) next-start carry -------------------------------------------------------------------------------------------
 def test_model_forward_that_just_ran_is_not_due_again_at_boot(mini):
-    m = mini(scheduler, {"model-forward"}, {"model-forward": 600.0})
+    m = mini(scheduler, {"model-forward"}, {"model-forward": 600.0}, flags=CARRY_ON)
     m.run_until(700)                                        # starts at boot + 5 + 3 x 5 = 20 s, ends at 620 s
     ns = scheduler.JOBS["model-forward"]["next_start"]
     assert m.first("model-forward") == 20 and ns - sim.T0 > 1500
@@ -266,7 +267,7 @@ def test_ref_reruns_model_forward_right_after_boot(mini):
 
 @pytest.mark.parametrize("case", ("cut", "failed", "flag_off", "garbage"))
 def test_next_carry_never_delays_a_run_that_did_not_finish_ok(mini, case):
-    flags = {"SPORTS_SCHED_NEXT_CARRY": "0"} if case == "flag_off" else {}
+    flags = {"SPORTS_SCHED_NEXT_CARRY": "0"} if case == "flag_off" else CARRY_ON
     rc = {"model-forward": 1} if case == "failed" else {}
     m = mini(scheduler, {"model-forward"}, {"model-forward": 600.0}, rc=rc, flags=flags)
     m.run_until(300 if case == "cut" else 700)              # cut: the restart comes mid-run
@@ -287,7 +288,7 @@ def test_a_wait_cut_by_a_deploy_keeps_its_drain_clock(mini):
     """model-forward fell due at its carried start, waited (draining) and the deploy came before it ran: it is due at boot
     as before, and its exclusive drain counts from that carried start, not from the boot (deploys every 30 min reset
     it each time: test_sched_hist_starve_1211's model-forward gap 93.6 min, bound 90)."""
-    m = mini(scheduler, {"model-forward"}, {"model-forward": 600.0})
+    m = mini(scheduler, {"model-forward"}, {"model-forward": 600.0}, flags=CARRY_ON)
     m.runs.parent.mkdir(parents=True, exist_ok=True)
     m.runs.with_name("scheduler_next.json").write_text(json.dumps({"model-forward": m.clock[0] - 700}))
     boot = m.clock[0]
@@ -377,17 +378,19 @@ def test_hand_off_flag_off_is_the_old_order(mini):
 
 # ------------------------------------------------------------------------------------------- replay: today's restart
 # The 2026-12-12 deploy, replayed: the previous process's files (scheduler_runs.json warm, scheduler_due.json carried
-# waits from ops3, scheduler_next.json with model-forward's next start - it began 11 min before the deploy). Measured
-# (seeds 1118, 2-6 by hand, 1118 / 2 / 3 here; min after boot, REF f08a9ae3 -> head): results-ledger first 44.7 -> 25.9, slips pool (prebuilt)
-# first 38.6 -> 24.1 and longest stale 46.8 -> 32.3, Kalshi never -> 39.5 (4 of 6 seeds), model-forward 19.9 (a re-run
-# of the one it had just finished) -> 46.3 (its own next start + its drain); board builds <= 22.5 / 28.4 (REF 18.7 /
-# 18.8), collectors <= 23.9 / 34.3 (REF 20.4 / 25.9), new-sports member 37 / shadow 4-5 starts an hour (REF 35-37 / 4).
-# The harness starts settle at 3 min on both (live it waited ~9 min behind the collectors): the lock hand-off is pinned
-# by the unit scenarios above only and never fires in these replays. In the deploy replays (one restart at 35-65 min)
-# settle's late first starts wait on the exclusive model jobs (drain / held / exclusive_running), not on the lock.
-def _live(mod, mp, tmp, seed, head):
-    nxt = {"model-forward": MF_LAST_START_REL + 1800} if head else None
-    return replay(mod, mp, tmp, seed=seed, minutes=60, seed_due=LIVE_DUE_REL, seed_next=nxt)
+# waits from ops3, scheduler_next.json with model-forward's next start - it began 11 min before the deploy).
+# SHIPPED DEFAULT (hand-off on, next-start carry off): every start identical to f08a9ae3 - the hand-off never fires here
+# (the harness starts settle at 3 min on both; live it waited ~9 min behind the collectors, pinned by the unit
+# scenarios above), so boards and collectors are exactly as before.
+# NEXT-START CARRY ON (opt-in, SPORTS_SCHED_NEXT_CARRY=1), measured by hand on seeds 1118 / 2-6 (1118 / 2 / 3 here; min
+# after boot, f08a9ae3 -> carry): results-ledger first 44.7 -> 25.9, slips pool (prebuilt) first 38.6 -> 24.1 and longest
+# stale 46.8 -> 32.3, Kalshi never -> 39.5 (4 of 6 seeds), model-forward 19.9 (a re-run of the one it had just finished)
+# -> 46.3; but in this hour its exclusive run lands on the board builds: NBA / NFL board longest gap 18.7 / 18.8 ->
+# 22.5 / 28.4, collectors 20.4 / 25.9 -> 23.9 / 34.3 (over two hours: boards 48.6 / 48.6 -> 33.9 / 45.3). Default off.
+def _live(mod, mp, tmp, seed, carry):
+    nxt = {"model-forward": MF_LAST_START_REL + 1800}       # the file the previous process left (read only when on)
+    return replay(mod, mp, tmp, seed=seed, minutes=60, seed_due=LIVE_DUE_REL, seed_next=nxt,
+                  flags=CARRY_ON if carry else {"SPORTS_SCHED_NEXT_CARRY": ""})
 
 
 @pytest.fixture(scope="module")
@@ -395,7 +398,8 @@ def live_runs(tmp_path_factory):
     mp = pytest.MonkeyPatch()
     tmp = tmp_path_factory.mktemp("sweep_live")
     try:
-        head = {s: _live(scheduler, mp, tmp / f"head{s}", s, True) for s in SEEDS}
+        head = {s: _live(scheduler, mp, tmp / f"head{s}", s, False) for s in SEEDS}
+        carry = {s: _live(scheduler, mp, tmp / f"carry{s}", s, True) for s in SEEDS}
         try:
             old = _old_scheduler()
             ref = {s: _live(old, mp, tmp / f"ref{s}", s, False) for s in SEEDS}
@@ -403,28 +407,41 @@ def live_runs(tmp_path_factory):
             ref = None
     finally:
         mp.undo()
-    return head, ref
+    return head, carry, ref
 
 
-def test_live_restart_results_and_slips_pool_run_sooner(live_runs):
-    head, ref = live_runs
+def test_next_carry_is_off_by_default():
+    assert scheduler.next_carry_on({}) is False and scheduler.next_carry_on({"SPORTS_SCHED_NEXT_CARRY": "1"}) is True
+    assert scheduler.lock_handoff_on({}) is True
+
+
+def test_shipped_default_is_identical_to_ref_after_the_restart(live_runs):
+    """Boards and collectors no worse than f08a9ae3: with the shipped defaults every job starts exactly as on REF."""
+    head, _, ref = live_runs
     for s, r in head.items():
+        assert r["reserved_ok"] and r["heavy_ok"], s
+        for n, bound in (("ui-snapshots-nba", 20), ("ui-snapshots-nfl", 20), ("ingest-nba", 21), ("ingest-nfl", 27)):
+            assert gap_after(r, n, 0) <= bound, (s, n, gap_after(r, n, 0))       # REF: 18.7 / 18.8 / 20.4 / 25.9
+    if ref is None:
+        pytest.skip("REF history not available")
+    for s in SEEDS:
+        assert head[s]["starts"] == ref[s]["starts"], s
+
+
+def test_carry_on_runs_results_and_slips_pool_sooner(live_runs):
+    _, carry, ref = live_runs
+    for s, r in carry.items():
         assert r["reserved_ok"] and r["heavy_ok"], s
         assert first_after(r, "results-ledger", 0) <= 30, (s, first_after(r, "results-ledger", 0))
         assert first_after(r, "prebuilt", 0) <= 30, (s, first_after(r, "prebuilt", 0))
         assert ok_age_max(r, "prebuilt", 0) <= 35, s
         assert first_after(r, "model-forward", 0) >= (MF_LAST_START_REL + 1800) / 60 - 0.1      # not re-run at boot
         assert first_after(r, "model-forward", 0) <= 50, s
+        for n, bound in (("ui-snapshots-nba", 30), ("ui-snapshots-nfl", 30), ("ingest-nba", 35), ("ingest-nfl", 40)):
+            assert gap_after(r, n, 0) <= bound, (s, n, gap_after(r, n, 0))       # its measured cost (see above)
+        assert len(r["starts"].get("new-sports-member", [])) >= 30, s
+        assert len(r["starts"].get("new-sports-shadow", [])) >= 3, s
     if ref is None:
         pytest.skip("REF history not available")
     for s, r in ref.items():                    # REF: model-forward re-runs first, results / slips wait 38-45 min
         assert first_after(r, "results-ledger", 0) >= 40 and first_after(r, "prebuilt", 0) >= 35, s
-
-
-def test_live_restart_boards_collectors_and_new_sports_hold(live_runs):
-    head, ref = live_runs
-    for s, r in head.items():
-        for n, bound in (("ui-snapshots-nba", 30), ("ui-snapshots-nfl", 30), ("ingest-nba", 35), ("ingest-nfl", 40)):
-            assert gap_after(r, n, 0) <= bound, (s, n, gap_after(r, n, 0))
-        assert len(r["starts"].get("new-sports-member", [])) >= 30, s
-        assert len(r["starts"].get("new-sports-shadow", [])) >= 3, s

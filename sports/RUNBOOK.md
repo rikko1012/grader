@@ -288,7 +288,8 @@ Rules now (scheduling only; no grade, chance, stake, projection or settlement ch
   model-forward drain and yields are unchanged). Ignored entries: unknown / disabled / exclusive / collector-lane jobs,
   values that are not finite numbers, in the future, or older than 24 h; a missing, corrupt or non-object file is
   ignored entirely. Deleting it is safe: the scheduler falls back to boot behaviour (every wait starts at boot).
-- `DATA_DIR/scheduler_next.json` (sched-sweep-1212, kill switch `SPORTS_SCHED_NEXT_CARRY=0`, default on): the next
+- `DATA_DIR/scheduler_next.json` (sched-sweep-1212, `SPORTS_SCHED_NEXT_CARRY=1` turns it on, DEFAULT OFF: in the hour after a
+  restart it moved model-forward's exclusive run onto the board builds - NFL board 18.8 -> 28.4 min in replay): the next
   start each interval job (every >= 300 s, not on the collector lane) scheduled after its last OK run, `{job: epoch
   s}`. At boot a job whose entry is still ahead (and at most 1.1 x its interval ahead) starts then instead of at boot -
   model-forward no longer re-runs right after a deploy it ran just before. A run a deploy cuts, or one that fails,

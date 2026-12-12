@@ -294,7 +294,9 @@ def starve_carry_on(env=None):
 
 
 # sched-sweep-1212 (production bug sweep 2026-12-12, sports admin/ops 15:35-15:46Z on f08a9ae3; each part behind its own
-# flag, default ON, "0" = the scheduler exactly as before - replay-pinned in sports/tests/test_sched_sweep_1212.py):
+# flag, "0" = the scheduler exactly as before - replay-pinned in sports/tests/test_sched_sweep_1212.py). The hand-off is
+# default ON; the next-start carry is default OFF (see (1): it moves model-forward's exclusive run, which costs board
+# freshness in the hour after a restart):
 #
 # (1) NEXT-START CARRY (SPORTS_SCHED_NEXT_CARRY). Every job's first run was boot + 5 + 3 x prio, so a deploy made every job
 #     due at once whatever it had just done: model-forward ran 15:18-15:23Z, the deploy came 15:29Z and it was due again
@@ -307,6 +309,12 @@ def starve_carry_on(env=None):
 #     range; anything else - missing / unreadable file, non-finite, past, too far ahead, unknown / disabled job - is
 #     ignored and the job runs at boot + 5 + 3 x prio as before). A run the restart cut short never wrote its record (its
 #     last saved next start is before its own start), so it runs again right after boot.
+#     DEFAULT OFF (coordinator, 2026-12-12): replayed per flag (today's restart, seeds 1118 / 2-6), it moves
+#     model-forward's 11-min exclusive run from boot + 20 min to boot + 40-48 min, and in the hour after the restart the
+#     board builds / collectors wait behind it: NFL board longest gap 18.8 -> 28.4 min, NFL collector 25.9 -> 34.3, one
+#     restart at 35-65 min NBA board 33.6 -> 40.0. Over two hours it is the other way (NBA / NFL board 48.6 / 48.6 ->
+#     33.9 / 45.3: f08a9ae3 runs the next model-forward just after the first hour), but boards must not get worse in
+#     any window, so it stays off until a rule keeps the exclusive run off the boards. "1" turns it on.
 # (2) LOCK HAND-OFF (SPORTS_SCHED_LOCK_HANDOFF). Live, settle was starved (its wait carried over) and member-urgent, but
 #     the pick'em collectors - slotless, prio 1, urgent 60 s after falling due, passed by _may_pass whatever waits -
 #     took the "canonical" lock back to back (NBA 8-126 s, NFL 126-326 s, NBA 326-444 s after the boot): settle deferred
@@ -331,8 +339,9 @@ def lock_handoff_on(env=None):
 
 
 def next_carry_on(env=None):
-    """SPORTS_SCHED_NEXT_CARRY (sched-sweep-1212, default ON): "0" / "off" = every job's first run at boot as before."""
-    return _flag_on("SPORTS_SCHED_NEXT_CARRY", True, env)
+    """SPORTS_SCHED_NEXT_CARRY (sched-sweep-1212, default OFF): "1" / "on" = carry each interval job's next start over a
+    restart; unset / "0" = every job's first run at boot as before."""
+    return _flag_on("SPORTS_SCHED_NEXT_CARRY", False, env)
 
 
 def _env_num(name, default, cast=float):
