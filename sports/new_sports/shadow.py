@@ -446,6 +446,12 @@ def run(root, *, now=None, env=None, max_offers=MAX_OFFERS, max_settle=MAX_SETTL
                 cap["not_attempted_max_offers"] += left
             chosen.sort(key=lambda c: (order.index(c[2]), c[0]))
             sports_left = Counter(c[2] for c in chosen)
+            # Rotate past the first active sport, even if the process is killed
+            # during an expensive cold read. Empty leagues should not give the
+            # following league multiple first turns.
+            first_active = chosen[0][2] if chosen else all_sports[rot]
+            next_rot = (all_sports.index(first_active) + 1) % len(all_sports)
+            _set_cursor(led, "capture_sport", next_rot)
             current, done, share_end = None, 0, None
             for need, key, sport, offer, proof, title, qhash in chosen:
                 if sport != current:
@@ -458,8 +464,14 @@ def run(root, *, now=None, env=None, max_offers=MAX_OFFERS, max_settle=MAX_SETTL
                     current, share_end = sport, None
                 halt = guard(CAPTURE_SHARE)
                 if not halt and share_end is None:
-                    # this sport's share: an equal part of the capture time still left, over the sports still to go
-                    share_end = elapsed[0] + (budget_s * CAPTURE_SHARE - elapsed[0]) / max(1, len(sports_left))
+                    remaining = budget_s * CAPTURE_SHARE - elapsed[0]
+                    share_end = elapsed[0] + remaining / max(1, len(sports_left))
+                    # Don't pay for a population that won't fit. A sport always
+                    # gets its first turn regardless of the prior measurement.
+                    cold = float(_cursor(led, f"warm_seconds:{sport}", "0"))
+                    if sport != first_active and cold > 0 and remaining < cold * 1.15 + 2:
+                        share_end = elapsed[0]
+                        halt = "budget"
                 elif not halt and elapsed[0] >= share_end:
                     halt = "budget"
                 if halt:
@@ -475,7 +487,15 @@ def run(root, *, now=None, env=None, max_offers=MAX_OFFERS, max_settle=MAX_SETTL
                     began = time.monotonic()
                     shadow_population.warm(root, sport, at_iso)
                     times = report.setdefault("warm_s", {})
-                    times[sport] = times.get(sport, 0) + (time.monotonic() - began)
+                    spent = time.monotonic() - began
+                    if sport not in times:
+                        _set_cursor(led, f"warm_seconds:{sport}", round(spent, 3))
+                        # Give the warmed population a useful scoring slice.
+                        # The existing global capture deadline still wins, and
+                        # the next active sport gets priority on the next pass.
+                        if spent >= 1.0:
+                            share_end = min(budget_s * CAPTURE_SHARE, share_end + spent)
+                    times[sport] = times.get(sport, 0) + spent
                     result = forecast.forecast_from_history(root, offer, proof, forecast_at=at_iso, title_id=title)
                     result["shadow"] = {"runner": RUNNER, "clock": clock_name,
                                         "offer": {k: offer.get(k) for k in OFFER_KEYS}}
@@ -494,7 +514,6 @@ def run(root, *, now=None, env=None, max_offers=MAX_OFFERS, max_settle=MAX_SETTL
                     commit_attempts()
             commit_attempts()
             forecast._POP_CACHE.clear()
-            _set_cursor(led, "capture_sport", (rot + 1) % len(all_sports))
         report["forecasts_attempted"] = done
 
     def enqueue(led):

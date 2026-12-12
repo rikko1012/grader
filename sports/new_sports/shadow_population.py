@@ -36,10 +36,15 @@ def stream_rows(path, sport, at, *, mode="observed"):
             raise ValueError("unknown availability mode")
         avail = ("(SELECT i.imported_at FROM import_availability i WHERE i.revision=observations.revision)"
                  if imported else "NULL")
-        rows = con.execute("SELECT payload,imported_at,revision FROM (SELECT payload,start,revision," + avail + " AS imported_at,"
+        # Rank narrow row references first. Carrying every JSON payload through
+        # both SQLite sorts spills hundreds of MB for a full season. The outer
+        # lookup is in the same snapshot (archive unions retain original rowids).
+        rows = con.execute("SELECT (SELECT p.payload FROM observations p WHERE p.rowid=chosen.rid),"
+                           " chosen.imported_at, chosen.revision FROM ("
+                           "SELECT rid,imported_at,revision FROM (SELECT rowid AS rid,start,revision," + avail + " AS imported_at,"
                            " ROW_NUMBER() OVER (PARTITION BY player,event,scope"
                            " ORDER BY observed DESC,rowid DESC) AS rn FROM observations WHERE sport=?" + where +
-                           ") WHERE rn=1 ORDER BY start DESC LIMIT ?", [sport, *params, POPULATION_LIMIT])
+                           ") WHERE rn=1 ORDER BY start DESC LIMIT ?) chosen", [sport, *params, POPULATION_LIMIT])
         # Stream the cursor instead of keeping 60k serialized and decoded rows at once.
         out, pool = [], {}
         def share(pairs):

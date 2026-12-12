@@ -60,3 +60,46 @@ def test_capture_commits_complete_and_partial_batches_after_receipts(tmp_path):
                            "USING(offer_key,quote_hash) WHERE last_attempt=at AND status='ok'").fetchone()[0] == 35
     retry = shadow.run(tmp_path, env=ON, now=iso(NOW), rss=lambda: 50.0)
     assert retry["capture"]["recent_capture"] == 35 and retry["forecasts_attempted"] == 0
+
+
+def test_cold_league_can_finish_more_than_one_quote_and_rotates(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from sports.new_sports import shadow, shadow_population, forecast
+    from sports.tests.test_new_sports_shadow_1211 import NOW, ON, build, iso, offer
+    for sport in ("wnba", "cbb"):
+        build(tmp_path, [offer(sport + str(i), sport=sport) for i in range(50)], sport=sport)
+    t, warmed = [0.0], set()
+    def clock():
+        return t[0]
+    def cold(root, sport, at):
+        if sport not in warmed:
+            warmed.add(sport)
+            t[0] += 40
+    real = forecast.forecast_from_history
+    def score(*args, **kwargs):
+        t[0] += 1
+        return real(*args, **kwargs)
+    monkeypatch.setattr(shadow, "time", SimpleNamespace(monotonic=clock))
+    monkeypatch.setattr(shadow_population, "warm", cold)
+    monkeypatch.setattr(forecast, "forecast_from_history", score)
+    for sport in ("wnba", "cbb"):
+        warmed.clear()
+        out = shadow.run(tmp_path, env=ON, now=iso(NOW), rss=lambda: 50.0, budget_s=100,
+                         sports=("mlb", "wnba", "cbb"), clock=clock)
+        assert out["forecasts_attempted"] == 30
+        assert out["warm_s"] == {sport: 40.0}
+        assert out["elapsed_s"] == 70
+
+
+def test_skinny_population_sort_matches_frozen_limit_ties(tmp_path, monkeypatch):
+    from sports.new_sports import forecast, shadow_population, store
+    from sports.tests.test_new_sports_shadow_1211 import NOW, game, iso
+    path = tmp_path / "test.db"
+    rows = [game(p, i) for i in range(10) for p in ("z", "x", "a", "c")]
+    store.append(path, rows)
+    for module in (forecast, shadow_population):
+        monkeypatch.setattr(module, "POPULATION_LIMIT", 17)
+    for mode in ("observed", "replay_event_start"):
+        expected = forecast.population_rows(path, "wnba", iso(NOW), mode=mode)
+        assert len(expected) == 17
+        assert shadow_population.stream_rows(path, "wnba", iso(NOW), mode=mode) == expected
