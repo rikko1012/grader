@@ -59,7 +59,8 @@ LIVE_1212_RUN_S = {
 }
 SHADOW_PEAK_MB = 345.0                # its higher live peak (345.0 / 341.1 MB) - before the population streaming (d91c86ee)
 # ns-shadow-wait-1212: the head replays run the shadow at its post-streaming live peak (186.5 MB, 14 runs); the 345 MB child
-# would now be killed over the 240 MB cap (sports/tests/test_ns_shadow_wait_1212.py). REF (da016498) keeps 345 MB.
+# would be killed under the 240 MB option (sports/tests/test_ns_shadow_wait_1212.py). REF (da016498) keeps 345 MB.
+# sweep-combined-1212: the shipped cap is 400 again (240 cost the collectors / the deploy NFL board: scheduler.py comment).
 HEAD_PEAK_MB = 186.5
 LIVE_1212_ENV = dict(sim.LIVE_1211_ENV, SCOUT_NEW_SPORTS_IMPORT="1", SCOUT_NEW_SPORTS_HISTORY="1",
                      SCOUT_NEWSPORT_MEMBER_SNAPSHOT="1", SCOUT_NEW_SPORTS_SHADOW="1",
@@ -188,8 +189,8 @@ def test_ref_starves_the_shadow_on_its_budget_gate(ref):
 
 
 def test_shadow_runs_at_least_four_times_in_90_min_within_the_budget(head):
-    """FAILS on REF (above). Measured 4-6 starts (mean 5.1) at cap 400; ns-shadow-wait-1212: cap 240 at the 186.5 MB
-    post-streaming peak, never killed."""
+    """FAILS on REF (above). Measured 4-6 starts (mean 5.1) at cap 400 (sweep-combined-1212: the shipped cap again), at
+    the 186.5 MB post-streaming peak, never killed."""
     for s, r in head.items():
         assert r["cap"] == scheduler.NS_SHADOW_CAP_MB
         assert _n(r) >= 4, (s, r["starts"].get(SHADOW))
@@ -240,18 +241,21 @@ def _jobs(monkeypatch, **env):
 
 @pytest.mark.parametrize("mem,budget", [("2048", "1200"), ("2048", ""), ("512", ""), ("4096", "")])
 def test_cap_is_the_measured_peak_plus_margin_on_every_plan(monkeypatch, mem, budget):
-    """ns-shadow-wait-1212: the same rule (measured peak + 55 MB) on the post-streaming peak 186.5 MB -> 240; the child's
-    own guard now runs 20 MB under the final cap (--max-rss-mb), so it stops itself before the kill."""
+    """ns-shadow-wait-1212: the same rule (measured peak + 55 MB) on the post-streaming peak 186.5 MB -> 240, now the FLOOR
+    (cap_floor_mb); sweep-combined-1212: the shipped cap stays 400 (240 cost the collectors / the deploy NFL board, see
+    scheduler.py). The child's own guard runs 20 MB under the final cap (--max-rss-mb), so it stops itself before the kill."""
     spec = _jobs(monkeypatch, SPORTS_MEMORY_MB=mem, SPORTS_CHILD_BUDGET_MB=budget)[SHADOW]
-    assert spec["cap_mb"] == spec["cap_fixed_mb"] == scheduler.NS_SHADOW_CAP_MB == 240
-    assert spec["cap_mb"] >= HEAD_PEAK_MB + 50           # the kill sits well above the live peak since d91c86ee
+    assert spec["cap_mb"] == spec["cap_fixed_mb"] == scheduler.NS_SHADOW_CAP_MB == 400
+    assert spec["cap_floor_mb"] == scheduler.NS_SHADOW_MIN_CAP_MB == 240
+    assert spec["cap_floor_mb"] >= HEAD_PEAK_MB + 50     # even the floor sits well above the live peak since d91c86ee
     argv = spec["argv"]
     assert float(argv[argv.index("--max-rss-mb") + 1]) == spec["cap_mb"] - scheduler.NS_SHADOW_GUARD_MARGIN_MB
 
 
-def test_env_override_may_only_raise_it(monkeypatch):
+def test_env_override_never_goes_under_the_measured_floor(monkeypatch):
     assert _jobs(monkeypatch, SPORTS_JOB_NEW_SPORTS_SHADOW_CAP_MB="576")[SHADOW]["cap_mb"] == 576
-    assert _jobs(monkeypatch, SPORTS_JOB_NEW_SPORTS_SHADOW_CAP_MB="400")[SHADOW]["cap_mb"] == 400     # rollback
+    assert _jobs(monkeypatch, SPORTS_JOB_NEW_SPORTS_SHADOW_CAP_MB="400")[SHADOW]["cap_mb"] == 400
+    assert _jobs(monkeypatch, SPORTS_JOB_NEW_SPORTS_SHADOW_CAP_MB="240")[SHADOW]["cap_mb"] == 240     # the 240 option
     assert _jobs(monkeypatch, SPORTS_JOB_NEW_SPORTS_SHADOW_CAP_MB="200")[SHADOW]["cap_mb"] == 240
 
 
@@ -281,11 +285,14 @@ class _Child:
         return self.rc
 
 
-@pytest.mark.parametrize("rss,killed", [(165.3, False), (HEAD_PEAK_MB, False), (239.0, False), (241.0, True)])
-def test_a_run_at_the_live_peak_is_never_killed(monkeypatch, rss, killed):
-    """ns-shadow-wait-1212: the post-streaming live runs (165.3-186.5 MB) run to their end under the 240 MB cap; above 240
-    the watchdog kills as before. (The pre-streaming 341-345 MB runs would now be killed: rollback raises the cap.)"""
-    J = {SHADOW: _jobs(monkeypatch)[SHADOW]}
+@pytest.mark.parametrize("cap,rss,killed", [("", 165.3, False), ("", HEAD_PEAK_MB, False), ("", SHADOW_PEAK_MB, False),
+                                            ("", 399.0, False), ("", 401.0, True), ("240", HEAD_PEAK_MB, False),
+                                            ("240", 239.0, False), ("240", 241.0, True)])
+def test_a_run_at_the_live_peak_is_never_killed(monkeypatch, cap, rss, killed):
+    """ns-shadow-wait-1212: the post-streaming live runs (165.3-186.5 MB) run to their end under the shipped 400 MB cap
+    (sweep-combined-1212; the pre-streaming 341-345 MB runs too) and under the 240 MB option; above the cap the watchdog
+    kills as before."""
+    J = {SHADOW: _jobs(monkeypatch, SPORTS_JOB_NEW_SPORTS_SHADOW_CAP_MB=cap)[SHADOW]}
     monkeypatch.setattr(scheduler, "JOBS", {})
     child = _Child()
     monkeypatch.setattr(scheduler, "spawn", lambda spec: child)

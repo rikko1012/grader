@@ -1,5 +1,11 @@
-"""ns-shadow-wait-1212: new-sports-shadow reserves 240 MB (its post-streaming measured peak + 55 MB), so it fits beside
-model-forward and the books job and gets a turn about every 15 min under live load.
+"""ns-shadow-wait-1212: at 240 MB (its post-streaming measured peak + 55 MB) new-sports-shadow fits beside model-forward and
+the books job and gets a turn about every 15 min under live load.
+
+sweep-combined-1212: 240 is NOT the shipped default. The sched-sweep-1212 replays (sports/scheduler.py comment at
+NS_SHADOW_CAP_MB) showed it costs the collectors (live ingest-nba worst 20.4 -> 26.7, ingest-nfl 25.9 -> 32.2 min) and the
+deploy NFL board (29.2 -> 39.3), so the shipped cap stays 400 and 240 is the env option SPORTS_JOB_NEW_SPORTS_SHADOW_CAP_MB=240.
+Here the shipped default replays IDENTICAL to REF 15a5f73c (400 MB: every gap below, 3-6 starts); the 240 numbers below
+are the override's, kept as its measured cadence and cost.
 
 Live 2026-12-12 12:00-14:30Z on 15a5f73c (sports admin/ops, uptime 9,888 s): 14 shadow starts, late_max_s 1,527 s, deferred
 'budget' 20,814 ticks / 'drain' 867 / 'excl_hold' 435. 400 MB never fits beside model-forward (850, live 575-675 s every
@@ -14,7 +20,7 @@ be killed), 90 min from boot, 16 seeds, warm run-times file, 1 s ticks. REF = 15
 The shadow's jitter comes from its own generator in both heads. Gap = longest start-to-start gap, boot to first start and
 the tail included (the live symptom is the first start after a restart too).
 
-Measured (REF -> head), mean / worst over the 16 seeds, min:
+Measured (REF -> the 240 override), mean / worst over the 16 seeds, min:
   shadow gap 34.6 / 44.2 -> 14.2 / 18.0; starts 5.1 (3-) -> 10.6 (9-) per 90 min; no over-cap kill; reserved <= 1,200.
   ui-snapshots-nba 25.8 / 28.2 -> 25.5 / 27.1, ui-snapshots-nfl 26.0 / 28.2 -> 26.2 / 31.2, ingest-nba 30.6 / 32.9 ->
   30.3 / 35.4, ingest-nfl 31.7 / 32.2 -> 31.5 / 33.3, new-sports-member 4.1 / 5.2 -> 3.8 / 5.1, history 73.7 / 90 ->
@@ -55,6 +61,7 @@ LIVE_1420_RUN_S = {
     SHADOW: 118.0,
 }
 BOARDS = ("ui-snapshots-nba", "ui-snapshots-nfl", "ingest-nba", "ingest-nfl")
+FAST_ENV = {"SPORTS_JOB_NEW_SPORTS_SHADOW_CAP_MB": "240"}
 
 
 @pytest.fixture(autouse=True)
@@ -79,7 +86,7 @@ def _ref_scheduler():
     return mod
 
 
-def replay(mod, mp, seed, minutes=MINUTES, run_s=None, peak=PEAK_MB):
+def replay(mod, mp, seed, minutes=MINUTES, run_s=None, peak=PEAK_MB, env=None):
     run_s = run_s or LIVE_1420_RUN_S
     mp.setattr(mod, "_service_draining", lambda: False)
     mp.setattr(mod, "LANE_RANDOM", random.Random(seed))
@@ -100,7 +107,7 @@ def replay(mod, mp, seed, minutes=MINUTES, run_s=None, peak=PEAK_MB):
             return orig(self, name, rc, ran)
         finally:
             mod.random = shared
-    with sim._Patched(mod, sim.prod_env(LIVE_1212_ENV), seed, LIVE_1212_CADENCE):
+    with sim._Patched(mod, sim.prod_env(dict(LIVE_1212_ENV, **(env or {}))), seed, LIVE_1212_CADENCE):
         mp.setattr(mod.Scheduler, "_finish", finish)
         J = mod.default_jobs()
         shadow_pids = set()
@@ -151,6 +158,12 @@ def head(mp):
 
 
 @pytest.fixture(scope="module")
+def fast(mp):
+    """The 240 MB option (env override; not shipped, see the module docstring)."""
+    return {s: replay(scheduler, mp, s, env=FAST_ENV) for s in SEEDS}
+
+
+@pytest.fixture(scope="module")
 def ref(mp):
     old = _ref_scheduler()
     return {s: replay(old, mp, s) for s in SEEDS}
@@ -170,20 +183,33 @@ def test_ref_leaves_the_shadow_without_a_turn_for_half_an_hour(ref):
     assert _mean(ref, SHADOW) > 25 and _worst(ref, SHADOW) > 35
 
 
-def test_shadow_gets_a_turn_about_every_15_min(head):
-    """FAILS on REF (above). Measured 14.2 / 18.0 min mean / worst, 9+ starts per 90 min, never killed at its 186.5 MB
-    live peak, the child budget and the heavy slots held on every tick."""
-    assert _mean(head, SHADOW) <= 16 and _worst(head, SHADOW) <= 20, (_mean(head, SHADOW), _worst(head, SHADOW))
+def test_shipped_cap_keeps_the_ref_cadence_and_boards(head, ref):
+    """sweep-combined-1212: the shipped 400 MB replays identical to REF (400): shadow 34.6 / 44.2 min mean / worst, 3-6
+    starts (mean 5.1) per 90 min, every board / collector gap per seed the same as REF; never killed at its 186.5 MB peak."""
+    assert _mean(head, SHADOW) <= 36 and _worst(head, SHADOW) <= 46, (_mean(head, SHADOW), _worst(head, SHADOW))
     for s, r in head.items():
+        assert r["cap"] == 400 and len(r["starts"][SHADOW]) >= 3, (s, r["cap"], r["starts"][SHADOW])
+        assert r["over_cap"] == 0 and r["reserved_ok"] and r["heavy_ok"] and r["peak"] <= r["budget"] == 1200, s
+        for n in BOARDS:
+            assert r["gaps"][n] <= ref[s]["gaps"][n], (s, n, r["gaps"][n], ref[s]["gaps"][n])
+
+
+def test_240_override_gets_a_turn_about_every_15_min(fast):
+    """FAILS on REF and on the shipped 400 (above). The 240 option: measured 14.2 / 18.0 min mean / worst, 9+ starts per
+    90 min, never killed at its 186.5 MB live peak, the child budget and the heavy slots held on every tick."""
+    assert _mean(fast, SHADOW) <= 16 and _worst(fast, SHADOW) <= 20, (_mean(fast, SHADOW), _worst(fast, SHADOW))
+    for s, r in fast.items():
         assert r["cap"] == 240 and len(r["starts"][SHADOW]) >= 8, (s, r["cap"], r["starts"][SHADOW])
         assert r["over_cap"] == 0 and r["reserved_ok"] and r["heavy_ok"] and r["peak"] <= r["budget"] == 1200, s
 
 
-def test_member_facing_jobs_are_not_starved(head, ref):
+@pytest.mark.parametrize("which", ["head", "fast"])
+def test_member_facing_jobs_are_not_starved(which, ref, request):
     """The member publisher keeps its minute cadence; board builds / collectors stay within +1.5 min of REF (mean of the
     per-seed longest gaps; measured -0.3..+0.2); settle / model-forward within +8 min of REF (measured settle +6.7,
     model-forward +4.3) and under absolute bounds (90-min window). history / settle-post run about every 1.5-2 h, so a 90-min
-    window cannot see their gaps: test_slow_jobs_over_four_hours."""
+    window cannot see their gaps: test_slow_jobs_over_four_hours. Holds for the shipped 400 (= REF) and the 240 option."""
+    head = request.getfixturevalue(which)
     for s, r in head.items():
         assert r["gaps"]["new-sports-member"] <= 6, (s, r["gaps"]["new-sports-member"])
     for n in BOARDS:
@@ -199,13 +225,17 @@ LONG_SEEDS = (1118, 2, 3, 4)
 
 
 def test_slow_jobs_over_four_hours(mp):
-    """4 h x 4 seeds, mean / worst longest gap in minutes (REF -> head, measured): shadow 43.4/45.7 -> 18.8/22.1 (~2.4x the
-    starts); member 6.1/7.4 -> 5.8/6.4; settle 69.7/89.5 -> 76.4/95.0; settle-post 108.0/116.3 -> 120.2/136.6; history
-    100.0/111.0 -> 109.3/133.1; model-forward 60.1/62.7 -> 60.5/65.0. The cost lands on the slow 1.5-2 h jobs (history /
-    settle-post +9..+12 min mean): reported, bounded here, none starved (each still runs, worst gap under 2.5 h)."""
+    """4 h x 4 seeds, mean / worst longest gap in minutes (REF -> the 240 override, measured): shadow 43.4/45.7 -> 18.8/22.1
+    (~2.4x the starts); member 6.1/7.4 -> 5.8/6.4; settle 69.7/89.5 -> 76.4/95.0; settle-post 108.0/116.3 -> 120.2/136.6;
+    history 100.0/111.0 -> 109.3/133.1; model-forward 60.1/62.7 -> 60.5/65.0. The cost lands on the slow 1.5-2 h jobs
+    (history / settle-post +9..+12 min mean): reported, bounded here, none starved (each still runs, worst gap under 2.5 h).
+    sweep-combined-1212: the shipped 400 keeps the REF cadence (shadow 43.4 / 45.7, 10+ starts in 4 h, no over-cap kill)."""
     old = _ref_scheduler()
     ref4 = {s: replay(old, mp, s, minutes=240) for s in LONG_SEEDS}
-    head4 = {s: replay(scheduler, mp, s, minutes=240) for s in LONG_SEEDS}
+    ship4 = {s: replay(scheduler, mp, s, minutes=240) for s in LONG_SEEDS}
+    assert _mean(ship4, SHADOW) <= _mean(ref4, SHADOW) + 1 and _worst(ship4, SHADOW) <= 47
+    assert all(r["cap"] == 400 and r["over_cap"] == 0 and len(r["starts"][SHADOW]) >= 10 for r in ship4.values())
+    head4 = {s: replay(scheduler, mp, s, minutes=240, env=FAST_ENV) for s in LONG_SEEDS}
     assert _mean(head4, SHADOW) <= 20 and _worst(head4, SHADOW) <= 23 and _mean(ref4, SHADOW) >= 40
     assert all(r["over_cap"] == 0 for r in head4.values())
     assert _worst(head4, "new-sports-member") <= 7
@@ -228,20 +258,21 @@ def _jobs(monkeypatch, **env):
     return scheduler.default_jobs()
 
 
-def test_cap_fits_beside_model_forward_and_books(monkeypatch):
+def test_shipped_cap_is_400_and_the_guard_follows(monkeypatch):
+    """sweep-combined-1212: the shipped reservation stays 400 (module docstring); the child stops itself at 380."""
     J = _jobs(monkeypatch)
-    cap = J[SHADOW]["cap_mb"]
-    assert cap == scheduler.NS_SHADOW_CAP_MB == 240 and cap >= PEAK_MB + 50
-    assert J["model-forward"]["cap_mb"] + J["books"]["cap_mb"] + cap <= scheduler.budget_mb()
-    argv = J[SHADOW]["argv"]
-    assert argv[argv.index("--max-rss-mb") + 1] == "220"          # the child stops itself 20 MB under the kill
-
-
-def test_rollback_raises_the_cap_and_the_guard_follows(monkeypatch):
-    J = _jobs(monkeypatch, SPORTS_JOB_NEW_SPORTS_SHADOW_CAP_MB="400")
-    assert J[SHADOW]["cap_mb"] == 400
+    assert J[SHADOW]["cap_mb"] == scheduler.NS_SHADOW_CAP_MB == 400
     argv = J[SHADOW]["argv"]
     assert argv[argv.index("--max-rss-mb") + 1] == "380" and argv.count("--max-rss-mb") == 1
+
+
+def test_240_option_fits_beside_model_forward_and_books(monkeypatch):
+    J = _jobs(monkeypatch, **FAST_ENV)
+    cap = J[SHADOW]["cap_mb"]
+    assert cap == scheduler.NS_SHADOW_MIN_CAP_MB == 240 and cap >= PEAK_MB + 50
+    assert J["model-forward"]["cap_mb"] + J["books"]["cap_mb"] + cap <= scheduler.budget_mb()
+    argv = J[SHADOW]["argv"]
+    assert argv[argv.index("--max-rss-mb") + 1] == "220" and argv.count("--max-rss-mb") == 1   # 20 MB under the kill
     assert _jobs(monkeypatch, SPORTS_JOB_NEW_SPORTS_SHADOW_CAP_MB="200")[SHADOW]["cap_mb"] == 240   # never lower
 
 

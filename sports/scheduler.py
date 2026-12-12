@@ -485,8 +485,23 @@ BOOKS_CAP_MB = 60                   # Starter cap of the books job (x cap_scale)
 # Tried and NOT shipped (same replay): a drain pass for the shadow (start in the drain's idle memory when it ends before the
 # jobs model-forward waits for) 34.6 -> 28.5 at 400 MB, and at 240 MB it cost the NFL board +5 min; a shorter starve rule
 # (60-600 s) 19-22 min at 400 MB; the shadow leaving a held job its memory starved it (38 min worst).
-# Rollback: SPORTS_JOB_NEW_SPORTS_SHADOW_CAP_MB=400 (the reservation before; the guard follows the cap).
-NS_SHADOW_CAP_MB = 240
+# sweep-combined-1212: 240 is NOT shipped - NS_SHADOW_CAP_MB stays 400; the measured floor is NS_SHADOW_MIN_CAP_MB 240.
+# Replay with the sched-sweep-1212 harness (sports/tests/test_sched_sweep_1212.py: today's live restart, 6 seeds x 60 min
+# after boot; and a deploy at 35/45/55/65 min x 6 seeds), longest gap mean / worst in min, REF f08a9ae3 (400) -> 240:
+#   live:   ingest-nba 20.1 / 20.4 -> 22.9 / 26.7, ingest-nfl 25.6 / 25.9 -> 28.4 / 32.2, boards unchanged (18.7-19.1);
+#   deploy: ui-snapshots-nfl 22.6 / 29.2 -> 25.7 / 39.3, ingest-nba 22.8 / 38.1 -> 24.8 / 46.8, ingest-nfl 26.2 / 38.6 ->
+#           29.7 / 42.8, ui-snapshots-nba 20.3 / 33.6 -> 21.3 / 33.3;
+#   shadow gap 29.4 / 30.9 -> 13.6 / 15.8 (live), 33.8 / 46.6 -> 15.6 / 19.6 (deploy); 4.0 -> 7.5 starts per hour.
+# The members see the board builds and collectors (prices); the shadow is a forward log whose forecasts live 3 h, so
+# the owner's coordinator chose fresh boards (2026-12-12): at 400 every board / collector gap equals REF on all 6 x 5 runs.
+# Tried and NOT shipped at 240 (same harness): the shadow yielding its memory to an owed collector / board (3 variants)
+# and 'needs 400 MB free unless an exclusive job runs or drains' - none brought boards AND collectors back to REF (live
+# NBA board worst up to 27, deploy collectors 42-49): the collectors wait on locks / drain, the shadow's 240 MB only
+# reorders who takes the canonical / games locks.
+# The 240 option: SPORTS_JOB_NEW_SPORTS_SHADOW_CAP_MB=240 (shadow ~every 15 min at the cost above; the guard follows the
+# cap: 220). An override may not go under NS_SHADOW_MIN_CAP_MB (the post-streaming peak 186.5 + 55, cap_floor_mb).
+NS_SHADOW_CAP_MB = 400
+NS_SHADOW_MIN_CAP_MB = 240
 NS_SHADOW_GUARD_MARGIN_MB = 20
 
 
@@ -833,7 +848,8 @@ def default_jobs():
             cls=LIGHT, prio=8, locks=("new-sports-shadow",), fail_wait_max_s=300,
             # Reserve a turn after two missed cycles. A busy board can
             # otherwise postpone every forecast for an hour across restarts.
-            cap_fixed_mb=NS_SHADOW_CAP_MB, starve_after_s=600, rss_guard_margin_mb=NS_SHADOW_GUARD_MARGIN_MB)
+            cap_fixed_mb=NS_SHADOW_CAP_MB, cap_floor_mb=NS_SHADOW_MIN_CAP_MB, starve_after_s=600,
+            rss_guard_margin_mb=NS_SHADOW_GUARD_MARGIN_MB)
     # ns-src-archive-1: lossless rotation of the new-seven SOURCE stores (history.db / pregame.db) into verified,
     # immutable segments (sports/new_sports/source_archive.py). Default OFF; the child also refuses unless
     # SCOUT_NEW_SPORTS_SOURCE_ARCHIVE=1. Rotates a store only at >= 80% of its cap (or when a writer hit the cap), at most
@@ -885,8 +901,9 @@ def default_jobs():
             if name in ("soccer-quotes", "tennis-quotes"):
                 spec["every_s"] = max(30.0, spec["every_s"])   # never a PrizePicks run more often than every 30 s
         spec["cap_mb"] = _env_num(key + "_CAP_MB", spec["cap_mb"], int)
-        if fixed:                                       # an override may raise it, never put the kill under a measured run
-            spec["cap_mb"] = max(spec["cap_mb"], int(fixed))
+        floor = spec.get("cap_floor_mb") or fixed        # sweep-combined-1212: a measured floor under the shipped cap
+        if floor:                                       # an override may raise it, never put the kill under a measured run
+            spec["cap_mb"] = max(spec["cap_mb"], int(floor))
         if spec["cls"] == EXCLUSIVE:
             spec["cap_mb"] = max(spec["cap_mb"], 1)
         if spec.get("rss_guard_margin_mb"):             # ns-shadow-wait-1212: the child stops itself under the final cap
