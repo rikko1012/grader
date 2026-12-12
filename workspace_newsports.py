@@ -266,7 +266,7 @@ def _estimate(rec, f, sides):
     shows the model's own side and chances, as soccer / tennis "Model estimate" rows do (workspace_expansion._record): the model's
     side = the larger of its two chances (a tie = no side), p_side its chance, p_over / p_under conditional on a non-push result,
     shown 0.1% .. 99.9%. No letter, no Lean, no stake, never a slip leg. When the model's side is not offered (a one-sided line,
-    os-3 model_side_not_offered) there is no side: offer_sides.apply adds "Model: Under 70.0% Ã‚Â· only Over offered". ecw-1: a line
+    os-3 model_side_not_offered) there is no side: offer_sides.apply adds "Model: Under 70.0% Â· only Over offered". ecw-1: a line
     the expansion ratio guard would hold (EXPANSION_RATIO_GUARD=1, default OFF) shows no chance, with the same fact."""
     decided = 1 - f["p_push"]
     po, pu = f["p_over"] / decided, f["p_under"] / decided

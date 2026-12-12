@@ -3,9 +3,9 @@ should clearly state line movement and closing line"). Wording only: nothing her
 settlement or a record - a settled pick keeps the result it settled with at its OWN line.
 
 What is read (read-only, bounded):
-  - every stored revision of the offer identity (platform, offer_id), oldest first, from records_all (hot + archived:
-    revision, line, late, known_at, event_id - sports/archive.py; an archived row's line comes from its verified file through
-    the archive's bounded LRU, the same read store.revisions makes) - at most REVS_MAX;
+  - every stored revision of the offer identity (platform, offer_id), oldest first, from records_meta_all (hot + archived:
+    revision, line, late, known_at, event_id - sports/archive.py; a compact archive row's line is streamed from its file
+    without populating the process-wide archive cache) - at most REVS_MAX;
   - the canonical event's start (store.latest "event" / "espn": events are never archived, and a delayed game carries its new
     start), so the closing line is cut at the game's REAL start, never at a start a pick saved when it was tracked.
 Opening = the offer's first stored revision (revision 1, not late, known before the start): the first line Grader recorded
@@ -22,10 +22,11 @@ import os
 import sqlite3
 import threading
 import time
+from time import monotonic
 from collections import OrderedDict
 from datetime import datetime, timezone
 
-from . import store
+from . import archive, store
 
 FLAG = "SCOUT_LINE_MOVE_NOTES"
 KEYS_MAX = 60                 # offers per request
@@ -35,6 +36,9 @@ MISS_TTL = 300
 FINAL_S = 12 * 3600
 _CACHE = OrderedDict()        # (platform, offer_id) -> ((open, close) or None, cached at, final)
 _LOCK = threading.Lock()
+_READ = threading.Lock()        # one cold archive stream per process
+READ_BUDGET_S = 3.5
+BATCH_KEYS = 8
 
 
 def enabled():
@@ -74,15 +78,30 @@ def of_rows(rows, start):
     return float(first["line"]), close
 
 
-def _one(con, platform, offer_id):
-    """-> ((open, close) or None, start timestamp or None)."""
-    rows = [dict(r) for r in con.execute(
-        "SELECT revision, line, late, known_at, event_id FROM records_all WHERE kind = 'offer' AND source = ? AND "
-        "source_key = ? ORDER BY revision LIMIT ?", (platform, offer_id, REVS_MAX))]
-    eid = next((r["event_id"] for r in reversed(rows) if r.get("event_id")), None)
-    ev = store.latest(con, "event", "espn", eid) if eid else None
-    start = getattr(ev, "start_utc", None)
-    return of_rows(rows, start), _ts(start)
+def _batch(con, keys, deadline):
+    """Read metadata first. Only compact archives omit the actual line there."""
+    groups, missing = {}, {}
+    for k in keys:
+        if monotonic() >= deadline:
+            break
+        rows = [dict(r) for r in con.execute(
+            "SELECT rid, revision, line, late, known_at, event_id FROM records_meta_all "
+            "WHERE kind='offer' AND source=? AND source_key=? ORDER BY revision LIMIT ?",
+            (*k, REVS_MAX))]
+        groups[k] = rows
+        for r in rows:
+            if r["line"] is None:
+                missing[r["rid"]] = r
+    if missing:
+        for rid, line in archive.stream_payloads(con, missing, field="line", deadline=deadline):
+            missing[rid]["line"] = line
+    for k, rows in groups.items():
+        if monotonic() >= deadline:
+            break
+        eid = next((r["event_id"] for r in reversed(rows) if r.get("event_id")), None)
+        ev = store.latest(con, "event", "espn", eid) if eid else None
+        start = getattr(ev, "start_utc", None)
+        yield k, of_rows(rows, start), _ts(start)
 
 
 def offer_moves(keys, opener, now=None):
@@ -91,35 +110,50 @@ def offer_moves(keys, opener, now=None):
     not cached; at most KEYS_MAX offers are read per call. A read that fails or runs over the request budget leaves the rest
     unanswered (never an error)."""
     now = time.time() if now is None else now
-    out, need = {}, []
-    for k in dict.fromkeys(tuple(k) for k in keys):
+    out = {}
+
+    def uncached(want):
+        need = []
         with _LOCK:
-            e = _CACHE.get(k)
-        if e is not None and (e[2] or now - e[1] <= MISS_TTL):
-            if e[0] is not None:
-                out[k] = e[0]
-        else:
-            need.append(k)
+            for k in want:
+                e = _CACHE.get(k)
+                if e is not None and (e[2] or now - e[1] <= MISS_TTL):
+                    if e[0] is not None:
+                        out[k] = e[0]
+                else:
+                    need.append(k)
+        return need
+
+    deadline = monotonic() + READ_BUDGET_S
+    need = uncached(dict.fromkeys(tuple(k) for k in keys))
     if not need:
         return out
+    if not _READ.acquire(timeout=READ_BUDGET_S):
+        uncached(need)
+        return out
     try:
+        need = uncached(need)[:KEYS_MAX]
+        if not need or monotonic() >= deadline:
+            return out
         with opener() as con:
-            for k in need[:KEYS_MAX]:
-                try:
-                    oc, st = _one(con, *k)
-                except (sqlite3.Error, RuntimeError):     # RuntimeError: web.Busy (the request budget) - answer what is known
+            for i in range(0, len(need), BATCH_KEYS):
+                if monotonic() >= deadline:
                     break
-                passed = st is not None and st <= now
-                oc = oc if passed else None               # before the start the closing line is not known yet
-                if oc is not None:
-                    out[k] = oc
-                with _LOCK:
-                    _CACHE[k] = (oc, now, passed and now - st > FINAL_S)
-                    _CACHE.move_to_end(k)
-                    while len(_CACHE) > CACHE_MAX:
-                        _CACHE.popitem(last=False)
-    except (FileNotFoundError, sqlite3.Error, RuntimeError):
+                for k, oc, st in _batch(con, need[i:i+BATCH_KEYS], deadline):
+                    passed = st is not None and st <= now
+                    oc = oc if passed else None
+                    if oc is not None:
+                        out[k] = oc
+                    with _LOCK:
+                        _CACHE[k] = (oc, now, passed and now - st > FINAL_S)
+                        _CACHE.move_to_end(k)
+                        while len(_CACHE) > CACHE_MAX:
+                            _CACHE.popitem(last=False)
+    except (OSError, sqlite3.Error, RuntimeError, ValueError, KeyError, EOFError, archive.lzma.LZMAError):
+        # An unavailable archive never changes the settled result or caches partial data.
         pass
+    finally:
+        _READ.release()
     return out
 
 
