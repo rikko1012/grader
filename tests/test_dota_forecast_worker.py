@@ -709,3 +709,18 @@ def test_real_offer_trial_learns_only_complete_verified_map_totals(journal):
         assert score(played, 6)['learned'] == 1
     with closing(sqlite3.connect(journal/'residual-v1.db')) as db:
         assert db.execute('SELECT actual FROM trials').fetchall() == [(7,)]
+
+
+def test_watchdog_backoff_belongs_to_the_version_that_failed(monkeypatch):
+    capture([state()])
+    m = maps()
+    reads = []
+    def run():
+        return w.run_pass(read_maps_fn=lambda: reads.append(1) or m, read_fixtures_fn=lambda: [fixture()])
+    assert run()['fit']['examples']
+    monkeypatch.setattr(w, 'model_version', lambda: 'changed-memory-implementation')
+    marker = dict(state='failed', reason='pass_exit_71', failures=4, failed_at=time.time()-w.FIT_RETRY_S-5)
+    w._write_json(w.cache_dir() / 'fit_state.json', dict(marker, version=w.model_version()))
+    assert run()['fit_backoff']['failures'] == 4 and len(reads) == 1
+    w._write_json(w.cache_dir() / 'fit_state.json', marker)
+    assert run()['fit']['examples'] and len(reads) == 2

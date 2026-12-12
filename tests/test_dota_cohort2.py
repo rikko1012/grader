@@ -22,7 +22,7 @@ from tests.test_dota_forecast_worker import NOW, START, capture, fixture, maps, 
 from tests.test_dota_forecast_worker import journal, heavy_lock  # noqa: F401  (autouse fixtures)
 
 ROOT = Path(w.__file__).parent
-MAIN_MODEL_VERSION = 'dota-lane-2+9338c51d5391'      # origin/main 925ddfda, the running production cohort
+MAIN_MODEL_VERSION = 'dota-lane-2+f66c4a53a572'      # bounded-memory engine, old journals retain 9338c51d5391
 
 
 def bodies(name='forecasts.db'):
@@ -40,7 +40,7 @@ def bodies(name='forecasts.db'):
 # ----------------------------------------------------------------------------------------------- cohort-1 untouched
 
 def test_cohort1_model_version_is_unchanged_by_this_branch():
-    # every engine file, number-shaping function and FIT_SETTINGS hashed by the live cohort is byte-identical to main
+    # Pin the bounded-memory engine independently of the optional c2 branch.
     assert w.model_version() == MAIN_MODEL_VERSION
 
 

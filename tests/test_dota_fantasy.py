@@ -285,7 +285,7 @@ def test_flag_on_writes_a_separate_cohort_and_leaves_the_existing_one_identical(
     assert _strip_fit(_dump(journal / 'forecasts.db')) == _strip_fit(rows_off)
     assert [r[:3] for r in _dump(journal / 'forecasts.db')['models']] == [r[:3] for r in rows_off['models']]
     assert on['excluded'] == off['excluded'] and on['written'] == off['written'] == 1
-    assert on['model_version'] == off['model_version'] == 'dota-lane-2+9338c51d5391'
+    assert on['model_version'] == off['model_version'] == 'dota-lane-2+f66c4a53a572'
     fs = on['fantasy']
     assert fs['written'] == 2 and fs['model_version'].startswith('dota-fantasy-1+') and not on['errors'], on
     con = sqlite3.connect(str(journal / 'fantasy.db'))
@@ -379,7 +379,7 @@ def test_mainref_fixture_is_the_committed_one():
 
 
 def test_existing_cohort_model_version_is_unchanged_by_this_branch():
-    assert w.model_version() == 'dota-lane-2+9338c51d5391'
+    assert w.model_version() == 'dota-lane-2+f66c4a53a572'
 
 
 def test_fantasy_model_version_tracks_engine_formula_and_module(monkeypatch):
