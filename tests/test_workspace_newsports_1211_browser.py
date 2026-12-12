@@ -457,8 +457,10 @@ def test_all_lines_board_with_no_forecast_and_model_estimate_rows(browser, env, 
         no_h_scroll(page)
         shot(page, f"ns-all-lines-board-{size['width']}")
         # a Model estimate row's add button never puts it on a slip (the hub's own refusal; recheck / track refuse it server side)
-        table.locator("tr[data-record]").filter(has_text="Sam Reyes").locator("button.h-add").first.click()
-        page.wait_for_timeout(400)
+        action = table.locator("tr[data-record]").filter(has_text="Sam Reyes").locator("button.h-add").first
+        assert action.text_content().strip() == "Info"
+        action.click()
+        page.locator("#hub-card-title").wait_for(timeout=10000)
         assert page.evaluate("+(document.getElementById('hub-slip-count')?.textContent || 0)") == 0
         page.keyboard.press("Escape")
         for name, want in (("Riley Moreno-Castellanos", "no forecast"), ("Sam Reyes", "model estimate")):

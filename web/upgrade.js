@@ -255,7 +255,18 @@
   };
 
   /* ---- offer helpers, the workspace's rules ---- */
-  const started = (r) => r.event.status === "started" || new Date(r.event.lock_utc || r.event.start_utc) <= Date.now();
+  // Parse each event lock once. Always compare against the current clock, even on a cached tab.
+  const locks = new WeakMap();
+  const started = ({event}) => {
+    if (event.status === "started") return true;
+    const raw = event.lock_utc || event.start_utc;
+    let lock = locks.get(event);
+    if (!lock || lock.raw !== raw) {
+      lock = { raw, at: new Date(raw).getTime() };
+      locks.set(event, lock);
+    }
+    return lock.at <= Date.now();
+  };
   const startWord = (r) => (r.sport === "nba" || r.sport === "nfl" ? "Game started" : "Match started");
   const held = (r) => r.state.kind === "held";
   const slipOffer = (r) => !!(PLATFORMS[r.offer.platform] || {}).slip;

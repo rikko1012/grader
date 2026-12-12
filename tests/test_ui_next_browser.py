@@ -661,6 +661,31 @@ q.value='';q.dispatchEvent(new Event('input',{bubbles:true}));
 out.sort((a,b)=>a-b);return {median:out[3],max:out[6],rows:document.querySelectorAll('#hub-rows tr').length,nodes:document.querySelectorAll('#hub-rows *').length}}"""
 
 
+def test_cached_tab_renders_once_and_keeps_the_count(browser, env):
+    c = nxt(browser, env, board=ladder_board())
+    try:
+        p = open_page(c, env, "/#/board", DESK)
+        p.wait_for_function("document.querySelector('#hub-sports [data-id=nba] span')?.textContent.trim().length > 0")
+        # Run within one task and flush microtasks, so unrelated timers and background
+        # responses cannot change the DOM while counting synchronous/cached renders.
+        result = p.evaluate("""async () => {
+            const tab = document.querySelector('#hub-sports [data-id=nba]');
+            const before = tab.querySelector('span').textContent.trim();
+            const observer = new MutationObserver(items => updates += items.length);
+            let updates = 0;
+            observer.observe(document.querySelector('#hub-rows'), {childList:true});
+            tab.click();
+            for(let i=0; i<16; ++i) await Promise.resolve();
+            observer.disconnect();
+            return [updates,before,document.querySelector('#hub-count').textContent];
+        }""")
+        assert result[0] == 1, result
+        assert result[2].endswith(result[1] + " lines"), result
+        assert not p.errors
+    finally:
+        c.close()
+
+
 def test_a_6000_line_board_paints_fast_and_ladders_are_built_only_when_opened(browser, env, tmp_path):
     board = big_ladder_board()
     out = {}

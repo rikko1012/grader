@@ -71,24 +71,32 @@ export function bestFor(lines, side) {
 /* sorted: the board's filtered, sorted records. universe: every current record of the board (same source, before the filters), so a
    row's ladder lists every line of its prop and says how many the filters matched. ranked: the sort orders lines by their own
    value. Rows keep the order of their first matched line. */
-export function groupProps(sorted, universe, ranked) {
+export function groupProps(sorted, universe, ranked, deferLadders = false) {
   const all = new Map();
   for (const r of universe) { const k = propKey(r); let a = all.get(k); if (!a) all.set(k, a = []); a.push(r); }
   const groups = new Map();
   for (const r of sorted) { const k = propKey(r); let g = groups.get(k); if (!g) groups.set(k, g = { key: k, player: playerKey(r), matched: [] }); g.matched.push(r); }
   const out = [];
   for (const g of groups.values()) {
-    const every = all.get(g.key) || g.matched, ids = new Set(g.matched.map(lineId));
+    const every = all.get(g.key) || g.matched;
     g.main = pickMain(g.matched, ranked);
-    g.lines = ladder(every.length >= g.matched.length ? every : g.matched);
-    g.match = ids;
-    g.total = g.lines.length;
-    g.values = new Set(g.lines.map(r => Number(r.offer.line))).size;
-    g.books = new Set(g.lines.map(r => r.offer.platform)).size;
-    g.best = bestFor(g.lines, g.main.scout && g.main.scout.side);
+    g.total = Math.max(every.length, g.matched.length);
+    // Pagination and player grouping need the main line and total only. Use the
+    // same full set of sibling offers when the group reaches the visible page.
+    if (deferLadders) g.prepare = () => prepareLadder(g, every);
+    else prepareLadder(g, every);
     out.push(g);
   }
   return out;
+}
+
+function prepareLadder(g, every) {
+  if (g.lines) return;
+  g.lines = ladder(every.length >= g.matched.length ? every : g.matched);
+  g.match = new Set(g.matched.map(lineId));
+  g.values = new Set(g.lines.map(r => Number(r.offer.line))).size;
+  g.books = new Set(g.lines.map(r => r.offer.platform)).size;
+  g.best = bestFor(g.lines, g.main.scout && g.main.scout.side);
 }
 
 /* Maps scopes longest first (owner 2026-11-12: Maps 1-2 lines before Map 1 lines; LoL BO5 Maps 1-3 first); other periods keep their order. */

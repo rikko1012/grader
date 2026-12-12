@@ -163,7 +163,7 @@ export function mount(C) {
       && (!f.freshOnly||!unavailableReason(r))
       && (!f.movedOnly||r.offer.moved_from!=null)
       && (!f.soonOnly||(Date.parse(r.event.start_utc)>Date.now()&&Date.parse(r.event.start_utc)-Date.now()<=3600000))
-      && (!fold(f.q)||searchText(r).includes(fold(f.q)));
+      && (!f.q||!fold(f.q)||searchText(r).includes(fold(f.q)));
   }
   /* N6 (site audit 2026-11-06): Side reads Grader's lean; a line with no lean (most NBA / NFL rows) is listed under each side its book
      offers, so "Under" never empties a board that has Under lines. Minimum grade applies only where the tab has letters to rank: on a
@@ -189,7 +189,13 @@ export function mount(C) {
     H.sortFallback=(sort==='edge'&&!list.some(r=>edgeValue(r)!=null))||(sort==='medge'&&!list.some(r=>mxValue(r)!=null))||(sort==='hit'&&!list.some(r=>parOf(r)?.hit))||(WINDOWS.has(sort)&&!list.some(r=>sortValue(r,sort)!=null));
     H.sortBy=H.sortFallback?'start':sort;
     const asc=H.sortFallback?true:H.sortDir==='asc';
-    const byStart=(a,b)=>Date.parse(a.event.start_utc)-Date.parse(b.event.start_utc)||gameKey(a).localeCompare(gameKey(b))||a.player.name.localeCompare(b.player.name);
+    const starts=new Map();
+    const start=r=>{
+      const raw=r.event.start_utc;
+      if(!starts.has(raw))starts.set(raw,Date.parse(raw));
+      return starts.get(raw);
+    };
+    const byStart=(a,b)=>start(a)-start(b)||gameKey(a).localeCompare(gameKey(b))||a.player.name.localeCompare(b.player.name);
     /* an empty cell (no side, no games at this line, no edge) sorts after every filled one, in either direction */
     const byValue=(x,y)=>x==null&&y==null?0:x==null?1:y==null?-1:(asc?x-y:y-x);
     return mapsFirst(list.sort((a,b)=> {
@@ -214,6 +220,7 @@ export function mount(C) {
     if(H.sortChosen)return list;
     const MAPS_RANK={maps13:0,maps12:1,map1:2};
     const rk=r=>Object.prototype.hasOwnProperty.call(MAPS_RANK,r.market.period)?MAPS_RANK[r.market.period]:null;
+    if(!list.some(r=>rk(r)!=null))return list;
     const gk=(r,i)=>rk(r)==null?'#'+i:[r.sport,r.event.id,r.player.key,r.market.stat].join('|'), first=new Map();
     list.forEach((r,i)=>{const k=gk(r,i);if(!first.has(k))first.set(k,i);});
     return list.map((r,i)=>({r,i,g:first.get(gk(r,i)),s:rk(r)??3})).sort((a,b)=>a.g-b.g||a.s-b.s||a.i-b.i).map(x=>x.r);
@@ -364,8 +371,18 @@ export function mount(C) {
       (H.sport==='all'||x===H.sport||isExtra(H.book)||(slateHints.get(x)?.at||0)<=R.boards[x].at)),read=()=>everyRead;
     /* N13 (site audit 2026-11-06): a tab's count is the lines that tab lists, by the board's own rule (current lines only, the
        toolbar's search, platform and filters), so the open tab always equals the count over the list */
-    const tabCount=s=>{const f=boardFilter(s);return boardSource().filter(r=>!C.started(r)&&!unavailableReason(r)&&matches(r,f)).length;};
     const esports=['cs2','lol','dota','valorant','cod'], sports=listedSports();
+    // A line can contribute only to All and its own sport. Each uses its own filter reset rules.
+    const counts=new Map(),tabCount=s=>counts.get(s)||0;
+    if(everyRead){
+      const all=boardFilter('all'), bySport=new Map(sports.map(s=>[s,boardFilter(s)]));
+      for(const r of boardSource()){
+        if(C.started(r)||unavailableReason(r))continue;
+        if(matches(r,all))counts.set('all',tabCount('all')+1);
+        const f=bySport.get(r.sport);
+        if(f&&matches(r,f))counts.set(r.sport,tabCount(r.sport)+1);
+      }
+    }
     const field=sports.filter(s=>!esports.includes(s)), arena=sports.filter(s=>esports.includes(s));
     const group=s=>sports.length<5||!field.length||!arena.length?'':s===field[0]?'<strong class="ns-group">Sports</strong>':s===arena[0]?'<strong class="ns-group ns-arena">Esports</strong>':'';
     $('hub-sports').innerHTML=['all',...arena,...field].map(s=>group(s)+`<button type="button" data-hub="sport" data-id="${s}" aria-pressed="${H.sport===s}">${s==='all'?'All':SPORTS[s]}${read(s)?`<span>${tabCount(s)}</span>`:'<span class="h-n-wait" aria-hidden="true"></span>'}</button>`).join('');
@@ -559,9 +576,11 @@ export function mount(C) {
   const byPlayer=groups=>H.groupBy==='player'||(!!fold(H.q)&&new Set(groups.map(g=>g.player)).size<=3);
   function boardGroups(list){
     const src=boardSource().filter(r=>!C.started(r)&&!unavailableReason(r)&&(H.sport==='all'||r.sport===H.sport));
-    return groupProps(list,src,RANKED.has(H.sortBy));
+    return groupProps(list,src,RANKED.has(H.sortBy),true);
   }
   /* NBA / NFL faces (audit 2026-11-05): ESPN headshot in a circle with the team logo; esports rows get none */
+  const researchSport=r=>r.sport==='soccer'||r.sport==='tennis'||!!R.me.features?.new_sports?.[r.sport];
+  const infoOnly=r=>researchSport(r)&&r.research_only&&!r.slip_ok&&!notOffered(r)&&!C.oneSided(r);
   const faceOf = (r,size) => C.faceHtml?C.faceHtml(r.sport,{id:r.player.id,key:r.player.key,name:r.player.name,team:r.player.team_abbr||r.player.team,size,cls:'h-face'}):'';
   const kindOf = r => C.lineKind?C.lineKind(r.offer.platform,r.market.line_type):'';
   const boardPlayerKey = r => [r.sport,r.event.id,r.player.key].join('|');
@@ -924,7 +943,7 @@ export function mount(C) {
       <td class="h-c-scout">${scoutCell(r)}</td>
       <td class="h-c-hits">${stripHtml(r)}</td>${H.showEdge?`<td class="h-c-edge h-number">${edgeCell(r)}${belowChip(r)}${MXC()?booksLine(r):''}</td>`:''}${MXC()?`<td class="h-c-medge h-number${mxValue(r)==null?' is-empty':''}">${mxCell(r)}</td>`:''}
       <td class="h-c-compare">${g?linesCell(g):compareCell(r)}</td>
-      <td class="h-c-add">${R.me.features?.new_sports?.[r.sport]&&r.research_only&&!r.slip_ok?`<button class="h-add h-add-info" data-hub="add" data-id="${k}" aria-label="Open ${name}'s research" title="View only">Info</button>`:notOffered(r)?(offeredAlt(r)?altBtn(r,'h-add h-add-alt',true):`<button class="h-add h-add-info" data-hub="add" data-id="${k}" aria-label="Open ${name}'s research. ${esc(notOfferedWhy(r))}" title="${esc(notOfferedWhy(r))}">Info</button>`):C.oneSided(r)&&!r.extra?`<button class="h-add h-add-info" data-hub="add" data-id="${k}" aria-label="Open ${name}'s research. ${esc(C.oneSidedNote(r))}" title="${esc(C.oneSidedNote(r))}">Info</button>`:r.extra?`<button class="h-add h-add-info" data-hub="add" data-id="${k}" aria-label="Open ${name}'s research for the ${esc(r.offer.platform_label)} line" title="Research for this line. View only: slips are PrizePicks or Underdog entries">Info</button>`:`<button class="h-add${on?' is-on':choose?' selected':''}" data-hub="add" data-id="${k}" aria-label="${add[1]}" ${unavailable?'disabled':''}>${add[0]}</button>`}</td></tr>`;
+      <td class="h-c-add">${infoOnly(r)?`<button class="h-add h-add-info" data-hub="add" data-id="${k}" aria-label="Open ${name}'s research" title="View only">Info</button>`:notOffered(r)?(offeredAlt(r)?altBtn(r,'h-add h-add-alt',true):`<button class="h-add h-add-info" data-hub="add" data-id="${k}" aria-label="Open ${name}'s research. ${esc(notOfferedWhy(r))}" title="${esc(notOfferedWhy(r))}">Info</button>`):C.oneSided(r)&&!r.extra?`<button class="h-add h-add-info" data-hub="add" data-id="${k}" aria-label="Open ${name}'s research. ${esc(C.oneSidedNote(r))}" title="${esc(C.oneSidedNote(r))}">Info</button>`:r.extra?`<button class="h-add h-add-info" data-hub="add" data-id="${k}" aria-label="Open ${name}'s research for the ${esc(r.offer.platform_label)} line" title="Research for this line. View only: slips are PrizePicks or Underdog entries">Info</button>`:`<button class="h-add${on?' is-on':choose?' selected':''}" data-hub="add" data-id="${k}" aria-label="${add[1]}" ${unavailable?'disabled':''}>${add[0]}</button>`}</td></tr>`;
   }
   /* UI_NEXT: the row's Lines cell. One line = the app's name; more = a button that opens the ladder under the row, with the number
      of lines and apps and, when a filter or search is on, how many of them it matched (a grouped row never hides a matched line). */
@@ -996,7 +1015,7 @@ export function mount(C) {
     const page=units.slice(H.page*size,(H.page+1)*size);
     let last=null;
     LINES_OF.clear();
-    const prop=(g,inPlayer)=>{g.inPlayer=inPlayer;LINES_OF.set(g.key,g.lines.map(key));return row(g.main,null,g)+(openLadders.has(g.key)&&g.total>1?ladderHtml(g,cols):'');};
+    const prop=(g,inPlayer)=>{g.prepare?.();g.inPlayer=inPlayer;LINES_OF.set(g.key,g.lines.map(key));return row(g.main,null,g)+(openLadders.has(g.key)&&g.total>1?ladderHtml(g,cols):'');};
     $('hub-rows').innerHTML=page.map(u=>{const r=players?u.first:u.main,gk=gameKey(r),head=headers&&gk!==last?gameRow(r,list,cols):'';last=gk;
       return head+(players?playerRow(u,cols)+u.props.map(g=>prop(g,true)).join(''):prop(u,false));}).join('');
     $('hub-table').classList.toggle('h-by-player',players);
@@ -1141,9 +1160,9 @@ export function mount(C) {
     const list=rows(), grouped=new Map();
     /* the default sort fell back to start time: the menu names the order on screen (the saved choice is unchanged) */
     if(H.sortFallback&&!H.sortChosen)$('hub-sort').value='start';
-    for(const r of list){const k=boardPlayerKey(r);if(!grouped.has(k))grouped.set(k,[]);grouped.get(k).push(r);}
+    if(!NEXT)for(const r of list){const k=boardPlayerKey(r);if(!grouped.has(k))grouped.set(k,[]);grouped.get(k).push(r);}
     const players=[...grouped.values()],size=40,pages=Math.max(1,Math.ceil(players.length/size));
-    H.page=Math.min(H.page,pages-1);
+    if(!NEXT)H.page=Math.min(H.page,pages-1);
     const page=players.slice(H.page*size,(H.page+1)*size);
     H.showEdge=HAS_EDGE;   /* B5: the same columns on every sport tab; a line with no published per-pick payout shows — */
     H.mxOff=!!MX&&isExtra(H.book)&&!list.some(r=>mxValue(r)!=null);   /* books-12 */
@@ -1225,7 +1244,7 @@ export function mount(C) {
     if(!U9B()){if(box)box.remove();return;}
     if(!box){const c=$('hub-chips');if(!c)return;box=document.createElement('div');box.id='hub-quick9';box.className='h-quick9';box.setAttribute('role','group');box.setAttribute('aria-label','Quick filters');c.before(box);}
     const f=boardFilter(), base=boardSource().filter(r=>!C.started(r)&&!unavailableReason(r));
-    const n=extra=>base.filter(r=>matches(r,{...f,...extra})).length;
+    const n=extra=>{const filter={...f,...extra};return base.filter(r=>matches(r,filter)).length;};
     const items=[];
     if(gradeFilterOn())items.push(['grade','A grades',H.minGrade==='A-',{minGrade:'A-'}]);
     if(V2)items.push(['soonOnly','Starts within 1h',H.soonOnly,{soonOnly:true}],['movedOnly','Line moved',H.movedOnly,{movedOnly:true}]);
@@ -1386,9 +1405,12 @@ export function mount(C) {
   const visibleSports = () => H.sport==='all'?allowed():allowed().filter(s=>s===H.sport);
   /* QOL 2026-11-07: the refresh button shows it is working while the boards are read (it gave no sign a click did anything) */
   const busyRefresh = on => document.querySelectorAll('#u-hub .h-refresh').forEach(b=>{b.setAttribute('aria-busy',String(on));b.title=on?'Refreshing…':'Refresh';});
-  async function load(force=false, sports=visibleSports()) {
+  let paintedBoards=new Map();
+  async function load(force=false, sports=visibleSports(),tabPainted=false) {
     if(H.loading){H.queued=[...new Set([...(H.queued||[]),...sports])];H.queuedForce=H.queuedForce||force;return;}
-    H.loading=true; busyRefresh(true); paintBoard();
+    // section() has already rendered cached data synchronously on a sport click.
+    const reuse=tabPainted&&!force&&!isExtra(H.book)&&sports.every(s=>R.boards[s]?.at&&!R.boards[s].error);
+    H.loading=true; busyRefresh(true); if(!reuse)paintBoard();
     // Keep tab geometry stable and distinguish a slow feed from an empty slate.
     const cold=H.sport==='all'&&!H.records.length&&sports.length>1;
     let checked=0;
@@ -1399,7 +1421,15 @@ export function mount(C) {
       }
     }));
     H.lastLoad=Date.now();sports.forEach(s=>{H.polledAt[s]=H.lastLoad;});
-    H.records=allowed().flatMap(s=>[...R.boards[s].recs.values()]);
+    const visible=allowed();
+    const unchanged=reuse&&visible.length===paintedBoards.size&&visible.every(s=>{
+      const prev=paintedBoards.get(s), b=R.boards[s];
+      return prev&&prev.at===b.at&&prev.recs===b.recs&&prev.error===b.error;
+    });
+    if(!unchanged){
+      H.records=visible.flatMap(s=>[...R.boards[s].recs.values()]);
+      paintedBoards=new Map(visible.map(s=>{const {at,recs,error}=R.boards[s];return [s,{at,recs,error}];}));
+    }
     const current=rec(H.detail),shown=H.detailDoc?.record;
     /* H4: the open card's line moved (or its research was re-read) during a refresh: research for the new revision loads in place,
        the old one stays on screen until it lands (same tab and scroll). Only a line that left the board says it changed. */
@@ -1410,12 +1440,17 @@ export function mount(C) {
         C.researchDoc(current).then(doc=>{if(seq!==H.detailSeq||H.detail!==id)return;H.detailDoc=doc;H.detailState='ready';H.detailReload=null;paintDetail();},
           ()=>{if(seq!==H.detailSeq||H.detail!==id)return;H.detailDoc=null;H.detailState='error';H.detailReload=null;paintDetail();});}
     }
-    H.loading=false; busyRefresh(false); paintBoard(); refreshHints(); checkAlerts();
+    H.loading=false; busyRefresh(false); if(!unchanged)paintBoard(); refreshHints(); checkAlerts();
     if(isExtra(H.book))loadExtra();
     loadBookLines();
     if(edgeVisible())loadMarketEdge(sports);
     openPending();
-    if(sports.includes('cs2')) { await C.loadHits(); paintBoard(); pollHits(); }
+    if(sports.includes('cs2')) {
+      const before=R.hits, complete=R.hitsComplete;
+      await C.loadHits();
+      if(!unchanged||before!==R.hits||complete!==R.hitsComplete)paintBoard();
+      pollHits();
+    }
     if(H.queued){const next=H.queued.filter(x=>visibleSports().includes(x)),f=H.queuedForce;H.queued=null;H.queuedForce=false;if(next.length)load(f,next);}
   }
   // SCOUT_BACKGROUND_ALERTS deep link (workspace_alerts.prop_path): #scout/board?sport=..&open=<sport|platform|offer_id>
@@ -1936,7 +1971,7 @@ export function mount(C) {
     const dot=x=>!graded?'':x.used?'<i class="h-why-dot is-used" title="Used in the grade"></i><span class="u-sr">Used in the grade: </span>':x.ctx?`<i class="h-why-dot" title="${esc(x.ctx)}" aria-hidden="true"></i>`:'<i class="h-why-dot" title="Not used in the grade"></i><span class="u-sr">Not used in the grade: </span>';
     const li=x=>`<li class="${x.dir>0?'is-for':x.dir<0?'is-against':''}${graded?'':' no-dot'}">${dot(x)}<span>${x.html}</span></li>`;
     const list=(cls,xs)=>`<ul class="h-why-list ${cls}">${xs.map(li).join('')}</ul>`;
-    const title=lean&&(!R.me.features?.new_sports?.[r.sport]||r.scout.grade)?`Why Grader leans ${sideWord(lean)} ${esc(r.offer.line)}`:`The numbers for ${Side} ${esc(r.offer.line)}`;
+    const title=lean&&(!researchSport(r)||r.scout.grade)?`Why Grader leans ${sideWord(lean)} ${esc(r.offer.line)}`:`The numbers for ${Side} ${esc(r.offer.line)}`;
     return `<section class="h-why" aria-labelledby="hub-why-title"><span class="h-eyebrow">Key insights</span><div class="h-sec-head"><h4 id="hub-why-title">${title}</h4></div>
       ${f.scout.length?list('h-why-scout',f.scout.slice(0,4)):''}${keyStatsHtml(r)}
       ${f.for.length?`<h5 class="h-why-sub h-why-for-head">${f.scout.length?'Other numbers that point':'What points'} to ${Side}</h5>${list('h-why-for',f.for.slice(0,5))}`:''}
@@ -3446,7 +3481,7 @@ export function mount(C) {
     section(id){if(id==='board')H.view='list';if(id==='studio')H.studioTab='slip';section(id);},
     'studio-open'(id){H.studioTab=['slip','build','tracked'].includes(id)?id:'slip';section('studio');},
     'studio-tab'(id){if(!['slip','build','tracked'].includes(id))return;H.studioTab=id;paintStudio();if(id==='build')paintBatch();if(id==='tracked')C.loadMine();sectionFocus('studio-tab',id);},
-    sport(id){H.sport=id;H.stat='all';H.league='all';H.game='all';H.page=0;H.view==='games'?section('games'):section('board');scrollTop();load(false);},
+    sport(id){H.sport=id;H.stat='all';H.league='all';H.game='all';H.page=0;H.view==='games'?section('games'):section('board');scrollTop();load(false,visibleSports(),true);},
     'sort-col'(id){if(!SORT_KEYS.includes(id))return;setSort(id,H.sortBy===id&&H.sort===id?(H.sortDir==='asc'?'desc':'asc'):sortDirOf(id));document.querySelector(`#hub-table [data-hub="sort-col"][data-id="${CSS.escape(id)}"]`)?.focus({preventScroll:true});},
     'sort-dir'(){setSort(H.sort,H.sortDir==='asc'?'desc':'asc');},
     'game-clear'(){H.game='all';H.page=0;paintBoard();$('hub-filters-toggle')?.focus({preventScroll:true});},
@@ -3469,7 +3504,7 @@ export function mount(C) {
     // alert notices open the same card as the board
     research(id){const r=rec(id);if(!r)return C.say('This offer is no longer on the board. Refresh to see current lines.');if(H.section!=='board')section('board');openCard(id);},
     books(id){if(rec(id))openCard(id,'lines');},
-    add(id){const r=rec(id);if(!r)return;if(r.extra||(R.me.features?.new_sports?.[r.sport]&&r.research_only&&!r.slip_ok))return openCard(id,'overview');if(notOffered(r))return openCard(id,'overview');if(C.oneSided(r))return openCard(id,'overview');if(unavailableReason(r)||C.started(r))return C.say('This offer needs a fresh source check. Refresh the board.');if(C.onSlip(r))return revealSlip(r);if(!r.scout.side||!r.offer[r.scout.side]?.offered)return openCard(id,'overview');C.addLeg(r,r.scout.side);refreshSlip();},
+    add(id){const r=rec(id);if(!r)return;if(r.extra||infoOnly(r))return openCard(id,'overview');if(notOffered(r))return openCard(id,'overview');if(C.oneSided(r))return openCard(id,'overview');if(unavailableReason(r)||C.started(r))return C.say('This offer needs a fresh source check. Refresh the board.');if(C.onSlip(r))return revealSlip(r);if(!r.scout.side||!r.offer[r.scout.side]?.offered)return openCard(id,'overview');C.addLeg(r,r.scout.side);refreshSlip();},
     /* journey 2026-11-30: a link to this prop (player, market, period, book, line) that any member can open, through sign-in too */
     'copy-link'(id,btn){const r=rec(id);if(!r)return;
       const url=location.origin+'/?'+new URLSearchParams({sport:r.sport,player:r.player.key,stat:r.market.stat,period:r.market.period,book:r.offer.platform,line:String(r.offer.line)}).toString();

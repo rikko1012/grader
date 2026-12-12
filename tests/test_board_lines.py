@@ -18,6 +18,13 @@ const inp = JSON.parse(readFileSync(process.argv[2], 'utf8'));
 const id = r => r.offer.offer_id;
 const groups = L.groupProps(inp.sorted.map(i => inp.all[i]), inp.all, inp.ranked);
 const players = L.groupPlayers(groups);
+const lazy = L.groupProps(inp.sorted.map(i => inp.all[i]), inp.all, inp.ranked, true);
+if (lazy.some(g => g.lines || g.match)) throw Error('off-page ladder was built');
+if (JSON.stringify(L.groupPlayers(lazy).map(p => [p.key,p.lines])) !== JSON.stringify(players.map(p => [p.key,p.lines])))
+  throw Error('wrong pagination counts');
+for (const g of lazy) { g.prepare(); g.prepare(); }
+const render = data => JSON.stringify(data, (_,v) => v instanceof Set ? [...v] : v);
+if (render(lazy) !== render(groups)) throw Error('page lost offers, line order or filter matches');
 console.log(JSON.stringify({
   groups: groups.map(g => ({key: g.key, main: id(g.main), lines: g.lines.map(id), matched: g.matched.map(id), total: g.total, values: g.values, books: g.books,
     best: g.best ? id(g.best) : null, match: g.lines.filter(r => g.match.has(L.lineId(r))).map(id)})),
