@@ -21,6 +21,9 @@ def _due(root,sport='cbb'):
 @pytest.fixture(autouse=True)
 def _held_on(monkeypatch):
     monkeypatch.setenv('SCOUT_NEW_SPORTS_HELD_RETRY','1')
+    # pp-sched-1212: these pin the earlier schedule (= the SCOUT_NEW_SPORTS_PP_SCHED=0 rollback); the budgeted
+    # deadline schedule has its own tests (test_new_sports_pp_sched_1212.py)
+    monkeypatch.setenv('SCOUT_NEW_SPORTS_PP_SCHED','0')
 
 
 def _tick_failing(root,exc,monkeypatch):
