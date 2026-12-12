@@ -23,6 +23,20 @@ Here:
     dropped and read again by the next run;
   * the stages file (results_ledger_stages.json) is written after every event and every league, finished or killed;
   * `python -m sports.worker results-ledger --full` is the old full rebuild (manual / admin; no budget, no checkpoint).
+Unchanged skip (sched-sweep-1212, SPORTS_LEDGER_UNCHANGED_SKIP, default ON; "0" = assemble every run as before). Live
+2026-12-12 13:54Z the job read 0 events (0 pending) and still re-assembled NBA for 696 s and NFL for 41.5 s, holding the
+"season-results" lock and a heavy slot. A league whose events are all current is NOT assembled again when its results.json
+is the one this checkpoint last published and nothing the file is made of changed:
+  * the ASSEMBLY FINGERPRINT - VERSION, the rules key and every ledger event with its signature (the rows are a function
+    of those) - equals the one stored with the last publication (meta assembled_fp, written in the same transaction as
+    published_at);
+  * the file on disk is byte-for-byte the one that publication wrote (sha256 in meta published_sha: a full rebuild, a
+    manual edit or a missing file -> assembled again);
+  * the player names in it are what player_names gives now (a renamed player -> assembled again);
+  * every cached event's rows still decompress (an unreadable one -> the assembly, which drops it as before).
+Then the league is reported published + unchanged (stage results:<lg>:unchanged) and its file keeps its bytes (built_at /
+as_of included). Any change assembles through the same code as before, so the file stays byte-identical to a full
+rebuild.
 Reads the store only; writes only the checkpoint and results.json. No grading, settlement or model change."""
 from __future__ import annotations
 
@@ -41,6 +55,54 @@ MARGIN_S = 300.0              # timeout - budget: one event past the last check,
 ASSEMBLY_PAD = 1.25           # reserve 1.25 x the last measured assembly (+ ASSEMBLY_PAD_S) before starting one
 ASSEMBLY_PAD_S = 5.0
 UNMEASURED_S_PER_ROW = 0.0003
+
+
+def unchanged_skip_on():
+    """SPORTS_LEDGER_UNCHANGED_SKIP (sched-sweep-1212, default ON): "0" / "false" / "no" / "off" = assemble every run."""
+    return os.environ.get("SPORTS_LEDGER_UNCHANGED_SKIP", "").strip().lower() not in ("0", "false", "no", "off")
+
+
+def assembly_fp(key, sigs):
+    """The assembly fingerprint of one league: VERSION, the rules key and every ledger event with its signature."""
+    h = hashlib.sha256(f"{VERSION}|{key}|".encode())
+    for ev in sorted(sigs):
+        h.update(f"{ev}={sigs[ev]}\n".encode())
+    return h.hexdigest()
+
+
+def _file_sha(path):
+    try:
+        with open(path, "rb") as f:
+            return hashlib.sha256(f.read()).hexdigest()
+    except OSError:
+        return None
+
+
+def _unchanged(con, lg, cache, fp):
+    """The published results.json of `lg` when it is still exactly what an assembly would write (module doc), else
+    None. -> {"rows", "settled_by_model"} read back from the file."""
+    import json
+
+    from . import snapshots
+    if cache.meta("assembled_fp") != fp:
+        return None
+    path = snapshots.snap_root() / lg / "results.json"
+    want = cache.meta("published_sha")
+    if not want or _file_sha(path) != want:
+        return None
+    for (blob,) in cache.con.execute("SELECT rows FROM ev"):
+        try:                                            # every cached event still reads (zlib's own checksum): else the
+            zlib.decompress(blob)                       # assembly finds and drops it (BadEvent), as without the skip
+        except (zlib.error, TypeError):
+            return None
+    try:
+        obj = json.loads(path.read_text(encoding="utf-8"))
+        names = {r.get("player_id"): r.get("player") for r in obj.get("rows") or () if r.get("player_id")}
+        if snapshots.player_names(con, set(names), snapshots.now_utc()) != {k: v for k, v in names.items() if v}:
+            return None
+        return {"rows": obj["total_rows"], "settled_by_model": {k: v["settled"] for k, v in obj["summary"].items()}}
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return None
 
 
 def cache_dir():
@@ -375,6 +437,16 @@ def run(con, leagues, budget_s=None, t0=None, stage_s=None, write_stages=None):
             s, c = st[lg], caches[lg]
             if pending[lg]:
                 continue
+            fp = assembly_fp(key, current[lg])
+            if unchanged_skip_on():                     # sched-sweep-1212: nothing it is made of changed
+                t = time.time()
+                same = _unchanged(con, lg, c, fp)
+                if same is not None:
+                    out[lg] = same
+                    s.update(complete=True, published=True, unchanged=True, unchanged_check_s=round(time.time() - t, 2))
+                    stage_s.append([f"results:{lg}:unchanged", round(time.time() - t0, 1)])
+                    stages(False)
+                    continue
             est = assembly_estimate(c, budget_s) if deadline is not None else 0.0
             if deadline is not None and time.time() + est > deadline:
                 s["assembly_deferred"] = True           # all current, no time left: published by the next run
@@ -396,9 +468,12 @@ def run(con, leagues, budget_s=None, t0=None, stage_s=None, write_stages=None):
                 stages(False)
                 continue
             s.update(complete=True, published=True, assemble_s=round(time.time() - t, 2), **tm)
+            sha = _file_sha(snapshots.snap_root() / lg / "results.json")
             c.con.execute("BEGIN IMMEDIATE")
             c.set_meta("assemble_s", round(time.time() - t, 2))
             c.set_meta("published_at", snapshots.now_utc())
+            c.set_meta("assembled_fp", fp)              # sched-sweep-1212: what the unchanged skip compares
+            c.set_meta("published_sha", sha or "")
             c.con.execute("COMMIT")
             stage_s.append([f"results:{lg}", round(time.time() - t0, 1)])
             stages(False)

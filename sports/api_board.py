@@ -84,7 +84,13 @@ def _store(key, st, data):
         total = sum(len(v[2]) for v in _FILES.values())
         if len(_FILES) >= CACHE_FILES or total + len(data) > CACHE_BYTES:
             for k in list(_FILES)[:max(1, len(_FILES) // 3)]:      # oldest inserted first
-                _FILES.pop(k, None)
+                total -= len(_FILES.pop(k, (0, 0, b""))[2])
+            # sched-sweep-1212 (memory): one third was evicted and the file inserted whatever the total, so the cache
+            # could hold well past CACHE_BYTES; now the oldest go until it fits (a single larger file is still kept alone)
+            for k in list(_FILES):
+                if total + len(data) <= CACHE_BYTES:
+                    break
+                total -= len(_FILES.pop(k)[2])
         _FILES[key] = (st.st_mtime_ns, st.st_size, data)
 
 
