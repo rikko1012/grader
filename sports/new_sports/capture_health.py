@@ -6,6 +6,7 @@ import time
 from pathlib import Path
 
 MAX_BYTES = 65536
+MEMBER_TTL_S = 300      # = member.QUOTE_MAX_AGE_S (not imported: member pulls in gradecore)
 
 
 def status(root, *, env=None, now=None):
@@ -47,6 +48,17 @@ def status(root, *, env=None, now=None):
                     empty = data.get('received') == 0
                     limit = 600
                     row.update(state='stale' if age > limit else ('empty' if empty else 'fresh'), limit_s=limit)
+                # nsx-held-1212: what the last good read kept and why the rest
+                # was refused (offers.py reasons), and whether the file is already
+                # past the member quote TTL (300 s) while still 'fresh' here.
+                # Report-only: states and alerts are unchanged.
+                for key in ('received', 'offers'):
+                    if isinstance(data.get(key), int) and not isinstance(data.get(key), bool):
+                        row[key] = data[key]
+                if isinstance(data.get('excluded'), dict) and len(data['excluded']) <= 32:
+                    row['excluded'] = {str(k): v for k, v in data['excluded'].items() if isinstance(v, int)}
+                if data.get('status') == 'captured':    # checked_at = the capture: the file's own age
+                    row['over_member_ttl'] = age > MEMBER_TTL_S
             except FileNotFoundError:
                 row['state'] = 'missing'
             except (OSError, ValueError, TypeError, KeyError):
