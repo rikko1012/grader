@@ -1076,6 +1076,10 @@ def _soccer_prizepicks(get_json, directory, started=None, clock=None):
         try:
             body = get_json("soccer", url, params=params, timeout=15, tries=1, **how)
         except net.HttpError as e:
+            if e.held:
+                calls -= 1
+                stopped = "retry_after_hold"
+                raise
             stopped = "http_429" if e.status == 429 else "request_failed"
             if e.status == 429 and not getattr(e, "held", False):
                 state["recent_429"] = [t for t in state.get("recent_429") or []
@@ -1097,6 +1101,7 @@ def _soccer_prizepicks(get_json, directory, started=None, clock=None):
 
     def read(lid, role):
         entry = per.setdefault(str(lid), {})
+        prior = entry.copy()
         entry["attempt_at"] = now_utc()
         entry.pop("retry_soon", None)                  # spent by this attempt
         roles[lid] = role
@@ -1161,6 +1166,13 @@ def _soccer_prizepicks(get_json, directory, started=None, clock=None):
             else:
                 entry.pop("unconfirmed_at", None)
         except (net.HttpError, ValueError, OSError, KeyError, TypeError, AttributeError) as e:
+            if isinstance(e, net.HttpError) and e.held:
+                # No request left this worker. Preserve the league's place
+                # in rotation and the original observation/error times.
+                per[str(lid)] = prior
+                roles.pop(lid, None)
+                persist()
+                return
             entry["error"] = str(e)[:60] if type(e) is ValueError else type(e).__name__
             entry["error_at"] = now_utc()
             run_errors[lid] = entry["error"]
@@ -1576,9 +1588,12 @@ def _soccer_prizepicks(get_json, directory, started=None, clock=None):
                     raise ValueError("empty league list")
                 leagues.update(listing=listing, fetched_at=now_utc(), refresh=False, error=None, fails=0)
             except (net.HttpError, ValueError, OSError, KeyError, TypeError, AttributeError) as e:
-                leagues["error"] = type(e).__name__
-                leagues["error_at"] = now_utc()
-                leagues["fails"] = fails + 1
+                if isinstance(e, net.HttpError) and e.held:
+                    roles.pop("leagues", None)
+                else:
+                    leagues["error"] = type(e).__name__
+                    leagues["error_at"] = now_utc()
+                    leagues["fails"] = fails + 1
     if len(state.get("recent_429") or []) >= 2 and stopped == "http_429":
         state["backoff_until"] = _iso_plus(now_utc(), _env_num("SCOUT_SOCCER_PP_BACKOFF_S", 600))
         state["recent_429"] = []

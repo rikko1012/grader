@@ -82,6 +82,10 @@ jobs:
         id: restored
         run: python -m scripts.backfill_integrity --root "$SPORTS_DATA_DIR" --verify
       - name: Continue this sport's history
+        # GitHub soccer history passed 512 MiB. Keep the isolated runner
+        # disk reserve, the 1.5x live buffer and all serving limits intact.
+        env:
+          SCOUT_EXPANSION_HISTORY_MB: ${{ matrix.sport == 'soccer' && '2048' || '512' }}
         run: python -m scripts.github_sport_backfill --sport '${{ matrix.sport }}' --minutes 40
       # The schedule keeper reads this step's conclusion (and the no_history
       # step below) from the jobs API to decide which sports need a

@@ -413,3 +413,15 @@ def test_sustained_other_consumer_429s_never_darken_tab_82(env, monkeypatch):
         oks.append(snap['sources']['prizepicks']['ok'])
     assert max(a for a in ages if a is not None) <= 240
     assert all(oks)
+
+
+def test_cross_worker_pause_does_not_consume_attempt_or_timestamp(env, monkeypatch):
+    def blocked(sport, url, **kw):
+        raise net.HttpError(429, url, not_before=time.time()+60, held=True)
+    monkeypatch.setattr(sources, 'get_json', blocked)
+    run(env)
+    assert status(env)['calls']==0
+    assert status(env)['stopped']=='retry_after_hold'
+    assert not state(env)['per']['82'].get('attempt_at')
+    assert not state(env)['per']['82'].get('fails')
+    assert not state(env).get('recent_429')

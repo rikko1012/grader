@@ -229,3 +229,31 @@ def test_a_held_read_keeps_the_last_lines_and_the_rest_of_the_cycle_runs(pp, mon
     pp['answers'] += [R(200, {'data': []})]
     out = worker.ingest_league(None, 'nba', sources=('pp', 'ud'))
     assert stored == ['underdog', 'prizepicks', 'underdog'] and out['prizepicks'] == {'ok': 1}
+
+
+@pytest.mark.parametrize("sport", ["soccer", "tennis"])
+def test_shared_pause_at_stream_dispatch(pp, monkeypatch, sport):
+    # A simultaneous worker gets a 429 while this consumer waits for its slot.
+    sources._held(sport, lines.PP_URL, lambda: None)
+    pp["on_sleep"] = lambda _: sources.record_429("nba_nfl")
+    with pytest.raises(net.HttpError) as exc:
+        sources._held(sport, lines.PP_URL, lambda: pytest.fail("sent into shared pause"))
+    assert exc.value.held and events() == [("nba_nfl", 1)]
+    pp["clock"][0] += 61
+    assert sources._held(sport, lines.PP_URL, lambda: 42) == 42
+
+
+def test_soccer_stream_uses_common_headers_and_keeps_reader(pp, monkeypatch):
+    sent=[]
+    class Stream:
+        def iter_content(self, size):
+            yield b"one"
+            yield b"two"
+        def close(self):
+            sent.append("closed")
+    def stream(url, **kw):
+        sent.append(kw)
+        return Stream()
+    monkeypatch.setattr(net,"get_stream",stream)
+    assert sources.get_json("soccer",lines.PP_URL,reader=list,tries=1)==[b"one",b"two"]
+    assert sent==[{"headers":lines.PP_HEADERS,"tries":1},"closed"]
