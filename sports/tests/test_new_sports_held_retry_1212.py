@@ -29,6 +29,16 @@ def test_held_read_retries_at_hold_end_not_member_ttl(tmp_path,monkeypatch):
     assert _due(tmp_path)==NOW+18 and r['retry_at']==NOW+18   # hold end (+1 s), far inside the 300 s TTL
 
 
+def test_underdog_held_read_keeps_its_old_schedule(tmp_path,monkeypatch):
+    """Scope: PrizePicks capture only (the shared PP pause). Underdog's own holds are unchanged."""
+    monkeypatch.setattr(quotes,'record_quote_history',lambda *a,**kw:{'state':'ok'})
+    exc=net.HttpError(429,'https://api.underdogfantasy.com/x','',not_before=NOW+17,held=True)
+    r=quotes.tick(tmp_path,now=NOW,platform='underdog',reader=lambda sport:(_ for _ in ()).throw(exc))
+    with quotes.sqlite3.connect(tmp_path/'underdog-quote-jobs.db') as con:
+        due=con.execute('SELECT due FROM jobs WHERE sport=?',(r['sport'],)).fetchone()[0]
+    assert due==NOW+300 and r['error']=='HttpError HTTP 429'
+
+
 def test_held_read_honours_a_long_retry_after(tmp_path,monkeypatch):
     r=_tick_failing(tmp_path,net.HttpError(429,URL,'',not_before=NOW+1200,held=True),monkeypatch)
     assert _due(tmp_path)==NOW+1201 and r['error']=='HttpError held'

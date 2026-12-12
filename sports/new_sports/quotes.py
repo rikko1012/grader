@@ -117,7 +117,7 @@ def tick(root,*,now=None,reader=None,platform='prizepicks'):
         except Exception as exc:
             code=getattr(exc,'status',None)
             held=getattr(exc,'not_before',None)
-            if getattr(exc,'held',False) and held and held_retry_on():
+            if platform=='prizepicks' and getattr(exc,'held',False) and held and held_retry_on():
                 # nsx-held-1212: a shared hold / 429 pause was still in force,
                 # so NOTHING was sent. Retry when the hold ends (the shared
                 # pacing still decides the send), not 300 s later: 300 s is the
