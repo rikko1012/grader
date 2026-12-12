@@ -1102,6 +1102,7 @@ def _soccer_prizepicks(get_json, directory, started=None, clock=None):
     def read(lid, role):
         entry = per.setdefault(str(lid), {})
         prior = entry.copy()
+        entry.pop("rate_retry", None)
         entry["attempt_at"] = now_utc()
         entry.pop("retry_soon", None)                  # spent by this attempt
         roles[lid] = role
@@ -1183,6 +1184,10 @@ def _soccer_prizepicks(get_json, directory, started=None, clock=None):
             limited = isinstance(e, net.HttpError) and (e.status == 429 or getattr(e, "held", False)
                                                         or getattr(e, "not_before", None))
             entry["limited"] = bool(limited)
+            if (lid == 82 and isinstance(e, net.HttpError) and e.status == 429
+                    and entry["fails"] == 1 and entry.get("std") and not entry.get("died")):
+                if e.not_before and e.not_before > time.time():
+                    entry["rate_retry"] = e.not_before
             # soccer-collapse-1201: a kept league tab gets the same one quick retry as tab 82 (never after a rate limit)
             if ((lid == 82 or (pp_recover_on() and lid in kept)) and entry["fails"] == 1 and not limited
                     and not entry.get("died")):
@@ -1450,6 +1455,14 @@ def _soccer_prizepicks(get_json, directory, started=None, clock=None):
         if any(life(lid) is not None and life(lid) - wait <= 0 for lid in order):
             spare, still_on = [], []
         picks = ready + spare + still_on
+        # Only use an otherwise idle credit when the provider supplied
+        # a retry time, it has elapsed, and no other league needs a slot.
+        # Never bypass backoff, the shared hold, or a second failure.
+        retry_at = (per.get("82") or {}).get("rate_retry")
+        if (not picks and order == [82] and pp_recover_on()
+                and isinstance(retry_at, (float, int)) and time.time() >= retry_at
+                and (attempt_age(82) or 0) >= COOL_S):
+            picks = [82]
     backoff_left = -(_age_s(state.get("backoff_until"), now) or 0)
 
     def failing_now(lid):

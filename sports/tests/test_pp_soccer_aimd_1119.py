@@ -425,3 +425,26 @@ def test_cross_worker_pause_does_not_consume_attempt_or_timestamp(env, monkeypat
     assert not state(env)['per']['82'].get('attempt_at')
     assert not state(env)['per']['82'].get('fails')
     assert not state(env).get('recent_429')
+
+
+def test_main_feed_retry_after_rate_limit_uses_idle_slot_once(env, monkeypatch):
+    monkeypatch.setattr(board, "plan_leagues", lambda listing: ([], [], []))
+    run(env)
+    inner = sources.get_json
+    clock = env["clock"]
+    monkeypatch.setattr(time, "time", lambda: clock.t.timestamp())
+
+    def limited(sport, url, params=None, **kw):
+        body = inner(sport, url, params=params, **kw)
+        if (params or {}).get("league_id") == 82:
+            raise net.HttpError(429, url, not_before=time.time()+60)
+        return body
+
+    monkeypatch.setattr(sources, "get_json", limited)
+    for _ in range(8):
+        if 82 in run(env, step=42)[0][0]:
+            break
+    assert state(env)["per"]["82"]["fails"] == 1
+    assert 82 not in run(env, step=50)[0][0]
+    assert 82 in run(env, step=95)[0][0]
+    assert 82 not in run(env)[0][0]
