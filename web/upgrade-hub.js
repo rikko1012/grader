@@ -336,7 +336,7 @@ export function mount(C) {
     const esports=['cs2','lol','dota','valorant','cod'], sports=listedSports();
     const field=sports.filter(s=>!esports.includes(s)), arena=sports.filter(s=>esports.includes(s));
     const group=s=>sports.length<5||!field.length||!arena.length?'':s===field[0]?'<strong class="ns-group">Sports</strong>':s===arena[0]?'<strong class="ns-group ns-arena">Esports</strong>':'';
-    $('hub-sports').innerHTML=['all',...field,...arena].map(s=>group(s)+`<button type="button" data-hub="sport" data-id="${s}" aria-pressed="${H.sport===s}">${s==='all'?'All':SPORTS[s]}${read(s)?`<span>${tabCount(s)}</span>`:'<span class="h-n-wait" aria-hidden="true"></span>'}</button>`).join('');
+    $('hub-sports').innerHTML=['all',...arena,...field].map(s=>group(s)+`<button type="button" data-hub="sport" data-id="${s}" aria-pressed="${H.sport===s}">${s==='all'?'All':SPORTS[s]}${read(s)?`<span>${tabCount(s)}</span>`:'<span class="h-n-wait" aria-hidden="true"></span>'}</button>`).join('');
     /* ns-member-1: a strip wider than the screen scrolls sideways; keep the open tab fully in view (8 px clear of either edge).
        Existing sports can also exceed the available width. */
     {const st=$('hub-sports'),on=st.querySelector('[aria-pressed="true"]');if(on&&st.scrollWidth>st.clientWidth+1){const sr=st.getBoundingClientRect(),br=on.getBoundingClientRect();

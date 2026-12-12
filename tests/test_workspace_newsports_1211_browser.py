@@ -92,7 +92,7 @@ def test_new_sport_board_and_card_match_the_existing_sports(browser, env, ns, mo
         tabs = page.locator("#hub-sports").inner_text().upper()          # the redesign upper-cases tab labels
         assert "WNBA" in tabs and "VALORANT" in tabs and "MLB" not in tabs
         ids = tabs_clean(page)
-        assert ids.index("wnba") < ids.index("cs2") < ids.index("valorant")
+        assert ids.index("cs2") < ids.index("valorant") < ids.index("nba") < ids.index("wnba")
         table = page.locator("#hub-table").inner_text()
         assert "Jordan Avery-Holloway" in table and "Sam Reyes" in table
         assert "model estimate" in page.locator("#hub-table tr[data-record]").filter(has_text="Sam Reyes").first.inner_text().casefold()
