@@ -1102,6 +1102,7 @@ def _soccer_prizepicks(get_json, directory, started=None, clock=None):
     def read(lid, role):
         entry = per.setdefault(str(lid), {})
         prior = entry.copy()
+        entry.pop("rate_retry", None)
         entry["attempt_at"] = now_utc()
         entry.pop("retry_soon", None)                  # spent by this attempt
         roles[lid] = role
@@ -1183,6 +1184,9 @@ def _soccer_prizepicks(get_json, directory, started=None, clock=None):
             limited = isinstance(e, net.HttpError) and (e.status == 429 or getattr(e, "held", False)
                                                         or getattr(e, "not_before", None))
             entry["limited"] = bool(limited)
+            if (lid == 82 and isinstance(e, net.HttpError) and e.status == 429
+                    and entry["fails"] == 1 and entry.get("std") and not entry.get("died")):
+                entry["rate_retry"] = True
             # soccer-collapse-1201: a kept league tab gets the same one quick retry as tab 82 (never after a rate limit)
             if ((lid == 82 or (pp_recover_on() and lid in kept)) and entry["fails"] == 1 and not limited
                     and not entry.get("died")):
@@ -1317,6 +1321,12 @@ def _soccer_prizepicks(get_json, directory, started=None, clock=None):
     # the quick retry (retry_soon) only takes a slot a due league tab would have used this run - with fewer due tabs
     # than requests to spend, it would be an extra request, and tab 82 waits for its normal pace instead
     soon82 = due(82) and not due(82, soon=False) and len(due_tabs) >= int(credit + 1e-9)
+    # One normal credit after a first 429 on an established base feed.
+    # Without this, 170s after the failed refresh exceeds the 300s quote
+    # lifetime. Backoff/cool-off still call due(..., soon=False) directly.
+    if (pp_recover_on() and (per.get("82") or {}).get("rate_retry")
+            and (attempt_age(82) or 0) >= COOL_S):
+        soon82 = True
     picks = ([82] if due(82, soon=False) or soon82 else []) + due_tabs
     # boardfix-1130 keep-alive (owner 2026-11-25 "it keeps removing props off the board"; live 2026-11-30 20:39:57Z: tab 82 went
     # first once due while the EPL rows were 10 s from their 300 s - 42 rows to 1 for a minute, no 429). The level keeps

@@ -425,3 +425,17 @@ def test_cross_worker_pause_does_not_consume_attempt_or_timestamp(env, monkeypat
     assert not state(env)['per']['82'].get('attempt_at')
     assert not state(env)['per']['82'].get('fails')
     assert not state(env).get('recent_429')
+
+
+def test_main_feed_retry_after_rate_limit_uses_next_paid_slot_once(env):
+    run(env)
+    env["fail"][82]=429
+    for _ in range(8):
+        if 82 in run(env,step=42)[0][0]:
+            break
+    else:
+        pytest.fail("main feed never tried")
+    assert state(env)["per"]["82"]["fails"]==1
+    assert 82 not in run(env,step=50)[0][0]
+    assert 82 in run(env,step=95)[0][0]
+    assert 82 not in run(env)[0][0]
