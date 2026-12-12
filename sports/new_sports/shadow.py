@@ -714,7 +714,7 @@ def run(root, *, now=None, env=None, max_offers=MAX_OFFERS, max_settle=MAX_SETTL
     except (OSError, sqlite3.Error, StorageCorrupt):
         pass
     if feedback and not stop and report["status"] != "storage_corrupt":
-        from gradecore import settled_feedback
+        from forecast_feedback import settled_feedback
         from .member import _policy
         report["feedback"] = settled_feedback.batch(root, feedback, now=at_iso if supplied else None, policy_fn=_policy)
     _append_report(root, report)

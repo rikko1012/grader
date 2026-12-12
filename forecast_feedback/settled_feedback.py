@@ -94,7 +94,7 @@ def _predict(db, f, side, grade, p, at):
     calibrated = min(1., max(0., p + sum(gaps)/(50+len(gaps))))
     db.execute('INSERT INTO trials VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,NULL,NULL,NULL)',
                (k, group, event, source, at, start, side, grade, line, base, p, candidate, calibrated, len(games)))
-    if f['sport'] == 'dota':
+    if f['sport'] in ('dota', 'soccer', 'tennis'):
         db.execute('INSERT INTO follow VALUES(?,?,?,0)', (k, f['id'], start))
     return True
 
