@@ -766,3 +766,15 @@ print(json.dumps(bad))
                          cwd=str(Path(__file__).resolve().parents[2]))
     assert out.returncode == 0, out.stderr[-2000:]
     assert json.loads(out.stdout.strip().splitlines()[-1]) == []
+
+def test_workload_stays_with_exact_map_and_mode():
+    base = {"event_id": "match", "used_for": ["rate"], "start": "2026-01-01"}
+    r = {"period": "maps1_2", "inputs": [
+        dict(base, scope="map2", value=7, mode="Search & Destroy", exposure=11),
+        dict(base, scope="map1", value=20, mode="Hardpoint", exposure=9)],
+        "prior": [{"mode": "Hardpoint", "exposure_field": "minutes"},
+                  {"mode": "Search & Destroy", "exposure_field": "rounds"}]}
+    games, _ = member.history_of(r, 24.5)
+    assert games[0]["value"] == 27
+    assert [(s["position"], s["volume"], s["unit"]) for s in games[0]["splits"]] == [
+        (1, 9, "minutes"), (2, 11, "rounds")]

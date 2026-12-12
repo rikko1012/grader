@@ -328,6 +328,15 @@ def history_of(r, line):
         return [], {}
     rows = [i for i in (r.get("inputs") or []) if isinstance(i, dict) and "rate" in (i.get("used_for") or ())
             and _num(i.get("value"))]
+    def detail(i):
+        # Use only the receipt's original units. Never pool different modes or denominators.
+        fields = {p.get("exposure_field") for p in r.get("prior") or []
+                  if isinstance(p, dict) and p.get("mode") == i.get("mode")}
+        x = i.get("exposure")
+        if len(fields) != 1 or not _num(x) or x <= 0:
+            return {}
+        return {"volume": x, "unit": fields.pop(), "mode": i.get("mode")}
+
     games = []
     if scoped is None:
         seen = set()
@@ -335,7 +344,7 @@ def history_of(r, line):
             if i.get("event_id") in seen:
                 continue
             seen.add(i.get("event_id"))
-            games.append({"event_id": i.get("event_id"), "start": i.get("start"), "value": i["value"]})
+            games.append({"event_id": i.get("event_id"), "start": i.get("start"), "value": i["value"], **detail(i)})
     else:
         by = {}
         for i in rows:
@@ -345,7 +354,8 @@ def history_of(r, line):
         for eid, maps in by.items():
             if all(p in maps for p in scoped):
                 games.append({"event_id": eid, "start": maps[scoped[0]].get("start"),
-                              "value": sum(maps[p]["value"] for p in scoped)})
+                              "value": sum(maps[p]["value"] for p in scoped),
+                          "splits": [{"position": p, "value": maps[p]["value"], **detail(maps[p])} for p in scoped]})
     games.sort(key=lambda g: str(g.get("start") or ""), reverse=True)
     games = games[:HISTORY_MAX]
 

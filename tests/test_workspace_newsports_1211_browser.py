@@ -91,7 +91,8 @@ def test_new_sport_board_and_card_match_the_existing_sports(browser, env, ns, mo
     try:
         tabs = page.locator("#hub-sports").inner_text().upper()          # the redesign upper-cases tab labels
         assert "WNBA" in tabs and "VALORANT" in tabs and "MLB" not in tabs
-        tabs_clean(page)
+        ids = tabs_clean(page)
+        assert ids.index("wnba") < ids.index("cs2") < ids.index("valorant")
         table = page.locator("#hub-table").inner_text()
         assert "Jordan Avery-Holloway" in table and "Sam Reyes" in table
         assert "model estimate" in page.locator("#hub-table tr[data-record]").filter(has_text="Sam Reyes").first.inner_text().casefold()
@@ -102,6 +103,7 @@ def test_new_sport_board_and_card_match_the_existing_sports(browser, env, ns, mo
         page.locator("#hub-card-title").wait_for(timeout=10000)
         page.wait_for_function("!document.querySelector('#hub-card .h-detail-loading')||!/Loading/.test(document.querySelector('#hub-card .h-detail-loading').textContent)", timeout=10000)
         card = clean(page.locator("#hub-card").inner_text())
+        assert "wnba rotation" in card.casefold()
         assert "points" in card.casefold() and not BAD.search(card), card[:400]
         no_h_scroll(page)
         shot(page, f"ns-card-wnba-{size['width']}")
@@ -207,6 +209,7 @@ def test_share_link_to_a_new_sport_prop(browser, env, ns, monkeypatch, tmp_path,
         page.locator("#hub-card-title").wait_for(timeout=20000)
         assert "jordan avery-holloway" in page.locator("#hub-card-title").inner_text().casefold()
         card = clean(page.locator("#hub-card").inner_text())
+        assert "wnba rotation" in card.casefold()
         assert "points" in card.casefold() and not BAD.search(card), card[:400]
         shot(page, f"ns-share-on-{size['width']}")
         btn = page.locator('#hub-card [data-hub="copy-link"]')

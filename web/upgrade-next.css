@@ -963,7 +963,8 @@ html[data-ui=next] #u-hub .h-card .h-tile .h-dota-avg{font-size:11px}
    label + 8 px each side; while they fit the segments stay equal (the five-sport strip looks as before), otherwise the strip scrolls
    sideways (no scrollbar drawn) and the board scrolls the open segment into view. Existing sports can also overflow on narrow screens. */
 @media(max-width:1100px){
- html[data-ui=next] #u-hub .h-toolbar .h-sports:has(>button:nth-child(6)){grid-auto-columns:minmax(max-content,1fr);overflow-x:auto;overflow-y:hidden;scrollbar-width:none;overscroll-behavior-x:contain}
- html[data-ui=next] #u-hub .h-toolbar .h-sports:has(>button:nth-child(6))::-webkit-scrollbar{display:none}
- html[data-ui=next] #u-hub .h-toolbar .h-sports:has(>button:nth-child(6)) button{padding:4px 8px;overflow:visible}
+ html[data-ui=next] #u-hub .h-toolbar .h-sports:has(>button:nth-of-type(6)){grid-auto-columns:minmax(max-content,1fr);overflow-x:auto;overflow-y:hidden;scrollbar-width:none;overscroll-behavior-x:contain}
+ html[data-ui=next] #u-hub .h-toolbar .h-sports:has(>button:nth-of-type(6))::-webkit-scrollbar{display:none}
+ html[data-ui=next] #u-hub .h-toolbar .h-sports:has(>button:nth-of-type(6)) button{padding:4px 8px;overflow:visible}
 }
+html[data-ui=next] #u-hub .h-toolbar #hub-sports.h-sports:has(>button:nth-of-type(6)){overflow-x:auto;flex-wrap:nowrap} html[data-ui=next] #u-hub .h-toolbar #hub-sports.h-sports:has(>button:nth-of-type(6))>button{flex:none!important;min-width:max-content!important;padding-inline:7px!important}

@@ -1657,3 +1657,15 @@ section.h-odds{min-width:0;margin:0 0 16px}
 #u-hub .h-batch-old>summary{min-height:44px;display:flex;align-items:center;flex-wrap:wrap;gap:4px 6px;cursor:pointer;padding:8px 12px;border:1px dashed var(--u-line,rgba(127,127,127,.4));border-radius:10px;color:var(--u-muted,inherit)}
 #u-hub .h-batch-old>summary b{color:var(--u-text,inherit)}
 #u-hub .h-batch-old[open]>summary{margin-bottom:10px}
+
+#hub-sports .ns-group{display:inline-flex;flex:none;align-items:center;align-self:center;font:700 11px/1.25 var(--sc-font,system-ui);letter-spacing:.09em;text-transform:uppercase;padding:6px 9px;margin-left:6px;border-left:2px solid #408aff}
+#hub-sports .ns-arena{border-color:#22bcaa}
+.ns-study{padding:18px;margin:0 0 16px;background:linear-gradient(115deg,rgba(65,133,255,.11),transparent 75%);border-block:1px solid rgba(128,148,184,.24);font-variant-numeric:tabular-nums}
+.ns-study h3{font-size:18px;letter-spacing:-.02em;margin:0 0 4px}
+.ns-study small{display:block;font-size:13px;line-height:1.5;color:var(--sc-muted,inherit)}
+.ns-rate{display:grid;grid-template-columns:minmax(0,1fr) minmax(54px,25%) auto;align-items:center;gap:12px;margin-top:14px;overflow-wrap:anywhere}
+.ns-rate>b{text-align:right;font-size:22px}
+.ns-bars{display:flex;height:36px;gap:2px;align-items:flex-end}
+.ns-bars i{background:#418dff;flex:1;max-width:20px;border-radius:2px 2px 0 0}
+.ns-bars i:last-child{background:#13af9c}
+#u-hub #hub-sports:has(.ns-group){overflow-x:auto;overscroll-behavior-x:contain}

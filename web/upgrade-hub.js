@@ -321,7 +321,10 @@ export function mount(C) {
     /* N13 (site audit 2026-11-06): a tab's count is the lines that tab lists, by the board's own rule (current lines only, the
        toolbar's search, platform and filters), so the open tab always equals the count over the list */
     const tabCount=s=>{const f=boardFilter(s);return boardSource().filter(r=>!C.started(r)&&!unavailableReason(r)&&matches(r,f)).length;};
-    $('hub-sports').innerHTML=['all',...allowed()].map(s=>`<button type="button" data-hub="sport" data-id="${s}" aria-pressed="${H.sport===s}">${s==='all'?'All':SPORTS[s]}${read(s)?`<span>${tabCount(s)}</span>`:'<span class="h-n-wait" aria-hidden="true"></span>'}</button>`).join('');
+    const esports=['cs2','lol','dota','valorant','cod'], sports=allowed();
+    const field=sports.filter(s=>!esports.includes(s)), arena=sports.filter(s=>esports.includes(s));
+    const group=s=>sports.length<5||!field.length||!arena.length?'':s===field[0]?'<strong class="ns-group">Sports</strong>':s===arena[0]?'<strong class="ns-group ns-arena">Esports</strong>':'';
+    $('hub-sports').innerHTML=['all',...field,...arena].map(s=>group(s)+`<button type="button" data-hub="sport" data-id="${s}" aria-pressed="${H.sport===s}">${s==='all'?'All':SPORTS[s]}${read(s)?`<span>${tabCount(s)}</span>`:'<span class="h-n-wait" aria-hidden="true"></span>'}</button>`).join('');
     /* ns-member-1: a strip wider than the screen scrolls sideways; keep the open tab fully in view (8 px clear of either edge).
        Existing sports can also exceed the available width. */
     {const st=$('hub-sports'),on=st.querySelector('[aria-pressed="true"]');if(on&&st.scrollWidth>st.clientWidth+1){const sr=st.getBoundingClientRect(),br=on.getBoundingClientRect();
@@ -1934,6 +1937,33 @@ export function mount(C) {
     }
     return out.join('');
   }
+  function workloadHtml(r,doc){
+    const titles={wnba:'WNBA rotation',cbb:'College rotation',nhl:'Ice time & shot load',mlb:'Plate opportunities',cfb:'Offensive volume',valorant:'Round production',cod:'Production by mode'};
+    const title=titles[r.sport];
+    if(!title||!Array.isArray(doc?.history?.series))return '';
+    const rows=doc.history.series.filter(g=>num(g.value)).slice(0,H.histN);
+    if(!rows.length)return '';
+    const units={min:['min',30],minutes:['min',r.sport==='nhl'?60:10],rounds:['rounds',12],shots_against:['shots faced',30],plate_appearances:['PA',4],batters_faced:['batters faced',18],pass_att:['passes',10],rush_att:['carries',10],game:['game',1]};
+    const buckets=new Map();
+    for(const g of rows)for(const z of g.splits||[g]){
+      const name=z.position?'Map '+z.position+(z.mode?' / '+z.mode:''):r.market.stat_label;
+      const id=JSON.stringify([name,z.unit]);
+      if(!buckets.has(id))buckets.set(id,{name,unit:z.unit,list:[]});
+      if(num(z.value))buckets.get(id).list.push(z);
+    }
+    const fmt=x=>x.toFixed(1), avg=a=>a.reduce((s,v)=>s+v,0)/a.length;
+    const parts=[...buckets.values()].filter(b=>b.list.length).map(({name,unit,list})=>{
+      const values=list.map(z=>z.value), high=Math.max(1,...values);
+      const bars=values.slice().reverse().map(v=>'<i style="height:'+Math.max(3,100*v/high)+'%" title="'+esc(v)+'"></i>').join('');
+      let note='';
+      if(units[unit]&&unit!=='game'&&list.every(z=>num(z.volume)&&z.volume>0)){
+        const [label,n]=units[unit], volume=avg(list.map(z=>z.volume));
+        note=fmt(volume)+' '+label+' avg &middot; '+fmt(avg(values)*n/volume)+' per '+n+' '+label;
+      }else note='Range '+Math.min(...values)+' &ndash; '+Math.max(...values);
+      return '<div class="ns-rate"><div><strong>'+esc(name)+'</strong><small>'+note+'</small></div><div class="ns-bars" aria-hidden="true">'+bars+'</div><b>'+fmt(avg(values))+'<small>avg</small></b></div>';
+    });
+    return '<section class="ns-study"><h3>'+title+'</h3><small>'+esc(r.market.stat_label)+' &middot; '+rows.length+' '+(rows[0].splits?'series':'games')+' &middot; latest at right</small>'+parts.join('')+'</section>';
+  }
   function overviewHtml(r) {
     const side=H.histSide, line=r.offer.line, doc=H.detailDoc, moves=C.movesOf?C.movesOf(doc):new Map();   /* SCOUT_LINE_MOVE_NOTES: a bumped past game says so under its row */
     const all=(doc?.history?.series||[]).filter(g=>num(g.value)), series=all.slice(0,H.histN);
@@ -2027,7 +2057,7 @@ export function mount(C) {
     if(H.detailState==='loading')return full+'<p class="h-detail-loading">Loading this player’s saved stats…</p>';
     /* r6-1204: a Dota card's Stats tab draws the same DLTV player data as Overview (dotaDataHtml: the year's games, shares, lanes,
        team early game; '' without player_data or on another sport, so those Stats tabs are unchanged) */
-    const body=PX().factors(r,doc)+dotaDataHtml(r,doc)+statsHtml(r,doc,all)+(r.sport==='cs2'?mapChancesHtml(doc?.map_chances):'');
+    const body=workloadHtml(r,doc)+PX().factors(r,doc)+dotaDataHtml(r,doc)+statsHtml(r,doc,all)+(r.sport==='cs2'?mapChancesHtml(doc?.map_chances):'');
     return full+(body||'<p class="h-detail-loading">No saved stats are on file for this player and market.</p>');
   }
   /* Ask: the Genie (SCOUT_GENIE) answers one question about this line from its own payload, every number checked by the server;
@@ -2073,7 +2103,7 @@ export function mount(C) {
   }
   function tabHtml(r) {
     const warn=H.detailState==='error'?`<p class="h-warning">This offer changed or research is unavailable. <button data-hub="detail-retry">Retry research</button> <button data-hub="refresh">Refresh board</button></p>`:'';
-    return warn+(H.cardTab==='lines'?linesHtml(r):H.cardTab==='stats'?statsTabHtml(r):H.cardTab==='ask'?askHtml(r):overviewHtml(r));
+    return warn+(H.cardTab==='lines'?linesHtml(r):H.cardTab==='stats'?statsTabHtml(r):H.cardTab==='ask'?askHtml(r):workloadHtml(r,H.detailDoc)+overviewHtml(r));
   }
   /* H2: the card's player-markets strip, one button per stat + period. It kept the LAST record of the card's own app per stat (Bovada's
      top alt rung, "Points 30.5" pressed on a Bovada 26.5 card). Now: the card's own line for its stat; for every other stat the main

@@ -253,6 +253,8 @@ def line_doc(srv, sport, book, rid):
     games = [{"date": str(g.get("start") or "")[:10], "value": g.get("value"), "opponent": "",
               "source": str(g.get("event_id") or "").split(":")[1] if str(g.get("event_id") or "").count(":") >= 2 else ""}
              for g in (h.get("games") or [])[:20] if _num(g.get("value"))]
+    for game, raw in zip(games, (g for g in (h.get("games") or [])[:20] if _num(g.get("value")))):
+        game.update({k: raw[k] for k in ("volume", "unit", "splits") if k in raw})
     unit = "series" if sport in ESPORTS else "games"
     context = [{"label": "History period", "value": period_label(row["offer"]["scope"]), "group": "Game log"},
                {"label": "Verified results", "value": len(games), "group": "Game log"},
