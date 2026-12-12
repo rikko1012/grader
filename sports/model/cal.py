@@ -526,52 +526,83 @@ def _offer_id(rid, platform):
     return re.sub(r":r\d+:[0-9a-f]+$", "", x)
 
 
-def rows_from_learning(lcon, icon=None):
-    """A8 3: settled sm-1 target-board props + the market chance at the same offer and forecast_at (A8 1)."""
-    q = ("SELECT forecast_id, model_version, league, stat, event_id, platform, line, p_over, p_under, p_push, status, "
-         "value, forecast_at, settled_at FROM scorecard WHERE superseded = 0")
-    sm, probs = [], {}
+SCORECARD_Q = ("SELECT forecast_id, model_version, league, stat, event_id, platform, line, p_over, p_under, p_push, status, "
+               "value, forecast_at, settled_at FROM scorecard WHERE superseded = 0")
+
+
+def market_probs(lcon, q, wanted, fid_col=0, mv_col=1, po_col=7, pu_col=8):
+    """{forecast_id: (model_version, p_over, p_under)} of the non-sm-1 scorecard rows among `wanted` - the same entries
+    (the last row read with both chances wins) as keeping every non-sm-1 row, read in the same scan `q`."""
+    probs = {}
+    if not wanted:
+        return probs
     for r in lcon.execute(q):
+        fid, mv = r[fid_col], r[mv_col]
+        if mv != "sm-1" and fid in wanted and r[po_col] is not None and r[pu_col] is not None:
+            probs[fid] = (mv, r[po_col], r[pu_col])
+    return probs
+
+
+def rows_from_learning(lcon, icon=None, league=None):
+    """A8 3: settled sm-1 target-board props + the market chance at the same offer and forecast_at (A8 1).
+    league: only that league's rows - the same rows, in the same order, as filtering the full result.
+
+    gd-mem-1211 (memory, same rows): the last pre-start forecast per (event, platform, offer, stat, line) is chosen
+    first, from the scorecard values and the forecast's offer id alone; the market chance is then read for the chosen
+    forecasts only, and only the market rows they need are kept. Before, every settled sm-1 revision and every non-sm-1
+    scorecard row stayed in memory until the end (the grades-daily job was killed at its 540 MB cap on 2026-12-11)."""
+    last = {}
+    for r in lcon.execute(SCORECARD_Q):
         fid, mv, lg, st, ev, plat, line, po, pu, pp, status, value, fat, sat = r
         if mv != "sm-1":
-            if po is not None and pu is not None:
-                probs[fid] = (mv, po, pu)
             continue
         if plat not in ("prizepicks", "underdog") or value is None or status not in ("win", "loss") \
                 or float(value) == float(line) or po is None or pu is None:
             continue
-        sm.append({"fid": fid, "league": lg, "stat": st, "event": ev, "platform": plat, "line": float(line),
-                   "po": po, "pu": pu, "pp": pp or 0.0, "hit": 1.0 if float(value) > float(line) else 0.0,
-                   "forecast_at": fat, "settled_at": sat})
-    last = {}
-    for r in sm:
         rid = None
-        pm = None
         if icon is not None:
-            x = icon.execute("SELECT offer_record_id FROM inputs WHERE forecast_id = ?", (r["fid"],)).fetchone()
+            x = icon.execute("SELECT offer_record_id FROM inputs WHERE forecast_id = ?", (fid,)).fetchone()
             rid = x[0] if x else None
-            if rid:
-                ls = []
-                mc = None
-                for mfid, mmv in icon.execute("SELECT forecast_id, model_version FROM inputs WHERE offer_record_id = ? "
-                                              "AND forecast_at = ?", (rid, r["forecast_at"])):
-                    pr = probs.get(mfid)
-                    if pr is None:
-                        continue
-                    c = cond_over(pr[1], pr[2])
-                    if c is None:
-                        continue
-                    if mmv.startswith("mkt-"):
-                        ls.append(_logit(c))
-                    elif mmv == "mc-1":
-                        mc = c
-                pm = _sig(sum(ls) / len(ls)) if ls else mc
+        key = (ev, plat, _offer_id(rid, plat) if rid else fid, st, float(line))
+        cur = last.get(key)
+        if cur is None or fat > cur[0][12]:
+            last[key] = (tuple(r), rid)
+    chosen = [w for w in last.values() if league is None or w[0][2] == league]
+    del last
+    peers = {}                                          # (offer id, forecast_at) -> [(forecast_id, model_version)]
+    if icon is not None:
+        for t, rid in chosen:
+            if rid and (rid, t[12]) not in peers:
+                peers[(rid, t[12])] = [tuple(m) for m in icon.execute(
+                    "SELECT forecast_id, model_version FROM inputs WHERE offer_record_id = ? AND forecast_at = ?",
+                    (rid, t[12]))]
+    probs = market_probs(lcon, SCORECARD_Q, {m[0] for ms in peers.values() for m in ms})
+    out = []
+    for t, rid in chosen:
+        fid, mv, lg, st, ev, plat, line, po, pu, pp, status, value, fat, sat = t
+        r = {"fid": fid, "league": lg, "stat": st, "event": ev, "platform": plat, "line": float(line),
+             "po": po, "pu": pu, "pp": pp or 0.0, "hit": 1.0 if float(value) > float(line) else 0.0,
+             "forecast_at": fat, "settled_at": sat}
+        pm = None
+        if icon is not None and rid:
+            ls = []
+            mc = None
+            for mfid, mmv in peers[(rid, fat)]:
+                pr = probs.get(mfid)
+                if pr is None:
+                    continue
+                c = cond_over(pr[1], pr[2])
+                if c is None:
+                    continue
+                if mmv.startswith("mkt-"):
+                    ls.append(_logit(c))
+                elif mmv == "mc-1":
+                    mc = c
+            pm = _sig(sum(ls) / len(ls)) if ls else mc
         r["pm"] = pm
         r["ps"] = cond_over(r["po"], r["pu"])
-        key = (r["event"], r["platform"], _offer_id(rid, r["platform"]) if rid else r["fid"], r["stat"], r["line"])
-        if key not in last or r["forecast_at"] > last[key]["forecast_at"]:
-            last[key] = r
-    return sorted(last.values(), key=lambda r: r["forecast_at"])
+        out.append(r)
+    return sorted(out, key=lambda r: r["forecast_at"])
 
 
 def run_eval(rows):

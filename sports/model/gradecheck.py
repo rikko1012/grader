@@ -82,12 +82,14 @@ def load_rows(lcon, icon=None, scon=None, league=None, days=None, now=None):
     if days:
         cutoff = (_ts(now) if now else datetime.now(timezone.utc)) - timedelta(days=float(days))
         cutoff = cutoff.strftime("%Y-%m-%dT%H:%M:%SZ")
-    sm, probs, n_read = [], {}, 0
+    # gd-mem-1211 (memory, same rows): the last pre-start forecast per key is chosen first, from the scorecard values and
+    # the forecast's offer id alone; its saved inputs and market chance are then read for the chosen forecasts only, and
+    # only the market rows they need are kept. Before, every sm-1 revision (with its inputs) and every non-sm-1 scorecard
+    # row stayed in memory until the end - the grades-daily job was killed at its 540 MB cap on 2026-12-11.
+    last, n_read, n_sm = {}, 0, 0
     for r in lcon.execute(q):
         n_read += 1
         if r["model_version"] != "sm-1":
-            if r["p_over"] is not None and r["p_under"] is not None:
-                probs[r["forecast_id"]] = (r["model_version"], r["p_over"], r["p_under"])
             continue
         if league and r["league"] != league:
             continue
@@ -95,18 +97,40 @@ def load_rows(lcon, icon=None, scon=None, league=None, days=None, now=None):
             continue
         if cutoff and (r["forecast_at"] or "") < cutoff:
             continue
-        sm.append({"fid": r["forecast_id"], "league": r["league"], "stat": r["stat"], "event": r["event_id"],
-                   "platform": r["platform"], "line": float(r["line"]), "po": float(r["p_over"]),
-                   "pu": float(r["p_under"]), "pp": float(r["p_push"] or 0.0), "status": r["status"],
-                   "value": r["value"], "chosen": r["side"], "forecast_at": r["forecast_at"],
-                   "settled_at": r["settled_at"]})
-    meta = {"scorecard_rows_read": n_read, "sm1_rows": len(sm), "inputs": icon is not None, "store": scon is not None}
-    last = {}
-    for r in sm:
+        n_sm += 1
+        rid, has_x = None, False
+        if icon is not None:
+            x = icon.execute("SELECT offer_record_id FROM inputs WHERE forecast_id = ?", (r["forecast_id"],)).fetchone()
+            if x:
+                rid, has_x = x["offer_record_id"], True
+        key = (r["event_id"], r["platform"], cal._offer_id(rid, r["platform"]) if rid else r["forecast_id"], r["stat"],
+               float(r["line"]))
+        cur = last.get(key)
+        if cur is None or r["forecast_at"] > cur[0]["forecast_at"]:
+            last[key] = (r, rid, has_x)
+    meta = {"scorecard_rows_read": n_read, "sm1_rows": n_sm, "inputs": icon is not None, "store": scon is not None}
+    chosen = list(last.values())
+    del last
+    peers = {}                                          # (offer id, forecast_at) -> [(forecast_id, model_version)]
+    for s, rid, has_x in chosen:
+        k = (rid, s["forecast_at"])
+        if has_x and k not in peers:
+            peers[k] = [(m["forecast_id"], m["model_version"]) for m in icon.execute(
+                "SELECT forecast_id, model_version FROM inputs WHERE offer_record_id = ? AND forecast_at = ?", k)]
+    probs = cal.market_probs(lcon, q, {m[0] for ms in peers.values() for m in ms}, "forecast_id", "model_version",
+                             "p_over", "p_under")
+    out = []
+    for s, _rid, has_x in chosen:
+        r = {"fid": s["forecast_id"], "league": s["league"], "stat": s["stat"], "event": s["event_id"],
+             "platform": s["platform"], "line": float(s["line"]), "po": float(s["p_over"]),
+             "pu": float(s["p_under"]), "pp": float(s["p_push"] or 0.0), "status": s["status"],
+             "value": s["value"], "chosen": s["side"], "forecast_at": s["forecast_at"],
+             "settled_at": s["settled_at"]}
+        out.append(r)
         rid = None
         if icon is not None:
             x = icon.execute("SELECT offer_record_id, artifact_sha, row_json, pmf_lo, pmf_json FROM inputs WHERE "
-                             "forecast_id = ?", (r["fid"],)).fetchone()
+                             "forecast_id = ?", (r["fid"],)).fetchone() if has_x else None
             if x:
                 rid = x["offer_record_id"]
                 r["sha"] = x["artifact_sha"]
@@ -131,17 +155,16 @@ def load_rows(lcon, icon=None, scon=None, league=None, days=None, now=None):
                     except (ValueError, TypeError):
                         pass
                 ls, mc = [], None
-                for m in icon.execute("SELECT forecast_id, model_version FROM inputs WHERE offer_record_id = ? AND "
-                                      "forecast_at = ?", (rid, r["forecast_at"])):
-                    pr = probs.get(m["forecast_id"])
+                for m_fid, m_mv in peers[(rid, r["forecast_at"])]:
+                    pr = probs.get(m_fid)
                     if pr is None:
                         continue
                     c = cal.cond_over(pr[1], pr[2])
                     if c is None:
                         continue
-                    if m["model_version"].startswith("mkt-"):
+                    if m_mv.startswith("mkt-"):
                         ls.append(cal._logit(c))
-                    elif m["model_version"] == "mc-1":
+                    elif m_mv == "mc-1":
                         mc = c
                 if ls:
                     pm = cal._sig(sum(ls) / len(ls))
@@ -150,10 +173,8 @@ def load_rows(lcon, icon=None, scon=None, league=None, days=None, now=None):
                     r["pm"], r["n_src"] = mc, 1
         r["rid"] = rid
         r["ps"] = cal.cond_over(r["po"], r["pu"])
-        key = (r["event"], r["platform"], cal._offer_id(rid, r["platform"]) if rid else r["fid"], r["stat"], r["line"])
-        if key not in last or r["forecast_at"] > last[key]["forecast_at"]:
-            last[key] = r
-    rows = sorted(last.values(), key=lambda r: r["forecast_at"])
+    del chosen, peers, probs
+    rows = sorted(out, key=lambda r: r["forecast_at"])
     if scon is not None:
         _attach_store(scon, rows, meta)
     return rows, meta
@@ -666,7 +687,7 @@ def _containment(league):
 def cal_mi_compact(lcon, icon, league):
     """cal-mi-1 walk-forward with A8a (cal.run_eval, unchanged) - compact per market."""
     try:
-        rows = [r for r in cal.rows_from_learning(lcon, icon) if r["league"] == league]
+        rows = cal.rows_from_learning(lcon, icon, league=league)     # = the full result filtered to the league
         rep = cal.run_eval(rows)
     except Exception as e:                              # noqa: BLE001
         return {"error": f"{type(e).__name__}: {str(e)[:120]}"}
@@ -737,6 +758,7 @@ def run(learning, inputs=None, store_path=None, history=None, games=None, league
             rep = league_report(rows, lg, cal_info)
             rep["meta"] = meta
             out["leagues"][lg] = rep
+            rows = cal_q = None                         # gd-mem-1211: one league's scored rows in memory at a time
     finally:
         for c in (lcon, icon, scon, hcon):
             if c is not None:

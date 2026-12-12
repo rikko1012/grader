@@ -594,6 +594,10 @@ def default_jobs():
         # its steps. Reads learning.db / forecasts.db / canonical.db read-only; writes only model/*.json.
         # measured (synthetic, both leagues): 3.5k settled props 6.5 s / 72 MB, 10k props over 12 days 131 s / 96 MB;
         # the walk-forward refits once per game-day, so time grows ~ days^2 - one hour of headroom, once a day
+        # gd-mem-1211: killed at 541-551 MB (cap 540) on every run 2026-12-11 (~58k settled props): the loaders kept every
+        # sm-1 revision + every market scorecard row until the end. They now keep the chosen forecast per prop only
+        # (same outputs, tests/test_grades_daily_mem_1211.py). Synthetic production scale (60.3k props x 3 revisions,
+        # 482k scorecard rows): whole run 477 -> 234 MB peak, gradecheck 472 -> 230, cal fit 322 -> 202; cap unchanged
         "grades-daily": dict(argv=_py("-m", "sports.model.daily", "run"), every_s=1800, timeout_s=3600,
                              flag="SPORTS_INGEST", cap_mb=300, cls=HEAVY, prio=6, locks=("model-daily",)),
         # forward forecasts, INFERENCE ONLY (sports/model/fwd.py): frozen hash-verified artifacts, no fit / learn /
