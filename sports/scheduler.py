@@ -399,6 +399,25 @@ ARCHIVE_STARVE_S = 1800.0
 
 BOOKS_CAP_MB = 60                   # Starter cap of the books job (x cap_scale); see the books row in sports/RUNBOOK.md
 
+# ns-shadow-sched-1212 (live 2026-12-12 ~02:00-04:30Z, sports admin/ops): new-sports-shadow (LIGHT, prio 8, every 300 s) had
+# 0 starts in 25-100 min after a restart, deferred 'budget' 5,285 ticks (9,838 before an earlier restart). Its Starter cap
+# 320 x cap_scale 1.8 reserved 576 MB, so it fitted only while the other declared caps were <= 624 MB of the 1,200 MB
+# budget - never beside the NBA board build (640) or model-forward (850); live the declared total was 716-1,296 MB.
+# Its first two live runs (03:58-04:30Z, ops sampler cs2_scout_ops/logs/shadow_sampler_1212.jsonl) ran 96.7 / 46.6 s and
+# PEAKED at 345.0 / 341.1 MB (exit 0): the child's own guard (shadow.MAX_RSS_MB 280) does NOT bound it - one forecast
+# loads a whole sport's population between two guard checks. So the reservation is set from the MEASURED peak, not the
+# guard: NS_SHADOW_CAP_MB = 400 = 345 + 55 MB (16%), UNSCALED (spec key cap_fixed_mb - the same on every plan: the
+# child's memory does not grow with the plan). SPORTS_JOB_<NAME>_CAP_MB may only raise it (floored at cap_fixed_mb), so
+# no override can put the kill under a measured run. Raise it if a live run's last_peak_rss_mb nears 400 (over_cap > 0).
+# Only the reservation changes: _fit_gate, the budget, every other job's cap / order and the starve path are untouched.
+# Rollback: SPORTS_JOB_NEW_SPORTS_SHADOW_CAP_MB=576 (the old reservation).
+# Replay (sports/tests/test_ns_shadow_sched_1212.py: the live 2026-12-12 table, shadow 96.7 s, 90 min, 16 seeds): shadow
+# 1-4 (mean 2.6) -> 4-6 (mean 5.1) starts - at the owner's bar of 4, not far above it; see that file for the gaps.
+# Tried and NOT shipped: making the shadow leave a waiting member-urgent job its memory (_may_pass / due board builds) -
+# the board builds are due almost always, so it fell back to 0-3 starts per 90 min, and a starved shadow then held settle
+# back (6 h: settle longest gap 52 -> 67-80 min).
+NS_SHADOW_CAP_MB = 400
+
 
 def books_job_on(env=None):
     """SPORTS_BOOKS_JOB (default on): the books' own feeds run as the light "books" job, not inside ingest-<league>."""
@@ -735,11 +754,13 @@ def default_jobs():
     # RSS guard 280 MB; stores 512 / 256 / 128 MB, 'archive_required' at 90%). Peak 241 MB measured with a 54.6k-row
     # (synthetic) population, one sport's population held at a time; settlement ~32 MB over a 483 MB receipt store.
     # Reads history.db read-only, so it takes no history lock.
+    # ns-shadow-sched-1212: an explicit, unscaled cap from its measured live peak (NS_SHADOW_CAP_MB, cap_fixed_mb below).
     if os.environ.get("SCOUT_NEW_SPORTS_SHADOW", "0") == "1":
         J["new-sports-shadow"] = dict(
             argv=_py("-m", "sports.new_sports.shadow"), every_s=300,
-            timeout_s=180, flag="SCOUT_NEW_SPORTS_SHADOW", cap_mb=320,
-            cls=LIGHT, prio=8, locks=("new-sports-shadow",), fail_wait_max_s=300)
+            timeout_s=180, flag="SCOUT_NEW_SPORTS_SHADOW", cap_mb=NS_SHADOW_CAP_MB,
+            cls=LIGHT, prio=8, locks=("new-sports-shadow",), fail_wait_max_s=300,
+            cap_fixed_mb=NS_SHADOW_CAP_MB)
     # ns-src-archive-1: lossless rotation of the new-seven SOURCE stores (history.db / pregame.db) into verified,
     # immutable segments (sports/new_sports/source_archive.py). Default OFF; the child also refuses unless
     # SCOUT_NEW_SPORTS_SOURCE_ARCHIVE=1. Rotates a store only at >= 80% of its cap (or when a writer hit the cap), at most
@@ -763,7 +784,9 @@ def default_jobs():
     scale, two = cap_scale(), max_heavy() >= 2
     for name, spec in J.items():
         key = "SPORTS_JOB_" + name.upper().replace("-", "_")
-        spec["cap_mb"] = int(round(spec["cap_mb"] * scale))
+        fixed = spec.get("cap_fixed_mb")
+        # ns-shadow-sched-1212: a cap set from a measured peak (cap_fixed_mb) is the same on every plan, not x cap_scale
+        spec["cap_mb"] = int(fixed) if fixed else int(round(spec["cap_mb"] * scale))
         if two and spec.get("collector"):               # a collector may run beside the OTHER league's board build
             spec["cls"] = HEAVY
             if launch:                                  # sched-launch-1210: see LAUNCH_* above
@@ -787,6 +810,8 @@ def default_jobs():
             if name in ("soccer-quotes", "tennis-quotes"):
                 spec["every_s"] = max(30.0, spec["every_s"])   # never a PrizePicks run more often than every 30 s
         spec["cap_mb"] = _env_num(key + "_CAP_MB", spec["cap_mb"], int)
+        if fixed:                                       # an override may raise it, never put the kill under a measured run
+            spec["cap_mb"] = max(spec["cap_mb"], int(fixed))
         if spec["cls"] == EXCLUSIVE:
             spec["cap_mb"] = max(spec["cap_mb"], 1)
     return J
