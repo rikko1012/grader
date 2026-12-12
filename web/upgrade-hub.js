@@ -924,7 +924,7 @@ export function mount(C) {
       <td class="h-c-scout">${scoutCell(r)}</td>
       <td class="h-c-hits">${stripHtml(r)}</td>${H.showEdge?`<td class="h-c-edge h-number">${edgeCell(r)}${belowChip(r)}${MXC()?booksLine(r):''}</td>`:''}${MXC()?`<td class="h-c-medge h-number${mxValue(r)==null?' is-empty':''}">${mxCell(r)}</td>`:''}
       <td class="h-c-compare">${g?linesCell(g):compareCell(r)}</td>
-      <td class="h-c-add">${notOffered(r)?(offeredAlt(r)?altBtn(r,'h-add h-add-alt',true):`<button class="h-add h-add-info" data-hub="add" data-id="${k}" aria-label="Open ${name}'s research. ${esc(notOfferedWhy(r))}" title="${esc(notOfferedWhy(r))}">Info</button>`):C.oneSided(r)&&!r.extra?`<button class="h-add h-add-info" data-hub="add" data-id="${k}" aria-label="Open ${name}'s research. ${esc(C.oneSidedNote(r))}" title="${esc(C.oneSidedNote(r))}">Info</button>`:r.extra?`<button class="h-add h-add-info" data-hub="add" data-id="${k}" aria-label="Open ${name}'s research for the ${esc(r.offer.platform_label)} line" title="Research for this line. View only: slips are PrizePicks or Underdog entries">Info</button>`:`<button class="h-add${on?' is-on':choose?' selected':''}" data-hub="add" data-id="${k}" aria-label="${add[1]}" ${unavailable?'disabled':''}>${add[0]}</button>`}</td></tr>`;
+      <td class="h-c-add">${R.me.features?.new_sports?.[r.sport]&&r.research_only&&!r.slip_ok?`<button class="h-add h-add-info" data-hub="add" data-id="${k}" aria-label="Open ${name}'s research" title="View only">Info</button>`:notOffered(r)?(offeredAlt(r)?altBtn(r,'h-add h-add-alt',true):`<button class="h-add h-add-info" data-hub="add" data-id="${k}" aria-label="Open ${name}'s research. ${esc(notOfferedWhy(r))}" title="${esc(notOfferedWhy(r))}">Info</button>`):C.oneSided(r)&&!r.extra?`<button class="h-add h-add-info" data-hub="add" data-id="${k}" aria-label="Open ${name}'s research. ${esc(C.oneSidedNote(r))}" title="${esc(C.oneSidedNote(r))}">Info</button>`:r.extra?`<button class="h-add h-add-info" data-hub="add" data-id="${k}" aria-label="Open ${name}'s research for the ${esc(r.offer.platform_label)} line" title="Research for this line. View only: slips are PrizePicks or Underdog entries">Info</button>`:`<button class="h-add${on?' is-on':choose?' selected':''}" data-hub="add" data-id="${k}" aria-label="${add[1]}" ${unavailable?'disabled':''}>${add[0]}</button>`}</td></tr>`;
   }
   /* UI_NEXT: the row's Lines cell. One line = the app's name; more = a button that opens the ladder under the row, with the number
      of lines and apps and, when a filter or search is on, how many of them it matched (a grouped row never hides a matched line). */
@@ -1389,22 +1389,15 @@ export function mount(C) {
   async function load(force=false, sports=visibleSports()) {
     if(H.loading){H.queued=[...new Set([...(H.queued||[]),...sports])];H.queuedForce=H.queuedForce||force;return;}
     H.loading=true; busyRefresh(true); paintBoard();
-    // On a cold All view, do not make every sport wait on the slowest upstream.
-    // Coalesce early responses and keep the normal final render authoritative.
+    // Keep tab geometry stable and distinguish a slow feed from an empty slate.
     const cold=H.sport==='all'&&!H.records.length&&sports.length>1;
-    let early=null, painted=false;
+    let checked=0;
     await Promise.allSettled(sports.map(async s=>{
-      const b=await C.loadBoard(s,force);
-      if(cold&&!painted&&!early&&!b?.error&&b?.recs?.size){
-        early=setTimeout(()=>{
-          painted=true;
-          if(H.sport!=='all'||H.section!=='board'||!isOpen())return;
-          H.records=allowed().flatMap(k=>[...R.boards[k].recs.values()]);
-          paintBoard();
-        },450);
+      await C.loadBoard(s,force);
+      if(cold&&H.sport==='all'&&H.section==='board'&&isOpen()){
+        $('hub-count').textContent='Checking boards · '+(++checked)+' of '+sports.length;
       }
     }));
-    clearTimeout(early);
     H.lastLoad=Date.now();sports.forEach(s=>{H.polledAt[s]=H.lastLoad;});
     H.records=allowed().flatMap(s=>[...R.boards[s].recs.values()]);
     const current=rec(H.detail),shown=H.detailDoc?.record;
@@ -1943,7 +1936,7 @@ export function mount(C) {
     const dot=x=>!graded?'':x.used?'<i class="h-why-dot is-used" title="Used in the grade"></i><span class="u-sr">Used in the grade: </span>':x.ctx?`<i class="h-why-dot" title="${esc(x.ctx)}" aria-hidden="true"></i>`:'<i class="h-why-dot" title="Not used in the grade"></i><span class="u-sr">Not used in the grade: </span>';
     const li=x=>`<li class="${x.dir>0?'is-for':x.dir<0?'is-against':''}${graded?'':' no-dot'}">${dot(x)}<span>${x.html}</span></li>`;
     const list=(cls,xs)=>`<ul class="h-why-list ${cls}">${xs.map(li).join('')}</ul>`;
-    const title=lean?`Why Grader leans ${sideWord(lean)} ${esc(r.offer.line)}`:`The numbers for ${Side} ${esc(r.offer.line)}`;
+    const title=lean&&(!R.me.features?.new_sports?.[r.sport]||r.scout.grade)?`Why Grader leans ${sideWord(lean)} ${esc(r.offer.line)}`:`The numbers for ${Side} ${esc(r.offer.line)}`;
     return `<section class="h-why" aria-labelledby="hub-why-title"><span class="h-eyebrow">Key insights</span><div class="h-sec-head"><h4 id="hub-why-title">${title}</h4></div>
       ${f.scout.length?list('h-why-scout',f.scout.slice(0,4)):''}${keyStatsHtml(r)}
       ${f.for.length?`<h5 class="h-why-sub h-why-for-head">${f.scout.length?'Other numbers that point':'What points'} to ${Side}</h5>${list('h-why-for',f.for.slice(0,5))}`:''}
@@ -3476,7 +3469,7 @@ export function mount(C) {
     // alert notices open the same card as the board
     research(id){const r=rec(id);if(!r)return C.say('This offer is no longer on the board. Refresh to see current lines.');if(H.section!=='board')section('board');openCard(id);},
     books(id){if(rec(id))openCard(id,'lines');},
-    add(id){const r=rec(id);if(!r)return;if(r.extra)return openCard(id,'overview');if(notOffered(r))return openCard(id,'overview');if(C.oneSided(r))return openCard(id,'overview');if(unavailableReason(r)||C.started(r))return C.say('This offer needs a fresh source check. Refresh the board.');if(C.onSlip(r))return revealSlip(r);if(!r.scout.side||!r.offer[r.scout.side]?.offered)return openCard(id,'overview');C.addLeg(r,r.scout.side);refreshSlip();},
+    add(id){const r=rec(id);if(!r)return;if(r.extra||(R.me.features?.new_sports?.[r.sport]&&r.research_only&&!r.slip_ok))return openCard(id,'overview');if(notOffered(r))return openCard(id,'overview');if(C.oneSided(r))return openCard(id,'overview');if(unavailableReason(r)||C.started(r))return C.say('This offer needs a fresh source check. Refresh the board.');if(C.onSlip(r))return revealSlip(r);if(!r.scout.side||!r.offer[r.scout.side]?.offered)return openCard(id,'overview');C.addLeg(r,r.scout.side);refreshSlip();},
     /* journey 2026-11-30: a link to this prop (player, market, period, book, line) that any member can open, through sign-in too */
     'copy-link'(id,btn){const r=rec(id);if(!r)return;
       const url=location.origin+'/?'+new URLSearchParams({sport:r.sport,player:r.player.key,stat:r.market.stat,period:r.market.period,book:r.offer.platform,line:String(r.offer.line)}).toString();
