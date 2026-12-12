@@ -195,7 +195,6 @@ def _bare_record(row, sport):
     def side(name):
         v = (o.get("sides") or {}).get(name)
         return {"offered": v is not None, "payout": (v or {}).get("multiplier"), "price": None}
-    zero = {"n": 0, "over": 0, "under": 0, "push": 0}
     return {"sport": sport,
             "key": "|".join([o["event_id"], o["player_id"], o["stat"], o["scope"], str(o["line"])]),
             "event": {"id": o["event_id"], "id_kind": "provider", "label": o.get("match") or " vs ".join(
@@ -216,7 +215,8 @@ def _bare_record(row, sport):
                       "model_version": None, "forecast_at": None,
                       "hold": {"short": short, "reason": reason},
                       "validation": {"kind": "no_forecast", "label": short, "detail": reason}},
-            "history": {"l5": dict(zero), "l10": dict(zero), "l20": dict(zero), "avg": None, "recent": None, "scope": o["scope"],
+            # no tallies (main's _tally(None)): this offer has no saved game log, never a "0 of 0"
+            "history": {"l5": None, "l10": None, "l20": None, "avg": None, "recent": None, "scope": o["scope"],
                         "scope_label": period_label(o["scope"])},
             "market_chance": None, "state": {"kind": "ok", "reason": None}, "research_only": True, "slip_ok": False}
 
