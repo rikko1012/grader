@@ -262,6 +262,21 @@ def book_name(name):
 TWO_STORE_GAP_S = 1800   # one tennis match listed by its tour store and its 125 / Challenger store (resolve)
 
 
+def kickoff_filter(matches):
+    """Shortlist once per kick-off, retaining the resolver's inclusive two-hour rule.
+
+    Only the offline soccer workers use it. Exact teams, sport, competition,
+    roster and unique-player checks still run on every candidate.
+    """
+    timed = [(parse_utc(m['start']), m) for m in matches if m.get('start')]
+
+    @lru_cache(maxsize=128)
+    def near(start):
+        when = parse_utc(start)
+        return [m for stamp, m in timed if abs((stamp - when).total_seconds()) <= 7200]
+    return near
+
+
 def resolve(offer, matches, links=None):
     """A single matching event AND player, otherwise abstain. No name-only join.
     links (sg-squads, soccer): squad-links.json - used only when the fixture's player list has no exact-name player
@@ -361,11 +376,12 @@ def offered_team_slate(catalogs, directory, with_tabs=False):
     if with_tabs:
         offers = list(offers) + tab_rows(directory)
     teams = {}
+    nearby_offers = kickoff_filter(offers)
     for matches in catalogs.values():
         for match in list(matches.values()):
-            if match.get('status') not in ('scheduled', 'in_progress'):
+            if match.get('status') not in ('scheduled', 'in_progress') or not match.get('start'):
                 continue
-            for offer in offers:
+            for offer in nearby_offers(match['start']):
                 for team in soccer_teams(offer, match):
                     key = f"{match['competition']}:{team['id']}"
                     teams.setdefault(key, {'competition':match['competition'], 'team':team['id'], 'matches':[]})['matches'].append(match)
@@ -1453,7 +1469,31 @@ _MISS = object()
 _RESEARCH_READERS = {}  # bounded, read-only, worker-run lifetime; never used by member requests
 
 
+# One soccer player at a time, only in the offline research worker. A
+# StatObservation's source_key includes event, player, scope AND stat, so
+# filtering its current revisions after the query is equivalent only when
+# every row for this player fits. Otherwise retain the per-stat queries.
+_PLAYER_ROWS = {}
+
+
+def research_stats(path, signature, player, before):
+    _PLAYER_ROWS.clear()
+    con, owned = _history_reader(path, signature)
+    try:
+        rows = store._latest_rows(con, 'stat', 'player_id=?', [player], before, 2000)
+        by_stat = {}
+        for row in rows:
+            by_stat.setdefault(row['stat'], []).append(row)
+        if not owned and len(rows) < 2000:
+            _PLAYER_ROWS[path, signature, player, before] = by_stat
+        return sorted(by_stat)
+    finally:
+        if owned:
+            con.close()
+
+
 def close_research_readers():
+    _PLAYER_ROWS.clear()
     for con in _RESEARCH_READERS.values():
         con.close()
     _RESEARCH_READERS.clear()
@@ -1549,7 +1589,9 @@ def _history(path, signature, player, stat, scope, before, limit=20):
     con, owned = _history_reader(path, signature)
     try:
         # Bound the read by this player's stat, never all forecasts / all sports.
-        rows = store._latest_rows(con, 'stat', 'player_id=? AND stat=?', [player,stat], before, 2000)
+        batch = _PLAYER_ROWS.get((path, signature, player, before)) if _EVENTS_ON[0] else None
+        rows = (batch.get(stat, ()) if batch is not None else
+                store._latest_rows(con, 'stat', 'player_id=? AND stat=?', [player, stat], before, 2000))
         by_event = {}
         for row in rows:
             obs = store._rec(row)

@@ -69,7 +69,8 @@ def lookup(links, competition, team_id, name):
 def _board_offers(directory):
     try:
         path = Path(directory) / 'board.json'
-        if path.stat().st_size > 3_000_000:
+        from .expansion_board import board_limit
+        if path.stat().st_size > board_limit('soccer'):
             return []
         return json.loads(path.read_text(encoding='utf-8')).get('offers') or []
     except (OSError, ValueError, AttributeError):
@@ -81,12 +82,14 @@ def unresolved(directory, matches):
     (one fixture, one own team) but whom the resolver cannot link. Unique per key, by kick-off."""
     from . import expansion_history as history
     out, seen = [], set()
+    near = history.kickoff_filter(matches)
     for offer in sorted(_board_offers(directory), key=lambda o: o.get('start') or ''):
         if offer.get('sport') != 'soccer' or not offer.get('player'):
             continue
-        if history.resolve(offer, matches) is not None:
+        candidates = near(offer['start'])
+        if history.resolve(offer, candidates) is not None:
             continue
-        fixtures = [(m, history.soccer_teams(offer, m)) for m in matches if m.get('competition')]
+        fixtures = [(m, history.soccer_teams(offer, m)) for m in candidates if m.get('competition')]
         fixtures = [(m, t) for m, t in fixtures if len(t) == 1]
         if len(fixtures) != 1:
             continue

@@ -760,7 +760,9 @@ def default_jobs():
             argv=_py("-m", "sports.new_sports.shadow"), every_s=300,
             timeout_s=180, flag="SCOUT_NEW_SPORTS_SHADOW", cap_mb=NS_SHADOW_CAP_MB,
             cls=LIGHT, prio=8, locks=("new-sports-shadow",), fail_wait_max_s=300,
-            cap_fixed_mb=NS_SHADOW_CAP_MB)
+            # Reserve a turn after two missed cycles. A busy board can
+            # otherwise postpone every forecast for an hour across restarts.
+            cap_fixed_mb=NS_SHADOW_CAP_MB, starve_after_s=600)
     # ns-src-archive-1: lossless rotation of the new-seven SOURCE stores (history.db / pregame.db) into verified,
     # immutable segments (sports/new_sports/source_archive.py). Default OFF; the child also refuses unless
     # SCOUT_NEW_SPORTS_SOURCE_ARCHIVE=1. Rotates a store only at >= 80% of its cap (or when a writer hit the cap), at most
@@ -775,12 +777,15 @@ def default_jobs():
             cls=LIGHT, prio=8, locks=("new-sports-history",), fail_wait_max_s=900)
     # ns-member-1: the persisted member snapshot per new sport (sports/new_sports/member.py) from the shadow forecast receipts
     # and the current offers. Default OFF; the child refuses to write unless SCOUT_NEWSPORT_MEMBER_SNAPSHOT=1. Reads
-    # forecast-receipts.db and the offer files read-only (no history store, no forecasting); bounded 2,000 rows / 8 MB per sport.
+    # forecast-receipts.db and the offer files read-only (no history store, no forecasting); bounded 4,000 rows / 8 MB per sport.
+    # 42.5 MiB live peak on the 3,553-line slate. Leave room for larger slates.
+    # Request a turn after one missed cycle, keeping the same expiry checks.
     if os.environ.get("SCOUT_NEWSPORT_MEMBER_SNAPSHOT", "0") == "1":
         J["new-sports-member"] = dict(
             argv=_py("-m", "sports.new_sports.member"), every_s=60,
-            timeout_s=90, flag="SCOUT_NEWSPORT_MEMBER_SNAPSHOT", cap_mb=120,
-            cls=LIGHT, prio=6, locks=("new-sports-member",), fail_wait_max_s=120)
+            timeout_s=90, flag="SCOUT_NEWSPORT_MEMBER_SNAPSHOT", cap_mb=140,
+            cls=LIGHT, prio=6, locks=("new-sports-member",), fail_wait_max_s=120,
+            cap_fixed_mb=140, starve_after_s=60)
     scale, two = cap_scale(), max_heavy() >= 2
     for name, spec in J.items():
         key = "SPORTS_JOB_" + name.upper().replace("-", "_")

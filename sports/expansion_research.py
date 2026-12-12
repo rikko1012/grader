@@ -408,7 +408,14 @@ def _publish(sport, budget_s=20, results_at=None):
             if k in old_sigs:
                 new_sigs[k] = old_sigs[k]
     member_deadline = time.monotonic() + max(0, budget_s) / 2
-    for k in sorted(unique, key=lambda k: (previous.get(k, {}).get('checked_at', ''), k)):
+    def next_market(k):
+        # Keep oldest-checked fairness. For new soccer lines work through
+        # related stats together while the same player's rows are in memory.
+        o = unique[k]
+        group = tuple(str(o.get(x) or '') for x in ('start', 'event_id', 'player_id')) if sport == 'soccer' else ()
+        return previous.get(k, {}).get('checked_at', ''), group, k
+
+    for k in sorted(unique, key=next_market):
         old = previous.get(k)
         if old is not None and _fresh(old, now_ts):
             sig = entry_sig(old.get('identity'), bool(old.get('doubles')))
@@ -418,6 +425,7 @@ def _publish(sport, budget_s=20, results_at=None):
                 continue
         queues[model_of(unique[k]) is not None].append(k)
     spent = {False: 0.0, True: 0.0}
+    context_cache = {}
     matches_path = boards.root(sport) / 'current-matches.json'
     try:
         st = matches_path.stat()
@@ -428,6 +436,7 @@ def _publish(sport, budget_s=20, results_at=None):
     doubles_fixtures = doubles.load(boards.root(sport)) if sport == 'tennis' else {}
     links = None
     if sport == 'soccer':
+        near = history.kickoff_filter(matches)
         from .expansion_squads import load as load_links
         links = load_links(boards.root(sport))          # sg-squads: {} when the file is absent -> resolve as before
     while queues[False] or queues[True]:
@@ -455,7 +464,8 @@ def _publish(sport, budget_s=20, results_at=None):
                 new_sigs[k] = sig
             spent[group] += time.monotonic() - started
             continue
-        identity = history.resolve(offer, matches, links)
+        candidates = near(offer['start']) if sport == 'soccer' else matches
+        identity = history.resolve(offer, candidates, links)
         sig = entry_sig(identity, False)                 # read BEFORE the store is read: a later write re-reads it
         if sig is not None:
             new_sigs[k] = sig
@@ -560,8 +570,16 @@ def _publish(sport, budget_s=20, results_at=None):
                     if extra:
                         entry['history_extra'] = extra             # forecast input; member pages read 'games' only
                 from contextlib import closing
-                with closing(history.store.connect(path, read_only=True)) as con:
-                    contexts = history.store._latest_rows(con, 'context', 'event_id=?', [identity['event_id']], before, 64)
+                ck = (str(path), history._file_signature(path), identity['event_id'], before)
+                if ck not in context_cache:
+                    with closing(history.store.connect(path, read_only=True)) as con:
+                        contexts = history.store._latest_rows(con, 'context', 'event_id=?', [identity['event_id']], before, 64)
+                    if sport == 'soccer':
+                        if len(context_cache) >= 8:
+                            context_cache.clear()
+                        context_cache[ck] = contexts
+                else:
+                    contexts = context_cache[ck]
                 entry['context_rows'] = []
                 for row in contexts:
                     fact = history.store._rec(row)
@@ -579,9 +597,13 @@ def _publish(sport, budget_s=20, results_at=None):
                     drop.add('fotmob')
                 fk = (comp, identity['player_id'], scope, frozenset(drop))
                 if fk not in fact_cache:
-                    with closing(history.store.connect(path, read_only=True)) as con:
-                        stats = sorted({r['stat'] for r in history.store._latest_rows(con, 'stat',
-                            'player_id=?', [identity['player_id']], before, 2000)})
+                    if sport == 'soccer':
+                        stats = history.research_stats(str(path), history._file_signature(path),
+                                                       identity['player_id'], before)
+                    else:
+                        with closing(history.store.connect(path, read_only=True)) as con:
+                            stats = sorted({r['stat'] for r in history.store._latest_rows(con, 'stat',
+                                'player_id=?', [identity['player_id']], before, 2000)})
                     facts, cut = [], False
                     for stat in stats[:40]:
                         if time.monotonic() >= deadline:

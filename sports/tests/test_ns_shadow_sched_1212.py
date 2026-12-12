@@ -194,6 +194,14 @@ def test_shadow_runs_at_least_four_times_in_90_min_within_the_budget(head):
         assert r["heavy_ok"], s
 
 
+def test_member_snapshot_keeps_getting_turns_under_sustained_load(head):
+    # 180s snapshot expiry. Account for the exclusive jobs that may already
+    # be in flight when due, without changing a single freshness deadline.
+    for seed, r in head.items():
+        assert r["gaps"]["new-sports-member"] <= 5, (seed, r["gaps"])
+        assert len(r["starts"]["new-sports-member"]) >= 45
+
+
 def test_member_facing_gaps_hold_absolute_bounds(head):
     """Head only (no REF needed). Worst seed measured: boards 22.0 / 21.9, collectors 27.6 / 29.6, settle 57.1,
     model-forward 54.3 min (90 min window: one model-forward cycle sets most of these)."""
