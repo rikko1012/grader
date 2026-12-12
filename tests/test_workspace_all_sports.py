@@ -204,7 +204,7 @@ def test_held_grades_never_become_letters_or_stakes(env, monkeypatch):
                 assert r["scout"]["grade"] == "B" and r["scout"]["units"] == 0
                 assert r["scout"]["hold"] is None and r["scout"]["validation"]["kind"] == "research"
                 continue
-            assert r["scout"]["grade"] is None and r["scout"]["units"] is None and r["scout"]["hold"]["label"] == "Research estimate", r["key"]
+            assert r["scout"]["grade"] is None and r["scout"]["units"] is None and r["scout"]["hold"]["label"] == "Model estimate", r["key"]
     assert "not validated" not in json.dumps(doc)
 
 
@@ -567,7 +567,7 @@ def test_a_receipt_freezes_what_the_member_saw_with_no_letter_and_no_stake(env, 
     m = mine(env)
     r = next(x for x in m["receipts"] if x["player"] == "Karl Anders")
     assert r["sport"] == "nba" and r["status"] == "pending" and r["side"] == "under" and r["line"] == 20.5 and r["displayed_p"] == 0.5588 and r["grade"] is None and r["units"] is None and r["research"] is True
-    assert r["hold"] == "Research estimate" and r["pick_id"] is None and r["forecast_id"] == "fc-aaaaaaaa00000002" and r["matchup"] == "NYK at BOS"
+    assert r["hold"] == "Model estimate" and r["pick_id"] is None and r["forecast_id"] == "fc-aaaaaaaa00000002" and r["matchup"] == "NYK at BOS"
 
 
 def test_settlement_reads_the_sports_leg_result_at_the_receipts_own_line(env):

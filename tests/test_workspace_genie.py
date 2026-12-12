@@ -66,7 +66,7 @@ def test_wording_rules_lean_held_push_and_no_hedge_lines():
     assert "Lean Over" in " ".join(genie.answer(doc, "should I play it", "over")["sentences"])
     doc["record"]["scout"]["hold"] = True
     doc["record"]["sport"] = "nba"
-    assert "Research estimate Over" in " ".join(genie.answer(doc, "which side", "over")["sentences"])
+    assert "Model estimate Over" in " ".join(genie.answer(doc, "which side", "over")["sentences"])
     doc["record"]["scout"]["p_push"] = 0.05
     assert "a push is not a win" in " ".join(genie.answer(doc, "chance", "over")["sentences"])
     text = " ".join(" ".join(genie.answer(DOC, q, "over")["sentences"]) for q, _ in genie.TOPICS) + genie.HELP
