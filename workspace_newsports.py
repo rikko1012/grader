@@ -340,6 +340,9 @@ def _record(row, sport):
         rec["slip_ok"] = True
     else:
         _estimate(rec, f, o.get("sides") or {})
+        if row.get("inferred_roster"):
+            rec["scout"]["hold"]["reason"] = "Roster inferred from PrizePicks and the last completed lineup. Research only."
+            rec["scout"]["validation"]["detail"] = rec["scout"]["hold"]["reason"]
     return rec
 
 

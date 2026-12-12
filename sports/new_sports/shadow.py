@@ -369,6 +369,12 @@ def run(root, *, now=None, env=None, max_offers=MAX_OFFERS, max_settle=MAX_SETTL
                 except Exception as exc:                # noqa: BLE001
                     fail(cap, "entities", exc, sport)
                     continue
+                if sport == "cod":
+                    from .cod_maps import supplement
+                    try:
+                        players = supplement(root / sport, events, players, offers, at_iso)
+                    except Exception as exc:
+                        fail(cap, "supplement", exc, sport)
                 by_event = {e.get("id"): e for e in events}
                 # Reuse proof only inside this immutable event/roster snapshot.
                 proofs = {}
@@ -451,9 +457,14 @@ def run(root, *, now=None, env=None, max_offers=MAX_OFFERS, max_settle=MAX_SETTL
             # Keep round-robin allocation and the cold-read rotation intact.
             def urgent_cod(c):
                 return (c[2] == "cod" and c[0][0] == 0 and (c[4].get("proof") or {}).get("delayed_slot")
-                        and 0 < (identity.instant(c[4]["source_start"])-at).total_seconds() <= 3600)
+                        and 0 < (min(identity.instant(c[4]["source_start"]),identity.instant(c[3]["start"]))-at).total_seconds() <= 3600)
             priority = any(urgent_cod(c) for c in chosen) and len(queues.get("cod", [])) <= 80
-            chosen.sort(key=lambda c: (-1 if priority and c[2] == "cod" else order.index(c[2]), c[0]))
+            # Keep the rotating first sport, then defer costly warmups until cheaper
+            # slates have had a turn. Never postpone a league on its own first turn.
+            ranked = [s for s in order if queues.get(s)]
+            if ranked:
+                ranked[1:] = sorted(ranked[1:],key=lambda s:float(_cursor(led,f"warm_seconds:{s}","0")) >= 20)
+            chosen.sort(key=lambda c: (-1 if priority and c[2] == "cod" else ranked.index(c[2]), c[0]))
             sports_left = Counter(c[2] for c in chosen)
             # Rotate past the first active sport, even if the process is killed
             # during an expensive cold read. Empty leagues should not give the
@@ -512,7 +523,7 @@ def run(root, *, now=None, env=None, max_offers=MAX_OFFERS, max_settle=MAX_SETTL
                     result["shadow"] = {"runner": RUNNER, "clock": clock_name,
                                         "offer": {k: offer.get(k) for k in OFFER_KEYS}}
                     written = at_iso if supplied else _iso(datetime.now(timezone.utc))
-                    if (proof.get("proof") or {}).get("delayed_slot") and identity.instant(written) >= identity.instant(proof["source_start"]):
+                    if (proof.get("proof") or {}).get("delayed_slot") and identity.instant(written) >= min(identity.instant(proof["source_start"]),identity.instant(offer["start"])):
                         cap["started"] += 1
                         continue
                     # Keep the WAL open until the batch ends. Each receipt still has

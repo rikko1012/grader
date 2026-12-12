@@ -98,7 +98,7 @@ def _resolve(offer, events, players, now, max_age_s, start_tolerance_s):
         delayed=abs(delay)>start_tolerance_s
         if delayed and not (sport=='cod' and offer.get('platform')=='prizepicks'
                             and e.get('source')=='breakingpoint' and start_tolerance_s==900
-                            and 900<delay<=1800 and e.get('context',{}).get('title_id')):
+                            and (900<delay<=1800 or (-3600<=delay< -900 and e.get('context',{}).get('draft'))) and e.get('context',{}).get('title_id')):
             continue
         teams=e.get('teams') or []
         if len(teams)!=2 or teams[0].get('id')==teams[1].get('id'):continue
@@ -127,6 +127,8 @@ def _resolve(offer, events, players, now, max_age_s, start_tolerance_s):
                 if (delayed or p.get('event_id')) and p.get('event_id')!=e['id']:continue
                 if not str(p.get('id','')).startswith(sport+':'):continue
                 if not 0<=(at-instant(p['observed_at'])).total_seconds()<=max_age_s:continue
+                if p.get('roster_basis') and (offer.get('platform')!='prizepicks' or
+                        p['roster_basis'][1:]!=[offer.get('event_id'),offer.get('start')]):continue
                 names=player_keys(p, espn=e.get('source') == 'espn')
                 if key(offer.get('player')) not in names:continue
                 matched.append((e,p,team,teams[other]))
@@ -137,7 +139,11 @@ def _resolve(offer, events, players, now, max_age_s, start_tolerance_s):
     # Research only. This is the scoreboard snapshot at capture, never a current prop quote.
     market = (e.get('context') or {}).get('match_market')
     evidence = {}
-    if sport=='cod' and (start-instant(e['start'])).total_seconds()>900:
+    if p.get('roster_basis'):
+        evidence['roster_basis']=p['roster_basis']
+    if sport=='cod' and abs((start-instant(e['start'])).total_seconds())>900:
+        if start<instant(e['start']):
+            evidence['draft']=e['context']['draft']
         evidence['delayed_slot'] = [offer['team'], offer['opponent'], e['id'], offer['start'], e['start']]
     if sport in ('cbb', 'cfb', 'wnba') and e.get('source') == 'espn' and market:
         if set(market['fair']) == {str(t['id']), str(o['id'])} and 0 <= (at-instant(e['observed_at'])).total_seconds() <= 900:

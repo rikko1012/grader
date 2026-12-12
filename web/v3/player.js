@@ -1791,6 +1791,11 @@
       maps.forEach(function (m) {
         var choices = m.choices || [];
         if (!choices.length) return;
+        if (m.confirmed) {
+          html += '<div class="sc-map-slot"><strong>Map ' + esc(m.position) + ' &middot; ' + esc(choices[0].name) +
+            '</strong><small>' + esc(choices[0].mode) + ' &middot; Veto</small></div>';
+          return;
+        }
         html += '<div class="sc-map-slot"><strong>Map ' + esc(m.position) + ' &middot; ' + esc(choices[0].mode) +
           '</strong><small>' + esc(m.samples.join(' / ')) + ' team samples</small></div>';
         html += choices.slice(0,3).map(function (c) {
@@ -1799,7 +1804,7 @@
             pct + '" aria-label="' + esc(c.name) + ' historical share"></meter><b>' + pct.toFixed(1) + '%</b></div>';
         }).join('');
       });
-      html += '<small>Top maps by historical share at each position, weighted equally across available teams. Vetoes can change the order.</small>';
+      if (maps.some(function (m) {return !m.confirmed;})) html += '<small>Top maps by historical share at each position, weighted equally across available teams. Vetoes can change the order.</small>';
       if (doc.map_estimate != null) html += '<p>Map-weighted average <b>' + esc(doc.map_estimate) + '</b></p>';
     }
     if (hh && hh.n) {

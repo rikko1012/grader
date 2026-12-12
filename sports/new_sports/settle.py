@@ -212,7 +212,8 @@ def identity_problem(offer, identity, *, at=None, max_age_s=None):
         return "identity_mismatch", "proof times missing or without a timezone"
     delay = (start - source_start).total_seconds()
     delayed = (sport == 'cod' and src == 'breakingpoint' and offer.get('platform') == 'prizepicks'
-               and START_TOLERANCE_S < delay <= 1800 and checked < source_start
+               and (START_TOLERANCE_S < delay <= 1800 or (-3600 <= delay < -START_TOLERANCE_S and proof.get("draft")))
+               and checked < source_start
                and (at is None or instant(at) < source_start)
                and proof.get('delayed_slot') == [offer.get('team'), offer.get('opponent'), eid,
                                                   offer['start'], identity['source_start']])

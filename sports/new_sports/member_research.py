@@ -16,6 +16,9 @@ def attach(directory, sport, rows, as_of, room, seconds):
     events, players = discover.load(directory, as_of)
     if not events or not players:
         return 0
+    if sport == "cod":
+        from .cod_maps import supplement
+        players = supplement(directory, events, players, [r["offer"] for r in rows], as_of)
     titles = {e["id"]: (e.get("context") or {}).get("title_id") for e in events}
     memo = {}
     attached = 0

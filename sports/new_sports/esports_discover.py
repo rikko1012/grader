@@ -89,6 +89,12 @@ def batch(sport,day,root,max_details=4,client=None):
         if (directory/(mid+'.json')).exists():
             save(directory/(mid+'.json'),{'pending_teams':True,'observed_at':at})
     ordered=sorted(eligible,key=lambda mid:(directory/(mid+'.json')).stat().st_mtime if (directory/(mid+'.json')).exists() else 0)
+    if sport=="cod" and max_details>=2:
+        # The nearest scheduled match can gain a roster or veto at short notice.
+        # Reserve one fetch, leaving the other slots on oldest-first rotation.
+        if eligible:
+            ordered.remove(eligible[0])
+            ordered.insert(0,eligible[0])
     fetched=0;errors=[];pending=sorted(unresolved)
     for mid in ordered[:max_details]:
         try:

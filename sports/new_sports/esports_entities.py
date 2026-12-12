@@ -34,6 +34,13 @@ def cod(html, observed):
            'start':utc(m['datetime']),'status':'scheduled' if m.get('status')=='upcoming' else m.get('status'),
            'observed_at':observed,'context':{'best_of':m.get('best_of'),'tournament_id':m['event_id'],
            'title_id':season.get('title_id'),'season':season.get('year'),'modes':season.get('season_modes')}}
+    from .cod_maps import draft
+    try:
+        picks = draft(page,m,season.get("title_id"),observed)
+        if picks:
+            event["context"]["draft"] = picks
+    except (ValueError,TypeError,KeyError,IndexError,AttributeError):
+        pass  # An incomplete veto never replaces the map history.
     return event,players
 
 

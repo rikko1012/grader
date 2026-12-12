@@ -435,6 +435,8 @@ def _policy(sport, offer, r, env):
     # the best OFFERED side, so an Over-only line where the model favours Under reads "Lean Over" at 30%. The model's own side
     # is the larger of its two decided chances (a tie = no side); when that side is not offered there is no pick on this line:
     # no letter, no Lean, no stake, never a slip leg. A Lean on the model's own (offered) side stays a Lean. Remove only.
+    if ((r.get("identity") or {}).get("proof") or {}).get("roster_basis"):
+        return _withheld(out)
     if out["letters"] and model_side(p["over"], p["under"]) not in (None, *offer["sides"]):
         out = _withheld(out)
     return out
@@ -624,7 +626,9 @@ def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_B
             probs = r["outcome_probs"]
             rows.append({
                 "row_id": rid,
-                **({"source_lock": ident["source_start"]} if (ident.get("proof") or {}).get("delayed_slot") else {}),
+                **({"source_lock": ident["source_start"]} if (ident.get("proof") or {}).get("delayed_slot")
+                   and _instant(ident["source_start"]) < _instant(o["start"]) else {}),
+                **({"inferred_roster": True} if (ident.get("proof") or {}).get("roster_basis") else {}),
                 "offer": {k: o.get(k) for k in ("sport", "platform", "offer_id", "event_id", "player_id", "player", "role",
                                                  "team", "team_name", "teams", "opponent", "opponent_name", "match", "stat", "label", "scope",
                                                  "line", "variant", "start", "sides", "revision", "observed_at")},
