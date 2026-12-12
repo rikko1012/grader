@@ -125,6 +125,7 @@ def test_settles_after_the_final_and_appends_receipts_once(tmp_path):
     at = START + timedelta(hours=5)
     out = shadow.run(tmp_path, env=ON, now=iso(at))
     assert out['settle'] == {'correction:loss': 1, 'correction:win': 1}
+    assert out['feedback']['learned'] == 1
     got = receipts(tmp_path, 'receipts', settle.DB_NAME)
     latest = {r['side']: r for r in got if r['seq'] == 2}
     assert latest['over']['status'] == 'win' and latest['under']['status'] == 'loss' and latest['over']['value'] == 19

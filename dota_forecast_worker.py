@@ -760,6 +760,15 @@ def _withdraw(st, fcon, s, reason):
         st['errors']['withdraw:' + type(e).__name__] += 1
 
 
+def _feedback(st, fcon, maps, docs, now_fn):
+    try:
+        import dota_feedback
+        stamp = datetime.fromtimestamp(now_fn(), timezone.utc).isoformat() if now_fn else None
+        st['feedback'] = dota_feedback.cycle(cap.journal_dir(), fcon, maps, docs, stamp)
+    except Exception as exc:
+        st['feedback'] = {'error': type(exc).__name__}
+
+
 def _run_pass(st, read_maps_fn, read_fixtures_fn, now_fn, read_lh_fn=None):
     from dota_projection import History
     from dota_projection_candidate import project
@@ -797,6 +806,8 @@ def _run_pass(st, read_maps_fn, read_fixtures_fn, now_fn, read_lh_fn=None):
             return
         st['artifact_id'] = bundle['artifact']['id']
         if not listed:
+            if loaded is not None:
+                _feedback(st, fcon, loaded[0], [], now_fn)
             return
         if loaded is None:
             # the database export is forced only for an admitted fit; otherwise the cached copy (re-read after MAPS_EVERY)
@@ -825,6 +836,7 @@ def _run_pass(st, read_maps_fn, read_fixtures_fn, now_fn, read_lh_fn=None):
         _guard(st, 'history')
         slim = cap.db_bytes('forecasts.db') > FORECAST_SOFT_BUDGET
         st['slim_bodies'] = slim
+        trials = []
         for s in listed:
             if s.get('variant', 'standard') != 'standard':
                 st['excluded']['adjusted_line_not_forecast'] += 1
@@ -858,6 +870,8 @@ def _run_pass(st, read_maps_fn, read_fixtures_fn, now_fn, read_lh_fn=None):
                 out = write_forecast(fcon, doc, now)
                 if out == 'written':
                     st['written'] += 1
+                    trials.append({k: doc.get(k) for k in ('id', 'identity', 'dltv', 'p_over', 'p_under',
+                        'offered_sides', 'side_chance', 'made_at', 'start_utc', 'projection', 'provenance')})
                     try:
                         write_card_facts(fcon, doc, forecast, bundle)
                     except Exception as e:      # display facts only: counted, the forecast stands
@@ -871,6 +885,7 @@ def _run_pass(st, read_maps_fn, read_fixtures_fn, now_fn, read_lh_fn=None):
                 st['errors']['offer:' + type(e).__name__] += 1
                 st['last_offer_error'] = cap.safe_error(e)
                 _withdraw(st, fcon, s, 'error')
+        _feedback(st, fcon, maps, trials, now_fn)
         if _c2_enabled():
             # cohort c2 (dota_cohort2, SCOUT_DOTA_FORECAST_C2, default off): the same offers, identities and History, its own
             # bundle and journal. Off: not imported, nothing read or written. Runs before the fantasy cohort: forecast_listed

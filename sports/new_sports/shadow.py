@@ -279,6 +279,7 @@ def run(root, *, now=None, env=None, max_offers=MAX_OFFERS, max_settle=MAX_SETTL
     at_iso = _iso(at)
     clock_name = "supplied" if supplied else "wall"
     cap, stl, errors = Counter(), Counter(), []
+    feedback = []
     by_sport = Counter()                                  # (sport, outcome) -> n: the per-sport split of `cap`
     report = {"job": RUNNER, "status": "ok", "now": at_iso, "clock": clock_name,
               "forecast_version": forecast.VERSION, "artifact_sha256": forecast.ARTIFACT_SHA256,
@@ -510,6 +511,8 @@ def run(root, *, now=None, env=None, max_offers=MAX_OFFERS, max_settle=MAX_SETTL
                     if keepalive is None:
                         keepalive = handles.enter_context(closing(forecast._connect(fpath)))
                     outcome = forecast.capture(fpath, result, captured_at=written)
+                    if result["status"] == "ok" and outcome == "inserted":
+                        feedback.append(({k: v for k, v in result.items() if k not in ("inputs", "pmf", "prior")}, None))
                     cap[f"{outcome}:{result['status']}"] += 1
                     by_sport[(sport, f"{outcome}:{result['status']}")] += 1
                     pending.append((key, qhash, result["status"]))
@@ -629,6 +632,10 @@ def run(root, *, now=None, env=None, max_offers=MAX_OFFERS, max_settle=MAX_SETTL
                         receipt["shadow"] = {"runner": RUNNER, "clock": clock_name,
                                              "forecast_inputs_hash": r.get("inputs_hash")}
                         res = settle.record(spath, receipt)
+                        if receipt["status"] in settle.DECIDED and r.get("status") == "ok":
+                            feedback.append(({k: r.get(k) for k in ("sport", "platform", "market", "period",
+                                "version", "artifact_sha256", "identity", "quote", "inputs_hash", "id")},
+                                {"value": receipt["value"], "side": side, "status": receipt["status"]}))
                         counter[f"{res}:{receipt['status']}" + (f":{receipt['reason']}" if receipt["status"] == "pending"
                                                                 else "")] += 1
                         decided = decided and (receipt["status"] in settle.DECIDED or res == "kept")
@@ -717,6 +724,10 @@ def run(root, *, now=None, env=None, max_offers=MAX_OFFERS, max_settle=MAX_SETTL
         report["store_live_mb"] = {k: round(_live_mb(v), 3) for k, v in paths.items()}
     except (OSError, sqlite3.Error, StorageCorrupt):
         pass
+    if feedback and not stop and report["status"] != "storage_corrupt":
+        from forecast_feedback import settled_feedback
+        from .member import _policy
+        report["feedback"] = settled_feedback.batch(root, feedback, now=at_iso if supplied else None, policy_fn=_policy)
     # The run's report is durable first: a kill or a failure while the coverage table is written cannot lose it.
     _append_report(root, report)
     forecast._POP_CACHE.clear()                         # the table needs no population: free it before reading the stores
