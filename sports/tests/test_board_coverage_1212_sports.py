@@ -33,7 +33,7 @@ def test_underdog_rows_carry_link_ids_outside_the_revision():
     assert 'ud_ids' not in offers.underdog(ud_tennis(), NOW)[0]
 
 
-def test_soccer_underdog_read_by_default_and_received_counts(monkeypatch, tmp_path):
+def test_soccer_underdog_flag_and_received_counts(monkeypatch, tmp_path):
     from sports import expansion_odds
     monkeypatch.setenv('SCOUT_EXPANSION_DATA_DIR', str(tmp_path))
     monkeypatch.setenv('SCOUT_SOCCER_PP_LEAGUES', '0')
@@ -49,10 +49,15 @@ def test_soccer_underdog_read_by_default_and_received_counts(monkeypatch, tmp_pa
     monkeypatch.setattr('sports.expansion_sources.get_json', get_json)
     monkeypatch.setattr(expansion_odds, 'collect', lambda sport, get, directory: ([], {}))
     snap = board.collect('soccer')
+    assert [p.get('league_id') or p.get('sport_id') for p in calls] == [82]         # default: still OFF (board size)
+    assert snap['sources']['prizepicks']['received'] == 1 and snap['sources']['prizepicks']['offers'] == 0
+    calls.clear()
+    monkeypatch.setenv('SCOUT_SOCCER_UNDERDOG', '1')
+    snap = board.collect('soccer')
     assert [p.get('league_id') or p.get('sport_id') for p in calls] == [82, 'FIFA']
     assert snap['sources']['underdog']['ok'] and snap['sources']['underdog']['received'] == 1
     assert snap['sources']['prizepicks']['received'] == 1 and snap['sources']['prizepicks']['offers'] == 0
     calls.clear()
-    monkeypatch.setenv('SCOUT_SOCCER_UNDERDOG', '0')                       # rollback: the old OFF
+    monkeypatch.setenv('SCOUT_SOCCER_UNDERDOG', '0')
     snap = board.collect('soccer')
     assert [p.get('league_id') or p.get('sport_id') for p in calls] == [82] and 'underdog' not in snap['sources']

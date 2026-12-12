@@ -276,12 +276,7 @@ def test_quotes_job_requests_mls_and_underdog_soccer_only_when_flagged(monkeypat
     monkeypatch.setattr('sports.expansion_sources.get_json', get_json)
     monkeypatch.setattr(expansion_odds, 'collect', lambda sport, get, directory: ([], {}))
     snap = board.collect('soccer')
-    # bc-1212: Underdog soccer is read by default now (owner "all lines for all sports"); SCOUT_SOCCER_UNDERDOG=0 = the old OFF
-    assert [p.get('league_id') or p.get('sport_id') for _, p in calls] == [82, 'FIFA']
-    assert set(snap['sources']) == {'prizepicks', 'underdog'}
-    calls.clear(); monkeypatch.setenv('SCOUT_SOCCER_UNDERDOG', '0')
-    snap = board.collect('soccer')
-    assert [p.get('league_id') or p.get('sport_id') for _, p in calls] == [82]
+    assert [p.get('league_id') or p.get('sport_id') for _, p in calls] == [82]          # defaults: unchanged
     assert set(snap['sources']) == {'prizepicks'}
     calls.clear(); monkeypatch.setenv('SCOUT_SOCCER_UNDERDOG', '1'); monkeypatch.setenv('SCOUT_SOCCER_PP_MLS', '1')
     snap = board.collect('soccer')

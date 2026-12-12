@@ -1819,10 +1819,11 @@ def _carry(sport, platform, seen, now=None):
 
 
 def soccer_underdog_on():
-    """bc-1212 (owner 2026-12-12 "we should have all lines for all sports"): Underdog soccer (sport_id FIFA) is read with the
-    soccer quotes, default ON. Before, OFF until SCOUT_SOCCER_UNDERDOG=1 (2026-11-18: parked for an owner preview of the board
-    size; board.json's fit() now keeps every sport under its read limit). Rollback SCOUT_SOCCER_UNDERDOG=0."""
-    return os.environ.get("SCOUT_SOCCER_UNDERDOG", "1").strip() != "0"
+    """Underdog soccer (sport_id FIFA) is read with the soccer quotes only when SCOUT_SOCCER_UNDERDOG=1 (2026-11-18: parked
+    for an owner preview of the board size). bc-1212 measured one read (2026-12-12 06:17Z): 3,238 balanced lines, all valid
+    Underdog links, ~2.8 MB of board rows - with the PrizePicks rows that passes board.json's 3,000,000-byte limit, so fit()
+    would leave out the furthest-out starts. Stays OFF until a size budget is agreed."""
+    return os.environ.get("SCOUT_SOCCER_UNDERDOG", "").strip() == "1"
 
 
 def collect(sport):
