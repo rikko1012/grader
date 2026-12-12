@@ -198,18 +198,21 @@ def espn_box(body, sport, observed_at):
 VLR_ZONE = 'America/New_York'
 
 
-def vlr_start(value):
+def vlr_start(value, *, refuse_dst=True):
     """vlr.gg's data-utc-ts attribute is US Eastern wall time, not UTC, despite its name. Its own server-rendered text proves
     it: data-utc-ts "2026-12-10 06:35:00" is printed as "5:35 AM CST" (fixture valorant.html), and PrizePicks lists the
-    match carried by vlr_upcoming.html (data-utc-ts 23:00) at 04:00Z. A wall time that is skipped or repeated at a DST change
-    cannot be placed exactly and is refused."""
+    match carried by vlr_upcoming.html (data-utc-ts 23:00) at 04:00Z. Summer follows New York daylight time: vlr match 675205
+    shows data-utc-ts "2026-05-23 04:00:00" as "3:00 AM CDT" (08:00Z). A wall time skipped or repeated at a DST change cannot
+    be placed exactly: pregame identity refuses it (no proof, retried later); a completed match (refuse_dst=False) takes the
+    earlier reading, because raising there would hold the history cursor on that match (collect.py advances only on success).
+    Settlement never needs that start: no proof can exist for a refused pregame time."""
     from zoneinfo import ZoneInfo
     zone = ZoneInfo(VLR_ZONE)
     naive = datetime.strptime(value, '%Y-%m-%d %H:%M:%S')
     first, second = naive.replace(tzinfo=zone, fold=0), naive.replace(tzinfo=zone, fold=1)
-    if first.utcoffset() != second.utcoffset():
+    if refuse_dst and first.utcoffset() != second.utcoffset():
         raise ValueError('VLR start is ambiguous at a DST change')
-    if first.astimezone(timezone.utc).astimezone(zone).replace(tzinfo=None) != naive:
+    if refuse_dst and first.astimezone(timezone.utc).astimezone(zone).replace(tzinfo=None) != naive:
         raise ValueError('VLR start does not exist at a DST change')
     return first.astimezone(timezone.utc).isoformat()
 
@@ -221,7 +224,7 @@ def vlr_match(html, match_id, observed_at):
     status = soup.select_one('.match-header-vs-note')
     if not date or not status or 'final' not in status.get_text(' ',strip=True).lower():
         return []
-    start = vlr_start(date['data-utc-ts'])
+    start = vlr_start(date['data-utc-ts'], refuse_dst=False)
     header = soup.select_one('.match-header-date').get_text(' ',strip=True)
     patch = re.search(r'Patch\s+([\d.]+)',header)
     out, map_positions = [], {}

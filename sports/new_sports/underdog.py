@@ -27,6 +27,9 @@ def parse(body,sport,observed_at):
         raise ValueError('Underdog index schema missing')
     now=utc(observed_at);apps={str(a['id']):a for a in body['appearances']};players={str(p['id']):p for p in body['players']}
     games={str(g['id']):g for g in body['games']};rows=[];excluded={}
+    # lc-1212: which provider markets were dropped as unsupported (stat|match type), so a fully excluded board names its cause
+    # without storing raw provider bodies. Bounded; counts only, never a grade input.
+    markets_out={}
     family='football' if sport=='cfb' else 'basketball'
     def skip(why):excluded[why]=excluded.get(why,0)+1
     for line in body['over_under_lines']:
@@ -36,6 +39,8 @@ def parse(body,sport,observed_at):
         mk,scope=EXACT_MARKETS[sport].get(stat.get('stat'),(None,None)) if sport in EXACT_MARKETS else (markets.UD[family].get(stat.get('stat')),'full_game')
         if player.get('sport_id')!=SPORT_IDS[sport] or game.get('sport_id')!=SPORT_IDS[sport]:skip('league_mismatch');continue
         if not mk or app.get('match_type')!='Game' or stat.get('match_type')!='Game' or str(stat.get('match_id'))!=str(app.get('match_id')):
+            k=f"{stat.get('stat')}|{stat.get('match_type')}|{app.get('match_type')}"[:80]
+            if k in markets_out or len(markets_out)<40:markets_out[k]=markets_out.get(k,0)+1
             skip('unsupported_market_period');continue
         start=utc(game.get('scheduled_at'));value=number(line.get('stat_value'))
         if not start or start<=now or game.get('status')!='scheduled' or line.get('status')!='active' or line.get('live_event'):
@@ -67,4 +72,4 @@ def parse(body,sport,observed_at):
              'observed_at':now,'source_updated_at':utc(line.get('updated_at')),'identity_status':'provider_only'}
         row['revision']=hashlib.sha256(json.dumps({k:v for k,v in row.items() if k not in ('observed_at','source_updated_at')},sort_keys=True).encode()).hexdigest()
         rows.append(row)
-    return {'offers':rows,'excluded':excluded,'received':len(body['over_under_lines'])}
+    return {'offers':rows,'excluded':excluded,'excluded_markets':markets_out,'received':len(body['over_under_lines'])}
