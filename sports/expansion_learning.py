@@ -254,7 +254,7 @@ def capture(c, sport, now, deadline):
     if storage(sport)['full']:
         return {'saved': 0, 'reason': 'storage_full'}
     paths = [directory/'board.json',directory/'current-matches.json']
-    if any(not p.exists() or p.stat().st_size>3_000_000 for p in paths):
+    if any(not p.exists() or p.stat().st_size > limit for p, limit in zip(paths, (boards.board_limit(sport), 3_000_000))):
         return {'saved':0,'reason':'board_or_identity_unavailable'}
     board, matches = [json.loads(p.read_text(encoding='utf-8')) for p in paths]
     counts = {'saved':0,'unlinked':0,'insufficient_history':0,'expired':0}

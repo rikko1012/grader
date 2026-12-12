@@ -120,7 +120,7 @@ def research_body(sport, data):
     images = for_board(directory, out.get('offers') if isinstance(out, dict) else None)
     if images:                         # v3 card pictures (expansion_images.py); no file / no match = the same bytes as before
         out = {**out, 'images': images}
-    body = json.dumps(out, default=str).encode('utf-8')
+    body = json.dumps(out, default=str, separators=(',', ':') if sport == 'soccer' else None).encode('utf-8')
     with _SNAPSHOT_LOCK:
         _RESEARCH_BODIES.pop(key, None)
         while len(_RESEARCH_BODIES) >= 2:
@@ -158,7 +158,14 @@ def enabled(sport):
     return sport in SPORTS and os.environ.get(f"SCOUT_{sport.upper()}_ENABLED") == "1"
 
 
-SNAPSHOT_BYTES = 2_850_000   # offers + game odds; board() refuses a board.json over 3,000,000 bytes (the whole sport would go dark)
+SNAPSHOT_BYTES = 2_850_000
+
+
+# The 12 Dec FIFA slate alone was 2.84 MB for 3,238 rows. One limit for
+# publication, carry-forward, member reads, roster discovery and learning.
+# 4.5 MB + 4 MB research + 4 MB forecasts stays inside the 16 MiB proxy limit.
+def board_limit(sport):
+    return 4_500_000 if sport == "soccer" else 3_000_000
 
 
 def fit(rows, limit=SNAPSHOT_BYTES):
@@ -218,9 +225,20 @@ def save(sport, rows, sources, observed_at, directory=None, game_odds=None):
         raise ValueError("mixed sport batch refused")
     ensure_quote_history(directory, sport)
     history_rows = rows+[dict(r,platform='odds:'+r['platform']) for r in game_odds]
-    rows = fit(rows, SNAPSHOT_BYTES - len(json.dumps(game_odds, separators=(",", ":"))))
     snapshot = {"sport": sport, "built_at": observed_at, "sources": sources, "offers": rows,
                 "mode": "lines", "grading_ready": False, "game_odds":game_odds}
+    limit = board_limit(sport)
+    overhead = len(json.dumps({**snapshot, "offers": []}, separators=(",", ":")))
+    # Reserve room for source reports and the omission count. Retain the full
+    # quote history independently of the bounded public snapshot.
+    if overhead + 64 > limit:
+        raise ValueError("board metadata exceeds size budget")
+    odds_size = len(json.dumps(game_odds, separators=(",", ":")))
+    allowance = min(limit - overhead - 64, limit - 150_000 - odds_size)
+    kept = fit(rows, max(0, allowance))
+    if len(kept) < len(rows):
+        snapshot["omitted_offers"] = len(rows) - len(kept)
+    snapshot["offers"] = kept
     # sg-stability 2026-11-20: the member board is written FIRST. Before, the quote history's 250 MB cap raised ahead of
     # this write and the whole sport went dark (503 prices_stale) - the history can never take the board down now.
     fd, temporary = tempfile.mkstemp(prefix="board-", suffix=".tmp", dir=directory)
@@ -1799,7 +1817,7 @@ def _carry(sport, platform, seen, now=None):
     now = now or now_utc()
     try:
         path = root(sport) / "board.json"
-        if path.stat().st_size > 3_000_000:
+        if path.stat().st_size > board_limit(sport):
             return []
         prev = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -1908,7 +1926,7 @@ def board(req):
     path = root(sport) / "board.json"
     try:
         st = path.stat()
-        if st.st_size > 3_000_000:
+        if st.st_size > board_limit(sport):
             raise ValueError("oversize")
         data = _prepared(path, st, datetime.now(timezone.utc), sport)
         version = data['version']

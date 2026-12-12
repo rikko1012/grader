@@ -355,7 +355,7 @@ def offered_team_slate(catalogs, directory, with_tabs=False):
     (pp-soccer-state.json), so a fixture whose tab has not reached the board in this refresh still gets its roster."""
     try:
         snapshot = directory / 'board.json'
-        offers = json.loads(snapshot.read_text(encoding='utf-8')).get('offers', []) if snapshot.stat().st_size <= 3_000_000 else []
+        offers = json.loads(snapshot.read_text(encoding='utf-8')).get('offers', []) if snapshot.stat().st_size <= boards.board_limit('soccer') else []
     except (OSError, ValueError):
         offers = []
     if with_tabs:
@@ -402,7 +402,7 @@ def soccer_offer_dates(directory, today, offset=0):
     rows = tab_rows(directory)
     try:
         path = directory / 'board.json'
-        if path.stat().st_size <= 3_000_000:
+        if path.stat().st_size <= boards.board_limit('soccer'):
             rows += json.loads(path.read_text(encoding='utf-8')).get('offers', [])
     except (OSError, ValueError, AttributeError):
         pass

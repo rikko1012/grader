@@ -524,6 +524,7 @@ def view_only_on():
 
 # bc-1212: main's own sports words for a row with no forecast (workspace_sports.no_forecast / workspace_dota.HOLD)
 NO_FORECAST = {'short': 'No forecast', 'reason': 'Grader has no forecast for this line.'}
+NO_GRADED_FORECAST = {'short': 'No forecast', 'reason': 'Grader has no graded forecast for this line.'}
 _LINKED = {}            # sport -> {(platform, offer_id)} current offers that had research (history or a letter) on a build
 
 
@@ -550,7 +551,7 @@ def no_forecast(rec, kind):
     sc = rec['scout']
     sc.update(side=None, read_rev='history-only', p_side=None, p_over=None, p_under=None, p_push=None, projection=None,
               range80=None, grade=None, units=None, stake_reason=None, model_version=None, forecast_at=None,
-              hold=dict(NO_FORECAST))
+              hold=dict(NO_GRADED_FORECAST if kind == 'no_history_estimate' else NO_FORECAST))
     sc['validation'] = {'kind': 'history', 'label': sc['hold']['short'], 'detail': sc['hold']['reason']}
     if kind == 'unlinked':
         rec['event']['id_kind'] = rec['offer']['platform']
@@ -641,10 +642,10 @@ def _build(srv, sport):
         # transient-failure rule (soccer-collapse-1201): a line that was linked / had history on an earlier build, or that has a
         # saved forecast of this exact revision, and lost its research now is a load blip - it stays off the board and rechecks
         # as "retry" (never shown as "No forecast" while its forecast exists)
-        blip = ok_ in _LINKED.get(sport, ()) or _saved_forecast(o, doc.get('forecasts') or {})
+        seen = ok_ in _LINKED.get(sport, ())
         if not research.get('identity'):
             no_identity += 1
-            if not view_only_on() or blip:
+            if not view_only_on() or seen or _saved_forecast(o, doc.get('forecasts') or {}):
                 pending.add((o['platform'], 'e-' + hashlib.sha256(str(o['offer_id']).encode()).hexdigest()[:24]))
                 continue
             view_only = 'unlinked'
@@ -654,11 +655,12 @@ def _build(srv, sport):
             forecast = _forecast(o, research, doc.get('forecasts') or {}, doc.get('forecasts_at'))
             if not member_games(research) and not (forecast and forecast.get('grade')):
                 no_history += 1
-                if not view_only_on() or blip:
+                # an unlettered saved estimate with no games is shown view-only (no chance, "no graded forecast")
+                if not view_only_on() or seen:
                     pending.add((o['platform'], 'e-' + hashlib.sha256(str(o['offer_id']).encode()).hexdigest()[:24]))
                     continue
-                view_only = 'no_history'
-                forecast = None
+                view_only = 'no_history_estimate' if forecast else 'no_history'
+                forecast = None             # an unlettered estimate with no saved games: no chance shown
             else:
                 linked_now.add(ok_)
         r = _record(o, research, forecast)

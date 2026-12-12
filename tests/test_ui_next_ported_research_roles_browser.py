@@ -528,8 +528,9 @@ def test_phone_soccer_and_tennis_rows_read_the_whole_name_clear_of_the_stat_line
     Their rows now use the NBA / NFL geometry: the name is never cut, every extra line pushes the stat line down, and a one-line
     name sits where it did (the row's PrizePicks line tag already makes it 32px tall)."""
     for o in expansion[sport]["offers"]:
-        if o["offer_id"] in ("native1", "half"):
-            o["player"] = name
+        # The unlinked row is now visible too. Give it a realistic long name instead of
+        # the fixture sentinel "Unsupported Player" that the role guard correctly flags.
+        o["player"] = "Alexandra Rodríguez-Alvarado" if o["offer_id"] == "empty" else name
     size = {"width": width, "height": 844}
     c = nxt(browser, env, size)
     if wide:
@@ -542,9 +543,11 @@ def test_phone_soccer_and_tennis_rows_read_the_whole_name_clear_of_the_stat_line
             assert p.evaluate("getComputedStyle(document.querySelector('#hub-rows .h-player b')).fontFamily").startswith("Verdana")
         check_rows_next(p, size, sport)                        # never cut, no overlap, no sideways scroll, ...
         got = p.evaluate(NAMES_CLEAR)
-        assert len(got) >= 2 and all(r["name"] == name and not r["cut"] for r in got), got
+        assert sorted(r["name"] for r in got) == sorted([name, name, "Alexandra Rodríguez-Alvarado"]), got
+        assert all(not r["cut"] for r in got), got
         assert all(r["gap"] >= 1 for r in got), got           # wrapped or not, the name ends above the stat line
-        assert all(r["top"] == got[0]["top"] for r in got), got
+        # Compare the two linked periods at identical name width. The view-only row has no role tag.
+        assert len({r["top"] for r in got if r["name"] == name}) == 1, got
         if width <= 360 or wide or sport == "tennis":
             assert all(r["lines"] > 1 for r in got), got       # the case under test: the name takes more than one line
         assert not p.errors, p.errors

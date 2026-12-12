@@ -56,3 +56,32 @@ def test_soccer_underdog_read_by_default_and_received_counts(monkeypatch, tmp_pa
     monkeypatch.setenv('SCOUT_SOCCER_UNDERDOG', '0')                       # rollback: the old OFF
     snap = board.collect('soccer')
     assert [p.get('league_id') or p.get('sport_id') for p in calls] == [82] and 'underdog' not in snap['sources']
+
+
+def test_soccer_combined_board_over_three_mb_reads_back_and_carries(monkeypatch, tmp_path):
+    from datetime import datetime, timedelta, timezone
+    from types import SimpleNamespace
+    monkeypatch.setenv("SCOUT_EXPANSION_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("SCOUT_SOCCER_ENABLED", "1")
+    now = datetime.now(timezone.utc)
+    stamp = now.isoformat()
+    seen = []
+    monkeypatch.setattr(board, "record_quote_history", lambda directory, history, at: seen.append(len(history)))
+    row = dict(offers.underdog_soccer(ud_soccer(), NOW)[0], observed_at=stamp,
+               start=(now + timedelta(days=1)).isoformat(), padding="x" * 100)
+    n = 3_700_000 // (len(json.dumps(row, separators=(",", ":"))) + 1)
+    rows = [dict(row, offer_id=str(i)) for i in range(n)]
+    rows[0].update(platform="prizepicks", variant="standard")
+    snap = board.save("soccer", rows, {}, stamp)
+    assert 3_000_000 < (board.root("soccer") / "board.json").stat().st_size <= board.board_limit("soccer")
+    assert len(snap["offers"]) == n
+    code, served = board.board(SimpleNamespace(query={"sport": "soccer"}))
+    assert code == 200 and len(served["offers"]) == n
+    assert len(board._carry("soccer", "underdog", set(), stamp)) == n - 1
+    assert board._carry("soccer", "underdog", set(), (now + timedelta(seconds=301)).isoformat()) == []
+    assert board.board_limit("tennis") == 3_000_000
+    bigger = rows + [dict(r, offer_id="extra" + r["offer_id"]) for r in rows]
+    capped = board.save("soccer", bigger, {}, stamp)
+    assert len(capped["offers"]) + capped["omitted_offers"] == len(bigger)
+    assert (board.root("soccer") / "board.json").stat().st_size <= board.board_limit("soccer")
+    assert seen == [n, 2*n]
