@@ -27,8 +27,10 @@ Also reported: on_board (rows of the current member snapshot) and board_joined, 
 """
 import argparse
 import json
+import os
 import sqlite3
 import sys
+import time
 from collections import Counter
 from contextlib import closing
 from datetime import datetime, timezone
@@ -41,8 +43,9 @@ def _ro(path):
     return sqlite3.connect(Path(path).resolve().as_uri() + "?mode=ro", uri=True, timeout=5)
 
 
-def audit(root, sport, *, now=None, examples=3):
-    """-> {offers, buckets, examples, on_board, board_joined, ...} for one sport. Pure read."""
+def audit(root, sport, *, now=None, examples=3, deadline=None, clock=time.monotonic):
+    """-> {offers, buckets, examples, on_board, board_joined, ...} for one sport. Pure read.
+    deadline (a clock() value, ns-refusals-1212): offers left when it passes are counted under not_audited (partial: true)."""
     from . import discover, forecast, identity, member
     from .history import number
     root = Path(root)
@@ -83,7 +86,11 @@ def audit(root, sport, *, now=None, examples=3):
         out["entities_error"] = f"{type(exc).__name__}: {str(exc)[:120]}"
     out["entities"] = {"events": len(events), "players": len(players)}
     try:
-        for platform, o in offers:
+        for i, (platform, o) in enumerate(offers):
+            if deadline is not None and clock() >= deadline:
+                out["partial"] = True
+                out["not_audited"] = len(offers) - i
+                break
             kind = member.coverage(sport, o.get("stat"), o.get("scope"))
             if kind == "stat_not_graded":
                 put("refused:stat_not_modelled", o)
@@ -156,6 +163,80 @@ def last_shadow_report(root):
         return json.loads(tail[-1]) if tail else None
     except (OSError, ValueError, IndexError):
         return None
+
+
+# ns-refusals-1212: the same table, written by the shadow job at the end of each run (python -m sports.new_sports.shadow) and
+# served read-only by /api/sports/admin/newsports/coverage (sports/api_ns_coverage.py). A request never computes it.
+SUMMARY = "coverage-summary.json"
+SUMMARY_SCHEMA = "ns-coverage-summary-1"
+SUMMARY_BUDGET_S = 15.0               # the whole table, every sport; offers left at the deadline count as not_audited
+SUMMARY_MAX_BYTES = 512 * 1024        # the route refuses a larger file; the writer trims examples first
+MAX_BUCKETS = 40                      # per sport (bucket names come from fixed reason codes; the rest fold into "other")
+MAX_EXAMPLES = 3
+SHADOW_KEYS = ("now", "status", "forecasts_attempted", "capture", "capture_by_sport", "rss_mb_max", "rss_peak_mb",
+               "elapsed_s", "capture_order")
+
+
+def _bounded(doc, examples):
+    """Fold buckets past MAX_BUCKETS into 'other' and keep at most `examples` example ids per bucket (ids only)."""
+    b = doc.get("buckets") or {}
+    if len(b) > MAX_BUCKETS:
+        keep = dict(list(b.items())[:MAX_BUCKETS - 1])
+        keep["other"] = sum(v for k, v in b.items() if k not in keep)
+        doc["buckets"] = keep
+    doc["examples"] = {k: list(v)[:examples] for k, v in (doc.get("examples") or {}).items() if k in doc["buckets"]}
+    return doc
+
+
+def summary(root, *, now=None, budget_s=SUMMARY_BUDGET_S, examples=MAX_EXAMPLES, clock=time.monotonic, sports=None,
+            shadow_report=None):
+    """-> the summary document for every sport with a data directory (read-only; the time budget bounds it).
+    shadow_report: the calling shadow run's own report (else the newest line of shadow-runs.jsonl)."""
+    root = Path(root)
+    t0 = clock()
+    deadline = t0 + budget_s
+    out = {"schema": SUMMARY_SCHEMA, "built_at": datetime.now(timezone.utc).isoformat() if now is None else str(now),
+           "budget_s": budget_s, "sports": {}}
+    for sport in (sports or NEW_SPORTS):
+        if not (root / sport).is_dir():
+            out["sports"][sport] = {"sport": sport, "status": "no_data"}
+            continue
+        if clock() >= deadline:
+            out["sports"][sport] = {"sport": sport, "status": "not_audited_budget"}
+            continue
+        try:
+            doc = audit(root, sport, now=now, examples=examples, deadline=deadline, clock=clock)
+            doc["status"] = "partial" if doc.get("partial") else "ok"
+            out["sports"][sport] = _bounded(doc, examples)
+        except Exception as exc:                        # noqa: BLE001 - one sport never stops the table
+            out["sports"][sport] = {"sport": sport, "status": "error", "error": f"{type(exc).__name__}: {str(exc)[:120]}"}
+    rep = shadow_report if shadow_report is not None else last_shadow_report(root)
+    if rep:
+        out["last_shadow_run"] = {k: rep.get(k) for k in SHADOW_KEYS}
+    out["elapsed_s"] = round(clock() - t0, 3)
+    return out
+
+
+def write_summary(root, doc):
+    """Atomic write (temp file, fsync, os.replace) of the summary; examples are dropped if it would exceed the route's bound.
+    -> bytes written."""
+    root = Path(root)
+    raw = json.dumps(doc, sort_keys=True, default=str).encode("utf-8")
+    if len(raw) > SUMMARY_MAX_BYTES:
+        for s in (doc.get("sports") or {}).values():
+            s.pop("examples", None)
+        doc["examples_dropped"] = "size"
+        raw = json.dumps(doc, sort_keys=True, default=str).encode("utf-8")
+    if len(raw) > SUMMARY_MAX_BYTES:
+        raise ValueError("coverage summary over its byte bound")
+    path = root / SUMMARY
+    tmp = path.with_name(path.name + ".tmp")
+    with open(tmp, "wb") as f:
+        f.write(raw)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp, path)
+    return len(raw)
 
 
 def main(argv=None):

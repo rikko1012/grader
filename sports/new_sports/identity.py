@@ -28,6 +28,17 @@ def resolve(offer,events,players,*,now,max_age_s=21600,start_tolerance_s=900):
     own={key(offer.get('team')),key(offer.get('team_name'))}-{''}
     opponent=key(offer.get('opponent'))
     pair={key(v) for v in offer.get('teams',[]) if key(v)}
+    # ns-refusals-1212: the provider's own full label of the opponent (UD full_team_names_title, PP market + nickname). It
+    # proves the opponent side by an exact alias when the provider abbreviation differs from the source's (IND vs IU).
+    # College only (ESPN abbreviations differ from the books'; pro leagues keep the abbreviation proof), and never when the
+    # book's opponent abbreviation is an exact alias of some OTHER team on the loaded slate (a contradiction refuses).
+    opponent_name=key(offer.get('opponent_name')) if sport in ('cbb','cfb') else ''
+    abbr_owner={}
+    if opponent_name:
+        for e in events:
+            for t in e.get('teams') or []:
+                for v in t.get('aliases',[]):
+                    abbr_owner.setdefault(key(v),set()).add(str(t.get('id')))
     matched=[]
     for e in events:
         if e.get('sport')!=sport or not str(e.get('id','')).startswith(sport+':'):continue
@@ -44,7 +55,11 @@ def resolve(offer,events,players,*,now,max_age_s=21600,start_tolerance_s=900):
             if pair:
                 # The book may use GC while the stat feed uses GCU. The player's
                 # own full team label has already matched this side exactly.
-                if len(pair)!=2 or not all(v==key(offer.get('team')) or any(v in s for s in sets) for v in pair) or not pair&sets[other]:continue
+                if len(pair)!=2:continue
+                named=bool(opponent_name) and e.get('source')=='espn' and opponent_name in sets[other] and not any(
+                    abbr_owner.get(v,set())-{str(teams[other].get('id'))} for v in pair-own-sets[index])
+                if not named and (
+                        not all(v==key(offer.get('team')) or any(v in s for s in sets) for v in pair) or not pair&sets[other]):continue
             elif not opponent or opponent not in sets[other]:continue
             for p in players:
                 if p.get('sport')!=sport or p.get('team_id')!=team['id']:continue
