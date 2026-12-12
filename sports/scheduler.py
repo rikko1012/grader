@@ -134,6 +134,7 @@ peak_reserved_mb with the lane off) and stats.collector_lane. All in state() -> 
 from __future__ import annotations
 from pathlib import Path
 
+import math
 import os
 import random
 import sqlite3
@@ -398,6 +399,24 @@ def budget_mb(mem=None):
 ARCHIVE_STARVE_S = 1800.0
 
 BOOKS_CAP_MB = 60                   # Starter cap of the books job (x cap_scale); see the books row in sports/RUNBOOK.md
+
+# ns-shadow-sched-1212 (live 2026-12-12 ~02:00-04:00Z, sports admin/ops): new-sports-shadow (LIGHT, prio 8, every 300 s) had
+# 0 starts in 25-100 min after a restart, deferred 'budget' 5,285 ticks (9,838 before an earlier restart). Its Starter cap
+# 320 x cap_scale 1.8 reserved 576 MB, so it fitted only while the other declared caps were <= 624 MB of the 1,200 MB
+# budget - never beside the NBA board build (640) or model-forward (850). Yet the child stops itself at its own fixed RSS
+# guard (shadow.MAX_RSS_MB 280: status 'memory', exit 0), measured peak 241 MB (synthetic 54.6k-row population; ~254 MB
+# extrapolated to forecast.POPULATION_LIMIT 60k), whatever the plan: ~300 MB of that reservation could never be used.
+# A spec with rss_guard_mb now reserves guard + SELF_GUARD_MARGIN_MB (280 + 40 = 320, the cap it declared on Starter) and
+# is NOT scaled; SPORTS_JOB_<NAME>_CAP_MB still overrides, floored at that sum, so the scheduler's kill (sampled every
+# 0.25 s) stays above the child's own stop (checked before every forecast, every 64 offers in the cheap pass) and the
+# child always ends itself cleanly first. The margin covers the growth between two child checks (one forecast).
+# Only the reservation changes: _fit_gate, the budget, every other job's cap / order and the starve path are untouched.
+# Replay (sports/tests/test_ns_shadow_sched_1212.py: the live 2026-12-12 table, 90 min, 16 seeds): shadow 1-3 -> 5-9
+# starts; board builds / collectors' mean longest gap 0.4-1.2 min shorter, worst seed up to +2.5 min; 6 h x 32 seeds
+# (not pinned) +0.2-0.65 min mean (about 1 standard error). Tried and NOT shipped: making the shadow leave a waiting
+# member-urgent job its memory (_may_pass / due board builds) - the board builds are due almost always, so it fell
+# back to 0-3 starts per 90 min, and a starved shadow then held settle back (6 h: settle longest gap 52 -> 67-80 min).
+SELF_GUARD_MARGIN_MB = 40
 
 
 def books_job_on(env=None):
@@ -735,11 +754,14 @@ def default_jobs():
     # RSS guard 280 MB; stores 512 / 256 / 128 MB, 'archive_required' at 90%). Peak 241 MB measured with a 54.6k-row
     # (synthetic) population, one sport's population held at a time; settlement ~32 MB over a 483 MB receipt store.
     # Reads history.db read-only, so it takes no history lock.
+    # ns-shadow-sched-1212: its cap is its own RSS guard + SELF_GUARD_MARGIN_MB, NOT x cap_scale (rss_guard_mb, below).
     if os.environ.get("SCOUT_NEW_SPORTS_SHADOW", "0") == "1":
+        from .new_sports import shadow as _ns_shadow     # stdlib-only module (~0.1 s import), read once at build
         J["new-sports-shadow"] = dict(
             argv=_py("-m", "sports.new_sports.shadow"), every_s=300,
             timeout_s=180, flag="SCOUT_NEW_SPORTS_SHADOW", cap_mb=320,
-            cls=LIGHT, prio=8, locks=("new-sports-shadow",), fail_wait_max_s=300)
+            cls=LIGHT, prio=8, locks=("new-sports-shadow",), fail_wait_max_s=300,
+            rss_guard_mb=float(_ns_shadow.MAX_RSS_MB))
     # ns-src-archive-1: lossless rotation of the new-seven SOURCE stores (history.db / pregame.db) into verified,
     # immutable segments (sports/new_sports/source_archive.py). Default OFF; the child also refuses unless
     # SCOUT_NEW_SPORTS_SOURCE_ARCHIVE=1. Rotates a store only at >= 80% of its cap (or when a writer hit the cap), at most
@@ -763,7 +785,10 @@ def default_jobs():
     scale, two = cap_scale(), max_heavy() >= 2
     for name, spec in J.items():
         key = "SPORTS_JOB_" + name.upper().replace("-", "_")
-        spec["cap_mb"] = int(round(spec["cap_mb"] * scale))
+        guard = spec.get("rss_guard_mb")
+        # ns-shadow-sched-1212: a child that stops ITSELF at a fixed RSS (rss_guard_mb) can never use more than that on
+        # any plan, so its reservation is that guard + SELF_GUARD_MARGIN_MB, not the plan-scaled cap
+        spec["cap_mb"] = (int(math.ceil(guard)) + SELF_GUARD_MARGIN_MB) if guard else int(round(spec["cap_mb"] * scale))
         if two and spec.get("collector"):               # a collector may run beside the OTHER league's board build
             spec["cls"] = HEAVY
             if launch:                                  # sched-launch-1210: see LAUNCH_* above
@@ -787,6 +812,8 @@ def default_jobs():
             if name in ("soccer-quotes", "tennis-quotes"):
                 spec["every_s"] = max(30.0, spec["every_s"])   # never a PrizePicks run more often than every 30 s
         spec["cap_mb"] = _env_num(key + "_CAP_MB", spec["cap_mb"], int)
+        if guard:                                       # the kill cap never below the child's own stop (+ margin)
+            spec["cap_mb"] = max(spec["cap_mb"], int(math.ceil(guard)) + SELF_GUARD_MARGIN_MB)
         if spec["cls"] == EXCLUSIVE:
             spec["cap_mb"] = max(spec["cap_mb"], 1)
     return J
