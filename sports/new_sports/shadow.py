@@ -52,7 +52,7 @@ phase: an exception is recorded in the report and the run moves on. Exit 0 with 
 <root>/shadow-runs.jsonl) unless storage is corrupt (sqlite DatabaseError proper, not 'locked'), which stops with exit 2.
 
 A supplied clock (--now) exists for rehearsals only: it is stamped into every receipt (shadow.clock 'supplied', never scored
-by NS-REL-2) and refused on the default data directory.
+by NS-REL-3) and refused on the default data directory.
 """
 import argparse
 import gc

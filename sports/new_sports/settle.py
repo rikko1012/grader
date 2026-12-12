@@ -44,7 +44,7 @@ from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import receipt_archive
+from . import receipt_archive, source_archive
 from .catalog import NEW_SPORTS
 from .history import number
 from .research import MARKETS
@@ -153,7 +153,8 @@ def event_rows(path, sport, event_id, at):
     if not path.exists():
         return []
     cutoff = instant(at).isoformat()
-    with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=3)) as con:
+    # live + archived source segments (ns-src-archive-1); the SQL below is unchanged and ranks over the union
+    with source_archive.view(path, "history", "sport=? AND event=?", (sport, event_id)) as con:
         imported = con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='import_availability'").fetchone()
         avail = ("(SELECT i.imported_at FROM import_availability i WHERE i.revision=observations.revision)"
                  if imported else "NULL")

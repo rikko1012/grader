@@ -6,6 +6,7 @@ from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
 
+from . import source_archive
 from .catalog import NEW_SPORTS
 from .history import number
 
@@ -79,10 +80,13 @@ def append(path, rows, max_mb=512):
         # Measure after opening/locking: schema/WAL creation and any preceding
         # writer must be included. Reserve index and WAL space for every new row
         # in this transaction; the on-disk size alone can lag uncommitted pages.
-        reserved=sum(p.stat().st_size for p in (path,Path(str(path)+'-wal')) if p.exists())
+        # Live pages + WAL (ns-src-archive-1): rows sealed into segments free pages SQLite reuses; the file never shrinks.
+        reserved=source_archive.live_bytes(con,path)
         before=con.total_changes
+        # Previous revision over live + archived segments, so a re-read of a sealed group still dedupes.
+        lookup=source_archive.Previous(con,path)
         for encoded,item in items:
-            previous=con.execute('SELECT payload,observed FROM observations WHERE sport=? AND player=? AND event=? AND scope=? ORDER BY observed DESC,rowid DESC LIMIT 1',item[1:5]).fetchone()
+            previous=lookup(item[1:5])
             if previous:
                 if previous[1] > item[6]:
                     raise ValueError('cannot append a backdated history revision')
@@ -93,7 +97,12 @@ def append(path, rows, max_mb=512):
             # still accept them without turning healthy source data into errors.
             required=3*(len(item[7].encode('utf-8'))+2048)
             if reserved+required>max_mb*1024*1024:
+                source_archive.request(path)
                 raise RuntimeError('research store capacity reached; archive before continuing')
+            # OR IGNORE covered every revision while all history was live; a sealed revision is ignored the same way.
+            if lookup.archived(item[0]):
+                reserved+=required
+                continue
             con.execute('INSERT OR IGNORE INTO observations VALUES (?,?,?,?,?,?,?,?)',item)
             reserved+=required
         return con.total_changes-before
@@ -112,12 +121,12 @@ def history(path, sport, player, limit=200, *, as_of=None):
         if cutoff.tzinfo is None:
             raise ValueError('as_of requires timezone')
         cutoff = cutoff.astimezone(timezone.utc).isoformat()
-    uri=Path(path).resolve().as_uri()+'?mode=ro'
     # Filter BEFORE ranking revisions. Otherwise a correction collected tomorrow
     # could either leak into yesterday's forecast or erase the original input.
     restriction = ' AND observed<=? AND start<?' if cutoff else ''
     params = (sport, player, cutoff, cutoff, limit) if cutoff else (sport, player, limit)
-    with closing(sqlite3.connect(uri,uri=True,timeout=3)) as con:
+    # Live + archived segments (ns-src-archive-1); the SQL below is unchanged and ranks over the union.
+    with source_archive.view(path,'history','sport=? AND player=?',(sport,player)) as con:
         imported = con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='import_availability'").fetchone()
         availability = ('(SELECT i.imported_at FROM import_availability i WHERE i.revision=observations.revision)'
                         if imported else 'NULL')

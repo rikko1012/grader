@@ -730,7 +730,7 @@ def default_jobs():
             argv=_py("-m", "sports.new_sports.quotes", "--platform", "underdog"), every_s=40,
             timeout_s=60, flag=ud_capture_flag, cap_mb=80,
             cls=LIGHT, prio=5, locks=("new-sports-quotes",), fail_wait_max_s=120)
-    # ns-shadow-1: shadow-only ns-base-2 capture + ns-settle-1 settlement (never member-visible). Default OFF; the child
+    # ns-shadow-1: shadow-only ns-base-3 capture + ns-settle-1 settlement (never member-visible). Default OFF; the child
     # also refuses to write unless SCOUT_NEW_SPORTS_SHADOW=1. Bounded per run (400 forecasts, 300 settlements, 120 s,
     # RSS guard 280 MB; stores 512 / 256 / 128 MB, 'archive_required' at 90%). Peak 241 MB measured with a 54.6k-row
     # (synthetic) population, one sport's population held at a time; settlement ~32 MB over a 483 MB receipt store.
@@ -740,6 +740,18 @@ def default_jobs():
             argv=_py("-m", "sports.new_sports.shadow"), every_s=300,
             timeout_s=180, flag="SCOUT_NEW_SPORTS_SHADOW", cap_mb=320,
             cls=LIGHT, prio=8, locks=("new-sports-shadow",), fail_wait_max_s=300)
+    # ns-src-archive-1: lossless rotation of the new-seven SOURCE stores (history.db / pregame.db) into verified,
+    # immutable segments (sports/new_sports/source_archive.py). Default OFF; the child also refuses unless
+    # SCOUT_NEW_SPORTS_SOURCE_ARCHIVE=1. Rotates a store only at >= 80% of its cap (or when a writer hit the cap), at most
+    # 4 segments per store per run inside a 240 s budget; verifies one segment per run. Holds the history writers' lock.
+    # Outcomes (stdout JSON "outcome", automatic-maintenance-1211): rotated / nothing_due exit 0; refused (disk reserve,
+    # lock busy, verify / durability failure, due but nothing eligible) exits 3 (storage_corrupt 2), so a refusal never
+    # counts as a success for the success-age alert and gets the bounded failure back-off.
+    if os.environ.get("SCOUT_NEW_SPORTS_SOURCE_ARCHIVE", "0") == "1":
+        J["new-sports-source-archive"] = dict(
+            argv=_py("-m", "sports.new_sports.source_archive"), every_s=900,
+            timeout_s=300, flag="SCOUT_NEW_SPORTS_SOURCE_ARCHIVE", cap_mb=200,
+            cls=LIGHT, prio=8, locks=("new-sports-history",), fail_wait_max_s=900)
     # ns-member-1: the persisted member snapshot per new sport (sports/new_sports/member.py) from the shadow forecast receipts
     # and the current offers. Default OFF; the child refuses to write unless SCOUT_NEWSPORT_MEMBER_SNAPSHOT=1. Reads
     # forecast-receipts.db and the offer files read-only (no history store, no forecasting); bounded 2,000 rows / 8 MB per sport.
