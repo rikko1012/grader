@@ -307,13 +307,18 @@ export function mount(C) {
   // Line availability belongs to the underlying slate, independent of user filters.
   // An unread or failed board is not proof of an empty slate. Keep polling all entitled sports.
   function listedSports(){
-    const open=new Set();
-    for(const r of H.records)if(!open.has(r.sport)&&!C.started(r)&&!unavailableReason(r))open.add(r.sport);
     return allowed().filter(s=>{
       const b=R.boards[s];
       if(!b?.at||b.error)return true;
       if(isExtra(H.book))return bookLinesState(H.book,s)!=='no';
-      return open.has(s);
+      // A separate board reader can finish before H.records is refreshed.
+      // Consult the completed snapshot itself. Keep a selected degraded feed
+      // selected so a refresh failure never substitutes bets from another sport.
+      for(const r of b.recs.values()){
+        if(C.started(r))continue;
+        if(!unavailableReason(r)||s===H.sport)return true;
+      }
+      return false;
     });
   }
   function syncFields() {
