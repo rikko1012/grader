@@ -73,7 +73,11 @@ def audit(root, sport, *, now=None, examples=3, deadline=None, clock=time.monoto
     out["board_joined"] = sum(1 for r in rows if "forecast" in r)
     out["board_built_at"] = (snap or {}).get("built_at")
     out["board_counts"] = (snap or {}).get("counts")
-    src = member.source_success(root, sport)
+    try:
+        src = member.source_success(root, sport)
+    except sqlite3.Error as exc:                        # ns-sweep-1212: member.source_success raises on a read error
+        src = None
+        out["source_error"] = f"{type(exc).__name__}: {str(exc)[:120]}"
     src_ok = src is not None and 0 <= now.timestamp() - src <= member.SOURCE_MAX_AGE_S
     out["source_age_s"] = round(now.timestamp() - src, 1) if src is not None else None
     fpath, lpath = root / forecast.DB_NAME, root / member.LEDGER_DB
