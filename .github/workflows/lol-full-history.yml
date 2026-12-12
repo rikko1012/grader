@@ -80,13 +80,18 @@ jobs:
           python-version: '3.12'
       - run: pip install -r requirements-test.txt
       - name: Sports regression checks (no provider credentials, no network)
-        run: python -m pytest sports/tests gradecore/tests -q -p no:cacheprovider --junitxml=test-results/sports.xml
+        # The shadow worker enforces a real process RSS limit. Run its tests in
+        # a fresh interpreter so other suites' retained allocations do not trip it.
+        run: python -m pytest sports/tests gradecore/tests --ignore=sports/tests/test_new_sports_member_1211.py --ignore=sports/tests/test_new_sports_receipt_archive_1211.py --ignore=sports/tests/test_new_sports_shadow_1211.py -q -p no:cacheprovider --junitxml=test-results/sports.xml
+      - name: Sports worker and archive checks in an isolated process
+        if: success() || failure()
+        run: python -m pytest sports/tests/test_new_sports_member_1211.py sports/tests/test_new_sports_receipt_archive_1211.py sports/tests/test_new_sports_shadow_1211.py -q -p no:cacheprovider --junitxml=test-results/sports-worker.xml
       - name: Preserve test results even when checks fail
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: sports-test-results-${{ github.run_attempt }}
-          path: test-results/sports.xml
+          path: test-results/sports*.xml
           if-no-files-found: warn
           retention-days: 14
 

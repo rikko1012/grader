@@ -114,3 +114,12 @@ def test_skinny_population_sort_matches_frozen_limit_ties(tmp_path, monkeypatch)
         expected = forecast.population_rows(path, "wnba", iso(NOW), mode=mode)
         assert len(expected) == 17
         assert shadow_population.stream_rows(path, "wnba", iso(NOW), mode=mode) == expected
+
+
+def test_shadow_health_limits_feedback_to_counters(tmp_path):
+    import json
+    from sports.new_sports import capture_health
+    row = {"now": "2026-12-12", "feedback": {"predicted": 33, "learned": 12, "error": "private", "player": 135}}
+    (tmp_path / "shadow-runs.jsonl").write_text(json.dumps(row) + "\n", encoding="utf-8")
+    assert capture_health.shadow_status(tmp_path)["feedback"] == {
+        "predicted": 33, "learned": 12, "partial": False, "failed": True}

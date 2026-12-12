@@ -105,6 +105,12 @@ def shadow_status(root):
             out.update(metrics({k: row.get(k) for k in ("elapsed_s", "rss_peak_mb", "forecasts_attempted")}))
             for k in ("capture", "settle", "phase_s", "store_live_mb", "warm_s"):
                 out[k] = metrics(row.get(k))
+            if "feedback" in row:
+                out["feedback"] = {k:v for k,v in metrics(row["feedback"]).items()
+                                   if k in ("learned", "predicted", "invalid", "cache_bytes")}
+                if isinstance(row["feedback"], dict):
+                    out["feedback"]["partial"] = bool(row["feedback"].get("partial"))
+                    out["feedback"]["failed"] = bool(row["feedback"].get("error"))
             sports = row.get("capture_by_sport")
             if isinstance(sports, dict):
                 out["capture_by_sport"] = {k: metrics(v) for k, v in sports.items() if len(k) <= 20}
