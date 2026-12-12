@@ -142,8 +142,15 @@ def rss_mb():
 def _write_json(path, doc):
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(path.name + f'.{os.getpid()}.part')
-    tmp.write_text(json.dumps(doc, indent=1, sort_keys=True, default=str), encoding='utf-8')
-    os.replace(tmp, path)
+    # A large map export or residual bundle must not coexist with a list of
+    # every JSON token plus the joined string in the memory-limited child.
+    try:
+        with tmp.open('w', encoding='utf-8') as out:
+            json.dump(doc, out, indent=1, sort_keys=True, default=str)
+        os.replace(tmp, path)
+    except Exception:
+        tmp.unlink(missing_ok=True)
+        raise
 
 
 def _read_json(path):
@@ -268,7 +275,7 @@ def _mark_fit_interrupted(reason):
     if fs.get('state') != 'running':
         return False
     _write_json(_fit_state_path(), {'state': 'failed', 'failures': int(fs.get('failures') or 0) + 1, 'failed_at': time.time(),
-                                    'started_at': fs.get('started_at'), 'reason': reason})
+                                    'started_at': fs.get('started_at'), 'reason': reason, 'version': fs.get('version')})
     return True
 
 
@@ -725,7 +732,7 @@ def _fit(st, fs, version, fcon, read_maps_fn):
         return None, None
     loaded = None
     try:
-        _write_json(path, {'state': 'running', 'started_at': time.time(), 'failures': failures, 'pid': os.getpid()})
+        _write_json(path, {'state': 'running', 'started_at': time.time(), 'failures': failures, 'pid': os.getpid(), 'version': version})
         t = time.time()
         try:
             loaded = load_maps_cached(force=True, read=read_maps_fn)
@@ -789,6 +796,12 @@ def _run_pass(st, read_maps_fn, read_fixtures_fn, now_fn, read_lh_fn=None):
         fs = fit_state()
         if due and fs.get('state') == 'failed':
             wait = FIT_RETRY_S if fs.get('reason') == 'memory_admission' else fit_backoff_s(fs.get('failures') or 1)
+            # A changed fit implementation can retry a watchdog-killed old
+            # version after the normal first cooldown. Admission, lock and
+            # full exponential backoff for failures of this version still apply.
+            if (bundle and bundle.get('model_version') != version
+                    and fs.get('reason') == f'pass_exit_{WATCH_EXIT}' and fs.get('version') != version):
+                wait = FIT_RETRY_S
             if time.time() - float(fs.get('failed_at') or 0) < wait:
                 due = False                     # retried after the backoff, not every pass
                 st['fit_backoff'] = {'failures': fs.get('failures'), 'reason': fs.get('reason'), 'wait_s': wait}
@@ -798,8 +811,11 @@ def _run_pass(st, read_maps_fn, read_fixtures_fn, now_fn, read_lh_fn=None):
             return
         loaded = None
         if due:
+            # The immutable previous bundle can be reloaded on failure.
+            # Do not carry its full held-out rows through the next fit.
+            bundle = None
             fresh, loaded = _fit(st, fs, version, fcon, read_maps_fn)
-            bundle = fresh or bundle
+            bundle = fresh or load_bundle()
             _guard(st, 'fit')
         if bundle is None or bundle.get('model_version') != version:
             st['refused'] = 'no_bundle_for_this_model_version'

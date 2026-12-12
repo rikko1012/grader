@@ -426,7 +426,18 @@ class History:
 
 
 def digest(value):
-    return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(',', ':'), allow_nan=False).encode()).hexdigest()
+    # Preserve the exact canonical byte stream without allocating the full
+    # training set twice (JSON text plus UTF-8) beside the fit matrices.
+    encoder = json.JSONEncoder(sort_keys=True, separators=(',', ':'), allow_nan=False)
+    if not isinstance(value, list):
+        return hashlib.sha256(encoder.encode(value).encode()).hexdigest()
+    h = hashlib.sha256(b'[')
+    for index, row in enumerate(value):
+        if index:
+            h.update(b',')
+        h.update(encoder.encode(row).encode())
+    h.update(b']')
+    return h.hexdigest()
 
 
 def _median(vals):
@@ -442,6 +453,7 @@ def training_examples(maps):
     import dota_projection_team as team_layer
     history = History(maps)
     examples = []
+    shared_keys = {}
     pre = lambda q: {k:v for k,v in q.items() if k not in ('hero_id','hero','lane','lane_confirmed')}
     for game in sorted(maps, key=lambda g:timestamp(g['started_at'])):
         if len(game['players'])!=10 or len({p.get('player_id') for p in game['players']})!=10:
@@ -458,6 +470,9 @@ def training_examples(maps):
             facts = history.features(pre(p), list(map(pre,own)), list(map(pre,opp)), game['started_at'], game['series_id'])
             if facts['sample_maps'] < 5:
                 continue
+            # Dynamic feature names repeat across tens of thousands of rows.
+            # Share their strings only for the lifetime of this training run.
+            facts['values'] = {shared_keys.setdefault(k, k): v for k, v in facts['values'].items()}
             if p['team_id'] not in layers:
                 try:
                     layers[p['team_id']] = team_layer.roster_layer(history, list(map(pre,own)), list(map(pre,opp)),

@@ -13,11 +13,15 @@ def fit(examples, alpha=20.0):
     if len(examples) < 50 or alpha <= 0:
         raise ValueError('at least 50 examples and positive regularization required')
     keys = sorted({k for e in examples for k,v in e['facts']['values'].items() if number(v)})
-    raw = np.array([[e['facts']['values'].get(k) if number(e['facts']['values'].get(k)) else np.nan for k in keys] for e in examples])
+    raw = np.empty((len(examples), len(keys)), dtype=float)
+    for i, example in enumerate(examples):
+        values = example['facts']['values']
+        raw[i] = [values[k] if number(values.get(k)) else np.nan for k in keys]
     med = np.array([np.median(col[np.isfinite(col)]) if np.isfinite(col).any() else 0 for col in raw.T])
     filled = np.where(np.isfinite(raw),raw,med)
     scale = np.std(filled,axis=0); scale[scale<1e-8]=1
     x = np.column_stack([np.ones(len(raw)),(filled-med)/scale,~np.isfinite(raw)])
+    del raw, filled
     y = np.array([e['target'] for e in examples],dtype=float)
     if not np.isfinite(y).all() or (y<0).any():
         raise ValueError('invalid targets')
@@ -46,6 +50,7 @@ def fit(examples, alpha=20.0):
             beta=beta-step*delta
             if np.max(np.abs(step*delta))<1e-7: break
         coefficients[:,target]=beta
+    del x, y
     artifact={'version':VERSION,'keys':keys,'median':med.tolist(),'scale':scale.tolist(),
               'coefficients':coefficients.tolist(),'alpha':alpha,
               'trained_through':max(timestamp(e['available_at']) for e in examples).isoformat(),

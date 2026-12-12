@@ -71,7 +71,7 @@ def test_both_flags_on_one_pass_writes_all_three_journals_and_cohort1_is_unchang
     one_on, one_off = _bodies(d, 'forecasts.db'), _bodies(off_dir, 'forecasts.db')
     assert len(one_off) == 1 and [json.dumps(b, sort_keys=True) for b in one_on] == [json.dumps(b, sort_keys=True) for b in one_off]
     assert st['written'] == off['written'] == 1 and st['excluded'] == off['excluded'] and not st['errors'], st
-    assert st['model_version'] == off['model_version'] == 'dota-lane-2+9338c51d5391'
+    assert st['model_version'] == off['model_version'] == 'dota-lane-2+f66c4a53a572'
     # c2: the kills offer (fantasy is not a c2 stat); fantasy: the Underdog fantasy line; one last-hit read
     assert st['c2']['written'] == 1 and st['c2']['excluded'] == {'unsupported_stat': 1} and not st['c2']['errors'], st['c2']
     assert st['fantasy']['written'] == 1 and not st['fantasy']['errors'], st['fantasy']

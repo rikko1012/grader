@@ -305,7 +305,7 @@ def test_card_facts_are_saved_beside_the_forecast_and_model_version_is_unchanged
     for f in facts.values():
         assert f['consumed']['pred_lane_gold_diff10'] in (True, False) and set(f['lane']) >= {'partners', 'opponents'}
     # the integration changes no stored number: the cohort the capture branch (c5e7433d) starts is this exact version
-    assert w.model_version() == 'dota-lane-2+9338c51d5391'
+    assert w.model_version() == 'dota-lane-2+f66c4a53a572'
 
 
 def test_stat_key_matches_the_engine():
