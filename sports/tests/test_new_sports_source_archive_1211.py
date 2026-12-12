@@ -378,6 +378,29 @@ def _sender(sent):
     return send
 
 
+def test_streamed_shadow_population_survives_rotation(prepared, tmp_path):
+    """The worker must see the same revisions and order even when history lives in segments."""
+    from sports.new_sports import shadow_population
+
+    d = fresh(prepared, tmp_path)
+    inst = instants(d)
+    cuts = inst[::max(1, len(inst) // 8)] + [fx.iso(NOW - timedelta(days=k)) for k in (0, 200, 431, 700)]
+    def snapshot(reader):
+        out = {}
+        for mode in fc.MODES:
+            for t in cuts:
+                rows = reader(H(d), SPORT, t, mode=mode)
+                out[mode, t] = (len(rows), hashlib.sha256(json.dumps(rows).encode()).hexdigest())
+        return out
+
+    expected = snapshot(fc.population_rows)
+    assert all(any(expected[m, t][0] for t in cuts) for m in fc.MODES)
+    assert snapshot(shadow_population.stream_rows) == expected
+    n, _ = drain(d, "history", max_rows=900, archive_imported=True)
+    assert n >= 3
+    assert snapshot(shadow_population.stream_rows) == expected
+
+
 def test_rowid_cursor_audit_every_reader_is_listed():
     """Every rowid reader of history.db / pregame.db in the code base (grep at this commit). A new one fails here until
     it is checked against the archive."""
@@ -391,6 +414,7 @@ def test_rowid_cursor_audit_every_reader_is_listed():
     assert hits <= {
         "sports/new_sports/store.py",           # rowid only as a ranking tie-break (read-through keeps original rowids)
         "sports/new_sports/forecast.py",        # same (population_rows)
+        "sports/new_sports/shadow_population.py",  # same tie-break via source_archive.view, verified across rotation
         "sports/new_sports/settle.py",          # same (event_rows)
         "sports/new_sports/import_history.py",  # rowid of the INCOMING snapshot + pending table, never the live store
         "sports/new_sports/source_archive.py",
