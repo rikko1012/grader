@@ -43,10 +43,13 @@ def offer_id(record_id: str, platform: str) -> str:
 
 
 def build_index(boards):
-    """[board.json obj, board_more.json obj] -> {(platform, offer_id): {r, l, k, e, start, status, started_flag}}."""
+    """[board.json obj, board_more.json obj] -> {(platform, offer_id): {r, l, k, e, start, status, started_flag}}.
+    boards may be a generator (_load): each board is let go before the next is parsed (sched-sweep-1212 memory: the two
+    parsed boards were held at once on every board rewrite, a ~30 MB transient per rebuild on the test fixture)."""
     idx = {}
     for b in boards:
         if not b:
+            b = None
             continue
         events = b.get("events") or {}
         for m in b.get("markets") or []:
@@ -55,6 +58,7 @@ def build_index(boards):
                 key = (q.get("p"), offer_id(q.get("r"), q.get("p") or ""))
                 idx[key] = {"r": q.get("r"), "l": q.get("l"), "k": m.get("k"), "e": m.get("e"),
                             "start": ev.get("start_utc"), "status": ev.get("status"), "started": ev.get("started")}
+        b = events = m = q = ev = None                  # free this board before the generator parses the next one
     return idx
 
 
@@ -80,9 +84,8 @@ def _load(lg):
             hit = _INDEX.get(lg)
         if hit and hit[0] == stamp:
             return hit[1]
-        boards = [json.loads(api_board._read(p)) if s is not None else None for p, s in zip(paths, stamp)]
-        idx = build_index(boards)
-        del boards
+        # one parsed board at a time (sched-sweep-1212 memory); the same index, key order and values as the list form
+        idx = build_index(json.loads(api_board._read(p)) if s is not None else None for p, s in zip(paths, stamp))
         with _LOCK:
             _INDEX[lg] = (stamp, idx)
     return idx

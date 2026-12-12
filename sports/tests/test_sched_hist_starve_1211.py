@@ -250,8 +250,16 @@ def test_the_incidents_single_deploy_on_ref(mp, tmpdir_mod):
 
 
 # ------------------------------------------------------------------------------------- unchanged where it should be
+def _no_sweep_1212(monkeypatch):
+    """These pins compare the carry with REF's rules: sched-sweep-1212's own changes (lock hand-off, next-start carry;
+    pinned in test_sched_sweep_1212) are off here, as later flags are in the older pins (test_sports_stall_1108)."""
+    monkeypatch.setenv("SPORTS_SCHED_LOCK_HANDOFF", "0")
+    monkeypatch.setenv("SPORTS_SCHED_NEXT_CARRY", "0")
+
+
 @pytest.mark.parametrize("restarts", ([], _every(40, 3.0)))
-def test_flag_off_starts_are_identical_to_ref(mp, tmpdir_mod, restarts):
+def test_flag_off_starts_are_identical_to_ref(mp, tmpdir_mod, restarts, monkeypatch):
+    _no_sweep_1212(monkeypatch)
     old = _old_scheduler()
     a = replay(old, mp, tmpdir_mod / f"off_ref_{len(restarts)}", hours=3.0, restarts=restarts, carry="0")
     b = replay(scheduler, mp, tmpdir_mod / f"off_head_{len(restarts)}", hours=3.0, restarts=restarts, carry="0")
@@ -259,8 +267,9 @@ def test_flag_off_starts_are_identical_to_ref(mp, tmpdir_mod, restarts):
     assert not (tmpdir_mod / f"off_head_{len(restarts)}" / "scheduler_due.json").exists()
 
 
-def test_flag_on_is_identical_to_ref_inside_one_process(mp, tmpdir_mod):
+def test_flag_on_is_identical_to_ref_inside_one_process(mp, tmpdir_mod, monkeypatch):
     """No restart: the carry is never read, so admission is byte-identical (the file is still written)."""
+    _no_sweep_1212(monkeypatch)
     old = _old_scheduler()
     a = replay(old, mp, tmpdir_mod / "one_ref", hours=3.0, seed=2)
     b = replay(scheduler, mp, tmpdir_mod / "one_head", hours=3.0, seed=2)
