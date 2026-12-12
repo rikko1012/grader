@@ -639,3 +639,30 @@ def test_joined_rows_change_only_by_the_newly_shown_chance_fields(ns, monkeypatc
         diff = {x for x in set(fn) | set(fo) if fn.get(x, "<none>") != fo.get(x, "<none>")}
         assert allowed <= diff and diff - allowed <= {"scout.offer_fact.kind", "scout.offer_fact.actionable",
                                                       "scout.offer_fact.text"}, (k, diff)
+
+
+def test_unjoined_offer_groups_with_its_joined_game_and_player(ns, monkeypatch, tmp_path):
+    """One game, one player, one key: an unjoined offer of the same provider game / player as a joined row reads that row's
+    canonical event id and player key (the board groups them); the card's books list both lines of the player's game."""
+    j = offer(oid="k1", player="Pat One", event_id="wnba:prizepicks:g-77", player_id="wnba:prizepicks:p-9")
+    same = offer(oid="k2", player="Pat One", stat="rebounds", line=6.5, event_id="wnba:prizepicks:g-77",
+                 player_id="wnba:prizepicks:p-9")
+    _job(ns, monkeypatch, "wnba", [j, same], [(j, 0.7)])
+    rows = {r["market"]["stat"]: r for r in recs(ns, "wnba").values()}
+    a, b = rows["points"], rows["rebounds"]
+    assert b["scout"]["hold"]["short"] == "No forecast" and a["scout"]["side"] == "over"
+    assert (b["event"]["id"], b["player"]["key"]) == (a["event"]["id"], a["player"]["key"]) and b["event"]["id"].startswith("wnba:espn:")
+
+
+def test_no_new_sport_row_is_ever_a_generated_slip_leg(ns, monkeypatch, tmp_path):
+    """Auto-build's pool (slip_quality.exclusion): new sports are not slip-pool sports, and every no-letter row (Model estimate,
+    No forecast) is held on its own as well - a side alone never makes a leg."""
+    import slip_quality as sq
+    o1, o2 = offer(oid="p1", player="Model Est"), offer(oid="p2", player="No Fc", stat="rebounds", line=6.5)
+    _job(ns, monkeypatch, "wnba", [o1, o2], [(o1, 0.7)])
+    got = list(recs(ns, "wnba").values())
+    assert len(got) == 2 and {r["scout"]["hold"]["short"] for r in got} == {"Model estimate", "No forecast"}
+    legs, why = sq.pool(got, research_ok=True)
+    assert legs == [] and why == {"sport": 2}
+    for r in got:
+        assert sq.exclusion(dict(r, sport="nba"), datetime.now(timezone.utc), None, True) == "held"

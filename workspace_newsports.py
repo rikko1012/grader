@@ -113,6 +113,9 @@ def _bare_problem(row, sport, now):
             return "sides"
         if not isinstance(o["revision"], str) or not o["revision"] or row.get("no_forecast") not in NO_FORECAST:
             return "malformed"
+        link = row.get("link") or {}
+        if not isinstance(link, dict) or any(not str(v).startswith(sport + ":") for v in link.values()):
+            return "cross_sport"
         start, seen, exp = _ts(o["start"]), _ts(o["observed_at"]), _ts(qt["expires_at"])
         if start is None or seen is None or exp is None or start <= now or exp <= now or not 0 <= now - seen <= QUOTE_MAX_AGE_S:
             return "expired"
@@ -188,7 +191,8 @@ def shown_chance(p):
 def _bare_record(row, sport):
     """ns-all-lines-1212: an offer with no forecast, worded as main's ungraded rows (workspace_sports.no_forecast): "No forecast"
     / "Stat not graded" / "Line not graded". No projection, no chance, no letter, no stake, view only."""
-    o = row["offer"]
+    o, link = row["offer"], row.get("link") or {}
+    eid, pid = link.get("event_id") or o["event_id"], link.get("player_id") or o["player_id"]   # a joined row's ids where bound
     stat_label = o.get("label") or o["stat"].replace("_", " ").title()
     reason, short = remote.no_forecast(NO_FORECAST[row["no_forecast"]], stat_label)
 
@@ -196,13 +200,13 @@ def _bare_record(row, sport):
         v = (o.get("sides") or {}).get(name)
         return {"offered": v is not None, "payout": (v or {}).get("multiplier"), "price": None}
     return {"sport": sport,
-            "key": "|".join([o["event_id"], o["player_id"], o["stat"], o["scope"], str(o["line"])]),
-            "event": {"id": o["event_id"], "id_kind": "provider", "label": o.get("match") or " vs ".join(
+            "key": "|".join([eid, pid, o["stat"], o["scope"], str(o["line"])]),
+            "event": {"id": eid, "id_kind": "canonical" if link.get("event_id") else "provider", "label": o.get("match") or " vs ".join(
                           v for v in (o.get("team"), o.get("opponent")) if v),
                       "teams": [v for v in (o.get("team"), o.get("opponent")) if v],
                       "competition": LABEL[sport], "competition_label": LABEL[sport], "best_of": None,
                       "start_utc": o["start"], "lock_utc": o["start"], "status": "scheduled"},
-            "player": {"id": o["player_id"], "key": o["player_id"], "name": o.get("player") or "",
+            "player": {"id": pid, "key": pid, "name": o.get("player") or "",
                        "team": o.get("team") or "", "opponent": o.get("opponent") or "", "role": o.get("role") or ""},
             "market": {"stat": o["stat"], "stat_label": stat_label, "period": o["scope"], "period_label": period_label(o["scope"]),
                        "line_type": "standard"},
