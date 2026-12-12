@@ -91,3 +91,56 @@ def board_season(series, line, year=None):
     vals = [s["value"] for s in series or [] if str(s.get("date") or "")[:4] == year and isinstance(s.get("value"), (int, float))]
     t = _count(vals, line)
     return dict(t, season=year) if t else None
+
+
+def enrich(doc):
+    """One exact-line matchup comparison across card providers. No policy or receipt writes."""
+    import math
+    rec = doc.get("record") or {}
+    opponent = (rec.get("player") or {}).get("opponent")
+    line = (rec.get("offer") or {}).get("line")
+    if (team_key(opponent) in ("", "unknown", "tbd", "tba", "na") or
+            not isinstance(line, (float, int)) or not math.isfinite(line)):
+        return doc
+    history = (doc.get("history") or {}).get("series") or []
+    result = dict(doc)
+    hh = doc.get("h2h")
+    if not hh and rec.get("sport") in ("soccer", "tennis", "dota"):
+        available = [g for g in history if isinstance(g, dict) and g.get("opponent") and
+                     isinstance(g.get("value"), (int, float)) and math.isfinite(g["value"])]
+        if available:
+            # Match only a full Unicode name; avoid joining distinct accented names.
+            def exact(name):
+                return "".join(ch for ch in str(name).casefold() if ch.isalnum())
+            available = [g for g in available if exact(g["opponent"]) == exact(opponent)]
+            hh = h2h(available, opponent, line)
+            if hh and hh["n"]:
+                result["h2h"] = hh
+    # Separate what-if estimate, using one full recent window as prior.
+    # It cannot change a letter, probability, stake or offered side.
+    scout = rec.get("scout") or {}
+    if scout.get("chance_withheld"):
+        return result
+    base = scout.get("projection")
+    if base is None and rec.get("sport") == "dota":
+        base = (rec.get("dota_estimate") or {}).get("projection")
+    if not isinstance(base, (int, float)) or not math.isfinite(base):
+        return result
+    slots = doc.get("map_mix") or []
+    if slots:
+        from re import findall
+        requested = [int(n) for n in findall(r"\d+", str((rec.get("market") or {}).get("period")))]
+        totals = []
+        for slot in slots:
+            choices = slot["choices"]
+            if choices and all("mean" in c for c in choices):
+                totals.append(sum(c["weight"]*c["mean"] for c in choices))
+        if (requested and len(slots)==len(totals) and sorted(s["position"] for s in slots)
+                == list(range(min(requested),max(requested)+1))):
+            base = sum(totals)
+            result["map_estimate"] = round(base,2)
+    if (hh and team_key(hh.get("opponent")) == team_key(opponent) and isinstance(hh.get("n"), int)
+            and 0 < hh["n"] <= LIMIT and isinstance(hh.get("avg"), (float, int)) and math.isfinite(hh["avg"])):
+        n = hh["n"]
+        result["matchup_estimate"] = round((10*base + n*hh["avg"])/(10+n),2)
+    return result

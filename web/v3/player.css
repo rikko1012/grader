@@ -649,3 +649,13 @@ html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .v3p-c2__games i{font:600 14px/1 var(
   html[data-ui-v3]:not([data-theme]) #u-hub #hub-detail .v3p-outstats .sc-scene__stat i.sc-v-poor{color:#b3261e}
   html[data-ui-v3]:not([data-theme]) #u-hub #hub-detail.v3p-l2{--v3p-blue:#00799A;--v3p-blue-ink:#FFFFFF}
 }
+
+.sc-meetings {margin-block:14px;padding:16px;border:1px solid color-mix(in srgb,currentColor 16%,transparent);border-radius:14px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.sc-meetings .sc-match-head,.sc-meetings .sc-map-slot {display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;align-items:baseline}
+.sc-meetings .sc-match-head:not(:first-child),.sc-meetings .sc-map-slot {margin-top:12px;border-top:1px solid color-mix(in srgb,currentColor 12%,transparent);padding-top:10px}
+.sc-meetings p {margin:7px 0;font-size:14px}
+.sc-meetings small,.sc-meetings .sc-match-head span {font-size:13px;line-height:1.5;opacity:.82}
+.sc-meetings .sc-map-choice {display:grid;grid-template-columns:minmax(75px,1fr) minmax(20px,1.3fr) 52px;gap:8px;align-items:center;font-size:14px;margin-block:8px}
+.sc-map-choice b {text-align:right}
+.sc-map-choice meter {width:100%;min-width:0;height:12px;accent-color:#28acd2}
+.sc-map-choice meter::-webkit-meter-optimum-value {background:#28acd2}

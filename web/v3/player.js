@@ -1783,6 +1783,34 @@
       d.__v3pFx = true; d.open = true;
     });
   }
+  function matchupPanel(doc) {
+    if (!doc) return '';
+    var maps = doc.map_mix || [], hh = doc.h2h, html = '';
+    if (maps.length) {
+      html += '<div class="sc-match-head"><strong>Map outlook</strong><span>If played</span></div>';
+      maps.forEach(function (m) {
+        var choices = m.choices || [];
+        if (!choices.length) return;
+        html += '<div class="sc-map-slot"><strong>Map ' + esc(m.position) + ' &middot; ' + esc(choices[0].mode) +
+          '</strong><small>' + esc(m.samples.join(' / ')) + ' team samples</small></div>';
+        html += choices.slice(0,3).map(function (c) {
+          var pct = Math.max(0, Math.min(100, 100*c.weight));
+          return '<div class="sc-map-choice"><span>' + esc(c.name) + '</span><meter min="0" max="100" value="' +
+            pct + '" aria-label="' + esc(c.name) + ' historical share"></meter><b>' + pct.toFixed(1) + '%</b></div>';
+        }).join('');
+      });
+      html += '<small>Top maps by historical share at each position, weighted equally across available teams. Vetoes can change the order.</small>';
+      if (doc.map_estimate != null) html += '<p>Map-weighted average <b>' + esc(doc.map_estimate) + '</b></p>';
+    }
+    if (hh && hh.n) {
+      html += '<div class="sc-match-head"><strong>vs ' + esc(hh.opponent) + '</strong><span>' + esc(hh.n) +
+        (hh.n === 1 ? ' meeting' : ' meetings') + '</span></div><p>' + esc(hh.over) + ' over &middot; ' +
+        esc(hh.under) + ' under' + (hh.push ? ' &middot; ' + esc(hh.push) + ' push' : '') + ' &middot; Avg <b>' + esc(hh.avg) + '</b></p>';
+      if (doc.matchup_estimate != null) html += '<p>Opponent-adjusted comparison <b>' + esc(doc.matchup_estimate) +
+        '</b></p><small>Each meeting adds one part to ten parts ' + (doc.map_estimate != null ? 'map average' : 'projection') + '. The grade stays unchanged.</small>';
+    }
+    return html ? '<section class="sc-meetings">' + html + '</section>' : '';
+  }
   function paint3(box, r, doc, st, id, head) {
     drop(box, 'v3p-res2');
     var lead = put(box, 'v3p-lead', matchHtml(r, doc) + metaHtml(r, doc), head);
@@ -1799,7 +1827,7 @@
     T3[id] = cur; box.dataset.v3tab = cur; box.dataset.v3sport = r.sport || '';
     box.dataset.v3side = sideOf(r, st) || '';        /* chart colours: green = went the side on screen, red = missed it (owner 2026-12-04) */
     var tabs = put(box, 'v3p-tabs3', tabs3Html(box, r, cur, g), dec || lead);
-    var anchor = put(box, 'v3p-top2', chart2Html(r, doc, st, id) + ev3Html(r, doc, st, id, true), tabs);
+    var anchor = put(box, 'v3p-top2', chart2Html(r, doc, st, id) + ev3Html(r, doc, st, id, true) + matchupPanel(doc), tabs);
     var gh = prof3Html(r, doc) + opp3Html(r, doc);
     if (gh) { anchor = put(box, 'v3p-game3', gh, anchor); anchor.classList.toggle('is-inline', !g); } else drop(box, 'v3p-game3');
     if (cur === 'game') openFx(box);
@@ -1820,7 +1848,7 @@
     drop(box, 'v3p-tmh');
     var lead = put(box, 'v3p-lead', matchHtml(r, doc) + metaHtml(r, doc), head);
     var dec = box.querySelector(':scope > #hub-decision'), tabs = box.querySelector(':scope > .h-card-tabs');
-    put(box, 'v3p-top2', chart2Html(r, doc, st, id) + key2Html(r, doc, st, id), dec || lead);
+    put(box, 'v3p-top2', chart2Html(r, doc, st, id) + key2Html(r, doc, st, id) + matchupPanel(doc), dec || lead);
     var ph = poolHtml(r, doc, id);
     if (ph) put(box, 'v3p-pool2', ph, box.querySelector(':scope > .v3p-top2')); else drop(box, 'v3p-pool2');
     var anchor = tabs || box.lastElementChild;

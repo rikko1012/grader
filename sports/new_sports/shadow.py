@@ -447,7 +447,13 @@ def run(root, *, now=None, env=None, max_offers=MAX_OFFERS, max_settle=MAX_SETTL
             left = sum(len(q) for q in queues.values()) - len(chosen) + dropped
             if left:
                 cap["not_attempted_max_offers"] += left
-            chosen.sort(key=lambda c: (order.index(c[2]), c[0]))
+            # Prioritize a small, imminent CoD slate on its first attempt.
+            # Keep round-robin allocation and the cold-read rotation intact.
+            def urgent_cod(c):
+                return (c[2] == "cod" and c[0][0] == 0 and (c[4].get("proof") or {}).get("delayed_slot")
+                        and 0 < (identity.instant(c[4]["source_start"])-at).total_seconds() <= 3600)
+            priority = any(urgent_cod(c) for c in chosen) and len(queues.get("cod", [])) <= 80
+            chosen.sort(key=lambda c: (-1 if priority and c[2] == "cod" else order.index(c[2]), c[0]))
             sports_left = Counter(c[2] for c in chosen)
             # Rotate past the first active sport, even if the process is killed
             # during an expensive cold read. Empty leagues should not give the
@@ -506,6 +512,9 @@ def run(root, *, now=None, env=None, max_offers=MAX_OFFERS, max_settle=MAX_SETTL
                     result["shadow"] = {"runner": RUNNER, "clock": clock_name,
                                         "offer": {k: offer.get(k) for k in OFFER_KEYS}}
                     written = at_iso if supplied else _iso(datetime.now(timezone.utc))
+                    if (proof.get("proof") or {}).get("delayed_slot") and identity.instant(written) >= identity.instant(proof["source_start"]):
+                        cap["started"] += 1
+                        continue
                     # Keep the WAL open until the batch ends. Each receipt still has
                     # its own durable commit; avoid a last-close checkpoint per quote.
                     if keepalive is None:

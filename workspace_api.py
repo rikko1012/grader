@@ -2034,6 +2034,8 @@ def _line_for(srv, sport, book, rid):
 
     def compute():
         st, doc = fn()
+        if st == 200 and isinstance(doc, dict):
+            doc = workspace_h2h.enrich(doc)
         t = time.perf_counter()
         body = json.dumps(doc, default=str, separators=(",", ":")).encode()
         rec = getattr(_LINE_TL, "rec", None) if sport == "cs2" else None

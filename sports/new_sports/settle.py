@@ -210,7 +210,13 @@ def identity_problem(offer, identity, *, at=None, max_age_s=None):
         seen = [instant(proof["event_observed_at"]), instant(proof["player_observed_at"])]
     except (KeyError, TypeError, ValueError):
         return "identity_mismatch", "proof times missing or without a timezone"
-    if abs((source_start - start).total_seconds()) > START_TOLERANCE_S:
+    delay = (start - source_start).total_seconds()
+    delayed = (sport == 'cod' and src == 'breakingpoint' and offer.get('platform') == 'prizepicks'
+               and START_TOLERANCE_S < delay <= 1800 and checked < source_start
+               and (at is None or instant(at) < source_start)
+               and proof.get('delayed_slot') == [offer.get('team'), offer.get('opponent'), eid,
+                                                  offer['start'], identity['source_start']])
+    if abs(delay) > START_TOLERANCE_S and not delayed:
         return "identity_mismatch", "source start differs from the offer's start beyond the tolerance"
     if not checked < start or any(t > checked for t in seen):
         return "identity_mismatch", "proof not checked pregame or built from later observations"

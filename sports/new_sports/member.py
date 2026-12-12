@@ -447,7 +447,7 @@ def model_side(p_over, p_under):
     return "over" if p_over > p_under else "under" if p_under > p_over else None
 
 
-OFFER_KEYS = ("sport", "platform", "offer_id", "event_id", "player_id", "player", "role", "team", "team_name", "teams", "opponent",
+OFFER_KEYS = ("sport", "platform", "offer_id", "event_id", "player_id", "player", "role", "team", "team_name", "teams", "opponent", "opponent_name",
               "match", "stat", "label", "scope", "line", "variant", "start", "sides", "revision", "observed_at")
 
 
@@ -564,6 +564,8 @@ def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_B
                     count("unjoined_line_missing")
                 else:
                     bare.append(_bare_row(sport, rid, o, now))
+                    if why in ("quote_differs", "forecast_stale", "forecast_not_ok", "other_model", "identity_not_bound"):
+                        bare[-1]["quote"]["missing_reason"] = why
             if not src_ok:
                 unjoined(src_why)
                 continue
@@ -614,11 +616,17 @@ def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_B
             # the row's life ends at the first of: the start, the quote's, the forecast's and the source's own expiry
             expires = min(_instant(o["start"]), seen_at + timedelta(seconds=QUOTE_MAX_AGE_S),
                           confirmed + timedelta(seconds=FORECAST_MAX_AGE_S), src_at + timedelta(seconds=SOURCE_MAX_AGE_S))
+            if (ident.get("proof") or {}).get("delayed_slot"):
+                expires = min(expires, _instant(ident["source_start"]))
+                if now >= expires:
+                    count("started")
+                    continue
             probs = r["outcome_probs"]
             rows.append({
                 "row_id": rid,
+                **({"source_lock": ident["source_start"]} if (ident.get("proof") or {}).get("delayed_slot") else {}),
                 "offer": {k: o.get(k) for k in ("sport", "platform", "offer_id", "event_id", "player_id", "player", "role",
-                                                 "team", "team_name", "teams", "opponent", "match", "stat", "label", "scope",
+                                                 "team", "team_name", "teams", "opponent", "opponent_name", "match", "stat", "label", "scope",
                                                  "line", "variant", "start", "sides", "revision", "observed_at")},
                 "forecast": {"id": fid, "version": r["version"], "artifact_sha256": r["artifact_sha256"],
                              "forecast_at": r["forecast_at"], "captured_at": r.get("captured_at"),
@@ -676,8 +684,8 @@ def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_B
     rows.sort(key=lambda r: (str(r["offer"]["start"]), str(r["offer"]["platform"]), str(r["offer"]["offer_id"])))
     counts["rows"] = len(rows)
     counts["rows_joined"] = sum(1 for r in rows if "forecast" in r)
-    if src_ok and bare and (root / sport / "history.db").exists():
-        # Supplement only spare bytes after every normal row has its place.
+    if src_ok and rows and (root / sport / "history.db").exists():
+        # Use spare bytes for exact-opponent meetings and map forecasts after every offer has its place.
         try:
             from . import member_research
             n = member_research.attach(root / sport, sport, rows, _iso(now),

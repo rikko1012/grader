@@ -54,7 +54,7 @@ def resolve(offer,events,players,*,now,max_age_s=21600,start_tolerance_s=900,mem
         return _resolve(offer, events, players, now, max_age_s, start_tolerance_s)
     person = tuple(offer.get(k) for k in (
         "sport", "platform", "player_id", "event_id", "player", "team",
-        "team_name", "opponent", "start"))
+        "team_name", "opponent", "opponent_name", "start"))
     token = (person, tuple(offer.get("teams", [])), now, max_age_s, start_tolerance_s,
              id(events), id(players))
     if token not in memo:
@@ -94,13 +94,25 @@ def _resolve(offer, events, players, now, max_age_s, start_tolerance_s):
         age=(at-instant(e['observed_at'])).total_seconds()
         if not 0<=age<=max_age_s or e.get('status')!='scheduled':continue
         if instant(e['start'])<=at:continue
-        if abs((instant(e['start'])-start).total_seconds())>start_tolerance_s:continue
+        delay=(start-instant(e['start'])).total_seconds()
+        delayed=abs(delay)>start_tolerance_s
+        if delayed and not (sport=='cod' and offer.get('platform')=='prizepicks'
+                            and e.get('source')=='breakingpoint' and start_tolerance_s==900
+                            and 900<delay<=1800 and e.get('context',{}).get('title_id')):
+            continue
         teams=e.get('teams') or []
         if len(teams)!=2 or teams[0].get('id')==teams[1].get('id'):continue
         sets=[team_keys(e, t) for t in teams]
         for index,team in enumerate(teams):
             if not own & sets[index]:continue
             other=1-index
+            if delayed:
+                if (key(offer.get('team')) not in sets[index] or opponent not in sets[other]
+                        or key(offer.get('team')) in sets[other] or opponent in sets[index]):continue
+                rosters=[{p['id'] for p in players if p.get('event_id')==e['id']
+                            and p.get('team_id')==t['id'] and p.get('sport')=='cod'
+                            and 0<=(at-instant(p['observed_at'])).total_seconds()<=max_age_s} for t in teams]
+                if any(len(roster)!=4 for roster in rosters) or rosters[0]&rosters[1]:continue
             if pair:
                 # The book may use GC while the stat feed uses GCU. The player's
                 # own full team label has already matched this side exactly.
@@ -112,7 +124,7 @@ def _resolve(offer, events, players, now, max_age_s, start_tolerance_s):
             elif not opponent or opponent not in sets[other]:continue
             for p in players:
                 if p.get('sport')!=sport or p.get('team_id')!=team['id']:continue
-                if p.get('event_id') and p['event_id']!=e['id']:continue
+                if (delayed or p.get('event_id')) and p.get('event_id')!=e['id']:continue
                 if not str(p.get('id','')).startswith(sport+':'):continue
                 if not 0<=(at-instant(p['observed_at'])).total_seconds()<=max_age_s:continue
                 names=player_keys(p, espn=e.get('source') == 'espn')
@@ -125,6 +137,8 @@ def _resolve(offer, events, players, now, max_age_s, start_tolerance_s):
     # Research only. This is the scoreboard snapshot at capture, never a current prop quote.
     market = (e.get('context') or {}).get('match_market')
     evidence = {}
+    if sport=='cod' and (start-instant(e['start'])).total_seconds()>900:
+        evidence['delayed_slot'] = [offer['team'], offer['opponent'], e['id'], offer['start'], e['start']]
     if sport in ('cbb', 'cfb', 'wnba') and e.get('source') == 'espn' and market:
         if set(market['fair']) == {str(t['id']), str(o['id'])} and 0 <= (at-instant(e['observed_at'])).total_seconds() <= 900:
             evidence['pregame_market'] = dict(market, observed_at=e['observed_at'])

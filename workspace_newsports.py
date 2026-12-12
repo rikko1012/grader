@@ -233,6 +233,14 @@ def _bare_record(row, sport):
     eid, pid = link.get("event_id") or o["event_id"], link.get("player_id") or o["player_id"]   # a joined row's ids where bound
     stat_label = o.get("label") or o["stat"].replace("_", " ").title()
     reason, short = remote.no_forecast(NO_FORECAST[row["no_forecast"]], stat_label)
+    if row["no_forecast"] == "no_forecast":
+        reason = {
+            "quote_differs": "The saved forecast is for a different quote.",
+            "forecast_stale": "The forecast expired before this board update.",
+            "forecast_not_ok": "The model could not verify this offer with the available inputs.",
+            "other_model": "This offer has no forecast from the current model.",
+            "identity_not_bound": "The player and matchup could not be verified for this offer.",
+        }.get((row.get("quote") or {}).get("missing_reason"), reason)
 
     def side(name):
         v = (o.get("sides") or {}).get(name)
@@ -243,7 +251,7 @@ def _bare_record(row, sport):
                           v for v in (o.get("team"), o.get("opponent")) if v),
                       "teams": [v for v in (o.get("team"), o.get("opponent")) if v],
                       "competition": LABEL[sport], "competition_label": LABEL[sport], "best_of": None,
-                      "start_utc": o["start"], "lock_utc": o["start"], "status": "scheduled"},
+                      "start_utc": o["start"], "lock_utc": row.get("source_lock") or o["start"], "status": "scheduled"},
             "player": {"id": pid, "key": pid, "name": o.get("player") or "",
                        "team": o.get("team") or "", "opponent": o.get("opponent") or "", "role": o.get("role") or ""},
             "market": {"stat": o["stat"], "stat_label": stat_label, "period": o["scope"], "period_label": period_label(o["scope"]),
@@ -306,7 +314,7 @@ def _record(row, sport):
                          v for v in (o.get("team"), o.get("opponent")) if v),
                      "teams": [v for v in (o.get("team"), o.get("opponent")) if v],
                      "competition": LABEL[sport], "competition_label": LABEL[sport], "best_of": None,
-                     "start_utc": o["start"], "lock_utc": o["start"], "status": "scheduled"},
+                     "start_utc": o["start"], "lock_utc": row.get("source_lock") or o["start"], "status": "scheduled"},
            "player": {"id": ident["player_id"], "key": ident["player_id"], "name": o.get("player") or "",
                       "team": o.get("team") or "", "opponent": o.get("opponent") or "", "role": o.get("role") or ""},
            "market": {"stat": o["stat"], "stat_label": o.get("label") or o["stat"].replace("_", " ").title(),
@@ -419,6 +427,12 @@ def line_doc(srv, sport, book, rid):
     if not x or _row_problem(x["row"], sport, time.time()):
         return 404, {"error": "offer_unavailable"}
     r, row = x["rec"], x["row"]
+    import workspace_h2h
+    opp = r["player"].get("opponent")
+    meetings = [{"date": str(g[1])[:10], "opponent": opp, "value": g[3]}
+                for g in row.get("meetings", []) if isinstance(g, list) and len(g)==4 and _num(g[3])]
+    hh = workspace_h2h.h2h(meetings, opp, r["offer"]["line"]) if meetings else None
+    maps = row.get("map_mix", []) if sport == "cod" else []
     if "forecast" not in row:
         games = _past_games(row, sport)
         context = [{"label": "History period", "value": period_label(row["offer"]["scope"]), "group": "Game log"}]
@@ -431,7 +445,7 @@ def line_doc(srv, sport, book, rid):
                      "context": {"rows": context}, "books": [{**r["offer"], "row_id": r["offer"]["offer_id"], "key": r["key"],
                                                                "line_type": r["market"]["line_type"], "scout_side": None,
                                                                "p_side": None, "grade": None}],
-                     "market_books": {"same": [], "other": []}, "h2h": None,
+                     "market_books": {"same": [], "other": []}, "h2h": hh, "map_mix": maps,
                      "market": {"available": False, "reason": "No verified price for this exact player market."}}
     f, h = row["forecast"], row.get("history") or {}
     games = [{"date": str(g.get("start") or "")[:10], "value": g.get("value"), "opponent": "",
@@ -459,7 +473,7 @@ def line_doc(srv, sport, book, rid):
           **({"p_side": sc["p_side"]} if sc["p_side"] is not None else {})}
     doc = {"record": r, "forecast": fc,
            "history": {"series": games, "tally": r["history"]["l10"], "avg": r["history"]["avg"], "scope": row["offer"]["scope"]},
-           "context": {"rows": context}, "books": books, "market_books": {"same": [], "other": []}, "h2h": None,
+           "context": {"rows": context}, "books": books, "market_books": {"same": [], "other": []}, "h2h": hh, "map_mix": maps,
            "market": {"available": False, "reason": "No verified price for this exact player market."}}
     return 200, doc
 
