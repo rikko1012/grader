@@ -25,7 +25,10 @@ from .expansion_history import resolve, atomic_json
 
 VERSION = 'expansion-history-mean20-residual-v1'
 MIN_HISTORY = 5
-MAX_BYTES = 100 * 1024 * 1024
+# Keep archive/reclaim and alerts on the old 100 MiB schedule. A verified
+# archive still leaves a live settlement index per prediction, which grows.
+TARGET_BYTES = 100 * 1024 * 1024
+MAX_BYTES = 2 * TARGET_BYTES  # hard limit per sport, separate from cleanup
 
 
 def encode(value):
@@ -122,7 +125,8 @@ def storage(sport):
     """learning.db live pages + WAL against MAX_BYTES (sg-stability: slimmed rows free pages that new rows reuse)."""
     from . import expansion_archive as xa
     live = xa.live_bytes(boards.root(sport)/'learning.db')
-    return {'live_mb': round(live/1048576, 1), 'cap_mb': MAX_BYTES//1048576, 'full': live >= MAX_BYTES}
+    return {'live_mb': round(live/1048576, 1), 'cap_mb': TARGET_BYTES//1048576,
+            'hard_mb': MAX_BYTES//1048576, 'full': live >= MAX_BYTES}
 
 
 SLIM_AFTER_DAYS = 7
@@ -210,9 +214,9 @@ def compact(sport, now=None, budget_s=4, days=SLIM_AFTER_DAYS):
     # Live recovery showed archive cleanup consuming all five seconds, leaving
     # no time to repack the newly freed pages. Reserve part of the SAME budget;
     # otherwise capture remains full until every old archive has been processed.
-    reclaim_reserve = min(3.0, max(0, budget_s)*.6) if live_mb >= .8*MAX_BYTES/1048576 else 0
+    reclaim_reserve = min(3.0, max(0, budget_s)*.6) if live_mb >= .8*TARGET_BYTES/1048576 else 0
     work_deadline = t0 + max(0, budget_s-reclaim_reserve)
-    if live_mb >= 0.5 * MAX_BYTES / 1048576:
+    if live_mb >= 0.5 * TARGET_BYTES / 1048576:
         days = min(days, 1)             # past half the cap: reviewed predictions slim after a day
     cutoff = (parse_utc(now) - timedelta(days=days)).strftime('%Y-%m-%dT%H:%M:%SZ')
     adir = boards.root(sport)/'archive'/'learning'
@@ -243,7 +247,7 @@ def compact(sport, now=None, budget_s=4, days=SLIM_AFTER_DAYS):
             out['parts'] += 1
         out['archived'] = xa.stats(c)
         out['runtime_rows_compacted'] = compact_archived(c, adir, work_deadline)
-    out['reclaim'] = xa.reclaim_space(boards.root(sport)/'learning.db', MAX_BYTES,
+    out['reclaim'] = xa.reclaim_space(boards.root(sport)/'learning.db', TARGET_BYTES,
                                     budget_s=max(0, budget_s-(time.monotonic()-t0)))
     out['seconds'] = round(time.monotonic()-t0, 2)
     return out

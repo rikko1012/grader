@@ -519,6 +519,16 @@ def test_settle_reads_a_forecast_receipt_through_the_archive(tmp_path):
 
 # ---------------------------------------------------------------- bounded, atomic, no request-time forecasting
 
+def test_cbb_two_books_survive_previously_clipped_slate(tmp_path):
+    for book, size in [("prizepicks", 944), ("underdog", 1224)]:
+        offers_file(tmp_path, "cbb", [offer("cbb", oid=str(i), platform=book)
+                                     for i in range(size)], platform=book)
+    doc = member.build(tmp_path, "cbb", env={})
+    assert len(doc["rows"]) == 2168
+    assert len({r["row_id"] for r in doc["rows"]}) == 2168
+    assert len(member._canon(doc).encode()) <= member.MAX_BYTES
+
+
 def test_snapshot_is_bounded_and_written_atomically(tmp_path, monkeypatch):
     offers = [offer(oid=f"b{i}", start=START + timedelta(minutes=i)) for i in range(12)]
     offers_file(tmp_path, "wnba", offers)

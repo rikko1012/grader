@@ -221,6 +221,19 @@ def real_root(root, at=SEEN):
     (root / 'nhl' / 'rosters' / '28.json').write_text(json.dumps({'observed_at': at, 'team': {'id': 28}, 'players': players}))
 
 
+def test_view_only_market_does_not_spend_forecast_slot(tmp_path):
+    real_root(tmp_path)
+    path = tmp_path / 'nhl' / 'underdog-offers.json'
+    doc = json.loads(path.read_text())
+    original, = doc['offers']
+    doc['offers'].insert(0, dict(original, offer_id="aaa", stat="first_goal_scorer"))
+    path.write_text(json.dumps(doc))
+    out = shadow.run(tmp_path, env=ON, now=SEEN, max_offers=1)
+    assert out["capture"]["unmodelled_market_period"] == 1
+    receipt, = receipts(tmp_path)
+    assert receipt["market"] == "shots_on_goal"
+
+
 def test_real_underdog_snapshots_run_end_to_end(tmp_path):
     real_root(tmp_path)
     out = shadow.run(tmp_path, env=ON, now=SEEN)

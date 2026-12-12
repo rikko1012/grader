@@ -98,7 +98,7 @@ SOURCE_MAX_AGE_S = 6 * 3600
 FORECAST_DB = "forecast-receipts.db"   # = forecast.DB_NAME (pinned by a test; requests never import the forecaster)
 LEDGER_DB = "shadow-ledger.db"         # = shadow.LEDGER
 AUTOMATION_DB = "automation.db"        # sports.new_sports.automatic
-MAX_ROWS = 2000
+MAX_ROWS = 4000  # combined books can exceed 2,000 even on a normal CBB slate
 MAX_BYTES = 8 * 1024 * 1024
 RECEIPTS_PER_OFFER = 8              # newest receipts (any status) read per offer (one indexed query, payloads bounded)
 OFFER_FILE_MAX_BYTES = 16 * 1024 * 1024

@@ -362,6 +362,13 @@ def test_learning_cleanup_refuses_corrupt_archive_without_changing_live_row(setu
         assert c.execute('SELECT payload FROM predictions').fetchone()[0] == old
 
 
+def test_learning_maintenance_stays_early_and_room_for_live_index_is_bounded(setup, monkeypatch):
+    for mb, stopped in [(99, False), (100, False), (199, False), (200, True)]:
+        monkeypatch.setattr(xa, 'live_bytes', lambda path: mb * 1048576)
+        status = learn.storage('tennis')
+        assert (status['cap_mb'], status['hard_mb'], status['full']) == (100, 200, stopped)
+
+
 def test_learning_capture_stops_at_its_cap_but_never_raises(setup, monkeypatch):
     monkeypatch.setattr(learn, 'MAX_BYTES', 0)
     out = learn.cycle('tennis', '2026-11-17T21:00:00Z')

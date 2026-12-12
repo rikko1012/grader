@@ -341,6 +341,14 @@ def run(root, *, now=None, env=None, max_offers=MAX_OFFERS, max_settle=MAX_SETTL
                         if start <= at:
                             cap["started"] += 1
                             continue
+                        # Research-only UD entries must not displace modelable
+                        # offers from the bounded queue or create hourly refusals.
+                        if sport in ("cfb", "nhl") and offer.get("platform") == "underdog" and (
+                            offer.get("scope") != "full_game" or
+                            offer.get("stat") not in forecast.MARKETS[sport]
+                        ):
+                            cap["unmodelled_market_period"] += 1
+                            continue
                         _, qhash, _ = forecast.quote_of(offer, at)
                         last = led.execute("SELECT last_attempt FROM capture_attempts WHERE offer_key=? AND quote_hash=?",
                                            (key, qhash)).fetchone()

@@ -5,6 +5,7 @@ from .. import markets,net
 from ..lines import UD_URL,UD_HEADERS
 from .history import number
 from .offers import utc
+from . import ud_periods
 
 SPORT_IDS={'cbb':'CBB','cfb':'CFB','wnba':'WNBA','nhl':'NHL','valorant':'VAL'}
 
@@ -12,7 +13,8 @@ SPORT_IDS={'cbb':'CBB','cfb':'CFB','wnba':'WNBA','nhl':'NHL','valorant':'VAL'}
 EXACT_MARKETS={
     'nhl':{k:(v,'full_game') for k,v in {'goals':'goals','assists':'assists',
            'points':'points','shots':'shots_on_goal','plus_minus':'plus_minus'}.items()},
-    'valorant':{'kills_on_maps_1_2':('kills','maps1_2')},
+    'valorant':{'kills_on_maps_1_2':('kills','maps1_2'),
+                'kills_on_maps_1_2_3':('kills','maps1_3')},
 }
 
 
@@ -37,6 +39,8 @@ def parse(body,sport,observed_at):
         app=apps.get(str(stat.get('appearance_id'))) or {};player=players.get(str(app.get('player_id'))) or {}
         game=games.get(str(app.get('match_id'))) or {}
         mk,scope=EXACT_MARKETS[sport].get(stat.get('stat'),(None,None)) if sport in EXACT_MARKETS else (markets.UD[family].get(stat.get('stat')),'full_game')
+        if not mk:
+            mk,scope=ud_periods.resolve(sport,stat.get('stat'))
         if player.get('sport_id')!=SPORT_IDS[sport] or game.get('sport_id')!=SPORT_IDS[sport]:skip('league_mismatch');continue
         if not mk or app.get('match_type')!='Game' or stat.get('match_type')!='Game' or str(stat.get('match_id'))!=str(app.get('match_id')):
             k=f"{stat.get('stat')}|{stat.get('match_type')}|{app.get('match_type')}"[:80]

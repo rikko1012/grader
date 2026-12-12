@@ -43,13 +43,13 @@ SHOW_MAX_AGE_S = 120                # the tab shows only while the last good rea
 QUOTE_MAX_AGE_S = 300               # = member.QUOTE_MAX_AGE_S
 FORECAST_MAX_AGE_S = 3 * 3600       # = member.FORECAST_MAX_AGE_S (the forecast's last confirmation)
 SOURCE_MAX_AGE_S = 6 * 3600         # = member.SOURCE_MAX_AGE_S (the sport's history worker's last success)
-MAX_ROWS = 2000
+MAX_ROWS = 4000  # combined books can exceed 2,000 even on a normal CBB slate
 SETTLE_IDS = 40                     # = member.SETTLE_IDS_MAX
 SETTLE_CALLS = 6
 VARIANTS = ("standard",)
 _FID_RE = re.compile(r"^nsf-[0-9a-f]{32}$")
 _RID_RE = re.compile(r"^n-[0-9a-f]{24}$")
-FULL = {"full_game": "Full game"}
+FULL = {"full_game": "Full game", "q1": "1st quarter", "first_half": "1st half"}
 # ns-all-lines-1212: an unjoined row's coverage code (sports/new_sports/member.coverage) -> the pipeline text main's
 # workspace_sports.no_forecast reads ("Stat not graded" / "Line not graded" / "No forecast")
 NO_FORECAST = {"no_forecast": "", "stat_not_graded": "Market not supported", "line_not_graded": "Line not modelled"}
