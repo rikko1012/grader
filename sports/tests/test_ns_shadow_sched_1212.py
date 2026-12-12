@@ -19,12 +19,14 @@ Measured, 90 min, seeds 1118 / 2-16 (REF da016498 -> this head):
   18.3 / 22.8, ingest-nba 24.2 / 29.1 -> 23.8 / 31.6, ingest-nfl 25.6 / 29.7 -> 25.0 / 29.6; settle 44.5 -> 46.3 (mean),
   model-forward 47.6 -> 46.8; peak reserved <= 1,200 on every seed. Per seed the gaps move both ways (+-6 min).
   6 h, 32 seeds (scratch replay, not pinned): shadow 10.4 -> 28.9 starts; board builds +0.45-0.50 min mean longest gap
-  (standard error 0.37-0.38), collectors +0.20-0.65 (0.32-0.41), settle +0.75 (1.02), model-forward -0.76 (0.48): the
-  shadow now holds 320 MB ~29 x 120 s per 6 h, which the board builds see as a small cost within the noise.
+  (standard error 0.37-0.38; NBA board worst seed 25.8 -> 27.1), collectors +0.20-0.65 (0.32-0.41), settle +0.75 (1.02),
+  model-forward -0.76 (0.48). The 90-min "shorter" is seed noise: no detectable change either way; the shadow now holds
+  320 MB ~29 x 120 s per 6 h, so a small real cost cannot be excluded.
 Starve path (scratch, REF and head, shadow's starve_after_s forced to 300 s, 4 h): a starved shadow becomes `held` and
 gets its starts; heavy jobs refused by _may_pass for it were never refused by the heavy-slot count alone (0 cases) - no
 scheduling bug there, nothing changed. With the live 3,600 s rule the head never starves it (its longest gap <= 33 min over 32 seeds).
 """
+import copy
 import importlib.util
 import random
 import statistics
@@ -63,6 +65,12 @@ LIVE_1212_ENV = dict(sim.LIVE_1211_ENV, SCOUT_NEW_SPORTS_IMPORT="1", SCOUT_NEW_S
                      SPORTS_JOB_NEW_SPORTS_SHADOW_CAP_MB="")
 LIVE_1212_CADENCE = {"gameday:nba": 600.0, "gameday:nfl": 600.0, "kalshi": 3600.0, "books": 60.0}
 BOARDS = ("ui-snapshots-nba", "ui-snapshots-nfl", "ingest-nba", "ingest-nfl")
+
+
+@pytest.fixture(autouse=True)
+def isolated_scheduler_stats(monkeypatch):
+    """Fake children must not leave process-lifetime telemetry (peaks, over_cap_kills) in later scheduler tests."""
+    monkeypatch.setattr(scheduler, "STATS", copy.deepcopy(scheduler.STATS))
 
 
 def _old_scheduler():
@@ -182,11 +190,12 @@ def test_member_facing_gaps_hold_absolute_bounds(head):
 
 
 def test_board_builds_and_collectors_not_worse_than_ref(head, ref):
-    """Mean over the 16 seeds of each job's longest gap: board builds / collectors no worse than REF (measured 0.4-1.2
-    min better); settle / history / model-forward / settle-post within +5 min of REF (settle +1.8, the rest better)."""
+    """Mean over the 16 seeds of each job's longest gap: board builds / collectors within +1 min of REF (measured here
+    0.4-1.2 min shorter - seed noise: 6 h x 32 seeds gave +0.2-0.65, about 1-1.6 standard errors, i.e. no detectable
+    change); settle / history / model-forward / settle-post within +5 min of REF (settle +1.8, the rest shorter)."""
     mean = lambda d, n: statistics.mean(d[s]["gaps"][n] for s in SEEDS)
     for n in BOARDS:
-        assert mean(head, n) <= mean(ref, n), (n, mean(head, n), mean(ref, n))
+        assert mean(head, n) <= mean(ref, n) + 1.0, (n, mean(head, n), mean(ref, n))
     for n in ("settle", "history", "model-forward", "settle-post"):
         assert mean(head, n) <= mean(ref, n) + 5.0, (n, mean(head, n), mean(ref, n))
 

@@ -408,12 +408,14 @@ BOOKS_CAP_MB = 60                   # Starter cap of the books job (x cap_scale)
 # extrapolated to forecast.POPULATION_LIMIT 60k), whatever the plan: ~300 MB of that reservation could never be used.
 # A spec with rss_guard_mb now reserves guard + SELF_GUARD_MARGIN_MB (280 + 40 = 320, the cap it declared on Starter) and
 # is NOT scaled; SPORTS_JOB_<NAME>_CAP_MB still overrides, floored at that sum, so the scheduler's kill (sampled every
-# 0.25 s) stays above the child's own stop (checked before every forecast, every 64 offers in the cheap pass) and the
-# child always ends itself cleanly first. The margin covers the growth between two child checks (one forecast).
+# 0.25 s) stays above the child's own stop (checked before every forecast, every 64 offers in the cheap pass), so a run
+# that grows past 280 stops itself cleanly first. Note one forecast can load a whole sport's population (~231 MB) between
+# two checks: what keeps that under 320 is forecast.POPULATION_LIMIT (241 MB measured / ~254 extrapolated), not the
+# margin. The job has never run live - watch new-sports-shadow over_cap / last_peak_rss_mb after deploy.
 # Only the reservation changes: _fit_gate, the budget, every other job's cap / order and the starve path are untouched.
 # Replay (sports/tests/test_ns_shadow_sched_1212.py: the live 2026-12-12 table, 90 min, 16 seeds): shadow 1-3 -> 5-9
-# starts; board builds / collectors' mean longest gap 0.4-1.2 min shorter, worst seed up to +2.5 min; 6 h x 32 seeds
-# (not pinned) +0.2-0.65 min mean (about 1 standard error). Tried and NOT shipped: making the shadow leave a waiting
+# starts; board builds / collectors: no detectable change (90 min mean -0.4..-1.2 min, worst seed up to +2.5; 6 h x 32
+# seeds, not pinned, +0.2-0.65 min mean at ~1-1.6 standard errors). Tried and NOT shipped: making the shadow leave a waiting
 # member-urgent job its memory (_may_pass / due board builds) - the board builds are due almost always, so it fell
 # back to 0-3 starts per 90 min, and a starved shadow then held settle back (6 h: settle longest gap 52 -> 67-80 min).
 SELF_GUARD_MARGIN_MB = 40
