@@ -324,6 +324,7 @@ def run(root, *, now=None, env=None, max_offers=MAX_OFFERS, max_settle=MAX_SETTL
 
     def capture_phase():
         all_sports = list(sports or NEW_SPORTS)
+        pops = shadow_population.RunPopulations(root, at_iso)
         with closing(_ledger(lpath)) as led, ExitStack() as handles:
             keepalive = None
             pending = []
@@ -451,7 +452,9 @@ def run(root, *, now=None, env=None, max_offers=MAX_OFFERS, max_settle=MAX_SETTL
             for need, key, sport, offer, proof, title, qhash in chosen:
                 if sport != current:
                     # One sport's population (up to forecast.POPULATION_LIMIT rows, peak 231 MB measured at 54.6k rows)
-                    # at a time: drop the previous sport's before loading the next.
+                    # at a time: drop the previous sport's before loading the next (and store what the run learnt of it).
+                    if current is not None:
+                        pops.finish(current)
                     forecast._POP_CACHE.clear()
                     gc.collect()
                     if current is not None:
@@ -473,10 +476,9 @@ def run(root, *, now=None, env=None, max_offers=MAX_OFFERS, max_settle=MAX_SETTL
                     continue
                 try:
                     done += 1
-                    began = time.monotonic()
-                    shadow_population.warm(root, sport, at_iso)
-                    times = report.setdefault("warm_s", {})
-                    times[sport] = times.get(sport, 0) + (time.monotonic() - began)
+                    # ns-sweep-1212: the sport's population is pinned for the run and its priors come from the exact-key cache
+                    # (shadow_population.RunPopulations); warm_s = key read + any population load of the sport
+                    pops.warm(sport)
                     result = forecast.forecast_from_history(root, offer, proof, forecast_at=at_iso, title_id=title)
                     result["shadow"] = {"runner": RUNNER, "clock": clock_name,
                                         "offer": {k: offer.get(k) for k in OFFER_KEYS}}
@@ -494,6 +496,12 @@ def run(root, *, now=None, env=None, max_offers=MAX_OFFERS, max_settle=MAX_SETTL
                 if len(pending) >= 16:
                     commit_attempts()
             commit_attempts()
+            pops.close()
+            for sp, st in pops.stats.items():
+                report.setdefault("warm_s", {})[sp] = round(st["key_s"] + st["load_s"], 3)
+            if pops.stats:
+                report["population"] = pops.stats
+                report["prior_cache_mb"] = pops.cache_mb()
             forecast._POP_CACHE.clear()
             _set_cursor(led, "capture_sport", (rot + 1) % len(all_sports))
         report["forecasts_attempted"] = done
