@@ -283,6 +283,24 @@ def test_next_carry_never_delays_a_run_that_did_not_finish_ok(mini, case):
         assert not p.exists() or "model-forward" not in json.loads(p.read_text())
 
 
+def test_a_wait_cut_by_a_deploy_keeps_its_drain_clock(mini):
+    """model-forward fell due at its carried start, waited (draining) and the deploy came before it ran: it is due at boot
+    as before, and its exclusive drain counts from that carried start, not from the boot (deploys every 30 min reset
+    it each time: test_sched_hist_starve_1211's model-forward gap 93.6 min, bound 90)."""
+    m = mini(scheduler, {"model-forward"}, {"model-forward": 600.0})
+    m.runs.parent.mkdir(parents=True, exist_ok=True)
+    m.runs.with_name("scheduler_next.json").write_text(json.dumps({"model-forward": m.clock[0] - 700}))
+    boot = m.clock[0]
+    m.boot()
+    assert scheduler.JOBS["model-forward"]["next_start"] == boot + 20               # due at boot, as before
+    assert m.sch._next_drain == {"model-forward": boot - 700}
+    scheduler.JOBS["model-forward"]["queued_since"] = boot + 20
+    assert m.sch._draining(["model-forward"], boot + 21) == "model-forward"       # REF: not before boot + 620
+    m.runs.with_name("scheduler_next.json").write_text(json.dumps({"model-forward": boot - 5000}))
+    m.boot()
+    assert m.sch._next_drain == {}                                               # older than its interval: boot clock
+
+
 # (2) lock hand-off ----------------------------------------------------------------------------------------------
 HANDOFF_RUN_S = {"settle": 400.0, "ingest-nba": 118.0, "ingest-nfl": 209.0, "blocker": 3000.0}
 
@@ -321,18 +339,27 @@ def test_no_hand_off_while_settle_waits_on_memory(mini):
 
 
 def test_hand_off_hold_is_bounded(mini):
-    """settle waits on the lock alone, held by a long canonical writer (history 3,000 s here): the NFL collector gives
-    way at most HANDOFF_MAX_S per wait of its own, then runs as before (it pairs with nothing: lock-blocked until the
-    writer ends)."""
-    run = dict(HANDOFF_RUN_S, history=3000.0)
-    m = mini(scheduler, {"settle", "ingest-nfl", "history"}, run)
-    scheduler.JOBS["settle"]["next_start"] = sim.T0 + 30      # history (prio 6, boot + 23 s) takes the lock first
-    scheduler.JOBS["ingest-nfl"]["next_start"] = sim.T0 + 60
-    m.sch._carry["settle"] = m.clock[0] - 3600 + 40          # settle starved 40 s after the boot, lock-bound
-    m.run_until(700)
-    assert m.first("history") == 23 and m.first("settle") is None
-    held = scheduler.JOBS["ingest-nfl"]["deferred_by"]["handoff"]
-    assert 0 < held <= scheduler.HANDOFF_MAX_S + 1
+    """A collector gives way at most HANDOFF_MAX_S per wait of its own (its scheduled start), then starts as before; a
+    board build or a job on other stores is never held."""
+    m = mini(scheduler, {"settle", "ingest-nfl", "ui-snapshots-nfl"}, HANDOFF_RUN_S)
+    t0 = m.clock[0]
+    holds = m.sch._handoff_holds
+    assert holds("ingest-nfl", "settle", t0) and holds("ingest-nfl", "settle", t0 + scheduler.HANDOFF_MAX_S - 1)
+    assert not holds("ingest-nfl", "settle", t0 + scheduler.HANDOFF_MAX_S)
+    scheduler.JOBS["ingest-nfl"]["next_start"] += 300            # its next wait: a fresh, equally bounded turn
+    assert holds("ingest-nfl", "settle", t0 + 400)
+    assert not holds("ui-snapshots-nfl", "settle", t0) and not holds("settle", "settle", t0)
+    assert not holds("ingest-nfl", None, t0)
+
+
+def test_a_member_urgent_settle_that_is_not_starved_holds_nobody(mini):
+    """Only the starve rule (the live failure) hands the lock over: a settle merely past urgent_after_s takes its usual
+    turn (replay test_sched_launch_1210: holding the collectors for it aged the NBA board past 30 min)."""
+    m = mini(scheduler, {"settle", "ingest-nba", "ingest-nfl"}, HANDOFF_RUN_S)
+    scheduler.JOBS["settle"]["next_start"] = m.clock[0] - scheduler.JOBS["settle"].get("urgent_after_s", 600) - 900
+    m.sch._carry.pop("settle", None)
+    assert m.sch._urgency("settle", m.clock[0]) == "member"
+    assert m.sch._handoff_target(["settle"], m.clock[0]) is None
 
 
 def test_hand_off_flag_off_is_the_old_order(mini):
@@ -340,3 +367,57 @@ def test_hand_off_flag_off_is_the_old_order(mini):
     _starved_settle(m)
     m.run_until(900)
     assert m.first("ingest-nfl") == 8 + 118 and m.first("settle") == 8 + 118 + 209
+
+
+# ------------------------------------------------------------------------------------------- replay: today's restart
+# The 2026-12-12 deploy, replayed: the previous process's files (scheduler_runs.json warm, scheduler_due.json carried
+# waits from ops3, scheduler_next.json with model-forward's next start - it began 11 min before the deploy). Measured
+# (seeds 1118, 2-6, min after boot, REF f08a9ae3 -> head): results-ledger first 44.7 -> 25.9, slips pool (prebuilt)
+# first 38.6 -> 24.1 and longest stale 46.8 -> 32.3, Kalshi never -> 39.5 (4 of 6 seeds), model-forward 19.9 (a re-run
+# of the one it had just finished) -> 46.3 (its own next start + its drain); board builds <= 22.5 / 28.4 (REF 18.7 /
+# 18.8), collectors <= 23.9 / 34.3 (REF 20.4 / 25.9), new-sports member 37 / shadow 4-5 starts an hour (REF 35-37 / 4).
+# The harness starts settle at 3 min on both (live it waited ~9 min behind the collectors): the lock hand-off is pinned
+# by the unit scenarios above, and never fires in these replays (boards unchanged by it).
+def _live(mod, mp, tmp, seed, head):
+    nxt = {"model-forward": MF_LAST_START_REL + 1800} if head else None
+    return replay(mod, mp, tmp, seed=seed, minutes=60, seed_due=LIVE_DUE_REL, seed_next=nxt)
+
+
+@pytest.fixture(scope="module")
+def live_runs(tmp_path_factory):
+    mp = pytest.MonkeyPatch()
+    tmp = tmp_path_factory.mktemp("sweep_live")
+    try:
+        head = {s: _live(scheduler, mp, tmp / f"head{s}", s, True) for s in SEEDS}
+        try:
+            old = _old_scheduler()
+            ref = {s: _live(old, mp, tmp / f"ref{s}", s, False) for s in SEEDS}
+        except pytest.skip.Exception:
+            ref = None
+    finally:
+        mp.undo()
+    return head, ref
+
+
+def test_live_restart_results_and_slips_pool_run_sooner(live_runs):
+    head, ref = live_runs
+    for s, r in head.items():
+        assert r["reserved_ok"] and r["heavy_ok"], s
+        assert first_after(r, "results-ledger", 0) <= 30, (s, first_after(r, "results-ledger", 0))
+        assert first_after(r, "prebuilt", 0) <= 30, (s, first_after(r, "prebuilt", 0))
+        assert ok_age_max(r, "prebuilt", 0) <= 35, s
+        assert first_after(r, "model-forward", 0) >= (MF_LAST_START_REL + 1800) / 60 - 0.1      # not re-run at boot
+        assert first_after(r, "model-forward", 0) <= 50, s
+    if ref is None:
+        pytest.skip("REF history not available")
+    for s, r in ref.items():                    # REF: model-forward re-runs first, results / slips wait 38-45 min
+        assert first_after(r, "results-ledger", 0) >= 40 and first_after(r, "prebuilt", 0) >= 35, s
+
+
+def test_live_restart_boards_collectors_and_new_sports_hold(live_runs):
+    head, ref = live_runs
+    for s, r in head.items():
+        for n, bound in (("ui-snapshots-nba", 30), ("ui-snapshots-nfl", 30), ("ingest-nba", 35), ("ingest-nfl", 40)):
+            assert gap_after(r, n, 0) <= bound, (s, n, gap_after(r, n, 0))
+        assert len(r["starts"].get("new-sports-member", [])) >= 30, s
+        assert len(r["starts"].get("new-sports-shadow", [])) >= 3, s

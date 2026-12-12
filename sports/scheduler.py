@@ -311,12 +311,15 @@ def starve_carry_on(env=None):
 #     the pick'em collectors - slotless, prio 1, urgent 60 s after falling due, passed by _may_pass whatever waits -
 #     took the "canonical" lock back to back (NBA 8-126 s, NFL 126-326 s, NBA 326-444 s after the boot): settle deferred
 #     'lock' 1,460 ticks, then 'budget' 582, first start at uptime ~553 s, its gap 76 min against a 900 s cadence. Now
-#     the HAND-OFF TARGET - the first due job in queue order that is heavy, not slotless, urgent (member or starved) and
-#     shares a store lock with a slotless collector (settle; a starved history / Kalshi / archive) - is handed the lock:
-#     while it waits, no other heavy job that it cannot pair with (a collector, or another canonical writer) starts, so
-#     the lock frees and stays free for it. BOUNDED: a job is held this way at most HANDOFF_MAX_S
-#     (SPORTS_JOB_HANDOFF_MAX_S) per wait of its own (its scheduled start), then starts as before - each collector run
-#     gives up at most one bounded turn. Telemetry gate 'handoff'.
+#     the HAND-OFF TARGET - the first due job in queue order that is heavy, member-facing (urgent_after_s), not slotless,
+#     STARVED (overdue past the starve rule, counting the wait carried over a restart) and shares a store lock with a slotless collector: settle on Standard. A maintenance job
+#     (history, Kalshi, archive) is never one (as one it took settle's turn in the replay). On a tick where the target
+#     FITS NOW (the lock just freed), no heavy job that would take its lock (a collector, another canonical writer)
+#     starts ahead of it, so it starts. A target still waiting (on the lock, a slot, the budget) holds nobody: holding
+#     the collectors then only aged the boards (replay, test_sched_launch_1210: NBA board 33-42 min). Board builds and
+#     jobs on other stores are never held. BOUNDED: a job is held this way at most HANDOFF_MAX_S
+#     (SPORTS_JOB_HANDOFF_MAX_S) per wait of its own (its scheduled start), then starts as before. Telemetry gate
+#     'handoff'.
 NEXT_FILE = "scheduler_next.json"
 NEXT_CARRY_MIN_EVERY_S = 300.0
 HANDOFF_MAX_S = 300.0
@@ -1066,6 +1069,7 @@ class Scheduler:
         # sched-sweep-1212 (1): the next start each OK run scheduled, carried over a restart (NEXT_FILE)
         self.next_path = (Path(runs_path).with_name(NEXT_FILE) if (runs_path and next_carry_on()) else None)
         self._next_saved = {}
+        self._next_drain = {}
         # sched-sweep-1212 (2): the lock hand-off (_handoff_target / _handoff_holds)
         self.handoff_on = lock_handoff_on()
         self.handoff_max_s = _env_num("SPORTS_JOB_HANDOFF_MAX_S", HANDOFF_MAX_S)
@@ -1127,8 +1131,17 @@ class Scheduler:
                 continue
             if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v):
                 continue
-            if v <= t or v - t > 1.1 * float(self.specs[name]["every_s"]) + 1.0:
-                continue                                # already due (or a cut run) / clock or file trouble
+            every = float(self.specs[name]["every_s"])
+            if v <= t:
+                # due before this boot and never run OK since (a run would have written a later entry): it was waiting
+                # when the deploy came. It runs at boot as before, and an exclusive job's drain counts from that
+                # carried start, so a deploy no longer resets the drain each time - replay (test_sched_hist_starve_1211,
+                # deploys every 30 min): model-forward's longest gap 93.6 min without this (bound 90, REF 64.8)
+                if t - v <= every:
+                    self._next_drain[name] = float(v)
+                continue
+            if v - t > 1.1 * every + 1.0:
+                continue                                # clock or file trouble
             self._next_saved[name] = float(v)
             st = JOBS[name]
             st["next_start"] = max(st["next_start"], float(v))
@@ -1365,6 +1378,8 @@ class Scheduler:
             return None
         for n in due:
             qs = JOBS[n]["queued_since"]
+            if qs is not None and n in self._next_drain:   # sched-sweep-1212: a wait cut by a deploy keeps its drain
+                qs = min(qs, self._next_drain[n])           # clock (see _load_next)
             if self.specs[n]["cls"] == EXCLUSIVE and qs is not None and t - qs >= self.drain_s:
                 return n
         return None
@@ -1543,9 +1558,9 @@ class Scheduler:
 
     def _handoff_target(self, due, t):
         """sched-sweep-1212 (2): the first due job (queue order) that is heavy, member-facing (urgent_after_s), not
-        slotless, not on the lane, urgent now (member or starved) and shares a store lock with a slotless collector -
-        settle on Standard - or None (flag off / none). A maintenance job (history, Kalshi, archive) is never a target:
-        as one it took settle's turn in the replay (settle yielded to a starved history)."""
+        slotless, not on the lane, starved (the starve rule, carried wait included), shares a store lock with a slotless
+        collector (settle on Standard) and fits now - or None (flag off / none). A maintenance job (history, Kalshi,
+        archive) is never a target: as one it took settle's turn in the replay (settle yielded to a starved history)."""
         if not (self.handoff_on and self.handoff_max_s):
             return None
         col = set()
@@ -1559,34 +1574,27 @@ class Scheduler:
             if n in self.lane or sp["cls"] != HEAVY or sp.get("slotless") or not sp.get("urgent_after_s") \
                     or not (set(sp.get("locks") or ()) & col):
                 continue
-            if self._urgency(n, t) is None:
-                continue
-            # only while the lock is all it lacks: it fits now, or it waits on the lock alone and fits once the jobs
-            # holding it end (replay: holding the collectors while settle waited on a heavy slot / the budget only
-            # starved the boards - test_sched_launch_1210's NBA board 44-67 min)
-            gate = self._fit_gate(n)
-            if gate is None:
+            starve = self._starve_after(n)              # STARVED only (overdue past the starve rule, the carried wait
+            if not starve or t - self._starve_ns(n) < starve:   # counted): the live failure; a member-urgent settle
+                continue                                # still takes its usual turn (holding for it aged the boards)
+            # only on a tick where it can start NOW (the lock just freed): the collectors that sort ahead of it wait that
+            # tick and it takes the lock. Holding them while it still waited (on the lock, a slot or the budget) only
+            # aged the boards - replay (test_sched_launch_1210): NBA board 33-42 min old instead of <= 30.
+            if self._fit_gate(n) is None:
                 return n
-            if gate == "lock":
-                mine = set(sp.get("locks") or ())
-                holders = [m for m in self.running if m not in self.lane and self.specs[m]["cls"] == HEAVY
-                           and mine & set(self.specs[m].get("locks") or ())]
-                freed = sum(self.specs[m]["cap_mb"] for m in holders)
-                others = [self.specs[m] for m in self.running if m not in holders and self.specs[m]["cls"] == HEAVY]
-                if all(self._pairable(sp, o) for o in others) and \
-                        self.reserved() - freed + sp["cap_mb"] <= self.budget:
-                    return n
             return None                                 # the first urgent candidate decides: no later one jumps it
         return None
 
     def _handoff_holds(self, name, target, t):
-        """May the heavy job `name` not start now because the hand-off target waits for a store lock it would take?
-        Only a heavy job the target cannot pair with, and at most handoff_max_s per wait of its own (keyed by its
+        """May the heavy job `name` not start now because the hand-off target can start this tick and `name` would take
+        its store lock? Only a heavy job sharing a lock with the target, and at most handoff_max_s per wait of its own (keyed by its
         scheduled start): after that it starts as before."""
         if target is None or name == target or name in self.lane:
             return False
         sp = self.specs[name]
-        if sp["cls"] != HEAVY or self._pairable(sp, self.specs[target]):
+        # only a job that would take the target's lock (a collector, another canonical writer): a board build or any job
+        # on other stores never delays it - replay (test_sched_launch_1210) put the NBA board 33-42 min old otherwise
+        if sp["cls"] != HEAVY or not (set(sp.get("locks") or ()) & set(self.specs[target].get("locks") or ())):
             return False
         key = JOBS[name]["next_start"]
         k0, since = self._handoff_since.get(name, (None, None))
@@ -1638,6 +1646,7 @@ class Scheduler:
         late = round(max(0.0, t - ns), 3) if ns is not None else 0.0
         self.running[name] = (p, t)
         self._carry.pop(name, None)                     # hist-starve-1211: the carried wait ends at the first start
+        self._next_drain.pop(name, None)                # sched-sweep-1212: so does the carried drain clock
         st.update(pid=p.pid, starts=st["starts"] + 1, last_start=t, queued_since=None, rss_mb=None,
                   last_peak_rss_mb=0.0, late_s=late, late_max_s=max(late, st.get("late_max_s") or 0.0))
         with _LOCK:

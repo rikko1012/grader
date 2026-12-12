@@ -288,6 +288,17 @@ Rules now (scheduling only; no grade, chance, stake, projection or settlement ch
   model-forward drain and yields are unchanged). Ignored entries: unknown / disabled / exclusive / collector-lane jobs,
   values that are not finite numbers, in the future, or older than 24 h; a missing, corrupt or non-object file is
   ignored entirely. Deleting it is safe: the scheduler falls back to boot behaviour (every wait starts at boot).
+- `DATA_DIR/scheduler_next.json` (sched-sweep-1212, kill switch `SPORTS_SCHED_NEXT_CARRY=0`, default on): the next
+  start each interval job (every >= 300 s, not on the collector lane) scheduled after its last OK run, `{job: epoch
+  s}`. At boot a job whose entry is still ahead (and at most 1.1 x its interval ahead) starts then instead of at boot -
+  model-forward no longer re-runs right after a deploy it ran just before. A run a deploy cuts, or one that fails,
+  writes nothing (the old entry is then in the past and ignored), so it re-runs at boot as before. The exclusive drain
+  of a deferred job counts from the boot it skipped. Deleting the file is safe (boot behaviour).
+- Lock hand-off (sched-sweep-1212, kill switch `SPORTS_SCHED_LOCK_HANDOFF=0`, default on; `SPORTS_JOB_HANDOFF_MAX_S`
+  300): a STARVED member-facing heavy job that shares the canonical lock with the collectors (settle on Standard) and
+  fits on a tick gets that lock - no job that would take the same lock starts ahead of it on that tick (the
+  collectors sorted ahead and took it back to back after boot, live 2026-12-12). Never holds board builds or jobs on
+  other stores; at most 300 s per wait of the held job. Telemetry gate `handoff` in deferred_by.
 - heavy-1118 (live 2026-11-18, c7e7114): 36 min after a deploy archive / settle-post / history / player-context /
   Kalshi / archive-verify had 0 starts. All share a store lock (canonical / model-daily / games) with settle or the
   collectors, and on live run times that lane is oversubscribed (replayed with `sched_sim.LIVE_1118_RUN_S`: both heavy
@@ -525,7 +536,7 @@ deploys and health-check failures).
 | feed_stale | warn | ingest on and newest sighting older than 45 min (Kalshi 150 min) | check that source; a stale feed is never back-filled from another stat / scope / source |
 | store_large | warn | whole data directory >= 80% of the effective ingestion cap (`store_cap_mb`), or a lower explicit `SPORTS_ALERT_STORE_MB` | inspect growth and archive progress; preserve saved data |
 | store_full_ingest_paused | page | store >= the effective cap (`store_cap_mb`, ops `feeds.store_cap`) | archive / compact, grow the disk, or set `SPORTS_STORE_CAP_MB` (keep 2 x the largest file free for a VACUUM) |
-| service_memory_high | warn | RSS > 80% of `SPORTS_SERVICE_MAX_MB` | find the handler holding large answers; the watchdog restarts at 100% |
+| service_memory_high | warn | RSS > 80% of `SPORTS_SERVICE_MAX_MB` | find the handler holding large answers; the watchdog restarts at 100%. The record's `holders` (sched-sweep-1212) lists each bounded cache and glibc `malloc` (in use vs free-but-held): a large `free_held_mb` is allocator retention, not live data. The service caps glibc arenas (`SPORTS_SERVICE_ARENA_MAX`, 2) and trims every `SPORTS_SERVICE_TRIM_EVERY_S` (60; 0 = only above 80%) |
 | service_shedding | warn | (busy + 5xx) > 1% of requests | `peak_inflight` / `db_pool`: raise threads / pool or fix the slow route |
 | store_slow | warn | pool waits timed out or queries interrupted | the heavy route must answer from a snapshot |
 | token_secret_missing | page | secret unset / short | set `SPORTS_TOKEN_SECRET` on both services |
