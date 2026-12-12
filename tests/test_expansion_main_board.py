@@ -134,6 +134,7 @@ def test_same_sport_tabs_player_cards_history_and_stats(ctx, env, expansion, siz
     p.locator('#hub-rows .h-player', has_text='Verified Player').first.click()
     p.wait_for_selector('#hub-detail .h-history-panel', timeout=20000)
     expect(p.locator('#hub-detail')).to_contain_text('Opponent 0', timeout=20000)
+    expect(p.locator('#hub-detail .h-dec-view')).to_contain_text('View only')
     assert 'Regulation time' in p.locator('#hub-detail').inner_text() or 'regulation time' in p.locator('#hub-detail').inner_text()
     assert p.locator('#hub-detail [data-hub="detail-add"]').count() == 0
     p.locator('#hub-detail [data-hub="card-tab"][data-id="stats"]').click()
@@ -358,4 +359,24 @@ def test_bc1212_unlinked_line_renders_view_only_no_forecast(ctx, env, expansion,
     assert p.locator('#hub-detail [data-hub="detail-add"]').count() == 0
     assert p.locator('#hub-detail [data-hub="open-line"]').count() == 0
     no_h_scroll(p)
+    assert not p.errors
+
+
+@pytest.mark.parametrize('size', [DESK, PHONE])
+def test_soccer_open_one_sided_market(ctx, env, expansion, monkeypatch, size):
+    import server
+    monkeypatch.setattr(server, 'PP_OPEN_LINK', True)
+    doc = expansion['soccer']
+    o = doc['offers'][0]
+    facts = doc['research'][adapter._key(o)]
+    facts['scope'] = 'full_game'
+    o.update(platform='underdog', sides={'over': {}},
+             ud_ids=['cc625c31-9790-4a65-b814-766222f427d2', 'cc625c31-9790-4a65-b814-766222f427d3', 'Game'])
+    doc.update(offers=[o], sources={'underdog': doc['sources']['prizepicks']},
+               research={adapter._key(o): facts}, forecasts={forecast_key(o): forecast_fixture(o, facts)})
+    p = open_page(ctx, env, '/#scout/board?sport=soccer', size)
+    p.locator('#hub-rows .h-player', has_text='Verified Player').first.click(timeout=12000)
+    p.locator('#hub-detail [data-hub="open-line"]').click(timeout=10000)
+    expect(p.locator('#u-book-line a').first).to_be_visible()
+    assert not p.locator('#hub-detail [data-hub="detail-add"]').count()
     assert not p.errors

@@ -225,6 +225,7 @@ def test_a_history_only_line_is_not_slip_ok_and_fails_recheck(exp):
     exp.exp["docs"]["tennis"]["forecasts"] = {}
     adapter.reset()
     r = next(iter(board(exp, "tennis").values()))
+    assert not r.get("view_only") and r["history"]["l10"]
     assert r["research_only"] and not r.get("slip_ok") and r["scout"]["read_rev"] == "history-only"
     leg = dict(wire(r, "over"), shown_p=None)
     st, chk = call(exp, "POST", API + "recheck", {"idem": "idem-exp-4", "legs": [leg], "entry_types": {}}, user="u1")
@@ -406,3 +407,30 @@ def test_extra_time_lines_stay_off_slips(exp):
     leg = wire(r, r["scout"]["side"])
     st, chk = call(exp, "POST", API + "recheck", {"idem": "idem-exp-et", "legs": [leg], "entry_types": {}}, user="u1")
     assert [p["code"] for p in chk["legs"][leg["id"]]["problems"]] == ["not_gradable"]
+
+
+def test_soccer_single_market_is_not_a_slip(exp, monkeypatch):
+    monkeypatch.setattr(server, "PP_OPEN_LINK", True)
+    doc = exp.exp["docs"]["soccer"]
+    o = doc["offers"][-1]
+    research = doc["research"].pop(adapter._key(o))
+    forecast = doc["forecasts"].pop(_fkey(o))
+    o.update(platform="underdog", team="ABC", opponent="", teams=["West", "East"],
+             team_aliases=[["W"], ["ABC"]], role="Midfielider",
+             ud_ids=["cc625c31-9790-4a65-b814-766222f427d2", "cc625c31-9790-4a65-b814-766222f427d3", "Game"])
+    forecast["platform"] = "underdog"
+    doc["sources"]["underdog"] = doc["sources"]["prizepicks"]
+    doc["research"][adapter._key(o)] = research
+    doc["forecasts"][_fkey(o)] = forecast
+    r = next(r for (book, _), r in board(exp, "soccer").items() if book == "underdog")
+    assert r["player"]["role"] == "Midfielder" and r["player"]["opponent"] == "West"
+    assert adapter._display_opponent(dict(o, team_aliases=[["ABC"], ["ABC"]])) == ""
+    leg = wire(r, "over")
+
+    def link(**changes):
+        return call(exp, "POST", API + "book-line", {"legs": [dict(leg, **changes)]}, user="u1")[0]
+
+    assert link() == 200
+    assert link(line=9) == link(side="under") == link(rev="old") == 409
+    assert not adapter.check_leg(server, leg, "soccer", datetime.now(timezone.utc))["ok"]
+    assert not adapter.check_leg(server, leg, "soccer", datetime.now(timezone.utc) + timedelta(minutes=6), open_market=True)["ok"]
