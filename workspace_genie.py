@@ -168,7 +168,7 @@ def _verdict(rec, side):
         h = (s.get("hold") or {}).get("short")
         return f"{s['grade']} {_cap(sd)}" + (f" · {h}" if h else "")
     if s.get("hold"):
-        return f"Research estimate {_cap(sd)}"
+        return f"Model estimate {_cap(sd)}"
     if s.get("line_chance"):                     # another book's line, read from the saved distribution: no letter
         return f"Grader's chance at this line: {_cap(sd)}"
     if s.get("grade"):

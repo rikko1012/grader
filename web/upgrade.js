@@ -290,7 +290,7 @@
     if (!sd) return "No lean";
     if (s.side && sd !== s.side) return `Grader side is ${cap(s.side)}`;
     if (s.chance_withheld && s.grade) return `${s.grade} ${cap(sd)}${s.hold && s.hold.short ? ` · ${s.hold.short}` : ""}`;     /* ecw-1: a held soccer / tennis Lean names its hold (= workspace_genie._verdict) */
-    if (s.hold) return s.hold.short ? `No grade: ${s.hold.short}` : `Research estimate ${cap(sd)}`;     /* sports rows name why (owner 2026-11-12) */
+    if (s.hold) return s.hold.short ? `No grade: ${s.hold.short}` : `Model estimate ${cap(sd)}`;     /* sports rows name why (owner 2026-11-12) */
     if (s.line_chance) return `Grader's chance at this line: ${cap(sd)}`;      /* another book's line, read from the saved distribution: no letter */
     if (s.grade) return `${s.grade} ${cap(sd)}`;      /* NBA / NFL letters are released (ct-1b, owner 2026-11-08): no research tag */
     return `Lean ${cap(sd)}`;
@@ -1046,7 +1046,7 @@
   const moveRow = (m, cols, cls) => (m ? `<tr class="${cls || "u-moved"}"><td colspan="${cols}">${moveHtml(m)}</td></tr>` : "");
   function receiptHtml(r) {
     const st = r.status, open = T.openPick === r.id, scoutSide = cap(r.scout_side || ""), against = r.scout_side && r.side !== r.scout_side;
-    const read = `${r.grade || r.hold || (r.research ? "Research estimate" : "Lean")} ${scoutSide}`.trim();
+    const read = `${r.grade || (r.hold === "Research estimate" ? "Model estimate" : r.hold) || (r.research ? "Model estimate" : "Lean")} ${scoutSide}`.trim();   /* sweep-1212: a receipt frozen before it keeps the old hold label; printed in the approved wording */
     const kv = [[r.chance_label || "Model estimate when tracked", r.displayed_p == null ? "None saved for this side" : pct(r.displayed_p)], ["Grader read", read],
       ...("units_model" in r && r.units != null && scoutSide ? [["Grader stake", `${r.units}U on ${scoutSide}`]] : []),   /* ua-1 receipts: the stake shown when tracked */
       ...(against ? [["Your side", `${cap(r.side)}, against Grader`]] : []),
