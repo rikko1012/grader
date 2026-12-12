@@ -362,6 +362,25 @@ def test_sport_tabs_follow_selected_book(browser, env, ns, monkeypatch, tmp_path
         c.close()
 
 
+def test_newer_inventory_never_reuses_zero_from_old_board(browser, env, ns, monkeypatch, tmp_path):
+    fixture_board(ns, monkeypatch, tmp_path)
+    c, page = open_board(browser, env, DESK, "wnba")
+    try:
+        val = page.locator('#hub-sports [data-id="valorant"]')
+        val.wait_for(timeout=10000)
+        page.route("**/api/upgrade/board?sport=valorant*", lambda route: route.fulfill(json={"records": [], "feeds": {}}))
+        page.locator('#hub-sports [data-id="all"]').click()
+        val.wait_for(state="detached", timeout=10000)
+        page.wait_for_function("document.querySelector('#hub-sports [data-id=wnba] span')?.textContent.trim().length > 0")
+        page.evaluate("() => {const now=Date.now; Date.now=()=>now()+125000;}")
+        page.locator('#hub-sports [data-id="wnba"]').click()
+        val.wait_for(timeout=10000)
+        assert "0" not in val.inner_text()
+        assert not page.errors
+    finally:
+        c.close()
+
+
 def test_empty_sport_drops_and_returns_with_lines(browser, env, ns, monkeypatch, tmp_path):
     fixture_board(ns, monkeypatch, tmp_path)
     c, page = open_board(browser, env, DESK, "wnba")

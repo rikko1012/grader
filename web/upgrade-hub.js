@@ -340,7 +340,10 @@ export function mount(C) {
   function syncSportTabs(){
     /* #29: counts for every tab or for none. A tab showed its count only once its sport had been opened ("NFL 4957", LoL and NBA blank),
        which read as "no lines there". Every sport's board is read on the All tab; until each one is, no tab shows a count. */
-    const everyRead=allowed().every(x=>R.boards[x]?.at),read=()=>everyRead;
+    // Inventory knows which books have lines, but cannot supply a filtered count.
+    // Hide all counts together while a newer hint supersedes a full board.
+    const everyRead=allowed().every(x=>R.boards[x]?.at &&
+      (H.sport==='all'||x===H.sport||isExtra(H.book)||(slateHints.get(x)?.at||0)<=R.boards[x].at)),read=()=>everyRead;
     /* N13 (site audit 2026-11-06): a tab's count is the lines that tab lists, by the board's own rule (current lines only, the
        toolbar's search, platform and filters), so the open tab always equals the count over the list */
     const tabCount=s=>{const f=boardFilter(s);return boardSource().filter(r=>!C.started(r)&&!unavailableReason(r)&&matches(r,f)).length;};
