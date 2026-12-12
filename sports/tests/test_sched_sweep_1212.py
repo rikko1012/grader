@@ -312,19 +312,25 @@ def _starved_settle(m):
 
 
 def test_starved_settle_gets_the_canonical_lock_when_the_collector_ends(mini):
-    ref = mini(_old_scheduler(), {"settle", "ingest-nba", "ingest-nfl"}, HANDOFF_RUN_S)
-    _starved_settle(ref)
-    ref.run_until(900)
     head = mini(scheduler, {"settle", "ingest-nba", "ingest-nfl"}, HANDOFF_RUN_S)
     _starved_settle(head)
     head.run_until(900)
     nba_end = 8 + 118
-    # REF: the NFL collector takes the lock the NBA one hands back; settle waits for it too (the live 1,460 'lock' ticks)
-    assert ref.first("ingest-nba") == head.first("ingest-nba") == 8
-    assert ref.first("ingest-nfl") == nba_end and ref.first("settle") == nba_end + 209
-    # head: settle gets the lock at once; the NFL collector runs right after it (one settle run later, bounded below)
+    # settle gets the lock the NBA collector hands back; the NFL collector runs right after it (one settle run later)
+    assert head.first("ingest-nba") == 8
     assert head.first("settle") == nba_end and head.first("ingest-nfl") == nba_end + 400
     assert scheduler.JOBS["ingest-nfl"]["deferred_by"]["handoff"] > 0
+
+
+def test_ref_gives_the_lock_to_the_next_collector(mini):
+    """REF (f08a9ae3): the NFL collector takes the lock the NBA one hands back and settle waits for it too (live: 1,460
+    'lock' ticks after the 15:29Z boot)."""
+    ref = mini(_old_scheduler(), {"settle", "ingest-nba", "ingest-nfl"}, HANDOFF_RUN_S)
+    _starved_settle(ref)
+    ref.run_until(900)
+    nba_end = 8 + 118
+    assert ref.first("ingest-nba") == 8
+    assert ref.first("ingest-nfl") == nba_end and ref.first("settle") == nba_end + 209
 
 
 def test_no_hand_off_while_settle_waits_on_memory(mini):
@@ -372,12 +378,13 @@ def test_hand_off_flag_off_is_the_old_order(mini):
 # ------------------------------------------------------------------------------------------- replay: today's restart
 # The 2026-12-12 deploy, replayed: the previous process's files (scheduler_runs.json warm, scheduler_due.json carried
 # waits from ops3, scheduler_next.json with model-forward's next start - it began 11 min before the deploy). Measured
-# (seeds 1118, 2-6, min after boot, REF f08a9ae3 -> head): results-ledger first 44.7 -> 25.9, slips pool (prebuilt)
+# (seeds 1118, 2-6 by hand, 1118 / 2 / 3 here; min after boot, REF f08a9ae3 -> head): results-ledger first 44.7 -> 25.9, slips pool (prebuilt)
 # first 38.6 -> 24.1 and longest stale 46.8 -> 32.3, Kalshi never -> 39.5 (4 of 6 seeds), model-forward 19.9 (a re-run
 # of the one it had just finished) -> 46.3 (its own next start + its drain); board builds <= 22.5 / 28.4 (REF 18.7 /
 # 18.8), collectors <= 23.9 / 34.3 (REF 20.4 / 25.9), new-sports member 37 / shadow 4-5 starts an hour (REF 35-37 / 4).
 # The harness starts settle at 3 min on both (live it waited ~9 min behind the collectors): the lock hand-off is pinned
-# by the unit scenarios above, and never fires in these replays (boards unchanged by it).
+# by the unit scenarios above only and never fires in these replays. In the deploy replays (one restart at 35-65 min)
+# settle's late first starts wait on the exclusive model jobs (drain / held / exclusive_running), not on the lock.
 def _live(mod, mp, tmp, seed, head):
     nxt = {"model-forward": MF_LAST_START_REL + 1800} if head else None
     return replay(mod, mp, tmp, seed=seed, minutes=60, seed_due=LIVE_DUE_REL, seed_next=nxt)
