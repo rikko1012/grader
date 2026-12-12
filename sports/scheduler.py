@@ -750,7 +750,7 @@ def default_jobs():
             timeout_s=60, flag=ud_capture_flag, cap_mb=80,
             cls=LIGHT, prio=5, locks=("new-sports-quotes",), fail_wait_max_s=120)
     # ns-shadow-1: shadow-only ns-base-3 capture + ns-settle-1 settlement (never member-visible). Default OFF; the child
-    # also refuses to write unless SCOUT_NEW_SPORTS_SHADOW=1. Bounded per run (400 forecasts, 300 settlements, 120 s,
+    # also refuses to write unless SCOUT_NEW_SPORTS_SHADOW=1. Bounded per run (2,000 forecasts, 300 settlements, 120 s,
     # RSS guard 280 MB; stores 512 / 256 / 128 MB, 'archive_required' at 90%). Peak 241 MB measured with a 54.6k-row
     # (synthetic) population, one sport's population held at a time; settlement ~32 MB over a 483 MB receipt store.
     # Reads history.db read-only, so it takes no history lock.
@@ -777,15 +777,14 @@ def default_jobs():
             cls=LIGHT, prio=8, locks=("new-sports-history",), fail_wait_max_s=900)
     # ns-member-1: the persisted member snapshot per new sport (sports/new_sports/member.py) from the shadow forecast receipts
     # and the current offers. Default OFF; the child refuses to write unless SCOUT_NEWSPORT_MEMBER_SNAPSHOT=1. Reads
-    # forecast-receipts.db and the offer files read-only (no history store, no forecasting); bounded 4,000 rows / 8 MB per sport.
-    # 42.5 MiB live peak on the 3,553-line slate. Leave room for larger slates.
-    # Request a turn after one missed cycle, keeping the same expiry checks.
+    # forecast-receipts.db and the offer files read-only (no history store, no forecasting); bounded 7,000 rows / 12 MiB per sport
+    # (110 MB at 1,600 fully joined rows). Release each sport before verifying its file and starting the next.
     if os.environ.get("SCOUT_NEWSPORT_MEMBER_SNAPSHOT", "0") == "1":
         J["new-sports-member"] = dict(
             argv=_py("-m", "sports.new_sports.member"), every_s=60,
-            timeout_s=90, flag="SCOUT_NEWSPORT_MEMBER_SNAPSHOT", cap_mb=140,
+            timeout_s=90, flag="SCOUT_NEWSPORT_MEMBER_SNAPSHOT", cap_mb=180,
             cls=LIGHT, prio=6, locks=("new-sports-member",), fail_wait_max_s=120,
-            cap_fixed_mb=140, starve_after_s=60)
+            cap_fixed_mb=180, starve_after_s=60)
     scale, two = cap_scale(), max_heavy() >= 2
     for name, spec in J.items():
         key = "SPORTS_JOB_" + name.upper().replace("-", "_")

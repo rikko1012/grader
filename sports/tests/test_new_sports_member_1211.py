@@ -519,6 +519,16 @@ def test_settle_reads_a_forecast_receipt_through_the_archive(tmp_path):
 
 # ---------------------------------------------------------------- bounded, atomic, no request-time forecasting
 
+def test_worker_verifies_each_written_board_without_retaining_boards(tmp_path, monkeypatch):
+    monkeypatch.setattr(member, "_READ", {})
+    for sport in ("cbb", "wnba"):
+        offers_file(tmp_path, sport, [offer(sport)])
+    report = member.run(tmp_path, sports=["cbb", "wnba"], env={member.SNAPSHOT_ENV: "1"})
+    assert report["status"] == "ok" and member._READ == {}
+    assert member.read_snapshot(tmp_path, "cbb")["rows"]
+    assert set(member._READ) == {"cbb"}
+
+
 def test_cbb_two_books_survive_previously_clipped_slate(tmp_path):
     for book, size in [("prizepicks", 944), ("underdog", 1224)]:
         offers_file(tmp_path, "cbb", [offer("cbb", oid=str(i), platform=book)

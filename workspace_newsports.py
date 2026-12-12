@@ -43,7 +43,7 @@ SHOW_MAX_AGE_S = 120                # the tab shows only while the last good rea
 QUOTE_MAX_AGE_S = 300               # = member.QUOTE_MAX_AGE_S
 FORECAST_MAX_AGE_S = 3 * 3600       # = member.FORECAST_MAX_AGE_S (the forecast's last confirmation)
 SOURCE_MAX_AGE_S = 6 * 3600         # = member.SOURCE_MAX_AGE_S (the sport's history worker's last success)
-MAX_ROWS = 4000  # combined books can exceed 2,000 even on a normal CBB slate
+MAX_ROWS = 7000                     # = sports/new_sports/member.MAX_ROWS (ns-estimates-1212: 2,000 clipped live CBB at 2,168 lines)
 SETTLE_IDS = 40                     # = member.SETTLE_IDS_MAX
 SETTLE_CALLS = 6
 VARIANTS = ("standard",)
@@ -230,7 +230,7 @@ def _estimate(rec, f, sides):
     shows the model's own side and chances, as soccer / tennis "Model estimate" rows do (workspace_expansion._record): the model's
     side = the larger of its two chances (a tie = no side), p_side its chance, p_over / p_under conditional on a non-push result,
     shown 0.1% .. 99.9%. No letter, no Lean, no stake, never a slip leg. When the model's side is not offered (a one-sided line,
-    os-3 model_side_not_offered) there is no side: offer_sides.apply adds "Model: Under 70.0% · only Over offered". ecw-1: a line
+    os-3 model_side_not_offered) there is no side: offer_sides.apply adds "Model: Under 70.0% Â· only Over offered". ecw-1: a line
     the expansion ratio guard would hold (EXPANSION_RATIO_GUARD=1, default OFF) shows no chance, with the same fact."""
     decided = 1 - f["p_push"]
     po, pu = f["p_over"] / decided, f["p_under"] / decided

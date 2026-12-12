@@ -98,8 +98,15 @@ SOURCE_MAX_AGE_S = 6 * 3600
 FORECAST_DB = "forecast-receipts.db"   # = forecast.DB_NAME (pinned by a test; requests never import the forecaster)
 LEDGER_DB = "shadow-ledger.db"         # = shadow.LEDGER
 AUTOMATION_DB = "automation.db"        # sports.new_sports.automatic
-MAX_ROWS = 4000  # combined books can exceed 2,000 even on a normal CBB slate
-MAX_BYTES = 8 * 1024 * 1024
+# ns-estimates-1212: 2,000 rows clipped live CBB (PrizePicks 944 + Underdog 1,224 = 2,168 current lines; current_offers read exactly
+# 2,000). MAX_ROWS = 7,000 (= workspace_sports.MAX_RECORDS, the main boards' bound; workspace_newsports.MAX_ROWS follows it).
+# Bytes, measured (local synthetic CBB, 20-game histories): a JOINED row is ~4.9 KB (1,600 joined rows = 7.9 MB), an unjoined
+# row ~0.7 KB, so 2,168 joined CBB lines need ~10.6 MB and the old 8 MiB cap would clip ~550 of them once every line carries an
+# estimate. MAX_BYTES = 12 MiB stays under the web's remote.RESP_MAX (16 MiB). Memory: the member job peaked 110 MB building
+# 1,600 joined rows (cap 180 MB); a 7.9 MB snapshot parses to ~27 MB, which the sports service keeps per sport (_READ) beside the
+# encoded body (_BOARD) - at full CBB + NHL coverage ~70 MB more than today's mostly-unjoined boards (watch its rss vs MAX_MB).
+MAX_ROWS = 7000
+MAX_BYTES = 12 * 1024 * 1024
 RECEIPTS_PER_OFFER = 8              # newest receipts (any status) read per offer (one indexed query, payloads bounded)
 OFFER_FILE_MAX_BYTES = 16 * 1024 * 1024
 OFFER_ROWS_MAX = 10000
@@ -659,10 +666,12 @@ def run(root=None, *, now=None, env=None, sports=None, **kw):
         try:
             doc = build(root, sport, now=now, env=env, **kw)
             n = write(root / sport / SNAPSHOT_NAME, doc)
-            if read_snapshot(root, sport, now) is None:  # written != valid: success only for a snapshot a reader accepts
+            rows, counts, built = len(doc["rows"]), doc["counts"], doc["built_at"]
+            del doc  # release the full board before parsing its read-back
+            if read_snapshot(root, sport, now, cache=False) is None:
                 raise ValueError("written snapshot does not read back")
-            report["sports"][sport] = {"status": "ok", "rows": len(doc["rows"]), "bytes": n, "counts": doc["counts"]}
-            _status(root, sport, "written", rows=len(doc["rows"]), built_at=doc["built_at"])
+            report["sports"][sport] = {"status": "ok", "rows": rows, "bytes": n, "counts": counts}
+            _status(root, sport, "written", rows=rows, built_at=built)
         except Exception as exc:                        # noqa: BLE001 - one sport never stops the others
             report["status"] = "error"
             report["sports"][sport] = {"status": "error", "error": type(exc).__name__, "message": str(exc)[:200]}
@@ -703,7 +712,7 @@ _READ = {}
 _READ_LOCK = threading.Lock()
 
 
-def read_snapshot(root, sport, now=None):
+def read_snapshot(root, sport, now=None, *, cache=True):
     """The persisted snapshot doc, or None when missing / unreadable / not this sport / older than SNAPSHOT_MAX_AGE_S.
     Parsed once per file version (path, mtime, size)."""
     path = Path(root) / sport / SNAPSHOT_NAME
@@ -713,7 +722,7 @@ def read_snapshot(root, sport, now=None):
         return None
     key = (str(path), st.st_mtime_ns, st.st_size)
     with _READ_LOCK:
-        hit = _READ.get(sport)
+        hit = _READ.get(sport) if cache else None
     if hit is not None and hit[0] == key:
         doc = hit[1]
     else:
@@ -721,8 +730,9 @@ def read_snapshot(root, sport, now=None):
             doc = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             return None
-        with _READ_LOCK:
-            _READ[sport] = (key, doc)
+        if cache:
+            with _READ_LOCK:
+                _READ[sport] = (key, doc)
     if not isinstance(doc, dict) or doc.get("schema") != SCHEMA or doc.get("sport") != sport:
         return None
     now = now or datetime.now(timezone.utc)

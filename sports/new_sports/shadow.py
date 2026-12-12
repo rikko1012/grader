@@ -11,9 +11,23 @@ directory, no database, no report). When on, one bounded invocation against <roo
               forecast receipt (forecast.VERSION) with forecast.capture. Idempotent: the receipt id binds the offer revision / quote, the
               forecast version + artifact and the inputs hash, so a rerun writes nothing new. A quote attempted within
               RECAPTURE_MIN_S (last attempt, kept in the ledger) is not re-forecast, which bounds receipt growth.
-              Fairness: the forecast slots are dealt ROUND-ROBIN across sports (soonest start first within a sport),
+              Fairness: the forecast slots are dealt ROUND-ROBIN across sports (in NEED order within a sport, below),
               starting from a durable per-run rotating sport cursor, and sports are processed in that rotated order, so
               neither a busy first sport nor a slow one can starve a later sport (of slots or of the time budget).
+              ns-estimates-1212 (owner 2026-12-12 "make sure their grading logic is connected for model estimates"): coverage
+              scales to EVERY current offer across runs.
+                need order   within a sport, an offer's current quote that was NEVER attempted comes first (soonest start
+                             first), then re-confirmations of ok forecasts (oldest attempt first: the member board drops a
+                             forecast FORECAST_MAX_AGE_S after its last confirmation), refusals last (oldest attempt first).
+                             Before, candidates were ordered by start alone and every attempt was eligible again after
+                             RECAPTURE_MIN_S, so the soonest offers took the slots back every hour and the later ones were
+                             never reached (a 2,000-line CBB board had 7 estimates).
+                time share   max_offers (MAX_OFFERS) is only an outer bound: the run's time budget bounds the work. Each sport
+                             in the rotated order gets an equal share of the capture time still left (unused time flows on to
+                             the next sport), and inside its share it forecasts as many of its candidates as fit, so the
+                             per-sport fixed cost (one population load + its priors) is paid once for many offers.
+              Every attempt records its outcome status in the ledger (table capture_outcomes, beside capture_attempts);
+              report capture_by_sport splits the capture counts per sport.
   2. settle   a durable settlement queue in the ledger, one row per FULL forecast identity (sport, platform, offer id,
               resolved event, resolved player, stat, scope, line, offered side set), fed from forecast receipts through
               a rowid cursor in bounded pages (QUEUE_PAGE ids + side sets per run; never all payloads). Due rows are taken
@@ -70,7 +84,7 @@ from . import receipt_archive
 
 ENV_FLAG = "SCOUT_NEW_SPORTS_SHADOW"
 RUNNER = "ns-shadow-2"                # ns-shadow-1 + sealed-segment archive; archived decided picks rechecked by the sweep
-MAX_OFFERS = 400
+MAX_OFFERS = 2000                     # outer bound only (ns-estimates-1212; was 400): the time budget bounds a run
 MAX_SETTLE = 300
 BUDGET_S = 120.0
 CAPTURE_SHARE = 0.7
@@ -162,6 +176,11 @@ def _ledger(path):
     con = sqlite3.connect(path, timeout=5)
     con.execute("CREATE TABLE IF NOT EXISTS capture_attempts(offer_key TEXT NOT NULL, quote_hash TEXT NOT NULL,"
                 " last_attempt TEXT NOT NULL, PRIMARY KEY(offer_key, quote_hash))")
+    # ns-estimates-1212: the outcome (forecast status) of the last attempt of each offer key + quote, so re-confirmations of ok
+    # forecasts go before refusals. Its own table: capture_attempts keeps its exact 3-column shape (member.py and older writers
+    # read / write it as is); an attempt without an outcome row (written before this table) reads as a re-confirmation.
+    con.execute("CREATE TABLE IF NOT EXISTS capture_outcomes(offer_key TEXT NOT NULL, quote_hash TEXT NOT NULL,"
+                " status TEXT NOT NULL, at TEXT NOT NULL, PRIMARY KEY(offer_key, quote_hash))")
     con.execute("CREATE TABLE IF NOT EXISTS cursors(name TEXT PRIMARY KEY, value TEXT NOT NULL)")
     con.execute("CREATE TABLE IF NOT EXISTS settle_queue(qkey TEXT PRIMARY KEY, forecast_rowid INTEGER NOT NULL,"
                 " start TEXT NOT NULL, next_due TEXT NOT NULL, attempts INTEGER NOT NULL, decided INTEGER NOT NULL)")
@@ -217,8 +236,16 @@ def read_offers(root, sport, now, counts):
     return out
 
 
+def need_key(start, key, last_attempt, last_status):
+    """Need order inside one sport (smallest first): never-attempted current quotes by start; then re-confirmations of ok
+    forecasts, oldest attempt first; refusals last, oldest attempt first. Every tier ends on (start, key): deterministic."""
+    if last_attempt is None:
+        return (0, "", start, key)
+    return (2 if last_status not in (None, "ok") else 1, last_attempt, start, key)
+
+
 def deal_round_robin(queues, order, limit):
-    """queues: {sport: [items soonest first]}. One item per sport per round, sports in `order`, until `limit`."""
+    """queues: {sport: [items most needed first]}. One item per sport per round, sports in `order`, until `limit`."""
     picked, idx = [], {s: 0 for s in order}
     while len(picked) < limit:
         took = False
@@ -251,6 +278,7 @@ def run(root, *, now=None, env=None, max_offers=MAX_OFFERS, max_settle=MAX_SETTL
     at_iso = _iso(at)
     clock_name = "supplied" if supplied else "wall"
     cap, stl, errors = Counter(), Counter(), []
+    by_sport = Counter()                                  # (sport, outcome) -> n: the per-sport split of `cap`
     report = {"job": RUNNER, "status": "ok", "now": at_iso, "clock": clock_name,
               "forecast_version": forecast.VERSION, "artifact_sha256": forecast.ARTIFACT_SHA256,
               "settle_version": settle.VERSION, "limits": {"max_offers": max_offers, "max_settle": max_settle,
@@ -260,6 +288,7 @@ def run(root, *, now=None, env=None, max_offers=MAX_OFFERS, max_settle=MAX_SETTL
     fpath, spath, lpath = paths["forecasts"], paths["settlements"], paths["ledger"]
     archive = []
     stop = None
+    elapsed = [0.0]                                       # the last clock reading of guard() (seconds since t0)
 
     def full(store):
         if _live_mb(paths[store]) >= caps[store] * ARCHIVE_AT:
@@ -270,7 +299,8 @@ def run(root, *, now=None, env=None, max_offers=MAX_OFFERS, max_settle=MAX_SETTL
 
     def guard(share, memory=True):
         nonlocal stop
-        if clock() - t0 >= budget_s * share:
+        elapsed[0] = clock() - t0
+        if elapsed[0] >= budget_s * share:
             return "budget"
         if not memory:
             return None
@@ -298,6 +328,7 @@ def run(root, *, now=None, env=None, max_offers=MAX_OFFERS, max_settle=MAX_SETTL
             order = all_sports[rot:] + all_sports[:rot]
             report["capture_order"] = order
             led.execute("DELETE FROM capture_attempts WHERE last_attempt<?", (_iso(at - timedelta(days=30)),))
+            led.execute("DELETE FROM capture_outcomes WHERE at<?", (_iso(at - timedelta(days=30)),))
             led.commit()
             # (a) cheap pass: started / unresolved / recently attempted never take a forecast slot. It honours the run
             # budget (CANDIDATE_SHARE) and the RSS guard before every sport and every offer (RSS every RSS_EVERY offers),
@@ -340,6 +371,7 @@ def run(root, *, now=None, env=None, max_offers=MAX_OFFERS, max_settle=MAX_SETTL
                         start = identity.instant(offer["start"])
                         if start <= at:
                             cap["started"] += 1
+                            by_sport[(sport, "started")] += 1
                             continue
                         # Research-only UD entries must not displace modelable
                         # offers from the bounded queue or create hourly refusals.
@@ -348,25 +380,32 @@ def run(root, *, now=None, env=None, max_offers=MAX_OFFERS, max_settle=MAX_SETTL
                             offer.get("stat") not in forecast.MARKETS[sport]
                         ):
                             cap["unmodelled_market_period"] += 1
+                            by_sport[(sport, "unmodelled_market_period")] += 1
                             continue
                         _, qhash, _ = forecast.quote_of(offer, at)
-                        last = led.execute("SELECT last_attempt FROM capture_attempts WHERE offer_key=? AND quote_hash=?",
-                                           (key, qhash)).fetchone()
+                        last = led.execute("SELECT a.last_attempt, o.status FROM capture_attempts a LEFT JOIN capture_outcomes o"
+                                           " ON o.offer_key=a.offer_key AND o.quote_hash=a.quote_hash"
+                                           " WHERE a.offer_key=? AND a.quote_hash=?", (key, qhash)).fetchone()
                         # Throttled on the last ATTEMPT, not the receipt time (an unchanged forecast stays one receipt).
                         if last and 0 <= (at - identity.instant(last[0])).total_seconds() < RECAPTURE_MIN_S:
                             cap["recent_capture"] += 1
+                            by_sport[(sport, "recent_capture")] += 1
                             continue
                         proof = identity.resolve(offer, events, players, now=at_iso)
                         if not proof.get("resolved"):
                             cap[f"identity:{proof.get('reason')}"] += 1
+                            by_sport[(sport, f"identity:{proof.get('reason')}")] += 1
                             continue
                         title = None
                         if sport == "cod":
                             title = ((by_event.get(proof["event_id"]) or {}).get("context") or {}).get("title_id")
                         q = queues.setdefault(sport, [])
-                        q.append((start, key, sport, offer, proof, title, qhash))
-                        if len(q) >= 2 * max(1, max_offers):          # bounded: keep the soonest max_offers only
-                            q.sort(key=lambda c: (c[0], c[1]))
+                        need = need_key(start.isoformat(), key, last[0] if last else None, last[1] if last else None)
+                        q.append((need, key, sport, offer, proof, title, qhash))
+                        if len(q) >= 2 * max(1, max_offers):          # bounded: keep the max_offers most needed only
+                            q.sort(key=lambda c: c[0])
+                            for c in q[max_offers:]:
+                                by_sport[(c[2], "not_attempted_max_offers")] += 1
                             dropped += len(q) - max_offers
                             del q[max_offers:]
                     except Exception as exc:            # noqa: BLE001 - one bad offer never stops the batch
@@ -375,27 +414,43 @@ def run(root, *, now=None, env=None, max_offers=MAX_OFFERS, max_settle=MAX_SETTL
                     _set_cursor(led, f"cheap_offset:{sport}", (first + examined) % n)
                 del offers, events, players, by_event
             for q in queues.values():
-                q.sort(key=lambda c: (c[0], c[1]))
-            # (b) slots dealt round-robin from the rotated sport order; (c) processed sport by sport in that order.
+                q.sort(key=lambda c: c[0])
+            # (b) slots dealt round-robin from the rotated sport order; (c) processed sport by sport in that order, each
+            # sport in need order inside its share of the capture time left (unused time flows on to the next sport).
             chosen = deal_round_robin(queues, order, max_offers)
+            ids = {id(c) for c in chosen}
+            for q in queues.values():
+                for c in q:
+                    if id(c) not in ids:
+                        by_sport[(c[2], "not_attempted_max_offers")] += 1
             left = sum(len(q) for q in queues.values()) - len(chosen) + dropped
             if left:
                 cap["not_attempted_max_offers"] += left
-            chosen.sort(key=lambda c: (order.index(c[2]), c[0], c[1]))
-            current, done = None, 0
-            for start, key, sport, offer, proof, title, qhash in chosen:
+            chosen.sort(key=lambda c: (order.index(c[2]), c[0]))
+            sports_left = Counter(c[2] for c in chosen)
+            current, done, share_end = None, 0, None
+            for need, key, sport, offer, proof, title, qhash in chosen:
                 if sport != current:
                     # One sport's population (up to forecast.POPULATION_LIMIT rows, peak 231 MB measured at 54.6k rows)
                     # at a time: drop the previous sport's before loading the next.
                     forecast._POP_CACHE.clear()
                     gc.collect()
-                    current = sport
+                    if current is not None:
+                        del sports_left[current]
+                    current, share_end = sport, None
                 halt = guard(CAPTURE_SHARE)
+                if not halt and share_end is None:
+                    # this sport's share: an equal part of the capture time still left, over the sports still to go
+                    share_end = elapsed[0] + (budget_s * CAPTURE_SHARE - elapsed[0]) / max(1, len(sports_left))
+                elif not halt and elapsed[0] >= share_end:
+                    halt = "budget"
                 if halt:
                     cap[f"not_attempted_{halt}"] += 1
+                    by_sport[(sport, f"not_attempted_{halt}")] += 1
                     continue
                 if full("forecasts") or full("ledger"):
                     cap["archive_required"] += 1
+                    by_sport[(sport, "archive_required")] += 1
                     continue
                 try:
                     done += 1
@@ -406,8 +461,11 @@ def run(root, *, now=None, env=None, max_offers=MAX_OFFERS, max_settle=MAX_SETTL
                     written = at_iso if supplied else _iso(datetime.now(timezone.utc))
                     outcome = forecast.capture(fpath, result, captured_at=written)
                     cap[f"{outcome}:{result['status']}"] += 1
+                    by_sport[(sport, f"{outcome}:{result['status']}")] += 1
                     with led:
                         led.execute("INSERT OR REPLACE INTO capture_attempts VALUES(?,?,?)", (key, qhash, at_iso))
+                        led.execute("INSERT OR REPLACE INTO capture_outcomes VALUES(?,?,?,?)",
+                                    (key, qhash, result["status"], at_iso))
                 except Exception as exc:                # noqa: BLE001 - one bad offer never stops the batch
                     fail(cap, "capture", exc, key)
             forecast._POP_CACHE.clear()
@@ -592,7 +650,10 @@ def run(root, *, now=None, env=None, max_offers=MAX_OFFERS, max_settle=MAX_SETTL
     if archive:
         report["archive_required"] = archive
     peak = peak_rss_mb()
-    report.update(capture=dict(sorted(cap.items())), settle=dict(sorted(stl.items())), errors=errors,
+    split = {}
+    for (sp, k), n in sorted(by_sport.items()):
+        split.setdefault(sp, {})[k] = n
+    report.update(capture=dict(sorted(cap.items())), capture_by_sport=split, settle=dict(sorted(stl.items())), errors=errors,
                   elapsed_s=round(clock() - t0, 3), rss_peak_mb=round(peak, 1) if peak else None)
     try:
         report["store_mb"] = {k: round(_size_mb(v), 3) for k, v in paths.items()}
