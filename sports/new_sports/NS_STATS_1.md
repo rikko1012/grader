@@ -84,7 +84,7 @@ Outputs: `C:/Users/tikic/cs2_scout_ops/logs/props_1202/ns_stats_1_{cfb,nhl}.json
 | stat | scored / events | log-loss model vs naive (CI of diff) | P1 | P2 | P3 bins | P4 sides | verdict |
 |---|---|---|---|---|---|---|---|
 | cfb pass_yds | 809 / 433 | 0.676 vs 0.697 (-0.033, -0.007) | pass | pass | pass | pass | **pass** |
-| cfb rush_yds | 2,899 / 450 | 0.683 vs 0.697 (-0.023, -0.005) | pass | pass | fail (.50-.55 bin +6.8 pts) | pass | fail |
+| cfb rush_yds | 2,899 / 450 | 0.683 vs 0.697 (-0.023, -0.005) | pass | pass | fail (.50-.55 +6.8 pts, 0-.30 -6.5) | pass | fail |
 | cfb pass_rush_yds | 738 / 421 | 0.673 vs 0.703 (-0.042, -0.017) | pass | pass | fail (.40-.45 -7.1, .30-.40 +5.6) | pass | fail |
 | cfb field_goals | 790 / 438 | 0.624 vs 0.654 (-0.044, -0.014) | pass | pass | pass | fail (Over side -7.2) | fail |
 | cfb extra_points | 790 / 438 | 0.647 vs 0.686 (-0.058, -0.020) | pass | pass | fail (.40-.50 +7.8, .60-.70 +16) | pass | fail |
@@ -93,8 +93,13 @@ Outputs: `C:/Users/tikic/cs2_scout_ops/logs/props_1202/ns_stats_1_{cfb,nhl}.json
 
 NS-STATS-1: **not passed** (1 of 7 stats passed). Every stat beat its player's own history at the median line on log-loss;
 six miss the 5-point calibration bar in at least one checked bin or side. rush_yds refused 215 cases whose median line was
-negative (not an offerable line). Per "What follows": the switch stays the release owner's call; the failing stats should
-leave FORMS (new version + protocol) before it is turned on.
+negative (6.9% of its 3,114 cases; not an offerable line). Per "What follows": the switch stays the release owner's call;
+the failing stats should leave FORMS (new version + protocol) before it is turned on.
+
+One switch drives both capture and display: there is no shadow-only state for a single stat. OFF = no ns-stats-1 receipts at
+all; ON = all seven stats forecast AND shown as "Model estimate". Recommended as built: OFF. A pass_yds-only release needs
+ns-stats-2 (FORMS trimmed to pass_yds, new artifact) - and pass_yds' pass is retrospective, at own-median lines, on the
+Dec 11 ops copy: weak evidence until settled forward receipts exist.
 
 Harness note: after the run, `stats_eval.load` was changed to read through `source_archive.view` (the repo's rowid-reader
 audit requires it). On both copies it returns byte-identical rows (sha256 of the sorted rows: cfb `3d4b5759...`, nhl

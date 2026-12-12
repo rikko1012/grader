@@ -151,3 +151,50 @@ def test_member_board_shows_model_estimate_only_with_the_switch(tmp_path, now):
     assert member.coverage(SPORT, "plus_minus", "full_game", {fs.SWITCH: "1"}) == "no_forecast"
     assert member.coverage(SPORT, "plus_minus", "full_game", {}) == "stat_not_graded"
     assert member.coverage("cfb", "rec", "full_game", {fs.SWITCH: "1"}) == "stat_not_graded"      # excluded stays not graded
+
+
+def test_served_path_board_validate_and_workspace_show_model_estimate_only(tmp_path, now):
+    """Switch on, through the routes members use: the persisted board, slip validation and the main site's row reader. Even a
+    passing NS-REL-3 artifact for exactly this cohort letters ns-base-3 only."""
+    import time
+    import workspace_newsports as wn
+    from gradecore import new_sports_protocol as proto
+    build(tmp_path, now)
+    shadow.run(tmp_path, env=STATS_ON)
+    c = {"sport": SPORT, "platform": "prizepicks", "variant": "standard", "stat": "plus_minus", "scope": "full_game",
+         "model_version": fc.VERSION, "model_artifact_sha256": fc.ARTIFACT_SHA256}
+    bins = [[0.57, 0.62], [0.62, 0.67], [0.67, 0.72], [0.72, 1.0]]
+    doc = {"schema": "ns-release-eval-1", "protocol": proto.PROTOCOL, "protocol_sha256": proto.PROTOCOL_SHA256,
+           "now_source": "wall_clock", "kind": "look", "verdict": proto.ELIGIBLE, "cohort": c,
+           "counts": {"settled_offers": 320, "events": 64},
+           "metrics": {"brier_delta": {"mean": -0.01, "ci95": [-0.02, -0.001]},
+                       "calibration": {"pooled": {"n": 140, "gap": -0.02, "ci95": [-0.09, 0.05]},
+                                       "bins": [{"low": lo, "high": hi, "n": n, "gap": 0.0, "ci95": [-0.1, 0.1]}
+                                                for (lo, hi), n in zip(bins, (60, 40, 25, 15))]},
+                       "sides": {"over": {"n": 160}, "under": {"n": 160}}},
+           "thresholds": [{"id": i, "pass": True} for i in proto.THRESHOLD_IDS]}
+    doc["digest"] = proto.body_digest(doc)
+    art = tmp_path / "art.json"
+    art.write_text(json.dumps(doc), encoding="utf-8")
+    env = {member.SNAPSHOT_ENV: "1", member.switch_name(SPORT): "1", fs.SWITCH: "1", nsp.ARTIFACT_ENV: str(art)}
+    snap = member.build(tmp_path, SPORT, now=datetime.now(timezone.utc), env=env)
+    member.write(tmp_path / SPORT / member.SNAPSHOT_NAME, snap)
+    st, body = member.board(tmp_path, SPORT, env=env)
+    rows = {r["offer"]["offer_id"]: r for r in json.loads(body)["rows"]}
+    assert st == 200 and rows["pm"]["forecast"]["id"].startswith("nss-")
+    pol = rows["pm"]["policy"]
+    assert (pol["letters"], pol["letter"], pol["stake_units"], pol["slip_ok"], pol["label"]) == \
+        (False, None, 0.0, False, "Model estimate")
+    o = rows["pm"]["offer"]
+    st, v = member.validate(tmp_path, SPORT, {"id": rows["pm"]["row_id"], "side": "over", "rev": o["revision"],
+                                              "line": o["line"]}, env=env)
+    assert st == 200 and v["ok"] is False and "withheld" in v["problems"] and v["current"]["letter"] is None
+    # the main site's reader keeps the row and shows it as a Model estimate with the model's chances, never a grade
+    assert wn._row_problem(rows["pm"], SPORT, time.time()) is None
+    rec = wn._record(rows["pm"], SPORT)
+    assert rec["scout"]["grade"] is None and rec["scout"]["units"] is None and rec["slip_ok"] is False
+    assert rec["scout"]["validation"]["label"] == "Model estimate" and rec["scout"]["p_over"] is not None
+    assert rec["scout"]["model_version"] == fs.VERSION
+    # settlement lookups accept the receipt id (ns-stats-1 receipts settle through the same route)
+    st, res = member.settle_route(tmp_path, SPORT, {"ids": rows["pm"]["forecast"]["id"]})
+    assert st == 200

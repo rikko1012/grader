@@ -122,7 +122,7 @@ STATUS_NAME = "member-status.json"        # per sport, read like capture_health 
 REPORT_MAX_BYTES = 1024 * 1024
 OUTCOMES = {"win": "win", "loss": "loss", "push": "push", "void": "void"}
 _ID_RE = re.compile(r"^n-[0-9a-f]{24}$")
-_FID_RE = re.compile(r"^nsf-[0-9a-f]{32}$")
+_FID_RE = re.compile(r"^ns[fs]-[0-9a-f]{32}$")  # nsf- ns-base-3, nss- ns-stats-1 receipts
 _REV_RE = re.compile(r"^[A-Za-z0-9_.:-]{1,128}$")
 
 

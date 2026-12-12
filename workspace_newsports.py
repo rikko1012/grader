@@ -47,7 +47,7 @@ MAX_ROWS = 7000                     # = sports/new_sports/member.MAX_ROWS (ns-es
 SETTLE_IDS = 40                     # = member.SETTLE_IDS_MAX
 SETTLE_CALLS = 6
 VARIANTS = ("standard",)
-_FID_RE = re.compile(r"^nsf-[0-9a-f]{32}$")
+_FID_RE = re.compile(r"^ns[fs]-[0-9a-f]{32}$")  # nsf- ns-base-3, nss- ns-stats-1 (= member._FID_RE)
 _RID_RE = re.compile(r"^n-[0-9a-f]{24}$")
 FULL = {"full_game": "Full game", "q1": "1st quarter", "first_half": "1st half"}
 # ns-all-lines-1212: an unjoined row's coverage code (sports/new_sports/member.coverage) -> the pipeline text main's
