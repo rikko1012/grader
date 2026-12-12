@@ -1,5 +1,6 @@
-"""nsx-held-1212: a held PrizePicks read (shared hold / 429 pause in force, NOTHING sent) retries when the hold ends,
-not 300 s later (= the member quote TTL). Real 429 / 403 / other failures keep their schedule exactly."""
+"""nsx-held-1212: with SCOUT_NEW_SPORTS_HELD_RETRY=1 (default OFF: it adds PrizePicks sends) a held PrizePicks read
+(shared hold / 429 pause in force, NOTHING sent) retries when the hold ends, not 300 s later (= the member quote TTL).
+Real 429 / 403 / other failures keep their schedule exactly. nsx-empty-1212: PrizePicks-only 15 min empty backoff."""
 import json
 from datetime import datetime
 from pathlib import Path
@@ -15,6 +16,11 @@ URL='https://partner-api.prizepicks.com/projections'
 def _due(root,sport='cbb'):
     with quotes.sqlite3.connect(root/'quote-jobs.db') as con:
         return con.execute('SELECT due FROM jobs WHERE sport=?',(sport,)).fetchone()[0]
+
+
+@pytest.fixture(autouse=True)
+def _held_on(monkeypatch):
+    monkeypatch.setenv('SCOUT_NEW_SPORTS_HELD_RETRY','1')
 
 
 def _tick_failing(root,exc,monkeypatch):
@@ -55,8 +61,10 @@ def test_real_failures_keep_their_schedule(tmp_path,monkeypatch,exc,due,error):
     assert _due(tmp_path)==due and r['error']==error
 
 
-def test_rollback_restores_old_held_delay(tmp_path,monkeypatch):
-    monkeypatch.setenv('SCOUT_NEW_SPORTS_HELD_RETRY','0')
+@pytest.mark.parametrize('value',[None,'0'])
+def test_default_off_and_rollback_keep_old_held_delay(tmp_path,monkeypatch,value):
+    if value is None:monkeypatch.delenv('SCOUT_NEW_SPORTS_HELD_RETRY',raising=False)
+    else:monkeypatch.setenv('SCOUT_NEW_SPORTS_HELD_RETRY',value)
     r=_tick_failing(tmp_path,net.HttpError(429,URL,'',not_before=NOW+17,held=True),monkeypatch)
     assert _due(tmp_path)==NOW+300 and r['error']=='HttpError HTTP 429'
 
@@ -127,3 +135,43 @@ def test_empty_backoff_rollback(tmp_path,monkeypatch):
     with quotes.sqlite3.connect(tmp_path/'quote-jobs.db') as con:
         con.execute("UPDATE jobs SET due=? WHERE sport!='cbb'",(NOW+99999,))
     _tick_empty(tmp_path,NOW+300);assert _due(tmp_path)==NOW+600
+
+
+def test_underdog_empty_answers_keep_five_minutes(tmp_path,monkeypatch):
+    monkeypatch.setattr(quotes,'record_quote_history',lambda *a,**kw:{'state':'ok'})
+    first=quotes.tick(tmp_path,now=NOW,platform='underdog',reader=lambda sport:{'over_under_lines':[],'appearances':[],'players':[],'games':[]})
+    sport=first['sport']
+    with quotes.sqlite3.connect(tmp_path/'underdog-quote-jobs.db') as con:
+        con.execute("UPDATE jobs SET due=? WHERE sport!=?",(NOW+99999,sport))
+    quotes.tick(tmp_path,now=NOW+300,platform='underdog',reader=lambda s:{'over_under_lines':[],'appearances':[],'players':[],'games':[]})
+    with quotes.sqlite3.connect(tmp_path/'underdog-quote-jobs.db') as con:
+        assert con.execute('SELECT due FROM jobs WHERE sport=?',(sport,)).fetchone()[0]==NOW+600
+
+
+def _status(root,sport,age,name='quote-status.json',**kw):
+    (root/sport).mkdir(exist_ok=True)
+    (root/sport/name).write_text(json.dumps({'status':'captured','sport':sport,'received':0,'offers':0,'excluded':{},
+                                              'history_error':None,'checked_at':NOW-age,**kw}))
+
+
+def test_backed_off_empty_pp_league_stays_empty_not_stale(tmp_path):
+    """The 900 s backoff must not flip off-season PrizePicks rows to 'stale' (+ a warn alert) after 600 s."""
+    env={'SCOUT_NEW_SPORTS_PRIZEPICKS':'1','SCOUT_NEW_SPORTS_UNDERDOG':'1'}
+    _status(tmp_path,'mlb',899);_status(tmp_path,'wnba',899,name='underdog-quote-status.json')
+    rows={(r['platform'],r['sport']):r for r in capture_health.status(tmp_path,env=env,now=NOW)}
+    assert rows[('prizepicks','mlb')]['state']=='empty' and capture_health.alerts([rows[('prizepicks','mlb')]])==[]
+    assert rows[('underdog','wnba')]['state']=='stale'                  # Underdog keeps the 5 min recheck and 600 s limit
+    _status(tmp_path,'mlb',capture_health.EMPTY_LIMIT_S+1)
+    assert {r['sport']:r for r in capture_health.status(tmp_path,env=env,now=NOW)}['mlb']['state']=='stale'
+    assert capture_health.EMPTY_LIMIT_S>quotes.EMPTY_BACKOFF_S+180     # margin for queue / pacing lateness
+    env['SCOUT_NEW_SPORTS_EMPTY_BACKOFF']='0';_status(tmp_path,'mlb',610)
+    assert {r['sport']:r for r in capture_health.status(tmp_path,env=env,now=NOW)}['mlb']['state']=='stale'
+
+
+def test_member_ttl_constant_matches_member_and_excluded_drops_bools(tmp_path):
+    import re
+    src=(Path(quotes.__file__).parent/'member.py').read_text(encoding='utf-8')
+    assert int(re.search(r'^QUOTE_MAX_AGE_S\s*=\s*(\d+)',src,re.M)[1])==capture_health.MEMBER_TTL_S
+    _status(tmp_path,'cbb',10,received=4,offers=3,excluded={'alternate_line':1,'weird':True})
+    row={r['sport']:r for r in capture_health.status(tmp_path,env={'SCOUT_NEW_SPORTS_PRIZEPICKS':'1'},now=NOW)}['cbb']
+    assert row['excluded']=={'alternate_line':1} and row['over_member_ttl'] is False

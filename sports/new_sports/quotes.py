@@ -21,17 +21,20 @@ from .archive import save
 
 
 def held_retry_on():
-    """SCOUT_NEW_SPORTS_HELD_RETRY (default on; =0 restores the old 300 s retry
-    after a held read). Real 429 / 403 / other failures keep their schedule."""
+    """SCOUT_NEW_SPORTS_HELD_RETRY=1 (default OFF): a held PrizePicks read retries
+    at the hold end instead of 300 s later. OFF by default because it turns idle
+    starts into sends (more PrizePicks load); Codex / owner decide when to enable.
+    Real 429 / 403 / other failures keep their schedule either way."""
     import os
-    return os.environ.get('SCOUT_NEW_SPORTS_HELD_RETRY','1')!='0'
+    return os.environ.get('SCOUT_NEW_SPORTS_HELD_RETRY','0')=='1'
 
 
 EMPTY_BACKOFF_S=900
 
 
 def empty_backoff_on():
-    """SCOUT_NEW_SPORTS_EMPTY_BACKOFF (default on; =0 keeps every empty league on the 5 min recheck)."""
+    """SCOUT_NEW_SPORTS_EMPTY_BACKOFF (default on; =0 keeps every empty league on the 5 min recheck). PrizePicks
+    only (it frees shared PrizePicks slots); capture_health.EMPTY_LIMIT_S keeps these rows 'empty', not 'stale'."""
     import os
     return os.environ.get('SCOUT_NEW_SPORTS_EMPTY_BACKOFF','1')!='0'
 
@@ -107,7 +110,7 @@ def tick(root,*,now=None,reader=None,platform='prizepicks'):
             # minutes instead of leaving newly listed lines unseen for an hour.
             # The durable provider pacing and Retry-After holds still win.
             due=now+(180 if parsed['received'] else 300)
-            if not parsed['received'] and prior_empty and empty_backoff_on():
+            if platform=='prizepicks' and not parsed['received'] and prior_empty and empty_backoff_on():
                 # nsx-empty-1212: a second empty answer in a row (an off-season
                 # league) is rechecked in 15 min, freeing shared PrizePicks
                 # slots for leagues with lines. The first empty after lines
@@ -121,7 +124,8 @@ def tick(root,*,now=None,reader=None,platform='prizepicks'):
                 # nsx-held-1212: a shared hold / 429 pause was still in force,
                 # so NOTHING was sent. Retry when the hold ends (the shared
                 # pacing still decides the send), not 300 s later: 300 s is the
-                # member quote TTL, so the old delay always dropped this sport.
+                # member quote TTL, so the old delay took this sport off the
+                # member board unless its last capture was still very recent.
                 due=max(now+1,held+1)
                 error='HttpError held'
             else:
