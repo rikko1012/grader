@@ -3988,7 +3988,7 @@
     "forecast_at": "2026-11-30T14:07:07Z",
     "grade": null,
     "hold": {
-     "label": "Research estimate",
+     "label": "Model estimate",
      "reason": "A published grade is not available for this forecast yet.",
      "short": "No grade yet"
     },
@@ -4009,7 +4009,7 @@
     "validation": {
      "detail": "A published grade is not available for this forecast yet.",
      "kind": "research",
-     "label": "Research estimate"
+     "label": "Model estimate"
     },
     "chance_basis": "incl_push"
    },
@@ -4098,7 +4098,7 @@
     "forecast_at": "2026-11-30T14:07:07Z",
     "grade": null,
     "hold": {
-     "label": "Research estimate",
+     "label": "Model estimate",
      "reason": "A published grade is not available for this forecast yet.",
      "short": "No grade yet"
     },
@@ -4119,7 +4119,7 @@
     "validation": {
      "detail": "A published grade is not available for this forecast yet.",
      "kind": "research",
-     "label": "Research estimate"
+     "label": "Model estimate"
     },
     "chance_basis": "incl_push"
    },
@@ -4208,7 +4208,7 @@
     "forecast_at": null,
     "grade": null,
     "hold": {
-     "label": "Research estimate",
+     "label": "Model estimate",
      "reason": "Grader has no forecast for this line.",
      "short": "No forecast"
     },
@@ -4226,7 +4226,7 @@
     "validation": {
      "detail": "Grader has no forecast for this line.",
      "kind": "research",
-     "label": "Research estimate"
+     "label": "Model estimate"
     }
    },
    "sport": "nba",
@@ -4310,7 +4310,7 @@
     "forecast_at": "2026-11-30T14:07:07Z",
     "grade": null,
     "hold": {
-     "label": "Research estimate",
+     "label": "Model estimate",
      "reason": "A published grade is not available for this forecast yet.",
      "short": "No grade yet"
     },
@@ -4328,7 +4328,7 @@
     "validation": {
      "detail": "A published grade is not available for this forecast yet.",
      "kind": "research",
-     "label": "Research estimate"
+     "label": "Model estimate"
     },
     "chance_basis": "incl_push"
    },
@@ -4413,7 +4413,7 @@
     "forecast_at": "2026-11-30T14:07:07Z",
     "grade": null,
     "hold": {
-     "label": "Research estimate",
+     "label": "Model estimate",
      "reason": "The forecast does not give a clear direction at this line.",
      "short": "No clear side"
     },
@@ -4431,7 +4431,7 @@
     "validation": {
      "detail": "The forecast does not give a clear direction at this line.",
      "kind": "research",
-     "label": "Research estimate"
+     "label": "Model estimate"
     },
     "chance_basis": "incl_push"
    },
@@ -4506,7 +4506,7 @@
     "forecast_at": "2026-11-30T14:07:07Z",
     "grade": null,
     "hold": {
-     "label": "Research estimate",
+     "label": "Model estimate",
      "reason": "Held: projection is under 25% of the line",
      "short": "Projection far below line"
     },
@@ -4524,7 +4524,7 @@
     "validation": {
      "detail": "Held: projection is under 25% of the line",
      "kind": "research",
-     "label": "Research estimate"
+     "label": "Model estimate"
     },
     "chance_basis": "incl_push"
    },
@@ -4809,7 +4809,7 @@
     "forecast_at": "2026-11-30T14:07:07Z",
     "grade": null,
     "hold": {
-     "label": "Research estimate",
+     "label": "Model estimate",
      "reason": "NFL grades are switched off.",
      "short": "Letters switched off"
     },
@@ -4827,7 +4827,7 @@
     "validation": {
      "detail": "NFL grades are switched off.",
      "kind": "research",
-     "label": "Research estimate"
+     "label": "Model estimate"
     },
     "chance_basis": "incl_push"
    },
@@ -4912,7 +4912,7 @@
     "forecast_at": "2026-11-30T14:07:07Z",
     "grade": null,
     "hold": {
-     "label": "Research estimate",
+     "label": "Model estimate",
      "reason": "NFL grades are switched off.",
      "short": "Letters switched off"
     },
@@ -4930,7 +4930,7 @@
     "validation": {
      "detail": "NFL grades are switched off.",
      "kind": "research",
-     "label": "Research estimate"
+     "label": "Model estimate"
     },
     "chance_basis": "incl_push"
    },
@@ -5005,7 +5005,7 @@
     "forecast_at": "2026-11-30T14:07:07Z",
     "grade": null,
     "hold": {
-     "label": "Research estimate",
+     "label": "Model estimate",
      "reason": "NFL grades are switched off.",
      "short": "Letters switched off"
     },
@@ -5023,7 +5023,7 @@
     "validation": {
      "detail": "NFL grades are switched off.",
      "kind": "research",
-     "label": "Research estimate"
+     "label": "Model estimate"
     },
     "chance_basis": "incl_push"
    },

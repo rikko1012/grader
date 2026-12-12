@@ -99,6 +99,7 @@ SWEEP_SHARE = 0.2                     # the sweep runs FIRST in the settle phase
 ROTATE_AT = 0.6                       # a store at this share of its cap seals one segment of closed rows per run
 ARCHIVE_SHARE = 0.15                  # the archive step stops at this share of the run budget
 SNAPSHOT_FRESH_S = 1800
+SUMMARY_SLACK_S = 30.0                # ns-refusals-1212: the coverage table may run until budget_s + this (kill at 180 s)
 RECAPTURE_MIN_S = 3600
 SETTLE_AFTER_S = 3 * 3600
 QUEUE_PAGE = 2000
@@ -323,6 +324,7 @@ def run(root, *, now=None, env=None, max_offers=MAX_OFFERS, max_settle=MAX_SETTL
 
     def capture_phase():
         all_sports = list(sports or NEW_SPORTS)
+        pops = shadow_population.RunPopulations(root, at_iso, clock=time.monotonic)
         with closing(_ledger(lpath)) as led, ExitStack() as handles:
             keepalive = None
             pending = []
@@ -456,7 +458,9 @@ def run(root, *, now=None, env=None, max_offers=MAX_OFFERS, max_settle=MAX_SETTL
             for need, key, sport, offer, proof, title, qhash in chosen:
                 if sport != current:
                     # One sport's population (up to forecast.POPULATION_LIMIT rows, peak 231 MB measured at 54.6k rows)
-                    # at a time: drop the previous sport's before loading the next.
+                    # at a time: drop the previous sport's before loading the next (and store what the run learnt of it).
+                    if current is not None:
+                        pops.finish(current)
                     forecast._POP_CACHE.clear()
                     gc.collect()
                     if current is not None:
@@ -484,19 +488,20 @@ def run(root, *, now=None, env=None, max_offers=MAX_OFFERS, max_settle=MAX_SETTL
                     continue
                 try:
                     done += 1
-                    began = time.monotonic()
-                    shadow_population.warm(root, sport, at_iso)
-                    times = report.setdefault("warm_s", {})
-                    spent = time.monotonic() - began
-                    if sport not in times:
-                        _set_cursor(led, f"warm_seconds:{sport}", round(spent, 3))
-                        # Give the warmed population a useful scoring slice.
-                        # The existing global capture deadline still wins, and
-                        # the next active sport gets priority on the next pass.
-                        if spent >= 1.0:
-                            share_end = min(budget_s * CAPTURE_SHARE, share_end + spent)
-                    times[sport] = times.get(sport, 0) + spent
-                    result = forecast.forecast_from_history(root, offer, proof, forecast_at=at_iso, title_id=title)
+                    # ns-sweep-1212: the sport's population is pinned for the run and its priors come from the exact-key cache
+                    # (shadow_population.RunPopulations): the population is read only when a forecast needs a prior that is
+                    # not stored. Codex 483799e4's cold-read accounting stays: the read's cost (key read + any load, now
+                    # inside the forecast) is recorded as warm_seconds:<sport> and extends this sport's share.
+                    before = pops.spent(sport)
+                    pops.warm(sport)
+                    try:
+                        result = forecast.forecast_from_history(root, offer, proof, forecast_at=at_iso, title_id=title)
+                    finally:
+                        spent = pops.spent(sport) - before
+                        if spent > 0.05:
+                            _set_cursor(led, f"warm_seconds:{sport}", round(pops.spent(sport), 3))
+                            if spent >= 1.0:
+                                share_end = min(budget_s * CAPTURE_SHARE, share_end + spent)
                     result["shadow"] = {"runner": RUNNER, "clock": clock_name,
                                         "offer": {k: offer.get(k) for k in OFFER_KEYS}}
                     written = at_iso if supplied else _iso(datetime.now(timezone.utc))
@@ -513,6 +518,12 @@ def run(root, *, now=None, env=None, max_offers=MAX_OFFERS, max_settle=MAX_SETTL
                 if len(pending) >= 16:
                     commit_attempts()
             commit_attempts()
+            pops.close()
+            for sp, st in pops.stats.items():
+                report.setdefault("warm_s", {})[sp] = round(st["key_s"] + st["load_s"], 3)
+            if pops.stats:
+                report["population"] = pops.stats
+                report["prior_cache_mb"] = pops.cache_mb()
             forecast._POP_CACHE.clear()
         report["forecasts_attempted"] = done
 
@@ -706,8 +717,38 @@ def run(root, *, now=None, env=None, max_offers=MAX_OFFERS, max_settle=MAX_SETTL
         report["store_live_mb"] = {k: round(_live_mb(v), 3) for k, v in paths.items()}
     except (OSError, sqlite3.Error, StorageCorrupt):
         pass
+    # The run's report is durable first: a kill or a failure while the coverage table is written cannot lose it.
     _append_report(root, report)
+    forecast._POP_CACHE.clear()                         # the table needs no population: free it before reading the stores
+    gc.collect()
+    coverage_summary(root, report, supplied=at_iso if supplied else None, left_s=budget_s + SUMMARY_SLACK_S - (clock() - t0),
+                     clock=clock, sports=sports)
     return report
+
+
+def coverage_summary(root, report, *, supplied=None, left_s, clock=time.monotonic, sports=None):
+    """ns-refusals-1212: write the per-sport coverage reason table (coverage_audit.summary, read-only over the stores) for
+    /api/sports/admin/newsports/coverage. Time-boxed: at most coverage_audit.SUMMARY_BUDGET_S and never past budget_s +
+    SUMMARY_SLACK_S of the run (the scheduler's kill is at 180 s); skipped after a memory stop or corrupt storage. Runs after
+    the run's report line is appended and never fails the run: the outcome is the returned report["coverage_summary"] (the
+    summary file itself carries the run it follows as last_shadow_run)."""
+    from . import coverage_audit
+    if report.get("status") in ("memory", "storage_corrupt"):
+        report["coverage_summary"] = {"status": f"skipped_{report['status']}"}
+        return
+    budget = min(coverage_audit.SUMMARY_BUDGET_S, left_s)
+    if budget < 1.0:
+        report["coverage_summary"] = {"status": "skipped_budget"}
+        return
+    t = clock()
+    try:
+        doc = coverage_audit.summary(root, now=supplied, budget_s=budget, clock=clock, sports=sports, shadow_report=report)
+        n = coverage_audit.write_summary(root, doc)
+        report["coverage_summary"] = {"status": "written", "bytes": n, "elapsed_s": round(clock() - t, 3),
+                                      "partial": sorted(k for k, v in doc["sports"].items()
+                                                        if v.get("status") in ("partial", "not_audited_budget"))}
+    except Exception as exc:                            # noqa: BLE001 - reported; the run's own work is already done
+        report["coverage_summary"] = {"status": "error", "error": f"{type(exc).__name__}: {str(exc)[:120]}"}
 
 
 def _append_report(root, report):
