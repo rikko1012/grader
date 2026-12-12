@@ -3439,7 +3439,12 @@ def post_book_line(h, srv, q, member, scratch, name, n):
         return h.send(400,{'error':'Use a checked 2–6 pick entry for PrizePicks.'})
     if _limited(h,srv,'recheck',member,RECHECK_PER_MIN):return None
     l=legs[0]
-    result=_check_one(srv,l,snapshot(srv) if l['sport']=='cs2' else None,{},datetime.now(timezone.utc),access(h,srv,q))
+    allowed = access(h, srv, q)
+    now = datetime.now(timezone.utc)
+    if l['sport'] == 'soccer' and allowed.get('soccer'):
+        result = _adapter('soccer').check_leg(srv, l, 'soccer', now, open_market=True)
+    else:
+        result = _check_one(srv, l, snapshot(srv) if l['sport']=='cs2' else None, {}, now, allowed)
     if not result.get('ok'):return h.send(409,{'error':'This line changed, started or could not be verified. Refresh it first.'})
     url=srv.ud_row_link(l['row_id']) if l['sport']=='cs2' else _adapter(l['sport']).entry_link(result['_x'],l['side'])
     if not srv.pplink.ud_link_ok(url):return h.send(409,{'error':'The provider did not supply a verified link for this market.'})
