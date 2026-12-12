@@ -12,7 +12,10 @@ SPORT_IDS={'cbb':'CBB','cfb':'CFB','wnba':'WNBA','nhl':'NHL','valorant':'VAL'}
 EXACT_MARKETS={
     'nhl':{k:(v,'full_game') for k,v in {'goals':'goals','assists':'assists',
            'points':'points','shots':'shots_on_goal','plus_minus':'plus_minus'}.items()},
-    'valorant':{'kills_on_maps_1_2':('kills','maps1_2')},
+    # ns-estimates-1212: 'Kills on Maps 1+2+3' (live 2026-12-12: all 10 UD Valorant lines, stat|Game|Game) is the exact stat
+    # PrizePicks 'MAPS 1-3 Kills' already maps to (offers.period): ns-base-3 models it per map over maps 1-3, conditional on
+    # every scoped map played, and Underdog voids a pick whose stated map is not played (settle RULES 'scoped_map_not_played').
+    'valorant':{'kills_on_maps_1_2':('kills','maps1_2'),'kills_on_maps_1_2_3':('kills','maps1_3')},
 }
 
 

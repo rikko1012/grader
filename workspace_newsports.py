@@ -43,7 +43,7 @@ SHOW_MAX_AGE_S = 120                # the tab shows only while the last good rea
 QUOTE_MAX_AGE_S = 300               # = member.QUOTE_MAX_AGE_S
 FORECAST_MAX_AGE_S = 3 * 3600       # = member.FORECAST_MAX_AGE_S (the forecast's last confirmation)
 SOURCE_MAX_AGE_S = 6 * 3600         # = member.SOURCE_MAX_AGE_S (the sport's history worker's last success)
-MAX_ROWS = 2000
+MAX_ROWS = 7000                     # = sports/new_sports/member.MAX_ROWS (ns-estimates-1212: 2,000 clipped live CBB at 2,168 lines)
 SETTLE_IDS = 40                     # = member.SETTLE_IDS_MAX
 SETTLE_CALLS = 6
 VARIANTS = ("standard",)

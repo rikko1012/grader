@@ -98,8 +98,15 @@ SOURCE_MAX_AGE_S = 6 * 3600
 FORECAST_DB = "forecast-receipts.db"   # = forecast.DB_NAME (pinned by a test; requests never import the forecaster)
 LEDGER_DB = "shadow-ledger.db"         # = shadow.LEDGER
 AUTOMATION_DB = "automation.db"        # sports.new_sports.automatic
-MAX_ROWS = 2000
-MAX_BYTES = 8 * 1024 * 1024
+# ns-estimates-1212: 2,000 rows clipped live CBB (PrizePicks 944 + Underdog 1,224 = 2,168 current lines; current_offers read exactly
+# 2,000). MAX_ROWS = 7,000 (= workspace_sports.MAX_RECORDS, the main boards' bound; workspace_newsports.MAX_ROWS follows it).
+# Bytes, measured (local synthetic CBB, 20-game histories): a JOINED row is ~4.9 KB (1,600 joined rows = 7.9 MB), an unjoined
+# row ~0.7 KB, so 2,168 joined CBB lines need ~10.6 MB and the old 8 MiB cap would clip ~550 of them once every line carries an
+# estimate. MAX_BYTES = 12 MiB stays under the web's remote.RESP_MAX (16 MiB). Memory: the member job peaked 110 MB building
+# 1,600 joined rows (cap 216 MB); a 7.9 MB snapshot parses to ~27 MB, which the sports service keeps per sport (_READ) beside the
+# encoded body (_BOARD) - at full CBB + NHL coverage ~70 MB more than today's mostly-unjoined boards (watch its rss vs MAX_MB).
+MAX_ROWS = 7000
+MAX_BYTES = 12 * 1024 * 1024
 RECEIPTS_PER_OFFER = 8              # newest receipts (any status) read per offer (one indexed query, payloads bounded)
 OFFER_FILE_MAX_BYTES = 16 * 1024 * 1024
 OFFER_ROWS_MAX = 10000
