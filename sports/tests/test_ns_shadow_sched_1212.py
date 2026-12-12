@@ -291,3 +291,35 @@ def test_a_run_at_the_live_peak_is_never_killed(monkeypatch, rss, killed):
     clock[0] += 1
     sch.tick()
     assert child.killed is killed and (SHADOW in sch.running) is (not killed)
+
+
+
+def test_quote_readers_stay_inside_the_existing_collector_slot(monkeypatch):
+    for k, v in sim.prod_env(LIVE_1212_ENV).items():
+        if v:
+            monkeypatch.setenv(k, str(v))
+        else:
+            monkeypatch.delenv(k, raising=False)
+    monkeypatch.setenv("SPORTS_MEMORY_MB", "2048")
+    monkeypatch.setenv("SCOUT_NEW_SPORTS_QUOTE_LANE", "1")
+    jobs = scheduler.default_jobs()
+    readers = ("new-sports-quotes", "new-sports-underdog")
+    assert all(jobs[n].get("lane") and jobs[n]["cap_mb"] <= jobs["soccer-quotes"]["cap_mb"] for n in readers)
+    assert all(not jobs[n].get("lane") for n in ("new-sports-shadow", "new-sports-member", "tennis-quotes"))
+    assert jobs["new-sports-member"]["starve_after_s"] == 30
+    monkeypatch.setenv("SPORTS_JOB_NEW_SPORTS_UNDERDOG_CAP_MB", "180")
+    assert not scheduler.default_jobs()[readers[1]].get("lane")
+    for key, val in (("SPORTS_MEMORY_MB", "512"), ("SPORTS_COLLECTOR_LANE", "0"),
+                     ("SCOUT_NEW_SPORTS_QUOTE_LANE", "0")):
+        with monkeypatch.context() as m:
+            m.setenv(key, val)
+            off = scheduler.default_jobs()
+            assert all(not off[n].get("lane") for n in readers)
+            assert off["new-sports-member"]["starve_after_s"] == 60
+
+
+def test_quote_readers_get_turns_during_heavy_board_work(head):
+    # A turn checks for due work. Provider backoff may still prevent a request.
+    for seed, result in head.items():
+        for name, bound in (("new-sports-quotes", 40), ("new-sports-underdog", 60), ("soccer-quotes", 60)):
+            assert result["gaps"][name] * 60 <= bound, (seed, name, result["gaps"][name])

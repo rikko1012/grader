@@ -46,7 +46,7 @@ off, read when the Scheduler is built):
     13 sampled ticks - 1 plain-budget block and 12 behind a waiting model-forward (850 MB) - and ran 92-148 s apart
     instead of every 45 s, which cut PrizePicks soccer keep-alive capacity 4 -> 2 -> 1 at level 2
     (cs2_scout_ops/logs/r9_1204/R9_FINDINGS.md section 1B);
-  * with the lane ON, a job whose spec says lane=True (soccer-quotes only; tennis-quotes stays on the normal path) is
+  * with the lane ON, a job whose spec says lane=True (soccer and eligible expansion quote jobs, one at a time; tennis stays on the normal path) is
     admitted on its own path: when due it starts iff no other lane child runs, no running job holds one of its locks and
     the scheduler is not stopping (stop_ev, or the service draining for a restart). The child budget, the exclusive hold /
     drain, held / _may_pass and yields do not apply to it;
@@ -57,7 +57,7 @@ off, read when the Scheduler is built):
   * WHAT IS GUARANTEED, stated exactly (review 2026-12-04):
       - PER STATE: for any given set of running children and queue, every other job's decision (model-forward's
         included) with the lane ON equals its decision with the lane OFF and the lane child not running;
-      - OVER A TIMELINE: the other jobs run exactly as if soccer-quotes were not in the job table at all (replay-tested;
+      - OVER A TIMELINE: the other jobs run exactly as if the lane jobs were not in the job table at all (replay-tested;
         its jitter has its own generator, LANE_RANDOM). That is NOT the flag-off timeline: with the lane off soccer's
         144 MB holds other jobs back, so once it is invisible individual starts move both ways. In the 6 h live replay
         model-forward's starts moved -124..+559 s jitter-free, and its longest wait over seeds 1118 / 2-8 / 0 went
@@ -173,7 +173,7 @@ LANE_RANDOM = random.Random()  # r9-1204: the lane jobs' jitter (seeded from the
 
 
 def collector_lane_on(env=None):
-    """SPORTS_COLLECTOR_LANE (r9-1204; DEFAULT ON since sched-1204): lane=True jobs (soccer-quotes) run on the collector
+    """SPORTS_COLLECTOR_LANE (r9-1204; DEFAULT ON since sched-1204): lane=True jobs run on the collector
     lane; "0" / "false" / "no" / "off" = the normal admission path (rollback)."""
     v = ((os.environ if env is None else env).get("SPORTS_COLLECTOR_LANE") or "").strip().lower()
     return v not in ("0", "false", "no", "off")
@@ -818,6 +818,20 @@ def default_jobs():
             spec["cap_mb"] = max(spec["cap_mb"], int(fixed))
         if spec["cls"] == EXCLUSIVE:
             spec["cap_mb"] = max(spec["cap_mb"], 1)
+    # A busy board kept the new quote readers waiting beyond the 300 s quote life.
+    # Share the existing single collector slot, never reserve another one. Check
+    # final caps AFTER overrides. Large readers stay in the ordinary budget.
+    # All feed-specific pacing, cooldowns and send limits still apply in quotes.py.
+    soccer = J.get("soccer-quotes", {})
+    if (soccer.get("lane") and memory_mb() >= 2048 and collector_lane_on()
+            and os.getenv("SCOUT_NEW_SPORTS_QUOTE_LANE", "1") != "0"):
+        for reader in ("new-sports-quotes", "new-sports-underdog"):
+            if reader in J and 0 < J[reader]["cap_mb"] <= min(144, soccer["cap_mb"]):
+                J[reader]["lane"] = True
+        # Snapshots still run in budget, independently of the network readers.
+        if "new-sports-member" in J and any(J.get(n, {}).get("lane") for n in
+                                           ("new-sports-quotes", "new-sports-underdog")):
+            J["new-sports-member"]["starve_after_s"] = 30
     return J
 
 
