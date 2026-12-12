@@ -76,6 +76,9 @@ def parse(body,sport,observed_at):
              'match':game.get('abbreviated_title'),'stat':mk,'label':stat.get('display_stat'),
              'scope':scope,'line':value,'variant':'standard','start':start,'sides':sides,
              'observed_at':now,'source_updated_at':utc(line.get('updated_at')),'identity_status':'provider_only'}
-        row['revision']=hashlib.sha256(json.dumps({k:v for k,v in row.items() if k not in ('observed_at','source_updated_at')},sort_keys=True).encode()).hexdigest()
+        # ns-refusals-1212: the provider's own full name of the opponent (exact label, identity only). Kept out of the
+        # revision so adding it re-queues no quote.
+        if len(full)==2 and full[1-index].strip():row['opponent_name']=full[1-index].strip()
+        row['revision']=hashlib.sha256(json.dumps({k:v for k,v in row.items() if k not in ('observed_at','source_updated_at','opponent_name')},sort_keys=True).encode()).hexdigest()
         rows.append(row)
     return {'offers':rows,'excluded':excluded,'excluded_markets':markets_out,'received':len(body['over_under_lines'])}
