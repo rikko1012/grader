@@ -1,7 +1,7 @@
 import sqlite3
 from contextlib import closing
 
-from sports import settled_feedback as fb
+from gradecore import settled_feedback as fb
 
 
 def forecast(i, **changes):

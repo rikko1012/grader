@@ -58,6 +58,8 @@ def _open(path):
             games INTEGER, actual REAL, known REAL, decided INTEGER) WITHOUT ROWID""")
         db.execute("CREATE TABLE IF NOT EXISTS groups_v1(cohort BLOB PRIMARY KEY, labels TEXT) WITHOUT ROWID")
         db.execute('CREATE INDEX IF NOT EXISTS feedback ON trials(cohort, known DESC) WHERE actual IS NOT NULL')
+        db.execute("CREATE TABLE IF NOT EXISTS follow(k BLOB PRIMARY KEY, ref TEXT, start REAL, checked REAL) WITHOUT ROWID")
+        db.execute("CREATE INDEX IF NOT EXISTS due ON follow(checked,k)")
         return db
     except Exception:
         db.close()
@@ -92,6 +94,8 @@ def _predict(db, f, side, grade, p, at):
     calibrated = min(1., max(0., p + sum(gaps)/(50+len(gaps))))
     db.execute('INSERT INTO trials VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,NULL,NULL,NULL)',
                (k, group, event, source, at, start, side, grade, line, base, p, candidate, calibrated, len(games)))
+    if f['sport'] == 'dota':
+        db.execute('INSERT INTO follow VALUES(?,?,?,0)', (k, f['id'], start))
     return True
 
 
@@ -107,7 +111,7 @@ def _result(db, f, side, actual, at):
         AND actual IS NOT :a""", dict(a=actual, t=at, k=k, s=source, side=side)).rowcount == 1
 
 
-def batch(root, rows, now=None, budget=.2):
+def batch(root, rows, now=None, budget=.2, policy_fn=None):
     """Run after durable writes. Feedback must never block publication or settlement."""
     if not rows or os.getenv('SCOUT_SETTLED_FEEDBACK', '1') == '0':
         return {}
@@ -131,13 +135,12 @@ def batch(root, rows, now=None, budget=.2):
                         counts['learned'] += _result(db, f, side, value, at)
                         continue
                     if 'outcome_probs' in f:
-                        from .new_sports.member import _policy
                         probs = f['outcome_probs']
                         offer = f['shadow']['offer']
                         side = 'over' if probs['over'] > probs['under'] else 'under'
                         if side not in offer['sides'] or probs['over'] == probs['under']:
                             continue
-                        policy = _policy(f['sport'], offer, f, os.environ)
+                        policy = policy_fn(f['sport'], offer, f, os.environ)
                         grade = (policy or {}).get('letter') or 'ungraded'
                         p = probs[side]/(probs['over']+probs['under'])
                     else:

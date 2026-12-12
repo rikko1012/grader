@@ -681,3 +681,31 @@ def test_owner_status_shows_the_fit_marker_and_a_watcher_stop():
     w._write_json(cap.journal_dir() / 'pass_watch.json', {'at': 'x', 'rss_mb': 700, 'cap_mb': w.MAX_RSS_MB})
     doc = w.status_doc(w.Capture(), {})
     assert doc['fit_state']['failures'] == 2 and doc['pass_watch']['rss_mb'] == 700
+
+
+def test_real_offer_trial_learns_only_complete_verified_map_totals(journal):
+    import dota_feedback
+    import sqlite3
+    from contextlib import closing
+    capture([state(under=True)])
+    result = run()
+    assert result['feedback']['predicted'] == 1, result.get('feedback')
+    played = []
+    for n in (1, 2):
+        g = game(900, n)
+        g.update(timing_verified=True, ended_at=(START+timedelta(hours=2)).isoformat(),
+                 observed_at=(START+timedelta(hours=3)).isoformat(), started_at=START.isoformat())
+        for player in g['players']:
+            player['kills'] = n
+        played.append(g)
+    with closing(w.forecasts_db()) as db:
+        def score(games, hours):
+            return dota_feedback.cycle(journal, db, games, [], (START+timedelta(hours=hours)).isoformat())
+        assert not score(played, 2).get('learned')
+        assert score(played, 4)['learned'] == 1
+        assert score(played, 5)['learned'] == 0
+        for p in played[0]['players']:
+            p['kills'] = 5
+        assert score(played, 6)['learned'] == 1
+    with closing(sqlite3.connect(journal/'residual-v1.db')) as db:
+        assert db.execute('SELECT actual FROM trials').fetchall() == [(7,)]

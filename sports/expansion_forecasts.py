@@ -883,7 +883,7 @@ def publish(sport, now=None, budget_s=8):
         counts['carried_off_board'] = len(off)
         current = {**current, **off}
     atomic_json(path, {'sport':sport,'at':now,'forecasts':current})
-    from . import settled_feedback
+    from gradecore import settled_feedback
     feedback = settled_feedback.batch(boards.root(sport), [(v, None) for k, v in current.items() if k in eligible])
     return {'feedback': feedback, 'published':len(current),'letters':sum(bool(v['grade']) for v in current.values()),'pending':counts,
             'pending_by':dict(sorted(detail.items(), key=lambda kv:(-kv[1],kv[0]))[:60])}
@@ -1221,6 +1221,6 @@ def settle(sport, now=None, budget_s=3):
                                    (rid,f['id'],now,encode(report))).rowcount
             c.execute('INSERT OR REPLACE INTO checked VALUES (?,?)',(comp+'|'+eid,now))
             c.commit()
-    from . import settled_feedback
+    from gradecore import settled_feedback
     settled_feedback.batch(boards.root(sport), feedback)
     return {'added':added}

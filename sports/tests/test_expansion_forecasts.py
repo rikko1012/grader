@@ -140,7 +140,7 @@ def test_reviews_append_corrections_without_rewriting_forecasts(setup,monkeypatc
     for game in facts['games']:game.update(best_of=3,source='thescore')   # ATP aces: a FORECAST_INPUTS source
     monkeypatch.setattr(boards,'board',lambda req:(200,{'offers':[offer]}))
     monkeypatch.setattr(research,'saved',lambda sport:{'players':{research.key(offer):facts}})
-    from sports import settled_feedback as fb
+    from gradecore import settled_feedback as fb
     import sqlite3
     from contextlib import closing
     class Clock(datetime):
