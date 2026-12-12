@@ -1,4 +1,4 @@
-"""S3 gradecore/new_sports_policy.py + S3b gradecore/new_sports_protocol.py: fail closed until a registered NS-REL-2
+"""S3 gradecore/new_sports_policy.py + S3b gradecore/new_sports_protocol.py: fail closed until a registered NS-REL-3
 evaluation of the EXACT cohort (sport, platform, variant, stat, scope, model version, model artifact sha) passes."""
 import hashlib
 import json
@@ -12,11 +12,11 @@ from gradecore import new_sports_policy as nsp
 # Reached through the policy (not imported at the top) so this file still COLLECTS on 1cce5859, where the blocker tests
 # below then fail inside the test instead of erroring at import.
 proto = getattr(nsp, "protocol", None)
-MV = "ns-base-2"
+MV = "ns-base-3"
 # The frozen protocol's and model's hashes. Changing PROTOCOL_DOC in any way is a NEW protocol: update only with a new
 # registration (and the model hash only with a new MODEL_REGISTRATION commit).
-PINNED_PROTOCOL_SHA256 = "3a5f8b70f7df7e0a7615cc2b165071f3057bb062d9030dbb3c195573208a52b3"
-SHA = "1c9dae34475bab456447676e98306827c0a744f1e6c689394be926c3e8f9dbe8"
+PINNED_PROTOCOL_SHA256 = "8d2f978e09d34958758b0b5ee18862e8e78d0d103a0c2ab38e8da2ad9442594d"
+SHA = "e0ca1d26d4b51d2a3457fb06603e9016087d891eb5fe7c13cd9520e856c7de63"
 SIDES = ("over", "under")
 COHORT = dict(platform="prizepicks", variant="standard", stat="points", scope="full_game", model_artifact_sha256=SHA)
 BINS = [[0.57, 0.62], [0.62, 0.67], [0.67, 0.72], [0.72, 1.0]]
@@ -37,7 +37,7 @@ def withheld(out):
 def passing_doc(sport="wnba", **cohort_over):
     c = {"sport": sport, "platform": "prizepicks", "variant": "standard", "stat": "points", "scope": "full_game",
          "model_version": MV, "model_artifact_sha256": SHA, **cohort_over}
-    return {"schema": "ns-release-eval-1", "protocol": "NS-REL-2", "protocol_sha256": PINNED_PROTOCOL_SHA256,
+    return {"schema": "ns-release-eval-1", "protocol": "NS-REL-3", "protocol_sha256": PINNED_PROTOCOL_SHA256,
             "now_source": "wall_clock", "kind": "look", "verdict": "eligible_for_owner_review", "cohort": c,
             "counts": {"settled_offers": 320, "events": 64},
             "metrics": {"brier_delta": {"mean": -0.01, "ci95": [-0.02, -0.001]},
@@ -79,7 +79,7 @@ def test_protocol_sha_is_stable_and_pinned():
 
 def test_protocol_rules_are_the_frozen_ones():
     d = proto.PROTOCOL_DOC
-    assert d["model"]["version"] == "ns-base-2" and d["what_is_scored"]["min_lead_s"] == 600
+    assert d["model"]["version"] == "ns-base-3" and d["what_is_scored"]["min_lead_s"] == 600
     assert [r["id"] for r in d["pass_rules"]] == list(proto.THRESHOLD_IDS)
     assert d["pass_rules"][0]["min"] == 300 and d["pass_rules"][1]["min"] == 60
     assert "NO side-balance requirement" in d["metrics"]["sides"]
@@ -133,7 +133,7 @@ def test_a_fully_valid_artifact_opens_exactly_its_cohort(tmp_path):
     assert ok["letters"] is True and ok["chosen_side"] == "over"
     # The same artifact never unlocks a neighbouring cohort.
     for change in ({"sport": "cbb"}, {"platform": "underdog"}, {"stat": "rebounds"}, {"scope": "1h"},
-                   {"variant": "demon"}, {"version": "ns-base-3"}, {"model_artifact_sha256": "b" * 64}):
+                   {"variant": "demon"}, {"version": "ns-base-2"}, {"model_artifact_sha256": "b" * 64}):
         out = g(env, **change)
         assert withheld(out), change
     # Missing cohort parts (old 7-argument call) fail closed.
@@ -224,7 +224,7 @@ def test_blocker5_codex_reproducer_shapes_fail_closed_without_raising():
 def test_blocker6_a_sport_and_version_artifact_alone_never_authorises(tmp_path, monkeypatch):
     # On 1cce5859 an artifact naming only sport + version (with its protocol registered) authorised EVERY market, period
     # and platform of that sport. Now the cohort must be named exactly, so the bare (sport, version) call is refused.
-    monkeypatch.setattr(nsp, "REGISTERED_PROTOCOLS", {"NS-REL-2": PINNED_PROTOCOL_SHA256})
+    monkeypatch.setattr(nsp, "REGISTERED_PROTOCOLS", {"NS-REL-3": PINNED_PROTOCOL_SHA256})
     doc = passing_doc()
     doc["digest"] = digest(doc)
     assert nsp.artifact_problems(doc, "wnba", MV) != []

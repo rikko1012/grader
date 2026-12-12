@@ -72,7 +72,7 @@ jobs:
   # esports job above, which the manual full-history collection depends on (sports/INTEGRATION_MANIFEST.md).
   sports-offline-tests:
     runs-on: ubuntu-latest
-    timeout-minutes: 25  # the sports suite passed 15 min on 2026-11-20 (cancelled at the limit twice, no failing test)
+    timeout-minutes: 40  # 2026-12-11: run 48901388644 passed every test (5325) in 24:30 then was cancelled at the 25 min limit; recent runs 20-24.5 min. Was 25 (15 min on 2026-11-20)
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
