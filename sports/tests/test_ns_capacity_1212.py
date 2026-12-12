@@ -42,3 +42,21 @@ def test_health_ignores_partial_or_broken_report_and_keeps_only_metrics(tmp_path
     assert got["phase_s"]["capture"] == 56 and got["forecasts_attempted"] == 21
     assert got["capture_by_sport"] == {"cbb": {"ok": 20}}
     assert "secret" not in str(got)
+
+
+def test_capture_commits_complete_and_partial_batches_after_receipts(tmp_path):
+    import sqlite3
+    from contextlib import closing
+    from sports.new_sports import shadow, receipt_archive
+    from sports.tests.test_new_sports_shadow_1211 import NOW, ON, build, iso, offer, receipts
+
+    build(tmp_path, [offer(str(i), 10.5 + i) for i in range(35)])
+    result = shadow.run(tmp_path, env=ON, now=iso(NOW))
+    assert result["forecasts_attempted"] == len(receipts(tmp_path)) == 35
+    path = tmp_path / shadow.LEDGER
+    with closing(sqlite3.connect(path)) as con:
+        assert receipt_archive.live_bytes(path) == receipt_archive.live_bytes(path, connection=con)
+        assert con.execute("SELECT count(*) FROM capture_attempts JOIN capture_outcomes "
+                           "USING(offer_key,quote_hash) WHERE last_attempt=at AND status='ok'").fetchone()[0] == 35
+    retry = shadow.run(tmp_path, env=ON, now=iso(NOW))
+    assert retry["capture"]["recent_capture"] == 35 and retry["forecasts_attempted"] == 0

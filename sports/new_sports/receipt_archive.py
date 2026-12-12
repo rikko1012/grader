@@ -60,7 +60,7 @@ import shutil
 import sqlite3
 import time
 import uuid
-from contextlib import closing, contextmanager
+from contextlib import closing, contextmanager, nullcontext
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -119,14 +119,18 @@ def archive_dir(root):
     return Path(root).joinpath(*ARCHIVE_DIR)
 
 
-def live_bytes(path):
+def live_bytes(path, *, connection=None):
     """Bytes the live store actually holds: (page_count - freelist_count) x page_size + WAL. Rows deleted by a rotation
     free pages that SQLite reuses, so this (not the file size, which never shrinks without VACUUM) is the capacity."""
     path = Path(path)
     if not path.exists():
         return 0
     wal = Path(str(path) + "-wal")
-    with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=5)) as con:
+    # The capture loop owns both connections for this phase. Reuse them for
+    # current page counts without opening two additional databases per offer.
+    handle = (nullcontext(connection) if connection is not None else
+              closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=5)))
+    with handle as con:
         pages, free, size = (con.execute(f"PRAGMA {p}").fetchone()[0] for p in ("page_count", "freelist_count", "page_size"))
     return (pages - free) * size + (wal.stat().st_size if wal.exists() else 0)
 
