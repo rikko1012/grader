@@ -423,6 +423,8 @@ def test_sleeper_line_has_chance_hits_and_the_full_card(browser, setup, size):
         p.wait_for_selector('#hub-card:not([hidden]) #hub-detail .h-extra-detail')
         d = p.locator('#hub-detail')
         assert 'Sleeper · 37.5' in d.text_content() and 'chance at this line' in d.text_content().lower()
+        # selectDetail paints the tabs before the asynchronous history response.
+        d.locator('.h-history-chart').wait_for(state='visible', timeout=10000)
         assert p.locator('#hub-detail [role="tab"]').count() >= 4 and d.locator('.h-history-chart').count() == 1
         assert 'view only' in p.locator('#hub-decision').inner_text().lower() and p.locator('#hub-decision [data-hub="detail-add"]').count() == 0
         no_h_scroll(p)
