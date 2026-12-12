@@ -241,7 +241,7 @@ def run(root, *, now=None, env=None, max_offers=MAX_OFFERS, max_settle=MAX_SETTL
     env = os.environ if env is None else env
     if env.get(ENV_FLAG) != "1":
         return {"job": RUNNER, "status": "disabled"}
-    from . import discover, forecast, identity, settle
+    from . import discover, forecast, identity, settle, shadow_population
     from .catalog import NEW_SPORTS
     root = Path(root)
     caps = {**STORE_CAPS_MB, **(store_caps_mb or {})}
@@ -391,6 +391,7 @@ def run(root, *, now=None, env=None, max_offers=MAX_OFFERS, max_settle=MAX_SETTL
                     continue
                 try:
                     done += 1
+                    shadow_population.warm(root, sport, at_iso)
                     result = forecast.forecast_from_history(root, offer, proof, forecast_at=at_iso, title_id=title)
                     result["shadow"] = {"runner": RUNNER, "clock": clock_name,
                                         "offer": {k: offer.get(k) for k in OFFER_KEYS}}

@@ -306,6 +306,24 @@ export function mount(C) {
   }
   // A direct link loads only one board. Request book names for the others.
   const slateHints=new Map(), hintBusy=new Set();
+  // Empty expansion sports are intentionally absent from the boot response.
+  // Rediscover them without forcing a reload or switching the current selection.
+  let discoveryAt=Date.now(), discovering=false;
+  async function discoverSports(manual=false){
+    if(!R.me.features?.sport_discovery||discovering||!isOpen()||H.section!=='board'||document.hidden)return;
+    if(Date.now()-discoveryAt<(manual?3000:60000))return;
+    discoveryAt=Date.now();discovering=true;
+    try{
+      const next=await api('me');
+      if(next?.member!==R.me.member||!isOpen()||H.section!=='board'||document.hidden)return;
+      const added=C.registerSports(next);
+      if(added.length){
+        if(H.sport==='all')load(false,added);
+        else refreshHints();
+      }
+    }catch{/* A failed discovery must never clear the current board. */}
+    finally{discovering=false;}
+  }
   function refreshHints(){
     if(!isOpen()||H.section!=='board'||H.sport==='all'||document.hidden)return;
     for(const sport of allowed()){
@@ -1708,7 +1726,7 @@ export function mount(C) {
       <div class="h-segment h-side-toggle" role="group" aria-label="Side">${['over','under'].map(sd=>`<button data-hub="history-side" data-id="${sd}" aria-pressed="${side===sd}">${sideWord(sd)}</button>`).join('')}</div>
       <div class="h-dec-chance"><b title="${cnote?esc(cnote):'Grader chance (model estimate)'} · ${sideWord(side)} ${esc(line)}"${cnote?' data-basis="excl_push"':''}>${chance==null?'—':pct(chance)}</b>${pick?`<span class="h-dec-pick">${pick}</span>`:''}${num(s.units)&&s.side===side&&!notOffered(r)&&!C.oneSided(r)&&(!r.extra||!!r.extra.graded)?`<span class="h-dec-stake" title="Grader's stake on this line">Stake ${esc(String(s.units))}U</span>`:''}${s.side===side?belowChip(r):''}</div>
       <div class="h-dec-proj"><b>${num(s.projection)?esc(s.projection.toFixed(1)):num(de?.projection)?esc(de.projection.toFixed(1)):'—'}</b><span>Proj.</span></div>${P('prefs')&&s.side===side&&parOf(r)&&!notOffered(r)?`<small class="h-dec-size">Break-even ${esc(beOdds(parOf(r)))}${sizeText(parOf(r))?` · ${esc(sizingLabel())}: ${esc(sizeText(parOf(r)))}`:''}</small>`:''}
-      ${r.research_only&&!r.slip_ok?`<div class="h-dec-act h-dec-view"><small>${de||r.sport==='dota'||R.me.features?.new_sports?.[r.sport]?'View only.':s.projection!=null?'Model estimate · pick tracking is not connected for this sport yet.':'Player history · forecast data is still building.'}</small></div>`:against?againstHtml():offFact(r)?`<div class="h-dec-act h-dec-view"><small>${esc(offFact(r).label||offFact(r).text)}. No pick on this line.</small></div>`:C.oneSided(r)&&!r.extra?`<div class="h-dec-act h-dec-view"><small>${esc(C.oneSidedNote(r))}</small></div>`:r.extra?`<div class="h-dec-act h-dec-view"><small>View only. Slips are PrizePicks or Underdog entries; open ${esc(r.offer.platform_label)} to play this line.</small></div>`:`<div class="h-dec-act"><button class="h-dec-add${on?' is-on':''}" data-hub="detail-add" ${on||eligible?'':'disabled'}>${on?'On slip ✓':`Add ${sideWord(side)} ${esc(line)}`}</button>${R.me.features?.book_links&&r.offer.platform==='underdog'?`<button data-hub="open-line" ${eligible?'':'disabled'}>Open in Underdog</button>`:''}</div>`}
+      ${r.research_only&&!r.slip_ok?`<div class="h-dec-act h-dec-view"><small>${de||r.sport==='dota'||R.me.features?.new_sports?.[r.sport]?'View only.':s.projection!=null?'Model estimate · pick tracking is not connected for this sport yet.':'Player history · forecast data is still building.'}</small></div>`:against?againstHtml():offFact(r)?`<div class="h-dec-act h-dec-view"><small>${esc(offFact(r).label||offFact(r).text)}. No pick on this line.</small></div>`:C.oneSided(r)&&!r.extra?`<div class="h-dec-act h-dec-view"><small>${esc(C.oneSidedNote(r))}</small></div>`:r.extra?`<div class="h-dec-act h-dec-view"><small>View only. Slips are PrizePicks or Underdog entries; open ${esc(r.offer.platform_label)} to play this line.</small></div>`:`<div class="h-dec-act"><button class="h-dec-add${on?' is-on':''}" data-hub="detail-add" ${on||eligible?'':'disabled'}>${on?'On slip ✓':`Add ${sideWord(side)} ${esc(line)}`}</button>${R.me.features?.book_links&&['cs2','lol','nba','nfl'].includes(r.sport)&&r.offer.platform==='underdog'?`<button data-hub="open-line" ${eligible?'':'disabled'}>Open in Underdog</button>`:''}</div>`}
       ${!r.offer[side].offered&&!against&&!r.extra?.reference_only?'<small class="h-dec-note">This side is not offered on the selected platform.</small>':''}`;
   }
   /* ---- "Why Grader leans Over / Under" (owner 2026-11-06: "people have no idea why they should take the props"). Plain facts at the
@@ -3452,7 +3470,7 @@ export function mount(C) {
       try{const w=navigator.clipboard?.writeText(url);if(!w)return manual();w.then(()=>C.say('Link copied. It opens this prop for any member, after sign-in too.'),manual);}catch(e){manual();}},
     watch(id){const r=rec(id);if(!r)return;const k=playerKey(r);H.watch=H.watch.includes(k)?H.watch.filter(x=>x!==k):[...H.watch,k].slice(-100);savePreferences();paintBoard();if(cardOpen())paintDetail();},
     diff(){H.onlyDiff=!H.onlyDiff;H.page=0;paintBoard();}, watched(){H.watched=!H.watched;H.page=0;paintBoard();},
-    refresh(){H.bookLinesAt=0;load(true);},   /* H4: refreshing keeps the open card (it closed it); load() reloads its research if its line moved */ tray(){H.studioTab='slip';section('studio');},receipts(){section('picks');},close(){const u=new URL(location.href);u.searchParams.set('view','classic');u.hash=PAGE_BACK;location.assign(u.href);},
+    refresh(){H.bookLinesAt=0;discoverSports(true);load(true);},   /* H4: refreshing keeps the open card (it closed it); load() reloads its research if its line moved */ tray(){H.studioTab='slip';section('studio');},receipts(){section('picks');},close(){const u=new URL(location.href);u.searchParams.set('view','classic');u.hash=PAGE_BACK;location.assign(u.href);},
     'save-view'(){togglePop(null);openSave('view');}, 'save-alert'(){togglePop(null);openSave('alert');}, 'save-retry':savePreferences,
     'pick-clear'(){H.pickSport='all';H.pickStatus='all';$('hub-pick-sport').value='all';$('hub-pick-status').value='all';paintPicks();},
     'grade-review'(id,el){showGradeReview(id,el?.dataset.before);},
@@ -3794,7 +3812,7 @@ export function mount(C) {
      due. The Refresh button still reads every on-screen sport at once (actions.refresh). */
   const POLL_MS={nba:120000,nfl:120000}, POLL_DEFAULT=60000;
   function pollDue(){
-    const active=visibleSports(), now=Date.now();refreshHints();
+    const active=visibleSports(), now=Date.now();discoverSports();refreshHints();
     return active.filter(s=>now-(H.polledAt[s]||0)>=(POLL_MS[s]||POLL_DEFAULT)-1500);
   }
   function pollBoards(){if(!isOpen()||document.hidden||H.section!=='board')return;const due=pollDue();if(due.length)load(true,due);}

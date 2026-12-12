@@ -63,6 +63,23 @@ def test_distribution_and_line_probabilities_sum_to_one():
     assert out['evidence'] == 'prospective' and not hasattr(fc, 'FROZEN_AT')
 
 
+def test_compact_prior_keeps_forecast_and_provenance(tmp_path):
+    db = tmp_path / "wnba" / "history.db"
+    store.append(db, population())
+    full = fc.population_rows(db, 'wnba', AT)
+    from sports.new_sports import shadow_population
+    compact = shadow_population.stream_rows(db, 'wnba', AT)
+    assert full == compact and len(full) == 96
+    shadow_population.warm(tmp_path, 'wnba', AT)
+    assert next(iter(fc._POP_CACHE.values()))[0] == full
+    fc._POP_CACHE.clear()
+    for pos in ('G', 'C'):
+        mine = [bball('p1', i, position=pos) for i in range(20)]
+        original = fc.forecast(offer(), ident(), mine, full, forecast_at=AT)
+        assert original["status"] == "ok"
+        assert fc.forecast(offer(), ident(), mine, compact, forecast_at=AT) == original
+
+
 def test_no_future_input_leaks():
     mine = [bball('p1', i, pts=16) for i in range(20)]
     pop = population()

@@ -36,6 +36,17 @@ def status(root, *, env=None, now=None):
                 if age < -5 or data.get('sport') != sport:
                     raise ValueError('future timestamp or wrong sport')
                 row['age_s'] = round(max(0,age))
+                # Counts from the provider poll, separately from the last published
+                # snapshot. An empty source and a join failure are different problems.
+                if data.get('status') == 'captured':
+                    for key in ('received', 'offers'):
+                        if type(data.get(key)) is int and data[key] >= 0:
+                            row[key] = data[key]
+                    excluded = data.get('excluded')
+                    if isinstance(excluded, dict):
+                        row['excluded'] = {k: v for k, v in list(excluded.items())[:32]
+                                           if k.isidentifier() and len(k) <= 64 and type(v) is int and v >= 0}
+                    row['within_quote_window'] = 0 <= age <= 300
                 if data.get('status') == 'retry_scheduled':
                     row.update(state='provider_retry', error=data.get('error'), retry_at=data.get('retry_at'))
                 elif data.get('status') != 'captured':

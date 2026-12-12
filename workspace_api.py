@@ -1648,6 +1648,7 @@ def get_me(h, srv, q, member, scratch, name):
                         "features": {"workspace_v2": os.environ.get("SCOUT_WORKSPACE_V2") == "1",
                                      **({'expansion_sports': expansion} if expansion else {}),
                                      **({'new_sports': new} if new else {}),
+                                     **({'sport_discovery': True} if sports.get('nba') and _new_on() else {}),
                                      "public_record": os.environ.get('SCOUT_PUBLIC_RECORD') == '1',
                                      **({"reviews": True} if _reviews_page_on() else {}),
                                      "background_alerts": bool(workspace_alerts.configured()),

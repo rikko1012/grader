@@ -362,6 +362,31 @@ def test_sport_tabs_follow_selected_book(browser, env, ns, monkeypatch, tmp_path
         c.close()
 
 
+def test_late_sport_appears_without_page_reload(browser, env, ns, monkeypatch, tmp_path):
+    fixture_board(ns, monkeypatch, tmp_path)
+    c = context(browser, env, PHONE)
+    c.add_cookies([{"name": server.UI_NEXT_COOKIE, "value": "next", "url": env.url}])
+    page = c.new_page()
+    try:
+        def boot_without_val(route):
+            me = route.fetch().json()
+            assert me["features"]["sport_discovery"]
+            del me["sports"]["valorant"]
+            del me["features"]["new_sports"]["valorant"]
+            route.fulfill(json=me)
+        page.route("**/api/upgrade/me", boot_without_val, times=1)
+        page.goto(env.url + "/#/board")
+        page.locator('#hub-sports [data-id="wnba"]').wait_for(timeout=12000)
+        tab = page.locator('#hub-sports [data-id="valorant"]')
+        assert not tab.count()
+        page.evaluate("() => {const now=Date.now; Date.now=()=>now()+62000; document.dispatchEvent(new Event('visibilitychange'))}")
+        tab.wait_for(timeout=10000)
+        tab.click()
+        page.locator('#hub-table tr[data-record]').filter(has_text="Kaito").first.wait_for(timeout=10000)
+    finally:
+        c.close()
+
+
 def test_newer_inventory_never_reuses_zero_from_old_board(browser, env, ns, monkeypatch, tmp_path):
     fixture_board(ns, monkeypatch, tmp_path)
     c, page = open_board(browser, env, DESK, "wnba")

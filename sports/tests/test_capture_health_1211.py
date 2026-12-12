@@ -27,6 +27,14 @@ def test_off_is_read_only_and_missing_does_not_create_files(tmp_path):
     assert len(health.alerts(rows,1801))==len(rows)
 
 
+def test_capture_counts_are_distinct_from_worker_health(tmp_path):
+    write(tmp_path, excluded={'unsupported_market': 7})
+    r = nhl(tmp_path, now=NOW+301)
+    assert r['state'] == 'fresh' and not r['within_quote_window']
+    assert r['received'] == 10 and r['offers'] == 3 and r['excluded'] == {'unsupported_market': 7}
+    assert nhl(tmp_path, now=NOW+300)['within_quote_window']
+
+
 def test_status_age_is_not_refreshed_by_reading(tmp_path):
     p=write(tmp_path); original=p.read_bytes()
     assert nhl(tmp_path)['state']=='fresh'

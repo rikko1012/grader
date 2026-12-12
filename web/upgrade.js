@@ -1276,7 +1276,7 @@
     if (!toast) { toast = document.createElement("div"); toast.className = "u-toast"; toast.setAttribute("role", "status"); toast.setAttribute("aria-live", "polite"); }
     keepFocus(box, () => { box.innerHTML = `<div class="u-d-head"><div><h2 id="u-drawer-title">${esc(rec.player.name)}</h2>${picker}<p>${esc(SPORTS[rec.sport])} · ${esc(rec.market.stat_label)} · ${esc(rec.market.period_label)} · ${esc(rec.offer.platform_label)}</p><p>${esc(rec.player.team)}${rec.player.role ? " " + esc(rec.player.role) : ""} · ${esc(rec.event.label)}${rec.event.competition ? " · " + esc(rec.event.competition_label || rec.event.competition) : ""} · ${esc(when(rec.event.start_utc))}${rec.event.best_of ? ` · BO${esc(rec.event.best_of)}` : ""}${rec.offer.moved_from != null ? ` · Moved from ${esc(rec.offer.moved_from)}` : ""}</p></div><button class="u-x" type="button" aria-label="Close research" data-u="pclose">${X_ICON}</button></div>
       <div class="u-tabs" role="tablist" aria-label="Research sections">${tabs}</div><div class="u-d-body" id="u-drawer-body" tabindex="0">${note}${body}</div>
-      <div class="u-d-foot">${refusal && !inSlip ? `<p class="u-dim" role="status">${esc(refusal)}</p>` : ""}<div class="u-acts">${R.me.features?.book_links&&rec.offer.platform==='underdog'&&!refusal?'<button class="u-btn" type="button" data-u="open-line">Open in Underdog</button>':''}<button class="u-btn" type="button" data-u="tray">Slip tray · ${T.legs.length}</button><button class="u-btn u-gold" type="button" ${refusal && !inSlip ? 'aria-disabled="true"' : ""} data-u="padd">${inSlip ? "Remove from slip tray" : `Add ${cap(side)} ${esc(rec.offer.line)} on ${esc(rec.offer.platform_label)}`}</button></div></div>`; });
+      <div class="u-d-foot">${refusal && !inSlip ? `<p class="u-dim" role="status">${esc(refusal)}</p>` : ""}<div class="u-acts">${R.me.features?.book_links&&['cs2','lol','nba','nfl'].includes(rec.sport)&&rec.offer.platform==='underdog'&&!refusal?'<button class="u-btn" type="button" data-u="open-line">Open in Underdog</button>':''}<button class="u-btn" type="button" data-u="tray">Slip tray · ${T.legs.length}</button><button class="u-btn u-gold" type="button" ${refusal && !inSlip ? 'aria-disabled="true"' : ""} data-u="padd">${inSlip ? "Remove from slip tray" : `Add ${cap(side)} ${esc(rec.offer.line)} on ${esc(rec.offer.platform_label)}`}</button></div></div>`; });
     box.appendChild(toast);
     $("u-drawer-body").scrollTop = scroll;
     const res = seriesOf();
@@ -1773,6 +1773,19 @@
     resultsInto(boxes[0], "nba", "NBA stated and observed");
     resultsInto(boxes[1], "nfl", "NFL stated and observed");
   }
+  function registerSports(me) {
+    const ns = me.features?.new_sports, added = [];
+    if (isObj(ns)) Object.keys(ns).forEach((k) => {
+      if (!me.sports?.[k] || !/^[a-z]{2,12}$/.test(k) || own(SPORTS, k) || !isStr(ns[k]) || ns[k].length > 24) return;
+      SPORTS[k] = ns[k];
+      R.me.sports[k] = true;
+      (R.me.features.new_sports ||= {})[k] = ns[k];
+      R.boards[k] = { at: 0, busy: null, recs: new Map(), props: new Map(), keys: new Map() };
+      document.documentElement.setAttribute("data-new-sports", "");
+      added.push(k);
+    });
+    return added;
+  }
   async function start() {
     document.documentElement.classList.add("scout-upgrade");
     if (PAGE === "sports-results") { startSportsResults(); return; }
@@ -1782,17 +1795,11 @@
     if (!R.me) { $("u-tray-btn").hidden = true; window.scoutClassicMount?.(); window.scoutBootDone?.(); return; }        /* not a member the API knows: the page stays as it is */
     /* ns-member-1: a hidden new sport (WNBA ... CoD) is named only when the server sends it (its SCOUT_NEWSPORT_MEMBER_<SPORT> switch is
        on and its snapshot is current); never a key the page already has */
-    const ns = R.me.features && R.me.features.new_sports;
-    if (isObj(ns)) Object.keys(ns).forEach((k) => {
-      if (!/^[a-z]{2,12}$/.test(k) || own(SPORTS, k) || !isStr(ns[k]) || ns[k].length > 24) return;
-      SPORTS[k] = ns[k];
-      R.boards[k] = { at: 0, busy: null, recs: new Map(), props: new Map(), keys: new Map() };    /* as every sport's board slot */
-      document.documentElement.setAttribute("data-new-sports", "");    /* scopes the wider sport strip CSS: absent while every switch is off */
-    });
+    registerSports(R.me);
     try {
       await window.scoutStylesReady;
       const hub = await import("/upgrade/hub.js");
-      HUB = hub.mount({ api, R, T, SPORTS, PLATFORMS, esc, pct, when, loadBoard, loadHits, hitsPending, hltvL10, tallies, siblings, started, priceText, lineLabel, offerKey,
+      HUB = hub.mount({ api, registerSports, R, T, SPORTS, PLATFORMS, esc, pct, when, loadBoard, loadHits, hitsPending, hltvL10, tallies, siblings, started, priceText, lineLabel, offerKey,
         research, researchDoc, chartSvg, addLeg, makeLeg, generateBatch, batchStatus, legWithheld, serverNow, checkGenerated, refreshAdvice: runAdvice, useGenerated, openGenerated, openLine, cleanLeg, onSlip, slipTab, openTray, loadMine, picksTab, recordTab, receiptHtml, moveHtml, movesOf, moveRow, resultsInto, say, chanceOf, printedChanceOf, chanceNote, verdictText, oneSided, oneSidedNote, shareSlip, faceHtml, lineKind, lineKindHtml });
     } catch (e) { window.scoutClassicMount?.(); window.scoutBuild?.assetFailed?.(); console.warn("Research hub unavailable; original tools remain available"); }
     window.scoutBootDone?.();
