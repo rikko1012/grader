@@ -622,6 +622,16 @@ def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_B
     rows.sort(key=lambda r: (str(r["offer"]["start"]), str(r["offer"]["platform"]), str(r["offer"]["offer_id"])))
     counts["rows"] = len(rows)
     counts["rows_joined"] = sum(1 for r in rows if "forecast" in r)
+    if src_ok and bare and (root / sport / "history.db").exists():
+        # Supplement only spare bytes after every normal row has its place.
+        try:
+            from . import member_research
+            n = member_research.attach(root / sport, sport, rows, _iso(now),
+                                       max_bytes - len(_canon(doc).encode()) - 128, budget_s - (clock() - t0))
+            if n:
+                counts["research_logs"] = n
+        except Exception:  # Optional research can never block publication of the current board.
+            counts["research_unavailable"] = 1
     return doc
 
 
