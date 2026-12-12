@@ -9,8 +9,8 @@ Rules (the first pass's, kept):
              is on (workspace_newsports.enabled(): SCOUT_NEWSPORT_MEMBER_<SPORT>, the switch the member tab reads). A new sport board
              lists every line; some rows carry a model estimate; none carries a letter grade. The page says "lines and results at
              the line, with a model estimate where the model has one" for them, never "graded";
-  Dota 2     its kills are named as graded only while the member board publishes letters (dota_letters(): the forecasts are shown
-             and SCOUT_DOTA_GRADES_OWNER_ON or SCOUT_DOTA_GRADES_PROMOTED names a cohort, gradecore.dota_policy); else lines only;
+  Dota 2     its kills are named as graded only while the owner's Dota letters switch is set (dota_letters(): the forecasts are
+             shown and SCOUT_DOTA_GRADES_OWNER_ON names a model version, gradecore.dota_policy); else lines only;
   apps / sportsbooks   landing_multi.apps() / books() (LANDING_SKIP kept: one sportsbook is never named on a landing page);
   props      props(sport): "graded" = stats seen on the member board with a side, a model estimate and a letter or Lean (board
              reads of 2026-12-12; the claims log is cs2_scout_ops/logs/landing_1212/claims.md), "more" = stats the board lists with
@@ -157,13 +157,15 @@ def new_sports():
 
 
 def dota_letters():
-    """True while the member Dota board publishes letters: its forecasts are shown and the owner override or the promotion
-    names a cohort (gradecore.dota_policy; env only, no I/O). Otherwise Dota 2 is lines and history only."""
+    """True while the owner's Dota letters switch is set: the forecasts are shown and SCOUT_DOTA_GRADES_OWNER_ON names a model
+    version (gradecore.dota_policy.owner_override; env only, no I/O). The promotion path (SCOUT_DOTA_GRADES_PROMOTED) also needs
+    a passing release look the landing cannot see without a read, so it alone never makes the page say "graded": the page may
+    under-claim, never over-claim. Otherwise Dota 2 is lines and history only."""
     try:
         import dota_estimates
         from gradecore import dota_policy as dp
         env = os.environ
-        return bool(dota_estimates.show_enabled() and ((env.get(dp.OWNER_ENV) or "").strip() or (env.get(dp.PROMOTE_ENV) or "").strip()))
+        return bool(dota_estimates.show_enabled() and (env.get(dp.OWNER_ENV) or "").strip())
     except Exception:
         return False
 

@@ -6,7 +6,7 @@ page with the new additions we added and the new look").
   landing_v3.page() changes over at played_by by itself;
 - a new sport board (CBB, CFB, NHL, Valorant, CoD) is named only while its member tab switch is on, as lines and results at the
   line with a model estimate where the model has one - never as graded, never with a letter;
-- Dota 2 kills are named as graded only while the member board publishes Dota letters; soccer and tennis as the board grades them;
+- Dota 2 kills are named as graded only while the owner's Dota letters switch is set; soccer and tennis as the board grades them;
 - every prop name is tied to a code list; counts are computed; copy keeps the landing's word rules;
 - the saved examples are dated, labelled, trimmed and shown only after every game in them has been played;
 - the 13 device pictures are the checked ones (hash-pinned after being read at full size);
@@ -222,7 +222,11 @@ def test_dota_kills_are_graded_only_while_the_member_board_publishes_letters(pag
     assert "Grades cover NBA, NFL, CS2, League of Legends, soccer and tennis. Dota 2 shows each app’s line with player history." in s
     panel = re.search(r'<div class="sp-panel" role="tabpanel" id="sp-p-dota".*?</div></div>', s, re.S).group(0)
     assert "Graded" not in panel and "letter" not in panel
-    for env in (dota_policy.OWNER_ENV, dota_policy.PROMOTE_ENV):
+    # the promotion switch alone also needs a passing release look the landing cannot see: it never makes the page say "graded"
+    monkeypatch.setenv(dota_policy.PROMOTE_ENV, "cohort-1")
+    assert not landing_multi2.dota_letters() and "Dota 2 shows each app’s line with player history." in text(page)
+    monkeypatch.delenv(dota_policy.PROMOTE_ENV)
+    for env in (dota_policy.OWNER_ENV,):
         monkeypatch.setenv(env, "dota-x1")
         assert landing_multi2.dota_letters()
         s = text(page)
