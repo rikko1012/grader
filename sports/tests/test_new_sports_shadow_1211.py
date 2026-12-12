@@ -227,9 +227,10 @@ def test_view_only_market_does_not_spend_forecast_slot(tmp_path):
     doc = json.loads(path.read_text())
     original, = doc['offers']
     doc['offers'].insert(0, dict(original, offer_id="aaa", stat="first_goal_scorer"))
+    doc['offers'].insert(0, dict(original, offer_id="aab", stat="plus_minus"))
     path.write_text(json.dumps(doc))
     out = shadow.run(tmp_path, env=ON, now=SEEN, max_offers=1)
-    assert out["capture"]["unmodelled_market_period"] == 1
+    assert out["capture"]["unmodelled_market_period"] == 2
     receipt, = receipts(tmp_path)
     assert receipt["market"] == "shots_on_goal"
 

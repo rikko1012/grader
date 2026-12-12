@@ -79,3 +79,36 @@ def alerts(rows, uptime_s=0):
             continue
         out.append({'level':'warn', 'code':'new_sports_capture_unhealthy', 'detail':row})
     return out
+
+
+def shadow_status(root):
+    """Read just the last complete bounded run summary. No row data or errors."""
+    try:
+        with (Path(root) / "shadow-runs.jsonl").open("rb") as f:
+            f.seek(max(0, f.seek(0, 2) - MAX_BYTES))
+            lines = f.read(MAX_BYTES).split(b"\n")[:-1]
+    except OSError:
+        return {}
+
+    def metrics(values):
+        if not isinstance(values, dict):
+            return {}
+        return {k: round(v, 3) for k, v in values.items() if len(k) <= 80
+                and type(v) in (int, float) and 0 <= v <= 1e10}
+
+    for line in reversed(lines):
+        try:
+            row = json.loads(line)
+            if not isinstance(row, dict) or not isinstance(row.get("now"), str):
+                continue
+            out = {"now": row["now"][:40], "status": str(row.get("status"))[:32]}
+            out.update(metrics({k: row.get(k) for k in ("elapsed_s", "rss_peak_mb", "forecasts_attempted")}))
+            for k in ("capture", "settle", "phase_s", "store_live_mb", "warm_s"):
+                out[k] = metrics(row.get(k))
+            sports = row.get("capture_by_sport")
+            if isinstance(sports, dict):
+                out["capture_by_sport"] = {k: metrics(v) for k, v in sports.items() if len(k) <= 20}
+            return out
+        except (ValueError, RecursionError):
+            continue
+    return {}

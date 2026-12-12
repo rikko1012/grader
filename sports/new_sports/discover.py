@@ -5,7 +5,7 @@ from pathlib import Path
 from . import entities,facts
 from .collect import Client,ESPN
 from .archive import save
-from .identity import key,instant
+from .identity import key,instant,team_keys
 
 
 def batch(sport,day,root,max_details=4,client=None):
@@ -43,7 +43,7 @@ def batch(sport,day,root,max_details=4,client=None):
     # Capture only events represented in the actual prop feed. An entire college
     # slate can contain hundreds of teams with no offered player at all.
     def relevant(e):
-        aliases={key(v) for t in e['teams'] for v in t.get('aliases',[])}
+        aliases={v for t in e['teams'] for v in team_keys(e, t)}
         return any(abs((instant(e['start'])-instant(o['start'])).total_seconds())<=900 and
                    ({key(o.get('team')),key(o.get('team_name'))}-{''})&aliases for o in offers)
     events=[e for e in events if relevant(e)]

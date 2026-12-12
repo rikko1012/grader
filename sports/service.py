@@ -776,6 +776,8 @@ def ops_with_alerts():
     o = ops()
     from .config import DATA_DIR
     from .new_sports.capture_health import status as capture_status, alerts as capture_alerts
+    from .new_sports.capture_health import shadow_status
+    o["new_sports_shadow"] = shadow_status(DATA_DIR / "new_sports")
     o["new_sports_capture"] = capture_status(DATA_DIR / "new_sports")
     if os.environ.get("SCOUT_NEW_SPORTS_HISTORY", "0") == "1":
         from .config import DATA_DIR
