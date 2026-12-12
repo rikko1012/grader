@@ -53,14 +53,15 @@ def _prior_empty(path,sport):
 
 # pp-sched-1212: PrizePicks capture spends a FIXED send budget on the leagues whose member lines expire first.
 # Why not one read for all leagues: the partner API answers a comma list of league ids with 200 and an empty body
-# (2026-11-19 fetch log; expansion_board's empty_listed_tab guard), has no multi-league form, and an unfiltered read
-# was never made by any reader (the whole board is ~38k projections, ~45 MB, past this read's 8 MB guard; `page` is
+# (2026-11-19 fetch log; expansion_board's empty_listed_tab guard), and an unfiltered read is untested - no reader
+# ever made one (the whole board is ~38k projections, ~45 MB, past this read's 8 MB guard; `page` is
 # ignored, so it cannot be chunked). So each league stays one request; this decides WHICH league gets each send.
 MEMBER_TTL_S=300        # = member.QUOTE_MAX_AGE_S (not imported: member pulls in gradecore; pinned by a test)
 LIVE_REFRESH_S=240      # a league with lines is re-read no sooner than this (inside the 300 s member TTL)
 SEND_WINDOW_S=1800      # send budget window (30 min: sends bunch after a shared hold; a short window wastes them)
-SEND_CAP=25             # PrizePicks sends per SEND_WINDOW_S at most (50/h). Today's job sent ~50/h (33 sends in
-                        # 39 min of receipts, 2026-12-12 04:04-04:43Z): the budget never adds PrizePicks load.
+SEND_CAP=28             # PrizePicks sends per SEND_WINDOW_S at most (56/h): the old schedule's own send rate when
+                        # PrizePicks is calm (56.6/h in receipt replay; ~50/h in the throttled 2026-12-12 04:04-04:43Z
+                        # receipts). Replay: sends <= the old schedule's in every regime - the budget adds no load.
                         # Real 429 / 403 / other failures keep their old schedule (300 s / 3600 s / Retry-After).
 
 

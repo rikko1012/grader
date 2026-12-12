@@ -57,8 +57,8 @@ Call of Duty League. Valorant sources: VLR and THESPIKE.
   and WNBA use isolated snapshots, pacing, offered-side checks and durable quote
   history. Live Underdog validation so far covers CBB; the other two need live checks.
 - PrizePicks schedule (pp-sched-1212, rollback `SCOUT_NEW_SPORTS_PP_SCHED=0`): one
-  request per league (the partner API has no multi-league read; a comma list
-  answers empty). A fixed budget of 25 sends per 30 min (the old job's ~50/h;
+  request per league (a comma list of league ids answers empty; an unfiltered
+  read is untested). A fixed budget of 28 sends per 30 min (the old job's calm ~56/h;
   `SCOUT_NEW_SPORTS_PP_SEND_CAP` can only lower it) goes to the league whose member
   lines expire first. Held reads send nothing, refund their slot and keep their
   place. Real 429 / 403 schedules and every shared hold, pause and Retry-After are

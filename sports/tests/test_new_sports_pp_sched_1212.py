@@ -272,7 +272,7 @@ def test_member_ttl_constant_matches_member():
     src = (Path(quotes.__file__).parent / 'member.py').read_text(encoding='utf-8')
     assert int(re.search(r'^QUOTE_MAX_AGE_S\s*=\s*(\d+)', src, re.M)[1]) == quotes.MEMBER_TTL_S
     assert quotes.LIVE_REFRESH_S < quotes.MEMBER_TTL_S
-    assert quotes.SEND_CAP * 3600 / quotes.SEND_WINDOW_S <= 50.5          # receipts: 33 sends in 39.2 min
+    assert quotes.SEND_CAP * 3600 / quotes.SEND_WINDOW_S <= 56.6          # the old schedule's calm send rate
 
 
 def test_jobs_table_keeps_its_old_shape_for_a_reverted_deploy(tmp_path):
