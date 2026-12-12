@@ -42,7 +42,8 @@ def test_record_keeps_the_code_and_adds_the_league_name(expansion):
     assert ev['Verified Player']['competition_label'] == 'Premier League'
     assert ev['Spanish Player']['competition'] == 'esp.1'
     assert ev['Spanish Player']['competition_label'] == 'La Liga'
-    assert all(r['key'].startswith('soccer:event:') for r in doc['records'])     # identity keys unchanged
+    # identity keys unchanged (bc-1212: an unlinked view-only row keys on the feed's own ids)
+    assert all(r['key'].startswith('soccer:event:') for r in doc['records'] if not r.get('view_only'))
 
 
 @pytest.mark.parametrize('v3', ['0', '1'])

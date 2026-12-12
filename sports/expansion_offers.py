@@ -90,7 +90,9 @@ def tour_label(group):
 
 def finish(row):
     # Immutable quote revision: collection time never changes price identity.
-    content = {k:v for k,v in row.items() if k not in ("observed_at", "source_updated_at")}
+    # bc-1212: ud_ids (Underdog's link ids for "Open in Underdog") are not price identity either: a row with them keeps the
+    # revision it had without them, so saved forecasts, quote history and the member's checked revision never change.
+    content = {k:v for k,v in row.items() if k not in ("observed_at", "source_updated_at", "ud_ids")}
     row["revision"] = hashlib.sha256(json.dumps(content, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
     return row
 
@@ -267,8 +269,18 @@ def underdog(body, observed_at):
             "stat": market[0], "label": st.get("display_stat") or market[0], "scope": market[1], "line": value,
             "variant": line.get("line_type") or "unknown", "start": start, "sides": sides,
             "observed_at": now, "source_updated_at": min(updates) if len(updates) == len(sides) else None,
-            "identity_status": "provider_only", "forecast": None}))
+            "identity_status": "provider_only", "forecast": None, **_ud_ids(line, ou, app)}))
     return rows
+
+
+def _ud_ids(line, ou, app):
+    """bc-1212: {"ud_ids": [over_under_id, match_id, match_type]} - the ids pplink.ud_link opens this exact line with
+    (underdog.ids_of's rule: over_under_lines[].over_under_id, else over_under.id; the line's appearance match), or {} when
+    Underdog listed no over_under id. Outside the revision (finish)."""
+    ou_id = line.get("over_under_id") or ou.get("id")
+    if not isinstance(ou_id, str) or not ou_id:
+        return {}
+    return {"ud_ids": [ou_id, app.get("match_id"), app.get("match_type")]}
 
 
 def underdog_soccer(body, observed_at):
@@ -323,5 +335,5 @@ def underdog_soccer(body, observed_at):
             "stat": stat, "label": st.get("display_stat") or stat, "scope": ud_scope, "line": value,
             "variant": line.get("line_type") or "unknown", "start": start, "sides": sides,
             "observed_at": now, "source_updated_at": min(updates) if len(updates) == len(sides) else None,
-            "identity_status": "provider_only", "forecast": None}))
+            "identity_status": "provider_only", "forecast": None, **_ud_ids(line, ou, app)}))
     return rows
