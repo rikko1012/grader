@@ -20,6 +20,78 @@ from .offers import PP_LEAGUES,prizepicks
 from .archive import save
 
 
+def held_retry_on():
+    """SCOUT_NEW_SPORTS_HELD_RETRY=1 (default OFF): a held PrizePicks read retries
+    at the hold end instead of 300 s later. OFF by default because it turns idle
+    starts into sends (more PrizePicks load); Codex / owner decide when to enable.
+    Real 429 / 403 / other failures keep their schedule either way."""
+    import os
+    return os.environ.get('SCOUT_NEW_SPORTS_HELD_RETRY','0')=='1'
+
+
+EMPTY_BACKOFF_S=900
+
+
+def empty_backoff_on():
+    """SCOUT_NEW_SPORTS_EMPTY_BACKOFF (default on; =0 keeps every empty league on the 5 min recheck). PrizePicks
+    only (it frees shared PrizePicks slots); capture_health.EMPTY_LIMIT_S keeps these rows 'empty', not 'stale'."""
+    import os
+    return os.environ.get('SCOUT_NEW_SPORTS_EMPTY_BACKOFF','1')!='0'
+
+
+def _prior_empty(path,sport):
+    """True only when this sport's last status was a captured answer with 0 projections. Missing / unreadable /
+    failed / non-empty -> False (missing is not zero)."""
+    try:
+        with open(path,'rb') as f:raw=f.read(65537)
+        if len(raw)>65536:return False
+        data=json.loads(raw)
+        return data.get('sport')==sport and data.get('status')=='captured' and data.get('received')==0
+    except (OSError,ValueError,TypeError,AttributeError):
+        return False
+
+
+# pp-sched-1212: PrizePicks capture spends a FIXED send budget on the leagues whose member lines expire first.
+# Why not one read for all leagues: the partner API answers a comma list of league ids with 200 and an empty body
+# (2026-11-19 fetch log; expansion_board's empty_listed_tab guard), and an unfiltered read is untested - no reader
+# ever made one (the whole board is ~38k projections, ~45 MB, past this read's 8 MB guard; `page` is
+# ignored, so it cannot be chunked). So each league stays one request; this decides WHICH league gets each send.
+MEMBER_TTL_S=300        # = member.QUOTE_MAX_AGE_S (not imported: member pulls in gradecore; pinned by a test)
+LIVE_REFRESH_S=240      # a league with lines is re-read no sooner than this (inside the 300 s member TTL)
+SEND_WINDOW_S=1800      # send budget window (30 min: sends bunch after a shared hold; a short window wastes them)
+SEND_CAP=28             # PrizePicks sends per SEND_WINDOW_S at most (56/h): the old schedule's own send rate when
+                        # PrizePicks is calm (56.6/h in receipt replay; ~50/h in the throttled 2026-12-12 04:04-04:43Z
+                        # receipts). Replay: sends <= the old schedule's in every regime - the budget adds no load.
+                        # Real 429 / 403 / other failures keep their old schedule (300 s / 3600 s / Retry-After).
+
+
+def sched_on():
+    """SCOUT_NEW_SPORTS_PP_SCHED (default on; =0 is the exact earlier schedule, incl. the nsx flags)."""
+    import os
+    return os.environ.get('SCOUT_NEW_SPORTS_PP_SCHED','1')!='0'
+
+
+def send_cap():
+    """SEND_CAP, or a LOWER value from SCOUT_NEW_SPORTS_PP_SEND_CAP (never higher: no added PrizePicks load)."""
+    import os
+    try:return max(1,min(SEND_CAP,int(os.environ.get('SCOUT_NEW_SPORTS_PP_SEND_CAP',SEND_CAP))))
+    except (TypeError,ValueError):return SEND_CAP
+
+
+def _deadline(job):
+    """When this league's member lines run out: a league with lines -> its last good capture + the member TTL
+    (already past = first in line, oldest first); an empty / never-read / failing league -> its due + the TTL, so
+    a league that keeps losing the race still gets a send within one TTL of falling due (no starvation)."""
+    if job['live'] and job['last_ok'] is not None:return job['last_ok']+MEMBER_TTL_S
+    return job['due']+MEMBER_TTL_S
+
+
+def _migrate(con):
+    # Own tables only: the jobs table keeps its 4 columns, so older code (a reverted deploy) still runs on this db.
+    con.execute('CREATE TABLE IF NOT EXISTS sched(sport TEXT PRIMARY KEY,live INTEGER,empties INTEGER)')
+    con.execute('CREATE TABLE IF NOT EXISTS sends(token TEXT PRIMARY KEY,at REAL NOT NULL)')
+
+
 def fetch(sport):
     return pp_consumer_read('new_sports_'+sport,PP_URL,
         lambda:net.get_json(PP_URL,params={'league_id':PP_LEAGUES[sport],'per_page':1000,
@@ -43,6 +115,8 @@ def tick(root,*,now=None,reader=None,platform='prizepicks'):
         con.execute('CREATE TABLE IF NOT EXISTS jobs(sport TEXT PRIMARY KEY,due REAL,last_ok REAL,error TEXT)')
         con.execute('CREATE TABLE IF NOT EXISTS lease(id INTEGER PRIMARY KEY,token TEXT,expires REAL)')
         con.execute('CREATE TABLE IF NOT EXISTS pacing(id INTEGER PRIMARY KEY,next_at REAL)')
+        sched=platform=='prizepicks' and sched_on()
+        if sched:_migrate(con)
         con.commit();con.execute('BEGIN IMMEDIATE')
         for sport in leagues:con.execute('INSERT OR IGNORE INTO jobs VALUES(?,?,NULL,NULL)',(sport,now))
         lease=con.execute('SELECT expires FROM lease WHERE id=1').fetchone()
@@ -50,11 +124,29 @@ def tick(root,*,now=None,reader=None,platform='prizepicks'):
         pacing=con.execute('SELECT next_at FROM pacing WHERE id=1').fetchone()
         if pacing and pacing['next_at']>now:
             con.commit();return {'status':'paced','retry_at':pacing['next_at']}
-        job=con.execute('SELECT * FROM jobs WHERE due<=? ORDER BY due,sport LIMIT 1',(now,)).fetchone()
+        if sched:
+            con.execute('DELETE FROM sends WHERE at<=?',(now-SEND_WINDOW_S,))
+            spent=con.execute('SELECT COUNT(*),MIN(at) FROM sends').fetchone()
+            if spent[0]>=send_cap():
+                # The window's PrizePicks sends are spent: nothing is sent, no league changes.
+                con.commit();return {'status':'budget','retry_at':spent[1]+SEND_WINDOW_S}
+            due_rows=con.execute('SELECT j.*,s.live,s.empties FROM jobs j LEFT JOIN sched s USING(sport) '
+                                 'WHERE j.due<=? AND j.sport IN (%s)'%','.join('?'*len(leagues)),
+                                 (now,*leagues)).fetchall()
+            job=min(due_rows,key=lambda j:(_deadline(j),j['sport'])) if due_rows else None
+        else:
+            job=con.execute('SELECT * FROM jobs WHERE due<=? ORDER BY due,sport LIMIT 1',(now,)).fetchone()
         if not job:con.commit();return {'status':'idle'}
         con.execute('INSERT OR REPLACE INTO lease VALUES(1,?,?)',(token,now+90))
-        con.execute('INSERT OR REPLACE INTO pacing VALUES(1,?)',(now+30,));con.commit()
+        con.execute('INSERT OR REPLACE INTO pacing VALUES(1,?)',(now+30,))
+        # The send is booked BEFORE the request (a run killed mid-read still counted); refunded only when the
+        # shared hold proves nothing left this worker.
+        if sched:con.execute('INSERT INTO sends VALUES(?,?)',(token,now))
+        con.commit()
         sport=job['sport'];directory=root/sport
+        status_path=directory/('quote-status.json' if platform=='prizepicks' else 'underdog-quote-status.json')
+        # sched: the last ANSWER was empty (a held / failed read between two empty answers does not reset it)
+        prior_empty=(job['empties'] or 0)>=1 if sched else _prior_empty(status_path,sport)
         try:
             body=reader(sport)
             observed=datetime.fromtimestamp(now,timezone.utc).isoformat() if fixed_now else datetime.now(timezone.utc).isoformat()
@@ -79,21 +171,43 @@ def tick(root,*,now=None,reader=None,platform='prizepicks'):
             # minutes instead of leaving newly listed lines unseen for an hour.
             # The durable provider pacing and Retry-After holds still win.
             due=now+(180 if parsed['received'] else 300)
+            if sched and parsed['received']:due=now+LIVE_REFRESH_S
+            if platform=='prizepicks' and not parsed['received'] and prior_empty and empty_backoff_on():
+                # nsx-empty-1212: a second empty answer in a row (an off-season
+                # league) is rechecked in 15 min, freeing shared PrizePicks
+                # slots for leagues with lines. The first empty after lines
+                # keeps the 5 min recheck.
+                due=now+EMPTY_BACKOFF_S
             error=history_error
         except Exception as exc:
             code=getattr(exc,'status',None)
             held=getattr(exc,'not_before',None)
-            due=max(now+(3600 if code==403 else 300),held or 0)
-            error=type(exc).__name__+(f' HTTP {code}' if code else '')
+            if platform=='prizepicks' and getattr(exc,'held',False) and held and (sched or held_retry_on()):
+                # nsx-held-1212: a shared hold / 429 pause was still in force,
+                # so NOTHING was sent. Retry when the hold ends (the shared
+                # pacing still decides the send), not 300 s later: 300 s is the
+                # member quote TTL, so the old delay took this sport off the
+                # member board unless its last capture was still very recent.
+                due=max(now+1,held+1)
+                error='HttpError held'
+            else:
+                due=max(now+(3600 if code==403 else 300),held or 0)
+                error=type(exc).__name__+(f' HTTP {code}' if code else '')
             result={'status':'retry_scheduled','sport':sport,'error':error,'retry_at':due}
         con.execute('BEGIN IMMEDIATE')
         current=con.execute('SELECT token FROM lease WHERE id=1').fetchone()
         if current and current['token']==token:
             con.execute('UPDATE jobs SET due=?,last_ok=COALESCE(?,last_ok),error=? WHERE sport=?',
                         (due,now if result['status']=='captured' else None,error,sport))
+            if sched and result['status']=='captured':
+                # live = this answer had projections; a failed / held read leaves live, last_ok and empties alone
+                con.execute('INSERT OR REPLACE INTO sched VALUES(?,?,?)',
+                            (sport,1 if result['received'] else 0,0 if result['received'] else (job['empties'] or 0)+1))
+            if sched and result.get('error')=='HttpError held':
+                con.execute('DELETE FROM sends WHERE token=?',(token,))     # nothing was sent: refund the slot
             con.execute('DELETE FROM lease WHERE token=?',(token,));con.commit()
         else:con.rollback()
-        save(directory/('quote-status.json' if platform=='prizepicks' else 'underdog-quote-status.json'),{**result,'checked_at':now})
+        save(status_path,{**result,'checked_at':now})
         return result
 
 
