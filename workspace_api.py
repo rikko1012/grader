@@ -1943,6 +1943,36 @@ def _sport_q(h, srv, q):
     return sport
 
 
+def get_sport_lines(h, srv, q, member, scratch, name):
+    """Small availability hint for direct links. Never send other sports' board payloads."""
+    sport = _sport_q(h, srv, q)
+    if sport is None:
+        return h.send(404, {"error": "not found"})
+    snap = snapshot(srv) if sport == "cs2" else (_adapter("lol").snapshot(srv) if sport == "lol" else _adapter(sport).snapshot(srv, sport))
+    if snap is None:
+        return h.send(503, {"error": "board_unavailable"})
+    books = set()
+    now = time.time()
+    for (book, _), item in snap["index"].items():
+        if book in books or (snap.get("feeds") or {}).get(book, {}).get("state", "ok") != "ok":
+            continue
+        try:
+            r = record_of(item) if sport == "cs2" else item if sport == "dota" else item["rec"]
+            if not isinstance(r, dict):
+                r = json.loads(r)
+            event = r["event"]
+            lock = _ts(event.get("lock_utc") or event["start_utc"])
+            if event.get("status") == "started" or lock is None or lock.timestamp() <= now:
+                continue
+            if r["state"]["kind"] in ("fresh", "ok", "ready", "live"):
+                books.add(book)
+        except (KeyError, TypeError, ValueError):
+            continue
+        if {"prizepicks", "underdog"} <= books:
+            break
+    return h.send(200, {"sport": sport, "books": sorted(books)})
+
+
 def get_board(h, srv, q, member, scratch, name):
     sport = _sport_q(h, srv, q)
     if sport is None:
@@ -3645,7 +3675,7 @@ def post_report_problem(h, srv, q, member, scratch, name, n):
 GET = {"game-books": get_game_books, "me": get_me, "board": get_board, "line": get_line, "mine": get_mine, "results": get_results, "state": get_state, "rules": get_rules,
        "diagnostics": get_diagnostics, "hits": get_hits, "stated": get_stated, "alert-delivery":get_alert_delivery,
        "market-tools":get_market_tools, "grade-review":get_grade_review, "generate": get_generate, "ev-slips": get_ev_slips, "auto-slips": get_auto_slips, "market-slips": get_market_slips, "book-board": get_book_board,
-       "book-lines": get_book_lines, "pickem-ev": get_pickem_ev, "market-edge": get_market_edge}
+       "sport-lines": get_sport_lines, "book-lines": get_book_lines, "pickem-ev": get_pickem_ev, "market-edge": get_market_edge}
 POST = {"recheck": post_recheck, "track": post_track, "state": post_state, "alert-delivery":post_alert_delivery,
         "book-line":post_book_line, "slip-advice": post_slip_advice}
 FLAGGED_POST = {"report-problem": ("report", post_report_problem)}   # SCOUT_PARITY_REPORT only: off = the unknown-route answer
