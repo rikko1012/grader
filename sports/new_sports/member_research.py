@@ -75,13 +75,18 @@ def _vlr_research(o, events, players, as_of):
 
 def attach(directory, sport, rows, as_of, room, seconds):
     """Attach matchups for all rows and game logs for rows without forecasts. Never displace an offer or make a pick."""
+    with store.history_batch() as history:
+        return _attach(directory, sport, rows, as_of, room, seconds, history)
+
+
+def _attach(directory, sport, rows, as_of, room, seconds, history):
     from . import splits
     path = directory / "history.db"
     split_db = directory / "splits" / "history.db"
     split_ready = sport in splits.KEYS and split_db.is_file()
     if room <= 0 or seconds <= 0 or not path.exists():
         return 0
-    end = time.monotonic() + min(seconds, 2.5)
+    end = time.monotonic() + min(seconds, 7.0)
     events, players = discover.load(directory, as_of)
     if not events or not players:
         return 0
@@ -115,21 +120,26 @@ def attach(directory, sport, rows, as_of, room, seconds):
     def split_games(pid):
         import sqlite3
         try:
-            return store.history(split_db, sport, pid, 40, as_of=as_of)
+            return history(split_db, sport, pid, 40, as_of=as_of)
         except (sqlite3.Error, ValueError, OSError):
             # A busy auxiliary store must not prevent regular markets loading.
             return []
 
     @lru_cache(maxsize=96 if split_ready else 24)
     def prior_games(pid):
-        return store.history(path, sport, pid, 120 if sport in ("cod", "valorant") else 40, as_of=as_of)
+        return history(path, sport, pid, 120 if sport in ("cod", "valorant") else 40, as_of=as_of)
 
     @lru_cache(maxsize=8)
     def map_mix(eid):
         from .cod_maps import predict
         return predict(next(e for e in events if e["id"] == eid), players, prior_games, as_of)
 
-    for row in sorted(rows, key=lambda x: "forecast" in x):
+    # Keep sibling markets adjacent so a busy slate cannot evict a player's
+    # full game log only to read it again for the next market. No pricing order changes.
+    def priority(row):
+        o = row["offer"]
+        return "forecast" in row, str(o.get("event_id")), str(o.get("player_id"))
+    for row in sorted(rows, key=priority):
         if time.monotonic() >= end or room < 200:
             break
         o = row["offer"]

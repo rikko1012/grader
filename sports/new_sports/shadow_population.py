@@ -40,32 +40,85 @@ CACHE_SCHEMA = "ns-prior-cache-1"
 PRIORS_KEEP = 4                       # priors sets kept per sport (the newest by save time)
 
 
-def _as_of_query(con, sport, at, mode, *, payload):
-    """The as-of population query of ns-base-3 population_rows (same WHERE, window, order and LIMIT). Codex 483799e4: rank
-    narrow row references first (carrying every JSON payload through both SQLite sorts spilled hundreds of MB for a full
-    season), then look the payload up by rowid in the same snapshot (archive unions retain original rowids).
-    payload=True -> (payload, imported_at, revision) rows; False -> (revision, imported_at) only (the exact population key)."""
+class ReadBudget(TimeoutError):
+    """No complete snapshot in the available time. Never use a partial prior."""
+
+
+def _check_time(deadline):
+    if deadline is not None and time.monotonic() >= deadline:
+        raise ReadBudget("population read budget exhausted")
+
+
+def _ranked(con, sport, at, mode, deadline):
+    """The same rows, order and ties as frozen population_rows, without
+    seeking into the import and observation payloads once per candidate.
+
+    A population spans one entire sport database. The player index is ideal
+    for one player but walking it here reads the file in random order. Filter
+    late imports before ranking, and read availability once in physical order.
+    All passes share the same source_archive.view read transaction.
+    """
+    _check_time(deadline)
     cut = instant(at)
     low = (cut - timedelta(days=POPULATION_DAYS)).isoformat()
     imported = con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='import_availability'").fetchone()
     if mode == "observed":
         where, params = " AND observed<=? AND start<? AND start>=?", [cut.isoformat(), cut.isoformat(), low]
         if imported:
-            where += (" AND NOT EXISTS (SELECT 1 FROM import_availability i WHERE i.revision=observations.revision"
-                      " AND i.imported_at>?)")
+            where += (" AND revision NOT IN (SELECT revision FROM import_availability NOT INDEXED"
+                      " WHERE imported_at>? AND revision IS NOT NULL)")
             params.append(cut.isoformat())
     elif mode == "replay_event_start":
         where, params = " AND start<=? AND start>=?", [(cut - timedelta(hours=REPLAY_LAG_H)).isoformat(), low]
     else:
         raise ValueError("unknown availability mode")
-    avail = ("(SELECT i.imported_at FROM import_availability i WHERE i.revision=observations.revision)"
-             if imported else "NULL")
-    head = ("SELECT (SELECT p.payload FROM observations p WHERE p.rowid=chosen.rid), chosen.imported_at, chosen.revision"
-            if payload else "SELECT chosen.revision, chosen.imported_at")
-    return con.execute(head + " FROM (SELECT rid,imported_at,revision FROM (SELECT rowid AS rid,start,revision," + avail +
-                       " AS imported_at, ROW_NUMBER() OVER (PARTITION BY player,event,scope"
-                       " ORDER BY observed DESC,rowid DESC) AS rn FROM observations WHERE sport=?" + where +
-                       ") WHERE rn=1 ORDER BY start DESC LIMIT ?) chosen", [sport, *params, POPULATION_LIMIT])
+    keys = con.execute("SELECT rid,revision FROM (SELECT rowid AS rid,start,revision,"
+                       " ROW_NUMBER() OVER (PARTITION BY player,event,scope"
+                       " ORDER BY observed DESC,rowid DESC) AS rn FROM observations NOT INDEXED WHERE sport=?" + where +
+                       ") WHERE rn=1 ORDER BY start DESC LIMIT ?", [sport, *params, POPULATION_LIMIT]).fetchall()
+    _check_time(deadline)
+    known = dict.fromkeys(rev for _, rev in keys)
+    if imported and keys:
+        for rev, imp in con.execute("SELECT revision,imported_at FROM import_availability NOT INDEXED"):
+            if rev in known:
+                known[rev] = imp
+    return keys, known
+
+
+def _scan(con, sport, at, mode, *, decode=None, deadline=None):
+    # Enforce the deadline inside long SQL statements too. No silent empty
+    # population, no partial result, and no watchdog on unrelated readers.
+    if deadline is not None:
+        con.set_progress_handler(lambda: int(time.monotonic() >= deadline), 20000)
+    try:
+        keys, known = _ranked(con, sport, at, mode, deadline)
+        _check_time(deadline)
+        if decode is None:
+            return [(rev, known[rev]) for _, rev in keys]
+        # Read in on-disk order, restoring logical order (including ties at
+        # the cutoff). Keep decoded rows only, never a second list of JSON.
+        positions = {rid: (i, known[rev], rev) for i, (rid, rev) in enumerate(keys)}
+        out = [None] * len(keys)
+        del keys, known
+        ids = sorted(positions)
+        for i in range(0, len(ids), 500):
+            _check_time(deadline)
+            part = ids[i:i+500]
+            query = "SELECT rowid,payload FROM observations WHERE rowid IN (" + ",".join("?" * len(part)) + ") ORDER BY rowid"
+            for rid, payload in con.execute(query, part):
+                index, imported_at, revision = positions.pop(rid)
+                out[index] = decode(payload, imported_at, revision)
+        _check_time(deadline)
+        if positions:
+            raise sqlite3.DatabaseError("incomplete population read")
+        return out
+    except sqlite3.OperationalError as exc:
+        if getattr(exc, "sqlite_errorcode", None) == sqlite3.SQLITE_INTERRUPT:
+            _check_time(deadline)
+        raise
+    finally:
+        if deadline is not None:
+            con.set_progress_handler(None, 0)
 
 
 def _view(path, sport, at):
@@ -81,7 +134,7 @@ def _check(sport, mode):
         raise ValueError("unknown availability mode")
 
 
-def stream_rows(path, sport, at, *, mode="observed"):
+def stream_rows(path, sport, at, *, mode="observed", deadline=None):
     """Same ordering, source revision and as-of rules as ns-base-3 population_rows.
     Stream instead of fetchall and reuse repeated strings within this batch only.
     Keep every field. The reference implementation stays frozen for scoring.
@@ -91,32 +144,30 @@ def stream_rows(path, sport, at, *, mode="observed"):
     if not path.exists():
         return []
     with _view(path, sport, at) as con:
-        rows = _as_of_query(con, sport, at, mode, payload=True)
-        # Stream the cursor instead of keeping 60k serialized and decoded rows at once.
-        out, pool = [], {}
+        pool = {}
 
         def share(pairs):
             return {pool.setdefault(k, k): pool.setdefault(v, v) if isinstance(v, str) and len(v) < 80 else v
                     for k, v in pairs}
 
-        for payload, imported_at, revision in rows:
+        def decode(payload, imported_at, revision):
             r = json.loads(payload, object_pairs_hook=share)
             r["_revision"] = revision
             if imported_at:
                 r["source_known_at"], r["imported_at"] = r["known_at"], imported_at
                 r["known_at"] = max(r["known_at"], imported_at, key=instant)
-            out.append(r)
-    return out
+            return r
+        return _scan(con, sport, at, mode, decode=decode, deadline=deadline)
 
 
-def population_keys(path, sport, at, *, mode="observed"):
+def population_keys(path, sport, at, *, mode="observed", deadline=None):
     """The ordered (revision, imported_at) list of the as-of population: stream_rows' rows without their payloads."""
     _check(sport, mode)
     path = Path(path)
     if not path.exists():
         return []
     with _view(path, sport, at) as con:
-        return [(rev, imp) for rev, imp in _as_of_query(con, sport, at, mode, payload=False)]
+        return _scan(con, sport, at, mode, deadline=deadline)
 
 
 def warm(root, sport, at):
@@ -178,6 +229,7 @@ class RunPopulations:
         self.at_iso = instant(at).isoformat()
         self.at = instant(at)
         self.cache_path = self.root / CACHE_DB if cache else None
+        self.deadline = None
         self.cur = None                       # the current sport's entry
         self.stats = {}
 
@@ -202,7 +254,7 @@ class RunPopulations:
 
         def load():
             t = self.clock()
-            rows = stream_rows(path, sport, self.at_iso, mode=self.mode)
+            rows = stream_rows(path, sport, self.at_iso, mode=self.mode, deadline=self.deadline)
             st["loads"] += 1
             st["load_s"] += self.clock() - t
             kept = [(r["_revision"], r.get("imported_at")) for r in rows if _as_of_kept(r, self.at, self.mode)]
@@ -242,7 +294,7 @@ class RunPopulations:
         if row is None or row[0] != e["state"]:
             st["cache"] = "cold" if row is None else "source_changed"     # a sure miss: skip the key read, load lazily
             return
-        keys = population_keys(e["path"], sport, self.at_iso, mode=self.mode)
+        keys = population_keys(e["path"], sport, self.at_iso, mode=self.mode, deadline=self.deadline)
         with closing(self._db()) as con:
             want = {}
             for rev, _ in keys:

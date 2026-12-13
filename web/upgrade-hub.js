@@ -381,7 +381,21 @@ export function mount(C) {
     }catch{discoverAgain();}
     finally{discovering=false;}
   }
-  const hintFailures=new Map();
+  const hintFailures=new Map(), hintAttempts=new Map();
+  function retryHint(sport,error){
+    if([401,403,404].includes(error?.status))return;
+    const prior=hintAttempts.get(sport)||0;
+    if(prior>=3)return; // normal visible polling continues after the early recovery window
+    const wait=(error?.status===429?60000:[3500,10000,23000][prior])+Math.random()*700;
+    const wake=Date.now()+wait;
+    hintAttempts.set(sport,prior+1);
+    hintFailures.set(sport,wake);
+    setTimeout(()=>{
+      if(hintFailures.get(sport)!==wake)return;
+      hintFailures.delete(sport);
+      refreshHints([sport]);
+    },wait+20);
+  }
   function refreshHints(force=[]){
     if(!isOpen()||H.section!=='board'||H.sport==='all'||document.hidden)return;
     for(const sport of allowed()){
@@ -393,11 +407,11 @@ export function mount(C) {
       api('sport-lines?sport='+encodeURIComponent(sport)).then(d=>{
         if(d?.sport!==sport||!Array.isArray(d.books))throw new Error('Invalid sport inventory');
         if((b?.at||0)<=began)slateHints.set(sport,{books:d.books,at:began});
-        hintFailures.delete(sport);
-      }).catch(()=>{
+        hintFailures.delete(sport);hintAttempts.delete(sport);
+      }).catch(error=>{
         // A failed check gives no information about whether the book emptied.
         // Keep only a recent good hint and never move its check time forward.
-        hintFailures.set(sport,Date.now()+15000);
+        retryHint(sport,error);
       }).finally(()=>{
         hintBusy.delete(sport);
         if(isOpen()&&H.section==='board')syncSportTabs();
@@ -1642,10 +1656,23 @@ export function mount(C) {
     if(C.R.hitsComplete||!visibleSports().includes('cs2'))return;
     H.hitsTimer=setTimeout(async()=>{if(isOpen()&&!document.hidden&&visibleSports().includes('cs2')){await C.loadHits();if(H.section==='board')paintBoard();}pollHits();},10500);
   }
+  // A fast board can be edited before the slower account request returns.
+  // Load once, merge early edits, and serialize writes behind this read.
+  let preferencesReady=false, preferencesRead=null;
+  const earlyFields=new Set();
+  function ensurePreferences(){
+    if(preferencesReady)return Promise.resolve(true);
+    if(!preferencesRead){
+      preferencesRead=loadPreferences().finally(()=>{preferencesRead=null;});
+    }
+    return preferencesRead;
+  }
   async function savePreferences() {
     if(H.saveBusy) {H.saveAgain=true;return;}
     H.saveBusy=true;
     try {
+      if(!preferencesReady)await ensurePreferences();
+      if(!preferencesReady)throw new Error('Account preferences unavailable');
       for(let i=0;i<3;i++) {
         const state=await api('state');
         try {
@@ -1675,26 +1702,31 @@ export function mount(C) {
           q:typeof f.q==='string'?f.q.slice(0,100):'',side:['all','over','under'].includes(f.side)?f.side:'all',
           sort:SORT_KEYS.includes(f.sort)?f.sort:'start',sortDir:f.sortDir==='asc'||f.sortDir==='desc'?f.sortDir:sortDirOf(SORT_KEYS.includes(f.sort)?f.sort:'start'),stat:typeof f.stat==='string'?f.stat.slice(0,150):'all',league:typeof f.league==='string'?f.league.slice(0,150):'all',game:typeof f.game==='string'?f.game.slice(0,150):'all',onlyDiff:f.onlyDiff===true,watched:f.watched===true}};
       });
-      H.views=clean(p.views);
-      if(p.sort&&adoptSort(p.sort)){try{localStorage.setItem(SORT_LS(),JSON.stringify({key:H.sort,dir:H.sortDir}));}catch(e){}}
+      const mergeSaved=(saved,edited)=>[...clean(saved).filter(v=>!edited.some(e=>e.id===v.id)),...edited].slice(-12);
+      H.views=mergeSaved(p.views,H.views);
+      if(!earlyFields.has('sort')&&p.sort&&adoptSort(p.sort)){try{localStorage.setItem(SORT_LS(),JSON.stringify({key:H.sort,dir:H.sortDir}));}catch(e){}}
       /* only a choice made in the Goblins control counts (prefs.researchHub.slipLines). A batch saved before it existed carries the old
          Lines select's 'all' (its first option and default), which is not a choice to allow goblins, so it reads as No goblins; the
          old 'Standard lines only' was a deliberate opt-out and carries over as No goblins or demons (review 2026-11-05). */
-      H.slipLines=cleanLines(p.slipLines||(state.studio?.options?.lines==='standard'?'standard':null));T.slipLines=H.slipLines;
+      if(!earlyFields.has('slipLines'))H.slipLines=cleanLines(p.slipLines||(state.studio?.options?.lines==='standard'?'standard':null));T.slipLines=H.slipLines;
       if($('hub-generation-lines'))$('hub-generation-lines').value=H.slipLines;
-      H.awpHs=cleanAwpHs(p.awpHs);T.awpHs=H.awpHs;
-      H.genEntry=cleanEntry(p.genEntry);
+      if(!earlyFields.has('awpHs'))H.awpHs=cleanAwpHs(p.awpHs);T.awpHs=H.awpHs;
+      const entries=cleanEntry(p.genEntry);
+      for(const bk of Object.keys(entries))if(earlyFields.has('entry:'+bk))entries[bk]=H.genEntry[bk];
+      H.genEntry=entries;
       if($('hub-generation-type')){const bk=$('hub-generation-book').value,el=$('hub-generation-type');
         if([...el.options].some(o=>o.value===H.genEntry[bk])&&el.value!==H.genEntry[bk]){el.value=H.genEntry[bk];el.dispatchEvent(new Event('change',{bubbles:true}));}}
       if($('hub-generation-awphs'))$('hub-generation-awphs').value=H.awpHs;
       C.refreshAdvice?.();
-      H.watch=Array.isArray(p.watch)?p.watch.filter(v=>typeof v==='string').slice(0,100):[];
-      if(p.parity&&typeof p.parity==='object'){   /* SCOUT_PARITY_PREFS: kept as saved even while the flag is off */
+      H.watch=[...new Set([...(Array.isArray(p.watch)?p.watch.filter(v=>typeof v==='string'):[]),...H.watch])].slice(-100);
+      if(!H.parKeep&&p.parity&&typeof p.parity==='object'){   /* SCOUT_PARITY_PREFS: kept as saved even while the flag is off */
         const q=p.parity;H.parKeep=q;
         H.par={odds:q.odds==='decimal'?'decimal':'american',sizing:SIZING.some(x=>x[0]===q.sizing)?q.sizing:'quarter',bankroll:num(q.bankroll)&&q.bankroll>0&&q.bankroll<=1e7?q.bankroll:null};
       }
-      H.alerts=clean(p.alerts);
-      if(R.me.features?.background_alerts)H.delivery=await api('alert-delivery');
+      H.alerts=mergeSaved(p.alerts,H.alerts);
+      preferencesReady=true;
+      earlyFields.clear();
+      if(R.me.features?.background_alerts)api('alert-delivery').then(d=>{H.delivery=d;paintAlerts();}).catch(()=>{H.saveError=true;});
     } catch(e) {H.saveError=true;}
   }
   function checkAlerts() {
@@ -3698,6 +3730,7 @@ export function mount(C) {
     'report-open'(){const r=rec(H.detail);if(!P('report')||!r)return;H.reportFor=r;$('hub-report-what').textContent=`${r.player.name} · ${r.market.stat_label} ${r.offer.line} · ${r.offer.platform_label}`;$('hub-report-reason').value='line';$('hub-report-note').value='';$('hub-report-dialog').showModal();$('hub-report-reason').focus();},
   };
   function setSort(k,dir) {
+    if(!preferencesReady)earlyFields.add('sort');
     H.sort=k;H.sortDir=dir==='asc'?'asc':'desc';H.sortChosen=true;H.page=0;
     try{localStorage.setItem(SORT_LS(),JSON.stringify({key:H.sort,dir:H.sortDir}));}catch(e){/* the account copy still saves */}
     paintBoard();saveSortSoon();
@@ -3957,8 +3990,8 @@ export function mount(C) {
   }
   for(const id of ['book','type'])$('hub-generation-'+id).addEventListener('change',generationControls);
   $('hub-generation-type').addEventListener('change',()=>{const p=$('hub-generation-book').value,v=$('hub-generation-type').value;
-    if(H.genEntry[p]!==v){H.genEntry={...H.genEntry,[p]:v};savePreferences();}});
-  $('hub-generation-lines').addEventListener('change',()=>{H.slipLines=cleanLines($('hub-generation-lines').value);T.slipLines=H.slipLines;savePreferences();C.refreshAdvice?.();});
+    if(H.genEntry[p]!==v){if(!preferencesReady)earlyFields.add('entry:'+p);H.genEntry={...H.genEntry,[p]:v};savePreferences();}});
+  $('hub-generation-lines').addEventListener('change',()=>{if(!preferencesReady)earlyFields.add('slipLines');H.slipLines=cleanLines($('hub-generation-lines').value);T.slipLines=H.slipLines;savePreferences();C.refreshAdvice?.();});
   if($('hub-generation-awphs')){
     $('hub-generation-awphs').addEventListener('change',()=>{H.awpHs=cleanAwpHs($('hub-generation-awphs').value);T.awpHs=H.awpHs;savePreferences();C.refreshAdvice?.();});
     /* shown only while CS2 is ticked: the rule is about CS2 lines */
@@ -4033,6 +4066,6 @@ export function mount(C) {
     const t=Date.parse(H.marketDoc.as_of);if(isOpen()&&!H.marketLoading&&(!Number.isFinite(t)||Date.now()-t>55000))actions['refresh-markets']();else if(!box.contains(document.activeElement))paintMarketResults();},60000);
   restoreBoard();
   route();
-  loadPreferences().then(()=>{if(H.section==='board')paintBoard();else if(H.section==='alerts'||H.section==='tools')paintAlerts();});
+  ensurePreferences().then(()=>{if(H.section==='board')paintBoard();else if(H.section==='alerts'||H.section==='tools')paintAlerts();});
   return {refreshSlip};
 }

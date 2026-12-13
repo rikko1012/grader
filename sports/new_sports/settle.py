@@ -441,12 +441,12 @@ def settle(offer, identity, side, rows, *, settled_at, participation=None):
                 rules_applied=rules)
 
 
-def settle_from_history(root, offer, identity, side, *, settled_at, participation=None):
+def settle_from_history(root, offer, identity, side, *, settled_at, participation=None, event_reader=None):
     """settle() reading <root>/<sport>/history.db as of settled_at."""
     sport = offer.get("sport")
     rows = []
     if sport in NEW_SPORTS and identity and identity.get("resolved") and str(identity.get("event_id", "")).startswith(f"{sport}:"):
-        rows = event_rows(Path(root) / sport / "history.db", sport, identity["event_id"], settled_at)
+        rows = (event_reader or event_rows)(Path(root) / sport / "history.db", sport, identity["event_id"], settled_at)
     return settle(offer, identity, side, rows, settled_at=settled_at, participation=participation)
 
 
@@ -480,14 +480,17 @@ def _material(r):
             tuple(sorted((x["scope"], x["revision"], x["observed_at"]) for x in r["revisions"])))
 
 
-def record(path, receipt):
+def record(path, receipt, *, _connection=None):
     """Append one receipt. -> 'inserted' | 'correction' | 'unchanged' | 'kept'.
     unchanged: same outcome from the same revisions. kept: a pending read after a decided receipt is never a correction
     (sports/settlement.record convention). correction: a new receipt naming the previous one in `supersedes`."""
     if receipt.get("settle_version") != VERSION:
         raise ValueError("not a new-sports settlement receipt")
+    from contextlib import nullcontext
     key = offer_key(receipt)
-    with closing(_connect(path)) as con:
+    # A worker may lend its one path-bound handle. Each side still commits
+    # separately, including every late correction and supersedes link.
+    with (closing(_connect(path)) if _connection is None else nullcontext(_connection)) as con:
         con.execute("BEGIN IMMEDIATE")
         try:
             prev = con.execute("SELECT id,seq,status,payload FROM receipts WHERE offer_key=? ORDER BY seq DESC LIMIT 1",

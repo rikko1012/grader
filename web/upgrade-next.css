@@ -968,3 +968,15 @@ html[data-ui=next] #u-hub .h-card .h-tile .h-dota-avg{font-size:11px}
  html[data-ui=next] #u-hub .h-toolbar .h-sports:has(>button:nth-of-type(6)) button{padding:4px 8px;overflow:visible}
 }
 html[data-ui=next] #u-hub .h-toolbar #hub-sports.h-sports:has(>button:nth-of-type(6)){overflow-x:auto;flex-wrap:nowrap} html[data-ui=next] #u-hub .h-toolbar #hub-sports.h-sports:has(>button:nth-of-type(6))>button{flex:none!important;min-width:max-content!important;padding-inline:7px!important}
+
+/* Keep the original, small desktop slate still while book counts and
+   webfonts arrive. Larger sport lists keep their natural scroll rail. */
+@media(min-width:1101px){
+ html[data-ui=next]:not([data-ui-v3]) #u-hub .h-toolbar #hub-sports:not(:has(>button:nth-of-type(6))){
+   grid-auto-columns: 92px;
+ }
+ html[data-ui=next][data-new-sports]:not([data-ui-v3]) #u-hub .h-toolbar #hub-sports:not(:has(>button:nth-of-type(6))){
+   grid-auto-columns: 116px;
+   overflow-x:auto;
+ }
+}

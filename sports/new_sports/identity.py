@@ -48,10 +48,41 @@ def player_keys(player, *, espn):
     return names
 
 
+_INDEX = object()
+
+
+class _Catalog:
+    """Index immutable inputs once per worker pass. Retain collisions and source order."""
+
+    def __init__(self, events, players):
+        self.events, self.players = events, players
+        self.owners, self.by_tag, self.by_team, self.keys = {}, {}, {}, {}
+        for pos, event in enumerate(events):
+            teams = event.get("teams") or []
+            for team in teams:
+                for v in team.get("aliases") or []:
+                    self.owners.setdefault(key(v),set()).add(str(team.get("id")))
+            if len(teams) == 2:
+                pair = [team_keys(event, t) for t in teams]
+                self.keys[id(event)] = pair
+                for tag in pair[0] | pair[1]:
+                    self.by_tag.setdefault(tag, []).append(pos)
+        for player in players:
+            self.by_team.setdefault((player.get("sport"),player.get("team_id")), []).append(player)
+
+    def candidates(self, tags):
+        indices = {i for tag in tags for i in self.by_tag.get(tag, ())}
+        return (self.events[i] for i in sorted(indices))
+
+
 def resolve(offer,events,players,*,now,max_age_s=21600,start_tolerance_s=900,memo=None):
     """Optional memo belongs to one immutable snapshot in the shadow worker."""
     if memo is None:
         return _resolve(offer, events, players, now, max_age_s, start_tolerance_s)
+    catalog = memo.get(_INDEX)
+    if catalog is None or catalog.events is not events or catalog.players is not players:
+        memo.clear()
+        catalog = memo[_INDEX] = _Catalog(events, players)
     person = tuple(offer.get(k) for k in (
         "sport", "platform", "player_id", "event_id", "player", "team",
         "team_name", "opponent", "opponent_name", "start"))
@@ -60,11 +91,12 @@ def resolve(offer,events,players,*,now,max_age_s=21600,start_tolerance_s=900,mem
     if token not in memo:
         if len(memo) >= 1024:
             memo.clear()
-        memo[token] = _resolve(offer, events, players, now, max_age_s, start_tolerance_s)
+            memo[_INDEX] = catalog
+        memo[token] = _resolve(offer, events, players, now, max_age_s, start_tolerance_s, catalog)
     return memo[token]
 
 
-def _resolve(offer, events, players, now, max_age_s, start_tolerance_s):
+def _resolve(offer, events, players, now, max_age_s, start_tolerance_s, catalog=None):
     """Prove one player on one current team in one upcoming two-team event.
 
     Every event contains two team objects {id, aliases}. Player records contain
@@ -87,14 +119,14 @@ def _resolve(offer, events, players, now, max_age_s, start_tolerance_s):
                  and bool(key(offer.get('team_name'))) and bool(key(offer.get('opponent_name')))
                  and key(offer.get('team_name')) != key(offer.get('opponent_name')))
     opponent_name=key(offer.get('opponent_name')) if sport in ('cbb','cfb') or vlr_names else ''
-    abbr_owner={}
-    if opponent_name:
+    abbr_owner=catalog.owners if catalog else {}
+    if opponent_name and not catalog:
         for e in events:
             for t in e.get('teams') or []:
                 for v in t.get('aliases',[]):
                     abbr_owner.setdefault(key(v),set()).add(str(t.get('id')))
     matched=[]
-    for e in events:
+    for e in (catalog.candidates(own) if catalog else events):
         if e.get('sport')!=sport or not str(e.get('id','')).startswith(sport+':'):continue
         age=(at-instant(e['observed_at'])).total_seconds()
         if not 0<=age<=max_age_s or e.get('status')!='scheduled':continue
@@ -107,7 +139,7 @@ def _resolve(offer, events, players, now, max_age_s, start_tolerance_s):
             continue
         teams=e.get('teams') or []
         if len(teams)!=2 or teams[0].get('id')==teams[1].get('id'):continue
-        sets=[team_keys(e, t) for t in teams]
+        sets=catalog.keys[id(e)] if catalog else [team_keys(e, t) for t in teams]
         for index,team in enumerate(teams):
             if not own & sets[index]:continue
             other=1-index
@@ -137,7 +169,7 @@ def _resolve(offer, events, players, now, max_age_s, start_tolerance_s):
                 if not named and (
                         not all(v==key(offer.get('team')) or any(v in s for s in sets) for v in pair) or not pair&sets[other]):continue
             elif not opponent or opponent not in sets[other]:continue
-            for p in players:
+            for p in (catalog.by_team.get((sport,team["id"]), ()) if catalog else players):
                 if p.get('sport')!=sport or p.get('team_id')!=team['id']:continue
                 if (delayed or p.get('event_id')) and p.get('event_id')!=e['id']:continue
                 if not str(p.get('id','')).startswith(sport+':'):continue

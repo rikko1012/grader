@@ -357,6 +357,23 @@ def _rev_index(columns):
 
 
 @contextmanager
+def history_snapshot(path):
+    """Reuse a short, consistent WAL snapshot only when there are no sealed rows.
+
+    Decide on the manifest inside the read transaction. A concurrent rotation can
+    never hide rows. Any segmented store uses the verified per-player union.
+    """
+    if not FORCE_COPY:
+        with closing(ra._ro(path)) as con:
+            con.execute("PRAGMA busy_timeout=500")
+            con.execute("BEGIN")
+            if not _entries(con, "history") and con.execute("PRAGMA journal_mode").fetchone()[0] == "wal":
+                yield con
+                return
+    yield None
+
+
+@contextmanager
 def view(path, store, where, params, *, start_from=None):
     """Yield a connection on which a reader's unchanged SQL sees the live + archived rows of `where` (see module doc).
     Rows are streamed (cursor -> executemany) into the disk-backed union; nothing is fetched whole into memory."""
