@@ -375,6 +375,9 @@ def board_player_ids(con, league, now):
     """Resolved ESPN players with an open, gradable-family offer on an upcoming game."""
     events = {e.event_id: e for _, e, _ in _latest(con, "event", "league = ?", [league], now)
               if e.start_source == "espn" and e.start_utc and e.start_utc >= now}
+    from . import history_ids
+    if history_ids.enabled() and history_ids.supported(con):
+        return history_ids.players(con, league, events, now)
     out = []
     seen = set()
     for _, o, _ in _slate_offers(con, league, events, now):
