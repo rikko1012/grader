@@ -131,3 +131,20 @@ def test_sanitized_replay_can_identify_positive_on_model_zero():
     # A different price revision must not count as a matching receipt.
     alt = dict(r, offer=dict(r["offer"], revision="b"))
     assert audit({"board": b, "card": {"record": alt}})["card_unmatched"]
+
+
+def test_worker_owned_settings_bounded_typed_and_fresh(tmp_path):
+    now = 1791540100
+    good = dict(version="lc-1", model="lpf-1", cal=False, autofit=True, lpf1=True, markets=["kills", "secret"],
+                active=["kills", "assists:mid"], source="file", hash="a"*16, secret="secret")
+    def check(snap, t=now):
+        (tmp_path / "status.json").write_text(json.dumps(dict(at=t, grading=snap)))
+        return grading_runtime.lol_status(tmp_path, now)
+    assert grading_runtime.lol_status(tmp_path, now)[1]["state"] == "missing"
+    flags, item = check(good)
+    assert flags["markets"] == ["kills"] and "secret" not in str(flags)
+    assert flags["cal"] is False and item["active"] == ["assists:mid", "kills"]
+    assert check(good, now - 301) == ({}, {"state": "stale"})
+    assert check(dict(good, cal="0")) == ({}, {"state": "unreadable"})
+    assert check(dict(good, source=None, hash=None))[1]["state"] == "inactive_or_missing"
+    assert check(dict(good, secret="x" * 1050000))[1]["state"] == "too_large"

@@ -6089,7 +6089,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(200, (WEB / "lol_admin.html").read_bytes(), "text/html; charset=utf-8")
             if u.path == "/admin/grading-runtime.json" and self.authed(None):
                 import grading_runtime
-                return self.send(200, grading_runtime.inspect(dota_release_status), headers={"Cache-Control":"no-store"})
+                return self.send(200, grading_runtime.inspect(dota_release_status, LOL_CENTER), headers={"Cache-Control":"no-store"})
             if u.path == "/admin/dota/release.json" and self.authed(q.get("token")):
                 # dr-1209 owner tools: the release-check run (state, last output) and the saved DOTA-REL-1 summary
                 return self.send(200, {"run": __import__("dota_release_run").status(), "latest": dota_release_status()},

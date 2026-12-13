@@ -547,6 +547,16 @@ def refit_loop():
             _err("refit", e)
 
 
+def grading_status():
+    """Publish effective values in the worker process. Never require an import by the web app."""
+    from .. import cal, lpf1_client as client
+    weights, src = cal.load()
+    return {"model": client.VERSION, "version": cal.VERSION, "cal": cal.enabled(), "autofit": cal.autofit_enabled(),
+            "lpf1": client.enabled(), "markets": sorted(set(client.live_stats())), "source": src,
+            "hash": (weights or {}).get("sha"),
+            "active": sorted(k for k, p in ((weights or {}).get("params") or {}).items() if p.get("on"))}
+
+
 def write_status():
     from . import cargo, ingest, markets
     con = store.connect()
@@ -574,6 +584,10 @@ def write_status():
                                               "WHERE s.open = 1 ORDER BY e.start_time LIMIT 2000")]
     finally:
         con.close()
+    try:
+        out["grading"] = grading_status()
+    except Exception:
+        out["grading"] = None  # A diagnostic must not prevent the status heartbeat.
     _write("status.json", out)
     _write("quarantine.json", {"at": out["at"], "rows": quarantine})
     _write("links.json", {"at": out["at"], "rows": links})

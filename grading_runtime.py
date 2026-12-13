@@ -1,5 +1,6 @@
 """PG-01 owner snapshot. Only effective switches and hashes, no general environment access."""
 
+import json
 import os
 from pathlib import Path
 import re
@@ -68,7 +69,42 @@ def dota_evidence(document, latest, now):
     )
 
 
-def inspect(release):
+def lol_status(center, now):
+    """Consume only the LoL worker's bounded, typed status. No web import of the model."""
+    import esports_stale
+
+    try:
+        path = Path(center) / "status.json"
+        if path.is_symlink() or not path.is_file():
+            return {}, {"state": "missing"}
+        with path.open("rb") as f:
+            raw = f.read(1024 * 1024 + 1)
+        if len(raw) > 1024 * 1024:
+            return {}, {"state": "too_large"}
+        doc = json.loads(raw)
+        age = state.elapsed(esports_stale.ts(doc.get("at")), now)
+        if age is None or age > 300:
+            return {}, {"state": "stale"}
+        snap = doc["grading"]
+        if not all(type(snap[name]) is bool for name in ("cal", "autofit", "lpf1")):
+            raise ValueError
+        if not re.fullmatch(r"lpf-[0-9.]{1,14}", snap["model"]) or not re.fullmatch(r"lc-[0-9.]{1,14}", snap["version"]):
+            raise ValueError
+        if not isinstance(snap["markets"], list):
+            raise ValueError
+        result = {key: snap[key] for key in ("version", "model", "cal", "autofit", "lpf1")}
+        result["markets"] = sorted(set(snap["markets"]) & {"kills", "assists", "deaths"})
+        if snap.get("source") is None and snap.get("hash") is None:
+            return result, {"state": "inactive_or_missing"}
+        if snap["source"] not in ("file", "default") or not re.fullmatch("[0-9a-f]{16}", snap["hash"]):
+            raise ValueError
+        active = [k for k in snap["active"] if re.fullmatch("[a-z0-9_]{1,30}(:[a-z0-9_]{1,30})?", k)]
+        return result, dict(state="ok", source=snap["source"], active=sorted(active), sha=snap["hash"])
+    except Exception:
+        return {}, {"state": "unreadable"}
+
+
+def inspect(release, lol_center):
     import cs2_holds
     import dota_estimates
     import dota_forecast_worker
@@ -81,7 +117,8 @@ def inspect(release):
     import units_all
     import workspace_newsports
     import workspace_sports
-    from lol import cal, lpf1_client
+
+    league, calibration = lol_status(lol_center, time.time())
 
     flags = {
         "display.units_all": units_all.enabled(),
@@ -106,10 +143,10 @@ def inspect(release):
         "cs2.no_legacy": cs2_holds.no_legacy(),
         "cs2.namesake": cs2_holds.namesake_refuse(),
         "cs2.kill_cap": grader.CONFIG["p_cap_kills"],
-        "lol.cal": cal.enabled(),
-        "lol.autofit": cal.autofit_enabled(),
-        "lol.lpf1": lpf1_client.enabled(),
-        "lol.lpf1_markets": sorted(set(lpf1_client.live_stats()) & {"kills", "assists", "deaths"}),
+        "lol.cal": league.get("cal"),
+        "lol.autofit": league.get("autofit"),
+        "lol.lpf1": league.get("lpf1"),
+        "lol.lpf1_markets": league.get("markets"),
         "dota.worker": dota_forecast_worker.enabled(),
         "dota.c2": dota_forecast_worker._c2_enabled(),
         "dota.fantasy": os.environ.get("SCOUT_DOTA_FANTASY_FORECAST") == "1",
@@ -121,14 +158,14 @@ def inspect(release):
     flags.update({"member." + s: s in workspace_newsports.enabled() for s in workspace_newsports.NEW_SPORTS})
     models = {
         "cs2": picklog.MODEL_VERSION,
-        "lol": lpf1_client.VERSION,
-        "lol_calibration": cal.VERSION,
+        "lol": league.get("model"),
+        "lol_calibration": league.get("version"),
         "stake_display": units_all.VERSION,
     }
     files = {
         "cs2.cm2": state.fingerprint(BASE / "cm2_model.json"),
-        "lol.lpf1": state.fingerprint(lpf1_client.ARTIFACT),
-        "lol.cal": state.calibration(cal.load),
+        "lol.lpf1": state.fingerprint(BASE / "lol" / "lpf1_model.json.gz"),
+        "lol.cal": calibration,
         "entry.rules": state.fingerprint(BASE / "gradecore" / "pickem_payouts.json"),
         "esports.chance": state.fingerprint(BASE / "gradecore" / "chance_cal_ec1.json"),
     }
