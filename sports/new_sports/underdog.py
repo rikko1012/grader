@@ -7,10 +7,11 @@ from .history import number
 from .offers import utc
 from . import ud_periods
 
-SPORT_IDS={'cbb':'CBB','cfb':'CFB','wnba':'WNBA','nhl':'NHL','valorant':'VAL'}
+SPORT_IDS={'cbb':'CBB','cfb':'CFB','wnba':'WNBA','nhl':'NHL','valorant':'VAL','cod':'ESPORTS'}
 
 # Names and scopes observed in the public feed, retained in dated fixtures.
 EXACT_MARKETS={
+    'cod':{'kills_on_game_1':('kills','map1'),'kills_on_game_2':('kills','map2')},
     'nhl':{k:(v,'full_game') for k,v in {'goals':'goals','assists':'assists',
            'points':'points','shots':'shots_on_goal','plus_minus':'plus_minus'}.items()},
     # ns-estimates-1212: 'Kills on Maps 1+2+3' (live 2026-12-12: all 10 UD Valorant lines, stat|Game|Game) is the exact stat
@@ -44,6 +45,11 @@ def parse(body,sport,observed_at):
         if not mk:
             mk,scope=ud_periods.resolve(sport,stat.get('stat'))
         if player.get('sport_id')!=SPORT_IDS[sport] or game.get('sport_id')!=SPORT_IDS[sport]:skip('league_mismatch');continue
+        # ESPORTS is a multi-title provider hub. Exact CoD tag + same team
+        # across player, appearance and event are required for this adapter.
+        if sport=='cod' and (player.get('first_name')!='CoD:' or player.get('team_id')!=app.get('team_id')
+                             or not (player.get('last_name') or '').strip()):
+            skip('unverified_game_title');continue
         if not mk or app.get('match_type')!='Game' or stat.get('match_type')!='Game' or str(stat.get('match_id'))!=str(app.get('match_id')):
             k=f"{stat.get('stat')}|{stat.get('match_type')}|{app.get('match_type')}"[:80]
             if k in markets_out or len(markets_out)<40:markets_out[k]=markets_out.get(k,0)+1
@@ -68,6 +74,7 @@ def parse(body,sport,observed_at):
                          'display_decimal_price':number(option.get('decimal_price'))}
         if invalid or not sides:skip('unknown_offered_sides');continue
         name=' '.join(x for x in (player.get('first_name'),player.get('last_name')) if x)
+        if sport=='cod':name=player['last_name'].strip()
         if not name or not line.get('id'):skip('missing_identity');continue
         row={'sport':sport,'platform':'underdog','offer_id':str(line['id']),
              'event_id':f'{sport}:underdog:{game["id"]}','player_id':f'{sport}:underdog:{player["id"]}',
@@ -79,6 +86,12 @@ def parse(body,sport,observed_at):
         # ns-refusals-1212: the provider's own full name of the opponent (exact label, identity only). Kept out of the
         # revision so adding it re-queues no quote.
         if len(full)==2 and full[1-index].strip():row['opponent_name']=full[1-index].strip()
+        if sport=='cod':
+            # This provider's abbreviations do not agree with Breaking Point.
+            # Preserve its short matchup for display, require BOTH full names.
+            if len(full)!=2 or not all(t.strip() for t in full) or full[0]==full[1] or len(set(team_ids))!=2:
+                skip('unverified_team');continue
+            row.update(team=full[index],opponent=full[1-index],teams=full)
         row['revision']=hashlib.sha256(json.dumps({k:v for k,v in row.items() if k not in ('observed_at','source_updated_at','opponent_name')},sort_keys=True).encode()).hexdigest()
         rows.append(row)
     return {'offers':rows,'excluded':excluded,'excluded_markets':markets_out,'received':len(body['over_under_lines'])}

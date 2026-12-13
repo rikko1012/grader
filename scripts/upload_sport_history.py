@@ -16,7 +16,10 @@ URL='https://scout-sports-api.onrender.com/api/sports/admin/history/collect'
 # Queue a bounded window so the once-a-minute worker can commit several packets
 # together. Waiting for each individual packet would limit catch-up to 100 rows
 # per worker cycle, even when there is ample unused capacity.
-WINDOW=16
+WINDOW=24
+# A board import may be held while a large modeling job drains. The standard
+# run has a 55-minute job timeout and spends up to 40 minutes collecting.
+HANDOFF_SECONDS=420
 
 
 def request(body=None, packet_id=None):
@@ -30,7 +33,7 @@ def request(body=None, packet_id=None):
         return json.loads(raw)
 
 
-def upload(root,sport,seconds=240,send=request,pause=time.sleep,*,supplement=False):
+def upload(root,sport,seconds=HANDOFF_SECONDS,send=request,pause=time.sleep,*,supplement=False):
     if sport not in NEW_SPORTS:raise ValueError('unsupported handoff sport')
     root=Path(root)
     folder=root/'new_sports'/sport
@@ -86,11 +89,23 @@ def upload(root,sport,seconds=240,send=request,pause=time.sleep,*,supplement=Fal
             # Commit progress only in source order. A later packet completing
             # first can never make the cursor skip an uncommitted earlier one.
             for body,rows,answer in pending:
+                absent = retries = 0
                 while answer.get('state')!='applied':
                     if time.monotonic()>=deadline:
                         return {'state':'awaiting_commit','uploaded':uploaded,'rowid':state['rowid']}
                     pause(min(2,max(0,deadline-time.monotonic())))
-                    answer=deliver(packet_id=body['id'])
+                    if absent >= 3 and retries < 2:
+                        # Accepted by the in-memory writer, then lost in a
+                        # restart before the atomic spool write. Only resend
+                        # this exact packet and only after confirmed absence.
+                        answer=deliver(body=body)
+                        absent=0
+                        retries+=1
+                    else:
+                        answer=deliver(packet_id=body['id'])
+                        if answer and answer.get('id',body['id'])!=body['id']:
+                            raise ValueError('history polling identity mismatch')
+                        absent=absent+1 if answer and answer.get('state')=='not_received' else 0
                     if answer is None:
                         return {'state':'awaiting_commit','uploaded':uploaded,'rowid':state['rowid']}
                 if answer.get('id')!=body['id'] or answer.get('rows')!=len(rows):
@@ -99,6 +114,21 @@ def upload(root,sport,seconds=240,send=request,pause=time.sleep,*,supplement=Fal
                 handoff._atomic(statefile,state)
                 uploaded+=len(rows)
     return {'state':'partial','uploaded':uploaded,'rowid':state['rowid']}
+
+
+def upload_all(root, sport, seconds=HANDOFF_SECONDS):
+    """The initial delivery and its continuation follow the same two cursors."""
+    started=time.monotonic()
+    result=upload(root,sport,seconds)
+    if (sport in ('nhl','cfb') and result['state']=='caught_up' and
+            (Path(root)/'new_sports'/sport/'splits'/'history.db').is_file()):
+        left=seconds-(time.monotonic()-started)
+        if left<=0:
+            split={'state':'partial','uploaded':0}
+        else:
+            split=upload(root,sport,seconds=left,supplement=True)
+        result.update(splits=split,state=split['state'])
+    return result
 
 
 def main():
@@ -110,12 +140,7 @@ def main():
     if not root.is_relative_to(Path(os.environ['RUNNER_TEMP']).resolve()):
         raise SystemExit('isolated runner history required')
     try:
-        started=time.monotonic()
-        result=upload(root,args.sport)
-        if (args.sport in ('nhl','cfb') and result['state']=='caught_up' and
-                (root/'new_sports'/args.sport/'splits'/'history.db').exists()):
-            split=upload(root,args.sport,seconds=max(1,240-(time.monotonic()-started)),supplement=True)
-            result.update(splits=split,state=split['state'])
+        result=upload_all(root,args.sport)
         print(json.dumps(result))
         # A bounded run can commit a prefix and exhaust its budget. Reporting
         # that as success hides unfinished work from failure-trigger recovery.

@@ -1041,3 +1041,51 @@ def test_board_hit_strip_reads_out_of_decided_results_like_the_card(ctx, env):
     l5 = row.locator('.h-s-l5 .h-hit')
     assert l5.text_content() == '—' and 'NaN' not in (l5.get_attribute('class') + (l5.get_attribute('style') or ''))
     assert not p.errors, p.errors
+
+
+def test_saving_during_the_initial_account_read_keeps_both_views(ctx, env):
+    # Release just the first preferences GET late, after the member can already
+    # use the tabs. A generic API retry or a faster server does not fix this race.
+    ctx.add_init_script("""(() => {
+      const fn = window.fetch;
+      window.fetch = async function(url,opt) {
+        if (!window.releasePrefs && String(url).endsWith('/api/upgrade/state') &&
+            (!opt || !opt.method || opt.method==='GET') && new Error().stack.includes('loadPreferences')) {
+          const res = await fn.call(window,url,opt), data=await res.json();
+          data.prefs={researchHub:{views:[{id:'prior',name:'Earlier view',filters:{}}]}};
+          await new Promise(resolve => { window.releasePrefs=resolve; });
+          return new Response(JSON.stringify(data),{status:200,headers:{'Content-Type':'application/json'}});
+        }
+        return fn.call(window,url,opt);
+      };
+    })()""")
+    p = hub(ctx,env)
+    p.wait_for_function("Boolean(window.releasePrefs)",timeout=5000)
+    p.locator('#hub-views-toggle').click()
+    p.locator('[data-hub=save-view]').click()
+    p.locator('#hub-save-name').fill('Just added')
+    p.locator('#hub-save-confirm').click()
+    p.locator('#hub-save-dialog').wait_for(state='hidden')
+    p.evaluate("window.releasePrefs()")
+    p.wait_for_function("document.querySelector('#hub-views').textContent.includes('Earlier view')",timeout=4500)
+    assert "Just added" in p.locator('#hub-views').text_content()
+    saved_state(p, lambda d: [v['name'] for v in (d.get('prefs') or {}).get('researchHub', {}).get('views', [])]
+                == ['Earlier view','Just added'])
+    assert not p.errors
+
+
+def test_cold_link_discovers_another_sport_after_its_hint_fails(ctx,env):
+    hits = []
+    def offline_once(route):
+        hits.append(route.request.url)
+        if len(hits)==1:
+            route.fulfill(status=503,json={"error":"board_unavailable"})
+        else:
+            route.continue_()
+    ctx.route("**/api/upgrade/sport-lines?sport=cs2*", offline_once)
+    p = open_page(ctx,env,'/#scout/board?sport=nfl')
+    p.wait_for_selector('#hub-rows tr[data-record^="nfl|"]',timeout=15000)
+    assert hits
+    p.locator('#hub-sports [data-id=cs2]').click(timeout=10000)
+    p.wait_for_selector('#hub-rows tr[data-record^="cs2|"]',timeout=8000)
+    assert len(hits) == 2 and not p.errors

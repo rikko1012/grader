@@ -264,11 +264,19 @@ def document(sport, players, starts, events, results_at, priority=()):
     return doc
 
 
+def _research_reader(history, path, signature):
+    """Borrow only for this statement group. _publish closes the bounded reader pool."""
+    from contextlib import closing, nullcontext
+    con, owned = history._history_reader(str(path), signature)
+    return closing(con) if owned else nullcontext(con)
+
+
 class _MemoStore:
     """sg-fair: the store module with _any_event memoised per store file signature (expansion_history._event) - the
     component series read the same events for every part stat; identical answers."""
-    def __init__(self, history, path):
-        self._history, self._path, self._sig = history, str(path), history._file_signature(path)
+    def __init__(self, history, path, signature=None):
+        self._history, self._path = history, str(path)
+        self._sig = signature if signature is not None else history._file_signature(path)
 
     def __getattr__(self, name):
         return getattr(self._history.store, name)
@@ -277,13 +285,33 @@ class _MemoStore:
         return self._history._event(con, self._path, self._sig, event_id, before)
 
 
-def _other_competition_games(root, index, identity, offer, scope, component, before, catalogs, history):
+def _checked_paths(root, history):
+    """Per publish only. Keep the cross-tour checks, including on a changed DB or WAL."""
+    from .expansion import isolated_database, COMPETITIONS
+    verified = {}
+    root = Path(root).resolve()
+
+    def checked(name):
+        sport, _ = COMPETITIONS[name]
+        path = root / sport / name / 'canonical.db'
+        signature = history._file_signature(path)
+        if verified.get(name) != signature:
+            actual = isolated_database(root, name)
+            if actual != path:
+                raise ValueError("competition store path changed")
+            if signature == history._file_signature(path):
+                verified[name] = signature
+            else:
+                verified.pop(name, None)
+        return path
+    return checked
+
+
+def _other_competition_games(checked, index, identity, offer, scope, component, before, catalogs, history):
     """xc-1 (expansion_forecasts.xcomp_on, worker only): this exact ESPN player's games in the OTHER stored soccer
     competitions the history job's player-competitions.json lists for him, each enriched like the fixture's own games
     and tagged with its competition. Only competitions with a forecast input row for this stat are read (the rest would
     be weight 0). -> games, newest first."""
-    from contextlib import closing
-    from .expansion import isolated_database
     from .expansion_forecasts import FORECAST_INPUTS, forecast_inputs
     from .expansion_formats import context as match_context
     from .expansion_stats import games as component_games
@@ -294,7 +322,7 @@ def _other_competition_games(root, index, identity, offer, scope, component, bef
     for comp in index.get(player) or ():
         if comp == own or comp not in usable:
             continue
-        path = isolated_database(root.parent, comp)
+        path = checked(comp)
         if not path.exists():
             continue
         if comp not in catalogs:
@@ -302,8 +330,9 @@ def _other_competition_games(root, index, identity, offer, scope, component, bef
             catalogs[comp] = (json.loads(catalog.read_text(encoding='utf-8'))
                               if catalog.exists() and catalog.stat().st_size <= 5_000_000 else {})
         if component:
-            with closing(history.store.connect(path, read_only=True)) as con:
-                games = component_games(con, _MemoStore(history, path), offer, player, before, catalogs[comp])
+            signature = history._file_signature(path)
+            with _research_reader(history, path, signature) as con:
+                games = component_games(con, _MemoStore(history, path, signature), offer, player, before, catalogs[comp])
         else:
             games = history.history_games(str(path), history._file_signature(path), player, offer['stat'], scope, before)
         for game in games:
@@ -380,7 +409,6 @@ def history_point_for(offer, entry):
 
 def _publish(sport, budget_s=20, results_at=None):
     from . import expansion_history as history
-    from .expansion import isolated_database
     from .contracts import parse_utc
     from .expansion_formats import context as match_context, tour_rule
     from . import expansion_scope
@@ -407,6 +435,7 @@ def _publish(sport, budget_s=20, results_at=None):
     # evidence or a new fixture state re-read it at once.
     now_ts = parse_utc(now_utc()).timestamp()
     root = boards.root(sport)
+    checked = _checked_paths(root.parent, history)
     carry_path = root / 'research-carry.json'
     try:
         old_sigs = json.loads(carry_path.read_text(encoding='utf-8')) if carry_path.stat().st_size <= 1_000_000 else {}
@@ -426,7 +455,7 @@ def _publish(sport, budget_s=20, results_at=None):
                 if pair:
                     files = [root / 'doubles-matches.json']
                 else:
-                    db = isolated_database(root.parent, name)
+                    db = checked(name)
                     files = [db, Path(str(db) + '-wal'), db.parent / 'matches.json'] + (
                         [root / 'stages.json'] if sport == 'soccer' else [])
                 sig_cache[name] = '|'.join(f'{f.stat().st_mtime_ns}:{f.stat().st_size}' if f.exists() else '-'
@@ -548,7 +577,7 @@ def _publish(sport, budget_s=20, results_at=None):
                 and history.tennis_history_depth_on())
         entry = {'identity': identity, 'scope': scope, 'games': [], 'checked_at': now_utc()}
         if identity:
-            path = isolated_database(boards.root(sport).parent, identity['competition'])
+            path = checked(identity['competition'])
             before = min(now_utc(), offer['start'], key=parse_utc)
             before = parse_utc(before).replace(second=0, microsecond=0).isoformat().replace('+00:00', 'Z')
             try:
@@ -557,9 +586,9 @@ def _publish(sport, budget_s=20, results_at=None):
                     if comp not in catalogs:
                         catalog = path.parent / 'matches.json'
                         catalogs[comp] = json.loads(catalog.read_text(encoding='utf-8')) if catalog.exists() and catalog.stat().st_size <= 5_000_000 else {}
-                    from contextlib import closing
-                    with closing(history.store.connect(path, read_only=True)) as con:
-                        entry['games'] = component_games(con, _MemoStore(history, path), offer,
+                    signature = history._file_signature(path)
+                    with _research_reader(history, path, signature) as con:
+                        entry['games'] = component_games(con, _MemoStore(history, path, signature), offer,
                                                          identity['player_id'], before, catalogs[comp])
                     entry['component_model'] = component
                 else:
@@ -595,7 +624,7 @@ def _publish(sport, budget_s=20, results_at=None):
                     kept = own_inputs_kept(enriched, identity, offer['stat'], component=bool(component),
                                            inputs=forecast_inputs() if component else FORECAST_INPUTS)
                     if kept < MIN_GAMES:
-                        foreign = _other_competition_games(root, xc_index, identity, offer, scope, component, before,
+                        foreign = _other_competition_games(checked, xc_index, identity, offer, scope, component, before,
                                                            catalogs, history)
                         if foreign:
                             entry['games'] = enriched = with_borrowed(enriched, foreign)
@@ -640,10 +669,9 @@ def _publish(sport, budget_s=20, results_at=None):
                         extra = []
                     if extra:
                         entry['history_extra'] = extra             # forecast input; member pages read 'games' only
-                from contextlib import closing
                 ck = (str(path), history._file_signature(path), identity['event_id'], before)
                 if ck not in context_cache:
-                    with closing(history.store.connect(path, read_only=True)) as con:
+                    with _research_reader(history, path, ck[1]) as con:
                         contexts = history.store._latest_rows(con, 'context', 'event_id=?', [identity['event_id']], before, 64)
                     if sport == 'soccer':
                         if len(context_cache) >= 8:
@@ -666,13 +694,17 @@ def _publish(sport, budget_s=20, results_at=None):
                 drop = set(ramping)
                 if (entry.get('gated_link') or {}).get('complete') is False:
                     drop.add('fotmob')
-                fk = (comp, identity['player_id'], scope, frozenset(drop))
+                # The page query and all its stat lookups refer to the same
+                # file generation and as-of minute. A changed store, later cutoff
+                # or another league/player can never reuse its fact block.
+                page_sig = history._file_signature(path)
+                fk = (comp, page_sig, identity['player_id'], scope, before, frozenset(drop))
                 if fk not in fact_cache:
                     if sport == 'soccer':
-                        stats = history.research_stats(str(path), history._file_signature(path),
+                        stats = history.research_stats(str(path), page_sig,
                                                        identity['player_id'], before)
                     else:
-                        with closing(history.store.connect(path, read_only=True)) as con:
+                        with _research_reader(history, path, page_sig) as con:
                             stats = sorted({r['stat'] for r in history.store._latest_rows(con, 'stat',
                                 'player_id=?', [identity['player_id']], before, 2000)})
                     facts, cut = [], False
@@ -680,7 +712,7 @@ def _publish(sport, budget_s=20, results_at=None):
                         if time.monotonic() >= deadline:
                             cut = True
                             break
-                        past_games = history._history(str(path), history._file_signature(path), identity['player_id'], stat, scope, before)
+                        past_games = history._history(str(path), page_sig, identity['player_id'], stat, scope, before)
                         past_games = ingest.strip(past_games, drop)
                         if past_games:
                             n = min(10, len(past_games))

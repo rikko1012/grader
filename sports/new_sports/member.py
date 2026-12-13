@@ -498,14 +498,34 @@ def coverage(sport, stat, scope):
     return "stat_not_graded" if kind in ("distribution_unsupported", "missing_exposure") else "no_forecast"
 
 
-def _bare_row(sport, rid, o, now):
+def _bare_row(sport, rid, o, now, *, pending=False):
     """An unjoined row: the offer and its quote ages only (no forecast, identity, join or policy). Never a chance or a leg."""
     seen = _instant(o["observed_at"])
     return {"row_id": rid, "offer": {k: o.get(k) for k in OFFER_KEYS},
-            "no_forecast": coverage(sport, o.get("stat"), o.get("scope")),
-            "quote": {"observed_at": o["observed_at"], "age_s": round((now - seen).total_seconds(), 1), "fresh": True,
+            "no_forecast": "no_forecast" if pending else coverage(sport, o.get("stat"), o.get("scope")),
+            "quote": {**({"missing_reason": "refresh_pending"} if pending else {}),
+                      "observed_at": o["observed_at"], "age_s": round((now - seen).total_seconds(), 1), "fresh": True,
                       "evaluated_at": _iso(now),
                       "expires_at": _iso(min(_instant(o["start"]), seen + timedelta(seconds=QUOTE_MAX_AGE_S)))}}
+
+
+def fit_rows(doc, max_rows, max_bytes):
+    """Apply identical resource bounds after a build or an inventory change.
+    Keep joins ahead of pending lines. Never mutate a previously served row."""
+    counts, rows = doc["counts"], doc["rows"]
+    if len(rows) > max_rows:
+        counts["over_row_cap"] = len(rows) - max_rows
+        rows.sort(key=lambda row: "forecast" not in row)
+        del rows[max_rows:]
+    size = len(_canon(doc).encode())
+    if size > max_bytes:
+        rows.sort(key=lambda row: "forecast" not in row)
+        # Only remove the actual overflow, not ten percent of the board
+        # each time a single row would have brought it under the cap.
+        while rows and size + 128 > max_bytes:
+            size -= len(_canon(rows.pop()).encode()) + 1
+            counts["over_byte_cap"] = counts.get("over_byte_cap", 0) + 1
+    rows.sort(key=lambda r: (str(r["offer"]["start"]), str(r["offer"]["platform"]), str(r["offer"]["offer_id"])))
 
 
 def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_BYTES, budget_s=BUDGET_S, clock=time.monotonic):
@@ -697,9 +717,6 @@ def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_B
             count("unjoined_linked")
     # bounds: joined rows first, then the soonest start (both lists are already in start order); unjoined rows leave first
     rows.extend(bare)
-    if len(rows) > max_rows:
-        count("over_row_cap", len(rows) - max_rows)
-        del rows[max_rows:]
     doc = {"schema": SCHEMA, "version": VERSION, "sport": sport, "built_at": _iso(now),
            "expires_at": _iso(now + timedelta(seconds=SNAPSHOT_MAX_AGE_S)),
            "model": {"version": forecast.VERSION, "artifact_sha256": forecast.ARTIFACT_SHA256},
@@ -707,11 +724,7 @@ def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_B
            "source": {"last_success": _iso(datetime.fromtimestamp(src, timezone.utc)) if src is not None else None,
                       "age_s": round(src_age, 1) if src_age is not None else None, "max_age_s": SOURCE_MAX_AGE_S},
            "counts": counts, "rows": rows}
-    while rows and len(_canon(doc).encode()) > max_bytes:        # bounded bytes: unjoined, then the latest starts leave first
-        drop = max(1, len(rows) // 10)
-        del rows[-drop:]
-        count("over_byte_cap", drop)
-    rows.sort(key=lambda r: (str(r["offer"]["start"]), str(r["offer"]["platform"]), str(r["offer"]["offer_id"])))
+    fit_rows(doc, max_rows, max_bytes)
     counts["rows"] = len(rows)
     counts["rows_joined"] = sum(1 for r in rows if "forecast" in r)
     if src_ok and rows and (root / sport / "history.db").exists():
@@ -759,13 +772,15 @@ def run(root=None, *, now=None, env=None, sports=None, **kw):
     if not snapshot_on(env):
         return {"job": VERSION, "status": "disabled"}
     root = Path(root) if root is not None else _default_root()
-    now = _instant(now) if now is not None else datetime.now(timezone.utc)
+    fixed = _instant(now) if now is not None else None
     report = {"job": VERSION, "status": "ok", "sports": {}}
     for sport in sports or NEW_SPORTS:
         if not (root / sport).is_dir():
             report["sports"][sport] = {"status": "no_data"}
             continue
         try:
+            # An offer captured during an earlier sport is not from the future.
+            now = fixed or datetime.now(timezone.utc)
             doc = build(root, sport, now=now, env=env, **kw)
             n = write(root / sport / SNAPSHOT_NAME, doc)
             rows, counts, built = len(doc["rows"]), doc["counts"], doc["built_at"]
@@ -815,14 +830,31 @@ _READ_LOCK = threading.Lock()
 
 
 def read_snapshot(root, sport, now=None, *, cache=True):
-    """The persisted snapshot doc, or None when missing / unreadable / not this sport / older than SNAPSHOT_MAX_AGE_S.
+    doc = _load_snapshot(root, sport, cache=cache)
+    return doc if _fresh(doc, now) else None
+
+
+def _fresh(doc, now):
+    if not doc:
+        return False
+    try:
+        age = ((now or datetime.now(timezone.utc)) - _instant(doc["built_at"])).total_seconds()
+        return 0 <= age <= SNAPSHOT_MAX_AGE_S
+    except (KeyError, TypeError, ValueError):
+        return False
+
+
+def _load_snapshot(root, sport, *, cache=True):
+    """Internal read before the age check. Expired data may only shorten the event lock.
     Parsed once per file version (path, mtime, size)."""
     path = Path(root) / sport / SNAPSHOT_NAME
     try:
         st = path.stat()
     except OSError:
         return None
-    key = (str(path), st.st_mtime_ns, st.st_size)
+    if st.st_size > MAX_BYTES + 1024:
+        return None
+    key = (str(path), st.st_ino, st.st_mtime_ns, st.st_size)
     with _READ_LOCK:
         hit = _READ.get(sport) if cache else None
     if hit is not None and hit[0] == key:
@@ -837,12 +869,7 @@ def read_snapshot(root, sport, now=None, *, cache=True):
                 _READ[sport] = (key, doc)
     if not isinstance(doc, dict) or doc.get("schema") != SCHEMA or doc.get("sport") != sport:
         return None
-    now = now or datetime.now(timezone.utc)
-    try:
-        age = (now - _instant(doc["built_at"])).total_seconds()
-    except (KeyError, TypeError, ValueError):
-        return None
-    if not 0 <= age <= SNAPSHOT_MAX_AGE_S:
+    if not isinstance(doc.get("rows"), list) or len(doc["rows"]) > MAX_ROWS or not isinstance(doc.get("feeds"), dict):
         return None
     return doc
 
@@ -880,14 +907,15 @@ def board(root, sport, env=None, now=None):
     env = os.environ if env is None else env
     if not member_on(sport, env):
         return 404, {"error": "not found"}
-    doc = read_snapshot(root, sport, now)
+    from .current_quotes import current
+    doc = current(root, sport, env, now)
     if doc is None:
         return 503, {"error": "board_unavailable"}
     from gradecore import new_sports_policy as nsp
     art = (env.get(nsp.ARTIFACT_ENV) or "").strip()
     if art:
         nsp.load(art)                                   # stat per call (re-read when the file changes): the key below follows it
-    key = (doc["built_at"], id(doc), art, nsp._cache.get("key") if art else None)
+    key = (doc["built_at"], id(doc), str(root), art, nsp._cache.get("key") if art else None)
     hit = _BOARD.get(sport)
     if hit is not None and hit[0] == key:
         return 200, hit[1]
@@ -912,7 +940,8 @@ def validate(root, sport, q, env=None, now=None):
     if not isinstance(rid, str) or not _ID_RE.match(rid) or side not in ("over", "under"):
         return 400, {"error": "bad leg"}
     now = now or datetime.now(timezone.utc)
-    doc = read_snapshot(root, sport, now)
+    from .current_quotes import current
+    doc = current(root, sport, env, now)
     if doc is None:
         return 200, {"ok": False, "problems": ["stale"], "current": None}
     row = _find(doc, rid)

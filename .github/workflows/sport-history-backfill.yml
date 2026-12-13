@@ -31,7 +31,7 @@ jobs:
       # silently alter the default-branch automation or enable member features.
       - uses: actions/checkout@v4
         with:
-          ref: 468549448f13b57737e1fef31607b941cc9f5534
+          ref: 0d2a3cea4455a735b97796eaf4754fbd0097aa00
       - name: Isolate collection from every serving database
         run: echo "SPORTS_DATA_DIR=$RUNNER_TEMP/history-$SPORT" >> "$GITHUB_ENV"
       - uses: actions/setup-python@v5

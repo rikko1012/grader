@@ -47,8 +47,10 @@ def _eligible(offer, sport, now):
                 ('stat' not in offer or offer.get('variant') == 'standard' or
                  (offer.get('platform') == 'underdog' and offer.get('variant') == 'balanced')) and
                 datetime.fromisoformat(offer['start'].replace('Z', '+00:00')).timestamp() > now and
-                0 <= now-datetime.fromisoformat(offer['observed_at'].replace('Z', '+00:00')).timestamp() < 300)
-    except (KeyError, TypeError, ValueError):
+                # datetime keeps microseconds. Binary epoch seconds can differ by one ULP
+                # even within that same microsecond on Windows. Keep the exact 300s expiry.
+                0 <= round(now-datetime.fromisoformat(offer['observed_at'].replace('Z', '+00:00')).timestamp(), 6) < 300)
+    except (KeyError, TypeError, ValueError, OSError, OverflowError, AttributeError):
         return False
 
 
@@ -643,6 +645,39 @@ def watch_doc():
                        for k, v in list(_WATCH.items())}}
 
 
+def _waiting(o):
+    """A currently quoted line, separately indexed for its card only.
+    A saved leg still needs a full check before it can be used again."""
+    research = provider_research(o)
+    rec = no_forecast(_record(o, research), "unlinked")
+    reason = "The app still lists this line. Player research is refreshing."
+    rec["scout"].update(read_rev="refresh", hold={"short":"Updating","reason":reason},
+                        validation={"kind":"history","label":"Updating","detail":reason})
+    return {"rec":rec, "research":research, "offer":o, "forecast":None, "events":[]}
+
+
+def _price_ok(o):
+    # Never let one truncated provider row discard its healthy siblings or
+    # send a non-finite line to a JSON client. One offered side is sufficient.
+    sides = o.get("sides")
+    return (isinstance(sides, dict) and any(isinstance(sides.get(k), dict) for k in ("over", "under"))
+            and all(sides.get(k) is None or isinstance(sides[k], dict) for k in ("over", "under"))
+            and type(o.get("line")) in (int, float) and math.isfinite(o["line"])
+            and all(isinstance(o.get(k), str) and o[k] for k in
+                    ("platform", "offer_id", "revision", "event_id", "player_id", "stat", "scope", "player"))
+            and all(isinstance(o.get(k), str) for k in ("label", "match")))
+
+
+def _history_ok(research):
+    if not isinstance(research, dict):
+        return False
+    games = research.get("games") or []
+    return (isinstance(games, list) and
+            all(isinstance(g, dict) and isinstance(g.get("date"), str) and g["date"]
+                and isinstance(g.get("source"), str) and type(g.get("value")) in (int, float)
+                and math.isfinite(g["value"]) for g in games[:20]))
+
+
 def _build(srv, sport):
     doc, _ = remote.call(srv, '/api/sports/expansion/board', {'sport': sport, 'research': '1'})
     if doc.get('sport') != sport:
@@ -650,69 +685,107 @@ def _build(srv, sport):
     records, index, props = [], {}, {}
     eligible = no_identity = no_history = shown_view = 0
     pending, linked_now, current = set(), set(), set()
+    refreshing = {}
     now = time.time()
+    rejected = damaged = 0
     for o in doc.get('offers', []):
         if not _eligible(o, sport, now):
             continue
+        if not _price_ok(o):
+            rejected += 1
+            continue
         eligible += 1
         current.add((o['platform'], o['offer_id']))
-        research = (doc.get('research') or {}).get(_key(o)) or {}
-        # bc-1212 (owner 2026-12-12 "we should have all lines for all sports"): every current standard line the book offers is
-        # on the board. A line whose player / match is not linked to our results yet, or that has no saved games and no
-        # lettered forecast, is a view-only row (no letter, no stake, no chance: "No forecast"); before, it was left off and
-        # only counted. It is never tracked or put on a slip (check_leg: no saved forecast). Rollback EXPANSION_VIEW_ONLY=0.
-        view_only = None
-        ok_ = (o['platform'], o['offer_id'])
-        # transient-failure rule (soccer-collapse-1201): a line that was linked / had history on an earlier build, or that has a
-        # saved forecast of this exact revision, and lost its research now is a load blip - it stays off the board and rechecks
-        # as "retry" (never shown as "No forecast" while its forecast exists)
-        seen = ok_ in _LINKED.get(sport, ())
-        if not research.get('identity'):
-            no_identity += 1
-            if not view_only_on() or seen or _saved_forecast(o, doc.get('forecasts') or {}):
-                pending.add((o['platform'], 'e-' + hashlib.sha256(str(o['offer_id']).encode()).hexdigest()[:24]))
-                continue
-            view_only = 'unlinked'
-            research = provider_research(o, research)
-            forecast = None
-        else:
-            forecast = _forecast(o, research, doc.get('forecasts') or {}, doc.get('forecasts_at'))
-            if not member_games(research) and not (forecast and forecast.get('grade')):
-                no_history += 1
-                # an unlettered saved estimate with no games is shown view-only (no chance, "no graded forecast")
-                if not view_only_on() or seen:
+        try:
+            research = (doc.get('research') or {}).get(_key(o)) or {}
+            if not _history_ok(research):
+                raise ValueError("incomplete player history")
+            # bc-1212 (owner 2026-12-12 "we should have all lines for all sports"): every current standard line the book offers is
+            # on the board. A line whose player / match is not linked to our results yet, or that has no saved games and no
+            # lettered forecast, is a view-only row (no letter, no stake, no chance: "No forecast"); before, it was left off and
+            # only counted. It is never tracked or put on a slip (check_leg: no saved forecast). Rollback EXPANSION_VIEW_ONLY=0.
+            view_only = None
+            ok_ = (o['platform'], o['offer_id'])
+            # transient-failure rule (soccer-collapse-1201): a line that was linked / had history on an earlier build, or that has a
+            # saved forecast of this exact revision, and lost its research now is a load blip - it stays off the actionable index and rechecks
+            # as "retry" (never shown as "No forecast" while its forecast exists)
+            seen = ok_ in _LINKED.get(sport, ())
+            if not research.get('identity'):
+                no_identity += 1
+                if not view_only_on() or seen or _saved_forecast(o, doc.get('forecasts') or {}):
                     pending.add((o['platform'], 'e-' + hashlib.sha256(str(o['offer_id']).encode()).hexdigest()[:24]))
+                    if view_only_on():
+                        refreshing[ok_] = o
                     continue
-                view_only = 'no_history_estimate' if forecast else 'no_history'
-                forecast = None             # an unlettered estimate with no saved games: no chance shown
+                view_only = 'unlinked'
+                research = provider_research(o, research)
+                forecast = None
             else:
-                linked_now.add(ok_)
-        r = _record(o, research, forecast)
-        if not forecast and not view_only and research.get('point') and len(member_games(research)) == len(research.get('games') or []):
-            import workspace_points
-            workspace_points.attach(r, research['point'])
-        if o.get('platform') == 'underdog' and entry_link({'offer': o}, None):
-            r['offer']['has_entry_link'] = True
-        if view_only:
-            no_forecast(r, view_only)
-            shown_view += 1
-        records.append(r)
-        k = (o['platform'], r['offer']['offer_id'])
-        index[k] = {'rec': r, 'research': research, 'offer': o, 'forecast': forecast,
+                forecast = _forecast(o, research, doc.get('forecasts') or {}, doc.get('forecasts_at'))
+                if not member_games(research) and not (forecast and forecast.get('grade')):
+                    no_history += 1
+                    # an unlettered saved estimate with no games is shown view-only (no chance, "no graded forecast")
+                    if not view_only_on() or seen:
+                        pending.add((o['platform'], 'e-' + hashlib.sha256(str(o['offer_id']).encode()).hexdigest()[:24]))
+                        if view_only_on():
+                            refreshing[ok_] = o
+                        continue
+                    view_only = 'no_history_estimate' if forecast else 'no_history'
+                    forecast = None             # an unlettered estimate with no saved games: no chance shown
+                else:
+                    linked_now.add(ok_)
+            r = _record(o, research, forecast)
+            if not forecast and not view_only and research.get('point') and len(member_games(research)) == len(research.get('games') or []):
+                import workspace_points
+                workspace_points.attach(r, research['point'])
+            if o.get('platform') == 'underdog' and entry_link({'offer': o}, None):
+                r['offer']['has_entry_link'] = True
+            if view_only:
+                no_forecast(r, view_only)
+            k = (o['platform'], r['offer']['offer_id'])
+            item = {'rec': r, 'research': research, 'offer': o, 'forecast': forecast,
                     'events': (doc.get('research_events') or {}).get(research['identity'].get('event_id')) or []}
-        lu = _line_usual(o, doc.get('research_line_usual'), forecast)
-        if lu:
-            index[k]['lu'] = lu
-        pk = (r['event']['id'], r['player']['key'], r['market']['stat'], r['market']['period'])
-        props.setdefault(pk, []).append(k)
+            lu = _line_usual(o, doc.get('research_line_usual'), forecast)
+            if lu:
+                item['lu'] = lu
+            pk = (r['event']['id'], r['player']['key'], r['market']['stat'], r['market']['period'])
+            props.setdefault(pk, []).append(k)
+            index[k] = item
+            records.append(r)
+            if view_only:
+                shown_view += 1
+        except (ValueError, KeyError, TypeError, AttributeError, ArithmeticError, IndexError):
+            # An invalid research block is neither a withdrawal nor a tradeable line.
+            damaged += 1
+            pending.add((o['platform'], 'e-' + hashlib.sha256(o['offer_id'].encode()).hexdigest()[:24]))
+            if view_only_on():
+                refreshing[o['platform'], o['offer_id']] = o
+    # Report current inventory even if the simultaneous research read
+    # was interrupted. No old line, grade, player linkage or slip validity
+    # crosses this boundary. A withdrawal is still removed immediately.
+    cards = {}
+    for o in refreshing.values():
+        try:
+            item = _waiting(o)
+        except (ValueError, KeyError, TypeError, AttributeError, ArithmeticError, IndexError):
+            rejected += 1
+            continue
+        r = item["rec"]
+        k = (o["platform"], r["offer"]["offer_id"])
+        if k not in index:
+            cards[k] = item
+            records.append(r)
+            shown_view += 1
     # remembered only while the offer is current (bounded by the board itself)
     _LINKED[sport] = {k for k in _LINKED.get(sport, set()) | linked_now if k in current}
     feeds = {k: {'state': 'ok' if v.get('ok') else 'failed', 'at': v.get('checked_at'),
-                 'error': None if v.get('ok') else 'Source unavailable'} for k, v in doc.get('sources', {}).items()}
+                 'error': None if v.get('ok') else 'Source unavailable'} for k, v in (doc.get('sources') or {}).items() if isinstance(v, dict)}
     body = json.dumps({'sport': sport, 'records': records, 'feeds': feeds,
         # bc-1212: with_history / pending_history keep their meaning (lines with a saved history or forecast); view_only = the
         # pending lines now shown without a forecast
         'coverage': {'current_offers': eligible, 'with_history': len(records)-shown_view, 'pending_history': eligible-len(records)+shown_view,
+                     **({'malformed_offers': rejected} if rejected else {}),
+                     **({'research_retry': damaged} if damaged else {}),
                      **({'view_only': shown_view} if shown_view else {}),     # absent when none: the answer is as before
                      # when results were last stored, not when research.json was rebuilt (2026-11-18)
                      'history_at': doc.get('results_at') if 'results_at' in doc else doc.get('research_at')},
@@ -720,7 +793,7 @@ def _build(srv, sport):
     # v3 card pictures (img_index.py): the sports service's per-player PrizePicks picture map, kept beside the board (never in it)
     images = doc.get('images') if isinstance(doc.get('images'), dict) else {}
     _SNAP[sport] = {'body': body, 'index': index, 'props': props, 'at': now, 'images': images, 'feeds': feeds,   # feeds: slip pool + recheck
-                    'ua': units_all.key(), 'pending': pending}
+                    'ua': units_all.key(), 'pending': pending, 'pending_cards': cards}
     _watch(sport, {'current_offers': eligible, 'with_history': len(records)-shown_view, 'no_identity': no_identity,
                    'no_history': no_history}, now)
     return 200, body
@@ -776,7 +849,7 @@ def member_forecast(f):
 
 def line_doc(srv, sport, book, rid):
     snap = _SNAP.get(sport) or {}
-    x = snap.get('index', {}).get((book, rid))
+    x = snap.get('index', {}).get((book, rid)) or snap.get('pending_cards', {}).get((book, rid))
     if not x or not _eligible(x['offer'], sport, time.time()):
         return 404, {'error': 'offer_unavailable'}
     r, research = x['rec'], x['research']

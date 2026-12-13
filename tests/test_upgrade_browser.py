@@ -592,3 +592,20 @@ def close_sheet(p):
     if p.locator("#hub-filter-pop").is_visible():
         p.locator("#hub-filter-pop .h-pop-foot [data-hub=filters]").click()
         p.wait_for_selector("#hub-filter-pop", state="hidden")
+
+
+def test_background_board_redraw_preserves_exact_focused_offer(ctx, env):
+    p = cs2_board(ctx, env)
+    add = p.locator("#boardout .brow2.crow").filter(has_text="vargo").first.locator(".u-add")
+    add.focus()
+    p.keyboard.press("Enter")
+    p.wait_for_function("document.querySelector('#u-tray-btn').textContent.includes('\u00b7 1')")
+    before = add.evaluate("b=>b.closest('[data-bl]').dataset.bl")
+    # Exercise the actual refresh callback while a keyboard user is in a row.
+    p.evaluate("() => { drawBoard(); drawBoard(); }")
+    p.wait_for_timeout(180)
+    assert p.evaluate("""() => {
+        const el=document.activeElement;
+        return [el.closest('[data-bl]')?.dataset.bl, el.dataset.u, el.getAttribute('aria-pressed'), el.textContent];
+    }""") == [before, "add-row", "true", "On tray"]
+    assert not p.errors

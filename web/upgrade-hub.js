@@ -147,6 +147,10 @@ export function mount(C) {
   const unavailableReason = r => {
     const b=R.boards[r.sport], feed=b.feeds?.[r.offer.platform];
     if(b.error) return 'Refresh failed';
+    if(b.refreshFailed){
+      const age=C.serverNow()-Date.parse(r.offer.seen_at||feed?.at);
+      if(Date.now()-b.at>=45000||!Number.isFinite(age)||age<0||age>=300000)return 'Refresh failed';
+    }
     if(feed && feed.state!=='ok') return 'Source '+(feed.state||'unavailable');
     /* CS2 marks a line whose Grader side the app dropped as held ("Unavailable - side not offered") and the board left it off. It is
        shown as a Not offered row instead (owner 2026-11-12), like NBA / NFL: Grader's side and chance, no letter, stake, edge or add */
@@ -322,30 +326,93 @@ export function mount(C) {
   const slateHints=new Map(), hintBusy=new Set();
   // Empty expansion sports are intentionally absent from the boot response.
   // Rediscover them without forcing a reload or switching the current selection.
-  let discoveryAt=Date.now(), discovering=false;
+  let discoveryAt=Date.now(), discovering=false, discoveryTimer=0, discoveryAttempts=0;
+  function discoverAgain(){
+    if(discoveryTimer||discoveryAttempts>=3)return;
+    discoveryTimer=setTimeout(()=>{
+      discoveryTimer=0;
+      if(!document.hidden&&isOpen()&&H.section==='board')discoverSports(true);
+    },[4100,9500,19000][discoveryAttempts++]);
+  }
+  let waitingSport=null;
+  const waitForSport=s=>R.me.features?.discovery_pending&&/^[a-z]{2,12}$/.test(s)&&
+    !allowed().includes(s)&&R.me.features?.sport_discovery;
+  if(R.me.features?.discovery_pending)discoverAgain();
   async function discoverSports(manual=false){
     if(!R.me.features?.sport_discovery||discovering||!isOpen()||H.section!=='board'||document.hidden)return;
     if(Date.now()-discoveryAt<(manual?3000:60000))return;
     discoveryAt=Date.now();discovering=true;
     try{
       const next=await api('me');
-      if(next?.member!==R.me.member||!isOpen()||H.section!=='board'||document.hidden)return;
+      if(!next||next.member!==R.me.member||!isOpen()||H.section!=='board'||document.hidden)return;
       const added=C.registerSports(next);
-      if(added.length){
-        if(H.sport==='all')load(false,added);
-        else refreshHints();
+      R.me.features.discovery_pending=Boolean(next.features?.discovery_pending);
+      if(waitingSport&&allowed().includes(waitingSport)&&H.sport==='all'&&!H.detail){
+        H.sport=waitingSport;
+        waitingSport=null;
+        H.stat=H.league=H.game='all';
+        H.page=0;
+        syncFields();
       }
-    }catch{/* A failed discovery must never clear the current board. */}
+      if(!next.features?.discovery_pending&&waitingSport){
+        waitingSport=null;
+        openPending();
+      }
+      // A tab can drain then refill during a visit. A new positive inventory
+      // must beat the old cached zero, including when it was already registered.
+      const revived=Object.keys(next.features?.new_sports||{}).filter(s=>{
+        const b=R.boards[s];
+        return next.sports?.[s]&&b&&!b.busy&&(b.error||!b.at||!b.recs.size);
+      });
+      const changed=[...new Set([...added,...revived])];
+      if(next.features?.discovery_pending)discoverAgain();
+      else{
+        clearTimeout(discoveryTimer);discoveryTimer=0;discoveryAttempts=0;
+      }
+      if(changed.length){
+        // Keep the prior dated book hint until a good replacement arrives.
+        // Discovery and per-book inventory can finish out of order.
+        if(H.sport==='all')load(true,changed);
+        else{
+          if(changed.includes(H.sport))load(true,[H.sport]);
+          refreshHints(changed);
+        }
+      }
+    }catch{discoverAgain();}
     finally{discovering=false;}
   }
-  function refreshHints(){
+  const hintFailures=new Map(), hintAttempts=new Map();
+  function retryHint(sport,error){
+    if([401,403,404].includes(error?.status))return;
+    const prior=hintAttempts.get(sport)||0;
+    if(prior>=3)return; // normal visible polling continues after the early recovery window
+    const wait=(error?.status===429?60000:[3500,10000,23000][prior])+Math.random()*700;
+    const wake=Date.now()+wait;
+    hintAttempts.set(sport,prior+1);
+    hintFailures.set(sport,wake);
+    setTimeout(()=>{
+      if(hintFailures.get(sport)!==wake)return;
+      hintFailures.delete(sport);
+      refreshHints([sport]);
+    },wait+20);
+  }
+  function refreshHints(force=[]){
     if(!isOpen()||H.section!=='board'||H.sport==='all'||document.hidden)return;
     for(const sport of allowed()){
-      if(sport===H.sport||hintBusy.has(sport)||Date.now()-Math.max(R.boards[sport]?.at||0,slateHints.get(sport)?.at||0)<120000)continue;
+      const began=Date.now(), b=R.boards[sport], last=slateHints.get(sport);
+      if(sport===H.sport||hintBusy.has(sport)||b?.busy)continue;
+      if(!force.includes(sport)&&began-Math.max(b?.at||0,last?.at||0)<(b?.error?10000:60000))continue;
+      if((hintFailures.get(sport)||0)>began)continue;
       hintBusy.add(sport);
       api('sport-lines?sport='+encodeURIComponent(sport)).then(d=>{
-        if(d?.sport===sport&&Array.isArray(d.books))slateHints.set(sport,{books:d.books,at:Date.now()});
-      }).catch(()=>slateHints.set(sport,{books:[],at:Date.now()})).finally(()=>{
+        if(d?.sport!==sport||!Array.isArray(d.books))throw new Error('Invalid sport inventory');
+        if((b?.at||0)<=began)slateHints.set(sport,{books:d.books,at:began});
+        hintFailures.delete(sport);hintAttempts.delete(sport);
+      }).catch(error=>{
+        // A failed check gives no information about whether the book emptied.
+        // Keep only a recent good hint and never move its check time forward.
+        retryHint(sport,error);
+      }).finally(()=>{
         hintBusy.delete(sport);
         if(isOpen()&&H.section==='board')syncSportTabs();
       });
@@ -360,8 +427,9 @@ export function mount(C) {
         return bookLinesState(H.book,s)==='yes';
       }
       const hint=slateHints.get(s);
-      if(s!==H.sport&&H.sport!=='all'&&hint&&hint.at>(b?.at||0))
+      if(s!==H.sport&&H.sport!=='all'&&hint&&Date.now()-hint.at<120000&&hint.at>(b?.at||0))
         return H.book==='all'?hint.books.length>0:hint.books.includes(H.book);
+      if(s===H.sport&&b?.retry&&b.refreshFailed)return true;
       if(!b?.at||b.error)return false;
       for(const r of b.recs.values()){
         if((H.book==='all'||H.book===r.offer.platform)&&!C.started(r)&&!unavailableReason(r))return true;
@@ -374,7 +442,7 @@ export function mount(C) {
        which read as "no lines there". Every sport's board is read on the All tab; until each one is, no tab shows a count. */
     // Inventory knows which books have lines, but cannot supply a filtered count.
     // Hide all counts together while a newer hint supersedes a full board.
-    const everyRead=allowed().every(x=>R.boards[x]?.at &&
+    const everyRead=allowed().every(x=>R.boards[x]?.at && !R.boards[x].error &&
       (H.sport==='all'||x===H.sport||isExtra(H.book)||(slateHints.get(x)?.at||0)<=R.boards[x].at)),read=()=>everyRead;
     /* N13 (site audit 2026-11-06): a tab's count is the lines that tab lists, by the board's own rule (current lines only, the
        toolbar's search, platform and filters), so the open tab always equals the count over the list */
@@ -390,9 +458,23 @@ export function mount(C) {
         if(f&&matches(r,f))counts.set(r.sport,tabCount(r.sport)+1);
       }
     }
-    const field=sports.filter(s=>!esports.includes(s)), arena=sports.filter(s=>esports.includes(s));
-    const group=s=>sports.length<5||!field.length||!arena.length?'':s===field[0]?'<strong class="ns-group">Sports</strong>':s===arena[0]?'<strong class="ns-group ns-arena">Esports</strong>':'';
-    $('hub-sports').innerHTML=['all',...arena,...field].map(s=>group(s)+`<button type="button" data-hub="sport" data-id="${s}" aria-pressed="${H.sport===s}">${s==='all'?'All':SPORTS[s]}${read(s)?`<span>${tabCount(s)}</span>`:'<span class="h-n-wait" aria-hidden="true"></span>'}</button>`).join('');
+    // A cold All read paints its first completed sport immediately. Reserve
+    // the place of a pending result without linking to an unconfirmed tab.
+    // A genuine empty response or a failure leaves no placeholder.
+    const pending=new Set(H.sport==='all'&&H.book==='all'?allowed().filter(s=>
+      !R.boards[s]?.at&&!R.boards[s]?.error&&boardRequests.has(s)):[]);
+    const layout=pending.size?allowed().filter(s=>sports.includes(s)||pending.has(s)):sports;
+    const field=layout.filter(s=>!esports.includes(s)), arena=layout.filter(s=>esports.includes(s));
+    const group=s=>layout.length<5||!field.length||!arena.length?'':s===field[0]?'<strong class="ns-group">Sports</strong>':s===arena[0]?'<strong class="ns-group ns-arena">Esports</strong>':'';
+    const strip=$('hub-sports'),focused=strip.contains(document.activeElement)?document.activeElement.dataset.id:null;
+    const markup=['all',...arena,...field].map(s=>group(s)+(pending.has(s)
+      ?`<button type="button" data-reserving="${s}" disabled aria-label="Checking for lines" aria-busy="true"><span aria-hidden="true">&hellip;</span></button>`
+      :`<button type="button" data-hub="sport" data-id="${s}" aria-pressed="${H.sport===s}">${s==='all'?'All':SPORTS[s]}${read(s)?`<span>${tabCount(s)}</span>`:'<span class="h-n-wait" aria-hidden="true"></span>'}</button>`)).join('');
+    if(strip.__tabs!==markup){
+      strip.innerHTML=markup;
+      strip.__tabs=markup;
+      if(focused)Array.from(strip.querySelectorAll('button[data-id]')).find(b=>b.dataset.id===focused)?.focus({preventScroll:true});
+    }
     /* ns-member-1: a strip wider than the screen scrolls sideways; keep the open tab fully in view (8 px clear of either edge).
        Existing sports can also exceed the available width. */
     {const st=$('hub-sports'),on=st.querySelector('[aria-pressed="true"]');if(on&&st.scrollWidth>st.clientWidth+1){const sr=st.getBoundingClientRect(),br=on.getBoundingClientRect();
@@ -960,7 +1042,7 @@ export function mount(C) {
       <td class="h-c-scout">${scoutCell(r)}</td>
       <td class="h-c-hits">${stripHtml(r)}</td>${H.showEdge?`<td class="h-c-edge h-number">${edgeCell(r)}${belowChip(r)}${MXC()?booksLine(r):''}</td>`:''}${MXC()?`<td class="h-c-medge h-number${mxValue(r)==null?' is-empty':''}">${mxCell(r)}</td>`:''}
       <td class="h-c-compare">${g?linesCell(g):compareCell(r)}</td>
-      <td class="h-c-add">${infoOnly(r)?`<button class="h-add h-add-info" data-hub="add" data-id="${k}" aria-label="Open ${name}'s research" title="View only">Info</button>`:notOffered(r)?(offeredAlt(r)?altBtn(r,'h-add h-add-alt',true):`<button class="h-add h-add-info" data-hub="add" data-id="${k}" aria-label="Open ${name}'s research. ${esc(notOfferedWhy(r))}" title="${esc(notOfferedWhy(r))}">Info</button>`):C.oneSided(r)&&!r.extra?`<button class="h-add h-add-info" data-hub="add" data-id="${k}" aria-label="Open ${name}'s research. ${esc(C.oneSidedNote(r))}" title="${esc(C.oneSidedNote(r))}">Info</button>`:r.extra?`<button class="h-add h-add-info" data-hub="add" data-id="${k}" aria-label="Open ${name}'s research for the ${esc(r.offer.platform_label)} line" title="Research for this line. View only: slips are PrizePicks or Underdog entries">Info</button>`:`<button class="h-add${on?' is-on':choose?' selected':''}" data-hub="add" data-id="${k}" aria-label="${add[1]}" ${unavailable?'disabled':''}>${add[0]}</button>`}</td></tr>`;
+      <td class="h-c-add">${R.boards[r.sport]?.refreshFailed?'<span role="status">Updating</span>':infoOnly(r)?`<button class="h-add h-add-info" data-hub="add" data-id="${k}" aria-label="Open ${name}'s research" title="View only">Info</button>`:notOffered(r)?(offeredAlt(r)?altBtn(r,'h-add h-add-alt',true):`<button class="h-add h-add-info" data-hub="add" data-id="${k}" aria-label="Open ${name}'s research. ${esc(notOfferedWhy(r))}" title="${esc(notOfferedWhy(r))}">Info</button>`):C.oneSided(r)&&!r.extra?`<button class="h-add h-add-info" data-hub="add" data-id="${k}" aria-label="Open ${name}'s research. ${esc(C.oneSidedNote(r))}" title="${esc(C.oneSidedNote(r))}">Info</button>`:r.extra?`<button class="h-add h-add-info" data-hub="add" data-id="${k}" aria-label="Open ${name}'s research for the ${esc(r.offer.platform_label)} line" title="Research for this line. View only: slips are PrizePicks or Underdog entries">Info</button>`:`<button class="h-add${on?' is-on':choose?' selected':''}" data-hub="add" data-id="${k}" aria-label="${add[1]}" ${unavailable?'disabled':''}>${add[0]}</button>`}</td></tr>`;
   }
   /* UI_NEXT: the row's Lines cell. One line = the app's name; more = a button that opens the ladder under the row, with the number
      of lines and apps and, when a filter or search is on, how many of them it matched (a grouped row never hides a matched line). */
@@ -989,7 +1071,7 @@ export function mount(C) {
     const side=g.main.scout.side,dim=filtering()&&g.matched.length<g.total;
     const price=(q,sd)=>!q.offer[sd]?.offered?'<span class="h-ld-off">—</span>':esc(C.priceText(q,sd)||(q.market.line_type==='standard'?'Std':C.lineLabel(q)));
     const act=q=>{const k=esc(key(q)),on=C.onSlip(q),nm=esc(q.player.name);
-      if(q.extra||C.oneSided(q)||notOffered(q)||!['prizepicks','underdog'].includes(q.offer.platform))return `<button class="h-ld-act" data-hub="expand" data-id="${k}" aria-label="Open ${nm} ${esc(q.offer.platform_label)} ${esc(q.offer.line)}">Card</button>`;
+      if(R.boards[q.sport]?.refreshFailed||q.extra||C.oneSided(q)||notOffered(q)||!['prizepicks','underdog'].includes(q.offer.platform))return `<button class="h-ld-act" data-hub="expand" data-id="${k}" aria-label="Open ${nm} ${esc(q.offer.platform_label)} ${esc(q.offer.line)}">Card</button>`;
       const choose=!q.scout.side||!q.offer[q.scout.side]?.offered;
       return `<button class="h-ld-act${on?' is-on':''}" data-hub="add" data-id="${k}" aria-label="${on?`On slip: ${nm} ${esc(q.offer.platform_label)} ${esc(q.offer.line)}`:choose?`Choose a side for ${nm} ${esc(q.offer.platform_label)} ${esc(q.offer.line)}`:`Add ${nm} ${sideWord(q.scout.side)} ${esc(q.offer.line)} on ${esc(q.offer.platform_label)} to slip`}">${on?'On slip':choose?'Side':'+ Add'}</button>`;};
     const body=g.lines.map(q=>{const k=key(q),kind=kindOf(q)||(q.market.line_type!=='standard'?C.lineLabel(q):''),hit=g.match.has(lineId(q));
@@ -1087,7 +1169,7 @@ export function mount(C) {
     const out=[];
     for(const s of sports) {
       const b=R.boards[s];if(!b?.at)continue;
-      if(b.error){out.push({n:1,read:true,sport:SPORTS[s]||s,text:`${SPORTS[s]||s} · the last refresh did not complete`});continue;}
+      if(b.error||b.refreshFailed){out.push({n:1,read:true,sport:SPORTS[s]||s,text:`${SPORTS[s]||s} · the last refresh did not complete`});continue;}
       const feeds=Object.entries(b.feeds||{}).filter(([p,f])=>f&&C.PLATFORMS[p]?.label), late=feeds.filter(([,f])=>FEED_LATE.has(f.state));
       if(!late.length)continue;
       const since=([p,f])=>f.state==='stale'?(Date.parse(f.at)||newestSeen(b,p)):newestSeen(b,p);
@@ -1152,6 +1234,8 @@ export function mount(C) {
     if(hidden)return `<b class="h-empty-title">${hidden.toLocaleString()} ${hidden===1?'line':'lines'} hidden by ${only?`your search “${esc(q)}”`:q?'your search and filters':'filters'}</b><button data-hub="clear-filters">${only?'Clear search':'Clear filters'}</button>`;
     /* books-3: a book read ok with nothing on this tab says so, with the way back to every book */
     if(isExtra(H.book))return `<b class="h-empty-title">${noLinesText()}</b><button data-hub="book" data-id="all">Show all books</button>`;
+    if(H.sport!=='all'&&R.boards[H.sport]?.retry&&R.boards[H.sport]?.refreshFailed)
+      return '<b class="h-empty-title" role="status">Reconnecting to '+esc(SPORTS[H.sport])+'</b><button data-hub="refresh">Retry now</button>';
     const read=visibleSports().filter(s=>R.boards[s]?.at);
     if(read.length&&read.every(s=>R.boards[s].error))return '<b class="h-empty-title">The last refresh did not complete</b><button data-hub="refresh">Try again</button>';
     return '<b class="h-empty-title">No current lines</b><button data-hub="refresh">Refresh</button>';
@@ -1167,7 +1251,9 @@ export function mount(C) {
   }
   function paintBoard() {
     if(!isOpen()||H.section!=='board') return;
-    if(!H.loading&&H.sport!=='all'&&R.boards[H.sport]?.at&&!R.boards[H.sport].error&&!isExtra(H.book)&&![...R.boards[H.sport].recs.values()].some(r=>!C.started(r))){
+    if(!H.loading&&H.sport!=='all'&&R.boards[H.sport]?.at&&!R.boards[H.sport].error&&!R.boards[H.sport].refreshFailed&&
+       !(slateHints.get(H.sport)?.at>R.boards[H.sport].at&&slateHints.get(H.sport).books.length)&&
+       !isExtra(H.book)&&![...R.boards[H.sport].recs.values()].some(r=>!C.started(r))){
       Object.assign(H,{sport:'all',stat:'all',league:'all',game:'all',page:0});
       if(!H.detail&&!H.pending&&location.hash.includes('sport=')){
         const [prefix,query]=location.hash.split('?'),params=new URLSearchParams(query);
@@ -1427,53 +1513,103 @@ export function mount(C) {
   const visibleSports = () => H.sport==='all'?allowed():allowed().filter(s=>s===H.sport);
   /* QOL 2026-11-07: the refresh button shows it is working while the boards are read (it gave no sign a click did anything) */
   const busyRefresh = on => document.querySelectorAll('#u-hub .h-refresh').forEach(b=>{b.setAttribute('aria-busy',String(on));b.title=on?'Refreshing…':'Refresh';});
-  let paintedBoards=new Map();
-  async function load(force=false, sports=visibleSports(),tabPainted=false) {
-    if(H.loading){H.queued=[...new Set([...(H.queued||[]),...sports])];H.queuedForce=H.queuedForce||force;return;}
-    // section() has already rendered cached data synchronously on a sport click.
-    const reuse=tabPainted&&!force&&!isExtra(H.book)&&sports.every(s=>R.boards[s]?.at&&!R.boards[s].error);
-    H.loading=true; busyRefresh(true); if(!reuse)paintBoard();
-    // Keep tab geometry stable and distinguish a slow feed from an empty slate.
-    const cold=H.sport==='all'&&!H.records.length&&sports.length>1;
-    let checked=0;
-    await Promise.allSettled(sports.map(async s=>{
-      await C.loadBoard(s,force);
-      if(cold&&H.sport==='all'&&H.section==='board'&&isOpen()){
-        $('hub-count').textContent='Checking boards · '+(++checked)+' of '+sports.length;
-      }
-    }));
-    H.lastLoad=Date.now();sports.forEach(s=>{H.polledAt[s]=H.lastLoad;});
+  let paintedBoards=new Map(),progressTimer=0;
+  const boardRequests=new Map(), retryBoards=new Map();
+  function setBoardBusy(){
+    H.loading=visibleSports().some(s=>boardRequests.has(s));
+    busyRefresh(H.loading);
+  }
+  function collectBoards(){
     const visible=allowed();
-    const unchanged=reuse&&visible.length===paintedBoards.size&&visible.every(s=>{
+    if(visible.length===paintedBoards.size&&visible.every(s=>{
       const prev=paintedBoards.get(s), b=R.boards[s];
-      return prev&&prev.at===b.at&&prev.recs===b.recs&&prev.error===b.error;
+      return prev&&prev.at===b.at&&prev.recs===b.recs&&prev.error===b.error&&prev.refreshFailed===b.refreshFailed;
+    }))return false;
+    H.records=visible.flatMap(s=>[...R.boards[s].recs.values()]);
+    paintedBoards=new Map(visible.map(s=>{
+      const {at,recs,error,refreshFailed}=R.boards[s];
+      return [s,{at,recs,error,refreshFailed}];
+    }));
+    return true;
+  }
+  function retryBoard(s){
+    const b=R.boards[s], prior=retryBoards.get(s);
+    if(prior)clearTimeout(prior.timer);
+    if(!b.retry){retryBoards.delete(s);return;}
+    const n=Math.min((prior?.n||0)+1,4);
+    const timer=setTimeout(()=>{
+      if(!isOpen()||H.section!=='board'||document.hidden||!visibleSports().includes(s)||!b.retry)return;
+      load(true,[s]);
+    },Math.min(2147480000,Math.max([0,4000,12000,25000,55000][n],(b.retryAt||0)-Date.now()))+Math.random()*950);
+    retryBoards.set(s,{n,timer});
+  }
+  function requestBoard(s,force){
+    if(boardRequests.has(s))return boardRequests.get(s);
+    const b=R.boards[s],hint=slateHints.get(s);
+    const freshInventory=hint&&hint.at>b.at&&Date.now()-hint.at<120000;
+    const task=Promise.resolve().then(()=>C.loadBoard(s,force||freshInventory)).finally(()=>{
+      boardRequests.delete(s);
+      H.polledAt[s]=Date.now();
+      retryBoard(s);
+      setBoardBusy();
+      // Cold all-sports loads can finish seconds apart. Commit completed
+      // indexes in short batches without blocking on a slower provider.
+      if(H.loading&&H.sport==='all'&&!progressTimer&&H.section==='board'&&isOpen()){
+        progressTimer=setTimeout(()=>{
+          progressTimer=0;
+          if(!isOpen()||H.section!=='board'||H.sport!=='all'||!H.loading)return;
+          if(collectBoards()){
+            paintBoard();
+            openPending();
+          }
+        },95);
+      }
     });
-    if(!unchanged){
-      H.records=visible.flatMap(s=>[...R.boards[s].recs.values()]);
-      paintedBoards=new Map(visible.map(s=>{const {at,recs,error}=R.boards[s];return [s,{at,recs,error}];}));
+    boardRequests.set(s,task);
+    return task;
+  }
+  async function load(force=false, sports=visibleSports(),tabPainted=false) {
+    // One flight per sport. Switching to another tab is never queued behind
+    // unrelated requests, including a timed-out all-sports refresh.
+    sports=[...new Set(sports.filter(s=>allowed().includes(s)))];
+    const reuse=tabPainted&&!force&&!isExtra(H.book)&&sports.every(s=>R.boards[s]?.at&&!R.boards[s].error);
+    const tasks=sports.map(s=>requestBoard(s,force));
+    setBoardBusy();
+    try{
+      if(!reuse)paintBoard();
+      await Promise.allSettled(tasks);
+    }finally{
+      setBoardBusy();
     }
-    const current=rec(H.detail),shown=H.detailDoc?.record;
-    /* H4: the open card's line moved (or its research was re-read) during a refresh: research for the new revision loads in place,
-       the old one stays on screen until it lands (same tab and scroll). Only a line that left the board says it changed. */
-    if(shown&&(!current||current.offer.revision!==shown.offer.revision||current.scout.read_rev!==shown.scout.read_rev)){
-      const want=current?current.offer.revision+'|'+current.scout.read_rev:null;
-      if(!current){H.detailDoc=null;H.detailState='error';H.detailSeq++;paintDetail();}
-      else if(H.detailReload!==want){H.detailReload=want;const seq=++H.detailSeq,id=H.detail;paintDetail();
-        C.researchDoc(current).then(doc=>{if(seq!==H.detailSeq||H.detail!==id)return;H.detailDoc=doc;H.detailState='ready';H.detailReload=null;paintDetail();},
-          ()=>{if(seq!==H.detailSeq||H.detail!==id)return;H.detailDoc=null;H.detailState='error';H.detailReload=null;paintDetail();});}
+    H.lastLoad=Date.now();
+    const changed=collectBoards(), unchanged=reuse&&!changed;
+    if(!isOpen())return;
+    // An old completion cannot close or reload an unrelated open card.
+    const detailSport=H.detailDoc?.record?.sport;
+    if(!detailSport||(!R.boards[detailSport]?.error&&!boardRequests.has(detailSport))){
+      const current=rec(H.detail),shown=H.detailDoc?.record;
+      /* H4: the open card's line moved (or its research was re-read) during a refresh: research for the new revision loads in place,
+         the old one stays on screen until it lands (same tab and scroll). Only a line that left the board says it changed. */
+      if(shown&&(!current||current.offer.revision!==shown.offer.revision||current.scout.read_rev!==shown.scout.read_rev)){
+        const want=current?current.offer.revision+'|'+current.scout.read_rev:null;
+        if(!current){H.detailDoc=null;H.detailState='error';H.detailSeq++;paintDetail();}
+        else if(H.detailReload!==want){H.detailReload=want;const seq=++H.detailSeq,id=H.detail;paintDetail();
+          C.researchDoc(current).then(doc=>{if(seq!==H.detailSeq||H.detail!==id)return;H.detailDoc=doc;H.detailState='ready';H.detailReload=null;paintDetail();},
+            ()=>{if(seq!==H.detailSeq||H.detail!==id)return;H.detailDoc=null;H.detailState='error';H.detailReload=null;paintDetail();});}
+      }
     }
-    H.loading=false; busyRefresh(false); if(!unchanged)paintBoard(); refreshHints(); checkAlerts();
+    if(!unchanged)paintBoard();
+    refreshHints();checkAlerts();
     if(isExtra(H.book))loadExtra();
     loadBookLines();
     if(edgeVisible())loadMarketEdge(sports);
     openPending();
-    if(sports.includes('cs2')) {
-      const before=R.hits, complete=R.hitsComplete;
+    if(sports.includes('cs2')){
+      const before=R.hits,complete=R.hitsComplete;
       await C.loadHits();
       if(!unchanged||before!==R.hits||complete!==R.hitsComplete)paintBoard();
       pollHits();
     }
-    if(H.queued){const next=H.queued.filter(x=>visibleSports().includes(x)),f=H.queuedForce;H.queued=null;H.queuedForce=false;if(next.length)load(f,next);}
   }
   // SCOUT_BACKGROUND_ALERTS deep link (workspace_alerts.prop_path): #scout/board?sport=..&open=<sport|platform|offer_id>
   // opens that prop's card once the boards are read. A prop that is gone or not current says so; nothing is guessed.
@@ -1482,7 +1618,8 @@ export function mount(C) {
      market or period: when that prop is not on the board, the note says so and the board shows the sport. */
   function openShared() {
     const s=H.pendingShare;
-    if(!R.boards[s.sport]?.at&&allowed().includes(s.sport))return;          /* that sport's board is not read yet: wait for it */
+    if(waitingSport===s.sport)return;
+    if((boardRequests.has(s.sport)||!R.boards[s.sport]?.at||R.boards[s.sport].retry)&&allowed().includes(s.sport))return;          /* that sport's board is not read yet: wait for it */
     H.pendingShare=null;
     try{history.replaceState(null,'',location.pathname+'#/board?sport='+encodeURIComponent(allowed().includes(s.sport)?s.sport:'all'));}catch(e){/* history blocked */}
     H.routeHash=location.pathname+location.hash;
@@ -1496,6 +1633,9 @@ export function mount(C) {
   function openPending() {
     if(H.pendingShare&&isOpen())return openShared();
     const id=H.pendingOpen;if(!id||!isOpen())return;
+    const target=id.split('|')[0];
+    if(waitingSport===target)return;
+    if(allowed().includes(target)&&(boardRequests.has(target)||!R.boards[target]?.at||R.boards[target].retry))return;
     H.pendingOpen=null;
     const clean=location.hash.replace(/([?&])open=[^&]*(&|$)/,(m,a,b)=>b?a:'').replace(/[?&]$/,'');
     if(clean!==location.hash){history.replaceState(null,'',location.pathname+location.search+clean);H.routeHash=location.pathname+location.hash;}
@@ -1516,10 +1656,23 @@ export function mount(C) {
     if(C.R.hitsComplete||!visibleSports().includes('cs2'))return;
     H.hitsTimer=setTimeout(async()=>{if(isOpen()&&!document.hidden&&visibleSports().includes('cs2')){await C.loadHits();if(H.section==='board')paintBoard();}pollHits();},10500);
   }
+  // A fast board can be edited before the slower account request returns.
+  // Load once, merge early edits, and serialize writes behind this read.
+  let preferencesReady=false, preferencesRead=null;
+  const earlyFields=new Set();
+  function ensurePreferences(){
+    if(preferencesReady)return Promise.resolve(true);
+    if(!preferencesRead){
+      preferencesRead=loadPreferences().finally(()=>{preferencesRead=null;});
+    }
+    return preferencesRead;
+  }
   async function savePreferences() {
     if(H.saveBusy) {H.saveAgain=true;return;}
     H.saveBusy=true;
     try {
+      if(!preferencesReady)await ensurePreferences();
+      if(!preferencesReady)throw new Error('Account preferences unavailable');
       for(let i=0;i<3;i++) {
         const state=await api('state');
         try {
@@ -1549,26 +1702,31 @@ export function mount(C) {
           q:typeof f.q==='string'?f.q.slice(0,100):'',side:['all','over','under'].includes(f.side)?f.side:'all',
           sort:SORT_KEYS.includes(f.sort)?f.sort:'start',sortDir:f.sortDir==='asc'||f.sortDir==='desc'?f.sortDir:sortDirOf(SORT_KEYS.includes(f.sort)?f.sort:'start'),stat:typeof f.stat==='string'?f.stat.slice(0,150):'all',league:typeof f.league==='string'?f.league.slice(0,150):'all',game:typeof f.game==='string'?f.game.slice(0,150):'all',onlyDiff:f.onlyDiff===true,watched:f.watched===true}};
       });
-      H.views=clean(p.views);
-      if(p.sort&&adoptSort(p.sort)){try{localStorage.setItem(SORT_LS(),JSON.stringify({key:H.sort,dir:H.sortDir}));}catch(e){}}
+      const mergeSaved=(saved,edited)=>[...clean(saved).filter(v=>!edited.some(e=>e.id===v.id)),...edited].slice(-12);
+      H.views=mergeSaved(p.views,H.views);
+      if(!earlyFields.has('sort')&&p.sort&&adoptSort(p.sort)){try{localStorage.setItem(SORT_LS(),JSON.stringify({key:H.sort,dir:H.sortDir}));}catch(e){}}
       /* only a choice made in the Goblins control counts (prefs.researchHub.slipLines). A batch saved before it existed carries the old
          Lines select's 'all' (its first option and default), which is not a choice to allow goblins, so it reads as No goblins; the
          old 'Standard lines only' was a deliberate opt-out and carries over as No goblins or demons (review 2026-11-05). */
-      H.slipLines=cleanLines(p.slipLines||(state.studio?.options?.lines==='standard'?'standard':null));T.slipLines=H.slipLines;
+      if(!earlyFields.has('slipLines'))H.slipLines=cleanLines(p.slipLines||(state.studio?.options?.lines==='standard'?'standard':null));T.slipLines=H.slipLines;
       if($('hub-generation-lines'))$('hub-generation-lines').value=H.slipLines;
-      H.awpHs=cleanAwpHs(p.awpHs);T.awpHs=H.awpHs;
-      H.genEntry=cleanEntry(p.genEntry);
+      if(!earlyFields.has('awpHs'))H.awpHs=cleanAwpHs(p.awpHs);T.awpHs=H.awpHs;
+      const entries=cleanEntry(p.genEntry);
+      for(const bk of Object.keys(entries))if(earlyFields.has('entry:'+bk))entries[bk]=H.genEntry[bk];
+      H.genEntry=entries;
       if($('hub-generation-type')){const bk=$('hub-generation-book').value,el=$('hub-generation-type');
         if([...el.options].some(o=>o.value===H.genEntry[bk])&&el.value!==H.genEntry[bk]){el.value=H.genEntry[bk];el.dispatchEvent(new Event('change',{bubbles:true}));}}
       if($('hub-generation-awphs'))$('hub-generation-awphs').value=H.awpHs;
       C.refreshAdvice?.();
-      H.watch=Array.isArray(p.watch)?p.watch.filter(v=>typeof v==='string').slice(0,100):[];
-      if(p.parity&&typeof p.parity==='object'){   /* SCOUT_PARITY_PREFS: kept as saved even while the flag is off */
+      H.watch=[...new Set([...(Array.isArray(p.watch)?p.watch.filter(v=>typeof v==='string'):[]),...H.watch])].slice(-100);
+      if(!H.parKeep&&p.parity&&typeof p.parity==='object'){   /* SCOUT_PARITY_PREFS: kept as saved even while the flag is off */
         const q=p.parity;H.parKeep=q;
         H.par={odds:q.odds==='decimal'?'decimal':'american',sizing:SIZING.some(x=>x[0]===q.sizing)?q.sizing:'quarter',bankroll:num(q.bankroll)&&q.bankroll>0&&q.bankroll<=1e7?q.bankroll:null};
       }
-      H.alerts=clean(p.alerts);
-      if(R.me.features?.background_alerts)H.delivery=await api('alert-delivery');
+      H.alerts=mergeSaved(p.alerts,H.alerts);
+      preferencesReady=true;
+      earlyFields.clear();
+      if(R.me.features?.background_alerts)api('alert-delivery').then(d=>{H.delivery=d;paintAlerts();}).catch(()=>{H.saveError=true;});
     } catch(e) {H.saveError=true;}
   }
   function checkAlerts() {
@@ -3369,7 +3527,7 @@ export function mount(C) {
   }
   async function paintEv(){
     const box=$('hub-ev-body');if(!box||H.section!=='ev'||!EVB)return;
-    try{(await import('/upgrade/ev.js')).paint(box,{api,esc,when,SPORTS,fresh:freshState,serverNow:C.serverNow,generateEV,mtOn:MT_ON,checkEV:C.checkGenerated,openEV:C.openGenerated,bookLinks:!!R.me.features?.book_links,autoOn:EVB,autoSlip,useGenerated:C.useGenerated,legWithheld:C.legWithheld,addLeg(id,side){const r=rec(id);if(!r)return C.say('Open the board first, then add this line.');if(unavailableReason(r)||C.started(r))return C.say('This offer needs a fresh source check. Refresh the board.');if(C.onSlip(r))return revealSlip(r);if(!r.offer[side]?.offered)return openCard(id,'overview');C.addLeg(r,side);refreshSlip();C.say('Added to your slip.');}});}
+    try{(await import('/upgrade/ev.js')).paint(box,{api,esc,when,SPORTS,fresh:freshState,serverNow:C.serverNow,generateEV,mtOn:MT_ON,checkEV:C.checkGenerated,openEV:C.openGenerated,bookLinks:!!R.me.features?.book_links,autoOn:EVB,autoSlip,useGenerated:C.useGenerated,legWithheld:C.legWithheld,addLeg(id,side){const r=rec(id);if(!r)return C.say('Open the board first, then add this line.');if(unavailableReason(r)||C.started(r))return C.say('This offer needs a fresh source check. Refresh the board.');if(C.onSlip(r))return revealSlip(r);if(!r.offer[side]?.offered)return openCard(id,'overview');if(C.addLeg(r,side)){refreshSlip();C.say('Added to your slip.');}}});}
     catch(e){box.innerHTML=`<p class="h-mt-state">EV could not be loaded. Use Refresh to try again.</p>`;window.scoutBuild?.assetFailed?.();}
   }
   function section(name,navigate=true) {
@@ -3416,13 +3574,18 @@ export function mount(C) {
       H.routeHash=location.pathname+location.hash;
       const wasSport=H.sport;
       H.sport=modern?routeSport(modern):scout?routeSport(scout):location.hash==='#all-sports'?'all':location.pathname==='/lol'?'lol':location.pathname==='/sports'?(/[?&](?:lg|sport)=nfl(?:&|$)/.test(location.hash)?'nfl':'nba'):'cs2';
+      waitingSport=waitForSport(H.sport)?H.sport:null;
       if(!allowed().includes(H.sport))H.sport='all';
       /* journey 2026-11-30: a shared prop link (the card's Copy link) carries the prop in the query, so it survives Whop sign-in through
          the server's ?next / Referer return: /?sport=..&player=..&stat=..&period=..&book=..&line=.. (open= stays the alerts link) */
       const deep=R.me.features?.background_alerts?new URLSearchParams((modern?modern[2]:scout?scout[2]:'')||'').get('open'):null;
-      if(deep&&deep.length<=300)H.pendingOpen=deep;
+      if(deep&&deep.length<=300){
+        H.pendingOpen=deep;
+        if(waitForSport(deep.split('|')[0]))waitingSport=deep.split('|')[0];
+      }
       const sq=new URLSearchParams(location.search),share=['sport','player','stat','period','book','line'].map(k=>String(sq.get(k)||'').slice(0,120));
-      if(!modern&&!scout&&location.pathname==='/'&&SPORTS[share[0]]&&share[1]&&share[2]&&share[3]){
+      if(!modern&&!scout&&location.pathname==='/'&&(SPORTS[share[0]]||waitForSport(share[0]))&&share[1]&&share[2]&&share[3]){
+        if(waitForSport(share[0]))waitingSport=share[0];
         H.pendingShare={sport:share[0],player:share[1],stat:share[2],period:share[3],book:share[4],line:share[5]};
         H.sport=allowed().includes(share[0])?share[0]:'all';
       }
@@ -3505,7 +3668,7 @@ export function mount(C) {
     section(id){if(id==='board')H.view='list';if(id==='studio')H.studioTab='slip';section(id);},
     'studio-open'(id){H.studioTab=['slip','build','tracked'].includes(id)?id:'slip';section('studio');},
     'studio-tab'(id){if(!['slip','build','tracked'].includes(id))return;H.studioTab=id;paintStudio();if(id==='build')paintBatch();if(id==='tracked')C.loadMine();sectionFocus('studio-tab',id);},
-    sport(id){H.sport=id;H.stat='all';H.league='all';H.game='all';H.page=0;H.view==='games'?section('games'):section('board');scrollTop();load(false,visibleSports(),true);},
+    sport(id){waitingSport=H.pendingOpen=H.pendingShare=null;H.sport=id;H.stat='all';H.league='all';H.game='all';H.page=0;H.view==='games'?section('games'):section('board');scrollTop();load(false,visibleSports(),true);},
     'sort-col'(id){if(!SORT_KEYS.includes(id))return;setSort(id,H.sortBy===id&&H.sort===id?(H.sortDir==='asc'?'desc':'asc'):sortDirOf(id));document.querySelector(`#hub-table [data-hub="sort-col"][data-id="${CSS.escape(id)}"]`)?.focus({preventScroll:true});},
     'sort-dir'(){setSort(H.sort,H.sortDir==='asc'?'desc':'asc');},
     'game-clear'(){H.game='all';H.page=0;paintBoard();$('hub-filters-toggle')?.focus({preventScroll:true});},
@@ -3567,6 +3730,7 @@ export function mount(C) {
     'report-open'(){const r=rec(H.detail);if(!P('report')||!r)return;H.reportFor=r;$('hub-report-what').textContent=`${r.player.name} · ${r.market.stat_label} ${r.offer.line} · ${r.offer.platform_label}`;$('hub-report-reason').value='line';$('hub-report-note').value='';$('hub-report-dialog').showModal();$('hub-report-reason').focus();},
   };
   function setSort(k,dir) {
+    if(!preferencesReady)earlyFields.add('sort');
     H.sort=k;H.sortDir=dir==='asc'?'asc':'desc';H.sortChosen=true;H.page=0;
     try{localStorage.setItem(SORT_LS(),JSON.stringify({key:H.sort,dir:H.sortDir}));}catch(e){/* the account copy still saves */}
     paintBoard();saveSortSoon();
@@ -3826,8 +3990,8 @@ export function mount(C) {
   }
   for(const id of ['book','type'])$('hub-generation-'+id).addEventListener('change',generationControls);
   $('hub-generation-type').addEventListener('change',()=>{const p=$('hub-generation-book').value,v=$('hub-generation-type').value;
-    if(H.genEntry[p]!==v){H.genEntry={...H.genEntry,[p]:v};savePreferences();}});
-  $('hub-generation-lines').addEventListener('change',()=>{H.slipLines=cleanLines($('hub-generation-lines').value);T.slipLines=H.slipLines;savePreferences();C.refreshAdvice?.();});
+    if(H.genEntry[p]!==v){if(!preferencesReady)earlyFields.add('entry:'+p);H.genEntry={...H.genEntry,[p]:v};savePreferences();}});
+  $('hub-generation-lines').addEventListener('change',()=>{if(!preferencesReady)earlyFields.add('slipLines');H.slipLines=cleanLines($('hub-generation-lines').value);T.slipLines=H.slipLines;savePreferences();C.refreshAdvice?.();});
   if($('hub-generation-awphs')){
     $('hub-generation-awphs').addEventListener('change',()=>{H.awpHs=cleanAwpHs($('hub-generation-awphs').value);T.awpHs=H.awpHs;savePreferences();C.refreshAdvice?.();});
     /* shown only while CS2 is ticked: the rule is about CS2 lines */
@@ -3881,11 +4045,18 @@ export function mount(C) {
   const POLL_MS={nba:120000,nfl:120000}, POLL_DEFAULT=60000;
   function pollDue(){
     const active=visibleSports(), now=Date.now();discoverSports();refreshHints();
-    return active.filter(s=>now-(H.polledAt[s]||0)>=(POLL_MS[s]||POLL_DEFAULT)-1500);
+    return active.filter(s=>!boardRequests.has(s)&&now-(H.polledAt[s]||0)>=(POLL_MS[s]||POLL_DEFAULT)-1500);
   }
   function pollBoards(){if(!isOpen()||document.hidden||H.section!=='board')return;const due=pollDue();if(due.length)load(true,due);}
   setInterval(pollBoards,30000);
-  document.addEventListener('visibilitychange',pollBoards);
+  function resumeBoards(){
+    if(!isOpen()||document.hidden||H.section!=='board')return;
+    const due=new Set(pollDue());
+    visibleSports().filter(s=>R.boards[s]?.retry&&!boardRequests.has(s)).forEach(s=>due.add(s));
+    if(due.size)load(true,[...due]);
+  }
+  document.addEventListener('visibilitychange',resumeBoards);
+  window.addEventListener('online',resumeBoards);
   /* Price check left open: coming back to the tab reloads a sheet older than 2 min, and once a minute the rows are redrawn (no
      request) so a price or both-sides pair past the server's age limit drops off even if nobody touches the page */
   const mtOld=()=>{const t=Date.parse(H.marketDoc?.as_of);return !Number.isFinite(t)||Date.now()-t>120000;};
@@ -3895,6 +4066,6 @@ export function mount(C) {
     const t=Date.parse(H.marketDoc.as_of);if(isOpen()&&!H.marketLoading&&(!Number.isFinite(t)||Date.now()-t>55000))actions['refresh-markets']();else if(!box.contains(document.activeElement))paintMarketResults();},60000);
   restoreBoard();
   route();
-  loadPreferences().then(()=>{if(H.section==='board')paintBoard();else if(H.section==='alerts'||H.section==='tools')paintAlerts();});
+  ensurePreferences().then(()=>{if(H.section==='board')paintBoard();else if(H.section==='alerts'||H.section==='tools')paintAlerts();});
   return {refreshSlip};
 }

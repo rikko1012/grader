@@ -25,6 +25,8 @@ import math
 import os
 import re
 import time
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 
 import offer_sides
@@ -55,6 +57,54 @@ FULL = {"full_game": "Full game", "q1": "1st quarter", "first_half": "1st half"}
 NO_FORECAST = {"no_forecast": "", "stat_not_graded": "Market not supported", "line_not_graded": "Line not modelled"}
 DISPLAY_MIN, DISPLAY_MAX = 0.001, 0.999   # = gradecore.dota_policy.DISPLAY_MIN / DISPLAY_MAX (pinned by a test)
 _SNAP = {}
+
+
+# /me is on the sign-in path. Never stack a remote timeout per enabled sport.
+# One fixed pool and at most one outstanding task per sport for the entire
+# process. The normal shared snapshot still owns its TTL, health and gate.
+_INVENTORY_POOL = ThreadPoolExecutor(max_workers=3,thread_name_prefix="sport-inventory")
+_INVENTORY_LOCK = threading.Lock()
+_INVENTORY = {}
+
+
+def inventory(srv, sports, budget=1.5):
+    from concurrent.futures import wait
+    reads, listed = {}, set()
+    for sport in sports:
+        if sport not in enabled():
+            continue
+        snap = _SNAP.get(sport)
+        now = time.time()
+        if (snap is not None and 0 <= now - snap["at"] < SNAP_TTL
+                and 0 <= now - snap["built_at"] <= SNAPSHOT_MAX_AGE_S):
+            if visible(sport):
+                listed.add(sport)
+            continue
+        with _INVENTORY_LOCK:
+            future = _INVENTORY.get(sport)
+            if future is None or future.done():
+                future = _INVENTORY_POOL.submit(snapshot,srv,sport)
+                _INVENTORY[sport] = future
+            reads[sport] = future
+    if not reads:
+        return listed, False
+    done,pending=wait(reads.values(),timeout=max(0,budget))
+    retry = bool(pending)
+    for sport,future in reads.items():
+        if future not in done:
+            continue
+        try:
+            if future.result() is None:
+                retry=True
+            elif visible(sport):
+                listed.add(sport)
+        except Exception:
+            retry=True
+        finally:
+            with _INVENTORY_LOCK:
+                if _INVENTORY.get(sport) is future:
+                    del _INVENTORY[sport]
+    return listed,retry
 
 
 def switch_name(sport):
@@ -247,6 +297,8 @@ def _bare_record(row, sport):
     def side(name):
         v = (o.get("sides") or {}).get(name)
         return {"offered": v is not None, "payout": (v or {}).get("multiplier"), "price": None}
+    if (row.get("quote") or {}).get("missing_reason") == "refresh_pending":
+        reason, short = "The book just updated this line. The next analysis runs automatically.", "Updating"
     games = _past_games(row, sport)
     rec = {"sport": sport,
             "key": "|".join([eid, pid, o["stat"], o["scope"], str(o["line"])]),
@@ -361,7 +413,8 @@ def _record(row, sport):
 def _build(srv, sport):
     doc, _ = remote.call(srv, "/api/sports/newsports/board", {"sport": sport})
     now = time.time()
-    if not isinstance(doc, dict) or doc.get("schema") != SCHEMA or doc.get("sport") != sport:
+    if (not isinstance(doc, dict) or doc.get("schema") != SCHEMA or doc.get("sport") != sport
+            or not isinstance(doc.get("rows"), list) or not isinstance(doc.get("feeds"), dict)):
         raise remote.Down("wrong sport")
     built = _ts(doc.get("built_at"))
     if built is None or not 0 <= now - built <= SNAPSHOT_MAX_AGE_S:
@@ -380,8 +433,12 @@ def _build(srv, sport):
                 if p in remote.PICKEM and t is not None:
                     expired[p] = max(expired.get(p, t), t)
             continue
+        try:
+            rec = _record(row, sport)
+        except (KeyError, TypeError, ValueError, AttributeError, IndexError, OverflowError):
+            left["malformed"] = left.get("malformed", 0) + 1
+            continue
         shown[row["offer"]["platform"]] = shown.get(row["offer"]["platform"], 0) + 1
-        rec = _record(row, sport)
         k = (row["offer"]["platform"], row["row_id"])
         if k in index:
             continue
@@ -402,11 +459,12 @@ def _build(srv, sport):
             f.update(state="stale", at=datetime.fromtimestamp(expired[p], timezone.utc).isoformat(), error=None)
         else:
             f.update(state="empty", error=None)
+    with_history=sum(1 for x in index.values() if "forecast" in x["row"] or x["rec"]["history"]["l10"])
     body = json.dumps({"sport": sport, "records": records, "feeds": feeds,
                        "coverage": {"current_offers": len(records),
-                                    "with_history": sum(1 for x in index.values() if "forecast" in x["row"] or x["rec"]["history"]["l10"]),
-                                    "pending_history": 0,
-                                    "history_at": doc.get("built_at")},
+                                    "with_history": with_history,
+                                    "pending_history": len(records)-with_history,
+                                    "history_at": doc.get("analysis_at", doc.get("built_at"))},
                        "platforms": {k: {"label": v, "kind": "pickem"} for k, v in remote.LABEL.items()}},
                       separators=(",", ":")).encode()
     _SNAP[sport] = {"body": body, "index": index, "props": props, "at": now, "built_at": built, "feeds": feeds,
@@ -460,6 +518,7 @@ def line_doc(srv, sport, book, rid):
                 context.append({"label":"ESPN scoring log","value":desc,"group":"Game log"})
             else:
                 desc = ("First goal of the game, excluding shootouts." if market=="first_goal_scorer"
+                        else "Faceoffs won in the NHL skater report, matched to the final box." if market=="faceoffs_won"
                         else "Goals and assists on the power play, excluding shootouts.")
                 context.append({"label":"NHL scoring log","value":desc,"group":"Game log"})
         if games and sport == "cod":
@@ -470,6 +529,8 @@ def line_doc(srv, sport, book, rid):
                 context.append({"label": "Combined kills", "value": "Both teammates played Maps 1 and 2 together.", "group": "Game log"})
             if metric=="kd_ratio":
                 context.append({"label": "K/D", "value": "Total kills divided by total deaths over the selected period.", "group": "Game log"})
+        if games and sport=="nhl" and row["offer"]["stat"]=="minutes":
+            context.append({"label":"Time on ice","value":"Decimal minutes from official NHL games. 0.25 minutes is 15 seconds.","group":"Game log"})
         if games and sport == "valorant" and row["research_log"].get("schedule_difference"):
             context.append({"label": "Start times differ", "value": "VLR and Underdog list different times. Player history only.", "group": "Game log"})
         if games:

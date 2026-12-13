@@ -2,7 +2,7 @@
 import hashlib
 import json
 import sqlite3
-from contextlib import closing
+from contextlib import ExitStack, closing, contextmanager, nullcontext
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -108,7 +108,22 @@ def append(path, rows, max_mb=512):
         return con.total_changes-before
 
 
-def history(path, sport, player, limit=200, *, as_of=None):
+@contextmanager
+def history_batch():
+    """Hold at most a main and split reader for one timed board build."""
+    with ExitStack() as handles:
+        opened = {}
+
+        def read(path, sport, player, limit=200, *, as_of=None):
+            path = Path(path)
+            if path not in opened and len(opened) < 2 and path.is_file():
+                opened[path] = handles.enter_context(source_archive.history_snapshot(path))
+            return history(path, sport, player, limit, as_of=as_of, _snapshot=opened.get(path))
+
+        yield read
+
+
+def history(path, sport, player, limit=200, *, as_of=None, _snapshot=None):
     """Latest correction per event/period, bounded; read-only requests do not create a DB."""
     if sport not in NEW_SPORTS or not player.startswith(sport+':'):
         raise ValueError('wrong sport/player')
@@ -126,7 +141,9 @@ def history(path, sport, player, limit=200, *, as_of=None):
     restriction = ' AND observed<=? AND start<?' if cutoff else ''
     params = (sport, player, cutoff, cutoff, limit) if cutoff else (sport, player, limit)
     # Live + archived segments (ns-src-archive-1); the SQL below is unchanged and ranks over the union.
-    with source_archive.view(path,'history','sport=? AND player=?',(sport,player)) as con:
+    view = (nullcontext(_snapshot) if _snapshot is not None else
+            source_archive.view(path,'history','sport=? AND player=?',(sport,player)))
+    with view as con:
         imported = con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='import_availability'").fetchone()
         availability = ('(SELECT i.imported_at FROM import_availability i WHERE i.revision=observations.revision)'
                         if imported else 'NULL')

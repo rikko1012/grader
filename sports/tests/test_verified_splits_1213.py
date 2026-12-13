@@ -191,13 +191,16 @@ def test_real_collector_cursor_transfer_and_idempotent_replay(tmp_path):
     class C:
         calls=0
         def get(self,url):
+            if "/skater/faceoffwins?" in url:
+                self.calls+=1
+                return json.dumps({"total":0,"data":[]})
             assert url.endswith("/score/2025-12-10")
             self.calls+=1
             return json.dumps({"currentDate":"2025-12-10","games":[g]})
     c=C()
     now=lambda:datetime.fromisoformat(ASOF)
     assert split_collect.batch(s,None,directory,client=c,clock=now)["new_rows"]==3
-    assert split_collect.batch(s,None,directory,client=c,clock=now)["new_rows"]==0 and c.calls==1
+    assert split_collect.batch(s,None,directory,client=c,clock=now)["new_rows"]==0 and c.calls==2
     assert (directory/s/"history.db").read_bytes()==primary
     def send(body=None,packet_id=None):
         assert handoff.decode(body)["version"]==2

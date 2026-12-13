@@ -71,8 +71,20 @@ def test_member_card_for_a_lettered_line_without_saved_games(monkeypatch):
     assert s['grade'] == 'A' and s['side'] == 'under' and s['stake_reason'] == 'Stake 0U · under 5 past games'
     assert recs[0]['history']['avg'] is None
     doc['forecasts'] = {}
+    # A still-current listing can remain visible, never as the old letter.
+    # Also preserve the original empty-board assertion under its rollback.
+    monkeypatch.setenv("EXPANSION_VIEW_ONLY", "1")
     status, body = wx._build(None, 'soccer')
-    assert json.loads(body)['records'] == []                           # no letter and no saved game: no empty card
+    pending = json.loads(body)
+    assert status == 200 and len(pending["records"]) == 1
+    rec = pending["records"][0]
+    assert rec["view_only"] and not rec["slip_ok"]
+    assert rec["scout"]["hold"]["short"] == "Updating"
+    assert all(rec["scout"].get(k) is None for k in ("grade", "projection", "side", "p_side", "p_over", "p_under"))
+    assert pending["coverage"]["pending_history"] == 1
+    monkeypatch.setenv("EXPANSION_VIEW_ONLY", "0")
+    status, body = wx._build(None, 'soccer')
+    assert status == 200 and json.loads(body)['records'] == []
 
 
 BANNED = ('walk-forward', 'for information', 'calibrat', 'not yet', 'unverified', 'may ', 'might', 'pending',

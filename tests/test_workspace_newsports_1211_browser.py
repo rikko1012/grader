@@ -477,3 +477,117 @@ def test_all_lines_board_with_no_forecast_and_model_estimate_rows(browser, env, 
         assert not page.errors, page.errors
     finally:
         c.close()
+
+
+def test_stalled_board_cannot_block_other_tabs_or_steal_selection(browser, env, ns, monkeypatch, tmp_path):
+    fixture_board(ns, monkeypatch, tmp_path)
+    c = context(browser, env, PHONE)
+    c.add_cookies([{"name": server.UI_NEXT_COOKIE, "value": "next", "url": env.url}])
+    page = c.new_page()
+    errors = []
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    try:
+        page.add_init_script("""{
+          const real=window.fetch;
+          window.fetch=async function(path,opts){
+            if(String(path).includes('/board?sport=valorant')&&!window.valReads){
+              window.valReads=1;
+              await new Promise(resolve=>window.releaseSlow=resolve);
+            }
+            return real.call(this,path,opts);
+          };
+        }""")
+        page.goto(env.url + "/#/board?sport=all", wait_until="domcontentloaded")
+        page.wait_for_function("!!window.releaseSlow", timeout=8000)
+        tab = page.locator('#hub-sports [data-id="wnba"]')
+        tab.wait_for(timeout=7000)
+        page.locator("#hub-table tr[data-record]").filter(has_text="Sam Reyes").first.wait_for(timeout=5000)
+        # Reserve the slot while an unknown board is late, without making
+        # an empty tab clickable. Ready tabs must stay usable immediately.
+        assert page.locator('#hub-sports [data-id="valorant"]').count() == 0
+        assert page.locator('#hub-sports button[data-reserving="valorant"]:disabled').count() == 1
+        tab.focus()
+        page.wait_for_timeout(130)
+        assert page.evaluate("document.activeElement?.dataset?.id") == "wnba"
+        tab.click()
+        page.locator("#hub-table tr[data-record]").filter(has_text="Jordan Avery").first.wait_for(timeout=5000)
+        page.evaluate("window.releaseSlow()")
+        page.locator('#hub-sports [data-id="valorant"]').wait_for(timeout=9500)
+        assert tab.get_attribute("aria-pressed") == "true"
+        assert "Kaito" not in page.locator("#hub-table").inner_text()
+        assert not errors
+    finally:
+        c.close()
+
+
+@pytest.mark.parametrize("result", ["malformed", "503", "wrongSport", "badRow"])
+def test_failed_refresh_recovers_without_erasing_fresh_lines(browser, env, ns, monkeypatch, tmp_path, result):
+    fixture_board(ns, monkeypatch, tmp_path)
+    c, page = open_board(browser, env, DESK, "wnba")
+    try:
+        requests = []
+        def flake(route):
+            requests.append(1)
+            if len(requests) > 1:
+                body = route.fetch(headers={"if-none-match": ""}).json()
+                for r in body["records"]:
+                    r["player"]["name"] = "Recovered " + r["player"]["name"]
+                return route.fulfill(json=body)
+            if result == "503":
+                return route.fulfill(status=503, json={"error": "board_unavailable"})
+            if result == "badRow":
+                body = route.fetch(headers={"if-none-match": ""}).json()
+                body["records"].insert(0, None)
+                return route.fulfill(json=body)
+            route.fulfill(json={"sport": "cod", "records": []} if result == "wrongSport" else {"bad": True})
+        page.route("**/api/upgrade/board?sport=wnba*", flake)
+        with page.expect_response("**/api/upgrade/board?sport=wnba*"):
+            page.locator('#hub-board-section [data-hub="refresh"]').first.evaluate("b=>b.click()")
+        page.wait_for_timeout(250)
+        table = page.locator("#hub-table")
+        assert "Sam Reyes" in table.inner_text() and "Jordan Avery" in table.inner_text()
+        table.locator("tr[data-record]").filter(has_text="Recovered Sam").first.wait_for(timeout=12000)
+        assert page.locator('#hub-sports [data-id="wnba"]').get_attribute("aria-pressed") == "true"
+        assert len(requests) == 2 and not page.errors
+    finally:
+        c.close()
+
+
+def test_late_inventory_restores_targeted_link(browser, env, ns, monkeypatch, tmp_path):
+    fixture_board(ns, monkeypatch, tmp_path)
+    c = context(browser, env, PHONE)
+    c.add_cookies([{"name": server.UI_NEXT_COOKIE, "value": "next", "url": env.url}])
+    page = c.new_page()
+    try:
+        def delayed(route):
+            me = route.fetch().json()
+            del me["sports"]["valorant"]
+            del me["features"]["new_sports"]["valorant"]
+            me["features"]["discovery_pending"] = True
+            route.fulfill(json=me)
+        page.route("**/api/upgrade/me", delayed, times=1)
+        page.goto(env.url + "/#/board?sport=valorant")
+        page.locator('#hub-sports [data-id="valorant"][aria-pressed=true]').wait_for(timeout=12000)
+        page.locator("#hub-table tr[data-record]").filter(has_text="Kaito").first.wait_for(timeout=5000)
+        assert "Sam Reyes" not in page.locator("#hub-table").inner_text()
+        assert "sport=valorant" in page.url
+    finally:
+        c.close()
+
+
+def test_failed_hint_keeps_recent_positive_inventory(browser, env, ns, monkeypatch, tmp_path):
+    fixture_board(ns, monkeypatch, tmp_path)
+    c, page = open_board(browser, env, DESK, "wnba")
+    try:
+        val = page.locator('#hub-sports [data-id="valorant"]')
+        val.wait_for(timeout=10000)
+        pattern = "**/api/upgrade/sport-lines?sport=valorant*"
+        page.route(pattern, lambda r: r.fulfill(status=503, json={"error": "board_unavailable"}))
+        with page.expect_response(pattern):
+            page.evaluate("() => {const now=Date.now; Date.now=()=>now()+62000; document.dispatchEvent(new Event('visibilitychange'))}")
+        page.wait_for_timeout(220)
+        val.click(timeout=4500)
+        page.locator("#hub-table tr[data-record]").filter(has_text="Kaito").first.wait_for(timeout=5000)
+        assert not page.errors
+    finally:
+        c.close()

@@ -56,6 +56,39 @@ def outcome(sport, report):
     return 'failed' if report.get('status') in ('retry_scheduled','lease_lost') else 'idle'
 
 
+class Gaps:
+    """A failure remains visible until the *same* missing NHL game returns
+    with player records. An idle or unrelated good batch cannot clear it."""
+    def __init__(self):
+        self.outstanding={}
+        self.recovered=0
+
+    def update(self, sport, report, state):
+        if sport!='nhl' or report.get('status')!='collected':
+            return
+        verified=set(map(str,report.get('verified_events', ())))
+        if verified:
+            remaining={}
+            for ids,count in self.outstanding.items():
+                left=ids-verified
+                if left:
+                    remaining[left]=remaining.get(left,0)+count
+                else:
+                    self.recovered+=count
+            self.outstanding=remaining
+        problems=report.get('errors') or []
+        # Reconcile a failed batch only when all its errors refer to an
+        # identified box. Multi-event failures remain red until all resolve.
+        if (state in ('failed','degraded') and problems and
+                all(isinstance(e,dict) and e.get('reason')=='completed_event_without_stats'
+                    and str(e.get('event','')).isdigit() for e in problems)):
+            ids=frozenset(str(e['event']) for e in problems)
+            self.outstanding[ids]=self.outstanding.get(ids,0)+1
+
+    def pending(self):
+        return sorted(set().union(*self.outstanding))
+
+
 def main():
     p=argparse.ArgumentParser()
     p.add_argument('--sport',choices=SPORTS,required=True)
@@ -71,6 +104,7 @@ def main():
         raise SystemExit('production database configuration is forbidden')
     root.mkdir(parents=True,exist_ok=True)
     end=time.monotonic()+a.minutes*60; successes=0;failures=0;reports=[];degraded=0;capacity_warned=False
+    gaps=Gaps()
     while time.monotonic()<end-25:
         capacity=storage_check(root)
         if capacity.get('capacity_warnings') and not capacity_warned:
@@ -104,10 +138,12 @@ def main():
         state=outcome(a.sport,report)
         successes+=int(state=='collected');failures+=int(state=='failed')
         degraded+=int(state=='degraded')
+        gaps.update(a.sport,report,state)
         summary={'sport':a.sport,'batches':successes,'failed_batches':failures,
                  'degraded_batches':degraded,'reports':reports,'production_changed':False,
                  'coverage_complete':False,'storage':capacity,
-                 'state':'attention' if failures or degraded else 'collecting'}
+                 'late_boxes_due':gaps.pending(),'recovered_batches':gaps.recovered,
+                 'state':'attention' if failures+degraded>gaps.recovered else 'collecting'}
         # The NBA/NFL collector persists its next relist time. Reopening it every
         # 30 seconds cannot advance history once every section is deferred.
         no_work_due = a.sport in ('nba','nfl') and state == 'idle' and report.get('budget') == 'left'
@@ -119,7 +155,9 @@ def main():
         if no_work_due:
             break
         time.sleep(min(30,max(0,end-time.monotonic())))
-    if failures or degraded:
+    if gaps.recovered:
+        print(json.dumps({'recovered_after_verified_box':gaps.recovered,'still_missing':gaps.pending()}),flush=True)
+    if failures+degraded>gaps.recovered:
         raise SystemExit('Collection had failed or incomplete batches; inspect preserved progress report')
 
 

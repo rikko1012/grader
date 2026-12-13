@@ -18,7 +18,7 @@ KEYS = {
     "cfb": {("full_game", "first_td_scorer"), ("full_game", "rush_rec_td")} |
            {(scope, stat) for scope in ("q1", "first_half") for stat in (
                "pass_yds", "pass_td", "rush_yds", "rush_td", "rec", "rec_yds", "rec_td")},
-    "nhl": {("full_game", "first_goal_scorer"), ("full_game", "power_play_points")},
+    "nhl": {("full_game", "faceoffs_won"), ("full_game", "first_goal_scorer"), ("full_game", "power_play_points")},
 }
 FIXED = {"nhl": ("goals","assists","pp_goals","minutes","points"),
          "cfb": ("pass_att","pass_cmp","pass_yds","pass_td","rush_att","rush_yds","rush_td","rec","rec_yds","rec_td")}
@@ -99,7 +99,35 @@ def games(sport, offer, proof, boxes, detail, at):
     return sorted(found.values(), key=lambda g:instant(g["start"]), reverse=True)
 
 
-def hockey(game, rows, at):
+def faceoffs(game, rows):
+    """Per-game NHL skater table. Require balanced wins and losses, per team."""
+    home,away=game["homeTeam"],game["awayTeam"]
+    teams={home["abbrev"]:home["id"],away["abbrev"]:away["id"]}
+    if len(teams)!=2 or len(set(teams.values()))!=2:
+        return {}
+    wins,losses,counts=Counter(),Counter(),{}
+    for r in rows:
+        if (r.get("gameId")!=game["id"] or r.get("gameDate")!=game["gameDate"]
+                or r.get("gamesPlayed")!=1 or not whole(r.get("playerId")) or r["playerId"]<=0
+                or (r.get("teamAbbrev"),r.get("opponentTeamAbbrev")) not in
+                ((home["abbrev"],away["abbrev"]),(away["abbrev"],home["abbrev"]))):
+            return {}
+        w,l,n=r.get("totalFaceoffWins"),r.get("totalFaceoffLosses"),r.get("totalFaceoffs")
+        if not all(whole(v) and v>=0 for v in (w,l,n)) or w+l!=n:
+            return {}
+        pid=str(r["playerId"])
+        if pid in counts:
+            return {}
+        tid=teams[r["teamAbbrev"]]
+        counts[pid]=(tid,w)
+        wins[tid]+=w
+        losses[teams[r["opponentTeamAbbrev"]]]+=l
+    if wins!=losses or not sum(wins.values()):
+        return {}
+    return {(tid,pid):n for pid,(tid,n) in counts.items()}
+
+
+def hockey(game, rows, at, report=()):
     """Power-play points require the scorer AND assists, excluding shootout attempts."""
     if game.get("gameState") not in ("FINAL","OFF"):
         return []
@@ -151,6 +179,7 @@ def hockey(game, rows, at):
     elif total!=final:
         return []
     out=[]
+    wins=faceoffs(game,report)
     for pid,b in _boxes(rows,"nhl",game["id"],game["startTimeUTC"],at):
         if b["context"].get("role")!="skater" or set(teams.values())!={b["team"],b["opponent"]}:
             continue
@@ -162,6 +191,8 @@ def hockey(game, rows, at):
                 stats.get("points")!=tally["goals"]+tally["assists"]):
             continue
         vals={"full_game:power_play_points":tally["power_play_points"]}
+        if key in wins:
+            vals["full_game:faceoffs_won"]=wins[key]
         if first is not None:
             vals["full_game:first_goal_scorer"]=int(key==first)
         out.append(_detail(b,vals,at))

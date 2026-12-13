@@ -515,6 +515,9 @@ def run(root, *, now=None, env=None, max_offers=MAX_OFFERS, max_settle=MAX_SETTL
                     # not stored. Codex 483799e4's cold-read accounting stays: the read's cost (key read + any load, now
                     # inside the forecast) is recorded as warm_seconds:<sport> and extends this sport's share.
                     before = pops.spent(sport)
+                    # Unlike the outer loop, this watchdog can stop a single
+                    # season scan before the scheduler kills the entire worker.
+                    pops.deadline = shadow_population.time.monotonic() + max(0, budget_s - elapsed[0])
                     pops.warm(sport)
                     try:
                         result = forecast.forecast_from_history(root, offer, proof, forecast_at=at_iso, title_id=title)
@@ -540,6 +543,12 @@ def run(root, *, now=None, env=None, max_offers=MAX_OFFERS, max_settle=MAX_SETTL
                     cap[f"{outcome}:{result['status']}"] += 1
                     by_sport[(sport, f"{outcome}:{result['status']}")] += 1
                     pending.append((key, qhash, result["status"]))
+                except shadow_population.ReadBudget:
+                    # Do not mark attempted or write a partial forecast. This
+                    # sport keeps its queue and the other rotations still run.
+                    cap["not_attempted_budget"] += 1
+                    by_sport[(sport, "not_attempted_budget")] += 1
+                    share_end = 0
                 except Exception as exc:                # noqa: BLE001 - one bad offer never stops the batch
                     fail(cap, "capture", exc, key)
                 if len(pending) >= 16:
@@ -637,12 +646,29 @@ def run(root, *, now=None, env=None, max_offers=MAX_OFFERS, max_settle=MAX_SETTL
                                           (at_iso,)).fetchone()
             report["queue_overdue"], report["queue_oldest_due"] = overdue, oldest
             report["queue_rows"] = led.execute("SELECT COUNT(*) FROM settle_queue").fetchone()[0]
-            with closing(sqlite3.connect(fpath.resolve().as_uri() + "?mode=ro", uri=True, timeout=5)) as con:
+            with closing(sqlite3.connect(fpath.resolve().as_uri() + "?mode=ro", uri=True, timeout=5)) as con, ExitStack() as handles:
+                writer = None
+                # Both sides and every market of a game use one as-of read.
+                # A new run must always see subsequent corrections.
+                games, kept_rows = {}, 0
+
+                def event_reader(path, game_sport, event_id, as_of):
+                    nonlocal kept_rows
+                    token = (path, game_sport, event_id, as_of)
+                    if token in games:
+                        return games[token]
+                    result = settle.event_rows(*token)
+                    while games and (kept_rows + len(result) > 1200 or len(games) >= 32):
+                        kept_rows -= len(games.pop(next(iter(games))))
+                    if len(result) <= 1200:
+                        games[token] = result
+                        kept_rows += len(result)
+                    return result
 
                 def settle_one(rowid, counter):
                     """Settle every offered side of forecast receipt `rowid` (payload live, else from its segment).
                     -> decided (None when the receipt has no offer snapshot)."""
-                    nonlocal settled
+                    nonlocal settled, writer
                     payload = receipt_archive.forecast_payload(fpath, rowid, con)
                     r = json.loads(payload) if payload else {}
                     offer = (r.get("shadow") or {}).get("offer")
@@ -652,10 +678,13 @@ def run(root, *, now=None, env=None, max_offers=MAX_OFFERS, max_settle=MAX_SETTL
                     settled += 1
                     decided = True
                     for side in sorted(offer["sides"]):
-                        receipt = settle.settle_from_history(root, offer, r.get("identity"), side, settled_at=at_iso)
+                        receipt = settle.settle_from_history(root, offer, r.get("identity"), side,
+                                                             settled_at=at_iso, event_reader=event_reader)
                         receipt["shadow"] = {"runner": RUNNER, "clock": clock_name,
                                              "forecast_inputs_hash": r.get("inputs_hash")}
-                        res = settle.record(spath, receipt)
+                        if writer is None:
+                            writer = handles.enter_context(closing(settle._connect(spath)))
+                        res = settle.record(spath, receipt, _connection=writer)
                         if receipt["status"] in settle.DECIDED and r.get("status") == "ok":
                             feedback.append(({k: r.get(k) for k in ("sport", "platform", "market", "period",
                                 "version", "artifact_sha256", "identity", "quote", "inputs_hash", "id")},
@@ -671,7 +700,7 @@ def run(root, *, now=None, env=None, max_offers=MAX_OFFERS, max_settle=MAX_SETTL
                     if halt:
                         stl[f"not_attempted_{halt}"] += 1
                         continue
-                    if full("settlements"):
+                    if full("settlements", writer):
                         stl["archive_required"] += 1
                         continue
                     try:

@@ -58,7 +58,7 @@ jobs:
         with:
           # Pinned collector includes explicit TBD handling and strict sender exit (any state but
           # caught_up fails) + delivery-auto-1211. Same pin as the backfill.
-          ref: 468549448f13b57737e1fef31607b941cc9f5534
+          ref: 0d2a3cea4455a735b97796eaf4754fbd0097aa00
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -131,10 +131,10 @@ jobs:
         run: |
           python - <<'PYCODE'
           import os, json, pathlib
-          from scripts.upload_sport_history import upload
+          from scripts.upload_sport_history import upload_all
           cursor = pathlib.Path(os.environ['SPORTS_DATA_DIR'], 'new_sports', os.environ['SPORT'], 'handoff-cursor.json')
           before = json.loads(cursor.read_text()).get('rowid') if cursor.exists() else 0
-          result = upload(os.environ['SPORTS_DATA_DIR'], os.environ['SPORT'], seconds=2700)
+          result = upload_all(os.environ['SPORTS_DATA_DIR'], os.environ['SPORT'], seconds=2700)
           print(json.dumps(result))
           with open(os.environ['GITHUB_OUTPUT'], 'a') as out:
               out.write(f"state={result['state']}\n")

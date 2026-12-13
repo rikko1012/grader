@@ -1632,14 +1632,14 @@ def get_me(h, srv, q, member, scratch, name):
     import workspace_market_edge
     expansion = [s for s in ('soccer', 'tennis') if os.getenv(f'SCOUT_{s.upper()}_ENABLED') == '1']
     sports, new = access(h, srv, q), {}
+    discovery_pending = False
     if _new_on():
         # ns-member-1: a switched-on new sport is listed (tab + label) only while its snapshot is current and not empty - never an
         # empty tab. One shared read per sport per 20 s (single flight); a missing / stale snapshot drops the tab, as a failed read.
         import workspace_newsports as wn
+        listed, discovery_pending = wn.inventory(srv, [s for s in _new_on() if sports.get(s)])
         for s in _new_on():
-            if sports.get(s):
-                wn.snapshot(srv, s)
-            if sports.get(s) and wn.visible(s):
+            if sports.get(s) and s in listed:
                 new[s] = wn.LABEL[s]
             else:
                 sports.pop(s, None)
@@ -1648,6 +1648,7 @@ def get_me(h, srv, q, member, scratch, name):
                         "features": {"workspace_v2": os.environ.get("SCOUT_WORKSPACE_V2") == "1",
                                      **({'expansion_sports': expansion} if expansion else {}),
                                      **({'new_sports': new} if new else {}),
+                                     **({'discovery_pending': True} if discovery_pending else {}),
                                      **({'sport_discovery': True} if sports.get('nba') and _new_on() else {}),
                                      "public_record": os.environ.get('SCOUT_PUBLIC_RECORD') == '1',
                                      **({"reviews": True} if _reviews_page_on() else {}),
@@ -1954,7 +1955,8 @@ def get_sport_lines(h, srv, q, member, scratch, name):
         return h.send(503, {"error": "board_unavailable"})
     books = set()
     now = time.time()
-    for (book, _), item in snap["index"].items():
+    from itertools import chain
+    for (book, _), item in chain(snap["index"].items(), snap.get("pending_cards", {}).items()):
         if book in books or (snap.get("feeds") or {}).get(book, {}).get("state", "ok") != "ok":
             continue
         try:
@@ -2022,8 +2024,12 @@ def _line_for(srv, sport, book, rid):
     else:
         mod = _adapter(sport)
         snap = mod.snapshot(srv, sport)
-        if snap is None or (book, rid) not in snap["index"]:
+        if snap is None or ((book, rid) not in snap["index"] and (book, rid) not in snap.get("pending_cards", {})):
             return None
+        if sport in NEW_SPORTS or sport in ("soccer","tennis"):
+            # A retained provider id may already be a different number or have
+            # changed forecast status during the cache lifetime of its card.
+            state = (snap.get("at"),)
         if hasattr(mod, "line_state"):
             # lw-1209 (NFL / NBA): the card key carries the record's revision, hold / withheld mark and the prop's withheld
             # lines, and the doc is built from that same snapshot - a held line never gets a ladder cached while it was unheld

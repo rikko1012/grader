@@ -675,3 +675,30 @@ def test_web_accepts_sports_snapshot_limits_and_labels_exact_scope():
     assert wn.MAX_ROWS == member.MAX_ROWS == workspace_sports.MAX_RECORDS
     assert member.MAX_BYTES < workspace_sports.RESP_MAX
     assert wn.period_label("maps1_3") == "Maps 1-3"
+
+
+def test_fast_inventory_is_bounded_single_flight_and_recovers(monkeypatch):
+    import threading
+    import workspace_newsports as wn
+    blocked = threading.Event()
+    slow_started = threading.Event()
+    calls = []
+    def simulated(srv, sport):
+        calls.append(sport)
+        if sport == "cod":
+            slow_started.set()
+            assert blocked.wait(6)
+        return {"rows": 2}
+    monkeypatch.setattr(wn, "_SNAP", {})
+    monkeypatch.setattr(wn, "_INVENTORY", {})
+    monkeypatch.setattr(wn, "enabled", lambda: {"wnba", "cod"})
+    monkeypatch.setattr(wn, "snapshot", simulated)
+    monkeypatch.setattr(wn, "visible", lambda s: True)
+    try:
+        assert wn.inventory(None, ["cod", "wnba", "mlb"], .35) == ({"wnba"}, True)
+        assert slow_started.is_set()
+        assert wn.inventory(None, ["cod"], 0) == (set(), True)
+        assert calls.count("cod") == 1 and "mlb" not in calls
+    finally:
+        blocked.set()
+    assert wn.inventory(None, ["cod", "wnba"], 2) == ({"cod", "wnba"}, False)

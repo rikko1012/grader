@@ -141,3 +141,19 @@ def test_combo_counts_only_shared_maps_and_refuses_incomplete_or_future_evidence
         row[k] = old
     prior["q"][0]["context"]["map_id"] = 500
     assert not card("maps1_2", "combo_kills")
+
+
+def test_earliest_map_lock_survives_missing_game_logs(tmp_path, monkeypatch):
+    from sports.new_sports import member_research as logs, cod_maps
+    books, events, players = slate()
+    monkeypatch.setattr(logs.discover, "load", lambda *a:(events,players))
+    monkeypatch.setattr(logs.store, "history", lambda *a, **kw: [])
+    monkeypatch.setattr(cod_maps, "supplement", lambda *a:players)
+    (tmp_path / "history.db").touch()
+    rows = [dict(offer=dict(o, line=5.5), quote={"expires_at":LATE}) for o in books]
+    # Even a market with no history adapter shares the verified game lock.
+    rows.append(dict(offer=dict(books[-1], stat="other", line=2.5), quote={"expires_at":LATE}))
+    assert logs.attach(tmp_path, "cod", rows, AT, 1000000, 2.5) == 0
+    assert all("source_lock" not in r for r in rows[:8])
+    assert all(r.get("source_lock")==EARLY and r["quote"]["expires_at"]==EARLY for r in rows[8:])
+    assert all("forecast" not in r and "research_log" not in r for r in rows)

@@ -4,6 +4,9 @@ python -m sports.new_sports.collect --sport nhl --date 2026-12-10 --root PATH
 At most 1 index + 8 detail requests (+ 1 NHL starter report), rate limited.
 """
 import argparse
+import os
+import sqlite3
+from contextlib import closing
 import json
 import time
 from datetime import date,datetime,timezone
@@ -31,12 +34,34 @@ class Client:
     def __init__(self, budget=9):
         self.remaining=budget
         self.last=0
+        # Keep the CLI ceiling (9 requests, or 10 with the NHL starter
+        # report). Only the smaller GitHub batches can use a spare slot.
+        self.retry_slot=(budget<9 and os.environ.get("GITHUB_ACTIONS")=="true"
+                         and os.environ.get("SCOUT_HISTORY_RECOVERY","1")!="0")
 
     def get(self,url):
         import requests
         if self.remaining<=0:
             raise RuntimeError('request budget exhausted')
         self.remaining-=1
+        try:
+            return self._read(url)
+        except (requests.Timeout,requests.exceptions.ChunkedEncodingError,requests.HTTPError,
+                requests.ConnectionError) as exc:
+            response=getattr(exc,'response',None)
+            code=getattr(response,'status_code',None)
+            if (not self.retry_slot or isinstance(exc,requests.exceptions.SSLError)
+                    or (isinstance(exc,requests.HTTPError) and code not in (408,500,502,503,504))
+                    or (response is not None and response.headers.get('Retry-After'))):
+                raise
+            self.retry_slot=False
+            time.sleep(3)
+            # No change of source, request or identity. Any second failure
+            # goes to the durable queue with its normal cooldown.
+            return self._read(url)
+
+    def _read(self,url):
+        import requests
         time.sleep(max(0,1.0-(time.monotonic()-self.last)))
         self.last=time.monotonic()
         with requests.get(url,timeout=(5,20),stream=True,headers={'User-Agent':'PropGrader research collector/1.0'}) as r:
@@ -143,7 +168,11 @@ def collect(sport, day, root, max_details=8, client=None, *, target_list=None, c
             at=datetime.now(timezone.utc).isoformat()
             if sport in ESPN:rows=history.espn_box(json.loads(raw),sport,at)
             elif sport=='mlb':rows=history.mlb_box(json.loads(raw),event['gamePk'],event['gameDate'],at,completed=True)
-            elif sport=='nhl':rows=history.nhl_box(json.loads(raw),at)
+            elif sport=='nhl':
+                data=json.loads(raw)
+                if 'id' in data and str(data['id'])!=str(event['id']):
+                    raise ValueError('NHL box does not match the scheduled game')
+                rows=history.nhl_box(data,at)
             elif sport=='valorant':rows=history.vlr_match(raw,str(event['id']),at)
             else:
                 rows=history.cod_match(raw,at)
@@ -157,6 +186,8 @@ def collect(sport, day, root, max_details=8, client=None, *, target_list=None, c
                 newest=max(newest or start,start)
             source_event=event.get('id',event.get('gamePk'))
             store.coverage(path,source_event,at,len(rows))
+            if rows and sport=='nhl' and all(r.get('event_id')=='nhl:nhl:'+str(source_event) for r in rows):
+                report.setdefault('verified_events',[]).append(str(source_event))
             if not rows:
                 # Forfeits and low-tier matches sometimes have no player box score.
                 # Record the gap and continue; one missing match must not starve an
@@ -173,6 +204,23 @@ def collect(sport, day, root, max_details=8, client=None, *, target_list=None, c
     report['cycle_complete']=not todo or offset+report['fetched']+report.get('unavailable',0)>=len(todo)
     report['newest_start']=newest
     return report
+
+
+def hockey_gaps(root, now, limit=4):
+    """Retry only game IDs that the NHL itself listed as final. Empty player
+    tables often trail a final score. Never fabricate a result or erase a box."""
+    path=Path(root)/'nhl'/'history.db'
+    if not path.is_file():
+        return []
+    with closing(sqlite3.connect(path.resolve().as_uri()+'?mode=ro',uri=True,timeout=1)) as db:
+        if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='coverage'").fetchone():
+            return []
+        rows=db.execute("""SELECT source_event FROM coverage
+            WHERE problem='completed_event_without_stats' AND player_rows=0
+            AND checked_at<=? AND length(source_event)=10 AND source_event NOT GLOB '*[^0-9]*'
+            ORDER BY checked_at,source_event LIMIT ?""",
+            (datetime.fromtimestamp(now-180,timezone.utc).isoformat(),max(1,min(4,limit)))).fetchall()
+    return [('https://api-web.nhle.com/v1/gamecenter/'+eid+'/boxscore',{'id':eid}) for (eid,) in rows]
 
 
 def main():

@@ -75,13 +75,18 @@ def _vlr_research(o, events, players, as_of):
 
 def attach(directory, sport, rows, as_of, room, seconds):
     """Attach matchups for all rows and game logs for rows without forecasts. Never displace an offer or make a pick."""
+    with store.history_batch() as history:
+        return _attach(directory, sport, rows, as_of, room, seconds, history)
+
+
+def _attach(directory, sport, rows, as_of, room, seconds, history):
     from . import splits
     path = directory / "history.db"
     split_db = directory / "splits" / "history.db"
     split_ready = sport in splits.KEYS and split_db.is_file()
     if room <= 0 or seconds <= 0 or not path.exists():
         return 0
-    end = time.monotonic() + min(seconds, 2.5)
+    end = time.monotonic() + min(seconds, 7.0)
     events, players = discover.load(directory, as_of)
     if not events or not players:
         return 0
@@ -92,6 +97,20 @@ def attach(directory, sport, rows, as_of, room, seconds):
         all_offers = [r["offer"] for r in rows]
         players = supplement(directory, events, players, all_offers, as_of)
         swaps = cod_slots.paired(all_offers, events, players, as_of)
+    # Keep event locks independently of optional history, forecast and map
+    # data. A sparse log, exhausted space or a different market on the same
+    # game must not allow play after an earlier verified start.
+    locks = {}
+    for row in rows:
+        o = row["offer"]
+        lock = row.get("source_lock")
+        if sport == "cod":
+            paired = swaps.get(cod_slots.person(o))
+            if paired and identity.instant(paired["source_start"]) < identity.instant(o["start"]):
+                lock = min(lock or paired["source_start"], paired["source_start"], key=identity.instant)
+        if lock:
+            k = (o["platform"], o["event_id"])
+            locks[k] = min(locks.get(k, lock), lock, key=identity.instant)
     titles = {e["id"]: (e.get("context") or {}).get("title_id") for e in events}
     tags = _history_tags(events)
     memo = {}
@@ -101,27 +120,33 @@ def attach(directory, sport, rows, as_of, room, seconds):
     def split_games(pid):
         import sqlite3
         try:
-            return store.history(split_db, sport, pid, 40, as_of=as_of)
+            return history(split_db, sport, pid, 40, as_of=as_of)
         except (sqlite3.Error, ValueError, OSError):
             # A busy auxiliary store must not prevent regular markets loading.
             return []
 
     @lru_cache(maxsize=96 if split_ready else 24)
     def prior_games(pid):
-        return store.history(path, sport, pid, 120 if sport in ("cod", "valorant") else 40, as_of=as_of)
+        return history(path, sport, pid, 120 if sport in ("cod", "valorant") else 40, as_of=as_of)
 
     @lru_cache(maxsize=8)
     def map_mix(eid):
         from .cod_maps import predict
         return predict(next(e for e in events if e["id"] == eid), players, prior_games, as_of)
 
-    for row in sorted(rows, key=lambda x: "forecast" in x):
+    # Keep sibling markets adjacent so a busy slate cannot evict a player's
+    # full game log only to read it again for the next market. No pricing order changes.
+    def priority(row):
+        o = row["offer"]
+        return "forecast" in row, str(o.get("event_id")), str(o.get("player_id"))
+    for row in sorted(rows, key=priority):
         if time.monotonic() >= end or room < 200:
             break
         o = row["offer"]
         extra = sport=="cod" and o.get("stat") in ("combo_kills","kd_ratio")
         detail = split_ready and splits.supported(sport,o) and "forecast" not in row
-        if not detail and not extra and o.get("stat") not in research.MARKETS.get(sport, {}):
+        if (not detail and not extra and o.get("stat") not in research.MARKETS.get(sport, {})
+                and o.get("stat") not in research.LOG_ONLY.get(sport, {})):
             continue
         try:
             maps = None if detail else (tuple(range(1,10)) if extra and o["scope"]=="series" else settle.positions(o["scope"]))
@@ -146,6 +171,10 @@ def attach(directory, sport, rows, as_of, room, seconds):
                 continue
             if sport == "cod" and not titles.get(eid):
                 continue
+            if shift and identity.instant(proof["source_start"]) < identity.instant(o["start"]):
+                k = (o["platform"], o["event_id"])
+                stamp = proof["source_start"]
+                locks[k] = min(locks.get(k, stamp), stamp, key=identity.instant)
             if detail:
                 card = {"games":splits.games(sport,o,proof,prior_games(pid),split_games(pid),as_of)}
             elif extra:
@@ -191,14 +220,18 @@ def attach(directory, sport, rows, as_of, room, seconds):
                 record["schedule_difference"] = proof["source_start"]
             needed = len(json.dumps(record, ensure_ascii=True, allow_nan=False).encode()) + (140 if shift else 40)
             if needed <= room:
-                if shift and identity.instant(proof["source_start"]) < identity.instant(o["start"]):
-                    row["source_lock"] = proof["source_start"]
-                    q = row["quote"]
-                    if identity.instant(q["expires_at"]) > identity.instant(row["source_lock"]):
-                        q["expires_at"] = row["source_lock"]
                 row["research_log"] = record
                 room -= needed
                 attached += 1
         except (KeyError, ValueError, TypeError):
             continue
+    if locks:
+        for row in rows:
+            o = row["offer"]
+            lock = locks.get((o.get("platform"), o.get("event_id")))
+            if lock and identity.instant(lock) < identity.instant(o["start"]):
+                row["source_lock"] = lock
+                info = row.get("join") or row.get("quote")
+                if info and info.get("expires_at") and identity.instant(info["expires_at"]) > identity.instant(lock):
+                    info["expires_at"] = lock
     return attached
