@@ -50,6 +50,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import dota_capture as cap
+import dota_offer_trace as trace
 
 CAPTURE_EVERY = 60          # s: check for a new saved PrizePicks board (the web reader saves one every 2 min)
 UD_EVERY = 300              # s: one Underdog read (dota_underdog.REFRESH)
@@ -684,6 +685,7 @@ def run_pass(read_maps_fn=None, read_fixtures_fn=None, now_fn=None, read_lh_fn=N
         st['rss_mb'], st['peak_rss_mb'] = rss_mb()
         st['finished_at'] = now_iso()
         st['ok_at'] = pass_ok_at(st, _read_json(cap.journal_dir() / 'pass_status.json'))
+        trace.finish(st, cap.journal_dir(), _write_json)
         st = json.loads(json.dumps(st, default=lambda x: dict(x) if isinstance(x, Counter) else str(x)))
         _write_json(cap.journal_dir() / 'pass_status.json', st)
         return st
@@ -833,6 +835,7 @@ def _run_pass(st, read_maps_fn, read_fixtures_fn, now_fn, read_lh_fn=None):
                 due = False                     # retried after the backoff, not every pass
                 st['fit_backoff'] = {'failures': fs.get('failures'), 'reason': fs.get('reason'), 'wait_s': wait}
         listed, now = _listed(st, now_fn)
+        trace.begin(st, listed)
         if not listed and not due:
             st['idle'] = True                   # nothing listed and no fit due: the maps are not even loaded
             return
@@ -883,13 +886,16 @@ def _run_pass(st, read_maps_fn, read_fixtures_fn, now_fn, read_lh_fn=None):
         for s in listed:
             if s.get('variant', 'standard') != 'standard':
                 st['excluded']['adjusted_line_not_forecast'] += 1
+                trace.mark(st, s, 'not_supported', 'adjusted_line')
                 continue
             if not stat_supported(s['stat']):
                 st['excluded']['unsupported_stat'] += 1
+                trace.mark(st, s, 'not_supported', 'unsupported_stat')
                 continue
             r = resolved.get(s['state_id']) or {'status': 'unmatched', 'reason': 'not_resolved'}
             if r['status'] != 'matched':
                 st['excluded'][f"identity_{r['status']}"] += 1
+                trace.mark(st, s, 'identity_mismatch', r.get('reason'))
                 _withdraw(st, fcon, s, f"identity_{r['status']}")
                 continue
             fixture = r['fixture']
@@ -898,19 +904,23 @@ def _run_pass(st, read_maps_fn, read_fixtures_fn, now_fn, read_lh_fn=None):
             if not (made < _ts(s['start_utc']) and made < _ts(fixture['started_at'])
                     and (fixture.get('series_started_at') is None or made < _ts(fixture['series_started_at']))):
                 st['excluded']['started'] += 1
+                trace.mark(st, s, 'started', 'clock_closed')
                 continue
             try:
                 forecast = project(to_record(s, r), to_fixture(fixture), history, bundle, made_at)
                 prov = provenance(forecast, s, r, fixture, maps_by_id, maps_read_at, fixtures_read_at, bundle, made_at)
                 if not prov['all_inputs_before_made_at']:
                     st['excluded']['input_after_made_at'] += 1
+                    trace.mark(st, s, 'model_refusal', 'future_input')
                     _withdraw(st, fcon, s, 'input_after_made_at')
                     continue
                 doc = compact(forecast, s, r, fixture, prov, bundle, slim)
                 if datetime.now(timezone.utc) >= _ts(s['start_utc']) and now_fn is None:
                     st['excluded']['started'] += 1
+                    trace.mark(st, s, 'started', 'clock_closed')
                     continue
                 out = write_forecast(fcon, doc, now)
+                trace.mark(st, s, 'ready', out)
                 if out == 'written':
                     st['written'] += 1
                     trials.append(_opponent_record(doc, fixture))
@@ -922,9 +932,11 @@ def _run_pass(st, read_maps_fn, read_fixtures_fn, now_fn, read_lh_fn=None):
                     st['skipped'][out] += 1
             except ValueError as e:
                 st['excluded']['engine:' + str(e)[:60]] += 1
+                trace.mark(st, s, 'model_refusal', 'engine')
                 _withdraw(st, fcon, s, 'engine')
             except Exception as e:          # one offer's failure never stops the others (counted by type)
                 st['errors']['offer:' + type(e).__name__] += 1
+                trace.mark(st, s, 'worker_error', 'offer_processing')
                 st['last_offer_error'] = cap.safe_error(e)
                 _withdraw(st, fcon, s, 'error')
         _feedback(st, fcon, maps, trials, now_fn)

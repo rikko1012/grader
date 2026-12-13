@@ -144,6 +144,7 @@ def _apply_estimates(rows):
     stake or a slip leg. -> True while the first load runs."""
     import dota_estimates
     _TL.cold = False
+    _TL.trace_conflicts = set()
     if not dota_estimates.show_enabled():
         return False
     index, loading = dota_estimates.current()
@@ -156,6 +157,7 @@ def _apply_estimates(rows):
             continue
         if dota_estimates.identity_conflict(est, r['player'].get('source_id')):
             dota_estimates.count_conflict()
+            _TL.trace_conflicts.add((r['offer']['platform'], r['offer']['offer_id']))
             continue
         r['dota_estimate'] = dota_estimates.board_block(est)
         if est.get('letter'):
@@ -330,6 +332,8 @@ def _build():
         snap['warming'] = {k: snap['index'].pop(k) for k in held if k in snap['index']}
     if _pest():
         snap['estimates'] = dict(_pest())      # complete before it is published: a card never sees a record without its estimate
+    if getattr(_TL, 'trace_conflicts', None):
+        snap['conflicts'] = frozenset(_TL.trace_conflicts)
     _SNAP = snap
     return 200, body
 
@@ -512,6 +516,8 @@ def _build_both():
         snap['warming'] = {k: snap['index'].pop(k) for k in held if k in snap['index']}
     if _pest():
         snap['estimates'] = dict(_pest())      # complete before it is published: a card never sees a record without its estimate
+    if getattr(_TL, 'trace_conflicts', None):
+        snap['conflicts'] = frozenset(_TL.trace_conflicts)
     _SNAP = snap
     return 200, body
 

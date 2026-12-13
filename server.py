@@ -6116,6 +6116,9 @@ class Handler(BaseHTTPRequestHandler):
                 import dota_cal_run
                 return self.send(200, {"run": dota_cal_run.status(), "saved": dota_cal_run.saved()},
                                  headers={"Cache-Control": "no-store"})
+            if u.path == "/admin/dota/offer-trace.json" and self.authed(q.get("token")):
+                import dota_offer_trace
+                return self.send(200, dota_offer_trace.admin(), headers={"Cache-Control": "no-store"})
             if u.path == "/admin/dota/capture.json" and self.authed(q.get("token")):
                 # owner tools: Dota line capture / forecast worker health (counts and timings only; never on member pages)
                 return self.send(200, __import__("dota_forecast_worker").admin_status(), headers={"Cache-Control": "no-store"})

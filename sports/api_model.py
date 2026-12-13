@@ -116,6 +116,9 @@ def admin_model(req):
     if rest == "period-evidence":
         from .new_sports import period_evidence
         return period_evidence.admin(req, config.DATA_DIR)
+    if rest == "opportunity-evidence":
+        from . import opportunity_evidence
+        return opportunity_evidence.admin(req, config.DATA_DIR)
     if rest == "paired-evidence":
         from . import paired_evidence
         return paired_evidence.admin(req, config.DATA_DIR)
