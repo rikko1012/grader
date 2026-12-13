@@ -113,6 +113,21 @@ def admin_model(req):
     if rest == "paired-evidence":
         from . import paired_evidence
         return paired_evidence.admin(req, config.DATA_DIR)
+    if rest == "grading-quality":
+        if req.role != "admin":
+            return 403, {"error":"admin_only"}
+        from forecast_feedback.quality import response
+        source = (req.query or {}).get("sport")
+        if source in ("soccer", "tennis"):
+            from .expansion_board import root
+            folder = root(source)
+        elif source in ("nba", "nfl"):
+            folder = config.DATA_DIR / "model"
+        elif source == "new":
+            folder = config.DATA_DIR / "new_sports"
+        else:
+            return 400, {"error":"unknown_sport"}
+        return response(folder, source, req.query)
     if rest == "grading-runtime":
         if req.role != "admin":
             return 403, {"error":"admin_only"}

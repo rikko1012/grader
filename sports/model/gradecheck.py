@@ -192,6 +192,7 @@ def _attach_store(scon, rows, meta):
                 o = None
             if o is not None and getattr(o, "KIND", None) == "offer":
                 r["variant"] = capabilities.variant_of(o)
+                r["offer_scope"] = getattr(o, "scope", None)
                 r["promo"] = bool(o.promotional)
                 n_off += 1
         ev = r.get("event")
@@ -708,7 +709,21 @@ def cal_mi_compact(lcon, icon, league):
 
 
 # ================================================================================================ entry point
-def run(learning, inputs=None, store_path=None, history=None, games=None, league=None, days=None, now=None):
+def _daily_receipts(rows, lg, root):
+    snaps = _as_shown_snaps(rows)
+    count = apply_as_shown(rows, snaps)
+    if root is not None:
+        try:
+            from forecast_feedback import quality, quality_sources
+            at = datetime.now(timezone.utc).timestamp()
+            quality.write(root, lg, lambda: quality_sources.football_basketball(rows, snaps, at), now=at)
+        except Exception:
+            pass
+    return count
+
+
+def run(learning, inputs=None, store_path=None, history=None, games=None, league=None, days=None, now=None,
+        quality_root=None):
     lcon = _ro(learning)
     if lcon is None:
         return {"version": VERSION, "register": REGISTER, "error": f"learning.db not found: {learning}"}
@@ -743,7 +758,7 @@ def run(learning, inputs=None, store_path=None, history=None, games=None, league
             if pc_info.get("letters") is not None:      # A10: pc-1 prints the chance -> score the pc-1 chance
                 cal_q, cal_info = pc_q, {"pc1": pc_info}
                 score_rows(rows, cal_q, label="pc-1")
-                meta["as_shown_rows"] = apply_as_shown(rows, _as_shown_snaps(rows))
+                meta["as_shown_rows"] = _daily_receipts(rows, lg, quality_root)
             else:
                 cal_q, cal_info = cal_walk_q(rows, lg)
                 labels = None
@@ -753,7 +768,7 @@ def run(learning, inputs=None, store_path=None, history=None, games=None, league
                         cal_q = dict(cal_q, **a_q)
                         labels = {f: "ac-2" for f in a_q}
                 score_rows(rows, cal_q, labels=labels, cf1=cal_info)
-                meta["as_shown_rows"] = apply_as_shown(rows, _as_shown_snaps(rows))
+                meta["as_shown_rows"] = _daily_receipts(rows, lg, quality_root)
             cal_info["walk_forward_a8a"] = cal_mi_compact(lcon, icon, lg)
             rep = league_report(rows, lg, cal_info)
             rep["meta"] = meta

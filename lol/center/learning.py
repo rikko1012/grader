@@ -135,6 +135,15 @@ def dashboard(con):
                                                    "WHERE forecast_at < series_start)").fetchone()[0],
               "distinct_matches": con.execute("SELECT COUNT(DISTINCT sid) FROM lol_forecasts WHERE forecast_at < series_start").fetchone()[0],
               "graded_offered_props": graded, "graded_matches": len(series), "graded_distinct_player_props": len(player_props)}
+    try:
+        from pathlib import Path
+        db = con.execute("PRAGMA database_list").fetchone()
+        # Only the worker's on-disk database. Tests and offline replays do not write production.
+        if db and db[2] and Path(db[2]).resolve() == store.db_path().resolve():
+            from forecast_feedback import quality, quality_sources
+            quality.write(store.db_path().parent, "lol", lambda: quality_sources.league(rows, shown))
+    except Exception:
+        pass
     from gradecore.calendar import daily_record
     return {"at": store.now_iso(), 'calendar':daily_record(calendar_rows,store.now_iso(),'Series start date · US Central','America/Chicago'), "settled_by_status": dict(status), "counts": counts, "metrics": out,
             "one_sided_lines": {"rule": "os-1", "settled_by_status": dict(one_sided_status),
