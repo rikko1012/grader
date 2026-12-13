@@ -24,35 +24,24 @@
 
   function $(id) { return document.getElementById(id); }
 
-  /* ---------------------------------------------------------------- the hub's own board records (teed, never re-fetched)
-     The hub's /api/upgrade/board answers are cloned as they arrive (the hub reads the original untouched) and kept by the row key the
-     hub itself uses (tr[data-record] = sport|platform|offer_id). They give each row its stake and the band's game count: nothing is
-     worked out that the record does not say. */
-  var RECS = {};
+  /* Stake, slips and Lines differ all follow the records accepted by loadBoard.
+     No network hook, duplicate body decode, or old response racing a new price. */
+  var RECS = Object.create(null), batches = new Map();
   var recKey = function (r) { return [r.sport, r.offer.platform, r.offer.offer_id].join('|'); };
-  var nativeFetch = window.fetch;
-  if (typeof nativeFetch === 'function') {
-    window.fetch = function (input, init) {
-      var pr = nativeFetch.apply(this, arguments);
-      try {
-        var u = typeof input === 'string' ? input : (input && input.url) || '';
-        var m = (init && init.method) || (input && typeof input === 'object' && input.method) || 'GET';
-        if (/\/api\/upgrade\/board(\?|$)/.test(u) && String(m).toUpperCase() === 'GET') {
-          pr.then(function (r) {
-            if (!r || r.status !== 200) return;
-            var sp = (/[?&]sport=([a-z0-9]+)/.exec(u) || [0, 'cs2'])[1];
-            r.clone().json().then(function (d) {
-              Object.keys(RECS).forEach(function (k) { if (k.indexOf(sp + '|') === 0) delete RECS[k]; });   /* this sport's board, replaced whole */
-              ((d && d.records) || []).forEach(function (x) { if (x && x.offer && x.scout) RECS[recKey(x)] = x; });
-              soon();
-              try { document.dispatchEvent(new CustomEvent('scout-v3-recs')); } catch (e) { /* old browser: legs keep their read */ }
-            }, function () { /* not JSON: the hub handles it */ });
-          }, function () { /* the hub sees its own failure */ });
-        }
-      } catch (e) { /* never in the hub's way */ }
-      return pr;
-    };
-  }
+  V.acceptBoard = function (sport, records) {
+    var prior = batches.get(sport);
+    if (prior === records) return;
+    if (prior) prior.forEach(function (row) { delete RECS[recKey(row)]; });
+    batches.set(sport, records);
+    if (records) records.forEach(function (row) { RECS[recKey(row)] = row; });
+    soon();
+    document.dispatchEvent(new CustomEvent('scout-v3-recs'));
+  };
+  V.rowRecord = function (tr) {
+    var r = RECS[tr.getAttribute('data-record')], rev = tr.getAttribute('data-offer-rev');
+    return !r || (rev && rev !== String(r.offer.revision)) ? null : r;
+  };
+
   /* the row's stake, as the card's decision strip states it (upgrade-hub.js decisionHtml): Grader's side, a number of units, on a line
      the app offers on both sides with Grader's side offered, not a view-only book. A sports line with a side but no published letter
      ("No grade yet") reads as the sub-threshold rule the other sports use: Lean Over / Lean Under, Stake 0U. */
@@ -74,8 +63,13 @@
   V.stakeOf = stakeOf;
   V.leanOnly = leanOnly;
   function paintStake(tr) {
-    var r = RECS[tr.getAttribute('data-record')], g = tr.querySelector('.h-scout-grade');
-    if (!r || !g) return;
+    var r = V.rowRecord(tr), g = tr.querySelector('.h-scout-grade');
+    if (!g) return;
+    if (!r) {
+      var old = g.querySelector('.sc-stake');
+      if (old) old.remove();
+      return;
+    }
     var st = stakeOf(r, tr), have = g.querySelector('.sc-stake');
     /* the soccer / tennis models publish the word "Lean" as their grade: the row spells the side out, as everywhere else
        ("Lean Over" / "Lean Under"). Wording only: the record's grade is untouched */
@@ -470,6 +464,7 @@
   }
   function soon() { if (!queued) queued = requestAnimationFrame(run); }
 
+  document.dispatchEvent(new CustomEvent('scout-v3-board-ready'));
   V.onHub(function (hub) {
     var hook = function () {
       var rows = $('hub-rows'), sports = $('hub-sports'), count = $('hub-count');

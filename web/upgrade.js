@@ -218,11 +218,19 @@
       } finally { clearTimeout(t); }
     }
   }
+  // Give every consumer the single validated board commit. A network response can
+  // be rejected, superseded, or retained through a 304. Only this map is displayed.
+  const publishBoard = guard((sport) => {
+    const b = R.boards[sport];
+    if (b) window.ScoutV3?.acceptBoard?.(sport, b.error || b.refreshFailed ? null : b.recs);
+  });
+  document.addEventListener('scout-v3-board-ready', () => Object.keys(R.boards).forEach(publishBoard));
   async function loadBoard(sport, force) {
     const b = R.boards[sport];
     if (b.busy) return b.busy;
     if (b.retryAt > Date.now()) {
       if (!b.at || Date.now() < b.at || Date.now() - b.at >= BOARD_KEEP) { b.error = true; b.etag = null; }
+      if (b.error) publishBoard(sport);
       return b;
     }
     b.retryAt = 0;
@@ -272,6 +280,7 @@
         if (!b.at) b.at = Date.now() - BOARD_KEEP;
         if (b.error) b.etag = null;
       } finally {
+        publishBoard(sport);
         b.busy = null;
       }
       return b;

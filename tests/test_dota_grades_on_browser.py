@@ -90,8 +90,8 @@ def test_a_lettered_dota_row_reads_like_a_cs2_row(browser, env, monkeypatch, siz
         p.locator('[data-hub="sport"][data-id="dota"]').click()
         rows = p.locator("#hub-table tr[data-record]")
         rows.filter(has_text="Player").first.wait_for(timeout=15000)
-        p.wait_for_timeout(500)
         row = rows.filter(has_text="Player").filter(has_text="Kills").first
+        row.locator(".sc-stake").wait_for(timeout=3500)
         t = row.inner_text()
         assert "B+" in t and "Stake" in t and "Over" in t and "61.2%" in t, t
         assert "Under 38.8%" not in t and "Model estimate" not in t and "O-U" not in t, t
@@ -256,6 +256,52 @@ def test_before_after_shots_layout3(browser, env, monkeypatch, size, mode):  # n
         no_h_scroll(p)
         if SHOTS:
             p.screenshot(path=os.path.join(d, f"{mode}_card_{w_}.png"))
+        assert not p.errors, p.errors
+    finally:
+        c.close()
+
+
+@pytest.mark.parametrize("size", [PHONE, DESK], ids=["390", "1440"])
+def test_stake_does_not_wait_for_a_second_large_board_decode(browser, env, monkeypatch, size):  # noqa: F811
+    _board(monkeypatch)
+    c, p = _page(browser, env, size)
+    try:
+        p.add_init_script("""
+          const originalClone = Response.prototype.clone;
+          window.extraBoardReads = 0;
+          Response.prototype.clone = function() {
+            const next = originalClone.apply(this, arguments);
+            if (new URL(this.url || location.href).pathname === '/api/upgrade/board') {
+              window.extraBoardReads++;
+              // Force a slow duplicate response to finish after the main board render.
+              next.json = next.text = () => new Promise(() => {});
+            }
+            return next;
+          };
+        """)
+        p.goto(env.url + "/#/board?sport=dota")
+        p.locator('[data-hub="sport"][data-id="dota"]').click()
+        row = p.locator('#hub-rows tr[data-record]').filter(has_text='Player').filter(has_text='Kills').first
+        row.wait_for(timeout=15000)
+        row.locator('.sc-stake').wait_for(timeout=3500)
+        assert 'Stake 1U' in row.inner_text() and '61.2%' in row.inner_text()
+        assert p.evaluate("window.extraBoardReads") == 0
+        # Same number of keys and same offer identity, but a different decision.
+        row.evaluate("""tr => {
+          const V=window.ScoutV3, original=V.rowRecord(tr);
+          const next={...original, scout:{...original.scout, units:0, units_model:0}};
+          V.acceptBoard('dota',new Map([['leg',next]]));
+        }""")
+        p.wait_for_function("document.querySelector('#hub-rows .sc-stake')?.textContent.includes('0U')", timeout=3500)
+        assert 'Stake 0U' in row.inner_text()
+        assert row.evaluate("""tr => {
+          const V=window.ScoutV3, r=V.rowRecord(tr);
+          V.acceptBoard('dota',new Map([['leg',{...r,offer:{...r.offer,revision:'replacement-only'}}]]));
+          return !V.rowRecord(tr);
+        }""")
+        row.locator('.sc-stake').wait_for(state='detached',timeout=3500)
+        p.evaluate("window.ScoutV3.acceptBoard('dota',new Map())")
+        assert not p.evaluate("Object.keys(window.ScoutV3.boardRecs()).some(k=>k.startsWith('dota|'))")
         assert not p.errors, p.errors
     finally:
         c.close()

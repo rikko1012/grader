@@ -765,6 +765,17 @@ def _apply_point(rec, p):
             rec['history'][window] = None
 
 
+def short_sets(sport, identity):
+    """A verified edition only. Never apply the rule by athlete, inferred format or tour."""
+    if sport != 'tennis' or not identity or identity.get('competition') != 'atp':
+        return False
+    # ESPN 865-2026. All 15 singles matches carry Next Gen ATP Finals.
+    # https://www.nextgenatpfinals.com/en/event/rules-and-innovations
+    event = str(identity.get('event_id') or '')
+    prefix = 'atp:espn:atp:865-2026:'
+    return event.startswith(prefix) and event[len(prefix):].isascii() and event[len(prefix):].isdigit()
+
+
 def _build(srv, sport):
     doc, quote_only = _current_document(srv, sport)
     sources = doc.get('sources') or {}
@@ -806,6 +817,7 @@ def _build(srv, sport):
             # saved forecast of this exact revision, and lost its research now is a load blip - it stays off the actionable index and rechecks
             # as "retry" (never shown as "No forecast" while its forecast exists)
             seen = ok_ in _LINKED.get(sport, ())
+            special = short_sets(sport, research.get('identity'))
             if not research.get('identity'):
                 no_identity += 1
                 if not view_only_on() or seen or _saved_forecast(o, doc.get('forecasts') or {}):
@@ -817,10 +829,10 @@ def _build(srv, sport):
                 research = provider_research(o, research)
                 forecast = None
             else:
-                forecast = _forecast(o, research, doc.get('forecasts') or {}, doc.get('forecasts_at'))
-                if not forecast:
+                forecast = None if special else _forecast(o, research, doc.get('forecasts') or {}, doc.get('forecasts_at'))
+                if not forecast and not special:
                     pending_point = _pending_point(o, research, doc, now)
-                if not pending_point and not member_games(research) and not (forecast and forecast.get('grade')):
+                if not special and not pending_point and not member_games(research) and not (forecast and forecast.get('grade')):
                     no_history += 1
                     # an unlettered saved estimate with no games is shown view-only (no chance, "no graded forecast")
                     if not view_only_on() or seen:
@@ -835,7 +847,13 @@ def _build(srv, sport):
             r = _record(o, research, forecast)
             if pending_point:
                 _apply_point(r, pending_point)
-            if not forecast and not view_only and research.get('point') and len(member_games(research)) == len(research.get('games') or []):
+            if special:
+                reason = ('Next Gen ATP Finals uses best of five short sets to four games with a tiebreak at 3-3. '
+                          'Past results include standard sets. No standard-format projection applies here.')
+                r.update(format_note=True, research_only=True, slip_ok=False)
+                r['scout'].update(hold={'short': 'Short sets', 'reason':reason},
+                                  validation={'kind':'history','label':'Short sets','detail':reason})
+            if not special and not forecast and not view_only and research.get('point') and len(member_games(research)) == len(research.get('games') or []):
                 import workspace_points
                 workspace_points.attach(r, research['point'])
             if o.get('platform') == 'underdog' and entry_link({'offer': o}, None):

@@ -188,8 +188,8 @@ def test_a_failed_board_read_says_so_instead_of_no_current_lines(browser, env, m
         p.route("**/api/upgrade/board*", lambda r: r.fulfill(status=500, body="{}", content_type="application/json"))
         refresh(p)
         p.wait_for_selector("#hub-empty:not([hidden]) .h-empty-title", timeout=20000)
-        assert p.locator("#hub-empty .h-empty-title").inner_text() == "The last refresh did not complete"
-        assert p.locator("#hub-empty [data-hub=refresh]").inner_text() == "Try again"
+        assert p.locator("#hub-empty .h-empty-title").inner_text() == "Reconnecting to CS2"
+        assert p.locator("#hub-empty [data-hub=refresh]").inner_text() == "Retry now"
         assert words(p).startswith("Source updates: CS2 · the last refresh did not complete. " + WHY_READ)
         assert "Auto-build" not in words(p)
         p.unroute("**/api/upgrade/board*")
