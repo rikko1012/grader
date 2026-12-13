@@ -2183,6 +2183,7 @@ export function mount(C) {
     const line=Number(r.offer.line), games=(H.detailDoc?.history?.series||[]).filter(g=>num(g.value)).slice(0,20);
     /* #31: the empty message only when there really is no log; the board's saved counts ("Went Under in 3 of the last 10") are one */
     if(Number.isFinite(line)&&!games.length&&H.detailState!=='loading'&&!hltvOnly(r)&&Object.values(C.tallies(r)||{}).some(t=>t&&t.n>0))return '';
+    if(!games.length&&r.related_games&&H.detailDoc?.related_boxes)return '<p class="h-history-note">See Stats for the player’s final box scores.</p>';
     if(!Number.isFinite(line)||!games.length)return '<p class="h-history-note h-insight-empty">'+(H.detailState==='loading'?'Loading current-line insights…':dotaNoSeries(H.detailDoc)||(r.view_only||dotaNoData(r,H.detailDoc)?'This card lists no past games for this player.':'No comparable game log for this exact stat and period. Check the Stats tab for available context.'))+'</p>';
     const ten=games.slice(0,10), values=ten.map(g=>g.value), over=values.filter(x=>x>line).length, under=values.filter(x=>x<line).length, pushes=values.length-over-under;
     const avg=values.reduce((a,b)=>a+b,0)/values.length, sorted=[...values].sort((a,b)=>a-b), middle=Math.floor(values.length/2), median=values.length%2?sorted[middle]:(sorted[middle-1]+sorted[middle])/2;
