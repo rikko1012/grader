@@ -599,7 +599,12 @@ def _history_env(monkeypatch, tmp_path, on_summary=None):
         if url.endswith('/summary'):
             if on_summary:
                 on_summary(params['event'])
-            return {'header': {'league': {'slug': 'eng.1'}, 'id': params['event']}}
+            # Match the two sides and the contest in st1119._soccer_dir.
+            # A real response without a played box checkpoints a pending
+            # attempt, never an acknowledged final.
+            return {'header': {'league': {'slug': 'eng.1'}, 'id': params['event'],
+                               'competitions': [{'id': params['event'],
+                                                 'competitors': [{'id': '1'}, {'id': '2'}]}]}}
         return {'events': []}
     monkeypatch.setattr(src, 'get_json', fake)
     monkeypatch.setattr(history, 'parse_summary', lambda *a, **k: Feed())
@@ -652,7 +657,8 @@ def test_history_files_byte_identical_to_the_end_of_run_write(monkeypatch, tmp_p
     path = _history_env(monkeypatch, tmp_path)
     history.collect('soccer', max_requests=12)
     saved = json.loads(path.read_text(encoding='utf-8'))
-    assert set(saved) == {'eng.1:espn:701:m', 'eng.1:espn:702:m'}
+    assert set(saved) == {'soccer:espn:eng.1:701:701', 'soccer:espn:eng.1:702:702'}
+    assert all(m.get('summary_status') == 'pending_box' for m in saved.values())
     assert json.loads((tmp_path / 'soccer' / 'current-matches.json').read_text(encoding='utf-8')) == []
 
 

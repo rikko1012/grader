@@ -235,10 +235,12 @@ def _iso(t):
 
 
 def test_a_summary_read_before_the_final_is_due_again_at_the_final(monkeypatch):
-    """Default OFF (results reach history sooner: can move a projection); on with SOCCER_SUMMARY_FINAL_REREAD=1."""
+    """1213. Verify both the explicit legacy wait and the current final-only retry."""
     now = datetime(2026, 11, 23, 18, tzinfo=timezone.utc)
     early = {'competition': 'eng.1', 'status': 'final', 'start': _iso(now - timedelta(hours=3)),
              'summary_checked_at': _iso(now - timedelta(hours=2, minutes=40)), 'summary_status': 'in_progress'}
+    assert history.summary_due(early, {}, now)
+    monkeypatch.setenv('SOCCER_SUMMARY_FINAL_REREAD', '0')
     assert not history.summary_due(early, {}, now)                 # off: the old 24 h wait
     monkeypatch.setenv('SOCCER_SUMMARY_FINAL_REREAD', '1')
     kickoff = now - timedelta(hours=3)
