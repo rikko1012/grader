@@ -1,6 +1,7 @@
 {
- "about": "Saved examples for the multi-sport landing, second pass (SCOUT_LANDING_MULTI2). Rows copied from the member board as the app rendered it from its own answers saved read-only on 2026-12-12 (21:26-21:40 UTC), one game per sport: NBA MIN at PHX (tip 2026-12-13T02:00Z), NFL HOU at WAS (kickoff 2026-12-13T18:00Z), CS2 1win vs G2 (2026-12-13T06:30Z). Rule: the board's own order for that game (sorted by model estimate) on the named app; the first A, first B, first C and first Lean lead (so the rows show the range of what the Grader says, not its best plays), then the rest in order, one row per player; rows the board holds or marks no-stake are skipped (the page prints no stake sizes, so their letters would read wrong). Each row keeps the cells the board printed - line, projection, side, model estimate, letter, the L5 / L10 / L20 / H2H / SZN counts on the Grader's side at that line, the gap to the app's break-even in points where the board printed one - every app's line for the same player, stat and period from the same board answer, and, where that card was opened, the game log the card's Results tab drew. Left out: stake sizes, prices, hold reasons, member data. The page shows these only after played_by: the last kickoff here (NFL, 18:00Z) plus five hours, so every game in the rows and in the device pictures has been played. Labelled as saved examples.",
+ "about": "Saved examples for the multi-sport landing, second pass (SCOUT_LANDING_MULTI2). Rows copied from the member board as the app rendered it from its own answers saved read-only on 2026-12-12 (21:26-21:40 UTC), one game per sport: NBA MIN at PHX (tip 2026-12-13T02:00Z), NFL HOU at WAS (kickoff 2026-12-13T18:00Z), CS2 1win vs G2 (2026-12-13T06:30Z). Rule: the board's own order for that game (sorted by model estimate) on the named app; the first A, first B, first C and first Lean lead (so the rows show the range of what the Grader says, not its best plays), then the rest in order, one row per player; rows the board holds or marks no-stake are skipped (the page prints no stake sizes, so their letters would read wrong). Each row keeps the cells the board printed - line, projection, side, model estimate, letter, the L5 / L10 / L20 / H2H / SZN counts on the Grader's side at that line, the gap to the app's break-even in points where the board printed one - every app's line for the same player, stat and period from the same board answer, and, where that card was opened, the game log the card's Results tab drew. Left out: stake sizes, prices, hold reasons, member data. Each set carries its own played_by (its game's start plus five hours) and is built into the page only after it. The page serves from stage_a (the NBA and CS2 games, which are every game in the laptop and tablet pictures and in the phone tour without its NFL scene, have been played); the NFL set and the tour's NFL scene join at played_by (kickoff 18:00Z plus five hours). Labelled as saved examples.",
  "played_by": "2026-12-13T23:00:00Z",
+ "stage_a": "2026-12-13T11:30:00Z",
  "screens": {
   "about": "The device pictures (web/landing/multi2-*.webp): the member app on 2026-12-12, rendered by the app itself from the same saved answers with the clock held at saved_at. Laptop: the NBA board at 1280 px (Underdog, one game, sorted by model estimate). Tablet: Devin Booker's card at 820 px. Phone: a tour at 390 px cut into strips - the app bar and bottom tabs, the NBA, NFL and CS2 boards (Underdog, one game each, same sort) and Devin Booker's card with its Results, Minutes, Lines and Stats tabs. Every row is from MIN at PHX, HOU at WAS or 1win vs G2. Removed, nothing added: stake labels, the Public Record tab, the long edge note, the lines-loaded note, team marks, a notice raised by a blocked save, and every line naming a book the landing never prints.",
   "date": "Dec 12, 2026",
@@ -14,6 +15,7 @@
  },
  "sets": {
   "nba": {
+   "played_by": "2026-12-13T07:00:00Z",
    "date": "Dec 12, 2026",
    "board_at": "2026-12-12T21:16:04Z",
    "match": "MIN at PHX",
@@ -1166,6 +1168,7 @@
    ]
   },
   "nfl": {
+   "played_by": "2026-12-13T23:00:00Z",
    "date": "Dec 12, 2026",
    "board_at": "2026-12-12T21:10:51Z",
    "match": "HOU at WAS",
@@ -1825,6 +1828,7 @@
    ]
   },
   "cs2": {
+   "played_by": "2026-12-13T11:30:00Z",
    "date": "Dec 12, 2026",
    "board_at": "2026-12-12T21:35:14+00:00",
    "match": "1win vs G2",

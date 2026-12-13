@@ -31,6 +31,7 @@ ROOT = landing_v3.ROOT
 DOC = json.loads(landing_multi2.DATA.read_text(encoding="utf-8"))
 BY = landing_multi._ts(DOC["played_by"])
 AFTER2 = BY + timedelta(hours=1)
+STAGE_A = landing_multi._ts(DOC["stage_a"])          # the page serves from here without the NFL set; BY = the NFL set joins
 SWITCHES = [f"SCOUT_NEWSPORT_MEMBER_{s.upper()}" for s in ("wnba", "cbb", "cfb", "mlb", "nhl", "valorant", "cod")]
 DOTA_ENVS = ("SCOUT_DOTA_ENABLED", "SCOUT_DOTA_GRADES_OWNER_ON", "SCOUT_DOTA_GRADES_PROMOTED", "SCOUT_DOTA_FORECAST_SHOW")
 NEW2 = 'class="hx-page pro multi multi2"'
@@ -82,7 +83,7 @@ def test_default_on_for_the_running_server_and_render_zero_wins():
 def test_the_first_pass_tests_run_before_this_pass_may_serve():
     # tests/test_landing_multi*.py copy every SCOUT_LANDING_ default (this switch included) and hold landing_multi._now at their
     # own date: that date is before this pass's played_by, so those suites keep testing the 2026-12-10 page whatever the wall clock
-    assert AFTER < BY and not landing_multi2.ready(AFTER) and datetime(2026, 12, 12, tzinfo=timezone.utc) < BY
+    assert AFTER < STAGE_A < BY and not landing_multi2.ready(AFTER) and datetime(2026, 12, 12, tzinfo=timezone.utc) < STAGE_A
 
 
 def test_off_unset_or_not_yet_played_serves_the_first_pass_byte_for_byte(page, monkeypatch):
@@ -98,7 +99,7 @@ def test_off_unset_or_not_yet_played_serves_the_first_pass_byte_for_byte(page, m
         assert build(page) == old, off
     monkeypatch.setenv("SCOUT_LANDING_MULTI2", "1")
     # before every game in this pass's examples and pictures has been played: still the 2026-12-10 page, to the byte
-    for when in (AFTER, BY - timedelta(seconds=1)):
+    for when in (AFTER, STAGE_A - timedelta(seconds=1)):
         at(monkeypatch, when)
         assert build(page) == old, when
     at(monkeypatch, BY)
@@ -121,7 +122,7 @@ def test_missing_examples_file_keeps_the_first_pass(page, monkeypatch, tmp_path)
     landing_v3.reset()
     old = build(page)
     monkeypatch.setenv("SCOUT_LANDING_MULTI2", "1")
-    for body in (None, "{not json", json.dumps({**DOC, "played_by": ""}), json.dumps({**DOC, "sets": {}})):
+    for body in (None, "{not json", json.dumps({**DOC, "played_by": ""}), json.dumps({**DOC, "stage_a": "x"}), json.dumps({**DOC, "sets": {}})):
         f = tmp_path / "x.json"
         if body is None:
             f = tmp_path / "missing.json"
@@ -135,15 +136,19 @@ def test_missing_examples_file_keeps_the_first_pass(page, monkeypatch, tmp_path)
 
 
 def test_request_path_changes_over_at_played_by_without_a_restart(page, monkeypatch):
-    monkeypatch.setattr(landing_multi, "_now", lambda: BY - timedelta(seconds=1))
+    monkeypatch.setattr(landing_multi, "_now", lambda: STAGE_A - timedelta(seconds=1))
     landing_v3.reset()
     a = landing_v3.page(page, JOIN)
     wait_builder()
     assert landing_v3.page(page, JOIN) is a and OLD.encode() in a and b"multi2" not in a
-    monkeypatch.setattr(landing_multi, "_now", lambda: BY)          # the clock passes played_by: no reset(), no deploy
+    monkeypatch.setattr(landing_multi, "_now", lambda: STAGE_A)     # the clock passes stage_a: no reset(), no deploy
+    mid = landing_v3.page(page, JOIN)
+    wait_builder()
+    assert mid is not a and NEW2.encode() in mid and b'id="mb-p-nfl"' not in mid and landing_v3.page(page, JOIN) is mid
+    monkeypatch.setattr(landing_multi, "_now", lambda: BY)          # the clock passes played_by: the NFL set joins by itself
     b = landing_v3.page(page, JOIN)
     wait_builder()
-    assert b is not a and NEW2.encode() in b
+    assert b is not a and b is not mid and NEW2.encode() in b and b'id="mb-p-nfl"' in b
     assert landing_v3.page(page, JOIN) is b                         # then one bytes object again: one gzip, one ETag
     # and it follows the member switches of the new sport boards and the Dota 2 letters switch
     monkeypatch.setenv("SCOUT_NEWSPORT_MEMBER_NHL", "1")
@@ -341,8 +346,10 @@ def test_saved_examples_are_trimmed_dated_and_played(page):
     # played: every game in the rows and in the pictures starts at least five hours before the page may show them
     locks.append(landing_multi._ts(DOC["screens"]["lock"]))
     assert BY - max(locks) >= timedelta(hours=5) and max(locks) == landing_multi._ts(DOC["screens"]["lock"])
+    for sp, st in DOC["sets"].items():                              # each set joins five hours or more after its own game starts
+        assert landing_multi._ts(st["played_by"]) - max(landing_multi._ts(r["lock"]) for r in st["rows"]) >= timedelta(hours=5), sp
     assert landing_multi._ts(DOC["screens"]["saved_at"]) < min(locks) and DOC["screens"]["date"] == "Dec 12, 2026"
-    assert not landing_multi2.ready(BY - timedelta(seconds=1)) or not landing_multi2.flag_on()
+    assert not landing_multi2.ready(STAGE_A - timedelta(seconds=1)) or not landing_multi2.flag_on()
     s = text(page)
     t = visible(s)
     for sp, st in DOC["sets"].items():
@@ -512,3 +519,37 @@ def test_only_checked_pictures_ship_and_the_first_pass_keeps_its_own():
     assert sorted(f"web/landing/{f.name}" for f in (ROOT / "web" / "landing").glob("multi2-*")) == sorted(CHECKED_PICTURES)
     from tests.test_landing_multi import CHECKED_MULTI_PICTURES
     assert all((ROOT / rel).is_file() and "/" + rel[4:] in server.LANDING_IMAGES for rel in CHECKED_MULTI_PICTURES)
+
+
+def test_stage_a_serves_without_anything_from_the_game_still_to_be_played(page, monkeypatch):
+    """Owner 2026-12-13 ("Make the new one public"): the page serves from stage_a, when the NBA and CS2 games in its examples
+    and pictures have been played, WITHOUT the NFL set (kickoff 18:00Z): no NFL row, tab, demo row, strip or alt text of that
+    game anywhere in the body. The NFL set and the tour's NFL scene join at played_by. Before stage_a: the 2026-12-10 page."""
+    sets = DOC["sets"]
+    late = {k for k, st in sets.items() if landing_multi._ts(st["played_by"]) > STAGE_A}
+    assert late == {"nfl"} and STAGE_A < BY == landing_multi._ts(sets["nfl"]["played_by"])     # the script can skip the NFL scene only
+    assert DOC["screens"]["card"]["sport"] == "nba" and DOC["screens"]["match"] == sets["nba"]["match"]   # laptop, tablet, card: NBA
+    assert landing_multi2.live(STAGE_A - timedelta(seconds=1)) == ["nba"] and not landing_multi2.ready(STAGE_A - timedelta(seconds=1))
+    assert landing_multi2.live(STAGE_A) == ["nba", "cs2"] and landing_multi2.ready(STAGE_A)
+    assert landing_multi2.live(BY - timedelta(seconds=1)) == ["nba", "cs2"] and landing_multi2.live(BY) == ["nba", "nfl", "cs2"]
+    full = build(page).decode("utf-8")
+    nfl_words = [r["name"] for r in sets["nfl"]["rows"]] + [sets["nfl"]["match"], "multi2-tour-nfl", 'id="mb-p-nfl"', 'id="mb-t-nfl"']
+    assert all(w in full for w in nfl_words if w != "multi2-tour-nfl") and 'id="mtr" data-skip' not in full and 'id="mtr">' in full
+    for when in (STAGE_A, BY - timedelta(seconds=1)):
+        at(monkeypatch, when)
+        a = build(page).decode("utf-8")
+        assert NEW2 in a and landing_v3.multi2_enabled() and a != full
+        assert [w for w in nfl_words if w in a] == [], when                      # nothing from the game still to be played
+        assert not re.search(r"HOU\b.{0,12}\bWAS|WAS\b.{0,12}\bHOU", a)
+        assert 'id="mtr" data-skip="nfl"' in a                                    # the tour is told to leave its NFL scene out
+        assert 'id="mb-p-nba"' in a and 'id="mb-p-cs2"' in a and 'id="sp-p-nfl"' in a   # NFL stays in the sports list: not a line
+        assert a.count("Not current lines") >= 2 and "Saved example" in a and "Dec 12, 2026" in a
+        for k in ("nba", "cs2"):
+            assert all(r["name"] in a for r in sets[k]["rows"])
+        legs = re.findall(r'class="ms-leg[^>]*>(.*?)</li>', a, flags=re.S)
+        assert legs and not any(r["name"] in x for x in legs for r in sets["nfl"]["rows"])
+    at(monkeypatch, BY)
+    assert build(page).decode("utf-8") == full
+    at(monkeypatch, STAGE_A - timedelta(seconds=1))
+    old = build(page)
+    assert OLD.encode() in old and b"multi2" not in old
