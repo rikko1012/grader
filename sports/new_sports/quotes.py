@@ -152,7 +152,7 @@ def tick(root,*,now=None,reader=None,platform='prizepicks'):
             observed=datetime.fromtimestamp(now,timezone.utc).isoformat() if fixed_now else datetime.now(timezone.utc).isoformat()
             parsed=parser(body,sport,observed)
             ensure_quote_history(directory,sport)
-            board={'sport':sport,'built_at':observed,**parsed,'member_ready':False}
+            board=_inventory(sport,platform,observed,parsed)
             save(directory/('offers.json' if platform=='prizepicks' else 'underdog-offers.json'),board)
             # Quotes cannot disappear because history archival is temporarily busy.
             history_error=None
@@ -211,13 +211,20 @@ def tick(root,*,now=None,reader=None,platform='prizepicks'):
         return result
 
 
+def _inventory(sport, platform, observed, parsed):
+    # Stamp only successful complete parses. An error/retry leaves the last
+    # captured file and all its original timestamps untouched.
+    return {**parsed, 'sport': sport, 'platform': platform, 'built_at': observed,
+            'inventory_v': 1, 'inventory_rows': len(parsed['offers']), 'member_ready': False}
+
+
 def _publish_series(root, sport, snap, platform, league, parser, prefix):
     """One failed league cannot suppress another. Archive only verified records."""
     directory = root/sport
     parsed = parser(snap.league(league),sport,snap.observed)
     observed = snap.observed
     directory.mkdir(parents=True,exist_ok=True)
-    save(directory/(prefix+'offers.json'),{'sport':sport,'built_at':observed,**parsed,'member_ready':False})
+    save(directory/(prefix+'offers.json'),_inventory(sport,platform,observed,parsed))
     problem = None
     try:
         ensure_quote_history(directory,sport)

@@ -206,19 +206,30 @@
   async function loadBoard(sport, force) {
     const b = R.boards[sport];
     if (b.busy) return b.busy;
-    if (!force && Date.now() - b.at < BOARD_KEEP) return b;
+    if (!force && !b.error && !b.refreshFailed && Date.now() - b.at < BOARD_KEEP) return b;
     b.busy = (async () => {
       try {
         const read = await boardRead(sport === "cs2" ? "board" : "board?sport=" + sport, b.at && !b.error ? b.etag : null);
-        if (read.same) { Object.assign(b, { at: Date.now(), error: false }); b.busy = null; return b; }
+        if (read.same) {
+          Object.assign(b, { at: Date.now(), error: false, refreshFailed: false, retry: false });
+          return b;
+        }
         const doc = read.doc;
         /* site audit 2026-11-06 N2: the server keeps the last good NBA / NFL board when a refresh fails or comes back empty
            (workspace_sports._keep_last; CS2 / LoL keep their last rows when a read fails), so an answer is taken as it is here: an
            empty one is a slate that really emptied, never shown as a failed refresh */
-        b.etag = read.etag;
+        if (!doc || !Array.isArray(doc.records) || (doc.sport && doc.sport !== sport))
+          throw new Error("Incomplete board");
+        // Validate a whole replacement before retiring the previous indexes and ETag.
+        // A malformed line cannot poison the other cards or become an empty slate.
+        let invalid = 0;
         Object.entries(doc.platforms || {}).forEach(([p, v]) => { if (!own(PLATFORMS, p)) PLATFORMS[p] = v; });
         const recs = new Map(), props = new Map(), keys = new Map();
-        (doc.records || []).forEach((r) => {
+        doc.records.forEach((r) => {
+          if (!r || r.sport !== sport || !r.offer?.platform || r.offer.offer_id == null ||
+              !r.event || !r.player || !r.market || !r.state || !r.scout || !r.history) {
+            invalid++; return;
+          }
           recs.set(offerKey(r.offer.platform, r.offer.offer_id), r);
           keys.set(sportKey(r.event.id, r.player.key, r.market.stat, r.market.period, r.offer.line, r.offer.platform), r);
           const k = propKey(r);
@@ -226,9 +237,22 @@
           props.get(k).push(r);
         });
         props.forEach((l) => l.sort((a, b2) => a.offer.line - b2.offer.line));
-        Object.assign(b, { at: Date.now(), recs, props, keys, feeds: doc.feeds || {}, coverage: doc.coverage || null, omitted: doc.omitted || null, error: false });   /* audit-nbacap-1210: rows the row cap left out, counted */
-      } catch (e) { b.error = true; b.at = Date.now() - BOARD_KEEP + 10000; }     /* stale rows stay labelled, never silently current */
-      b.busy = null;
+        if (invalid && !recs.size) throw new Error("No usable rows");
+        Object.assign(b, { at: Date.now(), etag: invalid ? null : read.etag, invalid,
+          retry: Boolean(invalid), refreshFailed: false, recs, props, keys, feeds: doc.feeds || {}, coverage: doc.coverage || null, omitted: doc.omitted || null, error: false });   /* audit-nbacap-1210: rows the row cap left out, counted */
+      } catch (e) {
+        const temporary = !(e instanceof ApiError) || e.status >= 500 || e.status === 408;
+        // One transient refresh cannot relabel fresh rows as gone. No TTL or
+        // quote timestamp is ever reset on failure. Access errors fail closed.
+        const age = Date.now() - b.at;
+        b.refreshFailed = true;
+        b.retry = temporary;
+        b.error = !temporary || b.error || !b.at || age < 0 || age >= BOARD_KEEP;
+        if (!b.at) b.at = Date.now() - BOARD_KEEP;
+        if (b.error) b.etag = null;
+      } finally {
+        b.busy = null;
+      }
       return b;
     })();
     return b.busy;
@@ -437,6 +461,8 @@
     if (T.legs.length) { scheduleCheck(); scheduleAdvice(); }
   }
   function addRefusal(rec, side) {
+    if (R.boards[rec.sport]?.refreshFailed || R.boards[rec.sport]?.error)
+      return "Rechecking this line. Try again when the board reconnects.";
     if (rec.research_only && !rec.slip_ok && rec.sport === 'dota') return 'View only.';     /* dw-1211: Dota letters are live; never "needs a released forecast" */
     if (rec.research_only && !rec.slip_ok) return 'This prop has verified history; tracked slips need a released forecast and settlement rules.';
     if (started(rec)) return `${startWord(rec)} at ${when(rec.event.start_utc)}.`;
@@ -1539,7 +1565,19 @@
       hit.innerHTML = rec ? hitsHtml(rec, side) : CS2.savedHits(r, side);
       books.innerHTML = booksCell(rec);
       const acts = el.querySelector(":scope > .c-act .u-row-acts");
-      if (acts) acts.innerHTML = r.side ? researchBtn() + trayBtn(rec) : "";
+      // A late hits read only updates content. Replacing the active button
+      // during this pass used to detach it between Enter and keyup.
+      if (acts && !r.side) acts.replaceChildren();
+      else if (acts) {
+        const button = acts.querySelector(".u-add");
+        if (!button) acts.innerHTML = researchBtn() + trayBtn(rec);
+        else {
+          const on = Boolean(rec && onSlip(rec));
+          button.classList.toggle("on", on);
+          button.setAttribute("aria-pressed", String(on));
+          button.textContent = on ? "On tray" : "+ Slip tray";
+        }
+      }
     },
     savedHits(r, side) {
       const n = r.l10_n, o = r.l10_over, push = r.l10_push || 0, t = n && o != null ? { over: o, under: n - o, push, n: n + push } : null;
@@ -1551,7 +1589,7 @@
       let box = document.getElementById(id);
       if (!box) { box = document.createElement("div"); box.id = id; box.className = "u-alts"; lead.after(box); }
       box.hidden = !open;
-      els.slice(1).forEach((x) => { x.classList.add("u-sub"); box.appendChild(x); });
+      els.slice(1).forEach((x) => { x.classList.add("u-sub"); if (x.parentNode !== box) box.appendChild(x); });
       const who = lead.querySelector(":scope > .c-who");
       if (who && !who.querySelector(".u-alt-btn")) who.insertAdjacentHTML("beforeend", altButton(key, id, els.length - 1, open));
     },
@@ -1727,10 +1765,16 @@
   }
 
   /* ---- start: one hook per page. A hook that fails leaves that page as it was ---- */
-  function wrap(name, after) {
+  function wrap(name, after, before) {
     const orig = window[name];
     if (typeof orig !== "function") return false;
-    window[name] = function () { const out = orig.apply(this, arguments); after(); return out; };
+    window[name] = function () {
+      const restore = before?.();
+      const out = orig.apply(this, arguments);
+      after();
+      restore?.();
+      return out;
+    };
     return true;
   }
   const cs2Results = guard(() => {
@@ -1741,7 +1785,20 @@
   });
   function hookCs2() {
     recOfEl = (el) => { const row = el.closest("[data-bl]"), r = row && rowOfBl(row.dataset.bl); return r ? CS2.rec(r) : null; };
-    wrap("drawBoard", () => { if (R.me) CS2.run(); });
+    wrap("drawBoard", () => { if (R.me) CS2.run(); }, () => {
+      const active = document.activeElement;
+      const row = active?.closest("#boardout .brow2.crow[data-bl]");
+      if (!row || !active.matches(".u-add, .u-res-btn, .u-alt-btn")) return;
+      const offer = row.dataset.bl, action = active.dataset.u;
+      return () => {
+        if (active.isConnected || document.activeElement !== document.body || !action) return;
+        // Same action on this exact offer only. Never transfer keyboard
+        // intent to a replacement player, line, period, or provider.
+        const same = [...document.querySelectorAll("#boardout .brow2.crow[data-bl]")].find(el => el.dataset.bl === offer);
+        const button = same && [...same.querySelectorAll("[data-u]")].find(el => el.dataset.u === action);
+        if (button?.getClientRects().length) button.focus({ preventScroll: true });
+      };
+    });
     wrap("drawResults", cs2Results);
   }
   function startCs2() {

@@ -1632,14 +1632,14 @@ def get_me(h, srv, q, member, scratch, name):
     import workspace_market_edge
     expansion = [s for s in ('soccer', 'tennis') if os.getenv(f'SCOUT_{s.upper()}_ENABLED') == '1']
     sports, new = access(h, srv, q), {}
+    discovery_pending = False
     if _new_on():
         # ns-member-1: a switched-on new sport is listed (tab + label) only while its snapshot is current and not empty - never an
         # empty tab. One shared read per sport per 20 s (single flight); a missing / stale snapshot drops the tab, as a failed read.
         import workspace_newsports as wn
+        listed, discovery_pending = wn.inventory(srv, [s for s in _new_on() if sports.get(s)])
         for s in _new_on():
-            if sports.get(s):
-                wn.snapshot(srv, s)
-            if sports.get(s) and wn.visible(s):
+            if sports.get(s) and s in listed:
                 new[s] = wn.LABEL[s]
             else:
                 sports.pop(s, None)
@@ -1648,6 +1648,7 @@ def get_me(h, srv, q, member, scratch, name):
                         "features": {"workspace_v2": os.environ.get("SCOUT_WORKSPACE_V2") == "1",
                                      **({'expansion_sports': expansion} if expansion else {}),
                                      **({'new_sports': new} if new else {}),
+                                     **({'discovery_pending': True} if discovery_pending else {}),
                                      **({'sport_discovery': True} if sports.get('nba') and _new_on() else {}),
                                      "public_record": os.environ.get('SCOUT_PUBLIC_RECORD') == '1',
                                      **({"reviews": True} if _reviews_page_on() else {}),
