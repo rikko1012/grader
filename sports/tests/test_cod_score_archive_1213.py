@@ -125,3 +125,27 @@ def test_archive_boundary_does_not_revisit_head_or_skip_it_next_pass(tmp_path):
 def test_live_empty_box_still_fails(tmp_path):
     r=collect.collect('cod',DAY,tmp_path,1,Source(),target_list=[('url',SCORE)])
     assert r['errors']==[dict(event='349711',reason='completed_event_without_stats')]
+
+
+@pytest.mark.parametrize("region",["Asia Pacific","Latin America","EMEA","North America"])
+def test_completed_regional_cup_is_an_explicit_gap_without_player_coverage(tmp_path,region):
+    c=Source()
+    c.tournament["name"]=c.detail["events"]["name"]=f"CDC {region} Cup #11"
+    c.detail["datetime"]=c.scheduled["datetime"]="2026-06-21T04:00:00+00:00"
+    report=archive.batch("cod",DAY,tmp_path,client=c)
+    assert not report["errors"] and report["new_rows"]==0
+    assert report["series_only"][0]["reason"]=="series_score_without_map_boxes"
+    with closing(store.open_store(tmp_path/"cod"/"history.db")) as db:
+        assert db.execute("SELECT count(*) FROM observations").fetchone()[0]==0
+        assert db.execute("SELECT problem FROM coverage").fetchone()[0]=="series_score_without_map_boxes"
+    # The old score does not excuse a partial data page on the next pass.
+    c.detail['games']=[{"id": 1, "game_num":1, "player_stats":[]}]
+    assert archive.batch("cod",DAY,tmp_path,client=c)["errors"]
+
+
+@pytest.mark.parametrize("name",["CDC Asia Pacific Finals","CDC Latin America Cup #0","CDL Latin America Cup #1",
+                                  "CDC Latin America Cup #1 Qualifier","CDC Other Cup #11"])
+def test_region_never_substitutes_for_event_type(tmp_path,name):
+    c=Source()
+    c.tournament["name"]=c.detail["events"]["name"]=name
+    assert archive.batch("cod",DAY,tmp_path,client=c)["errors"]

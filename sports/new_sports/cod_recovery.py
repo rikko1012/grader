@@ -106,7 +106,7 @@ def score_only(path, day, tournament, cursor, event, raw, at):
         return None
     name = tournament.get("name")
     if (not isinstance(name, str) or not re.fullmatch(
-            r"CDC (?:EMEA|North America) Cup #[1-9][0-9]?", name)
+            r"CDC (?:EMEA|North America|Asia Pacific|Latin America) Cup #[1-9][0-9]?", name)
             or tournament.get("enable_bracket_games") is not False):
         return None
     try:
