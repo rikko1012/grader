@@ -567,6 +567,13 @@ def cycle(sport,now=None,budget_s=20):
             upkeep['quality']=after_traces(boards.root(sport), sport, now=now)
         except Exception as exc:
             upkeep['quality']={'state':'error','reason':type(exc).__name__}
+    if isinstance(published,dict) and 'published' in published:
+        # PG-04F reserves no scheduling time. No feedback into grades or publication.
+        try:
+            from . import pregame_calibration
+            upkeep['pg04_forward'] = pregame_calibration.capture(sport, now, deadline)
+        except Exception as exc:
+            upkeep['pg04_forward'] = {'state':'error','reason':type(exc).__name__}
     result={'sport':sport,'at':now,'reviews':reviewed,'forecasts':captured,'totals':totals,
             'mode':'shadow','release_allowed':False, 'published_model':published, 'published_reviews':settled,
             'upkeep':upkeep,'storage':{'learning':_step(storage,sport),'forecasts':_step(fc.storage,sport)}}
