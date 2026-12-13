@@ -250,3 +250,28 @@ def test_missing_optional_part_retries_after_one_source_window(monkeypatch):
     monkeypatch.setattr(time,"time",lambda:FIXTURE+21)
     assert len(lists.view(srv,"nba",{"gen":21})["cards"])==2
     assert len(calls)==2
+
+
+def test_nba_back_to_back_different_opponents_same_utc_day(monkeypatch):
+    ready(monkeypatch)
+    src = document()
+    key = lists._binding("nba", rows()[0])
+    games = [["2027-03-01", "GS", 8], ["2027-03-01", "NY", 0], ["2027-02-28", "NY", 15]]
+    point = dict(model="history-p1", n=3, projection=7.5, through=games[0][0])
+    rec = ["778", games, point]
+    src["research"] = dict(v=1, at=FIXTURE, league="nba", series={key: rec})
+    view = lists.build("nba", None, src, FIXTURE)
+    first = json.loads(view["body"])["records"][0]
+    assert first["point_estimate"] == point
+    assert first["scout"]["grade"] is None and not first["slip_ok"]
+    card = json.loads(lists.line(view, "prizepicks", first["offer"]["offer_id"])[1])
+    assert [x["value"] for x in card["history"]["series"]] == [8, 0, 15]
+    # Duplicates, misordered rows and three games in one UTC day still fail.
+    for invalid in (
+        [games[0], games[0], games[2]],
+        games[::-1],
+        [*games[:2], ["2027-03-01", "SAC", 7]],
+    ):
+        assert lists._history("nba", rows()[0], {"series": {key: ["778", invalid, point]}}, FIXTURE) == (None, [], None)
+    fkey = lists._binding("nfl", rows()[0])
+    assert lists._history("nfl", rows()[0], {"series": {fkey: rec}}, FIXTURE) == (None, [], None)

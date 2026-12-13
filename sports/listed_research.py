@@ -16,7 +16,7 @@ import zlib
 import time
 
 from history_point import estimate
-from . import names, listed, listed_stats as scores
+from . import names, listed, listed_stats as scores, nba_observed, listed_roster
 from .games import store
 
 # A feed alias is only used inside a specific league. Keep the provider's
@@ -62,7 +62,7 @@ class _DB:
         return [dict(r) for r in self.con.execute(sql, args)]
 
 
-def identities(db, lg, rows, at):
+def identities(db, lg, rows, at, *, rosters=()):
     requested = {}
     for r in rows:
         if r[14] or r[1] <= at or r[8].startswith(("pp_combo_", "ud_combo_")):
@@ -100,14 +100,24 @@ def identities(db, lg, rows, at):
         by_name[k].add(str(r["athlete_id"]))
     wanted = defaultdict(set)
     proof = {}
+    nba_boxes = lg == 'nba' and nba_observed.enabled()
+    current = {(club, name): pid for club, name, pid in rosters} if nba_boxes else {}
     for r in rows:
         if r[14] or r[1] <= at:
+            continue
+        if r[8] in nba_observed.LABELS and not (nba_boxes and nba_observed.admissible(lg, r)):
             continue
         k = names.key(r[4])
         clubs = [team(lg, r[5])]
         if lg == "nba" and r[5] == "LA":
             clubs = ["LAC", "LAL"]
         ids = set().union(*(pairs[k, c] for c in clubs))
+        # A new club may be on the verified roster before its first final.
+        # Only a full name and the *same* unique historical ID can bridge that gap.
+        if not ids and len(clubs) == 1 and len(by_name[k]) == 1 and current:
+            roster_id = current.get((clubs[0], listed_roster.exact_name(r[4])))
+            if roster_id in by_name[k]:
+                ids = {roster_id}
         if len(ids) != 1 or len(by_name[k]) != 1:
             continue
         pid = next(iter(ids))
@@ -118,10 +128,13 @@ def identities(db, lg, rows, at):
     return wanted, proof
 
 
-def compute(db, lg, rows, at, deadline):
-    wanted, proof = identities(db, lg, rows, at)
+def compute(db, lg, rows, at, deadline, *, rosters=()):
+    wanted, proof = identities(db, lg, rows, at, rosters=rosters)
     if not wanted or len(proof) > FANOUT:
         return {}
+    boxes_needed = {
+        pid for pid, pairs in wanted.items() if any(stat in nba_observed.LABELS for _, stat in pairs)
+    } if lg == "nba" else set()
     sql = """SELECT p.athlete_id,p.player,p.team_id,p.opp_id,p.starter,p.stats
            FROM sports_game_players p WHERE p.league=? AND p.event_id=? AND p.played=1"""
     samples = defaultdict(list)
@@ -174,6 +187,8 @@ def compute(db, lg, rows, at, deadline):
             if lg == "nba" and not (scores.number(facts.get("minutes")) and facts["minutes"] > 0):
                 continue
             boxes[pid] = scores.box(lg, facts)
+            if pid in boxes_needed:
+                boxes[pid].update(nba_observed.observed(facts))
         if lg == "nfl":
             clubs = {}
             if len(boxes) == len(roster):
@@ -288,8 +303,11 @@ def run(root, at=None, seconds=11):
         tmp = final.with_suffix(".part")
         deadline = min(end, time.monotonic() + seconds * (0.39 if lg == "nba" else 0.79))
         try:
+            nba_boxes = lg == "nba" and nba_observed.enabled()
+            rosters = listed_roster.read(root.parent / "cache.db", at, publish_ttl=CACHE_AGE) if nba_boxes else ()
             token = hashlib.sha256(
-                "".join(sorted({binding(lg, r) for r in inputs if not r[14]})).encode()
+                (b"nba-box-1213|" + json.dumps(rosters).encode() if nba_boxes else b"")
+                + "".join(sorted({binding(lg, r) for r in inputs if not r[14]})).encode()
             ).hexdigest()
             if final.exists():
                 try:
@@ -306,7 +324,7 @@ def run(root, at=None, seconds=11):
                 db.execute("PRAGMA query_only=ON")
                 db.execute("PRAGMA cache_size=-2048")
                 db.set_progress_handler(lambda: int(time.monotonic() >= deadline), 5000)
-                out = compute(db, lg, inputs, at, deadline)
+                out = compute(db, lg, inputs, at, deadline, rosters=rosters)
             data = json.dumps(
                 dict(v=1, league=lg, at=at, token=token, series=out), separators=(",", ":"), allow_nan=False
             ).encode()

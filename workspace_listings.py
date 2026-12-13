@@ -107,11 +107,20 @@ def _history(lg, r, proof, now):
                 or len(date) != 10
                 or not 0 < _ts(date + "T00:00:00Z") < min(now, r[1])
                 or prev
-                and date >= prev
+                and date > prev
+            ):
+                return None, [], None
+            # Consecutive NBA games can start early and late on one UTC
+            # date. The worker orders by full start and checks event IDs.
+            # Keep both only with two distinct, normalized opponents.
+            club = _team(lg, opp)
+            if date == prev and (
+                lg != "nba" or not club or not games[-1][1] or games[-1][1] == club
+                or (len(games) > 1 and games[-2][0] == date)
             ):
                 return None, [], None
             prev = date
-            games.append([date, _team(lg, opp), value])
+            games.append([date, club, value])
     except (TypeError, ValueError):
         return None, [], None
     if not (
