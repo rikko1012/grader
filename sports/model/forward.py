@@ -362,6 +362,94 @@ def _target_slate_by_market(scon, league, event_ids, markets):
     return grouped
 
 
+# fwd-speed-1212 (model-forward 829.9 / 900.0 / 900.1 s against its 900 s kill on 2026-12-12; live stamps of the 21:18Z
+# run: NBA done +257 s, NFL +671 s, killed in the post-league tail before the snapshot was published). Profile on a
+# live-shaped fixture (6.8k PP + 1.4k UD NBA targets, 8k + 4.4k NFL, ~45k book quotes; steady-state 30-min run): store.put
+# 105 s of 300 s - one BEGIN IMMEDIATE + COMMIT (a WAL sync) per forecast, 7 forecasts per target offer, re-confirmed
+# ("unchanged") ones included - and mi-1's golden-section fit 70 s, run again for every target whose sm-1 PMF and market
+# sources equal an earlier target's (PrizePicks and Underdog at one line). Both cuts below leave every stored byte as it
+# was: the same puts in the same order (only the commit points move) and mi-1 reused only for EXACTLY equal inputs.
+# Fixture, same machine: steady-state run 302.1 -> 186.2 s (put 106 -> 26 s, mi-1 fits 6,246 -> 3,275 / 71 -> 35 s,
+# row_meta 123,906 -> 49,453 reads), peak RSS 458 -> 457 MB; every stored row and snapshot file identical (PYTHONHASHSEED
+# pinned: featurize._team_absence sums a set-ordered list, so two processes differ in the last bit with or without this).
+PUT_BATCH = 200             # forecasts per write transaction (SPORTS_FORECAST_PUT_BATCH; <= 1 = one commit per forecast)
+PUT_BATCH_S = 2.0           # ... and never a write lock held longer than this (SPORTS_FORECAST_PUT_BATCH_S)
+
+
+def _env_num(name, default, cast=float):
+    try:
+        return cast(os.environ.get(name) or default)
+    except (TypeError, ValueError):
+        return default
+
+
+class _PutBatch:
+    """store.put for one league's forecasts, committed every PUT_BATCH puts / PUT_BATCH_S seconds instead of after each
+    one. Same _put calls in the same order, so the same rows; a ContractError is raised by store.put before _put writes
+    anything, so the open transaction keeps only whole forecasts. Any other error leaves forecast_league with the batch
+    open and fwd.run's connection close rolls it back (made again by the next run; the scheduler's kill drops an open
+    batch the same way - at most one batch, never a half-written forecast). The books job
+    (beside_exclusive) waits at most PUT_BATCH_S for the write lock (its busy timeout is 30 s)."""
+
+    def __init__(self, con, size=None, max_s=None):
+        import time
+        self._time = time.monotonic
+        self.con = con
+        self.size = int(_env_num("SPORTS_FORECAST_PUT_BATCH", PUT_BATCH, int) if size is None else size)
+        self.max_s = float(_env_num("SPORTS_FORECAST_PUT_BATCH_S", PUT_BATCH_S) if max_s is None else max_s)
+        self.n, self.t0, self.commits = 0, None, 0
+
+    def put(self, rec):
+        if self.size <= 1:
+            self.commits += 1
+            return store.put(self.con, rec)
+        if self.t0 is None:
+            self.t0 = self._time()
+        res = store.put(self.con, rec, commit=False)
+        self.n += 1
+        if self.n >= self.size or self._time() - self.t0 >= self.max_s:
+            self.commit()
+        return res
+
+    def commit(self):
+        if self.con.in_transaction:
+            self.con.commit()
+            self.commits += 1
+        self.n, self.t0 = 0, None
+
+
+def _assert_known(scon, ids, forecast_at, known):
+    """store.assert_known_before with each record's known_at read once per run (`known`: rid -> known_at). A stored
+    revision's known_at never changes (a re-sighting updates last_seen_at / seen_count only; archiving moves the row
+    as is), and a rid that failed is never cached, so the same ids raise the same LeakageError as before."""
+    bad, seen = [], {}
+    for rid in ids:                                     # store.assert_known_before's loop and messages, read once
+        if rid in known:
+            continue
+        m = store.row_meta(scon, rid)
+        if m is None:
+            bad.append(f"{rid}: unknown record")
+        elif m["known_at"] > forecast_at:
+            bad.append(f"{rid}: known_at {m['known_at']} > forecast_at {forecast_at}")
+        else:
+            seen[rid] = m["known_at"]
+    if bad:
+        raise store.LeakageError("; ".join(bad[:5]))
+    known.update(seen)
+    return True
+
+
+def _mi_memo(memo, pmf, lo, mean, per_c):
+    """market.market_informed for exactly these inputs, computed once per league run: the key is the PMF's bytes, its
+    support start, the mean and every (source, line, p) in per_c's own order (the loss sums in that order)."""
+    key = (pmf.dtype.str, pmf.shape, pmf.tobytes(), int(lo), float(mean),
+           tuple((s, v[1], v[2]) for s, v in per_c.items()))
+    if key not in memo:
+        memo[key] = market.market_informed(pmf, lo, mean, per_c)
+    hit = memo[key]
+    return None if hit is None else (hit[0].copy(), hit[1])
+
+
 def forecast_league(scon, hcon, league, forecast_at=None, log=print):
     """sm-1 + mi-1 + mc-1 + single-source market forecasts for every gradable target offer of `league`."""
     forecast_at = forecast_at or now_utc()
@@ -407,6 +495,9 @@ def forecast_league(scon, hcon, league, forecast_at=None, log=print):
         out["tw1"] = {"sha": tw["sha"], "markets": sorted(tw["markets"])}
     targets = _target_slate_by_market(scon, league, (key[0] for key in idmap), art["markets"])
     cur_hl, df = None, None
+    # fwd-speed-1212: same rows, fewer commits / reads / fits. An error that leaves this function also leaves its batch
+    # open: fwd.run's store.opened() closes the connection, which rolls the open batch back.
+    batch, known, mi_memo = _PutBatch(scon), {}, {}
     for mk in _ordered(league, art["markets"]):
         sh_items, sm1_probs, ro1_items = [], {}, []
         am = art["markets"][mk]
@@ -495,7 +586,7 @@ def forecast_league(scon, hcon, league, forecast_at=None, log=print):
             per_c = market.consensus_sources(per)
             qids = tuple(v[0] for v in per_c.values())
             if per:
-                mi = market.market_informed(pmf, lo, mean, per_c) if per_c else None
+                mi = _mi_memo(mi_memo, pmf, lo, mean, per_c) if per_c else None
                 if mi is not None:
                     pmf_mi, cfac = mi
                     fc2, pol2 = build_forecast(o, rid, forecast_at, MARKET_INFORMED_VERSION, av,
@@ -517,9 +608,9 @@ def forecast_league(scon, hcon, league, forecast_at=None, log=print):
                 out["no_forecast"]["market: " + (reasons[0].split(": ", 1)[-1] if reasons else "no quote")] = \
                     out["no_forecast"].get("market: " + (reasons[0].split(": ", 1)[-1] if reasons else "no quote"), 0) + 1
             for name, fcx, polx, pmfx, inp in written:
-                store.assert_known_before(scon, fcx.input_snapshot_ids, forecast_at)
+                _assert_known(scon, fcx.input_snapshot_ids, forecast_at, known)
                 try:
-                    res = store.put(scon, fcx)
+                    res = batch.put(fcx)
                 except ContractError as e:          # one invalid record never stops the whole run: skip, count, log
                     k = f"{name}|{mk}"
                     out.setdefault("contract_errors", {})[k] = out.get("contract_errors", {}).get(k, 0) + 1
@@ -544,6 +635,7 @@ def forecast_league(scon, hcon, league, forecast_at=None, log=print):
                     out["unchanged"][name] = out["unchanged"].get(name, 0) + 1
                 if fcx.grade is not None or (fcx.stake_units or 0) > 0:     # sports-gp-1: withheld until gate F
                     out["graded_or_staked"] = out.get("graded_or_staked", 0) + 1
+        batch.commit()                                  # the market's forecasts before its saved inputs / recorders
         icon.commit()
         if rec is not None:
             rec.market(mk, df, hl, rowpos, sh_items, events)
@@ -556,6 +648,7 @@ def forecast_league(scon, hcon, league, forecast_at=None, log=print):
         if rec5 is not None:
             rec5.market(scon, mk, ro1_items, events, icon)   # icon read only: is the revision still the served one
         log({"league": league, "market": mk, "written": out["written"]})
+    out["put_commits"] = batch.commits
     if league == "nba" and capabilities.nba_stats8_markets():
         try:                                     # NBA_STATS8=1 only: nba8-1 for the passed stats; never breaks sm-1
             _nba8_league(scon, hcon, forecast_at, up, idmap, events, out, icon, log)

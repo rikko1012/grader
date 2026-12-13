@@ -90,16 +90,26 @@ def write_snapshot(now=None, *, include_reports=True):
             events = {e.event_id: e for _, e in store.events(scon, lg)}
             up = sorted(eid for eid, ev in events.items() if ev.start_utc and ev.start_utc > now)
             current = current_offer_ids(scon, lg, up)
+            # fwd-speed-1212: every stored forecast of a not-started event is read (every 30-min run adds the market
+            # forecasts whose quotes moved), but only the latest per (current offer revision, version) is kept. The
+            # keep rule runs on the decoded dict - the same values the record carries - and only a kept row becomes a
+            # Forecast (from_dict was ~4x the cost of decompress + json per row): same winners, same order, same views.
+            raw = {}
             for part in _chunks(up, 400):
                 for r in scon.execute(f"SELECT record_id, payload FROM records WHERE kind = 'forecast' AND event_id "
                                       f"IN ({','.join('?' * len(part))})", part):
-                    fc = store._rec(r)
-                    if fc.league != lg or not fc.offer_snapshot_ids or fc.offer_snapshot_ids[0] not in current:
+                    d = store._unpack(r["payload"])
+                    osi = d.get("offer_snapshot_ids")
+                    if d.get("league") != lg or not osi or osi[0] not in current:
                         continue
-                    key = (fc.offer_snapshot_ids[0], fc.model_version)
-                    if key in views and views[key][0].forecast_at >= fc.forecast_at:
+                    key = (osi[0], d.get("model_version"))
+                    if key in raw and raw[key][0] >= d.get("forecast_at"):
                         continue
-                    views[key] = (fc, events.get(fc.event_id))
+                    raw[key] = (d.get("forecast_at"), d)
+            for key, (_at, d) in raw.items():
+                fc = store.from_dict(d)
+                views[key] = (fc, events.get(fc.event_id))
+            del raw
             ids = [fc.forecast_id for fc, _ in views.values()]
             for part in _chunks(ids, 400):
                 for r in icon.execute(f"SELECT forecast_id, policy_json, pmf_lo, pmf_json FROM inputs WHERE "
