@@ -1102,7 +1102,7 @@ def collect(sport, max_requests=16, max_seconds=150):
             pass
 
     request_limit = [max_requests]
-    slate = {}   # defined even when the scoreboard uses the whole request window
+    slate = None    # only the six base competitions are eligible until the ESPN ramp is declared
 
     def get(url, params, timeout=10, page=None):
         from .expansion_sources import get_json, get_page
@@ -1252,6 +1252,7 @@ def collect(sport, max_requests=16, max_seconds=150):
                 advanced = True
         checkpoint()
         if sport == 'soccer':
+            slate = {}
             # ir-1 (expansion-elig-1204, PREREG_ADDENDUM_2 section 3): a newer competition whose summaries were never read
             # is declared an ESPN ramp BEFORE any of its summaries is persisted; a failed declaration write skips the run's
             # soccer summaries (nothing persisted without the marker)
@@ -1340,7 +1341,7 @@ def collect(sport, max_requests=16, max_seconds=150):
         if sport == 'soccer' and max_requests > 0 and not stopping() and counts['storage'] != 'full':
             from . import soccer_lineups
             try:
-                counts['sources']['lineups'] = soccer_lineups.run(catalogs, slate, persist, directory, deadline)
+                counts['sources']['lineups'] = soccer_lineups.run(catalogs, slate or {}, persist, directory, deadline)
             except (ValueError, TypeError, KeyError, AttributeError, OSError, sqlite3.Error, OverflowError) as exc:
                 counts['errors'].append('lineups_' + type(exc).__name__)
         for phase in counts['sources'].values():

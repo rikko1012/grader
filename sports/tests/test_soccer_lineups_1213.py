@@ -236,3 +236,9 @@ def test_history_job_can_still_collect_after_scoreboard_queue_full(tmp_path, mon
     )
     monkeypatch.setenv("SCOUT_SOCCER_LINEUPS_1213", "0")
     assert history.collect("soccer", max_requests=1, max_seconds=15)["sources"]["lineups"]["state"] == "off"
+
+
+def test_unoffered_early_observations_never_cross_new_competition_ramp():
+    from sports import soccer_lineups as xi
+
+    assert xi.WITH_MINUTES <= set(history.BASE_COMPETITIONS)
