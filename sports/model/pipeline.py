@@ -182,6 +182,23 @@ def _chunks(xs, n):
 def current_offer_ids(scon, league, event_ids):
     """Record ids of the CURRENT revision (store.CURRENT_SQL) of every offer of these events - the same revision
     store.offers gives the board, the player card, the slip pool and new forecasts. Ids only (no payloads)."""
+    from . import forward_read
+    if forward_read.open_window(scon, league) and any(
+            r[1] == "records_ident_rev" and r[2] for r in scon.execute("PRAGMA main.index_list(records)")):
+        # Revision is unique within each source identity. Read the same event
+        # batches in physical order, without a second B-tree seek per winner.
+        out = set()
+        for part in _chunks(event_ids, 400):
+            heads = {}
+            q = ("SELECT source,source_key,revision,record_id FROM records WHERE rid IN "
+                 "(SELECT rid FROM records INDEXED BY records_event WHERE kind='offer' "
+                 f"AND event_id IN ({','.join('?' * len(part))})) AND {store.CURRENT_SQL} AND league=?")
+            for source, key, rev, rid in scon.execute(q, [*part, league]):
+                prev = heads.get((source, key))
+                if prev is None or rev > prev[0]:
+                    heads[source, key] = (rev, rid)
+            out.update(rid for rev, rid in heads.values())
+        return out
     out = set()
     for part in _chunks(event_ids, 400):
         # model-forward 2026-11-11: the planner walked every league offer row for z and then scanned every offer for

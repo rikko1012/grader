@@ -180,3 +180,45 @@ def test_bounded_multi_pass_roll_forward(monkeypatch):
     assert pc.run(root)["state"] == "partial"
     last = pc.run(root)
     assert last["through"] == 6 and last["state"] == "complete" and last["quotes"] == 2
+
+
+def test_only_spare_part_time_goes_to_hot_cursor(monkeypatch):
+    from sports import paired_cache as pc
+
+    _cold()
+    real_collect = pc._collect
+    times = []
+
+    def sliced(db, main, scores, inputs, until, start, tip):
+        times.append((start, tip, until, pc._state(db, "before")))
+        if len(times) == 1:
+            with db:
+                pc._mark(db, "before", tip - 1)
+                pc._mark(db, "high", tip)
+            return
+        real_collect(db, main, scores, inputs, until, start, tip)
+
+    monkeypatch.setattr(pc, "_collect", sliced)
+    pc.run(config.DATA_DIR, budget=18)
+    # Resume at the durable cursor, but keep the original cap anchor.
+    assert [item[:2] for item in times] == [(3, 3), (3, 3)]
+    assert [item[3] for item in times] == [0, 2]
+    assert 6 <= times[1][2] - times[0][2] < 9
+
+
+def test_pending_cold_part_keeps_its_full_time_slice(monkeypatch):
+    from sports import paired_cache as pc
+
+    _cold()
+    calls = []
+
+    def sliced(db, main, scores, inputs, until, start, tip):
+        calls.append(until)
+        with db:
+            pc._mark(db, "before", tip - 1)
+            pc._mark(db, "high", tip)
+            db.execute("INSERT OR IGNORE INTO pending VALUES(?,?,?,?,?)", (b"abc", 1, 1, 1, 1))
+
+    monkeypatch.setattr(pc, "_collect", sliced)
+    pc.run(config.DATA_DIR, budget=18, max_parts=0)
+    assert len(calls) == 1

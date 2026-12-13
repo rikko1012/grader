@@ -344,6 +344,17 @@ def run(root, budget=34, max_parts=144):
         tip = scores.execute("SELECT COALESCE(MAX(rowid),0) FROM scorecard").fetchone()[0]
         prior = _state(db, "before") or tip
         _collect(db, main, scores, inputs, started + budget * 0.44, prior, tip)
+        # The decoder often has no cold parts while recent pages are hot.
+        # Reuse only its spare slice, with the same pass cap and end time.
+        # An outstanding archive request always keeps its reserved window.
+        resume = _state(db, "before")
+        if (
+            resume
+            and prior - resume < MAX_SCORE_ROWS
+            and not _count(db, "pending")
+            and time.monotonic() < started + budget * 0.84
+        ):
+            _collect(db, main, scores, inputs, started + budget * 0.84, prior, tip)
         _parts(root, db, main, end, max_parts)
         size = _size(db)
         through = _state(db, "high")

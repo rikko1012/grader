@@ -167,7 +167,7 @@ def upcoming_positions(hcon, league):
     return pos
 
 
-def upcoming_rows(scon, hcon, league, now):
+def upcoming_rows(scon, hcon, league, now, *, window=None):
     """(event, player) pairs of gradable target offers whose event has not started -> ds-1-shaped upcoming rows.
     -> (rows, {(event_id, player_id): ds1 player id}, skipped reasons)."""
     events = {e.event_id: e for _, e in store.events(scon, league)}
@@ -187,7 +187,7 @@ def upcoming_rows(scon, hcon, league, now):
     # Historical offers cannot create an upcoming player row. Read the current
     # revision for upcoming events, without a history-size-dependent row cap.
     slate_ids = [eid for eid, event in events.items() if event.start_utc and event.start_utc > now]
-    for rid, o in _slate_offers(scon, league, slate_ids, platforms=TARGETS):
+    for rid, o in _slate_offers(scon, league, slate_ids, platforms=TARGETS, window=window):
         if o.platform not in TARGETS:
             continue
         ok, why = capabilities.gate(o)
@@ -326,7 +326,7 @@ def build_forecast(o, rid, forecast_at, model_version, artifact_version, pmf, lo
     return fc, pol
 
 
-def _slate_offers(scon, league, event_ids, **filters):
+def _slate_offers(scon, league, event_ids, *, window=None, **filters):
     """Read current offers only for the forecast slate, not historical events.
 
     Use the board's current hot-slate reader: resolve each identity's latest
@@ -335,7 +335,13 @@ def _slate_offers(scon, league, event_ids, **filters):
     """
     from ..snapshots import _slate_offers as read_slate
     ids = set(event_ids)
-    for rid, offer, _ in read_slate(scon, league, ids, now_utc()):
+    if window is None:
+        rows = ((rid, offer) for rid, offer, _ in read_slate(scon, league, ids, now_utc()))
+    else:
+        if window.db is not scon or window.league != league:
+            raise ValueError("cross-league or cross-connection slate")
+        rows = window.read(ids, now_utc())
+    for rid, offer in rows:
         if offer.event_id not in ids:
             continue
         if filters.get("stat") is not None and offer.stat != filters["stat"]:
@@ -348,7 +354,7 @@ def _slate_offers(scon, league, event_ids, **filters):
 
 
 
-def _target_slate_by_market(scon, league, event_ids, markets):
+def _target_slate_by_market(scon, league, event_ids, markets, *, window=None):
     """Read the current target slate once; release each market after consumption.
 
     Keep the canonical latest-revision reader and its order. Materializing before
@@ -356,7 +362,7 @@ def _target_slate_by_market(scon, league, event_ids, markets):
     """
     grouped = {mk: [] for mk in markets}
     if grouped:
-        for rid, offer in _slate_offers(scon, league, event_ids, platforms=TARGETS):
+        for rid, offer in _slate_offers(scon, league, event_ids, platforms=TARGETS, window=window):
             if offer.stat in grouped:
                 grouped[offer.stat].append((rid, offer))
     return grouped
@@ -456,7 +462,9 @@ def forecast_league(scon, hcon, league, forecast_at=None, log=print):
     art = load_artifact(league)
     if art is None:
         return {"error": f"no artifact for {league}: run `train fit` first"}
-    up, idmap, skipped = upcoming_rows(scon, hcon, league, forecast_at)
+    from . import forward_read
+    window = forward_read.open_window(scon, league)
+    up, idmap, skipped = upcoming_rows(scon, hcon, league, forecast_at, window=window)
     out = {"league": league, "forecast_at": forecast_at, "artifact": art["sha"], "upcoming_rows": len(up),
            "skipped": {}, "written": {}, "unchanged": {}, "no_forecast": {}}
     for why in skipped.values():
@@ -471,12 +479,15 @@ def forecast_league(scon, hcon, league, forecast_at=None, log=print):
     # AU reference feeds are deliberately not model inputs. Exclude them in SQL
     # so adding display coverage cannot accumulate unused quotes in this worker.
     for rid, q in _slate_offers(scon, league, (key[0] for key in idmap),
-                                   exclude_platforms=TARGETS + ("unibet_au", "pointsbet_au", "hardrockbet")):
+                                   window=window, exclude_platforms=TARGETS + ("unibet_au", "pointsbet_au", "hardrockbet")):
         if (q.event_id, q.player_id) not in idmap or q.stat not in SPORT_MARKETS[league]:
             continue
-        meta = store.row_meta(scon, rid)
-        quotes.setdefault((q.event_id, q.player_id, q.stat), []).append((rid, q, meta.get("last_seen_at"),
-                                                                          meta.get("last_source_updated_at")))
+        if window is not None:
+            observed, updated = window.times(rid)
+        else:
+            meta = store.row_meta(scon, rid)
+            observed, updated = meta.get("last_seen_at"), meta.get("last_source_updated_at")
+        quotes.setdefault((q.event_id, q.player_id, q.stat), []).append((rid, q, observed, updated))
     absences = injury_absences(scon, league, up, forecast_at)
     out["injury_report"] = "fresh ESPN report" if any(v is not None for v in absences.values()) else         ("no fresh report: same-game absence unknown" if league == "nba" else "not used")
     mcfg = market_config()
@@ -493,7 +504,8 @@ def forecast_league(scon, hcon, league, forecast_at=None, log=print):
     cap = league == "nfl" and nflfix.cap_on()                    # pc-cap (audit_1121 r2, default OFF)
     if tw is not None:
         out["tw1"] = {"sha": tw["sha"], "markets": sorted(tw["markets"])}
-    targets = _target_slate_by_market(scon, league, (key[0] for key in idmap), art["markets"])
+    targets = _target_slate_by_market(scon, league, (key[0] for key in idmap), art["markets"], window=window)
+    del window
     cur_hl, df = None, None
     # fwd-speed-1212: same rows, fewer commits / reads / fits. An error that leaves this function also leaves its batch
     # open: fwd.run's store.opened() closes the connection, which rolls the open batch back.

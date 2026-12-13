@@ -220,3 +220,18 @@ def test_the_snapshot_builds_only_the_kept_forecasts_and_keeps_the_same_ones(wor
     assert len(rows) > len(want) == out["leagues"]["nba"]["forecasts"] == len(shown)
     assert built.count("forecast") == len(want)          # main: one Forecast per stored row read
     assert [v.get("forecast_id") for v in shown] == [fc.forecast_id for fc in want.values()]
+
+
+def test_same_forecasts_and_rechecks(world, tmp_path, monkeypatch):
+    from contextlib import closing
+    hcon, make = world
+    compared = []
+    for switch in ("0", "1"):
+        monkeypatch.setenv("SPORTS_FORWARD_READ_1213", switch)
+        with closing(make(tmp_path / (switch + ".db"))) as con:
+            first = _run(con, hcon, monkeypatch)
+            again = _run(con, hcon, monkeypatch, "2026-01-31T21:05:00Z")
+            compared.append((_rows(con), first["written"], again["unchanged"]))
+            assert sum(first["written"].values()) >= 20
+            assert sum(again["unchanged"].values()) == sum(first["written"].values())
+    assert compared[0] == compared[1]
