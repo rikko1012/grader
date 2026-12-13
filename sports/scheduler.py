@@ -1156,6 +1156,7 @@ class Scheduler:
         self._load_runs()
         self._load_carry()
         self._load_next()
+        self._member_until = 0.
         self._recover_member_start(t)
 
     def _recover_member_start(self, t):
@@ -1170,6 +1171,12 @@ class Scheduler:
                 {"new-sports-quotes", "new-sports-underdog"}) or st.get("next_carry")
                 or not _flag_on("SPORTS_MEMBER_FIRST_1213", True)):
             return
+        sport = self._member_receipt(t, st["every_s"], 900)
+        if sport:
+            st["next_start"] = t
+            st["member_resume"] = sport
+
+    def _member_receipt(self, t, min_age, max_age):
         import json
         from sports.new_sports.catalog import NEW_SPORTS
         root = Path(self.runs_path).parent / "new_sports"
@@ -1185,12 +1192,48 @@ class Scheduler:
                         or doc.get("status") != "written" or type(doc.get("rows")) is not int
                         or doc["rows"] <= 0 or type(doc.get("checked_at")) not in (float, int)):
                     continue
-                if st["every_s"] <= t - doc["checked_at"] < 900:
-                    st["next_start"] = t
-                    st["member_resume"] = sport
-                    return
+                if min_age <= t - doc["checked_at"] < max_age:
+                    return sport
             except (OSError, ValueError, OverflowError, RecursionError):
                 continue
+        return None
+
+    def _track_member_window(self, rc):
+        """Use the last successful, nonempty publication only. A failed or
+        disabled job cannot claim a slot while it waits to retry."""
+        self._member_until = 0.
+        if (rc or not self.runs_path or not self.lane.intersection(
+                {"new-sports-quotes", "new-sports-underdog"})
+                or not _flag_on("SPORTS_MEMBER_WINDOW_1213", True)):
+            return
+        t = self.now()
+        if self._member_receipt(t, 0, 90):
+            self._member_until = t + 180
+
+    def _protect_member(self, name):
+        """Defer an overlapping heavy pair only when its reservations crowd
+        out an active board through its next rebuild. No extra slot, no cap
+        change and no extension to a price, forecast or retry lifetime.
+        """
+        if not self._member_until:
+            return False
+        t = self.now()
+        member = "new-sports-member"
+        st = JOBS.get(member) or {}
+        if (t >= self._member_until or not st.get("enabled")
+                or st.get("last_start") is None or member in self.running):
+            return False
+        busy = [n for n in self.running if n not in self.lane and self.specs[n]["cls"] != LIGHT]
+        if not busy:
+            return False
+        held = sum(self.specs[n]["cap_mb"] for n in busy)
+        if held + self.specs[name]["cap_mb"] + self.specs[member]["cap_mb"] <= self.budget:
+            return False
+        # A short fill may still run. Leave ~55 s for a rebuild from the
+        # 180 s lifetime. Do not assume an overrunning job ends this tick.
+        remaining = [max(40., self._left_s([n])) for n in busy]
+        remaining.append(min(JOBS[name].get("recent_ran_s") or [self.specs[name]["timeout_s"]]))
+        return t - st["last_start"] + min(remaining) >= 125.
 
     # -- next starts carried over a restart (sched-sweep-1212 (1)) -------------------------------------------------
     def _next_carries(self, name):
@@ -1423,6 +1466,8 @@ class Scheduler:
                               if n not in self.lane and self.specs[n]["cls"] != LIGHT)
                 if held_mb + spec["cap_mb"] + LIGHT_RESERVE_MB > self.budget:
                     return "budget"
+            if self._protect_member(name):
+                return "budget"
         return None if self.reserved() + spec["cap_mb"] <= self.budget else "budget"
 
     def _urgent(self, name, t):
@@ -1436,7 +1481,7 @@ class Scheduler:
         spec, ns = self.specs[name], JOBS[name]["next_start"]
         if ns is None:
             return None
-        after = spec.get("urgent_after_s")
+        after = 24 if name == "new-sports-member" and t < self._member_until else spec.get("urgent_after_s")
         if after and t - ns >= after:
             return "member"
         starve = self._starve_after(name)
@@ -1453,6 +1498,11 @@ class Scheduler:
         if not self.starve_s:
             return 0.0
         own = self.specs[name].get("starve_after_s")
+        # While active members need the reserve, promote late history and
+        # follow-up settlements after one extra cycle. Don't let the traffic
+        # protected above crowd out the very logs those cards depend on.
+        if name in ("history", "settle-post") and self._member_until and self.now() < self._member_until:
+            own = min(900., float(own or 900.))
         return min(self.starve_s, float(own)) if own else self.starve_s
 
     def _draining(self, due, t):
@@ -1618,7 +1668,8 @@ class Scheduler:
             tier = 0
             if self.launch and self._build_owed(n, t):
                 kind, tier = kind or "member", -1
-            return (kind is None, tier, self.specs[n]["prio"] - over / self.aging_s, ns)
+            priority = 3 if n == "new-sports-member" and t < self._member_until else self.specs[n]["prio"]
+            return (kind is None, tier, priority - over / self.aging_s, ns)
         priorities = {n: eff(n) for n in out}
         # Opt-in priority inheritance: a starved follow-up yields to its prerequisite,
         # so that prerequisite must carry its urgency. Otherwise maintenance can
@@ -1744,6 +1795,8 @@ class Scheduler:
         self._event("start", name, {"reserved_mb": self.reserved()})
 
     def _finish(self, name, rc, ran):
+        if name == "new-sports-member":
+            self._track_member_window(rc)
         spec, st = self.specs[name], JOBS[name]
         st.update(pid=None, last_exit={"code": rc, "at": self.now(), "ran_s": round(ran, 1),
                                        "peak_rss_mb": st.get("last_peak_rss_mb")})
