@@ -110,6 +110,11 @@ def admin_model(req):
                                     before=req.query.get('before'))
         except ValueError:
             return 400, {'error': 'invalid cursor'}
+    if rest == "grading-runtime":
+        if req.role != "admin":
+            return 403, {"error":"admin_only"}
+        from . import grader_runtime
+        return 200, grader_runtime.inspect()
     if rest == 'gradecore-export':
         league = _league(req.query or {})
         if not league:
