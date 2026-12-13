@@ -523,6 +523,9 @@ def line_doc(srv, sport, book, rid):
                         else "Goals and assists on the power play, excluding shootouts.")
                 context.append({"label":"NHL scoring log","value":desc,"group":"Game log"})
         if games and sport == "cod":
+            if row["research_log"].get("pregame_at"):
+                context.append({"label":"Before the series", "group":"Game log",
+                                "value":"Prior matches only. This series is excluded. The map counts only if played."})
             if row["research_log"].get("schedule_difference"):
                 context.append({"label": "Start times differ", "value": "The earlier of both listed times is used for lock.", "group": "Game log"})
             metric = row["offer"]["stat"]
