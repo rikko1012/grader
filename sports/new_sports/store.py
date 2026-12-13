@@ -49,11 +49,11 @@ def open_store(path):
     return con
 
 
-def coverage(path, source_event, observed_at, player_rows):
+def coverage(path, source_event, observed_at, player_rows, *, missing="completed_event_without_stats"):
     """Explicit missing results, never fabricated zeros; future cycles can resolve gaps."""
     with closing(open_store(path)) as con,con:
         con.execute('INSERT OR REPLACE INTO coverage VALUES(?,?,?,?)',
-                    (str(source_event),observed_at,player_rows,None if player_rows else 'completed_event_without_stats'))
+                    (str(source_event),observed_at,player_rows,None if player_rows else missing))
 
 
 def append(path, rows, max_mb=512):

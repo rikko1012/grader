@@ -105,6 +105,7 @@ def main():
     root.mkdir(parents=True,exist_ok=True)
     end=time.monotonic()+a.minutes*60; successes=0;failures=0;reports=[];degraded=0;capacity_warned=False
     gaps=Gaps()
+    series_only=set()
     while time.monotonic()<end-25:
         capacity=storage_check(root)
         if capacity.get('capacity_warnings') and not capacity_warned:
@@ -129,6 +130,12 @@ def main():
             # as well as the full historical sweep. Selecting only "backfill"
             # stranded those prerequisite jobs after moving history off Render.
             report=tick(root/'new_sports',sport=a.sport,catch_up=True,include_splits=a.sport in ('cfb','nhl'))
+            if a.sport=='cod' and report.get('series_only'):
+                if not series_only:
+                    print('::warning title=CoD series scores only::The source published tournament scores without '
+                          'player map boxes. See series_only in the preserved report. Rechecked on the next rotation.',
+                          flush=True)
+                series_only.update(item['event'] for item in report['series_only'])
             if a.sport=='cod' and report.get('deferred_corrections'):
                 print('::warning title=CoD correction delayed::A previously collected result could not be rechecked. '
                       'Its actual verified time and saved map rows are preserved. See deferred_corrections.', flush=True)
@@ -146,7 +153,8 @@ def main():
                  'degraded_batches':degraded,'reports':reports,'production_changed':False,
                  'coverage_complete':False,'storage':capacity,
                  'late_boxes_due':gaps.pending(),'recovered_batches':gaps.recovered,
-                 'state':'attention' if failures+degraded>gaps.recovered else 'collecting'}
+                 'source_score_only_seen':sorted(series_only),
+                 'state':'attention' if failures+degraded>gaps.recovered else 'partial_source' if series_only else 'collecting'}
         # The NBA/NFL collector persists its next relist time. Reopening it every
         # 30 seconds cannot advance history once every section is deferred.
         no_work_due = a.sport in ('nba','nfl') and state == 'idle' and report.get('budget') == 'left'
@@ -158,6 +166,8 @@ def main():
         if no_work_due:
             break
         time.sleep(min(30,max(0,end-time.monotonic())))
+    if series_only:
+        print(json.dumps({'cod_series_without_player_stats_seen':len(series_only)}),flush=True)
     if gaps.recovered:
         print(json.dumps({'recovered_after_verified_box':gaps.recovered,'still_missing':gaps.pending()}),flush=True)
     if failures+degraded>gaps.recovered:

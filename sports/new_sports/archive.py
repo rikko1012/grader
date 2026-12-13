@@ -58,7 +58,8 @@ def batch(sport,day,root,max_details=4,client=None):
         if not isinstance(p.get('matches'),list):raise ValueError('CoD event match list missing')
         todo=[(f'https://breakingpoint.gg/match/{m["id"]}',m) for m in p['matches']
               if m.get('status')=='complete' and str(m.get('id','')).isdigit()]
-        report=collect.collect(sport,day,root,max_details,client,target_list=todo,cursor_name=f'event-{event["id"]}')
+        report=collect.collect(sport,day,root,max_details,client,target_list=todo,cursor_name=f'event-{event["id"]}',
+                               tournament=p.get("event"))
         boundary=bool(report['cycle_complete'] and idx==len(events)-1)
         state['event_id']=events[(idx+1)%len(events)]['id'] if report['cycle_complete'] else event['id']
         report.update(archive_event=event['id'],archive_events=len(events),year_cycle_complete=boundary)
