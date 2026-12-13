@@ -6,6 +6,7 @@ The normal board can always be served if the additional inventory is absent.
 
 from datetime import datetime, timezone
 import hashlib
+import gzip
 import json
 import math
 import os
@@ -20,6 +21,7 @@ APPS = ("prizepicks", "underdog")
 FRESH = 225
 MAX_COUNT = 16000
 MAX_BYTES = 27_000_000
+READ_TTL = 20
 
 
 def enabled():
@@ -404,12 +406,23 @@ def view(srv, lg, snap):
     key = ("ws_period_listings", lg)
     gen = (snap or {}).get("gen")
 
+    def fetch():
+        src, _ = core.call(srv, "/api/sports/board", {"league": lg, "part": "inventory"}, timeout=2)
+        if not isinstance(src, dict) or not isinstance(src.get("books"), list):
+            # An older server can return a different board part. No usable
+            # inventory. Negative-cache it for the normal polling interval.
+            return 404, b""
+        return 200, gzip.compress(_dump(src), compresslevel=1)
+
     def refresh():
         try:
-            src, _ = core.call(srv, "/api/sports/board", {"league": lg, "part": "inventory"}, timeout=2)
-            if not isinstance(src, dict) or not isinstance(src.get("books"), list):
-                return 503, b""
-            new = build(lg, snap, src, time.time())
+            # One upstream read per sport, independent of which browser,
+            # price-age rebuild or UI generation got here first. Re-bind to
+            # THIS board and re-check kickoff, withdrawal and quote age.
+            code, raw = srv.shared(key + ("source",), fetch, ttl=READ_TTL)
+            if code != 200:
+                return code, b""
+            new = build(lg, snap, json.loads(gzip.decompress(raw)), time.time())
         except Exception:
             return 503, b""
         # An older, slower request cannot replace a newer board.
@@ -420,14 +433,14 @@ def view(srv, lg, snap):
         return 200, b""
 
     prev = LIVE.get(lg)
-    # A quote can cross the age limit inside a 25s shared cache window.
+    # A quote can cross the age limit inside a shared cache window.
     # Keep the remaining app available without carrying the older book.
     expiring = prev and prev["gen"] == gen and prev["stop"] <= time.time()
     try:
         if expiring:
             srv.shared(key + (gen, prev["stop"]), refresh, ttl=5)
         else:
-            srv.shared(key + (gen,), refresh, ttl=25)
+            srv.shared(key + (gen,), refresh, ttl=READ_TTL)
     except Exception:
         pass
     v = LIVE.get(lg)

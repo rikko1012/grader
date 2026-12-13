@@ -24,13 +24,38 @@ _CBB_PLAYERS = {
     '5177691': 'David Terrell Jr.', '5176464': 'Jason Fontenet II',
     '5060708': 'John Mobley Jr.', '5107148': 'Roddie Anderson III',
     '5144086': 'Nigel James Jr.', '5142715': 'Jason Crowe Jr.',
-    '5314225': 'Leroy Blyden Jr.', '5254174': 'KJ Martin Jr.',
+    '5314225': 'Leroy Blyden Jr.', '5254174': 'KJ Martin Jr.', '5177707': 'Corey Hadnot II',
+}
+
+
+# Verified ESPN player IDs on the 2026-12-13 roster and book slate.
+# Alias recognition still requires one roster on the correct team, event,
+# time and source. Never strip arbitrary suffixes or use a shared last name.
+_CFB_PLAYERS = {
+    '5296086': 'Chris Gacayan II', '4710860': 'Oran Singleton Jr.',
+    '5084704': 'Patrick Clacks III', '5295436': 'Dwayne Early Jr.',
+    '5150003': 'Terrance Shelton Jr.', '5155048': 'L.J. Phillips Jr.',
+    '5164331': 'Girard Pringle Jr.', '5161011': 'Jermaine Bishop Jr.',
+    '5079613': 'Emmett Mosley V', '5141729': 'Michael Terry III',
+    '5130407': 'Roger Saleapaga II', '4867887': 'Terrance Carter Jr.',
+    '5220641': 'Boogie Woods III', '5091725': 'Lee Beebe Jr.',
+}
+# UConn game notes (26FBGM11_ODU.pdf, roster p.2) and the official
+# /sports/football/roster/jediyah-willoughby/15675. The duplicated
+# surname is a specific PrizePicks feed spelling, never a global rule.
+_CFB_UCONN = {
+    'cfb:espn:5300740': ('Ky Wilson', ('Flash Wilson',)),
+    'cfb:espn:5125750': ('JD Willoughby', ('Jediyah Willoughby', 'Jediyah Willoughby Willoughby')),
 }
 
 
 def team_keys(event, team):
     aliases = team.get('aliases') or []
     keys = {key(v) for v in aliases} - {''}
+    if (event.get('sport') == 'nhl' and event.get('source') == 'nhl'
+            and str(team.get('id')) == '14' and 'TBL' in aliases):
+        # Apply to already captured official calendars as well as new ones.
+        keys.update(('tb', 'tampabaylightning'))
     if event.get('sport') == 'cbb' and event.get('source') == 'espn':
         names = _CBB_TEAMS.get(str(team.get('id')))
         if names and names[0] in aliases:
@@ -41,8 +66,13 @@ def team_keys(event, team):
 def player_keys(player, *, espn):
     names = {key(player.get('name')), *map(key, player.get('aliases') or [])} - {''}
     pid = str(player.get('id'))
-    if espn and player.get('sport') == 'cbb' and pid.startswith('cbb:espn:'):
-        official = _CBB_PLAYERS.get(pid.split(':', 2)[2])
+    sport = player.get('sport')
+    if espn and sport in ('cbb', 'cfb') and pid.startswith(sport + ':espn:'):
+        if sport == 'cfb' and str(player.get('team_id')) == '41' and pid in _CFB_UCONN:
+            original, variants = _CFB_UCONN[pid]
+            if key(player.get('name')) == key(original):
+                names.update(map(key, variants))
+        official = (_CBB_PLAYERS if sport == 'cbb' else _CFB_PLAYERS).get(pid.split(':', 2)[2])
         if official and key(official) == key(player.get('name')):
             names.add(key(official.rsplit(' ', 1)[0]))
     return names

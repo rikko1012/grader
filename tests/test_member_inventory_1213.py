@@ -200,3 +200,53 @@ def test_early_lock_does_not_create_a_different_event_or_match_after_closing(mon
     monkeypatch.setattr(time, "time", lambda: FIXTURE + 21)
     assert lists.line(v, *key) is None
     assert lists.build("nba", None, document([row]), FIXTURE + 22) is None
+
+
+def test_period_reader_coalesces_different_generations_and_rechecks_expiry(monkeypatch):
+    ready(monkeypatch)
+    clock=[FIXTURE+1]
+    calls=[]
+    cached={}
+    def shared(key, fn, ttl):
+        if key not in cached or cached[key][0] <= clock[0]:
+            cached[key]=(clock[0]+ttl,fn())
+        return cached[key][1]
+    def fetch(*a,**kw):
+        calls.append(clock[0])
+        return document(at=FIXTURE-222) if len(calls)==1 else document(book="underdog",at=clock[0]),None
+    monkeypatch.setattr(ws,"call",fetch)
+    monkeypatch.setattr(time,"time",lambda:clock[0])
+    srv=SimpleNamespace(shared=shared)
+    for i in range(700):
+        v=lists.view(srv,"nba",{"gen":1+(i//350)})
+        assert v["counts"]=={"prizepicks":2}
+    assert calls==[FIXTURE+1]
+    clock[0]=FIXTURE+5
+    assert lists.view(srv,"nba",{"gen":2}) is None
+    assert len(calls)==1
+    clock[0]=FIXTURE+22
+    assert lists.view(srv,"nba",{"gen":3})["counts"]=={"underdog":2}
+    assert calls==[FIXTURE+1,FIXTURE+22]
+
+
+def test_missing_optional_part_retries_after_one_source_window(monkeypatch):
+    ready(monkeypatch)
+    calls=[]
+    cached={}
+    def shared(key, fn, ttl):
+        if key not in cached or cached[key][0] <= time.time():
+            status,body=fn()
+            cached[key]=(time.time()+(ttl if status in (200,404) else 5),(status,body))
+        return cached[key][1]
+    def fetch(*a,**kw):
+        calls.append(time.time())
+        return ({"part":"view","rows":{}} if len(calls)==1 else document()),None
+    monkeypatch.setattr(ws,"call",fetch)
+    srv=SimpleNamespace(shared=shared)
+    for t in range(1,21):
+        monkeypatch.setattr(time,"time",lambda:FIXTURE+t)
+        assert lists.view(srv,"nba",{"gen":t}) is None
+    assert calls==[FIXTURE+1]
+    monkeypatch.setattr(time,"time",lambda:FIXTURE+21)
+    assert len(lists.view(srv,"nba",{"gen":21})["cards"])==2
+    assert len(calls)==2

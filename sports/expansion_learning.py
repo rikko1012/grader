@@ -20,8 +20,8 @@ import time
 from gradecore.projection_review import review
 from . import expansion_board as boards, store
 from .contracts import now_utc, parse_utc
-from .expansion import COMPETITIONS, isolated_database
-from .expansion_history import resolve, atomic_json
+from .expansion import COMPETITIONS
+from .expansion_history import atomic_json
 
 VERSION = 'expansion-history-mean20-residual-v1'
 MIN_HISTORY = 5
@@ -97,16 +97,21 @@ def residual_fit(c, identity, stat, scope, before, baseline):
     Fixed 20-observation shrinkage and 20% correction cap are experimental rules,
     not claimed optimal settings. No held-out result is used in its own forecast.
     """
+    selected = _review_sample(c, identity['competition'], identity['event_id'], stat, scope, before)
+    return _adjustment(selected, baseline)
+
+
+def _review_sample(c, comp, eid, stat, scope, before):
     rows = c.execute('''SELECT p.id,p.event_id,p.player_id,p.made_at,p.start_at,p.payload,
         r.id AS review_id,r.observed_at,r.payload AS result FROM predictions p JOIN reviews r
         ON r.id=(SELECT r2.id FROM reviews r2 WHERE r2.prediction_id=p.id AND r2.observed_at<=?
                  ORDER BY r2.id DESC LIMIT 1)
         WHERE p.competition=? AND p.stat=? AND p.scope=? AND p.start_at<? AND p.made_at<?
         ORDER BY p.start_at DESC,p.event_id,p.player_id,p.made_at,p.id LIMIT 4000''',
-        (before,identity['competition'],stat,scope,before,before))
+        (before,comp,stat,scope,before,before))
     unique = {}
     for row in rows:
-        if row['event_id'] == identity['event_id']:
+        if row['event_id'] == eid:
             continue
         key = (row['event_id'],row['player_id'])
         pred, result = json.loads(row['payload']), json.loads(row['result'])
@@ -114,7 +119,12 @@ def residual_fit(c, identity, stat, scope, before, baseline):
             continue
         if key not in unique:
             unique[key] = (result['actual']-pred['baseline'],row['review_id'],row['observed_at'])
-    selected = list(unique.values())[:200]
+            if len(unique) == 200:
+                break
+    return tuple(unique.values())
+
+
+def _adjustment(selected, baseline):
     shift = sum(x[0] for x in selected) / (len(selected)+20)
     shift = max(-baseline*.2,min(baseline*.2,shift))
     return {'shift':shift,'player_events':len(selected),
@@ -262,6 +272,19 @@ def capture(c, sport, now, deadline):
         return {'saved':0,'reason':'board_or_identity_unavailable'}
     board = boards.read_board(paths[0])
     matches = json.loads(paths[1].read_text(encoding='utf-8'))
+    from . import expansion_history as events
+    from .expansion_research import _checked_paths, _resolver
+    from functools import lru_cache
+    # One local pass, a fixed as-of time and only future predictions
+    # inserted. An earlier review cannot change within this pass. The
+    # player baseline and its adjustment are still calculated separately.
+    checked = _checked_paths(directory.parent, events)
+    lookup = _resolver(events, sport, matches, None)
+
+    @lru_cache(maxsize=32)
+    def sample(comp, eid, stat, scope):
+        return _review_sample(c, comp, eid, stat, scope, now)
+
     counts = {'saved':0,'unlinked':0,'insufficient_history':0,'expired':0}
     seen = set()
     # Earliest starts first. Explicit deadline bounds work independently of slate size.
@@ -273,7 +296,7 @@ def capture(c, sport, now, deadline):
         if offer['start']<=now or not 0<=age<=300:
             counts['expired'] += 1
             continue
-        identity = resolve(offer,matches)
+        identity = lookup(offer)
         if not identity:
             counts['unlinked'] += 1
             continue
@@ -287,7 +310,7 @@ def capture(c, sport, now, deadline):
         if key in seen or c.execute('SELECT 1 FROM predictions WHERE id=?',(key,)).fetchone():
             continue
         seen.add(key)
-        path = isolated_database(directory.parent,identity['competition'])
+        path = checked(identity['competition'])
         if not path.exists():
             counts['insufficient_history'] += 1
             continue
@@ -303,7 +326,7 @@ def capture(c, sport, now, deadline):
             facts = [dict(r) for r in store._latest_rows(source,'context','event_id=?',
                      [identity['event_id']],now,32)]
         baseline = sum(g['value'] for g in games)/len(games)
-        fit = residual_fit(c,identity,offer['stat'],scope,now,baseline)
+        fit = _adjustment(sample(identity['competition'], identity['event_id'], offer['stat'], scope), baseline)
         payload = {'model_version':VERSION,'shadow_only':True,'identity':identity,'offer':offer,
                    'history':games,'context_records':[{'record_id':r['record_id'], 'known_at':r['known_at'],
                        'payload':json.loads(r['payload'])} for r in facts],
@@ -322,6 +345,9 @@ def capture(c, sport, now, deadline):
 
 
 def settle_reviews(c,sport,now,deadline):
+    from . import expansion_history as matches
+    from .expansion_research import _checked_paths
+    checked = _checked_paths(boards.root(sport).parent, matches)
     counts = {'added':0,'events_checked':0}
     # Least recently checked first prevents a missing result starving later games.
     events = c.execute('''SELECT DISTINCT p.competition,p.event_id,coalesce(g.checked_at,'') AS last_check
@@ -332,7 +358,7 @@ def settle_reviews(c,sport,now,deadline):
             counts['partial']=True
             break
         comp,eid=item['competition'],item['event_id']
-        path=isolated_database(boards.root(sport).parent,comp)
+        path=checked(comp)
         if not path.exists():continue
         with closing(store.connect(path,read_only=True)) as source:
             observations=store._latest_rows(source,'stat','event_id=?',[eid],now,2000)

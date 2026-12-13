@@ -86,9 +86,15 @@ def batch(sport, day, root, *, max_details=4, client=None, clock=None):
     state={e:t for e,t in state.items() if e in valid}
     pending=defaultdict(list)
     eastern=ZoneInfo("America/New_York") if sport=="nhl" else None
+    # New finals and corrected boxes retain priority. Revisit old CFB
+    # captures once within the same per-run request and elapsed-time limits.
+    if sport=="cfb":
+        events.sort(key=lambda e:(state.get(e[0],{}).get("revision")==e[2] and
+                                  not state.get(e[0],{}).get("checked_longest")))
     for eid,start,rev in events:
         old=state.get(eid) or {}
-        if old.get("revision")==rev and old.get("next",0)>at.timestamp() and (sport!="nhl" or old.get("checked_faces")):
+        checked_stat=old.get("checked_faces" if sport=="nhl" else "checked_longest")
+        if old.get("revision")==rev and old.get("next",0)>at.timestamp() and checked_stat:
             continue
         key=instant(start).astimezone(eastern).date().isoformat() if eastern else eid
         pending[key].append((eid,start,rev))
@@ -146,7 +152,7 @@ def batch(sport, day, root, *, max_details=4, client=None, clock=None):
             delay=(3*3600 if age<172800 else 86400) if reason else (
                 12*3600 if age<259200 else 30*86400)
             state[eid]={"revision":rev,"next":checked.timestamp()+delay,"verified":len(facts),
-                        "reason":reason,"checked":at_iso,"checked_faces":sport=="nhl"}
+                        "reason":reason,"checked":at_iso,"checked_faces":sport=="nhl","checked_longest":sport=="cfb"}
         save(cursor,state)
         attempted+=1
     return dict(sport=sport,cycle_complete=attempted>=len(pending),new_rows=total,pages=attempted,

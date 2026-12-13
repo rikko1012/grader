@@ -56,14 +56,27 @@ def batch(sport,day,root,max_details=4,client=None):
     roster_dir=directory/'rosters';roster_dir.mkdir(parents=True,exist_ok=True)
     completed=0
     done=set(state.get('done_teams',[])) if state.get('date')==str(date) else set()
+    # The default ESPN roster stops at 100. On this slate every college
+    # football team had additional players. Re-read truncated legacy files
+    # on their next turn, retaining earlier data if the source fails.
+    def limited(path):
+        if sport!='cfb' or not path.exists():return False
+        try:
+            doc=json.loads(path.read_text())
+            return doc.get("requested_limit")!=500 and len(doc.get("players") or ())==100
+        except (OSError,ValueError,TypeError,AttributeError):return True
     ordered=sorted(teams.values(),key=lambda t:(roster_dir/(str(t['id'])+'.json')).stat().st_mtime if (roster_dir/(str(t['id'])+'.json')).exists() else 0)
     for t in ordered:
-        if str(t['id']) in done:continue
         p=roster_dir/(str(t['id'])+'.json')
-        if p.exists() and datetime.now(timezone.utc).timestamp()-p.stat().st_mtime<3600:
+        retry=limited(p)
+        if retry:done.discard(str(t['id']))
+        if str(t['id']) in done:continue
+        if not retry and p.exists() and datetime.now(timezone.utc).timestamp()-p.stat().st_mtime<3600:
             done.add(str(t['id']));continue
         if completed>=max_details:break
-        if sport in ESPN:url=f'{base}/teams/{t["id"]}/roster'
+        if sport in ESPN:
+            url=f'{base}/teams/{t["id"]}/roster'
+            if sport=='cfb':url+='?limit=500'
         elif sport=='nhl':
             # The official score feed's first alias is its exact team abbreviation.
             abbr=t['aliases'][0]
@@ -74,12 +87,13 @@ def batch(sport,day,root,max_details=4,client=None):
         players=entities.roster(body,sport,t['id'],seen)
         if not players:raise ValueError('official roster has no players')
         facts.append(directory,sport,'roster',t['id'],{'team':t,'players':players},seen)
-        save(p,{'observed_at':seen,'team':t,'players':players});completed+=1
+        save(p,{'observed_at':seen,'team':t,'players':players,
+                **({'requested_limit':500} if sport=='cfb' else {})});completed+=1
         done.add(str(t['id']))
         save(state_path,{'date_index':offset,'date':str(date),'done_teams':sorted(done),'checked_at':at})
     # Stay on a date until all its teams have fresh rosters; later batches pick
     # the oldest team first, so a 100-game college slate cannot starve team #5.
-    fresh=all(str(t['id']) in done for t in teams.values())
+    fresh=all(str(t['id']) in done and not limited(roster_dir/(str(t['id'])+'.json')) for t in teams.values())
     save(state_path,{'date_index':(offset+1)%len(dates) if fresh else offset,'date':str(date),
                      'done_teams':[] if fresh else sorted(done),'checked_at':at})
     return {'sport':sport,'cycle_complete':fresh,'events':len(events),'rosters_fetched':completed,'date':str(date)}

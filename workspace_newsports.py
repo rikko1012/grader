@@ -514,6 +514,7 @@ def line_doc(srv, sport, book, rid):
             if sport=="cfb":
                 desc = ("Opening touchdown of the game. A pass goes to the receiver." if market=="first_td_scorer"
                         else "Rushing and receiving touchdowns only." if market=="rush_rec_td"
+                        else "Longest completed pass in the final box or verified play log." if market=="longest_completion"
                         else "Plays in the selected period, reconciled to each final box. Counts appearances in the game.")
                 context.append({"label":"ESPN scoring log","value":desc,"group":"Game log"})
             else:

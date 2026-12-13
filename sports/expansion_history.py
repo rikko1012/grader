@@ -25,6 +25,14 @@ from .expansion_offers import tour_label
 
 
 def normalized(value):
+    # A soccer board repeats team and player labels across many props.
+    # Cache small strings only. Never cache a mutable fixture or its status.
+    text = str(value or '')
+    return _name(text) if len(text) <= 160 else _name.__wrapped__(text)
+
+
+@lru_cache(maxsize=4096)
+def _name(value):
     # Full names only: accent/case/punctuation equivalence, never initials,
     # substring guesses or fuzzy matching to a more famous player.
     return ' '.join(re.sub(r'[^\w\s]', ' ', ''.join(c for c in unicodedata.normalize(
@@ -284,6 +292,7 @@ def resolve(offer, matches, links=None):
     if offer.get("stat") == "goalie_saves_combo":
         return None     # never turn two keepers into either individual
     answer = {}
+    team_sets = _team_sets(offer) if offer.get('sport') == 'soccer' else None
     for match in matches:
         competition = match.get('competition')
         if COMPETITIONS.get(competition, (None,))[0] != offer['sport'] or not pinned(offer, competition):
@@ -317,7 +326,7 @@ def resolve(offer, matches, links=None):
                     continue
                 player = players[0] if me in names[0] else players[1]
         else:
-            found = _team_sets(offer)
+            found = team_sets if offer['sport'] == 'soccer' else _team_sets(offer)
             if not found:
                 continue
             sets, own = found
@@ -895,6 +904,26 @@ def remember_formats(folder, matches, today):
     return kept
 
 
+def research_budget(sport, previous, remaining):
+    """Briefly reuse idle time on a crowded soccer slate with outstanding
+    research. Leave room for normal upkeep, serialization and scheduler exit.
+    Never extend the job or request additional upstream pages.
+    """
+    try:
+        prior = previous.get("research") or {}
+        # Until the first run with explicit counters, a large gap between
+        # offers and cached markets also qualifies for a recovery pass.
+        if "member_missing" in prior:
+            backlog = prior["member_missing"] > 0
+        else:
+            backlog = prior.get("offers", 0) - prior.get("markets", 0) >= 100
+    except (AttributeError, TypeError, ValueError):
+        backlog = False
+    if sport == "soccer" and backlog:
+        return min(30, max(15, remaining - UPKEEP_S - 10))
+    return 15
+
+
 def collect(sport, max_requests=16, max_seconds=150):
     """One resumable small batch; live dates first, one older date per run.
 
@@ -1199,7 +1228,9 @@ def collect(sport, max_requests=16, max_seconds=150):
         counts['finished_at'] = now_utc()
         atomic_json(state_path, {**counts, 'offset': next_offset()})
         return counts
-    counts['research'] = publish(sport, budget_s=15, results_at=counts['stored_at'])
+    remaining = deadline - max_seconds + JOB_S - time.monotonic()
+    seconds = research_budget(sport, state, remaining)
+    counts['research'] = publish(sport, budget_s=seconds, results_at=counts['stored_at'])
     # drain-1119: store upkeep in what is left of the job's 180 s, at most UPKEEP_S - lossless: cold results move to
     # verified archive files (sports/expansion_compact.py, SCOUT_EXPANSION_COMPACT=0 switches it off), then untidied
     # stores drop their unused indexes and VACUUM (sports/expansion_store.py)
@@ -1484,6 +1515,8 @@ _PLAYER_ROWS = {}
 
 
 def research_stats(path, signature, player, before):
+    if _EVENTS_ON[0] and (path, signature, player, before) in _PLAYER_ROWS:
+        return sorted(_PLAYER_ROWS[path, signature, player, before])
     _PLAYER_ROWS.clear()
     con, owned = _history_reader(path, signature)
     try:
