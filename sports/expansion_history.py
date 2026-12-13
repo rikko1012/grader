@@ -229,6 +229,7 @@ _CLUB_1213 = {
     'soccer:team:espn:131': 'Bayer 04',
     'soccer:team:espn:314': 'Lincoln',
     'soccer:team:espn:381': 'Norwich',
+    'soccer:team:espn:393': 'Forest',  # Nottingham Forest vs Sunderland, 401878741
 }
 
 # An ID translation is scoped to the book, spelling, league AND club. The
@@ -308,6 +309,47 @@ def player_names(p):
     names = [p.get(k) for k in ('name', 'long_name') if p.get(k)]
     return ({normalized(x) for x in names} | {normalized(x.replace('-', '')) for x in names if '-' in x} |
             {normalized(x) for x in BOOK_PLAYER_ALIASES.get(p.get('id'), ())})
+
+
+# These are book spellings for an identified athlete in one lower-tour
+# store. They are not generic string substitutions or cross-level aliases.
+_TENNIS_NAMES_1213 = {
+    'atp:player:365scores:74905': ('Luis Carlos Alvarez', 'Luis Carlos Alvarez Valdes',
+        ('tennis:underdog:dc836109-812d-4ef2-8826-96483bca046c',)),
+    'atp:player:365scores:70030': ('Juan Manzano', 'Juan Cruz Martin Manzano',
+        ('tennis:underdog:67a04ef7-1c4c-4e06-9645-52a31862a548',)),
+    'atp:player:365scores:50338': ('Vadyrn Ursu', 'Vadym Ursu',
+        ('tennis:underdog:cf0eae9f-d756-4fe4-9b2d-3797e720a0bf',)),
+    'wta:player:365scores:75154': ('Tina Smith', 'Tina Nadine Smith',
+        ('tennis:underdog:67e4d2b6-b7ef-4118-bd72-e2e09435e629',)),
+    'wta:player:365scores:30026': ('Jil Belen Teichmann', 'Jil Teichmann',
+        ('tennis:underdog:bdb62be6-a91a-49f1-bbba-e3141c51d336', 'tennis:prizepicks:202412')),
+}
+
+
+def tennis_names_1213():
+    return os.environ.get('SCOUT_TENNIS_NAMES_1213', '1') == '1'
+
+
+def _pair_names_1213(offer, match, player, me):
+    names = player_names(player)
+    row = _TENNIS_NAMES_1213.get(player.get('id'))
+    if not row or not tennis_names_1213():
+        return names
+    source_name, label, checked_ids = row
+    prefix = 'tennis:' + str(offer.get('platform')) + ':'
+    source = player['id'].split(':')[0]
+    level = 'atp_challenger' if source == 'atp' else 'wta125'
+    if (match.get('competition') != level or not match['event_id'].startswith(f'{source}:365scores:{level}:')
+            or normalized(source_name) != normalized(player['name'])
+            or not any(pid.startswith(prefix) for pid in checked_ids)):
+        return names
+    # The opponent has no book player id in these payloads. Require the
+    # whole label for both players and keep the unique event/start check.
+    if me != normalized(label) or (offer.get('player_id') in checked_ids
+                                  and offer['player_id'].startswith(prefix)):
+        names.add(normalized(label))
+    return names
 
 
 def participant_names(p):
@@ -394,14 +436,14 @@ def resolve(offer, matches, links=None):
             players = match['participants']
             pair = {normalized(p['name']) for p in players}
             me, rival = normalized(book_name(offer['player'])), normalized(book_name(offer['opponent']))
-            if len(pair) != 2:
+            if len(players) != 2 or len(pair) != 2 or not me or not rival or me == rival:
                 continue
             if pair == {me, rival}:
                 player = next((p for p in players if normalized(p['name']) == me), None)
             else:
                 # soccer-grades-1120: checked book labels of tennis players (TENNIS_PLAYER_ALIASES): each offered name
                 # equals a DIFFERENT participant's name or checked label - never a prefix or fuzzy rule
-                names = [player_names(p) for p in players]
+                names = [_pair_names_1213(offer, match, p, me) for p in players]
                 if len(players) != 2 or not ((me in names[0] and rival in names[1]) or (me in names[1] and rival in names[0])) \
                         or (me in names[0] and me in names[1]):
                     continue

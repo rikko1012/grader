@@ -6,6 +6,7 @@ mistaken for player probabilities or service opportunities.
 """
 from datetime import datetime,timedelta,timezone
 import json
+import os
 import re
 from .contracts import Event,Player,SourceId,StatObservation,now_utc,utc,parse_utc
 from .expansion import Feed,_number
@@ -119,7 +120,57 @@ def parse_games(body,observed):
     return out
 
 
-def parse_stats(body,match,observed):
+def _serve_splits(statistics, ids, totals):
+    """Second-serve exposure counts every failed first serve, including DFs.
+
+    Some data sets count a double fault as a lost second-serve point. Others
+    exclude it from both server and returner denominators. Require a unique,
+    internally consistent pair of scorecards before saving either player.
+    """
+    if len(totals) != 2 or set(ids.values()) != set(totals):
+        return {}
+    rows = {}
+    for row in statistics:
+        name = row.get('name')
+        if name not in ('Service Points', '1st Serve Points Won', '2nd Serve Points Won',
+                        '2nd Return Points Won', 'Double Faults', 'Aces'):
+            continue
+        if row.get('filterId') not in (None, -1):
+            continue
+        pid = ids.get(str(row.get('competitorId')))
+        if not pid or (pid, name) in rows:
+            return {}
+        raw = str(row.get('value', ''))
+        if name in ('Double Faults', 'Aces'):
+            if not re.fullmatch(r'[0-9]{1,5}', raw):
+                return {}
+            rows[pid, name] = int(raw)
+        else:
+            m = re.fullmatch(r'([0-9]{1,5})/([0-9]{1,5}) \((\d+(?:\.\d+)?)%\)', raw)
+            if not m or int(m[1]) > int(m[2]):
+                return {}
+            rows[pid, name] = (int(m[1]), int(m[2]))
+    if len(rows) != 12:
+        return {}
+    splits = {}
+    a, b = totals
+    for p, opponent in ((a, b), (b, a)):
+        service_won, played = rows[p, 'Service Points']
+        first_won, first_in = rows[p, '1st Serve Points Won']
+        second_won, second_n = rows[p, '2nd Serve Points Won']
+        returned, faced = rows[opponent, '2nd Return Points Won']
+        df = rows[p, 'Double Faults']
+        opportunities = played - first_in
+        if (played != totals[p]['service_points'] or first_won + second_won != service_won
+                or rows[p, 'Aces'] > service_won or df + second_won > opportunities
+                or second_n not in (opportunities, opportunities - df)
+                or faced != second_n or returned + second_won != second_n):
+            return {}
+        splits[p] = {'first_serve_in': first_in, 'second_serve_opportunities': opportunities}
+    return splits
+
+
+def parse_stats(body,match,observed,*,serve_splits=False):
     out=Feed();games=[g for g in body.get('games') or [] if str(g.get('id'))==str(match.get('source_event_id'))]
     if len(games)!=1 or match.get('status')!='final' or not match.get('set_scores'):return out
     verified=parse_games(body,observed).get(match['competition'],Feed())
@@ -143,7 +194,11 @@ def parse_stats(body,match,observed):
         seen.add((pid,stat))
         out.records.append(StatObservation(match['event_id'],tour,pid,'player','full_game','no',stat,'count',n,
             'played','365scores',str(match['source_event_id']),True,utc(observed),utc(observed)))
-    for pid, counts in service_opportunities(body.get('statistics') or [], ids).items():
+    totals = service_opportunities(body.get('statistics') or [], ids)
+    if serve_splits and [p['id'] for p in match['participants']] == [p['id'] for p in actual['participants']]:
+        for pid, fields in _serve_splits(body.get('statistics') or [], ids, totals).items():
+            totals[pid].update(fields)
+    for pid, counts in totals.items():
         for stat, value in counts.items():
             out.records.append(StatObservation(match['event_id'],tour,pid,'player','full_game','no',stat,'count',value,
                 'played','365scores',str(match['source_event_id']),True,utc(observed),utc(observed)))
@@ -187,7 +242,9 @@ def collect(catalogs,get,persist,directory,persist_backfill=None):
         for m in pending[:4]:
             try:
                 body=get(BASE+'game/stats/',{**PARAMS,'games':m['source_event_id']})
-                persist(parse_stats(body,m,now_utc()),m['competition']);state[m['event_id']]=now_utc()
+                capture = os.environ.get('SCOUT_TENNIS_SERVES_1213', '1') == '1'
+                persist(parse_stats(body,m,now_utc(),serve_splits=capture),m['competition'])
+                state[m['event_id']]=now_utc()
             except (net.HttpError,ValueError,OSError) as exc:
                 state[m['event_id']]=now_utc();errors.append(type(exc).__name__)
     except (net.HttpError,ValueError,OSError) as exc:errors.append(type(exc).__name__)

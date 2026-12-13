@@ -521,6 +521,8 @@ def _publish(sport, budget_s=20, results_at=None):
                         [root / 'stages.json'] if sport == 'soccer' else [])
                 sig_cache[name] = '|'.join(f'{f.stat().st_mtime_ns}:{f.stat().st_size}' if f.exists() else '-'
                                            for f in files)
+                if sport == 'tennis' and name in ('atp_challenger', 'wta125') and history.tennis_names_1213():
+                    sig_cache[name] += '|pairs1213'
                 if sport == 'soccer' and history.fm_zero_fill_on():
                     sig_cache[name] += '|fmz1'          # fm-zero-1: flipping the flag re-reads carried entries at once
                 if sport == 'tennis' and history.tennis_history_depth_on():
