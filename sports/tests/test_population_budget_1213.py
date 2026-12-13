@@ -6,12 +6,17 @@ import pytest
 
 from sports.new_sports import forecast, settle, shadow, shadow_population as sp, store
 from sports.tests.test_new_sports_shadow_1211 import (
-    ON, NOW, START, iso, game, build, offer, receipts, _captured_then_due,
+    ON, NOW, START, iso, game, build, offer, receipts,
 )
 
 
 def test_one_event_read_for_both_sides_and_all_markets_in_pass(tmp_path, monkeypatch):
-    _captured_then_due(tmp_path, [offer(f"o{i}", 10.5 + i) for i in range(7)])
+    # This test measures one lookup per fixture. A multi-thousand-test
+    # pytest process can already exceed a fresh job's RSS limit before it
+    # starts. Exercise that stop independently with the same input below.
+    build(tmp_path, [offer(f"o{i}", 10.5 + i) for i in range(7)])
+    seeded = shadow.run(tmp_path, env=ON, rss=lambda:40.0, now=iso(NOW))
+    assert seeded["capture"]["inserted:ok"]==7
     store.append(tmp_path / "wnba" / "history.db", [game("p1", 0, pts=19, event="wnba:espn:E1", start=START)])
     seen, real = [], settle.event_rows
 
@@ -20,14 +25,14 @@ def test_one_event_read_for_both_sides_and_all_markets_in_pass(tmp_path, monkeyp
         return real(*a, **kw)
     monkeypatch.setattr(settle, "event_rows", counted)
     first = START + timedelta(hours=5)
-    result = shadow.run(tmp_path, env=ON, now=iso(first))
+    result = shadow.run(tmp_path, env=ON, rss=lambda:40.0, now=iso(first))
     assert result["settle"] == {"inserted:win":7, "inserted:loss":7}
     assert len(seen) == 1
     # Do not preserve any event cache across passes or corrections.
     corrected = game("p1", 0, pts=1, event="wnba:espn:E1", start=START)
     corrected.update(known_at=iso(first+timedelta(minutes=1)), observed_at=iso(first+timedelta(minutes=1)))
     store.append(tmp_path / "wnba" / "history.db", [corrected])
-    result = shadow.run(tmp_path, env=ON, now=iso(first+timedelta(days=1)))
+    result = shadow.run(tmp_path, env=ON, rss=lambda:40.0, now=iso(first+timedelta(days=1)))
     assert result["settle"] == {"correction:win":7, "correction:loss":7}
     assert len(seen) == 2
 
@@ -77,11 +82,11 @@ def test_interrupted_population_cannot_create_a_partial_forecast(tmp_path, monke
     def stopped(*args, **kw):
         raise sp.ReadBudget()
     monkeypatch.setattr(sp, "stream_rows", stopped)
-    result = shadow.run(tmp_path, env=ON, now=iso(NOW))
+    result = shadow.run(tmp_path, env=ON, rss=lambda:40.0, now=iso(NOW))
     assert not result["errors"] and result["status"] == "budget"
     assert not (tmp_path/forecast.DB_NAME).exists() or not receipts(tmp_path)
     monkeypatch.setattr(sp, "stream_rows", normal)
-    assert shadow.run(tmp_path, env=ON, now=iso(NOW))["capture"]["inserted:ok"] == 1
+    assert shadow.run(tmp_path, env=ON, rss=lambda:40.0, now=iso(NOW))["capture"]["inserted:ok"] == 1
 
 
 def test_sql_watchdog_expired_before_query_is_not_empty_history(tmp_path):
@@ -90,3 +95,10 @@ def test_sql_watchdog_expired_before_query_is_not_empty_history(tmp_path):
     with pytest.raises(sp.ReadBudget):
         sp.stream_rows(path,"wnba",iso(NOW),deadline=-1)
     assert len(sp.stream_rows(path,"wnba",iso(NOW))) == 3
+
+
+def test_process_already_over_budget_never_publishes_partial_data(tmp_path):
+    build(tmp_path, [offer()])
+    result = shadow.run(tmp_path, env=ON, rss=lambda:shadow.MAX_RSS_MB+1.0, now=iso(NOW))
+    assert result["status"] == "memory" and not result["errors"]
+    assert not (tmp_path/forecast.DB_NAME).exists() or not receipts(tmp_path)
