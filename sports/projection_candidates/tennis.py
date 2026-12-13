@@ -59,7 +59,7 @@ class Rates:
             raise ValueError('ace/DF rates must be compatible with serve-point outcomes')
 
 
-def simulate(a, b, rules, *, draws=10000, seed=7, first_server=None, max_points=4000):
+def simulate(a, b, rules, *, draws=10000, seed=7, first_server=None, max_points=4000, capture_sets=False):
     """Return correlated per-player outcomes, reproducible with a frozen seed.
 
     Every point determines service opportunities, aces, faults, breaks, games and
@@ -75,6 +75,14 @@ def simulate(a, b, rules, *, draws=10000, seed=7, first_server=None, max_points=
     points=np.zeros((N,2),dtype=int);games=points.copy();sets=points.copy()
     stats={k:points.copy() for k in ('aces','double_faults','games_won','service_points','service_points_won',
                                     'return_points_won','breakpoints_won','breakpoint_chances','tiebreaks_won','service_games')}
+    if type(capture_sets) is not bool:
+        raise ValueError("capture_sets must be boolean")
+    if capture_sets:
+        # Sets 1 and 2 always take place in a completed match under the supported
+        # formats. Additional sets have non-participation risk and are not priced.
+        for num in (1, 2):
+            stats[f"set{num}:games_played"] = points.copy()
+            stats[f"set{num}:games_won"] = points.copy()
     server=rng.integers(0,2,N) if first_server is None else np.full(N,first_server,dtype=int)
     tb_first=server.copy();active=np.ones(N,dtype=bool);tb=np.zeros(N,dtype=bool)
     rates=np.array([[a.serve_point_win,a.ace_per_service_point,a.double_fault_per_service_point],
@@ -116,6 +124,12 @@ def simulate(a, b, rules, *, draws=10000, seed=7, first_server=None, max_points=
         points[gi]=0;tb[gi]=False
         set_done=ended_tb | ((games[gi,gw]>=rules.games_to_win) & (games[gi,gw]-games[gi,1-gw]>=2))
         si=gi[set_done];sw=gw[set_done]
+        if capture_sets and len(si):
+            number = sets[si].sum(axis=1) + 1
+            for num in (1, 2):
+                ix_set = si[number == num]
+                stats[f"set{num}:games_won"][ix_set] = games[ix_set]
+                stats[f"set{num}:games_played"][ix_set] = games[ix_set].sum(axis=1)[:, None]
         sets[si,sw]+=1;games[si]=0
         active[si]=sets[si,sw]<(rules.best_of//2+1)
     if active.any():raise RuntimeError('simulation bound reached; no incomplete forecast published')

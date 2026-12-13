@@ -49,6 +49,32 @@ def _logistic(X, successes, trials, ridge):
 
 
 def fit(rows, *, competition, surface, fitted_at, ridge=10.):
+    return _fit(rows, competition, surface, fitted_at, ridge, False)
+
+
+def fit_large(rows, *, competition, surface, fitted_at):
+    """PG-05C: a separate, non-promotable artifact for cohorts above 128 players."""
+    from datetime import timedelta
+    at = time(fitted_at)
+    if at != at.replace(hour=0, minute=0, second=0, microsecond=0):
+        raise ValueError("prior UTC day evidence only")
+    if not 2 <= len(rows) <= 20000:
+        raise ValueError("bounded point cohort required")
+    for row in rows:
+        if any(not isinstance(row.get(k), str) or not row[k].strip() for k in
+               ("event_id", "player_id", "opponent_id")):
+            raise ValueError("explicit identities required")
+        if (time(row['start_at']) < at - timedelta(days=180) or time(row['known_at']) >= at
+                or time(row['surface_known_at']) >= at):
+            raise ValueError("outside training window")
+        if any(type(row.get(k)) is not int or not 0 <= row[k] <= 4000 for k in
+               ("service_points", "service_points_won", "aces", "double_faults")):
+            raise ValueError("bounded point counts required")
+    ordered = sorted(rows, key=lambda r: (r["event_id"], r["player_id"]))
+    return _fit(ordered, competition, surface, fitted_at, 10., True)
+
+
+def _fit(rows, competition, surface, fitted_at, ridge, large):
     if not competition or surface not in ('Hard', 'Clay', 'Grass', 'Carpet'):
         raise ValueError('exact competition and verified surface required')
     if isinstance(ridge, bool) or not isinstance(ridge, (int,float)) or not math.isfinite(ridge) or ridge <= 0:
@@ -78,21 +104,32 @@ def fit(rows, *, competition, surface, fitted_at, ridge=10.):
         if time(pair[0]['start_at']) != time(pair[1]['start_at']):
             raise ValueError('mixed event starts')
     players = sorted({r['player_id'] for r in rows})
-    if len(players) > 128:
+    if len(players) > (4096 if large else 128):
         raise ValueError('fit cohort exceeds bounded matrix size')
     index = {p:i for i,p in enumerate(players)}
-    X = np.zeros((len(rows),1+2*len(players))); X[:,0] = 1
-    for i,r in enumerate(rows):
-        X[i,1+index[r['player_id']]] = 1
-        X[i,1+len(players)+index[r['opponent_id']]] = 1
+    if large:
+        from .tennis_sparse import coefficients
+        server = np.array([1+index[r['player_id']] for r in rows])
+        receiver = np.array([1+len(players)+index[r['opponent_id']] for r in rows])
+
+        def solve(y, n):
+            return coefficients(server, receiver, len(players), y, n, ridge)
+    else:
+        X = np.zeros((len(rows),1+2*len(players))); X[:,0] = 1
+        for i,r in enumerate(rows):
+            X[i,1+index[r['player_id']]] = 1
+            X[i,1+len(players)+index[r['opponent_id']]] = 1
+
+        def solve(y, n):
+            return _logistic(X, y, n, ridge)
     n = np.array([r['service_points'] for r in rows])
     w = np.array([r['service_points_won'] for r in rows])
-    artifact = {'version':'tennis-point-matchup-1', 'competition':competition, 'surface':surface,
+    artifact = {'version':'tennis-point-matchup-1-cg1' if large else 'tennis-point-matchup-1', 'competition':competition, 'surface':surface,
                 'fitted_at':fitted_at, 'ridge':ridge, 'players':players, 'events':len(pairs),
                 'training_sha256':digest(sorted(rows, key=lambda r:(r['event_id'],r['player_id']))),
-                'serve':_logistic(X,w,n,ridge),
-                'ace_given_win':_logistic(X,[r['aces'] for r in rows],w,ridge),
-                'fault_given_loss':_logistic(X,[r['double_faults'] for r in rows],n-w,ridge),
+                'serve':solve(w,n),
+                'ace_given_win':solve([r['aces'] for r in rows],w),
+                'fault_given_loss':solve([r['double_faults'] for r in rows],n-w),
                 'release_allowed':False}
     artifact['sha256'] = digest(artifact)
     return artifact
