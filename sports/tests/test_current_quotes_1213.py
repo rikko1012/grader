@@ -146,3 +146,35 @@ def test_parallel_reads_make_one_view_per_version(tmp_path, monkeypatch):
     assert len(calls)==1 and all(d==docs[0] for d in docs)
     put(tmp_path, [fx.offer(), fx.offer(oid="second")], secs=4)
     assert len(read(tmp_path)["rows"])==2 and len(calls)==2
+
+
+@pytest.mark.parametrize("reason", ["withheld_transient", "not_examined_budget", "over_byte_cap"])
+def test_complete_capture_same_age_fills_a_partial_publication(tmp_path, reason):
+    env, o, q, good = graded(tmp_path)
+    second = fx.offer(oid="two", line=13.5)
+    put(tmp_path, [o, second], secs=0)
+    source = fx.snap(tmp_path, "wnba")
+    source["counts"][reason] = 1
+    # Worker made the file *from this exact capture* but skipped the second offer.
+    source["feeds"]["prizepicks"]["at"] = fx.iso(fx.NOW)
+    member.write(tmp_path/"wnba"/member.SNAPSHOT_NAME, source)
+    doc = read(tmp_path, env=env)
+    assert len(doc["rows"]) == 2
+    assert next(r for r in doc["rows"] if r["row_id"] == q["id"])["forecast"] == good["forecast"]
+    pending = next(r for r in doc["rows"] if r["row_id"] != q["id"])
+    assert pending["quote"]["missing_reason"] == "refresh_pending"
+    assert not any(k in pending for k in ("forecast", "policy", "history"))
+    # The rebuilt read is observed through validation, never available to place a slip.
+    check = {**q, "id": pending["row_id"], "line": second["line"], "rev": second["revision"]}
+    assert not member.validate(tmp_path, "wnba", check, env=env, now=fx.NOW+timedelta(seconds=6))[1]["ok"]
+    put(tmp_path, [o], secs=8)
+    assert len(read(tmp_path, 9, env)["rows"]) == 1
+
+
+def test_partial_analysis_never_takes_an_older_quote(tmp_path):
+    env, o, q, _ = graded(tmp_path)
+    put(tmp_path, [fx.offer(oid="old")], secs=-5)
+    doc = fx.snap(tmp_path, "wnba")
+    doc["counts"]["withheld_transient"] = 1
+    member.write(tmp_path/"wnba"/member.SNAPSHOT_NAME, doc)
+    assert [r["row_id"] for r in read(tmp_path, env=env)["rows"]] == [q["id"]]

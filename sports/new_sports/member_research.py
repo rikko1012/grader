@@ -92,6 +92,20 @@ def attach(directory, sport, rows, as_of, room, seconds):
         all_offers = [r["offer"] for r in rows]
         players = supplement(directory, events, players, all_offers, as_of)
         swaps = cod_slots.paired(all_offers, events, players, as_of)
+    # Keep event locks independently of optional history, forecast and map
+    # data. A sparse log, exhausted space or a different market on the same
+    # game must not allow play after an earlier verified start.
+    locks = {}
+    for row in rows:
+        o = row["offer"]
+        lock = row.get("source_lock")
+        if sport == "cod":
+            paired = swaps.get(cod_slots.person(o))
+            if paired and identity.instant(paired["source_start"]) < identity.instant(o["start"]):
+                lock = min(lock or paired["source_start"], paired["source_start"], key=identity.instant)
+        if lock:
+            k = (o["platform"], o["event_id"])
+            locks[k] = min(locks.get(k, lock), lock, key=identity.instant)
     titles = {e["id"]: (e.get("context") or {}).get("title_id") for e in events}
     tags = _history_tags(events)
     memo = {}
@@ -147,6 +161,10 @@ def attach(directory, sport, rows, as_of, room, seconds):
                 continue
             if sport == "cod" and not titles.get(eid):
                 continue
+            if shift and identity.instant(proof["source_start"]) < identity.instant(o["start"]):
+                k = (o["platform"], o["event_id"])
+                stamp = proof["source_start"]
+                locks[k] = min(locks.get(k, stamp), stamp, key=identity.instant)
             if detail:
                 card = {"games":splits.games(sport,o,proof,prior_games(pid),split_games(pid),as_of)}
             elif extra:
@@ -192,14 +210,18 @@ def attach(directory, sport, rows, as_of, room, seconds):
                 record["schedule_difference"] = proof["source_start"]
             needed = len(json.dumps(record, ensure_ascii=True, allow_nan=False).encode()) + (140 if shift else 40)
             if needed <= room:
-                if shift and identity.instant(proof["source_start"]) < identity.instant(o["start"]):
-                    row["source_lock"] = proof["source_start"]
-                    q = row["quote"]
-                    if identity.instant(q["expires_at"]) > identity.instant(row["source_lock"]):
-                        q["expires_at"] = row["source_lock"]
                 row["research_log"] = record
                 room -= needed
                 attached += 1
         except (KeyError, ValueError, TypeError):
             continue
+    if locks:
+        for row in rows:
+            o = row["offer"]
+            lock = locks.get((o.get("platform"), o.get("event_id")))
+            if lock and identity.instant(lock) < identity.instant(o["start"]):
+                row["source_lock"] = lock
+                info = row.get("join") or row.get("quote")
+                if info and info.get("expires_at") and identity.instant(info["expires_at"]) > identity.instant(lock):
+                    info["expires_at"] = lock
     return attached

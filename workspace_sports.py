@@ -100,7 +100,7 @@ CHECK_SLOTS, PLAYER_SLOTS = 6, 3
 SETTLE_LEGS = 8                         # sports/slips/validate MAX_LEGS: one settle read per this many legs
 SETTLE_PAGE = 120                       # legs the store hands over per tier per pass; two tiers read at most SETTLE_CALLS
 SETTLE_CALLS = 32
-BREAK_S = 3.0                           # after the sports API fails, nothing asks it for this long: members get the answer at once
+BREAK_S = 3.0                           # each failed board/part is paused independently
 RESEARCH_MAX_GAMES = 30
 _PID_RE = re.compile(r"^(nba|nfl):player:[a-z]+:[A-Za-z0-9._-]{1,40}$")
 _REV_RE = re.compile(r":r\d+:[0-9a-f]+$")
@@ -109,6 +109,27 @@ _PLAYER = threading.BoundedSemaphore(PLAYER_SLOTS)
 _TOKEN = {"token": None, "exp": 0.0, "base": None}
 _TOKEN_LOCK = threading.Lock()
 _BREAK = {"until": 0.0}
+# A timed-out optional panel or empty cold board cannot trip every other
+# sport on sign-in. Only bounded, known keys are allowed into this map.
+_BOARD_BREAK = {
+    **{("/api/sports/board", league, part): {"until": 0.0}
+       for league in LEAGUES for part in ("primary", "more", "view")},
+    **{("/api/sports/expansion/board", sport, ""): {"until": 0.0}
+       for sport in ("soccer", "tennis")},
+    **{("/api/sports/newsports/board", sport, ""): {"until": 0.0}
+       for sport in ("mlb", "nhl", "wnba", "cfb", "cbb", "cod", "valorant")},
+}
+
+
+def _hold(path, query):
+    q = query or {}
+    if path == "/api/sports/board":
+        key = (path, q.get("league"), q.get("part", "primary"))
+    else:
+        key = (path, q.get("sport"), "")
+    return _BOARD_BREAK.get(key, _BREAK) if all(isinstance(v, str) for v in key) else _BREAK
+
+
 _INTERNAL = {"down_until": 0.0, "fallbacks": 0, "ok": 0, "public": 0, "last_ok_at": None, "last_error": None, "last_error_at": None}
 
 
@@ -142,6 +163,8 @@ def reset():
         _SETTLED_MOVES.clear()
     _TOKEN.update(token=None, exp=0.0, base=None)
     _BREAK["until"] = 0.0
+    for hold in _BOARD_BREAK.values():
+        hold["until"] = 0.0
     _INTERNAL.update(down_until=0.0, fallbacks=0, ok=0, public=0, last_ok_at=None, last_error=None, last_error_at=None)
 
 
@@ -302,16 +325,16 @@ def _service(srv, path, query, etag, timeout):
         if e.code in (401, 403):                # a token refused now: the next read mints a new one
             _TOKEN.update(token=None, exp=0.0)
         if e.code >= 500:
-            _BREAK["until"] = time.time() + BREAK_S
+            _hold(path, query)["until"] = time.time() + BREAK_S
         return e.code, e.read(65536), None
     except (urllib.error.URLError, OSError, ValueError, EOFError) as e:
-        _BREAK["until"] = time.time() + BREAK_S
+        _hold(path, query)["until"] = time.time() + BREAK_S
         raise Down(type(e).__name__) from None
 
 
 def call(srv, path, query=None, etag=None, timeout=CALL_TIMEOUT):
     """One GET on the sports API. -> the parsed answer, or _NOT_MODIFIED with an etag. Anything but a 200 raises Down, naming it."""
-    if time.time() < _BREAK["until"]:
+    if time.time() < _hold(path, query)["until"]:
         raise Down("waiting after a failure")
     try:
         st, body, _, hdrs = _hook(srv, path, query)

@@ -26,7 +26,7 @@ def _stamp(path):
     return None
 
 
-def _capture(path, sport, platform, now, base_at):
+def _capture(path, sport, platform, now, base_at, *, repair=False):
     """Only atomic, complete collector responses may supersede a member feed.
     An explicit empty array retracts a slate. Missing or invalid never does.
     """
@@ -43,7 +43,7 @@ def _capture(path, sport, platform, now, base_at):
                 or type(doc.get("received")) is not int or doc["received"] < len(offers)
                 or doc["inventory_rows"] != len(offers)
                 or not 0 <= (now - at).total_seconds() < m.QUOTE_MAX_AGE_S
-                or (base_at and at <= m._instant(base_at))):
+                or (base_at and (at < m._instant(base_at) if repair else at <= m._instant(base_at)))):
             return None
     except (OSError, ValueError, TypeError, KeyError, AttributeError, OverflowError):
         return None
@@ -162,11 +162,16 @@ def current(root, sport, env, now=None):
         if cached and cached[0] == key and cached[1] is prior and m._fresh(cached[2], now):
             return cached[2]
         feeds = base.get("feeds", {}) if base else {}
+        # A worker can finish a partial slate from the same quote file.
+        # Reconcile that exact inventory too. Older captures never qualify.
+        gap = (base or {}).get("counts") or {}
+        repair = any(gap.get(k) for k in ("withheld_transient", "not_examined_budget", "over_byte_cap"))
         captures = {}
         for p, name, stamp in stamps:
             if stamp:
                 source = feeds.get(p) or {}
-                capture = _capture(directory/name, sport, p, now, source.get("at") if source.get("state") == "ok" else None)
+                capture = _capture(directory/name, sport, p, now, source.get("at") if source.get("state") == "ok" else None,
+                                   repair=repair)
                 if capture is not None:
                     captures[p] = capture
         result = _combine(sport, base, prior, captures, now) if captures else base

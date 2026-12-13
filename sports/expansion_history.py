@@ -1454,8 +1454,13 @@ def load_player_competitions(directory):
 
 
 def _file_signature(path):
-    return tuple((p.stat().st_mtime_ns, p.stat().st_size) if p.exists() else (0,0)
-                 for p in (path, Path(str(path)+'-wal')))
+    def stamp(p):
+        try:
+            info = p.stat()
+        except FileNotFoundError:
+            return (0, 0)
+        return info.st_mtime_ns, info.st_size
+    return stamp(path), stamp(Path(str(path) + '-wal'))
 
 
 @lru_cache(maxsize=2)

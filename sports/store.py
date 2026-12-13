@@ -689,8 +689,13 @@ def _latest_rows(con, kind, where, args, as_of, limit, scoped=False, stream=Fals
         return _archive_span_latest(con, cond, a, limit)
     # SQLite's single MAX aggregate returns bare rid from that maximum row. Revisions are unique per identity.
     # Join by primary key so the planner cannot scan every historical offer payload on the outer side.
+    # For a full player stat page SQLite otherwise walks the source/revision
+    # index for the entire sport to avoid sorting. Unary + preserves the stored
+    # text value while letting it seek (kind, player_id) and group that small set.
+    # The archive reader and pre-migration compatibility views still work.
+    group = "+source, source_key" if kind == "stat" and where == "player_id=?" else "source, source_key"
     q = (f"SELECT r.* FROM (SELECT rid, MAX(revision) AS rv FROM {tbl} WHERE {cond} "
-         f"GROUP BY source, source_key) z CROSS JOIN {tbl} r "
+         f"GROUP BY {group}) z CROSS JOIN {tbl} r "
          f"WHERE r.rid = z.rid AND r.kind = ? ORDER BY r.known_at DESC, r.source, r.source_key LIMIT ?")
     cursor = con.execute(q, a + [kind, int(limit)])
     return cursor if stream else cursor.fetchall()
