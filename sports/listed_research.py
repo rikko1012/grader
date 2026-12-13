@@ -128,9 +128,11 @@ def identities(db, lg, rows, at, *, rosters=()):
     return wanted, proof
 
 
-def compute(db, lg, rows, at, deadline, *, rosters=()):
+def compute(db, lg, rows, at, deadline, *, rosters=(), periods=None):
     wanted, proof = identities(db, lg, rows, at, rosters=rosters)
-    if not wanted or len(proof) > FANOUT:
+    if len(proof) > FANOUT:
+        raise OverflowError("too many research bindings")
+    if not wanted:
         return {}
     boxes_needed = {
         pid for pid, pairs in wanted.items() if any(stat in nba_observed.LABELS for _, stat in pairs)
@@ -223,15 +225,23 @@ def compute(db, lg, rows, at, deadline, *, rosters=()):
             and 0 < (g["n_plays"] or 0) <= 1800
         ):
             try:
-                plays = store.plays(_DB(db), lg, eid)
-                if scores.valid_plays(plays, g["n_plays"]):
-                    if lg == "nba":
-                        extra = scores.basketball(
-                            plays, boxes, {pid for pid, r in players.items() if r["starter"] == 1}
-                        )
-                    else:
-                        extra = scores.football(plays, boxes)
-                        scores.pp_scores(plays, boxes, extra)
+                reader = _DB(db)
+                starters = {pid for pid, r in players.items() if r["starter"] == 1} if lg == "nba" else set()
+                cache_key, found = None, None
+                if periods is not None:
+                    cache_key, reader, found = periods.get(reader, eid, g["n_plays"], boxes, starters)
+                if found is not None:
+                    extra = found
+                else:
+                    plays = store.plays(reader, lg, eid)
+                    if scores.valid_plays(plays, g["n_plays"]):
+                        if lg == "nba":
+                            extra = scores.basketball(plays, boxes, starters)
+                        else:
+                            extra = scores.football(plays, boxes)
+                            scores.pp_scores(plays, boxes, extra)
+                        if cache_key is not None:
+                            periods.put(cache_key, extra)
             except (ValueError, TypeError, AttributeError, IndexError, KeyError, zlib.error):
                 # Keep this game's verified full boxes and the rest of the
                 # slate. A corrupt play record cannot invent a split.
@@ -269,7 +279,7 @@ def compute(db, lg, rows, at, deadline, *, rosters=()):
 
 
 def run(root, at=None, seconds=11):
-    from . import pp_slate
+    from . import pp_slate, research_keys, research_periods
 
     if not listed.enabled():
         return {}
@@ -279,10 +289,14 @@ def run(root, at=None, seconds=11):
         return {}
     at = int(time.time() if at is None else at)
     end = time.monotonic() + seconds
-    report = {}
+    report, metrics = {}, {}
     for lg in listed.LEAGUES:
+        begin = time.monotonic()
+        stats = metrics[lg] = {"inputs": {}}
+        periods = None
         final = root / ("listed-" + lg + "-stats.json")
         inputs = []
+        source_times = []
         for book in listed.APPS:
             try:
                 f = listed._path(root, lg, book)
@@ -295,7 +309,9 @@ def run(root, at=None, seconds=11):
                     and capture["v"] == 1
                     and 0 <= at - capture["at"] <= pp_slate.MAX_AGE
                 ):
+                    stats["inputs"][book] = len(capture["rows"])
                     inputs.extend(capture["rows"])
+                    source_times.extend([capture["at"]] * len(capture["rows"]))
             except (OSError, ValueError, KeyError, TypeError):
                 pass
         if not inputs:
@@ -303,6 +319,10 @@ def run(root, at=None, seconds=11):
         tmp = final.with_suffix(".part")
         deadline = min(end, time.monotonic() + seconds * (0.39 if lg == "nba" else 0.79))
         try:
+            inputs, active = research_keys.extend(
+                root, lg, inputs, source_times, at, CACHE_AGE, FANOUT, binding
+            )
+            stats.update(requests=len(active), research_rows=len(inputs))
             nba_boxes = lg == "nba" and nba_observed.enabled()
             rosters = listed_roster.read(root.parent / "cache.db", at, publish_ttl=CACHE_AGE) if nba_boxes else ()
             token = hashlib.sha256(
@@ -324,17 +344,40 @@ def run(root, at=None, seconds=11):
                 db.execute("PRAGMA query_only=ON")
                 db.execute("PRAGMA cache_size=-2048")
                 db.set_progress_handler(lambda: int(time.monotonic() >= deadline), 5000)
-                out = compute(db, lg, inputs, at, deadline, rosters=rosters)
+                with research_periods.Summaries(root, lg) as periods:
+                    out = compute(db, lg, inputs, at, deadline, rosters=rosters, periods=periods)
             data = json.dumps(
                 dict(v=1, league=lg, at=at, token=token, series=out), separators=(",", ":"), allow_nan=False
             ).encode()
+            if len(data) > WIRE_LIMIT and out.keys() - active:
+                # Never drop a current binding to fit the optional work.
+                out = {k: v for k, v in out.items() if k in active}
+                # Do not let an identical union mask an active set change.
+                data = json.dumps(
+                    dict(v=1, league=lg, at=at, token="", series=out), separators=(",", ":"), allow_nan=False
+                ).encode()
             if len(data) > WIRE_LIMIT:
                 raise ValueError("oversize research cache")
             tmp.write_bytes(data)
             os.replace(tmp, final)
+            stats.update(ready=len(out.keys() & active), file_bytes=len(data), age=0)
             report[lg] = len(out)
         except Exception as exc:
             report[lg] = type(exc).__name__
         finally:
+            stats.update(state=report.get(lg), seconds=round(time.monotonic() - begin, 3))
+            if periods is not None:
+                stats.update(events_reused=periods.hits, events_added=periods.added, memo_bytes=periods.size)
             tmp.unlink(missing_ok=True)
+    # Private counters for the operator. No player, game, price or list data.
+    note = root / "period-research.json"
+    tmp = note.with_suffix(".part")
+    try:
+        tmp.write_text(json.dumps(dict(at=at, leagues=metrics)), encoding="utf-8")
+        os.replace(tmp, note)
+    except OSError:
+        try:
+            tmp.unlink(missing_ok=True)
+        except OSError:
+            pass
     return report

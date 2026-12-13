@@ -170,6 +170,18 @@ def end_at(row):
     return timestamp(expires) if expires else None
 
 
+def _pregame_league(game):
+    """A created record is not sufficient. Require the provider's own independent fixture identity."""
+    metadata = game.get("metadata") or {}
+    code = metadata.get("league_name")
+    gid = game.get("external_game_id")
+    if (code in ("NBA", "NFL") and game.get("is_live") is False and game.get("end_time") is None
+            and metadata.get("status") == "created" and isinstance(gid, str)
+            and gid == metadata.get("game_id") and gid.startswith(code + "_game_") and len(gid) > 9):
+        return code
+    return None
+
+
 class Observer:
     def __init__(self, app):
         self.app = app
@@ -181,6 +193,7 @@ class Observer:
         self.refs = {}
         self.leagues = {}
         self.drops = Counter()
+        self.created = os.environ.get("SPORTS_PP_CREATED_1213", "1").strip().lower() in ("1", "on", "true", "yes")
 
     def accept(self, k, r):
         if self.failed:
@@ -236,6 +249,7 @@ class Observer:
                     a.get("line_score"),
                     a.get("start_time"),
                     sides,
+                    a.get('is_live') is False and a.get('in_game') is False and a.get('end_time') is None,
                 )
             )
         elif k == "included":
@@ -255,6 +269,7 @@ class Observer:
                     a.get("team"),
                     a.get("position"),
                     a.get("combo"),
+                    a.get("league"),
                 )
             elif name == "game":
                 teams = a["metadata"]["game_info"].get("teams") or {}
@@ -264,6 +279,7 @@ class Observer:
                     (teams.get("away") or {}).get("abbreviation"),
                     (teams.get("home") or {}).get("abbreviation"),
                     str(a.get("external_game_id", "")).startswith("CMBO_combo_"),
+                    _pregame_league(a),
                 )
 
     def _ud(self, k, r):
@@ -326,7 +342,7 @@ class Observer:
             )
 
     def _pp_row(self, t, at):
-        key, league, person, game, dur, stat, label, n, start, sides = t
+        key, league, person, game, dur, stat, label, n, start, sides, upcoming = t
         match = PP_NAMES.fullmatch(self.refs[league] or "")
         if not match:
             return
@@ -335,14 +351,24 @@ class Observer:
         scope = DURATIONS.get(self.refs[dur])
         if not scope or scope != expected:
             raise ValueError("duration")
-        who, team, pos, combo = self.refs[person]
-        begins, status, away, home, cross = self.refs[game]
+        who, team, pos, combo, player_league = self.refs[person]
+        begins, status, away, home, cross, fixture_league = self.refs[game]
+        created_ok = (
+            status == "created" and self.created and upcoming and fixture_league == match[1]
+            and player_league == self.refs[league] and not cross
+        )
         start = timestamp(start)
+        # This is the exact JSON:API game id for this offer, not a fuzzy schedule join.
+        # Some NBA props carry the tip clock instead of the fixture clock.
+        # Lock at the earlier verified fixture time in this one observed case.
+        scheduled = timestamp(begins)
+        if created_ok and lg == "nba" and scheduled and start == scheduled + 600:
+            start = scheduled
         if (
             not start
             or start <= at
-            or status not in ("pre-game", "scheduled")
-            or timestamp(begins) != start
+            or (status not in ("pre-game", "scheduled") and not created_ok)
+            or scheduled != start
             or ((not away or not home or away == home) and not (cross and combo and team and "/" in team))
         ):
             raise ValueError("game")
