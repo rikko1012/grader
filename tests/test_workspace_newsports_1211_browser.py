@@ -502,6 +502,13 @@ def test_stalled_board_cannot_block_other_tabs_or_steal_selection(browser, env, 
         tab = page.locator('#hub-sports [data-id="wnba"]')
         tab.wait_for(timeout=7000)
         page.locator("#hub-table tr[data-record]").filter(has_text="Sam Reyes").first.wait_for(timeout=5000)
+        # Reserve the slot while an unknown board is late, without making
+        # an empty tab clickable. Ready tabs must stay usable immediately.
+        assert page.locator('#hub-sports [data-id="valorant"]').count() == 0
+        assert page.locator('#hub-sports button[data-reserving="valorant"]:disabled').count() == 1
+        tab.focus()
+        page.wait_for_timeout(130)
+        assert page.evaluate("document.activeElement?.dataset?.id") == "wnba"
         tab.click()
         page.locator("#hub-table tr[data-record]").filter(has_text="Jordan Avery").first.wait_for(timeout=5000)
         page.evaluate("window.releaseSlow()")

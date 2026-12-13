@@ -444,9 +444,23 @@ export function mount(C) {
         if(f&&matches(r,f))counts.set(r.sport,tabCount(r.sport)+1);
       }
     }
-    const field=sports.filter(s=>!esports.includes(s)), arena=sports.filter(s=>esports.includes(s));
-    const group=s=>sports.length<5||!field.length||!arena.length?'':s===field[0]?'<strong class="ns-group">Sports</strong>':s===arena[0]?'<strong class="ns-group ns-arena">Esports</strong>':'';
-    $('hub-sports').innerHTML=['all',...arena,...field].map(s=>group(s)+`<button type="button" data-hub="sport" data-id="${s}" aria-pressed="${H.sport===s}">${s==='all'?'All':SPORTS[s]}${read(s)?`<span>${tabCount(s)}</span>`:'<span class="h-n-wait" aria-hidden="true"></span>'}</button>`).join('');
+    // A cold All read paints its first completed sport immediately. Reserve
+    // the place of a pending result without linking to an unconfirmed tab.
+    // A genuine empty response or a failure leaves no placeholder.
+    const pending=new Set(H.sport==='all'&&H.book==='all'?allowed().filter(s=>
+      !R.boards[s]?.at&&!R.boards[s]?.error&&boardRequests.has(s)):[]);
+    const layout=pending.size?allowed().filter(s=>sports.includes(s)||pending.has(s)):sports;
+    const field=layout.filter(s=>!esports.includes(s)), arena=layout.filter(s=>esports.includes(s));
+    const group=s=>layout.length<5||!field.length||!arena.length?'':s===field[0]?'<strong class="ns-group">Sports</strong>':s===arena[0]?'<strong class="ns-group ns-arena">Esports</strong>':'';
+    const strip=$('hub-sports'),focused=strip.contains(document.activeElement)?document.activeElement.dataset.id:null;
+    const markup=['all',...arena,...field].map(s=>group(s)+(pending.has(s)
+      ?`<button type="button" data-reserving="${s}" disabled aria-label="Checking for lines" aria-busy="true"><span aria-hidden="true">&hellip;</span></button>`
+      :`<button type="button" data-hub="sport" data-id="${s}" aria-pressed="${H.sport===s}">${s==='all'?'All':SPORTS[s]}${read(s)?`<span>${tabCount(s)}</span>`:'<span class="h-n-wait" aria-hidden="true"></span>'}</button>`)).join('');
+    if(strip.__tabs!==markup){
+      strip.innerHTML=markup;
+      strip.__tabs=markup;
+      if(focused)Array.from(strip.querySelectorAll('button[data-id]')).find(b=>b.dataset.id===focused)?.focus({preventScroll:true});
+    }
     /* ns-member-1: a strip wider than the screen scrolls sideways; keep the open tab fully in view (8 px clear of either edge).
        Existing sports can also exceed the available width. */
     {const st=$('hub-sports'),on=st.querySelector('[aria-pressed="true"]');if(on&&st.scrollWidth>st.clientWidth+1){const sr=st.getBoundingClientRect(),br=on.getBoundingClientRect();
