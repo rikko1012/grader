@@ -91,6 +91,7 @@ def eligible(sport, row, start, now):
             == instant(start) <= now < instant(quote["expires_at"]), "invalid_time")
     log = row.get("research_log")
     require(log and log["stat"] == market and log["scope"] == scope, "no_period_log")
+    require(not log.get("pregame_at"), "series_underway")
     require(not log.get("schedule_difference") and not row.get("source_lock"), "schedule_change")
     require(3 <= len(log["games"]) <= 20 and log.get("point"), "short_history")
     return o

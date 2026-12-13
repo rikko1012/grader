@@ -735,6 +735,13 @@ def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_B
                                        max_bytes - len(_canon(doc).encode()) - 128, budget_s - (clock() - t0))
             if n:
                 counts["research_logs"] = n
+            if sport=="cod":
+                from . import cod_pregame
+                later = cod_pregame.attach(root / sport, rows, _iso(now),
+                    max_bytes - len(_canon(doc).encode()) - 128, budget_s - (clock()-t0))
+                if later:
+                    counts["research_logs"]=n+later
+                    counts["previous_map_logs"]=later
         except Exception:  # Optional research can never block publication of the current board.
             counts["research_unavailable"] = 1
     return doc
@@ -785,8 +792,16 @@ def run(root=None, *, now=None, env=None, sports=None, **kw):
             n = write(root / sport / SNAPSHOT_NAME, doc)
             rows, counts, built = len(doc["rows"]), doc["counts"], doc["built_at"]
             del doc  # release the full board before parsing its read-back
-            if read_snapshot(root, sport, now, cache=False) is None:
+            verified=read_snapshot(root, sport, now, cache=False)
+            if verified is None:
                 raise ValueError("written snapshot does not read back")
+            if sport=="cod":
+                try:
+                    from . import cod_pregame
+                    cod_pregame.remember(root / sport, verified)
+                except Exception as exc:
+                    report["cod_map_proof"]=type(exc).__name__
+            del verified
             report["sports"][sport] = {"status": "ok", "rows": rows, "bytes": n, "counts": counts}
             _status(root, sport, "written", rows=rows, built_at=built)
         except Exception as exc:                        # noqa: BLE001 - one sport never stops the others
