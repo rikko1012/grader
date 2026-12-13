@@ -140,7 +140,28 @@ def _attach(directory, sport, rows, as_of, room, seconds, history):
     def priority(row):
         o = row["offer"]
         return "forecast" in row, str(o.get("event_id")), str(o.get("player_id"))
-    for row in sorted(rows, key=priority):
+    ordered = sorted(rows, key=priority)
+    if sport == "nhl" and len(ordered) >= 24 and hasattr(history, "prime_nhl"):
+        # Link/identity is only a read hint. Every actual use still independently
+        # verifies the current game, both teams and player below.
+        import sqlite3
+        primary, secondary = [], []
+        for row in ordered:
+            pid = (row.get("identity") or row.get("link") or {}).get("player_id")
+            if isinstance(pid, str) and pid.startswith("nhl:"):
+                primary.append(pid)
+                if split_ready and "forecast" not in row and splits.supported(sport, row["offer"]):
+                    secondary.append(pid)
+        now = time.monotonic()
+        if end - now >= 1:
+            # Reserve time for matching, reading uncovered ids, building logs and H2H.
+            try:
+                history.prime_nhl(path, primary, as_of, now + (end - now) * .40)
+                if secondary:
+                    history.prime_nhl(split_db, secondary, as_of, now + (end - now) * .75)
+            except (sqlite3.Error, ValueError, OSError):
+                pass
+    for row in ordered:
         if time.monotonic() >= end or room < 200:
             break
         o = row["offer"]
