@@ -45,6 +45,7 @@ from __future__ import annotations
 
 import hashlib
 import math
+import os
 import sys
 from collections import Counter
 from datetime import datetime, timedelta, timezone
@@ -135,6 +136,38 @@ def prop_keys(league, player_id, stat):
     return tuple(f"{player_id}|{p}" for p in spec["parts"])
 
 
+def _slate_reads():
+    return os.environ.get("SPORTS_SLIP_READ_1213", "1").strip().lower() in {"1", "true", "on", "yes"}
+
+
+def _current_with_meta(con, league, platform):
+    """Same ordering, late flag, identity and 100k limit as the hot iter_offers read.
+    Keep revision and last_seen_at from the identical query snapshot. Do not re-read
+    each revision by text key (or combine two different refreshes of the same line).
+    """
+    where, args = store._offer_where(league, None, None, None, platform, None, None)
+    for row in store._latest_rows(con, "offer", " AND ".join(where), args, None, 100000, stream=True):
+        yield row["record_id"],store._rec(row),row["revision"],row["last_seen_at"]
+
+
+def _original_with_meta(con, league, platform):
+    buf = []
+
+    def chunk():
+        sql = "SELECT record_id, revision, last_seen_at FROM records WHERE record_id IN (" + ",".join("?" * len(buf)) + ")"
+        meta = {r["record_id"]: (r["revision"], r["last_seen_at"]) for r in con.execute(sql, [k for k, _ in buf])}
+        for rid, o in buf:
+            yield rid, o, *meta.get(rid, (None, None))
+        buf.clear()
+
+    for rid, o in store.iter_offers(con, league=league, platform=platform, limit=100000):
+        buf.append((rid, o))
+        if len(buf) == 400:
+            yield from chunk()
+    if buf:
+        yield from chunk()
+
+
 def _forecasts_by_offer(con, league, now, event_ids=None, want=None):
     """Forecasts by the offer record id they were made for. Forecasting is incremental (LINE_CORRECTNESS.md C11): an
     unchanged offer revision keeps its first forecast however old, so forecasts are selected by the EVENTS of the
@@ -142,10 +175,20 @@ def _forecasts_by_offer(con, league, now, event_ids=None, want=None):
     Rows are decoded one at a time (prebuilt-mem 2026-11-18: every payload of the live events was held at once);
     want = the only offer record ids the caller will look up (build: the offers that reach the forecast step) - the
     other forecasts are dropped as they are read. Same lists, same order, for every wanted id."""
+    fast = _slate_reads()
+    if fast and want is not None and not want:
+        return {}
     if event_ids is None:
         since = _iso(now - timedelta(hours=FORECAST_LOOKBACK_H))
         queries = [("SELECT payload FROM records WHERE kind='forecast' AND league=? AND known_at >= ?",
                     (league, since))]
+    elif fast and con.execute("SELECT 1 FROM sqlite_master WHERE type='index' AND name='records_event'").fetchone():
+        # An offer revision belongs to one event. Within it retain the historical
+        # known_at, rid order for tie-breaking, including unchanged old forecasts.
+        # Without this index SQLite can walk every forecast of the entire season.
+        queries = (("SELECT payload FROM records INDEXED BY records_event WHERE kind='forecast' AND "
+                    "event_id=? AND league=? ORDER BY known_at, rid", (event, league))
+                   for event in sorted(set(e for e in event_ids if e)))
     else:
         ids = sorted(e for e in event_ids if e)
         queries = [(f"SELECT payload FROM records WHERE kind='forecast' AND league=? AND event_id IN "
@@ -167,6 +210,16 @@ def _confirmed(con, fby, now_s):
     from .. import snapshots
     if not snapshots.confirmed_select_on():
         return None
+    if _slate_reads():
+        from ..confirmation_read import attach
+        def distinct():
+            seen = set()
+            for fs in fby.values():
+                for f in fs:
+                    if f.forecast_id not in seen:
+                        seen.add(f.forecast_id)
+                        yield f, ()
+        return {f.forecast_id: stamp for f, _, stamp in attach(con, distinct(), now_s, True) if stamp}
     out = {}
     for fs in fby.values():
         for f in fs:
@@ -266,40 +319,25 @@ def build(con, league, platform, now=None, policy="member", market_at=None, cal_
     events = {e.event_id: e for _, e in store.events(con, league=league, limit=100000)}
     # STREAMED (prebuilt-mem 2026-11-18: the job was killed over its cap holding every current offer of the hot window -
     # ~60k OfferSnapshots for NBA PrizePicks with an archive backlog - plus every forecast payload of the live events).
-    # Offers are read in the listing's order, 400 at a time with their metadata; each one gets the forecast-free checks
+    # Offers are streamed in listing order with their metadata; each one gets the forecast-free checks
     # (_early) right away and only its state row is kept. An offer that passes them (open, gradable, not started, fresh:
     # the current slate, a few thousand) is kept whole and evaluated in full once the forecasts are read. The forecast
     # step is the first that reads fby, so the result is the same pool as reading everything first.
-    rows, keep, live, buf = [], [], set(), []
+    rows, keep, live = [], [], set()
     seen = {}
-
-    def chunk():
-        # Only metadata for the selected revisions is needed. Historical revisions can number in the millions.
-        meta = {}
-        for r in con.execute("SELECT record_id, revision, last_seen_at FROM records WHERE record_id IN "
-                             f"({','.join('?' * len(buf))})", [rid for rid, _ in buf]):
-            meta[r["record_id"]] = (r["revision"], r["last_seen_at"])
-        for rid, o in buf:
-            if o.availability == "open" and o.event_id and (events.get(o.event_id) is None or
-                                                             (events[o.event_id].start_utc or "9") > now_s):
-                live.add(o.event_id)
-            rev, last = meta[rid] if rid in meta else (None, None)
-            reason, _ = _early(rid, o, platform, events, {rid: last} if rid in meta else {}, now, now_s)
-            if reason:
-                rows.append((o.offer_id, rid, rev, o.line, reason, None))
-            else:
-                if rid in meta:
-                    seen[rid] = last
-                keep.append((len(rows), rid, o, rev))
-                rows.append(None)
-        buf.clear()
-
-    for rid, o in store.iter_offers(con, league=league, platform=platform, limit=100000):
-        buf.append((rid, o))
-        if len(buf) == 400:
-            chunk()
-    if buf:
-        chunk()
+    reader = _current_with_meta if _slate_reads() else _original_with_meta
+    for rid, o, rev, last in reader(con, league, platform):
+        if o.availability == "open" and o.event_id and (events.get(o.event_id) is None or
+                                                         (events[o.event_id].start_utc or "9") > now_s):
+            live.add(o.event_id)
+        reason, _ = _early(rid, o, platform, events, {rid: last} if rev is not None else {}, now, now_s)
+        if reason:
+            rows.append((o.offer_id, rid, rev, o.line, reason, None))
+        else:
+            if rev is not None:
+                seen[rid] = last
+            keep.append((len(rows), rid, o, rev))
+            rows.append(None)
     fby = _forecasts_by_offer(con, league, now, live, want={rid for _, rid, _, _ in keep})
     if policy == "member":
         from ..model.fwd import league_stale
