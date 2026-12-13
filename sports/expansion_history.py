@@ -369,10 +369,19 @@ def _pair_names_1213(offer, match, player, me):
     return names
 
 
-def participant_names(p):
+def participant_names(p, offer=None, match=None):
     """ESPN's name / abbreviation / short name plus the checked book labels of that team."""
     club = _CLUB_1213.get(p.get('id'))
     extra = {normalized(club)} if club and verified_roster_links() else set()
+    # PP 204079 alternates "Crystal Palace" and "Palace" without a new
+    # game ID. This verifies a label on the GAME, never a player's unmatched
+    # short team name. Keep the player's own full-name check for that case.
+    if (offer and match and verified_roster_links()
+            and offer.get("platform") == "prizepicks" and offer.get("competition_code") == "eng.1"
+            and match.get("competition") == "eng.1" and offer.get("start") == match.get("start")
+            and p.get("id") == "soccer:team:espn:384" and p.get("name") == "Crystal Palace"
+            and "Palace" in (offer.get("teams") or [])):
+        extra.add("palace")
     return (extra | {normalized(p.get(k)) for k in ('name', 'abbreviation', 'short_name')} |
             {normalized(x) for x in BOOK_TEAM_ALIASES.get(p.get('id'), ())}) - {''}
 
@@ -471,7 +480,7 @@ def resolve(offer, matches, links=None):
                 continue
             sets, own = found
             participants = match['participants']
-            aliases = [participant_names(p) for p in participants]
+            aliases = [participant_names(p, offer, match) for p in participants]
             if not _pair(sets, aliases):
                 continue
             owners = [p['id'] for p, names in zip(participants, aliases) if own & names]
@@ -519,7 +528,7 @@ def soccer_teams(offer, match):
     if not found or len(participants) != 2:
         return []
     sets, own = found
-    aliases = [participant_names(p) for p in participants]
+    aliases = [participant_names(p, offer, match) for p in participants]
     if not _pair(sets, aliases):
         return []
     return [p for p,names in zip(participants, aliases) if own & names]

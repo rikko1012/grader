@@ -207,6 +207,14 @@ def _resolve(offer, events, players, now, max_age_s, start_tolerance_s, catalog=
                 if p.get('roster_basis') and (offer.get('platform')!='prizepicks' or
                         p['roster_basis'][1:]!=[offer.get('event_id'),offer.get('start')]):continue
                 names=player_keys(p, espn=e.get('source') == 'espn')
+                # The Lightning's own profile uses "Jeff Viel", while its NHL
+                # roster lists Jeffrey Viel. Bind only this pair of IDs on
+                # Tampa's verified roster. Keep the normal ambiguity check.
+                if (sport == "nhl" and e.get("source") == "nhl" and str(team["id"]) == "14"
+                        and p["id"] == "nhl:nhl:8479705" and key(p.get("name")) == "jeffreyviel"
+                        and offer.get("platform") == "underdog"
+                        and offer.get("player_id") == "nhl:underdog:d1023827-0aa8-4727-9b39-ab65a78c0169"):
+                    names.add("jeffviel")
                 if key(offer.get('player')) not in names:continue
                 matched.append((e,p,team,teams[other]))
     distinct={(e['id'],p['id']):(e,p,t,o) for e,p,t,o in matched}
