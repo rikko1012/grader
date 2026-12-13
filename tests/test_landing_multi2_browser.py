@@ -118,6 +118,11 @@ def test_second_pass_landing_fits_and_works(browser, base, size):
         assert pg.locator("#dock").is_visible()                                              # the phone bar: Join stays in reach
         # dock-1213: the bar holds the price and the Join button, nothing spills out of it or is cut off
         assert pg.locator("#dock .btn-dock").is_visible() and "/mo" in pg.locator("#dock .dk-t").inner_text()
+        if pg.locator("#dock .dk2-ar").is_visible():                                         # the arrow sits in the middle of its circle
+            off = pg.evaluate("""() => { const c = document.querySelector('#dock .dk2-ar').getBoundingClientRect(),
+                a = document.querySelector('#dock .dk2-ar svg').getBoundingClientRect();
+                return [Math.abs((c.left + c.right) / 2 - (a.left + a.right) / 2), Math.abs((c.top + c.bottom) / 2 - (a.top + a.bottom) / 2)] }""")
+            assert max(off) <= 0.6, off
         assert pg.evaluate("""() => { const d = document.getElementById('dock').getBoundingClientRect();
             return [...document.querySelectorAll('#dock *')].filter(e => { const r = e.getBoundingClientRect();
               return r.width > 0 && (r.right > d.right + .5 || r.left < d.left - .5 || r.bottom > d.bottom + .5 || r.top < d.top - .5); })
