@@ -1,4 +1,4 @@
-"""NBA full-game history only. Keep provider IDs, existing forecast routing and holds."""
+"""Exact NBA results for supplementary research. Keep provider IDs, existing forecast routing and holds."""
 
 import math
 import os
@@ -26,6 +26,30 @@ LABELS = {key: NAMES[k][1] for k, key in KEYS.items() if key.startswith("pp_") a
 UD_FANTASY = stat_key("nba", "fantasy_points", "Fantasy Points", False)
 if UD_FANTASY == "ud_7540d786231be34e":
     LABELS[UD_FANTASY] = "Fantasy Points"
+
+PP_SCORE = "pp_3667b89283deb190"
+DUNKS = "pp_20c1d8da86b0b36a"
+OFFENSIVE = "pp_d8d652b6f9fbf9f4"
+DEFENSIVE = "pp_62cc355829ccd5ae"
+ADDED = {
+    key: label for key, label in (
+        (PP_SCORE, "Fantasy Score"), (DUNKS, "Dunks"),
+        (OFFENSIVE, "Offensive Rebounds"), (DEFENSIVE, "Defensive Rebounds")
+    ) if stat_key("nba", label, label, True) == key
+}
+LABELS.update(ADDED)
+
+
+def extra_enabled():
+    return os.getenv("SPORTS_NBA_EXTRA_RESULTS_1213", "1").strip().lower() in {"1", "true", "on", "yes"}
+
+
+def fantasy(total):
+    # Official NBA scoring table, checked December 13. No payout or settlement is inferred.
+    # https://www.prizepicks.com/playbook-article/how-to-play-prizepicks-nba-fantasy-scoring-system
+    tenth = 10 * (total["points"] + 3 * total["steals"] + 3 * total["blocks"] - total["turnovers"])
+    return (tenth + 12 * total["rebounds"] + 15 * total["assists"]) / 10
+
 
 FANTASY_PARTS = (
     "rebounds",
@@ -55,7 +79,8 @@ def enabled():
 def admissible(league, row):
     return (
         league == "nba"
-        and row[10] == "full_game"
+        and (row[10] == "full_game" or (row[8] == PP_SCORE and row[10] == "first_half"))
+        and (row[8] not in ADDED or extra_enabled())
         and not row[14]
         and LABELS.get(row[8]) == row[9]
         and row[8] in LABELS
@@ -92,8 +117,18 @@ def observed(facts):
     }
     obs = {KEYS[k]: v for k, v in values.items() if KEYS[k] in LABELS}
     raw = [facts.get(k) for k in FANTASY_PARTS]
-    if UD_FANTASY in LABELS and all(type(v) in (int, float) and 0 <= v <= 1000 and int(v) == v for v in raw):
+    complete = all(type(v) in (int, float) and 0 <= v <= 1000 and int(v) == v for v in raw)
+    if UD_FANTASY in LABELS and complete:
         reb, ast, stl, blk, tov, orb, drb = map(int, raw)
         if reb == orb + drb:
             obs[UD_FANTASY] = (10 * (pts + 3 * stl + 3 * blk - tov) + 12 * reb + 15 * ast) / 10
+    if extra_enabled():
+        reb = [facts.get(k) for k in ("rebounds", "offensiveRebounds", "defensiveRebounds")]
+        if all(type(v) in (int, float) and 0 <= v <= 1000 and int(v) == v for v in reb) and reb[0] == sum(reb[1:]):
+            if OFFENSIVE in ADDED:
+                obs[OFFENSIVE] = int(reb[1])
+            if DEFENSIVE in ADDED:
+                obs[DEFENSIVE] = int(reb[2])
+            if PP_SCORE in ADDED and complete:
+                obs[PP_SCORE] = fantasy(facts)
     return obs

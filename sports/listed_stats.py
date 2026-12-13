@@ -200,6 +200,12 @@ def football(plays, boxes):
 
 
 def basketball(plays, boxes, starters):
+    from . import nba_observed as nba
+
+    extra = nba.extra_enabled() and nba.enabled() and any(
+        nba.PP_SCORE in item or nba.KEYS["fg2m"] in item for item in boxes.values()
+    )
+    bad_finish = set()
     observed = defaultdict(set)
     for pid in starters:
         observed[pid].add(1)
@@ -218,13 +224,30 @@ def basketball(plays, boxes, starters):
         for pid in participants:
             observed[pid].add(q)
         who = participants[0]
+        text = p.get("text")
+        text = text.lower() if isinstance(text, str) else ""
+        if extra:
+            kind = p.get("type")
+            kind = kind.lower() if isinstance(kind, str) else ""
+            if "turnover" in kind or kind == "traveling":
+                add(who, q, "turnovers")
+                if len(participants) == 2 and " steals" in text:
+                    add(participants[1], q, "steals")
+            if p.get("shooting") and not p.get("scoring") and len(participants) == 2 and " blocks " in text:
+                add(participants[1], q, "blocks")
+            if p.get("scoring") and p.get("shooting") and p.get("score_value") == 2:
+                add(who, q, "twos")
+                if not kind or not text or ("dunk" in kind) != ("dunk" in text):
+                    bad_finish.add(who)
+                elif "dunk" in kind:
+                    add(who, q, "dunks")
         if p.get("scoring") and p["score_value"] in (1, 2, 3) and p.get("shooting"):
             add(who, q, "points", p["score_value"])
             if p["score_value"] == 3:
                 add(who, q, "threes")
-            if len(participants) == 2 and "assist" in (p.get("text") or "").lower():
+            if len(participants) == 2 and "assist" in text:
                 add(participants[1], q, "assists")
-        elif p["type"] in ("Defensive Rebound", "Offensive Rebound"):
+        elif p.get("type") in ("Defensive Rebound", "Offensive Rebound"):
             add(who, q, "rebounds")
     out = {}
     for pid, box_stats in boxes.items():
@@ -236,6 +259,20 @@ def basketball(plays, boxes, starters):
             vals = {k: sum(qtr[pid][i][k] for i in periods) for k in bound}
             add_components("nba", vals)
             out[pid][scope] = vals
+        if extra:
+            # Use every period, including overtime, to reconcile to the final.
+            # A stat from a different period can never fill in a missed event.
+            if (nba.DUNKS in nba.ADDED and pid not in bad_finish
+                    and totals[pid]["twos"] == box_stats.get(nba.KEYS["fg2m"])
+                    and "points" in bound and "threes" in bound and observed[pid]):
+                out[pid]["full_game"] = {nba.DUNKS: totals[pid]["dunks"]}
+            half = out[pid].get("first_half")
+            six = ("points", "rebounds", "assists", "blocks", "steals", "turnovers")
+            if half is not None and nba.PP_SCORE in box_stats and all(
+                totals[pid][k] == box_stats.get(k) for k in six
+            ):
+                first = {k: sum(qtr[pid][i][k] for i in (1, 2)) for k in six}
+                half[nba.PP_SCORE] = nba.fantasy(first)
     return out
 
 
