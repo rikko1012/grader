@@ -21,6 +21,7 @@ from . import expansion_board as boards, net, store
 from .contracts import now_utc, parse_utc
 from .expansion import BASE_COMPETITIONS, COMPETITIONS, isolated_database, parse_scoreboard
 from .expansion_soccer import parse_summary, parse_context
+from . import soccer_final
 from .expansion_offers import tour_label
 
 
@@ -807,12 +808,13 @@ def offered(directory):
 
 
 def summary_due(match, recent, now):
-    """Is this soccer match's ESPN summary due? Base competitions keep the 53dad0b rule (final: every 24 h, else 6 h).
+    """Is this soccer match's ESPN summary due? Base competitions keep the 24/6 h refresh except for missing finals.
     A newer competition (2026-11-18) is summarised only while it had an offer in the last 30 days, and a final that
     already has a stored summary is re-read only inside a 48 h correction window - otherwise ~4x the events would
     never drain through 6 summaries a run."""
     checked, attempt = match.get('summary_checked_at'), match.get('summary_attempt_at')
-    if attempt and (now - parse_utc(attempt)).total_seconds() < 1800:
+    wait = soccer_final.cooldown(match) if summary_final_reread_on() else 1800
+    if attempt and (now - parse_utc(attempt)).total_seconds() < wait:
         return False
     if match.get('competition') not in BASE_COMPETITIONS:
         if match.get('competition') not in recent:
@@ -830,20 +832,21 @@ def summary_due(match, recent, now):
 # (no stats yet: parse_summary rejects it) and its final then waited for the 6 h / 24 h re-read interval - results reached
 # history and settlement ~22 h after kickoff (p50 of 6,336 reviews). A final whose stored summary was read while the match
 # was not final is due again at once and goes to the front of its queue (the 30-minute attempt guard still applies).
-# DEFAULT OFF (SOCCER_SUMMARY_FINAL_REREAD=1 turns it on): results reach player history sooner, so a forecast first issued
-# inside that window could read one more game - by the audit rule that can move a projection, so it waits for the owner.
+# 1213. On for fresh finals under the existing source and request limits. A completed match may reach a
+# later forecast sooner, at the actual collection time. Never replace a saved forecast or backdate a result.
+# SOCCER_SUMMARY_FINAL_REREAD=0 restores the old scheduling and summary acknowledgement.
 EARLY_READ_S = 3 * 3600          # legacy catalog rows (no summary_status): read less than this after kickoff = before final
 EARLY_LEGACY_DAYS = 3            # ... and only fixtures of the last 3 days (no re-read burst of old finals on deploy)
 
 
 def summary_final_reread_on():
-    return os.environ.get('SOCCER_SUMMARY_FINAL_REREAD', '0') == '1'
+    return os.environ.get('SOCCER_SUMMARY_FINAL_REREAD', '1') == '1'
 
 
 def _read_before_final(match, now):
     status = match.get('summary_status')
     if status is not None:
-        return status != 'final'
+        return status != 'final' and soccer_final.recent(match, now)
     try:
         start, checked = parse_utc(match['start']), parse_utc(match['summary_checked_at'])
     except (KeyError, TypeError, ValueError):
@@ -1118,6 +1121,9 @@ def collect(sport, max_requests=16, max_seconds=150):
             pass
 
     request_limit = [max_requests]
+    if sport == 'soccer':
+        counts['final_boxes'] = {'reread': summary_final_reread_on(), 'requested': 0, 'completed': 0,
+                                 'pending': 0, 'players': 0, 'retry_due': 0, 'recovered': 0}
     slate = None    # only the six base competitions are eligible until the ESPN ramp is declared
 
     def get(url, params, timeout=10, page=None):
@@ -1292,6 +1298,9 @@ def collect(sport, max_requests=16, max_seconds=150):
                 # summary. Once checked, a game waits its interval and frees the queue.
                 offered_teams = {p['team_id'] for rows in catalogs.values() for m in rows.values()
                                  for p in m.get('players', []) if p.get('identity_source') == 'espn_team_roster'}
+                if summary_final_reread_on():
+                    counts['final_boxes']['retry_due'] += sum(
+                        m.get('status') == 'final' and _read_before_final(m, instant) for m in pending)
                 for match in summary_queue(pending, offered_teams, base_slots, new_slots, deficit_slots):
                     actual = match['competition']
                     eid = match['event_id'].split(':')[-2]
@@ -1300,15 +1309,26 @@ def collect(sport, max_requests=16, max_seconds=150):
                         match['summary_attempt_at'] = now_utc()
                         if (summary.get('header', {}).get('league') or {}).get('slug') != actual:
                             raise ValueError('summary competition mismatch')
-                        players = roster_identity(summary, match)
-                        if players:
-                            match['players'] = players
+                        box = counts['final_boxes']
+                        verify = box['reread'] and match.get('status') == 'final'
+                        retry = verify and _read_before_final(match, instant)
+                        if verify:
+                            box['requested'] += 1
                         records = parse_summary(summary, actual, eid, now_utc())
+                        complete, n_players = (soccer_final.inspect(summary, match, records.records)
+                                               if verify else (None, 0))
+                        players = roster_identity(summary, match)
+                        # An interim/one-team box cannot evict a complete saved lineup.
+                        if players and complete is not False:
+                            match['players'] = players
                         records.records.extend(parse_context(summary,match,now_utc()).records)
                         if persist(records, actual):    # declined at the budget: still unchecked, read again later
-                            match['summary_checked_at'] = now_utc()
-                            match['summary_status'] = match.get('status')   # read before final -> re-read at final
-                    except (net.HttpError, ValueError, OSError) as e:
+                            soccer_final.stamp(match, now_utc(), complete)
+                            if verify:
+                                box['completed' if complete else 'pending'] += 1
+                                box['players'] += n_players
+                                box['recovered'] += int(retry and complete)
+                    except (net.HttpError, ValueError, OSError, KeyError, IndexError, TypeError, AttributeError, sqlite3.Error) as e:
                         match['summary_attempt_at'] = now_utc()
                         counts['errors'].append(type(e).__name__)
                     dirty.add(actual)
@@ -1530,7 +1550,7 @@ def history_run_status(directory):
         if not isinstance(rec, dict):
             return {'error': 'invalid_status'}
         fields = ('finished_at', 'stored_at', 'requests', 'ok_requests', 'records',
-                  'matches', 'errors', 'storage', 'phases', 'sources', 'research', 'offset', 'stopped')
+                  'matches', 'errors', 'storage', 'phases', 'sources', 'research', 'offset', 'stopped', 'final_boxes')
         return {k: rec[k] for k in fields if k in rec}
     except FileNotFoundError:
         return None

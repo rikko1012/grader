@@ -48,8 +48,8 @@ def test_a_write_is_backfill_only_when_every_match_started_over_48h_ago():
 def _soccer_dir(tmp_path, starts):
     d = tmp_path / "soccer" / "eng.1"
     d.mkdir(parents=True)
-    matches = {f"eng.1:espn:{i}:m": {"event_id": f"eng.1:espn:{i}:m", "competition": "eng.1", "status": "final",
-                                     "start": s, "participants": [], "players": []} for i, s in starts.items()}
+    matches = {f"soccer:espn:eng.1:{i}:{i}": {"event_id": f"soccer:espn:eng.1:{i}:{i}", "competition": "eng.1", "status": "final",
+                                     "start": s, "participants": [{"id": "soccer:team:espn:1"}, {"id": "soccer:team:espn:2"}], "players": []} for i, s in starts.items()}
     (d / "matches.json").write_text(json.dumps(matches), encoding="utf-8")
     return d
 
@@ -75,7 +75,8 @@ def _run_soccer(monkeypatch, tmp_path, budget_mb, fill_mb):
     def fake(sport, url, params=None, **kw):
         if url.endswith("/summary"):
             asked.append(params["event"])
-            return {"header": {"league": {"slug": "eng.1"}, "id": params["event"]}}
+            return {"header": {"league": {"slug": "eng.1"}, "id": params["event"], "competitions": [
+                {"id": params["event"], "competitors": [{"id": "1"}, {"id": "2"}]}]}}
         return {"events": []}
     monkeypatch.setattr(src, "get_json", fake)
     monkeypatch.setattr(history, "parse_summary", lambda *a, **k: Feed())
@@ -92,20 +93,22 @@ def test_under_budget_both_summaries_are_read_and_checked(monkeypatch, tmp_path)
     out, asked, saved = _run_soccer(monkeypatch, tmp_path, 16, 0)
     assert sorted(asked) == ["701", "702"]
     assert all(m.get("summary_checked_at") for m in saved.values())
+    assert not out["errors"]
+    assert all(m["summary_status"] == "pending_box" for m in saved.values())  # empty Feed, retry remains due
 
 
 def test_over_budget_no_request_is_spent_on_an_old_summary(monkeypatch, tmp_path):
     out, asked, saved = _run_soccer(monkeypatch, tmp_path, 16, 20)            # over 16 MB, under 24 MB
     assert asked == ["702"]                                                  # the 10-hour-old final only
-    assert saved["eng.1:espn:701:m"].get("summary_checked_at") is None       # read once there is room again
-    assert saved["eng.1:espn:702:m"].get("summary_checked_at")
+    assert saved["soccer:espn:eng.1:701:701"].get("summary_checked_at") is None       # read once there is room again
+    assert saved["soccer:espn:eng.1:702:702"].get("summary_checked_at")
 
 
 def test_a_declined_summary_stays_unchecked(monkeypatch, tmp_path):
     out, asked, saved = _run_soccer(monkeypatch, tmp_path, 16, 30)            # past 1.5x: every write declined
     assert asked == ["702"] and out["storage"] == "full"
-    assert saved["eng.1:espn:702:m"].get("summary_checked_at") is None
-    assert saved["eng.1:espn:702:m"].get("summary_attempt_at")              # retried after 30 min
+    assert saved["soccer:espn:eng.1:702:702"].get("summary_checked_at") is None
+    assert saved["soccer:espn:eng.1:702:702"].get("summary_attempt_at")              # retried after 30 min
 
 
 # ------------------------------------------------------------------------------------------- a real small store
