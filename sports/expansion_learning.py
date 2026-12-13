@@ -260,7 +260,8 @@ def capture(c, sport, now, deadline):
     paths = [directory/'board.json',directory/'current-matches.json']
     if any(not p.exists() or p.stat().st_size > limit for p, limit in zip(paths, (boards.board_limit(sport), 3_000_000))):
         return {'saved':0,'reason':'board_or_identity_unavailable'}
-    board, matches = [json.loads(p.read_text(encoding='utf-8')) for p in paths]
+    board = boards.read_board(paths[0])
+    matches = json.loads(paths[1].read_text(encoding='utf-8'))
     counts = {'saved':0,'unlinked':0,'insufficient_history':0,'expired':0}
     seen = set()
     # Earliest starts first. Explicit deadline bounds work independently of slate size.

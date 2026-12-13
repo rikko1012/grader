@@ -281,6 +281,8 @@ def resolve(offer, matches, links=None):
     """A single matching event AND player, otherwise abstain. No name-only join.
     links (sg-squads, soccer): squad-links.json - used only when the fixture's player list has no exact-name player
     for the book's team (expansion_squads: past match rosters, or FotMob squad + shirt + birth date)."""
+    if offer.get("stat") == "goalie_saves_combo":
+        return None     # never turn two keepers into either individual
     answer = {}
     for match in matches:
         competition = match.get('competition')
@@ -370,7 +372,7 @@ def offered_team_slate(catalogs, directory, with_tabs=False):
     (pp-soccer-state.json), so a fixture whose tab has not reached the board in this refresh still gets its roster."""
     try:
         snapshot = directory / 'board.json'
-        offers = json.loads(snapshot.read_text(encoding='utf-8')).get('offers', []) if snapshot.stat().st_size <= boards.board_limit('soccer') else []
+        offers = boards.read_board(snapshot).get('offers', []) if snapshot.stat().st_size <= boards.board_limit('soccer') else []
     except (OSError, ValueError):
         offers = []
     if with_tabs:
@@ -419,7 +421,7 @@ def soccer_offer_dates(directory, today, offset=0):
     try:
         path = directory / 'board.json'
         if path.stat().st_size <= boards.board_limit('soccer'):
-            rows += json.loads(path.read_text(encoding='utf-8')).get('offers', [])
+            rows += boards.read_board(path).get('offers', [])
     except (OSError, ValueError, AttributeError):
         pass
     days = set()

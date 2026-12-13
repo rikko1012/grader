@@ -182,3 +182,72 @@ def test_comparing_same_microsecond_does_not_flicker_or_relax_quote_expiry():
     assert we._eligible(o, "soccer", stamp)
     assert not we._eligible(o, "soccer", now.timestamp()-0.000001)
     assert not we._eligible(o, "soccer", now.timestamp()+300)
+
+
+@pytest.mark.parametrize("sport",["soccer","tennis"])
+def test_light_inventory_survives_research_timeout(boards, sport, monkeypatch):
+    doc=boards[sport]
+    o=doc["offers"][0]
+    doc["offers"]=[o]
+    srv=_Srv()
+    first=we.snapshot(srv,sport)
+    book,key=next(iter(first["index"]))
+    assert first["index"][book,key]["research"]["games"]
+    calls=[]
+    def get(srv, path, query, **kw):
+        calls.append(query)
+        if "research" in query:raise ws.Down(path+" 503")
+        return doc, None
+    o.update(line=4.5,revision="changed")
+    with monkeypatch.context() as m:
+        m.setattr(ws,"call",get)
+        snap=we.snapshot(srv,sport)
+        assert calls==[{"sport":sport,"research":"1"},{"sport":sport}]
+        body=json.loads(snap["body"])
+        assert body["coverage"]["quote_only"] and not snap["index"]
+        row,=body["records"]
+        assert row["offer"]["line"]==4.5 and not row["slip_ok"]
+        assert row["scout"]["side"] is None and row["scout"]["grade"] is None
+        assert row["scout"]["hold"]["short"]=="Updating"
+        assert not json.loads(api._line_for(srv,sport,book,key)[1])["history"]["series"]
+    assert (book,key) in we.snapshot(srv,sport)["index"]
+
+@pytest.mark.parametrize("why",["wrong sport","no sports service","/api/sports/expansion/board 401",
+                                 "/api/sports/expansion/board 403","/api/sports/expansion/board 429"])
+def test_unauthorized_or_limited_never_retries(boards,why,monkeypatch):
+    calls=[]
+    def get(srv,path,query,**kw):
+        calls.append(query)
+        raise ws.Down(why)
+    monkeypatch.setattr(ws,"call",get)
+    assert we.snapshot(_Srv(),"soccer") is None and len(calls)==1
+
+def test_transient_source_keeps_only_current_prices_visible(boards,monkeypatch):
+    d=boards["soccer"]
+    o=d["offers"][0]
+    d["offers"]=[o]
+    book=o["platform"]
+    d["sources"]={book:{"ok":False,"carried":1}}
+    srv=_Srv()
+    s=we.snapshot(srv,"soccer")
+    assert s["feeds"][book]["state"]=="failed" and not s["index"]
+    row,=json.loads(s["body"])["records"]
+    assert not row["slip_ok"] and row["inventory_only"]
+    assert row["inventory_until"]==datetime.fromisoformat(o["observed_at"].replace("Z","+00:00")).timestamp()+300
+    monkeypatch.setattr(api,"_sport_q",lambda *a:"soccer")
+    class H:
+        def send(self,status,obj):return status,obj
+    assert api.get_sport_lines(H(),srv,{},None,None,None)[1]["books"]==[book]
+    o["observed_at"]=(datetime.now(timezone.utc)-timedelta(seconds=301)).isoformat()
+    assert not api.get_sport_lines(H(),srv,{},None,None,None)[1]["books"]
+    assert not json.loads(we.snapshot(srv,"soccer")["body"])["records"]
+
+def test_inventory_and_research_have_distinct_cooldowns(down):
+    failures, reads=down
+    failures.add("research=1")
+    path="/api/sports/expansion/board"
+    for _ in range(2):
+        with pytest.raises(ws.Down):
+            ws.call(None,path,{"sport":"soccer","research":"1"})
+    assert ws.call(None,path,{"sport":"soccer"})[0]["ok"]
+    assert len(reads)==2

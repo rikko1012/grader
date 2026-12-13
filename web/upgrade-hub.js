@@ -382,12 +382,13 @@ export function mount(C) {
     }catch{discoverAgain();}
     finally{discovering=false;}
   }
-  const hintFailures=new Map(), hintAttempts=new Map();
+  const hintFailures=new Map(), hintAttempts=new Map(), watchingReads=new WeakSet();
   function retryHint(sport,error){
     if([401,403,404].includes(error?.status))return;
     const prior=hintAttempts.get(sport)||0;
     if(prior>=3)return; // normal visible polling continues after the early recovery window
-    const wait=(error?.status===429?60000:[3500,10000,23000][prior])+Math.random()*700;
+    const base=[3500,10000,23000][prior];
+    const wait=Math.max(base,error?.retryAt?error.retryAt-Date.now():error?.status===429?60000:0)+Math.random()*700;
     const wake=Date.now()+wait;
     hintAttempts.set(sport,prior+1);
     hintFailures.set(sport,wake);
@@ -395,13 +396,33 @@ export function mount(C) {
       if(hintFailures.get(sport)!==wake)return;
       hintFailures.delete(sport);
       refreshHints([sport]);
-    },wait+20);
+    },Math.min(2147480000,wait+20));
   }
   function refreshHints(force=[]){
     if(!isOpen()||H.section!=='board'||H.sport==='all'||document.hidden)return;
     for(const sport of allowed()){
       const began=Date.now(), b=R.boards[sport], last=slateHints.get(sport);
-      if(sport===H.sport||hintBusy.has(sport)||b?.busy)continue;
+      if(sport===H.sport||hintBusy.has(sport))continue;
+      if(b?.busy){
+        // Another reader (slip, classic decorator or the previous route) owns
+        // this request. Join it once. A late result must repaint the tab strip,
+        // and a late failure must still get a lightweight inventory check.
+        const flight=b.busy;
+        if(!watchingReads.has(flight)){
+          watchingReads.add(flight);
+          const done=()=>{
+            if(!isOpen()||H.section!=='board')return;
+            syncSportTabs();
+            if(b.error&&b.retry&&H.sport!==sport){
+              if(b.retryAt>Date.now())retryHint(sport,b);
+              else refreshHints([sport]);
+            }
+          };
+          flight.then(done,done);
+        }
+        continue;
+      }
+      if(b?.retryAt>began)continue;
       if(!force.includes(sport)&&began-Math.max(b?.at||0,last?.at||0)<(b?.error?10000:60000))continue;
       if((hintFailures.get(sport)||0)>began)continue;
       hintBusy.add(sport);
@@ -1541,7 +1562,7 @@ export function mount(C) {
     const timer=setTimeout(()=>{
       if(!isOpen()||H.section!=='board'||document.hidden||!visibleSports().includes(s)||!b.retry)return;
       load(true,[s]);
-    },Math.min(2147480000,Math.max([0,4000,12000,25000,55000][n],(b.retryAt||0)-Date.now()))+Math.random()*950);
+    },Math.min(2147480000,Math.max([0,4000,12000,25000,55000][n],(b.retryAt||0)-Date.now(),!b.refreshFailed&&b.coverage?.quote_only?20500:0))+Math.random()*950);
     retryBoards.set(s,{n,timer});
   }
   function requestBoard(s,force){
@@ -1575,6 +1596,9 @@ export function mount(C) {
     sports=[...new Set(sports.filter(s=>allowed().includes(s)))];
     const reuse=tabPainted&&!force&&!isExtra(H.book)&&sports.every(s=>R.boards[s]?.at&&!R.boards[s].error);
     const tasks=sports.map(s=>requestBoard(s,force));
+    // Give the selected request first place, without queueing every other
+    // tab behind a multi-megabyte board or its timeout.
+    if(H.sport!=='all')setTimeout(refreshHints,100);
     setBoardBusy();
     try{
       if(!reuse)paintBoard();
@@ -1620,7 +1644,7 @@ export function mount(C) {
   function openShared() {
     const s=H.pendingShare;
     if(waitingSport===s.sport)return;
-    if((boardRequests.has(s.sport)||!R.boards[s.sport]?.at||R.boards[s.sport].retry)&&allowed().includes(s.sport))return;          /* that sport's board is not read yet: wait for it */
+    if((boardRequests.has(s.sport)||!R.boards[s.sport]?.at||(R.boards[s.sport].retry&&R.boards[s.sport].refreshFailed))&&allowed().includes(s.sport))return;          /* that sport's board is not read yet: wait for it */
     H.pendingShare=null;
     try{history.replaceState(null,'',location.pathname+'#/board?sport='+encodeURIComponent(allowed().includes(s.sport)?s.sport:'all'));}catch(e){/* history blocked */}
     H.routeHash=location.pathname+location.hash;
@@ -1636,7 +1660,7 @@ export function mount(C) {
     const id=H.pendingOpen;if(!id||!isOpen())return;
     const target=id.split('|')[0];
     if(waitingSport===target)return;
-    if(allowed().includes(target)&&(boardRequests.has(target)||!R.boards[target]?.at||R.boards[target].retry))return;
+    if(allowed().includes(target)&&(boardRequests.has(target)||!R.boards[target]?.at||(R.boards[target].retry&&R.boards[target].refreshFailed)))return;
     H.pendingOpen=null;
     const clean=location.hash.replace(/([?&])open=[^&]*(&|$)/,(m,a,b)=>b?a:'').replace(/[?&]$/,'');
     if(clean!==location.hash){history.replaceState(null,'',location.pathname+location.search+clean);H.routeHash=location.pathname+location.hash;}

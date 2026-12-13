@@ -678,10 +678,39 @@ def _history_ok(research):
                 and math.isfinite(g["value"]) for g in games[:20]))
 
 
+def _current_document(srv, sport):
+    """On a transport failure, try the smaller current snapshot once.
+    Both reads use the internal service and independent bounded cooldowns.
+    No re-use of a prior board, no alternate host, no provider fetch."""
+    path = '/api/sports/expansion/board'
+    try:
+        doc, _ = remote.call(srv, path, {'sport': sport, 'research': '1'})
+        if not isinstance(doc, dict) or doc.get('sport') != sport:
+            raise remote.Down('wrong sport')
+        if not isinstance(doc.get('offers'), list):
+            raise remote.Down('invalid inventory')
+        return doc, False
+    except remote.Down as exc:
+        why = str(exc)
+        if not view_only_on() or not (why.startswith(path + ' 5') or why in {
+                'response over the cap', 'not json', 'invalid inventory',
+                'TimeoutError', 'timeout', 'URLError', 'RemoteDisconnected', 'ConnectionResetError',
+                'IncompleteRead', 'BadGzipFile', 'EOFError', 'waiting after a failure'}):
+            raise
+    doc, _ = remote.call(srv, path, {'sport': sport}, timeout=2.0)
+    if not isinstance(doc, dict) or doc.get('sport') != sport or not isinstance(doc.get('offers'), list):
+        raise remote.Down('invalid price snapshot')
+    # Explicit allowlist. Even an upstream cache serving the wrong variant
+    # cannot reattach a forecast to a quote-only response.
+    return {k:doc[k] for k in ('sport','sources','offers','invalid_rows') if k in doc}, True
+
+
 def _build(srv, sport):
-    doc, _ = remote.call(srv, '/api/sports/expansion/board', {'sport': sport, 'research': '1'})
-    if doc.get('sport') != sport:
-        raise remote.Down('wrong sport')
+    doc, quote_only = _current_document(srv, sport)
+    sources = doc.get('sources') or {}
+    if not isinstance(sources, dict):
+        raise remote.Down('invalid source states')
+    carried = {k for k,v in sources.items() if isinstance(v,dict) and not v.get('ok') and v.get('carried')}
     records, index, props = [], {}, {}
     eligible = no_identity = no_history = shown_view = 0
     pending, linked_now, current = set(), set(), set()
@@ -696,8 +725,15 @@ def _build(srv, sport):
             continue
         eligible += 1
         current.add((o['platform'], o['offer_id']))
+        if quote_only or o['platform'] in carried:
+            pending.add((o['platform'], 'e-' + hashlib.sha256(o['offer_id'].encode()).hexdigest()[:24]))
+            if view_only_on():
+                refreshing[o['platform'], o['offer_id']] = o
+            continue
         try:
             research = (doc.get('research') or {}).get(_key(o)) or {}
+            if o.get('stat') == 'goalie_saves_combo':
+                research = {}
             if not _history_ok(research):
                 raise ValueError("incomplete player history")
             # bc-1212 (owner 2026-12-12 "we should have all lines for all sports"): every current standard line the book offers is
@@ -771,6 +807,13 @@ def _build(srv, sport):
             rejected += 1
             continue
         r = item["rec"]
+        if quote_only or o['platform'] in carried:
+            r.update(inventory_only=True,
+                     inventory_until=datetime.fromisoformat(o['observed_at'].replace('Z','+00:00')).timestamp()+300)
+            if o['platform'] in carried:
+                reason = "The app is reconnecting. This is the last price checked, for research only."
+                r["scout"]["hold"].update(reason=reason)
+                r["scout"]["validation"].update(detail=reason)
         k = (o["platform"], r["offer"]["offer_id"])
         if k not in index:
             cards[k] = item
@@ -784,6 +827,9 @@ def _build(srv, sport):
         # bc-1212: with_history / pending_history keep their meaning (lines with a saved history or forecast); view_only = the
         # pending lines now shown without a forecast
         'coverage': {'current_offers': eligible, 'with_history': len(records)-shown_view, 'pending_history': eligible-len(records)+shown_view,
+                     **({'quote_only': True} if quote_only else {}),
+                     **({'refreshing_sources': sorted(carried)} if carried else {}),
+                     **({'invalid_rows': doc['invalid_rows']} if doc.get('invalid_rows') else {}),
                      **({'malformed_offers': rejected} if rejected else {}),
                      **({'research_retry': damaged} if damaged else {}),
                      **({'view_only': shown_view} if shown_view else {}),     # absent when none: the answer is as before
@@ -847,6 +893,39 @@ def member_forecast(f):
     return {k: f[k] for k in MEMBER_FORECAST if k in f} if isinstance(f, dict) else None
 
 
+def _keeper_context(snap, offer, now):
+    """Two independent player summaries at the same fixture. Never line
+    up unrelated past matches to invent a hit rate at the combined line."""
+    if offer.get("stat") != "goalie_saves_combo" or offer.get("platform") != "prizepicks":
+        return []
+    names = str(offer.get("player") or "").split(" + ")
+    if len(names) != 2 or len(set(names)) != 2:
+        return []
+    rows = [{"group": "Goalkeeper saves", "label": "How it works",
+             "value": "Both goalkeepers' saves count together. Each average below is individual."}]
+    matched = {name: {} for name in names}
+    for item in snap.get("index", {}).values():
+        o = item["offer"]
+        if (o.get("stat") != "saves" or o.get("player") not in matched
+                or any(o.get(k) != offer.get(k) for k in ("sport", "platform", "event_id", "start", "scope"))
+                or o.get("teams") != offer.get("teams") or not _eligible(o, "soccer", now)):
+            continue
+        facts = item["research"]
+        history = member_games(facts)[:10]
+        ident = (facts.get("identity") or {}).get("player_id")
+        if ident and history and facts.get("scope") in ("regulation", "full_game"):
+            matched[o["player"]][ident] = (history, facts["scope"])
+    for name, candidates in matched.items():
+        if len(candidates) != 1:
+            continue
+        history, scope = next(iter(candidates.values()))
+        n = len(history)
+        mean = sum(g["value"] for g in history) / n
+        rows.append({"label": name, "group": "Goalkeeper saves",
+                     "value": f"{mean:.2f} saves per match ({n} {'matches' if n != 1 else 'match'}, {PERIODS[scope].lower()})"})
+    return rows
+
+
 def line_doc(srv, sport, book, rid):
     snap = _SNAP.get(sport) or {}
     x = snap.get('index', {}).get((book, rid)) or snap.get('pending_cards', {}).get((book, rid))
@@ -860,6 +939,7 @@ def line_doc(srv, sport, book, rid):
     if r['player']['role']:
         context.append({'label': 'Role', 'value': r['player']['role'], 'group': 'Player'})
     context.extend(research.get('context_rows') or [])
+    context.extend(_keeper_context(snap, x['offer'], time.time()))
     for k, value in research.get('context', {}).items():
         if k in ('surface','best_of'):
             context.append({'label': 'Surface' if k=='surface' else 'Match format',

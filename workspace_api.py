@@ -1963,12 +1963,17 @@ def get_sport_lines(h, srv, q, member, scratch, name):
     now = time.time()
     from itertools import chain
     for (book, _), item in chain(snap["index"].items(), snap.get("pending_cards", {}).items()):
-        if book in books or (snap.get("feeds") or {}).get(book, {}).get("state", "ok") != "ok":
+        if book in books:
             continue
         try:
             r = record_of(item) if sport == "cs2" else item if sport == "dota" else item["rec"]
             if not isinstance(r, dict):
                 r = json.loads(r)
+            if r.get("inventory_only"):
+                if (r.get("inventory_until") or 0) <= now:
+                    continue
+            elif (snap.get("feeds") or {}).get(book, {}).get("state", "ok") != "ok":
+                continue
             event = r["event"]
             lock = _ts(event.get("lock_utc") or event["start_utc"])
             if event.get("status") == "started" or lock is None or lock.timestamp() <= now:

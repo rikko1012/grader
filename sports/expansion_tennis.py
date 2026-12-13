@@ -170,8 +170,8 @@ def offered_events(directory, catalogs):
     from .expansion_history import resolve
     try:
         snapshot = directory / 'board.json'
-        offers = (json.loads(snapshot.read_text(encoding='utf-8')).get('offers', [])
-                  if snapshot.stat().st_size <= 3_000_000 else [])
+        from .expansion_board import board_limit, read_board
+        offers = read_board(snapshot).get('offers', []) if snapshot.stat().st_size <= board_limit('tennis') else []
     except (OSError, ValueError):
         return set()
     matches = [m for rows in catalogs.values() for m in rows.values() if m.get('status') == 'scheduled']

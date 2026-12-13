@@ -71,9 +71,18 @@
     const t = Date.parse((r && r.headers && r.headers.get("Date")) || "");
     if (Number.isFinite(t)) SKEW = t - Date.now();
   }
+  function withRetryTime(r, err) {
+    if (r.status === 429 || r.status === 503) {
+      const raw = (r.headers.get("Retry-After") || "").trim();
+      const wait = /^\d+$/.test(raw) ? Number(raw) * 1000 : Date.parse(raw) - (Date.parse(r.headers.get("Date")) || Date.now());
+      if (Number.isFinite(wait) && wait > 0) err.retryAt = Date.now() + wait;
+      else if (r.status === 429) err.retryAt = Date.now() + 30000;
+    }
+    return err;
+  }
   async function apiOnce(path, body, keepalive) {
     if (SESSION.ended) throw sessionError();
-    const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 15000), headers = TOKEN ? { "X-Admin-Token": TOKEN } : {};
+    const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), path.startsWith("sport-lines?") ? 7000 : 15000), headers = TOKEN ? { "X-Admin-Token": TOKEN } : {};
     try {
       const opt = { signal: ctl.signal, credentials: "same-origin", headers };
       if (body !== undefined) Object.assign(opt, { method: "POST", body: JSON.stringify(body), keepalive: !!keepalive, headers: Object.assign({ "Content-Type": "application/json" }, headers) });
@@ -81,7 +90,10 @@
       noteServerTime(r);
       let doc = null;
       try { doc = await r.json(); } catch (e) { doc = null; }
-      if (!r.ok) throw await failed(r.status, doc);
+      if (!r.ok) {
+        const err = await failed(r.status, doc);
+        throw path.startsWith("sport-lines?") ? withRetryTime(r, err) : err;
+      }
       return doc;
     } finally { clearTimeout(t); }
   }
@@ -89,7 +101,7 @@
     for (let i = 0; ; i++) {
       try { return await apiOnce(path, body, keepalive); }
       catch (e) {
-        if (body !== undefined || i >= 2 || !(e instanceof ApiError) || e.status !== 503 || !e.doc || e.doc.error !== "busy") throw e;
+        if (body !== undefined || e?.retryAt || i >= 2 || !(e instanceof ApiError) || e.status !== 503 || !e.doc || e.doc.error !== "busy") throw e;
         await new Promise((r) => setTimeout(r, 2000 + Math.random() * 1500));
       }
     }
@@ -197,13 +209,7 @@
         try { doc = await r.json(); } catch (e) { doc = null; }
         if (!r.ok) {
           const err = await failed(r.status, doc);
-          if (r.status === 429 || r.status === 503) {
-            const raw = (r.headers.get("Retry-After") || "").trim();
-            const wait = /^\d+$/.test(raw) ? Number(raw) * 1000 : Date.parse(raw) - (Date.parse(r.headers.get("Date")) || Date.now());
-            if (Number.isFinite(wait) && wait > 0) err.retryAt = Date.now() + wait;
-            else if (r.status === 429) err.retryAt = Date.now() + 30000;
-          }
-          throw err;
+          throw withRetryTime(r, err);
         }
         return { doc, etag: r.headers.get("ETag") };
       } catch (e) {
@@ -225,7 +231,7 @@
       try {
         const read = await boardRead(sport === "cs2" ? "board" : "board?sport=" + sport, b.at && !b.error ? b.etag : null);
         if (read.same) {
-          Object.assign(b, { at: Date.now(), error: false, refreshFailed: false, retry: false });
+          Object.assign(b, { at: Date.now(), error: false, refreshFailed: false, retry: Boolean(b.coverage?.quote_only) });
           return b;
         }
         const doc = read.doc;
@@ -253,7 +259,7 @@
         props.forEach((l) => l.sort((a, b2) => a.offer.line - b2.offer.line));
         if (invalid && !recs.size) throw new Error("No usable rows");
         Object.assign(b, { at: Date.now(), etag: invalid ? null : read.etag, invalid,
-          retry: Boolean(invalid), refreshFailed: false, recs, props, keys, feeds: doc.feeds || {}, coverage: doc.coverage || null, omitted: doc.omitted || null, error: false });   /* audit-nbacap-1210: rows the row cap left out, counted */
+          retry: Boolean(invalid || doc.coverage?.quote_only), refreshFailed: false, recs, props, keys, feeds: doc.feeds || {}, coverage: doc.coverage || null, omitted: doc.omitted || null, error: false });   /* audit-nbacap-1210: rows the row cap left out, counted */
       } catch (e) {
         const temporary = !(e instanceof ApiError) || e.status >= 500 || e.status === 408 || e.status === 429;
         if (temporary && e?.retryAt > Date.now()) b.retryAt = e.retryAt;
