@@ -212,10 +212,11 @@ body.multi2 .dock .btn{position:relative;overflow:hidden;flex:none;height:48px;p
   background:linear-gradient(135deg,#7be4ff 0%,#3fbdf5 55%,#7f8cff 130%);
   box-shadow:0 10px 26px -8px rgba(63,189,245,.85),inset 0 1px 0 rgba(255,255,255,.55),inset 0 -2px 0 rgba(4,18,28,.18)}
 body.multi2 .dock .btn:active{transform:translateY(1px) scale(.985)}
-body.multi2 .dock .dk2-ar{font-style:normal;font-weight:700;display:grid;place-items:center;width:24px;height:24px;border-radius:50%;background:rgba(4,18,28,.16);animation:dk2-nudge 2.6s ease-in-out infinite}
+body.multi2 .dock .dk2-ar{flex:none;line-height:0;display:flex;align-items:center;justify-content:center;width:24px;height:24px;border-radius:50%;background:rgba(4,18,28,.16);animation:dk2-nudge 2.6s ease-in-out infinite}
 body.multi2 .dock .btn::after{content:"";position:absolute;top:0;bottom:0;left:-60%;width:45%;transform:skewX(-20deg);background:linear-gradient(90deg,transparent,rgba(255,255,255,.55),transparent);animation:dk2-sheen 4.8s ease-in-out infinite}
 @keyframes dk2-sheen{0%,62%{left:-60%}88%,100%{left:130%}}
 @keyframes dk2-nudge{0%,70%,100%{transform:none}82%{transform:translateX(3px)}}
 @media (max-width:359px){body.multi2 .dock .dk2-s{display:none}body.multi2 .dock .btn{padding:0 12px 0 14px;font-size:14px}}
 @media (max-width:299px){body.multi2 .dock{padding:8px 8px 8px 10px}body.multi2 .dock .dk2-mk{display:none}body.multi2 .dock .dk2-ar{display:none}body.multi2 .dock .btn{padding:0 14px}}
 @media (prefers-reduced-motion:reduce){body.multi2 .dock .btn::after{display:none}body.multi2 .dock .dk2-ar{animation:none}}
+body.multi2 .dock .dk2-ar svg{display:block}

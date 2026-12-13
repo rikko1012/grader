@@ -281,9 +281,15 @@ def progress(hcon, shadow_path=None):
     if not p.exists():
         return {"first_recorded": None, "games": 0, "scored": sorted(done)}
     con = db(p)
+    # fwd-tail-1212: the join read each matching row of sn1_inputs (one row per shadow forecast, never deleted, each
+    # carrying the sm-1 PMF JSON) to get two ids - live the post-publish counts took 200 s. A covering index of just
+    # (shadow_id, ds1_game_id, ds1_player_id) answers the join from small pages; built once (additive, rows untouched).
+    con.execute("CREATE INDEX IF NOT EXISTS sn1_inputs_keys ON sn1_inputs (shadow_id, ds1_game_id, ds1_player_id)")
+    con.commit()
     first = con.execute("SELECT MIN(forecast_at) FROM shadow_forecasts WHERE model_version = ?", (VERSION,)).fetchone()[0]
     keys = con.execute("SELECT DISTINCT i.ds1_game_id, f.stat, i.ds1_player_id, f.line FROM shadow_forecasts f JOIN "
-                       "sn1_inputs i ON i.shadow_id = f.shadow_id WHERE f.model_version = ? AND f.forecast_at < "
+                       "sn1_inputs i INDEXED BY sn1_inputs_keys ON i.shadow_id = f.shadow_id WHERE f.model_version = ? "
+                       "AND f.forecast_at < "
                        "f.event_start AND f.event_start > ? AND f.platform IN ('prizepicks', 'underdog')",
                        (VERSION, first or "")).fetchall()
     con.close()

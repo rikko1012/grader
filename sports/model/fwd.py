@@ -482,10 +482,11 @@ def run(leagues=None, forecast_at=None, log=print):
             hist["nfl_refresh"] = refresh_nfl(forecast_at or started)
             _trim()
     steps = {"setup": time.time() - t0}                   # fwd-speed-1212: phase seconds in the stamps file
+    done = [False]
 
     def step(name, t):
         steps[name] = time.time() - t
-        _stamp_run(leagues, started, False, steps)
+        _stamp_run(leagues, started, done[0], steps)
     hcon = open_history()
     out = {"started_at": started, "forecast_at": forecast_at, "flag": FLAG, "artifacts": ver, "history": hist,
            "leagues": {}, "training": "not run (inference only: no fit, no learn, no retrain)"}
@@ -500,38 +501,53 @@ def run(leagues=None, forecast_at=None, log=print):
                 step(lg, t1)
                 _trim()
             after = scon.execute("SELECT COUNT(*) FROM forecast_keys").fetchone()[0]
+        out["forecasts_added"] = after - before
+        graded = [lg for lg, r in out["leagues"].items() if r.get("graded_or_staked")]
+        out["withheld_check"] = "ok: no grade letter, stake 0" if not graded else f"VIOLATION in {graded}"
+        # fwd-tail-1212: the forecasts are published (snapshot + run record) BEFORE the shadow counts. Live 2026-12-13
+        # the counts took 200 s and the run was killed at 900 s inside write_snapshot - the forecasts it had made were
+        # never published. The counts read nothing the snapshot writes and the snapshot reads nothing they write; the
+        # run record is written again with them once they finish (same fields as before).
+        t1 = time.time()
+        out["snapshot"] = pipeline.write_snapshot(now=forecast_at, include_reports=False)
+        step("snapshot", t1)
+        out["finished_at"] = now_utc()
+        out["ran_s"] = round(time.time() - t0, 1)
+        out["peak_rss_mb"] = _peak_rss_mb()
+        pipeline._atomic_write(run_record_path(), _summary(out))
+        pipeline.publish_run(_summary(out))
+        done[0] = True
+        _stamp_run(leagues, started, True, steps)       # fo-1: this run got to the end (forecasts published)
         t1 = time.time()
         try:                                            # sm-2 locked test L2 (REGISTER A5 8): count, score once
             from . import shadow
-            out["sm2_l2"] = {lg: shadow.l2_check(lg, hcon, forecast_at or started) for lg in leagues}
+            out["sm2_l2"] = {}
+            for lg in leagues:
+                t2 = time.time()
+                out["sm2_l2"][lg] = shadow.l2_check(lg, hcon, forecast_at or started)
+                steps[f"counts_l2_{lg}"] = time.time() - t2
         except Exception as e:                          # noqa: BLE001 - never blocks sm-1
             out["sm2_l2"] = {"error": f"{type(e).__name__}: {str(e)[:160]}"}
         if "nfl" in leagues:
+            t2 = time.time()
             try:                                        # sm-nfl-2 held-out H2 (REGISTER A6 3): count only, bounded
                 from . import nflv2
                 out["nflv2_h2"] = nflv2.h2_check(hcon, forecast_at or started)
             except Exception as e:                      # noqa: BLE001 - never blocks sm-1
                 out["nflv2_h2"] = {"error": f"{type(e).__name__}: {str(e)[:160]}"}
+            steps["counts_h2"] = time.time() - t2
+            t2 = time.time()
             try:                                        # sn-1 held-out (REGISTER A11 3): counts only, no interim look
                 from . import sn1
                 out["sn1_heldout"] = sn1.progress(hcon) if sn1.load() is not None else {"state": "no sn-1 artifact"}
             except Exception as e:                      # noqa: BLE001 - never blocks sm-1
                 out["sn1_heldout"] = {"error": f"{type(e).__name__}: {str(e)[:160]}"}
+            steps["counts_sn1"] = time.time() - t2
         step("counts", t1)
     finally:
         hcon.close()
-    out["forecasts_added"] = after - before
-    graded = [lg for lg, r in out["leagues"].items() if r.get("graded_or_staked")]
-    out["withheld_check"] = "ok: no grade letter, stake 0" if not graded else f"VIOLATION in {graded}"
-    t1 = time.time()
-    out["snapshot"] = pipeline.write_snapshot(now=forecast_at, include_reports=False)
-    step("snapshot", t1)
-    out["finished_at"] = now_utc()
-    out["ran_s"] = round(time.time() - t0, 1)
-    out["peak_rss_mb"] = _peak_rss_mb()
     pipeline._atomic_write(run_record_path(), _summary(out))
     pipeline.publish_run(_summary(out))
-    _stamp_run(leagues, started, True, steps)           # fo-1: this run got to the end
     if "nfl" in leagues:                                # lr-1: after the run is published; bounded, never raises
         out["sn1_auto"] = sn1_autoscore(out.get("sn1_heldout"))
     return out
