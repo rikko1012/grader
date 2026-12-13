@@ -759,6 +759,7 @@ def expansion_pp_soccer():
 
 
 def ops():
+    from . import kalshi_pace
     with _SLOCK:
         s = dict(STATS)
     s["avg_ms"] = round(s.pop("ms_total") / max(1, s["requests"]), 1)
@@ -779,7 +780,7 @@ def ops():
             "forward_leagues": settle_stages("model/api/forward_leagues.json"),     # fo-1: per-league forward stamps
             "learning_state": settle_stages("model/learning_state.json"),
             "expansion_learning": expansion_learning_status(), "expansion_storage": expansion_storage(),
-            "expansion_pp_soccer": expansion_pp_soccer(),
+            "expansion_pp_soccer": expansion_pp_soccer(), "kalshi_pacing": kalshi_pace.status(),
             "token_configured": authtoken.configured(), "feeds": feed_state(),
             "encoding": dict(ENC_STATS, cached_bodies=len(_ENC)),
             "restarts": service_life.recent(10), "rss_high": service_life.high_recent(5), "cgroup": service_life.cgroup()}

@@ -286,8 +286,12 @@ def collect(sport, get, directory, catalogs, recent=None):
     jobs.sort(key=lambda j: (not any(c in recent for c in comps_of(j[2])) and sport == 'soccer',
                              state.get(f'{j[0]}:{j[1]}', ''), str(j[1])))
     result = {'requests': 0, 'events': 0, 'logged': 0, 'errors': []}
+    skip_kalshi = False
     try:
         for venue, key, comp in jobs:
+            if venue == 'kalshi' and skip_kalshi:
+                result['deferred_series'] = result.get('deferred_series', 0) + 1
+                continue
             found = {}
             checked = now_utc()
             try:
@@ -315,7 +319,13 @@ def collect(sport, get, directory, catalogs, recent=None):
                 state[f'{venue}:{key}'] = checked
             except (net.HttpError, ValueError, OSError, KeyError, TypeError) as e:
                 result['requests'] += 1
-                state[f'{venue}:{key}'] = checked                  # rotate on; the last good prices stay
+                if venue == 'kalshi' and (getattr(e, 'status', None) == 429 or
+                                           getattr(e, 'not_before', None) is not None):
+                    # The other competitions share the same host budget. Keep their
+                    # rotation positions and spend remaining slots on Polymarket.
+                    skip_kalshi = True
+                if not getattr(e, 'held', False):
+                    state[f'{venue}:{key}'] = checked              # rotate only actual attempts
                 result['errors'].append(type(e).__name__)
                 result.setdefault('failures', []).append({
                     'venue': venue, 'series': str(key), 'error': type(e).__name__,

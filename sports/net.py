@@ -176,11 +176,20 @@ def _body(r):
 
 def _request(url, params, headers, timeout, tries, ok, send):
     host = urlsplit(url).netloc
+    gate = None
+    if host == "api.elections.kalshi.com":
+        from . import kalshi_pace
+        if kalshi_pace.enabled():
+            gate = kalshi_pace
     budget = [MAX_SLEEP_S]                   # the most this call ever sleeps for holds (a source's Retry-After)
     last = None
     for attempt in range(tries):
-        _wait(host)                          # pacing first, then the hold check, then - and only then - the send
-        _clear_to_send(host, url, budget)
+        if gate is None:
+            _wait(host)
+            _clear_to_send(host, url, budget)
+        else:
+            # The cross-process reservation includes pacing and a final hold check.
+            gate.before(url)
         try:
             r = send()
         except (requests.ConnectionError, requests.Timeout) as e:
@@ -189,6 +198,12 @@ def _request(url, params, headers, timeout, tries, ok, send):
             if r.status_code == 429:
                 with _LOCK:
                     _N429[host] = _N429.get(host, 0) + 1
+            if gate and r.status_code in (429, 503):
+                ra = retry_after_s(r.headers.get("Retry-After"))
+                if r.status_code == 429 or ra is not None:
+                    until = gate.limited(ra, r.status_code)
+                    if r.status_code not in ok:
+                        raise HttpError(r.status_code, url, _body(r), not_before=until)
             if r.status_code in ok:
                 return r
             if r.status_code not in RETRY_STATUS:
