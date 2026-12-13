@@ -58,11 +58,12 @@ jobs:
         with:
           # Pinned collector includes explicit TBD handling and strict sender exit (any state but
           # caught_up fails) + delivery-auto-1211. Same pin as the backfill.
-          ref: 71f5dc46681de68ec70280bbd73e18203819af88
+          ref: b561c2d388e572fe9235ea0d254dab63497ea83a
       - name: Record the collector actually running
         run: |
           echo "Collector build $(git rev-parse HEAD)" >> "$GITHUB_STEP_SUMMARY"
           git grep -q 'series_score_without_map_boxes' -- sports/new_sports/cod_recovery.py
+          git grep -q 'series_format_conflict' -- sports/new_sports/cod_recovery.py
           git grep -q 'CBB_HANDOFF_SECONDS' -- scripts/upload_sport_history.py
           git grep -q 'def _calendar_queue' -- sports/new_sports/discover.py
       - uses: actions/setup-python@v5
