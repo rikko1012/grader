@@ -2062,6 +2062,10 @@ def write_results(con, league, now=None, base=None):
 
 def results_events(con, league):
     """The events of the results ledger, sorted: those holding a forecast of this league AND a settlement."""
+    from .settled_scan import events
+    fast = events(con, league)
+    if fast is not None:
+        return fast
     fc_events = {r[0] for r in con.execute("SELECT DISTINCT event_id FROM records WHERE kind='forecast' AND league = ?",
                                            (league,))}
     return sorted(fc_events & {r[0] for r in con.execute(

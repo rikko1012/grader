@@ -40,6 +40,10 @@ def path(league, base=None) -> Path:
 
 def _participation(con, league):
     """(event_id, player_id) -> "played" | "dnp" from the stored stat lines (latest revision per identity)."""
+    from .settled_scan import participation
+    fast = participation(con, league)
+    if fast is not None:
+        return fast
     rep = "min" if league == "nba" else None
     q = ("SELECT source, source_key, revision, event_id, player_id, payload FROM records WHERE kind='stat' AND "
          f"league=? AND {store.CURRENT_SQL}" + (" AND stat=?" if rep else ""))

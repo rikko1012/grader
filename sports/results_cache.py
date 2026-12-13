@@ -487,13 +487,13 @@ def _summary(con, out, lgs):
     """The run's cache state for the job result / results_stages.json (admin ops): partial = the budget ran out before
     every chunk was ready (the run wrote no results file; exit 0, the next run continues). chunks_total counts the
     leagues the fill never reached too (their chunk lists are read here: index-only)."""
-    from . import results_public as rp
+    from . import settled_scan
     done = total = read = uncached = 0
     for lg in lgs:
         st = out.get(lg)
         if st is None:                                  # after the league that ran out of budget
             try:
-                total += len(rp.event_batches(con, lg))
+                total += len(settled_scan.batches(con, lg))
             except Exception:                           # noqa: BLE001 - a count for ops only
                 pass
             continue
@@ -508,12 +508,12 @@ def _summary(con, out, lgs):
 
 
 def _fill_league(con, cc, tabs, lg, code, t0, budget):
-    from . import results_public as rp
+    from . import settled_scan
     # sched-sweep-1212 (telemetry only, never read by the build): where an all-hit fill spends its time - live
     # 2026-12-12 14:39Z fill_s 498 of a 583.8 s run with 106 / 106 chunks cached and 0 read
     tm = time.monotonic()
     ctx = _context(lg, code)
-    batches = rp.event_batches(con, lg)
+    batches = settled_scan.batches(con, lg)
     t_batches = time.monotonic() - tm
     have = {bkey: (eid, c, s, fp) for eid, bkey, c, s, fp in cc.execute(
         "SELECT id, bkey, ctx, sig, fp FROM entry WHERE lg = ?", (lg,))}
