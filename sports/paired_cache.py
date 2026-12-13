@@ -19,7 +19,7 @@ import sqlite3
 import time
 import zlib
 
-from . import archive, paired_evidence as evidence
+from . import archive, direct_proof, paired_evidence as evidence
 
 MIN_FREE = 3_000_000_000
 CACHE_BYTES = 128 * 1024**2
@@ -69,7 +69,7 @@ def lookup(db, rid):
     return {}
 
 
-def view(stack, root, end):
+def view(stack, root, end, *, direct=False):
     if not enabled():
         return None, dict(state="disabled")
     try:
@@ -81,9 +81,10 @@ def view(stack, root, end):
             return None, dict(state="building")
         report = json.loads(row[0])
         if isinstance(report, dict):
-            return db, evidence._only(
-                report, "state through before pending quotes bad_parts missing checked_at bytes".split()
-            )
+            keys = "state through before pending quotes bad_parts missing checked_at bytes".split()
+            if direct:
+                keys.extend("direct_through direct_before direct_missing direct_state".split())
+            return db, evidence._only(report, keys)
     except (OSError, sqlite3.Error, ValueError, TypeError):
         pass
     return None, dict(state="unavailable")
@@ -236,9 +237,13 @@ def _size(db):
 
 
 def _collect(db, main, scores, inputs, until, start, tip):
-    high = _state(db, "high")
-    floor = _state(db, "floor")
-    before = _state(db, "before")
+    _collect_window(db, main, scores, inputs, until, start, tip, "", _find, MAX_SCORE_ROWS)
+
+
+def _collect_window(db, main, scores, inputs, until, start, tip, prefix, finder, maximum):
+    high = _state(db, prefix + "high")
+    floor = _state(db, prefix + "floor")
+    before = _state(db, prefix + "before")
     if _size(db) > CACHE_BYTES - 6_000_000:
         return
     if not before:
@@ -247,14 +252,14 @@ def _collect(db, main, scores, inputs, until, start, tip):
         high = tip
     if high > tip:
         raise ValueError("ledger moved backward")
-    while before > floor and start - before < MAX_SCORE_ROWS and time.monotonic() < until:
-        low = max(floor, before - STEP)
+    while before > floor and start - before < maximum and time.monotonic() < until:
+        low = max(floor, start - maximum, before - (64 if prefix else STEP))
         rows = scores.execute(
             "SELECT forecast_id,league,forecast_at FROM scorecard WHERE rowid<=? AND rowid>? "
             "AND league IN ('nba','nfl') AND model_version='sm-1' AND superseded=0",
             (before, low),
         ).fetchall()
-        targets = list(_find(inputs, rows).items())
+        targets = list(finder(inputs, rows).items())
         # Keep source transactions short. A retry can safely re-read an uncommitted page.
         for offset in range(0, len(targets), 40):
             if time.monotonic() >= until:
@@ -266,12 +271,12 @@ def _collect(db, main, scores, inputs, until, start, tip):
                 finally:
                     main.rollback()
                 if missing:
-                    _mark(db, "missing", _state(db, "missing") + missing)
+                    _mark(db, prefix + "missing", _state(db, prefix + "missing") + missing)
         before = low
         with db:
-            _mark(db, "high", high)
-            _mark(db, "floor", floor)
-            _mark(db, "before", 0 if before == floor else before)
+            _mark(db, prefix + "high", high)
+            _mark(db, prefix + "floor", floor)
+            _mark(db, prefix + "before", 0 if before == floor else before)
         if _size(db) > CACHE_BYTES - 6_000_000:
             return
 
@@ -355,7 +360,38 @@ def run(root, budget=34, max_parts=144):
             and time.monotonic() < started + budget * 0.84
         ):
             _collect(db, main, scores, inputs, started + budget * 0.84, prior, tip)
+        # Only the unused slice of this pass can scan additional inputs.
+        # No second archive decode and no new quota. A cold discovery
+        # queues an exact ID for the next run. Direct receipts cannot
+        # advance or reset the original score cursor.
         _parts(root, db, main, end, max_parts)
+        direct = {}
+        direct_error = False
+        if direct_proof.enabled():
+            if time.monotonic() < end - 0.2 and not _count(db, "pending"):
+                anchor = _state(db, "direct_before") or tip
+                try:
+                    _collect_window(
+                        db,
+                        main,
+                        scores,
+                        inputs,
+                        end - 0.15,
+                        anchor,
+                        tip,
+                        "direct_",
+                        direct_proof.targets,
+                        min(60_000, MAX_SCORE_ROWS),
+                    )
+                except (sqlite3.Error, OSError, ValueError, TimeoutError):
+                    # The original proof is still usable. Leave the supplemental
+                    # cursor on the last complete page for a bounded retry.
+                    direct_error = True
+            direct = dict(
+                direct_through=_state(db, "direct_high"),
+                direct_before=_state(db, "direct_before"),
+                direct_missing=_state(db, "direct_missing"),
+            )
         size = _size(db)
         through = _state(db, "high")
         before = _state(db, "before")
@@ -370,7 +406,13 @@ def run(root, budget=34, max_parts=144):
             if (pending or before or through < tip)
             else "complete"
         )
+        if direct:
+            busy = direct["direct_before"] or direct["direct_through"] < tip
+            direct["direct_state"] = (
+                "degraded" if direct_error else "partial" if busy and state == "complete" else state
+            )
         info = dict(
+            **direct,
             state=state,
             through=through,
             before=before,
