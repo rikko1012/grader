@@ -26,7 +26,7 @@ PM_RULE = ("One result per series, player, stat and maps: the last pre-match for
 REFIT_EVERY_S = 7 * 86400
 
 
-def dashboard(con):
+def dashboard(con, quality_root=None):
     rows = con.execute(
         "SELECT f.*, s.status AS st, s.actual, s.over_hit, s.push, s.version FROM lol_forecasts f "
         "JOIN (SELECT platform, market_key, line, MAX(id) AS id FROM lol_forecasts WHERE forecast_at < series_start "
@@ -135,6 +135,12 @@ def dashboard(con):
                                                    "WHERE forecast_at < series_start)").fetchone()[0],
               "distinct_matches": con.execute("SELECT COUNT(DISTINCT sid) FROM lol_forecasts WHERE forecast_at < series_start").fetchone()[0],
               "graded_offered_props": graded, "graded_matches": len(series), "graded_distinct_player_props": len(player_props)}
+    if quality_root is not None:
+        try:
+            from forecast_feedback import quality, quality_sources
+            quality.write(quality_root, "lol", lambda: quality_sources.league(rows, shown))
+        except Exception:
+            pass
     from gradecore.calendar import daily_record
     return {"at": store.now_iso(), 'calendar':daily_record(calendar_rows,store.now_iso(),'Series start date · US Central','America/Chicago'), "settled_by_status": dict(status), "counts": counts, "metrics": out,
             "one_sided_lines": {"rule": "os-1", "settled_by_status": dict(one_sided_status),

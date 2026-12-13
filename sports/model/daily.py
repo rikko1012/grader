@@ -378,7 +378,8 @@ def run(now=None, force=False, log=print):
         from . import gradecheck
         from .. import containment
         try:
-            res = gradecheck.run(p["learning"], p["inputs"], p["store"], p["history"], p["games"])
+            res = gradecheck.run(p["learning"], p["inputs"], p["store"], p["history"], p["games"],
+                                 None, None, None, p["learning"].parent)
         except Exception as e:  # report reads retry through scheduler backoff; no second calibration decision
             res = {"error": f"{type(e).__name__}: {str(e)[:200]}"}
         if res.get("error"):

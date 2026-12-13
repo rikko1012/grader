@@ -6087,6 +6087,17 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(200, __import__("workspace_api").line_timing(), headers={"Cache-Control": "no-store"})
             if u.path == "/admin/lol" and self.authed(q.get("token")):    # admin LoL board / match tables / cards (not released)
                 return self.send(200, (WEB / "lol_admin.html").read_bytes(), "text/html; charset=utf-8")
+            if u.path == "/admin/grading-quality.json" and self.authed(None):
+                from forecast_feedback.quality import response
+                source = q.get("sport")
+                root = {"cs2": Path(DATA_DIR) / ".cache", "lol": LOL_CENTER}.get(source)
+                if source == "dota":
+                    import dota_capture
+                    root = dota_capture.journal_dir()
+                if not root:
+                    return self.send(400, {"error":"unknown_sport"}, headers={"Cache-Control":"no-store"})
+                status, doc = response(root, source, q)
+                return self.send(status, doc, headers={"Cache-Control":"no-store"})
             if u.path == "/admin/grading-runtime.json" and self.authed(None):
                 import grading_runtime
                 return self.send(200, grading_runtime.inspect(dota_release_status, LOL_CENTER), headers={"Cache-Control":"no-store"})

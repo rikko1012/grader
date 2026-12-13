@@ -802,6 +802,12 @@ def run(root, *, now=None, env=None, max_offers=MAX_OFFERS, max_settle=MAX_SETTL
                 report["opponent_trials"] = saved
         except Exception as exc:
             report["opponent_trials"] = {"error": type(exc).__name__}
+    if not stop and budget_s + SUMMARY_SLACK_S - (clock() - t0) >= 3:
+        try:
+            from forecast_feedback.quality import after_traces
+            after_traces(root, "new", now=at_iso if supplied else None)
+        except Exception:
+            pass
     # The run's report is durable first: a kill or a failure while the coverage table is written cannot lose it.
     _append_report(root, report)
     forecast._POP_CACHE.clear()                         # the table needs no population: free it before reading the stores

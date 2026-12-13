@@ -3277,8 +3277,14 @@ def run_cycle(now=None, picks=None, forecasts=None, batches=None, corrections=No
             _set_meta(con, "dashboard", d)
             con.commit()
             try:                                       # the paired-evaluation export (served as stored; never fails a cycle)
-                _set_meta(con, "p1_units", p1_units_export(con, now))
+                p1 = p1_units_export(con, now)
+                _set_meta(con, "p1_units", p1)
                 con.commit()
+                if not injected and db is None:
+                    from forecast_feedback import quality, quality_sources
+                    quality.write(DB_PATH.parent, "cs2", lambda: quality_sources.cs2(con, p1, now.timestamp()),
+                                  now=now.timestamp())
+                del p1
             except Exception:
                 traceback.print_exc()
             try:                                       # cm-1 tables (HLTV database -> disk) when older than cm1.REFRESH_S

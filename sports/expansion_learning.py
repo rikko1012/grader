@@ -534,6 +534,12 @@ def cycle(sport,now=None,budget_s=20):
     reviewed, captured, totals = steps if isinstance(steps, tuple) else (steps, steps, {})
     from . import expansion_feedback
     upkeep['settled_feedback'] = _step(expansion_feedback.run, boards.root(sport), sport)
+    if deadline-time.monotonic()>=2:
+        try:
+            from forecast_feedback.quality import after_traces
+            after_traces(boards.root(sport), sport, now=now)
+        except Exception:
+            pass
     result={'sport':sport,'at':now,'reviews':reviewed,'forecasts':captured,'totals':totals,
             'mode':'shadow','release_allowed':False, 'published_model':published, 'published_reviews':settled,
             'upkeep':upkeep,'storage':{'learning':_step(storage,sport),'forecasts':_step(fc.storage,sport)}}

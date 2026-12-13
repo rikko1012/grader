@@ -793,6 +793,11 @@ def _feedback(st, fcon, maps, docs, now_fn):
         import dota_feedback
         stamp = datetime.fromtimestamp(now_fn(), timezone.utc).isoformat() if now_fn else None
         st['feedback'] = dota_feedback.cycle(cap.journal_dir(), fcon, maps, docs, stamp)
+        try:
+            from forecast_feedback.quality import after_traces
+            after_traces(cap.journal_dir(), "dota", now=stamp)
+        except Exception:
+            pass
     except Exception as exc:
         st['feedback'] = {'error': type(exc).__name__}
     _opponents(st, fcon, maps, docs, now_fn)
