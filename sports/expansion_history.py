@@ -314,6 +314,12 @@ def player_names(p):
 # These are book spellings for an identified athlete in one lower-tour
 # store. They are not generic string substitutions or cross-level aliases.
 _TENNIS_NAMES_1213 = {
+    'atp:player:365scores:74594': ('Karan Singh', 'Karan (IND) Singh',
+        ('tennis:underdog:b1a96abf-92ec-4a09-a2da-85086eb9d8a6',)),
+    'atp:player:365scores:50384': ('Alvaro Gullien Meza', 'Alvaro Guillen Meza',
+        ('tennis:underdog:8f6569b0-648a-4d40-b31e-dbf936de72b7',)),
+    'atp:player:365scores:79979': ('Victor Remondy Pagotto', 'Victor Hugo Remondy Pagotto',
+        ('tennis:underdog:fcef8539-7615-4aaa-824a-057c1c8c9848',)),
     'atp:player:365scores:74905': ('Luis Carlos Alvarez', 'Luis Carlos Alvarez Valdes',
         ('tennis:underdog:dc836109-812d-4ef2-8826-96483bca046c',)),
     'atp:player:365scores:70030': ('Juan Manzano', 'Juan Cruz Martin Manzano',
@@ -333,6 +339,16 @@ def tennis_names_1213():
 
 def _pair_names_1213(offer, match, player, me):
     names = player_names(player)
+    # Hong is only a rival in the archived Underdog evidence. Never infer an offered
+    # ID for him, and do not make whitespace changes outside this verified pair.
+    if (player.get('id') == 'atp:player:365scores:25644' and tennis_names_1213()
+            and match.get('competition') == 'atp_challenger'
+            and match['event_id'].startswith('atp:365scores:atp_challenger:')
+            and offer.get('platform') == 'underdog' and me == normalized('Tai Leonard Sach')
+            and offer.get('player_id') == 'tennis:underdog:549b10dc-0e1b-45be-b6c9-a3d924909e15'
+            and normalized(player['name']) == normalized('Seong Chan Hong')
+            and any(p.get('id') == 'atp:player:365scores:86156' for p in match['participants'])):
+        names.add(normalized('Seongchan Hong'))
     row = _TENNIS_NAMES_1213.get(player.get('id'))
     if not row or not tennis_names_1213():
         return names
