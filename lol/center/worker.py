@@ -512,7 +512,7 @@ def build_loop():
                     # this worker's first cycle succeeds). Members' pages stop acting on rows once it is too old (esports_stale.py).
                     b["forecasts_at"] = (STATE.get("forecasts") or {}).get("at")
                     _step(con, "board_write", lambda: _write("board.json", b))
-                _step(con, "learning", lambda: _write("learning.json", learning.dashboard(con, quality_root=OUT)))
+                _step(con, "learning", lambda: _write("learning.json", learning.dashboard(con)))
                 _step(con, "slips_preview", lambda: _write("slips.json", {
                     "at": store.now_iso(), "note": "preview: no slip is recommended while stakes are held at 0U",
                     "previews": [slips.build(con, pl, size, 5, mode, no_overlap=True, preview=True)
