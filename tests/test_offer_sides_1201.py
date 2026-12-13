@@ -258,7 +258,10 @@ def test_frozen_files_untouched():
     # Independently reviewed by Claude main on 2026-12-11; regressions are in
     # sports/tests/test_expansion_time_order_1211.py. This corrects input ordering,
     # not evidence of improved accuracy; coefficients and grade policy unchanged.
-    reviewed = {"sports/expansion_forecasts.py": "b902e6e3ba785e0fcac9f77f0bd1a1798c317dba",
+    # ee0b11cc (queue-1213) changes _settle_queue reads and settle progress only.
+    # sports/tests/test_expansion_queue_1213.py compares ordered event keys on both paths.
+    # Scoring, forecast identity, settlement rules and published grades remain unchanged.
+    reviewed = {"sports/expansion_forecasts.py": "ee0b11cc6095209462b0c606bc99f5b9d7a292d1",
                 "sports/expansion_elig.py": "a93eb42b79365472e30e9cbd8f8183adba14266e",
                 # hltv-only-1205 (owner order 2026-12-05, BO3.gg removed; tag c1cbd15d33, MODEL_VERSIONS.md)
                 "cs2_scout.py": "c2a4c0a8ec360f8f50e547df2153e595d2c79caf",
