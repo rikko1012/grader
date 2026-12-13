@@ -88,3 +88,65 @@ def correction_age(path, event, last, at):
         return age if receipt == (last["checked"], expected, None) else None
     except (KeyError, ValueError, TypeError, AttributeError, OverflowError, OSError, sqlite3.Error):
         return None
+
+
+def score_only(path, day, tournament, cursor, event, raw, at):
+    """A published Challengers Cup series score is not a player box.
+
+    Only for a *historical tournament rotation*. Require the event page
+    and detail page to agree, an explicit empty games array and the source's
+    bracket-game flag switched off. A live slate, orphan, missing field,
+    wrong match, unparsed game or a missing correction is still an error.
+    """
+    import re
+    from datetime import date, timedelta
+    from . import history
+
+    if not isinstance(tournament, dict) or cursor != f'event-{tournament.get("id")}':
+        return None
+    name = tournament.get("name")
+    if (not isinstance(name, str) or not re.fullmatch(
+            r"CDC (?:EMEA|North America) Cup #[1-9][0-9]?", name)
+            or tournament.get("enable_bracket_games") is not False):
+        return None
+    try:
+        end = date.fromisoformat(tournament['end_date'])
+        start = date.fromisoformat(tournament['start_date'])
+        match = history.cod_page(raw)['initialMatchState']
+        series = match['events']
+        fields = ('id', 'event_id', 'best_of', 'team_1_id', 'team_2_id',
+                  'team_1_score', 'team_2_score', 'winner_id')
+        if (any(type(match[k]) is not int or type(event[k]) is not int
+                or match[k] != event[k] for k in fields)
+                or any(match[k] <= 0 for k in fields if not k.endswith('_score'))
+                or any(series[k] != tournament[k] for k in ('id','name','season_id'))
+                or series['enable_bracket_games'] is not False
+                or tournament['id'] != match['event_id'] or match['best_of'] not in (5, 7)
+                or match['games'] != [] or match['status'] != 'complete'
+                or event['status'] != 'complete' or match['deleted_at'] is not None
+                or event['deleted_at'] is not None or event['datetime'] != match['datetime']):
+            return None
+        when = datetime.fromisoformat(match['datetime'].replace('Z','+00:00'))
+        checked = datetime.fromisoformat(at.replace('Z','+00:00'))
+        if not when.tzinfo or not checked.tzinfo:
+            return None
+        # The North America finals can start on the next UTC day. Both
+        # public pages must still agree on the exact timestamp.
+        utc = when.astimezone(timezone.utc)
+        local_day = (utc - timedelta(hours=7)).date() if name.startswith("CDC North America ") else utc.date()
+        if (max(end, utc.date()) > min(day, checked.astimezone(timezone.utc).date()) - timedelta(days=7)
+                or not (start <= utc.date() <= end or start <= local_day <= end)):
+            return None
+        teams = [match['team_1_id'], match['team_2_id']]
+        scores = [match['team_1_score'], match['team_2_score']]
+        win = match['best_of'] // 2 + 1
+        if (teams[0] == teams[1] or max(scores) != win or not 0 <= min(scores) < win
+                or match['winner_id'] != teams[scores.index(win)]):
+            return None
+    except (KeyError, ValueError, TypeError, AttributeError, OverflowError):
+        return None
+    mid = str(match['id'])
+    if settle.event_rows(path, 'cod', 'cod:breakingpoint:' + mid, at):
+        return None
+    return dict(event=mid, tournament=match['event_id'], teams=teams, scores=scores,
+                start=match['datetime'], checked=at, reason="series_score_without_map_boxes")

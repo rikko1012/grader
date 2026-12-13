@@ -186,7 +186,7 @@ def status(root, *, now=None, recent_only=False):
                     continue
                 r['report']=json.loads(r['report']) if r['report'] else None
                 r['overdue_s']=max(0,now-r['due'])
-                r['state']='retrying' if r['last_error'] else 'never_completed' if r['last_success'] is None else 'coverage_gaps' if (r['report'] or {}).get('errors') else 'overdue' if r['overdue_s']>3600 else 'scheduled'
+                r['state']='retrying' if r['last_error'] else 'never_completed' if r['last_success'] is None else 'coverage_gaps' if any((r['report'] or {}).get(k) for k in ('errors','series_only')) else 'overdue' if r['overdue_s']>3600 else 'scheduled'
                 jobs.append(r)
             return {'state':'attention' if any(r['state']!='scheduled' for r in jobs) else 'scheduled',
                     'jobs':jobs,'history_only':True,

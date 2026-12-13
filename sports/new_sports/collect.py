@@ -125,7 +125,7 @@ def targets(sport, day, client, page=1):
     raise ValueError('unsupported sport')
 
 
-def collect(sport, day, root, max_details=8, client=None, *, target_list=None, cursor_name=None):
+def collect(sport, day, root, max_details=8, client=None, *, target_list=None, cursor_name=None, tournament=None):
     if sport not in NEW_SPORTS or not 1<=max_details<=8:
         raise ValueError('unsupported sport or request budget')
     client=client or Client(max_details+1+(sport=='nhl'))
@@ -142,8 +142,15 @@ def collect(sport, day, root, max_details=8, client=None, *, target_list=None, c
     if cursor.exists():
         c=json.loads(cursor.read_text());offset=int(c.get('offset',0));newest=c.get('newest_start')
     offset=offset%max(1,len(todo))
+    # Advancing to the next tournament closes this rotation. Do not wrap
+    # the final batch back to the head, which fetched duplicate boxes and
+    # then skipped those games on the next corrections pass. Resume old
+    # wrapped offsets from the beginning once. Replays are idempotent.
+    tournament_pass = sport=="cod" and name.startswith("event-")
+    if tournament_pass and not c.get("no_wrap") and offset % max_details:
+        offset=0
     if offset==0:newest=None
-    picked=(todo[offset:]+todo[:offset])[:max_details]
+    picked=todo[offset:offset+max_details] if tournament_pass else (todo[offset:]+todo[:offset])[:max_details]
     goalie_summary = None
     if sport == 'nhl' and picked:
         ids = [str(event['id']) for _, event in picked]
@@ -158,6 +165,11 @@ def collect(sport, day, root, max_details=8, client=None, *, target_list=None, c
     cursor.parent.mkdir(parents=True,exist_ok=True)
     recheck = (sport=="cod" and cursor_name is None
                and os.environ.get("SCOUT_COD_RECHECK_1213","1")=="1")
+    # One bounded set of unresolved score-only results per tournament.
+    # They never count as player coverage or suppress the next rotation.
+    score_archive = (sport == "cod" and tournament is not None
+                     and os.environ.get("SCOUT_COD_SERIES_ONLY_1213","1")=="1")
+    scores = dict(c.get("series_only",{})) if sport=="cod" else {}
     receipts = {}
     if recheck:
         from . import cod_recovery
@@ -168,6 +180,10 @@ def collect(sport, day, root, max_details=8, client=None, *, target_list=None, c
     def checkpoint():
         attempted = report["fetched"] + report.get("unavailable",0) + report.get("reused_results",0)
         state = {"date":str(day), "offset":(offset+attempted)%max(1,len(todo)), "newest_start":newest}
+        if tournament_pass:
+            state["no_wrap"] = True
+        if scores:
+            state["series_only"] = scores
         if receipts:
             state["verified"] = dict(list(receipts.items())[-64:])
         tmp=cursor.with_suffix(".tmp")
@@ -231,12 +247,23 @@ def collect(sport, day, root, max_details=8, client=None, *, target_list=None, c
                 start=datetime.fromisoformat(row['start'].replace('Z','+00:00')).astimezone(timezone.utc).isoformat()
                 newest=max(newest or start,start)
             source_event=event.get('id',event.get('gamePk'))
-            store.coverage(path,source_event,at,len(rows))
+            score = None
+            if score_archive and not rows:
+                from .cod_recovery import score_only
+                score = score_only(path,day,tournament,cursor_name,event,raw,at)
+            if score:
+                scores[str(source_event)] = score
+                report.setdefault('series_only',[]).append(score)
+                store.coverage(path,source_event,at,0,missing=score["reason"])
+            else:
+                if rows:
+                    scores.pop(str(source_event),None)
+                store.coverage(path,source_event,at,len(rows))
             if recheck and rows:
                 receipts[mid]=cod_recovery.remember(event,at)
             if rows and sport=='nhl' and all(r.get('event_id')=='nhl:nhl:'+str(source_event) for r in rows):
                 report.setdefault('verified_events',[]).append(str(source_event))
-            if not rows:
+            if not rows and not score:
                 # Forfeits and low-tier matches sometimes have no player box score.
                 # Record the gap and continue; one missing match must not starve an
                 # entire sport. The next slate/correction sweep retries the page.
