@@ -129,6 +129,9 @@ def main():
             # as well as the full historical sweep. Selecting only "backfill"
             # stranded those prerequisite jobs after moving history off Render.
             report=tick(root/'new_sports',sport=a.sport,catch_up=True,include_splits=a.sport in ('cfb','nhl'))
+            if a.sport=='cod' and report.get('deferred_corrections'):
+                print('::warning title=CoD correction delayed::A previously collected result could not be rechecked. '
+                      'Its actual verified time and saved map rows are preserved. See deferred_corrections.', flush=True)
             if report.get('kind')=='splits' and report.get('deferred'):
                 print('::warning title=Unverified game details::Some scoring logs do not reconcile to the box. '
                       'Existing boxes are preserved and the collector will retry.',flush=True)

@@ -45,3 +45,46 @@ def already_complete(path, match):
     return all(len(v)==4 for v in rosters.values()) and all(
         len(set().union(*(rosters[i,t] for t in teams)))==8 for i in range(1,n+1)
     )
+
+
+def _signature(event):
+    """Small, comparable identity of the completed result on the current index."""
+    return [event.get(k) for k in (
+        "id", "status", "datetime", "team_1_id", "team_2_id", "team_1_score",
+        "team_2_score", "winner_id", "title_id", "best_of", "event_id", "updated_at"
+    )]
+
+
+def remember(event, checked_at):
+    return {"result": _signature(event), "checked": checked_at}
+
+
+def correction_age(path, event, last, at):
+    """Reuse only a previously verified *detail*, never a cursor by itself.
+
+    The checked time in the history store must still agree with the saved
+    clock. A missing page, incomplete box, or different series score never
+    gets a fresh timestamp. Revisit at least hourly on a healthy source.
+    """
+    from contextlib import closing
+    import sqlite3
+
+    mid = str(event.get("id", ""))
+    if not isinstance(last, dict) or last.get("result") != _signature(event):
+        return None
+    try:
+        start = datetime.fromisoformat(event["datetime"].replace("Z","+00:00"))
+        checked = datetime.fromisoformat(last["checked"].replace("Z","+00:00"))
+        age = (at - checked).total_seconds()
+        if not (0 <= age < 21600 and (checked - start).total_seconds() >= 86400):
+            return None
+        if (not mid.isdigit() or not path.is_file()
+                or not already_complete(path, event)):
+            return None
+        with closing(sqlite3.connect(path.resolve().as_uri()+"?mode=ro",uri=True,timeout=0.25)) as db:
+            receipt = db.execute("SELECT checked_at,player_rows,problem FROM coverage WHERE source_event=?",
+                                 (mid,)).fetchone()
+        expected = 8 * (event["team_1_score"] + event["team_2_score"])
+        return age if receipt == (last["checked"], expected, None) else None
+    except (KeyError, ValueError, TypeError, AttributeError, OverflowError, OSError, sqlite3.Error):
+        return None

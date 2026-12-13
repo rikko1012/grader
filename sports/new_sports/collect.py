@@ -138,6 +138,7 @@ def collect(sport, day, root, max_details=8, client=None, *, target_list=None, c
     name=cursor_name or ('recent' if sport in ('cod','valorant') else str(day))
     if not all(c.isalnum() or c in '-_' for c in name):raise ValueError('invalid cursor name')
     cursor=path.parent/'cursors'/(name+'.json');offset=0;newest=None
+    c = {}
     if cursor.exists():
         c=json.loads(cursor.read_text());offset=int(c.get('offset',0));newest=c.get('newest_start')
     offset=offset%max(1,len(todo))
@@ -155,11 +156,48 @@ def collect(sport, day, root, max_details=8, client=None, *, target_list=None, c
         # Reject a partial/error response before advancing any event cursor.
         history.nhl_goalie_starts([], goalie_summary, goalie_observed)
     cursor.parent.mkdir(parents=True,exist_ok=True)
+    recheck = (sport=="cod" and cursor_name is None
+               and os.environ.get("SCOUT_COD_RECHECK_1213","1")=="1")
+    receipts = {}
+    if recheck:
+        from . import cod_recovery
+        latest = {str(ev.get("id")) for _,ev in todo[:64]}
+        if isinstance(c.get("verified"),dict):
+            receipts = {k:v for k,v in c["verified"].items() if k in latest}
+
+    def checkpoint():
+        attempted = report["fetched"] + report.get("unavailable",0) + report.get("reused_results",0)
+        state = {"date":str(day), "offset":(offset+attempted)%max(1,len(todo)), "newest_start":newest}
+        if receipts:
+            state["verified"] = dict(list(receipts.items())[-64:])
+        tmp=cursor.with_suffix(".tmp")
+        tmp.write_text(json.dumps(state))
+        tmp.replace(cursor)
+
     for url,event in picked:
+        age = None
+        if recheck:
+            mid = str(event.get("id"))
+            age = cod_recovery.correction_age(path,event,receipts.get(mid),datetime.now(timezone.utc))
+            if age is not None and age < 3600:
+                report["reused_results"]=report.get("reused_results",0)+1
+                checkpoint()
+                continue
         try:
             raw=client.get(url)
         except HTTPError as exc:
             code=getattr(exc.response,'status_code',None)
+            headers = getattr(exc.response,"headers",None) or {}
+            if (age is not None and code in (500,502,503,504)
+                    and not any(k.lower()=="retry-after" for k in headers)):
+                # A failed correction is not a successful check. Retain the
+                # true timestamp, resume at the next game, and stop this batch.
+                report.setdefault("deferred_corrections",[]).append(
+                    dict(event=mid, reason="detail_recheck_unavailable", http=code,
+                         last_verified=receipts[mid]["checked"]))
+                report["unavailable"]=report.get("unavailable",0)+1
+                checkpoint()
+                break
             if sport!='cod' or code not in (404,410):
                 raise
             from .cod_recovery import already_complete
@@ -194,6 +232,8 @@ def collect(sport, day, root, max_details=8, client=None, *, target_list=None, c
                 newest=max(newest or start,start)
             source_event=event.get('id',event.get('gamePk'))
             store.coverage(path,source_event,at,len(rows))
+            if recheck and rows:
+                receipts[mid]=cod_recovery.remember(event,at)
             if rows and sport=='nhl' and all(r.get('event_id')=='nhl:nhl:'+str(source_event) for r in rows):
                 report.setdefault('verified_events',[]).append(str(source_event))
             if not rows:
@@ -202,14 +242,10 @@ def collect(sport, day, root, max_details=8, client=None, *, target_list=None, c
                 # entire sport. The next slate/correction sweep retries the page.
                 report['errors'].append({'event':str(source_event),'reason':'completed_event_without_stats'})
             report['fetched']+=1
-        attempted=report['fetched']+report.get('unavailable',0)
-        # Save after EACH durable event. A later failure or killed worker resumes
-        # here; append-only content hashes make a crash before this write harmless.
-        next_offset=(offset+attempted)%max(1,len(todo))
-        tmp=cursor.with_suffix('.tmp')
-        tmp.write_text(json.dumps({'date':str(day),'offset':next_offset,'newest_start':newest}))
-        tmp.replace(cursor)
-    report['cycle_complete']=not todo or offset+report['fetched']+report.get('unavailable',0)>=len(todo)
+        # Checkpoint only after a durable event. Replays are idempotent.
+        checkpoint()
+    attempted=report['fetched']+report.get('unavailable',0)+report.get('reused_results',0)
+    report['cycle_complete']=not todo or offset+attempted>=len(todo)
     report['newest_start']=newest
     return report
 
