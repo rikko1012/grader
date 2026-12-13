@@ -7,7 +7,7 @@ from pathlib import Path
 
 from gradecore import new_sports_policy, runtime_state as state
 
-from . import board_view, expansion_elig, expansion_forecasts
+from . import board_view, expansion_elig, expansion_forecasts, slate_read
 from .model import cal, chance_cal, daily
 from .new_sports import forecast, member
 
@@ -17,6 +17,7 @@ def inspect():
         return os.environ.get(name, "0").strip().lower() in ("1", "true", "on", "yes")
 
     flags = {
+        "sports.slate_read": slate_read.enabled(),
         "sports.cal_mi": cal.enabled(),
         "sports.cal_chance": chance_cal.enabled(),
         "sports.autofit": daily.autofit_on(),

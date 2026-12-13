@@ -9,6 +9,7 @@ This is a diagnostic baseline, not a fully specified sport model. No automatic
 promotion: independent chronological and prospective evidence remains required.
 """
 from contextlib import closing
+from bisect import bisect_right
 import hashlib
 import json
 import lzma
@@ -63,6 +64,7 @@ def connect(sport):
         id INTEGER PRIMARY KEY, prediction_id TEXT, result_id TEXT, observed_at TEXT,
         payload TEXT, UNIQUE(prediction_id,result_id))''')
     c.execute('CREATE INDEX IF NOT EXISTS review_prediction ON reviews(prediction_id,id DESC)')
+    c.execute('CREATE TABLE IF NOT EXISTS capture_progress (name TEXT PRIMARY KEY, anchor TEXT NOT NULL)')
     c.execute('CREATE TABLE IF NOT EXISTS progress(event_key TEXT PRIMARY KEY, signature TEXT, checked_at TEXT)')
     c.commit()
     return c
@@ -285,13 +287,40 @@ def capture(c, sport, now, deadline):
     def sample(comp, eid, stat, scope):
         return _review_sample(c, comp, eid, stat, scope, now)
 
-    counts = {'saved':0,'unlinked':0,'insufficient_history':0,'expired':0}
+    @lru_cache(maxsize=64)
+    def inputs(path, signature, eid, pid, stat, scope):
+        # Sibling lines may reuse a complete read within this pass at the exact
+        # same cutoff. A file/WAL change invalidates it. No handles survive a read.
+        with closing(store.connect(path,read_only=True)) as source:
+            event = store._any_event(source,eid,now)
+            if not event or event.status!='scheduled' or not event.start_utc or event.start_utc<=now:
+                return None, (), ()
+            games = history(source,{'event_id':eid,'player_id':pid},stat,scope,now)
+            if len(games)<MIN_HISTORY:
+                return event, games, ()
+            facts = [dict(r) for r in store._latest_rows(source,'context','event_id=?',[eid],now,32)]
+            return event, games, facts
+
+    # A large slate with a slow/unlinked prefix repeatedly starved later games.
+    # Keep one key, not an index or an old quote. Every pass opens the current
+    # board, checks the current time and re-resolves identity. No receipt is updated.
+    name = VERSION + ':scan'
+    cursor = c.execute('SELECT anchor FROM capture_progress WHERE name=?',(name,)).fetchone()
+    def position(r):
+        return tuple(str(r.get(k) or '') for k in
+                     ('start','platform','offer_id','stat','scope','revision'))
+    rows = sorted(board.get('offers',[]),key=position)
+    anchor = tuple(json.loads(cursor[0])) if cursor else ()
+    offset = bisect_right([position(r) for r in rows],anchor) if anchor else 0
+    counts = {'saved':0,'unlinked':0,'insufficient_history':0,'expired':0,
+              'total':len(rows),'visited':0,'resumed':bool(anchor)}
     seen = set()
-    # Earliest starts first. Explicit deadline bounds work independently of slate size.
-    for offer in sorted(board.get('offers',[]),key=lambda r:r['start']):
+    for offer in rows[offset:]+rows[:offset]:
         if time.monotonic() >= deadline:
             counts['partial'] = True
             break
+        counts['visited'] += 1
+        anchor = position(offer)
         age = (parse_utc(now)-parse_utc(offer['observed_at'])).total_seconds()
         if offer['start']<=now or not 0<=age<=300:
             counts['expired'] += 1
@@ -314,17 +343,14 @@ def capture(c, sport, now, deadline):
         if not path.exists():
             counts['insufficient_history'] += 1
             continue
-        with closing(store.connect(path,read_only=True)) as source:
-            event = store._any_event(source,identity['event_id'],now)
-            if not event or event.status!='scheduled' or not event.start_utc or event.start_utc<=now:
-                counts['event_not_pregame'] = counts.get('event_not_pregame',0)+1
-                continue
-            games = history(source,identity,offer['stat'],scope,now)
-            if len(games)<MIN_HISTORY:
-                counts['insufficient_history'] += 1
-                continue
-            facts = [dict(r) for r in store._latest_rows(source,'context','event_id=?',
-                     [identity['event_id']],now,32)]
+        event,games,facts = inputs(path,events._file_signature(path),identity['event_id'],
+                                   identity['player_id'],offer['stat'],scope)
+        if not event:
+            counts['event_not_pregame'] = counts.get('event_not_pregame',0)+1
+            continue
+        if len(games)<MIN_HISTORY:
+            counts['insufficient_history'] += 1
+            continue
         baseline = sum(g['value'] for g in games)/len(games)
         fit = _adjustment(sample(identity['competition'], identity['event_id'], offer['stat'], scope), baseline)
         payload = {'model_version':VERSION,'shadow_only':True,'identity':identity,'offer':offer,
@@ -340,6 +366,14 @@ def capture(c, sport, now, deadline):
                   (key,identity['competition'],identity['event_id'],identity['player_id'],offer['stat'],
                    scope,min(offer['start'],event.start_utc),now,encode(payload)))
         counts['saved'] += 1
+    # Cursor and append-only predictions become durable together. No time
+    # available means no progress, not a reset. A complete pass restarts cleanly.
+    if not counts.get('partial'):
+        c.execute('DELETE FROM capture_progress WHERE name=?',(name,))
+    elif counts['visited']:
+        c.execute('INSERT OR REPLACE INTO capture_progress VALUES (?,?)',(name,encode(anchor)))
+    counts['remaining'] = len(rows)-counts['visited']
+    counts['reused_reads'] = inputs.cache_info().hits
     c.commit()
     return counts
 
