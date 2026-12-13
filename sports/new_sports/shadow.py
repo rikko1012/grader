@@ -353,6 +353,7 @@ def run(root, *, now=None, env=None, max_offers=MAX_OFFERS, max_settle=MAX_SETTL
             # reads offer files only below OFFER_FILE_MAX_BYTES, keeps at most max_offers candidates per sport, and resumes
             # each sport's scan from a durable per-sport offset, so a tiny budget cannot re-examine the same prefix forever.
             queues, dropped = {}, 0
+            schedule_changes = {}
             for sport in order:
                 halt = None if stop else guard(CANDIDATE_SHARE)
                 if stop or halt:
@@ -377,6 +378,8 @@ def run(root, *, now=None, env=None, max_offers=MAX_OFFERS, max_settle=MAX_SETTL
                     try:
                         players = supplement(root / sport, events, players, offers, at_iso)
                         swaps = cod_slots.paired(offers, events, players, at_iso)
+                        from . import cod_recheck
+                        schedule_changes = cod_recheck.changes(fpath, offers, events, players, at_iso)
                     except Exception as exc:
                         fail(cap, "supplement", exc, sport)
                 by_event = {e.get("id"): e for e in events}
@@ -418,7 +421,7 @@ def run(root, *, now=None, env=None, max_offers=MAX_OFFERS, max_settle=MAX_SETTL
                                            " ON o.offer_key=a.offer_key AND o.quote_hash=a.quote_hash"
                                            " WHERE a.offer_key=? AND a.quote_hash=?", (key, qhash)).fetchone()
                         # Throttled on the last ATTEMPT, not the receipt time (an unchanged forecast stays one receipt).
-                        if last and 0 <= (at - identity.instant(last[0])).total_seconds() < RECAPTURE_MIN_S:
+                        if last and qhash not in schedule_changes and 0 <= (at - identity.instant(last[0])).total_seconds() < RECAPTURE_MIN_S:
                             cap["recent_capture"] += 1
                             by_sport[(sport, "recent_capture")] += 1
                             continue
@@ -534,6 +537,14 @@ def run(root, *, now=None, env=None, max_offers=MAX_OFFERS, max_settle=MAX_SETTL
                     if (proof.get("proof") or {}).get("delayed_slot") and identity.instant(written) >= min(identity.instant(proof["source_start"]),identity.instant(offer["start"])):
                         cap["started"] += 1
                         continue
+                    if sport == "cod" and qhash in schedule_changes:
+                        update = schedule_changes[qhash]
+                        if identity.instant(written) >= identity.instant(update[2]):
+                            cap["started"] += 1
+                            continue
+                        result = cod_recheck.bind(result, update, written)
+                        if (result.get("detail") or {}) and result["status"] == "ok":
+                            cap["cod_schedule_rechecked"] += 1
                     # Keep the WAL open until the batch ends. Each receipt still has
                     # its own durable commit; avoid a last-close checkpoint per quote.
                     if keepalive is None:

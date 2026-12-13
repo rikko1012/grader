@@ -439,6 +439,9 @@ export function mount(C) {
         if(isOpen()&&H.section==='board')syncSportTabs();
       });
     }
+    // A direct sport link can finish drawing its first row while other
+    // inventories are still in flight. Announce those checks immediately.
+    if(hintBusy.size)syncSportTabs();
   }
   function listedSports(){
     return allowed().filter(s=>{
@@ -483,8 +486,15 @@ export function mount(C) {
     // A cold All read paints its first completed sport immediately. Reserve
     // the place of a pending result without linking to an unconfirmed tab.
     // A genuine empty response or a failure leaves no placeholder.
-    const pending=new Set(H.sport==='all'&&H.book==='all'?allowed().filter(s=>
-      !R.boards[s]?.at&&!R.boards[s]?.error&&boardRequests.has(s)):[]);
+    const pending=new Set(isExtra(H.book)?[]:allowed().filter(s=>{
+      if(sports.includes(s)||R.boards[s]?.at||R.boards[s]?.error)return false;
+      if(H.sport==='all')return H.book==='all'&&boardRequests.has(s);
+      // The inventory endpoint is separate from the main board. A recent
+      // empty answer is conclusive until superseded. Don't reserve it again.
+      const hint=slateHints.get(s);
+      if(hint&&Date.now()-hint.at<120000)return false;
+      return s!==H.sport&&(hintBusy.has(s)||!!R.boards[s]?.busy);
+    }));
     const layout=pending.size?allowed().filter(s=>sports.includes(s)||pending.has(s)):sports;
     const field=layout.filter(s=>!esports.includes(s)), arena=layout.filter(s=>esports.includes(s));
     const group=s=>layout.length<5||!field.length||!arena.length?'':s===field[0]?'<strong class="ns-group">Sports</strong>':s===arena[0]?'<strong class="ns-group ns-arena">Esports</strong>':'';
@@ -492,6 +502,8 @@ export function mount(C) {
     const markup=['all',...arena,...field].map(s=>group(s)+(pending.has(s)
       ?`<button type="button" data-reserving="${s}" disabled aria-label="Checking for lines" aria-busy="true"><span aria-hidden="true">&hellip;</span></button>`
       :`<button type="button" data-hub="sport" data-id="${s}" aria-pressed="${H.sport===s}">${s==='all'?'All':SPORTS[s]}${read(s)?`<span>${tabCount(s)}</span>`:'<span class="h-n-wait" aria-hidden="true"></span>'}</button>`)).join('');
+    const busy=pending.size?'true':'false';
+    if(strip.getAttribute('aria-busy')!==busy)strip.setAttribute('aria-busy',busy);
     if(strip.__tabs!==markup){
       strip.innerHTML=markup;
       strip.__tabs=markup;
