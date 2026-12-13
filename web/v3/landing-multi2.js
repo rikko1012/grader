@@ -65,12 +65,9 @@
   const mkTour = root => {
     const vp = $('.mtr-vp', root), first = vp && $('img', vp);
     if (!first) return null;
-    /* data-skip="nfl" (the server sets it until the saved NFL game has been played): the NFL strip is never asked for and its
-       scene is cut out of the clock - from the NBA board the tap goes straight to CS2 */
-    const NFL = root.dataset.skip !== 'nfl', CUT = NFL ? 0 : 2.95;
-    const T = 28 - CUT, VH = 694, VW = 390, HEAD = 826.5, TB = 49, later = [];
+    const T = 28, VH = 694, VW = 390, HEAD = 826.5, TB = 49, later = [];
     const pic = (k, w, h, into) => { const i = new Image(w, h); i.decoding = 'async'; i.alt = ''; i.style.opacity = '0'; i.src = '/landing/multi2-tour-' + k + '.webp'; (into || vp).appendChild(i); later.push(i); return i; };
-    const nba = [first, 1568], nfl = NFL ? [pic('nfl', 780, 2950), 1475] : null, cs2 = [pic('cs2', 780, 2820), 1410];
+    const nba = [first, 1568], nfl = [pic('nfl', 780, 2950), 1475], cs2 = [pic('cs2', 780, 2820), 1410];
     const card = D.createElement('div'); card.className = 'mtr-c'; vp.appendChild(card);
     const head = pic('card', 780, 1653, card);
     const panes = [['results', 575], ['minutes', 1350], ['lines', 1386], ['stats', 1331]].map(([k, h]) => [pic('card-' + k, 780, h * 2, card), h]);
@@ -86,7 +83,7 @@
     const S_CARD = [[13.0, 0], [14.4, RES], [16.4, RES], [16.4, HEAD], [16.7, HEAD], [18.4, 1500], [18.9, 1500], [18.9, HEAD], [19.2, HEAD], [21.0, 1540],
       [21.5, 1540], [21.5, HEAD], [21.8, HEAD], [25.0, 1500], [25.15, 1500], [26.15, 0]];
     /* [second, x, y] inside the window: the NFL, CS2 and NBA tabs, the player's row, the card's own tabs, Back */
-    const TAPS = [NFL ? [3.75, 347, 95] : [-9, 0, 0], [6.95, 127, 95], [9.95, 276, 95], [11.75, 96, 463], [16.2, 127, 95], [18.7, 290, 25], [21.3, 354, 25], [26.5, 49, 34]];
+    const TAPS = [[3.75, 347, 95], [6.95, 127, 95], [9.95, 276, 95], [11.75, 96, 463], [16.2, 127, 95], [18.7, 290, 25], [21.3, 354, 25], [26.5, 49, 34]];
     const ez = x => x < 0.5 ? 4 * x * x * x : 1 - Math.pow(2 - 2 * x, 3) / 2;
     const at = (kf, t) => {
       for (let i = 0; i < kf.length; i++) {
@@ -96,11 +93,11 @@
     };
     const up = (t, a, d) => Math.min(1, Math.max(0, (t - a) / d));
     const move = (el, y, h) => { el.style.transform = 'translate3d(0,' + (y / h * 100).toFixed(3) + '%,0)'; };
-    const render = tt => {
-      const t = NFL || tt < 3.5 ? tt : tt + CUT;
+    const render = t => {
       move(nba[0], -at(S_NBA, t), nba[1]);
-      if (nfl) { move(nfl[0], -at(S_NFL, t), nfl[1]); nfl[0].style.opacity = up(t, 3.95, 0.16) * (t < 7.4 ? 1 : 0); }
+      move(nfl[0], -at(S_NFL, t), nfl[1]);
       move(cs2[0], -at(S_CS2, t), cs2[1]);
+      nfl[0].style.opacity = up(t, 3.95, 0.16) * (t < 7.4 ? 1 : 0);
       cs2[0].style.opacity = up(t, 7.15, 0.16) * (1 - up(t, 10.15, 0.16));
       const o = up(t, 11.95, 0.24) * (1 - up(t, 26.7, 0.24)), s = at(S_CARD, t);
       const p = t < 16.4 ? 0 : t < 18.9 ? 1 : t < 21.5 ? 2 : t < 27 ? 3 : 0;

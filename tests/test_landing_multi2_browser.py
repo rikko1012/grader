@@ -14,7 +14,7 @@ import landing_multi
 import landing_v3
 import server
 from tests.test_landing_multi import _flags
-from tests.test_landing_multi2 import BY, STAGE_A
+from tests.test_landing_multi2 import BY
 from tests.test_landing_v3 import JOIN, board, seed, srv  # noqa: F401
 
 sync_api = pytest.importorskip("playwright.sync_api")
@@ -35,16 +35,6 @@ def browser():
 
 @pytest.fixture
 def base(srv, monkeypatch):
-    yield from _base(srv, monkeypatch, BY + timedelta(hours=1))
-
-
-@pytest.fixture
-def base_a(srv, monkeypatch):
-    """Stage A: the NBA and CS2 games played, the NFL game not yet."""
-    yield from _base(srv, monkeypatch, STAGE_A + timedelta(minutes=1))
-
-
-def _base(srv, monkeypatch, when):
     monkeypatch.setenv("SCOUT_LANDING_STORY", "1")
     for k in ("SCOUT_LANDING_FEATURES", "SCOUT_LANDING_HERO", "SCOUT_LANDING_PRO", "SCOUT_LANDING_AD"):
         monkeypatch.delenv(k, raising=False)
@@ -52,7 +42,7 @@ def _base(srv, monkeypatch, when):
               "SCOUT_NEWSPORT_MEMBER_NHL", "SCOUT_NEWSPORT_MEMBER_VALORANT", "SCOUT_NEWSPORT_MEMBER_COD"):
         monkeypatch.setenv(k, "1")                                   # the longest page: every sport tab the page can name
     _flags(monkeypatch)
-    monkeypatch.setattr(landing_multi, "_now", lambda: when)
+    monkeypatch.setattr(landing_multi, "_now", lambda: BY + timedelta(hours=1))
     seed(srv, monkeypatch, board())
     landing_v3.reset()
     httpd = ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
@@ -164,52 +154,4 @@ def test_without_script_every_saved_board_and_the_whole_card_show(browser, base)
     assert pg.evaluate("[...document.querySelectorAll('.c2-bars li')].filter(e => e.offsetParent).every(e => e.querySelector('i').getBoundingClientRect().height >= 2)")
     assert pg.evaluate("document.documentElement.scrollWidth") <= SIZES[1]["width"]
     assert all(pg.locator(f"#sp-p-{s}").is_visible() for s in ("nba", "dota", "cbb", "cod"))    # every sport's lists, no tab needed
-    ctx.close()
-
-
-@pytest.mark.parametrize("size", SIZES, ids=["268", "390", "1440"])
-def test_stage_a_fits_and_its_tour_is_whole_without_the_nfl_scene(browser, base_a, size):
-    # reduced motion: the finished page
-    ctx = browser.new_context(viewport=size, reduced_motion="reduce")
-    ctx.route("https://fonts.*/**", lambda r: r.abort())
-    pg = ctx.new_page()
-    errors = []
-    pg.on("pageerror", lambda e: errors.append(str(e)))
-    pg.goto(base_a + "/", wait_until="load")
-    assert pg.evaluate("document.body.classList.contains('multi2')") and pg.evaluate("document.documentElement.scrollWidth") <= size["width"]
-    assert pg.locator("#mb-t-nfl").count() == 0 and pg.locator("#mb-p-nfl").count() == 0 and pg.locator("#board [role=tab]").count() == 2
-    assert "HOU at WAS" not in pg.content() and "multi2-tour-nfl" not in pg.content()
-    for k in ("cs2", "nba"):
-        pg.locator(f"#mb-t-{k}").click()
-        assert pg.locator(f"#mb-p-{k}").is_visible() and pg.locator(f"#mb-p-{k} .b2-r").count() >= 3
-        assert pg.evaluate(OVER) == [] and pg.evaluate(CLIP) == [], k
-    assert pg.locator("#mdv img").count() == 5 and pg.locator(".c2-bars li:visible").count() == 10
-    assert pg.locator(".ms-leg").count() >= 2 and pg.locator(".ml-t li").count() >= 2 and pg.locator("#sp-t-nfl").count() == 1
-    assert errors == []
-    ctx.close()
-    # motion on: the tour asks for every strip but the NFL one and reaches the CS2 board straight from NBA
-    ctx = browser.new_context(viewport=size)
-    asked = []
-    ctx.on("request", lambda r: asked.append(r.url))
-    ctx.route("https://fonts.*/**", lambda r: r.abort())
-    pg = ctx.new_page()
-    pg.on("pageerror", lambda e: errors.append(str(e)))
-    pg.goto(base_a + "/", wait_until="load")
-    pg.wait_for_function("document.querySelectorAll('#mtr .mtr-vp img').length >= 8", timeout=15000)
-    srcs = pg.evaluate("[...document.querySelectorAll('#mtr img')].map(i => new URL(i.src).pathname)")
-    assert sorted(x[len("/landing/multi2-tour-"):-5] for x in srcs) == sorted(["bar", "nav", "nba", "cs2", "card", "tabs", "card-results", "card-minutes", "card-lines", "card-stats"])
-    pg.evaluate("document.getElementById('mtr').scrollIntoView({block: 'center'})")
-    pg.wait_for_function("(() => { const i = document.querySelector('#mtr img[src*=\"tour-cs2\"]'); return i && +i.style.opacity > 0.9; })()", timeout=15000)
-    pg.wait_for_function("getComputedStyle(document.querySelector('#mtr .mtr-c')).visibility === 'visible'", timeout=20000)   # then the card opens
-    assert not any("tour-nfl" in u for u in asked) and errors == []
-    assert pg.evaluate("document.documentElement.scrollWidth") <= size["width"]
-    ctx.close()
-    # no script: both saved boards and the whole card
-    ctx = browser.new_context(viewport=size, java_script_enabled=False)
-    ctx.route("https://fonts.*/**", lambda r: r.abort())
-    pg = ctx.new_page()
-    pg.goto(base_a + "/", wait_until="load")
-    assert all(pg.locator(f"#mb-p-{k}").is_visible() for k in ("nba", "cs2")) and pg.locator("#mb-p-nfl").count() == 0
-    assert pg.locator(".c2-bars li:visible").count() == 10 and pg.locator("#mdv img").count() == 5
-    assert pg.evaluate("document.documentElement.scrollWidth") <= size["width"]
     ctx.close()

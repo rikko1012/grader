@@ -135,33 +135,15 @@ def data():
     return doc
 
 
-def live(now=None):
-    """The saved sets whose game has been played, in file order. A set carries its own played_by (its game's start plus five
-    hours); one without it waits for the file's played_by. Only these are ever built into the page: a set whose game can still
-    be played contributes no row, no demo, no tab and no tour scene."""
-    doc = data() or {}
-    now, top = now or lm._now(), lm._ts(doc.get("played_by"))
-    out = []
-    for k, st in (doc.get("sets") or {}).items():
-        by = lm._ts(st.get("played_by")) if st.get("played_by") else top
-        if by and now >= by and st.get("rows"):
-            out.append(k)
-    return out
-
-
 def ready(now=None):
-    """This page is served only when its flag is on AND the clock has passed stage_a: every game in the device pictures and in
-    the saved sets other than the late one (NFL) has been played. From stage_a to the file's played_by the page is built without
-    the late set (live()); at played_by it joins by itself. Before stage_a the 2026-12-10 page keeps serving
-    (landing_v3.multi2_enabled also needs that page's own gate), so a line someone can still play is never printed on the free
-    page and the live page is never knocked back."""
+    """This page is served only when its flag is on AND every game in its saved examples and pictures has been played
+    (played_by). Before that the 2026-12-10 page keeps serving (landing_v3.multi2_enabled also needs that page's own gate),
+    so a line someone can still play is never printed on the free page and the live page is never knocked back."""
     if not flag_on():
         return False
     doc = data()
-    now = now or lm._now()
-    by, a = lm._ts((doc or {}).get("played_by")), lm._ts((doc or {}).get("stage_a") or (doc or {}).get("played_by"))
-    card = ((doc or {}).get("screens") or {}).get("card") or {}
-    return bool(doc and by and a and now >= a and (doc.get("screens") or {}).get("date") and card.get("sport") in live(now))
+    by = lm._ts((doc or {}).get("played_by"))
+    return bool(doc and by and (now or lm._now()) >= by and (doc.get("sets") or {}) and (doc.get("screens") or {}).get("date"))
 
 
 def mtimes():
@@ -209,7 +191,7 @@ def prop_count(sp):
 
 def switches():
     """What this page's text follows besides the first pass's inputs: part of landing_v3.page()'s cache key."""
-    return (tuple(new_sports()), dota_letters(), tuple(live()))
+    return (tuple(new_sports()), dota_letters())
 
 
 # ------------------------------------------------------------------------------------------------------------------ pieces
@@ -425,8 +407,6 @@ def build(srv, join_url, fetch=True):
     cs2_apps = [b for a_, b in ap if a_ in dict(lm.BASE_APPS) or "cs2" in lm._provider_sports(a_)]
     scr = (doc or {}).get("screens") or {}
     doc = shown(doc, ap, bk)
-    on = live()
-    doc = dict(doc, sets={k: v for k, v in (doc.get("sets") or {}).items() if k in on})   # only games already played
     mb_tabs, mb_panels = board(esc, doc, sp)
     cd, gp, hw = card(esc, doc, scr.get("card")), lines_panel(esc, doc), lm.slip(esc, doc)
     cover = f"Grades cover {_list([_name(s) for s in graded])}." if graded else ""
@@ -451,7 +431,6 @@ def build(srv, join_url, fetch=True):
         "COVER": esc(cover), "CS2_APPS": esc(_list(cs2_apps)),
         "MB_TABS": mb_tabs, "MB_PANELS": mb_panels, "SP_TABS": sp_tabs, "SP_PANELS": sp_panels,
         "SCREEN_DATE": esc(scr.get("date", "")),
-        "TOUR_SKIP": "" if "nfl" in on else ' data-skip="nfl"',
         **cd, **gp, **hw,
         "RV_HEAD": head, "RV_CARDS": cards, "RV_N": str(nrv), "RV_AVG": f"{avg:.1f}" if avg is not None else "",
         "RV_LINE": (f'<span aria-hidden="true"><span class="star">★</span>&nbsp;{avg:.1f} ·&nbsp;</span><span class="sr-only">Rated {avg:.1f} out of 5 from </span>'
