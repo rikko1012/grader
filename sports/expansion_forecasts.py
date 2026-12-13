@@ -396,6 +396,10 @@ def fit(offer, facts, now):
             not event.get('start') or parse_utc(event['start']) <= parse_utc(now)):
         return None, 'canonical_event_not_scheduled'
     sport, stat, scope = offer['sport'], offer['stat'], offer['scope']
+    if sport == "tennis":
+        from .tennis_schedule import conflict
+        if conflict(offer, facts):
+            return None, "fixture_time_changed"
     if COMPETITIONS.get(ident.get('competition'),(None,))[0] != sport:
         return None, 'competition_mismatch'
     expected_scope = scope
@@ -861,6 +865,10 @@ def publish(sport, now=None, budget_s=8):
         by_key = {offer_key(o): o for o in board['offers']}
         kept = {k: v for k, v in kept.items() if expansion_elig.carry_ok(
             v, facts.get(research.key(by_key[k])) if k in by_key else None, forecast_inputs(), MIN_GAMES)}
+        if sport == "tennis":
+            from .tennis_schedule import conflict
+            kept = {k: v for k, v in kept.items() if not conflict(
+                by_key[k], facts.get(research.key(by_key[k])) or {})}
         current.update(kept)
         counts['carried'] = len(kept)
         if len(would) > len(kept):
@@ -1012,6 +1020,12 @@ def attach(sport, data):
         if saved.get('sport') != sport:
             return data
         eligible = {offer_key(o) for o in data['offers']}
+        if sport == "tennis" and data.get("research"):
+            from .tennis_schedule import conflict
+            for o in data["offers"]:
+                fact = data["research"].get(research.key(o)) or {}
+                if conflict(o, fact):
+                    eligible.discard(offer_key(o))
         # forecasts_at: the publication time, the member board's freshness test (made_at is the frozen first-issue time)
         return {**data, 'forecasts':{k:v for k,v in saved['forecasts'].items() if k in eligible}, 'forecasts_at': saved.get('at')}
     except (OSError, ValueError, KeyError):

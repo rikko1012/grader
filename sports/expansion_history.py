@@ -369,10 +369,19 @@ def _pair_names_1213(offer, match, player, me):
     return names
 
 
-def participant_names(p):
+def participant_names(p, offer=None, match=None):
     """ESPN's name / abbreviation / short name plus the checked book labels of that team."""
     club = _CLUB_1213.get(p.get('id'))
     extra = {normalized(club)} if club and verified_roster_links() else set()
+    # PP 204079 alternates "Crystal Palace" and "Palace" without a new
+    # game ID. This verifies a label on the GAME, never a player's unmatched
+    # short team name. Keep the player's own full-name check for that case.
+    if (offer and match and verified_roster_links()
+            and offer.get("platform") == "prizepicks" and offer.get("competition_code") == "eng.1"
+            and match.get("competition") == "eng.1" and offer.get("start") == match.get("start")
+            and p.get("id") == "soccer:team:espn:384" and p.get("name") == "Crystal Palace"
+            and "Palace" in (offer.get("teams") or [])):
+        extra.add("palace")
     return (extra | {normalized(p.get(k)) for k in ('name', 'abbreviation', 'short_name')} |
             {normalized(x) for x in BOOK_TEAM_ALIASES.get(p.get('id'), ())}) - {''}
 
@@ -471,7 +480,7 @@ def resolve(offer, matches, links=None):
                 continue
             sets, own = found
             participants = match['participants']
-            aliases = [participant_names(p) for p in participants]
+            aliases = [participant_names(p, offer, match) for p in participants]
             if not _pair(sets, aliases):
                 continue
             owners = [p['id'] for p, names in zip(participants, aliases) if own & names]
@@ -519,7 +528,7 @@ def soccer_teams(offer, match):
     if not found or len(participants) != 2:
         return []
     sets, own = found
-    aliases = [participant_names(p) for p in participants]
+    aliases = [participant_names(p, offer, match) for p in participants]
     if not _pair(sets, aliases):
         return []
     return [p for p,names in zip(participants, aliases) if own & names]
@@ -1738,6 +1747,40 @@ def _history_reader(path, signature):
     return _RESEARCH_READERS[key], False
 
 
+_EVENT_SOURCE = object()
+
+
+def _seek_event(con, cache, event_id, before):
+    """Use the existing (kind,source,source_key,late,revision) index if exact.
+
+    The old lookup scans a league for every prior match. Only a single
+    proven source permits the additional equality clause. Check SQLite's
+    database generation on this reader across the query. Default to the
+    original cross-provider lookup if anything moves, including in WAL.
+    """
+    fallback = store._any_event
+    if (not isinstance(con, sqlite3.Connection) or not before or
+            os.getenv("SPORTS_EVENT_SEEK_1213", "1") != "1"):
+        return fallback(con, event_id, before)
+    def generation():
+        return id(con), con.total_changes, con.execute("PRAGMA main.data_version").fetchone()[0]
+    try:
+        version = generation()
+        if cache.get(_EVENT_SOURCE, (None,))[0] != version:
+            sources = con.execute("SELECT DISTINCT source FROM records WHERE kind='event' LIMIT 2").fetchall()
+            cache[_EVENT_SOURCE] = (version, sources[0][0] if len(sources) == 1 else None)
+        source = cache[_EVENT_SOURCE][1]
+        if source:
+            row = con.execute("SELECT * FROM records WHERE kind='event' AND source=? AND source_key=? "
+                              f"AND known_at <= ? AND {store.CURRENT_SQL} ORDER BY revision DESC LIMIT 1",
+                              (source, event_id, before)).fetchone()
+            if generation() == version:
+                return store._rec(row)
+    except sqlite3.Error:
+        pass
+    return fallback(con, event_id, before)
+
+
 def _event(con, path, signature, event_id, before):
     """store._any_event, memoised per store file signature while research.publish runs. It reads up to 40 stats of one
     player and each stat looked up the same events again (tennis: ~12 ms a lookup, the 15 s budget gone after 6 offers);
@@ -1755,7 +1798,7 @@ def _event(con, path, signature, event_id, before):
     if event is _MISS:
         if len(rows) >= 50_000:
             rows.clear()
-        event = rows[key] = store._any_event(con, event_id, before)
+        event = rows[key] = _seek_event(con, rows, event_id, before)
     return event
 
 

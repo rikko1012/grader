@@ -97,6 +97,7 @@ def _attach(directory, sport, rows, as_of, room, seconds, history):
         all_offers = [r["offer"] for r in rows]
         players = supplement(directory, events, players, all_offers, as_of)
         swaps = cod_slots.paired(all_offers, events, players, as_of)
+        thirds = cod_slots.third_map(all_offers, events, players, as_of)
     # Keep event locks independently of optional history, forecast and map
     # data. A sparse log, exhausted space or a different market on the same
     # game must not allow play after an earlier verified start.
@@ -105,7 +106,7 @@ def _attach(directory, sport, rows, as_of, room, seconds, history):
         o = row["offer"]
         lock = row.get("source_lock")
         if sport == "cod":
-            paired = swaps.get(cod_slots.person(o))
+            paired = swaps.get(cod_slots.person(o)) or thirds.get(cod_slots.person(o))
             if paired and identity.instant(paired["source_start"]) < identity.instant(o["start"]):
                 lock = min(lock or paired["source_start"], paired["source_start"], key=identity.instant)
         if lock:
@@ -159,6 +160,14 @@ def _attach(directory, sport, rows, as_of, room, seconds, history):
                     continue
             proof = proof or identity.resolve(o, events, players, now=as_of, memo=memo)
             shift = sport == "cod" and bool((proof.get("proof") or {}).get("paired_slot")) and "forecast" not in row
+            if (not proof["resolved"] and extra and o["stat"] == "kd_ratio" and o.get("scope")=="map3"
+                    and "forecast" not in row and o.get("variant")=="standard"
+                    and proof.get("reason") == "unverified_player_event_team"):
+                third = thirds.get(cod_slots.person(o))
+                if (third and isinstance(row.get("link"), dict)
+                        and all(row["link"].get(k) == third[k] for k in ("player_id","event_id"))):
+                    proof = third
+                    shift = True
             if not proof["resolved"] and sport == "valorant" and "forecast" not in row and not row.get("link"):
                 research_player = _vlr_research(o, events, players, as_of)
                 if research_player:

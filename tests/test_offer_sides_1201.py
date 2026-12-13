@@ -261,7 +261,12 @@ def test_frozen_files_untouched():
     # ee0b11cc (queue-1213) changes _settle_queue reads and settle progress only.
     # sports/tests/test_expansion_queue_1213.py compares ordered event keys on both paths.
     # Scoring, forecast identity, settlement rules and published grades remain unchanged.
-    reviewed = {"sports/expansion_forecasts.py": "ee0b11cc6095209462b0c606bc99f5b9d7a292d1",
+    # b1865f73: tennis schedule exclusions only (fit, carry and current display).
+    # test_tennis_schedule_freeze_1213.py ALSO requires the entire original
+    # ee0b11cc blob byte for byte, the 14 insertions and the helper. Four paired
+    # replays: 3,532 identical, 566 declined on both sides, one new rejection
+    # at a 24-hour start mismatch. No new prediction, stake or letter.
+    reviewed = {"sports/expansion_forecasts.py": "b1865f73eb3ddcbd47cf9b880f2668e0f25f13d9",
                 "sports/expansion_elig.py": "a93eb42b79365472e30e9cbd8f8183adba14266e",
                 # hltv-only-1205 (owner order 2026-12-05, BO3.gg removed; tag c1cbd15d33, MODEL_VERSIONS.md)
                 "cs2_scout.py": "c2a4c0a8ec360f8f50e547df2153e595d2c79caf",

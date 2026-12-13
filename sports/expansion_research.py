@@ -116,6 +116,10 @@ def fit(players, starts, limit=RESEARCH_BYTES, priority=()):
     total = sum(sizes.values())
     if total <= limit:
         return players
+    # Enrichment cannot evict a saved research key, grade input or sibling market.
+    if any('schedule_history' in p for p in players.values()):
+        base = {k: {a:b for a,b in p.items() if a != 'schedule_history'} for k,p in players.items()}
+        return fit(base, starts, limit=limit, priority=priority)
     keep, used = {}, 0
     # Within each priority group, keep the existing count/component and start-time order.
     for k in sorted(players, key=lambda k: (k not in priority, bool(players[k].get('component_model')), starts.get(k, ''), k)):
@@ -472,7 +476,8 @@ def _publish(sport, budget_s=20, results_at=None):
     from . import expansion_history as history
     from .contracts import parse_utc
     from .expansion_formats import context as match_context, tour_rule
-    from . import expansion_scope
+    from . import expansion_scope, tennis_schedule
+    batch_tennis = sport == "tennis" and os.getenv("SPORTS_TENNIS_PAGE_READ_1213","1") == "1"
     from types import SimpleNamespace
     deadline = time.monotonic() + budget_s
     code, board = boards.board(SimpleNamespace(query={'sport': sport}))
@@ -582,7 +587,8 @@ def _publish(sport, budget_s=20, results_at=None):
 
     for k in sorted(unique, key=next_market):
         old = previous.get(k)
-        if old is not None and _fresh(old, now_ts):
+        if (old is not None and _fresh(old, now_ts)
+                and not tennis_schedule.time_changed(unique[k], old)):
             sig = entry_sig(old.get('identity'), bool(old.get('doubles')))
             if sig is not None and old_sigs.get(k) == sig:
                 players[k] = old
@@ -604,6 +610,11 @@ def _publish(sport, budget_s=20, results_at=None):
         from .expansion_squads import load as load_links
         links = load_links(boards.root(sport))          # sg-squads: {} when the file is absent -> resolve as before
     resolve = _resolver(history, sport, matches, links)
+    draw = None
+    if sport == "tennis" and tennis_schedule.enabled() and matches:
+        draw = tennis_schedule.players(board["offers"], matches, now_utc())
+        members = {key(o):o for o in board["offers"] if o.get("variant") in ("standard", "balanced")}
+    draw_left = min(2.5, max(0, budget_s) * .125)
     after_deadline = 0
     # First serve never-read markets across BOTH queues. Reserving a
     # fraction for components must not repeatedly refresh known count rows
@@ -665,6 +676,26 @@ def _publish(sport, budget_s=20, results_at=None):
         deep = (sport == 'tennis' and offer['scope'] == 'full_game' and not component
                 and history.tennis_history_depth_on())
         entry = {'identity': identity, 'scope': scope, 'games': [], 'checked_at': now_utc()}
+        if not identity and draw and k in active_keys and not component and draw_left > 0:
+            # Never put a provisional event or previous match in the forecast fields.
+            t_draw = time.monotonic()
+            try:
+                # A demon can precede a regular line under the same research key.
+                member = members.get(k, offer)
+                target = draw.candidate(member)
+                if target and not (ramps is not None and ingest.incomplete(ramps,target["competition"])):
+                    comp = target["competition"]
+                    path = checked(comp)
+                    if comp not in catalogs:
+                        catalog = path.parent / 'matches.json'
+                        catalogs[comp] = json.loads(catalog.read_text(encoding='utf-8')) if catalog.exists() and catalog.stat().st_size <= 5_000_000 else {}
+                    supplemental = draw.research(member, target, path, catalogs[comp],
+                                                 previous.get(k, {}).get("schedule_history"))
+                    if supplemental:
+                        entry["schedule_history"] = supplemental
+            except (OSError, ValueError, KeyError, TypeError, AttributeError, OverflowError, history.sqlite3.Error):
+                pass
+            draw_left -= time.monotonic() - t_draw
         if identity:
             path = checked(identity['competition'])
             before = min(now_utc(), offer['start'], key=parse_utc)
@@ -768,7 +799,7 @@ def _publish(sport, budget_s=20, results_at=None):
                 if ck not in context_cache:
                     with _research_reader(history, path, ck[1]) as con:
                         contexts = history.store._latest_rows(con, 'context', 'event_id=?', [identity['event_id']], before, 64)
-                    if sport == 'soccer':
+                    if sport == 'soccer' or batch_tennis:
                         if len(context_cache) >= 8:
                             context_cache.clear()
                         context_cache[ck] = contexts
@@ -795,7 +826,7 @@ def _publish(sport, budget_s=20, results_at=None):
                 page_sig = history._file_signature(path)
                 fk = (comp, page_sig, identity['player_id'], scope, before, frozenset(drop))
                 if fk not in fact_cache:
-                    if sport == 'soccer':
+                    if sport == 'soccer' or batch_tennis:
                         stats = history.research_stats(str(path), page_sig,
                                                        identity['player_id'], before)
                     else:
@@ -866,6 +897,8 @@ def _publish(sport, budget_s=20, results_at=None):
                member_errors=sum(bool(players[k].get("error")) for k in live),
                member_with_games=sum(bool(players[k].get("games")) for k in live),
                deferred_by_time=after_deadline)
+    if draw:
+        out["schedule_history"] = sum(bool(players[k].get("schedule_history")) for k in live)
     if sport == 'soccer':
         out.update(relinked_candidates=len(recovered),
                    relinked=sum(bool(players.get(k, {}).get('identity')) for k in recovered))
