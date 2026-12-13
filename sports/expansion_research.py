@@ -285,6 +285,49 @@ class _MemoStore:
         return self._history._event(con, self._path, self._sig, event_id, before)
 
 
+class _SoccerStore(_MemoStore):
+    """Use the existing complete per-player page for component queries too.
+
+    An incomplete page, a different cutoff, path, revision or query must
+    go through the normal query, including the archive. Never cache a grade.
+    """
+    def _latest_rows(self, con, kind, where, args, as_of, limit, *extra, **kw):
+        if (self._history._EVENTS_ON[0] and kind == "stat" and limit == 2000
+                and not extra and not kw and where == "player_id=? AND stat=?" and len(args) == 2):
+            page = self._history._PLAYER_ROWS.get((self._path, self._sig, args[0], as_of))
+            if page is not None:
+                return page.get(args[1], ())
+        return self._history.store._latest_rows(con, kind, where, args, as_of, limit, *extra, **kw)
+
+
+def _resolver(history, sport, matches, links):
+    """Memoize only the exact soccer identity for sibling markets in THIS snapshot.
+
+    Resolve every changed team, alias, kickoff, roster, competition or player
+    separately. A keeper pair never borrows an individual's match. No box,
+    price, stat, scope or history window is shared by this cache.
+    """
+    if sport != "soccer":
+        return lambda o: history.resolve(o, matches, links)
+    near = history.kickoff_filter(matches)
+    memo = {}
+    fields = ("sport","platform","event_id","player_id","player","team","teams",
+              "team_aliases","team_names","start","competition","competition_code")
+
+    def one(offer):
+        if offer.get("stat") == "goalie_saves_combo":
+            return None
+        token = json.dumps([offer.get(k) for k in fields], separators=(",", ":"))
+        if token not in memo:
+            value = history.resolve(offer, near(offer["start"]), links)
+            if len(memo) >= 2048 or len(token) > 2048:
+                return value
+            memo[token] = value
+        return dict(memo[token]) if memo[token] else None
+
+    return one
+
+
 def _checked_paths(root, history):
     """Per publish only. Keep the cross-tour checks, including on a changed DB or WAL."""
     from .expansion import isolated_database, COMPETITIONS
@@ -495,10 +538,12 @@ def _publish(sport, budget_s=20, results_at=None):
     # markets cannot delay the member board indefinitely, or be starved by it.
     member_starts = {k: v['_member_start'] for k, v in previous.items()
                      if isinstance(v.get('_member_start'), str) and v['_member_start'] > now_utc()}
-    member_starts.update({key(o): o['start'] for o in board['offers']
+    current_starts = {key(o): o['start'] for o in board['offers']
                    if (o.get('variant') == 'standard' or
                        (o.get('platform') == 'underdog' and o.get('variant') == 'balanced'))
-                   and o.get('start', '') > now_utc()})
+                   and o.get('start', '') > now_utc()}
+    member_starts.update(current_starts)
+    active_keys = set(current_starts)
     member_keys = set(member_starts)
     # A rate-limited quote refresh must not erase built research for a future fixture.
     # attach() still requires a current offer; this carries no quote or forecast forward.
@@ -536,19 +581,34 @@ def _publish(sport, budget_s=20, results_at=None):
     doubles_fixtures = doubles.load(boards.root(sport)) if sport == 'tennis' else {}
     links = None
     if sport == 'soccer':
-        near = history.kickoff_filter(matches)
         from .expansion_squads import load as load_links
         links = load_links(boards.root(sport))          # sg-squads: {} when the file is absent -> resolve as before
+    resolve = _resolver(history, sport, matches, links)
+    after_deadline = 0
+    # First serve never-read markets across BOTH queues. Reserving a
+    # fraction for components must not repeatedly refresh known count rows
+    # ahead of a component nobody has seen (or vice versa). After the member
+    # window the same rotation also includes alternates.
+    unseen = {g: set(q).difference(previous) for g, q in queues.items()}
+    new_members = {g: active_keys & v for g, v in unseen.items()}
     while queues[False] or queues[True]:
-        if queues[False] and queues[True]:
+        member_window = time.monotonic() < member_deadline
+        waiting = new_members if member_window else unseen
+        if bool(waiting[False]) != bool(waiting[True]):
+            group = bool(waiting[True])
+        elif queues[False] and queues[True]:
             group = spent[True] < COMPONENT_SHARE * (spent[True] + spent[False])
         else:
             group = bool(queues[True])
         position = 0
-        if time.monotonic() < member_deadline:
-            position = next((i for i, candidate in enumerate(queues[group]) if candidate in member_keys), 0)
+        if member_window:
+            wanted = new_members[group] or active_keys
+            position = next((i for i, candidate in enumerate(queues[group]) if candidate in wanted), 0)
         k = queues[group].pop(position)
+        unseen[group].discard(k)
+        new_members[group].discard(k)
         if time.monotonic() >= deadline:
+            after_deadline += 1
             if k in previous:
                 players[k] = previous[k]
                 if k in old_sigs:
@@ -564,8 +624,7 @@ def _publish(sport, budget_s=20, results_at=None):
                 new_sigs[k] = sig
             spent[group] += time.monotonic() - started
             continue
-        candidates = near(offer['start']) if sport == 'soccer' else matches
-        identity = history.resolve(offer, candidates, links)
+        identity = resolve(offer)
         sig = entry_sig(identity, False)                 # read BEFORE the store is read: a later write re-reads it
         if sig is not None:
             new_sigs[k] = sig
@@ -587,8 +646,14 @@ def _publish(sport, budget_s=20, results_at=None):
                         catalog = path.parent / 'matches.json'
                         catalogs[comp] = json.loads(catalog.read_text(encoding='utf-8')) if catalog.exists() and catalog.stat().st_size <= 5_000_000 else {}
                     signature = history._file_signature(path)
+                    reader = _MemoStore
+                    if sport == 'soccer':
+                        # The facts block below needs this page anyway. Reuse it
+                        # across the component parts and the player's siblings.
+                        history.research_stats(str(path), signature, identity['player_id'], before)
+                        reader = _SoccerStore
                     with _research_reader(history, path, signature) as con:
-                        entry['games'] = component_games(con, _MemoStore(history, path, signature), offer,
+                        entry['games'] = component_games(con, reader(history, path, signature), offer,
                                                          identity['player_id'], before, catalogs[comp])
                     entry['component_model'] = component
                 else:
@@ -757,12 +822,20 @@ def _publish(sport, budget_s=20, results_at=None):
     for k in players.keys() & member_keys:
         players[k] = dict(players[k], _member_start=member_starts[k])
     doc, players = _publication(sport, players, {k: unique.get(k, {}).get('start') or member_starts.get(k, '') for k in players}, events,
-                   results_at or history.results_at(sport), priority=member_keys)
+                   results_at or history.results_at(sport), priority=active_keys)
     lu_stats = _line_usual(sport, board['offers'], players, doc)
     history.atomic_json(boards.root(sport) / 'research.json', doc)
     history.atomic_json(carry_path, {k: v for k, v in new_sigs.items() if k in players})
     out = {'offers': len(board['offers']), 'markets': len(players),
            'with_history': sum(bool(x['games']) for x in players.values()), 'at': doc['at']}
+    # Do not let previously computed rows hide a deadline miss. Report
+    # exact current *markets*, separate from parked entries and alternates.
+    live = active_keys & players.keys()
+    out.update(member_markets=len(active_keys), member_missing=len(active_keys - live),
+               member_unlinked=sum(not players[k].get("identity") for k in live),
+               member_errors=sum(bool(players[k].get("error")) for k in live),
+               member_with_games=sum(bool(players[k].get("games")) for k in live),
+               deferred_by_time=after_deadline)
     if 'players_z1' in doc:
         out['packed_research'] = len(players)
     if lu_stats is not None:

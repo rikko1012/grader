@@ -69,10 +69,10 @@ def lookup(links, competition, team_id, name):
 def _board_offers(directory):
     try:
         path = Path(directory) / 'board.json'
-        from .expansion_board import board_limit
+        from .expansion_board import board_limit, read_board
         if path.stat().st_size > board_limit('soccer'):
             return []
-        return json.loads(path.read_text(encoding='utf-8')).get('offers') or []
+        return read_board(path).get('offers') or []
     except (OSError, ValueError, AttributeError):
         return []
 

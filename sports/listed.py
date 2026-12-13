@@ -1,0 +1,538 @@
+"""Standard NBA/NFL offers in the existing multi-league reads.
+
+The official projection store only maps supported full-game stats. This file
+does not extend that contract or register anything for grading. An optional
+observer takes just the fields it needs as each array streams by. No HTTP,
+separate sends, changes to the primary slate, or permanent history of pages.
+"""
+
+from collections import Counter
+from datetime import datetime, timezone
+from pathlib import Path
+import json
+import math
+import os
+import re
+import time
+
+from . import markets, pp_wager
+
+
+LEAGUES = ("nba", "nfl")
+APPS = ("prizepicks", "underdog")
+LIMIT = 16000
+MAX_BYTES = 9_000_000
+PP_NAMES = re.compile(r"^(NBA|NFL)(1Q|2Q|3Q|4Q|1H|2H)?$")
+PARTS = {"1Q": "q1", "2Q": "q2", "3Q": "q3", "4Q": "q4", "1H": "first_half", "2H": "second_half"}
+DURATIONS = {
+    **PARTS,
+    "Full": "full_game",
+    "Full Game": "full_game",
+    "1st Half": "first_half",
+    "2nd Half": "second_half",
+    "1st Quarter": "q1",
+    "2nd Quarter": "q2",
+    "3rd Quarter": "q3",
+    "4th Quarter": "q4",
+}
+PP_EXTRA = {
+    "Fantasy Score": "pp_fantasy",
+    "Longest Reception": "longest_reception",
+    "Longest Rush": "longest_rush",
+    "Longest Completion": "longest_completion",
+    "Kicking Points": "kicking_points",
+    "PAT Made": "extra_points",
+    "FG Made": "field_goals",
+    "Passer Rating": "passer_rating",
+    "Completion Percentage": "completion_pct",
+    "Sacks Taken": "sacks_taken",
+    "Punts": "punts",
+    "Punts Inside 20": "punts_inside_20",
+    "Tackles+Ast": "tackles",
+    "Sacks": "sacks",
+    "Rush TDs": "rush_td",
+    "Receiving TDs": "rec_td",
+    "Anytime TDs": "rush_rec_td",
+    "Pass+Rush+Rec TDs": "pass_rush_rec_td",
+    "Rush Yards Per Carry": "yards_per_carry",
+    "Yards on First Reception": "first_reception_yds",
+    "Rush Yards in First 5 Attempts": "first_5_rush",
+    "Completions in First 10 Pass Attempts": "first_10_cmp",
+    "Consecutive Pass Completions": "consecutive_cmp",
+    "Quarters with 25+ Pass Yards": "q25_pass",
+    "Quarters with 5+ Rush Yards": "q5_rush",
+    "Quarters with 1+ Reception": "q1_reception",
+    "Halves with 25+ Rush Yards": "h25_rush",
+    "Halves with 25+ Receiving Yards": "h25_rec",
+    "Halves with 100+ Pass Yards": "h100_pass",
+}
+UD_EXTRA = {
+    "double_doubles": "double_double",
+    "triple_doubles": "triple_double",
+    "receiving_long": "longest_reception",
+    "passing_long": "longest_completion",
+    "rushing_long": "longest_rush",
+    "rushing_tds": "rush_td",
+    "receiving_tds": "rec_td",
+    "rush_rec_tds": "rush_rec_td",
+    "field_goals_made": "field_goals",
+    "extra_points_made": "extra_points",
+    "kicking_points": "kicking_points",
+    "period_first_touchdown_scored": "first_td_scorer",
+    "tackles_and_assists": "tackles",
+    "tackles": "solo_tackles",
+    "assists": "defensive_assists",
+    "defensive_ints": "defensive_ints",
+    "sacks": "sacks",
+    "fumbles_lost": "fumbles_lost",
+}
+
+
+def enabled():
+    return os.environ.get("SCOUT_PERIOD_LISTINGS", "1") != "0"
+
+
+def timestamp(v):
+    if not isinstance(v, str):
+        return None
+    try:
+        d = datetime.fromisoformat(v.replace("Z", "+00:00"))
+        return int(d.timestamp()) if d.tzinfo else None
+    except (ValueError, OverflowError, OSError):
+        return None
+
+
+def iso(v):
+    return datetime.fromtimestamp(v, timezone.utc).isoformat().replace("+00:00", "Z")
+
+
+def num(v):
+    if isinstance(v, bool):
+        return None
+    try:
+        n = float(v)
+        return n if math.isfinite(n) and abs(n) < 1000000 else None
+    except (ValueError, TypeError, OverflowError):
+        return None
+
+
+def atom(v, limit=120):
+    if not isinstance(v, str) or not v.strip() or len(v) > limit or any(c in v for c in "\n\r\0|"):
+        raise ValueError("text")
+    return v.strip()
+
+
+def stat_key(lg, raw, label, pp, combo=False):
+    fam = "football" if lg == "nfl" else "basketball"
+    stat = (markets.PP if pp else markets.UD)[fam].get(raw)
+    if not stat:
+        if pp and lg == "nfl":
+            stat = PP_EXTRA.get(raw)
+        elif not pp and (lg == "nfl" or raw in ("double_doubles", "triple_doubles")):
+            stat = UD_EXTRA.get(raw)
+    if not stat or combo:
+        # Provider-specific labels never become a matching graded market via a nickname.
+        import hashlib
+
+        prefix = ("pp_" if pp else "ud_") + ("combo_" if combo else "")
+        stat = prefix + hashlib.sha256((raw + "|" + label).encode()).hexdigest()[:16]
+    return stat
+
+
+def make_row(
+    key, start, game, player, who, team, opp, pos, stat, label, scope, line, over, under, combo=False
+):
+    if line is None or start is None or not over and not under:
+        raise ValueError("invalid offer")
+    if not game or not player or not key or "None" in (str(game), str(player), str(key)):
+        raise ValueError("identity")
+    return [
+        atom(str(key), 90),
+        start,
+        atom(str(game), 90),
+        atom(str(player), 90),
+        atom(who, 160),
+        atom(team, 48),
+        atom(opp, 48),
+        atom(pos, 50) if pos else "",
+        stat,
+        atom(label),
+        scope,
+        line,
+        over,
+        under,
+        1 if combo else 0,
+    ]
+
+
+def end_at(row):
+    expires = row.get("expires_at")
+    return timestamp(expires) if expires else None
+
+
+class Observer:
+    def __init__(self, app):
+        self.app = app
+        self.failed = False
+        self.buffer = []
+        self.apps = {}
+        self.games = {}
+        self.players = {}
+        self.refs = {}
+        self.leagues = {}
+        self.drops = Counter()
+
+    def accept(self, k, r):
+        if self.failed:
+            return
+        try:
+            if self.app == "prizepicks":
+                self._pp(k, r)
+            else:
+                self._ud(k, r)
+            if (
+                len(self.buffer) > LIMIT * 2
+                or len(self.refs) > 24000
+                or len(self.apps) + len(self.players) + len(self.games) > 75000
+            ):
+                self.failed = True
+        except (TypeError, ValueError, KeyError, IndexError, AttributeError):
+            self.drops["shape"] += 1
+
+    def _pp(self, k, r):
+        if k == "data":
+            a = r["attributes"]
+            if (
+                a.get("odds_type") != "standard"
+                or a.get("is_live")
+                or a.get("in_game")
+                or a.get("status") != "pre_game"
+                or a.get("is_promo")
+                or a.get("flash_sale_line_score") is not None
+            ):
+                return
+            sides = pp_wager.from_attributes(a, "standard")
+            if not sides:
+                return
+            rel = r["relationships"]
+
+            def ref(key):
+                obj = rel[key]["data"]
+                pair = obj["type"], str(obj["id"])
+                if pair[0] != key or not obj["id"]:
+                    raise ValueError("role mismatch")
+                self.refs[pair] = None
+                return pair
+
+            self.buffer.append(
+                (
+                    str(r["id"]),
+                    ref("league"),
+                    ref("new_player"),
+                    ref("game"),
+                    ref("duration"),
+                    a.get("stat_type"),
+                    a.get("stat_display_name"),
+                    a.get("line_score"),
+                    a.get("start_time"),
+                    sides,
+                )
+            )
+        elif k == "included":
+            name = r["type"]
+            pair = name, str(r["id"])
+            if pair not in self.refs:
+                return
+            if self.refs[pair] is not None:
+                self.refs[pair] = False
+                return
+            a = r["attributes"]
+            if name in ("league", "duration"):
+                self.refs[pair] = a["name"]
+            elif name == "new_player":
+                self.refs[pair] = (
+                    a.get("display_name") or a["name"],
+                    a.get("team"),
+                    a.get("position"),
+                    a.get("combo"),
+                )
+            elif name == "game":
+                teams = a["metadata"]["game_info"].get("teams") or {}
+                self.refs[pair] = (
+                    a.get("start_time"),
+                    a.get("status"),
+                    (teams.get("away") or {}).get("abbreviation"),
+                    (teams.get("home") or {}).get("abbreviation"),
+                    str(a.get("external_game_id", "")).startswith("CMBO_combo_"),
+                )
+
+    def _ud(self, k, r):
+        if k == "appearances" and r.get("match_type") == "Game":
+            self.apps[str(r["id"])] = (str(r["player_id"]), str(r["match_id"]), r.get("team_id"))
+        elif k == "games" and r.get("sport_id") in ("NBA", "NFL"):
+            self.games[str(r["id"])] = (
+                r["sport_id"].lower(),
+                r.get("scheduled_at"),
+                r.get("status"),
+                r.get("abbreviated_title") or r.get("title"),
+                r.get("away_team_id"),
+                r.get("home_team_id"),
+                r.get("full_team_names_title"),
+            )
+        elif k == "players" and r.get("sport_id") in ("NBA", "NFL"):
+            self.players[str(r["id"])] = (
+                r["sport_id"].lower(),
+                " ".join(filter(None, [r.get("first_name"), r.get("last_name")])),
+                r.get("position_name"),
+                r.get("team_id"),
+            )
+        elif k == "over_under_lines":
+            if (
+                r.get("line_type") != "balanced"
+                or r.get("status") != "active"
+                or r.get("live_event")
+                or r.get("non_discounted_stat_value") is not None
+                or r["over_under"].get("category") != "player_prop"
+            ):
+                return
+            st = r["over_under"]["appearance_stat"]
+            game = str(st.get("match_id"))
+            if st.get("match_type") != "Game" or game not in self.games:
+                return
+            prices = {}
+            for o in r.get("options") or []:
+                side = o.get("choice")
+                if side not in ("higher", "lower") or o.get("status") != "active":
+                    continue
+                if side in prices or (o.get("over_under_line_id") and o["over_under_line_id"] != r["id"]):
+                    raise ValueError("option")
+                v = num(o.get("payout_multiplier"))
+                prices[side] = v if v and v > 0 else True
+            expiry = end_at(r)
+            if (r.get("expires_at") and not expiry) or not prices:
+                return
+            self.buffer.append(
+                (
+                    str(r["id"]),
+                    game,
+                    str(st["appearance_id"]),
+                    st["stat"],
+                    st["display_stat"],
+                    num(r.get("stat_value")),
+                    prices.get("higher"),
+                    prices.get("lower"),
+                    expiry,
+                )
+            )
+
+    def _pp_row(self, t, at):
+        key, league, person, game, dur, stat, label, n, start, sides = t
+        match = PP_NAMES.fullmatch(self.refs[league] or "")
+        if not match:
+            return
+        lg = match[1].lower()
+        expected = PARTS.get(match[2], "full_game")
+        scope = DURATIONS.get(self.refs[dur])
+        if not scope or scope != expected:
+            raise ValueError("duration")
+        who, team, pos, combo = self.refs[person]
+        begins, status, away, home, cross = self.refs[game]
+        start = timestamp(start)
+        if (
+            not start
+            or start <= at
+            or status not in ("pre-game", "scheduled")
+            or timestamp(begins) != start
+            or ((not away or not home or away == home) and not (cross and combo and team and "/" in team))
+        ):
+            raise ValueError("game")
+        if cross and combo:
+            opp = "Cross-game combo"
+        elif combo:
+            opp = f"{away} @ {home}"
+            team = team or f"{away}/{home}"
+        else:
+            if team not in (away, home):
+                raise ValueError("team")
+            opp = home if team == away else away
+        stat = atom(stat)
+        if stat[:2] in PARTS and stat[2:3] == " ":
+            if scope != PARTS[stat[:2]]:
+                raise ValueError("conflicting duration")
+            stat = stat[3:]
+        label = label or stat
+        return lg, make_row(
+            key,
+            start,
+            game[1],
+            person[1],
+            who,
+            team,
+            opp,
+            pos,
+            stat_key(lg, stat, label, True, combo),
+            label,
+            scope,
+            num(n),
+            True if "over" in sides else None,
+            True if "under" in sides else None,
+            combo,
+        )
+
+    def _ud_row(self, t, at):
+        from .adapters import _ud_scope
+
+        key, game, aid, stat, label, v, o, u, exp = t
+        lg, stamp, status, title, away, home, full = self.games[game]
+        start = timestamp(stamp)
+        if (
+            not start
+            or start <= at
+            or status != "scheduled"
+            or (exp and exp <= at)
+            or not away
+            or not home
+            or away == home
+        ):
+            raise ValueError("game")
+        pid, g, tid = self.apps[aid]
+        league, who, pos, club = self.players[pid]
+        if lg != league or game != g or tid not in (away, home):
+            raise ValueError("team")
+        a, b = atom(title).split(" @ ")
+        if lg == "nba" and "LA" in (a, b) and full and " @ " in full:
+            names = full.split(" @ ")
+            clubs = {"Los Angeles Clippers": "LAC", "LA Clippers": "LAC", "Los Angeles Lakers": "LAL"}
+            a = clubs.get(names[0], a) if a == "LA" else a
+            b = clubs.get(names[1], b) if b == "LA" else b
+        team, opp = (a, b) if tid == away else (b, a)
+        scope, base = _ud_scope(atom(stat))
+        if scope == "unknown" or a == b:
+            raise ValueError("duration")
+        if label[:2] in PARTS and label[2:3] == " ":
+            if scope != PARTS[label[:2]]:
+                raise ValueError("conflicting duration")
+            label = label[3:]
+        row = make_row(
+            key,
+            start,
+            game,
+            pid,
+            who,
+            team,
+            opp,
+            pos,
+            stat_key(lg, base, label, False),
+            label,
+            scope,
+            v,
+            o,
+            u,
+        )
+        # The lock can precede tipoff. It is not a new game or a new player.
+        if exp and exp < start:
+            row.append(exp)
+        return lg, row
+
+    def records(self, at):
+        decode = self._pp_row if self.app == "prizepicks" else self._ud_row
+        groups = {k: {} for k in LEAGUES}
+        for t in self.buffer:
+            try:
+                item = decode(t, at)
+                if not item:
+                    continue
+                lg, row = item
+                d = groups[lg]
+                if row[0] in d:
+                    d[row[0]] = None
+                    self.drops["ambiguous"] += 1
+                else:
+                    d[row[0]] = row
+            except (KeyError, ValueError, TypeError, AttributeError, IndexError):
+                self.drops["unresolved"] += 1
+        for lg, rows in groups.items():
+            if len(rows) <= LIMIT:
+                yield lg, [r for r in rows.values() if r is not None]
+
+
+def watch(app):
+    return Observer(app) if enabled() else None
+
+
+def _path(root, lg, book):
+    if lg not in LEAGUES or book not in APPS:
+        raise ValueError("unknown source")
+    return Path(root) / ("listed-" + lg + "-" + book + ".json")
+
+
+def save(observer, root, at):
+    """Only called AFTER the owning validator has accepted and committed its whole response."""
+    if observer is None or observer.failed:
+        return
+    try:
+        for lg, rows in observer.records(at):
+            doc = dict(v=1, league=lg, book=observer.app, at=at, rows=rows, skipped=dict(observer.drops))
+            try:
+                write(root, lg, observer.app, doc)
+            except (OSError, ValueError, TypeError) as exc:
+                import logging
+
+                logging.getLogger(__name__).warning(
+                    "Optional listings %s %s: %s", lg, observer.app, type(exc).__name__
+                )
+    except Exception as exc:
+        import logging
+
+        logging.getLogger(__name__).warning("Optional listings %s: %s", observer.app, type(exc).__name__)
+
+
+def write(root, lg, book, doc):
+    path = _path(root, lg, book)
+    raw = json.dumps(doc, separators=(",", ":"), allow_nan=False).encode()
+    if len(raw) > MAX_BYTES:
+        raise ValueError("oversize inventory")
+    tmp = path.with_suffix(".part")
+    try:
+        tmp.write_bytes(raw)
+        os.replace(tmp, path)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def response(root, lg, now=None):
+    """Return the valid book(s) even if their sibling file is unavailable. No DB work here."""
+    from . import api_board, pp_slate, ud_slate
+
+    now = time.time() if now is None else now
+    parts = []
+    for app, source in zip(APPS, (pp_slate, ud_slate)):
+        if not enabled() or not source.enabled():
+            continue
+        try:
+            path = _path(root, lg, app)
+            if path.stat().st_size > MAX_BYTES:
+                continue
+            raw = api_board._read(path)
+            head = json.loads(raw[: raw.index(b',"rows":')] + b"}")
+            if (
+                head["v"] == 1
+                and head["league"] == lg
+                and head["book"] == app
+                and 0 <= now - head["at"] < pp_slate.MAX_AGE
+            ):
+                parts.append(raw)
+        except (OSError, api_board.NotReady, KeyError, ValueError, TypeError):
+            continue
+    extra = b""
+    if parts:
+        try:
+            path = Path(root) / ("listed-" + lg + "-stats.json")
+            if path.stat().st_size <= 6_500_000:
+                data = api_board._read(path)
+                head = json.loads(data[: data.index(b',"series":')] + b"}")
+                if head["league"] == lg and head["v"] == 1 and 0 <= now - head["at"] < 2400:
+                    extra = b',"research":' + data
+        except (OSError, api_board.NotReady, KeyError, ValueError, TypeError):
+            pass
+    return 200, b'{"books":[' + b",".join(parts) + b"]" + extra + b"}", "application/json"

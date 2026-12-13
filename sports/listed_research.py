@@ -1,0 +1,322 @@
+"""Read-only, bounded research pass after the member snapshots have been saved.
+
+Re-use local final boxes. One game read per relevant event, no writes to the
+games database. Only replace a league's small, derived cache on completion.
+A provider refresh never waits on this pass. No cached prices or picks here.
+"""
+
+from collections import defaultdict
+from contextlib import closing
+import hashlib
+import json
+import os
+from pathlib import Path
+import sqlite3
+import zlib
+import time
+
+from history_point import estimate
+from . import names, listed, listed_stats as scores
+from .games import store
+
+# A feed alias is only used inside a specific league. Keep the provider's
+# actual city (not the canonical abbreviation) on its displayed listing.
+ALIASES = {
+    "nfl": {"JAC": "JAX", "LA": "LAR", "WAS": "WSH"},
+    "nba": {
+        "WAS": "WSH",
+        "SAS": "SA",
+        "GSW": "GS",
+        "NYK": "NY",
+        "NOP": "NO",
+        "UTA": "UTAH",
+        "PHO": "PHX",
+        "BRK": "BKN",
+    },
+}
+CACHE_AGE = 2400
+MAX_GAMES = 24
+FANOUT = 7500
+WIRE_LIMIT = 6_500_000
+
+
+def team(lg, raw):
+    # Bare LA is ambiguous for NBA. The actual club must be proved separately.
+    return ALIASES[lg].get(raw, raw)
+
+
+def binding(lg, r):
+    return hashlib.sha256(
+        json.dumps([lg, r[1], r[4], r[5], r[6], r[7], r[8], r[10]], separators=(",", ":")).encode()
+    ).hexdigest()[:24]
+
+
+class _DB:
+    def __init__(self, con):
+        self.con = con
+
+    def one(self, sql, args):
+        return self.con.execute(sql, args).fetchone()
+
+    def all(self, sql, args):
+        return [dict(r) for r in self.con.execute(sql, args)]
+
+
+def identities(db, lg, rows, at):
+    requested = {}
+    for r in rows:
+        if r[14] or r[1] <= at or r[8].startswith(("pp_combo_", "ud_combo_")):
+            continue
+        requested.setdefault(names.key(r[4]), set()).add(team(lg, r[5]))
+    if not requested:
+        return {}, {}
+    # Bound the matching universe to final games only. The same name against
+    # multiple clubs may be a trade. More than one *id* is never auto-bound.
+    earliest = listed.iso(at - 550 * 86400)
+    latest = listed.iso(at)
+    pairs = defaultdict(set)
+    by_name = defaultdict(set)
+    args = lg, earliest, latest
+    sql = """SELECT p.player_key,p.player,p.athlete_id,p.team_id,g.home_id,g.away_id,
+                g.home_abbr,g.away_abbr
+           FROM sports_game_games g JOIN sports_game_players p USING(league,event_id)
+           WHERE g.league=? AND g.start>=? AND g.start<? AND g.completed=1
+             AND g.state='post' AND g.fetched_at<=? AND g.ended_at<=? AND g.season_type IN (2,3)
+             AND p.played=1"""
+    keys = {}
+    for r in db.execute(sql, (*args, latest, latest)):
+        k = r["player_key"]
+        if k not in requested:
+            if k not in keys:
+                keys[k] = names.key(r["player"])
+            k = keys[k]
+        if k not in requested:
+            continue
+        tid = r["team_id"]
+        if tid not in (r["home_id"], r["away_id"]):
+            continue
+        club = r["home_abbr"] if tid == r["home_id"] else r["away_abbr"]
+        pairs[k, club].add(str(r["athlete_id"]))
+        by_name[k].add(str(r["athlete_id"]))
+    wanted = defaultdict(set)
+    proof = {}
+    for r in rows:
+        if r[14] or r[1] <= at:
+            continue
+        k = names.key(r[4])
+        clubs = [team(lg, r[5])]
+        if lg == "nba" and r[5] == "LA":
+            clubs = ["LAC", "LAL"]
+        ids = set().union(*(pairs[k, c] for c in clubs))
+        if len(ids) != 1 or len(by_name[k]) != 1:
+            continue
+        pid = next(iter(ids))
+        if not pid.isdigit():
+            continue
+        proof[binding(lg, r)] = pid
+        wanted[pid].add((r[10], r[8]))
+    return wanted, proof
+
+
+def compute(db, lg, rows, at, deadline):
+    wanted, proof = identities(db, lg, rows, at)
+    if not wanted or len(proof) > FANOUT:
+        return {}
+    sql = """SELECT p.athlete_id,p.player,p.team_id,p.opp_id,p.starter,p.stats
+           FROM sports_game_players p WHERE p.league=? AND p.event_id=? AND p.played=1"""
+    samples = defaultdict(list)
+    detail = defaultdict(list)
+    newest = listed.iso(at)
+    oldest = listed.iso(at - 550 * 86400)
+    game_sql = """SELECT event_id,start,home_id,away_id,home_abbr,away_abbr,n_plays,pbp_source,participants,
+                       ended_at,fetched_at
+                FROM sports_game_games WHERE league=? AND start>=? AND start<? AND completed=1 AND
+                     season_type IN (2,3) AND state='post' AND box_source='full'
+                     AND ended_at<=? AND fetched_at<=? ORDER BY start DESC LIMIT 2600"""
+    games = list(db.execute(game_sql, (lg, oldest, newest, newest, newest)))
+    coverage = defaultdict(int)
+    # Don't keep the WAL pinned while decoding play logs.
+    for g in games:
+        if time.monotonic() >= deadline:
+            raise TimeoutError("research budget")
+        start = listed.timestamp(g["start"])
+        if (
+            not start
+            or not start <= (listed.timestamp(g["ended_at"]) or 0) <= at
+            or not start <= (listed.timestamp(g["fetched_at"]) or 0) <= at
+        ):
+            continue
+        eid = g["event_id"]
+        labels = {g["home_id"]: g["home_abbr"], g["away_id"]: g["away_abbr"]}
+        roster = {str(r["athlete_id"]): r for r in db.execute(sql, (lg, eid))}
+        players = {}
+        for r in roster.values():
+            pid = str(r["athlete_id"])
+            if (
+                pid not in wanted
+                or coverage[pid] >= MAX_GAMES
+                or r["team_id"] not in labels
+                or r["opp_id"] not in labels
+                or r["team_id"] == r["opp_id"]
+            ):
+                continue
+            players[pid] = r
+        if not players:
+            continue
+        boxes = {}
+        for pid, r in (roster if lg == "nfl" else players).items():
+            try:
+                facts = json.loads(r["stats"] or "{}")
+            except (TypeError, ValueError):
+                continue
+            if not isinstance(facts, dict):
+                continue
+            if lg == "nba" and not (scores.number(facts.get("minutes")) and facts["minutes"] > 0):
+                continue
+            boxes[pid] = scores.box(lg, facts)
+        if lg == "nfl":
+            clubs = {}
+            if len(boxes) == len(roster):
+                for tid, oid, raw in db.execute(
+                    "SELECT team_id,opp_id,stats FROM sports_game_teams WHERE league=? AND event_id=?",
+                    (lg, eid),
+                ):
+                    try:
+                        team_stats = json.loads(raw)
+                    except (TypeError, ValueError):
+                        continue
+                    if isinstance(team_stats, dict):
+                        clubs[tid] = {"opp": oid, "stats": team_stats}
+            if len(clubs) == 2 and set(clubs) == set(labels):
+                scores.reconcile(boxes, roster, clubs)
+            else:
+                # A sparse defense log can omit true zeros. Do not give a
+                # player an inflated average from only the positive games.
+                for box in boxes.values():
+                    box.pop("defensive_ints", None)
+                    box.pop("fumbles_lost", None)
+            boxes = {k: v for k, v in boxes.items() if k in players}
+        need_pbp = any(
+            any(scope != "full_game" or stat not in bx for scope, stat in wanted[pid])
+            for pid, bx in boxes.items()
+        )
+        extra = {}
+        if (
+            need_pbp
+            and g["pbp_source"] == "full"
+            and g["participants"] == 1
+            and 0 < (g["n_plays"] or 0) <= 1800
+        ):
+            try:
+                plays = store.plays(_DB(db), lg, eid)
+                if scores.valid_plays(plays, g["n_plays"]):
+                    if lg == "nba":
+                        extra = scores.basketball(
+                            plays, boxes, {pid for pid, r in players.items() if r["starter"] == 1}
+                        )
+                    else:
+                        extra = scores.football(plays, boxes)
+                        scores.pp_scores(plays, boxes, extra)
+            except (ValueError, TypeError, AttributeError, IndexError, KeyError, zlib.error):
+                # Keep this game's verified full boxes and the rest of the
+                # slate. A corrupt play record cannot invent a split.
+                extra = {}
+        for pid, bx in boxes.items():
+            coverage[pid] += 1
+            opponent = labels[players[pid]["opp_id"]]
+            if not opponent:
+                continue
+            for scope, stat in wanted[pid]:
+                group = pid, scope, stat
+                if len(samples[group]) >= 20:
+                    continue
+                value = bx.get(stat) if scope == "full_game" else None
+                if value is None:
+                    value = extra.get(pid, {}).get(scope, {}).get(stat)
+                if not scores.number(value):
+                    continue
+                samples[group].append((eid, g["start"], value))
+                detail[group].append([g["start"][:10], opponent, value])
+    results = {}
+    for r in rows:
+        if r[14]:
+            continue
+        key = binding(lg, r)
+        pid = proof.get(key)
+        if not pid or key in results:
+            continue
+        group = pid, r[10], r[8]
+        if not samples.get(group):
+            continue
+        point = estimate(samples[group], "upcoming:" + str(r[2]), before=listed.iso(min(at, r[1])))
+        results[key] = [pid, detail[group], point]
+    return results
+
+
+def run(root, at=None, seconds=11):
+    from . import pp_slate
+
+    if not listed.enabled():
+        return {}
+    root = Path(root)
+    path = root.parent / "games.db"
+    if not path.is_file():
+        return {}
+    at = int(time.time() if at is None else at)
+    end = time.monotonic() + seconds
+    report = {}
+    for lg in listed.LEAGUES:
+        final = root / ("listed-" + lg + "-stats.json")
+        inputs = []
+        for book in listed.APPS:
+            try:
+                f = listed._path(root, lg, book)
+                if f.stat().st_size > listed.MAX_BYTES:
+                    continue
+                capture = json.loads(f.read_bytes())
+                if (
+                    capture["league"] == lg
+                    and capture["book"] == book
+                    and capture["v"] == 1
+                    and 0 <= at - capture["at"] <= pp_slate.MAX_AGE
+                ):
+                    inputs.extend(capture["rows"])
+            except (OSError, ValueError, KeyError, TypeError):
+                pass
+        if not inputs:
+            continue
+        tmp = final.with_suffix(".part")
+        deadline = min(end, time.monotonic() + seconds * (0.39 if lg == "nba" else 0.79))
+        try:
+            token = hashlib.sha256(
+                "".join(sorted({binding(lg, r) for r in inputs if not r[14]})).encode()
+            ).hexdigest()
+            if final.exists():
+                try:
+                    with final.open("rb") as file:
+                        head = json.loads(file.read(210).split(b',"series":', 1)[0] + b"}")
+                    current = head["league"] == lg and token == head["token"] and 0 <= at - head["at"] < 600
+                except (KeyError, ValueError, TypeError):
+                    current = False
+                if current:
+                    report[lg] = "current"
+                    continue
+            with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=0.25)) as db:
+                db.row_factory = sqlite3.Row
+                db.execute("PRAGMA query_only=ON")
+                db.execute("PRAGMA cache_size=-2048")
+                db.set_progress_handler(lambda: int(time.monotonic() >= deadline), 5000)
+                out = compute(db, lg, inputs, at, deadline)
+            data = json.dumps(
+                dict(v=1, league=lg, at=at, token=token, series=out), separators=(",", ":"), allow_nan=False
+            ).encode()
+            if len(data) > WIRE_LIMIT:
+                raise ValueError("oversize research cache")
+            tmp.write_bytes(data)
+            os.replace(tmp, final)
+            report[lg] = len(out)
+        except Exception as exc:
+            report[lg] = type(exc).__name__
+        finally:
+            tmp.unlink(missing_ok=True)
+    return report

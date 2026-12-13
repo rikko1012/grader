@@ -15,7 +15,7 @@ from .identity import instant
 
 SCOPE = "verified_splits_v1"
 KEYS = {
-    "cfb": {("full_game", "first_td_scorer"), ("full_game", "rush_rec_td")} |
+    "cfb": {("full_game", "first_td_scorer"), ("full_game", "rush_rec_td"), ("full_game", "longest_completion")} |
            {(scope, stat) for scope in ("q1", "first_half") for stat in (
                "pass_yds", "pass_td", "rush_yds", "rush_td", "rec", "rec_yds", "rec_td")},
     "nhl": {("full_game", "faceoffs_won"), ("full_game", "first_goal_scorer"), ("full_game", "power_play_points")},
@@ -90,12 +90,22 @@ def games(sport, offer, proof, boxes, detail, at):
         v=x["stats"].get(field)
         if not whole(v) or (offer["stat"].endswith("_scorer") and v not in (0,1)):
             continue
-        if not offer["stat"].endswith("_yds") and v<0:
+        if not offer["stat"].endswith("_yds") and offer["stat"]!="longest_completion" and v<0:
             continue
         if x["event_id"] in found:
             return []
         found[x["event_id"]]=dict(event_id=r["event_id"],start=r["start"],opponent=r["opponent"],
                                     context=r["context"],value=v)
+    if sport=="cfb" and offer["stat"]=="longest_completion":
+        # Keep direct source values whenever a box includes this field. On
+        # correction it always has precedence over a previously derived split.
+        for eid,r in indexed.items():
+            if r.get("source")!="espn" or "longest_completion" not in r["stats"]:continue
+            found.pop(eid,None)
+            v=r["stats"]["longest_completion"]
+            if whole(v) and r["stats"].get("pass_cmp",1)>0:
+                found[eid]=dict(event_id=eid,start=r["start"],opponent=r["opponent"],
+                                context=r["context"],value=v)
     return sorted(found.values(), key=lambda g:instant(g["start"]), reverse=True)
 
 
@@ -270,6 +280,7 @@ def football(summary, page, rows, at):
     first=None
     totals=defaultdict(lambda:defaultdict(Counter))
     scoring_tds=Counter()
+    longest={}
     seen=set()
     for p in plays:
         play_id=str(p["id"])
@@ -309,6 +320,7 @@ def football(summary, page, rows, at):
         elif passer and receiver and (kind in ("Pass Reception","Passing Touchdown") or kind.startswith("Fumble")):
             if passer[0]!=receiver[0]:return []
             passed=int(td and who==receiver)
+            longest[passer]=max(longest.get(passer,yards),yards)
             totals[passer][q].update(pass_att=1,pass_cmp=1,pass_yds=yards,pass_td=passed)
             totals[receiver][q].update(rec=1,rec_yds=yards,rec_td=passed)
         elif passer and kind in ("Pass Incompletion","Interception","Pass Interception Return","Interception Return Touchdown"):
@@ -331,6 +343,11 @@ def football(summary, page, rows, at):
         for fields in _FOOTBALL.values():
             if not game[fields[0]] or any(box.get(k)!=game[k] for k in fields):
                 continue
+            # A completion needs a receiver and the SAME passer whose four
+            # official game totals reconcile. No catches is not a zero-yard pass.
+            if (fields==_FOOTBALL["pass"] and key in longest and
+                    box.get("longest_completion",longest[key])==longest[key]):
+                vals["full_game:longest_completion"]=longest[key]
             for period,limit in (("q1",1),("first_half",2)):
                 for field in fields:
                     if (period,field) in KEYS["cfb"]:

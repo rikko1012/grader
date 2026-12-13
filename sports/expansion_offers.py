@@ -143,13 +143,24 @@ def prizepicks(body, sport, observed_at, league=None):
         stat = PP_MARKETS[sport].get(a.get("stat_type"))
         duration = item("duration").get("name")
         scope = PP_SCOPES.get(duration)
+        # PrizePicks also quotes a two-keeper total. It has a real (often
+        # Over-only) price, but no single-player identity or settlement.
+        pair = False
+        if sport == "soccer" and a.get("stat_type") == "Goalie Saves (Combo)":
+            names = str(player.get("display_name") or player.get("name") or "").split(" + ")
+            pair = (scope == "full_game" and player.get("combo") is True and a.get("event_type") == "combo"
+                    and a.get("odds_type") == "standard" and len(names) == 2
+                    and all(n.strip() for n in names) and names[0].strip() != names[1].strip())
+            if not pair:
+                continue
+            stat = "goalie_saves_combo"
         if a.get("stat_type") in PP_SET_LABELS and scope != PP_SET_LABELS[a.get("stat_type")]:
             continue                                   # the label and the period must agree
         if scope in ("set1", "set2") and sport != "tennis":
             continue
         line, start = number(a.get("line_score")), timestamp(a.get("start_time"))
         if (not stat or not scope or line is None or line < 0 or not start or start <= now
-                or not p.get("id") or not rid("game") or not rid("new_player") or player.get("combo")
+                or not p.get("id") or not rid("game") or not rid("new_player") or (player.get("combo") and not pair)
                 or a.get("is_live") or a.get("in_game") or a.get("is_promo")
                 or a.get("flash_sale_line_score") is not None or a.get("status") != "pre_game"
                 or (a.get("projection_type") != "Single Stat" and
@@ -164,7 +175,9 @@ def prizepicks(body, sport, observed_at, league=None):
         # demon / goblin rows that listed the field on 2026-11-20 read "over"; the 7 without it get that side). No field on
         # any other odds_type (here a missing odds_type is not read as standard) gets no side: left out.
         raw_wager = a.get("allowed_wager_types")
-        sides = pp_wager.sides(raw_wager, a.get("odds_type"))
+        # Unlike a standard individual offer, never extrapolate a side
+        # absent from the wager list for an ungraded two-player total.
+        sides = pp_wager.sides(raw_wager, "combo" if pair else a.get("odds_type"))
         if not sides:
             kind = pp_wager.classify(raw_wager)[0]
             if kind in pp_wager.UNREADABLE:
@@ -172,6 +185,8 @@ def prizepicks(body, sport, observed_at, league=None):
             continue
         teams = ((game.get("metadata") or {}).get("game_info") or {}).get("teams") or {}
         away, home = (teams.get("away") or {}).get("abbreviation"), (teams.get("home") or {}).get("abbreviation")
+        if pair and (not away or not home or away == home):
+            continue
         extra = {}
         if sport == "tennis":
             # PrizePicks tennis "teams" are the two players' full names; some games only carry the opponent in the

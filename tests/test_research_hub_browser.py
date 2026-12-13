@@ -1089,3 +1089,100 @@ def test_cold_link_discovers_another_sport_after_its_hint_fails(ctx,env):
     p.locator('#hub-sports [data-id=cs2]').click(timeout=10000)
     p.wait_for_selector('#hub-rows tr[data-record^="cs2|"]',timeout=8000)
     assert len(hits) == 2 and not p.errors
+
+
+@pytest.mark.parametrize("size",[DESK,PHONE])
+def test_both_boards_browse_the_unmodelled_period_and_exact_history(ctx,env,monkeypatch,size):
+    import workspace_sports as ws
+    import workspace_listings as inv
+    now=int(time.time())
+    monkeypatch.setenv("SCOUT_PERIOD_LISTINGS","1")
+    monkeypatch.setattr(inv,"LIVE",{})
+    real=ws.call
+    def feed(srv,path,query=None,**kw):
+        if path!="/api/sports/board" or (query or {}).get("part")!="inventory":
+            return real(srv,path,query,**kw)
+        if query["league"]!="nba":
+            return {"books":[]},"0"
+        r=["p12",now+7200,"game","player","Quarter Player","SAS","GSW","G","points","Points","q1",6.5,True,True,0]
+        game=[["2026-01-20","GS",7],["2026-01-10","SAC",0],["2026-01-08","GS",5]]
+        proof=inv._binding("nba",r)
+        return {"books":[dict(v=1,league="nba",book="prizepicks",rows=[r],at=now)],
+                "research":dict(v=1,league="nba",at=now,series={proof:["22222",game,
+                  {"model":"history-p1","projection":4.25,"n":3,"through":game[0][0]}]})},"i"
+    monkeypatch.setattr(ws,"call",feed)
+    p=open_page(ctx,env,"/#all-sports",size)
+    p.wait_for_selector("#hub-rows tr[data-record]",timeout=30000)
+    p.wait_for_selector("#hub-sports [data-id=nba]",state="attached")
+    p.locator("#hub-sports [data-id=nba]").first.click()
+    row=p.locator("#hub-rows tr[data-record]").filter(has_text="Quarter Player").first
+    row.wait_for(timeout=12000)
+    assert "6.5" in row.inner_text()
+    info=row.locator("button[data-hub=add]").first
+    assert info.inner_text()=="Info" and "research" in info.get_attribute("aria-label")
+    if info.is_visible():
+        info.click()
+    else:
+        row.locator(".h-player").first.click()
+    p.wait_for_selector('#hub-detail .h-history-chart svg',timeout=15000)
+    detail=p.locator("#hub-detail")
+    text=detail.inner_text()
+    assert "6.5" in text and ("1Q" in text or "quarter" in text.lower() or "Q1" in text)
+    assert "4.25" in text or "4.3" in text or "4.2" in text
+    assert not detail.locator('[data-hub=detail-add]:not([disabled])').count()
+    detail.locator("[data-id=stats][role=tab]").click()
+    assert not p.errors
+    no_h_scroll(p)
+
+
+@pytest.mark.parametrize("size",[PHONE, DESK])
+def test_tab_recovers_when_a_separate_cs2_read_finishes_last(ctx,env,monkeypatch,size):
+    """A route transition, slip or legacy decorator can already be reading CS2.
+    Delayed completion must wake the tab strip even with no earlier hint."""
+    from tests.test_ui_v3_player_browser import setup
+    setup(env,monkeypatch,"dark")
+    ctx.add_init_script("""{
+      const read=window.fetch;
+      window.probes=[];
+      window.fetch=async function(input,...rest) {
+        const url=new URL(input.url||input,document.URL);
+        if(url.pathname==='/api/upgrade/board'&&url.searchParams.get("sport")==="nfl")await new Promise(r=>setTimeout(r,400));
+        if(url.pathname==='/api/upgrade/board'&&!url.search){
+          window.probes.push('board');
+          if(window.probes.length===1) {
+            await new Promise(r=>setTimeout(r,2000));
+            return new Response('{}',{status:503});
+          }
+        } else if(url.pathname==='/api/upgrade/sport-lines'&&url.searchParams.get('sport')==='cs2'){
+          window.probes.push('hint');
+        }
+        return read.apply(this,[input,...rest]);
+      };
+    }""")
+    p=open_page(ctx,env,"/#scout/board?sport=nfl",size)
+    p.wait_for_selector('#hub-rows tr[data-record^="nfl|"]',timeout=12000)
+    p.wait_for_function("window.probes.length>0")
+
+    p.locator('#hub-sports [data-id=cs2]').click(timeout=9300)
+    p.wait_for_selector('#hub-rows tr[data-record^="cs2|"]',timeout=8000)
+    assert not p.errors
+
+
+def test_slow_direct_board_does_not_hold_other_tabs(ctx,env):
+    ctx.add_init_script("""{
+      const read=window.fetch;
+      window.fetch=async function(input,...rest) {
+        const url=new URL(input.url||input,document.URL);
+        if(url.pathname==='/api/upgrade/board'&&url.searchParams.get('sport')==='nfl')
+          await new Promise(r=>window.releaseNfl=r);
+        return read.apply(this,[input,...rest]);
+      };
+    }""")
+    p=open_page(ctx,env,"/#scout/board?sport=nfl",PHONE)
+    p.wait_for_function('!!window.releaseNfl')
+    p.locator('#hub-sports [data-id=nba]').click(timeout=5000)
+    p.wait_for_selector('#hub-rows tr[data-record^="nba|"]',timeout=8000)
+    p.evaluate("window.releaseNfl()")
+    p.wait_for_timeout(500)
+    assert not p.locator('#hub-rows tr[data-record^="nfl|"]').count()
+    assert not p.errors

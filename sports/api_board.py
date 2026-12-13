@@ -157,6 +157,9 @@ def board(req):
     if not lg:
         return 400, {"error": "league must be nba or nfl"}
     part = req.query.get("part") or "primary"
+    if part == "inventory":
+        from . import listed, pp_slate
+        return listed.response(pp_slate.location().parent, lg)
     files = {"primary": "board.json", "more": "board_more.json", "view": "board_view.json"}
     if part not in files:
         return 400, {"error": "part must be primary, more or view"}

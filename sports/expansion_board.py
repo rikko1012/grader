@@ -31,8 +31,41 @@ _PREPARED = {}  # At most two eligible, encoded boards; shared by concurrent mem
 @lru_cache(maxsize=2)
 def _read_snapshot(path, stamp, size):
     # At most one parsed snapshot per new sport, rather than per member request.
-    return json.loads(Path(path).read_text(encoding="utf-8"))
+    return read_board(path)
 
+
+
+def read_board(path):
+    """Decode the active offers once, with the same guards for every consumer."""
+    from .expansion_inventory import expand
+    return expand(json.loads(Path(path).read_text(encoding="utf-8")))
+
+
+def _current_rows(candidates, sport, instant, deadlines):
+    """One invalid game or offer must not turn a complete slate into a 503."""
+    if not isinstance(candidates, list):
+        raise ValueError('invalid inventory')
+    rows, damaged = [], 0
+    for row in candidates:
+        if not isinstance(row, dict) or row.get('sport') != sport:
+            damaged += 1
+            continue
+        try:
+            if not all(isinstance(row.get(k), str) and row[k] for k in ('platform','offer_id','revision')):
+                raise ValueError('missing offer key')
+            start = parse_utc(row['start']).timestamp()
+            observed = parse_utc(row['observed_at']).timestamp()
+        except (KeyError, TypeError, ValueError, AttributeError, OverflowError, OSError):
+            damaged += 1
+            continue
+        if start > instant and 0 <= instant-observed <= MAX_AGE:
+            rows.append(row)
+            deadlines.extend((start, observed+MAX_AGE))
+        elif observed > instant:
+            deadlines.append(observed)
+    if damaged and damaged == len(candidates):
+        raise ValueError('unreadable inventory')
+    return rows, damaged
 
 
 def _prepared(path, st, now, sport):
@@ -47,25 +80,16 @@ def _prepared(path, st, now, sport):
         if not 0 <= instant - built <= MAX_AGE:
             raise ValueError('prices_stale')
         rows, deadlines = [], [built + MAX_AGE]
-        for row in data['offers']:
-            if row.get('sport') != sport:
-                continue
-            start = parse_utc(row['start']).timestamp()
-            observed = parse_utc(row['observed_at']).timestamp()
-            if start > instant and 0 <= instant-observed <= MAX_AGE:
-                rows.append(row)
-                deadlines.extend((start, observed+MAX_AGE))
-            elif observed > instant:
-                deadlines.append(observed)  # Never hide a future-dated sighting forever.
+        rows, bad = _current_rows(data['offers'], sport, instant, deadlines)
         data['offers'] = rows
-        odds=[]
-        for row in data.get('game_odds',[]):
-            if row.get('sport') != sport:continue
-            start=parse_utc(row['start']).timestamp(); observed=parse_utc(row['observed_at']).timestamp()
-            if start>instant and 0<=instant-observed<=MAX_AGE:
-                odds.append(row);deadlines.extend((start,observed+MAX_AGE))
-            elif observed>instant:deadlines.append(observed)
-        data['game_odds']=odds
+        prices = data.get('game_odds', [])
+        try:
+            odds, bad_prices = _current_rows(prices, sport, instant, deadlines)
+        except ValueError:
+            odds, bad_prices = [], len(prices) if isinstance(prices, list) else 1
+        data['game_odds'] = odds
+        if bad or bad_prices:
+            data['invalid_rows'] = dict(offers=bad, odds=bad_prices)
         data['version'] = hashlib.sha256(json.dumps(sorted(
             [(r['platform'],r['offer_id'],r['revision']) for r in rows]+
             [('odds:'+r['platform'],r['offer_id'],r['revision']) for r in odds]),separators=(',',':')).encode()).hexdigest()
@@ -81,7 +105,7 @@ def _prepared(path, st, now, sport):
             stamps.setdefault(r['platform'], set()).add(r['observed_at'])
         for r in odds:
             stamps.setdefault('odds:' + r['platform'], set()).add(r['observed_at'])
-        restamp = all(len(v) <= 1 for v in stamps.values())
+        restamp = not (bad or bad_prices) and all(len(v) <= 1 for v in stamps.values())
         # A source whose read failed and whose last good rows are carried (_carry): its checked_at is the failed
         # read's time, so it must never re-stamp those rows as fresh - no 'unchanged' shortcut for that snapshot.
         if any(isinstance(s, dict) and s.get('carried') for s in (data.get('sources') or {}).values()):
@@ -243,12 +267,14 @@ def save(sport, rows, sources, observed_at, directory=None, game_odds=None):
     if len(kept) < len(rows):
         snapshot["omitted_offers"] = len(rows) - len(kept)
     snapshot["offers"] = kept
+    from .expansion_inventory import include
+    stored, snapshot = include(snapshot, rows, limit)
     # sg-stability 2026-11-20: the member board is written FIRST. Before, the quote history's 250 MB cap raised ahead of
     # this write and the whole sport went dark (503 prices_stale) - the history can never take the board down now.
     fd, temporary = tempfile.mkstemp(prefix="board-", suffix=".tmp", dir=directory)
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
-            json.dump(snapshot, f, separators=(",", ":"))
+            json.dump(stored, f, separators=(",", ":"))
         os.replace(temporary, directory / "board.json")
     finally:
         if os.path.exists(temporary):
@@ -1823,7 +1849,7 @@ def _carry(sport, platform, seen, now=None):
         path = root(sport) / "board.json"
         if path.stat().st_size > board_limit(sport):
             return []
-        prev = json.loads(path.read_text(encoding="utf-8"))
+        prev = read_board(path)
     except (OSError, ValueError):
         return []
     out = []

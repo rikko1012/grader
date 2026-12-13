@@ -113,9 +113,9 @@ _BREAK = {"until": 0.0}
 # sport on sign-in. Only bounded, known keys are allowed into this map.
 _BOARD_BREAK = {
     **{("/api/sports/board", league, part): {"until": 0.0}
-       for league in LEAGUES for part in ("primary", "more", "view")},
-    **{("/api/sports/expansion/board", sport, ""): {"until": 0.0}
-       for sport in ("soccer", "tennis")},
+       for league in LEAGUES for part in ("primary", "more", "view", "inventory")},
+    **{("/api/sports/expansion/board", sport, part): {"until": 0.0}
+       for sport in ("soccer", "tennis") for part in ("", "research")},
     **{("/api/sports/newsports/board", sport, ""): {"until": 0.0}
        for sport in ("mlb", "nhl", "wnba", "cfb", "cbb", "cod", "valorant")},
 }
@@ -125,6 +125,8 @@ def _hold(path, query):
     q = query or {}
     if path == "/api/sports/board":
         key = (path, q.get("league"), q.get("part", "primary"))
+    elif path == "/api/sports/expansion/board" and q.get("research") == "1":
+        key = (path, q.get("sport"), "research")
     else:
         key = (path, q.get("sport"), "")
     return _BOARD_BREAK.get(key, _BREAK) if all(isinstance(v, str) for v in key) else _BREAK
@@ -158,6 +160,8 @@ def reset():
     """Tests: forget every board and the token."""
     for lg in LEAGUES:
         _SNAP[lg] = _empty()
+    import workspace_listings
+    workspace_listings.LIVE.clear()
     _MOVES.clear()
     with _SETTLED_LOCK:
         _SETTLED_MOVES.clear()

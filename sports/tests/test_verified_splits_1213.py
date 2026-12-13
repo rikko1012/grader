@@ -65,7 +65,7 @@ def test_whole_game_evidence_subperiod_zero_negative_and_first_score():
     qb,wr=splits.football(a,b,c,ASOF)
     assert qb["stats"]=={"q1:pass_yds":0,"q1:pass_td":0,"first_half:pass_yds":13,"first_half:pass_td":1,
                          "q1:rush_yds":-5,"q1:rush_td":0,"first_half:rush_yds":-5,"first_half:rush_td":0,
-                         "full_game:first_td_scorer":0,"full_game:rush_rec_td":0}
+                         "full_game:first_td_scorer":0,"full_game:rush_rec_td":0,"full_game:longest_completion":13}
     assert wr["stats"]["q1:rec"]==0 and wr["stats"]["first_half:rec_yds"]==13
     assert wr["stats"]["first_half:rec_td"]==wr["stats"]["full_game:first_td_scorer"]==1
     assert wr["stats"]["full_game:rush_rec_td"]==1 and wr["stats"]["first_half:rush_yds"]==0
@@ -73,6 +73,7 @@ def test_whole_game_evidence_subperiod_zero_negative_and_first_score():
     c[0]["stats"]["pass_yds"]=14
     mismatch=splits.football(a,b,c,ASOF)[0]
     assert not any("pass_yds" in k for k in mismatch["stats"])
+    assert "full_game:longest_completion" not in mismatch["stats"]
     c[0]["stats"].pop("rush_att")
     assert all(z["player_id"]!=qb["player_id"] for z in splits.football(a,b,c,ASOF))
 
@@ -239,3 +240,26 @@ def test_pair_results_reach_member_log_but_never_grades_or_eligibility(tmp_path,
     assert row["research_log"]["point"]["projection"]==1 and len(row["meetings"])==3
     assert "forecast" not in row and "policy" not in row
     assert member_research.attach(tmp_path,"nhl",[{"offer":dict(offer,scope="q1")}],ASOF,50000,2)==0
+
+def test_longest_completion_requires_an_actual_catch_and_verified_totals():
+    a,b,c=_cfb()
+    # Q1 pass for 28 and Q2 TD for 13. Neither a sack nor rushing yardage counts.
+    b["items"][1].update(type={"text":"Pass Reception"},statYardage=28,
+                         participants=[_role("passer","4"),_role("receiver","3")])
+    c[0]["stats"].update(pass_cmp=2,pass_yds=41)
+    c[1]["stats"].update(rec=2,rec_yds=41)
+    qb,wr=splits.football(a,b,c,ASOF)
+    assert qb["stats"]["full_game:longest_completion"]==28
+    assert "full_game:longest_completion" not in wr["stats"]
+    proof=dict(player_id=c[0]["player_id"],event_id="cfb:espn:999",source_start=NEXT)
+    offer=dict(scope="full_game",stat="longest_completion",start=NEXT)
+    def read():return [g["value"] for g in splits.games("cfb",offer,proof,c,[qb,wr],ASOF)]
+    assert read()==[28]
+    c[0]["stats"]["longest_completion"]=31
+    assert "full_game:longest_completion" not in splits.football(a,b,c,ASOF)[0]["stats"]
+    assert read()==[31]
+    c[0]["stats"]["pass_cmp"]=0
+    assert not read()
+    del c[0]["stats"]["longest_completion"]
+    assert not read()
+    assert "full_game:longest_completion" not in splits.football(a,b,c,ASOF)[0]["stats"]

@@ -1,0 +1,505 @@
+"""Read-only members' view of confirmed NBA / NFL periods and extra markets.
+
+No vendor calls, projections, changes to the actionable index or slip reads.
+The normal board can always be served if the additional inventory is absent.
+"""
+
+from datetime import datetime, timezone
+import hashlib
+import gzip
+import json
+import math
+import os
+import time
+
+import workspace_sports as core
+import workspace_points
+
+
+LIVE = {}
+APPS = ("prizepicks", "underdog")
+FRESH = 225
+MAX_COUNT = 16000
+MAX_BYTES = 27_000_000
+READ_TTL = 20
+
+
+def enabled():
+    return os.environ.get("SCOUT_PERIOD_LISTINGS", "1") != "0"
+
+
+def _ts(v):
+    try:
+        dt = datetime.fromisoformat(str(v).replace("Z", "+00:00"))
+        return int(dt.timestamp()) if dt.tzinfo else 0
+    except (ValueError, OverflowError, OSError):
+        return 0
+
+
+def _iso(t):
+    return datetime.fromtimestamp(t, timezone.utc).isoformat().replace("+00:00", "Z")
+
+
+def _val(v):
+    return type(v) in (int, float) and math.isfinite(v)
+
+
+def _dump(data):
+    return json.dumps(data, allow_nan=False, separators=(",", ":")).encode()
+
+
+def _team(lg, t):
+    if lg == "nfl":
+        t = {"JAC": "JAX", "LA": "LAR"}.get(t, t)
+    return core.team_code(lg, t)
+
+
+def _offered(side):
+    return side is True or (_val(side) and side > 0)
+
+
+def _side(a):
+    return {"offered": _offered(a), "payout": a if _val(a) and a > 0 else None, "price": None}
+
+
+def _binding(lg, r):
+    return hashlib.sha256(_dump([lg, r[1], r[4], r[5], r[6], r[7], r[8], r[10]])).hexdigest()[:24]
+
+
+def _maps(lg, snap):
+    pairs = {}
+    identities = {}
+    for x in (snap or {}).get("index", {}).values():
+        e = x.get("e")
+        if not e or e in pairs or not x.get("start"):
+            continue
+        try:
+            r = json.loads(x["rec"])
+            event = r["event"]
+            key = (_ts(x["start"]), tuple(sorted(_team(lg, a) for a in event["teams"])))
+            if key[0] and len(key[1]) == 2:
+                pairs[e] = key
+                identities[key] = None if key in identities else event
+        except (TypeError, KeyError, ValueError):
+            continue
+    return identities
+
+
+def _history(lg, r, proof, now):
+    """history-p1 is computed upstream. No guessing at previously unbound facts."""
+    if r[14] or not isinstance(proof, dict):
+        return None, [], None
+    item = (proof.get("series") or {}).get(_binding(lg, r))
+    if not item or not isinstance(item, list) or len(item) != 3:
+        return None, [], None
+    pid, series, point = item
+    if not str(pid).isdigit() or not isinstance(series, list) or len(series) > 20:
+        return None, [], None
+    games = []
+    prev = None
+    try:
+        for date, opp, value in series:
+            if (
+                not _val(value)
+                or not isinstance(opp, str)
+                or not opp
+                or not isinstance(date, str)
+                or len(date) != 10
+                or not 0 < _ts(date + "T00:00:00Z") < min(now, r[1])
+                or prev
+                and date >= prev
+            ):
+                return None, [], None
+            prev = date
+            games.append([date, _team(lg, opp), value])
+    except (TypeError, ValueError):
+        return None, [], None
+    if not (
+        isinstance(point, dict)
+        and games
+        and point.get("n") == len(games)
+        and point.get("through") == games[0][0]
+    ):
+        point = None
+    return lg + ":player:espn:" + str(pid), games, point
+
+
+def _record(lg, app, at, r, events, proof, now):
+    key, start, gid, aid, who, club, opp, role, stat, label, period, line, o, u, combo = r[:15]
+    lock = r[15] if len(r) == 16 else start
+    if not _val(lock) or not now < lock <= start:
+        return
+    if (
+        not _val(start)
+        or start <= now
+        or not _val(line)
+        or not (_offered(o) or _offered(u))
+        or not all(
+            isinstance(x, str) and x and len(x) <= 160 and "|" not in x
+            for x in (key, gid, aid, who, club, opp, stat, label)
+        )
+        or not isinstance(role, str)
+        or period not in core.PERIOD
+        or combo not in (0, 1)
+    ):
+        return
+    team, other = (_team(lg, club), _team(lg, opp)) if not combo else (club, opp)
+    pair = tuple(sorted((team, other)))
+    event = events.get((start, pair)) if not combo else None
+    if event and (
+        event.get("status") != "scheduled" or _ts(event.get("lock_utc") or event.get("start_utc")) <= now
+    ):
+        return
+    if not event:
+        tag = "combo" if combo else "fixture"
+        eid = lg + ":" + tag + ":" + core._hash(start, pair, app if combo else "", gid if combo else "")
+        event = {
+            "id": eid,
+            "id_kind": "provider",
+            "start_utc": _iso(start),
+            "lock_utc": _iso(start),
+            "status": "scheduled",
+            "label": other if combo else " vs ".join(pair),
+            "teams": list(pair) if not combo else club.split("/"),
+            "competition": lg.upper(),
+            "best_of": None,
+        }
+    if lock < start and lock < _ts(event.get("lock_utc") or event.get("start_utc")):
+        event = {**event, "lock_utc": _iso(lock)}
+    pid, series, point = _history(lg, r, proof, now)
+    pid = pid or lg + ":" + app + ":" + aid
+    pkey = core._norm(pid)
+    side_kind = core.line_type_of(dict(p=app, v="standard", o=[_offered(o), _offered(u)]))
+    rid = "i-" + hashlib.sha256(_dump([lg, app, key, aid, gid, stat, period])).hexdigest()[:24]
+    revision = "d-" + core._hash(key, line, o, u, start, lock)
+    offer = {
+        "platform": app,
+        "platform_label": core.book_label(app),
+        "offer_id": rid,
+        "revision": revision,
+        "revision_kind": "exact",
+        "line": line,
+        "seen_at": _iso(at),
+        "over": _side(o),
+        "under": _side(u),
+        "moved_from": None,
+        "moved_at": None,
+    }
+    period_label = core.PERIOD[period]
+    values = [g[2] for g in series]
+    history = {
+        "scope": period,
+        "scope_label": period_label,
+        "recent": None,
+        "avg": sum(values[:10]) / len(values[:10]) if values else None,
+    }
+    for n in (5, 10, 20):
+        xs = values[:n]
+        history["l" + str(n)] = (
+            {
+                "n": len(xs),
+                "over": sum(x > line for x in xs),
+                "under": sum(x < line for x in xs),
+                "push": sum(x == line for x in xs),
+            }
+            if xs
+            else None
+        )
+    short = "Research" if series else "Line only"
+    if combo:
+        reason = "Combined line for the listed players. Individual player grades do not apply."
+    elif series:
+        reason = "Results use this stat and period. This line has no verified grade."
+    else:
+        reason = "The app lists this line. Matching results are not available for this stat and period."
+    scout = {
+        "side": None,
+        "p_side": None,
+        "p_over": None,
+        "p_under": None,
+        "p_push": None,
+        "grade": None,
+        "units": None,
+        "projection": None,
+        "range80": None,
+        "stake_reason": None,
+        "model_version": None,
+        "forecast_at": None,
+        "read_rev": "line-only",
+        "hold": {
+            "label": short if side_kind == "standard" else side_kind.capitalize(),
+            "short": short,
+            "reason": reason,
+        },
+        "validation": {"kind": "no_forecast", "label": short, "detail": reason},
+    }
+    rec = {
+        "sport": lg,
+        "key": "|".join([event["id"], pkey, stat, period, str(line)]),
+        "event": event,
+        "player": {
+            "id": pid,
+            "key": pkey,
+            "name": who,
+            "team": team,
+            "opponent": other,
+            "role": role,
+            "team_abbr": team,
+        },
+        "market": {
+            "stat": stat,
+            "stat_label": label,
+            "period": period,
+            "period_label": period_label,
+            "line_type": side_kind,
+        },
+        "offer": offer,
+        "scout": scout,
+        "history": history,
+        "market_chance": None,
+        "state": {"kind": "ok", "reason": None},
+        "research_only": True,
+        "slip_ok": False,
+        "view_only": not series,
+        "inventory_only": True,
+        "inventory_until": int(at + FRESH),
+    }
+    if point:
+        workspace_points.attach(rec, point)
+    return rid, rec, series
+
+
+def _base_id(app, key):
+    return core.row_id_of(app, ("pp:" if app == "prizepicks" else "ud:") + key)
+
+
+def _skip(x, r, at, snap, book):
+    """Prefer an exact active primary row. Never transfer a grade to another number."""
+    if x.get("started") or "rec" not in x:
+        return True
+    healthy = (snap.get("feeds") or {}).get(book, {}).get("state", "ok") == "ok"
+    same = (
+        x.get("l") == r[11]
+        and x.get("scope") == r[10]
+        and x.get("st") == r[8]
+        and len(r) == 15
+        and _ts(x.get("start")) == r[1]
+        and list(map(bool, x.get("o") or [])) == list(map(_offered, r[12:14]))
+    )
+    if healthy and same:
+        return True
+    old = json.loads(x["rec"])
+    return _ts(old["offer"]["seen_at"]) >= at
+
+
+def build(lg, snap, src, now):
+    """Create once per refresh. Reuse the canonical bytes of every unaffected record."""
+    if not isinstance(src, dict) or not isinstance(src.get("books"), list):
+        return None
+    proof = src.get("research")
+    if (
+        not isinstance(proof, dict)
+        or proof.get("league") != lg
+        or proof.get("v") != 1
+        or not _val(proof.get("at"))
+        or not 0 <= now - proof["at"] < 2400
+        or not isinstance(proof.get("series"), dict)
+    ):
+        proof = {}
+    events = _maps(lg, snap)
+    index = (snap or {}).get("index", {})
+    counts = {}
+    stop = now + FRESH
+    seen = set()
+    omit = set()
+    cards = {}
+    extra = []
+    allocated = 0
+    for entry in src["books"]:
+        if not isinstance(entry, dict):
+            continue
+        app, at, rows = entry.get("book"), entry.get("at"), entry.get("rows")
+        if (
+            app not in APPS
+            or entry.get("league") != lg
+            or entry.get("v") != 1
+            or not _val(at)
+            or not 0 <= now - at < FRESH
+            or not isinstance(rows, list)
+            or len(rows) > MAX_COUNT
+            or app in counts
+        ):
+            continue
+        counts[app] = 0
+        for r in rows:
+            try:
+                if not isinstance(r, list) or len(r) not in (15, 16):
+                    continue
+                orig = app, _base_id(app, r[0])
+                if orig in seen:
+                    continue
+                seen.add(orig)
+                x = index.get(orig)
+                if x and _skip(x, r, at, snap, app):
+                    continue
+                item = _record(lg, app, at, r, events, proof, now)
+                if not item:
+                    continue
+                rid, rec, series = item
+                blob = _dump(rec)
+                if allocated + len(blob) > MAX_BYTES:
+                    raise OverflowError("oversize extra inventory")
+                allocated += len(blob)
+                if x:
+                    omit.add(orig)
+                cards[app, rid] = (blob, _dump(series))
+                extra.append(blob)
+                counts[app] += 1
+                stop = min(stop, at + FRESH)
+            except (TypeError, ValueError, IndexError, KeyError, AttributeError):
+                continue
+    if not cards:
+        return None
+    if snap and snap.get("body"):
+        raw = snap["body"]
+        first, boundary, rest = raw.partition(b'"records":[')
+        if not boundary:
+            return None
+        if not omit:
+            body = b"".join((first, boundary, b",".join(extra), b"" if rest.startswith(b"]") else b",", rest))
+        else:
+            # workspace_sports emits the index in the same order as its body.
+            # Decline replacement on an older/foreign schema rather than drop a market.
+            records = [x["rec"] for x in index.values()]
+            length = sum(map(len, records)) + max(0, len(records) - 1)
+            if rest[length : length + 1] != b"]":
+                return None
+            cursor = 0
+            for record in records:
+                if not rest.startswith(record, cursor):
+                    return None
+                cursor += len(record) + 1
+            body = b"".join(
+                (
+                    first,
+                    boundary,
+                    b",".join(extra + [x["rec"] for k, x in index.items() if k not in omit]),
+                    rest[length:],
+                )
+            )
+    else:
+        body = b'{"sport":' + _dump(lg) + b',"feeds":{},"platforms":{},"records":[' + b",".join(extra) + b"]}"
+    return {
+        "body": body,
+        "cards": cards,
+        "stop": stop,
+        "counts": counts,
+        "omit": omit,
+        "gen": (snap or {}).get("gen"),
+        "at": now,
+    }
+
+
+def view(srv, lg, snap):
+    if lg not in ("nba", "nfl") or not enabled():
+        return None
+    key = ("ws_period_listings", lg)
+    gen = (snap or {}).get("gen")
+
+    def fetch():
+        src, _ = core.call(srv, "/api/sports/board", {"league": lg, "part": "inventory"}, timeout=2)
+        if not isinstance(src, dict) or not isinstance(src.get("books"), list):
+            # An older server can return a different board part. No usable
+            # inventory. Negative-cache it for the normal polling interval.
+            return 404, b""
+        return 200, gzip.compress(_dump(src), compresslevel=1)
+
+    def refresh():
+        try:
+            # One upstream read per sport, independent of which browser,
+            # price-age rebuild or UI generation got here first. Re-bind to
+            # THIS board and re-check kickoff, withdrawal and quote age.
+            code, raw = srv.shared(key + ("source",), fetch, ttl=READ_TTL)
+            if code != 200:
+                return code, b""
+            new = build(lg, snap, json.loads(gzip.decompress(raw)), time.time())
+        except Exception:
+            return 503, b""
+        # An older, slower request cannot replace a newer board.
+        current = LIVE.get(lg)
+        if current and (current["gen"] or 0) > (gen or 0) and current["stop"] > time.time():
+            return 503, b""
+        LIVE[lg] = new
+        return 200, b""
+
+    prev = LIVE.get(lg)
+    # A quote can cross the age limit inside a shared cache window.
+    # Keep the remaining app available without carrying the older book.
+    expiring = prev and prev["gen"] == gen and prev["stop"] <= time.time()
+    try:
+        if expiring:
+            srv.shared(key + (gen, prev["stop"]), refresh, ttl=5)
+        else:
+            srv.shared(key + (gen,), refresh, ttl=READ_TTL)
+    except Exception:
+        pass
+    v = LIVE.get(lg)
+    if v and v["gen"] == gen and v["at"] <= time.time() < v["stop"]:
+        return v
+
+
+def line(view, book, rid):
+    entry = (view or {}).get("cards", {}).get((book, rid))
+    if not entry or time.time() >= view["stop"]:
+        return None
+    r = json.loads(entry[0])
+    if _ts(r["event"]["lock_utc"]) <= time.time():
+        return None
+    games = [dict(date=g[0], opponent=g[1], value=g[2]) for g in json.loads(entry[1])]
+    market = r["market"]
+    period = market["period"]
+    context = [{"label": "Period", "value": market["period_label"], "group": "Game log"}]
+    if games:
+        context.append(
+            {
+                "label": "Source",
+                "value": "ESPN final box scores"
+                if period == "full_game"
+                else "ESPN plays matched to final box scores",
+                "group": "Game log",
+            }
+        )
+        context.append({"label": "Recorded games", "value": len(games), "group": "Game log"})
+    if r["player"]["role"]:
+        context.append({"label": "Role", "value": r["player"]["role"], "group": "Player"})
+    import workspace_h2h
+
+    opp = r["player"]["opponent"]
+    meetings = [g for g in games if g["opponent"] == opp]
+    hh = workspace_h2h.h2h(meetings, opp, r["offer"]["line"]) if meetings else None
+    doc = {
+        "record": r,
+        "forecast": None,
+        "history": {
+            "series": games,
+            "tally": r["history"]["l10"],
+            "avg": r["history"]["avg"],
+            "scope": period,
+        },
+        "context": {"rows": context},
+        "books": [
+            {
+                **r["offer"],
+                "row_id": rid,
+                "key": r["key"],
+                "line_type": market["line_type"],
+                "scout_side": None,
+                "p_side": None,
+                "grade": None,
+            }
+        ],
+        "market_books": {"same": [], "other": []},
+        "h2h": hh,
+        "market": {"available": False, "reason": "No verified price for this exact market."},
+    }
+    return 200, _dump(workspace_h2h.enrich(doc))

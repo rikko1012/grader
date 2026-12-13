@@ -11,6 +11,8 @@ Bound, from the code (one league):
                                                   builds start >= PRICE_RECHECK_S after the first build and after each other
   full primary reads (etag None) = 1 + F; Sports board reads = 3 (1 + F) + 2 (B - 1 - F)  (full build: primary, view and more;
                                                   revalidation: primary 304 + view 304)
+  independent period inventory reads <= 1 + floor(duration / READ_TTL); changing the primary's generation
+                                                  cannot trigger another fetch inside that interval.
   exposure: a crossed price is served lettered at most PRICE_RECHECK_S + BOARD_TTL + (gap to the next read) + build time.
 SCOUT_PRICE_AGE_HOLD_1204=0: price_due is never set, F = 0, nothing is held for age (main's hub)."""
 import bisect
@@ -273,7 +275,16 @@ def _run(env, monkeypatch, flag):
         else:
             assert flag == "0" or b["due_before"] is None or b["due_before"] > b["t0"], b
     assert full_primary == 1 + F, (full_primary, F)
-    assert len(calls) == 3 * (1 + F) + 2 * (B - 1 - F), (len(calls), B, F)
+    # Preserve the exact primary/view/more formula. Separately count and
+    # enforce the real bound on the newer, optional inventory part. This
+    # fixture serves a legacy response, so *unavailable* must be coalesced too.
+    import workspace_listings
+    inventory = sorted(t for t, part, _, _ in calls if part == "inventory")
+    ttl = workspace_listings.READ_TTL
+    assert ttl == 20
+    assert len(calls) == 3 * (1 + F) + 2 * (B - 1 - F) + len(inventory), (len(calls), B, F, inventory)
+    assert 0 < len(inventory) <= 1 + math.floor((t_end - W) / ttl)
+    assert all(b - a >= ttl for a, b in zip(inventory, inventory[1:])), inventory
     forced_starts = [b["t0"] for b in builds if b["forced"]]
     gaps = [b - a for a, b in zip([W] + forced_starts, forced_starts)]
     assert all(g >= ws.PRICE_RECHECK_S for g in gaps), gaps
@@ -334,7 +345,7 @@ def _run(env, monkeypatch, flag):
     forced_ms = [round((b["t1"] - b["t0"]) * 1000) for b in builds if b["forced"]]
     ttl_ms = [round((b["t1"] - b["t0"]) * 1000) for b in builds[1:] if not b["forced"]]
     out = {"flag": flag, "requests": len(res), "200": codes.count(200), "304": codes.count(304), "retries": retries, "B": B, "bound_B": bound_B,
-           "F": F, "bound_F": bound_F, "T": round(T, 1), "full_primary": full_primary, "sports_board_calls": len(calls),
+           "F": F, "bound_F": bound_F, "T": round(T, 1), "full_primary": full_primary, "sports_board_calls": len(calls), "inventory_calls": len(inventory),
            "bodies": len(probe.bodies), "rows": len(meta), "checked": checked, "exposure_s": round(exposure, 1),
            "cold_build_ms": round((builds[0]["t1"] - builds[0]["t0"]) * 1000), "forced_build_ms": forced_ms, "ttl_build_ms": ttl_ms,
            "rss_growth_mb": None if rss0 is None else round((rss_peak[0] - rss0) / 1e6, 1), "run_s": round(t_end - W, 1),

@@ -1095,6 +1095,16 @@ def main(argv=None):
         print(json.dumps({"job": VERSION, "status": "disabled"}))
         return 0
     report = run(a.root, sports=a.sport)
+    if not a.sport:
+        # Optional exact-period research follows the normal member publication.
+        # It can neither block a primary read nor change the job result.
+        try:
+            from .. import pp_slate, listed_research
+            result=listed_research.run(a.root or pp_slate.location().parent)
+            if result:
+                print(json.dumps({"period_research": result},sort_keys=True))
+        except Exception as exc:
+            print(json.dumps({"period_research":type(exc).__name__}))
     print(json.dumps(report, sort_keys=True))
     return exit_code(report)
 

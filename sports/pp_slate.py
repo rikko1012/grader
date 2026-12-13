@@ -72,9 +72,15 @@ class _Part:
 
 def save_stream(path, blocks, at, wanted=None):
     """Require complete pagination and references. A truncated 200 is never a clear."""
+    from . import listed
+    observer = listed.watch('prizepicks') if wanted is None else None
     wanted = leagues() if wanted is None else wanted
     parts = {str(i):_Part() for i in wanted}
     seen, ids, refs, got = set(),set(),defaultdict(set),set()
+    # JSON:API can put teams before their game. Keep only the three fields
+    # consumed by _pp_team_names. A team reference is optional, never a
+    # reason to reject a whole league or to borrow another game's identity.
+    team_names, by_team = {}, defaultdict(set)
     meta = None
     sent = 0
     for k,array,r in jsonstream.members(blocks):
@@ -89,6 +95,8 @@ def save_stream(path, blocks, at, wanted=None):
             if k=="links" and (not isinstance(r,dict) or r.get("next")):
                 raise ValueError("next page")
             continue
+        if observer is not None:
+            observer.accept(k,r)
         if k=="data":
             if "included" in seen:
                 raise ValueError("unexpected order")
@@ -115,10 +123,23 @@ def save_stream(path, blocks, at, wanted=None):
             parts[lid].add(k,r)
         elif k=="included":
             ref = r["type"],str(r["id"])
+            if ref[0] == "team":
+                fields = r.get("attributes")
+                if ref in team_names:
+                    team_names[ref] = None
+                elif len(team_names) < 5000 and isinstance(fields, dict):
+                    team_names[ref] = {k: fields[k] for k in ("abbreviation", "name", "market")
+                                       if isinstance(fields.get(k), str) and len(fields[k]) <= 200}
             if ref not in refs:
                 continue
             if ref in got or not isinstance(r.get("attributes"),dict):
                 raise ValueError("invalid entity")
+            if ref[0] == "game" and isinstance(r.get("relationships"), dict):
+                for team_key in ("home_team_data", "away_team_data"):
+                    edge = r["relationships"].get(team_key)
+                    t = edge.get("data") if isinstance(edge, dict) else None
+                    if isinstance(t, dict) and t.get("type") == "team" and t.get("id"):
+                        by_team[("team", str(t["id"]))].update(refs[ref])
             got.add(ref)
             for lid in refs[ref]:
                 parts[lid].add(k,r)
@@ -127,7 +148,13 @@ def save_stream(path, blocks, at, wanted=None):
             or (meta.get("total_count") is not None and meta["total_count"]!=sent)
             or not ids or refs.keys()!=got):
         raise ValueError("incomplete response")
-    return _publish(path,parts,at,sent)
+    for ref, targets in by_team.items():
+        if team_names.get(ref):
+            for idx in targets:
+                parts[idx].add("included", {"type": "team", "id": ref[1], "attributes": team_names[ref]})
+    header = _publish(path,parts,at,sent)
+    listed.save(observer,Path(path).parent,at)
+    return header
 
 
 def _publish(path,parts,at,sent):
