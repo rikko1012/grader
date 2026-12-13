@@ -10,7 +10,7 @@ Docs used (checked 2026-10-12, docs.kalshi.com, trade-api v2):
   Rate limits: Basic tier read budget = 200 tokens/s, default 10 tokens per request (~20 req/s).
       One refresh = 1 events call + 1 orderbook call per open, not-started market (~30-60 calls/min),
       4 at a time, 40 s budget (a book not read in time falls back to the market's own best levels).
-Host: api.elections.kalshi.com/trade-api/v2 (also documented: external-api.kalshi.com/trade-api/v2).
+Host: external-api.kalshi.com/trade-api/v2 (public market data).
 
 Market structure (verified live): one EVENT per match (KXCS2GAME-26OCT121300MEGUNK) with TWO markets,
 one per team ("<team> wins", yes_sub_title = team).  Each market is its own YES/NO contract:
@@ -21,20 +21,21 @@ Kalshi supplies no quote timestamp (updated_time is "last non-trading metadata u
 source_ts is always None; received_ts is our fetch time.
 """
 import re
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 
 import requests
 
-API = "https://api.elections.kalshi.com/trade-api/v2"
+API = "https://external-api.kalshi.com/trade-api/v2"
 SERIES = "KXCS2GAME"                 # series winner.  KXCS2MAP = map winner (never used)
 HEADERS = {"User-Agent": "cs2-scout/1.0", "Accept": "application/json"}
 TIMEOUT = 10
 PAGE = 200
 MAX_PAGES = 10
 PLATFORM = "kalshi"
-BOOK_WORKERS = 4          # parallel orderbook reads (~6 req/s, well under the 20 req/s basic budget)
+BOOK_WORKERS = 4          # staggered reads under one per-process send gate
 BOOK_BUDGET = 40          # seconds; books not started by then fall back to the market's best levels
 
 _MONTHS = {m: i for i, m in enumerate(
@@ -87,19 +88,44 @@ def _retry_after(r):
         return None
 
 
+# The event and depth workers share a single send interval. No request switches
+# host or retries after a limit. An in-flight response cannot erase a newer hold.
+_turn = threading.Lock()
+_cooling = threading.Lock()
+_last_sent = 0.
+
+
+def _check_hold():
+    with _cooling:
+        wait = COOL["until"] - time.time()
+        if wait > 0:
+            raise RateLimited(f"Kalshi rate limit: cooling down {wait:.0f} s (no request sent)", wait)
+
+
 def _get(url, session=None, params=None):
-    wait = COOL["until"] - time.time()
-    if wait > 0:
-        raise RateLimited(f"Kalshi rate limit: cooling down {wait:.0f} s (no request sent)", wait)
+    global _last_sent
+    with _turn:
+        _check_hold()
+        wait = _last_sent + 0.30 - time.monotonic()
+        if 0 < wait <= .31:
+            time.sleep(wait)
+        _check_hold()
+        _last_sent = time.monotonic()
     r = (session or requests).get(url, params=params, headers=HEADERS, timeout=TIMEOUT)
     if r.status_code == 429:
         ra = _retry_after(r)
-        COOL["hits"] += 1
-        delay = min(COOL_MAX, ra if ra is not None else 30 * 2 ** (COOL["hits"] - 1))
-        COOL.update(until=time.time() + delay, last_retry_after=ra, last_429=now_iso())
+        with _cooling:
+            now = time.time()
+            COOL["hits"] += 1
+            fallback = min(COOL_MAX, 30 * 2 ** min(5, COOL["hits"] - 1))
+            until = max(COOL["until"], now + (ra if ra is not None and ra > 0 else fallback))
+            delay = until - now
+            COOL.update(until=until, last_retry_after=ra, last_429=now_iso())
         raise RateLimited(f"Kalshi 429: cooling down {delay:.0f} s" + (" (Retry-After)" if ra is not None else ""), delay)
     r.raise_for_status()
-    COOL["hits"] = 0
+    with _cooling:
+        if COOL["until"] <= time.time():
+            COOL["hits"] = 0
     return r
 
 

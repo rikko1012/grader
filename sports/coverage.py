@@ -65,7 +65,7 @@ SOURCES = {
         "leagues": "NBA 10 series, WNBA 4, NFL 10 (no college)",
         "depth": "open markets + settled markets (historical endpoints for older ones)",
         "cadence": "quotes move continuously; markets stay ACTIVE during the game (in-play) until early close",
-        "access": "api.elections.kalshi.com/trade-api/v2 public market data, no key",
+        "access": "external-api.kalshi.com/trade-api/v2 public market data, no key",
         "usage_terms": "Kalshi developer agreement / data terms NOT read (kalshi.com answered 429): UNVERIFIED for "
                        "display in a paid product. Fees: series fee_type 'quadratic', fee_multiplier 1.",
         "failure": "per-series failure recorded; offers of a failed read are not marked removed",

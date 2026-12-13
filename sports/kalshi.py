@@ -17,7 +17,7 @@ from datetime import date
 
 from . import cache, names, net
 
-API = "https://api.elections.kalshi.com/trade-api/v2"
+API = f"https://{net.KALSHI_HOST}/trade-api/v2"
 REFRESH_S = 5 * 60
 MAX_SPREAD = 0.05
 SERIES = {

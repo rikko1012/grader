@@ -10,11 +10,20 @@ import requests
 
 from . import config
 
+# The two production aliases share one request budget across upgrades and rollback.
+KALSHI_HOST = "external-api.kalshi.com"
+KALSHI_PREVIOUS = "api.elections.kalshi.com"
+
+
+def _bucket(host):
+    return KALSHI_HOST if host == KALSHI_PREVIOUS else host
+
+
 _GAPS = {"site.web.api.espn.com": 0.5, "site.api.espn.com": 0.5,      # ESPN: unofficial, so at most 2 / second
          "sports.core.api.espn.com": 0.5, "api.weather.gov": 1.0,
          "guest.api.arcadia.pinnacle.com": 1.0,                       # Pinnacle guest API: 1 / second
          "partner-api.prizepicks.com": 2.0, "api.underdogfantasy.com": 1.0,
-         "api.the-odds-api.com": 1.0, "api.elections.kalshi.com": 2.0, "eu-offering-api.kambicdn.com": 1.0,
+         "api.the-odds-api.com": 1.0, KALSHI_HOST: 2.0, "eu-offering-api.kambicdn.com": 1.0,
          "gamma-api.polymarket.com": 1.0,
          "api.oddspapi.io": 2.0}                                      # the CS2 module's own spacing; endpoint cooldowns <= 2 s
 _LAST = {}
@@ -32,7 +41,7 @@ def count_429(host):
     """HTTP 429 answers `host` has sent this process so far (including ones a retry then got past). Read-only: callers
     take a before/after difference to report rate limits to the shared request-holds store (ppsoccer-1119)."""
     with _LOCK:
-        return _N429.get(host, 0)
+        return _N429.get(_bucket(host), 0)
 
 
 class HttpError(RuntimeError):
@@ -70,6 +79,7 @@ def retry_after_s(value):
 def hold(host, until):
     """No request to `host` before epoch `until` (kept if a later hold already exists)."""
     with _LOCK:
+        host = _bucket(host)
         _HOLD[host] = max(_HOLD.get(host, 0.0), float(until))
 
 
@@ -175,9 +185,9 @@ def _body(r):
 
 
 def _request(url, params, headers, timeout, tries, ok, send):
-    host = urlsplit(url).netloc
+    host = _bucket(urlsplit(url).netloc)
     gate = None
-    if host == "api.elections.kalshi.com":
+    if host == KALSHI_HOST:
         from . import kalshi_pace
         if kalshi_pace.enabled():
             gate = kalshi_pace
