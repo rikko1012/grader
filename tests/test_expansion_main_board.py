@@ -380,3 +380,28 @@ def test_soccer_open_one_sided_market(ctx, env, expansion, monkeypatch, size):
     expect(p.locator('#u-book-line a').first).to_be_visible()
     assert not p.locator('#hub-detail [data-hub="detail-add"]').count()
     assert not p.errors
+
+
+@pytest.mark.parametrize("size", [DESK, PHONE])
+def test_tennis_draw_shows_player_games_but_no_bet(ctx, env, expansion, size):
+    doc = expansion["tennis"]
+    o = doc["offers"][0]
+    entry = doc["research"][adapter._key(o)]
+    o.update(stat="games_won", label="Games won")
+    attr = ("platform", "event_id", "player_id", "player", "opponent", "start", "stat", "scope")
+    aux = dict(bound={k:o[k] for k in attr}, games=entry["games"],
+               as_of=doc["research_at"], schedule=(datetime.now(timezone.utc)+timedelta(hours=27)).isoformat())
+    doc.update(offers=[o], research={adapter._key(o): dict(scope="full_game", identity=None, games=[],
+                                                            schedule_history=aux)})
+    p = open_page(ctx, env, "/#scout/board?sport=tennis", size)
+    row = p.locator("#hub-rows .h-player", has_text="Verified Player")
+    expect(row.first).to_be_visible(timeout=30000)
+    row.first.click()
+    card = p.locator("#hub-detail")
+    expect(card).to_contain_text("different start times", timeout=20000)
+    expect(card).to_contain_text("10 matches")
+    assert card.locator('[data-hub="detail-add"]').count() == 0
+    assert card.locator(".h-dec-stake").count() == 0
+    assert "No past results to chart" not in card.inner_text()
+    no_h_scroll(p)
+    assert not p.errors

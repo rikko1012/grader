@@ -571,6 +571,41 @@ def provider_research(o, research=None):
             'games': [], 'scope': research.get('scope') or o['scope']}
 
 
+def _tennis_schedule_history(o, research, now):
+    """Display only the verified player's past results, with the app's event ID.
+    A mismatched time is never a forecast identity or a cross-app book join.
+    """
+    if (o.get('sport') != 'tennis' or research.get('identity')
+            or os.getenv('SCOUT_TENNIS_SCHEDULE_HISTORY_1213', '1') != '1'):
+        return
+    block = research.get("schedule_history")
+    if not isinstance(block, dict):
+        return
+    def stamp(x):
+        t = datetime.fromisoformat(x.replace("Z", "+00:00"))
+        if t.tzinfo is None:
+            raise ValueError
+        return t.timestamp()
+    try:
+        fields = ("platform", "event_id", "player_id", "player", "opponent", "start", "stat", "scope")
+        if (block["bound"] != {k:o[k] for k in fields}
+                or research.get("scope") != o["scope"] or not _history_ok(block)
+                or not 0 < len(block["games"]) <= 20):
+            return
+        checked, scheduled = stamp(block["as_of"]), stamp(block["schedule"])
+        if not (0 <= now - checked < 1200 and scheduled > now
+                and 7200 < abs(scheduled - stamp(o["start"])) <= 26 * 3600):
+            return
+        games = block["games"]
+        if (len({g["event_id"] for g in games}) != len(games)
+                or any(not (stamp(g["date"]) < checked and stamp(g["known_at"]) <= checked)
+                       for g in games)):
+            return
+        return dict(provider_research(o), games=games)
+    except (AttributeError, KeyError, ValueError, OverflowError, TypeError, OSError):
+        return
+
+
 def no_forecast(rec, kind):
     """A view-only row (bc-1212): no letter, no stake, no chance, no history tally; the hold names the fact in main's words.
     kind 'unlinked' = the feed's player / match is not linked to our results (the event id is the feed's own)."""
@@ -818,15 +853,16 @@ def _build(srv, sport):
             # as "retry" (never shown as "No forecast" while its forecast exists)
             seen = ok_ in _LINKED.get(sport, ())
             special = short_sets(sport, research.get('identity'))
+            schedule = _tennis_schedule_history(o, research, now)
             if not research.get('identity'):
                 no_identity += 1
-                if not view_only_on() or seen or _saved_forecast(o, doc.get('forecasts') or {}):
+                if not view_only_on() or (seen and not schedule) or _saved_forecast(o, doc.get('forecasts') or {}):
                     pending.add((o['platform'], 'e-' + hashlib.sha256(str(o['offer_id']).encode()).hexdigest()[:24]))
                     if view_only_on():
                         refreshing[ok_] = o
                     continue
-                view_only = 'unlinked'
-                research = provider_research(o, research)
+                view_only = None if schedule else 'unlinked'
+                research = schedule or provider_research(o, research)
                 forecast = None
             else:
                 forecast = None if special else _forecast(o, research, doc.get('forecasts') or {}, doc.get('forecasts_at'))
@@ -845,6 +881,12 @@ def _build(srv, sport):
                 else:
                     linked_now.add(ok_)
             r = _record(o, research, forecast)
+            if schedule:
+                reason = "The app and tournament list different start times. These are this player's past results. No forecast until the times agree."
+                r['event']['id_kind'] = o['platform']
+                r.update(forecast_pending=True, research_only=True, slip_ok=False)
+                r['scout'].update(hold={'short':'Check start time','reason':reason},
+                                  validation={'kind':'history','label':'Check start time','detail':reason})
             if pending_point:
                 _apply_point(r, pending_point)
             if special:
@@ -863,7 +905,7 @@ def _build(srv, sport):
             k = (o['platform'], r['offer']['offer_id'])
             item = {'rec': r, 'research': research, 'offer': o, 'forecast': forecast,
                     'events': (doc.get('research_events') or {}).get(research['identity'].get('event_id')) or []}
-            lu = _line_usual(o, doc.get('research_line_usual'), forecast)
+            lu = None if schedule else _line_usual(o, doc.get('research_line_usual'), forecast)
             if lu:
                 item['lu'] = lu
             pk = (r['event']['id'], r['player']['key'], r['market']['stat'], r['market']['period'])
