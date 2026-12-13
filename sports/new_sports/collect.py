@@ -10,6 +10,8 @@ from datetime import date,datetime,timezone
 from pathlib import Path
 from urllib.parse import urljoin, urlsplit, urlencode
 
+from requests import HTTPError
+
 from . import history,store
 from .catalog import NEW_SPORTS
 
@@ -76,7 +78,7 @@ def targets(sport, day, client, page=1):
         if not out:raise ValueError('Valorant result index missing')
         return list(out.values())
     if sport=='cod':
-        p=history.cod_page(client.get('https://breakingpoint.gg/stats'))
+        p=history.cod_page(client.get('https://breakingpoint.gg/matches'))
         out={};found=False
         for q in p.get('trpcState',{}).get('json',{}).get('queries',[]):
             if q.get('queryKey',[[]])[0][-1:]!=['fetchCompletedMatches']:
@@ -121,34 +123,54 @@ def collect(sport, day, root, max_details=8, client=None, *, target_list=None, c
         history.nhl_goalie_starts([], goalie_summary, goalie_observed)
     cursor.parent.mkdir(parents=True,exist_ok=True)
     for url,event in picked:
-        raw=client.get(url)
-        at=datetime.now(timezone.utc).isoformat()
-        if sport in ESPN:rows=history.espn_box(json.loads(raw),sport,at)
-        elif sport=='mlb':rows=history.mlb_box(json.loads(raw),event['gamePk'],event['gameDate'],at,completed=True)
-        elif sport=='nhl':rows=history.nhl_box(json.loads(raw),at)
-        elif sport=='valorant':rows=history.vlr_match(raw,str(event['id']),at)
-        else:rows=history.cod_match(raw,at)
-        if goalie_summary is not None:
-            rows=history.nhl_goalie_starts(rows,goalie_summary,goalie_observed)
-        report['new_rows']+=store.append(path,rows)
-        for row in rows:
-            start=datetime.fromisoformat(row['start'].replace('Z','+00:00')).astimezone(timezone.utc).isoformat()
-            newest=max(newest or start,start)
-        source_event=event.get('id',event.get('gamePk'))
-        store.coverage(path,source_event,at,len(rows))
-        if not rows:
-            # Forfeits and low-tier matches sometimes have no player box score.
-            # Record the gap and continue; one missing match must not starve an
-            # entire sport. The next slate/correction sweep retries the page.
-            report['errors'].append({'event':str(source_event),'reason':'completed_event_without_stats'})
-        report['fetched']+=1
+        try:
+            raw=client.get(url)
+        except HTTPError as exc:
+            code=getattr(exc.response,'status_code',None)
+            if sport!='cod' or code not in (404,410):
+                raise
+            from .cod_recovery import already_complete
+            # A dead URL must not pin an entire sport's cursor. Never discard prior
+            # results or stamp a missing detail as freshly verified. Gaps remain
+            # visible and retry on the next pass, along with deferred corrections.
+            item={'event':str(event['id']),'reason':'detail_unavailable','http':code}
+            if already_complete(path,event):
+                report.setdefault('deferred_corrections',[]).append(item)
+            else:
+                report['errors'].append(item)
+            report['unavailable']=report.get('unavailable',0)+1
+        else:
+            at=datetime.now(timezone.utc).isoformat()
+            if sport in ESPN:rows=history.espn_box(json.loads(raw),sport,at)
+            elif sport=='mlb':rows=history.mlb_box(json.loads(raw),event['gamePk'],event['gameDate'],at,completed=True)
+            elif sport=='nhl':rows=history.nhl_box(json.loads(raw),at)
+            elif sport=='valorant':rows=history.vlr_match(raw,str(event['id']),at)
+            else:
+                rows=history.cod_match(raw,at)
+                if any(r['event_id']!='cod:breakingpoint:'+str(event['id']) for r in rows):
+                    raise ValueError('CoD detail does not match scheduled source ID')
+            if goalie_summary is not None:
+                rows=history.nhl_goalie_starts(rows,goalie_summary,goalie_observed)
+            report['new_rows']+=store.append(path,rows)
+            for row in rows:
+                start=datetime.fromisoformat(row['start'].replace('Z','+00:00')).astimezone(timezone.utc).isoformat()
+                newest=max(newest or start,start)
+            source_event=event.get('id',event.get('gamePk'))
+            store.coverage(path,source_event,at,len(rows))
+            if not rows:
+                # Forfeits and low-tier matches sometimes have no player box score.
+                # Record the gap and continue; one missing match must not starve an
+                # entire sport. The next slate/correction sweep retries the page.
+                report['errors'].append({'event':str(source_event),'reason':'completed_event_without_stats'})
+            report['fetched']+=1
+        attempted=report['fetched']+report.get('unavailable',0)
         # Save after EACH durable event. A later failure or killed worker resumes
         # here; append-only content hashes make a crash before this write harmless.
-        next_offset=(offset+report['fetched'])%max(1,len(todo))
+        next_offset=(offset+attempted)%max(1,len(todo))
         tmp=cursor.with_suffix('.tmp')
         tmp.write_text(json.dumps({'date':str(day),'offset':next_offset,'newest_start':newest}))
         tmp.replace(cursor)
-    report['cycle_complete']=not todo or offset+report['fetched']>=len(todo)
+    report['cycle_complete']=not todo or offset+report['fetched']+report.get('unavailable',0)>=len(todo)
     report['newest_start']=newest
     return report
 

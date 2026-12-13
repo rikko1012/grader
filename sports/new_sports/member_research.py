@@ -36,6 +36,43 @@ def _against(game, proof, tags):
     return str(game.get("opponent")) == str(opp)
 
 
+def _vlr_research(o, events, players, as_of):
+    """A unique roster may establish *player history* when book and VLR clocks differ.
+
+    Never issue this as a forecast or settlement proof. Both sources must still be
+    pregame. Full names on both sides, a complete 5v5, exact player, and one
+    possible pairing are required even if just one book side has lines.
+    """
+    key = identity.key
+    pair = {key(o.get("team_name")), key(o.get("opponent_name"))}
+    if (o.get("sport") != "valorant" or o.get("platform") != "underdog" or "" in pair
+            or len(pair) != 2 or len(o.get("teams", [])) != 2):
+        return None
+    at, start = identity.instant(as_of), identity.instant(o["start"])
+    matching = []
+    for event in events:
+        if event.get("source") != "vlr" or event.get("sport") != "valorant":
+            continue
+        names = {key((t.get("aliases") or [""])[0]) for t in event.get("teams", [])}
+        if names == pair and abs((identity.instant(event["start"])-start).total_seconds()) <= 86400:
+            matching.append(event)
+    if len(matching) != 1:
+        return None
+    e = matching[0]
+    source = identity.instant(e["start"])
+    if not (at < min(start, source) and 900 < abs((start-source).total_seconds()) <= 7200):
+        return None
+    current = [p for p in players if p.get("sport") == "valorant" and p.get("event_id") == e["id"]
+               and 0 <= (at-identity.instant(p["observed_at"])).total_seconds() <= 21600]
+    if (len(current) != 10 or len({p["id"] for p in current}) != 10
+            or any(sum(p["team_id"] == t["id"] for p in current) != 5 for t in e["teams"])):
+        return None
+    result = identity.resolve(o, events, current, now=as_of, start_tolerance_s=7200)
+    if not result["resolved"] or result["event_id"] != e["id"]:
+        return None
+    return {k: result[k] for k in ("event_id","player_id","team_id","opponent_id","source","source_start")}
+
+
 def attach(directory, sport, rows, as_of, room, seconds):
     """Attach matchups for all rows and game logs for rows without forecasts. Never displace an offer or make a pick."""
     path = directory / "history.db"
@@ -46,8 +83,12 @@ def attach(directory, sport, rows, as_of, room, seconds):
     if not events or not players:
         return 0
     if sport == "cod":
+        from . import cod_slots, cod_extra
+        scores = cod_extra.read_scores(directory)
         from .cod_maps import supplement
-        players = supplement(directory, events, players, [r["offer"] for r in rows], as_of)
+        all_offers = [r["offer"] for r in rows]
+        players = supplement(directory, events, players, all_offers, as_of)
+        swaps = cod_slots.paired(all_offers, events, players, as_of)
     titles = {e["id"]: (e.get("context") or {}).get("title_id") for e in events}
     tags = _history_tags(events)
     memo = {}
@@ -66,28 +107,44 @@ def attach(directory, sport, rows, as_of, room, seconds):
         if time.monotonic() >= end or room < 200:
             break
         o = row["offer"]
-        if o.get("stat") not in research.MARKETS.get(sport, {}):
+        extra = sport=="cod" and o.get("stat") in ("combo_kills","kd_ratio")
+        if not extra and o.get("stat") not in research.MARKETS.get(sport, {}):
             continue
         try:
-            maps = settle.positions(o["scope"])
+            maps = tuple(range(1,10)) if extra and o["scope"]=="series" else settle.positions(o["scope"])
             if (maps is not None) != (sport in ("cod", "valorant")):
                 continue
-            proof = identity.resolve(o, events, players, now=as_of, memo=memo)
-            if not proof["resolved"] or any(proof.get(k) != v for k, v in row.get("link", {}).items()):
+            proof = swaps.get(cod_slots.person(o)) if sport=="cod" else None
+            if extra and o["stat"]=="combo_kills":
+                proof = cod_extra.partners(o,all_offers,swaps,events,players,as_of,memo)
+                if proof is None:
+                    continue
+            proof = proof or identity.resolve(o, events, players, now=as_of, memo=memo)
+            shift = sport == "cod" and bool((proof.get("proof") or {}).get("paired_slot")) and "forecast" not in row
+            if not proof["resolved"] and sport == "valorant" and "forecast" not in row and not row.get("link"):
+                research_player = _vlr_research(o, events, players, as_of)
+                if research_player:
+                    proof = research_player
+                    shift = True
+            if (not shift and not proof["resolved"]) or any(proof.get(k) != v for k, v in row.get("link", {}).items()):
                 continue
             pid, eid = proof["player_id"], proof["event_id"]
             if "forecast" in row and any((row.get("identity") or {}).get(k) != proof[k] for k in ("player_id","event_id")):
                 continue
             if sport == "cod" and not titles.get(eid):
                 continue
-            card = research.card(prior_games(pid), sport, pid, o["stat"], o["line"], o["scope"],
-                                 positions=maps, before=o["start"], known_by=as_of, game_limit=120,
-                                 context_filter={"title_id": titles[eid]} if sport == "cod" else None)
+            if extra:
+                card = {"games":cod_extra.card(o,proof,prior_games,titles[eid],as_of,scores)}
+            else:
+                card = research.card(prior_games(pid), sport, pid, o["stat"], o["line"], o["scope"],
+                                     positions=maps, before=o["start"], known_by=as_of, game_limit=120,
+                                     context_filter={"title_id": titles[eid]} if sport == "cod" else None)
             if sport == "cod":
                 mix = [m for m in map_mix(eid) if m["position"] in maps]
                 if mix:
                     from .cod_maps import player_mix
-                    mix = player_mix(mix, prior_games(pid), o["stat"], titles[eid], eid, as_of)
+                    if not extra:
+                        mix = player_mix(mix, prior_games(pid), o["stat"], titles[eid], eid, as_of)
                     size = len(json.dumps(mix).encode()) + 30
                     if size <= room:
                         row["map_mix"] = mix
@@ -110,8 +167,18 @@ def attach(directory, sport, rows, as_of, room, seconds):
             point = history_point.estimate(((g[0],g[1],g[3]) for g in games), eid, before=as_of)
             if point:
                 record["point"] = point
-            needed = len(json.dumps(record, ensure_ascii=True, allow_nan=False).encode()) + 40
+            if extra and o["stat"]=="combo_kills":
+                record["player_id"]=o["player_id"]
+                record["participants"]=[pid, proof["partner"]]
+            if shift:
+                record["schedule_difference"] = proof["source_start"]
+            needed = len(json.dumps(record, ensure_ascii=True, allow_nan=False).encode()) + (140 if shift else 40)
             if needed <= room:
+                if shift and identity.instant(proof["source_start"]) < identity.instant(o["start"]):
+                    row["source_lock"] = proof["source_start"]
+                    q = row["quote"]
+                    if identity.instant(q["expires_at"]) > identity.instant(row["source_lock"]):
+                        q["expires_at"] = row["source_lock"]
                 row["research_log"] = record
                 room -= needed
                 attached += 1

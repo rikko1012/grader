@@ -57,7 +57,7 @@ def batch(sport,day,root,max_details=4,client=None):
         url=f'https://api-web.nhle.com/v1/club-schedule-season/{abbr}/{year}'
     elif sport=='mlb':url=f'https://statsapi.mlb.com/api/v1/schedule?sportId=1&teamId={tid}&startDate={cutoff}&endDate={day}'
     else:raise ValueError('unsupported priority sport')
-    client=client or collect.Client(max_details+1)
+    client=client or collect.Client(max_details+1+(sport=="nhl"))
     todo=targets(json.loads(client.get(url)),sport,tid,cutoff)
     report=collect.collect(sport,day,root,max_details,client,target_list=todo,cursor_name=f'priority-{tid}-{year or day.year}')
     # Round-robin even while a team has more pages, so one team cannot starve others.

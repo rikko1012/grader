@@ -369,10 +369,13 @@ def run(root, *, now=None, env=None, max_offers=MAX_OFFERS, max_settle=MAX_SETTL
                 except Exception as exc:                # noqa: BLE001
                     fail(cap, "entities", exc, sport)
                     continue
+                swaps = {}
                 if sport == "cod":
+                    from . import cod_slots
                     from .cod_maps import supplement
                     try:
                         players = supplement(root / sport, events, players, offers, at_iso)
+                        swaps = cod_slots.paired(offers, events, players, at_iso)
                     except Exception as exc:
                         fail(cap, "supplement", exc, sport)
                 by_event = {e.get("id"): e for e in events}
@@ -400,12 +403,12 @@ def run(root, *, now=None, env=None, max_offers=MAX_OFFERS, max_settle=MAX_SETTL
                             continue
                         # Same unsupported distributions/exposures as the frozen model.
                         # Keep view-only offers on the board without consuming forecast slots.
-                        if sport in ("cfb", "nhl") and offer.get("platform") in ("underdog", "prizepicks") and (
+                        if (sport == "cod" and offer.get("stat") in ("kd_ratio","combo_kills")) or (sport in ("cfb", "nhl") and offer.get("platform") in ("underdog", "prizepicks") and (
                             offer.get("scope") != "full_game" or
                             offer.get("stat") not in forecast.MARKETS[sport] or
                             forecast.exposure_field(sport, offer["stat"])[0] in (
                                 "distribution_unsupported", "missing_exposure")
-                        ):
+                        )):
                             cap["unmodelled_market_period"] += 1
                             by_sport[(sport, "unmodelled_market_period")] += 1
                             continue
@@ -418,7 +421,8 @@ def run(root, *, now=None, env=None, max_offers=MAX_OFFERS, max_settle=MAX_SETTL
                             cap["recent_capture"] += 1
                             by_sport[(sport, "recent_capture")] += 1
                             continue
-                        proof = identity.resolve(offer, events, players, now=at_iso, memo=proofs)
+                        proof = (swaps.get(cod_slots.person(offer)) if sport=="cod" else None)
+                        proof = proof or identity.resolve(offer, events, players, now=at_iso, memo=proofs)
                         if not proof.get("resolved"):
                             cap[f"identity:{proof.get('reason')}"] += 1
                             by_sport[(sport, f"identity:{proof.get('reason')}")] += 1

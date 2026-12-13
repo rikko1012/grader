@@ -75,7 +75,7 @@ def waiting_for_teams(sport, raw, mid):
 
 def batch(sport,day,root,max_details=4,client=None):
     client=client or Client(max_details+1);directory=Path(root)/sport/'upcoming'
-    url='https://breakingpoint.gg/matches' if sport=='cod' else 'https://www.vlr.gg/matches'
+    url='https://breakingpoint.gg/matches' if sport=='cod' else 'https://www.vlr.gg/matches/?all=1'
     unresolved=set()
     todo=targets(sport,client.get(url),unresolved=unresolved)
     if len(todo)>500:raise ValueError('upcoming index exceeds bounded catalog')
@@ -89,14 +89,17 @@ def batch(sport,day,root,max_details=4,client=None):
         if (directory/(mid+'.json')).exists():
             save(directory/(mid+'.json'),{'pending_teams':True,'observed_at':at})
     ordered=sorted(eligible,key=lambda mid:(directory/(mid+'.json')).stat().st_mtime if (directory/(mid+'.json')).exists() else 0)
+    details=max_details
     if sport=="cod" and max_details>=2:
-        # The nearest scheduled match can gain a roster or veto at short notice.
-        # Reserve one fetch, leaving the other slots on oldest-first rotation.
-        if eligible:
-            ordered.remove(eligible[0])
-            ordered.insert(0,eligible[0])
+        # Verify both near-term slots together. Keep at least one rotating detail,
+        # and reserve one existing request for the official series results.
+        if max_details>=4:
+            details-=1
+        top=eligible[:min(2,details-1)]
+        ordered=top+[k for k in ordered if k not in top]
+    tournament=None
     fetched=0;errors=[];pending=sorted(unresolved)
-    for mid in ordered[:max_details]:
+    for mid in ordered[:details]:
         try:
             raw=client.get(todo[mid])
         except HTTPError as exc:
@@ -127,9 +130,24 @@ def batch(sport,day,root,max_details=4,client=None):
             continue
         facts.append(directory.parent,sport,'event',event['id'],event,seen)
         facts.append(directory.parent,sport,'roster',event['id'],players,seen)
-        save(directory/(mid+'.json'),{'event':event,'players':players});fetched+=1
+        if sport=='cod' and not tournament:
+            tournament=(event.get('context') or {}).get('tournament_id')
+        detail={'event':event,'players':players}
+        if sport=='valorant':
+            from .vlr_priority import related
+            detail['related']=related(raw,mid)
+        save(directory/(mid+'.json'),detail);fetched+=1
+    if tournament and details<max_details:
+        from .cod_extra import refresh
+        try:
+            refresh(directory.parent,tournament,client)
+        except HTTPError as exc:
+            if getattr(exc.response,'status_code',None) not in (404,410):raise
+            errors.append({'event':str(tournament),'reason':'series_index_unavailable'})
+        except (ValueError,KeyError,TypeError):
+            errors.append({'event':str(tournament),'reason':'series_index_invalid'})
     return {'sport':sport,'events':len(todo),'fetched':fetched,'errors':errors,'pending_teams':pending,
-            'checked_at':datetime.now(timezone.utc).isoformat(),'cycle_complete':len(eligible)<=max_details}
+            'checked_at':datetime.now(timezone.utc).isoformat(),'cycle_complete':len(eligible)<=details}
 
 
 def load(directory,now):

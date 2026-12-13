@@ -33,6 +33,8 @@ def period(sport,label,duration):
     """Never use all-series results to score a Maps 1–2 or Map 1 line."""
     if sport not in ('valorant','cod'):
         return (PP_MARKETS[sport].get(label),'full_game') if duration=='Full' else (None,None)
+    if sport=="cod" and (label,duration) in (("MAP 3 K/D","MAP 3"),("Series K/D","Full")):
+        return "kd_ratio","map3" if duration=="MAP 3" else "series"
     # Source variants must state scope; generic full-series kills are not Maps 1–2.
     match=re.fullmatch(r'(?:MAPS?|Maps?) (\d)(?:-(\d))? (Kills|Assists|Deaths|Damage|Headshots)',label)
     if match:
@@ -69,10 +71,13 @@ def prizepicks(body,sport,observed_at):
         player=item('new_player');game=item('game');duration=item('duration').get('name')
         if str(ref('league').get('id'))!=str(PP_LEAGUES[sport]) or str(player.get('league_id'))!=str(PP_LEAGUES[sport]):skip('league_mismatch');continue
         stat,scope=period(sport,a.get('stat_type',''),duration)
+        combo=(sport=='cod' and player.get('combo') is True and a.get('stat_type')=='MAPS 1-2 Kills (Combo)'
+               and duration=='MAPS 1-2' and len(str(player.get('display_name') or player.get('name') or '').split(' + '))==2)
+        if combo:stat,scope='combo_kills','maps1_2'
         if not stat:skip('unsupported_market_period');continue
         start=utc(a.get('start_time') or game.get('start_time'));line=number(a.get('line_score'))
         if not start or start<=now or line is None:skip('invalid_or_started');continue
-        if a.get('status')!='pre_game' or a.get('is_live') or a.get('in_game') or a.get('is_promo') or a.get('flash_sale_line_score') is not None or player.get('combo'):
+        if a.get('status')!='pre_game' or a.get('is_live') or a.get('in_game') or a.get('is_promo') or a.get('flash_sale_line_score') is not None or (player.get('combo') and not combo):
             skip('not_standard_pregame');continue
         variant=a.get('odds_type')
         if variant!='standard':skip('alternate_line');continue

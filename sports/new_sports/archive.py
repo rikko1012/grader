@@ -25,7 +25,16 @@ def batch(sport,day,root,max_details=4,client=None):
         page=int(state.get('page',1))
         if not 1<=page<=2000:raise ValueError('archive page limit reached; inspect source pagination')
         todo=collect.targets(sport,day,client,page=page)
-        report=collect.collect(sport,day,root,max_details,client,target_list=todo,cursor_name=f'archive-{page}')
+        from .vlr_priority import missing
+        priority=missing(path.parent,min(2,max_details-1))
+        extra=None
+        if priority:
+            extra=collect.collect(sport,day,root,len(priority),client,target_list=priority,cursor_name='vlr-related')
+        report=collect.collect(sport,day,root,max_details-len(priority),client,target_list=todo,cursor_name=f'archive-{page}')
+        if extra:
+            report['related_details']=extra['fetched']
+            report['new_rows']+=extra['new_rows']
+            report['errors'].extend(extra['errors'])
         complete=report['cycle_complete']
         newest=report.get('newest_start')
         boundary=bool(complete and newest and datetime.fromisoformat(newest).date()<cutoff)

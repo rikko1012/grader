@@ -81,7 +81,12 @@ def _resolve(offer, events, players, now, max_age_s, start_tolerance_s):
     # proves the opponent side by an exact alias when the provider abbreviation differs from the source's (IND vs IU).
     # College only (ESPN abbreviations differ from the books'; pro leagues keep the abbreviation proof), and never when the
     # book's opponent abbreviation is an exact alias of some OTHER team on the loaded slate (a contradiction refuses).
-    opponent_name=key(offer.get('opponent_name')) if sport in ('cbb','cfb') else ''
+    # For Valorant, require BOTH full names from the same Underdog game and VLR
+    # event, with no conflict between a book tag and another team on the slate.
+    vlr_names = (sport=='valorant' and offer.get('platform')=='underdog'
+                 and bool(key(offer.get('team_name'))) and bool(key(offer.get('opponent_name')))
+                 and key(offer.get('team_name')) != key(offer.get('opponent_name')))
+    opponent_name=key(offer.get('opponent_name')) if sport in ('cbb','cfb') or vlr_names else ''
     abbr_owner={}
     if opponent_name:
         for e in events:
@@ -119,6 +124,16 @@ def _resolve(offer, events, players, now, max_age_s, start_tolerance_s):
                 if len(pair)!=2:continue
                 named=bool(opponent_name) and e.get('source')=='espn' and opponent_name in sets[other] and not any(
                     abbr_owner.get(v,set())-{str(teams[other].get('id'))} for v in pair-own-sets[index])
+                if vlr_names and e.get('source')=='vlr':
+                    tags = [(key(offer.get('team')),index),(opponent,other)]
+                    full = [(key(offer.get('team_name')),index),(opponent_name,other)]
+                    if any(abbr_owner.get(v,set())-{str(teams[i]['id'])} for v,i in tags):
+                        continue
+                    named=(pair=={v for v,_ in tags}
+                           and all(v==key((teams[i].get('aliases') or [''])[0]) and
+                                   abbr_owner.get(v)=={str(teams[i]['id'])} for v,i in full))
+                    if not named and any(v not in sets[i] for v,i in tags):
+                        continue
                 if not named and (
                         not all(v==key(offer.get('team')) or any(v in s for s in sets) for v in pair) or not pair&sets[other]):continue
             elif not opponent or opponent not in sets[other]:continue
@@ -141,7 +156,7 @@ def _resolve(offer, events, players, now, max_age_s, start_tolerance_s):
     evidence = {}
     if p.get('roster_basis'):
         evidence['roster_basis']=p['roster_basis']
-    if sport=='cod' and abs((start-instant(e['start'])).total_seconds())>900:
+    if sport=='cod' and start_tolerance_s==900 and abs((start-instant(e['start'])).total_seconds())>900:
         if start<instant(e['start']):
             evidence['draft']=e['context']['draft']
         evidence['delayed_slot'] = [offer['team'], offer['opponent'], e['id'], offer['start'], e['start']]

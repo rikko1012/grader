@@ -174,6 +174,29 @@ def _default_root():
 
 # ---------------------------------------------------------------- inputs
 
+def _confirmed_empty(path, board, built, sport, now):
+    """Do not label a scheduled empty-board pause an outage. Never extend a quote."""
+    from . import capture_health
+    if (board.get('offers') != [] or type(board.get('received')) is not int
+            or board['received'] != 0 or not (0 <= (now-built).total_seconds() <= capture_health.EMPTY_LIMIT_S)):
+        return False
+    try:
+        from .quotes import empty_backoff_on
+        if not empty_backoff_on():
+            return False
+        with (path.parent/'quote-status.json').open('rb') as f:
+            status=json.loads(f.read(capture_health.MAX_BYTES+1))
+        checked=status['checked_at']
+        return (status.get('sport')==sport and status.get('platform')=='prizepicks'
+                and status.get('status')=='captured'
+                and type(status.get('offers')) is int and status['offers']==0
+                and type(status.get('received')) is int and status['received']==0
+                and _num(checked) and abs(checked-built.timestamp())<=45
+                and 0 <= now.timestamp()-checked <= capture_health.EMPTY_LIMIT_S)
+    except (OSError,ValueError,TypeError,AttributeError,KeyError):
+        return False
+
+
 def read_offers(root, sport, now, counts, feeds):
     """Current offers of one sport: each snapshot file under OFFER_FILE_MAX_BYTES, of this sport, built at most
     QUOTE_MAX_AGE_S ago. A bad or stale file is a feed state, never an empty board in disguise."""
@@ -199,7 +222,10 @@ def read_offers(root, sport, now, counts, feeds):
             counts["offers_unreadable"] = counts.get("offers_unreadable", 0) + 1
             continue
         age = (now - built).total_seconds()
-        feeds[platform] = {"state": "ok" if 0 <= age <= QUOTE_MAX_AGE_S else "stale", "at": _iso(built)}
+        recent = 0 <= age <= QUOTE_MAX_AGE_S
+        if not recent and platform == "prizepicks" and not offers:
+            recent = _confirmed_empty(path,board,built,sport,now)
+        feeds[platform] = {"state": "ok" if recent else "stale", "at": _iso(built)}
         if feeds[platform]["state"] != "ok":
             counts["offers_stale"] = counts.get("offers_stale", 0) + len(offers)
             continue

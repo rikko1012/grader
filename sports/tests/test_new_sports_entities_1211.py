@@ -79,7 +79,7 @@ def test_bad_upcoming_match_cannot_starve_other_rosters(tmp_path):
         'state':{'data':[{'id':358261,'status':'upcoming'},{'id':358257,'status':'upcoming'}]}}]}}})
     class Client:
         def get(self,url):
-            if url.endswith('/matches'):return index
+            if url in ('https://breakingpoint.gg/matches', 'https://www.vlr.gg/matches/?all=1'):return index
             return page(bad if url.endswith('/358261') else good)
     first=esports_discover.batch('cod',date(2026,12,11),tmp_path,max_details=1,client=Client())
     assert first['errors']==[{'event':'358261','reason':'invalid_event_or_roster'}]
@@ -151,7 +151,7 @@ def test_placeholder_is_revisited_and_never_graded(tmp_path, sport):
     class Client:
         detail = placeholder
         def get(self, url):
-            return index if url.endswith('/matches') else self.detail
+            return index if url in ('https://breakingpoint.gg/matches', 'https://www.vlr.gg/matches/?all=1') else self.detail
 
     client = Client()
     def collect():
@@ -184,7 +184,7 @@ def test_detail_missing_rotates_but_throttle_stops_batch(tmp_path):
     class Client:
         status=404
         def get(self,url):
-            if url.endswith('/matches'):
+            if url in ('https://breakingpoint.gg/matches', 'https://www.vlr.gg/matches/?all=1'):
                 return ('<a class="match-item" href="/11/a">'+
                         '<div class="match-item-vs-team-name">TBD</div>'*2+
                         '</a><a class="match-item" href="/12/b"></a><a class="match-item" href="/795965/c"></a>')

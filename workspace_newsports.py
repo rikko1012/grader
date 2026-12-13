@@ -85,6 +85,8 @@ def _num(v):
 
 def period_label(scope):
     """full_game -> Full game; map1 -> Map 1; maps1_2 -> Maps 1-2 (the esports scopes the other esports show)."""
+    if scope == "series":
+        return "Full series"
     if scope in FULL:
         return FULL[scope]
     m = re.fullmatch(r"map(\d)", str(scope or ""))
@@ -449,6 +451,16 @@ def line_doc(srv, sport, book, rid):
     if "forecast" not in row:
         games = _past_games(row, sport)
         context = [{"label": "History period", "value": period_label(row["offer"]["scope"]), "group": "Game log"}]
+        if games and sport == "cod":
+            if row["research_log"].get("schedule_difference"):
+                context.append({"label": "Start times differ", "value": "The earlier of both listed times is used for lock.", "group": "Game log"})
+            metric = row["offer"]["stat"]
+            if metric=="combo_kills":
+                context.append({"label": "Combined kills", "value": "Both teammates played Maps 1 and 2 together.", "group": "Game log"})
+            if metric=="kd_ratio":
+                context.append({"label": "K/D", "value": "Total kills divided by total deaths over the selected period.", "group": "Game log"})
+        if games and sport == "valorant" and row["research_log"].get("schedule_difference"):
+            context.append({"label": "Start times differ", "value": "VLR and Underdog list different times. Player history only.", "group": "Game log"})
         if games:
             context.append({"label": "Verified results", "value": len(games), "group": "Game log"})
         if r["player"]["role"]:
