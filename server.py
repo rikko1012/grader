@@ -2883,6 +2883,12 @@ def learning_cycle_once():
             if not admission["allowed"]:
                 return False                         # retry next cycle; never kill an active worker
             learning._cycle_safe()
+            if not learning.STATE.get("last_error") and learning.DB_PATH.is_file():
+                try:
+                    from forecast_feedback import cs2_cache
+                    learning.STATE["quality"] = cs2_cache.capture(learning.DB_PATH)
+                except Exception as exc:
+                    learning.STATE["quality"] = {"state": "error", "reason": type(exc).__name__}
             return True
         finally:
             _learning_os_unlock(fh)
