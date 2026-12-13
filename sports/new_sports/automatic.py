@@ -138,6 +138,8 @@ def tick(root, *, now=None, collector=collect, archive_collector=None, entity_co
                 day-=timedelta(days=1)
                 if day<today-timedelta(days=365):day=today-timedelta(days=2)
             interval=300 if not complete or kind in ('backfill','archive') else 900 if kind in ('recent','entities') else 1800
+            if kind=='entities' and report.get('needs_calendar_followup'):
+                interval=300  # use the normal incomplete cadence until new fixture dates have been seen
             if kind=='archive' and report.get('year_cycle_complete'):interval=86400
             if kind=='splits':interval=1800 if complete else 30
             if kind=='late_boxes':interval=300 if report.get('errors') else 60
