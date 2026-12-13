@@ -175,7 +175,8 @@ def test_the_stamps_file_shows_each_phase_even_when_the_run_is_killed(monkeypatc
         fwd.run(["nba", "nfl"], log=lambda *x: None)
     st = fwd.league_stamps()
     assert st["_run"]["complete"] is False
-    assert set(st["_run"]["steps_s"]) == {"setup", "nba", "nfl", "counts"}     # how far it got, and the seconds
+    assert set(st["_run"]["steps_s"]) == {"setup", "nba", "nfl"}     # how far it got, and the seconds (fwd-tail-1212:
+    # the snapshot now runs before the shadow counts, so a kill in it comes right after the leagues)
     assert "ran_s" in st["nba"] and "ran_s" in st["nfl"]
     monkeypatch.setattr(pipeline, "write_snapshot", lambda **k: {})
     fwd.run(["nba", "nfl"], log=lambda *x: None)
