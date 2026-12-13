@@ -366,6 +366,45 @@ def test_lol_keeps_its_layouts_and_adds_rows(ctx, env):
     assert not p.errors
 
 
+def test_lol_cold_rows_wait_for_the_same_offer_before_research_and_tray(ctx, env):
+    # The native rows and the workspace evidence are separate requests.
+    # Make the workspace response last, independently of machine speed.
+    delayed = []
+    ctx.route("**/api/upgrade/board?sport=lol*", lambda route: delayed.append(route))
+    p = lol_board(ctx, env)
+    row = p.locator(".u-lol").first
+    assert len(delayed) == 1
+    key = row.get_attribute("data-k")
+    try:
+        assert row.locator(".u-res-btn:enabled, .u-add:enabled").count() == 0
+        assert "Loading" in row.locator(".u-act").inner_text()
+    finally:
+        delayed[0].continue_()
+    row.locator(".u-res-btn:enabled").click(timeout=8000)
+    assert row.get_attribute("data-k") == key
+    assert row.locator(".u-add").is_enabled()
+    p.wait_for_selector("#u-drawer[open] .u-tiles", timeout=5000)
+    assert not p.errors
+
+
+def test_lol_moved_workspace_line_keeps_native_card_but_offers_no_wrong_action(ctx, env):
+    def moved(route):
+        response = route.fetch()
+        data = response.json()
+        for record in data["records"]:
+            record["offer"]["line"] += 1
+        route.fulfill(status=200, json=data)
+
+    ctx.route("**/api/upgrade/board?sport=lol*", moved)
+    p = lol_board(ctx, env)
+    row = p.locator(".u-lol").first
+    row.get_by_text("Open player card", exact=True).wait_for(timeout=5000)
+    assert row.locator(".u-add, .u-res-btn").count() == 0
+    row.locator(".u-who").click()
+    p.wait_for_selector("#modal.open", timeout=5000)
+    assert not p.errors
+
+
 def test_lol_row_opens_its_card_and_research_opens_the_drawer(ctx, env):
     p = lol_board(ctx, env)
     r = p.locator(".u-lol").first

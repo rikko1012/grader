@@ -1640,12 +1640,20 @@
     results: false,
     rowsOn() { try { return localStorage.getItem("scout.upgrade.lol.rows") !== "0"; } catch (e) { return true; } },
     setRows(on) { try { localStorage.setItem("scout.upgrade.lol.rows", on ? "1" : "0"); } catch (e) { /* this visit only */ } lolAfterRender(); },
-    rec(x) { return R.boards.lol.recs.get(offerKey(x.platform, x.key)) || null; }
+    rec(x) {
+      const b = R.boards.lol, r = b.recs.get(offerKey(x.platform, x.key));
+      // A native row and its research record arrive separately. An offer ID
+      // can survive a line move, but a member action cannot cross the move.
+      if (b.error || !r || x.line == null || r.offer.line == null || Number(r.offer.line) !== Number(x.line)) return null;
+      return r;
+    }
   };
   const lolGrade = (x) => (x.pick_offered && x.grade ? x.grade : "");
   function lolRow(x, sub, alts) {
     const rec = LOL.rec(x), side = x.pick_side === "Over" ? "over" : x.pick_side === "Under" ? "under" : null;
     const p = side === "under" ? x.p_under : x.p_over, letter = lolGrade(x), lean = /^Lean/.test(letter) || !letter;
+    const actions = rec ? researchBtn() + trayBtn(rec)
+      : `<span class="u-dim">${R.boards.lol.busy ? "Loading details..." : "Open player card"}</span>`;
     const pick = x.one_sided ? `<span class="u-dim" title="${esc(x.stake_reason || "")}">${esc(x.one_sided)}</span>`           /* os-1: never graded */
       : !x.pick_offered ? `<span class="u-dim">${esc(x.pick_side || "No pick")}${x.pick_side ? " not offered" : ""}</span>` : `${lean ? "Lean " : ""}${esc(x.pick_side)} <b>${pct(p)}</b>`;
     return `<div class="u-row u-lol${sub ? " u-sub" : ""}" data-k="${esc(x.key)}" tabindex="0" role="button" aria-label="${esc(x.player + " " + x.stat_name + " " + x.scope + " " + x.platform_label + " " + x.line)}">
@@ -1654,7 +1662,7 @@
       <div class="u-mkt">${esc(x.stat_name)}<small>${esc(x.scope)} · ${esc(x.platform_label)}${x.line_type !== "Standard" ? " · " + esc(x.line_type) : ""}</small></div>
       <div class="u-num"><span class="u-k">Line</span><b>${esc(x.line)}</b></div><div class="u-num"><span class="u-k">Proj</span>${x.projection == null ? "--" : Number(x.projection).toFixed(1)}</div>
       <div class="u-pick-c">${pick}</div>${hitsHtml(rec, side)}${booksCell(rec)}<div class="u-stake">${x.one_sided ? esc(x.one_sided) : `${esc(letter || "--")} · ${x.units == null ? "--" : esc(x.units) + "U"}`}</div>
-      <div class="u-act">${researchBtn()}${trayBtn(rec)}${typeof ctBtnHtml === "function" ? ctBtnHtml(x) : ""}</div></div>`;
+      <div class="u-act">${actions}${typeof ctBtnHtml === "function" ? ctBtnHtml(x) : ""}</div></div>`;
   }
   function lolRows() {
     const shown = rows().slice(0, visibleLimit), groups = new Map();
@@ -1665,10 +1673,24 @@
       return lolRow(g[0], false, more ? altButton(k, id, more, open) : "") + (more ? `<div class="u-alts" id="${id}"${open ? "" : " hidden"}>${g.slice(1).map((x) => lolRow(x, true)).join("")}</div>` : "");
     }).join("")}</div>`;
   }
-  const lolAfterRender = guard(() => {
+  let pendingLol = null;
+  function requestLolRecords() {
+    loadBoard("lol");
+    const request = R.boards.lol.busy;
+    if (!request || pendingLol === request) return;
+    pendingLol = request;
+    request.then(guard(() => {
+      if (pendingLol !== request) return;
+      pendingLol = null;
+      // Refresh the latest native layout once, including after a filter
+      // change. A failed read must not schedule itself again on redraw.
+      lolAfterRender(true);
+    }));
+  }
+  const lolAfterRender = guard((fromRead = false) => {
     const app = $("app"), nav = app && app.querySelector(".workspace-nav #v");
     if (!app || !nav || typeof D === "undefined" || !D) return;
-    loadBoard("lol");                                             /* the page's next draw picks it up */
+    if (!fromRead) requestLolRecords();
     nav.querySelector("[data-u='lol-results']")?.remove();
     /* owner 2026-11-09: no member Results page - the LoL nav gets no Results button (any old one is removed above) */
     if (LOL.results) nav.querySelectorAll("button[data-v]").forEach((b) => { b.classList.remove("on"); b.setAttribute("aria-pressed", "false"); });
@@ -1848,8 +1870,8 @@
     }), true);
   }
   function startLol() {
-    loadBoard("lol").then(lolAfterRender);
-    lolAfterRender();
+    requestLolRecords();
+    lolAfterRender(true);
   }
   function hookSports() {
     recOfEl = (el) => SP.fromEl(el, SP.lg());
