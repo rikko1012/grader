@@ -135,7 +135,7 @@ function play(r, sports) {
     + `<small>${esc(r.event || '')}${r.start_utc ? ' · ' + esc(C.when(r.start_utc)) : ''}${sports > 1 ? ' · ' + esc(C.SPORTS[r.sport] || r.sport) : ''}</small>`;
 }
 function legOdds(r) {
-  if (typeof r.american !== 'number') return '<span class="ev-na">Payout not published</span>';
+  if (typeof r.american !== 'number') return '<span class="ev-na">Check entry price</span>';
   const m = typeof r.multiplier === 'number' && Math.abs(r.multiplier - 1) > 1e-9 ? `<small>${esc(r.multiplier)}x pick</small>` : '';
   return `<b>${odds(r.american)}</b><small>needs ${pct(r.be)}</small>${m}`;
 }
@@ -164,7 +164,7 @@ function generatedHtml() {
     return `<article class="ev-generated-card${gone?' is-expired':''}"><h4>Slip ${i+1}</h4>${state}<ol>${s.legs.map(l=>`<li><strong>${esc(l.player)}</strong><span>${esc(side(l.side))} ${esc(l.line)} ${esc(l.stat_label)}</span><small>${esc(C.SPORTS[l.sport]||l.sport)} · ${esc(l.period_label)} · ${esc(l.event_label)}</small>${C.legWithheld&&C.legWithheld(l)?'':`<small>Grader ${pct(l.shown_p)} at generation</small>`}</li>`).join('')}</ol><footer><button data-ev="copy-generated" data-id="${i}"${off}>Recheck & copy</button>${C.bookLinks?`<button data-ev="open-generated" data-id="${i}"${off}>Open in ${esc(app)}</button>`:''}</footer></article>`;
   };
   const fresh=dead?`<p class="ev-gen-state is-expired">${dead===b.slips.length?(b.slips.length===1?'This slip has':'Every slip here has'):dead+' of '+b.slips.length+' slips here have'} book prices past their age limit. <button data-ev="generate"${generating||S.loading||!S.doc?' disabled':''}>Generate a fresh batch</button></p>`:'';
-  return `<section class="ev-generated" aria-label="Generated EV slips"><header><h3>${b.slips.length} generated EV ${b.slips.length===1?'slip':'slips'}</h3><p>${esc(app)} · ${esc(b.options.entryType)} · ${b.options.size} picks each · generated ${esc(C.when(b.created_at))}</p><p>${esc(b.note||'Each entry was rechecked against current offers.')} Generated slips stay here during this visit. Chances shown are Grader’s model chances at generation.</p>${fresh}</header><div class="ev-generated-grid">${b.slips.map(card).join('')}</div><p role="status">${esc(draftMessage)}</p></section>`;
+  return `<section class="ev-generated" aria-label="Generated EV slips"><header><h3>${b.slips.length} generated EV ${b.slips.length===1?'slip':'slips'}</h3><p>${esc(app)} · ${esc(b.options.entryType)} · ${b.options.size} picks each · generated ${esc(C.when(b.created_at))}</p><p>${esc(b.note||'Each entry was rechecked against current offers.')} The book comparison uses the base table. Check the actual entry payout in the app. Generated slips stay here during this visit. Chances shown are Grader’s model chances at generation.</p>${fresh}</header><div class="ev-generated-grid">${b.slips.map(card).join('')}</div><p role="status">${esc(draftMessage)}</p></section>`;
 }
 /* one client timer (never a request): redraw when the next generated slip's prices pass their limit */
 let expiryTimer = 0;
@@ -179,7 +179,7 @@ function rowHtml(r, sports) {
   return `<li class="ev-row"><div class="ev-cell ev-play" data-label="Play">${play(r, sports)}</div>`
     + `<div class="ev-cell" data-label="App leg">${legOdds(r)}</div>`
     + `<div class="ev-cell ev-hit" data-label="To hit"><b>${pct(r.p_market)}</b></div>`
-    + `<div class="ev-cell ev-ev${evClass(r.ev)}" data-label="Average return"><b>${evText(r.ev)}</b></div>`
+    + `<div class="ev-cell ev-ev${evClass(r.ev)}" data-label="Edge vs base"><b>${evText(r.ev)}</b></div>`
     + `<div class="ev-cell" data-label="Grader"><span>${pct(r.p_model)}</span></div>`
     + `<div class="ev-cell" data-label="Market"><button class="ev-books" data-ev="books" data-id="${esc(id)}" aria-expanded="${open}">${esc(r.books_label || (r.books + (r.books === 1 ? ' book' : ' books')))} ${open ? '▴' : '▾'}</button></div>`
     + `<div class="ev-cell ev-act">${addBtn(r)}</div>${open ? sourcesHtml(r) : ''}</li>`;
@@ -191,7 +191,7 @@ function modelRowHtml(r, sports) {
     /* owner audit 2026-11-06 (T5): an NBA / NFL research chance has not held up on settled results (NFL 65%+ won 55.9%), so a leg
        with no book price shows no return figure there; the server sends none either (workspace_ev.build) */
     + (MODEL_EV_HIDDEN.includes(r.sport) || typeof r.ev_model !== 'number' ? '<div class="ev-cell ev-ev"></div>'
-      : `<div class="ev-cell ev-ev${evClass(r.ev_model)}" data-label="Average return on Grader's chance"><b>${evText(r.ev_model)}</b></div>`)
+      : `<div class="ev-cell ev-ev${evClass(r.ev_model)}" data-label="Model edge vs base"><b>${evText(r.ev_model)}</b></div>`)
     + `<div class="ev-cell ev-act">${addBtn(r)}</div></li>`;
 }
 /* T3: every filter that differs from the defaults, as a chip above the list; the x removes that one filter */
@@ -317,7 +317,7 @@ function autoSlips(d) {
 function readyLeg(l, sports) {
   return `<li><strong>${esc(l.player)}</strong><span>${esc(side(l.side))} ${esc(l.line)} ${esc(l.stat_label || '')}${l.period_label ? ' · ' + esc(l.period_label) : ''}</span>`
     + `<small>${esc(l.event || '')}${l.start_utc ? ' · ' + esc(C.when(l.start_utc)) : ''}${sports > 1 ? ' · ' + esc(C.SPORTS[l.sport] || l.sport) : ''}</small>`
-    + `<small class="ev-ready-num">Books ${pct(l.p_market)} · <b class="${evClass(l.ev).trim()}">${evText(l.ev)}</b> per pick on this entry${l.books_label ? ' · ' + esc(l.books_label) : ''}</small></li>`;
+    + `<small class="ev-ready-num">Books ${pct(l.p_market)} · <b class="${evClass(l.ev).trim()}">${evText(l.ev)}</b> vs base table${l.books_label ? ' · ' + esc(l.books_label) : ''}</small></li>`;
 }
 function readyHtml(d) {
   if (!C.autoOn) return '';
@@ -493,17 +493,17 @@ function paintBox() {
     + generatorHtml()
     + (S.error ? `<p class="ev-banner ev-err" role="alert">${esc(S.error)} Showing the prices checked at ${esc(C.when(d.as_of))}. Use Refresh to try again.</p>` : '')   // bug #54
     + (S.notice ? `<p class="ev-banner" role="status">${esc(S.notice)}</p>` : '')
-    + (d.payout && d.payout.text ? `<p class="ev-banner">${esc(d.payout.text)}</p>` : '') + filtersHtml(d) + chipsHtml(d) + banner
+    + (d.payout && d.payout.text ? `<p class="ev-banner">Base table only. ${esc(d.payout.text)} Check the final payout in the app before using a slip.</p>` : '') + filtersHtml(d) + chipsHtml(d) + banner
     + generatedHtml()
     + `<section aria-label="Market priced legs"><div class="ev-quick"><button data-ev="evonly" aria-pressed="${S.f.evOnly}">Only picks that beat the entry</button>${S.f.evOnly ? '<span>Turn off to explore every priced line.</span>' : '<span>All priced lines, including those below break-even.</span>'}</div><h3>Market priced <small>${rows.length} of ${d.rows_total} legs${S.f.evOnly ? ' · only picks that beat the entry' : ''}</small></h3>`
     + (aged ? `<p class="ev-banner" role="status">${aged} ${aged === 1 ? 'leg is' : 'legs are'} hidden: ${aged === 1 ? 'its' : 'their'} book prices passed their age limit since the last check. Use Refresh for current prices.</p>` : '')
     + (rows.length && S.f.evOnly && !clientFiltered() ? (n => n ? `<p class="ev-banner ev-short-note">Not enough eligible legs for this entry: ${esc(n)}</p>` : '')(eligScope(d) ? eligShort(eligScope(d), d.n, 1, false, appName(d)) : shortNote(d)) : '')
-    + (rows.length ? `<ol class="ev-list"><li class="ev-head" aria-hidden="true"><span>Play</span><span>App leg</span><span>To hit · need ${pct(d.break_even)}</span><span>Average return</span><span>Grader</span><span>Market</span><span></span></li>${rows.slice(marketPage * PAGE_SIZE, (marketPage + 1) * PAGE_SIZE).map(r => rowHtml(r, sports)).join('')}</ol>${pager('market', marketPage, rows.length)}`
+    + (rows.length ? `<ol class="ev-list"><li class="ev-head" aria-hidden="true"><span>Play</span><span>App leg</span><span>To hit · need ${pct(d.break_even)}</span><span>Edge vs base</span><span>Grader</span><span>Market</span><span></span></li>${rows.slice(marketPage * PAGE_SIZE, (marketPage + 1) * PAGE_SIZE).map(r => rowHtml(r, sports)).join('')}</ol>${pager('market', marketPage, rows.length)}`
       : (x => x ? `<p class="ev-state" role="status">${x}</p>` : '')(emptyRows(d, live, aged)) || `<p class="ev-state">${d.rows_total ? (S.f.evOnly ? (clientFiltered() ? 'No leg beats the entry right now with these filters.' : 'No leg beats the entry right now.') : 'No priced leg matches these filters.') : d.params.min_books > 1 ? `No pick'em leg has ${d.params.min_books} independent books on its exact line right now.` : 'No pick\'em leg has a current book price right now.'}${S.f.evOnly && d.rows_total ? ' <button class="ev-link" data-ev="evonly">Show every priced leg</button>' : ''}</p>`)
     + `</section><section aria-label="Model only legs" class="ev-model"><h3>No book price <small>${model.length} legs · no book price to use on this exact line, ranked by Grader's chance</small></h3>`
-    + (model.length ? `<button class="ev-link" data-ev="model" aria-expanded="${S.showModel}">${S.showModel ? 'Hide' : 'Show'} legs with no book price</button>${S.showModel ? `<ol class="ev-list ev-list-model"><li class="ev-head" aria-hidden="true"><span>Play</span><span>App leg</span><span>Grader</span><span>Average return on Grader's chance</span><span></span></li>${model.slice(modelPage * PAGE_SIZE, (modelPage + 1) * PAGE_SIZE).map(r => modelRowHtml(r, sports)).join('')}</ol>${pager('model', modelPage, model.length)}` : ''}` : '<p class="ev-state">None right now.</p>')
+    + (model.length ? `<button class="ev-link" data-ev="model" aria-expanded="${S.showModel}">${S.showModel ? 'Hide' : 'Show'} legs with no book price</button>${S.showModel ? `<ol class="ev-list ev-list-model"><li class="ev-head" aria-hidden="true"><span>Play</span><span>App leg</span><span>Grader</span><span>Model edge vs base</span><span></span></li>${model.slice(modelPage * PAGE_SIZE, (modelPage + 1) * PAGE_SIZE).map(r => modelRowHtml(r, sports)).join('')}</ol>${pager('model', modelPage, model.length)}` : ''}` : '<p class="ev-state">None right now.</p>')
     + `</section><details class="ev-how"><summary>How this works</summary><p>To hit is the books' chance for this side at the app's exact line, with each book's cut taken out (the least favourable of three ways, so the chance is never flattered). A book counts only when it prices this exact line and settles a player who sits out the way the app does; nothing is moved over from another line. Exchange prices count only when buy and sell are within ${Math.round(d.options.max_spread * 100)}¢. Prices older than ${Math.round(d.options.freshness_s.sportsbook / 60)} minutes (exchanges ${Math.round(d.options.freshness_s.exchange / 60)}) are left out. Books that share one price feed count once, and by default a leg needs two independent books. Lower Fewest independent books to 1 to see legs that rest on a single book; they are marked 1 book.</p>`
-    + `<p>Average return is per pick on this entry: chance to hit ÷ chance needed − 1. Grader is Grader's own chance as the board shows it, beside the books' chance and never mixed into it.</p>`
+    + `<p>Edge vs base divides the fair chance by the base table break-even chance and subtracts one. This comparison assumes equal odds on independent picks. It cannot tell you what the finished entry will return. Modified picks, ties and shared games can change the payout. Check the price in the app. Grader shows its own estimate alongside the book prices.</p>`
     + `<p>Payouts: ${esc(d.app_label)} table from ${d.payout_source.source ? `<a href="${esc(d.payout_source.source)}" target="_blank" rel="noopener">its help center</a>` : 'its help center'}, read ${esc(d.payout_source.read_at || '')}. The app's own entry screen is final. Grader links to the app and never places an entry.</p></details>`;
 }
 function head() {

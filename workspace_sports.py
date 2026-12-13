@@ -535,7 +535,10 @@ def _side_prices(q, i):
     offered = bool((q.get("o") or [0, 0])[i])
     mult = (q.get("m") or [None, None])[i]
     dec = (q.get("d") or [None, None])[i]
-    out = {"offered": offered, "payout": dec if dec is not None else mult, "price": dec}
+    # An app can carry both its decimal quote and a separate entry modifier.
+    # Do not substitute one for the other when pricing the actual pick.
+    payout = mult if q.get("p") in ("underdog", "prizepicks") else (dec if dec is not None else mult)
+    out = {"offered": offered, "payout": payout, "price": dec}
     ask = _exchange_ask(q.get("k"), i)
     if offered and ask is not None:
         out["ask"] = ask                    # an exchange's own price to buy this side, 0-1 (owner 2026-11-12: every row shows its odds)

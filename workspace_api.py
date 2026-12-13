@@ -3271,7 +3271,9 @@ def _generate(srv, o, ev_doc=None, log=True):
         for slip in doc['slips']:
             slip.pop('ev', None)
             slip.pop('all_hit', None)
-            slip['why'] = "Positive-EV legs priced by the selected books; standard lines, different players and matches in each entry. Model chances remain separate."
+            slip["entry_ev"] = None
+            slip["price_basis"] = "base_reference"
+            slip["why"] = "The selected books price each leg above the base break-even. Check the final payout in the app."
             # C10 (2026-11-30): when the oldest book price behind this slip passes the age rule it was picked under
             from workspace_price_slips import ev_expiry
             exp = ev_expiry(slip['legs'], ev_doc)

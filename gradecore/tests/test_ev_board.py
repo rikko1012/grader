@@ -88,9 +88,11 @@ def test_break_even_from_the_verified_tables():
 
 
 def test_modifiers_and_non_standard_lines():
-    # Underdog standard with a 1.04x pick: the documented modifier rule (payouts.break_even with a multiplier)
-    be = ev_board.pickem_break_even("underdog", "standard", 2, 1.04)
-    assert be == pytest.approx(payouts.modifier_break_even(2, 1.04, base=3.5))
+    # A modified pick does not establish the return of the actual combination.
+    for mod in (None, 1.04, .55, True, "", "UNKNOWN", -1, float('inf'), float('nan')):
+        assert ev_board.pickem_break_even("underdog", "standard", 2, mod) is None
+    for mod in (1.01, True, False, "1", float("nan")):
+        assert ev_board.pickem_break_even("prizepicks", "power", 2, mod) is None
     assert ev_board.pickem_break_even("underdog", "standard", 2, 1.0) == pytest.approx(3.5 ** -0.5)     # 1.0 = no modifier
     assert ev_board.pickem_break_even("underdog", "flex", 3, 1.04) is None                            # flex published at 1.0x only
     assert ev_board.pickem_break_even("prizepicks", "power", 2, 0.9) is None                          # PrizePicks modifier: unpublished
@@ -185,3 +187,9 @@ def test_hidden_banner_words():
     assert ev_board.hidden_banner({}) is None
     assert ev_board.hidden_banner({"stale": 9, "one-sided": 3}) == "12 plays hidden: 9 with only old prices, 3 with only one side priced."
     assert ev_board.hidden_banner({"wide": 1}) == "1 play hidden: 1 with book margin too wide."
+
+
+def test_conditional_chance_requires_complete_no_push_evidence():
+    for left,right in [(True, 0), (-1., 2.), (0.,0.), (float("inf"),1.0), (0.7,0.7)]:
+        assert ev_board.no_push(left, right) is None
+    assert ev_board.no_push(.6,.3) == pytest.approx(2 / 3)

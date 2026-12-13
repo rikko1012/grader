@@ -25,6 +25,9 @@ def test_ev_slips_generate_and_recheck_existing_entry_rules(env,monkeypatch):
     monkeypatch.setattr(we,'shared',lambda *a:(200,json.dumps(ev_doc(env)).encode()))
     st,d=get(env,'ev-slips?app=prizepicks&entry=power&n=2&slips=1&sports=cs2')
     assert st==200 and d['version']=='ev-slips-1' and len(d['slips'])==1,d
+    generated = d["slips"][0]
+    assert generated["price_basis"] == "base_reference" and generated["entry_ev"] is None
+    assert "ev" not in generated and "all_hit" not in generated
     board=keys_on_board(env)
     legs=[leg_of(board[(l['book'],l['row_id'])],l['side']) for l in d['slips'][0]['legs']]
     st,c=post(env,'recheck',{'idem':idem(),'legs':legs,'entry_types':{'prizepicks':'power'}})

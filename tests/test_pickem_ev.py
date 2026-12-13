@@ -140,7 +140,10 @@ def test_audit_t5_nba_nfl_legs_with_no_book_price_carry_no_return_figure(fake):
 def test_underdog_modifier_and_exchange(fake):
     d = we.build(None, we.params({"app": "underdog"}, []), ALL)
     r = next(x for x in d["rows"] if x["side"] == "over")
-    assert r["be"] == pytest.approx(ev_board.pickem_break_even("underdog", "standard", 2, 1.04), abs=1e-4) and r["multiplier"] == 1.04
+    assert r["be"] is None and r["multiplier"] == 1.04
+    assert r["p_market"] and r["american"] is None and r["ev"] is None and r["ev_model"] is None
+    assert r["price_basis"] == "payout_required"
+    assert all(r["entry_ev"] is None for r in d["rows"])
     assert {s["kind"] for s in r["sources"]} == {"sportsbook", "exchange"}
     assert [x for x in d["rows"] if x["app"] != "underdog"] == []
     d2 = we.build(None, we.params({"app": "underdog", "entry": "flex", "n": "3"}, []), ALL)

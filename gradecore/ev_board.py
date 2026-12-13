@@ -3,9 +3,8 @@ collects the quotes and the saved chances; everything priced here goes through g
 
 Per pick'em leg (one app, one line, one side):
   break-even   the selected entry's per-leg break-even from the VERIFIED tables (gradecore/pickem_payouts.json via
-               payouts.pickem_config()). An Underdog pick with a payout modifier other than 1.0 on a standard entry uses
-               payouts.break_even(multiplier=...) (MODIFIER_RULE); a modifier on a flex entry, a PrizePicks pick with a
-               modifier, and any non-standard line are unavailable (None), never guessed.
+               payouts.pickem_config()). The base table is a research reference, never the selected slip's
+               verified return. An unknown Underdog payout or a modified pick does not identify an entry price.
   market fair  fair.fair_chance at the app's EXACT line (stale / one-sided / wide quotes dropped first; a book on another
                line, or one that settles the prop differently from the app, is dropped - gradecore.book_rules), over at
                least MIN_BOOKS_DEFAULT independent pricing families (owner 2026-11-12).
@@ -38,24 +37,32 @@ HIDDEN_WORDS = {
 }
 
 
-def pickem_break_even(app, entry, n, multiplier=None, line_type="standard", config=None):
-    """Per-leg break-even of one pick on the selected entry, or None (unavailable)."""
+_TABLE_ONLY = object()
+
+
+def pickem_break_even(app, entry, n, multiplier=_TABLE_ONLY, line_type="standard", config=None):
+    """Equal-probability table reference only. Omission asks for the reference
+    table. Explicit None is an absent pick field (normal on a PP standard line).
+    Never reverse-engineer a combination payout from one modifier.
+    """
     if line_type != "standard":
         return None
+    if multiplier is not _TABLE_ONLY:
+        if multiplier is None:
+            if app != "prizepicks":
+                return None
+        elif type(multiplier) not in (int, float) or multiplier != 1:
+            return None
     cfg = config if config is not None else payouts.pickem_config()
-    m = None if multiplier is None or abs(float(multiplier) - 1.0) < 1e-9 else float(multiplier)
-    if m is None:
-        return payouts.entry_break_even(app, entry, n, cfg)
-    if app != "underdog":
-        return None
-    return payouts.break_even(app, entry, n, multiplier=m, config=cfg)
+    return payouts.entry_break_even(app, entry, n, cfg)
 
 
 def no_push(p_side, p_other):
-    """A printed chance (push included) as the chance given no push; None when either side is missing."""
-    if not isinstance(p_side, (int, float)) or not isinstance(p_other, (int, float)) or p_side + p_other <= 0:
+    """Conditional on a decision. Permit rounding in otherwise complete sides."""
+    if not all(type(p) in (float, int) and 0 <= p <= 1 for p in (p_side, p_other)):
         return None
-    return float(p_side) / (float(p_side) + float(p_other))
+    total = p_side + p_other
+    return p_side / total if 0 < total <= 1.0001 else None
 
 
 def hidden_reason(res):

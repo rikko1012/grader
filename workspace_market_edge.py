@@ -181,8 +181,9 @@ def edges(srv, sport, recs, now):
 def _app_needs(app, mult, cfg):
     from gradecore import ev_board
     entry, n, _label = ENTRY[app]
-    m = None if not _num(mult) or abs(float(mult) - 1.0) < 1e-9 else float(mult)
-    return ev_board.pickem_break_even(app, entry, n, m, config=cfg)
+    # The verified standard 1.00x modifier is evidence. Missing and adjusted
+    # modifiers cannot identify this pick's entry break-even.
+    return ev_board.pickem_break_even(app, entry, n, mult, config=cfg)
 
 
 def _offers_of_record(r, cfg, limits, now):

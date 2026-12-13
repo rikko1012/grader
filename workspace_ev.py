@@ -271,7 +271,7 @@ def _legs(srv):
                 bk = ()                            # book rows of another period never price this line
             for side in ("over", "under"):
                 so = o.get(side) or {}
-                if so.get("offered") is False:
+                if so.get("offered") is not True:
                     continue
                 other = "under" if side == "over" else "over"
                 legs.append({"sport": sport, "app": app, "offer_id": o.get("offer_id"), "side": side, "line": float(o["line"]),
@@ -340,6 +340,8 @@ def build(srv, p, allowed, now=None):
     memo = {}
 
     def pbe(a, e, k, m):                            # one solve per (app, entry, size, multiplier) per build, not per leg
+        if m is not None and type(m) not in (float, int):
+            return None
         key = (a, e, k, m)
         if key not in memo:
             memo[key] = ev_board.pickem_break_even(a, e, k, m, config=cfg)
@@ -364,9 +366,10 @@ def build(srv, p, allowed, now=None):
         p_np = ev_board.no_push(leg["p_model"], leg["p_model_other"])
         base = {k: leg[k] for k in ("key", "sport", "app", "side", "line", "player", "team", "event", "start_utc", "stat_label",
                                    "period_label", "revision")}
-        base.update(app_label=APP_LABEL[app], multiplier=leg["multiplier"], be=None if be is None else round(be, 6),
+        base.update(entry_ev=None, price_basis="base_reference" if be is not None else "payout_required",
+                    app_label=APP_LABEL[app], multiplier=leg["multiplier"], be=None if be is None else round(be, 6),
                     american=None if be is None else round(payouts.american_of(be)),
-                    p_model=None if leg["p_model"] is None else round(float(leg["p_model"]), 4),
+                    p_model=None if type(leg["p_model"]) not in (int, float) or not 0 <= leg["p_model"] <= 1 else round(leg["p_model"], 4),
                     ev_model=None if p_np is None or be is None else round(fair.leg_ev(p_np, be), 4))
         if f is None:
             if base["p_model"] is not None:
