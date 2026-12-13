@@ -113,6 +113,9 @@ def admin_model(req):
     if rest == "nba8-evidence":
         from . import component_evidence
         return component_evidence.admin(req, config.DATA_DIR)
+    if rest == "period-evidence":
+        from .new_sports import period_evidence
+        return period_evidence.admin(req, config.DATA_DIR)
     if rest == "paired-evidence":
         from . import paired_evidence
         return paired_evidence.admin(req, config.DATA_DIR)

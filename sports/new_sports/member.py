@@ -1094,6 +1094,7 @@ def main(argv=None):
     if not snapshot_on():
         print(json.dumps({"job": VERSION, "status": "disabled"}))
         return 0
+    started = time.monotonic()
     report = run(a.root, sports=a.sport)
     if not a.sport:
         # Optional exact-period research follows the normal member publication.
@@ -1105,6 +1106,15 @@ def main(argv=None):
                 print(json.dumps({"period_research": result},sort_keys=True))
         except Exception as exc:
             print(json.dumps({"period_research":type(exc).__name__}))
+        # PG-09 pass is read-only on all normal stores and runs after both publications.
+        spare = 68 - (time.monotonic() - started)
+        if spare >= 3 and report["status"] == "ok":
+            try:
+                from . import period_trials
+                trial = period_trials.run(a.root or _default_root())
+                print(json.dumps({"pg09":trial},sort_keys=True))
+            except Exception as exc:
+                print(json.dumps({"pg09":type(exc).__name__}))
     print(json.dumps(report, sort_keys=True))
     return exit_code(report)
 
