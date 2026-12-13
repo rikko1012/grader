@@ -464,7 +464,12 @@
   }
   function soon() { if (!queued) queued = requestAnimationFrame(run); }
 
-  document.dispatchEvent(new CustomEvent('scout-v3-board-ready'));
+  document.addEventListener('scout-board-committed', function (e) {
+    var d = e.detail;
+    if (d && typeof d.sport === 'string' && (d.records === null || d.records instanceof Map))
+      V.acceptBoard(d.sport, d.records);
+  });
+  document.dispatchEvent(new CustomEvent('scout-board-subscribed'));
   V.onHub(function (hub) {
     var hook = function () {
       var rows = $('hub-rows'), sports = $('hub-sports'), count = $('hub-count');

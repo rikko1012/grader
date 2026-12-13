@@ -218,13 +218,7 @@
       } finally { clearTimeout(t); }
     }
   }
-  // Give every consumer the single validated board commit. A network response can
-  // be rejected, superseded, or retained through a 304. Only this map is displayed.
-  const publishBoard = guard((sport) => {
-    const b = R.boards[sport];
-    if (b) window.ScoutV3?.acceptBoard?.(sport, b.error || b.refreshFailed ? null : b.recs);
-  });
-  document.addEventListener('scout-v3-board-ready', () => Object.keys(R.boards).forEach(publishBoard));
+  document.addEventListener('scout-board-subscribed', () => Object.keys(R.boards).forEach(publishBoard));
   async function loadBoard(sport, force) {
     const b = R.boards[sport];
     if (b.busy) return b.busy;
@@ -280,12 +274,21 @@
         if (!b.at) b.at = Date.now() - BOARD_KEEP;
         if (b.error) b.etag = null;
       } finally {
-        publishBoard(sport);
         b.busy = null;
+        publishBoard(sport);
       }
       return b;
     })();
     return b.busy;
+  }
+  // Notify subscribers only after the page has accepted or rejected the response.
+  // No subscriber (including the main layout) can hold the board's request lock.
+  function publishBoard(sport) {
+    const b = R.boards[sport];
+    if (!b || typeof document === 'undefined' || typeof CustomEvent !== 'function') return;
+    document.dispatchEvent(new CustomEvent('scout-board-committed', {detail: {
+      sport, records: b.error || b.refreshFailed ? null : b.recs
+    }}));
   }
   async function loadHits() {                                     /* CS2 only: a board row carries L10, the shared pass adds L5 and L20 */
     if (Date.now() - R.hitsAt < (R.hitsComplete ? BOARD_KEEP : HITS_RETRY)) return;

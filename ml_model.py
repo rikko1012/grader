@@ -280,6 +280,7 @@ def _build_engine():
                 pass
     with _CTX_LOCK:
         if eng is not None:
+            _CTX.pop("cold", None)
             _CTX.update(engine=eng, built_at=_now(), source=src, builds=_CTX["builds"] + 1)
             _CACHE.clear()
         _CTX.update(building=False, error=err)
@@ -303,6 +304,40 @@ def _kick_build(now):
             return
         _CTX.update(building=True, last_try=now)
     threading.Thread(target=_build_engine, daemon=True, name="ml-model-context").start()
+
+
+_ticks = time.monotonic
+
+
+def _stored_context(skey):
+    # A cold match can have hundreds of identical callers. Do not open one
+    # SQLite connection per thread for the same request. Share at most one
+    # second of an exact-day result. Neither the cache nor the lock is used
+    # to generate live features, extend shelf life or wait for an engine.
+    import hltv_store
+    with _CTX_LOCK:
+        waves = _CTX.setdefault("cold", {})
+        hit = waves.get(skey)
+        if hit and _ticks() - hit[0] < 1:
+            flight = hit[1]
+            reader = False
+        else:
+            if len(waves) >= 512:
+                waves.pop(next(iter(waves)))
+            flight = [threading.Event(), None]
+            waves[skey] = (_ticks(), flight)
+            reader = True
+    if reader:
+        try:
+            flight[1] = hltv_store.load(skey)
+        finally:
+            flight[0].set()
+    elif not flight[0].wait(.040):
+        return None
+    stored = flight[1]
+    if stored is not None and time.time() - stored[0] <= hltv_store.MAX_AGE_DAYS * 86400:
+        return stored
+    return None
 
 
 def _ctx_answer(feats, source, day, computed_at):
@@ -352,7 +387,7 @@ def context(team_a_key, team_b_key, start, bo=None, lan=None, event=None, now=No
             if src == "live":
                 hltv_store.save(skey, ans)
             return ans
-        stored = hltv_store.load(skey)                           # exact day only (ordinal keys are never 'loosened')
+        stored = _stored_context(skey)                           # exact day only (ordinal keys are never 'loosened')
         if stored is not None and stored[1].get("feature_day") == day.isoformat():
             return dict(stored[1], source="stored")
         return {"available": False, "reason": "HLTV database unreachable and no stored copy" if _CTX["error"] else
