@@ -95,9 +95,30 @@ def test_two_fresh_books_needed_and_plain_reasons(board):
     assert rows["prizepicks|pr-p5"] == {"why": wme.WHY["type"]}             # goblin: no fixed per-pick payout
     assert "prizepicks|pr-p7" not in rows or "fav" not in rows["prizepicks|pr-p7"]
     assert "fanduel|fd-p1" not in rows                                      # a sportsbook's own row is never measured on itself
-    # an Underdog payout modifier moves the break-even (the verified table, ev_board.pickem_break_even)
+    # Real book quotes survive. The 1.04x modifier cannot recover a lineup payout.
     p6 = rows["underdog|un-p6"]["fav"]
-    assert p6["be"] == pytest.approx(payouts.break_even("underdog", "standard", 2, multiplier=1.04), abs=1e-4) and p6["be"] < UD_BE
+    assert p6["p"] > .5 and p6["n"] == 2
+    assert p6["be"] is None and p6["edge"] is None
+
+
+def test_decimal_prices_do_not_replace_underdog_modifiers():
+    from workspace_sports import _side_prices
+    cfg = payouts.pickem_config()
+    q = {"p": "underdog", "o": [1, 1], "m": [1.0, None], "d": [1.9, 1.81]}
+    a, b = _side_prices(q, 0), _side_prices(q, 1)
+    assert a == {"offered": True, "price": 1.9, "payout": 1.0}
+    assert b == {"offered": True, "price": 1.81, "payout": None}
+    assert wme._app_needs("underdog", a["payout"], cfg) == pytest.approx(UD_BE)
+    assert wme._app_needs("underdog", b["payout"], cfg) is None
+    assert _side_prices({**q, "p": "fanduel"}, 1)["payout"] == 1.81
+
+
+def test_standard_entry_reference_preserves_known_multiplier():
+    cfg = payouts.pickem_config()
+    assert wme._app_needs("underdog", 1.0, cfg) == pytest.approx(UD_BE)
+    for v in (None, 0, 1.04, True, "1.00", .9999999999999, float("nan"), {}, []):
+        assert wme._app_needs("underdog", v, cfg) is None
+    assert wme._app_needs("prizepicks", None, cfg) == pytest.approx(3**-.5)
 
 
 def test_min_books_and_freshness_are_the_ev_boards_own(board):
