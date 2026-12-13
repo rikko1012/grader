@@ -1,0 +1,45 @@
+"""Keep the GitHub collector and continuation on the same reviewed revision."""
+
+from pathlib import Path
+import re
+import subprocess
+
+import pytest
+
+
+ROOT = Path(__file__).resolve().parents[2]
+FLOWS = ("sport-history-backfill.yml", "history-delivery-continuation.yml")
+OLD = "535dbe33b8d2fe63aa3fe19db8966e5ae95348de"
+
+
+def test_isolated_collect_and_resume_use_one_reviewed_build():
+    revisions = []
+    for name in FLOWS:
+        text = (ROOT / ".github" / "workflows" / name).read_text(encoding="utf8")
+        (pin,) = re.findall(r"(?m)^ +ref: ([0-9a-f]{40}) *$", text)
+        revisions.append(pin)
+        assert pin != OLD
+        assert "sport-history-v1-" in text
+        assert "SPORTS_DATA_DIR=$RUNNER_TEMP/history-$SPORT" in text
+        assert "cancel-in-progress: false" in text
+        assert "python -m scripts.backfill_integrity" in text
+        assert "SPORT_HISTORY_COLLECTOR_TOKEN" in text
+    assert len(set(revisions)) == 1
+
+
+def test_pinned_collector_has_expected_capabilities():
+    text = (ROOT / ".github" / "workflows" / FLOWS[0]).read_text(encoding="utf8")
+    (pin,) = re.findall(r"(?m)^ +ref: ([0-9a-f]{40}) *$", text)
+    for name, needle in (
+        ("sports/new_sports/collect.py", "def mlb_completed("),
+        ("sports/new_sports/priority.py", "collect.mlb_completed("),
+        ("sports/expansion_challenger.py", "second_serve_opportunities"),
+        ("sports/expansion_history.py", "soccer_lineups.run("),
+        ("sports/soccer_lineups.py", "SCOUT_SOCCER_LINEUPS_1213"),
+    ):
+        # Shallow CI checkouts may not contain the pin. Keep the pin
+        # equality test independent of clone depth.
+        if subprocess.run(["git", "cat-file", "-e", pin], cwd=ROOT, capture_output=True).returncode != 0:
+            pytest.skip("collector history is not present in this checkout")
+        payload = subprocess.check_output(["git", "show", pin + ":" + name], cwd=ROOT)
+        assert needle.encode() in payload, name
