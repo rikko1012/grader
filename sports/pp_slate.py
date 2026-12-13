@@ -1,0 +1,205 @@
+"""One streamed PrizePicks slate, split by exact provider league before publication.
+
+Only the latest complete response is cached. It never extends a quote's age.
+Readers open one atomic, bounded snapshot and decode one league at a time.
+"""
+import json
+import os
+import time
+import zlib
+import zipfile
+from collections import defaultdict
+from contextlib import closing
+from datetime import datetime, timezone
+from pathlib import Path
+
+from . import jsonstream, net
+from .lines import PP_HEADERS, PP_URL
+
+FILE = "current-prizepicks.zip"
+MAX_WIRE = 96_000_000
+MAX_PART = 20_000_000
+MAX_CACHE = 16_000_000
+MAX_AGE = 225
+REFRESH = 120
+
+
+def enabled():
+    return os.getenv("SCOUT_PP_COMBINED","1") != "0"
+
+
+def leagues():
+    from .new_sports.offers import PP_LEAGUES
+    from .expansion_offers import PP_SOCCER_LEAGUES
+    return set(PP_LEAGUES.values()) | set(PP_SOCCER_LEAGUES) | {5}
+
+
+def location():
+    from .config import DATA_DIR
+    return DATA_DIR/"new_sports"/FILE
+
+
+def chunks(response):
+    size = 0
+    deadline = time.monotonic()+28
+    for block in response.iter_content(chunk_size=65536):
+        size += len(block)
+        if size > MAX_WIRE or time.monotonic()>deadline:
+            raise ValueError("over budget")
+        yield block
+
+
+class _Part:
+    def __init__(self):
+        self.enc = zlib.compressobj(2)
+        self.z = bytearray()
+        self.size = 0
+        self.count = 0
+
+    def add(self, kind, row):
+        b = (json.dumps([kind,row],separators=(",",":"),allow_nan=False)+"\n").encode()
+        self.size += len(b)
+        if self.size > MAX_PART:
+            raise ValueError("league size")
+        self.z.extend(self.enc.compress(b))
+        self.count += kind in ("data","over_under_lines")
+
+    def finish(self):
+        self.z.extend(self.enc.flush())
+        self.enc = None
+        return self.z
+
+
+def save_stream(path, blocks, at, wanted=None):
+    """Require complete pagination and references. A truncated 200 is never a clear."""
+    wanted = leagues() if wanted is None else wanted
+    parts = {str(i):_Part() for i in wanted}
+    seen, ids, refs, got = set(),set(),defaultdict(set),set()
+    meta = None
+    sent = 0
+    for k,array,r in jsonstream.members(blocks):
+        if not array or r is jsonstream.START:
+            if k in seen:
+                raise ValueError("duplicate field")
+            seen.add(k)
+            if k in ("data","included") and not array:
+                raise ValueError("bad array")
+            if k=="meta":
+                meta = r
+            if k=="links" and (not isinstance(r,dict) or r.get("next")):
+                raise ValueError("next page")
+            continue
+        if k=="data":
+            if "included" in seen:
+                raise ValueError("unexpected order")
+            sent += 1
+            rel = r["relationships"]
+            lid = str(rel["league"]["data"]["id"])
+            if not lid.isdigit():
+                raise ValueError("invalid league")
+            if lid not in parts:
+                continue
+            rid = str(r["id"])
+            if not rid or (lid,rid) in ids or not isinstance(r.get("attributes"),dict):
+                raise ValueError("duplicate or invalid offer")
+            ids.add((lid,rid))
+            for name in ("league","game","new_player","duration","stat_type","projection_type"):
+                item = (rel.get(name) or {}).get("data")
+                if item is None:
+                    if name in ("league","new_player","duration"):
+                        raise ValueError("incomplete proposal")
+                    continue
+                refs[(item["type"],str(item["id"]))].add(lid)
+            if len(ids)>45000 or len(refs)>24000:
+                raise ValueError("index size")
+            parts[lid].add(k,r)
+        elif k=="included":
+            ref = r["type"],str(r["id"])
+            if ref not in refs:
+                continue
+            if ref in got or not isinstance(r.get("attributes"),dict):
+                raise ValueError("invalid entity")
+            got.add(ref)
+            for lid in refs[ref]:
+                parts[lid].add(k,r)
+    if (not sent or not {"included","data","meta"} <= seen or not isinstance(meta,dict)
+            or meta.get("current_page") != 1 or meta.get("total_pages") != 1
+            or (meta.get("total_count") is not None and meta["total_count"]!=sent)
+            or not ids or refs.keys()!=got):
+        raise ValueError("incomplete response")
+    return _publish(path,parts,at,sent)
+
+
+def _publish(path,parts,at,sent):
+    allocated = 0
+    path = Path(path)
+    target = path.with_name("."+path.name+".tmp")
+    header = {"schema":1,"observed":at,"received":sent,"counts":{k:v.count for k,v in parts.items()}}
+    try:
+        # The quote collector's single-writer lease owns this fixed temporary file.
+        with zipfile.ZipFile(target,"w",compression=zipfile.ZIP_STORED) as z:
+            for lid,p in parts.items():
+                data = p.finish()
+                allocated += len(data)
+                if allocated>MAX_CACHE-10000:
+                    raise ValueError("oversize slate")
+                z.writestr(lid,data)
+            z.writestr("capture",json.dumps(header))
+        os.replace(target,path)
+    finally:
+        target.unlink(missing_ok=True)
+    return header
+
+
+def fetch(path):
+    from .expansion_sources import pp_consumer_read
+    def send():
+        with closing(net.get_stream(PP_URL, params={"per_page":1000,"single_stat":"true","game_mode":"pickem"},
+                                    headers=PP_HEADERS,timeout=20,tries=1)) as response:
+            return save_stream(path,chunks(response),time.time())
+    return pp_consumer_read("new_sports_slate",PP_URL,send,budget=[5.])
+
+
+class Current:
+    fields = ("data","included")
+    offers = "data"
+    enabled = staticmethod(enabled)
+    def __init__(self,path=None,now=None):
+        self.path = path or location()
+        self.now = time.time() if now is None else now
+
+    def __enter__(self):
+        if not self.enabled() or self.path.stat().st_size>MAX_CACHE:
+            raise ValueError("no usable slate")
+        self.z = zipfile.ZipFile(self.path)
+        try:
+            if self.z.getinfo("capture").file_size>10000:
+                raise ValueError("oversize header")
+            self.header = json.loads(self.z.read("capture"))
+            self.at = self.header["observed"]
+            if self.header["schema"]!=1 or not 0<=self.now-self.at<=MAX_AGE:
+                raise ValueError("expired slate")
+            self.observed = datetime.fromtimestamp(self.at,timezone.utc).isoformat()
+            return self
+        except Exception:
+            self.z.close()
+            raise
+
+    def __exit__(self,*_):
+        self.z.close()
+
+    def league(self, lid):
+        lid = str(lid)
+        if self.z.getinfo(lid).file_size>MAX_CACHE:
+            raise ValueError("large part")
+        enc = zlib.decompressobj()
+        raw = enc.decompress(self.z.read(lid),MAX_PART+1)
+        if not enc.eof or enc.unused_data or len(raw)>MAX_PART:
+            raise ValueError("invalid part")
+        out = {k:[] for k in self.fields}
+        for line in raw.splitlines():
+            k,v = json.loads(line)
+            out[k].append(v)
+        if len(out[self.offers])!=self.header["counts"][lid]:
+            raise ValueError("truncated part")
+        return out

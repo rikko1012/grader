@@ -211,11 +211,135 @@ def tick(root,*,now=None,reader=None,platform='prizepicks'):
         return result
 
 
+def _publish_series(root, sport, snap, platform, league, parser, prefix):
+    """One failed league cannot suppress another. Archive only verified records."""
+    directory = root/sport
+    parsed = parser(snap.league(league),sport,snap.observed)
+    observed = snap.observed
+    directory.mkdir(parents=True,exist_ok=True)
+    save(directory/(prefix+'offers.json'),{'sport':sport,'built_at':observed,**parsed,'member_ready':False})
+    problem = None
+    try:
+        ensure_quote_history(directory,sport)
+        hist = record_quote_history(directory,parsed['offers'],observed,budget_s=2)
+        if not isinstance(hist,dict) or hist.get('state')!='ok' or (hist.get('archive') or {}).get('error'):
+            problem = 'quote_archive_error'
+    except Exception as exc:
+        problem = type(exc).__name__
+    return {'status':'captured','platform':platform,'sport':sport,'offers':len(parsed['offers']),
+            'received':parsed['received'],'excluded':parsed['excluded'],'history_error':problem,
+            'source':'combined','checked_at':snap.at,
+            **({'excluded_markets':parsed['excluded_markets']} if parsed.get('excluded_markets') else {})}
+
+
+def combined(root, *, platform="prizepicks", clock=time.time, reader=None):
+    """Spend one reserved send on all leagues. Share the existing lease, budget,
+    network holds and member TTL. The regular per-league scheduler is the fallback.
+    """
+    if platform=="prizepicks":
+        from .. import pp_slate as provider
+        leagues,parser,prefix=PP_LEAGUES,prizepicks,""
+        if not sched_on():
+            return tick(root)
+    elif platform=="underdog":
+        from .. import ud_slate as provider
+        from . import underdog
+        leagues,parser,prefix=underdog.SPORT_IDS,underdog.parse,"underdog-"
+    else:
+        raise ValueError("unknown platform")
+    if not provider.enabled():
+        return tick(root,platform=platform)
+    now = clock()
+    root = Path(root)
+    root.mkdir(parents=True,exist_ok=True)
+    token = uuid.uuid4().hex
+    with closing(sqlite3.connect(root/(prefix+'quote-jobs.db'),timeout=3)) as db:
+        _migrate(db)
+        db.execute('CREATE TABLE IF NOT EXISTS lease(id INTEGER PRIMARY KEY,token TEXT,expires REAL)')
+        db.execute('CREATE TABLE IF NOT EXISTS pacing(id INTEGER PRIMARY KEY,next_at REAL)')
+        db.execute('CREATE TABLE IF NOT EXISTS jobs(sport TEXT PRIMARY KEY,due REAL,last_ok REAL,error TEXT)')
+        db.execute('CREATE TABLE IF NOT EXISTS combined(id INTEGER PRIMARY KEY,due REAL,fallback REAL,error TEXT)')
+        db.commit()
+        db.execute('BEGIN IMMEDIATE')
+        row = db.execute('SELECT due,fallback FROM combined WHERE id=1').fetchone()
+        if row and row[1]>now:
+            db.commit()
+            return tick(root,platform=platform)
+        if row and row[0]>now:
+            return {'status':'paced','retry_at':row[0]}
+        if db.execute('SELECT 1 FROM lease WHERE expires>?',(now,)).fetchone():
+            return {'status':'busy'}
+        if db.execute('SELECT 1 FROM pacing WHERE next_at>?',(now,)).fetchone():
+            return {'status':'paced'}
+        db.execute('DELETE FROM sends WHERE at<=?',(now-SEND_WINDOW_S,))
+        if db.execute('SELECT count(*) FROM sends').fetchone()[0]>=(send_cap() if platform=='prizepicks' else SEND_CAP):
+            db.commit()
+            return {'status':'budget'}
+        db.execute('INSERT OR REPLACE INTO lease VALUES(1,?,?)',(token,now+90))
+        db.execute('INSERT OR REPLACE INTO pacing VALUES(1,?)',(now+30,))
+        db.execute('INSERT INTO sends VALUES(?,?)',(token,now))
+        db.commit()
+        error, fallback, refund, reports = None,0,False,{}
+        try:
+            path = root/provider.FILE
+            (reader or provider.fetch)(path)
+            with provider.Current(path,clock()) as snap:
+                due=snap.at + provider.REFRESH
+                for sport in leagues:
+                    try:
+                        report = _publish_series(root,sport,snap,platform,leagues[sport],parser,prefix)
+                    except Exception as exc:
+                        report = dict(status='retry_scheduled',sport=sport,platform=platform,source='combined',error=type(exc).__name__,
+                                      checked_at=clock(),retry_at=due)
+                    reports[sport] = report
+                    try:
+                        save(root/sport/(prefix+'quote-status.json'),report)
+                    except OSError:
+                        report['history_error']='status_write_failed'
+        except Exception as exc:
+            refund = bool(getattr(exc,'held',False))
+            status = getattr(exc,'status',None)
+            error = 'HttpError held' if refund else (f'HTTP {status}' if status else type(exc).__name__)
+            cooldown = 1 if refund else 3600 if status==403 else 60
+            due = max(clock()+cooldown,(getattr(exc,'not_before',None) or 0)+1)
+            if not refund and not status and isinstance(exc,(ValueError,KeyError,TypeError)):
+                # The endpoint changed shape. Retain good files, fall back on the
+                # next paced tick, and automatically probe the fast path later.
+                fallback = clock()+900
+            for sport in leagues:
+                if sport not in reports:
+                    report=dict(status='retry_scheduled',platform=platform,source='combined',
+                                sport=sport,error=error,checked_at=now,retry_at=due)
+                    try:
+                        save(root/sport/(prefix+'quote-status.json'),report)
+                    except OSError:
+                        pass
+        db.execute('BEGIN IMMEDIATE')
+        if not db.execute('SELECT 1 FROM lease WHERE token=?',(token,)).fetchone():
+            return {'status':'lease_lost'}
+        for sport, report in reports.items():
+            if report['status']!='captured':
+                continue
+            db.execute('INSERT OR REPLACE INTO jobs VALUES(?,?,?,?)',
+                       (sport,due,report['checked_at'],report.get('history_error')))
+            db.execute('INSERT OR REPLACE INTO sched VALUES(?,?,?)',
+                       (sport,int(bool(report['received'])),int(not report['received'])))
+        if refund:
+            db.execute('DELETE FROM sends WHERE token=?',(token,))
+        db.execute('INSERT OR REPLACE INTO combined VALUES(1,?,?,?)',(due,fallback,error))
+        db.execute('DELETE FROM lease WHERE token=?',(token,))
+        db.commit()
+        return dict(status='retry_scheduled' if error else 'partial' if any(
+            r['status']!='captured' or r.get('history_error') for r in reports.values()) else 'captured',
+            error=error,retry_at=due,sports=reports)
+
+
 def main():
     from ..config import DATA_DIR
     p=argparse.ArgumentParser();p.add_argument('--root',type=Path,default=DATA_DIR/'new_sports')
     p.add_argument('--platform',choices=('prizepicks','underdog'),default='prizepicks');a=p.parse_args()
-    print(json.dumps(tick(a.root,platform=a.platform),sort_keys=True))
+    report=combined(a.root,platform=a.platform)
+    print(json.dumps(report,sort_keys=True))
 
 
 if __name__=='__main__':main()

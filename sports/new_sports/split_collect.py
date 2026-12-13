@@ -39,6 +39,36 @@ def _football(eid, client):
     return a,b
 
 
+def _faceoffs(day,client):
+    """NHL's per-game report caps pages at 100 even with a larger limit.
+    Require the complete day in a stable order before using any faceoff values.
+    """
+    from urllib.parse import urlencode
+    sort=[dict(property=k,direction="ASC") for k in ("gameId","playerId")]
+    result=defaultdict(list)
+    last=(0,0)
+    total=None
+    for offset in range(0,600,100):
+        params=urlencode(dict(isAggregate="false",isGame="true",start=offset,limit=100,
+                              sort=json.dumps(sort),cayenneExp=f'gameDate="{day}"'))
+        doc=json.loads(client.get("https://api.nhle.com/stats/rest/en/skater/faceoffwins?"+params))
+        if total is None:
+            total=doc.get("total")
+        data=doc.get("data")
+        if (type(total) is not int or not 0<=total<=600 or doc.get("total")!=total
+                or not isinstance(data,list) or len(data)!=min(100,total-offset)):
+            raise ValueError("incomplete faceoff report")
+        for r in data:
+            key=(r["gameId"],r["playerId"])
+            if not all(type(k) is int for k in key) or key<=last or r["gameDate"]!=day:
+                raise ValueError("invalid faceoff report")
+            last=key
+            result["nhl:nhl:"+str(r["gameId"])].append(r)
+        if offset+len(data)==total:
+            return result
+    raise ValueError("faceoff report overflow")
+
+
 def batch(sport, day, root, *, max_details=4, client=None, clock=None):
     if sport not in splits.KEYS or not 1<=max_details<=6:
         raise ValueError("invalid split collector")
@@ -58,11 +88,11 @@ def batch(sport, day, root, *, max_details=4, client=None, clock=None):
     eastern=ZoneInfo("America/New_York") if sport=="nhl" else None
     for eid,start,rev in events:
         old=state.get(eid) or {}
-        if old.get("revision")==rev and old.get("next",0)>at.timestamp():
+        if old.get("revision")==rev and old.get("next",0)>at.timestamp() and (sport!="nhl" or old.get("checked_faces")):
             continue
         key=instant(start).astimezone(eastern).date().isoformat() if eastern else eid
         pending[key].append((eid,start,rev))
-    client=client or Client(max_details*(2 if sport=="cfb" else 1))
+    client=client or Client(max_details*(2 if sport=="cfb" else 7))
     total=0
     attempted=0
     reasons=Counter()
@@ -81,6 +111,7 @@ def batch(sport, day, root, *, max_details=4, client=None, clock=None):
                     k="nhl:nhl:"+str(game["id"])
                     if k in scores or game["gameDate"]!=key:raise ValueError("ambiguous hockey index")
                     scores[k]=game
+                faces=_faceoffs(key,client)
         except HTTPError as exc:
             if getattr(exc.response,"status_code",None) not in (404,410):
                 raise  # shared source holds include 403, 429 and Retry-After
@@ -97,7 +128,10 @@ def batch(sport, day, root, *, max_details=4, client=None, clock=None):
                 elif sport=="cfb":
                     facts=splits.football(a,b,boxes,at_iso)
                 else:
-                    facts=splits.hockey(scores[eid],boxes,at_iso)
+                    facts=splits.hockey(scores[eid],boxes,at_iso,faces.get(eid,()))
+                    if facts and not any("full_game:faceoffs_won" in x["stats"] for x in facts):
+                        reason="faceoffs_pending"
+                        reasons[reason]+=1
             except (KeyError,ValueError,TypeError,IndexError,AttributeError):
                 reason="unverified_feed"
                 facts=[]
@@ -112,7 +146,7 @@ def batch(sport, day, root, *, max_details=4, client=None, clock=None):
             delay=(3*3600 if age<172800 else 86400) if reason else (
                 12*3600 if age<259200 else 30*86400)
             state[eid]={"revision":rev,"next":checked.timestamp()+delay,"verified":len(facts),
-                        "reason":reason,"checked":at_iso}
+                        "reason":reason,"checked":at_iso,"checked_faces":sport=="nhl"}
         save(cursor,state)
         attempted+=1
     return dict(sport=sport,cycle_complete=attempted>=len(pending),new_rows=total,pages=attempted,

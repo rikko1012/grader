@@ -460,6 +460,7 @@ def line_doc(srv, sport, book, rid):
                 context.append({"label":"ESPN scoring log","value":desc,"group":"Game log"})
             else:
                 desc = ("First goal of the game, excluding shootouts." if market=="first_goal_scorer"
+                        else "Faceoffs won in the NHL skater report, matched to the final box." if market=="faceoffs_won"
                         else "Goals and assists on the power play, excluding shootouts.")
                 context.append({"label":"NHL scoring log","value":desc,"group":"Game log"})
         if games and sport == "cod":
@@ -470,6 +471,8 @@ def line_doc(srv, sport, book, rid):
                 context.append({"label": "Combined kills", "value": "Both teammates played Maps 1 and 2 together.", "group": "Game log"})
             if metric=="kd_ratio":
                 context.append({"label": "K/D", "value": "Total kills divided by total deaths over the selected period.", "group": "Game log"})
+        if games and sport=="nhl" and row["offer"]["stat"]=="minutes":
+            context.append({"label":"Time on ice","value":"Decimal minutes from official NHL games. 0.25 minutes is 15 seconds.","group":"Game log"})
         if games and sport == "valorant" and row["research_log"].get("schedule_difference"):
             context.append({"label": "Start times differ", "value": "VLR and Underdog list different times. Player history only.", "group": "Game log"})
         if games:

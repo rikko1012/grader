@@ -1847,13 +1847,76 @@ def soccer_underdog_on():
     return os.environ.get("SCOUT_SOCCER_UNDERDOG", "1").strip() != "0"
 
 
+def _shared_pp(sport):
+    """Consume a complete, fresh slate with the original check time. A single
+    exact league mismatch or a broken cache returns control to the backed-off
+    targeted collector, which can carry only still-valid rows.
+    """
+    from . import pp_slate
+    from .expansion_images import remember
+    from .expansion_history import atomic_json
+    if not pp_slate.enabled() or (sport=="soccer" and not pp_leagues_on()):
+        return None
+    directory=root(sport)
+    tabs=adapters.PP_SOCCER_LEAGUES if sport=="soccer" else {5:("TENNIS",None)}
+    try:
+        with pp_slate.Current() as snap:
+            at=snap.observed
+            path=directory/"board.json"
+            if path.is_file() and path.stat().st_size<=board_limit(sport):
+                previous=_read_json(path,{})
+                old=((previous.get("sources") or {}).get("prizepicks") or {}) if isinstance(previous,dict) else {}
+                if old.get("ok") and old.get("checked_at") and parse_utc(old["checked_at"])>parse_utc(at):
+                    return None
+                del previous
+            directory.mkdir(parents=True,exist_ok=True)
+            rows,seen,status=[],set(),[]
+            for lid,(name,code) in tabs.items():
+                body=snap.league(lid)
+                names=[v["attributes"]["name"] for v in body["included"]
+                       if v["type"]=="league" and str(v["id"])==str(lid)]
+                if body["data"] and names!=[name]:
+                    return None
+                picked=pp_reduce(body,pp_alt_max() if lid==82 else 10**9 if lid==5 else 0,at)
+                found=adapters.prizepicks(body,sport,at,None if lid in (82,5) else lid)
+                remember(body,sport,directory)
+                del body
+                count=0
+                for row in found:
+                    if row["offer_id"] in seen or (lid not in (82,5) and row["variant"]!="standard"):
+                        continue
+                    seen.add(row["offer_id"])
+                    rows.append(row)
+                    count+=1
+                status.append(dict(id=lid,name=name,competition=code,listed=picked["seen"],ok=True,
+                    fetched=True,read_this_run="combined",covered=bool(count),last_ok_at=at,last_attempt_at=at,
+                    refresh_age_s=_age_s(at,now_utc()),parsed=len(found),kept=count,on_board=count,
+                    seen=picked["seen"],alt_seen=picked["alt_seen"],alt_kept=picked["alt_kept"]))
+            source=dict(ok=True,checked_at=at,offers=len(rows),received=sum(x["seen"] for x in status),combined=True)
+            if sport=="soccer":
+                doc=dict(at=at,mode="combined",calls=0,every_s=pp_slate.REFRESH,source=source,leagues=status,
+                         coverage={"full":True,"sources_with_lines":sum(x["covered"] for x in status)})
+                try:
+                    atomic_json(directory/PP_STATUS,doc)
+                except OSError:
+                    pass
+            return rows,source
+    except Exception:
+        return None
+
+
 def collect(sport):
     from . import net
     from .expansion_sources import get_json
     rows, sources = [], {}
     pp = lambda league: (PP_URL, {"league_id": league, "per_page": 1000, "single_stat": "true", "game_mode": "pickem"})
     leagues_path = sport == "soccer" and pp_leagues_on()
-    if leagues_path:
+    shared = _shared_pp(sport)
+    if shared is not None:
+        found, sources["prizepicks"] = shared
+        rows.extend(found)
+        jobs = []
+    elif leagues_path:
         directory = root(sport)
         directory.mkdir(parents=True, exist_ok=True)
         found, sources["prizepicks"], _ = _soccer_prizepicks(get_json, directory)

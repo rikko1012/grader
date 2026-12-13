@@ -12,7 +12,7 @@ PP_MARKETS={
  'cfb':{**markets.PP['football'],'Rush TDs':'rush_td','Rec TDs':'rec_td','Longest Rush':'longest_rush',
         'Longest Reception':'longest_reception','Longest Completion':'longest_completion',
         'FG Made':'field_goals','PAT Made':'extra_points','Kicking Points':'kicking_points'},
- 'nhl':{'Goals':'goals','Assists':'assists','Points':'points','Shots On Goal':'shots_on_goal',
+ 'nhl':{'Time On Ice':'minutes','Faceoffs Won':'faceoffs_won','Goals':'goals','Assists':'assists','Points':'points','Shots On Goal':'shots_on_goal',
         'Blocked Shots':'blocked_shots','Saves':'saves','Goalie Saves':'saves','Hits':'hits','Plus/Minus':'plus_minus'},
  'mlb':{'Hits':'hits','Total Bases':'total_bases','Home Runs':'home_runs','Runs':'runs','RBIs':'rbi',
         'Hits+Runs+RBIs':'hits_runs_rbi','Stolen Bases':'stolen_bases','Pitcher Strikeouts':'pitcher_strikeouts',

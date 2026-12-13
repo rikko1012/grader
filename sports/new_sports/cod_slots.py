@@ -14,14 +14,16 @@ def person(o):
 
 def _candidate(books, events, players, now):
     event_id,start = books[0]["event_id"],books[0]["start"]
-    if not event_id.startswith("cod:prizepicks:") or instant(start)<=instant(now):
+    platform=books[0]["platform"]
+    prefix=f"cod:{platform}:"
+    if not event_id.startswith(prefix) or instant(start)<=instant(now):
         return None
     people,teams={},set()
     for o in books:
         tag,opp=key(o["team"]),key(o["opponent"])
         pid=o["player_id"]
         if (not tag or not opp or tag==opp or not key(o.get("player"))
-                or not pid.startswith("cod:prizepicks:") or o.get("variant")!="standard"
+                or o["platform"]!=platform or not pid.startswith(prefix) or o.get("variant")!="standard"
                 or not 0<=(instant(now)-instant(o["observed_at"])).total_seconds()<=300
                 or pid in people and person(people[pid])!=person(o)):
             return None
@@ -61,7 +63,7 @@ def _candidate(books, events, players, now):
            {t["id"] for t in v.get("teams",[])}=={t["id"] for t in e["teams"]} and
            abs((instant(v["start"])-instant(start)).total_seconds())<86400)!=1:
         return None
-    return dict(book=event_id,source=eid,book_at=start,source_at=e["start"],
+    return dict(platform=platform,book=event_id,source=eid,book_at=start,source_at=e["start"],
                 title=ctx["title_id"],tournament=ctx["tournament_id"],proof=proof,
                 teams=teams,ids={p["id"] for p in roster})
 
@@ -69,7 +71,7 @@ def _candidate(books, events, players, now):
 def paired(offers, events, players, now):
     grouped=defaultdict(list)
     for o in offers:
-        if o.get("sport")=="cod" and o.get("platform")=="prizepicks" and o.get("stat")!="combo_kills":
+        if o.get("sport")=="cod" and o.get("platform") in ("prizepicks","underdog") and o.get("stat")!="combo_kills":
             grouped[o.get("event_id")].append(o)
     candidates=[]
     for group in grouped.values():
@@ -81,7 +83,7 @@ def paired(offers, events, players, now):
             continue
     out={}
     def complement(a,b):
-        return (a["book"]!=b["book"] and a["source"]!=b["source"]
+        return (a["platform"]==b["platform"] and a["book"]!=b["book"] and a["source"]!=b["source"]
                 and a["title"]==b["title"] and a["tournament"]==b["tournament"]
                 and instant(a["book_at"])==instant(b["source_at"])
                 and instant(a["source_at"])==instant(b["book_at"])
@@ -103,8 +105,13 @@ def paired(offers, events, players, now):
 def reciprocal(offer, ident, delay):
     info=ident.get("proof") or {}
     other=info.get("paired_slot")
+    platform=offer.get("platform")
+    prefix=f"cod:{platform}:"
+    if (platform not in ("prizepicks","underdog") or not str(offer.get("event_id")).startswith(prefix)
+            or not str(offer.get("player_id")).startswith(prefix)):
+        return False
     if (not isinstance(other,list) or len(other)!=8 or abs(delay)!=5400 or
-            not all(other) or not str(other[0]).startswith("cod:prizepicks:")
+            not all(other) or not str(other[0]).startswith(prefix)
             or not str(other[1]).startswith("cod:breakingpoint:")
             or offer.get("event_id")==other[0] or ident["event_id"]==other[1]
             or other[6]!=offer.get("player") or other[7]!=ident.get("player_id")):
