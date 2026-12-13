@@ -1,0 +1,130 @@
+"""A single host budget across Kalshi prop, game, soccer and tennis workers.
+
+A slot is reserved in the existing transport DB. No locks survive a sleep or
+request. A second worker can publish a Retry-After while another waits. A
+scheduled poll skips if its turn is too far away. No quote or player data.
+"""
+import os
+import sqlite3
+import time
+from contextlib import closing
+
+from . import net
+
+HOST = "api.elections.kalshi.com"
+GAP = 2.0
+MAX_WAIT = 6.0
+TABLE = """CREATE TABLE IF NOT EXISTS kalshi_gate (
+    id INTEGER PRIMARY KEY CHECK(id=1), slot REAL NOT NULL DEFAULT 0, sent_at REAL NOT NULL DEFAULT 0,
+    last_limit REAL NOT NULL DEFAULT 0, streak INTEGER NOT NULL DEFAULT 0,
+    answers_429 INTEGER NOT NULL DEFAULT 0, admitted INTEGER NOT NULL DEFAULT 0,
+    deferred INTEGER NOT NULL DEFAULT 0)"""
+
+
+def enabled():
+    return os.environ.get('SPORTS_KALSHI_SHARED_PACE', '1').strip().lower() in ('1', 'yes', 'on', 'true')
+
+
+def _path():
+    from pathlib import Path
+    from . import config
+    return Path(os.environ.get("SCOUT_EXPANSION_DATA_DIR") or config.DATA_DIR / "expansion") / "request-holds.db"
+
+
+def _open():
+    path = _path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    c = sqlite3.connect(path, timeout=.25, isolation_level=None)
+    try:
+        c.execute(TABLE)
+        c.execute("CREATE TABLE IF NOT EXISTS holds (host TEXT PRIMARY KEY, until REAL NOT NULL)")
+        c.execute("BEGIN IMMEDIATE")
+        c.execute("INSERT OR IGNORE INTO kalshi_gate(id) VALUES(1)")
+        return c
+    except Exception:
+        c.close()
+        raise
+
+
+def _until(c):
+    row = c.execute("SELECT until FROM holds WHERE host=?", (HOST,)).fetchone()
+    return max(row[0] if row else 0, net.holds().get(HOST, 0))
+
+
+def before(url):
+    """Claim a slot only when one is available within a short bounded wait."""
+    try:
+        with closing(_open()) as c, c:
+            now = time.time()
+            stop = _until(c)
+            slot, last = c.execute("SELECT slot,last_limit FROM kalshi_gate WHERE id=1").fetchone()
+            # Keep the source's gap in recovery even for overlapping workers.
+            gap = max(net._GAPS.get(HOST, 0), GAP, 3 if 0 < last and now-last < 300 else 0)
+            when = max(now, slot + gap) if slot and slot <= now + 30 else now
+            if stop > now or when - now > MAX_WAIT:
+                c.execute("UPDATE kalshi_gate SET deferred=deferred+1 WHERE id=1")
+                blocked = max(stop, when)
+            else:
+                c.execute("UPDATE kalshi_gate SET slot=? WHERE id=1", (when,))
+                blocked = None
+        if blocked:
+            raise net.HttpError(429, url, not_before=blocked, held=True)
+        if when > now:
+            time.sleep(when - now)
+        with closing(_open()) as c, c:
+            stop = _until(c)
+            now = time.time()
+            # A process suspended past its ticket must not send alongside
+            # the next caller when it wakes. A missed turn is not an HTTP error.
+            last_sent = c.execute("SELECT sent_at FROM kalshi_gate WHERE id=1").fetchone()[0]
+            if last_sent and last_sent <= now + 30:
+                stop = max(stop, last_sent + gap)
+            if stop > now:
+                c.execute("UPDATE kalshi_gate SET deferred=deferred+1 WHERE id=1")
+            else:
+                c.execute("UPDATE kalshi_gate SET slot=max(slot,?), sent_at=?, admitted=admitted+1 WHERE id=1",
+                          (now, now))
+        if stop > now:
+            raise net.HttpError(429, url, not_before=stop, held=True)
+    except (sqlite3.Error, OSError) as exc:
+        # Avoid a burst when the shared transport state cannot be checked.
+        raise net.HttpError(None, url, "exchange timing unavailable", not_before=time.time()+GAP, held=True) from exc
+
+
+def limited(retry_after, status=429):
+    """Count actual rejections only. Use a bounded local recovery if the server gave no interval."""
+    now = time.time()
+    until = now + max(GAP, retry_after if retry_after is not None else 60)
+    try:
+        with closing(_open()) as c, c:
+            last, streak = c.execute("SELECT last_limit,streak FROM kalshi_gate WHERE id=1").fetchone()
+            streak = min(3, streak+1) if 0 <= now-last <= 600 else 1
+            if retry_after is None:
+                until = now + 60 * 2**(streak-1)
+            until = max(_until(c), until)
+            if status == 429:
+                c.execute("UPDATE kalshi_gate SET last_limit=?, streak=?, answers_429=answers_429+1 WHERE id=1",
+                          (now, streak))
+            c.execute("INSERT INTO holds(host,until) VALUES(?,?) ON CONFLICT(host) DO UPDATE SET "
+                      "until=max(holds.until,excluded.until)", (HOST, until))
+    except (sqlite3.Error, OSError):
+        pass
+    net.hold(HOST, until)
+    return until
+
+
+def status():
+    try:
+        if not enabled():
+            return {"state": "disabled"}
+        path = _path()
+        if path.exists():
+            with closing(sqlite3.connect(path.resolve().as_uri()+"?mode=ro", uri=True, timeout=.05)) as c:
+                if c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='kalshi_gate'").fetchone():
+                    c.row_factory = sqlite3.Row
+                    row = c.execute("SELECT * FROM kalshi_gate WHERE id=1").fetchone()
+                    if row:
+                        return dict(row, state="observed", hold_s=round(max(0, _until(c)-time.time()), 1))
+        return {"state": "pending"}
+    except Exception as exc:
+        return {"state": "unavailable", "error": type(exc).__name__}
