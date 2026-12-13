@@ -67,7 +67,10 @@ def test_missing_markets_and_timeout_never_hidden_by_parked_entries(tmp_path, mo
     assert (a["member_markets"], a["deferred_by_time"], a["member_missing"]) == (8, 4, 4)
     assert a["member_unlinked"] == 4 and not a["member_with_games"]
     assert not a["member_errors"]
+    first = set(order)
+    order.clear()
     b = research.publish("soccer", budget_s=4)
+    assert len(first) == len(order) == 4 and first.isdisjoint(order)
     assert b["deferred_by_time"] == 4 and b["member_missing"] == 0
     assert b["member_markets"] == b["member_unlinked"] == 8
     del offers[:4]

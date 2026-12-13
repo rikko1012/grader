@@ -610,7 +610,9 @@ def _publish(sport, budget_s=20, results_at=None):
     unseen = {g: set(q).difference(previous) for g, q in queues.items()}
     new_members = {g: active_keys & v for g, v in unseen.items()}
     recovered = set()
-    if sport == 'soccer' and history.verified_roster_links():
+    # No fixture means no possible resolution. An empty or delayed schedule
+    # must not spend the first-read budget trying old identities again.
+    if sport == 'soccer' and matches and history.verified_roster_links():
         recovered = _recovered_members(unique, previous, active_keys, resolve,
                                        min(member_deadline, time.monotonic() + min(0.75, max(0, budget_s) / 10)))
     # Recovered identities join never-read members ahead of routine refreshes.
