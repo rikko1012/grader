@@ -13,6 +13,8 @@ import sqlite3
 import time
 import zlib
 
+from . import direct_proof
+
 SCHEMA = "pg-paired-inputs-1"
 MAX_ROWS = 180
 SCAN = 1600
@@ -117,7 +119,10 @@ def _book(d):
 
 
 def _offer(target):
-    return {**_book(target), **_only(target, "offer_id team player_name listed_start_utc listed_time_kind".split())}
+    return {
+        **_book(target),
+        **_only(target, "offer_id team player_name listed_start_utc listed_time_kind".split()),
+    }
 
 
 def _quote(db, record_id, cache):
@@ -125,6 +130,7 @@ def _quote(db, record_id, cache):
     if hot or cache is None:
         return hot
     from . import paired_cache
+
     return paired_cache.lookup(cache, record_id)
 
 
@@ -146,7 +152,7 @@ def _bundle(inputs, revision, at, league):
 def _prices(db, inputs, inp, fc, cache=None):
     sources = _bundle(inputs, inp["offer_record_id"], fc["forecast_at"], fc["league"])
     if not isinstance(sources, dict):
-        return {"state":sources}
+        return {"state": sources}
     result = []
     for source, ref in sorted(sources.items()):
         if not isinstance(ref, list) or len(ref) != 3 or not isinstance(ref[0], str):
@@ -158,7 +164,7 @@ def _prices(db, inputs, inp, fc, cache=None):
     return {"state": "stored", "sources": result}
 
 
-def _row(r, main, inputs, shown, with_pmf, cache=None):
+def _row(r, main, inputs, shown, with_pmf, cache=None, *, direct=False):
     fc = _record(main, "forecast", r["forecast_id"])
     z = dict(r)
     if not fc:
@@ -219,6 +225,8 @@ def _row(r, main, inputs, shown, with_pmf, cache=None):
         k: row[k] for k in FEATURES if type(row.get(k)) in (int, float, str) and len(str(row[k])) <= 64
     }
     z["market"] = _prices(main, inputs, inp, fc, cache)
+    if direct:
+        z["direct"] = direct_proof.document(inputs, inp, fc, lambda key: _quote(main, key, cache), _book)
     if with_pmf:
         pmf = _safe_json(inp["pmf_json"], list)
         if pmf and len(pmf) <= 1600 and all(type(x) in (int, float) and 0 <= x <= 1 for x in pmf):
@@ -238,8 +246,11 @@ def page(root, league, params):
     end = time.monotonic() + TIME_BUDGET
     before = _arg(params["before"]) if "before" in params else None
     with_pmf = params.get("pmf", "0")
-    if with_pmf not in ("0", "1") or params.get("archive","0") not in ("0","1"):
+    if with_pmf not in ("0", "1") or params.get("archive", "0") not in ("0", "1"):
         raise ValueError("bad pmf selection")
+    direct = params.get("direct", "0")
+    if direct not in ("0", "1") or (direct == "1" and not direct_proof.enabled()):
+        raise ValueError("invalid supplemental prices")
     threshold = params.get("band", "all")
     if threshold not in ("all", "extremes", "high"):
         raise ValueError("bad band")
@@ -254,7 +265,8 @@ def page(root, league, params):
         cache = report = None
         if params.get("archive") == "1":
             from . import paired_cache
-            cache, report = paired_cache.view(stack, root, end)
+
+            cache, report = paired_cache.view(stack, root, end, direct=direct == "1")
         last = learn.execute("SELECT COALESCE(MAX(rowid),0) FROM scorecard").fetchone()[0]
         cursor = min(last + 1, before) if before is not None else last + 1
         q = learn.execute(
@@ -279,7 +291,9 @@ def page(root, league, params):
                 tally["below_band"] += 1
             else:
                 try:
-                    result = _valid(_row(r, main, inputs, shown, with_pmf == "1", cache))
+                    result = _valid(
+                        _row(r, main, inputs, shown, with_pmf == "1", cache, direct=direct == "1")
+                    )
                     cost = len(json.dumps(result, allow_nan=False)) + 2
                     if cost > 100000:
                         result = dict(r, reason="over_budget")
@@ -309,7 +323,8 @@ def page(root, league, params):
             counts=dict(tally),
             rows=rows,
             next_before=cursor or None,
-            **({"recovery":report} if report else {}),
+            **({"price_proof": "direct-1"} if direct == "1" else {}),
+            **({"recovery": report} if report else {}),
         )
 
 
