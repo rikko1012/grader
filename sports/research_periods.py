@@ -12,7 +12,7 @@ import os
 from pathlib import Path
 import zlib
 
-from . import listed_stats
+from . import listed_stats, nba_observed
 from .games import store
 
 
@@ -24,7 +24,7 @@ MAX_GAME = 160_000
 def _version():
     try:
         digest = hashlib.sha256(b"periods-1")
-        for source in (listed_stats.__file__, store.__file__):
+        for source in (listed_stats.__file__, store.__file__, nba_observed.__file__):
             digest.update(Path(source).read_bytes())
         return digest.digest()
     except (OSError, TypeError):

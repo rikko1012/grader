@@ -326,7 +326,8 @@ def run(root, at=None, seconds=11):
             nba_boxes = lg == "nba" and nba_observed.enabled()
             rosters = listed_roster.read(root.parent / "cache.db", at, publish_ttl=CACHE_AGE) if nba_boxes else ()
             token = hashlib.sha256(
-                (b"nba-box-1213|" + json.dumps(rosters).encode() if nba_boxes else b"")
+                ((b"nba-extra-1213|" if nba_observed.extra_enabled() else b"nba-box-1213|")
+                 + json.dumps(rosters).encode() if nba_boxes else b"")
                 + "".join(sorted({binding(lg, r) for r in inputs if not r[14]})).encode()
             ).hexdigest()
             if final.exists():
