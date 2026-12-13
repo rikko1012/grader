@@ -47,7 +47,7 @@ def page(srv, monkeypatch):
         monkeypatch.delenv(k, raising=False)
     monkeypatch.setenv("SCOUT_SOCCER_ENABLED", "1")
     monkeypatch.setenv("SCOUT_TENNIS_ENABLED", "1")
-    _flags(monkeypatch)
+    _flags(monkeypatch, SCOUT_LANDING_MULTI2="1")
     monkeypatch.setattr(landing_multi, "_now", lambda: AFTER2)
     seed(srv, monkeypatch, board())
     landing_v3.reset()
@@ -79,10 +79,16 @@ def test_default_on_for_the_running_server_and_render_zero_wins():
     assert env["SCOUT_LANDING_MULTI2"] == "0"                       # Render "0" wins
 
 
-def test_the_first_pass_tests_run_before_this_pass_may_serve():
-    # tests/test_landing_multi*.py copy every SCOUT_LANDING_ default (this switch included) and hold landing_multi._now at their
-    # own date: that date is before this pass's played_by, so those suites keep testing the 2026-12-10 page whatever the wall clock
-    assert AFTER < BY and not landing_multi2.ready(AFTER) and datetime(2026, 12, 12, tzinfo=timezone.utc) < BY
+def test_serves_at_once_and_the_first_pass_tests_switch_it_off(monkeypatch):
+    """Owner rule change 2026-12-12 ("Make it LIKE now!"): this pass no longer waits for played_by - it serves as soon as its
+    switch is on, before the saved games are played (the captions say when the rows were saved and that lines move, never
+    that they are not current). This replaces the earlier test that pinned the wait; it is the owner's decision, not a
+    weaker check. tests/test_landing_multi*.py (the 2026-12-10 page) switch this pass off in their _flags."""
+    monkeypatch.setenv("SCOUT_LANDING_MULTI2", "1")
+    for when in (AFTER, datetime(2026, 12, 12, tzinfo=timezone.utc), BY - timedelta(seconds=1), BY):
+        assert landing_multi2.ready(when)
+    _flags(monkeypatch)
+    assert not landing_multi2.ready(BY) and not landing_multi2.flag_on()
 
 
 def test_off_unset_or_not_yet_played_serves_the_first_pass_byte_for_byte(page, monkeypatch):
@@ -98,11 +104,10 @@ def test_off_unset_or_not_yet_played_serves_the_first_pass_byte_for_byte(page, m
         assert build(page) == old, off
     monkeypatch.setenv("SCOUT_LANDING_MULTI2", "1")
     # before every game in this pass's examples and pictures has been played: still the 2026-12-10 page, to the byte
-    for when in (AFTER, BY - timedelta(seconds=1)):
+    # owner 2026-12-12: no wait for played_by - the same page before and after the saved games
+    for when in (AFTER, BY - timedelta(seconds=1), BY):
         at(monkeypatch, when)
-        assert build(page) == old, when
-    at(monkeypatch, BY)
-    assert build(page) == new
+        assert build(page) == new, when
     # the first pass's own switch off: the page before it, never this one
     monkeypatch.setenv("SCOUT_LANDING_MULTI", "0")
     landing_v3.reset()
@@ -121,7 +126,7 @@ def test_missing_examples_file_keeps_the_first_pass(page, monkeypatch, tmp_path)
     landing_v3.reset()
     old = build(page)
     monkeypatch.setenv("SCOUT_LANDING_MULTI2", "1")
-    for body in (None, "{not json", json.dumps({**DOC, "played_by": ""}), json.dumps({**DOC, "sets": {}})):
+    for body in (None, "{not json", json.dumps({**DOC, "screens": {}}), json.dumps({**DOC, "sets": {}})):
         f = tmp_path / "x.json"
         if body is None:
             f = tmp_path / "missing.json"
@@ -134,13 +139,16 @@ def test_missing_examples_file_keeps_the_first_pass(page, monkeypatch, tmp_path)
     landing_multi2._CACHE.clear()
 
 
-def test_request_path_changes_over_at_played_by_without_a_restart(page, monkeypatch):
-    monkeypatch.setattr(landing_multi, "_now", lambda: BY - timedelta(seconds=1))
+def test_request_path_follows_the_switch_and_serves_before_played_by(page, monkeypatch):
+    """Owner 2026-12-12: served at once. Before played_by the request path already answers with this page; the switch "0"
+    answers with the 2026-12-10 page."""
+    monkeypatch.setattr(landing_multi, "_now", lambda: BY - timedelta(hours=20))
+    monkeypatch.setenv("SCOUT_LANDING_MULTI2", "0")
     landing_v3.reset()
     a = landing_v3.page(page, JOIN)
     wait_builder()
     assert landing_v3.page(page, JOIN) is a and OLD.encode() in a and b"multi2" not in a
-    monkeypatch.setattr(landing_multi, "_now", lambda: BY)          # the clock passes played_by: no reset(), no deploy
+    monkeypatch.setenv("SCOUT_LANDING_MULTI2", "1")                 # the switch on: this page, a day before the last game
     b = landing_v3.page(page, JOIN)
     wait_builder()
     assert b is not a and NEW2.encode() in b
@@ -300,7 +308,7 @@ def test_copy_keeps_the_landing_word_rules(page, monkeypatch):
     assert not re.search(r"(?i)dec(ember)? 1[01], 2026", w)        # no date of the first pass's screens or examples is left
     assert "last 5, 10 and 20 at the exact line" in w and "letter grade or Lean" in w
     assert w.count("A model estimate is a chance, not a promise.") >= 3
-    assert "Real member screens, saved Dec 12, 2026. Not current picks." in w
+    assert "Real member screens, saved Dec 12, 2026. Lines move; the live board is inside." in w
     for skip in landing_multi.LANDING_SKIP:                         # one sportsbook is never named on a landing page
         assert skip not in low
     assert "Open in Underdog" in w and "Open in PrizePicks" not in w   # only the link seen on a live member card is claimed
@@ -342,14 +350,16 @@ def test_saved_examples_are_trimmed_dated_and_played(page):
     locks.append(landing_multi._ts(DOC["screens"]["lock"]))
     assert BY - max(locks) >= timedelta(hours=5) and max(locks) == landing_multi._ts(DOC["screens"]["lock"])
     assert landing_multi._ts(DOC["screens"]["saved_at"]) < min(locks) and DOC["screens"]["date"] == "Dec 12, 2026"
-    assert not landing_multi2.ready(BY - timedelta(seconds=1)) or not landing_multi2.flag_on()
+    # owner 2026-12-12: the page may serve before these games are played, so no caption may call the rows "not current"
+    assert landing_multi2.MOVES == "Lines move; the live board is inside."
     s = text(page)
     t = visible(s)
     for sp, st in DOC["sets"].items():
-        assert t.count(f"Saved example rows from the member board, {st['date']}. Not current lines.") == 3
+        assert t.count(f"Saved example rows from the member board, {st['date']}. Lines move; the live board is inside. A model estimate is a chance, not a promise.") == 3
         for r in st["rows"]:
             assert r["name"] in t and f"{r['p']}%" in t
-    assert t.count("Not current lines") + t.count("Not a current line") + t.count("Not current picks") >= 6 and "SAVED EXAMPLE" in t.upper()
+    assert t.count(landing_multi2.MOVES) >= 6 and "SAVED EXAMPLE" in t.upper()
+    assert not re.search(r"(?i)not (a )?current (lines?|picks)", s)       # true before the games as well as after
     shown = visible(s[s.index('id="board"'):s.index('id="tools"')])   # the saved examples: board, card, lines, slip
     assert not re.search(r"(?i)\b(won|win|wins|lost|cashed|hit|final|settled|paid)\b", shown)   # an example's outcome is never printed
 
@@ -407,7 +417,7 @@ def test_card_demo_is_the_pictured_card_and_its_bars_match_the_counts(page):
     k10 = row["hist"]["l10"][row["side"]]
     assert f'<b id="mc-say">{k10} of 10</b>' in s and 'class="c2-bars w10"' in s
     card = s[s.index('class="mc c2"'):s.index("</article><!--", s.index('class="mc c2"')) if "</article><!--" in s else None]
-    assert f'data-count="{row["p"]}"' in s and "Saved example from the member board, Dec 12, 2026. Not a current line." in visible(s)
+    assert f'data-count="{row["p"]}"' in s and "Saved example from the member board, Dec 12, 2026. Lines move; the live board is inside." in visible(s)
     assert "Grader’s side" in card and "Model estimate" in card and "Selected line" in card
 
 

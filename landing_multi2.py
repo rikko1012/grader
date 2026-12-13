@@ -135,15 +135,19 @@ def data():
     return doc
 
 
+MOVES = "Lines move; the live board is inside."
+
+
 def ready(now=None):
-    """This page is served only when its flag is on AND every game in its saved examples and pictures has been played
-    (played_by). Before that the 2026-12-10 page keeps serving (landing_v3.multi2_enabled also needs that page's own gate),
-    so a line someone can still play is never printed on the free page and the live page is never knocked back."""
+    """This page serves as soon as its flag is on and its saved examples can be read. Owner decision 2026-12-12 ("Make it LIKE
+    now!"): no played_by wait for this pass - the saved rows and pictures may show games not yet played, so no caption says
+    they are not current: each says when it was saved and that lines move (MOVES), which is true before and after the games.
+    The file's played_by stays as a record of when the last game in it ends. SCOUT_LANDING_MULTI2=0, an unreadable examples
+    file or a failed build = the 2026-12-10 page (landing_v3.multi2_enabled also needs that page's own gate)."""
     if not flag_on():
         return False
     doc = data()
-    by = lm._ts((doc or {}).get("played_by"))
-    return bool(doc and by and (now or lm._now()) >= by and (doc.get("sets") or {}) and (doc.get("screens") or {}).get("date"))
+    return bool(doc and (doc.get("sets") or {}) and (doc.get("screens") or {}).get("date"))
 
 
 def mtimes():
@@ -443,4 +447,6 @@ def build(srv, join_url, fetch=True):
                      ("DOTAG", "dota" in graded)):
         out = re.sub(rf"<!--if:{name}-->(.*?)<!--/if:{name}-->", (lambda m: m.group(1)) if on else "", out, flags=re.S)
     out = re.sub(r"\{\{([A-Z_0-9]+)\}\}", lambda m: fill.get(m.group(1), ""), out)
+    # captions true while a saved game is still to be played (ready()): never "not current", always the save date + MOVES
+    out = re.sub(r"Not (?:a )?current (?:lines?|picks)\.", MOVES, out)
     return lv._seo(out.encode("utf-8"))

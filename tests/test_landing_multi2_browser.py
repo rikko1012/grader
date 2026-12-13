@@ -41,8 +41,8 @@ def base(srv, monkeypatch):
     for k in ("SCOUT_SOCCER_ENABLED", "SCOUT_TENNIS_ENABLED", "SCOUT_DOTA_ENABLED", "SCOUT_NEWSPORT_MEMBER_CBB", "SCOUT_NEWSPORT_MEMBER_CFB",
               "SCOUT_NEWSPORT_MEMBER_NHL", "SCOUT_NEWSPORT_MEMBER_VALORANT", "SCOUT_NEWSPORT_MEMBER_COD"):
         monkeypatch.setenv(k, "1")                                   # the longest page: every sport tab the page can name
-    _flags(monkeypatch)
-    monkeypatch.setattr(landing_multi, "_now", lambda: BY + timedelta(hours=1))
+    _flags(monkeypatch, SCOUT_LANDING_MULTI2="1")
+    monkeypatch.setattr(landing_multi, "_now", lambda: BY - timedelta(hours=20))    # served at once (owner 2026-12-12): a day before the last saved game
     seed(srv, monkeypatch, board())
     landing_v3.reset()
     httpd = ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
@@ -95,7 +95,7 @@ def test_second_pass_landing_fits_and_works(browser, base, size):
     # the three devices hold the new real screens in a reserved box
     box = pg.locator("#mdv .mdv-st").bounding_box()
     assert box["width"] > 180 and (1.4 < box["height"] / box["width"] < 1.55 if size["width"] < 768 else 0.6 < box["height"] / box["width"] < 0.72)
-    assert pg.locator("#mdv img").count() == 5 and pg.locator("#mtr .mtr-c").count() == 0 and "Not current picks" in pg.locator(".mdv-cap").inner_text()
+    assert pg.locator("#mdv img").count() == 5 and pg.locator("#mtr .mtr-c").count() == 0 and "Lines move; the live board is inside." in pg.locator(".mdv-cap").inner_text()
     assert all("/landing/multi2-" in (pg.locator("#mdv img").nth(i).get_attribute("src") or "") for i in range(5))
     # the card: L10 open (10 bars, every one at its full height with reduced motion); L20 shows 20 bars and its own count
     bars = pg.locator(".c2-bars li:visible")
