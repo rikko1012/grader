@@ -87,7 +87,7 @@ def _row(made, f, games):
     )
 
 
-def observe(con, history, saved):
+def observe(con, history, saved, *, clock=time.time):
     if not trial.on():
         return {}
     row = con.execute("PRAGMA database_list").fetchone()
@@ -113,7 +113,8 @@ def observe(con, history, saved):
     previous = None
     if path.exists():
         with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=0.025)) as db:
-            previous = db.execute("SELECT pos FROM cursors WHERE k='lol'").fetchone()
+            if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='cursors'").fetchone():
+                previous = db.execute("SELECT pos FROM cursors WHERE k='lol'").fetchone()
     pos = (
         previous[0]
         if previous
@@ -138,7 +139,7 @@ def observe(con, history, saved):
             dropped += 1
     if previous and pos == previous[0] and not rows:
         return {}
-    out = trial.write(folder, rows, outcomes, cursor=("lol", pos))
+    out = trial.write(folder, rows, outcomes, cursor=("lol", pos), clock=clock)
     if dropped:
         out["skipped"] = dropped
     return out
