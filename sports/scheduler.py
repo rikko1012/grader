@@ -1156,6 +1156,41 @@ class Scheduler:
         self._load_runs()
         self._load_carry()
         self._load_next()
+        self._recover_member_start(t)
+
+    def _recover_member_start(self, t):
+        """Resume a due nonempty local board before the big builds can fill the budget.
+
+        Use the existing tiny publish receipts only. No provider, snapshot payload,
+        cadence change, backoff reset, new memory slot or extended price lifetime.
+        """
+        name = "new-sports-member"
+        st = JOBS.get(name, {})
+        if (not self.runs_path or not st.get("enabled") or not self.lane.intersection(
+                {"new-sports-quotes", "new-sports-underdog"}) or st.get("next_carry")
+                or not _flag_on("SPORTS_MEMBER_FIRST_1213", True)):
+            return
+        import json
+        from sports.new_sports.catalog import NEW_SPORTS
+        root = Path(self.runs_path).parent / "new_sports"
+        for sport in NEW_SPORTS:
+            try:
+                with (root / sport / "member-status.json").open("rb") as f:
+                    data = f.read(4097)
+                if len(data) > 4096:
+                    continue
+                doc = json.loads(data)
+                if (not isinstance(doc, dict) or doc.get("schema") != "ns-member-status-1"
+                        or doc.get("sport") != sport or doc.get("stage") != "member_snapshot"
+                        or doc.get("status") != "written" or type(doc.get("rows")) is not int
+                        or doc["rows"] <= 0 or type(doc.get("checked_at")) not in (float, int)):
+                    continue
+                if st["every_s"] <= t - doc["checked_at"] < 900:
+                    st["next_start"] = t
+                    st["member_resume"] = sport
+                    return
+            except (OSError, ValueError, OverflowError, RecursionError):
+                continue
 
     # -- next starts carried over a restart (sched-sweep-1212 (1)) -------------------------------------------------
     def _next_carries(self, name):
