@@ -284,6 +284,40 @@ def test_flag_off_is_byte_identical_to_origin_main(built, monkeypatch, off):
             assert doc['history']['series'] and r['history']['l10']['n'] > 0
 
 
+def test_forecast_rollback_also_removes_form_estimates(built,monkeypatch):
+    monkeypatch.setenv('SCOUT_DOTA_FORECAST_SHOW','0')
+    rows=built(None)
+    assert len(rows)==4
+    assert all('point_estimate' not in r and 'dota_estimate' not in r for r in rows)
+    assert any(r['history'].get('l20') for r in rows)
+
+
+def test_dota_form_needs_both_flags_and_confirmed_scoring(built,monkeypatch):
+    monkeypatch.setenv('SCOUT_DOTA_FORECAST_SHOW','1')
+    # Warm estimate worker, no issued records in this fixture.
+    def ready(rows):
+        d._TL.cold=False
+        return False
+    monkeypatch.setattr(d,'_apply_estimates',ready)
+    off=built('0')
+    assert len(off)==4 and not any('point_estimate' in row for row in off)
+    active=built(None)
+    assert len(active)==4
+    for r in active:
+        a=dict(r)
+        book=r['offer']['platform']
+        if 'Fantasy' in r['market']['stat'] and book == 'prizepicks':
+            assert 'point_estimate' not in a
+        else:
+            series = doc_for(r)['history']['series']
+            assert len(series)==12
+            weights = [2**(-i/8) for i in range(12)]
+            value = sum(g['value']*w for g,w in zip(series,weights))/sum(weights)
+            assert a.pop('point_estimate') == dict(model='history-p1', n=12,
+                    projection=round(value,2), through=series[0]['date'][:10])
+            assert a['slip_ok'] is False and a['scout'].get('grade') is None
+
+
 def test_flag_on_changes_only_the_underdog_fantasy_rows(built):
     """On (default): the board differs from flag 0 only in the Underdog fantasy row's history (and the role / DLTV id attach
     sets); its card has the formula's history; PrizePicks fantasy keeps the sentence."""

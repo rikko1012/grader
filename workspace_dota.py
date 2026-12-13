@@ -280,7 +280,8 @@ def _history_points(rows, feeds, histories):
     import history_point
     import workspace_points
     import dota_history
-    if not dota_history.card_data_enabled():
+    import dota_estimates
+    if not dota_history.card_data_enabled() or not dota_estimates.show_enabled():
         return
     for row in rows:
         book = row["offer"]["platform"]

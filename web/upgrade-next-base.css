@@ -1536,6 +1536,8 @@ section.h-odds{min-width:0;margin:0 0 16px}
 .ns-bars i{background:var(--n-acc-hi);flex:1;max-width:20px;border-radius:2px 2px 0 0}
 .ns-bars i:last-child{background:var(--n-over-fill)}
 #u-hub #hub-sports:has(.ns-group){overflow-x:auto;overscroll-behavior-x:contain}
+.h-history-projection small {display:block;font-weight:500;font-size:10px;line-height:1.2;color:inherit;opacity:.82;}
+.h-form-research .h-direction-options {font-variant-numeric:tabular-nums;}
 /* "Behind the grade" (web/upgrade-cards.js panels().grade; data: card_grade_inputs.py -> /line doc grade_inputs).
  * New-design hub only. Tokens used: --n-bg --n-s1 --n-s2 --n-line --n-line2 --n-t1 --n-t2 --n-t3 --n-acc --n-over --n-under
  * --n-warn --n-font --n-mono. 2px radius, 1px borders, no shadows, no gradients. Numbers: right-aligned, mono, tabular. */
