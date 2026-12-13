@@ -451,6 +451,17 @@ def line_doc(srv, sport, book, rid):
     if "forecast" not in row:
         games = _past_games(row, sport)
         context = [{"label": "History period", "value": period_label(row["offer"]["scope"]), "group": "Game log"}]
+        if games and sport in ("cfb","nhl") and row["research_log"].get("verified_splits"):
+            market = row["offer"]["stat"]
+            if sport=="cfb":
+                desc = ("Opening touchdown of the game. A pass goes to the receiver." if market=="first_td_scorer"
+                        else "Rushing and receiving touchdowns only." if market=="rush_rec_td"
+                        else "Plays in the selected period, reconciled to each final box. Counts appearances in the game.")
+                context.append({"label":"ESPN scoring log","value":desc,"group":"Game log"})
+            else:
+                desc = ("First goal of the game, excluding shootouts." if market=="first_goal_scorer"
+                        else "Goals and assists on the power play, excluding shootouts.")
+                context.append({"label":"NHL scoring log","value":desc,"group":"Game log"})
         if games and sport == "cod":
             if row["research_log"].get("schedule_difference"):
                 context.append({"label": "Start times differ", "value": "The earlier of both listed times is used for lock.", "group": "Game log"})

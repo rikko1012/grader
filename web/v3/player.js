@@ -1019,10 +1019,12 @@
     if (form) proj = form.projection;
     if (!num(proj) && !num(line)) return '';
     var tile = function (label, v, sub) { return '<div><span>' + esc(label) + '</span><b class="sc-num">' + v + '</b>' + (sub ? '<small>' + esc(sub) + '</small>' : '') + '</div>'; };
-    var ln = lineNum(line), gap = num(proj) && ln != null ? Math.round((proj - ln) * 10) / 10 : null;
-    var out = [tile(form ? 'Form projection' : 'Projection', num(proj) ? esc(proj.toFixed(1)) : '—', r.market.period_label || '')];
+    var ln = lineNum(line), decimals = form && num(proj) && Math.abs(proj)<10 ? 2 : 1;
+    var factor = decimals === 2 ? 100 : 10;
+    var gap = num(proj) && ln != null ? Math.round((proj - ln) * factor) / factor : null;
+    var out = [tile(form ? 'Form projection' : 'Projection', num(proj) ? esc(proj.toFixed(decimals)) : '—', r.market.period_label || '')];
     if (gap == null) out.push(tile('Gap to line', '—', ''));
-    else out.push(tile('Gap to line', (gap > 0 ? '+' : gap < 0 ? MINUS : '') + Math.abs(gap).toFixed(1), gap > 0 ? 'above the line' : gap < 0 ? 'below the line' : 'at the line'));
+    else out.push(tile('Gap to line', (gap > 0 ? '+' : gap < 0 ? MINUS : '') + Math.abs(gap).toFixed(decimals), gap > 0 ? 'above the line' : gap < 0 ? 'below the line' : 'at the line'));
     var mc = marketChance(r, doc, side);
     /* polish2: the cell is always there (mock 10); a record with no market chance (CS2 board records carry none) reads — */
     /* cl-2: this figure is the books' two prices at this line with the margin removed (workspace_api._market: Underdog's decimal
@@ -1790,8 +1792,17 @@
     var maps = doc.map_mix || [], hh = doc.h2h, html = '';
     var r = doc.record || {}, form = r.point_estimate;
     if (form && num(form.projection) && !(r.scout || {}).chance_withheld) {
+      var firstScorer = /^(first_goal_scorer|first_td_scorer)$/.test((r.market || {}).stat || '');
       html += '<div class="sc-match-head"><strong>Recent form projection</strong><b>' + esc(form.projection.toFixed(2)) +
         '</b></div><small>Based on ' + esc(form.n) + ' results for this stat and period. Recent games carry more weight. No grade or stake.</small>';
+      if (firstScorer) {
+        var recent = ((doc.history || {}).series || []).slice(0, form.n);
+        if (form.n > 0 && recent.length === form.n && recent.every(function (g) { return g.value === 0 || g.value === 1; })) {
+          var first = recent.filter(function (g) {return g.value === 1;}).length;
+          html += '<p>Scored first in <b>' + first + ' of ' + recent.length +
+            '</b> games. The projection weights recent games more heavily. A first score counts as 1, all other results as 0.</p>';
+        }
+      }
     }
     if (maps.length) {
       html += '<div class="sc-match-head"><strong>Map outlook</strong><span>If played</span></div>';

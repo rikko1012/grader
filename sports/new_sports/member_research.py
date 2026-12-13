@@ -75,7 +75,10 @@ def _vlr_research(o, events, players, as_of):
 
 def attach(directory, sport, rows, as_of, room, seconds):
     """Attach matchups for all rows and game logs for rows without forecasts. Never displace an offer or make a pick."""
+    from . import splits
     path = directory / "history.db"
+    split_db = directory / "splits" / "history.db"
+    split_ready = sport in splits.KEYS and split_db.is_file()
     if room <= 0 or seconds <= 0 or not path.exists():
         return 0
     end = time.monotonic() + min(seconds, 2.5)
@@ -94,7 +97,16 @@ def attach(directory, sport, rows, as_of, room, seconds):
     memo = {}
     attached = 0
 
-    @lru_cache(maxsize=24)
+    @lru_cache(maxsize=96)
+    def split_games(pid):
+        import sqlite3
+        try:
+            return store.history(split_db, sport, pid, 40, as_of=as_of)
+        except (sqlite3.Error, ValueError, OSError):
+            # A busy auxiliary store must not prevent regular markets loading.
+            return []
+
+    @lru_cache(maxsize=96 if split_ready else 24)
     def prior_games(pid):
         return store.history(path, sport, pid, 120 if sport in ("cod", "valorant") else 40, as_of=as_of)
 
@@ -108,10 +120,11 @@ def attach(directory, sport, rows, as_of, room, seconds):
             break
         o = row["offer"]
         extra = sport=="cod" and o.get("stat") in ("combo_kills","kd_ratio")
-        if not extra and o.get("stat") not in research.MARKETS.get(sport, {}):
+        detail = split_ready and splits.supported(sport,o) and "forecast" not in row
+        if not detail and not extra and o.get("stat") not in research.MARKETS.get(sport, {}):
             continue
         try:
-            maps = tuple(range(1,10)) if extra and o["scope"]=="series" else settle.positions(o["scope"])
+            maps = None if detail else (tuple(range(1,10)) if extra and o["scope"]=="series" else settle.positions(o["scope"]))
             if (maps is not None) != (sport in ("cod", "valorant")):
                 continue
             proof = swaps.get(cod_slots.person(o)) if sport=="cod" else None
@@ -133,7 +146,9 @@ def attach(directory, sport, rows, as_of, room, seconds):
                 continue
             if sport == "cod" and not titles.get(eid):
                 continue
-            if extra:
+            if detail:
+                card = {"games":splits.games(sport,o,proof,prior_games(pid),split_games(pid),as_of)}
+            elif extra:
                 card = {"games":cod_extra.card(o,proof,prior_games,titles[eid],as_of,scores)}
             else:
                 card = research.card(prior_games(pid), sport, pid, o["stat"], o["line"], o["scope"],
@@ -167,6 +182,8 @@ def attach(directory, sport, rows, as_of, room, seconds):
             point = history_point.estimate(((g[0],g[1],g[3]) for g in games), eid, before=as_of)
             if point:
                 record["point"] = point
+            if detail:
+                record["verified_splits"] = True
             if extra and o["stat"]=="combo_kills":
                 record["player_id"]=o["player_id"]
                 record["participants"]=[pid, proof["partner"]]

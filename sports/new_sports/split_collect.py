@@ -1,0 +1,121 @@
+"""Resumable GitHub-only acquisition of missing CFB/NHL research stats.
+
+Read final game ids from preserved history. Never create new games, copy play
+descriptions to disk, or change the tables used to fit and settle forecasts.
+"""
+import json
+from collections import defaultdict, Counter
+from datetime import datetime, timezone, timedelta
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+from requests import HTTPError
+
+from . import settle, splits, store, source_archive
+from .archive import save
+from .collect import Client
+from .identity import instant
+
+
+def _inventory(path, sport, at):
+    # The store is local to this sport's isolated runner. Only final full-game
+    # boxes can authorize the next fetch. Corrections re-open a previous game.
+    lower=(at-timedelta(days=370)).isoformat()
+    sport_id = "cfb:espn:" if sport=="cfb" else "nhl:nhl:"
+    condition = "sport=? AND scope='full_game' AND start>=? AND start<? AND observed<=?"
+    args = (sport,lower,at.isoformat(),at.isoformat())
+    with source_archive.view(path,"history",condition,args,start_from=lower) as db:
+        result=db.execute("SELECT event,MAX(start),MAX(observed) FROM observations WHERE "+condition+
+                          " GROUP BY event ORDER BY MAX(start) DESC,event LIMIT 5000",args).fetchall()
+    return [(e,start,seen) for e,start,seen in result if e.startswith(sport_id) and e[len(sport_id):].isdigit()]
+
+
+def _football(eid, client):
+    mid=eid.split(":")[-1]
+    a=json.loads(client.get("https://site.api.espn.com/apis/site/v2/sports/football/college-football/summary?event="+mid))
+    b=json.loads(client.get("https://sports.core.api.espn.com/v2/sports/football/leagues/college-football/"
+                            f"events/{mid}/competitions/{mid}/plays?limit=500"))
+    if str(a["header"]["id"])!=mid:raise ValueError("unexpected football game")
+    return a,b
+
+
+def batch(sport, day, root, *, max_details=4, client=None, clock=None):
+    if sport not in splits.KEYS or not 1<=max_details<=6:
+        raise ValueError("invalid split collector")
+    clock = clock or (lambda:datetime.now(timezone.utc))
+    at=clock()
+    path=Path(root)/sport/"history.db"
+    folder=path.parent/"splits"
+    cursor=folder/"progress.json"
+    if not path.exists():
+        return dict(sport=sport,cycle_complete=True,stored=0,new_rows=0,status_detail="no_official_history")
+    events=_inventory(path,sport,at)
+    state=json.loads(cursor.read_text()) if cursor.exists() else {}
+    if not isinstance(state,dict):raise ValueError("invalid split cursor")
+    valid={e for e,_,_ in events}
+    state={e:t for e,t in state.items() if e in valid}
+    pending=defaultdict(list)
+    eastern=ZoneInfo("America/New_York") if sport=="nhl" else None
+    for eid,start,rev in events:
+        old=state.get(eid) or {}
+        if old.get("revision")==rev and old.get("next",0)>at.timestamp():
+            continue
+        key=instant(start).astimezone(eastern).date().isoformat() if eastern else eid
+        pending[key].append((eid,start,rev))
+    client=client or Client(max_details*(2 if sport=="cfb" else 1))
+    total=0
+    attempted=0
+    reasons=Counter()
+    for key,batch in list(pending.items())[:max_details]:
+        if (clock()-at).total_seconds()>75:break
+        absent=False
+        scores={}
+        try:
+            if sport=="cfb":
+                a,b=_football(key,client)
+            else:
+                data=json.loads(client.get("https://api-web.nhle.com/v1/score/"+key))
+                if data["currentDate"]!=key or not isinstance(data["games"],list):
+                    raise ValueError("bad hockey score index")
+                for game in data["games"]:
+                    k="nhl:nhl:"+str(game["id"])
+                    if k in scores or game["gameDate"]!=key:raise ValueError("ambiguous hockey index")
+                    scores[k]=game
+        except HTTPError as exc:
+            if getattr(exc.response,"status_code",None) not in (404,410):
+                raise  # shared source holds include 403, 429 and Retry-After
+            absent=True
+        checked=clock()
+        at_iso=checked.isoformat()
+        for eid,start,rev in batch:
+            reason=None
+            try:
+                boxes=settle.event_rows(path,sport,eid,at_iso)
+                if absent or (sport=="nhl" and eid not in scores):
+                    reason="unlisted"
+                    facts=[]
+                elif sport=="cfb":
+                    facts=splits.football(a,b,boxes,at_iso)
+                else:
+                    facts=splits.hockey(scores[eid],boxes,at_iso)
+            except (KeyError,ValueError,TypeError,IndexError,AttributeError):
+                reason="unverified_feed"
+                facts=[]
+            if facts:
+                total+=store.append(folder/"history.db",facts,max_mb=192)
+            else:
+                reason=reason or "unreconciled"
+                reasons[reason]+=1
+            # Prioritize new finals. Recheck fresh results for late changes and
+            # retry incomplete old results without monopolizing the queue.
+            age=(checked-instant(start)).total_seconds()
+            delay=(3*3600 if age<172800 else 86400) if reason else (
+                12*3600 if age<259200 else 30*86400)
+            state[eid]={"revision":rev,"next":checked.timestamp()+delay,"verified":len(facts),
+                        "reason":reason,"checked":at_iso}
+        save(cursor,state)
+        attempted+=1
+    return dict(sport=sport,cycle_complete=attempted>=len(pending),new_rows=total,pages=attempted,
+                queued_pages=len(pending)-attempted,source_games=len(events),verified_games=sum(
+                    1 for r in state.values() if r["verified"]),deferred=dict(reasons),
+                deferred_total=sum(1 for r in state.values() if not r["verified"]))

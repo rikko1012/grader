@@ -30,11 +30,15 @@ def request(body=None, packet_id=None):
         return json.loads(raw)
 
 
-def upload(root,sport,seconds=240,send=request,pause=time.sleep):
+def upload(root,sport,seconds=240,send=request,pause=time.sleep,*,supplement=False):
     if sport not in NEW_SPORTS:raise ValueError('unsupported handoff sport')
     root=Path(root)
-    source=root/'new_sports'/sport/'history.db'
-    statefile=root/'new_sports'/sport/'handoff-cursor.json'
+    folder=root/'new_sports'/sport
+    if supplement:
+        if sport not in ('cfb','nhl'):raise ValueError('unsupported split sport')
+        folder=folder/'splits'
+    source=folder/'history.db'
+    statefile=folder/'handoff-cursor.json'
     state=json.loads(statefile.read_text()) if statefile.exists() else {'rowid':0,'revision':None}
     if not source.exists():return {'state':'no_history','uploaded':0}
     deadline=time.monotonic()+seconds;uploaded=0
@@ -65,6 +69,8 @@ def upload(root,sport,seconds=240,send=request,pause=time.sleep):
                 rows=con.execute('SELECT rowid,* FROM observations WHERE rowid>? ORDER BY rowid LIMIT ?',
                                  (read_cursor,handoff.MAX_ROWS)).fetchall()
                 if not rows:break
+                if handoff._packet_version(sport,[r[1:] for r in rows])!=(2 if supplement else 1):
+                    raise ValueError('unexpected store scope')
                 while True:
                     try:body=handoff.pack(sport,[r[1:] for r in rows]);break
                     except ValueError:
@@ -104,7 +110,13 @@ def main():
     if not root.is_relative_to(Path(os.environ['RUNNER_TEMP']).resolve()):
         raise SystemExit('isolated runner history required')
     try:
-        result=upload(root,args.sport);print(json.dumps(result))
+        started=time.monotonic()
+        result=upload(root,args.sport)
+        if (args.sport in ('nhl','cfb') and result['state']=='caught_up' and
+                (root/'new_sports'/args.sport/'splits'/'history.db').exists()):
+            split=upload(root,args.sport,seconds=max(1,240-(time.monotonic()-started)),supplement=True)
+            result.update(splits=split,state=split['state'])
+        print(json.dumps(result))
         # A bounded run can commit a prefix and exhaust its budget. Reporting
         # that as success hides unfinished work from failure-trigger recovery.
         if result['state'] != 'caught_up':

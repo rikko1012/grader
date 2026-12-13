@@ -29,6 +29,11 @@ def storage_check(root):
         used=sum(p.stat().st_size for p in (path,Path(str(path)+'-wal')) if p.exists())
         if used>=cap*.75:
             warnings.append({'sport':path.parent.name,'store':path.name,'bytes':used,'cap_bytes':cap})
+    for path in (root/'new_sports').glob('*/splits/history.db'):
+        cap=192*1024**2
+        used=sum(p.stat().st_size for p in (path,Path(str(path)+'-wal')) if p.exists())
+        if used>=cap*.75:
+            warnings.append({'sport':path.parent.parent.name,'store':'splits/history.db','bytes':used,'cap_bytes':cap})
     return {'free_bytes':free,'reserve_bytes':DISK_RESERVE_BYTES,
             'state':'ok' if free>=DISK_RESERVE_BYTES else 'disk_reserve','capacity_warnings':warnings}
 
@@ -89,7 +94,10 @@ def main():
             # Let the durable queue run roster discovery and active-team history
             # as well as the full historical sweep. Selecting only "backfill"
             # stranded those prerequisite jobs after moving history off Render.
-            report=tick(root/'new_sports',sport=a.sport,catch_up=True)
+            report=tick(root/'new_sports',sport=a.sport,catch_up=True,include_splits=a.sport in ('cfb','nhl'))
+            if report.get('kind')=='splits' and report.get('deferred'):
+                print('::warning title=Unverified game details::Some scoring logs do not reconcile to the box. '
+                      'Existing boxes are preserved and the collector will retry.',flush=True)
         reports.append(report)
         # Keep a bounded progress report. Databases/cursors contain full history.
         reports=reports[-100:]

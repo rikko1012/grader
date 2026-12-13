@@ -33,8 +33,18 @@ def root():
     return DATA_DIR/'new_sports_handoff'
 
 
+def _packet_version(sport, records):
+    from .splits import SCOPE, KEYS
+    markers=[r[4]==SCOPE for r in records if isinstance(r,(tuple,list)) and len(r)==8]
+    if any(markers):
+        if sport not in KEYS or not all(markers) or len(markers)!=len(records):
+            raise ValueError('mixed box and research data')
+        return 2
+    return 1
+
+
 def pack(sport, records):
-    raw=json.dumps({'version':1,'sport':sport,'records':records},separators=(',', ':'),allow_nan=False).encode()
+    raw=json.dumps({'version':_packet_version(sport,records),'sport':sport,'records':records},separators=(',', ':'),allow_nan=False).encode()
     if len(raw)>MAX_RAW:raise ValueError('history packet too large')
     encoded=base64.b64encode(zlib.compress(raw)).decode()
     if len(encoded)>MAX_PACKED:raise ValueError('compressed history packet too large')
@@ -52,16 +62,24 @@ def decode(body, now=None):
         if len(raw)>MAX_RAW or not dec.eof or dec.unused_data:
             raise ValueError('invalid compressed bounds')
         packet=json.loads(raw)
-        if packet['version']!=1 or packet['sport'] not in NEW_SPORTS:
+        if type(packet['version']) is not int or packet['version'] not in (1,2) or packet['sport'] not in NEW_SPORTS:
             raise ValueError('invalid packet version or sport')
         rows=packet['records']
         if not isinstance(rows,list) or not 1<=len(rows)<=MAX_ROWS:
             raise ValueError('invalid row count')
+        if packet['version']!=_packet_version(packet['sport'],rows):
+            raise ValueError('wrong research packet version')
         seen=set()
         for record in rows:
             if not isinstance(record,list) or len(record)!=8 or record[0] in seen:
                 raise ValueError('invalid or duplicate revision')
             seen.add(record[0]);import_history.checked_row(record,packet['sport'],now)
+            if packet['version']==2:
+                from .splits import KEYS
+                obs=json.loads(record[7])
+                if (not re.fullmatch('[0-9a-f]{64}',str((obs.get('context') or {}).get('base','')))
+                        or any(tuple(k.split(':')) not in KEYS[packet['sport']] for k in obs['stats'])):
+                    raise ValueError('invalid research facts')
         if hashlib.sha256(raw).hexdigest()!=body['id']:
             raise ValueError('packet checksum mismatch')
     except (zlib.error,UnicodeError,IndexError,AttributeError) as exc:
@@ -147,8 +165,12 @@ def drain(directory, target, seconds=30):
                 with closing(sqlite3.connect(source)) as con,con:
                     con.execute('CREATE TABLE observations (revision TEXT PRIMARY KEY,sport TEXT,player TEXT,event TEXT,scope TEXT,start TEXT,observed TEXT,payload TEXT)')
                     con.executemany('INSERT INTO observations VALUES (?,?,?,?,?,?,?,?)',packet['records'])
-                merged=import_history.merge(source,target/packet['sport']/'history.db',sport=packet['sport'],
-                    sha256=hashlib.sha256(source.read_bytes()).hexdigest(),max_rows=MAX_ROWS)
+                # The v2 destination is fixed by the envelope, never by the sender's path.
+                # Old receivers reject v2, so a deployment race cannot alter full-game history.
+                split=packet['version']==2
+                folder=target/packet['sport']
+                merged=import_history.merge(source,(folder/'splits' if split else folder)/'history.db',sport=packet['sport'],
+                    sha256=hashlib.sha256(source.read_bytes()).hexdigest(),max_rows=MAX_ROWS,max_mb=192 if split else 512)
                 if not merged['complete']:raise RuntimeError('incomplete packet import')
             _atomic(directory/'receipts'/(body['id']+'.json'),
                     {'id':body['id'],'state':'applied','rows':len(packet['records']),'added':merged['added']})

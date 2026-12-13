@@ -49,7 +49,7 @@ def seed(con, today, now):
 
 
 def tick(root, *, now=None, collector=collect, archive_collector=None, entity_collector=None, priority_collector=None,
-         sport=None, kind=None, catch_up=False, recent_only=False):
+         sport=None, kind=None, catch_up=False, recent_only=False, include_splits=False):
     """Persistent single-writer lease, automatic retry, no deletes of player data.
 
     The parent scheduler's 180 s kill is shorter than the 240 s lease. A killed
@@ -64,12 +64,17 @@ def tick(root, *, now=None, collector=collect, archive_collector=None, entity_co
     with closing(connect(root)) as con:
         con.execute('BEGIN IMMEDIATE')
         seed(con,today,now)
+        split_run=include_splits and catch_up and not recent_only and sport in ('cfb','nhl')
+        if split_run:
+            con.execute("INSERT OR IGNORE INTO jobs(sport,kind,day,due) VALUES(?,?,?,?)",
+                        (sport,'splits',str(today),now))
         lease=con.execute('SELECT expires FROM lease WHERE id=1').fetchone()
         if lease and lease['expires']>now:
             con.commit();return {'status':'busy'}
         jobs=con.execute('SELECT * FROM jobs WHERE due<=? ORDER BY due, sport, kind',(now,)).fetchall()
         holds={r['source']:r['until'] for r in con.execute('SELECT * FROM source_holds')}
         job=next((r for r in jobs if holds.get(source(r['sport']),0)<=now
+                  and (r['kind']!='splits' or split_run)
                   and (sport is None or r['sport']==sport) and (kind is None or r['kind']==kind)
                   and (not recent_only or r['kind'] in ('recent','previous','entities'))),None)
         if job is None:
@@ -79,7 +84,10 @@ def tick(root, *, now=None, collector=collect, archive_collector=None, entity_co
         sport,kind=job['sport'],job['kind']
         day=today if kind=='recent' else today-timedelta(days=1) if kind=='previous' else datetime.fromisoformat(job['day']).date()
         try:
-            if kind=='priority':
+            if kind=='splits':
+                from .split_collect import batch
+                report=batch(sport,today,root,max_details=4)
+            elif kind=='priority':
                 from .priority import batch
                 report=(priority_collector or batch)(sport,today,root,max_details=4)
             elif kind=='archive':
@@ -121,6 +129,7 @@ def tick(root, *, now=None, collector=collect, archive_collector=None, entity_co
                 if day<today-timedelta(days=365):day=today-timedelta(days=2)
             interval=300 if not complete or kind in ('backfill','archive') else 900 if kind in ('recent','entities') else 1800
             if kind=='archive' and report.get('year_cycle_complete'):interval=86400
+            if kind=='splits':interval=1800 if complete else 30
             if catch_up and kind in ('backfill','archive') and not report.get('year_cycle_complete'):
                 interval=30
             con.execute('BEGIN IMMEDIATE')
