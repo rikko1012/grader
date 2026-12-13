@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="en" data-ui-v3="1" data-v3-page="landing" data-sc-sport="cs2" data-theme="dark" style="color-scheme:dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<link rel="icon" href="/favicon.ico" sizes="any">
+<link rel="icon" type="image/png" sizes="48x48" href="/favicon-48.png">
+<link rel="icon" type="image/png" sizes="96x96" href="/favicon-96.png">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="manifest" href="/site.webmanifest">
+<title>Prop Grader · Every player prop, every app, one graded board</title>
+<meta name="description" content="NBA, NFL, CS2 and more: player props from {{APP_LIST}} on one board, each graded line with a projection, a model estimate and a letter grade or Lean.">
+<meta name="theme-color" content="#080B13">
+<meta name="color-scheme" content="dark">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Prop Grader">
+<meta property="og:title" content="Prop Grader · Every player prop, every app, one graded board">
+<meta property="og:description" content="Player props from {{APP_N}} pick’em apps on one board, with a projection, a model estimate and a letter grade or Lean.">
+<!--if:BASE--><link rel="canonical" href="{{BASE}}/">
+<meta property="og:url" content="{{BASE}}/">
+<meta property="og:image" content="{{BASE}}/landing/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Prop Grader: every player prop on one graded board">
+<meta name="twitter:image" content="{{BASE}}/landing/og.png"><!--/if:BASE-->
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Prop Grader · Every player prop, every app, one graded board">
+<meta name="twitter:description" content="Player props from {{APP_N}} pick’em apps on one board, with a projection, a model estimate and a letter grade or Lean.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="preload" as="style" href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700&family=DM+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700&family=DM+Mono:wght@400;500&display=swap" media="print" onload="this.media='all'">
+<noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700&family=DM+Mono:wght@400;500&display=swap"></noscript>
+<script>(function(){var r=document.documentElement;r.className+=' js';if(window.matchMedia&&!matchMedia('(prefers-reduced-motion: reduce)').matches)r.className+=' motion';})();</script>
+<style>{{STORY_CSS}}</style><style>{{HERO_CSS}}</style><style>{{PRO_CSS}}</style><style>{{MULTI_CSS}}</style><style>{{MULTI2_CSS}}</style></head>
+<body class="hx-page pro multi multi2">
+<a class="skip" href="#main">Skip to content</a>
+<header class="nav">
+  <div class="wrap nav-in">
+    <a class="brand" href="#main" aria-label="Prop Grader home"><span class="mark" aria-hidden="true">1T</span><span translate="no">Prop Grader</span></a>
+    <nav class="links" aria-label="Sections"><a href="#inside">Features</a><!--if:SPORTS--><a href="#sports">Sports</a><!--/if:SPORTS--><!--if:RVCARDS--><a href="#members">Reviews</a><!--/if:RVCARDS--><a href="#pricing">Pricing</a><a href="#faq">FAQ</a></nav>
+    <div class="nav-cta"><a class="tl" href="/auth/login">Sign in</a><a class="btn btn-nav" href="{{JOIN_URL}}">Join</a></div>
+  </div>
+</header>
+
+<main id="main" class="mu">
+<section class="mu-hero" id="experience"><div class="wrap mu-hero-in">
+<div class="mu-head"><!--if:RATING--><a class="pro-pill" href="/reviews"><span class="star" aria-hidden="true">★</span><span class="sr-only">Rated </span><b>{{RV_AVG}}</b><span class="sr-only"> out of 5 </span><span>from {{RV_N}} member reviews</span><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3.5L10.5 8 6 12.5"/></svg></a><!--/if:RATING-->
+<h1>Every player prop. Every app.<br><span>One graded board.</span></h1>
+<p class="mu-sub"><span translate="no">Prop Grader</span> puts player props for {{SPORT_LEAD}} from {{APP_N}} pick’em apps on one board.<i class="mu-sub2"> Each graded line shows the projection, a model estimate and a letter grade or Lean, with the reasons behind it.</i></p>
+<div class="mu-act" id="hero-cta"><a class="btn btn-lg" href="{{JOIN_URL}}">Join Prop Grader <span aria-hidden="true">→</span></a><a class="mu-sec" href="#board">See the board <span aria-hidden="true">↓</span></a></div>
+<p class="mu-micro">Monthly {{PRICE_M}}/mo · Cancel anytime<!--if:PLANS--> · <a href="#plans">All plans</a><!--/if:PLANS--> · Member? <a href="/auth/login">Sign in</a></p>
+<p id="signin-error" class="err" role="alert" hidden></p>
+</div>
+<!--if:SCREENS--><div class="mdv" id="mdv"><div class="mdv-st"><div class="mdv-glow" aria-hidden="true"></div>
+<div class="mdv-d mdv-lap"><div class="mdv-fl"><div class="mdv-scr"><img class="mdv-pan" src="/landing/multi2-laptop.webp" width="1500" height="1648" loading="eager" decoding="async" alt="The Prop Grader board on a laptop: the sport tabs in two groups, the app chips with their line counts, and NBA player props with a photo, the line, the projection, the side, the model estimate, a letter grade or Lean and the last 5, 10 and 20 at that line."></div><div class="mdv-base"></div></div></div>
+<div class="mdv-d mdv-tab"><div class="mdv-fl"><div class="mdv-scr"><img src="/landing/multi2-tablet.webp" width="1000" height="1366" loading="eager" decoding="async" alt="A Prop Grader player card on a tablet: the selected line, the model estimate, the grade, a link that opens the line in the app, and recent results."></div></div></div>
+<div class="mdv-d mdv-ph"><div class="mdv-fl"><div class="mdv-scr"><div class="mtr" id="mtr"><img class="mtr-bar" src="/landing/multi2-tour-bar.webp" width="780" height="112" loading="eager" decoding="async" alt="The top bar of the Prop Grader app on a phone."><div class="mtr-vp"><img src="/landing/multi2-tour-nba.webp" width="780" height="3136" loading="eager" fetchpriority="high" decoding="async" alt="The Prop Grader NBA board on a phone: each player prop with its line, projection, side, model estimate and letter grade."></div><img class="mtr-nav" src="/landing/multi2-tour-nav.webp" width="780" height="120" loading="eager" decoding="async" alt="The bottom tabs of the Prop Grader app on a phone."></div></div></div></div>
+</div><p class="mdv-cap">Real member screens, saved {{SCREEN_DATE}}. Not current picks.</p></div><!--/if:SCREENS-->
+<div class="mu-with" aria-label="Apps and sportsbooks on the board"><div><p>Lines from</p><ul>{{APP_CHIPS}}</ul></div><!--if:BOOKS--><div><p>Prices from</p><ul>{{BOOK_CHIPS}}</ul></div><!--/if:BOOKS--></div>
+</div></section>
+<section class="mu-facts" aria-label="Prop Grader at a glance"><div class="wrap"><ul><li><b>{{SPORT_N}}</b><em>Sports and esports</em></li><li><b>{{APP_N}}</b><em>Pick’em apps</em></li><!--if:BOOKS--><li><b>{{BOOK_N}}</b><em>Sportsbooks</em></li><!--/if:BOOKS--><li><b>{{PROP_N}}</b><em>Prop types</em></li><!--if:RATING--><li><b><i class="star" aria-hidden="true">★</i>{{RV_AVG}}</b><em>From {{RV_N}} member reviews</em></li><!--/if:RATING--></ul></div></section>
+<!--if:BOARD--><section class="pro-sec mu-board" aria-labelledby="board-h"><div class="wrap"><div class="mu-hd"><div><p class="pro-k">The graded board</p><h2 id="board-h">Every app’s line on one row.</h2></div><p>Each graded prop carries a side, a model estimate and a letter grade or Lean, beside the player’s last 5, 10 and 20 at that exact line, head-to-head and the season. Filter by sport, app and side.</p></div>
+<div class="mb mb2" id="board"><div class="mb-bar"><span class="mb-dots" aria-hidden="true"><i></i><i></i><i></i></span><b>Member board</b><span class="mb-tag">Saved example</span></div>
+<div class="mb-tabs b2-tabs" role="tablist" aria-label="Saved example boards by sport">{{MB_TABS}}</div>
+<noscript><style>body.multi .mb-tabs{display:none}body.multi .mb-panel[hidden]{display:block!important}</style></noscript>
+<div class="mb-body">{{MB_PANELS}}</div></div></div></section><!--/if:BOARD-->
+
+<section class="pro-sec mu-in" id="inside" aria-labelledby="inside-h"><div class="wrap"><div class="mu-hd"><div><p class="pro-k">How it works</p><h2 id="inside-h">From the line to your slip.</h2></div><p>Open a player, check the number on every app, build the slip. The research is already done when you get there.</p></div>
+<div class="bn">
+<!--if:CARD--><article class="bn-c bn-card" id="f-card" data-demo="card"><div class="bn-t"><p class="bn-k"><i>1</i>The player card</p><h3>Tap a player. Get the whole case.</h3><p>The model estimate beside the player’s results at your exact line, counted over the last 5, 10 and 20.</p>
+<ul class="mu-pts"><li><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.5l3.2 3L13 4.5"/></svg><span>The projection beside the line</span></li><li><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.5l3.2 3L13 4.5"/></svg><span>Matchup, head-to-head and the usual line</span></li><li><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.5l3.2 3L13 4.5"/></svg><span>Every factor behind the grade</span></li><li><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.5l3.2 3L13 4.5"/></svg><span>An Open in Underdog link on Underdog lines</span></li></ul></div>
+<div class="bn-v"><div class="mc c2" role="group" aria-label="Saved example player card" data-sp="{{CARD_SP}}"><div class="c2-top"><i class="c2-av" aria-hidden="true">{{CARD_INI}}</i><div><b>{{CARD_WHO}}</b><small>{{CARD_SUB}}</small></div><span class="c2-sp">{{CARD_SPORT}}</span></div><p class="c2-m">{{CARD_MATCH}}</p><div class="c2-sel"><small>Selected line</small><b>{{CARD_SIDE}} {{CARD_LINE}}</b><span>{{CARD_STAT}} · {{CARD_PER}} · {{CARD_APP}}</span><div class="c2-sd" aria-hidden="true"><span class="on">{{CARD_SIDE}} {{CARD_LINE}}<em>Grader’s side</em></span><span>{{CARD_OTHER}} {{CARD_LINE}}</span></div></div><div class="c2-est"><div><small><i aria-hidden="true"></i>Model estimate</small><b class="mc-p"><em data-count="{{CARD_P}}">{{CARD_P}}</em>%</b><span>chance of {{CARD_SIDE}} {{CARD_LINE}}</span></div><div class="c2-g"><small>Grade</small><i class="mg big {{CARD_GCLS}}">{{CARD_G}}</i></div></div><div class="c2-pj"><p><b>{{CARD_PROJ}}</b> projected · <b>{{CARD_GAP}}</b> {{CARD_DIR}} the {{CARD_LINE}} line</p><div class="c2-tr" aria-hidden="true"><i class="ln" style="left:{{CARD_LX}}%"><u>Line {{CARD_LINE}}</u></i><i class="pj" style="left:{{CARD_PX}}%"><u>Projection {{CARD_PROJ}}</u></i></div></div><div class="c2-tabs" aria-hidden="true">{{CARD_TABS}}</div><div class="c2-res"><div class="c2-rh"><p class="mc-say">{{CARD_SIDE}} {{CARD_LINE}} in <b id="mc-say">{{CARD_SAY}}</b></p><div class="c2-ws" role="group" aria-label="Games counted">{{CARD_WINS}}</div></div><ol class="c2-bars w10" style="--ly:{{CARD_LY}}" aria-label="The player’s past games against this line, oldest first">{{CARD_BARS}}</ol><p class="c2-lg"><i class="on"></i>{{CARD_SIDE}} {{CARD_LINE}}<i class="off"></i>{{CARD_OTHER}} {{CARD_LINE}}<span>dashed line = {{CARD_LINE}}</span></p></div></div><p class="pro-cap">{{CARD_CAP}}</p></div></article><!--/if:CARD-->
+<!--if:GAP--><article class="bn-c bn-lines" id="f-lines" data-demo="lines"><div class="bn-t"><p class="bn-k"><i>2</i>Line movement</p><h3>Half a point is a different bet.</h3><p>Every app’s line for the same prop side by side<!--if:BOOKS-->, with sportsbook prices next to them<!--/if:BOOKS-->. One tap filters to the props where the apps disagree or a line has moved.</p></div>
+<div class="bn-v"><div class="ml" aria-hidden="true"><p class="ml-who">{{GAP_WHO}}</p><ul class="ml-t">{{GAP_TILES}}</ul></div><ul class="ml-pts"><li><b>Lines differ</b>The lower line is easier for the Over, the higher one for the Under.</li><li><b>Line moved</b>Each row shows where the line opened beside where it is now.</li><li><b>Graded on its own</b>The estimate and the letter follow the app you play on.</li></ul><p class="pro-cap">{{GAP_CAP}}</p></div></article><!--/if:GAP-->
+<!--if:SLIP--><article class="bn-c bn-slip" id="f-slip" data-demo="slip"><div class="bn-t"><p class="bn-k"><i>3</i>Slip Studio</p><h3>Build the slip. Every pick rechecked.</h3><p>Add PrizePicks or Underdog props from any sport, or let Auto-build draft the slips.</p></div>
+<div class="bn-v"><div class="ms" aria-hidden="true"><div class="ms-h"><b>PrizePicks slip</b><span><em id="ms-n">{{SLIP_N}}</em> picks</span></div><ul class="ms-legs">{{SLIP_LEGS}}</ul><div class="ms-chk"><i></i>Every pick rechecked before you track it</div></div><p class="pro-cap">{{SLIP_CAP}}</p></div></article><!--/if:SLIP-->
+<article class="bn-c bn-tools" id="tools"><div class="bn-t"><p class="bn-k">Everything inside</p><h3>One membership. Every tool.</h3></div>
+<ul class="mt-grid"><li><h4>The graded board</h4><p>Each graded prop for the slate with every app’s line, the side, the model estimate and a letter grade or Lean.</p></li><li><h4>Results at the line</h4><p>Each row counts the player’s last 5, 10 and 20 at the exact line, head-to-head and the season, on the Grader’s side.</p></li><li><h4>Edge vs break-even</h4><p>On pick’em lines the row prints the model estimate against the app’s break-even chance, in points.</p></li><!--if:NEW--><li><h4>More boards</h4><p>{{NEW_LIST}}: {{ESTIMATE}}.</p></li><!--/if:NEW--><li><h4>Pick of the Day</h4><p>A daily pick for each sport with graded lines, chosen by a fixed rule and shown with its reasons.</p></li><li><h4>Auto-build</h4><p>Choose the sports and the size. Auto-build drafts the slip and every pick is rechecked.</p></li><!--if:BOOKS--><li><h4>Sportsbooks</h4><p>{{BOOK_LIST}} prices beside the pick’em lines on the NBA and NFL props those books post.</p></li><li><h4>Price comparison and arbitrage views</h4><p>Where a pick’em line and the sportsbook prices disagree, and where two books price both sides.</p></li><!--/if:BOOKS--><li><h4>My picks</h4><p>Track a slip and it keeps the exact line and the model estimate you saw when you saved it.</p></li><li><h4>Phone and desktop</h4><p>Runs in your browser on any screen. There is nothing to install.</p></li></ul>
+<p class="bn-cta"><a class="btn btn-lg" href="{{JOIN_URL}}">Join Prop Grader <span aria-hidden="true">→</span></a><small>Monthly {{PRICE_M}}/mo · Cancel anytime</small></p></article>
+</div></div></section>
+<!--if:SPORTS--><section class="pro-sec pro-sp" id="sports" aria-labelledby="sports-h"><div class="wrap"><div class="mu-hd"><div><p class="pro-k">Multi-sport coverage</p><h2 id="sports-h">Your sports. One membership.</h2></div><p>{{PROP_N}} prop types across {{SPORT_N}} sports and esports. Pick a sport to see what is on its board.</p></div><noscript><style>body.pro .sp-tabs{display:none}body.pro .sp-body{display:block}body.pro .sp-panel[hidden]{display:grid!important;visibility:visible}body.pro .sp-panel+.sp-panel{margin-top:14px}</style></noscript><div class="sp" id="sp"><div class="sp-tabs" role="tablist" aria-label="Sports">{{SP_TABS}}</div><div class="sp-body">{{SP_PANELS}}</div><p class="sp-note">{{COVER}} NBA and NFL carry every pick’em app listed here<!--if:BOOKS-->, with sportsbook prices on the props a book posts<!--/if:BOOKS-->; CS2 carries {{CS2_APPS}}; the other sports carry the lines PrizePicks and Underdog post. Props vary by slate and by app.</p></div>
+</div></section><!--/if:SPORTS-->
+<section class="pro-sec pro-why" id="why" aria-labelledby="why-h"><div class="wrap"><div class="mu-hd"><div><p class="pro-k">Why Prop Grader</p><h2 id="why-h">By hand, or on one board.</h2></div><p>The same research you already do, without a browser tab for every app.</p></div><div class="why-t"><table><caption class="sr-only">Researching a prop by hand compared with Prop Grader</caption><thead><tr><th scope="col"><span class="sr-only">What you need</span></th><th scope="col">By hand</th><th scope="col" class="pg"><span class="mark" aria-hidden="true">1T</span><span translate="no">Prop Grader</span></th></tr></thead><tbody><tr><th scope="row">Lines</th><td><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg><span>One app at a time</span></td><td class="pg"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.5l3.2 3L13 4.5"/></svg><span>{{APP_N}} pick’em apps on one board</span></td></tr><tr><th scope="row">Sports</th><td><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg><span>A different site for each</span></td><td class="pg"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.5l3.2 3L13 4.5"/></svg><span>{{SPORT_N}} sports in one membership</span></td></tr><tr><th scope="row">Projection</th><td><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg><span>A guess from the last few games</span></td><td class="pg"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.5l3.2 3L13 4.5"/></svg><span>A model projection for each graded line</span></td></tr><tr><th scope="row">Recent results</th><td><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg><span>The app’s last five</span></td><td class="pg"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.5l3.2 3L13 4.5"/></svg><span>Last 5, 10 and 20 at your exact line</span></td></tr><tr><th scope="row">Half-point gaps</th><td><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg><span>Easy to miss</span></td><td class="pg"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.5l3.2 3L13 4.5"/></svg><span>Flagged, each line graded on its own</span></td></tr><tr><th scope="row">Line moves</th><td><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg><span>Gone once the line changes</span></td><td class="pg"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.5l3.2 3L13 4.5"/></svg><span>The opening line beside the current one</span></td></tr><tr><th scope="row">The reasons</th><td><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg><span>A pick with no reasons</span></td><td class="pg"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.5l3.2 3L13 4.5"/></svg><span>Every factor behind the grade</span></td></tr><tr><th scope="row">Your slip</th><td><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg><span>Built blind</span></td><td class="pg"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.5l3.2 3L13 4.5"/></svg><span>Every pick rechecked before you track it</span></td></tr></tbody></table></div></div></section>
+<section class="member-carousel" id="members" aria-labelledby="member-heading" aria-roledescription="carousel">
+<div class="wrap review-heading"><div><p class="section-kicker">FROM THE MEMBERS</p><h2 id="member-heading">Hear it from members.</h2></div><div class="review-meta"><a href="/reviews"> <!--if:REVIEWS-->{{RV_LINE}} · <!--/if:REVIEWS-->All reviews</a><div class="review-controls"><button id="review-prev" aria-label="Previous review">‹</button><button id="review-play" aria-label="Pause review carousel">Pause</button><button id="review-next" aria-label="Next review">›</button></div></div></div>
+<div class="review-window" tabindex="0" aria-label="Member reviews. Scroll to browse; movement pauses while focused."><ul class="review-track">{{RV_CARDS}}</ul></div></section>
+<section class="sec pricing" id="pricing" aria-labelledby="plan-title">
+  <div class="wrap">
+    <p class="pro-k">Pricing</p><h2 id="plan-title">One membership. Every sport.<br>Picks included.</h2>
+    <p class="lead">Every plan opens every sport, every app and every tool, plus 1Time’s daily esports picks and community. Cancel anytime from your Whop account.</p>
+    <!--if:PLANS--><div class="plans" id="plans"><h3 class="pk-h">Choose your plan</h3>{{PLAN_GRID}}<p class="pk-f">Secure checkout on Whop. The checkout shows the final terms before you pay.</p></div><!--/if:PLANS-->
+    <div class="plan" id="plan">
+      <p class="pl-h"><b>Every plan includes</b></p>
+      <ul class="chk">
+        <li><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.5l3.2 3L13 4.5"/></svg>The board: {{SPORT_LONG}}</li>
+        <li><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.5l3.2 3L13 4.5"/></svg>Lines from {{APP_LIST}}</li>
+        <!--if:BOOKS--><li><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.5l3.2 3L13 4.5"/></svg>Sportsbook prices from {{BOOK_LIST}}</li><!--/if:BOOKS-->
+        <li><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.5l3.2 3L13 4.5"/></svg>Grades, model estimates and reasons on graded props</li><!--if:NEW--><li><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.5l3.2 3L13 4.5"/></svg>{{NEW_LIST}} boards: {{ESTIMATE}}</li><!--/if:NEW-->
+        <li><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.5l3.2 3L13 4.5"/></svg>Line moves and line gaps across apps</li>
+        <li><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.5l3.2 3L13 4.5"/></svg>Pick of the Day, Slip Studio and Auto-build</li>
+        <li><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.5l3.2 3L13 4.5"/></svg>Player cards with last 5, 10 and 20 at the exact line</li>
+        <li><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.5l3.2 3L13 4.5"/></svg>1Time’s daily esports picks and community</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<section class="sec faq" id="faq" aria-labelledby="faq-title">
+  <div class="wrap faq-in">
+    <div class="faq-hd"><h2 id="faq-title">Frequently asked questions</h2><p class="faq-lead">What a grade means, what comes with membership and how billing works.</p><p class="faq-more"><a href="/reviews">Read member reviews <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3.5L10.5 8 6 12.5"/></svg></a></p></div>
+    <div class="acc" id="acc">
+      <div class="ai open"><h3><button type="button" id="q1" aria-expanded="true" aria-controls="a1">Which sports and apps are covered?<i aria-hidden="true"></i></button></h3><div class="ap" id="a1"><p>{{SPORT_LONG}}. Pick’em lines come from {{APP_LIST}}<!--if:BOOKS-->, and NBA and NFL rows also show prices from {{BOOK_LIST}} on the props those books post<!--/if:BOOKS-->. {{COVER}}</p></div></div>
+      <div class="ai"><h3><button type="button" id="q2" aria-expanded="false" aria-controls="a2">Which props are graded?<i aria-hidden="true"></i></button></h3><div class="ap" id="a2"><p>{{PROP_N}} prop types are on the boards. The Sports section lists each sport’s graded props and the other props its board shows with the line and the results at that line. A graded prop carries a side, a model estimate and a letter grade or Lean.</p></div></div>
+      <!--if:NEW--><div class="ai"><h3><button type="button" id="q11" aria-expanded="false" aria-controls="a11">What do the {{NEW_LIST}} boards show?<i aria-hidden="true"></i></button></h3><div class="ap" id="a11"><p>Every line the apps post for {{NEW_LONG}}, with the results at that line and a model estimate where the model has one. These boards carry no letter grade. A model estimate is a chance, not a promise.</p></div></div><!--/if:NEW-->
+      <div class="ai"><h3><button type="button" id="q3" aria-expanded="false" aria-controls="a3">Is this a picks group?<i aria-hidden="true"></i></button></h3><div class="ap" id="a3"><p>Yes. Membership includes 1Time’s daily esports picks and community, and Prop Grader comes with every plan. On the Grader, every graded prop shows a model estimate at the exact line, a letter grade or Lean, and the reasons, so you can check any pick yourself.</p></div></div>
+      <!--if:PLANS--><div class="ai"><h3><button type="button" id="q4" aria-expanded="false" aria-controls="a4">Which plans are there?<i aria-hidden="true"></i></button></h3><div class="ap" id="a4"><p>{{PLAN_WORDS}}. Every plan opens the same Grader and renews until you cancel from your Whop account.</p></div></div><!--/if:PLANS-->
+      <div class="ai"><h3><button type="button" id="q5" aria-expanded="false" aria-controls="a5">Where do the grades come from?<i aria-hidden="true"></i></button></h3><div class="ap" id="a5"><p>A model projects each player’s stat from recent results and the matchup, then gives the chance of going over or under the exact line. That chance is the model estimate, and the letter sums it up. It is a chance, not a promise.</p></div></div>
+      <div class="ai"><h3><button type="button" id="q6" aria-expanded="false" aria-controls="a6">What does Lean mean?<i aria-hidden="true"></i></button></h3><div class="ap" id="a6"><p>The model has a side, but its estimate falls short of the cut-off for a letter grade, so the row says Lean Over or Lean Under instead of a letter. You still see the side, the estimate and the reasons.</p></div></div>
+      <div class="ai"><h3><button type="button" id="q7" aria-expanded="false" aria-controls="a7">Will I win every day?<i aria-hidden="true"></i></button></h3><div class="ap" id="a7"><p>No. A grade is a chance, not a certainty, and some days the lines go the other way. Parlays multiply the risk, which is why Slip Studio prints the estimate that every pick in the slip comes in.</p></div></div>
+      <div class="ai"><h3><button type="button" id="q8" aria-expanded="false" aria-controls="a8">Do I need an account on every app?<i aria-hidden="true"></i></button></h3><div class="ap" id="a8"><p>No. Use the apps you already play on. The board shows each app’s line for the same prop, so you can see which number you are getting before you play it.</p></div></div>
+      <div class="ai"><h3><button type="button" id="q9" aria-expanded="false" aria-controls="a9">Can I cancel?<i aria-hidden="true"></i></button></h3><div class="ap" id="a9"><p>Yes, anytime from your Whop account.</p></div></div>
+      <div class="ai"><h3><button type="button" id="q10" aria-expanded="false" aria-controls="a10">Does it work on my phone?<i aria-hidden="true"></i></button></h3><div class="ap" id="a10"><p>Yes. Prop Grader runs in your browser on phone and desktop. There is nothing to install.</p></div></div>
+    </div>
+  </div>
+</section>
+
+<section class="final" id="final" aria-label="Join Prop Grader">
+  <div class="wrap">
+    <div class="fin-copy"><h2 id="final-title">Know the grade<br>before you play it.</h2><p class="fin-lead">{{SPORT_N}} sports, {{APP_N}} pick’em apps, one board. A projection, a model estimate and the reasons on every graded prop. You decide what to play.</p><div class="hx-proof"><!--if:RATING--><a href="#members"><span><span class="star" aria-hidden="true">★</span> <b>{{RV_AVG}}</b> · {{RV_N}} member reviews</span><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3.5L10.5 8 6 12.5"/></svg></a><!--/if:RATING--></div></div>
+    <div class="fin-act"><a class="btn btn-lg" href="{{JOIN_URL}}">Join Prop Grader</a><p class="terms">Monthly {{PRICE_M}}/mo · Cancel anytime</p><!--if:PLANS--><p class="fin-wk"><a href="#plans">See every plan</a></p><!--/if:PLANS--><p class="fin-sm">Grades are chances, not certainties.</p></div>
+  </div>
+</section>
+</main>
+
+<footer class="foot">
+  <div class="wrap foot-in">
+    <a class="brand" href="#main" aria-label="Prop Grader home"><span class="mark" aria-hidden="true">1T</span><span><span translate="no">Prop Grader</span> by 1Time Esports</span></a>
+    <p class="rg">Prop Grader gives chances, not certainties. Play only what you can afford to lose.</p>
+    <nav aria-label="Footer"><a href="/reviews">Reviews</a><a href="/auth/login">Sign in</a><a href="/terms">Terms</a><a href="/privacy">Privacy</a><a href="/contact">Contact</a></nav>
+    <p class="cmp">Not affiliated with {{BRANDS}}. 18+ only (21+ where local law requires). Gambling problem? Call <a href="tel:18004262537">1-800-GAMBLER</a>.</p>
+  </div>
+</footer>
+<div class="dock" id="dock">
+  <a class="btn btn-dock" href="{{JOIN_URL}}">Join Prop Grader</a>
+  <p class="dk-t">{{PRICE_M}}/mo</p>
+</div>
+
+<script>{{STORY_JS}}</script><script>{{PRO_JS}}</script><script>{{MULTI2_JS}}</script></body></html>

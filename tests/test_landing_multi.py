@@ -36,6 +36,9 @@ def _flags(monkeypatch, **over):
     for k, v in env.items():
         if k.startswith(("SCOUT_BOOK_", "SCOUT_DFS_", "SCOUT_LANDING_")):
             monkeypatch.setenv(k, v)
+    # this suite tests the 2026-12-10 page, which now serves only with the second pass switched off (owner 2026-12-12: the
+    # second pass serves at once, tests/test_landing_multi2.py); its tests pass SCOUT_LANDING_MULTI2="1" themselves
+    monkeypatch.setenv("SCOUT_LANDING_MULTI2", "0")
     for k, v in over.items():
         monkeypatch.setenv(k, v)
 

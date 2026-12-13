@@ -1,0 +1,2267 @@
+{
+ "about": "Saved examples for the multi-sport landing, second pass (SCOUT_LANDING_MULTI2). Rows copied from the member board as the app rendered it from its own answers saved read-only on 2026-12-12 (21:26-21:40 UTC), one game per sport: NBA MIN at PHX (tip 2026-12-13T02:00Z), NFL HOU at WAS (kickoff 2026-12-13T18:00Z), CS2 1win vs G2 (2026-12-13T06:30Z). Rule: the board's own order for that game (sorted by model estimate) on the named app; the first A, first B, first C and first Lean lead (so the rows show the range of what the Grader says, not its best plays), then the rest in order, one row per player; rows the board holds or marks no-stake are skipped (the page prints no stake sizes, so their letters would read wrong). Each row keeps the cells the board printed - line, projection, side, model estimate, letter, the L5 / L10 / L20 / H2H / SZN counts on the Grader's side at that line, the gap to the app's break-even in points where the board printed one - every app's line for the same player, stat and period from the same board answer, and, where that card was opened, the game log the card's Results tab drew. Left out: stake sizes, prices, hold reasons, member data. The page shows these only after played_by: the last kickoff here (NFL, 18:00Z) plus five hours, so every game in the rows and in the device pictures has been played. Labelled as saved examples.",
+ "played_by": "2026-12-13T23:00:00Z",
+ "screens": {
+  "about": "The device pictures (web/landing/multi2-*.webp): the member app on 2026-12-12, rendered by the app itself from the same saved answers with the clock held at saved_at. Laptop: the NBA board at 1280 px (Underdog, one game, sorted by model estimate). Tablet: Devin Booker's card at 820 px. Phone: a tour at 390 px cut into strips - the app bar and bottom tabs, the NBA, NFL and CS2 boards (Underdog, one game each, same sort) and Devin Booker's card with its Results, Minutes, Lines and Stats tabs. Every row is from MIN at PHX, HOU at WAS or 1win vs G2. Removed, nothing added: stake labels, the Public Record tab, the long edge note, the lines-loaded note, team marks, a notice raised by a blocked save, and every line naming a book the landing never prints.",
+  "date": "Dec 12, 2026",
+  "match": "MIN at PHX",
+  "lock": "2026-12-13T18:00:00Z",
+  "card": {
+   "sport": "nba",
+   "name": "Devin Booker"
+  },
+  "saved_at": "2026-12-12T21:40:02Z"
+ },
+ "sets": {
+  "nba": {
+   "date": "Dec 12, 2026",
+   "board_at": "2026-12-12T21:16:04Z",
+   "match": "MIN at PHX",
+   "chips": [
+    {
+     "app": "prizepicks",
+     "label": "PrizePicks",
+     "n": 657
+    },
+    {
+     "app": "underdog",
+     "label": "Underdog",
+     "n": 782
+    },
+    {
+     "app": "draftkings",
+     "label": "DraftKings",
+     "n": 6137
+    },
+    {
+     "app": "sleeper",
+     "label": "Sleeper",
+     "n": 373
+    },
+    {
+     "app": "dabble",
+     "label": "Dabble",
+     "n": 718
+    },
+    {
+     "app": "splash",
+     "label": "Splash",
+     "n": 301
+    },
+    {
+     "app": "epick",
+     "label": "EPICK",
+     "n": 869
+    },
+    {
+     "app": "hotstreak",
+     "label": "HotStreak",
+     "n": 1031
+    },
+    {
+     "app": "fanduel",
+     "label": "FanDuel",
+     "n": 80
+    },
+    {
+     "app": "betrivers",
+     "label": "BetRivers",
+     "n": 91
+    }
+   ],
+   "rows": [
+    {
+     "sport": "nba",
+     "match": "MIN at PHX",
+     "lock": "2026-12-13T02:00:00Z",
+     "name": "Terrence Shannon Jr.",
+     "team": "MIN",
+     "opp": "PHX",
+     "role": "PG",
+     "stat": "Assists",
+     "per": "Full game",
+     "app": "underdog",
+     "line": 2.5,
+     "side": "over",
+     "p": 64.1,
+     "g": "A",
+     "proj": 3.3,
+     "hist": {
+      "l5": {
+       "over": 2,
+       "under": 3,
+       "push": 0,
+       "n": 5
+      },
+      "l10": {
+       "over": 6,
+       "under": 4,
+       "push": 0,
+       "n": 10
+      },
+      "l20": {
+       "over": 13,
+       "under": 7,
+       "push": 0,
+       "n": 20
+      },
+      "h2h": {
+       "over": 0,
+       "under": 1,
+       "push": 0,
+       "n": 1
+      },
+      "szn": {
+       "over": 13,
+       "under": 9,
+       "push": 0,
+       "n": 22
+      }
+     },
+     "lines": [
+      {
+       "app": "prizepicks",
+       "label": "PrizePicks",
+       "line": 3.0,
+       "side": "over",
+       "p": 42.7,
+       "g": "Lean"
+      },
+      {
+       "app": "underdog",
+       "label": "Underdog",
+       "line": 2.5,
+       "side": "over",
+       "p": 64.1,
+       "g": "A"
+      },
+      {
+       "app": "fanduel",
+       "label": "FanDuel",
+       "line": 2.5
+      },
+      {
+       "app": "betrivers",
+       "label": "BetRivers",
+       "line": 3.5
+      },
+      {
+       "app": "unibet_au",
+       "label": "Unibet (AU)",
+       "line": 3.5
+      }
+     ],
+     "games": [
+      [
+       "Oct 25",
+       3.0
+      ],
+      [
+       "Oct 26",
+       5.0
+      ],
+      [
+       "Oct 29",
+       2.0
+      ],
+      [
+       "Oct 31",
+       2.0
+      ],
+      [
+       "Nov 1",
+       4.0
+      ],
+      [
+       "Nov 9",
+       3.0
+      ],
+      [
+       "Nov 13",
+       4.0
+      ],
+      [
+       "Nov 15",
+       0.0
+      ],
+      [
+       "Nov 17",
+       6.0
+      ],
+      [
+       "Nov 18",
+       4.0
+      ],
+      [
+       "Nov 20",
+       3.0
+      ],
+      [
+       "Nov 22",
+       2.0
+      ],
+      [
+       "Nov 24",
+       5.0
+      ],
+      [
+       "Nov 26",
+       3.0
+      ],
+      [
+       "Nov 28",
+       4.0
+      ],
+      [
+       "Nov 30",
+       4.0
+      ],
+      [
+       "Dec 2",
+       2.0
+      ],
+      [
+       "Dec 3",
+       1.0
+      ],
+      [
+       "Dec 7",
+       5.0
+      ],
+      [
+       "Dec 11",
+       2.0
+      ]
+     ],
+     "tabs": [
+      "Results",
+      "Minutes",
+      "Evidence",
+      "Lines",
+      "Stats"
+     ]
+    },
+    {
+     "sport": "nba",
+     "match": "MIN at PHX",
+     "lock": "2026-12-13T02:00:00Z",
+     "name": "Jordan Goodwin",
+     "team": "PHX",
+     "opp": "MIN",
+     "role": "SF",
+     "stat": "Points",
+     "per": "Full game",
+     "app": "prizepicks",
+     "line": 7.5,
+     "side": "under",
+     "p": 55.8,
+     "g": "B",
+     "proj": 7.4,
+     "hist": {
+      "l5": {
+       "over": 2,
+       "under": 3,
+       "push": 0,
+       "n": 5
+      },
+      "l10": {
+       "over": 4,
+       "under": 6,
+       "push": 0,
+       "n": 10
+      },
+      "l20": {
+       "over": 10,
+       "under": 10,
+       "push": 0,
+       "n": 20
+      },
+      "h2h": {
+       "over": 0,
+       "under": 1,
+       "push": 0,
+       "n": 1
+      },
+      "szn": {
+       "over": 10,
+       "under": 9,
+       "push": 0,
+       "n": 19
+      }
+     },
+     "lines": [
+      {
+       "app": "prizepicks",
+       "label": "PrizePicks",
+       "line": 7.5,
+       "side": "under",
+       "p": 55.8,
+       "g": "B"
+      },
+      {
+       "app": "underdog",
+       "label": "Underdog",
+       "line": 7.5,
+       "side": "under",
+       "p": 55.8,
+       "g": "B"
+      },
+      {
+       "app": "fanduel",
+       "label": "FanDuel",
+       "line": 7.5
+      },
+      {
+       "app": "betrivers",
+       "label": "BetRivers",
+       "line": 6.5
+      },
+      {
+       "app": "unibet_au",
+       "label": "Unibet (AU)",
+       "line": 6.5
+      }
+     ],
+     "edge": "−1.9",
+     "games": [
+      [
+       "Apr 19",
+       2.0
+      ],
+      [
+       "Oct 22",
+       3.0
+      ],
+      [
+       "Oct 25",
+       9.0
+      ],
+      [
+       "Oct 27",
+       12.0
+      ],
+      [
+       "Oct 31",
+       11.0
+      ],
+      [
+       "Nov 3",
+       4.0
+      ],
+      [
+       "Nov 11",
+       18.0
+      ],
+      [
+       "Nov 13",
+       6.0
+      ],
+      [
+       "Nov 15",
+       14.0
+      ],
+      [
+       "Nov 17",
+       11.0
+      ],
+      [
+       "Nov 19",
+       2.0
+      ],
+      [
+       "Nov 21",
+       5.0
+      ],
+      [
+       "Nov 24",
+       6.0
+      ],
+      [
+       "Nov 26",
+       11.0
+      ],
+      [
+       "Nov 28",
+       8.0
+      ],
+      [
+       "Nov 29",
+       13.0
+      ],
+      [
+       "Dec 2",
+       0.0
+      ],
+      [
+       "Dec 3",
+       5.0
+      ],
+      [
+       "Dec 6",
+       0.0
+      ],
+      [
+       "Dec 11",
+       14.0
+      ]
+     ],
+     "tabs": [
+      "Results",
+      "Minutes",
+      "Evidence",
+      "Lines",
+      "Stats"
+     ]
+    },
+    {
+     "sport": "nba",
+     "match": "MIN at PHX",
+     "lock": "2026-12-13T02:00:00Z",
+     "name": "Dejounte Murray",
+     "team": "PHX",
+     "opp": "MIN",
+     "role": "PG",
+     "stat": "Assists",
+     "per": "Full game",
+     "app": "prizepicks",
+     "line": 3.5,
+     "side": "over",
+     "p": 54.8,
+     "g": "C",
+     "proj": 4.2,
+     "hist": {
+      "l5": {
+       "over": 2,
+       "under": 3,
+       "push": 0,
+       "n": 5
+      },
+      "l10": {
+       "over": 7,
+       "under": 3,
+       "push": 0,
+       "n": 10
+      },
+      "l20": {
+       "over": 16,
+       "under": 4,
+       "push": 0,
+       "n": 20
+      },
+      "h2h": {
+       "over": 1,
+       "under": 0,
+       "push": 0,
+       "n": 1
+      },
+      "szn": {
+       "over": 7,
+       "under": 3,
+       "push": 0,
+       "n": 10
+      }
+     },
+     "lines": [
+      {
+       "app": "prizepicks",
+       "label": "PrizePicks",
+       "line": 3.5,
+       "side": "over",
+       "p": 54.8,
+       "g": "C"
+      },
+      {
+       "app": "underdog",
+       "label": "Underdog",
+       "line": 3.5,
+       "side": "over",
+       "p": 54.8,
+       "g": "C"
+      },
+      {
+       "app": "fanduel",
+       "label": "FanDuel",
+       "line": 3.5
+      },
+      {
+       "app": "betrivers",
+       "label": "BetRivers",
+       "line": 3.5
+      },
+      {
+       "app": "unibet_au",
+       "label": "Unibet (AU)",
+       "line": 3.5
+      }
+     ],
+     "edge": "−3.0",
+     "games": [
+      [
+       "Mar 7",
+       5.0
+      ],
+      [
+       "Mar 8",
+       2.0
+      ],
+      [
+       "Mar 12",
+       6.0
+      ],
+      [
+       "Mar 14",
+       4.0
+      ],
+      [
+       "Mar 19",
+       11.0
+      ],
+      [
+       "Mar 21",
+       9.0
+      ],
+      [
+       "Mar 24",
+       12.0
+      ],
+      [
+       "Mar 26",
+       4.0
+      ],
+      [
+       "Mar 29",
+       6.0
+      ],
+      [
+       "Apr 3",
+       5.0
+      ],
+      [
+       "Oct 22",
+       7.0
+      ],
+      [
+       "Oct 24",
+       6.0
+      ],
+      [
+       "Oct 25",
+       6.0
+      ],
+      [
+       "Oct 29",
+       5.0
+      ],
+      [
+       "Nov 5",
+       4.0
+      ],
+      [
+       "Nov 7",
+       4.0
+      ],
+      [
+       "Nov 9",
+       3.0
+      ],
+      [
+       "Nov 10",
+       1.0
+      ],
+      [
+       "Nov 12",
+       4.0
+      ],
+      [
+       "Dec 11",
+       2.0
+      ]
+     ],
+     "tabs": [
+      "Results",
+      "Minutes",
+      "Evidence",
+      "Lines",
+      "Stats"
+     ]
+    },
+    {
+     "sport": "nba",
+     "match": "MIN at PHX",
+     "lock": "2026-12-13T02:00:00Z",
+     "name": "Miles Bridges",
+     "team": "PHX",
+     "opp": "MIN",
+     "role": "PF",
+     "stat": "Points",
+     "per": "Full game",
+     "app": "underdog",
+     "line": 13.5,
+     "side": "under",
+     "p": 53.1,
+     "g": "Lean",
+     "proj": 12.7,
+     "hist": {
+      "l5": {
+       "over": 2,
+       "under": 3,
+       "push": 0,
+       "n": 5
+      },
+      "l10": {
+       "over": 4,
+       "under": 6,
+       "push": 0,
+       "n": 10
+      },
+      "l20": {
+       "over": 10,
+       "under": 10,
+       "push": 0,
+       "n": 20
+      },
+      "h2h": {
+       "over": 1,
+       "under": 0,
+       "push": 0,
+       "n": 1
+      },
+      "szn": {
+       "over": 12,
+       "under": 11,
+       "push": 0,
+       "n": 23
+      }
+     },
+     "lines": [
+      {
+       "app": "prizepicks",
+       "label": "PrizePicks",
+       "line": 13.5,
+       "side": "under",
+       "p": 53.1,
+       "g": "Lean"
+      },
+      {
+       "app": "underdog",
+       "label": "Underdog",
+       "line": 13.5,
+       "side": "under",
+       "p": 53.1,
+       "g": "Lean"
+      },
+      {
+       "app": "fanduel",
+       "label": "FanDuel",
+       "line": 13.5
+      },
+      {
+       "app": "betrivers",
+       "label": "BetRivers",
+       "line": 13.5
+      },
+      {
+       "app": "unibet_au",
+       "label": "Unibet (AU)",
+       "line": 13.5
+      }
+     ]
+    },
+    {
+     "sport": "nba",
+     "match": "MIN at PHX",
+     "lock": "2026-12-13T02:00:00Z",
+     "name": "Dillon Brooks",
+     "team": "PHX",
+     "opp": "MIN",
+     "role": "SF",
+     "stat": "Assists",
+     "per": "Full game",
+     "app": "underdog",
+     "line": 2.5,
+     "side": "under",
+     "p": 62.0,
+     "g": "A",
+     "proj": 2.3,
+     "hist": {
+      "l5": {
+       "over": 0,
+       "under": 5,
+       "push": 0,
+       "n": 5
+      },
+      "l10": {
+       "over": 5,
+       "under": 5,
+       "push": 0,
+       "n": 10
+      },
+      "l20": {
+       "over": 7,
+       "under": 13,
+       "push": 0,
+       "n": 20
+      },
+      "szn": {
+       "over": 9,
+       "under": 14,
+       "push": 0,
+       "n": 23
+      }
+     },
+     "lines": [
+      {
+       "app": "underdog",
+       "label": "Underdog",
+       "line": 2.5,
+       "side": "under",
+       "p": 62.0,
+       "g": "A"
+      },
+      {
+       "app": "fanduel",
+       "label": "FanDuel",
+       "line": 2.5
+      },
+      {
+       "app": "betrivers",
+       "label": "BetRivers",
+       "line": 1.5
+      },
+      {
+       "app": "unibet_au",
+       "label": "Unibet (AU)",
+       "line": 1.5
+      }
+     ],
+     "games": [
+      [
+       "Oct 31",
+       2.0
+      ],
+      [
+       "Nov 3",
+       4.0
+      ],
+      [
+       "Nov 5",
+       2.0
+      ],
+      [
+       "Nov 6",
+       1.0
+      ],
+      [
+       "Nov 8",
+       1.0
+      ],
+      [
+       "Nov 10",
+       0.0
+      ],
+      [
+       "Nov 11",
+       2.0
+      ],
+      [
+       "Nov 13",
+       1.0
+      ],
+      [
+       "Nov 15",
+       0.0
+      ],
+      [
+       "Nov 17",
+       4.0
+      ],
+      [
+       "Nov 19",
+       5.0
+      ],
+      [
+       "Nov 21",
+       3.0
+      ],
+      [
+       "Nov 24",
+       7.0
+      ],
+      [
+       "Nov 26",
+       4.0
+      ],
+      [
+       "Nov 28",
+       3.0
+      ],
+      [
+       "Nov 29",
+       1.0
+      ],
+      [
+       "Dec 2",
+       0.0
+      ],
+      [
+       "Dec 3",
+       2.0
+      ],
+      [
+       "Dec 6",
+       0.0
+      ],
+      [
+       "Dec 11",
+       2.0
+      ]
+     ],
+     "tabs": [
+      "Results",
+      "Minutes",
+      "Evidence",
+      "Lines",
+      "Stats"
+     ]
+    },
+    {
+     "sport": "nba",
+     "match": "MIN at PHX",
+     "lock": "2026-12-13T02:00:00Z",
+     "name": "Ayo Dosunmu",
+     "team": "MIN",
+     "opp": "PHX",
+     "role": "SG",
+     "stat": "Assists",
+     "per": "Full game",
+     "app": "underdog",
+     "line": 4.5,
+     "side": "under",
+     "p": 61.5,
+     "g": "A",
+     "proj": 3.7,
+     "hist": {
+      "l5": {
+       "over": 1,
+       "under": 4,
+       "push": 0,
+       "n": 5
+      },
+      "l10": {
+       "over": 3,
+       "under": 7,
+       "push": 0,
+       "n": 10
+      },
+      "l20": {
+       "over": 6,
+       "under": 14,
+       "push": 0,
+       "n": 20
+      },
+      "h2h": {
+       "over": 0,
+       "under": 1,
+       "push": 0,
+       "n": 1
+      },
+      "szn": {
+       "over": 7,
+       "under": 18,
+       "push": 0,
+       "n": 25
+      }
+     },
+     "lines": [
+      {
+       "app": "prizepicks",
+       "label": "PrizePicks",
+       "line": 4.0,
+       "side": "under",
+       "p": 42.4,
+       "g": "Lean"
+      },
+      {
+       "app": "underdog",
+       "label": "Underdog",
+       "line": 4.5,
+       "side": "under",
+       "p": 61.5,
+       "g": "A"
+      },
+      {
+       "app": "fanduel",
+       "label": "FanDuel",
+       "line": 4.5
+      },
+      {
+       "app": "betrivers",
+       "label": "BetRivers",
+       "line": 3.5
+      },
+      {
+       "app": "unibet_au",
+       "label": "Unibet (AU)",
+       "line": 3.5
+      }
+     ],
+     "games": [
+      [
+       "Oct 31",
+       2.0
+      ],
+      [
+       "Nov 1",
+       3.0
+      ],
+      [
+       "Nov 3",
+       8.0
+      ],
+      [
+       "Nov 5",
+       6.0
+      ],
+      [
+       "Nov 7",
+       4.0
+      ],
+      [
+       "Nov 9",
+       1.0
+      ],
+      [
+       "Nov 13",
+       1.0
+      ],
+      [
+       "Nov 15",
+       0.0
+      ],
+      [
+       "Nov 17",
+       2.0
+      ],
+      [
+       "Nov 18",
+       5.0
+      ],
+      [
+       "Nov 20",
+       4.0
+      ],
+      [
+       "Nov 22",
+       2.0
+      ],
+      [
+       "Nov 24",
+       5.0
+      ],
+      [
+       "Nov 26",
+       4.0
+      ],
+      [
+       "Nov 28",
+       8.0
+      ],
+      [
+       "Nov 30",
+       6.0
+      ],
+      [
+       "Dec 2",
+       0.0
+      ],
+      [
+       "Dec 3",
+       2.0
+      ],
+      [
+       "Dec 7",
+       3.0
+      ],
+      [
+       "Dec 11",
+       2.0
+      ]
+     ],
+     "tabs": [
+      "Results",
+      "Minutes",
+      "Evidence",
+      "Lines",
+      "Stats"
+     ]
+    },
+    {
+     "sport": "nba",
+     "match": "MIN at PHX",
+     "lock": "2026-12-13T02:00:00Z",
+     "name": "Devin Booker",
+     "team": "PHX",
+     "opp": "MIN",
+     "role": "SG",
+     "stat": "Assists",
+     "per": "Full game",
+     "app": "underdog",
+     "line": 4.5,
+     "side": "over",
+     "p": 58.3,
+     "g": "B",
+     "proj": 5.4,
+     "hist": {
+      "l5": {
+       "over": 3,
+       "under": 2,
+       "push": 0,
+       "n": 5
+      },
+      "l10": {
+       "over": 7,
+       "under": 3,
+       "push": 0,
+       "n": 10
+      },
+      "l20": {
+       "over": 14,
+       "under": 6,
+       "push": 0,
+       "n": 20
+      },
+      "h2h": {
+       "over": 0,
+       "under": 1,
+       "push": 0,
+       "n": 1
+      },
+      "szn": {
+       "over": 16,
+       "under": 7,
+       "push": 0,
+       "n": 23
+      }
+     },
+     "lines": [
+      {
+       "app": "prizepicks",
+       "label": "PrizePicks",
+       "line": 5.0
+      },
+      {
+       "app": "underdog",
+       "label": "Underdog",
+       "line": 4.5,
+       "side": "over",
+       "p": 58.3,
+       "g": "B"
+      },
+      {
+       "app": "fanduel",
+       "label": "FanDuel",
+       "line": 4.5
+      },
+      {
+       "app": "betrivers",
+       "label": "BetRivers",
+       "line": 4.5
+      },
+      {
+       "app": "unibet_au",
+       "label": "Unibet (AU)",
+       "line": 4.5
+      }
+     ],
+     "games": [
+      [
+       "Oct 31",
+       5.0
+      ],
+      [
+       "Nov 3",
+       5.0
+      ],
+      [
+       "Nov 5",
+       2.0
+      ],
+      [
+       "Nov 6",
+       8.0
+      ],
+      [
+       "Nov 8",
+       3.0
+      ],
+      [
+       "Nov 10",
+       4.0
+      ],
+      [
+       "Nov 11",
+       5.0
+      ],
+      [
+       "Nov 13",
+       7.0
+      ],
+      [
+       "Nov 15",
+       7.0
+      ],
+      [
+       "Nov 17",
+       8.0
+      ],
+      [
+       "Nov 19",
+       6.0
+      ],
+      [
+       "Nov 21",
+       3.0
+      ],
+      [
+       "Nov 24",
+       8.0
+      ],
+      [
+       "Nov 26",
+       5.0
+      ],
+      [
+       "Nov 28",
+       5.0
+      ],
+      [
+       "Nov 29",
+       2.0
+      ],
+      [
+       "Dec 2",
+       6.0
+      ],
+      [
+       "Dec 3",
+       4.0
+      ],
+      [
+       "Dec 6",
+       5.0
+      ],
+      [
+       "Dec 11",
+       7.0
+      ]
+     ],
+     "tabs": [
+      "Results",
+      "Minutes",
+      "Evidence",
+      "Lines",
+      "Stats"
+     ]
+    }
+   ]
+  },
+  "nfl": {
+   "date": "Dec 12, 2026",
+   "board_at": "2026-12-12T21:10:51Z",
+   "match": "HOU at WAS",
+   "chips": [
+    {
+     "app": "prizepicks",
+     "label": "PrizePicks",
+     "n": 756
+    },
+    {
+     "app": "underdog",
+     "label": "Underdog",
+     "n": 896
+    },
+    {
+     "app": "sleeper",
+     "label": "Sleeper",
+     "n": 636
+    },
+    {
+     "app": "dabble",
+     "label": "Dabble",
+     "n": 574
+    },
+    {
+     "app": "splash",
+     "label": "Splash",
+     "n": 360
+    },
+    {
+     "app": "epick",
+     "label": "EPICK",
+     "n": 617
+    },
+    {
+     "app": "hotstreak",
+     "label": "HotStreak",
+     "n": 718
+    }
+   ],
+   "rows": [
+    {
+     "sport": "nfl",
+     "match": "HOU at WAS",
+     "lock": "2026-12-13T18:00:00Z",
+     "name": "Rachaad White",
+     "team": "WAS",
+     "opp": "HOU",
+     "role": "RB",
+     "stat": "Receiving yards",
+     "per": "Full game",
+     "app": "prizepicks",
+     "line": 1.5,
+     "side": "over",
+     "p": 77.4,
+     "g": "A",
+     "proj": 12.3,
+     "hist": {
+      "l5": {
+       "over": 3,
+       "under": 2,
+       "push": 0,
+       "n": 5
+      },
+      "l10": {
+       "over": 8,
+       "under": 2,
+       "push": 0,
+       "n": 10
+      },
+      "l20": {
+       "over": 18,
+       "under": 2,
+       "push": 0,
+       "n": 20
+      },
+      "h2h": {
+       "over": 0,
+       "under": 1,
+       "push": 0,
+       "n": 1
+      },
+      "szn": {
+       "over": 9,
+       "under": 2,
+       "push": 0,
+       "n": 11
+      }
+     },
+     "lines": [
+      {
+       "app": "prizepicks",
+       "label": "PrizePicks",
+       "line": 1.5,
+       "side": "over",
+       "p": 77.4,
+       "g": "A"
+      },
+      {
+       "app": "underdog",
+       "label": "Underdog",
+       "line": 1.5,
+       "side": "over",
+       "p": 77.4,
+       "g": "A"
+      }
+     ],
+     "edge": "+19.7",
+     "games": [
+      [
+       "Nov 9",
+       16.0
+      ],
+      [
+       "Nov 16",
+       11.0
+      ],
+      [
+       "Nov 24",
+       4.0
+      ],
+      [
+       "Nov 30",
+       22.0
+      ],
+      [
+       "Dec 7",
+       2.0
+      ],
+      [
+       "Dec 12",
+       6.0
+      ],
+      [
+       "Dec 21",
+       15.0
+      ],
+      [
+       "Dec 28",
+       7.0
+      ],
+      [
+       "Jan 3",
+       18.0
+      ],
+      [
+       "Sep 13",
+       5.0
+      ],
+      [
+       "Sep 20",
+       40.0
+      ],
+      [
+       "Sep 27",
+       6.0
+      ],
+      [
+       "Oct 11",
+       2.0
+      ],
+      [
+       "Oct 20",
+       30.0
+      ],
+      [
+       "Nov 2",
+       5.0
+      ],
+      [
+       "Nov 8",
+       41.0
+      ],
+      [
+       "Nov 13",
+       5.0
+      ],
+      [
+       "Nov 24",
+       0.0
+      ],
+      [
+       "Nov 29",
+       4.0
+      ],
+      [
+       "Dec 6",
+       0.0
+      ]
+     ],
+     "tabs": [
+      "Results",
+      "Targets",
+      "Evidence",
+      "Lines",
+      "Stats"
+     ]
+    },
+    {
+     "sport": "nfl",
+     "match": "HOU at WAS",
+     "lock": "2026-12-13T18:00:00Z",
+     "name": "Tank Dell",
+     "team": "HOU",
+     "opp": "WAS",
+     "role": "WR",
+     "stat": "Receiving yards",
+     "per": "Full game",
+     "app": "prizepicks",
+     "line": 33.5,
+     "side": "over",
+     "p": 59.8,
+     "g": "B",
+     "proj": 46.3,
+     "hist": {
+      "l5": {
+       "over": 2,
+       "under": 3,
+       "push": 0,
+       "n": 5
+      },
+      "l10": {
+       "over": 5,
+       "under": 5,
+       "push": 0,
+       "n": 10
+      },
+      "l20": {
+       "over": 13,
+       "under": 7,
+       "push": 0,
+       "n": 20
+      },
+      "szn": {
+       "over": 3,
+       "under": 3,
+       "push": 0,
+       "n": 6
+      }
+     },
+     "lines": [
+      {
+       "app": "prizepicks",
+       "label": "PrizePicks",
+       "line": 33.5,
+       "side": "over",
+       "p": 59.8,
+       "g": "B"
+      },
+      {
+       "app": "underdog",
+       "label": "Underdog",
+       "line": 33.5,
+       "side": "over",
+       "p": 59.8,
+       "g": "B"
+      },
+      {
+       "app": "fanduel",
+       "label": "FanDuel",
+       "line": 33.5
+      },
+      {
+       "app": "betrivers",
+       "label": "BetRivers",
+       "line": 30.5
+      },
+      {
+       "app": "unibet_au",
+       "label": "Unibet (AU)",
+       "line": 32.5
+      }
+     ],
+     "edge": "+2.1"
+    },
+    {
+     "sport": "nfl",
+     "match": "HOU at WAS",
+     "lock": "2026-12-13T18:00:00Z",
+     "name": "Xavier Hutchinson",
+     "team": "HOU",
+     "opp": "WAS",
+     "role": "WR",
+     "stat": "Receptions",
+     "per": "Full game",
+     "app": "prizepicks",
+     "line": 3.0,
+     "side": "under",
+     "p": 54.0,
+     "g": "C",
+     "proj": 2.6,
+     "hist": {
+      "l5": {
+       "over": 2,
+       "under": 2,
+       "push": 0,
+       "n": 4
+      },
+      "l10": {
+       "over": 3,
+       "under": 3,
+       "push": 0,
+       "n": 6
+      },
+      "l20": {
+       "over": 5,
+       "under": 9,
+       "push": 0,
+       "n": 14
+      },
+      "szn": {
+       "over": 3,
+       "under": 3,
+       "push": 0,
+       "n": 6
+      }
+     },
+     "lines": [
+      {
+       "app": "prizepicks",
+       "label": "PrizePicks",
+       "line": 3.0,
+       "side": "under",
+       "p": 54.0,
+       "g": "C"
+      },
+      {
+       "app": "underdog",
+       "label": "Underdog",
+       "line": 2.5
+      },
+      {
+       "app": "fanduel",
+       "label": "FanDuel",
+       "line": 2.5
+      },
+      {
+       "app": "betrivers",
+       "label": "BetRivers",
+       "line": 2.5
+      },
+      {
+       "app": "unibet_au",
+       "label": "Unibet (AU)",
+       "line": 3.5
+      }
+     ],
+     "edge": "−3.8"
+    },
+    {
+     "sport": "nfl",
+     "match": "HOU at WAS",
+     "lock": "2026-12-13T18:00:00Z",
+     "name": "Nico Collins",
+     "team": "HOU",
+     "opp": "WAS",
+     "role": "WR",
+     "stat": "Receptions",
+     "per": "Full game",
+     "app": "prizepicks",
+     "line": 5.0,
+     "side": "under",
+     "p": 53.3,
+     "g": "Lean",
+     "proj": 4.6,
+     "hist": {
+      "l5": {
+       "over": 2,
+       "under": 3,
+       "push": 0,
+       "n": 5
+      },
+      "l10": {
+       "over": 4,
+       "under": 5,
+       "push": 0,
+       "n": 9
+      },
+      "l20": {
+       "over": 7,
+       "under": 11,
+       "push": 0,
+       "n": 18
+      },
+      "szn": {
+       "over": 4,
+       "under": 5,
+       "push": 0,
+       "n": 9
+      }
+     },
+     "lines": [
+      {
+       "app": "prizepicks",
+       "label": "PrizePicks",
+       "line": 5.0,
+       "side": "under",
+       "p": 53.3,
+       "g": "Lean"
+      },
+      {
+       "app": "underdog",
+       "label": "Underdog",
+       "line": 4.5
+      },
+      {
+       "app": "fanduel",
+       "label": "FanDuel",
+       "line": 4.5
+      },
+      {
+       "app": "betrivers",
+       "label": "BetRivers",
+       "line": 4.5
+      },
+      {
+       "app": "unibet_au",
+       "label": "Unibet (AU)",
+       "line": 5.5
+      }
+     ],
+     "edge": "−4.5"
+    },
+    {
+     "sport": "nfl",
+     "match": "HOU at WAS",
+     "lock": "2026-12-13T18:00:00Z",
+     "name": "Jacory Croskey-Merritt",
+     "team": "WAS",
+     "opp": "HOU",
+     "role": "RB",
+     "stat": "Receptions",
+     "per": "Full game",
+     "app": "prizepicks",
+     "line": 1.5,
+     "side": "under",
+     "p": 76.1,
+     "g": "A",
+     "proj": 0.9,
+     "hist": {
+      "l5": {
+       "over": 3,
+       "under": 2,
+       "push": 0,
+       "n": 5
+      },
+      "l10": {
+       "over": 3,
+       "under": 7,
+       "push": 0,
+       "n": 10
+      },
+      "l20": {
+       "over": 3,
+       "under": 17,
+       "push": 0,
+       "n": 20
+      },
+      "szn": {
+       "over": 3,
+       "under": 5,
+       "push": 0,
+       "n": 8
+      }
+     },
+     "lines": [
+      {
+       "app": "prizepicks",
+       "label": "PrizePicks",
+       "line": 1.5,
+       "side": "under",
+       "p": 76.1,
+       "g": "A"
+      },
+      {
+       "app": "underdog",
+       "label": "Underdog",
+       "line": 1.5,
+       "side": "under",
+       "p": 76.1,
+       "g": "A"
+      },
+      {
+       "app": "fanduel",
+       "label": "FanDuel",
+       "line": 1.5
+      },
+      {
+       "app": "betrivers",
+       "label": "BetRivers",
+       "line": 1.5
+      },
+      {
+       "app": "unibet_au",
+       "label": "Unibet (AU)",
+       "line": 1.5
+      }
+     ],
+     "edge": "+18.4",
+     "games": [
+      [
+       "Oct 14",
+       1.0
+      ],
+      [
+       "Oct 19",
+       1.0
+      ],
+      [
+       "Oct 28",
+       0.0
+      ],
+      [
+       "Nov 3",
+       1.0
+      ],
+      [
+       "Nov 9",
+       0.0
+      ],
+      [
+       "Nov 16",
+       1.0
+      ],
+      [
+       "Dec 1",
+       0.0
+      ],
+      [
+       "Dec 7",
+       0.0
+      ],
+      [
+       "Dec 14",
+       0.0
+      ],
+      [
+       "Dec 20",
+       0.0
+      ],
+      [
+       "Dec 25",
+       0.0
+      ],
+      [
+       "Jan 4",
+       0.0
+      ],
+      [
+       "Sep 13",
+       1.0
+      ],
+      [
+       "Sep 20",
+       1.0
+      ],
+      [
+       "Sep 27",
+       1.0
+      ],
+      [
+       "Oct 4",
+       2.0
+      ],
+      [
+       "Oct 11",
+       0.0
+      ],
+      [
+       "Nov 24",
+       2.0
+      ],
+      [
+       "Nov 29",
+       2.0
+      ],
+      [
+       "Dec 6",
+       1.0
+      ]
+     ],
+     "tabs": [
+      "Results",
+      "Targets",
+      "Evidence",
+      "Lines",
+      "Stats"
+     ]
+    },
+    {
+     "sport": "nfl",
+     "match": "HOU at WAS",
+     "lock": "2026-12-13T18:00:00Z",
+     "name": "Marlin Klein",
+     "team": "HOU",
+     "opp": "WAS",
+     "role": "TE",
+     "stat": "Receiving yards",
+     "per": "Full game",
+     "app": "prizepicks",
+     "line": 12.5,
+     "side": "under",
+     "p": 73.2,
+     "g": "A",
+     "proj": 8.5,
+     "hist": {
+      "l5": {
+       "over": 2,
+       "under": 3,
+       "push": 0,
+       "n": 5
+      },
+      "l10": {
+       "over": 3,
+       "under": 5,
+       "push": 0,
+       "n": 8
+      },
+      "l20": {
+       "over": 3,
+       "under": 5,
+       "push": 0,
+       "n": 8
+      },
+      "szn": {
+       "over": 3,
+       "under": 5,
+       "push": 0,
+       "n": 8
+      }
+     },
+     "lines": [
+      {
+       "app": "prizepicks",
+       "label": "PrizePicks",
+       "line": 12.5,
+       "side": "under",
+       "p": 73.2,
+       "g": "A"
+      },
+      {
+       "app": "underdog",
+       "label": "Underdog",
+       "line": 12.5,
+       "side": "under",
+       "p": 73.2,
+       "g": "A"
+      },
+      {
+       "app": "fanduel",
+       "label": "FanDuel",
+       "line": 13.5
+      }
+     ],
+     "edge": "+15.4"
+    }
+   ]
+  },
+  "cs2": {
+   "date": "Dec 12, 2026",
+   "board_at": "2026-12-12T21:35:14+00:00",
+   "match": "1win vs G2",
+   "chips": [
+    {
+     "app": "prizepicks",
+     "label": "PrizePicks",
+     "n": 60
+    },
+    {
+     "app": "underdog",
+     "label": "Underdog",
+     "n": 58
+    },
+    {
+     "app": "sleeper",
+     "label": "Sleeper",
+     "n": 25
+    },
+    {
+     "app": "dabble",
+     "label": "Dabble",
+     "n": 5
+    }
+   ],
+   "rows": [
+    {
+     "sport": "cs2",
+     "match": "1win vs G2",
+     "lock": "2026-12-13T06:30:00Z",
+     "name": "r1nkle",
+     "team": "G2",
+     "opp": "1win",
+     "role": "AWPer",
+     "stat": "Kills",
+     "per": "Maps 1-2",
+     "app": "underdog",
+     "line": 29.5,
+     "side": "under",
+     "p": 61.4,
+     "g": "B",
+     "proj": 27.3,
+     "hist": {
+      "l5": {
+       "over": 3,
+       "under": 2,
+       "push": 0,
+       "n": 5
+      },
+      "l10": {
+       "over": 4,
+       "under": 6,
+       "push": 0,
+       "n": 10
+      },
+      "l20": {
+       "over": 6,
+       "under": 14,
+       "push": 0,
+       "n": 20
+      },
+      "h2h": {
+       "over": 0,
+       "under": 2,
+       "push": 0,
+       "n": 2
+      },
+      "szn": {
+       "over": 27,
+       "under": 31,
+       "push": 0,
+       "n": 58
+      }
+     },
+     "lines": [
+      {
+       "app": "prizepicks",
+       "label": "PrizePicks",
+       "line": 28.5,
+       "side": "under",
+       "p": 56.4,
+       "g": "B-"
+      },
+      {
+       "app": "underdog",
+       "label": "Underdog",
+       "line": 29.5,
+       "side": "under",
+       "p": 61.4,
+       "g": "B"
+      }
+     ],
+     "edge": "+7.9"
+    },
+    {
+     "sport": "cs2",
+     "match": "1win vs G2",
+     "lock": "2026-12-13T06:30:00Z",
+     "name": "BELCHONOKK",
+     "team": "1win",
+     "opp": "G2",
+     "role": "Rifler",
+     "stat": "Kills",
+     "per": "Maps 1-2",
+     "app": "underdog",
+     "line": 28.5,
+     "side": "under",
+     "p": 59.4,
+     "g": "B",
+     "proj": 26.7,
+     "hist": {
+      "l5": {
+       "over": 2,
+       "under": 3,
+       "push": 0,
+       "n": 5
+      },
+      "l10": {
+       "over": 5,
+       "under": 5,
+       "push": 0,
+       "n": 10
+      },
+      "l20": {
+       "over": 9,
+       "under": 11,
+       "push": 0,
+       "n": 20
+      },
+      "h2h": {
+       "over": 0,
+       "under": 4,
+       "push": 0,
+       "n": 4
+      },
+      "szn": {
+       "over": 45,
+       "under": 43,
+       "push": 0,
+       "n": 88
+      }
+     },
+     "lines": [
+      {
+       "app": "prizepicks",
+       "label": "PrizePicks",
+       "line": 28.5,
+       "side": "under",
+       "p": 59.4,
+       "g": "B"
+      },
+      {
+       "app": "underdog",
+       "label": "Underdog",
+       "line": 28.5,
+       "side": "under",
+       "p": 59.4,
+       "g": "B"
+      }
+     ],
+     "edge": "+5.9"
+    },
+    {
+     "sport": "cs2",
+     "match": "1win vs G2",
+     "lock": "2026-12-13T06:30:00Z",
+     "name": "HeavyGod",
+     "team": "G2",
+     "opp": "1win",
+     "role": "Rifler",
+     "stat": "Kills",
+     "per": "Maps 1-2",
+     "app": "underdog",
+     "line": 31.5,
+     "side": "under",
+     "p": 58.3,
+     "g": "B",
+     "proj": 29.8,
+     "hist": {
+      "l5": {
+       "over": 3,
+       "under": 2,
+       "push": 0,
+       "n": 5
+      },
+      "l10": {
+       "over": 3,
+       "under": 7,
+       "push": 0,
+       "n": 10
+      },
+      "l20": {
+       "over": 9,
+       "under": 11,
+       "push": 0,
+       "n": 20
+      },
+      "h2h": {
+       "over": 1,
+       "under": 1,
+       "push": 0,
+       "n": 2
+      },
+      "szn": {
+       "over": 37,
+       "under": 50,
+       "push": 0,
+       "n": 87
+      }
+     },
+     "lines": [
+      {
+       "app": "prizepicks",
+       "label": "PrizePicks",
+       "line": 32.0,
+       "side": "under",
+       "p": 61.2,
+       "g": "B"
+      },
+      {
+       "app": "underdog",
+       "label": "Underdog",
+       "line": 31.5,
+       "side": "under",
+       "p": 58.3,
+       "g": "B"
+      }
+     ],
+     "edge": "+4.8"
+    },
+    {
+     "sport": "cs2",
+     "match": "1win vs G2",
+     "lock": "2026-12-13T06:30:00Z",
+     "name": "NertZ",
+     "team": "G2",
+     "opp": "1win",
+     "role": "Rifler",
+     "stat": "Headshots",
+     "per": "Maps 1-2",
+     "app": "underdog",
+     "line": 16.5,
+     "side": "under",
+     "p": 57.5,
+     "g": "B",
+     "proj": 15.7,
+     "hist": {
+      "l5": {
+       "over": 1,
+       "under": 4,
+       "push": 0,
+       "n": 5
+      },
+      "l10": {
+       "over": 4,
+       "under": 6,
+       "push": 0,
+       "n": 10
+      },
+      "l20": {
+       "over": 11,
+       "under": 9,
+       "push": 0,
+       "n": 20
+      },
+      "h2h": {
+       "over": 2,
+       "under": 0,
+       "push": 0,
+       "n": 2
+      },
+      "szn": {
+       "over": 39,
+       "under": 38,
+       "push": 0,
+       "n": 77
+      }
+     },
+     "lines": [
+      {
+       "app": "prizepicks",
+       "label": "PrizePicks",
+       "line": 16.5,
+       "side": "under",
+       "p": 57.5,
+       "g": "B"
+      },
+      {
+       "app": "underdog",
+       "label": "Underdog",
+       "line": 16.5,
+       "side": "under",
+       "p": 57.5,
+       "g": "B"
+      }
+     ],
+     "edge": "+4.0"
+    },
+    {
+     "sport": "cs2",
+     "match": "1win vs G2",
+     "lock": "2026-12-13T06:30:00Z",
+     "name": "ArtFr0st",
+     "team": "1win",
+     "opp": "G2",
+     "role": "AWPer",
+     "stat": "Kills",
+     "per": "Maps 1-2",
+     "app": "underdog",
+     "line": 29.5,
+     "side": "under",
+     "p": 56.8,
+     "g": "B-",
+     "proj": 28.1,
+     "hist": {
+      "l5": {
+       "over": 1,
+       "under": 4,
+       "push": 0,
+       "n": 5
+      },
+      "l10": {
+       "over": 5,
+       "under": 5,
+       "push": 0,
+       "n": 10
+      },
+      "l20": {
+       "over": 10,
+       "under": 10,
+       "push": 0,
+       "n": 20
+      },
+      "h2h": {
+       "over": 1,
+       "under": 1,
+       "push": 0,
+       "n": 2
+      },
+      "szn": {
+       "over": 52,
+       "under": 53,
+       "push": 0,
+       "n": 105
+      }
+     },
+     "lines": [
+      {
+       "app": "prizepicks",
+       "label": "PrizePicks",
+       "line": 29.5,
+       "side": "under",
+       "p": 56.8,
+       "g": "B-"
+      },
+      {
+       "app": "underdog",
+       "label": "Underdog",
+       "line": 29.5,
+       "side": "under",
+       "p": 56.8,
+       "g": "B-",
+       "from": 30.5
+      }
+     ],
+     "edge": "+3.3"
+    },
+    {
+     "sport": "cs2",
+     "match": "1win vs G2",
+     "lock": "2026-12-13T06:30:00Z",
+     "name": "fame",
+     "team": "1win",
+     "opp": "G2",
+     "role": "Rifler",
+     "stat": "Kills",
+     "per": "Maps 1-2",
+     "app": "underdog",
+     "line": 28.5,
+     "side": "under",
+     "p": 56.6,
+     "g": "B-",
+     "proj": 27.2,
+     "hist": {
+      "l5": {
+       "over": 1,
+       "under": 4,
+       "push": 0,
+       "n": 5
+      },
+      "l10": {
+       "over": 5,
+       "under": 5,
+       "push": 0,
+       "n": 10
+      },
+      "l20": {
+       "over": 10,
+       "under": 10,
+       "push": 0,
+       "n": 20
+      },
+      "h2h": {
+       "over": 1,
+       "under": 1,
+       "push": 0,
+       "n": 2
+      },
+      "szn": {
+       "over": 38,
+       "under": 32,
+       "push": 0,
+       "n": 70
+      }
+     },
+     "lines": [
+      {
+       "app": "prizepicks",
+       "label": "PrizePicks",
+       "line": 28.5,
+       "side": "under",
+       "p": 56.6,
+       "g": "B-"
+      },
+      {
+       "app": "underdog",
+       "label": "Underdog",
+       "line": 28.5,
+       "side": "under",
+       "p": 56.6,
+       "g": "B-",
+       "from": 29.5
+      }
+     ],
+     "edge": "+3.1"
+    }
+   ]
+  }
+ }
+}

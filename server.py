@@ -5029,7 +5029,10 @@ LANDING_IMAGES = {"/landing/board.webp", "/landing/card.webp", "/landing/odds.we
                   # the multi-sport landing's device group (2026-12-10): the NBA board and one NBA card, real member screens
                   "/landing/multi-laptop.webp", "/landing/multi-tablet.webp",
                   # its phone plays a tour of the member app (2026-12-11): real screens cut into strips (bars, three boards, one card and its tabs)
-                  *(f"/landing/multi-tour-{k}.webp" for k in ("bar", "nav", "nba", "nfl", "cs2", "card", "tabs", "card-results", "card-minutes", "card-lines", "card-stats"))}
+                  *(f"/landing/multi-tour-{k}.webp" for k in ("bar", "nav", "nba", "nfl", "cs2", "card", "tabs", "card-results", "card-minutes", "card-lines", "card-stats")),
+                  # the second pass (2026-12-12, landing_multi2.py): the same set from the member app as it is that day
+                  "/landing/multi2-laptop.webp", "/landing/multi2-tablet.webp",
+                  *(f"/landing/multi2-tour-{k}.webp" for k in ("bar", "nav", "nba", "nfl", "cs2", "card", "tabs", "card-results", "card-minutes", "card-lines", "card-stats"))}
 
 
 LANDING_NEXT_FONTS = (b'<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=IBM+Plex+Mono:wght@400;500'
@@ -7723,7 +7726,13 @@ DEFAULT_ON = ("SCOUT_BOARD_H2H", "SCOUT_GENIE", "SCOUT_SLIP_HEADER", "SCOUT_PUBL
               # props for games than listed ... You're focusing on CS2 instead of what the product actually is" (landing_multi.py):
               # the signed-out page names every sport, app, sportsbook and prop from the product's own lists, on saved NBA / NFL /
               # CS2 examples. Render "0" serves the prior landing byte for byte
-              "SCOUT_LANDING_MULTI")
+              "SCOUT_LANDING_MULTI",
+              # owner 2026-12-12 "Upgrade/ Update the landing page with the new additions we added and the new look"
+              # (landing_multi2.py): the same page on the member app's current screens (grouped tabs, app chips, photos, the
+              # L5 / L10 / L20 / H2H / SZN columns), the new sport boards named as lines + results + model estimate (never
+              # graded), Dota 2 / tennis / soccer as the board grades them today. Serves only after its own examples have been
+              # played (web/v3/landing-multi2.json played_by); before that, and with Render "0", the 2026-12-10 page byte for byte
+              "SCOUT_LANDING_MULTI2")
 # NOT default-on (owner 2026-11-05, "dont turn on letter containment"): SCOUT_LETTER_CONTAINMENT stays OFF, so CS2 / LoL letters
 # show exactly as before. CS2_MAP_WEIGHTED stays OFF (shadow only); SCOUT_CAL_CHANCE / SPORTS_CHANCE_CAL stay OFF.
 # SCOUT_BOOK_DABBLE (owner 2026-11-05, "simply code it we are partnered"): api.dabble.com answered 200 without credentials, so it is
