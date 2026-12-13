@@ -137,20 +137,60 @@ def at_line(s, line, side=None):
 DECIDED = ("win", "loss", "push", "void")
 
 
+def _unchanged(prev, s):
+    if prev is None:
+        return None
+    if s.status == "unresolved" and prev.status in DECIDED:
+        return "kept"
+    if (prev.status, prev.outcome, prev.source_value, prev.rule_version) == (
+            s.status, s.outcome, s.source_value, s.rule_version):
+        return "unchanged"
+    return None
+
+
+def record_bounded(con, settlements):
+    """Score event rows in order. Short commits for new writes, none for
+    replay-only events. Never hold the write lock during network or archive
+    work. The event checkpoint stays after the last successful commit.
+    """
+    from time import monotonic
+    counts = dict(inserted=0, unchanged=0, revision=0, kept=0)
+    i = 0
+    while i < len(settlements):
+        s = settlements[i]
+        previous = store.latest(con, "settlement", *s.identity())
+        same = _unchanged(previous, s)
+        if same:
+            counts[same] += 1
+            i += 1
+            continue
+        # Re-read under the existing write lock. record() owns the revision
+        # chain, including repeated keys and a return to an earlier result.
+        # Check time between rows and never enlarge a transaction for a retry.
+        with store.write_tx(con):
+            stop = monotonic() + 0.025
+            end = min(i + 32, len(settlements))
+            while i < end:
+                row = record(con, (settlements[i],))
+                for key, value in row.items():
+                    counts[key] += value
+                i += 1
+                if monotonic() >= stop:
+                    break
+    return counts
+
+
 def record(con, settlements):
     """Store with revision chaining. -> counts. A decided result (win / loss / push / void) is only ever superseded by
     another decided result: an 'unresolved' read after it (ESPN returned a partial box score) is kept out ('kept')."""
     c = {"inserted": 0, "unchanged": 0, "revision": 0, "kept": 0}
     for s in settlements:
         prev = store.latest(con, "settlement", s.platform, f"{s.offer_id}|{s.side}")
-        if prev is not None and s.status == "unresolved" and prev.status in DECIDED:
-            c["kept"] += 1                               # a box score that lost the player / stat on a later read is
-            continue                                     # an upstream gap, never a correction: keep the decided result
+        same = _unchanged(prev, s)
+        if same:
+            c[same] += 1
+            continue
         if prev is not None:
-            if (prev.status, prev.outcome, prev.source_value, prev.rule_version) == \
-                    (s.status, s.outcome, s.source_value, s.rule_version):
-                c["unchanged"] += 1
-                continue
             s = replace(s, revision=prev.revision + 1, supersedes=prev.settlement_id)
         res = store.put(con, s)
         c["revision" if prev is not None else "inserted"] += 1 if res["status"] != "duplicate" else 0
