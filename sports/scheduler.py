@@ -203,7 +203,7 @@ def yield_aging_on(env=None):
 # prebuilt and the board builds; PrizePicks / Underdog source reads went 45-70 min old and ui-snapshots-nba hit its 420 s
 # timeout (418 s builds). With the flag on:
 #   * every job's timeout is env-overridable (SPORTS_JOB_<NAME>_TIMEOUT_S - with either flag, unset = unchanged) and the
-#     NBA board build's default timeout on Standard is LAUNCH_NBA_BUILD_TIMEOUT_S (600 s; NFL keeps 420);
+#     NBA and NFL builds on Standard have a 600 s default timeout (NFL twice exhausted 420 on Dec 13);
 #   * the pick'em collectors (ingest-<lg>, two heavy slots only) take no heavy slot (slotless: the child budget still
 #     holds them; declared cap LAUNCH_COLLECTOR_CAP_MB 320 MB against live peaks 167-229 MB), may run beside their own
 #     league's board build (pair_same_league: the build reads the store, as it already does beside Kalshi / books /
@@ -232,6 +232,7 @@ LAUNCH_COLLECTOR_CAP_MB = 320
 LAUNCH_URGENT_S = 60.0
 LAUNCH_HOLD_MAX_S = 300.0
 LAUNCH_NBA_BUILD_TIMEOUT_S = 600
+LAUNCH_NFL_BUILD_TIMEOUT_S = 600
 LAUNCH_BUILD_TURN_S = 600.0
 
 
@@ -544,7 +545,9 @@ def default_jobs():
                                      # 2026-10-31: NBA hit 240 s on the grown store and each timeout threw the whole
                                      # build away (board 64 min old); urgent_after_s = what members read goes first
                                      # sched-launch-1210: NBA builds took 348-420 s live (killed at 420) -> 600 s
-                                     timeout_s=(LAUNCH_NBA_BUILD_TIMEOUT_S if launch and x == "nba" else 420) if std
+                                     # NFL Dec 13: two 420 s expiries on a slate >33k. Keep disk/RSS limits and env overrides.
+                                     timeout_s=((LAUNCH_NBA_BUILD_TIMEOUT_S if x == "nba" else LAUNCH_NFL_BUILD_TIMEOUT_S)
+                                                if launch else 420) if std
                                      else 240, urgent_after_s=300,
                                      flag="SPORTS_INGEST", cap_mb=300, cls=HEAVY, prio=2,
                                      league=x, locks=(f"snapshots:{x}",)) for x in lg},

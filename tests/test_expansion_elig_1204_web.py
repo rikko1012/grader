@@ -36,6 +36,7 @@ def _flags(monkeypatch):
     for k in (*WEB_FLAGS, 'SCOUT_UNITS_ALL', 'SCOUT_SIDE_FACTS',
               'SCOUT_ONESIDED_STAKE_RULE', 'SOCCER_FM_LINK_1203', 'SOCCER_XCOMP_HISTORY'):
         monkeypatch.delenv(k, raising=False)
+    monkeypatch.setenv("SCOUT_UNITS_ALL","1")  # Exercise the legacy floor against the stronger holds.
     for k in DEFAULT_OFF_FLAGS:
         monkeypatch.setenv(k, '1')
 
@@ -621,6 +622,10 @@ def test_withheld_one_sided_stake_rule_text_names_no_chance(monkeypatch):
                                stake_tier='failed', p_over=.52, p_under=.48, p_push=0, p_side=.52, side='over')
     offer = dict(offer, platform='underdog', sides={'over': {}})
     monkeypatch.setenv('EXPANSION_CHANCE_WITHHOLD', '0')
+    unknown = wx._record(offer, copy.deepcopy(research), copy.deepcopy(f))['scout']
+    assert "did not confirm the multiplier" in unknown['stake_reason']
+    assert not unknown["units"] and "52.0%" not in unknown["stake_reason"]
+    offer = dict(offer, sides={'over': {'multiplier': 1.0}})
     off = wx._record(offer, copy.deepcopy(research), copy.deepcopy(f))['scout']
     assert '52.0%' in off['stake_reason'] and off['offer_fact']['stake'] == off['stake_reason']
     monkeypatch.delenv('EXPANSION_CHANCE_WITHHOLD')

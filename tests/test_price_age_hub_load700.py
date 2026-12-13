@@ -203,12 +203,17 @@ def _held(s):
 
 
 def _lettered(s):
-    return s.get("grade") in GRADES and s.get("side") in ("over", "under") and (s.get("units") or 0) > 0 and s.get("p_over") is not None and not s.get("hold")
+    # sm-1 allocates 0U to these synthetic NFL rows. Keep the pre-expiry
+    # letter, side and chance test and require the *exact* stake in both price-age modes.
+    return (s.get("grade") in GRADES and s.get("side") in ("over", "under")
+            and s.get("units") == 0 and s.get("stake_reason") == "Stakes remain 0."
+            and s.get("p_over") is not None and not s.get("hold"))
 
 
 def _run(env, monkeypatch, flag):
     for f in ("SCOUT_UPGRADE", "SPORTS_UI", "SCOUT_BOARD_H2H", "SCOUT_WORKSPACE_V2"):
         monkeypatch.setenv(f, "1")
+    monkeypatch.delenv("SCOUT_UNITS_ALL", raising=False)
     monkeypatch.setenv("SCOUT_PRICE_AGE_HOLD_1204", flag)
     workspace_api.reset(); ws.reset()
     lim = ws.price_max_age_s()
@@ -228,7 +233,7 @@ def _run(env, monkeypatch, flag):
     sampler = threading.Thread(target=sample, daemon=True)
     sampler.start()
 
-    # warm-up: the first build (cold), and proof the crossing rows are lettered, staked and priced before they cross
+    # warm-up: the first build (cold), and proof the crossing rows are lettered, priced and at 0U before they cross
     st, _, code, tag0, _ = _read(env.port, f"{whop_auth.COOKIE}=good-m0", None)
     assert code == 200, code
     W = probe.builds[0]["t0"]
@@ -236,7 +241,7 @@ def _run(env, monkeypatch, flag):
     recs = {(r["offer"]["platform"], r["offer"]["offer_id"]): r for r in first["records"]}
     assert len(recs) == len(meta) == 6 * N_MARKETS, (len(recs), len(meta))
     crossing = [k for k, m in meta.items() if m["group"] == "cross"]
-    assert crossing and all(_lettered(recs[k]["scout"]) for k in crossing), "crossing rows must carry a letter, stake and chance before they cross"
+    assert crossing and all(_lettered(recs[k]["scout"]) for k in crossing), "crossing rows must carry a letter, 0U and chance before they cross"
     del first, recs
 
     def member(i):

@@ -75,6 +75,14 @@ class Client:
         return b''.join(parts).decode('utf-8')
 
 
+def mlb_completed(event):
+    """MLB includes canceled games in the 'Final' bucket. Shortened finals still count."""
+    status = event.get("status") or {}
+    detail = str(status.get("detailedState") or "").strip().lower()
+    return (status.get("abstractGameState") == "Final" and status.get("codedGameState") != "C"
+            and not detail.startswith(("cancelled", "canceled", "postponed", "suspended")))
+
+
 def targets(sport, day, client, page=1):
     """Yield completed detail targets. IDs come from returned indexes, never names."""
     if sport in ESPN:
@@ -87,7 +95,7 @@ def targets(sport, day, client, page=1):
         d=json.loads(client.get(f'https://statsapi.mlb.com/api/v1/schedule?sportId=1&date={day}'))
         if not isinstance(d.get('dates'),list):raise ValueError('MLB date index missing')
         return [(f'https://statsapi.mlb.com/api/v1/game/{e["gamePk"]}/boxscore',e) for x in d.get('dates',[]) for e in x.get('games',[])
-                if e.get('status',{}).get('abstractGameState')=='Final']
+                if mlb_completed(e)]
     if sport=='nhl':
         d=json.loads(client.get(f'https://api-web.nhle.com/v1/score/{day}'))
         if not isinstance(d.get('games'),list):raise ValueError('NHL game index missing')

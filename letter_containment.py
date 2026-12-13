@@ -232,7 +232,7 @@ def lol_member_doc(doc):
             x = dict(x, grade="Lean", units=0.0, letter_held=True)
             if "units_model" in x:              # ua-1 on: the Lean stake, the model's 0 kept
                 import units_all
-                x.update(units=units_all.FLOOR, units_model=0.0)
+                x.update(units=units_all.FLOOR if units_all.enabled() else 0.0, units_model=0.0)
         rows.append(x)
     tables = []
     for t in doc.get("match_tables") or []:

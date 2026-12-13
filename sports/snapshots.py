@@ -914,32 +914,37 @@ def build(con, league, now=None, base=None, history=True, results=True):
     opens = grade_rules.OpenLines()                         # mvlean-1: first sm-1 line per (game, player, stat, platform)
     by_conf = confirmed_select_on()                         # fc-confirm-1204: newest by last confirmation
     confirmed = {}                                          # forecast_id -> confirmed_at (re-confirmed ones only)
-    for fc in _all_forecasts(con, league, now, ev_ids):
-        opens.add(fc)
-        looked = not by_conf
-        for orid in fc.offer_snapshot_ids:
-            if orid in by_rid:
-                hit = (fc, orid, None)
-            else:
-                r = revs.get(orid)
-                if not r:
-                    continue
-                cur = by_ident.get((r[0], r[1]))
-                if cur is None:
-                    continue
-                crid, co, _ = cur
-                if not (co.line == fc.line and co.stat == fc.stat and co.scope == fc.scope
-                        and tuple(sorted(co.offered_sides())) == tuple(sorted(fc.sides_available))):
-                    continue
-                if same_who and (co.event_id != fc.event_id or co.player_id != fc.player_id):
-                    continue                                # re-linked offer: the old forecast is another player's
-                hit = (fc, crid, r[2])
+    from . import confirmation_read
+
+    def matches():
+        for fc in _all_forecasts(con, league, now, ev_ids):
+            opens.add(fc)
+            hits = []
+            for orid in fc.offer_snapshot_ids:
+                if orid in by_rid:
+                    hit = (fc, orid, None)
+                else:
+                    r = revs.get(orid)
+                    if not r:
+                        continue
+                    cur = by_ident.get((r[0], r[1]))
+                    if cur is None:
+                        continue
+                    crid, co, _ = cur
+                    if not (co.line == fc.line and co.stat == fc.stat and co.scope == fc.scope
+                            and tuple(sorted(co.offered_sides())) == tuple(sorted(fc.sides_available))):
+                        continue
+                    if same_who and (co.event_id != fc.event_id or co.player_id != fc.player_id):
+                        continue                                # re-linked offer: the old forecast is another player's
+                    hit = (fc, crid, r[2])
+                hits.append(hit)
+            if hits:
+                yield fc, tuple(hits)
+    for fc, hits, stamp in confirmation_read.attach(con, matches(), now, by_conf):
+        if stamp:
+            confirmed[fc.forecast_id] = stamp
+        for hit in hits:
             k = (hit[1], fc.model_version)
-            if not looked:                                  # once per forecast, only for one that attaches somewhere
-                looked = True
-                c = store.confirmed_at(con, fc, now)
-                if c:
-                    confirmed[fc.forecast_id] = c
             if not by_conf:
                 newer = k not in best or fc.forecast_at > best[k][0].forecast_at
             else:

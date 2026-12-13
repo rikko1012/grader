@@ -488,7 +488,7 @@ export function panels(X) {
       giRow('Chance', side && num(D.p_side) ? `<span class="h-gi-num">${giP(D.p_side)}</span>${same && g.chance_rule ? ` <small>${esc(g.chance_rule)}</small>` : D !== sc ? ` <small>${esc(D.label || 'Chance excluding pushes')} (push ${giP(D.p_push)})</small>` : ''}` : ''),
       giRow('Side', side ? `<b class="h-gi-side-${side}">${esc(sideWord(side))}</b>` : ''),
       giRow('Letter', nf ? `<b>Not offered</b> <small>${esc(cx.notOfferedWhy || '')}</small>` : letter ? `<b>${esc(letter)}</b>${band ? ` <small>Why this letter: chance${rule.basis === 'excl_push' ? ' excluding pushes' : ''} ${band}</small>` : ''}` : ''),
-      giRow('Stake', !nf && side && num(sc.units) ? `<span class="h-gi-num">${giN(sc.units)}U</span>${sc.stake_reason && stake?.rule ? ` <small>${esc(stake.rule)}</small>` : ''}${stake && num(stake.band_units) && stake.band_units !== sc.units ? ` <small>This chance band stakes ${giN(stake.band_units)}U before stake rules</small>` : ''}` : ''),
+      giRow('Stake', !nf && side && num(sc.units) ? `<span class="h-gi-num">${giN(sc.units)}U</span>${sc.stake_reason && stake?.rule ? ` <small>${esc(stake.rule)}</small>` : ''}${sc.units > 0 && stake && num(stake.band_units) && stake.band_units !== sc.units ? ` <small>This chance band stakes ${giN(stake.band_units)}U before stake rules</small>` : ''}` : ''),
       /* qa-boards-1210 (boards-10): members read what the model is, never its internal id or version hash ("Model hs-cm2 version
          78646dfa25", "sm-1", "expansion-count-predictive-v1.1"); ids, versions and calibration tags stay in the admin pages */
       giRow('Model', model?.name ? `<b>${esc(modelWord(model.name))}</b>` : ''),

@@ -593,7 +593,7 @@ def record_of(x):
             "scout": {"side": side, "read_rev": read_rev(x), "p_side": p, "p_over": p if side == "over" else None, "p_under": p if side == "under" else None, "p_push": _push(x),
                       **({"p_raw": x["p_raw"]} if x.get("cal_v") and x.get("p_raw") is not None else {}),
                       "projection": x.get("proj"), "range80": None, "grade": grade if grade in ("A+", "A", "A-", "B+", "B", "B-") else None,
-                      "units": (units_all.FLOOR if "units_model" in x else 0.0) if held else x.get("units"),
+                      "units": (units_all.FLOOR if units_all.enabled() and "units_model" in x else 0.0) if held else units_all.current_units(x),
                       # ua-1: the model's own stake beside the shown one (selection and My Picks checks read it)
                       **({"units_model": 0.0 if held else x["units_model"]} if "units_model" in x else {}),
                       "stake_reason": None if held else x.get("stake_reason") or x.get("cap_reason"), "hold": None, "model_version": x.get("graded_model"), "forecast_at": x.get("graded_at"),
@@ -3011,12 +3011,17 @@ def _wire_slip(s, srv, now):
                      "player": l["player"], "p": l["p"], "rank": l["rank"], "rank_p": round(l["rank_p"], 4), "research": l["research"],
                      "record": sq.band_text(l["band"], l["sport"], l["line_type"]),
                      "start": l.get("start"), "event": l.get("event"), "stat": l.get("stat"), "period": l.get("period")} for l in s["legs"]]}
+    # A draft is useful for research even when no stake is approved. Never turn the
+    # displayed letter, a table example or a previously saved entry into approval.
+    if not units_all.enabled():
+        out["decision"] = {"kind": "research", "units_final": 0, "eligible": False,
+                           "reason": "entry_not_verified" if all(l.get("model_staked") is True for l in s["legs"]) else "no_model_allocation"}
     if s["all_hit"] is not None:
         out["all_hit"] = round(s["all_hit"], 4)
     if s["payout"]:
         out["payout"] = s["payout"]
         ev = rules.ev_status(s["platform"], s["entry_type"], [_ev_leg(l) for l in s["legs"]], lambda: _gate(srv), now.timestamp())
-        if ev.get("available"):                 # a verified payout AND chances that passed the settled-results gate (CS2 only today)
+        if ev.get("available") and "decision" not in out:  # a verified payout AND chances that passed the settled-results gate (CS2 only today)
             out["ev"] = {"ev": ev["ev"], "hit_chance": ev["hit_chance"]}
     return out
 

@@ -1,6 +1,6 @@
 """ua-1 (owner 2026-11-30: "Just add units to all props" - "Every prop, Leans 0.5U"): every prop with a Grader side shows a stake.
 
-  - flag on (default): a Lean shows 0.5U; a letter the model holds at 0 shows its letter's stake within the grade's own caps,
+  - flag on (legacy): a Lean shows 0.5U; a letter the model holds at 0 shows its letter's stake within the grade's own caps,
     never under 0.5U; rows with no Grader side (not offered, one-sided, extra book, research only) show none.
   - SCOUT_UNITS_ALL=0: exactly the base commit's output (tests/fixtures/units_all_1130_flagoff.json was written on origin/main
     0ea6178a from the same fixtures, and is identical on c66ad86d; regenerate it only for a deliberate change to these surfaces;
@@ -39,7 +39,7 @@ NODE = shutil.which("node")
 
 @pytest.fixture
 def ua_on(monkeypatch):
-    monkeypatch.delenv("SCOUT_UNITS_ALL", raising=False)      # default ON
+    monkeypatch.setenv("SCOUT_UNITS_ALL", "1")      # explicit legacy comparison
     return monkeypatch
 
 
@@ -50,8 +50,12 @@ def _norm(obj):
 
 
 # ------------------------------------------------------------------------------------------------------------- the core
-def test_default_on_and_the_rollback_switch(monkeypatch):
+def test_default_binding_and_the_legacy_switch(monkeypatch):
     monkeypatch.delenv("SCOUT_UNITS_ALL", raising=False)
+    assert not units_all.enabled() and units_all.key()==("ua", False)
+    monkeypatch.setenv("SCOUT_UNITS_ALL", "invalid")
+    assert not units_all.enabled()
+    monkeypatch.setenv("SCOUT_UNITS_ALL", "1")
     assert units_all.enabled() and units_all.key() == ("ua", True)
     for off in ("0", "false", "off", "no"):
         monkeypatch.setenv("SCOUT_UNITS_ALL", off)
@@ -82,7 +86,7 @@ def test_flag_cap_reads_the_grades_own_caps():
 def test_form_fight_card_note_drops_no_units_when_the_pick_is_staked(monkeypatch):
     """Fixer (review 2026-11-30): the card's Notes text for a FORM FIGHT flag said '- no units' beside the staked verdict."""
     f = "FORM FIGHT: model says Over but the last 10 matches went over 3/10"
-    monkeypatch.delenv("SCOUT_UNITS_ALL", raising=False)
+    monkeypatch.setenv("SCOUT_UNITS_ALL", "1")
     t = server._public_flag(f)
     assert t == "FORM FIGHT - his recent record at this line disagrees" and "units" not in t
     assert t.startswith(server._WARN_START)                       # still a member warning (has_warning / flagged)
@@ -106,7 +110,7 @@ def test_reasons_keep_the_fact_without_the_0_units_words():
 # ------------------------------------------------------------------------------------------------------------- CS2 board
 def _board(site, on):
     if on:
-        site.delenv("SCOUT_UNITS_ALL", raising=False)
+        site.setenv("SCOUT_UNITS_ALL", "1")
     else:
         site.setenv("SCOUT_UNITS_ALL", "0"); site.setenv("SCOUT_SIDE_FACTS", "0")      # os-3 too: the full rollback = the base output
     F.board_case(site.setattr)
@@ -143,7 +147,13 @@ def test_cs2_flag_off_is_the_base_commits_output(site):
     site.setenv("SCOUT_UNITS_ALL", "0"); site.setenv("SCOUT_SIDE_FACTS", "0")      # os-3 too: the full rollback = the base output
     F.board_case(site.setattr)
     gold = json.loads(GOLDEN.read_text(encoding="utf-8"))
-    assert _norm(F.board_doc()) == _norm(gold["cs2_board"])
+    # Only intentional change from the pre-UA-1 golden: unavailable stake is absent, not a visible 0U.
+    old = gold["cs2_board"]
+    old_row = next(x for x in old["rows"] if x["id"] == "ud:notoffered")
+    old_rec = next(x for x in old["records"] if x["offer"]["offer_id"] == "ud:notoffered")["scout"]
+    assert old_row["units"] == old_rec["units"] == 0
+    old_row["units"] = old_rec["units"] = None
+    assert _norm(F.board_doc()) == _norm(old)
 
 
 def test_golden_holds_no_checkout_model_tag():
@@ -170,9 +180,9 @@ def test_cs2_selection_never_moves(site):
            [r["id"] for r in ron if r.get("grade") in allowed and units_all.staked(r)]                    # posts' filter
     assert server.team_exposure([{"nick": r["nick"], "kills": r} for r in roff if r.get("team_name") == "Echo"]) == \
            server.team_exposure([{"nick": r["nick"], "kills": r} for r in ron if r.get("team_name") == "Echo"])
-    # Auto-build: a letter the model holds at 0 stays out on 'stake' with its floor stake shown (the cap's drops keep their exemption)
+    # Auto-build: a letter the model holds at 0 stays out on 'stake' with its floor stake shown (including the same-match cap)
     assert [slip_quality.exclusion(workspace_api.record_of(dict(on[k])), t0, research_ok=True) for k in ("ud:gatecap", "ud:gate", "ud:t7")] == \
-           ["stake", "stake", None]
+           ["stake", "stake", "stake"]
     for a, b in zip(roff, ron):
         ra, rb = workspace_api.record_of(dict(a)), workspace_api.record_of(dict(b))
         assert slip_quality.exclusion(ra, t0, research_ok=True) == slip_quality.exclusion(rb, t0, research_ok=True), a["id"]
@@ -207,7 +217,7 @@ def test_lc1_held_letter_reads_lean_with_the_lean_stake(ua_on):
 # ------------------------------------------------------------------------------------------------------------- CS2 card
 def test_cs2_card_lean_and_gated_letter(card, site):
     set_grade, logged = card
-    site.delenv("SCOUT_UNITS_ALL", raising=False)
+    site.setenv("SCOUT_UNITS_ALL", "1")
     set_grade(_grade_stub(p_more=0.47, p_less=0.53, grade="C", grade_less="C", units=0.0, units_less=0.0))      # Lean Under 53%
     h = hget("/api/grade?player=s0und&line=36.5&prop=kills&maps=12&book=underdog")
     v = h.body()["verdict"]
@@ -228,7 +238,7 @@ def test_a_row_saved_before_ua1_never_shows_more_than_the_floor_until_regraded(s
     """Fixer (review 2026-11-30): BOARD rows restored from .cache/board.json after the deploy have no ua_cap (the cap of their
     grade flags) until their next regrade. A gated letter the model holds at 0 then shows the floor (0.5U), never its uncapped
     table stake (the card reads the live flags and may cap at 1.5U - the board must never show more than that)."""
-    site.delenv("SCOUT_UNITS_ALL", raising=False)
+    site.setenv("SCOUT_UNITS_ALL", "1")
     F.board_case(site.setattr)
     for rid in ("ud:gatecap", "ud:gate", "ud:lean", "ud:staked"):
         server.BOARD[rid].pop("ua_cap", None)
@@ -238,7 +248,7 @@ def test_a_row_saved_before_ua1_never_shows_more_than_the_floor_until_regraded(s
     assert all("_ua_cap" not in r for r in rows.values())
 
 
-def test_board_and_card_agree_on_a_gated_letter(site):
+def test_board_and_card_agree_on_a_gated_letter(ua_on, site):
     """The board saves the grade's smallest flag cap (ua_cap) when it grades; the card reads the same flags: one stake per line."""
     g = {"flags": ["Gate D: only 3 Maps 1-2 - variance flag, capped 1.5U"], "grade_less": "A", "zero_reason": "only 3 recent Maps 1-2"}
     v = {"side": "Less", "units": 0.0, "model_grade": "A", "grade": "LEAN", "p": 0.75, "reason": "x - 0 units: only 3 recent Maps 1-2"}
@@ -259,7 +269,7 @@ def test_flag_off_workspace_records_are_the_base_commits(env, monkeypatch):
     assert _norm(d) == _norm(gold["lol_member"])
 
 
-def test_lol_rows_carry_the_grade_stake(env):
+def test_lol_rows_carry_the_grade_stake(ua_on, env):
     r = recs(env, "lol")
     a = r[("Harky", "underdog")]["scout"]
     assert (a["grade"], a["units"], a["units_model"]) == ("A-", 1.5, 0.0) and a["stake_reason"] == server.LOL_UNITS_NOTE
@@ -276,7 +286,7 @@ def test_lol_rows_carry_the_grade_stake(env):
     assert all(row["units"] is None or row["units"] >= 0.5 for row in doc["rows"])
 
 
-def test_lol_receipt_keeps_the_stake_shown(env):
+def test_lol_receipt_keeps_the_stake_shown(ua_on, env):
     r, legs = lol_legs(env)
     assert track(env, legs, "underdog", "standard")[0] == 200
     x = next(p for p in mine(env)["receipts"] if p["player"] == "Harky")
@@ -305,7 +315,7 @@ def test_lol_and_nba_receipts_keep_every_base_field(env, monkeypatch, flag):
             assert "units_model" not in x and x["units"] == 0, who
 
 
-def test_nba_nfl_rows_carry_the_grade_stake(env):
+def test_nba_nfl_rows_carry_the_grade_stake(ua_on, env):
     for lg in ("nba", "nfl"):
         st, doc = get(env, f"board?sport={lg}")
         for x in doc["records"]:
@@ -321,7 +331,7 @@ def test_nba_nfl_rows_carry_the_grade_stake(env):
     assert (reed["grade"], reed["units"]) == ("B", 0.5)
 
 
-def test_nba_receipt_keeps_the_stake_shown(env):
+def test_nba_receipt_keeps_the_stake_shown(ua_on, env):
     r = recs(env, "nba")[("Reed Lean", "prizepicks")]
     code, _ = track(env, [leg(r, "over"), leg(recs(env, "nba")[("Karl Anders", "prizepicks")], "under")], "prizepicks")
     assert code == 200
@@ -515,7 +525,7 @@ def test_lol_side_not_offered_and_one_sided_rows_have_no_stake(tmp_path, monkeyp
     """A LoL line whose model side the book does not list (Underdog: the Under option missing / suspended) or a one-sided line:
     no pick to stake - units None and no units_model; a two-sided Lean: 0.5U."""
     import threading
-    monkeypatch.delenv("SCOUT_UNITS_ALL", raising=False)
+    monkeypatch.setenv("SCOUT_UNITS_ALL", "1")
     monkeypatch.setattr(server, "_LOL_MEMBER", {"mtime": None, "body": None, "lock": threading.Lock()})
 
     def row(key, sides, side, grade, policy):
@@ -543,7 +553,7 @@ def test_mark_html_is_memoised_and_off_returns_the_page_itself(monkeypatch):
     """The classic /sports page mark: one copy per page object (the gzip / ETag caches key on body identity, 700 members = one
     compression), and SCOUT_UNITS_ALL=0 returns the very same bytes object."""
     page = b'<!doctype html>\n<html lang="en"><head></head><body>x</body></html>'
-    monkeypatch.delenv("SCOUT_UNITS_ALL", raising=False)
+    monkeypatch.setenv("SCOUT_UNITS_ALL", "1")
     a, b = units_all.mark_html(page), units_all.mark_html(page)
     assert a is b and a.startswith(b'<!doctype html>\n<html data-ua="1" lang="en">') and a.count(b"data-ua") == 1
     assert units_all.mark_html(b"{}") == b"{}" and units_all.mark_html("text") == "text"
@@ -554,7 +564,7 @@ def test_mark_html_is_memoised_and_off_returns_the_page_itself(monkeypatch):
 def test_mark_html_is_single_flight_under_700_concurrent_requests(monkeypatch):
     """700 members opening a cold classic /sports page at once get one marked copy (one shared gzip), never one each."""
     import threading
-    monkeypatch.delenv("SCOUT_UNITS_ALL", raising=False)
+    monkeypatch.setenv("SCOUT_UNITS_ALL", "1")
     page = b'<html lang="en"><body>' + b"x" * 200000 + b"</body></html>"
     got, gate = [], threading.Barrier(700)
 

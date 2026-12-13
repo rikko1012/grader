@@ -4,9 +4,7 @@ POTD's on x and TikTok"). Display + a frozen record only: nothing here grades, s
 How a POTD is chosen (a FIXED rule, never hand-picked; RULE below is the member wording):
   1. The sport's own board, as members see it (the workspace snapshot each adapter already keeps): PrizePicks standard lines only
      (owner 2026-10-20: posts use PrizePicks lines), the board's own side, that side offered now, a letter grade (never Lean or a
-     held / withheld / contained row), a stake above 0 (CS2: the model's own stake, as posts.py / the slip pool read it -
-     units_all.staked; LoL / NBA / NFL / soccer / tennis: the stake members see, since their model stake is 0 by construction and the
-     stake is the letter's - workspace_lol.py, sports-gp-1), a chance under 95% (the slip pool's degenerate guard), and a match that
+     held / withheld / contained row), a stake above 0 on both the model and member record, a chance under 95% (the slip pool's degenerate guard), and a match that
      starts on that Central day and has not started.
   2. Highest model estimate on the board's side first; ties -> earliest start, then forecast id (numerically).
   3. The first candidate in that order that passes the same saved-forecast check a tracked pick passes (workspace_api._check_one: a
@@ -65,7 +63,6 @@ RULE = ("One pick per sport per day: among the graded PrizePicks lines for that 
         "Grader's side with a stake (estimates of 95% or more are left out), chosen 2 hours before the sport's first match and "
         "fixed for the day.")
 BANNED = re.compile(r"hit rate|unconfirmed|not confirmed|unverified|line moved", re.I)
-MODEL_STAKE = ("cs2",)                # sports whose model sets its own stake (the rest stake by the letter)
 
 _LOCK = threading.Lock()
 _STORE = {"loaded": False, "doc": None, "gen": 0}
@@ -298,13 +295,9 @@ def _letter(g):
 
 
 def staked(sport, sc):
+    # Every sport has the same binding minimum. A legacy display floor cannot authorize a post.
     import units_all
-    if sport in MODEL_STAKE:
-        return units_all.staked(sc)
-    try:
-        return float(sc.get("units") or 0) > 0 and not sc.get("no_stake")
-    except (TypeError, ValueError):
-        return False
+    return units_all.approved(sc)
 
 
 def exclusion(sport, rec, now, day):

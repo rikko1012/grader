@@ -102,7 +102,9 @@ def _break_even(rec, side):
         return None, f"PrizePicks does not publish the payout of an {WORD[side]}-only line"
     if book == "underdog":
         m = o.get("payout")
-        if _num(m) and abs(m - 1.0) > 1e-9:
+        if not _num(m):
+            return None, "Underdog did not confirm the multiplier for this side"
+        if abs(m - 1.0) > 1e-9:
             return None, f"{m:g}x payout line"
         if lt not in ("standard", "over only", "under only"):
             return None, f"{lt} line payout is not published"

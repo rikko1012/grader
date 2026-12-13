@@ -68,10 +68,10 @@ def test_pool_refuses(kw, reason):
     assert sq.exclusion(r, NOW, None) == reason
 
 
-def test_pool_accepts_live_cs2_lol_and_same_match_capped_cs2():
+def test_pool_accepts_live_cs2_lol_but_never_capped_cs2():
     ok = [rec("a", "e1", .6), rec("b", "e2", .6, sport="lol", grade="A-", units=0.0),
           rec("c", "e3", .6, units=0.0, stake_reason="same-match exposure cap (16 bets on this team)")]
-    assert [sq.exclusion(r, NOW, None) for r in ok] == [None, None, None]
+    assert [sq.exclusion(r, NOW, None) for r in ok] == [None, None, "stake"]
 
 
 def test_research_only_when_asked_and_marked():

@@ -328,6 +328,24 @@ def _resolver(history, sport, matches, links):
     return one
 
 
+def _recovered_members(unique, previous, active, resolve, until=None):
+    """Find stored misses that the current in-memory roster can now resolve.
+    No I/O and no assignment from a sibling. Recheck within a bounded fraction
+    of the refresh budget so a partial pass doesn't skip new offers.
+    """
+    retry = set()
+    candidates = [k for k in unique if k in active and k in previous and not previous[k].get('identity')]
+    for k in sorted(candidates, key=lambda k: (previous[k].get('checked_at', ''), k)):
+        if until is not None and time.monotonic() >= until:
+            break
+        try:
+            if resolve(unique[k]):
+                retry.add(k)
+        except (AttributeError, ValueError, KeyError, TypeError, OverflowError):
+            continue
+    return retry
+
+
 def _checked_paths(root, history):
     """Per publish only. Keep the cross-tour checks, including on a changed DB or WAL."""
     from .expansion import isolated_database, COMPETITIONS
@@ -591,6 +609,16 @@ def _publish(sport, budget_s=20, results_at=None):
     # window the same rotation also includes alternates.
     unseen = {g: set(q).difference(previous) for g, q in queues.items()}
     new_members = {g: active_keys & v for g, v in unseen.items()}
+    recovered = set()
+    # No fixture means no possible resolution. An empty or delayed schedule
+    # must not spend the first-read budget trying old identities again.
+    if sport == 'soccer' and matches and history.verified_roster_links():
+        recovered = _recovered_members(unique, previous, active_keys, resolve,
+                                       min(member_deadline, time.monotonic() + min(0.75, max(0, budget_s) / 10)))
+    # Recovered identities join never-read members ahead of routine refreshes.
+    # Keep first reads ahead of the previously attempted rows in either queue.
+    for g in queues:
+        new_members[g].update(k for k in queues[g] if k in recovered)
     while queues[False] or queues[True]:
         member_window = time.monotonic() < member_deadline
         waiting = new_members if member_window else unseen
@@ -836,6 +864,9 @@ def _publish(sport, budget_s=20, results_at=None):
                member_errors=sum(bool(players[k].get("error")) for k in live),
                member_with_games=sum(bool(players[k].get("games")) for k in live),
                deferred_by_time=after_deadline)
+    if sport == 'soccer':
+        out.update(relinked_candidates=len(recovered),
+                   relinked=sum(bool(players.get(k, {}).get('identity')) for k in recovered))
     if 'players_z1' in doc:
         out['packed_research'] = len(players)
     if lu_stats is not None:

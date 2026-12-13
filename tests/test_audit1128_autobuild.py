@@ -404,8 +404,8 @@ def test_generated_nba_leg_logs_the_settle_ref_a_tracked_receipt_gets(monkeypatc
 
 # ------------------------------------------------------------------------------------------------ stake rule per sport (pinned)
 
-def test_stake_rule_is_explicit_per_sport_and_unchanged():
-    """CS2 legs need a stake (or a 0U from the same-match cap only); every other sport publishes its letters at 0U, so the letter is
+def test_stake_rule_is_explicit_per_sport_and_capped_cs2_stays_out():
+    """CS2 legs need a stake, including after the same-match cap; every other sport publishes its letters at 0U, so the letter is
     the gate. Pinned so a change is a visible owner decision; no sport is dropped."""
     assert sq.STAKE_RULE == {"cs2": "staked", "lol": "letter", "nba": "letter", "nfl": "letter", "soccer": "letter", "tennis": "letter",
         "dota": "letter"}  # dota-grades-on-1211 (owner "Turn on grades", "Wire into it")
@@ -414,7 +414,7 @@ def test_stake_rule_is_explicit_per_sport_and_unchanged():
     assert sq.exclusion(rec("cs2", units=0.0, now=now), now) == "stake"
     capped = rec("cs2", units=0.0, now=now)
     capped["scout"]["stake_reason"] = "same-match cap"
-    assert sq.exclusion(capped, now) is None
+    assert sq.exclusion(capped, now) == "stake"
     assert sq.exclusion(rec("cs2", units=1.0, now=now), now) is None
     for sport in ("lol", "nba", "nfl", "soccer", "tennis"):
         assert sq.exclusion(rec(sport, now=now), now, research_ok=True) is None, sport       # letter at 0U is a leg

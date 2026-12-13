@@ -85,7 +85,7 @@ def test_sports_pages_are_the_files_off_and_carry_the_tags_on(env, monkeypatch):
     monkeypatch.setenv("SCOUT_UNITS_ALL", "0")          # ua-1 rollback: the plain file, byte for byte
     st, body, _ = get(env.base, "/sports", "good-u1")
     assert st == 200 and body == page
-    monkeypatch.delenv("SCOUT_UNITS_ALL")               # ua-1 on (default): the file with only <html data-ua="1"> added
+    monkeypatch.setenv("SCOUT_UNITS_ALL", "1")          # ua-1 comparison: the file with only <html data-ua="1"> added
     st, body, _ = get(env.base, "/sports", "good-u1")
     assert st == 200 and body == page.replace(b"<html", b'<html data-ua="1"', 1)
     monkeypatch.setenv("SCOUT_UPGRADE", "off")           # the admin passes the owner gate, so the plain file is checked flag off
