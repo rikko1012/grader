@@ -277,7 +277,7 @@ def _pp_part():
 
 
 def _history_points(rows, feeds, histories):
-    from gradecore import history_point
+    import history_point
     import workspace_points
     import dota_history
     if not dota_history.card_data_enabled():

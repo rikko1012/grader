@@ -3,7 +3,7 @@ import base64
 import json
 import zlib
 
-from gradecore import history_point
+import history_point
 from sports import board_view, expansion_research as research
 from sports.new_sports import entities, member, member_research
 from sports.tests.test_new_sports_member_1211 import source_ok

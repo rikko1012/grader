@@ -355,7 +355,7 @@ def publish(sport, budget_s=20, results_at=None):
 
 def history_point_for(offer, entry):
     """Verified period only. Never use a component, inferred zero or regulation log as an extra-time total."""
-    from gradecore import history_point
+    import history_point
     from . import expansion_scope
     from .expansion_forecasts import REGULATION_LEAGUES
     identity = entry.get('identity') or {}

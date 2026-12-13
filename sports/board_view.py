@@ -686,7 +686,7 @@ def player_rows(rows, games, opp_ids=None):
         out[r["key"]] = row_summary(r["stat"], lines, history)
         # Compute once per player/market, independent of book, side and line.
         # The caller supplies completed results known by the board build time.
-        from gradecore import history_point
+        import history_point
         samples = ((g.get("event_id"), g.get("start_utc"), (g.get("values") or {}).get(r["stat"]))
                    for g in history if g.get("participation") == "played")
         point = history_point.estimate(samples, r.get("event_id"))

@@ -106,7 +106,7 @@ def attach(directory, sport, rows, as_of, room, seconds):
                 continue
             games = games[:20]
             record = {"player_id": pid, "event_id": eid, "stat": o["stat"], "scope": o["scope"], "games": games}
-            from gradecore import history_point
+            import history_point
             point = history_point.estimate(((g[0],g[1],g[3]) for g in games), eid, before=as_of)
             if point:
                 record["point"] = point
