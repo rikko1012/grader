@@ -116,30 +116,49 @@ def _book(d):
     return z
 
 
-def _prices(db, inputs, inp, fc):
+def _offer(target):
+    return {**_book(target), **_only(target, "offer_id team player_name listed_start_utc listed_time_kind".split())}
+
+
+def _quote(db, record_id, cache):
+    hot = _record(db, "offer", record_id)
+    if hot or cache is None:
+        return hot
+    from . import paired_cache
+    return paired_cache.lookup(cache, record_id)
+
+
+def _bundle(inputs, revision, at, league):
     # Exact saved bundle only. A nearest-line, related-day, or different-revision price is not the reference.
     snapshot = inputs.execute(
         "SELECT market_json FROM inputs INDEXED BY inputs_offer WHERE offer_record_id=? AND "
         "forecast_at=? AND league=? AND model_version='mc-1' AND length(market_json)<=65536 LIMIT 2",
-        (inp["offer_record_id"], fc["forecast_at"], fc["league"]),
+        (revision, at, league),
     ).fetchall()
     if len(snapshot) != 1:
-        return {"state": "absent" if not snapshot else "ambiguous"}
+        return "absent" if not snapshot else "ambiguous"
     sources = _safe_json(snapshot[0][0])
     if not sources or len(sources) > 24:
-        return {"state": "invalid_or_oversized"}
+        return "invalid_or_oversized"
+    return sources
+
+
+def _prices(db, inputs, inp, fc, cache=None):
+    sources = _bundle(inputs, inp["offer_record_id"], fc["forecast_at"], fc["league"])
+    if not isinstance(sources, dict):
+        return {"state":sources}
     result = []
     for source, ref in sorted(sources.items()):
         if not isinstance(ref, list) or len(ref) != 3 or not isinstance(ref[0], str):
             return {"state": "invalid"}
-        q = _record(db, "offer", ref[0])
+        q = _quote(db, ref[0], cache)
         if q and (q.get("platform") != source or q.get("line") != ref[1]):
             return {"state": "mismatch"}
         result.append({"source": source, "id": ref[0], "quote": _book(q) if q else None})
     return {"state": "stored", "sources": result}
 
 
-def _row(r, main, inputs, shown, with_pmf):
+def _row(r, main, inputs, shown, with_pmf, cache=None):
     fc = _record(main, "forecast", r["forecast_id"])
     z = dict(r)
     if not fc:
@@ -185,7 +204,7 @@ def _row(r, main, inputs, shown, with_pmf):
         or list(fc.get("offer_snapshot_ids") or ()) != [inp["offer_record_id"]]
     ):
         return dict(z, reason="input_mismatch")
-    target = _record(main, "offer", inp["offer_record_id"])
+    target = _quote(main, inp["offer_record_id"], cache)
     if not target:
         return dict(z, reason="no_online_offer")
     if (
@@ -194,15 +213,12 @@ def _row(r, main, inputs, shown, with_pmf):
     ):
         return dict(z, reason="offer_mismatch")
     z["revision"] = inp["offer_record_id"]
-    z["offer"] = {
-        **_book(target),
-        **_only(target, "offer_id team player_name listed_start_utc listed_time_kind".split()),
-    }
+    z["offer"] = _offer(target)
     row = _safe_json(inp["row_json"]) or {}
     z["features"] = {
         k: row[k] for k in FEATURES if type(row.get(k)) in (int, float, str) and len(str(row[k])) <= 64
     }
-    z["market"] = _prices(main, inputs, inp, fc)
+    z["market"] = _prices(main, inputs, inp, fc, cache)
     if with_pmf:
         pmf = _safe_json(inp["pmf_json"], list)
         if pmf and len(pmf) <= 1600 and all(type(x) in (int, float) and 0 <= x <= 1 for x in pmf):
@@ -222,7 +238,7 @@ def page(root, league, params):
     end = time.monotonic() + TIME_BUDGET
     before = _arg(params["before"]) if "before" in params else None
     with_pmf = params.get("pmf", "0")
-    if with_pmf not in ("0", "1"):
+    if with_pmf not in ("0", "1") or params.get("archive","0") not in ("0","1"):
         raise ValueError("bad pmf selection")
     threshold = params.get("band", "all")
     if threshold not in ("all", "extremes", "high"):
@@ -235,6 +251,10 @@ def page(root, league, params):
             raise FileNotFoundError("no ledger")
         inputs = _ro(stack, root / "model" / "forecasts.db", end)
         shown = _ro(stack, root / "model" / "shown.db", end)
+        cache = report = None
+        if params.get("archive") == "1":
+            from . import paired_cache
+            cache, report = paired_cache.view(stack, root, end)
         last = learn.execute("SELECT COALESCE(MAX(rowid),0) FROM scorecard").fetchone()[0]
         cursor = min(last + 1, before) if before is not None else last + 1
         q = learn.execute(
@@ -259,7 +279,7 @@ def page(root, league, params):
                 tally["below_band"] += 1
             else:
                 try:
-                    result = _valid(_row(r, main, inputs, shown, with_pmf == "1"))
+                    result = _valid(_row(r, main, inputs, shown, with_pmf == "1", cache))
                     cost = len(json.dumps(result, allow_nan=False)) + 2
                     if cost > 100000:
                         result = dict(r, reason="over_budget")
@@ -289,6 +309,7 @@ def page(root, league, params):
             counts=dict(tally),
             rows=rows,
             next_before=cursor or None,
+            **({"recovery":report} if report else {}),
         )
 
 

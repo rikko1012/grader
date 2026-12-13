@@ -1052,6 +1052,36 @@ def _closings_counters(lc):
     return {lg: {k: r.get(k) for k in LC_KEYS if k in r} for lg, r in lc.items() if isinstance(r, dict)}
 
 
+def _price_evidence(deadline, scored):
+    """Low-priority recovery after both scorecards, only from unused time in this pass.
+
+    Never add a competing slot, extend the settle-post budget, open a data source
+    on a member read or fail a settlement because a comparison is unavailable.
+    """
+    if not deadline or os.environ.get("SPORTS_FORECAST", "").lower().strip() not in {"1", "on", "true", "yes"}:
+        return None
+    try:
+        from . import paired_cache, scheduler
+        if not paired_cache.enabled() or not scheduler.standard():
+            return None
+        if not isinstance(scored, dict) or any(scored.get(k) for k in ("error", "partial", "interrupted")):
+            return {"state": "waiting_for_scorecard"}
+        shadow = scored.get("shadow") or {}
+        if any(shadow.get(k) for k in ("error", "partial", "interrupted")):
+            return {"state": "waiting_for_shadow"}
+        # Leave 86 MB for the streaming decoder. The local 5k-part read peaked at 30 MB.
+        cap = float(os.getenv("SPORTS_JOB_SETTLE_POST_CAP_MB") or 270)
+        used = rss_mb()
+        if not used or used + 86 > min(270, cap):
+            return {"state": "memory_reserve"}
+        left = min(18., deadline - time.time() - 5.)
+        if left < 2.:
+            return {"state": "no_spare_time"}
+        return paired_cache.run(config.DATA_DIR, budget=left)
+    except Exception as exc:                        # noqa: BLE001 - research is never a settlement dependency
+        return {"state": "error", "type": type(exc).__name__}
+
+
 def _post_settle(leagues, con, stage_s, t0, stages_name, budget_s=None, ledger=True, stages_extra=None):
     """The bookkeeping after settling: the model + shadow scorecards, then (ledger=True) the results ledger per league.
     Never breaks settlement. The stages file is written after each stage, so a killed run still says how far it got.
@@ -1074,6 +1104,10 @@ def _post_settle(leagues, con, stage_s, t0, stages_name, budget_s=None, ledger=T
                 **({"line_closings_s": lu_s} if lu_s is not None else {}),
                 **({"line_closings": _closings_counters(out.get("line_closings"))} if lu_s is not None else {})}
     if not ledger:
+        recovered = _price_evidence(deadline, out["model_learning"])
+        if recovered is not None:
+            counters["paired_prices"] = out["paired_prices"] = recovered
+            stage_s.append(["paired_prices", round(time.time() - t0, 1)])
         _write_stages(stages_name, stage_s, extra=counters)
         return out
     _write_stages(stages_name, stage_s, finished=False, extra=counters)
@@ -1101,7 +1135,7 @@ def _write_ledgers(leagues, con, stage_s=None, t0=None, stages_name=None):
 
 def cmd_settle_post(a, con):
     """python -m sports.worker settle-post nba nfl: the model / shadow scorecards from the settlements already stored
-    (the scheduler starts it after each settle run). Writes only learning.db and shadow.db; never a settlement. The
+    (the scheduler starts it after each settle run). Also maintains the optional derived price index in spare time. Never writes a settlement. The
     results ledger is its own job since 2026-11-20 (`results-ledger`)."""
     flags.require("SPORTS_INGEST")
     leagues = a.leagues or ["nba", "nfl"]
