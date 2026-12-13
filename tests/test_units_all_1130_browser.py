@@ -1,6 +1,6 @@
 """ua-1 in the page members see (v3 hub, real Handler, fixture data only) and the flag toggle on the shared, gzip'd bodies.
 
-Default on: NBA Reed Lean (B) shows Stake 0.5U, NBA Karl Anders (a side with no letter yet) reads Lean Under with Stake 0.5U on the
+Legacy mode on: NBA Reed Lean (B) shows Stake 0.5U, NBA Karl Anders (a side with no letter yet) reads Lean Under with Stake 0.5U on the
 board row and in the card's big Stake cell, LoL Harky (A-) shows Stake 1.5U, and no hub row with a Grader side reads 0U.
 SCOUT_UNITS_ALL=0 brings the old stakes back on the very next request (the flag joins the cache keys; the gzip copy follows the body).
 Every player, team, line and number is a LABELLED TEST FIXTURE."""
@@ -39,7 +39,7 @@ def _row(p, name):
 
 
 def test_v3_hub_rows_and_card_show_the_ua1_stakes(browser, env, monkeypatch):
-    monkeypatch.delenv("SCOUT_UNITS_ALL", raising=False)
+    monkeypatch.setenv("SCOUT_UNITS_ALL", "1")
     c, p = v3_page(browser, env, monkeypatch, "board", DESK, "light")
     try:
         for name in ("Reed Lean", "Karl Anders"):          # the v3 stake chip is painted after the hub draws the row
@@ -64,8 +64,25 @@ def test_v3_hub_rows_and_card_show_the_ua1_stakes(browser, env, monkeypatch):
         c.close()
 
 
-def test_v3_lol_row_shows_the_grade_stake(browser, env, monkeypatch):
+def test_default_board_and_card_respect_a_model_zero(browser, env, monkeypatch):
     monkeypatch.delenv("SCOUT_UNITS_ALL", raising=False)
+    c, p = v3_page(browser, env, monkeypatch, "board", DESK, "light")
+    try:
+        for name in ("Reed Lean", "Karl Anders"):
+            row = _row(p, name)
+            row.get_by_text("Stake", exact=False).first.wait_for(timeout=20000)
+            assert ZERO.search(row.inner_text()), row.inner_text()
+        row.locator(".h-c-player, .h-c-market").first.click()
+        cell = p.locator("#hub-detail .v3p-sk").first
+        cell.wait_for(timeout=20000)
+        assert ZERO.search(cell.inner_text()), cell.inner_text()
+        assert not p.errors, p.errors
+    finally:
+        c.close()
+
+
+def test_v3_lol_row_shows_the_grade_stake(browser, env, monkeypatch):
+    monkeypatch.setenv("SCOUT_UNITS_ALL", "1")
     c, p = v3_page(browser, env, monkeypatch, "lol", DESK, "dark")
     try:
         p.wait_for_function("[...document.querySelectorAll('#hub-rows tr[data-record]')].some(r => /Harky/.test(r.innerText) && /Stake/.test(r.innerText))", timeout=30000)
@@ -93,18 +110,18 @@ def _units(doc):
 
 @pytest.mark.parametrize("path", ["/api/upgrade/board?sport=cs2", "/api/upgrade/board?sport=nba", "/api/upgrade/board?sport=lol"])
 def test_flag_toggle_reaches_the_shared_gzip_bodies(env, monkeypatch, path):
-    monkeypatch.delenv("SCOUT_UNITS_ALL", raising=False)
+    monkeypatch.setenv("SCOUT_UNITS_ALL", "1")
     on = _get(env, path)
     assert any("units_model" in x["scout"] for x in on["records"])
     monkeypatch.setenv("SCOUT_UNITS_ALL", "0")
     off = _get(env, path)
     assert not any("units_model" in x["scout"] for x in off["records"]) and _units(on) != _units(off)
-    monkeypatch.delenv("SCOUT_UNITS_ALL", raising=False)
+    monkeypatch.setenv("SCOUT_UNITS_ALL", "1")
     assert _units(_get(env, path)) == _units(on)
 
 
 def test_flag_toggle_reaches_the_lol_member_board(env, monkeypatch):
-    monkeypatch.delenv("SCOUT_UNITS_ALL", raising=False)
+    monkeypatch.setenv("SCOUT_UNITS_ALL", "1")
     on = _get(env, "/api/lol/board")
     monkeypatch.setenv("SCOUT_UNITS_ALL", "0")
     off = _get(env, "/api/lol/board")

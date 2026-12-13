@@ -22,6 +22,7 @@ GRADER_KEYS = ("side", "p_side", "p_over", "p_under", "p_push", "grade", "read_r
 def defaults(monkeypatch):
     for k in ("SCOUT_SIDE_FACTS", "SCOUT_ONESIDED_STAKE_RULE", "SCOUT_UNITS_ALL"):
         monkeypatch.delenv(k, raising=False)
+    monkeypatch.setenv("SCOUT_UNITS_ALL","1")  # Exercise the legacy floor against the stronger holds.
     return monkeypatch
 
 

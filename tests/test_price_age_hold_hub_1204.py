@@ -13,7 +13,7 @@ def _rec(x, p="fanduel", lg="nfl"):
 
 
 def test_price_age_hold_reaches_the_hub_with_no_letter_or_stake(monkeypatch):
-    monkeypatch.delenv("SCOUT_UNITS_ALL", raising=False)
+    monkeypatch.setenv("SCOUT_UNITS_ALL","1")  # Legacy floor must never override a hold.
     rec, x = _rec({"b": "price_old", "t": TEXT, "v": "po-1204"})
     s = rec["scout"]
     assert s["side"] is None and s["grade"] is None and s["p_side"] is None and s["units"] is None and x["lean"] is None
@@ -24,7 +24,7 @@ def test_price_age_hold_reaches_the_hub_with_no_letter_or_stake(monkeypatch):
 
 
 def test_same_quote_unheld_keeps_its_letter_and_stake(monkeypatch):
-    monkeypatch.delenv("SCOUT_UNITS_ALL", raising=False)
+    monkeypatch.setenv("SCOUT_UNITS_ALL","1")  # Legacy floor must never override a hold.
     rec, x = _rec({"v": "cf-2", "ln": "under", "gr": "A", "gp": "sports-gp-1"})
     assert rec["scout"]["grade"] == "A" and rec["scout"]["units"] == 1.0 and x["lean"] == "under"
 
@@ -45,7 +45,7 @@ SIGNAL_A = {"v": "cf-2", "ln": "under", "gr": "A", "gp": "sports-gp-1"}
 
 
 def test_price_age_hold_prints_no_chance_on_the_record_or_the_index(monkeypatch):
-    monkeypatch.delenv("SCOUT_UNITS_ALL", raising=False)
+    monkeypatch.setenv("SCOUT_UNITS_ALL","1")  # Legacy floor must never override a hold.
     rec, x = _rec({"b": "price_old", "t": TEXT, "v": "po-1204"})
     s = rec["scout"]
     assert s["p_over"] is None and s["p_under"] is None and s["p_push"] is None and s["p_side"] is None
@@ -136,7 +136,7 @@ class Feed:
 @pytest.fixture
 def feed(monkeypatch):
     ws.reset()
-    monkeypatch.delenv("SCOUT_UNITS_ALL", raising=False)
+    monkeypatch.setenv("SCOUT_UNITS_ALL","1")  # Legacy floor must never override a hold.
     f = Feed()
     monkeypatch.setattr(ws, "call", f)
     monkeypatch.setattr(ws, "price_max_age_s", lambda: 3.0)     # a 3 s limit so the test can cross it
@@ -270,7 +270,7 @@ def test_price_old_line_rung_is_dropped_on_sibling_pickem_cards(monkeypatch, cw_
     sibling PP / UD card never prints the held line's chance as a ladder rung - with the cw-1204b reader off
     (SCOUT_CW_ALL_HELD=0) and with cw-1204 off (SCOUT_CHANCE_WITHHOLD=0) too: the price_old withholding is main's po-1204
     rule, never a printed %."""
-    monkeypatch.delenv("SCOUT_UNITS_ALL", raising=False)
+    monkeypatch.setenv("SCOUT_UNITS_ALL","1")  # Legacy floor must never override a hold.
     monkeypatch.setenv("SCOUT_CW_ALL_HELD", cw_all)
     monkeypatch.setenv("SCOUT_CHANCE_WITHHOLD", cw)
     rec, fd, doc = _sibling_card(monkeypatch, opened)

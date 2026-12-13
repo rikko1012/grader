@@ -1,5 +1,5 @@
 """dfs-2 (owner 2026-12-09, "I need more DFS boards"): Splash and EPICK as their own pick'em board tabs, graded by dfs-1's rules
-(same line = the PrizePicks / Underdog row's side, chance, letter and stake; CS2 at another line = the CS2 re-read; other sports at
+(same line = the PrizePicks / Underdog row's side, chance and letter only (0U on a separate entry); CS2 at another line = the CS2 re-read; other sports at
 another line ungraded; a side the platform does not list = no letter) plus the 65% hold: Grader's side priced by the platform
 itself above 65% (Splash: its published probability; EPICK: 1 / its exchange price after the fee) gets cap-3's hold - no side, letter or stake.
 Each platform needs SCOUT_BOOK_<KEY> AND SCOUT_DFS_<KEY>; either off = the platform does not exist (base branch bytes). The rows
@@ -389,7 +389,7 @@ def test_same_line_copies_the_pickem_row_and_the_65_percent_hold(monkeypatch):
     base = board_rec("Trae Young", "WAS", "2026-12-10T10:00:00+00:00", 16.5, grade="B+", units=1.0, p=0.66)
     r = _row(base, "splash", 16.5, side(0.65), side(0.35))                      # exactly 65%: graded
     s = r["scout"]
-    assert (s["side"], s["p_side"], s["grade"], s["units"]) == ("over", 0.66, "B+", 1.0) and r["extra"]["graded"] == dp.VERSION
+    assert (s["side"], s["p_side"], s["grade"], s["units"]) == ("over", 0.66, "B+", 0.0) and r["extra"]["graded"] == dp.VERSION
     assert not s.get("hold") and r["offer"]["slip"] is False
     r = _row(base, "splash", 16.5, side(0.651), side(0.349))                    # just above: cap-3's hold
     s = r["scout"]
@@ -397,7 +397,7 @@ def test_same_line_copies_the_pickem_row_and_the_65_percent_hold(monkeypatch):
     assert s["hold"] == {"label": wb.CAP_HOLD_LABEL, "reason": wb.CAP_TEXT} and "units_model" not in s
     # the side Grader does NOT pick is over the cap: nothing held
     r = _row(base, "splash", 16.5, side(0.30), side(0.70))
-    assert r["scout"]["grade"] == "B+" and r["scout"]["units"] == 1.0
+    assert r["scout"]["grade"] == "B+" and r["scout"]["units"] == 0.0
     # EPICK: 1 / its decimal price; 1.4444 = 69% on Grader's side -> held; 1.60 = 62.5% -> graded
     assert _row(base, "epick", 16.5, side(1.4444), side(1.4444))["scout"]["grade"] is None
     assert _row(base, "epick", 16.5, side(1.60), side(2.5))["scout"]["grade"] == "B+"
@@ -434,7 +434,7 @@ def test_one_price_hold_for_every_platform_sleeper_and_dabble_as_the_base_branch
     sl = _row(base, "sleeper", 16.5, {"offered": True, "payout": 1.35, "price": None}, {"offered": True, "payout": 2.53, "price": None})
     db = _row(base, "dabble", 16.5, {"offered": True, "payout": None, "price": 1.60}, {"offered": True, "payout": None, "price": 2.5})
     assert sl["scout"]["grade"] is None and sl["scout"]["hold"] == {"label": wb.CAP_HOLD_LABEL, "reason": wb.CAP_TEXT}
-    assert db["scout"]["grade"] == "A" and db["scout"]["units"] == 1.0
+    assert db["scout"]["grade"] == "A" and db["scout"]["units"] == 0.0
     assert abs(dp.own_implied("sleeper", sl, "over") - 1 / 1.35) < 1e-9 and abs(dp.own_implied("dabble", db, "over") - 0.625) < 1e-9
     sp = {"offer": {"over": side(0.61), "under": side(0.39)}}
     ep = {"offer": {"over": side(1.6), "under": side(2.5)}}
@@ -464,7 +464,7 @@ def test_epick_hold_reads_the_price_after_the_fee(monkeypatch, sides_rule):
         assert s["hold"] == {"label": wb.CAP_HOLD_LABEL, "reason": wb.CAP_TEXT}, name
     assert by[("Jalen Brunson", "pr", 29.5)]["over"]["price"] == 1.5181 and by[("Jonathan Taylor", "rec_yds", 14.5)]["over"]["price"] == 1.5128
     s = row("Karl-Anthony Towns", "points", 19.5)["scout"]                       # 1 / 1.6993 = 58.8%: graded
-    assert (s["side"], s["grade"], s["units"]) == ("over", "B", 1.0) and not s.get("hold")
+    assert (s["side"], s["grade"], s["units"]) == ("over", "B", 0.0) and not s.get("hold")
     # Splash: a side with no number still keeps its letter (unchanged); EPICK: listed with no after-fee price = held
     assert dp.price_held("splash", {"offer": {"over": {"offered": True, "payout": None, "price": None}}, "scout": {"side": "over"}}) is False
     assert dp.price_held("epick", {"offer": {"over": {"offered": True, "payout": None, "price": None}}, "scout": {"side": "over"}}) is True
@@ -541,7 +541,7 @@ def test_flags_off_is_the_base_branch_and_flags_on_leave_prizepicks_underdog_unc
         assert st == 200 and doc["platforms"][pid]["graded"] is True and doc["platforms"][pid]["short"] in ("SP", "EP")
         v = doc["records"][0]
         assert v["offer"]["slip"] is False and v["extra"]["graded"] == dp.VERSION
-        assert (v["scout"]["side"], v["scout"]["grade"], v["scout"]["units"]) == (ud["side"], ud["grade"], ud["units"])
+        assert (v["scout"]["side"], v["scout"]["grade"], v["scout"]["units"]) == (ud["side"], ud["grade"], 0.0)
         # Splash publishes a chance per side (shown 52.0%), EPICK a price (shown 1.90): the hub formats by price_chance
         assert v["extra"]["price_chance"] is (pid == "splash") and doc["platforms"][pid]["price_chance"] is (pid == "splash")
     assert '"splash"' not in on["edge"] and '"epick"' not in on["edge"]          # ("prizepicks" contains 'epick')

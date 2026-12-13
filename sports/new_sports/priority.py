@@ -28,7 +28,7 @@ def targets(body,sport,team_id,cutoff):
         if not isinstance(body.get('dates'),list):raise ValueError('MLB schedule missing')
         for d in body['dates']:
             for e in d.get('games',[]):
-                if e.get('status',{}).get('abstractGameState')!='Final':continue
+                if not collect.mlb_completed(e):continue
                 if str(team_id) not in {str((e.get('teams',{}).get(k) or {}).get('team',{}).get('id')) for k in ('home','away')}:continue
                 if identity.instant(e['gameDate']).date()<cutoff:continue
                 out.append((f'https://statsapi.mlb.com/api/v1/game/{e["gamePk"]}/boxscore',e))

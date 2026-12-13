@@ -103,7 +103,7 @@ def test_flag_on_page_is_built_once_per_page_object(monkeypatch):
 
 # ---------------------------------------------------------------------------------------------------- the rule on real board records
 
-def rec(sport="nba", p=0.61, grade="B", units=0.5, units_model=0, book="prizepicks", lt="standard", side="over", start=None, **sc):
+def rec(sport="nba", p=0.61, grade="B", units=0.5, units_model=.5, book="prizepicks", lt="standard", side="over", start=None, **sc):
     start = start or iso(datetime.now(timezone.utc) + timedelta(hours=1))
     s = {"side": side, "p_side": p, "p_over": p if side == "over" else 1 - p, "p_under": p if side == "under" else 1 - p, "grade": grade, "units": units,
          "units_model": units_model, "hold": None, "projection": 3.4, "read_rev": "r-1", "validation": {"kind": "live" if sport == "cs2" else "research"}}
@@ -128,10 +128,10 @@ def test_exclusion_reasons(change, why):
     assert potd.exclusion("nba", r, datetime.now(timezone.utc), day_of(r)) == why
 
 
-def test_sports_stake_is_the_shown_letter_stake_cs2_is_the_model_stake():
+def test_all_sports_require_model_allocation():
     now = datetime.now(timezone.utc)
     r = rec(units=0.5, units_model=0)                       # NBA / NFL / soccer: the model stake is 0 by construction
-    assert potd.exclusion("nba", r, now, day_of(r)) is None
+    assert potd.exclusion("nba", r, now, day_of(r)) == "stake"
     c = rec(sport="cs2", grade="B", units=0.5, units_model=0.0)
     assert potd.exclusion("cs2", c, now, day_of(c)) == "stake"     # the ua-1 floor never makes a CS2 POTD (posts.py rule)
     c = rec(sport="cs2", grade="B", units=0.5, units_model=0.5)

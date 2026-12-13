@@ -222,6 +222,85 @@ BOOK_PLAYER_ALIASES = {
 }
 
 
+# Exact fixture labels present on the 2026-12-13 board. ESPN 401884702
+# (18:30 UTC) and 401880096 (14:00 UTC). Both club IDs, the opponent,
+# the unique kickoff and a player on the offered team are still required.
+_CLUB_1213 = {
+    'soccer:team:espn:131': 'Bayer 04',
+    'soccer:team:espn:314': 'Lincoln',
+    'soccer:team:espn:381': 'Norwich',
+}
+
+# An ID translation is scoped to the book, spelling, league AND club. The
+# ESPN roster must independently contain this exact ID and display name.
+# See docs/soccer_link_check_1213.md for sources, collisions and rollback.
+_PLAYER_1213 = {
+    'soccer:prizepicks:274749':
+        ('Rob Street', 'eng.2', 'soccer:team:espn:314', 'soccer:player:espn:312940', 'Robert Street'),
+    'soccer:prizepicks:355736':
+        ('Francesco Pio Esposito', 'ita.1', 'soccer:team:espn:110', 'soccer:player:espn:362674', 'Pio Esposito'),
+    'soccer:underdog:049e5347-94b4-4565-a153-ca0346f0e0c2':
+        ('Martin Odegaard', 'eng.1', 'soccer:team:espn:359', 'soccer:player:espn:203669', 'Martin \xd8degaard'),
+    'soccer:underdog:04a5cb7d-2d54-450e-8f9c-a2478bb68e56':
+        ('Abner Vinicius', 'fra.1', 'soccer:team:espn:167', 'soccer:player:espn:285088', 'Abner'),
+    'soccer:underdog:0d5153df-29c2-4938-bf4a-661f0ab5809b':
+        ('Nico Williams Arthuer', 'esp.1', 'soccer:team:espn:93', 'soccer:player:espn:312146', 'Nico Williams'),
+    'soccer:underdog:3da316e8-ea6b-4939-a170-b6fe7dd3d938':
+        ('Christian Michel Kofane', 'ger.1', 'soccer:team:espn:131', 'soccer:player:espn:398709', 'Christian Kofane'),
+    'soccer:underdog:4bd900b0-425b-40e1-b0f8-4a1d618c8489':
+        ('Alex Grimaldo', 'esp.1', 'soccer:team:espn:1068', 'soccer:player:espn:166396', 'Alejandro Grimaldo'),
+    'soccer:underdog:4da6bcaf-fedb-4d9e-b913-7d6e0e9839d9':
+        ('Lautaro Javier Martinez', 'ita.1', 'soccer:team:espn:110', 'soccer:player:espn:219713', 'Lautaro Mart\xednez'),
+    'soccer:underdog:5f75a2c0-abb2-401a-9be7-7097b9e2fdf6':
+        ('Romano Floriani Mussolini', 'ita.1', 'soccer:team:espn:112', 'soccer:player:espn:330041', 'Romano Floriani'),
+    'soccer:underdog:64aa40c1-eaee-42ef-9425-325030d1990e':
+        ('Maxima Adeagan Goffi', 'fra.1', 'soccer:team:espn:166', 'soccer:player:espn:408359', 'Maxima Goffi'),
+    'soccer:underdog:76cafed1-e52d-41e7-8981-ced73297f14e':
+        ('Pierre-Emile Hojbjerg', 'fra.1', 'soccer:team:espn:176', 'soccer:player:espn:159543', 'Pierre-Emile H\xf8jbjerg'),
+    'soccer:underdog:79dfce5b-eb7c-42fc-8b30-3d36eabba140':
+        ('Afonso Bastardo Moreira', 'ger.1', 'soccer:team:espn:131', 'soccer:player:espn:361258', 'Afonso Moreira'),
+    'soccer:underdog:8e21c429-882e-44cd-bd74-c9e1e38b27b6':
+        ('Javier Hernandez', 'esp.1', 'soccer:team:espn:88', 'soccer:player:espn:367946', 'Javi Hernandez'),
+    'soccer:underdog:8e4d0baa-b34c-4076-87d2-2dc4e2a38f30':
+        ('Rasmus Hojlund', 'ita.1', 'soccer:team:espn:114', 'soccer:player:espn:309273', 'Rasmus H\xf8jlund'),
+    'soccer:underdog:94519324-de84-4c2b-a1f3-b52234fd33c0':
+        ('Nordi Mukiele Mulere', 'eng.1', 'soccer:team:espn:366', 'soccer:player:espn:214188', 'Nordi Mukiele'),
+    'soccer:underdog:a865e565-fa2f-4b23-a441-e274b6b2fdfd':
+        ('Andres Garcia Robledo', 'esp.1', 'soccer:team:espn:2922', 'soccer:player:espn:356080', 'Andr\xe9s Garc\xeda'),
+    'soccer:underdog:adedadc8-35cc-401f-8cfa-d4e09006f317':
+        ('Hamed Junior Traore', 'ita.1', 'soccer:team:espn:3263', 'soccer:player:espn:257058', 'Hamed Traor\xe9'),
+    'soccer:underdog:d6f4f334-fdfc-41a9-9b08-482df30f031c':
+        ('Dany Mota Carvalho', 'ita.1', 'soccer:team:espn:4007', 'soccer:player:espn:235453', 'Dany Mota'),
+    'soccer:underdog:e8e4a31d-9e59-4e34-b6aa-74fae2ff3ca7':
+        ('Jordy Makengo Basambundu', 'ger.1', 'soccer:team:espn:126', 'soccer:player:espn:367558', 'Jordy Makengo'),
+    'soccer:underdog:eb7b32db-95fb-4f01-96b7-9562fb49b84c':
+        ('Ngalayel Mukau', 'fra.1', 'soccer:team:espn:166', 'soccer:player:espn:345988', "Ngal'ayel Mukau"),
+}
+
+
+def verified_roster_links():
+    return os.environ.get('SOCCER_VERIFIED_LINKS_1213', '1') == '1'
+
+
+def _player_1213(offer, match, team, players):
+    if not verified_roster_links() or offer.get('sport') != 'soccer':
+        return None
+    provider = str(offer.get('player_id') or '')
+    checked = _PLAYER_1213.get(provider)
+    if not checked or provider.split(':')[1] != offer.get('platform'):
+        return None
+    label, comp, club, pid, name = checked
+    if (match['competition'] != comp or normalized(offer['player']) != normalized(label)
+            or team != club or parse_utc(match['start']) != parse_utc(offer['start'])):
+        return None
+    # Fail on a duplicated athlete or a conflicting transfer. Never select a
+    # member of the opponent even if the book assigned the wrong club.
+    hits = [p for p in players if p.get('id') == pid]
+    if len(hits) != 1 or hits[0].get('team_id') != club or normalized(hits[0].get('name')) != normalized(name):
+        return None
+    return hits[0]
+
+
 def player_names(p):
     """The source's display name (and 365Scores' own long name) plus the checked book labels of that player.
     close-1120: a hyphenated source name also counts written without its hyphens ('Soon-Woo Kwon' = 'Soonwoo Kwon',
@@ -233,7 +312,9 @@ def player_names(p):
 
 def participant_names(p):
     """ESPN's name / abbreviation / short name plus the checked book labels of that team."""
-    return ({normalized(p.get(k)) for k in ('name', 'abbreviation', 'short_name')} |
+    club = _CLUB_1213.get(p.get('id'))
+    extra = {normalized(club)} if club and verified_roster_links() else set()
+    return (extra | {normalized(p.get(k)) for k in ('name', 'abbreviation', 'short_name')} |
             {normalized(x) for x in BOOK_TEAM_ALIASES.get(p.get('id'), ())}) - {''}
 
 
@@ -337,10 +418,20 @@ def resolve(offer, matches, links=None):
             owners = [p['id'] for p, names in zip(participants, aliases) if own & names]
             candidates = [p for p in match.get('players', []) if p['team_id'] in owners
                           and normalized(offer['player']) in player_names(p)]
+            if len(owners) != 1:
+                continue
+            alias = _player_1213(offer, match, owners[0], match.get('players', []))
+            if alias and alias not in candidates:
+                candidates.append(alias)
             player = candidates[0] if len(candidates) == 1 else None
             if not candidates and links and len(owners) == 1:
                 from .expansion_squads import lookup
                 player = lookup(links, competition, owners[0], offer['player'])
+            # Never let an old squad lookup transfer an opponent's current
+            # roster identity back to the club printed by the platform.
+            if player and any(p.get('team_id') != owners[0] and p.get('id') == player['id']
+                              for p in match.get('players', [])):
+                continue
         if player:
             answer[(match['event_id'], player['id'])] = {'competition': competition,
                 'event_id': match['event_id'], 'player_id': player['id']}
@@ -392,9 +483,13 @@ def offered_team_slate(catalogs, directory, with_tabs=False):
         for match in list(matches.values()):
             if match.get('status') not in ('scheduled', 'in_progress') or not match.get('start'):
                 continue
+            seen_teams = set()
             for offer in nearby_offers(match['start']):
                 for team in soccer_teams(offer, match):
                     key = f"{match['competition']}:{team['id']}"
+                    if key in seen_teams:
+                        continue
+                    seen_teams.add(key)
                     teams.setdefault(key, {'competition':match['competition'], 'team':team['id'], 'matches':[]})['matches'].append(match)
     return teams
 

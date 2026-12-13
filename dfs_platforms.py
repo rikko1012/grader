@@ -8,7 +8,7 @@ never calls grade(), so the book board and its card are byte-identical to main.
 On, the platform's rows on its board tab (the hub's SL / DB button beside PP / UD, workspace_books.build) carry a grade made by
 the SAME live model and letter / stake rules as the PrizePicks / Underdog row of that player, stat and maps - nothing new:
 
-  same line     the board row's own saved read: side, chance, letter AND stake (the pick is identical; one stake per line).
+  same line     share the model read only. Another app needs its own allocation and verified entry terms.
   other line    CS2 only: the chance at THIS line from the same saved distribution (line_chance.cs2_at, the kills cap and push
                 rule included), the letter from the live CS2 scale on that chance (grader.grade_from_p, gd-1: B- 55% ...
                 A+ 80%, under 55% a Lean), the stake from ua-1's letter table cut by the board row's own stake cap
@@ -115,12 +115,17 @@ def grade(r, base, same, sport, board_row=None):
             s["units_model"] = 0.0                         # the model's own stake at this line was not computed
             s["units"] = units_all.shown(0.0, letter, units_all.ESPORTS, cap)
         else:
-            from grader import units_for_p
-            s["units"] = units_for_p(s["p_side"], cap) if letter else 0.0
+            s["units"] = 0.0
         s["stake_reason"] = None
         s["validation"] = {"kind": "live"}
     else:
         return r                                           # nothing to grade at this line: the row stays as it was
+    if not units_all.enabled():
+        # No allocation on this platform. Its terms are never implied by matching another app's line.
+        if s.get("side"):
+            s.update(units=0.0, stake_reason="0U. No allocation for this entry.")
+        if "units_model" in s:
+            s["units_model"] = 0.0
     _offered_side(r)
     return r
 

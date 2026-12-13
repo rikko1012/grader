@@ -31,7 +31,7 @@ PLAIN_A = {"v": "cf-2", "ln": "under", "pl": 0.7, "gr": "A", "gp": "sports-gp-1"
 
 
 def test_marked_quote_is_a_lean_with_no_stake(monkeypatch):
-    monkeypatch.delenv("SCOUT_UNITS_ALL", raising=False)
+    monkeypatch.setenv("SCOUT_UNITS_ALL","1")  # Legacy floor must never override a hold.
     rec, x = _rec(MARKED, FB)
     s = rec["scout"]
     assert s["side"] == "under" and s["p_side"] == 0.7 and s["projection"] == 60.6      # side, chance, projection kept
@@ -54,7 +54,7 @@ def test_marked_quote_with_units_all_off_has_zero_stake(monkeypatch):
 
 
 def test_marked_quote_is_never_a_slip_leg(monkeypatch):
-    monkeypatch.delenv("SCOUT_UNITS_ALL", raising=False)
+    monkeypatch.setenv("SCOUT_UNITS_ALL","1")  # Legacy floor must never override a hold.
     now = datetime(2026, 12, 3, 12, 0, tzinfo=timezone.utc)
     marked, _ = _rec(MARKED, FB)
     plain, _ = _rec(PLAIN_A)
@@ -66,7 +66,7 @@ def test_card_gives_no_chance_band_for_a_cf1_lean(monkeypatch):
     """Review 2026-12-03: the card's "Behind the grade" said 'Why this letter: chance below 53.45%' beside a 70% chance
     for a cf-1 Lean (its chance is not why it is a Lean). It now names no band for it; an ordinary Lean keeps its band."""
     import card_grade_inputs as gi
-    monkeypatch.delenv("SCOUT_UNITS_ALL", raising=False)
+    monkeypatch.setenv("SCOUT_UNITS_ALL","1")  # Legacy floor must never override a hold.
     rec, x = _rec(MARKED, FB)
     assert x["cr"] == "cf-1"
     g = gi.sports(x, rec, {}, "nfl")

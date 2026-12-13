@@ -188,7 +188,7 @@ def _table(monkeypatch, **env):
             monkeypatch.delenv(k, raising=False)
         else:
             monkeypatch.setenv(k, v)
-    for k in ("SPORTS_JOB_UI_SNAPSHOTS_NBA_TIMEOUT_S", "SPORTS_JOB_INGEST_NBA_CAP_MB", "SPORTS_JOB_SETTLE_TIMEOUT_S"):
+    for k in ("SPORTS_JOB_UI_SNAPSHOTS_NBA_TIMEOUT_S", "SPORTS_JOB_UI_SNAPSHOTS_NFL_TIMEOUT_S", "SPORTS_JOB_INGEST_NBA_CAP_MB", "SPORTS_JOB_SETTLE_TIMEOUT_S"):
         if k not in env:
             monkeypatch.delenv(k, raising=False)
     return scheduler.default_jobs()
@@ -196,7 +196,7 @@ def _table(monkeypatch, **env):
 
 def test_flag_on_table(monkeypatch):
     J = _table(monkeypatch, SPORTS_SCHED_LAUNCH_1210="")                    # unset = on
-    assert J["ui-snapshots-nba"]["timeout_s"] == 600 and J["ui-snapshots-nfl"]["timeout_s"] == 420
+    assert J["ui-snapshots-nba"]["timeout_s"] == 600 and J["ui-snapshots-nfl"]["timeout_s"] == 600
     for lg in ("nba", "nfl"):
         c = J[f"ingest-{lg}"]
         assert c["cls"] == scheduler.HEAVY and c["slotless"] and c["cap_mb"] == 320
@@ -207,8 +207,15 @@ def test_flag_on_table(monkeypatch):
     assert "urgent_after_s" not in J["prebuilt"]
 
 
+def test_new_nfl_limit_still_obeys_an_explicit_override(monkeypatch):
+    j = _table(monkeypatch, SPORTS_SCHED_LAUNCH_1210="", SPORTS_JOB_UI_SNAPSHOTS_NFL_TIMEOUT_S="498")
+    assert j["ui-snapshots-nfl"]["timeout_s"] == 498
+    assert j["ui-snapshots-nba"]["timeout_s"] == 600
+
+
 def test_flag_off_table_and_starter_unchanged(monkeypatch):
     J = _table(monkeypatch, SPORTS_SCHED_LAUNCH_1210="0")
+    assert J["ui-snapshots-nfl"]["timeout_s"] == 420
     assert J["ui-snapshots-nba"]["timeout_s"] == 420 and J["ingest-nba"]["cap_mb"] == 540
     assert not J["ingest-nba"].get("slotless") and J["archive-verify"]["locks"] == ("canonical", "archive")
     S = _table(monkeypatch, SPORTS_SCHED_LAUNCH_1210="1", SPORTS_MEMORY_MB="512", SPORTS_CHILD_BUDGET_MB="")

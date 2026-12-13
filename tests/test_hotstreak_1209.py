@@ -1,5 +1,5 @@
 """hs-1 (owner 2026-12-09, "Turn on all these we are partnered with all DFS & sports books"): HotStreak as its own graded pick'em
-board tab, exactly like Splash / EPICK (dfs-2): same line = the PrizePicks / Underdog row's side, chance, letter and stake; CS2 at
+board tab, exactly like Splash / EPICK (dfs-2): same line = the PrizePicks / Underdog row's side, chance and letter only (0U on a separate entry); CS2 at
 another line = the CS2 re-read; other sports at another line ungraded; a side HotStreak does not list = no letter; Grader's side
 priced by HotStreak itself above 65% (its published probability p; its multiplier is 1 / p) gets cap-3's hold. Never on a slip,
 the +EV / arbitrage sheets, the market-edge column or the Ask tab's other lines. Both flags (SCOUT_BOOK_HOTSTREAK +
@@ -415,7 +415,7 @@ def _row(base, line_, over, under, sport="nba"):
 def test_same_line_copies_the_pickem_row_and_the_65_percent_hold_reads_its_probability():
     base = board_rec(line_=24.5, grade="B+", units=1.0, p=0.66)
     s = _row(base, 24.5, hs_side(0.65), hs_side(0.35))["scout"]                   # exactly 65% (1 / 1.5385x): graded
-    assert (s["side"], s["p_side"], s["grade"], s["units"]) == ("over", 0.66, "B+", 1.0) and not s.get("hold")
+    assert (s["side"], s["p_side"], s["grade"], s["units"]) == ("over", 0.66, "B+", 0.0) and not s.get("hold")
     r = _row(base, 24.5, hs_side(0.651), hs_side(0.349))                          # just above: cap-3's hold
     s = r["scout"]
     assert s["side"] is None and s["grade"] is None and s["units"] is None and s["hold"] == {"label": wb.CAP_HOLD_LABEL, "reason": wb.CAP_TEXT}
@@ -477,7 +477,7 @@ def test_the_board_tab_shows_the_rung_at_the_board_line_else_the_default_line(mo
     b = by["Jalen Brunson"]
     # Underdog first (_pick_base's order): its 23.5 is on the ladder -> that rung, Underdog's own read; 55% under = graded
     assert b["offer"]["line"] == 23.5 and b["extra"]["same_line_as"] == "Underdog"
-    assert (b["scout"]["side"], b["scout"]["grade"], b["scout"]["units"]) == ("under", "B", 1.0)
+    assert (b["scout"]["side"], b["scout"]["grade"], b["scout"]["units"]) == ("under", "B", 0.0)
     assert b["offer"]["over"]["payout"] == round(1 / 0.66, 4) and b["offer"]["under"]["payout"] == round(1 / 0.55, 4)
     m = by["Mikal Bridges"]                                                         # 12.5 not on its ladder: the default line
     assert m["offer"]["line"] == 24.5 and m["extra"]["same_line_as"] is None and m["scout"]["grade"] is None
@@ -533,7 +533,7 @@ def test_flags_off_is_the_base_branch_and_on_leaves_prizepicks_underdog_unchange
     assert st == 200 and doc["platforms"]["hotstreak"]["graded"] is True
     (v,) = doc["records"]
     assert v["offer"]["slip"] is False and v["extra"]["graded"] == dp.VERSION and v["extra"]["same_line_as"] == "Underdog"
-    assert (v["scout"]["side"], v["scout"]["grade"], v["scout"]["units"]) == (ud["scout"]["side"], ud["scout"]["grade"], ud["scout"]["units"])
+    assert (v["scout"]["side"], v["scout"]["grade"], v["scout"]["units"]) == (ud["scout"]["side"], ud["scout"]["grade"], 0.0)
     assert '"hotstreak"' not in got["edge"]
     rec_ = next(r for r in json.loads(workspace_api.snapshot(server)["body"])["records"] if r["player"]["name"] == "vargo")
     assert not any(x["platform"] == "hotstreak" for x in wb.prop_lines(server, "cs2", rec_))

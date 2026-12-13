@@ -1634,7 +1634,7 @@ def test_results_outage_for_one_sport_is_stated(octx, env):
 
 
 def test_held_rows_show_no_letter_and_lol_letters_show_0u(octx, env, monkeypatch):
-    monkeypatch.setenv("SCOUT_UNITS_ALL", "0")   # ua-1 rollback: this test pins the stakes as they were before ua-1 (flag-on twin: tests/test_units_all_1130.py)
+    monkeypatch.delenv("SCOUT_UNITS_ALL", raising=False)  # Current default.
     p = open_page(octx, env)
     all_days(p)
     held = p.locator('.row:has-text("Sam Field")').first.inner_text()
@@ -1643,9 +1643,9 @@ def test_held_rows_show_no_letter_and_lol_letters_show_0u(octx, env, monkeypatch
 
 
 def test_ua1_lol_letters_show_their_grade_stake_and_held_rows_none(octx, env, monkeypatch):
-    """ua-1 (owner 2026-11-30, default on): a LoL letter shows the grade's stake (Harky A- = 1.5U), never 0U; a held NBA / NFL row
+    """ua-1 (owner 2026-11-30, legacy opt-in): a LoL letter shows the grade's stake (Harky A- = 1.5U), never 0U; a held NBA / NFL row
     (no Grader side) still shows no letter and no stake."""
-    monkeypatch.delenv("SCOUT_UNITS_ALL", raising=False)
+    monkeypatch.setenv("SCOUT_UNITS_ALL", "1")
     p = open_page(octx, env)
     all_days(p)
     held = p.locator('.row:has-text("Sam Field")').first.inner_text()

@@ -225,6 +225,7 @@ def record_of(x, raw, values):
     """One display record from one member row. Chances, grade and the 0U stake are the member row's own.
     os-1 (owner 2026-11-06, as sports cap-2): a line the book offers on one side only (server.lol_one_sided_label) keeps its
     line, price and Goblin / Demon tag and reads "Over only" / "Under only": no Grader chance, side, letter, stake or slip."""
+    import units_all
     one = x.get("one_sided") if x.get("one_sided") in ONE_SIDED else None
     scope = x.get("scope")
     period, period_label, _ = PERIOD.get(scope, (_norm(scope) or "other", scope or "Other", ()))
@@ -250,7 +251,7 @@ def record_of(x, raw, values):
                        "projection": None, "range80": None, "grade": None, "units": None, "stake_reason": None, "hold": {"label": one, "reason": one_sided_reason(one)},
                        "model_version": None, "forecast_at": None, "validation": {"kind": "live", "label": one, "detail": one_sided_reason(one)}} if one else
                       {"side": side, "read_rev": read_rev(x), "p_side": p_side, "p_over": x.get("p_over"), "p_under": x.get("p_under"), "p_push": x.get("p_push"), "projection": x.get("projection"), "range80": x.get("range80"),
-                       "grade": grade, "units": x.get("units") if ("units_model" in x or x.get("units") is None) else 0.0,
+                       "grade": grade, "units": units_all.current_units(x) if ("units_model" in x or x.get("units") is None) else 0.0,
                        **({"units_model": x["units_model"]} if "units_model" in x else {}),
                        "stake_reason": x.get("stake_reason"), "hold": None, "model_version": x.get("model_version"), "forecast_at": x.get("forecast_at"), "validation": {"kind": "live"},
                        **({"letter_held": True} if x.get("letter_held") else {})}),

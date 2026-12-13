@@ -1,9 +1,15 @@
-"""ua-1: a stake on every prop that has a Grader side (owner 2026-11-30: "Just add units to all props" - "Every prop, Leans 0.5U").
+"""PG-02. Model allocation is binding. No letter-derived stake by default.
+
+The legacy display-only mode below is retained for reproducible comparisons
+and explicit rollback with SCOUT_UNITS_ALL=1. It never changes model outputs.
+All published stakes, including held or capped rows, use the original model
+amount with this mode off. Existing receipts are never regenerated.
 
 DISPLAY / STAKE LAYER ONLY, outside every frozen and model-hashed file. The grader, the verdict, the pick log, learning, closing
 lines and settlement are untouched: every logged forecast keeps the model's own stake, so evaluation by model version is
 unchanged and nothing historical is rewritten.
 
+Legacy opt-in behavior only:
   units        the stake a member sees: the model's own stake when it is above 0, else the letter's stake from the table below
                (capped by the stake caps that already apply to that pick - TAPE 0.5U, stand-in 1U, long break 1U, small sample
                1.5U, market 1.5U - and never under FLOOR).
@@ -15,11 +21,12 @@ unchanged and nothing historical is rewritten.
 Rows with no Grader side (no forecast, side not offered, one-sided lines, extra-book copies, holds, BO3.gg shadow, benched,
 outage with no saved grade) get no stake: there is no pick to stake.
 
-Rollback: SCOUT_UNITS_ALL=0 (read per call, no deploy) - every surface draws exactly what it drew before (no units_model key,
+Default: SCOUT_UNITS_ALL=0 (read per call, no deploy) - every surface draws exactly what it drew before (no units_model key,
 the old stakes). The flag joins the cache key of every body it changes (key()).
 
 Root module: workspace_* adapters and server.py use it; sports/ never imports it (import isolation) and root tests may import it.
 """
+import math
 import os
 import re
 import threading
@@ -36,8 +43,8 @@ _CAP_RE = re.compile(r"(?:max|capped) ([0-9.]+)U")
 
 
 def enabled():
-    """Default ON (owner 2026-11-30). SCOUT_UNITS_ALL=0 restores today's stakes everywhere."""
-    return os.environ.get("SCOUT_UNITS_ALL", "1").strip().lower() not in ("0", "false", "off", "no")
+    """Opt in to the historical display policy only. Missing or invalid values fail closed."""
+    return _opt_in("SCOUT_UNITS_ALL")
 
 
 def key():
@@ -157,12 +164,41 @@ def model_units(x):
     return x["units_model"] if "units_model" in x else x.get("units")
 
 
-def staked(x):
-    """True when the MODEL stakes this pick (units above 0 before the floor) - the selection test everywhere."""
-    try:
-        return float(model_units(x) or 0) > 0
-    except (TypeError, ValueError):
+def positive(amount):
+    """Never use the truthiness of a number or string as approval."""
+    return type(amount) in (int, float) and 0 < amount < math.inf
+
+
+def approved(x):
+    """Fail closed on a zero from EITHER policy, also for cached legacy reads."""
+    if not isinstance(x, dict) or any(x.get(k) for k in
+            ("no_stake", "hold", "chance_withheld", "letter_held", "unavailable", "side_unavailable",
+             "shadow", "hltv_retry")) or x.get("available") is False or x.get("state") == "UNAVAILABLE":
         return False
+    return positive(model_units(x)) and positive(x.get("units"))
+
+
+def staked(x):
+    """Whether the model staked this pick, regardless of the old presentation floor."""
+    return positive(model_units(x))
+
+
+def current_units(x):
+    """Current record only. No value at all on an unavailable offer. Never raise a cap."""
+    if x.get("units") is None or enabled():
+        return x.get("units")
+    if x.get("side_unavailable") or x.get("unavailable") or x.get("available") is False:
+        return None
+    return min(model_units(x), x["units"]) if approved(x) else 0.0
+
+
+def _current(x):
+    if not isinstance(x, dict) or "units" not in x:
+        return x
+    u = current_units(x)
+    if x["units"] == u:
+        return x
+    return dict(x, units=u)
 
 
 # ------------------------------------------------------------------------------------------------------------- CS2
@@ -231,7 +267,9 @@ def dota_apply(sc):
     """In place on a Dota record's scout block (dota-grades-on-1211), routed as CS2 (cs2_apply) and LoL (server.py, shown(units_policy,
     grade)): units_model = the shared policy's own stake, units = shown(that stake, the letter) - the model's stake when above 0,
     else the ESPORTS table (A+ 3, A 2, A- 1.5, B+ 1, B / B- 0.5), a Lean FLOOR (0.5U). A no-op with ua-1 off. Returns sc."""
-    if not enabled() or not isinstance(sc, dict) or "units_model" in sc:
+    if not isinstance(sc, dict) or "units_model" in sc or not enabled():
+        if isinstance(sc, dict) and "units" in sc and not enabled():
+            sc["units"] = current_units(sc)
         return sc
     m = sc.get("units")
     sc["units_model"] = float(m) if m is not None else 0.0
@@ -247,6 +285,8 @@ def cs2_rows(rows):
         cap = x.pop("_ua_cap", None)
         if on and _cs2_open(x):
             cs2_apply(x, cap)
+        elif not on and "units" in x:
+            x["units"] = current_units(x)
     return rows
 
 
@@ -260,8 +300,15 @@ def _same_line(a, b):
 def cs2_card(res):
     """/api/grade: the verdict and the 'Nearby lines' chips (new dicts; the pick log row was built before this). The cap comes
     from the card's own grade flags, the same ones the board saved."""
-    if not enabled() or not isinstance(res, dict):
+    if not isinstance(res, dict):
         return res
+    if not enabled():
+        out = dict(res)
+        if "verdict" in res:
+            out["verdict"] = _current(res["verdict"])
+        if isinstance(res.get("ladder"), list):
+            out["ladder"] = [_current(x) for x in res["ladder"]]
+        return res if out == res else out
     g = res.get("grade") if isinstance(res.get("grade"), dict) else {}
     out = dict(res)
     v = res.get("verdict")

@@ -69,7 +69,8 @@ def test_flags_default_off_and_need_the_poller(monkeypatch):
 
 # ------------------------------------------------------------------------------------------------------------- derive
 
-def test_same_line_row_carries_the_board_rows_read_letter_and_stake():
+def test_same_line_row_carries_the_board_rows_read_letter_and_stake(monkeypatch):
+    monkeypatch.setenv("SCOUT_UNITS_ALL", "1")  # Legacy comparison only.
     base = rec()
     r = _derive(base, 38.5)
     s, bs = r["scout"], base["scout"]
@@ -88,6 +89,7 @@ def test_flag_off_derive_is_mains_display_line():
 
 
 def test_other_line_cs2_gets_the_live_letter_at_its_own_chance_and_the_ua1_stake(monkeypatch):
+    monkeypatch.setenv("SCOUT_UNITS_ALL", "1")  # Legacy comparison only.
     from grader import grade_from_p
     chance = {"side": "over", "p_side": 0.664, "p_over": 0.664, "p_under": 0.336, "p_push": 0.0, "basis": "saved distribution"}
     r = _derive(rec(), 36.5, read=lambda b, ln: (chance, None), board_row={"ua_cap": None})
@@ -105,7 +107,7 @@ def test_other_line_cs2_gets_the_live_letter_at_its_own_chance_and_the_ua1_stake
     assert r["scout"]["grade"] is None and r["scout"]["side"] == "over" and r["scout"]["units"] == units_all.FLOOR
     monkeypatch.setenv("SCOUT_UNITS_ALL", "0")                                   # ua-1 off: the grader's own stake rule
     r = _derive(rec(), 36.5, read=lambda b, ln: (chance, None))
-    assert r["scout"]["units"] == 1.0 and r["scout"]["grade"] == "B+"
+    assert r["scout"]["units"] == 0.0 and r["scout"]["grade"] == "B+"
 
 
 def test_other_line_without_a_chance_stays_ungraded():
@@ -116,7 +118,8 @@ def test_other_line_without_a_chance_stays_ungraded():
     assert r["scout"]["grade"] is None and r["scout"]["side"] is None and r["scout"]["units"] is None
 
 
-def test_a_side_the_platform_does_not_list_is_never_lettered_or_staked():
+def test_a_side_the_platform_does_not_list_is_never_lettered_or_staked(monkeypatch):
+    monkeypatch.setenv("SCOUT_UNITS_ALL", "1")  # Legacy comparison only.
     over_only = ({"offered": True, "payout": 1.8, "price": None}, {"offered": False, "payout": None, "price": None})
     r = _derive(rec(side="under", p=0.66, grade="B+"), 38.5, *over_only)
     s = r["scout"]
@@ -182,6 +185,7 @@ def test_flag_off_never_runs_the_grading_pass(env, monkeypatch):
 
 
 def test_flag_on_grades_the_row_and_no_prizepicks_or_underdog_grade_changes(env, monkeypatch):
+    monkeypatch.setenv("SCOUT_UNITS_ALL", "1")  # Legacy comparison only.
     import server
     import workspace_api
     monkeypatch.setenv("SCOUT_BOOK_SLEEPER", "1")
@@ -262,7 +266,8 @@ def test_dabble_side_its_own_price_prices_past_65_loses_letter_and_stake():
     assert dp.own_implied("sleeper", {"offer": {"over": prices[0]}}, "over") is None
 
 
-def test_a_side_at_or_under_65_keeps_the_copied_letter_and_stake():
+def test_a_side_at_or_under_65_keeps_the_copied_letter_and_stake(monkeypatch):
+    monkeypatch.setenv("SCOUT_UNITS_ALL", "1")  # Legacy comparison only.
     base = rec(side="over", p=0.61, grade="B+", units=1.0)
     for o, u in ((1.8, 1.76), (1 / 0.65, 2.6), (2.53, 1.35)):                    # normal; exactly 65%; the long side of a lopsided pair
         pays = ({"offered": True, "payout": o, "price": None}, {"offered": True, "payout": u, "price": None})

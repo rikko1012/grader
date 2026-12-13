@@ -295,8 +295,8 @@ def exclusion(rec, now, feeds=None, research_ok=False):
     if sport == "cs2":
         if (sc.get("validation") or {}).get("kind") != "live" or grade not in CS2_GRADES:
             return "grade"
-        units, why = units_all.model_units(sc), str(sc.get("stake_reason") or "")     # ua-1: the model's stake
-        if STAKE_RULE["cs2"] == "staked" and not (_num(units) and units > 0) and not why.startswith("same-match"):
+        # A zero from the same-match ceiling is binding even if another slip uses fewer legs.
+        if STAKE_RULE["cs2"] == "staked" and not units_all.approved(sc):
             return "stake"
     elif sport == "lol":
         if grade not in LOL_GRADES:
@@ -350,7 +350,7 @@ def make_leg(rec, table):
             "nick": rec["player"].get("feed_name") or rec["player"].get("name") or "",   # rel-1210b: the rules' name (feed's own)
             "team": slip_team(rec), "stat": m["stat"], "stat_label": m.get("stat_label") or m["stat"], "period": m["period"],
             "period_label": m.get("period_label") or m["period"], "p": p, "p_push": sc.get("p_push") or 0.0, "rank_p": q, "band": band,
-            "research": research, "grade": sc.get("grade"), "multiplier": (offer.get(side) or {}).get("payout"), "model_version": sc.get("model_version"),
+            "research": research, "model_staked": units_all.approved(sc), "grade": sc.get("grade"), "multiplier": (offer.get(side) or {}).get("payout"), "model_version": sc.get("model_version"),
             "prop": prop_key(rec),
             # an AWPer's CS2 headshot line (record_of marks the AWPer): the member's AWPer-headshot rule (workspace_api._gen_opts)
             "awper_hs": rec["sport"] == "cs2" and m["stat"] == "hs" and bool(rec["player"].get("awper"))}

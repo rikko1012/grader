@@ -136,6 +136,7 @@ def lettered(monkeypatch, show, graded_by='high_score'):
 
 
 def test_a_lettered_row_carries_the_scout_grade_like_the_other_esports(show, monkeypatch):
+    monkeypatch.setenv("SCOUT_UNITS_ALL", "1")  # Legacy comparison only.
     recs, b = lettered(monkeypatch, show)
     con = sqlite3.connect(str(show['dir'] / 'forecasts.db'))
     stored = {json.loads(x)['identity']['player_id']: json.loads(x) for (x,) in con.execute('SELECT body FROM forecasts')}
@@ -197,6 +198,7 @@ def test_model_side_not_offered_is_no_pick(show, monkeypatch):
     """MieRo` 11.5 (Underdog, Over only, model 33.4% Over): the shared policy grades the only offered side ("Lean Over"); os-3's
     documented rule for a forced side on a one-sided line (soccer / tennis, model_side_not_offered) applies - never a letter, no
     stake, no slip add; members read "Model: Under 66.6% · only Over offered"."""
+    monkeypatch.setenv("SCOUT_UNITS_ALL", "1")  # Legacy comparison only.
     recs, _ = lettered(monkeypatch, show)
     r, g = _forced(recs, 0.334)
     assert g['letter'] == 'Lean' and g['chosen_side'] == 'over'                  # never a letter below 50%
@@ -218,6 +220,7 @@ def test_model_side_not_offered_is_no_pick(show, monkeypatch):
     (0.62, 'underdog', 'A-', None, None),          # Kelly above 0: shown as the model's own (cs2_apply / LoL rule)
 ])
 def test_stakes_follow_ua1_like_cs2_and_lol(show, monkeypatch, p_over, book, letter, model, shown):
+    monkeypatch.setenv("SCOUT_UNITS_ALL", "1")  # Legacy comparison only.
     import units_all
     g = dota_policy.grade(p_over, 1 - p_over, 0.0, ('over', 'under'), book, mv(), env={OWNER: mv()})
     assert g['letter'] == letter
