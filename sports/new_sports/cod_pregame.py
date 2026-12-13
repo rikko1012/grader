@@ -140,6 +140,22 @@ def attach(directory, rows, at, room, seconds, *, history=store.history):
     now=instant(at)
     end=time.monotonic()+min(seconds,1.5)
     saved=load(directory)
+    if os.environ.get("SPORTS_COD_BOOK_CLOCK","1") in ("1","true","on"):
+        from . import cod_book_clock
+        import sqlite3
+        try:
+            recent=cod_book_clock.recover(directory, rows, now, end, saved)
+        except (sqlite3.Error, OSError, KeyError, ValueError, TypeError):
+            recent={}
+        for app,a in recent.items():
+            prev=saved.get(app)
+            if a is None:
+                saved.pop(app,None)
+            elif not prev:
+                saved[app]=a
+            elif (prev["people"]!=a["people"] or prev["event"]["id"]!=a["event"]["id"]
+                  or instant(prev["event"]["start"])!=instant(a["event"]["start"])):
+                saved.pop(app)
     if not saved:
         return 0
 
@@ -163,7 +179,8 @@ def attach(directory, rows, at, room, seconds, *, history=store.history):
             return 0
         o=row["offer"]
         app=o["event_id"]
-        if app not in saved or o["platform"]!="prizepicks" or o["sport"]!="cod" or o["variant"]!="standard":
+        if (app not in saved or o["sport"]!="cod" or o["variant"]!="standard"
+                or o["platform"] not in ("prizepicks","underdog") or not app.startswith("cod:"+o["platform"]+":")):
             continue
         a=saved[app]
         if o["stat"] not in ("kills","kd_ratio"):
@@ -187,14 +204,15 @@ def attach(directory, rows, at, room, seconds, *, history=store.history):
                 and (now-instant(o["observed_at"])).total_seconds() <= 300
                 and (start-instant(a["at"])).total_seconds()<=1800):
             continue
-        if o["scope"] not in ("map2","map3","map4","map5"):
+        if (o["scope"] not in ("map2","map3","map4","map5")
+                and not (a.get("from_facts") and o["scope"] in ("map1","maps1_2"))):
             continue
-        pos=int(o["scope"][-1])
-        if pos>event["context"]["best_of"] or (o["stat"]=="kd_ratio" and pos!=3):
+        positions=settle.positions(o["scope"])
+        if max(positions)>event["context"]["best_of"] or (o["stat"]=="kd_ratio" and positions!=(3,)):
             continue
-        targets.append((app,row,p,pos))
+        targets.append((app,row,p,positions))
     added=0
-    for app,row,p,pos in targets:
+    for app,row,p,positions in targets:
         if time.monotonic()>=end or room<256:
             break
         if app in invalid:
@@ -209,9 +227,12 @@ def attach(directory, rows, at, room, seconds, *, history=store.history):
         if o["stat"]=="kd_ratio":
             results=cod_extra.card(o,proof,lambda who:prior(who,cut,eid),title,cut,{})
         else:
-            results=research.card(prior(pid,cut,eid),"cod",pid,o["stat"],o["line"],o["scope"],
-                                  positions=(pos,),before=cut,known_by=cut,game_limit=120,
-                                  context_filter={"title_id":title,"completed":True,"map_position":pos})["games"]
+            matched=[g for g in prior(pid,cut,eid)
+                     if g["context"].get("map_position") in positions
+                     and g["scope"]=="map"+str(g["context"]["map_position"])]
+            results=research.card(matched,"cod",pid,o["stat"],o["line"],o["scope"],
+                                  positions=positions,before=cut,known_by=cut,game_limit=120,
+                                  context_filter={"title_id":title,"completed":True})["games"]
         games=[[g["event_id"],g["start"],g.get("opponent"),g["value"]] for g in results[:20]]
         if not games or len({g[0]for g in games})!=len(games):
             continue
@@ -224,7 +245,7 @@ def attach(directory, rows, at, room, seconds, *, history=store.history):
         meetings=[[g["event_id"],g["start"],g.get("opponent"),g["value"]] for g in results if _against(g,proof,{})][:10]
         if meetings:
             patch["meetings"]=meetings
-        mix=[m for m in map_pool(app) if m["position"]==pos]
+        mix=[m for m in map_pool(app) if m["position"] in positions]
         if mix:
             if o["stat"]=="kills":
                 mix=cod_maps.player_mix(mix,prior(pid,cut,eid),"kills",title,eid,cut)
