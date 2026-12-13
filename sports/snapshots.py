@@ -891,12 +891,19 @@ def build(con, league, now=None, base=None, history=True, results=True):
     # current offer + every forecast + every offer revision grew with the store and pushed this job over its cap
     # (production 2026-10-25 01:00Z: killed_over_cap 254 > 250 MB six times in a row -> the board stopped refreshing).
     ev_ids = sorted(events)
-    last_read = _last_read(con, league, now)                # platform -> newest re-confirmation of any of its offers
-    offers = [(rid, o, m) for rid, o, m in _slate_offers(con, league, ev_ids, now)
-              if o.event_id in events and o.availability == "open"]
+    from . import slate_read
+    stage("events read")
+    last_read = _last_read(con, league, now)
+    stage("latest sightings")
+    if slate_read.enabled():
+        offers, revs = slate_read.current(con, league, ev_ids, now)
+    else:
+        offers = [(rid, o, m) for rid, o, m in _slate_offers(con, league, ev_ids, now)
+                  if o.event_id in events and o.availability == "open"]
+        revs = _offer_revisions(con, league, now, ev_ids)
+    stage("slate + revisions")
     unmatched = _unmatched_offers(con, league, now)
     stage("offers read")
-    revs = _offer_revisions(con, league, now, ev_ids)
     by_rid = {rid: (rid, o, m) for rid, o, m in offers}
     by_ident = {(o.platform, o.offer_id): (rid, o, m) for rid, o, m in offers}
     # current offer rid -> [(forecast, rid, for_revision)]: STREAMED and reduced on the fly to the newest forecast per

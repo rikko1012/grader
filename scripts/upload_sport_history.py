@@ -1,5 +1,6 @@
 """GitHub-only incremental handoff; advance only after a committed server receipt."""
 import argparse
+from email.utils import parsedate_to_datetime
 import json
 import os
 import sqlite3
@@ -33,6 +34,18 @@ def request(body=None, packet_id=None):
         return json.loads(raw)
 
 
+def _retry_delay(headers, minimum):
+    """Respect both Retry-After formats. The caller still enforces the total budget."""
+    hint = str((headers or {}).get("Retry-After", "")).strip()
+    if not hint:
+        return minimum
+    try:
+        delay = int(hint) if hint.isdecimal() else parsedate_to_datetime(hint).timestamp() - time.time()
+        return max(minimum, delay)
+    except (OSError, OverflowError, TypeError, ValueError):
+        return minimum
+
+
 def upload(root,sport,seconds=HANDOFF_SECONDS,send=request,pause=time.sleep,*,supplement=False):
     if sport not in NEW_SPORTS:raise ValueError('unsupported handoff sport')
     root=Path(root)
@@ -50,14 +63,16 @@ def upload(root,sport,seconds=HANDOFF_SECONDS,send=request,pause=time.sleep,*,su
         # server committed it but its response was lost during a restart.
         delay=2
         while time.monotonic()<deadline:
+            wait = delay
             try:return send(**kwargs)
             except urllib.error.HTTPError as exc:
                 if exc.code not in (408,429,500,502,503,504):raise
+                wait = _retry_delay(exc.headers, delay)
             except (urllib.error.URLError,TimeoutError,ConnectionError):
                 pass
             remaining=deadline-time.monotonic()
             if remaining<=0:break
-            pause(min(delay,remaining));delay=min(delay*2,30)
+            pause(min(wait,remaining));delay=min(delay*2,30)
         return None
 
     with closing(sqlite3.connect(source.resolve().as_uri()+'?mode=ro',uri=True,timeout=3)) as con:
@@ -82,18 +97,24 @@ def upload(root,sport,seconds=HANDOFF_SECONDS,send=request,pause=time.sleep,*,su
                 answer=deliver(body=body)
                 if answer is None:
                     return {'state':'awaiting_commit','uploaded':uploaded,'rowid':state['rowid']}
-                pending.append((body,rows,answer));read_cursor=rows[-1][0]
+                pending.append((body,rows,answer,time.monotonic()));read_cursor=rows[-1][0]
             if not pending:
                 state_name='caught_up' if time.monotonic()<deadline else 'partial'
                 return {'state':state_name,'uploaded':uploaded,'rowid':state['rowid']}
             # Commit progress only in source order. A later packet completing
             # first can never make the cursor skip an uncommitted earlier one.
-            for body,rows,answer in pending:
+            for body,rows,answer,posted in pending:
                 absent = retries = 0
+                # The worker drains siblings together. Count time since this POST,
+                # not since the preceding receipt. Back off on a still-pending receipt.
+                check_after = posted + 2
+                interval = 2
                 while answer.get('state')!='applied':
                     if time.monotonic()>=deadline:
                         return {'state':'awaiting_commit','uploaded':uploaded,'rowid':state['rowid']}
-                    pause(min(2,max(0,deadline-time.monotonic())))
+                    now = time.monotonic()
+                    if now < check_after:
+                        pause(min(check_after, deadline) - now)
                     if absent >= 3 and retries < 2:
                         # Accepted by the in-memory writer, then lost in a
                         # restart before the atomic spool write. Only resend
@@ -106,6 +127,8 @@ def upload(root,sport,seconds=HANDOFF_SECONDS,send=request,pause=time.sleep,*,su
                         if answer and answer.get('id',body['id'])!=body['id']:
                             raise ValueError('history polling identity mismatch')
                         absent=absent+1 if answer and answer.get('state')=='not_received' else 0
+                    interval = 2 if absent else min(10, interval * 2)
+                    check_after = time.monotonic() + interval
                     if answer is None:
                         return {'state':'awaiting_commit','uploaded':uploaded,'rowid':state['rowid']}
                 if answer.get('id')!=body['id'] or answer.get('rows')!=len(rows):

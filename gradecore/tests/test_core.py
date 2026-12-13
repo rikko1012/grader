@@ -62,6 +62,28 @@ def test_only_explicit_forecast_capture_boundaries_import_core():
                 assert not others, p.name
                 continue
         if 'gradecore' in _imports(p):
+            # PG-01. Owner-only status readers can inspect release evidence,
+            # never call a grader, size a stake, or switch a release.
+            diagnostics = {
+                "grading_runtime.py": ("dota_policy", {"ELIGIBLE", "OWNER_ENV", "PROMOTE_ENV",
+                    "artifact_problems", "promotion_problems", "owner_override"}),
+                "sports/grader_runtime.py": ("new_sports_policy", {"SPORTS", "ARTIFACT_ENV"}),
+            }
+            path = p.relative_to(ROOT).as_posix()
+            if path in diagnostics:
+                policy, names = diagnostics[path]
+                tree = ast.parse(p.read_text(encoding="utf-8"))
+                nodes = [n for n in ast.walk(tree) if isinstance(n,ast.ImportFrom)
+                         and (n.module or "").startswith("gradecore")]
+                assert len(nodes)==1 and nodes[0].module=="gradecore", path
+                assert [(a.name,a.asname) for a in nodes[0].names] == [(policy,None),("runtime_state","state")]
+                assert not any(isinstance(n, ast.Import) and any(a.name.startswith("gradecore") for a in n.names)
+                               for n in ast.walk(tree))
+                permitted = {policy:names, "state":{"elapsed","fingerprint","report","calibration"}}
+                for n in ast.walk(tree):
+                    if isinstance(n,ast.Attribute) and isinstance(n.value,ast.Name) and n.value.id in permitted:
+                        assert n.attr in permitted[n.value.id] and isinstance(n.ctx,ast.Load), path
+                continue
             if p.relative_to(ROOT).as_posix() == 'dota_estimates.py':
                 # dota-grading-1203: the member Dota display reads saved forecasts and asks only the Dota policy for the
                 # gate (dota-gp-1, fail closed). Never capture, calibration, engine or stake code.

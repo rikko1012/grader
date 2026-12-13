@@ -58,7 +58,7 @@ jobs:
         with:
           # Pinned collector includes explicit TBD handling and strict sender exit (any state but
           # caught_up fails) + delivery-auto-1211. Same pin as the backfill.
-          ref: 0d2a3cea4455a735b97796eaf4754fbd0097aa00
+          ref: 535dbe33b8d2fe63aa3fe19db8966e5ae95348de
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
