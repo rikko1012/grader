@@ -195,10 +195,19 @@
         if (r.status === 304 && etag) return { same: true };
         let doc = null;
         try { doc = await r.json(); } catch (e) { doc = null; }
-        if (!r.ok) throw await failed(r.status, doc);
+        if (!r.ok) {
+          const err = await failed(r.status, doc);
+          if (r.status === 429 || r.status === 503) {
+            const raw = (r.headers.get("Retry-After") || "").trim();
+            const wait = /^\d+$/.test(raw) ? Number(raw) * 1000 : Date.parse(raw) - (Date.parse(r.headers.get("Date")) || Date.now());
+            if (Number.isFinite(wait) && wait > 0) err.retryAt = Date.now() + wait;
+            else if (r.status === 429) err.retryAt = Date.now() + 30000;
+          }
+          throw err;
+        }
         return { doc, etag: r.headers.get("ETag") };
       } catch (e) {
-        if (i >= 2 || !(e instanceof ApiError) || e.status !== 503 || !e.doc || e.doc.error !== "busy") throw e;
+        if (e?.retryAt || i >= 2 || !(e instanceof ApiError) || e.status !== 503 || !e.doc || e.doc.error !== "busy") throw e;
         await new Promise((res) => setTimeout(res, 2000 + Math.random() * 1500));
       } finally { clearTimeout(t); }
     }
@@ -206,6 +215,11 @@
   async function loadBoard(sport, force) {
     const b = R.boards[sport];
     if (b.busy) return b.busy;
+    if (b.retryAt > Date.now()) {
+      if (!b.at || Date.now() < b.at || Date.now() - b.at >= BOARD_KEEP) { b.error = true; b.etag = null; }
+      return b;
+    }
+    b.retryAt = 0;
     if (!force && !b.error && !b.refreshFailed && Date.now() - b.at < BOARD_KEEP) return b;
     b.busy = (async () => {
       try {
@@ -241,7 +255,8 @@
         Object.assign(b, { at: Date.now(), etag: invalid ? null : read.etag, invalid,
           retry: Boolean(invalid), refreshFailed: false, recs, props, keys, feeds: doc.feeds || {}, coverage: doc.coverage || null, omitted: doc.omitted || null, error: false });   /* audit-nbacap-1210: rows the row cap left out, counted */
       } catch (e) {
-        const temporary = !(e instanceof ApiError) || e.status >= 500 || e.status === 408;
+        const temporary = !(e instanceof ApiError) || e.status >= 500 || e.status === 408 || e.status === 429;
+        if (temporary && e?.retryAt > Date.now()) b.retryAt = e.retryAt;
         // One transient refresh cannot relabel fresh rows as gone. No TTL or
         // quote timestamp is ever reset on failure. Access errors fail closed.
         const age = Date.now() - b.at;

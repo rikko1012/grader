@@ -169,15 +169,26 @@ def test_the_page_takes_an_empty_answer_as_it_is_without_a_failed_refresh(tmp_pa
     server keeps the last good board (workspace_sports._keep_last); the page takes the answer as it is."""
     src = (ROOT / "web" / "upgrade.js").read_text(encoding="utf-8")
     fn = src[src.index("  async function loadBoard("):src.index("  async function loadHits(")]
-    js = ("const BOARD_KEEP = 45000, PLATFORMS = {}, own = (o, k) => Object.prototype.hasOwnProperty.call(o, k);\n"
+    error_class = next(line for line in src.splitlines() if "class ApiError extends" in line)
+    js = (error_class + "\n" +
+          "const BOARD_KEEP = 45000, PLATFORMS = {}, own = (o, k) => Object.prototype.hasOwnProperty.call(o, k);\n"
           "const offerKey = (p, i) => p + '|' + i, sportKey = (...a) => a.join('|'), propKey = (r) => r.player.key;\n"
-          "let answer = null; const boardRead = async () => answer;\n"
+          "let reads = 0, answer = null; const boardRead = async () => { reads++; if (answer instanceof Error) throw answer; return answer; };\n"
           "const R = {boards: {nba: {at: 0, recs: new Map(), props: new Map(), keys: new Map(), feeds: {}, error: false}}};\n"
           + fn +
           "\n(async () => {\n"
-          "  const rec = {offer: {platform: 'underdog', offer_id: '1', line: 20.5}, event: {id: 'e'}, player: {key: 'p'}, market: {stat: 'points', period: 'full_game'}};\n"
+          "  const rec = {sport: 'nba', state: {}, history: {}, scout: {}, offer: {platform: 'underdog', offer_id: '1', line: 20.5}, event: {id: 'e'}, player: {key: 'p'}, market: {stat: 'points', period: 'full_game'}};\n"
           "  answer = {doc: {records: [rec], platforms: {}, feeds: {}}, etag: 'a'};\n"
           "  const b = await loadBoard('nba', true); const first = [b.recs.size, b.error];\n"
+          "  const at = b.at, check = require('node:assert/strict');\n"
+          "  answer = new ApiError(429); answer.retryAt = Date.now()+60000;\n"
+          "  await loadBoard('nba', true); await loadBoard('nba', true);\n"
+          "  check.deepEqual([reads,b.at,b.recs.size,b.refreshFailed,b.retry,b.error], [2,at,1,true,true,false]);\n"
+          "  b.retryAt = 0; answer = {doc: {records: [null, rec, {...rec, sport:'nfl'}]}, etag: 'bad'};\n"
+          "  await loadBoard('nba', true); check.deepEqual([b.invalid,b.recs.size,b.retry,b.error,b.etag],[2,1,true,false,null]);\n"
+          "  answer = {doc: {records: [null]}}; await loadBoard('nba', true);\n"
+          "  check.deepEqual([b.recs.size,b.refreshFailed,b.retry,b.error], [1,true,true,false]);\n"
+          "  answer = new ApiError(403); await loadBoard('nba', true); check.deepEqual([b.error,b.retry],[true,false]);\n"
           "  answer = {doc: {records: [], platforms: {}, feeds: {}}, etag: 'b'};\n"
           "  await loadBoard('nba', true);\n"
           "  console.log(JSON.stringify([first, [b.recs.size, b.error]]));\n"

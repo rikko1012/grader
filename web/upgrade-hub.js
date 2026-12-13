@@ -1526,7 +1526,7 @@ export function mount(C) {
     const timer=setTimeout(()=>{
       if(!isOpen()||H.section!=='board'||document.hidden||!visibleSports().includes(s)||!b.retry)return;
       load(true,[s]);
-    },[0,4000,12000,25000,55000][n]+Math.random()*950);
+    },Math.min(2147480000,Math.max([0,4000,12000,25000,55000][n],(b.retryAt||0)-Date.now()))+Math.random()*950);
     retryBoards.set(s,{n,timer});
   }
   function requestBoard(s,force){
