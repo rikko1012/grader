@@ -389,8 +389,23 @@ def _espn_teams(lg):
 
 def _espn_roster(lg, espn_team_id):
     sp, l2 = lg["espn"]
-    return cache.fetch("espn:roster", f"{lg['key']}:{espn_team_id}", 12 * 3600,
-                       lambda: net.get_json(f"{ESPN_SITE}/{sp}/{l2}/teams/{espn_team_id}/roster"))
+    # The optional stats file must be safe for its full 40-minute lifetime.
+    # A response fetched every 12 hours therefore left a hole every cycle.
+    # Let the normal roster job fill it ahead of time. Never re-stamp an
+    # old body or use it beyond the existing 12-hour hard limit.
+    early = (lg["key"] in ("nba", "nfl") and
+             os.environ.get("SPORTS_ROSTER_EARLY_1213", "1").strip().lower() in ("1", "true", "yes", "on"))
+    key = f"{lg['key']}:{espn_team_id}"
+    try:
+        return cache.fetch("espn:roster", key, (10 if early else 12) * 3600,
+                           lambda: net.get_json(f"{ESPN_SITE}/{sp}/{l2}/teams/{espn_team_id}/roster"))
+    except net.HttpError:
+        if early:
+            prior = cache.get("espn:roster", key, 12 * 3600)
+            if prior is not None:
+                print(f"Roster refresh deferred for {key}, using existing in-window roster", file=sys.stderr, flush=True)
+                return prior
+        raise
 
 
 def _espn_injuries_raw(lg):
