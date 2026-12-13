@@ -85,6 +85,69 @@ def _maps(lg, snap):
     return identities
 
 
+_NFIELDS = {
+    "runner": ("Carries", "Rush yds", "Targets", "Catches", "Rec yds", "Rush + rec TD"),
+    "receiver": ("Targets", "Catches", "Rec yds", "Rec TD", "Rush yds", "Rush TD"),
+    "passer": ("Attempts", "Pass yds", "Pass TD", "INT thrown", "Rush yds", "Rush TD"),
+    "defense": ("Tackles", "Solo", "Sacks", "INT", "Def TD"),
+}
+
+
+def _support(r, proof, now):
+    """Separate schema. A component is never a result to compare to the line."""
+    try:
+        if r[14] or r[10] != "full_game" or os.environ.get("SPORTS_LISTED_NFL_BOXES", "1").strip().lower() not in ("1","true","on","yes"):
+            return
+        if (r[8], r[9]) == ("ud_7540d786231be34e", "Fantasy Points"):
+            view = {"QB": "passer", "RB": "runner", "FB": "runner", "WR": "receiver", "TE": "receiver"}.get(r[7])
+        elif (r[8], r[9]) == ("rush_rec_td", "Anytime TD") and r[7] in (
+            "S", "SS", "FS", "SAF", "CB", "DB", "LB", "ILB", "OLB", "DE", "DT", "NT", "DL"
+        ):
+            view = "defense"
+        else:
+            return
+        item = (proof.get("supporting") or {}).get(_binding("nfl", r))
+        if not item or not view:
+            return
+        pid, kind, gid, aid, games = item
+        if (not isinstance(pid, str) or not pid.isdigit() or not 1 <= len(pid) <= 20 or kind != view
+                or not all(isinstance(x, str) and 0 < len(x) <= 90 for x in (gid, aid)) or (gid, aid) != (r[2], r[3])
+                or not isinstance(games, list) or not 1 <= len(games) <= 10):
+            return
+        labels = _NFIELDS[view]
+        recent = []
+        for date, opp, values in games:
+            if (not isinstance(date, str) or len(date) != 10
+                    or not 0 < _ts(date+"T00:00:00Z") < min(proof["at"], now, r[1])
+                    or (recent and date >= recent[-1][0])
+                    or not isinstance(opp, str) or not 2 <= len(opp) <= 4 or not opp.isalpha()
+                    or not isinstance(values, list) or len(values) != len(labels)
+                    or not any(_val(v) for v in values)
+                    or any(v is not None and (not _val(v) or abs(v) > 2000
+                           or (v < 0 and not label.endswith("yds"))
+                           or (label == "Sacks" and int(2*v) != 2*v) or (label != "Sacks" and v != int(v))) for label, v in zip(labels, values))):
+                return
+            recent.append([date, _team("nfl", opp), values])
+        return {"kind": view, "labels": labels, "games": recent}
+    except (KeyError, AttributeError, TypeError, ValueError, OverflowError):
+        return
+
+
+def _box_rows(data, opponent):
+    group = "Recorded game averages"
+    rows = [{"group": group, "label": "Source", "value": "ESPN final boxes"}]
+    games = data["games"]
+    for i, label in enumerate(data["labels"]):
+        vals = [g[2][i] for g in games if g[2][i] is not None]
+        if vals:
+            rows.append({"group": group, "label": label + " · " + str(len(vals)) + (" game" if len(vals)==1 else " games"),
+                         "value": round(sum(vals)/len(vals), 2)})
+    same = [g for g in games if g[1] == opponent]
+    if same:
+        rows.append({"group":group, "label":"Games vs " + opponent, "value": len(same)})
+    return rows
+
+
 def _history(lg, r, proof, now):
     """history-p1 is computed upstream. No guessing at previously unbound facts."""
     if r[14] or not isinstance(proof, dict):
@@ -322,6 +385,7 @@ def build(lg, snap, src, now):
     seen = set()
     omit = set()
     cards = {}
+    supporting = {}
     extra = []
     allocated = 0
     for entry in src["books"]:
@@ -355,6 +419,17 @@ def build(lg, snap, src, now):
                 if not item:
                     continue
                 rid, rec, series = item
+                if lg == "nfl" and app == "underdog" and not series:
+                    boxes = _support(r, proof, now)
+                    if boxes:
+                        # Preserve provider links and keys. Do not join a different player card or offer.
+                        reason = ("Defensive results only. Return TDs do not measure rushing or receiving TDs."
+                                  if boxes["kind"] == "defense" else
+                                  "Individual stats shown. The scoring rules for this fantasy line are unverified.")
+                        rec["scout"]["hold"].update(short="Player stats", reason=reason)
+                        rec["scout"]["validation"].update(label="Player stats", detail=reason)
+                        rec["related_games"] = len(boxes["games"])
+                        supporting[app,rid] = _dump(boxes)
                 blob = _dump(rec)
                 if allocated + len(blob) > MAX_BYTES:
                     raise OverflowError("oversize extra inventory")
@@ -401,6 +476,7 @@ def build(lg, snap, src, now):
     return {
         "body": body,
         "cards": cards,
+        "supporting": supporting,
         "stop": stop,
         "counts": counts,
         "omit": omit,
@@ -484,6 +560,9 @@ def line(view, book, rid):
     import workspace_h2h
 
     opp = r["player"]["opponent"]
+    other = view.get("supporting", {}).get((book, rid))
+    if other and not games:
+        context.extend(_box_rows(json.loads(other), opp))
     meetings = [g for g in games if g["opponent"] == opp]
     hh = workspace_h2h.h2h(meetings, opp, r["offer"]["line"]) if meetings else None
     doc = {
@@ -511,4 +590,7 @@ def line(view, book, rid):
         "h2h": hh,
         "market": {"available": False, "reason": "No verified price for this exact market."},
     }
+    if other and not games:
+        doc["related_boxes"] = json.loads(other)
+        doc["history"]["unavailable"] = r["scout"]["validation"]["detail"]
     return 200, _dump(workspace_h2h.enrich(doc))

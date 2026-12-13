@@ -659,3 +659,21 @@ html[data-ui-v3] #u-hub #hub-detail.v3p-l2 .v3p-c2__games i{font:600 14px/1 var(
 .sc-map-choice b {text-align:right}
 .sc-map-choice meter {width:100%;min-width:0;height:12px;accent-color:#28acd2}
 .sc-map-choice meter::-webkit-meter-optimum-value {background:#28acd2}
+
+/* Compact final boxes for NFL markets without a comparable scored result. */
+html[data-ui-v3] #u-hub #hub-detail .v3p-source-log table {
+  table-layout:fixed;width:100%;border-collapse:collapse;margin:8px 0;
+  font:500 14px/1.4 var(--c-body,var(--sc-font));font-variant-numeric:tabular-nums;
+}
+html[data-ui-v3] #u-hub #hub-detail .v3p-source-log :is(th,td) {
+  padding:7px 3px;text-align:right;color:inherit;border-bottom:1px solid var(--c-line,var(--sc-line));
+  white-space:normal;overflow-wrap:anywhere;
+}
+html[data-ui-v3] #u-hub #hub-detail .v3p-source-log :is(thead th,time) {color:var(--c-muted,var(--sc-muted));font-weight:500}
+html[data-ui-v3] #u-hub #hub-detail .v3p-source-log th:first-child {width:33%;text-align:left}
+html[data-ui-v3] #u-hub #hub-detail .v3p-source-log .same-opp {background:color-mix(in srgb,currentColor 7%,transparent)}
+html[data-ui-v3] #u-hub #hub-detail .v3p-source-log summary {cursor:pointer;min-height:44px;padding:12px 0;font-size:14px;font-weight:650}
+html[data-ui-v3] #u-hub #hub-detail .v3p-source-log summary:focus-visible {outline:2px solid currentColor;outline-offset:1px}
+@media(max-width:480px) {
+  html[data-ui-v3] #u-hub #hub-detail .v3p-source-log table {font-size:13px}
+}

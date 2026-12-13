@@ -16,7 +16,7 @@ import zlib
 import time
 
 from history_point import estimate
-from . import names, listed, listed_stats as scores, nba_observed, listed_roster, listed_defense
+from . import names, listed, listed_stats as scores, nba_observed, listed_roster, listed_defense, listed_nfl_context as nfl_context
 from .games import store
 
 # A feed alias is only used inside a specific league. Keep the provider's
@@ -69,7 +69,7 @@ def _share():
     return os.environ.get("SPORTS_RESEARCH_SHARE_1213", "1").strip().lower() in ("1", "on", "true", "yes")
 
 
-def identities(db, lg, rows, at, *, rosters=(), participants=None):
+def identities(db, lg, rows, at, *, rosters=(), participants=None, related=None):
     requested = {}
     for r in rows:
         if r[14] or r[1] <= at or r[8].startswith(("pp_combo_", "ud_combo_")):
@@ -120,7 +120,8 @@ def identities(db, lg, rows, at, *, rosters=(), participants=None):
     for r in rows:
         if r[14] or r[1] <= at:
             continue
-        if r[8] in nba_observed.LABELS and not (nba_boxes and nba_observed.admissible(lg, r)):
+        view = nfl_context.kind(r) if related is not None and lg == "nfl" else None
+        if not view and r[8] in nba_observed.LABELS and not (nba_boxes and nba_observed.admissible(lg, r)):
             continue
         k = names.key(r[4])
         clubs = [team(lg, r[5])]
@@ -144,15 +145,27 @@ def identities(db, lg, rows, at, *, rosters=(), participants=None):
                 continue
         if not pid.isdigit():
             continue
+        if view:
+            related[binding(lg, r)] = (pid, view, r[2], r[3])
+            if r[8] == nfl_context.FANTASY:
+                # The two apps' projections never share a fantasy formula. Avoid
+                # an extra play-by-play scan merely to read supporting boxes.
+                wanted.setdefault(pid, set())
+                continue
         proof[binding(lg, r)] = pid
         wanted[pid].add((r[10], r[8]))
     return wanted, proof
 
 
-def compute(db, lg, rows, at, deadline, *, rosters=(), periods=None):
+def compute(db, lg, rows, at, deadline, *, rosters=(), periods=None, supporting=None):
     participants = {} if _share() else None
     generation = db.execute('PRAGMA data_version').fetchone()[0] if participants is not None else None
-    wanted, proof = identities(db, lg, rows, at, rosters=rosters, participants=participants)
+    related = {} if lg == "nfl" and supporting is not None and nfl_context.on() else None
+    wanted, proof = identities(db, lg, rows, at, rosters=rosters, participants=participants, related=related)
+    profiles = defaultdict(set)
+    lines = defaultdict(list)
+    for pid, view, _, _ in (related or {}).values():
+        profiles[pid].add(view)
     if len(proof) > FANOUT:
         raise OverflowError("too many research bindings")
     if not wanted:
@@ -212,7 +225,7 @@ def compute(db, lg, rows, at, deadline, *, rosters=(), periods=None):
             players[pid] = r
         if not players:
             continue
-        boxes = {}
+        boxes, context_facts = {}, {}
         for pid, r in (roster if lg == "nfl" else players).items():
             try:
                 facts = json.loads(r["stats"] or "{}")
@@ -222,6 +235,8 @@ def compute(db, lg, rows, at, deadline, *, rosters=(), periods=None):
                 continue
             if lg == "nba" and not (scores.number(facts.get("minutes")) and facts["minutes"] > 0):
                 continue
+            if pid in profiles:
+                context_facts[pid] = facts
             boxes[pid] = scores.box(lg, facts)
             if pid in boxes_needed:
                 boxes[pid].update(nba_observed.observed(facts))
@@ -246,7 +261,21 @@ def compute(db, lg, rows, at, deadline, *, rosters=(), periods=None):
                 for box in boxes.values():
                     box.pop("defensive_ints", None)
                     box.pop("fumbles_lost", None)
-            boxes = {k: v for k, v in boxes.items() if k in players}
+            for pid in context_facts:
+                if pid not in players:
+                    continue
+                opponent = labels[players[pid]["opp_id"]]
+                if opponent:
+                    for view in profiles[pid]:
+                        log = lines[pid, view]
+                        if len(log) < 10:
+                            game = nfl_context.row(view, boxes[pid], context_facts[pid], g["start"][:10], opponent)
+                            if game:
+                                log.append(game)
+                if not wanted[pid]:
+                    coverage[pid] += 1
+            # Context-only players never enter the actual splits or their cache keys.
+            boxes = {k: v for k, v in boxes.items() if k in players and wanted[k]}
         need_pbp = any(
             any(scope != "full_game" or stat not in bx for scope, stat in wanted[pid])
             for pid, bx in boxes.items()
@@ -309,6 +338,9 @@ def compute(db, lg, rows, at, deadline, *, rosters=(), periods=None):
             continue
         point = estimate(samples[group], "upcoming:" + str(r[2]), before=listed.iso(min(at, r[1])))
         results[key] = [pid, detail[group], point]
+    for key, (pid, view, gid, aid) in (related or {}).items():
+        if key not in results and lines[pid, view]:
+            supporting[key] = [pid, view, gid, aid, lines[pid, view]]
     return results
 
 
@@ -351,6 +383,11 @@ def _prepare(root, lg, at, stats, final):
     if prefix:
         stats["roster_clubs"] = len({entry[0] for entry in rosters})
         stats["roster_ids"] = len(rosters)
+    if lg == "nfl" and nfl_context.on():
+        # These logs also depend on the app's game and athlete ids.
+        prefix += b"nfl-role-box-1|" + json.dumps(sorted(
+            (binding(lg, r), str(r[2]), str(r[3])) for r in inputs if nfl_context.kind(r)
+        )).encode()
     token = hashlib.sha256(
         (prefix + json.dumps(rosters).encode() if prefix else b"")
         + "".join(sorted({binding(lg, r) for r in inputs if not r[14]})).encode()
@@ -416,10 +453,17 @@ def run(root, at=None, seconds=11):
                 db.execute("PRAGMA cache_size=-2048")
                 db.set_progress_handler(lambda: int(time.monotonic() >= deadline), 5000)
                 with research_periods.Summaries(root, lg) as periods:
-                    out = compute(db, lg, inputs, at, deadline, rosters=rosters, periods=periods)
-            data = json.dumps(
-                dict(v=1, league=lg, at=at, token=token, series=out), separators=(",", ":"), allow_nan=False
-            ).encode()
+                    context = {}
+                    out = compute(db, lg, inputs, at, deadline, rosters=rosters, periods=periods, supporting=context)
+            regular = dict(v=1, league=lg, at=at, token=token, series=out)
+            context = {k: v for k, v in context.items() if k in active}
+            data = json.dumps(dict(regular, supporting=context) if context else regular,
+                              separators=(",", ":"), allow_nan=False).encode()
+            if context and len(data) > WIRE_LIMIT:
+                data = json.dumps(regular, separators=(",", ":"), allow_nan=False).encode()
+                context = {}
+            if context:
+                stats["box_context"] = len(context)
             if len(data) > WIRE_LIMIT and out.keys() - active:
                 # Never drop a current binding to fit the optional work.
                 out = {k: v for k, v in out.items() if k in active}

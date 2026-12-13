@@ -1408,12 +1408,42 @@
     return {sizes: sizes, n: Math.min(sizes.indexOf(want) >= 0 ? want : sizes[sizes.length - 1], all.length)};
   }
   var STATE_WORD = {'is-hit': 'Hit', 'is-miss': 'Miss', 'is-push': 'Push', 'is-over': 'Over', 'is-under': 'Under'};
+  /* The Underdog NFL line and actual components have different units. Never
+     put the offered line across a chart of yards, catches or tackles. */
+  function componentGames(r, doc) {
+    var d = doc && doc.related_boxes, gs = d && d.games, labels = d && d.labels;
+    if (!r || !r.inventory_only || r.sport !== 'nfl' || !Array.isArray(gs) || !gs.length ||
+        !Array.isArray(labels) || labels.length < 5 || labels.length > 6 ||
+        !gs.every(function (g) {return Array.isArray(g) && Array.isArray(g[2]) && g[2].length === labels.length;})) return '';
+    var defense = d.kind === 'defense', opp = r.player.opponent;
+    var first = d.kind === 'runner' ? [0,1,4] : d.kind === 'passer' ? [1,2,4] : [0,1,2];
+    var other = labels.map(function (_,i) {return i;}).filter(function (i) {return first.indexOf(i)<0;});
+    function table(cols) {
+      function stat(g, i) { return num(g[2][i]) ? esc(g[2][i]) : '<span aria-label="Not reported">—</span>'; }
+      return '<table aria-label="Final box scores"><thead><tr><th scope="col">Game</th>' +
+        cols.map(function (i) {return '<th scope="col">' + esc(labels[i]) + '</th>';}).join('') +
+        '</tr></thead><tbody>' + gs.map(function (g) {
+          return '<tr'+(g[1]===opp?' class="same-opp"':'')+'><th scope="row"><time datetime="'+esc(g[0])+'">' +
+            esc(g[0].slice(5).replace('-', '/'))+'</time> '+esc(g[1])+'</th>'+
+            cols.map(function (i) {return '<td>'+stat(g,i)+'</td>';}).join('')+'</tr>';
+        }).join('')+'</tbody></table>';
+    }
+    var same = gs.filter(function(g) {return g[1]===opp;}).length;
+    return '<section class="v3p-c2 v3p-source-log" aria-label="Player game log"><header><div><h4>'+
+      (defense?'Defensive production':'Offensive production')+'</h4><p class="v3p-c2__ctx">ESPN · '+gs.length+
+      (gs.length===1?' final box score':' final box scores')+(same?' · '+same+' vs '+esc(opp):'')+'</p></div></header>'+
+      table(first)+'<details><summary>'+other.map(function(i){return esc(labels[i]);}).join(' · ')+'</summary>'+
+      table(other)+'</details><p class="v3p-c2__ctx">'+esc(r.scout.validation.detail)+'</p></section>';
+  }
+
   function chart2Html(r, doc, st, id) {
     var title = '<h4>Recent results</h4>';
     if (!doc) return '<section class="v3p-c2 is-loading" aria-busy="true" aria-label="Recent results">' + title + '<div class="v3p-c2__skel"></div></section>';
     var all = series(doc), line = lineNum(r.offer.line), side = sideOf(r, st), stat = L3 ? stat3(r) : r.market.stat_label || '', per = L3 ? per3(r) : r.market.period_label || '';
     var sub = '<p class="v3p-c2__ctx">' + esc([stat, per].filter(Boolean).join(', ')) + '</p>';
     if (!all.length) {
+      var related = componentGames(r, doc);
+      if (related) return related;
       var why = doc.history && typeof doc.history.unavailable === 'string' ? doc.history.unavailable : 'No completed ' + unitOf(r, 2) + ' of ' + (stat || 'this stat') + (per ? ', ' + per : '') + ' on file.';
       return '<section class="v3p-c2 is-empty" aria-label="Recent results"><header><div>' + title + sub + '</div></header><p class="v3p-c2__none">' + esc(why) + '</p></section>';
     }
