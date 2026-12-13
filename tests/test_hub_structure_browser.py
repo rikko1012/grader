@@ -379,10 +379,56 @@ def test_cs2_and_sports_routes_draw_the_same_toolbar(ctx, env):
     for path in ('/', '/sports#/board?lg=nba'):
         p = open_page(ctx, env, path, DESK)
         p.wait_for_selector('#hub-rows tr[data-record]', timeout=30000)
+        # Compare the fully discovered toolbar on both pages, including
+        # all four sports offered by this fixture. One row can precede it.
+        p.wait_for_selector('#hub-sports[aria-busy="false"] [data-id="nfl"]', timeout=20000)
+        p.wait_for_function("""() => ['cs2','lol','nba','nfl'].every(s =>
+            document.querySelector('#hub-sports button[data-id="'+s+'"]'))""", timeout=20000)
         seen.append(p.evaluate(shape))
         assert not p.errors
         p.close()
     assert seen[0] == seen[1], seen
+
+
+@pytest.mark.parametrize("viewport", [PHONE, DESK])
+def test_inventory_fills_in_without_replacing_the_selected_board(ctx, env, viewport):
+    # Hold the two secondary inventory responses that arrived after NBA on CI.
+    # The selected NBA request must still be allowed to complete.
+    held = []
+    def inventory(route):
+        from urllib.parse import urlparse, parse_qs
+        sport = parse_qs(urlparse(route.request.url).query)["sport"][0]
+        if sport in ("cs2", "nfl"):
+            held.append(route)
+        else:
+            route.continue_()
+
+    ctx.route("**/sport-lines?*", inventory)
+    p = open_page(ctx, env, '/sports#/board?lg=nba', viewport)
+    p.wait_for_selector('#hub-rows tr[data-record]', timeout=20000)
+    p.wait_for_selector('#hub-sports [data-id="nba"][aria-pressed="true"]', timeout=10000)
+    active = p.locator('#hub-sports [data-id="nba"]')
+    active.focus()
+    current_player = p.locator('#hub-rows tr[data-record]').first.get_attribute('data-record')
+    try:
+        p.wait_for_selector('#hub-sports[aria-busy="true"] [data-reserving="nfl"]', timeout=4000)
+        p.wait_for_selector('#hub-sports [data-id="lol"]', timeout=5000)
+        for sport in ("cs2", "nfl"):
+            assert p.locator(f'#hub-sports button[data-reserving="{sport}"]').is_disabled()
+            assert p.locator(f'#hub-sports button[data-id="{sport}"]').count() == 0
+        no_h_scroll(p)
+    finally:
+        for route in held:
+            route.continue_()
+    p.wait_for_selector('#hub-sports[aria-busy="false"] [data-id="nfl"]', timeout=12000)
+    assert p.locator("#hub-sports [data-reserving]").count() == 0
+    assert p.locator('#hub-sports [data-id]').evaluate_all("els=>els.map(b=>b.dataset.id)") == [
+        "all", "cs2", "lol", "nba", "nfl"]
+    assert active.get_attribute('aria-pressed') == 'true'
+    assert p.evaluate("document.activeElement.dataset.id") == 'nba'
+    assert current_player == p.locator('#hub-rows tr[data-record]').first.get_attribute('data-record')
+    no_h_scroll(p)
+    assert not p.errors
 
 
 def test_owner_tools_stay_hidden_from_members_and_no_letter_rows_render_cleanly(browser, env):
