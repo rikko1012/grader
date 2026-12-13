@@ -12,7 +12,7 @@ def person(o):
     return tuple(o.get(k) for k in ("event_id","start","player_id","player","team","opponent"))
 
 
-def _candidate(books, events, players, now):
+def _candidate(books, events, players, now, *, series_start=False):
     event_id,start = books[0]["event_id"],books[0]["start"]
     platform=books[0]["platform"]
     prefix=f"cod:{platform}:"
@@ -33,7 +33,7 @@ def _candidate(books, events, players, now):
         return None
     proof={}
     for o in people.values():
-        r=resolve(o,events,players,now=now,start_tolerance_s=5400)
+        r=resolve(o,events,players,now=now,start_tolerance_s=900 if series_start else 5400)
         if not r["resolved"] or r.get("source")!="breakingpoint" or r["proof"].get("roster_basis"):
             return None
         proof[person(o)]=r
@@ -46,7 +46,7 @@ def _candidate(books, events, players, now):
     e=src[0]
     ctx=e["context"]
     if (not ctx.get("title_id") or not ctx.get("tournament_id") or ctx.get("best_of") not in (3,5,7,9)
-            or abs((instant(e["start"])-instant(start)).total_seconds())!=5400):
+            or abs((instant(e["start"])-instant(start)).total_seconds())!=(0 if series_start else 5400)):
         return None
     # No guessed roster, extra starter, reused tag, same-name rematch or conflicting alias.
     roster=[p for p in players if p.get("event_id")==eid and p.get("sport")=="cod"]
@@ -66,6 +66,48 @@ def _candidate(books, events, players, now):
     return dict(platform=platform,book=event_id,source=eid,book_at=start,source_at=e["start"],
                 title=ctx["title_id"],tournament=ctx["tournament_id"],proof=proof,
                 teams=teams,ids={p["id"] for p in roster})
+
+
+def third_map(offers, events, players, now):
+    """Research only for PrizePicks' 0/20/40 minute map listings.
+
+    Require a complete independently resolved first map, the same player's
+    second-map offer and one event clock. A schedule alone never suffices.
+    This helper is used only by member_research, never by the forecast path.
+    """
+    import os
+    if os.getenv("SPORTS_COD_MAP_CLOCK_1213", "1") != "1":
+        return {}
+    groups = defaultdict(list)
+    for o in offers:
+        if o.get("sport") == "cod" and o.get("platform") == "prizepicks":
+            groups[o.get("event_id")].append(o)
+    out = {}
+    for group in groups.values():
+        try:
+            first = [o for o in group if o.get("scope")=="map1" and o.get("stat")=="kills"
+                     and o.get("variant")=="standard"]
+            if not first or len({o["start"] for o in first}) != 1:
+                continue
+            base = _candidate(first, events, players, now, series_start=True)
+            if not base:
+                continue
+            start = instant(base["source_at"])
+            def confirmed(o, seconds):
+                return (o.get("variant") == "standard" and 0 <= (instant(now) - instant(o["observed_at"])).total_seconds() <= 300
+                        and (instant(o["start"]) - start).total_seconds() == seconds)
+            seen = {person(dict(o, start=base["book_at"])) for o in group
+                    if o.get("scope")=="map2" and o.get("stat")=="kills" and confirmed(o,1200)}
+            for o in group:
+                if o.get("stat")!="kd_ratio" or o.get("scope")!="map3" or not confirmed(o,2400):
+                    continue
+                anchor = person(dict(o,start=base["book_at"]))
+                prior = base["proof"].get(anchor)
+                if prior and anchor in seen:
+                    out[person(o)] = dict(prior, resolved=False, history_only=True)
+        except (KeyError, TypeError, AttributeError, ValueError, IndexError, OverflowError):
+            continue
+    return out
 
 
 def paired(offers, events, players, now):
