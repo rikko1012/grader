@@ -1951,6 +1951,12 @@ def get_sport_lines(h, srv, q, member, scratch, name):
     if sport is None:
         return h.send(404, {"error": "not found"})
     snap = snapshot(srv) if sport == "cs2" else (_adapter("lol").snapshot(srv) if sport == "lol" else _adapter(sport).snapshot(srv, sport))
+    listing=None
+    if sport in ("nba","nfl"):
+        import workspace_listings
+        listing=workspace_listings.view(srv,sport,snap)
+        if not snap and listing:
+            snap={"index":{}}
     if snap is None:
         return h.send(503, {"error": "board_unavailable"})
     books = set()
@@ -1973,6 +1979,12 @@ def get_sport_lines(h, srv, q, member, scratch, name):
             continue
         if {"prizepicks", "underdog"} <= books:
             break
+    if listing:
+        for (book,_), (blob,_) in listing["cards"].items():
+            if book not in books and workspace_listings._ts(json.loads(blob)["event"]["lock_utc"])>now:
+                books.add(book)
+            if {"prizepicks","underdog"}<=books:
+                break
     return h.send(200, {"sport": sport, "books": sorted(books)})
 
 
@@ -1986,6 +1998,11 @@ def get_board(h, srv, q, member, scratch, name):
             return h.send(503, {"error": "board_unavailable"})
         return h.send_shared(("ws_board",), 200, snap["body"], keep=60)
     snap = _adapter("lol").snapshot(srv) if sport == "lol" else _adapter(sport).snapshot(srv, sport)
+    if sport in ("nba","nfl"):
+        import workspace_listings
+        listing=workspace_listings.view(srv,sport,snap)
+        if listing:
+            return h.send_shared(("ws_board",sport),200,listing["body"],keep=60)
     if snap is None:
         return h.send(503, {"error": "board_unavailable"})
     return h.send_shared(("ws_board", sport), 200, snap["body"], keep=60)
@@ -2024,6 +2041,9 @@ def _line_for(srv, sport, book, rid):
     else:
         mod = _adapter(sport)
         snap = mod.snapshot(srv, sport)
+        if sport in ("nba","nfl") and book in BOOKS and str(rid).startswith("i-"):
+            import workspace_listings
+            return workspace_listings.line(workspace_listings.view(srv,sport,snap),book,rid)
         if snap is None or ((book, rid) not in snap["index"] and (book, rid) not in snap.get("pending_cards", {})):
             return None
         if sport in NEW_SPORTS or sport in ("soccer","tennis"):

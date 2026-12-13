@@ -4,6 +4,7 @@ game, appearance and player. No raw page archive or foreground traffic.
 import os
 import time
 from contextlib import closing
+from pathlib import Path
 from collections import defaultdict
 from . import jsonstream, net, pp_slate
 from .lines import UD_HEADERS, UD_URL
@@ -19,6 +20,8 @@ def enabled():
 
 def save_stream(path, blocks, at):
     from .new_sports.underdog import SPORT_IDS
+    from . import listed
+    observer = listed.watch('underdog')
     parts = {s:pp_slate._Part() for s in SPORT_IDS.values()}
     seen,apps,games,ids,users = set(),{},{},set(),set()
     needed=defaultdict(set)
@@ -29,6 +32,8 @@ def save_stream(path, blocks, at):
                 raise ValueError("invalid index")
             seen.add(k)
             continue
+        if observer is not None:
+            observer.accept(k,r)
         if k not in FIELDS:
             continue
         rid = str(r["id"])
@@ -69,7 +74,9 @@ def save_stream(path, blocks, at):
                 parts[lid].add(k,r)
     if not set(FIELDS)<=seen or not sent or not games or not apps or any(needed.values()):
         raise ValueError("truncated Underdog index")
-    return pp_slate._publish(path,parts,at,sent)
+    header = pp_slate._publish(path,parts,at,sent)
+    listed.save(observer,Path(path).parent,at)
+    return header
 
 
 def fetch(path):

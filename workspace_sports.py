@@ -113,7 +113,7 @@ _BREAK = {"until": 0.0}
 # sport on sign-in. Only bounded, known keys are allowed into this map.
 _BOARD_BREAK = {
     **{("/api/sports/board", league, part): {"until": 0.0}
-       for league in LEAGUES for part in ("primary", "more", "view")},
+       for league in LEAGUES for part in ("primary", "more", "view", "inventory")},
     **{("/api/sports/expansion/board", sport, ""): {"until": 0.0}
        for sport in ("soccer", "tennis")},
     **{("/api/sports/newsports/board", sport, ""): {"until": 0.0}
@@ -158,6 +158,8 @@ def reset():
     """Tests: forget every board and the token."""
     for lg in LEAGUES:
         _SNAP[lg] = _empty()
+    import workspace_listings
+    workspace_listings.LIVE.clear()
     _MOVES.clear()
     with _SETTLED_LOCK:
         _SETTLED_MOVES.clear()

@@ -72,6 +72,8 @@ class _Part:
 
 def save_stream(path, blocks, at, wanted=None):
     """Require complete pagination and references. A truncated 200 is never a clear."""
+    from . import listed
+    observer = listed.watch('prizepicks') if wanted is None else None
     wanted = leagues() if wanted is None else wanted
     parts = {str(i):_Part() for i in wanted}
     seen, ids, refs, got = set(),set(),defaultdict(set),set()
@@ -89,6 +91,8 @@ def save_stream(path, blocks, at, wanted=None):
             if k=="links" and (not isinstance(r,dict) or r.get("next")):
                 raise ValueError("next page")
             continue
+        if observer is not None:
+            observer.accept(k,r)
         if k=="data":
             if "included" in seen:
                 raise ValueError("unexpected order")
@@ -127,7 +131,9 @@ def save_stream(path, blocks, at, wanted=None):
             or (meta.get("total_count") is not None and meta["total_count"]!=sent)
             or not ids or refs.keys()!=got):
         raise ValueError("incomplete response")
-    return _publish(path,parts,at,sent)
+    header = _publish(path,parts,at,sent)
+    listed.save(observer,Path(path).parent,at)
+    return header
 
 
 def _publish(path,parts,at,sent):

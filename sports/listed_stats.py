@@ -1,0 +1,454 @@
+"""Exact research series for regular props outside the fitted market set.
+
+Read ESPN final boxes and the *same* game's play log off the member path. A
+partial game, ambiguous player or disagreement with a recorded total can never
+supply a period estimate. These numbers are not settlement or training records.
+"""
+
+from collections import Counter, defaultdict
+import json
+from math import isfinite
+
+NFL_FIELDS = {
+    "rush_yds": "rushing.rushingYards",
+    "rush_att": "rushing.rushingAttempts",
+    "rush_td": "rushing.rushingTouchdowns",
+    "longest_rush": "rushing.longRushing",
+    "pass_att": "passing.passingAttempts",
+    "pass_cmp": "passing.completions",
+    "pass_yds": "passing.passingYards",
+    "pass_td": "passing.passingTouchdowns",
+    "pass_int": "passing.interceptions",
+    "sacks_taken": "passing.sacks",
+    "passer_rating": "passing.QBRating",
+    "rec": "receiving.receptions",
+    "rec_td": "receiving.receivingTouchdowns",
+    "rec_yds": "receiving.receivingYards",
+    "targets": "receiving.receivingTargets",
+    "longest_reception": "receiving.longReception",
+    "tackles": "defensive.totalTackles",
+    "solo_tackles": "defensive.soloTackles",
+    "sacks": "defensive.sacks",
+    "punts": "punting.punts",
+    "punts_inside_20": "punting.puntsInside20",
+    "kicking_points": "kicking.totalKickingPoints",
+    "field_goals": "kicking.fieldGoalsMade",
+    "fg_att": "kicking.fieldGoalAttempts",
+    "xp_att": "kicking.extraPointAttempts",
+    "extra_points": "kicking.extraPointsMade",
+    "fumbles_lost": "fumbles.fumblesLost",
+    "defensive_ints": "interceptions.interceptions",
+}
+NBA_FIELDS = {
+    **{k: k for k in ("points", "assists", "rebounds", "steals", "blocks", "turnovers")},
+    "threes": "threePointFieldGoalsMade",
+}
+NBA_SUMS = {
+    "pra": ("points", "rebounds", "assists"),
+    "pa": ("points", "assists"),
+    "pr": ("points", "rebounds"),
+    "ra": ("rebounds", "assists"),
+    "stocks": ("steals", "blocks"),
+}
+NFL_SUMS = {
+    "rush_rec_yds": ("rush_yds", "rec_yds"),
+    "pass_rush_yds": ("pass_yds", "rush_yds"),
+    "rush_rec_td": ("rush_td", "rec_td"),
+    "pass_rush_rec_td": ("rush_td", "rec_td", "pass_td"),
+}
+CATEGORIES = ("points", "rebounds", "assists", "steals", "blocks")
+PERIODS = {"q1": (1,), "q2": (2,), "q3": (3,), "q4": (4,), "first_half": (1, 2), "second_half": (3, 4)}
+RECEIVED = ("Passing Touchdown", "Pass Reception")
+THROWN = (*RECEIVED, "Pass Incompletion", "Pass Interception Return", "Interception Return Touchdown")
+RAN = ("Rush", "Rushing Touchdown")
+
+
+def number(x):
+    return type(x) in (int, float) and isfinite(x)
+
+
+def add_components(league, stats):
+    for k, terms in (NFL_SUMS if league == "nfl" else NBA_SUMS).items():
+        if all(v in stats for v in terms):
+            stats[k] = sum(stats[v] for v in terms)
+
+
+def box(league, facts):
+    fields = NFL_FIELDS if league == "nfl" else NBA_FIELDS
+    stats = {k: facts[f] for k, f in fields.items() if number(facts.get(f))}
+    if league == "nfl":
+        if "tackles" in stats and "solo_tackles" in stats and stats["tackles"] >= stats["solo_tackles"]:
+            stats["defensive_assists"] = stats["tackles"] - stats["solo_tackles"]
+        if "pass_cmp" in stats and stats.get("pass_att", 0) > 0:
+            stats["completion_pct"] = round(100 * stats["pass_cmp"] / stats["pass_att"], 2)
+        if "rush_yds" in stats and stats.get("rush_att", 0) > 0:
+            stats["yards_per_carry"] = round(stats["rush_yds"] / stats["rush_att"], 2)
+    elif all(k in stats for k in CATEGORIES):
+        tens = sum(stats[k] >= 10 for k in CATEGORIES)
+        stats["double_double"] = int(tens >= 2)
+        stats["triple_double"] = int(tens >= 3)
+    add_components(league, stats)
+    return stats
+
+
+def valid_plays(plays, expected):
+    """Only complete ordered logs with unique play identities can produce splits."""
+    if not plays or len(plays) != expected:
+        return False
+    if {1, 2, 3, 4} - {p.get("period") for p in plays}:
+        return False
+    if len({p.get("play_id") for p in plays}) != len(plays) or not all(
+        p.get("play_id") and type(p.get("period")) is int for p in plays
+    ):
+        return False
+    return all(number(p.get("seq")) and p["period"] > 0 for p in plays) and all(
+        a["seq"] < b["seq"] and a["period"] <= b["period"] for a, b in zip(plays, plays[1:])
+    )
+
+
+def football(plays, boxes):
+    # Use provider roles, never text abbreviations. Bind counts AND yardage
+    # to the official final before assigning anything to a quarter.
+    log = defaultdict(lambda: defaultdict(list))
+    first_td = None
+    for p in plays:
+        kind = p["type"]
+        td = "Touchdown" in (kind or "") or str(p.get("scoring_type")).lower() == "touchdown"
+        if not td and kind not in RAN and kind not in THROWN:
+            continue
+        roles = defaultdict(list)
+        for a in json.loads(p["athletes"] or "[]"):
+            if a.get("id"):
+                roles[a.get("role")].append(str(a["id"]))
+
+        def single(k):
+            return roles[k][0] if len(roles[k]) == 1 else None
+
+        if td and first_td is None:
+            first_td = single("scorer") or False
+        y = p.get("yards")
+        if not number(y):
+            continue
+        q = p["period"]
+        if kind in RAN and single("rusher"):
+            log[single("rusher")]["rush"].append((q, y, int(kind == "Rushing Touchdown")))
+        if kind in THROWN and single("passer"):
+            log[single("passer")]["attempt"].append((q, int(kind in RECEIVED)))
+            if kind in RECEIVED:
+                log[single("passer")]["pass"].append((q, y, int(kind == "Passing Touchdown")))
+        if kind in RECEIVED and single("receiver"):
+            log[single("receiver")]["rec"].append((q, y, int(kind == "Passing Touchdown")))
+
+    out = {}
+    for pid, total in boxes.items():
+        groups = log.get(pid, {})
+        if not any(k in total for k in ("rush_att", "pass_att", "targets", "rec")):
+            continue
+        extra = {}
+        if first_td:
+            extra["first_td_scorer"] = int(first_td == pid)
+        by_q = defaultdict(dict)
+        for part, check in (("rush", "rush_att"), ("rec", "rec"), ("pass", "pass_cmp")):
+            series = groups.get(part, ())
+            yds = part + "_yds"
+            scores = part + "_td"
+            if (
+                len(series) != total.get(check)
+                or sum(p[1] for p in series) != total.get(yds)
+                or sum(p[2] for p in series) != total.get(scores)
+            ):
+                continue
+            if part == "pass" and series:
+                extra["longest_completion"] = max(r[1] for r in series)
+            if part == "rush" and len(series) >= 5:
+                extra["first_5_rush"] = sum(r[1] for r in series[:5])
+            if part == "rec" and series:
+                extra["first_reception_yds"] = series[0][1]
+            attempts = groups.get("attempt", ())
+            if (
+                part == "pass"
+                and len(attempts) == total.get("pass_att")
+                and sum(v for _, v in attempts) == len(series)
+            ):
+                if len(attempts) >= 10:
+                    extra["first_10_cmp"] = sum(v for _, v in attempts[:10])
+                streak = longest = 0
+                for _, v in attempts:
+                    streak = streak + 1 if v else 0
+                    longest = max(streak, longest)
+                extra["consecutive_cmp"] = longest
+            for scope, periods in PERIODS.items():
+                period = [r for r in series if r[0] in periods]
+                by_q[scope][check] = len(period)
+                by_q[scope][yds] = sum(r[1] for r in period)
+                by_q[scope][scores] = sum(r[2] for r in period)
+        for name, key, low, n in (
+            ("q25_pass", "pass_yds", 25, 4),
+            ("q5_rush", "rush_yds", 5, 4),
+            ("q1_reception", "rec", 1, 4),
+            ("h25_rush", "rush_yds", 25, 2),
+            ("h25_rec", "rec_yds", 25, 2),
+            ("h100_pass", "pass_yds", 100, 2),
+        ):
+            periods = ("q1", "q2", "q3", "q4") if n == 4 else ("first_half", "second_half")
+            if all(key in by_q[v] for v in periods):
+                extra[name] = sum(by_q[v][key] >= low for v in periods)
+        for stats in by_q.values():
+            add_components("nfl", stats)
+        out[pid] = {"full_game": extra, **by_q}
+    return out
+
+
+def basketball(plays, boxes, starters):
+    observed = defaultdict(set)
+    for pid in starters:
+        observed[pid].add(1)
+    totals = defaultdict(Counter)
+    qtr = defaultdict(lambda: defaultdict(Counter))
+
+    def add(pid, quarter, key, n=1):
+        totals[pid][key] += n
+        qtr[pid][quarter][key] += n
+
+    for p in plays:
+        participants = [str(x["id"]) for x in json.loads(p["athletes"] or "[]") if x.get("id")]
+        if not participants:
+            continue
+        q = p["period"]
+        for pid in participants:
+            observed[pid].add(q)
+        who = participants[0]
+        if p.get("scoring") and p["score_value"] in (1, 2, 3) and p.get("shooting"):
+            add(who, q, "points", p["score_value"])
+            if p["score_value"] == 3:
+                add(who, q, "threes")
+            if len(participants) == 2 and "assist" in (p.get("text") or "").lower():
+                add(participants[1], q, "assists")
+        elif p["type"] in ("Defensive Rebound", "Offensive Rebound"):
+            add(who, q, "rebounds")
+    out = {}
+    for pid, box_stats in boxes.items():
+        bound = [k for k in ("points", "assists", "rebounds", "threes") if totals[pid][k] == box_stats.get(k)]
+        out[pid] = {}
+        for scope, periods in PERIODS.items():
+            if not observed[pid].intersection(periods):
+                continue
+            vals = {k: sum(qtr[pid][i][k] for i in periods) for k in bound}
+            add_components("nba", vals)
+            out[pid][scope] = vals
+    return out
+
+
+def reconcile(boxes, players, teams):
+    """A sparse field is zero only if the entire nonnegative team total has
+    already been assigned to reported players. Missing logs never count.
+    """
+    valid = {}
+    for club, team in teams.items():
+        ids = {pid for pid, r in players.items() if r["team_id"] == club}
+        other = team["opp"]
+        totals = team["stats"]
+        against = teams.get(other, {}).get("stats", {})
+        if not ids or not against or other == club or teams[other].get("opp") != club:
+            continue
+
+        def complete(key, expected):
+            values = [boxes[p][key] for p in ids if key in boxes[p]]
+            return (
+                number(expected)
+                and expected >= 0
+                and int(expected) == expected
+                and all(v >= 0 and int(v) == v for v in values)
+                and sum(values) == expected
+            )
+
+        rush = complete("rush_att", totals.get("rushingAttempts"))
+        rec = complete("rec", totals.get("completions"))
+        passers = complete("pass_att", totals.get("passingAttempts"))
+        picks = complete("defensive_ints", against.get("interceptions"))
+        lost = complete("fumbles_lost", totals.get("fumblesLost"))
+        for pid in ids:
+            x = boxes[pid]
+            if picks and "tackles" in x:
+                x.setdefault("defensive_ints", 0)
+            elif not picks:
+                x.pop("defensive_ints", None)
+            offensive = any(x.get(k, 0) > 0 for k in ("pass_att", "rush_att", "targets", "rec"))
+            if not offensive:
+                continue
+            if lost:
+                x.setdefault("fumbles_lost", 0)
+            else:
+                x.pop("fumbles_lost", None)
+            if rush and not x.get("rush_att") and not x.get("rush_yds"):
+                for field in ("rush_td", "rush_att", "rush_yds"):
+                    x.setdefault(field, 0)
+            if rec and not x.get("rec") and not x.get("rec_yds"):
+                for field in ("rec_td", "rec", "rec_yds"):
+                    x.setdefault(field, 0)
+            if passers and not x.get("pass_att") and not x.get("pass_yds"):
+                for field in ("pass_td", "pass_att", "pass_cmp", "pass_yds", "pass_int"):
+                    x.setdefault(field, 0)
+            add_components("nfl", x)
+            valid[pid] = True
+    return valid
+
+
+def pp_scores(plays, boxes, extra):
+    """PrizePicks NFL only. No inference from a pricing multiplier or another
+    platform's fantasy line. See docs/period-inventory.md for source rules.
+    """
+    # Split the scoring extras out of the normal yards. An interception, fumble,
+    # conversion or special score must be attached to its actual play/period.
+    import re
+
+    scores = defaultdict(lambda: defaultdict(Counter))
+    bad = set()
+    unknown_conversions = False
+    tds = defaultdict(Counter)
+    for p in plays:
+        kind = p["type"] or ""
+        td = p.get("scoring_type") == "touchdown" or "Touchdown" in kind
+        kick = kind in ("Field Goal Good", "Field Goal Missed", "Blocked Field Goal")
+        interception = kind in ("Pass Interception Return", "Interception Return Touchdown")
+        if not (td or kick or interception or "Fumble" in kind):
+            continue
+        roles = defaultdict(list)
+        for a in json.loads(p["athletes"] or "[]"):
+            if a.get("id"):
+                roles[a.get("role")].append(str(a["id"]))
+
+        def only(role):
+            rr = roles[role]
+            return rr[0] if len(rr) == 1 else None
+
+        q = p["period"]
+        text = (p.get("text") or "").upper()
+        if interception:
+            scores[only("passer")][q]["pass_int"] += 1
+        if "Fumble" in kind and ("Opponent" in kind or "Opp" in kind):
+            scores[only("fumbler")][q]["fumbles_lost"] += 1
+        if kick:
+            kicker = only("kicker")
+            entry = scores[kicker][q]
+            entry["fg_att"] += 1
+            if kind == "Field Goal Good":
+                length = p.get("yards")
+                if not number(length) or not 10 <= length <= 85:
+                    bad.add(kicker)
+                else:
+                    entry["fg"] += 1
+                    entry["kick"] += 5 if length >= 50 else 4 if length >= 40 else 3
+            else:
+                entry["kick"] -= 1
+        if not td:
+            continue
+        scorer = only("scorer")
+        if kind in ("Passing Touchdown", "Rushing Touchdown"):
+            tds[scorer]["rush_rec_td"] += 1
+            if kind == "Passing Touchdown":
+                tds[only("passer")]["pass_td"] += 1
+        elif kind in (
+            "Kickoff Return Touchdown",
+            "Punt Return Touchdown",
+            "Field Goal Return Touchdown",
+            "Fumble Recovery (Own)",
+        ):
+            if not scorer:
+                unknown_conversions = True
+            scores[scorer][q]["extra"] += 6
+        elif kind not in (
+            "Interception Return Touchdown",
+            "Sack Opp Fumble Recovery",
+            "Fumble Recovery (Opponent)",
+        ):
+            # Ambiguous recoveries or other scoring are not silently ignored.
+            if scorer:
+                bad.add(scorer)
+            else:
+                unknown_conversions = True
+        if re.search(r"(?:TWO|2)[ -]POINT (?:CONVERSION|ATTEMPT)", text):
+            if "ATTEMPT SUCCEEDS" in text or "ATTEMPT IS GOOD" in text:
+                actors = {only("patScorer")}
+                if " PASS " in text.split("CONVERSION")[-1]:
+                    actors.add(only("patPasser"))
+                if None in actors:
+                    unknown_conversions = True
+                for pid in actors:
+                    scores[pid][q]["extra"] += 2
+            elif "ATTEMPT FAILS" not in text:
+                unknown_conversions = True
+        elif only("kicker") or only("patScorer"):
+            pid = only("kicker") or only("patScorer")
+            e = scores[pid][q]
+            e["xp_att"] += 1
+            if re.search(r"EXTRA POINT (?:IS )?GOOD", text):
+                e["xp"] += 1
+                e["kick"] += 1
+            elif "NO GOOD" in text or "BLOCKED" in text or "MISSED" in text:
+                e["kick"] -= 1
+            else:
+                bad.add(pid)
+
+    for pid, stats in boxes.items():
+        if pid in bad:
+            continue
+        events = scores[pid]
+
+        def counts(periods):
+            # Counter addition discards negative values. A missed kick must
+            # still reduce the total even when another quarter is positive.
+            result = Counter()
+            for q in periods:
+                result.update(events[q])
+            return result
+
+        full = counts(list(events))
+
+        def save(scope, value):
+            extra.setdefault(pid, {}).setdefault(scope, {})["pp_fantasy"] = round(value, 2)
+
+        if "field_goals" in stats:
+            if not all(
+                stats.get(k) == full[v]
+                for k, v in (
+                    ("field_goals", "fg"),
+                    ("fg_att", "fg_att"),
+                    ("extra_points", "xp"),
+                    ("xp_att", "xp_att"),
+                )
+            ):
+                continue
+            save("full_game", full["kick"])
+            for scope, qs in PERIODS.items():
+                save(scope, counts(qs)["kick"])
+            continue
+        keys = ("pass_yds", "pass_td", "rush_yds", "rush_td", "rec", "rec_yds", "rec_td")
+        if (
+            unknown_conversions
+            or not any(stats.get(k, 0) > 0 for k in ("rush_att", "pass_att", "rec", "targets"))
+            or not all(k in stats for k in keys)
+            or not all(full[k] == stats.get(k) for k in ("pass_int", "fumbles_lost"))
+            or not all(tds[pid][k] == stats.get(k) for k in ("pass_td", "rush_rec_td"))
+        ):
+            continue
+
+        def fantasy(d, others):
+            return (
+                d["pass_yds"] * 0.04
+                + d["pass_td"] * 4
+                + d["rush_yds"] * 0.1
+                + d["rush_td"] * 6
+                + d["rec"]
+                + d["rec_yds"] * 0.1
+                + d["rec_td"] * 6
+                - others["pass_int"]
+                - others["fumbles_lost"]
+                + others["extra"]
+            )
+
+        save("full_game", fantasy(stats, full))
+        for scope, qs in PERIODS.items():
+            detail = extra.get(pid, {}).get(scope, {})
+            if all(k in detail for k in keys):
+                save(scope, fantasy(detail, counts(qs)))

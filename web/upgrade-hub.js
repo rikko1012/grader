@@ -151,6 +151,7 @@ export function mount(C) {
       const age=C.serverNow()-Date.parse(r.offer.seen_at||feed?.at);
       if(Date.now()-b.at>=45000||!Number.isFinite(age)||age<0||age>=300000)return 'Refresh failed';
     }
+    if(r.inventory_only)return Number.isFinite(r.inventory_until) && C.serverNow()<r.inventory_until*1000 ? null : 'Source needs a refresh';
     if(feed && feed.state!=='ok') return 'Source '+(feed.state||'unavailable');
     /* CS2 marks a line whose Grader side the app dropped as held ("Unavailable - side not offered") and the board left it off. It is
        shown as a Not offered row instead (owner 2026-11-12), like NBA / NFL: Grader's side and chance, no letter, stake, edge or add */
@@ -669,7 +670,7 @@ export function mount(C) {
   }
   /* NBA / NFL faces (audit 2026-11-05): ESPN headshot in a circle with the team logo; esports rows get none */
   const researchSport=r=>r.sport==='soccer'||r.sport==='tennis'||!!R.me.features?.new_sports?.[r.sport];
-  const infoOnly=r=>researchSport(r)&&r.research_only&&!r.slip_ok&&!notOffered(r)&&!C.oneSided(r);
+  const infoOnly=r=>!!r.inventory_only||researchSport(r)&&r.research_only&&!r.slip_ok&&!notOffered(r)&&!C.oneSided(r);
   const faceOf = (r,size) => C.faceHtml?C.faceHtml(r.sport,{id:r.player.id,key:r.player.key,name:r.player.name,team:r.player.team_abbr||r.player.team,size,cls:'h-face'}):'';
   const kindOf = r => C.lineKind?C.lineKind(r.offer.platform,r.market.line_type):'';
   const boardPlayerKey = r => [r.sport,r.event.id,r.player.key].join('|');
