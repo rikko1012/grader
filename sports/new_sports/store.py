@@ -113,14 +113,39 @@ def history_batch():
     """Hold at most a main and split reader for one timed board build."""
     with ExitStack() as handles:
         opened = {}
+        cached = {}
+
+        def snapshot(path):
+            if path not in opened and len(opened) < 2 and path.is_file():
+                opened[path] = handles.enter_context(source_archive.history_snapshot(path))
+            return opened.get(path)
+
+        def prime_nhl(path, players, as_of, deadline):
+            from . import nhl_window
+            path = Path(path)
+            group = list(dict.fromkeys(players))[:nhl_window.MAX_PLAYERS]
+            if len(group) >= 24 and path not in cached and len(cached) < 2:
+                cached[path] = (as_of, nhl_window.prime(snapshot(path), group, _instant(as_of), deadline))
 
         def read(path, sport, player, limit=200, *, as_of=None):
             path = Path(path)
-            if path not in opened and len(opened) < 2 and path.is_file():
-                opened[path] = handles.enter_context(source_archive.history_snapshot(path))
-            return history(path, sport, player, limit, as_of=as_of, _snapshot=opened.get(path))
+            if sport == "nhl" and limit == 40 and path in cached:
+                stamp, by_player = cached[path]
+                if as_of == stamp and player in by_player:
+                    return _unpack(by_player[player])
+            return history(path, sport, player, limit, as_of=as_of, _snapshot=snapshot(path))
 
+        read.prime_nhl = prime_nhl
         yield read
+
+
+def _instant(as_of):
+    if as_of is None:
+        return None
+    cutoff = datetime.fromisoformat(str(as_of).replace('Z','+00:00'))
+    if cutoff.tzinfo is None:
+        raise ValueError('as_of requires timezone')
+    return cutoff.astimezone(timezone.utc).isoformat()
 
 
 def history(path, sport, player, limit=200, *, as_of=None, _snapshot=None):
@@ -130,12 +155,7 @@ def history(path, sport, player, limit=200, *, as_of=None, _snapshot=None):
     limit=max(1,min(500,int(limit)))
     if not Path(path).exists():
         return []
-    cutoff = None
-    if as_of is not None:
-        cutoff = datetime.fromisoformat(str(as_of).replace('Z','+00:00'))
-        if cutoff.tzinfo is None:
-            raise ValueError('as_of requires timezone')
-        cutoff = cutoff.astimezone(timezone.utc).isoformat()
+    cutoff = _instant(as_of)
     # Filter BEFORE ranking revisions. Otherwise a correction collected tomorrow
     # could either leak into yesterday's forecast or erase the original input.
     restriction = ' AND observed<=? AND start<?' if cutoff else ''
@@ -155,6 +175,10 @@ def history(path, sport, player, limit=200, *, as_of=None, _snapshot=None):
             (PARTITION BY event,scope ORDER BY observed DESC,rowid DESC) AS rn
             FROM observations WHERE sport=? AND player=?''' + restriction +
             ') WHERE rn=1 ORDER BY start DESC LIMIT ?', params).fetchall()
+    return _unpack(rows)
+
+
+def _unpack(rows):
     result=[]
     for payload, imported_at, revision in rows:
         row=json.loads(payload)
