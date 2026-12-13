@@ -1004,6 +1004,16 @@ def run(con, db=None, now=None, market=None):
             counts["held"] = len(holds)
         con.commit()
         counts.update(archive_news(news))
+        if now is None:
+            # H1 only observes committed prematch rows. A failed diagnostic
+            # cannot change the board, the model, or the learning ledger.
+            try:
+                from . import opponent_trials
+                seen = opponent_trials.observe(con, h, news)
+                if seen:
+                    counts["_opponent_trials"] = seen
+            except Exception as exc:
+                counts["_opponent_trials"] = {"error": type(exc).__name__}
     finally:
         if db is None:
             h.db.close()

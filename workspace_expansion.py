@@ -705,6 +705,66 @@ def _current_document(srv, sport):
     return {k:doc[k] for k in ('sport','sources','offers','invalid_rows') if k in doc}, True
 
 
+def _pending_point(offer, research, doc, now):
+    """Display a validated price-only update. Never hand it to a pick or a receipt."""
+    if (not doc.get('model_points') or os.environ.get('SCOUT_PRICE_REFRESH_PROJECTION','1') == '0'
+            or offer['platform'] != 'underdog' or offer.get('variant') != 'balanced'
+            or not research.get('identity') or not _eligible(offer, doc.get('sport'), now)):
+        return
+    try:
+        key = hashlib.sha256(json.dumps([offer[k] for k in ('sport','platform','offer_id','revision')],
+            separators=(',', ':'), allow_nan=False).encode()).hexdigest()
+        if key in (doc.get('forecasts') or {}):
+            return
+        p = doc['model_points'].get(key)
+        if not p:
+            return
+        def epoch(val):
+            dt = datetime.fromisoformat(val.replace('Z','+00:00'))
+            if dt.tzinfo is None:
+                raise ValueError("unverified price time")
+            return dt.timestamp()
+        if (p['offer_revision'] != offer['revision'] or p['identity'] != research['identity']
+                or any(p[k] != offer[k] for k in ('line', 'start', 'stat', 'scope'))
+                or p['published_at'] != doc.get('forecasts_at')
+                or not 0 <= now-epoch(p['published_at']) < 600
+                or not epoch(p['made_at']) <= epoch(p['published_at']) < epoch(offer['start'])
+                or type(p['projection']) not in (int,float)
+                or not math.isfinite(p['projection']) or p['projection'] < 0
+                or not isinstance(p['model_version'], str) or not p['model_version']
+                or not offer.get('sides') or set(offer['sides'])-{'over','under'}):
+            return
+        for side in offer['sides'].values():
+            m=side.get('multiplier')
+            if type(m) not in (int,float) or not math.isfinite(m) or m <= 0:
+                return
+        if not member_games(research):
+            # A first-half forecast uses regulation goals as an input. Never turn
+            # those goals into first-half history, hit counts or outcomes.
+            if (offer.get('sport') != 'soccer' or offer.get('stat') != 'goals'
+                    or offer.get('scope') != 'first_half' or p.get('component_model') != 'first_half_goals'
+                    or type(p.get('sample')) is not int or not 0 < p['sample'] <= len(research.get('model_games') or ())
+                    or not _history_ok({'games': research['model_games']})):
+                return
+        return p
+    except (KeyError, TypeError, ValueError, AttributeError, OSError, OverflowError):
+        return
+
+
+def _apply_point(rec, p):
+    if any(rec['scout'].get(k) is not None for k in ('projection','grade','side','p_side','p_over','p_under')):
+        return
+    detail = 'The multiplier changed. This projection is unchanged. The grade needs a fresh price check.'
+    rec['scout'].update(projection=p['projection'], model_version=p['model_version'], forecast_at=p['made_at'],
+                        read_rev='price-check-' + p['offer_revision'] + '-' + p['published_at'], units=0,
+                        hold={'short':'Checking price', 'reason':detail},
+                        validation={'kind':'model_estimate','label':'Checking price','detail':detail})
+    rec.update(slip_ok=False, research_only=True, price_pending=True)
+    for window in ('l5','l10','l20'):
+        if not (rec['history'].get(window) or {}).get('n'):
+            rec['history'][window] = None
+
+
 def _build(srv, sport):
     doc, quote_only = _current_document(srv, sport)
     sources = doc.get('sources') or {}
@@ -740,7 +800,7 @@ def _build(srv, sport):
             # on the board. A line whose player / match is not linked to our results yet, or that has no saved games and no
             # lettered forecast, is a view-only row (no letter, no stake, no chance: "No forecast"); before, it was left off and
             # only counted. It is never tracked or put on a slip (check_leg: no saved forecast). Rollback EXPANSION_VIEW_ONLY=0.
-            view_only = None
+            view_only = pending_point = None
             ok_ = (o['platform'], o['offer_id'])
             # transient-failure rule (soccer-collapse-1201): a line that was linked / had history on an earlier build, or that has a
             # saved forecast of this exact revision, and lost its research now is a load blip - it stays off the actionable index and rechecks
@@ -758,7 +818,9 @@ def _build(srv, sport):
                 forecast = None
             else:
                 forecast = _forecast(o, research, doc.get('forecasts') or {}, doc.get('forecasts_at'))
-                if not member_games(research) and not (forecast and forecast.get('grade')):
+                if not forecast:
+                    pending_point = _pending_point(o, research, doc, now)
+                if not pending_point and not member_games(research) and not (forecast and forecast.get('grade')):
                     no_history += 1
                     # an unlettered saved estimate with no games is shown view-only (no chance, "no graded forecast")
                     if not view_only_on() or seen:
@@ -771,6 +833,8 @@ def _build(srv, sport):
                 else:
                     linked_now.add(ok_)
             r = _record(o, research, forecast)
+            if pending_point:
+                _apply_point(r, pending_point)
             if not forecast and not view_only and research.get('point') and len(member_games(research)) == len(research.get('games') or []):
                 import workspace_points
                 workspace_points.attach(r, research['point'])

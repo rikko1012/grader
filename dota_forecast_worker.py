@@ -767,6 +767,27 @@ def _withdraw(st, fcon, s, reason):
         st['errors']['withdraw:' + type(e).__name__] += 1
 
 
+def _opponent_record(doc, fixture):
+    # Keep a narrow worker-only observation. Do not alter the frozen receipt.
+    row = {k: doc.get(k) for k in ('id', 'identity', 'dltv', 'p_over', 'p_under',
+           'offered_sides', 'side_chance', 'made_at', 'start_utc', 'projection', 'provenance')}
+    row['lineup'] = [[p.get('player_id'), p.get('team_id')] for p in fixture['players']]
+    row['verified_start'] = fixture.get('series_started_at')
+    return row
+
+
+def _opponents(st, fcon, maps, docs, now_fn, last_hits=None):
+    if now_fn is not None:
+        return
+    try:
+        import dota_opponent_review
+        seen = dota_opponent_review.observe(cap.journal_dir(), fcon, maps, docs, last_hits=last_hits)
+        if seen:
+            st['opponent_trials'] = seen
+    except Exception as exc:
+        st['opponent_trials'] = {'error': type(exc).__name__}
+
+
 def _feedback(st, fcon, maps, docs, now_fn):
     try:
         import dota_feedback
@@ -774,6 +795,7 @@ def _feedback(st, fcon, maps, docs, now_fn):
         st['feedback'] = dota_feedback.cycle(cap.journal_dir(), fcon, maps, docs, stamp)
     except Exception as exc:
         st['feedback'] = {'error': type(exc).__name__}
+    _opponents(st, fcon, maps, docs, now_fn)
 
 
 def _run_pass(st, read_maps_fn, read_fixtures_fn, now_fn, read_lh_fn=None):
@@ -886,8 +908,7 @@ def _run_pass(st, read_maps_fn, read_fixtures_fn, now_fn, read_lh_fn=None):
                 out = write_forecast(fcon, doc, now)
                 if out == 'written':
                     st['written'] += 1
-                    trials.append({k: doc.get(k) for k in ('id', 'identity', 'dltv', 'p_over', 'p_under',
-                        'offered_sides', 'side_chance', 'made_at', 'start_utc', 'projection', 'provenance')})
+                    trials.append(_opponent_record(doc, fixture))
                     try:
                         write_card_facts(fcon, doc, forecast, bundle)
                     except Exception as e:      # display facts only: counted, the forecast stands
@@ -1093,6 +1114,7 @@ def _fantasy_pass(st, listed, resolved, history, selected, maps_by_id, maps_read
             fs['fit'] = {**timing, 'fantasy_artifact_id': fbundle['id']}
             _guard(st, 'fantasy_fit')
         fs['fantasy_artifact_id'] = fbundle['id']
+        trials = []
         for s in todo:
             r = resolved.get(s['state_id']) or {'status': 'unmatched', 'reason': 'not_resolved'}
             if r['status'] != 'matched':
@@ -1122,6 +1144,7 @@ def _fantasy_pass(st, listed, resolved, history, selected, maps_by_id, maps_read
                 out = write_forecast(fcon, doc, now)
                 if out == 'written':
                     fs['written'] += 1
+                    trials.append(_opponent_record(doc, fixture))
                 else:
                     fs['skipped'][out] += 1
             except ValueError as e:
@@ -1131,6 +1154,7 @@ def _fantasy_pass(st, listed, resolved, history, selected, maps_by_id, maps_read
                 fs['errors']['fantasy_offer:' + type(e).__name__] += 1
                 fs['last_offer_error'] = cap.safe_error(e)
                 _fantasy_withdraw(fs, fcon, s, 'error')
+        _opponents(fs, fcon, selected, trials, now_fn, last_hits=lh_index)
         _guard(st, 'fantasy_forecasts')
     finally:
         fcon.close()
