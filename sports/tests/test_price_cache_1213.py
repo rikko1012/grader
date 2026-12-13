@@ -98,9 +98,52 @@ def test_respects_space_floor_and_rollback(monkeypatch):
     assert request()[1]["counts"] == {"paired": 3}
     monkeypatch.setenv("SPORTS_PAIR_RECOVERY_1213", "1")
     monkeypatch.setattr(scheduler, "standard", lambda *a: True)
-    spec = scheduler.default_jobs()["paired-prices"]
-    assert spec["cls"] == scheduler.LIGHT and spec["prio"] >= 8 and spec["flag"] == "SPORTS_FORECAST"
-    assert spec["locks"] == ("paired-prices",)
+    assert "paired-prices" not in scheduler.default_jobs()  # no extra slot, even enabled
+
+
+def test_settle_post_only_uses_spare_time(monkeypatch):
+    from sports import paired_cache as pc, worker
+
+    calls = []
+    monkeypatch.setenv("SPORTS_PAIR_RECOVERY_1213", "1")
+    monkeypatch.setenv("SPORTS_FORECAST", "1")
+    monkeypatch.delenv("SPORTS_JOB_SETTLE_POST_CAP_MB", raising=False)
+    monkeypatch.setattr(scheduler, "standard", lambda: True)
+    monkeypatch.setattr(worker, "rss_mb", lambda: 110)
+    monkeypatch.setattr(pc, "run", lambda root, budget: calls.append(budget) or {"state": "partial"})
+    now = worker.time.time()
+    for why in ("partial", "error", "interrupted"):
+        assert worker._price_evidence(now + 600, {why: 1})["state"] == "waiting_for_scorecard"
+        assert worker._price_evidence(now + 600, {"shadow": {why: 1}})["state"] == "waiting_for_shadow"
+    assert worker._price_evidence(now + 5, {})["state"] == "no_spare_time"
+    assert worker._price_evidence(None, {}) is None
+    assert not calls
+    assert worker._price_evidence(now + 600, {})["state"] == "partial" and calls == [18]
+    assert worker._price_evidence(now + 13, {})["state"] == "partial" and 2 <= calls[1] <= 8
+    monkeypatch.setattr(worker, "rss_mb", lambda: 200)
+    assert worker._price_evidence(now + 600, {})["state"] == "memory_reserve"
+    monkeypatch.setenv("SPORTS_PAIR_RECOVERY_1213", "0")
+    assert worker._price_evidence(now + 600, {}) is None
+    assert len(calls) == 2
+
+
+def test_evidence_does_not_block_settlement(monkeypatch):
+    from sports import paired_cache as pc, worker
+
+    monkeypatch.setattr(scheduler, "standard", lambda: True)
+    monkeypatch.setattr(worker, "rss_mb", lambda: 105)
+    monkeypatch.setenv("SPORTS_JOB_SETTLE_POST_CAP_MB", "270")
+    monkeypatch.setenv("SPORTS_PAIR_RECOVERY_1213", "1")
+    monkeypatch.setenv("SPORTS_FORECAST", "1")
+
+    def issue(root, budget):
+        raise sqlite3.OperationalError("private filename")
+
+    monkeypatch.setattr(pc, "run", issue)
+    assert worker._price_evidence(worker.time.time() + 600, {}) == {
+        "state": "error",
+        "type": "OperationalError",
+    }
 
 
 def test_hot_capture_incremental_and_untouched_receipts():

@@ -875,13 +875,6 @@ def default_jobs():
             timeout_s=90, flag="SCOUT_NEWSPORT_MEMBER_SNAPSHOT", cap_mb=180,
             cls=LIGHT, prio=6, locks=("new-sports-member",), fail_wait_max_s=120,
             cap_fixed_mb=180, starve_after_s=60)
-    # Owner-only historical comparisons. No writes to the canonical, score or
-    # model ledgers, no network fetches, no decoder in the request process.
-    if std and _flag_on("SPORTS_PAIR_RECOVERY_1213", True):
-        J["paired-prices"] = dict(
-            argv=_py("-m", "sports.paired_cache"), every_s=240, timeout_s=60,
-            flag="SPORTS_FORECAST", cap_mb=86, cap_fixed_mb=86, cls=LIGHT,
-            prio=10, locks=("paired-prices",), fail_wait_max_s=1800)
     scale, two = cap_scale(), max_heavy() >= 2
     for name, spec in J.items():
         key = "SPORTS_JOB_" + name.upper().replace("-", "_")

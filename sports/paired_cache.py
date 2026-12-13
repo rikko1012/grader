@@ -338,6 +338,8 @@ def run(root, budget=34, max_parts=144):
         scores = _source(stack, root / "model" / "learning.db")
         inputs = _source(stack, root / "model" / "forecasts.db")
         db = stack.enter_context(closing(sqlite3.connect(path(root), timeout=0.15)))
+        for ro in (main, scores, inputs):
+            ro.set_progress_handler(lambda: int(time.monotonic() >= end), 2000)
         _init(db)
         tip = scores.execute("SELECT COALESCE(MAX(rowid),0) FROM scorecard").fetchone()[0]
         prior = _state(db, "before") or tip
