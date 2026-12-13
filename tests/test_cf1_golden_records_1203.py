@@ -25,7 +25,8 @@ def _h(x):
     return hashlib.sha256(s.encode()).hexdigest()[:20]
 
 
-def test_nba_records_on_mains_quotes_differ_from_main_only_by_the_basis_key():
+def test_nba_records_on_mains_quotes_differ_from_main_only_by_the_basis_key(monkeypatch):
+    monkeypatch.setenv("SCOUT_UNITS_ALL", "1")  # the Dec 3 golden was captured under ua-1
     b = FIX["boards"]["nba"]
     ms = [dict(m, q=g["q"], kn=g["kn"]) for m, g in zip(b["markets"], FIX["golden"]["nba"]["quotes"])]
     out = recs.run(json.loads(json.dumps(b)), json.loads(json.dumps(ms)))
@@ -44,7 +45,8 @@ def test_nba_records_on_mains_quotes_differ_from_main_only_by_the_basis_key():
     assert len(gold["records"]) == sum(len(m["q"]) for m in ms) >= 20 and based == len(gold["records"])
 
 
-def test_nba_records_x_and_cards_are_byte_identical_to_the_reviewed_branch_golden():
+def test_nba_records_x_and_cards_are_byte_identical_to_the_reviewed_branch_golden(monkeypatch):
+    monkeypatch.setenv("SCOUT_UNITS_ALL", "1")  # the Dec 3 golden was captured under ua-1
     b = FIX["boards"]["nba"]
     ms = [dict(m, q=g["q"], kn=g["kn"]) for m, g in zip(b["markets"], BR["golden_nba"]["quotes"])]
     out = recs.run(json.loads(json.dumps(b)), json.loads(json.dumps(ms)))
@@ -52,3 +54,32 @@ def test_nba_records_x_and_cards_are_byte_identical_to_the_reviewed_branch_golde
     assert sorted(out) == sorted(gold) and BR["main_sha"] == FIX["main_sha"]
     for k in sorted(gold):
         assert [_h(x) for x in out[k]] == gold[k], k
+
+
+def test_binding_default_changes_only_the_thirteen_legacy_stakes_and_their_wording(monkeypatch):
+    """Exact paired replay against BOTH frozen goldens. Holds and all other fields must match."""
+    from workspace_sports import UA_REASON
+
+    for src in (FIX["golden"]["nba"], BR["golden_nba"]):
+        def replay():
+            b = FIX["boards"]["nba"]
+            ms = [dict(m, q=g["q"], kn=g["kn"]) for m, g in zip(b["markets"], src["quotes"])]
+            return recs.run(json.loads(json.dumps(b)), json.loads(json.dumps(ms)))
+
+        monkeypatch.setenv("SCOUT_UNITS_ALL", "1")
+        expected = replay()
+        monkeypatch.delenv("SCOUT_UNITS_ALL")
+        actual = replay()
+        saved = []
+        for rec, card in zip(expected["records"], expected["cards"]):
+            sc = rec["scout"]
+            if not sc.get("units"):
+                continue
+            assert sc.pop("units_model") == 0 and sc["stake_reason"] == UA_REASON
+            assert sc["units"] == card["stake"]["units"] and card["stake"]["rule"] == UA_REASON
+            saved.append(sc["units"])
+            sc.update(units=0, stake_reason="Stakes remain 0.")
+            sc["validation"]["detail"] = "Grader grade. Stakes remain 0."
+            card["stake"].update(units=0, rule="Stakes remain 0.")
+        assert sorted(saved) == [0.5] * 11 + [1.0] * 2
+        assert actual == expected

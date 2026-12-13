@@ -729,21 +729,23 @@ def record_of(lg, doc, m, q, view):
     # cf-1 (2026-12-03, Codex decision item 2): a Lean the board showed because the stat's calibration has no fitted
     # parameters (x.cr) carries no stake at all - "Stakes remain 0." - not the ua-1 Lean stake: its chance is the raw
     # model estimate, so no stake is drawn from it. Every other quote is unchanged.
-    if units_all.enabled() and lean and (grade or short == "No grade yet") and not one and not signal.get("cr"):
+    if lean and (grade or short == "No grade yet") and not one and not signal.get("cr"):
         s_ = rec["scout"]
         if rec["offer"][lean]["offered"]:
             # ua-1: the letter's stake (A 1U, B 0.5U, C 0.5U, Lean 0.5U); a side with no published letter yet reads as a Lean
-            s_.update(units=units_all.shown(0, grade or "Lean", units_all.SPORTS), units_model=0)
+            legacy = units_all.enabled()
+            if legacy:
+                s_.update(units=units_all.shown(0, grade or "Lean", units_all.SPORTS), units_model=0)
             if no_stake:
                 # n4s-1 (sports/board_view, Codex decision 2026-12-03): the model's side is kept but the market prices it at
                 # least as high - a Lean with no stake (0U), never a slip leg (its letter is Lean, not A-C). pb-1: a side /
                 # letter that exists only on the no-push basis - 0U, never a leg, until the display basis is decided
                 s_.update(units=0, units_model=0, stake_reason=NO_STAKE_TEXT[no_stake])
                 s_["validation"] = dict(s_["validation"], detail="Grader grade. " + NO_STAKE_TEXT[no_stake])
-            elif grade:
+            elif grade and legacy:
                 s_["stake_reason"] = UA_REASON
                 s_["validation"] = dict(s_["validation"], detail="Grader grade. " + UA_REASON)
-        elif grade:
+        elif grade and (units_all.enabled() or offer_sides.enabled()):
             # Grader's side is not offered on this platform right now: no pick to stake (as CS2 / LoL) - no stake drawn, and
             # never 'Stakes remain 0' words beside it
             s_.update(units=None, stake_reason=None)

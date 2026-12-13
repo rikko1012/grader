@@ -188,6 +188,12 @@ def current_units(x):
     if x.get("units") is None or enabled():
         return x.get("units")
     if x.get("side_unavailable") or x.get("unavailable") or x.get("available") is False:
+        # Outages have no model output. Preserve the existing zero for this
+        # explicit outage sentinel only. A closed side never draws a stake.
+        if (x.get("kept_from_board") is False and x.get("state") == "UNAVAILABLE"
+                and x.get("unavailable") and not x.get("side_unavailable")
+                and not x.get("side") and type(x["units"]) in (float, int) and x["units"] == 0):
+            return 0.0
         return None
     return min(model_units(x), x["units"]) if approved(x) else 0.0
 
