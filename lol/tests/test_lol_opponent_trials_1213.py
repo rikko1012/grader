@@ -59,26 +59,85 @@ def test_lol_scoreboard_revisions_and_maps(tmp_path, monkeypatch):
     assert lc._row(AT, dict(f, sides={"higher": {"offered": True}}), a) is None
     assert lc._row(AT, dict(f, odds_type="demon"), a) is None
     now = [AT]
-    orig = h.write
-    monkeypatch.setattr(h, "write", lambda *a, **kw: orig(*a, clock=lambda: h.ts(now[0]), **kw))
+    # Separate event time and elapsed time. The slow-IO/partial cursor path
+    # is exercised with an exhausted budget in its own test below.
+    tick = SimpleNamespace(monotonic=lambda: 0.0)
+    monkeypatch.setattr(lc, "time", tick)
+    monkeypatch.setattr(lc.trial, "time", tick)
+
+    def clock():
+        return h.ts(now[0])
+
     hist = SimpleNamespace(by_player={"3": a})
     with closing(sqlite3.connect(tmp_path / "lol.db")) as c:
         c.execute(
             "CREATE TABLE lol_settlements(id INTEGER PRIMARY KEY,unit_key,sid,pid,stat,scope,status,actual,settled_at)"
         )
-        assert lc.observe(c, hist, [(AT, f)])["saved"] == 1
+        # A process stopped while setting up the schema can leave an empty file.
+        (tmp_path / h.FILE).touch()
+        assert not h.due(tmp_path, "dota", clock())
+        saved = lc.observe(c, hist, [(AT, f)], clock=clock)
+        assert saved["saved"] == 1, saved
         now[0] = END
         c.execute(
             "INSERT INTO lol_settlements VALUES(1,'prizepicks|x|11.5','9','3','kills_assists','maps_1_2','graded',14,?)",
             (END,),
         )
-        assert lc.observe(c, hist, [])["revisions"] == 1
+        assert lc.observe(c, hist, [], clock=clock)["revisions"] == 1
         assert list(h.rows(tmp_path / h.FILE))[0]["actual"] == 14
-        assert lc.observe(c, hist, []) == {}
+        assert lc.observe(c, hist, [], clock=clock) == {}
         now[0] = LATER
         c.execute(
             "INSERT INTO lol_settlements VALUES(2,'prizepicks|x|11.5','9','3','kills_assists','maps_1_2','rule_unverified',NULL,?)",
             (LATER,),
         )
-        assert lc.observe(c, hist, [])["revisions"] == 1
+        assert lc.observe(c, hist, [], clock=clock)["revisions"] == 1
         assert list(h.rows(tmp_path / h.FILE))[0]["actual"] is None
+
+
+def test_roll_back_all_first_run_tables_on_setup_failure(tmp_path, monkeypatch):
+    # SQLite commits each bare DDL separately. A failed first write used to
+    # leave a file that other workers assumed already contained cursor tables.
+    def fail(db):
+        db.execute("CREATE TABLE incomplete(id INTEGER)")
+        raise sqlite3.OperationalError("fault during schema setup")
+
+    with monkeypatch.context() as m:
+        m.setattr(h, "_schema", fail)
+        assert h.write(tmp_path, [("unused",)]) == {"error": "OperationalError"}
+    with closing(sqlite3.connect(tmp_path / h.FILE)) as c:
+        assert c.execute("SELECT name FROM sqlite_master WHERE name='incomplete'").fetchone() is None
+
+
+def test_budget_exhaustion_must_retry_same_cursor(tmp_path):
+    p = h.forecast(
+        sport="lol",
+        platform="prizepicks",
+        stat="kills_assists",
+        period="maps1_2",
+        event="e",
+        player="p",
+        version="m",
+        ref=("a", "b"),
+        line=3.5,
+        base=3.7,
+        made=AT,
+        start=START,
+        meetings=h.sample("e", "team", [], AT),
+    )
+    out = h.write(tmp_path, [p], cursor=("lol", 1), clock=lambda: h.ts(AT), budget=0)
+    assert out["partial"] and out["saved"] == 0
+    with closing(sqlite3.connect(tmp_path / h.FILE)) as c:
+        assert c.execute("SELECT * FROM cursors").fetchone() is None
+    ok = h.write(tmp_path, [p], cursor=("lol", 1), clock=lambda: h.ts(AT), budget=3)
+    assert ok["saved"] == 1
+    r = h.resolved("lol", ("a", "b"), 4, END)
+    skip = h.write(tmp_path, outcomes=[r], cursor=("lol", 2), clock=lambda: h.ts(LATER), budget=0)
+    assert skip["partial"] and skip["revisions"] == 0
+    with closing(sqlite3.connect(tmp_path / h.FILE)) as c:
+        assert c.execute("SELECT pos FROM cursors WHERE k='lol'").fetchone() == (1,)
+    assert (
+        h.write(tmp_path, outcomes=[r], cursor=("lol", 2), clock=lambda: h.ts(LATER), budget=3)["revisions"]
+        == 1
+    )
+    assert list(h.rows(tmp_path / h.FILE))[0]["actual"] == 4

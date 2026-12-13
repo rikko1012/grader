@@ -146,6 +146,10 @@ def write(
         if shutil.disk_usage(folder).free < 512 * 1024**2:
             return {"error": "reserve"}
         with closing(sqlite3.connect(path, timeout=0.025)) as db, db:
+            # sqlite3 does not start a transaction for DDL. One transaction
+            # avoids six independent syncs on the first 75 ms capture, and a
+            # failed setup cannot leave a partially initialized checkpoint.
+            db.execute("BEGIN IMMEDIATE")
             _schema(db)
             # On recurring feeds record corrections first, so busy prediction
             # traffic cannot keep previously frozen offers open indefinitely.
@@ -205,6 +209,8 @@ def due(folder, kind, at):
     if not on() or not path.is_file():
         return []
     with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=0.025)) as db:
+        if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='follow'").fetchone():
+            return []
         return db.execute(
             """SELECT ref,local_id FROM follow
             WHERE kind=? AND start<=? AND checked<=? ORDER BY checked,start LIMIT 96""",
