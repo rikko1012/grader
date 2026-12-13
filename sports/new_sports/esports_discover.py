@@ -128,8 +128,11 @@ def batch(sport,day,root,max_details=4,client=None):
             save(directory/(mid+'.json'),{'error':error,'observed_at':seen})
             fetched+=1
             continue
-        facts.append(directory.parent,sport,'event',event['id'],event,seen)
-        facts.append(directory.parent,sport,'roster',event['id'],players,seen)
+        if sport=='cod':
+            facts.cod_fixture(directory.parent, event, players, seen)
+        else:
+            facts.append(directory.parent,sport,'event',event['id'],event,seen)
+            facts.append(directory.parent,sport,'roster',event['id'],players,seen)
         if sport=='cod' and not tournament:
             tournament=(event.get('context') or {}).get('tournament_id')
         detail={'event':event,'players':players}
