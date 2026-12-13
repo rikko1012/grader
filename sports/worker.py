@@ -815,8 +815,24 @@ def settles_here(o):
     direct book feed (books/bridge.DIRECT - FanDuel, BetRivers, Bovada, Unibet AU, PointsBet AU, Hard Rock Bet).
     books-on-1209: Bovada was missing from the old hand-written list, so its quotes were settled under "book house rules
     (unverified)"; reading bridge.DIRECT keeps every direct book (and the next one added there) out."""
+    return o.player_id is not None and _settle_source(o.platform)
+
+
+def _settle_source(platform):
     from .books.bridge import DIRECT
-    return not (o.player_id is None or o.platform.startswith(("oddsapi", "oddspapi")) or o.platform in DIRECT)
+    return not (platform.startswith(("oddsapi", "oddspapi")) or platform in DIRECT)
+
+
+def _compact_settle():
+    return os.environ.get("SPORTS_SETTLE_COMPACT_1213", "1").strip().lower() in ("1", "true", "on", "yes")
+
+
+def _settle_candidates(con, event_id, limit=100000):
+    if _compact_settle():
+        rows = store.scoped_offer_payloads(con, event_id, _settle_source, limit)
+    else:
+        rows = store.offers(con, event_id=event_id, limit=limit)
+    return [(rid, o) for rid, o in rows if settles_here(o)]
 
 
 def settle_league(con, league, ctx=None, now=None, since=None, max_catchup=None):
@@ -841,7 +857,8 @@ def settle_league(con, league, ctx=None, now=None, since=None, max_catchup=None)
         old = sorted((e for e in old if e.event_id in with_offers), key=lambda x: x.start_utc)
         evs += old[:max_catchup if max_catchup is not None else SETTLE_CATCHUP_MAX]
     out = {"events": 0, "observations": {}, "settlements": {"inserted": 0, "unchanged": 0, "revision": 0, "kept": 0},
-           "empty_box": 0, "moved": 0, "moved_skipped": 0, "moved_examples": [], "moved_check_s": 0.0}
+           "empty_box": 0, "moved": 0, "moved_skipped": 0, "moved_examples": [], "moved_check_s": 0.0,
+           "settle_io": {"compact": _compact_settle(), "offers": 0, "sides": 0, "read_s": 0.0, "write_s": 0.0}}
     for e in sorted(evs, key=lambda x: x.start_utc):
         espn_id = e.event_id.split(":")[-1]
         try:                                    # re-read within the lookback: ESPN corrects final box scores
@@ -878,7 +895,11 @@ def settle_league(con, league, ctx=None, now=None, since=None, max_catchup=None)
                        if any(r.participation == "played" for r in d.values())
                        and not any(r.participation == "played" for r in obs.get(pid, {}).values())}
             sts = []
-            cand = [(rid, o) for rid, o in store.offers(con, event_id=e.event_id, limit=100000) if settles_here(o)]
+            t_read = time.monotonic()
+            cand = _settle_candidates(con, e.event_id)
+            io = out["settle_io"]
+            io["offers"] += len(cand)
+            io["read_s"] += round(time.monotonic() - t_read, 4)
             # book prices are market references, never settled offers (settles_here)
             skip_moved = current_revision_on()
             moved = _moved_offers(con, e, cand, out, raise_errors=skip_moved)
@@ -891,7 +912,10 @@ def settle_league(con, league, ctx=None, now=None, since=None, max_catchup=None)
                                                    rule_suffix=settlement.ENTERED_RULE[o.platform.split(":")[0]])
                 else:
                     sts += settlement.settle_offer(o, obs.get(o.player_id, {}), e, observed_at)
-            c = settlement.record(con, sts)
+            t_write = time.monotonic()
+            c = settlement.record_bounded(con, sts) if io["compact"] else settlement.record(con, sts)
+            io["sides"] += len(sts)
+            io["write_s"] += round(time.monotonic() - t_write, 4)
             for k, v in c.items():
                 out["settlements"][k] = out["settlements"].get(k, 0) + v
             done.add(e.event_id)
@@ -998,6 +1022,8 @@ def _moved_summary(out, leagues):
         res[lg] = {"moved": r.get("moved", 0), "moved_skipped": r.get("moved_skipped", 0),
                    "skip_on": current_revision_on(), "examples": (r.get("moved_examples") or [])[:MOVED_EXAMPLES_MAX],
                    "check_s": r.get("moved_check_s")}
+        if r.get("settle_io"):
+            res[lg]["settle_io"] = r["settle_io"]
         if r.get("moved_error"):
             res[lg]["error"] = r["moved_error"]
     return res

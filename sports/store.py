@@ -701,14 +701,14 @@ def _latest_rows(con, kind, where, args, as_of, limit, scoped=False, stream=Fals
     return cursor if stream else cursor.fetchall()
 
 
-def _archive_span_latest(con, cond, args, limit):
+def _archive_span_latest(con, cond, args, limit, *, allow_source=None):
     """_latest_rows over hot + archive without a self-join of the view (which would read every archived file): one
     GROUP BY on records_meta_all (SQLite returns the bare columns of the MAX(revision) row - the same row the hot
     query joins back to), then the chosen rows from records_all by rid, in the same order."""
     picks = con.execute(f"SELECT rid, known_at, source, source_key, MAX(revision) FROM records_meta_all WHERE {cond} "
                         "GROUP BY source, source_key ORDER BY known_at DESC, source, source_key LIMIT ?",
                         list(args) + [int(limit)]).fetchall()
-    rids = [r[0] for r in picks]
+    rids = [r[0] for r in picks if allow_source is None or allow_source(r[2])]
     got = {}
     for part in _archive().fetch_order(con, rids):  # grouped by archive file: each file is decoded once
         for r in con.execute(f"SELECT * FROM records_all WHERE rid IN ({','.join('?' * len(part))})", part):
@@ -733,6 +733,18 @@ def iter_offers(con, league=None, event_id=None, player_id=None, stat=None, plat
                         scoped=event_id is not None or player_id is not None, stream=True)
     for r in rows:
         yield r["record_id"], _rec(r)
+
+
+def scoped_offer_payloads(con, event_id, allow_source, limit=100000):
+    """Same order and revision window as offers(event_id=...). Filter by
+    immutable OfferSnapshot.identity()[0] *after* the limit. No settlement
+    reader should have to decompress unused price-reference payloads.
+    """
+    if not event_id:
+        raise ValueError("expected an event")
+    rows = _archive_span_latest(con, f"kind = ? AND {CURRENT_SQL} AND event_id = ?",
+                                ["offer", event_id], limit, allow_source=allow_source)
+    return [(r["record_id"], _rec(r)) for r in rows]
 
 
 def current_offer_heads(con, league=None, event_id=None, platform=None, limit=5000):
