@@ -8,6 +8,9 @@ from sports import expansion_record_links as links
 @pytest.mark.parametrize('sport', ['soccer', 'tennis'])
 @pytest.mark.parametrize('overrun', [0, 2, 6])
 def test_full_upkeep_budgets_leave_capture_time(tmp_path, monkeypatch, sport, overrun):
+    # Keep the rollback path and its original timing assertions. Under the
+    # new order even a 22s settlement stall must allow capture (queue tests).
+    monkeypatch.setenv('SPORTS_EARLY_CAPTURE_1213', '0')
     monkeypatch.setenv('SCOUT_EXPANSION_DATA_DIR', str(tmp_path))
     monkeypatch.setenv('SPORTS_FORECAST', '1')
     clock = [100.0]

@@ -1095,12 +1095,18 @@ def _settle_queue(c, now):
             LEFT JOIN checked k ON k.event_key=f.competition||'|'||f.event_id
             WHERE f.start<? GROUP BY f.competition,f.event_id ORDER BY COALESCE(k.at,''),f.start LIMIT 50''',(now,)).fetchall()
     t_now = parse_utc(now)
-    reviewed = {r[0] for r in c.execute('''SELECT DISTINCT f.competition||'|'||f.event_id FROM reviews v
-            JOIN forecasts f ON f.id=v.forecast_id''')}
+    from . import expansion_queue
+    if expansion_queue.covered(c):
+        reviewed = {r[0] for r in c.execute(expansion_queue.REVIEWED)}
+        started = c.execute(expansion_queue.STARTED, (now,))
+    else:
+        reviewed = {r[0] for r in c.execute('''SELECT DISTINCT f.competition||'|'||f.event_id FROM reviews v
+                JOIN forecasts f ON f.id=v.forecast_id''')}
+        started = c.execute('''SELECT f.competition,f.event_id,MIN(f.start) AS start,k.at AS at FROM forecasts f
+                LEFT JOIN checked k ON k.event_key=f.competition||'|'||f.event_id
+                WHERE f.start<? GROUP BY f.competition,f.event_id''',(now,))
     due = []
-    for r in c.execute('''SELECT f.competition,f.event_id,MIN(f.start) AS start,k.at AS at FROM forecasts f
-            LEFT JOIN checked k ON k.event_key=f.competition||'|'||f.event_id
-            WHERE f.start<? GROUP BY f.competition,f.event_id''',(now,)):
+    for r in started:
         try:
             start = parse_utc(r['start'])
             at = parse_utc(r['at']) if r['at'] else None
@@ -1130,10 +1136,14 @@ def settle(sport, now=None, budget_s=3):
     added = 0
     with closing(connect(sport)) as c:
         c.execute('CREATE TABLE IF NOT EXISTS checked(event_key TEXT PRIMARY KEY, at TEXT)')
+        before = time.monotonic()
         rows = _settle_queue(c, now)
+        queue_s = round(time.monotonic() - before, 4)
+        visited = 0
         for event in rows:
             if time.monotonic() >= deadline:
                 break
+            visited += 1
             comp, eid = event['competition'],event['event_id']
             if '_doubles:' in eid:
                 # doubles-1: the final's games / sets from doubles-matches.json (no singles store holds doubles)
@@ -1216,4 +1226,4 @@ def settle(sport, now=None, budget_s=3):
                                    (rid,f['id'],now,encode(report))).rowcount
             c.execute('INSERT OR REPLACE INTO checked VALUES (?,?)',(comp+'|'+eid,now))
             c.commit()
-    return {'added':added}
+    return {'added':added, 'queued':len(rows), 'queue_s':queue_s, 'visited':visited}

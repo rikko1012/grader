@@ -428,7 +428,10 @@ def response(root, source, query):
 def after_traces(root, source, now=None, budget=1.0):
     # Called only by existing non-serving writers. No table creation here.
     try:
-        if os.getenv("SCOUT_SETTLED_FEEDBACK", "1") != "0" and (Path(root) / "residual-v1.db").is_file():
-            feedback(root, source, now=now, budget=budget)
-    except Exception:
-        pass
+        if os.getenv("SCOUT_SETTLED_FEEDBACK", "1") == "0":
+            return {"state": "off"}
+        if not (Path(root) / "residual-v1.db").is_file():
+            return {"state": "awaiting_trials"}
+        return feedback(root, source, now=now, budget=budget)
+    except Exception as exc:
+        return {"state": "error", "reason": type(exc).__name__}
