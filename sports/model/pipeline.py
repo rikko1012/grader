@@ -23,8 +23,11 @@ def api_dir():
 def _atomic_write(path, obj):
     path = Path(path)
     fd, tmp = tempfile.mkstemp(dir=path.parent, suffix=".tmp")
+    # fwd-tail-1212: json.dumps (one shot: the C encoder) and one write - json.dump streams through the pure-Python
+    # encoder (live-shaped fixture: 19.5 of 29 s of a snapshot). Same separators, same default: the same bytes.
+    text = json.dumps(obj, separators=(",", ":"), default=str)
     with os.fdopen(fd, "w", encoding="utf-8") as fh:
-        json.dump(obj, fh, separators=(",", ":"), default=str)
+        fh.write(text)
     os.replace(tmp, path)
 
 
@@ -90,26 +93,10 @@ def write_snapshot(now=None, *, include_reports=True):
             events = {e.event_id: e for _, e in store.events(scon, lg)}
             up = sorted(eid for eid, ev in events.items() if ev.start_utc and ev.start_utc > now)
             current = current_offer_ids(scon, lg, up)
-            # fwd-speed-1212: every stored forecast of a not-started event is read (every 30-min run adds the market
-            # forecasts whose quotes moved), but only the latest per (current offer revision, version) is kept. The
-            # keep rule runs on the decoded dict - the same values the record carries - and only a kept row becomes a
-            # Forecast (from_dict was ~4x the cost of decompress + json per row): same winners, same order, same views.
-            raw = {}
-            for part in _chunks(up, 400):
-                for r in scon.execute(f"SELECT record_id, payload FROM records WHERE kind = 'forecast' AND event_id "
-                                      f"IN ({','.join('?' * len(part))})", part):
-                    d = store._unpack(r["payload"])
-                    osi = d.get("offer_snapshot_ids")
-                    if d.get("league") != lg or not osi or osi[0] not in current:
-                        continue
-                    key = (osi[0], d.get("model_version"))
-                    if key in raw and raw[key][0] >= d.get("forecast_at"):
-                        continue
-                    raw[key] = (d.get("forecast_at"), d)
-            for key, (_at, d) in raw.items():
-                fc = store.from_dict(d)
-                views[key] = (fc, events.get(fc.event_id))
-            del raw
+            # fwd-tail-1212: only the forecast rows stored since the last snapshot are read (see _forecast_winners);
+            # the winners' payloads are read by rowid and become Forecasts in the order the full read found them.
+            for fc in _winner_forecasts(scon, lg, up, current):
+                views[(fc.offer_snapshot_ids[0], fc.model_version)] = (fc, events.get(fc.event_id))
             ids = [fc.forecast_id for fc, _ in views.values()]
             for part in _chunks(ids, 400):
                 for r in icon.execute(f"SELECT forecast_id, policy_json, pmf_lo, pmf_json FROM inputs WHERE "
@@ -206,6 +193,102 @@ def current_offer_ids(scon, league, event_ids):
              f"r.source_key = z.source_key AND r.revision = z.rv")
         out.update(x[0] for x in scon.execute(q, [league] + list(part)))
     return out
+
+
+# fwd-tail-1212: write_snapshot read and decompressed EVERY stored forecast of every not-started event each run (live
+# 2026-12-13: > 136 s, cold, on a 16.9 GB store) to keep the latest per (current offer revision, model version), while
+# each 30-min run adds only the forecasts whose inputs moved. The keep rule is now carried between runs in
+# snapshot_keep_<league>.json: per kept key its winner (forecast_at, read position) and where the full read first met
+# it, plus the store rowid it was computed up to, the events it covered and the offer ids current then. A run reads
+# only rows stored after that rowid (forecasts are append-only; rowids are AUTOINCREMENT, never reused) and applies the
+# same rule: latest forecast_at wins, a tie keeps the one met first; output in first-met order. The full read meets
+# rows in records_event order (event_id, known_at, rowid), which is the position kept here. Read in full again (the
+# rule unchanged) for: no / unreadable / other-store file (anchor row id differs), a not-started event the file did
+# not cover, an event with an offer revision that is current now but existed and was not current then.
+# SPORTS_SNAPSHOT_KEEP_CACHE=0: always read in full (same winners, same order).
+KEEP_V = 1
+
+
+def keep_path(league):
+    return config.DATA_DIR / "model" / f"snapshot_keep_{league}.json"
+
+
+def _keep_cache_on():
+    return os.environ.get("SPORTS_SNAPSHOT_KEEP_CACHE", "1").strip().lower() not in ("0", "false", "off", "no")
+
+
+def _keep_load(scon, league, top):
+    try:
+        c = json.loads(keep_path(league).read_text(encoding="utf-8"))
+        if c.get("v") != KEEP_V or c.get("league") != league or int(c["max_rid"]) > top:
+            return None
+        row = scon.execute("SELECT record_id FROM records WHERE rid = ?", (int(c["max_rid"]),)).fetchone()
+        return c if row is not None and row[0] == c.get("anchor") else None
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def _forecast_winners(scon, league, up, current):
+    """-> [(key, forecast_at, rid)] kept forecasts of these not-started events, in the order a full read of every
+    stored forecast (records_event order) first meets their key; key = (current offer revision, model version)."""
+    top = scon.execute("SELECT MAX(rid) FROM records").fetchone()[0] or 0
+    st, covered, since = {}, set(), 0
+    c = _keep_load(scon, league, top) if _keep_cache_on() else None
+    if c is not None:
+        since, then = int(c["max_rid"]), set(c.get("current") or ())
+        reopened = set()
+        fresh = sorted(current - then)
+        for part in _chunks(fresh, 400):
+            for rid, eid in scon.execute(f"SELECT rid, event_id FROM records WHERE record_id IN "
+                                         f"({','.join('?' * len(part))})", part):
+                if rid <= since:
+                    reopened.add(eid)
+        covered = (set(c.get("events") or ()) & set(up)) - reopened
+        for eid, osi0, mv, fat, wk, wr, fk, fr in c.get("keys") or ():
+            if eid in covered and osi0 in current:      # a revision no longer current is not shown (as a full read)
+                st[(osi0, mv)] = [fat, (wk, wr), (eid, fk, fr)]
+    for cov, eids in ((False, [e for e in up if e not in covered]), (True, [e for e in up if e in covered])):
+        lo = since if cov else 0
+        for part in _chunks(eids, 400):
+            for r in scon.execute(f"SELECT rid, event_id, known_at, payload FROM records WHERE kind = 'forecast' AND "
+                                  f"event_id IN ({','.join('?' * len(part))}) AND rid > ? AND rid <= ?",
+                                  list(part) + [lo, top]):
+                d = store._unpack(r["payload"])
+                osi = d.get("offer_snapshot_ids")
+                if d.get("league") != league or not osi or osi[0] not in current:
+                    continue
+                key, fat, pos = (osi[0], d.get("model_version")), d.get("forecast_at"), (r["known_at"], r["rid"])
+                first = (r["event_id"],) + pos
+                s = st.get(key)
+                if s is None:
+                    st[key] = [fat, pos, first]
+                    continue
+                if fat > s[0] or (fat == s[0] and pos < s[1]):
+                    s[0], s[1] = fat, pos
+                if first < s[2]:
+                    s[2] = first
+    order = sorted(st.items(), key=lambda kv: kv[1][2])
+    if _keep_cache_on():
+        try:
+            anchor = scon.execute("SELECT record_id FROM records WHERE rid = ?", (top,)).fetchone()
+            _atomic_write(keep_path(league), {
+                "v": KEEP_V, "league": league, "max_rid": top, "anchor": anchor[0] if anchor else None,
+                "events": sorted(up), "current": sorted(current),
+                "keys": [[s[2][0], k[0], k[1], s[0], s[1][0], s[1][1], s[2][1], s[2][2]] for k, s in order]})
+        except Exception:                                            # noqa: BLE001 - next run reads in full
+            pass
+    return [(k, s[0], s[1][1]) for k, s in order]
+
+
+def _winner_forecasts(scon, league, up, current):
+    """The kept Forecasts (write_snapshot's keep rule), in first-met order."""
+    win = _forecast_winners(scon, league, up, current)
+    rids = [w[2] for w in win]
+    pay = {}
+    for part in _chunks(rids, 400):
+        for r in scon.execute(f"SELECT rid, payload FROM records WHERE rid IN ({','.join('?' * len(part))})", part):
+            pay[r["rid"]] = r["payload"]
+    return [store.from_dict(store._unpack(pay[rid])) for rid in rids]
 
 
 def _last_forecast_run():
