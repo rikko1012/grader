@@ -110,6 +110,9 @@ def admin_model(req):
                                     before=req.query.get('before'))
         except ValueError:
             return 400, {'error': 'invalid cursor'}
+    if rest == "nba8-evidence":
+        from . import component_evidence
+        return component_evidence.admin(req, config.DATA_DIR)
     if rest == "paired-evidence":
         from . import paired_evidence
         return paired_evidence.admin(req, config.DATA_DIR)

@@ -7,7 +7,7 @@ from pathlib import Path
 
 from gradecore import new_sports_policy, runtime_state as state
 
-from . import board_view, expansion_elig, expansion_forecasts, slate_read
+from . import board_view, capabilities, expansion_elig, expansion_forecasts, slate_read
 from .model import cal, chance_cal, daily
 from .new_sports import forecast, member
 
@@ -28,6 +28,11 @@ def inspect():
         "sports.price_age": board_view.price_age_hold_on(),
         "sports.withhold": board_view.chance_withhold_on(),
         "sports.all_held": board_view.cw_all_held_on(),
+        "nba.stats8": capabilities.nba_stats8_on(),
+        "nba.stats8_shadow": capabilities.nba_stats8_shadow_on(),
+        "tennis.serves": os.getenv("SCOUT_TENNIS_SERVES_1213", "1") == "1",
+        "tennis.name_pairs": os.getenv("SCOUT_TENNIS_NAMES_1213", "1") == "1",
+        "soccer.name_pairs": os.getenv("SOCCER_VERIFIED_LINKS_1213", "1") == "1",
         "nfl.pmf_cap": switch("SPORTS_NFL_PMF_CAP"),
         "nfl.rush1": switch("SPORTS_NFL_RUSH1"),
         "nfl.f12": switch("SPORTS_NFL_F12_SHADOW"),
@@ -59,6 +64,7 @@ def inspect():
     }
     files.update(
         {
+            "nba.stats8": state.fingerprint(root / "model" / "artifacts" / "nba8_nba.json"),
             "new.forecast": {"state": "ok", "sha256": forecast.ARTIFACT_SHA256},
             "sports.cal_mi": state.calibration(cal.load),
             "sports.chance": state.calibration(chance_cal.load),
