@@ -18,6 +18,11 @@ URL='https://scout-sports-api.onrender.com/api/sports/admin/history/collect'
 # together. Waiting for each individual packet would limit catch-up to 100 rows
 # per worker cycle, even when there is ample unused capacity.
 WINDOW=24
+# CBB produced 4,275 rows in a single collection. A second synchronous
+# window can miss the only available worker pass. Keep the payload size,
+# sequential sends, receipt order and HTTP backpressure rules unchanged.
+CBB_WINDOW=48
+CBB_HANDOFF_SECONDS=600  # 40 + 10 minutes leaves 5 for runner overhead.
 # A board import may be held while a large modeling job drains. The standard
 # run has a 55-minute job timeout and spends up to 40 minutes collecting.
 HANDOFF_SECONDS=420
@@ -82,7 +87,7 @@ def upload(root,sport,seconds=HANDOFF_SECONDS,send=request,pause=time.sleep,*,su
                 raise ValueError('history cursor no longer matches source; refusing to skip data')
         while time.monotonic()<deadline:
             pending=[];read_cursor=state['rowid']
-            for _ in range(WINDOW):
+            for _ in range(CBB_WINDOW if sport == "cbb" else WINDOW):
                 if time.monotonic()>=deadline:break
                 rows=con.execute('SELECT rowid,* FROM observations WHERE rowid>? ORDER BY rowid LIMIT ?',
                                  (read_cursor,handoff.MAX_ROWS)).fetchall()
@@ -139,8 +144,10 @@ def upload(root,sport,seconds=HANDOFF_SECONDS,send=request,pause=time.sleep,*,su
     return {'state':'partial','uploaded':uploaded,'rowid':state['rowid']}
 
 
-def upload_all(root, sport, seconds=HANDOFF_SECONDS):
+def upload_all(root, sport, seconds=None):
     """The initial delivery and its continuation follow the same two cursors."""
+    if seconds is None:
+        seconds = CBB_HANDOFF_SECONDS if sport == "cbb" else HANDOFF_SECONDS
     started=time.monotonic()
     result=upload(root,sport,seconds)
     if (sport in ('nhl','cfb') and result['state']=='caught_up' and

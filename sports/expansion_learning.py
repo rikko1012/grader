@@ -407,9 +407,13 @@ def settle_reviews(c,sport,now,deadline):
     checked = _checked_paths(boards.root(sport).parent, matches)
     counts = {'added':0,'events_checked':0}
     # Least recently checked first prevents a missing result starving later games.
-    events = c.execute('''SELECT DISTINCT p.competition,p.event_id,coalesce(g.checked_at,'') AS last_check
-        FROM predictions p LEFT JOIN progress g ON g.event_key=p.competition||'|'||p.event_id
-        WHERE p.start_at<? ORDER BY last_check,p.event_id LIMIT 100''',(now,)).fetchall()
+    from . import expansion_queue
+    if expansion_queue.enabled():
+        events = c.execute(expansion_queue.REVIEWS, (now,)).fetchall()
+    else:
+        events = c.execute('''SELECT DISTINCT p.competition,p.event_id,coalesce(g.checked_at,'') AS last_check
+            FROM predictions p LEFT JOIN progress g ON g.event_key=p.competition||'|'||p.event_id
+            WHERE p.start_at<? ORDER BY last_check,p.event_id LIMIT 100''',(now,)).fetchall()
     for item in events:
         if time.monotonic()>=deadline:
             counts['partial']=True
@@ -507,6 +511,26 @@ def cycle(sport,now=None,budget_s=20):
             available = min(1.0, deadline - time.monotonic() - capture_reserve - budget_s*.4)
             if available > 0:
                 anchored = timed('projection_index', price_projection.build, sport, now, budget_s=available)
+    from . import expansion_queue
+    early = expansion_queue.capture_first()
+    def collect_current(c):
+        opened=time.monotonic()
+        # A small share of unused publication time may be used by a large
+        # slate. Even on a busy cycle, reserve time for both review queues.
+        end=deadline
+        if early:
+            spare=min(budget_s*.30, deadline-opened-budget_s*.50)
+            end=min(deadline, opened+max(capture_reserve, spare))
+        captured=timed('capture',capture,c,sport,now,end)
+        stages['capture']['available_s']=round(max(0,end-opened),3)
+        return captured
+    def early_capture():
+        with closing(connect(sport)) as c:
+            return collect_current(c)
+    if early:
+        current = _step(early_capture)
+        stages.setdefault('capture', {'seconds':0, 'available_s':0, 'open_failed':True})
+        capture_reserve=0
     settled=stage('settle',fc.settle, .10)
     upkeep={'forecasts': stage('forecast_compact',fc.compact, .05),
             # Page repacking took 2.17s on the live 100 MB tennis store. Keep it
@@ -525,26 +549,29 @@ def cycle(sport,now=None,budget_s=20):
             review_deadline=min(deadline-capture_reserve,time.monotonic()+budget_s*.10)
             reviewed=(timed('reviews',settle_reviews,c,sport,now,review_deadline)
                       if review_deadline>time.monotonic() else defer('reviews'))
-            capture_available=max(0,deadline-time.monotonic())
-            captured=timed('capture',capture,c,sport,now,deadline)
-            stages['capture']['available_s']=round(capture_available,3)
+            captured=current if early else collect_current(c)
             totals={name:c.execute('SELECT COUNT(*) FROM '+name).fetchone()[0] for name in ('predictions','reviews')}
         return reviewed, captured, totals
     steps=_step(learning_steps)
     reviewed, captured, totals = steps if isinstance(steps, tuple) else (steps, steps, {})
     from . import expansion_feedback
+    if early:
+        # Do not lose the committed capture count if the separate review
+        # connection fails. Slot accounting remains visible on failed opens.
+        captured = current
     upkeep['settled_feedback'] = _step(expansion_feedback.run, boards.root(sport), sport)
+    upkeep['quality']={'state':'deferred_cycle_budget'}
     if deadline-time.monotonic()>=2:
         try:
             from forecast_feedback.quality import after_traces
-            after_traces(boards.root(sport), sport, now=now)
-        except Exception:
-            pass
+            upkeep['quality']=after_traces(boards.root(sport), sport, now=now)
+        except Exception as exc:
+            upkeep['quality']={'state':'error','reason':type(exc).__name__}
     result={'sport':sport,'at':now,'reviews':reviewed,'forecasts':captured,'totals':totals,
             'mode':'shadow','release_allowed':False, 'published_model':published, 'published_reviews':settled,
             'upkeep':upkeep,'storage':{'learning':_step(storage,sport),'forecasts':_step(fc.storage,sport)}}
     names=('publish','settle','forecast_compact','learning_compact','record_corrections','reviews')
-    result['cycle_budget']={'budget_s':budget_s,'stages':stages,
+    result['cycle_budget']={'budget_s':budget_s,'stages':stages,'capture_first':early,
         'capture_starved':stages.get('capture',{}).get('available_s',0)<=0,
         'deferred_total':{name:deferred.get(name,previous.get(name,0)) for name in names
                           if name in deferred or type(previous.get(name)) is int}}
