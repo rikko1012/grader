@@ -414,6 +414,7 @@ def test_rowid_cursor_audit_every_reader_is_listed():
     assert hits <= {
         "sports/new_sports/store.py",           # rowid only as a ranking tie-break (read-through keeps original rowids)
         "sports/new_sports/forecast.py",        # same (population_rows)
+        "sports/new_sports/cod_maps.py",           # latest revision tie-break across source_archive.view, tested below
         "sports/new_sports/shadow_population.py",  # same tie-break via source_archive.view, verified across rotation
         "sports/new_sports/settle.py",          # same (event_rows)
         "sports/new_sports/import_history.py",  # rowid of the INCOMING snapshot + pending table, never the live store
@@ -1268,3 +1269,21 @@ def test_counts_report_is_read_only_and_adds_up(prepared, tmp_path):
         assert rep[s]["verify_problems"] == [] and rep[s]["segments"] >= 1
         assert rep[s]["archived_in_segments"] == rep[s]["archived_manifest"]
         assert rep[s]["total"] == before[s], (s, rep[s])                          # hot + archived == before, per table
+
+
+def test_cod_roster_reader_survives_rotation_and_equal_time_correction(tmp_path):
+    from sports.new_sports import cod_maps
+    d = tmp_path / "cod"
+    at = NOW - timedelta(days=500)
+    seen = (at - timedelta(hours=2)).isoformat()
+    row = dict(sport="cod",source="breakingpoint",event_id="cod:breakingpoint:2",team=1,opponent=2,
+               player_id="cod:breakingpoint:90",name="Old",scope="map1",start=(at-timedelta(hours=5)).isoformat(),
+               known_at=seen,observed_at=seen,context=dict(completed=True,title_id=15),stats=dict(kills=22))
+    for entry in (row,dict(row,name="Corrected"),dict(row,player_id="cod:breakingpoint:91",name="Other")):
+        store.append(H(d),[entry])
+    before = cod_maps.recent_lineups(d,at.isoformat())
+    assert [g["name"] for g in before]==["Other","Corrected"]
+    r = sa.rotate(d,"history",now=NOW,reserve_bytes=0)
+    assert r["status"]=="archived" and live_count(d)==1, r
+    assert cod_maps.recent_lineups(d,at.isoformat())==before
+    assert not cod_maps.recent_lineups(d,NOW.isoformat())
