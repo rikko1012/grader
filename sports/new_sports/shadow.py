@@ -280,6 +280,7 @@ def run(root, *, now=None, env=None, max_offers=MAX_OFFERS, max_settle=MAX_SETTL
     clock_name = "supplied" if supplied else "wall"
     cap, stl, errors = Counter(), Counter(), []
     feedback = []
+    opponent_outcomes = []
     by_sport = Counter()                                  # (sport, outcome) -> n: the per-sport split of `cap`
     report = {"job": RUNNER, "status": "ok", "now": at_iso, "clock": clock_name,
               "forecast_version": forecast.VERSION, "artifact_sha256": forecast.ARTIFACT_SHA256,
@@ -685,6 +686,17 @@ def run(root, *, now=None, env=None, max_offers=MAX_OFFERS, max_settle=MAX_SETTL
                         if writer is None:
                             writer = handles.enter_context(closing(settle._connect(spath)))
                         res = settle.record(spath, receipt, _connection=writer)
+                        # A result and its inverse represent one observation. Use
+                        # only a committed, unambiguous side of a two-sided offer.
+                        if (not supplied and side == "over" and r.get("sport") in ("nhl", "valorant")
+                                and res != "kept" and receipt["status"] in settle.DECIDED):
+                            try:
+                                from .opponent_trials import resolution
+                                outcome = resolution(r, receipt)
+                                if outcome:
+                                    opponent_outcomes.append(outcome)
+                            except Exception as exc:
+                                report["opponent_outcome_error"] = type(exc).__name__
                         if receipt["status"] in settle.DECIDED and r.get("status") == "ok":
                             feedback.append(({k: r.get(k) for k in ("sport", "platform", "market", "period",
                                 "version", "artifact_sha256", "identity", "quote", "inputs_hash", "id")},
@@ -781,6 +793,15 @@ def run(root, *, now=None, env=None, max_offers=MAX_OFFERS, max_settle=MAX_SETTL
         from forecast_feedback import settled_feedback
         from .member import _policy
         report["feedback"] = settled_feedback.batch(root, feedback, now=at_iso if supplied else None, policy_fn=_policy)
+    if (not supplied and not stop and report["status"] != "storage_corrupt" and
+            (feedback or opponent_outcomes) and clock() - t0 < budget_s - .5):
+        try:
+            from .opponent_trials import submit
+            saved = submit(root, feedback, opponent_outcomes)
+            if saved:
+                report["opponent_trials"] = saved
+        except Exception as exc:
+            report["opponent_trials"] = {"error": type(exc).__name__}
     # The run's report is durable first: a kill or a failure while the coverage table is written cannot lose it.
     _append_report(root, report)
     forecast._POP_CACHE.clear()                         # the table needs no population: free it before reading the stores

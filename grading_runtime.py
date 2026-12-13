@@ -154,6 +154,9 @@ def inspect(release, lol_center):
         "dota.override_configured": bool(os.environ.get(dota_policy.OWNER_ENV, "").strip()),
         "dota.promotion_configured": bool(os.environ.get(dota_policy.PROMOTE_ENV, "").strip()),
         "settled_feedback": os.getenv("SCOUT_SETTLED_FEEDBACK", "1") != "0",
+        "expansion.price_point": os.getenv("SCOUT_PRICE_REFRESH_PROJECTION", "1") != "0",
+        "research.opponents": (os.getenv("SCOUT_SETTLED_FEEDBACK", "1") != "0"
+                               and os.getenv("SCOUT_H2H_TRIALS", "1") != "0"),
     }
     flags.update({"member." + s: s in workspace_newsports.enabled() for s in workspace_newsports.NEW_SPORTS})
     models = {

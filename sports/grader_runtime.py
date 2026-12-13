@@ -40,6 +40,9 @@ def inspect():
         "new.snapshot": member.snapshot_on(),
         "new.eval_configured": bool(os.environ.get(new_sports_policy.ARTIFACT_ENV, "").strip()),
         "settled_feedback": os.getenv("SCOUT_SETTLED_FEEDBACK", "1") != "0",
+        "expansion.price_point": os.getenv("SCOUT_PRICE_REFRESH_PROJECTION", "1") != "0",
+        "research.opponents": (os.getenv("SCOUT_SETTLED_FEEDBACK", "1") != "0"
+                               and os.getenv("SCOUT_H2H_TRIALS", "1") != "0"),
     }
     flags.update({"member." + s: member.member_on(s) for s in new_sports_policy.SPORTS})
     versions = {

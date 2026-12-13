@@ -1830,7 +1830,7 @@
         (hh.n === 1 ? ' meeting' : ' meetings') + '</span></div><p>' + esc(hh.over) + ' over &middot; ' +
         esc(hh.under) + ' under' + (hh.push ? ' &middot; ' + esc(hh.push) + ' push' : '') + ' &middot; Avg <b>' + esc(hh.avg) + '</b></p>';
       if (doc.matchup_estimate != null) html += '<p>Opponent-adjusted comparison <b>' + esc(doc.matchup_estimate) +
-        '</b></p><small>Each meeting adds one part to ten parts ' + (doc.map_estimate != null ? 'map average' : 'projection') + '. The grade stays unchanged.</small>';
+        '</b></p><small>Each past meeting counts once. The ' + (form ? 'form projection' : 'original projection') + ' counts ten times. This comparison does not change the grade.</small>';
     }
     return html ? '<section class="sc-meetings">' + html + '</section>' : '';
   }

@@ -17,6 +17,7 @@ import math
 import os
 import sqlite3
 import time
+import zlib
 
 from gradecore.projection_review import review
 from . import expansion_board as boards, store
@@ -298,7 +299,22 @@ def capture(c, sport, now, deadline):
             games = history(source,{'event_id':eid,'player_id':pid},stat,scope,now)
             if len(games)<MIN_HISTORY:
                 return event, games, ()
-            facts = [dict(r) for r in store._latest_rows(source,'context','event_id=?',[eid],now,32)]
+            # Canonical payloads use store._pack (also accept legacy text via
+            # store._unpack). Filter by subject BEFORE the limit: a team's two
+            # XIs can have more than 32 role and starter rows. Event conditions
+            # belong to both players, someone else's lineup status never does.
+            facts = []
+            for r in store._latest_rows(source, 'context', 'event_id=? AND +player_id IN (?,?)',
+                                        [eid, pid, eid], now, 32):
+                doc = store._unpack(r['payload'])
+                if (not isinstance(doc, dict) or doc.get('kind') != 'context' or not doc.get('context_kind')
+                        or doc.get('event_id') != eid
+                        or doc.get('subject_id') not in (pid, eid)
+                        or not r['known_at'] or r['known_at'] > now
+                        or any(doc.get(t) and parse_utc(doc[t]) > parse_utc(now)
+                               for t in ('observed_at','known_at','source_updated_at'))):
+                    raise ValueError('inconsistent pregame context')
+                facts.append({'record_id': r['record_id'], 'known_at': r['known_at'], 'payload': doc})
             return event, games, facts
 
     # A large slate with a slow/unlinked prefix repeatedly starved later games.
@@ -343,8 +359,16 @@ def capture(c, sport, now, deadline):
         if not path.exists():
             counts['insufficient_history'] += 1
             continue
-        event,games,facts = inputs(path,events._file_signature(path),identity['event_id'],
-                                   identity['player_id'],offer['stat'],scope)
+        try:
+            event,games,facts = inputs(path,events._file_signature(path),identity['event_id'],
+                                       identity['player_id'],offer['stat'],scope)
+        except (zlib.error, ValueError, KeyError, TypeError, AttributeError, OverflowError):
+            # One invalid input must not starve later offers. Do not create
+            # a receipt for this revision. Retry it on the next traversal,
+            # preserving an operational alert and the other players' progress.
+            counts['invalid_inputs'] = counts.get('invalid_inputs', 0) + 1
+            counts['error'] = 'invalid pregame input, affected offers deferred'
+            continue
         if not event:
             counts['event_not_pregame'] = counts.get('event_not_pregame',0)+1
             continue
@@ -354,8 +378,7 @@ def capture(c, sport, now, deadline):
         baseline = sum(g['value'] for g in games)/len(games)
         fit = _adjustment(sample(identity['competition'], identity['event_id'], offer['stat'], scope), baseline)
         payload = {'model_version':VERSION,'shadow_only':True,'identity':identity,'offer':offer,
-                   'history':games,'context_records':[{'record_id':r['record_id'], 'known_at':r['known_at'],
-                       'payload':json.loads(r['payload'])} for r in facts],
+                   'history':games,'context_records':facts,
                    'baseline':baseline,'candidate':max(0,baseline+fit['shift']),'fit':fit,
                    'projection_scope':scope,'line_for_review':line_for_review,
                    'source_event_start':event.start_utc,'source_event_known_at':event.known_at,
@@ -475,11 +498,22 @@ def cycle(sport,now=None,budget_s=20):
         return out
     published=(stage('publish',fc.publish, .30) if os.environ.get('SPORTS_FORECAST')=='1'
                else {'state':'forecast_disabled'})
+    # Index only an already committed publication. This optional price refresh
+    # never writes the forecast store or borrows the prospective capture reserve.
+    anchored = None
+    if isinstance(published,dict) and published.get('published'):
+        from . import price_projection
+        if price_projection.enabled():
+            available = min(1.0, deadline - time.monotonic() - capture_reserve - budget_s*.4)
+            if available > 0:
+                anchored = timed('projection_index', price_projection.build, sport, now, budget_s=available)
     settled=stage('settle',fc.settle, .10)
     upkeep={'forecasts': stage('forecast_compact',fc.compact, .05),
             # Page repacking took 2.17s on the live 100 MB tennis store. Keep it
             # within the existing cycle deadline, with room beyond archive reads.
             'learning': stage('learning_compact',compact, .25)}
+    if anchored is not None:
+        upkeep['projection_index'] = anchored
     if sport == 'tennis':
         # Codex F (2026-12-03): appended record corrections (relinked offers, two-store identity links), read by
         # expansion_settle.record only - never a forecast input. At most one run per RUN_EVERY_S.

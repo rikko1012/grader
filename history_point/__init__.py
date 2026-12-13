@@ -53,3 +53,13 @@ def estimate(samples, event, *, before=None):
         return None
     return {"model":VERSION, "projection":round(value, 2), "n":len(points),
             "through":points[0][0].date().isoformat()}
+
+
+def opponent_mean(base, total, n):
+    """H1 compares the same unmodified reference with exact previous meetings."""
+    if type(n) is not int or not 1 <= n <= 10:
+        return None
+    if not all(type(v) in (int, float) and math.isfinite(v) for v in (base, total)):
+        return None
+    value = (10*base + total) / (10+n)
+    return value if math.isfinite(value) else None

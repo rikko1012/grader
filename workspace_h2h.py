@@ -3,6 +3,7 @@
 Display only (owner 2026-11-04: the all-sports cards lacked the H2H block of the classic CS2 card). It reads the same newest-first series
 the card's history chart uses; nothing is recomputed or graded. Team names match exactly after case and punctuation are dropped, never
 loosely: an academy team is not its main team (memory: exact team-name variants, never fuzzy)."""
+import math
 import os
 import re
 from datetime import datetime, timezone
@@ -26,9 +27,16 @@ def _meetings(series, opponent, mids=None, oids=None, core=None, ids=None, team_
         import h2h_core
         tags = h2h_core.tag(mids, oids, core)
     out = []
+    seen = set()
     for i, s in enumerate(series or []):
-        if not isinstance(s.get("value"), (int, float)):
+        if not isinstance(s, dict) or not _number(s.get("value")):
             continue
+        # Only definitive ids identify a duplicate. Doubleheaders can share a date.
+        eid = s.get("event_id") or s.get("series_id")
+        if eid is not None:
+            if str(eid) in seen:
+                continue
+            seen.add(str(eid))
         if team_id is not None:
             if ids is not None and i < len(ids) and ids[i] == team_id:
                 out.append((s, None))
@@ -93,18 +101,48 @@ def board_season(series, line, year=None):
     return dict(t, season=year) if t else None
 
 
+def _number(x):
+    return type(x) in (float, int) and math.isfinite(x)
+
+
+def _maps(slots, period):
+    positions = [int(n) for n in re.findall(r"\d+", str(period))]
+    if not slots or not positions or not all(isinstance(s, dict) and type(s.get("position")) is int for s in slots):
+        return None
+    if (min(positions) < 1 or max(positions) > 9
+            or sorted(s["position"] for s in slots) != list(range(min(positions),max(positions)+1))):
+        return None
+    totals = []
+    for slot in slots:
+        choices = slot.get("choices")
+        if not isinstance(choices,list) or not choices or any(
+                not isinstance(c,dict) or not _number(c.get("mean")) or not _number(c.get("weight"))
+                or not 0 <= c["weight"] <= 1 for c in choices):
+            return None
+        mass = sum(c["weight"] for c in choices)
+        if abs(1-mass) > len(choices)*.0000051:  # each weight rounds to five decimals
+            return None
+        totals.append(sum(c["weight"]*c["mean"] for c in choices)/mass)
+    value = sum(totals)
+    return round(value, 2) if _number(value) else None
+
+
 def enrich(doc):
     """One exact-line matchup comparison across card providers. No policy or receipt writes."""
-    import math
+    # This may run on a cached response after a change of opponent or hold.
+    result = {k:v for k,v in doc.items() if k not in ("matchup_estimate", "map_estimate")}
     rec = doc.get("record") or {}
     opponent = (rec.get("player") or {}).get("opponent")
     line = (rec.get("offer") or {}).get("line")
     if (team_key(opponent) in ("", "unknown", "tbd", "tba", "na") or
-            not isinstance(line, (float, int)) or not math.isfinite(line)):
-        return doc
+            not _number(line)):
+        result.pop("h2h", None)
+        return result
     history = (doc.get("history") or {}).get("series") or []
-    result = dict(doc)
     hh = doc.get("h2h")
+    if hh and (not isinstance(hh, dict) or team_key(hh.get("opponent")) != team_key(opponent)):
+        hh = None
+        result.pop("h2h", None)
     if not hh and rec.get("sport") in ("soccer", "tennis", "dota"):
         available = [g for g in history if isinstance(g, dict) and g.get("opponent") and
                      isinstance(g.get("value"), (int, float)) and math.isfinite(g["value"])]
@@ -126,23 +164,27 @@ def enrich(doc):
         base = (rec.get("dota_estimate") or {}).get("projection")
     if base is None:
         base = (rec.get("point_estimate") or {}).get("projection")
-    if not isinstance(base, (int, float)) or not math.isfinite(base):
+    if not _number(base):
         return result
-    slots = doc.get("map_mix") or []
-    if slots:
-        from re import findall
-        requested = [int(n) for n in findall(r"\d+", str((rec.get("market") or {}).get("period")))]
-        totals = []
-        for slot in slots:
-            choices = slot["choices"]
-            if choices and all("mean" in c for c in choices):
-                totals.append(sum(c["weight"]*c["mean"] for c in choices))
-        if (requested and len(slots)==len(totals) and sorted(s["position"] for s in slots)
-                == list(range(min(requested),max(requested)+1))):
-            base = sum(totals)
-            result["map_estimate"] = round(base,2)
-    if (hh and team_key(hh.get("opponent")) == team_key(opponent) and isinstance(hh.get("n"), int)
-            and 0 < hh["n"] <= LIMIT and isinstance(hh.get("avg"), (float, int)) and math.isfinite(hh["avg"])):
+    # Two distinct comparisons against the issued estimate. Map availability
+    # must not change the opponent trial, and a K/D ratio cannot be summed.
+    market = rec.get("market") or {}
+    if rec.get("sport") == "cod" and market.get("stat") in (None,"kills"):
+        estimate = _maps(doc.get("map_mix"), market.get("period"))
+        if estimate is not None:
+            result["map_estimate"] = estimate
+    if hh and type(hh.get("n")) is int and 0 < hh["n"] <= LIMIT and _number(hh.get("avg")):
         n = hh["n"]
-        result["matchup_estimate"] = round((10*base + n*hh["avg"])/(10+n),2)
+        if "series" in hh:
+            rows = hh["series"]
+            if not isinstance(rows, list) or len(rows) != n or not all(
+                    isinstance(g, dict) and _number(g.get("value")) for g in rows):
+                return result
+            total = sum(g["value"] for g in rows)  # avg is rounded for display
+        else:
+            total = n * hh["avg"]
+        from history_point import opponent_mean
+        value = opponent_mean(base, total, n)
+        if value is not None:
+            result["matchup_estimate"] = round(value, 2)
     return result

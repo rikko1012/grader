@@ -935,4 +935,5 @@ def attach(sport, data):
     if events:                                        # absent when empty: the research=1 bytes stay as before
         ids = {(v.get('identity') or {}).get('event_id') for v in research.values()}
         out['research_events'] = {k: v for k, v in events.items() if k in ids}
-    return attach_forecasts(sport, out)
+    from . import price_projection
+    return price_projection.attach(sport, attach_forecasts(sport, out))

@@ -502,7 +502,7 @@ def line_doc(srv, sport, book, rid):
     r, row = x["rec"], x["row"]
     import workspace_h2h
     opp = r["player"].get("opponent")
-    meetings = [{"date": str(g[1])[:10], "opponent": opp, "value": g[3]}
+    meetings = [{"date": str(g[1])[:10], "opponent": opp, "value": g[3], "event_id":g[0]}
                 for g in row.get("meetings", []) if isinstance(g, list) and len(g)==4 and _num(g[3])]
     hh = workspace_h2h.h2h(meetings, opp, r["offer"]["line"]) if meetings else None
     maps = row.get("map_mix", []) if sport == "cod" else []
