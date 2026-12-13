@@ -149,3 +149,56 @@ def test_region_never_substitutes_for_event_type(tmp_path,name):
     c=Source()
     c.tournament["name"]=c.detail["events"]["name"]=name
     assert archive.batch("cod",DAY,tmp_path,client=c)["errors"]
+
+
+def final(region, at, best, score):
+    c=Source()
+    c.tournament["name"]=c.detail["events"]["name"]=f"CDC {region} Cup #11"
+    for r in (c.scheduled,c.detail):
+        r.update(round_id=1, round=dict(id=1,name="Grand Finals",bracket_side="grand_final",stage="playoffs"),
+                 is_tiebreaker=False, winner_next_match_id=None, loser_next_match_id=None,
+                 best_of=best,team_1_score=score,team_2_score=4,datetime=at)
+    return c
+
+
+@pytest.mark.parametrize("hour,region,proof,ok",[
+    (1,"Latin America",True,True),(3,"Latin America",True,False),
+    (1,"Asia Pacific",True,False),(1,"Latin America",False,False)])
+def test_cup_grand_final_retains_utc_clock_and_checks_two_rounds(tmp_path,hour,region,proof,ok):
+    c=final(region,f"2026-06-22T{hour:02d}:00:00+00:00",7,2)
+    if not proof:
+        c.detail["round"]["bracket_side"]="upper"
+    r=archive.batch("cod",DAY,tmp_path,client=c)
+    assert bool(r.get("series_only")) is ok
+    assert bool(r["errors"]) is not ok
+    if ok:
+        assert r["series_only"][0]["start"]==c.detail["datetime"]
+
+
+@pytest.mark.parametrize("bad",[None,"side","round","games","field","week","bracket","winner","ordinary"])
+def test_inconsistent_cup_grand_final_is_quarantined_not_accepted(tmp_path,bad):
+    c=final("EMEA","2026-06-21T21:00:00+00:00",5,3)
+    if bad=="side":c.detail["team_2_score"]=3
+    if bad=="round":c.scheduled.pop("round")
+    if bad=="games":c.detail["games"]=[dict(game_num=1,winner_id=682,player_stats=[])]
+    if bad=="field":c.scheduled["winner_next_match_id"]=2
+    if bad=="week":c.detail["events"]["season_id"]=2024
+    if bad=="bracket":c.tournament["enable_bracket_games"]=True
+    if bad=="winner":c.scheduled["winner_id"]=c.detail["winner_id"]=1085
+    if bad=="ordinary":c.scheduled["team_1_score"]=c.detail["team_1_score"]=4
+    r=archive.batch("cod",DAY,tmp_path,client=c)
+    assert r["new_rows"]==0
+    if bad:
+        assert r["errors"] and not r.get("series_only")
+        return
+    item,=r["series_only"]
+    assert item["reason"]=="series_format_conflict" and not r["errors"]
+    assert item["declared_best_of"]==5 and item["reported_scores"]==[3,4]
+    assert "scores" not in item
+    with closing(store.open_store(tmp_path/"cod"/"history.db")) as db:
+        assert db.execute("SELECT count(*) FROM observations").fetchone()[0]==0
+        assert db.execute("SELECT problem FROM coverage").fetchone()[0]=="series_format_conflict"
+    # Corrected publication must be re-read on rotation and reclassified.
+    c.scheduled["best_of"]=c.detail["best_of"]=7
+    r=archive.batch("cod",DAY,tmp_path,client=c)
+    assert r["series_only"][0]["reason"]=="series_score_without_map_boxes"

@@ -90,6 +90,18 @@ def correction_age(path, event, last, at):
         return None
 
 
+def _cup_final(event, match):
+    """Independent event and match pages must name the identical terminal round."""
+    def terminal(r):
+        bracket = r.get('round')
+        return (isinstance(bracket, dict) and bracket.get('bracket_side') == 'grand_final'
+                and bracket.get('stage') == 'playoffs' and bracket.get('name') == 'Grand Finals'
+                and type(r.get('round_id')) is int and r['round_id'] == bracket.get('id')
+                and r.get('is_tiebreaker') is False and r.get('winner_next_match_id', 0) is None
+                and r.get('loser_next_match_id', 0) is None)
+    return terminal(event) and terminal(match) and event['round_id'] == match['round_id']
+
+
 def score_only(path, day, tournament, cursor, event, raw, at):
     """A published Challengers Cup series score is not a player box.
 
@@ -134,19 +146,34 @@ def score_only(path, day, tournament, cursor, event, raw, at):
         # public pages must still agree on the exact timestamp.
         utc = when.astimezone(timezone.utc)
         local_day = (utc - timedelta(hours=7)).date() if name.startswith("CDC North America ") else utc.date()
+        # A Latin America final can cross midnight UTC. Only extend the
+        # tournament window for a separately corroborated terminal round.
+        final = _cup_final(event, match)
+        if name.startswith("CDC Latin America ") and final:
+            local_day = (utc - timedelta(hours=3)).date()
         if (max(end, utc.date()) > min(day, checked.astimezone(timezone.utc).date()) - timedelta(days=7)
                 or not (start <= utc.date() <= end or start <= local_day <= end)):
             return None
         teams = [match['team_1_id'], match['team_2_id']]
         scores = [match['team_1_score'], match['team_2_score']]
         win = match['best_of'] // 2 + 1
-        if (teams[0] == teams[1] or max(scores) != win or not 0 <= min(scores) < win
-                or match['winner_id'] != teams[scores.index(win)]):
+        # The Cup feed may label a terminal 4-win result as BO5, even on
+        # both pages. Preserve the discrepancy as an unresolved source fact.
+        # Do not silently infer BO7, write a box or assert a verified result.
+        conflict = final and win == 3 and max(scores) == 4
+        reported = max(scores)
+        if (teams[0] == teams[1] or (reported != win and not conflict)
+                or not 0 <= min(scores) < reported
+                or match['winner_id'] != teams[scores.index(reported)]):
             return None
     except (KeyError, ValueError, TypeError, AttributeError, OverflowError):
         return None
     mid = str(match['id'])
     if settle.event_rows(path, 'cod', 'cod:breakingpoint:' + mid, at):
         return None
+    if conflict:
+        return dict(event=mid, tournament=match['event_id'], teams=teams, reported_scores=scores,
+                    declared_best_of=match['best_of'], start=match['datetime'], checked=at,
+                    reason="series_format_conflict")
     return dict(event=mid, tournament=match['event_id'], teams=teams, scores=scores,
                 start=match['datetime'], checked=at, reason="series_score_without_map_boxes")
