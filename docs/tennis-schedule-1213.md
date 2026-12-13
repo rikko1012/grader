@@ -27,3 +27,36 @@ These are local research replays with fixed schedules and a historical database 
 ## Rollback
 
 Set SPORTS_TENNIS_SCHEDULE_HISTORY_1213=0 on sports and SCOUT_TENNIS_SCHEDULE_HISTORY_1213=0 on web to turn off the new history treatment. SPORTS_TENNIS_PAGE_READ_1213=0 disables tennis page sharing. SPORTS_EVENT_SEEK_1213=0 restores the old event lookup on both sports. Observe member_unlinked, member_missing, deferred_by_time and schedule_history separately. Supplemental series remain explicitly unlinked for forecasting.
+
+## Review of the three schedule exclusions
+
+14 additions in three locations keep the 2-hour rule in force at fit, timeout carry
+and display. A cached schedule-only record with no match identity cannot restore
+an earlier grade even if a refresh has no time left. A zero-budget test reproduced
+that carry with a synthetic old Lean before the final correction.
+
+The original production file has Git blob ee0b11cc6095209462b0c606bc99f5b9d7a292d1.
+The reviewed version is b1865f73eb3ddcbd47cf9b880f2668e0f25f13d9. In addition to
+pinning the reviewed version, a separate test reconstructs and verifies the old
+file, checks the exact new guards and helper, and tests failure on two changes.
+
+At each saved cutoff, the old and proposed make_forecast received the same facts
+and the same offer. Counts below include repeat observations of offers across
+refreshes. They measure behavior preservation only. They are not a settled or
+independent model test.
+
+| Dec 13 cutoff UTC | sport | byte-identical results | same refusal | newly withheld |
+|---|---|---:|---:|---:|
+|17:45:45|soccer|794|5|0|
+|17:40:21|tennis|144|106|0|
+|18:01:02|soccer|792|8|0|
+|17:58:59|tennis|142|108|0|
+|18:10:48|soccer|792|8|0|
+|18:13:19|tennis|85|167|1|
+|18:38:57|soccer|683|18|0|
+|18:39:15|tennis|100|146|0|
+
+The one exclusion was an Underdog Feistel vs Minnen full-match sets-won
+replay, December 14 09:00Z against December 15 09:00Z in the event record.
+The base function computed an A+ under local configuration. This is not evidence
+that a member saw that grade. No member receipt or result was rewritten.

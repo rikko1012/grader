@@ -160,3 +160,27 @@ def test_unparseable_lower_tour_start_fails_closed():
     fact = dict(identity={"competition":m["competition"]}, event=dict(m,start="TBD"))
     assert ts.time_changed(o, fact)
     assert not ts.time_changed(dict(o,sport="soccer"),fact)
+
+
+@pytest.mark.parametrize("reason", ["unlinked_with_history", "retimed"])
+def test_zero_budget_never_restores_an_earlier_recommendation(tmp_path, monkeypatch, reason):
+    import json
+    import sqlite3
+    o, m = fixture()
+    o.update(sides={"over":{"multiplier":1.0},"under":{"multiplier":1.0}})
+    monkeypatch.setattr(fc.boards,"root",lambda s:tmp_path)
+    monkeypatch.setattr(fc.boards,"board",lambda _: (200, {"offers":[o]}))
+    monkeypatch.setattr(fc,"storage",lambda s:dict(full=False))
+    monkeypatch.setattr(fc,"connect",lambda s:sqlite3.connect(":memory:"))
+    malformed = {"identity":None,"schedule_history":{"games":[historical(m)]}}
+    conflict = {"identity":{"competition":m["competition"]}, "event":m}
+    fact = malformed if reason=="unlinked_with_history" else conflict
+    monkeypatch.setattr(fc.research,"saved",lambda s:{"players":{r.key(o): fact}})
+    f=tmp_path/"forecasts.json"
+    f.write_text(json.dumps(dict(sport="tennis",at=NOW,forecasts={fc.offer_key(o):dict(
+        grade="Lean",offer_id="a",platform=o["platform"],start=o["start"],stat="games_won",units=0)})))
+    result=fc.publish("tennis",NOW,budget_s=0)
+    assert result["pending"].get("budget") == 1
+    assert result["pending"].get("carried") == 0
+    assert result["published"] == 0
+    assert not json.loads(f.read_text())["forecasts"]

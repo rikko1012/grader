@@ -397,8 +397,8 @@ def fit(offer, facts, now):
         return None, 'canonical_event_not_scheduled'
     sport, stat, scope = offer['sport'], offer['stat'], offer['scope']
     if sport == "tennis":
-        from .tennis_schedule import time_changed
-        if time_changed(offer, facts):
+        from .tennis_schedule import conflict
+        if conflict(offer, facts):
             return None, "fixture_time_changed"
     if COMPETITIONS.get(ident.get('competition'),(None,))[0] != sport:
         return None, 'competition_mismatch'
@@ -866,8 +866,8 @@ def publish(sport, now=None, budget_s=8):
         kept = {k: v for k, v in kept.items() if expansion_elig.carry_ok(
             v, facts.get(research.key(by_key[k])) if k in by_key else None, forecast_inputs(), MIN_GAMES)}
         if sport == "tennis":
-            from .tennis_schedule import time_changed
-            kept = {k:v for k,v in kept.items() if not time_changed(
+            from .tennis_schedule import conflict
+            kept = {k: v for k, v in kept.items() if not conflict(
                 by_key[k], facts.get(research.key(by_key[k])) or {})}
         current.update(kept)
         counts['carried'] = len(kept)
@@ -1021,10 +1021,10 @@ def attach(sport, data):
             return data
         eligible = {offer_key(o) for o in data['offers']}
         if sport == "tennis" and data.get("research"):
-            from .tennis_schedule import time_changed
+            from .tennis_schedule import conflict
             for o in data["offers"]:
                 fact = data["research"].get(research.key(o)) or {}
-                if fact.get("schedule_history") or time_changed(o, fact):
+                if conflict(o, fact):
                     eligible.discard(offer_key(o))
         # forecasts_at: the publication time, the member board's freshness test (made_at is the frozen first-issue time)
         return {**data, 'forecasts':{k:v for k,v in saved['forecasts'].items() if k in eligible}, 'forecasts_at': saved.get('at')}

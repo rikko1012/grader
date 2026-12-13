@@ -32,6 +32,17 @@ def time_changed(offer, facts):
         return True
 
 
+def conflict(offer, facts):
+    """Same exclusion before fitting, reusing or displaying a forecast.
+
+    A history-only record cannot restore a saved grade, even if the
+    display of that history is later disabled.
+    """
+    return offer.get("sport") == "tennis" and (
+        facts.get("schedule_history") is not None or time_changed(offer, facts)
+    )
+
+
 def _tour(o, m):
     group = history.tour_label(o.get("competition"))
     key = m["competition"]
