@@ -425,6 +425,14 @@ def main(argv=None):
     import warnings
     warnings.filterwarnings("ignore", category=RuntimeWarning)
     res = run(force=a.force)
+    if not a.force and res.get('ran') is False:
+        try:
+            from .quality_backstop import skipped
+            receipts = skipped(res, paths(), gradecheck_on())
+            if receipts is not None:
+                res['report_backfill'] = receipts
+        except Exception as exc:
+            res['report_backfill'] = {'state':'error','reason':type(exc).__name__}
     print(json.dumps(res, indent=1, default=float), flush=True)
     return 1 if res.get("error") or res.get("publish_error") else 0
 

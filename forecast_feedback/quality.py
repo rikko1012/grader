@@ -264,7 +264,7 @@ def _scan(source, stream, now, end):
     ), groups
 
 
-def write(root, source, stream, *, now=None, budget=3.0):
+def write(root, source, stream, *, now=None, budget=3.0, provenance=None):
     """A daily snapshot replacement. On failure retain the entire prior snapshot."""
     name = None
     try:
@@ -292,6 +292,8 @@ def write(root, source, stream, *, now=None, budget=3.0):
         rows = stream()
         try:
             meta, groups = _scan(source, rows, now, end)
+            if provenance is not None:
+                meta['provenance'] = provenance()
         finally:
             if hasattr(rows, "close"):
                 rows.close()

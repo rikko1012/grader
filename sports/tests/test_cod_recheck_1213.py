@@ -120,7 +120,18 @@ def test_worker_resolves_changed_clock_before_another_hour(tmp_path, monkeypatch
         assert proof == fresh["identity"]
         return dict(fresh)
     monkeypatch.setattr(forecast, "forecast_from_history", compute)
-    reply = shadow.run(tmp_path, now=CHECK, env={shadow.ENV_FLAG:"1"}, sports=["cod"], max_settle=0)
+    # A combined pytest process can exceed the isolated job's 280 MB guard
+    # before testing a single offer. Pin this fixture's clock AND two RSS
+    # cases. Verify pressure does not write, then exercise a real retry.
+    def recheck(mb):
+        return shadow.run(tmp_path, now=CHECK, env={shadow.ENV_FLAG:"1"}, sports=["cod"],
+                          max_settle=0, rss=lambda: mb)
+    held = recheck(shadow.MAX_RSS_MB + 1)
+    assert held["status"] == "memory"
+    with closing(forecast._connect(path)) as c:
+        assert len(member._receipts_for(c, "cod", fresh["platform"], fresh["offer_id"])) == 1
+    reply = recheck(shadow.MAX_RSS_MB / 2)
+    assert reply["status"] != "memory", reply
     with closing(forecast._connect(path)) as c:
         got = member._receipts_for(c, "cod", fresh["platform"], fresh["offer_id"])
         assert len(got) == 2, reply

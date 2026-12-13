@@ -68,6 +68,7 @@ ROUTES = {
     "/api/sports/status": ("sports.web:status", MEMBER, ("GET",)),
     "/api/sports/offers": ("sports.web:offers", MEMBER, ("GET",)),
     "/api/sports/admin/coverage": ("sports.web:admin_coverage", ADMIN, ("GET",)),
+    "/api/sports/admin/expansion/forward": ("sports.pregame_calibration:http_admin", ADMIN, ("GET",)),
     "/api/sports/admin/expansion/results": ("sports.expansion_settle:http_admin_results", ADMIN, ("GET",)),
     "/api/sports/admin/expansion/line_usual": ("sports.expansion_line_usual:http_admin", ADMIN, ("GET",)),
     # ---- agent routes below: ONE line each, handler in sports/api_<NAME>.py ----
