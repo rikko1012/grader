@@ -11,7 +11,8 @@ from contextlib import closing
 
 from . import net
 
-HOST = "api.elections.kalshi.com"
+HOST = net.KALSHI_HOST
+HOSTS = (HOST, net.KALSHI_PREVIOUS)
 GAP = 2.0
 MAX_WAIT = 6.0
 TABLE = """CREATE TABLE IF NOT EXISTS kalshi_gate (
@@ -47,8 +48,8 @@ def _open():
 
 
 def _until(c):
-    row = c.execute("SELECT until FROM holds WHERE host=?", (HOST,)).fetchone()
-    return max(row[0] if row else 0, net.holds().get(HOST, 0))
+    row = c.execute("SELECT MAX(until) FROM holds WHERE host IN (?,?)", HOSTS).fetchone()
+    return max((row[0] or 0) if row else 0, net.holds().get(HOST, 0))
 
 
 def before(url):
@@ -59,7 +60,7 @@ def before(url):
             stop = _until(c)
             slot, last = c.execute("SELECT slot,last_limit FROM kalshi_gate WHERE id=1").fetchone()
             # Keep the source's gap in recovery even for overlapping workers.
-            gap = max(net._GAPS.get(HOST, 0), GAP, 3 if 0 < last and now-last < 300 else 0)
+            gap = max(net._GAPS.get(HOST, 0), GAP, 5 if 0 < last and 0 <= now-last < 600 else 0)
             when = max(now, slot + gap) if slot and slot <= now + 30 else now
             if stop > now or when - now > MAX_WAIT:
                 c.execute("UPDATE kalshi_gate SET deferred=deferred+1 WHERE id=1")
@@ -105,8 +106,8 @@ def limited(retry_after, status=429):
             if status == 429:
                 c.execute("UPDATE kalshi_gate SET last_limit=?, streak=?, answers_429=answers_429+1 WHERE id=1",
                           (now, streak))
-            c.execute("INSERT INTO holds(host,until) VALUES(?,?) ON CONFLICT(host) DO UPDATE SET "
-                      "until=max(holds.until,excluded.until)", (HOST, until))
+            c.executemany("INSERT INTO holds(host,until) VALUES(?,?) ON CONFLICT(host) DO UPDATE SET "
+                          "until=max(holds.until,excluded.until)", [(host, until) for host in HOSTS])
     except (sqlite3.Error, OSError):
         pass
     net.hold(HOST, until)
@@ -124,7 +125,7 @@ def status():
                     c.row_factory = sqlite3.Row
                     row = c.execute("SELECT * FROM kalshi_gate WHERE id=1").fetchone()
                     if row:
-                        return dict(row, state="observed", hold_s=round(max(0, _until(c)-time.time()), 1))
+                        return dict(row, state="observed", host=HOST, hold_s=round(max(0, _until(c)-time.time()), 1))
         return {"state": "pending"}
     except Exception as exc:
         return {"state": "unavailable", "error": type(exc).__name__}

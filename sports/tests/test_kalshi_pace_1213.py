@@ -147,3 +147,51 @@ def test_sleeping_process_missed_turn(clock,monkeypatch):
 def test_pending_status_cannot_create_files(clock):
     assert pace.status() == {"state":"pending"}
     assert not pace._path().exists()
+
+
+@pytest.mark.parametrize("new_first",[True,False])
+def test_one_throttle_through_public_api_migration(clock,new_first):
+    old = "https://api.elections.kalshi.com/trade-api/v2/events"
+    current = "https://external-api.kalshi.com/trade-api/v2/events"
+    assert prices.KALSHI+"/events" == current
+    first,second=(current,old) if new_first else (old,current)
+    clock.call(url=first)
+    with pytest.raises(net.HttpError):
+        clock.call(429,"185",url=second)
+    assert clock.sent == [10000.,10002.]
+    net._HOLD.clear()
+    with pytest.raises(net.HttpError) as e:
+        clock.call(url=first)
+    assert e.value.held and e.value.not_before == 10187.
+    assert len(clock.sent)==2
+    assert net.count_429("external-api.kalshi.com")==net.count_429("api.elections.kalshi.com")==1
+    with sqlite3.connect(pace._path()) as db:
+        rows=dict(db.execute("SELECT host,until FROM holds"))
+    assert rows["external-api.kalshi.com"]==rows["api.elections.kalshi.com"]==10187.
+
+
+def test_preexisting_shared_host_cooldown_applies_to_new_endpoint(clock):
+    clock.call(url=URL)
+    with sqlite3.connect(pace._path()) as db:
+        db.execute("INSERT INTO holds(host,until) VALUES('api.elections.kalshi.com',10255)")
+    with pytest.raises(net.HttpError) as e:
+        clock.call(url="https://external-api.kalshi.com/trade-api/v2/events")
+    assert e.value.held and e.value.not_before == 10255 and clock.sent==[10000.]
+
+
+def test_external_hold_keeps_legacy_worker_parked_without_shared_sqlite(clock,monkeypatch):
+    monkeypatch.setenv("SPORTS_KALSHI_SHARED_PACE","0")
+    net.hold("external-api.kalshi.com",10400)
+    with pytest.raises(net.HttpError) as e:
+        clock.call(url="https://api.elections.kalshi.com/trade-api/v2/events")
+    assert e.value.held and not clock.sent
+
+
+def test_slow_recovery_after_limit(clock):
+    with pytest.raises(net.HttpError):
+        clock.call(429)
+    clock.t+=61
+    clock.call()
+    net._LAST.clear()
+    clock.call()
+    assert clock.sent==[10000,10061,10066]

@@ -79,3 +79,39 @@ def test_source_waits_out_retry_after():
         raise kalshi.RateLimited("429", 300)
     src = moneyline.Source("kalshi", boom, lambda raw: [])
     assert src.refresh_once() is False and src.next_delay >= 300
+
+
+def test_long_venue_hold_is_not_capped_and_host_is_canonical():
+    assert kalshi.API == "https://external-api.kalshi.com/trade-api/v2"
+    s = Session([Resp(429, {"Retry-After":"1450"})])
+    with pytest.raises(kalshi.RateLimited) as e:
+        kalshi.fetch_events(s)
+    assert e.value.retry_after == 1450 and s.calls == 1
+    with pytest.raises(kalshi.RateLimited):
+        kalshi.fetch_orderbook("T1",s)
+    assert s.calls==1
+
+
+def test_inflight_success_does_not_reset_ongoing_hold():
+    class Slow(Session):
+        def get(self, *a, **k):
+            kalshi.COOL.update(until=time.time()+500, hits=2)
+            return Resp(200)
+    kalshi.fetch_orderbook("T1",Slow([]))
+    assert kalshi.COOL["hits"]==2
+    assert kalshi.COOL["until"] > time.time()+498
+
+
+def test_orderbook_requests_are_spaced(monkeypatch):
+    class Clock:
+        t=1000.
+        def time(self): return self.t
+        def monotonic(self): return self.t
+        def sleep(self,s): self.t+=s
+    fake=Clock()
+    monkeypatch.setattr(kalshi,"time",fake)
+    monkeypatch.setattr(kalshi,"_last_sent",0.)
+    s=Session([Resp(200)]*4)
+    for t in "ABCD":
+        kalshi.fetch_orderbook(t,s)
+    assert fake.t - 1000. >= .89 and s.calls==4
