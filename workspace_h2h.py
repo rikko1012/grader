@@ -11,7 +11,7 @@ LIMIT = 10
 
 
 def team_key(name):
-    return re.sub(r"[^a-z0-9]", "", str(name or "").lower())
+    return "".join(c for c in str(name or "").casefold() if c.isalnum())
 
 
 def _meetings(series, opponent, mids=None, oids=None, core=None, ids=None, team_id=None):
@@ -124,6 +124,8 @@ def enrich(doc):
     base = scout.get("projection")
     if base is None and rec.get("sport") == "dota":
         base = (rec.get("dota_estimate") or {}).get("projection")
+    if base is None:
+        base = (rec.get("point_estimate") or {}).get("projection")
     if not isinstance(base, (int, float)) or not math.isfinite(base):
         return result
     slots = doc.get("map_mix") or []

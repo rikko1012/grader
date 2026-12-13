@@ -137,6 +137,9 @@ def espn_box(body, sport, observed_at):
         return []
     comp = body['header']['competitions'][0]
     teams = [x.get('team',{}).get('abbreviation') for x in comp.get('competitors',[])]
+    by_tag = {x['team']['abbreviation']: str(x['team']['id']) for x in comp.get('competitors', [])
+              if (x.get('team') or {}).get('abbreviation') and x['team'].get('id')}
+    opponent_ids = {tag: other for tag in by_tag for name, other in by_tag.items() if tag != name} if len(by_tag)==2 else {}
     out = []
     explicit = {};details={}
     for team in body.get('boxscore',{}).get('players',[]):
@@ -191,6 +194,7 @@ def espn_box(body, sport, observed_at):
                 continue
             out.append(_row(sport,'espn',comp['id'],p['id'],p['name'],p['team'],
                 next((x for x in teams if x != p['team']),None),parsed['start'],observed_at,explicit.get(p['id'],{}),
+                **({'opponent_id':opponent_ids[p['team']]} if p['team'] in opponent_ids else {}),
                 completed=True,**details.get(p['id'],{})))
     return out
 
@@ -228,6 +232,12 @@ def vlr_match(html, match_id, observed_at):
     header = soup.select_one('.match-header-date').get_text(' ',strip=True)
     patch = re.search(r'Patch\s+([\d.]+)',header)
     out, map_positions = [], {}
+    team_ids = []
+    for a in soup.select('.match-header-link[href]'):
+        link = re.match(r'^/team/(\d+)/', a['href'])
+        node = a.select_one('.wf-title-med')
+        if link and node:
+            team_ids.append((node.get_text(' ', strip=True), link[1]))
     for item in soup.select('.vm-stats-gamesnav-item[data-game-id]'):
         gid = item['data-game-id']
         if gid == 'all':
@@ -270,6 +280,12 @@ def vlr_match(html, match_id, observed_at):
         rounds = sum(scores) if len(scores)==2 and None not in scores else None
         rows = game.select('.ovw-row')
         teams = {x.get_text(strip=True) for x in game.select('.ovw-player-tag')}
+        names = [n.get_text(' ',strip=True) for n in game.select('.vm-stats-game-header .team-name')]
+        tags = [n.get_text(' ',strip=True) for n in game.select('.vlr-rounds-row-col.mod-teams .vlr-rounds-tag')]
+        opp_ids = {}
+        if (len(team_ids)==len(tags)==len(teams)==2 and set(tags)==teams and all(tags)
+                and names == [t[0] for t in team_ids] and len(set(names))==2 and team_ids[0][1]!=team_ids[1][1]):
+            opp_ids = {tags[i]:team_ids[1-i][1] for i in (0,1)}
         for r in rows:
             player = r.select_one('a[href^="/player/"]')
             if not player:
@@ -289,7 +305,8 @@ def vlr_match(html, match_id, observed_at):
             stats['kills_per_round'] = stats['kills']/rounds
             agents = [x.get('alt') for x in r.select('.mod-agents img')]
             out.append(_row('valorant','vlr',match_id,pid[1],name.get_text(strip=True) if name else None,
-                team,next((x for x in teams if x!=team),None),start,observed_at,stats,
+                team,next((x for x in teams if x!=team),None) if len(teams)==2 else None,start,observed_at,stats,
+                **({'opponent_id':opp_ids[team]} if team in opp_ids else {}),
                 scope=f'map{position}',map_id=gid,map_name=map_name,map_position=position,
                 agents=agents,patch=patch[1] if patch else None,completed=True))
     return out

@@ -7,6 +7,35 @@ from functools import lru_cache
 from . import discover, identity, research, settle, store
 
 
+def _history_tags(events):
+    """Only the provider's own tag, never a book alias, city, mascot or fuzzy name."""
+    owners, by_event = {}, {}
+    for e in events:
+        for team in e.get("teams", []):
+            tag = team.get("history_tag")
+            if not tag or team.get("id") is None:
+                continue
+            tid = str(team["id"])
+            owners.setdefault(tag, set()).add(tid)
+            by_event[(e["id"], tid)] = tag
+    return {k: v for k, v in by_event.items() if len(owners[v]) == 1}
+
+
+def _against(game, proof, tags):
+    """Provider ids win. Old ESPN and VLR observations contained only team tags."""
+    opp = proof.get("opponent_id")
+    if opp is None or str(opp) == str(proof.get("team_id")):
+        return False
+    context = game.get("context") or {}
+    contexts = context.get("map_contexts") or [context]
+    if any(c.get("opponent_id") is not None for c in contexts):
+        return all(str(c.get("opponent_id")) == str(opp) for c in contexts)
+    if proof.get("source") in ("espn", "vlr"):
+        tag = tags.get((proof["event_id"], str(opp)))
+        return bool(tag and tag == game.get("opponent"))
+    return str(game.get("opponent")) == str(opp)
+
+
 def attach(directory, sport, rows, as_of, room, seconds):
     """Attach matchups for all rows and game logs for rows without forecasts. Never displace an offer or make a pick."""
     path = directory / "history.db"
@@ -20,6 +49,7 @@ def attach(directory, sport, rows, as_of, room, seconds):
         from .cod_maps import supplement
         players = supplement(directory, events, players, [r["offer"] for r in rows], as_of)
     titles = {e["id"]: (e.get("context") or {}).get("title_id") for e in events}
+    tags = _history_tags(events)
     memo = {}
     attached = 0
 
@@ -66,7 +96,7 @@ def attach(directory, sport, rows, as_of, room, seconds):
             if not games or any(g[0] == eid for g in games):
                 continue
             if proof.get("opponent_id") is not None:
-                meetings = [g for g in games if str(g[2]) == str(proof["opponent_id"])][:10]
+                meetings = [g for g, raw in zip(games, card["games"]) if _against(raw, proof, tags)][:10]
                 if meetings:
                     size = len(json.dumps(meetings).encode()) + 30
                     if size <= room:
@@ -76,6 +106,10 @@ def attach(directory, sport, rows, as_of, room, seconds):
                 continue
             games = games[:20]
             record = {"player_id": pid, "event_id": eid, "stat": o["stat"], "scope": o["scope"], "games": games}
+            from gradecore import history_point
+            point = history_point.estimate(((g[0],g[1],g[3]) for g in games), eid, before=as_of)
+            if point:
+                record["point"] = point
             needed = len(json.dumps(record, ensure_ascii=True, allow_nan=False).encode()) + 40
             if needed <= room:
                 row["research_log"] = record

@@ -1015,10 +1015,12 @@
   }
   function factsHtml(r, doc, st) {
     var side = st && st.side ? st.side.toLowerCase() : '', proj = r.scout && r.scout.projection, line = r.offer.line;
+    var form = !num(proj) && !(r.scout || {}).chance_withheld && r.point_estimate;
+    if (form) proj = form.projection;
     if (!num(proj) && !num(line)) return '';
     var tile = function (label, v, sub) { return '<div><span>' + esc(label) + '</span><b class="sc-num">' + v + '</b>' + (sub ? '<small>' + esc(sub) + '</small>' : '') + '</div>'; };
     var ln = lineNum(line), gap = num(proj) && ln != null ? Math.round((proj - ln) * 10) / 10 : null;
-    var out = [tile('Projection', num(proj) ? esc(proj.toFixed(1)) : '—', r.market.period_label || '')];
+    var out = [tile(form ? 'Form projection' : 'Projection', num(proj) ? esc(proj.toFixed(1)) : '—', r.market.period_label || '')];
     if (gap == null) out.push(tile('Gap to line', '—', ''));
     else out.push(tile('Gap to line', (gap > 0 ? '+' : gap < 0 ? MINUS : '') + Math.abs(gap).toFixed(1), gap > 0 ? 'above the line' : gap < 0 ? 'below the line' : 'at the line'));
     var mc = marketChance(r, doc, side);
@@ -1786,6 +1788,11 @@
   function matchupPanel(doc) {
     if (!doc) return '';
     var maps = doc.map_mix || [], hh = doc.h2h, html = '';
+    var r = doc.record || {}, form = r.point_estimate;
+    if (form && num(form.projection) && !(r.scout || {}).chance_withheld) {
+      html += '<div class="sc-match-head"><strong>Recent form projection</strong><b>' + esc(form.projection.toFixed(2)) +
+        '</b></div><small>Based on ' + esc(form.n) + ' results for this stat and period. Recent games carry more weight. No grade or stake.</small>';
+    }
     if (maps.length) {
       html += '<div class="sc-match-head"><strong>Map outlook</strong><span>If played</span></div>';
       maps.forEach(function (m) {

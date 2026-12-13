@@ -1669,3 +1669,6 @@ section.h-odds{min-width:0;margin:0 0 16px}
 .ns-bars i{background:#418dff;flex:1;max-width:20px;border-radius:2px 2px 0 0}
 .ns-bars i:last-child{background:#13af9c}
 #u-hub #hub-sports:has(.ns-group){overflow-x:auto;overscroll-behavior-x:contain}
+
+.h-history-projection small {display:block;font-weight:500;font-size:10px;line-height:1.2;color:inherit;opacity:.82;}
+.h-form-research .h-direction-options {font-variant-numeric:tabular-nums;}

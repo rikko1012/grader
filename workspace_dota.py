@@ -276,6 +276,24 @@ def _pp_part():
     return rows, histories, {'state':state,'at':observed,'error':None}, saved.get('_lane_contexts',[]), now
 
 
+def _history_points(rows, feeds, histories):
+    from gradecore import history_point
+    import workspace_points
+    import dota_history
+    if not dota_history.card_data_enabled():
+        return
+    for row in rows:
+        book = row["offer"]["platform"]
+        if (not row["player"].get("source_id") or row.get("dota_estimate") or
+                (feeds.get(book) or {}).get("state") != "ok"):
+            continue
+        if "fantasy" in row["market"]["stat"].casefold() and not dota_history.is_ud_fantasy(row):
+            continue
+        games = histories.get(row["offer"]["offer_id"]) or []
+        samples = ((g.get("id"),g.get("date"),g.get("value")) for g in games)
+        workspace_points.attach(row, history_point.estimate(samples, row["event"]["id"], before=row["event"]["start_utc"]))
+
+
 def _build():
     global _SNAP
     _psrc().clear()
@@ -291,6 +309,7 @@ def _build():
     _SHORT[0] = _SHORT[0] or loading                                     # the first estimate load is running: the same
     feeds = {'prizepicks':feed}
     rows, held = _hold_cold(rows, feeds)
+    _history_points(rows, feeds, histories)
     body = json.dumps({'sport':'dota','records':rows,'feeds':feeds,
                       'platforms':{'prizepicks':{'label':'PrizePicks','kind':'pickem'}}}).encode()
     snap = {'at':now,'body':body,'index':{('prizepicks',r['offer']['offer_id']):r for r in rows},'feeds':feeds,'histories':histories,
@@ -470,6 +489,8 @@ def _build_both():
     _SHORT[0] = _apply_estimates(rows) or _SHORT[0]
     feeds = {'prizepicks':pp_feed,'underdog':ud_feed}
     rows, held = _hold_cold(rows, feeds)
+    _history_points(pp_rows, feeds, histories)
+    _history_points(ud_rows, feeds, ud_hist)
     body = json.dumps({'sport':'dota','records':rows,'feeds':feeds,'platforms':PLATFORMS}).encode()
     snap = {'at':now,'body':body,'index':{(r['offer']['platform'],r['offer']['offer_id']):r for r in rows},'feeds':feeds,
             'ud_ids':ud_ids if ud_rows else {},

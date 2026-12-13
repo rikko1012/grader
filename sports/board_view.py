@@ -684,6 +684,14 @@ def player_rows(rows, games, opp_ids=None):
             continue
         lines = [q.get("line") for q in r.get("quotes", []) + r.get("kalshi", [])]
         out[r["key"]] = row_summary(r["stat"], lines, history)
+        # Compute once per player/market, independent of book, side and line.
+        # The caller supplies completed results known by the board build time.
+        from gradecore import history_point
+        samples = ((g.get("event_id"), g.get("start_utc"), (g.get("values") or {}).get(r["stat"]))
+                   for g in history if g.get("participation") == "played")
+        point = history_point.estimate(samples, r.get("event_id"))
+        if point:
+            out[r["key"]]["point"] = point
         if opp_ids is not None:
             out[r["key"]].update(h2h_season_lines(r["stat"], lines, history, opp_ids.get(r["key"])))
     return out

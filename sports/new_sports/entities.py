@@ -8,7 +8,7 @@ NHL_BOOK_ALIASES={'SJS':('SJ','San Jose Sharks'),'LAK':('LA','Los Angeles Kings'
 
 def team(sport,source,t):
     if source=='espn':
-        return {'id':str(t['id']),'aliases':[t[k] for k in ('abbreviation','displayName','name','location') if t.get(k)]}
+        return {'id':str(t['id']), **({'history_tag':t['abbreviation']} if t.get('abbreviation') else {}), 'aliases':[t[k] for k in ('abbreviation','displayName','name','location') if t.get(k)]}
     if source=='nhl':
         return {'id':t['id'],'aliases':[v for v in (t.get('abbrev'),t.get('name',{}).get('default'),
                                                    t.get('placeName',{}).get('default'),t.get('commonName',{}).get('default')) if v]

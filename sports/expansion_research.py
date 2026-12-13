@@ -5,6 +5,8 @@ read a bounded file; no request fans out to providers or scans game history.
 The source sport, competition, player, stat and period stay attached throughout.
 """
 import hashlib
+import base64
+import zlib
 import os
 import json
 import time
@@ -73,7 +75,23 @@ def gated_link_games(history, path, player, before, games, cursor=None):
 
 @lru_cache(maxsize=2)
 def _read(path, stamp, size):
-    return json.loads(Path(path).read_text(encoding='utf-8'))
+    doc = json.loads(Path(path).read_text(encoding='utf-8'))
+    if isinstance(doc, dict) and 'players_z1' in doc:
+        packed = doc.pop('players_z1')
+        if not isinstance(packed, str) or doc.get('players') != {}:
+            raise ValueError('invalid packed research')
+        try:
+            decoder = zlib.decompressobj()
+            raw = decoder.decompress(base64.b64decode(packed, validate=True), LOGICAL_BYTES + 1)
+        except zlib.error as exc:
+            raise ValueError('invalid compressed research') from exc
+        if len(raw) > LOGICAL_BYTES or not decoder.eof or decoder.unused_data or decoder.unconsumed_tail:
+            raise ValueError('truncated or oversized research')
+        players = json.loads(raw)
+        if not isinstance(players, dict) or any(not isinstance(v, dict) for v in players.values()):
+            raise ValueError('invalid player research')
+        doc['players'] = players
+    return doc
 
 
 def saved(sport):
@@ -206,6 +224,34 @@ def _events(sport, players, matches):
     return fit_events(out, starts)
 
 
+# Large slates repeat the same events, stock labels and context across player
+# markets. Limit both the encoded file AND the expanded cache. Do not drop
+# short priced or component markets simply because they sort behind counts.
+LOGICAL_BYTES = 12 * 1024 * 1024
+
+
+def _publication(sport, players, starts, events, results_at, priority=()):
+    """Return the bounded wire file plus the exact set available to the learner.
+
+    Existing small slates retain their ordinary format. Packing is atomic with
+    the other fields, versioned, and never part of a browser or wager payload.
+    """
+    if sport == 'soccer' and os.environ.get('SCOUT_COMPACT_RESEARCH', '1') != '0':
+        # Stream the logical limit through fit first; never encode an unbounded
+        # concatenation. Keys are 32-char digests and fit charges 40 per key.
+        selected = fit(players, starts, limit=LOGICAL_BYTES-64, priority=priority)
+        raw = json.dumps(selected, separators=(',', ':')).encode('ascii')
+        if len(raw) > RESEARCH_BYTES - 1024 and len(raw) <= LOGICAL_BYTES:
+            packed = base64.b64encode(zlib.compress(raw, 2)).decode('ascii')
+            if len(packed) + 64 <= RESEARCH_BYTES:
+                doc = document(sport, {}, starts, events, results_at)
+                doc['players_z1'] = packed
+                if len(json.dumps(doc, separators=(',', ':'))) <= READ_LIMIT - 1000:
+                    return doc, selected
+    doc = document(sport, players, starts, events, results_at, priority=priority)
+    return doc, doc['players']
+
+
 def document(sport, players, starts, events, results_at, priority=()):
     """research.json: players fitted to their own RESEARCH_BYTES (events never shrink it), events to EVENTS_BYTES
     (already fitted by _events), and a last guard that drops events - never players - if the file would still reach
@@ -305,6 +351,31 @@ def publish(sport, budget_s=20, results_at=None):
         history._EVENTS_ON[0] = False
         history._EVENTS.clear()
         history.close_research_readers()
+
+
+def history_point_for(offer, entry):
+    """Verified period only. Never use a component, inferred zero or regulation log as an extra-time total."""
+    from gradecore import history_point
+    from . import expansion_scope
+    from .expansion_forecasts import REGULATION_LEAGUES
+    identity = entry.get('identity') or {}
+    games = entry.get('games') or []
+    if not identity.get('event_id') or not games or entry.get('doubles') or entry.get('error'):
+        return None
+    scope = offer.get('scope')
+    if offer.get('sport') == 'soccer' and scope == 'full_game':
+        scope = 'regulation'
+        if (identity.get('competition') not in REGULATION_LEAGUES and
+                expansion_scope.settlement(offer['platform'], (entry.get('scope_rule') or {}).get('extra_time')) != scope):
+            return None
+    if entry.get('scope') != scope or any(g.get('competition') for g in games):
+        return None
+    if offer.get('sport') == 'tennis':
+        fmt = (entry.get('context') or {}).get('best_of') or (entry.get('format_rule') or {}).get('best_of')
+        if fmt not in (3,5) or any(g.get('best_of') != fmt for g in games):
+            return None
+    samples = ((g.get('event_id'),g.get('date'),g.get('value')) for g in games)
+    return history_point.estimate(samples, identity['event_id'], before=entry.get('checked_at'))
 
 
 def _publish(sport, budget_s=20, results_at=None):
@@ -640,6 +711,10 @@ def _publish(sport, budget_s=20, results_at=None):
         if component == 'first_half_goals' and entry['games']:
             # regulation goals feed the thinned model; the member-visible list stays empty (no 1H results stored)
             entry['model_games'], entry['games'] = entry['games'], []
+        if identity and entry['games'] and not entry.get('error'):
+            point = history_point_for(offer, entry)
+            if point:
+                entry['point'] = point
         players[k] = entry
         spent[group] += time.monotonic() - started
     try:
@@ -649,14 +724,15 @@ def _publish(sport, budget_s=20, results_at=None):
     researched = len(players)
     for k in players.keys() & member_keys:
         players[k] = dict(players[k], _member_start=member_starts[k])
-    doc = document(sport, players, {k: unique.get(k, {}).get('start') or member_starts.get(k, '') for k in players}, events,
+    doc, players = _publication(sport, players, {k: unique.get(k, {}).get('start') or member_starts.get(k, '') for k in players}, events,
                    results_at or history.results_at(sport), priority=member_keys)
-    players = doc['players']
     lu_stats = _line_usual(sport, board['offers'], players, doc)
     history.atomic_json(boards.root(sport) / 'research.json', doc)
     history.atomic_json(carry_path, {k: v for k, v in new_sigs.items() if k in players})
     out = {'offers': len(board['offers']), 'markets': len(players),
            'with_history': sum(bool(x['games']) for x in players.values()), 'at': doc['at']}
+    if 'players_z1' in doc:
+        out['packed_research'] = len(players)
     if lu_stats is not None:
         out['line_usual'] = lu_stats
     if researched > len(players):

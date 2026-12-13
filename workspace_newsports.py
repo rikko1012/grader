@@ -228,7 +228,7 @@ def _past_tally(games, offer):
 
 def _bare_record(row, sport):
     """ns-all-lines-1212: an offer with no forecast, worded as main's ungraded rows (workspace_sports.no_forecast): "No forecast"
-    / "Stat not graded" / "Line not graded". No projection, no chance, no letter, no stake, view only."""
+    / "Stat not graded" / "Line not graded". Point-only research cannot supply a chance, letter, stake or slip."""
     o, link = row["offer"], row.get("link") or {}
     eid, pid = link.get("event_id") or o["event_id"], link.get("player_id") or o["player_id"]   # a joined row's ids where bound
     stat_label = o.get("label") or o["stat"].replace("_", " ").title()
@@ -245,7 +245,8 @@ def _bare_record(row, sport):
     def side(name):
         v = (o.get("sides") or {}).get(name)
         return {"offered": v is not None, "payout": (v or {}).get("multiplier"), "price": None}
-    return {"sport": sport,
+    games = _past_games(row, sport)
+    rec = {"sport": sport,
             "key": "|".join([eid, pid, o["stat"], o["scope"], str(o["line"])]),
             "event": {"id": eid, "id_kind": "canonical" if link.get("event_id") else "provider", "label": o.get("match") or " vs ".join(
                           v for v in (o.get("team"), o.get("opponent")) if v),
@@ -265,8 +266,17 @@ def _bare_record(row, sport):
                       "model_version": None, "forecast_at": None,
                       "hold": {"short": short, "reason": reason},
                       "validation": {"kind": "no_forecast", "label": short, "detail": reason}},
-            "history": _past_tally(_past_games(row, sport), o),
+            "history": _past_tally(games, o),
             "market_chance": None, "state": {"kind": "ok", "reason": None}, "research_only": True, "slip_ok": False}
+    if games and (row.get("quote") or {}).get("missing_reason") not in (
+            "quote_differs", "forecast_stale", "identity_not_bound"):
+        import workspace_points
+        point = row["research_log"].get("point")
+        if (isinstance(point, dict) and point.get("n") == len(games)
+                and point.get("through") == games[0]["date"] and
+                _ts(row["quote"]["evaluated_at"]) < (_ts(rec["event"]["lock_utc"]) or 0)):
+            workspace_points.attach(rec, point)
+    return rec
 
 
 def _estimate(rec, f, sides):

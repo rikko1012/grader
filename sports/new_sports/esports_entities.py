@@ -59,6 +59,7 @@ def valorant(html,match_id,observed):
         tags=[n.get_text(' ',strip=True) for n in game.select('.vlr-rounds-row-col.mod-teams .vlr-rounds-tag')]
         if names!=[key(t['aliases'][0]) for t in teams] or len(tags)!=2 or len(set(tags))!=2:continue
         for t,tag in zip(teams,tags):
+            t['history_tag'] = tag if t.get('history_tag', tag) == tag else None
             if tag not in t['aliases']:t['aliases'].append(tag)
         for row in game.select('.ovw-row'):
             a=row.select_one('.ovw-player a[href]');name=row.select_one('.ovw-player-name');tag=row.select_one('.ovw-player-tag')

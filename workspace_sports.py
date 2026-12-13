@@ -739,6 +739,9 @@ def record_of(lg, doc, m, q, view):
         # combined-1204 fix 1a: withheld AFTER os-3 (= workspace_expansion's ecw-1), so a held line keeps the os-3 kind /
         # actionable / "Only X offered" fact it has with the flag off; withhold_record scrubs every chance os-3 printed
         withhold_record(rec)
+    if not sc and not wh and held is None and not signal.get("b") and not q.get("f") and v.get("point"):
+        import workspace_points
+        workspace_points.attach(rec, v["point"])
     if signal.get("bp") and grade in ("A", "B", "C"):
         # bp-1 (NBA_BEST_PROP, display only): Sports marked this quote the player's featured best prop. The key is absent
         # otherwise, so with the flag off the record is main's exactly.
