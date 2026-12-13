@@ -62,7 +62,14 @@ class _DB:
         return [dict(r) for r in self.con.execute(sql, args)]
 
 
-def identities(db, lg, rows, at, *, rosters=()):
+PARTICIPANT_LIMIT = 125_000
+
+
+def _share():
+    return os.environ.get("SPORTS_RESEARCH_SHARE_1213", "1").strip().lower() in ("1", "on", "true", "yes")
+
+
+def identities(db, lg, rows, at, *, rosters=(), participants=None):
     requested = {}
     for r in rows:
         if r[14] or r[1] <= at or r[8].startswith(("pp_combo_", "ud_combo_")):
@@ -77,14 +84,22 @@ def identities(db, lg, rows, at, *, rosters=()):
     pairs = defaultdict(set)
     by_name = defaultdict(set)
     args = lg, earliest, latest
-    sql = """SELECT p.player_key,p.player,p.athlete_id,p.team_id,g.home_id,g.away_id,
+    sql = """SELECT g.event_id,p.player_key,p.player,p.athlete_id,p.team_id,g.home_id,g.away_id,
                 g.home_abbr,g.away_abbr
            FROM sports_game_games g JOIN sports_game_players p USING(league,event_id)
            WHERE g.league=? AND g.start>=? AND g.start<? AND g.completed=1
              AND g.state='post' AND g.fetched_at<=? AND g.ended_at<=? AND g.season_type IN (2,3)
              AND p.played=1"""
     keys = {}
-    for r in db.execute(sql, (*args, latest, latest)):
+    for n, r in enumerate(db.execute(sql, (*args, latest, latest))):
+        if participants is not None:
+            # Include all played ids before name resolution so trades and
+            # old spellings cannot drop games. Never use a partial map.
+            if n < PARTICIPANT_LIMIT:
+                participants.setdefault(r["event_id"], []).append(str(r["athlete_id"]))
+            else:
+                participants.clear()
+                participants = None
         k = r["player_key"]
         if k not in requested:
             if k not in keys:
@@ -129,7 +144,9 @@ def identities(db, lg, rows, at, *, rosters=()):
 
 
 def compute(db, lg, rows, at, deadline, *, rosters=(), periods=None):
-    wanted, proof = identities(db, lg, rows, at, rosters=rosters)
+    participants = {} if _share() else None
+    generation = db.execute('PRAGMA data_version').fetchone()[0] if participants is not None else None
+    wanted, proof = identities(db, lg, rows, at, rosters=rosters, participants=participants)
     if len(proof) > FANOUT:
         raise OverflowError("too many research bindings")
     if not wanted:
@@ -149,6 +166,10 @@ def compute(db, lg, rows, at, deadline, *, rosters=(), periods=None):
                      season_type IN (2,3) AND state='post' AND box_source='full'
                      AND ended_at<=? AND fetched_at<=? ORDER BY start DESC LIMIT 2600"""
     games = list(db.execute(game_sql, (lg, oldest, newest, newest, newest)))
+    if participants and generation != db.execute('PRAGMA data_version').fetchone()[0]:
+        # A correction landed between the two reads. The shortcut has
+        # no right to decide who played on the revised games.
+        participants.clear()
     coverage = defaultdict(int)
     # Don't keep the WAL pinned while decoding play logs.
     for g in games:
@@ -162,6 +183,13 @@ def compute(db, lg, rows, at, deadline, *, rosters=(), periods=None):
         ):
             continue
         eid = g["event_id"]
+        # Avoid a second roster read once every requested player from
+        # that final game has 24 eligible appearances. Still fetch the
+        # entire roster on an NFL hit for defensive-zero reconciliation.
+        if participants and eid in participants and not any(
+            pid in wanted and coverage.get(pid, 0) < MAX_GAMES for pid in participants[eid]
+        ):
+            continue
         labels = {g["home_id"]: g["home_abbr"], g["away_id"]: g["away_abbr"]}
         roster = {str(r["athlete_id"]): r for r in db.execute(sql, (lg, eid))}
         players = {}
@@ -278,8 +306,55 @@ def compute(db, lg, rows, at, deadline, *, rosters=(), periods=None):
     return results
 
 
+def _prepare(root, lg, at, stats, final):
+    from . import pp_slate, research_keys
+
+    inputs = []
+    source_times = []
+    for book in listed.APPS:
+        try:
+            f = listed._path(root, lg, book)
+            if f.stat().st_size > listed.MAX_BYTES:
+                continue
+            capture = json.loads(f.read_bytes())
+            if (
+                capture["league"] == lg
+                and capture["book"] == book
+                and capture["v"] == 1
+                and 0 <= at - capture["at"] <= pp_slate.MAX_AGE
+            ):
+                stats["inputs"][book] = len(capture["rows"])
+                inputs.extend(capture["rows"])
+                source_times.extend([capture["at"]] * len(capture["rows"]))
+        except (OSError, ValueError, KeyError, TypeError):
+            pass
+    if not inputs:
+        return None
+    inputs, active = research_keys.extend(
+        root, lg, inputs, source_times, at, CACHE_AGE, FANOUT, binding
+    )
+    stats.update(requests=len(active), research_rows=len(inputs))
+    nba_boxes = lg == "nba" and nba_observed.enabled()
+    rosters = listed_roster.read(root.parent / "cache.db", at, publish_ttl=CACHE_AGE) if nba_boxes else ()
+    token = hashlib.sha256(
+        ((b"nba-extra-1213|" if nba_observed.extra_enabled() else b"nba-box-1213|")
+         + json.dumps(rosters).encode() if nba_boxes else b"")
+        + "".join(sorted({binding(lg, r) for r in inputs if not r[14]})).encode()
+    ).hexdigest()
+    if final.exists():
+        try:
+            with final.open("rb") as file:
+                head = json.loads(file.read(210).split(b',"series":', 1)[0] + b"}")
+            current = head["league"] == lg and token == head["token"] and 0 <= at - head["at"] < 600
+        except (KeyError, ValueError, TypeError):
+            current = False
+        if current:
+            return "current"
+    return inputs, active, token, rosters
+
+
 def run(root, at=None, seconds=11):
-    from . import pp_slate, research_keys, research_periods
+    from . import research_periods
 
     if not listed.enabled():
         return {}
@@ -290,56 +365,37 @@ def run(root, at=None, seconds=11):
     at = int(time.time() if at is None else at)
     end = time.monotonic() + seconds
     report, metrics = {}, {}
+    pending = {}
     for lg in listed.LEAGUES:
         begin = time.monotonic()
         stats = metrics[lg] = {"inputs": {}}
-        periods = None
         final = root / ("listed-" + lg + "-stats.json")
-        inputs = []
-        source_times = []
-        for book in listed.APPS:
-            try:
-                f = listed._path(root, lg, book)
-                if f.stat().st_size > listed.MAX_BYTES:
-                    continue
-                capture = json.loads(f.read_bytes())
-                if (
-                    capture["league"] == lg
-                    and capture["book"] == book
-                    and capture["v"] == 1
-                    and 0 <= at - capture["at"] <= pp_slate.MAX_AGE
-                ):
-                    stats["inputs"][book] = len(capture["rows"])
-                    inputs.extend(capture["rows"])
-                    source_times.extend([capture["at"]] * len(capture["rows"]))
-            except (OSError, ValueError, KeyError, TypeError):
-                pass
-        if not inputs:
-            continue
-        tmp = final.with_suffix(".part")
-        deadline = min(end, time.monotonic() + seconds * (0.39 if lg == "nba" else 0.79))
         try:
-            inputs, active = research_keys.extend(
-                root, lg, inputs, source_times, at, CACHE_AGE, FANOUT, binding
-            )
-            stats.update(requests=len(active), research_rows=len(inputs))
-            nba_boxes = lg == "nba" and nba_observed.enabled()
-            rosters = listed_roster.read(root.parent / "cache.db", at, publish_ttl=CACHE_AGE) if nba_boxes else ()
-            token = hashlib.sha256(
-                ((b"nba-extra-1213|" if nba_observed.extra_enabled() else b"nba-box-1213|")
-                 + json.dumps(rosters).encode() if nba_boxes else b"")
-                + "".join(sorted({binding(lg, r) for r in inputs if not r[14]})).encode()
-            ).hexdigest()
-            if final.exists():
-                try:
-                    with final.open("rb") as file:
-                        head = json.loads(file.read(210).split(b',"series":', 1)[0] + b"}")
-                    current = head["league"] == lg and token == head["token"] and 0 <= at - head["at"] < 600
-                except (KeyError, ValueError, TypeError):
-                    current = False
-                if current:
-                    report[lg] = "current"
-                    continue
+            plan = _prepare(root, lg, at, stats, final)
+            if plan == "current":
+                report[lg] = "current"
+            elif plan:
+                pending[lg] = plan
+        except Exception as exc:
+            report[lg] = type(exc).__name__
+        stats.update(state=report.get(lg), seconds=round(time.monotonic() - begin, 3))
+
+    # Reserve NFL's share if both need work. Otherwise the sole pending
+    # league gets the unused time within the original combined budget.
+    for lg in list(pending):
+        inputs, active, token, rosters = pending.pop(lg)
+        final = root / ("listed-" + lg + "-stats.json")
+        tmp = final.with_suffix(".part")
+        periods = None
+        stats = metrics[lg]
+        begin = time.monotonic()
+        deadline = end
+        if pending or not _share():
+            deadline = min(end, begin + seconds * (0.39 if lg == "nba" else 0.79))
+        stats["budget"] = round(max(0.0, deadline - begin), 3)
+        try:
+            if begin >= deadline:
+                raise TimeoutError("research budget")
             with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=0.25)) as db:
                 db.row_factory = sqlite3.Row
                 db.execute("PRAGMA query_only=ON")
@@ -366,7 +422,7 @@ def run(root, at=None, seconds=11):
         except Exception as exc:
             report[lg] = type(exc).__name__
         finally:
-            stats.update(state=report.get(lg), seconds=round(time.monotonic() - begin, 3))
+            stats.update(state=report.get(lg), seconds=round(stats["seconds"] + time.monotonic() - begin, 3))
             if periods is not None:
                 stats.update(events_reused=periods.hits, events_added=periods.added, memo_bytes=periods.size)
             tmp.unlink(missing_ok=True)
