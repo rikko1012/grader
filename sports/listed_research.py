@@ -16,7 +16,7 @@ import zlib
 import time
 
 from history_point import estimate
-from . import names, listed, listed_stats as scores, nba_observed, listed_roster
+from . import names, listed, listed_stats as scores, nba_observed, listed_roster, listed_defense
 from .games import store
 
 # A feed alias is only used inside a specific league. Keep the provider's
@@ -133,9 +133,15 @@ def identities(db, lg, rows, at, *, rosters=(), participants=None):
             roster_id = current.get((clubs[0], listed_roster.exact_name(r[4])))
             if roster_id in by_name[k]:
                 ids = {roster_id}
-        if len(ids) != 1 or len(by_name[k]) != 1:
+        if len(ids) != 1:
             continue
         pid = next(iter(ids))
+        if len(by_name[k]) != 1:
+            # Same name across teams. Never select between two on this
+            # club or change the regular NBA or canonical grading paths.
+            if not (lg == "nfl" and listed_defense.on() and len(clubs) == 1
+                    and listed_defense.verifies(r, clubs[0], pid, rosters)):
+                continue
         if not pid.isdigit():
             continue
         proof[binding(lg, r)] = pid
@@ -336,9 +342,17 @@ def _prepare(root, lg, at, stats, final):
     stats.update(requests=len(active), research_rows=len(inputs))
     nba_boxes = lg == "nba" and nba_observed.enabled()
     rosters = listed_roster.read(root.parent / "cache.db", at, publish_ttl=CACHE_AGE) if nba_boxes else ()
+    prefix = b""
+    if nba_boxes:
+        prefix = (b"nba-extra-1213|" if nba_observed.extra_enabled() else b"nba-box-1213|")
+    if lg == "nfl" and listed_defense.on() and any(listed_defense.market(r) for r in inputs):
+        rosters = listed_defense.read(root.parent / "cache.db", at, publish_ttl=CACHE_AGE)
+        prefix = b"nfl-defense-1213|"
+    if prefix:
+        stats["roster_clubs"] = len({entry[0] for entry in rosters})
+        stats["roster_ids"] = len(rosters)
     token = hashlib.sha256(
-        ((b"nba-extra-1213|" if nba_observed.extra_enabled() else b"nba-box-1213|")
-         + json.dumps(rosters).encode() if nba_boxes else b"")
+        (prefix + json.dumps(rosters).encode() if prefix else b"")
         + "".join(sorted({binding(lg, r) for r in inputs if not r[14]})).encode()
     ).hexdigest()
     if final.exists():

@@ -23,7 +23,9 @@ def read(path, at, *, publish_ttl):
     if not Path(path).is_file() or not 0 < publish_ttl < 12 * 3600:
         return ()
     cutoff = at - 12 * 3600 + publish_ttl
-    until = time.monotonic() + 0.20
+    # Charged to the shared worker deadline. A busy disk may take more than
+    # 200ms to decode the active teams, especially after a restart.
+    until = time.monotonic() + 0.55
     triples = []
     clubs = set()
     try:
