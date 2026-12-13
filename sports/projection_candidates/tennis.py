@@ -18,8 +18,24 @@ class Rules:
     tiebreak_to: int
     final_tiebreak_at: int
     final_tiebreak_to: int
+    games_to_win: int = 6
+    no_ad: bool = False
+
+    @classmethod
+    def next_gen(cls):
+        # 2026 Next Gen ATP Finals regulations. Never infer this from tour,
+        # sex, a completed result, or best_of == 5 alone.
+        return cls(5, 3, 7, 3, 7, games_to_win=4, no_ad=True)
 
     def validate(self):
+        if (type(self.no_ad) is not bool or
+                any(type(v) is not int for v in (self.games_to_win, self.best_of, self.tiebreak_at,
+                    self.tiebreak_to, self.final_tiebreak_at, self.final_tiebreak_to))):
+            raise ValueError('explicit scoring rules required')
+        if self.games_to_win != 6 or self.no_ad:
+            if self != Rules.next_gen():
+                raise ValueError('unverified short set or no-ad format')
+            return
         if self.best_of not in (3,5):raise ValueError('verified singles best-of required')
         if any(isinstance(v,bool) or not isinstance(v,int) or v<6 for v in
                (self.tiebreak_at,self.final_tiebreak_at)):
@@ -53,12 +69,12 @@ def simulate(a, b, rules, *, draws=10000, seed=7, first_server=None, max_points=
     a.validate();b.validate();rules.validate()
     if isinstance(draws,bool) or not isinstance(draws,int) or not 100<=draws<=100000:
         raise ValueError('draws must be 100..100000')
-    if first_server not in (None,0,1):raise ValueError('server must be A, B or unknown')
+    if isinstance(first_server, bool) or first_server not in (None,0,1):raise ValueError('server must be A, B or unknown')
     if not isinstance(max_points,int) or not 1<=max_points<=10000:raise ValueError('invalid computation bound')
     rng=np.random.default_rng(seed);N=draws
     points=np.zeros((N,2),dtype=int);games=points.copy();sets=points.copy()
     stats={k:points.copy() for k in ('aces','double_faults','games_won','service_points','service_points_won',
-                                    'return_points_won','breakpoints_won','breakpoint_chances','tiebreaks_won')}
+                                    'return_points_won','breakpoints_won','breakpoint_chances','tiebreaks_won','service_games')}
     server=rng.integers(0,2,N) if first_server is None else np.full(N,first_server,dtype=int)
     tb_first=server.copy();active=np.ones(N,dtype=bool);tb=np.zeros(N,dtype=bool)
     rates=np.array([[a.serve_point_win,a.ace_per_service_point,a.double_fault_per_service_point],
@@ -74,7 +90,8 @@ def simulate(a, b, rules, *, draws=10000, seed=7, first_server=None, max_points=
         tie_server=(tb_first + ((tie_points+1)//2)%2)%2
         s=np.where(tb[ix],tie_server[ix],server[ix]);recv=1-s
         # A receiving game point is a break-point opportunity; tiebreaks excluded.
-        break_point=(~tb[ix]) & (points[ix,recv]>=3) & (points[ix,recv]>points[ix,s])
+        returner_leads = (points[ix,recv]>points[ix,s]) | rules.no_ad
+        break_point=(~tb[ix]) & (points[ix,recv]>=3) & returner_leads
         draw=rng.random(len(ix));p=rates[s,0]
         won_serve=draw<p;winner=np.where(won_serve,s,recv)
         stats['service_points'][ix,s]+=1
@@ -86,19 +103,23 @@ def simulate(a, b, rules, *, draws=10000, seed=7, first_server=None, max_points=
         points[ix,winner]+=1
         stats['breakpoints_won'][ix,recv]+=(break_point & ~won_serve)
         target=np.where(tb[ix],np.where(final[ix],rules.final_tiebreak_to,rules.tiebreak_to),4)
-        game_done=(points[ix,winner]>=target) & (points[ix,winner]-points[ix,1-winner]>=2)
+        # A no-ad deciding point can end a regular game 4-3, never a tiebreak.
+        margin = (points[ix,winner]-points[ix,1-winner]>=2) | ((~tb[ix]) & rules.no_ad)
+        game_done=(points[ix,winner]>=target) & margin
         gi=ix[game_done];gw=winner[game_done]
         if not len(gi):continue
         ended_tb=tb[gi].copy()
         games[gi,gw]+=1;stats['games_won'][gi,gw]+=1
         stats['tiebreaks_won'][gi,gw]+=ended_tb
+        stats['service_games'][gi,server[gi]]+=~ended_tb
         server[gi]=np.where(ended_tb,1-tb_first[gi],1-server[gi])
         points[gi]=0;tb[gi]=False
-        set_done=ended_tb | ((games[gi,gw]>=6) & (games[gi,gw]-games[gi,1-gw]>=2))
+        set_done=ended_tb | ((games[gi,gw]>=rules.games_to_win) & (games[gi,gw]-games[gi,1-gw]>=2))
         si=gi[set_done];sw=gw[set_done]
         sets[si,sw]+=1;games[si]=0
         active[si]=sets[si,sw]<(rules.best_of//2+1)
     if active.any():raise RuntimeError('simulation bound reached; no incomplete forecast published')
+    stats['tiebreaks_played']=np.repeat(stats['tiebreaks_won'].sum(axis=1)[:,None],2,axis=1)
     stats['sets_won']=sets
     stats['games_played']=np.repeat(stats['games_won'].sum(axis=1)[:,None],2,axis=1)
     stats['sets_played']=np.repeat(sets.sum(axis=1)[:,None],2,axis=1)

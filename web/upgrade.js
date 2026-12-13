@@ -218,11 +218,13 @@
       } finally { clearTimeout(t); }
     }
   }
+  document.addEventListener('scout-board-subscribed', () => Object.keys(R.boards).forEach(publishBoard));
   async function loadBoard(sport, force) {
     const b = R.boards[sport];
     if (b.busy) return b.busy;
     if (b.retryAt > Date.now()) {
       if (!b.at || Date.now() < b.at || Date.now() - b.at >= BOARD_KEEP) { b.error = true; b.etag = null; }
+      if (b.error) publishBoard(sport);
       return b;
     }
     b.retryAt = 0;
@@ -273,10 +275,20 @@
         if (b.error) b.etag = null;
       } finally {
         b.busy = null;
+        publishBoard(sport);
       }
       return b;
     })();
     return b.busy;
+  }
+  // Notify subscribers only after the page has accepted or rejected the response.
+  // No subscriber (including the main layout) can hold the board's request lock.
+  function publishBoard(sport) {
+    const b = R.boards[sport];
+    if (!b || typeof document === 'undefined' || typeof CustomEvent !== 'function') return;
+    document.dispatchEvent(new CustomEvent('scout-board-committed', {detail: {
+      sport, records: b.error || b.refreshFailed ? null : b.recs
+    }}));
   }
   async function loadHits() {                                     /* CS2 only: a board row carries L10, the shared pass adds L5 and L20 */
     if (Date.now() - R.hitsAt < (R.hitsComplete ? BOARD_KEEP : HITS_RETRY)) return;

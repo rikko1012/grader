@@ -920,6 +920,10 @@ export function mount(C) {
     /* owner 2026-11-13: a DraftKings line with Grader's saved grade at the exact same line reads like every other book (below); the
        reported-odds cell is left only for a line with no saved chance */
     if(r.extra?.reference_only&&!s.side&&!(num(s.p_over)&&num(s.p_under)))return `<div class="h-scout"><div class="h-direction-options" aria-label="Reported odds"><span>Odds <b>${esc(reportedOdds(r)||'not supplied')}</b></span></div><div class="h-scout-grade"><span class="h-grade-text h-reported">Reference · side not supplied</span></div></div>`;
+    if((r.format_note||r.forecast_pending)&&s.hold) {
+      const avail=r.offer.over?.offered===false?'Under only':r.offer.under?.offered===false?'Over only':'Research';
+      return '<div class="h-scout"><div class="h-direction-options"><span>'+avail+'</span></div><div class="h-scout-grade">'+holdChip(s)+'</div></div>';
+    }
     if(r.price_pending && num(s.projection)) {
       const offered = r.offer.over?.offered===false ? 'Under only' : r.offer.under?.offered===false ? 'Over only' : 'Model estimate';
       return '<div class="h-scout"><div class="h-direction-options"><span>'+offered+'</span></div><div class="h-scout-grade">'+holdChip(s)+'</div></div>';
@@ -1059,7 +1063,7 @@ export function mount(C) {
     // the matchup sits on the game header row; without headers (another sort) the row names the opponent itself
     const vs=H.sortBy!=='start'&&r.player.opponent?` vs ${r.player.opponent}`:'', name=esc(r.player.name);
     const add=on?['On slip ✓',`On slip: show ${name} in the slip`]:choose?['Side',`Choose a side for ${name}`]:['+ Add',`Add ${name} ${sideWord(side)} ${esc(r.offer.line)} to slip`];
-    return `<tr data-record="${k}" data-hub="expand" data-id="${k}" class="h-row${open?' is-expanded':''}${group||(g&&!g.inPlayer)?'':' is-sub'}${noHits(r)?' h-nohits':''}${g&&openLadders.has(g.key)?' has-ladder':''}"${g?` data-prop="${esc(g.key)}"`:''}>
+    return `<tr data-record="${k}" data-hub="expand" data-id="${k}" data-offer-rev="${esc(r.offer.revision||'')}" class="h-row${open?' is-expanded':''}${group||(g&&!g.inPlayer)?'':' is-sub'}${noHits(r)?' h-nohits':''}${g&&openLadders.has(g.key)?' has-ladder':''}"${g?` data-prop="${esc(g.key)}"`:''}>
       <td class="h-c-watch"><button class="h-star" data-hub="watch" data-id="${k}" aria-label="Watch ${name}" aria-pressed="${watched}">${watched?'★':'☆'}</button></td>
       <td class="h-c-player${['cs2','lol'].includes(r.sport)?'':' h-c-names'+(['nba','nfl'].includes(r.sport)?' h-nba-nfl'+(String(r.player.name||'').length>24?' h-long-name':''):'')}">${faceOf(r,32)}<button class="h-player" data-hub="expand" data-id="${k}" aria-haspopup="dialog" aria-expanded="${open}"><b>${name}</b><small>${rowRole(r)}<span class="h-vs">${esc(r.player.team)}${esc(vs)}</span><i>${SPORTS[r.sport]}</i></small></button></td>
       <td class="h-c-market"><div class="h-mcell"><div><b title="${esc(r.market.stat_label)}">${esc(r.market.stat_label)}</b><small>${esc(r.market.period_label)}</small><small class="h-m-vs" aria-hidden="true"> · ${esc(r.player.team)}${r.player.opponent?' vs '+esc(r.player.opponent):''}</small>${MX?gapChip(r):''}</div>${toggle}</div></td>
@@ -1195,7 +1199,7 @@ export function mount(C) {
     const out=[];
     for(const s of sports) {
       const b=R.boards[s];if(!b?.at)continue;
-      if(b.error||b.refreshFailed){out.push({n:1,read:true,sport:SPORTS[s]||s,text:`${SPORTS[s]||s} · the last refresh did not complete`});continue;}
+      if(b.error||b.refreshFailed){out.push({n:1,read:true,retained:!b.error&&Array.from(b.recs.values()).some(r=>!unavailableReason(r)),sport:SPORTS[s]||s,text:`${SPORTS[s]||s} · the last refresh did not complete`});continue;}
       const feeds=Object.entries(b.feeds||{}).filter(([p,f])=>f&&C.PLATFORMS[p]?.label), late=feeds.filter(([,f])=>FEED_LATE.has(f.state));
       if(!late.length)continue;
       const since=([p,f])=>f.state==='stale'?(Date.parse(f.at)||newestSeen(b,p)):newestSeen(b,p);
@@ -1212,6 +1216,7 @@ export function mount(C) {
     if(!out.length)return '';
     const one=out.length===1&&out[0].n===1, reads=out.filter(x=>x.read).length;
     const why=!reads?`${one?'Its':'Their'} lines stay off the board and out of Auto-build until ${one?'it updates':'they update'}.`
+      :one&&out[0].retained?'Recent lines are read-only while we reconnect.'
       :reads===out.length?`${one?'Its':'Their'} lines stay off this board until a refresh completes.`
       :'Their lines stay off this board until each source updates and a refresh completes.';
     if(sports.length>1 && out.length>1){
@@ -1981,7 +1986,7 @@ export function mount(C) {
       <div class="h-segment h-side-toggle" role="group" aria-label="Side">${['over','under'].map(sd=>`<button data-hub="history-side" data-id="${sd}" aria-pressed="${side===sd}">${sideWord(sd)}</button>`).join('')}</div>
       <div class="h-dec-chance"><b title="${cnote?esc(cnote):'Grader chance (model estimate)'} · ${sideWord(side)} ${esc(line)}"${cnote?' data-basis="excl_push"':''}>${chance==null?'—':pct(chance)}</b>${pick?`<span class="h-dec-pick">${pick}</span>`:''}${num(s.units)&&s.side===side&&!notOffered(r)&&!C.oneSided(r)&&(!r.extra||!!r.extra.graded)?`<span class="h-dec-stake" title="Grader's stake on this line">Stake ${esc(String(s.units))}U</span>`:''}${s.side===side?belowChip(r):''}</div>
       <div class="h-dec-proj"><b>${num(s.projection)?esc(s.projection.toFixed(1)):num(de?.projection)?esc(de.projection.toFixed(1)):form?esc(form.projection.toFixed(Math.abs(form.projection)<10 ? 2 : 1)):'—'}</b><span>${form?'Form proj.':'Proj.'}</span></div>${P('prefs')&&s.side===side&&parOf(r)&&!notOffered(r)?`<small class="h-dec-size">Break-even ${esc(beOdds(parOf(r)))}${sizeText(parOf(r))?` · ${esc(sizingLabel())}: ${esc(sizeText(parOf(r)))}`:''}</small>`:''}
-      ${r.research_only&&!r.slip_ok?`<div class="h-dec-act h-dec-view"><small>${r.price_pending?esc(s.hold?.reason||'Checking the updated price.'):de||r.sport==='dota'||r.view_only||R.me.features?.new_sports?.[r.sport]?'View only.':form?'Recent form only. No pick or stake.':s.projection!=null?'Model estimate · pick tracking is not connected for this sport yet.':'View only. Player history is available without a forecast.'}</small></div>`:against?againstHtml():offFact(r)?`<div class="h-dec-act h-dec-view"><small>${esc(offFact(r).label||offFact(r).text)}. No pick on this line.</small></div>`:C.oneSided(r)&&!r.extra?`<div class="h-dec-act h-dec-view"><small>${esc(C.oneSidedNote(r))}</small></div>`:r.extra?`<div class="h-dec-act h-dec-view"><small>View only. Slips are PrizePicks or Underdog entries; open ${esc(r.offer.platform_label)} to play this line.</small></div>`:`<div class="h-dec-act">${marketOnly?'<small>One side offered. Unavailable for slips.</small>':`<button class="h-dec-add${on?' is-on':''}" data-hub="detail-add" ${on||eligible?'':'disabled'}>${on?'On slip ✓':`Add ${sideWord(side)} ${esc(line)}`}</button>`}${R.me.features?.book_links&&(['cs2','lol','nba','nfl'].includes(r.sport)||r.offer.has_entry_link===true)&&r.offer.platform==='underdog'?`<button data-hub="open-line" ${eligible?'':'disabled'}>Open in Underdog</button>`:''}</div>`}
+      ${r.research_only&&!r.slip_ok?`<div class="h-dec-act h-dec-view"><small>${(r.format_note||r.forecast_pending)?esc(s.hold?.reason||'Research only'):r.price_pending?esc(s.hold?.reason||'Checking the updated price.'):de||r.sport==='dota'||r.view_only||R.me.features?.new_sports?.[r.sport]?'View only.':form?'Recent form only. No pick or stake.':s.projection!=null?'Model estimate · pick tracking is not connected for this sport yet.':'View only. Player history is available without a forecast.'}</small></div>`:against?againstHtml():offFact(r)?`<div class="h-dec-act h-dec-view"><small>${esc(offFact(r).label||offFact(r).text)}. No pick on this line.</small></div>`:C.oneSided(r)&&!r.extra?`<div class="h-dec-act h-dec-view"><small>${esc(C.oneSidedNote(r))}</small></div>`:r.extra?`<div class="h-dec-act h-dec-view"><small>View only. Slips are PrizePicks or Underdog entries; open ${esc(r.offer.platform_label)} to play this line.</small></div>`:`<div class="h-dec-act">${marketOnly?'<small>One side offered. Unavailable for slips.</small>':`<button class="h-dec-add${on?' is-on':''}" data-hub="detail-add" ${on||eligible?'':'disabled'}>${on?'On slip ✓':`Add ${sideWord(side)} ${esc(line)}`}</button>`}${R.me.features?.book_links&&(['cs2','lol','nba','nfl'].includes(r.sport)||r.offer.has_entry_link===true)&&r.offer.platform==='underdog'?`<button data-hub="open-line" ${eligible?'':'disabled'}>Open in Underdog</button>`:''}</div>`}
       ${!r.offer[side].offered&&!against&&!r.extra?.reference_only?'<small class="h-dec-note">This side is not offered on the selected platform.</small>':''}`;
   }
   /* ---- "Why Grader leans Over / Under" (owner 2026-11-06: "people have no idea why they should take the props"). Plain facts at the

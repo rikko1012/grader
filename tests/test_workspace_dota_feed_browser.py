@@ -66,9 +66,17 @@ def test_fresh_empty_prizepicks_only_board_is_not_an_error(browser, env, monkeyp
     monkeypatch.setenv('SCOUT_DOTA_UD', '0')
     saved_board(monkeypatch, empty_pp(), age_min=5)
     serve(monkeypatch)
-    c, page = page_for(browser, env, size)
+    # An empty verified tab now returns to All. Exercise the direct link rather
+    # than waiting for a tab that must disappear once the request completes.
+    c = context(browser, env, size)
+    page = c.new_page()
     try:
-        page.get_by_text('No current lines').first.wait_for(timeout=10000)      # the page's normal empty board, not an error
+        with page.expect_response(lambda r: '/api/upgrade/board?' in r.url and 'sport=dota' in r.url, timeout=15000) as data:
+            page.goto(env.url + '/#/board?sport=dota')
+        assert data.value.status == 200 and data.value.json()['records'] == []
+        page.wait_for_function("!location.hash.includes('sport=dota')", timeout=15000)
+        page.locator('[data-hub="sport"][data-id="all"]').wait_for(timeout=10000)
+        assert page.locator('[data-hub="sport"][data-id="dota"]:visible').count() == 0
         text = sources(page)
         assert 'Source updates' not in text and 'did not complete' not in text and 'could not' not in text, text[:400]
     finally:

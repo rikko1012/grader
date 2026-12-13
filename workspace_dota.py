@@ -2,6 +2,7 @@
 import hashlib
 import json
 import math
+import os
 import threading
 import time
 from datetime import datetime, timezone
@@ -147,7 +148,7 @@ def _apply_estimates(rows):
         return False
     index, loading = dota_estimates.current()
     # dota-coldstart-1211: no forecast load has completed since boot (the first one running, or it failed): an empty index is
-    # not an answer about any line, so _hold_cold keeps the rows a forecast would decide off this board (never "No forecast")
+    # not an answer about any line. Hold actions until the first lookup completes.
     _TL.cold = not dota_estimates.ready() and (loading or not index)
     for r in rows:
         est = dota_estimates.estimate_for(r, index)
@@ -171,10 +172,10 @@ def _apply_estimates(rows):
 
 
 def _hold_cold(rows, feeds):
-    """dota-coldstart-1211 (transient-failure rule): while no forecast load has completed since boot, a row a forecast would decide
-    (a graded stat, its feed current, no estimate on it) is held off the board instead of reading "No forecast"; its platform's
-    feed reads 'loading' (the first read after a restart). Fantasy / stale rows read as they always do. -> (rows shown, held keys).
-    After the first completed load nothing is held: the board is exactly what it was."""
+    """Hold recommendations during startup, keep checked prices and history.
+    Cold lines live only in a separate read-only card index. Slip rechecks
+    still retry. Never invent a missing model verdict from an empty cache.
+    """
     if not getattr(_TL, 'cold', False):
         return rows, frozenset()
     import dota_estimates
@@ -183,6 +184,15 @@ def _hold_cold(rows, feeds):
         if (dota_estimates.stat_key(r['market']['stat']) is not None and not r.get('stale') and 'dota_estimate' not in r
                 and r['scout'].get('grade') is None):
             held.add((r['offer']['platform'], r['offer']['offer_id']))
+            if os.environ.get('SCOUT_DOTA_COLD_LINES', '1') != '0':
+                r = dict(r, research_only=True, slip_ok=False, forecast_pending=True)
+                reason = 'The current line and history are available while Grader checks the saved forecast.'
+                r['scout'] = dict(r['scout'], hold={'short':'Updating', 'reason':reason},
+                                  validation={'kind':'history','label':'Updating','detail':reason},
+                                  side=None, grade=None, units=None, projection=None, p_over=None, p_under=None,
+                                  p_push=None, p_side=None, range80=None, model_version=None, stake_reason=None)
+                r.pop('point_estimate', None)
+                shown.append(r)
         else:
             shown.append(r)
     for p in {k[0] for k in held}:
@@ -317,6 +327,7 @@ def _build():
             'lane_contexts':lanes,'player_src':dict(_psrc())}
     if held:
         snap['held'] = held
+        snap['warming'] = {k: snap['index'].pop(k) for k in held if k in snap['index']}
     if _pest():
         snap['estimates'] = dict(_pest())      # complete before it is published: a card never sees a record without its estimate
     _SNAP = snap
@@ -498,6 +509,7 @@ def _build_both():
             'histories':{**histories, **ud_hist},'lane_contexts':lanes,'player_src':dict(_psrc())}
     if held:
         snap['held'] = held
+        snap['warming'] = {k: snap['index'].pop(k) for k in held if k in snap['index']}
     if _pest():
         snap['estimates'] = dict(_pest())      # complete before it is published: a card never sees a record without its estimate
     _SNAP = snap
@@ -616,6 +628,8 @@ def _book_row(rec, rid):
 def line_doc(srv, sport, book, rid):
     snap = _SNAP                        # one snapshot for the whole card (a rebuild in between never mixes two)
     rec = (snap or {}).get('index', {}).get((book,rid))
+    if rec is None:
+        rec = (snap or {}).get('warming', {}).get((book,rid))
     if not rec or time.time()-snap['at'] > 120:
         return 404, {'error':'offer_unavailable'}
     games = snap.get('histories',{}).get(rid,[])

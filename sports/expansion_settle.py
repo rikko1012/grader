@@ -92,10 +92,12 @@ def _num(x):
     return isinstance(x, (int, float)) and not isinstance(x, bool)
 
 
-def _latest_reviews(c, ids):
+def _latest_reviews(c, ids, *, max_rowid=None):
     """{forecast_id: (review id, payload dict)} - the last-inserted review of each of these forecasts."""
     best = {}
-    for r in c.execute(f"SELECT rowid AS rid, id, forecast_id, payload FROM reviews WHERE forecast_id IN ({','.join('?' * len(ids))})", ids):
+    end = "" if max_rowid is None else " AND rowid<=?"
+    args = ids if max_rowid is None else [*ids,max_rowid]
+    for r in c.execute(f"SELECT rowid AS rid, id, forecast_id, payload FROM reviews WHERE forecast_id IN ({','.join('?' * len(ids))}){end}", args):
         b = best.get(r["forecast_id"])
         if b is None or r["rid"] > b[0]:
             best[r["forecast_id"]] = (r["rid"], r["id"], r["payload"])
@@ -257,21 +259,80 @@ EXPORT_FIELDS = ("platform", "offer_id", "stat", "scope", "line", "side", "p_sid
                  "letter_basis", "made_at", "start", "sample")
 
 
-def export(sport, after=0, limit=EXPORT_MAX, *, evidence=False):
+# PG-05C. Watermarks pin inserts to both append-only ledgers, not a long-running
+# SQL transaction spanning HTTP calls. The payload hash is for the stored body at
+# export time (including an archive stub when present), never a forecast hash.
+PAIR_MAX = 400
+
+
+def _watermarks(c, through, after):
+    c.execute("BEGIN")
+    marks = c.execute("SELECT coalesce(max(rowid),0), (SELECT coalesce(max(rowid),0) FROM reviews) FROM forecasts").fetchone()
+    if through is None:
+        upper = tuple(marks)
+    else:
+        parts = through.split('-')
+        if len(parts) != 2 or not all(p.isascii() and p.isdecimal() and len(p)<=19 for p in parts):
+            raise ValueError("bad ledger positions")
+        upper = tuple(map(int,parts))
+    if after > upper[0] or any(n>hi for n,hi in zip(upper, marks)):
+        raise ValueError("bad ledger positions")
+    return upper
+
+
+def _scalar(d,k):
+    value = d.get(k) if isinstance(d,dict) else None
+    if isinstance(value, (float,int)) or isinstance(value,str) and len(value)<=256:
+        return value
+    return None
+
+
+def _pair(g, f, review_id):
+    import hashlib
+    identity = f.get('identity')
+    context = f.get('context_used')
+    rule = f.get('scope_rule')
+    player = _scalar(identity,'player_id')
+    good = (isinstance(player,str) and bool(player.strip()) and _scalar(identity,'event_id') == g['event_id']
+            and _scalar(identity,'competition') == g['competition'] and f.get('id') == g['id'])
+    pair = {k: _scalar(f,k) for k in ('history_scope','offer_revision','projection','p_over','p_under',
+        'distribution','probability_basis','grade_policy','calibrated','sport')}
+    pair.update(pos=g['rid'], player_id=player, identity_ok=good, review_id=review_id,
+                best_of=_scalar(context,'best_of'), surface=_scalar(context,'surface'),
+                format_basis=_scalar(f.get('format_rule'),'basis'),
+                extra_time=_scalar(rule,'extra_time'), scope_version=_scalar(rule,'version'),
+                archived=bool(f.get('archived')), payload_sha256=hashlib.sha256(g['payload'].encode('utf-8')).hexdigest())
+    return pair
+
+
+def export(sport, after=0, limit=EXPORT_MAX, *, evidence=False, paired=False, through=None):
+    if paired:
+        if evidence or limit < 1 or after < 0:
+            raise ValueError("bad paired request")
+        limit = min(limit, PAIR_MAX)
     # Detailed evidence is an explicit owner-only opt-in. Bound the page before
     # reading payloads, rather than multiplying normal export traffic/memory.
     if evidence:
         limit = min(limit, EVIDENCE_MAX)
     c = _reader(sport)
     if c is None:
+        if paired:
+            if through not in (None, "0-0") or after:
+                raise ValueError("ledger unavailable at requested position")
+            return {"sport": sport, "version": "expansion-pairs-1", "through": "0-0",
+                    "review_basis": "model review, book settlement unverified", "rows": [], "next": None}
         return {"sport": sport, "rows": [], "next": None}
     with closing(c):
-        got = c.execute("SELECT rowid AS rid, id, offer_key, competition, event_id, payload FROM forecasts WHERE rowid > ? ORDER BY rowid LIMIT ?",
-                        (after, limit)).fetchall()
+        end, args, rev_max = "", (after, limit), None
+        if paired:
+            forecast_max, rev_max = _watermarks(c,through,after)
+            end, args = " AND rowid<=?", (after,forecast_max,limit)
+        got = c.execute(f"SELECT rowid AS rid, id, offer_key, competition, event_id, payload FROM forecasts WHERE rowid > ?{end} ORDER BY rowid LIMIT ?",
+                        args).fetchall()
         reviews = {}
         ids = [g["id"] for g in got]
         for i in range(0, len(ids), 500):
-            reviews.update(_latest_reviews(c, ids[i:i + 500]))
+            reviews.update(_latest_reviews(c, ids[i:i + 500],max_rowid=rev_max))
     rows = []
     for g in got:
         f = json.loads(g["payload"])
@@ -285,6 +346,8 @@ def export(sport, after=0, limit=EXPORT_MAX, *, evidence=False):
             # tpay-1 (tennis-sample-1210): the graded side's real payout / line type saved with the forecast (a forward test
             # of letters at the payout members get); rows saved before tpay-1 carry neither key
             row.update(offered_payout=f["offered_payout"], offer_revision=f.get("offer_revision"))
+        if paired:
+            row.update(_pair(g,f,reviews.get(g['id'], (None, {}))[0]))
         if evidence:
             import hashlib
             raw = g['payload'].encode('utf-8')
@@ -303,6 +366,10 @@ def export(sport, after=0, limit=EXPORT_MAX, *, evidence=False):
             else:
                 row['evidence']['omitted'] = 'saved payload exceeds evidence row byte limit'
         rows.append(row)
+    if paired:
+        return {"sport":sport,"version":"expansion-pairs-1","through":f"{forecast_max}-{rev_max}",
+                "review_basis":"model review, book settlement unverified","rows":rows,
+                "next":got[-1]["rid"] if got and got[-1]["rid"]<forecast_max else None}
     return {"sport": sport, "rows": rows, "next": got[-1]["rid"] if len(got) == limit else None}
 
 
@@ -319,4 +386,13 @@ def http_admin_results(req):
     evidence = req.query.get('evidence', '0')
     if evidence not in ('0', '1'):
         return 400, {'error': 'bad evidence option'}
+    paired = req.query.get("paired","0")
+    through = req.query.get("through")
+    if paired not in ('0','1') or (paired == '0' and through is not None) or (paired == '1' and evidence == '1'):
+        return 400, {"error": "bad paired option"}
+    if paired == '1':
+        try:
+            return 200, export(sport,after,limit,paired=True,through=through)
+        except ValueError:
+            return 400, {"error":"bad paired page"}
     return 200, export(sport, after, limit, evidence=evidence == '1')

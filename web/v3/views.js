@@ -686,47 +686,19 @@
     paintNote();
     var t = $('v3x-view-note'); if (t && t.scrollIntoView) t.scrollIntoView({block: 'nearest'});
   }
-  /* RECS: the hub's own /api/upgrade/board answers, cloned as they arrive (the hub reads the original). Lines differ states each
-     book's line for the row's player, stat and maps / game from them (the hub's own siblings: event, player, stat, period). */
-  var RECS = {}, PROPS = {}, PENDING = {};
-  function readRecs() {
-    Object.keys(PENDING).forEach(function (sp) {
-      var t = PENDING[sp]; delete PENDING[sp];
-      t.then(function (txt) {
-        var d = JSON.parse(txt);
-        Object.keys(RECS).forEach(function (k) { if (k.indexOf(sp + '|') === 0) delete RECS[k]; });   /* this sport's board, replaced whole */
-        ((d && d.records) || []).forEach(function (x) { if (x && x.offer && x.event && x.player && x.market) RECS[recKey(x)] = x; });
-        reindex(); soon();
-      }).catch(function () { /* not JSON: the hub handles it */ });
-    });
-  }
-  function recKey(r) { return [r.sport, r.offer.platform, r.offer.offer_id].join('|'); }
+  /* Index the same validated rows as the board. Clear on replacement and only
+     rebuild when the member actually opens Lines differ. */
+  var PROPS = null;
   function propKey(r) { return [r.sport, r.event.id, r.player.key, r.market.stat, r.market.period].join('|'); }
   function reindex() {
-    PROPS = {};
-    Object.keys(RECS).forEach(function (k) { var r = RECS[k]; (PROPS[propKey(r)] = PROPS[propKey(r)] || []).push(r); });
+    var recs = V.boardRecs ? V.boardRecs() : {};
+    PROPS = Object.create(null);
+    Object.keys(recs).forEach(function (k) {
+      var r = recs[k], key = propKey(r);
+      (PROPS[key] || (PROPS[key] = [])).push(r);
+    });
   }
-  var nativeFetch = window.fetch;
-  if (typeof nativeFetch === 'function') {
-    window.fetch = function (input, init) {
-      var pr = nativeFetch.apply(this, arguments);
-      try {
-        var u = typeof input === 'string' ? input : (input && input.url) || '';
-        var m = (init && init.method) || (input && typeof input === 'object' && input.method) || 'GET';
-        if (/\/api\/upgrade\/board(\?|$)/.test(u) && String(m).toUpperCase() === 'GET') {
-          pr.then(function (r) {
-            if (!r || r.status !== 200) return;
-            var sp = (/[?&]sport=([a-z0-9]+)/.exec(u) || [0, 'cs2'])[1];
-            /* kept as text; parsed only while Lines differ is on (the board answers can be large) */
-            PENDING[sp] = r.clone().text();
-            PENDING[sp].catch(function () { /* an aborted read: nothing to show */ });
-            if (viewOn('differ')) readRecs();
-          }, function () { /* the hub sees its own failure */ });
-        }
-      } catch (e) { /* never in the hub's way */ }
-      return pr;
-    };
-  }
+  document.addEventListener('scout-v3-recs', function () { PROPS = null; if (viewOn('differ')) soon(); });
   var SHORT = {prizepicks: 'PP', underdog: 'UD', sleeper: 'SL', dabble: 'DB', splash: 'SP', epick: 'EP', hotstreak: 'HS'};
   function fmtLine(x) { return x == null || x === '' ? DASH : String(x); }
   function booksLine(r) {                     /* "Lines: UD 33.5 · PP 34.5": every platform's line(s) for this prop, this row's first */
@@ -743,11 +715,11 @@
   }
   function paintRows() {
     var diff = viewOn('differ');
-    if (diff && Object.keys(PENDING).length) readRecs();
+    if (diff && !PROPS) reindex();
     document.querySelectorAll('#hub-rows tr[data-record]').forEach(function (tr) {
       var old = tr.querySelector('.v3x-lines');
       if (!diff) { if (old) old.remove(); return; }
-      var r = RECS[tr.getAttribute('data-record')], cell = tr.querySelector('.h-c-line') || tr.querySelector('td:nth-child(2)');
+      var r = V.rowRecord && V.rowRecord(tr), cell = tr.querySelector('.h-c-line') || tr.querySelector('td:nth-child(2)');
       if (!r || !cell) { if (old) old.remove(); return; }
       var h = booksLine(r);
       if (!h) { if (old) old.remove(); return; }

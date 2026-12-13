@@ -64,7 +64,15 @@ def _board():
 def test_cold_start_never_shows_no_forecast_on_a_forecastable_row(cold, monkeypatch):
     b = _board()
     kills = [r for r in b['records'] if r['market']['stat_label'] == 'Kills']
-    assert kills == []                                                 # held, not "No forecast"
+    # Current offers stay visible during a cold read. Only the recommendation waits.
+    assert len(kills) == 2
+    for row in kills:
+        sc = row['scout']
+        assert sc['hold']['short'] == 'Updating' and not row.get('slip_ok')
+        assert not any(sc.get(k) for k in ('side','projection','p_side','p_over','p_under','grade','units'))
+        assert not row.get('dota_estimate') and not row.get('point_estimate')
+        code, card = d.line_doc(None,'dota',row['offer']['platform'],row['offer']['offer_id'])
+        assert code == 200 and card['record']['scout'] == sc and not card['forecast']
     assert not any(r['scout'].get('hold') == d.HOLD for r in b['records'])
     fantasy = [r for r in b['records'] if r['market']['stat_label'] == 'Fantasy Points']
     assert len(fantasy) == 1 and fantasy[0]['scout']['hold']['short'] == d.NO_STAT_SHORT   # a definite fact stays
@@ -102,7 +110,8 @@ def test_a_failed_first_load_keeps_holding_until_a_load_completes(cold, monkeypa
     join_ud_threads()
     assert not est.ready() and est.status()['error'] == 'OSError'
     b = _board()                                                       # no completed read: still held, never "No forecast"
-    assert [r['market']['stat_label'] for r in b['records']] == ['Fantasy Points']
+    assert sorted(r['market']['stat_label'] for r in b['records']) == ['Fantasy Points','Kills','Kills']
+    assert sum(r['scout']['hold']['short'] == 'Updating' for r in b['records']) == 2
     assert b['feeds']['underdog']['state'] == 'loading'
     assert len(d._build_shared()) == 2                                 # a failure is not rebuilt every 5 s (normal TTL)
     cold['state']['fail'] = False
@@ -147,7 +156,7 @@ def test_partial_board_is_not_cached_as_complete(cold, monkeypatch):
     for t in ts:
         t.join(30)
     assert not errs and len(builds) == 1 and len(cold['calls']) == 1
-    assert not any(r['market']['stat_label'] == 'Kills' for r in json.loads(snaps[0]['body'])['records'])
+    assert sum(r['scout']['hold']['short'] == 'Updating' for r in json.loads(snaps[0]['body'])['records']) == 2
 
     def age(s):                                     # move the cached board s seconds into the past
         with server._RG:
@@ -162,3 +171,10 @@ def test_partial_board_is_not_cached_as_complete(cold, monkeypatch):
     age(d.SHORT_KEEP + 1)                           # complete board: still the cached one
     assert d.snapshot(server, 'dota') is snap and len(builds) == 2
     server._RESULTS.clear()
+
+
+def test_board_continuity_can_revert_independently(cold, monkeypatch):
+    monkeypatch.setenv("SCOUT_DOTA_COLD_LINES","0")
+    b = _board()
+    assert [r['market']['stat_label'] for r in b['records']] == ['Fantasy Points']
+    assert len(d._SNAP['held']) == 2 and not d._SNAP.get('warming')
