@@ -32,6 +32,7 @@ def inspect():
         "nba.stats8_shadow": capabilities.nba_stats8_shadow_on(),
         "tennis.serves": os.getenv("SCOUT_TENNIS_SERVES_1213", "1") == "1",
         "tennis.name_pairs": os.getenv("SCOUT_TENNIS_NAMES_1213", "1") == "1",
+        "soccer.lineups": os.getenv("SCOUT_SOCCER_LINEUPS_1213", "1") == "1",
         "soccer.name_pairs": os.getenv("SOCCER_VERIFIED_LINKS_1213", "1") == "1",
         "nfl.pmf_cap": switch("SPORTS_NFL_PMF_CAP"),
         "nfl.rush1": switch("SPORTS_NFL_RUSH1"),
