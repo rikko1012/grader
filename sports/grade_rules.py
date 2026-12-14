@@ -424,6 +424,8 @@ def feature_best(league, rows):
                 continue
             if x.get("pb"):                     # pb-1 (board_view): a letter only on the no-push basis is 0U - never featured
                 continue
+            if x.get("dg"):                     # dg-1214 (board_view, default off): books favour the other side - 0U
+                continue
             if x["ln"] not in offered_sides(q):
                 continue
             pl = x.get("pl")
@@ -450,9 +452,11 @@ def marks_of(rows):
         for q in r.get("quotes") or ():
             x = q.get("x") or {}
             if q.get("record_id") and (x.get("mr") or x.get("bp") or x.get("b") == "side" or x.get("cr")
-                                       or x.get("pe") is False or x.get("pb")):
+                                       or x.get("pe") is False or x.get("pb") or x.get("dg")):
                 keys = ("gr", "bp", "mr", "b", "ln", "cr") + (("pe", "n4", "pb") if x.get("pe") is False or x.get("pb")
                                                              else ())    # n4s-1 / pb-1 tags only on the rows they mark
+                if x.get("dg"):                 # dg-1214 (default off): its tag only on the rows it marks
+                    keys += ("dg",)
                 out[q["record_id"]] = {k: x[k] for k in keys if k in x}
     return out
 
@@ -554,7 +558,24 @@ def letter_for(league, rid, side, letter):
         return "Lean"
     if (m.get("pe") is False or m.get("pb")) and m.get("ln") == side and letter in _LETTER_RANK:
         return "Lean"                            # n4s-1: no positive edge / pb-1: grade only excluding pushes -> Lean, 0U
+    if m.get("dg") and m.get("ln") == side and letter in _LETTER_RANK and _dg_on():
+        return "Lean"                            # dg-1214: the books price the other side as more likely -> Lean, 0U
     return letter
+
+
+def _dg_on():
+    from . import board_view
+    return board_view.disagree_on()
+
+
+def disagree(league, rid, side):
+    """dg-1214: True when the board marked this record id + side "books favour the other side" (x.dg): a Lean at 0U,
+    never a slip leg. Read only while SPORTS_DISAGREE_NOLETTER is on: after a rollback a mark left in grade_marks.json
+    by the last build changes nothing (off = as before, at once)."""
+    if not rid or not _dg_on():
+        return False
+    m = marks(league).get(rid)
+    return bool(m and m.get("dg") and m.get("ln") == side)
 
 
 def cal_unfitted(league, rid, side):

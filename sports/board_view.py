@@ -1203,6 +1203,59 @@ def mark_cal_unfitted(x, why):
     return True
 
 
+# dg-1214 books-disagree no-letter rule (evidence cs2_scout_ops/logs/agree_1213 + logs/disagree_1214, PREREG frozen before any
+# per-margin cut). On a PrizePicks / Underdog NBA or NFL quote whose side the BOOKS price below even - the board's own market
+# chance for the row (market_at: the mc-1 consensus the edge and N4 already read), taken given no push, is under 50% for
+# Grader's side and at most DG_MAX_SIDE_MARKET - the side and its printed chance stay, but the row gets NO letter: it is a
+# Lean (x["gr0"] keeps the band letter for audit, x["mw"] the tooltip), x["dg"] = DG_VERSION, 0U on every surface and never
+# an Auto-build / slip-pool leg or a featured best prop. A sub-band Lean is marked too (0U, no leg).
+# Margin 0.50 (any disagreement) chosen on IN-SAMPLE rows only (Nov 10 - Dec 2: lettered rows the rule touches 347-362,
+# 48.9%, CI 45.0-53.1, 130 games; 0.48 and 0.45 were also eligible, the widest eligible margin was pre-registered).
+# Forward once (Dec 3-13, reconstruction, one row per prop): letters lost 120-134 (47.2%, CI 41.8-52.8, 59 games); lettered
+# 55.0% -> 55.8% (+0.8 pts, paired game-clustered CI +0.3 to +1.3). N4 never overlaps: N4 fires when the market prices
+# Grader's side at least as HIGH as Grader does, this rule when it prices it under 50% while Grader is over 50% (edge > 0).
+# No price -> not marked (a missing price is never read as disagreement). Applied last in quote_x on a quote nothing
+# holds, so every existing hold keeps its code and text. DEFAULT OFF: SPORTS_DISAGREE_NOLETTER=1 turns it on (read per
+# call); off, no quote carries any dg field and every output is byte-identical.
+DG_VERSION = "dg-1214"
+DG_LEAGUES = ("nba", "nfl")
+DG_MAX_SIDE_MARKET = 0.50                              # frozen: logs/disagree_1214/PREREG.md (sha256 77af7b78...)
+DG_STAKE_TEXT = "No stake: the books price the other side as more likely."
+DG_WHY = "Shown as Lean: the books price the other side as more likely"
+DG_LEG_TEXT = "books price the other side as more likely"
+
+
+def disagree_on():
+    import os
+    return os.environ.get("SPORTS_DISAGREE_NOLETTER", "0").strip().lower() in ("1", "true", "on", "yes")
+
+
+def disagree_noletter(league, platform, side, mkc):
+    """dg-1214 -> the books' no-push chance of `side` when the rule fires on this quote, else None. THE one predicate
+    (board quote_x, slip pool): switch on, NBA / NFL, a pick'em platform, a side, and the row's market chance (mkc =
+    market_at's {"po", "pu"}, unconditional or two-way - always read given no push) under 50% and <= DG_MAX_SIDE_MARKET."""
+    if side not in ("over", "under") or league not in DG_LEAGUES or not disagree_on() or not is_pickem(platform):
+        return None
+    if not mkc or not _num(mkc.get("po")) or not _num(mkc.get("pu")) or mkc["po"] < 0 or mkc["pu"] < 0:
+        return None
+    mo, mu_ = cond_market(mkc["po"], mkc["pu"])
+    q = mo if side == "over" else mu_
+    if q < 0.5 - 1e-12 and q <= DG_MAX_SIDE_MARKET + 1e-12:
+        return q
+    return None
+
+
+def mark_disagree(x, q):
+    """Apply dg-1214 to one unheld quote's signal x in place (q = disagree_noletter's chance): letter -> Lean, 0U mark."""
+    x["dg"] = DG_VERSION
+    x["dgm"] = round(q, 4)                              # the books' no-push chance of the shown side (audit / card text)
+    if x.get("gr") in ("A", "B", "C"):
+        x.setdefault("gr0", x["gr"])
+        x["gr"] = "Lean"
+        x["mw"] = DG_WHY
+    return x
+
+
 HELD_SIDE_VERSION = "hs-1"
 
 
@@ -1218,7 +1271,7 @@ def _held_side(hold, league, sig):
 def quote_x(league, stat, po, pu, mu, line, mkc, l10=None, iv=None, raw=None, view=None, now=None, platform=None,
             own_po=None, model_pp=None, calfb=None, model=None, reason_codes=None, books=None):
     """quote_x_base (gate, sg-2 / rg-1203 sanity, cap-3, cf-2 signal), then ue-1204 on a quote nothing else holds, then
-    bd-1204 (books = exact_line_books; None -> it cannot fire), then cw-1204's withholding mark on a held quote. model / reason_codes = the view's model and its source forecast's
+    bd-1204 (books = exact_line_books; None -> it cannot fire), then dg-1214 (default off) on an unheld side, then cw-1204's withholding mark on a held quote. model / reason_codes = the view's model and its source forecast's
     reason codes (None: neither rule can fire, so the result is quote_x_base's exactly); books = exact_line_books of this
     quote (member text only). -> (x, code): code = the sanity code, or "unsupported" (so guard_row logs it)."""
     x, code = quote_x_base(league, stat, po, pu, mu, line, mkc, l10, iv, raw=raw, view=view, now=now, platform=platform,
@@ -1234,6 +1287,10 @@ def quote_x(league, stat, po, pu, mu, line, mkc, l10=None, iv=None, raw=None, vi
         if bd:                                         # bd-1204: books price Grader's extreme side near even
             x, code = _held_side({"b": bd[0], "t": UE_BOOKS_TEXT.format(side=bd[1].capitalize(), p=int(round(100 * bd[2]))),
                                   "v": BD_VERSION}, league, x), bd[0]
+    if not x.get("b") and x.get("ln"):
+        dq = disagree_noletter(league, platform, x["ln"], mkc)
+        if dq is not None:                             # dg-1214 (default off): books favour the other side -> Lean, 0U
+            mark_disagree(x, dq)
     withhold_mark(league, x, model, reason_codes, chances, mu, line)
     return x, code
 
