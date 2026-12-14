@@ -248,6 +248,9 @@ def _attach(directory, sport, rows, as_of, room, seconds, history):
                 record["participants"]=[pid, proof["partner"]]
             if shift:
                 record["schedule_difference"] = proof["source_start"]
+            if (sport == "cfb" and point and (row.get("quote") or {}).get("missing_reason") == "quote_differs"):
+                from history_point.cfb_form import bind
+                bind(row, record, as_of, proof)
             needed = len(json.dumps(record, ensure_ascii=True, allow_nan=False).encode()) + (140 if shift else 40)
             if needed <= room:
                 row["research_log"] = record
