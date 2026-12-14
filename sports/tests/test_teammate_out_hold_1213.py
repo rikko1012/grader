@@ -112,3 +112,20 @@ def test_strongest_mate_named(monkeypatch):
     monkeypatch.setenv("SPORTS_NFL_TEAMMATE_OUT_HOLD", "1")
     x = board_view.teammate_out_x("nfl", "rec_yds", [("A", "REC", 5.5), ("B", "REC", 8.0), ("C", "RUSH", 20)])
     assert x["t"].startswith("Held: B is out")
+
+
+def test_slip_pool_refuses_held_leg(monkeypatch, tmp_path):
+    """The hold reaches sanity.json keys (write_sanity) and the slip pool refuses that leg (pool.guard_reason)."""
+    from types import SimpleNamespace
+    from sports.slips import pool
+    monkeypatch.setenv("SPORTS_NFL_TEAMMATE_OUT_HOLD", "1")
+    row, forecasts, view = _world()
+    log = snapshots.guard_row("nfl", row, forecasts, view, NOW, mates=SWIFT)
+    snapshots.write_sanity(tmp_path, log, {"league": "nfl", "built_at": NOW}, [row])
+    doc = json.loads((tmp_path / "sanity.json").read_text())
+    keys = {tuple(k) for k in doc["keys"]}
+    assert ("pp", "fpp", "teammate_out") in keys and ("ud", "fud", "teammate_out") in keys
+    f = SimpleNamespace(forecast_id="fpp", model_version="sm-1", stat="rush_att", chosen_side="under",
+                        projection_mean=16.2, line=17.5, p_over=0.36, p_under=0.64, reason_codes=())
+    why = pool.guard_reason(f, "nfl", "pp", held={("pp", "fpp"): "teammate_out"})
+    assert why and "teammate is out" in why
