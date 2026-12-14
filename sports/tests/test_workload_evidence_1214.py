@@ -91,6 +91,19 @@ def test_snapshot_pins_pairs_results_and_keeps_abstentions(tmp_path, monkeypatch
         evaluate([a],now=NOW)
 
 
+def test_underdog_balanced_is_normal_only_when_two_sided_and_not_a_promo():
+    o = SimpleNamespace(line=4.5, platform="underdog", variant="balanced",
+                        sides=[SimpleNamespace(side=s,offered=True) for s in ["over","under"]])
+    assert not fwdrec._quote(o)["_offer_flags"]
+    o.sides[1].offered = False
+    assert fwdrec._quote(o)["_offer_flags"] == ["one_sided_offer"]
+    o.sides[1].offered = True
+    o.promotional = True
+    assert fwdrec._quote(o)["_offer_flags"] == ["nonstandard_offer"]
+    o.promotional, o.variant = False, "alternate"
+    assert fwdrec._quote(o)["_offer_flags"] == ["nonstandard_offer"]
+
+
 def test_native_batch_integrity_mixed_versions_and_raw_chances(tmp_path,monkeypatch):
     _batch(tmp_path)
     monkeypatch.setattr(api,"LIMIT",1)

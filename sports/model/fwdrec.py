@@ -91,7 +91,9 @@ def _quote(o):
     offered = sorted(x["side"] for x in sides if x["offered"])
     variant, promo = getattr(o, "variant", None), bool(getattr(o, "promotional", False))
     flags = []
-    if variant != "standard" or promo:
+    # The native Underdog adapter calls a regular quote "balanced".
+    ordinary = variant == "standard" or (o.platform == "underdog" and variant == "balanced")
+    if not ordinary or promo:
         flags.append("nonstandard_offer")
     if offered != ["over", "under"]:
         flags.append("one_sided_offer")
