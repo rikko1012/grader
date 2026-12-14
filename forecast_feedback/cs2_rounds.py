@@ -214,17 +214,31 @@ def collect(queue, res, verdict, model):
     if not op.on("cs2") or len(queue) >= 2500:
         return
     import veto_serve
-    row = prediction(res, verdict, model, op.now(), veto_serve.match_id_of(res))
+    event = veto_serve.match_id_of(res)
+    if str((res.get("grade") or {}).get("scope")) == "1":
+        from . import cs2_opening
+        if len(queue) <= 2498:
+            queue.extend(cs2_opening.predict(res, verdict, model, op.now(), event))
+        return
+    row = prediction(res, verdict, model, op.now(), event)
     if row:
         queue.append(row)
 
 
 def _resolve(con, locator):
-    slug, book, market, pid, stat, line, event, start = locator
+    if len(locator) == 8:
+        scope, expected = "12", [1, 2]
+    elif len(locator) == 9 and locator[-1] == "map1":
+        scope, expected = "1", [1]
+    else:
+        return None
+    slug, book, market, pid, stat, line, event, start = locator[:8]
+    if stat not in ("kills", "hs"):
+        return None
     matches = con.execute("""SELECT actual,result,status,settled_at,match_start,actual_maps
         FROM picks WHERE match_slug=? AND book=? AND market_id=? AND player_id=?
-        AND prop=? AND line=? AND scope='12' AND line_type='standard' AND test IN (0,2)
-        AND status IN ('settled','push','void') LIMIT 2""", (slug, book, market, pid, stat, line)).fetchall()
+        AND prop=? AND line=? AND scope=? AND line_type='standard' AND test IN (0,2)
+        AND status IN ('settled','push','void') LIMIT 2""", (slug, book, market, pid, stat, line, scope)).fetchall()
     if len(matches) != 1:
         return None
     actual, raw, status, available, match, map_names = matches[0]
@@ -243,8 +257,8 @@ def _resolve(con, locator):
                 or schedule.get("decision") != "grade"
                 or schedule.get("source") != "HLTV schedule time of match " + mid
                 or op.ts(schedule["start_lo"]) != start or op.ts(schedule["start_hi"]) != start
-                or not isinstance(names, list) or len(names) != 2
-                or not all(isinstance(n, str) and n.strip() for n in names) or len(set(names)) != 2
+                or not isinstance(names, list) or len(names) != len(expected)
+                or not all(isinstance(n, str) and n.strip() for n in names) or len(set(names)) != len(expected)
                 or not op.number(actual) or actual < 0 or int(actual) != actual
                 or (status == "push") != (actual == line)):
             return None
@@ -256,9 +270,11 @@ def _resolve(con, locator):
         return op.resolution("cs2", locator, None, available, void=True)
     maps = detail.get("per_map") or []
     idx = 0 if stat == "kills" else 1
-    if (detail.get("maps_used") != [1, 2] or len(maps) < 2
-            or any(len(x) <= idx or type(x[idx]) is not int or x[idx] < 0 for x in maps[:2])
-            or sum(x[idx] for x in maps[:2]) != actual or (actual == line) != (status == "push")):
+    count = len(expected)
+    if (detail.get("maps_used") != expected or len(maps) < count
+            or any(len(x) <= idx or type(x[idx]) is not int or x[idx] < 0 for x in maps[:count])
+            or not op.number(actual) or sum(x[idx] for x in maps[:count]) != actual
+            or (actual == line) != (status == "push")):
         return None
     return op.resolution("cs2", locator, actual, available)
 
