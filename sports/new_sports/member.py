@@ -735,9 +735,12 @@ def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_B
                                        max_bytes - len(_canon(doc).encode()) - 128, budget_s - (clock() - t0))
             if n:
                 counts["research_logs"] = n
-            if sport=="cod":
-                from . import cod_pregame
-                later = cod_pregame.attach(root / sport, rows, _iso(now),
+            if sport in ("cod","valorant"):
+                if sport=="cod":
+                    from . import cod_pregame as prior_maps
+                else:
+                    from . import vlr_later as prior_maps
+                later = prior_maps.attach(root / sport, rows, _iso(now),
                     max_bytes - len(_canon(doc).encode()) - 128, budget_s - (clock()-t0))
                 if later:
                     counts["research_logs"]=n+later
