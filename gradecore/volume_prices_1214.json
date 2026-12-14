@@ -1,0 +1,10 @@
+{
+  "series": "volume-prices-1",
+  "registered": "2026-12-14T21:29:58Z",
+  "parent": "opportunity-1214-v1",
+  "purpose": "Test whether the expanded NBA and NFL workload distributions or independent books are more accurate on identical offers. No effect on members, eligibility or units. Do not rewrite early receipts or relabel an old forecast.",
+  "population": "First native pregame receipt per exact priced offer after registration. Regular full-game PrizePicks and Underdog only. Preserve the exact model, variant, rules, line, quote revision, input cutoff, and official pregame clock. NBA n8r-1 with eight individual and joint markets. NFL nop-1 with seven otherwise ungraded markets. No original sm-1 baseline is implied. Report missing and conflicted coverage.",
+  "controls": "Keep the opportunity projection independent of the offered prop line. Use two independent families with fresh two-sided odds for the same event, player, stat, scope, line and comparable settlement rules. Exclude off-policy sources, superseded quotes, partial sides, alternates and giveaways. Do not substitute an adjacent line. The NFL game-line input is not a prop price, but separate these rows and do not use them in an independent hybrid.",
+  "models": "Use the paired trials library to compare raw decisive probability, independent no-vig prices, and where independent, calibrated, hybrid and market residual probabilities. Compute a separate offered-line count residual only for nonnegative counts. Freeze on settled prior UTC days, same cohort, one observation per event-player and no repeat events from the open slate. Fit only on trusted actual starts, no schedule change, exact identity, pre-lock seal and confirmed availability. Keep abstentions and grade decisions separate.",
+  "evaluation": "Measure decisive Brier, log loss, probability calibration, event-clustered uncertainty and coverage on fresh offers. Push and void remain separate. Evaluate points separately against the offered line including push results. No claim of profit or automatic release. Follow the forward review rules."
+}
