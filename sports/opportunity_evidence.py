@@ -28,9 +28,12 @@ def _ts(value):
     return when.timestamp()
 
 
-def _news(db, player, event, when):
+def _news(db, player, event, when, start=None):
     if db is None:
         return {"state": "archive_missing"}
+    from .opportunity_news import raw_event
+    # Sports news stores the ESPN number. The original forecast uses nfl:espn:<id>.
+    game = raw_event(event)
     kinds = {"depth": ("pos", "depth", "role", "team"), "injury": ("status", "fantasy_status"),
              "game_injury": ("status", "team"), "lineup": ("active", "starter", "did_not_play")}
     found = set()
@@ -38,10 +41,10 @@ def _news(db, player, event, when):
     # The archive is a change log. Respect removals at the cutoff. No raw
     # reports or medical details leave the owner process.
     for i, r in enumerate(db.execute(
-        "SELECT kind,scope,event,observed_at,CASE WHEN length(payload)<4096 THEN payload END AS data "
+        "SELECT kind,scope,event,observed_at,start_at,CASE WHEN length(payload)<4096 THEN payload END AS data "
         "FROM news WHERE sport='sports' AND league='nfl' AND subject=? AND event IN ('',?) "
         "AND observed_at<=? ORDER BY observed_at DESC,id DESC LIMIT 129",
-        (player, event, when),
+        (player, game, when),
     )):
         if i >= 128:
             return {"state": "truncated"}
@@ -50,6 +53,11 @@ def _news(db, player, event, when):
             continue
         if _ts(r["observed_at"]) > _ts(when):
             continue
+        if r["kind"] in ("lineup", "game_injury"):
+            if not game or r["event"] != game or r["scope"] != "event:nfl:" + game:
+                return {"state":"incomplete"}
+            if start and (not r["start_at"] or _ts(r["start_at"]) != _ts(start)):
+                return {"state":"schedule_mismatch"}
         found.add(group)
         data = pe._safe_json(r["data"])
         if not data:
@@ -122,7 +130,7 @@ def _one(fid, main, inputs, news, shown, cache):
                  all(o.get(k) == fc[k] for k in ("league","event_id","player_id","stat","scope","line")))
     return dict(doc, state="verified_input", features=fields, support=_support(x,fc["line"]),
                 offer_available=exact, display_first=_display(shown,fc,rid,row["start_utc"]),
-                news=_news(news,fc["player_id"],fc["event_id"],fc["forecast_at"]))
+                news=_news(news,fc["player_id"],fc["event_id"],fc["forecast_at"],row["start_utc"]))
 
 
 def admin(req, root):
@@ -131,6 +139,9 @@ def admin(req, root):
     if os.environ.get("SPORTS_ROLE_REPLAY_1213","1") != "1":
         return 404, {"error":"off"}
     q = req.query or {}
+    if "players" in q:
+        from .opportunity_news import audit
+        return audit(req)
     if set(q) != {"ids"} or not isinstance(q["ids"],str) or len(q["ids"]) > LIMIT * 28:
         return 400, {"error":"invalid_ids"}
     ids = q["ids"].split(",")
