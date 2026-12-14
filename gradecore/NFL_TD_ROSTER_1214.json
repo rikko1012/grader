@@ -1,0 +1,9 @@
+{
+  "registered": "2026-12-14T20:55:36Z",
+  "version": "ntd-roster-1",
+  "parent": "4ebd3577776492189c222036b17607da00a90c250d96fd853ec572313791a26b",
+  "hypothesis": "Does recent usage, stratified by current pregame position, improve on same-period empirical performance for offensive rushing and receiving touchdown offers where the game box has no position? This is a separate population and separate study.",
+  "identity": "Use one exact athlete on one current ESPN offense with a dated pregame team roster under 12 hours old. Require the source athlete, scheduled opponents, club membership, listed position and canonical event match. Require unique athlete identity, reject conflicting explicit positions. Limit samples to earlier games played for that same team. A position today is not a claim about a past start.",
+  "scope": "Identical 0.5 Underdog TD strike, sides, verified games, 120-day window, position and period priors, opportunity and opponent specifications as ntd-split-1. Keep official historical positions as an independent arm. Never reuse one offer across versions to enlarge an event sample. Do not infer a period from full game.",
+  "evaluation": "Only actual pre-lock frozen observations after registration. Match a confirmed final and official appearance by event, active athlete, pair of clubs, start and period. For a final without position, retain the pregame role as cohort definition only. Wait on any conflicting role or missing counts. Audit by version, role, side availability and period. Include coverage, event counts, MAE vs the same history-p1 point projection and line, Brier, calibration and log loss vs empirical occurrence. Use matched event splits. Monitor disagreement on new games. No assumption of a paid entry. No auto-promotion, user grade, stake, slip, letter or record changes."
+}
