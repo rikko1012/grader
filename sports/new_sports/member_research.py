@@ -73,20 +73,25 @@ def _vlr_research(o, events, players, as_of):
     return {k: result[k] for k in ("event_id","player_id","team_id","opponent_id","source","source_start")}
 
 
-def attach(directory, sport, rows, as_of, room, seconds):
+def attach(directory, sport, rows, as_of, room, seconds, *, metrics=None):
     """Attach matchups for all rows and game logs for rows without forecasts. Never displace an offer or make a pick."""
     with store.history_batch(reuse_nhl=(sport == "nhl"), reuse_cfb=(sport == "cfb")) as history:
-        return _attach(directory, sport, rows, as_of, room, seconds, history)
+        return _attach(directory, sport, rows, as_of, room, seconds, history, metrics)
 
 
-def _attach(directory, sport, rows, as_of, room, seconds, history):
+def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None):
     from . import splits
     path = directory / "history.db"
     split_db = directory / "splits" / "history.db"
     split_ready = sport in splits.KEYS and split_db.is_file()
     if room <= 0 or seconds <= 0 or not path.exists():
         return 0
-    end = time.monotonic() + min(seconds, 7.0)
+    # Do not spend a longer cold-read allowance on optional H2H for
+    # already-covered rows. Stay inside this sport's existing outer budget.
+    started = time.monotonic()
+    usual_end = started + min(seconds, 7.0)
+    cold = sport == "nhl" and len(rows) >= 24 and any("forecast" not in r for r in rows)
+    end = started + min(seconds, 11.0) if cold else usual_end
     events, players = discover.load(directory, as_of)
     if not events or not players:
         return 0
@@ -145,24 +150,36 @@ def _attach(directory, sport, rows, as_of, room, seconds, history):
         # Link/identity is only a read hint. Every actual use still independently
         # verifies the current game, both teams and player below.
         import sqlite3
-        primary, secondary = [], []
+        primary, secondary, extra_ids = [], [], []
         for row in ordered:
             pid = (row.get("identity") or row.get("link") or {}).get("player_id")
             if isinstance(pid, str) and pid.startswith("nhl:"):
-                primary.append(pid)
+                (extra_ids if "forecast" in row else primary).append(pid)
                 if split_ready and "forecast" not in row and splits.supported(sport, row["offer"]):
                     secondary.append(pid)
+        # Never evict a missing player with a second load for a graded row.
+        # On a sparse slate retain the normal single bulk seek.
+        primary = list(dict.fromkeys(primary))
+        if len(primary) < 24:
+            primary.extend(extra_ids)
         now = time.monotonic()
         if end - now >= 1:
             # Reserve time for matching, reading uncovered ids, building logs and H2H.
             try:
-                history.prime_nhl(path, primary, as_of, now + (end - now) * .40)
+                history.prime_nhl(path, primary, as_of, min(usual_end,now + (usual_end - now) * .40))
                 if secondary:
-                    history.prime_nhl(split_db, secondary, as_of, now + (end - now) * .75)
+                    history.prime_nhl(split_db, secondary, as_of, now + (usual_end - now) * .75)
             except (sqlite3.Error, ValueError, OSError):
                 pass
-    for row in ordered:
-        if time.monotonic() >= end or room < 200:
+    for offset, row in enumerate(ordered):
+        cutoff = usual_end if "forecast" in row else end
+        if time.monotonic() >= cutoff or room < 200:
+            if metrics is not None:
+                remaining = sum("forecast" not in r for r in ordered[offset:])
+                if remaining:
+                    metrics["history_size_deferred" if room < 200 else "history_time_deferred"] = remaining
+                if len(ordered) - offset > remaining:
+                    metrics["meetings_deferred"] = len(ordered) - offset - remaining
             break
         o = row["offer"]
         extra = sport=="cod" and o.get("stat") in ("combo_kills","kd_ratio")

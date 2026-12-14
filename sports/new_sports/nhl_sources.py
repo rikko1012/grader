@@ -83,6 +83,7 @@ class Window:
         self.limit = CFB_PLAYERS if self.sport=="cfb" else MAX_PLAYERS
         self.path = path.with_name("." + self.sport + "-card-sources-v1.bin")
         self.players = {}
+        self.priority = frozenset()
         self.dirty = False
         self.started = time.time()
         self.has_import = con.execute(
@@ -108,7 +109,10 @@ class Window:
         if len(raw) > MAX_PLAYER_BYTES:
             return
         if len(self.players) >= self.limit:
-            self.players.pop(next(iter(self.players)))
+            first = next((pid for pid in self.players if pid not in self.priority), None)
+            if first is None:
+                return
+            self.players.pop(first)
         self.players[player] = zlib.compress(raw, 1).hex()
         self.dirty = True
 
@@ -167,10 +171,17 @@ class Window:
                 return
             used = 0
             keep = {}
-            for k, v in reversed(self.players.items()):
-                used += len(v) + len(_encode(k)) + 8
-                if used > FILE_LIMIT - 4096:
-                    break
+            # Keep full histories for the active ungraded slate first, even
+            # after the optional matchup loop visits more than 128 players.
+            keys = list(reversed(self.players))
+            if self.priority:
+                keys.sort(key=lambda k: k not in self.priority)
+            for k in keys:
+                v = self.players[k]
+                size = len(v) + len(_encode(k)) + 8
+                if used + size > FILE_LIMIT - 4096:
+                    continue
+                used += size
                 keep[k] = v
             payload = _encode(dict(id=self.stamp, created=self.started, players=dict(reversed(keep.items()))))
             if len(payload)+32 > FILE_LIMIT:
