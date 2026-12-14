@@ -44,9 +44,11 @@ def _val_name(offer, event, team, player):
 # Alternate feed spellings verified against the same ESPN ID and canonical label.
 _CBB_TEAMS = {
     '84': ('IU', 'IND'), '2086': ('BTLR', 'BUT'), '245': ('TA&M', 'TAMU', 'TXAM'),
+    '152': ('NCSU', 'NCST'),
     '333': ('ALA', 'BAMA'), '77': ('NU', 'NW'), '142': ('MIZ', 'MIZZ'),
 }
 _CBB_PLAYERS = {
+    '5175011': 'Josiah Lake II', '4873151': 'Paul McNeil Jr.',
     '5177691': 'David Terrell Jr.', '5176464': 'Jason Fontenet II',
     '5060708': 'John Mobley Jr.', '5107148': 'Roddie Anderson III',
     '5144086': 'Nigel James Jr.', '5142715': 'Jason Crowe Jr.',
@@ -58,6 +60,7 @@ _CBB_PLAYERS = {
 # Alias recognition still requires one roster on the correct team, event,
 # time and source. Never strip arbitrary suffixes or use a shared last name.
 _CFB_PLAYERS = {
+    '4685345': 'JC French IV',
     '5296086': 'Chris Gacayan II', '4710860': 'Oran Singleton Jr.',
     '5084704': 'Patrick Clacks III', '5295436': 'Dwayne Early Jr.',
     '5150003': 'Terrance Shelton Jr.', '5155048': 'L.J. Phillips Jr.',
@@ -142,7 +145,7 @@ def resolve(offer,events,players,*,now,max_age_s=21600,start_tolerance_s=900,mem
         catalog = memo[_INDEX] = _Catalog(events, players)
     person = tuple(offer.get(k) for k in (
         "sport", "platform", "player_id", "event_id", "player", "team",
-        "team_name", "opponent", "opponent_name", "start"))
+        "team_name", "opponent", "opponent_name", "start")) + (str(offer.get('role')) if offer.get('sport') == 'nhl' else '',)
     token = (person, tuple(offer.get("teams", [])), now, max_age_s, start_tolerance_s,
              id(events), id(players))
     if token not in memo:
@@ -249,6 +252,19 @@ def _resolve(offer, events, players, now, max_age_s, start_tolerance_s, catalog=
                 if key(offer.get('player')) not in names:continue
                 matched.append((e,p,team,teams[other]))
     distinct={(e['id'],p['id']):(e,p,t,o) for e,p,t,o in matched}
+    # Two Vancouver team-mates have identical names. This one Underdog player
+    # key is a centre. Never use the defenceman if the centre is absent/stale,
+    # or silently pick the first matching name. Do not resolve other collisions.
+    if (sport == 'nhl' and offer.get('platform') == 'underdog'
+            and offer.get('player_id') == 'nhl:underdog:d27de586-24cd-4090-981f-9127338e3b5b'):
+        if (offer.get('team') != 'VAN' or offer.get('role') != 'C'
+                or key(offer.get('player')) != 'eliaspettersson'
+                or any(e.get('source') != 'nhl' or str(t['id']) != '23' or 'VAN' not in t['aliases']
+                       or key(p.get('name')) != 'eliaspettersson'
+                       or (p['id'], p.get('role')) not in (('nhl:nhl:8480012', 'C'), ('nhl:nhl:8483678', 'D'))
+                       for e,p,t,_ in matched)):
+            return {'resolved':False,'reason':'ambiguous_identity'}
+        distinct = {pair: row for pair, row in distinct.items() if pair[1] == 'nhl:nhl:8480012'}
     if len(distinct)!=1:
         return {'resolved':False,'reason':'ambiguous_identity' if distinct else 'unverified_player_event_team'}
     e,p,t,o=next(iter(distinct.values()))
