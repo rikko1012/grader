@@ -13,7 +13,7 @@ from pathlib import Path
 import re
 
 FILES = {"sm-2": "sm2", "sm-nfl-2": "smnfl2", "sn-1": "sn1", "nrm-1": "nrm1"}
-ROOT = Path(__file__).resolve().parent / "model" / "artifacts"
+ROOT = Path(__file__).resolve().parent / "artifacts"
 
 
 @lru_cache(maxsize=1)

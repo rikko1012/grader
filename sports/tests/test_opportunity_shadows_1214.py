@@ -7,7 +7,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from sports import opportunity_evidence as ev, opportunity_shadow as compare
+from sports import opportunity_evidence as ev
+from sports.model import opportunity_shadow as compare
 from sports.tests.test_nfl_opportunity_evidence_1213 import seed, FID, MADE
 
 

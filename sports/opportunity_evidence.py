@@ -129,7 +129,7 @@ def _one(fid, main, inputs, news, shown, cache, *, with_shadow=False, shadow_db=
     exact = bool(o and o.get("platform") in ("underdog","prizepicks") and
                  all(o.get(k) == fc[k] for k in ("league","event_id","player_id","stat","scope","line")))
     if with_shadow:
-        from . import opportunity_shadow
+        from .model import opportunity_shadow
         doc["parallel"] = opportunity_shadow.read(shadow_db, fc, rid, o if exact or not o else False, row["start_utc"])
     return dict(doc, state="verified_input", features=fields, support=_support(x,fc["line"]),
                 offer_available=exact, display_first=_display(shown,fc,rid,row["start_utc"]),
