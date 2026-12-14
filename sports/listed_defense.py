@@ -1,4 +1,6 @@
-"""Disambiguate defensive game logs. Never infer a different game or athlete."""
+"""Roster evidence for defensive names and newly signed offensive players."""
+
+from datetime import datetime
 
 from collections import Counter
 from contextlib import closing
@@ -39,7 +41,39 @@ def _base(name):
     return name
 
 
-def _team(key, blob):
+OFFENSE = frozenset(("QB", "RB", "FB", "WR", "TE"))
+
+
+def moves_enabled():
+    return os.environ.get("SPORTS_NFL_NEW_CLUB_HISTORY", "1").strip().lower() in ("1","true","yes","on")
+
+
+def transition(row):
+    return (not row[14] and row[7] in OFFENSE and row[10] in ("full_game","q1","first_half","second_half")
+            and row[8] in {"rush_att","rush_yds","rush_td","rush_rec_td","rush_rec_yds","rec","rec_yds",
+                           "rec_td","targets","longest_reception","longest_rush","pass_att","pass_cmp","pass_td",
+                           "pass_yds","pass_int","pass_rush_yds","first_td_scorer"})
+
+
+def confirms_move(row,club,pid,roster):
+    """Only a current active exact name, exact position and earlier ESPN id."""
+    if not moves_enabled() or not transition(row):
+        return False
+    proof = [t for t in roster if t[3]==pid]
+    return proof == [(club,exact_name(row[4]),"offense:"+row[7],pid)]
+
+
+def _fresh(body, window):
+    if not window or body.get("status") != "success" or not body.get("timestamp"):
+        return False
+    try:
+        dt=datetime.fromisoformat(str(body["timestamp"]).replace("Z","+00:00"))
+        return dt.tzinfo is not None and window[0] <= dt.timestamp() <= window[1]
+    except (TypeError,ValueError,OverflowError,OSError):
+        return False
+
+
+def _team(key, blob, *, offense_window=None):
     z = zlib.decompressobj()
     raw = z.decompress(blob, 2_000_001)
     if not z.eof or z.unused_data or len(raw) > 2_000_000:
@@ -53,6 +87,8 @@ def _team(key, blob):
     if (not isinstance(groups, list) or not 1 <= len(groups) <= 12
             or sum(g.get("position") == "defense" for g in groups) != 1):
         raise ValueError("no distinct defense")
+    offense = (_fresh(body, offense_window) and
+               sum(g.get("position")=="offense" for g in groups)==1)
     records = []
     for group in groups:
         items = group["items"]
@@ -64,13 +100,19 @@ def _team(key, blob):
                 raise ValueError("no exact identity")
             pos = (entry.get("position") or {}).get("abbreviation")
             role = ROLES.get(pos) if group.get("position") == "defense" else None
+            if offense and group.get("position")=="offense" and pos in OFFENSE:
+                status=entry.get("status")
+                if (entry.get("active") is not False and isinstance(status,dict) and
+                    str(status.get("type","")).lower()=="active" and
+                    str(status.get("name","active")).lower()=="active"):
+                    role="offense:"+pos
             records.append((club, name, role, pid))
     if not 1 <= len(records) <= 150:
         raise ValueError("invalid roster size")
     return club, records
 
 
-def read(path, at, *, publish_ttl):
+def read(path, at, *, publish_ttl, include_offense=False):
     """Use the existing ESPN response only while it can outlast the full cache TTL."""
     if not 0 < publish_ttl < 43200 or not Path(path).is_file():
         return ()
@@ -89,7 +131,7 @@ def read(path, at, *, publish_ttl):
             )):
                 if idx >= 32 or time.monotonic() >= deadline or not start <= seen <= at:
                     return ()
-                club, roster = _team(key, blob)
+                club, roster = _team(key, blob, offense_window=(start,at) if include_offense else None)
                 if club in clubs:
                     return ()
                 clubs.add(club)

@@ -1022,7 +1022,7 @@
     var ln = lineNum(line), decimals = form && num(proj) && Math.abs(proj)<10 ? 2 : 1;
     var factor = decimals === 2 ? 100 : 10;
     var gap = num(proj) && ln != null ? Math.round((proj - ln) * factor) / factor : null;
-    var out = [tile(form ? 'Form projection' : 'Projection', num(proj) ? esc(proj.toFixed(decimals)) : '—', r.market.period_label || '')];
+    var out = [tile(form && form.previous_clubs_only ? 'Prior team form' : form ? 'Form projection' : 'Projection', num(proj) ? esc(proj.toFixed(decimals)) : '—', r.market.period_label || '')];
     if (gap == null) out.push(tile('Gap to line', '—', ''));
     else out.push(tile('Gap to line', (gap > 0 ? '+' : gap < 0 ? MINUS : '') + Math.abs(gap).toFixed(decimals), gap > 0 ? 'above the line' : gap < 0 ? 'below the line' : 'at the line'));
     var mc = marketChance(r, doc, side);
@@ -1823,8 +1823,9 @@
     var r = doc.record || {}, form = r.point_estimate;
     if (form && num(form.projection) && !(r.scout || {}).chance_withheld) {
       var firstScorer = /^(first_goal_scorer|first_td_scorer)$/.test((r.market || {}).stat || '');
-      html += '<div class="sc-match-head"><strong>Recent form projection</strong><b>' + esc(form.projection.toFixed(2)) +
-        '</b></div><small>Based on ' + esc(form.n) + ' results for this stat and period. Recent games carry more weight. No grade or stake.</small>';
+      html += '<div class="sc-match-head"><strong>' + (form.previous_clubs_only ? 'Prior team form' : 'Recent form projection') + '</strong><b>' + esc(form.projection.toFixed(2)) +
+        '</b></div><small>' + (form.previous_clubs_only ? 'All ' + esc(form.n) + ' results for this period came before the team change. His new role may differ.' :
+        'Based on ' + esc(form.n) + ' results for this stat and period. Recent games carry more weight.') + ' No grade or stake.</small>';
       if (firstScorer) {
         var recent = ((doc.history || {}).series || []).slice(0, form.n);
         if (form.n > 0 && recent.length === form.n && recent.every(function (g) { return g.value === 0 || g.value === 1; })) {

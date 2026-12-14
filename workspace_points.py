@@ -18,3 +18,5 @@ def attach(record, point):
             or type(value) not in (float, int) or not math.isfinite(value)):
         return
     record["point_estimate"] = {k:point[k] for k in ("model","projection","n","through") if k in point}
+    if record.get("sport")=="nfl" and record.get("inventory_only") and point.get("previous_clubs_only") is True:
+        record["point_estimate"]["previous_clubs_only"] = True

@@ -69,7 +69,7 @@ def _share():
     return os.environ.get("SPORTS_RESEARCH_SHARE_1213", "1").strip().lower() in ("1", "on", "true", "yes")
 
 
-def identities(db, lg, rows, at, *, rosters=(), participants=None, related=None):
+def identities(db, lg, rows, at, *, rosters=(), participants=None, related=None, prior_only=None):
     requested = {}
     for r in rows:
         if r[14] or r[1] <= at or r[8].startswith(("pp_combo_", "ud_combo_")):
@@ -134,6 +134,12 @@ def identities(db, lg, rows, at, *, rosters=(), participants=None, related=None)
             roster_id = current.get((clubs[0], listed_roster.exact_name(r[4])))
             if roster_id in by_name[k]:
                 ids = {roster_id}
+        if not ids and lg=="nfl" and len(by_name[k])==1 and rosters:
+            old_id=next(iter(by_name[k]))
+            if listed_defense.confirms_move(r,clubs[0],old_id,rosters):
+                ids={old_id}
+                if prior_only is not None:
+                    prior_only.add(binding(lg,r))
         if len(ids) != 1:
             continue
         pid = next(iter(ids))
@@ -161,7 +167,9 @@ def compute(db, lg, rows, at, deadline, *, rosters=(), periods=None, supporting=
     participants = {} if _share() else None
     generation = db.execute('PRAGMA data_version').fetchone()[0] if participants is not None else None
     related = {} if lg == "nfl" and supporting is not None and nfl_context.on() else None
-    wanted, proof = identities(db, lg, rows, at, rosters=rosters, participants=participants, related=related)
+    prior_only=set()
+    wanted, proof = identities(db, lg, rows, at, rosters=rosters, participants=participants,
+                               related=related,prior_only=prior_only)
     profiles = defaultdict(set)
     lines = defaultdict(list)
     for pid, view, _, _ in (related or {}).values():
@@ -337,6 +345,8 @@ def compute(db, lg, rows, at, deadline, *, rosters=(), periods=None, supporting=
         if not samples.get(group):
             continue
         point = estimate(samples[group], "upcoming:" + str(r[2]), before=listed.iso(min(at, r[1])))
+        if point and key in prior_only:
+            point=dict(point,previous_clubs_only=True)
         results[key] = [pid, detail[group], point]
     for key, (pid, view, gid, aid) in (related or {}).items():
         if key not in results and lines[pid, view]:
@@ -377,9 +387,13 @@ def _prepare(root, lg, at, stats, final):
     prefix = b""
     if nba_boxes:
         prefix = (b"nba-extra-1213|" if nba_observed.extra_enabled() else b"nba-box-1213|")
-    if lg == "nfl" and listed_defense.on() and any(listed_defense.market(r) for r in inputs):
-        rosters = listed_defense.read(root.parent / "cache.db", at, publish_ttl=CACHE_AGE)
-        prefix = b"nfl-defense-1213|"
+    if lg == "nfl":
+        defense=listed_defense.on() and any(listed_defense.market(r) for r in inputs)
+        moves=listed_defense.moves_enabled() and any(listed_defense.transition(r) for r in inputs)
+        if defense or moves:
+            # One shared cache read. Never fetch extra roster pages from the publisher.
+            rosters = listed_defense.read(root.parent / "cache.db",at,publish_ttl=CACHE_AGE,include_offense=moves)
+            prefix = (b"nfl-defense-1213|" if defense else b"") + (b"nfl-team-change-1214|" if moves else b"")
     if prefix:
         stats["roster_clubs"] = len({entry[0] for entry in rosters})
         stats["roster_ids"] = len(rosters)

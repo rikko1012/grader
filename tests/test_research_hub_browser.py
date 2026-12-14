@@ -1097,6 +1097,57 @@ def test_cold_link_discovers_another_sport_after_its_hint_fails(ctx,env):
     assert len(hits) == 2 and not p.errors
 
 
+@pytest.mark.parametrize("size", [DESK, PHONE])
+@pytest.mark.parametrize("modern", [False, True])
+def test_new_club_form_stays_descriptive_on_a_live_period_card(ctx, env, monkeypatch, size, modern):
+    monkeypatch.setenv("SCOUT_UI_V3", "1" if modern else "0")
+    if modern:
+        monkeypatch.setenv("UI_NEXT", "1")
+        ctx.add_init_script("localStorage.setItem('scout-card-layout','3')")
+    import workspace_sports as ws
+    import workspace_listings as inv
+    now = int(time.time())
+    monkeypatch.setenv("SCOUT_PERIOD_LISTINGS", "1")
+    monkeypatch.setattr(inv, "LIVE", {})
+    real = ws.call
+
+    def feed(srv, path, query=None, **kw):
+        if path != "/api/sports/board" or (query or {}).get("part") != "inventory":
+            return real(srv, path, query, **kw)
+        if query["league"] != "nfl":
+            return {"books": []}, "0"
+        row = ["t12", now + 7200, "g", "p", "New Runner", "JAX", "PIT", "RB", "rush_yds",
+               "Rush Yards", "q1", 6.5, True, True, 0]
+        games = [["2026-01-20", "NYJ", 12], ["2026-01-12", "KC", 0], ["2026-01-05", "LV", 4]]
+        key = inv._binding("nfl", row)
+        form = dict(model="history-p1", n=3, through=games[0][0], projection=5.5, previous_clubs_only=True)
+        return dict(books=[dict(v=1, league="nfl", book="underdog", at=now, rows=[row])],
+                    research=dict(v=1, league="nfl", at=now, series={key: ["221111", games, form]})), "i"
+
+    monkeypatch.setattr(ws, "call", feed)
+    p = open_page(ctx, env, "/#all-sports", size)
+    p.wait_for_selector("#hub-rows tr[data-record]", timeout=30000)
+    p.locator("#hub-sports [data-id=nfl]").first.click()
+    row = p.locator("#hub-rows tr[data-record]").filter(has_text="New Runner").first
+    row.wait_for(timeout=12000)
+    assert "Prior team" in row.text_content()
+    info = row.locator("button[data-hub=add]").first
+    assert info.inner_text() == "Info"
+    (info if info.is_visible() else row.locator(".h-player").first).click()
+    if modern:
+        p.wait_for_selector("#hub-detail.v3p-l3 .v3p-c2:not(.is-loading)", timeout=15000)
+        p.wait_for_function("document.querySelector('#hub-detail').innerText.toLowerCase().includes('prior team form')", timeout=8000)
+    else:
+        p.wait_for_selector("#hub-detail .h-history-chart svg", timeout=15000)
+    detail = p.locator("#hub-detail")
+    assert "prior team" in detail.inner_text().lower() or "previous teams" in detail.inner_text().lower()
+    assert not detail.locator('[data-hub=detail-add]:not([disabled])').count()
+    assert not p.errors
+    no_h_scroll(p)
+    if SHOTS_DIR:
+        p.screenshot(path=str(SHOTS_DIR / ("prior-club-%s%s.png" % ("v3-" if modern else "", size["width"]))))
+
+
 @pytest.mark.parametrize("size",[DESK,PHONE])
 def test_both_boards_browse_the_unmodelled_period_and_exact_history(ctx,env,monkeypatch,size):
     import workspace_sports as ws

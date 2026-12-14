@@ -1182,6 +1182,18 @@ def main(argv=None):
                         print(json.dumps({"published_trials": saved}, sort_keys=True))
                 except Exception as exc:
                     print(json.dumps({"published_trials": type(exc).__name__}))
+            # Exact-quarter and half comparisons are optional and local only.
+            # The normal boards and existing captures always take precedence.
+            for league in ("nba", "nfl"):
+                spare = 68 - (time.monotonic() - started)
+                if spare < 1.6:
+                    break
+                try:
+                    from ..model import period_book
+                    recorded = period_book.run_one(a.root or _default_root(), league, seconds=min(2.4, spare-.6))
+                    print(json.dumps({"period_roles":league,"result":recorded}, sort_keys=True))
+                except Exception as exc:
+                    print(json.dumps({"period_roles":league,"error":type(exc).__name__}))
     print(json.dumps(report, sort_keys=True))
     return exit_code(report)
 
