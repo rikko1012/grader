@@ -38,6 +38,10 @@ def conflict(offer, facts):
     A history-only record cannot restore a saved grade, even if the
     display of that history is later disabled.
     """
+    if offer.get("sport") == "tennis" and ("current_draw_link" in facts or facts.get("draw_withdrawn")):
+        from .tennis_draw_links import conflicting
+        if conflicting(offer, facts):
+            return True
     return offer.get("sport") == "tennis" and (
         facts.get("schedule_history") is not None or time_changed(offer, facts)
     )

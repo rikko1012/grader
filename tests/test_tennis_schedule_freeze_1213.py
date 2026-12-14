@@ -31,5 +31,14 @@ def test_old_model_and_new_holds_are_separately_frozen():
         with pytest.raises(AssertionError):
             check_reviewed_schedule_guards(edited)
     helper = (folder / "tennis_schedule.py").read_bytes().replace(b"\r\n", b"\n")
+    # current-draw-1 adds only a separate reason to decline. Keep the
+    # original helper and every previously reviewed check pinned.
+    guard = (b"    if offer.get(\"sport\") == \"tennis\" and (\"current_draw_link\" in facts or facts.get(\"draw_withdrawn\")):\n"
+             b"        from .tennis_draw_links import conflicting\n"
+             b"        if conflicting(offer, facts):\n"
+             b"            return True\n")
+    assert helper.count(guard) == 1
+    assert guard + b'    return offer.get("sport") == "tennis" and (\n' in helper
+    helper = helper.replace(guard, b"")
     assert hashlib.sha256(helper).hexdigest() == (
         "802526084c6440e414104ce0c2f00b693e01397f00c97185642b5cef94cebbf4")

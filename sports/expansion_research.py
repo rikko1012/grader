@@ -569,6 +569,19 @@ def _publish(sport, budget_s=20, results_at=None):
                    and o.get('start', '') > now_utc()}
     member_starts.update(current_starts)
     active_keys = set(current_starts)
+    matches_path = boards.root(sport) / 'current-matches.json'
+    try:
+        st = matches_path.stat()
+        matches = history._matches(str(matches_path), st.st_mtime_ns, st.st_size) if st.st_size <= 3_000_000 else []
+    except (OSError, ValueError):
+        matches = []
+    draw_links = None
+    if sport == 'tennis':
+        from . import tennis_draw_links
+        members = {key(o):o for o in board["offers"] if o.get("variant") in ("standard", "balanced")}
+        draw_links = tennis_draw_links.checked(board["offers"], matches, now_utc())
+        protected = {k for k, v in previous.items() if v.get("current_draw_link") or v.get("draw_withdrawn")}
+        previous = tennis_draw_links.recheck(previous, unique, members, draw_links)
     member_keys = set(member_starts)
     # A rate-limited quote refresh must not erase built research for a future fixture.
     # attach() still requires a current offer; this carries no quote or forecast forward.
@@ -597,12 +610,6 @@ def _publish(sport, budget_s=20, results_at=None):
         queues[model_of(unique[k]) is not None].append(k)
     spent = {False: 0.0, True: 0.0}
     context_cache = {}
-    matches_path = boards.root(sport) / 'current-matches.json'
-    try:
-        st = matches_path.stat()
-        matches = history._matches(str(matches_path), st.st_mtime_ns, st.st_size) if st.st_size <= 3_000_000 else []
-    except (OSError, ValueError):
-        matches = []
     from . import expansion_doubles as doubles
     doubles_fixtures = doubles.load(boards.root(sport)) if sport == 'tennis' else {}
     links = None
@@ -613,7 +620,6 @@ def _publish(sport, budget_s=20, results_at=None):
     draw = None
     if sport == "tennis" and tennis_schedule.enabled() and matches:
         draw = tennis_schedule.players(board["offers"], matches, now_utc())
-        members = {key(o):o for o in board["offers"] if o.get("variant") in ("standard", "balanced")}
     draw_left = min(2.5, max(0, budget_s) * .125)
     after_deadline = 0
     # First serve never-read markets across BOTH queues. Reserving a
@@ -666,6 +672,10 @@ def _publish(sport, budget_s=20, results_at=None):
             spent[group] += time.monotonic() - started
             continue
         identity = resolve(offer)
+        current_draw = False
+        if not identity and draw_links and k in active_keys:
+            identity = draw_links.lookup(offer, members.get(k))
+            current_draw = bool(identity)
         sig = entry_sig(identity, False)                 # read BEFORE the store is read: a later write re-reads it
         if sig is not None:
             new_sigs[k] = sig
@@ -676,6 +686,8 @@ def _publish(sport, budget_s=20, results_at=None):
         deep = (sport == 'tennis' and offer['scope'] == 'full_game' and not component
                 and history.tennis_history_depth_on())
         entry = {'identity': identity, 'scope': scope, 'games': [], 'checked_at': now_utc()}
+        if current_draw:
+            entry["current_draw_link"] = tennis_draw_links.context(offer)
         if not identity and draw and k in active_keys and not component and draw_left > 0:
             # Never put a provisional event or previous match in the forecast fields.
             t_draw = time.monotonic()
@@ -875,6 +887,14 @@ def _publish(sport, budget_s=20, results_at=None):
                 entry['point'] = point
         players[k] = entry
         spent[group] += time.monotonic() - started
+    if sport == 'tennis':
+        # Invalidate the old publication even if this pass runs out of time
+        # before it can read the new fixture. Never modify the forecast log.
+        for k in (active_keys & protected):
+            if not (players.get(k) or {}).get("identity"):
+                if k not in players:
+                    players[k] = dict(identity=None, games=[], scope=unique[k]["scope"], checked_at=now_utc())
+                players[k]["draw_withdrawn"] = True
     try:
         events = _events(sport, players, matches)
     except (OSError, ValueError, KeyError, TypeError):
