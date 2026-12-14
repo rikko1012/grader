@@ -503,11 +503,22 @@ def forecast_league(scon, hcon, league, forecast_at=None, log=print):
     if art is None:
         return {"error": f"no artifact for {league}: run `train fit` first"}
     from . import forward_read
+    from time import perf_counter
+    step_start = perf_counter()
+    spent = {}
+
+    def step(name):
+        nonlocal step_start
+        t = perf_counter()
+        spent[name] = spent.get(name, 0.) + (t-step_start)
+        step_start = t
+
     window = forward_read.open_window(scon, league)
     out = {"league": league, "forecast_at": forecast_at, "artifact": art["sha"],
            "skipped": {}, "written": {}, "unchanged": {}, "no_forecast": {}}
     extra = _extra_nfl(league, art["markets"], out)
     up, idmap, skipped = upcoming_rows(scon, hcon, league, forecast_at, window=window, research=extra)
+    step("slate")
     out["upcoming_rows"] = len(up)
     for why in skipped.values():
         out["skipped"][why] = out["skipped"].get(why, 0) + 1
@@ -532,6 +543,7 @@ def forecast_league(scon, hcon, league, forecast_at=None, log=print):
             meta = store.row_meta(scon, rid)
             observed, updated = meta.get("last_seen_at"), meta.get("last_source_updated_at")
         quotes.setdefault((q.event_id, q.player_id, q.stat), []).append((rid, q, observed, updated))
+    step("books")
     absences = injury_absences(scon, league, up, forecast_at)
     out["injury_report"] = "fresh ESPN report" if any(v is not None for v in absences.values()) else         ("no fresh report: same-game absence unknown" if league == "nba" else "not used")
     mcfg = market_config()
@@ -558,6 +570,7 @@ def forecast_league(scon, hcon, league, forecast_at=None, log=print):
         out["tw1"] = {"sha": tw["sha"], "markets": sorted(tw["markets"])}
     targets = _target_slate_by_market(scon, league, (key[0] for key in idmap), art["markets"], window=window)
     del window
+    step("preparation")
     cur_hl, df = None, None
     # fwd-speed-1212: same rows, fewer commits / reads / fits. An error that leaves this function also leaves its batch
     # open: fwd.run's store.opened() closes the connection, which rolls the open batch back.
@@ -582,6 +595,7 @@ def forecast_league(scon, hcon, league, forecast_at=None, log=print):
         # replay is bit-identical (a batched matrix product rounds the last bit differently from a one-row one)
         pmf_of, base_of = {}, {}
         tw_m = (tw or {}).get("markets", {}).get(mk)
+        step("features")
         for i in upi:
             pmf_i, mu_i = pmf_from_row(am, _row_dict(df, i), mk, league)
             gk_i = (df["game_id"][i], df["player_id"][i])
@@ -590,6 +604,7 @@ def forecast_league(scon, hcon, league, forecast_at=None, log=print):
                 pmf_i, _ = _tw1_layer(tw, mk, pmf_i, lo)
                 mu_i = float(dists.mean_of(pmf_i[None, :], ks)[0])
             pmf_of[gk_i] = (pmf_i, mu_i, bool(el[i]))
+        step("distribution")
         # list(): read the offers BEFORE writing (2026-11-08). The streaming cursor held one WAL read snapshot across
         # the store.put calls below; once the books job (beside_exclusive since 2026-11-06) committed, that stale
         # snapshot could not become a write transaction -> "database is locked" (SQLITE_BUSY_SNAPSHOT, no busy wait)
@@ -644,6 +659,7 @@ def forecast_league(scon, hcon, league, forecast_at=None, log=print):
             sh_items.append((rid, o, gk, pol.get("chosen_p")))
             sm1_probs[rid] = (fc.p_over, fc.p_under, fc.p_push) if not tw_m else dists.line_probs(base_of[gk], lo,
                                                                                                     o.line)
+            step("target")
             # market candidates on the same offer
             per, reasons = market.eligible_quotes(o, quotes.get((o.event_id, o.player_id, o.stat), []), events,
                                                   forecast_at, dnp)
@@ -673,6 +689,7 @@ def forecast_league(scon, hcon, league, forecast_at=None, log=print):
             else:
                 out["no_forecast"]["market: " + (reasons[0].split(": ", 1)[-1] if reasons else "no quote")] = \
                     out["no_forecast"].get("market: " + (reasons[0].split(": ", 1)[-1] if reasons else "no quote"), 0) + 1
+            step("market_fit")
             for name, fcx, polx, pmfx, inp in written:
                 _assert_known(scon, fcx.input_snapshot_ids, forecast_at, known)
                 try:
@@ -705,8 +722,10 @@ def forecast_league(scon, hcon, league, forecast_at=None, log=print):
                     out["unchanged"][name] = out["unchanged"].get(name, 0) + 1
                 if fcx.grade is not None or (fcx.stake_units or 0) > 0:     # sports-gp-1: withheld until gate F
                     out["graded_or_staked"] = out.get("graded_or_staked", 0) + 1
+            step("storage")
         batch.commit()                                  # the market's forecasts before its saved inputs / recorders
         icon.commit()
+        step("commits")
         if rec is not None:
             rec.market(mk, df, hl, rowpos, sh_items, events)
         if rec2 is not None:
@@ -722,6 +741,7 @@ def forecast_league(scon, hcon, league, forecast_at=None, log=print):
         if rec7 is not None:
             rec7.market(mk, fwd_items, events)              # writes nmr1_* / rvs2_* + fwd_pending only; never raises
         log({"league": league, "market": mk, "written": out["written"]})
+        step("recorders")
     out["put_commits"] = batch.commits
     if league == "nba" and capabilities.nba_stats8_markets():
         try:                                     # NBA_STATS8=1 only: nba8-1 for the passed stats; never breaks sm-1
@@ -731,11 +751,12 @@ def forecast_league(scon, hcon, league, forecast_at=None, log=print):
             log({"league": league, "nba8_error": str(e)[:300]})
     if league == "nba" and capabilities.nba_stats8_shadow_on():
         try:                                     # nba8-1 SHADOW (shadow.db only, never shown); never breaks sm-1
-            out["shadow_nba8"] = _nba8_shadow(scon, hcon, forecast_at, idmap, events)
-            if rec7 is not None and out["shadow_nba8"].get("written", 0):
+            rechecked = [] if rec7 is not None and _nba8_recheck_on() else None
+            out["shadow_nba8"] = _nba8_shadow(scon, hcon, forecast_at, idmap, events, rechecked=rechecked)
+            if rec7 is not None and (rechecked or out["shadow_nba8"].get("written", 0)):
                 try:
                     from . import n8r1
-                    joint_report = n8r1.run(rec7, up)
+                    joint_report = n8r1.run(rec7, up, rechecked=rechecked)
                     if joint_report:
                         out["shadow_n8r1"] = joint_report
                 except Exception as exc:
@@ -760,6 +781,8 @@ def forecast_league(scon, hcon, league, forecast_at=None, log=print):
     if rec7 is not None:
         out["shadow_" + rec7.PREFIX] = rec7.close()
     _finish_extra(scon, hcon, forecast_at, extra, out, log)
+    step("additional")
+    out["phase_seconds"] = {k:round(v, 3) for k,v in spent.items()}
     return out
 
 
@@ -864,7 +887,11 @@ def _nba8_row(hcon, art, feats, pid, start):
     return feats[fk]
 
 
-def _nba8_shadow(scon, hcon, forecast_at, idmap, events, path=None):
+def _nba8_recheck_on():
+    return os.getenv("SPORTS_NBA8_RECHECK", "1").strip().lower() in ("true", "on", "1", "yes")
+
+
+def _nba8_shadow(scon, hcon, forecast_at, idmap, events, path=None, *, rechecked=None):
     """nba8-1 FORWARD SHADOW (round-2 review 2026-11-21): every nba8-1 market that is not live (all 8 while NBA_STATS8
     is off) on the walk-forward population (capabilities.nba8_tested: PrizePicks standard / Underdog balanced, both
     sides offered, full game, not promotional), games not started. Written to model/shadow.db shadow_forecasts ONLY -
@@ -881,7 +908,12 @@ def _nba8_shadow(scon, hcon, forecast_at, idmap, events, path=None):
     live = capabilities.nba_stats8_markets()
     mks = [m for m in capabilities.NBA_STATS8_ALL if m not in live]
     feats, pmfs, n, seen, known, why = {}, {}, 0, 0, 0, {}
-    targets = _target_slate_by_market(scon, "nba", (key[0] for key in idmap), mks)
+    from . import forward_read
+    # A new window after all writes, never the one that was open before the primary fit.
+    # This retains latest-revision checks but uses the covering index when available.
+    targets = _target_slate_by_market(scon, "nba", (key[0] for key in idmap), mks,
+                                      window=forward_read.open_window(scon, "nba"))
+    revisit = rechecked is not None and _nba8_recheck_on()
     con = shadow.db(path)
     try:
         for mk in mks:
@@ -904,7 +936,11 @@ def _nba8_shadow(scon, hcon, forecast_at, idmap, events, path=None):
                     continue
                 sid = _sha([nba8.VERSION, art["sha"], rid, float(o.line), _sha(row)])[:24]
                 if con.execute("SELECT 1 FROM shadow_forecasts WHERE shadow_id = ?", (sid,)).fetchone():
-                    known += 1                       # same offer, line and inputs as an earlier run: nothing to do
+                    known += 1
+                    # No new nba8 storage. Give the joint comparison this exact
+                    # freshly read identity and input to recompute independently.
+                    if revisit:
+                        rechecked.append((sid, rid, forecast_at, row))
                     continue
                 pk = (pid, ev.start_utc, mk)
                 if pk not in pmfs:                   # one PMF per player-game-stat (every line reads the same one)

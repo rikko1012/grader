@@ -1,11 +1,12 @@
 """n8r-1. Prospective opportunity projections for eight NBA research markets.
 
-Only pairs to a real nba8-1 control written in this native run. No input to
+Only pairs to a real nba8-1 control computed in this native run. No input to
 the member estimator, grade, recommendation, player profile or receipt.
 """
 from __future__ import annotations
 
 import hashlib
+from itertools import chain
 import json
 import math
 from pathlib import Path
@@ -88,7 +89,8 @@ class Recorder(fwdrec.Recorder):
 
     def _display(self, stat, base):
         # These are research baselines even if another path enables a live stat later.
-        return dict(control="research", raw_pc1_over=None, pc1_version=None, cal_mi_on=None)
+        return dict(control="research", raw_pc1_over=None, pc1_version=None, cal_mi_on=None,
+                    stored_control_at=base.stored_control_at)
 
     def _over_cap(self, n_new, new_bytes):
         stored = self.con.execute("SELECT v FROM n8r1_meta WHERE k='bytes'").fetchone()
@@ -117,54 +119,164 @@ def _context(parent, u, start, event_id):
     return parent._core[key]
 
 
-def _capture(parent, recorder, up, art, deadline):
+def _current_controls(con, records, at, art, end, counts, limit):
+    """Recompute unchanged nba8 PMFs in this pass. A previous row alone is never proof.
+    The stored clock stays intact, and the new control is saved in the sealed pair.
+    Stop reading at the job's budget and rotate through a long slate on the next pass.
+    """
+    if not records or limit <= 0:
+        return
+    from . import forward, dists
+
+    if not forward._nba8_recheck_on():
+        return
+    key = "joint_cursor"
+    old = con.execute("SELECT v FROM n8r1_meta WHERE k=?", (key,)).fetchone()
+    offset = (int(old[0]) if old else 0) % len(records)
+    checked = 0
+    projections = {}
+    for i in range(min(len(records), limit)):
+        if time.monotonic() >= end:
+            break
+        sid, rid, scanned, src = records[(i + offset) % len(records)]
+        checked += 1
+        if scanned != at:
+            counts["invalid_scan"] += 1
+            continue
+        cursor = con.execute(
+            """SELECT shadow_id,artifact_sha,stat,event_id,player_id,offer_record_id,
+              platform,line,forecast_at,event_start,projection_mean,p_over,p_under,p_push,factors_json
+              FROM shadow_forecasts WHERE shadow_id=? AND model_version=? AND league='nba'""",
+            (sid, nba8.VERSION),
+        )
+        raw = cursor.fetchone()
+        if raw is None:
+            counts["missing_control"] += 1
+            continue
+        r = dict(zip([c[0] for c in cursor.description], raw))
+        if (
+            rid != r["offer_record_id"]
+            or r["artifact_sha"] != art["sha"]
+            or r["stat"] not in nba8.MARKETS
+            or not fwdrec._dt(r["forecast_at"])
+            or not fwdrec._dt(r["forecast_at"]) <= fwdrec._dt(at) < fwdrec._dt(r["event_start"])
+            or forward._sha([nba8.VERSION, art["sha"], rid, float(r["line"]), forward._sha(src)])[:24] != sid
+        ):
+            counts["invalid_control"] += 1
+            continue
+        if fwdrec._dt(r["forecast_at"]) == fwdrec._dt(at):
+            # Already covered by the current-insert pass.
+            continue
+        try:
+            factors = json.loads(r["factors_json"])
+            if not all(factors[k] == src[k] for k in ("pos_g", "prior_n", "l10_min", "ew_min", "in_pop", "mu")):
+                raise ValueError("changed factors")
+            pv = (r["event_id"], r["player_id"], r["stat"], forward._sha(src))
+            if pv not in projections:
+                pmf = forward.nba8_pmf_from_row(art, r["stat"], src)
+                projections[pv] = (pmf, float(dists.mean_of(pmf[None, :], np.arange(len(pmf), dtype=float))[0]))
+            pmf, mean = projections[pv]
+            over, under, push = dists.line_probs(pmf, 0, r["line"])
+            values = dict(projection_mean=mean, p_over=over, p_under=under, p_push=push)
+            if not all(
+                math.isfinite(v) and math.isclose(v, r[k], rel_tol=0, abs_tol=1e-10) for k, v in values.items()
+            ):
+                raise ValueError("stored value cannot be reproduced")
+        except (ValueError, TypeError, ArithmeticError, KeyError):
+            counts["inconsistent_control"] += 1
+            continue
+        counts["recomputed"] += 1
+        yield dict(r, **values, stored_control_at=r["forecast_at"], forecast_at=at)
+    if checked:
+        con.execute("INSERT OR REPLACE INTO n8r1_meta VALUES(?,?)", (key, (offset + checked) % len(records)))
+        con.commit()
+    counts["recheck_deferred"] += len(records) - checked
+
+
+def _refresh_time(meta, moment):
+    seen = fwdrec._dt(meta.get("last_seen_at") or meta.get("observed_at"))
+    first = fwdrec._dt(meta.get("observed_at"))
+    if not seen or not first or not first <= seen <= moment or meta.get("late"):
+        return False
+    return (moment - seen).total_seconds() < 900
+
+
+def _capture(parent, recorder, up, art, deadline, rechecked=None):
     con, at = recorder.con, recorder.forecast_at
     rows = {(x["game_id"], x["player_id"]): x for x in up}
-    cur = con.execute("""
+    cur = con.execute(
+        """
         SELECT shadow_id,artifact_sha,stat,event_id,player_id,offer_record_id,platform,line,forecast_at,
                event_start,projection_mean,p_over,p_under,p_push,factors_json
         FROM shadow_forecasts INDEXED BY shadow_model_progress
         WHERE model_version=? AND forecast_at=? LIMIT ?
-    """, (nba8.VERSION,at,MAX_RECORDS+1))
+    """,
+        (nba8.VERSION, at, MAX_RECORDS + 1),
+    )
     cols = [c[0] for c in cur.description]
-    controls = [dict(zip(cols,r)) for r in cur]
+    controls = [dict(zip(cols, r)) for r in cur]
     cache, pending = {}, {}
-    recorder.c.update(controls=len(controls), mismatched=0, skipped_limit=0)
-    for i,r in enumerate(controls):
-        if i >= MAX_RECORDS or time.monotonic() >= deadline:
-            recorder.c["skipped_limit"] = len(controls)-i
+    recorder.c.update(
+        controls=len(controls),
+        mismatched=0,
+        skipped_limit=0,
+        rechecks=len(rechecked or ()),
+        recheck_deferred=len(rechecked or ()),
+        recomputed=0,
+        invalid_scan=0,
+        missing_control=0,
+        invalid_control=0,
+        inconsistent_control=0,
+        stale_control=0,
+    )
+    refreshed = _current_controls(con, rechecked, at, art, deadline, recorder.c, MAX_RECORDS - len(controls))
+    for i, r in enumerate(chain(controls, refreshed)):
+        if i < len(controls) and (i >= MAX_RECORDS or time.monotonic() >= deadline):
+            recorder.c["skipped_limit"] = len(controls) - i
             break
         stat = r["stat"]
         if stat not in recorder.MARKETS:
             continue
         rid, event, pid = r["offer_record_id"], r["event_id"], r["player_id"]
         u = rows.get((event, pid))
-        o = store.get(recorder.scon,rid) if u else None
-        if not u or not _match(r,o,art,u,at):
+        o = store.get(recorder.scon, rid) if u else None
+        if not u or not _match(r, o, art, u, at):
             recorder.c["mismatched"] += 1
             continue
-        meta = fwdrec._offer_meta(recorder.scon,rid)
-        if not (meta.get("observed_at") and fwdrec._dt(meta["observed_at"]) <= fwdrec._dt(at)):
+        meta = {} if "stored_control_at" in r else fwdrec._offer_meta(recorder.scon, rid)
+        if "stored_control_at" in r:
+            meta = store.row_meta(recorder.scon, rid) or {}
+            if not _refresh_time(meta, fwdrec._dt(fwdrec._now())):
+                recorder.c["stale_control"] += 1
+                continue
+        if not (fwdrec._dt(meta.get("observed_at")) and fwdrec._dt(meta["observed_at"]) <= fwdrec._dt(at)):
             recorder.c["future_input"] += 1
             continue
-        base = SimpleNamespace(forecast_id=r["shadow_id"], artifact_version="research:nba8-1:"+art["sha"],
-                               forecast_at=at,projection_mean=r["projection_mean"],p_over=r["p_over"],
-                               p_under=r["p_under"],p_push=r["p_push"])
-        key = (event,pid,stat)
+        base = SimpleNamespace(
+            forecast_id=r["shadow_id"],
+            artifact_version="research:nba8-1:" + art["sha"],
+            forecast_at=at,
+            stored_control_at=r.get("stored_control_at", at),
+            projection_mean=r["projection_mean"],
+            p_over=r["p_over"],
+            p_under=r["p_under"],
+            p_push=r["p_push"],
+        )
+        key = (event, pid, stat)
         if key not in cache:
             try:
-                ctx = _context(parent,u,r["event_start"],event)
+                ctx = _context(parent, u, r["event_start"], event)
                 src = json.loads(r["factors_json"])
-                cache[key] = joint(stat,src,ctx,art,parent.art["params"])
+                cache[key] = joint(stat, src, ctx, art, parent.art["params"])
             except (ValueError, KeyError, ArithmeticError, TypeError) as e:
                 recorder.c["errors"] += 1
-                cache[key] = _skip("component_error:"+type(e).__name__)
-        pending.setdefault(stat, []).append((rid,o,u,r["event_start"],cache[key],base,meta))
+                cache[key] = _skip("component_error:" + type(e).__name__)
+        pending.setdefault(stat, []).append((rid, o, u, r["event_start"], cache[key], base, meta))
     for mk, items in pending.items():
-        recorder._write(mk,items)
+        recorder._write(mk, items)
 
 
-def run(parent, up, *, path=None, budget=MAX_SECONDS):
+def run(parent, up, *, path=None, budget=MAX_SECONDS, rechecked=None):
     """Caller isolates failures. No second copy of the NBA box history."""
     if (not Recorder.enabled() or not parent or not parent.art or not parent.con
             or not capabilities.nba_stats8_shadow_on()):
@@ -182,7 +294,7 @@ def run(parent, up, *, path=None, budget=MAX_SECONDS):
                         art={"sha":_version(art,parent.art)}, log=parent.log)
     try:
         if recorder.con is not None:
-            _capture(parent,recorder,up,art,start+budget)
+            _capture(parent,recorder,up,art,start+budget,rechecked)
     finally:
         recorder.seconds += time.monotonic()-start
         report = recorder.close()

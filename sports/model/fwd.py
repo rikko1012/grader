@@ -359,6 +359,37 @@ def league_stamps():
         return {}
 
 
+def _workload_counts(result):
+    """Compact stage times and comparison counters. No player-level data in public health."""
+    keep = {}
+
+    def numbers(data, keys):
+        if not isinstance(data, dict):
+            return {}
+        return {k: data[k] for k in keys if type(data.get(k)) in (int, float) and 0 <= data[k] < 1e9}
+
+    for field, names in (
+        (
+            "phase_seconds",
+            "slate books preparation features distribution target market_fit storage commits recorders additional",
+        ),
+        ("shadow_nba8", "written offers_in_population already_recorded seconds"),
+        (
+            "shadow_n8r1",
+            "written controls mismatched unchanged errors future_input skipped_limit cap_skipped "
+            "rechecks recheck_deferred recomputed stale_control invalid_control inconsistent_control missing_control seconds",
+        ),
+    ):
+        data = numbers(result.get(field), names.split())
+        if data:
+            keep[field] = data
+    for key in ("written", "unchanged"):
+        data = numbers(result.get(key), ("sm-1", "mi-1", "mc-1"))
+        if data:
+            keep[key] = data
+    return keep
+
+
 def _stamp_league(lg, result, refresh, now_iso, ran_s=None):
     """Record one finished league (never raises: a failed stamp must not fail the forecast). ran_s (fwd-speed-1212):
     the league's forecast time, so ops shows where a slow run spent it."""
@@ -367,6 +398,10 @@ def _stamp_league(lg, result, refresh, now_iso, ran_s=None):
         d = league_stamps()
         cur = dict(d.get(lg) or {})
         cur["attempted_at"] = now_iso
+        cur.pop("workload", None)
+        counters = _workload_counts(result or {})
+        if counters:
+            cur["workload"] = counters
         cur["refresh"] = (refresh or {}).get("state")
         if ran_s is not None:
             cur["ran_s"] = round(float(ran_s), 1)
