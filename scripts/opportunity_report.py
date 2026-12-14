@@ -272,6 +272,9 @@ def evaluate(pages, *, now=None):
     output = []
     for k,v in sorted(groups.items()):
         summary = line_group(k,v) if line_only else summarize(k,v,first["basis"])
+        if first["basis"] == "production":
+            from scripts.probability_report import paired
+            summary["verified_probability_comparisons"] = paired(v)
         summary.update(outcome_timing=_timing_groups(v), pending_checks=dict(waiting[k]))
         output.append(summary)
     return dict(sport=first["sport"], basis=first["basis"], status=first["status"], total=len(ordered),

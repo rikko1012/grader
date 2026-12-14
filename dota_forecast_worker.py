@@ -771,7 +771,7 @@ def _withdraw(st, fcon, s, reason):
 
 def _opponent_record(doc, fixture):
     # Keep a narrow worker-only observation. Do not alter the frozen receipt.
-    row = {k: doc.get(k) for k in ('id', 'identity', 'dltv', 'p_over', 'p_under',
+    row = {k: doc.get(k) for k in ('id', 'identity', 'dltv', 'p_over', 'p_under', 'p_push',
            'offered_sides', 'side_chance', 'made_at', 'start_utc', 'projection', 'provenance')}
     row['lineup'] = [[p.get('player_id'), p.get('team_id')] for p in fixture['players']]
     row['verified_start'] = fixture.get('series_started_at')

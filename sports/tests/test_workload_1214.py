@@ -188,3 +188,15 @@ def test_workload_retry_refuses_fake_clock_or_old_receipt(tmp_path,clock,age):
 def test_same_day_import_does_not_backdate_a_box_score():
     f, rows = data("cbb")
     assert workload.candidate(f, [dict(r,imported_at=op.iso(BASE+1)) for r in rows])["candidate"] is None
+
+@pytest.mark.parametrize("sport", list(STATS))
+def test_raw_private_probability_uses_full_pmf_on_each_sport(sport):
+    f, rows = data(sport)
+    f.update(pmf=[1/81]*81, outcome_probs=dict(over=71/81,under=10/81,push=0))
+    row = workload.prediction(f,rows,3)
+    assert row["tail_method"]=="pmf_workload" and "tail_missing" not in row
+    assert 0 < row["raw_candidate_over"] < 1 and row["raw_candidate_push"] == 0
+    assert row["raw_baseline_over"] == pytest.approx(71/81)
+    f["outcome_probs"].update(over=.4,under=.6)
+    bad = workload.prediction(f,rows,3)
+    assert bad["candidate"] == row["candidate"] and bad["tail_missing"] == "baseline_pmf_mismatch"

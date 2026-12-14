@@ -9,8 +9,9 @@ from pathlib import Path
 import time
 
 from forecast_feedback import opportunity as op
+from forecast_feedback import tail_probability as tail
 
-VERSION = op.version("lol-role-pressure-1", __file__, op.__file__)
+VERSION = op.version("lol-role-pressure-1", __file__, op.__file__, tail.__file__)
 PERIOD = {"1": "map1", "12": "maps1_2", "123": "maps1_3"}
 TARGETS = {"kills", "assists", "deaths", "kills_assists"}
 
@@ -72,7 +73,7 @@ def _events(history, sid, tid, day, key):
     return sum(y*w for _, y, w in sample) / sum(w for _, _, w in sample), sample
 
 
-def candidate(f, history, made):
+def candidate(f, history, made, *, distribution=None):
     stat, scope = f["stat"], str(f["scope"])
     event, own, opp, pid = f["sid"], f["tid"], f["opp_tid"], f["pid"]
     role = f.get("role")
@@ -130,6 +131,8 @@ def candidate(f, history, made):
     games = float(len(scope))
     if scope == "123" and f["best_of"] == 3:
         games = 2 + 2 * won * (1-won)
+    if distribution is not None:
+        distribution.update(counts=[r[1] for r in rows], games=games, scope=scope, bo=f["best_of"])
     value = .5 * (volume + pressure) * participation * games
     return op.estimate(value, role=str(role), role_games=len(rows), champions=len(champions),
                        opportunities=key, team=round(volume, 4), opponent=round(pressure, 4),
@@ -161,11 +164,14 @@ def prediction(f, history, made, checked):
     unit = f"{platform}|{f['market_key']}|{float(f['line'])}"
     ref = (unit, str(f["sid"]), str(f["pid"]), stat, "maps_" + "_".join(scope))
     revision = op.digest([f["quote_event_id"], f["quote_observed_at"], f["line"], f["sides"]])
-    return op.prediction(sport="lol", stat=stat, platform=platform, event=f["sid"], player=f["pid"],
+    params = {}
+    row = op.prediction(sport="lol", stat=stat, platform=platform, event=f["sid"], player=f["pid"],
                          period=PERIOD[scope], line=f["line"], offer=f["market_key"], revision=revision,
                          base=f["lambda"], model=version, variant=VERSION, start=f["series_start"],
-                         known=made, baseline_at=made, ref=ref, result=candidate(f, history, made),
+                         known=made, baseline_at=made, ref=ref, result=candidate(f, history, made, distribution=params),
                          quote=(f["odds_type"], ("over", "under"), checked))
+    return tail.attach(row, tail.triple(f), "role_map_mixture",
+                       lambda: tail.league(target=row["candidate"], line=row["line"], **params))
 
 
 def observe(con, history, saved, *, clock=time.time, budget=.28):

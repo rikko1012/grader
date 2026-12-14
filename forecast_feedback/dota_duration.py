@@ -9,8 +9,9 @@ import dota_opponent_review as native
 import dota_projection as engine
 from dota_projection_candidate import stat_key
 from forecast_feedback import opportunity as op
+from forecast_feedback import tail_probability as tail
 
-VERSION = op.version("dota-duration-role-1", __file__, engine.__file__, op.__file__)
+VERSION = op.version("dota-duration-role-1", __file__, engine.__file__, op.__file__, tail.__file__)
 
 
 def _index(maps, docs, as_of):
@@ -82,7 +83,7 @@ def _weighted(rows, func):
     return sum(r["w"]*func(r) for r in rows) / sum(r["w"] for r in rows)
 
 
-def candidate(doc, players, teams, stat):
+def candidate(doc, players, teams, stat, *, distribution=None):
     opp = native._opponent(doc)
     d, roles = doc["dltv"], doc["roles"]
     pid, club, event = map(str, (d["player_id"], d["team_id"], d["series_id"]))
@@ -121,6 +122,8 @@ def candidate(doc, players, teams, stat):
         w *= .7 if str(p["team_id"]) != club else 1
         same = bool(patch and g.get("patch") == patch)
         w *= 1.25 if same else 1.
+        if distribution is not None:
+            distribution.append((g["series_id"], g["number"], p["team_id"], sum(p[k] for k in cols), w))
         examples.append(dict(map=g["map_id"], n=n, share=sum(p[k] for k in cols)/n, w=w*n,
                              same_patch=same, hero=p.get("hero_id"), lane=_lane(g, p, cutoff)))
     if len(examples) < 5:
@@ -179,13 +182,16 @@ def prediction(doc, players, teams):
     if not 0 <= op.ts(made) - op.ts(prov["offer"]["listed_at"]) <= 1800:
         return None
     start = min((doc["start_utc"], d["series_start"], doc.get("verified_start") or doc["start_utc"]), key=op.ts)
-    result = candidate(doc, players, teams, market)
-    return op.prediction(sport="dota", event=d["series_id"], player=d["player_id"], period="maps1_2",
+    series = []
+    result = candidate(doc, players, teams, market, distribution=series)
+    row = op.prediction(sport="dota", event=d["series_id"], player=d["player_id"], period="maps1_2",
                          stat=market, platform=i["platform"], offer=i["offer_id"], revision=i["revision"],
                          line=i["line"], base=doc["projection"], model=f'{i["model_version"]}@{i["artifact_id"]}',
                          variant=VERSION, baseline_at=made, known=made, start=start, ref=doc["id"],
                          locator=[doc["id"], native._opponent(doc)], result=result,
                          quote=("standard", doc["offered_sides"], prov["offer"]["listed_at"]))
+    return tail.attach(row, tail.triple(doc), "paired_two_maps",
+                       lambda: tail.dota(series, row["candidate"], row["line"]))
 
 
 def observe(folder, con, maps, docs, *, clock=time.time, budget=.85):

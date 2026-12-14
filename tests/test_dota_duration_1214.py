@@ -86,3 +86,16 @@ def test_worker_ingest_corrected_series(tmp_path):
         assert d.observe(tmp_path, con, games+series,[],clock=lambda:T+14000)["corrected"] == 1
         with closing(op.reader(tmp_path)) as src:
             assert src.execute("SELECT actual FROM results ORDER BY id").fetchall() == [(19,), (20,)]
+
+def test_complete_series_for_dota_probability_and_duplicate_guard():
+    doc,ps = fixture()
+    doc.update(p_over=.6, p_under=.4, p_push=0)
+    maps = [game(ps,j) for j in range(6)]
+    assert build(doc,maps)["tail_missing"]=="few_complete_series"
+    second = [dict(g, number=2, map_id=g["map_id"]+"b", started_at=op.iso(op.ts(g["started_at"])+5000),
+                   ended_at=op.iso(op.ts(g["ended_at"])+5000), observed_at=op.iso(op.ts(g["observed_at"])+5000))
+              for g in maps]
+    row = build(doc,maps+second)
+    assert 0<row["raw_candidate_over"]<1 and row["raw_candidate_push"]==0
+    assert row["tail_method"]=="paired_two_maps" and row["raw_baseline_over"]==.6
+    assert build(doc,maps+second+[second[0]])["tail_missing"]=="few_complete_series"

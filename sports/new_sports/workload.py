@@ -9,11 +9,11 @@ from math import fsum
 from pathlib import Path
 import time
 
-from forecast_feedback import opportunity as trial, single_offer
+from forecast_feedback import opportunity as trial, single_offer, tail_probability as tail
 from . import forecast, settle, store
 from .opponent_trials import reference
 
-VERSION = trial.version("workload-1", __file__, trial.__file__)
+VERSION = trial.version("workload-1", __file__, trial.__file__, tail.__file__)
 
 
 def _avg(rows, value, weight=lambda r: 1):
@@ -291,7 +291,8 @@ def prediction(f, rows, title, *, single=False):
         quote=None if single else (q["variant"], q["sides"], f["quote_known_at"]))
     if single:
         return single_offer.tag(row, q, f["quote_known_at"], forecast.QUOTE_FRESH_S)
-    return row
+    return tail.attach(row, tail.triple(f.get("outcome_probs") or {}, ""), "pmf_workload",
+                       lambda: tail.count_shift(f, row["candidate"]))
 
 
 def resolution(f, receipt):

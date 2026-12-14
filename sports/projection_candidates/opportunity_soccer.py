@@ -49,7 +49,7 @@ def _paired(stats, minutes, before, event):
     return sorted(out, reverse=True)[:20]
 
 
-def project(f, facts, match, catalog, load, before):
+def project(f, facts, match, catalog, load, before, *, distribution=None):
     """Conditional on playing. DNPs aren't appearances with zero production.
 
     Short/long windows are minute regimes, never claimed historical lineups.
@@ -88,6 +88,9 @@ def project(f, facts, match, catalog, load, before):
         # One extra half-weight per prior direct matchup, diluted by six games.
         adjusted = (540 * recent + .5 * sum(x[2] for x in rematches)) / (
             540 + .5 * sum(x[3] for x in rematches))
+    if distribution is not None:
+        regimes = same + [(typical, .5)] if status else [(x[3], w) for x, w in zip(rows, weights)]
+        distribution.update(observations=rows, minutes_weights=regimes)
     return op.estimate(adjusted * expected, expected_minutes=round(expected, 3),
                        lineup=status or "unconfirmed", rate90=round(recent * 90, 4),
                        adjusted90=round(adjusted * 90, 4), appearances=len(rows),

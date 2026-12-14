@@ -133,9 +133,18 @@ def test_offer_join():
 
 
 @pytest.mark.parametrize("sport", ["soccer", "tennis"])
-def test_native_store(tmp_path, monkeypatch, sport):
+@pytest.mark.parametrize("new_protocol", [False, True])
+def test_native_store(tmp_path, monkeypatch, sport, new_protocol):
+    if new_protocol:
+        import sys
+        module = sys.modules[__name__]
+        for key in ("NOW", "START", "LATER"):
+            monkeypatch.setattr(module, key, op.iso(op.ts(getattr(module, key))+86400))
+        monkeypatch.setattr(module, "AT", op.ts(NOW))
     monkeypatch.setenv("SCOUT_EXPANSION_DATA_DIR", str(tmp_path))
     o, f, facts, game = example(sport)
+    if new_protocol:
+        f.update(p_over=.58, p_under=.42, p_push=0)
     original = deepcopy(f)
     root = tmp_path / sport
     path = isolated_database(tmp_path, game["competition"])
@@ -163,6 +172,14 @@ def test_native_store(tmp_path, monkeypatch, sport):
     with closing(op.reader(root)) as trial:
         record = op.verified(*trial.execute("SELECT body,receipt FROM pairs").fetchone())["forecasts"][0]
     assert record["baseline"] == f["projection"] and record["candidate"] > 0
+    if new_protocol:
+        assert record["raw_baseline_over"] == .58 and 0 < record["raw_candidate_over"] < 1
+        assert record["raw_candidate_push"] == 0
+        assert record["tail_method"] == ("minutes_mixture" if sport=="soccer" else "match_simulation")
+        if sport == "tennis":
+            assert (record["raw_candidate_over"] * court.DRAWS).is_integer()
+    else:
+        assert "tail_protocol" not in record
     assert f == original
     with closing(sqlite3.connect(root/"forecasts.db")) as db, db:
         db.executescript("CREATE TABLE forecasts(id TEXT PRIMARY KEY,payload); CREATE TABLE reviews(forecast_id,payload);")

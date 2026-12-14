@@ -156,7 +156,7 @@ def simulate(f, match, catalog, load, cutoff):
                 surface=surface, fmt=rules.best_of, seed=seed)
 
 
-def projection(f, sim):
+def projection(f, sim, *, distribution=None):
     if "missing" in sim:
         return sim
     selected = sim["people"].index(f["identity"]["player_id"])
@@ -176,6 +176,8 @@ def projection(f, sim):
         # multiply those rates by workload that can include tiebreak aces.
         return op.skip("no_point_exposure_" + key)
     y = sim["samples"][key][:, selected]
+    if distribution is not None:
+        distribution["ys"] = y
     return op.estimate(float(y.mean()), sampling_se=round(float(y.std())/math.sqrt(DRAWS), 5),
                        basis=level, surface=sim["surface"], best_of=sim["fmt"], draws=DRAWS,
                        own_serve=round(sim["rates"][selected].serve_point_win, 5),

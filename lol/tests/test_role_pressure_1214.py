@@ -76,3 +76,18 @@ def test_native_ingest_and_revisions(tmp_path):
         with closing(op.reader(tmp_path)) as src:
             assert [r[0] for r in src.execute("SELECT status FROM results ORDER BY id")] == [
                 "played","pending","played","void"]
+
+@pytest.mark.parametrize("stat", ["kills", "assists", "kills_assists", "deaths"])
+def test_lol_private_probabilities_use_same_player_and_bo3(stat):
+    f, h = fixture(stat)
+    f.update(scope="123", line=8, p_over=.6, p_under=.2, p_push=.2)
+    from forecast_feedback import tail_probability as tail
+    row = rp.prediction(f, h, AT, AT)
+    assert row["raw_baseline_over"] == pytest.approx(.75)
+    assert row["raw_baseline_push"] == .2 and 0 < row["raw_candidate_push"] < 1
+    assert row["evidence"]["games"] == 2.5 and row["tail_method"] == "role_map_mixture"
+    params = {}
+    rp.candidate(f,h,AT,distribution=params)
+    p,u,tie = tail.league(**params,target=row["candidate"],line=8)
+    assert row["raw_candidate_over"] == pytest.approx(p/(p+u))
+    assert row["raw_candidate_push"] == pytest.approx(tie)

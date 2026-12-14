@@ -13,8 +13,9 @@ from functools import lru_cache
 from pathlib import Path
 
 from . import opportunity as op
+from . import tail_probability as tail
 
-VERSION = op.version("cs2-mr12-veto-1", __file__, op.__file__)
+VERSION = op.version("cs2-mr12-veto-1", __file__, op.__file__, tail.__file__)
 
 
 def _stage(p, n):
@@ -159,6 +160,21 @@ def candidate(gi, pv, made, baseline):
     return op.estimate(baseline * (rounds/(2*er)) * (1+kpr) * (1+hs_shift), **info)
 
 
+def _chance(g, row):
+    dist, target = g["dist"], row["candidate"]
+    if g["prop"] == "kills" and dist.get("kind") == "normal":
+        scale = dist["sd"] * math.sqrt(max(1, target) / max(1, row["baseline"]))
+        return tail.normal(target, scale, row["line"])
+    if g["prop"] == "hs" and dist.get("kind") == "hs_bb" and str(dist["scope"]) == "12":
+        import perf
+        evidence = row["evidence"]
+        kills = (dist["lam_kills"] * evidence["expected_rounds"] / evidence["reference_rounds"]
+                 * (1 + evidence["kpr_effect"]))
+        if 0 <= target <= kills and kills > 0:
+            return perf.hs_probs(kills, "12", target / kills, row["line"], c=dist["c"])
+    raise tail.Missing("unsupported_control_distribution")
+
+
 def prediction(res, verdict, model, at, event):
     if not op.on("cs2") or verdict.get("state") != "GRADE" or not str(event).startswith("hltv:"):
         return None
@@ -183,12 +199,14 @@ def prediction(res, verdict, model, at, event):
     pv = (res.get("odds") or {}).get("provenance") or {}
     revision = op.digest([b["market_id"], g["line"], b["start"],
                           {k: v for k, v in q.items() if k != "anchors"}])
-    return op.prediction(sport="cs2", stat=g["prop"], platform=b["book"], event=event,
+    row = op.prediction(sport="cs2", stat=g["prop"], platform=b["book"], event=event,
                          player=pid, period="maps12", line=g["line"], offer=b["market_id"],
                          revision=revision, base=g["lambda_final"], model=model, variant=VERSION,
                          start=op.iso(min(start, listed)), known=at, baseline_at=at,
                          ref=locator, locator=locator, result=candidate(gi, pv, made, g["lambda_final"]),
                          quote=(g["line_type"], ("over", "under"), q["board_at"]))
+    method = "rounds_normal" if g["prop"] == "kills" else "role_beta_binomial"
+    return tail.attach(row, tail.triple(g.get("probs_raw") or {}, ""), method, lambda: _chance(g, row))
 
 
 def collect(queue, res, verdict, model):

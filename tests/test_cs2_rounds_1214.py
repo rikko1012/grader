@@ -3,7 +3,7 @@ import json
 import sqlite3
 from contextlib import closing
 import pytest
-from forecast_feedback import cs2_rounds as m, opportunity as op
+from forecast_feedback import cs2_rounds as m
 
 T = "2026-12-17T05:00:00Z"
 LOCK = "2026-12-17T06:00:00Z"
@@ -99,3 +99,24 @@ def test_exact_native_hltv_resolution(tmp_path):
             assert m._resolve(db, locator) is None
         db.execute("UPDATE picks SET result=?,actual_maps=?", (json.dumps({"schedule": schedule}), '["Nuke"]'))
         assert m._resolve(db, locator) is None
+
+def test_private_cap_and_real_headshot_distribution(monkeypatch):
+    r = sample()
+    r["grade"].update(probs_raw=dict(over=.94, under=.06, push=0), dist=dict(kind="normal", sd=1))
+    pristine = copy.deepcopy(r)
+    row = p(r)
+    assert r == pristine
+    assert row["raw_baseline_over"] == .78
+    assert row["uncapped_baseline_over"] == .94
+    assert row["raw_candidate_over"] == .78
+    assert row["uncapped_candidate_over"] > .9 and row["raw_candidate_push"] == 0
+    hs = sample("hs")
+    hs["grader_inputs"]["line"] = 12
+    hs["grade"].update(line=12, lambda_final=12.4, probs_raw=dict(over=.45, under=.45, push=.1),
+                       dist=dict(kind="hs_bb", scope="12", lam_kills=31, c=1.1))
+    row = p(hs)
+    assert row["raw_baseline_over"] == .5
+    assert 0 < row["raw_candidate_push"] < 1 and 0 < row["raw_candidate_over"] < 1
+    assert "uncapped_candidate_over" not in row
+    monkeypatch.setenv("SCOUT_OPPORTUNITY_PROBABILITIES", "0")
+    assert "tail_method" not in p(hs) and p(hs)["candidate"] == row["candidate"]

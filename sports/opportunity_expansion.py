@@ -10,6 +10,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from forecast_feedback import opportunity as op, single_offer
+from forecast_feedback import tail_probability as tail
 from . import expansion_board as boards, expansion_forecasts as forecasts
 from . import expansion_history as history, expansion_research as research
 from .expansion import COMPETITIONS
@@ -20,7 +21,7 @@ def version(sport):
     engine = opportunity_soccer if sport == "soccer" else opportunity_tennis
     extra = [] if sport == "soccer" else [Path(engine.__file__).with_name("tennis.py"),
                                            Path(__file__).with_name("expansion_formats.py")]
-    return op.version(sport + "-exposure-1", __file__, op.__file__, engine.__file__, *extra)
+    return op.version(sport + "-exposure-1", __file__, op.__file__, engine.__file__, tail.__file__, *extra)
 
 
 def _read(path, size, fallback):
@@ -131,14 +132,24 @@ def _outputs(root, sport, doc, now, deadline, counts, *, single=False):
                 signature = history._file_signature(path)
                 catalog = _read(path.parent / "matches.json", 5_000_000, {})
                 active = comp
+            dist = {}
             if sport == "soccer":
-                result = opportunity_soccer.project(f, facts, game, catalog, history_loader, now)
+                result = opportunity_soccer.project(f, facts, game, catalog, history_loader, now,
+                                                    distribution=dist)
             else:
                 event = (comp, game["event_id"])
                 if event not in simulations:
                     simulations[event] = opportunity_tennis.simulate(f, game, catalog, history_loader, now)
-                result = opportunity_tennis.projection(f, simulations[event])
-            rows.append(_row(sport, o, f, game, version_id, now, result, single=single))
+                result = opportunity_tennis.projection(f, simulations[event], distribution=dist)
+            pair = _row(sport, o, f, game, version_id, now, result, single=single)
+            if not single:
+                if sport == "tennis":
+                    tail.attach(pair, tail.triple(f), "match_simulation",
+                                lambda: tail.from_counts(Counter(float(x) for x in dist["ys"]), pair["line"]))
+                else:
+                    tail.attach(pair, tail.triple(f), "minutes_mixture",
+                                lambda: tail.soccer(target=pair["candidate"], line=pair["line"], **dist))
+            rows.append(pair)
         except TimeoutError:
             break
         except (ValueError, TypeError, KeyError, RuntimeError, OSError, sqlite3.Error) as exc:
