@@ -46,7 +46,7 @@ off, read when the Scheduler is built):
     13 sampled ticks - 1 plain-budget block and 12 behind a waiting model-forward (850 MB) - and ran 92-148 s apart
     instead of every 45 s, which cut PrizePicks soccer keep-alive capacity 4 -> 2 -> 1 at level 2
     (cs2_scout_ops/logs/r9_1204/R9_FINDINGS.md section 1B);
-  * with the lane ON, a job whose spec says lane=True (soccer and eligible expansion quote jobs, one at a time; tennis stays on the normal path) is
+  * with the lane ON, a job whose spec says lane=True (soccer and eligible expansion / tennis quote jobs, one at a time) is
     admitted on its own path: when due it starts iff no other lane child runs, no running job holds one of its locks and
     the scheduler is not stopping (stop_ev, or the service draining for a restart). The child budget, the exclusive hold /
     drain, held / _may_pass and yields do not apply to it;
@@ -780,7 +780,7 @@ def default_jobs():
             # tennis 429 on the shared PrizePicks IP halves soccer's level.
             **({"fail_wait_max_s": 120} if sport == "soccer" else {}),
             # r9-1204: the collector lane (SPORTS_COLLECTOR_LANE, default on since sched-1204; "0" = off) admits soccer-quotes outside the
-            # child budget / exclusive hold; tennis-quotes stays on the normal path (start delays 0.1-0.2 s live)
+            # child budget / exclusive hold. Decide if tennis can share this slot after overrides below.
             **({"lane": True} if sport == "soccer" else {}),
             locks=(f"{sport}-quotes",))
         # Independent, bounded history stores (measured <60 MB including member
@@ -921,9 +921,18 @@ def default_jobs():
         for reader in ("new-sports-quotes", "new-sports-underdog"):
             if reader in J and 0 < J[reader]["cap_mb"] <= min(144, soccer["cap_mb"]):
                 J[reader]["lane"] = True
+        # 2026-12-14: the busy multi-sport table delayed tennis by 211 s
+        # past its next start. Completions were 397 s apart (quotes expire at
+        # 300 s). Share the existing serial slot only on this combined service.
+        # The same cap, timeout, lock, provider cooldown and failure backoff
+        # apply. History/learning never run in this slot. Independent rollback.
+        combined = any(J.get(n, {}).get("lane") for n in ("new-sports-quotes", "new-sports-underdog"))
+        tennis = J.get("tennis-quotes", {})
+        if (combined and os.getenv("SCOUT_TENNIS_QUOTE_LANE", "1") != "0"
+                and 0 < tennis.get("cap_mb", 0) <= min(144, soccer["cap_mb"])):
+            tennis["lane"] = True
         # Snapshots still run in budget, independently of the network readers.
-        if "new-sports-member" in J and any(J.get(n, {}).get("lane") for n in
-                                           ("new-sports-quotes", "new-sports-underdog")):
+        if "new-sports-member" in J and combined:
             J["new-sports-member"]["starve_after_s"] = 30
     return J
 

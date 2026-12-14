@@ -316,10 +316,13 @@ def test_quote_readers_stay_inside_the_existing_collector_slot(monkeypatch):
             monkeypatch.delenv(k, raising=False)
     monkeypatch.setenv("SPORTS_MEMORY_MB", "2048")
     monkeypatch.setenv("SCOUT_NEW_SPORTS_QUOTE_LANE", "1")
+    monkeypatch.setenv("SCOUT_TENNIS_QUOTE_LANE", "1")
     jobs = scheduler.default_jobs()
     readers = ("new-sports-quotes", "new-sports-underdog")
     assert all(jobs[n].get("lane") and jobs[n]["cap_mb"] <= jobs["soccer-quotes"]["cap_mb"] for n in readers)
-    assert all(not jobs[n].get("lane") for n in ("new-sports-shadow", "new-sports-member", "tennis-quotes"))
+    assert jobs["tennis-quotes"].get("lane") and jobs["tennis-quotes"]["cap_mb"] <= 144
+    assert all(not jobs[n].get("lane") for n in ("new-sports-shadow", "new-sports-member",
+                                                "tennis-history", "tennis-learning"))
     assert jobs["new-sports-member"]["starve_after_s"] == 30
     monkeypatch.setenv("SPORTS_JOB_NEW_SPORTS_UNDERDOG_CAP_MB", "180")
     assert not scheduler.default_jobs()[readers[1]].get("lane")
