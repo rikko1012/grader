@@ -97,6 +97,8 @@ def report(con):
         status = con.execute("SELECT value FROM worker_info WHERE id=1").fetchone()
         if status:
             worker = json.loads(status[0])
+            age = int(time.time() - worker["observed"])
+            worker.update(age_seconds=age, stale=age < 0 or age > 1200)
     return 200, dict(
         sport="nfl",
         roster_protocol=td.roles.PROTOCOL,

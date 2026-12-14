@@ -1157,7 +1157,8 @@ def main(argv=None):
             if 68 - (time.monotonic() - started) >= 2.5:
                 try:
                     from ..model import td_split
-                    output = td_split.run(a.root or _default_root())
+                    spare = 68 - (time.monotonic() - started)
+                    output = td_split.run(a.root or _default_root(), seconds=max(0.1,min(3.4,spare-0.9)))
                     if output:
                         print(json.dumps({"td_split":output},sort_keys=True))
                 except Exception as exc:
