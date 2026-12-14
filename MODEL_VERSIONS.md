@@ -703,6 +703,10 @@ or frozen constant changes on any member path; `use_predicted_maps` stays False;
 - **Rollback:** revert the branch's commit (no flag needed: nothing reads vm-2 or the display block for a grade).
   Tests: tests/test_vm2_map_chances.py.
 
+## Forward review option (2026-12-14)
+
+[Prospective review](gradecore/FORWARD_REVIEW.md) adds a second path to review alongside the original gp-2 rule below. A historical win is optional on this path. The live model, grades, units and sport-specific release controls stay unchanged.
+
 ## Shared grading core gp-2 (gradecore) — the out-of-sample rule for any new grading model (2026-11-04; shadow only, no model change)
 
 A shared-core candidate (`gradecore/evaluation.py evaluate`, `gradecore/release.py readiness`) may replace live grades in any
