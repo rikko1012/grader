@@ -119,6 +119,12 @@ def blank(o, f, at):
 
 
 def validate(o, f, z, at, published, fact):
+    # Only genuinely new base forecasts may enter PG-04F.
+    return paired_input(o, f, z, at, published, fact, OPEN)
+
+
+def paired_input(o, f, z, at, published, fact, control_after):
+    """Shared identity, freshness and payout evidence checks for separate shadow trials."""
     from .expansion_offers import finish
     from .tennis_schedule import conflict
 
@@ -151,7 +157,7 @@ def validate(o, f, z, at, published, fact):
     if not all(isinstance(z.get(k), str) and z[k].strip() for k in ("forecast_id", "event", "player", "competition")):
         return "unresolved_identity"
     made = epoch(f["made_at"])
-    if made < OPEN:
+    if made < control_after:
         return "pre_registration"
     if not made <= published <= at or at - published > 600:
         return "stale_publication"
