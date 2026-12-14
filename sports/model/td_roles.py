@@ -12,6 +12,7 @@ import time
 import zlib
 
 from forecast_feedback import opportunity as op
+from . import slate_scope
 from .. import listed_research as research, listed_stats
 
 REGISTERED = "2026-12-14T20:55:36Z"
@@ -20,7 +21,12 @@ PATH = Path(__file__).resolve().parents[2] / "gradecore" / "NFL_TD_ROSTER_1214.j
 ROLES = ("RB", "FB", "WR", "TE", "QB")
 TTL = 12 * 3600
 MODEL = op.version(
-    "ntd-roster-1", __file__, Path(__file__).with_name("td_split.py"), listed_stats.__file__, research.__file__
+    "ntd-roster-1",
+    __file__,
+    Path(__file__).with_name("td_split.py"),
+    listed_stats.__file__,
+    research.__file__,
+    slate_scope.__file__,
 )
 
 
@@ -83,10 +89,18 @@ def _team(name, blob, at=None):
     return research.team("nfl", club), players, op.ts(data["timestamp"]) if data.get("timestamp") else None
 
 
-def read(path, at, deadline):
+def read(path, at, deadline, report=None):
     """Only the normal, timestamped roster cache. Never fetch on a member request."""
-    if not path.is_file() or deadline <= time.monotonic():
+
+    def unavailable(reason):
+        if report is not None:
+            report["roster_state"] = reason
         return {}
+
+    if not path.is_file():
+        return unavailable("absent")
+    if deadline <= time.monotonic():
+        return unavailable("budget")
     seen = set()
     clubs = set()
     found = {}
@@ -106,10 +120,10 @@ def read(path, at, deadline):
                     or time.monotonic() >= deadline
                     or len(clubs) >= 32
                 ):
-                    return {}
+                    return unavailable("budget" if time.monotonic() >= deadline else "count_or_clock")
                 team, rows, issued = _team(name, raw, at)
                 if team in clubs:
-                    return {}
+                    return unavailable("duplicate_club")
                 clubs.add(team)
                 for pid, pos in rows:
                     if pid in seen:
@@ -117,7 +131,13 @@ def read(path, at, deadline):
                     elif pos:
                         found[pid] = (team, pos, stamp, min(issued, stamp) if issued is not None else stamp)
                     seen.add(pid)
-        return found if time.monotonic() < deadline else {}
+        if time.monotonic() >= deadline:
+            return unavailable("budget")
+        if not clubs:
+            return unavailable("no_fresh_clubs")
+        if report is not None:
+            report["roster_clubs"] = len(clubs)
+        return found
     except (
         ValueError,
         TypeError,
@@ -127,8 +147,8 @@ def read(path, at, deadline):
         sqlite3.DatabaseError,
         zlib.error,
         OSError,
-    ):
-        return {}
+    ) as exc:
+        return unavailable(type(exc).__name__)
 
 
 def prepare(history, found):

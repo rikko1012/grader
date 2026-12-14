@@ -116,9 +116,7 @@ def test_one_sided_identity_and_trade():
     r = source()
     e = selection(r)
     assert e["sides"] == ["over"] and e["prices"] == {"over": 1.41, "under": None}
-    assert (
-        td.quote((r, "85", {}, NOW, NOW), {PLAYER: "DAL"}, {(r[1], frozenset(("KC", "BUF"))): {EID}}) is None
-    )
+    assert td.quote((r, "85", {}, NOW, NOW), {PLAYER: "DAL"}, {(r[1], frozenset(("KC", "BUF"))): {EID}}) is None
     assert (
         td.quote(
             (r, "85", {}, NOW, NOW), {PLAYER: "KC"}, {(r[1], frozenset(("KC", "BUF"))): {EID, "nfl:espn:2"}}
@@ -190,9 +188,10 @@ def test_corrected_splits_and_unresolved_results(tmp_path, monkeypatch):
         assert visit(0) == 1 and visit(1) == 0
         whole["players"][0][4]["full_game"] = [5, 0, 2, 0]
         assert visit(2) == 1
-        assert [
-            json.loads(r[0])["actual"] for r in db.execute("SELECT result FROM outcomes ORDER BY seq")
-        ] == [2, 0]
+        assert [json.loads(r[0])["actual"] for r in db.execute("SELECT result FROM outcomes ORDER BY seq")] == [
+            2,
+            0,
+        ]
         assert db.execute("SELECT checksum FROM td").fetchone()[0] == check
 
 
@@ -332,6 +331,9 @@ def test_canonical_mapping_and_time(tmp_path):
         store.put_many(db, records)
     with closing(store.connect(path, read_only=True)) as db:
         clubs, events = td.current(db, NOW)
+    with closing(store.connect(path, read_only=True)) as db:
+        assert td.current(db, NOW, [85, "85"]) == (clubs, events)
+        assert not td.current(db, NOW, ["256"])[0]
     assert clubs[PLAYER] == "KC" and td.quote((source(), "85", {}, NOW, NOW), clubs, events)["event"] == EID
 
 
@@ -460,3 +462,58 @@ def test_study_validates_all_pregame_evidence_and_leaves_member_store_read_only(
     assert first["counts"]["saved"] == 1
     assert td.run(root)["counts"]["duplicate"] == 1
     assert digests() == original
+    assert first["members"] == 1 and first["canonical_events"] == 1
+    assert first["stage_ms"]["membership"] >= 0
+    from sports.model import td_report
+
+    def interrupted(*args, **kwargs):
+        args[-1]("membership")
+        raise sqlite3.OperationalError("sensitive fixture must never leave the process")
+
+    monkeypatch.setattr(td, "current", interrupted)
+    second = td.run(root)
+    assert second["status"] == "error" and second["failed_stage"] == "membership"
+    with closing(
+        sqlite3.connect((root / td.FOLDER / td.FILE).resolve().as_uri() + "?mode=ro", uri=True)
+    ) as con:
+        doc = td_report.report(con)[1]
+        assert doc["worker"]["error"] == "OperationalError" and doc["rows"] == 1
+        assert "sensitive" not in json.dumps(doc) and not doc["worker"]["stale"]
+        monkeypatch.setattr(td.time, "time", lambda: NOW + 1300)
+        assert td_report.report(con)[1]["worker"]["stale"]
+    assert digests() == original
+
+
+def test_bounded_slate_keeps_conflicting_and_closed_memberships(tmp_path):
+    from sports.contracts import Membership, Team
+
+    path = tmp_path / "canonical.db"
+    a, b = "nfl:team:espn:12", "nfl:team:espn:22"
+    t = ISO(NOW - 10000)
+    with closing(store.connect(path)) as con:
+        store.put_many(
+            con,
+            [
+                Team(team_id=c, league="nfl", abbr=name, name=name, observed_at=t, known_at=t)
+                for c, name in ((a, "KC"), (b, "BUF"))
+            ]
+            + [
+                Membership(player_id=PLAYER, team_id=c, valid_from=t, observed_at=t, known_at=t) for c in (a, b)
+            ],
+        )
+        assert PLAYER not in td.current(con, NOW, ["85"])[0]
+        store.put_many(
+            con,
+            [
+                Membership(
+                    player_id=PLAYER,
+                    team_id=a,
+                    valid_from=t,
+                    valid_to=ISO(NOW - 500),
+                    observed_at=ISO(NOW - 100),
+                    known_at=ISO(NOW - 100),
+                )
+            ],
+        )
+        assert PLAYER not in td.current(con, NOW - 200, ["85"])[0]
+        assert td.current(con, NOW, ["85"])[0] == {PLAYER: "BUF"}

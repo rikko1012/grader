@@ -732,7 +732,8 @@ def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_B
         try:
             from . import member_research
             n = member_research.attach(root / sport, sport, rows, _iso(now),
-                                       max_bytes - len(_canon(doc).encode()) - 128, budget_s - (clock() - t0))
+                                       max_bytes - len(_canon(doc).encode()) - 128, budget_s - (clock() - t0),
+                                       **({"metrics":counts} if sport=="nhl" else {}))
             if n:
                 counts["research_logs"] = n
             if sport in ("cod","valorant"):
@@ -1157,7 +1158,8 @@ def main(argv=None):
             if 68 - (time.monotonic() - started) >= 2.5:
                 try:
                     from ..model import td_split
-                    output = td_split.run(a.root or _default_root())
+                    spare = 68 - (time.monotonic() - started)
+                    output = td_split.run(a.root or _default_root(), seconds=max(0.1,min(3.4,spare-0.9)))
                     if output:
                         print(json.dumps({"td_split":output},sort_keys=True))
                 except Exception as exc:

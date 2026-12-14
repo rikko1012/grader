@@ -7,7 +7,7 @@ totals. Reusing a scoreline from a different game or period is forbidden.
 
 from __future__ import annotations
 
-from collections import Counter, defaultdict
+from collections import Counter
 from contextlib import closing
 import hashlib
 import json
@@ -23,11 +23,11 @@ from forecast_feedback import opportunity as op
 from .. import listed, listed_research as research, listed_stats as stats
 from ..games import store as games
 from .. import store
-from . import td_roles as roles
+from . import td_roles as roles, slate_scope
 
 REGISTERED = "2026-12-14T17:30:00Z"
 PROTOCOL = "4ebd3577776492189c222036b17607da00a90c250d96fd853ec572313791a26b"
-MODEL = op.version("ntd-split-1", __file__, stats.__file__)
+MODEL = op.version("ntd-split-1", __file__, stats.__file__, slate_scope.__file__)
 FOLDER = "td-research-1214"
 FILE = "td-study.db"
 ROLES = ("RB", "FB", "WR", "TE", "QB")
@@ -327,37 +327,8 @@ def slate(root, at):
     return requests
 
 
-def current(scon, at):
-    # Do not import the heavier production forecasting stack inside the publisher.
-    cut = listed.iso(int(at))
-    names = {}
-    for r in store._latest_rows(scon, "team", "league = ?", ["nfl"], cut, 1000):
-        t = store._rec(r)
-        names[t.team_id] = t.abbr
-    clubs = defaultdict(set)
-    for r in store._latest_rows(scon, "membership", "player_id LIKE ?", ["nfl:%"], cut, 20000, stream=True):
-        m = store._rec(r)
-        if m.source == "espn" and m.valid_to is None and op.ts(m.valid_from) <= at:
-            clubs[m.player_id].add(m.team_id)
-    membership = {p: names.get(next(iter(c))) for p, c in clubs.items() if len(c) == 1}
-    events = defaultdict(set)
-    for rid, e in store.events(scon, "nfl", as_of=cut):
-        if (
-            e.status != "scheduled"
-            or not e.event_id.startswith("nfl:espn:")
-            or not e.event_id.rsplit(":", 1)[-1].isdigit()
-            or not e.start_utc
-            or not at + 5 < op.ts(e.start_utc) < at + 8 * 86400
-        ):
-            continue
-        a, b = names.get(e.home_team_id), names.get(e.away_team_id)
-        if not a or not b or a == b:
-            continue
-        meta = store.row_meta(scon, rid)
-        if not meta or not 0 <= at - op.ts(meta.get("last_seen_at") or meta["observed_at"]) < 24 * 3600:
-            continue
-        events[op.ts(e.start_utc), frozenset((a, b))].add(e.event_id)
-    return membership, events
+def current(scon, at, pids=None, stage=None):
+    return slate_scope.current(scon, "nfl", at, pids, stage)
 
 
 def quote(request, membership, events):
@@ -574,7 +545,7 @@ def run(root, *, seconds=1.6):
         return {"status": "off"}
     root = Path(root)
     now = time.time()
-    deadline = time.monotonic() + min(2.0, seconds)
+    deadline = time.monotonic() + min(3.4, seconds)
     path = root / FOLDER / FILE
     slate_rows = slate(root, now)
     if not slate_rows and not path.exists():
@@ -582,57 +553,101 @@ def run(root, *, seconds=1.6):
     if shutil.disk_usage(root).free < 1024**3 or (path.exists() and path.stat().st_size >= FILE_CAP * 0.91):
         return {"status": "reserve"}
     path.parent.mkdir(parents=True, exist_ok=True)
+    out = {"offers": len(slate_rows)}
     counts = Counter()
+    started = time.monotonic()
+    stage_name = "open"
+    stamp = started
+    timings = {}
+
+    def stage(name):
+        nonlocal stage_name, stamp
+        end = time.monotonic()
+        timings[stage_name] = round(1000 * (end - stamp), 1)
+        stage_name, stamp = name, end
+
     with closing(sqlite3.connect(path, timeout=0.04)) as db:
         schema(db)
-        with closing(
-            sqlite3.connect((root.parent / "games.db").resolve().as_uri() + "?mode=ro", uri=True, timeout=0.05)
-        ) as source:
-            keys, left = materialize(db, source, now, deadline - 0.35)
-        games_now = load_games(db, keys)
-        out = {
+        try:
+            stage("finals")
+            status = _capture(root, db, now, deadline, slate_rows, out, counts, stage)
+        except Exception as exc:
+            # Keep a bounded, non-sensitive diagnostic even if the parent
+            # publisher exits successfully or the private read was interrupted.
+            status = "budget" if time.monotonic() >= deadline else "error"
+            out.update(failed_stage=stage_name, error=type(exc).__name__)
+            if isinstance(exc, sqlite3.Error):
+                out["database_error"] = getattr(exc, "sqlite_errorname", "sqlite")
+        stage("report")
+        return _status(db, now, dict(out, status=status, counts=dict(counts), stage_ms=timings))
+
+
+def _capture(root, db, now, deadline, slate_rows, out, counts, stage):
+    with closing(
+        sqlite3.connect((root.parent / "games.db").resolve().as_uri() + "?mode=ro", uri=True, timeout=0.05)
+    ) as source:
+        keys, left = materialize(db, source, now, deadline - 0.35)
+    stage("history")
+    games_now = load_games(db, keys)
+    out.update(
+        {
             "pending_games": left,
             "finals": len(games_now),
             "offers": len(slate_rows),
             "official_positions": sum(len(g["players"]) for g in games_now),
             "without_positions": sum(len(g.get("unassigned", ())) for g in games_now),
         }
-        if time.monotonic() >= deadline - 0.15:
-            return _status(db, now, dict(out, status="loading"))
-        with closing(store.connect(root.parent / "canonical.db", read_only=True)) as scon:
-            scon.execute("PRAGMA busy_timeout=50")
-            scon.set_progress_handler(lambda: int(time.monotonic() > deadline), 2000)
-            counts["outcomes"] = review(db, scon, {g["game"]: g for g in games_now}, now, deadline)
-            if not left and slate_rows and time.monotonic() < deadline - 0.1:
-                teams, events = current(scon, now)
-                roster_active = roles.on()
-                found = roles.read(root.parent / "cache.db", now, deadline - 0.05) if roster_active else {}
-                view, proof = roles.prepare(games_now, found)
-                out.update(
-                    roster_players=len(found),
-                    matched_appearances=sum(len(g["players"]) for g in view),
-                    with_splits=sum("q1" in x[4] for g in view for x in g["players"]),
-                    canonical_events=len(events),
-                    members=len(teams),
-                )
-                for i, rec in enumerate(slate_rows):
-                    if time.monotonic() >= deadline - 0.02:
-                        counts["deferred"] = len(slate_rows) - i
-                        break
-                    q = quote(rec, teams, events)
-                    if not q:
-                        counts["unresolved_identity"] += 1
-                        continue
-                    if out["official_positions"]:
-                        counts[freeze(db, q, games_now, time.time)] += 1
+    )
+    if time.monotonic() >= deadline - 0.15:
+        return "loading"
+    stage("canonical")
+    with closing(store.connect(root.parent / "canonical.db", read_only=True)) as scon:
+        scon.execute("PRAGMA busy_timeout=50")
+        scon.set_progress_handler(lambda: int(time.monotonic() > deadline), 2000)
+        stage("review")
+        counts["outcomes"] = review(db, scon, {g["game"]: g for g in games_now}, now, deadline)
+        if not left and slate_rows and time.monotonic() < deadline - 0.1:
+            teams, events = current(scon, now, [rec[1] for rec in slate_rows], stage)
+            stage("positions")
+            roster_active = roles.on()
+            found = roles.read(root.parent / "cache.db", now, deadline - 0.05, out) if roster_active else {}
+            stage("cohorts")
+            view, proof = roles.prepare(games_now, found)
+            out.update(
+                roster_players=len(found),
+                matched_appearances=sum(len(g["players"]) for g in view),
+                with_splits=sum("q1" in x[4] for g in view for x in g["players"]),
+                canonical_events=len(events),
+                members=len(teams),
+            )
+            stage("forecasts")
+            for i, rec in enumerate(slate_rows):
+                if time.monotonic() >= deadline - 0.02:
+                    counts["deferred"] = len(slate_rows) - i
+                    break
+                q = quote(rec, teams, events)
+                if not q:
+                    counts["unresolved_identity"] += 1
+                    continue
+                if out["official_positions"]:
+                    counts[freeze(db, q, games_now, time.time)] += 1
+                else:
+                    counts["no_box_positions"] += 1
+                if roster_active:
+                    candidate = roles.for_offer(q, found, proof)
+                    if not candidate:
+                        counts["unresolved_role"] += 1
+                    elif not out["with_splits"] and q["period"] == "q1":
+                        counts["no_q1_evidence"] += 1
                     else:
-                        counts["no_box_positions"] += 1
-                    if roster_active:
-                        candidate = roles.for_offer(q, found, proof)
-                        if not candidate:
-                            counts["unresolved_role"] += 1
-                        elif not out["with_splits"] and q["period"] == "q1":
-                            counts["no_q1_evidence"] += 1
-                        else:
-                            counts["roster_" + freeze(db, candidate, view, time.time)] += 1
-        return _status(db, now, dict(out, status="ok", counts=dict(counts)))
+                        counts["roster_" + freeze(db, candidate, view, time.time)] += 1
+    if left:
+        return "syncing"
+    if slate_rows and ("roster_players" not in out or counts["deferred"]):
+        return "partial"
+    if slate_rows:
+        if not out["members"] or not out["canonical_events"]:
+            return "no_eligible_schedule"
+        if not out["official_positions"] and not out["matched_appearances"]:
+            return "no_eligible_roles"
+    return "ok"

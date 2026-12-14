@@ -22,6 +22,7 @@ def prime(con, players, cutoff, deadline, window=None):
     try:
         if window is None:
             return _read(con, players, cutoff, deadline)
+        window.priority = frozenset(players)
         ready = {}
         for p in players:
             rows = window.get(p, cutoff)
