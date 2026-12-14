@@ -645,6 +645,14 @@ def _dec(po, pu):
     return float(po / d) if d > 0 else None
 
 
+def _stable(x):
+    if isinstance(x, dict):
+        return {k: _stable(v) for k, v in x.items() if k != "report_read_at"}
+    if isinstance(x, (list, tuple)):
+        return [_stable(v) for v in x]
+    return x
+
+
 class Recorder:
     """One per NFL forecast_league call; market() after sm-1 wrote (and committed) rush_att."""
 
@@ -762,7 +770,10 @@ class Recorder:
                     or _dt(row["baseline_at"]) > _dt(issued) or not row["revision"] or row["revision"] == "None"):
                 self.c["future_input"] += 1
                 continue
-            content = _sha({k: v for k, v in row.items() if k not in ("issued", "known", "forecast_at")})[:32]
+            # unchanged = the same offer revision, sm-1 revision, candidate and components; the times of this run and
+            # of the newest unchanged report read are not content (else every run would store every row again)
+            content = _sha([{k: v for k, v in row.items() if k not in ("issued", "known", "forecast_at",
+                                                                       "components_sha")}, _stable(detail)])[:32]
             last = self.con.execute("SELECT content_sha FROM rvs1_last WHERE offer_record_id = ?", (rid,)).fetchone()
             if last is not None and last[0] == content:
                 self.c["unchanged"] += 1
