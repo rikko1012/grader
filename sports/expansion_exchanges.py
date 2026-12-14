@@ -266,7 +266,7 @@ def log(directory, found):
     return added
 
 
-def collect(sport, get, directory, catalogs, recent=None):
+def collect(sport, get, directory, catalogs, recent=None, *, report_budget=False):
     """Least recently checked series / tags first (offered competitions ahead); the caller's budget stops the run.
     -> {'requests': n, 'events': priced events this run, 'errors': [...]}"""
     from .expansion_history import atomic_json
@@ -317,6 +317,13 @@ def collect(sport, get, directory, catalogs, recent=None):
                 del body
                 result['requests'] += 1
                 state[f'{venue}:{key}'] = checked
+            except StopIteration:
+                if not report_budget:
+                    raise
+                # Keep progress and earlier failures even when the next series
+                # hits the worker's request/time bound.
+                result['budget_exhausted'] = True
+                break
             except (net.HttpError, ValueError, OSError, KeyError, TypeError) as e:
                 result['requests'] += 1
                 if venue == 'kalshi' and (getattr(e, 'status', None) == 429 or
@@ -324,6 +331,13 @@ def collect(sport, get, directory, catalogs, recent=None):
                     # The other competitions share the same host budget. Keep their
                     # rotation positions and spend remaining slots on Polymarket.
                     skip_kalshi = True
+                    if isinstance(e, net.HttpError) and e.held and e.status == 429:
+                        # No request was sent to this provider. Preserve its
+                        # position and never mark a carried price as rechecked.
+                        result["deferred_series"] = result.get("deferred_series", 0) + 1
+                        result["local_wait"] = {"venue": venue, "series": str(key),
+                                                "not_before": e.not_before}
+                        continue
                 if not getattr(e, 'held', False):
                     state[f'{venue}:{key}'] = checked              # rotate only actual attempts
                 result['errors'].append(type(e).__name__)

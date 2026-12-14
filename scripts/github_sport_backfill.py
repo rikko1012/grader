@@ -24,7 +24,9 @@ def storage_check(root):
     # These are the isolated expansion stores' actual writer limits. Report
     # approaching them before a write is refused, without deleting any history.
     for path in (root/'new_sports').glob('*/*.db'):
-        cap={'history.db':512*1024**2,'pregame.db':128*1024**2}.get(path.name)
+        from sports.new_sports import history_capacity
+        cap = (history_capacity.limit(path, path.parent.name) * 1024**2 if path.name == 'history.db'
+               else 128*1024**2 if path.name == 'pregame.db' else None)
         if cap is None:continue
         used=sum(p.stat().st_size for p in (path,Path(str(path)+'-wal')) if p.exists())
         if used>=cap*.75:

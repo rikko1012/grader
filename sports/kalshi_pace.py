@@ -52,12 +52,34 @@ def _until(c):
     return max((row[0] or 0) if row else 0, net.holds().get(HOST, 0))
 
 
+def _window(c, now, sent=False):
+    """After repeated limits, share four sends per minute across all workers.
+
+    Recovery only. A single limit retains the original five second spacing.
+    Recheck before sending, inside the same transaction as the dispatch. Holds
+    remain authoritative even when this extra local budget is switched off.
+    """
+    if os.getenv("SCOUT_KALSHI_RECOVERY_1214", "1") != "1":
+        return 0
+    last, streak = c.execute("SELECT last_limit, streak FROM kalshi_gate WHERE id=1").fetchone()
+    if not (streak >= 2 and 0 < last and 0 <= now-last < 600):
+        return 0
+    c.execute("CREATE TABLE IF NOT EXISTS kalshi_recent(at REAL PRIMARY KEY)")
+    c.execute("DELETE FROM kalshi_recent WHERE at <= ?", (now - 60.,))
+    n, first = c.execute("SELECT COUNT(*), MIN(at) FROM kalshi_recent").fetchone()
+    if n >= 4:
+        return first + 60.
+    if sent:
+        c.execute("INSERT INTO kalshi_recent(at) VALUES (?)", (now,))
+    return 0
+
+
 def before(url):
     """Claim a slot only when one is available within a short bounded wait."""
     try:
         with closing(_open()) as c, c:
             now = time.time()
-            stop = _until(c)
+            stop = max(_until(c), _window(c, now))
             slot, last = c.execute("SELECT slot,last_limit FROM kalshi_gate WHERE id=1").fetchone()
             # Keep the source's gap in recovery even for overlapping workers.
             gap = max(net._GAPS.get(HOST, 0), GAP, 5 if 0 < last and 0 <= now-last < 600 else 0)
@@ -80,6 +102,8 @@ def before(url):
             last_sent = c.execute("SELECT sent_at FROM kalshi_gate WHERE id=1").fetchone()[0]
             if last_sent and last_sent <= now + 30:
                 stop = max(stop, last_sent + gap)
+            if stop <= now:
+                stop = max(stop, _window(c, now, sent=True))
             if stop > now:
                 c.execute("UPDATE kalshi_gate SET deferred=deferred+1 WHERE id=1")
             else:

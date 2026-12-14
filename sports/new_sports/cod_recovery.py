@@ -102,6 +102,36 @@ def _cup_final(event, match):
     return terminal(event) and terminal(match) and event['round_id'] == match['round_id']
 
 
+def _lower_final(event, match):
+    """Verify that an elimination final feeds a *different* grand final."""
+    def agrees(row):
+        phase = row.get("round")
+        target = row.get("winner_next_match_id")
+        return (isinstance(phase, dict) and phase.get("stage") == "playoffs"
+                and phase.get("bracket_side") == "elimination"
+                and phase.get("name") == "Elimination Finals"
+                and type(row.get("round_id")) is int and row["round_id"] == phase.get("id")
+                and row.get("is_tiebreaker") is False and row.get("loser_next_match_id", 0) is None
+                and type(target) is int and target > 0 and target != row["id"])
+    return (agrees(event) and agrees(match) and event["round_id"] == match["round_id"]
+            and event["winner_next_match_id"] == match["winner_next_match_id"])
+
+
+def _stage_two(tournament, event, match):
+    # These are the actual two source spellings. No substring, region, or
+    # tournament-type fallback. Any other event still requires a player box.
+    named = {190: "CDC North America Elite Stage 2 Qualifer", 191: "CDC EMEA Elite Stage 2 Qualifer"}
+    if (type(tournament.get("id")) is not int or tournament["id"] not in named
+            or tournament["name"] != named[tournament["id"]] or tournament.get("season_id") != 2026
+            or tournament.get("start_date") != "2026-02-28" or tournament.get("end_date") != "2026-03-01"
+            or match.get("best_of") != 5 or not isinstance(match.get("round"), dict)):
+        return False
+    return (match["round"].get("stage") == "playoffs" and match.get("is_tiebreaker") is False
+            and type(match.get("round_id")) is int and match["round_id"] == match["round"].get("id")
+            and all(event.get(field) == match.get(field) for field in
+                    ("round", "round_id", "is_tiebreaker", "winner_next_match_id", "loser_next_match_id")))
+
+
 def score_only(path, day, tournament, cursor, event, raw, at):
     """A published Challengers Cup series score is not a player box.
 
@@ -117,14 +147,15 @@ def score_only(path, day, tournament, cursor, event, raw, at):
     if not isinstance(tournament, dict) or cursor != f'event-{tournament.get("id")}':
         return None
     name = tournament.get("name")
-    if (not isinstance(name, str) or not re.fullmatch(
-            r"CDC (?:EMEA|North America|Asia Pacific|Latin America) Cup #[1-9][0-9]?", name)
-            or tournament.get("enable_bracket_games") is not False):
+    if not isinstance(name, str) or tournament.get("enable_bracket_games") is not False:
         return None
+    cup = re.fullmatch(r"CDC (?:EMEA|North America|Asia Pacific|Latin America) Cup #[1-9][0-9]?", name)
     try:
         end = date.fromisoformat(tournament['end_date'])
         start = date.fromisoformat(tournament['start_date'])
         match = history.cod_page(raw)['initialMatchState']
+        if not cup and not _stage_two(tournament, event, match):
+            return None
         series = match['events']
         fields = ('id', 'event_id', 'best_of', 'team_1_id', 'team_2_id',
                   'team_1_score', 'team_2_score', 'winner_id')
@@ -149,7 +180,7 @@ def score_only(path, day, tournament, cursor, event, raw, at):
         # A Latin America final can cross midnight UTC. Only extend the
         # tournament window for a separately corroborated terminal round.
         final = _cup_final(event, match)
-        if name.startswith("CDC Latin America ") and final:
+        if name.startswith("CDC Latin America ") and (final or _lower_final(event, match)):
             local_day = (utc - timedelta(hours=3)).date()
         if (max(end, utc.date()) > min(day, checked.astimezone(timezone.utc).date()) - timedelta(days=7)
                 or not (start <= utc.date() <= end or start <= local_day <= end)):
@@ -157,10 +188,10 @@ def score_only(path, day, tournament, cursor, event, raw, at):
         teams = [match['team_1_id'], match['team_2_id']]
         scores = [match['team_1_score'], match['team_2_score']]
         win = match['best_of'] // 2 + 1
-        # The Cup feed may label a terminal 4-win result as BO5, even on
-        # both pages. Preserve the discrepancy as an unresolved source fact.
-        # Do not silently infer BO7, write a box or assert a verified result.
-        conflict = final and win == 3 and max(scores) == 4
+        # Terminal 4 wins in a listed BO5 or 5 in an Asia Pacific BO7.
+        # Keep this conflict as raw evidence only. Never infer a new best-of.
+        conflict = bool(cup and final and max(scores) == win + 1
+                        and (win == 3 or name.startswith("CDC Asia Pacific ")))
         reported = max(scores)
         if (teams[0] == teams[1] or (reported != win and not conflict)
                 or not 0 <= min(scores) < reported

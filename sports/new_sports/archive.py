@@ -54,13 +54,37 @@ def batch(sport,day,root,max_details=4,client=None):
         # Resume by source ID, not list offset; a new event must not move the cursor.
         eid=state.get('event_id');idx=next((i for i,e in enumerate(events) if e['id']==eid),0)
         event=events[idx]
-        p=history.cod_page(client.get(f'https://breakingpoint.gg/events/{event["id"]}'))
+        from requests import HTTPError
+        try:
+            p=history.cod_page(client.get(f'https://breakingpoint.gg/events/{event["id"]}'))
+        except HTTPError as exc:
+            code = getattr(exc.response, "status_code", None)
+            if code not in (404, 410) or any(k.lower() == "retry-after" for k in exc.response.headers):
+                raise
+            # A missing event page cannot make a complete season. Move only
+            # the outer rotation. Keep its match cursor and durable scores.
+            # Report an error even when the entire current catalog is missing.
+            now_at = datetime.now(timezone.utc).isoformat()
+            state.setdefault("missing_indexes", {})[str(event["id"])] = {"at": now_at, "http": code}
+            state["event_id"] = events[(idx+1) % len(events)]["id"]
+            state["last_batch_at"] = now_at
+            save(path, state)
+            return dict(sport="cod", date=str(day), found=0, fetched=0, new_rows=0,
+                        archive_event=event["id"], archive_events=len(events), cycle_complete=False,
+                        year_cycle_complete=False, unavailable=1, index_gaps=len(state["missing_indexes"]),
+                        errors=[dict(event=str(event["id"]), reason="archive_index_unavailable", http=code)])
         if not isinstance(p.get('matches'),list):raise ValueError('CoD event match list missing')
         todo=[(f'https://breakingpoint.gg/match/{m["id"]}',m) for m in p['matches']
               if m.get('status')=='complete' and str(m.get('id','')).isdigit()]
         report=collect.collect(sport,day,root,max_details,client,target_list=todo,cursor_name=f'event-{event["id"]}',
                                tournament=p.get("event"))
-        boundary=bool(report['cycle_complete'] and idx==len(events)-1)
+        gaps = state.get("missing_indexes", {})
+        if report["cycle_complete"] and not report.get("errors") and todo:
+            gaps.pop(str(event["id"]), None)
+        active_gaps = set(gaps).intersection(str(v["id"]) for v in events)
+        if active_gaps:
+            report["index_gaps"] = len(active_gaps)
+        boundary=bool(report['cycle_complete'] and idx==len(events)-1 and not active_gaps)
         state['event_id']=events[(idx+1)%len(events)]['id'] if report['cycle_complete'] else event['id']
         report.update(archive_event=event['id'],archive_events=len(events),year_cycle_complete=boundary)
     state['last_batch_at']=datetime.now(timezone.utc).isoformat()
