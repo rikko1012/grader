@@ -1692,12 +1692,13 @@ def as_shown_entries(league, board_rows, forecasts, shown_at):
             basis = x.get("pbasis") or board_view.PBASIS_INCL
             sides = {s_.get("side"): s_ for s_ in q.get("sides") or ()}
             reason = ("cf" if x.get("cr") else "pe" if x.get("pe") is False else "pb" if x.get("pb")
-                      else ("hold:" + str(x["b"])) if held else None)
+                      else ("hold:" + str(x["b"])) if held else "dg" if x.get("dg") else None)
             versions = {k: v for k, v in (("as", shown.AS_VERSION), ("conf", None if held else x.get("v")),
                                           ("hold", x.get("v") if held else None), ("n4", x.get("n4")),
                                           ("pbasis", board_view.PBASIS_VERSION if x.get("pbasis") else None),
                                           ("pb", board_view.PB_VERSION if x.get("pb") else None), ("cf", x.get("cr")),
-                                          ("cal", (ca or {}).get("v")), ("gp", x.get("gp")), ("cw", x.get("wh"))) if v}
+                                          ("cal", (ca or {}).get("v")), ("gp", x.get("gp")), ("cw", x.get("wh")),
+                                          ("dg", x.get("dg"))) if v}          # dg-1214 (default off: absent)
             out.append({"forecast_id": fid, "record_id": rid, "platform": q.get("platform"), "league": league,
                         "stat": r.get("stat"), "line": q.get("line"), "source": "board", "side": side, "grade": grade,
                         "chance": (x.get("pd") if x.get("pd") is not None else x.get("pl")) if side else None,
@@ -1708,7 +1709,8 @@ def as_shown_entries(league, board_rows, forecasts, shown_at):
                         "offered": [bool((sides.get("over") or {}).get("offered")),
                                     bool((sides.get("under") or {}).get("offered"))],
                         "reason": reason, "versions": versions,
-                        "detail": {k: x[k] for k in ("gr0", "mw", "pe", "pb", "cr", "cfb", "mr", "bp", "b", "hs", "wh") if k in x}
+                        "detail": {k: x[k] for k in ("gr0", "mw", "pe", "pb", "cr", "cfb", "mr", "bp", "b", "hs", "wh", "dg", "dgm")
+                                   if k in x}
                         or None, "shown_at": shown_at})
     return out
 

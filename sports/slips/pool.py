@@ -497,6 +497,9 @@ def _evaluate(rid, o, platform, events, seen, fby, now, now_s, policy, market_at
     if board_view.push_basis_stake(o.league, o.stat, po, pu, f.projection_mean, o.line, pp,
                                    {"po": mk0[0], "pu": mk0[1]} if mk0 is not None else None, platform):
         return "grade holds only when pushes are excluded", None     # pb-1 (board_view): Lean, 0U, never a slip leg
+    if grade_rules.disagree(o.league, rid, side) or board_view.disagree_noletter(
+            o.league, platform, side, {"po": mk0[0], "pu": mk0[1]} if mk0 is not None else None) is not None:
+        return board_view.DG_LEG_TEXT, None                # dg-1214 (default off): Lean, 0U, never a slip leg
     if policy == "member":
         g = guard_reason(f, o.league, rid, held, (po, pu))
         if g:

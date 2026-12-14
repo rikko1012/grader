@@ -417,7 +417,8 @@ console.log(JSON.stringify({pb: row(XPB), n4: row(XN4), none: row(undefined), te
     assert abs(pb["shown"]["pu"] - 0.463 / (1 - 0.1698)) < 1e-9 and pb["shown"]["basis"] == "excl_push"
     assert "Chance excluding pushes · push 17.0%" in pb["cell"] and "U 55.8%" in pb["cell"]
     assert pb["ns"] == "push_basis" and out["n4"]["ns"] == "no_edge" and out["none"]["ns"] is None
-    assert out["text"] == {"no_edge": board_view.N4_STAKE_TEXT, "push_basis": board_view.PB_STAKE_TEXT}
+    assert out["text"] == {"no_edge": board_view.N4_STAKE_TEXT, "push_basis": board_view.PB_STAKE_TEXT,
+                           "books_disagree": board_view.DG_STAKE_TEXT}     # dg-1214: a text for a mark that is off by default
     nl = out["none"]                                                           # no server x: the page's own fallback
     assert nl["lean"] == "under" and abs(nl["mLean"] - want) < 1e-9 and abs((nl["pLean"] - nl["mLean"]) * 100 - nl["edge"]) < 1e-6
 

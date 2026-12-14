@@ -79,7 +79,9 @@ PB_STAKE_TEXT = "No stake: this side's grade holds only when pushes are excluded
 PBASIS_EXCL, PBASIS_INCL, CHANCE_EXCL_LABEL = "excl_push", "incl_push", "Chance excluding pushes"
 # record["scout"]["no_stake"] (present only when set): "no_edge" (n4s-1, x.pe False) or "push_basis" (pb-1, x.pb) - the
 # one key the stake, the card ("Behind the grade"), the hub sort tier and Auto-build (slip_quality) read
-NO_STAKE_TEXT = {"no_edge": N4_STAKE_TEXT, "push_basis": PB_STAKE_TEXT}
+DG_STAKE_TEXT = "No stake: the books price the other side as more likely."     # = sports/board_view.DG_STAKE_TEXT
+# "books_disagree" (dg-1214, x.dg; the sports service marks it only under SPORTS_DISAGREE_NOLETTER=1, default off)
+NO_STAKE_TEXT = {"no_edge": N4_STAKE_TEXT, "push_basis": PB_STAKE_TEXT, "books_disagree": DG_STAKE_TEXT}
 # qa-boards-1210 (boards-6): cf-1 rows (the stat has no fitted calibration; x.cr) - why the stake is 0, in members' words
 CF1_STAKE_TEXT = "No stake: this stat's chances have no fitted calibration, so no stake is drawn from them."
 HOLD_DETAIL = "{LG} grades are switched off."     # only under the owner's kill switch SPORTS_CONTAIN_<LG>=1 (ct-1b)
@@ -691,7 +693,7 @@ def record_of(lg, doc, m, q, view):
     side_p = None if not sc or not lean else (sc["po"] if lean == "over" else sc["pu"])
     # n4s-1 / pb-1 (sports/board_view): a shown side with no stake (precedence no_edge > push_basis; a cf-1 calibration
     # fallback Lean carries no stake block at all, see below)
-    no_stake = None if not (lean and grade) else "no_edge" if signal.get("pe") is False else "push_basis" if signal.get("pb") else None
+    no_stake = None if not (lean and grade) else "no_edge" if signal.get("pe") is False else "push_basis" if signal.get("pb") else "books_disagree" if signal.get("dg") else None
     # pb-2 display basis: keyed on the SERVER's x.pbasis / x.pp (a board built before pb-2 has neither - then every chance
     # prints as before), and only when x.pp is the record's own push chance (x.pp is rounded to 4 dp)
     pp_, xpp = (sc.get("pp") if sc else None), signal.get("pp")
@@ -1096,7 +1098,8 @@ def _sided_rank(doc, m, q):
     0 a letter A / B / C, 1 Lean, 2 a side without a letter or an n4s-1 side with no positive edge (0U), 3 no side - from
     _read_of, the same read record_of shows."""
     _, _, _, lean, _, grade = _read_of(doc, m, q)
-    if lean and ((q.get("x") or {}).get("pe") is False or (q.get("x") or {}).get("pb")):
+    if lean and ((q.get("x") or {}).get("pe") is False or (q.get("x") or {}).get("pb")
+                 or (q.get("x") or {}).get("dg")):
         return 2                            # n4s-1 / pb-1: a side kept with no stake (0U) ranks with unlettered sides
     if grade in ("A", "B", "C"):
         return 0
