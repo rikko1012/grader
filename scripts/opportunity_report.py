@@ -13,7 +13,7 @@ from pathlib import Path
 import time
 
 from forecast_feedback import opportunity as op
-from forecast_feedback.workload_evidence import NATIVE
+from forecast_feedback.workload_evidence import NATIVE, study
 from gradecore.projection_study import interval
 from gradecore.release import forward_readiness
 
@@ -27,8 +27,9 @@ def _verify(page_set, now):
     _check(page_set and not page_set[-1].get("next"), "empty or incomplete export")
     seen, batches = set(), defaultdict(list)
     sport, basis = page_set[0]["sport"], page_set[0]["basis"]
+    _, registration, protocol = study(sport, basis)
     for i, page in enumerate(page_set):
-        _check((page["sport"], page["basis"], page["protocol"]) == (sport, basis, op.PROTOCOL),
+        _check((page["sport"], page["basis"], page["protocol"]) == (sport, basis, protocol),
                "mixed sources")
         _check(page["status"] == "ok" if page["rows"] else
                page["status"] == "no_capture" and len(page_set) == 1, "unavailable evidence")
@@ -39,7 +40,7 @@ def _verify(page_set, now):
             batches[fact["batch"]].append(fact)
     for facts in batches.values():
         s = facts[0]
-        _check(s["count"] == len(facts) and s["registered"] == op.REGISTERED, "incomplete batch")
+        _check(s["count"] == len(facts) and s["registered"] == registration, "incomplete batch")
         for seq, f in enumerate(facts):
             _check(f["seq"] == seq and all(f[k] == s[k] for k in ("sealed","registered","count","digest")),
                    "inconsistent batch")
@@ -47,8 +48,8 @@ def _verify(page_set, now):
         _check(digest == s["digest"], "changed batch")
         for f in facts:
             row = f["row"]
-            _check(row["sport"] == sport and row["protocol"] == op.PROTOCOL, "wrong sport or study")
-            _check(max(op.ts(op.REGISTERED), op.ts(row["known"]), op.ts(row["baseline_at"])) <=
+            _check(row["sport"] == sport and row["protocol"] == protocol, "wrong sport or study")
+            _check(max(op.ts(registration), op.ts(row["known"]), op.ts(row["baseline_at"])) <=
                    op.ts(row["issued"]) <= op.ts(f["sealed"]) < op._deadline(row)
                    and op.ts(f["sealed"]) <= now, "forecast timing")
             _check(all(row.get(k) and str(row[k]).strip() not in {"", "None"}

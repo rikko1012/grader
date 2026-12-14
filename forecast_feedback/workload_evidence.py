@@ -18,7 +18,17 @@ from . import opportunity as op
 
 LIMIT = 48
 NATIVE = {"nba": "nmr1", "nfl": "rvs2"}
-RESEARCH = {"cfb", "nhl"}
+RESEARCH = {"cfb", "nhl", "nba"}
+# A private NBA comparison against the existing joint research baseline.
+# Its receipt and result tables never mix with live sm-1 controls.
+SUPPLEMENT = {"nba": ("n8r1", "2026-12-14T16:33:12Z",
+                      "01f659397b27b0eb05cda8fa177f734a53032d94ad41efea093a3470090e4bbd")}
+
+
+def study(sport, basis):
+    if basis == "history" and sport in SUPPLEMENT:
+        return SUPPLEMENT[sport]
+    return NATIVE.get(sport), op.REGISTERED, op.PROTOCOL
 
 
 def _uint(n):
@@ -86,8 +96,8 @@ def _offer_rows(con, sport, bounds):
     return rows, (end, rid, [page[LIMIT-1][0], page[LIMIT-1][1].hex()]) if len(page) > LIMIT else None
 
 
-def _native_rows(con, sport, bounds):
-    prefix = NATIVE[sport]  # fixed table names only
+def _native_rows(con, sport, bounds, basis):
+    prefix = study(sport, basis)[0]  # fixed table names only
     if not con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",
                        (prefix+"_rows",)).fetchone():
         return [], None
@@ -126,7 +136,7 @@ def response(folder, sport, query):
     except ValueError:
         return 400, {"error": "invalid_cursor"}
     file = Path(folder) / ("shadow.db" if sport in NATIVE else op.FILE)
-    data = dict(sport=sport, basis=basis, rows=[], next=None, protocol=op.PROTOCOL)
+    data = dict(sport=sport, basis=basis, rows=[], next=None, protocol=study(sport,basis)[2])
     if not file.is_file():
         if bounds:
             return 409, {"error": "snapshot_changed"}
@@ -137,8 +147,10 @@ def response(folder, sport, query):
             con.set_progress_handler(lambda: int(time.monotonic() > deadline), 2000)
             con.execute("PRAGMA query_only=ON")
             con.execute("BEGIN")
-            read = _native_rows if sport in NATIVE else _offer_rows
-            rows, resume = read(con, sport, bounds)
+            if sport in NATIVE:
+                rows, resume = _native_rows(con, sport, bounds, basis)
+            else:
+                rows, resume = _offer_rows(con, sport, bounds)
     except sqlite3.OperationalError:
         return 503, {"error": "workload_store_busy_or_unavailable"}
     except (KeyError, TypeError, ValueError, sqlite3.DatabaseError, OverflowError, zlib.error):

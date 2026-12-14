@@ -74,7 +74,7 @@ BUSY_S = 2.0
 SETTLE_EVENTS, SETTLE_ROWS, SETTLE_S, GIVE_UP_DAYS, RVS1_INGEST = 60, 1500, 20.0, 10, 2000
 _ON = {"1", "true", "yes", "on"}
 _STATUS = {"out": "out", "injured reserve": "injured_reserve", "suspension": "suspended", "suspended": "suspended"}
-COHORTS = {"rvs1": "nfl", "rvs2": "nfl", "nmr1": "nba"}
+COHORTS = {"rvs1": "nfl", "rvs2": "nfl", "nmr1": "nba", "n8r1": "nba"}
 
 
 class ProtocolUnregistered(RuntimeError):
@@ -624,6 +624,9 @@ class Recorder:
 
 # ----------------------------------------------------------------------------------------------------------- export
 def _cohort_cls(cohort):
+    if cohort == "n8r1":
+        from . import n8r1
+        return n8r1.Recorder
     if cohort == "nmr1":
         from . import nmr1
         return nmr1.Recorder
@@ -677,7 +680,7 @@ def export(cohort, since, path=None, for_review=False, stat=None):
 def status(path=None):
     out = {"kit": VERSION, "cohorts": {}}
     con = _ro(path)
-    for cohort in ("nmr1", "rvs2"):
+    for cohort in ("nmr1", "rvs2", "n8r1"):
         cls = _cohort_cls(cohort)
         d = {"model_version": cls.VERSION, "enabled": cls.enabled(), "display": "never (shadow only)",
              "serving_switch": "not built", "protocols": {m: cls.protocol(m)[0] for m in cls.MARKETS}, "rows": 0}
@@ -937,7 +940,7 @@ def main(argv=None):
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("status")
     e = sub.add_parser("export")
-    e.add_argument("--cohort", required=True, choices=("nmr1", "rvs2"))
+    e.add_argument("--cohort", required=True, choices=("nmr1", "rvs2", "n8r1"))
     e.add_argument("--since", required=True)
     e.add_argument("--stat")
     e.add_argument("--for-review", action="store_true")

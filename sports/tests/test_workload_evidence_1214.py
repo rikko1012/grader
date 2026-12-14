@@ -145,7 +145,9 @@ def test_pages_are_private_fixed_source_and_read_only(tmp_path):
     for sport in ["cs2","../../","lol","dota",""]:
         req.query = {"sport":sport}
         assert api.sports(req,tmp_path)[0] == 400
-    assert api.response(tmp_path,"nba",{"basis":"history"})[0] == 400
+    assert api.response(tmp_path,"nba",{"basis":"history"})[1]["status"] == "no_capture"
+    assert api.response(tmp_path,"nba",{"basis":"unregistered"})[0] == 400
+    assert api.response(tmp_path,"cs2",{"basis":"history"})[0] == 400
 
 
 def test_changed_record_rejected_even_at_valid_cursor(tmp_path):

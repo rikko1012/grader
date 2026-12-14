@@ -682,6 +682,14 @@ def forecast_league(scon, hcon, league, forecast_at=None, log=print):
     if league == "nba" and capabilities.nba_stats8_shadow_on():
         try:                                     # nba8-1 SHADOW (shadow.db only, never shown); never breaks sm-1
             out["shadow_nba8"] = _nba8_shadow(scon, hcon, forecast_at, idmap, events)
+            if rec7 is not None and out["shadow_nba8"].get("written", 0):
+                try:
+                    from . import n8r1
+                    joint_report = n8r1.run(rec7, up)
+                    if joint_report:
+                        out["shadow_n8r1"] = joint_report
+                except Exception as exc:
+                    out["shadow_n8r1"] = {"error": type(exc).__name__}
         except Exception as e:                   # noqa: BLE001
             out["shadow_nba8"] = {"error": f"{type(e).__name__}: {str(e)[:200]}"}
     icon.close()
