@@ -165,6 +165,8 @@ def run(sport, catalogs, persist, directory, deadline):
         try:
             extra = _phase(name, sport, catalogs, counted, directory, get, text) or {}
             info['errors'].extend(extra.pop('errors', []))
+            if name == 'football_data' and info['errors']:
+                info['state'] = 'failed'
             if name == 'exchanges':
                 if extra.get("budget_exhausted"):
                     info["state"] = "budget"

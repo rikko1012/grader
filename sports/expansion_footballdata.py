@@ -11,6 +11,7 @@ from contextlib import closing
 import csv
 from datetime import datetime, timedelta, timezone
 import io
+import os
 import json
 import re
 import sqlite3
@@ -213,8 +214,22 @@ def team_form(directory, limit_teams=800):
     return len(form)
 
 
+def _recheck_file(text, name, rows):
+    """Only an identified, nonempty file can close an outstanding archive failure."""
+    if not rows:
+        raise ValueError('empty football-data retry')
+    if name in EXTRA:
+        country = {'ARG': 'Argentina', 'BRA': 'Brazil', 'USA': 'USA', 'JPN': 'Japan', 'MEX': 'Mexico'}[name]
+        # Distinct country files have the same column layout.
+        reader = csv.reader(io.StringIO(text))
+        next(reader, None)
+        seen = {row[0].strip() for row in reader if row and row[0].strip()}
+        if seen != {country}:
+            raise ValueError('wrong football-data country')
+
+
 def collect(get_text, directory, catalogs):
-    """At most one CSV this run: the least recently checked file not read in 24 h (a failure retries after 1 h)."""
+    """One CSV per phase, daily after success. One deferred network recheck in the archive only."""
     from .expansion_history import atomic_json
     path = directory / 'football-data' / 'state.json'
     try:
@@ -223,10 +238,13 @@ def collect(get_text, directory, catalogs):
         state = {}
     now = datetime.now(timezone.utc)
 
+    archive = os.getenv('GITHUB_ACTIONS') == 'true' and os.getenv('SCOUT_HISTORY_PACE_1214') == '1'
+
     def due(name):
         s = state.get(name, {})
+        delay = 300 if archive and s.get('retry_pending') is True else 3600
         return ((not s.get('checked_at') or (now - parse_utc(s['checked_at'])).total_seconds() >= 86400)
-                and (not s.get('attempt_at') or (now - parse_utc(s['attempt_at'])).total_seconds() >= 3600))
+                and (not s.get('attempt_at') or (now - parse_utc(s['attempt_at'])).total_seconds() >= delay))
     order = list(MAIN) + list(EXTRA)
     todo = sorted((n for n in order if due(n)), key=lambda n: (state.get(n, {}).get('checked_at') or '', order.index(n)))
     result = {'file': None, 'rows': 0, 'joined': 0, 'errors': []}
@@ -234,17 +252,32 @@ def collect(get_text, directory, catalogs):
         return result
     name = todo[0]
     result['file'] = name
-    state.setdefault(name, {})['attempt_at'] = now_utc()
+    item = state.setdefault(name, {})
+    again = item.pop('retry_pending', False) is True and archive
+    previous = item.get('attempt_at') if again else None
+    item['attempt_at'] = now_utc()
     try:
         text = get_text(url(name), {})
         rows = parse(text, name, now)
+        if previous:
+            _recheck_file(text, name, rows)
         matches = [m for m in catalogs.get(MAIN.get(name) or EXTRA[name], {}).values()]
         stored, joined = store(directory, rows, matches, now_utc())
-        state[name].update(checked_at=now_utc(), rows=stored, joined=joined)
-        result.update(rows=stored, joined=joined)
         result['teams'] = team_form(directory)
+        item.update(checked_at=now_utc(), rows=stored, joined=joined)
+        result.update(rows=stored, joined=joined)
+        if previous:
+            result['retry_of'] = previous
     except (net.HttpError, ValueError, OSError, sqlite3.Error) as e:
         result['errors'].append(type(e).__name__)
+        if isinstance(e, net.HttpError):
+            result.update(status=e.status, held=e.held, not_before=e.not_before)
+            # Never issue a second request in this phase. Keep the first
+            # attempt time across restarts and preserve the last good file.
+            if (archive and not again and not e.held and e.not_before is None
+                    and e.status in (None, 500, 502, 503, 504)):
+                item['retry_pending'] = True
+                result['retry_target'] = item['attempt_at']
     finally:
         atomic_json(path, state)
     return result

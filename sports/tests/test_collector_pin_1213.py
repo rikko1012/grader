@@ -22,6 +22,8 @@ def test_isolated_collect_and_resume_use_one_reviewed_build():
         assert "Collector build $(git rev-parse HEAD)" in text
         assert "git grep -q 'series_format_conflict'" in text
         assert "git grep -q 'class SourceRetries'" in text
+        assert "git grep -q 'def _recheck_file'" in text
+        assert "git grep -q 'self.csv_attempts'" in text
         assert "git grep -q 'series_winner_conflict'" in text
         assert "git grep -q 'soccer_final.exclude_unused'" in text
         assert text.index("Collector build") < text.index("SPORT_HISTORY_COLLECTOR_TOKEN:")
@@ -42,6 +44,8 @@ def test_pinned_collector_has_expected_capabilities():
         ("sports/new_sports/cod_recovery.py", "series_format_conflict"),
         ("scripts/github_sport_backfill.py", "CoD result conflict"),
         ("scripts/github_sport_backfill.py", "class SourceRetries"),
+        ("scripts/github_sport_backfill.py", "self.csv_attempts"),
+        ("sports/expansion_footballdata.py", "def _recheck_file("),
         ("sports/new_sports/cod_recovery.py", "series_winner_conflict"),
         ("sports/expansion_history.py", "soccer_final.exclude_unused("),
         ("sports/new_sports/automatic.py", "failed_target"),

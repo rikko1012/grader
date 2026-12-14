@@ -99,12 +99,15 @@ class SourceRetries:
     """
     def __init__(self):
         self.due = {}
+        self.csv_attempts = {}
         self.recovered = 0
 
     def update(self, sport, report, state):
         if sport in ("soccer", "tennis"):
             if report.get("storage") != "ok" or report.get("source_errors"):
                 return
+            if sport == "soccer":
+                self._csv(report, state)
             phase = report.get("sources", {}).get("exchanges") or {}
             data = phase.get("detail") or {}
             misses = data.get("failures") or []
@@ -134,6 +137,30 @@ class SourceRetries:
                 self._resolve(sport, report["date"], "index")
                 for key in report["verified_events"]:
                     self._resolve(sport, report["date"], key)
+
+    def _csv(self, report, state):
+        phase = report.get("sources", {}).get("football_data") or {}
+        detail = phase.get("detail") or {}
+        name = detail.get("file")
+        if not isinstance(name, str) or not name or phase.get("requests") != 1:
+            return
+        target = detail.get("retry_target")
+        if (state in ("failed", "degraded") and phase.get("state") == "failed"
+                and phase.get("ok") == 0 and isinstance(target, str) and target
+                and not detail.get("held") and detail.get("not_before") is None
+                and detail.get("status") in (None, 500, 502, 503, 504)
+                and report.get("errors") == phase.get("errors") == ["HttpError"]):
+            if name in self.csv_attempts:
+                return  # one recheck cannot clear a second failure
+            self.csv_attempts[name] = target
+            self._track("soccer", "football_data", name)
+        elif (state == "collected" and phase.get("state") == "ok"
+              and not phase.get("errors") and not report.get("errors")
+              and phase.get("ok") == 1 and type(detail.get("rows")) is int
+              and detail["rows"] > 0 and name in self.csv_attempts
+              and self.csv_attempts[name] == detail.get("retry_of")):
+            del self.csv_attempts[name]
+            self._resolve("soccer", "football_data", name)
 
     def _track(self, *key):
         self.due[key] = self.due.get(key, 0)+1
