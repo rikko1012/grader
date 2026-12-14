@@ -1,0 +1,15 @@
+{
+  "protocol": "nfl-ud-split-td-1214.1",
+  "registered": "2026-12-14T17:30:00Z",
+  "offer": "First live Underdog Anytime TD offer for one NFL offensive player (QB, WR, TE, RB or FB). Bind provider game id, player id, club and opponent, date and kickoff, stat, line 0.5 and period, exact side availability, multiplier and capture revision. Keep over-only separate, never manufacture an Under or turn a multiplier into entry value.",
+  "scope": [
+    "full_game",
+    "first_half",
+    "q1"
+  ],
+  "hypothesis": "Project scoring exposure separately through rushing attempts and receptions. Shrink scoring rates toward a pregame, same-position and same-period prior. Account for changes in recent workloads. Compare opponent-adjusted and unadjusted versions when verified opponent samples exist. Only earlier complete games, known before forecast time, with exact and reconciled period totals.",
+  "control": "Same-period average against the exact 0.5 strike and the existing history-p1 point estimate. This is not an upgrade of an existing live scoring probability. Record each available comparator, do not substitute an empirical frequency for a live grade.",
+  "timing": "Only first observations captured after registration and before the earlier of native lock and scheduled kickoff. Attach verified post-seal pregame sighting or actual start for evaluation. Retain any other unresolved identities or timestamps as diagnostics only.",
+  "outcome": "Match the scheduled fixture, both official teams, offensive player id and period in an observed final. A missing record is never a zero. Use only explicitly recorded or fully team-reconciled totals. Require reconstructed play counts, yards and TDs to equal the box score before scoring a split. Preserve voids, pending and corrections, exclude missing/off-market/off-role cases, no imputed book payout.",
+  "evaluation": "Separate by stat, position, version, side availability and period. Point MAE, conditional occurrence Brier, calibration and clustered errors on new games. Disclose missing results and coverage. No automatic promotion. No letter, stake, eligibility, member forecast, payout or ROI authority."
+}
