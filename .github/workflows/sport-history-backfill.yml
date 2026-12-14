@@ -31,7 +31,7 @@ jobs:
       # silently alter the default-branch automation or enable member features.
       - uses: actions/checkout@v4
         with:
-          ref: 2237c195cd2aee4cc6eaac8ecd60142cfada969e
+          ref: 3e9ca54bc1790854991ff5c9236df519261ae8a1
       - name: Record the collector actually running
         run: |
           echo "Collector build $(git rev-parse HEAD)" >> "$GITHUB_STEP_SUMMARY"
