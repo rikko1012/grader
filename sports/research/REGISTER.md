@@ -961,7 +961,9 @@ here is a confirmation on them. Forward protocol: `rvs-1-rush-att-dec14-v1`, reg
    redistributed). Poisson log-linear, frozen coefficients: const, log EW team carries, log EW team plays, log EW
    carries allowed by the opponent (all EW over up to 8 prior final games within 400 days, half-life 4 games, at least
    3 games each), home, team spread / 7 and (implied team total - 22) / 5 multiplied by a has-line flag, and a
-   line-missing indicator. Missing game line = its own indicator, never 0 / 22. Training lines are nflverse closing
+   line-missing indicator. Missing game line = its own indicator, never 0 / 22. (Fit note, same day, before any
+   replay: every ds-1 game has a line, so one indicator coefficient is not identifiable; the missing-line case uses
+   SEPARATELY FITTED no-line coefficients - the same inputs without the two script terms - and the flag line_missing.) Training lines are nflverse closing
    lines (stated mismatch with a live pregame line). The prop line is never an input.
 3. **Player share.** Backs = ds-1 position RB / FB. Window = the team's last 6 final games within 63 days. A back's own
    share q = EW sum of his carries / EW sum of team carries over the window games he APPEARS in (a missed game is not
@@ -993,3 +995,9 @@ here is a confirmation on them. Forward protocol: `rvs-1-rush-att-dec14-v1`, reg
    Probabilities are stored as raw research values only (no as-shown baseline is verified by the recorder).
 10. **Evaluation.** Codex's forward review (evaluator f6c4667f) on the sealed rows; primary = MAE with fallback to the
     baseline when rvs-1 abstains, per-game bootstrap. No promotion, grade, stake or display follows from this amendment.
+
+### A16 artifact (2026-12-14): rvs1_nfl.json sha 8d9dbe8c8d8ae108
+Fitted by `python -m sports.model.rvs1 fit` on the packaged ds-1 (cutoff 2026-10-23T00:00:00Z): 2,368 team games,
+1,433 box-score vacancy cases, 5,812 back player-games. rho 0.55, gamma 1.0, kappa 1.0, share cap 0.857, alpha 0.30.
+In-sample descriptions only (not a held-out score): team-volume MAE 5.78 vs 6.12 for the EW team carries alone;
+vacancy share RMSE 0.145 vs 0.188 with no transfer.

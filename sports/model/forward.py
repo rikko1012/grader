@@ -498,6 +498,7 @@ def forecast_league(scon, hcon, league, forecast_at=None, log=print):
     rec3 = _sn1_recorder(league, forecast_at)                                  # sn-1 SHADOW (REGISTER A11 2)
     rec4 = _nrm1_recorder(league, forecast_at)                                 # nrm-1 SHADOW (REGISTER A12 2)
     rec5 = _ro1_recorder(hcon, league, forecast_at, art["sha"], len(art["markets"]))   # ro-1 CAPTURE (proposed A15)
+    rec6 = _rvs1_recorder(scon, hcon, league, forecast_at, log)                # rvs-1 SHADOW (REGISTER A16)
     tw = _tw1(league, art["sha"])                                             # tw-1 per-market layer (REGISTER A7 8)
     f12 = (nflfix.F12Recorder(forecast_at) if league == "nfl" and (nflfix.f12_on() or nflfix.rush1_on())
            else None)                                                         # F12 / rush-1 SHADOW log (both off)
@@ -512,6 +513,7 @@ def forecast_league(scon, hcon, league, forecast_at=None, log=print):
     batch, known, mi_memo = _PutBatch(scon), {}, {}
     for mk in _ordered(league, art["markets"]):
         sh_items, sm1_probs, ro1_items = [], {}, []
+        rvs1_items = []
         am = art["markets"][mk]
         hl = tuple(am["half_lives"])
         if hl != cur_hl:
@@ -635,6 +637,8 @@ def forecast_league(scon, hcon, league, forecast_at=None, log=print):
                     capture(scon, 'sports', fcx, o, events[o.event_id].start_utc if o.event_id in events else None, mc)
                 if name == "sm-1" and rec5 is not None:   # ro-1 capture: the exact live revision (read-only link)
                     ro1_items.append((rid, o, gk, urow["team"], res["record_id"], res["status"], fcx))
+                if name == "sm-1" and rec6 is not None and mk == "rush_att":   # rvs-1: the stored sm-1 revision
+                    rvs1_items.append((rid, o, urow, res["record_id"], fcx))
                 if res["status"] == "inserted":
                     icon.execute("INSERT OR IGNORE INTO inputs VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
                                  (fcx.forecast_id, name, league, mk, rid, art["sha"], forecast_at,
@@ -659,6 +663,8 @@ def forecast_league(scon, hcon, league, forecast_at=None, log=print):
             rec4.market(mk, df, hl, rowpos, sh_items, events, base_of, pmf_of)
         if rec5 is not None:
             rec5.market(scon, mk, ro1_items, events, icon)   # icon read only: is the revision still the served one
+        if rec6 is not None:
+            rec6.market(mk, rvs1_items, events)             # writes rvs1_* tables of shadow.db only; never raises
         log({"league": league, "market": mk, "written": out["written"]})
     out["put_commits"] = batch.commits
     if league == "nba" and capabilities.nba_stats8_markets():
@@ -685,6 +691,8 @@ def forecast_league(scon, hcon, league, forecast_at=None, log=print):
         out["shadow_nrm1"] = rec4.close()
     if rec5 is not None:
         out["shadow_ro1"] = rec5.close()
+    if rec6 is not None:
+        out["shadow_rvs1"] = rec6.close()
     return out
 
 
@@ -961,6 +969,21 @@ def _ro1_recorder(hcon, league, forecast_at, sm1_sha, n_markets=None):
         return ro1.Recorder(league, hcon, forecast_at, sm1_sha, n_markets=n_markets)
     except Exception as e:                               # noqa: BLE001
         return _Ro1Failed(f"{type(e).__name__}: {str(e)[:160]}")
+
+
+def _rvs1_recorder(scon, hcon, league, forecast_at, log=None):
+    """The rvs-1 prospective recorder for NFL rush attempts (sports/model/rvs1.py, REGISTER A16); None for another
+    league, with SPORTS_SHADOW_RVS1=0, without a verified artifact, or when it cannot start (sm-1 is never affected)."""
+    if league != "nfl":
+        return None
+    try:
+        from . import rvs1
+        if not rvs1.enabled():
+            return None
+        art = rvs1.load()
+        return rvs1.Recorder(scon, hcon, forecast_at, art=art, log=log) if art is not None else None
+    except Exception:                            # noqa: BLE001 - shadow never breaks sm-1
+        return None
 
 
 def _shadow_recorder(scon, hcon, league, forecast_at, absences, up):
