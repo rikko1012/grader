@@ -1146,6 +1146,15 @@ def main(argv=None):
                         print(json.dumps({"usage": sport, "trial": output}, sort_keys=True))
                 except Exception as exc:
                     print(json.dumps({"usage": sport, "error": type(exc).__name__}))
+            # Reuse earlier official boxes only after member publication.
+            if 68 - (time.monotonic() - started) >= 2.5:
+                try:
+                    from ..model import td_split
+                    output = td_split.run(a.root or _default_root())
+                    if output:
+                        print(json.dumps({"td_split":output},sort_keys=True))
+                except Exception as exc:
+                    print(json.dumps({"td_split":type(exc).__name__}))
     print(json.dumps(report, sort_keys=True))
     return exit_code(report)
 
