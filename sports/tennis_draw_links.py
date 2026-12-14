@@ -14,6 +14,8 @@ from .contracts import parse_utc
 # Checked book id -> 365Scores id, complete listed name and source spelling.
 # Both players, exact clock, level and event series must agree as well.
 ATP = {
+    "e2f6dab0-e8af-4602-a3fc-ee0ccd1fe77a": ("90142", "James van Herzeele", "James Van Herzeele"),
+    "4a4c4212-edb6-4e0b-ab30-b01124fcfc99": ("80912", "Spencer Johnson", "Spencer Johnson"),
     "fd869b87-cb04-45b3-b0d5-932c24723487": ("74568", "M Rifqi Fitriadi", "M Rifki Fitriadi"),
     "267d886e-527c-44e0-98ab-eae0c719371e": ("76953", "Daniil Sarksian", "Sarksian D."),
     "7c8e35c4-d446-4e72-83c7-09258303fe9c": ("74152", "Gabriel Schenekenberg", "Schenekenberg G."),
@@ -23,11 +25,24 @@ ATP = {
 DRAWS = {
     "7862": ("Nonthaburi", "ATP Challenger Nonthaburi 4",
              {"74568": ("76953", "Sarksian D.", "Daniil Sarksian"),
-              "76953": ("74568", "M Rifki Fitriadi", "M Rifqi Fitriadi")}),
+              "76953": ("74568", "M Rifki Fitriadi", "M Rifqi Fitriadi"),
+              "90142": ("74568", "M Rifki Fitriadi", "M Rifqi Fitriadi"),
+              "80912": ("25644", "Seong Chan Hong", "Seongchan Hong")}),
     "9183": ("Blumenau", "ATP Challenger Blumenau",
              {"74152": ("69420", "Ignacio Carou", "Ignacio Carou"),
               "69420": ("74152", "Schenekenberg G.", "Gabriel Schenekenberg"),
               "74967": ("93335", "Tsz Fu Wong", "Tsz Fu Wong")}),
+}
+
+
+# Verified Limoges singles identifiers. Match full names, both 365Scores
+# participants and an active, explicitly labelled second app on the same
+# start. Keep these spellings out of the historical and settlement resolver.
+_LIMOGES = {
+    "Vendula Valdmannova": ("297611", "229fb5ce-3126-4736-8b82-bbe7c43be038",
+                            "77631", "Vendula Valdmannova"),
+    "Tina Nadine Smith": ("234854", "67e4d2b6-b7ef-4118-bd72-e2e09435e629",
+                           "75154", "Tina Smith"),
 }
 
 
@@ -72,7 +87,8 @@ def conflicting(offer, fact):
     event = fact.get("event") or {}
     return (not enabled() or fact["current_draw_link"] != context(offer)
             or event.get("status") != "scheduled" or event.get("start") != offer.get("start")
-            or (offer.get("platform") == "underdog" and not h.tennis_names_1213()))
+            or (not h.tennis_names_1213() and (offer.get("platform") == "underdog"
+                or (offer.get("player") in _LIMOGES and offer.get("opponent") in _LIMOGES))))
 
 
 def _recent(o, now):
@@ -111,6 +127,28 @@ class Links:
             except (AttributeError, KeyError, TypeError, ValueError):
                 continue
 
+    def _confirmed_names(self, o, other, m):
+        if (not h.tennis_names_1213() or o.get("competition")
+                or {o["player"], o["opponent"]} != set(_LIMOGES)
+                or parse_utc(other["start"]) != parse_utc(o["start"])):
+            return
+        prize, ud, pid, _ = _LIMOGES[o["player"]]
+        prefix = "wta:player:365scores:"
+        if (o["player_id"] != "tennis:prizepicks:" + prize
+                or other["player_id"] != "tennis:underdog:" + ud
+                or len(m["participants"]) != 2
+                or {(p["id"], p["name"]) for p in m["participants"]}
+                != {(prefix + k, name) for _, _, k, name in _LIMOGES.values()}):
+            return
+        identity = dict(event_id=m["event_id"], player_id=prefix + pid, competition="wta125")
+        if h.resolve(other, self.matches) != identity:
+            return
+        # An additional named draw inside the normal join window, even a
+        # cancelled one, makes an unlabelled PrizePicks identity ambiguous.
+        if any(h.resolve(o, [z]) for z in self.matches if z is not m):
+            return
+        return identity
+
     def _limoges(self, o, m):
         # The unlabelled PP offer has two candidates with different clocks.
         # Require the independently labelled draw, exact pair and matching time.
@@ -126,6 +164,8 @@ class Links:
         if len(evidence) != 1:
             return
         other = next(iter(evidence.values()))
+        if {o["player"], o["opponent"]} == set(_LIMOGES):
+            return self._confirmed_names(o, other, m)
         if (parse_utc(other["start"]) != parse_utc(o["start"]) or len(m["participants"]) != 2
                 or {z["name"] for z in m["participants"]} != {o["player"], o["opponent"]}):
             return
@@ -158,14 +198,15 @@ class Links:
                 return
             when = parse_utc(o["start"])
             select = self._limoges if o["platform"] == "prizepicks" else _tour_link
-            candidates = [r for e in self.events.get(when, ()) if e.get("status") == "scheduled"
+            candidates = [(r, e) for e in self.events.get(when, ()) if e.get("status") == "scheduled"
                           and (r := select(o,e))]
             if len(candidates) == 1:
                 # Even an exact clock is insufficient if the source lists the
                 # same entrant twice in the admissible time window.
-                stamps = self.appearances[candidates[0]["player_id"]]
-                if sum(abs(ts-when) <= timedelta(hours=2) for ts in stamps) == 1:
-                    return candidates[0]
+                identity, event = candidates[0]
+                if all(sum(abs(ts-when) <= timedelta(hours=2) for ts in self.appearances[p["id"]]) == 1
+                       for p in event["participants"]):
+                    return identity
         except (KeyError, ValueError, TypeError, AttributeError, OverflowError):
             return
 
