@@ -114,10 +114,11 @@ def prediction(*, sport, event, player, stat, period, platform, offer, revision,
     return row
 
 
-def resolution(sport, ref, actual, available, *, void=False):
-    if sport not in SPORTS or not ref or (void and actual is not None) or (not void and not number(actual)):
+def resolution(sport, ref, actual, available, *, void=False, pending=False):
+    if (sport not in SPORTS or not ref or (void and pending)
+            or ((void or pending) and actual is not None) or (not (void or pending) and not number(actual))):
         raise ValueError("invalid outcome")
-    return sport, digest([sport, ref]), actual, ts(available)
+    return sport, digest([sport, ref]), actual, ts(available), ('pending' if pending else 'void' if void else 'played')
 
 
 def _schema(con):
@@ -130,7 +131,8 @@ def _schema(con):
     ) WITHOUT ROWID;
     CREATE INDEX IF NOT EXISTS by_ref ON pairs(ref);
     CREATE TABLE IF NOT EXISTS results(
-        id INTEGER PRIMARY KEY, ref TEXT NOT NULL, actual REAL, available REAL NOT NULL, observed REAL NOT NULL
+        id INTEGER PRIMARY KEY, ref TEXT NOT NULL, actual REAL, available REAL NOT NULL, observed REAL NOT NULL,
+        status TEXT NOT NULL CHECK(status IN ('pending','void','played'))
     );
     CREATE INDEX IF NOT EXISTS latest ON results(ref,id DESC);
     CREATE TABLE IF NOT EXISTS pending(
@@ -146,6 +148,26 @@ def _schema(con):
                 BEFORE {op} ON {table} BEGIN SELECT RAISE(ABORT,'immutable'); END""")
 
 
+def identity(row):
+    """The first quote per native offer wins, including a first abstention."""
+    keys = IDENTITY[:-1] + ("version", "candidate_version")
+    return bytes.fromhex(digest([row[k] for k in keys]))[:20]
+
+
+def recorded(folder, rows):
+    """Avoid re-running expensive simulations on previously sealed offers."""
+    if not rows or not (Path(folder) / FILE).is_file():
+        return set()
+    keys = [identity(r) for r in rows]
+    seen = set()
+    with closing(reader(folder)) as con:
+        for i in range(0, len(keys), 128):
+            group = keys[i:i+128]
+            sql = "SELECT k FROM pairs WHERE k IN (" + ",".join("?" for _ in group) + ")"
+            seen.update(k for k, in con.execute(sql, group))
+    return seen
+
+
 def _freeze(con, row, clock):
     if not on(row["sport"]):
         return "off"
@@ -153,8 +175,7 @@ def _freeze(con, row, clock):
     issued = clock()
     if not max(ts(row["baseline_at"]), ts(row["known"]), ts(REGISTERED)) <= issued < lock:
         return "outside_window"
-    identity = [row[k] for k in IDENTITY[:-1] + ("version", "candidate_version")]
-    k = bytes.fromhex(digest(identity))[:20]
+    k = identity(row)
     if con.execute("SELECT 1 FROM pairs WHERE k=?", (k,)).fetchone():
         return "repeat"
     row = dict(row, issued=iso(issued))
@@ -173,7 +194,7 @@ def _freeze(con, row, clock):
 
 
 def _resolve(con, value, clock):
-    sport, ref, actual, available = value
+    sport, ref, actual, available, status = value
     if not on(sport):
         return "off"
     row = con.execute("SELECT max(start) FROM pairs WHERE ref=? AND sport=?", (ref, sport)).fetchone()
@@ -182,17 +203,17 @@ def _resolve(con, value, clock):
     current = clock()
     if not row[0] <= available <= current:
         return "outcome_timing"
-    last = con.execute("SELECT actual,available FROM results WHERE ref=? ORDER BY id DESC LIMIT 1",
+    last = con.execute("SELECT actual,available,status FROM results WHERE ref=? ORDER BY id DESC LIMIT 1",
                        (ref,)).fetchone()
     if last:
         if last[1] > available:
             return "older_outcome"
-        if last[0] == actual:
+        if last[0] == actual and last[2] == status:
             return "same_outcome"
         if last[1] == available:
             return "conflicting_outcome"
-    con.execute("INSERT INTO results(ref,actual,available,observed) VALUES(?,?,?,?)",
-                (ref, actual, available, current))
+    con.execute("INSERT INTO results(ref,actual,available,observed,status) VALUES(?,?,?,?,?)",
+                (ref, actual, available, current, status))
     return "corrected" if last else "settled"
 
 

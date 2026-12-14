@@ -775,6 +775,7 @@ def _opponent_record(doc, fixture):
            'offered_sides', 'side_chance', 'made_at', 'start_utc', 'projection', 'provenance')}
     row['lineup'] = [[p.get('player_id'), p.get('team_id')] for p in fixture['players']]
     row['verified_start'] = fixture.get('series_started_at')
+    row['roles'] = {str(p.get('player_id')): p.get('role') for p in fixture['players']}
     return row
 
 
@@ -803,6 +804,14 @@ def _feedback(st, fcon, maps, docs, now_fn):
     except Exception as exc:
         st['feedback'] = {'error': type(exc).__name__}
     _opponents(st, fcon, maps, docs, now_fn)
+    if now_fn is None:
+        try:
+            from forecast_feedback import dota_duration
+            measured = dota_duration.observe(cap.journal_dir(), fcon, maps, docs)
+            if measured:
+                st["duration_trials"] = measured
+        except Exception as exc:
+            st["duration_trials"] = {"error": type(exc).__name__}
 
 
 def _run_pass(st, read_maps_fn, read_fixtures_fn, now_fn, read_lh_fn=None):

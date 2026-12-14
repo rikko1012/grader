@@ -1014,6 +1014,13 @@ def run(con, db=None, now=None, market=None):
                     counts["_opponent_trials"] = seen
             except Exception as exc:
                 counts["_opponent_trials"] = {"error": type(exc).__name__}
+            try:
+                from . import role_pressure
+                recorded = role_pressure.observe(con, h, news)
+                if recorded:
+                    counts["_role_pressure"] = recorded
+            except Exception as exc:
+                counts["_role_pressure"] = {"error": type(exc).__name__}
     finally:
         if db is None:
             h.db.close()
