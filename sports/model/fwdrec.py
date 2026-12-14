@@ -355,7 +355,7 @@ def _forecast_content(row):
     Any different model, probability, price, evidence or hold remains distinct.
     """
     ignored = {"issued", "known", "input_cutoff", "forecast_at", "baseline_at",
-               "baseline_forecast_id", "first_observation", "rivals"}
+               "baseline_forecast_id", "first_observation", "rivals", "line_feedback", "line_feedback_error"}
     return "v2:" + _sha({k:v for k,v in row.items() if k not in ignored})[:32]
 
 
@@ -403,10 +403,17 @@ class Recorder:
                   "sealed_batches": 0, "cap_skipped": 0, "run_capped": 0, "pre_registration": 0}
         self.error, self.seconds, self.steps, self.con, self._ready = None, 0.0, {}, None, False
         self._cache = {}
+        self._line_fit = None
         if self.art:
             t0 = time.time()
             try:
                 self.con = db(self.PREFIX, path)
+                if self.PREFIX in ("nmr1","rvs2") and environment()=="production":
+                    try:
+                        from forecast_feedback import line_worker
+                        self._line_fit = line_worker,line_worker.prepare(_path(path),self.SPORT,_ts(forecast_at))
+                    except Exception:
+                        self.c["line_fit_deferred"] = 1
             except Exception as e:                       # noqa: BLE001 - a locked / unreadable file: counted, no rows
                 self.c["errors"] += 1
                 self.error = f"{type(e).__name__}: {str(e)[:160]}"
@@ -572,6 +579,9 @@ class Recorder:
             row["first_observation"] = last is None      # "first pregame observation" per offer and model pair
             if last is None and getattr(self, "rivals", None) is not None:
                 self.rivals.attach(row, o, base)  # primary pair and update key are already frozen
+            if last is None and self._line_fit:
+                worker, model = self._line_fit
+                row = worker.annotate(model, row)
             rows.append((rid, row, detail, content))
         if not rows:
             return 0

@@ -186,7 +186,7 @@ def recorded(folder, rows):
     return seen
 
 
-def _freeze(con, row, clock):
+def _freeze(con, row, clock, daily=None):
     if not on(row["sport"]):
         return "off"
     lock = ts(row["start"])
@@ -198,6 +198,9 @@ def _freeze(con, row, clock):
         return "repeat"
     row = dict(row, issued=iso(issued),
                environment="production" if os.environ.get("RENDER_SERVICE_ID") else "non_production")
+    if daily:
+        worker, models = daily
+        row = worker.annotate(models.get(row["sport"]), row)
     stamp = clock()
     if not issued <= stamp < _deadline(row):
         return "outside_window"
@@ -216,7 +219,7 @@ def _resolve(con, value, clock):
     sport, ref, actual, available, status = value
     if not on(sport):
         return "off"
-    row = con.execute("SELECT max(start) FROM pairs WHERE ref=? AND sport=?", (ref, sport)).fetchone()
+    row = con.execute("SELECT max(start) FROM pairs INDEXED BY by_ref WHERE ref=? AND sport=?", (ref, sport)).fetchone()
     if not row or row[0] is None:
         return "unmatched"
     current = clock()
@@ -245,6 +248,19 @@ def write(folder, rows=(), outcomes=(), *, checked=(), cursor=None, budget=.25, 
         return {"paused": "disk_reserve"}
     path = root / FILE
     counts = Counter()
+    daily = None
+    # No gradient fitting in a write transaction or on a serving request.
+    # A missing, stale or unreadable optional fit never prevents ordinary capture.
+    if rows and os.getenv("RENDER_SERVICE_ID") and os.getenv("SCOUT_LINE_FEEDBACK", "1") == "1":
+        try:
+            from . import line_worker
+            now = time.time()
+            requested = {r["sport"] for r in rows if r.get("tail_protocol") and
+                         abs(now-ts(r["baseline_at"])) < 3600}
+            if requested and path.is_file():
+                daily = line_worker, {s:line_worker.prepare(path,s,now) for s in requested}
+        except Exception:
+            counts["line_fit_deferred"] += 1
     with closing(sqlite3.connect(str(path), timeout=.06)) as con:
         _schema(con)
         # Cold storage allocation must not consume the entire first work slice.
@@ -277,7 +293,7 @@ def write(folder, rows=(), outcomes=(), *, checked=(), cursor=None, budget=.25, 
                 if _deadline(row) <= clock() + 2:
                     counts["late"] += 1
                     continue
-                status = _freeze(con, row, clock)
+                status = _freeze(con, row, clock, daily)
                 counts[status] += 1
                 if status == "forecast" or status.startswith("missing:"):
                     expires = min(expires, _deadline(row))
@@ -303,7 +319,7 @@ def sealed_times(folder, sport, refs):
         return {}
     with closing(reader(folder)) as con:
         return dict(con.execute(
-            "SELECT ref,max(sealed) FROM pairs WHERE sport=? AND ref IN ("
+            "SELECT ref,max(sealed) FROM pairs INDEXED BY by_ref WHERE sport=? AND ref IN ("
             + ",".join("?" for _ in refs) + ") GROUP BY ref", (sport, *refs)))
 
 

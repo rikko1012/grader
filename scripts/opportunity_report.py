@@ -275,6 +275,9 @@ def evaluate(pages, *, now=None):
         if first["basis"] == "production":
             from scripts.probability_report import paired
             summary["verified_probability_comparisons"] = paired(v)
+            if any("line_feedback" in row or "line_feedback_error" in row for row,result in v):
+                from scripts import line_feedback_report
+                summary["line_learning"] = line_feedback_report.summarize(v)
         summary.update(outcome_timing=_timing_groups(v), pending_checks=dict(waiting[k]))
         output.append(summary)
     return dict(sport=first["sport"], basis=first["basis"], status=first["status"], total=len(ordered),
