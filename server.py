@@ -4054,6 +4054,8 @@ def board_forever():
             todo.sort(key=lambda r: (not moved(r), not stale(r), r.get("start") or "9", str(r.get("matchup") or ""),
                                      str(r.get("player") or "").lower(), r.get("prop") or ""))
 
+            # Private prospective measurements. No new network calls or member-path work.
+            round_pairs = []
             def one(r):
                 members_idle()                            # members first, but the board never stalls
                 # audit 21: the row as the feed has it NOW (the pass's snapshot can be minutes or hours old while members
@@ -4191,6 +4193,9 @@ def board_forever():
                         perf_shadow.attach(res, r)            # fh-1 shadow (full history), logged beside it - never a live input
                         try:
                             picklog.log_async(res, v, test=2)
+                            if not grade_display.bo3_shadow(g):
+                                from forecast_feedback import cs2_rounds
+                                cs2_rounds.collect(round_pairs, res, v, picklog.MODEL_VERSION)
                         except Exception:
                             traceback.print_exc()
                     if grade_display.bo3_shadow(g):
@@ -4245,6 +4250,13 @@ def board_forever():
             # a line that left the feed / whose match started is dropped (no endless 10 s retry pause, no unbounded board)
             prune_board(feeds)
             _board_save()
+            try:
+                from forecast_feedback import cs2_rounds
+                recorded = cs2_rounds.finish(round_pairs, picklog.DB)
+                if recorded:
+                    print("cs2 opportunity", recorded, flush=True)
+            except Exception as exc:
+                print("cs2 opportunity error", type(exc).__name__, flush=True)
             try:                                      # roles: the HLTV scraper's tables (30 min), then Liquipedia
                 roles.refresh_hltv()
             except Exception:
