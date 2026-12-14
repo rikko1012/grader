@@ -28,3 +28,14 @@ containment check of the same day (logs/nfl_absent_1213, frozen PREREG_TO1.md) w
    so the real-line hit rate is reported only from the to-1 rows (no model refit), labelled as such.
 5. **What a pass means.** A passing market gets the factor behind SPORTS_NFL_ABSENT (default OFF), byte-identical off.
    It moves no grade until a forward shadow score and the owner release.
+
+### Result (2026-12-13): 0 of 5 pass - nothing wired, no flag added
+| test | pooled CRPS diff [game CI] | Holm p | ref log-loss diff | folds better | sign every fold | ref-line hit diff [CI] |
+|---|---|---|---|---|---|---|
+| vac_car / rush_att | -0.016 [-0.039, +0.007] | 0.45 | -0.0023 | 3/4 | yes | -0.8 pt [-2.3, +0.8] |
+| vac_car / rush_yds | -0.009 [-0.109, +0.095] | 0.87 | +0.0008 | 3/4 | yes | -0.1 pt [-1.3, +1.1] |
+| vac_tgt / rec | +0.001 [+0.0001, +0.002] | 0.99 | +0.0008 | 1/4 | no | -0.4 pt [-0.7, -0.1] |
+| vac_tgt / rec_yds | -0.003 [-0.011, +0.006] | 0.77 | +0.0001 | 3/4 | yes | -0.0 pt [-0.3, +0.2] |
+| qb_out / pass_yds | -0.175 [-0.447, +0.094] | 0.45 | -0.0015 | 3/4 | yes (+) | -0.1 pt [-1.5, +1.2] |
+Results: sports/research/results/af1_nfl.json. Every factor stays at weight 0. The rush terms point the hypothesised way
+(positive coefficient in every fold, small CRPS gain) but are far from the bar.
