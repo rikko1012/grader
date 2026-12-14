@@ -500,6 +500,12 @@ def forecast_league(scon, hcon, league, forecast_at=None, log=print):
     rec5 = _ro1_recorder(hcon, league, forecast_at, art["sha"], len(art["markets"]))   # ro-1 CAPTURE (proposed A15)
     rec6 = _rvs1_recorder(scon, hcon, league, forecast_at, log)                # rvs-1 SHADOW (REGISTER A16)
     rec7 = _fwd_recorder(scon, hcon, league, forecast_at, log)   # nmr-1 (NBA, A17) / rvs-2 (NFL, A18) SHADOW
+    if rec7 is not None:
+        try:
+            from . import market_rivals
+            rec7.rivals = market_rivals.begin(rec7, quotes)
+        except Exception as exc:
+            out["rivals_unavailable"] = type(exc).__name__
     tw = _tw1(league, art["sha"])                                             # tw-1 per-market layer (REGISTER A7 8)
     f12 = (nflfix.F12Recorder(forecast_at) if league == "nfl" and (nflfix.f12_on() or nflfix.rush1_on())
            else None)                                                         # F12 / rush-1 SHADOW log (both off)

@@ -549,6 +549,8 @@ class Recorder:
                 self.c["unchanged"] += 1
                 continue
             row["first_observation"] = last is None      # "first pregame observation" per offer and model pair
+            if last is None and getattr(self, "rivals", None) is not None:
+                self.rivals.attach(row, o, base)  # primary pair and update key are already frozen
             rows.append((rid, row, detail, content))
         if not rows:
             return 0
@@ -613,6 +615,8 @@ class Recorder:
             pass
         if self.con is not None:
             self.con.close()
+        if getattr(self, "rivals", None) is not None:
+            self.c["market_rivals"] = dict(self.rivals.stats)
         out = {"model_version": self.VERSION, "artifact": (self.art or {}).get("sha"), "enabled": self.enabled(),
                **self.c, "seconds": round(self.seconds, 3), "steps_s": self.steps,
                "protocols": {m: self.protocol(m)[0] if self.protocol(m)[0] == UNREGISTERED else "registered"
