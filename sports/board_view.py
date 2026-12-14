@@ -325,6 +325,85 @@ def books_disagree(league, po, pu, books, chances=()):
     return BD_CODE, side, bp
 
 
+# to-1213 teammate-out hold (owner 2026-12-13: a member reversed 4 NFL Unders - London rec_yds, Monangai / Taylor / Hubbard
+# rush_att - because teammates were out, and all 4 went Over). sm-1 NFL has NO same-game teammate-absence input
+# (forward.injury_absences is NBA only; nfl_frame reads past games only), so a teammate's vacated workload is not in the
+# projection. Frozen rule (cs2_scout_ops/logs/nfl_absent_1213/PREREG_TO1.md, sha256 38596bac...): an NFL row is held (no
+# side, letter, stake or slip leg; cw-1204b then prints no chance) when a teammate in the stat's group is definitely out
+# for this game - availability.ruling (the av-1 bar: ESPN ruling with return date, or the game-day inactive list; never
+# Questionable / Doubtful) - and was a meaningful member of that group: over his last <= TO_LAST_N played games for this
+# team that started within TO_WINDOW_D days before this game (>= 1 game), mean carries >= 8 with < 5 pass attempts (RUSH:
+# rush_att / rush_yds), targets >= 5 (REC: rec / rec_yds), pass attempts >= 20 (QB: pass_yds). A teammate out longer
+# than the window is already in the player's own recent games, so he never triggers it. Evaluated LAST (after av-1, os-2,
+# po-1204): a quote an existing rule holds keeps its code. DEFAULT OFF (SPORTS_NFL_TEAMMATE_OUT_HOLD=1 turns it on, read
+# per call); off, no teammate is read and every x is byte-identical. A tested vacated-opportunity input replaces it.
+TO_VERSION = "to-1213"
+TO_CODE = "teammate_out"
+TO_LEAGUES = ("nfl",)
+TO_GROUP = {"rush_att": "RUSH", "rush_yds": "RUSH", "rec": "REC", "rec_yds": "REC", "pass_yds": "QB"}
+TO_WINDOW_D, TO_LAST_N = 35, 4
+TO_TEXT = "Held: {mate} is out; his workload is not in this projection"
+SANITY_TEXT[TO_CODE] = "Held: a teammate is out; his workload is not in this projection"   # pool / picks (no name)
+
+
+def teammate_out_hold_on():
+    import os
+    return os.environ.get("SPORTS_NFL_TEAMMATE_OUT_HOLD", "0").strip().lower() in ("1", "true", "on", "yes")
+
+
+def teammate_group_load(group, games, start_utc, team_id=None):
+    """The frozen to-1213 test for ONE teammate: -> his mean group workload (carries / targets / pass attempts per game)
+    when he is a meaningful member of `group`, else None. games = his per-game history (snapshots.player_games shape:
+    start_utc, participation, parts, team.team_id), any order; only PLAYED games for team_id (when given) that started in
+    the TO_WINDOW_D days before start_utc count, newest TO_LAST_N."""
+    from datetime import datetime, timedelta, timezone
+
+    def p(s):
+        t = datetime.fromisoformat(str(s).replace("Z", "+00:00"))
+        return t if t.tzinfo else t.replace(tzinfo=timezone.utc)
+    try:
+        start = p(start_utc)
+    except (TypeError, ValueError):
+        return None
+    lo = start - timedelta(days=TO_WINDOW_D)
+    gl = []
+    for g in games or ():
+        try:
+            t = p(g.get("start_utc"))
+        except (TypeError, ValueError):
+            continue
+        if not (lo <= t < start) or g.get("participation") != "played":
+            continue
+        if team_id is not None and ((g.get("team") or {}).get("team_id") not in (None, team_id)):
+            continue
+        gl.append((t, g.get("parts") or {}))
+    gl = [x for _, x in sorted(gl, key=lambda z: z[0], reverse=True)[:TO_LAST_N]]
+    if not gl:
+        return None
+
+    def m(k):
+        return sum(float(x.get(k) or 0.0) for x in gl) / len(gl)
+    if group == "RUSH" and m("rush_att") >= 8.0 and m("pass_att") < 5.0:
+        return m("rush_att")
+    if group == "REC" and m("targets") >= 5.0:
+        return m("targets")
+    if group == "QB" and m("pass_att") >= 20.0:
+        return m("pass_att")
+    return None
+
+
+def teammate_out_x(league, stat, mates):
+    """to-1213 -> the hold x for one row, or None. mates = [(teammate name, group, load)] of this row's player's
+    definitely-out meaningful teammates (any group; only the stat's group counts). Switch off / not NFL -> None."""
+    if league not in TO_LEAGUES or not mates or not teammate_out_hold_on():
+        return None
+    grp = TO_GROUP.get(stat)
+    hit = sorted((m for m in mates if m[1] == grp), key=lambda m: (-(m[2] or 0), str(m[0])))
+    if not hit:
+        return None
+    return {"b": TO_CODE, "t": TO_TEXT.format(mate=hit[0][0]), "v": TO_VERSION}
+
+
 def withhold_mark(league, x, model, reason_codes, chances, mu, line):
     """cw-1204 / cw-1204b: stamp x["wh"] in place on a HELD quote (any x["b"]). "cw-1204" when its estimate is unsupported
     (round-1 condition: NFL, OVP at >= ROLE_P or rg-1203's role condition); else "cw-1204b" for every other held NFL / NBA
