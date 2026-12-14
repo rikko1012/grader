@@ -15,6 +15,10 @@ OU = '00000000-0000-0000-0000-000000001234'
 
 
 def _old_revision(row):
+    # Reconstruct the previous payload, before the one-side audit marker was added.
+    # Also pin the reference hashes generated with the exact 6798d70ad5 adapter below.
+    row = dict(row)
+    assert row.pop('single_checked', None) is True
     content = {k: v for k, v in row.items() if k not in ('observed_at', 'source_updated_at', 'revision', 'ud_ids')}
     return hashlib.sha256(json.dumps(content, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
 
@@ -24,11 +28,13 @@ def test_underdog_rows_carry_link_ids_outside_the_revision():
     t['over_under_lines'][0]['over_under']['id'] = OU
     row = offers.underdog(t, NOW)[0]
     assert row['ud_ids'] == [OU, 'g1', None]
+    assert row['revision'] == 'ece265403ce684f0ce069b184512e25dc5de9698fee48eebc87c65ba62138a8e'
     assert row['revision'] == _old_revision(row)              # exactly the revision main wrote for this line
     s = ud_soccer()
     s['over_under_lines'][0]['over_under_id'] = OU
     row = offers.underdog_soccer(s, NOW)[0]
     assert row['ud_ids'] == [OU, 9, None] and row['revision'] == _old_revision(row)
+    assert row['revision'] == '4f7fa19697ecb052fb19ccb78e8fdb56ec7af8295896490a208fcdc59a579ab0'
     # Underdog listed no over_under id: no ids (never a made-up link), the row is otherwise the same
     assert 'ud_ids' not in offers.underdog(ud_tennis(), NOW)[0]
 
