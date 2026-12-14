@@ -8,6 +8,30 @@ from datetime import datetime, timezone
 from forecast_feedback import settled_feedback as fb
 
 
+def _opportunities(root, sport, doc, stats):
+    """Worker process only. Restore the cache and release every reader on error."""
+    from . import opportunity_expansion as exp, expansion_history as history
+    jobs = [("opportunity", exp.observe, {}), ("one_side", exp.observe, dict(budget=.55, single=True))]
+    if sport == "tennis":
+        jobs.append(("all_courts", exp.observe_all_courts, {}))
+    own = not history._EVENTS_ON[0] and os.getenv("SCOUT_FORECAST_READ_CACHE", "1") == "1"
+    try:
+        if own:
+            history._EVENTS_ON[0] = True
+        for name, step, opts in jobs:
+            try:
+                result = step(root, sport, doc, **opts)
+                if result:
+                    stats[name] = result
+            except Exception as exc:
+                stats[name] = {"error": type(exc).__name__}
+    finally:
+        if own:
+            history._EVENTS_ON[0] = False
+            history._EVENTS.clear()
+            history.close_research_readers()
+
+
 def run(root, sport, now=None):
     source = root/'forecasts.db'
     published = root/'forecasts.json'
@@ -24,19 +48,9 @@ def run(root, sport, now=None):
                                     if r.get('sport') == sport and not r.get('archived')], now=now)
     if now is None:
         try:
-            from . import opportunity_expansion
-            trial = opportunity_expansion.observe(root, sport, doc)
-            if trial:
-                stats['opportunity'] = trial
+            _opportunities(root, sport, doc, stats)
         except Exception as exc:
-            stats['opportunity'] = {'error':type(exc).__name__}
-        try:
-            from . import opportunity_expansion
-            supplement = opportunity_expansion.observe(root, sport, doc, budget=.55, single=True)
-            if supplement:
-                stats['one_side'] = supplement
-        except Exception as exc:
-            stats['one_side'] = {'error':type(exc).__name__}
+            stats["opportunity"] = {"error": type(exc).__name__}
     path = root/'residual-v1.db'
     if not path.exists() or 'error' in stats:
         return stats

@@ -1,8 +1,8 @@
 """Pregame tennis simulation with explicit service-count and game-count cohorts.
 
-Player and opponent observations come from the same competition and verified
-surface. The second path requires exact non-tiebreak service-game denominators,
-never point percentages or an inference from the eventual match length.
+The original model conditions on a verified surface. The separately registered
+all-court comparison uses complete point counts within the same tour regardless
+of court metadata. That comparison never uses the game-count approximation.
 """
 from __future__ import annotations
 
@@ -12,6 +12,9 @@ import math
 from forecast_feedback import opportunity as op
 from ..expansion_formats import context, tour_rule
 
+ALL_REGISTERED = "2026-12-14T20:04:18Z"
+ALL_PROTOCOL = "2dff662f988ec62af6eaa675b936d6e5a7c7ee6a0d44dacdcded9f84f27072a8"
+ALL_LABEL = "all_courts"
 DRAWS = 2048
 SERVICE = ("service_points", "service_points_won", "return_points", "return_points_won")
 GAME = ("games_played", "games_won", "breakpoints_won", "tie_breakers_played")
@@ -74,7 +77,7 @@ def _stats(player, load, columns, surface, catalog, cutoff, event):
             if (e == event or keys[e] != 1 or not r.get("source") or not op.number(val) or val < 0
                     or int(val) != val or not op.ts(r["date"]) < op.ts(r["known_at"]) <= cutoff
                     or cutoff - op.ts(r["date"]) > 365*86400
-                    or _court(catalog.get(e, {}), cutoff) != surface):
+                    or (surface != ALL_LABEL and _court(catalog.get(e, {}), cutoff) != surface)):
                 continue
             ledger.setdefault((e, r["date"], r["source"]), {})[stat] = int(val)
     return ledger
@@ -130,7 +133,7 @@ def _rate(own, opp, level):
     return Rates(p, min(p, ace), min(1-p, df))
 
 
-def simulate(f, match, catalog, load, cutoff):
+def simulate(f, match, catalog, load, cutoff, *, all_courts=False):
     from . import tennis
     ident = f["identity"]
     people = sorted(p["id"] for p in match.get("participants", []) if p.get("id"))
@@ -140,10 +143,16 @@ def simulate(f, match, catalog, load, cutoff):
     rules = _rules(ident["competition"], match, cutoff)
     if rules is None:
         return op.skip("unverified_singles_format")
-    surface = _court(match, cutoff)
+    if all_courts and (cutoff < op.ts(ALL_REGISTERED) or match.get("event_id") != ident["event_id"]
+                       or match.get("competition") != ident["competition"]
+                       or len(match.get("participants", [])) != 2 or match.get("is_double")
+                       or op.ts(match["start"]) <= cutoff):
+        return op.skip("unverified_all_courts")
+    surface = ALL_LABEL if all_courts else _court(match, cutoff)
     if not surface:
         return op.skip("unverified_surface")
-    for level in ("points", "holds"):
+    levels = ("points",) if all_courts else ("points", "holds")
+    for level in levels:
         cohort = [_summary(p, load, surface, catalog, cutoff, ident["event_id"], level) for p in people]
         if all(cohort):
             break
@@ -178,7 +187,9 @@ def projection(f, sim, *, distribution=None):
     y = sim["samples"][key][:, selected]
     if distribution is not None:
         distribution["ys"] = y
-    return op.estimate(float(y.mean()), sampling_se=round(float(y.std())/math.sqrt(DRAWS), 5),
+    proof = dict(scope_protocol=ALL_PROTOCOL, conditions="all observed surfaces") if (
+        sim["surface"] == ALL_LABEL) else {}
+    return op.estimate(float(y.mean()), **proof, sampling_se=round(float(y.std())/math.sqrt(DRAWS), 5),
                        basis=level, surface=sim["surface"], best_of=sim["fmt"], draws=DRAWS,
                        own_serve=round(sim["rates"][selected].serve_point_win, 5),
                        other_serve=round(sim["rates"][1-selected].serve_point_win, 5),

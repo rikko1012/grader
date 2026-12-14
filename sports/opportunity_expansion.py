@@ -63,6 +63,9 @@ def _join(sport, o, doc, research_doc, matches, now, *, single=False):
 def _row(sport, o, f, game, version_id, cutoff, result, *, single=False):
     ident = f["identity"]
     start = min((game["start"], f["start"]), key=op.ts)
+    # A skipped session can be shared between multiple lines. Copy the offer
+    # details so a later quote cannot rewrite an earlier abstention in memory.
+    result = dict(result, evidence=dict(result["evidence"]))
     result["evidence"].update(variant=o["variant"], sides=sorted(o["sides"]), quote_observed=o["observed_at"],
                               quote_start=o["start"], scheduled=game["start"], baseline_side=f["side"])
     row = op.prediction(sport=sport, event=ident["competition"] + ":" + str(ident["event_id"]),
@@ -76,7 +79,7 @@ def _row(sport, o, f, game, version_id, cutoff, result, *, single=False):
     return row
 
 
-def _outputs(root, sport, doc, now, deadline, counts, *, single=False):
+def _outputs(root, sport, doc, now, deadline, counts, *, single=False, all_courts=False):
     if not doc or doc.get("sport") != sport or not 0 <= now - op.ts(doc["at"]) <= 300:
         return []
     status, board = boards.board(SimpleNamespace(query={"sport": sport}))
@@ -89,12 +92,20 @@ def _outputs(root, sport, doc, now, deadline, counts, *, single=False):
     duplicates = Counter(keys)
     matches = {k: m for k, m in zip(keys, current) if duplicates[k] == 1}
     version_id = version(sport)
+    if all_courts:
+        if sport != "tennis" or single or now < op.ts(opportunity_tennis.ALL_REGISTERED):
+            return []
+        version_id = version_id.replace("tennis-exposure-1@", "tennis-all-courts-1@", 1)
+        if not version_id.startswith("tennis-all-courts-1@"):
+            raise ValueError("all-court comparison needs a separate version")
     candidates = {}
     for offer in board["offers"]:
         try:
             pair = _join(sport, offer, doc, facts_by_offer, matches, now, single=single)
             if pair:
                 f, facts, game = pair
+                if all_courts and op.ts(f["made_at"]) < op.ts(opportunity_tennis.ALL_REGISTERED):
+                    continue
                 record = _row(sport, offer, f, game, version_id, now, op.skip("not_computed"), single=single)
                 candidates.setdefault(op.identity(record), (offer, f, facts, game, record))
         except (KeyError, TypeError, ValueError):
@@ -139,8 +150,12 @@ def _outputs(root, sport, doc, now, deadline, counts, *, single=False):
             else:
                 event = (comp, game["event_id"])
                 if event not in simulations:
-                    simulations[event] = opportunity_tennis.simulate(f, game, catalog, history_loader, now)
+                    simulations[event] = opportunity_tennis.simulate(
+                        f, game, catalog, history_loader, now, all_courts=all_courts)
                 result = opportunity_tennis.projection(f, simulations[event], distribution=dist)
+                if all_courts:
+                    result = dict(result, evidence=dict(result["evidence"],
+                                                        scope_protocol=opportunity_tennis.ALL_PROTOCOL))
             pair = _row(sport, o, f, game, version_id, now, result, single=single)
             if not single:
                 if sport == "tennis":
@@ -204,3 +219,16 @@ def observe(root, sport, doc, *, clock=time.time, budget=.8, single=False):
         return result
     rows = _outputs(root, sport, doc, now, deadline, counts, single=single)
     return {**result, **counts, **op.write(journal, rows, clock=clock)}
+
+
+def observe_all_courts(root, sport, doc, *, clock=time.time, budget=1.5):
+    """Independent same-offer alternative. The shared native reference settles both arms."""
+    import os
+    if (budget <= 0 or sport != "tennis" or os.getenv("SCOUT_TENNIS_ALL_COURTS", "1") != "1"
+            or not op.on(sport) or root.resolve() != boards.root(sport).resolve()):
+        return {}
+    now, counts = clock(), Counter()
+    if now < op.ts(opportunity_tennis.ALL_REGISTERED):
+        return {}
+    rows = _outputs(root, sport, doc, now, time.monotonic() + budget, counts, all_courts=True)
+    return {**counts, **op.write(root, rows, clock=clock)}

@@ -22,7 +22,6 @@ import zlib
 from gradecore.projection_review import review
 from . import expansion_board as boards, store
 from .contracts import now_utc, parse_utc
-from .expansion import COMPETITIONS
 from .expansion_history import atomic_json
 
 VERSION = 'expansion-history-mean20-residual-v1'
@@ -74,12 +73,14 @@ def connect(sport):
 def history(c, identity, stat, scope, before):
     rows = store._latest_rows(c, 'stat', 'player_id=? AND stat=?',
                              [identity['player_id'], stat], before, 2000)
+    from .expansion_history import _seek_event
+    source_cache = {}
     events = {}
     for row in rows:
         obs = store._rec(row)
         if obs.scope != scope or obs.event_id == identity['event_id']:
             continue
-        event = store._any_event(c, obs.event_id, before)
+        event = _seek_event(c, source_cache, obs.event_id, before)
         if not event or not event.start_utc or event.start_utc >= before:
             continue
         value = {'record_id': row['record_id'], 'event_id': obs.event_id, 'start_at': event.start_utc,
@@ -293,7 +294,7 @@ def capture(c, sport, now, deadline):
         # Sibling lines may reuse a complete read within this pass at the exact
         # same cutoff. A file/WAL change invalidates it. No handles survive a read.
         with closing(store.connect(path,read_only=True)) as source:
-            event = store._any_event(source,eid,now)
+            event = events._seek_event(source, {}, eid, now)
             if not event or event.status!='scheduled' or not event.start_utc or event.start_utc<=now:
                 return None, (), ()
             games = history(source,{'event_id':eid,'player_id':pid},stat,scope,now)
