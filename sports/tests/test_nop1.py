@@ -495,6 +495,10 @@ def test_switch_off_registration_and_baseline_refusals(tmp_path, monkeypatch, wo
     assert late["not_pregame"] == 9 and _rows(db)[0] == []
     un, _, _ = _call(tmp_path / "un", monkeypatch, world, hist, news, offers=(("999999999", "targets", 4.5),))
     assert un["unmapped_player"] == 1 and un["written"] == 0
+    monkeypatch.setattr(_Guard, "availability", "suspended", raising=False)
+    sus, _, _ = _call(tmp_path / "sus", monkeypatch, world, hist, news)
+    assert sus["offer_not_open"] == 9 and sus["written"] == 0 and sus["sealed_batches"] == 0
+    monkeypatch.undo()
     monkeypatch.setenv("SPORTS_SHADOW_NRY1", "0")
     ny, _, _ = _call(tmp_path / "ny", monkeypatch, world, hist, news)
     assert ny["abstained"]["rush_efficiency_disabled"] == 3 and ny["written"] == 5

@@ -454,7 +454,7 @@ class Recorder(fwdrec.Recorder):
 
     def __init__(self, scon, hcon, forecast_at, path=None, art=None, log=None):
         super().__init__(scon, hcon, forecast_at, path=path, art=art, log=log)
-        self.c.update(baseline_published=0, unmapped_player=0)
+        self.c.update(baseline_published=0, unmapped_player=0, offer_not_open=0)
         if self.con is not None:
             try:
                 self.con.executescript(EXTRA_SCHEMA)
@@ -641,6 +641,9 @@ def record(scon, hcon, forecast_at, offers, up, idmap, events, log=None, path=No
         by = {}
         for rid, o in offers:
             if o.stat not in MARKETS or o.platform not in fwdrec.TARGETS or getattr(o, "scope", fwdrec.PERIOD) != fwdrec.PERIOD:
+                continue
+            if getattr(o, "availability", "open") != "open":      # a suspended / closed offer is not a comparison
+                rec.c["offer_not_open"] += 1
                 continue
             if o.stat in published:                      # a published sm-1 forecast exists: not a research control
                 rec.c["baseline_published"] += 1
