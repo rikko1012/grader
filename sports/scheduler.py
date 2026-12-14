@@ -1805,8 +1805,6 @@ class Scheduler:
             if spec["cls"] != LIGHT:                    # lights never block anyone: not worth a write
                 self._save_runs()
         st["failures_in_a_row"] = 0 if rc == 0 else st["failures_in_a_row"] + 1
-        if rc == 0:
-            st["last_ok_at"] = self.now()
         if spec["every_s"] is None:                     # on demand: re-check the trigger after a short pause
             wait = 2.0 if rc == 0 else min(900.0, 30.0 * (2 ** min(st["failures_in_a_row"], 5)))
         else:
@@ -1823,11 +1821,19 @@ class Scheduler:
                 if spec.get("fail_wait_max_s"):         # soccer-board-1125: a job whose output goes stale sooner than
                     back = min(back, float(spec["fail_wait_max_s"]))    # the plain back-off (quotes: rows live 300 s)
                 wait = max(wait, back)
+        no_quotes=False
+        if name=="ingest-kalshi" and rc==0:
+            from . import kalshi_cycle
+            wait,no_quotes=kalshi_cycle.recovery(self.now(),st["last_start"],wait)
+        if name=="ingest-kalshi":
+            st["rate_deferred"]=no_quotes
+        if rc == 0 and not no_quotes:
+            st["last_ok_at"] = self.now()
         st["next_start"] = self.now() + wait
         if rc == 0:
             if spec["every_s"] is not None:
                 self._save_next(name)                   # sched-sweep-1212 (1): OK runs only (no-op without a runs_path)
-            for nxt in spec.get("then") or ():          # e.g. the board build right after each collector cycle
+            for nxt in (() if no_quotes else spec.get("then") or ()):  # a wholly held read has no new UI input
                 ns = JOBS.get(nxt) or {}
                 if ns.get("enabled") and nxt not in self.running and ns.get("next_start") is not None:
                     ns["next_start"] = min(ns["next_start"], self.now())

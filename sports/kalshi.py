@@ -72,17 +72,27 @@ def parse(events, league, market):
 
 
 def _events(series):
-    evs, cursor = [], None
+    evs, cursor, seen = [], None, set()
     for _ in range(10):                                   # cursor paging, 200 events a page
         params = {"series_ticker": series, "status": "open", "with_nested_markets": "true", "limit": 200}
         if cursor:
             params["cursor"] = cursor
         body = net.get_json(f"{API}/events", params=params)
-        evs += body.get("events") or []
+        if not isinstance(body,dict) or not isinstance(body.get("events"),list):
+            raise ValueError("incomplete event response")
+        for event in body["events"]:
+            if (not isinstance(event,dict) or event.get("series_ticker",series)!=series
+                    or not isinstance(event.get("markets"),list)
+                    or any(not isinstance(m,dict) for m in event["markets"])):
+                raise ValueError("incomplete nested markets")
+        evs.extend(body["events"])
         cursor = body.get("cursor")
-        if not cursor:
-            break
-    return evs
+        if cursor is None or cursor=="":
+            return evs
+        if not isinstance(cursor,str) or cursor in seen:
+            raise ValueError("invalid events cursor")
+        seen.add(cursor)
+    raise ValueError("incomplete events paging")
 
 
 def load(lg, refresh=False):

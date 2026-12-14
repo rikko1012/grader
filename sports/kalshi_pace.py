@@ -125,7 +125,9 @@ def status():
                     c.row_factory = sqlite3.Row
                     row = c.execute("SELECT * FROM kalshi_gate WHERE id=1").fetchone()
                     if row:
-                        return dict(row, state="observed", host=HOST, hold_s=round(max(0, _until(c)-time.time()), 1))
+                        from . import kalshi_cycle
+                        return dict(row, state="observed", host=HOST, hold_s=round(max(0, _until(c)-time.time()), 1),
+                                    props=kalshi_cycle.summary())
         return {"state": "pending"}
     except Exception as exc:
         return {"state": "unavailable", "error": type(exc).__name__}
