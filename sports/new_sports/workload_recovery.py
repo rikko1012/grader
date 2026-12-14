@@ -112,7 +112,7 @@ def _reconcile(root, end_time, clock, *, single=False):
     if not path.is_file():
         return {}
     journal = single_offer.journal(root) if single else root
-    updates, checked, rejected = [], [], 0
+    updates, checked, rejected, reverified = [], [], 0, 0
     for sport in forecast.NEW_SPORTS:
         if not op.on(sport):
             continue
@@ -135,12 +135,19 @@ def _reconcile(root, end_time, clock, *, single=False):
             shadow = r.get("shadow") or {}
             if (r["side"] != side or settle.offer_key(r) != key or shadow.get("clock") != "wall"
                     or [r["event_id"],r["player_id"],r["stat"],r["scope"]] != [event,player,stat,scope]
-                    or not inputs or shadow.get("forecast_inputs_hash") != inputs):
+                    or not inputs):
                 rejected += 1
                 continue
+            if shadow.get("forecast_inputs_hash") != inputs:
+                from . import refresh_proof
+                if not refresh_proof.confirms(root, sport, link, r, end_time):
+                    rejected += 1
+                    continue
+                reverified += 1
             void = r["status"] == "void"
             updates.append(op.resolution(sport,refparts,None if void else r["value"],r["settled_at"],void=void))
-    return dict(op.write(journal,outcomes=updates,checked=checked,clock=clock), checked=len(checked), rejected=rejected)
+    return dict(op.write(journal,outcomes=updates,checked=checked,clock=clock), checked=len(checked), rejected=rejected,
+                refreshed_verified=reverified)
 
 
 def recover(root, *, budget=1., clock=time.time, single=False):
