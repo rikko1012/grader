@@ -1,11 +1,74 @@
 """Bounded automatic pregame roster/event capture for real expansion sports."""
 import json
+import hashlib
+import os
 from datetime import datetime,timedelta,timezone
 from pathlib import Path
 from . import entities,facts
 from .collect import Client,ESPN
 from .archive import save
 from .identity import key,instant,team_keys
+
+
+def _calendar_queue(offers, now, state):
+    """Prioritize an unseen game without abandoning an unfinished roster or the rotation.
+
+    The date is just a request hint. Both candidate days remain eligible and only
+    the provider's event, teams and UTC start prove identity. A new line or a
+    price move on the same game must never reset the cursor.
+    """
+    starts = {}
+    dates = set()
+    for o in offers:
+        start = instant(o["start"])
+        if start <= now:
+            continue
+        # US evening fixtures can still be active after UTC midnight. Never
+        # discard the preceding local scoreboard then. DST boundary games
+        # still get both days, so this order cannot assign their event.
+        early = start.hour < 5
+        primary = start.date() - timedelta(days=int(early))
+        dates.update((primary,start.date()))
+        yesterday = start.date() - timedelta(days=1)
+        dates.add(yesterday)
+        teams = tuple(sorted({key(o.get("team")), key(o.get("opponent"))} - {""}))
+        starts.setdefault(primary, set()).add((start.isoformat(),teams))
+    dates = sorted(dates)
+    if not dates:
+        return [],0,{},False
+    fingerprints = {str(k):hashlib.sha256(json.dumps(sorted(v)).encode()).hexdigest() for k,v in starts.items()}
+    proof = {k:v for k,v in state.get("calendars",{}).items() if fingerprints.get(k)==v}
+    cursor = int(state.get("date_index",0)) % len(dates)
+    resume = state.get("date") if state.get("done_teams") or state.get("in_progress") else None
+    pending = [k for k in sorted(starts) if str(k) not in proof]
+    fast = False
+    if resume in {str(d) for d in dates}:
+        idx = next(i for i,d in enumerate(dates) if str(d)==resume)
+        fast = bool(state.get("promoted"))
+    elif pending and not state.get("promoted"):
+        idx = dates.index(pending[0])
+        fast = idx!=cursor
+    else:
+        idx = cursor
+    chosen = str(dates[idx])
+    # Save the proof only after the full date was checked. A mid-batch failure
+    # retains the next normal cursor and retries that date without extra calls.
+    extra = {"calendars":proof,"promoted":fast,"normal_cursor":state.get("normal_cursor",cursor) if resume else cursor}
+    if chosen in fingerprints:
+        extra["new_signature"] = fingerprints[chosen]
+    return dates,idx,extra,any(str(day)!=chosen for day in pending)
+
+
+def _calendar_state(dates,offset,extra,done,at,fresh):
+    day = str(dates[offset])
+    result = dict(extra, date=day, checked_at=at, done_teams=[] if fresh else sorted(done),
+                  in_progress=not fresh, date_index=offset)
+    signature = result.pop("new_signature",None)
+    if fresh:
+        if signature:
+            result["calendars"] = {**result["calendars"], day:signature}
+        result["date_index"] = (result["normal_cursor"] if result["promoted"] else offset+1)%len(dates)
+    return result
 
 
 def batch(sport,day,root,max_details=4,client=None):
@@ -19,14 +82,18 @@ def batch(sport,day,root,max_details=4,client=None):
     offers=[o for p in offer_files for o in json.loads(p.read_text()).get('offers',[])]
     if not offers:return {'sport':sport,'cycle_complete':True,'reason':'no_offered_games'}
     client=client or Client(max_details+2)
-    at=datetime.now(timezone.utc).isoformat();today=datetime.fromisoformat(at).date()
-    # North American night games straddle UTC midnight. Query both dates and
-    # resolve by the returned UTC start, never by calendar date alone.
-    dates=sorted({d for o in offers for d in (datetime.fromisoformat(o['start']).date(),datetime.fromisoformat(o['start']).date()-timedelta(days=1)) if d>=today-timedelta(days=1)})
-    if not dates:return {'sport':sport,'cycle_complete':True,'reason':'no_upcoming_offers'}
+    now=datetime.now(timezone.utc)
     state_path=directory/'entities-progress.json'
     state=json.loads(state_path.read_text()) if state_path.exists() else {}
-    offset=int(state.get('date_index',0))%len(dates);date=dates[offset]
+    priority = os.environ.get("SPORTS_ACTIVE_CALENDAR","1")!="0" and sport in ("cbb","cfb","nhl")
+    if priority:
+        dates,offset,extra,followup = _calendar_queue(offers, now, state)
+    else:
+        dates=sorted({d for o in offers for d in (datetime.fromisoformat(o['start']).date(),datetime.fromisoformat(o['start']).date()-timedelta(days=1)) if d>=now.date()-timedelta(days=1)})
+        offset=int(state.get('date_index',0))%max(len(dates),1)
+        extra,followup={},False
+    if not dates:return {'sport':sport,'cycle_complete':True,'reason':'no_upcoming_offers'}
+    date=dates[offset]
     if sport in ESPN:
         base='https://site.api.espn.com/apis/site/v2/sports/'+ESPN[sport]
         group='&groups=80' if sport=='cfb' else '&groups=50' if sport=='cbb' else ''
@@ -90,13 +157,16 @@ def batch(sport,day,root,max_details=4,client=None):
         save(p,{'observed_at':seen,'team':t,'players':players,
                 **({'requested_limit':500} if sport=='cfb' else {})});completed+=1
         done.add(str(t['id']))
-        save(state_path,{'date_index':offset,'date':str(date),'done_teams':sorted(done),'checked_at':at})
+        save(state_path,_calendar_state(dates,offset,extra,done,at,False) if priority else
+             {'date_index':offset,'date':str(date),'done_teams':sorted(done),'checked_at':at})
     # Stay on a date until all its teams have fresh rosters; later batches pick
     # the oldest team first, so a 100-game college slate cannot starve team #5.
     fresh=all(str(t['id']) in done and not limited(roster_dir/(str(t['id'])+'.json')) for t in teams.values())
-    save(state_path,{'date_index':(offset+1)%len(dates) if fresh else offset,'date':str(date),
-                     'done_teams':[] if fresh else sorted(done),'checked_at':at})
-    return {'sport':sport,'cycle_complete':fresh,'events':len(events),'rosters_fetched':completed,'date':str(date)}
+    save(state_path,_calendar_state(dates,offset,extra,done,at,fresh) if priority else
+         {'date_index':(offset+1)%len(dates) if fresh else offset,'date':str(date),
+          'done_teams':[] if fresh else sorted(done),'checked_at':at})
+    return {'sport':sport,'cycle_complete':fresh,'events':len(events),'rosters_fetched':completed,'date':str(date),
+            **({'needs_calendar_followup':True} if followup else {})}
 
 
 def load(directory,now):

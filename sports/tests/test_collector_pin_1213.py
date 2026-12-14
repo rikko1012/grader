@@ -18,7 +18,10 @@ def test_isolated_collect_and_resume_use_one_reviewed_build():
         text = (ROOT / ".github" / "workflows" / name).read_text(encoding="utf8")
         (pin,) = re.findall(r"(?m)^ +ref: ([0-9a-f]{40}) *$", text)
         revisions.append(pin)
-        assert pin != OLD
+        assert pin not in (OLD, "53a422d78fc19d7b9bdd40df4feef876bb532327")
+        assert "Collector build $(git rev-parse HEAD)" in text
+        assert "git grep -q 'series_format_conflict'" in text
+        assert text.index("Collector build") < text.index("SPORT_HISTORY_COLLECTOR_TOKEN:")
         assert "sport-history-v1-" in text
         assert "SPORTS_DATA_DIR=$RUNNER_TEMP/history-$SPORT" in text
         assert "cancel-in-progress: false" in text
@@ -31,6 +34,16 @@ def test_pinned_collector_has_expected_capabilities():
     text = (ROOT / ".github" / "workflows" / FLOWS[0]).read_text(encoding="utf8")
     (pin,) = re.findall(r"(?m)^ +ref: ([0-9a-f]{40}) *$", text)
     for name, needle in (
+        ("sports/new_sports/cod_recovery.py", "Asia Pacific|Latin America"),
+        ("sports/new_sports/cod_recovery.py", "series_score_without_map_boxes"),
+        ("sports/new_sports/cod_recovery.py", "series_format_conflict"),
+        ("scripts/github_sport_backfill.py", "CoD final format conflict"),
+        ("sports/new_sports/collect.py", "score = score_only("),
+        ("sports/new_sports/discover.py", "def _calendar_queue("),
+        ("sports/new_sports/automatic.py", "needs_calendar_followup"),
+        ("scripts/upload_sport_history.py", "CBB_HANDOFF_SECONDS"),
+        ("scripts/github_sport_backfill.py", "series_only"),
+        ("sports/expansion_history.py", "soccer_final."),
         ("sports/new_sports/collect.py", "def mlb_completed("),
         ("sports/new_sports/priority.py", "collect.mlb_completed("),
         ("sports/expansion_challenger.py", "second_serve_opportunities"),

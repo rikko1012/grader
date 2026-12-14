@@ -135,6 +135,11 @@ def main():
                     print('::warning title=CoD series scores only::The source published tournament scores without '
                           'player map boxes. See series_only in the preserved report. Rechecked on the next rotation.',
                           flush=True)
+                conflicts=[item["event"] for item in report["series_only"]
+                           if item.get("reason")=="series_format_conflict"]
+                if conflicts:
+                    print("::warning title=CoD final format conflict::Quarantined results outside declared series "
+                          "format. No player coverage. Match ids: "+", ".join(map(str,conflicts)),flush=True)
                 series_only.update(item['event'] for item in report['series_only'])
             if a.sport=='cod' and report.get('deferred_corrections'):
                 print('::warning title=CoD correction delayed::A previously collected result could not be rechecked. '

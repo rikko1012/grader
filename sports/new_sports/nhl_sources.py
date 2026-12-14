@@ -1,0 +1,184 @@
+"""Short-lived read-through for repeated NHL cards on a busy, unchanged history file.
+
+Keep only source rows. Re-run correction ranking, import-time, pre-game, player,
+opponent and market checks on every pass. Unrelated to the forecast, payout,
+settlement and training stores. A missed or damaged cache is a normal cold read.
+"""
+import hashlib
+import json
+import os
+import shutil
+import sqlite3
+import tempfile
+import time
+import zlib
+from pathlib import Path
+
+from . import nhl_window
+
+FILE_LIMIT = 2400 * 1024
+MAX_PLAYER_BYTES = 192 * 1024
+MAX_REVISIONS = 256
+MAX_PLAYERS = 128
+MAX_SECONDS = 900
+
+
+def _stamp(path):
+    """Use only around opening a new pinned read. A WAL commit need not change the main DB."""
+    out = [str(path.resolve())]
+    for f in (path, Path(str(path) + "-wal")):
+        try:
+            stat = f.stat()
+        except FileNotFoundError:
+            if f == path:
+                raise
+            continue
+        if f != path and not stat.st_size:
+            continue
+        with f.open("rb") as reader:
+            header = reader.read(100 if f == path else 32)
+            if len(header) < 32:
+                raise ValueError("partial file")
+        out.extend([stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns, header.hex()])
+    return out
+
+
+def _encode(x):
+    return json.dumps(x, separators=(",", ":"), allow_nan=False).encode("ascii")
+
+
+def start(path):
+    if (path.name != "history.db" or os.environ.get("SPORTS_NHL_WINDOW_REUSE", "1") != "1"
+            or path.parent.name != "nhl" and not (path.parent.name=="splits" and path.parent.parent.name=="nhl")):
+        return None
+    try:
+        return _stamp(path)
+    except (OSError, ValueError, RuntimeError):
+        return None
+
+
+def open_window(path, before, con):
+    if not before or con is None or not con.in_transaction:
+        return None
+    try:
+        # Force the read snapshot before comparing both physical stamps.
+        con.execute("SELECT 1 FROM observations LIMIT 1").fetchone()
+        if _stamp(path) == before:
+            return Window(path, before, con)
+    except (OSError, ValueError, RuntimeError, sqlite3.Error):
+        pass
+    return None
+
+
+class Window:
+    def __init__(self, path, stamp, con):
+        self.source = path
+        self.stamp = stamp
+        self.con = con
+        self.path = path.with_name(".nhl-card-sources-v1.bin")
+        self.players = {}
+        self.dirty = False
+        self.started = time.time()
+        self.has_import = con.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='import_availability'").fetchone()
+        try:
+            with self.path.open("rb") as f:
+                blob = f.read(FILE_LIMIT+1)
+            if len(blob) > FILE_LIMIT or len(blob) <= 32 or hashlib.sha256(blob[32:]).digest() != blob[:32]:
+                return
+            item = json.loads(blob[32:])
+            if (type(item) is dict and item.get("id") == stamp and
+                    0 <= self.started - item["created"] < MAX_SECONDS and
+                    type(item["players"]) is dict and len(item["players"]) <= MAX_PLAYERS):
+                self.players = item["players"]
+                self.started = item["created"]
+        except (OSError, ValueError, TypeError, KeyError, RecursionError):
+            pass
+
+    def cache(self, player, values):
+        if not self.con.in_transaction or len(values) > MAX_REVISIONS or player in self.players:
+            return
+        raw = _encode(values)
+        if len(raw) > MAX_PLAYER_BYTES:
+            return
+        if len(self.players) >= MAX_PLAYERS:
+            self.players.pop(next(iter(self.players)))
+        self.players[player] = zlib.compress(raw, 1).hex()
+        self.dirty = True
+
+    def get(self, player, cutoff):
+        packed = self.players.get(player)
+        if packed is None:
+            return None
+        try:
+            decoder = zlib.decompressobj()
+            data = decoder.decompress(bytes.fromhex(packed), MAX_PLAYER_BYTES+1)
+            if not decoder.eof or decoder.unused_data or len(data) > MAX_PLAYER_BYTES:
+                raise ValueError("incomplete source rows")
+            values = json.loads(data)
+            if (type(values) is not list or len(values) > MAX_REVISIONS or
+                    any(type(row) is not list or len(row) != 8 or type(row[4]) is not int
+                        or not all(isinstance(row[i], str) for i in (0, 1, 2, 3, 5, 6))
+                        or (row[7] is not None and not isinstance(row[7], str)) for row in values)):
+                raise ValueError("bad source window")
+            return nhl_window.select(values, cutoff)
+        except (ValueError, zlib.error, TypeError, KeyError, RecursionError, IndexError):
+            self.players.pop(player, None)
+            return None
+
+    def single(self, player, cutoff):
+        """Bounded progress after a cold bulk-read deadline. No partial player windows."""
+        if not self.con.in_transaction:
+            return None
+        got = self.get(player, cutoff)
+        if got is not None:
+            return got
+        # A single player fits easily under the same per-player limit, even
+        # for a full season of split results. Larger windows use store.history.
+        known = ("(SELECT imported_at FROM import_availability WHERE revision=o.revision)"
+                 if self.has_import else "NULL")
+        sql = "SELECT event,scope,start,observed,rowid,revision,payload,"+known+(
+            " FROM observations o WHERE sport='nhl' AND player=? LIMIT ?")
+        try:
+            values, size = [], 0
+            for row in self.con.execute(sql, (player, MAX_REVISIONS+1)):
+                size += len(row[6])
+                if len(values) >= MAX_REVISIONS or size > MAX_PLAYER_BYTES:
+                    return None
+                values.append(row)
+            self.cache(player, values)
+            return nhl_window.select(values, cutoff)
+        except (ValueError, TypeError, sqlite3.Error):
+            return None
+
+    def flush(self):
+        if not self.dirty:
+            return
+        tmp = None
+        try:
+            if (_stamp(self.source) != self.stamp or
+                    shutil.disk_usage(self.path.parent).free < 512*1024*1024):
+                return
+            used = 0
+            keep = {}
+            for k, v in reversed(self.players.items()):
+                used += len(v) + len(_encode(k)) + 8
+                if used > FILE_LIMIT - 4096:
+                    break
+                keep[k] = v
+            payload = _encode(dict(id=self.stamp, created=self.started, players=dict(reversed(keep.items()))))
+            if len(payload)+32 > FILE_LIMIT:
+                return
+            with tempfile.NamedTemporaryFile(dir=self.path.parent, prefix=".nhl-tmp-", delete=False) as f:
+                tmp = Path(f.name)
+                f.write(hashlib.sha256(payload).digest())
+                f.write(payload)
+            os.replace(tmp, self.path)
+        except (OSError, ValueError, TypeError, RuntimeError):
+            return
+        finally:
+            if tmp is not None:
+                try:
+                    tmp.unlink(missing_ok=True)
+                except OSError:
+                    pass
