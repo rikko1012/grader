@@ -23,6 +23,58 @@ def cooldown(match):
     return 1800 * (2 ** min(3, max(0, n - 1))) if type(n) is int else 1800
 
 
+def exclude_unused(body):
+    """Quarantine one explicitly unused reserve listed on opposite benches.
+
+    Only called on final summaries, before creating context, DNP or stat rows.
+    A conflicting player cannot be credited to either team. Require 11 starters
+    each and two identical player identities with explicit zero participation.
+    Any uncertainty returns the original body to the strict inspector.
+    """
+    import os
+    if os.environ.get('SOCCER_SHARED_BENCH_1214', '1') != '1':
+        return body, []
+    try:
+        left, right = body['rosters']
+        if str(left['team']['id']) == str(right['team']['id']):
+            return body, []
+        squads = []
+        for team in (left, right):
+            by_id = {}
+            if sum(row.get('starter') is True for row in team['roster']) != 11:
+                return body, []
+            for row in team['roster']:
+                player = str(row['athlete']['id'])
+                if not player.isascii() or not player.isdigit() or len(player) > 16 or player in by_id:
+                    return body, []
+                by_id[player] = row
+            squads.append(by_id)
+        overlap = squads[0].keys() & squads[1].keys()
+        if len(overlap) != 1:
+            return body, []
+        pid, = overlap
+        name = squads[0][pid]['athlete']['displayName']
+        for players in squads:
+            row = players[pid]
+            if (not name or name != row['athlete']['displayName'] or row['position']['name'] != 'Substitute'
+                    or any(row[k] is not False for k in ('starter', 'subbedIn', 'subbedOut'))):
+                return body, []
+            seen = set()
+            for stat in row['stats']:
+                if (stat['name'] in seen or type(stat['value']) not in (int, float)
+                        or stat['value'] != 0):
+                    return body, []
+                seen.add(stat['name'])
+            if 'appearances' not in seen:
+                return body, []
+        return dict(body, rosters=[
+            dict(team, roster=[row for key, row in players.items() if key != pid])
+            for team, players in zip((left, right), squads)
+        ]), [pid]
+    except (KeyError, TypeError, ValueError, AttributeError):
+        return body, []
+
+
 def inspect(body, match, records):
     """The scoreboard and summary finish independently. Check exact pairing before saving a final.
 
@@ -82,8 +134,13 @@ def inspect(body, match, records):
         raise ValueError("invalid final summary") from exc
 
 
-def stamp(match, at, complete):
+def stamp(match, at, complete, quarantine=()):
     """Only called after persistence. A no-op or declined write must leave the retry due."""
+    if complete is True:
+        if quarantine:
+            match["summary_quarantine"] = list(quarantine)
+        else:
+            match.pop("summary_quarantine", None)
     match["summary_checked_at"] = at
     if complete is False:
         match["summary_status"] = "pending_box"

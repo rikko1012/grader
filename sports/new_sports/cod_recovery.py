@@ -132,8 +132,36 @@ def _stage_two(tournament, event, match):
                     ("round", "round_id", "is_tiebreaker", "winner_next_match_id", "loser_next_match_id")))
 
 
+def _winter_bracket(tournament, event, match):
+    """Historical brackets with team scores but no published map results.
+
+    Do not infer a missing player box from a tournament label alone. Match
+    both round records, explicit advancement links and the calendar window.
+    """
+    verified = {
+        181: ("CDC Dallas Open", "2026-01-30", "2026-02-01", (3, 5)),
+        208: ("COD CLASH 1", "2026-01-24", "2026-01-26", (3,)),
+    }
+    key = tournament.get("id")
+    if type(key) is not int or key not in verified or tournament.get("season_id") != 2026:
+        return False
+    name, start, end, formats = verified[key]
+    if (tournament["name"], tournament["start_date"], tournament["end_date"]) != (name, start, end):
+        return False
+    phase = match["round"]
+    if (not isinstance(phase, dict) or phase["stage"] != "playoffs"
+            or match["is_tiebreaker"] is not False or type(match["round_id"]) is not int
+            or match["round_id"] <= 0 or phase["id"] != match["round_id"]
+            or any(event[k] != match[k] for k in ("round", "round_id", "is_tiebreaker",
+                                                  "winner_next_match_id", "loser_next_match_id"))):
+        return False
+    if key == 208 and match["best_of"] == 7:
+        return _cup_final(event, match)
+    return phase["bracket_side"] in ("elimination", "winners") and match["best_of"] in formats
+
+
 def score_only(path, day, tournament, cursor, event, raw, at):
-    """A published Challengers Cup series score is not a player box.
+    """A published tournament series score is not a player box.
 
     Only for a *historical tournament rotation*. Require the event page
     and detail page to agree, an explicit empty games array and the source's
@@ -154,7 +182,8 @@ def score_only(path, day, tournament, cursor, event, raw, at):
         end = date.fromisoformat(tournament['end_date'])
         start = date.fromisoformat(tournament['start_date'])
         match = history.cod_page(raw)['initialMatchState']
-        if not cup and not _stage_two(tournament, event, match):
+        winter = not cup and _winter_bracket(tournament, event, match)
+        if not (cup or winter or _stage_two(tournament, event, match)):
             return None
         series = match['events']
         fields = ('id', 'event_id', 'best_of', 'team_1_id', 'team_2_id',
@@ -164,7 +193,7 @@ def score_only(path, day, tournament, cursor, event, raw, at):
                 or any(match[k] <= 0 for k in fields if not k.endswith('_score'))
                 or any(series[k] != tournament[k] for k in ('id','name','season_id'))
                 or series['enable_bracket_games'] is not False
-                or tournament['id'] != match['event_id'] or match['best_of'] not in (5, 7)
+                or tournament['id'] != match['event_id'] or (not winter and match['best_of'] not in (5, 7))
                 or match['games'] != [] or match['status'] != 'complete'
                 or event['status'] != 'complete' or match['deleted_at'] is not None
                 or event['deleted_at'] is not None or event['datetime'] != match['datetime']):
@@ -192,16 +221,27 @@ def score_only(path, day, tournament, cursor, event, raw, at):
         # Keep this conflict as raw evidence only. Never infer a new best-of.
         conflict = bool(cup and final and max(scores) == win + 1
                         and (win == 3 or name.startswith("CDC Asia Pacific ")))
+        # The two pages agree on 1-0 for a listed BO7 final. Keep this
+        # contradiction in the evidence ledger only. Never infer a walkover.
+        if (winter and match['event_id'] == 208 and final and win == 4
+                and sorted(scores) == [0, 1]):
+            conflict = True
         reported = max(scores)
         if (teams[0] == teams[1] or (reported != win and not conflict)
-                or not 0 <= min(scores) < reported
-                or match['winner_id'] != teams[scores.index(reported)]):
+                or not 0 <= min(scores) < reported or match['winner_id'] not in teams):
+            return None
+        winner_conflict = match['winner_id'] != teams[scores.index(reported)]
+        if winner_conflict and not winter:
             return None
     except (KeyError, ValueError, TypeError, AttributeError, OverflowError):
         return None
     mid = str(match['id'])
     if settle.event_rows(path, 'cod', 'cod:breakingpoint:' + mid, at):
         return None
+    if winner_conflict:
+        return dict(event=mid, tournament=match['event_id'], teams=teams, reported_scores=scores,
+                    declared_best_of=match['best_of'], reported_winner=match['winner_id'],
+                    start=match['datetime'], checked=at, reason="series_winner_conflict")
     if conflict:
         return dict(event=mid, tournament=match['event_id'], teams=teams, reported_scores=scores,
                     declared_best_of=match['best_of'], start=match['datetime'], checked=at,

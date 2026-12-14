@@ -91,6 +91,61 @@ class Gaps:
         return sorted(set().union(*self.outstanding))
 
 
+class SourceRetries:
+    """Reconcile transient archive failures against the actual retried target.
+
+    Keep failed/degraded counts intact and count each batch at most once.
+    Source access is not evidence of a quote or full history coverage.
+    """
+    def __init__(self):
+        self.due = {}
+        self.recovered = 0
+
+    def update(self, sport, report, state):
+        if sport in ("soccer", "tennis"):
+            if report.get("storage") != "ok" or report.get("source_errors"):
+                return
+            phase = report.get("sources", {}).get("exchanges") or {}
+            data = phase.get("detail") or {}
+            misses = data.get("failures") or []
+            if (state == "collected" and not misses and not phase.get("errors")
+                    and not data.get("errors") and phase.get("ok", 0) > 0):
+                for key in data.get("verified_series", []):
+                    self._resolve(sport, "kalshi", key)
+            # Kalshi stops at the first 429. A mixed failure or a local hold
+            # does not prove that a single later response repairs this batch.
+            if (state in ("failed", "degraded") and len(misses) == 1
+                    and report.get("errors") == phase.get("errors") == ["HttpError"]
+                    and data.get("errors", ["HttpError"]) == ["HttpError"]):
+                miss = misses[0]
+                if (miss.get("venue") == "kalshi" and miss.get("status") == 429
+                        and miss.get("held") is False and miss.get("error") == "HttpError"
+                        and isinstance(miss.get("series"), str) and miss["series"]):
+                    self._track(sport, "kalshi", miss["series"])
+        elif sport == "cbb" and report.get("sport") == sport and report.get("kind") == "backfill":
+            if (state == "failed" and report.get("status") == "retry_scheduled"
+                    and report.get("error") == "SSLError"):
+                target = report.get("failed_target")
+                if report.get("failed_date") and isinstance(target, str) and (
+                        target == "index" or (target.isascii() and target.isdigit())):
+                    self._track(sport, report["failed_date"], target)
+            elif (state == "collected" and report.get("index_read") is True and report.get("date")
+                    and report.get("fetched", 0) > 0 and report.get("verified_events")):
+                self._resolve(sport, report["date"], "index")
+                for key in report["verified_events"]:
+                    self._resolve(sport, report["date"], key)
+
+    def _track(self, *key):
+        self.due[key] = self.due.get(key, 0)+1
+
+    def _resolve(self, *key):
+        self.recovered += self.due.pop(key, 0)
+
+    def pending(self):
+        return [dict(sport=s, source=k, target=t, batches=n)
+                for (s, k, t), n in sorted(self.due.items())]
+
+
 def main():
     p=argparse.ArgumentParser()
     p.add_argument('--sport',choices=SPORTS,required=True)
@@ -107,7 +162,11 @@ def main():
     root.mkdir(parents=True,exist_ok=True)
     end=time.monotonic()+a.minutes*60; successes=0;failures=0;reports=[];degraded=0;capacity_warned=False
     gaps=Gaps()
+    retries=SourceRetries()
     series_only=set()
+    excluded_reserves=set()
+    if a.sport in ("soccer", "tennis"):
+        os.environ.setdefault("SCOUT_HISTORY_PACE_1214","1")
     while time.monotonic()<end-25:
         capacity=storage_check(root)
         if capacity.get('capacity_warnings') and not capacity_warned:
@@ -126,6 +185,10 @@ def main():
         elif a.sport in ('soccer','tennis'):
             from sports.expansion_history import collect
             report=collect(a.sport,max_requests=12,max_seconds=min(120,end-time.monotonic()-20))
+            for q in (report.get("final_boxes") or {}).get("excluded_reserves", []):
+                excluded_reserves.add(str(q["event"]))
+                print("::warning title=Conflicting unused soccer reserve::Excluded from both teams. "
+                      "See final_boxes for event "+str(q["event"]), flush=True)
         else:
             from sports.new_sports.automatic import tick
             # Let the durable queue run roster discovery and active-team history
@@ -138,10 +201,10 @@ def main():
                           'player map boxes. See series_only in the preserved report. Rechecked on the next rotation.',
                           flush=True)
                 conflicts=[item["event"] for item in report["series_only"]
-                           if item.get("reason")=="series_format_conflict"]
+                           if item.get("reason") in ("series_format_conflict","series_winner_conflict")]
                 if conflicts:
-                    print("::warning title=CoD final format conflict::Quarantined results outside declared series "
-                          "format. No player coverage. Match ids: "+", ".join(map(str,conflicts)),flush=True)
+                    print("::warning title=CoD result conflict::Quarantined inconsistent series "
+                          "scores or winners. No player coverage. Match ids: "+", ".join(map(str,conflicts)),flush=True)
                 series_only.update(item['event'] for item in report['series_only'])
             if a.sport=='cod' and report.get('deferred_corrections'):
                 print('::warning title=CoD correction delayed::A previously collected result could not be rechecked. '
@@ -156,12 +219,16 @@ def main():
         successes+=int(state=='collected');failures+=int(state=='failed')
         degraded+=int(state=='degraded')
         gaps.update(a.sport,report,state)
+        retries.update(a.sport,report,state)
+        attention = failures+degraded>gaps.recovered+retries.recovered
         summary={'sport':a.sport,'batches':successes,'failed_batches':failures,
                  'degraded_batches':degraded,'reports':reports,'production_changed':False,
                  'coverage_complete':False,'storage':capacity,
                  'late_boxes_due':gaps.pending(),'recovered_batches':gaps.recovered,
                  'source_score_only_seen':sorted(series_only),
-                 'state':'attention' if failures+degraded>gaps.recovered else 'partial_source' if series_only else 'collecting'}
+                 'recovered_source_batches':retries.recovered, 'source_retries_due':retries.pending(),
+                 'soccer_reserve_conflicts_seen':sorted(excluded_reserves),
+                 'state':'attention' if attention else 'partial_source' if series_only or excluded_reserves else 'collecting'}
         # The NBA/NFL collector persists its next relist time. Reopening it every
         # 30 seconds cannot advance history once every section is deferred.
         no_work_due = a.sport in ('nba','nfl') and state == 'idle' and report.get('budget') == 'left'
@@ -177,7 +244,9 @@ def main():
         print(json.dumps({'cod_series_without_player_stats_seen':len(series_only)}),flush=True)
     if gaps.recovered:
         print(json.dumps({'recovered_after_verified_box':gaps.recovered,'still_missing':gaps.pending()}),flush=True)
-    if failures+degraded>gaps.recovered:
+    if retries.recovered:
+        print(json.dumps({'recovered_source_batches':retries.recovered,'source_retries_due':retries.pending()}),flush=True)
+    if failures+degraded>gaps.recovered+retries.recovered:
         raise SystemExit('Collection had failed or incomplete batches; inspect preserved progress report')
 
 

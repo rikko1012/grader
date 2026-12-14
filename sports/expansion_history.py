@@ -837,7 +837,7 @@ def summary_due(match, recent, now):
     if match.get('competition') not in BASE_COMPETITIONS:
         if match.get('competition') not in recent:
             return False
-        if checked and match.get('status') == 'final' and (
+        if checked and match.get('status') == 'final' and not match.get('summary_quarantine') and (
                 not match.get('start') or (now - parse_utc(match['start'])).total_seconds() > 48 * 3600):
             return False
     if checked and match.get('status') == 'final' and _read_before_final(match, now) and summary_final_reread_on():
@@ -1336,6 +1336,9 @@ def collect(sport, max_requests=16, max_seconds=150):
                         retry = verify and _read_before_final(match, instant)
                         if verify:
                             box['requested'] += 1
+                        quarantine = []
+                        if verify:
+                            summary, quarantine = soccer_final.exclude_unused(summary)
                         records = parse_summary(summary, actual, eid, now_utc())
                         complete, n_players = (soccer_final.inspect(summary, match, records.records)
                                                if verify else (None, 0))
@@ -1345,7 +1348,10 @@ def collect(sport, max_requests=16, max_seconds=150):
                             match['players'] = players
                         records.records.extend(parse_context(summary,match,now_utc()).records)
                         if persist(records, actual):    # declined at the budget: still unchecked, read again later
-                            soccer_final.stamp(match, now_utc(), complete)
+                            soccer_final.stamp(match, now_utc(), complete, quarantine)
+                            if verify and quarantine:
+                                box.setdefault('excluded_reserves', []).append({
+                                    'competition': actual, 'event': eid, 'ids': quarantine})
                             if verify:
                                 box['completed' if complete else 'pending'] += 1
                                 box['players'] += n_players

@@ -14,6 +14,7 @@ from pathlib import Path
 from urllib.parse import urljoin, urlsplit, urlencode
 
 from requests import HTTPError
+from requests.exceptions import SSLError
 
 from . import history,store
 from .catalog import NEW_SPORTS
@@ -135,8 +136,15 @@ def collect(sport, day, root, max_details=8, client=None, *, target_list=None, c
         raise ValueError('unsupported sport or request budget')
     client=client or Client(max_details+1+(sport=='nhl'))
     path=Path(root)/sport/'history.db'
-    todo=targets(sport,day,client) if target_list is None else target_list
+    try:
+        todo=targets(sport,day,client) if target_list is None else target_list
+    except SSLError as exc:
+        if sport == "cbb":
+            exc.failed_target = "index"
+        raise
     report={'sport':sport,'date':str(day),'found':len(todo),'fetched':0,'new_rows':0,'errors':[]}
+    if sport == "cbb" and target_list is None:
+        report["index_read"] = True
     # Rotate within a day's slate so bounded runs do not starve later games.
     # One cursor per day: alternating current slates and backfill must not reset
     # each other's progress. Recent esports indexes are not historical day APIs.
@@ -206,6 +214,10 @@ def collect(sport, day, root, max_details=8, client=None, *, target_list=None, c
                 continue
         try:
             raw=client.get(url)
+        except SSLError as exc:
+            if sport == "cbb" and str(event.get("id")).isascii() and str(event.get("id")).isdigit():
+                exc.failed_target = str(event["id"])
+            raise
         except HTTPError as exc:
             code=getattr(exc.response,'status_code',None)
             headers = getattr(exc.response,"headers",None) or {}
@@ -233,7 +245,10 @@ def collect(sport, day, root, max_details=8, client=None, *, target_list=None, c
             report['unavailable']=report.get('unavailable',0)+1
         else:
             at=datetime.now(timezone.utc).isoformat()
-            if sport in ESPN:rows=history.espn_box(json.loads(raw),sport,at)
+            if sport in ESPN:
+                rows=history.espn_box(json.loads(raw),sport,at)
+                if sport == "cbb" and any(r["event_id"] != "cbb:espn:"+str(event["id"]) for r in rows):
+                    raise ValueError("CBB box does not match the scheduled game")
             elif sport=='mlb':rows=history.mlb_box(json.loads(raw),event['gamePk'],event['gameDate'],at,completed=True)
             elif sport=='nhl':
                 data=json.loads(raw)
@@ -266,6 +281,8 @@ def collect(sport, day, root, max_details=8, client=None, *, target_list=None, c
                 store.coverage(path,source_event,at,len(rows))
             if recheck and rows:
                 receipts[mid]=cod_recovery.remember(event,at)
+            if sport == "cbb" and any(r["stats"] for r in rows):
+                report.setdefault("verified_events", []).append(str(source_event))
             if rows and sport=='nhl' and all(r.get('event_id')=='nhl:nhl:'+str(source_event) for r in rows):
                 report.setdefault('verified_events',[]).append(str(source_event))
             if not rows and not score:
