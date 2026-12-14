@@ -96,7 +96,7 @@ def _support(x, line):
                 under=math.fsum(v for i,v in enumerate(mass) if lo+i<line))
 
 
-def _one(fid, main, inputs, news, shown, cache):
+def _one(fid, main, inputs, news, shown, cache, *, with_shadow=False, shadow_db=None):
     fc = pe._record(main, "forecast", fid)
     if not fc:
         return dict(state="forecast_offline")
@@ -128,6 +128,9 @@ def _one(fid, main, inputs, news, shown, cache):
     o = pe._quote(main,rid,cache)
     exact = bool(o and o.get("platform") in ("underdog","prizepicks") and
                  all(o.get(k) == fc[k] for k in ("league","event_id","player_id","stat","scope","line")))
+    if with_shadow:
+        from . import opportunity_shadow
+        doc["parallel"] = opportunity_shadow.read(shadow_db, fc, rid, o if exact or not o else False, row["start_utc"])
     return dict(doc, state="verified_input", features=fields, support=_support(x,fc["line"]),
                 offer_available=exact, display_first=_display(shown,fc,rid,row["start_utc"]),
                 news=_news(news,fc["player_id"],fc["event_id"],fc["forecast_at"],row["start_utc"]))
@@ -142,7 +145,10 @@ def admin(req, root):
     if "players" in q:
         from .opportunity_news import audit
         return audit(req)
-    if set(q) != {"ids"} or not isinstance(q["ids"],str) or len(q["ids"]) > LIMIT * 28:
+    with_shadow = set(q) == {"ids","parallel"} and q["parallel"] == "1"
+    if with_shadow and os.environ.get("SPORTS_ROLE_COMPARE_1214", "1") != "1":
+        return 404, {"error":"off"}
+    if (not with_shadow and set(q) != {"ids"}) or not isinstance(q["ids"],str) or len(q["ids"]) > LIMIT * 28:
         return 400, {"error":"invalid_ids"}
     ids = q["ids"].split(",")
     if not (1 <= len(ids) == len(set(ids)) <= LIMIT and all(re.fullmatch(r"fc-[0-9a-f]{24}", x) for x in ids)):
@@ -169,12 +175,20 @@ def admin(req, root):
                 news.set_progress_handler(lambda: int(time.monotonic() >= end), 2000)
                 pe._cut(news)
             cache, _ = paired_cache.view(stack, root, end)
+            shadow_db = None
+            if with_shadow:
+                shadow_db = pe._ro(stack, root/"model"/"shadow.db", end)
+                if shadow_db and not shadow_db.execute(
+                        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='shadow_forecasts'"
+                        ).fetchone():
+                    shadow_db = None
             rows = []
             for fid in ids:
                 if time.monotonic() >= end:
                     raise TimeoutError()
                 try:
-                    d = pe._valid(_one(fid, main, inputs, news, feedback, cache))
+                    d = pe._valid(_one(fid, main, inputs, news, feedback, cache,
+                                       with_shadow=with_shadow, shadow_db=shadow_db))
                     if len(json.dumps(d, allow_nan=False)) > 8192:
                         d = dict(state="oversize")
                 except (ArithmeticError, ValueError, TypeError, KeyError, AttributeError):
