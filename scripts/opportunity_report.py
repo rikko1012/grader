@@ -38,7 +38,9 @@ def _verify(page_set, now):
     if period:
         _check(sport in period_receipts.SPORTS, "unsupported period sport")
     if single:
-        from forecast_feedback import single_offer
+        from forecast_feedback import esports_single, single_offer
+        if sport in esports_single.SPORTS:
+            single_offer = esports_single
         _check(sport in single_offer.SPORTS, "unsupported single-side sport")
     if line_only:
         _check(sport=="nfl", "unknown control")

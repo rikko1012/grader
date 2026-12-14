@@ -169,11 +169,16 @@ def candidate(doc, players, teams, stat, *, distribution=None):
                        inputs=op.digest([examples, matchup, [(r[3]["map_id"], r[2]) for r in prior], volume, pressure]))
 
 
-def prediction(doc, players, teams):
+def prediction(doc, players, teams, *, single=False):
+    if single:
+        from . import esports_single as one
+        side = one.dota_side(doc)
+        if not side or not one.enabled("dota"):
+            return None
     i, d, prov = doc["identity"], doc["dltv"], doc["provenance"]
     market = stat_key(i["stat"])
     if (market not in ("kills", "deaths", "assists", "kills_assists")
-            or set(doc["offered_sides"]) != {"over", "under"}
+            or (not single and set(doc["offered_sides"]) != {"over", "under"})
             or not prov.get("all_inputs_before_made_at") or i["platform"] not in ("prizepicks","underdog")
             or dota_history.scope_numbers(i["scope"]) != [1, 2]
             or not all(i.get(k) for k in ("offer_id", "revision", "artifact_id", "model_version"))):
@@ -187,14 +192,24 @@ def prediction(doc, players, teams):
     row = op.prediction(sport="dota", event=d["series_id"], player=d["player_id"], period="maps1_2",
                          stat=market, platform=i["platform"], offer=i["offer_id"], revision=i["revision"],
                          line=i["line"], base=doc["projection"], model=f'{i["model_version"]}@{i["artifact_id"]}',
-                         variant=VERSION, baseline_at=made, known=made, start=start, ref=doc["id"],
+                         variant=VERSION+"+"+one.VERSION if single else VERSION,
+                         baseline_at=made, known=made, start=start, ref=doc["id"],
                          locator=[doc["id"], native._opponent(doc)], result=result,
-                         quote=("standard", doc["offered_sides"], prov["offer"]["listed_at"]))
+                         quote=None if single else ("standard", doc["offered_sides"], prov["offer"]["listed_at"]))
+    if single:
+        return one.tag(row, side, prov["offer"]["listed_at"])
     return tail.attach(row, tail.triple(doc), "paired_two_maps",
                        lambda: tail.dota(series, row["candidate"], row["line"]))
 
 
-def observe(folder, con, maps, docs, *, clock=time.time, budget=.85):
+def observe(folder, con, maps, docs, *, clock=time.time, budget=.85, single=False):
+    if single:
+        from . import esports_single as one
+        docs = [doc for doc in docs if doc.get("offered_sides") in (["over"], ["under"])
+                and (doc.get("identity") or {}).get("platform") == "underdog"]
+        folder = one.journal(folder, "dota", bool(docs))
+        if folder is None:
+            return {}
     if not op.on("dota"):
         return {}
     due = op.due(folder, "dota", limit=64, clock=clock)
@@ -237,7 +252,7 @@ def observe(folder, con, maps, docs, *, clock=time.time, budget=.85):
             issues["budget"] += len(docs)-index
             break
         try:
-            row = prediction(doc, players, teams)
+            row = prediction(doc, players, teams, single=single)
             if row:
                 rows.append(row)
             else:

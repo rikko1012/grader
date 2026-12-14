@@ -157,8 +157,9 @@ def game_clocks(folder, sport, games, *, clock=time.time):
     return _persist(folder,sport,proofs,clock=clock)
 
 
-def lol(con, *, clock=time.time):
-    folder = Path(con.execute("PRAGMA database_list").fetchone()[2]).parent
+def lol(con, folder=None, *, clock=time.time):
+    if folder is None:
+        folder = Path(con.execute("PRAGMA database_list").fetchone()[2]).parent
     if not enabled(folder,"lol"):
         return 0
     now = clock()
@@ -220,7 +221,13 @@ def hltv_clock(folder, connect, *, clock=time.time):
     An old cached fixture is never stamped with the current time."""
     global _last_check
     now = clock()
-    if not enabled(folder, "cs2") or 0 < now - _last_check < 300:
+    if 0 < now - _last_check < 300:
+        return 0
+    from . import esports_single
+    primary = enabled(folder, "cs2")
+    extra = Path(folder) / esports_single.STORE
+    single = esports_single.enabled("cs2") and enabled(extra, "cs2")
+    if not (primary or single):
         return 0
     _last_check = now
     con = connect()
@@ -233,10 +240,15 @@ def hltv_clock(folder, connect, *, clock=time.time):
             games = cur.fetchall()
     finally:
         con.close()
-    return log_schedule(folder, "cs2", (
+    events = [
         dict(source="hltv",sport="cs2",id="hltv:"+str(mid),observed_at=seen.isoformat(),
              start=at.isoformat(),status="scheduled")
-        for mid,at,live,seen in games if live is False and seen and at),clock=clock)
+        for mid,at,live,seen in games if live is False and seen and at]
+    # A single fresh provider query feeds both independent archives.
+    count = log_schedule(folder, "cs2", events, clock=clock) if primary else 0
+    if single:
+        count += log_schedule(extra, "cs2", events, clock=clock)
+    return count
 
 
 def _record(kind, *args):

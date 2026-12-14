@@ -1023,6 +1023,21 @@ def run(con, db=None, now=None, market=None):
                     counts["_role_pressure"] = recorded
             except Exception as exc:
                 counts["_role_pressure"] = {"error": type(exc).__name__}
+            try:
+                from . import role_pressure
+                from forecast_feedback import event_clock, esports_single
+                if esports_single.enabled("lol"):
+                    db_path = con.execute("PRAGMA database_list").fetchone()[2]
+                    if db_path:
+                        from pathlib import Path
+                        extra = Path(db_path).parent / esports_single.STORE
+                        if event_clock.enabled(extra, "lol"):
+                            counts["_single_clock"] = event_clock.record("lol", con, extra)
+                        recorded = role_pressure.observe(con, h, news, single=True, budget=.2)
+                        if recorded:
+                            counts["_single_pressure"] = recorded
+            except Exception as exc:
+                counts["_single_pressure"] = {"error": type(exc).__name__}
     finally:
         if db is None:
             h.db.close()

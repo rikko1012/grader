@@ -140,14 +140,19 @@ def candidate(f, history, made, *, distribution=None):
                        win_source=source, inputs=op.digest([rows, team, opponents, f["inputs"].get("team_win")]))
 
 
-def prediction(f, history, made, checked):
+def prediction(f, history, made, checked, *, single=False):
     from .forecast import side_offered
     from .learning import PM_MAIN_LINES
 
+    if single:
+        from forecast_feedback import esports_single as one
+        side = one.league_side(f)
+        if not side or not one.enabled("lol"):
+            return None
     platform, stat, scope = f["platform"], f["stat"], str(f["scope"])
     if (platform not in ("prizepicks", "underdog") or stat not in TARGETS or scope not in PERIOD
             or f.get("odds_type") not in PM_MAIN_LINES or f.get("market_type") != "single"
-            or not all(side_offered(platform, f["sides"], s) is True for s in ("over", "under"))
+            or (not single and not all(side_offered(platform, f["sides"], s) is True for s in ("over", "under")))
             or not all(f.get(k) for k in ("quote_event_id", "quote_observed_at", "sid", "pid", "tid",
                                           "opp_tid", "market_key", "fit_sha", "model_version"))
             or f["tid"] == f["opp_tid"] or not 0 <= op.ts(made)-op.ts(checked) <= 900
@@ -167,20 +172,29 @@ def prediction(f, history, made, checked):
     params = {}
     row = op.prediction(sport="lol", stat=stat, platform=platform, event=f["sid"], player=f["pid"],
                          period=PERIOD[scope], line=f["line"], offer=f["market_key"], revision=revision,
-                         base=f["lambda"], model=version, variant=VERSION, start=f["series_start"],
+                         base=f["lambda"], model=version, variant=VERSION+"+"+one.VERSION if single else VERSION,
+                         start=f["series_start"],
                          known=made, baseline_at=made, ref=ref, result=candidate(f, history, made, distribution=params),
-                         quote=(f["odds_type"], ("over", "under"), checked))
+                         quote=None if single else (f["odds_type"], ("over", "under"), checked))
+    if single:
+        return one.tag(row, side, checked, f["odds_type"])
     return tail.attach(row, tail.triple(f), "role_map_mixture",
                        lambda: tail.league(target=row["candidate"], line=row["line"], **params))
 
 
-def observe(con, history, saved, *, clock=time.time, budget=.28):
+def observe(con, history, saved, *, clock=time.time, budget=.28, single=False):
     if not op.on("lol"):
         return {}
     path = con.execute("PRAGMA database_list").fetchone()
     if not path or not path[2]:
         return {}
     folder = Path(path[2]).parent
+    if single:
+        from forecast_feedback import esports_single as one
+        saved = [(at, f) for at, f in saved if one.league_side(f)]
+        folder = one.journal(folder, "lol", bool(saved))
+        if folder is None:
+            return {}
     if not saved and not (folder/op.FILE).exists():
         return {}
     before = op.cursor(folder, "lol") if (folder/op.FILE).exists() else con.execute(
@@ -194,7 +208,7 @@ def observe(con, history, saved, *, clock=time.time, budget=.28):
         try:
             current = con.execute("""SELECT last_seen FROM market_state WHERE platform=? AND market_key=?
                 AND last_event_id=? AND open=1""", (f["platform"], f["market_key"], f["quote_event_id"])).fetchone()
-            row = prediction(f, history, at, current[0]) if current else None
+            row = prediction(f, history, at, current[0], single=single) if current else None
             if row:
                 pairs.append(row)
             else:

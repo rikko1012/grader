@@ -4056,6 +4056,7 @@ def board_forever():
 
             # Private prospective measurements. No new network calls or member-path work.
             round_pairs = []
+            round_single = []
             def one(r):
                 members_idle()                            # members first, but the board never stalls
                 # audit 21: the row as the feed has it NOW (the pass's snapshot can be minutes or hours old while members
@@ -4196,6 +4197,9 @@ def board_forever():
                             if not grade_display.bo3_shadow(g):
                                 from forecast_feedback import cs2_rounds
                                 cs2_rounds.collect(round_pairs, res, v, picklog.MODEL_VERSION)
+                                if res["book"].get("book") == "underdog":
+                                    from forecast_feedback import esports_single
+                                    esports_single.collect(round_single, res, v, picklog.MODEL_VERSION)
                         except Exception:
                             traceback.print_exc()
                     if grade_display.bo3_shadow(g):
@@ -4250,6 +4254,13 @@ def board_forever():
             # a line that left the feed / whose match started is dropped (no endless 10 s retry pause, no unbounded board)
             prune_board(feeds)
             _board_save()
+            try:
+                from forecast_feedback import esports_single
+                single = esports_single.finish(round_single, picklog.DB)
+                if single:
+                    print("cs2 one-side opportunity", single, flush=True)
+            except Exception as exc:
+                print("cs2 one-side opportunity error", type(exc).__name__, flush=True)
             try:
                 from forecast_feedback import cs2_rounds
                 recorded = cs2_rounds.finish(round_pairs, picklog.DB)

@@ -814,6 +814,17 @@ def _feedback(st, fcon, maps, docs, now_fn):
                 st["duration_trials"] = measured
         except Exception as exc:
             st["duration_trials"] = {"error": type(exc).__name__}
+        try:
+            from forecast_feedback import esports_single, event_clock, dota_duration
+            if esports_single.enabled("dota"):
+                extra = Path(cap.journal_dir()) / esports_single.STORE
+                if event_clock.enabled(extra, "dota"):
+                    st["single_clock"] = event_clock.record("game", extra, "dota", maps)
+                measured = dota_duration.observe(cap.journal_dir(), fcon, maps, docs, single=True, budget=.6)
+                if measured:
+                    st["single_trials"] = measured
+        except Exception as exc:
+            st["single_trials"] = {"error": type(exc).__name__}
 
 
 def _run_pass(st, read_maps_fn, read_fixtures_fn, now_fn, read_lh_fn=None):
@@ -934,7 +945,13 @@ def _run_pass(st, read_maps_fn, read_fixtures_fn, now_fn, read_lh_fn=None):
                 trace.mark(st, s, 'ready', out)
                 if out == 'written':
                     st['written'] += 1
-                    trials.append(_opponent_record(doc, fixture))
+                    trial = _opponent_record(doc, fixture)
+                    # Keep extra side attestations off the forecast, card and native identity.
+                    if s.get('platform') == 'underdog' and len(trial.get('offered_sides') or []) == 1:
+                        trial["one_way_source"] = {k:s.get(k) for k in (
+                            "platform","variant","offer_id","state_id","revision","line","sides",
+                            "event_id","player_id","stat","scope","graded_by","promotional")}
+                    trials.append(trial)
                     try:
                         write_card_facts(fcon, doc, forecast, bundle)
                     except Exception as e:      # display facts only: counted, the forecast stands

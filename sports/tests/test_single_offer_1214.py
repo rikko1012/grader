@@ -150,7 +150,9 @@ def test_reconciliation_and_clock_without_any_primary_rows(tmp_path, monkeypatch
     assert not run(20)["capture"]
     assert not (tmp_path / op.FILE).exists()
     assert response(tmp_path, "cbb", {})[1]["status"] == "no_capture"
-    assert response(tmp_path, "cs2", {"basis": "single"})[0] == 400
+    # NBA has its own native basis. The esports journal cannot see CBB observations.
+    assert response(tmp_path, "nba", {"basis": "single"})[0] == 400
+    assert response(tmp_path, "cs2", {"basis": "single"})[1]["status"] == "no_capture"
     event = dict(
         id=f["event_id"],
         sport="cbb",

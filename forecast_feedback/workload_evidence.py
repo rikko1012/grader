@@ -146,10 +146,12 @@ def _native_rows(con, sport, bounds, basis):
 
 
 def response(folder, sport, query):
+    from . import esports_single
+    singles = esports_single if sport in esports_single.SPORTS else single_offer
     basis = query.get("basis", "production")
     if (sport not in op.SPORTS and sport not in NATIVE) or (
             basis != "production" and not (basis == "history" and sport in RESEARCH)
-            and not (basis == "single" and sport in single_offer.SPORTS)
+            and not (basis == "single" and sport in singles.SPORTS)
             and not (basis == "period" and sport in period_receipts.SPORTS)
             and not (basis in published_offer.STORES and sport in published_offer.SPORTS)
             and not (basis == "line" and sport == "nfl")):
@@ -166,8 +168,8 @@ def response(folder, sport, query):
         if basis == "published_side":
             data["single_protocol"] = single_offer.PROTOCOL
     if basis == "single":
-        file = Path(folder) / single_offer.STORE / op.FILE
-        data["single_protocol"] = single_offer.PROTOCOL
+        file = Path(folder) / singles.STORE / op.FILE
+        data["single_protocol"] = singles.PROTOCOL
     if basis == "period":
         file = Path(folder) / period_receipts.STORE / op.FILE
         data["period_protocol"] = period_receipts.PROTOCOL
