@@ -509,6 +509,27 @@ def line_doc(srv, sport, book, rid):
     if "forecast" not in row:
         games = _past_games(row, sport)
         context = [{"label": "History period", "value": period_label(row["offer"]["scope"]), "group": "Game log"}]
+        if not games and sport=="cod" and row["offer"]["stat"]=="kills" and row.get("prior_modes"):
+            try:
+                info=row["prior_modes"]
+                scope=row["offer"]["scope"]
+                if (scope in ("map6","map7","map8","map9") and info["period"]==scope
+                        and info["player_id"]==row["offer"]["player_id"]
+                        and info["book_event"]==row["offer"]["event_id"]
+                        and info["offer_id"]==row["offer"]["offer_id"]
+                        and all(str(info[k]).startswith("cod:breakingpoint:") for k in ("athlete","event"))
+                        and all((row.get("link") or {}).get(k,info[v])==info[v]
+                                for k,v in (("player_id","athlete"),("event_id","event")))
+                        and _ts(info["before"]) and _ts(info["before"])<_ts(row["quote"]["evaluated_at"])):
+                    data=[{"label":mode,"value":f"{avg:.1f} kills per map · {n} maps","group":"Earlier maps by mode"}
+                          for mode,n,avg in info["by_mode"][:6] if isinstance(mode,str) and len(mode)<=44
+                          and type(n)is int and 0<n<=10 and _num(avg) and avg>=0]
+                    if data:
+                        context.append({"label":period_label(scope), "group":"Game log",
+                            "value":"No earlier result for this map number on this title in the sample. Mode averages cover other map positions."})
+                        context.extend(data)
+            except (ValueError,KeyError,TypeError,IndexError,AttributeError,OverflowError):
+                pass
         if games and sport in ("cfb","nhl") and row["research_log"].get("verified_splits"):
             market = row["offer"]["stat"]
             if sport=="cfb":
@@ -523,7 +544,10 @@ def line_doc(srv, sport, book, rid):
                         else "Goals and assists on the power play, excluding shootouts.")
                 context.append({"label":"NHL scoring log","value":desc,"group":"Game log"})
         if games and sport == "cod":
-            if row["research_log"].get("late_roster_at"):
+            if row["research_log"].get("active_series"):
+                context.append({"label":"Series in progress","group":"Game log",
+                                "value":"Earlier matches only. The lineup was confirmed after the original start time. No forecast or stake."})
+            elif row["research_log"].get("late_roster_at"):
                 context.append({"label":"Late lineup", "group":"Game log",
                                 "value":"The lineup arrived after the listed series start. Only earlier matches are shown. No forecast or stake."})
             if row["research_log"].get("pregame_at"):
