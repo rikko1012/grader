@@ -1302,6 +1302,33 @@ def build(con, league, now=None, base=None, history=True, results=True):
     # av-1: ESPN's own designation of each listed entry + the NFL game-day inactive list (read-only, once; availability.py)
     av_desig, av_lineup = av_early                       # read once, before the slate (av-1204)
     av_held = {}
+    # to-1213 teammate-out hold (board_view.TO_*; SPORTS_NFL_TEAMMATE_OUT_HOLD, default off -> nothing below is read)
+    to_on = league in board_view.TO_LEAGUES and board_view.teammate_out_hold_on()
+    to_held, to_games = {"rows": 0}, {}
+
+    def to_mates(r_, e_):
+        """[(name, group, load)] of this row's player's teammates ruled out / inactive for this game (availability.ruling,
+        the av-1 bar) who were meaningful group members (board_view.teammate_group_load) - their history read once."""
+        pid_, tid_ = r_["player_id"], cur_team.get(r_["player_id"])
+        if not tid_:
+            return []
+        eid_ = str(r_["event_id"]).rsplit(":", 1)[-1]
+        out_ = []
+        for m_ in sorted(team_players.get(tid_, ())):
+            if m_ == pid_ or not availability.ruling(inj_cur.get(m_), av_desig.get(m_), e_.start_utc,
+                                                      av_lineup.get((m_, eid_))):
+                continue
+            if m_ not in to_games:
+                try:
+                    to_games[m_] = player_games(con, league, m_, now, teams, ev_cache)
+                except Exception:                        # noqa: BLE001 - an unreadable history never holds a row
+                    to_games[m_] = []
+            mp_ = all_inj_players.get(m_) or players.get(m_)
+            for grp_ in ("RUSH", "REC", "QB"):
+                ld_ = board_view.teammate_group_load(grp_, to_games[m_], e_.start_utc, tid_)
+                if ld_ is not None:
+                    out_.append((mp_.name if mp_ else m_, grp_, ld_))
+        return out_
     lu = _line_usual_pass(league, now, events, teams, cur_team, team_players, inj_cur, av_desig, av_lineup,
                           all_inj_players, players, markets_rows, forecasts)
     view_out = board_view.StreamWriter(root / "board_view.json",       # bv-1 hit rates, streamed per player
@@ -1330,8 +1357,11 @@ def build(con, league, now=None, base=None, history=True, results=True):
                                    av_lineup.get((pid, str(r["event_id"]).rsplit(":", 1)[-1])))
             if av:
                 av_held[av] = av_held.get(av, 0) + 1
+            mates = to_mates(r, e_r) if to_on else None   # to-1213 (default off: not read at all)
             log = guard_row(league, r, forecasts, vrows.get(r["key"]) if history else None, now, avail=av, opens=opens,
-                            counts=ue_counts)
+                            counts=ue_counts, mates=mates)
+            if mates and any(((q.get("x") or {}).get("b") == board_view.TO_CODE) for q in r.get("quotes") or []):
+                to_held["rows"] += 1
             if events[r["event_id"]][1].start_utc > now:      # the admin log lists games still on the board
                 sanity_log.extend(log)
         wh_all.update(grade_rules.withheld_of(rows))     # cw-1204b: every marked record id, alternates included
@@ -1422,6 +1452,9 @@ def build(con, league, now=None, base=None, history=True, results=True):
     manifest["availability"] = {"rule": availability.VERSION, "on": availability.on(), "report_read_at": inj_read_at,
                                 "listed": len(injuries), "designations": len(av_desig), "lineup_flags": len(av_lineup),
                                 "held_rows": av_held}
+    if to_on:                                            # to-1213: absent from the manifest while the switch is off
+        manifest["teammate_out_hold"] = {"rule": board_view.TO_VERSION, "held_rows": to_held["rows"],
+                                         "teammates_read": len(to_games)}
     if lu is not None:
         lu_doc = lu.finish()
         lu_s = lu_doc.pop("seconds", None)          # timing goes with the build's other timings (build_stage_s), so the manifest
@@ -1542,14 +1575,16 @@ def _view_push(q, forecasts, fid):
     return (q.get("line_read") or {}).get("pp") or 0.0
 
 
-def guard_row(league, row, forecasts, view_row, now, avail=None, opens=None, counts=None):
+def guard_row(league, row, forecasts, view_row, now, avail=None, opens=None, counts=None, mates=None):
     """Row signal for every quote of one market row with a Grader view (sports/board_view.quote_x): q["x"] = a hold
     {"b", "t", "v"} (vg-1 gate / sg-1 sanity: no lean, edge, confidence or edge rank anywhere - board, sheets, slip
     pool) or the cf-2 signal {"ln", "pl", "e", "g", "c", "cw", "s", "n", "v"}. -> sanity log entries (sg-1 holds with
     their inputs; vg-1 holds are only counted). avail = the av-1 hold code (sports/availability.py) of this player for
     this game: EVERY quote of the row is held (chances and the forecast stay as they are) and logged, so slips and
     tracked picks leave it out. counts (optional dict): "view_forecast_missing" += quotes whose Grader view names a
-    source forecast absent from `forecasts` (ue-1204 cannot read its reason codes there: reported, never silent)."""
+    source forecast absent from `forecasts` (ue-1204 cannot read its reason codes there: reported, never silent).
+    mates = to-1213 (board_view.teammate_out_x): [(name, group, load)] of this player's definitely-out meaningful
+    teammates for this game; None / [] (switch off) -> no teammate hold."""
     out = []
     for q in (row.get("quotes") or []) + (row.get("kalshi") or []) + (row.get("alternates") or []):
         q.pop("x", None)
@@ -1601,6 +1636,10 @@ def guard_row(league, row, forecasts, view_row, now, avail=None, opens=None, cou
             # its code); logged like sg-2 so tracked picks (held_quote) refuse it too
             x, pcode = board_view.price_age_hold(league, x, q.get("platform"), q.get("last_seen_at") or q.get("observed_at"), now)
             code = pcode or code
+            if mates and not x.get("b"):                 # to-1213 (default off): a definitely-out group teammate - held LAST
+                tx = board_view.teammate_out_x(league, row["stat"], mates)
+                if tx:
+                    x, code = tx, board_view.TO_CODE
         # cw-1204 / cw-1204b: the mark is stamped on the FINAL x - after av-1 and os-2 replace it - so every held quote
         # (any x.b) carries it (quote_x's own mark is re-derived here; idempotent). SPORTS_CW_ALL_HELD=0: only av-1 is
         # re-stamped, exactly as round 1 (an os-2 side hold then carries no mark, as before)
@@ -1615,7 +1654,8 @@ def guard_row(league, row, forecasts, view_row, now, avail=None, opens=None, cou
                         "forecast_id": fid, "via": "forecast" if q.get("forecast_id") == fid else "line_read",
                         "reason": code, "rule": availability.VERSION if avail else board_view.UE_VERSION
                         if code == board_view.UE_CODE else board_view.BD_VERSION
-                        if code == board_view.BD_CODE else board_view.PRICE_AGE_VERSION
+                        if code == board_view.BD_CODE else board_view.TO_VERSION
+                        if code == board_view.TO_CODE else board_view.PRICE_AGE_VERSION
                         if code == board_view.PRICE_AGE_CODE else board_view.SANITY_VERSION,
                         **({"books": bx} if bx and code in (board_view.UE_CODE, board_view.BD_CODE) else {})})
     return out
