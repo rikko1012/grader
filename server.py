@@ -6111,11 +6111,10 @@ class Handler(BaseHTTPRequestHandler):
                 from forecast_feedback.workload_evidence import response
                 sport = q.get("sport")
                 if sport == "cs2":
-                    import picklog
                     folder = Path(picklog.DB).parent
                 elif sport == "lol":
-                    from lol.center.store import db_path
-                    folder = db_path().parent
+                    # Read only the worker's exported files. Keep its runtime isolated.
+                    folder = Path(os.environ.get("LOL_CENTER_DB") or LOL_CENTER / "lol.db").parent
                 elif sport == "dota":
                     import dota_capture
                     folder = dota_capture.journal_dir()
