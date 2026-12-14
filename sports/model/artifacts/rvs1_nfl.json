@@ -1,0 +1,75 @@
+{
+ "constants": {
+  "half_life_games": 4.0,
+  "min_appearances": 2,
+  "min_vacant_fit": 0.1,
+  "min_vol_games": 3,
+  "report_max_age_h": 24,
+  "rotation_last_n": 3,
+  "vol_days": 400,
+  "vol_games": 8,
+  "window_days": 63,
+  "window_games": 6,
+  "without_games": 10
+ },
+ "cutoff": "2026-10-23T00:00:00Z",
+ "diagnostics": {
+  "carries_bias_unknown_mode": -0.09816506575886316,
+  "carries_mae_unknown_mode": 3.1476363342270743,
+  "note": "in-sample coefficients; diagnostics are fit descriptions, not a held-out score",
+  "player_games": 5812,
+  "team_games": 2368,
+  "vacancy_cases": 1433,
+  "vacancy_rmse": 0.14548508569815127,
+  "vacancy_rmse_no_transfer": 0.1879886406076402,
+  "volume_mae": 5.783399166259955,
+  "volume_mae_ew_only": 6.121118908354241
+ },
+ "fitted_at": "2026-12-14T08:02:31Z",
+ "market": "rush_att",
+ "model_version": "rvs-1",
+ "params": {
+  "alpha": 0.3,
+  "beta_line": [
+   3.0219600407733087,
+   0.42726195577118947,
+   -0.37973113010271503,
+   0.13026271768295397,
+   0.006107775401209121,
+   -0.062076555449008385,
+   -0.028588139158786545
+  ],
+  "beta_noline": [
+   2.365794258313688,
+   0.47572652648832914,
+   -0.34474359715706726,
+   0.2344843719668398,
+   0.0266981054136086
+  ],
+  "cap": 0.8571428571428571,
+  "gamma": 1.0,
+  "kappa": 1.0,
+  "rho": 0.55,
+  "x_line": [
+   "const",
+   "log_ew_team_carries",
+   "log_ew_team_plays",
+   "log_ew_opp_allowed",
+   "home",
+   "team_spread_7",
+   "implied_total_c5"
+  ],
+  "x_noline": [
+   "const",
+   "log_ew_team_carries",
+   "log_ew_team_plays",
+   "log_ew_opp_allowed",
+   "home"
+  ]
+ },
+ "protocol_id": "rvs-1-rush-att-dec14-v1",
+ "register": "sports/research/REGISTER.md A16",
+ "sha": "8d9dbe8c8d8ae108",
+ "source": "ds-1 box scores (nfl_tg / nfl_pg), final games started before the cutoff; game line = nflverse closing line; the prop line is never an input",
+ "sport": "nfl"
+}

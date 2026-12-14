@@ -410,7 +410,7 @@ def league_stale(league, now_iso, env=None):
     return {"rule": "sh-1", "league": league, "ok_at": ok, "age_h": round(age_h, 2), "limit_h": lim}
 
 
-def _stamp_run(order, started, complete, steps=None):
+def _stamp_run(order, started, complete, steps=None, shadow_s=None):
     """fo-1: this run's league order + whether it got to the end ("_run"; never raises). steps (fwd-speed-1212): seconds
     per finished phase (setup, each league, each post-league step), rewritten as each one ends - a run killed at its
     timeout still shows how far it got and what took the time."""
@@ -420,6 +420,8 @@ def _stamp_run(order, started, complete, steps=None):
         d["_run"] = {"order": list(order), "started_at": started, "complete": bool(complete)}
         if steps:
             d["_run"]["steps_s"] = {k: round(float(v), 1) for k, v in steps.items()}
+        if shadow_s:                                    # rvs-1 (A16): seconds a recorder added inside its league phase
+            d["_run"]["shadow_s"] = {k: round(float(v), 2) for k, v in shadow_s.items()}
         league_stamps_path().parent.mkdir(parents=True, exist_ok=True)
         _atomic_write(league_stamps_path(), d)
     except Exception:                                   # noqa: BLE001
@@ -483,10 +485,11 @@ def run(leagues=None, forecast_at=None, log=print):
             _trim()
     steps = {"setup": time.time() - t0}                   # fwd-speed-1212: phase seconds in the stamps file
     done = [False]
+    shadow_s = {}
 
     def step(name, t):
         steps[name] = time.time() - t
-        _stamp_run(leagues, started, done[0], steps)
+        _stamp_run(leagues, started, done[0], steps, shadow_s)
     hcon = open_history()
     out = {"started_at": started, "forecast_at": forecast_at, "flag": FLAG, "artifacts": ver, "history": hist,
            "leagues": {}, "training": "not run (inference only: no fit, no learn, no retrain)"}
@@ -498,6 +501,8 @@ def run(leagues=None, forecast_at=None, log=print):
                 r = forward.forecast_league(scon, hcon, lg, forecast_at=forecast_at, log=log)
                 out["leagues"][lg] = r
                 _stamp_league(lg, r, hist.get(f"{lg}_refresh"), now_utc(), time.time() - t1)   # fo-1: survives a kill
+                if isinstance(r.get("shadow_rvs1"), dict):
+                    shadow_s[f"{lg}_rvs1"] = r["shadow_rvs1"].get("seconds") or 0.0
                 step(lg, t1)
                 _trim()
             after = scon.execute("SELECT COUNT(*) FROM forecast_keys").fetchone()[0]
@@ -517,7 +522,7 @@ def run(leagues=None, forecast_at=None, log=print):
         pipeline._atomic_write(run_record_path(), _summary(out))
         pipeline.publish_run(_summary(out))
         done[0] = True
-        _stamp_run(leagues, started, True, steps)       # fo-1: this run got to the end (forecasts published)
+        _stamp_run(leagues, started, True, steps, shadow_s)       # fo-1: this run got to the end (forecasts published)
         t1 = time.time()
         try:                                            # sm-2 locked test L2 (REGISTER A5 8): count, score once
             from . import shadow
@@ -604,7 +609,8 @@ def _summary(out):
             "sm2_shadow": {k: r.get("shadow") for k, r in out["leagues"].items()}, "sm2_l2": out.get("sm2_l2"),
             "nflv2_shadow": (out["leagues"].get("nfl") or {}).get("shadow_nflv2"), "nflv2_h2": out.get("nflv2_h2"),
             "sn1_shadow": (out["leagues"].get("nfl") or {}).get("shadow_sn1"), "sn1_heldout": out.get("sn1_heldout"),
-            "ro1_capture": {k: r.get("shadow_ro1") for k, r in out["leagues"].items() if r.get("shadow_ro1")}}
+            "ro1_capture": {k: r.get("shadow_ro1") for k, r in out["leagues"].items() if r.get("shadow_ro1")},
+            "rvs1_shadow": (out["leagues"].get("nfl") or {}).get("shadow_rvs1")}
 
 
 def main(argv=None):
