@@ -39,6 +39,7 @@ _CFB_PLAYERS = {
     '5079613': 'Emmett Mosley V', '5141729': 'Michael Terry III',
     '5130407': 'Roger Saleapaga II', '4867887': 'Terrance Carter Jr.',
     '5220641': 'Boogie Woods III', '5091725': 'Lee Beebe Jr.',
+    '4565355': 'Dexter Williams II', '5157287': 'David Wells Jr.',
 }
 # UConn game notes (26FBGM11_ODU.pdf, roster p.2) and the official
 # /sports/football/roster/jediyah-willoughby/15675. The duplicated

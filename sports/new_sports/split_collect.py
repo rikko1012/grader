@@ -86,14 +86,20 @@ def batch(sport, day, root, *, max_details=4, client=None, clock=None):
     state={e:t for e,t in state.items() if e in valid}
     pending=defaultdict(list)
     eastern=ZoneInfo("America/New_York") if sport=="nhl" else None
-    # New finals and corrected boxes retain priority. Revisit old CFB
-    # captures once within the same per-run request and elapsed-time limits.
+    # New finals and corrected boxes retain priority over parser catch-up.
+    # Reopen old failures first, then previously partial game logs, once.
     if sport=="cfb":
-        events.sort(key=lambda e:(state.get(e[0],{}).get("revision")==e[2] and
-                                  not state.get(e[0],{}).get("checked_longest")))
+        def priority(e):
+            old=state.get(e[0],{})
+            if old.get("revision")!=e[2]:
+                return 0
+            if old.get("quarter_proof")==2:
+                return 3
+            return 1 if not old.get("verified") else 2
+        events.sort(key=priority)
     for eid,start,rev in events:
         old=state.get(eid) or {}
-        checked_stat=old.get("checked_faces" if sport=="nhl" else "checked_longest")
+        checked_stat=old.get("checked_faces") if sport=="nhl" else old.get("quarter_proof")==2
         if old.get("revision")==rev and old.get("next",0)>at.timestamp() and checked_stat:
             continue
         key=instant(start).astimezone(eastern).date().isoformat() if eastern else eid
@@ -153,6 +159,8 @@ def batch(sport, day, root, *, max_details=4, client=None, clock=None):
                 12*3600 if age<259200 else 30*86400)
             state[eid]={"revision":rev,"next":checked.timestamp()+delay,"verified":len(facts),
                         "reason":reason,"checked":at_iso,"checked_faces":sport=="nhl","checked_longest":sport=="cfb"}
+            if sport=="cfb":
+                state[eid]["quarter_proof"]=2
         save(cursor,state)
         attempted+=1
     return dict(sport=sport,cycle_complete=attempted>=len(pending),new_rows=total,pages=attempted,
