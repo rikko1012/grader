@@ -369,10 +369,25 @@ def _pair_names_1213(offer, match, player, me):
     return names
 
 
+# Cross-checked both opponents and the team rosters against the 2026-12-14
+# feeds (ESPN events 401875016 and 401900851). These are bookmaker labels
+# for known club IDs. They must still pass _pair, ownership and player checks.
+_FIXTURE_NAMES_1214 = {
+    ('underdog', 'ita.1', 'soccer:team:espn:4057', 'Frosinone'): 'Frosinone Calcio',
+    ('underdog', 'ita.1', 'soccer:team:espn:112', 'Lazio'): 'SS Lazio',
+    ('prizepicks', 'ksa.1', 'soccer:team:espn:21964', 'Al Hazem'): 'Hazem',
+}
+
+
 def participant_names(p, offer=None, match=None):
     """ESPN's name / abbreviation / short name plus the checked book labels of that team."""
     club = _CLUB_1213.get(p.get('id'))
     extra = {normalized(club)} if club and verified_roster_links() else set()
+    if offer and match and verified_roster_links() and offer.get('sport') == 'soccer':
+        alias = _FIXTURE_NAMES_1214.get((offer.get('platform'), match.get('competition'),
+                                        p.get('id'), p.get('name')))
+        if alias and match.get('start') and offer.get('start') == match['start']:
+            extra.add(normalized(alias))
     # PP 204079 alternates "Crystal Palace" and "Palace" without a new
     # game ID. This verifies a label on the GAME, never a player's unmatched
     # short team name. Keep the player's own full-name check for that case.
