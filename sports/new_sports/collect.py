@@ -50,9 +50,14 @@ class Client:
                 requests.ConnectionError) as exc:
             response=getattr(exc,'response',None)
             code=getattr(response,'status_code',None)
+            # A catalogued tournament index has occasionally returned 404
+            # on a single read and succeeded at the identical URL later.
+            # Only this public index can use the runner's existing spare slot.
+            prefix = "https://breakingpoint.gg/events/"
+            index_miss = code == 404 and url.startswith(prefix) and url[len(prefix):].isascii() and url[len(prefix):].isdigit()
             if (not self.retry_slot or isinstance(exc,requests.exceptions.SSLError)
-                    or (isinstance(exc,requests.HTTPError) and code not in (408,500,502,503,504))
-                    or (response is not None and response.headers.get('Retry-After'))):
+                    or (isinstance(exc,requests.HTTPError) and code not in (408,500,502,503,504) and not index_miss)
+                    or (response is not None and any(k.lower() == "retry-after" for k in response.headers))):
                 raise
             self.retry_slot=False
             time.sleep(3)
