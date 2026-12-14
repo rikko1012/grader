@@ -14,7 +14,7 @@ import sqlite3
 import time
 import zlib
 
-from . import opportunity as op, single_offer
+from . import opportunity as op, single_offer, period_receipts
 
 LIMIT = 48
 NATIVE = {"nba": "nmr1", "nfl": "rvs2"}
@@ -150,6 +150,7 @@ def response(folder, sport, query):
     if (sport not in op.SPORTS and sport not in NATIVE) or (
             basis != "production" and not (basis == "history" and sport in RESEARCH)
             and not (basis == "single" and sport in single_offer.SPORTS)
+            and not (basis == "period" and sport in period_receipts.SPORTS)
             and not (basis == "line" and sport == "nfl")):
         return 400, {"error": "invalid_workload_source"}
     try:
@@ -161,6 +162,9 @@ def response(folder, sport, query):
     if basis == "single":
         file = Path(folder) / single_offer.STORE / op.FILE
         data["single_protocol"] = single_offer.PROTOCOL
+    if basis == "period":
+        file = Path(folder) / period_receipts.STORE / op.FILE
+        data["period_protocol"] = period_receipts.PROTOCOL
     if not file.is_file():
         if bounds:
             return 409, {"error": "snapshot_changed"}
@@ -198,7 +202,7 @@ def sports(req, base):
         folder = Path(base) / "model"
     elif sport in op.SPORTS - {"dota", "lol", "cs2"}:
         folder = Path(base) / "new_sports"
-        if q.get("basis") == "history" and sport in RESEARCH:
+        if q.get("basis") in ("history", "period") and sport in RESEARCH:
             folder = folder / sport
     else:
         return 400, {"error": "unknown_sport"}

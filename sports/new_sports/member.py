@@ -1162,6 +1162,16 @@ def main(argv=None):
                         print(json.dumps({"td_split":output},sort_keys=True))
                 except Exception as exc:
                     print(json.dumps({"td_split":type(exc).__name__}))
+            for sport in ("cfb", "nhl"):
+                if 68 - (time.monotonic() - started) < 1.5:
+                    break
+                try:
+                    from . import usage_trials
+                    output = usage_trials.run_one(a.root or _default_root(), sport, supplemental=True)
+                    if output:
+                        print(json.dumps({"period_workload": sport, "trial": output}, sort_keys=True))
+                except Exception as exc:
+                    print(json.dumps({"period_workload": sport, "error": type(exc).__name__}))
     print(json.dumps(report, sort_keys=True))
     return exit_code(report)
 

@@ -119,6 +119,9 @@ def batch(sport,day,root,max_details=4,client=None):
     event_clock.record("schedule",root,sport,events)
     if sport in ("cfb","nhl"):
         event_clock.record("schedule",directory,sport,events)
+        from forecast_feedback import period_receipts
+        if period_receipts.enabled(sport):
+            event_clock.record("schedule", directory / period_receipts.STORE, sport, events)
     # Keep recent snapshots for other dates, remove cancelled/changed events on
     # this fetched date by replacing that date's bucket, not appending forever.
     calendar=directory/'calendar';calendar.mkdir(parents=True,exist_ok=True)

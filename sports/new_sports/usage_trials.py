@@ -12,7 +12,7 @@ import math
 from pathlib import Path
 import time
 
-from forecast_feedback import opportunity as op
+from forecast_feedback import opportunity as op, period_receipts, single_offer
 from . import period_model as proof, period_outcomes, settle, splits, store
 
 VERSION = op.version("box-exposure-1", __file__, proof.__file__, op.__file__)
@@ -116,24 +116,41 @@ def _key(sport, row):
                                   o["scope"], o["platform"], o["offer_id"]))
 
 
-def _seal(rec, log, rows, expires):
+def _seal(rec, log, rows, expires, *, group=None):
     sport, pid = rec["sport"], rec["players"][0]
-    result = estimate(rec, log, rows)
+    if group:
+        from . import period_workload
+        result = period_workload.estimate(rec, log, rows)
+        variant = period_workload.VERSION + ":" + group
+    else:
+        result = estimate(rec, log, rows)
+        variant = VERSION
+    single = group in ("over", "under")
     locator = {k: rec[k] for k in ("sport", "event", "players", "team", "opponent",
                                    "team_tag", "opponent_tag", "stat", "scope", "start")}
     locator.update(expires=expires, proof=rec["identity_digest"])
     row = op.prediction(sport=sport, event=rec["event"], player=pid, stat=rec["stat"],
                          period=rec["scope"], platform=rec["platform"], offer=rec["offer"],
                          revision=rec["revision"], line=rec["line"], base=rec["predictions"]["p1"]["projection"],
-                         model=BASE, variant=VERSION, baseline_at=rec["as_of"], known=rec["as_of"],
+                         model=BASE, variant=variant, baseline_at=rec["as_of"], known=rec["as_of"],
                          start=rec["start"], result=result, ref=locator, locator=locator,
-                         quote=("standard", rec["sides"], rec["observed_at"]))
-    return dict(row, quote_until=expires)
+                         quote=None if single else ("standard", rec["sides"], rec["observed_at"]))
+    if not group:
+        return dict(row, quote_until=expires)
+    if single:
+        terms = dict(platform=rec["platform"], sides=rec["sides"], variant="standard")
+        row = single_offer.tag(row, terms, rec["observed_at"], 1800)
+    row.update(period_protocol=period_receipts.PROTOCOL, history_digest=rec["input_digest"],
+               revisions_digest=rec["revisions_digest"], identity_digest=rec["identity_digest"],
+               quote_until=op.iso(min(op.ts(expires), op.ts(rec["observed_at"]) + 1800)))
+    proof.require(period_receipts.valid(row) and len(op.encode(row)) <= 6000, "invalid_period_receipt")
+    return row
 
 
-def _results(directory, sport, deadline, now):
-    due = op.due(directory, sport, clock=lambda: now.timestamp(), limit=48)
-    sealed = op.sealed_times(directory, sport, [ref for ref, _ in due])
+def _results(directory, sport, deadline, now, *, journal=None):
+    journal = directory if journal is None else journal
+    due = op.due(journal, sport, clock=lambda: now.timestamp(), limit=48)
+    sealed = op.sealed_times(journal, sport, [ref for ref, _ in due])
     checked, outcomes = [], []
     stamp = now.isoformat()
 
@@ -161,38 +178,59 @@ def _results(directory, sport, deadline, now):
     return outcomes, checked
 
 
-def run_one(root, sport, *, clock=lambda: datetime.now(timezone.utc), budget=.55, known=None):
+def run_one(root, sport, *, clock=lambda: datetime.now(timezone.utc), budget=.55, known=None, supplemental=False):
     from . import member
     directory = Path(root) / sport
     if sport not in {"cfb", "nhl"} or not op.on(sport) or not (directory / "history.db").is_file():
         return {}
     deadline = time.monotonic() + budget
     now = clock()
-    outcomes, checked = _results(directory, sport, deadline, now)
+    journal = directory
+    if supplemental:
+        if not period_receipts.enabled(sport):
+            return {}
+        from . import period_workload
+        journal = directory / period_receipts.STORE
+        journal.mkdir(exist_ok=True)
+    # Limit settlement work so late corrections cannot starve today's new offers.
+    end = min(deadline, time.monotonic() + budget * .45) if supplemental else deadline
+    outcomes, checked = _results(directory, sport, end, now, journal=journal)
     seconds = lambda: clock().timestamp()
-    report = op.write(directory, outcomes=outcomes, checked=checked, clock=seconds)
+    report = op.write(journal, outcomes=outcomes, checked=checked, clock=seconds)
     if report.get("paused") or time.monotonic() >= deadline:
         return report
     doc = member.read_snapshot(root, sport, now, cache=False)
     if (not doc or doc.get("sport") != sport
             or not 0 <= (now - proof.instant(doc["built_at"])).total_seconds() <= 180):
         return dict(report, snapshot="unavailable")
-    ready, ignored = {}, Counter()
+    if supplemental and op.ts(doc["built_at"]) < op.ts(period_receipts.REGISTERED):
+        return dict(report, snapshot="before_registration")
+    ready, ignored, groups = {}, Counter(), {}
     columns = set(FOOTBALL) | set(COMBO) if sport == "cfb" else set(HOCKEY)
     for row in doc["rows"]:
         o = row.get("offer", {})
-        if o.get("stat") not in columns or o.get("scope") != "full_game" or set(o.get("sides") or {}) != {"over","under"}:
+        group = None
+        if supplemental:
+            group = period_receipts.kind(sport, o)
+            if not group or o.get("stat") not in period_workload.FIELDS[sport]:
+                continue
+        elif o.get("stat") not in columns or o.get("scope") != "full_game" or set(o.get("sides") or {}) != {"over","under"}:
             continue
         try:
             proof.eligible(sport, row, doc["built_at"], now)
             key = _key(sport, row)
+            if key in ready:
+                ignored["duplicate_current_offer"] += 1
+            groups[key] = group
             ready[key] = None if key in ready else row
         except proof.Skip as exc:
             ignored[str(exc)] += 1
         except (ValueError, TypeError, KeyError, IndexError):
             ignored["invalid_snapshot_row"] += 1
-    proto = [dict(zip(op.IDENTITY[:-1], k), version=BASE, candidate_version=VERSION) for k in ready]
-    seen = op.recorded(directory, proto)
+    proto = [dict(zip(op.IDENTITY[:-1], k), version=BASE,
+                  candidate_version=(period_workload.VERSION + ":" + groups[k]) if supplemental else VERSION)
+             for k in ready]
+    seen = op.recorded(journal, proto)
     verify = proof.history_pair(directory, sport, doc, known=known) if len(ready) > len(seen) else None
 
     @lru_cache(maxsize=4)
@@ -200,15 +238,16 @@ def run_one(root, sport, *, clock=lambda: datetime.now(timezone.utc), budget=.55
         return store.history(directory / "history.db", sport, player, 40, as_of=doc["built_at"])
 
     work = []
-    for r, row in zip(proto, ready.values()):
+    for r, row, group in zip(proto, ready.values(), groups.values()):
         if row is None or op.identity(r) in seen:
             continue
         if time.monotonic() >= deadline or len(work) >= 128:
             break
         try:
             rec = verify(row)
-            work.append(_seal(rec, row["research_log"]["games"], load(rec["players"][0]), row["quote"]["expires_at"]))
+            work.append(_seal(rec, row["research_log"]["games"], load(rec["players"][0]),
+                              row["quote"]["expires_at"], group=group))
         except (proof.Skip, TypeError, KeyError, ValueError, IndexError) as exc:
             ignored[str(exc) if isinstance(exc, proof.Skip) else "cannot_verify"] += 1
-    return {**report, **op.write(directory, work, clock=seconds), "excluded": dict(ignored),
+    return {**report, **op.write(journal, work, clock=seconds), "excluded": dict(ignored),
             "eligible": len(ready), "seen": len(seen), "recorded_or_missing": len(work)}

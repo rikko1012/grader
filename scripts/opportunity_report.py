@@ -12,7 +12,7 @@ import math
 from pathlib import Path
 import time
 
-from forecast_feedback import opportunity as op
+from forecast_feedback import opportunity as op, period_receipts
 from forecast_feedback.workload_evidence import NATIVE, study
 from gradecore.projection_study import interval
 from gradecore.release import forward_readiness
@@ -30,12 +30,17 @@ def _verify(page_set, now):
     _, registration, protocol = study(sport, basis)
     line_only = basis == "line"
     single = basis == "single"
+    period = basis == "period"
+    if period:
+        _check(sport in period_receipts.SPORTS, "unsupported period sport")
     if single:
         from forecast_feedback import single_offer
         _check(sport in single_offer.SPORTS, "unsupported single-side sport")
     if line_only:
         _check(sport=="nfl", "unknown control")
     for i, page in enumerate(page_set):
+        if period:
+            _check(page.get("period_protocol") == period_receipts.PROTOCOL, "wrong period protocol")
         if single:
             _check(page.get("single_protocol") == single_offer.PROTOCOL, "wrong supplement")
         _check((page["sport"], page["basis"], page["protocol"]) == (sport, basis, protocol),
@@ -61,10 +66,14 @@ def _verify(page_set, now):
         for f in facts:
             row = f["row"]
             _check(row["sport"] == sport and row["protocol"] == protocol, "wrong sport or study")
-            if single:
-                _check(single_offer.valid(row), "wrong single-side receipt")
+            if period:
+                _check(period_receipts.valid(row), "wrong period receipt")
             else:
-                _check("single_protocol" not in row, "unexpected supplement")
+                _check("period_protocol" not in row, "unexpected period supplement")
+                if single:
+                    _check(single_offer.valid(row), "wrong single-side receipt")
+                else:
+                    _check("single_protocol" not in row, "unexpected supplement")
             if line_only:
                 _check(row.get("kind")=="research_control" and all(k not in row for k in
                        ("baseline","version","baseline_forecast_id","baseline_at","as_shown")), "invalid control")
@@ -75,7 +84,7 @@ def _verify(page_set, now):
                        for k in op.IDENTITY + ("candidate_version",) + (() if line_only else ("version",))),
                    "missing offer identity")
             if not line_only:
-                _check((basis == "history") == str(row["version"]).startswith("research:"), "wrong control")
+                _check((basis in ("history", "period")) == str(row["version"]).startswith("research:"), "wrong control")
             _check((line_only or op.number(row["baseline"])) and op.number(row["line"]) and
                    ((op.number(row["candidate"]) and not row.get("missing")) or
                     (row["candidate"] is None and row.get("missing"))), "invalid forecast")
@@ -144,9 +153,10 @@ def _raw_scores(played):
 
 
 def summarize(group, entries, basis):
-    single = basis == "single"
+    period = basis == "period"
+    single = basis == "single" or (period and group[-1] in ("over", "under"))
     played = [(r, v["actual"]) for r, v in entries if v and v["status"] == "played"
-              and (not single or v["verified"])]
+              and (not (single or period) or v["verified"])]
     events = [r["event"] for r, _ in played]
     loss, bias = {}, {}
     for key in ("baseline", "candidate", "line"):
@@ -158,6 +168,8 @@ def summarize(group, entries, basis):
     missing = Counter(r["missing"] for r, _ in entries if r["candidate"] is None)
     changed = lambda r: r["candidate"] is not None and r["candidate"] != r["baseline"]
     summary = dict(zip(op.GROUP, group))
+    if period:
+        summary["offered_side"] = group[-1]
     summary.update(offers=len(entries), played=len(played), events=len(set(events)),
                    pending=sum(v is None for r, v in entries),
                    voids=sum(bool(v and v["status"] == "void") for r, v in entries),
@@ -221,6 +233,7 @@ def evaluate(pages, *, now=None):
     groups = defaultdict(list)
     line_only = pages[0]["basis"] == "line"
     single = pages[0]["basis"] == "single"
+    period = pages[0]["basis"] == "period"
     fields = tuple(k for k in op.GROUP if not line_only or k!="version")
     excluded, seen, facts = Counter(), set(), {}
     waiting = defaultdict(Counter)
@@ -229,7 +242,8 @@ def evaluate(pages, *, now=None):
         if row.get("environment") != "production" or "non_production" in row.get("flags", ()):
             excluded["non_production"] += 1
             continue
-        if not single and (row.get("variant") not in {"standard","balanced"} or row.get("promotional")
+        one_way = single or (period and "single_protocol" in row)
+        if not one_way and (row.get("variant") not in {"standard","balanced"} or row.get("promotional")
                 or sorted(row.get("sides_offered", ())) != ["over","under"]
                 or set(row.get("flags", ())) & {"one_sided_offer","nonstandard_offer"}):
             excluded["nonstandard_or_one_sided"] += 1
@@ -244,7 +258,9 @@ def evaluate(pages, *, now=None):
         if outcome and outcome["status"] == "played":
             stat_key = tuple(row[k] for k in op.IDENTITY[:6])
             _check(facts.setdefault(stat_key, outcome["actual"]) == outcome["actual"], "conflicting results")
-        group = tuple(row[k] for k in fields) + ((row["sides_offered"][0],) if single else ())
+        group = tuple(row[k] for k in fields)
+        if period or one_way:
+            group += (row["sides_offered"][0] if one_way else "two_sided",)
         groups[group].append((row, outcome))
         if outcome is None and f.get("follow_up"):
             follow = f["follow_up"]
