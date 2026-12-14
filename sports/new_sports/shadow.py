@@ -534,6 +534,8 @@ def run(root, *, now=None, env=None, max_offers=MAX_OFFERS, max_settle=MAX_SETTL
                                 share_end = min(budget_s * CAPTURE_SHARE, share_end + spent)
                     result["shadow"] = {"runner": RUNNER, "clock": clock_name,
                                         "offer": {k: offer.get(k) for k in OFFER_KEYS}}
+                    if sport == "cod" and title:
+                        result["shadow"]["title_id"] = title
                     written = at_iso if supplied else _iso(datetime.now(timezone.utc))
                     if (proof.get("proof") or {}).get("delayed_slot") and identity.instant(written) >= min(identity.instant(proof["source_start"]),identity.instant(offer["start"])):
                         cap["started"] += 1
@@ -836,6 +838,14 @@ def run(root, *, now=None, env=None, max_offers=MAX_OFFERS, max_settle=MAX_SETTL
                 report["workload"] = {"error": type(exc).__name__}
         else:
             report["workload"] = {"deferred": len(workload_rows), "deferred_results": len(workload_outcomes)}
+    if not supplied and not stop and report["status"] != "storage_corrupt":
+        remaining = budget_s + SUMMARY_SLACK_S - (clock() - t0)
+        if remaining >= 4.5:
+            try:
+                from .workload_recovery import recover
+                report["workload_retry"] = recover(root, budget=min(1.5, remaining - 3.))
+            except Exception as exc:
+                report["workload_retry"] = {"error": type(exc).__name__}
     if not stop and budget_s + SUMMARY_SLACK_S - (clock() - t0) >= 3:
         try:
             from forecast_feedback.quality import after_traces

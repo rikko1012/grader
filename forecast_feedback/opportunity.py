@@ -160,8 +160,10 @@ def _schema(con):
 
 
 def _deadline(row):
-    start = ts(row["start"])
-    return min(start, ts(row["quote_until"])) if "quote_until" in row else start
+    end = ts(row["start"])
+    if "quote_at" in row:
+        end = min(end, ts(row["quote_at"]) + 1800)
+    return min(end, ts(row["quote_until"])) if "quote_until" in row else end
 
 
 def identity(row):
@@ -194,7 +196,8 @@ def _freeze(con, row, clock):
     k = identity(row)
     if con.execute("SELECT 1 FROM pairs WHERE k=?", (k,)).fetchone():
         return "repeat"
-    row = dict(row, issued=iso(issued))
+    row = dict(row, issued=iso(issued),
+               environment="production" if os.environ.get("RENDER_SERVICE_ID") else "non_production")
     stamp = clock()
     if not issued <= stamp < _deadline(row):
         return "outside_window"

@@ -135,3 +135,56 @@ def test_worker_uses_store_asof(tmp_path, monkeypatch):
     report = workload.submit(tmp_path, [(f, None)], [])
     assert report.get("forecast") == 1, report
     assert workload.submit(tmp_path, [(f, None)], [], budget=0)["excluded"]["budget:cbb"] == 1
+
+
+def _add_forecast(tmp_path, source="wall", sport="cbb"):
+    from sports.new_sports import forecast
+    f, rows = data(sport)
+    f.update(version=forecast.VERSION, artifact_sha256=forecast.ARTIFACT_SHA256, evidence="prospective",
+             inputs_hash="inputs-a", shadow={"clock":source,"title_id":3})
+    store.append(tmp_path / sport / "history.db", rows)
+    assert forecast.capture(tmp_path / forecast.DB_NAME, f, captured_at=op.iso(BASE+1)) == "inserted"
+    return f
+
+
+def test_lost_work_recovers_without_replay_or_forged_capture_time(tmp_path):
+    from sports.new_sports import workload_recovery as retry, settle
+    f = _add_forecast(tmp_path)
+    assert not retry.recover(tmp_path, budget=0)
+    run = lambda at:retry.recover(tmp_path,budget=4,clock=lambda:BASE+at)
+    assert run(25)["capture"]["forecast"] == 1
+    assert not run(60)["capture"]
+    with closing(op.reader(tmp_path)) as db:
+        batch = op.verified(*db.execute("SELECT body,receipt FROM pairs").fetchone())
+    row, = batch["forecasts"]
+    assert op.ts(row["issued"]) == BASE+25 and row["baseline_at"] == f["forecast_at"]
+    receipt = dict(settle_version=settle.VERSION,
+                   sport="cbb",platform=f["platform"],offer_id=f["offer_id"],line=f["line"],
+                   event_id=f["event_id"],player_id=f["player_id"],stat=f["market"],scope=f["period"],
+                   side="over",value=13,status="win",settled_at=op.iso(BASE+4500),
+                   outcome=1,revisions=[],reason=None,rule=None,
+                   shadow=dict(clock="wall",forecast_inputs_hash=f["inputs_hash"]))
+    path = tmp_path / settle.DB_NAME
+    settle.record(path,receipt)
+    assert run(4600)["results"]["settled"] == 1
+    settle.record(path,dict(receipt,settled_at=op.iso(BASE+5000),value=15))
+    assert run(7000)["results"]["corrected"] == 1
+    settle.record(path,dict(receipt,settled_at=op.iso(BASE+7100),player_id="changed",value=99))
+    assert run(9000)["results"]["rejected"] == 1
+    with closing(op.reader(tmp_path)) as db:
+        assert db.execute("SELECT actual FROM results ORDER BY id").fetchall() == [(13,),(15,)]
+
+
+@pytest.mark.parametrize("clock,age", [("supplied",60), ("wall",1801), ("wall",3700)])
+def test_workload_retry_refuses_fake_clock_or_old_receipt(tmp_path,clock,age):
+    from sports.new_sports import workload_recovery as retry
+    _add_forecast(tmp_path,clock)
+    report = retry.recover(tmp_path,budget=3,clock=lambda:BASE+age)
+    assert not report["capture"].get("forecast")
+    with closing(op.reader(tmp_path)) as db:
+        assert db.execute("SELECT count(*) FROM pairs").fetchone()[0] == 0
+
+
+def test_same_day_import_does_not_backdate_a_box_score():
+    f, rows = data("cbb")
+    assert workload.candidate(f, [dict(r,imported_at=op.iso(BASE+1)) for r in rows])["candidate"] is None

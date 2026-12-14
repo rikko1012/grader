@@ -6105,6 +6105,24 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(200, __import__("workspace_api").line_timing(), headers={"Cache-Control": "no-store"})
             if u.path == "/admin/lol" and self.authed(q.get("token")):    # admin LoL board / match tables / cards (not released)
                 return self.send(200, (WEB / "lol_admin.html").read_bytes(), "text/html; charset=utf-8")
+            if u.path == "/admin/workload-evidence.json":
+                if not self.authed(None):
+                    return self.send(403, {"error": "admin_only"})
+                from forecast_feedback.workload_evidence import response
+                sport = q.get("sport")
+                if sport == "cs2":
+                    import picklog
+                    folder = Path(picklog.DB).parent
+                elif sport == "lol":
+                    from lol.center.store import db_path
+                    folder = db_path().parent
+                elif sport == "dota":
+                    import dota_capture
+                    folder = dota_capture.journal_dir()
+                else:
+                    return self.send(400, {"error": "unknown_sport"})
+                status, body = response(folder, sport, q)
+                return self.send(status, body, headers={"Cache-Control": "no-store"})
             if u.path == "/admin/grading-quality.json" and self.authed(None):
                 from forecast_feedback.quality import response
                 source = q.get("sport")

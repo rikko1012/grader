@@ -42,7 +42,9 @@ def _usable(f, rows, title):
         if not c.get("completed") or c.get("did_not_play") or c.get("participation") == "did_not_play":
             continue
         start, known = trial.ts(g["start"]), trial.ts(g["known_at"])
-        if not start < known <= at or (g.get("observed_at") and trial.ts(g["observed_at"]) > at):
+        if not start < known <= at or any(
+            g.get(column) and trial.ts(g[column]) > at for column in ("observed_at", "imported_at")
+        ):
             continue
         if f["sport"] == "cod" and (not title or c.get("title_id") != title or not c.get("mode")):
             continue
@@ -269,7 +271,8 @@ def prediction(f, rows, title):
         stat=f["market"], period=f["period"], line=f["line"], offer=f["offer_id"], revision=f["quote_hash"],
         base=f["projection"], model=f["version"] + "@" + f["artifact_sha256"], variant=VERSION,
         start=min(f["start_at"], i["source_start"], key=trial.ts), baseline_at=at, known=at,
-        ref=reference(f), result=candidate(f, rows, title=title),
+        ref=reference(f), locator={"identity": reference(f), "inputs": f.get("inputs_hash")},
+        result=candidate(f, rows, title=title),
         quote=(q["variant"], q["sides"], f["quote_known_at"]))
 
 

@@ -1,0 +1,197 @@
+"""Read private workload-evidence pages (one JSON document per line).
+
+Run with python -m scripts.opportunity_report path-to-pages.jsonl.
+No access to production, training, threshold changes or promotion.
+"""
+from __future__ import annotations
+
+import argparse
+from collections import Counter, defaultdict
+import json
+import math
+from pathlib import Path
+import time
+
+from forecast_feedback import opportunity as op
+from forecast_feedback.workload_evidence import NATIVE
+from gradecore.projection_study import interval
+from gradecore.release import forward_readiness
+
+
+def _check(ok, reason):
+    if not ok:
+        raise ValueError(reason)
+
+
+def _verify(page_set, now):
+    _check(page_set and not page_set[-1].get("next"), "empty or incomplete export")
+    seen, batches = set(), defaultdict(list)
+    sport, basis = page_set[0]["sport"], page_set[0]["basis"]
+    for i, page in enumerate(page_set):
+        _check((page["sport"], page["basis"], page["protocol"]) == (sport, basis, op.PROTOCOL),
+               "mixed sources")
+        _check(page["status"] == "ok" if page["rows"] else
+               page["status"] == "no_capture" and len(page_set) == 1, "unavailable evidence")
+        _check((bool(page["next"]) == (i+1 < len(page_set))) and page["next"] not in seen,
+               "missing or repeated page")
+        seen.add(page["next"])
+        for fact in page["rows"]:
+            batches[fact["batch"]].append(fact)
+    for facts in batches.values():
+        s = facts[0]
+        _check(s["count"] == len(facts) and s["registered"] == op.REGISTERED, "incomplete batch")
+        for seq, f in enumerate(facts):
+            _check(f["seq"] == seq and all(f[k] == s[k] for k in ("sealed","registered","count","digest")),
+                   "inconsistent batch")
+        digest = op.digest(dict(registered=s["registered"], sealed=s["sealed"], forecasts=[f["row"] for f in facts]))
+        _check(digest == s["digest"], "changed batch")
+        for f in facts:
+            row = f["row"]
+            _check(row["sport"] == sport and row["protocol"] == op.PROTOCOL, "wrong sport or study")
+            _check(max(op.ts(op.REGISTERED), op.ts(row["known"]), op.ts(row["baseline_at"])) <=
+                   op.ts(row["issued"]) <= op.ts(f["sealed"]) < op._deadline(row)
+                   and op.ts(f["sealed"]) <= now, "forecast timing")
+            _check(all(row.get(k) and str(row[k]).strip() not in {"", "None"}
+                       for k in op.IDENTITY + ("version", "candidate_version")), "missing offer identity")
+            _check((basis == "history") == str(row["version"]).startswith("research:"), "wrong control")
+            _check(op.number(row["baseline"]) and op.number(row["line"]) and
+                   ((op.number(row["candidate"]) and not row.get("missing")) or
+                    (row["candidate"] is None and row.get("missing"))), "invalid forecast")
+            if sport not in NATIVE:
+                _check(op.identity(row).hex() == f["batch"], "wrong offer key")
+                _check(op.ts(row["quote_at"]) <= op.ts(row["known"]), "future quote")
+            yield f
+
+
+def _result(f, now):
+    row, r = f["row"], f["result"]
+    if r is None:
+        return None
+    status = r["status"]
+    _check((status == "played" and op.number(r["actual"])) or
+           (status in {"pending", "void"} and r["actual"] is None), "invalid result")
+    if row["sport"] in NATIVE:
+        _check(all(r[k] == row[k] for k in op.IDENTITY + ("line", "issued", "version", "protocol", "candidate_version",
+                                                          "baseline_forecast_id"))
+               and r["sealed"] == f["sealed"] and r["scheduled_start"] == row["start"], "unmatched result")
+        observed = f["settled_at"]
+        verified = (r["timing_unresolved"] is False and not r["scheduled_start_changed"]
+                    and op.ts(r["actual_start"]["not_started_seen_at"]) >= op.ts(f["sealed"]))
+    else:
+        _check(r["ref"] == row["ref"], "unmatched result")
+        observed = r["observed"]
+        verified = False  # a schedule alone cannot prove that a game started after sealing
+    _check(op.ts(row["start"]) <= op.ts(r["available"]) <= op.ts(observed) <= now, "result timing")
+    return None if status == "pending" else dict(r, verified=verified)
+
+
+def _raw_scores(played):
+    # Raw conditional probabilities are diagnostic only. They cannot be passed
+    # as published numbers or used for ROI. A push has no decisive side.
+    out = {}
+    for label, key in (("baseline", "raw_baseline_over"), ("candidate", "raw_candidate_over")):
+        values = []
+        for row, y in played:
+            if row["line"] == y or not op.number(row.get("raw_baseline_over")):
+                continue
+            if row["candidate"] is not None and not op.number(row.get("raw_candidate_over")):
+                continue
+            p = row[key] if row["candidate"] is not None else row["raw_baseline_over"]
+            _check(0 <= p <= 1, "invalid raw chance")
+            values.append((p, int(y > row["line"])))
+        if values:
+            n = len(values)
+            out[label] = dict(n=n, brier=sum((p-y)**2 for p,y in values)/n,
+                              log_loss=-sum(math.log(max(1e-15, p if y else 1-p)) for p,y in values)/n,
+                              accuracy=sum((p>.5) == y for p,y in values if p!=.5)/sum(p!=.5 for p,_ in values)
+                              if any(p!=.5 for p,_ in values) else None,
+                              ties=sum(p==.5 for p,_ in values),
+                              over_bias=sum(p-y for p,y in values)/n)
+            extreme = [(max(p,1-p), (p>.5) == y) for p,y in values if max(p,1-p) >= .85]
+            if extreme:
+                out[label]["extreme_85"] = dict(n=len(extreme), expected=sum(p for p,_ in extreme)/len(extreme),
+                                                hit=sum(y for _,y in extreme)/len(extreme))
+    return out
+
+
+def summarize(group, entries, basis):
+    played = [(r, v["actual"]) for r, v in entries if v and v["status"] == "played"]
+    events = [r["event"] for r, _ in played]
+    loss, bias = {}, {}
+    for key in ("baseline", "candidate", "line"):
+        errors = [(r[key] if r[key] is not None else r["baseline"]) - y for r, y in played]
+        loss[key] = list(map(abs, errors))
+        bias[key] = sum(errors)/len(errors) if errors else None
+    def delta(left, right):
+        return interval([x-y for x,y in zip(loss[left],loss[right])], events, reps=2000, seed=1214)
+    missing = Counter(r["missing"] for r, _ in entries if r["candidate"] is None)
+    changed = lambda r: r["candidate"] is not None and r["candidate"] != r["baseline"]
+    summary = dict(zip(op.GROUP, group))
+    summary.update(offers=len(entries), played=len(played), events=len(set(events)),
+                   pending=sum(v is None for r, v in entries),
+                   voids=sum(bool(v and v["status"] == "void") for r, v in entries),
+                   pushes=sum(r["line"] == y for r,y in played),
+                   timing_unconfirmed=sum(bool(v and not v["verified"]) for r,v in entries),
+                   unavailable=dict(missing), changed_pregame=sum(changed(r) for r,_ in entries),
+                   changed_played=sum(changed(r) for r,_ in played), signed_bias=bias,
+                   mae={k:sum(v)/len(v) if v else None for k,v in loss.items()},
+                   candidate_minus_baseline=delta("candidate","baseline"),
+                   baseline_minus_line=delta("baseline","line"), candidate_minus_line=delta("candidate","line"),
+                   raw_decisive_diagnostics=_raw_scores(played), actual_entry_roi=None)
+    # No challenger currently has the complete published-probability pipeline.
+    point_rows = [({k:v for k,v in r.items() if k not in {"basis","candidate_over","baseline_over"}}, result)
+                  for r,result in entries]
+    summary.update(forward_readiness(point_rows, summary, interval))
+    for blocked, reason in [(basis != "production", "Independent history control only"),
+                            (summary["timing_unconfirmed"], "Pregame timing requires verification"),
+                            (not summary["changed_played"], "No changed forecasts settled")]:
+        if blocked:
+            for kind in ("projection","probability"):
+                summary[kind+"_review"] = False
+                summary[kind+"_holds"].append(reason)
+    return summary
+
+
+def evaluate(pages, *, now=None):
+    now = time.time() if now is None else now
+    ordered = sorted(_verify(pages, now), key=lambda f: (op.ts(f["sealed"]), f["seq"]))
+    groups = defaultdict(list)
+    excluded, seen, facts = Counter(), set(), {}
+    for f in ordered:
+        row = f["row"]
+        if row.get("environment") != "production" or "non_production" in row.get("flags", ()):
+            excluded["non_production"] += 1
+            continue
+        if (row.get("variant") not in {"standard","balanced"} or row.get("promotional")
+                or sorted(row.get("sides_offered", ())) != ["over","under"]
+                or set(row.get("flags", ())) & {"one_sided_offer","nonstandard_offer"}):
+            excluded["nonstandard_or_one_sided"] += 1
+            continue
+        key = op.identity(row)
+        if key in seen:
+            excluded["later_revision"] += 1
+            continue
+        seen.add(key)
+        outcome = _result(f, now)
+        if outcome and outcome["status"] == "played":
+            stat_key = tuple(row[k] for k in op.IDENTITY[:6])
+            _check(facts.setdefault(stat_key, outcome["actual"]) == outcome["actual"], "conflicting results")
+        groups[tuple(row[k] for k in op.GROUP)].append((row, outcome))
+    first = pages[0]
+    return dict(sport=first["sport"], basis=first["basis"], status=first["status"], total=len(ordered),
+                excluded=dict(excluded), selected=len(seen), automatic_release=False,
+                last_seal=ordered[-1]["sealed"] if ordered else None,
+                groups=[summarize(k,v,first["basis"]) for k,v in sorted(groups.items())])
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("pages", type=Path)
+    a = p.parse_args()
+    with a.pages.open(encoding="utf-8") as src:
+        data = evaluate([json.loads(s) for s in src if s.strip()])
+    print(json.dumps(data, sort_keys=True, indent=2, allow_nan=False))
+
+
+if __name__ == "__main__":
+    main()

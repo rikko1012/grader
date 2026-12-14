@@ -1,0 +1,169 @@
+"""Private, paginated, read-only export for opportunity-1214.
+
+No fits, scans of member tables, or scoring in HTTP workers. SQLite gives
+the first page one snapshot. Subsequent pages keep both high watermarks.
+The receiver verifies complete sealed batches before using any results.
+"""
+from __future__ import annotations
+
+import base64
+from contextlib import closing
+import json
+from pathlib import Path
+import sqlite3
+import time
+import zlib
+
+from . import opportunity as op
+
+LIMIT = 48
+NATIVE = {"nba": "nmr1", "nfl": "rvs2"}
+RESEARCH = {"cfb", "nhl"}
+
+
+def _uint(n):
+    return type(n) is int and 0 <= n < (1 << 63)
+
+
+def _position(sport, pos):
+    if sport in NATIVE:
+        return _uint(pos)
+    return (isinstance(pos, list) and len(pos) == 2 and op.number(pos[0])
+            and 0 <= pos[0] < 1e11 and isinstance(pos[1], str)
+            and len(pos[1]) == 40 and bytes.fromhex(pos[1]).hex() == pos[1])
+
+
+def _cursor(sport, basis, token):
+    if not token:
+        return None
+    try:
+        if not isinstance(token, str) or len(token) > 512:
+            raise ValueError
+        s, b, end, rid, after = json.loads(base64.b64decode(token, altchars=b"-_", validate=True))
+        if (s == sport and b == basis and _uint(rid) and _position(s, end)
+                and _position(s, after) and after < end):
+            return end, rid, after
+    except (ValueError, TypeError, OverflowError, RecursionError):
+        pass
+    raise ValueError("invalid page cursor")
+
+
+def _next(key):
+    return base64.urlsafe_b64encode(op.encode(key)).decode("ascii")
+
+
+def _offer_rows(con, sport, bounds):
+    if bounds is None:
+        newest = con.execute(
+            "SELECT sealed,k FROM pairs WHERE sport=? ORDER BY sealed DESC,k DESC LIMIT 1", (sport,)).fetchone()
+        if not newest:
+            return [], None
+        end = [newest[0], newest[1].hex()]
+        rid = con.execute("SELECT coalesce(max(id),0) FROM results").fetchone()[0]
+        after = [0.0, '0'*40]
+    else:
+        end, rid, after = bounds
+    page = con.execute("""
+        SELECT p.sealed,p.k,p.ref,p.body,p.receipt,x.status,x.actual,x.available,x.observed,x.id
+        FROM pairs p LEFT JOIN results x ON x.id=(
+            SELECT id FROM results WHERE ref=p.ref AND id<=? ORDER BY id DESC LIMIT 1)
+        WHERE p.sport=? AND (p.sealed,p.k)>(?,?) AND (p.sealed,p.k)<=(?,?)
+        ORDER BY p.sealed,p.k LIMIT ?
+    """, (rid, sport, after[0], bytes.fromhex(after[1]), end[0], bytes.fromhex(end[1]), LIMIT+1)).fetchall()
+    rows = []
+    for stamp, k, ref, body, dg, status, actual, avail, observed, idx in page[:LIMIT]:
+        batch = op.verified(body, dg)
+        row, = batch["forecasts"]
+        if (op.identity(row) != k or row["sport"] != sport or row["ref"] != ref
+                or batch["sealed"] != op.iso(stamp)):
+            raise ValueError("mismatched receipt")
+        result = None
+        if status:
+            result = dict(ref=ref, status=status, actual=actual, available=op.iso(avail),
+                          observed=op.iso(observed), result_id=idx)
+        rows.append(dict(batch=k.hex(), digest=dg, seq=0, count=1, registered=batch["registered"],
+                         sealed=batch["sealed"], row=row, result=result))
+    return rows, (end, rid, [page[LIMIT-1][0], page[LIMIT-1][1].hex()]) if len(page) > LIMIT else None
+
+
+def _native_rows(con, sport, bounds):
+    prefix = NATIVE[sport]  # fixed table names only
+    if not con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",
+                       (prefix+"_rows",)).fetchone():
+        return [], None
+    if bounds is None:
+        end = con.execute(f"SELECT coalesce(max(rowid),0) FROM {prefix}_rows").fetchone()[0]
+        rid = con.execute("SELECT coalesce(max(rowid),0) FROM fwd_results").fetchone()[0]
+        after = 0
+    else:
+        end, rid, after = bounds
+    page = con.execute(f"""
+        SELECT r.rowid, r.row_json,r.batch_id,s.registered,s.sealed,s.digest,s.n,r.seq,
+               x.result_json,x.settled_at
+        FROM {prefix}_rows r
+        LEFT JOIN {prefix}_seals s ON s.batch_id=r.batch_id
+        LEFT JOIN fwd_results x ON x.cohort=? AND x.row_id=r.row_id AND x.rowid<=?
+        WHERE r.rowid>? AND r.rowid<=? ORDER BY r.rowid LIMIT ?
+    """, (prefix, rid, after, end, LIMIT+1)).fetchall()
+    rows = []
+    for _, raw, key, reg, stamp, digest, count, seq, result, observed in page[:LIMIT]:
+        row = json.loads(raw)
+        if not digest or row["sport"] != sport:
+            raise ValueError("unsealed forecast")
+        rows.append(dict(batch=key, digest=digest, seq=seq, count=count, registered=reg,
+                         sealed=stamp, row=row, result=json.loads(result) if result else None,
+                         settled_at=observed))
+    return rows, (end, rid, page[LIMIT-1][0]) if len(page) > LIMIT else None
+
+
+def response(folder, sport, query):
+    basis = query.get("basis", "production")
+    if (sport not in op.SPORTS and sport not in NATIVE) or (
+            basis != "production" and not (basis == "history" and sport in RESEARCH)):
+        return 400, {"error": "invalid_workload_source"}
+    try:
+        bounds = _cursor(sport, basis, query.get("cursor"))
+    except ValueError:
+        return 400, {"error": "invalid_cursor"}
+    file = Path(folder) / ("shadow.db" if sport in NATIVE else op.FILE)
+    data = dict(sport=sport, basis=basis, rows=[], next=None, protocol=op.PROTOCOL)
+    if not file.is_file():
+        if bounds:
+            return 409, {"error": "snapshot_changed"}
+        return 200, dict(data, status="no_capture")
+    try:
+        with closing(sqlite3.connect(file.resolve().as_uri()+"?mode=ro", uri=True, timeout=.06)) as con:
+            deadline = time.monotonic()+.35
+            con.set_progress_handler(lambda: int(time.monotonic() > deadline), 2000)
+            con.execute("PRAGMA query_only=ON")
+            con.execute("BEGIN")
+            read = _native_rows if sport in NATIVE else _offer_rows
+            rows, resume = read(con, sport, bounds)
+    except sqlite3.OperationalError:
+        return 503, {"error": "workload_store_busy_or_unavailable"}
+    except (KeyError, TypeError, ValueError, sqlite3.DatabaseError, OverflowError, zlib.error):
+        return 409, {"error": "invalid_workload_receipt"}
+    if bounds and not rows:
+        return 409, {"error": "snapshot_changed"}
+    data.update(rows=rows, status="ok" if rows else "no_capture",
+                next=_next([sport, basis, *resume]) if resume else None)
+    return 200, data
+
+
+def sports(req, base):
+    if req.role != "admin":
+        return 403, {"error": "admin_only"}
+    q = req.query or {}
+    sport = q.get("sport")
+    if sport in ("soccer", "tennis"):
+        from sports.expansion_board import root
+        folder = root(sport)
+    elif sport in NATIVE:
+        folder = Path(base) / "model"
+    elif sport in op.SPORTS - {"dota", "lol", "cs2"}:
+        folder = Path(base) / "new_sports"
+        if q.get("basis") == "history" and sport in RESEARCH:
+            folder = folder / sport
+    else:
+        return 400, {"error": "unknown_sport"}
+    return response(folder, sport, q)
