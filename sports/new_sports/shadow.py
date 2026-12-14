@@ -281,6 +281,7 @@ def run(root, *, now=None, env=None, max_offers=MAX_OFFERS, max_settle=MAX_SETTL
     cap, stl, errors = Counter(), Counter(), []
     feedback = []
     opponent_outcomes = []
+    workload_rows, workload_outcomes = [], []
     by_sport = Counter()                                  # (sport, outcome) -> n: the per-sport split of `cap`
     report = {"job": RUNNER, "status": "ok", "now": at_iso, "clock": clock_name,
               "forecast_version": forecast.VERSION, "artifact_sha256": forecast.ARTIFACT_SHA256,
@@ -552,6 +553,10 @@ def run(root, *, now=None, env=None, max_offers=MAX_OFFERS, max_settle=MAX_SETTL
                     outcome = forecast.capture(fpath, result, captured_at=written)
                     if result["status"] == "ok" and outcome == "inserted":
                         feedback.append(({k: v for k, v in result.items() if k not in ("inputs", "pmf", "prior")}, None))
+                        if not supplied:
+                            # Reuse stripped receipts. Never retain populations or PMFs in the work queue.
+                            workload_rows.append(({**feedback[-1][0], "prior": [
+                                {"shrunk_rate": p.get("shrunk_rate")} for p in result.get("prior") or []]}, title))
                     cap[f"{outcome}:{result['status']}"] += 1
                     by_sport[(sport, f"{outcome}:{result['status']}")] += 1
                     pending.append((key, qhash, result["status"]))
@@ -708,6 +713,14 @@ def run(root, *, now=None, env=None, max_offers=MAX_OFFERS, max_settle=MAX_SETTL
                                     opponent_outcomes.append(outcome)
                             except Exception as exc:
                                 report["opponent_outcome_error"] = type(exc).__name__
+                        if not supplied and side == "over" and receipt["status"] in settle.DECIDED:
+                            try:
+                                from .workload import resolution as workload_resolution
+                                value = workload_resolution(r, receipt)
+                                if value:
+                                    workload_outcomes.append(value)
+                            except Exception as exc:
+                                report["workload_outcome_error"] = type(exc).__name__
                         if receipt["status"] in settle.DECIDED and r.get("status") == "ok":
                             feedback.append(({k: r.get(k) for k in ("sport", "platform", "market", "period",
                                 "version", "artifact_sha256", "identity", "quote", "inputs_hash", "id")},
@@ -813,6 +826,16 @@ def run(root, *, now=None, env=None, max_offers=MAX_OFFERS, max_settle=MAX_SETTL
                 report["opponent_trials"] = saved
         except Exception as exc:
             report["opponent_trials"] = {"error": type(exc).__name__}
+    if not supplied and not stop and report["status"] != "storage_corrupt" and (workload_rows or workload_outcomes):
+        remaining = budget_s + SUMMARY_SLACK_S - (clock() - t0)
+        if remaining >= 1.3:
+            try:
+                from .workload import submit as save_workload
+                report["workload"] = save_workload(root, workload_rows, workload_outcomes)
+            except Exception as exc:
+                report["workload"] = {"error": type(exc).__name__}
+        else:
+            report["workload"] = {"deferred": len(workload_rows), "deferred_results": len(workload_outcomes)}
     if not stop and budget_s + SUMMARY_SLACK_S - (clock() - t0) >= 3:
         try:
             from forecast_feedback.quality import after_traces
