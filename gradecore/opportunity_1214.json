@@ -1,0 +1,24 @@
+{
+  "registered": "2026-12-14T15:09:52Z",
+  "series": "opportunity-1214-v1",
+  "purpose": "Compare independent opportunity and workload forecasts on new real pregame offers. Never use results to modify predictions. No automatic promotion or authority over units.",
+  "eligible": "First pregame observation for each event, player, stat, period, platform and native offer, per immutable model pair. Keep the exact quote, side availability, source revision, input cutoff, candidate version, and lock. Separate nonstandard, one-sided and non-production controls. No retrospective reconstruction or post-start capture.",
+  "metric": "Compare paired absolute errors against the original production point forecast and the offered line, retaining abstentions as baseline. Report unresolved, voids, missing reasons, changed predictions, events, and exposure. Retain pushes for point error only. Use the prospective review requirements in gradecore/FORWARD_REVIEW.md at f6c4667f. Split by sport, stat, period, platform and both model versions. Review overlapping improvements on fresh events before selecting among many candidates. A point forecast never substantiates a probability or return claim.",
+  "outcomes": "Only native verified results on the same identity and scope count. Require trustworthy actual starts or an independent pregame timing audit before promotion, and handle voids and later corrections explicitly. Never loose-join on name alone.",
+  "models": {
+    "nba": "Project playing time and stat-specific opportunity under known pregame teammate availability. No second application of book calibration.",
+    "nfl": "Beyond rvs-1, project pass/rush volume and available usage for supported receiving or passing markets using dated player and team opportunities. Check QB and lineup availability when known.",
+    "cs2": "Separate from the peer-price trial, test expected rounds across plausible maps and player rates, including headshots conditioned on weapon evidence where available.",
+    "lol": "Role-specific kills, assists and deaths given team and opposing team event volume, using pre-draft player comfort only from pregame information.",
+    "dota": "Adjust for game duration, opponent pressure, role and lane or patch when observed before the offer. No realized draft or game state.",
+    "soccer": "Separate minutes from stat frequency per 90, with starting status and matchup information only when verified.",
+    "tennis": "Simulate opponent-specific service games under the verified match format and surface. Separate any fallback requiring fewer inputs.",
+    "cbb": "Rotation and foul exposure, per-minute box score performance.",
+    "wnba": "Recent starting role, minute allocation and shot opportunities.",
+    "cfb": "Passing, rushing and receiving workload with position-specific opportunities.",
+    "nhl": "Skater shifts and ice time, or goalie starter workload and shots faced.",
+    "mlb": "Plate appearances by batting order and starter pitcher batters faced. Separate substitute appearances.",
+    "valorant": "Expected rounds per map, player rate and recent agent or map context.",
+    "cod": "Expected exposure and contribution by mode, title and map position."
+  }
+}
