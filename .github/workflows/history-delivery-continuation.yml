@@ -58,7 +58,7 @@ jobs:
         with:
           # Pinned collector includes explicit TBD handling and strict sender exit (any state but
           # caught_up fails) + delivery-auto-1211. Same pin as the backfill.
-          ref: b561c2d388e572fe9235ea0d254dab63497ea83a
+          ref: d28465445a6dd23f516e8f61c54cfdbdba093a5c
       - name: Record the collector actually running
         run: |
           echo "Collector build $(git rev-parse HEAD)" >> "$GITHUB_STEP_SUMMARY"
