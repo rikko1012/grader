@@ -109,20 +109,23 @@ def append(path, rows, max_mb=512):
 
 
 @contextmanager
-def history_batch(*, reuse_nhl=False):
+def history_batch(*, reuse_nhl=False, reuse_cfb=False):
     """Hold at most a main and split reader for one timed board build."""
     with ExitStack() as handles:
         opened = {}
         cached = {}
         windows = {}
+        if reuse_nhl and reuse_cfb:
+            raise ValueError("one sport per batch")
+        reuse = "nhl" if reuse_nhl else "cfb" if reuse_cfb else None
 
         def snapshot(path):
             if path not in opened and len(opened) < 2 and path.is_file():
-                if reuse_nhl:
+                if reuse:
                     from . import nhl_sources
-                    before = nhl_sources.start(path)
+                    before = nhl_sources.start(path, sport=reuse)
                 opened[path] = handles.enter_context(source_archive.history_snapshot(path))
-                if reuse_nhl:
+                if reuse:
                     active = nhl_sources.open_window(path, before, opened[path])
                     if active is not None:
                         windows[path] = active
@@ -132,7 +135,7 @@ def history_batch(*, reuse_nhl=False):
             from . import nhl_window
             path = Path(path)
             group = list(dict.fromkeys(players))[:nhl_window.MAX_PLAYERS]
-            if len(group) >= 24 and path not in cached and len(cached) < 2:
+            if not reuse_cfb and len(group) >= 24 and path not in cached and len(cached) < 2:
                 cached[path] = (as_of, nhl_window.prime(snapshot(path), group, _instant(as_of), deadline, windows.get(path)))
 
         def read(path, sport, player, limit=200, *, as_of=None):
@@ -142,12 +145,12 @@ def history_batch(*, reuse_nhl=False):
                 if as_of == stamp and player in by_player:
                     return _unpack(by_player[player])
             con = snapshot(path)
-            if con is not None and not con.in_transaction and reuse_nhl:
+            if con is not None and not con.in_transaction and reuse:
                 # An interrupted read may have ended the snapshot. Go back
                 # through the archive-aware reader for every cold miss.
                 return history(path, sport, player, limit, as_of=as_of)
-            if (sport == "nhl" and limit == 40 and as_of and path in windows
-                    and isinstance(player, str) and player.startswith("nhl:")):
+            if (sport == reuse and limit == 40 and as_of and path in windows
+                    and isinstance(player, str) and player.startswith(sport + ":")):
                 hit = windows[path].single(player, _instant(as_of))
                 if hit is not None:
                     return _unpack(hit)

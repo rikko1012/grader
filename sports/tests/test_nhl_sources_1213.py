@@ -108,7 +108,7 @@ def test_no_stale_or_incomplete_source_after_cache_or_permission_failure(tmp_pat
     elif case=="legacy":
         monkeypatch.setattr(source_archive,"FORCE_COPY",True)
     elif case=="disabled":
-        monkeypatch.setattr(nhl_sources,"start",lambda *a:None)
+        monkeypatch.setattr(nhl_sources,"start",lambda *a,**kw:None)
     elif case=="unstable":
         state=iter([["first"], ["second"]])
         monkeypatch.setattr(nhl_sources,"_stamp",lambda p:next(state))

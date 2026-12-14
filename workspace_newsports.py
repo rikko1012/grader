@@ -322,7 +322,7 @@ def _bare_record(row, sport):
                       "validation": {"kind": "no_forecast", "label": short, "detail": reason}},
             "history": _past_tally(games, o),
             "market_chance": None, "state": {"kind": "ok", "reason": None}, "research_only": True, "slip_ok": False}
-    if games and (row.get("quote") or {}).get("missing_reason") not in (
+    if games and not row["research_log"].get("late_roster_at") and (row.get("quote") or {}).get("missing_reason") not in (
             "quote_differs", "forecast_stale", "identity_not_bound"):
         import workspace_points
         point = row["research_log"].get("point")
@@ -523,6 +523,9 @@ def line_doc(srv, sport, book, rid):
                         else "Goals and assists on the power play, excluding shootouts.")
                 context.append({"label":"NHL scoring log","value":desc,"group":"Game log"})
         if games and sport == "cod":
+            if row["research_log"].get("late_roster_at"):
+                context.append({"label":"Late lineup", "group":"Game log",
+                                "value":"The lineup arrived after the listed series start. Only earlier matches are shown. No forecast or stake."})
             if row["research_log"].get("pregame_at"):
                 context.append({"label":"Before the series", "group":"Game log",
                                 "value":"Prior matches only. This series is excluded. The map counts only if played."})

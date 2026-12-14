@@ -75,7 +75,7 @@ def _vlr_research(o, events, players, as_of):
 
 def attach(directory, sport, rows, as_of, room, seconds):
     """Attach matchups for all rows and game logs for rows without forecasts. Never displace an offer or make a pick."""
-    with store.history_batch(reuse_nhl=(sport == "nhl")) as history:
+    with store.history_batch(reuse_nhl=(sport == "nhl"), reuse_cfb=(sport == "cfb")) as history:
         return _attach(directory, sport, rows, as_of, room, seconds, history)
 
 

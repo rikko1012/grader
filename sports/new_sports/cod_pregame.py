@@ -153,7 +153,7 @@ def attach(directory, rows, at, room, seconds, *, history=store.history):
                 saved.pop(app,None)
             elif not prev:
                 saved[app]=a
-            elif (prev["people"]!=a["people"] or prev["event"]["id"]!=a["event"]["id"]
+            elif (a.get("late_roster_at") or prev["people"]!=a["people"] or prev["event"]["id"]!=a["event"]["id"]
                   or instant(prev["event"]["start"])!=instant(a["event"]["start"])):
                 saved.pop(app)
     if not saved:
@@ -198,19 +198,23 @@ def attach(directory, rows, at, room, seconds, *, history=store.history):
             continue
         event=a["event"]
         start=instant(event["start"])
-        if not (instant(a["at"]) < start <= instant(o["observed_at"]) <= now < instant(o["start"])
+        historical = a.get("from_facts") and a.get("late_roster_at")
+        if not ((historical or instant(a["at"]) < start) and start <= instant(o["observed_at"]) <= now < instant(o["start"])
                 and now < instant(row["quote"]["expires_at"])
                 and (instant(o["start"])-start).total_seconds() <= 14400
                 and (now-instant(o["observed_at"])).total_seconds() <= 300
                 and (start-instant(a["at"])).total_seconds()<=1800):
             continue
         if (o["scope"] not in ("map2","map3","map4","map5")
-                and not (a.get("from_facts") and o["scope"] in ("map1","maps1_2"))):
+                and not (a.get("from_facts") and (o["scope"] in ("map1","maps1_2")
+                       or (o["scope"],o["stat"])==("series","kd_ratio")))):
             continue
-        positions=settle.positions(o["scope"])
-        if max(positions)>event["context"]["best_of"] or (o["stat"]=="kd_ratio" and positions!=(3,)):
+        positions=() if o["scope"]=="series" else settle.positions(o["scope"])
+        if (max(positions, default=0)>event["context"]["best_of"]
+                or (o["stat"]=="kd_ratio" and positions not in ((3,),()))):
             continue
         targets.append((app,row,p,positions))
+    scores = (cod_extra.read_scores(Path(directory)) if any(not t[-1] for t in targets) else {})
     added=0
     for app,row,p,positions in targets:
         if time.monotonic()>=end or room<256:
@@ -220,12 +224,14 @@ def attach(directory, rows, at, room, seconds, *, history=store.history):
         a=saved[app]
         event=a["event"]
         title=event["context"]["title_id"]
-        pid,eid,cut=p["id"],event["id"],a["at"]
+        historical = a.get("from_facts") and a.get("late_roster_at")
+        # A delayed roster identifies a player, never a pre-start prediction.
+        pid,eid,cut=p["id"],event["id"],event["start"] if historical else a["at"]
         o=row["offer"]
         proof={"event_id":eid,"player_id":pid,"team_id":p["team_id"],"opponent_id":p["opponent"],
                "source":"breakingpoint"}
         if o["stat"]=="kd_ratio":
-            results=cod_extra.card(o,proof,lambda who:prior(who,cut,eid),title,cut,{})
+            results=cod_extra.card(o,proof,lambda who:prior(who,cut,eid),title,cut,scores)
         else:
             matched=[g for g in prior(pid,cut,eid)
                      if g["context"].get("map_position") in positions
@@ -237,15 +243,19 @@ def attach(directory, rows, at, room, seconds, *, history=store.history):
         if not games or len({g[0]for g in games})!=len(games):
             continue
         log={"player_id":pid,"event_id":eid,"stat":o["stat"],"scope":o["scope"],
-             "games":games,"pregame_at":cut,"series_start":event["start"]}
-        point=history_point.estimate(((g[0],g[1],g[3]) for g in games),eid,before=cut)
-        if point:
-            log["point"]=point
+             "games":games,"series_start":event["start"]}
+        if historical:
+            log.update(late_roster_at=historical,history_before=cut)
+        else:
+            log["pregame_at"]=cut
+            point=history_point.estimate(((g[0],g[1],g[3]) for g in games),eid,before=cut)
+            if point:
+                log["point"]=point
         patch={"research_log":log}
         meetings=[[g["event_id"],g["start"],g.get("opponent"),g["value"]] for g in results if _against(g,proof,{})][:10]
         if meetings:
             patch["meetings"]=meetings
-        mix=[m for m in map_pool(app) if m["position"] in positions]
+        mix=[] if historical or not positions else [m for m in map_pool(app) if m["position"] in positions]
         if mix:
             if o["stat"]=="kills":
                 mix=cod_maps.player_mix(mix,prior(pid,cut,eid),"kills",title,eid,cut)
