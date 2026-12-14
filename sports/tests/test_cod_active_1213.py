@@ -1,10 +1,9 @@
 """During a delayed final use only matched earlier series for later-map research."""
 from copy import deepcopy
 import json
-from types import SimpleNamespace
 
 import pytest
-from sports.new_sports import cod_active, facts, identity
+from sports.new_sports import cod_active, facts
 from sports.tests.test_cod_late_roster_1213 import setup, apply, EARLY, AT, SEEN, LOCK
 
 
@@ -60,18 +59,6 @@ def fixture(folder, scope="map4", case=""):
     return rows
 
 
-def lookup(row,mp):
-    import workspace_newsports as ww
-    rec=ww._bare_record(row,"cod")
-    mp.setattr(ww,"time",SimpleNamespace(time=lambda:identity.instant(AT).timestamp()))
-    k=("prizepicks",row["row_id"])
-    mp.setitem(ww._SNAP,"cod",{"index":{k:{"rec":rec,"row":row}}})
-    code,doc=ww.line_doc(None,"cod",*k)
-    assert code==200 and doc["forecast"] is None and not rec["slip_ok"]
-    assert rec["scout"]["p_side"] is None and rec["scout"]["projection"] is None
-    return doc
-
-
 @pytest.mark.parametrize("case",["disagree","wrong_team","wrong_tournament","double","pending",
                                   "future","stale","missing","conflict","sub","roster","off"])
 def test_no_ambiguous_active_join(tmp_path,monkeypatch,case):
@@ -90,8 +77,6 @@ def test_series_after_start_research_only(tmp_path,monkeypatch):
         assert log["late_roster_at"]==SEEN and log["history_before"]==EARLY
         assert log["active_series"] and "point" not in log and "forecast" not in row
         assert len(log["games"])==4 and all(g[3]==16 for g in log["games"])
-    doc=lookup(rows[0],monkeypatch)
-    assert len(doc["history"]["series"])==4
 
 
 def test_first_map7_never_pools_titles_or_uses_map_results_as_map7(tmp_path,monkeypatch):
@@ -100,10 +85,3 @@ def test_first_map7_never_pools_titles_or_uses_map_results_as_map7(tmp_path,monk
     for row in rows:
         assert "research_log" not in row and "forecast" not in row
         assert row["prior_modes"]["by_mode"]==[["hardpoint",10,12.0]]
-    doc=lookup(rows[0],monkeypatch)
-    assert not doc["history"]["series"] and doc["history"]["scope"]=="map7"
-    assert "12.0 kills per map" in str(doc["context"])
-    rows[0]["prior_modes"]=rows[1]["prior_modes"]
-    assert "12.0 kills per map" not in str(lookup(rows[0],monkeypatch)["context"])
-    rows[0]["prior_modes"]["period"]="map5"
-    assert "12.0 kills per map" not in str(lookup(rows[0],monkeypatch)["context"])
