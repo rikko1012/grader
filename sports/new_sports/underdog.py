@@ -59,9 +59,24 @@ def parse(body,sport,observed_at):
             skip('not_pregame');continue
         if value is None or line.get('line_type')!='balanced' or line.get('non_discounted_stat_value') is not None or ou.get('boost') or ou.get('supercharge_type') or ou.get('category')!='player_prop':
             skip('not_standard');continue
-        pair=(game.get('abbreviated_title') or '').split(' @ ')
-        full=(game.get('full_team_names_title') or '').split(' @ ')
+        # Underdog VAL also supplies neutral fixtures as "LEON vs 9Z".
+        # Keep the provider's slot order. Require matching athlete and appearance
+        # IDs for the team, and unambiguous labels in BOTH fields. A quote on
+        # its own never proves the VLR roster or fixture.
+        short_title = game.get('abbreviated_title') or ''
+        full_title = game.get('full_team_names_title') or ''
         team_ids=[game.get('away_team_id'),game.get('home_team_id')]
+        neutral = sport == 'valorant' and (' vs ' in short_title or ' vs ' in full_title)
+        separator = ' vs ' if neutral else ' @ '
+        pair = short_title.split(separator)
+        full = full_title.split(separator)
+        if neutral:
+            if (' @ ' in short_title or ' @ ' in full_title
+                    or any(len(labels)!=2 or not all(t.strip() for t in labels)
+                           or len({t.strip().casefold() for t in labels})!=2 for labels in (pair,full))
+                    or not all(team_ids) or team_ids[0]==team_ids[1]
+                    or player.get('team_id')!=app.get('team_id')):
+                skip('unverified_team');continue
         if len(pair)!=2 or app.get('team_id') not in team_ids or not app.get('team_id'):
             skip('unverified_team');continue
         index=team_ids.index(app['team_id']);sides={};invalid=False

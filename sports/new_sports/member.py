@@ -745,6 +745,13 @@ def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_B
                 if later:
                     counts["research_logs"]=n+later
                     counts["previous_map_logs"]=later
+                if sport=="valorant":
+                    from . import vlr_history
+                    past=vlr_history.attach(root / sport,rows,_iso(now),
+                        max_bytes - len(_canon(doc).encode()) - 128, budget_s - (clock()-t0))
+                    if past:
+                        counts["research_logs"]=n+later+past
+                        counts["prior_players"]=past
         except Exception:  # Optional research can never block publication of the current board.
             counts["research_unavailable"] = 1
     return doc

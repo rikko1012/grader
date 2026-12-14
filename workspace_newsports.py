@@ -304,6 +304,8 @@ def _bare_record(row, sport):
     if (row.get("quote") or {}).get("missing_reason") == "refresh_pending":
         reason, short = "The book just updated this line. The next analysis runs automatically.", "Updating"
     games = _past_games(row, sport)
+    if games and sport=="valorant" and row["research_log"].get("prior_only"):
+        reason = "Previous series only. This matchup or lineup has not been confirmed by VLR."
     rec = {"sport": sport,
             "key": "|".join([eid, pid, o["stat"], o["scope"], str(o["line"])]),
             "event": {"id": eid, "id_kind": "canonical" if link.get("event_id") else "provider", "label": o.get("match") or " vs ".join(
@@ -331,7 +333,7 @@ def _bare_record(row, sport):
             and os.environ.get("SCOUT_CFB_PRICE_FORM", "1") == "1"):
         from history_point.cfb_form import verified
         current_form = verified(row)
-    if games and not row["research_log"].get("late_roster_at") and (current_form or
+    if games and not row["research_log"].get("prior_only") and not row["research_log"].get("late_roster_at") and (current_form or
             (row.get("quote") or {}).get("missing_reason") not in (
                 "quote_differs", "forecast_stale", "identity_not_bound")):
         import workspace_points
@@ -603,6 +605,9 @@ def line_doc(srv, sport, book, rid):
                 context.append({"label": "K/D", "value": "Total kills divided by total deaths over the selected period.", "group": "Game log"})
         if games and sport=="nhl" and row["offer"]["stat"]=="minutes":
             context.append({"label":"Time on ice","value":"Decimal minutes from official NHL games. 0.25 minutes is 15 seconds.","group":"Game log"})
+        if games and sport == "valorant" and row["research_log"].get("prior_only"):
+            context.append({"label": "Previous series only", "group": "Game log",
+                            "value": "VLR history for this player. The matchup or lineup is unconfirmed. No forecast or stake."})
         if games and sport == "valorant" and row["research_log"].get("schedule_difference"):
             context.append({"label": "Start times differ", "value": "VLR and Underdog list different times. Player history only.", "group": "Game log"})
         if games:

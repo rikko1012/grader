@@ -15,6 +15,32 @@ def instant(value):
     return d.astimezone(timezone.utc)
 
 
+# VAL verified handles (sources and map checks in VAL_NEUTRAL_1214.md).
+# Require the provider ID, VLR ID, names, club and event roster. Never infer
+# identity by trimming a suffix or by assigning the last unpaired player.
+_VAL_UD_ROSTER = {
+    'valorant:underdog:780c7b98-f085-4d84-9943-ff7201d4ac3c':
+        ('23777', 'leones', 'valorant:vlr:31476', 'mephisto', 'mephisto05'),
+    'valorant:underdog:6426c679-e398-4a46-8589-1dc2e34f806c':
+        ('23777', 'leones', 'valorant:vlr:17690', 'jow', 'jowzera'),
+    'valorant:underdog:990fdd3e-85f0-4382-be37-349e29bf7da0':
+        ('23777', 'leones', 'valorant:vlr:48802', 'dragon', 'dragon2'),
+    'valorant:underdog:5515b260-cea7-4a2e-b73e-4e42fedcc95d':
+        ('367', '9zglobant', 'valorant:vlr:41135', 'dantedeu5', 'dante'),
+}
+
+
+def _val_name(offer, event, team, player):
+    ud = _VAL_UD_ROSTER.get(offer.get("player_id"))
+    if (ud and event.get("source")=="vlr" and player.get("event_id")==event.get("id")
+            and str(event["id"]).startswith("valorant:vlr:")
+            and key(offer.get("opponent_name")) and key(offer.get("team_name"))==ud[1]
+            and (str(team["id"]),key((team.get("aliases") or [""])[0]),
+                 player["id"],key(player.get("name")),key(offer.get("player"))) == ud):
+        return ud[-1]
+    return ""
+
+
 # Alternate feed spellings verified against the same ESPN ID and canonical label.
 _CBB_TEAMS = {
     '84': ('IU', 'IND'), '2086': ('BTLR', 'BUT'), '245': ('TA&M', 'TAMU', 'TXAM'),
@@ -216,6 +242,10 @@ def _resolve(offer, events, players, now, max_age_s, start_tolerance_s, catalog=
                         and offer.get("platform") == "underdog"
                         and offer.get("player_id") == "nhl:underdog:d1023827-0aa8-4727-9b39-ab65a78c0169"):
                     names.add("jeffviel")
+                if vlr_names and pair and named:
+                    verified = _val_name(offer, e, team, p)
+                    if verified:
+                        names.add(verified)
                 if key(offer.get('player')) not in names:continue
                 matched.append((e,p,team,teams[other]))
     distinct={(e['id'],p['id']):(e,p,t,o) for e,p,t,o in matched}
