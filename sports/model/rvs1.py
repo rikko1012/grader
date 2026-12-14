@@ -294,7 +294,16 @@ def allocate(rot, budget_rb, target, out_ids, params, wo=(0, None)):
 
 
 # ------------------------------------------------------------------------------------------- pregame availability
-def read_availability(ncon, at, event_id, start_utc, espn_ids):
+def report_read_at(ncon, at):
+    """The newest league-report read known at `at`: the newest archived change or the newest unchanged sighting."""
+    a = ncon.execute("SELECT MAX(observed_at) FROM news WHERE sport = 'sports' AND event = '' AND observed_at <= ? AND "
+                     "kind = 'injury' AND scope = 'league:nfl'", (at,)).fetchone()[0]
+    b = ncon.execute("SELECT MAX(last_seen_at) FROM current WHERE sport = 'sports' AND kind = 'injury' AND "
+                     "scope = 'league:nfl' AND last_seen_at <= ?", (at,)).fetchone()[0]
+    return max([x for x in (a, b) if x], default=None)
+
+
+def read_availability(ncon, at, event_id, start_utc, espn_ids, read_at=False):
     """Point-in-time teammate availability from the pgn-1 archive: ONLY rows with observed_at <= at.
     -> {"state": "known" | "unknown", "why", "report_read_at", "players": {espn_id: {...}}, "newest_observed"}.
     players[..]["out"] is the availability.ruling code (the definite-Out bar of the live hold) or None."""
@@ -304,16 +313,13 @@ def read_availability(ncon, at, event_id, start_utc, espn_ids):
     if ncon is None:
         return res
     raw = raw_event(event_id)
-    a = ncon.execute("SELECT MAX(observed_at) FROM news WHERE sport = 'sports' AND event = '' AND observed_at <= ? AND "
-                     "kind = 'injury' AND scope = 'league:nfl'", (at,)).fetchone()[0]
-    b = ncon.execute("SELECT MAX(last_seen_at) FROM current WHERE sport = 'sports' AND kind = 'injury' AND "
-                     "scope = 'league:nfl' AND last_seen_at <= ?", (at,)).fetchone()[0]
-    read_at = max([x for x in (a, b) if x], default=None)
+    if read_at is False:                                # the caller may pass the run's one read (None = no read known)
+        read_at = report_read_at(ncon, at)
     res["report_read_at"] = read_at
     t_at = _dt(at)
     fresh = bool(read_at and _dt(read_at) is not None and _dt(read_at) >= t_at - timedelta(hours=REPORT_MAX_AGE_H))
     subs = {f"nfl:player:espn:{e}": e for e in espn_ids if e}
-    latest = {}
+    latest, since = {}, {}
     ids = sorted(subs)
     for k in range(0, len(ids), 200):
         part = ids[k:k + 200]
@@ -326,6 +332,15 @@ def read_availability(ncon, at, event_id, start_utc, espn_ids):
             if r[2] == "lineup" and (raw is None or str(r[4]) != raw or r[3] != f"event:nfl:{raw}"):
                 continue
             latest[(r[1], r[2])] = r
+            if r[2] == "injury":                               # first row of the unbroken run of rulings (see out_since)
+                try:
+                    pj = json.loads(r[7])
+                except ValueError:
+                    pj = None
+                ok = isinstance(pj, dict) and not pj.get("absent") and availability.ruling(
+                    SimpleNamespace(present="yes", status=_STATUS.get(str(pj.get("status") or "").strip().lower(), "other"),
+                                    as_of=pj.get("espn_date")), pj, start_utc) is not None
+                since[r[1]] = (since.get(r[1]) or r[5]) if ok else None
     newest, mismatch = read_at, False
     for sub, eid in subs.items():
         inj, lu = latest.get((sub, "injury")), latest.get((sub, "lineup"))
@@ -359,7 +374,9 @@ def read_availability(ncon, at, event_id, start_utc, espn_ids):
                 "return_date": (p_inj or {}).get("return_date"), "injury_observed_at": inj[5] if p_inj else None,
                 "lineup_observed_at": lu[5] if p_lu else None,
                 "lineup": {k: p_lu.get(k) for k in ("active", "starter", "did_not_play")} if p_lu else None,
-                "out_observed_at": by[5] if by is not None else None,
+                "out_observed_at": by[5] if by is not None else None,      # the deciding (newest) archive row
+                # when the unbroken run of report rulings began (an entry re-stated later keeps its first sighting)
+                "out_since": (since.get(sub) if code and code != "av_inactive" else (by[5] if by is not None else None)),
                 "out_source": {"archive_row": by[0], "kind": by[2], "scope": by[3]} if by is not None else None}
         res["players"][eid] = info
         for x in (info["injury_observed_at"], info["lineup_observed_at"]):
@@ -441,7 +458,7 @@ def forecast(bx, params, row, at, line=None, avail_fn=None):
             "availability": {"state": "known", "why": av.get("why"), "report_read_at": av.get("report_read_at")},
             "teammates_out": [{"player_id": k, "espn_id": eid_of[k], "name": sin["who"][k][1],
                                "share": al["present"][k], "ruling": o["out"], "observed_at": o["out_observed_at"],
-                               "source": o["out_source"], "status": o["status"], "fantasy_status": o["fantasy_status"],
+                               "first_observed_at": o.get("out_since"), "source": o["out_source"], "status": o["status"], "fantasy_status": o["fantasy_status"],
                                "return_date": o["return_date"]} for k, o in outs.items()],
             "redistribution": {k: al[k] for k in ("vacated", "gain_proportional", "share_proportional", "without_games",
                                                   "share_without", "unassigned", "capped", "scaled_to_budget", "budget")}}
@@ -612,9 +629,23 @@ CREATE TRIGGER IF NOT EXISTS rvs1_seals_no_delete BEFORE DELETE ON rvs1_seals
 """
 
 
+BUSY_S = 2.0                # rvs-1's own lock wait on shadow.db (the shared helper waits 30 s; ro-1 uses 2 s too)
+MAX_ROWS = 100000           # stored rows at most (SPORTS_RVS1_MAX_ROWS); over it nothing is written, counted cap_skipped
+
+
+def max_rows():
+    try:
+        return int(os.environ.get("SPORTS_RVS1_MAX_ROWS") or MAX_ROWS)
+    except ValueError:
+        return MAX_ROWS
+
+
 def db(path=None):
-    from . import shadow
-    con = shadow.db(path)
+    import sqlite3
+    p = _path(path)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    con = sqlite3.connect(p, timeout=BUSY_S, check_same_thread=False)
+    con.execute("PRAGMA journal_mode=WAL")
     con.executescript(SCHEMA)
     return con
 
@@ -660,14 +691,21 @@ class Recorder:
         self.scon, self.hcon, self.forecast_at, self.log = scon, hcon, forecast_at, log
         self.art = art if art is not None else (load() if enabled() else None)
         self.c = {"written": 0, "abstained": {}, "unchanged": 0, "not_pregame": 0, "future_input": 0, "errors": 0,
-                  "sealed_batches": 0}
-        self.error, self.seconds, self.steps = None, 0.0, {}
-        self.con = db(path) if self.art else None
+                  "sealed_batches": 0, "cap_skipped": 0}
+        self.error, self.seconds, self.steps, self.con = None, 0.0, {}, None
+        if self.art:
+            t0 = time.time()
+            try:
+                self.con = db(path)
+            except Exception as e:                       # noqa: BLE001 - a locked / unreadable file: counted, no rows
+                self.c["errors"] += 1
+                self.error = f"{type(e).__name__}: {str(e)[:160]}"
+            self.seconds += time.time() - t0
 
     def market(self, market, items, events):
         """items: [(offer record id, offer, {"game_id", "player_id", "team", "opp", "home", "start_utc"}, stored sm-1
         record id, the sm-1 Forecast built this run)]. Never raises; never writes outside rvs1_* tables."""
-        if self.art is None or market != MARKET or not items:
+        if self.art is None or self.con is None or market != MARKET or not items:
             return 0
         t0 = time.time()
         try:
@@ -694,6 +732,7 @@ class Recorder:
         t = time.time()
         cache, pending = {}, []
         try:
+            read_at = report_read_at(ncon, at) if ncon is not None else None      # once per run, not per player
             for rid, o, urow, sm1_rid, fcx in items[:MAX_ROWS_PER_RUN]:
                 if o.platform not in TARGETS:
                     continue
@@ -707,7 +746,7 @@ class Recorder:
                     line, line_at, lflag = _game_line(self.hcon, urow["game_id"], urow["home"], at)
                     try:
                         res = forecast(bx, params, dict(urow, start_utc=start), at, line,
-                                       lambda ids, e=o.event_id, s=start: read_availability(ncon, at, e, s, ids))
+                                       lambda ids, e=o.event_id, s=start: read_availability(ncon, at, e, s, ids, read_at))
                     except Exception as e:               # noqa: BLE001 - one player never stops the rest
                         self.c["errors"] += 1
                         res = {"ok": False, "reason": f"error:{type(e).__name__}", "components": {}, "flags": []}
@@ -780,6 +819,10 @@ class Recorder:
                 continue
             rows.append((rid, row, detail, content))
         if not rows:
+            return 0
+        if (self.con.execute("SELECT COUNT(*) FROM rvs1_last").fetchone()[0] and
+                self.con.execute("SELECT MAX(rowid) FROM rvs1_rows").fetchone()[0] + len(rows) > max_rows()):
+            self.c["cap_skipped"] += len(rows)
             return 0
         sealed = _now()
         keep = [r for r in rows if _dt(sealed) < _dt(r[1]["start"])]

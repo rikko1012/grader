@@ -99,6 +99,7 @@ def test_dec13_chicago_swift_out_observed_before_the_forecast(dec13):
     outs = after["components"]["share"]["teammates_out"]
     assert [o["name"] for o in outs] == ["D'Andre Swift"]
     assert outs[0]["observed_at"] == "2026-12-13T17:03:30Z" and outs[0]["ruling"] == "av_out"
+    assert outs[0]["first_observed_at"] == "2026-12-13T17:03:30Z"
     assert outs[0]["source"]["kind"] == "injury" and outs[0]["source"]["archive_row"] > 0
     assert after["share_after"] > after["share_before"] == pytest.approx(before["share_after"])
     assert after["team_volume"] == pytest.approx(before["team_volume"])   # the teammate moves the share only
@@ -116,6 +117,8 @@ def test_dec13_taylor_and_hubbard_are_not_teammate_cases(dec13):
     assert saved["ok"] and saved["components"]["share"]["teammates_out"] == []      # McGowan ruled out Dec 12 17:41Z
     assert [o["name"] for o in late["components"]["share"]["teammates_out"]] == ["Seth McGowan"]
     assert late["components"]["share"]["teammates_out"][0]["observed_at"] <= "2026-12-13T17:22:06Z"
+    # the deciding row is the newest re-statement (17:03Z); his ruling was FIRST observed Dec 12 17:41:50Z
+    assert late["components"]["share"]["teammates_out"][0]["first_observed_at"] == "2026-12-12T17:41:50Z"
     hub = _replay(dec13, "hubbard", "2026-12-13T13:44:21Z")
     assert hub["ok"] and hub["components"]["share"]["teammates_out"] == []          # his Out teammate is a tight end
     assert saved["mean"] == pytest.approx(REPLAY["taylor_saved"], abs=0.05)
@@ -529,3 +532,15 @@ def test_added_time_is_stamped_and_small(worlds, tmp_path, monkeypatch):
     fwd._stamp_run(["nfl"], "t", True, {"nfl": 1.0}, {"nfl_rvs1": s["seconds"]})
     run = fwd.league_stamps()["_run"]
     assert set(run["steps_s"]) == {"nfl"} and run["shadow_s"] == {"nfl_rvs1": round(s["seconds"], 2)}
+
+
+def test_row_cap_and_a_locked_file_are_counted_and_never_raise(tmp_path, monkeypatch, hist, news):
+    monkeypatch.setenv("SPORTS_RVS1_MAX_ROWS", "5")
+    w = _world(tmp_path, monkeypatch, hist, news, "cap", "1", board=False)
+    a, b = (r["shadow_rvs1"] for r in w["res"])
+    assert a["written"] + sum(a["abstained"].values()) == 4 and b["cap_skipped"] == 2 and b["written"] == 0
+    assert len(_rows(w["shadow"])[0]) == 4 and w["res"][1]["written"] == w["res"][1]["written"]
+    monkeypatch.setattr(rvs1, "db", lambda path=None: 1 / 0)
+    w = _world(tmp_path, monkeypatch, hist, news, "locked", "1", runs=(AT,), board=False)
+    s = w["res"][0]["shadow_rvs1"]
+    assert s["errors"] == 1 and s["written"] == 0 and w["res"][0]["written"].get("sm-1") == 4
