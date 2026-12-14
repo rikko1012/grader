@@ -291,7 +291,9 @@ def test_real_unchanged_identity_and_digest_after_annotations(tmp_path, monkeypa
             )
         )
     ctx = Obj(rows=rows, stamp=1, league="nba", by_id={k: (run, None) for k, o in rows})
-    with vp.current(vp.collect(ctx, run)):
+    from sports.model import forward
+
+    with forward._scoped_prices(vp.collect(ctx, run)):
         report = n8r1.run(parent, up, path=path)
     assert report["written"] == 8
     assert report["market_rivals"] == {"consensus": 1, "no_verified_prices": 7}
@@ -351,6 +353,20 @@ def test_clock_evidence_requires_real_pregame_sighting(db, change):
     res = result(r)
     res["actual_start"].update(change)
     assert vp.previous(r, res, LATE, DAY) is None
+
+
+def test_price_writer_owned_by_runner_and_cleared_after_failure():
+    from sports.model import forward
+
+    assert fwdrec._price_writer.get() is None
+    with pytest.raises(ValueError, match="forced"):
+        with forward._scoped_prices(slate(offer())):
+            assert fwdrec._price_writer.get() is vp.begin
+            with forward._scoped_prices(None):
+                assert fwdrec._price_writer.get() is None
+            assert fwdrec._price_writer.get() is vp.begin
+            raise ValueError("forced")
+    assert fwdrec._price_writer.get() is None
 
 
 def test_nfl_native_write_no_publish_no_retrofit_or_duplicate(tmp_path, monkeypatch):

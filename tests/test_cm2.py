@@ -332,6 +332,17 @@ def test_learning_replay_counts_cm2_by_what_happened(tmp_path, REC, T):
     assert L._meta(con, "cm2_replay") == s["cm2"]
 
 
+def test_two_equal_refreshes_in_one_clock_tick_keep_distinct_snapshots(T, tmp_path, monkeypatch):
+    # Some workers write two identical tables inside a single millisecond.
+    from types import SimpleNamespace
+    monkeypatch.setattr(cm2, "time", SimpleNamespace(time=lambda: 1797284724.600))
+    names = [cm2.save_tables(T, tmp_path) for _ in range(3)]
+    assert len(set(names)) == 3
+    assert json.loads((tmp_path / "cm2_tables.json").read_text())["dir"] == names[-1]
+    assert {d.name for d in tmp_path.iterdir() if d.is_dir()} == set(names[-2:])
+    assert not list(tmp_path.glob("*.tmp"))
+
+
 def test_a_failed_refresh_keeps_the_last_good_tables_and_reloads_do_not_pile_up(T, tmp_path, monkeypatch):
     cm2.save_tables(T, tmp_path)
     cm2._T.update(tables=None, mtime=0.0, checked=0.0, meta=None)

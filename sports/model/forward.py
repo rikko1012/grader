@@ -14,6 +14,7 @@ import hashlib
 import json
 import os
 import sqlite3
+from contextlib import contextmanager
 from pathlib import Path
 
 import numpy as np
@@ -471,12 +472,21 @@ def _mi_memo(memo, pmf, lo, mean, per_c):
     return None if hit is None else (hit[0].copy(), hit[1])
 
 
+@contextmanager
 def _scoped_prices(view):
-    from contextlib import nullcontext
+    """The runner alone owns the bridge to the optional comparison writer."""
+    from . import fwdrec
     if view is not None:
         from gradecore import volume_prices
-        return volume_prices.current(view)
-    return nullcontext()
+    token = fwdrec._price_writer.set(volume_prices.begin if view is not None else None)
+    try:
+        if view is None:
+            yield
+        else:
+            with volume_prices.current(view):
+                yield
+    finally:
+        fwdrec._price_writer.reset(token)
 
 
 def _extra_nfl(league, markets, out):

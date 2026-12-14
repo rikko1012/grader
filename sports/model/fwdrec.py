@@ -55,12 +55,16 @@ import hashlib
 import json
 import os
 import time
+from contextvars import ContextVar
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
 
 from .. import config
 from . import trial_queue
+
+# Only the forecast runner supplies this optional annotation factory for a single pass.
+_price_writer = ContextVar("forecast_price_writer", default=None)
 
 VERSION = "fr-1"
 UNREGISTERED = "UNREGISTERED"
@@ -408,10 +412,10 @@ class Recorder:
             t0 = time.time()
             try:
                 self.con = db(self.PREFIX, path)
-                if self.PREFIX in ("n8r1", "nop1"):
+                writer = _price_writer.get()
+                if self.PREFIX in ("n8r1", "nop1") and writer is not None:
                     try:
-                        from gradecore import volume_prices
-                        self.rivals = volume_prices.begin(self)
+                        self.rivals = writer(self)
                     except Exception as exc:
                         self.c["volume_prices_error"] = type(exc).__name__
                 if self.PREFIX in ("nmr1","rvs2") and environment()=="production":
