@@ -503,6 +503,9 @@ def run(leagues=None, forecast_at=None, log=print):
                 _stamp_league(lg, r, hist.get(f"{lg}_refresh"), now_utc(), time.time() - t1)   # fo-1: survives a kill
                 if isinstance(r.get("shadow_rvs1"), dict):
                     shadow_s[f"{lg}_rvs1"] = r["shadow_rvs1"].get("seconds") or 0.0
+                for k in ("nmr1", "rvs2"):              # nmr-1 (A17) / rvs-2 (A18): seconds added in the league phase
+                    if isinstance(r.get(f"shadow_{k}"), dict):
+                        shadow_s[f"{lg}_{k}"] = r[f"shadow_{k}"].get("seconds") or 0.0
                 step(lg, t1)
                 _trim()
             after = scon.execute("SELECT COUNT(*) FROM forecast_keys").fetchone()[0]
@@ -549,6 +552,15 @@ def run(leagues=None, forecast_at=None, log=print):
                 out["sn1_heldout"] = {"error": f"{type(e).__name__}: {str(e)[:160]}"}
             steps["counts_sn1"] = time.time() - t2
         step("counts", t1)
+        t1 = time.time()
+        try:                                            # fr-1 kickoff / settlement of sealed forward rows: after the
+            from . import fwdrec                        # forecasts are published; bounded (events, rows, seconds),
+            with store.opened(read_only=True) as rcon:  # reads the store, writes fwd_* of shadow.db only
+                out["fwd_settle"] = fwdrec.settle(rcon, now=now_utc())
+            shadow_s["fwd_settle"] = out["fwd_settle"].get("seconds") or 0.0
+        except Exception as e:                          # noqa: BLE001 - never blocks sm-1
+            out["fwd_settle"] = {"error": f"{type(e).__name__}: {str(e)[:160]}"}
+        step("fwd_settle", t1)
     finally:
         hcon.close()
     pipeline._atomic_write(run_record_path(), _summary(out))

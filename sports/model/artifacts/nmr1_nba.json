@@ -1,0 +1,129 @@
+{
+ "constants": {
+  "cap": 42.0,
+  "hl_min": 5.0,
+  "hl_rate": 20.0,
+  "min_games": 5,
+  "own_days": 120,
+  "own_games": 20,
+  "report_max_age_h": 24,
+  "rot_days": 21,
+  "rot_games": 5,
+  "rot_last_n": 3,
+  "rot_min": 8.0,
+  "rot_min_app": 2
+ },
+ "cutoff": "2026-10-23T00:00:00Z",
+ "diagnostics": {
+  "minutes_mae": 4.638800443730742,
+  "minutes_mae_ew_only": 4.9721047416463255,
+  "minutes_rmse_vacancy": 5.995092080864672,
+  "minutes_rmse_vacancy_no_transfer": 6.040928881308597,
+  "note": "in-sample fit descriptions, not a held-out score",
+  "player_games": 76261,
+  "stats": {
+   "assists": {
+    "bias": -0.017297390017490786,
+    "mae": 1.3365449082394947,
+    "mae_vacancy_rows": 1.4094346544597984,
+    "mae_vacancy_rows_no_effect": 1.4054340622490633,
+    "vacancy_rows": 51254
+   },
+   "points": {
+    "bias": -0.08962602761933675,
+    "mae": 4.534998383701271,
+    "mae_vacancy_rows": 4.762316064598109,
+    "mae_vacancy_rows_no_effect": 4.767175740505894,
+    "vacancy_rows": 52358
+   },
+   "rebounds": {
+    "bias": -0.046438448725555324,
+    "mae": 1.8792616828789583,
+    "mae_vacancy_rows": 1.9559076943687383,
+    "mae_vacancy_rows_no_effect": 1.95266521698772,
+    "vacancy_rows": 38991
+   },
+   "threes": {
+    "bias": -0.031181885393459785,
+    "mae": 0.8837283251482742,
+    "mae_vacancy_rows": 0.9386338262505142,
+    "mae_vacancy_rows_no_effect": 0.9373966323513799,
+    "vacancy_rows": 52358
+   }
+  },
+  "vacancy_player_games": 52358
+ },
+ "fitted_at": "2026-12-14T15:17:54Z",
+ "markets": [
+  "assists",
+  "points",
+  "rebounds",
+  "threes"
+ ],
+ "model_version": "nmr-1",
+ "params": {
+  "beta_lineup": [
+   2.020457780473686,
+   0.8783700818294472,
+   0.18989175357391794,
+   1.7388382704412964,
+   6.1736328934463565,
+   0.49716955466287693,
+   -0.26650945859495007
+  ],
+  "beta_nolineup": [
+   1.857230134514526,
+   0.9026124468418796,
+   0.3278321235081227,
+   0.988079559540167,
+   0.7391194320576444,
+   -0.41114176750996295
+  ],
+  "kappa": 3.0,
+  "lambda": 0.15,
+  "stats": {
+   "assists": {
+    "alpha": 0.09,
+    "level": 0.9551317222632421,
+    "theta": 0.24983682376235772
+   },
+   "points": {
+    "alpha": 0.31,
+    "level": 0.9504273423784084,
+    "theta": 0.2683795789846544
+   },
+   "rebounds": {
+    "alpha": 0.105,
+    "level": 0.9598916865314152,
+    "theta": 0.07312245288610021
+   },
+   "threes": {
+    "alpha": 0.145,
+    "level": 0.9530725915217295,
+    "theta": 0.0601131518926857
+   }
+  },
+  "x_lineup": [
+   "const",
+   "ew_min",
+   "l3_minus_ew",
+   "starter_now",
+   "starter_now_minus_rate",
+   "b2b",
+   "rest3"
+  ],
+  "x_nolineup": [
+   "const",
+   "ew_min",
+   "l3_minus_ew",
+   "starter_rate",
+   "b2b",
+   "rest3"
+  ]
+ },
+ "protocol_id": "opportunity-1214-v1",
+ "register": "sports/research/REGISTER.md A17",
+ "sha": "92b96882d1b7c7a5",
+ "source": "ds-1 box scores (nba_pg / nba_tg), final games started before the cutoff; no prop line, market chance or game line is an input; a rotation player who did not play = the Out teammate of the fit",
+ "sport": "nba"
+}
