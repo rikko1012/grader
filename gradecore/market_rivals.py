@@ -16,8 +16,8 @@ import os
 from pathlib import Path
 import time
 
-from gradecore import market_input as mi, paired_trials as pt
-from gradecore.market_snapshot import Market, Reference
+from . import market_input as mi, paired_trials as pt
+from .market_snapshot import Market, Reference
 
 REGISTERED = "2026-12-14T16:33:12Z"
 PROTOCOL = "01f659397b27b0eb05cda8fa177f734a53032d94ad41efea093a3470090e4bbd"
