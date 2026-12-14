@@ -92,8 +92,16 @@ def report(con):
     total = sum(map(len, groups.values()))
     if total + ignored > 5000:
         return 409, {"status": "review_size_limit"}
+    worker = None
+    if con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='worker_info'").fetchone():
+        status = con.execute("SELECT value FROM worker_info WHERE id=1").fetchone()
+        if status:
+            worker = json.loads(status[0])
     return 200, dict(
         sport="nfl",
+        roster_protocol=td.roles.PROTOCOL,
+        roster_enabled=td.on() and td.roles.on(),
+        worker=worker,
         study=td.PROTOCOL,
         status="ok" if total else "no_capture",
         rows=total,

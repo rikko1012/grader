@@ -23,6 +23,7 @@ from forecast_feedback import opportunity as op
 from .. import listed, listed_research as research, listed_stats as stats
 from ..games import store as games
 from .. import store
+from . import td_roles as roles
 
 REGISTERED = "2026-12-14T17:30:00Z"
 PROTOCOL = "4ebd3577776492189c222036b17607da00a90c250d96fd853ec572313791a26b"
@@ -139,8 +140,10 @@ def extract(con, g, at):
         except (zlib.error, ValueError, KeyError, TypeError, sqlite3.OperationalError):
             pass
     rows = []
+    unassigned = []
     for pid, r in roster.items():
-        if r["position"] not in ROLES:
+        position = r["position"] or None
+        if position is not None and position not in ROLES:
             continue
         data = boxes[pid]
         full = shape(data)
@@ -151,12 +154,14 @@ def extract(con, g, at):
             split = shape(extra.get(pid, {}).get(k, {}))
             if split is not None and all(a <= b for a, b in zip(split, full)):
                 periods[k] = split
-        rows.append((pid, r["position"], clubs[r["team_id"]], clubs[r["opp_id"]], periods))
+        target = rows if position else unassigned
+        target.append((pid, position, clubs[r["team_id"]], clubs[r["opp_id"]], periods))
     return {
         "game": eid,
         "start": g["start"],
         "known": g["fetched_at"],
         "players": rows,
+        "unassigned": unassigned,
         "teams": sorted(clubs.values()),
         "ended": g["ended_at"],
     }
@@ -249,7 +254,7 @@ def materialize(cache, source, now, end):
                 keys[r["event_id"]] = r["fetched_at"]
         except (ValueError, TypeError, OverflowError):
             continue
-    known = dict(cache.execute("SELECT game,known FROM samples"))
+    known = dict(cache.execute("SELECT game,known FROM samples JOIN position_cache USING(game,known)"))
     more = [eid for eid, t in keys.items() if known.get(eid) != t]
     made = 0
     for eid in more[:12]:
@@ -269,6 +274,7 @@ def materialize(cache, source, now, end):
                 "INSERT OR REPLACE INTO samples VALUES(?,?,?)",
                 (eid, keys[eid], zlib.compress(op.encode(data), 1)),
             )
+            cache.execute("INSERT OR REPLACE INTO position_cache VALUES(?,?)", (eid, keys[eid]))
         made += 1
     return keys, len(more) - made
 
@@ -394,6 +400,8 @@ def schema(cache):
     cache.execute(f"PRAGMA max_page_count={FILE_CAP // cache.execute('PRAGMA page_size').fetchone()[0]}")
     cache.executescript("""
     CREATE TABLE IF NOT EXISTS samples(game TEXT PRIMARY KEY,known TEXT,body BLOB) WITHOUT ROWID;
+    CREATE TABLE IF NOT EXISTS position_cache(game TEXT PRIMARY KEY,known TEXT) WITHOUT ROWID;
+    CREATE TABLE IF NOT EXISTS worker_info(id INTEGER PRIMARY KEY CHECK(id=1), value TEXT);
     CREATE TABLE IF NOT EXISTS td(
         k TEXT PRIMARY KEY, event TEXT, started REAL, sealed REAL, body BLOB, checksum TEXT) WITHOUT ROWID;
     CREATE INDEX IF NOT EXISTS before_lock ON td(event,started);
@@ -409,7 +417,8 @@ def schema(cache):
 
 def key(q):
     # A book changing its own ID cannot turn one offer into another independent observation.
-    return op.digest([MODEL, q["event"], q["player"], q["stat"], q["period"], q["platform"], q["line"]])
+    model = roles.MODEL if "role_source" in q else MODEL
+    return op.digest([model, q["event"], q["player"], q["stat"], q["period"], q["platform"], q["line"]])
 
 
 def freeze(cache, q, samples, clock):
@@ -418,7 +427,13 @@ def freeze(cache, q, samples, clock):
         return "duplicate"
     made = clock()
     stop = min(op.ts(q["native_lock"]), op.ts(q["start"]), op.ts(q["seen"]) + MAX_AGE)
-    if not max(op.ts(REGISTERED), op.ts(q["seen"]), op.ts(q["history_at"])) <= made < stop - 3:
+    roster = "role_source" in q
+    registered = roles.REGISTERED if roster else REGISTERED
+    if roster:
+        if not roles.matches(q, made):
+            return "stale"
+        stop = min(stop, op.ts(q["role_source"]["earliest"]) + roles.TTL)
+    if not max(op.ts(registered), op.ts(q["seen"]), op.ts(q["history_at"])) <= made < stop - 3:
         return "stale"
     result = opportunity(samples, q["player"], q["role"], q["period"], q["opponent"], made)
     if result.get("missing"):
@@ -427,8 +442,8 @@ def freeze(cache, q, samples, clock):
     if not made <= sealed < stop - 2:
         return "late"
     data = {
-        "version": MODEL,
-        "protocol": PROTOCOL,
+        "version": roles.MODEL if roster else MODEL,
+        "protocol": roles.PROTOCOL if roster else PROTOCOL,
         "quote": q,
         "forecast": result,
         "issued": op.iso(made),
@@ -448,10 +463,13 @@ def freeze(cache, q, samples, clock):
 def decode(blob, receipt, k):
     d = json.loads(zlib.decompress(blob))
     q = d["quote"]
+    roster = "role_source" in q
     if (
         receipt != op.digest(d)
-        or d["protocol"] != PROTOCOL
-        or op.ts(d["issued"]) < op.ts(REGISTERED)
+        or d["protocol"] != (roles.PROTOCOL if roster else PROTOCOL)
+        or roster != d["version"].startswith("ntd-roster-1@")
+        or (roster and (not roles.matches(q, op.ts(d["issued"])) or not roles.matches(q, op.ts(d["sealed"]))))
+        or op.ts(d["issued"]) < op.ts(roles.REGISTERED if roster else REGISTERED)
         or op.ts(q["seen"]) > op.ts(d["issued"])
         or op.ts(q["history_at"]) > op.ts(d["issued"])
         or not op.ts(d["issued"])
@@ -477,7 +495,12 @@ def result(d, game, facts):
         or game["teams"] != sorted((q["team"], q["opponent"]))
     ):
         return {"state": "pending", "reason": "fixture_changed"}
-    rows = [x for x in game["players"] if tuple(x[:4]) == (q["player"], q["role"], q["team"], q["opponent"])]
+    if d.get("protocol") == roles.PROTOCOL and roles.matches(q, op.ts(d["issued"])):
+        rows = roles.confirmed(q, game)
+    else:
+        rows = [
+            x for x in game["players"] if tuple(x[:4]) == (q["player"], q["role"], q["team"], q["opponent"])
+        ]
     if len(rows) != 1 or q["period"] not in rows[0][4]:
         return {"state": "pending", "reason": "no_confirmed_appearance_or_split"}
     touch = rows[0][4][q["period"]]
@@ -540,6 +563,12 @@ def review(cache, scon, by_game, at, deadline):
     return changed
 
 
+def _status(db, at, out):
+    with db:
+        db.execute("INSERT OR REPLACE INTO worker_info VALUES(1,?)", (json.dumps(dict(out, observed=at)),))
+    return out
+
+
 def run(root, *, seconds=1.6):
     if not on():
         return {"status": "off"}
@@ -561,19 +590,49 @@ def run(root, *, seconds=1.6):
         ) as source:
             keys, left = materialize(db, source, now, deadline - 0.35)
         games_now = load_games(db, keys)
-        out = {"pending_games": left, "finals": len(games_now)}
+        out = {
+            "pending_games": left,
+            "finals": len(games_now),
+            "offers": len(slate_rows),
+            "official_positions": sum(len(g["players"]) for g in games_now),
+            "without_positions": sum(len(g.get("unassigned", ())) for g in games_now),
+        }
         if time.monotonic() >= deadline - 0.15:
-            return dict(out, status="loading")
+            return _status(db, now, dict(out, status="loading"))
         with closing(store.connect(root.parent / "canonical.db", read_only=True)) as scon:
             scon.execute("PRAGMA busy_timeout=50")
             scon.set_progress_handler(lambda: int(time.monotonic() > deadline), 2000)
             counts["outcomes"] = review(db, scon, {g["game"]: g for g in games_now}, now, deadline)
             if not left and slate_rows and time.monotonic() < deadline - 0.1:
                 teams, events = current(scon, now)
+                roster_active = roles.on()
+                found = roles.read(root.parent / "cache.db", now, deadline - 0.05) if roster_active else {}
+                view, proof = roles.prepare(games_now, found)
+                out.update(
+                    roster_players=len(found),
+                    matched_appearances=sum(len(g["players"]) for g in view),
+                    with_splits=sum("q1" in x[4] for g in view for x in g["players"]),
+                    canonical_events=len(events),
+                    members=len(teams),
+                )
                 for i, rec in enumerate(slate_rows):
                     if time.monotonic() >= deadline - 0.02:
                         counts["deferred"] = len(slate_rows) - i
                         break
                     q = quote(rec, teams, events)
-                    counts["unresolved_identity" if not q else freeze(db, q, games_now, time.time)] += 1
-        return dict(out, status="ok", counts=dict(counts), offers=len(slate_rows))
+                    if not q:
+                        counts["unresolved_identity"] += 1
+                        continue
+                    if out["official_positions"]:
+                        counts[freeze(db, q, games_now, time.time)] += 1
+                    else:
+                        counts["no_box_positions"] += 1
+                    if roster_active:
+                        candidate = roles.for_offer(q, found, proof)
+                        if not candidate:
+                            counts["unresolved_role"] += 1
+                        elif not out["with_splits"] and q["period"] == "q1":
+                            counts["no_q1_evidence"] += 1
+                        else:
+                            counts["roster_" + freeze(db, candidate, view, time.time)] += 1
+        return _status(db, now, dict(out, status="ok", counts=dict(counts)))
