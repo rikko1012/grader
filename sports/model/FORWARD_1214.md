@@ -63,12 +63,25 @@ Contract fields as rvs-1 (`issued`, `start`, `known`, `baseline*`, `version`, `c
 `registration`, `raw_*`, `missing`, `flags`), plus what the registration's "eligible" text lists: `quote` (line and
 every side with availability / price / multiplier), `sides_offered`, `variant`, `promotional`, `revision` and
 `offer_record_id` (source revision), `input_cutoff` (= `known`), `lock` (= the scheduled start), and the flags
-`nonstandard_offer` / `one_sided_offer`. No row is written with `issued` before the registration time
+`nonstandard_offer` / `one_sided_offer` / `non_production`, `environment` (`production` only on the deployed service,
+where Render sets RENDER_SERVICE_ID) and `first_observation` (true for the first stored row of an offer in this cohort;
+later rows are stored only when the content changed). No row is written with `issued` before the registration time
 (counted `pre_registration`). One seal per market call (`<prefix>_seals`).
 
 The baseline is the stored sm-1 MODEL mean and chance. `raw_pc1_over` (the model-only printed-chance calibration of that
 same chance) and `cal_mi_on` are kept beside it for reading only; the as-shown chance is joined at settlement from
 `shown.db` by the baseline forecast id. None of them is an input of a candidate.
+
+## Kickoff / settlement (fr-1)
+
+Last step of the forward job, after the forecasts are published; bounded (60 events, 1,500 rows, 20 s a run; one
+indexed queue `fwd_pending`, no table scan). For queued rows whose scheduled start has passed it reads the stored ESPN
+event revisions and final stat records and appends one `fwd_results` row: status played / void, actual, available time,
+the source record ids, and the start bracket. `timing_unresolved` is false only when the game was sighted still
+scheduled at or after the row's seal and issue time; otherwise the row is kept but left out of the default result
+export. rvs-1 rows are queued read-only (its tables are never written). Rows never resolved leave the queue after
+10 days. A row sealed in the last run before the start stays unresolved unless a later sighting shows the game still
+scheduled.
 
 ## Commands
 

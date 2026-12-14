@@ -21,6 +21,7 @@ from sports import config, identity, store
 from sports.contracts import Event, Membership, OfferSnapshot, Player, SideQuote, StatObservation, Team
 from sports.model import datasets, forward, fwd, fwdrec, nmr1, rvs1, rvs2
 from sports.tests import test_rvs1 as R
+from sports.tests.test_fwd import fworld, world  # noqa: F401 - the fwd.run fixture world (NBA, Jan 31 2026)
 
 NP, RP = nmr1.load()["params"], rvs2.load()["params"]
 TEST_REG = "2026-01-01T00:00:00Z"          # the fixture games (Mar 17 / Nov 2 2026) are before the real registration
@@ -561,6 +562,8 @@ def _checks(r, b, mod, issued, start, fc_ids):
     assert r["sides_offered"] == ["over", "under"] and r["variant"] == "standard" and r["promotional"] is False
     assert r["revision"] == "1" and r["offer_record_id"].startswith("offer:")
     assert "nonstandard_offer" not in r["flags"] and "one_sided_offer" not in r["flags"]
+    assert r["environment"] == "non_production" and "non_production" in r["flags"]      # a test is never production
+    assert r["first_observation"] is (r["issued"] == issued[0])        # the second run re-observes the offers
     if r["candidate"] is not None:
         assert 0 < r["raw_candidate_over"] < 1 and 0 <= r["raw_candidate_push"] <= 1
 
@@ -779,7 +782,8 @@ def test_nonstandard_and_one_sided_offers_are_flagged(tmp_path, monkeypatch, his
 def test_caps_are_enforced_and_a_locked_file_never_raises(tmp_path, monkeypatch, hist, news_nba):
     monkeypatch.setattr(fwdrec, "MAX_ROWS_PER_RUN", 10)
     rec, items, events, hcon, _ = _harness(tmp_path, monkeypatch, hist, news_nba, 25)
-    assert rec.market("points", items, events) == 10 and rec.c["run_capped"] == 15         # rows per market call
+    got = rec.market("points", items, events)
+    assert got == 10 and rec.c["run_capped"] == 15                            # rows per market call
     monkeypatch.setenv("SPORTS_NMR1_MAX_ROWS", "12")
     assert rec.market("assists", items, events) == 0 and rec.c["cap_skipped"] == 10        # total rows
     monkeypatch.setenv("SPORTS_NMR1_MAX_ROWS", "100000")
@@ -971,3 +975,26 @@ def test_settlement_is_bounded_covers_rvs1_rows_and_handles_a_cancelled_game(wor
     assert c["void"] == n1 + n2 and c["played"] == 0
     with pytest.raises(ValueError):
         fwdrec.export_results("nrm1", "2026-11-03T00:00:00Z")                 # the NFL nrm-1 shadow is not a cohort here
+
+
+def test_environment_is_production_only_on_the_deployed_service(monkeypatch):
+    monkeypatch.delenv("RENDER_SERVICE_ID", raising=False)
+    assert fwdrec.environment() == "non_production"
+    monkeypatch.setenv("RENDER_SERVICE_ID", "srv-x")
+    assert fwdrec.environment() == "production"
+
+
+def test_the_forward_job_runs_the_recorder_and_the_settlement_step_and_stamps_them(fworld, monkeypatch):  # noqa: F811
+    from sports.tests.test_fwd import AT
+    out = fwd.run(["nba"], forecast_at=AT, log=lambda *x: None)
+    assert out["leagues"]["nba"]["written"]["sm-1"] == 1
+    rec = out["leagues"]["nba"]["shadow_nmr1"]              # default ON; this fixture game is long past: nothing stored
+    assert rec["written"] == 0 and rec["sealed_batches"] == 0 and "error" not in rec
+    s = out["fwd_settle"]
+    assert "error" not in s and s["kit"] == "fr-1" and s["enabled"] is True and s["errors"] == 0
+    stamp = fwd.league_stamps()["_run"]
+    assert "fwd_settle" in stamp["shadow_s"] and "nba_nmr1" in stamp["shadow_s"] and "fwd_settle" in stamp["steps_s"]
+    monkeypatch.setenv("SPORTS_SHADOW_NMR1", "0")
+    monkeypatch.setenv("SPORTS_FWD_SETTLE", "0")
+    off = fwd.run(["nba"], forecast_at="2026-01-31T21:30:00Z", log=lambda *x: None)
+    assert "shadow_nmr1" not in off["leagues"]["nba"] and off["fwd_settle"]["enabled"] is False
