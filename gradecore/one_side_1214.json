@@ -1,0 +1,20 @@
+{
+  "registered": "2026-12-14T18:23:19Z",
+  "series": "one-side-1214-v1",
+  "parent": "cec2c266cae174bf7f5f1890b27a013936c75f292201000190ed7a899691b65b",
+  "purpose": "Evaluate opportunity point models on separately recorded one-sided Underdog offers, without imputing a missing side or weakening normal quote criteria. No automatic promotion.",
+  "sports": [
+    "soccer",
+    "tennis",
+    "cbb",
+    "cfb",
+    "nhl",
+    "mlb",
+    "wnba",
+    "valorant",
+    "cod"
+  ],
+  "eligible": "An observed standard or balanced Underdog quote with exactly one supplied side, non-promotional, a verified original pregame model forecast with matching identity and scope and an unexpired line. Freeze the first seen side and line per offer, market and version pair after registration. A nonpositive or malformed supplied multiplier is ineligible. Never infer a payout or a market probability.",
+  "controls": "Carry forward the original point forecast on abstention. Keep the existing model against the candidate and the actual line on the same outcome. Never backfill a prediction using information learned after its forecast cutoff.",
+  "analysis": "Group by model pair, sport, stat, period, source and offered side. Report paired absolute error, bias, abstentions, pending, voids, ties, event counts and unique offered-side outcomes. Treat incomplete timing as unresolved for inference and never pool these receipts with ordinary two-sided offers. Do not score an unavailable side, recommend an entry, give a probability from a mean, infer ROI, or grant a release decision from these diagnostics."
+}
