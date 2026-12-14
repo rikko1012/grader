@@ -268,6 +268,16 @@ def test_model_forward_writes_identical_forecasts_with_and_without_the_new_index
     # already written, so only its own counters differ (test_ro1 pins forecasts + board with the capture off and on)
     for o in (out_new, out_old):
         o["leagues"]["nba"].pop("shadow_ro1", None)
+        # The same index plan can run faster or slower on a different pass.
+        # Pin every named phase, reject missing/extra or invalid observations,
+        # and compare the stage list in order. The entire payload check above
+        # and every non-timing comparison below remain byte-for-byte.
+        phases = o["leagues"]["nba"]["phase_seconds"]
+        assert set(phases) == set(
+            "slate books preparation features distribution target market_fit storage commits recorders additional".split()
+        )
+        assert all(type(t) in (int, float) and 0 <= t < 1e9 for t in phases.values())
+        o["leagues"]["nba"]["phase_seconds"] = list(phases)
         # sd-1209: the sm-2 shadow is change-only too - the second run into the shared shadow.db stores its unchanged
         # rows once (written -> unchanged); everything else in the shadow summary must still match
         for k, v in o["leagues"]["nba"].items():
