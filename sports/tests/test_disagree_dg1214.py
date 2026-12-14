@@ -135,6 +135,8 @@ def test_marks_letter_and_best_prop_follow(on, monkeypatch, tmp_path):
         assert grade_rules.letter_for("nba", "dg", "over", "A") == "A"       # the mark is for its own side only
         assert grade_rules.disagree("nba", "dg", "under") and not grade_rules.disagree("nba", "dg", "over")
         assert not grade_rules.disagree("nba", "ok", "under") and not grade_rules.disagree("nba", None, "under")
+        monkeypatch.delenv(FLAG)                 # rollback: a mark left by the last build is ignored at once
+        assert grade_rules.letter_for("nba", "dg", "under", "A") == "A" and not grade_rules.disagree("nba", "dg", "under")
     finally:
         grade_rules._MARKS.clear()
 
@@ -166,6 +168,12 @@ def test_slip_pool_refuses_the_leg(monkeypatch):
         p = pool.build(c, "nba", "underdog", now=w.NOW, market_at=mk)
         assert {l["record_id"] for l in p["legs"]} == {got[k][0] for k in ("agree", "nomk")}
         assert p["excluded"][board_view.DG_LEG_TEXT] == 1
+        # an existing hold keeps its own reason: the same leg held by the board is refused as held, not as dg-1214
+        monkeypatch.setattr(grade_rules, "withheld",        # the board held this record (its cw-1204b mark)
+                            lambda league, rid: board_view.CWB_VERSION if rid == got["dis"][0] else None)
+        h = pool.build(c, "nba", "underdog", now=w.NOW, market_at=mk)
+        assert got["dis"][0] not in {l["record_id"] for l in h["legs"]} and board_view.DG_LEG_TEXT not in h["excluded"]
+        assert h["excluded"]["chance withheld on this held line"] == 1
     finally:
         c.close()
 

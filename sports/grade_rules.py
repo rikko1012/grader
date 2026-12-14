@@ -558,15 +558,21 @@ def letter_for(league, rid, side, letter):
         return "Lean"
     if (m.get("pe") is False or m.get("pb")) and m.get("ln") == side and letter in _LETTER_RANK:
         return "Lean"                            # n4s-1: no positive edge / pb-1: grade only excluding pushes -> Lean, 0U
-    if m.get("dg") and m.get("ln") == side and letter in _LETTER_RANK:
+    if m.get("dg") and m.get("ln") == side and letter in _LETTER_RANK and _dg_on():
         return "Lean"                            # dg-1214: the books price the other side as more likely -> Lean, 0U
     return letter
 
 
+def _dg_on():
+    from . import board_view
+    return board_view.disagree_on()
+
+
 def disagree(league, rid, side):
     """dg-1214: True when the board marked this record id + side "books favour the other side" (x.dg): a Lean at 0U,
-    never a slip leg. No mark while SPORTS_DISAGREE_NOLETTER is off."""
-    if not rid:
+    never a slip leg. Read only while SPORTS_DISAGREE_NOLETTER is on: after a rollback a mark left in grade_marks.json
+    by the last build changes nothing (off = as before, at once)."""
+    if not rid or not _dg_on():
         return False
     m = marks(league).get(rid)
     return bool(m and m.get("dg") and m.get("ln") == side)
