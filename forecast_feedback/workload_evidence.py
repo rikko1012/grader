@@ -14,7 +14,7 @@ import sqlite3
 import time
 import zlib
 
-from . import opportunity as op, single_offer, period_receipts
+from . import opportunity as op, single_offer, period_receipts, published_offer
 
 LIMIT = 48
 NATIVE = {"nba": "nmr1", "nfl": "rvs2"}
@@ -151,6 +151,7 @@ def response(folder, sport, query):
             basis != "production" and not (basis == "history" and sport in RESEARCH)
             and not (basis == "single" and sport in single_offer.SPORTS)
             and not (basis == "period" and sport in period_receipts.SPORTS)
+            and not (basis in published_offer.STORES and sport in published_offer.SPORTS)
             and not (basis == "line" and sport == "nfl")):
         return 400, {"error": "invalid_workload_source"}
     try:
@@ -159,6 +160,11 @@ def response(folder, sport, query):
         return 400, {"error": "invalid_cursor"}
     file = Path(folder) / ("shadow.db" if sport in NATIVE else op.FILE)
     data = dict(sport=sport, basis=basis, rows=[], next=None, protocol=study(sport,basis)[2])
+    if basis in published_offer.STORES:
+        file = Path(folder) / published_offer.STORES[basis] / op.FILE
+        data["published_protocol"] = published_offer.PROTOCOL
+        if basis == "published_side":
+            data["single_protocol"] = single_offer.PROTOCOL
     if basis == "single":
         file = Path(folder) / single_offer.STORE / op.FILE
         data["single_protocol"] = single_offer.PROTOCOL

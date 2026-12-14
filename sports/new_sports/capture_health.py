@@ -114,6 +114,24 @@ def shadow_status(root):
                 if isinstance(row["feedback"], dict):
                     out["feedback"]["partial"] = bool(row["feedback"].get("partial"))
                     out["feedback"]["failed"] = bool(row["feedback"].get("error"))
+            # Aggregate research diagnostics only. Never return offers, payloads or exception text.
+            for arm in ("workload", "workload_retry", "one_side"):
+                raw = row.get(arm)
+                if not isinstance(raw, dict):
+                    continue
+                values = {k: v for k,v in metrics(raw).items() if k in
+                          ("deferred", "deferred_results", "forecast", "bytes", "reserve_full", "late")}
+                for stage in ("capture","results","excluded"):
+                    info = raw.get(stage)
+                    if not isinstance(info, dict):
+                        continue
+                    keys = ("forecast","late","remaining","scanned","repeat","bytes","checked","rejected",
+                            "refreshed_verified","deferred","reserve_full")
+                    values[stage] = {k:v for k,v in metrics(info).items() if k in keys}
+                    if stage == "excluded":
+                        values[stage] = sum(metrics(info).values())
+                values["failed"] = bool(raw.get("error"))
+                out[arm] = values
             sports = row.get("capture_by_sport")
             if isinstance(sports, dict):
                 out["capture_by_sport"] = {k: metrics(v) for k, v in sports.items() if len(k) <= 20}

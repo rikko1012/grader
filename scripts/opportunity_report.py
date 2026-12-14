@@ -29,7 +29,11 @@ def _verify(page_set, now):
     sport, basis = page_set[0]["sport"], page_set[0]["basis"]
     _, registration, protocol = study(sport, basis)
     line_only = basis == "line"
-    single = basis == "single"
+    from forecast_feedback import published_offer as pub
+    single = basis in ("single", "published_side")
+    published = basis in pub.STORES
+    if published:
+        _check(sport in pub.SPORTS, "invalid published sport")
     period = basis == "period"
     if period:
         _check(sport in period_receipts.SPORTS, "unsupported period sport")
@@ -39,6 +43,10 @@ def _verify(page_set, now):
     if line_only:
         _check(sport=="nfl", "unknown control")
     for i, page in enumerate(page_set):
+        if published:
+            _check(page.get("published_protocol") == pub.PROTOCOL, "wrong published protocol")
+        else:
+            _check("published_protocol" not in page, "unexpected published source")
         if period:
             _check(page.get("period_protocol") == period_receipts.PROTOCOL, "wrong period protocol")
         if single:
@@ -66,6 +74,10 @@ def _verify(page_set, now):
         for f in facts:
             row = f["row"]
             _check(row["sport"] == sport and row["protocol"] == protocol, "wrong sport or study")
+            if published:
+                _check(pub.valid(row, basis), "wrong published receipt")
+            else:
+                _check("published_protocol" not in row, "unexpected published receipt")
             if period:
                 _check(period_receipts.valid(row), "wrong period receipt")
             else:
@@ -154,9 +166,9 @@ def _raw_scores(played):
 
 def summarize(group, entries, basis):
     period = basis == "period"
-    single = basis == "single" or (period and group[-1] in ("over", "under"))
+    single = basis in ("single", "published_side") or (period and group[-1] in ("over", "under"))
     played = [(r, v["actual"]) for r, v in entries if v and v["status"] == "played"
-              and (not (single or period) or v["verified"])]
+              and (not (single or period or basis=="published") or v["verified"])]
     events = [r["event"] for r, _ in played]
     loss, bias = {}, {}
     for key in ("baseline", "candidate", "line"):
@@ -196,7 +208,8 @@ def summarize(group, entries, basis):
     if any("rivals" in row for row, result in entries):
         from scripts.private_comparisons import rivals
         summary["market_comparison"] = rivals(entries)
-    for blocked, reason in [(basis != "production", "Independent history control only"),
+    for blocked, reason in [(basis == "published", "Separate review of published observations"),
+                            (basis not in ("production","published"), "Independent history control only"),
                             (summary["timing_unconfirmed"], "Pregame timing requires verification"),
                             (not summary["changed_played"], "No changed forecasts settled")]:
         if blocked:
@@ -232,7 +245,7 @@ def evaluate(pages, *, now=None):
     ordered = sorted(_verify(pages, now), key=lambda f: (op.ts(f["sealed"]), f["seq"]))
     groups = defaultdict(list)
     line_only = pages[0]["basis"] == "line"
-    single = pages[0]["basis"] == "single"
+    single = pages[0]["basis"] in ("single", "published_side")
     period = pages[0]["basis"] == "period"
     fields = tuple(k for k in op.GROUP if not line_only or k!="version")
     excluded, seen, facts = Counter(), set(), {}
@@ -272,7 +285,7 @@ def evaluate(pages, *, now=None):
     output = []
     for k,v in sorted(groups.items()):
         summary = line_group(k,v) if line_only else summarize(k,v,first["basis"])
-        if first["basis"] == "production":
+        if first["basis"] in ("production","published"):
             from scripts.probability_report import paired
             summary["verified_probability_comparisons"] = paired(v)
             if any("line_feedback" in row or "line_feedback_error" in row for row,result in v):

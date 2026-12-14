@@ -266,4 +266,16 @@ def record(kind, *args):
                 result["single"] = _record(kind, extra, *args[1:])
         except Exception as exc:
             result["single"] = {"error": type(exc).__name__}
+        if kind == "schedule":
+            try:
+                from . import published_offer as pub
+                if sport in pub.SPORTS and pub.enabled(sport):
+                    for basis, name in pub.STORES.items():
+                        if basis == "published_side" and not single_offer.enabled():
+                            continue
+                        target = Path(folder) / name
+                        if enabled(target, sport):
+                            result[basis] = _record(kind, target, *args[1:])
+            except Exception as exc:
+                result["published"] = {"error": type(exc).__name__}
     return result

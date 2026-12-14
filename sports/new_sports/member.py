@@ -812,7 +812,7 @@ def run(root=None, *, now=None, env=None, sports=None, **kw):
                 except Exception as exc:
                     report["cod_map_proof"]=type(exc).__name__
             del verified
-            report["sports"][sport] = {"status": "ok", "rows": rows, "bytes": n, "counts": counts}
+            report["sports"][sport] = {"status": "ok", "rows": rows, "bytes": n, "counts": counts, "built_at": built}
             _status(root, sport, "written", rows=rows, built_at=built)
         except Exception as exc:                        # noqa: BLE001 - one sport never stops the others
             report["status"] = "error"
@@ -1172,6 +1172,14 @@ def main(argv=None):
                         print(json.dumps({"period_workload": sport, "trial": output}, sort_keys=True))
                 except Exception as exc:
                     print(json.dumps({"period_workload": sport, "error": type(exc).__name__}))
+            if 68 - (time.monotonic() - started) >= 3:
+                try:
+                    from . import published_trials
+                    saved = published_trials.run(a.root or _default_root(), report)
+                    if saved:
+                        print(json.dumps({"published_trials": saved}, sort_keys=True))
+                except Exception as exc:
+                    print(json.dumps({"published_trials": type(exc).__name__}))
     print(json.dumps(report, sort_keys=True))
     return exit_code(report)
 

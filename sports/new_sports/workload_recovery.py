@@ -107,11 +107,12 @@ def _capture(root, end_time, clock, *, single=False):
     return dict(result, remaining=max(0,end-pos), scanned=len(todo), filtered=dict(seen))
 
 
-def _reconcile(root, end_time, clock, *, single=False):
+def _reconcile(root, end_time, clock, *, single=False, journal=None):
     path = root / settle.DB_NAME
     if not path.is_file():
         return {}
-    journal = single_offer.journal(root) if single else root
+    if journal is None:
+        journal = single_offer.journal(root) if single else root
     updates, checked, rejected, reverified = [], [], 0, 0
     for sport in forecast.NEW_SPORTS:
         if not op.on(sport):
