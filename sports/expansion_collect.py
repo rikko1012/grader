@@ -100,7 +100,8 @@ def _phase(name, sport, catalogs, persist, directory, get, get_text):
                        fotmob=graded_enabled() and enabled('fotmob') and fotmob_pages_on())
     if name == 'exchanges':
         from .expansion_exchanges import collect
-        return collect(sport, get, directory, catalogs, offered(directory) if sport == 'soccer' else None)
+        return collect(sport, get, directory, catalogs, offered(directory) if sport == 'soccer' else None,
+                       report_budget=True)
     raise ValueError(name)
 
 
@@ -164,6 +165,13 @@ def run(sport, catalogs, persist, directory, deadline):
         try:
             extra = _phase(name, sport, catalogs, counted, directory, get, text) or {}
             info['errors'].extend(extra.pop('errors', []))
+            if name == 'exchanges':
+                if extra.get("budget_exhausted"):
+                    info["state"] = "budget"
+                elif info['errors']:
+                    info["state"] = "partial" if info["ok"] else "failed"
+                elif extra.get("local_wait"):
+                    info["state"] = "deferred"
             if extra:
                 info['detail'] = extra                     # football-data: file / rows / joined; exchanges: events
         except StopIteration:
