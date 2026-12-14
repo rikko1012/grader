@@ -1295,7 +1295,8 @@ def collect(sport, max_requests=16, max_seconds=150):
                 advanced = True
         checkpoint()
         if sport == 'soccer':
-            slate = {'source_errors': counts.setdefault('source_errors', [])}
+            slate = {}
+            slate['source_errors'] = counts.setdefault('source_errors', [])
             # ir-1 (expansion-elig-1204, PREREG_ADDENDUM_2 section 3): a newer competition whose summaries were never read
             # is declared an ESPN ramp BEFORE any of its summaries is persisted; a failed declaration write skips the run's
             # soccer summaries (nothing persisted without the marker)
