@@ -807,6 +807,8 @@ def _feedback(st, fcon, maps, docs, now_fn):
     if now_fn is None:
         try:
             from forecast_feedback import dota_duration
+            from forecast_feedback import event_clock
+            st["duration_clock"] = event_clock.record("game",cap.journal_dir(),"dota",maps)
             measured = dota_duration.observe(cap.journal_dir(), fcon, maps, docs)
             if measured:
                 st["duration_trials"] = measured

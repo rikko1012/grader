@@ -1297,7 +1297,11 @@ def collect(sport, max_requests=16, max_seconds=150):
                 for actual, events in grouped.items():
                     # One competition's write failure never aborts the other competitions or sources.
                     try:
-                        feed = parse_scoreboard({'events': events}, actual, now_utc())
+                        read_at = now_utc()
+                        feed = parse_scoreboard({'events': events}, actual, read_at)
+                        if phase != "backfill":
+                            from forecast_feedback import event_clock
+                            event_clock.record("expansion",directory,sport,feed.matches,read_at)
                         if not persist(feed, actual, phase):
                             phase_ok = False
                     except (ValueError, OSError, sqlite3.Error) as e:

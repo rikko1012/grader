@@ -141,6 +141,8 @@ def batch(sport,day,root,max_details=4,client=None):
             facts.append(directory.parent,sport,'roster',event['id'],players,seen)
         if sport=='cod' and not tournament:
             tournament=(event.get('context') or {}).get('tournament_id')
+        from forecast_feedback import event_clock
+        event_clock.record("schedule",root,sport,[event])
         detail={'event':event,'players':players}
         if (sport=='cod' and event.get('status')=='scheduled'
                 and datetime.fromisoformat(event['start'])<=datetime.fromisoformat(seen)):

@@ -115,6 +115,10 @@ def batch(sport,day,root,max_details=4,client=None):
                    ({key(o.get('team')),key(o.get('team_name'))}-{''})&aliases for o in offers)
     events=[e for e in events if relevant(e)]
     for event in events:facts.append(directory,sport,'event',event['id'],event,at)
+    from forecast_feedback import event_clock
+    event_clock.record("schedule",root,sport,events)
+    if sport in ("cfb","nhl"):
+        event_clock.record("schedule",directory,sport,events)
     # Keep recent snapshots for other dates, remove cancelled/changed events on
     # this fetched date by replacing that date's bucket, not appending forever.
     calendar=directory/'calendar';calendar.mkdir(parents=True,exist_ok=True)

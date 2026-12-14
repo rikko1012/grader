@@ -84,6 +84,8 @@ def _offer_rows(con, sport, bounds):
         ORDER BY p.sealed,p.k LIMIT ?
     """, (rid, sport, after[0], bytes.fromhex(after[1]), end[0], bytes.fromhex(end[1]), LIMIT+1)).fetchall()
     rows = []
+    clocks = con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='audit_clock'").fetchone()
+    from . import event_clock
     for stamp, k, ref, body, dg, status, actual, avail, observed, idx in page[:LIMIT]:
         batch = op.verified(body, dg)
         row, = batch["forecasts"]
@@ -94,6 +96,10 @@ def _offer_rows(con, sport, bounds):
         if status:
             result = dict(ref=ref, status=status, actual=actual, available=op.iso(avail),
                           observed=op.iso(observed), result_id=idx)
+            if clocks:
+                proof = event_clock.find(con, sport, row["event"], observed)
+                if proof:
+                    result["timing"] = proof
         rows.append(dict(batch=k.hex(), digest=dg, seq=0, count=1, registered=batch["registered"],
                          sealed=batch["sealed"], row=row, result=result))
     return rows, (end, rid, [page[LIMIT-1][0], page[LIMIT-1][1].hex()]) if len(page) > LIMIT else None

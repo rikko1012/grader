@@ -4253,6 +4253,8 @@ def board_forever():
             try:
                 from forecast_feedback import cs2_rounds
                 recorded = cs2_rounds.finish(round_pairs, picklog.DB)
+                from forecast_feedback import event_clock
+                event_clock.record("hltv", Path(picklog.DB).parent, hltv._connect)
                 if recorded:
                     print("cs2 opportunity", recorded, flush=True)
             except Exception as exc:

@@ -1016,6 +1016,8 @@ def run(con, db=None, now=None, market=None):
                 counts["_opponent_trials"] = {"error": type(exc).__name__}
             try:
                 from . import role_pressure
+                from forecast_feedback import event_clock
+                counts["_game_clock"] = event_clock.record("lol",con)
                 recorded = role_pressure.observe(con, h, news)
                 if recorded:
                     counts["_role_pressure"] = recorded

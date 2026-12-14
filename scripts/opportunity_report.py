@@ -98,7 +98,8 @@ def _result(f, now):
     else:
         _check(r["ref"] == row["ref"], "unmatched result")
         observed = r["observed"]
-        verified = False  # a schedule alone cannot prove that a game started after sealing
+        from forecast_feedback import event_clock
+        verified = event_clock.confirmed(f,r)
     _check(op.ts(row["start"]) <= op.ts(r["available"]) <= op.ts(observed) <= now, "result timing")
     return None if status == "pending" else dict(r, verified=verified)
 
