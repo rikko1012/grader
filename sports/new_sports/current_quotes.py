@@ -2,7 +2,7 @@
 
 Both views use the same files. A signed-in read never calls a provider,
 opens a history store or computes a prediction. A different quote is ALWAYS
-a quote-only row until the regular producer supplies an exact join.
+a non-actionable row until the regular producer supplies an exact join.
 """
 from datetime import datetime, timedelta, timezone
 import json
@@ -111,6 +111,90 @@ def _reconcile(sport, rid, offer, previous, lock, now):
     return row
 
 
+def _past(sport, row, previous, now):
+    """Copy completed game values only. A repriced row is never an exact forecast.
+
+    The caller has already built a fresh, non-actionable quote and retained
+    earlier event locks. Do not carry a point, tally, map pick, probability,
+    identity proof, grade, availability, stake or source time over to that row.
+    """
+    if not previous or previous.get("inferred_roster") or row.get("source_lock"):
+        return
+    old, o = previous["offer"], row["offer"]
+    if (old["sport"] != sport or o["sport"] != sport
+            or row["row_id"] != previous["row_id"] or previous.get("source_lock")
+            or any(old.get(k) != o.get(k) for k in m.OFFER_KEYS
+                   if k not in ("observed_at","line","revision","sides"))
+            or not old.get("player_id") or not old.get("event_id") or not old.get("revision")
+            or not o.get("revision") or not m._num(old["line"]) or not m._num(o["line"])
+            or (old["line"] == o["line"] and old.get("sides") == o.get("sides"))
+            or old.get("stat") in ("combo_kills","fantasy_points")
+            or not 0 < (m._instant(o["observed_at"]) - m._instant(old["observed_at"])).total_seconds()
+            or not m._instant(o["observed_at"]) <= now < m._instant(o["start"])):
+        return
+    if "forecast" in previous:
+        info = previous["join"]
+        proof = previous["identity"]
+        if (not info["quote_fresh"] or info["offer_revision"] != old["revision"]
+                or not 0 <= (now-m._instant(info["source_checked_at"])).total_seconds() < m.SOURCE_MAX_AGE_S
+                or not 0 <= (now-m._instant(info["forecast_confirmed_at"])).total_seconds() < m.FORECAST_MAX_AGE_S
+                or info["forecast_receipt_id"] != previous["forecast"]["id"]):
+            return
+        games = [[r["event_id"], r["start"], None, r["value"]] for r in previous["history"]["games"][:20]]
+        split = False
+    else:
+        info = previous["quote"]
+        proof = previous["research_log"]
+        if (not info["fresh"] or info.get("missing_reason") or proof.get("schedule_difference")
+                or proof.get("participants") or proof.get("late_roster_at") or proof.get("pregame_at")
+                or (proof["stat"], proof["scope"]) != (o["stat"], o["scope"])
+                or any((previous.get("link") or {}).get(k,proof[k]) != proof[k]
+                       for k in ("player_id","event_id"))):
+            return
+        games = [list(g) for g in proof["games"][:20]]
+        split = proof.get("verified_splits") is True
+    evaluated = m._instant(info["evaluated_at"])
+    eid, pid = proof["event_id"], proof["player_id"]
+    if (not m._instant(old["observed_at"]) <= evaluated <= now < m._instant(info["expires_at"])
+            or (now-evaluated).total_seconds() > m.SNAPSHOT_MAX_AGE_S or not games
+            or not all(isinstance(k,str) and k.startswith(sport+":") for k in (eid,pid))):
+        return
+    seen = {eid}
+    until = evaluated
+    for key, start, rival, value in games:
+        if (not key.startswith(sport+":") or key in seen or not m._num(value)
+                or m._instant(start) >= until or (rival is not None and type(rival) not in (str,int))):
+            return
+        seen.add(key)
+        until = m._instant(start)
+    return dict(event_id=eid, player_id=pid, stat=o["stat"], scope=o["scope"], games=games,
+                history_at=info["evaluated_at"], **({"verified_splits":True} if split else {}))
+
+
+def _restore(sport, doc, old, now):
+    # Reserve every line and all counters first. No optional log can evict an offer.
+    pending = [r for r in doc["rows"] if r.get("quote",{}).get("missing_reason")=="refresh_pending"]
+    if not pending:
+        return
+    free = m.MAX_BYTES - 512 - len(m._canon(doc).encode())
+    n = 0
+    for row in pending:
+        if free < 256:
+            break
+        try:
+            item = _past(sport, row, old.get(row["row_id"]), now)
+            if item:
+                size = len(m._canon(item).encode()) + 24
+                if size <= free:
+                    row["research_log"] = item
+                    free -= size
+                    n += 1
+        except (ValueError, TypeError, KeyError, AttributeError, OverflowError, IndexError):
+            continue
+    if n:
+        doc["counts"]["pending_history"] = n
+
+
 def _combine(sport, base, prior, captures, now):
     feeds = dict(base.get("feeds", {})) if base else {}
     old = {r["row_id"]: r for r in base["rows"]} if base else {}
@@ -157,7 +241,8 @@ def current(root, sport, env, now=None):
         prior = m._load_snapshot(root, sport)
         base = prior if m._fresh(prior, now) else None
         stamps = tuple((p, name, _stamp(directory / name)) for p, name in m.SNAPSHOTS)
-        key = (str(directory), bool(base), stamps)
+        histories = env.get("SCOUT_QUOTE_HISTORY","1") != "0"
+        key = (str(directory), bool(base), stamps, histories)
         cached = _CACHE.get(sport)
         if cached and cached[0] == key and cached[1] is prior and m._fresh(cached[2], now):
             return cached[2]
@@ -175,6 +260,8 @@ def current(root, sport, env, now=None):
                 if capture is not None:
                     captures[p] = capture
         result = _combine(sport, base, prior, captures, now) if captures else base
+        if histories and captures and base and result and result["counts"].get("awaiting_analysis"):
+            _restore(sport, result, {r["row_id"]:r for r in base["rows"]}, now)
         if result:
             _CACHE[sport] = (key, prior, result)
         else:
