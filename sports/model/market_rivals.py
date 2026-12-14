@@ -166,7 +166,8 @@ def _history(con, prefix, day):
 
 
 class Trial:
-    def __init__(self, recorder, quotes):
+    def __init__(self, recorder, quotes, slate=()):
+        self.slate = set(slate)
         self.recorder = recorder
         self.quotes = quotes
         self.day = dt.datetime.fromtimestamp(_at(recorder.forecast_at), dt.timezone.utc).strftime("%Y-%m-%dT00:00:00Z")
@@ -218,14 +219,19 @@ class Trial:
                     reason=ref.reason, drops=drops, before=self.day)
         offer = _offer(row, data)
         c = offer.cohort
-        if c not in self.fits:
+        if self.slate and offer.event not in self.slate:
+            self.stats["event_mismatch"] += 1
+            return None
+        key = c if self.slate else (c, offer.event)
+        if key not in self.fits:
             if self.history is None:
                 self.history = _history(self.recorder.con, self.recorder.PREFIX, self.day)
-            samples = list(self.history.get(c, {}).values())
+            samples = [x for x in self.history.get(c, {}).values() if x.offer.event not in self.slate
+                       and x.offer.event != offer.event]
             train_sha = _sha(sorted((x.offer.key, x.offer.at, x.actual, x.known, x.offer.independent,
                                      x.offer.market_p, x.offer.count_mean, x.offer.line) for x in samples))
-            self.fits[c] = (train_sha, pt._fit(samples))
-        data["training_hash"], predict = self.fits[c]
+            self.fits[key] = (train_sha, pt._fit(samples))
+        data["training_hash"], predict = self.fits[key]
         predicted = list(predict(offer))
         data["estimates"] = {p.name: p.p for p in predicted if p.p is not None}
         data["points"] = {p.name: p.mu for p in predicted if p.mu is not None}
@@ -235,11 +241,11 @@ class Trial:
         return data
 
 
-def begin(recorder, quotes):
+def begin(recorder, quotes, slate=()):
     if (os.getenv("SPORTS_MARKET_RIVALS", "1") != "1" or recorder.PREFIX not in ("nmr1", "rvs2")
             or recorder.con is None or _at(recorder.forecast_at) < _at(REGISTERED)):
         return None
     if _sha(json.loads(FILE.read_bytes())) != PROTOCOL:
         recorder.c["rivals_error"] = "registration_mismatch"
         return None
-    return Trial(recorder, quotes)
+    return Trial(recorder, quotes, slate)

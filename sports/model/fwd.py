@@ -503,7 +503,7 @@ def run(leagues=None, forecast_at=None, log=print):
                 _stamp_league(lg, r, hist.get(f"{lg}_refresh"), now_utc(), time.time() - t1)   # fo-1: survives a kill
                 if isinstance(r.get("shadow_rvs1"), dict):
                     shadow_s[f"{lg}_rvs1"] = r["shadow_rvs1"].get("seconds") or 0.0
-                for k in ("nmr1", "rvs2"):              # nmr-1 (A17) / rvs-2 (A18): seconds added in the league phase
+                for k in ("nmr1", "rvs2", "n8r1", "nop1"):              # nmr-1 (A17) / rvs-2 (A18): seconds added in the league phase
                     if isinstance(r.get(f"shadow_{k}"), dict):
                         shadow_s[f"{lg}_{k}"] = r[f"shadow_{k}"].get("seconds") or 0.0
                 step(lg, t1)
@@ -561,6 +561,15 @@ def run(leagues=None, forecast_at=None, log=print):
         except Exception as e:                          # noqa: BLE001 - never blocks sm-1
             out["fwd_settle"] = {"error": f"{type(e).__name__}: {str(e)[:160]}"}
         step("fwd_settle", t1)
+        if "nfl" in leagues:
+            try:
+                from . import nop1
+                if nop1.enabled():
+                    with store.opened(read_only=True) as rcon:
+                        out["nop1_settle"] = nop1.settle(rcon, now=now_utc(), budget_s=1.0, max_events=4, max_rows=400)
+                    shadow_s["nop1_settle"] = out["nop1_settle"].get("seconds") or 0.0
+            except Exception as exc:
+                out["nop1_settle"] = {"error": type(exc).__name__}
     finally:
         hcon.close()
     pipeline._atomic_write(run_record_path(), _summary(out))
@@ -622,7 +631,12 @@ def _summary(out):
             "nflv2_shadow": (out["leagues"].get("nfl") or {}).get("shadow_nflv2"), "nflv2_h2": out.get("nflv2_h2"),
             "sn1_shadow": (out["leagues"].get("nfl") or {}).get("shadow_sn1"), "sn1_heldout": out.get("sn1_heldout"),
             "ro1_capture": {k: r.get("shadow_ro1") for k, r in out["leagues"].items() if r.get("shadow_ro1")},
-            "rvs1_shadow": (out["leagues"].get("nfl") or {}).get("shadow_rvs1")}
+            "rvs1_shadow": (out["leagues"].get("nfl") or {}).get("shadow_rvs1"),
+            # Aggregate worker counters only. No lineup, member or wager data.
+            "forward_trials": {lg:{key: val for key,val in run.items() if key in {
+                "shadow_nmr1","shadow_rvs2","shadow_n8r1","shadow_nop1","rivals_unavailable"}}
+                for lg,run in out["leagues"].items()},
+            "trial_settlement": {k:out[k] for k in ("fwd_settle","nop1_settle") if k in out}}
 
 
 def main(argv=None):

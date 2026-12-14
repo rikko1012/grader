@@ -1230,3 +1230,15 @@ Still open (not fixed live or in fix_v2):
   with match-grouped 95% intervals. Shown on the admin diagnostics page under "Forward check".
   The prior_smooth line there counts only rows graded by the challenger itself (shadow source ending `-prior-smooth`).
   Rows logged before the 2026-10-13 fix are excluded and shown as invalid.
+
+
+## Supplemental forecasts, 14 December 2026
+
+| Version | Sport and purpose | Reversible setting | Member effect |
+| --- | --- | --- | --- |
+| n8r-1 | NBA eight extra markets, revised rotation and player workload | SPORTS_SHADOW_N8R1 | Private comparison with nba8-1 only |
+| nop-1 | NFL seven opportunity markets, independent line benchmark | SPORTS_SHADOW_NOP1 | Private forecast and settlement tables only |
+| market-rivals-1 | NBA and NFL exact price, hybrid, calibrated and residual probabilities | SPORTS_MARKET_RIVALS | Private, first pregame observation only |
+
+See `sports/research/REGISTER.md`, amendment A19. New captures include the
+protocol identity and model versions. No changes to display, stakes or letter cutoffs.

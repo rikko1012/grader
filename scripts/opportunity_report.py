@@ -28,6 +28,9 @@ def _verify(page_set, now):
     seen, batches = set(), defaultdict(list)
     sport, basis = page_set[0]["sport"], page_set[0]["basis"]
     _, registration, protocol = study(sport, basis)
+    line_only = basis == "line"
+    if line_only:
+        _check(sport=="nfl", "unknown control")
     for i, page in enumerate(page_set):
         _check((page["sport"], page["basis"], page["protocol"]) == (sport, basis, protocol),
                "mixed sources")
@@ -44,18 +47,26 @@ def _verify(page_set, now):
         for seq, f in enumerate(facts):
             _check(f["seq"] == seq and all(f[k] == s[k] for k in ("sealed","registered","count","digest")),
                    "inconsistent batch")
-        digest = op.digest(dict(registered=s["registered"], sealed=s["sealed"], forecasts=[f["row"] for f in facts]))
+        body = dict(registered=s["registered"], sealed=s["sealed"], forecasts=[f["row"] for f in facts])
+        if line_only:
+            body["kind"] = "research_control"
+        digest = op.digest(body)
         _check(digest == s["digest"], "changed batch")
         for f in facts:
             row = f["row"]
             _check(row["sport"] == sport and row["protocol"] == protocol, "wrong sport or study")
-            _check(max(op.ts(registration), op.ts(row["known"]), op.ts(row["baseline_at"])) <=
+            if line_only:
+                _check(row.get("kind")=="research_control" and all(k not in row for k in
+                       ("baseline","version","baseline_forecast_id","baseline_at","as_shown")), "invalid control")
+            _check(max(op.ts(registration), op.ts(row["known"]), op.ts(row["issued" if line_only else "baseline_at"])) <=
                    op.ts(row["issued"]) <= op.ts(f["sealed"]) < op._deadline(row)
                    and op.ts(f["sealed"]) <= now, "forecast timing")
             _check(all(row.get(k) and str(row[k]).strip() not in {"", "None"}
-                       for k in op.IDENTITY + ("version", "candidate_version")), "missing offer identity")
-            _check((basis == "history") == str(row["version"]).startswith("research:"), "wrong control")
-            _check(op.number(row["baseline"]) and op.number(row["line"]) and
+                       for k in op.IDENTITY + ("candidate_version",) + (() if line_only else ("version",))),
+                   "missing offer identity")
+            if not line_only:
+                _check((basis == "history") == str(row["version"]).startswith("research:"), "wrong control")
+            _check((line_only or op.number(row["baseline"])) and op.number(row["line"]) and
                    ((op.number(row["candidate"]) and not row.get("missing")) or
                     (row["candidate"] is None and row.get("missing"))), "invalid forecast")
             if sport not in NATIVE:
@@ -72,11 +83,17 @@ def _result(f, now):
     _check((status == "played" and op.number(r["actual"])) or
            (status in {"pending", "void"} and r["actual"] is None), "invalid result")
     if row["sport"] in NATIVE:
-        _check(all(r[k] == row[k] for k in op.IDENTITY + ("line", "issued", "version", "protocol", "candidate_version",
-                                                          "baseline_forecast_id"))
+        fields = op.IDENTITY + ("line", "issued", "protocol", "candidate_version")
+        if row.get("kind")=="research_control":
+            fields += ("kind", "candidate", "first_observation")
+            same_start = op.ts(r.get("event_start_at_result") or row["start"]) == op.ts(row["start"])
+        else:
+            fields += ("version", "baseline_forecast_id")
+            same_start = not r["scheduled_start_changed"]
+        _check(all(r[k] == row[k] for k in fields)
                and r["sealed"] == f["sealed"] and r["scheduled_start"] == row["start"], "unmatched result")
         observed = f["settled_at"]
-        verified = (r["timing_unresolved"] is False and not r["scheduled_start_changed"]
+        verified = (r["timing_unresolved"] is False and same_start
                     and op.ts(r["actual_start"]["not_started_seen_at"]) >= op.ts(f["sealed"]))
     else:
         _check(r["ref"] == row["ref"], "unmatched result")
@@ -143,6 +160,9 @@ def summarize(group, entries, basis):
     point_rows = [({k:v for k,v in r.items() if k not in {"basis","candidate_over","baseline_over"}}, result)
                   for r,result in entries]
     summary.update(forward_readiness(point_rows, summary, interval))
+    if any("rivals" in row for row, result in entries):
+        from scripts.private_comparisons import rivals
+        summary["market_comparison"] = rivals(entries)
     for blocked, reason in [(basis != "production", "Independent history control only"),
                             (summary["timing_unconfirmed"], "Pregame timing requires verification"),
                             (not summary["changed_played"], "No changed forecasts settled")]:
@@ -157,6 +177,8 @@ def evaluate(pages, *, now=None):
     now = time.time() if now is None else now
     ordered = sorted(_verify(pages, now), key=lambda f: (op.ts(f["sealed"]), f["seq"]))
     groups = defaultdict(list)
+    line_only = pages[0]["basis"] == "line"
+    fields = tuple(k for k in op.GROUP if not line_only or k!="version")
     excluded, seen, facts = Counter(), set(), {}
     for f in ordered:
         row = f["row"]
@@ -168,7 +190,8 @@ def evaluate(pages, *, now=None):
                 or set(row.get("flags", ())) & {"one_sided_offer","nonstandard_offer"}):
             excluded["nonstandard_or_one_sided"] += 1
             continue
-        key = op.identity(row)
+        key = (tuple(row[k] for k in op.IDENTITY[:-1]+("candidate_version",))
+               if line_only else op.identity(row))
         if key in seen:
             excluded["later_revision"] += 1
             continue
@@ -177,12 +200,14 @@ def evaluate(pages, *, now=None):
         if outcome and outcome["status"] == "played":
             stat_key = tuple(row[k] for k in op.IDENTITY[:6])
             _check(facts.setdefault(stat_key, outcome["actual"]) == outcome["actual"], "conflicting results")
-        groups[tuple(row[k] for k in op.GROUP)].append((row, outcome))
+        groups[tuple(row[k] for k in fields)].append((row, outcome))
+    if line_only:
+        from scripts.private_comparisons import line_group
     first = pages[0]
     return dict(sport=first["sport"], basis=first["basis"], status=first["status"], total=len(ordered),
                 excluded=dict(excluded), selected=len(seen), automatic_release=False,
                 last_seal=ordered[-1]["sealed"] if ordered else None,
-                groups=[summarize(k,v,first["basis"]) for k,v in sorted(groups.items())])
+                groups=[line_group(k,v) if line_only else summarize(k,v,first["basis"]) for k,v in sorted(groups.items())])
 
 
 def main():

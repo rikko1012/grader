@@ -1,8 +1,7 @@
 """nop-1: NFL opportunity forecasts for the markets sm-1 does NOT publish, recorded as a RESEARCH CONTROL only
 (protocol series nfl-opportunity-nop1-1214-v1, sports/model/nop1_protocol.json; doc sports/model/NOP_1214.md).
 
-Nothing here is wired: the forward job does not import this module (hook plan in NOP_1214.md). The switch
-SPORTS_SHADOW_NOP1 defaults to OFF. No member display, grade, units, promotion or payment path reads a nop-1 row.
+The forward worker uses SPORTS_SHADOW_NOP1 (on in production only, explicitly reversible with 0). No member display, grade, units, promotion or payment path reads a nop-1 row.
 
 Every market is built on the frozen rvs-2 outputs (rvs2.forecast, imported, not refitted): its team volume, its
 shares, its redistribution when a rotation receiver is ruled Out, its availability rule and its starter rule.
@@ -99,8 +98,9 @@ def _sha(obj):
 
 
 def enabled():
-    """Default OFF: nop-1 records nothing until SPORTS_SHADOW_NOP1 is set on."""
-    return os.environ.get(ENV, "0").strip().lower() in _ON
+    """Private forward capture on Render only. Local tests or replays must opt in."""
+    default = "1" if fwdrec.environment() == "production" else "0"
+    return os.environ.get(ENV, default).strip().lower() in _ON
 
 
 def protocol_hash(path=None):
@@ -626,7 +626,7 @@ def record(scon, hcon, forecast_at, offers, up, idmap, events, log=None, path=No
     or None when the switch is off. Never raises; writes only nop1_* tables of shadow.db."""
     if not enabled():
         return None
-    t0 = time.time()
+    t0, rec = time.time(), None
     try:
         if not protocol_ok():
             return {"model_version": VERSION, "kind": KIND, "error": "protocol_file_mismatch", "written": 0}
@@ -661,6 +661,11 @@ def record(scon, hcon, forecast_at, offers, up, idmap, events, log=None, path=No
         out["seconds"] = round(time.time() - t0, 3)
         return out
     except Exception as e:                               # noqa: BLE001 - research never breaks the forward job
+        if rec is not None:
+            try:
+                rec.close()
+            except Exception:
+                pass
         return {"model_version": VERSION, "kind": KIND, "error": f"{type(e).__name__}: {str(e)[:160]}", "written": 0}
 
 

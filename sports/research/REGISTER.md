@@ -1070,3 +1070,42 @@ rho 0.55, gamma 1.0, kappa 2.0, cap 0.958 (1,612 vacancy cases, share RMSE 0.171
 share rho 0.45, gamma 1.0, kappa 8.0, cap 0.381 (7,632 cases, RMSE 0.0695 vs 0.0711); qb_change pass-attempt factor
 0.981. In-sample MAE on the availability-unknown path: rush_att 2.83 (7,711 player-games), rec 1.23 and rec_yds 15.6
 (21,112), pass_yds 56.1 (1,966). Descriptions of the fit, not a held-out score.
+
+
+## Amendment A19 - private workload extensions, December 14, 2026
+
+The dated files take priority over this operational summary. The review covers
+new offers recorded after deployment. It cannot reconstruct a missing pregame forecast.
+
+* NFL `nop-1` follows `sports/model/nop1_protocol.json` at 16:39:49 UTC.
+  It compares targets, pass attempts, completions, passing touchdowns,
+  interceptions, passing plus rushing yards, and rushing plus receiving yards
+  with their actual offered lines. There is no production comparator or return
+  estimate in this study. See `sports/model/NOP_1214.md`.
+* NBA `n8r-1` and the separate `market-rivals-1` study follow
+  `gradecore/coverage_1214.json` at 16:33:12 UTC. The NBA control is the
+  existing joint research model for eight markets. Only same-run, pregame
+  records with matching athlete, event and line enter. The treatment uses
+  updated rotational minutes and rates. No independent sum of probabilities.
+* Market comparisons use the raw statistical probability before display
+  blending. No second market adjustment is applied to a published probability.
+  Require two verified families on the same event, player, stat, period,
+  exact line and compatible rule, outside the target family. Keep samples
+  missing prices in the coverage counts. Retain the time, source identities
+  and rule basis. Fit within each exact cohort at most once per worker pass on
+  the preceding UTC days. Use up to 3,000 recent played results per league,
+  500 distinct event-player pairs per cohort, 60 decisions and 15 independent
+  events before a fit. These limits govern fitting only. They do not authorize
+  promotion. Push, void, unverified timing, current-event and future rows cannot
+  train the rival. Compare probabilities within matched samples and resample
+  whole events. Report the number of priced offers. Check the stored
+  out-of-sample prediction, never a refit on the results being scored.
+* The enabled workers continue to preserve the original model and its published
+  stakes. All side-by-side records can be stopped independently. The private
+  report never enables a grade.
+
+Rollback requires only the corresponding switch set to zero.
+`SPORTS_SHADOW_N8R1` controls the eight extra NBA markets, `SPORTS_SHADOW_NOP1`
+controls the extra NFL markets, and `SPORTS_MARKET_RIVALS` controls exact prices.
+The NBA extension requires both the NBA research model and `nmr-1` to run.
+The price study follows the native `nmr-1` and `rvs-2` streams.

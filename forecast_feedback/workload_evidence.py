@@ -26,6 +26,9 @@ SUPPLEMENT = {"nba": ("n8r1", "2026-12-14T16:33:12Z",
 
 
 def study(sport, basis):
+    if basis == "line" and sport == "nfl":
+        return ("nop1", "2026-12-14T16:39:49Z",
+                "b4a7023ce7e4a25bcd931f022b255f5835e47410fd793f4ac932495d05c664e7")
     if basis == "history" and sport in SUPPLEMENT:
         return SUPPLEMENT[sport]
     return NATIVE.get(sport), op.REGISTERED, op.PROTOCOL
@@ -98,12 +101,16 @@ def _offer_rows(con, sport, bounds):
 
 def _native_rows(con, sport, bounds, basis):
     prefix = study(sport, basis)[0]  # fixed table names only
+    line_only = prefix == "nop1"
+    results = "nop1_results" if line_only else "fwd_results"
+    clause = "" if line_only else "x.cohort=? AND "
+    params = () if line_only else (prefix,)
     if not con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",
                        (prefix+"_rows",)).fetchone():
         return [], None
     if bounds is None:
         end = con.execute(f"SELECT coalesce(max(rowid),0) FROM {prefix}_rows").fetchone()[0]
-        rid = con.execute("SELECT coalesce(max(rowid),0) FROM fwd_results").fetchone()[0]
+        rid = con.execute(f"SELECT coalesce(max(rowid),0) FROM {results}").fetchone()[0]
         after = 0
     else:
         end, rid, after = bounds
@@ -112,9 +119,9 @@ def _native_rows(con, sport, bounds, basis):
                x.result_json,x.settled_at
         FROM {prefix}_rows r
         LEFT JOIN {prefix}_seals s ON s.batch_id=r.batch_id
-        LEFT JOIN fwd_results x ON x.cohort=? AND x.row_id=r.row_id AND x.rowid<=?
+        LEFT JOIN {results} x ON {clause}x.row_id=r.row_id AND x.rowid<=?
         WHERE r.rowid>? AND r.rowid<=? ORDER BY r.rowid LIMIT ?
-    """, (prefix, rid, after, end, LIMIT+1)).fetchall()
+    """, (*params, rid, after, end, LIMIT+1)).fetchall()
     rows = []
     for _, raw, key, reg, stamp, digest, count, seq, result, observed in page[:LIMIT]:
         row = json.loads(raw)
@@ -129,7 +136,8 @@ def _native_rows(con, sport, bounds, basis):
 def response(folder, sport, query):
     basis = query.get("basis", "production")
     if (sport not in op.SPORTS and sport not in NATIVE) or (
-            basis != "production" and not (basis == "history" and sport in RESEARCH)):
+            basis != "production" and not (basis == "history" and sport in RESEARCH)
+            and not (basis == "line" and sport == "nfl")):
         return 400, {"error": "invalid_workload_source"}
     try:
         bounds = _cursor(sport, basis, query.get("cursor"))

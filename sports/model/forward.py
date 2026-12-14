@@ -167,7 +167,7 @@ def upcoming_positions(hcon, league):
     return pos
 
 
-def upcoming_rows(scon, hcon, league, now, *, window=None):
+def upcoming_rows(scon, hcon, league, now, *, window=None, research=None):
     """(event, player) pairs of gradable target offers whose event has not started -> ds-1-shaped upcoming rows.
     -> (rows, {(event_id, player_id): ds1 player id}, skipped reasons)."""
     events = {e.event_id: e for _, e in store.events(scon, league)}
@@ -183,7 +183,7 @@ def upcoming_rows(scon, hcon, league, now, *, window=None):
     pos = upcoming_positions(hcon, league)
     # rs-1204: newest STARTED game per team (in progress / final not yet in the history) -> rest of the next game
     last_started = started_games.last_started_by_team(events.values(), now) if started_games.on() else None
-    rows, idmap, skipped = {}, {}, {}
+    public = ({}, {}, {})
     # Historical offers cannot create an upcoming player row. Read the current
     # revision for upcoming events, without a history-size-dependent row cap.
     slate_ids = [eid for eid, event in events.items() if event.start_utc and event.start_utc > now]
@@ -192,7 +192,22 @@ def upcoming_rows(scon, hcon, league, now, *, window=None):
             continue
         ok, why = capabilities.gate(o)
         ev = events.get(o.event_id)
-        if not ok or ev is None or not ev.start_utc or ev.start_utc <= now:
+        if ev is None or not ev.start_utc or ev.start_utc <= now:
+            continue
+        if ok:
+            rows, idmap, skipped = public
+        elif (research is not None and league == "nfl" and o.stat in research["markets"]
+              and o.player_id and o.scope == "full_game" and o.availability == "open"
+              and o.offered_sides() and ev.status not in ("live", "in_progress", "final", "cancelled")):
+            # Use the same event, team and single-GSIS checks on players who
+            # ONLY have research markets. Do not add them to any live model.
+            if len(research["offers"]) >= 2500:
+                research["limit"] += 1
+                continue
+            research["offers"].append((rid, o))
+            research["events"][o.event_id] = ev
+            rows, idmap, skipped = research["maps"]
+        else:
             continue
         key = (o.event_id, o.player_id)
         if key in idmap or key in skipped:
@@ -225,7 +240,7 @@ def upcoming_rows(scon, hcon, league, now, *, window=None):
             rows[key]["prev_started_utc"] = last_started.get(team_id)
             rows[key]["opp_prev_started_utc"] = last_started.get(opp_id)
         idmap[key] = pid
-    return list(rows.values()), idmap, skipped
+    return list(public[0].values()), public[1], public[2]
 
 
 REPORT_MAX_AGE_H = 24
@@ -456,6 +471,31 @@ def _mi_memo(memo, pmf, lo, mean, per_c):
     return None if hit is None else (hit[0].copy(), hit[1])
 
 
+def _extra_nfl(league, markets, out):
+    if league == "nfl":
+        try:
+            from . import nop1
+            if nop1.enabled():
+                return dict(markets=set(nop1.MARKETS) - set(markets), maps=({}, {}, {}), offers=[], events={}, limit=0)
+        except Exception as exc:
+            out["shadow_nop1"] = {"error": type(exc).__name__}
+    return None
+
+
+def _finish_extra(scon, hcon, forecast_at, extra, out, log):
+    if not extra or not extra["offers"]:
+        return
+    try:
+        from . import nop1
+        rows, ids, skipped = extra["maps"]
+        events = extra["events"]
+        report = nop1.record(scon, hcon, forecast_at, extra["offers"], list(rows.values()), ids, events, log=log)
+        if report is not None:
+            out["shadow_nop1"] = dict(report, unmapped_pairs=len(skipped), limit=extra["limit"])
+    except Exception as exc:
+        out["shadow_nop1"] = {"error": type(exc).__name__}
+
+
 def forecast_league(scon, hcon, league, forecast_at=None, log=print):
     """sm-1 + mi-1 + mc-1 + single-source market forecasts for every gradable target offer of `league`."""
     forecast_at = forecast_at or now_utc()
@@ -464,14 +504,18 @@ def forecast_league(scon, hcon, league, forecast_at=None, log=print):
         return {"error": f"no artifact for {league}: run `train fit` first"}
     from . import forward_read
     window = forward_read.open_window(scon, league)
-    up, idmap, skipped = upcoming_rows(scon, hcon, league, forecast_at, window=window)
-    out = {"league": league, "forecast_at": forecast_at, "artifact": art["sha"], "upcoming_rows": len(up),
+    out = {"league": league, "forecast_at": forecast_at, "artifact": art["sha"],
            "skipped": {}, "written": {}, "unchanged": {}, "no_forecast": {}}
+    extra = _extra_nfl(league, art["markets"], out)
+    up, idmap, skipped = upcoming_rows(scon, hcon, league, forecast_at, window=window, research=extra)
+    out["upcoming_rows"] = len(up)
     for why in skipped.values():
         out["skipped"][why] = out["skipped"].get(why, 0) + 1
     # per (event|player[|stat]) reason no Scout forecast was made - read by the UI snapshot (sports/forecast_detail)
     out["why_none"] = {f"{k[0]}|{k[1]}": why for k, why in skipped.items()}
     if not up:
+        del window
+        _finish_extra(scon, hcon, forecast_at, extra, out, log)
         return out
     events = {e.event_id: e for _, e in store.events(scon, league)}
     quotes = {}
@@ -503,7 +547,7 @@ def forecast_league(scon, hcon, league, forecast_at=None, log=print):
     if rec7 is not None:
         try:
             from . import market_rivals
-            rec7.rivals = market_rivals.begin(rec7, quotes)
+            rec7.rivals = market_rivals.begin(rec7, quotes, (eid for eid, _ in idmap))
         except Exception as exc:
             out["rivals_unavailable"] = type(exc).__name__
     tw = _tw1(league, art["sha"])                                             # tw-1 per-market layer (REGISTER A7 8)
@@ -715,6 +759,7 @@ def forecast_league(scon, hcon, league, forecast_at=None, log=print):
         out["shadow_rvs1"] = rec6.close()
     if rec7 is not None:
         out["shadow_" + rec7.PREFIX] = rec7.close()
+    _finish_extra(scon, hcon, forecast_at, extra, out, log)
     return out
 
 
