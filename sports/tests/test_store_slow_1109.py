@@ -273,6 +273,14 @@ def test_model_forward_writes_identical_forecasts_with_and_without_the_new_index
         for k, v in o["leagues"]["nba"].items():
             if k.startswith("shadow") and isinstance(v, dict):
                 v.pop("written", None), v.pop("unchanged", None)
+                # fr-1 reports elapsed wall time for each substep. Compare the
+                # executed steps and every other field, not the time they took.
+                if "steps_s" in v:
+                    import math
+                    steps = v["steps_s"]
+                    assert set(steps) <= {"prepare_s", "forecast_s", "read_s", "write_s", "boxes_s"}
+                    assert all(type(t) in (int, float) and math.isfinite(t) and t >= 0 for t in steps.values())
+                    v["steps_s"] = sorted(steps)
     lg_new, lg_old = strip(out_new["leagues"]["nba"]), strip(out_old["leagues"]["nba"])
     assert lg_new == lg_old and sum(lg_new["written"].values()) == len(new_rows)
     old.close()
