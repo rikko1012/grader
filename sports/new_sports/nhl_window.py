@@ -12,7 +12,7 @@ MAX_OBSERVATIONS = 16_384
 MAX_TEXT = 8 * 1024 * 1024
 
 
-def prime(con, players, cutoff, deadline):
+def prime(con, players, cutoff, deadline, window=None):
     if con is None or not con.in_transaction or not cutoff or time.monotonic() >= deadline:
         return {}
     if not 24 <= len(players) <= MAX_PLAYERS or any(not p.startswith("nhl:") for p in players):
@@ -20,7 +20,17 @@ def prime(con, players, cutoff, deadline):
     # Dedicated snapshot from history_batch, never the worker's writer.
     con.set_progress_handler(lambda: int(time.monotonic() >= deadline), 4096)
     try:
-        return _read(con, players, cutoff, deadline)
+        if window is None:
+            return _read(con, players, cutoff, deadline)
+        ready = {}
+        for p in players:
+            rows = window.get(p, cutoff)
+            if rows is not None:
+                ready[p] = rows
+        want = [p for p in players if p not in ready]
+        if len(want) >= 24 and time.monotonic() < deadline:
+            ready.update(_read(con, want, cutoff, deadline, window))
+        return ready
     except sqlite3.Error:
         # Database busy, interrupted scan, old schema or missing covering index.
         # Publish no partial cache. The regular reader remains authoritative.
@@ -29,10 +39,13 @@ def prime(con, players, cutoff, deadline):
         con.set_progress_handler(None, 0)
 
 
-def _read(con, players, cutoff, deadline):
+def _read(con, players, cutoff, deadline, window=None):
     # Pull just this slate's observations in physical order within one WAL view.
     marks = ",".join("?" for _ in players)
-    params = (*players, cutoff, MAX_OBSERVATIONS + 1)
+    # Unfiltered source rows can be re-ranked at a later cutoff without ever
+    # reusing a prior decision. A one-shot read retains its early date filter.
+    filter_time = " AND observed<=?" if window is None else ""
+    params = (*players, *((cutoff,) if filter_time else ()), MAX_OBSERVATIONS + 1)
     # Bound even the rowid set before SQLite orders it. Check start below
     # so filtering out a future game can never disguise a truncated query.
     recent = {}
@@ -41,13 +54,13 @@ def _read(con, players, cutoff, deadline):
     sql = f"""SELECT rowid,player,event,scope,start,observed,revision,payload
               FROM observations WHERE rowid IN (
                   SELECT rowid FROM observations INDEXED BY revision_latest
-                  WHERE sport='nhl' AND player IN ({marks}) AND observed<=? LIMIT ?
+                  WHERE sport='nhl' AND player IN ({marks}){filter_time} LIMIT ?
               ) ORDER BY rowid"""
     for n, row in enumerate(con.execute(sql, params), 1):
         rid, player, event, scope, start, stamp, rev, raw = row
         if n > MAX_OBSERVATIONS:
             return {}
-        if start >= cutoff:
+        if window is None and start >= cutoff:
             continue
         nbytes += len(raw)
         if nbytes > MAX_TEXT:
@@ -65,17 +78,23 @@ def _read(con, players, cutoff, deadline):
     for player in players:
         if time.monotonic() >= deadline:
             return {}
-        # Match history() exactly. Exclude unavailable revisions BEFORE
-        # selecting the newest correction and use rowid as its tie breaker.
-        last = {}
-        for event, scope, start, stamp, rid, rev, raw in recent.get(player, ()):
-            known = imported.get(rev)
-            if known and known > cutoff:
-                continue
-            prev = last.get((event, scope))
-            if prev is None or (stamp, rid) > prev[:2]:
-                last[event, scope] = stamp, rid, start, raw, known, rev
-        # SQL window partition order breaks ties between equal starts.
-        ranked = sorted(sorted(last), key=lambda key: last[key][2], reverse=True)[:40]
-        out[player] = [last[key][3:] for key in ranked]
+        values = [(*r, imported.get(r[5])) for r in recent.get(player, ())]
+        if window is not None:
+            window.cache(player, values)
+        out[player] = select(values, cutoff)
     return out
+
+
+def select(values, cutoff):
+    # Match history() exactly. Exclude unavailable revisions BEFORE
+    # selecting the newest correction and use rowid as its tie breaker.
+    last = {}
+    for event, scope, start, stamp, rid, rev, raw, known in values:
+        if start >= cutoff or stamp > cutoff or (known and known > cutoff):
+            continue
+        prev = last.get((event, scope))
+        if prev is None or (stamp, rid) > prev[:2]:
+            last[event, scope] = stamp, rid, start, raw, known, rev
+    # SQL window partition order breaks ties between equal starts.
+    ranked = sorted(sorted(last), key=lambda key: last[key][2], reverse=True)[:40]
+    return [last[key][3:] for key in ranked]
