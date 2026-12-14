@@ -21,7 +21,7 @@ from . import expansion_board as boards, net, store
 from .contracts import now_utc, parse_utc
 from .expansion import BASE_COMPETITIONS, COMPETITIONS, isolated_database, parse_scoreboard
 from .expansion_soccer import parse_summary, parse_context
-from . import soccer_final
+from . import soccer_final, expansion_retries as retries
 from .expansion_offers import tour_label
 
 
@@ -650,14 +650,14 @@ def first_rosters(catalogs, get, directory, slate=None, slots=FIRST_ROSTER_SLOTS
         return min(starts) if starts else None
 
     todo = [(kickoff(item), key, item) for key, item in teams.items()
-            if not state.get(key, {}).get('checked_at') and not state.get(key, {}).get('first_attempt_at')]
+            if not state.get(key, {}).get('checked_at') and not state.get(key, {}).get('first_attempt_at')
+            and not retries.waiting(state.get(key, {}), now)]
     todo = sorted((row for row in todo if row[0] is not None), key=lambda row: (row[0], row[1]))
     errors = []
     try:
         for _, key, item in todo[:slots]:
             comp, tid = item['competition'], item['team'].split(':')[-1]
             saved = state.setdefault(key, {})
-            saved['first_attempt_at'] = now_utc()
             try:
                 roster = get(f'https://site.api.espn.com/apis/site/v2/sports/soccer/{comp}/teams/{tid}/roster', {})
                 if str((roster.get('team') or {}).get('id')) != tid:
@@ -665,17 +665,20 @@ def first_rosters(catalogs, get, directory, slate=None, slots=FIRST_ROSTER_SLOTS
                 players = [{'id': f"soccer:player:espn:{p['id']}", 'name': p['displayName'], 'team_id': item['team'],
                             'identity_source': 'espn_team_roster', 'identity_known_at': now_utc()}
                            for p in roster.get('athletes') or [] if p.get('id') and p.get('displayName')]
+                retries.success(saved)
                 saved.update(players=players, checked_at=now_utc())
                 for match in item['matches']:
                     known = {p['id']: p for p in players}
                     known.update({p['id']: p for p in match.get('players', [])})
                     match['players'] = list(known.values())
-            except (net.HttpError, ValueError, OSError) as e:
+            except (net.HttpError, ValueError, OSError, TypeError, AttributeError, KeyError) as e:
+                retries.note(slate, 'first_roster', comp, tid, e)
+                retries.failed(saved, now, e)
+                if retries.waiting(saved, now):
+                    saved['first_attempt_at'] = now.isoformat()
                 errors.append(type(e).__name__)
     finally:
-        atomic_json(path, {k: v for k, v in state.items() if (v.get('checked_at') and
-                          (now - parse_utc(v['checked_at'])).total_seconds() < 7 * 86400) or
-                          (v.get('first_attempt_at') and (now - parse_utc(v['first_attempt_at'])).total_seconds() < 3600)})
+        atomic_json(path, retries.keep(state, now))
     return errors
 
 
@@ -725,6 +728,8 @@ def collect_soccer_teams(catalogs, get, persist, directory, group=None, slots=2,
                (now-parse_utc(state[key]['checked_at'])).total_seconds() >= 21600 or
                not state.get(key, {}).get('schedule_checked_at') or
                (now-parse_utc(state[key]['schedule_checked_at'])).total_seconds() >= 21600]
+        # A broken team must not consume the two refresh slots every pass.
+        due = [(k,v) for k,v in due if not retries.waiting(state.get(k, {}), now)]
         # soccer-grades-1120: never-loaded rosters first (as before), then by the team's NEXT offered kickoff, then the
         # oldest check. Before, never-loaded teams were taken in slate (dict) order, so a fixture hours away could wait
         # behind teams playing days later with its lines unlinked (no identity, no letter). Same slots, same requests;
@@ -742,6 +747,7 @@ def collect_soccer_teams(catalogs, get, persist, directory, group=None, slots=2,
         due.sort(key=lambda row: (bool(state.get(row[0], {}).get('checked_at')), _next_kickoff(row[1]),
                                   state.get(row[0], {}).get('checked_at') or ''))
         for key,item in due[:slots]:
+            stage = 'roster'
             comp, tid = item['competition'], item['team'].split(':')[-1]
             try:
                 saved = state.setdefault(key, {})
@@ -757,6 +763,7 @@ def collect_soccer_teams(catalogs, get, persist, directory, group=None, slots=2,
                         known = {p['id']:p for p in players}
                         known.update({p['id']:p for p in match.get('players', [])})
                         match['players'] = list(known.values())
+                stage = 'schedule'
                 schedule = get(f'https://site.api.espn.com/apis/site/v2/sports/soccer/{comp}/teams/{tid}/schedule', {})
                 if str((schedule.get('team') or {}).get('id')) != tid:
                     raise ValueError('schedule team mismatch')
@@ -770,11 +777,13 @@ def collect_soccer_teams(catalogs, get, persist, directory, group=None, slots=2,
                     if all(any(p['id']==item['team'] for p in m['participants']) for m in feed.matches):
                         persist(feed, actual)
                 saved['schedule_checked_at'] = now_utc()
-            except (net.HttpError, ValueError, OSError) as e:
+                retries.success(saved)
+            except (net.HttpError, ValueError, OSError, TypeError, AttributeError, KeyError, sqlite3.Error) as e:
+                retries.note(slate, stage, comp, tid, e)
+                retries.failed(saved, now, e)
                 errors.append(type(e).__name__)
     finally:
-        atomic_json(path, {k:v for k,v in state.items() if v.get('checked_at') and
-                          (now-parse_utc(v['checked_at'])).total_seconds() < 7*86400})
+        atomic_json(path, retries.keep(state, now))
     return errors
 
 
@@ -1254,6 +1263,7 @@ def collect(sport, max_requests=16, max_seconds=150):
                     body = get(f'https://site.api.espn.com/apis/site/v2/sports/{sport}/{comp}/scoreboard',
                                {'dates': dates, 'limit': 1000})   # 200 cut busy days (Nov 21: 225 events)
                 except (net.HttpError, ValueError, OSError) as e:
+                    retries.note(counts, 'scoreboard', comp, dates, e)
                     counts['errors'].append(type(e).__name__)
                     phase_ok = False
                     continue
@@ -1276,14 +1286,16 @@ def collect(sport, max_requests=16, max_seconds=150):
                         if not persist(feed, actual, phase):
                             phase_ok = False
                     except (ValueError, OSError, sqlite3.Error) as e:
+                        retries.note(counts, 'event_write', actual, dates, e)
                         counts['errors'].append(type(e).__name__)
                         phase_ok = False
-            counts['phases'][phase] = 'ok' if phase_ok else 'partial'
+            if not phase_ok or phase not in counts['phases']:
+                counts['phases'][phase] = 'ok' if phase_ok else 'partial'
             if phase == 'backfill' and phase_ok:
                 advanced = True
         checkpoint()
         if sport == 'soccer':
-            slate = {}
+            slate = {'source_errors': counts.setdefault('source_errors', [])}
             # ir-1 (expansion-elig-1204, PREREG_ADDENDUM_2 section 3): a newer competition whose summaries were never read
             # is declared an ESPN ramp BEFORE any of its summaries is persisted; a failed declaration write skips the run's
             # soccer summaries (nothing persisted without the marker)
@@ -1339,6 +1351,7 @@ def collect(sport, max_requests=16, max_seconds=150):
                                 box['recovered'] += int(retry and complete)
                     except (net.HttpError, ValueError, OSError, KeyError, IndexError, TypeError, AttributeError, sqlite3.Error) as e:
                         match['summary_attempt_at'] = now_utc()
+                        retries.note(counts, 'summary', actual, eid, e)
                         counts['errors'].append(type(e).__name__)
                     dirty.add(actual)
                 checkpoint()
@@ -1559,7 +1572,7 @@ def history_run_status(directory):
         if not isinstance(rec, dict):
             return {'error': 'invalid_status'}
         fields = ('finished_at', 'stored_at', 'requests', 'ok_requests', 'records',
-                  'matches', 'errors', 'storage', 'phases', 'sources', 'research', 'offset', 'stopped', 'final_boxes')
+                  'matches', 'errors', 'storage', 'phases', 'sources', 'research', 'offset', 'stopped', 'final_boxes', 'source_errors')
         return {k: rec[k] for k in fields if k in rec}
     except FileNotFoundError:
         return None
@@ -1581,7 +1594,7 @@ def quotes_history_status(directory):
            'cap_mb': q.get('cap_mb'), 'error': q.get('error'),
            # soccer-board-1125: demon / goblin revisions left out of the last run because the store is past 80% of its cap
            'alt_skipped': q.get('alt_skipped'),
-           'archive': {k: (q.get('archive') or {}).get(k) for k in ('rows', 'parts', 'pending', 'error', 'archived')}}
+           'archive': {k: (q.get('archive') or {}).get(k) for k in ('rows', 'parts', 'pending', 'error', 'archived', 'cold_h')}}
     samples = [s for s in q.get('samples') or [] if isinstance(s, list) and len(s) == 2]
     try:
         if len(samples) >= 2 and q.get('live_mb') is not None and q.get('cap_mb'):
