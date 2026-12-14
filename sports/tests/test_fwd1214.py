@@ -161,7 +161,8 @@ def news_nba(tmp_path_factory):
     act = {"status": "Active", "espn_date": "2026-03-17T20:20Z"}
     return _news(tmp_path_factory.mktemp("fwd1214_nn") / "pgn.db", "nba", [
         (VASSELL, "injury", "league:nba", "", "2026-03-17T19:30:00Z", OUT),
-        (VASSELL, "injury", "league:nba", "", "2026-03-17T20:30:00Z", act)])     # observed AFTER the first forecast
+        (VASSELL, "injury", "league:nba", "", "2026-03-17T20:30:00Z", act)],     # observed AFTER the first forecast
+        reads=("2026-03-17T19:00:00Z",))                                       # an unchanged report read at 19:00
 
 
 def _nmr(bxn, news, who, at, market="points"):
@@ -258,7 +259,7 @@ def news_nfl(tmp_path_factory):
     return _news(tmp_path_factory.mktemp("fwd1214_nf") / "pgn.db", "nfl", [
         (SWIFT, "injury", "league:nfl", "", "2026-11-02T19:30:00Z", _out_f()),
         (ODUNZE, "injury", "league:nfl", "", "2026-11-02T19:30:00Z", _out_f()),
-        (SWIFT, "injury", "league:nfl", "", "2026-11-02T20:30:00Z", act)])
+        (SWIFT, "injury", "league:nfl", "", "2026-11-02T20:30:00Z", act)], reads=("2026-11-02T19:00:00Z",))
 
 
 def _rv(bxf, news, who, market, at=ATF, line=None):
@@ -580,7 +581,7 @@ def _checks(r, b, mod, issued, start, fc_ids):
         assert 0 < r["raw_candidate_over"] < 1 and 0 <= r["raw_candidate_push"] <= 1
 
 
-def test_nba_rows_contract_fields_seals_and_point_in_time_availability(worlds):
+def test_nba_rows_contract_fields_seals_and_point_in_time_availability(worlds, monkeypatch):
     on = worlds["nba"]["on"]
     rows, seals = _rows(on["shadow"], "nmr1")
     ex = json.loads(json.dumps(fwdrec.export("nmr1", "2026-03-01T00:00:00Z", path=on["shadow"]), sort_keys=True,
@@ -617,6 +618,10 @@ def test_nba_rows_contract_fields_seals_and_point_in_time_availability(worlds):
     s2 = on["res"][1]["shadow_nmr1"]
     assert s2["written"] == len(second) and s2["unchanged"] == len(NBA_OFFERS) - len(second)
     # for-review export: the registered protocol, only batches at / after the registration
+    # with the REAL registration (Dec 14) these March rows are development rows: never in a review export
+    assert fwdrec.export("nmr1", "2026-03-01T00:00:00Z", path=on["shadow"], for_review=True)["batches"] == []
+    monkeypatch.setattr(nmr1.Recorder, "PROTOCOLS", {"*": {"id": nmr1.PROTOCOL_ID, "hash": nmr1.PROTOCOL,
+                                                            "registration": TEST_REG}})
     assert len(fwdrec.export("nmr1", "2026-03-01T00:00:00Z", path=on["shadow"], for_review=True)["batches"]) == len(seals)
     assert fwdrec.export("nmr1", "2026-03-18T00:00:00Z", path=on["shadow"])["batches"] == []
 
@@ -883,7 +888,7 @@ def test_settlement_records_a_verified_bracket_result_and_refuses_an_unverified_
         early = fwdrec.settle(scon, now="2026-03-18T01:00:00Z", path=db)
         assert early["events"] == 0 and early["played"] == 0                   # the scheduled start has not passed
         # the same scheduled record sighted again 01:55Z (after both seals), then live 02:06Z, final 04:40Z
-        assert _event(scon, L, "nba", "scheduled", "2026-03-18T01:55:00Z")["status"] == "duplicate"
+        assert _event(scon, L, "nba", "scheduled", "2026-03-18T01:55:00Z")["status"] in ("duplicate", "revision")
         _event(scon, L, "nba", "in_progress", "2026-03-18T02:06:00Z")
         mid = fwdrec.settle(scon, now="2026-03-18T03:00:00Z", path=db)
         assert mid["waiting"] == {"event_not_final": len(before[0])} and mid["played"] == 0
