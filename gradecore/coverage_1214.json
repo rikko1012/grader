@@ -1,0 +1,27 @@
+{
+  "series": "opportunity-1214-supplement-1",
+  "registered": "2026-12-14T16:33:12Z",
+  "parent": "cec2c266cae174bf7f5f1890b27a013936c75f292201000190ed7a899691b65b",
+  "entry": "Same pregame capture, clock, eligibility, controls, exact-revision, events, abstention and review rules as the parent. Supplemental models start at this registration or their actual launch time, whichever is later. Separate cohorts by sport, market, platform, period, control and challenger version. No automatic release.",
+  "nba8": {
+    "name": "n8r-1",
+    "control": "nba8-1 research forecast recorded by the native worker for the current run, never a published pick",
+    "purpose": "Replace stale playing-time exposure in the joint component model with nmr-1 pregame rotation, role, rest and teammate availability. Use nmr-1 component forecasts for points, rebounds and assists. Project steals, blocks and turnovers at the player's shrunk per-minute rate under updated minutes. Preserve shared minutes and the fitted correlation, dispersion and position calibration for combos. No independent chance sums.",
+    "markets": [
+      "pra",
+      "pr",
+      "pa",
+      "ra",
+      "steals",
+      "blocks",
+      "stocks",
+      "turnovers"
+    ],
+    "evaluation": "Paired absolute error against nba8-1 and the line, by stat and platform. Monitor raw decisive Brier, log loss, bias, 85% extremes, held reasons, pregame exposure, unresolved and voids. No calibrated chance, payout, grade or ROI claims."
+  },
+  "market": {
+    "name": "market-rivals-1",
+    "purpose": "Prospectively compare the independent model, a separate two-family book-only fair price, a convex combination, and a conditional residual model in the existing gradecore.paired_trials framework. Keep the original live estimate and line for comparison. No target-family prices, mixed settlement, stale quotes, unverified source clocks or double blending. Keep missing coverage visible.",
+    "evaluation": "Within immutable eligible cohorts use strictly earlier settled events that were available before the estimate. Check paired point errors where defined and conditional Brier, log loss and calibration, reporting market coverage and abstentions. An exact entry payout and actual settlement are required for ROI. Missing or unsigned price evidence remains unavailable."
+  }
+}
