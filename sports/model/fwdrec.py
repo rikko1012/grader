@@ -100,6 +100,26 @@ def _quote(o):
             "sides_offered": offered, "variant": variant, "promotional": promo, "_offer_flags": flags}
 
 
+def _offer_meta(scon, rid):
+    """The stored offer revision's number and first observation time. One primary-key read of the two columns (the
+    forward job's own guard already read the full bookkeeping row once; this never repeats that read); an archived
+    row falls back to store.row_meta."""
+    try:
+        r = scon.execute("SELECT revision, observed_at FROM records WHERE record_id = ?", (rid,)).fetchone()
+        if r is not None:
+            return {"revision": r[0], "observed_at": r[1]}
+    except Exception:                                   # noqa: BLE001 - fall back to the store's reader
+        pass
+    from .. import store
+    return store.row_meta(scon, rid) or {}
+
+
+def environment():
+    """'production' only on the deployed service (Render sets RENDER_SERVICE_ID); anything else is a non-production
+    row, flagged `non_production`, so a workstation or CI row can never be read as forward evidence."""
+    return "production" if os.environ.get("RENDER_SERVICE_ID") else "non_production"
+
+
 def _sha(obj):
     return hashlib.sha256(json.dumps(obj, sort_keys=True, default=float).encode("utf-8")).hexdigest()
 
@@ -435,7 +455,7 @@ class Recorder:
         for rid, o, urow, start, res, sm1_rid, fcx in todo:
             base = store.get(self.scon, sm1_rid) if sm1_rid else None
             base = base if base is not None else fcx
-            meta = store.row_meta(self.scon, rid) or {}
+            meta = _offer_meta(self.scon, rid)
             pending.append((rid, o, urow, start, res, base, meta))
         self._add("read_s", t)
         t = time.time()
@@ -476,7 +496,9 @@ class Recorder:
                # the registration's "eligible" list: exact quote, side availability, source revision, input cutoff,
                # lock, and the nonstandard / one-sided controls kept apart by flag
                "offer_record_id": rid, "input_cutoff": known, "lock": start, **_quote(o)}
-        row["flags"] = sorted(set(res.get("flags") or []) | set(row.pop("_offer_flags")))
+        row["environment"] = environment()             # the registration's non-production control
+        row["flags"] = sorted(set(res.get("flags") or []) | set(row.pop("_offer_flags"))
+                              | ({"non_production"} if row["environment"] != "production" else set()))
         detail = {"components": res.get("components"), "ds1": [urow["game_id"], urow["player_id"]], "stat": market}
         if res.get("ok") and res.get("point_only"):
             if self.SPORT != "nfl" or market != "rush_yds":
@@ -524,6 +546,7 @@ class Recorder:
             if last is not None and last[0] == content:
                 self.c["unchanged"] += 1
                 continue
+            row["first_observation"] = last is None      # "first pregame observation" per offer and model pair
             rows.append((rid, row, detail, content))
         if not rows:
             return 0

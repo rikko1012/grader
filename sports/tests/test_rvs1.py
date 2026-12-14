@@ -253,7 +253,9 @@ def test_artifact_is_frozen_and_tamper_refuses(tmp_path):
     # only the forward job's shadow hook imports rvs-1; no member-facing module does
     users = sorted(str(p.relative_to(ROOT / "sports")).replace("\\", "/") for p in (ROOT / "sports").rglob("*.py")
                    if "tests" not in p.parts and p.name != "rvs1.py" and "rvs1" in p.read_text(encoding="utf-8"))
-    assert users == ["model/forward.py", "model/fwd.py"]
+    # + fwdrec.py (fr-1: queues rvs-1 rows for settlement, read-only) and rvs2.py (reuses allocate / _glm / _game_line):
+    # both are shadow-only modules reached from the forward job alone
+    assert users == ["model/forward.py", "model/fwd.py", "model/fwdrec.py", "model/rvs2.py"]
 
 
 # ------------------------------------------------------------------------------------------ forward job (packaged ds-1)
