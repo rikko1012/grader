@@ -55,14 +55,16 @@ def _until(c):
 def _window(c, now, sent=False):
     """After repeated limits, share four sends per minute across all workers.
 
-    Recovery only. A single limit retains the original five second spacing.
+    Isolated archive workers start with this budget. Serving workers use
+    it only after repeated limits and space requests after a single limit.
     Recheck before sending, inside the same transaction as the dispatch. Holds
     remain authoritative even when this extra local budget is switched off.
     """
     if os.getenv("SCOUT_KALSHI_RECOVERY_1214", "1") != "1":
         return 0
     last, streak = c.execute("SELECT last_limit, streak FROM kalshi_gate WHERE id=1").fetchone()
-    if not (streak >= 2 and 0 < last and 0 <= now-last < 600):
+    archive = os.getenv("GITHUB_ACTIONS") == "true" and os.getenv("SCOUT_HISTORY_PACE_1214") == "1"
+    if not archive and not (streak >= 2 and 0 < last and 0 <= now-last < 600):
         return 0
     c.execute("CREATE TABLE IF NOT EXISTS kalshi_recent(at REAL PRIMARY KEY)")
     c.execute("DELETE FROM kalshi_recent WHERE at <= ?", (now - 60.,))

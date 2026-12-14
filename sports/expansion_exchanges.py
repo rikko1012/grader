@@ -298,7 +298,11 @@ def collect(sport, get, directory, catalogs, recent=None, *, report_budget=False
                 if venue == 'kalshi':
                     body = get(f'{KALSHI}/events', {'series_ticker': key, 'status': 'open',
                                                      'with_nested_markets': 'true', 'limit': 200})
-                    for ev in body.get('events') or []:
+                    if not isinstance(body, dict) or not isinstance(body.get("events"), list):
+                        raise ValueError("unexpected Kalshi answer")
+                    for ev in body["events"]:
+                        if not isinstance(ev, dict):
+                            raise ValueError("unexpected Kalshi event")
                         hit = (kalshi_soccer(ev, comp, matches, checked) if sport == 'soccer'
                                else kalshi_tennis(ev, comp, matches, checked))
                         if hit:
@@ -315,6 +319,10 @@ def collect(sport, get, directory, catalogs, recent=None, *, report_budget=False
                         raise ValueError('unexpected Polymarket answer')
                     found = poly_tennis(body, comp, matches, checked, now)
                 del body
+                if venue == 'kalshi':
+                    # A verified response proves access to this series only.
+                    # An empty result never refreshes or creates a quote.
+                    result.setdefault("verified_series", []).append(str(key))
                 result['requests'] += 1
                 state[f'{venue}:{key}'] = checked
             except StopIteration:

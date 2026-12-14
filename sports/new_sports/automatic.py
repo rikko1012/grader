@@ -131,7 +131,13 @@ def tick(root, *, now=None, collector=collect, archive_collector=None, entity_co
             if code in (403,429):
                 con.execute('INSERT OR REPLACE INTO source_holds VALUES(?,?)',(source(sport),now+delay))
             con.execute('DELETE FROM lease WHERE token=?',(token,));con.commit()
-            return {'status':'retry_scheduled','sport':sport,'kind':kind,'error':error,'retry_at':now+delay}
+            result={'status':'retry_scheduled','sport':sport,'kind':kind,'error':error,'retry_at':now+delay}
+            target = getattr(exc, 'failed_target', None)
+            if (sport == 'cbb' and kind == 'backfill' and error == 'SSLError'
+                    and isinstance(target, str) and (target == 'index'
+                         or (target.isascii() and target.isdigit() and len(target) <= 20))):
+                result.update(failed_date=str(day), failed_target=target)
+            return result
         else:
             complete=report['cycle_complete']
             if kind=='backfill' and complete:
