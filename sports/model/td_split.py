@@ -4,6 +4,7 @@ No suggested side, no units, no entry price and no production settlement.
 Only compact, dated counts. Each split is reconciled to the official game
 totals. Reusing a scoreline from a different game or period is forbidden.
 """
+
 from __future__ import annotations
 
 from collections import Counter, defaultdict
@@ -25,20 +26,24 @@ from .. import store
 
 REGISTERED = "2026-12-14T17:30:00Z"
 PROTOCOL = "4ebd3577776492189c222036b17607da00a90c250d96fd853ec572313791a26b"
-MODEL = op.version("ntd-split-1",__file__,stats.__file__)
+MODEL = op.version("ntd-split-1", __file__, stats.__file__)
 FOLDER = "td-research-1214"
 FILE = "td-study.db"
-ROLES = ("RB","FB","WR","TE","QB")
-PERIODS = ("full_game","first_half","q1")
-HORIZON = 120*86400
+ROLES = ("RB", "FB", "WR", "TE", "QB")
+PERIODS = ("full_game", "first_half", "q1")
+HORIZON = 120 * 86400
 FILE_CAP = 12 * 1024**2
 MAX_AGE = 900
 PATH = Path(__file__).resolve().parents[2] / "gradecore" / "NFL_TD_OPPORTUNITY_1214.json"
 
 
 def on():
-    return (os.getenv("SPORTS_NFL_TD_TRIAL","1")!="0" and op.on("nfl")
-            and PATH.is_file() and hashlib.sha256(PATH.read_bytes().replace(b"\r\n",b"\n")).hexdigest()==PROTOCOL)
+    return (
+        os.getenv("SPORTS_NFL_TD_TRIAL", "1") != "0"
+        and op.on("nfl")
+        and PATH.is_file()
+        and hashlib.sha256(PATH.read_bytes().replace(b"\r\n", b"\n")).hexdigest() == PROTOCOL
+    )
 
 
 def whole(x):
@@ -46,262 +51,347 @@ def whole(x):
 
 
 def shape(data):
-    values = tuple(data.get(k) for k in ("rush_att","rush_td","rec","rec_td"))
-    if not all(map(whole,values)) or values[1]>values[0] or values[3]>values[2]:
+    values = tuple(data.get(k) for k in ("rush_att", "rush_td", "rec", "rec_td"))
+    if not all(map(whole, values)) or values[1] > values[0] or values[3] > values[2]:
         return None
-    return tuple(map(int,values))
+    return tuple(map(int, values))
 
 
-def eligible(r,now):
-    if (not isinstance(r,list) or len(r) not in (15,16) or r[14]!=0 or r[7] not in ROLES
-        or r[8:10]!=["rush_rec_td","Anytime TD"] or r[10] not in PERIODS
-        or r[11]!=.5 or not op.number(r[1]) or not now+5<r[1]<now+8*86400
-        or (len(r)>15 and (not op.number(r[15]) or r[15]<=now+5)) or r[5]==r[6]
-        or not all(type(r[i]) is str and 1<=len(r[i])<=160 and r[i]!="None" for i in (0,2,3,4,5,6))
-        or not (r[12] is True or (op.number(r[12]) and r[12]>0))):
+def eligible(r, now):
+    if (
+        not isinstance(r, list)
+        or len(r) not in (15, 16)
+        or r[14] != 0
+        or r[7] not in ROLES
+        or r[8:10] != ["rush_rec_td", "Anytime TD"]
+        or r[10] not in PERIODS
+        or r[11] != 0.5
+        or not op.number(r[1])
+        or not now + 5 < r[1] < now + 8 * 86400
+        or (len(r) > 15 and (not op.number(r[15]) or r[15] <= now + 5))
+        or r[5] == r[6]
+        or not all(type(r[i]) is str and 1 <= len(r[i]) <= 160 and r[i] != "None" for i in (0, 2, 3, 4, 5, 6))
+        or not (r[12] is True or (op.number(r[12]) and r[12] > 0))
+    ):
         return False
-    return r[13] is None or r[13] is True or (op.number(r[13]) and r[13]>0)
+    return r[13] is None or r[13] is True or (op.number(r[13]) and r[13] > 0)
 
 
-def eligible_game(g,at):
-    return (g["league"]=="nfl" and g["completed"]==1 and g["box_source"]=="full"
-            and g["state"]=="post" and g["season_type"] in (2,3)
-            and g["home_id"] and g["away_id"] and g["home_id"]!=g["away_id"]
-            and g["home_abbr"] and g["away_abbr"] and g["home_abbr"]!=g["away_abbr"]
-            and op.ts(g["start"])<op.ts(g["ended_at"])<=op.ts(g["fetched_at"])<=at)
+def eligible_game(g, at):
+    return (
+        g["league"] == "nfl"
+        and g["completed"] == 1
+        and g["box_source"] == "full"
+        and g["state"] == "post"
+        and g["season_type"] in (2, 3)
+        and g["home_id"]
+        and g["away_id"]
+        and g["home_id"] != g["away_id"]
+        and g["home_abbr"]
+        and g["away_abbr"]
+        and g["home_abbr"] != g["away_abbr"]
+        and op.ts(g["start"]) < op.ts(g["ended_at"]) <= op.ts(g["fetched_at"]) <= at
+    )
 
 
-def extract(con,g,at):
+def extract(con, g, at):
     """No synthetic zero except the existing team-reconciled no-carry/no-catch path."""
-    if not eligible_game(g,at):
+    if not eligible_game(g, at):
         return None
-    eid=g["event_id"]
-    roster={}
-    boxes={}
-    teams={}
-    clubs={g["home_id"]:g["home_abbr"],g["away_id"]:g["away_abbr"]}
-    for r in con.execute("""SELECT athlete_id,team_id,opp_id,position,stats
-             FROM sports_game_players WHERE league='nfl' AND event_id=? AND played=1 LIMIT 201""",(eid,)):
-        pid=str(r["athlete_id"])
-        if (not pid.isdigit() or pid in roster or len(roster)>=200
-                or {r["team_id"],r["opp_id"]}!=set(clubs)):
+    eid = g["event_id"]
+    roster = {}
+    boxes = {}
+    teams = {}
+    clubs = {g["home_id"]: g["home_abbr"], g["away_id"]: g["away_abbr"]}
+    for r in con.execute(
+        """SELECT athlete_id,team_id,opp_id,position,stats
+             FROM sports_game_players WHERE league='nfl' AND event_id=? AND played=1 LIMIT 201""",
+        (eid,),
+    ):
+        pid = str(r["athlete_id"])
+        if (
+            not pid.isdigit()
+            or pid in roster
+            or len(roster) >= 200
+            or {r["team_id"], r["opp_id"]} != set(clubs)
+        ):
             return None
-        roster[pid]=r
-        facts=json.loads(r["stats"] or "{}")
-        if not isinstance(facts,dict):
+        roster[pid] = r
+        facts = json.loads(r["stats"] or "{}")
+        if not isinstance(facts, dict):
             return None
-        boxes[pid]=stats.box("nfl",facts)
-    for tid,opp,payload in con.execute(
-            "SELECT team_id,opp_id,stats FROM sports_game_teams WHERE league='nfl' AND event_id=?",(eid,)):
-        if {tid,opp}!=set(clubs) or tid in teams:
+        boxes[pid] = stats.box("nfl", facts)
+    for tid, opp, payload in con.execute(
+        "SELECT team_id,opp_id,stats FROM sports_game_teams WHERE league='nfl' AND event_id=?", (eid,)
+    ):
+        if {tid, opp} != set(clubs) or tid in teams:
             return None
-        teams[tid]={"stats":json.loads(payload or "{}"),"opp":opp}
-    if set(teams)!=set(clubs) or any(not isinstance(t["stats"],dict) for t in teams.values()):
+        teams[tid] = {"stats": json.loads(payload or "{}"), "opp": opp}
+    if set(teams) != set(clubs) or any(not isinstance(t["stats"], dict) for t in teams.values()):
         return None
-    stats.reconcile(boxes,roster,teams)
-    extra={}
-    if g["pbp_source"]=="full" and g["participants"]==1 and 0<(g["n_plays"] or 0)<=1800:
+    stats.reconcile(boxes, roster, teams)
+    extra = {}
+    if g["pbp_source"] == "full" and g["participants"] == 1 and 0 < (g["n_plays"] or 0) <= 1800:
         try:
-            p=games.plays(research._DB(con),"nfl",eid)
-            if stats.valid_plays(p,g["n_plays"]):
-                extra=stats.football(p,boxes)
-        except (zlib.error,ValueError,KeyError,TypeError,sqlite3.OperationalError):
+            p = games.plays(research._DB(con), "nfl", eid)
+            if stats.valid_plays(p, g["n_plays"]):
+                extra = stats.football(p, boxes)
+        except (zlib.error, ValueError, KeyError, TypeError, sqlite3.OperationalError):
             pass
-    rows=[]
-    for pid,r in roster.items():
+    rows = []
+    for pid, r in roster.items():
         if r["position"] not in ROLES:
             continue
-        data=boxes[pid]
-        full=shape(data)
+        data = boxes[pid]
+        full = shape(data)
         if full is None:
             continue
-        periods={"full_game":full}
+        periods = {"full_game": full}
         for k in PERIODS[1:]:
-            split=shape(extra.get(pid,{}).get(k,{}))
-            if split is not None and all(a<=b for a,b in zip(split,full)):
-                periods[k]=split
-        rows.append((pid,r["position"],clubs[r["team_id"]],clubs[r["opp_id"]],periods))
-    return {"game":eid,"start":g["start"],"known":g["fetched_at"],"players":rows,
-            "teams":sorted(clubs.values()),"ended":g["ended_at"]}
+            split = shape(extra.get(pid, {}).get(k, {}))
+            if split is not None and all(a <= b for a, b in zip(split, full)):
+                periods[k] = split
+        rows.append((pid, r["position"], clubs[r["team_id"]], clubs[r["opp_id"]], periods))
+    return {
+        "game": eid,
+        "start": g["start"],
+        "known": g["fetched_at"],
+        "players": rows,
+        "teams": sorted(clubs.values()),
+        "ended": g["ended_at"],
+    }
 
 
 def opportunity(samples, player, pos, period, opponent, at):
     """Shrink conversion separately, so a catch and a carry do not carry equal risk."""
-    peers=[0]*4
-    defense=[0]*4
-    events=set()
-    facing=set()
-    ours=[]
-    prior_n=0
+    peers = [0] * 4
+    defense = [0] * 4
+    events = set()
+    facing = set()
+    ours = []
+    prior_n = 0
     for game in samples:
-        if (not at-HORIZON < op.ts(game["start"]) < op.ts(game["ended"]) <= op.ts(game["known"]) <= at
-                or game["game"] in events):
+        if (
+            not at - HORIZON < op.ts(game["start"]) < op.ts(game["ended"]) <= op.ts(game["known"]) <= at
+            or game["game"] in events
+        ):
             raise ValueError("undated, future, or repeated history")
         events.add(game["game"])
-        for pid,p,club,opp,parts in game["players"]:
-            if p!=pos or period not in parts:
+        for pid, p, club, opp, parts in game["players"]:
+            if p != pos or period not in parts:
                 continue
-            row=parts[period]
-            if pid==player:
-                if len(ours)<20:
-                    ours.append((game["game"],game["start"],row))
+            row = parts[period]
+            if pid == player:
+                if len(ours) < 20:
+                    ours.append((game["game"], game["start"], row))
                 continue
-            prior_n+=1
-            for i,x in enumerate(row):
-                peers[i]+=x
-                if opp==opponent:
-                    defense[i]+=x
+            prior_n += 1
+            for i, x in enumerate(row):
+                peers[i] += x
+                if opp == opponent:
+                    defense[i] += x
                     facing.add(game["game"])
-    if len(ours)<3 or prior_n<12:
-        return {"missing":"limited_role_data","n":len(ours),"peers":prior_n}
+    if len(ours) < 3 or prior_n < 12:
+        return {"missing": "limited_role_data", "n": len(ours), "peers": prior_n}
     # Newest samples get more weight. Spread over games, including real zero-opportunity appearances.
-    weights=[2**(-n/4.) for n in range(len(ours))]
-    lam0=lam=0.
-    facts={}
-    for k,name in ((0,"rush"),(2,"rec")):
-        den=sum(s[k] for _,_,s in ours)
+    weights = [2 ** (-n / 4.0) for n in range(len(ours))]
+    lam0 = lam = 0.0
+    facts = {}
+    for k, name in ((0, "rush"), (2, "rec")):
+        den = sum(s[k] for _, _, s in ours)
         if not den:
             continue
-        if peers[k]<10:
-            return {"missing":"unverified_position_rate","component":name}
-        earned=sum(s[k+1] for _,_,s in ours)
-        use=sum(w*s[k] for w,(_,_,s) in zip(weights,ours))/sum(weights)
-        rate=(peers[k+1]+.5)/(peers[k]+1.)
-        converted=(earned+40*rate)/(den+40)
+        if peers[k] < 10:
+            return {"missing": "unverified_position_rate", "component": name}
+        earned = sum(s[k + 1] for _, _, s in ours)
+        use = sum(w * s[k] for w, (_, _, s) in zip(weights, ours)) / sum(weights)
+        rate = (peers[k + 1] + 0.5) / (peers[k] + 1.0)
+        converted = (earned + 40 * rate) / (den + 40)
         # Compare an opponent's position-specific TDs per touch with its outside-game
         # reference. Opponent shrinkage and the no-matchup estimate are both retained.
-        modifier=1.
-        if len(facing)>=4 and defense[k]>=10 and peers[k]-defense[k]>=25:
-            ref=(peers[k+1]-defense[k+1]+.5)/(peers[k]-defense[k]+1.)
-            modifier=((defense[k+1]+75*ref)/(defense[k]+75))/ref
-        lam0+=use*converted
-        lam+=use*converted*modifier
-        facts[name]={"opportunities":use,"conversion":converted,"opponent":modifier,"sample":den}
+        modifier = 1.0
+        if len(facing) >= 4 and defense[k] >= 10 and peers[k] - defense[k] >= 25:
+            ref = (peers[k + 1] - defense[k + 1] + 0.5) / (peers[k] - defense[k] + 1.0)
+            modifier = ((defense[k + 1] + 75 * ref) / (defense[k] + 75)) / ref
+        lam0 += use * converted
+        lam += use * converted * modifier
+        facts[name] = {"opportunities": use, "conversion": converted, "opponent": modifier, "sample": den}
     if not facts:
-        return {"missing":"no_observed_usage"}
-    return dict(mean=lam,unadjusted=lam0,over=-math.expm1(-lam),base_over=-math.expm1(-lam0),
-                history_over=sum(s[1]+s[3]>0 for _,_,s in ours)/len(ours),
-                n=len(ours),n_peer=prior_n,opponent_games=len(facing),components=facts,
-                evidence=op.digest([ours,peers,defense,sorted(events)]))
+        return {"missing": "no_observed_usage"}
+    return dict(
+        mean=lam,
+        unadjusted=lam0,
+        over=-math.expm1(-lam),
+        base_over=-math.expm1(-lam0),
+        history_over=sum(s[1] + s[3] > 0 for _, _, s in ours) / len(ours),
+        n=len(ours),
+        n_peer=prior_n,
+        opponent_games=len(facing),
+        components=facts,
+        evidence=op.digest([ours, peers, defense, sorted(events)]),
+    )
 
 
 def materialize(cache, source, now, end):
     """At most 12 new or corrected NFL finals per visit. Private working
     cache only. Never write in games.db or truncate an existing prediction."""
-    source.row_factory=sqlite3.Row
-    source.set_progress_handler(lambda:int(time.monotonic()>end),2500)
-    keys={}
-    for r in source.execute("""SELECT event_id,start,ended_at,fetched_at FROM sports_game_games
+    source.row_factory = sqlite3.Row
+    source.set_progress_handler(lambda: int(time.monotonic() > end), 2500)
+    keys = {}
+    for r in source.execute(
+        """SELECT event_id,start,ended_at,fetched_at FROM sports_game_games
         WHERE league='nfl' AND season_type IN (2,3) AND state='post' AND completed=1
         AND box_source='full' AND start>=? AND start<? ORDER BY start DESC LIMIT 500""",
-        (listed.iso(now-HORIZON),listed.iso(now))):
+        (listed.iso(now - HORIZON), listed.iso(now)),
+    ):
         try:
-            if now-HORIZON<op.ts(r["start"])<op.ts(r["ended_at"])<=op.ts(r["fetched_at"])<=now:
-                keys[r["event_id"]]=r["fetched_at"]
-        except (ValueError,TypeError,OverflowError):
+            if now - HORIZON + 3 < op.ts(r["start"]) < op.ts(r["ended_at"]) <= op.ts(r["fetched_at"]) <= now:
+                keys[r["event_id"]] = r["fetched_at"]
+        except (ValueError, TypeError, OverflowError):
             continue
-    known=dict(cache.execute("SELECT game,known FROM samples"))
-    more=[eid for eid,t in keys.items() if known.get(eid)!=t]
-    made=0
+    known = dict(cache.execute("SELECT game,known FROM samples"))
+    more = [eid for eid, t in keys.items() if known.get(eid) != t]
+    made = 0
     for eid in more[:12]:
-        if time.monotonic()>=end-.05:
+        if time.monotonic() >= end - 0.05:
             break
         try:
             with source:
                 source.execute("BEGIN")
-                g=source.execute("SELECT * FROM sports_game_games WHERE league='nfl' AND event_id=?",(eid,)).fetchone()
-                data=extract(source,g,now) if g and g["fetched_at"]==keys[eid] else None
-        except (ValueError,KeyError,TypeError,AttributeError,OverflowError):
-            data=None
+                g = source.execute(
+                    "SELECT * FROM sports_game_games WHERE league='nfl' AND event_id=?", (eid,)
+                ).fetchone()
+                data = extract(source, g, now) if g and g["fetched_at"] == keys[eid] else None
+        except (ValueError, KeyError, TypeError, AttributeError, OverflowError):
+            data = None
         with cache:
-            cache.execute("INSERT OR REPLACE INTO samples VALUES(?,?,?)",
-                    (eid,keys[eid],zlib.compress(op.encode(data),1)))
-        made+=1
-    return keys, len(more)-made
+            cache.execute(
+                "INSERT OR REPLACE INTO samples VALUES(?,?,?)",
+                (eid, keys[eid], zlib.compress(op.encode(data), 1)),
+            )
+        made += 1
+    return keys, len(more) - made
 
 
-def load_games(cache,keys):
-    out=[]
-    for eid,rev,raw in cache.execute("SELECT game,known,body FROM samples"):
-        if keys.get(eid)!=rev:
+def load_games(cache, keys):
+    out = []
+    for eid, rev, raw in cache.execute("SELECT game,known,body FROM samples"):
+        if keys.get(eid) != rev:
             continue
-        g=json.loads(zlib.decompress(raw))
-        if g and g["game"]==eid and g["known"]==rev:
+        g = json.loads(zlib.decompress(raw))
+        if g and g["game"] == eid and g["known"] == rev:
             out.append(g)
-    return sorted(out,key=lambda g:(op.ts(g["start"]),g["game"]),reverse=True)
+    return sorted(out, key=lambda g: (op.ts(g["start"]), g["game"]), reverse=True)
 
-def _read(p,limit):
-    if not p.is_file() or p.stat().st_size>limit:
+
+def _read(p, limit):
+    if not p.is_file() or p.stat().st_size > limit:
         return {}
     return json.loads(p.read_bytes())
 
 
-def slate(root,at):
-    doc=_read(listed._path(root,"nfl","underdog"), listed.MAX_BYTES)
-    research_doc=_read(root/"listed-nfl-stats.json",research.WIRE_LIMIT)
-    if (doc.get("league")!="nfl" or doc.get("v")!=1 or doc.get("book")!="underdog"
-            or not op.number(doc.get("at")) or not 0<=at-doc["at"]<MAX_AGE
-            or research_doc.get("league")!="nfl" or research_doc.get("v")!=1
-            or not op.number(research_doc.get("at")) or not 0<=at-research_doc["at"]<research.CACHE_AGE):
+def slate(root, at):
+    doc = _read(listed._path(root, "nfl", "underdog"), listed.MAX_BYTES)
+    research_doc = _read(root / "listed-nfl-stats.json", research.WIRE_LIMIT)
+    if (
+        doc.get("league") != "nfl"
+        or doc.get("v") != 1
+        or doc.get("book") != "underdog"
+        or not op.number(doc.get("at"))
+        or not 0 <= at - doc["at"] < MAX_AGE
+        or research_doc.get("league") != "nfl"
+        or research_doc.get("v") != 1
+        or not op.number(research_doc.get("at"))
+        or not 0 <= at - research_doc["at"] < research.CACHE_AGE
+    ):
         return []
-    requests=[]
+    requests = []
     for r in doc["rows"]:
-        if not eligible(r,at):
+        if not eligible(r, at):
             continue
-        history=research_doc["series"].get(research.binding("nfl",r))
-        if not history or not str(history[0]).isdigit() or not history[-1] or not op.number(history[-1].get("projection")):
+        history = research_doc["series"].get(research.binding("nfl", r))
+        if (
+            not history
+            or not str(history[0]).isdigit()
+            or not history[-1]
+            or not op.number(history[-1].get("projection"))
+        ):
             continue
-        requests.append((r,str(history[0]),history[-1],doc["at"],research_doc["at"]))
+        requests.append((r, str(history[0]), history[-1], doc["at"], research_doc["at"]))
     return requests
 
 
-def current(scon,at):
+def current(scon, at):
     # Do not import the heavier production forecasting stack inside the publisher.
-    cut=listed.iso(int(at))
-    names={}
-    for r in store._latest_rows(scon,"team","league = ?",["nfl"],cut,1000):
-        t=store._rec(r)
-        names[t.team_id]=t.abbr
-    clubs=defaultdict(set)
-    for r in store._latest_rows(scon,"membership","player_id LIKE ?",["nfl:%"],cut,20000,stream=True):
-        m=store._rec(r)
-        if m.source=="espn" and m.valid_to is None and op.ts(m.valid_from)<=at:
+    cut = listed.iso(int(at))
+    names = {}
+    for r in store._latest_rows(scon, "team", "league = ?", ["nfl"], cut, 1000):
+        t = store._rec(r)
+        names[t.team_id] = t.abbr
+    clubs = defaultdict(set)
+    for r in store._latest_rows(scon, "membership", "player_id LIKE ?", ["nfl:%"], cut, 20000, stream=True):
+        m = store._rec(r)
+        if m.source == "espn" and m.valid_to is None and op.ts(m.valid_from) <= at:
             clubs[m.player_id].add(m.team_id)
-    membership={p:names.get(next(iter(c))) for p,c in clubs.items() if len(c)==1}
-    events=defaultdict(set)
-    for rid,e in store.events(scon,"nfl",as_of=cut):
-        if (e.status!="scheduled" or not e.event_id.startswith("nfl:espn:") or not e.event_id.rsplit(":",1)[-1].isdigit()
-                or not e.start_utc or not at+5<op.ts(e.start_utc)<at+8*86400):
+    membership = {p: names.get(next(iter(c))) for p, c in clubs.items() if len(c) == 1}
+    events = defaultdict(set)
+    for rid, e in store.events(scon, "nfl", as_of=cut):
+        if (
+            e.status != "scheduled"
+            or not e.event_id.startswith("nfl:espn:")
+            or not e.event_id.rsplit(":", 1)[-1].isdigit()
+            or not e.start_utc
+            or not at + 5 < op.ts(e.start_utc) < at + 8 * 86400
+        ):
             continue
-        a,b=names.get(e.home_team_id),names.get(e.away_team_id)
-        if not a or not b or a==b:
+        a, b = names.get(e.home_team_id), names.get(e.away_team_id)
+        if not a or not b or a == b:
             continue
-        meta=store.row_meta(scon,rid)
-        if not meta or not 0<=at-op.ts(meta.get("last_seen_at") or meta["observed_at"])<24*3600:
+        meta = store.row_meta(scon, rid)
+        if not meta or not 0 <= at - op.ts(meta.get("last_seen_at") or meta["observed_at"]) < 24 * 3600:
             continue
-        events[op.ts(e.start_utc),frozenset((a,b))].add(e.event_id)
-    return membership,events
+        events[op.ts(e.start_utc), frozenset((a, b))].add(e.event_id)
+    return membership, events
 
 
 def quote(request, membership, events):
-    r,pid,control,seen,check=request
-    team,opp=map(lambda a:research.team("nfl",a),r[5:7])
-    if membership.get("nfl:player:espn:"+pid)!=team or not team or not opp or team==opp:
+    r, pid, control, seen, check = request
+    team, opp = map(lambda a: research.team("nfl", a), r[5:7])
+    if membership.get("nfl:player:espn:" + pid) != team or not team or not opp or team == opp:
         return
-    candidates=events.get((r[1],frozenset((team,opp))),())
-    if len(candidates)!=1:
+    candidates = events.get((r[1], frozenset((team, opp))), ())
+    if len(candidates) != 1:
         return
-    eid=next(iter(candidates))
-    lock=min(r[1],r[15]) if len(r)==16 else r[1]
-    prices=dict(over=r[12] if op.number(r[12]) else None,under=r[13] if op.number(r[13]) else None)
-    return dict(sport="nfl",platform="underdog",stat="rush_rec_td",period=r[10],offer=r[0],
-                event=eid,source_event=r[2],source_player=r[3],player=pid,role=r[7],team=team,opponent=opp,
-                line=r[11],start=op.iso(r[1]),native_lock=op.iso(lock),sides=["over","under"] if r[13] else ["over"],
-                prices=prices,revision=op.digest(r),control=control,seen=op.iso(seen),history_at=op.iso(check))
+    eid = next(iter(candidates))
+    lock = min(r[1], r[15]) if len(r) == 16 else r[1]
+    prices = dict(over=r[12] if op.number(r[12]) else None, under=r[13] if op.number(r[13]) else None)
+    return dict(
+        sport="nfl",
+        platform="underdog",
+        stat="rush_rec_td",
+        period=r[10],
+        offer=r[0],
+        event=eid,
+        source_event=r[2],
+        source_player=r[3],
+        player=pid,
+        role=r[7],
+        team=team,
+        opponent=opp,
+        line=r[11],
+        start=op.iso(r[1]),
+        native_lock=op.iso(lock),
+        sides=["over", "under"] if r[13] else ["over"],
+        prices=prices,
+        revision=op.digest(r),
+        control=control,
+        seen=op.iso(seen),
+        history_at=op.iso(check),
+    )
 
 
 def schema(cache):
-    cache.execute(f"PRAGMA max_page_count={FILE_CAP//cache.execute('PRAGMA page_size').fetchone()[0]}")
+    cache.execute(f"PRAGMA max_page_count={FILE_CAP // cache.execute('PRAGMA page_size').fetchone()[0]}")
     cache.executescript("""
     CREATE TABLE IF NOT EXISTS samples(game TEXT PRIMARY KEY,known TEXT,body BLOB) WITHOUT ROWID;
     CREATE TABLE IF NOT EXISTS td(
@@ -311,137 +401,179 @@ def schema(cache):
     CREATE INDEX IF NOT EXISTS td_result ON outcomes(k,seq);
     CREATE TABLE IF NOT EXISTS checked(event TEXT PRIMARY KEY,at REAL) WITHOUT ROWID;
     """)
-    for table in ("td","outcomes"):
-        for action in ("UPDATE","DELETE"):
+    for table in ("td", "outcomes"):
+        for action in ("UPDATE", "DELETE"):
             cache.execute(f"""CREATE TRIGGER IF NOT EXISTS immutable_{table}_{action}
                 BEFORE {action} ON {table} BEGIN SELECT RAISE(ABORT,'immutable'); END""")
 
 
 def key(q):
     # A book changing its own ID cannot turn one offer into another independent observation.
-    return op.digest([MODEL, q["event"],q["player"],q["stat"],q["period"],q["platform"],q["line"]])
+    return op.digest([MODEL, q["event"], q["player"], q["stat"], q["period"], q["platform"], q["line"]])
 
 
-def freeze(cache,q,samples,clock):
-    k=key(q)
-    if cache.execute("SELECT 1 FROM td WHERE k=?",(k,)).fetchone():
+def freeze(cache, q, samples, clock):
+    k = key(q)
+    if cache.execute("SELECT 1 FROM td WHERE k=?", (k,)).fetchone():
         return "duplicate"
-    made=clock()
-    stop=min(op.ts(q["native_lock"]),op.ts(q["start"]),op.ts(q["seen"])+MAX_AGE)
-    if not max(op.ts(REGISTERED),op.ts(q["seen"]),op.ts(q["history_at"]))<=made<stop-3:
+    made = clock()
+    stop = min(op.ts(q["native_lock"]), op.ts(q["start"]), op.ts(q["seen"]) + MAX_AGE)
+    if not max(op.ts(REGISTERED), op.ts(q["seen"]), op.ts(q["history_at"])) <= made < stop - 3:
         return "stale"
-    result=opportunity(samples,q["player"],q["role"],q["period"],q["opponent"],made)
+    result = opportunity(samples, q["player"], q["role"], q["period"], q["opponent"], made)
     if result.get("missing"):
         return result["missing"]
-    sealed=clock()
-    if not made<=sealed<stop-2:
+    sealed = clock()
+    if not made <= sealed < stop - 2:
         return "late"
-    data={"version":MODEL,"protocol":PROTOCOL,"quote":q,"forecast":result,
-          "issued":op.iso(made),"sealed":op.iso(sealed),"production":bool(os.environ.get("RENDER_SERVICE_ID"))}
+    data = {
+        "version": MODEL,
+        "protocol": PROTOCOL,
+        "quote": q,
+        "forecast": result,
+        "issued": op.iso(made),
+        "sealed": op.iso(sealed),
+        "production": bool(os.environ.get("RENDER_SERVICE_ID")),
+    }
     with cache:
-        cache.execute("INSERT INTO td VALUES(?,?,?,?,?,?)",
-                      (k,q["event"],op.ts(q["start"]),sealed,zlib.compress(op.encode(data)),op.digest(data)))
-        if clock()>=stop:
+        cache.execute(
+            "INSERT INTO td VALUES(?,?,?,?,?,?)",
+            (k, q["event"], op.ts(q["start"]), sealed, zlib.compress(op.encode(data)), op.digest(data)),
+        )
+        if clock() >= stop:
             raise TimeoutError("td observation crossed lock")
     return "saved"
 
 
-def decode(blob,receipt,k):
-    d=json.loads(zlib.decompress(blob))
-    q=d["quote"]
-    if (receipt!=op.digest(d) or d["protocol"]!=PROTOCOL or op.ts(d["issued"])<op.ts(REGISTERED)
-            or op.ts(q["seen"])>op.ts(d["issued"]) or op.ts(q["history_at"])>op.ts(d["issued"])
-            or not op.ts(d["issued"])<=op.ts(d["sealed"])<min(op.ts(q["native_lock"]),op.ts(q["start"]),op.ts(q["seen"])+MAX_AGE)
-            or op.digest([d["version"],q["event"],q["player"],q["stat"],q["period"],q["platform"],q["line"]])!=k):
+def decode(blob, receipt, k):
+    d = json.loads(zlib.decompress(blob))
+    q = d["quote"]
+    if (
+        receipt != op.digest(d)
+        or d["protocol"] != PROTOCOL
+        or op.ts(d["issued"]) < op.ts(REGISTERED)
+        or op.ts(q["seen"]) > op.ts(d["issued"])
+        or op.ts(q["history_at"]) > op.ts(d["issued"])
+        or not op.ts(d["issued"])
+        <= op.ts(d["sealed"])
+        < min(op.ts(q["native_lock"]), op.ts(q["start"]), op.ts(q["seen"]) + MAX_AGE)
+        or op.digest([d["version"], q["event"], q["player"], q["stat"], q["period"], q["platform"], q["line"]])
+        != k
+    ):
         raise ValueError("invalid touchdown receipt")
     return d
 
 
-def result(d,game,facts):
+def result(d, game, facts):
     from .fwdrec import _timing
-    q=d["quote"]
-    if not game or q["event"]!="nfl:espn:"+game["game"] or facts["status"]!="final":
+
+    q = d["quote"]
+    if not game or q["event"] != "nfl:espn:" + game["game"] or facts["status"] != "final":
         return
-    if (not facts["start_utc"] or op.ts(facts["start_utc"])!=op.ts(q["start"])
-            or op.ts(game["start"])!=op.ts(q["start"]) or game["teams"]!=sorted((q["team"],q["opponent"]))):
-        return {"state":"pending","reason":"fixture_changed"}
-    rows=[x for x in game["players"] if x[:4] and tuple(x[:4])==(q["player"],q["role"],q["team"],q["opponent"])]
-    if len(rows)!=1 or q["period"] not in rows[0][4]:
-        return {"state":"pending","reason":"no_confirmed_appearance_or_split"}
-    touch=rows[0][4][q["period"]]
-    amount=touch[1]+touch[3]
-    proof,unresolved,why=_timing(facts,d["issued"],d["sealed"])
-    return dict(state="diagnostic" if unresolved else "observed",actual=amount,over=amount>q["line"],
-                known=game["known"],start_proof=proof,unresolved=why,components=touch,
-                event=q["event"],player=q["player"],period=q["period"])
+    if (
+        not facts["start_utc"]
+        or op.ts(facts["start_utc"]) != op.ts(q["start"])
+        or op.ts(game["start"]) != op.ts(q["start"])
+        or game["teams"] != sorted((q["team"], q["opponent"]))
+    ):
+        return {"state": "pending", "reason": "fixture_changed"}
+    rows = [x for x in game["players"] if tuple(x[:4]) == (q["player"], q["role"], q["team"], q["opponent"])]
+    if len(rows) != 1 or q["period"] not in rows[0][4]:
+        return {"state": "pending", "reason": "no_confirmed_appearance_or_split"}
+    touch = rows[0][4][q["period"]]
+    amount = touch[1] + touch[3]
+    proof, unresolved, why = _timing(facts, d["issued"], d["sealed"])
+    return dict(
+        state="diagnostic" if unresolved else "observed",
+        actual=amount,
+        over=amount > q["line"],
+        known=game["known"],
+        start_proof=proof,
+        unresolved=why,
+        components=touch,
+        event=q["event"],
+        player=q["player"],
+        period=q["period"],
+    )
 
 
-def review(cache,scon,by_game,at,deadline):
+def review(cache, scon, by_game, at, deadline):
     from .fwdrec import _event_facts
-    changed=0
-    due=list(cache.execute("""SELECT t.event FROM td t LEFT JOIN checked c ON t.event=c.event
+
+    changed = 0
+    due = list(
+        cache.execute(
+            """SELECT t.event FROM td t LEFT JOIN checked c ON t.event=c.event
          WHERE t.started<? AND coalesce(c.at,0)<? GROUP BY t.event
-         ORDER BY coalesce(c.at,0),t.started LIMIT 3""",(at-1800,at-7200)))
-    for eid, in due:
-        if time.monotonic()>=deadline:
+         ORDER BY coalesce(c.at,0),t.started LIMIT 3""",
+            (at - 1800, at - 7200),
+        )
+    )
+    for (eid,) in due:
+        if time.monotonic() >= deadline:
             break
-        game=by_game.get(eid.rsplit(":",1)[-1])
+        game = by_game.get(eid.rsplit(":", 1)[-1])
         if not game:
             # A postponement or an absent final cannot block the rest of the queue.
             with cache:
-                cache.execute("INSERT OR REPLACE INTO checked VALUES(?,?)",(eid,at))
+                cache.execute("INSERT OR REPLACE INTO checked VALUES(?,?)", (eid, at))
             continue
-        facts=_event_facts(scon,eid)
+        facts = _event_facts(scon, eid)
         with cache:
-            for k,raw,dg in cache.execute("SELECT k,body,checksum FROM td WHERE event=?",(eid,)):
-                d=decode(raw,dg,k)
-                value=result(d,game,facts)
+            for k, raw, dg in cache.execute("SELECT k,body,checksum FROM td WHERE event=?", (eid,)):
+                d = decode(raw, dg, k)
+                value = result(d, game, facts)
                 if value is None:
                     continue
-                last=cache.execute("SELECT revision FROM outcomes WHERE k=? ORDER BY seq DESC LIMIT 1",(k,)).fetchone()
-                revision=op.digest({a:v for a,v in value.items() if a!="known"})
-                if last and last[0]==revision:
+                last = cache.execute(
+                    "SELECT revision FROM outcomes WHERE k=? ORDER BY seq DESC LIMIT 1", (k,)
+                ).fetchone()
+                revision = op.digest({a: v for a, v in value.items() if a != "known"})
+                if last and last[0] == revision:
                     continue
-                cache.execute("INSERT INTO outcomes(k,logged,revision,result) VALUES(?,?,?,?)",
-                              (k,time.time(),revision,op.encode(value)))
-                changed+=1
-            cache.execute("INSERT OR REPLACE INTO checked VALUES(?,?)",(eid,at))
+                cache.execute(
+                    "INSERT INTO outcomes(k,logged,revision,result) VALUES(?,?,?,?)",
+                    (k, time.time(), revision, op.encode(value)),
+                )
+                changed += 1
+            cache.execute("INSERT OR REPLACE INTO checked VALUES(?,?)", (eid, at))
     return changed
 
 
 def run(root, *, seconds=1.6):
     if not on():
-        return {"status":"off"}
-    root=Path(root)
-    now=time.time()
-    deadline=time.monotonic()+min(2.,seconds)
-    path=root/FOLDER/FILE
-    slate_rows=slate(root,now)
+        return {"status": "off"}
+    root = Path(root)
+    now = time.time()
+    deadline = time.monotonic() + min(2.0, seconds)
+    path = root / FOLDER / FILE
+    slate_rows = slate(root, now)
     if not slate_rows and not path.exists():
         return {}
-    if (shutil.disk_usage(root).free<1024**3 or (path.exists() and path.stat().st_size>=FILE_CAP*.91)):
-        return {"status":"reserve"}
-    path.parent.mkdir(parents=True,exist_ok=True)
-    counts=Counter()
-    with closing(sqlite3.connect(path,timeout=.04)) as db:
+    if shutil.disk_usage(root).free < 1024**3 or (path.exists() and path.stat().st_size >= FILE_CAP * 0.91):
+        return {"status": "reserve"}
+    path.parent.mkdir(parents=True, exist_ok=True)
+    counts = Counter()
+    with closing(sqlite3.connect(path, timeout=0.04)) as db:
         schema(db)
-        with closing(sqlite3.connect((root.parent/"games.db").resolve().as_uri()+"?mode=ro",
-                                     uri=True,timeout=.05)) as source:
-            keys,left=materialize(db,source,now,deadline-.35)
-        games_now=load_games(db,keys)
-        out={"pending_games":left,"finals":len(games_now)}
-        if time.monotonic()>=deadline-.15:
-            return dict(out,status="loading")
-        with closing(store.connect(root.parent/"canonical.db",read_only=True)) as scon:
+        with closing(
+            sqlite3.connect((root.parent / "games.db").resolve().as_uri() + "?mode=ro", uri=True, timeout=0.05)
+        ) as source:
+            keys, left = materialize(db, source, now, deadline - 0.35)
+        games_now = load_games(db, keys)
+        out = {"pending_games": left, "finals": len(games_now)}
+        if time.monotonic() >= deadline - 0.15:
+            return dict(out, status="loading")
+        with closing(store.connect(root.parent / "canonical.db", read_only=True)) as scon:
             scon.execute("PRAGMA busy_timeout=50")
-            scon.set_progress_handler(lambda:int(time.monotonic()>deadline),2000)
-            counts["outcomes"]=review(db,scon,{g["game"]:g for g in games_now},now,deadline)
-            if not left and slate_rows and time.monotonic()<deadline-.1:
-                teams,events=current(scon,now)
-                for i,rec in enumerate(slate_rows):
-                    if time.monotonic()>=deadline-.02:
-                        counts["deferred"]=len(slate_rows)-i
+            scon.set_progress_handler(lambda: int(time.monotonic() > deadline), 2000)
+            counts["outcomes"] = review(db, scon, {g["game"]: g for g in games_now}, now, deadline)
+            if not left and slate_rows and time.monotonic() < deadline - 0.1:
+                teams, events = current(scon, now)
+                for i, rec in enumerate(slate_rows):
+                    if time.monotonic() >= deadline - 0.02:
+                        counts["deferred"] = len(slate_rows) - i
                         break
-                    q=quote(rec,teams,events)
-                    counts["unresolved_identity" if not q else freeze(db,q,games_now,time.time)]+=1
-        return dict(out,status="ok",counts=dict(counts),offers=len(slate_rows))
+                    q = quote(rec, teams, events)
+                    counts["unresolved_identity" if not q else freeze(db, q, games_now, time.time)] += 1
+        return dict(out, status="ok", counts=dict(counts), offers=len(slate_rows))

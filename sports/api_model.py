@@ -117,6 +117,9 @@ def admin_model(req):
         from .new_sports import period_evidence
         return period_evidence.admin(req, config.DATA_DIR)
     if rest == "workload-evidence":
+        if (req.query or {}).get("sport") == "nfl" and (req.query or {}).get("basis") == "touchdowns":
+            from .model import td_report
+            return td_report.admin(req,config.DATA_DIR)
         from forecast_feedback import workload_evidence
         return workload_evidence.sports(req, config.DATA_DIR)
     if rest == "opportunity-evidence":
