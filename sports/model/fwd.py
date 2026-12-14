@@ -669,7 +669,7 @@ def _summary(out):
             "rvs1_shadow": (out["leagues"].get("nfl") or {}).get("shadow_rvs1"),
             # Aggregate worker counters only. No lineup, member or wager data.
             "forward_trials": {lg:{key: val for key,val in run.items() if key in {
-                "shadow_nmr1","shadow_rvs2","shadow_n8r1","shadow_nop1","rivals_unavailable"}}
+                "shadow_nmr1","shadow_rvs2","shadow_n8r1","shadow_nop1","rivals_unavailable","volume_prices"}}
                 for lg,run in out["leagues"].items()},
             "trial_settlement": {k:out[k] for k in ("fwd_settle","nop1_settle") if k in out}}
 

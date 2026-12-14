@@ -408,6 +408,12 @@ class Recorder:
             t0 = time.time()
             try:
                 self.con = db(self.PREFIX, path)
+                if self.PREFIX in ("n8r1", "nop1"):
+                    try:
+                        from gradecore import volume_prices
+                        self.rivals = volume_prices.begin(self)
+                    except Exception as exc:
+                        self.c["volume_prices_error"] = type(exc).__name__
                 if self.PREFIX in ("nmr1","rvs2") and environment()=="production":
                     try:
                         from forecast_feedback import line_worker

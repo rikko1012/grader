@@ -471,6 +471,14 @@ def _mi_memo(memo, pmf, lo, mean, per_c):
     return None if hit is None else (hit[0].copy(), hit[1])
 
 
+def _scoped_prices(view):
+    from contextlib import nullcontext
+    if view is not None:
+        from gradecore import volume_prices
+        return volume_prices.current(view)
+    return nullcontext()
+
+
 def _extra_nfl(league, markets, out):
     if league == "nfl":
         try:
@@ -489,7 +497,8 @@ def _finish_extra(scon, hcon, forecast_at, extra, out, log):
         from . import nop1
         rows, ids, skipped = extra["maps"]
         events = extra["events"]
-        report = nop1.record(scon, hcon, forecast_at, extra["offers"], list(rows.values()), ids, events, log=log)
+        with _scoped_prices(extra.get("price_view")):
+            report = nop1.record(scon, hcon, forecast_at, extra["offers"], list(rows.values()), ids, events, log=log)
         if report is not None:
             out["shadow_nop1"] = dict(report, unmapped_pairs=len(skipped), limit=extra["limit"])
     except Exception as exc:
@@ -518,6 +527,16 @@ def forecast_league(scon, hcon, league, forecast_at=None, log=print):
            "skipped": {}, "written": {}, "unchanged": {}, "no_forecast": {}}
     extra = _extra_nfl(league, art["markets"], out)
     up, idmap, skipped = upcoming_rows(scon, hcon, league, forecast_at, window=window, research=extra)
+    price_view = None
+    try:
+        from gradecore import volume_prices
+        price_view = volume_prices.collect(window, forecast_at)
+        if price_view:
+            out["volume_prices"] = dict(targets=len(price_view.targets), markets=len(price_view.sources))
+        if extra is not None:
+            extra["price_view"] = price_view
+    except Exception as exc:
+        out["volume_prices"] = {"error": type(exc).__name__}
     step("slate")
     out["upcoming_rows"] = len(up)
     for why in skipped.values():
@@ -756,7 +775,8 @@ def forecast_league(scon, hcon, league, forecast_at=None, log=print):
             if rec7 is not None and (rechecked or out["shadow_nba8"].get("written", 0)):
                 try:
                     from . import n8r1
-                    joint_report = n8r1.run(rec7, up, rechecked=rechecked)
+                    with _scoped_prices(price_view):
+                        joint_report = n8r1.run(rec7, up, rechecked=rechecked)
                     if joint_report:
                         out["shadow_n8r1"] = joint_report
                 except Exception as exc:

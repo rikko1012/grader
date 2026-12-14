@@ -559,6 +559,8 @@ class Recorder(fwdrec.Recorder):
                 self.c["unchanged"] += 1
                 continue
             row["first_observation"] = last is None
+            if last is None and getattr(self, "rivals", None) is not None:
+                self.rivals.attach(row, o, res.get("line_at"))
             rows.append((rid, row, detail, content))
         if not rows:
             return 0

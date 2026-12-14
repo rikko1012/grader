@@ -1239,6 +1239,7 @@ Still open (not fixed live or in fix_v2):
 | n8r-1 | NBA eight extra markets, revised rotation and player workload | SPORTS_SHADOW_N8R1 | Private comparison with nba8-1 only |
 | nop-1 | NFL seven opportunity markets, independent line benchmark | SPORTS_SHADOW_NOP1 | Private forecast and settlement tables only |
 | market-rivals-1 | NBA and NFL exact price, hybrid, calibrated and residual probabilities | SPORTS_MARKET_RIVALS | Private, first pregame observation only |
+| volume-prices-1 | Additional 8 NBA and 7 NFL markets with exact price evidence | SPORTS_VOLUME_PRICES | Private, native first observation only. NFL projections with a team price stay out of independent blends. |
 
 See `sports/research/REGISTER.md`, amendment A19. New captures include the
 protocol identity and model versions. No changes to display, stakes or letter cutoffs.
