@@ -98,6 +98,7 @@ def batch(sport,day,root,max_details=4,client=None):
         top=eligible[:min(2,details-1)]
         ordered=top+[k for k in ordered if k not in top]
     tournament=None
+    late_detail=False
     fetched=0;errors=[];pending=sorted(unresolved)
     for mid in ordered[:details]:
         try:
@@ -136,6 +137,13 @@ def batch(sport,day,root,max_details=4,client=None):
         if sport=='cod' and not tournament:
             tournament=(event.get('context') or {}).get('tournament_id')
         detail={'event':event,'players':players}
+        if (sport=='cod' and event.get('status')=='scheduled'
+                and datetime.fromisoformat(event['start'])<=datetime.fromisoformat(seen)):
+            from .cod_delayed import evidence
+            check = evidence(raw, mid, seen)
+            if check:
+                detail['unplayed'] = check
+                late_detail = True
         if sport=='valorant':
             from .vlr_priority import related
             detail['related']=related(raw,mid)
@@ -150,7 +158,8 @@ def batch(sport,day,root,max_details=4,client=None):
         except (ValueError,KeyError,TypeError):
             errors.append({'event':str(tournament),'reason':'series_index_invalid'})
     return {'sport':sport,'events':len(todo),'fetched':fetched,'errors':errors,'pending_teams':pending,
-            'checked_at':datetime.now(timezone.utc).isoformat(),'cycle_complete':len(eligible)<=details}
+            'checked_at':datetime.now(timezone.utc).isoformat(),'cycle_complete':len(eligible)<=details,
+            **({'needs_calendar_followup': True} if late_detail else {})}
 
 
 def load(directory,now):
