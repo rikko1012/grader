@@ -1,4 +1,4 @@
-"""Short-lived read-through for repeated NHL cards on a busy, unchanged history file.
+"""Short-lived read-through for repeated NHL and college football cards on a busy, unchanged history file.
 
 Keep only source rows. Re-run correction ranking, import-time, pre-game, player,
 opponent and market checks on every pass. Unrelated to the forecast, payout,
@@ -20,6 +20,7 @@ FILE_LIMIT = 2400 * 1024
 MAX_PLAYER_BYTES = 192 * 1024
 MAX_REVISIONS = 256
 MAX_PLAYERS = 128
+CFB_PLAYERS = 256
 MAX_SECONDS = 900
 
 
@@ -47,9 +48,10 @@ def _encode(x):
     return json.dumps(x, separators=(",", ":"), allow_nan=False).encode("ascii")
 
 
-def start(path):
-    if (path.name != "history.db" or os.environ.get("SPORTS_NHL_WINDOW_REUSE", "1") != "1"
-            or path.parent.name != "nhl" and not (path.parent.name=="splits" and path.parent.parent.name=="nhl")):
+def start(path, *, sport="nhl"):
+    if (sport not in ("nhl", "cfb") or path.name != "history.db"
+            or os.environ.get("SPORTS_" + sport.upper() + "_WINDOW_REUSE", "1") != "1"
+            or path.parent.name != sport and not (path.parent.name=="splits" and path.parent.parent.name==sport)):
         return None
     try:
         return _stamp(path)
@@ -75,7 +77,11 @@ class Window:
         self.source = path
         self.stamp = stamp
         self.con = con
-        self.path = path.with_name(".nhl-card-sources-v1.bin")
+        self.sport = path.parent.parent.name if path.parent.name == "splits" else path.parent.name
+        if self.sport not in ("nhl","cfb"):
+            raise ValueError("unsupported history directory")
+        self.limit = CFB_PLAYERS if self.sport=="cfb" else MAX_PLAYERS
+        self.path = path.with_name("." + self.sport + "-card-sources-v1.bin")
         self.players = {}
         self.dirty = False
         self.started = time.time()
@@ -89,7 +95,7 @@ class Window:
             item = json.loads(blob[32:])
             if (type(item) is dict and item.get("id") == stamp and
                     0 <= self.started - item["created"] < MAX_SECONDS and
-                    type(item["players"]) is dict and len(item["players"]) <= MAX_PLAYERS):
+                    type(item["players"]) is dict and len(item["players"]) <= self.limit):
                 self.players = item["players"]
                 self.started = item["created"]
         except (OSError, ValueError, TypeError, KeyError, RecursionError):
@@ -101,7 +107,7 @@ class Window:
         raw = _encode(values)
         if len(raw) > MAX_PLAYER_BYTES:
             return
-        if len(self.players) >= MAX_PLAYERS:
+        if len(self.players) >= self.limit:
             self.players.pop(next(iter(self.players)))
         self.players[player] = zlib.compress(raw, 1).hex()
         self.dirty = True
@@ -128,7 +134,7 @@ class Window:
 
     def single(self, player, cutoff):
         """Bounded progress after a cold bulk-read deadline. No partial player windows."""
-        if not self.con.in_transaction:
+        if not self.con.in_transaction or not player.startswith(self.sport + ":"):
             return None
         got = self.get(player, cutoff)
         if got is not None:
@@ -138,10 +144,10 @@ class Window:
         known = ("(SELECT imported_at FROM import_availability WHERE revision=o.revision)"
                  if self.has_import else "NULL")
         sql = "SELECT event,scope,start,observed,rowid,revision,payload,"+known+(
-            " FROM observations o WHERE sport='nhl' AND player=? LIMIT ?")
+            " FROM observations o WHERE sport=? AND player=? LIMIT ?")
         try:
             values, size = [], 0
-            for row in self.con.execute(sql, (player, MAX_REVISIONS+1)):
+            for row in self.con.execute(sql, (self.sport, player, MAX_REVISIONS+1)):
                 size += len(row[6])
                 if len(values) >= MAX_REVISIONS or size > MAX_PLAYER_BYTES:
                     return None
@@ -169,7 +175,7 @@ class Window:
             payload = _encode(dict(id=self.stamp, created=self.started, players=dict(reversed(keep.items()))))
             if len(payload)+32 > FILE_LIMIT:
                 return
-            with tempfile.NamedTemporaryFile(dir=self.path.parent, prefix=".nhl-tmp-", delete=False) as f:
+            with tempfile.NamedTemporaryFile(dir=self.path.parent, prefix="." + self.sport + "-tmp-", delete=False) as f:
                 tmp = Path(f.name)
                 f.write(hashlib.sha256(payload).digest())
                 f.write(payload)
