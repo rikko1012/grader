@@ -1,0 +1,131 @@
+"""Bounded progress for the scheduled Kalshi NBA/NFL prop sweep.
+
+Never remember prices here. Successful series are beside the next unsampled
+series, once per key, so a rejected request cannot monopolize subsequent
+sweeps. Shared host limits in kalshi_pace remain authoritative.
+"""
+import os
+import math
+import sqlite3
+import time
+from contextlib import closing
+
+from . import kalshi_pace as pace
+
+_SCHEMA = """CREATE TABLE IF NOT EXISTS prop_series_progress (
+  league TEXT NOT NULL, series TEXT NOT NULL, attempt REAL NOT NULL,
+  complete REAL NOT NULL DEFAULT 0, state TEXT NOT NULL, rows_seen INTEGER NOT NULL,
+  PRIMARY KEY(league,series))"""
+_CYCLE = """CREATE TABLE IF NOT EXISTS prop_series_cycle (
+  id INTEGER PRIMARY KEY CHECK(id=1), finished REAL, state TEXT, retry REAL, last_retry REAL)"""
+
+
+def enabled():
+    return pace.enabled() and os.environ.get("SPORTS_KALSHI_RECOVERY","1")!="0"
+
+
+def _read(sql, fallback):
+    if not enabled():
+        return fallback
+    try:
+        f=pace._path()
+        if f.is_file():
+            with closing(sqlite3.connect(f.resolve().as_uri()+"?mode=ro",uri=True,timeout=.025)) as c:
+                return c.execute(sql).fetchall()
+    except (OSError, sqlite3.Error, ValueError):
+        pass
+    return fallback
+
+
+def _ages():
+    return {(sport,s):t for sport,s,t in _read(
+        "SELECT league,series,attempt FROM prop_series_progress LIMIT 64",[]) if type(t) in (int,float) and math.isfinite(t)}
+
+
+def leagues(items):
+    seen=_ages()
+    return sorted(items, key=lambda lg:max((at for (k,_),at in seen.items() if k==lg),default=0))
+
+
+def order(lg, mapping):
+    seen=_ages()
+    return sorted(mapping.items(),key=lambda pair:seen.get((lg,pair[0]),0))
+
+
+def record(lg, results):
+    """Only real attempts move the cursor. Call after the offer write succeeds."""
+    if not enabled() or not results:
+        return
+    try:
+        from .kalshi import SERIES
+        with closing(pace._open()) as c, c:
+            c.execute(_SCHEMA)
+            for series,attempt,state,count in results:
+                if series not in SERIES.get(lg,{}) or state not in ("ok","failed","limited"):
+                    continue
+                c.execute("""INSERT INTO prop_series_progress VALUES(?,?,?,?,?,?)
+                  ON CONFLICT(league,series) DO UPDATE SET attempt=excluded.attempt,
+                  complete=MAX(complete,excluded.complete),state=excluded.state,rows_seen=excluded.rows_seen
+                  WHERE excluded.attempt >= attempt""",
+                  (lg,series,attempt,attempt if state=="ok" else 0,state,count))
+    except (sqlite3.Error, OSError, ValueError):
+        pass  # A diagnostics fault cannot touch an offer or change the rate gate.
+
+
+def finish(start, total):
+    """One early recovery in a rolling hour, only after a completely blocked pass.
+
+    Gate the request again in the transport. Do not occupy a heavy slot sleeping
+    for the provider and never shorten its hold. A partial pass uses normal cadence.
+    """
+    if not enabled() or not total:
+        return
+    try:
+        with closing(pace._open()) as c, c:
+            c.execute(_SCHEMA)
+            c.execute(_CYCLE)
+            matched,limited=c.execute("""SELECT SUM(state='ok'),SUM(state='limited')
+                FROM prop_series_progress WHERE attempt>=?""",(start,)).fetchone()
+            last=c.execute("SELECT last_retry FROM prop_series_cycle WHERE id=1").fetchone()
+            previous=last[0] if last else 0
+            now=time.time()
+            state="complete" if matched==total else "partial" if matched else "failed"
+            stop=pace._until(c)
+            retry=0
+            if not matched and (limited or stop>now):
+                state="deferred"
+                if not previous or now-previous>=3600:
+                    retry=max(now+360,stop+5)
+                    previous=now
+            c.execute("INSERT OR REPLACE INTO prop_series_cycle VALUES(1,?,?,?,?)",
+                      (now,state,retry,previous))
+    except (sqlite3.Error, OSError, ValueError):
+        pass
+
+
+def last_cycle():
+    a=_read("SELECT finished,state,retry FROM prop_series_cycle WHERE id=1",[])
+    if not a or not all(type(v) in (int,float) and math.isfinite(v) for v in (a[0][0],a[0][2])):
+        return {}
+    return dict(zip(("checked_at","state","next_retry"),a[0]))
+
+
+def recovery(now, started, normal):
+    """Read only the just-finished worker. Never let a stale hint cause a loop."""
+    last=last_cycle()
+    if (not last or not started or not started<=last["checked_at"]<=now
+            or now-last["checked_at"]>60 or last["state"]!="deferred"):
+        return normal, False
+    when=last["next_retry"]
+    return (when-now if when>now else normal), True
+
+
+def summary():
+    result=last_cycle()
+    if not result:
+        return {}
+    result["sports"]={lg:{"last_series_ok":done or None, "attempted":tried or None,
+                          "series":total,"latest_ok":ok} for lg,done,tried,total,ok in _read(
+        """SELECT league,MAX(complete),MAX(attempt),COUNT(*),SUM(state='ok')
+           FROM prop_series_progress GROUP BY league LIMIT 8""",[])}
+    return result

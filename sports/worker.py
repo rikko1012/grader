@@ -541,16 +541,34 @@ def ingest_league(con, league, sources=SOURCES):
         except (net.HttpError, ValueError) as e:
             out["underdog"] = {"ok": False, "error": str(e)[:200]}
     if "kalshi" in sources and kalshi.SERIES.get(league):
-        kb, failed = adapters.Batch(), []
-        for series, market in kalshi.SERIES[league].items():
+        from . import kalshi_cycle
+        kb, failed, progress = adapters.Batch(), [], []
+        fair=tuple(sources)==("kalshi",) and kalshi_cycle.enabled()
+        series_list=kalshi.SERIES[league]
+        for series, market in (kalshi_cycle.order(league,series_list) if fair else series_list.items()):
+            attempted=time.time()
             try:
                 evs = cache.fetch("kalshi:events", series, kalshi.REFRESH_S, lambda s=series: kalshi._events(s),
                                   refresh=True)
             except (net.HttpError, ValueError) as e:
                 failed.append(f"{series}: {e}")
+                blocked=(getattr(e,"status",None)==429 or getattr(e,"not_before",None) is not None)
+                if not getattr(e,"held",False):
+                    progress.append((series,attempted,"limited" if blocked else "failed",0))
+                if fair and blocked:
+                    break
                 continue
-            kb.extend(adapters.kalshi_offers(evs, lg, observed_at, market, resolver))
-        out["kalshi"] = _store_offers(con, "kalshi", league, kb, observed_at, not failed)
+            # The ESPN lookup and the shared gate can take time. Don't mark
+            # a price available at worker start before the page was received.
+            one=adapters.kalshi_offers(evs, lg, now_utc() if fair else observed_at, market, resolver)
+            progress.append((series,attempted,"ok",len(one.records)))
+            kb.extend(one)
+        out["kalshi"] = _store_offers(con, "kalshi", league, kb, now_utc() if fair else observed_at,
+                                       not failed and (not fair or not kb.quarantine))
+        if fair:
+            kalshi_cycle.record(league,progress)
+            out["kalshi"]["series_checked"]=sum(v[2]=="ok" for v in progress)
+            out["kalshi"]["series_total"]=len(series_list)
         if failed:
             out["kalshi"]["errors"] = failed[:5]
     if "injuries" in sources:
@@ -955,11 +973,17 @@ def cmd_ingest(a, con):
     jobs = Jobs(con)
     srcs = tuple(s.strip() for s in a.sources.split(",")) if a.sources else SOURCES
     results = {}
+    from . import kalshi_cycle
+    fair=srcs==("kalshi",) and kalshi_cycle.enabled()
+    started=time.time()
+    ordering=kalshi_cycle.leagues(a.leagues) if fair else a.leagues
     with ThreadPoolExecutor(max_workers=max(1, CONCURRENCY)) as ex:
         futs = {lg: ex.submit(jobs.run, f"ingest:{lg}:{','.join(srcs)}:{bucket(a.bucket_min)}", "ingest",
-                              lambda ctx, lg=lg: ingest_league(con, lg, srcs)) for lg in a.leagues}
+                              lambda ctx, lg=lg: ingest_league(con, lg, srcs)) for lg in ordering}
         for lg, f in futs.items():
             results[lg] = f.result()
+    if fair and not any((results.get(k) or {}).get("state")=="failed" for k in ordering):
+        kalshi_cycle.finish(started,sum(len(kalshi.SERIES.get(k,{})) for k in ordering))
     results["rss_mb"] = rss_mb()
     results["store_mb"] = round(store.size_mb(), 1)
     _print(results)

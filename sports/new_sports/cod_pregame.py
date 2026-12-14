@@ -205,7 +205,7 @@ def attach(directory, rows, at, room, seconds, *, history=store.history):
                 and (now-instant(o["observed_at"])).total_seconds() <= 300
                 and (start-instant(a["at"])).total_seconds()<=1800):
             continue
-        if (o["scope"] not in ("map2","map3","map4","map5")
+        if (o["scope"] not in ("map2","map3","map4","map5","map6","map7","map8","map9")
                 and not (a.get("from_facts") and (o["scope"] in ("map1","maps1_2")
                        or (o["scope"],o["stat"])==("series","kd_ratio")))):
             continue
@@ -240,16 +240,30 @@ def attach(directory, rows, at, room, seconds, *, history=store.history):
                                   positions=positions,before=cut,known_by=cut,game_limit=120,
                                   context_filter={"title_id":title,"completed":True})["games"]
         games=[[g["event_id"],g["start"],g.get("opponent"),g["value"]] for g in results[:20]]
+        if not games and o["stat"]=="kills" and positions and positions[0]>=6:
+            # Map 7 in a final can be a player's first of this title. Do not
+            # compare the line against different positions or previous titles.
+            from .cod_active import modes
+            split=modes(prior(pid,cut,eid),event,pid,cut)
+            info={"by_mode":split, "period":o["scope"], "event":eid,
+                  "athlete":pid,"player_id":o["player_id"],"before":cut,
+                  "book_event":app, "offer_id":o["offer_id"]}
+            size=len(encode(info))+24
+            if split and size<=room and time.monotonic()<end:
+                row["prior_modes"]=info
+                room-=size
         if not games or len({g[0]for g in games})!=len(games):
             continue
         log={"player_id":pid,"event_id":eid,"stat":o["stat"],"scope":o["scope"],
              "games":games,"series_start":event["start"]}
         if historical:
             log.update(late_roster_at=historical,history_before=cut)
+            if a.get("active_series"):
+                log["active_series"] = True
         else:
             log["pregame_at"]=cut
             point=history_point.estimate(((g[0],g[1],g[3]) for g in games),eid,before=cut)
-            if point:
+            if point and (not positions or max(positions)<=5):
                 log["point"]=point
         patch={"research_log":log}
         meetings=[[g["event_id"],g["start"],g.get("opponent"),g["value"]] for g in results if _against(g,proof,{})][:10]

@@ -221,7 +221,7 @@ def _path(obj):
     return str((obj or {}).get("$ref","")).split("?")[0]
 
 
-def _roles(play, event, sides):
+def _roles(play, event, sides, *, roster_ids=None):
     roles=defaultdict(set)
     for row in play.get("participants",[]):
         key=row.get("type")
@@ -232,6 +232,12 @@ def _roles(play, event, sides):
             raise ValueError("missing athlete identity")
         pid=ref[1]
         if not row.get("statistics") and key=="receiver" and (play.get("type") or {}).get("text")=="Pass Incompletion":
+            continue
+        # A non-scoring play can mention a reserve absent from the official
+        # player boxes. Exclude that role only. Never manufacture an identity,
+        # skip a bad reference, or infer a missing scorer on a touchdown.
+        if ("statistics" not in row and roster_ids is not None and pid not in roster_ids
+                and play.get("scoringPlay") is False and key != "scorer"):
             continue
         stat=re.fullmatch(_PREFIX+event+r"/competitors/(\d+)/roster/"+pid+r"/statistics/\d+",
                           _path(row.get("statistics")))
@@ -270,9 +276,14 @@ def football(summary, page, rows, at):
     order=[q["period"]["number"] for q in plays]
     if any(not whole(i) or i<1 for i in order) or order!=sorted(order) or not {1,2,3,4}.issubset(order):
         return []
-    if not {(q["period"]["number"], (q.get("type") or {}).get("text")) for q in plays}.issuperset(
-            {(1,"End Period"),(2,"End of Half")}):
+    # ESPN uses both "End Period" and "End of Half" after Q2. Require
+    # exactly the closing play of the quarter, followed by the next period.
+    boundaries={a["period"]["number"]:(a.get("type") or {}).get("text")
+                for a,b in zip(plays,plays[1:]) if b["period"]["number"]==a["period"]["number"]+1}
+    if boundaries.get(1)!="End Period" or boundaries.get(2) not in ("End Period","End of Half"):
         return []
+    rows=list(rows)
+    roster_ids={str(r.get("player_id","")).rsplit(":",1)[-1] for r in rows}
     scoring=summary.get("scoringPlays")
     if not isinstance(scoring,list) or [str(x["id"]) for x in scoring]!=[str(p["id"]) for p in plays if p.get("scoringPlay")]:
         return []
@@ -293,7 +304,7 @@ def football(summary, page, rows, at):
         q=p["period"]["number"]
         kind=(p.get("type") or {}).get("text","")
         if kind=="Penalty" and not p["scoringPlay"]:continue
-        roles=_roles(p,event,teams)
+        roles=_roles(p,event,teams,roster_ids=roster_ids)
         passer,receiver,rusher=(roles.get(k) for k in ("passer","receiver","rusher"))
         if p["scoringPlay"]:
             result=score_index[play_id]
@@ -358,6 +369,17 @@ def football(summary, page, rows, at):
         # feed to agree with every category the box does provide.
         if all((s in box and box[s]==game[s]) or (s not in box and game[s]==0)
                for s in ("rush_td","rec_td")) and game["rush_td"]+game["rec_td"]==scoring_tds[key]:
+            # The score ledger independently confirms touchdowns, even
+            # when a sack or a return keeps yardage from reconciling.
+            # Only add period TDs when that category is explicit in the
+            # athlete's official box and has at least one recorded attempt.
+            for field,attempt in (("rush_td","rush_att"), ("rec_td","rec")):
+                if not (whole(box.get(attempt)) and box[attempt]>0 and whole(box.get(field))
+                        and game[attempt]>0 and box[field]==game[field]):
+                    continue
+                for period,limit in (("q1",1),("first_half",2)):
+                    if (period,field) in KEYS["cfb"]:
+                        vals[period+":"+field]=sum(c[field] for i,c in quarters.items() if i<=limit)
             vals["full_game:rush_rec_td"]=scoring_tds[key]
             if first is not None:
                 vals["full_game:first_td_scorer"]=int(key==first and scoring_tds[key]>0)

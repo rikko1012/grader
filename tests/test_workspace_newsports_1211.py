@@ -702,3 +702,60 @@ def test_fast_inventory_is_bounded_single_flight_and_recovers(monkeypatch):
     finally:
         blocked.set()
     assert wn.inventory(None, ["cod", "wnba"], 2) == ({"cod", "wnba"}, False)
+
+
+def _cod_active_card(row,mp):
+    from types import SimpleNamespace
+    from sports.new_sports import identity
+    from sports.tests.test_cod_active_1213 import AT
+    ww = wn
+    rec=ww._bare_record(row,"cod")
+    mp.setattr(ww,"time",SimpleNamespace(time=lambda:identity.instant(AT).timestamp()))
+    k=("prizepicks",row["row_id"])
+    mp.setitem(ww._SNAP,"cod",{"index":{k:{"rec":rec,"row":row}}})
+    code,doc=ww.line_doc(None,"cod",*k)
+    assert code==200 and doc["forecast"] is None and not rec["slip_ok"]
+    assert rec["scout"]["p_side"] is None and rec["scout"]["projection"] is None
+    return doc
+
+
+
+def test_active_cod_exact_games_on_card(tmp_path,monkeypatch):
+    from sports.tests.test_cod_active_1213 import fixture, apply
+    rows=fixture(tmp_path)
+    assert apply(tmp_path,rows)==8
+    doc=_cod_active_card(rows[0],monkeypatch)
+    assert len(doc["history"]["series"])==4
+
+
+def test_active_cod_map7_other_modes_stay_separate_on_card(tmp_path,monkeypatch):
+    from sports.tests.test_cod_active_1213 import fixture, apply
+    rows=fixture(tmp_path,scope="map7")
+    assert apply(tmp_path,rows)==0
+    doc=_cod_active_card(rows[0],monkeypatch)
+    assert not doc["history"]["series"] and doc["history"]["scope"]=="map7"
+    assert "12.0 kills per map" in str(doc["context"])
+    rows[0]["prior_modes"]=rows[1]["prior_modes"]
+    assert "12.0 kills per map" not in str(_cod_active_card(rows[0],monkeypatch)["context"])
+    rows[0]["prior_modes"]["period"]="map5"
+    assert "12.0 kills per map" not in str(_cod_active_card(rows[0],monkeypatch)["context"])
+
+
+
+def test_current_valorant_research_cannot_turn_into_a_pick(tmp_path):
+    from sports.tests.test_vlr_later_1213 import setup, vl, NOW, START
+    rows=setup(tmp_path)
+    assert vl.attach(tmp_path,rows,NOW,50000,4)==1
+    x=rows[0]
+    x["row_id"]="n-"+hashlib.sha256(b"valorant|prizepicks|0").hexdigest()[:24]
+    x["offer"].update(label="MAP 4 Kills",sides={"over":{}},variant="standard",revision="1",match="Blue")
+    rec=wn._bare_record(x,"valorant")
+    games=wn._past_games(x,"valorant")
+    assert len(games)==1 and rec["history"]["l10"]["n"]==1
+    assert "2 maps" in str(wn._vlr_previous(x,games))
+    assert not rec["slip_ok"] and rec["scout"]["projection"] is None
+    assert rec["scout"]["p_side"] is None and rec["scout"]["units"] is None
+    x["vlr_prior"]["player_id"]="valorant:prizepicks:5"
+    assert not wn._vlr_previous(x,games)
+    x["research_log"]["games"][0][1]=START
+    assert not wn._past_games(x,"valorant")

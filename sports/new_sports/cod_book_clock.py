@@ -60,10 +60,14 @@ def _bind(facts, offers, now, directory=None):
     start = instant(event["start"])
     ctx = event["context"]
     at = max(stamp, seen, key=instant)
-    late = None
+    late = active = None
     if directory is not None and instant(at) >= start:
         from . import cod_delayed
         late = cod_delayed.proof(directory, event, roster, now, at)
+        if not late:
+            from .cod_active import binding
+            active = binding(directory, event, roster, now, at)
+            late = active
     if (not isinstance(ctx,dict) or event["sport"]!="cod" or event["source"]!="breakingpoint" or event["status"]!="scheduled"
             or not str(event["id"]).startswith("cod:breakingpoint:") or not ctx.get("title_id")
             or ctx.get("best_of") not in (3,5,7,9) or len(roster)!=8
@@ -96,7 +100,7 @@ def _bind(facts, offers, now, directory=None):
     if len(people)!=8 or len({p["id"] for p in people.values()})!=8:
         return
     return {"event":dict(event,observed_at=stamp),"people":people,"at":at,"from_facts":True,
-            **({"late_roster_at":late} if late else {})}
+            **({"late_roster_at":late} if late else {}), **({"active_series":True} if active else {})}
 
 
 def recover(directory, rows, now, deadline, saved):
@@ -106,7 +110,7 @@ def recover(directory, rows, now, deadline, saved):
         o = row["offer"]
         if (o["sport"]!="cod" or o["platform"] not in ("prizepicks","underdog")
                 or o["variant"]!="standard" or o["stat"] not in ("kills","kd_ratio")
-                or (o["scope"] not in ("map1","maps1_2","map2","map3","map4","map5")
+                or (o["scope"] not in ("map1","maps1_2","map2","map3","map4","map5","map6","map7","map8","map9")
                     and (o["scope"],o["stat"])!=("series","kd_ratio"))):
             continue
         app = o["event_id"]

@@ -10,9 +10,12 @@ from .archive import save
 from .collect import Client
 
 
-def targets(sport,html,*,unresolved=None):
+def targets(sport,html,*,unresolved=None,active=None):
     if sport=='cod':
         page=history.cod_page(html);out={};found=False
+        if active is not None:
+            from .cod_active import current
+            active.update(current(page))
         for q in page.get('trpcState',{}).get('json',{}).get('queries',[]):
             if (q.get('queryKey') or [[]])[0][-1:]!=['fetchUpcomingMatches']:continue
             found=True
@@ -77,13 +80,15 @@ def batch(sport,day,root,max_details=4,client=None):
     client=client or Client(max_details+1);directory=Path(root)/sport/'upcoming'
     url='https://breakingpoint.gg/matches' if sport=='cod' else 'https://www.vlr.gg/matches/?all=1'
     unresolved=set()
-    todo=targets(sport,client.get(url),unresolved=unresolved)
+    active={}
+    todo=targets(sport,client.get(url),unresolved=unresolved,active=active)
     if len(todo)>500:raise ValueError('upcoming index exceeds bounded catalog')
     at=datetime.now(timezone.utc).isoformat()
     # This replaces eligibility immediately: removed/live events cannot survive
     # through an older cached detail while a later batch refreshes other events.
     eligible=[mid for mid in todo if mid not in unresolved]
-    save(directory/'index.json',{'observed_at':at,'ids':eligible,'pending_teams':sorted(unresolved)})
+    save(directory/'index.json',{'observed_at':at,'ids':eligible,'pending_teams':sorted(unresolved),
+                                  **({'current':active} if active else {})})
     for mid in unresolved:
         # Never resurrect a prior roster when the index becomes concrete again.
         if (directory/(mid+'.json')).exists():
@@ -159,7 +164,7 @@ def batch(sport,day,root,max_details=4,client=None):
             errors.append({'event':str(tournament),'reason':'series_index_invalid'})
     return {'sport':sport,'events':len(todo),'fetched':fetched,'errors':errors,'pending_teams':pending,
             'checked_at':datetime.now(timezone.utc).isoformat(),'cycle_complete':len(eligible)<=details,
-            **({'needs_calendar_followup': True} if late_detail else {})}
+            **({'needs_calendar_followup': True} if late_detail or active else {})}
 
 
 def load(directory,now):
