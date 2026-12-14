@@ -759,3 +759,19 @@ def test_current_valorant_research_cannot_turn_into_a_pick(tmp_path):
     assert not wn._vlr_previous(x,games)
     x["research_log"]["games"][0][1]=START
     assert not wn._past_games(x,"valorant")
+
+
+@pytest.mark.parametrize("linked", [True, False])
+def test_valorant_prior_only_contract(tmp_path, linked):
+    """Drive the web adapter with the sports worker's actual history fixture."""
+    from sports.tests import test_val_history_1214 as val
+
+    r = val.prior_case(tmp_path, linked)
+    AT, instant = val.AT, val.instant
+    assert wn._bare_problem(r, "valorant", instant(AT).timestamp()) is None
+    record = wn._bare_record(r, "valorant")
+    assert not record["slip_ok"] and record["research_only"]
+    assert "Previous series only" in record["scout"]["hold"]["reason"]
+    assert record["history"]["avg"] == 23 and len(wn._past_games(r, "valorant")) == 1
+    assert not any(record["scout"].get(k) for k in ("p_side", "grade", "units", "projection", "side"))
+    assert not record.get("point_estimate")
