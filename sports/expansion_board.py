@@ -323,6 +323,28 @@ def _write_status(directory, value):
             os.unlink(temporary)
 
 
+def _scheduled_archive(directory, status, history_rows, live, cap, budget_s, now):
+    """One bounded pass per update. Use the shorter retention before the alternate skip threshold."""
+    arch = dict(status.get("archive") or {})
+    try:
+        t = time.time()
+        pressed = live > 0.6 * cap
+        early = os.environ.get("SPORTS_EARLY_QUOTE_ARCHIVE", "1") == "1"
+        hours = QUOTE_PRESSURE_COLD_H if (pressed and early) or live > QUOTE_ALT_ROOM * cap else QUOTE_COLD_H
+        # On crossing the threshold, one pass can free space before dropping
+        # any revisions. Do not spin or reset the cursor when an archive fails.
+        entered = (early and pressed and arch.get("cold_h") != hours and not arch.get("error"))
+        interval = 300 if pressed or arch.get("error") else QUOTE_ARCHIVE_EVERY_S
+        if entered or arch.get("pending") or t - float(arch.get("ran_at_epoch") or 0) >= interval:
+            arch = archive_quotes(directory, {(r["platform"], r["offer_id"]) for r in history_rows},
+                                  now=now, budget_s=QUOTE_ARCHIVE_BUDGET_S if budget_s is None else budget_s,
+                                  cold_h=hours, cursor=int(arch.get("cursor") or 0) if arch.get("pending") else 0)
+            arch.update(ran_at_epoch=round(t, 1), cold_h=hours)
+    except Exception as e:                              # noqa: BLE001 - the archive never fails the quotes run
+        arch = {**arch, "error": f"{type(e).__name__}: {str(e)[:160]}", "ran_at_epoch": round(time.time(), 1)}
+    return arch
+
+
 def record_quote_history(directory, history_rows, observed_at, now=None, budget_s=None):
     """Append changed quote revisions, then (when due) move cold revisions to verified archive files. Never raises:
     at the cap the revisions are skipped (state 'paused_at_cap', ops alerts), a database error is recorded - the board
@@ -334,6 +356,13 @@ def record_quote_history(directory, history_rows, observed_at, now=None, budget_
     out = {"at": observed_at, "state": "ok", "written": 0, "cap_mb": QUOTES_CAP_MB}
     cap = QUOTES_CAP_MB * 1024 * 1024
     live = xa.live_bytes(db)
+    # The board is written before this function runs. On a busy store,
+    # verify and archive eligible history first and remeasure before deciding
+    # what can fit. Current and recent offers remain in the hot store.
+    preflight = live > QUOTE_ALT_ROOM * cap and os.environ.get("SPORTS_EARLY_QUOTE_ARCHIVE", "1") == "1"
+    if preflight:
+        out["archive"] = _scheduled_archive(directory, status, history_rows, live, cap, budget_s, now)
+        live = xa.live_bytes(db)
     try:
         if live > cap:
             out["state"] = "paused_at_cap"
@@ -348,6 +377,7 @@ def record_quote_history(directory, history_rows, observed_at, now=None, budget_
             else:
                 kept = history_rows
             con = _history_connect(db)
+            inserted = 0
             try:
                 with con:
                     # Namespace native sportsbook markets so their IDs cannot collide
@@ -358,26 +388,15 @@ def record_quote_history(directory, history_rows, observed_at, now=None, budget_
                         if not previous or previous[0] != row['revision']:
                             con.execute("INSERT INTO revisions(platform,offer_id,revision,observed_at,payload) VALUES (?,?,?,?,?)",
                                         (row['platform'], row['offer_id'], row['revision'], observed_at, json.dumps(row)))
-                            out["written"] += 1
+                            inserted += 1
+                out["written"] = inserted
             finally:
                 con.close()
     except sqlite3.Error as e:
         out["state"] = "error"
         out["error"] = f"{type(e).__name__}: {str(e)[:160]}"
-    arch = dict(status.get("archive") or {})
-    try:
-        t = time.time()
-        pressed = live > 0.6 * cap or out["state"] == "paused_at_cap"
-        due = arch.get("pending") or t - float(arch.get("ran_at_epoch") or 0) >= (300 if pressed or arch.get("error") else QUOTE_ARCHIVE_EVERY_S)
-        if due:
-            arch = archive_quotes(directory, {(r['platform'], r['offer_id']) for r in history_rows},
-                                  now=now, budget_s=QUOTE_ARCHIVE_BUDGET_S if budget_s is None else budget_s,
-                                  cold_h=QUOTE_PRESSURE_COLD_H if live > 0.8 * cap else QUOTE_COLD_H,
-                                  cursor=int(arch.get("cursor") or 0) if arch.get("pending") else 0)
-            arch["ran_at_epoch"] = round(t, 1)
-    except Exception as e:                              # noqa: BLE001 - the archive never fails the quotes run
-        arch = {**arch, "error": f"{type(e).__name__}: {str(e)[:160]}", "ran_at_epoch": round(time.time(), 1)}
-    out["archive"] = arch
+    if not preflight:
+        out["archive"] = _scheduled_archive(directory, status, history_rows, live, cap, budget_s, now)
     live = xa.live_bytes(db)
     out["live_mb"] = round(live / 1048576, 1)
     try:
