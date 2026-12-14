@@ -1015,14 +1015,15 @@
   }
   function factsHtml(r, doc, st) {
     var side = st && st.side ? st.side.toLowerCase() : '', proj = r.scout && r.scout.projection, line = r.offer.line;
-    var form = !num(proj) && !(r.scout || {}).chance_withheld && r.point_estimate;
+    var pair = V.pairedForm && V.pairedForm(r);
+    var form = !num(proj) && !(r.scout || {}).chance_withheld && (pair || r.point_estimate);
     if (form) proj = form.projection;
     if (!num(proj) && !num(line)) return '';
     var tile = function (label, v, sub) { return '<div><span>' + esc(label) + '</span><b class="sc-num">' + v + '</b>' + (sub ? '<small>' + esc(sub) + '</small>' : '') + '</div>'; };
-    var ln = lineNum(line), decimals = form && num(proj) && Math.abs(proj)<10 ? 2 : 1;
+    var ln = lineNum(line), decimals = pair || (form && num(proj) && Math.abs(proj)<10) ? 2 : 1;
     var factor = decimals === 2 ? 100 : 10;
     var gap = num(proj) && ln != null ? Math.round((proj - ln) * factor) / factor : null;
-    var out = [tile(form && form.previous_clubs_only ? 'Prior team form' : form ? 'Form projection' : 'Projection', num(proj) ? esc(proj.toFixed(decimals)) : '—', r.market.period_label || '')];
+    var out = [tile(pair ? 'Form total' : form && form.previous_clubs_only ? 'Prior team form' : form ? 'Form projection' : 'Projection', num(proj) ? esc(proj.toFixed(decimals)) : '—', r.market.period_label || '')];
     if (gap == null) out.push(tile('Gap to line', '—', ''));
     else out.push(tile('Gap to line', (gap > 0 ? '+' : gap < 0 ? MINUS : '') + Math.abs(gap).toFixed(decimals), gap > 0 ? 'above the line' : gap < 0 ? 'below the line' : 'at the line'));
     var mc = marketChance(r, doc, side);
@@ -1442,6 +1443,8 @@
     var all = series(doc), line = lineNum(r.offer.line), side = sideOf(r, st), stat = L3 ? stat3(r) : r.market.stat_label || '', per = L3 ? per3(r) : r.market.period_label || '';
     var sub = '<p class="v3p-c2__ctx">' + esc([stat, per].filter(Boolean).join(', ')) + '</p>';
     if (!all.length) {
+      var paired = V.pairedBreakdown && V.pairedBreakdown(doc.record);
+      if (paired) return paired;
       var related = componentGames(r, doc);
       if (related) return related;
       var why = doc.history && typeof doc.history.unavailable === 'string' ? doc.history.unavailable : 'No completed ' + unitOf(r, 2) + ' of ' + (stat || 'this stat') + (per ? ', ' + per : '') + ' on file.';

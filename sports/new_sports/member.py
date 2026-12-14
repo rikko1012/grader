@@ -1194,6 +1194,18 @@ def main(argv=None):
                     print(json.dumps({"period_roles":league,"result":recorded}, sort_keys=True))
                 except Exception as exc:
                     print(json.dumps({"period_roles":league,"error":type(exc).__name__}))
+            # Two pregame form means are separate from grades. Keep ordinary
+            # boards, single-athlete estimates and earlier trials first.
+            for league in ("nba", "nfl"):
+                spare = 68 - (time.monotonic() - started)
+                if spare < 1.4:
+                    break
+                try:
+                    from ..model import pair_store
+                    observed = pair_store.run(a.root or _default_root(), league, seconds=min(1.8, spare-.6))
+                    print(json.dumps({"pair_forms":league,"result":observed}, sort_keys=True))
+                except Exception as exc:
+                    print(json.dumps({"pair_forms":league,"error":type(exc).__name__}))
     print(json.dumps(report, sort_keys=True))
     return exit_code(report)
 

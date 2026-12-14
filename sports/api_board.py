@@ -159,7 +159,14 @@ def board(req):
     part = req.query.get("part") or "primary"
     if part == "inventory":
         from . import listed, pp_slate
-        return listed.response(pp_slate.location().parent, lg)
+        root = pp_slate.location().parent
+        original = listed.response(root, lg)
+        try:
+            # Only prebuilt optional form summaries. No member-time model work.
+            from history_point import paired
+            return paired.include(original, root, lg, _read)
+        except Exception:
+            return original
     files = {"primary": "board.json", "more": "board_more.json", "view": "board_view.json"}
     if part not in files:
         return 400, {"error": "part must be primary, more or view"}

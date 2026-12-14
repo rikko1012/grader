@@ -315,7 +315,7 @@ def _record(lg, app, at, r, events, proof, now):
             "name": who,
             "team": team,
             "opponent": other,
-            "role": role,
+            "role": "" if combo else role,
             "team_abbr": team,
         },
         "market": {
@@ -419,6 +419,16 @@ def build(lg, snap, src, now):
                 if not item:
                     continue
                 rid, rec, series = item
+                if r[14] and app=="prizepicks" and not series:
+                    # The worker has already computed both components. A missing
+                    # extension must leave the original line-only record intact.
+                    from history_point import paired
+                    form=paired.checked(lg,app,r,src.get("pair_forms"),now)
+                    if form and form["valid_until"] > now + READ_TTL and allocated + 1800*len(rows) < MAX_BYTES:
+                        rec["pair_form"]=form
+                        why="Sum of two players’ recent form for this stat. No grade or stake."
+                        rec["scout"]["hold"].update(label="Form total",short="Form total",reason=why)
+                        rec["scout"]["validation"].update(label="Form total",detail=why)
                 if lg == "nfl" and app == "underdog" and not series:
                     boxes = _support(r, proof, now)
                     if boxes:
@@ -432,6 +442,9 @@ def build(lg, snap, src, now):
                         supporting[app,rid] = _dump(boxes)
                 blob = _dump(rec)
                 if allocated + len(blob) > MAX_BYTES:
+                    if src.get("pair_forms"):
+                        # Preserve the whole ordinary board before any optional extension.
+                        return build(lg, snap, dict(src, pair_forms=None), now)
                     raise OverflowError("oversize extra inventory")
                 allocated += len(blob)
                 if x:
@@ -555,7 +568,17 @@ def line(view, book, rid):
             }
         )
         context.append({"label": "Recorded games", "value": len(games), "group": "Game log"})
-    if r["player"]["role"]:
+    pair=r.get("pair_form")
+    if pair and time.time()>=pair["valid_until"]:
+        r.pop("pair_form")
+        why="Combined line for the listed players. Individual player grades do not apply."
+        r["scout"]["hold"].update(label="Line only",short="Line only",reason=why)
+        r["scout"]["validation"].update(label="Line only",detail=why)
+    elif pair:
+        context.extend({"group":"Form total","label":part["name"],
+                        "value":f'{part["mean"]:.2f} · {part["n"]} games through {part["through"]}'}
+                       for part in pair["components"])
+    if r["player"]["role"] and not pair:
         context.append({"label": "Role", "value": r["player"]["role"], "group": "Player"})
     import workspace_h2h
 

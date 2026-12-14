@@ -1148,6 +1148,47 @@ def test_new_club_form_stays_descriptive_on_a_live_period_card(ctx, env, monkeyp
         p.screenshot(path=str(SHOTS_DIR / ("prior-club-%s%s.png" % ("v3-" if modern else "", size["width"]))))
 
 
+@pytest.mark.parametrize("size", [DESK, PHONE])
+@pytest.mark.parametrize("modern", [False, True])
+def test_two_player_form_is_separate_and_informational(ctx, env, monkeypatch, size, modern):
+    from tests.test_paired_board_1214 import source
+    import workspace_sports as ws
+    import workspace_listings as inv
+    monkeypatch.setenv("SCOUT_UI_V3", "1" if modern else "0")
+    monkeypatch.setenv("SCOUT_PERIOD_LISTINGS", "1")
+    if modern:
+        monkeypatch.setenv("UI_NEXT", "1")
+        ctx.add_init_script("localStorage.setItem('scout-card-layout','3')")
+    data = source(int(time.time()))
+    monkeypatch.setattr(inv, "LIVE", {})
+    real = ws.call
+
+    def feed(srv, path, query=None, **kw):
+        if path == "/api/sports/board" and (query or {}).get("part") == "inventory":
+            return (data if query["league"] == "nba" else {"books":[]}), "pair"
+        return real(srv, path, query, **kw)
+
+    monkeypatch.setattr(ws, "call", feed)
+    p = open_page(ctx, env, "/#all-sports", size)
+    p.wait_for_selector("#hub-rows tr[data-record]", timeout=20000)
+    p.locator("#hub-sports [data-id=nba]").first.click()
+    row = p.locator("#hub-rows tr[data-record]").filter(has_text="Coby White").first
+    row.wait_for(timeout=10000)
+    assert "Form total" in row.text_content()
+    row.locator(".h-player").first.click()
+    pair = p.locator("#hub-detail .h-pair-form:visible").first
+    pair.wait_for(timeout=10000)
+    for val in ("Coby White", "21.18", "Scottie Barnes", "24.57", "45.75"):
+        assert val in pair.inner_text()
+    assert not p.locator('#hub-detail [data-hub=detail-add]:not([disabled])').count()
+    no_h_scroll(p)
+    assert not p.errors
+    if SHOTS_DIR:
+        pair.scroll_into_view_if_needed()
+        p.wait_for_timeout(250)
+        p.screenshot(path=str(SHOTS_DIR / ("duo-%s%s.png" % ("v3-" if modern else "", size["width"]))))
+
+
 @pytest.mark.parametrize("size",[DESK,PHONE])
 def test_both_boards_browse_the_unmodelled_period_and_exact_history(ctx,env,monkeypatch,size):
     import workspace_sports as ws

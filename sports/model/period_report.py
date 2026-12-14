@@ -13,24 +13,34 @@ from . import period_roles as roles, period_book as book
 
 
 def admin(req, base):
+    if (req.query or {}).get("basis") == "pairs":
+        from . import pair_forms as pf, pair_store as ps
+
+        return _page(
+            req, base, "pairs", ps.DIRECTORY, pf.MODEL, pf.DIGEST, lambda sport: pf.enabled(), ps.decode
+        )
+    return _page(req, base, "splits", book.DIR, roles.MODEL, roles.PROTOCOL, roles.enabled, book.unpack)
+
+
+def _page(req, base, basis, directory, version, protocol, enabled, unpack):
     if req.role != "admin":
         return 403, {"error": "admin_only"}
     params = req.query or {}
     sport = params.get("sport")
     if (
         sport not in roles.STATS
-        or params.get("basis") != "splits"
+        or params.get("basis") != basis
         or set(params) - {"sport", "basis", "after", "top", "last"}
     ):
         return 400, {"error": "study_parameters"}
-    path = Path(base) / "new_sports" / book.DIR / (sport + ".db")
+    path = Path(base) / "new_sports" / directory / (sport + ".db")
     result = dict(
         sport=sport,
-        basis="splits",
-        version=roles.MODEL,
-        protocol=roles.PROTOCOL,
+        basis=basis,
+        version=version,
+        protocol=protocol,
         release=False,
-        activated=roles.enabled(sport),
+        activated=enabled(sport),
         top=0,
         last=0,
         rows=[],
@@ -71,7 +81,7 @@ def admin(req, base):
         return 503, {"error": "unavailable"}
     try:
         for seq, key, body, digest, payload, revision in rows:
-            item = book.unpack(body, digest, key)
+            item = unpack(body, digest, key)
             if item["quote"]["sport"] != sport:
                 raise ValueError
             outcome = json.loads(payload) if payload is not None else {"state": "pending"}
