@@ -237,6 +237,17 @@ _CLUB_1213 = {
 # ESPN roster must independently contain this exact ID and display name.
 # See docs/soccer_link_check_1213.md for sources, collisions and rollback.
 _PLAYER_1213 = {
+    # Verified 14 Dec from Underdog, both ESPN rosters, the club names and DOB.
+    # https://www.rcdespanyol.com/en/teams/rcd-espanyol/marcos/4104
+    'soccer:underdog:7e5d9d43-c039-4492-b446-416d9aff7482':
+        ('Marcos Fernandez Sanchez', 'esp.1', 'soccer:team:espn:88',
+         'soccer:player:espn:354621', 'Marcos Fern\xe1ndez'),
+    # https://rbleipzig.com/en/teams/maenner/romulo
+    'soccer:underdog:88885f11-468f-4827-8127-1d3cfd022f22':
+        ('Romulo Cardoso', 'ger.1', 'soccer:team:espn:11420', 'soccer:player:espn:324766', 'R\xf4mulo'),
+    # https://theanalyst.com/players/5193/jobe-bellingham
+    'soccer:underdog:6a9fac12-81dc-4322-8ea6-c7b7a9a4de14':
+        ('Jobe Samuel Bellingham', 'ger.1', 'soccer:team:espn:124', 'soccer:player:espn:324820', 'Jobe Bellingham'),
     'soccer:prizepicks:274749':
         ('Rob Street', 'eng.2', 'soccer:team:espn:314', 'soccer:player:espn:312940', 'Robert Street'),
     'soccer:prizepicks:355736':
@@ -373,6 +384,13 @@ def _pair_names_1213(offer, match, player, me):
 # feeds (ESPN events 401875016 and 401900851). These are bookmaker labels
 # for known club IDs. They must still pass _pair, ownership and player checks.
 _FIXTURE_NAMES_1214 = {
+    # ESPN fixtures 401882772, 401900854, 401932163. The last pair is in
+    # the League Cup. It does not change the Premier League rule below.
+    ('underdog', 'esp.1', 'soccer:team:espn:88', 'Espanyol'): 'Reial Club Deportiu Espanyol',
+    ('underdog', 'esp.1', 'soccer:team:espn:85', 'Celta Vigo'): 'RC Celta de Vigo',
+    ('prizepicks', 'ksa.1', 'soccer:team:espn:8346', 'Al Ahli'): 'Ahli',
+    ('prizepicks', 'ksa.1', 'soccer:team:espn:8363', 'Al Ettifaq'): 'Ettifaq',
+    ('prizepicks', 'eng.league_cup', 'soccer:team:espn:384', 'Crystal Palace'): 'Palace',
     ('underdog', 'ita.1', 'soccer:team:espn:4057', 'Frosinone'): 'Frosinone Calcio',
     ('underdog', 'ita.1', 'soccer:team:espn:112', 'Lazio'): 'SS Lazio',
     ('prizepicks', 'ksa.1', 'soccer:team:espn:21964', 'Al Hazem'): 'Hazem',
