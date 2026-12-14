@@ -98,6 +98,7 @@ def _outputs(root, sport, doc, now, deadline, counts, *, single=False, all_court
         version_id = version_id.replace("tennis-exposure-1@", "tennis-all-courts-1@", 1)
         if not version_id.startswith("tennis-all-courts-1@"):
             raise ValueError("all-court comparison needs a separate version")
+    linked_version = version_id.replace("soccer-exposure-1@", "soccer-linked-minutes-1@", 1)
     candidates = {}
     for offer in board["offers"]:
         try:
@@ -106,7 +107,9 @@ def _outputs(root, sport, doc, now, deadline, counts, *, single=False, all_court
                 f, facts, game = pair
                 if all_courts and op.ts(f["made_at"]) < op.ts(opportunity_tennis.ALL_REGISTERED):
                     continue
-                record = _row(sport, offer, f, game, version_id, now, op.skip("not_computed"), single=single)
+                use_link = sport == "soccer" and opportunity_soccer.linked_minutes(f, facts, now)
+                trial = linked_version if use_link else version_id
+                record = _row(sport, offer, f, game, trial, now, op.skip("not_computed"), single=single)
                 candidates.setdefault(op.identity(record), (offer, f, facts, game, record))
         except (KeyError, TypeError, ValueError):
             counts["invalid_publication"] += 1
@@ -156,7 +159,7 @@ def _outputs(root, sport, doc, now, deadline, counts, *, single=False, all_court
                 if all_courts:
                     result = dict(result, evidence=dict(result["evidence"],
                                                         scope_protocol=opportunity_tennis.ALL_PROTOCOL))
-            pair = _row(sport, o, f, game, version_id, now, result, single=single)
+            pair = _row(sport, o, f, game, record["candidate_version"], now, result, single=single)
             if not single:
                 if sport == "tennis":
                     tail.attach(pair, tail.triple(f), "match_simulation",
