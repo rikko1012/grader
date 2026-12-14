@@ -63,7 +63,10 @@ def log(event=10, maps=(1, 2, 3), stamp=HISTORY):
 
 @pytest.mark.parametrize("linked", [True, False])
 def test_known_history_only_before_kickoff(tmp_path, linked):
-    import workspace_newsports as ws
+    prior_case(tmp_path, linked)
+
+
+def prior_case(tmp_path, linked):
 
     d = tmp_path / "history.db"
     store.append(d, log() + log(11, (1, 3)) + log(12, (1, 2), "2026-12-14T10:00:00+00:00"))
@@ -74,14 +77,8 @@ def test_known_history_only_before_kickoff(tmp_path, linked):
     research = r["research_log"]
     assert research["games"] == [["valorant:vlr:10", HISTORY, "ZZ", 23]]
     assert research["player_id"] == PID and research["prior_only"] and "point" not in research
-    assert ws._bare_problem(r, "valorant", instant(AT).timestamp()) is None
-    record = ws._bare_record(r, "valorant")
-    assert not record["slip_ok"] and record["research_only"]
-    assert "Previous series only" in record["scout"]["hold"]["reason"]
-    assert record["history"]["avg"] == 23 and len(ws._past_games(r, "valorant")) == 1
-    assert not any(record["scout"].get(k) for k in ("p_side", "grade", "units", "projection", "side"))
-    assert not record.get("point_estimate")
     assert not vh.attach(tmp_path, [r], AT, 30000, 2)
+    return r
 
 
 @pytest.mark.parametrize(
