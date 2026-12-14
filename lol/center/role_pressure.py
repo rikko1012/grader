@@ -164,7 +164,8 @@ def prediction(f, history, made, checked):
     return op.prediction(sport="lol", stat=stat, platform=platform, event=f["sid"], player=f["pid"],
                          period=PERIOD[scope], line=f["line"], offer=f["market_key"], revision=revision,
                          base=f["lambda"], model=version, variant=VERSION, start=f["series_start"],
-                         known=made, baseline_at=made, ref=ref, result=candidate(f, history, made))
+                         known=made, baseline_at=made, ref=ref, result=candidate(f, history, made),
+                         quote=(f["odds_type"], ("over", "under"), checked))
 
 
 def observe(con, history, saved, *, clock=time.time, budget=.28):

@@ -269,7 +269,8 @@ def prediction(f, rows, title):
         stat=f["market"], period=f["period"], line=f["line"], offer=f["offer_id"], revision=f["quote_hash"],
         base=f["projection"], model=f["version"] + "@" + f["artifact_sha256"], variant=VERSION,
         start=min(f["start_at"], i["source_start"], key=trial.ts), baseline_at=at, known=at,
-        ref=reference(f), result=candidate(f, rows, title=title))
+        ref=reference(f), result=candidate(f, rows, title=title),
+        quote=(q["variant"], q["sides"], f["quote_known_at"]))
 
 
 def resolution(f, receipt):

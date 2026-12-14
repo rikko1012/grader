@@ -62,7 +62,8 @@ def _row(sport, o, f, game, version_id, cutoff, result):
                          player=ident["player_id"], stat=f["stat"], period=f["scope"], platform=f["platform"],
                          offer=f["offer_id"], revision=f["offer_revision"], line=f["line"], base=f["projection"],
                          model=f["model_version"], variant=version_id, baseline_at=f["made_at"],
-                         known=op.iso(cutoff), start=start, ref=f["id"], result=result, locator=f["id"])
+                         known=op.iso(cutoff), start=start, ref=f["id"], result=result, locator=f["id"],
+                         quote=(o["variant"], o["sides"], o["observed_at"]))
 
 
 def _outputs(root, sport, doc, now, deadline, counts):

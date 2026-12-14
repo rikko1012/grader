@@ -184,7 +184,8 @@ def prediction(doc, players, teams):
                          stat=market, platform=i["platform"], offer=i["offer_id"], revision=i["revision"],
                          line=i["line"], base=doc["projection"], model=f'{i["model_version"]}@{i["artifact_id"]}',
                          variant=VERSION, baseline_at=made, known=made, start=start, ref=doc["id"],
-                         locator=[doc["id"], native._opponent(doc)], result=result)
+                         locator=[doc["id"], native._opponent(doc)], result=result,
+                         quote=("standard", doc["offered_sides"], prov["offer"]["listed_at"]))
 
 
 def observe(folder, con, maps, docs, *, clock=time.time, budget=.85):
@@ -196,6 +197,7 @@ def observe(folder, con, maps, docs, *, clock=time.time, budget=.85):
     stop = time.monotonic() + budget
     players, teams, series = _index(maps, docs, clock())
     rows, outcomes, checked, issues = [], [], [], Counter()
+    sealed = op.sealed_times(folder, "dota", [ref for ref, _ in due])
     # Resolve old observations first, even on a slate without new offers.
     for ref, (rid, opponent) in due:
         if time.monotonic() >= stop:
@@ -211,7 +213,11 @@ def observe(folder, con, maps, docs, *, clock=time.time, budget=.85):
                 continue
             doc["expected_opponent"] = str(opponent)
             games = series.get(doc["dltv"]["series_id"], [])
-            if not games or any(op.ts(g["started_at"]) <= op.ts(doc["made_at"]) for g in games):
+            if not games or ref not in sealed:
+                continue
+            if any(op.ts(g["started_at"]) <= max(sealed[ref], op.ts(doc["made_at"])) for g in games):
+                issues["actual_start_before_seal"] += 1
+                outcomes.append(op.resolution("dota", rid, None, op.iso(clock()), pending=True))
                 continue
             answer = native._result(doc, games, None)
             if answer and answer.get("result") in ("over", "under", "push", "void"):

@@ -478,7 +478,12 @@ class Recorder:
                "offer_record_id": rid, "input_cutoff": known, "lock": start, **_quote(o)}
         row["flags"] = sorted(set(res.get("flags") or []) | set(row.pop("_offer_flags")))
         detail = {"components": res.get("components"), "ds1": [urow["game_id"], urow["player_id"]], "stat": market}
-        if res.get("ok"):
+        if res.get("ok") and res.get("point_only"):
+            if self.SPORT != "nfl" or market != "rush_yds":
+                raise ValueError("unregistered point-only market")
+            row.update(candidate=float(res["mean"]), point_only=True)
+            detail.update(model_mean=res["model_mean"])
+        elif res.get("ok"):
             po, pu, pp = dists.line_probs(res["pmf"], res["lo"], o.line)
             row.update(candidate=float(res["mean"]), raw_candidate_over=_dec(po, pu), raw_candidate_push=float(pp))
             detail.update(pmf_lo=res["lo"], pmf=[round(float(x), 10) for x in res["pmf"]],

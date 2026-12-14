@@ -31,7 +31,7 @@ The shared recorder kit and the settlement step are `sports/model/fwdrec.py` (fr
 | NFL | rec | covered: WR / TE / RB / FB | not_a_receiver (QB), player_history_short (< 2 appearances in the team's last 6 games), the team / opponent reasons above, target_ruled_out |
 | NFL | rec_yds | covered: same players as rec | same as rec |
 | NFL | pass_yds | covered: the confirmed starting quarterback only | not_a_quarterback, qb_starter_unconfirmed (he was not the team's primary passer last game and that passer is not definitely Out on a known report), the team / opponent reasons, target_ruled_out |
-| NFL | rush_yds | NOT covered | yards per carry is not fitted in rvs-2 (the brief asks for carries, targets and pass volume) |
+| NFL | rush_yds | nry-1, a separately versioned point extension of rvs-2 carries | carry holds, unverified role, fewer than 8 matched attempts from 2 games, insufficient position history |
 | NFL | pass_att, pass_cmp, targets, combos | not covered | sm-1 makes no forecast for them (no baseline row) |
 
 An emitted forecast can carry flags instead of abstaining: `availability_unknown` (no fresh report: the
@@ -56,6 +56,8 @@ no-absence-information path, never "healthy"), `lineup_missing` (NBA: no archive
 * Kickoff: the stored ESPN records carry no actual kickoff / tip time. Settlement records a verified bracket (the newest
   sighting of the game still scheduled, the first sighting in progress or final) and never a kickoff inferred from the
   schedule; `actual_start.value` is null on every result.
+
+The NFL rushing-yards experiment uses rvs-2's expected attempts, same-role recent yards per carry, league context and opponent yards allowed to that role. It uses neither the offered yardage line nor an invented yardage distribution. Disable with `SPORTS_SHADOW_NRY1=0`. The four-market rvs-2 artifact and its fit are unchanged.
 
 ## Rows
 

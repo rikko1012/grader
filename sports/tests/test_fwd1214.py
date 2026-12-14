@@ -311,6 +311,22 @@ def test_rvs2_redistribution_conserves_carries_and_targets_by_observed_at(bxf, n
     assert late["components"]["share"]["teammates_out"] == []
 
 
+def test_yards_same_frozen_carries_on_packaged_nfl_history(hist, bxf):
+    from contextlib import closing
+    from sports.model import rush_efficiency
+    with closing(_ro(hist)) as src:
+        boxes = rvs2.Boxes(src, "2025-09-01T00:00:00Z")
+        rush_efficiency.attach(boxes, src, "2025-09-01T00:00:00Z")
+    pid = bxf[1][SWIFT]
+    event = {"team": "CHI", "opp": "SEA", "home": 0, "player_id": pid, "start_utc": STARTF}
+    carry = _rv(bxf, None, SWIFT, "rush_att")
+    yards = rush_efficiency.with_yards(boxes, event, ATF, carry)
+    assert yards["ok"], yards.get("reason")
+    assert yards["components"]["carry_mean"] == carry["mean"]
+    assert yards["components"]["attempts"] >= 8
+    assert yards["point_only"] and "pmf" not in yards
+
+
 def test_rvs2_unknown_report_and_coverage_reasons(bxf, tmp_path):
     none = _rv(bxf, None, BURDEN, "rec")
     assert none["ok"] and "availability_unknown" in none["flags"]

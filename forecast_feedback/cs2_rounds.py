@@ -187,7 +187,8 @@ def prediction(res, verdict, model, at, event):
                          player=pid, period="maps12", line=g["line"], offer=b["market_id"],
                          revision=revision, base=g["lambda_final"], model=model, variant=VERSION,
                          start=op.iso(min(start, listed)), known=at, baseline_at=at,
-                         ref=locator, locator=locator, result=candidate(gi, pv, made, g["lambda_final"]))
+                         ref=locator, locator=locator, result=candidate(gi, pv, made, g["lambda_final"]),
+                         quote=(g["line_type"], ("over", "under"), q["board_at"]))
 
 
 def collect(queue, res, verdict, model):

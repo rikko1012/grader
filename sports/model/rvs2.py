@@ -47,7 +47,7 @@ Coverage (league nfl; exact):
   rec        covered: WR / TE / RB / FB with >= 2 recent appearances. QB -> not_a_receiver.
   rec_yds    covered: same players as rec.
   pass_yds   covered: quarterbacks who are the confirmed starter. Others -> qb_starter_unconfirmed / not_a_quarterback.
-  rush_yds   NOT covered: the brief asks for carries, targets and pass volume; yards per carry is not fitted here.
+  rush_yds   separate nry-1 point extension via the recorder; not part of the fitted rvs-2 distribution.
   every market abstains on: player_history_short, team_history_short, opponent_history_short, team_window_short,
   team_total_unreconciled, target_ruled_out.
 
@@ -688,7 +688,8 @@ def load(art_path=None):
 # --------------------------------------------------------------------------------------------------------- recorder
 class Recorder(fwdrec.Recorder):
     PREFIX, VERSION, SPORT, ENV = "rvs2", VERSION, SPORT, "SPORTS_SHADOW_RVS2"
-    MARKETS = MARKETS
+    # Preserve the four-market fitted artifact; nry-1 is a point-only extension.
+    MARKETS = MARKETS + ("rush_yds",)
     PROTOCOLS = {"*": {"id": PROTOCOL_ID, "hash": PROTOCOL, "registration": REGISTRATION}}
 
     def _prepare(self):
@@ -700,18 +701,35 @@ class Recorder(fwdrec.Recorder):
 
     def _candidate(self, market, urow, start, event_id):
         at, ncon, read_at = self.forecast_at, self.ncon, self.read_at
+        if market == "rush_yds":
+            from . import rush_efficiency
+            if not rush_efficiency.enabled():
+                return {"ok": False, "reason": "rush_efficiency_disabled", "flags": []}
+            if not getattr(self, "_yards_read", False):
+                rush_efficiency.attach(self.bx, self.hcon, _iso(_dt(at) - timedelta(days=VOL_DAYS + 30)))
+                self._yards_read = True
         lk = (urow["game_id"], urow["home"])
         if lk not in self._lines:
             self._lines[lk] = _game_line(self.hcon, urow["game_id"], urow["home"], at)
         line, line_at, lflag = self._lines[lk]
         res = forecast(self.bx, self.art["params"],
                        {"team": urow["team"], "opp": urow["opp"], "home": urow["home"],
-                        "player_id": urow["player_id"], "start_utc": start}, at, market, line,
+                        "player_id": urow["player_id"], "start_utc": start}, at,
+                       "rush_att" if market == "rush_yds" else market, line,
                        lambda ids: fwdrec.read_availability(ncon, SPORT, at, event_id, start, ids, read_at))
+        if market == "rush_yds":
+            res = rush_efficiency.with_yards(self.bx, {**urow, "start_utc": start}, at, res)
         if lflag:
             res["flags"].append(lflag)
         res["line_at"] = line_at if res.get("ok") else None
         return res
+
+    def _row(self, market, *args, **kwargs):
+        row, detail = super()._row(market, *args, **kwargs)
+        if market == "rush_yds":
+            from .rush_efficiency import VERSION as yards_version
+            row["candidate_version"] += ":" + yards_version
+        return row, detail
 
     def _finish(self):
         if getattr(self, "ncon", None) is not None:

@@ -87,7 +87,7 @@ def _text(x):
 
 
 def prediction(*, sport, event, player, stat, period, platform, offer, revision, line,
-               base, model, variant, baseline_at, known, start, ref, result, locator=None):
+               base, model, variant, baseline_at, known, start, ref, result, locator=None, quote=None):
     """Only call with a native pregame receipt and exactly matching source."""
     if sport not in SPORTS or not ref or not number(base) or not number(line):
         raise ValueError("unsupported forecast")
@@ -107,6 +107,12 @@ def prediction(*, sport, event, player, stat, period, platform, offer, revision,
                ref=digest([sport, ref]))
     if result.get("missing"):
         row["missing"] = _text(result["missing"])
+    if quote is not None:
+        kind, sides, observed = quote
+        if (kind not in ("standard", "balanced") or sorted(sides) != ["over", "under"]
+                or ts(observed) > ts(known)):
+            raise ValueError("not a current standard offer")
+        row.update(variant=kind, sides_offered=sorted(sides), quote_at=iso(ts(observed)))
     if locator is not None:
         row["locator"] = locator
     if len(encode(row)) > 6000:
@@ -130,6 +136,7 @@ def _schema(con):
         start REAL NOT NULL, sealed REAL NOT NULL, body BLOB NOT NULL, receipt TEXT NOT NULL
     ) WITHOUT ROWID;
     CREATE INDEX IF NOT EXISTS by_ref ON pairs(ref);
+    CREATE INDEX IF NOT EXISTS sealed_by_sport ON pairs(sport,sealed);
     CREATE TABLE IF NOT EXISTS results(
         id INTEGER PRIMARY KEY, ref TEXT NOT NULL, actual REAL, available REAL NOT NULL, observed REAL NOT NULL,
         status TEXT NOT NULL CHECK(status IN ('pending','void','played'))
@@ -240,6 +247,13 @@ def write(folder, rows=(), outcomes=(), *, checked=(), cursor=None, budget=.25, 
                 con.execute("""INSERT INTO cursors VALUES(?,?) ON CONFLICT(sport)
                     DO UPDATE SET pos=max(pos,excluded.pos)""", cursor)
             con.executemany("UPDATE pending SET checked=? WHERE ref=?", [(clock(), r) for r in checked])
+            # Stop new pairs before the file fills. Outstanding settlements and
+            # corrections still have the remainder and no old history is purged.
+            if rows:
+                size = con.execute("PRAGMA page_count").fetchone()[0] * con.execute("PRAGMA page_size").fetchone()[0]
+                if size >= CAP * .8:
+                    counts["reserve_full"] = len(rows)
+                    rows = ()
             # Leave margin for encoding & commit. No replayed prediction timestamp.
             expires = float("inf")
             for i, row in enumerate(rows):
@@ -268,6 +282,15 @@ def cursor(folder, sport):
     with closing(reader(folder)) as con:
         found = con.execute("SELECT pos FROM cursors WHERE sport=?", (sport,)).fetchone()
         return found[0] if found else 0
+
+
+def sealed_times(folder, sport, refs):
+    if not refs:
+        return {}
+    with closing(reader(folder)) as con:
+        return dict(con.execute(
+            "SELECT ref,max(sealed) FROM pairs WHERE sport=? AND ref IN ("
+            + ",".join("?" for _ in refs) + ") GROUP BY ref", (sport, *refs)))
 
 
 def due(folder, sport, *, limit=40, clock=time.time):
