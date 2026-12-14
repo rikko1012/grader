@@ -14,7 +14,7 @@ def run(root, sport, now=None):
     if os.getenv('SCOUT_SETTLED_FEEDBACK', '1') == '0' or not source.exists():
         return {}
     at = fb._ts(now) if now else datetime.now(timezone.utc).timestamp()
-    stats = {}
+    stats, doc = {}, {}
     # The first publication for a player and market is frozen. Older or carried
     # publications cannot seed a trial after the match has started.
     if published.exists() and published.stat().st_size <= 4_000_000:
@@ -22,6 +22,14 @@ def run(root, sport, now=None):
         if doc.get('sport') == sport and 0 <= at - fb._ts(doc['at']) <= 300:
             stats = fb.batch(root, [(r, None) for r in doc['forecasts'].values()
                                     if r.get('sport') == sport and not r.get('archived')], now=now)
+    if now is None:
+        try:
+            from . import opportunity_expansion
+            trial = opportunity_expansion.observe(root, sport, doc)
+            if trial:
+                stats['opportunity'] = trial
+        except Exception as exc:
+            stats['opportunity'] = {'error':type(exc).__name__}
     path = root/'residual-v1.db'
     if not path.exists() or 'error' in stats:
         return stats

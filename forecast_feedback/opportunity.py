@@ -292,4 +292,3 @@ def verified(body, receipt):
             ts(r["issued"]) <= ts(data["sealed"]) < ts(r["start"])):
         raise ValueError("invalid prediction clock or protocol")
     return data
-

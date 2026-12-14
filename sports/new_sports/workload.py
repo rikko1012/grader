@@ -315,4 +315,3 @@ def submit(root, work, outcomes, *, budget=.6):
             except Exception as exc:
                 skipped[type(exc).__name__ + ":" + sp] += 1
     return dict(trial.write(root, rows, outcomes), excluded=dict(skipped))
-

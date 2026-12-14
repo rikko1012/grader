@@ -135,4 +135,3 @@ def test_worker_uses_store_asof(tmp_path, monkeypatch):
     report = workload.submit(tmp_path, [(f, None)], [])
     assert report.get("forecast") == 1, report
     assert workload.submit(tmp_path, [(f, None)], [], budget=0)["excluded"]["budget:cbb"] == 1
-

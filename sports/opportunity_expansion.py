@@ -1,0 +1,182 @@
+"""Bounded post-publication worker for soccer and tennis. No forecast-store writes."""
+from __future__ import annotations
+
+import json
+import sqlite3
+import time
+from collections import Counter
+from contextlib import closing
+from pathlib import Path
+from types import SimpleNamespace
+
+from forecast_feedback import opportunity as op
+from . import expansion_board as boards, expansion_forecasts as forecasts
+from . import expansion_history as history, expansion_research as research
+from .expansion import COMPETITIONS
+from .projection_candidates import opportunity_soccer, opportunity_tennis
+
+
+def version(sport):
+    engine = opportunity_soccer if sport == "soccer" else opportunity_tennis
+    extra = [] if sport == "soccer" else [Path(engine.__file__).with_name("tennis.py"),
+                                           Path(__file__).with_name("expansion_formats.py")]
+    return op.version(sport + "-exposure-1", __file__, op.__file__, engine.__file__, *extra)
+
+
+def _read(path, size, fallback):
+    if not path.is_file() or path.stat().st_size > size:
+        return fallback
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def _join(sport, o, doc, research_doc, matches, now):
+    if (o.get("sport") != sport or set(o.get("sides") or {}) != {"over", "under"}
+            or (o["platform"], o["variant"]) not in {("prizepicks", "standard"),
+                                                     ("underdog", "balanced"), ("underdog", "standard")}
+            or not 0 <= now - op.ts(o["observed_at"]) <= 1800):
+        return None
+    f = doc["forecasts"].get(forecasts.offer_key(o))
+    if (not f or f.get("archived") or f.get("doubles_model") or f.get("side") not in o["sides"]
+            or any(f.get(k) != o[k] for k in ("sport", "platform", "offer_id", "start", "line", "stat", "scope"))
+            or f.get("offer_revision") != o["revision"]):
+        return None
+    facts = research_doc.get(research.key(o)) or {}
+    ident = f.get("identity") or {}
+    comp = ident.get("competition")
+    game = matches.get((comp, ident.get("event_id")))
+    if (not game or game.get("status") != "scheduled" or not ident.get("player_id")
+            or (COMPETITIONS.get(comp) or ("",))[0] != sport or ident != facts.get("identity")
+            or facts.get("error") or (facts.get("gated_link") or {}).get("complete") is False
+            or not op.ts(op.REGISTERED) <= op.ts(f["made_at"]) <= now
+            or not now + 3 < min(op.ts(f["start"]), op.ts(game["start"]))):
+        return None
+    return f, facts, game
+
+
+def _row(sport, o, f, game, version_id, cutoff, result):
+    ident = f["identity"]
+    start = min((game["start"], f["start"]), key=op.ts)
+    result["evidence"].update(variant=o["variant"], sides=sorted(o["sides"]), quote_observed=o["observed_at"],
+                              quote_start=o["start"], scheduled=game["start"], baseline_side=f["side"])
+    return op.prediction(sport=sport, event=ident["competition"] + ":" + str(ident["event_id"]),
+                         player=ident["player_id"], stat=f["stat"], period=f["scope"], platform=f["platform"],
+                         offer=f["offer_id"], revision=f["offer_revision"], line=f["line"], base=f["projection"],
+                         model=f["model_version"], variant=version_id, baseline_at=f["made_at"],
+                         known=op.iso(cutoff), start=start, ref=f["id"], result=result, locator=f["id"])
+
+
+def _outputs(root, sport, doc, now, deadline, counts):
+    if not doc or doc.get("sport") != sport or not 0 <= now - op.ts(doc["at"]) <= 300:
+        return []
+    status, board = boards.board(SimpleNamespace(query={"sport": sport}))
+    if status != 200:
+        counts["board_unavailable"] += 1
+        return []
+    facts_by_offer = research.saved(sport).get("players", {})
+    current = _read(root / "current-matches.json", 3_000_000, [])
+    keys = [(m.get("competition"), m["event_id"]) for m in current]
+    duplicates = Counter(keys)
+    matches = {k: m for k, m in zip(keys, current) if duplicates[k] == 1}
+    version_id = version(sport)
+    candidates = {}
+    for offer in board["offers"]:
+        try:
+            pair = _join(sport, offer, doc, facts_by_offer, matches, now)
+            if pair:
+                f, facts, game = pair
+                record = _row(sport, offer, f, game, version_id, now, op.skip("not_computed"))
+                candidates.setdefault(op.identity(record), (offer, f, facts, game, record))
+        except (KeyError, TypeError, ValueError):
+            counts["invalid_publication"] += 1
+    seen = op.recorded(root, [v[-1] for v in candidates.values()])
+    counts.update(eligible=len(candidates), repeat=len(seen))
+    checked = research._checked_paths(root.parent, history)
+    rows, simulations, cache = [], {}, {}
+    cutoff = op.iso(now)
+
+    def history_loader(player, stat, scope):
+        k = (comp, player, stat, scope)
+        if k not in cache:
+            if time.monotonic() >= deadline:
+                raise TimeoutError("history budget")
+            cache[k] = history._history(str(path), signature, player, stat, scope, cutoff, 40)
+        return cache[k]
+
+    # Work through near starts first. Seen offers cost no history reads on later passes.
+    catalog, active = {}, None
+    for k, (o, f, facts, game, record) in sorted(candidates.items(), key=lambda x: op.ts(x[1][-1]["start"])):
+        if k in seen:
+            continue
+        if time.monotonic() >= deadline or len(rows) >= 150:
+            break
+        try:
+            comp = f["identity"]["competition"]
+            if active != comp:
+                if not (root / comp / "canonical.db").is_file():
+                    counts["history_not_local"] += 1
+                    continue
+                path = checked(comp)
+                if path.resolve() != (root.resolve() / comp / "canonical.db"):
+                    raise ValueError("unexpected store")
+                signature = history._file_signature(path)
+                catalog = _read(path.parent / "matches.json", 5_000_000, {})
+                active = comp
+            if sport == "soccer":
+                result = opportunity_soccer.project(f, facts, game, catalog, history_loader, now)
+            else:
+                event = (comp, game["event_id"])
+                if event not in simulations:
+                    simulations[event] = opportunity_tennis.simulate(f, game, catalog, history_loader, now)
+                result = opportunity_tennis.projection(f, simulations[event])
+            rows.append(_row(sport, o, f, game, version_id, now, result))
+        except TimeoutError:
+            break
+        except (ValueError, TypeError, KeyError, RuntimeError, OSError, sqlite3.Error) as exc:
+            counts["input_error_" + type(exc).__name__] += 1
+            active = None
+    counts["queued"] = len(candidates) - len(seen) - len(rows)
+    return rows
+
+
+def _reviews(root, sport, now):
+    due = op.due(root, sport, limit=64, clock=lambda: now)
+    results, checked = [], []
+    if not due:
+        return results, checked
+    with closing(sqlite3.connect((root / "forecasts.db").resolve().as_uri() + "?mode=ro",
+                                 timeout=.05, uri=True)) as con:
+        for ref, native in due:
+            if op.digest([sport, native]) != ref:
+                continue
+            saved = con.execute("""SELECT f.payload,r.payload FROM forecasts f JOIN reviews r ON f.id=r.forecast_id
+                                    WHERE f.id=? ORDER BY r.rowid DESC LIMIT 1""", (native,)).fetchone()
+            checked.append(ref)
+            if not saved:
+                continue
+            try:
+                f, review = map(json.loads, saved)
+                if (f.get("sport") != sport or f["id"] != native or review["forecast_id"] != native
+                        or op.ts(review["known_at"]) > now or not review.get("result_ids")):
+                    continue
+                actual = review["actual"]
+                void = actual is None and review.get("participation") == ["did_not_play"]
+                if actual is not None and (not op.number(actual) or review.get("participation") != ["played"]):
+                    continue
+                results.append(op.resolution(sport, native, actual, review["known_at"],
+                                             void=void, pending=actual is None and not void))
+            except (KeyError, TypeError, ValueError):
+                continue
+    return results, checked
+
+
+def observe(root, sport, doc, *, clock=time.time, budget=.8):
+    if sport not in {"soccer", "tennis"} or not op.on(sport) or root.resolve() != boards.root(sport).resolve():
+        return {}
+    now, counts = clock(), Counter()
+    deadline = time.monotonic() + budget
+    reviews, checked = _reviews(root, sport, now)
+    result = op.write(root, outcomes=reviews, checked=checked, clock=clock)
+    if result.get("paused"):
+        return result
+    rows = _outputs(root, sport, doc, now, deadline, counts)
+    return {**result, **counts, **op.write(root, rows, clock=clock)}
