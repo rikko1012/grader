@@ -146,20 +146,55 @@ def _write():
         finally:_QUEUE.task_done()
 
 
+def _progress(directory, result, sports):
+    """O(sports + bounded spool) summary. No packet contents or filenames in ops."""
+    path = directory / 'last-drain.json'
+    try:
+        previous = {}
+        if path.is_file() and path.stat().st_size <= 16384:
+            try:
+                old = json.loads(path.read_text(encoding="utf-8"))
+                for sport, values in old.get("sports",{}).items():
+                    if sport in NEW_SPORTS:
+                        previous[sport] = {k: values[k] for k in ("at","packets","received","added","rejected")
+                                           if type(values.get(k)) in (int,float) and 0 <= values[k] <= 10**12}
+            except (OSError,TypeError,ValueError,AttributeError):
+                previous = {}
+        now = int(time.time())
+        for sport, counts in sports.items():
+            previous[sport] = dict(counts,at=now)
+        pending = []
+        for entry in (directory / 'pending').glob('*.json'):
+            try:
+                pending.append(entry.stat().st_mtime)
+            except FileNotFoundError:
+                continue
+            if len(pending) > MAX_PENDING:
+                break
+        _atomic(path, dict(at=now, pending=len(pending), oldest_s=max(0, int(now-min(pending))) if pending else 0,
+                           last_pass=result,sports=previous))
+    except (OSError,ValueError,OverflowError,RecursionError):
+        # Advisory only. Never roll back a durable receipt for an ops counter.
+        pass
+
+
 def drain(directory, target, seconds=30):
     """Background worker; retries keep queued source records and existing history."""
     directory,target=Path(directory),Path(target)
     if not 0<seconds<=60:raise ValueError('invalid worker time budget')
     deadline=time.monotonic()+seconds
     result={'applied':0,'added':0,'errors':0}
+    by_sport = {}
     pending=sorted((directory/'pending').glob('*.json'),key=lambda p:p.stat().st_mtime)
     for path in pending:
         if time.monotonic()>=deadline:break
+        counter = None
         try:
             if path.stat().st_size>MAX_PACKED+256:raise ValueError('queued packet too large')
             body=json.loads(path.read_text())
             packet=decode(body)
             if path.stem!=body['id']:raise ValueError('packet path mismatch')
+            counter = by_sport.setdefault(packet['sport'],dict(packets=0,received=0,added=0,rejected=0))
             with tempfile.TemporaryDirectory(prefix='history-worker-',dir=directory) as temp:
                 source=Path(temp)/'snapshot.db'
                 with closing(sqlite3.connect(source)) as con,con:
@@ -176,9 +211,15 @@ def drain(directory, target, seconds=30):
                     {'id':body['id'],'state':'applied','rows':len(packet['records']),'added':merged['added']})
             path.unlink(missing_ok=True)  # transport only; observations committed and source remains on GitHub
             result['applied']+=1;result['added']+=merged['added']
+            counter["packets"] += 1
+            counter["received"] += len(packet["records"])
+            counter["added"] += merged["added"]
         except (OSError,sqlite3.Error,ValueError,KeyError,TypeError,RuntimeError) as exc:
             result['errors']+=1
             result['last_error_type']=type(exc).__name__
+            if counter is not None:
+                counter["rejected"] += 1
+    _progress(directory, result, by_sport)
     return result
 
 

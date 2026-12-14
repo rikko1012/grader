@@ -310,6 +310,15 @@ ALERT_RULES = {                                         # sports/RUNBOOK.md sect
 def alerts(o):
     """-> [{"level": "page"|"warn", "code", "detail"}] from an ops() snapshot. Pure function (tested)."""
     out = []
+    imports = o.get("new_sports_import")
+    if isinstance(imports,dict):
+        queued, age = imports.get("pending"), imports.get("oldest_s")
+        report = imports.get("last_pass")
+        if (type(queued) is int and queued>0 and type(age) is int and age>600
+                or isinstance(report,dict) and report.get("errors")):
+            out.append({"level":"warn","code":"sport_history_delivery_delay",
+                        "detail":{"pending":queued,"oldest_s":age,
+                                  "errors":report.get("errors") if isinstance(report,dict) else None}})
     new_history=o.get("new_sports_history")
     if new_history and new_history.get("state") != "scheduled":
         out.append({"level":"warn","code":"new_sports_history_attention",
@@ -793,6 +802,8 @@ def ops_with_alerts():
     from .new_sports.capture_health import shadow_status
     o["new_sports_shadow"] = shadow_status(DATA_DIR / "new_sports")
     o["new_sports_capture"] = capture_status(DATA_DIR / "new_sports")
+    if os.environ.get("SCOUT_NEW_SPORTS_IMPORT", "0") == "1":
+        o["new_sports_import"] = settle_stages("new_sports_handoff/last-drain.json")
     if os.environ.get("SCOUT_NEW_SPORTS_HISTORY", "0") == "1":
         from .config import DATA_DIR
         from .new_sports.automatic import status as new_sports_status
