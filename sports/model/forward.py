@@ -546,7 +546,7 @@ def forecast_league(scon, hcon, league, forecast_at=None, log=print):
     rec7 = _fwd_recorder(scon, hcon, league, forecast_at, log)   # nmr-1 (NBA, A17) / rvs-2 (NFL, A18) SHADOW
     if rec7 is not None:
         try:
-            from . import market_rivals
+            from gradecore import market_rivals
             rec7.rivals = market_rivals.begin(rec7, quotes, (eid for eid, _ in idmap))
         except Exception as exc:
             out["rivals_unavailable"] = type(exc).__name__

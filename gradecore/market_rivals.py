@@ -22,7 +22,7 @@ from gradecore.market_snapshot import Market, Reference
 REGISTERED = "2026-12-14T16:33:12Z"
 PROTOCOL = "01f659397b27b0eb05cda8fa177f734a53032d94ad41efea093a3470090e4bbd"
 VERSION = "market-rivals-1"
-FILE = Path(__file__).resolve().parents[2] / "gradecore" / "coverage_1214.json"
+FILE = Path(__file__).resolve().with_name("coverage_1214.json")
 MAX_HISTORY = 3000                  # rows per league, streamed once, newest first
 PER_COHORT = 500
 COUNTS = frozenset(("pts", "points", "reb", "ast", "assists", "rebounds", "fg3m", "threes", "rec", "rush_att"))

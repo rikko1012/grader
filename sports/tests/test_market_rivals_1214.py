@@ -8,7 +8,7 @@ import pytest
 
 from sports.contracts import SideQuote
 from sports.model import fwdrec
-from sports.model import market_rivals as m
+from gradecore import market_rivals as m
 
 AT = "2026-12-15T10:00:00Z"
 KICK = "2026-12-15T14:00:00Z"
