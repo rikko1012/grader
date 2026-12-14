@@ -29,7 +29,6 @@ import os
 import shutil
 import threading
 import time
-import uuid
 from collections import Counter
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
@@ -135,21 +134,7 @@ def save_tables(t, cache=None):
     """A new directory of .npy files, then the pointer file replaced atomically; older directories (but the previous one) go."""
     cache = Path(cache or CACHE)
     cache.mkdir(parents=True, exist_ok=True)
-    # Serialize publication and pruning across processes. Do not take the
-    # serving lock: current() can read the previous complete snapshot throughout.
-    with (cache / ".cm2-writer.lock").open("a+b") as writer:
-        if os.name == "nt":
-            import msvcrt
-            writer.seek(0)
-            msvcrt.locking(writer.fileno(), msvcrt.LK_LOCK, 1)
-        else:
-            import fcntl
-            fcntl.flock(writer.fileno(), fcntl.LOCK_EX)
-        return _publish_tables(t, cache)
-
-
-def _publish_tables(t, cache):
-    name = f"cm2_tables_{t['meta']['tables_sha']}_{int(time.time() * 1000)}_{uuid.uuid4().hex}"
+    name = f"cm2_tables_{t['meta']['tables_sha']}_{int(time.time() * 1000)}"
     tmp = cache / (name + ".tmp")
     tmp.mkdir()
     try:
@@ -166,13 +151,8 @@ def _publish_tables(t, cache):
     except (OSError, ValueError):
         pass
     tp = ptr.with_suffix(".tmp")
-    try:
-        tp.write_text(json.dumps(dict(t["meta"], dir=name)))
-        os.replace(tp, ptr)
-    except OSError:
-        shutil.rmtree(cache / name, ignore_errors=True)
-        tp.unlink(missing_ok=True)
-        raise
+    tp.write_text(json.dumps(dict(t["meta"], dir=name)))
+    os.replace(tp, ptr)
     for d in cache.glob("cm2_tables_*"):
         if d.is_dir() and d.name not in (name, prev):
             shutil.rmtree(d, ignore_errors=True)

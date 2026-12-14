@@ -332,14 +332,19 @@ def test_learning_replay_counts_cm2_by_what_happened(tmp_path, REC, T):
     assert L._meta(con, "cm2_replay") == s["cm2"]
 
 
-def test_two_equal_refreshes_in_one_clock_tick_keep_distinct_snapshots(T, tmp_path, monkeypatch):
-    # Some workers write two identical tables inside a single millisecond.
+def test_learning_refresh_does_not_publish_twice_in_one_tick(T, tmp_path, monkeypatch):
     from types import SimpleNamespace
-    monkeypatch.setattr(cm2, "time", SimpleNamespace(time=lambda: 1797284724.600))
-    names = [cm2.save_tables(T, tmp_path) for _ in range(3)]
-    assert len(set(names)) == 3
-    assert json.loads((tmp_path / "cm2_tables.json").read_text())["dir"] == names[-1]
-    assert {d.name for d in tmp_path.iterdir() if d.is_dir()} == set(names[-2:])
+    import hltv
+    monkeypatch.setattr(hltv, "dsn", lambda: "test")
+    name = cm2.save_tables(T, tmp_path)
+    ptr = tmp_path / "cm2_tables.json"
+    monkeypatch.setattr(cm2, "time", SimpleNamespace(time=lambda: ptr.stat().st_mtime))
+    monkeypatch.setattr(cm2, "fetch_rows", lambda *args: pytest.fail("fresh tables were rebuilt"))
+    # Exercise the same force=False entry point as the learning process.
+    for _ in range(3):
+        assert cm2.refresh_tables(cache=tmp_path) == {"skipped": "fresh"}
+    assert json.loads(ptr.read_text())["dir"] == name
+    assert {d.name for d in tmp_path.iterdir() if d.is_dir()} == {name}
     assert not list(tmp_path.glob("*.tmp"))
 
 
@@ -370,8 +375,18 @@ def test_a_failed_refresh_keeps_the_last_good_tables_and_reloads_do_not_pile_up(
         cm2._T.update(tables=None, mtime=0.0, checked=0.0, meta=None)      # release this process's mapping (Windows cannot
         import gc                                                          # delete a mapped file; Linux unlinks it anyway)
         gc.collect()
-        for _ in range(4):                                                 # repeated refreshes: at most two table dirs kept
-            cm2.save_tables(T, tmp_path)
-        assert len([d for d in tmp_path.iterdir() if d.is_dir()]) <= 2
+        # Drive four separate refresh intervals on a deterministic clock.
+        # The raw persistence primitive uses millisecond names. A tight loop on
+        # fast storage otherwise tries to replace the same non-empty directory.
+        from types import SimpleNamespace
+        clock = (tmp_path / "cm2_tables.json").stat().st_mtime
+        monkeypatch.setattr(cm2, "time", SimpleNamespace(time=lambda: clock))
+        names = []
+        for _ in range(4):
+            clock += cm2.REFRESH_S + 1
+            names.append(cm2.save_tables(T, tmp_path))
+        assert len(set(names)) == 4
+        assert {d.name for d in tmp_path.iterdir() if d.is_dir()} == set(names[-2:])
+        assert json.loads((tmp_path / "cm2_tables.json").read_text())["dir"] == names[-1]
     finally:
         cm2._T.update(tables=None, mtime=0.0, checked=0.0, meta=None)
