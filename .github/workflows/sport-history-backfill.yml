@@ -31,12 +31,15 @@ jobs:
       # silently alter the default-branch automation or enable member features.
       - uses: actions/checkout@v4
         with:
-          ref: 1de1ee5c5ba064f2e95adf67fcf6bd06a387ca1e
+          ref: 059ebdba29336946476245225bc1939fe6d1c9e8
       - name: Record the collector actually running
         run: |
           echo "Collector build $(git rev-parse HEAD)" >> "$GITHUB_STEP_SUMMARY"
           git grep -q 'series_score_without_map_boxes' -- sports/new_sports/cod_recovery.py
           git grep -q 'series_format_conflict' -- sports/new_sports/cod_recovery.py
+          git grep -q 'series_winner_conflict' -- sports/new_sports/cod_recovery.py
+          git grep -q 'class SourceRetries' -- scripts/github_sport_backfill.py
+          git grep -q 'soccer_final.exclude_unused' -- sports/expansion_history.py
           git grep -q 'CBB_HANDOFF_SECONDS' -- scripts/upload_sport_history.py
           git grep -q 'def _calendar_queue' -- sports/new_sports/discover.py
       - name: Isolate collection from every serving database

@@ -21,6 +21,9 @@ def test_isolated_collect_and_resume_use_one_reviewed_build():
         assert pin not in (OLD, "53a422d78fc19d7b9bdd40df4feef876bb532327")
         assert "Collector build $(git rev-parse HEAD)" in text
         assert "git grep -q 'series_format_conflict'" in text
+        assert "git grep -q 'class SourceRetries'" in text
+        assert "git grep -q 'series_winner_conflict'" in text
+        assert "git grep -q 'soccer_final.exclude_unused'" in text
         assert text.index("Collector build") < text.index("SPORT_HISTORY_COLLECTOR_TOKEN:")
         assert "sport-history-v1-" in text
         assert "SPORTS_DATA_DIR=$RUNNER_TEMP/history-$SPORT" in text
@@ -37,7 +40,12 @@ def test_pinned_collector_has_expected_capabilities():
         ("sports/new_sports/cod_recovery.py", "Asia Pacific|Latin America"),
         ("sports/new_sports/cod_recovery.py", "series_score_without_map_boxes"),
         ("sports/new_sports/cod_recovery.py", "series_format_conflict"),
-        ("scripts/github_sport_backfill.py", "CoD final format conflict"),
+        ("scripts/github_sport_backfill.py", "CoD result conflict"),
+        ("scripts/github_sport_backfill.py", "class SourceRetries"),
+        ("sports/new_sports/cod_recovery.py", "series_winner_conflict"),
+        ("sports/expansion_history.py", "soccer_final.exclude_unused("),
+        ("sports/new_sports/automatic.py", "failed_target"),
+        ("sports/expansion_exchanges.py", "verified_series"),
         ("sports/new_sports/collect.py", "score = score_only("),
         ("sports/new_sports/discover.py", "def _calendar_queue("),
         ("sports/new_sports/automatic.py", "needs_calendar_followup"),
