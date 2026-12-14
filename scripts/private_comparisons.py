@@ -38,7 +38,7 @@ def _compare(v):
 
 def rivals(entries):
     """Same offers for both sides of each comparison. Never pool a different price basis."""
-    from sports.model import market_rivals as mr
+    from gradecore import market_rivals as mr
     cohorts = defaultdict(list)
     absent = Counter()
     for row, result in entries:
