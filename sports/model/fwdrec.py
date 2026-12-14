@@ -42,7 +42,7 @@ already stores (sports.store: ESPN event revisions and final box stat observatio
                 `issued` (we saw the game NOT started after the seal). Otherwise True, with the reason.
   result        status played (every box part final, participation played; actual = their sum; available = the newest
                 first-observed time of those records), void (did not play / inactive, or the game postponed /
-                cancelled), else the row stays queued (unresolved after GIVE_UP_DAYS, never exported).
+                cancelled), else retry regularly and move to daily follow-up after GIVE_UP_DAYS.
 Results go to fwd_results (append-only, one row per sealed row); the forecast rows are never touched.
 
     python -m sports.model.fwdrec status
@@ -60,6 +60,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from .. import config
+from . import trial_queue
 
 VERSION = "fr-1"
 UNREGISTERED = "UNREGISTERED"
@@ -314,7 +315,7 @@ CREATE TRIGGER IF NOT EXISTS fwd_results_no_update BEFORE UPDATE ON fwd_results
   BEGIN SELECT RAISE(ABORT, 'forward results are append-only'); END;
 CREATE TRIGGER IF NOT EXISTS fwd_results_no_delete BEFORE DELETE ON fwd_results
   BEGIN SELECT RAISE(ABORT, 'forward results are append-only'); END;
-"""
+""" + trial_queue.SCHEMA
 
 
 def db(prefix=None, path=None):
@@ -346,6 +347,26 @@ def _stable(x):
     if isinstance(x, (list, tuple)):
         return [_stable(v) for v in x]
     return x
+
+
+def _forecast_content(row):
+    """Only IDs and refresh clocks are disposable. The original published
+    receipt stays sealed, including its original id, price facts and time.
+    Any different model, probability, price, evidence or hold remains distinct.
+    """
+    ignored = {"issued", "known", "input_cutoff", "forecast_at", "baseline_at",
+               "baseline_forecast_id", "first_observation", "rivals"}
+    return "v2:" + _sha({k:v for k,v in row.items() if k not in ignored})[:32]
+
+
+def _same_receipt(con, prefix, last, content):
+    if last is None:
+        return False
+    if last[0].startswith("v2:"):
+        return last[0] == content
+    # A pre-upgrade comparison must retain its original hash and integrity.
+    existing = con.execute(f"SELECT row_json FROM {prefix}_rows WHERE row_id=?", (last[1],)).fetchone()
+    return bool(existing and _forecast_content(json.loads(existing[0])) == content)
 
 
 class Recorder:
@@ -543,9 +564,9 @@ class Recorder:
                     or _dt(row["baseline_at"]) > _dt(issued) or not row["revision"] or row["revision"] == "None"):
                 self.c["future_input"] += 1
                 continue
-            content = _sha({k: v for k, v in row.items() if k not in ("issued", "known", "input_cutoff", "forecast_at")})[:32]
-            last = self.con.execute(f"SELECT content_sha FROM {P}_last WHERE offer_record_id = ?", (rid,)).fetchone()
-            if last is not None and last[0] == content:
+            content = _forecast_content(row)
+            last = self.con.execute(f"SELECT content_sha,row_id FROM {P}_last WHERE offer_record_id = ?", (rid,)).fetchone()
+            if _same_receipt(self.con, P, last, content):
                 self.c["unchanged"] += 1
                 continue
             row["first_observation"] = last is None      # "first pregame observation" per offer and model pair
@@ -577,7 +598,11 @@ class Recorder:
         if not keep:
             return 0
         proto, reg = self.protocol(market)
-        batch = _sha([self.VERSION, self.art["sha"], market, self.forecast_at, sealed, len(keep), keep[0][0]])[:20]
+        # The wall clock has second precision. A real late change or a
+        # same-second A-B-A revision must never reuse a sealed row id.
+        previous = self.con.execute(f"SELECT max(rowid) FROM {P}_rows").fetchone()[0] or 0
+        batch = _sha([self.VERSION, self.art["sha"], market, self.forecast_at, sealed,
+                      previous, [entry[4] for entry in keep]])[:20]
         dg = digest({"registered": reg, "sealed": sealed, "forecasts": [r[1] for r in keep]})
         for sha, dj in new_detail.items():
             self.con.execute(f"INSERT OR IGNORE INTO {P}_detail VALUES (?,?)", (sha, dj))
@@ -608,7 +633,27 @@ class Recorder:
                 pass
         return len(keep)
 
+    def _capacity(self):
+        p = self.PREFIX
+        n = self.con.execute(f"SELECT MAX(rowid) FROM {p}_rows").fetchone()[0] or 0
+        used = (self.con.execute(f"SELECT v FROM {p}_meta WHERE k='bytes'").fetchone() or (0,))[0]
+        cap = _env_int(f"SPORTS_{p.upper()}_MAX_MB", getattr(self, "MB_DEFAULT", MAX_MB))*1_000_000
+        if p == "n8r1":
+            cap = min(cap, 64_000_000)
+        rows = _env_int(f"SPORTS_{p.upper()}_MAX_ROWS", getattr(self, "ROW_DEFAULT", MAX_ROWS))
+        status = "full" if self.c["cap_skipped"] or n>=rows or used>=cap else (
+            "near" if n>=.8*rows or used>=.8*cap else "ok")
+        return dict(rows=n, tracked_bytes=used, row_cap=rows, byte_cap=cap, state=status)
+
     def close(self):
+        if self.con is not None:
+            try:
+                self.c["capacity"] = self._capacity()
+                if self.c["capacity"]["state"] != "ok" and self.log is not None:
+                    self.log({"forward_capacity":self.PREFIX, **self.c["capacity"],
+                              "batch_skips": self.c["cap_skipped"]})
+            except Exception:
+                self.c.setdefault("capacity", {"state":"unknown"})
         try:
             self._finish()
         except Exception:                                 # noqa: BLE001
@@ -699,6 +744,8 @@ def status(path=None):
             out["results"] = {f"{c}:{s}:{'unresolved' if u else 'timed'}": n for c, s, u, n in con.execute(
                 "SELECT cohort, status, timing_unresolved, COUNT(*) FROM fwd_results GROUP BY 1, 2, 3")}
             out["pending"] = con.execute("SELECT COUNT(*) FROM fwd_pending").fetchone()[0]
+            if _has(con, "trial_wait"):
+                out["late_backlog"] = trial_queue.counts(con)
         con.close()
     return out
 
@@ -809,9 +856,10 @@ def settle(scon, now=None, path=None, budget_s=SETTLE_S, max_events=SETTLE_EVENT
         con = db(None, path)
         out["queued"] = _ingest_rvs1(con)
         con.commit()
-        events = [r[0] for r in con.execute(
-            "SELECT event, MIN(start) FROM fwd_pending WHERE start < ? GROUP BY event ORDER BY 2 LIMIT ?",
-            (now, int(max_events)))]
+        out["requeued"] = trial_queue.restore(con, now, max_rows) if budget_s > 0 and max_events > 0 else 0
+        con.commit()
+        out["late_backlog"] = trial_queue.counts(con)
+        events = trial_queue.events(con, now, max_events)
         done = 0
         for event in events:
             if time.time() - t0 > budget_s or done >= max_rows:
@@ -841,18 +889,18 @@ def _wait(out, why):
 
 def _settle_event(scon, con, event, now, room, out):
     facts = _event_facts(scon, event)
-    pend = con.execute("SELECT cohort, row_id, start FROM fwd_pending WHERE event = ? AND start < ? ORDER BY start, "
-                       "cohort, row_id LIMIT ?", (event, now, int(room))).fetchall()
+    pend = trial_queue.pending(con, event, now, room)
     old = _iso(_dt(now) - timedelta(days=GIVE_UP_DAYS))
     void_game = facts["status"] in ("postponed", "cancelled")
     if facts["status"] != "final" and not void_game:
         for cohort, row_id, start in pend:
-            if start < old:                              # never resolved: leaves the queue, never becomes a result
+            trial_queue.defer(con, cohort, row_id, event, start, "event_not_final", now, aged=start < old)
+            if start < old:                              # move to the bounded daily recheck
                 con.execute("DELETE FROM fwd_pending WHERE cohort = ? AND row_id = ?", (cohort, row_id))
                 out["gave_up"] += 1
             else:
                 _wait(out, "event_not_final")
-        return 0
+        return len(pend)
     stat_cache, shown_ids, made = {}, {}, []
     for cohort, row_id, start in pend:
         r = con.execute(f"SELECT r.row_json, s.sealed FROM {cohort}_rows r JOIN {cohort}_seals s ON s.batch_id = "
@@ -870,6 +918,7 @@ def _settle_event(scon, con, event, now, room, out):
                 stat_cache[k] = _stat_result(scon, row["sport"], event, row["player"], row["stat"])
             status, actual, avail, src, why = stat_cache[k]
         if status is None:
+            trial_queue.defer(con, cohort, row_id, event, start, why, now, aged=start < old)
             if start < old:
                 con.execute("DELETE FROM fwd_pending WHERE cohort = ? AND row_id = ?", (cohort, row_id))
                 out["gave_up"] += 1
@@ -902,9 +951,10 @@ def _settle_event(scon, con, event, now, room, out):
                         (cohort, row_id, res["event"], res["stat"], now, res["status"], int(res["timing_unresolved"]),
                          json.dumps(res, sort_keys=True, separators=(",", ":"), allow_nan=False)))
             con.execute("DELETE FROM fwd_pending WHERE cohort = ? AND row_id = ?", (cohort, row_id))
+            trial_queue.completed(con, cohort, row_id)
             out[res["status"]] += 1
             out["timing_unresolved"] += int(res["timing_unresolved"])
-    return len(made)
+    return len(pend)
 
 
 def export_results(cohort, since, path=None, include_unresolved=False):

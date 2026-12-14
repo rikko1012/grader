@@ -121,7 +121,7 @@ def _native_rows(con, sport, bounds, basis):
     else:
         end, rid, after = bounds
     page = con.execute(f"""
-        SELECT r.rowid, r.row_json,r.batch_id,s.registered,s.sealed,s.digest,s.n,r.seq,
+        SELECT r.rowid, r.row_json,r.batch_id,s.registered,s.sealed,s.digest,s.n,r.seq,r.row_id,
                x.result_json,x.settled_at
         FROM {prefix}_rows r
         LEFT JOIN {prefix}_seals s ON s.batch_id=r.batch_id
@@ -129,13 +129,19 @@ def _native_rows(con, sport, bounds, basis):
         WHERE r.rowid>? AND r.rowid<=? ORDER BY r.rowid LIMIT ?
     """, (*params, rid, after, end, LIMIT+1)).fetchall()
     rows = []
-    for _, raw, key, reg, stamp, digest, count, seq, result, observed in page[:LIMIT]:
+    has_wait = con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='trial_wait'").fetchone()
+    for _, raw, key, reg, stamp, digest, count, seq, row_id, result, observed in page[:LIMIT]:
         row = json.loads(raw)
         if not digest or row["sport"] != sport:
             raise ValueError("unsealed forecast")
         rows.append(dict(batch=key, digest=digest, seq=seq, count=count, registered=reg,
                          sealed=stamp, row=row, result=json.loads(result) if result else None,
                          settled_at=observed))
+        if has_wait and not result:
+            waiting = con.execute("""SELECT reason,last_check,next_check,attempts,aged FROM trial_wait
+                                     WHERE cohort=? AND row_id=?""", (prefix,row_id)).fetchone()
+            if waiting:
+                rows[-1]["follow_up"] = dict(zip(("reason","checked","next","checks","daily"), waiting))
     return rows, (end, rid, page[LIMIT-1][0]) if len(page) > LIMIT else None
 
 

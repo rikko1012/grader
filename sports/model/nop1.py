@@ -49,7 +49,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import dists, fwdrec, rush_efficiency, rvs2
+from . import dists, fwdrec, rush_efficiency, rvs2, trial_queue
 from .fwdrec import _dt, _iso, _ts
 
 VERSION = "nop-1"
@@ -446,6 +446,7 @@ class Recorder(fwdrec.Recorder):
 
     PREFIX, VERSION, SPORT, ENV = "nop1", VERSION, SPORT, ENV
     MARKETS = MARKETS
+    ROW_DEFAULT, MB_DEFAULT = MAX_ROWS, MAX_MB
     PROTOCOLS = {"*": {"id": PROTOCOL_ID, "hash": PROTOCOL, "registration": REGISTRATION}}
 
     @classmethod
@@ -579,7 +580,11 @@ class Recorder(fwdrec.Recorder):
         self.c["not_pregame"] += len(packed) - len(keep)
         if not keep:
             return 0
-        batch = _sha([VERSION, self.art["sha"], market, self.forecast_at, sealed, len(keep), keep[0][0]])[:20]
+        # The wall clock has second precision. A real late change or a
+        # same-second A-B-A revision must never reuse a sealed row id.
+        previous = self.con.execute("SELECT max(rowid) FROM nop1_rows").fetchone()[0] or 0
+        batch = _sha([VERSION, self.art["sha"], market, self.forecast_at, sealed,
+                      previous, [entry[4] for entry in keep]])[:20]
         dg = fwdrec.digest({"kind": KIND, "registered": reg, "sealed": sealed, "forecasts": [r[1] for r in keep]})
         for sha, dj in new_detail.items():
             self.con.execute("INSERT OR IGNORE INTO nop1_detail VALUES (?,?)", (sha, dj))
@@ -686,8 +691,10 @@ def settle(scon, now=None, path=None, budget_s=fwdrec.SETTLE_S, max_events=fwdre
         con = fwdrec.db("nop1", path)
         con.executescript(EXTRA_SCHEMA)
         old = _iso(_dt(now) - timedelta(days=fwdrec.GIVE_UP_DAYS))
-        events = [r[0] for r in con.execute("SELECT event, MIN(start) FROM nop1_pending WHERE start < ? GROUP BY event "
-                                            "ORDER BY 2 LIMIT ?", (now, int(max_events)))]
+        out["requeued"] = trial_queue.restore(con, now, max_rows, line=True) if budget_s > 0 and max_events > 0 else 0
+        con.commit()
+        out["late_backlog"] = trial_queue.counts(con, line=True)
+        events = trial_queue.events(con, now, max_events, line=True)
         done = 0
         for event in events:
             if time.time() - t0 > budget_s or done >= max_rows:
@@ -713,12 +720,12 @@ def settle(scon, now=None, path=None, budget_s=fwdrec.SETTLE_S, max_events=fwdre
 
 def _settle_event(scon, con, event, now, old, room, out):
     facts = fwdrec._event_facts(scon, event)
-    pend = con.execute("SELECT row_id, start FROM nop1_pending WHERE event = ? AND start < ? ORDER BY start, row_id "
-                       "LIMIT ?", (event, now, int(room))).fetchall()
+    pend = trial_queue.pending(con, event, now, room, line=True)
     void_game = facts["status"] in ("postponed", "cancelled")
-    made, cache = 0, {}
+    cache = {}
 
     def wait(row_id, start, why):
+        trial_queue.defer(con, "nop1", row_id, event, start, why, now, aged=start < old)
         if start < old:
             con.execute("DELETE FROM nop1_pending WHERE row_id = ?", (row_id,))
             out["gave_up"] += 1
@@ -762,8 +769,8 @@ def _settle_event(scon, con, event, now, old, room, out):
         con.execute("DELETE FROM nop1_pending WHERE row_id = ?", (row_id,))
         out[status] += 1
         out["timing_unresolved"] += int(bool(unresolved))
-        made += 1
-    return made
+        trial_queue.completed(con, "nop1", row_id)
+    return len(pend)
 
 
 # ----------------------------------------------------------------------------------------------------------- export

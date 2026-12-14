@@ -194,6 +194,27 @@ def summarize(group, entries, basis):
     return summary
 
 
+def _timing_groups(entries):
+    """Report late/unconfirmed receipts beside verified ones. A diagnostic only."""
+    output = {}
+    for label, valid in (("verified", True), ("unconfirmed", False)):
+        group = [(r, outcome) for r,outcome in entries if outcome and outcome["verified"] is valid]
+        decided = [(r, outcome["actual"]) for r, outcome in group if outcome["status"] == "played"]
+        errors = {}
+        for field in ("line", "baseline", "candidate"):
+            values = []
+            for row, y in decided:
+                point = row.get(field)
+                if field == "candidate" and point is None:
+                    point = row.get("baseline")
+                if op.number(point):
+                    values.append(abs(point-y))
+            errors[field] = dict(n=len(values), mae=sum(values)/len(values) if values else None)
+        output[label] = dict(played=len(decided), voids=len(group)-len(decided),
+                             events=len({r["event"] for r,y in decided}), errors=errors)
+    return output
+
+
 def evaluate(pages, *, now=None):
     now = time.time() if now is None else now
     ordered = sorted(_verify(pages, now), key=lambda f: (op.ts(f["sealed"]), f["seq"]))
@@ -202,6 +223,7 @@ def evaluate(pages, *, now=None):
     single = pages[0]["basis"] == "single"
     fields = tuple(k for k in op.GROUP if not line_only or k!="version")
     excluded, seen, facts = Counter(), set(), {}
+    waiting = defaultdict(Counter)
     for f in ordered:
         row = f["row"]
         if row.get("environment") != "production" or "non_production" in row.get("flags", ()):
@@ -224,13 +246,22 @@ def evaluate(pages, *, now=None):
             _check(facts.setdefault(stat_key, outcome["actual"]) == outcome["actual"], "conflicting results")
         group = tuple(row[k] for k in fields) + ((row["sides_offered"][0],) if single else ())
         groups[group].append((row, outcome))
+        if outcome is None and f.get("follow_up"):
+            follow = f["follow_up"]
+            why = str(follow.get("reason") or "unknown")[:70]
+            waiting[group][("daily:" if follow.get("daily") else "waiting:") + why] += 1
     if line_only:
         from scripts.private_comparisons import line_group
     first = pages[0]
+    output = []
+    for k,v in sorted(groups.items()):
+        summary = line_group(k,v) if line_only else summarize(k,v,first["basis"])
+        summary.update(outcome_timing=_timing_groups(v), pending_checks=dict(waiting[k]))
+        output.append(summary)
     return dict(sport=first["sport"], basis=first["basis"], status=first["status"], total=len(ordered),
                 excluded=dict(excluded), selected=len(seen), automatic_release=False,
                 last_seal=ordered[-1]["sealed"] if ordered else None,
-                groups=[line_group(k,v) if line_only else summarize(k,v,first["basis"]) for k,v in sorted(groups.items())])
+                groups=output)
 
 
 def main():

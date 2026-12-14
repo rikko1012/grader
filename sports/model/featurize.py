@@ -283,7 +283,9 @@ def _team_absence(pg, tg, tgs, absences=None, up_games=()):
             out[j] = np.nan if outs is None else sum(ew[p] for p in rot if p in set(outs)) / 240.0
         else:
             out[j] = sum(ew[p] for p in rot if p not in played_now) / 240.0
-        for p in played_now:
+        # Stable rotation order controls floating point addition on later
+        # games. A new worker process must not change the same model inputs.
+        for p in sorted(played_now, key=str):
             last_played[p] = k
         k += 1
     return out
