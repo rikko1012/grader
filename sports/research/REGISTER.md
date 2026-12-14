@@ -947,3 +947,49 @@ Unchanged:
 - the decision rule (A11 6, owner decides any switch).
 
 The book parts are scored late, so they use every recorded prop up to the run that scores them rather than the first 150. This is disclosed here, before any score exists.
+
+## Amendment A16 - rvs-1 NFL rush attempts = team rush volume x player share, prospective shadow (registered 2026-12-14, BEFORE the rvs-1 artifact was fitted, any forward row recorded, or the Dec 13 cases replayed through it)
+Owner decision 2026-12-14: historical outperformance is no longer the sole promotion path; upgrades are built and
+compared prospectively. The Dec 13 misses (Monangai, Taylor, Hubbard) and the PG-05B studies have been SEEN; nothing
+here is a confirmation on them. Forward protocol: `rvs-1-rush-att-dec14-v1`, registered 2026-12-14T07:56:27Z
+(digest de3e0002424509c04b785eb114d613df4d3a142dd16985bef88d3ad79193f313), baseline sm-1, period full_game.
+
+1. **What it is.** `sports/model/rvs1.py`: E[carries] = V x s. Never displayed, never graded, sm-1 untouched.
+   Recorder switch `SPORTS_SHADOW_RVS1` (default ON, 0 = off). No serving switch exists in this amendment.
+2. **Team volume V.** Expected TEAM carries (ds-1 `nfl_tg.carries`: every rush in the box, QB scrambles and kneel-downs
+   included - ds-1 has no play type, so they are not separated; they sit in the non-back share and are never
+   redistributed). Poisson log-linear, frozen coefficients: const, log EW team carries, log EW team plays, log EW
+   carries allowed by the opponent (all EW over up to 8 prior final games within 400 days, half-life 4 games, at least
+   3 games each), home, team spread / 7 and (implied team total - 22) / 5 multiplied by a has-line flag, and a
+   line-missing indicator. Missing game line = its own indicator, never 0 / 22. Training lines are nflverse closing
+   lines (stated mismatch with a live pregame line). The prop line is never an input.
+3. **Player share.** Backs = ds-1 position RB / FB. Window = the team's last 6 final games within 63 days. A back's own
+   share q = EW sum of his carries / EW sum of team carries over the window games he APPEARS in (a missed game is not
+   zero usage); the target needs >= 2 appearances. Rotation = backs with >= 2 appearances in the window and one in the
+   last 3 games. RB budget B = EW RB carries / EW team carries over the window.
+4. **Availability (point-in-time).** Archive rows with observed_at <= forecast time only: the ESPN league report entry
+   judged by `availability.ruling` (the definite-Out bar) and the game-day lineup flags keyed on the raw ESPN game number
+   with the archived start equal to the scheduled start (PR #335 join). Team state KNOWN = a league-report read within
+   24 h before the forecast time, or lineup flags for the game. Otherwise UNKNOWN: share = q (the player's own
+   appearances, no assumption about any teammate), flagged, no redistribution. Questionable / doubtful keep their share.
+5. **Redistribution (KNOWN only).** Present-state shares p_b = q_b x min(1, B / sum of rotation q). Vacated v = sum of
+   p over rotation backs ruled Out. Each remaining rotation back gains rho x v x q^gamma / sum over remaining q^gamma;
+   (1 - rho) x v stays unassigned (replacements). When the team has games in its last 10 (same season) that every Out
+   back missed and the target played, the target's share in those games (n games) is blended: (n x share_without +
+   kappa x proportional) / (n + kappa). Caps: share <= cap (frozen 99th percentile of single-game RB shares); the
+   remaining backs together never exceed the rotation budget (gains scaled down), so remaining + unassigned = budget.
+   rho, gamma, kappa are fitted on box scores (a rotation back with p >= 0.10 absent from the box = the vacancy, used
+   for FITTING only; a forecast never infers Out from a box).
+6. **Distribution.** Negative binomial on the sm-1 integer grid 0..50 (`dists.negbin`), one frozen alpha fitted by
+   likelihood on walk-forward UNKNOWN-mode means (no availability hindsight -> not too narrow). Not the sm-1 ratio
+   family (its quintile-edge jump, PG-05B8).
+7. **Missing inputs.** Not a back, target ruled Out, short team / opponent / player history, unreconciled team totals,
+   no artifact: no forecast, reason recorded in the row (candidate NULL). Missing game line and unknown availability
+   are flags on an emitted forecast.
+8. **Fit.** Packaged ds-1 (`history_ds1_2026-10-23.db.gz`), games final and started before 2026-10-23T00:00:00Z.
+   Box scores only.
+9. **Record.** One row per PrizePicks / Underdog rush_att offer with a stored sm-1 forecast, written pregame by wall
+   clock (issued < scheduled start), append-only, each run's rows sealed as one batch (sha256 of the contract JSON).
+   Probabilities are stored as raw research values only (no as-shown baseline is verified by the recorder).
+10. **Evaluation.** Codex's forward review (evaluator f6c4667f) on the sealed rows; primary = MAE with fallback to the
+    baseline when rvs-1 abstains, per-game bootstrap. No promotion, grade, stake or display follows from this amendment.
