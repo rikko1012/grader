@@ -56,7 +56,7 @@ def coverage(path, source_event, observed_at, player_rows, *, missing="completed
                     (str(source_event),observed_at,player_rows,None if player_rows else missing))
 
 
-def append(path, rows, max_mb=512):
+def append(path, rows, max_mb=None):
     """Content-identical re-reads dedupe; corrections append. Never prune results."""
     if len(rows)>2000:
         raise ValueError('batch exceeds 2000 rows')
@@ -76,6 +76,9 @@ def append(path, rows, max_mb=512):
         revision=hashlib.sha256((encoded+'|'+row['observed_at']).encode()).hexdigest()
         items.append((encoded,(revision,row['sport'],row['player_id'],row['event_id'],row['scope'],row['start'],row['observed_at'],json.dumps(row,allow_nan=False))))
     with closing(open_store(path)) as con,con:
+        if max_mb is None:
+            from .history_capacity import limit
+            max_mb = limit(path,"cbb" if items and all(item[1]=="cbb" for _, item in items) else "")
         con.execute('BEGIN IMMEDIATE')
         # Measure after opening/locking: schema/WAL creation and any preceding
         # writer must be included. Reserve index and WAL space for every new row

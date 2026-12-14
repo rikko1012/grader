@@ -319,6 +319,14 @@ def alerts(o):
             out.append({"level":"warn","code":"sport_history_delivery_delay",
                         "detail":{"pending":queued,"oldest_s":age,
                                   "errors":report.get("errors") if isinstance(report,dict) else None}})
+        sizes = imports.get("storage")
+        for name,size in list(sizes.items())[:16] if isinstance(sizes,dict) else ():
+            if not isinstance(size,dict):
+                continue
+            used,limit = size.get("file_mib"),size.get("limit_mib")
+            if type(used) in (int,float) and type(limit) in (int,float) and limit>0 and used>=.80*limit:
+                out.append({"level":"warn","code":"history_file_near_limit",
+                            "detail":{"store":name, "file_mib":used,"limit_mib":limit}})
     new_history=o.get("new_sports_history")
     if new_history and new_history.get("state") != "scheduled":
         out.append({"level":"warn","code":"new_sports_history_attention",

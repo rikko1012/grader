@@ -15,7 +15,7 @@ from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import import_history, store
+from . import history_capacity, import_history, store
 from .catalog import NEW_SPORTS
 
 MAX_PACKED = 60000
@@ -146,7 +146,7 @@ def _write():
         finally:_QUEUE.task_done()
 
 
-def _progress(directory, result, sports):
+def _progress(directory, result, sports, target):
     """O(sports + bounded spool) summary. No packet contents or filenames in ops."""
     path = directory / 'last-drain.json'
     try:
@@ -172,7 +172,8 @@ def _progress(directory, result, sports):
             if len(pending) > MAX_PENDING:
                 break
         _atomic(path, dict(at=now, pending=len(pending), oldest_s=max(0, int(now-min(pending))) if pending else 0,
-                           last_pass=result,sports=previous))
+                           last_pass=result,sports=previous,
+                           storage=history_capacity.sizes(target,NEW_SPORTS)))
     except (OSError,ValueError,OverflowError,RecursionError):
         # Advisory only. Never roll back a durable receipt for an ops counter.
         pass
@@ -204,8 +205,10 @@ def drain(directory, target, seconds=30):
                 # Old receivers reject v2, so a deployment race cannot alter full-game history.
                 split=packet['version']==2
                 folder=target/packet['sport']
-                merged=import_history.merge(source,(folder/'splits' if split else folder)/'history.db',sport=packet['sport'],
-                    sha256=hashlib.sha256(source.read_bytes()).hexdigest(),max_rows=MAX_ROWS,max_mb=192 if split else 512)
+                destination=(folder/'splits' if split else folder)/'history.db'
+                budget=192 if split else history_capacity.limit(destination,packet['sport'])
+                merged=import_history.merge(source,destination,sport=packet['sport'],
+                    sha256=hashlib.sha256(source.read_bytes()).hexdigest(),max_rows=MAX_ROWS,max_mb=budget)
                 if not merged['complete']:raise RuntimeError('incomplete packet import')
             _atomic(directory/'receipts'/(body['id']+'.json'),
                     {'id':body['id'],'state':'applied','rows':len(packet['records']),'added':merged['added']})
@@ -219,7 +222,7 @@ def drain(directory, target, seconds=30):
             result['last_error_type']=type(exc).__name__
             if counter is not None:
                 counter["rejected"] += 1
-    _progress(directory, result, by_sport)
+    _progress(directory, result, by_sport, target)
     return result
 
 
