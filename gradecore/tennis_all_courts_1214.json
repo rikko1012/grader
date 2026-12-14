@@ -1,0 +1,9 @@
+{
+  "registered": "2026-12-14T20:04:18Z",
+  "series": "tennis-all-courts-1214-v1",
+  "supplements": "gradecore/opportunity_1214.json",
+  "design": "Separate private alternative run on every matching two-sided standard tennis singles offer in the production comparison, including cases with no verifiable court metadata. Keep the existing same-surface results, including abstentions. Never impute a surface. Compare independently regardless of the specific-court model's output. No member recommendations or stakes.",
+  "inputs": "Use only complete, count-based service and return observations per player from the same provider within a historical match, same tour level, unique completed player events inside 365 days, maximum 40 per stat with at least two complete matches per player. Match and data timestamps must precede issue time. Exclude the target event. Do not use the price or line as an input.",
+  "simulation": "Use the same verified singles match format, 2048 deterministic simulations and point engine as the surface-specific model. Balance the selected player's historical serve success and the complement of the opponent's return success by their recorded point exposures, with half-count smoothing on each. Aces and double faults need their own usable opportunity counts. Full game and first-set games only when the engine implements the market and period exactly. Completed matches only.",
+  "evaluation": "Use the pre-existing paired review rules including baseline fallback on abstention. Point error and Brier on the same settled quotes with event-based intervals, push separated. Split by version, platform, stat and period. No review threshold changes. Invalidate records with unverified settlement, future facts, or mixed versions. Compare exclusively from this registration time. Even successful evidence cannot automatically change member grades."
+}
