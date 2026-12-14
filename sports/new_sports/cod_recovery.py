@@ -217,10 +217,10 @@ def score_only(path, day, tournament, cursor, event, raw, at):
         teams = [match['team_1_id'], match['team_2_id']]
         scores = [match['team_1_score'], match['team_2_score']]
         win = match['best_of'] // 2 + 1
-        # Terminal 4 wins in a listed BO5 or 5 in an Asia Pacific BO7.
-        # Keep this conflict as raw evidence only. Never infer a new best-of.
-        conflict = bool(cup and final and max(scores) == win + 1
-                        and (win == 3 or name.startswith("CDC Asia Pacific ")))
+        # Two consistent public listings can still show an impossible
+        # grand-final score (4 in BO5, 5 in BO7). Record a contradiction
+        # for any verified Cup region. Never infer extra maps or a winner.
+        conflict = bool(cup and final and max(scores) == win + 1)
         # The two pages agree on 1-0 for a listed BO7 final. Keep this
         # contradiction in the evidence ledger only. Never infer a walkover.
         if (winter and match['event_id'] == 208 and final and win == 4
