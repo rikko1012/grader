@@ -261,6 +261,7 @@ def _collect_window(db, main, scores, inputs, until, start, tip, prefix, finder,
         ).fetchall()
         targets = list(finder(inputs, rows).items())
         # Keep source transactions short. A retry can safely re-read an uncommitted page.
+        page_missing = 0
         for offset in range(0, len(targets), 40):
             if time.monotonic() >= until:
                 return
@@ -270,10 +271,13 @@ def _collect_window(db, main, scores, inputs, until, start, tip, prefix, finder,
                     missing = _schedule(db, main, dict(targets[offset : offset + 40]))
                 finally:
                     main.rollback()
-                if missing:
-                    _mark(db, prefix + "missing", _state(db, prefix + "missing") + missing)
+                page_missing += missing
         before = low
         with db:
+            # An interrupted page is retried from its old cursor. Count missing
+            # sources only when that page actually commits.
+            if page_missing:
+                _mark(db, prefix + "missing", _state(db, prefix + "missing") + page_missing)
             _mark(db, prefix + "high", high)
             _mark(db, prefix + "floor", floor)
             _mark(db, prefix + "before", 0 if before == floor else before)
@@ -281,14 +285,37 @@ def _collect_window(db, main, scores, inputs, until, start, tip, prefix, finder,
             return
 
 
+def _fair():
+    return os.environ.get("SPORTS_PAIRED_FAIR_1214", "1") == "1" and direct_proof.enabled()
+
+
+def _retry_direct(db, main, scores, inputs, until, tip):
+    """Use at most one bounded direct scan. Never move the registered score cursor."""
+    anchor = _state(db, "direct_before") or tip
+    try:
+        _collect_window(
+            db, main, scores, inputs, until, anchor, tip, "direct_",
+            direct_proof.targets, min(60_000, MAX_SCORE_ROWS),
+        )
+    except (sqlite3.Error, OSError, ValueError, TimeoutError):
+        return False
+    return True
+
+
 def _parts(root, db, main, end, limit):
     attempt = time.time_ns()
+    fair = _fair()
+    turn = _state(db, "part_turn") % 4 if fair else 0
     for _ in range(limit):
         if time.monotonic() >= end or _size(db) > CACHE_BYTES - 6_000_000:
             break
+        # Old, healthy requests can otherwise sit behind a permanent stream
+        # of new priority-zero files. Once per four successful reads choose
+        # the oldest file, regardless of source. Never add a decoder pass.
+        order = "file ASC" if fair and turn == 3 else "priority,file DESC"
         part = db.execute(
             "SELECT file FROM pending AS p WHERE NOT EXISTS(SELECT 1 FROM errors e "
-            "WHERE e.file=p.file AND e.occurred_at=?) ORDER BY priority,file DESC LIMIT 1",
+            "WHERE e.file=p.file AND e.occurred_at=?) ORDER BY " + order + " LIMIT 1",
             (attempt,),
         ).fetchone()
         if not part:
@@ -319,6 +346,9 @@ def _parts(root, db, main, end, limit):
             db.executemany("INSERT OR IGNORE INTO quotes VALUES(?,?)", saved)
             db.execute("DELETE FROM pending WHERE file=?", (fid,))
             db.execute("DELETE FROM errors WHERE file=?", (fid,))
+            if fair:
+                turn = (turn + 1) % 4
+                _mark(db, "part_turn", turn)
             if skipped:
                 _mark(db, "missing", _state(db, "missing") + skipped)
 
@@ -348,6 +378,13 @@ def run(root, budget=34, max_parts=144):
         _init(db)
         tip = scores.execute("SELECT COALESCE(MAX(rowid),0) FROM scorecard").fetchone()[0]
         prior = _state(db, "before") or tip
+        # In a cold replay every pass can end with control files still queued.
+        # Give direct receipts part of the *existing scan* slice on those passes.
+        # The decoder keeps its full window, and a large queue drains first.
+        direct_error = direct_tried = False
+        if _fair() and 0 < _count(db, "pending") <= 4096 and budget >= 2:
+            direct_tried = True
+            direct_error = not _retry_direct(db, main, scores, inputs, started + budget * 0.14, tip)
         _collect(db, main, scores, inputs, started + budget * 0.44, prior, tip)
         # The decoder often has no cold parts while recent pages are hot.
         # Reuse only its spare slice, with the same pass cap and end time.
@@ -366,27 +403,9 @@ def run(root, budget=34, max_parts=144):
         # advance or reset the original score cursor.
         _parts(root, db, main, end, max_parts)
         direct = {}
-        direct_error = False
         if direct_proof.enabled():
-            if time.monotonic() < end - 0.2 and not _count(db, "pending"):
-                anchor = _state(db, "direct_before") or tip
-                try:
-                    _collect_window(
-                        db,
-                        main,
-                        scores,
-                        inputs,
-                        end - 0.15,
-                        anchor,
-                        tip,
-                        "direct_",
-                        direct_proof.targets,
-                        min(60_000, MAX_SCORE_ROWS),
-                    )
-                except (sqlite3.Error, OSError, ValueError, TimeoutError):
-                    # The original proof is still usable. Leave the supplemental
-                    # cursor on the last complete page for a bounded retry.
-                    direct_error = True
+            if not direct_tried and time.monotonic() < end - 0.2 and not _count(db, "pending"):
+                direct_error = not _retry_direct(db, main, scores, inputs, end - 0.15, tip)
             direct = dict(
                 direct_through=_state(db, "direct_high"),
                 direct_before=_state(db, "direct_before"),

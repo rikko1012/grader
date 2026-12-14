@@ -1,0 +1,9 @@
+# PG-08 • Progress during archive backlog
+
+At 02:47:50 UTC on 14 December the ordinary NBA/NFL recovery cursor was 757,469 and 229 quote references waited for archived parts. At 03:16:20 UTC the cursor had advanced to 744,925 with 287 waiting. The separate direct-book cursor stayed at 808,732. A pending file prevented that scan from even starting. This makes the historical comparison incomplete. It says nothing about the direction of a model effect.
+
+On passes that start with 1 to 4,096 pending references and at least two spare seconds, the independent reader uses up to the first 14% of the existing pass. The original discovery phase still ends at 44%. Archive reading retains the remaining 56% and a single decode pass. Under sustained load the fourth successful file read takes the earliest pending file ID, using the same checksum and record checks. A read that yields cannot spend this turn. Larger queues prioritize existing work. The direct reader can still use ordinary spare time on a clear queue. It never takes two passes.
+
+Control and direct high-water marks, history and eligibility stay separate. Interrupted score pages can requeue the same IDs without duplicating quotes or increasing the count of missing items twice. Missing counts are per completed page and can still include the same absent key on different pages. A corrupt archive stays visible. No score, pick, forecast, settlement, payout, grade or stored archive is rewritten.
+
+Check the authenticated paired-evidence report with direct=1 after at least two completed settlement passes. Compare checked_at, pending, before, direct_before, bad_parts, missing, direct_missing, and quote count. A high-water mark alone is not evidence of completion. The memory reserve, 128 MiB quota and settlement timeout are unchanged. SPORTS_PAIRED_FAIR_1214=0 restores the earlier scan and priority order. SPORTS_DIRECT_PROOF_1213=0 disables the direct comparison. Both preserve prior receipts.
