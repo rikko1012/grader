@@ -1,0 +1,8 @@
+{
+  "registered": "2026-12-14T20:15:06Z",
+  "series": "soccer-linked-minutes-1214-v1",
+  "question": "Do exposure-based estimates for regulation shots, shots on target, goals, assists, saves and fouls improve errors at the offered line when the player's exact ESPN count can be paired with that player's FotMob minutes? Use verified identities only. Digital records without both sources remain in coverage totals.",
+  "inputs": "Private comparison on new baselines issued after registration. Join final, played, regulation rows inside the same competition store on the canonical ESPN player, event and identical scheduled date. Accept those six integer counts from ESPN and 1 to 90 whole minutes from FotMob. Both observations must have been available by issue time. Reject dupes, DNPs, future results and the target event. No extra-time scaling. Never turn missing stats into zeros. Preserve explicit reported zeros. No use of a book price or target line to fit workload.",
+  "method": "Retain exposure model per-minute rate and rotation splits. Use the same 365-day, most recent 20 eligible games, 3+ appearances and total at least 90 minutes. Prior direct matchups only. Keep an input digest and the source combination with the record. Retain existing same-provider support separately. Single offered sides remain an independent point-only cohort.",
+  "review": "Keep the existing offer-based prospective protocol, exact identities, versions, dates, market and platform scopes, settlement and sample requirements. Compare mean absolute error and paired Brier score where two-sided and scored. Retain abstentions and coverage. No retrospective additions to this cohort, promotion, grade, stake or current member forecast changes."
+}
