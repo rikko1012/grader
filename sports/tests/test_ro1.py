@@ -741,6 +741,10 @@ def test_run_cost_is_bounded(tmp_path, fitted):
 
 def test_step0_audit_is_read_only_counts_only(tmp_path, monkeypatch, fitted):
     import hashlib
+    # RSS belongs to the whole pytest process, including previous suites.
+    # Exercise the real 400 MB boundary deterministically. The next test
+    # covers a process over the limit and must still see a partial audit.
+    monkeypatch.setattr(ro1, "_rss_mb", lambda: 400.0)
     news = _news(tmp_path / "pgn.db")
     _world(tmp_path, monkeypatch, "on", "1", news, fitted)
     d = tmp_path / "on"
@@ -751,6 +755,7 @@ def test_step0_audit_is_read_only_counts_only(tmp_path, monkeypatch, fitted):
     assert res["read_only"] and res["outcomes_read"] is False
     nba = res["leagues"]["nba"]
     assert nba["rows_per_kind"]["injury"]["total"] >= 3 and "lineup" in nba["rows_per_kind"]
+    assert "stopped_over_memory" not in nba
     p = nba["props"]
     assert p["n"] == 2                                                # two PrizePicks identities, last revision each
     s = p["share_all"]
@@ -770,10 +775,10 @@ def test_audit_stops_over_its_memory_cap_with_a_partial_result_and_writes_nothin
     d = tmp_path / "on"
     files = [news, d / "canonical.db", d / "model" / "forecasts.db"]
     before = [hashlib.sha256(f.read_bytes()).hexdigest() for f in files]
-    monkeypatch.setattr(ro1, "_rss_mb", lambda: 10_000.0)          # /proc is absent locally: force the stop
+    monkeypatch.setattr(ro1, "_rss_mb", lambda: 401.0)  # just over the real limit
     res = ro1.audit(data_dir=d, news_path=news, since="2026-01-01T00:00:00Z", leagues=("nba",), max_mb=400)
     nba = res["leagues"]["nba"]
-    assert nba["stopped_over_memory"] == {"rss_mb": 10_000.0, "props_done": 0} and nba["props"]["n"] == 0
+    assert nba["stopped_over_memory"] == {"rss_mb": 401.0, "props_done": 0} and nba["props"]["n"] == 0
     assert nba["truncated"] is False and nba["identities"] == 2
     monkeypatch.setattr(ro1, "_rss_mb", lambda: 50.0)              # under the cap: runs, but cut at 1 identity
     cut = ro1.audit(data_dir=d, news_path=news, since="2026-01-01T00:00:00Z", leagues=("nba",), max_props=1)
