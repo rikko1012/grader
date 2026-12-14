@@ -30,6 +30,13 @@ def run(root, sport, now=None):
                 stats['opportunity'] = trial
         except Exception as exc:
             stats['opportunity'] = {'error':type(exc).__name__}
+        try:
+            from . import opportunity_expansion
+            supplement = opportunity_expansion.observe(root, sport, doc, budget=.55, single=True)
+            if supplement:
+                stats['one_side'] = supplement
+        except Exception as exc:
+            stats['one_side'] = {'error':type(exc).__name__}
     path = root/'residual-v1.db'
     if not path.exists() or 'error' in stats:
         return stats

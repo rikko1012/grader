@@ -9,7 +9,7 @@ from math import fsum
 from pathlib import Path
 import time
 
-from forecast_feedback import opportunity as trial
+from forecast_feedback import opportunity as trial, single_offer
 from . import forecast, settle, store
 from .opponent_trials import reference
 
@@ -255,11 +255,23 @@ def candidate(f, rows, *, title=None):
     return result
 
 
-def prediction(f, rows, title):
+def prediction(f, rows, title, *, single=False):
     sport, i, q = f["sport"], f["identity"], f["quote"]
+    if single:
+        side = single_offer.offered(sport, f["platform"], q)
+        if not side or trial.ts(f["forecast_at"]) < trial.ts(single_offer.REGISTERED):
+            return None
+        # Match the actual observed native quote. Canonical player and event ids
+        # belong to the resolved identity and need not equal provider ids.
+        if (str(q.get("offer_id")) != str(f["offer_id"]) or q.get("line") != f["line"]
+                or q.get("stat") != f["market"] or q.get("scope") != f["period"]
+                or not f.get("inputs_hash") or q.get("platform") != f["platform"]):
+            return None
+    elif set(q["sides"]) != {"over", "under"} or q.get("variant") != "standard":
+        return None
     if (f.get("status") != "ok" or f["availability_mode"] != "observed" or not i["resolved"]
             or not i.get("team_id") or not i.get("opponent_id") or str(i["team_id"]) == str(i["opponent_id"])
-            or set(q["sides"]) != {"over", "under"} or q.get("variant") != "standard" or not q.get("fresh")
+            or not q.get("fresh")
             or f["player_id"] != i["player_id"] or f["event_id"] != i["event_id"]):
         return None
     at = f["forecast_at"]
@@ -267,13 +279,19 @@ def prediction(f, rows, title):
         return None
     if trial.ts(f["inputs_known_through"]) > trial.ts(at):
         return None
-    return trial.prediction(sport=sport, platform=f["platform"], event=f["event_id"], player=f["player_id"],
+    locator = {"identity": reference(f), "inputs": f.get("inputs_hash")}
+    if single:
+        locator["side"] = side
+    row = trial.prediction(sport=sport, platform=f["platform"], event=f["event_id"], player=f["player_id"],
         stat=f["market"], period=f["period"], line=f["line"], offer=f["offer_id"], revision=f["quote_hash"],
         base=f["projection"], model=f["version"] + "@" + f["artifact_sha256"], variant=VERSION,
         start=min(f["start_at"], i["source_start"], key=trial.ts), baseline_at=at, known=at,
-        ref=reference(f), locator={"identity": reference(f), "inputs": f.get("inputs_hash")},
+        ref=reference(f), locator=locator,
         result=candidate(f, rows, title=title),
-        quote=(q["variant"], q["sides"], f["quote_known_at"]))
+        quote=None if single else (q["variant"], q["sides"], f["quote_known_at"]))
+    if single:
+        return single_offer.tag(row, q, f["quote_known_at"], forecast.QUOTE_FRESH_S)
+    return row
 
 
 def resolution(f, receipt):

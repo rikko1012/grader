@@ -9,7 +9,7 @@ from contextlib import closing
 from pathlib import Path
 from types import SimpleNamespace
 
-from forecast_feedback import opportunity as op
+from forecast_feedback import opportunity as op, single_offer
 from . import expansion_board as boards, expansion_forecasts as forecasts
 from . import expansion_history as history, expansion_research as research
 from .expansion import COMPETITIONS
@@ -29,8 +29,14 @@ def _read(path, size, fallback):
     return json.loads(path.read_text(encoding="utf-8"))
 
 
-def _join(sport, o, doc, research_doc, matches, now):
-    if (o.get("sport") != sport or set(o.get("sides") or {}) != {"over", "under"}
+def _join(sport, o, doc, research_doc, matches, now, *, single=False):
+    if single:
+        if (o.get("single_checked") is not True or not single_offer.offered(sport, o.get("platform"), o)
+                or not 0 <= now - op.ts(o["observed_at"]) < boards.MAX_AGE):
+            return None
+    elif set(o.get("sides") or {}) != {"over", "under"}:
+        return None
+    if (o.get("sport") != sport
             or (o["platform"], o["variant"]) not in {("prizepicks", "standard"),
                                                      ("underdog", "balanced"), ("underdog", "standard")}
             or not 0 <= now - op.ts(o["observed_at"]) <= 1800):
@@ -47,26 +53,29 @@ def _join(sport, o, doc, research_doc, matches, now):
     if (not game or game.get("status") != "scheduled" or not ident.get("player_id")
             or (COMPETITIONS.get(comp) or ("",))[0] != sport or ident != facts.get("identity")
             or facts.get("error") or (facts.get("gated_link") or {}).get("complete") is False
-            or not op.ts(op.REGISTERED) <= op.ts(f["made_at"]) <= now
+            or not op.ts(single_offer.REGISTERED if single else op.REGISTERED) <= op.ts(f["made_at"]) <= now
             or not now + 3 < min(op.ts(f["start"]), op.ts(game["start"]))):
         return None
     return f, facts, game
 
 
-def _row(sport, o, f, game, version_id, cutoff, result):
+def _row(sport, o, f, game, version_id, cutoff, result, *, single=False):
     ident = f["identity"]
     start = min((game["start"], f["start"]), key=op.ts)
     result["evidence"].update(variant=o["variant"], sides=sorted(o["sides"]), quote_observed=o["observed_at"],
                               quote_start=o["start"], scheduled=game["start"], baseline_side=f["side"])
-    return op.prediction(sport=sport, event=ident["competition"] + ":" + str(ident["event_id"]),
+    row = op.prediction(sport=sport, event=ident["competition"] + ":" + str(ident["event_id"]),
                          player=ident["player_id"], stat=f["stat"], period=f["scope"], platform=f["platform"],
                          offer=f["offer_id"], revision=f["offer_revision"], line=f["line"], base=f["projection"],
                          model=f["model_version"], variant=version_id, baseline_at=f["made_at"],
                          known=op.iso(cutoff), start=start, ref=f["id"], result=result, locator=f["id"],
-                         quote=(o["variant"], o["sides"], o["observed_at"]))
+                         quote=None if single else (o["variant"], o["sides"], o["observed_at"]))
+    if single:
+        return single_offer.tag(row, o, o["observed_at"], boards.MAX_AGE)
+    return row
 
 
-def _outputs(root, sport, doc, now, deadline, counts):
+def _outputs(root, sport, doc, now, deadline, counts, *, single=False):
     if not doc or doc.get("sport") != sport or not 0 <= now - op.ts(doc["at"]) <= 300:
         return []
     status, board = boards.board(SimpleNamespace(query={"sport": sport}))
@@ -82,14 +91,14 @@ def _outputs(root, sport, doc, now, deadline, counts):
     candidates = {}
     for offer in board["offers"]:
         try:
-            pair = _join(sport, offer, doc, facts_by_offer, matches, now)
+            pair = _join(sport, offer, doc, facts_by_offer, matches, now, single=single)
             if pair:
                 f, facts, game = pair
-                record = _row(sport, offer, f, game, version_id, now, op.skip("not_computed"))
+                record = _row(sport, offer, f, game, version_id, now, op.skip("not_computed"), single=single)
                 candidates.setdefault(op.identity(record), (offer, f, facts, game, record))
         except (KeyError, TypeError, ValueError):
             counts["invalid_publication"] += 1
-    seen = op.recorded(root, [v[-1] for v in candidates.values()])
+    seen = op.recorded(single_offer.journal(root) if single else root, [v[-1] for v in candidates.values()])
     counts.update(eligible=len(candidates), repeat=len(seen))
     checked = research._checked_paths(root.parent, history)
     rows, simulations, cache = [], {}, {}
@@ -129,7 +138,7 @@ def _outputs(root, sport, doc, now, deadline, counts):
                 if event not in simulations:
                     simulations[event] = opportunity_tennis.simulate(f, game, catalog, history_loader, now)
                 result = opportunity_tennis.projection(f, simulations[event])
-            rows.append(_row(sport, o, f, game, version_id, now, result))
+            rows.append(_row(sport, o, f, game, version_id, now, result, single=single))
         except TimeoutError:
             break
         except (ValueError, TypeError, KeyError, RuntimeError, OSError, sqlite3.Error) as exc:
@@ -139,8 +148,8 @@ def _outputs(root, sport, doc, now, deadline, counts):
     return rows
 
 
-def _reviews(root, sport, now):
-    due = op.due(root, sport, limit=64, clock=lambda: now)
+def _reviews(root, sport, now, *, single=False):
+    due = op.due(single_offer.journal(root) if single else root, sport, limit=64, clock=lambda: now)
     results, checked = [], []
     if not due:
         return results, checked
@@ -170,14 +179,17 @@ def _reviews(root, sport, now):
     return results, checked
 
 
-def observe(root, sport, doc, *, clock=time.time, budget=.8):
+def observe(root, sport, doc, *, clock=time.time, budget=.8, single=False):
+    if budget <= 0 or (single and not single_offer.enabled()):
+        return {}
     if sport not in {"soccer", "tennis"} or not op.on(sport) or root.resolve() != boards.root(sport).resolve():
         return {}
     now, counts = clock(), Counter()
     deadline = time.monotonic() + budget
-    reviews, checked = _reviews(root, sport, now)
-    result = op.write(root, outcomes=reviews, checked=checked, clock=clock)
+    journal = single_offer.journal(root) if single else root
+    reviews, checked = _reviews(root, sport, now, single=single)
+    result = op.write(journal, outcomes=reviews, checked=checked, clock=clock)
     if result.get("paused"):
         return result
-    rows = _outputs(root, sport, doc, now, deadline, counts)
-    return {**result, **counts, **op.write(root, rows, clock=clock)}
+    rows = _outputs(root, sport, doc, now, deadline, counts, single=single)
+    return {**result, **counts, **op.write(journal, rows, clock=clock)}

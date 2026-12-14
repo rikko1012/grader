@@ -846,6 +846,13 @@ def run(root, *, now=None, env=None, max_offers=MAX_OFFERS, max_settle=MAX_SETTL
                 report["workload_retry"] = recover(root, budget=min(1.5, remaining - 3.))
             except Exception as exc:
                 report["workload_retry"] = {"error": type(exc).__name__}
+        remaining = budget_s + SUMMARY_SLACK_S - (clock() - t0)
+        if remaining >= 4.0:
+            try:
+                from .workload_recovery import recover
+                report["one_side"] = recover(root, budget=1., single=True)
+            except Exception as exc:
+                report["one_side"] = {"error": type(exc).__name__}
     if not stop and budget_s + SUMMARY_SLACK_S - (clock() - t0) >= 3:
         try:
             from forecast_feedback.quality import after_traces

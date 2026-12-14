@@ -239,7 +239,7 @@ def hltv_clock(folder, connect, *, clock=time.time):
         for mid,at,live,seen in games if live is False and seen and at),clock=clock)
 
 
-def record(kind, *args):
+def _record(kind, *args):
     """Diagnostics are isolated from the collections and the production grader."""
     try:
         return {"added": {
@@ -251,3 +251,19 @@ def record(kind, *args):
         # table must never block a grade, a calendar refresh or a settlement.
         print("opportunity timing", kind, type(exc).__name__, flush=True)
         return {"error":type(exc).__name__}
+
+
+def record(kind, *args):
+    result = _record(kind, *args)
+    if kind in {"schedule", "expansion"} and len(args) > 1:
+        # Some slates have no two-sided quotes at all. Independently seal
+        # the same fresh source observation only when a supplement exists.
+        try:
+            from . import single_offer
+            folder, sport = args[:2]
+            extra = Path(folder) / single_offer.STORE
+            if sport in single_offer.SPORTS and single_offer.enabled() and enabled(extra, sport):
+                result["single"] = _record(kind, extra, *args[1:])
+        except Exception as exc:
+            result["single"] = {"error": type(exc).__name__}
+    return result

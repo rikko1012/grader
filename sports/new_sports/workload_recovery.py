@@ -13,7 +13,7 @@ from pathlib import Path
 import sqlite3
 import time
 
-from forecast_feedback import opportunity as op
+from forecast_feedback import opportunity as op, single_offer
 from . import forecast, settle, store, workload
 
 CURSOR = "new-retry:" + workload.VERSION
@@ -40,11 +40,13 @@ def _key(entry):
                 offer=offer,version=forecast.VERSION+"@"+forecast.ARTIFACT_SHA256,candidate_version=workload.VERSION)
 
 
-def _capture(root, end_time, clock):
+def _capture(root, end_time, clock, *, single=False):
     path = root / forecast.DB_NAME
     if not path.is_file():
         return {}
-    after = op.cursor(root, CURSOR)
+    journal = single_offer.journal(root) if single else root
+    registered = op.ts(single_offer.REGISTERED if single else op.REGISTERED)
+    after = op.cursor(journal, CURSOR)
     end, todo = _recent(path, after)
     if not todo:
         return {}
@@ -53,10 +55,11 @@ def _capture(root, end_time, clock):
     for entry in todo:
         idx, sp, *_, at, starts, version, status = entry
         if (sp not in forecast.NEW_SPORTS or version != forecast.VERSION or status != "ok" or not op.on(sp)
-                or not max(op.ts(op.REGISTERED), now - forecast.QUOTE_FRESH_S) <= op.ts(at) <= now < op.ts(starts)):
+                or (single and entry[6] != "underdog")
+                or not max(registered, now - forecast.QUOTE_FRESH_S) <= op.ts(at) <= now < op.ts(starts)):
             continue
         valid[idx] = _key(entry)
-    done = op.recorded(root, valid.values())
+    done = op.recorded(journal, valid.values())
     rows, pos, last = [], after, (None,None)
     with closing(sqlite3.connect(path.resolve().as_uri()+"?mode=ro",uri=True,timeout=.06)) as con:
         for entry in todo:
@@ -78,12 +81,15 @@ def _capture(root, end_time, clock):
                         or not op.ts(f["forecast_at"]) <= op.ts(f["captured_at"]) <= now
                         or not 0 <= now - op.ts(f["quote_known_at"]) < forecast.QUOTE_FRESH_S):
                     seen["not_fresh_live"] += 1
+                elif (len(f["quote"]["sides"]) != (1 if single else 2)
+                      or single and not single_offer.offered(f["sport"], f["platform"], f["quote"])):
+                    seen["other_quote_type"] += 1
                 else:
                     sp = f["sport"]
                     k = (sp,f["player_id"],f["forecast_at"])
                     if k != last[0]:
                         last = (k,store.history(root/sp/"history.db", sp, f["player_id"], 500, as_of=f["forecast_at"]))
-                    row = workload.prediction(f, last[1], shadow.get("title_id"))
+                    row = workload.prediction(f, last[1], shadow.get("title_id"), single=single)
                     if row is not None:
                         if op.identity(row) != op.identity(key):
                             raise ValueError("receipt_mismatch")
@@ -94,50 +100,53 @@ def _capture(root, end_time, clock):
             except (ValueError, KeyError, TypeError) as exc:
                 seen["unusable:" + type(exc).__name__] += 1
             pos = idx
-    result = op.write(root, rows, clock=clock)
+    result = op.write(journal, rows, clock=clock)
     # A failure after the first commit may only repeat an immutable insert.
     if pos > after and not any(result.get(k) for k in ("deferred", "paused", "reserve_full")):
-        op.write(root, cursor=(CURSOR,pos), clock=clock)
+        op.write(journal, cursor=(CURSOR,pos), clock=clock)
     return dict(result, remaining=max(0,end-pos), scanned=len(todo), filtered=dict(seen))
 
 
-def _reconcile(root, end_time, clock):
+def _reconcile(root, end_time, clock, *, single=False):
     path = root / settle.DB_NAME
     if not path.is_file():
         return {}
+    journal = single_offer.journal(root) if single else root
     updates, checked, rejected = [], [], 0
     for sport in forecast.NEW_SPORTS:
         if not op.on(sport):
             continue
-        for ref, link in op.due(root,sport,limit=12,clock=clock):
+        for ref, link in op.due(journal,sport,limit=12,clock=clock):
             if time.monotonic() >= end_time:
                 break
             refparts, inputs = link["identity"],link["inputs"]
             platform,offer,event,player,_,_,stat,scope,line = refparts[:9]
-            if op.digest([sport,refparts]) != ref:
+            side = link.get("side") if single else "over"
+            if (op.digest([sport,refparts]) != ref or side not in ("over", "under")
+                    or (single and platform != "underdog")):
                 rejected += 1
                 continue
-            key = settle.offer_key(dict(sport=sport,platform=platform,offer_id=offer,side="over",line=line))
+            key = settle.offer_key(dict(sport=sport,platform=platform,offer_id=offer,side=side,line=line))
             history = settle.history_of(path,key)
             checked.append(ref)
             if not history or history[-1]["status"] not in settle.DECIDED:
                 continue
             r = history[-1]
             shadow = r.get("shadow") or {}
-            if (r["side"] != "over" or settle.offer_key(r) != key or shadow.get("clock") != "wall"
+            if (r["side"] != side or settle.offer_key(r) != key or shadow.get("clock") != "wall"
                     or [r["event_id"],r["player_id"],r["stat"],r["scope"]] != [event,player,stat,scope]
                     or not inputs or shadow.get("forecast_inputs_hash") != inputs):
                 rejected += 1
                 continue
             void = r["status"] == "void"
             updates.append(op.resolution(sport,refparts,None if void else r["value"],r["settled_at"],void=void))
-    return dict(op.write(root,outcomes=updates,checked=checked,clock=clock), checked=len(checked), rejected=rejected)
+    return dict(op.write(journal,outcomes=updates,checked=checked,clock=clock), checked=len(checked), rejected=rejected)
 
 
-def recover(root, *, budget=1., clock=time.time):
-    if not op.on() or budget <= 0:
+def recover(root, *, budget=1., clock=time.time, single=False):
+    if not op.on() or budget <= 0 or (single and not single_offer.enabled()):
         return {}
     started = time.monotonic()
-    results = _reconcile(Path(root), started+budget*.32, clock)
-    capture = _capture(Path(root), started+budget, clock) if time.monotonic() < started+budget else {}
+    results = _reconcile(Path(root), started+budget*.32, clock, single=single)
+    capture = _capture(Path(root), started+budget, clock, single=single) if time.monotonic() < started+budget else {}
     return dict(results=results, capture=capture)

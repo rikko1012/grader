@@ -4,7 +4,6 @@ All timestamps are observation times; provider timestamps are retained separatel
 These records do not become canonical forecast inputs until event/player identity
 and settlement scope have been verified against their own sport's result store.
 """
-from datetime import datetime, timezone
 import hashlib
 import json
 import math
@@ -92,7 +91,8 @@ def finish(row):
     # Immutable quote revision: collection time never changes price identity.
     # bc-1212: ud_ids (Underdog's link ids for "Open in Underdog") are not price identity either: a row with them keeps the
     # revision it had without them, so saved forecasts, quote history and the member's checked revision never change.
-    content = {k:v for k,v in row.items() if k not in ("observed_at", "source_updated_at", "ud_ids")}
+    # Side audit metadata never changes the offered price or historical identity.
+    content = {k:v for k,v in row.items() if k not in ("observed_at", "source_updated_at", "ud_ids", "single_checked")}
     row["revision"] = hashlib.sha256(json.dumps(content, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
     return row
 
@@ -231,6 +231,21 @@ def prizepicks(body, sport, observed_at, league=None):
     return rows
 
 
+def _single_check(line, ou, sides):
+    """Only retain proof when the raw offer has one non-promotional active option."""
+    if len(sides) != 1:
+        return {}
+    active = [x for x in (line.get("options") or []) if x.get("status") == "active"]
+    if (len(active) != 1 or ou.get("boost") or ou.get("supercharge_type")
+            or line.get("non_discounted_stat_value") is not None
+            or line.get("line_type") not in ("balanced", "standard")):
+        return {}
+    raw = active[0].get("payout_multiplier")
+    if raw is not None and (number(raw) or 0) <= 0:
+        return {}
+    return {"single_checked": True}
+
+
 def underdog(body, observed_at):
     now = timestamp(observed_at)
     if not now:
@@ -280,7 +295,7 @@ def underdog(body, observed_at):
             "event_id": f"tennis:underdog:{game['id']}", "player_id": f"tennis:underdog:{p['id']}",
             "player": " ".join(x for x in (p.get("first_name"), p.get("last_name")) if x),
             "role": None, "team": None, "match": game.get("title"), "competition": game.get("sport_group_name"),
-            "tour": tour, "opponent": rival,
+            "tour": tour, "opponent": rival, **_single_check(line, ou, sides),
             "stat": market[0], "label": st.get("display_stat") or market[0], "scope": market[1], "line": value,
             "variant": line.get("line_type") or "unknown", "start": start, "sides": sides,
             "observed_at": now, "source_updated_at": min(updates) if len(updates) == len(sides) else None,
@@ -346,7 +361,7 @@ def underdog_soccer(body, observed_at):
             "event_id": f"soccer:underdog:{game['id']}", "player_id": f"soccer:underdog:{p['id']}",
             "player": " ".join(x for x in (p.get("first_name"), p.get("last_name")) if x),
             "role": p.get("position_display_name"), "team": full[mine], "match": game.get("title"),
-            "competition": game.get("sport_group_name"), "teams": [full[0], full[1]], "team_aliases": aliases,
+            "competition": game.get("sport_group_name"), "teams": [full[0], full[1]], "team_aliases": aliases, **_single_check(line, ou, sides),
             "stat": stat, "label": st.get("display_stat") or stat, "scope": ud_scope, "line": value,
             "variant": line.get("line_type") or "unknown", "start": start, "sides": sides,
             "observed_at": now, "source_updated_at": min(updates) if len(updates) == len(sides) else None,

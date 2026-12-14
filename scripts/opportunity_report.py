@@ -29,9 +29,15 @@ def _verify(page_set, now):
     sport, basis = page_set[0]["sport"], page_set[0]["basis"]
     _, registration, protocol = study(sport, basis)
     line_only = basis == "line"
+    single = basis == "single"
+    if single:
+        from forecast_feedback import single_offer
+        _check(sport in single_offer.SPORTS, "unsupported single-side sport")
     if line_only:
         _check(sport=="nfl", "unknown control")
     for i, page in enumerate(page_set):
+        if single:
+            _check(page.get("single_protocol") == single_offer.PROTOCOL, "wrong supplement")
         _check((page["sport"], page["basis"], page["protocol"]) == (sport, basis, protocol),
                "mixed sources")
         _check(page["status"] == "ok" if page["rows"] else
@@ -55,6 +61,10 @@ def _verify(page_set, now):
         for f in facts:
             row = f["row"]
             _check(row["sport"] == sport and row["protocol"] == protocol, "wrong sport or study")
+            if single:
+                _check(single_offer.valid(row), "wrong single-side receipt")
+            else:
+                _check("single_protocol" not in row, "unexpected supplement")
             if line_only:
                 _check(row.get("kind")=="research_control" and all(k not in row for k in
                        ("baseline","version","baseline_forecast_id","baseline_at","as_shown")), "invalid control")
@@ -134,7 +144,9 @@ def _raw_scores(played):
 
 
 def summarize(group, entries, basis):
-    played = [(r, v["actual"]) for r, v in entries if v and v["status"] == "played"]
+    single = basis == "single"
+    played = [(r, v["actual"]) for r, v in entries if v and v["status"] == "played"
+              and (not single or v["verified"])]
     events = [r["event"] for r, _ in played]
     loss, bias = {}, {}
     for key in ("baseline", "candidate", "line"):
@@ -157,6 +169,14 @@ def summarize(group, entries, basis):
                    candidate_minus_baseline=delta("candidate","baseline"),
                    baseline_minus_line=delta("baseline","line"), candidate_minus_line=delta("candidate","line"),
                    raw_decisive_diagnostics=_raw_scores(played), actual_entry_roi=None)
+    if single:
+        side = group[-1]
+        wins = sum(y > r["line"] if side == "over" else y < r["line"] for r,y in played)
+        summary.update(offered_side=side, offered_wins=wins, offered_losses=len(played)-wins-summary["pushes"],
+                       projection_review=False, probability_review=False,
+                       projection_holds=["One-sided comparison only"],
+                       probability_holds=["One-sided comparison only"])
+        return summary
     # No challenger currently has the complete published-probability pipeline.
     point_rows = [({k:v for k,v in r.items() if k not in {"basis","candidate_over","baseline_over"}}, result)
                   for r,result in entries]
@@ -179,6 +199,7 @@ def evaluate(pages, *, now=None):
     ordered = sorted(_verify(pages, now), key=lambda f: (op.ts(f["sealed"]), f["seq"]))
     groups = defaultdict(list)
     line_only = pages[0]["basis"] == "line"
+    single = pages[0]["basis"] == "single"
     fields = tuple(k for k in op.GROUP if not line_only or k!="version")
     excluded, seen, facts = Counter(), set(), {}
     for f in ordered:
@@ -186,7 +207,7 @@ def evaluate(pages, *, now=None):
         if row.get("environment") != "production" or "non_production" in row.get("flags", ()):
             excluded["non_production"] += 1
             continue
-        if (row.get("variant") not in {"standard","balanced"} or row.get("promotional")
+        if not single and (row.get("variant") not in {"standard","balanced"} or row.get("promotional")
                 or sorted(row.get("sides_offered", ())) != ["over","under"]
                 or set(row.get("flags", ())) & {"one_sided_offer","nonstandard_offer"}):
             excluded["nonstandard_or_one_sided"] += 1
@@ -201,7 +222,8 @@ def evaluate(pages, *, now=None):
         if outcome and outcome["status"] == "played":
             stat_key = tuple(row[k] for k in op.IDENTITY[:6])
             _check(facts.setdefault(stat_key, outcome["actual"]) == outcome["actual"], "conflicting results")
-        groups[tuple(row[k] for k in fields)].append((row, outcome))
+        group = tuple(row[k] for k in fields) + ((row["sides_offered"][0],) if single else ())
+        groups[group].append((row, outcome))
     if line_only:
         from scripts.private_comparisons import line_group
     first = pages[0]
