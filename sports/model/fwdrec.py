@@ -514,7 +514,7 @@ class Recorder:
                     or _dt(row["baseline_at"]) > _dt(issued) or not row["revision"] or row["revision"] == "None"):
                 self.c["future_input"] += 1
                 continue
-            content = _sha({k: v for k, v in row.items() if k not in ("issued", "known", "forecast_at")})[:32]
+            content = _sha({k: v for k, v in row.items() if k not in ("issued", "known", "input_cutoff", "forecast_at")})[:32]
             last = self.con.execute(f"SELECT content_sha FROM {P}_last WHERE offer_record_id = ?", (rid,)).fetchone()
             if last is not None and last[0] == content:
                 self.c["unchanged"] += 1
