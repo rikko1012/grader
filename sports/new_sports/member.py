@@ -1133,6 +1133,19 @@ def main(argv=None):
                 print(json.dumps({"pg09":trial},sort_keys=True))
             except Exception as exc:
                 print(json.dumps({"pg09":type(exc).__name__}))
+        # Separate, dated player-workload comparisons. The existing publisher
+        # and PG-09 have priority. Do not use the release path for estimates.
+        if report["status"] == "ok":
+            for sport in ("cfb", "nhl"):
+                if 68 - (time.monotonic() - started) < 1.5:
+                    break
+                try:
+                    from . import usage_trials
+                    output = usage_trials.run_one(a.root or _default_root(), sport)
+                    if output:
+                        print(json.dumps({"usage": sport, "trial": output}, sort_keys=True))
+                except Exception as exc:
+                    print(json.dumps({"usage": sport, "error": type(exc).__name__}))
     print(json.dumps(report, sort_keys=True))
     return exit_code(report)
 

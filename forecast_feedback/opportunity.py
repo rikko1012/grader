@@ -131,6 +131,7 @@ def _schema(con):
     pages = CAP // con.execute("PRAGMA page_size").fetchone()[0]
     con.execute(f"PRAGMA max_page_count={pages}")
     con.executescript("""
+    BEGIN IMMEDIATE;
     CREATE TABLE IF NOT EXISTS pairs(
         k BLOB PRIMARY KEY, sport TEXT NOT NULL, ref TEXT NOT NULL,
         start REAL NOT NULL, sealed REAL NOT NULL, body BLOB NOT NULL, receipt TEXT NOT NULL
@@ -153,6 +154,14 @@ def _schema(con):
         for op in ("UPDATE", "DELETE"):
             con.execute(f"""CREATE TRIGGER IF NOT EXISTS immutable_{table}_{op}
                 BEFORE {op} ON {table} BEGIN SELECT RAISE(ABORT,'immutable'); END""")
+
+
+    con.commit()
+
+
+def _deadline(row):
+    start = ts(row["start"])
+    return min(start, ts(row["quote_until"])) if "quote_until" in row else start
 
 
 def identity(row):
@@ -180,14 +189,14 @@ def _freeze(con, row, clock):
         return "off"
     lock = ts(row["start"])
     issued = clock()
-    if not max(ts(row["baseline_at"]), ts(row["known"]), ts(REGISTERED)) <= issued < lock:
+    if not max(ts(row["baseline_at"]), ts(row["known"]), ts(REGISTERED)) <= issued < _deadline(row):
         return "outside_window"
     k = identity(row)
     if con.execute("SELECT 1 FROM pairs WHERE k=?", (k,)).fetchone():
         return "repeat"
     row = dict(row, issued=iso(issued))
     stamp = clock()
-    if not issued <= stamp < lock:
+    if not issued <= stamp < _deadline(row):
         return "outside_window"
     body = dict(registered=REGISTERED, sealed=iso(stamp), forecasts=[row])
     blob = encode(body)
@@ -232,10 +241,12 @@ def write(folder, rows=(), outcomes=(), *, checked=(), cursor=None, budget=.25, 
     if shutil.disk_usage(root).free < MIN_FREE:
         return {"paused": "disk_reserve"}
     path = root / FILE
-    start = time.monotonic()
     counts = Counter()
     with closing(sqlite3.connect(str(path), timeout=.06)) as con:
         _schema(con)
+        # Cold storage allocation must not consume the entire first work slice.
+        # Wall-clock lock, price and final commit checks remain in force.
+        start = time.monotonic()
         with con:
             con.execute("BEGIN IMMEDIATE")
             # Commit results with the cursor, or leave the sweep resumable.
@@ -260,13 +271,13 @@ def write(folder, rows=(), outcomes=(), *, checked=(), cursor=None, budget=.25, 
                 if time.monotonic() - start > budget:
                     counts["deferred"] += len(rows) - i
                     break
-                if ts(row["start"]) <= clock() + 2:
+                if _deadline(row) <= clock() + 2:
                     counts["late"] += 1
                     continue
                 status = _freeze(con, row, clock)
                 counts[status] += 1
                 if status == "forecast" or status.startswith("missing:"):
-                    expires = min(expires, ts(row["start"]))
+                    expires = min(expires, _deadline(row))
             if clock() >= expires:
                 raise TimeoutError("kickoff during capture")
     return dict(counts, bytes=path.stat().st_size, cap=CAP)
@@ -312,6 +323,6 @@ def verified(body, receipt):
     r, = data["forecasts"]
     if (data["registered"] != REGISTERED or r["protocol"] != PROTOCOL or
             not max(ts(REGISTERED), ts(r["baseline_at"]), ts(r["known"])) <=
-            ts(r["issued"]) <= ts(data["sealed"]) < ts(r["start"])):
+            ts(r["issued"]) <= ts(data["sealed"]) < _deadline(r)):
         raise ValueError("invalid prediction clock or protocol")
     return data
