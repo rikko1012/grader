@@ -1,0 +1,19 @@
+{
+  "name": "published-offer-comparison-1",
+  "registered": "2026-12-14T20:38:11Z",
+  "base": "cec2c266cae174bf7f5f1890b27a013936c75f292201000190ed7a899691b65b",
+  "scope": [
+    "cbb",
+    "cfb",
+    "nhl",
+    "mlb",
+    "wnba",
+    "cod",
+    "valorant"
+  ],
+  "problem": "An unchanged forecast has one original immutable receipt. Re-reading that same currently priced line does not insert a new forecast. Measure the exact offered snapshot that was just published even when the larger recalculation worker has no slot.",
+  "control": "The first eligible published observation per native offer, player, event, stat, scope, provider and model pair. Read after successful publication only. Both the original ns-base-3 forecast and the observed current quote must be in time. A re-observation may never change the time on the original prediction. Original forecast must be prospective, after parent registration and no older than 3 hours. Current source must be good for the same event, current quote observed and board built after this registration. Each re-observation needs identical player, event, price, side availability, revision, line, start, artifact, quote fingerprint, probability mass, point estimate and linked official forecast id. Seal before all applicable locks and expiry deadlines.",
+  "experiments": "Same workload and probability challengers as in the parent study. Keep original as-of cutoffs on player inputs and prior, reusing the exact paired distribution. Separate storage and reporting from original-capture comparisons. Two-sided standard offers and one-sided standard Underdog observations are disjoint. No invented side. No probability on one-sided observations. Log the original baseline time, observed quote, publication and seal separately.",
+  "evaluation": "Apply parent score and forward review requirements on the distinct published group, no pooling with other journals or re-counting repetitions as independent evidence. Preserve abstentions. Official results only under exact offer and inputs with corrections appended. No simulated payout, no automatic promotion. No public stake, projection, letter, recommendation, selection or settlement changes.",
+  "fail_closed": "No request-time work. Bound by time, current disk, row, store and memory limits. Disabled with SCOUT_PUBLISHED_TRIALS=0, primary shadow flags and individual sport flags."
+}
