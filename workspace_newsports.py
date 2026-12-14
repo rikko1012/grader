@@ -326,8 +326,14 @@ def _bare_record(row, sport):
                       "validation": {"kind": "no_forecast", "label": short, "detail": reason}},
             "history": _past_tally(games, o),
             "market_chance": None, "state": {"kind": "ok", "reason": None}, "research_only": True, "slip_ok": False}
-    if games and not row["research_log"].get("late_roster_at") and (row.get("quote") or {}).get("missing_reason") not in (
-            "quote_differs", "forecast_stale", "identity_not_bound"):
+    current_form = False
+    if (sport == "cfb" and games and (row.get("quote") or {}).get("missing_reason") == "quote_differs"
+            and os.environ.get("SCOUT_CFB_PRICE_FORM", "1") == "1"):
+        from history_point.cfb_form import verified
+        current_form = verified(row)
+    if games and not row["research_log"].get("late_roster_at") and (current_form or
+            (row.get("quote") or {}).get("missing_reason") not in (
+                "quote_differs", "forecast_stale", "identity_not_bound")):
         import workspace_points
         point = row["research_log"].get("point")
         if (isinstance(point, dict) and point.get("n") == len(games)
