@@ -1,0 +1,166 @@
+{
+ "constants": {
+  "k_change": 3.0,
+  "k_cmp": 150.0,
+  "k_int": 400.0,
+  "k_rz": 150.0,
+  "support": {
+   "pass_att": [
+    0,
+    85
+   ],
+   "pass_cmp": [
+    0,
+    65
+   ],
+   "pass_int": [
+    0,
+    8
+   ],
+   "pass_rush_yds": [
+    -30,
+    760
+   ],
+   "pass_td": [
+    0,
+    10
+   ],
+   "rush_rec_yds": [
+    -30,
+    420
+   ],
+   "targets": [
+    0,
+    30
+   ]
+  }
+ },
+ "cutoff": "2026-10-23T00:00:00Z",
+ "diagnostics": {
+  "note": "in-sample fit descriptions on the availability-unknown path, not a held-out score and not a comparison with any offered line",
+  "pass_att": {
+   "bias_unknown_mode": 1.6480543616816158e-15,
+   "mae_unknown_mode": 6.30421268214175,
+   "player_games": 1966
+  },
+  "pass_cmp": {
+   "bias_unknown_mode": -5.782646883093389e-16,
+   "mae_unknown_mode": 4.426382517828057,
+   "player_games": 1966
+  },
+  "pass_int": {
+   "bias_unknown_mode": -4.065923589675039e-17,
+   "mae_unknown_mode": 0.6997953345769257,
+   "player_games": 1966
+  },
+  "pass_rush_yds": {
+   "bias_unknown_mode": 5.176406953744612e-16,
+   "mae_unknown_mode": 56.388661962671016,
+   "player_games": 1757,
+   "residual_correlation": -0.02488058173173188,
+   "sd_first_part_residual": 69.10698027029368,
+   "sd_rush_residual": 17.705187614659202,
+   "sd_sum_if_independent": 71.33896824701799,
+   "sd_sum_residual": 70.89995018115853
+  },
+  "pass_td": {
+   "bias_unknown_mode": -9.758216615220094e-17,
+   "mae_unknown_mode": 0.9027574552433694,
+   "player_games": 1966
+  },
+  "rush_rec_yds": {
+   "bias_unknown_mode": -7.13870096378815e-16,
+   "mae_unknown_mode": 25.700132801704093,
+   "player_games": 4698,
+   "residual_correlation": 0.06723586238288427,
+   "sd_first_part_residual": 15.933434788609246,
+   "sd_rush_residual": 29.563350834668803,
+   "sd_sum_if_independent": 33.583717136978386,
+   "sd_sum_residual": 34.485300794695554
+  },
+  "targets": {
+   "bias_unknown_mode": 7.171277008489909e-08,
+   "mae_unknown_mode": 1.594200615271225,
+   "player_games": 21112
+  }
+ },
+ "fitted_at": "2026-12-14T16:44:49Z",
+ "kind": "research_control",
+ "markets": [
+  "targets",
+  "pass_att",
+  "pass_cmp",
+  "pass_td",
+  "pass_int",
+  "rush_rec_yds",
+  "pass_rush_yds"
+ ],
+ "model_version": "nop-1",
+ "not_viable": {
+  "anytime_td": "market not ingested (no stored offer, no settlement part)",
+  "rec_td": "market not ingested (no stored offer, no settlement part)",
+  "rush_td": "market not ingested (no stored offer, no settlement part)"
+ },
+ "params": {
+  "dispersion": {
+   "pass_att": {
+    "alpha": 0.03,
+    "family": "negbin"
+   },
+   "pass_cmp": {
+    "alpha": 0.025,
+    "family": "negbin"
+   },
+   "pass_int": {
+    "alpha": 0.055,
+    "family": "negbin"
+   },
+   "pass_rush_yds": {
+    "family": "normal",
+    "sd0": 59.929534407465106,
+    "sd1": 0.04259392772601394
+   },
+   "pass_td": {
+    "alpha": 0.005,
+    "family": "negbin"
+   },
+   "rush_rec_yds": {
+    "family": "normal",
+    "sd0": 17.204516578150145,
+    "sd1": 0.28513965232382277
+   },
+   "targets": {
+    "alpha": 0.19,
+    "family": "negbin"
+   }
+  },
+  "level": {
+   "pass_att": 0.9811604492690957,
+   "pass_cmp": 0.9800009507066411,
+   "pass_int": 0.9750613026576509,
+   "pass_rush_yds": 0.9951154284286732,
+   "pass_td": 0.9998361006653711,
+   "rush_rec_yds": 0.9915159098397477,
+   "targets": 1.0171460452736054
+  },
+  "priors": {
+   "cmp": 0.6447486562611465,
+   "int": 0.022262401141409295,
+   "rz": 0.12559070098562677
+  },
+  "td": {
+   "other": 0.011527027039649312,
+   "rz": 0.2766965654302052
+  }
+ },
+ "protocol": "b4a7023ce7e4a25bcd931f022b255f5835e47410fd793f4ac932495d05c664e7",
+ "protocol_id": "nfl-opportunity-nop1-1214-v1",
+ "registration": "2026-12-14T16:39:49Z",
+ "requires": {
+  "nry1": "nry-1@47680b729628ed",
+  "rvs2": "d42a7e0ea3a6ff9e"
+ },
+ "sha": "ba956117a98c7786",
+ "source": "ds-1 box scores (nfl_tg / nfl_pg) and stored play-by-play red-zone counts, final games started before the cutoff; game line = nflverse closing line (as rvs-2); the prop line and every market chance are never an input",
+ "sport": "nfl"
+}

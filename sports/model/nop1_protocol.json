@@ -1,0 +1,116 @@
+{
+ "abstention": "a missing input is an abstention row with a stored reason; never a guessed value",
+ "candidate": "nop-1",
+ "eligibility": {
+  "excluded": [
+   "non_production rows",
+   "timing_unresolved rows",
+   "void rows",
+   "rows issued before the registration"
+  ],
+  "primary_set": [
+   "ordinary two-sided offers (not promotional, not a nonstandard variant)",
+   "first pregame observation per offer revision line and candidate version",
+   "settlement status played",
+   "timing verified (a not-started sighting at or after the seal)",
+   "candidate present (abstentions are counted by reason, never scored)"
+  ],
+  "row": [
+   "issued = wall clock at write, issued >= registered, issued < scheduled start",
+   "every input known <= issued",
+   "sealed batch digest verifies",
+   "environment production"
+  ],
+  "separate_strata": [
+   "availability_unknown",
+   "line_missing",
+   "qb_change",
+   "one_sided_offer",
+   "nonstandard_offer",
+   "last observation before lock"
+  ]
+ },
+ "fit": {
+  "after_registration": true,
+  "cutoff": "2026-10-23T00:00:00Z",
+  "data": "box scores and stored play-by-play counts only",
+  "frozen_artifact": "sports/model/artifacts/nop1_nfl.json with a content hash checked on load; it pins the rvs-2 artifact hash"
+ },
+ "inputs": {
+  "allowed": [
+   "ds-1 final box scores and stored play-by-play red-zone counts known at the forecast time (game start + 6 h)",
+   "the schedule",
+   "pgn-1 availability rows with observed_at <= forecast time",
+   "the stored game line (spread / total) with observed_at <= forecast time, as rvs-2"
+  ],
+  "availability": "rvs-2 rule unchanged: known = league report read within 24 h or this game's lineup flags; unknown or stale -> flag availability_unknown, the player's own unconditional share, no redistribution, never read as healthy; the target ruled Out -> abstain",
+  "forbidden": [
+   "the prop line",
+   "any prop price, multiplier or market chance",
+   "any book quote",
+   "anything observed after the forecast time"
+  ]
+ },
+ "league": "nfl",
+ "markets": {
+  "pass_att": "rvs-2 team pass attempts for the confirmed starting quarterback (rvs-2 qb_role) x frozen level; negative binomial",
+  "pass_cmp": "that pass-attempt mean x the quarterback's completion rate shrunk to the league rate by pseudo-attempts; negative binomial",
+  "pass_int": "that pass-attempt mean x the quarterback's interception rate shrunk to the league rate; negative binomial",
+  "pass_rush_yds": "rvs-2 passing-yards mean + nry-1 quarterback rushing-yards point; normal, sd fitted on the residual of the SUM",
+  "pass_td": "that pass-attempt mean split into expected red-zone targets (team red-zone targets per pass attempt from stored play-by-play counts, shrunk to the league) and other attempts, each x a frozen touchdown rate; negative binomial",
+  "rush_rec_yds": "rvs-2 receiving-yards mean + nry-1 rushing-yards point (rvs-2 carries x yards per carry); normal, sd fitted on the residual of the SUM (covariance is inside that fit, never assumed zero)",
+  "targets": "rvs-2 team targets x target share (rvs-2 redistribution when a rotation receiver is ruled Out with observed_at <= forecast time) x frozen level; negative binomial"
+ },
+ "metrics": {
+  "calibration": [
+   "Brier score and log loss of raw_candidate_over on non-push outcomes against the constant 0.5 reference (the offered line as a fair coin)",
+   "reliability table in 5-point bins"
+  ],
+  "minimum": "no statement about a market before 300 primary-set rows from at least 40 games in that market",
+  "never_reported_as": [
+   "a member result",
+   "units or returns",
+   "an improvement over sm-1 (there is no sm-1 forecast to compare with)"
+  ],
+  "per_market_only": true,
+  "point": [
+   "mean absolute error of the candidate mean versus the result",
+   "mean absolute error of the offered line versus the result",
+   "paired difference of the two"
+  ],
+  "selection": [
+   "side accuracy of the candidate's favoured side at the offered line (W-L-P)",
+   "the same restricted to raw chance >= 0.55 and >= 0.60"
+  ],
+  "uncertainty": "95% intervals by bootstrap clustered on the game (event); calibration and selection judged separately; no point estimate reported without its interval"
+ },
+ "not_viable": {
+  "anytime_td": "same: market not ingested",
+  "pass_yds / rush_yds / rec_yds / rush_att / rec": "outside nop-1: sm-1 publishes a baseline and rvs-2 / nry-1 already record them under their own protocol",
+  "rec_td": "same: market not ingested",
+  "rush_td": "no stored offer and no settlement part for this market (not in sports/markets.py); red-zone carry counts exist but there is no offered line to compare with"
+ },
+ "note": "separate from Codex's opportunity-1214-v1 (hash cec2c266...): that hash is never written on a nop-1 row. Codex may re-register this series under gradecore.",
+ "period": "full_game",
+ "platforms": [
+  "prizepicks",
+  "underdog"
+ ],
+ "registered": "2026-12-14T16:39:49Z",
+ "release": false,
+ "research_control_rule": {
+  "applies_to": "every nop-1 market: sm-1 publishes no forecast for any of them (sm-1 NFL stats are pass_yds, rush_yds, rec_yds, rush_att, rec)",
+  "baseline": "none. No baseline value, baseline time, baseline id, baseline version, as-shown chance or display receipt is written or invented",
+  "comparison": "candidate versus the offered line only",
+  "if_a_baseline_appears": "a market that gains a published sm-1 forecast is refused by nop-1 (counted baseline_published) and needs a new registration",
+  "kind": "research_control",
+  "never": [
+   "a contract receipt",
+   "a member result",
+   "a grade, stake or promotion input"
+  ],
+  "storage": "tables nop1_* only; never fwd_pending / fwd_results; never the review-contract export"
+ },
+ "series": "nfl-opportunity-nop1-1214-v1",
+ "status": "research shadow only: no member display, no grade, no units, no promotion, no payment effect"
+}
