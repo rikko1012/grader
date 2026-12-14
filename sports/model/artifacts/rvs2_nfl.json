@@ -1,0 +1,194 @@
+{
+ "constants": {
+  "half_life_games": 4.0,
+  "k_catch": 20.0,
+  "k_ypa": 100.0,
+  "k_ypa_change": 300.0,
+  "k_ypt": 30.0,
+  "min_appearances": 2,
+  "min_vacant_fit": 0.08,
+  "min_vol_games": 3,
+  "own_games": 12,
+  "report_max_age_h": 24,
+  "rotation_last_n": 3,
+  "starter_att": 10,
+  "vol_days": 400,
+  "vol_games": 8,
+  "window_days": 63,
+  "window_games": 6,
+  "without_games": 10
+ },
+ "cutoff": "2026-10-23T00:00:00Z",
+ "diagnostics": {
+  "note": "in-sample fit descriptions on the availability-unknown path, not a held-out score",
+  "pass_yds": {
+   "bias_unknown_mode": 2.3130587532373558e-14,
+   "mae_unknown_mode": 56.126859225741434,
+   "player_games": 1966
+  },
+  "rec": {
+   "bias_unknown_mode": 7.171277005932063e-08,
+   "mae_unknown_mode": 1.2314374437669562,
+   "player_games": 21112
+  },
+  "rec_yds": {
+   "bias_unknown_mode": 7.171277113226977e-08,
+   "mae_unknown_mode": 15.586481025971059,
+   "player_games": 21112
+  },
+  "rush_att": {
+   "bias_unknown_mode": 6.756581522683615e-08,
+   "mae_unknown_mode": 2.8289258514302995,
+   "player_games": 7711
+  },
+  "share_carry": {
+   "vacancy_cases": 1612,
+   "vacancy_rmse": 0.17082573135890666,
+   "vacancy_rmse_no_transfer": 0.217007402975657
+  },
+  "share_target": {
+   "vacancy_cases": 7632,
+   "vacancy_rmse": 0.06945520369280994,
+   "vacancy_rmse_no_transfer": 0.07114406791073016
+  },
+  "team_games": 2368
+ },
+ "fitted_at": "2026-12-14T15:21:59Z",
+ "markets": [
+  "rush_att",
+  "rec",
+  "rec_yds",
+  "pass_yds"
+ ],
+ "model_version": "rvs-2",
+ "not_covered": {
+  "rush_yds": "yards per carry is not fitted in rvs-2 (carries, targets and pass volume only)"
+ },
+ "params": {
+  "dispersion": {
+   "pass_yds": {
+    "family": "normal",
+    "sd0": 56.994082413810595,
+    "sd1": 0.057488430490000936
+   },
+   "rec": {
+    "alpha": 0.18,
+    "family": "negbin"
+   },
+   "rec_yds": {
+    "family": "normal",
+    "sd0": 8.287092124618132,
+    "sd1": 0.4999393668436636
+   },
+   "rush_att": {
+    "alpha": 0.26,
+    "family": "negbin"
+   }
+  },
+  "level": {
+   "pass_yds": 0.9816706121738922,
+   "rec": 1.0098706864207612,
+   "rec_yds": 1.004685914677918,
+   "rush_att": 1.0228094950700026
+  },
+  "priors": {
+   "catch": {
+    "FB": 0.7333333333333333,
+    "RB": 0.7788517022504328,
+    "TE": 0.7129442940261536,
+    "WR": 0.62922959904379,
+    "all": 0.6751832811513535
+   },
+   "ypa": 7.046529648352459,
+   "ypt": {
+    "FB": 6.08,
+    "RB": 5.706361800346221,
+    "TE": 7.283541678668126,
+    "WR": 7.945235249375203,
+    "all": 7.388298352080192
+   }
+  },
+  "qb_change_att": 0.9812241019712907,
+  "share": {
+   "carry": {
+    "cap": 0.958079710144927,
+    "gamma": 1.0,
+    "kappa": 2.0,
+    "rho": 0.55
+   },
+   "target": {
+    "cap": 0.38095238095238093,
+    "gamma": 1.0,
+    "kappa": 8.0,
+    "rho": 0.45
+   }
+  },
+  "volume": {
+   "line": {
+    "plays": [
+     3.008973099233729,
+     0.20656310439252332,
+     0.062102817043112206,
+     0.006539489902933579,
+     -0.0017038318551929293,
+     0.014026825164439179
+    ],
+    "rate_a": [
+     0.03395787182680112,
+     0.5408049212060051,
+     0.22550707816970939,
+     -0.003484380286577563,
+     0.0796003819075713,
+     0.0874788941952237
+    ],
+    "rate_c": [
+     -0.1573733350600241,
+     0.4409323149983695,
+     0.2956708438344792,
+     0.0022678573809603096,
+     -0.09193157934887697,
+     -0.08245029093373903
+    ]
+   },
+   "noline": {
+    "plays": [
+     2.8048359130323246,
+     0.23886736185125196,
+     0.07876964076201641,
+     0.01219273995219769
+    ],
+    "rate_a": [
+     0.031258873700550194,
+     0.5559848944234997,
+     0.27023552279375584,
+     -0.012351356880326897
+    ],
+    "rate_c": [
+     -0.11966246718007709,
+     0.45619172515782125,
+     0.36829028312562306,
+     0.018600118425952675
+    ]
+   }
+  },
+  "x_line": [
+   "const",
+   "own",
+   "opp",
+   "home",
+   "team_spread_7",
+   "implied_total_c5"
+  ],
+  "x_noline": [
+   "const",
+   "own",
+   "opp",
+   "home"
+  ]
+ },
+ "protocol_id": "opportunity-1214-v1",
+ "register": "sports/research/REGISTER.md A18",
+ "sha": "d42a7e0ea3a6ff9e",
+ "source": "ds-1 box scores (nfl_tg / nfl_pg), final games started before the cutoff; game line = nflverse closing line; the prop line and every market chance are never an input",
+ "sport": "nfl"
+}

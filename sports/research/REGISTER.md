@@ -1001,3 +1001,72 @@ Fitted by `python -m sports.model.rvs1 fit` on the packaged ds-1 (cutoff 2026-10
 1,433 box-score vacancy cases, 5,812 back player-games. rho 0.55, gamma 1.0, kappa 1.0, share cap 0.857, alpha 0.30.
 In-sample descriptions only (not a held-out score): team-volume MAE 5.78 vs 6.12 for the EW team carries alone;
 vacancy share RMSE 0.145 vs 0.188 with no transfer.
+
+## Amendment A17 - nmr-1 NBA minutes x per-minute rate with stat-specific teammate redistribution, prospective shadow (registered 2026-12-14; forward protocol opportunity-1214-v1, hash cec2c266cae174bf7f5f1890b27a013936c75f292201000190ed7a899691b65b, registered 2026-12-14T15:09:52Z)
+
+Order of events, stated exactly: the protocol was registered 15:09:52Z; the nmr-1 artifact was fitted 15:17:54Z on box
+scores of games started before 2026-10-23T00:00:00Z (nothing after the cutoff was read); this entry was written the
+same day, before any forward row was recorded. No historical test of nmr-1 was run and none is claimed.
+
+1. **Scope.** NBA points, rebounds, assists, threes; PrizePicks / Underdog offers that have a stored sm-1 forecast.
+   SHADOW only: `nmr1_*` tables of shadow.db, switch `SPORTS_SHADOW_NMR1` (default on), never read by a forecast, grade,
+   stake, board or member page. Not nrm-1 (A12).
+2. **Model.** E[stat] = minutes x own per-minute rate x (1 + theta_stat x x_stat) x level_stat. Minutes: a frozen linear
+   model on own EW minutes (half-life 5 played games), last-3 trend, the pregame starter flag of this game's lineup when
+   archived at or before the forecast time (else the recent starter rate and the no-lineup coefficients, flag
+   `lineup_missing`), back-to-back and 3+ days rest; plus teammate redistribution. Rates: own EW per-minute, half-life 20.
+3. **Redistribution (availability KNOWN only).** A rotation teammate definitely Out (`availability.ruling` on pgn-1 rows
+   observed at or before the forecast time) vacates presence x EW minutes; a fraction lambda goes to the remaining
+   rotation in proportion to minutes, weight kappa for the same position group, capped at 42 minutes; the rest is
+   unassigned. sum(gains) + unassigned = vacated. Stat-specific rate channels: points and threes via vacated usage /
+   remaining usage, assists via vacated assists / remaining assists, rebounds via vacated frontcourt minutes / remaining
+   frontcourt minutes.
+4. **Unknown is never healthy.** No league-report read within 24 h and no lineup flags (or an unmapped rotation
+   teammate): the no-absence-information path (base minutes, plain rate), flag `availability_unknown`. The target ruled
+   Out: no forecast (`target_ruled_out`). Short player / team history: no forecast, reason in the row.
+5. **No market input, no double count with cal-mi.** Inputs are ds-1 box scores, the schedule and the pgn-1 archive.
+   The prop line, every market chance, every book quote and the NBA game line are never read. The baseline of every row
+   is the stored sm-1 model mean / chance (pre pc-1, pre cal-mi), version = that record's artifact_version. sm-1's
+   `absent_share` is one team-level regression feature; nmr-1 names who is Out and moves minutes and rates per stat.
+6. **Record / evaluation.** `sports/model/fwdrec.py`: contract rows, one seal per market call, no row issued before the
+   registration, results by the fr-1 settlement step. Review by Codex's forward review only; no promotion, grade, stake
+   or display follows from this amendment.
+
+### A17 artifact (2026-12-14): nmr1_nba.json sha 92b96882d1b7c7a5
+`python -m sports.model.nmr1 fit` on the packaged ds-1 (cutoff 2026-10-23T00:00:00Z): 76,261 played player-games,
+52,358 with a rotation teammate absent. lambda 0.15, kappa 3.0; theta points 0.268, threes 0.060, assists 0.250,
+rebounds 0.073. In-sample descriptions only (not a held-out score): minutes MAE 4.64 vs 4.97 for EW minutes alone;
+vacancy-row minutes RMSE 6.00 vs 6.04 with no transfer; the stat MAE on vacancy rows is within 0.005 of the no-effect
+model for all four stats (points 4.762 vs 4.767; rebounds, assists and threes marginally worse). The teammate effects
+are small in-sample. Nothing is claimed before settled forward rows.
+
+## Amendment A18 - rvs-2 NFL play volume x run / pass rates x shares for rush_att, rec, rec_yds, pass_yds, prospective shadow (registered 2026-12-14; forward protocol opportunity-1214-v1, same hash and registration as A17)
+
+Order of events: protocol registered 15:09:52Z; rvs-2 artifact fitted 15:21:59Z on box scores of games started before
+2026-10-23T00:00:00Z; this entry written the same day, before any forward row. rvs-1 (A16) is unchanged: its module,
+artifact (8d9dbe8c8d8ae108), protocol, tables and rows are not touched and the two cohorts are never merged.
+
+1. **Scope.** NFL rush_att (backs and confirmed-starter quarterbacks), rec and rec_yds (WR / TE / RB / FB), pass_yds
+   (confirmed starting quarterback). rush_yds is NOT covered (yards per carry not fitted). SHADOW only: `rvs2_*` tables,
+   switch `SPORTS_SHADOW_RVS2` (default on).
+2. **Team volume.** plays (Poisson log-linear), non-QB carry rate and pass-attempt rate (logit-linear), each on the
+   team's EW value, the opponent's EW value allowed, home, and - only when a game line is stored with observed_at <= the
+   forecast time - team spread / 7 and (implied team total - 22) / 5; otherwise the no-line coefficients, flag
+   `line_missing`. Targets = pass attempts x the team's EW targets per attempt. QB carries (scrambles, kneel-downs,
+   designed runs) are outside the backs' volume by construction; a scramble is not separated from a designed QB run
+   (no play type in ds-1).
+3. **Shares.** rvs-1's rotation-share rule on non-QB carries (backs) and on targets (WR / TE / RB), redistribution on a
+   definite Out with rvs-2's own fitted rho / gamma / kappa / cap per quantity (`rvs1.allocate`, imported);
+   remaining + unassigned = budget. Receptions = targets x shrunk catch rate; receiving yards = targets x shrunk yards
+   per target; passing yards = team pass attempts x shrunk yards per attempt, with the fitted qb_change factor and a
+   harder shrink when the previous primary passer is definitely Out.
+4. **Unknown is never healthy / no market input.** As A16 4 and A17 4-5. The only market-derived input is the stored
+   GAME line (as rvs-1); the prop line and every market chance are never read.
+5. **Record / evaluation.** As A17 6.
+
+### A18 artifact (2026-12-14): rvs2_nfl.json sha d42a7e0ea3a6ff9e
+`python -m sports.model.rvs2 fit` on the packaged ds-1 (cutoff 2026-10-23T00:00:00Z): 2,368 team games; carry share
+rho 0.55, gamma 1.0, kappa 2.0, cap 0.958 (1,612 vacancy cases, share RMSE 0.171 vs 0.217 with no transfer); target
+share rho 0.45, gamma 1.0, kappa 8.0, cap 0.381 (7,632 cases, RMSE 0.0695 vs 0.0711); qb_change pass-attempt factor
+0.981. In-sample MAE on the availability-unknown path: rush_att 2.83 (7,711 player-games), rec 1.23 and rec_yds 15.6
+(21,112), pass_yds 56.1 (1,966). Descriptions of the fit, not a held-out score.

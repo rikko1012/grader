@@ -499,6 +499,7 @@ def forecast_league(scon, hcon, league, forecast_at=None, log=print):
     rec4 = _nrm1_recorder(league, forecast_at)                                 # nrm-1 SHADOW (REGISTER A12 2)
     rec5 = _ro1_recorder(hcon, league, forecast_at, art["sha"], len(art["markets"]))   # ro-1 CAPTURE (proposed A15)
     rec6 = _rvs1_recorder(scon, hcon, league, forecast_at, log)                # rvs-1 SHADOW (REGISTER A16)
+    rec7 = _fwd_recorder(scon, hcon, league, forecast_at, log)   # nmr-1 (NBA, A17) / rvs-2 (NFL, A18) SHADOW
     tw = _tw1(league, art["sha"])                                             # tw-1 per-market layer (REGISTER A7 8)
     f12 = (nflfix.F12Recorder(forecast_at) if league == "nfl" and (nflfix.f12_on() or nflfix.rush1_on())
            else None)                                                         # F12 / rush-1 SHADOW log (both off)
@@ -514,6 +515,7 @@ def forecast_league(scon, hcon, league, forecast_at=None, log=print):
     for mk in _ordered(league, art["markets"]):
         sh_items, sm1_probs, ro1_items = [], {}, []
         rvs1_items = []
+        fwd_items = []
         am = art["markets"][mk]
         hl = tuple(am["half_lives"])
         if hl != cur_hl:
@@ -639,6 +641,8 @@ def forecast_league(scon, hcon, league, forecast_at=None, log=print):
                     ro1_items.append((rid, o, gk, urow["team"], res["record_id"], res["status"], fcx))
                 if name == "sm-1" and rec6 is not None and mk == "rush_att":   # rvs-1: the stored sm-1 revision
                     rvs1_items.append((rid, o, urow, res["record_id"], fcx))
+                if name == "sm-1" and rec7 is not None and mk in rec7.MARKETS:   # nmr-1 / rvs-2: the stored revision
+                    fwd_items.append((rid, o, urow, res["record_id"], fcx))
                 if res["status"] == "inserted":
                     icon.execute("INSERT OR IGNORE INTO inputs VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
                                  (fcx.forecast_id, name, league, mk, rid, art["sha"], forecast_at,
@@ -665,6 +669,8 @@ def forecast_league(scon, hcon, league, forecast_at=None, log=print):
             rec5.market(scon, mk, ro1_items, events, icon)   # icon read only: is the revision still the served one
         if rec6 is not None:
             rec6.market(mk, rvs1_items, events)             # writes rvs1_* tables of shadow.db only; never raises
+        if rec7 is not None:
+            rec7.market(mk, fwd_items, events)              # writes nmr1_* / rvs2_* + fwd_pending only; never raises
         log({"league": league, "market": mk, "written": out["written"]})
     out["put_commits"] = batch.commits
     if league == "nba" and capabilities.nba_stats8_markets():
@@ -693,6 +699,8 @@ def forecast_league(scon, hcon, league, forecast_at=None, log=print):
         out["shadow_ro1"] = rec5.close()
     if rec6 is not None:
         out["shadow_rvs1"] = rec6.close()
+    if rec7 is not None:
+        out["shadow_" + rec7.PREFIX] = rec7.close()
     return out
 
 
@@ -982,6 +990,25 @@ def _rvs1_recorder(scon, hcon, league, forecast_at, log=None):
             return None
         art = rvs1.load()
         return rvs1.Recorder(scon, hcon, forecast_at, art=art, log=log) if art is not None else None
+    except Exception:                            # noqa: BLE001 - shadow never breaks sm-1
+        return None
+
+
+def _fwd_recorder(scon, hcon, league, forecast_at, log=None):
+    """The opportunity-1214-v1 prospective recorder of the league: nmr-1 for NBA (sports/model/nmr1.py, REGISTER A17),
+    rvs-2 for NFL (sports/model/rvs2.py, A18); None for another league, with its switch off (SPORTS_SHADOW_NMR1=0 /
+    SPORTS_SHADOW_RVS2=0), without a verified artifact, or when it cannot start (sm-1 is never affected)."""
+    try:
+        if league == "nba":
+            from . import nmr1 as mod
+        elif league == "nfl":
+            from . import rvs2 as mod
+        else:
+            return None
+        if not mod.enabled():
+            return None
+        art = mod.load()
+        return mod.Recorder(scon, hcon, forecast_at, art=art, log=log) if art is not None else None
     except Exception:                            # noqa: BLE001 - shadow never breaks sm-1
         return None
 
