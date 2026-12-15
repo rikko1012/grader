@@ -1,0 +1,48 @@
+{
+  "series": "sm1-count-continuity-1",
+  "registered": "2026-12-15T00:41:28Z",
+  "purpose": "Test a structural correction to raw full-game probabilities only. Leave the statistical point estimate, current model, published probabilities, letters and units unchanged. Nothing promotes automatically.",
+  "base": {
+    "nba": "sm-1:5ec8adf73a6dad18",
+    "nfl": "sm-1:cc56aeb8b88c31d8"
+  },
+  "artifact_sha256_lf": {
+    "nba": "b9453a65016eb653042337f6ac1f712b816ceaa75b8b7dc5ac3c2bd0847f4bc8",
+    "nfl": "a48f5c105af974218408b427290c512a90f65f51cc9c79db2413c96016e904fe"
+  },
+  "grids": {
+    "nba": {
+      "points": [
+        0.1,
+        100
+      ]
+    },
+    "nfl": {
+      "rush_att": [
+        0.05,
+        50
+      ],
+      "rec": [
+        0.05,
+        25
+      ],
+      "rec_yds": [
+        0.5,
+        330
+      ],
+      "pass_yds": [
+        1,
+        650
+      ]
+    }
+  },
+  "method": "Use the fitted ratio distribution and existing family transform at every positive multiple of the first grid parameter through the second inclusive. At each integer k independently pool adjacent violators by equal-weight least squares on P(X>k) across increasing workloads. Interpolate linearly inside this grid. No extrapolation. Use the same line and push rules. Compare P(Over | non-push) to the recorded raw control, keeping push probability separate. Abstain if the original raw probability or push cannot be reproduced within 0.000001.",
+  "sample": "First sealed, two-sided, standard full-game observation in opportunity-1214-v1 per offer identity. No promotions or nonproduction data. Keep the original platform, line, side availability, forecast, cutoff, lock, version and event. Report against the same offers. If the candidate abstains, use the original raw estimate and count the reason. Missing or invalid controls are separately unscorable. Split by sport, market, book, control and candidate version.",
+  "cohorts": [
+    "Local lock. Seal the deterministic transformation on existing pregame receipts before the scheduled lock, publish SHA256 of the file before matches begin. Exclude all matches with less than 90 seconds remaining, use only results that can later confirm actual start strictly after the seal. This is separate from prospective server collection.",
+    "New production forecasts recorded after registration. Retain only immutable annotations captured with the original receipt before lock and actual start. No later reconstruction in this cohort."
+  ],
+  "outcomes": "Use verified outcomes from the original receipt. Exclude voids and pushes from decision scores. Count unresolved, voids, pushes and abstentions, unique games and changes in side (Over >0.5, Under <0.5, ties abstain). Primary loss is paired Brier on conditional Over, secondary log loss, side hits, decile calibration and 85%+ side reliability. Compute 95% intervals by resampling whole matches. Report all cohorts, no pooling with prior development studies, no ROI claims from raw forecasts.",
+  "review": "No release authority. A raw result is diagnostic. At least 500 decided offers across 60 independent games over seven days with all outcomes resolved to open review. All conditions in gradecore/FORWARD_REVIEW.md and sport-specific release, validation and price requirements still apply for published candidates. Evaluate published versions separately.",
+  "development": "An earlier historical NFL rushing experiment informed this design. Do not count it as prospective evidence."
+}
