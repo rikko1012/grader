@@ -22,7 +22,7 @@ from datetime import UTC, datetime
 from functools import lru_cache
 from pathlib import Path
 
-from . import archive, identity, store
+from . import archive, auto_build_archive, identity, store
 from .contracts import from_dict
 from .model import GRADE_POLICY_VERSION, MODEL_VERSION, shown
 
@@ -93,7 +93,17 @@ def _proof(row, facts, models):
         and not facts.get("corrected")
         and all(
             facts.get(k) == snapshot.get(k)
-            for k in ("record_id", "platform", "side", "grade", "chance", "basis", "p_push", "reason", "shown_at")
+            for k in (
+                "record_id",
+                "platform",
+                "side",
+                "grade",
+                "chance",
+                "basis",
+                "p_push",
+                "reason",
+                "shown_at",
+            )
         ),
         "display_changed",
     )
@@ -114,7 +124,10 @@ def _proof(row, facts, models):
     )
     po, pu, push = facts["p_over"], facts["p_under"], facts["p_push"]
     _need(
-        all(_numeric(v) and 0 <= v <= 1 for v in (po, pu, push, facts["p_win"], facts["p_loss"], facts["chance"]))
+        all(
+            _numeric(v) and 0 <= v <= 1
+            for v in (po, pu, push, facts["p_win"], facts["p_loss"], facts["chance"])
+        )
         and abs(po + pu + push - 1) <= 0.000052
         and po + pu > 0,
         "display_mass",
@@ -123,7 +136,10 @@ def _proof(row, facts, models):
     basis = facts["basis"]
     _need(
         basis in ("incl_push", "excl_push")
-        and (basis != "excl_push" or (facts["league"] == "nba" and versions.get("pbasis") == "pb-2" and push > 0)),
+        and (
+            basis != "excl_push"
+            or (facts["league"] == "nba" and versions.get("pbasis") == "pb-2" and push > 0)
+        ),
         "display_basis",
     )
     conditional = win / (po + pu)
@@ -282,7 +298,10 @@ def _teams(con, league, cutoff):
         _need(
             len(active) == 1
             and active <= {game.home_team_id, game.away_team_id}
-            and active == teams_at(displayed) == teams_at(written) == teams_at(min(start, listed), exclusive=True),
+            and active
+            == teams_at(displayed)
+            == teams_at(written)
+            == teams_at(min(start, listed), exclusive=True),
             "membership",
         )
         teams = []
@@ -298,7 +317,8 @@ def _teams(con, league, cutoff):
             teams.append({"id": tid.rsplit(":", 1)[1], "abbr": team.abbr})
         names = identity.Teams(league, teams)
         _need(
-            len(names.by_abbr) == 2 and names.resolve(offer.team, start.date().isoformat()) in active, "offer_team"
+            len(names.by_abbr) == 2 and names.resolve(offer.team, start.date().isoformat()) in active,
+            "offer_team",
         )
         return start
 
@@ -355,7 +375,7 @@ def _clock(deadline):
         raise TimeoutError("auto-build proof budget")
 
 
-def _records(con, ids, kind, deadline):
+def _records(con, ids, kind, deadline, sample):
     """Bounded indexed hot reads. Cold offers stream by file, never through the shared archive LRU."""
     ids = list(dict.fromkeys(ids))
     hits = set()
@@ -385,6 +405,7 @@ def _records(con, ids, kind, deadline):
                 yield rid, rec
     if kind != "offer" or len(hits) == len(ids):
         return
+    sample.stage = "archive_index"
     cold = {}
     for rid in ids:
         if rid not in hits:
@@ -404,7 +425,9 @@ def _records(con, ids, kind, deadline):
         for number, rid, *indexed in con.execute(query, part):
             if cold.get(number) == rid:
                 metadata[number] = indexed
-    for number, payload in archive.stream_payloads(con, metadata, deadline=deadline):
+    sample.stage = "archive"
+    for number, payload in auto_build_archive.read(con, sample.league, metadata, cold, deadline):
+        _clock(deadline)
         offer = from_dict(store._unpack(payload))
         if matches(offer, metadata[number]):
             yield cold[number], offer
@@ -508,7 +531,8 @@ class Reliability:
                 "unverified_identity",
             )
             _need(
-                row["as_shown"]["side"] == row["lean"] and not row["as_shown"].get("corrected"), "display_changed"
+                row["as_shown"]["side"] == row["lean"] and not row["as_shown"].get("corrected"),
+                "display_changed",
             )
             # The string tiebreak and sequence avoid ever comparing row dictionaries.
             item = (born, row["forecast_id"], self.scanned, row)
@@ -537,14 +561,18 @@ class Reliability:
         # Only this bounded set is rechecked. The immutable offer ID is needed because
         # the later settlement may refer to a different line for the same provider key.
         ids = [r["as_shown"]["record_id"] for r in rows.values()]
-        offers = dict(_records(con, ids, "offer", deadline))
+        self.stage = "offers"
+        offers = dict(_records(con, ids, "offer", deadline, self))
         count = 0
         all_ids = list(rows)
         for i in range(0, len(rows), 128):
             _clock(deadline)
             fids = all_ids[i : i + 128]
+            self.stage = "displays"
             shown_rows = shown.as_shown_many(fids)
-            for fid, fc in _records(con, fids, "forecast", deadline):
+            self.stage = "forecasts"
+            for fid, fc in _records(con, fids, "forecast", deadline, self):
+                _clock(deadline)
                 count += 1
                 row = rows[fid]
                 try:
@@ -555,12 +583,14 @@ class Reliability:
                     _need(offer, "missing_offer")
                     version = models[row["stat"]]
                     _profile(row, facts, fc, offer, version)
+                    self.stage = "roster"
                     start = team(
                         offer,
                         _instant(row["forecast_at"]),
                         _instant(facts["shown_at"]),
                         _instant(facts["written_at"]),
                     )
+                    self.stage = "outcome"
                     through = _settled(con, row, offer, start, self.at)
                     band = next(label for lo, hi, label in self.bands if lo <= p < hi)
                     dims = (
@@ -582,13 +612,22 @@ class Reliability:
         if count < len(rows):
             self.rejected["missing_forecast"] += len(rows) - count
 
-    def result(self, con):
+    def result(self, con, *, until=None):
         if not self.enabled or not self.scanned:
             return {}
         # Omit the whole comparison on an incomplete read. Never report whichever
         # rows happened to come back first as a comprehensive matched sample.
+        self.stage = "setup"
+        failure = None
         try:
-            cells = _summaries(self._units(con, time.monotonic() + SECONDS))
+            start = time.monotonic()
+            deadline = start + SECONDS
+            if until is not None and SECONDS > 0 and os.getenv("SPORTS_AB_RESUME_1215", "1") == "1":
+                # Only the warm scheduled build may use idle headroom. Keep the
+                # original six-second window on cold starts and one-off reads.
+                deadline = max(deadline, min(until, start + 60))
+            cells = _summaries(self._units(con, deadline))
+            _clock(deadline)
         except (
             sqlite3.Error,
             OSError,
@@ -601,7 +640,14 @@ class Reliability:
             shown.AsShownReadError,
             lzma.LZMAError,
             zlib.error,
-        ):
+        ) as exc:
+            # Publish only a bounded cause and location. Never send exception text.
+            reason = (
+                "timeout"
+                if isinstance(exc, TimeoutError)
+                else ("database" if isinstance(exc, sqlite3.Error) else "unreadable")
+            )
+            failure = {"stage": self.stage, "type": reason}
             cells = []
             self.rejected = Counter(incomplete_read=self.scanned)
         audit = {
@@ -611,6 +657,8 @@ class Reliability:
             "max_props": MAX_PROPS,
             "days": MAX_DAYS,
         }
+        if failure:
+            audit["failure"] = failure
         return {
             "auto_build": {
                 "version": VERSION,

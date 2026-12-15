@@ -824,6 +824,7 @@ def model_gate(league):
 
 def build(con, now=None, base=None):
     t0 = time.time()
+    started = time.monotonic()
     now = now or now_utc()
     from . import results_cache
     rc_state = {}
@@ -837,7 +838,12 @@ def build(con, now=None, base=None):
     for lg in snapshots.LEAGUES:                        # one league at a time: its rows are freed before the next
         if lg == "nba":
             mvp = _mv_record_preview(now)
-        leagues[lg] = _league(con, lg, now, mvp if lg == "nba" else None)
+        # Full-season cache fills share a 900 s worker. Only lend remaining
+        # time on a warm hit, leaving room for the other league and publication.
+        until = None
+        if rc_state.get("results_cache") and time.monotonic() - started < (235 if lg == "nba" else 650):
+            until = started + (475 if lg == "nba" else 735)
+        leagues[lg] = _league(con, lg, now, mvp if lg == "nba" else None, proof_until=until)
     doc ={"version": VERSION, "built_at": now_utc(), "as_of": now, "leagues": leagues, "picks": tracked_picks(),
            "grades": "research grades rg-1 (owner 2026-10-25): sports-gp-1 bands of the unrounded lean-side chance - "
                      "A >= 60%, B >= 55.59%, C >= 53.45%, else Lean; research, not validated; stakes 0",
@@ -858,7 +864,7 @@ def build(con, now=None, base=None):
             **{lg: leagues[lg]["gate"]["text"] for lg in leagues}, **rc_state}
 
 
-def _league(con, lg, now, mv_preview=None):
+def _league(con, lg, now, mv_preview=None, *, proof_until=None):
     """One league's results block (was the body of build's loop, which kept the previous league's rows alive).
     rc-1 (sports/results_cache.py, default on): the cached per-chunk reductions replace the season's row stream; the
     block is built by the same league_block tail (None: the cache is off or unusable -> the full stream, as before)."""
@@ -867,7 +873,7 @@ def _league(con, lg, now, mv_preview=None):
     if prep is not None:
         try:
             return _timed(lg, 'league', lambda: league_block(con, lg, now, None, mv_preview=mv_preview,
-                                                             prepared=prep))
+                                                             prepared=prep, proof_until=proof_until))
         except results_cache.CacheReadError:            # raised while assembling, before any row reaches a table
             pass
     return _timed(lg, 'league', lambda: league_block(
@@ -973,7 +979,7 @@ def _reps_ids_sql(lg):
             ") WHERE rn = 1 ORDER BY r0, r1, fa DESC, fid, k_seq")
 
 
-def league_block(con, lg, now, rows, mv_preview=None, prepared=None):
+def league_block(con, lg, now, rows, mv_preview=None, prepared=None, *, proof_until=None):
     """The league block of results_public.json from a stream of _rows_from rows (in the order the list build read
     them). Same output as the list build: representative / one_per_prop / summarize / calibration / bands / grades /
     recent / head_to_head over the season's rows. mv_preview (optional grade_rules.RecordPreview, NBA): fed every row
@@ -1079,7 +1085,7 @@ def league_block(con, lg, now, rows, mv_preview=None, prepared=None):
             "calendar": calendar,
             "head_to_head": {"version": HH_VERSION, "method": HH_METHOD, "rows": hh_rows},
             "raw_counts": raw, "counting": COUNTING,
-            **auto_build.result(con)}
+            **auto_build.result(con, until=proof_until)}
 
 
 def _spill_rows(sp, rows):
