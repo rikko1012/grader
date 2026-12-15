@@ -2416,6 +2416,19 @@ def export():
         con.close()
 
 
+def _page_total(con, table, cutoff):
+    """Count immutable IDs including holes without touching the large inputs of every row.
+    SQLite normally picks the primary key range (the entire data table) for this query,
+    including when the cutoff is the current maximum. Use existing covering indexes.
+    Legacy copies that lack them keep the same cursor result without any schema writes.
+    """
+    name = {"forecasts": "forecasts_pick", "picks": "picks_match"}[table]
+    hint = ""
+    if any(r[1] == name and not r[4] for r in con.execute(f"PRAGMA index_list({table})")):
+        hint = " INDEXED BY " + name
+    return con.execute(f"SELECT COUNT(*) FROM {table}{hint} WHERE id <= ?", (cutoff,)).fetchone()[0]
+
+
 PICKS_PAGE_MAX = 1000                   # picks rows per page (~4-5 KB of factors each -> a page stays ~5 MB)
 
 
@@ -2433,7 +2446,7 @@ def picks_page(after_id=0, cutoff_id=None, limit=None):
         cutoff_id = int(cutoff_id)
         rows = [dict(r) for r in con.execute("SELECT * FROM picks WHERE id > ? AND id <= ? ORDER BY id LIMIT ?",
                                              (after_id, cutoff_id, limit))]
-        total = con.execute("SELECT COUNT(*) FROM picks WHERE id <= ?", (cutoff_id,)).fetchone()[0]
+        total = _page_total(con, "picks", cutoff_id)
     finally:
         con.close()
     nxt = rows[-1]["id"] if rows else after_id
@@ -2558,7 +2571,7 @@ def forecasts_page(after_id=0, cutoff_id=None, limit=None, inputs=False, compact
             cutoff_id = int(cutoff_id)
             rows = [dict(r) for r in con.execute(f"SELECT {cols} FROM forecasts WHERE id > ? AND id <= ? ORDER BY id LIMIT ?",
                                                  (after_id, cutoff_id, limit))]
-            total = con.execute("SELECT COUNT(*) FROM forecasts WHERE id <= ?", (cutoff_id,)).fetchone()[0]
+            total = _page_total(con, "forecasts", cutoff_id)
         finally:
             con.close()
     for r in rows:
