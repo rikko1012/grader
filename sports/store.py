@@ -710,9 +710,17 @@ def _archive_span_latest(con, cond, args, limit, *, allow_source=None, payload_o
     """_latest_rows over hot + archive without a self-join of the view (which would read every archived file): one
     GROUP BY on records_meta_all (SQLite returns the bare columns of the MAX(revision) row - the same row the hot
     query joins back to), then the chosen rows from records_all by rid, in the same order."""
-    picks = con.execute(f"SELECT rid, known_at, source, source_key, MAX(revision) FROM records_meta_all WHERE {cond} "
-                        "GROUP BY source, source_key ORDER BY known_at DESC, source, source_key LIMIT ?",
-                        list(args) + [int(limit)]).fetchall()
+    picks = _archive_heads(con, cond, args, limit)
+    return _selected_rows(con, picks, allow_source, payload_only)
+
+
+def _archive_heads(con, cond, args, limit):
+    return con.execute(f"SELECT rid, known_at, source, source_key, MAX(revision) FROM records_meta_all WHERE {cond} "
+                       "GROUP BY source, source_key ORDER BY known_at DESC, source, source_key LIMIT ?",
+                       list(args) + [int(limit)]).fetchall()
+
+
+def _selected_rows(con, picks, allow_source, payload_only):
     rids = [r[0] for r in picks if allow_source is None or allow_source(r[2])]
     got = {}
     # Each archived column can trigger a file lookup. Settlement needs only identity and payload.
@@ -749,9 +757,20 @@ def scoped_offer_payloads(con, event_id, allow_source, limit=100000):
     """
     if not event_id:
         raise ValueError("expected an event")
-    rows = _archive_span_latest(con, f"kind = ? AND {CURRENT_SQL} AND event_id = ?",
-                                ["offer", event_id], limit, allow_source=allow_source, payload_only=True)
-    return [(r["record_id"], _rec(r)) for r in rows]
+    from time import perf_counter
+    from . import settle_archive_reuse, settle_heads
+
+    started = perf_counter()
+    picks = settle_heads.current(con, event_id, limit, CURRENT_SQL)
+    narrow = picks is not None
+    if not narrow:
+        picks = _archive_heads(con, f"kind = ? AND {CURRENT_SQL} AND event_id = ?", ["offer", event_id], limit)
+    selected = perf_counter()
+    rows = _selected_rows(con, picks, allow_source, True)
+    loaded = perf_counter()
+    result = [(r["record_id"], _rec(r)) for r in rows]
+    settle_archive_reuse.timing(narrow, selected - started, loaded - selected, perf_counter() - loaded)
+    return result
 
 
 def current_offer_heads(con, league=None, event_id=None, platform=None, limit=5000):

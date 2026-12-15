@@ -30,6 +30,7 @@ class Pass:
         self.loads = 0
         self.packed = 0
         self.load_s = 0.0
+        self.read_cost = {}
 
     @contextmanager
     def reading(self):
@@ -45,7 +46,17 @@ class Pass:
             "loads": self.loads,
             "packed": self.packed,
             "load_s": round(self.load_s, 4),
+            **{key: round(value, 4) for key, value in self.read_cost.items()},
         }
+
+
+def timing(narrow, select_s, payload_s, decode_s):
+    scope = _ACTIVE.get()
+    if scope is not None:
+        cost = scope.read_cost
+        for key, value in (("narrow_events", int(narrow)), ("fallback_events", int(not narrow)),
+                           ("select_s", select_s), ("payload_s", payload_s), ("decode_s", decode_s)):
+            cost[key] = cost.get(key, 0) + value
 
 
 @contextmanager
