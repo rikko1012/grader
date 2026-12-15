@@ -94,7 +94,7 @@
       if (d && d.record && Array.isArray(d.receipts)) {
         var by = {};
         d.receipts.forEach(function (r) { if (r && r.id) by[r.id] = r; });
-        mine = {record: d.record, receipts: d.receipts, by: by};
+        mine = {record: d.record, receipts: d.receipts, by: by, by_sport: Array.isArray(d.by_sport) ? d.by_sport : null};
       }
     }, function () { /* the last good doc stays (transient-failure rule); no tiles without one */ }).then(function () { mineBusy = null; });
     return mineBusy;
@@ -158,8 +158,14 @@
     if (scoreBox.dataset.html !== html) { scoreBox.innerHTML = html; scoreBox.dataset.html = html; }
     var counts = null;
     if (mine) {
-      counts = {all: mine.receipts.length};
-      mine.receipts.forEach(function (r) { counts[r.sport] = (counts[r.sport] || 0) + 1; });
+      /* audit-1215 #40: the pills count the same receipts as the tiles beside them (the record's scope, not one page) */
+      if (mine.by_sport && num(mine.record.picks)) {
+        counts = {all: mine.record.picks};
+        mine.by_sport.forEach(function (g) { if (g && g.sport && num(g.picks)) counts[g.sport] = g.picks; });
+      } else {
+        counts = {all: mine.receipts.length};
+        mine.receipts.forEach(function (r) { counts[r.sport] = (counts[r.sport] || 0) + 1; });
+      }
     }
     var rows = top.querySelector('.v3c-pill-rows');
     setHidden(rows, !!(filters && filters.hidden));

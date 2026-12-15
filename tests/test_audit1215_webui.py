@@ -295,3 +295,83 @@ console.log(JSON.stringify(out));
     assert got["graded"] == "1" and got["ungraded"] is None, got
     assert got["slipKeys"] == ["nba|prizepicks|p1"], got
     assert got["events"] == 2 and got["after"] is None, got
+
+
+# ---------------------------------------------------------------------------------------------------- #40 My picks older pages
+def test_40_my_picks_reads_older_pages_and_keeps_them_while_the_picks_do_not_move():
+    up = _src("upgrade.js")
+    fns = _slice(up, "  async function loadMine() {", "\n  /* audit 2026-11-05 S5/A9")
+    js = r"""
+const T = {mineState: 'idle', mine: null}; const said = []; const say = m => said.push(m); const paintTray = () => {};
+const rcp = (id, slip, sport) => ({id, slip_id: slip, sport, status: 'hit'});
+const PAGES = {
+  '': {rev: 7, receipts: [rcp('r1', 's1', 'nba'), rcp('r2', 's1', 'nba')], slips: [{slip_id: 's1'}], next_before: 't2'},
+  't2': {rev: 7, receipts: [rcp('r3', 's2', 'cs2')], slips: [{slip_id: 's2'}], next_before: 't3'},
+  't3': {rev: 7, receipts: [rcp('r4', 's3', 'lol')], slips: [{slip_id: 's3'}], next_before: null}};
+let fail = false, asked = [];
+const api = async path => { asked.push(path); if (fail) throw new Error('x'); const b = path.startsWith('mine?before=') ? decodeURIComponent(path.slice(12)) : '';
+  return JSON.parse(JSON.stringify(PAGES[b])); };
+""" + fns + r"""
+(async () => {
+  const out = {};
+  await loadMine();
+  out.first = T.mine.receipts.map(r => r.id);
+  await loadOlderMine();
+  out.second = T.mine.receipts.map(r => r.id); out.slips = T.mine.slips.map(t => t.slip_id); out.next = T.mine.next_before;
+  await loadMine();                                        // a focus re-read: same rev, the older page stays
+  out.kept = T.mine.receipts.map(r => r.id); out.keptNext = T.mine.next_before;
+  await loadOlderMine(); out.third = T.mine.receipts.map(r => r.id); out.end = T.mine.next_before;
+  const n = asked.length; await loadOlderMine(); out.noMore = asked.length === n;   // nothing left: no request
+  PAGES[''].rev = 8; await loadMine();                     // the picks moved: back to the newest page
+  out.moved = T.mine.receipts.map(r => r.id); out.movedNext = T.mine.next_before;
+  fail = true; await loadOlderMine(); out.said = said; out.afterFail = T.mine.receipts.length;
+  console.log(JSON.stringify(out));
+})();
+"""
+    got = _node(js)
+    assert got["first"] == ["r1", "r2"]
+    assert got["second"] == ["r1", "r2", "r3"] and got["slips"] == ["s1", "s2"] and got["next"] == "t3"
+    assert got["kept"] == ["r1", "r2", "r3"] and got["keptNext"] == "t3"
+    assert got["third"] == ["r1", "r2", "r3", "r4"] and got["end"] is None and got["noMore"]
+    assert got["moved"] == ["r1", "r2"] and got["movedNext"] == "t2"
+    assert got["said"] == ["Older picks did not load. Press again in a moment."] and got["afterFail"] == 2
+
+
+def test_40_hub_my_picks_offers_older_picks_while_the_server_has_more():
+    hub = _src("upgrade-hub.js")
+    fn = _slice(hub, "  function paintPicks() {", "  /* Slips page: three tabs.")
+    js = r"""
+const box = {innerHTML: ''}, filters = {hidden: false};
+const $ = id => id === 'hub-picks-body' ? box : {querySelector: () => filters};
+const esc = s => String(s), when = s => String(s);
+const H = {section: 'picks', pickSport: 'all', pickStatus: 'all'};
+const C = {picksTab: () => '', PLATFORMS: {}, receiptHtml: r => '<i>' + r.id + '</i>'};
+const T = {mine: {receipts: [{id: 'r1', slip_id: 's1', sport: 'nba', status: 'hit'}], slips: [{slip_id: 's1', platform: 'prizepicks'}], next_before: 't2'}};
+""" + fn + r"""
+const out = [];
+paintPicks(); out.push(box.innerHTML);
+H.pickSport = 'cs2'; paintPicks(); out.push(box.innerHTML);              // a sport only on older pages: the empty view offers them
+H.pickSport = 'all'; T.mine.next_before = null; paintPicks(); out.push(box.innerHTML);
+console.log(JSON.stringify(out));
+"""
+    more, empty, done = _node(js)
+    assert 'data-hub="pick-older"' in more and "Older picks" in more and "Public Record" in more
+    assert 'data-hub="pick-older"' in empty and "No picks in this view" in empty
+    assert "pick-older" not in done
+    assert "'pick-older'(){C.loadOlderMine?.().then(paintPicks);}" in hub
+
+
+def test_40_v3_pick_pills_count_the_record_scope_like_the_tiles():
+    picks = _src("v3/picks.js")
+    block = _slice(picks, "    var counts = null;", "    var rows = top.querySelector")
+    js = r"""
+function num(x) { return typeof x === 'number' && isFinite(x); }
+const run = mine => { """ + block + r""" return counts; };
+const page = [{id: 'a', sport: 'nba'}, {id: 'b', sport: 'nba'}];
+console.log(JSON.stringify([
+  run({record: {picks: 300}, receipts: page, by_sport: [{sport: 'nba', picks: 200}, {sport: 'cs2', picks: 100}]}),
+  run({record: {picks: 2}, receipts: page, by_sport: null})]));           // a doc with no groups: counted from the page, as before
+"""
+    scope, legacy = _node(js)
+    assert scope == {"all": 300, "nba": 200, "cs2": 100}
+    assert legacy == {"all": 2, "nba": 2}
