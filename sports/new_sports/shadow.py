@@ -75,6 +75,7 @@ import os
 import sqlite3
 import sys
 import time
+from array import array
 from collections import Counter
 from contextlib import closing, ExitStack
 from datetime import datetime, timedelta, timezone
@@ -115,6 +116,30 @@ OFFER_KEYS = ("sport", "platform", "offer_id", "event_id", "player_id", "player"
 
 class StorageCorrupt(Exception):
     pass
+
+
+# Keep the exact count mass for the private probability calculation. 2000 live
+# receipts with unbounded Python float lists would compete with history reads.
+# Only eligible two-sided quotes need it. Overflow stays on the normal, bounded
+# receipt reader, never a permanently sealed point-only shortcut.
+WORKLOAD_MASS_BYTES = 4 * 1024 * 1024
+
+
+def _queue_workload(queue, compact, result, title, remaining):
+    quote = result.get("quote") or {}
+    if quote.get("variant") != "standard" or set(quote.get("sides") or ()) != {"over", "under"}:
+        return remaining
+    mass = result.get("pmf")
+    if (not isinstance(mass, (list, tuple)) or not 1 <= len(mass) <= 4096
+            or len(mass) * 8 > remaining or not all(type(x) in (float, int) and 0 <= x <= 1 for x in mass)):
+        return None
+    packed = array("d", mass)
+    size = len(packed) * packed.itemsize
+    if size > remaining:
+        return None
+    rates = [{"shrunk_rate": p.get("shrunk_rate")} for p in result.get("prior") or []]
+    queue.append(({**compact, "pmf": packed, "prior": rates}, title))
+    return remaining - size
 
 
 def corrupt(exc):
@@ -327,6 +352,7 @@ def run(root, *, now=None, env=None, max_offers=MAX_OFFERS, max_settle=MAX_SETTL
             errors.append({"phase": where, "key": key, "error": type(exc).__name__, "message": str(exc)[:200]})
 
     def capture_phase():
+        mass_remaining = WORKLOAD_MASS_BYTES
         all_sports = list(sports or NEW_SPORTS)
         pops = shadow_population.RunPopulations(root, at_iso, clock=time.monotonic)
         with closing(_ledger(lpath)) as led, ExitStack() as handles:
@@ -557,9 +583,11 @@ def run(root, *, now=None, env=None, max_offers=MAX_OFFERS, max_settle=MAX_SETTL
                     if result["status"] == "ok" and outcome == "inserted":
                         feedback.append(({k: v for k, v in result.items() if k not in ("inputs", "pmf", "prior")}, None))
                         if not supplied:
-                            # Reuse stripped receipts. Never retain populations or PMFs in the work queue.
-                            workload_rows.append(({**feedback[-1][0], "prior": [
-                                {"shrunk_rate": p.get("shrunk_rate")} for p in result.get("prior") or []]}, title))
+                            left = _queue_workload(workload_rows, feedback[-1][0], result, title, mass_remaining)
+                            if left is None:
+                                cap["workload_deferred_to_receipt"] += 1
+                            else:
+                                mass_remaining = left
                     cap[f"{outcome}:{result['status']}"] += 1
                     by_sport[(sport, f"{outcome}:{result['status']}")] += 1
                     pending.append((key, qhash, result["status"]))
