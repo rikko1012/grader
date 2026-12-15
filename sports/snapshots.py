@@ -2158,7 +2158,13 @@ def _ledger_streamed(rows, base_meta):
         if batch:
             sp.executemany(f"INSERT INTO L VALUES ({','.join('?' * 18)})", batch)
         del batch
-        sp.execute(f"CREATE INDEX L_mv ON L (mv, status, {_LEDGER_ORDER})")
+        # Each model summary passes over its rows repeatedly. Keep just the values
+        # it reads in the temporary index to avoid a wide-table lookup per row per
+        # pass. They follow the unique seq tie-breaker, so all sums, resamples
+        # and ordering are unchanged. The spill file disappears after assembly.
+        cover = os.environ.get("SPORTS_LEDGER_COVERING_READS", "1").strip().lower() not in ("0", "false", "off", "no")
+        payload = ", ev, outcome, err, brier, ll, bb, npay" if cover else ""
+        sp.execute(f"CREATE INDEX L_mv ON L (mv, status, {_LEDGER_ORDER}{payload})")
         summary = {mv: _ledger_model(sp, mv) for mv in sorted(models)}
         hh = rp.HeadToHead()
         _ledger_head_to_head(sp, hh)
