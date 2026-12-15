@@ -4065,7 +4065,7 @@ export function mount(C) {
     if(H.genEntry[p]!==v){if(!preferencesReady)earlyFields.add('entry:'+p);H.genEntry={...H.genEntry,[p]:v};savePreferences();}});
   $('hub-generation-lines').addEventListener('change',()=>{if(!preferencesReady)earlyFields.add('slipLines');H.slipLines=cleanLines($('hub-generation-lines').value);T.slipLines=H.slipLines;savePreferences();C.refreshAdvice?.();});
   if($('hub-generation-awphs')){
-    $('hub-generation-awphs').addEventListener('change',()=>{H.awpHs=cleanAwpHs($('hub-generation-awphs').value);T.awpHs=H.awpHs;savePreferences();C.refreshAdvice?.();});
+    $('hub-generation-awphs').addEventListener('change',()=>{if(!preferencesReady)earlyFields.add('awpHs');H.awpHs=cleanAwpHs($('hub-generation-awphs').value);T.awpHs=H.awpHs;savePreferences();C.refreshAdvice?.();});
     /* shown only while CS2 is ticked: the rule is about CS2 lines */
     const awpShown=()=>{$('hub-generation-awphs-wrap').hidden=!$('hub-generation-sports').querySelector('input[value="cs2"]:checked');};
     $('hub-generation-sports').addEventListener('change',awpShown);awpShown();

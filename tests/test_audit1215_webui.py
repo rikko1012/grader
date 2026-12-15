@@ -101,3 +101,26 @@ openGeneratedSlip('0').then(() => console.log(JSON.stringify({paints, painted, c
     got = _node(js)
     assert got["check"] == {"ok": True, "legs": {}}
     assert got["paints"] == 1 and got["painted"] == [""], got
+
+
+# ---------------------------------------------------------------------------------------------------- #28 early AWPer-HS choice
+def test_28_an_awper_hs_choice_made_before_preferences_load_is_kept():
+    """Like the Goblins / entry-type / sort controls: a change before /state answers is an early field, so loadPreferences keeps it
+    (it had overwritten it with the saved value and saved that back)."""
+    hub = _src("upgrade-hub.js")
+    m = re.search(r"\$\('hub-generation-awphs'\)\.addEventListener\('change',(\(\)=>\{.*?\})\);\n", hub)
+    assert m
+    keep = next(x.strip() for x in hub.splitlines() if "if(!earlyFields.has('awpHs'))" in x)
+    js = r"""
+const earlyFields = new Set(); let preferencesReady = false, saves = 0;
+const H = {awpHs: 'out'}, T = {}, C = {};
+const cleanAwpHs = v => v === 'allow' ? 'allow' : 'out';
+const $ = () => ({value: 'allow'});
+const savePreferences = () => { saves++; };
+const onChange = """ + m.group(1) + r""";
+onChange();                                        // the member picks Allow before /state answers
+const p = {awpHs: 'out'};                          // the saved value loadPreferences reads
+""" + keep + r"""
+console.log(JSON.stringify({h: H.awpHs, t: T.awpHs, saves}));
+"""
+    assert _node(js) == {"h": "allow", "t": "allow", "saves": 1}
