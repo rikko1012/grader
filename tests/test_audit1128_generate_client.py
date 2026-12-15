@@ -27,20 +27,22 @@ const PLATFORMS = { prizepicks: { types: [["power", "Power"], ["flex", "Flex"]] 
 const offerKey = (b, r) => b + "|" + r;
 const idem = () => "id" + Math.random();
 const isObj = (v) => !!v && typeof v === "object" && !Array.isArray(v);   // web/upgrade.js file scope, outside the slice
-const page = new Map(SCENARIO.page.map((r) => [offerKey("prizepicks", r), { id: r, rev: "old" }]));
+// Carry the same line and offered-side fields as the real member board.
+const row = (id, rev) => ({id, rev, offer: {line: 20.5, revision: rev, under: {offered: true}}});
+const page = new Map(SCENARIO.page.map((r) => [offerKey("prizepicks", r), row(r, "old")]));
 const R = { boards: { nba: { recs: page } } };
 const makeLeg = (rec, side) => ({ id: rec.id + "|" + side, row_id: rec.id, rev: rec.rev, side });
 const wireLeg = (l) => l;
 const asked = [];
 let reloads = 0;
-async function loadBoard() { reloads++; for (const r of SCENARIO.later) page.set(offerKey("prizepicks", r), { id: r, rev: "new" }); }
+async function loadBoard() { reloads++; for (const r of SCENARIO.later) page.set(offerKey("prizepicks", r), row(r, "new")); }
 async function api(path, body) {
   if (path.startsWith("generate?")) {
     const q = new URLSearchParams(path.slice(9));
     const ex = new Set((q.get("exclude") || "").split(",").filter(Boolean));
     asked.push([...ex]);
     const legs = SCENARIO.slip.filter((r) => !ex.has("prizepicks|" + r + "|under"));
-    const slips = legs.length === SCENARIO.slip.length ? [{ legs: legs.map((r) => ({ sport: "nba", book: "prizepicks", row_id: r, side: "under", rank: 1, record: "" })), why: "", expires_at: SCENARIO.expires_at }] : [];
+    const slips = legs.length === SCENARIO.slip.length ? [{ legs: legs.map((r) => ({ sport: "nba", book: "prizepicks", row_id: r, side: "under", line: SCENARIO.missing_line ? undefined : 20.5, rank: 1, record: "" })), why: "", expires_at: SCENARIO.expires_at }] : [];
     return { version: "sq-1", slips, shortage: slips.length ? null : "short", pool: { legs: 2, matches: 2, markets: [] } };
   }
   if (path === "recheck") {
@@ -81,6 +83,11 @@ def test_a_leg_whose_page_copy_was_out_of_date_is_rechecked_after_the_reload():
 def test_a_leg_that_fails_again_on_the_reloaded_board_is_left_out():
     got = run({"page": ["a"], "later": [], "slip": ["a", "b"], "stale_rev": False})
     assert got.get("picked") == 0 and "prizepicks|b|under" in got["asked"][-1], got
+
+
+def test_a_generated_leg_without_an_exact_line_is_never_substituted():
+    got = run({"page": ["a", "b"], "later": ["a", "b"], "slip": ["a", "b"], "missing_line": True})
+    assert got.get("picked") == 0 and "prizepicks|a|under" in got["asked"][-1], got
 
 
 def test_a_generated_slip_keeps_the_servers_price_expiry():

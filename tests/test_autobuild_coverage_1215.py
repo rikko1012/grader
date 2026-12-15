@@ -138,6 +138,18 @@ def test_bad_three_way_distribution_cannot_enter_search(push, under):
     assert legs == [] and why == {"chance": 1}
 
 
+@pytest.mark.parametrize("under,valid", [(0.463, True), (0.4628, True), (0.4631, False), (0.46299, False)])
+def test_legacy_three_mass_rounding_never_widens_modern_precision(under, valid):
+    row = rec(
+        "W", "event", 0.3673, sport="nba", stat="assists", grade="B", period="full_game", line=4.0, p_push=0.1698
+    )
+    row["scout"].update(chance_basis="excl_push", p_under=under)
+    legs, why = legs_of([row], research_ok=True)
+    assert bool(legs) == valid, why
+    if not valid:
+        assert why == {"chance": 1}
+
+
 def test_every_player_once_across_different_stats_and_periods():
     rows = [
         rec("r", "e", 0.76),

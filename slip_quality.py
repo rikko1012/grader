@@ -304,7 +304,13 @@ def exclusion(rec, now, feeds=None, research_ok=False):
     if _sports_push_basis(rec):
         probs = [sc.get(k) for k in ("p_over", "p_under", "p_push")]
         if (not all(_num(x) and 0 <= x <= 1 for x in probs)
-                or probs[2] >= 1 or abs(math.fsum(probs) - 1) > 0.000002):
+                or probs[2] >= 1 or probs[0] + probs[1] <= 0):
+            return "chance"
+        # Legacy sports feeds independently rounded all three outcomes
+        # to four decimals. Their sum can differ by one last-place tick.
+        # Do not apply this allowance to the newer, full-precision records.
+        error = abs(math.fsum(probs) - 1)
+        if error > 0.000002 and (error > 0.000100000001 or any(round(v, 4) != v for v in probs)):
             return "chance"
     proj, line = sc.get("projection"), offer.get("line")
     if p >= DEGENERATE_P or (_num(proj) and _num(line) and line > 0 and proj < NEAR_ZERO_PROJ * line):
