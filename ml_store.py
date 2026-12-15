@@ -18,8 +18,9 @@ What this module does (nothing here touches grading, the baseline rule or the sh
              the open transaction rolls back) and the next pass completes the day. A day is archived once (idempotent).
   Kept       every row the moneyline evaluation reads stays in the live store (ml_eval.forward_rows and asks_at_cutoff
              give identical answers before and after - tested): per linked match the latest row(s) at or before each
-             cutoff, the rows inside the last ASK window, the rows that hold the match's earliest stated start, all rows
-             within CONTEXT_H hours before the cutoff, and every row of a match whose start is not SETTLED_DAYS old.
+             cutoff, the rows inside the last ASK window, the rows that hold the match's earliest stated start, the first rows fixing tie order, and every
+             row of a match whose start is not SETTLED_DAYS old. The 12h window stays hot until the match AND
+             quote have aged 14 days. Older context is still searchable in the same verified store.
              Unlinked rows (never read by the evaluation) and in-play / long-before rows are archived.
   Read       iter_quotes() / quotes(): ONE historical lookup (match / platform / market, received_ts range) over the
              archive AND the live store - callers cannot tell where a row lives; only manifest-listed files are read, only
@@ -57,7 +58,8 @@ from pathlib import Path
 # sooner: the rows the evaluation reads stay live (keep set), and iter_quotes() reads archive + live as one store.
 RETAIN_DAYS = float(os.environ.get("ML_ARCHIVE_RETAIN_DAYS") or 3)  # 3 since 2026-11-02: 846 of 900 MB with Oct 28 empty (outage)
 SETTLED_DAYS = 3          # a linked match's rows move only once its (latest) earliest start is this old
-CONTEXT_H = 12            # kept: every row of a linked match within 12 h before its cutoff
+CONTEXT_H = 12
+CONTEXT_DAYS = 14         # two weeks hot, then archived with the original timestamps, columns and rowids
 MAX_DAYS_PER_PASS = 4
 ARCHIVE_EVERY = 6 * 3600  # seconds between archive passes (sooner when the store reports it is at its cap)
 STATE_EVERY = 300         # seconds between state refreshes
@@ -94,6 +96,11 @@ def _disk_free_mb(path):
 
 # ---------------------------------------------------------------- which rows the evaluation needs
 
+def _cold_after():
+    # Disable future context moves without switching off ordinary archival or access to older rows.
+    return CONTEXT_DAYS if os.environ.get("ML_COLD_CONTEXT", "1") == "1" else None
+
+
 def _keep_rowids(con, now_ts, before=None):
     """rowids of linked ml_quotes rows that stay live (see the module docstring). Unlinked rows are never kept. Only rowids
     received before `before` (an ISO day) are returned - newer rows are not archive candidates anyway (bounded memory)."""
@@ -102,13 +109,17 @@ def _keep_rowids(con, now_ts, before=None):
     cut_s = ml_eval.CUTOFF_MIN * 60
     age_s = ml_eval.MAX_AGE_H * 3600
     allowed = ("series", "match", "game", "moneyline")
-    fc_min = {}
+    fc_min, fc_max = {}, {}
     if con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='ml_forecasts'").fetchone():
-        fc_min = {m: _ts(s) for m, s in con.execute("SELECT match_id, MIN(start) FROM ml_forecasts "
-                                                    "WHERE match_id IS NOT NULL GROUP BY match_id")}
+        for m, first_start, last_start in con.execute(
+                "SELECT match_id, MIN(start), MAX(start) FROM ml_forecasts "
+                "WHERE match_id IS NOT NULL GROUP BY match_id"):
+            fc_min[m], fc_max[m] = _ts(first_start), _ts(last_start)
     q_min = dict(con.execute("SELECT match_id, MIN(start) FROM ml_quotes WHERE match_id IS NOT NULL GROUP BY match_id"))
     keep = set()
     settled_before = now_ts - SETTLED_DAYS * 86400
+    context_days = _cold_after()
+    cold_before = (now_ts // 86400 - context_days) * 86400 if context_days else None
 
     def one(mid, rows):
         k = set()
@@ -129,6 +140,30 @@ def _keep_rowids(con, now_ts, before=None):
         if not starts or max(starts) > settled_before:
             keep.update(r[0] for r in rows)                         # not settled long ago (or no start): all stay
             return
+        # A later reschedule or an uncertain start must never shorten a current game's context.
+        latest = fc_max.get(mid)
+        latest_quote = None
+        certain = True
+        for r in rows:
+            stated = _ts(r[9])
+            if stated is None or not 0 < stated < float("inf"):
+                certain = False
+                keep.add(r[0])
+            elif latest is None or stated > latest:
+                latest, latest_quote = stated, r[0]
+        # Retain a witness to rollovers outside the original 12h window. Otherwise the next
+        # pass can forget the reschedule and prematurely move the rest of the match.
+        if latest is not None and latest > settled_before:
+            keep.update(r[0] for r in rows)
+            return
+        # The context tier ages by whole UTC day. A corrected time on the same
+        # day cannot change that decision once both starts have cleared settlement.
+        if latest_quote is not None and latest // 86400 > max(starts) // 86400:
+            keep.add(latest_quote)
+        cold = cold_before is not None and certain and latest is not None and latest < cold_before
+        # Both evaluators preserve insertion order. In particular, two identical winning asks
+        # keep the first platform encountered, which need not be the first *last* quote.
+        first = {}
         # forward_rows: per cohort the latest row at or before the row's cutoff (ties all kept: scan order preserved)
         best = {}
         for r in rows:
@@ -146,6 +181,8 @@ def _keep_rowids(con, now_ts, before=None):
             if at > st2 - cut_s:
                 continue
             k = str(src or "ml_quotes")
+            if cold:
+                first[k] = min(rid, first.get(k, rid))
             b = best.get(k)
             if b is None or at > b[0]:
                 best[k] = (at, [rid])
@@ -164,6 +201,8 @@ def _keep_rowids(con, now_ts, before=None):
                 if rec is None or rec > cut or rec < cut - age_s:
                     continue
                 k = (r[12], r[3])
+                if cold:
+                    first[k] = min(r[0], first.get(k, r[0]))
                 b = last.get(k)
                 if b is None or rec > b[0]:
                     last[k] = (rec, [r[0]])
@@ -171,11 +210,13 @@ def _keep_rowids(con, now_ts, before=None):
                     b[1].append(r[0])
             for _rec, ids in last.values():
                 keep.update(ids)
-        # context: everything within CONTEXT_H before the earliest cutoff .. the latest cutoff
+        keep.update(first.values())
+        # Store cold historical context via the unified archive lookup. All cutoff snapshots,
+        # including unavailable ones and ties, stay live regardless of age.
         lo, hi = min(starts) - cut_s - CONTEXT_H * 3600, max(starts) - cut_s
         for r in rows:
             rec = _ts(r[11])
-            if rec is not None and lo <= rec <= hi:
+            if rec is not None and lo <= rec <= hi and (not cold or rec >= cold_before):
                 keep.add(r[0])
         # the match's earliest stated start must stay readable: one row holding the SQL MIN(start) (forward_rows) and one
         # a/b row holding the earliest parsed start (asks_at_cutoff), unless a kept row already does
@@ -367,6 +408,15 @@ def archive_pass(now=None, max_days=MAX_DAYS_PER_PASS, time_budget_s=600):
             del keep
             days = [d for d, _n in eligible_days(con, now.timestamp())]
             out["pending_days"] = len(days)
+            out["context_days"] = _cold_after()
+            if out["context_days"]:
+                boundary = (now - timedelta(days=out["context_days"])).date().isoformat()
+                out["cold_days"] = sum(d < boundary for d in days)
+                # Make progress at both ends during catch-up. Don't let weeks of secondary
+                # context batches starve new daily archives while the writer nears its cap.
+                if (len(days) > max_days > 1 and out["cold_days"]
+                        and ml.store_sizes(con)["live_mb"] >= ml.SNAPSHOT_MAX_MB * SIZE_ALERT_SHARE):
+                    days.insert(0, days.pop())
             # storage-1128: the budget covers the day archives only, and a pass always archives at least one pending day.
             # Before, the clock started before the keep-set scan; on production (1.4 GB store, cold page cache) that scan
             # alone took ~890 s > 600 s, so from Nov 28 every pass stopped before its first day (days [], pending 2, no error); the
@@ -550,17 +600,30 @@ def _copy_schema(out, src_db):
 
 
 def write_copy(out_path, match_ids=None, db=None, adir=None, live=True, archive=True, frm=None, to=None):
-    """A research / evaluation copy: ml_quotes rows from the unified lookup (original rowids; for match_ids only when
-    given) plus the matching ml_forecasts rows. Never touches the live store. Returns the number of quote rows written."""
+    """A research / evaluation copy of matching quotes and forecasts with their original rowids.
+    Exact repeats are safe. A conflicting rowid, quote key or forecast key aborts the copy.
+    Never touches the live store. Returns the number of quote rows written."""
     db, adir = _paths(db, adir)
+    if db.exists() and Path(out_path).exists() and db.samefile(out_path):
+        raise ValueError("copy destination must differ from the source store")
+    if match_ids is not None:
+        match_ids = tuple(dict.fromkeys(match_ids))       # shared by the forecast and quote streams
     out = sqlite3.connect(str(out_path))
     try:
         fcols = _copy_schema(out, db)
         if fcols:
             src = _ro(db)
             try:
-                sql = f"SELECT {','.join(fcols)} FROM ml_forecasts"
-                ins = f"INSERT OR IGNORE INTO ml_forecasts ({','.join(fcols)}) VALUES ({','.join('?' * len(fcols))})"
+                # storage_ops pages and hashes [rowid, *columns]. OR IGNORE would silently
+                # lose a row on a conflicting target. Skip only exact, NULL-safe replays.
+                cols = ["rowid", *fcols]
+                names = ",".join(cols)
+                params = [f"?{i}" for i in range(1, len(cols) + 1)]
+                sql = f"SELECT {names} FROM ml_forecasts"
+                ins = f"INSERT INTO ml_forecasts ({names}) SELECT {','.join(params)}"
+                if out.execute("SELECT 1 FROM ml_forecasts LIMIT 1").fetchone():
+                    same = " AND ".join(f"{c} IS {p}" for c, p in zip(cols, params))
+                    ins += f" WHERE NOT EXISTS (SELECT 1 FROM ml_forecasts WHERE {same})"
                 if match_ids is None:
                     out.executemany(ins, src.execute(sql))
                 else:
@@ -599,7 +662,13 @@ def iter_all_quotes(db=None, adir=None):
 def _flush(con, batch):
     for cols, vals in batch:
         names = ["rowid" if c == "_rowid" else c for c in cols]
-        con.execute(f"INSERT OR IGNORE INTO ml_quotes ({','.join(names)}) VALUES ({','.join('?' * len(names))})", vals)
+        cur = con.execute(f"INSERT OR IGNORE INTO ml_quotes ({','.join(names)}) VALUES ({','.join('?' * len(names))})", vals)
+        if cur.rowcount != 1:
+            # A repeated import can only reuse the exact original row. A different price
+            # at the same id, or the same quote under a different id, is not a restore.
+            match = " AND ".join(f"{name} IS ?" for name in names)
+            if not con.execute(f"SELECT 1 FROM ml_quotes WHERE {match}", vals).fetchone():
+                raise sqlite3.IntegrityError("quote identity or data conflict while restoring moneylines")
     return len(batch)
 
 
