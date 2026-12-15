@@ -350,6 +350,19 @@ def _recovered_members(unique, previous, active, resolve, until=None):
     return retry
 
 
+def _recovered_draws(unique, previous, active, members, links, until):
+    """Retry previously withdrawn member offers only after fresh draw proof.
+
+    Ordering only. The normal worker rechecks the exact identity and reads
+    current history before publishing. A skipped row remains withdrawn.
+    """
+    if not links:
+        return set()
+    candidates = {k for k in active if (previous.get(k) or {}).get("draw_withdrawn")}
+    return _recovered_members(unique, previous, candidates,
+                              lambda o: links.lookup(o, members.get(key(o))), until)
+
+
 def _checked_paths(root, history):
     """Per publish only. Keep the cross-tour checks, including on a changed DB or WAL."""
     from .expansion import isolated_database, COMPETITIONS
@@ -634,6 +647,9 @@ def _publish(sport, budget_s=20, results_at=None):
     if sport == 'soccer' and matches and history.verified_roster_links():
         recovered = _recovered_members(unique, previous, active_keys, resolve,
                                        min(member_deadline, time.monotonic() + min(0.75, max(0, budget_s) / 10)))
+    elif sport == "tennis" and draw_links:
+        recovered = _recovered_draws(unique, previous, active_keys, members, draw_links,
+                                     min(member_deadline, time.monotonic() + min(.75, max(0, budget_s) / 10)))
     # Recovered identities join never-read members ahead of routine refreshes.
     # Keep first reads ahead of the previously attempted rows in either queue.
     for g in queues:
@@ -919,6 +935,9 @@ def _publish(sport, budget_s=20, results_at=None):
                deferred_by_time=after_deadline)
     if draw:
         out["schedule_history"] = sum(bool(players[k].get("schedule_history")) for k in live)
+    if sport == 'tennis' and draw_links:
+        out.update(draw_retry_candidates=len(recovered),
+                   draw_recovered=sum(bool(players.get(k, {}).get('identity')) for k in recovered))
     if sport == 'soccer':
         out.update(relinked_candidates=len(recovered),
                    relinked=sum(bool(players.get(k, {}).get('identity')) for k in recovered))

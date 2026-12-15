@@ -148,3 +148,24 @@ def test_research_store_and_immediate_withdrawal(tmp_path, monkeypatch):
     h.atomic_json(root/"current-matches.json", [dict(m, status="cancelled")])
     retired = run()
     assert not retired["identity"] and ts.conflict(o, retired)
+
+
+def test_retry_withdrawn_only_when_both_current_books_reprove_the_draw():
+    a, b, lower, upper = double_listing()
+    k = r.key(a)
+    old = {k: dict(identity=None, draw_withdrawn=True, checked_at=NOW)}
+    draws = links.checked([a, b], [lower, upper], NOW)
+
+    def retry(links=draws, active={k}, member=a, prior=old, until=None):
+        return r._recovered_draws({k: dict(a, variant="demon")}, prior, active, {k: member}, links, until)
+
+    assert retry() == {k}
+    assert not retry(member=dict(a, opponent="Other"))
+    assert not retry(active=set())
+    assert not retry(prior={k: dict(identity=None)})
+    assert not retry(prior={k: dict(identity={"competition": "wta"}, draw_withdrawn=True)})
+    assert not retry(until=0)
+    assert not retry(links=None)
+    assert not retry(links=links.checked([a], [lower, upper], NOW))
+    assert not retry(links=links.checked([a, b], [dict(lower, status="cancelled"), upper], NOW))
+    assert old == {k: dict(identity=None, draw_withdrawn=True, checked_at=NOW)}
