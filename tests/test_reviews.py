@@ -296,14 +296,14 @@ def test_user_id_never_in_any_answer(srv):
         assert b"SECRET" not in b and b"user_" not in b
 
 
-def test_photos_are_owned_capped_and_served_immutable(srv, monkeypatch):
+def test_photos_are_owned_capped_and_revalidated(srv, monkeypatch):
     a, b = "user_SECRETAAA", "user_SECRETBBB"
     r = upload(srv, a, jpeg())
     assert r["status"] == 201
     p = r["json"]["photo"]
     got = req(srv, "GET", p["full"])
     assert got["status"] == 200 and got["headers"]["content-type"] == "image/jpeg"
-    assert got["headers"]["cache-control"] == "public, max-age=31536000, immutable"
+    assert got["headers"]["cache-control"] == "private, no-cache, must-revalidate"
     assert b"Exif" not in got["raw"] and b"PhoneMaker" not in got["raw"]
     assert upload(srv, b, jpeg())["json"]["photo"]["id"] != p["id"]           # same bytes, another member: another file
     assert post_review(srv, b, photos=[p["id"]])["status"] == 400            # never someone else's photo

@@ -169,10 +169,33 @@ def start_login():
     return url, _sign({"s": state, "v": verifier, "t": int(time.time())})
 
 
+# One claim per signed, validated state, before contacting the provider.
+# Only digests stay in memory, never cookies, codes or session values.
+_STATE_LIMIT = 16384
+_USED_LOGIN = {}
+_STATE_LOCK = threading.Lock()
+
+
+def _claim_state(state):
+    digest = hashlib.sha256(state.encode("utf-8")).digest()
+    with _STATE_LOCK:
+        now = time.monotonic()
+        while _USED_LOGIN:
+            oldest = next(iter(_USED_LOGIN))
+            if now - _USED_LOGIN[oldest] <= 900:
+                break
+            del _USED_LOGIN[oldest]
+        if digest in _USED_LOGIN or len(_USED_LOGIN) >= _STATE_LIMIT:
+            return False
+        _USED_LOGIN[digest] = now
+        return True
+
+
 def finish_login(code, state, pkce_cookie):
     """-> (session cookie value or None, message)."""
     p = _unsign(pkce_cookie)
-    if not p or p.get("s") != state or time.time() - p.get("t", 0) > 900:
+    if (not code or not state or not p or p.get("s") != state
+            or time.time() - p.get("t", 0) > 900 or not _claim_state(state)):
         return None, "Sign-in expired - please try again"
     body = {"grant_type": "authorization_code", "code": code, "client_id": _env("WHOP_CLIENT_ID"),
             "redirect_uri": public_url() + "/auth/callback", "code_verifier": p["v"]}

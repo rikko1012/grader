@@ -806,7 +806,13 @@ def handle_get(h, srv, path, q):
         data = photo_bytes(m.group(1), bool(m.group(2))) if m else None
         if data is None:
             return h.send(404, {"error": "not found"})
-        return h.send(200, data, "image/jpeg", {"Cache-Control": "public, max-age=31536000, immutable"})
+        # Check moderation above even on a conditional request. A hidden photo
+        # must never get a 304 that makes a stored copy reusable.
+        etag = '"' + hashlib.sha256(data).hexdigest() + '"'
+        headers = {"Cache-Control": "private, no-cache, must-revalidate", "ETag": etag}
+        if h.headers.get("If-None-Match") == etag:
+            return h.send(304, b"", "image/jpeg", headers)
+        return h.send(200, data, "image/jpeg", headers)
     if path == "/api/reviews/me":
         return h.send(200, me(h))
     if path == "/api/reviews/summary":

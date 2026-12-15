@@ -3721,6 +3721,7 @@ def settled_batches():
 
 
 _STUDIO_HITS, _STUDIO_EV_HITS, _STUDIO_GUARD = {}, {}, threading.Lock()
+_LOGIN_HITS, _CALLBACK_HITS = {}, {}                 # separate from member activity and each other
 _SLIP_LOG_HITS = {}                                   # /api/slip_log: its own per-member bucket (studio_rate_ok)
 _MC_HITS = {}                                         # /api/match_compare: its own per-member bucket (audit 20)
 _SEARCH_BO3_HITS = {}                                 # /api/search BO3.gg fallback: its own per-member bucket (audit 2026-10-26)
@@ -5898,6 +5899,8 @@ class Handler(BaseHTTPRequestHandler):
                                        "upgrade": whop_auth.upgrade_url(), "join": plans.join_url(), "slip_studio": SLIP_STUDIO, "lol": lol_public(),
                                        **({"pp_open_link": True} if PP_OPEN_LINK else {})})
             if u.path == "/auth/login" and whop_auth.enabled():
+                if not studio_rate_ok(self.client_ip(), bucket=_LOGIN_HITS, limit=120):
+                    return self.redirect("/?signin_error=failed")
                 # journey 2026-11-30: ?next= is a NEXT_PAGES key or one of the app's own pages (reviews.safe_next: path allow-list,
                 # strict query/fragment characters, never a host, /admin, /api or a token); a bare link returns to the same-host
                 # page it was pressed on (its Referer path + query). Anything else = no target, and a stale one is cleared.
@@ -5916,6 +5919,8 @@ class Handler(BaseHTTPRequestHandler):
                     cookies.append(f"{reviews.NEXT_COOKIE}=; Max-Age=0; Path=/")
                 return self.redirect(url, cookies)
             if u.path == "/auth/callback" and whop_auth.enabled():
+                if not studio_rate_ok(self.client_ip(), bucket=_CALLBACK_HITS, limit=120):
+                    return self.redirect("/?signin_error=failed")
                 value, msg = whop_auth.finish_login(q.get("code", ""), q.get("state", ""),
                                                      self.cookie(whop_auth.PKCE_COOKIE))
                 back = reviews.next_from_cookie(self.cookie(reviews.NEXT_COOKIE)) or "/"      # validated again, else /
