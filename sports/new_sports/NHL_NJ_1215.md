@@ -1,0 +1,7 @@
+# New Jersey opponent labels
+
+On the saved December 15 PrizePicks board, 46 of 48 NHL lines had a forecast. The two unpriced lines were Adam Fox assists and Alexis Lafrenière points, both Rangers players in NYR @ NJ. The reverse side already identified New Jersey by the Devils name. The NHL schedule parser stores NJD and Devils, while the away player's book abbreviation for that opponent is NJ.
+
+The new rule applies only to a two-sided team pairing in a PrizePicks NHL quote. The requested opponent must be NJ, the official opposite team must be NHL ID 1 with primary abbreviation NJD and name Devils, and the player's own tag must match the official primary tag. A contradictory opponent name or another team holding the NJ alias refuses the match. The standard event clock, current roster, exact player identity, ambiguity and model requirements all still apply.
+
+The archived December 13 roster contained both official player IDs, and it was too old to validate these later offers. An offline simulation supplied a dated fixture and fresh roster observations to test the matching logic with the saved player IDs and actual pregame historical boxes. Before the fix, both lines failed identity. Both then reached the unchanged ns-base-3 model with 20 historical inputs each. The unmodified stale roster was still refused. This is a conditional recovery check on simulated schedule observations. It does not establish a fresh production roster or result.

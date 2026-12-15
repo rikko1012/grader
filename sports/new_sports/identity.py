@@ -179,12 +179,20 @@ def _resolve(offer, events, players, now, max_age_s, start_tolerance_s, catalog=
                  and bool(key(offer.get('team_name'))) and bool(key(offer.get('opponent_name')))
                  and key(offer.get('team_name')) != key(offer.get('opponent_name')))
     opponent_name=key(offer.get('opponent_name')) if sport in ('cbb','cfb') or vlr_names else ''
+    # PrizePicks lists the Devils as NJ. Do not extend this to an
+    # arbitrary abbreviation, a one-sided label or a different league.
+    nj = (sport=='nhl' and offer.get('platform')=='prizepicks' and opponent=='nj'
+          and len(offer.get('teams') or [])==2 and pair=={key(offer.get('team')),opponent}
+          and key(offer.get('opponent_name')) in ('','newjerseydevils','devils')
+          and all(str(offer.get(k) or '').startswith('nhl:prizepicks:') for k in ('event_id','player_id')))
     abbr_owner=catalog.owners if catalog else {}
-    if opponent_name and not catalog:
+    if (opponent_name or nj) and not catalog:
         for e in events:
             for t in e.get('teams') or []:
                 for v in t.get('aliases',[]):
                     abbr_owner.setdefault(key(v),set()).add(str(t.get('id')))
+    if nj and abbr_owner.get('nj',set())-{'1'}:
+        return {'resolved':False,'reason':'ambiguous_identity'}
     matched=[]
     for e in (catalog.candidates(own) if catalog else events):
         if e.get('sport')!=sport or not str(e.get('id','')).startswith(sport+':'):continue
@@ -216,6 +224,11 @@ def _resolve(offer, events, players, now, max_age_s, start_tolerance_s, catalog=
                 if len(pair)!=2:continue
                 named=bool(opponent_name) and e.get('source')=='espn' and opponent_name in sets[other] and not any(
                     abbr_owner.get(v,set())-{str(teams[other].get('id'))} for v in pair-own-sets[index])
+                if nj and e.get('source')=='nhl' and e['id'].startswith('nhl:nhl:'):
+                    rival = teams[other]
+                    named = (str(rival.get('id'))=='1' and (rival.get('aliases') or [''])[0]=='NJD'
+                             and 'devils' in sets[other]
+                             and key(offer.get('team'))==key((team.get('aliases') or [''])[0]))
                 if vlr_names and e.get('source')=='vlr':
                     tags = [(key(offer.get('team')),index),(opponent,other)]
                     full = [(key(offer.get('team_name')),index),(opponent_name,other)]
