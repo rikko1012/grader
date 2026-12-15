@@ -403,10 +403,9 @@ def capture(c, sport, now, deadline):
 
 
 def settle_reviews(c,sport,now,deadline):
-    from . import expansion_history as matches
-    from .expansion_research import _checked_paths
-    checked = _checked_paths(boards.root(sport).parent, matches)
-    counts = {'added':0,'events_checked':0}
+    from . import expansion_review_worker as worker
+    read = worker.stat_reader(sport)
+    counts = {'added':0,'events_checked':0,'unread':0}
     # Least recently checked first prevents a missing result starving later games.
     from . import expansion_queue
     if expansion_queue.enabled():
@@ -420,18 +419,18 @@ def settle_reviews(c,sport,now,deadline):
             counts['partial']=True
             break
         comp,eid=item['competition'],item['event_id']
-        path=checked(comp)
-        if not path.exists():continue
-        with closing(store.connect(path,read_only=True)) as source:
-            observations=store._latest_rows(source,'stat','event_id=?',[eid],now,2000)
-        signature=digest([r['record_id'] for r in observations])
         eventkey=comp+'|'+eid
         previous=c.execute('SELECT signature FROM progress WHERE event_key=?',(eventkey,)).fetchone()
-        if not previous or previous[0]!=signature:
-            by_key={}
-            for r in observations:
-                obs=store._rec(r)
-                by_key.setdefault((obs.participant_id,obs.stat,obs.scope),[]).append((r,obs))
+        try:
+            signature,by_key=read(comp,eid,now,(previous[0] if previous else None) or '')
+        except worker.READ_ERRORS:
+            # Rotate unreadable events without consuming a result signature.
+            c.execute('''INSERT INTO progress(event_key,checked_at) VALUES (?,?)
+                ON CONFLICT(event_key) DO UPDATE SET checked_at=excluded.checked_at''',(eventkey,now))
+            c.commit()
+            counts['unread']+=1
+            continue
+        if by_key is not None:
             for pred in c.execute('SELECT * FROM predictions WHERE competition=? AND event_id=?',(comp,eid)):
                 candidates=by_key.get((pred['player_id'],pred['stat'],pred['scope']),[])
                 if not candidates:continue
@@ -532,7 +531,8 @@ def cycle(sport,now=None,budget_s=20):
         current = _step(early_capture)
         stages.setdefault('capture', {'seconds':0, 'available_s':0, 'open_failed':True})
         capture_reserve=0
-    settled=stage('settle',fc.settle, .10)
+    from . import expansion_review_worker
+    settled=stage('settle',expansion_review_worker.settle, .10)
     upkeep={'forecasts': stage('forecast_compact',fc.compact, .05),
             # Page repacking took 2.17s on the live 100 MB tennis store. Keep it
             # within the existing cycle deadline, with room beyond archive reads.
