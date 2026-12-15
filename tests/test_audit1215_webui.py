@@ -85,3 +85,19 @@ out.push(age('nope'));
 console.log(JSON.stringify(out));
 """
     assert _node(js) == ["1m ago", "3h ago", "1m ago", "3h ago", "1m ago", "3h ago", "Time unavailable"]
+
+
+# ---------------------------------------------------------------------------------------------------- #27 open repaints
+def test_27_a_successful_open_repaints_the_slip_so_an_earlier_failure_text_goes():
+    fn = _slice(_src("upgrade-hub.js"), "  async function openGeneratedSlip(id){", "  /* Generate a fresh batch")
+    js = r"""
+let paints = 0, painted = []; const paintBatch = () => { paints++; painted.push(H.batchMsg[0]); };
+const slipAnswer = () => {};
+const H = {batch: {slips: [{legs: []}]}, batchCheck: {}, batchMsg: {0: 'Not opened. A line changed. Your draft was kept.'}};
+const C = {batchStatus: () => ({slips: [{state: 'current'}]}), openGenerated: async () => ({ok: true, legs: {}})};
+""" + fn + r"""
+openGeneratedSlip('0').then(() => console.log(JSON.stringify({paints, painted, check: H.batchCheck[0]})));
+"""
+    got = _node(js)
+    assert got["check"] == {"ok": True, "legs": {}}
+    assert got["paints"] == 1 and got["painted"] == [""], got

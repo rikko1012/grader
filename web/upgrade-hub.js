@@ -2841,7 +2841,7 @@ export function mount(C) {
   async function openGeneratedSlip(id){
     const i=Number(id), s=H.batch?.slips?.[i];if(!s)return;
     if(['historical','partly_started'].includes(C.batchStatus?.(H.batch,undefined,H.batchCheck)?.slips?.[i]?.state))return paintBatch();
-    try{const res=await C.openGenerated(s);if(res){H.batchCheck[i]=res;H.batchMsg[i]='';}}
+    try{const res=await C.openGenerated(s);if(res){H.batchCheck[i]=res;H.batchMsg[i]='';paintBatch();}}
     catch(e){if(e.check)slipAnswer(i,e);else H.batchMsg[i]=e.message||'The line check failed. No book was opened. Try again.';paintBatch();}
   }
   /* Generate a fresh batch: the saved batch's own settings, then Generate, on this explicit click only (owner default 2026-11-30) */
