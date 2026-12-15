@@ -837,6 +837,11 @@ def ops_with_alerts():
     from .new_sports.capture_health import status as capture_status, alerts as capture_alerts
     from .new_sports.capture_health import shadow_status
     o["new_sports_shadow"] = shadow_status(DATA_DIR / "new_sports")
+    try:
+        from .new_sports.side_record import read as side_counts
+        o["model_side_record"] = side_counts(DATA_DIR / "new_sports")
+    except Exception:
+        o["model_side_record"] = {}
     o["new_sports_capture"] = capture_status(DATA_DIR / "new_sports")
     if os.environ.get("SCOUT_NEW_SPORTS_IMPORT", "0") == "1":
         o["new_sports_import"] = settle_stages("new_sports_handoff/last-drain.json")

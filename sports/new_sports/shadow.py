@@ -936,6 +936,22 @@ def run(root, *, now=None, env=None, max_offers=MAX_OFFERS, max_settle=MAX_SETTL
     gc.collect()
     coverage_summary(root, report, supplied=at_iso if supplied else None, left_s=budget_s + SUMMARY_SLACK_S - (clock() - t0),
                      clock=clock, sports=sports)
+    # Spare time only after durable capture, settlement, archive and coverage.
+    left = budget_s + SUMMARY_SLACK_S - (clock() - t0)
+    if (not supplied and not stop and report["status"] in ("ok", "budget") and left >= 8 and
+            env.get("SCOUT_MODEL_SIDE_RECORD", "1") == "1"):
+        try:
+            from .side_record import refresh
+
+            def room():
+                current = rss()
+                return current is not None and current + 36 < max_rss_mb
+
+            report["side_counts"] = refresh(root, seconds=min(16, left - 4), rss_ok=room, clock=clock)
+        except TimeoutError:
+            report["side_counts"] = "budget"
+        except Exception as exc:
+            report["side_counts"] = type(exc).__name__
     return report
 
 
