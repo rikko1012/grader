@@ -1193,6 +1193,7 @@ def collect(sport, max_requests=16, max_seconds=150):
     advanced = False
     width = 7 if sport == 'tennis' else 1
     dirty, last_checkpoint = set(), [time.monotonic()]
+    new_rows = [0]                                         # audit-1215 #47: rows really stored (stored_at)
 
     def stored_bytes():
         return stored_size(directory)
@@ -1213,6 +1214,7 @@ def collect(sport, max_requests=16, max_seconds=150):
         try:
             result = store.put_many(con, feed.records)
             counts['records'] += len(result.get('record_ids', []))
+            new_rows[0] += sum(result.get(k, 0) for k in ('inserted', 'revision', 'late'))
         finally:
             con.close()
         if competition not in catalogs:
@@ -1257,7 +1259,7 @@ def collect(sport, max_requests=16, max_seconds=150):
                                  if (m.get('start') or '') >= earliest], offered(directory)))
         if not final:
             atomic_json(state_path, {**state, 'offset': next_offset(), 'checkpoint_at': now_utc(),
-                                     'stored_at': now_utc() if counts['records'] else state.get('stored_at')})
+                                     'stored_at': now_utc() if new_rows[0] else state.get('stored_at')})
         last_checkpoint[0] = time.monotonic()
 
     def next_offset():
@@ -1478,7 +1480,7 @@ def collect(sport, max_requests=16, max_seconds=150):
     shared.clear()
     from .expansion_research import publish
     # When results were last really stored (not when research.json was rebuilt): the freshness members see.
-    counts['stored_at'] = now_utc() if counts['records'] else state.get('stored_at')
+    counts['stored_at'] = now_utc() if new_rows[0] else state.get('stored_at')
     if stopping():                                           # SIGTERM: save the cursor now, leave the rest to the next run
         counts['stopped'] = 'sigterm'
         counts['finished_at'] = now_utc()

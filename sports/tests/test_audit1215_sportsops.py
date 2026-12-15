@@ -286,3 +286,19 @@ def test_a_timed_out_league_stops_the_rest_of_a_serial_ingest(monkeypatch):
 def test_a_serial_ingest_without_a_timeout_runs_every_league_as_before(monkeypatch):
     res, ran = _ingest(monkeypatch, 1, {"state": "done"})
     assert ran == ["nba", "nfl"] and res["nba"] == res["nfl"] == {"state": "done"}
+
+
+# ---------------------------------------------------- #47 history_at moves only when a result row is really stored
+def test_history_stored_at_moves_only_when_new_rows_are_stored(monkeypatch, tmp_path):
+    from sports import expansion_history as history
+    from sports.tests.test_expansion_history import scoreboard
+    monkeypatch.setenv('SCOUT_EXPANSION_DATA_DIR', str(tmp_path))
+    monkeypatch.setattr('sports.expansion_collect.PHASES', {'soccer': (), 'tennis': ()})
+    monkeypatch.setattr('sports.expansion_research.publish', lambda *a, **k: {})
+    monkeypatch.setattr(history.net, 'get_json', lambda url, **kw: scoreboard() if 'espn' in url else {})
+    first = history.collect('tennis', max_requests=2)
+    assert first['records'] > 0 and first['stored_at']
+    monkeypatch.setattr(history, 'now_utc', lambda: '2099-01-01T00:00:00Z')    # any re-stamp would show this time
+    second = history.collect('tennis', max_requests=2)
+    assert second['records'] > 0                                              # the same rows were read and re-put
+    assert second['stored_at'] == first['stored_at'] == history.results_at('tennis')
