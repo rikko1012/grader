@@ -70,33 +70,50 @@ def attach(path, doc, pending, room, seconds):
     end = time.monotonic() + min(seconds, MAX_SECONDS)
     counts = doc["counts"]
     added = failed = 0
+    # Group work, never the board. A player often has two books and four
+    # markets interleaved with hundreds of other quotes. Reuse a single
+    # snapshot only for the same player and exact original forecast clock.
+    by_clock = {}
+    for row in doc["rows"]:
+        data = pending.get((row.get("forecast") or {}).get("id"))
+        if data:
+            by_clock.setdefault((data[1], data[3]), []).append((row, data))
     with store.history_batch() as lookup:
-        @lru_cache(maxsize=8)
-        def read(player, at):
-            return {g["_revision"]: g for g in lookup(path, "cbb", player, 500, as_of=at)}
+        @lru_cache(maxsize=2)
+        def window(player, at, limit):
+            return {g["_revision"]: g for g in lookup(path, "cbb", player, limit, as_of=at)}
+
+        @lru_cache(maxsize=16)
+        def predict(data):
+            def read(player, at):
+                # Up to 20 games are inputs. DNPs or missing stats can put a
+                # required revision deeper in history. Preserve the full read
+                # in that case, with the original cutoff on both queries.
+                recent = window(player, at, 40)
+                if all(k in recent for k in data[5]):
+                    return recent
+                return window(player, at, 500)
+            return _predict(data, read, workload)
 
         try:
-            for row in doc["rows"]:
-                f = row.get("forecast") or {}
-                data = pending.get(f.get("id"))
-                if not data:
-                    continue
+            for row, data in (pair for group in by_clock.values() for pair in group):
                 if room < 256 or time.monotonic() >= end:
                     counts["rotation_limited"] = 1
                     break
                 try:
-                    point = _predict(data, read, workload)
+                    point = predict(data)
                     if not point:
                         continue
                     cost = len(json.dumps({"rotation": point}, allow_nan=False).encode())
                     if cost <= room:
-                        row["rotation"] = point
+                        row["rotation"] = point.copy()
                         added += 1
                         room -= cost
                 except Exception:  # malformed/missing history never erases a joined estimate
                     failed += 1
         finally:
-            read.cache_clear()
+            window.cache_clear()
+            predict.cache_clear()
     counts["rotation"] = added
     counts["rotation_eligible"] = len(pending)
     if failed:

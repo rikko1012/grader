@@ -393,6 +393,27 @@ def _college_projection(row, sc):
     sc["hold"]["reason"] = sc["validation"]["detail"] = msg
 
 
+def _college_split(rec):
+    """Describe opposing estimates without changing the recorded probability or offered side."""
+    sc, o = rec["scout"], rec["offer"]
+    side, total, line = sc.get("side"), sc.get("projection"), o.get("line")
+    if (not sc.get("rotation") or not sc.get("hold") or not _num(sc.get("p_side"))
+            or sc.get("chance_withheld") or (sc.get("offer_fact") or {}).get("actionable") is False
+            or side not in ("over", "under") or not o[side]["offered"] or not _num(total) or not _num(line)):
+        return
+    if (total - line) * (1 if side == "over" else -1) >= 0:
+        return
+    # A rounded average that prints exactly at the line needs more precision here.
+    value = f"{total:.1f}" if float(f"{total:.1f}") != line else str(total)
+    unit = {"points": "points", "pr": "points + rebounds", "pa": "points + assists",
+            "pra": "points + rebounds + assists"}.get((rec.get("market") or {}).get("stat"), "total")
+    reason = (f"Playing time suggests {value} {unit}. The probability model favors "
+              f"{side.title()} {line:g}. No pick on this line.")
+    sc["rotation_split"] = True
+    sc["hold"].update(short="Models differ", reason=reason)
+    sc["validation"]["detail"] = reason
+
+
 def _record(row, sport):
     if "forecast" not in row:
         return _bare_record(row, sport)
@@ -442,6 +463,8 @@ def _record(row, sport):
         if sport == "cbb" and row.get("rotation"):
             _college_projection(row, rec["scout"])
         _estimate(rec, f, o.get("sides") or {})
+        if sport == "cbb" and rec["scout"].get("rotation"):
+            _college_split(rec)
         if row.get("inferred_roster"):
             rec["scout"]["hold"]["reason"] = "Roster inferred from PrizePicks and the last completed lineup. Research only."
             rec["scout"]["validation"]["detail"] = rec["scout"]["hold"]["reason"]

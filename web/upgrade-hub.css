@@ -991,6 +991,8 @@ html[data-ui-tokens] #u-hub.h-board-mode .h-top{position:static;width:auto;heigh
 #u-hub .h-rotation summary::after{content:"";height:7px;width:7px;border:solid currentColor;border-width:0 1.5px 1.5px 0;transform:rotate(45deg);margin:-3px 5px 0 auto}
 #u-hub .h-rotation[open] summary::after{transform:rotate(225deg);margin-top:3px}
 #u-hub .h-rotation p{margin:0 0 8px;overflow-wrap:anywhere}
+#u-hub .h-decision .h-rotation-split{padding:8px 0;overflow-wrap:anywhere}
+#u-hub .h-rotation-split b{display:inline-block;color:var(--sc-text,var(--n-acc-t));margin-right:4px}
 #u-hub .h-rotation summary:focus-visible{outline:2px solid currentColor;outline-offset:1px}
 #u-hub .h-card-tabs{flex:none;display:flex;gap:2px;padding:0 16px;border-bottom:1px solid #2e3540;overflow-x:auto}
 #u-hub .h-card .h-card-tabs button{flex:none;padding:0 14px;border:0;border-bottom:2px solid transparent;border-radius:0;background:transparent;color:#aebaca;font-size:13px}

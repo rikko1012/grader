@@ -817,3 +817,29 @@ def test_college_scoring_minutes_reach_only_verified_cbb_cards(tmp_path, monkeyp
     assert code == 200
     assert card["forecast"]["projection"] == card["record"]["scout"]["projection"] == row["rotation"]["mean"]
     assert card["forecast"]["rotation"]["minutes"] == row["rotation"]["minutes"]
+
+
+@pytest.mark.parametrize("side,line,average,offered,split", [
+    ("under", 18.5, 20.0, ("over", "under"), True),
+    ("over", 19.5, 18.5, ("over",), True),
+    ("under", 18.5, 18.51, ("over", "under"), True),
+    ("over", 18.5, 18.5, ("over", "under"), False),
+    ("under", 18.5, 18.3, ("over", "under"), False),
+    ("under", 18.5, 20.0, ("over",), False),
+])
+def test_cbb_split_label_never_changes_the_model_or_offered_side(side, line, average, offered, split):
+    sc = dict(side=side, rotation={"minutes": 32.0}, projection=average, p_side=.58,
+              hold={"short": "Model estimate"}, validation={"kind": "model_estimate"}, grade=None, units=None)
+    row = dict(scout=sc, offer=dict(line=line, over=dict(offered="over" in offered),
+                                  under=dict(offered="under" in offered)), slip_ok=False)
+    wn._college_split(row)
+    assert bool(sc.get("rotation_split")) is split
+    if split:
+        assert sc["hold"]["short"] == "Models differ"
+        assert str(average) in sc["hold"]["reason"] and side.title() in sc["hold"]["reason"]
+    assert sc["side"] == side and sc["p_side"] == .58 and sc["projection"] == average
+    assert not sc["grade"] and not sc["units"] and not row["slip_ok"]
+    held = dict(sc, p_side=None, chance_withheld=True, hold={"short": "Withheld"})
+    held.pop("rotation_split", None)
+    wn._college_split(dict(row, scout=held))
+    assert "rotation_split" not in held and held["hold"]["short"] == "Withheld"

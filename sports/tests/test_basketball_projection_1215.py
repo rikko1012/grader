@@ -111,6 +111,47 @@ def test_cbb_missing_roles_leaves_estimate(tmp_path):
     assert all("rotation" not in r for r in doc["rows"])
 
 
+def test_cbb_batched_history_does_not_mix_clocks_or_reorder_offers(tmp_path, monkeypatch):
+    from contextlib import contextmanager
+
+    path = tmp_path / "history.db"
+    path.touch()
+    calls, scored = [], []
+
+    @contextmanager
+    def batch():
+        def read(path, sport, player, limit, as_of):
+            calls.append((player, as_of, limit))
+            return [{"_revision": f"{player}-{as_of}-{i}"} for i in range(min(50, limit))]
+        yield read
+
+    def candidate(f, history):
+        assert all(x["_revision"].startswith(f["player_id"] + "-" + f["forecast_at"]) for x in history)
+        scored.append((f["player_id"], f["forecast_at"], f["market"]))
+        return {"candidate": 15.25, "evidence": {"minutes": 32, "appearances": 3,
+                "recent_start_share": 0.9, "five_foul_games": 0}}
+
+    monkeypatch.setattr(store, "history_batch", batch)
+    monkeypatch.setattr(workload, "candidate", candidate)
+    jobs, rows = {}, []
+    for at in ("early", "late"):
+        for book in ("pp", "ud"):
+            for i in range(14):
+                player = "cbb:" + str(i)
+                key = at + "-" + book + "-" + player
+                ids = tuple(f"{player}-{at}-{j}" for j in (0, 1, 45 if i == 0 else 2))
+                jobs[key] = ("game", player, "points", at, .4, ids)
+                rows.append({"forecast": {"id": key}})
+    doc = {"sport": "cbb", "rows": rows, "counts": {}}
+    college.attach(path, doc, jobs, 1000000, 4)
+    assert len(calls) == 30 and sum(k == 500 for _, _, k in calls) == 2
+    assert len(scored) == 28 and doc["counts"]["rotation"] == 56
+    assert [r["forecast"]["id"] for r in doc["rows"]] == list(jobs)
+    assert all(r["rotation"]["mean"] == 15.25 for r in doc["rows"])
+    rows[0]["rotation"]["mean"] = 1
+    assert rows[14]["rotation"]["mean"] == 15.25
+
+
 @pytest.mark.parametrize("changed", [
     "league", "model_version", "artifact_version", "forecast_id", "event_id", "player_id",
     "stat", "scope", "offer_record_id", "offer_snapshot_ids", "input_snapshot_ids", "for_revision",

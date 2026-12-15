@@ -1100,7 +1100,7 @@
         var fin = isFinite(parseFloat(b.textContent));
         var dotaEst = (r.sport === 'dota' || r.dota_estimate) && !(r.scout && r.scout.side);   /* dota-grades-on-1211: a lettered Dota row reads as graded */
         if (L3 && !dotaEst) {
-          lab('v3p-cl', 'Grader estimate', b, true);
+          lab('v3p-cl', r.sport === 'cbb' && r.scout && r.scout.rotation_split ? 'Model chance' : 'Grader estimate', b, true);
           lab('v3p-me', fin ? esc('chance of ' + (word ? word + ' ' : '') + (r.offer.line != null ? r.offer.line : '')) : r.scout && r.scout.chance_withheld ? 'Grader shows no chance on this line.' : '', b, false);
         } else if (L2 && !dotaEst) {   /* the Dota strip keeps its owner-approved "Model estimate" caption */
           lab('v3p-cl', 'Grader chance (model estimate)', b, true);
@@ -1126,6 +1126,7 @@
       /* os-3: a line with no pick (scout.offer_fact not actionable) tags the model's own side "Model", never "Grader" on the side the app offers */
       var nf = r.scout && r.scout.offer_fact && r.scout.offer_fact.actionable === false ? r.scout.offer_fact : null;
       var gs = nf ? nf.model_side : r.scout && r.scout.side, gw = nf ? 'Model' : 'Grader';
+      if (!nf && r.sport === 'cbb' && r.scout && r.scout.rotation_split) gs = null;
       var sd = bt.getAttribute('data-id'), want = (r.offer.line != null ? ' ' + r.offer.line : '') + '|' + (gs === sd ? gw : '');
       if (bt.__v3p === want) return;
       bt.__v3p = want;

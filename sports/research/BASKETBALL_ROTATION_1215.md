@@ -10,6 +10,10 @@ The calibrated probability, conditional push handling and price checks remain in
 
 CBB full-game points, points + rebounds, points + assists and points + rebounds + assists use the workload point model. It weights starts and bench appearances separately and accounts for games with five fouls when the player's sample supports it. It reads dated, exact revisions in the forecast's history as of the original forecast time. Missing roles, stale or inferred identities and missing revisions keep the default estimate. It runs after line allocation in the background under the snapshot byte and time budgets. The estimate cannot issue a letter, stake or slip, create an unavailable side or overwrite the native forecast used for settlement.
 
+For CBB the card and board flag opposing estimates when the selected side is offered. The badge reads "Models differ". It explains the playing-time projection and the side favored by the probability model. The side, price, chance, hold and eligibility do not change. A one-sided offer never gains its missing side.
+
+To keep all eligible CBB offers within the build budget, group history reads by player and original forecast time during a single pass. Check the 40 most recent records first. If any required revision is missing, repeat the original 500-record lookup at that exact time. Reuse calculations only when the event, player, market, clock, prior and complete set of revisions agree. Discard both caches at the end of the build. The order of offers and the original four-second time limit stay in place.
+
 ## Evidence and limitations
 
 The December 15 comparison frozen at 18:33 UTC scored the direction of each expected total at an identical real line. Offers can be correlated within games. The selection of markets used these outcomes, so these figures are descriptive. They do not establish a future win rate or return. MAE includes pushes and ties.

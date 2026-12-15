@@ -2025,7 +2025,9 @@ export function mount(C) {
       'The grader checks the projection against a separate probability estimate at this line.';
     const detail=college&&num(p.starts)&&num(p.five_fouls)
       ?' Weighted start share '+Math.round(p.starts*100)+'%. Five-foul games '+p.five_fouls+'.':'';
-    return '<details class="h-rotation"><summary><b>'+esc(p.minutes.toFixed(1))+' min projected</b><span>'+esc(role)+'</span></summary>'+
+    const split=college&&r.scout.rotation_split&&r.scout.hold?.reason
+      ?'<div class="h-rotation h-rotation-split" role="note"><b>Models differ</b> '+esc(r.scout.hold.reason)+'</div>':'';
+    return split+'<details class="h-rotation"><summary><b>'+esc(p.minutes.toFixed(1))+' min projected</b><span>'+esc(role)+'</span></summary>'+
       '<p>'+esc(basis+news)+'</p><p>'+esc('Based on '+p.games+' games.'+detail+' '+notes)+'</p></details>';
   }
   function decisionHtml(r) {
@@ -2034,7 +2036,7 @@ export function mount(C) {
     const eligible=!r.extra&&!offFact(r)&&H.detailState==='ready'&&!unavailableReason(r)&&!C.started(r)&&r.offer[side].offered;   /* os-3: a line with no pick is never added */
     const de=r.dota_estimate&&!s.side?r.dota_estimate:null, chance=de?(num(de.chances?.[side])?de.chances[side]:null):C.printedChanceOf(r,side), cnote=de?null:C.chanceNote(r);   /* pb-2: the printed chance (excluding pushes on an excl_push record); Dota: the model estimate's offered-side chance */
     const duo=pairedForm(r), form=duo||(historyProjection(r)?r.point_estimate:null);
-    const pick=form?'<span class="h-grade-text">No grade</span>':C.oneSided(r)||offFact(r)?gradeChip(r):s.side&&side===s.side?gradeChip(r):s.side?`<span class="h-grade-text">Grader side is ${sideWord(s.side)}</span>`:s.hold?holdChip(s):'';
+    const pick=s.rotation_split?'<span class="h-grade-text">No pick</span>':form?'<span class="h-grade-text">No grade</span>':C.oneSided(r)||offFact(r)?gradeChip(r):s.side&&side===s.side?gradeChip(r):s.side?`<span class="h-grade-text">Grader side is ${sideWord(s.side)}</span>`:s.hold?holdChip(s):'';
     /* #24: Grader's side is not offered on this app (Over-only demon, PrizePicks one-way lines): no main Add button. The board row
        says "Side" there; the card says plainly which side the app offers, and adding that side is a secondary, labelled action. */
     const other=s.side==='over'?'under':'over', against=!!s.side&&!C.oneSided(r)&&!r.extra&&(!r.offer[s.side]?.offered&&!!r.offer[other]?.offered||!!offFact(r));
