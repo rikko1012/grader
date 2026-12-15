@@ -20,14 +20,15 @@ const PAGE_SIZE = 50;
    the server's background scan (workspace_auto.py: every verified entry, built from legs that beat it on 2 independent books), and
    the page re-reads both the prices and the ready slips once a minute while it is on screen. Nothing needs pressing. */
 const AUTO_MS = 60000;
-const A = {doc: null, error: false, busy: '', msg: {}};
+const A = {doc: null, error: false, busy: '', msg: {}, seq: 0};
 let autoTimer = 0;
 /* a card's message follows its slip (book rows + sides), not its position, so a re-read never shows it under another slip */
 const sigOf = s => s.platform + ':' + s.entry_type + ':' + s.legs.map(l => l.book + '|' + l.row_id + '|' + l.side).join(',');
 async function fetchAuto() {
   if (!C.autoOn) return;
-  try { A.doc = await C.api('auto-slips'); A.error = false; }
-  catch (e) { A.error = true; }
+  const n = ++A.seq;                                   /* the newest read wins: an older answer landing last is dropped (fetchDoc's S.seq) */
+  try { const d = await C.api('auto-slips'); if (n !== A.seq) return; A.doc = d; A.error = false; }
+  catch (e) { if (n !== A.seq) return; A.error = true; }
   render();
 }
 const onScreen = () => !!box && box.isConnected && !box.closest('[hidden]') && !document.hidden;

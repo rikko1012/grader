@@ -147,3 +147,32 @@ autoSlip({platform: 'prizepicks', entry_type: 'power', legs: [
     assert moved == {"error": "A line in this slip just changed. A new slip is built within a minute."}, moved
     same = _node(js % json.dumps({"line_a": "18.5"}))          # the same line, whatever its JSON type
     assert [l["line"] for l in same["legs"]] == ["18.5", 20.5], same
+
+
+# ---------------------------------------------------------------------------------------------------- #76 ready-slip read order
+def test_76_an_older_ready_slips_answer_never_replaces_a_newer_one():
+    """fetchAuto runs from the minute tick, paint() and autoAct's catch; two reads can overlap. The later-asked read wins, as the
+    EV board's own fetchDoc does with S.seq."""
+    ev = _src("upgrade-ev.js")
+    a = next(x for x in ev.splitlines() if x.startswith("const A = {"))
+    fn = _slice(ev, "async function fetchAuto() {", "const onScreen = ")
+    js = a + r"""
+const pending = [];
+const C = {autoOn: true, api: () => new Promise((res, rej) => pending.push({res, rej}))};
+let renders = 0; const render = () => { renders++; };
+""" + fn + r"""
+(async () => {
+  const first = fetchAuto(), second = fetchAuto();   // two reads out at once
+  pending[1].res({as_of: 'new'});                    // the newer one lands first
+  await second;
+  pending[0].res({as_of: 'old'});                    // the older one lands last
+  await first;
+  const afterOld = A.doc.as_of;
+  const err = fetchAuto(), late = fetchAuto();
+  pending[3].res({as_of: 'newest'}); await late;
+  pending[2].rej(new Error('old read failed')); await err;   // an older read's failure does not flag the newer answer
+  console.log(JSON.stringify({after_old: afterOld, doc: A.doc.as_of, error: A.error}));
+})();
+"""
+    got = _node(js)
+    assert got["after_old"] == "new" and got["doc"] == "newest" and got["error"] is False, got
