@@ -283,10 +283,19 @@ def _legs(srv):
                              "event": ev.get("label"), "start_utc": ev.get("start_utc"), "stat": m.get("stat"), "shape_market": stat,
                              "stat_label": m.get("stat_label"), "period_label": m.get("period_label"),
                              "multiplier": so.get("payout"), "p_model": sc.get("p_" + side), "p_model_other": sc.get("p_" + other),
-                             "book_rows": bk})
+                             "p_shown": _shown_p(sc, side), "book_rows": bk})
     with _LOCK:
         _LEGS["v"] = (token, now, legs)
     return token, legs
+
+
+def _shown_p(sc, side):
+    """audit-1215 #3 (pb-2): the chance the board and card PRINT for this side (scout.shown on an "excl_push" record, NBA whole
+    line, as upgrade.js printedChanceOf), else the raw chance. Display only: EV / no-push math keeps p_model / p_model_other."""
+    d = sc.get("shown") or {}
+    if d.get("basis") == "excl_push" and type(d.get("p_push")) in (int, float):
+        return d.get("p_" + side)
+    return sc.get("p_" + side)
 
 
 def _priced(srv, p, now):
@@ -373,6 +382,7 @@ def build(srv, p, allowed, now=None):
                     app_label=APP_LABEL[app], multiplier=leg["multiplier"], be=None if be is None else round(be, 6),
                     american=None if be is None else round(payouts.american_of(be)),
                     p_model=None if type(leg["p_model"]) not in (int, float) or not 0 <= leg["p_model"] <= 1 else round(leg["p_model"], 4),
+                    p_shown=None if type(leg.get("p_shown")) not in (int, float) or not 0 <= leg["p_shown"] <= 1 else round(leg["p_shown"], 4),
                     ev_model=None if p_np is None or be is None else round(fair.leg_ev(p_np, be), 4))
         if f is None:
             if base["p_model"] is not None:
