@@ -55,6 +55,8 @@ from functools import lru_cache
 from itertools import islice
 from pathlib import Path
 
+import ml_ledger_health
+
 # raw quotes stay live this many days. 4 (was 7) since 2026-10-29: at ~110 MB/day the 7-day window filled the live
 # store towards its 900 MB cap, where moneyline.write_snapshots pauses every quote write. Nothing is lost by archiving
 # sooner: the rows the evaluation reads stay live (keep set), and iter_quotes() reads archive + live as one store.
@@ -951,6 +953,7 @@ def compute_alerts(st, sources, now_ts=None, boot_ts=None, verify=None):
                                            "last_saved": last.get(name), "minutes_without_save": mins,
                                            "snapshot_error": s.get("snapshot_error")}
     if st.get("live_mb") is not None:
+        flags["quote_write_guard"] = ml_ledger_health.quote_guard(st, th)
         flags["live_size"] = {"on": st["live_mb"] > th["size_alert_mb"], "live_mb": st["live_mb"],
                               "alert_mb": th["size_alert_mb"], "cap_mb": th["cap_mb"]}
     if st.get("disk_free_mb") is not None:
@@ -1028,12 +1031,18 @@ def refresh_state(sources=None, now_ts=None):
         con = sqlite3.connect(f"file:{p}?mode=ro", uri=True, timeout=5)
         try:
             st.update(ml.store_sizes(con))
+            st["writer_disk_free_mb"] = st.get("disk_free_mb")  # writer precision, before display rounding
             st["max_rowid"] = con.execute("SELECT MAX(rowid) FROM ml_quotes").fetchone()[0]
             last = {}
             for plat, rec in con.execute("SELECT platform, received_ts FROM ml_quotes ORDER BY received_ts DESC LIMIT 2000"):
                 last.setdefault(plat, rec)
             st["last_received"] = last
             names = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+            if "ml_forecasts" in names:
+                prior = _STATE if _STATE.get("path") == str(p) else {}
+                then = _parse_iso(prior.get("checked_at"))
+                elapsed = _parse_iso(st["checked_at"]) - then if then is not None else None
+                st["forecast_ledger"] = ml_ledger_health.sample(con, prior.get("forecast_ledger"), elapsed)
             if "ml_archive" in names:
                 a = con.execute("SELECT COUNT(DISTINCT day), COUNT(*), SUM(rows), SUM(bytes), MIN(day), MAX(day) "
                                 "FROM ml_archive").fetchone()
