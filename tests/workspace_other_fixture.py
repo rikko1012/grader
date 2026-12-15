@@ -244,7 +244,10 @@ class Sports:
             out = []
             for it in json.loads(q["picks"]):
                 a = self.answers.get(it["record_id"])
-                out.append(a or {"ok": True, "record_id": it["record_id"], "side": it["side"]})
+                # Mirror sports.api_picks.check. Success echoes the validated
+                # forecast. A refusal still identifies the exact row and side.
+                out.append({"record_id": it["record_id"], "side": it["side"],
+                            **(a or {"ok": True, "forecast_id": it.get("forecast_id")})})
             return {"version": "pk-1", "results": out}
         if path == "/api/sports/slips/settle":
             slip = json.loads(q["slip"])

@@ -1367,22 +1367,29 @@ REFUSAL = {"gone": (1, "gone", "This line is no longer on the board."), "changed
 
 
 def live_check(srv, lg, x, side):
-    """sports/picks.py check on this exact leg, right now. Shared per leg: 700 members on one line cost one read every CHECK_TTL s."""
-    key = ("ws_sp_chk", lg, x["r"], side, x["fid"], x["po"], x["pu"], x["pp"])
+    """Check each precise offer at its shown probabilities. Only concurrent reads travel together."""
+    import smoke_ns
+    import workspace_pick_checks as checks
+
+    namespace = smoke_ns.member()
+    key = ("ws_sp_chk", namespace, lg, x["p"], x["r"], side, x["fid"], x["po"], x["pu"], x["pp"])
 
     def compute():
-        if not _CHECK.acquire(timeout=1.0):
-            return 200, {"state": "retry"}, 1
+        item = {"platform": x["p"], "record_id": x["r"], "side": side, "forecast_id": x["fid"], "surface": "board",
+                "shown": {"p_over": x["po"], "p_under": x["pu"], "p_push": x["pp"]} if x["fid"] else None}
+
+        def send(items):
+            doc, _ = call(srv, "/api/sports/picks/check", {"picks": json.dumps(items, separators=(",", ":"))},
+                          timeout=CHECK_TIMEOUT)
+            return doc
+
         try:
-            item = {"platform": x["p"], "record_id": x["r"], "side": side, "forecast_id": x["fid"], "surface": "board",
-                    "shown": {"p_over": x["po"], "p_under": x["pu"], "p_push": x["pp"]} if x["fid"] else None}
-            doc, _ = call(srv, "/api/sports/picks/check", {"picks": json.dumps([item], separators=(",", ":"))}, timeout=CHECK_TIMEOUT)
-            res = (doc.get("results") or [None])[0]
-            return (200, res, CHECK_TTL) if res else (200, {"state": "retry"}, 1)
+            res = checks.verify((id(srv), namespace, lg, x["p"]), item, _CHECK, send, CHECK_TIMEOUT,
+                                enabled=os.environ.get("SCOUT_SPORTS_CHECK_BATCH", "1") != "0")
         except Down:
-            return 200, {"state": "retry"}, 1
-        finally:
-            _CHECK.release()
+            res = None
+        return (200, res, CHECK_TTL) if res else (200, {"state": "retry"}, 1)
+
     return srv.shared(key, compute, ttl=CHECK_TTL)[1]
 
 
