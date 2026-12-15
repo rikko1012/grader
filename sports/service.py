@@ -1398,6 +1398,7 @@ def _watchdog(srv, every=5.0):
             _STATE["draining"] = True                   # stop taking work first; the record can never delay the exit
             _record_exit("rss_over_max", mb)
             deadline = time.time() + 20
+            _stop_children()                            # audit-1215 #10: children get SIGTERM + grace, as on a deploy
             while STATS["inflight"] > 0 and time.time() < deadline:
                 time.sleep(0.2)
             os._exit(3)                                 # Render restarts the service

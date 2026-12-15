@@ -87,3 +87,78 @@ def test_settlement_skips_an_unreadable_summary_and_reads_the_next_game(db, monk
     monkeypatch.setattr(adapters, "espn_box", lambda *a, **k: adapters.Batch())
     worker.settle_league(db, "nba", now="2026-10-24T03:00:00Z")
     assert sorted(seen) == ["1", "2"]
+
+
+# ------------------------------------------------------------------- #10 an RSS drain stops children and admissions
+class _Proc:
+    n = 0
+
+    def __init__(self):
+        _Proc.n += 1
+        self.pid, self.rc = 80000 + _Proc.n, None
+
+    def poll(self):
+        return self.rc
+
+    def kill(self):
+        self.rc = -9
+
+    def terminate(self):
+        self.rc = -15
+
+    def wait(self, *_a):
+        return self.rc
+
+
+def _one_job_scheduler(monkeypatch):
+    from sports import scheduler
+    monkeypatch.setenv("SPORTS_API", "1")
+    monkeypatch.setattr(scheduler, "JOBS", {})
+    monkeypatch.setattr(scheduler, "STATS", {k: (0 if isinstance(v, (int, float)) else ([] if isinstance(v, list) else v))
+                                             for k, v in scheduler.STATS.items()})
+    monkeypatch.setattr(scheduler, "rss_mb", lambda pid: 10.0)
+    monkeypatch.setattr(scheduler, "spawn", lambda spec: _Proc())
+    clock = [1_000_000.0]
+    jobs = {"settle": dict(argv=["x"], every_s=60.0, timeout_s=20, flag="SPORTS_API", cap_mb=50, cls=scheduler.LIGHT,
+                           prio=5, first_s=0.0)}
+    return scheduler, scheduler.Scheduler(jobs=jobs, budget=1000, now=lambda: clock[0]), clock
+
+
+def test_no_job_of_any_class_starts_while_the_service_drains_or_the_scheduler_stops(monkeypatch):
+    import sys
+    import types
+    scheduler, sch, clock = _one_job_scheduler(monkeypatch)
+    svc = types.SimpleNamespace(_STATE={"draining": True})
+    monkeypatch.setitem(sys.modules, "sports.service", svc)            # the live module the scheduler reads
+    sch.tick()
+    assert "settle" not in sch.running
+    assert {k: v for k, v in scheduler.JOBS["settle"]["deferred_by"].items() if v} == {"stopping": 1}
+    svc._STATE["draining"] = False
+    sch.tick()
+    assert "settle" in sch.running                                      # nothing else held it
+    scheduler2, sch2, _ = _one_job_scheduler(monkeypatch)
+    sch2.stop()
+    sch2.tick()
+    assert "settle" not in sch2.running
+
+
+def test_the_rss_restart_stops_the_children_before_it_exits(monkeypatch):
+    from sports import service
+
+    class Exited(Exception):
+        pass
+    calls = []
+    monkeypatch.setattr(service, "_STATE", {"draining": False})
+    monkeypatch.setattr(service, "MAX_MB", 400)
+    monkeypatch.setattr(service, "TRIM_EVERY_S", 0)
+    monkeypatch.setattr(service, "rss_mb", lambda: 500.0)
+    monkeypatch.setattr(service.service_life, "sample", lambda mb: None)
+    monkeypatch.setattr(service.service_life, "trim", lambda: False)
+    monkeypatch.setattr(service, "_note_high", lambda mb: None)
+    monkeypatch.setattr(service, "_record_exit", lambda *a, **k: calls.append("record"))
+    monkeypatch.setattr(service, "_stop_children", lambda *a, **k: calls.append("stop_children"))
+    monkeypatch.setattr(service.time, "sleep", lambda s: None)
+    monkeypatch.setattr(service.os, "_exit", lambda code: (_ for _ in ()).throw(Exited(code)))
+    with pytest.raises(Exited):
+        service._watchdog(None, every=5.0)
+    assert service._STATE["draining"] is True and calls == ["record", "stop_children"]
