@@ -1,0 +1,46 @@
+"""audit-1215 (webui cluster): member hub / EV / v3 board client fixes. Each test runs the page's own code (sliced from the
+shipped file) in node against stubs, the same harness pattern as tests/test_audit1128_generate_client.py."""
+import json
+import os
+import re
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+WEB = ROOT / "web"
+NODE = shutil.which("node")
+pytestmark = pytest.mark.skipif(not NODE, reason="node is not installed")
+
+
+def _src(name):
+    return (WEB / name).read_text(encoding="utf-8")
+
+
+def _slice(src, start, end):
+    i = src.index(start)
+    return src[i:src.index(end, i)]
+
+
+def _node(js, tz=None):
+    env = dict(os.environ)
+    if tz:
+        env["TZ"] = tz
+    out = subprocess.run([NODE, "-e", js], capture_output=True, text=True, encoding="utf-8", timeout=60, env=env)
+    assert out.returncode == 0, out.stderr
+    return json.loads(out.stdout.strip().splitlines()[-1])
+
+
+# ---------------------------------------------------------------------------------------------------- #2 card map dates
+def test_2_card_last5_date_only_string_is_the_hltv_day_west_and_east_of_utc():
+    """hltv._last5 sends match_overview.date as 'YYYY-MM-DD'. A date-only string is a day, not UTC midnight: a member in New York
+    (or Tokyo) reads the HLTV day, as workspace.js / upgrade.js already do."""
+    line = next(x for x in _src("upgrade-cards.js").splitlines() if "const shortDate = iso =>" in x)
+    js = "const esc = s => String(s);\n" + line + "\nconsole.log(JSON.stringify([shortDate('2026-11-05'), shortDate('2026-01-01'), shortDate('bad')]));"
+    for tz in ("America/New_York", "America/Los_Angeles", "Asia/Tokyo", "UTC"):
+        got = _node(js, tz)
+        assert re.fullmatch(r"\D*\b5\b\D*", got[0]) and "Nov" in got[0], (tz, got)
+        assert re.fullmatch(r"\D*\b1\b\D*", got[1]) and "Jan" in got[1], (tz, got)
+        assert got[2] == "bad", (tz, got)

@@ -16,7 +16,7 @@ export function panels(X) {
     return r.length ? `<dl class="h-fx-kv">${r.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join('')}</dl>` : '';};
   const table = (head, rows, cls = '') => rows.length ? `<div class="h-scroll-x"><table class="h-fx-table${cls ? ' ' + cls : ''}"><thead><tr>${head.map(h => `<th>${h}</th>`).join('')}</tr></thead><tbody>${rows.join('')}</tbody></table></div>` : '';
   const note = t => t ? `<p class="h-history-note">${t}</p>` : '';
-  const shortDate = iso => {const d = new Date(iso);return isNaN(d) ? esc(iso || '') : d.toLocaleDateString([], {month: 'short', day: 'numeric'});};
+  const shortDate = iso => {const d = new Date(/^\d{4}-\d{2}-\d{2}$/.test(String(iso)) ? iso + 'T12:00:00' : iso);   /* a date-only string is a day, not UTC midnight (workspace.js) */return isNaN(d) ? esc(iso || '') : d.toLocaleDateString([], {month: 'short', day: 'numeric'});};
   /* the "every factor" list: what feeds this grade and what is shown at weight 0 (grading-factor rule) */
   const factorTable = (rows, showUse) => table(['Factor', 'Value', ...(showUse ? ['In this grade'] : [])],
     rows.filter(x => x && x[1] != null && x[1] !== '').map(([f, v, used]) => `<tr><td>${f}</td><td>${v}</td>${showUse ? `<td>${used === true ? '<b class="h-fx-used">Used</b>' : used ? esc(used) : '<span class="h-fx-w0">Weight 0</span>'}</td>` : ''}</tr>`), 'h-fx-factors');
