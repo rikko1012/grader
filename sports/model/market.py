@@ -27,6 +27,7 @@ lines push 0.
 from __future__ import annotations
 
 import math
+import os
 
 import numpy as np
 
@@ -70,10 +71,19 @@ def consensus_sources(per_source):
     return {s: v for s, v in per_source.items() if in_consensus(s)}
 
 
+def sighting_cap_on():
+    """audit-1215 #45 (SPORTS_AUDIT1215_QUOTE_SEEN, default OFF): a revision first seen before the forecast time but
+    re-sighted after it (the books job writes beside model-forward) is judged by its first sighting, as a source time
+    after the forecast time already is - instead of being refused as 'quote observed after forecast time'."""
+    return os.environ.get("SPORTS_AUDIT1215_QUOTE_SEEN", "").strip().lower() in ("1", "true", "on", "yes")
+
+
 def quote_prob(q, event, forecast_at, last_seen=None, dnp_share=0.0, last_source=None, *, display_books=()):
     """-> (p_over_given_no_push at q.line, reason) or (None, why) for one source quote. last_seen / last_source = the
     revision's newest sighting and newest SOURCE time (store columns): an unchanged quote re-confirmed by the source
     is as fresh as its latest source time, not its first one (LINE_CORRECTNESS.md R2)."""
+    if last_seen and last_seen > forecast_at and q.observed_at and q.observed_at <= forecast_at and sighting_cap_on():
+        last_seen = None                            # a later sighting is not known at forecast time: first one only
     seen = max(x for x in (q.observed_at, last_seen) if x)
     if event is None or not event.start_utc:
         return None, "no canonical start"

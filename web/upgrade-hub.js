@@ -142,7 +142,7 @@ export function mount(C) {
   const plural = (n,w) => `${n.toLocaleString()} ${w}${n===1?'':'s'}`;
   const compOf = r => {const c=String(r.event.competition_label||r.event.competition||'').trim();return c&&c.toLowerCase()!==String(SPORTS[r.sport]||r.sport).toLowerCase()&&c.toLowerCase()!==String(r.sport).toLowerCase()?c:'';};   /* qa-boards-1210 (boards-10): never the raw key 'dota' */
   const eventTag = r => esc(SPORTS[r.sport]||r.sport)+(compOf(r)?' · '+esc(compOf(r)):'');
-  const age = at => { const m = Math.max(0,Math.floor((Date.now()-Date.parse(at))/60000)); return Number.isFinite(m) ? m < 1 ? 'Just now' : m < 60 ? m+'m ago' : Math.floor(m/60)+'h ago' : 'Time unavailable'; };
+  const age = at => { const m = Math.max(0,Math.floor((C.serverNow()-Date.parse(at))/60000)); return Number.isFinite(m) ? m < 1 ? 'Just now' : m < 60 ? m+'m ago' : Math.floor(m/60)+'h ago' : 'Time unavailable'; };
   const different = r => C.siblings(r).some(x => x.offer.platform !== r.offer.platform && x.offer.line !== r.offer.line);
   const unavailableReason = r => {
     const b=R.boards[r.sport], feed=b.feeds?.[r.offer.platform];
@@ -1315,7 +1315,15 @@ export function mount(C) {
     const t=H.section==='board'?`Prop Grader · ${H.sport==='all'?'All sports':SPORTS[H.sport]||H.sport}`:`${TITLES[H.section]||'Player props'} · Prop Grader`;
     if(document.title!==t)document.title=t;
   }
+  /* audit-1215 #12: the book tab's rows go to the v3 board like the main board's (upgrade.js publishBoard), once per new list */
+  let extraPub=null;
+  function publishExtra(){
+    if(H.extraRecs===extraPub||typeof document==='undefined'||typeof CustomEvent!=='function')return;
+    extraPub=H.extraRecs;
+    document.dispatchEvent(new CustomEvent('scout-board-committed',{detail:{sport:'extra:books',records:H.extraRecs.length?new Map(H.extraRecs.map(r=>[key(r),r])):null}}));
+  }
   function paintBoard() {
+    publishExtra();
     if(!isOpen()||H.section!=='board') return;
     if(!H.loading&&H.sport!=='all'&&R.boards[H.sport]?.at&&!R.boards[H.sport].error&&!R.boards[H.sport].refreshFailed&&
        !(slateHints.get(H.sport)?.at>R.boards[H.sport].at&&slateHints.get(H.sport).books.length)&&
@@ -2535,7 +2543,8 @@ export function mount(C) {
     filters.hidden=!all.length;
     if(!all.length){box.innerHTML='<div class="h-empty"><h3>No tracked picks yet</h3><p>Track a slip to save the exact line and chance you saw. Each pick settles here.</p><button data-hub="section" data-id="board">Find a player prop</button></div>';return;}
     const list=all.filter(r=>(H.pickSport==='all'||r.sport===H.pickSport)&&(H.pickStatus==='all'||r.status===H.pickStatus));
-    if(!list.length){box.innerHTML='<div class="h-empty"><h3>No picks in this view</h3><p>Change the sport or outcome above to see your other tracked picks.</p><button data-hub="pick-clear">Show all picks</button></div>';return;}
+    const older=T.mine.next_before?`<button class="h-link" data-hub="pick-older"${T.olderBusy?' disabled':''}>Older picks</button> `:'';   /* audit-1215 #40 */
+    if(!list.length){box.innerHTML=`<div class="h-empty"><h3>No picks in this view</h3><p>Change the sport or outcome above to see your other tracked picks.</p><button data-hub="pick-clear">Show all picks</button>${older}</div>`;return;}
     const n=st=>list.filter(r=>r.status===st).length, won=n('hit'),lost=n('miss'),push=n('push'),voids=n('void'),pending=n('pending');
     const parts=[won+lost?`<b>${won}–${lost}</b> won–lost`:'',push?`${push} ${push===1?'push':'pushes'} counted apart`:'',voids?`${voids} void`:'',pending?`${pending} pending`:''].filter(Boolean);
     const slips=T.mine.slips||[], ids=new Set(slips.map(t=>t.slip_id));
@@ -2551,7 +2560,7 @@ export function mount(C) {
     box.innerHTML=`<p class="h-pick-summary">Your tracked picks: ${parts.join(' · ')}</p>
       ${open.length?`<section class="h-picks-part"><h3>Pending <span>${open.length} ${open.length===1?'slip':'slips'}</span></h3>${open.map(card).join('')}</section>`:''}
       ${done.length?`<section class="h-picks-part"><h3>Settled <span>${done.length} ${done.length===1?'slip':'slips'}</span></h3>${done.map(card).join('')}</section>`:''}
-      <p class="h-picks-foot"><button class="h-link" data-hub="section" data-id="record">Public Record →</button></p>`;
+      <p class="h-picks-foot">${older}<button class="h-link" data-hub="section" data-id="record">Public Record →</button></p>`;
   }
   /* Slips page: three tabs. My slip (the working draft) is the default; Auto-build holds the generator; Tracked holds past slips */
   function paintStudio() {
@@ -2894,7 +2903,7 @@ export function mount(C) {
   async function openGeneratedSlip(id){
     const i=Number(id), s=H.batch?.slips?.[i];if(!s)return;
     if(['historical','partly_started'].includes(C.batchStatus?.(H.batch,undefined,H.batchCheck)?.slips?.[i]?.state))return paintBatch();
-    try{const res=await C.openGenerated(s);if(res){H.batchCheck[i]=res;H.batchMsg[i]='';}}
+    try{const res=await C.openGenerated(s);if(res){H.batchCheck[i]=res;H.batchMsg[i]='';paintBatch();}}
     catch(e){if(e.check)slipAnswer(i,e);else H.batchMsg[i]=e.message||'The line check failed. No book was opened. Try again.';paintBatch();}
   }
   /* Generate a fresh batch: the saved batch's own settings, then Generate, on this explicit click only (owner default 2026-11-30) */
@@ -3646,7 +3655,7 @@ export function mount(C) {
   async function autoSlip(s){
     const sports=[...new Set(s.legs.map(l=>l.sport))];
     await Promise.all(sports.map(sp=>C.loadBoard(sp)));
-    const legs=s.legs.map(l=>{const r=R.boards[l.sport]?.recs?.get(C.offerKey(l.book,l.row_id));return r&&!C.started(r)?C.makeLeg(r,l.side):null;});
+    const legs=s.legs.map(l=>{const r=R.boards[l.sport]?.recs?.get(C.offerKey(l.book,l.row_id));return r&&!C.started(r)&&Number(r.offer.line)===Number(l.line)?C.makeLeg(r,l.side):null;});   /* never a moved line under the same offer id (genRec) */
     if(legs.some(x=>!x))throw new Error('A line in this slip just changed. A new slip is built within a minute.');
     return {platform:s.platform,entry_type:s.entry_type,legs};
   }
@@ -3828,6 +3837,7 @@ export function mount(C) {
     diff(){H.onlyDiff=!H.onlyDiff;H.page=0;paintBoard();}, watched(){H.watched=!H.watched;H.page=0;paintBoard();},
     refresh(){H.bookLinesAt=0;discoverSports(true);load(true);},   /* H4: refreshing keeps the open card (it closed it); load() reloads its research if its line moved */ tray(){H.studioTab='slip';section('studio');},receipts(){section('picks');},close(){const u=new URL(location.href);u.searchParams.set('view','classic');u.hash=PAGE_BACK;location.assign(u.href);},
     'save-view'(){togglePop(null);openSave('view');}, 'save-alert'(){togglePop(null);openSave('alert');}, 'save-retry':savePreferences,
+    'pick-older'(){C.loadOlderMine?.().then(paintPicks);},
     'pick-clear'(){H.pickSport='all';H.pickStatus='all';$('hub-pick-sport').value='all';$('hub-pick-status').value='all';paintPicks();},
     'grade-review'(id,el){showGradeReview(id,el?.dataset.before);},
     skip(){$('hub-title').focus();},
@@ -4118,7 +4128,7 @@ export function mount(C) {
     if(H.genEntry[p]!==v){if(!preferencesReady)earlyFields.add('entry:'+p);H.genEntry={...H.genEntry,[p]:v};savePreferences();}});
   $('hub-generation-lines').addEventListener('change',()=>{if(!preferencesReady)earlyFields.add('slipLines');H.slipLines=cleanLines($('hub-generation-lines').value);T.slipLines=H.slipLines;savePreferences();C.refreshAdvice?.();});
   if($('hub-generation-awphs')){
-    $('hub-generation-awphs').addEventListener('change',()=>{H.awpHs=cleanAwpHs($('hub-generation-awphs').value);T.awpHs=H.awpHs;savePreferences();C.refreshAdvice?.();});
+    $('hub-generation-awphs').addEventListener('change',()=>{if(!preferencesReady)earlyFields.add('awpHs');H.awpHs=cleanAwpHs($('hub-generation-awphs').value);T.awpHs=H.awpHs;savePreferences();C.refreshAdvice?.();});
     /* shown only while CS2 is ticked: the rule is about CS2 lines */
     const awpShown=()=>{$('hub-generation-awphs-wrap').hidden=!$('hub-generation-sports').querySelector('input[value="cs2"]:checked');};
     $('hub-generation-sports').addEventListener('change',awpShown);awpShown();

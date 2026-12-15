@@ -2056,7 +2056,8 @@ def board(req):
         data = _prepared(path, st, datetime.now(timezone.utc), sport)
         version = data['version']
         with _SNAPSHOT_LOCK:
-            restamp = next((v.get('restamp', True) for v in _PREPARED.values() if v['data'] is data), True)
+            # audit-1215 #44: an entry evicted since _prepared returned fails closed (full board, no shortcut)
+            restamp = next((v.get('restamp', True) for v in _PREPARED.values() if v['data'] is data), False)
         if req.query.get('version') == version and restamp:
             # The soccer page (web/sports/expansion.js) DOES use this shortcut: it keeps
             # its rows and re-stamps each one's observed_at with its source's checked_at

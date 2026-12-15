@@ -13,14 +13,18 @@ import json
 import os
 import sqlite3
 import time
+import urllib.error
 import urllib.request
 from contextlib import closing
+from email.utils import parsedate_to_datetime
 from pathlib import Path
 
 from sports import existing_history_handoff as hh
 
 URL = 'https://scout-sports-api.onrender.com' + hh.ROUTE
 WINDOW = 16
+RESENDS = 2                                  # audit-1215 #30: per packet, only after 3 confirmed 'not_received' polls
+TRANSIENT = (408, 429, 500, 502, 503, 504)
 
 
 def request(body=None, packet_id=None, family=None):
@@ -32,6 +36,40 @@ def request(body=None, packet_id=None, family=None):
         if len(raw) > 8192:
             raise ValueError('oversized handoff response')
         return json.loads(raw)
+
+
+def _retry_delay(headers, minimum):
+    """Respect both Retry-After formats (as scripts/upload_sport_history). The caller enforces the total budget."""
+    hint = str((headers or {}).get('Retry-After', '')).strip()
+    if not hint:
+        return minimum
+    try:
+        delay = int(hint) if hint.isdecimal() else parsedate_to_datetime(hint).timestamp() - time.time()
+        return max(minimum, delay)
+    except (OSError, OverflowError, TypeError, ValueError):
+        return minimum
+
+
+def _retrying(send, pause, deadline):
+    """audit-1215 #30: retry 408/429/5xx and connection errors inside the run budget, never before Retry-After.
+    -> None when the budget cannot cover the next attempt. Any other HTTP error still stops the run. Replaying is safe:
+    the packet id is content-addressed and the route answers a known id with its current state."""
+    def deliver(**kwargs):
+        delay = 2
+        while True:
+            try:
+                return send(**kwargs)
+            except urllib.error.HTTPError as exc:
+                if exc.code not in TRANSIENT:
+                    raise
+                wait = _retry_delay(exc.headers, delay)
+            except (urllib.error.URLError, TimeoutError, ConnectionError):
+                wait = delay
+            if time.monotonic() + wait >= deadline:
+                return None
+            pause(wait)
+            delay = min(delay * 2, 30)
+    return deliver
 
 
 def _ro(path):
@@ -129,11 +167,20 @@ def _settle(pending, family, send, pause, deadline, commit):
     """Wait for receipts in source order; commit(unit) after each durable one. -> False when time ran out."""
     for body, unit in pending:
         answer = unit['answer']
+        absent = resent = 0
         while answer.get('state') not in ('applied', 'held', 'rejected'):
             if time.monotonic() >= deadline:
                 return False
             pause(2)
-            answer = send(packet_id=body['id'], family=family)
+            if absent >= 3 and resent < RESENDS:
+                # accepted, then dropped by the server's writer (queue full / restart): resend this exact packet
+                answer = send(body=body)
+                absent, resent = 0, resent + 1
+            else:
+                answer = send(packet_id=body['id'], family=family)
+                absent = absent + 1 if answer is not None and answer.get('state') == 'not_received' else 0
+            if answer is None:
+                return False
         if answer.get('id') != body['id']:
             raise ValueError('history receipt identity mismatch')
         if answer['state'] == 'rejected':
@@ -156,6 +203,7 @@ def upload(root, sport, seconds=240, send=request, pause=time.sleep):
     state.setdefault('games' if family == 'games' else 'stores', {})
     state.setdefault('held', [])
     deadline = time.monotonic() + seconds
+    send = _retrying(send, pause, deadline)
     out = {'state': 'caught_up', 'packets': 0, 'held': 0, 'skipped_non_history': 0}
 
     def save():
@@ -166,7 +214,11 @@ def upload(root, sport, seconds=240, send=request, pause=time.sleep):
         while True:
             pending = []
             for batch, body in stream:
-                pending.append((body, {'batch': batch, 'rows': len(batch), 'answer': send(body=body)}))
+                answer = send(body=body)
+                if answer is None:
+                    out['state'] = 'awaiting_commit'
+                    return out
+                pending.append((body, {'batch': batch, 'rows': len(batch), 'answer': answer}))
                 if len(pending) >= WINDOW or time.monotonic() >= deadline:
                     break
             if not pending:
@@ -205,6 +257,9 @@ def upload(root, sport, seconds=240, send=request, pause=time.sleep):
                             'answer': {'state': 'applied', 'id': None}}
                     if body is not None:
                         unit['answer'] = send(body=body)
+                        if unit['answer'] is None:
+                            out['state'] = 'awaiting_commit'
+                            return out
                     else:
                         body = {'id': None}
                     pending.append((body, unit))

@@ -968,7 +968,7 @@ def next_pick_at(sport, now, today, frozen_days):
         first = dict(doc["first"].get(_clock(sport), doc["first"].get(sport)) or {}) if _STORE["loaded"] else {}
     observation = _observation(sport, now)
     for day in sorted(first):
-        if day < today or day in frozen_days or _closed(doc, day) or observation.get(day) in ("none", "standard"):
+        if day < today or day in frozen_days or _closed(doc, day) or observation.get(day, "ready") != "ready":
             continue
         t = _ts(first[day])
         if t is None:

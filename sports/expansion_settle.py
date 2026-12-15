@@ -71,6 +71,8 @@ def record_visible_only_on(sport="tennis"):
 _RECORD = {}
 _RECORD_BUSY = set()
 _RECORD_LOCK = threading.Lock()
+_RECORD_DONE = {}          # audit-1215 #43: sport -> Event set when the running computation ends (cold-cache waiters)
+RECORD_WAIT_S = 4.0        # a cold-cache waiter's limit, under the hub's 5 s call timeout
 
 
 def _reader(sport):
@@ -237,14 +239,28 @@ def http_record(req):
         hit = _RECORD.get(sport)
         if hit is not None and (time.monotonic() - hit[0] <= RECORD_TTL or sport in _RECORD_BUSY):
             return 200, {"sport": sport, **hit[1]}
-        _RECORD_BUSY.add(sport)
+        done = _RECORD_DONE.get(sport) if sport in _RECORD_BUSY else None
+        mine = done is None
+        if mine:
+            _RECORD_BUSY.add(sport)
+            done = _RECORD_DONE[sport] = threading.Event()
+    if not mine:                # audit-1215 #43: no answer yet and one computing - wait for it, never a second scan
+        done.wait(RECORD_WAIT_S)
+        with _RECORD_LOCK:
+            hit = _RECORD.get(sport)
+        if hit is None:         # it failed (nothing cached) or is still running
+            return 503, {"error": "record_not_ready", "sport": sport}
+        return 200, {"sport": sport, **hit[1]}
     try:
         hit = (time.monotonic(), record(sport))
         with _RECORD_LOCK:
             _RECORD[sport] = hit
     finally:
         with _RECORD_LOCK:
-            _RECORD_BUSY.discard(sport)
+            if _RECORD_DONE.get(sport) is done:        # only the computing caller clears its own flag
+                _RECORD_BUSY.discard(sport)
+                del _RECORD_DONE[sport]
+        done.set()
     return 200, {"sport": sport, **hit[1]}
 
 

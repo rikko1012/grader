@@ -27,6 +27,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 SHOW_FLAG = 'SCOUT_DOTA_FORECAST_SHOW'
+PLATFORM_CLOCK_FLAG = 'SCOUT_AUDIT1215_DOTAPLAT'      # audit-1215 #19: per-platform pass clock gate (default off)
 CHECK_S = 30.0              # s: how often the background loader looks at the journal file (a reload only when it changed)
 BUSY_MAX = 120.0            # s: a load still running after this no longer blocks the next one
 STATS = ('kills', 'assists', 'deaths')                  # dota_projection.STATS (column order of the artifact's coefficients)
@@ -76,7 +77,10 @@ def read_pass():
         raise ValueError('pass status is not an object')
     ok = doc.get('ok_at') if 'ok_at' in doc else (
         doc.get('finished_at') if not doc.get('failed') and not doc.get('refused') else None)
-    return {'ok_at': ok, 'read_at': time.time()}
+    out = {'ok_at': ok, 'read_at': time.time()}
+    if isinstance(doc.get('ok_at_by_platform'), dict):          # audit-1215 #19: absent in a status from before the per-platform clock
+        out['ok_at_by_platform'] = doc['ok_at_by_platform']
+    return out
 
 
 def _pass_refresh():
@@ -517,6 +521,21 @@ def _refresh(gen):
                 _S['busy'] = 0.0
 
 
+def platform_fresh(platform, now_ts=None):
+    """audit-1215 #19 (SCOUT_AUDIT1215_DOTAPLAT, default off): the worker's last successful pass that actually LISTED this platform
+    is within esports_stale.DOTA_PASS_MAX_AGE_S. A pass can succeed while one platform's capture read is too old to list (that
+    platform's offers are then neither re-checked nor withdrawn). Flag off, or a status without the per-platform clock: True (the
+    global ok_at gate in current() alone, as before)."""
+    if os.environ.get(PLATFORM_CLOCK_FLAG, '0').strip().lower() not in ('1', 'true', 'on', 'yes'):
+        return True
+    by = _pass().get('ok_at_by_platform')
+    if not isinstance(by, dict):
+        return True
+    import esports_stale
+    return esports_stale.fresh(by.get(platform), esports_stale.DOTA_PASS_MAX_AGE_S,
+                               esports_stale.clock() if now_ts is None else now_ts)
+
+
 def current(now=None):
     """(index, loading) from memory. Starts at most one background load per CHECK_S; loading is True only until the first load
     after a start finishes (the board then asks for a short rebuild). Never reads the file on the caller's thread."""
@@ -566,6 +585,8 @@ def estimate_for(rec, index, now=None):
     if not index or rec.get('stale'):
         return None
     o = rec['offer']
+    if not platform_fresh(o.get('platform')):
+        return None
     view = index.get((o['platform'], o['offer_id'], o['revision']))
     if not view:
         return None

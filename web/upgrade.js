@@ -389,7 +389,7 @@
   function freshCheck() {
     const c = T.check;
     if (!c || T.checkSig !== sig()) return null;
-    const age = (Date.now() - new Date(c.checked_at)) / 1000;
+    const age = (serverNow() - Date.parse(c.checked_at)) / 1000;   /* checked_at is the server's time: judged on its clock (SKEW) */
     return age >= -60 && age < c.ttl_s ? c : null;
   }
   function entries() {
@@ -918,7 +918,29 @@
   }
   async function loadMine() {
     if (T.mineState === "idle") T.mineState = "loading";
-    try { T.mine = await api("mine"); T.mineState = "ok"; } catch (e) { T.mineState = T.mine ? "stale" : "unavailable"; }
+    try {
+      const doc = await api("mine"), prev = T.mine;
+      if (prev && prev.older && prev.rev === doc.rev) addOlder(doc, prev.older, prev.next_before);   /* older pages stay until the picks move */
+      T.mine = doc; T.mineState = "ok";
+    } catch (e) { T.mineState = T.mine ? "stale" : "unavailable"; }
+    paintTray();
+  }
+  /* audit-1215 #40: My picks reads older receipts a page at a time (next_before), as the classic workspace.js does */
+  function addOlder(doc, pages, next) {
+    const ids = new Set(doc.receipts.map((r) => r.id)), sids = new Set(doc.slips.map((t) => t.slip_id));
+    for (const p of pages) {
+      for (const r of p.receipts || []) if (!ids.has(r.id)) { ids.add(r.id); doc.receipts.push(r); }
+      for (const t of p.slips || []) if (!sids.has(t.slip_id)) { sids.add(t.slip_id); doc.slips.push(t); }
+    }
+    doc.older = (doc.older || []).concat(pages); doc.next_before = next;
+  }
+  async function loadOlderMine() {
+    const d = T.mine;
+    if (!d || !d.next_before || T.olderBusy) return;
+    T.olderBusy = true;
+    try { const page = await api("mine?before=" + encodeURIComponent(d.next_before)); if (T.mine === d) addOlder(d, [page], page.next_before); }
+    catch (e) { say("Older picks did not load. Press again in a moment."); }
+    T.olderBusy = false;
     paintTray();
   }
 
@@ -1939,7 +1961,7 @@
       await window.scoutStylesReady;
       const hub = await import("/upgrade/hub.js");
       HUB = hub.mount({ api, registerSports, R, T, SPORTS, PLATFORMS, esc, pct, when, loadBoard, loadHits, hitsPending, hltvL10, tallies, siblings, started, priceText, lineLabel, offerKey,
-        research, researchDoc, chartSvg, addLeg, makeLeg, generateBatch, batchStatus, legWithheld, serverNow, checkGenerated, refreshAdvice: runAdvice, useGenerated, openGenerated, openLine, cleanLeg, onSlip, slipTab, openTray, loadMine, picksTab, recordTab, receiptHtml, moveHtml, movesOf, moveRow, resultsInto, say, chanceOf, printedChanceOf, chanceNote, verdictText, oneSided, oneSidedNote, shareSlip, faceHtml, lineKind, lineKindHtml });
+        research, researchDoc, chartSvg, addLeg, makeLeg, generateBatch, batchStatus, legWithheld, serverNow, checkGenerated, refreshAdvice: runAdvice, useGenerated, openGenerated, openLine, cleanLeg, onSlip, slipTab, openTray, loadMine, loadOlderMine, picksTab, recordTab, receiptHtml, moveHtml, movesOf, moveRow, resultsInto, say, chanceOf, printedChanceOf, chanceNote, verdictText, oneSided, oneSidedNote, shareSlip, faceHtml, lineKind, lineKindHtml });
     } catch (e) { window.scoutClassicMount?.(); window.scoutBuild?.assetFailed?.(); console.warn("Research hub unavailable; original tools remain available"); }
     window.scoutBootDone?.();
     await loadState();

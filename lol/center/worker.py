@@ -262,6 +262,24 @@ def lc1_autofit(con, now=None, run=None):
     return out
 
 
+# audit-1215 #31: the last autofit result is kept in store meta (beside lc1_autofit_day / lc1_autofit_try), so a restarted worker
+# still reports it - STATE starts empty after every restart and /health read that as 'starting' inside the 25 h grace.
+LC1_LAST_KEY = "lc1_autofit_last"
+
+
+def lc1_remember(con, out):
+    """Keep a non-None autofit summary in meta (None = not run this cycle: the kept one stays). Returns `out`."""
+    if out is not None:
+        store.set_meta(con, LC1_LAST_KEY, out)
+        con.commit()
+    return out
+
+
+def lc1_last(con):
+    """The autofit result for the status file: this process's own, else the one kept in meta by an earlier process."""
+    return STATE.get("lc1_autofit") or store.get_meta(con, LC1_LAST_KEY)
+
+
 def moneylines_loop():
     from .. import odds
     from . import winner_form
@@ -289,13 +307,14 @@ def moneylines_loop():
 # a successful poll resets it. The other platform is unaffected. A failed poll still writes its market_polls row as before.
 MKT_BACKOFF = {}
 MKT_BACKOFF_MAX = 600
+MKT_RETRY_AFTER_MAX = 6 * 3600   # audit-1215 #66: a server Retry-After is waited in full up to 6 h (only a garbage value is cut)
 
 
 def market_due(platform, now):
     return now >= (MKT_BACKOFF.get(platform) or {}).get("next", 0.0)
 
 
-def market_result(platform, ok, now):
+def market_result(platform, ok, now, retry_after=None):
     if ok:
         MKT_BACKOFF.pop(platform, None)
         return
@@ -303,6 +322,8 @@ def market_result(platform, ok, now):
     b = MKT_BACKOFF.setdefault(platform, {"fails": 0, "next": 0.0})
     b["fails"] += 1
     wait = 0.0 if b["fails"] <= 1 else min(MKT_BACKOFF_MAX, markets.EVERY_S * 2 ** (b["fails"] - 2))
+    if retry_after:                                # audit-1215 #66: a provider Retry-After is honoured from the first failure
+        wait = max(wait, min(float(retry_after), MKT_RETRY_AFTER_MAX))
     b["next"] = now + wait
 
 
@@ -313,18 +334,19 @@ def markets_loop():
         for platform in ("underdog", "prizepicks"):
             if not market_due(platform, time.time()):
                 continue
-            ok = False
+            ok, ra = False, None
             try:
                 with stage(f"markets:{platform}"):
                     STATE["markets"][platform] = dict(markets.poll(con, platform), at=store.now_iso())
                 ok = bool(STATE["markets"][platform].get("ok"))
+                ra = STATE["markets"][platform].get("retry_after")
             except Exception as e:                 # a failure of one poll never stops the archive
                 _err(f"markets:{platform}", e)
                 try:
                     con.rollback()
                 except Exception:
                     pass
-            market_result(platform, ok, time.time())
+            market_result(platform, ok, time.time(), retry_after=ra)
         time.sleep(markets.EVERY_S + random.uniform(-10, 10))
 
 
@@ -491,6 +513,7 @@ def build_loop():
                     lc1 = _step(con, "lc1_autofit", lambda: lc1_autofit(con))
                     if lc1 is not None:
                         STATE["lc1_autofit"] = lc1
+                        _step(con, "lc1_autofit_keep", lambda: lc1_remember(con, lc1))
                     # lu-1 (line_usual_store.py): closings + "line vs usual" blocks, own stage after the forecasts (never inside
                     # forecast_one), own file; SCOUT_LINE_USUAL=0 = off. A failure leaves the board as it was without the blocks.
                     lu1 = _step(con, "line_usual", lambda: line_usual_store.cycle(con))
@@ -569,7 +592,7 @@ def write_status():
                "last_build": store.get_meta(con, "last_build"), "links": STATE["links"],
                "riot_live_at": store.get_meta(con, "le_live_at"),     # esm-1211: the LoL Esports live read's own stored time
                "last_export": store.get_meta(con, "last_export"), "forecasts": STATE.get("forecasts"), "settled": STATE.get("settled"),
-               "lc1_autofit": STATE.get("lc1_autofit"), "lc1_autofit_try": store.get_meta(con, "lc1_autofit_try"),
+               "lc1_autofit": lc1_last(con), "lc1_autofit_try": store.get_meta(con, "lc1_autofit_try"),
                "export_pending": store.get_meta(con, "export_pending"),
                "history_handoff": STATE.get("handoff"), "last_history_import": store.get_meta(con, "last_handoff"),
                "quarantine": {r[0]: r[1] for r in con.execute(

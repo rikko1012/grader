@@ -130,6 +130,11 @@ def _retry_after(v):
     try:
         return max(0.0, float(v))
     except (TypeError, ValueError):
+        pass
+    try:                                    # audit-1215 #37: the HTTP-date form of Retry-After
+        from email.utils import parsedate_to_datetime
+        return max(0.0, parsedate_to_datetime(str(v)).timestamp() - time.time()) if v else None
+    except (TypeError, ValueError, OverflowError, OSError):
         return None
 
 
@@ -315,7 +320,7 @@ def poll_sleeper(data_dir, now=None, fetch=http_get, sleep=time.sleep, clock=tim
     stats = p["stats"]
     offers, skipped, wanted = parse_sleeper(body, now, _names(st["players"]), stats)
     # names for players not seen before: a bounded number per poll, spaced out, cached on disk for player_cache_days
-    looked, changed = 0, False
+    looked, changed, refused = 0, False, None
     for sport, sid in sorted(wanted):
         if looked >= feed["player_lookups_per_poll"]:
             break
@@ -324,7 +329,13 @@ def poll_sleeper(data_dir, now=None, fetch=http_get, sleep=time.sleep, clock=tim
             st["requests"] += 1
             _, raw, _ = fetch(feed["player_url"].format(sport=SLEEPER_CODE[sport], id=sid), timeout=feed["timeout_s"], tries=1)
             doc = json.loads(raw) if raw else None
-        except (FetchError, ValueError):
+        except FetchError as e:
+            # audit-1215 #11: a refused lookup (429 / 403 / Retry-After) ends this poll's lookups and backs the provider off
+            if e.status in (403, 429) or e.retry_after:
+                refused = e
+                break
+            doc = None
+        except ValueError:
             doc = None
         if isinstance(doc, dict) and doc.get("player_id"):
             st["players"].setdefault(sport, {})[sid] = {"name": player_name(doc, sport), "team": doc.get("team"), "at": now}
@@ -341,6 +352,10 @@ def poll_sleeper(data_dir, now=None, fetch=http_get, sleep=time.sleep, clock=tim
     for sport in list(st["players"]):
         st["players"][sport] = {k: v for k, v in st["players"][sport].items() if now - (v.get("at") or 0) <= keep_s}
     st.update(offers=offers, skipped=skipped, parsed_at=now)
+    if refused is not None:                         # the lines read was good; the refusal's backoff stands
+        st["at"] = now
+        on_failure(st, feed, now, refused)
+        return st
     on_success(st, feed, now)
     return st
 

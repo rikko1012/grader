@@ -347,6 +347,27 @@ LINEUP_HOLD = "Not in the team's current lineup"
 LINEUP_HOLD_VERSION = "lav-1"
 LINEUP_RECENT_DAYS = 120
 AVAIL_META = "avail_holds"
+# audit-1215 #55 (SCOUT_AUDIT1215_LOLCONFIRM, default off): per open offer, the last cycle that re-confirmed its saved forecast (saved,
+# unchanged, or a documented "the last saved forecast stands" skip). A forecast no cycle has re-confirmed for CONFIRM_MAX_AGE_S
+# (esports_stale.LOL_FORECAST_MAX_AGE_S, ops' lol_forecasts warn limit) is not shown - hide, never label. A failed offer (an
+# exception) keeps its last confirmation: the bound is its grace. No confirmation recorded yet = shown as before.
+CONFIRM_META, CONFIRM_FLAG, CONFIRM_MAX_AGE_S = "forecast_confirmed", "SCOUT_AUDIT1215_LOLCONFIRM", 2700
+CONFIRM_STANDS = ("lpf-1 ", "so-1 ", "series started")
+
+
+def _confirm_on():
+    return os.environ.get(CONFIRM_FLAG, "0").strip().lower() in ("1", "true", "on", "yes")
+
+
+def confirmations(con):
+    """audit-1215 #55: {"platform|market_key": last confirmed} when the flag is on, else None (nothing is hidden)."""
+    return (store.get_meta(con, CONFIRM_META) or {}) if _confirm_on() else None
+
+
+def unconfirmed(conf, platform, market_key, now):
+    """True when no cycle re-confirmed this offer's saved forecast within CONFIRM_MAX_AGE_S (never for a missing entry)."""
+    seen = _when((conf or {}).get(f"{platform}|{market_key}"))
+    return seen is not None and (now - seen).total_seconds() > CONFIRM_MAX_AGE_S
 # lnk-1: a saved forecast is shown only while its line is still linked to that player and series. A definite roster /
 # schedule answer from the linker hides it; a link that failed for missing data keeps it (transient rule).
 LINK_LOST = {"player_not_on_team", "player_ambiguous", "series_ambiguous", "no_scheduled_series"}
@@ -941,6 +962,8 @@ def run(con, db=None, now=None, market=None):
         h.factor_pids, h.factor_teams = ids("pid"), ids("tid") | ids("opp_tid")
         h.avail_prev = avail_holds(con)          # lav-1: the last cycle's holds (a read failure keeps a line's hold)
         holds = {}
+        conf = dict(store.get_meta(con, CONFIRM_META) or {}) if _confirm_on() else None     # audit-1215 #55
+        stamp = store.now_iso(now.timestamp()) if now else store.now_iso()
         try:
             h.lpf1 = lpf1_state(con, h, todo, now, market) if todo else None
         except Exception as e:      # noqa: BLE001 - never stops the cycle: no lpf-1 answers this cycle (fallback rule in forecast_one)
@@ -954,6 +977,8 @@ def run(con, db=None, now=None, market=None):
         for r in todo:
             # audit 12: one bad offer (a feed row without a usable line, an error in its inputs) is counted and skipped;
             # it never stops the other offers, the commit, settlement or the board
+            if conf is not None:                # an offer never confirmed yet gets the limit as its grace from now
+                conf.setdefault(f"{r['platform']}|{r['market_key']}", stamp)
             try:
                 offer = json.loads(r["data"])
                 offer.update(platform=r["platform"], _event_id=r["event_id"], _observed_at=r["observed_at"])
@@ -964,6 +989,8 @@ def run(con, db=None, now=None, market=None):
                 rec = forecast_one(con, h, offer, dict(r), now, market)
                 if "skip" in rec:
                     counts["skip: " + rec["skip"]] = counts.get("skip: " + rec["skip"], 0) + 1
+                    if conf is not None and rec["skip"].startswith(CONFIRM_STANDS):
+                        conf[f"{r['platform']}|{r['market_key']}"] = stamp
                     if rec.get("hold"):
                         holds[f"{r['platform']}|{r['market_key']}"] = rec["hold"]
                     continue
@@ -975,6 +1002,8 @@ def run(con, db=None, now=None, market=None):
                 if last and last[0] == sha and last[1] == rec["sid"] and (
                         store.canonical_id(con, last[2]) if last[2] else last[2]) == rec["pid"]:
                     counts["unchanged"] = counts.get("unchanged", 0) + 1
+                    if conf is not None:
+                        conf[f"{r['platform']}|{r['market_key']}"] = stamp
                     continue
                 cols = ("sport", "platform", "market_key", "line_id", "quote_event_id", "quote_observed_at", "stat", "scope", "market_type",
                         "odds_type", "line", "sides", "sid", "pid", "tid", "opp_tid", "role", "best_of", "series_start", "model_version",
@@ -990,6 +1019,8 @@ def run(con, db=None, now=None, market=None):
                     capture(con, 'lol', rec, cursor.lastrowid, saved_at)
                 counts["saved"] = counts.get("saved", 0) + 1
                 news.append((saved_at, rec))
+                if conf is not None:
+                    conf[f"{r['platform']}|{r['market_key']}"] = stamp
             except Exception as e:      # noqa: BLE001
                 kk = f"{r['platform']}|{r['market_key']}"
                 if kk in h.avail_prev:              # a failed offer keeps its hold (transient rule)
@@ -1000,6 +1031,9 @@ def run(con, db=None, now=None, market=None):
                 if len(errs) < 5:
                     errs.append({"market": f"{r['platform']}|{r['market_key']}", "error": f"{type(e).__name__}: {str(e)[:200]}"})
         store.set_meta(con, AVAIL_META, {"at": store.now_iso(), "v": LINEUP_HOLD_VERSION, "rows": holds})
+        if conf is not None:                    # open offers only (a closed one is never on the board)
+            open_ = {f"{r['platform']}|{r['market_key']}" for r in todo}
+            store.set_meta(con, CONFIRM_META, {k: v for k, v in conf.items() if k in open_})
         if holds:
             counts["held"] = len(holds)
         con.commit()
@@ -1111,11 +1145,19 @@ def settle_all(con):
                                               "MAX(version) AS v FROM lol_settlements GROUP BY unit_key) z ON z.unit_key = x.unit_key "
                                               "AND z.v = x.version")}
     done = set() if full else set(latest)
-    rows = con.execute("SELECT f.* FROM lol_forecasts f JOIN (SELECT platform, market_key, line, MAX(id) AS id FROM lol_forecasts "
-                       "WHERE forecast_at < series_start GROUP BY platform, market_key, line) z ON z.id = f.id "
-                       "JOIN c_series s ON s.sid = f.sid WHERE s.status = 'complete'").fetchall()
+    # audit-1215 #7: LEFT JOIN - a forecast whose series id is no longer in c_series (an LE copy left out for its Leaguepedia
+    # series) settles on the series that now holds it (build's settlement-only pointer), else it is counted, never skipped silently
+    rows = con.execute("SELECT f.*, s.sid AS c_series_sid FROM lol_forecasts f JOIN (SELECT platform, market_key, line, MAX(id) AS id "
+                       "FROM lol_forecasts WHERE forecast_at < series_start GROUP BY platform, market_key, line) z ON z.id = f.id "
+                       "LEFT JOIN c_series s ON s.sid = f.sid WHERE s.sid IS NULL OR s.status = 'complete'").fetchall()
     for f in rows:
         unit = f"{f['platform']}|{f['market_key']}|{f['line']}"
+        if f["c_series_sid"] is None:
+            if full or unit not in latest:
+                st = _settle_orphan(con, f, unit, latest.get(unit, "link_mismatch"))
+                if unit not in latest or st not in ("orphaned_sid", "orphaned_sid_pending"):
+                    out[st] = out.get(st, 0) + 1
+            continue
         if unit in done:
             out["unchanged"] = out.get("unchanged", 0) + 1
             continue
@@ -1129,6 +1171,27 @@ def settle_all(con):
         store.set_meta(con, "settle_pass", key)
         con.commit()
     return out
+
+
+def _settle_orphan(con, f, unit, last_status):
+    """audit-1215 #7: a unit whose saved series id left c_series. With the build's pointer to the complete series now holding it,
+    it settles there (the team check as in settle_all: new units and link_mismatch units); a dnp / link_mismatch / pending result
+    on that path stays unresolved (it can mean an id not linked yet - missing data, never a void). -> the status counted."""
+    from .build import SERIES_NOW_META
+    target = store.get_meta(con, SERIES_NOW_META + f["sid"]) if f["sid"] else None
+    s = con.execute("SELECT status FROM c_series WHERE sid = ?", (target,)).fetchone() if target else None
+    if not s:
+        return "orphaned_sid"
+    if s["status"] != "complete":
+        return "orphaned_sid_pending"
+    last = con.execute("SELECT sid FROM lol_settlements WHERE unit_key = ? ORDER BY version DESC LIMIT 1", (unit,)).fetchone()
+    if last and last["sid"] != target:
+        return "orphaned_sid"           # settled before on its own series: never re-settled on the copy (no new version, no flip)
+    args = (f["platform"], f["stat"], "maps_" + "_".join(f["scope"]), store.canonical_id(con, f["pid"]), target, f["line"])
+    kw = dict(tid=f["tid"] if last_status == "link_mismatch" else None, original_start=posted_start(con, f) if f["platform"] == "underdog" else None)
+    if settle.settle(con, *args, **kw)["status"] in ("pending", "dnp", "link_mismatch"):
+        return "orphaned_sid_pending"
+    return settle.record(con, unit, *args, **kw)["status"]
 
 
 def posted_start(con, f):
@@ -1174,6 +1237,7 @@ def board(con, now=None):
     lab = lambda e: label.get(store.canonical_id(con, e)) if e else None
     series = {r["sid"]: dict(r) for r in con.execute("SELECT * FROM c_series")}
     holds = avail_holds(con)
+    conf = confirmations(con)                      # audit-1215 #55 (None: flag off)
     rows = []
     q = ("SELECT s.platform, s.market_key, s.last_seen AS checked_at, e.id AS event_id, e.observed_at, e.player, e.team, e.opponent, e.start_time, e.stat, e.scope, "
          "e.stat_label, e.market_type, e.odds_type, e.line, e.line_id, e.match_source_id, json_extract(e.data, '$.extra.match_type') AS ud_match_type, "
@@ -1188,6 +1252,8 @@ def board(con, now=None):
         hold = display_hold(con, r, f, holds)      # lav-1 / lnk-1: the line is shown with no forecast (no side or letter)
         if hold:
             f = None
+        elif f and conf is not None and unconfirmed(conf, r["platform"], r["market_key"], now):
+            f = None                               # audit-1215 #55: no cycle re-confirmed it within the limit (no label)
         sh = shown(f) if f else {}
         s = series.get(r.get("sid")) or {}
         rows.append({

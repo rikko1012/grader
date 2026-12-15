@@ -77,6 +77,7 @@ LEAD_S = 120                                        # a line that starts within 
 MIN_PICKS, MAX_PICKS, MAX_SLIPS = 2, 6, 12
 POOL_CAP = 60
 MIXED_RESERVE = 8          # mix=mixed: each sport keeps at least its best 8 legs in the search pool (SR-1)
+MATCH_RESERVE = 8          # audit-1215 #69 (SCOUT_AUDIT1215_POOLMATCH=1): each match left out of a too-narrow pool adds its best 8 legs
 NODE_LIMIT = 20000
 RETRY_NODES = NODE_LIMIT        # "No repeat props" batch that came up short: the extra search for a larger batch, in all
 REUSE_PENALTY = 0.35                                # log-chance per earlier use of the same prop or player (repeats allowed)
@@ -580,7 +581,14 @@ def _score(l, uses):
     return math.log(max(order_value(l), 1e-9)) - REUSE_PENALTY * uses(l)
 
 
-def _search_pool(cands, mix, uses):
+def pool_match_on():
+    """audit-1215 #69 (DEFAULT OFF, changes which slips Auto-build makes): SCOUT_AUDIT1215_POOLMATCH=1 adds alternatives if the highest-ranked cohort spans
+    fewer matches than a slip needs; unset or anything else = today's pool byte for byte."""
+    import os
+    return os.environ.get("SCOUT_AUDIT1215_POOLMATCH") == "1"
+
+
+def _search_pool(cands, mix, uses, need_matches=None):
     """Keep the head plus a bounded reserve of distinct matches per sport.
 
     A dense slate can contain sixty strong markets from just one game. Give
@@ -605,6 +613,23 @@ def _search_pool(cands, mix, uses):
             seen.add(event)
             clubs.add(team)
             have[sport] = have.get(sport, 0) + 1
+    if need_matches and pool_match_on():
+        # The standard diversity reserve already supplies a first leg from each
+        # missing match. Optionally include alternatives if that one leg is
+        # incompatible with a different leg. Keep even a huge slate bounded.
+        head = {(l["sport"], l["event"]) for _, l in ranked[:POOL_CAP]}
+        if len(head) < need_matches:
+            reserve, retained = {}, {leg["key"] for _, leg in out}
+            for pair in ranked[POOL_CAP:]:
+                leg = pair[1]
+                mk = (leg["sport"], leg["event"])
+                if mk in head or (mk not in reserve and len(reserve) >= MAX_PICKS):
+                    continue
+                if reserve.get(mk, 0) >= MATCH_RESERVE:
+                    continue
+                reserve[mk] = reserve.get(mk, 0) + 1
+                retained.add(leg["key"])
+            out = [pair for pair in ranked if pair[1]["key"] in retained]
     return out
 
 
@@ -634,7 +659,7 @@ def _can_add(l, chosen, players, matches, platform, mix, need, allow_same, gobli
 
 def _best_slip(cands, size, platform, entry_type, same_match, mix, uses, taken, goblin_cap=None):
     """Exact branch-and-bound for one slip. -> (legs or None, nodes, exact)."""
-    scored = _search_pool(cands, mix, uses)
+    scored = _search_pool(cands, mix, uses, None if same_match and same_match_allowed(platform) else size)
     scores = [s for s, _ in scored]
     legs = [l for _, l in scored]
     n = len(legs)
@@ -718,7 +743,7 @@ def no_repeat_pack_on():
 
 def _enum_slips(cands, size, platform, entry_type, same_match, mix, goblin_cap):
     """-> ([(score, legs)] every valid slip of the search pool, complete). complete False = stopped at ENUM_MAX or NODE_LIMIT."""
-    scored = _search_pool(cands, mix, lambda l: 0)
+    scored = _search_pool(cands, mix, lambda l: 0, None if same_match and same_match_allowed(platform) else size)
     legs = [l for _, l in scored]
     scores = [s for s, _ in scored]
     n, out, st = len(legs), [], {"nodes": 0, "cut": False}

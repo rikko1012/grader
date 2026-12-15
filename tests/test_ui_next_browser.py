@@ -237,6 +237,12 @@ def test_filters_sorting_views_and_the_slip_studio_work_on_the_default_design(br
         p = open_page(c, env, "/#all-sports", size)
         p.wait_for_selector("#hub-rows tr[data-record]")
         assert p.locator("html").get_attribute("data-theme") == theme
+        # A cold all-sports visit paints any finished sport after 95 ms.
+        # Clear restores the entire slate. Count it after the final paint,
+        # rather than comparing that slate with a partially loaded subset.
+        p.wait_for_function("""() => !!document.querySelector('#u-hub .h-refresh[aria-busy="false"]')
+            && !!document.querySelector('#hub-rows tr[data-record^="nba|"]')
+            && !!document.querySelector('#hub-rows tr[data-record^="cs2|"]')""")
         total = p.locator("#hub-rows tr.h-row").count()
         # search, then the chip removes it
         p.locator("#hub-q").fill("vargo")

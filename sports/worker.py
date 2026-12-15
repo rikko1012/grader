@@ -440,12 +440,17 @@ def build_resolver(con, lg, observed_at, out):
             open_m[m.player_id] = m
     team_ids = sorted({t for e in events for t in (e.home_team_id, e.away_team_id)})
     rb = adapters.Batch()
+    keep = _roster_keep_on()                            # audit-1215 #15 (SPORTS_AUDIT1215_ROSTER, default off)
     for tid in team_ids:
         espn_tid = tid.split(":")[-1]
         try:
             body = _espn_roster(lg, espn_tid)
-        except net.HttpError as e:
+        except (net.HttpError, ValueError) as e:
+            if not keep and not isinstance(e, net.HttpError):
+                raise
             rb.q("player", "espn", tid, f"roster_fetch_failed: {e}")
+            if keep:
+                _stored_roster(con, tid, open_m, rosters)
             continue
         rb.extend(adapters.espn_roster(body, lg, tid, now_utc(), rosters, open_m))
     res = store.put_many(con, rb.records)
@@ -453,6 +458,22 @@ def build_resolver(con, lg, observed_at, out):
     out["espn_rosters"] = {"teams": len(team_ids), **{k: res[k] for k in ("inserted", "duplicate", "revision")}}
     all_events = list(_stored_events(con, league).values())
     return adapters.Resolver(league, teams, all_events, rosters)
+
+
+def _roster_keep_on():
+    return os.environ.get("SPORTS_AUDIT1215_ROSTER", "0").strip().lower() in ("1", "true", "yes", "on")
+
+
+def _stored_roster(con, team_id, open_m, rosters):
+    """audit-1215 #15: a failed roster read resolves that team's players from the stored last good read (its open ESPN
+    memberships + each player's stored name), identity only - no record is written, so a transient ESPN failure never
+    turns the team's offers into new player_id=None revisions."""
+    for pid, m in open_m.items():
+        if m.team_id != team_id:
+            continue
+        p = store.latest(con, "player", "canonical", pid)
+        if p is not None and getattr(p, "name", None):
+            rosters.add(team_id, pid, p.name)
 
 
 def _latest_memberships(con, league):
@@ -520,6 +541,26 @@ def _store_offers(con, platform_prefix, league, batch, observed_at, read_ok):
         "quarantine_reasons": {f"{s}:{r}": n for (s, r), n in batch.reason_counts().items()}}
 
 
+def _pp_read_complete(body):
+    """audit-1215 #20 (SPORTS_AUDIT1215_PP_COMPLETE, default off -> always True, as before): a PrizePicks answer that
+    SAYS it is partial (links.next, more than one page, total_count != the rows sent) still stores its offers but
+    withdraws nothing. An answer without pagination fields is taken as complete (no evidence otherwise)."""
+    if os.environ.get("SPORTS_AUDIT1215_PP_COMPLETE", "0").strip().lower() not in ("1", "true", "yes", "on"):
+        return True
+    if not isinstance(body, dict):
+        return True
+    links, meta = body.get("links"), body.get("meta")
+    if isinstance(links, dict) and links.get("next"):
+        return False
+    if isinstance(meta, dict):
+        if meta.get("total_pages") not in (None, 1) or meta.get("current_page") not in (None, 1):
+            return False
+        data = body.get("data")
+        if meta.get("total_count") is not None and isinstance(data, list) and meta["total_count"] != len(data):
+            return False
+    return True
+
+
 def ingest_league(con, league, sources=SOURCES):
     _check_budget()
     lg = config.league(league)
@@ -533,7 +574,7 @@ def ingest_league(con, league, sources=SOURCES):
             # withdrawal was known at run start. Date each successful read.
             received = now_utc()
             batch = adapters.pp_offers(body, lg, received, resolver)
-            out["prizepicks"] = _store_offers(con, "prizepicks", league, batch, received, True)
+            out["prizepicks"] = _store_offers(con, "prizepicks", league, batch, received, _pp_read_complete(body))
         except (net.HttpError, ValueError) as e:
             out["prizepicks"] = {"ok": False, "error": str(e)[:200]}
     if "ud" in sources:
@@ -934,7 +975,7 @@ def settle_league(con, league, ctx=None, now=None, since=None, max_catchup=None,
         espn_id = e.event_id.split(":")[-1]
         try:                                    # re-read within the lookback: ESPN corrects final box scores
             summ, raw = espn.summary_and_raw(lg, espn_id, refresh=quick_finals or e.status == "final")
-        except net.HttpError:
+        except (net.HttpError, ValueError):            # audit-1215 #15: an unreadable 200 leaves this game unresolved
             continue
         if quick_finals and summ.get("completed") is not True:
             continue
@@ -1039,10 +1080,22 @@ def cmd_ingest(a, con):
     started=time.time()
     ordering=kalshi_cycle.leagues(a.leagues) if fair else a.leagues
     with ThreadPoolExecutor(max_workers=max(1, CONCURRENCY)) as ex:
-        futs = {lg: ex.submit(jobs.run, f"ingest:{lg}:{','.join(srcs)}:{bucket(a.bucket_min)}", "ingest",
-                              lambda ctx, lg=lg: ingest_league(con, lg, srcs)) for lg in ordering}
-        for lg, f in futs.items():
-            results[lg] = f.result()
+        if CONCURRENCY <= 1:
+            # audit-1215 #34: one league at a time, and nothing runs beside a timed-out league's thread (still writing
+            # on this connection) - the rest are not_run and main() ends the process, as cmd_settle does
+            ordering = list(ordering)
+            for i, lg in enumerate(ordering):
+                results[lg] = ex.submit(jobs.run, f"ingest:{lg}:{','.join(srcs)}:{bucket(a.bucket_min)}", "ingest",
+                                        lambda ctx, lg=lg: ingest_league(con, lg, srcs)).result()
+                if results[lg].get("still_running"):
+                    for rest in ordering[i + 1:]:
+                        results[rest] = {"state": "not_run", "error": f"{lg} ingest still running after its timeout"}
+                    break
+        else:
+            futs = {lg: ex.submit(jobs.run, f"ingest:{lg}:{','.join(srcs)}:{bucket(a.bucket_min)}", "ingest",
+                                  lambda ctx, lg=lg: ingest_league(con, lg, srcs)) for lg in ordering}
+            for lg, f in futs.items():
+                results[lg] = f.result()
     if fair and not any((results.get(k) or {}).get("state")=="failed" for k in ordering):
         kalshi_cycle.finish(started,sum(len(kalshi.SERIES.get(k,{})) for k in ordering))
     results["rss_mb"] = rss_mb()
