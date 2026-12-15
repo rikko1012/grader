@@ -4,6 +4,7 @@ import json
 import re
 from datetime import datetime,timezone
 from .. import markets,pp_wager
+from . import college_fixture
 from .history import number
 
 PP_LEAGUES={'mlb':2,'nhl':8,'wnba':3,'cbb':20,'cfb':15,'valorant':159,'cod':145}
@@ -51,6 +52,7 @@ def prizepicks(body,sport,observed_at):
     if sport not in PP_LEAGUES or not now or not isinstance(body.get('data'),list):
         raise ValueError('invalid source index/sport/time')
     inc={(x.get('type'),str(x.get('id'))):x for x in body.get('included',[])}
+    unique = college_fixture.unique_resources(sport, body.get("included", []))
     rows=[];excluded={}
     def skip(why):excluded[why]=excluded.get(why,0)+1
     # ns-refusals-1212: each game's teams as the provider itself labels them (abbreviation -> market + nickname, e.g.
@@ -107,6 +109,12 @@ def prizepicks(body,sport,observed_at):
         other=[x for x in pair if x and x!=player.get('team')]
         named=labels.get((str(ref('game')['id']),other[0])) if len(other)==1 and len(pair)==2 else None
         if named and len(named)==1:row['opponent_name']=next(iter(named))   # kept out of the revision (no quote re-queued)
+        elif not named and unique:
+            # A team can be on the schedule without a single listed player.
+            # Preserve refusals when the player labels already conflict.
+            label = college_fixture.opponent_label(row, ref("game"), ref("new_player"), inc, unique, utc)
+            if label:
+                row["opponent_name"] = label
         row['revision']=hashlib.sha256(json.dumps({k:v for k,v in row.items() if k not in ('observed_at','source_updated_at','opponent_name')},sort_keys=True).encode()).hexdigest()
         rows.append(row)
     return {'offers':rows,'excluded':excluded,'received':len(body['data'])}
