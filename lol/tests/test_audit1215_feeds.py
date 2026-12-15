@@ -112,3 +112,24 @@ def test_lol_net_5xx_retries_are_unchanged(naps):
     s = _Sess(_Resp(503), _Resp(502), _Resp(200))
     assert _REAL_SEND("get", "https://lolesports.example/x", sess=s).status_code == 200
     assert s.calls == 3 and [x for x in naps if x >= 2] == [2, 4]
+
+
+# ------------------------------------------------------------------ #48 LoL CLI line reader: a suspended Underdog side is not offered
+
+def test_lol_cli_ud_parse_skips_suspended_options():
+    import copy
+    from lol import lines
+    from lol.tests.conftest import fixture
+    body = fixture("underdog_lol_2026-10-17.json")
+    before = {r["id"]: r for r in lines.ud_parse(body)}
+    both = [k for k, r in before.items() if r["over_available"] and r["under_available"]]
+    assert both
+    b2 = copy.deepcopy(body)
+    ln = next(x for x in b2["over_under_lines"] if f"ud:{x.get('id')}" == both[0])
+    for o in ln["options"]:
+        if o.get("choice") == "lower":
+            o["status"] = "suspended"
+    after = {r["id"]: r for r in lines.ud_parse(b2)}
+    r = after[f"ud:{ln['id']}"]
+    assert r["over_available"] is True and r["under_available"] is False and r["mult_under"] is None
+    assert {k: v for k, v in after.items() if k != r["id"]} == {k: v for k, v in before.items() if k != r["id"]}
