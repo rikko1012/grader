@@ -1348,7 +1348,9 @@ def ops_checks(now=None):
         # as 943 MB/h "growth"); real growth after it still warns
         allh = [h for h in list(membudget.HISTORY) if h.get("anon") is not None]
         hist = allh[MEM_WARMUP_MIN:][-60:]
-        growth = round((hist[-1]["anon"] - hist[0]["anon"]) * 60 / max(len(hist) - 1, 1), 1) if len(hist) >= 10 else None
+        # audit-1215 #32: median of the first 5 vs the last 5 samples (one spike or trim at either end is not "growth")
+        med5 = lambda xs: sorted(h["anon"] for h in xs)[2]
+        growth = round((med5(hist[-5:]) - med5(hist[:5])) * 60 / (len(hist) - 5), 1) if len(hist) >= 10 else None
         anon_share = round(m["container_anon_mb"] / lim, 3) if lim and m.get("container_anon_mb") else None
         kills = (m.get("container_events") or {}).get("oom_kill")
         out["memory"] = _check("fail" if kills else "warn" if (anon_share or 0) > 0.8 or (growth or 0) > 150 else "ok",
@@ -1508,7 +1510,7 @@ def content_book_page():
         pk = r.get("picks") or {}
         if pk.get("picks"):
             res = (f"{pk['picks']} picks in {pk.get('matches')} matches: printed {pk['printed'] * 100:.1f}% average chance, "
-                   f"won {pk['observed'] * 100:.1f}% (a push counts as won), as of {r.get('as_of')}")
+                   f"won {pk['observed'] * 100:.1f}% (pushes counted separately, not in the rate), as of {r.get('as_of')}")
     except Exception:
         res = None
     return content_book.page(content_book.live_scripts(drafts, rows), datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
@@ -2373,6 +2375,9 @@ def board_stake(res, prop, scope, line, line_type="standard", book=None):
         exact = [r for r in rows if (r.get("book") or "underdog") == bk
                  and str(r.get("nick") or r.get("player") or "").lower() == nick.lower() and r.get("prop") == prop
                  and (r.get("scope") or "12") == scope and float(r.get("line") or -1) == float(line) and r.get("side") == v["side"]
+                 # audit-1215 #54: a row that names its market type (PrizePicks feed rows do) must be the card's own
+                 and (not (r.get("line_type") or r.get("odds_type"))
+                      or _lt_norm(r.get("line_type") or r.get("odds_type")) == _lt_norm(line_type))
                  and (st or slug) and same_match(r, slug, st, mid)]
         for r in exact:
             ru = units_all.model_units(r)       # ua-1: the board row's stake before the floor (the card floors its own)
@@ -4005,6 +4010,15 @@ def board_gradable(feeds, now_ts=None):
     return gradable
 
 
+def _shadow_row(r, g, v, row):
+    """audit-1215 #1 / #50: the stored row of a sr-bo3-2 shadow grade (grade_display.shadow_board_row: no side, chance,
+    letter or stake) plus the model version / match of the grade it hides (regrade order, started-match drop). No
+    player_id / nick: those make other_anchor / ud_id_map read a hidden shadow row (they skip rows without them)."""
+    out = grade_display.shadow_board_row(r, g, v, time.time(), row.get("graded_at"))
+    out.update({k: row.get(k) for k in ("graded_model", "match_start")})
+    return out
+
+
 def board_forever():
     """Grade every Underdog CS2 line in the background (gives way to members), so the Board tab is
     instant. Each graded line is also logged (test=2: not a member's pick) so it settles and the
@@ -4105,7 +4119,7 @@ def board_forever():
                             traceback.print_exc()
                     rf = comparison.record_for_scope(pb, r.get("scope"))   # the line's own maps - never Maps 1-2 for Map 1
                     fw = ((pb.get("overall") or {}).get("form_windows") or {}).get("3m") or {}
-                    BOARD[r["id"]] = {"at": time.time(), "graded_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                    row = {"at": time.time(), "graded_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
                                       "player_id": (pb.get("player") or {}).get("id"),     # BO3.gg id: Underdog -> player map
                                       "match_start": (res.get("next_match") or {}).get("start"),   # comparison audit
                                       # match headers + compact rows (UI 2026-10-09)
@@ -4152,6 +4166,10 @@ def board_forever():
                                       "graded_sides": {"under": r.get("under_available"), "over": r.get("over_available")},
                                       # display gd-1 (owner 2026-10-15): model grade / stake reason / availability, separate
                                       **grade_display.annotate(g, v)}
+                    # audit-1215 #1: a sr-bo3-2 shadow grade is never stored as a member row, not even while the steps
+                    # below run (a board build in that window published its side / chance / letter / stake); #50: it
+                    # carries its model / match so it is not regraded first as an "older model" after every restart
+                    BOARD[r["id"]] = (_shadow_row(r, g, v, row) if grade_display.bo3_shadow(g) else row)
                     res["verdict"] = v
                     try:                                  # the hub card's copy of the classic card's panels (display only,
                         import cs2_card_ctx               # memory only; never a grade input - cs2_card_ctx.py)
@@ -4164,7 +4182,7 @@ def board_forever():
                         if not grade_transient(g):            # an outage grade is no evidence of a changed forecast
                             comparison.snapshot(res, pnl, picklog.MODEL_VERSION)
                         if pnl:
-                            BOARD[r["id"]].update(support=(pnl["supports"] or [None])[0], concern=pnl["concern"])
+                            row.update(support=(pnl["supports"] or [None])[0], concern=pnl["concern"])
                     except Exception:
                         traceback.print_exc()
                     # the platform and the provider's market id travel with the logged forecast (one row per platform)
@@ -4221,7 +4239,7 @@ def board_forever():
                     if grade_display.bo3_shadow(g):
                         # sr-bo3-2: a BO3.gg-route projection is logged exactly as above but never shown - the stored row has
                         # no side, so the board, slips, compare table and content book skip the line (admin sees it as SHADOW)
-                        BOARD[r["id"]] = grade_display.shadow_board_row(r, g, v, time.time(), BOARD[r["id"]].get("graded_at"))
+                        BOARD[r["id"]] = _shadow_row(r, g, v, row)
                 except Exception:
                     traceback.print_exc()
                 if len(BOARD) % 10 == 0:
@@ -6850,7 +6868,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(*failure_body(e, u.path))
 
     def search(self, q):
-        if len(q) < 2:
+        if len(q) < 2 or len(q) > 64:                    # audit-1215 #63: no nick / name is longer (bounds the prefix scan)
             return self.send(200, {"results": []})
         ql = q.lower()
         # typing: a longer query can be answered from a shorter one's complete list (<8 hits)
@@ -7124,9 +7142,14 @@ class Handler(BaseHTTPRequestHandler):
         v = sb.verify_before_copy(rec, {book: {"feed": feed, "graded": graded}}, model=graded.get("version"))
         # one stored row per request id - or per slip per 30 s without one (the answer is still computed every time)
         key = "v:" + (idem or f"{rec['slip_id']}:{int(time.time() // 30)}")
+        if not v["ok"] and v.get("transient"):
+            # audit-1215 #5: only "can't be confirmed right now" (a feed / HLTV outage) - no 'verify_changed' event (that
+            # marks the slip changed for good); not copied now, verified again once the sources recover
+            v = dict(v, action="retry")
         try:
-            sb.record_event(rec["batch_id"], rec["slip_id"], "verify_ok" if v["ok"] else "verify_changed",
-                            key=key, detail={"changes": v["changes"][:10]})
+            if v["action"] != "retry":
+                sb.record_event(rec["batch_id"], rec["slip_id"], "verify_ok" if v["ok"] else "verify_changed",
+                                key=key, detail={"changes": v["changes"][:10]})
         except ValueError:
             pass
         out = dict(v, slip_id=rec["slip_id"], batch_id=rec["batch_id"], book=book,

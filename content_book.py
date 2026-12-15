@@ -62,7 +62,7 @@ GUIDE = [
         "Player card: Overview, History, Match and Markets tabs; the distribution chart (how likely each total is); nearby lines.",
         "Slips: add picks, see the chance all legs hit (pushes counted correctly), and a recheck that refuses a line that moved, "
         "was pulled or changed platform. Slip studio builds slips from graded picks with overlap rules; Slip history shows how they did.",
-        "Results: how the board's picks did - the average printed chance next to how often they actually won (a push counts as won).",
+        "Results: how the board's picks did - the average printed chance next to how often they actually won (pushes counted separately, not in the rate).",
         "Moneylines: series-winner prices from exchanges (market prices, not our prediction).",
         "Tools: Single prop (grade any line you type) and Slate (paste a whole slate).",
         "League of Legends: kills, assists and deaths lines with a projection, chance and grade per game scope; the card lists every "
