@@ -12,6 +12,7 @@ Audit 2026-11-28: _SEEN lived in the process only, so every restart wrote the sl
 in a 600-slip admin sample). The first write of a process now reads the signatures of the file's last TAIL_BYTES (bounded) into
 _SEEN. A non-CS2 leg also carries its settle ref (the same settle_key / ref a tracked receipt gets), so slip_audit can settle it
 from that sport's own results; lines written before this carry none and stay unsettled there."""
+import hashlib
 import json
 import os
 import threading
@@ -32,9 +33,28 @@ def signature(platform, entry_type, keys):
     return "|".join([str(platform), str(entry_type)] + sorted(str(k) for k in keys))
 
 
+# Do not key a receipt by row id alone. Offers can move in place and a
+# re-forecast can change the allocation without changing the line at all.
+# Observation timestamps, settlement lookups and member filters are excluded.
+EVIDENCE = ("projection", "p_push", "multiplier", "model_staked", "revision", "pkey", "price_basis")
+IDENTITY = ("sport", "event", "book", "row_id", "stat", "period", "line", "line_type", "start", "side",
+            "model", "p", "grade", "rank_p", "rank_p_c1", "awper_hs", *EVIDENCE)
+
+
+def _digest(value):
+    return hashlib.sha256(json.dumps(value, sort_keys=True, default=str, separators=(",", ":")).encode()).hexdigest()[:32]
+
+
 def _line_sig(rec):
-    return signature(rec.get("platform"), rec.get("entry_type"),
-                     (f"{l.get('book')}|{l.get('row_id')}|{l.get('side')}" for l in rec.get("legs") or []))
+    parts = sorted(_digest([leg.get(field) for field in IDENTITY]) for leg in rec.get("legs") or [])
+    return _digest([rec.get("platform"), rec.get("entry_type"), parts])
+
+
+def _remember(key):
+    _SEEN[key] = 1
+    _SEEN.move_to_end(key)
+    while len(_SEEN) > SEEN_MAX:
+        _SEEN.popitem(last=False)
 
 
 def _seed(path):
@@ -58,11 +78,8 @@ def _seed(path):
             rec = json.loads(ln)
         except ValueError:
             continue
-        if isinstance(rec, dict):
-            _SEEN[_line_sig(rec)] = 1
-            _SEEN.move_to_end(_line_sig(rec))
-    while len(_SEEN) > SEEN_MAX:
-        _SEEN.popitem(last=False)
+        if isinstance(rec, dict) and isinstance(rec.get("legs"), list) and all(isinstance(l, dict) for l in rec["legs"]):
+            _remember((key, _line_sig(rec)))
 
 
 def _safe(fn, l):
@@ -81,6 +98,7 @@ def _leg(l, slug=None, settle=None):
          "line_type": l.get("line_type"), "player": l.get("player"), "team": l.get("team"), "stat": l.get("stat"), "period": l.get("period"),
          "event": l.get("event"), "start": l.get("start"), "p": l.get("p"), "rank_p": round(l["rank_p"], 4) if isinstance(l.get("rank_p"), float) else l.get("rank_p"),
          "grade": l.get("grade"), "model": l.get("model_version")}
+    d.update((k, l[k]) for k in EVIDENCE if l.get(k) is not None)
     if l.get("awper_hs"):
         d["awper_hs"] = True
     if l.get("rank_p_c1") is not None:          # c1 shadow rank (slip_rank_c1, AUTOBUILD_RANK_C1_LOG=1 only): logged, never used to rank
@@ -98,34 +116,59 @@ def record(path, at, options, slips, slug_of=None, source="generate", settle_of=
     (or None). -> how many lines were written."""
     if not enabled() or not slips:
         return 0
-    lines = []
+    staged = {}
+    order = []
     with _LOCK:
         _seed(path)
-        for s in slips:
+        for position, s in enumerate(slips, 1):
             legs = s.get("legs") or []
-            sig = signature(s.get("platform"), s.get("entry_type"), (l.get("key") for l in legs))
-            if sig in _SEEN:
-                _SEEN.move_to_end(sig)
-                continue
-            _SEEN[sig] = 1
-            if len(_SEEN) > SEEN_MAX:
-                _SEEN.popitem(last=False)
             rec = {"v": VERSION, "at": at, "source": source, "platform": s.get("platform"), "entry_type": s.get("entry_type"), "n": len(legs),
                    "same_match": bool(s.get("same_match")), "all_hit": round(s["all_hit"], 4) if isinstance(s.get("all_hit"), float) else s.get("all_hit"),
-                   "options": options,
-                   "legs": [_leg(l, slug_of(l) if slug_of and l.get("sport") == "cs2" else None,
-                                 _safe(settle_of, l) if settle_of and l.get("sport") != "cs2" else None) for l in legs]}
-            lines.append(json.dumps(rec, default=str, separators=(",", ":")))
-        if not lines:
+                   "options": options, "legs": [_leg(l) for l in legs]}
+            sig = _line_sig(rec)
+            order.append(sig)
+            key = (str(path), sig)
+            if key in _SEEN:
+                _SEEN.move_to_end(key)
+                continue
+            if key in staged:
+                continue
+            for d, leg in zip(rec["legs"], legs):
+                if d["sport"] == "cs2" and slug_of:
+                    slug = _safe(slug_of, leg)
+                    if slug:
+                        d["match_slug"] = slug
+                elif d["sport"] != "cs2" and settle_of:
+                    settle = _safe(settle_of, leg)
+                    if settle:
+                        d["settle"] = settle
+            rec.update(decision_id=sig, position=position)
+            staged[key] = rec
+        if not staged:
             return 0
+        # A cohort of newly logged receipts can contain gaps if another batch
+        # already generated some of those entries. Never count these as wagers.
+        batch = _digest([at, source, order])
+        lines = [json.dumps(dict(r, batch=batch, batch_size=len(order)), default=str, separators=(",", ":"))
+                 for r in staged.values()]
+        data = ("\n".join(lines) + "\n").encode("utf-8")
         try:
-            if os.path.exists(path) and os.path.getsize(path) >= MAX_BYTES:
-                if not _FULL[0]:
-                    _FULL[0] = True
-                    print(f"autobuild_log: {path} reached {MAX_BYTES} bytes - no further lines are written", flush=True)
-                return 0
-            with open(path, "a", encoding="utf-8") as f:
-                f.write("\n".join(lines) + "\n")
+            with open(path, "a+b") as f:
+                f.seek(0, os.SEEK_END)
+                size = f.tell()
+                if size:
+                    f.seek(-1, os.SEEK_END)
+                    if f.read(1) != b"\n":
+                        data = b"\n" + data  # recover after an interrupted final record
+                if size + len(data) > MAX_BYTES:
+                    if not _FULL[0]:
+                        _FULL[0] = True
+                        print(f"autobuild_log: {path} reached the {MAX_BYTES}-byte write limit", flush=True)
+                    return 0
+                f.seek(0, os.SEEK_END)
+                f.write(data)
         except OSError:
             return 0
-    return len(lines)
+        for key in staged:
+            _remember(key)
+    return len(staged)
