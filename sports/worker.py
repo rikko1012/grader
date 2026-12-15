@@ -819,20 +819,41 @@ def _events_with_offers(con, league, event_ids):
     return out
 
 
-def _current_offer_revisions(con, idents):
+def _current_offer_revisions(con, idents, *, moved_from=None):
     """{(source, source_key): (record_id, event_id)} - each identity's CURRENT revision (store.CURRENT_SQL, the highest
     non-late revision) over hot + archive (records_meta_all: metadata only, no archive file is decoded).
 
     audit 2026-11-28 (sportsettle #1): store.offers(event_id=X) filters to event X BEFORE taking MAX(revision), so an
     identity whose newest revision moved to another game (reschedule, resolver correction, re-linked PP / UD id) still
     settled its old revision under X. The caller settles an offer under X only when this current revision is the one
-    it read AND still names X."""
+    it read AND still names X.
+
+    For the movement check only, first rule out keys with no non-late row
+    naming another game. Such a key cannot be a move. The outer MAX still
+    includes ALL games and NULLs for every possible move. A return to X or
+    a subsequent unlink must beat the older change. Both parts read one
+    SQLite snapshot per batch, keyed by source as well as offer id.
+    """
+    from itertools import groupby
+
     out = {}
-    for source, key in sorted(set(idents)):
-        row = con.execute(f"SELECT record_id, event_id, MAX(revision) FROM records_meta_all WHERE kind = 'offer' AND "
-                          f"source = ? AND source_key = ? AND {store.CURRENT_SQL}", (source, key)).fetchone()
-        if row is not None and row[0] is not None:
-            out[(source, key)] = (row[0], row[1])
+    where = f"kind='offer' AND source=? AND {store.CURRENT_SQL}"
+    for source, pairs in groupby(sorted(set(idents)), key=lambda pair: pair[0]):
+        keys = [key for _, key in pairs]
+        for offset in range(0, len(keys), 256):
+            part = keys[offset:offset + 256]
+            prefix, lookup = "", ",".join("?" * len(part))
+            args = [source, *part]
+            if moved_from is not None:
+                prefix = (f"WITH possible AS (SELECT source_key FROM records_meta_all WHERE {where} "
+                          f"AND source_key IN ({lookup}) AND event_id<>?) ")
+                lookup = "SELECT source_key FROM possible"
+                args.extend([moved_from, source])
+            query = (prefix + f"SELECT source_key,record_id,event_id,MAX(revision) FROM records_meta_all "
+                     f"WHERE {where} AND source_key IN ({lookup}) GROUP BY source_key")
+            for key, rid, event_id, _ in con.execute(query, args):
+                if rid is not None:
+                    out[(source, key)] = (rid, event_id)
     return out
 
 
@@ -856,7 +877,7 @@ def _moved_offers(con, e, cand, out, raise_errors=False):
     t1 = time.time()
     moved = set()
     try:
-        cur = _current_offer_revisions(con, [o.identity() for _, o in cand])
+        cur = _current_offer_revisions(con, [o.identity() for _, o in cand], moved_from=e.event_id)
         for rid, o in cand:
             c = cur.get(o.identity())
             if c is not None and c[0] != rid and c[1] is not None and c[1] != e.event_id:
