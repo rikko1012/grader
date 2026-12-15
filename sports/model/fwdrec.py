@@ -359,8 +359,29 @@ def _forecast_content(row):
     Any different model, probability, price, evidence or hold remains distinct.
     """
     ignored = {"issued", "known", "input_cutoff", "forecast_at", "baseline_at",
-               "baseline_forecast_id", "first_observation", "rivals", "line_feedback", "line_feedback_error"}
+               "baseline_forecast_id", "first_observation", "rivals", "line_feedback", "line_feedback_error",
+               "count_continuity", "count_continuity_error"}
     return "v2:" + _sha({k:v for k,v in row.items() if k not in ignored})[:32]
+
+
+def _count_diagnostic(row, counters):
+    """First-receipt research only. Sealed with the quote, outside the refresh key."""
+    if (row.get("environment") != "production"
+            or os.environ.get("SPORTS_COUNT_CONTINUITY", "1").strip().lower() not in _ON):
+        return row
+    try:
+        from forecast_feedback import opportunity
+        if not opportunity.on(row["sport"]):
+            return row
+        from . import count_continuity
+        annotation = count_continuity.predict(row)
+        if annotation is None:
+            return row
+        json.dumps(annotation, allow_nan=False)
+        return dict(row, count_continuity=annotation)
+    except Exception as exc:  # the primary recorder keeps working and exposes a bounded failure count
+        counters["count_continuity_errors"] = counters.get("count_continuity_errors", 0) + 1
+        return dict(row, count_continuity_error=type(exc).__name__[:45])
 
 
 def _same_receipt(con, prefix, last, content):
@@ -592,6 +613,8 @@ class Recorder:
             if last is None and self._line_fit:
                 worker, model = self._line_fit
                 row = worker.annotate(model, row)
+            if last is None and P in ("nmr1", "rvs2"):
+                row = _count_diagnostic(row, self.c)
             rows.append((rid, row, detail, content))
         if not rows:
             return 0
