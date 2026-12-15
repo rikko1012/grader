@@ -231,7 +231,7 @@ def band_text(rec, sport, line_type="standard"):
     if rec.get("matched"):
         games = rec["matches"]
         return (f"{rec['label']} {rec['side'].title()} · {rec['band']} · "
-                f"{rec['observed'] * 100:.1f}% hit rate with equal weight per game "
+                f"won {rec['observed'] * 100:.1f}% with equal weight per game "
                 f"({rec['n']} settled across {games} {'games' if games != 1 else 'game'})")
     if rec.get("sport_band"):
         return f"{SPORT_LABEL.get(sport, sport)} picks stated {rec['band']}: won {rec['observed'] * 100:.1f}% of {rec['n']} settled"

@@ -84,6 +84,22 @@ def alerts(rows, uptime_s=0):
     return out
 
 
+def receipt_alerts(row):
+    """Owner diagnostics only. Warn before new offers start being skipped."""
+    status = row.get("status")
+    lost = int(row.get("capture", {}).get("archive_required", 0))
+    if status in ("storage_corrupt", "archive_required") or lost:
+        return [{"level": "page", "code": "new_sports_receipt_storage",
+                 "detail": {"status": status, "skipped": lost, "observed": row.get("now")}}]
+    out = []
+    for name, stop in row.get("store_write_stop_mb", {}).items():
+        used = row.get("store_live_mb", {}).get(name)
+        if stop > 0 and used is not None and used >= .8 * stop:
+            out.append({"level": "warn", "code": "new_sports_receipt_headroom",
+                        "detail": {"store": name, "used_mb": used, "stop_mb": stop}})
+    return out
+
+
 def shadow_status(root):
     """Read just the last complete bounded run summary. No row data or errors."""
     try:
@@ -108,6 +124,10 @@ def shadow_status(root):
             out.update(metrics({k: row.get(k) for k in ("elapsed_s", "rss_peak_mb", "forecasts_attempted")}))
             for k in ("capture", "settle", "phase_s", "store_live_mb", "warm_s"):
                 out[k] = metrics(row.get(k))
+            for k in ("store_caps_mb", "store_write_stop_mb"):
+                if k in row:
+                    out[k] = {name: n for name, n in metrics(row[k]).items()
+                              if name in ("forecasts", "settlements", "ledger")}
             for k in ("queue_overdue", "queue_due_taken", "queue_rows", "settlements_attempted"):
                 if type(row.get(k)) is int and row[k] >= 0:
                     out[k] = row[k]

@@ -286,6 +286,33 @@ def deal_round_robin(queues, order, limit):
     return picked
 
 
+# Dec 15. A store could fill before the first settled event aged into its
+# archive window. Use only existing spare space. Do not relax retention,
+# archive verification, or the 90% write stop. Keep starting rotation at the
+# old level, including when the active ceiling has grown.
+HOT_CAPS_MB = {"forecasts": 6144.0, "settlements": 1024.0, "ledger": 512.0}
+
+
+def _run_limits(root, env, explicit):
+    import shutil
+
+    caps = {**STORE_CAPS_MB, **(explicit or {})}
+    if explicit is not None or str(env.get("NS_RECEIPT_HEADROOM_1215", "1")).strip().lower() in {
+            "0", "off", "no", "false"}:
+        return caps
+    try:
+        usage = shutil.disk_usage(root)
+    except OSError:
+        return caps
+    # Reserve whichever is greater: 20% of the file system, or 8 GB.
+    # Budget the ENTIRE extended allowance conservatively on every run.
+    # A shrinking or unknown volume automatically loses the extension.
+    if (0 < usage.free <= usage.total
+            and usage.free - max(8_000_000_000, usage.total * 0.2) >= sum(HOT_CAPS_MB.values()) * 1e6):
+        return HOT_CAPS_MB.copy()
+    return caps
+
+
 # ---------------------------------------------------------------- the run
 
 def run(root, *, now=None, env=None, max_offers=MAX_OFFERS, max_settle=MAX_SETTLE, budget_s=BUDGET_S,
@@ -297,7 +324,7 @@ def run(root, *, now=None, env=None, max_offers=MAX_OFFERS, max_settle=MAX_SETTL
     from . import discover, forecast, identity, settle, shadow_population
     from .catalog import NEW_SPORTS
     root = Path(root)
-    caps = {**STORE_CAPS_MB, **(store_caps_mb or {})}
+    caps = _run_limits(root, env, store_caps_mb)
     t0 = clock()
     supplied = now is not None
     at = identity.instant(now) if supplied else datetime.now(timezone.utc)
@@ -313,7 +340,9 @@ def run(root, *, now=None, env=None, max_offers=MAX_OFFERS, max_settle=MAX_SETTL
               "forecast_version": forecast.VERSION, "artifact_sha256": forecast.ARTIFACT_SHA256,
               "settle_version": settle.VERSION, "limits": {"max_offers": max_offers, "max_settle": max_settle,
                                                            "budget_s": budget_s, "max_rss_mb": max_rss_mb,
-                                                           "store_caps_mb": caps}}
+                                                           "store_caps_mb": caps},
+              "store_caps_mb": caps,
+              "store_write_stop_mb": {k: round(v * ARCHIVE_AT, 3) for k, v in caps.items()}}
     paths = {"forecasts": root / forecast.DB_NAME, "settlements": root / settle.DB_NAME, "ledger": root / LEDGER}
     fpath, spath, lpath = paths["forecasts"], paths["settlements"], paths["ledger"]
     archive = []
@@ -818,7 +847,7 @@ def run(root, *, now=None, env=None, max_offers=MAX_OFFERS, max_settle=MAX_SETTL
         if out["recover"]["missing"]:
             raise StorageCorrupt("archive: " + ",".join(out["recover"]["missing"])[:200])
         for store in ("forecasts", "settlements", "ledger"):
-            if not paths[store].exists() or _live_mb(paths[store]) < caps[store] * ROTATE_AT:
+            if not paths[store].exists() or _live_mb(paths[store]) < min(caps[store], STORE_CAPS_MB[store]) * ROTATE_AT:
                 continue
             halt = guard(ARCHIVE_SHARE)
             if halt:

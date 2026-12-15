@@ -835,7 +835,7 @@ def ops_with_alerts():
     o = ops()
     from .config import DATA_DIR
     from .new_sports.capture_health import status as capture_status, alerts as capture_alerts
-    from .new_sports.capture_health import shadow_status
+    from .new_sports.capture_health import receipt_alerts, shadow_status
     o["new_sports_shadow"] = shadow_status(DATA_DIR / "new_sports")
     try:
         from .new_sports.side_record import read as side_counts
@@ -850,6 +850,7 @@ def ops_with_alerts():
         from .new_sports.automatic import status as new_sports_status
         o["new_sports_history"] = new_sports_status(DATA_DIR / "new_sports", recent_only=True)
     o["alerts"] = alerts(o) + capture_alerts(o["new_sports_capture"], (o.get("service") or {}).get("uptime_s", 0))
+    o["alerts"].extend(receipt_alerts(o["new_sports_shadow"]))
     return o
 
 
