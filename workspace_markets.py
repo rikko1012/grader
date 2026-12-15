@@ -171,7 +171,9 @@ def groups(srv, sport, now):
     if recs is None:
         return None
     if sport in ("nba", "nfl"):
+        from workspace_live_prices import freshen
         quotes, props = wb.book_quotes(s)
+        quotes = freshen(srv, sport, s, quotes, now)
         for (plat, e, pkey, st, scope, line), b, x in quotes:
             g = out.get((e, pkey, st, wb._per(scope), line))
             if g is None:
@@ -187,8 +189,11 @@ def groups(srv, sport, now):
                 q["exchange"] = True
                 g["quotes"].append(q)
                 continue
-            g["quotes"].append(_quote(plat, _num(b.get("over")), _num(b.get("under")), wb._ts(b.get("seen_at")), "sports service · " + _label(plat),
-                                      variant=b.get("variant")))
+            q = _quote(plat, _num(b.get("over")), _num(b.get("under")), wb._ts(b.get("seen_at")),
+                       "sports service · " + _label(plat), variant=b.get("variant"))
+            if b.get("recent_read"):
+                q.update(recent_read=True, new_price=b["new_price"])
+            g["quotes"].append(q)
     subj = None
     for pid in direct_pickem():
         if not bp.enabled(pid) or bp.providers()[pid].get("price_comparable") is False or bp.providers()[pid].get("board_only"):
@@ -401,6 +406,10 @@ def sheet(srv, sport, now):
     excluded_lines, possible = {}, {"ev": False, "arb": False}
     here = {}
     lag = {"two_family_lines": 0, "both_under_limit": 0, "same_rules_lines": 0, "same_rules_under_limit": 0, "limit_s": mt.ARB_MAX_AGE_S}
+    if sport in ("nba", "nfl"):
+        updated = sum(bool(q.get("recent_read")) for g in gs.values() for q in g["quotes"])
+        if updated:
+            lag["independent_price_reads"] = updated
     pair_ages, priced_by = [], {}
     leg_quotes, leg_lines = 0, 0        # #/arb coverage (2026-11-30): prices from arb_books only, and the lines they are on
 
@@ -487,7 +496,12 @@ def sheet(srv, sport, now):
                 price = q[side]
                 if not price:
                     continue
-                rel = None if _own_withheld(g, q["book"]) else _released_p(g, sport, side)
+                # A changed price is comparable immediately but cannot inherit the old
+                # model read before the full board re-evaluates the book's own holds.
+                if q.get("new_price"):
+                    rel = None
+                else:
+                    rel = None if _own_withheld(g, q["book"]) else _released_p(g, sport, side)
                 if rel:
                     possible["ev"] = True
                     p, pp, mv = rel
@@ -695,7 +709,8 @@ def shared(srv):
         doc = build(srv)
         _log(doc)
         return 200, json.dumps(doc, default=str, separators=(",", ":")).encode()
-    return srv.shared(("ws_market_sheet",), compute, ttl=TTL)
+    from workspace_live_prices import suffix
+    return srv.shared(("ws_market_sheet",) + suffix(srv, time.time()), compute, ttl=TTL)
 
 
 MEMBER_HIDDEN = ("flagged", "excluded", "excluded_lines", "lag")

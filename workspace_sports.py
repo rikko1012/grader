@@ -113,7 +113,7 @@ _BREAK = {"until": 0.0}
 # sport on sign-in. Only bounded, known keys are allowed into this map.
 _BOARD_BREAK = {
     **{("/api/sports/board", league, part): {"until": 0.0}
-       for league in LEAGUES for part in ("primary", "more", "view", "inventory")},
+       for league in LEAGUES for part in ("primary", "more", "view", "inventory", "prices")},
     **{("/api/sports/expansion/board", sport, part): {"until": 0.0}
        for sport in ("soccer", "tennis") for part in ("", "research")},
     **{("/api/sports/newsports/board", sport, ""): {"until": 0.0}

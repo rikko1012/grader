@@ -230,7 +230,9 @@ def _legs(srv):
     """Every open standard pick'em leg the boards hold -> (token, [leg]). leg = dict with the record's display fields, its
     quotes (NBA / NFL) and the printed chances. Memoised per board generation (the token = each board body's identity) and
     re-cut at most every TTL s, so a start time passing drops its legs."""
+    import workspace_live_prices as live
     boards, token = [], []
+    now = time.time()
     for sport in MARKET_SPORTS + MODEL_SPORTS:
         try:
             recs, s = wb.records(srv, sport)
@@ -238,7 +240,12 @@ def _legs(srv):
             recs, s = None, None
         token.append((sport, None if recs is None else id(s["body"])))
         if recs is not None:
-            boards.append((sport, recs, s))
+            groups = live.active(srv, sport, now) if sport in MARKET_SPORTS else {}
+            if groups:
+                # Same board generation can now have a different price revision.
+                # A withdrawal invalidates the paired fair-chance cache too.
+                token.append((sport, live.revision(groups)))
+            boards.append((sport, recs, s, groups))
     token = tuple(token)
     now = time.time()
     with _LOCK:
@@ -247,13 +254,13 @@ def _legs(srv):
             return token, hit[2]
     legs = []
     i = 0
-    for sport, recs, s in boards:
+    for sport, recs, s, groups in boards:
         books = {}
         if sport in MARKET_SPORTS:
+            prices = live.attached(srv, sport, s, groups, now)
             for (p, rid), x in (s.get("index") or {}).items():
                 if p in APPS:
-                    same, other = x.get("books") or ([], [])
-                    books[(p, rid)] = (list(same) + list(other), x.get("st"), x.get("scope"))
+                    books[(p, rid)] = (live.rows_for(prices, x), x.get("st"), x.get("scope"))
         for r in recs:
             i += 1
             _yield(i)
@@ -541,4 +548,5 @@ def shared(srv, q, allowed):
         except Exception:                              # noqa: BLE001 - the record never breaks the board
             pass
         return 200, json.dumps(doc, default=str, separators=(",", ":")).encode()
-    return srv.shared(("ws_pickem_ev", p, seen), compute, ttl=TTL)
+    from workspace_live_prices import suffix
+    return srv.shared(("ws_pickem_ev", p, seen) + suffix(srv, time.time()), compute, ttl=TTL)

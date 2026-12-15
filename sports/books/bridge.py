@@ -17,6 +17,7 @@ with player_id None (never graded, shown as unresolved).
 from __future__ import annotations
 
 import hashlib
+import logging
 
 from .. import names, store
 from ..adapters import Batch
@@ -141,12 +142,30 @@ def sink(con, resolver_for):
             f"{lg['key']}:espn:{event_key.split(':', 1)[1]}" if event_key and event_key.startswith("espn:") else None)
         r = store_game(con, lg["key"], plats, eid, batch, observed_at, complete,
                        prefix=None if provider in DIRECT else f"{provider}:")
+        if provider in DIRECT:
+            try:
+                from . import live_prices
+                # Late/invalid rows did not become canonical heads. They cannot
+                # supply an authoritative current group, even on a full pull.
+                accepted = r["inserted"] + r["revision"] + r["duplicate"]
+                whole = complete is True and not batch.quarantine and accepted == len(batch.records)
+                live_prices.publish(lg["key"], provider, eid, observed_at, whole, offers, batch.records)
+            except Exception as exc:  # noqa: BLE001 - optional publication cannot affect accounting or collection
+                logging.getLogger(__name__).warning("Price handoff failed for %s (%s)", provider, type(exc).__name__)
         t = totals.setdefault(provider, {"offers": 0, "inserted": 0, "revision": 0, "duplicate": 0, "removed": 0,
                                          "unresolved_player": 0})
         t["offers"] += len(batch.records)
         t["unresolved_player"] += sum(1 for x in batch.records if x.player_id is None)
         for k in ("inserted", "revision", "duplicate", "removed"):
             t[k] += r[k]
+
+    def partial(provider, lg, event_key, observed_at):
+        from . import live_prices
+
+        if event_key and event_key.startswith("espn:"):
+            live_prices.publish(lg["key"], provider, f"{lg['key']}:{event_key}", observed_at)
+
+    put.partial = partial
     put.totals = totals
     # preflight (books.worker._prepare): the resolver is built before the league's first provider read, so a failing
     # build (ESPN down) sends no book request instead of failing in put() after one (arbfresh-1130 review)

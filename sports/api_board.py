@@ -5,7 +5,7 @@ serves them from a bounded in-memory cache.
 
   GET /api/sports/manifest?league=nba          build time, versions, per-source freshness, counts
   GET /api/sports/slate?league=nba             games, injuries, coverage
-  GET /api/sports/board?league=nba[&part=more|view] prop board (primary stats; more = secondary; view = bv-1 hit rates)
+  GET /api/sports/board?league=nba[&part=more|view|prices] prop board or direct-book price snapshot
   GET /api/sports/forecast?league=nba&id=fc-.. one forecast record view (the same copy every surface renders)
   GET /api/sports/player?league=nba&id=nba:player:espn:123   Player Workspace
   GET /api/sports/history?league=nba&id=nba:player:espn:123  per-game history with typed record ids
@@ -157,6 +157,11 @@ def board(req):
     if not lg:
         return 400, {"error": "league must be nba or nfl"}
     part = req.query.get("part") or "primary"
+    if part == "prices":
+        from .books import live_prices
+        if not live_prices.enabled():
+            return 503, {"error": "snapshot_not_ready"}
+        return _serve(_root() / lg / live_prices.FILE)
     if part == "inventory":
         from . import listed, pp_slate
         root = pp_slate.location().parent
@@ -169,7 +174,7 @@ def board(req):
             return original
     files = {"primary": "board.json", "more": "board_more.json", "view": "board_view.json"}
     if part not in files:
-        return 400, {"error": "part must be primary, more or view"}
+        return 400, {"error": "part must be primary, more, view or prices"}
     return _serve(_root() / lg / files[part])
 
 

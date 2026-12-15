@@ -614,6 +614,13 @@ def _direct_reads(db, group, leagues, now, sink, fixed, lease, prepared=None):
             info["removed"] += removed
             if not complete:
                 failed[name] = res                              # a failure is noted once, by the caller
+                if res.offers:
+                    try:
+                        partial = getattr(sink, "partial", None)
+                        if partial:
+                            partial(name, lg, event_key, iso(seen))
+                    except Exception as exc:                    # noqa: BLE001 - advisory price invalidation only
+                        info["price_notice_error"] = type(exc).__name__
                 if budget is not None:
                     budget.spent(name, key, fetch_s=t1 - t0, write_s=budget.clock() - t1, reads=1)
                     if getattr(res, "hung", False):
