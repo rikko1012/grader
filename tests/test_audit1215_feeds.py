@@ -68,3 +68,32 @@ def test_sleeper_lookup_unreadable_answer_is_not_a_refusal(tmp_path, sleeper):
         return 200, json.dumps(body).encode(), None
     st = bp.poll_sleeper(tmp_path, now=1000.0, fetch=fake, sleep=lambda s: None)
     assert st["failures"] == 0 and st["backoff_until"] == 0.0 and st["lookups"] == 2
+
+
+# ------------------------------------------------------------- #37 Retry-After in HTTP-date form (Underdog, Dota PP, direct books)
+
+def _later(s):
+    import email.utils
+    return email.utils.formatdate(time.time() + s, usegmt=True)
+
+
+def _http_error(header):
+    from types import SimpleNamespace
+    return SimpleNamespace(response=SimpleNamespace(headers={"Retry-After": header}))
+
+
+def test_direct_books_read_the_http_date_retry_after():
+    assert bp._retry_after(_later(600)) == pytest.approx(600, abs=5)
+    assert bp._retry_after("120") == 120.0
+    assert bp._retry_after(None) is None and bp._retry_after("soon") is None
+
+
+@pytest.mark.parametrize("mod", ["underdog", "dota_pp_direct"])
+def test_ud_and_dota_pp_read_the_http_date_retry_after_bounded(mod):
+    import importlib
+    m = importlib.import_module(mod)
+    assert m._retry_after(_http_error(_later(240))) == pytest.approx(240, abs=5)
+    assert m._retry_after(_http_error(_later(10 ** 6))) == m.RETRY_AFTER_MAX               # same bound as the seconds form
+    assert m._retry_after(_http_error("60")) == 60.0
+    assert m._retry_after(_http_error("soon")) == 0.0 and m._retry_after(_http_error(None)) == 0.0
+    assert m._retry_after(_http_error("Thu, 01 Jan 1970 00:05:00 GMT")) == 0.0             # a past date: no wait
