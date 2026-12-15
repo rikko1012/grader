@@ -733,7 +733,25 @@ def run(root, *, now=None, env=None, max_offers=MAX_OFFERS, max_settle=MAX_SETTL
                     return decided
 
                 sweep_archived(led, settle_one)            # first: its reserved share is honoured whatever is due
-                for qkey, rowid, start, attempts in due:
+                def work():
+                    yield from due
+                    spare = min(160, max_settle - len(due))
+                    if (spare <= 0 or stop or archive or
+                            env.get("SCOUT_VERIFIED_FINALS", "0" if supplied else "1") != "1" or
+                            budget_s - (clock() - t0) < 1.5 or guard(1.0)):
+                        return
+                    try:
+                        from .early_finals import additional
+                        extra, stats = additional(root, led, con, clock_name, at, SETTLE_AFTER_S,
+                                                  event_reader, spare)
+                        report["early_finals"] = stats
+                    except Exception as exc:
+                        # Optional look-ahead cannot block the due queue or any recheck.
+                        report["early_finals"] = {"error": type(exc).__name__}
+                        return
+                    yield from extra
+
+                for qkey, rowid, start, attempts in work():
                     halt = guard(1.0)
                     if halt:
                         stl[f"not_attempted_{halt}"] += 1
@@ -859,6 +877,14 @@ def run(root, *, now=None, env=None, max_offers=MAX_OFFERS, max_settle=MAX_SETTL
             after_traces(root, "new", now=at_iso if supplied else None)
         except Exception:
             pass
+    if (not stop and report["status"] != "storage_corrupt" and
+            env.get("SCOUT_RESULT_INVENTORY", "0" if supplied else "1") == "1" and
+            budget_s + SUMMARY_SLACK_S - (clock() - t0) >= 5):
+        try:
+            from .early_finals import inventory
+            report["receipt_inventory"] = inventory(spath)
+        except Exception as exc:
+            report["receipt_inventory"] = {"state": "unavailable", "error": type(exc).__name__}
     # The run's report is durable first: a kill or a failure while the coverage table is written cannot lose it.
     _append_report(root, report)
     forecast._POP_CACHE.clear()                         # the table needs no population: free it before reading the stores

@@ -108,6 +108,23 @@ def shadow_status(root):
             out.update(metrics({k: row.get(k) for k in ("elapsed_s", "rss_peak_mb", "forecasts_attempted")}))
             for k in ("capture", "settle", "phase_s", "store_live_mb", "warm_s"):
                 out[k] = metrics(row.get(k))
+            for k in ("queue_overdue", "queue_due_taken", "queue_rows", "settlements_attempted"):
+                if type(row.get(k)) is int and row[k] >= 0:
+                    out[k] = row[k]
+            if isinstance(row.get("early_finals"), dict):
+                out["early_finals"] = {k:v for k,v in metrics(row["early_finals"]).items()
+                                       if k in ("inspected","eligible","invalid","ms")}
+                out["early_finals"]["failed"] = bool(row["early_finals"].get("error"))
+            inv = row.get("receipt_inventory")
+            if isinstance(inv, dict):
+                from .early_finals import SOURCES, FIELDS
+                state = inv.get("state")
+                if state in ("complete","missing","event_budget","segment_budget","unavailable"):
+                    out["receipt_inventory"] = {"state":state}
+                    data = inv.get("sports")
+                    if state == "complete" and isinstance(data,dict) and set(data)==set(SOURCES):
+                        out["receipt_inventory"]["sports"] = {
+                            s:{k:v for k,v in metrics(data[s]).items() if k in FIELDS} for s in SOURCES}
             if "feedback" in row:
                 out["feedback"] = {k:v for k,v in metrics(row["feedback"]).items()
                                    if k in ("learned", "predicted", "invalid", "cache_bytes")}

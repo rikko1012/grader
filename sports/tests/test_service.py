@@ -266,6 +266,26 @@ def test_service_post_body_cap_and_admin_ops(svc, monkeypatch):
     assert _get(svc, "/api/sports/admin/ops", _auth("admin"))[0] == 200
 
 
+def test_admin_error_evidence_only_fixed_route_no_identifiers(svc, monkeypatch):
+    monkeypatch.setattr(service, "_RECENT_5XX", [])
+    route = "/api/sports/checked-failure"
+    monkeypatch.setitem(web.ROUTES, route, ("sports.web:checked_failure", web.MEMBER, ("GET",)))
+    monkeypatch.setitem(web._HANDLERS, "sports.web:checked_failure",
+                        lambda _: (503, {"error":"workload_store_busy_or_unavailable", "other":"private-content"}))
+    for i in range(34):
+        assert _get(svc, route+"?sport=privatesport&user=private-"+str(i), _auth())[0] == 503
+    assert _get(svc, "/api/sports/admin/ops", _auth())[0] == 403
+    code, ops, _ = _get(svc, "/api/sports/admin/ops", _auth("admin"))
+    assert code == 200
+    failures = ops["recent_failures"]
+    assert len(failures) == 32 and "private" not in json.dumps(failures)
+    assert all(f["path"] == route and f["status"] == 503 and
+               f["reason"] == "workload_store_busy_or_unavailable" and f["at"] > 0 for f in failures)
+    for value in ("private", ["oops"], None):
+        err = service._failure_summary("/user/private?private", 500, {"error":value})
+        assert err["reason"] == err["path"] == "other"
+
+
 def test_service_sheds_load_fast_when_every_slot_is_busy(monkeypatch):
     monkeypatch.setattr(service, "_STATE", {"draining": False})
     monkeypatch.setattr(service, "QUEUE_S", 0.05)

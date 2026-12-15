@@ -6239,6 +6239,13 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == "/admin/unresolved.json" and self.authed(q.get("token")):
                 # audit 2026-11-28: open picks past picklog.UNRESOLVED_AFTER_D (bounded page, read-only)
                 num = lambda k: int(q[k]) if (q.get(k) or "").isdigit() else None
+                if q.get("view") == "lag":
+                    from forecast_feedback import lag_summary
+                    try:
+                        report = lag_summary.read(Path(picklog.DB))
+                    except Exception:
+                        return self.send(503, {"state": "unavailable"})
+                    return self.send(200, report)
                 return self.send(200, picklog.unresolved_page(after_id=num("after") or 0, limit=num("limit")))
             if u.path == "/admin/ev_log.json" and self.authed(q.get("token")):
                 # owner 2026-11-12: the record of what Best prices / Price check / the both-sides list showed (workspace_ev_log).

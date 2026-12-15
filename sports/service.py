@@ -62,6 +62,32 @@ MAX_MB = _int("SPORTS_SERVICE_MAX_MB", "400" if _plan.standard() else "160")
 STATS = {"requests": 0, "errors_5xx": 0, "rejected_busy": 0, "unauthorized": 0, "forbidden_origin": 0,
          "health_bypass": 0, "inflight": 0, "peak_inflight": 0, "ms_total": 0.0, "started": time.time()}
 _SLOCK = threading.Lock()
+# A count alone cannot distinguish a comparison-reader lock from a failed board.
+# Keep only fixed routes, status, allowlisted reason and time. No request details.
+_RECENT_5XX = []
+_FAILURE_CODES = frozenset(("workload_store_busy_or_unavailable", "board_unavailable",
+                            "coverage_summary_unavailable", "model_snapshot_not_ready",
+                            "sports_auth_not_configured", "sports_unavailable",
+                            "gradecore_export_not_built", "export_exceeds_download_budget"))
+
+
+def _failure_summary(path, code, body):
+    route = path.partition("?")[0]
+    if route not in web.ROUTES and route not in ("/api/sports/health", "/api/sports/admin/ops"):
+        route = "other"
+    if isinstance(body, (bytes, bytearray)) and len(body) <= 1024:
+        # dispatch returns serialized JSON. Fall back on the route category
+        # for binary responses and malformed JSON without storing either.
+        try:
+            body = json.loads(body)
+        except (ValueError, TypeError, RecursionError):
+            body = None
+    error = body.get("error") if isinstance(body, dict) else None
+    reason = error if isinstance(error, str) and error in _FAILURE_CODES else "other"
+    return {"path": route, "status": int(code), "reason": reason, "at": int(time.time())}
+
+
+
 _STATE = {"draining": False}
 _PATHS = {}                                             # thread id -> path being served (named in the exit record)
 TRIM_FRAC = 0.8                                         # malloc_trim when RSS passes this share of MAX_MB (<= 1/min)
@@ -779,9 +805,11 @@ def ops():
     from . import kalshi_pace
     with _SLOCK:
         s = dict(STATS)
+        recent_failures = list(_RECENT_5XX)
     s["avg_ms"] = round(s.pop("ms_total") / max(1, s["requests"]), 1)
     s["uptime_s"] = round(time.time() - s.pop("started"))
-    return {"version": VERSION, "service": s, "threads_max": THREADS, "rss_mb": round(rss_mb() or 0, 1),
+    return {"version": VERSION, "service": s, "recent_failures": recent_failures,
+            "threads_max": THREADS, "rss_mb": round(rss_mb() or 0, 1),
             "rss_max_mb": MAX_MB, "draining": _STATE["draining"], "threads": threading.active_count(),
             "db_pool": web.pool_stats(), "cache": web.cache_stats(), "flags": flags.state(), "scheduler": scheduler_state(),
             "scheduler_alive": bool(_SCHED["thread"] and _SCHED["thread"].is_alive()) if _SCHED["thread"] else None,
@@ -937,6 +965,11 @@ class Handler(BaseHTTPRequestHandler):
         return {}, False
 
     def _send(self, code, body, ctype="application/json", headers=None):
+        if code >= 500:
+            failure = _failure_summary(getattr(self, "path", ""), code, body)
+            with _SLOCK:
+                _RECENT_5XX.append(failure)
+                del _RECENT_5XX[:-32]
         if not isinstance(body, (bytes, bytearray)):
             body = json.dumps(body, default=str).encode("utf-8")
         headers = dict(headers or {})
