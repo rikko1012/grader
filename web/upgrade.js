@@ -554,12 +554,12 @@
     /* audit 2026-11-28: a leg the page could not map (its board copy is older than the server pool) or one that failed only because the
        page's copy was out of date (moved / display_mismatch: the swap codes) is re-asked once after the board reloads instead of being
        left out for the whole batch; it is left out only if it fails again on the reloaded board. */
-    const exclude = new Set(), passed = new Set(), stale = new Set();
+    const exclude = new Set(), passed = new Map(), stale = new Set();
     const staleOnly = (chk) => (chk?.problems || []).length > 0 && chk.problems.every((p) => p.swap && (p.code === "moved" || p.code === "display_mismatch"));
     let checks = 0, last = null, picked = [], note = "", reloaded = false;
     for (let round = 0; round < GEN_ROUNDS; round++) {
       const q = new URLSearchParams({ platform, type: entryType, slips: String(count), picks: String(size), sports: opts.sports.join(","), mix, games,
-        repeats: opts.noRepeatProps ? "none" : "allow", lines: opts.lines || "no_goblins", research: opts.research ? "1" : "0", side: opts.side || "any", awp_hs: opts.awpHs === "allow" ? "allow" : "out" });
+        repeats: opts.noRepeatPlayers ? "players" : opts.noRepeatProps ? "none" : "allow", lines: opts.lines || "no_goblins", research: opts.research ? "1" : "0", side: opts.side || "any", awp_hs: opts.awpHs === "allow" ? "allow" : "out" });
       if (exclude.size) q.set("exclude", [...exclude].slice(0, 60).join(","));
       if (Array.isArray(opts.stats) && opts.stats.length) q.set("stats", opts.stats.slice(0, 60).join(","));   /* member market filter */
       let doc;
@@ -571,13 +571,27 @@
       catch (e) { if (e.doc && e.doc.error && e.status === 400) throw new Error(e.doc.error); throw e; }
       last = doc; picked = []; let failed = false;
       for (const s of doc.slips || []) {
-        const recs = s.legs.map((l) => (R.boards[l.sport].recs || new Map()).get(offerKey(l.book, l.row_id)));
+        const recs = s.legs.map((l) => {
+          const r = R.boards[l.sport]?.recs?.get(offerKey(l.book, l.row_id));
+          // An offer id can survive a move. A check of the replacement
+          // would validate a different leg than Auto-build actually chose.
+          if (!r || !Number.isFinite(l.line) || l.line !== r.offer.line || !r.offer[l.side]?.offered
+              || (l.revision != null && r.offer.revision !== l.revision)
+              || (l.read_rev != null && r.scout?.read_rev !== l.read_rev)
+              || (l.event != null && String(l.source_event ?? l.event) !== String(r.event.id))
+              || (l.stat != null && l.stat !== r.market.stat)
+              || (l.period != null && l.period !== r.market.period)
+              || (l.player_key != null && l.player_key !== r.player.key)
+              || r.scout?.chance_withheld) return null;
+          return r;
+        });
         if (recs.some((r) => !r)) {                       /* the page's board copy is older than the server's: reload, then ask again */
           s.legs.forEach((l, i) => { if (!recs[i]) { const k = [l.book, l.row_id, l.side].join("|"); if (reloaded && stale.has(k)) exclude.add(k); else stale.add(k); } });
+          note = "A line or forecast changed during generation. Only matching legs were kept.";
           failed = true; continue;
         }
-        const legs = recs.map((r, i) => makeLeg(r, s.legs[i].side)), signature = legs.map((l) => l.id).sort().join("\n");
-        let c = null;
+        const legs = recs.map((r, i) => makeLeg(r, s.legs[i].side)), signature = JSON.stringify(legs.map(l => JSON.stringify([l.id,l.row_id,l.rev,l.read_rev,l.shown_p])).sort());
+        let c = passed.get(signature) || null;
         if (!passed.has(signature)) {
           if (checks >= GEN_CHECKS) { note = "The server could not finish checking more combinations."; break; }
           checks++;
@@ -593,9 +607,9 @@
             note = (bad.length ? c.legs?.[legs[s.legs.indexOf(bad[0])].id]?.problems?.[0]?.text : c.entries?.[platform]?.problems?.[0]?.text) || "Some current offers failed recheck.";
             failed = true; continue;
           }
-          passed.add(signature);
+          passed.set(signature, c);
         }
-        const meta = s.legs.map((l) => ({ rank: l.rank, record: l.record, research: !!l.research, line_type: l.line_type }));
+        const meta = s.legs.map((l) => ({ rank: l.rank, record: l.record, research: !!l.research, line_type: l.line_type, ...(l.source_event && l.event ? { group_event: l.event } : {}) }));
         /* R1 2026-11-30: the start / lock time the server built with backs up the board copy's, so a saved leg always knows when it starts */
         legs.forEach((l, i) => { if (typeof s.legs[i].start === "string" && Number.isFinite(Date.parse(s.legs[i].start))) l.start_utc = s.legs[i].start; });
         picked.push({ id: idem(), legs: legs.map((l, i) => Object.assign(l, { gen: meta[i] })), checked_at: (c && c.checked_at) || new Date().toISOString(), entry_type: entryType, platform,

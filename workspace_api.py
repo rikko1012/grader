@@ -2780,7 +2780,7 @@ def _drop_untrackable(legs, why, index, by_book=None):
     return kept, why
 
 
-def _slip_pool(srv, sport, table, snap_at=None, stages=None):
+def _slip_pool(srv, sport, table, snap_at=None, stages=None, sources=None):
     """(every pool leg of one sport, research legs included and flagged; exclusion counts), or None with no snapshot.
     snap_at: a dict that receives {sport: the snapshot's build time (ISO)} - the identity a generated batch carries (R1 2026-11-30).
     stages: a dict that receives {sport: {"books": {book: {source, invalid, why, untrack}}, "aged": {book: {reason: n}}}}, the
@@ -2788,6 +2788,12 @@ def _slip_pool(srv, sport, table, snap_at=None, stages=None):
     snap = _sport_snap(srv, sport)
     if snap is None:
         return None
+    # Adapters swap index dictionaries while keeping the outer cache. Use
+    # the exact index that supplied the pool up to receipt creation, even
+    # when the provider reuses an offer ID and the whole board refreshes.
+    snap = dict(snap)
+    if sources is not None:
+        sources[sport] = snap
     if snap_at is not None and isinstance(snap.get("at"), (int, float)):
         snap_at[sport] = _iso(snap["at"])
     books, aged = {}, {}
@@ -2926,6 +2932,13 @@ def _slip_pool_of(snap, sport, table, books_out=None):
             legs, why = _drop_untrackable(legs, why, index, un)
             for bk, c in un.items():
                 books.setdefault(bk, empty())["untrack"] = c
+        if canon:
+            for leg in legs:
+                raw = index.get((leg["book"], leg["row_id"]))
+                if raw:
+                    source_event = event_id(raw)[0]
+                    if source_event != leg["event"] and canon.get(source_event) == leg["event"]:
+                        leg["source_event"] = source_event
         _SLIP_POOL[sport] = (body, table, legs, why, books)
         if books_out is not None:
             books_out.update(books)
@@ -2972,7 +2985,7 @@ def _gen_opts(q, allowed):
     awp_hs = q.get("awp_hs") or AWP_HS_DEFAULT           # owner 2026-11-16: AWPer headshot legs stay out unless the member allows them
     if awp_hs not in AWP_HS_RULES:
         return None, "Choose supported generator settings."
-    if mix not in ("any", "mixed", "single") or games not in ("spread", "stacks") or repeats not in ("allow", "none") or lines not in sq.LINE_RULES:
+    if mix not in ("any", "mixed", "single") or games not in ("spread", "stacks") or repeats not in ("allow", "none", "players") or lines not in sq.LINE_RULES:
         return None, "Choose supported generator settings."
     if mix == "mixed" and platform == "underdog":
         return None, "Underdog does not publish mixed-sport entries. Choose PrizePicks or one sport."
@@ -2994,7 +3007,7 @@ def _gen_opts(q, allowed):
     # NBA or NFL box puts its A-C legs in the pool by default - no separate opt-in. The research param is still read for old pages.
     research = any(s in sq.RESEARCH_SPORTS for s in sports)
     return {"platform": platform, "entry_type": et, "count": count, "size": size, "sports": sports, "mix": mix, "same_match": games == "stacks",
-            "no_repeat": repeats == "none", "lines": lines, "research": research, "exclude": exclude, "side": side, "awp_hs": awp_hs,
+            "no_repeat": repeats != "allow", **({"no_repeat_players": True} if repeats == "players" else {}), "lines": lines, "research": research, "exclude": exclude, "side": side, "awp_hs": awp_hs,
             "stats": stats}, None
 
 
@@ -3008,6 +3021,8 @@ def _wire_slip(s, srv, now):
     # which legs have started without a guess (display only: nothing here is a chance, side or stake)
     out = {"platform": s["platform"], "entry_type": s["entry_type"], "why": s["why"], "same_match": s["same_match"],
            "legs": [{"sport": l["sport"], "book": l["book"], "row_id": l["row_id"], "side": l["side"], "line": l["line"], "line_type": l["line_type"],
+                     "revision": l.get("revision"), "read_rev": l.get("read_rev"), "player_key": l.get("pkey"),
+                     **({"source_event": l["source_event"]} if l.get("source_event") else {}),
                      "player": l["player"], "p": l["p"], "rank": l["rank"], "rank_p": round(l["rank_p"], 4), "research": l["research"],
                      "record": sq.band_text(l["band"], l["sport"], l["line_type"]),
                      "start": l.get("start"), "event": l.get("event"), "stat": l.get("stat"), "period": l.get("period")} for l in s["legs"]]}
@@ -3072,7 +3087,8 @@ def _eligible_counts(o, legs, p):
         by_sport.setdefault(l["sport"], set()).add(l["event"])
     one = p == "underdog" or o.get("mix") == "single"
     matches = max((len(v) for v in by_sport.values()), default=0) if one else sum(len(v) for v in by_sport.values())
-    return {"legs": len(cands), "props": len({l["prop"] for l in cands}), "matches": matches}
+    return {"legs": len(cands), "props": len({l["prop"] for l in cands}), "matches": matches,
+            **({"players": len({(l["sport"], l["pkey"]) for l in cands})} if o.get("no_repeat_players") else {})}
 
 
 def _eligible(o, legs):
@@ -3099,14 +3115,17 @@ def _ranked(legs):
     return out
 
 
-def _settle_of(l):
+def _settle_of(l, sources=None):
     """{"key", "ref", "start"} of a non-CS2 generated leg: the settle_key / settle_ref its sport's receipt_fields would give a tracked
-    receipt of this leg (workspace_sports / workspace_expansion / workspace_lol), read from that sport's current snapshot, so
+    receipt of this leg (workspace_sports / workspace_expansion / workspace_lol), read from the generating snapshot when available, so
     slip_audit can settle it from the same reader the tracked-slip settler uses. None when the row is not in the snapshot."""
     sport, side, key = l.get("sport"), l.get("side"), (l.get("book"), str(l.get("row_id")))
+    def index(fallback):
+        source = sources.get(sport) if sources is not None else fallback
+        return (source or {}).get("index") or {}
     if sport in ("nba", "nfl"):
         import workspace_sports as ws
-        x = ((ws._SNAP.get(sport) or {}).get("index") or {}).get(key)
+        x = index(ws._SNAP.get(sport)).get(key)
         if not x or not x.get("fid"):
             return None
         oid, mult = ws.offer_id(x["r"], x["p"]), (x["m"] or [None, None])[0 if side == "over" else 1]
@@ -3114,7 +3133,7 @@ def _settle_of(l):
                 "ref": {"league": sport, "platform": x["p"], "offer_id": oid, "side": side, "line": x["l"], "team": x["team"], "multiplier": mult}}
     if sport in ("soccer", "tennis"):
         import workspace_expansion as wexp
-        x = ((wexp._SNAP.get(sport) or {}).get("index") or {}).get(key)
+        x = index(wexp._SNAP.get(sport)).get(key)
         if not x or not x.get("forecast"):
             return None
         r, f = x["rec"], x["forecast"]
@@ -3123,14 +3142,14 @@ def _settle_of(l):
                 "ref": {"sport": sport, "forecast_id": f["id"], "platform": o["platform"], "offer_id": x["offer"]["offer_id"], "side": side, "line": o["line"]}}
     if sport == "lol":
         import workspace_lol as wl
-        x = ((wl._SNAP or {}).get("index") or {}).get(key)
+        x = index(wl._SNAP).get(key)
         if not x or not x.get("fid"):
             return None
         unit = f"{x['platform']}|{x['market_key']}|{x['line']}"
         return {"key": f"lol|{unit}|{side}", "start": x["start"], "ref": {"unit": unit, "side": side}}
     if sport == "dota":
         import workspace_dota as wd
-        snap = wd._SNAP or {}
+        snap = (sources.get(sport) if sources is not None else wd._SNAP) or {}
         r, est = (snap.get("index") or {}).get(key), (snap.get("estimates") or {}).get(key)
         if not r or not est or not est.get("forecast_id"):
             return None
@@ -3140,27 +3159,29 @@ def _settle_of(l):
     return None
 
 
-def _log_generated(srv, o, slips, now, source, table=None):
+def _log_generated(srv, o, slips, now, source, table=None, sources=None):
     """Every distinct generated slip, appended once per shared build (autobuild_log.py: no member id, admin read only). The CS2
     legs carry the pick log's match slug so each can be settled later. Never raises: the log is for review, not for the member."""
     try:
         import autobuild_log
         if not autobuild_log.enabled() or not slips or smoke_ns.active():   # a smoke test's build is never on the record
             return
-        index = (_SNAP.get("index") or {})
+        index = ((_SNAP if sources is None else sources.get("cs2", {})).get("index") or {})
 
         def slug_of(l):
             x = index.get((l.get("book"), str(l.get("row_id"))))
             return _slug_of(x) if x else None
         opts = {k: (list(o[k]) if isinstance(o.get(k), tuple) else o.get(k)) for k in ("platform", "entry_type", "count", "size", "sports", "mix", "same_match",
                                                                                      "no_repeat", "lines", "side", "awp_hs")}
+        if o.get("no_repeat_players"):
+            opts["no_repeat_players"] = True
         opts["excluded"] = len(o.get("exclude") or ())
         if o.get("stats"):
             opts["stats"] = list(o["stats"])
         if os.environ.get("AUTOBUILD_RANK_C1_LOG") == "1":   # c1 shadow (default off): its rank beside the live rank_p, never used to rank
             import slip_rank_c1                                  # imported only when on, so the log never depends on it
             slips = [dict(s, legs=[dict(l, rank_p_c1=slip_rank_c1.rank_leg(l, table)) for l in s["legs"]]) for s in slips]
-        autobuild_log.record(data_dir() / autobuild_log.NAME, now.isoformat(timespec="seconds"), opts, slips, slug_of, source, settle_of=_settle_of)
+        autobuild_log.record(data_dir() / autobuild_log.NAME, now.isoformat(timespec="seconds"), opts, slips, slug_of, source, settle_of=lambda leg: _settle_of(leg, sources))
     except Exception:
         import traceback
         traceback.print_exc()
@@ -3201,11 +3222,11 @@ def ev_eligibility(app, rows, supported, size, sports):
 def _generate(srv, o, ev_doc=None, log=True):
     now = datetime.now(timezone.utc)
     table = _slip_table(srv)
-    legs, why, missing, filtered, snaps, stages = [], {}, [], {}, {}, {}
+    legs, why, missing, filtered, snaps, stages, sources = [], {}, [], {}, {}, {}, {}
     stats = set(o.get("stats") or ())
     filtered_by_book = {}
     for sport in o["sports"]:
-        got = _slip_pool(srv, sport, table, snaps, stages)
+        got = _slip_pool(srv, sport, table, snaps, stages, sources)
         if got is None:
             missing.append(sport)
             continue
@@ -3247,7 +3268,7 @@ def _generate(srv, o, ev_doc=None, log=True):
         import ev_eligibility as ee
         rows = [r for r in ev_doc.get("rows") or () if r.get("sport") in o["sports"]]
         ev_scope = ev_eligibility(o["platform"], rows, mine, o["size"], ())["all"]
-        if b["shortage"]:
+        if b["shortage"] and not o.get("no_repeat_players"):
             b["shortage"] = ee.shortage(ev_scope, o["size"], o["count"], o["no_repeat"], rules.LABEL.get(o["platform"], o["platform"])) or b["shortage"]
     markets = {}
     for leg in mine:
@@ -3265,7 +3286,7 @@ def _generate(srv, o, ev_doc=None, log=True):
                     "markets": sorted(markets.values(), key=lambda x: (x["sport"], -x["legs"], x["stat"]))},
            "slips": [_wire_slip(s, srv, now) for s in b["slips"]], "shortage": b["shortage"], "search": b["search"]}
     if log:                                 # workspace_auto's background scan builds unlogged: the record keeps member-generated slips only
-        _log_generated(srv, o, b["slips"], now, "ev-slips" if ev_doc is not None else "generate", table)
+        _log_generated(srv, o, b["slips"], now, "ev-slips" if ev_doc is not None else "generate", table, sources)
     if ev_doc is not None:
         doc['version'] = 'ev-slips-1'
         for slip in doc['slips']:
@@ -3364,7 +3385,7 @@ def get_generate(h, srv, q, member, scratch, name):
         return h.send(400, {"error": why})
     if _limited(h, srv, "generate", member, GEN_PER_MIN):
         return None
-    key = ("ws_gen", o["platform"], o["entry_type"], o["count"], o["size"], o["sports"], o["mix"], o["same_match"], o["no_repeat"], o["lines"],
+    key = ("ws_gen", o["platform"], o["entry_type"], o["count"], o["size"], o["sports"], o["mix"], o["same_match"], o["no_repeat"], o.get("no_repeat_players", False), o["lines"],
            o["research"], o["side"], o["awp_hs"], hashlib.sha256("\n".join(o["exclude"]).encode()).hexdigest()[:16] if o["exclude"] else "",
            ",".join(o["stats"]))
     try:

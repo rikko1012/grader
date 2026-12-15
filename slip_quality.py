@@ -284,6 +284,11 @@ def exclusion(rec, now, feeds=None, research_ok=False):
     p = sc.get("p_over") if side == "over" else sc.get("p_under")
     if not _num(p) or not 0 < p < 1:
         return "chance"
+    if _sports_push_basis(rec):
+        probs = [sc.get(k) for k in ("p_over", "p_under", "p_push")]
+        if (not all(_num(x) and 0 <= x <= 1 for x in probs)
+                or probs[2] >= 1 or abs(math.fsum(probs) - 1) > 0.000002):
+            return "chance"
     proj, line = sc.get("projection"), offer.get("line")
     if p >= DEGENERATE_P or (_num(proj) and _num(line) and line > 0 and proj < NEAR_ZERO_PROJ * line):
         return "degenerate"
@@ -319,6 +324,21 @@ def exclusion(rec, now, feeds=None, research_ok=False):
     return None
 
 
+def _sports_push_basis(rec):
+    """Use only current, explicitly typed three-outcome sports records.
+
+    Raw p_over and p_under both exclude push mass. The basis fields specify
+    what the page prints, never a different meaning for these two inputs.
+    Archived untyped legs still use the separate legacy replay switch.
+    """
+    import os
+    sc = rec.get("scout") or {}
+    return (rec.get("sport") in ("nba", "nfl")
+            and sc.get("chance_basis") in ("incl_push", "excl_push")
+            and sc.get("p_push") != 0
+            and os.environ.get("SCOUT_BATCH_PUSH_BASIS", "1") != "0")
+
+
 def research_push_on():
     """sp-1 (audit 2026-11-28, DEFAULT OFF, grade-moving: it changes rank_p and the all-hit chance a slip shows). An NBA / NFL leg's
     ranked chance comes from its sport's chance band (pushes counted out) and never had the push chance taken off, while CS2 and
@@ -338,8 +358,17 @@ def make_leg(rec, table):
     # printed chance p is unchanged
     p_rank = sc["p_raw"] if isinstance(sc.get("p_raw"), (int, float)) and not isinstance(sc.get("p_raw"), bool) else p
     dota = rec["sport"] == "dota"                   # Dota chances are stated on a decided result (push and void apart), as soccer / tennis
-    q, band = ranked_chance(rec["sport"], m["stat"], side, p_rank, 0.0 if dota else sc.get("p_push"), research, table)
-    if (dota or rec["sport"] in EXPANSION_SPORTS) and _num(sc.get("p_push")) and 0 < sc["p_push"] < 1:
+    typed = _sports_push_basis(rec)
+    if typed:
+        # sports/results_public.py groups by the stated side divided by
+        # P(Over)+P(Under) and measures wins/(wins+losses). Match that
+        # population, then restore absolute win mass exactly once.
+        decided = sc["p_over"] + sc["p_under"]
+        p_rank = p / decided
+    q, band = ranked_chance(rec["sport"], m["stat"], side, p_rank, 0.0 if dota or typed else sc.get("p_push"), research, table)
+    if typed:
+        q *= 1 - sc["p_push"]
+    elif (dota or rec["sport"] in EXPANSION_SPORTS) and _num(sc.get("p_push")) and 0 < sc["p_push"] < 1:
         q *= 1 - sc["p_push"]                       # soccer / tennis chances are stated on a non-push result; all_hit multiplies rank_p
     elif rec["sport"] in ("nba", "nfl") and research_push_on() and _num(sc.get("p_push")) and 0 < sc["p_push"] < 1:
         q *= 1 - sc["p_push"]                       # sp-1 (default OFF): a whole-number NBA / NFL line's push is not a win either
@@ -351,7 +380,8 @@ def make_leg(rec, table):
             "team": slip_team(rec), "stat": m["stat"], "stat_label": m.get("stat_label") or m["stat"], "period": m["period"],
             "period_label": m.get("period_label") or m["period"], "p": p, "p_push": sc.get("p_push") or 0.0, "rank_p": q, "band": band,
             "research": research, "model_staked": units_all.approved(sc), "grade": sc.get("grade"), "multiplier": (offer.get(side) or {}).get("payout"), "model_version": sc.get("model_version"),
-            "prop": prop_key(rec), "revision": offer.get("revision"), "projection": sc.get("projection"),
+            "prop": prop_key(rec), "revision": offer.get("revision"), "read_rev": sc.get("read_rev"), "projection": sc.get("projection"),
+            **({"price_basis": "sports-decided-rank-1"} if typed else {}),
             # an AWPer's CS2 headshot line (record_of marks the AWPer): the member's AWPer-headshot rule (workspace_api._gen_opts)
             "awper_hs": rec["sport"] == "cs2" and m["stat"] == "hs" and bool(rec["player"].get("awper"))}
 
@@ -489,25 +519,31 @@ def _score(l, uses):
 
 
 def _search_pool(cands, mix, uses):
-    """[(score, leg)] best first: the legs one slip's search looks at (the best POOL_CAP, plus each sport's MIXED_RESERVE when mixed)."""
+    """Keep the head plus a bounded reserve of distinct matches per sport.
+
+    A dense slate can contain sixty strong markets from just one game. Give
+    each sport the first eligible leg from up to MAX_PICKS distinct events
+    and an alternate team if needed. Retain the original mixed-sport reserve.
+    All legs already passed the user's filters and normal eligibility rules.
+    """
     ranked = sorted(((_score(l, uses), l) for l in cands), key=lambda t: (-t[0], t[1]["key"]))
-    scored = ranked[:POOL_CAP]
-    if mix == "mixed":
-        # sweep 2026-11-23 SR-1: the top POOL_CAP legs can all be one sport (60+ NBA legs above every CS2 leg), and a mixed slip
-        # needs 2 sports, so nothing was built. The pool keeps today's top POOL_CAP and adds each sport's best MIXED_RESERVE legs
-        # left out by the cap, in score order (a superset: a pool that already held them is unchanged).
-        have = {}
-        for _, l in scored:
-            have[l["sport"]] = have.get(l["sport"], 0) + 1
-        extra = []
-        for t in ranked[POOL_CAP:]:
-            sp = t[1]["sport"]
-            if have.get(sp, 0) < MIXED_RESERVE:
-                have[sp] = have.get(sp, 0) + 1
-                extra.append(t)
-        if extra:
-            scored = sorted(scored + extra, key=lambda t: (-t[0], t[1]["key"]))
-    return scored
+    if len(ranked) <= POOL_CAP:
+        return ranked
+    out, events, teams, have = [], {}, {}, {}
+    for index, pair in enumerate(ranked):
+        leg = pair[1]
+        sport, event = leg["sport"], leg["event"]
+        team = _rule_leg(leg)["team"]
+        seen, clubs = events.setdefault(sport, set()), teams.setdefault(sport, set())
+        if (index < POOL_CAP
+                or (mix == "mixed" and have.get(sport, 0) < MIXED_RESERVE)
+                or (len(seen) < MAX_PICKS and event not in seen)
+                or (len(clubs) < 2 and team not in clubs)):
+            out.append(pair)
+            seen.add(event)
+            clubs.add(team)
+            have[sport] = have.get(sport, 0) + 1
+    return out
 
 
 def _slip_ok(chosen, platform, entry_type, same_match, mix):
@@ -595,7 +631,13 @@ def _best_slip(cands, size, platform, entry_type, same_match, mix, uses, taken, 
                 return
 
     dfs(0, 0.0)
-    return best["legs"], st["nodes"], not st["cut"]
+    # An omitted leg is at best as good as the original last retained rank.
+    # If that upper bound could improve the solution, do not claim proof.
+    exact = not st["cut"]
+    if n < len(cands):
+        outside = sum(scores[:size - 1]) + scores[POOL_CAP - 1]
+        exact = exact and best["legs"] is not None and best["score"] >= outside - 1e-12
+    return best["legs"], st["nodes"], exact
 
 
 ENUM_MAX, ENUM_NODES = 500, 5000   # "No repeat props" packing: at most this many valid slips are listed, in this many nodes ...
@@ -645,7 +687,7 @@ def _enum_slips(cands, size, platform, entry_type, same_match, mix, goblin_cap):
                 return
 
     dfs(0, 0.0)
-    return out, not st["cut"]
+    return out, not st["cut"] and n == len(cands)
 
 
 def _pack(slips, count):
@@ -712,25 +754,55 @@ def payout(platform, entry_type, legs):
     return None if m is None else {"multiple": m, "entry_type": entry_type or "standard", "source": rules.UD_PAYOUTS, "page_date": rules.UD_PAYOUT_PAGE}
 
 
-def why_line(legs, pool_size, first, reused, spread=False):
+def why_line(legs, pool_size, first, reused, spread=False, exact=True):
     matches = len({(l["sport"], l["event"]) for l in legs})
     ranks = ", ".join(str(l["rank"]) for l in sorted(legs, key=lambda l: l["rank"]))
     head = ("Best all-hit chance that leaves room for more slips without repeated props" if spread
             else "Best all-hit chance on the board" if first else "Best all-hit chance left" + ("" if reused else " with unused props"))
+    if matches < len(legs):
+        head = "Shared match, so no combined probability"
+    elif not exact:
+        head = "High-ranked combination from a limited search"
+    elif reused:
+        head = "Ranked with a penalty for repeat players and props"
     one = "one leg each" if matches == len(legs) else "same-match legs"
-    research = sum(1 for l in legs if l["research"] and not l.get("band"))
-    tail = f"; {research} NBA/NFL {'leg' if research == 1 else 'legs'} ranked by Grader chance (no settled record yet)" if research else ""
+    research = [l for l in legs if l["research"] and not l.get("band")]
+    cohort = ("NBA/NFL" if all(l["sport"] in ("nba","nfl") for l in research)
+              else "/".join(sorted({l["sport"].upper() for l in research})))
+    tail = f"; {len(research)} {cohort} {'leg' if len(research) == 1 else 'legs'} ranked by Grader chance (no settled record yet)" if research else ""
+    if research or matches < len(legs) or not exact:
+        games = "match" if matches == 1 else "matches"
+        return f"{head}. {matches} {games}, {one}. Selected legs rank {ranks} of {pool_size}{tail}."
     return f"{head}: {matches} matches, {one}; legs rank {ranks} of {pool_size} by share of settled picks won{tail}."
 
 
 def build(legs, opts):
     """One batch from a ranked pool. opts: {platform, entry_type, count, size, mix: any|mixed|single, same_match: bool,
-    no_repeat: bool, lines: no_goblins|one_goblin|standard|all (missing = all, so the frozen research scripts reproduce;
+    no_repeat: bool, no_repeat_players: bool, lines: no_goblins|one_goblin|standard|all (missing = all, so the frozen research scripts reproduce;
     the member routes always pass the member's rule)}. -> {slips, shortage, search}."""
     platform, et = opts["platform"], opts.get("entry_type")
     size, count = int(opts["size"]), int(opts["count"])
     mix, same_match, no_repeat = opts.get("mix") or "any", bool(opts.get("same_match")), bool(opts.get("no_repeat"))
     lines = opts.get("lines") or "all"
+    if opts.get("no_repeat_players"):
+        # The same disjoint-packing problem, with a stricter equivalence
+        # relation. Do not mutate legs shared by other options or leak the
+        # temporary packing key into the normal settlement and audit paths.
+        wrapped = [dict(l, prop=(l["sport"], l["pkey"])) for l in legs]
+        originals = {id(duplicate): orig for duplicate, orig in zip(wrapped, legs)}
+        out = build(wrapped, dict(opts, no_repeat=True, no_repeat_players=False))
+        for slip in out["slips"]:
+            slip["legs"] = [originals[id(l)] for l in slip["legs"]]
+            slip["why"] = slip["why"].replace("repeated props", "repeated players")
+        if out.get("shortage"):
+            count = len({l["prop"] for l in wrapped if l["book"] == platform and line_ok(l, opts.get("lines") or "all")})
+            need = size * int(opts["count"])
+            if count < need:
+                out["shortage"] = (f"To avoid repeats, this batch needs {need} different players. "
+                                   f"{count} {'player qualifies' if count == 1 else 'players qualify'} with these settings.")
+            else:
+                out["shortage"] = out["shortage"].replace("No props were repeated", "No players were repeated")
+        return out
     cap = max_goblins(lines)
     cands = [l for l in legs if l["book"] == platform and line_ok(l, lines)]
     # the "of N" in why_line counts the pool the ranks come from: pool() ranks every leg of the platform, before the member's line
@@ -792,7 +864,7 @@ def build(legs, opts):
         got = sorted(got, key=lambda l: l["rank"])
         slips.append({"platform": platform, "entry_type": et, "legs": got, "all_hit": all_hit(got), "payout": payout(platform, et, got),
                       "same_match": len({(l["sport"], l["event"]) for l in got}) < len(got),
-                      "why": why_line(got, ranked_n, k == 0, reused, spread=spread and k == 0)})
+                      "why": why_line(got, ranked_n, k == 0, reused, spread=spread and k == 0, exact=exact and packed is not False)})
     shortage = None
     if len(slips) < count:
         shortage = _shortage(legs, cands, slips, opts, platform, size, lines, mix, same_match, no_repeat, exact, packed)
@@ -837,11 +909,11 @@ def _shortage(legs, cands, slips, opts, platform, size, lines, mix, same_match, 
         tail = rule if new else ""
         shortage = (f"The eligible legs for {where}{tail} come from {matches} {mw} at most; a {size}-pick slip needs {size} different matches."
                     if one_sport else f"The eligible legs on {label}{tail} come from {matches} {mw}; a {size}-pick slip needs {size} different matches.")
+    elif new and not exact and packed is not True and (mix != "mixed" or len(by_sport) >= 2):
+        shortage = "Grader's search reached its limit before it found more slips with these settings."
     elif mix == "mixed" and (len(by_sport) < 2 or not slips):
         shortage = (f"Mixed sports needs legs from 2 sports; the eligible legs on {label} are all one sport right now."
                     if len(by_sport) < 2 else f"No valid mixed-sport slip could be formed from the eligible legs on {label}.")
-    elif new and not exact and packed is not True:  # a slip search stopped at NODE_LIMIT (an unfinished packing proves nothing either way)
-        shortage = "Grader's search reached its limit before it found more slips with these settings."
     elif new and not slips:
         shortage = f"No valid {size}-pick slip can be formed from the eligible legs on {label}{rule} with these settings."
     elif no_repeat:

@@ -1761,7 +1761,7 @@ export function mount(C) {
         const slips=state.studio.slips.slice(0,12).filter(s=>s&&C.PLATFORMS[s.platform]&&C.PLATFORMS[s.platform].types.some(t=>t[0]===s.entry_type)&&Array.isArray(s.legs)&&s.legs.length>=2&&s.legs.length<=8&&s.legs.every(C.cleanLeg));
         /* R1 2026-11-30: a saved slip this page cannot read is never dropped silently - the batch says how many it could not show */
         H.batch={...state.studio,slips,unreadable:Math.min(12,state.studio.slips.length)-slips.length};H.batchSaved=true;H.batchCheck={};H.batchMsg={};paintBatch();
-        if($('hub-generation-repeats'))$('hub-generation-repeats').value=state.studio.options?.noRepeatProps?'none':'allow';
+        if($('hub-generation-repeats'))$('hub-generation-repeats').value=state.studio.options?.noRepeatPlayers?'players':state.studio.options?.noRepeatProps?'none':'allow';
       }
       const clean = values => !Array.isArray(values)?[]:values.filter(v=>v&&typeof v.name==='string'&&v.filters&&typeof v.filters==='object').slice(0,12).map((v,i)=>{
         const f=v.filters;
@@ -2579,7 +2579,7 @@ export function mount(C) {
       H.records=allowed().flatMap(s=>[...R.boards[s].recs.values()]);
       const pool=H.records.filter(r=>sports.includes(r.sport)&&!unavailableReason(r)&&!C.started(r));
       const options={platform:$('hub-generation-book').value,count:Number($('hub-generation-slips').value),size:Number($('hub-generation-count').value),entryType:$('hub-generation-type').value,
-        mix:$('hub-generation-mix').value,games:$('hub-generation-games').value,noRepeatProps:$('hub-generation-repeats').value==='none',lines:$('hub-generation-lines').value,
+        mix:$('hub-generation-mix').value,games:$('hub-generation-games').value,noRepeatProps:$('hub-generation-repeats').value!=='allow',noRepeatPlayers:$('hub-generation-repeats').value==='players',lines:$('hub-generation-lines').value,
         research:sports.some(s=>s==='nba'||s==='nfl'),side:$('hub-generation-side').value,awpHs:cleanAwpHs($('hub-generation-awphs')?.value),sports};
       const stats=chosenStats(sports);
       if(stats&&!stats.length)throw new Error('Choose at least one market under More filters.');
@@ -2618,7 +2618,7 @@ export function mount(C) {
     const at=b.built_at||b.created_at;
     if(st.state==='historical')return 'Every game in this batch has started. It stays here for your reference; none of its slips can be opened.';
     if(st.state==='partly_started')return `${st.started} of ${st.total} picks have started. A slip with a started pick cannot be opened; the others are rechecked before they open.`;
-    if(st.state==='current')return `Built from the board at ${when(at)}. Each slip is rechecked again when you open it.`;
+    if(st.state==='current')return `Built from the board at ${when(at)}. We recheck each slip when you open it.`;
     const moved=Object.values(st.legs).filter(l=>!['started','unchanged','unknown'].includes(l.state)).length;
     if(moved)return `${moved} ${moved===1?'pick has':'picks have'} changed since generation. Each slip is rechecked before it opens.`;
     if(!b.built_at)return 'Saved before batches recorded the server build time. Each slip is rechecked before it opens.';
@@ -2645,6 +2645,8 @@ export function mount(C) {
     const lab=esc(C.PLATFORMS[o.platform]?.label||'this platform');
     if(!o.games||o.games!=='stacks'){if(e.matches<e.need.matches){const m=e.need.matches-e.matches;
       return `A ${size}-pick slip needs ${size} different matches; the eligible legs on ${lab} come from ${e.matches}. ${m} more ${m===1?'match':'matches'} with an eligible leg ${m===1?'is':'are'} needed.`;}}
+    if(o.noRepeatPlayers)return num(e.players)&&e.players<e.need.legs
+      ?`These ${want} slips need ${e.need.legs} different players. ${e.players} ${e.players===1?'player qualifies':'players qualify'} on ${lab}.`:'';
     if(o.noRepeatProps&&e.props<e.need.legs){const m=e.need.legs-e.props;
       return `${want} slips of ${size} picks without repeated props need ${e.need.legs} different props; ${e.props} ${e.props===1?'is':'are'} eligible on ${lab}. ${m} more ${m===1?'prop is':'props are'} needed for the full batch.`;}
     if(e.legs<size){const m=size-e.legs;return `A ${size}-pick slip needs ${size} eligible legs; ${e.legs} ${e.legs===1?'is':'are'} eligible on ${lab}. ${m} more ${m===1?'leg is':'legs are'} needed.`;}
@@ -2670,15 +2672,16 @@ export function mount(C) {
   function deadEnd1209(b,o){
     const e=b.pool?.eligible;if(!e||!e.need||!C.PLATFORMS[o.platform])return '';
     const size=Number(o.size)||0, stacks=o.games==='stacks', min=o.entryType==='flex'?3:2, acts=[];
-    const room=x=>stacks?x.legs:Math.min(x.legs,x.matches);
+    const room=x=>Math.min(stacks?x.legs:Math.min(x.legs,x.matches),o.noRepeatPlayers&&num(x.players)?x.players:Infinity);
+    const distinct=x=>o.noRepeatPlayers?x.players:x.props;
     const fit=Math.min(room(e),6);
     if(fit<size&&fit>=min)acts.push([`size:${fit}`,`Build ${fit}-pick slips`,`${fit} ${stacks?'eligible legs':'matches with an eligible leg'} on ${C.PLATFORMS[o.platform].label}`]);
     const x=e.other, xl=x&&C.PLATFORMS[x.platform];
     if(xl&&!(stacks&&x.platform!=='underdog')&&!(o.mix==='mixed'&&x.platform==='underdog')){
-      const ok=room(x)>=size&&(!o.noRepeatProps||x.props>e.props), more=room(x)>room(e)||(o.noRepeatProps&&x.props>e.props);
+      const ok=room(x)>=size&&(!o.noRepeatProps||distinct(x)>distinct(e)), more=room(x)>room(e)||(o.noRepeatProps&&distinct(x)>distinct(e));
       if(ok&&more)acts.push([`platform:${x.platform}`,`Build on ${xl.label}`,`${x.matches} ${x.matches===1?'match':'matches'} · ${x.legs} eligible ${x.legs===1?'leg':'legs'} there`]);
     }
-    if(o.noRepeatProps&&e.props<e.need.legs&&room(e)>=size)acts.push(['repeats:allow','Allow repeats across slips','Picks may appear in more than one slip']);
+    if(o.noRepeatProps&&distinct(e)<e.need.legs&&room(e)>=size)acts.push(['repeats:allow','Allow repeats across slips','Picks may appear in more than one slip']);
     if(!acts.length)return '';
     return `<div class="h-gen-fix"><span class="h-gen-fix-h">Ways to fill this batch</span>${acts.map(([id,t,s])=>`<button class="h-gen-act" data-hub="gen-fix" data-id="${esc(id)}"><b>${esc(t)}</b><small>${esc(s)}</small></button>`).join('')}</div>`;
   }
@@ -2687,7 +2690,7 @@ export function mount(C) {
     const [k,v]=String(id||'').split(':');
     const set=(sel,val)=>{const el=$(sel);if(!el)return false;const w=String(val);if(![...el.options].some(x=>x.value===w&&!x.disabled))return false;
       if(el.value!==w){el.value=w;el.dispatchEvent(new Event('change',{bubbles:true}));}return true;};
-    const ok=k==='size'?set('hub-generation-count',v):k==='platform'?C.PLATFORMS[v]&&set('hub-generation-book',v):k==='repeats'?set('hub-generation-repeats','allow'):k==='norepeat'?set('hub-generation-repeats','none'):false;
+    const ok=k==='size'?set('hub-generation-count',v):k==='platform'?C.PLATFORMS[v]&&set('hub-generation-book',v):k==='repeats'?set('hub-generation-repeats','allow'):k==='norepeat'?set('hub-generation-repeats','none'):k==='unique-players'?set('hub-generation-repeats','players'):false;
     if(!ok)return;
     $('hub-generate')?.scrollIntoView?.({block:'nearest'});
     return generate();
@@ -2728,21 +2731,71 @@ export function mount(C) {
     const rep=[...use.values()].filter(u=>u.n>1).sort((a,b)=>b.n-a.n||String(a.name).localeCompare(String(b.name)));
     const hits=slips.filter(s=>!s.legs.some(l=>C.legWithheld&&C.legWithheld(l))).map(s=>s.all_hit).filter(num);   /* combined-1204: no withheld chance in the range */
     const range=hits.length>1?`All-hit chance at generation runs ${pct(Math.min(...hits))} to ${pct(Math.max(...hits))} across ${hits.length} slips.`:'';
-    const who=rep.length?`${rep.length} ${rep.length===1?'player appears':'players appear'} in more than one slip: ${rep.slice(0,6).map(u=>`${esc(u.name)} (${u.n} slips)`).join(', ')}${rep.length>6?` and ${rep.length-6} more`:''}. Slips that share a player win or lose together on that pick.`
+    const who=rep.length?`${rep.length} ${rep.length===1?'player appears':'players appear'} in more than one slip: ${rep.slice(0,6).map(u=>`${esc(u.name)} (${u.n} slips)`).join(', ')}${rep.length>6?` and ${rep.length-6} more`:''}. Different stats on the same player can still depend on the same performance.`
       :'No player appears in more than one slip.';
     return `<p class="h-batch-exposure">${who}${range?' '+esc(range):''}</p>`+(U9A()?exposure1209(b,rep):'');
   }
   /* ui-1209 (audit 2026-12-09, live board, 73 setting combinations): 64% of generated legs were Unders (NFL Underdog 3-pick 19 of 24)
      and with repeats allowed one player sat in all 8 slips (CS2 PrizePicks 3-pick, CS2 Underdog 5-pick, soccer PrizePicks 6-pick).
      The batch says both as counts, and offers the member's own No repeat props in one click. Facts and the member's choice only. */
+  /* Member-visible exposure comes only from the final rechecked batch.
+     Count slips, not legs: two teammates in the same entry are one game. */
+  function batchCoverage(b) {
+    const slips=b.slips||[];
+    if(slips.length<2)return '';
+    const events=new Map(), players=new Map(), picks=new Map();
+    function add(map,key,label,i){
+      const group=map.get(key)||{label,at:new Set()};
+      group.at.add(i);map.set(key,group);
+    }
+    let complete=true;
+    slips.forEach((s,i)=>(s.legs||[]).forEach(l=>{
+      if(!l.sport||!l.player_key||!l.event_id){complete=false;return;}
+      const who=[l.sport,l.player_key], game=[l.sport,l.gen?.group_event||l.event_id];
+      add(players,JSON.stringify(who),l.player,i);
+      add(events,JSON.stringify(game),l.event_label||l.sport.toUpperCase()+' matchup',i);
+      if(l.stat&&l.period&&num(l.line)&&l.side){
+        const pick=[...who,game[1],l.stat,l.period,l.line,l.side,l.book];
+        const label=[l.player,l.side==='under'?'Under':'Over',l.line,l.stat_label||l.stat,l.period_label||l.period].join(' ');
+        add(picks,JSON.stringify(pick),label,i);
+      }
+    }));
+    if(!complete)return '';
+    const repeated=map=>[...map.values()].filter(x=>x.at.size>1).sort((a,b)=>b.at.size-a.at.size||a.label.localeCompare(b.label));
+    const group=(label,rows)=>!rows.length?'':`<section><h4>${label}</h4>${rows.map(r=>{
+      const ids=[...r.at].map(i=>i+1);
+      return `<div class="h-batch-share"><span>${esc(r.label)}<small>Slips ${ids.join(', ')}</small></span><span class="h-batch-slots" aria-hidden="true">${slips.map((_,i)=>r.at.has(i)?'<i class="on"></i>':'<i></i>').join('')}</span><b>${r.at.size}/${slips.length}</b></div>`;
+    }).join('')}</section>`;
+    const repeats=repeated(picks), games=repeated(events), people=repeated(players);
+    const words=(n,s,p=s+'s')=>n+' '+(n===1?s:p);
+    const title=[words(players.size,'player'),words(events.size,'match','matches'),words(repeats.length,'repeated pick')].join(' · ');
+    const key=b.created_at||b.built_at||'';
+    const expanded=!!key&&H.coverageOpen===key;
+    const el=$('hub-generated');
+    if(el&&!el.dataset.coverageToggle){
+      el.dataset.coverageToggle='1';
+      el.addEventListener('toggle',ev=>{
+        const node=ev.target;
+        if(!node.classList?.contains('h-batch-coverage')||!node.isConnected)return;
+        H.coverageOpen=node.open?node.dataset.batch:null;
+      },true);
+    }
+    return `<details class="h-batch-coverage" data-batch="${esc(key)}" ${expanded?'open':''}><summary><span>Batch overlap</span><strong>${title}</strong></summary>
+      ${repeats.length||people.length||games.length?
+        '<p>Read left to right, one bar per slip. Taller bars show where a pick, player or match repeats.</p><div class="h-batch-breakdown">'+
+        group('Same pick',repeats)+group('Same player',people)+group('Same match',games)+'</div>':
+        '<p>Every slip uses different players and matches.</p>'}
+      </details>`;
+  }
+
   function exposure1209(b,rep){
     const slips=b.slips||[],legs=slips.flatMap(s=>s.legs||[]);if(!legs.length)return '';
     const u=legs.filter(l=>l.side==='under').length,o=legs.filter(l=>l.side==='over').length;
     const top=rep[0], all=top&&top.n===slips.length&&slips.length>2;
-    const spread=!b.options?.noRepeatProps&&b.options?.source!=='ev'&&top&&top.n>=Math.max(3,Math.ceil(slips.length/2));
+    const spread=!b.options?.noRepeatPlayers&&b.options?.source!=='ev'&&top;
     return `<div class="h-gen-mix" role="note"><span class="h-gen-sides"><b class="h-gen-u">${u} Under</b><b class="h-gen-o">${o} Over</b><small>across ${legs.length} ${legs.length===1?'pick':'picks'}</small></span>`
       +(top?`<span class="h-gen-top">${all?`<b>${esc(top.name)}</b> is in every slip`:`Most used: <b>${esc(top.name)}</b> in ${top.n} of ${slips.length} slips`}</span>`:'')
-      +(spread?`<button class="h-gen-act" data-hub="gen-fix" data-id="norepeat">Rebuild with no repeat props</button>`:'')+'</div>';
+      +(spread?`<button class="h-gen-act" data-hub="gen-fix" data-id="unique-players">Rebuild with no repeat players</button>`:'')+'</div>'+batchCoverage(b);
   }
   /* ui-1209: the board record behind a generated leg (the page's own board copy), only while it still shows the line the leg was built on */
   const genRec=l=>{const r=R.boards[l.sport]?.recs?.get(C.offerKey(l.book,l.row_id));return r&&Number(r.offer.line)===Number(l.line)?r:null;};
@@ -2798,11 +2851,11 @@ export function mount(C) {
     const fold=st.state==='historical';
     if(fold&&!box.dataset.oldToggle){box.dataset.oldToggle='1';box.addEventListener('toggle',e=>{if(e.target.classList?.contains('h-batch-old'))H.batchOldOpen=e.target.open;},true);}
     const statusHtml=`<div class="h-batch-status" data-state="${st.state}" role="status"><p>${H.genFailed?'<b>The latest Generate did not finish.</b> These are your earlier slips. ':''}${esc(batchWhy(st,b))}${old?` Chances, payouts and expected returns below are the values at generation (${genAt}), not current values.`:''}${b.unreadable?` ${b.unreadable} earlier ${b.unreadable===1?'slip':'slips'} could not be read.`:''}</p>${old?fresh:''}</div>`;
-    box.innerHTML=(fold?statusHtml+`<details class="h-batch-old"${H.batchOldOpen?' open':''}><summary><b>Earlier batch</b> · ${slips.length} ${slips.length===1?'slip':'slips'} · generated ${genAt} · every game has started</summary>`:'')+`<header class="h-batch-head"><div><span class="h-eyebrow">GENERATED LINEUPS</span><h2>${slips.length} separate slips</h2><p><span class="h-batch-state" data-state="${st.state}">${BATCH_STATE[st.state]}</span> · generated ${genAt} · ${H.batchSaved?'Saved to your account':'Not yet saved across devices'}${b.options?.noRepeatProps?' · No repeat props':''}${{no_goblins:' · No goblins',one_goblin:' · At most 1 goblin',standard:' · No goblins or demons'}[b.options?.lines]||''}${b.options?.awpHs==='out'&&(b.options?.sports||[]).includes('cs2')?' · No AWPer headshots':''}${statsText(b)}</p></div>${!H.batchSaved?'<button data-hub="save-batch">Retry save</button>':''}</header>`
+    box.innerHTML=(fold?statusHtml+`<details class="h-batch-old"${H.batchOldOpen?' open':''}><summary><b>Earlier batch</b> · ${slips.length} ${slips.length===1?'slip':'slips'} · generated ${genAt} · every game has started</summary>`:'')+`<header class="h-batch-head"><div><span class="h-eyebrow">GENERATED LINEUPS</span><h2>${slips.length} separate slips</h2><p><span class="h-batch-state" data-state="${st.state}">${BATCH_STATE[st.state]}</span> · generated ${genAt} · ${H.batchSaved?'Saved to your account':'Not yet saved across devices'}${b.options?.noRepeatPlayers?' · No repeat players':b.options?.noRepeatProps?' · No repeat props':''}${{no_goblins:' · No goblins',one_goblin:' · At most 1 goblin',standard:' · No goblins or demons'}[b.options?.lines]||''}${b.options?.awpHs==='out'&&(b.options?.sports||[]).includes('cs2')?' · No AWPer headshots':''}${statsText(b)}</p></div>${!H.batchSaved?'<button data-hub="save-batch">Retry save</button>':''}</header>`
       +(fold?'':statusHtml)
       +(slips.some(s=>s.decision?.kind==='research')?'<p class="h-history-note">Research drafts \u00b7 0U. Check the final payout in your app. No stake is recommended.</p>':'')
       +exposureHtml(b)+eligibilityHtml(b,b.options||{},slips.length<(b.options?.count||0))
-      +`<p class="h-batch-note">${b.options?.source==='ev'?'Built from positive-EV book-priced legs using the selected entry rules. The chance beside each leg remains Grader’s published chance, not the book estimate. Every slip is rechecked when opened.':'Ranked by what each chance band has won on settled results. The chance beside a leg is the model’s published chance; all-hit chance multiplies the ranked leg chances across different matches, and a push counts as not winning. Repeated players across slips share risk. Every slip is rechecked when opened.'}</p>${b.pool?.markets?.length?`<details class="h-batch-note"><summary>Available markets used for ranking</summary><p>${b.pool.markets.map(m=>`${esc(SPORTS[m.sport]||m.sport)} · ${esc(m.label)}: ${esc(m.legs)} eligible props`).join(" · ")}</p><p>The highest-ranked eligible combination is selected under your entry rules. A market is not added just to balance the mix.</p></details>`:""}<div class="h-batch-grid">${slips.map((s,i)=>{
+      +`<p class="h-batch-note">${b.options?.source==='ev'?'Built from positive-EV book-priced legs using the selected entry rules. The chance beside each leg remains Grader’s published chance, not the book estimate. Every slip is rechecked when opened.':'Each pick shows the model estimate. Ranking also uses settled results where available. The all-hit estimate assumes different matches are independent and counts a push as no win. Slips that share a player can lose together.'}</p>${b.pool?.markets?.length?`<details class="h-batch-note"><summary>Available markets used for ranking</summary><p>${b.pool.markets.map(m=>`${esc(SPORTS[m.sport]||m.sport)} · ${esc(m.label)}: ${esc(m.legs)} eligible props`).join(" · ")}</p><p>We compare combinations that fit your rules. Several picks can come from the same market.</p></details>`:""}<div class="h-batch-grid">${slips.map((s,i)=>{
       const ss=st.slips[i]||{state:st.state}, closed=ss.state==='historical'||ss.state==='partly_started', recheck=!closed&&ss.state!=='current';
       /* combined-1204 review: a leg held since generation prints no chance, and the slip's all-hit chance / expected return
          (which multiply that chance in) are not shown */
@@ -2852,7 +2905,7 @@ export function mount(C) {
       const pick=(id,v)=>{const el=$(id);if(!el||v==null)return;const want=String(v);if(![...el.options].some(x=>x.value===want&&!x.disabled)||el.value===want)return;el.value=want;el.dispatchEvent(new Event('change',{bubbles:true}));};
       if(Array.isArray(o.sports)&&o.sports.length)document.querySelectorAll('#hub-generation-sports input').forEach(x=>{const on=o.sports.includes(x.value);if(x.checked!==on){x.checked=on;x.dispatchEvent(new Event('change',{bubbles:true}));}});
       pick('hub-generation-book',o.platform);pick('hub-generation-type',o.entryType);pick('hub-generation-slips',o.count);pick('hub-generation-count',o.size);
-      pick('hub-generation-mix',o.mix);pick('hub-generation-games',o.games);pick('hub-generation-repeats',o.noRepeatProps?'none':'allow');
+      pick('hub-generation-mix',o.mix);pick('hub-generation-games',o.games);pick('hub-generation-repeats',o.noRepeatPlayers?'players':o.noRepeatProps?'none':'allow');
       pick('hub-generation-lines',o.lines);pick('hub-generation-side',o.side||'any');pick('hub-generation-awphs',o.awpHs);
     }
     $('hub-generate')?.focus({preventScroll:true});
@@ -2877,9 +2930,9 @@ export function mount(C) {
       <label class="h-goblin-rule">Goblins<select id="hub-generation-lines" aria-describedby="hub-generation-lines-help">${LINE_RULES.map(([v,t])=>`<option value="${v}"${v===H.slipLines?' selected':''}>${t}</option>`).join('')}</select><small id="hub-generation-lines-help">Goblins are easier lines that pay less. Grader leaves them out unless you allow them.</small></label>
       ${allowed().includes('cs2')?`<label class="h-goblin-rule h-awp-rule" id="hub-generation-awphs-wrap">AWPer headshots<select id="hub-generation-awphs" aria-describedby="hub-generation-awphs-help"><option value="out"${H.awpHs==='out'?' selected':''}>Leave out</option><option value="allow"${H.awpHs==='allow'?' selected':''}>Allow</option></select><small id="hub-generation-awphs-help">CS2 headshot lines for AWPers. Grader leaves them out of your slips and suggested swaps unless you allow them.</small></label>`:''}
       <label>Game selection<select id="hub-generation-games"><option value="spread">One per match</option><option value="stacks">Same match (Underdog)</option></select></label>
-      <label>Prop reuse<select id="hub-generation-repeats"><option value="allow">Allow across slips</option><option value="none">No repeat props</option></select></label>
+      <label>Prop reuse<select id="hub-generation-repeats"><option value="allow">Allow across slips</option><option value="none">No repeat props</option><option value="players">No repeat players</option></select></label>
       <details class="h-generation-more"><summary>More filters <span id="hub-generation-filter-count"></span></summary><div><label>Pick side<select id="hub-generation-side"><option value="any">Either side</option><option value="over">Overs only</option><option value="under">Unders only</option></select><small>Uses Grader’s recommended side. Picks are never flipped to fill a slip.</small></label><fieldset id="hub-generation-markets" class="h-gen-markets"><legend>Markets</legend><p id="hub-generation-markets-note">Every market of the ticked sports. Untick a market to leave it out.</p><div id="hub-generation-markets-list"></div></fieldset></div></details>
-      <div class="h-generation-submit"><p id="hub-generation-summary" role="status" aria-live="polite"></p><button id="hub-generate" data-hub="generate">Generate slips</button><small>Current lines are rechecked before results appear.</small></div></div><p id="hub-generation-status" role="status" aria-live="polite"></p><div id="hub-generation-why"></div><details><summary>How lineups are built</summary><p>Only open lines enter: the platform feed is current, the match has not started, Grader’s side is offered and the line is not held. CS2 legs carry a live grade of B or better with a stake; LoL legs carry the model’s letter; NBA and NFL legs carry Grader’s letter (A to C) and rank by Grader’s chance until their bands have settled results. Each leg ranks by what its chance band (sport, stat, side and chance) has won on settled results, so a band that has not held up ranks lower. A slip takes the combination with the best all-hit chance: one leg per player, one leg per match unless you choose same-match legs on Underdog, and the platform’s entry rules. All-hit chance multiplies the leg chances across different matches; a push counts as not winning. Goblins (PrizePicks lines set below the standard line, which pay less) stay out of every slip and every suggested swap unless you allow them under Goblins: at most one per slip, or any number; No goblins or demons keeps standard lines only. A goblin you add yourself is never removed. AWPer headshots (CS2 headshot lines for players Grader lists as AWPers) stay out of every CS2 slip and suggested swap unless you allow them; one you add yourself stays on your slip. No repeat props uses each player’s stat and period once across the batch, every line and side included; with repeats allowed, a leg already used ranks lower, and the same slip is never built twice. Every slip is rechecked against the current offer before it appears.</p></details></section>`;
+      <div class="h-generation-submit"><p id="hub-generation-summary" role="status" aria-live="polite"></p><button id="hub-generate" data-hub="generate">Generate slips</button><small>Current lines are rechecked before results appear.</small></div></div><p id="hub-generation-status" role="status" aria-live="polite"></p><div id="hub-generation-why"></div><details><summary>How lineups are built</summary><p>Only open lines enter: the platform feed is current, the match has not started, Grader’s side is offered and the line is not held. Each sport applies its own eligibility checks. Rankings use the model estimate and settled results where available. A player’s grade describes the forecast. A draft can include research picks with no stake. Auto-build compares eligible combinations under the app’s entry rules. It takes one leg per player and uses different matches, unless you allow same-match legs on Underdog. The all-hit estimate assumes different matches are independent. A push counts as no win on that leg. Actual payouts can change after a push. Goblins (PrizePicks lines set below the standard line, which pay less) stay out of every slip and every suggested swap unless you allow them under Goblins: at most one per slip, or any number; No goblins or demons keeps standard lines only. A goblin you add yourself is never removed. AWPer headshots (CS2 headshot lines for players Grader lists as AWPers) stay out of every CS2 slip and suggested swap unless you allow them; one you add yourself stays on your slip. No repeat players uses each player once across the batch, even across different stats. No repeat props limits each player’s stat and period to one slip, including all lines and sides. When repeats are allowed, a leg already used ranks lower. The same slip is never built twice. Every slip is rechecked against the current offer before it appears.</p></details></section>`;
   }
   /* 30 days of the record; a run of days with no decided pick folds into one quiet tile instead of a wall of dashes */
   function calendarHTML(doc){
