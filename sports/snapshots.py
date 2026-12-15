@@ -1080,6 +1080,14 @@ def build(con, league, now=None, base=None, history=True, results=True):
     fd_info = forecast_detail.enrich(forecasts, league,
                                      with_pmf_for={k for k, f in forecasts.items() if f.get("kind") != "market"})
     stage("forecast detail")
+    if league == "nba":
+        try:
+            from . import nba_rotation
+            projected = nba_rotation.attach(forecasts, events, now)
+            if projected:
+                fd_info["rotation"] = projected
+        except Exception as exc:  # a missing/corrupt projection pass cannot take down the board
+            fd_info["rotation_error"] = type(exc).__name__
     run = forward_run(league)
     if stale_hold:
         run = dict(run, hold=stale_hold)                    # sh-1: the shown reason states the fact
@@ -1591,6 +1599,18 @@ def guard_row(league, row, forecasts, view_row, now, avail=None, opens=None, cou
         x, code = board_view.quote_x(league, row["stat"], po, pu, mu, line, mkc, l10, iv, raw=raw, view=view_row,
                                      now=now, platform=q.get("platform"), own_po=board_view.own_chance(q),
                                      model_pp=model_pp, calfb=calfb, model=model, reason_codes=codes, books=bx)
+        rotation = (src or {}).get("rotation") if league == "nba" else None
+        if rotation and not avail and not x.get("b"):
+            # A better expected total is not a new calibration. Let the existing
+            # signal require agreement with the new mean, but never lift a hold
+            # or an explicit 0U restriction on the probability forecast.
+            prior, old_code = board_view.quote_x(
+                league, row["stat"], po, pu, rotation["control"], line, mkc, l10, iv,
+                raw=raw, view=view_row, now=now, platform=q.get("platform"),
+                own_po=board_view.own_chance(q), model_pp=model_pp, calfb=calfb, model=model,
+                reason_codes=codes, books=bx)
+            if prior.get("b") or (prior.get("gr") == "Lean" and x.get("ln") == prior.get("ln")):
+                x, code = prior, old_code
         if avail:                                        # av-1: ruled out / inactive - no side, letter, stake or leg
             x, code = availability.x_of(avail), avail
         else:
@@ -1879,6 +1899,8 @@ def compact_forecasts(forecasts, rows):
         out[fid] = {"m": f["model_version"], "mu": f["projection_mean"], "po": f["p_over"], "pu": f["p_under"],
                     "pp": f["p_push"], "at": f["forecast_at"], "ro": 1 if f["research_only"] else 0,
                     "rv": f["for_revision"], "ln": f["line"], "k": f.get("kind")}
+        if f.get("league") == "nba" and f.get("rotation"):
+            out[fid]["rotation"] = f["rotation"]
         # Only an exact native forecast may join same-version settlement evidence.
         # The website also checks the revision and signal against this tuple.
         rid = f.get("offer_record_id")

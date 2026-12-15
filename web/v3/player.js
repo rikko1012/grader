@@ -1766,7 +1766,7 @@
     };
     var body = grp('is-for', 'Supports ' + S, sup) + grp('is-against', 'Works against ' + S, ag) + grp('is-ctx', 'Context', ctx);
     if (!body) return '';
-    var used = num(sc.projection) && line != null && !sc.chance_withheld && (r.sport !== 'dota' || sc.side) ? '<p class="v3p-ev3__used"><span class="v3p-tag3 is-g">Used in the grade</span> Projection ' + esc(sc.projection.toFixed(1)) + ' against the ' + esc(line) + ' line. The items above are past results and research.</p>' : '';
+    var used = num(sc.projection) && line != null && !sc.chance_withheld && (r.sport !== 'dota' || sc.side) ? '<p class="v3p-ev3__used"><span class="v3p-tag3 is-g">' + (sc.rotation ? 'Minutes model' : 'Used in the grade') + '</span> Projection ' + esc(sc.projection.toFixed(1)) + ' against the ' + esc(line) + ' line. The items above are past results and research.</p>' : '';
     return '<section class="v3p-ev3" aria-label="Evidence"><header><h4>Evidence</h4><p>' + (side ? 'What the record says about ' + esc(S + ' ' + line) + '.' : 'What the record says at this line.') + '</p></header>' + body + used
       + (brief ? '<button type="button" class="v3p-more3" data-v3p-tab="evidence">All evidence and model inputs</button>' : '') + '</section>';
   }

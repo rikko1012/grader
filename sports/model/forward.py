@@ -609,6 +609,11 @@ def forecast_league(scon, hcon, league, forecast_at=None, log=print):
     rec5 = _ro1_recorder(hcon, league, forecast_at, art["sha"], len(art["markets"]))   # ro-1 CAPTURE (proposed A15)
     rec6 = _rvs1_recorder(scon, hcon, league, forecast_at, log)                # rvs-1 SHADOW (REGISTER A16)
     rec7 = _fwd_recorder(scon, hcon, league, forecast_at, log, events=events)   # nmr-1 / rvs-2 SHADOW
+    rotation_rows = None
+    if league == "nba" and (os.getenv("RENDER_SERVICE_ID") or os.getenv("SPORTS_NBA_ROTATION") == "1"):
+        from .. import nba_rotation
+        if nba_rotation.enabled():
+            rotation_rows = {}
     if rec7 is not None:
         try:
             from gradecore import market_rivals
@@ -806,6 +811,11 @@ def forecast_league(scon, hcon, league, forecast_at=None, log=print):
             rec6.market(mk, rvs1_items, events)             # writes rvs1_* tables of shadow.db only; never raises
         if rec7 is not None:
             rec7.market(mk, fwd_items, events)              # writes nmr1_* / rvs2_* + fwd_pending only; never raises
+            if rotation_rows is not None:
+                try:
+                    nba_rotation.collect(rotation_rows, rec7, mk, fwd_items, events)
+                except Exception as exc:
+                    out.setdefault("rotation_errors", {})[mk] = type(exc).__name__
         log({"league": league, "market": mk, "written": out["written"]})
         step("recorders")
     out["put_commits"] = batch.commits
@@ -848,6 +858,11 @@ def forecast_league(scon, hcon, league, forecast_at=None, log=print):
     if rec7 is not None:
         out["shadow_" + rec7.PREFIX] = rec7.close()
     _finish_extra(scon, hcon, forecast_at, extra, out, log)
+    if rotation_rows is not None:
+        try:
+            out["rotation"] = nba_rotation.publish(rotation_rows, forecast_at)
+        except Exception as exc:
+            out["rotation"] = {"error": type(exc).__name__}
     step("additional")
     out["phase_seconds"] = {k:round(v, 3) for k,v in spent.items()}
     return out

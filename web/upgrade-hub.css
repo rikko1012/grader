@@ -984,6 +984,14 @@ html[data-ui-tokens] #u-hub.h-board-mode .h-top{position:static;width:auto;heigh
 #u-hub .h-card .h-dec-add:disabled{background:#2a3442;border-color:#2a3442;color:#8796a9}
 #u-hub .h-card .h-dec-act [data-hub=open-line]{background:transparent;color:#b7d3fc;border-color:#3e526c}
 #u-hub .h-dec-note{flex-basis:100%;font-size:11px;color:#edb968}
+#u-hub .h-decision .h-rotation{grid-column:1/-1;flex:1 0 100%;min-width:0;width:100%;border-top:1px solid var(--sc-hair,#2c3646);color:var(--sc-muted,#a3b3c9);font-size:13px;line-height:1.5}
+#u-hub .h-rotation summary{cursor:pointer;display:flex;align-items:center;min-height:44px;gap:9px;list-style:none}
+#u-hub .h-rotation summary::-webkit-details-marker{display:none}
+#u-hub .h-rotation summary b{font-variant-numeric:tabular-nums;color:var(--sc-text,#e9f3ff)}
+#u-hub .h-rotation summary::after{content:"";height:7px;width:7px;border:solid currentColor;border-width:0 1.5px 1.5px 0;transform:rotate(45deg);margin:-3px 5px 0 auto}
+#u-hub .h-rotation[open] summary::after{transform:rotate(225deg);margin-top:3px}
+#u-hub .h-rotation p{margin:0 0 8px;overflow-wrap:anywhere}
+#u-hub .h-rotation summary:focus-visible{outline:2px solid currentColor;outline-offset:1px}
 #u-hub .h-card-tabs{flex:none;display:flex;gap:2px;padding:0 16px;border-bottom:1px solid #2e3540;overflow-x:auto}
 #u-hub .h-card .h-card-tabs button{flex:none;padding:0 14px;border:0;border-bottom:2px solid transparent;border-radius:0;background:transparent;color:#aebaca;font-size:13px}
 #u-hub .h-card .h-card-tabs button[aria-selected=true]{border-bottom-color:#77adff;color:#f4f7fc}

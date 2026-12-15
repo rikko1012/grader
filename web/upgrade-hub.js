@@ -2011,6 +2011,23 @@ export function mount(C) {
     return `<p class="h-history-note">Weight in the grade: 0. ${esc(u?u.label:(m.note||'The grade does not use HLTV map chances yet.'))}</p>`
       +(u&&u.shadow!=null&&u.projection!=null?`<p class="h-history-note">Map-weighted projection (shadow) ${esc(u.shadow)} · live projection ${esc(u.projection)}</p>`:'');
   }
+  function rotationHtml(r) {
+    const p=r.scout?.rotation, college=r.sport==='cbb';
+    if ((!college&&r.sport!=='nba')||!p||!num(p.minutes)||!num(p.games)||!num(r.scout.projection))return '';
+    const role=college?'Recent rotation':p.role==='starter'?'Confirmed starter':p.role==='bench'?'Confirmed bench':'Recent rotation';
+    const basis=college
+      ?'Minutes reflect how often this player started recently and how long they played in each role. Games with five fouls are counted separately when there is enough history.'
+      :p.role==='recent'?'Minutes use recent playing time, starts and rest. No confirmed lineup was available for this projection.'
+      :'Minutes use the pregame lineup, recent playing time and rest.';
+    const news=college?'':!num(p.out)?' No verified absence adjustment.':p.out===0?' No rotation teammates were confirmed out.':
+      ' The model redistributes minutes and opportunities for '+p.out+(p.out===1?' absent teammate.':' absent teammates.');
+    const notes=college?'A separate model estimates the chance of clearing the line. This total alone cannot earn a grade.':
+      'The grader checks the projection against a separate probability estimate at this line.';
+    const detail=college&&num(p.starts)&&num(p.five_fouls)
+      ?' Weighted start share '+Math.round(p.starts*100)+'%. Five-foul games '+p.five_fouls+'.':'';
+    return '<details class="h-rotation"><summary><b>'+esc(p.minutes.toFixed(1))+' min projected</b><span>'+esc(role)+'</span></summary>'+
+      '<p>'+esc(basis+news)+'</p><p>'+esc('Based on '+p.games+' games.'+detail+' '+notes)+'</p></details>';
+  }
   function decisionHtml(r) {
     const side=H.histSide, line=r.offer.line, s=r.scout, quotes=C.siblings(r), on=C.onSlip(r);
     const marketOnly=r.sport==='soccer'&&r.offer.platform==='underdog'&&(!r.offer.over.offered||!r.offer.under.offered);
@@ -2031,6 +2048,7 @@ export function mount(C) {
       <div class="h-dec-chance"><b title="${cnote?esc(cnote):'Grader chance (model estimate)'} · ${sideWord(side)} ${esc(line)}"${cnote?' data-basis="excl_push"':''}>${chance==null?'—':pct(chance)}</b>${pick?`<span class="h-dec-pick">${pick}</span>`:''}${num(s.units)&&s.side===side&&!notOffered(r)&&!C.oneSided(r)&&(!r.extra||!!r.extra.graded)?`<span class="h-dec-stake" title="Grader's stake on this line">Stake ${esc(String(s.units))}U</span>`:''}${s.side===side?belowChip(r):''}</div>
       <div class="h-dec-proj"><b>${num(s.projection)?esc(s.projection.toFixed(1)):num(de?.projection)?esc(de.projection.toFixed(1)):form?esc(form.projection.toFixed(duo || Math.abs(form.projection)<10 ? 2 : 1)):'—'}</b><span>${duo?'Form total':form?.previous_clubs_only?'Prior team':form?'Form proj.':'Proj.'}</span></div>${P('prefs')&&s.side===side&&parOf(r)&&!notOffered(r)?`<small class="h-dec-size">Break-even ${esc(beOdds(parOf(r)))}${sizeText(parOf(r))?` · ${esc(sizingLabel())}: ${esc(sizeText(parOf(r)))}`:''}</small>`:''}
       ${r.research_only&&!r.slip_ok?`<div class="h-dec-act h-dec-view"><small>${duo?'Two separate histories. No pick or stake.':(r.format_note||r.forecast_pending)?esc(s.hold?.reason||'Research only'):r.price_pending?esc(s.hold?.reason||'Checking the updated price.'):de||r.sport==='dota'||r.view_only||R.me.features?.new_sports?.[r.sport]?'View only.':form?.previous_clubs_only?'Previous teams only. No pick or stake.':form?'Recent form only. No pick or stake.':s.projection!=null?'Model estimate · pick tracking is not connected for this sport yet.':'View only. Player history is available without a forecast.'}</small></div>`:against?againstHtml():offFact(r)?`<div class="h-dec-act h-dec-view"><small>${esc(offFact(r).label||offFact(r).text)}. No pick on this line.</small></div>`:C.oneSided(r)&&!r.extra?`<div class="h-dec-act h-dec-view"><small>${esc(C.oneSidedNote(r))}</small></div>`:r.extra?`<div class="h-dec-act h-dec-view"><small>View only. Slips are PrizePicks or Underdog entries; open ${esc(r.offer.platform_label)} to play this line.</small></div>`:`<div class="h-dec-act">${marketOnly?'<small>One side offered. Unavailable for slips.</small>':`<button class="h-dec-add${on?' is-on':''}" data-hub="detail-add" ${on||eligible?'':'disabled'}>${on?'On slip ✓':`Add ${sideWord(side)} ${esc(line)}`}</button>`}${R.me.features?.book_links&&(['cs2','lol','nba','nfl'].includes(r.sport)||r.offer.has_entry_link===true)&&r.offer.platform==='underdog'?`<button data-hub="open-line" ${eligible?'':'disabled'}>Open in Underdog</button>`:''}</div>`}
+      ${rotationHtml(r)}
       ${!r.offer[side].offered&&!against&&!r.extra?.reference_only?'<small class="h-dec-note">This side is not offered on the selected platform.</small>':''}`;
   }
   /* ---- "Why Grader leans Over / Under" (owner 2026-11-06: "people have no idea why they should take the props"). Plain facts at the
@@ -2094,7 +2112,8 @@ export function mount(C) {
     const chance=C.printedChanceOf(r,side), cdir=num(chance)&&Math.abs(chance-.5)>1e-9?(chance>.5?1:-1):null, xp=C.chanceNote(r)?', excluding pushes':'';   /* pb-2: the printed basis */
     if(num(s.projection)&&Number.isFinite(line)){
       const gap=s.projection-line;
-      out.scout.push(fact(`Grader projects <b>${f1(s.projection)}</b> ${stat}, ${Math.abs(gap)<0.05?'right on':`<b>${f1(Math.abs(gap))}</b> ${gap>0?'above':'below'}`} the ${esc(r.offer.line)} line${num(chance)?` · <b>${pct(chance)}</b> chance ${Side}${xp}`:''}`,true,cdir??(toward(s.projection)?1:away(s.projection)?-1:0)));
+      const gapDir=toward(s.projection)?1:away(s.projection)?-1:0;
+      out.scout.push(fact(`Grader projects <b>${f1(s.projection)}</b> ${stat}, ${Math.abs(gap)<0.05?'right on':`<b>${f1(Math.abs(gap))}</b> ${gap>0?'above':'below'}`} the ${esc(r.offer.line)} line${num(chance)?` · <b>${pct(chance)}</b> chance ${Side}${xp}`:''}`,true,s.rotation?gapDir:cdir??gapDir));
     } else if(num(chance)) out.scout.push(fact(`Grader gives <b>${pct(chance)}</b> chance ${Side} ${esc(r.offer.line)}${xp}`,true,cdir??0));
     /* 2. results at THIS line: L10 first, L5 / L20 / season beside it (the card's own tiles) */
     const all=(doc?.history?.series||[]).filter(g=>num(g.value));

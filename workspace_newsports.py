@@ -366,7 +366,31 @@ def _estimate(rec, f, sides):
                 "line": rec["offer"]["line"]}
         if wx.ratio_extreme(held):
             wx.withhold_record(rec, wx.hold_of("ratio", held, rec["sport"]))
+        elif rec["sport"] == "cbb" and sc.get("rotation"):
+            held["projection"] = sc["projection"]
+            if wx.ratio_extreme(held):
+                wx.withhold_record(rec, wx.hold_of("ratio", held, rec["sport"]))
     return rec
+
+
+def _college_projection(row, sc):
+    """An expected total only. The policy and chance still come from the original receipt."""
+    p, o, f = row.get("rotation"), row["offer"], row["forecast"]
+    if (not isinstance(p, dict) or p.get("model") != "workload-1@ef187d29fe1a87f618c0"
+            or f.get("version") != "ns-base-3" or o.get("sport") != "cbb"
+            or o.get("stat") not in ("points", "pra", "pa", "pr") or o.get("scope") != "full_game"
+            or o.get("variant") != "standard" or row.get("inferred_roster") or row["policy"].get("letters")
+            or not _num(p.get("mean")) or not 0 < p["mean"] <= 200
+            or not _num(p.get("minutes")) or not 0 < p["minutes"] <= 70
+            or type(p.get("games")) is not int or not 3 <= p["games"] <= 20
+            or not _num(p.get("starts")) or not 0 <= p["starts"] <= 1
+            or type(p.get("five_fouls")) is not int or not 0 <= p["five_fouls"] <= p["games"]):
+        return
+    sc.update(projection=p["mean"], projection_model=p["model"], projection_at=row["join"]["evaluated_at"],
+              rotation={k: p[k] for k in ("minutes", "games", "starts", "five_fouls")})
+    sc["read_rev"] = f["id"] + "-" + hashlib.sha256(json.dumps(p, sort_keys=True).encode()).hexdigest()[:12]
+    msg = f"Minutes and scoring rates from {p['games']} games. The chance uses a separate distribution."
+    sc["hold"]["reason"] = sc["validation"]["detail"] = msg
 
 
 def _record(row, sport):
@@ -415,6 +439,8 @@ def _record(row, sport):
                             p_over=f["p_over"] / decided, p_under=f["p_under"] / decided, p_push=f["p_push"])
         rec["slip_ok"] = True
     else:
+        if sport == "cbb" and row.get("rotation"):
+            _college_projection(row, rec["scout"])
         _estimate(rec, f, o.get("sides") or {})
         if row.get("inferred_roster"):
             rec["scout"]["hold"]["reason"] = "Roster inferred from PrizePicks and the last completed lineup. Research only."
@@ -643,6 +669,8 @@ def line_doc(srv, sport, book, rid):
     sc = r["scout"]
     fc = {"id": f["id"], "made_at": f["forecast_at"], "model_version": f["version"], "sample": f.get("sample") or 0,
           "side": sc["side"], "line": row["offer"]["line"], "projection": f.get("projection"), "grade": sc["grade"],
+          **({k: sc[k] for k in ("projection", "projection_model", "projection_at", "rotation")}
+             if sport == "cbb" and sc.get("rotation") else {}),
           # the card prints a chance exactly where the board shows one (a lettered row, or a model estimate on the model's side)
           **({"p_side": sc["p_side"]} if sc["p_side"] is not None else {})}
     doc = {"record": r, "forecast": fc,

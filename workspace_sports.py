@@ -719,6 +719,20 @@ def record_of(lg, doc, m, q, view):
                        **(_board_columns(v, line, opp) if workspace_h2h.board_enabled() else {})},
            "market_chance": {"p_over": mkc["po"], "p_under": mkc["pu"], "sources": mkc.get("n")} if mkc else None,
            "state": {"kind": "ok", "reason": None}}
+    if lg == "nba" and sc and sc.get("model") == "sm-1":
+        fg = (doc.get("fc") or {}).get(sc.get("fid") or (q.get("lr") or {}).get("f")) or {}
+        rotation = fg.get("rotation")
+        if (isinstance(rotation, dict) and rotation.get("mean") == sc.get("mu")
+                and _nn(rotation.get("minutes")) and _nn(rotation.get("games"))
+                and rotation.get("model") and rotation.get("at")):
+            target = rec["scout"]
+            target["projection_model"] = rotation["model"]
+            target["projection_at"] = rotation["at"]
+            target["rotation"] = {k: rotation[k] for k in ("minutes", "games", "role", "out") if k in rotation}
+            # A refresh of unchanged inputs must not invalidate a slip. A changed
+            # expectation, role or model must refresh both the card and tracking.
+            target["read_rev"] = "r-" + _hash(target["read_rev"], target["projection_model"],
+                                              target["projection"], target["rotation"])
     if no_stake:
         rec["scout"]["no_stake"] = no_stake
     if sc:
@@ -1809,6 +1823,8 @@ def line_doc(srv, lg, book, rid, snap=None):
     same, other = x.get("books") or ([], [])
     mk = rec.get("market_chance")
     forecast = {"id": x["fid"], "logged_at": x["at"], "model_version": x["model"], "p_saved": None} if x["fid"] else None
+    if forecast and lg == "nba" and rec["scout"].get("projection_model"):
+        forecast.update({k: rec["scout"][k] for k in ("projection", "projection_model", "projection_at", "rotation")})
     if forecast and rec["scout"].get("confirmed_at"):   # fc-confirm-1204: re-checked with the same inputs at
         forecast["confirmed_at"] = rec["scout"]["confirmed_at"]
     tally = rec["history"]["l10"]
@@ -1832,6 +1848,13 @@ def line_doc(srv, lg, book, rid, snap=None):
                  "h2h": card_h2h(hist, x["st"], rec["player"]["opponent"], x.get("oid"), x["l"]) if series else None,
                  "context": context_of(x, player, lg), "sports_card": sports_card(x, hist, player, lg),
                  "market": {"available": True, "p_over": mk["p_over"], "p_under": mk["p_under"], "source": f"{mk['sources']} market sources at this line"} if mk else {"available": False, "reason": "No market price at this exact line."}}
+    if lg == "nba" and rec["scout"].get("rotation"):
+        # Player and board snapshots can straddle a pass. Use the same
+        # point and clock as the selected board row even on the Stats tab.
+        card = doc.get("sports_card") or {}
+        if card.get("forecast"):
+            doc["sports_card"] = dict(card, forecast=dict(card["forecast"], mean=rec["scout"]["projection"],
+                                                      projection_at=rec["scout"]["projection_at"]))
     if x.get("wh") and isinstance(doc.get("sports_card"), dict) and doc["sports_card"].get("detail"):
         # cw-1204 / po-1204: the forecast's ladder and distribution chart are chances too - withheld on this held line (a new
         # dict: the cached player file is not touched). x.wh covers the po-1204 price_old holds too (record_of above)

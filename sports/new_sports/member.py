@@ -540,6 +540,10 @@ def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_B
     now = _instant(now) if now is not None else datetime.now(timezone.utc)
     root = Path(root)
     counts, feeds = {}, {}
+    rotation = None
+    if sport == "cbb" and env.get("SPORTS_CBB_ROTATION", "1") == "1":
+        from . import cbb_rotation
+        rotation = {}
 
     def count(k, n=1):
         counts[k] = counts.get(k, 0) + n
@@ -709,6 +713,8 @@ def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_B
                 "history": {"games": games, "windows": windows,
                             "avg": (sum(g["value"] for g in games[:10]) / len(games[:10])) if games else None},
             })
+            if rotation is not None:
+                cbb_rotation.prepare(rotation, rows[-1], r, now)
     finally:
         if con is not None:
             con.close()
@@ -738,6 +744,13 @@ def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_B
     fit_rows(doc, max_rows, max_bytes)
     counts["rows"] = len(rows)
     counts["rows_joined"] = sum(1 for r in rows if "forecast" in r)
+    if rotation:
+        try:
+            cbb_rotation.attach(root / sport / "history.db", doc, rotation,
+                                max_bytes - len(_canon(doc).encode()) - 256, budget_s - (clock() - t0))
+        except Exception as exc:
+            counts["rotation_unavailable"] = type(exc).__name__
+        rotation.clear()
     if src_ok and rows and (root / sport / "history.db").exists():
         # Use spare bytes for exact-opponent meetings and map forecasts after every offer has its place.
         try:
