@@ -14,6 +14,7 @@ Canonical LoL tables from the stored Leaguepedia rows: internal ids with source 
 c_series / c_games / c_player_games are rebuilt from scratch on every build; ids, mappings, history and quarantine persist.
 """
 import json
+import os
 import re
 import time
 from collections import Counter, defaultdict
@@ -225,6 +226,7 @@ def _flush(con, pgs):
 SRC_LE_TEAM, SRC_LE_PLAYER, SRC_LE_MATCH, SRC_LE_GAME = "lolesports:team", "lolesports:player", "lolesports:match", "lolesports:game"
 SERIES_NOW_META = "series_now:"     # audit-1215 #7: meta key prefix, LE series sid -> the Leaguepedia sid now holding that series
 RELINK_META, RELINK_MAX = "relink_builds", 3     # audit-1215 #71: builds in a row whose second pass still linked ids
+ADJACENT_DAY_FLAG, ADJACENT_DAY_TOL_S = "SCOUT_AUDIT1215_LOLDAY", 3 * 3600   # audit-1215 #73 (default off)
 
 
 def le_patch(version):
@@ -551,6 +553,16 @@ def _lolesports(con, at, series, games, pgs, checks, overlaps=None):
         # series on the same day by code. Both names on the same day also need the same-numbered games to start within
         # 60 minutes when the times are known.
         same = [s for s in same if times_agree(s, 3600) is not False]
+        if not same and t0 is None and start and os.environ.get(ADJACENT_DAY_FLAG, "0").strip().lower() in ("1", "true", "on", "yes"):
+            # audit-1215 #73 (SCOUT_AUDIT1215_LOLDAY, default off): an upcoming match whose two scheduled times fall on either side
+            # of 00:00 UTC - the adjacent days' Leaguepedia series with the same two teams, scheduled within 3 h of this start
+            st = _ts(start)
+            days = {datetime.fromtimestamp(st + d, timezone.utc).strftime("%Y-%m-%d") for d in (-86400, 86400)}
+            same = [s for d in days for s in lp_by_day.get(d, []) if {s["team1"], s["team2"]} & a and {s["team1"], s["team2"]} & b
+                    and _ts(s.get("scheduled_utc") or s.get("first_game_utc")) is not None
+                    and abs(_ts(s.get("scheduled_utc") or s.get("first_game_utc")) - st) <= ADJACENT_DAY_TOL_S]
+            if same:
+                out["left_out_adjacent_day_scheduled"] += 1
         if not same:
             # 2026-10-17 audit: a team named differently in the two sources ("kt Challengers" / "KT Rolster Challengers")
             # hid real overlaps. The same series = one team known AND game 1 starting within 20 minutes of the

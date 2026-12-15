@@ -163,3 +163,57 @@ def test_72_a_sweep_with_only_unchanged_rows_does_not_mark_dirty(con, monkeypatc
     con.commit()
     ingest.sweep(con, "ScoreboardGames", "2026-10-01 00:00:00", "2026-10-15 00:00:00")
     assert store.get_meta(con, "dirty") is None
+
+
+# ---------------------------------------------------------------- #73: an upcoming match listed on both sides of 00:00 UTC
+def _upcoming_pair(con, lp_when="2026-12-14 00:00:00", le_start="2026-12-13T23:00:00Z", le_names=("Alpha Esports", "Beta Gaming")):
+    load_world(con)
+    put(con, "MatchSchedule", [{"MatchId": "M9", "OverviewPage": "Test League 2026", "Team1": "Alpha Esports", "Team2": "Beta Gaming",
+                                "BestOf": "3", "DateTime_UTC": lp_when}], at="2026-12-01T00:00:00Z")
+    teams = [{"id": "LA", "name": le_names[0], "code": "ALP", "game_wins": 0}, {"id": "LB", "name": le_names[1], "code": "BET", "game_wins": 0}]
+    store.put_rows(con, "LE:Match", [{"match_id": "X9", "league_slug": "tl", "league": "Test League", "start": le_start, "best_of": 3,
+                                      "teams": teams, "games": [{"number": 1, "id": "u1", "state": "unstarted", "sides": {}}]}],
+                   lambda r: r["match_id"], lambda r: le_start[:19].replace("T", " "), None, "2026-12-01T00:00:00Z")
+    con.commit()
+
+
+def _series_dump(con):
+    return [tuple(r) for r in con.execute("SELECT * FROM c_series ORDER BY sid")]
+
+
+def test_73_flag_off_keeps_both_copies_as_today(con, monkeypatch):
+    monkeypatch.delenv("SCOUT_AUDIT1215_LOLDAY", raising=False)
+    _upcoming_pair(con)
+    out = build.build(con)
+    assert con.execute("SELECT COUNT(*) FROM c_series WHERE scheduled_utc LIKE '2026-12-1%'").fetchone()[0] == 2   # the defect
+    assert "left_out_adjacent_day_scheduled" not in out["lolesports"]
+
+
+def test_73_flag_on_leaves_the_lolesports_copy_out_across_midnight(con, monkeypatch):
+    monkeypatch.setenv("SCOUT_AUDIT1215_LOLDAY", "1")
+    _upcoming_pair(con)
+    out = build.build(con)
+    rows = con.execute("SELECT source FROM c_series WHERE scheduled_utc LIKE '2026-12-1%'").fetchall()
+    assert [r[0] for r in rows] == ["leaguepedia"] and out["lolesports"]["left_out_adjacent_day_scheduled"] == 1
+
+
+def test_73_flag_on_needs_the_start_within_3_hours(con, monkeypatch):
+    monkeypatch.setenv("SCOUT_AUDIT1215_LOLDAY", "1")
+    _upcoming_pair(con, le_start="2026-12-13T20:30:00Z")             # 3.5 h apart: not taken as the same series
+    build.build(con)
+    assert con.execute("SELECT COUNT(*) FROM c_series WHERE scheduled_utc LIKE '2026-12-1%'").fetchone()[0] == 2
+
+
+def test_73_flag_off_and_on_build_the_same_tables_without_a_midnight_pair(tmp_path, monkeypatch):
+    dumps = []
+    for i, flag in enumerate(("0", "1")):
+        monkeypatch.setenv("LOL_CENTER_DB", str(tmp_path / f"c{i}.db"))
+        monkeypatch.setenv("SCOUT_AUDIT1215_LOLDAY", flag)
+        c = store.connect()
+        try:
+            _upcoming_pair(c, lp_when="2026-12-14 09:00:00", le_start="2026-12-14T09:00:00Z")   # the same-day rule already holds
+            build.build(c, at="2026-12-01T00:00:00Z")
+            dumps.append(_series_dump(c))
+        finally:
+            c.close()
+    assert dumps[0] == dumps[1] and len(dumps[0]) == 2
