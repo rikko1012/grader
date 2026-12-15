@@ -1,14 +1,19 @@
-"""dfs-1 in a real browser at 1440 and 390: with SCOUT_DFS_SLEEPER=1 the Sleeper tab's same-line row shows the Underdog row's letter
-and its stake on the card, the banner says how the rows are graded, and nothing reaches a slip. Real Handler + fixtures; no network.
-Set PHASE4_SHOTS=<folder> to keep screenshots."""
+"""Check same-line Sleeper grades on desktop and phone.
+
+The reference can supply a letter. A view-only offer has its own zero stake.
+Set PHASE4_SHOTS=<folder> to keep screenshots.
+"""
+import re
+
 import pytest
 
 from tests.test_phase4_browser import hub, shot, sleeper  # noqa: F401
-from tests.test_upgrade_browser import in_sheet, close_sheet, browser, env, ctx, context, open_page, no_h_scroll, DESK, PHONE  # noqa: F401
+from tests.test_upgrade_browser import in_sheet, close_sheet, browser, env, ctx, context, no_h_scroll, DESK, PHONE  # noqa: F401
 
 
 @pytest.mark.parametrize('size', [DESK, PHONE])
-def test_sleeper_tab_rows_carry_the_pickem_rows_letter_and_stake(browser, env, sleeper, monkeypatch, size):
+def test_sleeper_same_line_keeps_grade_and_zero_stake(browser, env, sleeper, monkeypatch, size):  # noqa: F811 - pytest injects imported fixtures
+    monkeypatch.delenv('SCOUT_UNITS_ALL', raising=False)
     monkeypatch.setenv('SCOUT_DFS_SLEEPER', '1')
     c = context(browser, env, size)
     try:
@@ -25,7 +30,12 @@ def test_sleeper_tab_rows_carry_the_pickem_rows_letter_and_stake(browser, env, s
         v.locator('.h-add').click()
         p.wait_for_selector('#hub-card:not([hidden]) #hub-detail .h-extra-detail')
         dec = p.locator('#hub-decision').inner_text()
-        assert f"Stake {ud['units']:g}U" in dec.replace('.0U', 'U') or f"Stake {ud['units']}U" in dec
+        # A funded reference makes this catch accidental copying in either direction.
+        assert ud['units'] > 0
+        assert 'Sleeper 38.5' in dec and 'View only' in dec
+        assert ud['grade'] in dec.splitlines()
+        assert re.findall(r'\bStake\s+([^\s]+)U\b', dec) == ['0']
+        assert not re.search(r'\bStake\s+(?!0(?:\.0+)?U\b)\d', row)
         assert p.locator('#hub-decision [data-hub="detail-add"]').count() == 0     # still never added to a slip
         assert p.locator('#hub-slip-count').inner_text() == '0'
         no_h_scroll(p)
@@ -36,7 +46,7 @@ def test_sleeper_tab_rows_carry_the_pickem_rows_letter_and_stake(browser, env, s
 
 
 @pytest.mark.parametrize('size', [DESK, PHONE])
-def test_sleeper_side_priced_past_65_shows_the_sportsbook_hold(browser, env, sleeper, monkeypatch, size):
+def test_sleeper_side_priced_past_65_shows_the_sportsbook_hold(browser, env, sleeper, monkeypatch, size):  # noqa: F811 - pytest injects imported fixtures
     """Sleeper paying 1.35x on both sides (74% implied): the row and card read as a sportsbook cap-3 row - 'Priced far from even',
     no letter, no stake."""
     import time
