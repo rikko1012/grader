@@ -70,6 +70,22 @@ def test_7_pointer_path_never_records_a_dnp(con):
     assert not con.execute("SELECT COUNT(*) FROM lol_settlements").fetchone()[0]
 
 
+def test_7_a_unit_settled_on_its_lolesports_series_is_never_resettled_on_the_copy(con):
+    le_copy_of_m1(con)
+    build.build(con)
+    le_sid = store.find_entity(con, "series", "lolesports:match", "X1")
+    pid = store.find_entity(con, "player", "lolesports:player", "LA2")
+    _forecast(con, le_sid, pid, None)
+    assert forecast.settle_all(con) == {"graded": 1}               # settled on the LE series while it was the data
+    load_world(con)
+    build.build(con)                                                # the LE copy left out, pointer to the LP series
+    con.execute("DELETE FROM meta WHERE k = 'settle_pass'")
+    con.commit()
+    assert forecast.settle_all(con) == {}                           # a full pass: left alone
+    rows = con.execute("SELECT version, sid FROM lol_settlements").fetchall()
+    assert [tuple(r) for r in rows] == [(1, le_sid)]
+
+
 def test_7_a_settled_unit_whose_series_later_drops_out_is_left_alone(con):
     load_world(con)
     build.build(con)
@@ -283,3 +299,24 @@ def test_55_flag_off_board_is_identical(con, tmp_path, monkeypatch):
     off = forecast.board(con, now=now)
     on.pop("at"), off.pop("at")
     assert json.dumps(on, sort_keys=True, default=str) == json.dumps(off, sort_keys=True, default=str)
+
+
+def test_55_flag_on_an_offer_skipping_from_the_start_hides_after_the_grace_and_leaves_slips(con, tmp_path, monkeypatch):
+    from lol import model
+    from lol.center import slips
+    from lol.tests.test_consolidation import _future_world
+    monkeypatch.delenv("SCOUT_AUDIT1215_LOLCONFIRM", raising=False)
+    db, start, raw = _future_world(con, tmp_path, monkeypatch)
+    forecast.run(con, db)                                       # saved while the flag was off
+    monkeypatch.setenv("SCOUT_AUDIT1215_LOLCONFIRM", "1")
+    monkeypatch.setattr(model, "FIT", None)
+    forecast.run(con, db)                                       # first flag-on cycle already skips it: the grace starts now
+    soon = datetime.now(timezone.utc) + timedelta(minutes=5)
+    assert _board_rows(con, now=soon)[0][1]
+    later = datetime.now(timezone.utc) + timedelta(seconds=forecast.CONFIRM_MAX_AGE_S + 60)
+    assert _board_rows(con, now=later)[0][1] is None
+    legs, left = slips.candidates(con, "underdog", preview=True, now=later)
+    assert not legs and any("re-confirmed" in x for why in left.values() for x in why)
+    monkeypatch.delenv("SCOUT_AUDIT1215_LOLCONFIRM")
+    legs_off, left_off = slips.candidates(con, "underdog", preview=True, now=later)
+    assert not any("re-confirmed" in x for why in left_off.values() for x in why)      # flag off: as today

@@ -40,12 +40,18 @@ def candidates(con, platform, mode="mixed", exclude_roles=(), preview=False, now
             "SELECT market_key, status AS link_status, reason AS link_reason, sid, pid FROM market_links WHERE platform = ?", (platform,))}
     except Exception:                       # noqa: BLE001
         holds, links = {}, {}
+    try:
+        conf = forecast.confirmations(con)
+    except Exception:                       # noqa: BLE001 - unreadable = nothing hidden (transient rule)
+        conf = None
     for f in _latest(con, platform):
         why = []
         hold = forecast.display_hold(con, dict(links.get(f["market_key"]) or {}, platform=platform, market_key=f["market_key"]),
                                      f, holds)
         if hold:                            # lav-1 / lnk-1: a line the board shows without a forecast is never a leg
             why.append(hold["reason"])
+        elif conf is not None and forecast.unconfirmed(conf, platform, f["market_key"], now):
+            why.append("forecast not re-confirmed by a recent cycle")      # audit-1215 #55: the board hides it too
         sh = forecast.shown(f)              # the chance members see (lc-1 when on): side, chance and grade of the leg
         f = dict(f, model_side=sh["side"], grade_label=sh["grade_label"])
         side = f["model_side"]

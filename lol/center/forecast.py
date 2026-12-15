@@ -357,6 +357,17 @@ CONFIRM_STANDS = ("lpf-1 ", "so-1 ", "series started")
 
 def _confirm_on():
     return os.environ.get(CONFIRM_FLAG, "0").strip().lower() in ("1", "true", "on", "yes")
+
+
+def confirmations(con):
+    """audit-1215 #55: {"platform|market_key": last confirmed} when the flag is on, else None (nothing is hidden)."""
+    return (store.get_meta(con, CONFIRM_META) or {}) if _confirm_on() else None
+
+
+def unconfirmed(conf, platform, market_key, now):
+    """True when no cycle re-confirmed this offer's saved forecast within CONFIRM_MAX_AGE_S (never for a missing entry)."""
+    seen = _when((conf or {}).get(f"{platform}|{market_key}"))
+    return seen is not None and (now - seen).total_seconds() > CONFIRM_MAX_AGE_S
 # lnk-1: a saved forecast is shown only while its line is still linked to that player and series. A definite roster /
 # schedule answer from the linker hides it; a link that failed for missing data keeps it (transient rule).
 LINK_LOST = {"player_not_on_team", "player_ambiguous", "series_ambiguous", "no_scheduled_series"}
@@ -966,6 +977,8 @@ def run(con, db=None, now=None, market=None):
         for r in todo:
             # audit 12: one bad offer (a feed row without a usable line, an error in its inputs) is counted and skipped;
             # it never stops the other offers, the commit, settlement or the board
+            if conf is not None:                # an offer never confirmed yet gets the limit as its grace from now
+                conf.setdefault(f"{r['platform']}|{r['market_key']}", stamp)
             try:
                 offer = json.loads(r["data"])
                 offer.update(platform=r["platform"], _event_id=r["event_id"], _observed_at=r["observed_at"])
@@ -1163,6 +1176,9 @@ def _settle_orphan(con, f, unit, last_status):
         return "orphaned_sid"
     if s["status"] != "complete":
         return "orphaned_sid_pending"
+    last = con.execute("SELECT sid FROM lol_settlements WHERE unit_key = ? ORDER BY version DESC LIMIT 1", (unit,)).fetchone()
+    if last and last["sid"] != target:
+        return "orphaned_sid"           # settled before on its own series: never re-settled on the copy (no new version, no flip)
     args = (f["platform"], f["stat"], "maps_" + "_".join(f["scope"]), store.canonical_id(con, f["pid"]), target, f["line"])
     kw = dict(tid=f["tid"] if last_status == "link_mismatch" else None, original_start=posted_start(con, f) if f["platform"] == "underdog" else None)
     if settle.settle(con, *args, **kw)["status"] in ("pending", "dnp", "link_mismatch"):
@@ -1213,7 +1229,7 @@ def board(con, now=None):
     lab = lambda e: label.get(store.canonical_id(con, e)) if e else None
     series = {r["sid"]: dict(r) for r in con.execute("SELECT * FROM c_series")}
     holds = avail_holds(con)
-    conf = (store.get_meta(con, CONFIRM_META) or {}) if _confirm_on() else None          # audit-1215 #55
+    conf = confirmations(con)                      # audit-1215 #55 (None: flag off)
     rows = []
     q = ("SELECT s.platform, s.market_key, s.last_seen AS checked_at, e.id AS event_id, e.observed_at, e.player, e.team, e.opponent, e.start_time, e.stat, e.scope, "
          "e.stat_label, e.market_type, e.odds_type, e.line, e.line_id, e.match_source_id, json_extract(e.data, '$.extra.match_type') AS ud_match_type, "
@@ -1228,10 +1244,8 @@ def board(con, now=None):
         hold = display_hold(con, r, f, holds)      # lav-1 / lnk-1: the line is shown with no forecast (no side or letter)
         if hold:
             f = None
-        elif f and conf is not None:
-            seen = _when(conf.get(f"{r['platform']}|{r['market_key']}"))
-            if seen is not None and (now - seen).total_seconds() > CONFIRM_MAX_AGE_S:
-                f = None                           # audit-1215 #55: no cycle re-confirmed it within the limit (no label)
+        elif f and conf is not None and unconfirmed(conf, r["platform"], r["market_key"], now):
+            f = None                               # audit-1215 #55: no cycle re-confirmed it within the limit (no label)
         sh = shown(f) if f else {}
         s = series.get(r.get("sid")) or {}
         rows.append({
