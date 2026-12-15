@@ -187,3 +187,31 @@ def test_58_an_offer_whose_newest_revision_moved_event_is_not_current_on_its_old
         assert pipeline.current_offer_ids(c, "nba", [e2]) == {moved}          # main: + the old 'back' revision
         assert pipeline.current_offer_ids(c, "nba", [e1, e2]) == {stay, back, moved}
         assert pipeline.current_offer_ids(c, "nba", [e1] + ["nba:espn:miss"] * 399 + [e2]) == {stay, back, moved}
+
+
+def test_21_a_failed_real_league_releases_its_inputs_write_lock_before_the_next_league(world, tmp_path, monkeypatch):
+    from sports.model import fwd
+    hcon, make = world
+    monkeypatch.setenv("SPORTS_FORECAST_PUT_BATCH", "3")
+    monkeypatch.setattr(store, "now_utc", lambda: AT)
+    scon = make(tmp_path / "canonical.db")
+    real, n = store.put, {"puts": 0}
+
+    def put(con, rec, known_at=None, commit=True):
+        if rec.KIND == "forecast":
+            n["puts"] += 1
+            if n["puts"] == 8:                                       # inputs of forecasts 6-7 pending on forecasts.db
+                raise RuntimeError("one odd offer")
+        return real(con, rec, known_at=known_at, commit=commit)
+    monkeypatch.setattr(store, "put", put)
+    failed = []
+    r = fwd._forecast_league(forward, scon, hcon, "nba", AT, lambda *x: None, failed)
+    assert r == {"error": "RuntimeError: one odd offer"} and len(failed) == 1 and not scon.in_transaction
+    other = sqlite3.connect(config.DATA_DIR / "model" / "forecasts.db", timeout=0.5)
+    other.execute("BEGIN IMMEDIATE")                                 # the next league can write its saved inputs
+    other.rollback()
+    other.close()
+    monkeypatch.setattr(store, "put", real)
+    assert "error" not in fwd._forecast_league(forward, scon, hcon, "nba", "2026-01-31T21:05:00Z", lambda *x: None, [])
+    assert set(_inputs()) == set(_forecasts(scon))                   # every stored forecast has its saved inputs
+    scon.close()

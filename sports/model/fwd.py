@@ -638,6 +638,10 @@ def _forecast_league(forward, scon, hcon, lg, forecast_at, log, failed):
     except Exception as e:                              # noqa: BLE001 - re-raised at the end of fwd.run
         if scon.in_transaction:
             scon.rollback()
+        import gc
+        import traceback
+        traceback.clear_frames(e.__traceback__)         # the held error must not keep the league's frame alive: its
+        gc.collect()                                    # saved-inputs connection (open writes) and its data go now
         failed.append(e)
         log({"league": lg, "error": f"{type(e).__name__}: {str(e)[:200]}"})
         return {"error": f"{type(e).__name__}: {str(e)[:200]}"}
