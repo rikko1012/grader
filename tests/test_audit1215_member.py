@@ -1,0 +1,68 @@
+"""audit-1215 member cluster: focused regressions for the member-surface findings (workspace_api / workspace_ev / potd /
+autobuild_log / health_snapshot / slip_quality / workspace_store)."""
+from datetime import datetime, timedelta, timezone
+
+import pytest
+
+import workspace_api as wa
+
+# ------------------------------------------------------------------------------------------------ #6 role-change HS hold
+NOW6 = datetime.now(timezone.utc)
+ROLE = "Role change on Leo: Rifler since 2026-11-15"
+
+
+class _Srv:
+    def __init__(self, fc):
+        self.fc = fc
+
+    def shared(self, key, fn, ttl=None):
+        return 200, dict(self.fc)
+
+    def slip_leg_check(self, leg, feeds, now=None, hit=None):
+        return None
+
+
+def _row(**kw):
+    x = dict(id="pp-1", book="prizepicks", nick="next1me", player="next1me", prop="hs", scope="12", line=13.5, side="Less", p=0.692,
+             proj=11.52, grade="A-", units=0.5, units_model=0.5, awp_src=ROLE, team_name="Leo", opp_name="Johnny Speeds",
+             start=(NOW6 + timedelta(hours=3)).isoformat(), lock_at=(NOW6 + timedelta(hours=3)).isoformat(), graded_line=13.5,
+             graded_model="m-1", graded_at=(NOW6 - timedelta(hours=2)).isoformat())
+    x.update(kw)
+    return x
+
+
+def _fc(x):
+    return {"state": "ok", "pick_status": "open", "line": x["line"], "pick": x["side"], "model_version": x["graded_model"],
+            "logged_at": (NOW6 - timedelta(hours=2)).isoformat(), "p_pick": x["p"], "units": x["units_model"], "grade": x["grade"],
+            "id": "fc-1", "pick_id": 1}
+
+
+def _check(x, side):
+    snap = {"index": {(x["book"], x["id"]): x}, "feeds": {"prizepicks": {"state": "ok"}}, "at": NOW6.timestamp()}
+    leg = {"book": x["book"], "row_id": x["id"], "side": side, "line": x["line"], "rev": wa.offer_rev(x), "read_rev": wa.read_rev(x),
+           "shown_p": None}
+    return wa.check_leg(_Srv(_fc(x)), leg, snap, {}, NOW6)
+
+
+@pytest.mark.parametrize("side", ["over", "under"])
+def test_role_change_hs_line_is_refused_and_leaks_no_side_or_chance(side):
+    """#6: a role-change HS row (record shows no side / chance / letter / stake) cannot be tracked on either side, and the
+    check's public `current` carries no side or chance (the board withholds both)."""
+    r = _check(_row(), side)
+    assert r["ok"] is False
+    assert [p["code"] for p in r["problems"]] == ["chance_withheld"]
+    assert r["problems"][0]["text"] == "Grader shows no chance on this line, so it cannot be tracked."
+    assert "swap" not in r["problems"][0]                                       # no swap loop
+    assert r["current"]["scout_side"] is None and r["current"]["p_side"] is None
+    pub = wa.public_check({"legs": {"a": r}})["legs"]["a"]
+    assert "0.692" not in repr(pub) and "69.2" not in repr(pub)
+
+
+def test_his_kills_line_and_other_players_hs_lines_are_unchanged():
+    """Controls: his kills line and another player's HS line keep today's check (the opposite side with no chance is ok; the
+    current read carries the side and chance)."""
+    for x in (_row(prop="kills", line=27.5, graded_line=27.5),
+              _row(id="pp-2", nick="ZywOo", player="ZywOo", awp_src="HLTV weapon stats: 37% of 967 kills with the AWP")):
+        r = _check(x, "over")
+        assert r["ok"] is True and r["problems"] == []
+        assert r["current"]["scout_side"] == "under" and r["current"]["p_side"] == 0.692

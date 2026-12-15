@@ -811,9 +811,17 @@ def _pr(check, code, text, **kw):
     return dict({"check": check, "code": code, "text": text}, **kw)
 
 
+def _role_held(x):
+    """audit-1215 #6: the raw-row test of role_change_hold - a CS2 headshot line of a player whose role just changed shows no side
+    or chance, so tracking refuses it and the check returns neither."""
+    return x.get("prop") == "hs" and str(x.get("awp_src") or "").startswith(ROLE_CHANGE_SHORT)
+
+
 def _current(x, fc):
     side = _side(x)
-    return {"row_id": str(x.get("id")), "line": x.get("line"), "rev": offer_rev(x), "read_rev": read_rev(x), "scout_side": side, "p_side": x.get("p"),
+    held = _role_held(x)
+    return {"row_id": str(x.get("id")), "line": x.get("line"), "rev": offer_rev(x), "read_rev": read_rev(x),
+            "scout_side": None if held else side, "p_side": None if held else x.get("p"),
             "forecast_id": fc.get("id"), "forecast_at": fc.get("logged_at"), "model_version": x.get("graded_model"), "start_utc": x.get("start"),
             "lock_utc": x.get("lock_at")}
 
@@ -859,7 +867,8 @@ def check_leg(srv, leg, snap, feeds, now):
     if x.get("hltv_retry"):
         problems.append(_pr(1, "grade_held", "The grade on this line is held until its data source answers.", retry=True))
     fc = forecast_for(srv, x)
-    fp = forecast_problem(srv, x, leg, fc, lock)
+    fp = (_pr(2, "chance_withheld", "Grader shows no chance on this line, so it cannot be tracked.") if _role_held(x)
+          else forecast_problem(srv, x, leg, fc, lock))
     if fp:
         problems.append(fp)
     return {"ok": not problems, "problems": problems, "current": _current(x, fc), "_x": x, "_hit": hit, "_fc": fc,
