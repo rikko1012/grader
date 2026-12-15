@@ -92,12 +92,15 @@ def settle(con, platform, stat, scope, pid, sid, line, tid=None, original_start=
     if late:
         return {"status": "void", "reasons": [late], "rule": "reschedule"}
     games = [dict(g) for g in con.execute("SELECT * FROM c_games WHERE sid = ? ORDER BY game_n", (sid,))]
-    # audit-1215 #26: two non-remake games with one number (the build's game_order_invalid, quarantined, kept out of the history)
-    # would settle on whichever row came last - left unresolved until the data is corrected
+    # audit-1215 #26: two non-remake games in scope with one number would settle on whichever row came last - left
+    # unresolved until the data is corrected. A game with no number elsewhere in the series does not block a line whose
+    # games are all present; it does while a wanted game is absent (the unnumbered game could be that one).
     in_scope = [g["game_n"] for g in games if not g["remake"] and g["game_n"] in want]
-    if "game_order_invalid" in (s["flags"] or "") or len(in_scope) != len(set(in_scope)):
+    if len(in_scope) != len(set(in_scope)):
         return {"status": "pending", "reasons": ["game order invalid in the data (two games with one game number)"]}
     played = {g["game_n"]: g for g in games if not g["remake"] and g["game_n"] in want}
+    if any(g["game_n"] is None for g in games if not g["remake"]) and not all(n in played for n in want):
+        return {"status": "pending", "reasons": ["game order invalid in the data (a game without a game number)"]}
     reasons, unverified = [], []
     if s["ff"] or any(g["ff"] for g in games if g["game_n"] in want):
         r = rules.rule(platform, "forfeit")

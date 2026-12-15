@@ -49,9 +49,9 @@ def test_0_a_lost_inputs_row_is_written_again_with_the_stored_forecast_time(worl
     assert _forecasts(scon) == fcs                                   # no forecast written or changed
 
 
-def test_0_a_run_killed_mid_market_leaves_no_forecast_without_inputs_after_the_next_run(world, tmp_path, monkeypatch):
+def _killed_mid_market(world, tmp_path, monkeypatch):
+    """Batch size 3, the 8th forecast put killed (two batch commits inside the first market) -> (scon, stored, want)."""
     hcon, make = world
-    monkeypatch.setenv("SPORTS_AUDIT1215_INPUTS_HEAL", "1")
     clean = make(tmp_path / "clean.db")
     _run(clean, hcon, monkeypatch)
     want = _inputs()
@@ -78,8 +78,22 @@ def test_0_a_run_killed_mid_market_leaves_no_forecast_without_inputs_after_the_n
     gc.collect()                                                     # ... and the inputs connection's open writes
     stored = _forecasts(scon)
     assert len(stored) == 6
-    assert len(set(stored) - set(_inputs())) <= 1        # inputs committed with each batch (main: all of the market's)
     monkeypatch.setattr(store, "put", real)
+    return scon, stored, want
+
+
+def test_0_flag_off_a_run_killed_mid_market_keeps_mains_per_market_inputs_commit(world, tmp_path, monkeypatch):
+    monkeypatch.delenv("SPORTS_AUDIT1215_INPUTS_HEAL", raising=False)
+    scon, stored, want = _killed_mid_market(world, tmp_path, monkeypatch)
+    assert not set(stored) & set(_inputs())              # main: inputs only with the market's own commit - none survive
+    scon.close()
+
+
+def test_0_a_run_killed_mid_market_leaves_no_forecast_without_inputs_after_the_next_run(world, tmp_path, monkeypatch):
+    hcon, make = world
+    monkeypatch.setenv("SPORTS_AUDIT1215_INPUTS_HEAL", "1")
+    scon, stored, want = _killed_mid_market(world, tmp_path, monkeypatch)
+    assert set(stored) <= set(_inputs())                 # flag on: inputs committed with each batch, the trigger's own too
     _run(scon, hcon, monkeypatch, "2026-01-31T21:05:00Z")
     got = _inputs()
     assert set(got) == set(_forecasts(scon))                          # every stored forecast has its saved inputs

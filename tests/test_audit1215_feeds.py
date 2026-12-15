@@ -41,22 +41,76 @@ class _LookupRefused:
         return 200, json.dumps(self.body).encode(), 'W/"e1"'
 
 
-@pytest.mark.parametrize("status,ra", [(429, 300.0), (403, None)])
-def test_sleeper_lookup_refusal_stops_lookups_and_sets_backoff(tmp_path, sleeper, status, ra):
+def _sleeper_setup(tmp_path):
     known = {"cs2": {"7": {"name": "vargo", "team": "Halcyon", "at": 1000.0}}}
     (tmp_path / "book_providers_players.json").write_text(json.dumps(known), encoding="utf-8")
-    body = [_line("7")] + [_line(str(100 + i)) for i in range(30)]          # 30 players not seen before
-    fake = _LookupRefused(body, status, ra)
+    return [_line("7")] + [_line(str(100 + i)) for i in range(30)]          # 30 players not seen before
+
+
+def _split(calls):
+    return [u for u in calls if "/players/" not in u], [u for u in calls if "/players/" in u]
+
+
+@pytest.mark.parametrize("status,ra", [(429, 300.0), (429, None), (403, None), (403, 30.0)])
+def test_sleeper_lookup_refusal_holds_lookups_only(tmp_path, sleeper, status, ra):
+    fake = _LookupRefused(_sleeper_setup(tmp_path), status, ra)
     st = bp.poll_sleeper(tmp_path, now=1000.0, fetch=fake, sleep=lambda s: None)
-    lookups = [u for u in fake.calls if "/players/" in u]
-    assert len(lookups) == 1                                                 # the first refusal ends the lookups
+    lines, lookups = _split(fake.calls)
+    assert len(lines) == 1 and len(lookups) == 1                            # the first refusal ends the lookups
     feed = bp.providers()["sleeper"]["feed"]
-    assert st["backoff_until"] >= 1000.0 + (ra or feed["backoff_base_s"] * 0.8)
-    assert st["failures"] == 1 and st["last_status"] == status
+    # the lines poll is untouched: success, normal cadence, no provider backoff
+    assert st["failures"] == 0 and st["backoff_until"] == 0.0 and st["next_at"] == 1000.0 + feed["poll_s"]
     assert st["at"] == 1000.0 and [o["player"] for o in st["offers"]] == ["vargo"]   # the good lines read is kept
-    n = len(fake.calls)
-    bp.poll_sleeper(tmp_path, now=1000.0 + feed["poll_s"] + 1, fetch=fake, sleep=lambda s: None)
-    assert len(fake.calls) == n                                              # nothing is sent inside the cooldown
+    # 403 = refused: the provider path's floor (refused_backoff_s, else backoff_max_s), never shortened by a small Retry-After;
+    # 429: Retry-After in full, else the exponential lookup backoff
+    hold = (max(ra or 0, feed.get("refused_backoff_s", feed["backoff_max_s"])) if status == 403 else ra or feed["backoff_base_s"])
+    assert st["lookups_until"] == 1000.0 + hold and st["lookup_failures"] == 1
+    # the admin status names the refusal; the lines row stays ok (not failing, backoff, refused or stale)
+    assert st["last_status"] == status and "player lookups refused" in st["last_error"] and str(status) in st["last_error"]
+    row = next(r for r in bp.health(now=1000.0) if r["id"] == "sleeper")
+    assert row["state"] == "ok" and row["last_status"] == status and row["last_error"] == st["last_error"] and row["backoff_until"] is None
+    t = 1000.0 + feed["poll_s"]                                              # the next LINES poll is still at poll_s
+    bp.poll_sleeper(tmp_path, now=t, fetch=fake, sleep=lambda s: None)
+    lines2, lookups2 = _split(fake.calls)
+    assert len(lines2) == 2 and st["at"] == t and st["failures"] == 0
+    if status == 403 or ra:                                                  # the hold outlasts poll_s: no lookup yet
+        assert len(lookups2) == 1 and st["last_status"] == status            # still named while the hold lasts
+    else:                                                                    # 60 s hold passed: one lookup, doubled hold
+        assert len(lookups2) == 2 and st["lookup_failures"] == 2 and st["lookups_until"] == t + 2 * feed["backoff_base_s"]
+
+
+def test_sleeper_lookup_refusal_note_clears_once_lookups_answer(tmp_path, sleeper):
+    fake = _LookupRefused(_sleeper_setup(tmp_path), 429, 60.0)
+    st = bp.poll_sleeper(tmp_path, now=1000.0, fetch=fake, sleep=lambda s: None)
+    assert st["last_status"] == 429 and st["last_error"]
+
+    def ok(url, etag=None, timeout=None, tries=None):
+        if "/players/" in url:
+            return 200, json.dumps({"player_id": url.rsplit("/", 1)[-1], "first_name": "P", "last_name": "X", "team": "H"}).encode(), None
+        return fake(url, etag, timeout, tries)
+    t = 1000.0 + bp.providers()["sleeper"]["feed"]["poll_s"]
+    bp.poll_sleeper(tmp_path, now=t, fetch=ok, sleep=lambda s: None)
+    assert st["last_status"] == 200 and st["last_error"] is None and st["lookup_error"] is None
+
+
+def test_sleeper_lookup_retry_after_honoured_lines_stay_fresh(tmp_path, sleeper):
+    fake = _LookupRefused(_sleeper_setup(tmp_path), 429, 1800.0)
+    feed = bp.providers()["sleeper"]["feed"]
+    st = bp.poll_sleeper(tmp_path, now=1000.0, fetch=fake, sleep=lambda s: None)
+    assert st["lookups_until"] == 2800.0                                     # Retry-After honoured in full for lookups
+    t = 1000.0
+    seen_960 = False
+    while t + feed["poll_s"] < 2800.0:
+        t += feed["poll_s"]
+        seen_960 |= t == 1960.0
+        assert bp.freshness(st, feed, t) == "ok"                             # the age before each poll: never stale
+        bp.poll_sleeper(tmp_path, now=t, fetch=fake, sleep=lambda s: None)
+        assert st["at"] == t and st["failures"] == 0
+    assert seen_960                                                          # +960 s (> stale_after_s 900) was covered
+    lines, lookups = _split(fake.calls)
+    assert len(lookups) == 1 and len(lines) == 1 + int((t - 1000.0) / feed["poll_s"])   # no lookup before lookups_until
+    bp.poll_sleeper(tmp_path, now=2800.0 + feed["poll_s"], fetch=fake, sleep=lambda s: None)
+    assert len(_split(fake.calls)[1]) == 2                                   # after the hold, lookups resume
 
 
 def test_sleeper_lookup_unreadable_answer_is_not_a_refusal(tmp_path, sleeper):

@@ -279,6 +279,8 @@ const tr = id => ({getAttribute: a => a === 'data-record' ? 'nba|sleeper|' + id 
 const main = new Map([['nba|prizepicks|p1', {sport: 'nba', offer: {platform: 'prizepicks', offer_id: 'p1', revision: 'r1'}, scout: {side: 'over', grade: 'A', units: 2}}]]);
 document.dispatchEvent(new CustomEvent('scout-board-committed', {detail: {sport: 'nba', records: main}}));
 const out = {before: stakeOf(V.rowRecord(tr('s1')), null)};
+publishExtra(); H.extraRecs = []; publishExtra();                // first paint / a fresh empty list: nothing to publish, no event
+out.emptyEvents = sent.filter(t => t === 'scout-board-committed').length;
 H.extraRecs = [row('s1', true, 1), row('s2', false, 1)];
 publishExtra(); publishExtra();                                  // once per new list
 out.graded = stakeOf(V.rowRecord(tr('s1')), null);
@@ -295,6 +297,7 @@ console.log(JSON.stringify(out));
     assert got["graded"] == "1" and got["ungraded"] is None, got
     assert got["slipKeys"] == ["nba|prizepicks|p1"], got
     assert got["events"] == 2 and got["after"] is None, got
+    assert got["emptyEvents"] == 1, got                          # only the main board's: an empty book tab sends nothing (CI 1215)
 
 
 # ---------------------------------------------------------------------------------------------------- #40 My picks older pages

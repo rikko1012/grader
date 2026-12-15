@@ -1319,7 +1319,8 @@ export function mount(C) {
   let extraPub=null;
   function publishExtra(){
     if(H.extraRecs===extraPub||typeof document==='undefined'||typeof CustomEvent!=='function')return;
-    extraPub=H.extraRecs;
+    const had=!!extraPub?.length;extraPub=H.extraRecs;
+    if(!had&&!H.extraRecs.length)return;   /* nothing published and nothing to publish (first paint, a fresh empty list): no event, no v3 re-run */
     document.dispatchEvent(new CustomEvent('scout-board-committed',{detail:{sport:'extra:books',records:H.extraRecs.length?new Map(H.extraRecs.map(r=>[key(r),r])):null}}));
   }
   function paintBoard() {

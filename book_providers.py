@@ -320,9 +320,11 @@ def poll_sleeper(data_dir, now=None, fetch=http_get, sleep=time.sleep, clock=tim
     stats = p["stats"]
     offers, skipped, wanted = parse_sleeper(body, now, _names(st["players"]), stats)
     # names for players not seen before: a bounded number per poll, spaced out, cached on disk for player_cache_days
-    looked, changed, refused = 0, False, None
+    # audit-1215 #11: a refused lookup (429 / 403 / Retry-After) holds the name LOOKUPS only (st["lookups_until"]); the
+    # lines poll keeps its own cadence and freshness. Players without a name stay unshown, as before.
+    looked, changed = 0, False
     for sport, sid in sorted(wanted):
-        if looked >= feed["player_lookups_per_poll"]:
+        if looked >= feed["player_lookups_per_poll"] or now < (st.get("lookups_until") or 0.0):
             break
         looked += 1
         try:
@@ -330,15 +332,21 @@ def poll_sleeper(data_dir, now=None, fetch=http_get, sleep=time.sleep, clock=tim
             _, raw, _ = fetch(feed["player_url"].format(sport=SLEEPER_CODE[sport], id=sid), timeout=feed["timeout_s"], tries=1)
             doc = json.loads(raw) if raw else None
         except FetchError as e:
-            # audit-1215 #11: a refused lookup (429 / 403 / Retry-After) ends this poll's lookups and backs the provider off
             if e.status in (403, 429) or e.retry_after:
-                refused = e
+                st["lookup_failures"] = (st.get("lookup_failures") or 0) + 1
+                wait = (min(e.retry_after, 6 * 3600) if e.retry_after else
+                        min(feed["backoff_max_s"], feed["backoff_base_s"] * 2 ** (st["lookup_failures"] - 1)))
+                if e.status == 403:   # a refusal is never worked around: the provider path's 403 floor (on_failure)
+                    wait = max(wait, feed.get("refused_backoff_s", feed["backoff_max_s"]))
+                st["lookups_until"] = now + wait
+                st["lookup_status"], st["lookup_error"] = e.status, ("player lookups refused: " + str(e))[:80]
                 break
             doc = None
         except ValueError:
             doc = None
         if isinstance(doc, dict) and doc.get("player_id"):
             st["players"].setdefault(sport, {})[sid] = {"name": player_name(doc, sport), "team": doc.get("team"), "at": now}
+            st["lookup_failures"], st["lookup_error"] = 0, None
             changed = True
         sleep(feed["player_lookup_gap_s"])
     st["lookups"] += looked
@@ -352,11 +360,10 @@ def poll_sleeper(data_dir, now=None, fetch=http_get, sleep=time.sleep, clock=tim
     for sport in list(st["players"]):
         st["players"][sport] = {k: v for k, v in st["players"][sport].items() if now - (v.get("at") or 0) <= keep_s}
     st.update(offers=offers, skipped=skipped, parsed_at=now)
-    if refused is not None:                         # the lines read was good; the refusal's backoff stands
-        st["at"] = now
-        on_failure(st, feed, now, refused)
-        return st
     on_success(st, feed, now)
+    # the admin status names a lookup refusal while its hold lasts; the lines read stays a success (no failure, backoff or stale)
+    if st.get("lookup_error") and now < (st.get("lookups_until") or 0.0):
+        st.update(last_status=st["lookup_status"], last_error=st["lookup_error"])
     return st
 
 

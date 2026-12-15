@@ -126,6 +126,50 @@ def test_26_clean_series_settles_as_before(con):
     assert r["status"] == "graded" and r["actual"] == 7
 
 
+def _copy_game(con, n, **kw):
+    """A copy of game n's c_games row under a new gid, with `kw` changed (no player rows: never in scope here)."""
+    g = dict(con.execute("SELECT * FROM c_games WHERE game_n = ?", (n,)).fetchone())
+    g.update(gid=g["gid"] + "_x", **kw)
+    con.execute(f"INSERT INTO c_games ({', '.join(g)}) VALUES ({', '.join('?' * len(g))})", tuple(g.values()))
+    con.commit()
+
+
+def test_26_maps_1_2_settle_when_an_out_of_scope_game_has_no_number(con):
+    load_world(con, score=(2, 1))
+    build.build(con)
+    s = con.execute("SELECT sid FROM c_series").fetchone()
+    _copy_game(con, 2, game_n=None)                                   # game 3 arrived without its number
+    con.execute("UPDATE c_series SET flags = 'game_order_invalid' WHERE sid = ?", (s["sid"],))   # series-wide flag: no block
+    con.commit()
+    pid = store.find_entity(con, "player", "leaguepedia:page", "AlphMid")
+    r = settle.settle(con, "underdog", "kills", "maps_1_2", pid, s["sid"], 5.5)
+    assert r["status"] == "graded" and r["actual"] == 7 and r["game_numbers"] == [1, 2]
+
+
+def test_26_pending_when_a_wanted_game_is_missing_and_a_game_has_no_number(con):
+    load_world(con)
+    build.build(con)
+    s = con.execute("SELECT sid FROM c_series").fetchone()
+    con.execute("UPDATE c_games SET game_n = NULL WHERE game_n = 2")  # game 2 is there, but unnumbered
+    con.commit()
+    pid = store.find_entity(con, "player", "leaguepedia:page", "AlphMid")
+    r = settle.settle(con, "underdog", "kills", "maps_1_2", pid, s["sid"], 5.5)
+    assert r["status"] == "pending" and "without a game number" in r["reasons"][0]
+
+
+def test_26_pending_on_an_in_scope_duplicate_without_the_series_flag(con):
+    load_world(con)
+    build.build(con)
+    s = con.execute("SELECT sid FROM c_series").fetchone()
+    _copy_game(con, 2)                                                # two non-remake games numbered 2
+    con.execute("UPDATE c_series SET flags = '' WHERE sid = ?", (s["sid"],))
+    con.commit()
+    pid = store.find_entity(con, "player", "leaguepedia:page", "AlphMid")
+    r = settle.settle(con, "underdog", "kills", "maps_1_2", pid, s["sid"], 5.5)
+    assert r["status"] == "pending" and "two games with one game number" in r["reasons"][0]
+    assert settle.settle(con, "underdog", "kills", "maps_1", pid, s["sid"], 5.5)["status"] != "pending"   # game 1 only
+
+
 # ---------------------------------------------------------------- #71: ids linked in the second build pass ask for one more build
 def test_71_second_pass_links_mark_the_store_dirty_bounded(con, monkeypatch):
     """Control flow (a real pass-2-only overlap needs a 20-60 min game-time gap plus a new roster): link_overlaps still links in
