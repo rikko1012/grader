@@ -190,7 +190,9 @@ def _current_controls(con, records, at, art, end, counts, limit):
     if checked:
         con.execute("INSERT OR REPLACE INTO n8r1_meta VALUES(?,?)", (key, (offset + checked) % len(records)))
         con.commit()
-    counts["recheck_deferred"] += len(records) - checked
+    # _capture starts with the full queue deferred in case the pass never starts.
+    # After a scan, only unvisited items are still waiting, even if a check failed.
+    counts["recheck_deferred"] = len(records) - checked
 
 
 def _refresh_time(meta, moment):

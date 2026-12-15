@@ -40,6 +40,7 @@ def test_unchanged_controls_get_one_new_comparison_no_rewriting_old_rows(tmp_pat
     assert len(todo) == 8
     stats = n8r1.run(parent, upcoming, path=path, rechecked=todo)
     assert stats["written"] == 8 and stats["recomputed"] == 8
+    assert stats["rechecks"] == 8 and stats["recheck_deferred"] == 0
     code, page = evidence.response(tmp_path, "nba", {"basis": "history"})
     assert code == 200 and len(page["rows"]) == 8
     report = opportunity_report.evaluate([page], now=op.ts(START))
@@ -84,6 +85,8 @@ def test_abstain_on_changed_role_identity_start_and_timestamps(tmp_path, monkeyp
         con.commit()
     result = n8r1.run(parent, upcoming, path=path, rechecked=pending)
     assert result["written"] == 1
+    # An inspected control can be ineligible without still awaiting inspection.
+    assert result["rechecks"] == 8 and result["recheck_deferred"] == 0
     rows = evidence.response(tmp_path, "nba", {"basis": "history"})[1]["rows"]
     assert rows[0]["row"]["stat"] == "blocks"
     parent.forecast_at = "2026-12-15T18:05:00Z"
@@ -110,10 +113,24 @@ def test_recheck_cycles_all_eight_when_limited(tmp_path, monkeypatch):
     monkeypatch.setattr(n8r1, "MAX_RECORDS", 3)
     for minute in range(3, 7):
         pending = scan(ctx, monkeypatch, "2026-12-15T18:0%d:00Z" % minute)
-        n8r1.run(parent, upcoming, path=path, rechecked=pending)
+        result = n8r1.run(parent, upcoming, path=path, rechecked=pending)
+        assert result["rechecks"] == 8 and result["recomputed"] == 3
+        assert result["recheck_deferred"] == 5
     page = evidence.response(tmp_path, "nba", {"basis": "history"})[1]
     assert {r["row"]["stat"] for r in page["rows"]} == set(nba8.MARKETS)
     assert len(page["rows"]) == 8
+
+
+def test_unvisited_rechecks_are_counted_once_when_budget_expires(tmp_path, monkeypatch):
+    ctx = _controls(tmp_path, monkeypatch)
+    parent, upcoming, path, _ = ctx
+    pending = scan(ctx, monkeypatch)
+    timeout = n8r1.run(parent, upcoming, path=path, rechecked=pending, budget=0)
+    assert timeout["rechecks"] == timeout["recheck_deferred"] == 8
+    assert timeout["written"] == timeout["recomputed"] == 0
+    resumed = n8r1.run(parent, upcoming, path=path, rechecked=pending)
+    assert resumed["written"] == resumed["recomputed"] == 8
+    assert resumed["recheck_deferred"] == 0
 
 
 def test_timings_have_only_bounded_counters():
