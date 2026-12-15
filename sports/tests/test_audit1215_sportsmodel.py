@@ -113,3 +113,49 @@ def test_21_an_exception_in_one_league_still_forecasts_the_other_and_publishes(h
     import json
     rec = json.loads(fwd.run_record_path().read_text(encoding="utf-8"))
     assert "database is locked" in rec["leagues"]["nba"]["error"] and rec["leagues"]["nfl"]["error"] is None
+
+
+# ------------------------------------------------------------------------------- #45 re-sighted after forecast time
+def _fd(observed_at):
+    from sports.contracts import SideQuote
+    from sports.tests import helpers as h
+    return h.offer(platform="fanduel", oid="fd:1", line=24.5, observed_at=observed_at,
+                   sides=(SideQuote("over", True, "decimal", price=1.9), SideQuote("under", True, "decimal", price=1.9)))
+
+
+def test_45_a_quote_re_sighted_after_the_forecast_time_is_judged_by_its_first_sighting_only_with_the_flag(monkeypatch):
+    from sports.model import market
+    from sports.tests import helpers as h
+    ev = h.event(start="2026-10-23T23:00:00Z")
+    fat = "2026-10-23T12:00:00Z"
+    q = _fd("2026-10-23T11:58:00Z")                                     # known 2 min before the forecast
+    monkeypatch.delenv("SPORTS_AUDIT1215_QUOTE_SEEN", raising=False)
+    assert market.quote_prob(q, ev, fat, "2026-10-23T12:00:25Z") == (None, "quote observed after forecast time")
+    monkeypatch.setenv("SPORTS_AUDIT1215_QUOTE_SEEN", "1")
+    p, why = market.quote_prob(q, ev, fat, "2026-10-23T12:00:25Z")
+    assert why is None and abs(p - 0.5) < 1e-9
+    assert market.quote_prob(_fd("2026-10-23T12:00:10Z"), ev, fat, "2026-10-23T12:00:25Z") == \
+        (None, "quote observed after forecast time")                    # first seen after: still refused
+    old = _fd("2026-10-23T11:30:00Z")                                   # first sighting 30 min old: no later one used
+    assert market.quote_prob(old, ev, fat, "2026-10-23T12:00:25Z")[1] == "older than 15 min"
+
+
+def test_45_flag_off_answers_are_identical(monkeypatch):
+    from sports.model import market
+    from sports.tests import helpers as h
+    ev = h.event(start="2026-10-23T23:00:00Z")
+    fat = "2026-10-23T12:00:00Z"
+    cases = [(_fd(o), s) for o in ("2026-10-23T11:30:00Z", "2026-10-23T11:58:00Z", "2026-10-23T12:00:10Z")
+             for s in (None, "2026-10-23T11:59:00Z", "2026-10-23T12:00:25Z", "2026-10-23T23:30:00Z")]
+    monkeypatch.delenv("SPORTS_AUDIT1215_QUOTE_SEEN", raising=False)
+    unset = [market.quote_prob(q, ev, fat, s) for q, s in cases]
+    for v in ("0", "", "off"):
+        monkeypatch.setenv("SPORTS_AUDIT1215_QUOTE_SEEN", v)
+        assert [market.quote_prob(q, ev, fat, s) for q, s in cases] == unset
+    monkeypatch.setenv("SPORTS_AUDIT1215_QUOTE_SEEN", "1")
+    on = [market.quote_prob(q, ev, fat, s) for q, s in cases]
+    # only quotes known before the forecast and re-sighted after it change; the two now priced were first seen 2 min
+    # before it (the later sighting - after the forecast, even after the start - is not known at forecast time)
+    assert [i for i, (a, b) in enumerate(zip(unset, on)) if a != b] == [2, 3, 6, 7]
+    assert [i for i, (a, b) in enumerate(zip(unset, on)) if a[0] != b[0]] == [6, 7]
+    assert all(a == b for a, b in zip(unset, on) if a[0] is not None)
