@@ -133,6 +133,82 @@ def _ud_devils(offer, event, sets, index, owners):
     return True
 
 
+# Exact book ID -> (book team, role, name, official ID, role, roster name).
+# NHL landing + season skater summary (20262027) pair both spellings on
+# the same league ID. ESPN's Duke roster gives Ngongba's suffix. PP's
+# CAMP opponent has no full label. The same UD matchup names Campbell.
+# Compare only these spellings, never drop suffixes or guess a nickname.
+_BOOK_SPELLINGS = {
+    'nhl:prizepicks:348301': ('TB', 'F', 'Jeff Viel', 'nhl:nhl:8479705', 'L', 'Jeffrey Viel'),
+    'nhl:prizepicks:268019': ('SEA', 'F', 'Freddy Gaudreau', 'nhl:nhl:8477919', 'C', 'Frederick Gaudreau'),
+    'nhl:underdog:5ed314a1-da46-48ba-af0c-f2e7b3b65cb6':
+        ('SEA', 'C', 'Freddy Gaudreau', 'nhl:nhl:8477919', 'C', 'Frederick Gaudreau'),
+    'nhl:underdog:636eaa1b-e2d3-4614-937d-bdcbd8d65eb3':
+        ('CGY', 'D', 'Jacob Middleton', 'nhl:nhl:8478136', 'D', 'Jake Middleton'),
+    'nhl:underdog:121de35d-d4f0-4ca1-a801-8bed7807c99d':
+        ('BOS', 'D', 'William Borgen', 'nhl:nhl:8478840', 'D', 'Will Borgen'),
+    'cbb:prizepicks:274124': ('DUKE', 'C', 'Patrick Ngongba II', 'cbb:espn:4873209', 'C', 'Patrick Ngongba II'),
+    'cbb:prizepicks:360447':
+        ('DUKE', 'F-C', 'Joaquim Boumtje Boumtje', 'cbb:espn:5347090', 'C', 'Joaquim Boumtje Boumtje'),
+    'cbb:prizepicks:360448': ('DUKE', 'G', 'John Blackwell', 'cbb:espn:5103630', 'G', 'John Blackwell'),
+    'cbb:underdog:3b22da9d-f74a-42a9-ba97-248494519502':
+        ('DUKE', 'C', 'Patrick Ngongba', 'cbb:espn:4873209', 'C', 'Patrick Ngongba II'),
+}
+
+# Full team labels on those same book fixtures (2026-12-15). The NHL
+# scoreboard includes the official tag and nickname but omits the city.
+_BOOK_TEAMS = {
+    'nhl': {
+        'TB': ('14', 'TBL', 'Lightning', 'Tampa Bay Lightning'),
+        'SEA': ('55', 'SEA', 'Kraken', 'Seattle Kraken'),
+        'CGY': ('20', 'CGY', 'Flames', 'Calgary Flames'),
+        'BOS': ('6', 'BOS', 'Bruins', 'Boston Bruins'),
+        'PIT': ('5', 'PIT', 'Penguins', 'Pittsburgh Penguins'),
+        'NSH': ('18', 'NSH', 'Predators', 'Nashville Predators'),
+        'BUF': ('7', 'BUF', 'Sabres', 'Buffalo Sabres'),
+        'FLA': ('13', 'FLA', 'Panthers', 'Florida Panthers'),
+    },
+    'cbb': {
+        'DUKE': ('150', 'DUKE', 'Blue Devils', 'Duke Blue Devils'),
+        'CAMP': ('2097', 'CAM', 'Fighting Camels', 'Campbell Fighting Camels'),
+    },
+}
+
+
+def _book_fixture(offer, event, index, sets, owners, spelling):
+    """Verify both sides and the provider namespace before using a spelling."""
+    sport, platform = offer['sport'], offer.get('platform')
+    source = 'nhl' if sport == 'nhl' else 'espn'
+    if (event.get('source') != source or not str(event['id']).startswith(f'{sport}:{source}:')
+            or not str(event['id']).split(':', 2)[2].isdigit()
+            or not offer['player_id'].startswith(f'{sport}:{platform}:')
+            or not str(offer.get('event_id')).startswith(f'{sport}:{platform}:')
+            or not str(offer['event_id']).split(':', 2)[2].isdigit()
+            or (offer.get('team'), offer.get('role'), offer.get('player')) != spelling[:3]):
+        return False
+    pair = offer.get('teams') or []
+    # NHL and both books use away @ home. ESPN lists the home side first.
+    ordered = pair if sport == 'nhl' else pair[::-1]
+    if (len(pair) != 2 or ordered[index] != offer.get('team') or ordered[1-index] != offer.get('opponent')
+            or offer.get('match') != f'{pair[0]} @ {pair[1]}'):
+        return False
+    for i, team in enumerate(event['teams']):
+        tag = ordered[i]
+        verified = _BOOK_TEAMS[sport].get(tag)
+        if not verified:
+            return False
+        tid, abbr, nickname, full = verified
+        aliases = team.get('aliases') or []
+        title = offer.get('team_name' if i == index else 'opponent_name')
+        expected = nickname if platform == 'prizepicks' and i == index else full
+        if (str(team.get('id')) != tid or not aliases or aliases[0] != abbr or key(nickname) not in sets[i]
+                or (sport == 'cbb' and key(full) not in sets[i])
+                or (title != expected and not (tag == 'CAMP' and platform == 'prizepicks' and not title))
+                or any(owners.get(key(v), set()) - {tid} for v in (tag, abbr, full))):
+            return False
+    return True
+
+
 def player_keys(player, *, espn):
     names = {key(player.get('name')), *map(key, player.get('aliases') or [])} - {''}
     pid = str(player.get('id'))
@@ -186,7 +262,7 @@ def resolve(offer,events,players,*,now,max_age_s=21600,start_tolerance_s=900,mem
     person = tuple(offer.get(k) for k in (
         "sport", "platform", "player_id", "event_id", "player", "team",
         "team_name", "opponent", "opponent_name", "start")) + (
-            (str(offer.get('role')), str(offer.get('match'))) if offer.get('sport') == 'nhl' else ())
+            (str(offer.get('role')), str(offer.get('match'))) if offer.get('sport') in ('nhl', 'cbb') else ())
     token = (person, tuple(offer.get("teams", [])), now, max_age_s, start_tolerance_s,
              id(events), id(players))
     if token not in memo:
@@ -228,8 +304,12 @@ def _resolve(offer, events, players, now, max_age_s, start_tolerance_s, catalog=
           and all(str(offer.get(k) or '').startswith('nhl:prizepicks:') for k in ('event_id','player_id')))
     ud_nj = sport == 'nhl' and offer.get('platform') == 'underdog' and (
         'nj' in pair or key(offer.get('team')) == 'nj' or opponent == 'nj')
+    spelling = _BOOK_SPELLINGS.get(offer.get('player_id')) if (
+        sport == 'nhl' or (sport == 'cbb' and 'camp' in pair)) else None
+    if spelling and sport == 'nhl' and offer.get('player') == spelling[5]:
+        spelling = None  # Exact roster spelling takes the normal path.
     abbr_owner=catalog.owners if catalog else {}
-    if (opponent_name or nj or ud_nj) and not catalog:
+    if (opponent_name or nj or ud_nj or spelling) and not catalog:
         for e in events:
             for t in e.get('teams') or []:
                 for v in t.get('aliases',[]):
@@ -261,7 +341,10 @@ def _resolve(offer, events, players, now, max_age_s, start_tolerance_s, catalog=
                             and p.get('team_id')==t['id'] and p.get('sport')=='cod'
                             and 0<=(at-instant(p['observed_at'])).total_seconds()<=max_age_s} for t in teams]
                 if any(len(roster)!=4 for roster in rosters) or rosters[0]&rosters[1]:continue
-            if ud_nj:
+            if spelling:
+                if not _book_fixture(offer, e, index, sets, abbr_owner, spelling):
+                    continue
+            elif ud_nj:
                 if not _ud_devils(offer, e, sets, index, abbr_owner):
                     continue
             elif pair:
@@ -305,6 +388,10 @@ def _resolve(offer, events, players, now, max_age_s, start_tolerance_s, catalog=
                         and offer.get("platform") == "underdog"
                         and offer.get("player_id") == "nhl:underdog:d1023827-0aa8-4727-9b39-ab65a78c0169"):
                     names.add("jeffviel")
+                # Count either spelling as a possible collision. Only the
+                # registered player and role can pass the final check.
+                if spelling and key(spelling[5]) in names:
+                    names.add(key(spelling[2]))
                 if vlr_names and pair and named:
                     verified = _val_name(offer, e, team, p)
                     if verified:
@@ -328,6 +415,10 @@ def _resolve(offer, events, players, now, max_age_s, start_tolerance_s, catalog=
     if len(distinct)!=1:
         return {'resolved':False,'reason':'ambiguous_identity' if distinct else 'unverified_player_event_team'}
     e,p,t,o=next(iter(distinct.values()))
+    # Natural names also enter the collision check above. A lone namesake
+    # cannot substitute when the registered player is missing or stale.
+    if spelling and (p['id'], p.get('role'), p.get('name')) != spelling[3:]:
+        return {'resolved':False,'reason':'unverified_player_event_team'}
     # Research only. This is the scoreboard snapshot at capture, never a current prop quote.
     market = (e.get('context') or {}).get('match_market')
     evidence = {}
