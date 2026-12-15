@@ -159,3 +159,31 @@ def test_45_flag_off_answers_are_identical(monkeypatch):
     assert [i for i, (a, b) in enumerate(zip(unset, on)) if a != b] == [2, 3, 6, 7]
     assert [i for i, (a, b) in enumerate(zip(unset, on)) if a[0] != b[0]] == [6, 7]
     assert all(a == b for a, b in zip(unset, on) if a[0] is not None)
+
+
+# ------------------------------------------------------------------------- #58 current offers of the published snapshot
+@pytest.mark.parametrize("fast", ["1", "0"])
+def test_58_an_offer_whose_newest_revision_moved_event_is_not_current_on_its_old_event(fast, monkeypatch):
+    from contextlib import closing
+    from dataclasses import replace
+
+    from sports.model import pipeline
+    from sports.tests import helpers as h
+    from sports.tests.test_line_correctness import at
+    if fast == "0":
+        monkeypatch.setenv("SPORTS_FORWARD_READ_1213", "0")
+    else:
+        monkeypatch.delenv("SPORTS_FORWARD_READ_1213", raising=False)
+    with closing(store.connect()) as c:
+        base = h.offer()
+        e1, e2 = base.event_id, "nba:espn:2"
+        stay = store.put(c, at(replace(base, offer_id="stay"), 0))["record_id"]
+        store.put(c, at(replace(base, offer_id="moving"), 0))
+        moved = store.put(c, at(replace(base, offer_id="moving", event_id=e2), 2))["record_id"]
+        store.put(c, at(replace(base, offer_id="back"), 0))
+        store.put(c, at(replace(base, offer_id="back", event_id=e2), 3))
+        back = store.put(c, at(replace(base, offer_id="back", line=6), 4))["record_id"]     # on e1 again
+        assert pipeline.current_offer_ids(c, "nba", [e1]) == {stay, back}     # main: + the old 'moving' revision
+        assert pipeline.current_offer_ids(c, "nba", [e2]) == {moved}          # main: + the old 'back' revision
+        assert pipeline.current_offer_ids(c, "nba", [e1, e2]) == {stay, back, moved}
+        assert pipeline.current_offer_ids(c, "nba", [e1] + ["nba:espn:miss"] * 399 + [e2]) == {stay, back, moved}
