@@ -1153,7 +1153,7 @@ def settle(sport, now=None, budget_s=3):
         before = time.monotonic()
         rows = _settle_queue(c, now)
         queue_s = round(time.monotonic() - before, 4)
-        visited = unread = 0
+        visited = 0
         for event in rows:
             if time.monotonic() >= deadline:
                 break
@@ -1168,12 +1168,6 @@ def settle(sport, now=None, budget_s=3):
                     if actual is None:
                         continue
                     rid = digest([f['id'],result_ids])
-                    # audit-1215 #60: the id holds no value, so a corrected final (final -> final, absorb keeps it)
-                    # appends a correction review keyed on the value and the review it corrects; unchanged: no new row
-                    last = c.execute('SELECT id,payload FROM reviews WHERE forecast_id=? ORDER BY rowid DESC LIMIT 1',
-                                     (f['id'],)).fetchone()
-                    if last is not None and json.loads(last['payload']).get('actual') != actual:
-                        rid = digest([f['id'],result_ids,actual,last['id']])
                     outcome = 'push' if actual==f['line'] else 'over' if actual>f['line'] else 'under'
                     report = {'forecast_id':f['id'],'actual':actual,'outcome':outcome,
                               'won':None if outcome=='push' else outcome==f['side'],
@@ -1184,22 +1178,11 @@ def settle(sport, now=None, budget_s=3):
                 c.execute('INSERT OR REPLACE INTO checked VALUES (?,?)',(comp+'|'+eid,now))
                 c.commit()
                 continue
-            # audit-1215 #59: a store that is missing or cannot be read writes no review (never a void) but stamps the
-            # event checked, so it goes to the back of the rotation instead of heading every queue / ending the pass
-            try:
-                path = isolated_database(boards.root(sport).parent,comp)
-                if path.exists():
-                    with closing(store.connect(path,read_only=True)) as source:
-                        observations = store._latest_rows(source,'stat','event_id=?',[eid],now,2000)
-                else:
-                    observations = None
-            except (KeyError, ValueError, sqlite3.Error, OSError):
-                observations = None
-                unread += 1
-            if observations is None:
-                c.execute('INSERT OR REPLACE INTO checked VALUES (?,?)',(comp+'|'+eid,now))
-                c.commit()
+            path = isolated_database(boards.root(sport).parent,comp)
+            if not path.exists():
                 continue
+            with closing(store.connect(path,read_only=True)) as source:
+                observations = store._latest_rows(source,'stat','event_id=?',[eid],now,2000)
             by_key = {}
             for row in observations:
                 obs = store._rec(row)
@@ -1257,4 +1240,4 @@ def settle(sport, now=None, budget_s=3):
                                    (rid,f['id'],now,encode(report))).rowcount
             c.execute('INSERT OR REPLACE INTO checked VALUES (?,?)',(comp+'|'+eid,now))
             c.commit()
-    return {'added':added, 'queued':len(rows), 'queue_s':queue_s, 'visited':visited, **({'unread':unread} if unread else {})}
+    return {'added':added, 'queued':len(rows), 'queue_s':queue_s, 'visited':visited}
