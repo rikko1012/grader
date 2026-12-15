@@ -456,9 +456,14 @@ def forecast_key(fc) -> str:
     offer revision (offer_snapshot_ids), every input record id, model / artifact / data / calibration / grade-policy /
     stake-policy versions (data_version = the hash of the feature row), and the output those inputs determine. Two
     forecasts with one key are the same forecast made twice: only the first is stored."""
-    import hashlib
     d = fc.hash_payload()
     d.pop("forecast_at", None)
+    return forecast_input_digest(d)
+
+
+def forecast_input_digest(d):
+    """Shared canonical encoding for input-key writes and read-only carried snapshot keys."""
+    import hashlib
     return hashlib.sha256(json.dumps(d, sort_keys=True, separators=(",", ":"), ensure_ascii=True,
                                      default=str).encode("utf-8")).hexdigest()[:32]
 

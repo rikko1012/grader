@@ -93,11 +93,12 @@ def _potd_rec(start, units):
 
 
 @pytest.mark.parametrize("units,shown", [(0.0, False), (1.0, True)])
-def test_next_pick_time_only_when_the_day_has_a_staked_line(monkeypatch, units, shown):
+def test_next_pick_time_only_when_the_day_has_a_staked_line(monkeypatch, tmp_path, units, shown):
     """#9: the background pass saw tomorrow's PrizePicks rows and none carries a stake (the POTD's binding minimum), so no pick
     can be chosen: the tab states the rule with no time. A day with a staked line keeps today's time; a pass that read no rows
     (a failed board read) changes nothing."""
     import potd
+    monkeypatch.setattr(potd, "path", lambda: tmp_path / "potd.json")
     potd.reset()
     now = datetime.now(timezone.utc)
     tomorrow = (datetime.fromisoformat(potd.ct_day(now)) + timedelta(days=1)).date()

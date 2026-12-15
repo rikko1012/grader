@@ -95,7 +95,7 @@ def write_snapshot(now=None, *, include_reports=True):
             current = current_offer_ids(scon, lg, up)
             # fwd-tail-1212: only the forecast rows stored since the last snapshot are read (see _forecast_winners);
             # the winners' payloads are read by rowid and become Forecasts in the order the full read found them.
-            for fc in _winner_forecasts(scon, lg, up, current):
+            for fc in _winner_forecasts(scon, lg, up, current, as_of=now):
                 views[(fc.offer_snapshot_ids[0], fc.model_version)] = (fc, events.get(fc.event_id))
             ids = [fc.forecast_id for fc, _ in views.values()]
             for part in _chunks(ids, 400):
@@ -225,15 +225,12 @@ def _newest_only(scon, heads):
 # fwd-tail-1212: write_snapshot read and decompressed EVERY stored forecast of every not-started event each run (live
 # 2026-12-13: > 136 s, cold, on a 16.9 GB store) to keep the latest per (current offer revision, model version), while
 # each 30-min run adds only the forecasts whose inputs moved. The keep rule is now carried between runs in
-# snapshot_keep_<league>.json: per kept key its winner (forecast_at, read position) and where the full read first met
-# it, plus the store rowid it was computed up to, the events it covered and the offer ids current then. A run reads
-# only rows stored after that rowid (forecasts are append-only; rowids are AUTOINCREMENT, never reused) and applies the
-# same rule: latest forecast_at wins, a tie keeps the one met first; output in first-met order. The full read meets
-# rows in records_event order (event_id, known_at, rowid), which is the position kept here. Read in full again (the
-# rule unchanged) for: no / unreadable / other-store file (anchor row id differs), a not-started event the file did
-# not cover, an event with an offer revision that is current now but existed and was not current then.
-# SPORTS_SNAPSHOT_KEEP_CACHE=0: always read in full (same winners, same order).
-KEEP_V = 1
+# A confirmation can change the winning forecast without inserting a record.
+# Only the small current-candidate index is cached. The mutable stamps are
+# deliberately never cached, and are looked up again for competing rows only.
+# Bound the index per league. Large slates spill into the streaming comparator.
+KEEP_V = 2
+_KEEP_LIMIT = 40000
 
 
 def keep_path(league):
@@ -246,34 +243,63 @@ def _keep_cache_on():
 
 def _keep_load(scon, league, top):
     try:
-        c = json.loads(keep_path(league).read_text(encoding="utf-8"))
+        path = keep_path(league)
+        if path.stat().st_size > 24 * 1024 * 1024:
+            return None
+        c = json.loads(path.read_text(encoding="utf-8"))
         if c.get("v") != KEEP_V or c.get("league") != league or int(c["max_rid"]) > top:
+            return None
+        keys = c["keys"]
+        if not isinstance(keys, list) or len(keys) > _KEEP_LIMIT or c["n"] != len(keys):
+            return None
+        if any(not isinstance(k, list) or len(k) != 8 or not isinstance(k[5], int)
+               or k[5] < 1 or k[5] > c["max_rid"] or not all(isinstance(x, str) for x in k[:5] + k[6:])
+               for k in keys):
+            return None
+        if any(not isinstance(c[x], list) or not all(isinstance(i, str) for i in c[x]) for x in ("current", "events")):
             return None
         row = scon.execute("SELECT record_id FROM records WHERE rid = ?", (int(c["max_rid"]),)).fetchone()
         return c if row is not None and row[0] == c.get("anchor") else None
-    except (OSError, ValueError, KeyError, TypeError):
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, OverflowError):
         return None
 
 
-def _forecast_winners(scon, league, up, current):
-    """-> [(key, forecast_at, rid)] kept forecasts of these not-started events, in the order a full read of every
-    stored forecast (records_event order) first meets their key; key = (current offer revision, model version)."""
-    top = scon.execute("SELECT MAX(rid) FROM records").fetchone()[0] or 0
-    st, covered, since = {}, set(), 0
+def _stored_input_key(row):
+    """Hash a stored forecast in place without inflating every superseded record.
+
+    Match Forecast.hash_payload(), including its defaults and the kind field.
+    A JSON sequence has the same encoding for a tuple as for a list.
+    """
+    from dataclasses import MISSING, fields
+    payload = {"kind": store.Forecast.KIND}
+    for field in fields(store.Forecast):
+        if field.name in store.Forecast.HASH_EXCLUDE or field.name == "forecast_at":
+            continue
+        if field.name in row:
+            payload[field.name] = row[field.name]
+        elif field.default is not MISSING:
+            payload[field.name] = field.default
+        else:
+            return None  # No usable input key can be inferred.
+    return store.forecast_input_digest(payload)
+
+
+def _candidate_index(scon, league, up, current, top):
+    """Immutable columns only. Never use a previous winner as evidence that a competing forecast disappeared."""
+    covered, since = set(), 0
     c = _keep_load(scon, league, top) if _keep_cache_on() else None
     if c is not None:
-        since, then = int(c["max_rid"]), set(c.get("current") or ())
+        since, then = int(c["max_rid"]), set(c["current"])
         reopened = set()
-        fresh = sorted(current - then)
-        for part in _chunks(fresh, 400):
+        for part in _chunks(sorted(current - then), 400):
             for rid, eid in scon.execute(f"SELECT rid, event_id FROM records WHERE record_id IN "
                                          f"({','.join('?' * len(part))})", part):
                 if rid <= since:
                     reopened.add(eid)
-        covered = (set(c.get("events") or ()) & set(up)) - reopened
-        for eid, osi0, mv, fat, wk, wr, fk, fr in c.get("keys") or ():
-            if eid in covered and osi0 in current:      # a revision no longer current is not shown (as a full read)
-                st[(osi0, mv)] = [fat, (wk, wr), (eid, fk, fr)]
+        covered = (set(c["events"]) & set(up)) - reopened
+        for row in c["keys"]:
+            if row[0] in covered and row[1] in current:
+                yield row
     for cov, eids in ((False, [e for e in up if e not in covered]), (True, [e for e in up if e in covered])):
         lo = since if cov else 0
         for part in _chunks(eids, 400):
@@ -284,32 +310,86 @@ def _forecast_winners(scon, league, up, current):
                 osi = d.get("offer_snapshot_ids")
                 if d.get("league") != league or not osi or osi[0] not in current:
                     continue
-                key, fat, pos = (osi[0], d.get("model_version")), d.get("forecast_at"), (r["known_at"], r["rid"])
-                first = (r["event_id"],) + pos
-                s = st.get(key)
-                if s is None:
-                    st[key] = [fat, pos, first]
-                    continue
-                if fat > s[0] or (fat == s[0] and pos < s[1]):
-                    s[0], s[1] = fat, pos
-                if first < s[2]:
-                    s[2] = first
-    order = sorted(st.items(), key=lambda kv: kv[1][2])
-    if _keep_cache_on():
+                yield [r["event_id"], osi[0], d["model_version"], d["forecast_at"], r["known_at"], r["rid"],
+                       _stored_input_key(d) or "", d["forecast_id"]]
+
+
+def _rank_candidates(scon, rows, as_of, active):
+    """Re-check only exact (input key, forecast id) pairs within the snapshot cutoff."""
+    import sqlite3
+    from itertools import islice
+    from .. import snapshots
+    it = iter(rows)
+    while batch := list(islice(it, 380)):
+        stamps = {}
+        if active:
+            keys = sorted({r[6] for r in batch})
+            try:
+                stamps = {k: (fid, t) for k, fid, t in scon.execute(
+                    "SELECT input_key, forecast_id, confirmed_at FROM forecast_keys WHERE rowid IN ("
+                    "SELECT rowid FROM forecast_keys WHERE input_key IN (" + ",".join("?" for _ in keys) + "))", keys)}
+            except sqlite3.OperationalError as err:
+                # Old stores before migration 9 have no confirmations. A transient
+                # interruption must not replace a good snapshot with a stale one.
+                if not any(s in str(err) for s in ("no such column: confirmed_at", "no such table: forecast_keys")):
+                    raise
+                active = False
+        for row in batch:
+            fid, confirm = stamps.get(row[6], (None, None))
+            if fid != row[7] or not isinstance(confirm, str) or confirm > as_of:
+                confirm = None
+            yield row, snapshots.fresh_key(row[3], confirm)
+
+
+def _forecast_winners(scon, league, up, current, as_of=None):
+    """Keep the same exact forecast and ladder as the board. Never modify an issued forecast."""
+    from itertools import chain, islice
+    from .. import snapshots
+
+    as_of = as_of or now_utc()
+    confirmed = snapshots.confirmed_select_on() and os.environ.get(
+        "SPORTS_CONFIRMED_LADDER_1215", "1").strip().lower() not in {"off", "false", "0", "no"}
+    top = scon.execute("SELECT MAX(rid) FROM records").fetchone()[0] or 0
+    rows = _candidate_index(scon, league, up, current, top)
+    index = list(islice(rows, _KEEP_LIMIT + 1))
+    fits = len(index) <= _KEEP_LIMIT
+    if fits:
+        # A singleton cannot change winner. Avoid random database reads for it.
+        from collections import Counter
+        counts = Counter((r[1], r[2]) for r in index)
+        one = (r for r in index if counts[r[1], r[2]] == 1)
+        multiple = (r for r in index if counts[r[1], r[2]] > 1)
+        ranked = chain(_rank_candidates(scon, one, as_of, False),
+                       _rank_candidates(scon, multiple, as_of, confirmed))
+    else:
+        ranked = _rank_candidates(scon, chain(index, rows), as_of, confirmed)
+    st = {}
+    for row, freshness in ranked:
+        eid, offer, version, fat, known, rid = row[:6]
+        key, pos, first = (offer, version), (known, rid), (eid, known, rid)
+        cur = st.get(key)
+        if cur is None:
+            st[key] = [fat, pos, first, freshness]
+            continue
+        if freshness > cur[3] or (freshness == cur[3] and pos < cur[1]):
+            cur[0], cur[1], cur[3] = fat, pos, freshness
+        if first < cur[2]:
+            cur[2] = first
+    if fits and _keep_cache_on():
         try:
+            keep_path(league).parent.mkdir(parents=True, exist_ok=True)
             anchor = scon.execute("SELECT record_id FROM records WHERE rid = ?", (top,)).fetchone()
             _atomic_write(keep_path(league), {
                 "v": KEEP_V, "league": league, "max_rid": top, "anchor": anchor[0] if anchor else None,
-                "events": sorted(up), "current": sorted(current),
-                "keys": [[s[2][0], k[0], k[1], s[0], s[1][0], s[1][1], s[2][1], s[2][2]] for k, s in order]})
-        except Exception:                                            # noqa: BLE001 - next run reads in full
-            pass
-    return [(k, s[0], s[1][1]) for k, s in order]
+                "events": sorted(up), "current": sorted(current), "keys": index, "n": len(index)})
+        except OSError:
+            pass  # No optional cache. Next run reads the canonical rows.
+    return [(k, s[0], s[1][1]) for k, s in sorted(st.items(), key=lambda kv: kv[1][2])]
 
 
-def _winner_forecasts(scon, league, up, current):
+def _winner_forecasts(scon, league, up, current, as_of=None):
     """The kept Forecasts (write_snapshot's keep rule), in first-met order."""
-    win = _forecast_winners(scon, league, up, current)
+    win = _forecast_winners(scon, league, up, current, as_of=as_of)
     rids = [w[2] for w in win]
     pay = {}
     for part in _chunks(rids, 400):
