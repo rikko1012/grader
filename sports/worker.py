@@ -853,7 +853,38 @@ def _settle_candidates(con, event_id, limit=100000):
     return [(rid, o) for rid, o in rows if settles_here(o)]
 
 
-def settle_league(con, league, ctx=None, now=None, since=None, max_catchup=None):
+def _recent_unsettled(con, events, now):
+    """Cheap probe after an hourly pass. No four-day offer scan or bulk settlement history read."""
+    end = parse_utc(now)
+    candidates = []
+    for e in events:
+        if e.status not in ("final", "scheduled", "in_progress"):
+            continue
+        try:
+            age = (end - parse_utc(e.start_utc)).total_seconds()
+        except (TypeError, ValueError, OverflowError):
+            continue
+        if not 0 <= age <= 8 * 3600 or (age < 3600 and e.status != "final"):
+            continue
+        if con.execute("SELECT 1 FROM records WHERE kind='settlement' AND event_id=? LIMIT 1",
+                       (e.event_id,)).fetchone():
+            continue
+        if con.execute("SELECT 1 FROM records_meta_all WHERE kind='offer' AND event_id=? LIMIT 1",
+                       (e.event_id,)).fetchone():
+            candidates.append(e)
+    # Put known finals first. Rotate each group if more than six games are in
+    # progress, so an incomplete feed at the front cannot occupy all passes.
+    ordered = []
+    for final in (True, False):
+        group = sorted((e for e in candidates if (e.status == "final") == final),
+                       key=lambda e: (e.start_utc, e.event_id))
+        if group:
+            offset = (int(end.timestamp() // 900) * 6) % len(group) if len(group) > 6 else 0
+            ordered.extend(group[offset:] + group[:offset])
+    return ordered[:6], len(candidates)
+
+
+def settle_league(con, league, ctx=None, now=None, since=None, max_catchup=None, *, quick_finals=False):
     """Settle the stored offers of this league's started games. Every game started in the last SETTLE_LOOKBACK_DAYS is
     re-read (ESPN corrects box scores). CATCH-UP (fresh 2026-10-24): an older game since SETTLE_FLOOR (or `since`)
     that has offers but NO settlement yet - a missed / failed / killed cycle - is settled too, at most max_catchup per
@@ -867,8 +898,12 @@ def settle_league(con, league, ctx=None, now=None, since=None, max_catchup=None)
     floor = since or SETTLE_FLOOR
     stored = [e for e in _stored_events(con, league).values()
               if e.start_utc and e.start_utc < now and e.event_id not in done and e.status not in ("cancelled",)]
-    evs = [e for e in stored if e.start_utc >= recent]
-    old = [e for e in stored if floor <= e.start_utc < recent]
+    if quick_finals:
+        evs, total = _recent_unsettled(con, stored, now)
+        old = []
+    else:
+        evs = [e for e in stored if e.start_utc >= recent]
+        old = [e for e in stored if floor <= e.start_utc < recent]
     if old:
         have = _settled_events(con, league)
         with_offers = _events_with_offers(con, league, {e.event_id for e in old} - have)
@@ -877,11 +912,23 @@ def settle_league(con, league, ctx=None, now=None, since=None, max_catchup=None)
     out = {"events": 0, "observations": {}, "settlements": {"inserted": 0, "unchanged": 0, "revision": 0, "kept": 0},
            "empty_box": 0, "moved": 0, "moved_skipped": 0, "moved_examples": [], "moved_check_s": 0.0,
            "settle_io": {"compact": _compact_settle(), "offers": 0, "sides": 0, "read_s": 0.0, "write_s": 0.0}}
-    for e in sorted(evs, key=lambda x: x.start_utc):
+    if quick_finals:
+        deadline = time.monotonic() + 75.0
+        out["recent"] = {"candidates": total, "checked": 0, "finals": 0}
+    out["fresh_events"] = []
+    fresh_since = (parse_utc(now) - timedelta(hours=12)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    for e in (evs if quick_finals else sorted(evs, key=lambda x: x.start_utc)):
+        if quick_finals:
+            if time.monotonic() >= deadline:
+                out["recent"]["budget_stopped"] = True
+                break
+            out["recent"]["checked"] += 1
         espn_id = e.event_id.split(":")[-1]
         try:                                    # re-read within the lookback: ESPN corrects final box scores
-            summ, raw = espn.summary_and_raw(lg, espn_id, refresh=e.status == "final")   # (14 of 2,513, AUDIT.md)
+            summ, raw = espn.summary_and_raw(lg, espn_id, refresh=quick_finals or e.status == "final")
         except net.HttpError:
+            continue
+        if quick_finals and summ.get("completed") is not True:
             continue
         if raw is not None and summ.get("completed"):
             _game_store_final(lg, espn_id, raw)         # the game store's box score + play-by-play: same request
@@ -936,6 +983,10 @@ def settle_league(con, league, ctx=None, now=None, since=None, max_catchup=None)
             io["write_s"] += round(time.monotonic() - t_write, 4)
             for k, v in c.items():
                 out["settlements"][k] = out["settlements"].get(k, 0) + v
+            if summ.get("completed") is True and e.start_utc >= fresh_since:
+                if quick_finals:
+                    out["recent"]["finals"] += 1
+                out["fresh_events"].append(e.event_id)
             done.add(e.event_id)
             if ctx:
                 ctx.checkpoint({"done": sorted(done)})
@@ -995,6 +1046,23 @@ def cmd_ingest(a, con):
     return results
 
 
+def _after_final(con, events):
+    """Try only these games against existing sealed rows. No training or forecast writes."""
+    if not events or con.in_transaction or os.environ.get("SPORTS_FORECAST", "").strip().lower() not in (
+            "1", "true", "yes", "on"):
+        return {}
+    try:
+        from .model import fwdrec
+        if not fwdrec.settle_enabled():
+            return {}
+        res = fwdrec.settle(con, now=now_utc(), budget_s=6.0, max_events=16, max_rows=1500,
+                            only_events=tuple(dict.fromkeys(reversed(events))))
+        return {k: res[k] for k in ("played", "void", "waiting", "events", "timing_unresolved",
+                                    "errors", "budget_stopped", "seconds") if k in res}
+    except Exception as exc:  # noqa: BLE001 - the forward job remains the recovery path
+        return {"error": type(exc).__name__}
+
+
 def cmd_settle(a, con):
     flags.require("SPORTS_INGEST")
     jobs = Jobs(con)
@@ -1003,7 +1071,10 @@ def cmd_settle(a, con):
         since += "T00:00:00Z"
     leagues = a.leagues or ["nba", "nfl"]
     t0, stage_s = time.time(), []
-    out = {}
+    scheduled = (not since and getattr(a, "no_post", False) and
+                 (getattr(a, "bucket_min", None) or 60) == 60 and
+                 os.environ.get("SPORTS_FAST_FINALS_1214", "1").strip().lower() in ("1", "true", "yes", "on"))
+    out, recent, events = {}, {}, []
     for i, lg in enumerate(leagues):
         if since:                                       # explicit backfill: its own job key (never 'done' by an hourly run)
             out[lg] = jobs.run(f"settle-backfill:{lg}:{since}:{bucket(10)}", "settle",
@@ -1011,6 +1082,15 @@ def cmd_settle(a, con):
         else:
             out[lg] = jobs.run(f"settle:{lg}:{bucket(getattr(a, 'bucket_min', None) or 60)}", "settle",
                                lambda ctx, lg=lg: settle_league(con, lg, ctx))
+        if scheduled and lg in ("nba", "nfl"):
+            if out[lg].get("state") == "skipped":
+                out[lg] = jobs.run(f"settle-recent:{lg}:{bucket(15)}", "settle",
+                                   lambda ctx, lg=lg: settle_league(con, lg, ctx, quick_finals=True))
+                recent[lg] = {"state": out[lg].get("state")}
+                if out[lg].get("state") == "done":
+                    recent[lg].update((out[lg].get("result") or {}).get("recent") or {})
+            if out[lg].get("state") == "done":
+                events.extend((out[lg].get("result") or {}).get("fresh_events") or ())
         if out[lg].get("still_running"):
             # bug sweep #12 review: the timed-out settle's thread is still writing on this connection. Nothing else
             # (the next league, results, learning) runs beside it; the caller ends the process (main -> os._exit).
@@ -1025,6 +1105,12 @@ def cmd_settle(a, con):
         # 2026-11-08: the results ledger + model scorecard (~1,000 s and growing) ran in this process after settling,
         # so the job hit its 1,500 s kill every run (5 timeouts, 4 h backoff, settlement every ~4.5 h). They run as
         # the scheduler's "settle-post" job now (started right after this one); settlement itself is unchanged.
+        if recent:
+            moved["recent_finals"] = recent
+        if events:
+            moved["after_final"] = _after_final(con, events)
+            if moved["after_final"]:
+                stage_s.append(["after_final", round(time.time() - t0, 1)])
         _write_stages("settle_stages.json", stage_s, extra=moved)
         _print(out)
         return out

@@ -701,7 +701,7 @@ def _latest_rows(con, kind, where, args, as_of, limit, scoped=False, stream=Fals
     return cursor if stream else cursor.fetchall()
 
 
-def _archive_span_latest(con, cond, args, limit, *, allow_source=None):
+def _archive_span_latest(con, cond, args, limit, *, allow_source=None, payload_only=False):
     """_latest_rows over hot + archive without a self-join of the view (which would read every archived file): one
     GROUP BY on records_meta_all (SQLite returns the bare columns of the MAX(revision) row - the same row the hot
     query joins back to), then the chosen rows from records_all by rid, in the same order."""
@@ -710,8 +710,10 @@ def _archive_span_latest(con, cond, args, limit, *, allow_source=None):
                         list(args) + [int(limit)]).fetchall()
     rids = [r[0] for r in picks if allow_source is None or allow_source(r[2])]
     got = {}
+    # Each archived column can trigger a file lookup. Settlement needs only identity and payload.
+    fields = "rid, record_id, payload" if payload_only else "*"
     for part in _archive().fetch_order(con, rids):  # grouped by archive file: each file is decoded once
-        for r in con.execute(f"SELECT * FROM records_all WHERE rid IN ({','.join('?' * len(part))})", part):
+        for r in con.execute(f"SELECT {fields} FROM records_all WHERE rid IN ({','.join('?' * len(part))})", part):
             got[r["rid"]] = r
     return [got[x] for x in rids if x in got]
 
@@ -743,7 +745,7 @@ def scoped_offer_payloads(con, event_id, allow_source, limit=100000):
     if not event_id:
         raise ValueError("expected an event")
     rows = _archive_span_latest(con, f"kind = ? AND {CURRENT_SQL} AND event_id = ?",
-                                ["offer", event_id], limit, allow_source=allow_source)
+                                ["offer", event_id], limit, allow_source=allow_source, payload_only=True)
     return [(r["record_id"], _rec(r)) for r in rows]
 
 

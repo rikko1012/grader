@@ -884,7 +884,8 @@ def _ingest_rvs1(con):
     return len(rows)
 
 
-def settle(scon, now=None, path=None, budget_s=SETTLE_S, max_events=SETTLE_EVENTS, max_rows=SETTLE_ROWS):
+def settle(scon, now=None, path=None, budget_s=SETTLE_S, max_events=SETTLE_EVENTS, max_rows=SETTLE_ROWS,
+           *, only_events=None):
     """The bounded kickoff / settlement step (module docstring). Never raises; never rewrites a forecast row."""
     out = {"kit": VERSION, "enabled": settle_enabled(), "queued": 0, "events": 0, "played": 0, "void": 0,
            "timing_unresolved": 0, "waiting": {}, "gave_up": 0, "errors": 0, "seconds": 0.0}
@@ -897,12 +898,17 @@ def settle(scon, now=None, path=None, budget_s=SETTLE_S, max_events=SETTLE_EVENT
         if not _path(path).exists():
             return out
         con = db(None, path)
-        out["queued"] = _ingest_rvs1(con)
-        con.commit()
-        out["requeued"] = trial_queue.restore(con, now, max_rows) if budget_s > 0 and max_events > 0 else 0
-        con.commit()
-        out["late_backlog"] = trial_queue.counts(con)
-        events = trial_queue.events(con, now, max_events)
+        if only_events is None:
+            out["queued"] = _ingest_rvs1(con)
+            con.commit()
+            out["requeued"] = trial_queue.restore(con, now, max_rows) if budget_s > 0 and max_events > 0 else 0
+            con.commit()
+            out["late_backlog"] = trial_queue.counts(con)
+            events = trial_queue.events(con, now, max_events)
+        else:
+            # A newly completed canonical box wakes this game's regular, due rows.
+            # Do not reschedule anything else or advance the independent backfill cursor.
+            events = list(dict.fromkeys(only_events))[:max(0, max_events)]
         done = 0
         for event in events:
             if time.time() - t0 > budget_s or done >= max_rows:
