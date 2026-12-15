@@ -225,6 +225,27 @@ def collect(queue, res, verdict, model):
         queue.append(row)
 
 
+def _played_on_original_schedule(book, schedule, start, names):
+    """Only for statistical errors in the private journal, never a payout decision.
+
+    On a direct PrizePicks pick, picklog stores 'unchanged' because there is
+    no verified rescheduling rule. An exact start with no later listing needs
+    no reschedule inference to compare the played statistic. Missing timing,
+    a changed start, an unresolved rule or placeholder maps stay out.
+    """
+    if (book != "prizepicks" or schedule.get("rule_verified") is not False
+            or schedule.get("decision") != "unchanged"
+            or schedule.get("original_from") != "prizepicks listing at the first forecast"
+            or schedule.get("relisted") != [] or schedule.get("late_h") is not None
+            or not schedule.get("original") or op.ts(schedule["original"]) != start):
+        return False
+    # Direct HLTV totals store the map codes, never map order placeholders.
+    codes = [n.strip().casefold() for n in names]
+    return len(set(codes)) == len(codes) and all(
+        n.startswith("de_") and n[3:].isalnum()
+        and n[3:] not in {"default", "tbd", "unknown", "forfeit"} for n in codes)
+
+
 def _resolve(con, locator):
     if len(locator) == 8:
         scope, expected = "12", [1, 2]
@@ -253,14 +274,17 @@ def _resolve(con, locator):
         schedule = detail.get("schedule") or {}
         names = json.loads(map_names or "[]")
         if (not mid.isdigit() or slug != "hltv-" + mid or status == "void"
-                or set(detail) != {"schedule"} or schedule.get("rule_verified") is not True
-                or schedule.get("decision") != "grade"
+                or set(detail) != {"schedule"} or not isinstance(schedule, dict)
+                or op.ts(available) < start
                 or schedule.get("source") != "HLTV schedule time of match " + mid
                 or op.ts(schedule["start_lo"]) != start or op.ts(schedule["start_hi"]) != start
                 or not isinstance(names, list) or len(names) != len(expected)
                 or not all(isinstance(n, str) and n.strip() for n in names) or len(set(names)) != len(expected)
                 or not op.number(actual) or actual < 0 or int(actual) != actual
                 or (status == "push") != (actual == line)):
+            return None
+        verified = schedule.get("rule_verified") is True and schedule.get("decision") == "grade"
+        if not verified and not _played_on_original_schedule(book, schedule, start, names):
             return None
         return op.resolution("cs2", locator, actual, available)
     if ("hltv:" + str(detail.get("hltv_match")) != event or detail["source"] != "hltv"

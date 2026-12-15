@@ -84,15 +84,61 @@ def from_database(path, batch):
         return settled(batch,rows)
 
 
+def played_totals(con, batch):
+    """Private point errors from exact native HLTV picks, never an entry return.
+
+    Underdog uses its raw provider ID. PrizePicks stores it without the pp:
+    display prefix. No player-name joins or nearest-line fallback. The strict
+    per-map report remains separate so its original population is reproducible.
+    """
+    from forecast_feedback import cs2_rounds, opportunity as op
+
+    outcomes = []
+    excluded = Counter()
+    for f in batch["forecasts"]:
+        if (f["sport"], f["period"], f["stat"]) != ("cs2", "maps12", "kills"):
+            raise ValueError("unsupported forecast")
+        book = f["platform"]
+        event = f["event"]
+        mid = event.removeprefix("hltv:")
+        market = f["offer"].removeprefix("pp:") if book == "prizepicks" else f["offer"]
+        if (book not in ("prizepicks", "underdog") or not market
+                or not mid.isdigit() or event != "hltv:" + mid or not f["player"].isdigit()):
+            excluded["unsupported identity"] += 1
+            continue
+        locator = ["hltv-" + mid, book, market, f["player"], "kills", f["line"], event, op.ts(f["start"])]
+        try:
+            result = cs2_rounds._resolve(con, locator)
+        except (ValueError, TypeError, IndexError, KeyError, AttributeError, OverflowError):
+            excluded["invalid evidence"] += 1
+            continue
+        if result is None:
+            excluded["no unique confirmed result at the original time and line"] += 1
+            continue
+        _, _, actual, timestamp, status = result
+        outcomes.append(dict({k: f[k] for k in IDENTITY}, line=f["line"], status=status,
+                             actual=actual, available=op.iso(timestamp)))
+    return outcomes, dict(excluded)
+
+
 def main():
     p=argparse.ArgumentParser()
     p.add_argument('capture',type=Path)
     p.add_argument('receipt')
     p.add_argument('database',type=Path)
+    p.add_argument('--played-totals', action='store_true',
+                   help='Separate score-only audit of native HLTV totals. No payout or promotion inference.')
     a=p.parse_args()
     batch=json.loads(a.capture.read_text(encoding='utf8'))
     if digest(batch)!=a.receipt:
         raise ValueError('changed capture')
+    if a.played_totals:
+        with closing(sqlite3.connect(a.database.resolve().as_uri()+'?mode=ro',uri=True,timeout=1)) as db:
+            results, reasons = played_totals(db, batch)
+        print(json.dumps(dict(scope="played_statistics_only", actual_entry_roi=None,
+                              results=results, exclusions=reasons,
+                              cohorts=evaluate(a.capture, a.receipt, results)), indent=2))
+        return
     results,reasons=from_database(a.database,batch)
     print(json.dumps(dict(results=results,exclusions=reasons,
                           cohorts=evaluate(a.capture,a.receipt,results)),indent=2))
