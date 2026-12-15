@@ -545,6 +545,8 @@ def _publish(sport, budget_s=20, results_at=None):
                     sig_cache[name] += '|fmz1'          # fm-zero-1: flipping the flag re-reads carried entries at once
                 if sport == 'tennis' and history.tennis_history_depth_on():
                     sig_cache[name] += '|thd1'          # th-depth-1: same
+                if sport == 'soccer' and name in ('ksa.1', 'ita.1', 'esp.1', 'eng.league_cup') and os.environ.get('SOCCER_CLOCK_LINKS_1215', '1') == '1':
+                    sig_cache[name] += '|kickoff1'
                 if sport == 'soccer' and _gated_links_on() and _coverage_on():
                     sig_cache[name] += '|hc1'           # hc-1 B1: turning it on or off re-reads carried entries at once
                 if ramps is not None and ingest.incomplete(ramps, name):
@@ -726,7 +728,10 @@ def _publish(sport, budget_s=20, results_at=None):
             draw_left -= time.monotonic() - t_draw
         if identity:
             path = checked(identity['competition'])
+            match = next((m for m in matches if m['event_id'] == identity['event_id']), {})
             before = min(now_utc(), offer['start'], key=parse_utc)
+            if sport == 'soccer' and match.get('start'):
+                before = min(before, match['start'], key=parse_utc)
             before = parse_utc(before).replace(second=0, microsecond=0).isoformat().replace('+00:00', 'Z')
             try:
                 comp = identity['competition']
@@ -793,7 +798,6 @@ def _publish(sport, budget_s=20, results_at=None):
                     entry['ingest_ramp'] = sorted(ramping)
                 if deep:
                     entry['games'], extra = enriched[:20], enriched[20:]    # the member-visible list stays the newest 20
-                match = next((m for m in matches if m['event_id'] == identity['event_id']), {})
                 entry['event'] = {k:match.get(k) for k in ('event_id','start','status')}
                 entry['context'] = match_context(comp, match)
                 if sport == 'soccer' and offer['scope'] == 'full_game':

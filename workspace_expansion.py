@@ -811,6 +811,28 @@ def short_sets(sport, identity):
     return event.startswith(prefix) and event[len(prefix):].isascii() and event[len(prefix):].isdigit()
 
 
+def _soccer_fixture(offer, research, now):
+    """The book controls its offer. A verified earlier kickoff also closes it."""
+    first = offer['start']
+    if offer.get('sport') != 'soccer' or 'event' not in research:
+        return first, first
+    event = research.get('event') or {}
+    ident = research.get('identity') or {}
+    if (not ident.get('event_id') or event.get("event_id") != ident['event_id']
+            or event.get('status') != 'scheduled'):
+        return None
+    kickoff = event.get('start')
+    try:
+        start = datetime.fromisoformat(kickoff.replace("Z", "+00:00"))
+        price_end = datetime.fromisoformat(first.replace("Z", "+00:00"))
+        if (start.tzinfo is None or price_end.tzinfo is None or min(start, price_end).timestamp() <= now
+                or abs((start - price_end).total_seconds()) > 7200):
+            return None
+    except (TypeError, ValueError, OverflowError, AttributeError, OSError):
+        return None
+    return kickoff, kickoff if start < price_end else first
+
+
 def _build(srv, sport):
     doc, quote_only = _current_document(srv, sport)
     sources = doc.get('sources') or {}
@@ -821,6 +843,7 @@ def _build(srv, sport):
     eligible = no_identity = no_history = shown_view = 0
     pending, linked_now, current = set(), set(), set()
     refreshing = {}
+    soccer_clocks = {}
     now = time.time()
     rejected = damaged = 0
     for o in doc.get('offers', []):
@@ -829,6 +852,16 @@ def _build(srv, sport):
         if not _price_ok(o):
             rejected += 1
             continue
+        if sport == 'soccer':
+            try:
+                facts = (doc.get('research') or {}).get(_key(o)) or {}
+                fixture = _soccer_fixture(o, facts, now)
+            except (ValueError, KeyError, TypeError, AttributeError):
+                fixture = None
+            if not fixture:
+                continue
+            if fixture != (o['start'], o['start']):
+                soccer_clocks[o['platform'], o['offer_id']] = fixture
         eligible += 1
         current.add((o['platform'], o['offer_id']))
         if quote_only or o['platform'] in carried:
@@ -881,6 +914,8 @@ def _build(srv, sport):
                 else:
                     linked_now.add(ok_)
             r = _record(o, research, forecast)
+            if ok_ in soccer_clocks:
+                r['event']['start_utc'], r['event']['lock_utc'] = soccer_clocks[ok_]
             if schedule:
                 reason = "The app and tournament list different start times. These are this player's past results. No forecast until the times agree."
                 r['event']['id_kind'] = o['platform']
@@ -931,6 +966,8 @@ def _build(srv, sport):
             rejected += 1
             continue
         r = item["rec"]
+        if (o["platform"], o["offer_id"]) in soccer_clocks:
+            r['event']['start_utc'], r['event']['lock_utc'] = soccer_clocks[o["platform"], o["offer_id"]]
         if quote_only or o['platform'] in carried:
             r.update(inventory_only=True,
                      inventory_until=datetime.fromisoformat(o['observed_at'].replace('Z','+00:00')).timestamp()+300)

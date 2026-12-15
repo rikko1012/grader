@@ -397,6 +397,80 @@ _FIXTURE_NAMES_1214 = {
 }
 
 
+# Verified both editions of the ESPN fixture before the collector started
+# keeping kickoff changes. The book and event IDs are part of this evidence.
+_PRIOR_KICKOFFS = {
+    ("prizepicks", "soccer:prizepicks:201209", "ksa.1", "soccer:espn:ksa.1:401900854:401900854",
+     ("soccer:team:espn:8346", "soccer:team:espn:8363"), "2026-12-15T17:00:00Z"): "2026-12-15T17:30:00Z",
+}
+
+
+def _schedule_id(game):
+    """One scheduled ESPN fixture, with both verified soccer teams."""
+    comp, event = game.get("competition"), game.get("event_id")
+    if (game.get("status") != "scheduled" or not isinstance(event, str) or
+            not event.startswith(f"soccer:espn:{comp}:") or not game.get("start")):
+        return None
+    teams = [p.get("id") for p in game.get("participants") or [] if isinstance(p, dict)]
+    if len(teams) == 2 and teams[0] != teams[1] and all(
+            isinstance(t, str) and t.startswith("soccer:team:espn:") for t in teams):
+        return comp, event, tuple(sorted(teams))
+    return None
+
+
+def _kickoff_proof(game, prior):
+    ident = _schedule_id(game)
+    if not ident or not isinstance(prior, str):
+        return None
+    try:
+        delta = abs((parse_utc(game["start"]) - parse_utc(prior)).total_seconds())
+    except (TypeError, ValueError, OverflowError, AttributeError):
+        return None
+    if 0 < delta <= 1800:
+        comp, event, teams = ident
+        return dict(competition=comp, event=event, teams=list(teams), current=game["start"], previous=prior)
+    return None
+
+
+def merge_catalog_game(previous, game):
+    """Retain just the last verified time change. Never learn it from the book."""
+    result = {**previous, **game}
+    if "previous_kickoff" not in result and (not previous or previous.get("start") == game.get("start")):
+        return result
+    result.pop("previous_kickoff", None)
+    if (os.environ.get("SOCCER_CLOCK_LINKS_1215", "1") != "1" or not _schedule_id(game)
+            or _schedule_id(previous) != _schedule_id(game)):
+        return result
+    prior = previous.get("start")
+    repeated = prior == game.get("start")
+    stored = previous.get("previous_kickoff")
+    if repeated:
+        prior = stored.get("previous") if isinstance(stored, dict) else None
+    proof = _kickoff_proof(game, prior)
+    if proof and (not repeated or proof == stored):
+        result["previous_kickoff"] = proof
+    return result
+
+
+def _confirmed_time(offer, game):
+    if not game.get("start") or not offer.get("start"):
+        return False
+    if offer["start"] == game["start"]:
+        return True
+    if os.environ.get("SOCCER_CLOCK_LINKS_1215", "1") != "1":
+        return False
+    ident = _schedule_id(game)
+    if not ident or not isinstance(offer.get("event_id"), str) or not offer["event_id"]:
+        return False
+    proof = _kickoff_proof(game, offer["start"])
+    if not proof:
+        return False
+    if "previous_kickoff" in game:
+        return game["previous_kickoff"] == proof
+    token = (offer.get("platform"), offer["event_id"], *ident, game["start"])
+    return _PRIOR_KICKOFFS.get(token) == offer["start"]
+
+
 def participant_names(p, offer=None, match=None):
     """ESPN's name / abbreviation / short name plus the checked book labels of that team."""
     club = _CLUB_1213.get(p.get('id'))
@@ -404,7 +478,7 @@ def participant_names(p, offer=None, match=None):
     if offer and match and verified_roster_links() and offer.get('sport') == 'soccer':
         alias = _FIXTURE_NAMES_1214.get((offer.get('platform'), match.get('competition'),
                                         p.get('id'), p.get('name')))
-        if alias and match.get('start') and offer.get('start') == match['start']:
+        if alias and _confirmed_time(offer, match):
             extra.add(normalized(alias))
     # PP 204079 alternates "Crystal Palace" and "Palace" without a new
     # game ID. This verifies a label on the GAME, never a player's unmatched
@@ -1227,7 +1301,7 @@ def collect(sport, max_requests=16, max_seconds=150):
             for field in ('surface', 'best_of'):
                 if match.get(field) is None and previous.get(field) is not None:
                     match[field] = previous[field]
-            catalogs[competition][match['event_id']] = {**previous, **match}
+            catalogs[competition][match['event_id']] = merge_catalog_game(previous, match)
         counts['matches'] += len(feed.matches)
         dirty.add(competition)
         if time.monotonic() - last_checkpoint[0] >= CHECKPOINT_S:
