@@ -220,6 +220,10 @@ def lol_checks(status, sup, now_ts, env, server_started):
     out["lol_calibration"] = limit_check("lol_calibration", lc_ok, now_ts, started=wstart,
                                          enabled=env.get("LOL_CAL_AUTOFIT", "1").strip().lower() not in _OFF,
                                          last_result_error=bool(lc.get("error")))
+    if lc.get("error") and out["lol_calibration"].get("starting"):
+        # audit-1215 #31: a failed autofit is known, not 'not run yet' - the start-up grace never masks it (warn: this stage
+        # is warn-only in LIMITS; outside the grace the missing success reads as before)
+        out["lol_calibration"].update(state="warn", starting=False)
     return out
 
 
