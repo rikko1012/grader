@@ -34,6 +34,11 @@ from urllib.parse import parse_qs, quote, urlparse
 import time
 from datetime import datetime, timedelta, timezone
 
+if __name__ == "__main__" and os.environ.get("RENDER"):
+    # Resolve the verified-history mode before the model fingerprint is computed.
+    import perf_n0_2400942
+    perf_n0_2400942.start_render()
+
 import cs2_scout
 from pick_verdict import verdict, stake_cap_reasons, _CAP_WORDS, _CAP_RE, CAP_WORD_BOOKMAKER   # one verdict for the card, board and ladder
 import hltv

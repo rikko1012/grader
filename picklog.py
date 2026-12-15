@@ -52,7 +52,7 @@ def _model_version(env=None):
     # bo3.py / roles.py added 2026-10-13 audit (cached scoreboards and the AWP role move grades: BO3.gg fallback rows, Gate A);
     # polymarket.py / oddspapi.py too (they decide the fallback market input: team matching, live/ended events)
     # cm1.py / cm2.py / cm2_model.json added 2026-10-20: cm-2 projects kills Maps 1-2 live (perf-cm2)
-    for f in ("grader.py", "sim.py", "cs2_scout.py", "hltv.py", "perf.py", "perf_live.py", "scope.py", "hltv_store.py",
+    for f in ("grader.py", "sim.py", "cs2_scout.py", "hltv.py", "perf.py", "perf_live.py", "perf_n0_2400942.py", "scope.py", "hltv_store.py",
               "market_odds.py", "thunderpick.py", "pick_verdict.py", "bo3.py", "roles.py", "polymarket.py", "oddspapi.py",
               "cm1.py", "cm2.py", "cm2_model.json", "cs2_source.py", "hltv_source.py"):
         try:
@@ -76,6 +76,7 @@ GRADE_ENV_SWITCHES = (("CM2_LIVE", "1"), ("CM2_HS_LIVE", "1"), ("SR_BO3_1", "1")
                       # audit 2026-11-28 switches (default off)
                       ("CM2_MAX_AGE_H", ""), ("CS2_NAMESAKE_REFUSE", "0"), ("CS2_NO_LEGACY", "0"),
                       ("CS2_CAP_UNMAPPED_TEAM", "0"),
+                      ("CS2_N0_KEEP_2400942_1215", "0"),
                       ("CS2_N0_RESUME_1210", "0"))   # 2026-12-10: perf_live N0 re-fetched matches keep their first verdict
 
 

@@ -2,9 +2,17 @@
 player maps (totals side) with kills, rounds, headshots, LAN flag, excluding substitution maps (not 10 players) and
 flagging 0-HS-on-12+-kills rows; opponent maps with the kills its opponents scored. By HLTV ids (namesakes resolved by
 team, like the rest of the grader). Cached 15 minutes per player / team."""
-import hashlib, json, os, threading, time
+import hashlib
+import json
+import os
+import threading
+import time
 from datetime import date, timedelta
-import hltv, hltv_store, perf
+
+import hltv
+import hltv_store
+import perf
+import perf_n0_2400942 as incident
 
 TTL = 15 * 60
 ROW_POLICY = "verified-history-1"
@@ -95,11 +103,12 @@ def _load_n0():
     the database. Any failure raises - there is no partial or approximate N0."""
     con = hltv._connect()
     try:
-        with con.cursor() as cur:
+        with con.cursor() as cur, incident.snapshot(cur):
             cur.execute(_PRE_SQL, _W)
             pre = frozenset(int(r[0]) for r in cur.fetchall())
             cur.execute(_LATE_SQL, _W)
             late = [(int(m), str(w), s) for m, w, s in cur.fetchall()]
+            proof = incident.evidence(cur, late) if incident.ACTIVE else None
             cur.execute(_SNAP_SQL)
             snaps = [(str(d), int(n)) for d, n in cur.fetchall()]
     finally:
@@ -110,6 +119,7 @@ def _load_n0():
     sha = hashlib.sha256(json.dumps([sorted(pre), sorted((m, w) for m, w, _ in late)]).encode()).hexdigest()[:12]
     return {"pre": pre, "late_in": frozenset(m for m, w, _ in late if w == "in"), "counts": counts, "snapshots": snaps,
             "snapshots_used": sorted({str(s) for _, w, s in late if s is not None}), "sha": sha, "rule": INPUT_RULE,
+            **({"_incident_proof": proof} if incident.ACTIVE else {}),
             "_why": {m: w for m, w, _ in late if w != "in"}}    # popped by n0() before use: never stored or shown
 
 
@@ -120,6 +130,8 @@ def n0():
     copy on disk - visibly marked stale (input_revision says STALE; newer matches stay out, they were never evaluated), and
     is tried again after hltv.FAIL_TTL. With none anywhere it raises hltv.Unavailable: the projection is then temporarily
     unavailable (transient) - never graded on the full tables or on an approximate set."""
+    if incident.PIN.get() is not None:
+        return incident.PIN.get()
     with _IN_COND:
         while True:
             val, now = _IN["val"], time.time()
@@ -132,6 +144,40 @@ def n0():
                 break
             if not _IN_COND.wait(timeout=hltv.POOL_WAIT + 30):
                 raise hltv.Unavailable("HLTV database unreachable - performance-model input revision still loading")
+    if incident.ACTIVE:
+        new, err, stored, refused = incident.evaluate(_IN["val"])
+    else:
+        new, err, stored, refused = _standard_n0()
+    with _IN_COND:
+        _IN["loading"] = False
+        if new is not None:
+            _IN.update(val=new, next=time.time() + INCL_TTL, error=None, loaded_at=new.get("verified_at") or time.time(), stale_since=None,
+                       refused=None)
+        else:
+            shrunk = isinstance(err, Shrunk)    # not an outage: re-checked at the normal pace, with its reason
+            _IN.update(next=time.time() + (INCL_TTL if shrunk else hltv.FAIL_TTL),
+                       error=str(err) if shrunk else f"{type(err).__name__}: {hltv.err_text(err)}")
+            if refused is not None:
+                _IN["refused"] = dict(refused, at=time.time())
+            if (_IN["val"] is None or incident.ACTIVE) and stored is not None and (stored[1] or {}).get("rule") == INPUT_RULE:
+                _IN.update(val=stored[1], loaded_at=stored[1].get("verified_at") or stored[0])
+            if _IN["val"] is not None and _IN["stale_since"] is None:
+                _IN["stale_since"] = time.time()
+        _IN_COND.notify_all()
+        val = _IN["val"]
+        keep = dict(val, verified_at=_IN["loaded_at"]) if new is None and refused is not None and val is not None else None
+    if incident.ACTIVE:
+        pass  # committed separately before publication, leave the original store untouched
+    elif new is not None:
+        hltv_store.save(STORE_KEY, dict(new, verified_at=time.time()))
+    elif keep is not None:      # 2026-12-10: a refused evaluation re-saves the last VERIFIED set (its own verified_at) so
+        hltv_store.save(STORE_KEY, keep)    # the 7-day store age / 14-day prune never drop the baseline of the guard
+    if val is None:
+        raise hltv.Unavailable("HLTV database unreachable - performance-model input revision not available") from err
+    return val
+
+
+def _standard_n0():
     err, stored, refused = None, None, None
     try:
         new = _load_n0()
@@ -139,6 +185,11 @@ def n0():
         new, err = None, e
     if new is None or _IN["val"] is None:
         stored = hltv_store.load(STORE_KEY, max_age_days=STORE_MAX_AGE_DAYS)
+        if stored is None and _IN["val"] is None:
+            try:
+                stored = incident.rollback_copy()
+            except Exception as exc:  # noqa: BLE001 - all loader failures must release waiters and preserve the last verified set
+                return None, exc, None, None
     if new is not None:
         why = new.pop("_why", None) or {}
         base = _IN["val"] if _IN["val"] is not None else (
@@ -149,31 +200,7 @@ def n0():
         if lost:                # refused like a failed evaluation: the last verified set stays, marked STALE
             refused = _lost_detail(base, new, why)
             new, err = None, Shrunk(lost)
-    with _IN_COND:
-        _IN["loading"] = False
-        if new is not None:
-            _IN.update(val=new, next=time.time() + INCL_TTL, error=None, loaded_at=time.time(), stale_since=None,
-                       refused=None)
-        else:
-            shrunk = isinstance(err, Shrunk)    # not an outage: re-checked at the normal pace, with its reason
-            _IN.update(next=time.time() + (INCL_TTL if shrunk else hltv.FAIL_TTL),
-                       error=str(err) if shrunk else f"{type(err).__name__}: {hltv.err_text(err)}")
-            if refused is not None:
-                _IN["refused"] = dict(refused, at=time.time())
-            if _IN["val"] is None and stored is not None and (stored[1] or {}).get("rule") == INPUT_RULE:
-                _IN.update(val=stored[1], loaded_at=stored[1].get("verified_at") or stored[0])
-            if _IN["val"] is not None and _IN["stale_since"] is None:
-                _IN["stale_since"] = time.time()
-        _IN_COND.notify_all()
-        val = _IN["val"]
-        keep = dict(val, verified_at=_IN["loaded_at"]) if new is None and refused is not None and val is not None else None
-    if new is not None:
-        hltv_store.save(STORE_KEY, dict(new, verified_at=time.time()))
-    elif keep is not None:      # 2026-12-10: a refused evaluation re-saves the last VERIFIED set (its own verified_at) so
-        hltv_store.save(STORE_KEY, keep)    # the 7-day store age / 14-day prune never drop the baseline of the guard
-    if val is None:
-        raise hltv.Unavailable("HLTV database unreachable - performance-model input revision not available") from err
-    return val
+    return new, err, stored, refused
 
 
 class Shrunk(RuntimeError):
@@ -243,7 +270,7 @@ def _in_n0(mid, s):
 
 def input_revision():
     """The performance-model input revision for forecasts (data_rev) and the admin status - None until it is loaded."""
-    v = _IN["val"]
+    v = incident.PIN.get() or _IN["val"]
     if v is None:
         return None
     c, sn = v["counts"], v.get("snapshots_used") or []
@@ -253,6 +280,8 @@ def input_revision():
            f"snapshots={sn[0] + '..' + sn[-1] if sn else '-'};sha={v['sha']}")
     if v.get("carried_pre") or v.get("carried_in"):       # CS2_N0_RESUME_1210: re-fetched matches kept on their first verdict
         rev += f";carried={len(v.get('carried_pre') or ()) + len(v.get('carried_in') or ())}"
+    if v.get("incident"):
+        rev += f";incident={v['incident']}"
     if _IN["stale_since"]:
         rev += ";STALE evaluated " + time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(_IN["loaded_at"] or 0))
     return rev
@@ -267,6 +296,9 @@ def input_status():
             "ranking_snapshots": v.get("snapshots"), "snapshots_used": v.get("snapshots_used"),
             "evaluated_at": _IN["loaded_at"], "last_error": _IN["error"], "last_refused": _IN.get("refused"),
             "stale_since": _IN["stale_since"], "resume_switch": resume_on(),
+            "named_2400942": {"enabled": incident.ACTIVE, "decision": v.get("incident"),
+                              "proof": v.get("incident_hash"), "raw_sha": v.get("db_sha"),
+                              "members_sha256": v.get("members_sha256")},
             "carried": {"pre": sorted(v.get("carried_pre") or ()), "in": sorted(v.get("carried_in") or ())} if v else None,
             "applies_to": "performance-model queries only (player maps, opponent maps, rr-1 team rounds)",
             "full_tables": "last-10 / H2H records, stake checks, settlement, display"}
@@ -401,16 +433,17 @@ def served(key):
 
 
 def player_key(nick, team, since):
-    return ("p", hltv._norm(nick), hltv._norm(team), since, INPUT_REV, INPUT_RULE, ROW_POLICY)
+    return ("p", hltv._norm(nick), hltv._norm(team), since, INPUT_REV, INPUT_RULE, ROW_POLICY) + incident.cache_suffix(n0)
 
 
 def opponent_key(opponent, since):
-    return ("o", hltv._norm(opponent), since, INPUT_REV, INPUT_RULE, ROW_POLICY)
+    return ("o", hltv._norm(opponent), since, INPUT_REV, INPUT_RULE, ROW_POLICY) + incident.cache_suffix(n0)
 
 
 def player_maps(nick, team, since):
+    current = n0() if incident.ACTIVE else None
     def load():
-        s = n0()                      # the revision first: without it nothing is read (fail closed)
+        s = current or n0()                      # the revision first: without it nothing is read (fail closed)
         con = hltv._connect()
         try:
             with con.cursor() as cur:
@@ -425,12 +458,14 @@ def player_maps(nick, team, since):
             return None, []           # known only from outside N0 (the backfill): not in HLTV under N0 - BO3.gg fallback, as before
         return ids, [(d.toordinal(), k, r, hs, None if lan is None else bool(lan), not (hs == 0 and k >= 12))
                      for d, k, r, hs, lan, n, mid in raw if n == 10 and _in_n0(mid, s)]
-    return _cached(player_key(nick, team, since), load)
+    with incident.pin(lambda: current):
+        return _cached(player_key(nick, team, since), load)
 
 
 def opp_maps(opponent, since):
+    current = n0() if incident.ACTIVE else None
     def load():
-        s = n0()
+        s = current or n0()
         con = hltv._connect()
         try:
             with con.cursor() as cur:
@@ -446,14 +481,16 @@ def opp_maps(opponent, since):
         if raw and not any(_in_n0(mid, s) for *_, mid in raw):
             return None, []           # known only from outside N0: 'opponent not in HLTV' under N0, as before the backfill
         return tid, [(d.toordinal(), int(k), int(r)) for d, k, r, mid in raw if _in_n0(mid, s)]
-    return _cached(opponent_key(opponent, since), load)
+    with incident.pin(lambda: current):
+        return _cached(opponent_key(opponent, since), load)
 
 
 def team_rounds(team, since):
     """A team's HLTV maps as (day_ordinal, rounds won, rounds lost) - SHADOW input of the rr-1 market candidate
     (perf_market.py, 2026-10-13): never read by the live projection. Same cache / last-good fallback as the rest."""
+    current = n0() if incident.ACTIVE else None
     def load():
-        s = n0()
+        s = current or n0()
         con = hltv._connect()
         try:
             with con.cursor() as cur:
@@ -467,7 +504,8 @@ def team_rounds(team, since):
         if raw and not any(_in_n0(mid, s) for *_, mid in raw):
             return None, []
         return tid, [(d.toordinal(), int(a), int(b)) for d, a, b, mid in raw if a is not None and b is not None and _in_n0(mid, s)]
-    return _cached(("r", hltv._norm(team), since, INPUT_REV, INPUT_RULE), load)
+    with incident.pin(lambda: current):
+        return _cached(("r", hltv._norm(team), since, INPUT_REV, INPUT_RULE) + incident.cache_suffix(n0), load)
 
 
 def round_shares(team, opponent, day, since):
@@ -496,6 +534,11 @@ def projection(nick, team, opponent, lan, scope="12", prop="kills", day=None):
     """perf.project() on live HLTV data. day: match-day ordinal (default today) - history strictly before it."""
     if not hltv.dsn():
         return {"error": "HLTV database not configured"}
+    with incident.pin(n0):
+        return _projection(nick, team, opponent, lan, scope, prop, day)
+
+
+def _projection(nick, team, opponent, lan, scope, prop, day):
     day = day or date.today().toordinal()
     since = (date.fromordinal(day) - timedelta(days=420)).isoformat()
     ids, pm = player_maps(nick, team, since)
