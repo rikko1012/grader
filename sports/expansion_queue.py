@@ -16,7 +16,12 @@ def covered(c):
     # primary-key index. These stores keep their existing join.
     if not enabled():
         return False
-    return [r[2] for r in c.execute("PRAGMA index_info('sqlite_autoindex_forecasts_1')")] == ["id"]
+    if [r[2] for r in c.execute("PRAGMA index_info('sqlite_autoindex_forecasts_1')")] != ["id"]:
+        return False
+    from . import soccer_pass_recovery
+
+    soccer_pass_recovery.register(c)
+    return True
 
 
 # Get the same set of reviewed events including *later* start revisions,
@@ -33,7 +38,9 @@ STARTED = """WITH grouped AS (
     SELECT competition,event_id,MIN(start) AS start FROM forecasts INDEXED BY forecast_events
     WHERE start < ? GROUP BY competition,event_id
 )
-SELECT f.competition,f.event_id,f.start,k.at AS at FROM grouped AS f
+SELECT f.competition,f.event_id,f.start,
+    CASE WHEN f.competition='aus.1' AND soccer_pass_due(f.event_id,k.at,?1)
+         THEN NULL ELSE k.at END AS at FROM grouped AS f
 LEFT JOIN checked k ON k.event_key=f.competition||'|'||f.event_id
 ORDER BY f.competition,f.event_id"""
 

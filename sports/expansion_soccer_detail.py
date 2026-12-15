@@ -6,12 +6,13 @@ Identity requires exact competition, both teams, time, final score and a unique
 player in the ESPN match roster. Missing fields never become zero. Totals in
 fraction fields mean attempts, while values mean successful actions.
 """
+from collections import Counter
 from datetime import datetime, timedelta, timezone
 import json
 
 from .contracts import StatObservation, now_utc, parse_utc, utc
 from .expansion import Feed, _number
-from . import net
+from . import net, soccer_pass_recovery as recovery
 
 # Source team name verified against the Nov 2 fixture in both feeds.
 TEAM_ALIASES = {109705: ('RB Bragantino', 'Red Bull Bragantino', 'Bragantino'),
@@ -173,7 +174,7 @@ ALIAS_REREAD_TEAMS = frozenset('soccer:team:espn:' + t for t in (
     '127',    # Hamburg SV        <- FotMob 9790 'Hamburger SV'
     '122',    # FC Cologne        <- FotMob 8722 '1. FC Köln'
 ))
-ALIAS_RECHECKS = 'detail-alias-rechecks.json'
+ALIAS_RECHECKS = recovery.ALIAS_FILE
 
 
 def alias_reread_on():
@@ -182,8 +183,9 @@ def alias_reread_on():
 
 
 def alias_match(match):
-    """A final of a club whose FotMob join came from an fm-team-1204 alias (flag on)."""
-    return alias_reread_on() and any(p.get('id') in ALIAS_REREAD_TEAMS for p in match.get('participants') or [])
+    """A final affected by a verified club link (flag on)."""
+    return alias_reread_on() and (recovery.affected(match) or
+        any(p.get('id') in ALIAS_REREAD_TEAMS for p in match.get('participants') or []))
 # FotMob league id (listing primaryId; matchDetails parentLeagueId, = leagueId for a plain league) -> ESPN slug.
 # Keyed by id since 2026-11-18: (country, name) broke on group / stage names ("K-League 1 Final Group A") and on
 # renames ("Major League Soccer" in the listing, "MLS" in allLeagues). Every id checked against FotMob allLeagues
@@ -237,6 +239,10 @@ def resolve_match(row, competition, matches):
     for match in matches:
         if match.get('competition') != competition or not match.get('start'):
             continue
+        if recovery.affected(match):
+            if recovery.exact_pair(match, teams, start):
+                found.append((match, match['participants']))
+            continue
         if abs((parse_utc(start)-parse_utc(match['start'])).total_seconds()) > 7200:
             continue
         people=[]
@@ -273,6 +279,9 @@ def parse_detail(body, competition, matches, observed_at):
     if not identity:
         return out
     match,canonical=identity
+    recovering = recovery.affected(match)
+    if recovering and not recovery.detail_matches(general, teams, match):
+        return out
     if match.get('status')!='final' or not match.get('scores'):
         return out
     if any(_number(t.get('score')) != match['scores'].get(p['id']) for t,p in zip(teams,canonical)):
@@ -281,13 +290,19 @@ def parse_detail(body, competition, matches, observed_at):
     players=(body.get('content') or {}).get('playerStats') or {}
     observed_at=utc(observed_at)
     seen=set()
-    for player in players.values():
+    if recovering:
+        names = Counter((str(p.get('teamId')), normalized(p.get('name'))) for p in players.values())
+    for row_id, player in players.items():
+        if recovering and names[(str(player.get('teamId')), normalized(player.get('name')))] != 1:
+            continue
         team=team_ids.get(str(player.get('teamId')))
         candidates=[p for p in match.get('players',[]) if p['team_id']==team and normalized(p['name'])==normalized(player.get('name'))]
         link = active_links().get(str(player.get('id')))
         if not candidates and link and normalized(player.get('name')) == normalized(link[1]):
             candidates = [p for p in match.get('players', []) if p['team_id'] == team and
                           p['id'] == link[0] and normalized(p['name']) == normalized(link[2])]
+        if recovering:
+            candidates = recovery.candidates(row_id, player, team, match.get('players', []), candidates)
         values={v.get('key'):v.get('stat') or {} for group in player.get('stats') or []
                 for v in (group.get('stats') or {}).values()}
         if len(candidates)!=1 or candidates[0]['id'] in seen:
@@ -306,6 +321,8 @@ def parse_detail(body, competition, matches, observed_at):
         for key,(stat,field,unit) in FIELDS.items():
             value=_number((values.get(key) or {}).get(field))
             if value is None or (stat not in ('xg','xa') and not value.is_integer()):
+                continue
+            if recovering and key == 'accurate_passes' and not recovery.valid_fraction(player, values[key], value):
                 continue
             out.records.append(StatObservation(match['event_id'],'soccer',pid,'player','regulation','no',stat,unit,value,
                 'played','fotmob',str(general['matchId']),True,observed_at,observed_at))
@@ -370,6 +387,8 @@ def collect_details(catalogs,get,persist,directory,recent=None):
         if not alias_on or not alias_match(match):
             return False
         previous = realias.get(match['event_id'])
+        if recovery.affected(match) and recovery.stamp(previous):
+            return False
         if previous == ALIAS_REREAD:
             return False
         if isinstance(previous, dict) and previous.get('version') == ALIAS_REREAD:
@@ -445,6 +464,9 @@ def collect_details(catalogs,get,persist,directory,recent=None):
                 pending.append((row,competition,match))
         # The page holds the competition's whole season, so every due match of it can resolve: requested in `due` order
         # (never read first, newest first), unrequested ones stay pending for the next run.
+        # An A-League alias must identify only one source fixture in both directions.
+        aliases = Counter(m['event_id'] for _, _, m in pending if recovery.affected(m))
+        pending = [p for p in pending if aliases[p[2]['event_id']] <= 1]
         rank={m['event_id']:i for i,m in enumerate(due)}
         pending.sort(key=lambda p:rank[p[2]['event_id']])
         matched={m['event_id'] for _,_,m in pending}
@@ -471,7 +493,11 @@ def collect_details(catalogs,get,persist,directory,recent=None):
                 if repair_match(match) and feed.records and accepted is not False:
                     repaired[match['event_id']] = IDENTITY_REPAIR
                 if alias_on and alias_match(match) and feed.records and accepted is not False:
-                    realias[match['event_id']] = ALIAS_REREAD
+                    eid = match['event_id']
+                    if not recovery.affected(match):
+                        realias[eid] = ALIAS_REREAD
+                    elif accepted is True:
+                        realias[eid] = recovery.receipt(realias.get(eid), feed, eid)
                 state[match['event_id']]=now_utc()
             except (net.HttpError,ValueError,OSError) as e:
                 attempted(match)
