@@ -1904,6 +1904,7 @@ def scope_result(r, same_day_only=False):
     best_of = None
     bo2_void = os.environ.get("CS2_BO2_MAP3_VOID", "1").strip() != "0"   # audit 2026-11-28; '0' = main's rule exactly
     bo2_state = None
+    bracket = None
     con = hltv._connect()
     try:
         with con.cursor() as cur:
@@ -1931,6 +1932,14 @@ def scope_result(r, same_day_only=False):
                 on = [x for x in rows if x.get("opponent_id") in (None, oid)]
             else:
                 on, how = hltv.opponent_rows(cur, rows, opp)     # opponent's HLTV team id first, exact names as fallback
+            if (own is not None and not on and rows and opp.casefold().endswith(" winner")
+                    and _col(r, "scope") == "123"):
+                # Require the actual qualifier result and each of this match's
+                # map rosters. Do not replace the opponent on the original offer.
+                from cs2_result_identity import finalist
+                bracket = finalist(cur, r, own, ids, rows)
+                if bracket:
+                    on = rows
             if same_day_only and link is None:
                 on = [x for x in on if x["date"] >= day]     # an earlier meeting is not this match (previous rule)
             mids = {x["hltv_match"] for x in on}
@@ -2006,6 +2015,7 @@ def scope_result(r, same_day_only=False):
             "won": [x["won"] for x in ms], "hltv_match": ms[0]["hltv_match"],
             # which identity the match was read under (stored with the settlement - evaluation keys on verified ones)
             "identity": "hltv id" if own is not None else (how or "canonical match") if link is not None else "date window (matchid not loaded)",
+            **({"bracket": bracket} if bracket else {}),
             "date": ms[0].get("date")}             # HLTV's UTC match date (start evidence for the reschedule rule)
 
 
@@ -2038,7 +2048,7 @@ def _bo2_backed(state):
 
 def _ident(res):
     """The settlement's identity label, for the stored result (absent when the lookup did not say)."""
-    return {"identity": res["identity"]} if res.get("identity") else {}
+    return {key: res[key] for key in ("identity", "bracket") if res.get(key)}
 
 
 def _settle_scope(r, now, start):
@@ -2295,6 +2305,7 @@ def _settle_hltv(r, now, start):
     """A match only HLTV has: Maps 1-2 kills / headshots from the hltv-scraper database.
     None = not yet (stats or headshots not scraped); void after VOID_AFTER_D days without them."""
     import hltv
+    missed = None
     tot, transient, mdate = {"found": False}, False, None
     for team in _settle_teams(r):                     # the match's team first, then the BO3.gg profile team (2026-10-13)
         try:
@@ -2328,11 +2339,21 @@ def _settle_hltv(r, now, start):
                         _note_pending(r, {"reason": d["reason"], "rule": d["rule"], "platform": plat,
                                           "forfeited_maps": sorted(fset) if fset else None})
                         return None
+                elif ff == 0 and not tot.get("found") and not transient:
+                    # Missing totals alone are not evidence of nonparticipation.
+                    from cs2_result_identity import missed_series
+                    missed = missed_series(cur, r, mid)
+                    if missed:
+                        mdate = _match_date(cur, mid)
         finally:
             con.close()
     except Exception as e:
         if hltv.is_transient(e):
             return None                               # forfeit unknown while HLTV is unreachable: next pass (2026-10-13 audit)
+    if missed and mdate:
+        lo, hi, src = _hltv_start_evidence(mid, mdate)
+        return _timed(r, ("void", None, None, None),
+                      {"source": "hltv", "identity": "hltv id", "hltv_match": mid, "dnp": missed}, lo, hi, src)
     if actual is None:
         return ("void", None, None, None) if now > start + timedelta(days=VOID_AFTER_D) else None
     maps = json.dumps(tot.get("maps"))
