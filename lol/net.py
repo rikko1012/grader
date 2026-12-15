@@ -36,7 +36,7 @@ def _retry_after_s(value):
     try:
         from email.utils import parsedate_to_datetime
         return max(0.0, parsedate_to_datetime(v).timestamp() - time.time())
-    except (TypeError, ValueError, OverflowError):
+    except (TypeError, ValueError, OverflowError, OSError):
         return None
 
 

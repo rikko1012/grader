@@ -49,6 +49,8 @@ def test_lol_market_retry_after_http_date_and_cap():
     later = email.utils.formatdate(time.time() + 240, usegmt=True)
     assert markets._retry_after_s(later) == pytest.approx(240, abs=5)
     assert markets._retry_after_s("soon") is None and markets._retry_after_s(None) is None
+    assert markets._retry_after_s("Thu, 01 Jan 1960 00:00:00 -0000") is None
+    assert net._retry_after_s("Thu, 01 Jan 1960 00:00:00 -0000") is None
     worker.MKT_BACKOFF.clear()
     try:
         worker.market_result("underdog", False, 0.0, retry_after=10 ** 6)

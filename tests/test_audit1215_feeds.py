@@ -97,6 +97,8 @@ def test_ud_and_dota_pp_read_the_http_date_retry_after_bounded(mod):
     assert m._retry_after(_http_error("60")) == 60.0
     assert m._retry_after(_http_error("soon")) == 0.0 and m._retry_after(_http_error(None)) == 0.0
     assert m._retry_after(_http_error("Thu, 01 Jan 1970 00:05:00 GMT")) == 0.0             # a past date: no wait
+    assert m._retry_after(_http_error("Thu, 01 Jan 1960 00:00:00 -0000")) == 0.0           # naive pre-epoch date: never raises
+    assert bp._retry_after("Thu, 01 Jan 1960 00:00:00 -0000") is None
 
 
 # ------------------------------------------------------------------ #35 OddsPapi honours Retry-After across every request key
@@ -144,6 +146,7 @@ def test_oddspapi_http_date_retry_after_and_other_errors_set_no_hold(op, monkeyp
         op._get("/fixtures")
     assert op._HOLD[0] == pytest.approx(time.time() + 600, abs=5)
     op._HOLD[0] = 0.0
+    assert op._retry_after_s("Thu, 01 Jan 1960 00:00:00 -0000") == 0.0
     monkeypatch.setattr(op, "_SESSION", _OpSession(404))
     with pytest.raises(RuntimeError):
         op._get("/fixtures")

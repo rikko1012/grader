@@ -352,7 +352,7 @@ def _retry_after(e):
         try:                                # audit-1215 #37: the HTTP-date form of Retry-After
             from email.utils import parsedate_to_datetime
             v = parsedate_to_datetime(raw).timestamp() - time.time()
-        except (TypeError, ValueError, OverflowError):
+        except (TypeError, ValueError, OverflowError, OSError):
             return 0.0
     return max(0.0, min(v, RETRY_AFTER_MAX))
 
