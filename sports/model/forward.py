@@ -446,11 +446,19 @@ class _PutBatch:
         self.n, self.t0 = 0, None
 
 
+def inputs_heal_on():
+    """SPORTS_AUDIT1215_INPUTS_HEAL=1 (audit-1215 #0 follow-up, default OFF): a healed saved-inputs row gives its forecast
+    a PMF, which moves the chances / letters of sibling line-read pick'em lines (snapshots with_pmf_for -> scout_line_reads
+    -> guard_row). Off: no heal read or write - base behaviour."""
+    return os.environ.get("SPORTS_AUDIT1215_INPUTS_HEAL", "").strip().lower() in ("1", "true", "yes", "on")
+
+
 def _missing_inputs_at(scon, icon, res):
     """audit-1215 #0: a forecast made again from unchanged inputs ('unchanged') whose saved inputs row is missing (a run
     killed between its forecast commit and its inputs commit) -> the STORED forecast's forecast_at, so the row is written
-    once, as it would have been; else None. Same input key = same row / PMF / policy; nothing else is read or written."""
-    if res.get("status") != "unchanged" or \
+    once, as it would have been; else None. Same input key = same row / PMF / policy; nothing else is read or written.
+    Only with SPORTS_AUDIT1215_INPUTS_HEAL on (inputs_heal_on); off -> None, nothing read."""
+    if not inputs_heal_on() or res.get("status") != "unchanged" or \
             icon.execute("SELECT 1 FROM inputs WHERE forecast_id = ?", (res["record_id"],)).fetchone():
         return None
     return getattr(store.get(scon, res["record_id"]), "forecast_at", None)

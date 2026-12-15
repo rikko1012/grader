@@ -30,6 +30,7 @@ def _forecasts(scon):
 # ------------------------------------------------------------------------------------------ #0 saved inputs heal
 def test_0_a_lost_inputs_row_is_written_again_with_the_stored_forecast_time(world, tmp_path, monkeypatch):
     hcon, make = world
+    monkeypatch.setenv("SPORTS_AUDIT1215_INPUTS_HEAL", "1")
     scon = make(tmp_path / "canonical.db")
     _run(scon, hcon, monkeypatch)
     want = _inputs()
@@ -50,6 +51,7 @@ def test_0_a_lost_inputs_row_is_written_again_with_the_stored_forecast_time(worl
 
 def test_0_a_run_killed_mid_market_leaves_no_forecast_without_inputs_after_the_next_run(world, tmp_path, monkeypatch):
     hcon, make = world
+    monkeypatch.setenv("SPORTS_AUDIT1215_INPUTS_HEAL", "1")
     clean = make(tmp_path / "clean.db")
     _run(clean, hcon, monkeypatch)
     want = _inputs()
@@ -192,6 +194,7 @@ def test_58_an_offer_whose_newest_revision_moved_event_is_not_current_on_its_old
 def test_21_a_failed_real_league_releases_its_inputs_write_lock_before_the_next_league(world, tmp_path, monkeypatch):
     from sports.model import fwd
     hcon, make = world
+    monkeypatch.setenv("SPORTS_AUDIT1215_INPUTS_HEAL", "1")      # the last assert: inputs of the rolled-back batch
     monkeypatch.setenv("SPORTS_FORECAST_PUT_BATCH", "3")
     monkeypatch.setattr(store, "now_utc", lambda: AT)
     scon = make(tmp_path / "canonical.db")
@@ -214,4 +217,78 @@ def test_21_a_failed_real_league_releases_its_inputs_write_lock_before_the_next_
     monkeypatch.setattr(store, "put", real)
     assert "error" not in fwd._forecast_league(forward, scon, hcon, "nba", "2026-01-31T21:05:00Z", lambda *x: None, [])
     assert set(_inputs()) == set(_forecasts(scon))                   # every stored forecast has its saved inputs
+    scon.close()
+
+
+@pytest.mark.parametrize("val", [None, "0", "", "off"])
+def test_0_flag_off_no_lost_inputs_row_is_written_again(world, tmp_path, monkeypatch, val):
+    hcon, make = world
+    if val is None:
+        monkeypatch.delenv("SPORTS_AUDIT1215_INPUTS_HEAL", raising=False)
+    else:
+        monkeypatch.setenv("SPORTS_AUDIT1215_INPUTS_HEAL", val)
+    scon = make(tmp_path / "canonical.db")
+    _run(scon, hcon, monkeypatch)
+    want = _inputs()
+    fcs = _forecasts(scon)
+    lost = sorted(want)[::3]
+    con = sqlite3.connect(config.DATA_DIR / "model" / "forecasts.db")
+    con.executemany("DELETE FROM inputs WHERE forecast_id = ?", [(f,) for f in lost])
+    con.commit()
+    con.close()
+    import sys
+    reads = []
+    real_get = store.get
+
+    def get(*a, **k):
+        if sys._getframe(1).f_code.co_name == "_missing_inputs_at":          # the heal's read of the stored forecast
+            reads.append(a[1])
+        return real_get(*a, **k)
+    monkeypatch.setattr(store, "get", get)
+    res = _run(scon, hcon, monkeypatch, "2026-01-31T21:05:00Z")
+    healed_reads = list(reads)
+    monkeypatch.setattr(store, "get", real_get)
+    assert sum(res["unchanged"].values()) == len(fcs) and not sum(res["written"].values())
+    assert _inputs() == {k: v for k, v in want.items() if k not in lost}    # base: the lost rows stay lost
+    assert _forecasts(scon) == fcs and not healed_reads                     # no heal read either
+
+
+def _nba8_world(tmp_path, monkeypatch):
+    from sports import capabilities
+    from sports.tests.test_nba_stats8 import _pra_offer
+    from sports.tests.test_nba_stats8 import _world as world8
+    from sports.tests.test_model import _store_world
+    monkeypatch.setenv("NBA_STATS8", "1")
+    monkeypatch.setattr(capabilities, "NBA_STATS8_PASSED", frozenset({"pra"}))
+    hcon = world8(tmp_path, monkeypatch)
+    scon = store.connect(tmp_path / "canonical.db")
+    _store_world(scon)
+    _pra_offer(scon)
+    return hcon, scon
+
+
+@pytest.mark.parametrize("heal", ["1", None])
+def test_0_nba8_lost_inputs_row_is_healed_only_with_the_flag(tmp_path, monkeypatch, heal):
+    if heal:
+        monkeypatch.setenv("SPORTS_AUDIT1215_INPUTS_HEAL", heal)
+    else:
+        monkeypatch.delenv("SPORTS_AUDIT1215_INPUTS_HEAL", raising=False)
+    hcon, scon = _nba8_world(tmp_path, monkeypatch)
+    _run(scon, hcon, monkeypatch)
+    fc = [f for _, f in store.forecasts(scon, model_version="nba8-1")]
+    assert len(fc) == 1
+    fid = fc[0].forecast_id
+    want = _inputs()
+    assert fid in want and want[fid][0] == "nba8-1"
+    con = sqlite3.connect(config.DATA_DIR / "model" / "forecasts.db")
+    con.execute("DELETE FROM inputs WHERE forecast_id = ?", (fid,))
+    con.commit()
+    con.close()
+    res = _run(scon, hcon, monkeypatch, "2026-01-31T21:05:00Z")
+    assert res["unchanged"].get("nba8-1") == 1 and not res["written"].get("nba8-1")
+    got = _inputs()
+    if heal:
+        assert got == want and got[fid][5] == fc[0].forecast_at == AT     # back with the stored forecast time
+    else:
+        assert fid not in got and got == {k: v for k, v in want.items() if k != fid}
     scon.close()
