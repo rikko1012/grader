@@ -231,6 +231,7 @@ def install(con, db_path=None):
                                                 "name='records'").fetchone() else "main.records"
             con.execute(f"CREATE TEMP VIEW IF NOT EXISTS records_all AS SELECT * FROM {src}")
             con.execute(f"CREATE TEMP VIEW IF NOT EXISTS records_meta_all AS SELECT * FROM {src}")
+            con.execute(f"CREATE TEMP VIEW IF NOT EXISTS records_meta_all_keys AS SELECT * FROM {src}")
             return False
         path = str(db_path or con.execute("PRAGMA database_list").fetchone()[2])
         names = {}
@@ -270,7 +271,7 @@ def install(con, db_path=None):
                 cols.append(f"a.{c} AS {c}")
         dim_joins = "".join(f" LEFT JOIN main.archive_dims d_{c} ON d_{c}.id = a.{c}"
                             for c in DIM_COLS if c not in ("kind", "source"))
-        arm2, arm2_meta = "", ""
+        arm2, arm2_meta, arm2_keys = "", "", ""
         if _has2(con):
             c2, m2 = [], []
             meta_set = ("rid", "kind", "record_id", "source", "source_key", "revision", "league", "event_id",
@@ -300,12 +301,17 @@ def install(con, db_path=None):
                 c2.append(f"{e} AS {c}")
                 if c in META:                           # the same columns as records_meta_all's other arms
                     m2.append(f"{e} AS {c}" if c in meta_set else f"NULL AS {c}")   # selection only, no file reads
-            joins2 = (" FROM main.arch_revs r JOIN main.arch_segs g ON g.id = r.seg JOIN main.archive_dims k2 ON "
+            regular_from = " FROM main.arch_revs r JOIN main.arch_segs g ON g.id = r.seg "
+            keyed_from = (" FROM main.arch_segs g INDEXED BY arch_segs_ident "
+                          "CROSS JOIN main.arch_revs r INDEXED BY arch_revs_seg ON g.id = r.seg ")
+            joins2 = ("JOIN main.archive_dims k2 ON "
                       "k2.id = g.kind JOIN main.archive_dims s2 ON s2.id = g.source LEFT JOIN main.arch_text t ON "
                       "t.rid = r.rid" + "".join(f" LEFT JOIN main.archive_dims e_{c} ON e_{c}.id = g.{c}"
                                                 for c in DIM_COLS if c not in ("kind", "source")))
-            arm2 = " UNION ALL SELECT " + ", ".join(c2) + joins2
-            arm2_meta = " UNION ALL SELECT " + ", ".join(m2) + joins2
+            arm2 = " UNION ALL SELECT " + ", ".join(c2) + regular_from + joins2
+            meta_prefix = " UNION ALL SELECT " + ", ".join(m2)
+            arm2_meta = meta_prefix + regular_from + joins2
+            arm2_keys = meta_prefix + keyed_from + joins2
         con.execute("DROP VIEW IF EXISTS temp.records_all")
         src = "temp.records" if con.execute("SELECT 1 FROM temp.sqlite_master WHERE type='view' AND "
                                             "name='records'").fetchone() else "main.records"
@@ -317,9 +323,23 @@ def install(con, db_path=None):
         meta_cols = [x for x, c in zip(cols, COLS) if c in meta]
         meta_hot = [x for x, c in zip(hot if src != "temp.records" else list(COLS), COLS) if c in meta]
         con.execute("DROP VIEW IF EXISTS temp.records_meta_all")
-        con.execute("CREATE TEMP VIEW records_meta_all AS SELECT " + ", ".join(meta_hot) + f" FROM {src} UNION ALL "
-                    "SELECT " + ", ".join(meta_cols) + " FROM main.archive_rows a JOIN main.archive_dims dk ON "
-                    "dk.id = a.kind JOIN main.archive_dims ds ON ds.id = a.source" + dim_joins + arm2_meta)
+        # Keep the general view unconstrained for event, league and player lookups.
+        # SQLite 3.45 and 3.46 otherwise choose arch_segs_league on a 256-key IN
+        # lookup and visit every offer. Only the identity view pins the cold indexes.
+        def meta_sql(rows_hint="", segments=arm2_meta):
+            return ("SELECT " + ", ".join(meta_hot) + f" FROM {src} UNION ALL "
+                    "SELECT " + ", ".join(meta_cols) + " FROM main.archive_rows a" + rows_hint +
+                    " JOIN main.archive_dims dk ON dk.id = a.kind JOIN main.archive_dims ds ON ds.id = a.source"
+                    + dim_joins + segments)
+
+        con.execute("CREATE TEMP VIEW records_meta_all AS " + meta_sql())
+        con.execute("DROP VIEW IF EXISTS temp.records_meta_all_keys")
+        indexes = {r[0] for r in con.execute(
+            "SELECT name FROM main.sqlite_master WHERE type='index' AND name IN "
+            "('archive_rows_ident','arch_segs_ident','arch_revs_seg')")}
+        hints = " INDEXED BY archive_rows_ident" if "archive_rows_ident" in indexes else ""
+        segs = arm2_keys if {"arch_segs_ident", "arch_revs_seg"} <= indexes else arm2_meta
+        con.execute("CREATE TEMP VIEW records_meta_all_keys AS " + meta_sql(hints, segs))
         return True
     except sqlite3.Error:
         return False

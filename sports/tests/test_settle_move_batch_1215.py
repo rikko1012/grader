@@ -136,8 +136,8 @@ def test_movement_check_uses_bounded_indexed_batches_per_source():
         plan = [r[3] for r in c.execute("EXPLAIN QUERY PLAN " + reads[0])]
         # Mixed storage must seek the archive metadata. A scan of the bounded
         # result of the view is fine, a full scan of individual arms is not.
-        assert any("archive_rows_ident" in row for row in plan)
-        assert any("arch_segs_ident" in row for row in plan)
+        assert any("archive_rows_ident" in row and "source_key=?" in row for row in plan)
+        assert any("arch_segs_ident" in row and "source_key=?" in row for row in plan)
         assert any("arch_revs_seg" in row for row in plan)
         assert any("records_" in row and "source_key=?" in row for row in plan)
 

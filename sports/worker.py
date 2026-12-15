@@ -828,11 +828,10 @@ def _current_offer_revisions(con, idents, *, moved_from=None):
     settled its old revision under X. The caller settles an offer under X only when this current revision is the one
     it read AND still names X.
 
-    For the movement check only, first rule out keys with no non-late row
-    naming another game. Such a key cannot be a move. The outer MAX still
-    includes ALL games and NULLs for every possible move. A return to X or
-    a subsequent unlink must beat the older change. Both parts read one
-    SQLite snapshot per batch, keyed by source as well as offer id.
+    For movement checks the aggregate sees ALL games and NULLs for every key.
+    A return to X or a subsequent unlink must beat an older move. The HAVING
+    clause excludes unchanged keys only after choosing the latest revision.
+    A nested IN can lose source-key pushdown on older SQLite releases.
     """
     from itertools import groupby
 
@@ -842,15 +841,13 @@ def _current_offer_revisions(con, idents, *, moved_from=None):
         keys = [key for _, key in pairs]
         for offset in range(0, len(keys), 256):
             part = keys[offset:offset + 256]
-            prefix, lookup = "", ",".join("?" * len(part))
+            lookup = ",".join("?" * len(part))
             args = [source, *part]
-            if moved_from is not None:
-                prefix = (f"WITH possible AS (SELECT source_key FROM records_meta_all WHERE {where} "
-                          f"AND source_key IN ({lookup}) AND event_id<>?) ")
-                lookup = "SELECT source_key FROM possible"
-                args.extend([moved_from, source])
-            query = (prefix + f"SELECT source_key,record_id,event_id,MAX(revision) FROM records_meta_all "
+            query = ("SELECT source_key,record_id,event_id,MAX(revision) FROM records_meta_all_keys "
                      f"WHERE {where} AND source_key IN ({lookup}) GROUP BY source_key")
+            if moved_from is not None:
+                query += " HAVING SUM(event_id<>?)>0"
+                args.append(moved_from)
             for key, rid, event_id, _ in con.execute(query, args):
                 if rid is not None:
                     out[(source, key)] = (rid, event_id)
