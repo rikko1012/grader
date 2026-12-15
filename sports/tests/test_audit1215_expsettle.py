@@ -67,3 +67,43 @@ def test_59_an_event_whose_store_raises_no_longer_blocks_the_next_events(tmp_pat
     assert {'atp|atp:espn:9:2', 'atp|' + f['identity']['event_id']} <= _checked()
     assert [r[0] for r in _reviews()] == [f['id']]                  # nothing written for the unread event
     monkeypatch.setattr(model, 'isolated_database', real)
+
+
+def _rescore(root, fx, eid, a, b, at):
+    """Store the doubles final again with other linescores (a source correction, final -> final)."""
+    r = dict(fx[eid])
+    games = sum(a) + sum(b)
+    r.update(games_played=games)
+    doubles.absorb(root, [r], now=doubles.parse_utc(at))
+    with closing(model.connect('tennis')) as c:
+        c.execute('DELETE FROM checked')
+        c.commit()
+    return games
+
+
+def test_60_a_corrected_doubles_final_appends_a_correction_review_and_settles_at_the_new_value(tmp_path, monkeypatch):
+    from sports import expansion_settle as es
+    root, fx, f = _world(tmp_path, monkeypatch)
+    eid = f['identity']['event_id']
+    doubles.absorb(root, list(fx.values()), now=doubles.parse_utc(NOW))
+    assert model.settle('tennis', now=AT)['added'] == 1
+    first = es.results('tennis', [f['id']])[f['id']]
+    assert first['actual'] == 22
+    with closing(model.connect('tennis')) as c:
+        c.execute('DELETE FROM checked')
+        c.commit()
+    assert model.settle('tennis', now='2026-11-16T01:00:00Z')['added'] == 0     # unchanged final: no new review
+    assert es.results('tennis', [f['id']])[f['id']] == first                    # same review id: same leg mark
+    assert _rescore(root, fx, eid, [3, 7, 1], [6, 6, 1], '2026-11-16T02:00:00Z') == 24
+    assert doubles.actual(f, root)[0] == 24
+    assert model.settle('tennis', now='2026-11-16T02:00:00Z')['added'] == 1     # main: 0, the review keeps 22
+    got = es.results('tennis', [f['id']])[f['id']]
+    assert got['actual'] == 24 and got['review_id'] != first['review_id']
+    with closing(model.connect('tennis')) as c:
+        c.execute('DELETE FROM checked')
+        c.commit()
+    assert model.settle('tennis', now='2026-11-16T03:00:00Z')['added'] == 0     # re-read of the corrected final
+    _rescore(root, fx, eid, [3, 7, 0], [6, 5, 1], '2026-11-16T04:00:00Z')        # corrected back to 22
+    assert model.settle('tennis', now='2026-11-16T04:00:00Z')['added'] == 1
+    assert es.results('tennis', [f['id']])[f['id']]['actual'] == 22
+    assert [r[1]['actual'] for r in _reviews()] == [22, 24, 22]

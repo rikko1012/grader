@@ -1168,6 +1168,12 @@ def settle(sport, now=None, budget_s=3):
                     if actual is None:
                         continue
                     rid = digest([f['id'],result_ids])
+                    # audit-1215 #60: the id holds no value, so a corrected final (final -> final, absorb keeps it)
+                    # appends a correction review keyed on the value and the review it corrects; unchanged: no new row
+                    last = c.execute('SELECT id,payload FROM reviews WHERE forecast_id=? ORDER BY rowid DESC LIMIT 1',
+                                     (f['id'],)).fetchone()
+                    if last is not None and json.loads(last['payload']).get('actual') != actual:
+                        rid = digest([f['id'],result_ids,actual,last['id']])
                     outcome = 'push' if actual==f['line'] else 'over' if actual>f['line'] else 'under'
                     report = {'forecast_id':f['id'],'actual':actual,'outcome':outcome,
                               'won':None if outcome=='push' else outcome==f['side'],
