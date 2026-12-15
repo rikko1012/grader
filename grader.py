@@ -935,22 +935,32 @@ def grade_leg(d, cfg=CONFIG):
     out["zero_reason"] = "; ".join(z for z in zero_units if not z.startswith("SCOUT")) or None
     status = "SCOUT" if scout else "PLAY" if u_more > 0 else "NO PLAY"
 
-    # value lines: where each side becomes playable (B+ = 63%) for THIS projection and spread
-    # P(More at line L) = 1 - PHI((L + 0.5 - lam)/sd): More reaches p at L <= lam - 0.5 - z*sd,
-    # Less reaches p at L >= lam - 0.5 + z*sd. Lines are x.5, so round to the right x.5.
-    def more_line(z):   # highest x.5 line at or below the threshold (Over at L+0.5+: cut L)
-        return math.floor(lam_final - m_o - z * sd - 0.5) + 0.5
-    def less_line(z):   # lowest x.5 line at or above the threshold
-        return math.ceil(lam_final + m_u + z * sd - 0.5) + 0.5
-    more_at, more_a = more_line(0.3319), more_line(0.4677)
-    less_at, less_a = less_line(0.3319), less_line(0.4677)
+    # Diagnostic lines only. Output this forecast's mean and raw gap; the
+    # half-count continuity correction belongs in _cuts, never in the mean.
+    # Legacy margins apply only on paths that actually used those margins.
+    def value_lines(prob, z):
+        if hs_dist is None:
+            mo, mu = (0.0, 0.0) if perf_on else (m_o, m_u)
+            return (math.floor(lam_final - mo - z * sd - 0.5) + 0.5,
+                    math.ceil(lam_final + mu + z * sd - 0.5) + 0.5)
+        # HS is discrete, so use its actual CDF. At k+.5, Under is <= k.
+        below, above, cum = None, None, 0.0
+        for k in sorted(_pmf):
+            cum += _pmf[k]
+            if 1.0 - cum >= prob:
+                below = k + 0.5
+            if above is None and cum >= prob:
+                above = k + 0.5
+        return below, above
+    more_at, less_at = value_lines(0.63, 0.33185334643681663)
+    more_a, less_a = value_lines(0.68, 0.4676987991145084)
     if prop == "kills" and cfg["p_cap_kills"] < 0.68:
         more_a = less_a = None
-    value = {"fair_line": round(lam_final - 0.5, 1),
+    value = {"fair_line": round(lam_final, 1), "basis": "projected_total_v2",
              "more_playable_at_or_below": more_at, "more_a_minus_at_or_below": more_a,
              "less_playable_at_or_above": less_at if less_ok else None,
              "less_a_minus_at_or_above": less_a if less_ok else None,
-             "edge_kills": round(lam_final - line - 0.5, 1)}
+             "edge_kills": round(lam_final - line, 1)}
     out.update(value=value)
     out.update(
         status=status, grade=grade, model_grade=model_grade, h2h=h2h_note, regional=reg_note,

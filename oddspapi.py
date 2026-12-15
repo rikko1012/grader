@@ -55,21 +55,56 @@ def key():
     return os.environ.get("ODDSPAPI_API_KEY") or os.environ.get("odds_papi_api")   # Railway name
 
 
+_RETRY_AT = 0.0
+
+
+def _provider_deadline(header, now):
+    """A 429/503 pause applies to the provider, across fixtures and odds."""
+    from email.utils import parsedate_to_datetime
+
+    floor = now + FAIL_RETRY_S
+    try:
+        text = (header or "").strip()
+        if text.isascii() and text.isdecimal():
+            return max(floor, now + int(text))
+        when = parsedate_to_datetime(text)
+        if when.tzinfo is None:
+            when = when.replace(tzinfo=timezone.utc)
+        return max(floor, when.timestamp())
+    except (AttributeError, TypeError, ValueError, OverflowError, OSError, IndexError):
+        return floor
+
+
+def _available(now):
+    if now < _RETRY_AT:
+        raise RuntimeError("OddsPapi provider backoff active")
+
+
 def _get(path, **params):
     """GET with the key added; errors never echo the URL (it contains the key) nor the answer body.
     2026-10-13 audit: only the MIN_GAP slot is taken under the lock - the request itself runs outside it (a member's
     lookup never waits behind every other member's 20 s request)."""
+    global _RETRY_AT
     params["apiKey"] = key()
     with _LOCK:
-        slot = max(time.time(), _LAST[0] + MIN_GAP)
+        now = time.time()
+        _available(now)
+        slot = max(now, _LAST[0] + MIN_GAP)
         _LAST[0] = slot
     wait = slot - time.time()
     if wait > 0:
         time.sleep(wait)
+        # A request in an earlier slot may have established a new pause.
+        with _LOCK:
+            _available(time.time())
     try:
         r = _SESSION.get(BASE + path, params=params, timeout=20)
     except requests.RequestException as e:
         raise RuntimeError(f"OddsPapi request failed ({type(e).__name__})") from None
+    if r.status_code in (429, 503):
+        deadline = _provider_deadline((getattr(r, "headers", None) or {}).get("Retry-After"), time.time())
+        with _LOCK:
+            _RETRY_AT = max(_RETRY_AT, deadline)
     if r.status_code != 200:
         raise RuntimeError(f"OddsPapi {path} -> HTTP {r.status_code}")
     return r.json()

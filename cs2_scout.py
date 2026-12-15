@@ -1977,6 +1977,10 @@ def grade(name, line, prop="kills", line_type="standard", slug=None, faceit_key=
     try:
         run(args, res, b, ttl)
     except LookupError as e:
+        # Only an explicit provider lookup miss is a negative answer.
+        # KeyError and IndexError describe unreadable inputs, not a player.
+        if type(e) is not LookupError:
+            raise
         res["error"] = str(e)
     finally:
         b.close()
@@ -2018,7 +2022,7 @@ def _context_tainted(res):
 
 
 def _store_context(ckey, res):
-    ts = time.time() - (CONTEXT_STALE - 60) if _context_tainted(res) else time.time()
+    ts = time.time() - (CONTEXT_STALE - 60) if res.get("error") or _context_tainted(res) else time.time()
     _CONTEXT[ckey] = (ts, copy.deepcopy(res))
 
 
