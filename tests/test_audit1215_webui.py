@@ -251,3 +251,47 @@ const a = keep(row); S.f.lo = ''; S.f.hi = '54'; const b = keep(row);
 console.log(JSON.stringify([a, b]));
 """
     assert _node(js) == [True, False]          # a printed 55.3% passes 'at least 55%' and fails 'at most 54%'
+
+
+# ---------------------------------------------------------------------------------------------------- #12 graded book-tab stake
+def test_12_a_graded_sleeper_row_on_the_v3_board_reads_the_stake_its_card_prints():
+    """Sleeper / Dabble rows come from the hub's book-board read (H.extraRecs), never the main board, so board.js had no record
+    for them and painted no stake while the card printed 'Stake 1U'. The hub now publishes them; board.js indexes them apart so
+    slips.js / Lines differ (V.boardRecs) read exactly what they did."""
+    board = _src("v3/board.js")
+    hub = _src("upgrade-hub.js")
+    recs = _slice(board, "  var RECS = Object.create(null)", "  function paintStake(tr) {")
+    listen = _slice(board, "  document.addEventListener('scout-board-committed'", "  document.dispatchEvent(new CustomEvent('scout-board-subscribed'));")
+    pub = _slice(hub, "  let extraPub=null;", "  function paintBoard() {")
+    js = r"""
+const listeners = {}, sent = [];
+globalThis.CustomEvent = class { constructor(t, o) { this.type = t; this.detail = (o || {}).detail; } };
+globalThis.document = {addEventListener: (t, f) => { (listeners[t] = listeners[t] || []).push(f); },
+                       dispatchEvent: e => { sent.push(e.type); (listeners[e.type] || []).forEach(f => f(e)); }};
+const V = {}; const soon = () => {};
+""" + recs + "\n" + listen + r"""
+const key = r => [r.sport, r.offer.platform, r.offer.offer_id].join('|');
+const H = {extraRecs: []};
+""" + pub + r"""
+const row = (id, graded, units) => ({sport: 'nba', offer: {platform: 'sleeper', offer_id: id, revision: 'r1'},
+  scout: {side: 'over', grade: 'B', units}, ...(graded ? {extra: {graded: 'dfs-1'}} : {extra: {}})});
+const tr = id => ({getAttribute: a => a === 'data-record' ? 'nba|sleeper|' + id : a === 'data-offer-rev' ? 'r1' : null, querySelector: () => null});
+const main = new Map([['nba|prizepicks|p1', {sport: 'nba', offer: {platform: 'prizepicks', offer_id: 'p1', revision: 'r1'}, scout: {side: 'over', grade: 'A', units: 2}}]]);
+document.dispatchEvent(new CustomEvent('scout-board-committed', {detail: {sport: 'nba', records: main}}));
+const out = {before: stakeOf(V.rowRecord(tr('s1')), null)};
+H.extraRecs = [row('s1', true, 1), row('s2', false, 1)];
+publishExtra(); publishExtra();                                  // once per new list
+out.graded = stakeOf(V.rowRecord(tr('s1')), null);
+out.ungraded = stakeOf(V.rowRecord(tr('s2')), null);
+out.slipKeys = Object.keys(V.boardRecs());                       // slips / Lines differ: the main board only, as before
+out.events = sent.filter(t => t === 'scout-board-committed').length;
+H.extraRecs = [];                                                // the tab is left: its rows go
+publishExtra();
+out.after = V.rowRecord(tr('s1'));
+console.log(JSON.stringify(out));
+"""
+    got = _node(js)
+    assert got["before"] is None
+    assert got["graded"] == "1" and got["ungraded"] is None, got
+    assert got["slipKeys"] == ["nba|prizepicks|p1"], got
+    assert got["events"] == 2 and got["after"] is None, got

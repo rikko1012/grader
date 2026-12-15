@@ -1315,7 +1315,15 @@ export function mount(C) {
     const t=H.section==='board'?`Prop Grader · ${H.sport==='all'?'All sports':SPORTS[H.sport]||H.sport}`:`${TITLES[H.section]||'Player props'} · Prop Grader`;
     if(document.title!==t)document.title=t;
   }
+  /* audit-1215 #12: the book tab's rows go to the v3 board like the main board's (upgrade.js publishBoard), once per new list */
+  let extraPub=null;
+  function publishExtra(){
+    if(H.extraRecs===extraPub||typeof document==='undefined'||typeof CustomEvent!=='function')return;
+    extraPub=H.extraRecs;
+    document.dispatchEvent(new CustomEvent('scout-board-committed',{detail:{sport:'extra:books',records:H.extraRecs.length?new Map(H.extraRecs.map(r=>[key(r),r])):null}}));
+  }
   function paintBoard() {
+    publishExtra();
     if(!isOpen()||H.section!=='board') return;
     if(!H.loading&&H.sport!=='all'&&R.boards[H.sport]?.at&&!R.boards[H.sport].error&&!R.boards[H.sport].refreshFailed&&
        !(slateHints.get(H.sport)?.at>R.boards[H.sport].at&&slateHints.get(H.sport).books.length)&&
