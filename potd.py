@@ -528,11 +528,37 @@ def verify(srv, sport, rec, now, snap=None):
     if sport != "cs2":
         return "ok", res, None
     import picklog
-    d = posts.drafts([res["_x"]], BOOK, picklog.DB, now=now)
-    drafts = d.get("drafts") or []
-    if len(drafts) != 1 or drafts[0]["side"] != res["_x"].get("side") or float(drafts[0]["line"]) != float(rec["offer"]["line"]):
+    x, fc = res["_x"], res["_fc"]
+    # Slip revisions omit the cap, projection and push mass. A concurrent
+    # snapshot refresh can change them after the board was ranked.
+    checked = workspace_api.record_of(x)
+    if any(checked.get(k) != rec.get(k) for k in ("key", "event", "player", "scout", "history", "state")):
+        return "retry", res, None
+    # The schedule fallback leaves match_slug empty. The saved check and
+    # settlement use the exact HLTV key. Give the draft reader that key too,
+    # without changing the board or matching a rematch by team or start.
+    slug = workspace_api._slug_of(x)
+    if not x.get("match_slug"):
+        mid = re.fullmatch(r"hltv-([0-9]+)", slug or "")
+        if not mid or rec["event"]["id"] != "hltv:" + mid.group(1):
+            return "no", res, None
+        x = dict(x, match_slug=slug)
+    drafts = posts.drafts([x], BOOK, picklog.DB, now=now).get("drafts") or []
+    if len(drafts) == 1 and drafts[0]["pick_id"] == fc["pick_id"]:
+        draft = drafts[0]
+        if draft["forecast_id"] != fc["id"]:
+            return "retry", res, None
+        if draft["side"] == x.get("side") and float(draft["line"]) == float(rec["offer"]["line"]):
+            return "ok", res, draft
         return "no", res, None
-    return "ok", res, drafts[0]
+    # The draft is a second, uncached read. A changed side or letter can
+    # leave it empty. Only remember a rejection if the checked forecast
+    # is still current. This also keeps a different owner test out.
+    fresh = workspace_api._fc_read(srv, x)[1]
+    if (fresh.get("state") != "ok" or fresh.get("pick_status") != "open"
+            or fresh.get("pick_id") != fc["pick_id"] or fresh.get("id") != fc["id"]):
+        return "retry", res, None
+    return "no", res, None
 
 
 def settle_ref(sport, rec, res):
@@ -634,16 +660,22 @@ def post_text(p):
 def build_pick(srv, sport, day, rec, res, draft, now):
     import workspace_api
     x = res["_x"]
+    ref = settle_ref(sport, rec, res)
     doc = None
     try:
         got = workspace_api._line_for(srv, sport, BOOK, str(rec["offer"]["offer_id"]))
         if got and got[0] == 200:
-            doc = json.loads(got[1])
+            # Optional line details have their own cache. A new or stale
+            # explanation must never ride along with the checked projection.
+            detail = json.loads(got[1])
+            row = detail["record"]
+            if (ref.get("forecast_id") and detail["forecast"]["id"] == ref["forecast_id"]
+                    and row["key"] == rec["key"] and _row_state(row) == _row_state(rec)):
+                doc = detail
     except Exception:                                  # the read line is optional; the pick is not
         doc = None
     sc, side = rec["scout"], rec["scout"]["side"]
     p = draft["chance"] if draft else printed_p(rec)
-    ref = settle_ref(sport, rec, res)
     pick = {"v": VERSION, "sport": sport, "day": day, "frozen_at": now.isoformat(timespec="seconds"), "platform": BOOK,
             "player": rec["player"].get("name"), "player_id": rec["player"].get("id"), "player_key": rec["player"].get("key"),
             "team": rec["player"].get("team") or "", "opponent": rec["player"].get("opponent") or "", "matchup": rec["event"].get("label") or "",
