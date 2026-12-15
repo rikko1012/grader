@@ -1,0 +1,9 @@
+{
+  "series": "moba-map-exposure-1-duration",
+  "registered": "2026-12-15T05:35:30Z",
+  "parent": "ecc52087ad52c27bbd20818ec58796037fb188c76e08dc0faec27b9d87c1c60b",
+  "scope": "Dota and League of Legends. This arithmetic clarification is fixed before computing any candidate scores. The parent registration, original controls, outcome populations, eligibility and review rules stay unchanged. The effective start is the latest of deployment and both registrations.",
+  "reason": "Using the arithmetic duration mean and ratio of total events to total minutes over exactly the same maps could cancel the duration effect. Long maps can also dominate a short team sample.",
+  "duration": "Use weighted geometric minutes for typical map duration. Let L equal the recency-weighted mean log minutes on all admitted team maps, R the ratio of weighted events to weighted minutes. Let W, T, M and E be the sums of weights, weighted log minutes, weighted minutes and weighted events for one result state. Forecast duration exp((T + 8L) / (W + 8)). Forecast events per minute (E + 8 exp(L) R) / (M + 8 exp(L)). Multiply these forecasts and the outcome-specific role share once. A common change of time unit must leave the forecast invariant. Uneven duration changes must affect the forecast even at fixed counts.",
+  "release": false
+}
