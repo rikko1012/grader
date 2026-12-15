@@ -62,3 +62,53 @@ def test_lol_market_success_after_a_refusal_has_no_retry_after(con):
     body = {"over_under_lines": [], "appearances": [], "players": [], "games": []}
     out = markets.poll(con, "underdog", fetcher=lambda p: (200, json.dumps(body).encode()))
     assert "retry_after" not in out
+
+
+# ------------------------------------------------------------------ #36 lol/net never retries a 429 inside a long cooldown
+
+from lol import net  # noqa: E402
+
+_REAL_SEND = net._send            # captured at collection, before conftest swaps it for the offline stub
+
+
+class _Resp:
+    def __init__(self, status, ra=None):
+        self.status_code, self.text = status, ""
+        self.headers = {"Retry-After": ra} if ra is not None else {}
+
+
+class _Sess:
+    def __init__(self, *answers):
+        self.answers, self.calls = list(answers), 0
+
+    def request(self, method, url, **k):
+        self.calls += 1
+        return self.answers.pop(0) if len(self.answers) > 1 else self.answers[0]
+
+
+@pytest.fixture
+def naps(monkeypatch):
+    out = []
+    monkeypatch.setattr(net.time, "sleep", lambda s: out.append(s))
+    return out
+
+
+@pytest.mark.parametrize("ra,expect", [("300", 300.0), (None, None), ("soon", None)])
+def test_lol_net_429_without_a_short_retry_after_is_raised_at_once(naps, ra, expect):
+    s = _Sess(_Resp(429, ra))
+    with pytest.raises(net.HttpError) as e:
+        _REAL_SEND("get", "https://partner-api.prizepicks.com/projections", sess=s)
+    assert s.calls == 1 and e.value.status == 429 and e.value.retry_after == expect
+    assert not [x for x in naps if x >= 2]                                   # no retry pause was taken
+
+
+def test_lol_net_429_with_a_short_retry_after_waits_it_then_retries(naps):
+    s = _Sess(_Resp(429, "7"), _Resp(200))
+    r = _REAL_SEND("get", "https://partner-api.prizepicks.com/projections", sess=s)
+    assert r.status_code == 200 and s.calls == 2 and 7 in naps
+
+
+def test_lol_net_5xx_retries_are_unchanged(naps):
+    s = _Sess(_Resp(503), _Resp(502), _Resp(200))
+    assert _REAL_SEND("get", "https://lolesports.example/x", sess=s).status_code == 200
+    assert s.calls == 3 and [x for x in naps if x >= 2] == [2, 4]

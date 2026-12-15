@@ -15,10 +15,29 @@ DEFAULT_GAP = 0.25    # 4 requests / second per host
 RETRY_STATUS = {429, 500, 502, 503, 504}
 
 
+RETRY_AFTER_SHORT = 10   # audit-1215 #36: a 429 is retried only after a Retry-After this short; otherwise it is raised at once
+
+
 class HttpError(RuntimeError):
-    def __init__(self, status, url, body=""):
+    def __init__(self, status, url, body="", retry_after=None):
         super().__init__(f"HTTP {status} from {urlsplit(url).netloc}")
-        self.status, self.url, self.body = status, url, body
+        self.status, self.url, self.body, self.retry_after = status, url, body, retry_after
+
+
+def _retry_after_s(value):
+    """Retry-After header -> seconds (delta-seconds or an HTTP date); None when absent or unreadable."""
+    v = str(value or "").strip()
+    if not v:
+        return None
+    try:
+        return max(0.0, float(v))
+    except ValueError:
+        pass
+    try:
+        from email.utils import parsedate_to_datetime
+        return max(0.0, parsedate_to_datetime(v).timestamp() - time.time())
+    except (TypeError, ValueError, OverflowError):
+        return None
 
 
 def set_gap(host, seconds):
@@ -49,7 +68,8 @@ def session():
 
 def get(url, params=None, headers=None, timeout=25, tries=3, ok=(200,), sess=None):
     """GET with pacing and retries. Returns the Response for a status in `ok` (e.g. (200, 204)); raises HttpError
-    otherwise. A 429 / 5xx / dropped connection is retried with a growing pause (2 s, 4 s)."""
+    otherwise. A 5xx / dropped connection is retried with a growing pause (2 s, 4 s); a 429 only when its Retry-After is
+    at most RETRY_AFTER_SHORT (after that wait), else it is raised at once with .retry_after."""
     return _send("get", url, params=params, headers=headers, timeout=timeout, tries=tries, ok=ok, sess=sess)
 
 
@@ -72,6 +92,13 @@ def _send(method, url, params=None, data=None, headers=None, timeout=25, tries=3
             if r.status_code not in RETRY_STATUS:
                 raise HttpError(r.status_code, url, r.text[:300])
             last = HttpError(r.status_code, url, r.text[:300])
+            if r.status_code == 429:
+                ra = _retry_after_s((r.headers or {}).get("Retry-After"))
+                last.retry_after = ra
+                if ra is None or ra > RETRY_AFTER_SHORT or attempt + 1 >= tries:
+                    raise last
+                time.sleep(max(ra, 2 * (attempt + 1)))
+                continue
         if attempt + 1 < tries:
             time.sleep(2 * (attempt + 1))
     if isinstance(last, HttpError):
