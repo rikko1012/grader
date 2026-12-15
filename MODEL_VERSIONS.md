@@ -1,5 +1,21 @@
 # Grader versions (test week from the 2026-10-07 freeze)
 
+## 2026-12-15 · CS2 source checks and replay parity
+
+At the code defaults the Linux model tag changes from `b0560d95c5` to `8764d0528c`. With only the scoped N0 setting active it changes from `3f4e5394c8` to `aaca854940`. The code fingerprint moves even when the experiments below are disabled. Actual deployed switches are recorded separately. The prior source is commit `4297647d5c39b557900357212341e8787c171b9d`. The digest manifest in `tests/cs2_checked_inputs_1215.json` binds every changed input reader and the preimages used by the integration checks.
+
+For 550 distinct archived input records, both implementations reproduced all 550 saved Over probabilities to within 0.00001. Exactly one output object changed, `value`. The diagnostic fair line is now the projected total, removing a duplicated half-unit adjustment. Half-line thresholds use the relevant margins or headshot distribution. This is a replay consistency check. It does not measure accuracy on future matches.
+
+The five input experiments default to off and have independent version identities.
+
+- `CS2_HLTV_PERF_PARTIAL_1215` excludes known incomplete round histories from the performance inputs.
+- `CS2_HLTV_MAP_PARTIAL_1215` isolates incomplete map histories in map calculations.
+- `CS2_HLTV_DATE_CUTOFF_1215` rejects unavailable history dates when establishing a cutoff.
+- `CS2_HLTV_SEARCH_TEAM_1215` tightens team evidence for matching a player.
+- `CS2_HLTV_CM2_PARTIAL_1215` uses a separate checked table for CM-2. Build that table first and verify its policy, source date and immutable ID. The experiment cannot borrow the baseline table or overwrite a historical replay.
+
+Keep each trial paired with the same offered line, side, event, period, observation time and settlement rules. Report lost coverage and test role, map, side and source subgroups. Roll a trial back by setting its flag to 0, restarting and checking the selected table ID and tag. Retain historical rows and version-specific tables. To roll back the reader and diagnostic changes together, redeploy the prior commit. Do not rewrite saved decisions or manually resolve unsettled matches with incomplete identity or result evidence.
+
 ## 2026-12-15 · CS2 verified history and settlement identity
 
 - The prior default tag was `ecfd065ea4`. With the new input reader, the Linux tag at code defaults is `b0560d95c5`. With only `CS2_N0_KEEP_2400942_1215=1` active it is `3f4e5394c8`. Both include the complete `perf_n0_2400942.py` dependency. Other grade switches and map weighting retain their own versioning.

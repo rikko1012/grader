@@ -1684,6 +1684,24 @@ def test_owner_wording_rules_cover_server_text(bad):
 
 def test_model_hash_files_are_untouched():
     import subprocess
+    import hashlib
+
+    # Check every byte of the new release even in a shallow clone. Full clones
+    # also replay every earlier invariant against its exact pinned preimage.
+    manifest = (ROOT / "tests" / "cs2_checked_inputs_1215.json").read_text(encoding="utf-8")
+    assert hashlib.sha256(manifest.encode()).hexdigest() == "6186594f027ac7326054af83bf9369a7731625f0cea5c83899773d7022e8c946"
+    recovery = json.loads(manifest)
+    for name, expected in recovery["current"].items():
+        assert hashlib.sha256((ROOT / name).read_text(encoding="utf-8").encode()).hexdigest() == expected, name
+
+    def before_recovery(name):
+        if name not in recovery["previous"]:
+            return (ROOT / name).read_text(encoding="utf-8")
+        original = subprocess.run(["git", "show", recovery["reference"] + ":" + name], cwd=ROOT,
+                                  capture_output=True, check=True).stdout
+        assert hashlib.sha256(original).hexdigest() == recovery["previous"][name], name
+        return original.decode("utf-8")
+
     files = ["sim.py", "cs2_scout.py", "hltv.py", "perf.py", "perf_live.py", "scope.py", "hltv_store.py", "market_odds.py", "thunderpick.py", "pick_verdict.py",
              "bo3.py", "roles.py", "polymarket.py", "oddspapi.py", "cm1.py", "cm2.py", "cm2_model.json", "platform_rules.py"]
     if subprocess.run(["git", "cat-file", "-e", "4877218"], cwd=ROOT, capture_output=True).returncode != 0:
@@ -1700,7 +1718,10 @@ def test_model_hash_files_are_untouched():
     # Restore the exact earlier baseline first. Each additional context block must apply exactly once.
     identity = json.loads((ROOT / "tests" / "cs2_identity_1215_frozen_edits.json").read_text(encoding="utf-8"))
     assert {name: len(v) for name, v in identity.items()} == {"perf_live.py": 16, "learning.py": 9, "picklog.py": 17}
-    strict = [f for f in files if f not in ("cs2_scout.py", "bo3.py", "roles.py", "perf_live.py")]
+    strict = [f for f in files if f not in ("cs2_scout.py", "bo3.py", "roles.py", "perf_live.py", "cm2.py", "oddspapi.py")]
+    for name in ("cm2.py", "oddspapi.py"):
+        baseline_input = subprocess.run(["git", "show", "4877218:" + name], cwd=ROOT, capture_output=True, check=True).stdout
+        assert before_recovery(name) == baseline_input.decode("utf-8"), name
     assert subprocess.run(["git", "diff", "--exit-code", "--quiet", "4877218", "--", *strict], cwd=ROOT).returncode == 0
     for name, edits in (("cs2_scout.py", hltv1205), ("bo3.py", hltv1205), ("roles.py", rf1205), ("perf_live.py", n01210)):
         base = subprocess.run(["git", "show", f"4877218:{name}"], cwd=ROOT, capture_output=True, text=True, encoding="utf-8",
@@ -1708,7 +1729,7 @@ def test_model_hash_files_are_untouched():
         for old_, new_ in edits[name] + identity.get(name, []):
             assert base.count(old_) == 1, name
             base = base.replace(old_, new_)
-        assert base == (ROOT / name).read_text(encoding="utf-8"), name
+        assert base == before_recovery(name), name
     # audit 2026-11-28 (settlement / measurement fixes, no grading change): exactly these text edits on picklog.py and
     # learning.py (tests/audit1128_frozen_edits.json) - each applies once; with them learning.py equals the baseline
     audit1128 = json.loads((ROOT / "tests" / "audit1128_frozen_edits.json").read_text(encoding="utf-8"))
@@ -1722,7 +1743,7 @@ def test_model_hash_files_are_untouched():
     # line of the diff against the baseline belongs to that block (the switch + Gate A's branch)
     import difflib
     old = subprocess.run(["git", "show", "4877218:grader.py"], cwd=ROOT, capture_output=True).stdout.decode("utf-8").splitlines()
-    new = (ROOT / "grader.py").read_text(encoding="utf-8").splitlines()
+    new = before_recovery("grader.py").splitlines()
     changed = [l[1:] for l in difflib.unified_diff(old, new, lineterm="", n=0) if l[:1] in "+-" and l[:3] not in ("+++", "---")]
     removed = [l for l in difflib.unified_diff(old, new, lineterm="", n=0) if l.startswith("-") and not l.startswith("---")]
     assert removed == ['-            zero_units.append("AWPer on a headshot prop")']
@@ -1831,7 +1852,7 @@ def test_model_hash_files_are_untouched():
                 assert not node.orelse
                 return None
             return self.generic_visit(node)
-    current_picklog = WithoutShadow().visit(ast.parse((ROOT / 'picklog.py').read_text(encoding='utf-8')))
+    current_picklog = WithoutShadow().visit(ast.parse(before_recovery('picklog.py')))
     assert ast.dump(current_picklog) == ast.dump(ast.parse(baseline_picklog))
     # Results' scoring/selection rules stay frozen too. Only the bootstrap's
     # implementation is optimized; exact seeded equivalence is exercised in

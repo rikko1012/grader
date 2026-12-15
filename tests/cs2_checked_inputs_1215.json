@@ -1,0 +1,22 @@
+{
+  "current": {
+    "cm2.py": "6b8c1c56d40ad39382000d19f3b80f622ea00cb6682d5793f1282cdae9a9592f",
+    "cs2_scout.py": "dffd770c9c10c55b4c6266aa112431dd4c080c8b4ac81fb6ca8b24a0ea4de59e",
+    "cs2_settlement_evidence.py": "68fea4cd8bc9f5807f69b54b02a4ef08de77126c649aa01583fe20949f68a9e8",
+    "grader.py": "178c89e73782a72714b3ff34da9d5e5d1b62a063555388b0e68b1223cd3c6efb",
+    "hltv_source.py": "054988cf544b058888641461cad022c011bb82a714b223a6bd34232f21883db3",
+    "oddspapi.py": "124ae0b7a7b161cba2441e7bbf14485647bd5735609f26cec9aab4126b105f0b",
+    "perf_live.py": "267151b80eb37b188fc0021cee382143580ccbcedb39cb839c7fcdaf6ed745e3",
+    "picklog.py": "2bbbc2d3d6f3d45c5aab95cdf5962c82ea04e268fafc2360d919bb5ff8ccec0b"
+  },
+  "previous": {
+    "cm2.py": "4db2cac409834974e43d7e933ad6cc5d834bcaecfa400dc70429167aec19e457",
+    "cs2_scout.py": "cdc286fe3eca4c6285bf90961383f1f85d9fa6ecd782b51c988307cc0cd46f90",
+    "grader.py": "dcaea18de9dfd21914911b14da7a1f2ad1fb1010fc7a8717c19f25629bac8f19",
+    "hltv_source.py": "19b8da7e2fee48fd110049bfefd1a7de57b5f3a60c45d732aa3339d6ab8ca4bf",
+    "oddspapi.py": "227a73b296417013b09334086fef5754e9c41b34cece044248305fcca8bbb25e",
+    "perf_live.py": "a27c7e83aae42b72062825d2a2610aa4adf96b28c1d73f5c33c5f33c5b42a71c",
+    "picklog.py": "b27fb7c1c72fc45c7a5898ff4f7d8561b332df06a7ed8cb8c9ed03bb7b3b9a3a"
+  },
+  "reference": "4297647d5c39b557900357212341e8787c171b9d"
+}
