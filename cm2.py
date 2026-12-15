@@ -40,7 +40,11 @@ import cm1
 HERE = Path(__file__).resolve().parent
 DATA_DIR = Path(os.environ.get("CS2_DATA_DIR") or HERE)
 CACHE = DATA_DIR / ".cache"
-POINTER = CACHE / "cm2_tables.json"
+# Keep cm-2's archived identity, original table pointer and rolling backups
+# intact. This process selects one policy for refresh and live grading.
+_CHECK_ROUNDS = os.environ.get("CS2_HLTV_CM2_PARTIAL_1215", "0").strip() == "1"
+_PREFIX = "cm2_rounds_1215" if _CHECK_ROUNDS else "cm2_tables"
+POINTER = CACHE / (_PREFIX + ".json")
 REFRESH_S = 2 * 3600
 ARTIFACT_PATH = HERE / "cm2_model.json"
 ARTIFACT = json.loads(ARTIFACT_PATH.read_bytes())
@@ -55,12 +59,55 @@ ARTIFACT_FILE_SHA = ARTIFACT_CANONICAL_SHA
 CONSTANTS_SHA = hashlib.sha256(json.dumps({"fit": ARTIFACT["fit"], "feature_names": ARTIFACT["feature_names"],
                                            "feature_constants": ARTIFACT["feature_constants"]},
                                           sort_keys=True, separators=(",", ":")).encode()).hexdigest()[:16]
-VERSION = "cm-2"
+VERSION = "cm-2"                            # frozen registered comparison
+CHECKED_VERSION = "cm-2-rounds-1"
+LIVE_VERSION = CHECKED_VERSION if _CHECK_ROUNDS else VERSION
 FIT = ARTIFACT["fit"]
 CAP = (0.22, 0.78)
 HISTORY_RULE = ("HLTV database maps since 2025-09-01, complete scoreboards only (ten unique players, five per team, present "
                 "nonnegative kills, one positive round count); unknown environment = overall history only; rows strictly before "
                 "the match day; the latest weekly opponent refit on or before it; Elo at the start of that day")
+
+ROUND_RULE = HISTORY_RULE + "; omit maps with positive round history shorter than the final score"
+_SEPARATE = "checked round history has a separate input version"
+
+
+def _table_id(arrays_sha):
+    data = [CHECKED_VERSION, ROUND_RULE, ARTIFACT_CANONICAL_SHA, CONSTANTS_SHA, arrays_sha]
+    return hashlib.sha256(json.dumps(data, separators=(",", ":")).encode()).hexdigest()[:16]
+
+
+def _checked_meta(m):
+    raw = m.get("arrays_sha")
+    return (isinstance(raw, str) and len(raw) == 16 and all(v in "0123456789abcdef" for v in raw)
+            and m.get("version") == CHECKED_VERSION and m.get("history_rule") == ROUND_RULE
+            and m.get("artifact_sha") == ARTIFACT_SHA and m.get("tables_sha") == _table_id(raw))
+
+
+def _check_arrays(t):
+    # Reproduce the cm1.build_tables digest once per newly loaded pointer,
+    # streaming the memory-mapped buffers without a second full table copy.
+    if not _CHECK_ROUNDS:
+        return
+    h = hashlib.sha256()
+    for key, array in sorted(t["arrays"].items()):
+        h.update(key.encode())
+        h.update(np.ascontiguousarray(array))
+    if h.hexdigest()[:16] != t["meta"]["arrays_sha"]:
+        raise ValueError("cm-2 arrays do not match the checked pointer")
+
+
+def _validate(m, pointer=False):
+    if _CHECK_ROUNDS:
+        if not _checked_meta(m):
+            raise ValueError("wrong cm-2 round-history tables")
+    elif m.get("version", VERSION) != VERSION or "arrays_sha" in m:
+        raise ValueError("wrong cm-2 legacy tables")
+    if pointer:
+        prefix = f"{_PREFIX}_{m['tables_sha']}_"
+        if not m["dir"].startswith(prefix) or not m["dir"][len(prefix):].isdigit():
+            raise ValueError("wrong cm-2 table directory")
+
 
 # the features are cm-1's (cm1.inputs / cm1.features) - only valid if the frozen constants are the same numbers
 if any(ARTIFACT["feature_constants"][k] != cm1.K.get(k) for k in ARTIFACT["feature_constants"]):
@@ -80,6 +127,8 @@ def clean_rows(rows):
     and row order are kept, so the tables are built exactly as in the research."""
     maps = {}
     for r in rows:
+        if _CHECK_ROUNDS and (len(r) != 12 or type(r[11]) is not int or r[11] < 0):
+            raise ValueError("missing or invalid round history count")
         maps.setdefault((r[0], r[3]), []).append(r)
     bad, clean = Counter(), []
     for rs in maps.values():
@@ -95,6 +144,8 @@ def clean_rows(rows):
             bad["inconsistent_rounds"] += 1
         elif any(r[7] < 0 or r[9] + r[10] <= 0 for r in rs):
             bad["invalid_stats"] += 1
+        elif _CHECK_ROUNDS and any(0 < r[11] < r[9] + r[10] for r in rs):
+            bad["partial_round_history"] += 1
         else:
             clean.extend(rs)
     return clean, bad
@@ -105,7 +156,33 @@ def build_tables(rows, built_at=None, through=None):
     t = cm1.build_tables(clean, built_at=built_at, through=through, env=env)
     t["meta"].update(version=VERSION, artifact_sha=ARTIFACT_SHA, rows_raw=len(rows), rows=len(clean), excluded_maps=dict(bad),
                      unknown_env_rows=sum(1 for r in clean if r[2] is None), history_rule=HISTORY_RULE)
+    if _CHECK_ROUNDS:
+        if not clean:
+            raise ValueError("no eligible maps for checked cm-2 tables")
+        raw = t["meta"]["tables_sha"]
+        present = sum(r[11] > 0 for r in clean[::10])
+        coverage = dict(partial=bad["partial_round_history"], present=present, unknown=len(clean) // 10 - present)
+        t["meta"].update(version=CHECKED_VERSION, history_rule=ROUND_RULE, round_history=coverage,
+                         arrays_sha=raw, tables_sha=_table_id(raw))
     return t
+
+
+def _month(d0, d1):
+    if not _CHECK_ROUNDS:
+        return cm1.SQL, (d0, d1)
+    # Count each map once, inside its original month and the same snapshot as
+    # the player scores. map_rounds has a (mapstatsid, round) primary key.
+    token = "opp.score\nFROM match_maps mm"
+    if cm1.SQL.count(token) != 1:
+        raise ValueError("cm-1 source query changed")
+    prefix = """WITH dated_maps AS MATERIALIZED (
+    SELECT mm.matchid, mm.mapid, mm.number, mm.mapstatsid,
+           (SELECT count(*) FROM map_rounds r WHERE r.mapstatsid = mm.mapstatsid) AS nr
+    FROM match_maps mm JOIN match_overview mo USING (matchid)
+    WHERE mo.date >= %s AND mo.date <= %s
+)
+"""
+    return prefix + cm1.SQL.replace(token, "opp.score, mm.nr\nFROM dated_maps mm"), (d0, d1, d0, d1)
 
 
 def fetch_rows(today):
@@ -121,9 +198,10 @@ def fetch_rows(today):
         d0 = cm1.DATA_START
         while d0 <= today:
             d1 = min(date(d0.year + (d0.month == 12), d0.month % 12 + 1, 1) - timedelta(days=1), today)
-            cur.execute(cm1.SQL, (d0, d1))
-            rows += [(int(a), str(b), None if c is None else bool(c), int(d) if d is not None else None, int(e), int(f), int(g), h_, i_, j_, k_)
-                     for a, b, c, d, e, f, g, h_, i_, j_, k_ in cur.fetchall()]
+            cur.execute(*_month(d0, d1))
+            rows += [(int(a), str(b), None if c is None else bool(c), int(d) if d is not None else None,
+                      int(e), int(f), int(g), h_, i_, j_, k_, *counts)
+                     for a, b, c, d, e, f, g, h_, i_, j_, k_, *counts in cur.fetchall()]
             d0 = d1 + timedelta(days=1)
     finally:
         con.close()
@@ -133,8 +211,10 @@ def fetch_rows(today):
 def save_tables(t, cache=None):
     """A new directory of .npy files, then the pointer file replaced atomically; older directories (but the previous one) go."""
     cache = Path(cache or CACHE)
+    _validate(t["meta"])
+    _check_arrays(t)
     cache.mkdir(parents=True, exist_ok=True)
-    name = f"cm2_tables_{t['meta']['tables_sha']}_{int(time.time() * 1000)}"
+    name = f"{_PREFIX}_{t['meta']['tables_sha']}_{int(time.time() * 1000)}"
     tmp = cache / (name + ".tmp")
     tmp.mkdir()
     try:
@@ -153,7 +233,7 @@ def save_tables(t, cache=None):
     tp = ptr.with_suffix(".tmp")
     tp.write_text(json.dumps(dict(t["meta"], dir=name)))
     os.replace(tp, ptr)
-    for d in cache.glob("cm2_tables_*"):
+    for d in cache.glob(_PREFIX + "_*"):
         if d.is_dir() and d.name not in (name, prev):
             shutil.rmtree(d, ignore_errors=True)
     return name
@@ -168,7 +248,15 @@ def refresh_tables(now=None, force=False, cache=None):
         if not hltv.dsn():
             return {"skipped": "HLTV database not configured"}
         if not force and ptr.exists() and time.time() - ptr.stat().st_mtime < REFRESH_S:
-            return {"skipped": "fresh"}
+            if not _CHECK_ROUNDS:
+                return {"skipped": "fresh"}
+            try:
+                m = json.loads(ptr.read_text())
+                _validate(m, pointer=True)
+                if (cache / m["dir"]).is_dir():
+                    return {"skipped": "fresh"}
+            except (OSError, ValueError, KeyError, TypeError, AttributeError):
+                pass   # repair the invalid pointer without adopting incompatible tables
         today = (now or datetime.now(timezone.utc)).date()
         t = build_tables(fetch_rows(today), through=today)
         save_tables(t, cache)
@@ -192,11 +280,27 @@ def _load(d):
 
 
 def current(cache=None):
+    """A missing or corrupt checked cache must not silently reroute eligible grades to perf-2."""
+    if not _CHECK_ROUNDS:
+        return _current(cache)
+    import hltv
+    try:
+        tables = _current(cache)
+        if tables is None:
+            raise ValueError("checked tables not built")
+        return tables
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, EOFError) as exc:
+        raise hltv.Unavailable("checked cm-2 tables unavailable") from exc
+
+
+def _current(cache=None):
     """The latest tables (memory-mapped, read-only; the pointer is checked at most once a minute). None when absent."""
     cache = Path(cache or CACHE)
     ptr = cache / POINTER.name
     now = time.time()
     with _LOCK:
+        if _T.get("pointer") != ptr:
+            _T.update(tables=None, mtime=0.0, checked=0.0, meta=None, pointer=ptr)
         if now - _T["checked"] < 60 and _T["tables"] is not None:
             return _T["tables"]
         _T["checked"] = now
@@ -207,9 +311,11 @@ def current(cache=None):
         if _T["tables"] is not None and mt == _T["mtime"]:
             return _T["tables"]
     meta = json.loads(ptr.read_text())
+    _validate(meta, pointer=True)
     t = {"arrays": _load(cache / meta["dir"]), "meta": meta}
+    _check_arrays(t)
     with _LOCK:
-        _T.update(tables=t, mtime=mt, meta=meta)
+        _T.update(tables=t, mtime=mt, meta=meta, pointer=ptr)
     return t
 
 
@@ -224,6 +330,7 @@ def projection(t, player_ids, team_id, opp_id, day, lan):
     when cm-2 cannot forecast (the grade then stays on perf-2 and says why)."""
     if t is None:
         return {"ineligible": "cm-2 tables not built yet"}
+    _validate(t["meta"])
     if lan is None:
         return {"ineligible": "target environment (LAN / online) unknown"}
     if not player_ids:
@@ -241,7 +348,7 @@ def projection(t, player_ids, team_id, opp_id, day, lan):
     eta = FIT["intercept"] + sum(b * (v - m) / sd for b, v, m, sd in zip(FIT["coef"], x, FIT["mean"], FIT["std"]))
     lam = math.exp(eta)
     return {"lambda": lam, "sd": FIT["spread_c"] * math.sqrt(max(lam, 1.0)), "features": x, "inputs": s,
-            "tables_sha": (t.get("meta") or {}).get("tables_sha"), "artifact_sha": ARTIFACT_SHA, "version": VERSION}
+            "tables_sha": (t.get("meta") or {}).get("tables_sha"), "artifact_sha": ARTIFACT_SHA, "version": LIVE_VERSION}
 
 
 def forecast(features, line):
@@ -278,17 +385,32 @@ def _line_ok(line):
 
 
 def for_forecast(t, player_ids, team_id, opp_id, day, lan, line, prop, scope, quote=None, identity=None):
+    rec = _record(t, player_ids, team_id, opp_id, day, lan, line, prop, scope, quote, identity)
+    if not _CHECK_ROUNDS:
+        return rec
+    # learning.py reads the top-level p_more as the original arm. Keep its
+    # abstention explicit, and the differently sourced forecast replayable.
+    keep = ("artifact_sha", "artifact_canonical_sha", "constants_sha", "computed_at", "prop", "scope")
+    return dict({k: rec[k] for k in keep}, version=VERSION, ineligible=_SEPARATE, checked=rec)
+
+
+def _record(t, player_ids, team_id, opp_id, day, lan, line, prop, scope, quote, identity):
     """The cm-2 record of one forecast (saved inside the pre-match fh-1 record, in the same write), or one with
     "ineligible": why. Pure apart from the clock."""
     base = {"version": VERSION, "artifact_sha": ARTIFACT_SHA, "artifact_canonical_sha": ARTIFACT_CANONICAL_SHA, "constants_sha": CONSTANTS_SHA,
             "computed_at": datetime.now(timezone.utc).isoformat(timespec="seconds"), "prop": prop, "scope": scope or "12"}
+    if _CHECK_ROUNDS:
+        base.update(version=CHECKED_VERSION, history_rule=ROUND_RULE)
     if prop != "kills" or (scope or "12") != "12":
         return dict(base, ineligible="cm-2 covers Maps 1-2 kills only")
     if t is None:
         return dict(base, ineligible="cm-2 tables not built yet")
     m = t["meta"]
+    _validate(m)
     base["tables"] = {k: m.get(k) for k in ("built_at", "tables_sha", "rows", "rows_raw", "excluded_maps", "unknown_env_rows")}
-    base["history"] = {"rule": HISTORY_RULE, "tables_sha": m.get("tables_sha"), "built_at": m.get("built_at"),
+    if _CHECK_ROUNDS:
+        base["tables"].update({k: m[k] for k in ("version", "history_rule", "arrays_sha", "artifact_sha", "round_history")})
+    base["history"] = {"rule": ROUND_RULE if _CHECK_ROUNDS else HISTORY_RULE, "tables_sha": m.get("tables_sha"), "built_at": m.get("built_at"),
                        "note": "built from the database as stored at built_at; a match's date does not prove when its rows arrived"}
     if lan is None:
         return dict(base, ineligible="target environment (LAN / online) unknown")
@@ -336,8 +458,26 @@ def _num(v):
 
 def _identity(rec):
     bad = []
-    if rec.get("version") != VERSION:
-        bad.append(f"version {rec.get('version')!r} != {VERSION!r}")
+    if rec.get("version") == CHECKED_VERSION:
+        if rec.get("history_rule") != ROUND_RULE:
+            bad.append("missing checked input rule")
+        if "tables" in rec or not rec.get("ineligible"):
+            m, h = rec.get("tables"), rec.get("history")
+            if (not isinstance(m, dict) or not isinstance(h, dict) or not _checked_meta(m)
+                    or h.get("rule") != ROUND_RULE or h.get("tables_sha") != m.get("tables_sha")):
+                bad.append("wrong checked table identity")
+    elif (rec.get("version") != VERSION or "history_rule" in rec
+          or (isinstance(rec.get("tables"), dict) and "arrays_sha" in rec["tables"])
+          or (isinstance(rec.get("history"), dict) and rec["history"].get("rule") == ROUND_RULE)):
+        bad.append("wrong cm-2 version")
+    if "checked" in rec or rec.get("ineligible") == _SEPARATE:
+        sub = rec.get("checked")
+        if (rec.get("version") != VERSION or rec.get("ineligible") != _SEPARATE
+                or not isinstance(sub, dict) or "checked" in sub or sub.get("ineligible") == _SEPARATE
+                or sub.get("version") != CHECKED_VERSION
+                or any(sub.get(k) != rec.get(k) for k in ("prop", "scope", "computed_at"))
+                or replay_status(sub)[0] not in ("replayed", "ineligible")):
+            bad.append("checked forecast mismatch")
     if rec.get("artifact_sha") != ARTIFACT_SHA:
         bad.append(f"artifact {rec.get('artifact_sha')!r} != {ARTIFACT_SHA}")
     canon = rec.get("artifact_canonical_sha", rec.get("artifact_file_sha"))
@@ -414,5 +554,5 @@ def status():
             m = json.loads(POINTER.read_text())
         except (OSError, ValueError):
             m = None
-    return {"version": VERSION, "artifact_sha": ARTIFACT_SHA, "artifact_canonical_sha": ARTIFACT_CANONICAL_SHA, "constants_sha": CONSTANTS_SHA,
+    return {"version": LIVE_VERSION, "artifact_sha": ARTIFACT_SHA, "artifact_canonical_sha": ARTIFACT_CANONICAL_SHA, "constants_sha": CONSTANTS_SHA,
             "tables": m, "counts": dict(STATS)}
