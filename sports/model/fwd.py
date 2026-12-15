@@ -533,6 +533,7 @@ def run(leagues=None, forecast_at=None, log=print):
     steps = {"setup": time.time() - t0}                   # fwd-speed-1212: phase seconds in the stamps file
     done = [False]
     shadow_s = {}
+    failed = []
 
     def step(name, t):
         steps[name] = time.time() - t
@@ -545,7 +546,9 @@ def run(leagues=None, forecast_at=None, log=print):
             before = scon.execute("SELECT COUNT(*) FROM forecast_keys").fetchone()[0]
             for lg in leagues:
                 t1 = time.time()
-                r = forward.forecast_league(scon, hcon, lg, forecast_at=forecast_at, log=log)
+                r = _forecast_league(forward, scon, hcon, lg, forecast_at, log, failed)     # audit-1215 #21
+                if r.get("error") and set(r) == {"error"}:
+                    r = _with_last_good(lg, r)
                 out["leagues"][lg] = r
                 _stamp_league(lg, r, hist.get(f"{lg}_refresh"), now_utc(), time.time() - t1)   # fo-1: survives a kill
                 if isinstance(r.get("shadow_rvs1"), dict):
@@ -571,8 +574,8 @@ def run(leagues=None, forecast_at=None, log=print):
         out["peak_rss_mb"] = _peak_rss_mb()
         pipeline._atomic_write(run_record_path(), _summary(out))
         pipeline.publish_run(_summary(out))
-        done[0] = True
-        _stamp_run(leagues, started, True, steps, shadow_s)       # fo-1: this run got to the end (forecasts published)
+        done[0] = not failed                            # audit-1215 #21: a league that raised = not complete
+        _stamp_run(leagues, started, done[0], steps, shadow_s)    # fo-1: this run got to the end (forecasts published)
         t1 = time.time()
         try:                                            # sm-2 locked test L2 (REGISTER A5 8): count, score once
             from . import shadow
@@ -623,6 +626,39 @@ def run(leagues=None, forecast_at=None, log=print):
     pipeline.publish_run(_summary(out))
     if "nfl" in leagues:                                # lr-1: after the run is published; bounded, never raises
         out["sn1_auto"] = sn1_autoscore(out.get("sn1_heldout"))
+    if failed:                                          # audit-1215 #21: the job still fails, after publishing
+        raise failed[0]
+    return out
+
+
+def _forecast_league(forward, scon, hcon, lg, forecast_at, log, failed):
+    """audit-1215 #21: one league's forecast_league. An Exception (not the scheduler's kill) in one league no longer
+    skips the other league and the snapshot: its open batch is rolled back, the league is stamped with the error (ops
+    forward_league_stale shows it) and fwd.run re-raises it once everything else is published."""
+    try:
+        return forward.forecast_league(scon, hcon, lg, forecast_at=forecast_at, log=log)
+    except Exception as e:                              # noqa: BLE001 - re-raised at the end of fwd.run
+        if scon.in_transaction:
+            scon.rollback()
+        import gc
+        import traceback
+        traceback.clear_frames(e.__traceback__)         # the held error must not keep the league's frame alive: its
+        gc.collect()                                    # saved-inputs connection (open writes) and its data go now
+        failed.append(e)
+        log({"league": lg, "error": f"{type(e).__name__}: {str(e)[:200]}"})
+        return {"error": f"{type(e).__name__}: {str(e)[:200]}"}
+
+
+def _with_last_good(lg, r):
+    """audit-1215 #21 follow-up: a failed league's run-record entry keeps the previous run's forecast_at and why_none
+    (what snapshots.forward_run reads), so a member's ungraded line keeps the last good run's reason instead of 'No
+    forecast run yet'. The record on disk is still the previous run's here (this run writes it after every league)."""
+    prev = ((last_run() or {}).get("leagues") or {}).get(lg) or {}
+    out = dict(r)
+    if prev.get("forecast_at"):
+        out["forecast_at"] = prev["forecast_at"]
+    if isinstance(prev.get("why_none"), dict):
+        out["why_none"] = prev["why_none"]
     return out
 
 

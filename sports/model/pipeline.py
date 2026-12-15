@@ -197,19 +197,29 @@ def current_offer_ids(scon, league, event_ids):
                 prev = heads.get((source, key))
                 if prev is None or rev > prev[0]:
                     heads[source, key] = (rev, rid)
-            out.update(rid for rev, rid in heads.values())
+            out.update(_newest_only(scon, heads))
         return out
     out = set()
     for part in _chunks(event_ids, 400):
         # model-forward 2026-11-11: the planner walked every league offer row for z and then scanned every offer for
         # r (records_feed_seen + an automatic index on z) - ~8 GB of reads per snapshot on a 3 GB store. Same rows:
         # z from the event index, then each identity's revision row by records_ident (CROSS JOIN keeps z outer).
-        q = (f"SELECT r.record_id FROM (SELECT source, source_key, MAX(revision) rv FROM records INDEXED BY records_event "
+        q = (f"SELECT r.record_id, r.source, r.source_key, r.revision FROM (SELECT source, source_key, MAX(revision) rv "
+             f"FROM records INDEXED BY records_event "
              f"WHERE kind = 'offer' AND {store.CURRENT_SQL} AND league = ? AND event_id IN ({','.join('?' * len(part))}) "
              f"GROUP BY source, source_key) z CROSS JOIN records r WHERE r.kind = 'offer' AND r.source = z.source AND "
              f"r.source_key = z.source_key AND r.revision = z.rv")
-        out.update(x[0] for x in scon.execute(q, [league] + list(part)))
+        out.update(_newest_only(scon, {(x[1], x[2]): (x[3], x[0]) for x in scon.execute(q, [league] + list(part))}))
     return out
+
+
+def _newest_only(scon, heads):
+    """audit-1215 #58: {(source, source_key): (revision, record_id)} read through the event filter -> the record ids that
+    are also the identity's newest current revision. An identity whose newest revision moved to another event (or one not
+    upcoming) is not current here - snapshots._slate_offers' rule; filtering event_id before taking the newest revision
+    resurrected the older one. One index seek per identity (records_current)."""
+    q = f"SELECT MAX(revision) FROM records WHERE kind = 'offer' AND source = ? AND source_key = ? AND {store.CURRENT_SQL}"
+    return {rid for (source, key), (rev, rid) in heads.items() if scon.execute(q, (source, key)).fetchone()[0] == rev}
 
 
 # fwd-tail-1212: write_snapshot read and decompressed EVERY stored forecast of every not-started event each run (live
