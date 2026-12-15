@@ -6,7 +6,8 @@ How a POTD is chosen (a FIXED rule, never hand-picked; RULE below is the member 
      (owner 2026-10-20: posts use PrizePicks lines), the board's own side, that side offered now, a letter grade (never Lean or a
      held / withheld / contained row), a stake above 0 on both the model and member record, a chance under 95% (the slip pool's degenerate guard), and a match that
      starts on that Central day and has not started.
-  2. Highest model estimate on the board's side first; ties -> earliest start, then forecast id (numerically).
+  2. Prefer an unrestricted model allocation, then the estimated outright win chance, start and forecast id. A CS2
+     leg uses its own settled stat/side/period evidence, when available. The number displayed is the original model estimate.
   3. The first candidate in that order that passes the same saved-forecast check a tracked pick passes (workspace_api._check_one: a
      saved forecast of exactly this line and side, its grade = the board's, the line still offered, not started); for CS2 also
      posts.drafts (the /admin/post_drafts.json rules: the saved letter is the letter its own estimate earns). A candidate whose check
@@ -59,9 +60,20 @@ KEEP_N = 30                        # frozen picks kept per sport (bounded store)
 SETTLE_FOR_S = 4 * 86400           # a final result is re-read this long after the start (a corrected settlement follows)
 BODY_TTL = 60
 CHICAGO = "America/Chicago"
-RULE = ("One pick per sport per day: among the graded PrizePicks lines for that day's matches, the highest model estimate on "
-        "Grader's side with a stake (estimates of 95% or more are left out), chosen 2 hours before the sport's first match and "
-        "fixed for the day.")
+RULE = ("Up to one standard PrizePicks line per sport each day. We check for a saved grade and a positive stake. "
+        "Unrestricted picks come first, then the estimated chance of an outright win. CS2 uses settled results for the same "
+        "stat and map count. We exclude estimates of 95% or more. Picks stay fixed once posted.")
+_CLASSIC_RULE = ("The highest graded PrizePicks estimate below 95% with a positive stake. Picks stay fixed once posted.")
+_SCAN = {}  # Most recent worker observations for today and tomorrow. Member reads never fetch a board.
+
+
+def evidence_on():
+    return os.environ.get("SCOUT_POTD_EVIDENCE", "1") != "0"
+
+
+def _clock(sport):
+    return "standard-v2-" + sport if evidence_on() else sport
+
 BANNED = re.compile(r"hit rate|unconfirmed|not confirmed|unverified|line moved", re.I)
 
 _LOCK = threading.Lock()
@@ -198,6 +210,7 @@ def reset():
     with _LOCK:
         _STORE.update(loaded=False, doc=None, gen=_STORE["gen"] + 1)
         _NO.clear()
+        _SCAN.clear()
 
 
 def gen():
@@ -327,6 +340,9 @@ def exclusion(sport, rec, now, day):
     p = printed_p(rec)
     if not _num(p) or not 0 < p < DEGENERATE_P:
         return "chance"
+    push = sc.get("p_push")
+    if push is not None and (not _num(push) or not 0 <= push < 1):
+        return "chance"
     start = _ts(ev.get("lock_utc")) or _ts(ev.get("start_utc"))
     if ev.get("status") == "started" or start is None or (start - now).total_seconds() < START_GAP_S:
         return "started"
@@ -388,12 +404,55 @@ def _start_of(rec):
     return _ts(ev.get("lock_utc")) or _ts(ev.get("start_utc"))
 
 
-def _tie(rec):
-    return (-printed_p(rec), _start_of(rec))
+def _rank_details(rec, table):
+    """Return outright win mass and the matching record. Never turn a team price into a player probability."""
+    import slip_quality as sq
+    sc, m = rec["scout"], rec["market"]
+    p = printed_p(rec)
+    push = sc.get("p_push") or 0.0
+    if sq.cs2_decided(rec):
+        # P1 is fitted on the original no-push forecasts, before any display correction.
+        group = ((table or {}).get("cs2_periods") or {}).get(m.get("period"))
+        prior = sc.get("p_raw")
+        if not (_num(prior) and 0 < prior < 1):
+            prior = p
+        if group:
+            adjusted, band = sq.ranked_chance("cs2", m.get("stat"), sc["side"], prior, 0, False, group)
+            return adjusted * (1 - push), band
+        return p * (1 - push), None
+    if rec["sport"] in ("soccer", "tennis", "dota"):
+        return p * (1 - push), None
+    raw = raw_p(rec, sc["side"])
+    return (raw if _num(raw) else p), None
 
 
-def ranked(sport, items, now, day):
-    """Eligible records, best first: highest printed chance, then earliest start (forecast id inside a tie: in_order())."""
+def selection_evidence(rec, table, eligible, rank):
+    sc = rec["scout"]
+    win, band = _rank_details(rec, table)
+    details = {"policy": "potd-evidence-2", "eligible": eligible, "rank": rank,
+               "restricted": bool(sc.get("stake_reason")), "ranking_p": round(win, 6),
+               "p_push": sc.get("p_push"), "model_version": sc.get("model_version"),
+               "read_rev": sc.get("read_rev"), "revision": rec["offer"].get("revision")}
+    if band:
+        details.update(group_n=band["n"], group_hits=band.get("observed"), group_events=band.get("matches"))
+    h = (rec.get("history") or {}).get("l10") or {}
+    if isinstance(h, dict):
+        counts = [h.get(k) for k in ("over", "under", "push")]
+        if (all(type(n) is int and n >= 0 for n in counts) and 0 < sum(counts) <= 10
+                and sum(counts) == h.get("n") and counts[0] + counts[1]):
+            details.update(support=h[sc["side"]], decisions=counts[0] + counts[1], pushes=counts[2])
+    return details
+
+
+def _tie(rec, table=None):
+    if not evidence_on():
+        return (-printed_p(rec), _start_of(rec))
+    win, _ = _rank_details(rec, table)
+    return (bool(rec["scout"].get("stake_reason")), -win, _start_of(rec))
+
+
+def ranked(sport, items, now, day, table=None):
+    """A stable order that never changes the member's grade, probability or allocation."""
     out = []
     for key, rec in items:
         try:
@@ -401,19 +460,19 @@ def ranked(sport, items, now, day):
                 out.append((key, rec))
         except (KeyError, TypeError, AttributeError, ValueError):
             continue
-    out.sort(key=lambda kr: _tie(kr[1]) + (str(kr[1]["offer"].get("offer_id")),))     # exclusion() guarantees a parsed start
+    out.sort(key=lambda kr: _tie(kr[1], table) + (str(kr[1]["offer"].get("offer_id")),))     # exclusion() guarantees a parsed start
     return out
 
 
-def in_order(srv, sport, snap, cands):
-    """The candidates in the rule's full order: chance, start, then forecast id (numerically) inside an exact (chance, start) tie.
+def in_order(srv, sport, snap, cands, table=None):
+    """The candidates in the rule's full order, then forecast id (numerically) inside an exact tie.
     Forecast ids are read lazily, for a tie group only when the walk reaches it. A tie whose ids could not be read yields None (the
     caller ends the pass: the order is not known)."""
     idx = (snap or {}).get("index") or {}
     i = 0
     while i < len(cands):
         j = i + 1
-        while j < len(cands) and _tie(cands[j][1]) == _tie(cands[i][1]):
+        while j < len(cands) and _tie(cands[j][1], table) == _tie(cands[i][1], table):
             j += 1
         group = cands[i:j]
         if len(group) > 1:
@@ -597,6 +656,8 @@ def build_pick(srv, sport, day, rec, res, draft, now):
             "model_version": sc.get("model_version"), "match_id": x.get("match_id") if sport == "cs2" else None,
             "read": read_line(rec, doc), "maps": maps_of(sport, rec, x), "settle": ref,
             "result": None, "actual": None, "settled_at": None}
+    if res.get("_selection"):
+        pick["selection"] = res["_selection"]
     pick["post"] = post_text(pick)
     return pick
 
@@ -615,7 +676,11 @@ def choose(srv, sport, day, now, snap=None, items=None):
     new checks per pass: when it runs out, None, and the next pass continues from the remembered answers."""
     if items is None:
         snap, items = board(srv, sport)
-    cands = ranked(sport, items, now, day)
+    table = None
+    if sport == "cs2" and evidence_on() and hasattr(srv, "shared"):
+        import workspace_api
+        table = workspace_api._slip_table(srv)
+    cands = ranked(sport, items, now, day, table)
     if not cands:
         return None
     t = now.timestamp()
@@ -623,7 +688,10 @@ def choose(srv, sport, day, now, snap=None, items=None):
         _NO.pop(k, None)                               # bounded: the open days only (today and tomorrow, Central time)
     no = _NO.setdefault((sport, day), {})
     budget = CHECK_BUDGET
-    for item in in_order(srv, sport, snap, cands):
+    # A slate above 120 refusals used to restart at row 1 on the fourth pass.
+    # Keep a refusal through a complete bounded walk. A changed revision is always new.
+    ttl = max(NO_TTL, (2 + len(cands) // max(1, budget)) * TICK_S)
+    for position, item in enumerate(in_order(srv, sport, snap, cands, table), 1):
         if item is None:
             return None                                # a tie's forecast ids could not be read just now
         rec = item[1]
@@ -635,12 +703,16 @@ def choose(srv, sport, day, now, snap=None, items=None):
         budget -= 1
         state, res, draft = verify(srv, sport, rec, now, snap)
         if state == "ok":
+            if evidence_on():
+                res = dict(res or {}, _selection=selection_evidence(rec, table, len(cands), position))
             return build_pick(srv, sport, day, rec, res, draft, now)
         if state == "retry":
             return None
-        no[state_key] = t + NO_TTL
-        if len(no) > 5000:
-            no.clear()
+        no[state_key] = t + ttl
+        if len(no) > max(5000, len(cands)):
+            present = {_row_state(r) for _, r in cands}
+            for stale in [k for k, until in no.items() if k not in present or until <= t]:
+                del no[stale]
     return None
 
 
@@ -652,11 +724,49 @@ def _days(now):
 def _first_of(items, day):
     best = None
     for _, rec in items:
+        if evidence_on() and ((rec.get("offer") or {}).get("platform") != BOOK
+                               or ((rec.get("market") or {}).get("line_type") or "standard") != "standard"):
+            continue
         ev = rec.get("event") or {}
         s = _ts(ev.get("lock_utc")) or _ts(ev.get("start_utc"))
         if s is not None and ct_day(s) == day and (best is None or s < best):
             best = s
     return best
+
+
+def _observe(sport, items, days, now):
+    """Record inventory as part of the worker pass, never on a page read."""
+    reasons = {}
+    for day in days:
+        seen = set()
+        for _, rec in items:
+            try:
+                if (rec.get("offer") or {}).get("platform") != BOOK:
+                    continue
+                start = _start_of(rec)
+                if start is None or ct_day(start) != day or (start - now).total_seconds() < START_GAP_S:
+                    continue
+                seen.add(exclusion(sport, rec, now, day))
+                if None in seen:
+                    break
+            except (KeyError, TypeError, AttributeError, ValueError):
+                continue
+        reasons[day] = ("ready" if None in seen else "stake" if "stake" in seen
+                        else "none" if not seen else "standard" if seen == {"line_type"} else "checks")
+    with _LOCK:
+        if _SCAN.get(sport, (None, {}))[1] != reasons:
+            _STORE["gen"] += 1
+        _SCAN[sport] = (now, reasons)
+
+
+def _observation(sport, now):
+    if not evidence_on():
+        return {}
+    with _LOCK:
+        at, reasons = _SCAN.get(sport, (None, {}))
+    if at is None or not 0 <= (now - at).total_seconds() <= 3 * TICK_S:
+        return {}
+    return {d: why for d, why in reasons.items() if d >= ct_day(now)}
 
 
 def tick_sport(srv, sport, now):
@@ -669,9 +779,11 @@ def tick_sport(srv, sport, now):
         todo = [d for d in _days(now) if not _frozen(doc, sport, d) and not _closed(doc, d)]
     if todo:
         snap, items = board(srv, sport)
+        if evidence_on() and snap is not None:
+            _observe(sport, items, todo, now)
         for day in todo:
             first = _first_of(items, day)
-            first_iso = _first_start(sport, day, first.isoformat() if first else None)
+            first_iso = _first_start(_clock(sport), day, first.isoformat() if first else None)
             if not first_iso or now < _ts(first_iso) - timedelta(seconds=LEAD_S):
                 continue
             pick = choose(srv, sport, day, now, snap, items)
@@ -800,6 +912,11 @@ def card(p, owner):
     """What a member sees of one frozen pick (the values at posting time). The X text only for the owner (Copy post)."""
     out = {k: p.get(k) for k in ("day", "player", "player_id", "player_key", "team", "opponent", "matchup", "competition", "stat", "stat_label",
                                  "period", "period_label", "line", "side", "grade", "p", "projection", "start_utc", "read", "maps")}
+    details = p.get("selection")
+    if isinstance(details, dict) and details.get("policy") == "potd-evidence-2":
+        out["selection"] = {k: details[k] for k in (
+            "eligible", "rank", "restricted", "group_n", "group_events",
+            "support", "decisions", "pushes", "p_push") if k in details}
     out["stat_words"] = stat_words(p)
     out["start_ct"] = when_ct(p.get("start_utc"))
     out["platform_label"] = "PrizePicks"
@@ -827,9 +944,14 @@ def sport_doc(sport, owner, now=None):
     out = {"sport": sport, "label": LABEL[sport], "today": card(main, owner) if main else None,
            "recent": [card(p, False) for p in past]}
     if main is None:
-        nxt = next_pick_at(sport, now, today, {p["day"] for p in rows})
-        if nxt:
-            out["next_pick_at"] = nxt
+        observation = _observation(sport, now)
+        waiting = next((r for d, r in sorted(observation.items()) if r not in ("none", "standard")), None)
+        if observation and waiting != "ready":
+            out["waiting"] = waiting or ("standard" if "standard" in observation.values() else "none")
+        else:
+            nxt = next_pick_at(sport, now, today, {p["day"] for p in rows})
+            if nxt:
+                out["next_pick_at"] = nxt
     return out
 
 
@@ -840,9 +962,12 @@ def next_pick_at(sport, now, today, frozen_days):
     store is never written from a member request."""
     with _LOCK:
         doc = _load()
-        first = dict(doc["first"].get(sport) or {}) if _STORE["loaded"] else {}
+        # A stored early clock may have been seeded solely by a special line.
+        # Use the new standard window after the first worker read. Earlier records are immutable.
+        first = dict(doc["first"].get(_clock(sport), doc["first"].get(sport)) or {}) if _STORE["loaded"] else {}
+    observation = _observation(sport, now)
     for day in sorted(first):
-        if day < today or day in frozen_days or _closed(doc, day):
+        if day < today or day in frozen_days or _closed(doc, day) or observation.get(day) in ("none", "standard"):
             continue
         t = _ts(first[day])
         if t is None:
@@ -854,11 +979,14 @@ def next_pick_at(sport, now, today, frozen_days):
     return None
 
 
-def listed(sport):
-    """Dota has no letters (DOTA-REL-1), so no tab at all until a Dota pick exists."""
-    return sport != "dota" or bool(picks("dota"))
+def listed(sport, now=None):
+    """Keep existing picks visible. Never hide a sport based on a stale inventory scan."""
+    seen = _observation(sport, now or datetime.now(timezone.utc))
+    if sport == "dota" or (seen and all(s in ("none", "standard") for s in seen.values())):
+        return bool(picks(sport))
+    return True
 
 
 def body(sports, owner, now=None):
-    return json.dumps({"v": VERSION, "rule": RULE, "sports": [sport_doc(s, owner, now) for s in sports if listed(s)]},
+    return json.dumps({"v": VERSION, "rule": RULE if evidence_on() else _CLASSIC_RULE, "sports": [sport_doc(s, owner, now) for s in sports if listed(s, now)]},
                       separators=(",", ":"), default=str).encode()

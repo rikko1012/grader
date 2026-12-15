@@ -74,6 +74,13 @@
     '#potd-section .pd-side{font:600 44px/1 Outfit,system-ui;letter-spacing:-.03em;color:var(--pd-acc)}',
     '#potd-section .pd-line{font:600 44px/1 Outfit,system-ui;letter-spacing:-.03em;font-variant-numeric:tabular-nums}',
     '#potd-section .pd-stat{font:500 18px/1.2 Outfit,system-ui;color:var(--pd-text)}',
+    '#potd-section .pd-proof{margin-top:14px;border-top:1px solid var(--pd-line);font-size:14px;line-height:1.5}',
+    '#potd-section .pd-proof summary{cursor:pointer;min-height:44px;padding-top:11px;box-sizing:border-box;font-weight:650;color:var(--pd-text)}',
+    '#potd-section .pd-proof summary:focus-visible{outline:2px solid var(--pd-acc);outline-offset:3px}',
+    '#potd-section .pd-proof p{margin:3px 0 8px;color:var(--pd-muted)}#potd-section .pd-proof b{font-weight:650;color:var(--pd-text);font-variant-numeric:tabular-nums}',
+    '#potd-section .pd-dots{display:flex;gap:4px;width:100%;max-width:300px;margin:7px 0 9px}',
+    '#potd-section .pd-dots i{flex:1;height:6px;border-radius:2px;background:var(--pd-muted);opacity:.35}',
+    '#potd-section .pd-dots i.is-for{opacity:1;background:var(--pd-acc)}',
     '#potd-section .pd-tiles{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:18px 0 0}',
     '#potd-section .pd-tile{background:color-mix(in srgb,var(--pd-bg2) 85%,transparent);border:1px solid var(--pd-line);border-radius:12px;padding:12px 14px}',
     '#potd-section .pd-tile span{display:block;font:500 11px/1.2 "DM Mono",ui-monospace,monospace;letter-spacing:.08em;text-transform:uppercase;color:var(--pd-muted)}',
@@ -143,6 +150,27 @@
 
   /* ---------------------------------------------------------------- markup */
   function resClass(r) { return r === 'W' ? ' is-w' : r === 'L' ? ' is-l' : ''; }
+  function explain(c) {
+    var e = c.selection;
+    if (!e || !num(e.eligible) || !num(e.rank)) return '';
+    var total = e.eligible, n = e.decisions, k = e.support;
+    var title = total === 1 ? 'One qualifying line' : 'Ranked ' + e.rank + ' of ' + total;
+    var out = '<details class="pd-proof"><summary>Why this pick?</summary><p><b>' + esc(title) +
+      '</b> on the standard board at posting. ' + (e.rank > 1 ? 'Higher-ranked lines failed the final check. ' : '') +
+      (e.restricted ? 'Risk checks reduced the original stake.' : 'The pick cleared all stake checks.') + '</p>';
+    if (num(n) && num(k) && n <= 10 && n > 0 && k >= 0 && k <= n) {
+      var marks = '';
+      for (var i = 0; i < n; i++) marks += '<i' + (i < k ? ' class="is-for"' : '') + '></i>';
+      out += '<p>At this line, <b>' + esc(k) + ' of ' + esc(n) + '</b> recent decisions went ' +
+        side(c.side) + '.' + (e.pushes ? ' ' + esc(e.pushes) + (e.pushes === 1 ? ' push excluded.' : ' pushes excluded.') : '') +
+        '</p><div class="pd-dots" aria-hidden="true">' + marks + '</div>';
+    }
+    if (e.group_n && num(e.group_n)) out += '<p>Ranking used <b>' + esc(e.group_n) +
+      '</b> settled lines in the same stat, map count, side and probability range.</p>';
+    if (num(e.p_push) && e.p_push > 0) out += '<p>Estimated push chance <b>' + esc(pct(e.p_push)) +
+      '</b>. A push does not count as a win.</p>';
+    return out + '<p>PrizePicks sets the payout for the complete entry.</p></details>';
+  }
   function cardHtml(s, c) {
     var img = photo(s.sport, c);
     var who = [c.team && c.opponent ? c.team + ' vs ' + c.opponent : c.matchup, c.competition].filter(Boolean).join(' · ');
@@ -159,6 +187,7 @@
       '<div class="pd-tiles">' + tiles + '</div>' +
       (c.maps && c.maps.length ? '<p class="pd-maps"><b>Maps</b>' + c.maps.map(esc).join(' / ') + '</p>' : '') +
       (c.read ? '<p class="pd-read"><b>Read</b>' + esc(c.read) + '</p>' : '') +
+      explain(c) +
       '<div class="pd-foot"><span>' + esc(c.platform_label || 'PrizePicks') + ' · ' + esc(dayLabel(c.day)) + '</span>' + res + copy + '</div></article>';
   }
   function recentHtml(s) {
@@ -181,9 +210,12 @@
   }
   function emptyHtml(s) {
     var at = s.next_pick_at ? nextAt(s.next_pick_at) : '';
+    var why = {stake: 'Current graded lines have no approved stake.', none: 'No upcoming standard lines are listed.',
+      standard: 'Only special lines are up. We check standard lines for this pick.', checks: 'No standard line currently meets all the checks.'};
     return '<div class="pd-empty" role="status">No Pick of the Day for ' + esc(s.label) + ' right now.' +
-      (at ? '<small>The next ' + esc(s.label) + ' pick is chosen <b>' + esc(at) + '</b>, 2 hours before the first match of the day.</small>'
-        : '<small>Each pick is chosen 2 hours before the first ' + esc(s.label) + ' match of the day and fixed for that day.</small>') + '</div>';
+      (why[s.waiting] ? '<small>' + esc(why[s.waiting]) + '</small>' :
+        at ? '<small>We check eligible lines from <b>' + esc(at) + '</b>, two hours before the first game with standard lines.</small>'
+        : '<small>We check for a qualified line from two hours before the first game with standard lines.</small>') + '</div>';
   }
   function current() {
     var d = ST.doc, ss = (d && d.sports) || [];
