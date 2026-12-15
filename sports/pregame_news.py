@@ -3,14 +3,16 @@ starting within SPORTS_NEWS_GAME_H hours - the game summary's injury list and st
 to <SPORTS_DATA_DIR>/pregame_news.db with the time each was observed. Research input, with ONE exception: the av-1
 availability hold (sports/availability.py, 2026-11-09) reads ESPN's designation of each listed injury entry
 (fantasyStatus / returnDate) and the NFL game-day lineup flags, read-only, to hold the lines of players ruled out.
-No grade, chance, forecast or projection reads it. ro-1 input CAPTURE (sports/model/ro1.py, 2026-12-04) reads it
-read-only from the forward job into shadow.db only (research rows linked to the live sm-1 revision, never shown).
+The ro-1 forward job captures ESPN reports in shadow.db for research. A separate NBA starter kind supplies
+the versioned research projections only. Neither research reader can issue a grade.
 
 Sources are the reads the service already makes, through the same caches:
   injury report  worker._espn_injuries_raw (30-min cache shared with ingest / games)   -> kind injury  (scope league)
   depth charts   espn.depth_index (6-h cache shared with the scout)                    -> kind depth   (scope team:<abbr>)
   game summary   one ESPN summary request per game due (at most SPORTS_NEWS_MAX_GAMES per league per run)
                                                                      -> kinds game_injury / lineup (scope event:<id>)
+  NBA daily starters   at most one bounded slate request, independently of ESPN summary availability
+                                                                     -> kind nba_starters_v1 (scope event:nba:<id>)
 Only the status, type and short detail of an injury are kept (never ESPN's news text). A failed read writes nothing,
 so an outage never looks like "everyone got healthy".
 
@@ -163,7 +165,14 @@ def run_league(con, lg, now=None) -> dict:
             if s and now < s <= now + timedelta(hours=GAME_H) and e.get("state") in (None, "pre"):
                 due.append((s, e))
         games["due"] = len(due)
-        for s, e in sorted(due, key=lambda x: x[0])[:MAX_GAMES]:
+        selected = sorted(due, key=lambda x: x[0])[:MAX_GAMES]
+        if league == "nba" and selected:
+            try:
+                from . import nba_lineups
+                out["nba_starters"] = nba_lineups.capture(con, selected, core.observe)
+            except Exception as exc:  # noqa: BLE001 - independent source, never log response text or affect ESPN
+                out["nba_starters"] = {"errors": 1, "error": type(exc).__name__}
+        for s, e in selected:
             try:
                 body = espn_game.summary_raw(lg, e["id"])
             except Exception:   # noqa: BLE001

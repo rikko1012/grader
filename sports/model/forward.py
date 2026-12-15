@@ -584,7 +584,7 @@ def forecast_league(scon, hcon, league, forecast_at=None, log=print):
     rec4 = _nrm1_recorder(league, forecast_at)                                 # nrm-1 SHADOW (REGISTER A12 2)
     rec5 = _ro1_recorder(hcon, league, forecast_at, art["sha"], len(art["markets"]))   # ro-1 CAPTURE (proposed A15)
     rec6 = _rvs1_recorder(scon, hcon, league, forecast_at, log)                # rvs-1 SHADOW (REGISTER A16)
-    rec7 = _fwd_recorder(scon, hcon, league, forecast_at, log)   # nmr-1 (NBA, A17) / rvs-2 (NFL, A18) SHADOW
+    rec7 = _fwd_recorder(scon, hcon, league, forecast_at, log, events=events)   # nmr-1 / rvs-2 SHADOW
     if rec7 is not None:
         try:
             from gradecore import market_rivals
@@ -1125,7 +1125,7 @@ def _rvs1_recorder(scon, hcon, league, forecast_at, log=None):
         return None
 
 
-def _fwd_recorder(scon, hcon, league, forecast_at, log=None):
+def _fwd_recorder(scon, hcon, league, forecast_at, log=None, *, events=None):
     """The opportunity-1214-v1 prospective recorder of the league: nmr-1 for NBA (sports/model/nmr1.py, REGISTER A17),
     rvs-2 for NFL (sports/model/rvs2.py, A18); None for another league, with its switch off (SPORTS_SHADOW_NMR1=0 /
     SPORTS_SHADOW_RVS2=0), without a verified artifact, or when it cannot start (sm-1 is never affected)."""
@@ -1139,6 +1139,10 @@ def _fwd_recorder(scon, hcon, league, forecast_at, log=None):
         if not mod.enabled():
             return None
         art = mod.load()
+        if art is not None and league == "nba" and events is not None:
+            from . import nba_starters
+            if nba_starters.active(forecast_at):
+                return nba_starters.Recorder(scon, hcon, forecast_at, art=art, log=log, events=events)
         return mod.Recorder(scon, hcon, forecast_at, art=art, log=log) if art is not None else None
     except Exception:                            # noqa: BLE001 - shadow never breaks sm-1
         return None

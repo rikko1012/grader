@@ -18,15 +18,18 @@ def exact_name(name):
     return " ".join(name.casefold().split())
 
 
-def read(path, at, *, publish_ttl):
-    """Return sorted (club, exact display name, ESPN athlete id) triples."""
+def entries(path, at, *, publish_ttl):
+    """Unfiltered NBA identity rows, with ESPN team ID and actual cache clock.
+
+    Callers must reject ambiguity under their own name normalization rules.
+    """
     if not Path(path).is_file() or not 0 < publish_ttl < 12 * 3600:
         return ()
     cutoff = at - 12 * 3600 + publish_ttl
     # Charged to the shared worker deadline. A busy disk may take more than
     # 200ms to decode the active teams, especially after a restart.
     until = time.monotonic() + 0.55
-    triples = []
+    rows_out = []
     clubs = set()
     try:
         uri = Path(path).resolve().as_uri() + "?mode=ro"
@@ -67,7 +70,7 @@ def read(path, at, *, publish_ttl):
                     name = exact_name(player["displayName"])
                     if not pid.isdecimal() or not name or len(name) > 160:
                         return ()
-                    triples.append((club, name, pid))
+                    rows_out.append((club, name, pid, str(team["id"]), seen))
     except (
         OSError,
         ValueError,
@@ -79,6 +82,12 @@ def read(path, at, *, publish_ttl):
         OverflowError,
     ):
         return ()
+    return tuple(rows_out)
+
+
+def read(path, at, *, publish_ttl):
+    """Return sorted (club, exact display name, ESPN athlete id) triples."""
+    triples = [r[:3] for r in entries(path, at, publish_ttl=publish_ttl)]
     # Duplicates in the same roster, a player still on two current rosters, or
     # two players with the exact same displayed name all block the new path.
     ids = Counter(pid for _, _, pid in triples)
