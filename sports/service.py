@@ -1331,6 +1331,11 @@ def _on_sigterm(signum, frame):
     _stop_children()
     signal.signal(signal.SIGTERM, signal.SIG_DFL)
     os.kill(os.getpid(), signal.SIGTERM)
+    # audit-1215 #68: as PID 1 (Dockerfile.sports exec-form CMD) a default-action signal to itself is ignored inside its
+    # own PID namespace, so the re-kill above returns and the process lingered until the platform's SIGKILL. Not PID 1:
+    # it already died at the kill and never gets here. 143 = 128 + SIGTERM, the status the default action reports.
+    time.sleep(2.0)
+    os._exit(143)
 
 
 def _stop_children(join_s=None):
@@ -1403,6 +1408,7 @@ def _watchdog(srv, every=5.0):
             _STATE["draining"] = True                   # stop taking work first; the record can never delay the exit
             _record_exit("rss_over_max", mb)
             deadline = time.time() + 20
+            _stop_children()                            # audit-1215 #10: children get SIGTERM + grace, as on a deploy
             while STATS["inflight"] > 0 and time.time() < deadline:
                 time.sleep(0.2)
             os._exit(3)                                 # Render restarts the service

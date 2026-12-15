@@ -1941,6 +1941,7 @@ class Scheduler:
         excl = self._draining(due, t)
         excl_gate = "drain" if excl is not None else None   # r9-1204 telemetry: which hold (never read by admission)
         handoff = self._handoff_target(due, t)          # sched-sweep-1212 (2): None with the flag off
+        stopping = self.stop_ev.is_set() or _service_draining()     # audit-1215 #10: no new run during a drain
         for name in due:
             spec = self.specs[name]
             if self._tennis_rescue(name, t):
@@ -1956,6 +1957,13 @@ class Scheduler:
                 if JOBS[name]["queued_since"] is None:
                     JOBS[name]["queued_since"] = t
                 self._deferred(name, gate)
+                continue
+            if stopping:
+                # audit-1215 #10: the scheduler stops (deploy SIGTERM) or the service drains for an RSS restart - the
+                # same gate the lane already had; running children are still reaped above
+                if JOBS[name]["queued_since"] is None:
+                    JOBS[name]["queued_since"] = t
+                self._deferred(name, "stopping")
                 continue
             if self._yield_blocked(name, waiting, t):
                 # e.g. settle-post (shares model-daily with settle) never takes the lock while settle is due (an aged

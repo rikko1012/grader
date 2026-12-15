@@ -175,10 +175,13 @@ def _held(sport, url, send):
     try:
         return send()
     finally:
-        with sqlite3.connect(path, timeout=3) as con:
-            for name, until in net.holds().items():
-                con.execute('INSERT INTO holds(host,until) VALUES(?,?) ON CONFLICT(host) DO UPDATE SET until=max(holds.until,excluded.until)',
-                            (name, until))
+        try:                                    # audit-1215 #56: bookkeeping never replaces the request's answer
+            with sqlite3.connect(path, timeout=3) as con:
+                for name, until in net.holds().items():
+                    con.execute('INSERT INTO holds(host,until) VALUES(?,?) ON CONFLICT(host) DO UPDATE SET until=max(holds.until,excluded.until)',
+                                (name, until))
+        except (sqlite3.Error, OSError):
+            pass
         if host == PP_HOST:
             record_429(sport, net.count_429(urlsplit(url).netloc) - before)
 
