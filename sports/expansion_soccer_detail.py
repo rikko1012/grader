@@ -12,7 +12,7 @@ import json
 
 from .contracts import StatObservation, now_utc, parse_utc, utc
 from .expansion import Feed, _number
-from . import net, soccer_pass_recovery as recovery
+from . import net, soccer_pass_recovery as recovery, soccer_roster_link as roster_link
 
 # Source team name verified against the Nov 2 fixture in both feeds.
 TEAM_ALIASES = {109705: ('RB Bragantino', 'Red Bull Bragantino', 'Bragantino'),
@@ -154,7 +154,7 @@ IDENTITY_REPAIR = 'identity-1124-v1'
 def repair_match(match):
     """Only matches affected by the verified identity repairs need an early reread."""
     ids = {v[0] for v in active_links().values()}
-    return (any(p.get('id') in ids for p in match.get('players', [])) or
+    return (roster_link.applies(match) or any(p.get('id') in ids for p in match.get('players', [])) or
             any(p.get('id') == 'soccer:team:espn:3458' for p in match.get('participants', [])))
 
 
@@ -296,6 +296,7 @@ def parse_detail(body, competition, matches, observed_at):
     players=(body.get('content') or {}).get('playerStats') or {}
     observed_at=utc(observed_at)
     seen=set()
+    roster_check = roster_link.applies(match)
     if recovering:
         names = Counter((str(p.get('teamId')), normalized(p.get('name'))) for p in players.values())
     for row_id, player in players.items():
@@ -307,6 +308,8 @@ def parse_detail(body, competition, matches, observed_at):
         if not candidates and link and normalized(player.get('name')) == normalized(link[1]):
             candidates = [p for p in match.get('players', []) if p['team_id'] == team and
                           p['id'] == link[0] and normalized(p['name']) == normalized(link[2])]
+        if roster_check:
+            candidates = roster_link.identify(match, general, header, row_id, player, team, candidates, players)
         if recovering:
             candidates = recovery.candidates(row_id, player, team, match.get('players', []), candidates)
         values={v.get('key'):v.get('stat') or {} for group in player.get('stats') or []
@@ -328,7 +331,8 @@ def parse_detail(body, competition, matches, observed_at):
             value=_number((values.get(key) or {}).get(field))
             if value is None or (stat not in ('xg','xa') and not value.is_integer()):
                 continue
-            if recovering and key == 'accurate_passes' and not recovery.valid_fraction(player, values[key], value):
+            linked_passes = (recovering or (roster_check and pid == roster_link.PLAYER)) and key == 'accurate_passes'
+            if linked_passes and not recovery.valid_fraction(player, values[key], value):
                 continue
             out.records.append(StatObservation(match['event_id'],'soccer',pid,'player','regulation','no',stat,unit,value,
                 'played','fotmob',str(general['matchId']),True,observed_at,observed_at))
@@ -470,8 +474,8 @@ def collect_details(catalogs,get,persist,directory,recent=None):
                 pending.append((row,competition,match))
         # The page holds the competition's whole season, so every due match of it can resolve: requested in `due` order
         # (never read first, newest first), unrequested ones stay pending for the next run.
-        # An A-League alias must identify only one source fixture in both directions.
-        aliases = Counter(m['event_id'] for _, _, m in pending if recovery.affected(m))
+        # A linked appearance must identify only one source fixture in both directions.
+        aliases = Counter(m['event_id'] for _, _, m in pending if recovery.affected(m) or roster_link.applies(m))
         pending = [p for p in pending if aliases[p[2]['event_id']] <= 1]
         rank={m['event_id']:i for i,m in enumerate(due)}
         pending.sort(key=lambda p:rank[p[2]['event_id']])
@@ -496,7 +500,9 @@ def collect_details(catalogs,get,persist,directory,recent=None):
                 note_unlinked(unlinked, feed, competition, now_utc())
                 accepted = persist(feed,competition)
                 attempted(match)
-                if repair_match(match) and feed.records and accepted is not False:
+                complete = not roster_link.applies(match) or (accepted is True and any(
+                    r.participant_id == roster_link.PLAYER and r.stat == 'passes_attempted' for r in feed.records))
+                if repair_match(match) and feed.records and accepted is not False and complete:
                     repaired[match['event_id']] = IDENTITY_REPAIR
                 if alias_on and alias_match(match) and feed.records and accepted is not False:
                     eid = match['event_id']
