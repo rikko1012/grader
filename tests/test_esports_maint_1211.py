@@ -236,9 +236,16 @@ def test_workspace_settle_records_per_sport_success_and_alerts(ops, tmp_path, mo
         if sport == "dota":
             raise RuntimeError("results db down")
     monkeypatch.setattr(s, "_settle_sport", one)
-    monkeypatch.setattr(s, "_watch_page", lambda active: [])
+    pages = []
+
+    def watch_page(active, reserve=0):
+        pages.append((active, reserve))
+        return []
+
+    monkeypatch.setattr(s, "_watch_page", watch_page)
     monkeypatch.setattr(s, "_prune", lambda when: None)
     s.settle_once()
+    assert pages == [(1, 0), (0, 0)]  # no late receipts to reserve in this empty fixture
     assert s.settle_ok_at and s.settle_sport_ok_at.get("cs2") and "dota" not in s.settle_sport_ok_at
     assert s.settle_sport_failing.get("dota") == "RuntimeError"
     s.opened_at = now - 86400

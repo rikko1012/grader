@@ -396,13 +396,30 @@ def _espn_roster(lg, espn_team_id):
     early = (lg["key"] in ("nba", "nfl") and
              os.environ.get("SPORTS_ROSTER_EARLY_1213", "1").strip().lower() in ("1", "true", "yes", "on"))
     key = f"{lg['key']}:{espn_team_id}"
+    keep = _roster_keep_on()
+    if keep:
+        from . import roster_proof
+
+    def load():
+        body = net.get_json(f"{ESPN_SITE}/{sp}/{l2}/teams/{espn_team_id}/roster")
+        if keep:
+            # Both the game collector and the league resolver fill this cache.
+            # Only the actual response can start a new 12h identity window.
+            roster_proof.remember(body, lg["key"], espn_team_id, now_utc())
+        return body
+
     try:
-        return cache.fetch("espn:roster", key, (10 if early else 12) * 3600,
-                           lambda: net.get_json(f"{ESPN_SITE}/{sp}/{l2}/teams/{espn_team_id}/roster"))
-    except net.HttpError:
+        body = cache.fetch("espn:roster", key, (10 if early else 12) * 3600, load)
+        if keep and isinstance(body, dict):
+            return roster_proof.CachedRoster(body)
+        return body
+    except net.HttpError as exc:
         if early:
             prior = cache.get("espn:roster", key, 12 * 3600)
             if prior is not None:
+                if keep and isinstance(prior, dict):
+                    prior = roster_proof.CachedRoster(prior)
+                    prior.held = exc
                 print(f"Roster refresh deferred for {key}, using existing in-window roster", file=sys.stderr, flush=True)
                 return prior
         raise
@@ -446,6 +463,8 @@ def build_resolver(con, lg, observed_at, out):
         espn_tid = tid.split(":")[-1]
         try:
             body = _espn_roster(lg, espn_tid)
+            if keep and getattr(body, "held", None):
+                raise body.held
         except (net.HttpError, ValueError) as e:
             if not keep and not isinstance(e, net.HttpError):
                 raise
@@ -453,7 +472,17 @@ def build_resolver(con, lg, observed_at, out):
             if keep:
                 failed.append(tid)
             continue
-        rb.extend(adapters.espn_roster(body, lg, tid, now_utc(), rosters, open_m))
+        at = now_utc()
+        if keep:
+            from . import roster_proof
+            if not roster_proof.members(body, league, espn_tid):
+                roster_proof.remember(body, league, espn_tid, at, False)
+                rb.q("player", "espn", tid, "roster_fetch_failed: incomplete roster")
+                continue
+        roster = adapters.espn_roster(body, lg, tid, at, rosters, open_m)
+        if keep:
+            roster_proof.remember(body, league, espn_tid, at, not roster.quarantine)
+        rb.extend(roster)
     if failed:
         # A successful team can report a transfer in this very pass. Resolve
         # all fresh identities before considering a failed team's old ones.
@@ -473,16 +502,17 @@ def _roster_keep_on():
 
 
 def _stored_roster(con, team_id, open_m, rosters, fresh, as_of):
-    """Identity only. Open memberships can outlive their rosters, so require
-    a recent ESPN assignment inside the same 12h limit as the roster cache."""
-    earliest = (parse_utc(as_of) - timedelta(hours=12)).strftime("%Y-%m-%dT%H:%M:%SZ")
-    for pid, m in open_m.items():
-        if m.team_id != team_id or pid in fresh or m.valid_from > as_of:
+    """Require a recent complete response and a matching canonical membership."""
+    from . import roster_proof
+    at, ids = roster_proof.read(team_id, as_of)
+    for pid in ids:
+        m = open_m.get(pid)
+        if not m or m.team_id != team_id or pid in fresh or m.valid_from > at:
             continue
-        if not all(t and earliest <= t <= as_of for t in (m.observed_at, m.known_at)):
+        if not all(t and t <= at for t in (m.observed_at, m.known_at)):
             continue
-        p = store.latest(con, "player", "canonical", pid, as_of=as_of)
-        if p is not None and p.observed_at and p.observed_at <= as_of and getattr(p, "name", None):
+        p = store.latest(con, "player", "canonical", pid, as_of=at)
+        if p is not None and p.observed_at and p.observed_at <= at and getattr(p, "name", None):
             rosters.add(team_id, pid, p.name)
 
 
