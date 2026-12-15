@@ -69,7 +69,9 @@ def test_1_50_bo3_shadow_grade_never_stored_as_a_member_row(site):
     b = server.BOARD["ud-bo3"]
     assert b["state"] == "SHADOW" and not b.get("side") and b["shadow_grade"]["side"] == "Less"
     # #50: the hidden grade's own model / match travel with it (not an "older model" row, started-match drop applies)
-    assert b["graded_model"] == picklog.MODEL_VERSION and b["match_start"] == fut and b["nick"] == "s0und"
+    assert b["graded_model"] == picklog.MODEL_VERSION and b["match_start"] == fut
+    # #50 follow-up: no player identity on a shadow row (other_anchor / ud_id_map skip rows without it)
+    assert "player_id" not in b and "nick" not in b
 
 
 def test_1_hltv_route_row_is_stored_unchanged(site):

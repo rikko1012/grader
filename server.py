@@ -4012,9 +4012,10 @@ def board_gradable(feeds, now_ts=None):
 
 def _shadow_row(r, g, v, row):
     """audit-1215 #1 / #50: the stored row of a sr-bo3-2 shadow grade (grade_display.shadow_board_row: no side, chance,
-    letter or stake) plus the model version / match / player of the grade it hides (regrade order, started-match drop)."""
+    letter or stake) plus the model version / match of the grade it hides (regrade order, started-match drop). No
+    player_id / nick: those make other_anchor / ud_id_map read a hidden shadow row (they skip rows without them)."""
     out = grade_display.shadow_board_row(r, g, v, time.time(), row.get("graded_at"))
-    out.update({k: row.get(k) for k in ("graded_model", "match_start", "nick", "player_id")})
+    out.update({k: row.get(k) for k in ("graded_model", "match_start")})
     return out
 
 
