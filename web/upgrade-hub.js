@@ -930,11 +930,11 @@ export function mount(C) {
     const pair=pairedForm(r);
     if(!pair)return '';
     const rows=pair.components.map(p=>'<li><div><b>'+esc(p.name)+'</b><small>'+esc(p.team)+' · '+esc(p.n)+' games through '+esc(p.through)+'</small></div><strong>'+esc(p.mean.toFixed(2))+'</strong></li>').join('');
-    return '<section class="h-pair-form v3p-c2" aria-label="Two-player form"><h4>Two-player form</h4><p>'+esc(r.market.stat_label)+' · Full game</p><ul>'+rows+'</ul>'+
+    return '<section class="h-pair-form" aria-label="Two-player form"><h4>Two-player form</h4><p>'+esc(r.market.stat_label)+' · Full game</p><ul>'+rows+'</ul>'+
       '<div class="h-pair-total"><span>Form total</span><strong>'+esc(pair.projection.toFixed(2))+'</strong></div>'+
-      '<p>Each player’s recent games count more. These are separate histories. No combined hit rate, grade or stake.</p></section>';
+      '<p>Recent games count more for each player. The sum shows past form only. No grade or stake.</p></section>';
   }
-  if(window.ScoutV3)Object.assign(window.ScoutV3,{pairedBreakdown,pairedForm});
+  window.GraderPairForm=Object.freeze({read:pairedForm,detail:pairedBreakdown});
   function historyProjection(r) {
     const duo=pairedForm(r);
     if(duo)return '<span class="h-history-projection" title="Sum of two player form estimates. No grade.">'+esc(duo.projection.toFixed(2))+'<small>Form total</small></span>';

@@ -1015,7 +1015,7 @@
   }
   function factsHtml(r, doc, st) {
     var side = st && st.side ? st.side.toLowerCase() : '', proj = r.scout && r.scout.projection, line = r.offer.line;
-    var pair = V.pairedForm && V.pairedForm(r);
+    var pair = window.GraderPairForm && window.GraderPairForm.read(r);
     var form = !num(proj) && !(r.scout || {}).chance_withheld && (pair || r.point_estimate);
     if (form) proj = form.projection;
     if (!num(proj) && !num(line)) return '';
@@ -1443,8 +1443,8 @@
     var all = series(doc), line = lineNum(r.offer.line), side = sideOf(r, st), stat = L3 ? stat3(r) : r.market.stat_label || '', per = L3 ? per3(r) : r.market.period_label || '';
     var sub = '<p class="v3p-c2__ctx">' + esc([stat, per].filter(Boolean).join(', ')) + '</p>';
     if (!all.length) {
-      var paired = V.pairedBreakdown && V.pairedBreakdown(doc.record);
-      if (paired) return paired;
+      var paired = window.GraderPairForm && window.GraderPairForm.detail(doc.record);
+      if (paired) return '<div class="v3p-c2">' + paired + '</div>';
       var related = componentGames(r, doc);
       if (related) return related;
       var why = doc.history && typeof doc.history.unavailable === 'string' ? doc.history.unavailable : 'No completed ' + unitOf(r, 2) + ' of ' + (stat || 'this stat') + (per ? ', ' + per : '') + ' on file.';
