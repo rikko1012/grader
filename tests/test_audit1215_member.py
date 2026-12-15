@@ -146,3 +146,37 @@ def test_plain_load_test_track_writes_scratch_rows_only(env, tmp_path):
     assert _receipt_scratch(tmp_path) == ((4, 0, 1), (2, 0, 1))
     import public_record
     assert "scratch = 0" in public_record.SLIPS_SQL
+
+
+# ------------------------------------------------------------------------------------------------ #69 search pool spans too few matches
+def _narrow_board():
+    from tests.test_slip_quality import rec
+    recs = [rec(f"{ev}p{i}", ev, 0.72, team=f"T{ev}{i % 2}") for ev in ("A", "B", "C") for i in range(21)]
+    return recs + [rec(f"Dp{i}", "D", 0.60, team=f"TD{i % 2}") for i in range(6)]
+
+
+def test_pool_cap_alone_never_makes_a_slip_impossible_behind_the_flag(monkeypatch):
+    """#69: the best POOL_CAP legs come from 3 matches and a 4-pick slip needs 4. Flag off: today's output byte for byte (no slip,
+    'No valid 4-pick slip'). SCOUT_AUDIT1215_POOLMATCH=1: the left-out match's best legs join the pool and the slip is built."""
+    import json
+    from tests.test_slip_quality import build
+    monkeypatch.delenv("SCOUT_AUDIT1215_POOLMATCH", raising=False)
+    off = build(_narrow_board(), size=4, count=1)
+    assert off["slips"] == [] and off["shortage"].startswith("No valid 4-pick slip")
+    monkeypatch.setenv("SCOUT_AUDIT1215_POOLMATCH", "0")
+    assert json.dumps(build(_narrow_board(), size=4, count=1), sort_keys=True, default=str) == json.dumps(off, sort_keys=True, default=str)
+    monkeypatch.setenv("SCOUT_AUDIT1215_POOLMATCH", "1")
+    on = build(_narrow_board(), size=4, count=1)
+    assert len(on["slips"]) == 1 and {l["event"] for l in on["slips"][0]["legs"]} == {"A", "B", "C", "D"}
+
+
+def test_pool_flag_leaves_a_pool_that_already_spans_enough_matches_unchanged(monkeypatch):
+    import slip_quality as sq
+    from tests.test_slip_quality import NOW, rec
+    recs = [rec(f"{ev}p{i}", ev, 0.6 + i / 100, team=f"T{ev}{i % 2}") for ev in "ABCDEF" for i in range(12)]
+    legs, _ = sq.pool(recs, now=NOW)
+    monkeypatch.delenv("SCOUT_AUDIT1215_POOLMATCH", raising=False)
+    off = [l["key"] for _, l in sq._search_pool(legs, "single", lambda l: 0, 4)]
+    monkeypatch.setenv("SCOUT_AUDIT1215_POOLMATCH", "1")
+    assert [l["key"] for _, l in sq._search_pool(legs, "single", lambda l: 0, 4)] == off
+    assert len(off) == sq.POOL_CAP
