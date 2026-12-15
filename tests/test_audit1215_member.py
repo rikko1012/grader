@@ -180,3 +180,30 @@ def test_pool_flag_leaves_a_pool_that_already_spans_enough_matches_unchanged(mon
     monkeypatch.setenv("SCOUT_AUDIT1215_POOLMATCH", "1")
     assert [l["key"] for _, l in sq._search_pool(legs, "single", lambda l: 0, 4)] == off
     assert len(off) == sq.POOL_CAP
+
+
+# ------------------------------------------------------------------------------------------------ #33 autobuild_log failed append
+def test_a_failed_append_does_not_mark_the_slip_written(monkeypatch, tmp_path):
+    """#33: the append raised (disk full / I/O error), so the slip was not written; the same slip built again after the disk
+    recovers is written then, once."""
+    import builtins
+    import autobuild_log as al
+    monkeypatch.setattr(al, "_SEEN", __import__("collections").OrderedDict())
+    monkeypatch.setattr(al, "_SEEDED", set())
+    monkeypatch.delenv("AUTOBUILD_LOG", raising=False)
+    path = tmp_path / al.NAME
+    slips = [{"platform": "prizepicks", "entry_type": "power", "all_hit": 0.3,
+              "legs": [{"key": "k1", "sport": "cs2", "book": "prizepicks", "row_id": "1", "side": "over"},
+                       {"key": "k2", "sport": "cs2", "book": "prizepicks", "row_id": "2", "side": "under"}]}]
+    real_open = builtins.open
+
+    def broken(p, mode="r", *a, **k):
+        if str(p) == str(path) and "a" in mode:
+            raise OSError(28, "No space left on device")
+        return real_open(p, mode, *a, **k)
+    monkeypatch.setattr(builtins, "open", broken)
+    assert al.record(path, "t0", {}, slips) == 0
+    monkeypatch.setattr(builtins, "open", real_open)
+    assert al.record(path, "t1", {}, slips) == 1
+    assert al.record(path, "t2", {}, slips) == 0                                       # written once
+    assert len(path.read_text(encoding="utf-8").splitlines()) == 1

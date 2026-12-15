@@ -98,7 +98,7 @@ def record(path, at, options, slips, slug_of=None, source="generate", settle_of=
     (or None). -> how many lines were written."""
     if not enabled() or not slips:
         return 0
-    lines = []
+    lines, sigs = [], []
     with _LOCK:
         _seed(path)
         for s in slips:
@@ -108,6 +108,7 @@ def record(path, at, options, slips, slug_of=None, source="generate", settle_of=
                 _SEEN.move_to_end(sig)
                 continue
             _SEEN[sig] = 1
+            sigs.append(sig)
             if len(_SEEN) > SEEN_MAX:
                 _SEEN.popitem(last=False)
             rec = {"v": VERSION, "at": at, "source": source, "platform": s.get("platform"), "entry_type": s.get("entry_type"), "n": len(legs),
@@ -127,5 +128,7 @@ def record(path, at, options, slips, slug_of=None, source="generate", settle_of=
             with open(path, "a", encoding="utf-8") as f:
                 f.write("\n".join(lines) + "\n")
         except OSError:
+            for sig in sigs:                    # audit-1215 #33: not written, so not seen - the next build of these slips writes them
+                _SEEN.pop(sig, None)
             return 0
     return len(lines)
