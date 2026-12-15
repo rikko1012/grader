@@ -14,7 +14,7 @@ import sqlite3
 import time
 import zlib
 
-from . import opportunity as op, single_offer, period_receipts, published_offer
+from . import opportunity as op, single_offer, period_receipts, published_offer, cfb_receipts
 
 LIMIT = 48
 NATIVE = {"nba": "nmr1", "nfl": "rvs2"}
@@ -168,6 +168,7 @@ def response(folder, sport, query):
             basis != "production" and not (basis == "history" and sport in RESEARCH)
             and not (basis == "single" and sport in singles.SPORTS)
             and not (basis == "period" and sport in period_receipts.SPORTS)
+            and not (basis == cfb_receipts.BASIS and sport == "cfb")
             and not (basis in published_offer.STORES and sport in published_offer.SPORTS)
             and not (basis == "line" and sport == "nfl")):
         return 400, {"error": "invalid_workload_source"}
@@ -188,6 +189,9 @@ def response(folder, sport, query):
     if basis == "period":
         file = Path(folder) / period_receipts.STORE / op.FILE
         data["period_protocol"] = period_receipts.PROTOCOL
+    if basis == cfb_receipts.BASIS:
+        file = Path(folder) / cfb_receipts.STORE / op.FILE
+        data["receiving_protocol"] = cfb_receipts.PROTOCOL
     if not file.is_file():
         if bounds:
             return 409, {"error": "snapshot_changed"}
@@ -202,6 +206,8 @@ def response(folder, sport, query):
                 rows, resume = _native_rows(con, sport, bounds, basis)
             else:
                 rows, resume = _offer_rows(con, sport, bounds)
+                if basis == cfb_receipts.BASIS and any(not cfb_receipts.valid(r["row"]) for r in rows):
+                    raise ValueError("mismatched receiving receipt")
     except sqlite3.OperationalError:
         return 503, {"error": "workload_store_busy_or_unavailable"}
     except (KeyError, TypeError, ValueError, sqlite3.DatabaseError, OverflowError, zlib.error):
@@ -225,7 +231,7 @@ def sports(req, base):
         folder = Path(base) / "model"
     elif sport in op.SPORTS - {"dota", "lol", "cs2"}:
         folder = Path(base) / "new_sports"
-        if q.get("basis") in ("history", "period") and sport in RESEARCH:
+        if q.get("basis") in ("history", "period", cfb_receipts.BASIS) and sport in RESEARCH:
             folder = folder / sport
     else:
         return 400, {"error": "unknown_sport"}

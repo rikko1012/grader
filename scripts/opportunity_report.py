@@ -12,7 +12,7 @@ import math
 from pathlib import Path
 import time
 
-from forecast_feedback import opportunity as op, period_receipts
+from forecast_feedback import opportunity as op, period_receipts, cfb_receipts
 from forecast_feedback.workload_evidence import NATIVE, study
 from gradecore.projection_study import interval
 from gradecore.release import forward_readiness
@@ -37,6 +37,9 @@ def _verify(page_set, now):
     period = basis == "period"
     if period:
         _check(sport in period_receipts.SPORTS, "unsupported period sport")
+    receiving = basis == cfb_receipts.BASIS
+    if receiving:
+        _check(sport == "cfb", "unsupported receiving sport")
     if single:
         from forecast_feedback import esports_single, single_offer
         if sport in esports_single.SPORTS:
@@ -51,6 +54,10 @@ def _verify(page_set, now):
             _check("published_protocol" not in page, "unexpected published source")
         if period:
             _check(page.get("period_protocol") == period_receipts.PROTOCOL, "wrong period protocol")
+        if receiving:
+            _check(page.get("receiving_protocol") == cfb_receipts.PROTOCOL, "wrong receiving protocol")
+        else:
+            _check("receiving_protocol" not in page, "unexpected receiving source")
         if single:
             _check(page.get("single_protocol") == single_offer.PROTOCOL, "wrong supplement")
         _check((page["sport"], page["basis"], page["protocol"]) == (sport, basis, protocol),
@@ -80,7 +87,11 @@ def _verify(page_set, now):
                 _check(pub.valid(row, basis), "wrong published receipt")
             else:
                 _check("published_protocol" not in row, "unexpected published receipt")
-            if period:
+            if not receiving:
+                _check("receiving_protocol" not in row, "unexpected receiving receipt")
+            if receiving:
+                _check(cfb_receipts.valid(row), "wrong receiving receipt")
+            elif period:
                 _check(period_receipts.valid(row), "wrong period receipt")
             else:
                 _check("period_protocol" not in row, "unexpected period supplement")
@@ -98,7 +109,8 @@ def _verify(page_set, now):
                        for k in op.IDENTITY + ("candidate_version",) + (() if line_only else ("version",))),
                    "missing offer identity")
             if not line_only:
-                _check((basis in ("history", "period")) == str(row["version"]).startswith("research:"), "wrong control")
+                _check((basis in ("history", "period", cfb_receipts.BASIS)) ==
+                       str(row["version"]).startswith("research:"), "wrong control")
             _check((line_only or op.number(row["baseline"])) and op.number(row["line"]) and
                    ((op.number(row["candidate"]) and not row.get("missing")) or
                     (row["candidate"] is None and row.get("missing"))), "invalid forecast")
@@ -167,7 +179,7 @@ def _raw_scores(played):
 
 
 def summarize(group, entries, basis):
-    period = basis == "period"
+    period = basis in ("period", cfb_receipts.BASIS)
     single = basis in ("single", "published_side") or (period and group[-1] in ("over", "under"))
     played = [(r, v["actual"]) for r, v in entries if v and v["status"] == "played"
               and (not (single or period or basis=="published") or v["verified"])]
@@ -323,7 +335,7 @@ def evaluate(pages, *, now=None):
     groups = defaultdict(list)
     line_only = pages[0]["basis"] == "line"
     single = pages[0]["basis"] in ("single", "published_side")
-    period = pages[0]["basis"] == "period"
+    period = pages[0]["basis"] in ("period", cfb_receipts.BASIS)
     fields = tuple(k for k in op.GROUP if not line_only or k!="version")
     excluded, seen, facts = Counter(), set(), {}
     waiting = defaultdict(Counter)

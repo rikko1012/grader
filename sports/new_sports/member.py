@@ -1223,6 +1223,16 @@ def main(argv=None):
                     print(json.dumps({"pair_forms":league,"result":observed}, sort_keys=True))
                 except Exception as exc:
                     print(json.dumps({"pair_forms":league,"error":type(exc).__name__}))
+            # A private CFB comparison may use the remaining worker time.
+            # It runs after every existing capture and never changes a board.
+            if 68 - (time.monotonic() - started) >= 1.6:
+                try:
+                    from . import cfb_receiving_trial
+                    output = cfb_receiving_trial.run(a.root or _default_root())
+                    if output:
+                        print(json.dumps({"cfb_receiving": output}, sort_keys=True))
+                except Exception as exc:
+                    print(json.dumps({"cfb_receiving": type(exc).__name__}))
     print(json.dumps(report, sort_keys=True))
     return exit_code(report)
 
