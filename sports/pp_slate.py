@@ -77,9 +77,9 @@ def save_stream(path, blocks, at, wanted=None):
     wanted = leagues() if wanted is None else wanted
     parts = {str(i):_Part() for i in wanted}
     seen, ids, refs, got = set(),set(),defaultdict(set),set()
-    # JSON:API can put teams before their game. Keep only the three fields
-    # consumed by _pp_team_names. A team reference is optional, never a
-    # reason to reject a whole league or to borrow another game's identity.
+    # Team resources can precede the game. Keep the display fields and the bounded
+    # provider ID required by college_fixture, even for opponents without lines.
+    # Missing or conflicting links must never invalidate an entire league.
     team_names, by_team = {}, defaultdict(set)
     meta = None
     sent = 0
@@ -128,7 +128,7 @@ def save_stream(path, blocks, at, wanted=None):
                 if ref in team_names:
                     team_names[ref] = None
                 elif len(team_names) < 5000 and isinstance(fields, dict):
-                    team_names[ref] = {k: fields[k] for k in ("abbreviation", "name", "market")
+                    team_names[ref] = {k: fields[k] for k in ("abbreviation", "name", "market", "ppid")
                                        if isinstance(fields.get(k), str) and len(fields[k]) <= 200}
             if ref not in refs:
                 continue
@@ -148,10 +148,15 @@ def save_stream(path, blocks, at, wanted=None):
             or (meta.get("total_count") is not None and meta["total_count"]!=sent)
             or not ids or refs.keys()!=got):
         raise ValueError("incomplete response")
+    from .new_sports.offers import PP_LEAGUES
+    college_parts = {str(PP_LEAGUES[s]) for s in ("cbb", "cfb")}
     for ref, targets in by_team.items():
         if team_names.get(ref):
             for idx in targets:
-                parts[idx].add("included", {"type": "team", "id": ref[1], "attributes": team_names[ref]})
+                attributes = team_names[ref]
+                if idx not in college_parts and "ppid" in attributes:
+                    attributes = {k: v for k, v in attributes.items() if k != "ppid"}
+                parts[idx].add("included", {"type": "team", "id": ref[1], "attributes": attributes})
     header = _publish(path,parts,at,sent)
     listed.save(observer,Path(path).parent,at)
     return header

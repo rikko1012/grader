@@ -228,3 +228,68 @@ def test_linked_team_cannot_override_conflicting_player_labels():
     assert "opponent_name" not in read(body)
     body["data"].pop()
     assert read(body)["opponent_name"] == "Stony Brook Seawolves"
+
+
+@pytest.mark.parametrize("sport", ["cbb", "cfb"])
+@pytest.mark.parametrize("teams_first", [False, True])
+def test_shared_feed_and_direct_capture_agree(tmp_path, monkeypatch, sport, teams_first):
+    from datetime import datetime
+    import json
+
+    from sports import pp_slate
+    from sports.new_sports import quotes
+
+    monkeypatch.setattr(pp_slate, "enabled", lambda: True)
+    monkeypatch.setattr(quotes, "sched_on", lambda: True)
+    monkeypatch.setattr(quotes, "record_quote_history", lambda *a, **k: {"state": "ok"})
+    monkeypatch.delenv("SPORTS_PP_COLLEGE_GAME_TEAMS", raising=False)
+    ts = datetime.fromisoformat(AT).timestamp()
+    payload = fixture(sport)
+    payload["included"].append({"type": "league", "id": str(offers.PP_LEAGUES[sport]), "attributes": {}})
+    payload["meta"] = {"current_page": 1, "total_pages": 1, "total_count": 1}
+    payload["included"].sort(key=lambda r: (r["type"] == "team") != teams_first)
+    for record in payload["included"]:
+        if record["type"] == "team":
+            record["attributes"]["not_for_cache"] = "do not persist"
+
+    def shared_download(path):
+        raw = json.dumps(payload).encode()
+        return pp_slate.save_stream(path, (raw[i : i + 67] for i in range(0, len(raw), 67)), ts)
+
+    run = quotes.combined(tmp_path, clock=lambda: ts + 10, reader=shared_download)
+    assert run["status"] == "captured"
+    board = json.loads((tmp_path / sport / "offers.json").read_text())
+    (item,) = board["offers"]
+    assert item.get("opponent_name") == "Stony Brook Seawolves"
+    assert item == read(payload, sport)
+    with pp_slate.Current(tmp_path / pp_slate.FILE, now=ts + 15) as snap:
+        assert "not_for_cache" not in json.dumps(snap.league(offers.PP_LEAGUES[sport]))
+        assert snap.league(offers.PP_LEAGUES["nhl"])["included"] == []
+
+
+@pytest.mark.parametrize("problem", ["missing", "wrong_sport", "duplicate", "too_long"])
+def test_shared_capture_refuses_ambiguous_college_team(tmp_path, problem):
+    from datetime import datetime
+    import json
+
+    from sports import pp_slate
+
+    ts = datetime.fromisoformat(AT).timestamp()
+    body = fixture()
+    lid = offers.PP_LEAGUES["cbb"]
+    body["included"].append({"type": "league", "id": str(lid), "attributes": {}})
+    body["meta"] = {"current_page": 1, "total_pages": 1, "total_count": 1}
+    team = body["included"][2]
+    if problem == "duplicate":
+        body["included"].append(deepcopy(team))
+    elif problem == "missing":
+        del team["attributes"]["ppid"]
+    elif problem == "wrong_sport":
+        team["attributes"]["ppid"] = "NCAAFB_team_away"
+    else:
+        team["attributes"]["ppid"] = "NCAAMB_team_" + "a" * 201
+
+    path = tmp_path / pp_slate.FILE
+    pp_slate.save_stream(path, [json.dumps(body).encode()], ts, wanted={lid})
+    with pp_slate.Current(path, now=ts + 1) as snap:
+        assert "opponent_name" not in read(snap.league(lid))
