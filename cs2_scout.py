@@ -187,6 +187,21 @@ def hltv_rating(s, kast):
     return round(fit + t * (approx - fit), 3)
 
 
+def _map_check():
+    return os.environ.get("CS2_HLTV_MAP_PARTIAL_1215", "0").strip() == "1"
+
+
+def _complete_board(game, board=()):
+    # The match header and the scoreboard may be refreshed at different times.
+    return not _map_check() or not (game.get("partial") or any(r.get("partial") for r in board))
+
+
+def _covers(maps, need):
+    # A complete map 2 can inform rates, but cannot stand in for a missing map 1.
+    return len(maps) >= need and (not _map_check() or all(
+        m.get("number") == n and not m.get("partial") for n, m in enumerate(maps[:need], 1)))
+
+
 def window_games(b, matches, days, cap=None):
     """Finished maps in the window with their scoreboards, newest first (MAX_WINDOW_MAPS max).
     One scoreboard covers all 10 players, so teammates come for free."""
@@ -196,18 +211,20 @@ def window_games(b, matches, days, cap=None):
     for mt in matches:
         if mt.get("status") != "finished" or (mt.get("start_date") or "")[:10] < since:
             continue
-        ids += [g["id"] for g in mt.get("games") or [] if g.get("state") == "done"]
+        ids += [g["id"] for g in mt.get("games") or [] if g.get("state") == "done" and _complete_board(g)]
     b.game_players_many(ids[:cap])          # parallel download of anything not saved yet
     out = []
     for mt in matches:
         if mt.get("status") != "finished" or (mt.get("start_date") or "")[:10] < since:
             continue
         for g in sorted(mt.get("games") or [], key=lambda g: g.get("number") or 0):
-            if g.get("state") != "done":
+            if g.get("state") != "done" or not _complete_board(g):
                 continue
             if len(out) >= cap:
                 return out
-            out.append((g, b.game_players(g["id"])))
+            board = b.game_players(g["id"])
+            if _complete_board(g, board):
+                out.append((g, board))
     return out
 
 
@@ -215,6 +232,8 @@ def player_rows(games, pid):
     """One row per map this player played in the given games."""
     rows = []
     for g, ps in games:
+        if not _complete_board(g, ps):
+            continue
         if 0 < (g.get("winner_clan_score") or 0) + (g.get("loser_clan_score") or 0) < 13:
             continue          # a forfeit / technical win, not a played map (as map_rows; 2026-10-13 audit: window stats kept it)
         me = next((r for r in ps if (r.get("steam_profile") or {}).get("player_id") == pid), None)
@@ -314,13 +333,15 @@ def map_rows(b, player_id, matches, want_games):
         if mt.get("status") != "finished":
             continue
         for g in sorted(mt.get("games") or [], key=lambda g: g.get("number") or 0):
-            if g.get("state") == "done" and want_games(mt, g):
+            if g.get("state") == "done" and _complete_board(g) and want_games(mt, g):
                 chosen.append((mt, g))
     b.game_players_many([g["id"] for _, g in chosen])
     rows = []
     for mt, g in chosen:
         teams = {mt.get("team1_id"): mt.get("team1") or {}, mt.get("team2_id"): mt.get("team2") or {}}
         ps = b.game_players(g["id"])
+        if not _complete_board(g, ps):
+            continue
         me = next((r for r in ps if (r.get("steam_profile") or {}).get("player_id") == player_id), None)
         if not me:
             continue
@@ -356,11 +377,12 @@ def recent_form(rows, window_kpr, line=None, stat="kills", need=2):
     series = {}
     for r in rows:
         series.setdefault(r["match_id"], []).append(r)
-    out_series = []
+    out_series, covered = [], set()
     for mid, maps in series.items():
         maps.sort(key=lambda m: m["number"] or 9)
-        if len(maps) < need:
+        if not _covers(maps, need):
             continue  # BO1s and forfeits have no Map 2
+        covered.add(mid)
         m12 = maps[:need]
         if any(m[stat] is None for m in m12):
             continue  # HLTV series whose headshots the scraper hasn't read yet
@@ -370,7 +392,7 @@ def recent_form(rows, window_kpr, line=None, stat="kills", need=2):
                            "total": sum(m[stat] for m in m12), "rounds": sum(m["rounds"] for m in m12),
                            "result": ({2: "W", 1: "split", 0: "L"} if need == 2 else {1: "W", 0: "L"})[sum(m["won"] for m in m12)]})
     out_series.sort(key=lambda s: s["date"], reverse=True)
-    kr = [r for r in rows if r["rounds"] and r["kills"] is not None and len(series[r["match_id"]]) >= need]
+    kr = [r for r in rows if r["rounds"] and r["kills"] is not None and r["match_id"] in covered]
     if not kr or not window_kpr:
         return {"matches": len(out_series), "series": out_series}
     kpr = sum(r["kills"] for r in kr) / sum(r["rounds"] for r in kr)
@@ -1083,7 +1105,7 @@ def h2h(rows, opponent, line=None, stat="kills", opp_roster=None):
     series, skipped = [], 0
     for mid, maps in groups.items():
         maps.sort(key=lambda m: m["number"])  # map order within the series
-        if len(maps) < 2:
+        if not _covers(maps, 2):
             skipped += 1
             continue
         m12 = maps[:2]
@@ -1140,9 +1162,11 @@ def opponent_defense(b, opp_id, maps=15):
     kills = rounds = won = n = 0
     for m in b.team_recent(opp_id).get("results") or []:
         for g in sorted(m.get("games") or [], key=lambda g: g.get("number") or 0):
-            if n >= maps or g.get("state") != "done" or (g.get("number") or 9) > 2:
+            if n >= maps or g.get("state") != "done" or (g.get("number") or 9) > 2 or not _complete_board(g):
                 continue
             ps = b.game_players(g["id"])
+            if not _complete_board(g, ps):
+                continue
             them = [r for r in ps if (r.get("team_clan") or {}).get("team_id") != opp_id]
             if len(them) < 5:
                 continue
@@ -1385,9 +1409,12 @@ def bo3_perf_rows(pb, rule=BO3_ENV_RULE):
     me = pb.get("_match_env") or {}
     env = (lambda r: hist_env(r.get("env"), me.get(r.get("match_id")))) if rule == BO3_ENV_RULE else \
         (lambda r: (r.get("env") or me.get(r.get("match_id"))) == "lan")
+    # No usable N0 map can route a grade through the full-history card. Do
+    # not restore a known partial from a different read of that same fixture.
+    rows, _ = _series_inputs(pb, pb.get("recent_maps") or [], [], perf=True)
     return [(date.fromisoformat(r["date"]).toordinal(), r["kills"], r["rounds"], r.get("headshots"), env(r),
              not (r.get("headshots") == 0 and (r["kills"] or 0) >= 12))
-            for r in pb.get("recent_maps") or [] if r.get("kills") is not None and r.get("rounds") and r.get("date")]
+            for r in rows if r.get("kills") is not None and r.get("rounds") and r.get("date")]
 
 
 CM2_LIVE_VERSION = "perf-cm2"     # owner 2026-10-20: kills Maps 1-2 projected by cm-2 (cm2.py); rollback: CM2_LIVE=0
@@ -2453,6 +2480,9 @@ def _before_match(rows, start, now=None):
     if st is None:
         return rows
     st = st if st.tzinfo else st.replace(tzinfo=timezone.utc)
+    check = os.environ.get("CS2_HLTV_DATE_CUTOFF_1215", "0").strip() == "1"
+    if check:
+        st = st.astimezone(timezone.utc)
     day, now = st.date().isoformat(), now or datetime.now(timezone.utc)
     by = {}
     for r in rows:
@@ -2460,7 +2490,10 @@ def _before_match(rows, start, now=None):
     keep = set()
     for mid, maps in by.items():
         d = min((m.get("date") or "")[:10] for m in maps)
-        s = next((_iso(m["start"]) for m in maps if m.get("start")), None)
+        # HLTVSource uses YYYY-MM-DD. fromisoformat would invent a midnight
+        # start, letting a same-day grade see its own maps after lock.
+        s = next((_iso(m["start"]) for m in maps if m.get("start")
+                  and (not check or len(str(m["start"]).strip()) > 10)), None)
         if s is not None and s.tzinfo is None:
             s = s.replace(tzinfo=timezone.utc)
         if d < day or (d == day and (s < st if s is not None else now < st)):
@@ -2600,13 +2633,37 @@ def _twins(hl_by, rows_by, quarantine=None):
     return out
 
 
+def _series_inputs(pb, rows, hl, *, perf=False):
+    """A known partial map cannot re-enter from the other cached read of the same HLTV fixture."""
+    if not (_map_check() or (perf and os.environ.get("CS2_HLTV_PERF_PARTIAL_1215", "0").strip() == "1")):
+        return rows, hl
+
+    def key(r):
+        slug = r.get("match")
+        mid = slug if str(slug).startswith("hltv-") else r["match_id"]
+        return mid, r.get("number")
+
+    bad = {key(r) for group in (rows, hl) for r in group if r.get("partial")}
+    for match in pb.get("_matches") or []:
+        if str(match.get("slug")).startswith("hltv-"):
+            bad.update((match["slug"], g.get("number")) for g in match.get("games") or [] if g.get("partial"))
+    if not bad:
+        return rows, hl
+    rows = [r for r in rows if key(r) not in bad]
+    # A remaining map 1 can still inform a Map 1 line. It cannot be paired
+    # by the two-map matcher below, so count its exact HLTV identity once.
+    affected = {mid for mid, _ in bad}
+    present = {key(r) for r in rows if key(r)[0] in affected}
+    return rows, [r for r in hl if key(r) not in bad and key(r) not in present]
+
+
 def _hltv_h2h(pb, rows, opponent):
     """Head-to-head / regional rows with HLTV's numbers wherever HLTV has the series (the last-10 does the same - one
     series, one total on the card), plus meetings with tonight's opponent only HLTV has (exact name variants, last
     H2H_DAYS). BO3.gg's lineup / regional fields stay (the same-roster test reads them). 2026-10-11 audit."""
     q = {}
+    rows, hl = _series_inputs(pb, rows, _hltv_series(pb, 365))
     rows = _clean_repeats(rows, q)
-    hl = _hltv_series(pb, 365)
     if not hl:
         if q:
             pb.setdefault("quarantined_series", {}).update(q)
@@ -2661,6 +2718,7 @@ def _form_rows(pb, stat="kills", keep_n=RECENT_MATCHES, back_days=None):
         # BO3.gg's last 10 matches include BO1s and other-setting series: reach back into his older BO3.gg matches
         # (already loaded for H2H) for the same window as HLTV (2026-10-11 audit: xureba showed 7 of 10)
         rows = _older_bo3(pb, rows, back_days)
+    rows, hl = _series_inputs(pb, rows, hl)
     q = {}
     rows = _clean_repeats(rows, q)                       # repeated-map records out (2026-10-14 audit)
     if not hl:
@@ -2938,7 +2996,7 @@ def _usable_series(rows, stat, need):
     ok = set()
     for mid, maps in by.items():
         maps = sorted(maps, key=lambda m: m["number"] or 9)
-        if len(maps) >= need and all(m.get(stat) is not None for m in maps[:need]):
+        if _covers(maps, need) and all(m.get(stat) is not None for m in maps[:need]):
             ok.add(mid)
     return [r for r in rows if r["match_id"] in ok]
 

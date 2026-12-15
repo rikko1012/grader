@@ -15,7 +15,8 @@ import perf
 import perf_n0_2400942 as incident
 
 TTL = 15 * 60
-ROW_POLICY = "verified-history-1"
+_CHECK_ROUNDS = os.environ.get("CS2_HLTV_PERF_PARTIAL_1215", "0").strip() == "1"
+ROW_POLICY = "verified-history-rounds-2" if _CHECK_ROUNDS else "verified-history-1"
 _LOCK = threading.Lock()
 _CACHE = {}
 
@@ -282,6 +283,8 @@ def input_revision():
         rev += f";carried={len(v.get('carried_pre') or ()) + len(v.get('carried_in') or ())}"
     if v.get("incident"):
         rev += f";incident={v['incident']}"
+    if _CHECK_ROUNDS:
+        rev += f";row_policy={ROW_POLICY}"  # separate the map filter from N0 membership and stored answers
     if _IN["stale_since"]:
         rev += ";STALE evaluated " + time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(_IN["loaded_at"] or 0))
     return rev
@@ -303,6 +306,15 @@ def input_status():
             "applies_to": "performance-model queries only (player maps, opponent maps, rr-1 team rounds)",
             "full_tables": "last-10 / H2H records, stake checks, settlement, display"}
 
+def _round_history(score):
+    # Same positive-short-history test as hltv._series_rows. A missing page
+    # (no map_rounds rows) alone is not evidence that a board was captured early.
+    if not _CHECK_ROUNDS:
+        return ""
+    return ("  AND (SELECT count(*) FROM map_rounds rr WHERE rr.mapstatsid = mm.mapstatsid)\n"
+            f"      NOT BETWEEN 1 AND {score} - 1\n")
+
+
 _PLAYER_SQL = """
 WITH pm AS (SELECT matchid, mapid, count(*) AS n FROM player_stats
             WHERE sideid = 0 AND matchid IN (SELECT matchid FROM player_stats WHERE playerid = ANY(%(ids)s))
@@ -317,7 +329,7 @@ LEFT JOIN map_headshots h ON h.mapstatsid = mm.mapstatsid AND h.playerid = ps.pl
 JOIN pm ON pm.matchid = ps.matchid AND pm.mapid = ps.mapid
 WHERE ps.playerid = ANY(%(ids)s) AND ps.sideid = 0 AND mo.date >= %(since)s
   AND ps.k IS NOT NULL AND own.score IS NOT NULL AND opp.score IS NOT NULL
-"""
+""" + _round_history("own.score + opp.score")
 # 2026-10-21 audit: a map with his kills or a round score missing (NULL) crashed perf.project (TypeError -> the old pipeline
 # for every line of the player); such a map is left out, as _OPP_SQL leaves out a map without all five kills
 _OPP_SQL = """
@@ -328,7 +340,7 @@ JOIN match_overview mo ON mo.matchid = t.matchid
 JOIN match_maps mm ON mm.matchid = t.matchid AND mm.mapid = t.mapid
 JOIN player_stats ps ON ps.matchid = t.matchid AND ps.mapid = t.mapid AND ps.sideid = 0 AND ps.teamid = o.teamid
 WHERE t.teamid = %(tid)s AND t.sideid = 0 AND mo.date >= %(since)s
-GROUP BY mo.date, t.matchid, t.mapid
+""" + _round_history("t.score + o.score") + """GROUP BY mo.date, t.matchid, t.mapid
 HAVING count(*) = 5 AND count(DISTINCT ps.playerid) = 5 AND count(ps.k) = 5
    AND MIN(ps.k) >= 0 AND MIN(t.score) >= 0 AND MIN(o.score) >= 0 AND MAX(t.score + o.score) > 0
 """

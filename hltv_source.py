@@ -291,11 +291,22 @@ def _row(r):
                               "player": {"id": pid, "slug": player_slug(pid), "nickname": nick}}}
 
 
+# One bounded, indexed count per requested map, in the same statement as
+# the scoreboard. A separate read could see a repair after a stale board.
+_BOARD_ROUNDS_SQL = _BOARD_SQL.replace("opp.teamid\nFROM", "opp.teamid, hist.nr\nFROM").replace(
+    "WHERE mm.mapstatsid = ANY(%s)",
+    """LEFT JOIN (SELECT mapstatsid, count(*) AS nr FROM map_rounds
+           WHERE mapstatsid = ANY(%s) GROUP BY mapstatsid) hist ON hist.mapstatsid = mm.mapstatsid
+WHERE mm.mapstatsid = ANY(%s)""")
+
+
 def _boards(ids, fresh=False):
+    check = os.environ.get("CS2_HLTV_MAP_PARTIAL_1215", "0").strip() == "1"
+    policy = "board-rounds" if check else "board"
     ids = [int(i) for i in dict.fromkeys(ids) if i is not None]
     got, miss = {}, []
     for i in ids:
-        hit = None if fresh else _MEM.get(("board", i))
+        hit = None if fresh else _MEM.get((policy, i))
         if hit is not None and time.time() - hit[0] < hit[2]:
             got[i] = hit[1]
             STATS["hits"] += 1
@@ -304,14 +315,21 @@ def _boards(ids, fresh=False):
     for k in range(0, len(miss), 150):
         chunk = miss[k:k + 150]
         STATS["reads"] += 1
-        rows = _run(lambda cur: _exec(cur, _BOARD_SQL, (chunk,)))
+        sql, args = (_BOARD_ROUNDS_SQL, (chunk, chunk)) if check else (_BOARD_SQL, (chunk,))
+        rows = _run(lambda cur: _exec(cur, sql, args))
         new = {i: [] for i in chunk}
         for r in rows:
-            new[r[0]].append(_row(r))
+            row = _row(r[:-1] if check else r)
+            if check:
+                own, opp, _, nr = r[-4:]
+                if nr and nr < (own or 0) + (opp or 0):
+                    row["partial"] = True
+            new[r[0]].append(row)
         for i, b in new.items():
             b.sort(key=lambda x: (x["team_clan"]["team_id"] or 0, -(x["kills"] or 0)))
-            t = TTL["board"] if len(b) >= 10 else TTL["board_partial"]
-            _MEM.put(("board", i), (time.time(), b, t))
+            partial = len(b) < 10 or (check and any(r.get("partial") for r in b))
+            t = TTL["board_partial"] if partial else TTL["board"]
+            _MEM.put((policy, i), (time.time(), b, t))
         got.update(new)
     return got
 
@@ -467,19 +485,25 @@ class HLTVSource:
         if not k:
             return {"results": []}
         nicks = hltv.player_nicks(q)
+        dated = os.environ.get("CS2_HLTV_SEARCH_TEAM_1215", "0").strip() == "1"
+        # The LEFT JOIN also retains career rows outside HISTORY_DAYS. Never
+        # accept those NULL dates as evidence for an alias on today's team.
+        team = ("(array_agg(ps.teamid ORDER BY mo.date DESC NULLS LAST, ps.matchid DESC) "
+                "FILTER (WHERE mo.date IS NOT NULL))[1]" if dated else
+                "(array_agg(ps.teamid ORDER BY mo.date DESC, ps.matchid DESC))[1]")
 
         def read():
-            return _run(lambda cur: _exec(cur, """
+            return _run(lambda cur: _exec(cur, f"""
                 WITH c AS (SELECT playerid, name FROM players
                            WHERE lower(regexp_replace(name, '[^a-zA-Z0-9]', '', 'g')) = ANY(%(nicks)s)
                               OR lower(regexp_replace(name, '[^a-zA-Z0-9]', '', 'g')) LIKE %(like)s
                            LIMIT 300)
                 SELECT c.playerid, c.name, max(mo.date),
-                       (array_agg(ps.teamid ORDER BY mo.date DESC, ps.matchid DESC))[1]
+                       {team}
                 FROM c LEFT JOIN player_stats ps ON ps.playerid = c.playerid AND ps.sideid = 0 AND ps.mapid <> 0
                 LEFT JOIN match_overview mo ON mo.matchid = ps.matchid AND mo.date >= current_date - %(days)s::int
                 GROUP BY c.playerid, c.name""", {"nicks": nicks, "like": "%" + k + "%", "days": HISTORY_DAYS}))
-        rows = _cached(("search", k), TTL["search"], read, self._fresh())
+        rows = _cached(("search-dated" if dated else "search", k), TTL["search"], read, self._fresh())
         groups = {0: [], 1: [], 2: [], 3: []}
         for pid, name, last, tid in rows:
             n = _norm(name)

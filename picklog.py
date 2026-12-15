@@ -77,6 +77,8 @@ GRADE_ENV_SWITCHES = (("CM2_LIVE", "1"), ("CM2_HS_LIVE", "1"), ("SR_BO3_1", "1")
                       # audit 2026-11-28 switches (default off)
                       ("CM2_MAX_AGE_H", ""), ("CS2_NAMESAKE_REFUSE", "0"), ("CS2_NO_LEGACY", "0"),
                       ("CS2_CAP_UNMAPPED_TEAM", "0"),
+                      ("CS2_HLTV_PERF_PARTIAL_1215", "0"), ("CS2_HLTV_MAP_PARTIAL_1215", "0"),
+                      ("CS2_HLTV_DATE_CUTOFF_1215", "0"), ("CS2_HLTV_SEARCH_TEAM_1215", "0"),
                       ("CS2_N0_KEEP_2400942_1215", "0"),
                       ("CS2_N0_RESUME_1210", "0"))   # 2026-12-10: perf_live N0 re-fetched matches keep their first verdict
 
