@@ -336,14 +336,17 @@ def poll_sleeper(data_dir, now=None, fetch=http_get, sleep=time.sleep, clock=tim
                 st["lookup_failures"] = (st.get("lookup_failures") or 0) + 1
                 wait = (min(e.retry_after, 6 * 3600) if e.retry_after else
                         min(feed["backoff_max_s"], feed["backoff_base_s"] * 2 ** (st["lookup_failures"] - 1)))
+                if e.status == 403:   # a refusal is never worked around: the provider path's 403 floor (on_failure)
+                    wait = max(wait, feed.get("refused_backoff_s", feed["backoff_max_s"]))
                 st["lookups_until"] = now + wait
+                st["lookup_status"], st["lookup_error"] = e.status, ("player lookups refused: " + str(e))[:80]
                 break
             doc = None
         except ValueError:
             doc = None
         if isinstance(doc, dict) and doc.get("player_id"):
             st["players"].setdefault(sport, {})[sid] = {"name": player_name(doc, sport), "team": doc.get("team"), "at": now}
-            st["lookup_failures"] = 0
+            st["lookup_failures"], st["lookup_error"] = 0, None
             changed = True
         sleep(feed["player_lookup_gap_s"])
     st["lookups"] += looked
@@ -358,6 +361,9 @@ def poll_sleeper(data_dir, now=None, fetch=http_get, sleep=time.sleep, clock=tim
         st["players"][sport] = {k: v for k, v in st["players"][sport].items() if now - (v.get("at") or 0) <= keep_s}
     st.update(offers=offers, skipped=skipped, parsed_at=now)
     on_success(st, feed, now)
+    # the admin status names a lookup refusal while its hold lasts; the lines read stays a success (no failure, backoff or stale)
+    if st.get("lookup_error") and now < (st.get("lookups_until") or 0.0):
+        st.update(last_status=st["lookup_status"], last_error=st["lookup_error"])
     return st
 
 
