@@ -111,6 +111,9 @@ def test_next_pick_time_only_when_the_day_has_a_staked_line(monkeypatch, units, 
     monkeypatch.setattr(potd, "choose", lambda *a, **k: pytest.fail("the window is not open"))
     potd.tick_sport(None, "nba", now)
     assert ("next_pick_at" in potd.sport_doc("nba", False, now)) is shown
+    later = (tomorrow + timedelta(days=1)).isoformat()
+    potd._note_unstaked("cs2", [later], [])                                            # another sport's pass never drops NBA's answer
+    assert ("next_pick_at" in potd.sport_doc("nba", False, now)) is shown
     monkeypatch.setattr(potd, "board", lambda srv, sport: (None, []))                 # a failed read: the last answer stands
     potd.tick_sport(None, "nba", now)
     assert ("next_pick_at" in potd.sport_doc("nba", False, now)) is shown

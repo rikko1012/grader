@@ -696,7 +696,7 @@ def _note_unstaked(sport, days, items):
         if d in days:
             seen[d] = seen.get(d, False) or staked(sport, rec.get("scout") or {})
     with _LOCK:
-        for k in [k for k in _UNSTAKED if k[1] < days[0]]:
+        for k in [k for k in _UNSTAKED if k[0] == sport and k[1] < days[0]]:
             _UNSTAKED.pop(k, None)                     # bounded: the open days only
         for d, any_staked in seen.items():
             _UNSTAKED[(sport, d)] = not any_staked
