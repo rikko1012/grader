@@ -132,18 +132,24 @@ def shadow_status(root):
                     out["feedback"]["partial"] = bool(row["feedback"].get("partial"))
                     out["feedback"]["failed"] = bool(row["feedback"].get("error"))
             # Aggregate research diagnostics only. Never return offers, payloads or exception text.
+            if isinstance(row.get("linked_results"), dict):
+                out["linked_results"] = {k:v for k, v in metrics(row["linked_results"]).items() if k in
+                    ("settled","corrected","checked","rejected","refreshed_verified","errors","deferred",
+                     "same_outcome","outcome_timing","unmatched")}
             for arm in ("workload", "workload_retry", "one_side"):
                 raw = row.get(arm)
                 if not isinstance(raw, dict):
                     continue
                 values = {k: v for k,v in metrics(raw).items() if k in
-                          ("deferred", "deferred_results", "forecast", "bytes", "reserve_full", "late")}
+                          ("deferred", "deferred_results", "forecast", "bytes", "reserve_full", "late",
+                           "settled", "corrected", "same_outcome", "outcome_timing", "unmatched")}
                 for stage in ("capture","results","excluded"):
                     info = raw.get(stage)
                     if not isinstance(info, dict):
                         continue
                     keys = ("forecast","late","remaining","scanned","repeat","bytes","checked","rejected",
-                            "refreshed_verified","deferred","reserve_full")
+                            "refreshed_verified","deferred","reserve_full","settled","corrected","same_outcome",
+                            "outcome_timing","unmatched")
                     values[stage] = {k:v for k,v in metrics(info).items() if k in keys}
                     if stage == "excluded":
                         values[stage] = sum(metrics(info).values())

@@ -107,7 +107,79 @@ def _capture(root, end_time, clock, *, single=False):
     return dict(result, remaining=max(0,end-pos), scanned=len(todo), filtered=dict(seen))
 
 
-def _reconcile(root, end_time, clock, *, single=False, journal=None):
+def arrival(f, side, action):
+    """A wake-up hint, never evidence. The original journal and persisted result must agree."""
+    if (action not in {"inserted", "correction"} or f.get("status") != "ok"
+            or (f.get("shadow") or {}).get("clock") != "wall"):
+        return None
+    sport = f["sport"]
+    if sport not in forecast.NEW_SPORTS or not op.on(sport):
+        return None
+    sides = set(f["quote"]["sides"])
+    if sides == {"over", "under"} and side == "over":
+        single = False
+    elif sides == {side} and side in ("over", "under") and f["platform"] == "underdog":
+        single = True
+    else:
+        return None
+    return sport, op.digest([sport, workload.reference(f)]), single
+
+
+def _matching_pending(journal, sport, hints, clock):
+    ids = sorted(hints.get(sport, ()))[:300]
+    if not ids:
+        return []
+    with closing(op.reader(journal)) as con:
+        rows = con.execute(
+            """SELECT ref,locator FROM pending WHERE sport=? AND start<=?
+               AND ref IN (""" + ",".join("?" for _ in ids) + ")",
+            (sport, clock(), *ids)).fetchall()
+    return [(ref, json.loads(link)) for ref, link in rows]
+
+
+def link_arrivals(root, recent, *, budget=.6, clock=time.time):
+    """Wake only affected comparison stores after a first decision or correction.
+
+    Never create missing journals. The normal retry sweep runs independently,
+    including for archived rows, timeouts and a restart before the wake-up.
+    """
+    from forecast_feedback import published_offer as pub
+
+    if not recent or not op.on() or budget <= 0:
+        return {}
+    root = Path(root)
+    end = time.monotonic() + budget
+    groups = {True: {}, False: {}}
+    for sport, ref, one in recent[:300]:
+        groups[one].setdefault(sport, set()).add(ref)
+    # The regular two-sided control already receives a direct outcome from
+    # the shadow job. The published and one-sided journals do not.
+    targets = []
+    if single_offer.enabled() and groups[True]:
+        targets.append((root / single_offer.STORE, True))
+        if pub.enabled():
+            targets.append((root / pub.STORES["published_side"], True))
+    if groups[False] and pub.enabled():
+        targets.append((root / pub.STORES["published"], False))
+    todo = [(folder, one) for folder, one in targets if (folder / op.FILE).is_file()]
+    counts = Counter()
+    for i, (folder, one) in enumerate(todo):
+        now = time.monotonic()
+        if now >= end:
+            counts["deferred"] += len(todo) - i
+            break
+        try:
+            got = _reconcile(root, now + (end-now)/(len(todo)-i), clock, journal=folder, single=one,
+                             hints=groups[one])
+            counts.update({k: v for k, v in got.items() if k in
+                           ("checked", "rejected", "settled", "corrected", "refreshed_verified",
+                            "same_outcome", "outcome_timing", "unmatched")})
+        except (OSError, sqlite3.Error, KeyError, ValueError, TypeError, AttributeError, OverflowError):
+            counts["errors"] += 1
+    return dict(counts)
+
+
+def _reconcile(root, end_time, clock, *, single=False, journal=None, hints=None):
     path = root / settle.DB_NAME
     if not path.is_file():
         return {}
@@ -117,7 +189,11 @@ def _reconcile(root, end_time, clock, *, single=False, journal=None):
     for sport in forecast.NEW_SPORTS:
         if not op.on(sport):
             continue
-        for ref, link in op.due(journal,sport,limit=12,clock=clock):
+        if time.monotonic() >= end_time:
+            break
+        due = (op.due(journal,sport,limit=12,clock=clock) if hints is None
+               else _matching_pending(journal, sport, hints, clock))
+        for ref, link in due:
             if time.monotonic() >= end_time:
                 break
             refparts, inputs = link["identity"],link["inputs"]
@@ -147,7 +223,9 @@ def _reconcile(root, end_time, clock, *, single=False, journal=None):
                 reverified += 1
             void = r["status"] == "void"
             updates.append(op.resolution(sport,refparts,None if void else r["value"],r["settled_at"],void=void))
-    return dict(op.write(journal,outcomes=updates,checked=checked,clock=clock), checked=len(checked), rejected=rejected,
+    # An immediate retry must never defer the regular recovery queue.
+    mark = checked if hints is None else ()
+    return dict(op.write(journal,outcomes=updates,checked=mark,clock=clock), checked=len(checked), rejected=rejected,
                 refreshed_verified=reverified)
 
 

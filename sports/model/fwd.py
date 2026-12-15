@@ -383,6 +383,18 @@ def _workload_counts(result):
         data = numbers(result.get(field), names.split())
         if data:
             keep[field] = data
+    # Distinguish no matches, no valid pair, exhausted budget and an
+    # interrupted observation. Only fixed numeric keys may leave the worker.
+    late = result.get("market_recheck")
+    if isinstance(late, dict):
+        keys = ("off no_window disk_floor screen cap budget outside_population changed_target changed_quote "
+                "event_unverified target_not_seen_again expired_target mixed_windows unverified_terms "
+                "outside_window size no_verified_prices one_independent_price prices_disagree written").split()
+        stages = {k:v for k,v in numbers(late, keys).items() if type(v) is int}
+        if "error" in late:
+            stages["errors"] = 1
+        if stages:
+            keep["market_recheck"] = stages
     for key in ("written", "unchanged"):
         data = numbers(result.get(key), ("sm-1", "mi-1", "mc-1"))
         if data:

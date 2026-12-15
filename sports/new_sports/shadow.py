@@ -282,6 +282,7 @@ def run(root, *, now=None, env=None, max_offers=MAX_OFFERS, max_settle=MAX_SETTL
     feedback = []
     opponent_outcomes = []
     workload_rows, workload_outcomes = [], []
+    arrival_hints = []
     by_sport = Counter()                                  # (sport, outcome) -> n: the per-sport split of `cap`
     report = {"job": RUNNER, "status": "ok", "now": at_iso, "clock": clock_name,
               "forecast_version": forecast.VERSION, "artifact_sha256": forecast.ARTIFACT_SHA256,
@@ -704,6 +705,15 @@ def run(root, *, now=None, env=None, max_offers=MAX_OFFERS, max_settle=MAX_SETTL
                         if writer is None:
                             writer = handles.enter_context(closing(settle._connect(spath)))
                         res = settle.record(spath, receipt, _connection=writer)
+                        if (not supplied and receipt["status"] in settle.DECIDED and len(arrival_hints) < 300
+                                and res in ("inserted", "correction")):
+                            try:
+                                from .workload_recovery import arrival
+                                hint = arrival(r, side, res)
+                                if hint:
+                                    arrival_hints.append(hint)
+                            except Exception as exc:
+                                report["link_hint_error"] = type(exc).__name__
                         # A result and its inverse represent one observation. Use
                         # only a committed, unambiguous side of a two-sided offer.
                         if (not supplied and side == "over" and r.get("sport") in ("nhl", "valorant")
@@ -871,6 +881,13 @@ def run(root, *, now=None, env=None, max_offers=MAX_OFFERS, max_settle=MAX_SETTL
                 report["one_side"] = recover(root, budget=1., single=True)
             except Exception as exc:
                 report["one_side"] = {"error": type(exc).__name__}
+        remaining = budget_s + SUMMARY_SLACK_S - (clock() - t0)
+        if arrival_hints and remaining >= 6:
+            try:
+                from .workload_recovery import link_arrivals
+                report["linked_results"] = link_arrivals(root, arrival_hints, budget=min(.7, remaining - 5.5))
+            except Exception:
+                report["linked_results"] = {"errors": 1}
     if not stop and budget_s + SUMMARY_SLACK_S - (clock() - t0) >= 3:
         try:
             from forecast_feedback.quality import after_traces
