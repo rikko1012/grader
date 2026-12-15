@@ -40,6 +40,8 @@ from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+import workspace_rechecks as rechecks
+
 QUEUE_MAX = 2000
 WRITE_BATCH = 200
 WRITE_WAIT = 12.0                       # a burst of 700 presses queues here: a queued write lands, so giving up early only hides it
@@ -139,6 +141,7 @@ class Store:
         self._op_revs = {}                      # the running operation's revisions: writer thread only
         self._cursor = {0: 0, 1: 0}             # where each pick_watch tier resumes: settler thread only
         self._leg_cursor = {}                   # where each sport's leg_watch tier resumes: settler thread only
+        self._late_marks = OrderedDict()        # cold pick id -> (last receipt, identity, applied mark)
         self.sources = {}                       # sport -> reader of that sport's settled results, set by the API
         # esm-1211 success stamps for /health ops (ops_freshness.workspace_settle_check): epoch times of the last pass that
         # completed and of each sport's last settled read; a failing sport keeps its old time and is named in settle_sport_failing
@@ -150,7 +153,9 @@ class Store:
         con.execute("PRAGMA journal_mode=WAL")
         con.execute("PRAGMA synchronous=FULL")
         self._migrate(con)
-        con.executescript(SCHEMA)
+        con.executescript(SCHEMA + rechecks.SCHEMA)
+        self._late_progress = rechecks.cursors(con)
+        self._saved_progress = dict(self._late_progress)
         for t in APPEND_ONLY:
             for act in ("UPDATE", "DELETE"):
                 con.execute(f"CREATE TRIGGER IF NOT EXISTS {t}_no_{act.lower()} BEFORE {act} ON {t} "
@@ -426,6 +431,7 @@ class Store:
                                 "last_tracked = excluded.last_tracked, mark = CASE WHEN pick_watch.active = 1 THEN pick_watch.mark END, active = 1",
                                 (r["pick_id"], r["tracked_at"]))
                 else:
+                    rechecks.revive(con, r)
                     con.execute("INSERT INTO leg_watch(settle_key, sport, ref, start_utc, mark, active, last_tracked) VALUES(?,?,?,?,NULL,1,?) ON CONFLICT(settle_key) DO UPDATE SET "
                                 "last_tracked = excluded.last_tracked, mark = CASE WHEN leg_watch.active = 1 THEN leg_watch.mark END, active = 1",
                                 (r["settle_key"], r["sport"], json.dumps(r["settle_ref"], separators=(",", ":")), r.get("start_utc"), r["tracked_at"]))
@@ -545,16 +551,27 @@ class Store:
                 self.settle_sport_failing[sport] = type(e).__name__
                 import traceback
                 traceback.print_exc()
-        watch = self._watch_page(1) + self._watch_page(0)
+        # Include already-pruned CS2 picks, even ones lost before this release.
+        late = self._late_page("cs2", SETTLE_PICKS)
+        watch = self._watch_page(1) + self._watch_page(0, reserve=len(late))
+        current = {w["pick_id"] for w in watch}
+        watch = [w for w in late if w["pick_id"] not in current] + watch
         picks = self._read_picks([w["pick_id"] for w in watch]) if watch else {}
         changed = []
         for w in watch:
             p = picks.get(w["pick_id"])
-            if p is not None and _mark(p) != w["mark"]:
+            if p is None:
+                continue
+            if "receipt_rowid" in w:
+                w["late_mark"] = (w["receipt_rowid"], p["id"], p["book"], p["line"], _mark(p))
+                if self._late_marks.get(w["pick_id"]) == w["late_mark"]:
+                    continue
+                changed.append((w, p))
+            elif _mark(p) != w["mark"]:
                 changed.append((w, p))
         voids = []
         for i in range(0, min(len(changed), SETTLE_CHANGED), SETTLE_CHUNK):
-            self._apply(changed[i:i + SETTLE_CHUNK], now, out, voids)
+            self._apply(changed[i:min(i + SETTLE_CHUNK, SETTLE_CHANGED)], now, out, voids)
         if voids:
             try:
                 self._note_voids(self._void_siblings(voids))
@@ -565,11 +582,25 @@ class Store:
         self.settle_ok_at = time.time()
         return out
 
-    def _watch_page(self, active):
+    def _late_page(self, sport, capacity):
+        """Share the existing correction-page budget. Even a one-row tier gets both turns."""
+        alternate = (sport, "alternate")
+        if capacity < 1 or (capacity == 1 and self._leg_cursor.pop(alternate, False)):
+            return []
+        limit = min(SETTLE_CHUNK, SETTLE_CHANGED, max(1, capacity // 8))
+        with self.reader(wait=5.0) as con:
+            page = rechecks.page(con, sport, self._late_progress, limit)
+        self._leg_cursor[alternate] = bool(page)
+        return page
+
+    def _watch_page(self, active, reserve=0):
+        limit = SETTLE_PICKS - reserve
+        if limit <= 0:
+            return []
         with self.reader(wait=5.0) as con:
             rows = [dict(r) for r in con.execute("SELECT pick_id, mark, last_tracked FROM pick_watch WHERE active = ? AND pick_id > ? ORDER BY pick_id LIMIT ?",
-                                                 (active, self._cursor[active], SETTLE_PICKS))]
-        self._cursor[active] = rows[-1]["pick_id"] if len(rows) == SETTLE_PICKS else 0
+                                                 (active, self._cursor[active], limit))]
+        self._cursor[active] = rows[-1]["pick_id"] if len(rows) == limit else 0
         return rows
 
     @staticmethod
@@ -595,13 +626,17 @@ class Store:
         ids = list(by_pick)
         with self.reader(wait=5.0) as con:
             rows = [dict(r) for r in con.execute(
-                "SELECT r.receipt_id, r.member, r.pick_id, r.line, r.side, s.revision, s.result, s.actual "
+                "SELECT r.receipt_id, r.member, r.pick_id, r.line, r.side, r.sport, r.platform, r.match_slug, "
+                "r.nick, r.prop, r.scope, s.revision, s.result, s.actual "
                 "FROM receipts r LEFT JOIN settlements s ON s.receipt_id = r.receipt_id AND "
                 "s.revision = (SELECT MAX(x.revision) FROM settlements x WHERE x.receipt_id = r.receipt_id) "
                 f"WHERE r.pick_id IN ({','.join('?' * len(ids))})", ids)]
         writes, stamp = [], iso(now)
         for r in rows:
             w_, p, result_of = by_pick[r["pick_id"]]
+            if "late_mark" in w_ and not rechecks.same_pick(r, p):
+                out["skipped"] += 1
+                continue
             out["seen"] += 1
             leg = {"nick": p["player"], "prop": p["prop"], "scope": p["scope"] or "12", "match_slug": p["match_slug"], "line": r["line"],
                    "side": "More" if r["side"] == "over" else "Less"}
@@ -642,16 +677,29 @@ class Store:
                 for m in {w["member"] for w in chunk}:
                     self._bump(con, m)
             self.submit(op, wait=30.0)
-        marks = [(_mark(p), 0 if p["status"] in FINAL and not slip_batches._held(p) else 1, w["pick_id"], w["last_tracked"]) for w, p, _ in by_pick.values()]
+        marks = []
+        for w, p, _ in by_pick.values():
+            if "late_mark" in w:
+                self._late_marks[w["pick_id"]] = w["late_mark"]
+                self._late_marks.move_to_end(w["pick_id"])
+                if len(self._late_marks) > REV_CACHE:
+                    self._late_marks.popitem(last=False)
+            else:
+                marks.append((_mark(p), 0 if p["status"] in FINAL and not slip_batches._held(p) else 1, w["pick_id"], w["last_tracked"]))
+        if not marks:
+            return
 
         def done(con):                              # a receipt tracked since this read moved last_tracked: its pick stays due
             con.executemany("UPDATE pick_watch SET mark = ?, active = ? WHERE pick_id = ? AND last_tracked = ?", marks)
         self.submit(done, wait=30.0)
 
-    def _leg_page(self, sport, active):
+    def _leg_page(self, sport, active, reserve=0):
         """The next page of one tier. A reader that can only answer so many in a pass says so with .page: a longer page would leave
         the same keys unread on every turn."""
         k, limit = (sport, active), getattr(self.sources.get(sport), "page", SETTLE_LEGS)
+        limit -= reserve
+        if limit <= 0:
+            return []
         with self.reader(wait=5.0) as con:
             rows = [dict(r) for r in con.execute("SELECT settle_key, sport, ref, start_utc, mark, last_tracked FROM leg_watch WHERE sport = ? AND active = ? AND settle_key > ? "
                                                  "ORDER BY settle_key LIMIT ?", (sport, active, self._leg_cursor.get(k, ""), limit))]
@@ -661,9 +709,12 @@ class Store:
     def _settle_sport(self, sport, now, out):
         """One sport's page of legs against that sport's own settled results. The reader decides every result: nothing is worked
         out here. A key it does not answer, or answers with no result yet, keeps the last result and comes back next pass."""
-        watch = self._leg_page(sport, 1) + self._leg_page(sport, 0)
+        late = self._late_page(sport, getattr(self.sources[sport], "page", SETTLE_LEGS))
+        watch = self._leg_page(sport, 1) + self._leg_page(sport, 0, reserve=len(late))
         for w in watch:
             w["ref"] = json.loads(w["ref"])
+        current = {w["settle_key"] for w in watch}
+        watch = [w for w in late if w["settle_key"] not in current] + watch
         if not watch:
             return
         answers = self.sources[sport](watch) or {}
@@ -673,7 +724,7 @@ class Store:
             if a and a.get("result") and a.get("mark") != w["mark"]:
                 changed.append((w, a))
         for i in range(0, min(len(changed), SETTLE_CHANGED), SETTLE_CHUNK):
-            self._apply_legs(changed[i:i + SETTLE_CHUNK], now, out)
+            self._apply_legs(changed[i:min(i + SETTLE_CHUNK, SETTLE_CHANGED)], now, out)
 
     def _apply_legs(self, part, now, out):
         """Same revision rule as _apply: the first answer is revision 1, a different one is a correction naming it, the same one
@@ -682,12 +733,16 @@ class Store:
         keys = list(by_key)
         with self.reader(wait=5.0) as con:
             rows = [dict(r) for r in con.execute(
-                "SELECT r.receipt_id, r.member, r.settle_key, s.revision, s.result, s.actual FROM receipts r LEFT JOIN settlements s ON s.receipt_id = r.receipt_id AND "
+                "SELECT r.receipt_id, r.member, r.settle_key, r.sport, r.platform, r.side, r.line, r.forecast_id, r.row_id, "
+                "s.revision, s.result, s.actual FROM receipts r LEFT JOIN settlements s ON s.receipt_id = r.receipt_id AND "
                 "s.revision = (SELECT MAX(x.revision) FROM settlements x WHERE x.receipt_id = r.receipt_id) "
                 f"WHERE r.settle_key IN ({','.join('?' * len(keys))})", keys)]
         writes, stamp = [], iso(now)
         for r in rows:
-            _, a = by_key[r["settle_key"]]
+            w, a = by_key[r["settle_key"]]
+            if "proof" in w and not rechecks.same_leg(r, w):
+                out["skipped"] += 1
+                continue
             out["seen"] += 1
             res, actual = a["result"], None if a["result"] == "void" else a.get("actual")
             first = r["revision"] is None
@@ -705,19 +760,26 @@ class Store:
                 self._bump(con, m)
         if writes:
             self.submit(op, wait=30.0)
-        marks = [(a.get("mark"), 0 if a.get("final") else 1, w["settle_key"], w["last_tracked"]) for w, a in by_key.values()]
+        marks = [(a.get("mark"), 0 if a.get("final") else 1, w["settle_key"], w["last_tracked"]) for w, a in by_key.values() if "proof" not in w]
+        late = [(a.get("mark"), w["sport"], w["settle_key"], w["proof"]) for w, a in by_key.values() if "proof" in w]
 
         def done(con):
             con.executemany("UPDATE leg_watch SET mark = ?, active = ? WHERE settle_key = ? AND last_tracked = ?", marks)
+            con.executemany("UPDATE past_leg_refs SET mark = ? WHERE sport = ? AND settle_key = ? AND proof = ?", late)
         self.submit(done, wait=30.0)
 
     def _prune(self, now):
         open_cut, done_cut = iso(now - timedelta(days=SETTLE_OPEN_DAYS)), iso(now - timedelta(days=SETTLE_DAYS))
+        progress = dict(self._late_progress)
 
         def op(con):
             con.execute("DELETE FROM pick_watch WHERE last_tracked < ? OR (active = 0 AND last_tracked < ?)", (open_cut, done_cut))
-            con.execute("DELETE FROM leg_watch WHERE last_tracked < ? OR (active = 0 AND last_tracked < ?)", (open_cut, done_cut))
+            rechecks.retain(con, open_cut, done_cut, SETTLE_CHANGED)
+            if progress != self._saved_progress:
+                con.execute("INSERT INTO meta(k,v) VALUES('past_receipt_scan',?) ON CONFLICT(k) DO UPDATE SET v=excluded.v",
+                            (json.dumps(progress, separators=(",", ":")),))
         self.submit(op, wait=30.0)
+        self._saved_progress = progress
 
     def _void_siblings(self, voids):
         """A voided receipt whose same player, stat, maps and platform settled under another match key (a slug switch after
