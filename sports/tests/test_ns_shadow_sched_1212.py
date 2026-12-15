@@ -320,7 +320,8 @@ def test_quote_readers_stay_inside_the_existing_collector_slot(monkeypatch):
     jobs = scheduler.default_jobs()
     readers = ("new-sports-quotes", "new-sports-underdog")
     assert all(jobs[n].get("lane") and jobs[n]["cap_mb"] <= jobs["soccer-quotes"]["cap_mb"] for n in readers)
-    assert jobs["tennis-quotes"].get("lane") and jobs["tennis-quotes"]["cap_mb"] <= 144
+    assert not jobs["tennis-quotes"].get("lane")
+    assert jobs["tennis-quotes"].get("rescue_lane") and jobs["tennis-quotes"]["cap_mb"] <= 144
     assert all(not jobs[n].get("lane") for n in ("new-sports-shadow", "new-sports-member",
                                                 "tennis-history", "tennis-learning"))
     assert jobs["new-sports-member"]["starve_after_s"] == 30

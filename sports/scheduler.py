@@ -46,7 +46,7 @@ off, read when the Scheduler is built):
     13 sampled ticks - 1 plain-budget block and 12 behind a waiting model-forward (850 MB) - and ran 92-148 s apart
     instead of every 45 s, which cut PrizePicks soccer keep-alive capacity 4 -> 2 -> 1 at level 2
     (cs2_scout_ops/logs/r9_1204/R9_FINDINGS.md section 1B);
-  * with the lane ON, a job whose spec says lane=True (soccer and eligible expansion / tennis quote jobs, one at a time) is
+  * with the lane ON, a job whose spec says lane=True (soccer and eligible expansion quotes, one at a time) is
     admitted on its own path: when due it starts iff no other lane child runs, no running job holds one of its locks and
     the scheduler is not stopping (stop_ev, or the service draining for a restart). The child budget, the exclusive hold /
     drain, held / _may_pass and yields do not apply to it;
@@ -923,14 +923,16 @@ def default_jobs():
                 J[reader]["lane"] = True
         # 2026-12-14: the busy multi-sport table delayed tennis by 211 s
         # past its next start. Completions were 397 s apart (quotes expire at
-        # 300 s). Share the existing serial slot only on this combined service.
+        # 300 s). Allow borrowing the existing slot only after normal admission
+        # fails for a due read AND the last board risks expiry. Permanent lane
+        # membership changed the order of other builds when there was no risk.
         # The same cap, timeout, lock, provider cooldown and failure backoff
         # apply. History/learning never run in this slot. Independent rollback.
         combined = any(J.get(n, {}).get("lane") for n in ("new-sports-quotes", "new-sports-underdog"))
         tennis = J.get("tennis-quotes", {})
         if (combined and os.getenv("SCOUT_TENNIS_QUOTE_LANE", "1") != "0"
                 and 0 < tennis.get("cap_mb", 0) <= min(144, soccer["cap_mb"])):
-            tennis["lane"] = True
+            tennis["rescue_lane"] = True
         # Snapshots still run in budget, independently of the network readers.
         if "new-sports-member" in J and combined:
             J["new-sports-member"]["starve_after_s"] = 30
@@ -1138,6 +1140,7 @@ class Scheduler:
         self.history = []                               # (t, event, name, detail) - bounded, for tests / ops
         # r9-1204 collector lane (module docstring): the lane jobs, empty while SPORTS_COLLECTOR_LANE is off
         self.lane_on = collector_lane_on()
+        self._borrowed_quote = None
         # (LIGHT only: a heavy / exclusive job in the lane would hold store locks / slots other jobs check; and never a
         # serial_group job - a serial group is a correctness lock, not memory, so it is never made invisible)
         self.lane = (frozenset(n for n, s in self.specs.items()
@@ -1220,7 +1223,7 @@ class Scheduler:
             self._member_until = t + 180
 
     def _protect_member(self, name):
-        """Defer an overlapping heavy pair only when its reservations crowd
+        """Defer an overlapping job only when its reservations crowd
         out an active board through its next rebuild. No extra slot, no cap
         change and no extension to a price, forecast or retry lifetime.
         """
@@ -1232,7 +1235,7 @@ class Scheduler:
         if (t >= self._member_until or not st.get("enabled")
                 or st.get("last_start") is None or member in self.running):
             return False
-        busy = [n for n in self.running if n not in self.lane and self.specs[n]["cls"] != LIGHT]
+        busy = [n for n in self.running if n not in self.lane]
         if not busy:
             return False
         held = sum(self.specs[n]["cap_mb"] for n in busy)
@@ -1240,9 +1243,15 @@ class Scheduler:
             return False
         # A short fill may still run. Leave ~55 s for a rebuild from the
         # 180 s lifetime. Do not assume an overrunning job ends this tick.
-        remaining = [max(40., self._left_s([n])) for n in busy]
-        remaining.append(min(JOBS[name].get("recent_ran_s") or [self.specs[name]["timeout_s"]]))
-        return t - st["last_start"] + min(remaining) >= 125.
+        # A 108 MB book reader plus two heavy jobs can exhaust this
+        # budget. Releasing the shortest child may still leave no room.
+        # Count every reservation expected to overlap the rebuild.
+        window = 125. - (t - st["last_start"])
+        duration = max(JOBS[name].get("recent_ran_s") or [self.specs[name]["timeout_s"]])
+        if duration < window:
+            return False
+        active = sum(self.specs[n]["cap_mb"] for n in busy if max(40., self._left_s([n])) >= window)
+        return active + self.specs[name]["cap_mb"] + self.specs[member]["cap_mb"] > self.budget
 
     # -- next starts carried over a restart (sched-sweep-1212 (1)) -------------------------------------------------
     def _next_carries(self, name):
@@ -1475,8 +1484,8 @@ class Scheduler:
                               if n not in self.lane and self.specs[n]["cls"] != LIGHT)
                 if held_mb + spec["cap_mb"] + LIGHT_RESERVE_MB > self.budget:
                     return "budget"
-            if self._protect_member(name):
-                return "budget"
+        if name != "new-sports-member" and self._member_until and self._protect_member(name):
+            return "budget"
         return None if self.reserved() + spec["cap_mb"] <= self.budget else "budget"
 
     def _urgent(self, name, t):
@@ -1803,7 +1812,44 @@ class Scheduler:
             STATS["peak_declared_mb"] = max(STATS.get("peak_declared_mb") or 0, self.reserved() + self.lane_reserved())
         self._event("start", name, {"reserved_mb": self.reserved()})
 
+    def _tennis_board_expiring(self, t):
+        """An atomic board write is the last local publication. A stat cannot
+        refresh a quote. Only an existing snapshot can claim the rescue slot.
+        """
+        if not self.runs_path:
+            return False
+        folder = os.environ.get("SCOUT_EXPANSION_DATA_DIR") or Path(self.runs_path).parent / "expansion"
+        try:
+            stat = (Path(folder) / "tennis" / "board.json").stat()
+        except (OSError, ValueError):
+            return False
+        return stat.st_size > 0 and t - stat.st_mtime >= 210
+
+    def _tennis_rescue(self, name, t):
+        """After normal admission has failed, let a due quote read share
+        the existing serial slot if its previous publication risks expiry.
+        """
+        if name != "tennis-quotes" or name in self.lane or not self.lane_on:
+            return False
+        spec, st = self.specs[name], JOBS[name]
+        if (not spec.get("rescue_lane") or spec["cls"] != LIGHT or spec.get("serial_group")
+                or not self.lane.intersection({"new-sports-quotes", "new-sports-underdog"})
+                or st.get("queued_since") is None or st["next_start"] > t
+                or self._lane_gate(name) is not None
+                or not self._tennis_board_expiring(t)):
+            return False
+        self.lane = self.lane | {name}
+        self._borrowed_quote = name
+        st["lane"] = True
+        st["rescue_starts"] = st.get("rescue_starts", 0) + 1
+        self.start(name)
+        return True
+
     def _finish(self, name, rc, ran):
+        if name == self._borrowed_quote:
+            self.lane = self.lane - {name}
+            self._borrowed_quote = None
+            JOBS[name]["lane"] = False
         if name == "new-sports-member":
             self._track_member_window(rc)
         spec, st = self.specs[name], JOBS[name]
@@ -1896,6 +1942,8 @@ class Scheduler:
         handoff = self._handoff_target(due, t)          # sched-sweep-1212 (2): None with the flag off
         for name in due:
             spec = self.specs[name]
+            if self._tennis_rescue(name, t):
+                continue
             if name in self.lane:
                 # r9-1204 collector lane (SPORTS_COLLECTOR_LANE=1; empty when off): its own lock / lane slot and the
                 # scheduler's stop only - no budget, exclusive hold, drain, held / _may_pass or yield. It never sets
