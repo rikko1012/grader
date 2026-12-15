@@ -313,10 +313,13 @@ def test_potd_empty_sport_says_when_its_pick_is_chosen(browser, potd_next, monke
         p.click('#potd-section [data-potd-sport="nba"]')
         txt = p.locator("#potd-section .pd-empty").inner_text()
         at = p.evaluate("iso => new Date(iso).toLocaleTimeString([], {hour: 'numeric', minute: '2-digit'})", (first - timedelta(hours=2)).isoformat())
-        assert "No Pick of the Day for NBA right now." in txt and "The next NBA pick is chosen" in txt and at in txt, txt
-        assert "2 hours before the first match of the day" in txt
+        assert "No Pick of the Day for NBA right now." in txt and "We check eligible lines from" in txt and at in txt, txt
+        assert "two hours before the first game with standard lines" in txt
+        assert "pick is chosen" not in txt  # a withdrawal or a zero allocation can still leave the pool empty
         p.click('#potd-section [data-potd-sport="nfl"]')                           # nothing recorded: the fixed rule
-        assert "Each pick is chosen 2 hours before the first NFL match of the day" in p.locator("#potd-section .pd-empty").inner_text()
+        message = p.locator("#potd-section .pd-empty").inner_text()
+        assert "No Pick of the Day for NFL right now." in message and at not in message
+        assert "We check for a qualified line from two hours before the first game with standard lines." in message
         no_h_scroll(p)
         shot(p, f"potd-empty-{'v3' if v3 == '1' else 'classic'}-{size['width']}-{scheme}")
         for part in ("#potd-section .pd-head", "#potd-section .pd-list"):          # tools-9: the eyebrow was 1.81:1 on the OS light theme
