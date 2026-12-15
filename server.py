@@ -34,7 +34,10 @@ from urllib.parse import parse_qs, quote, urlparse
 import time
 from datetime import datetime, timedelta, timezone
 
+import live_offer_controls
+
 if __name__ == "__main__" and os.environ.get("RENDER"):
+    live_offer_controls.start_render()
     # Resolve the verified-history mode before the model fingerprint is computed.
     import perf_n0_2400942
     perf_n0_2400942.start_render()
@@ -5830,6 +5833,7 @@ class Handler(BaseHTTPRequestHandler):
                                            "preload": PRELOAD_STATUS, "warm_start": WARM_START})
                 ws_ = sys.modules.get("workspace_sports")      # bandwidth 2026-11-13: private-network sports reads (never imported here)
                 return self.send(200, {**_HEALTH_SNAPSHOT.read(_health_diagnostics), "ok": True,
+                                       "offer_controls": live_offer_controls.status(),
                                        "commit": os.environ.get("RENDER_GIT_COMMIT", "")[:40],
                                        **({"sports_transport": ws_.transport_status()} if ws_ and hasattr(ws_, "transport_status") else {})})
             if u.path in LANDING_PATHS and landing_route(u.path) and self.signed_out():     # signed-out visitors only
