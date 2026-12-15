@@ -81,12 +81,18 @@ class Window:
         self.sport = path.parent.parent.name if path.parent.name == "splits" else path.parent.name
         if self.sport not in ("nhl","cfb","valorant"):
             raise ValueError("unsupported history directory")
+        # 120 maps can require more than 200 source revisions including
+        # correction and import stamps. A complete VLR window must fit both
+        # serialization and decompression or it is reread on every board.
+        # Only one player is decoded at once. Keep the shared disk cap.
+        self.player_bytes = MAX_PLAYER_BYTES * (2 if self.sport == "valorant" else 1)
         self.sample = 120 if self.sport == "valorant" else 40
         self.limit = CFB_PLAYERS if self.sport=="cfb" else MAX_PLAYERS
         self.path = path.with_name("." + self.sport + "-card-sources-v1.bin")
         self.players = {}
         self.priority = frozenset()
         self.dirty = False
+        self.reused = self.loaded = 0
         self.started = time.time()
         self.has_import = con.execute(
             "SELECT 1 FROM sqlite_master WHERE type='table' AND name='import_availability'").fetchone()
@@ -108,7 +114,7 @@ class Window:
         if not self.con.in_transaction or len(values) > MAX_REVISIONS or player in self.players:
             return
         raw = _encode(values)
-        if len(raw) > MAX_PLAYER_BYTES:
+        if len(raw) > self.player_bytes:
             return
         if len(self.players) >= self.limit:
             first = next((pid for pid in self.players if pid not in self.priority), None)
@@ -116,6 +122,7 @@ class Window:
                 return
             self.players.pop(first)
         self.players[player] = zlib.compress(raw, 1).hex()
+        self.loaded += 1
         self.dirty = True
 
     def get(self, player, cutoff):
@@ -124,8 +131,8 @@ class Window:
             return None
         try:
             decoder = zlib.decompressobj()
-            data = decoder.decompress(bytes.fromhex(packed), MAX_PLAYER_BYTES+1)
-            if not decoder.eof or decoder.unused_data or len(data) > MAX_PLAYER_BYTES:
+            data = decoder.decompress(bytes.fromhex(packed), self.player_bytes+1)
+            if not decoder.eof or decoder.unused_data or len(data) > self.player_bytes:
                 raise ValueError("incomplete source rows")
             values = json.loads(data)
             if (type(values) is not list or len(values) > MAX_REVISIONS or
@@ -144,6 +151,7 @@ class Window:
             return None
         got = self.get(player, cutoff)
         if got is not None:
+            self.reused += 1
             return got
         # A single player fits easily under the same per-player limit, even
         # for a full season of split results. Larger windows use store.history.
@@ -155,7 +163,7 @@ class Window:
             values, size = [], 0
             for row in self.con.execute(sql, (self.sport, player, MAX_REVISIONS+1)):
                 size += len(row[6])
-                if len(values) >= MAX_REVISIONS or size > MAX_PLAYER_BYTES:
+                if len(values) >= MAX_REVISIONS or size > self.player_bytes:
                     return None
                 values.append(row)
             self.cache(player, values)

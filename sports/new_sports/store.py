@@ -160,6 +160,8 @@ def history_batch(*, reuse_nhl=False, reuse_cfb=False, reuse_vlr=False):
             return history(path, sport, player, limit, as_of=as_of, _snapshot=con)
 
         read.prime_nhl = prime_nhl
+        if reuse_vlr:
+            read.vlr_windows = windows.values()
         yield read
     # The DB snapshots must be closed before any filesystem writes.
     for active in windows.values():

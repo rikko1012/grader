@@ -4,6 +4,7 @@ Keep the member line in Updating state. Only an independent VLR match can
 restore a historical series log. Never substitute a forecast or identity.
 """
 
+import os
 import time
 
 from . import discover, member, member_research, research, settle, store
@@ -11,6 +12,26 @@ from .identity import instant
 
 LIMIT = 64
 SECONDS = 0.5
+RECOVERY_SECONDS = 4.0
+PREVIOUS_MAX = 512 * 1024
+
+
+def _allowance(directory, now, candidates, seconds):
+    """Use a previous pass only to schedule work, never to supply data."""
+    if (seconds <= SECONDS or candidates < 2
+            or os.environ.get("SPORTS_VALORANT_WINDOW_RECOVERY", "1") != "1"):
+        return min(seconds, SECONDS)
+    try:
+        if (directory / member.SNAPSHOT_NAME).stat().st_size <= PREVIOUS_MAX:
+            last = member.read_snapshot(directory.parent, "valorant", now, cache=False)
+            counts = (last or {}).get("counts")
+            if isinstance(counts, dict) and counts.get("reschedule_candidates") == candidates:
+                # A cold disk may repeatedly use half a second for the same
+                # first two players. Busy workers still give up the time.
+                return min(seconds, RECOVERY_SECONDS, SECONDS * candidates)
+    except (OSError, ValueError, RecursionError, OverflowError):
+        pass
+    return SECONDS
 
 
 def stage(queue, rid, offer, latest, now):
@@ -123,7 +144,9 @@ def attach(directory, doc, queue, now, max_rows, max_bytes, seconds):
         or doc["source"]["age_s"] + member.SNAPSHOT_MAX_AGE_S >= member.SOURCE_MAX_AGE_S
     ):
         return
-    end = time.monotonic() + min(seconds, SECONDS)
+    started = time.monotonic()
+    allowance = _allowance(directory, now, min(len(queue), LIMIT), seconds)
+    end = started + allowance
     as_of = member._iso(now)
     events, players = discover.load(directory, as_of)
     if not events or not players:
@@ -168,7 +191,12 @@ def attach(directory, doc, queue, now, max_rows, max_bytes, seconds):
     progress = {
         "reschedule_candidates": min(len(queue), LIMIT),
         "reschedule_checked": checked,
+        "reschedule_budget_ms": round(allowance * 1000),
+        "reschedule_elapsed_ms": round((time.monotonic() - started) * 1000),
         "reschedule_proved": proved,
+        # Aggregate only. Do not expose player keys, source stamps or paths.
+        "reschedule_reused": sum(w.reused for w in read.vlr_windows),
+        "reschedule_loaded": sum(w.loaded for w in read.vlr_windows),
     }
     if not rows:
         if room >= 0:
