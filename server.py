@@ -4063,6 +4063,7 @@ def board_forever():
             round_pairs = []
             round_single = []
             position_pairs, position_single = [], []
+            score_pairs = []
             def one(r):
                 members_idle()                            # members first, but the board never stalls
                 # audit 21: the row as the feed has it NOW (the pass's snapshot can be minutes or hours old while members
@@ -4223,6 +4224,12 @@ def board_forever():
                                         cs2_veto_marginals.collect(position_single, res, singles[0], picklog.MODEL_VERSION)
                         except Exception:
                             traceback.print_exc()
+                        if not grade_display.bo3_shadow(g):
+                            try:
+                                from forecast_feedback import cs2_score_mixture
+                                cs2_score_mixture.collect(score_pairs, res, v, picklog.MODEL_VERSION)
+                            except Exception:
+                                traceback.print_exc()
                     if grade_display.bo3_shadow(g):
                         # sr-bo3-2: a BO3.gg-route projection is logged exactly as above but never shown - the stored row has
                         # no side, so the board, slips, compare table and content book skip the line (admin sees it as SHADOW)
@@ -4293,6 +4300,13 @@ def board_forever():
                     print("cs2 opportunity", recorded, flush=True)
             except Exception as exc:
                 print("cs2 opportunity error", type(exc).__name__, flush=True)
+            try:
+                from forecast_feedback import cs2_score_mixture
+                measured = cs2_score_mixture.finish(score_pairs, picklog.DB)
+                if measured:
+                    print("cs2 score mixture", measured, flush=True)
+            except Exception as exc:
+                print("cs2 score mixture error", type(exc).__name__, flush=True)
             try:                                      # roles: the HLTV scraper's tables (30 min), then Liquipedia
                 roles.refresh_hltv()
             except Exception:
