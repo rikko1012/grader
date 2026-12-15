@@ -159,7 +159,9 @@ def ud_parse(body):
         away, home = (parts[0].strip(), parts[1].strip()) if len(parts) == 2 else ("", "")
         team = home if app.get("team_id") == g.get("home_team_id") else away if app.get("team_id") == g.get("away_team_id") else ""
         opp = away if team == home and team else home if team == away and team else ""
-        opts = {o.get("choice"): o for o in ln.get("options") or []}
+        # audit-1215 #48: only a side the app takes counts as offered (a suspended option is not), as in every other UD reader
+        opts = {o.get("choice"): o for o in ln.get("options") or []
+                if isinstance(o, dict) and o.get("status") in (None, "active")}
 
         def _f(o, k):
             try:
