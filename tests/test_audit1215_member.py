@@ -207,3 +207,32 @@ def test_a_failed_append_does_not_mark_the_slip_written(monkeypatch, tmp_path):
     assert al.record(path, "t1", {}, slips) == 1
     assert al.record(path, "t2", {}, slips) == 0                                       # written once
     assert len(path.read_text(encoding="utf-8").splitlines()) == 1
+
+
+# ------------------------------------------------------------------------------------------------ #41 health refresh thread start
+def test_a_failed_refresh_thread_start_does_not_stop_refreshes_for_good(monkeypatch):
+    """#41: 'can't start new thread' once: the read still answers (no 500), says the refresh failed, and the next read after the
+    TTL starts a refresh again (running is not left stuck at True)."""
+    import threading
+    import time
+    import health_snapshot as hs
+    real = threading.Thread
+    fail = [True]
+
+    class Flaky(real):
+        def start(self):
+            if fail[0]:
+                fail[0] = False
+                raise RuntimeError("can't start new thread")
+            return super().start()
+    monkeypatch.setattr(hs.threading, "Thread", Flaky)
+    snap = hs.HealthSnapshot(ttl=0)
+    first = snap.read(lambda: {"ops": {"state": "ok"}})
+    assert first["diagnostics"]["pending"] is False and first["diagnostics"]["error"] == "thread_start_failed"
+    snap.read(lambda: {"ops": {"state": "ok"}})                                        # retried: a refresh thread starts
+    for _ in range(200):
+        if snap.updated:
+            break
+        time.sleep(0.01)
+    d = snap.read(lambda: {"ops": {"state": "ok"}})
+    assert snap.updated and d["ops"]["state"] == "ok" and d["diagnostics"]["error"] is None
