@@ -137,8 +137,18 @@ def book_list(target, items, event, now, dnp):
     target line; ties: the lower line), and per source the eligibility verdict of the frozen filters."""
     from .model import market
     best = {}
+    strict = market.sighting_cap_on()
     for rid, q, meta in items:
-        meta = _clamp(meta, now)
+        if strict:
+            if any(t and t > now for t in (q.observed_at, q.known_at, q.source_updated_at, meta.get("known_at"))):
+                continue
+            # A concurrent response cannot refresh a quote in an earlier board.
+            if (meta.get("last_seen_at") or "") > now:
+                meta = {**meta, "last_seen_at": None, "last_source_updated_at": None}
+            elif (meta.get("last_source_updated_at") or "") > now:
+                meta = {**meta, "last_source_updated_at": None}
+        else:
+            meta = _clamp(meta, now)
         if not is_book(q.platform):
             continue
         ok, why = capabilities.compatible(target, q)

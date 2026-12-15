@@ -441,6 +441,7 @@ def build_resolver(con, lg, observed_at, out):
     team_ids = sorted({t for e in events for t in (e.home_team_id, e.away_team_id)})
     rb = adapters.Batch()
     keep = _roster_keep_on()                            # audit-1215 #15 (SPORTS_AUDIT1215_ROSTER, default off)
+    failed = []
     for tid in team_ids:
         espn_tid = tid.split(":")[-1]
         try:
@@ -450,9 +451,16 @@ def build_resolver(con, lg, observed_at, out):
                 raise
             rb.q("player", "espn", tid, f"roster_fetch_failed: {e}")
             if keep:
-                _stored_roster(con, tid, open_m, rosters)
+                failed.append(tid)
             continue
         rb.extend(adapters.espn_roster(body, lg, tid, now_utc(), rosters, open_m))
+    if failed:
+        # A successful team can report a transfer in this very pass. Resolve
+        # all fresh identities before considering a failed team's old ones.
+        fresh = {r.player_id for r in rb.records if r.KIND == "player"}
+        as_of = now_utc()
+        for tid in failed:
+            _stored_roster(con, tid, open_m, rosters, fresh, as_of)
     res = store.put_many(con, rb.records)
     store.quarantine_many(con, rb.quarantine, league, now_utc())
     out["espn_rosters"] = {"teams": len(team_ids), **{k: res[k] for k in ("inserted", "duplicate", "revision")}}
@@ -464,15 +472,17 @@ def _roster_keep_on():
     return os.environ.get("SPORTS_AUDIT1215_ROSTER", "0").strip().lower() in ("1", "true", "yes", "on")
 
 
-def _stored_roster(con, team_id, open_m, rosters):
-    """audit-1215 #15: a failed roster read resolves that team's players from the stored last good read (its open ESPN
-    memberships + each player's stored name), identity only - no record is written, so a transient ESPN failure never
-    turns the team's offers into new player_id=None revisions."""
+def _stored_roster(con, team_id, open_m, rosters, fresh, as_of):
+    """Identity only. Open memberships can outlive their rosters, so require
+    a recent ESPN assignment inside the same 12h limit as the roster cache."""
+    earliest = (parse_utc(as_of) - timedelta(hours=12)).strftime("%Y-%m-%dT%H:%M:%SZ")
     for pid, m in open_m.items():
-        if m.team_id != team_id:
+        if m.team_id != team_id or pid in fresh or m.valid_from > as_of:
             continue
-        p = store.latest(con, "player", "canonical", pid)
-        if p is not None and getattr(p, "name", None):
+        if not all(t and earliest <= t <= as_of for t in (m.observed_at, m.known_at)):
+            continue
+        p = store.latest(con, "player", "canonical", pid, as_of=as_of)
+        if p is not None and p.observed_at and p.observed_at <= as_of and getattr(p, "name", None):
             rosters.add(team_id, pid, p.name)
 
 
@@ -541,24 +551,41 @@ def _store_offers(con, platform_prefix, league, batch, observed_at, read_ok):
         "quarantine_reasons": {f"{s}:{r}": n for (s, r), n in batch.reason_counts().items()}}
 
 
-def _pp_read_complete(body):
+def _pp_guard_on():
+    return os.environ.get("SPORTS_AUDIT1215_PP_COMPLETE", "0").strip().lower() in ("1", "true", "yes", "on")
+
+
+def _pp_read_complete(body, batch=None):
     """audit-1215 #20 (SPORTS_AUDIT1215_PP_COMPLETE, default off -> always True, as before): a PrizePicks answer that
-    SAYS it is partial (links.next, more than one page, total_count != the rows sent) still stores its offers but
-    withdraws nothing. An answer without pagination fields is taken as complete (no evidence otherwise)."""
-    if os.environ.get("SPORTS_AUDIT1215_PP_COMPLETE", "0").strip().lower() not in ("1", "true", "yes", "on"):
+    is partial or missing player/line data still stores its valid offers but withdraws nothing. An unmarked full
+    1,000-row page (lines._fetch_pp) is ambiguous; a well-formed empty board remains authoritative."""
+    if not _pp_guard_on():
         return True
-    if not isinstance(body, dict):
-        return True
-    links, meta = body.get("links"), body.get("meta")
-    if isinstance(links, dict) and links.get("next"):
+    if not isinstance(body, dict) or body.get("errors") or not isinstance(body.get("data"), list):
         return False
-    if isinstance(meta, dict):
-        if meta.get("total_pages") not in (None, 1) or meta.get("current_page") not in (None, 1):
+    data = body["data"]
+    if batch is not None and any(q["reason"] == "missing_line_player_or_start" for q in batch.quarantine):
+        return False
+    links, meta = body.get("links", {}), body.get("meta", {})
+    if not isinstance(links, dict) or any(links.get(k) for k in ("prev", "previous", "next")):
+        return False
+    if not isinstance(meta, dict):
+        return False
+    # Duplicated pages can fill total_count without covering that many identities.
+    ids = {str(p["id"]) for p in data if isinstance(p, dict) and p.get("id")}
+    if len(ids) != len(data):
+        return False
+    bounded = len(data) < 1000
+    for page in (meta, meta.get("pagination", {}), body.get("pagination", {})):
+        if not isinstance(page, dict) or page.get("has_more") or page.get("next_page"):
             return False
-        data = body.get("data")
-        if meta.get("total_count") is not None and isinstance(data, list) and meta["total_count"] != len(data):
+        if page.get("total_pages") not in (None, 1) or page.get("current_page") not in (None, 1):
             return False
-    return True
+        if page.get("total_count") is not None and page["total_count"] != len(data):
+            return False
+        if page.get("total_count") == len(data) or page.get("total_pages") == 1:
+            bounded = True
+    return bounded
 
 
 def ingest_league(con, league, sources=SOURCES):
@@ -573,8 +600,12 @@ def ingest_league(con, league, sources=SOURCES):
             # Resolver and feed reads take time. Neither an offer nor a
             # withdrawal was known at run start. Date each successful read.
             received = now_utc()
-            batch = adapters.pp_offers(body, lg, received, resolver)
-            out["prizepicks"] = _store_offers(con, "prizepicks", league, batch, received, _pp_read_complete(body))
+            if _pp_guard_on() and (not isinstance(body, dict) or not isinstance(body.get("data"), list)):
+                out["prizepicks"] = {"ok": False, "error": "missing projections list", "removed": 0}
+            else:
+                batch = adapters.pp_offers(body, lg, received, resolver)
+                out["prizepicks"] = _store_offers(con, "prizepicks", league, batch, received,
+                                                  _pp_read_complete(body, batch))
         except (net.HttpError, ValueError) as e:
             out["prizepicks"] = {"ok": False, "error": str(e)[:200]}
     if "ud" in sources:

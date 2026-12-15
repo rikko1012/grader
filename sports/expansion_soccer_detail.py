@@ -506,7 +506,8 @@ def collect_details(catalogs,get,persist,directory,recent=None):
                         realias[eid] = recovery.receipt(realias.get(eid), feed, eid)
                 state[match['event_id']]=now_utc()
             except (net.HttpError,ValueError,OSError) as e:
-                if outage_pending_on() and (fotmob_outage(e) or isinstance(e,OSError)):
+                if outage_pending_on() and (fotmob_outage(e) or isinstance(e,OSError)
+                                            or (isinstance(e,net.HttpError) and e.status == 408)):
                     # audit-1215 #14: an outage / Retry-After hold is not about this match - it and every later one
                     # stay pending (never stamped as read), the pass stops as the league-page step does
                     errors.append(net.error_label(e))

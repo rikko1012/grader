@@ -83,7 +83,9 @@ def quote_prob(q, event, forecast_at, last_seen=None, dnp_share=0.0, last_source
     revision's newest sighting and newest SOURCE time (store columns): an unchanged quote re-confirmed by the source
     is as fresh as its latest source time, not its first one (LINE_CORRECTNESS.md R2)."""
     if last_seen and last_seen > forecast_at and q.observed_at and q.observed_at <= forecast_at and sighting_cap_on():
-        last_seen = None                            # a later sighting is not known at forecast time: first one only
+        # Both clocks come from the later sighting. A source update dated before
+        # the cutoff can still be first learned from that later response.
+        last_seen = last_source = None
     seen = max(x for x in (q.observed_at, last_seen) if x)
     if event is None or not event.start_utc:
         return None, "no canonical start"
@@ -91,6 +93,8 @@ def quote_prob(q, event, forecast_at, last_seen=None, dnp_share=0.0, last_source
         return None, "quote observed after the start"
     if seen > forecast_at:
         return None, "quote observed after forecast time"
+    if q.known_at and q.known_at > forecast_at and sighting_cap_on():
+        return None, "quote known after forecast time"
     # A malformed/future original source timestamp must not produce a negative
     # age and make an old price eligible. Later metadata sightings are separately
     # filtered below; they may still leave a valid earlier original timestamp.
