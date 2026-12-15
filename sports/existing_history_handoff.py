@@ -880,10 +880,17 @@ def drain(family, directory=None, seconds=20, games_path=None, expansion_root=No
     for path in pending:
         if time.monotonic() >= deadline:
             break
+        try:                    # audit-1215 #74: an I/O error reading the spool is not the packet's content - it
+            size = path.stat().st_size                 # stays queued (resumed next run), never a terminal 'rejected'
+            raw = path.read_bytes() if size <= MAX_PACKED + 256 else None
+        except OSError as exc:
+            out["errors"] += 1
+            out["last_error_type"] = type(exc).__name__
+            break
         try:
-            if path.stat().st_size > MAX_PACKED + 256:
+            if raw is None:
                 raise ValueError("queued packet too large")
-            body = json.loads(path.read_text(encoding="utf-8"))
+            body = json.loads(raw.decode("utf-8"))
             if path.stem != body.get("id"):
                 raise ValueError("packet path mismatch")
             packet = decode(body, now)
