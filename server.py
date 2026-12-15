@@ -4196,7 +4196,11 @@ def board_forever():
                             picklog.log_async(res, v, test=2)
                             if not grade_display.bo3_shadow(g):
                                 from forecast_feedback import cs2_rounds
+                                prior = len(round_pairs)
                                 cs2_rounds.collect(round_pairs, res, v, picklog.MODEL_VERSION)
+                                if len(round_pairs) == prior + 2 and round_pairs[prior].get("missing") == "missing_replay":
+                                    from forecast_feedback import cs2_new_opponent
+                                    cs2_new_opponent.extend(round_pairs, prior, res, picklog.MODEL_VERSION)
                                 if res["book"].get("book") == "underdog":
                                     from forecast_feedback import esports_single
                                     esports_single.collect(round_single, res, v, picklog.MODEL_VERSION)
