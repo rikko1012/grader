@@ -35,6 +35,24 @@ _OLOCK = threading.Lock()
 FAIL_RETRY_S = 30            # a failed request is not repeated sooner than this (2026-10-13 audit: never cached as an answer)
 _FAIL = {}                   # request key -> (retry not before, error) - fixtures / odds per fixture
 _FLIGHT, _FLIGHT_LOCK = {}, threading.Lock()
+_HOLD = [0.0]                # audit-1215 #35: after a 429 / 503 no request (any key) before this time - Retry-After wins
+HOLD_MAX_S = 6 * 3600
+
+
+def _retry_after_s(value):
+    """Retry-After header -> seconds (delta-seconds or an HTTP date); 0 when absent or unreadable."""
+    v = str(value or "").strip()
+    if not v:
+        return 0.0
+    try:
+        return max(0.0, float(v))
+    except ValueError:
+        pass
+    try:
+        from email.utils import parsedate_to_datetime
+        return max(0.0, parsedate_to_datetime(v).timestamp() - time.time())
+    except (TypeError, ValueError, OverflowError):
+        return 0.0
 
 
 def _odds_put(fid, odds):
@@ -59,6 +77,8 @@ def _get(path, **params):
     """GET with the key added; errors never echo the URL (it contains the key) nor the answer body.
     2026-10-13 audit: only the MIN_GAP slot is taken under the lock - the request itself runs outside it (a member's
     lookup never waits behind every other member's 20 s request)."""
+    if time.time() < _HOLD[0]:
+        raise RuntimeError(f"OddsPapi {path} -> rate limited, waiting out the provider's cooldown")
     params["apiKey"] = key()
     with _LOCK:
         slot = max(time.time(), _LAST[0] + MIN_GAP)
@@ -71,6 +91,9 @@ def _get(path, **params):
     except requests.RequestException as e:
         raise RuntimeError(f"OddsPapi request failed ({type(e).__name__})") from None
     if r.status_code != 200:
+        if r.status_code in (429, 503):
+            wait = max(FAIL_RETRY_S, min(_retry_after_s((r.headers or {}).get("Retry-After")), HOLD_MAX_S))
+            _HOLD[0] = max(_HOLD[0], time.time() + wait)
         raise RuntimeError(f"OddsPapi {path} -> HTTP {r.status_code}")
     return r.json()
 
