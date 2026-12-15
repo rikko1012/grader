@@ -242,6 +242,81 @@ def _timing_groups(entries):
     return output
 
 
+def _matched(entries):
+    return [(r, v["actual"]) for r, v in entries
+            if v and v["status"] == "played" and v["verified"] is True and op.number(r.get("candidate"))]
+
+
+def progress(entries, now):
+    """Collection and eligibility are independent. Count a missing estimate as an abstention even when
+    a comparison using the registered fallback would fill it with the baseline. No grading changes."""
+    waiting, played, missing, reasons, exact = Counter(), [], Counter(), Counter(), set()
+    voids, last = 0, None
+    for r, result in entries:
+        exact.add((r["sport"], r["event"], r["player"], r["stat"], r["period"], r["platform"], r["offer"],
+                   r["line"], tuple(sorted(r["sides_offered"]))))
+        if not result:
+            age = now - op.ts(r["start"])
+            stage = "waiting_before_start" if age < 0 else "waiting_after_start"
+            waiting[stage] += 1
+            waiting["waiting_8h"] += int(age >= 8 * 3600)
+        else:
+            when = result.get("observed") or result.get("available")
+            if when and (not last or op.ts(when) > op.ts(last)):
+                last = when
+            if result["status"] == "void":
+                voids += 1
+                stage = "void"
+            else:
+                played.append((r, result))
+                if result["verified"] is not True:
+                    stage = "played_timing_unconfirmed"
+                elif not op.number(r.get("candidate")):
+                    stage = "played_no_estimate"
+                    missing[r.get("missing") or "unspecified"] += 1
+                elif r.get("baseline") is None:
+                    stage = "played_line_control"
+                elif r["candidate"] == r["baseline"]:
+                    stage = "played_same_estimate"
+                else:
+                    stage = "played_changed_estimate"
+        reasons[stage] += 1
+    matched = _matched(played)
+    changed = [r for r, _ in matched if op.number(r.get("baseline")) and r["candidate"] != r["baseline"]]
+    verified = sum(v["verified"] is True for _, v in played)
+    return dict(selected=len(entries), unique_offers=len(exact), events=len({r["event"] for r, _ in entries}),
+                waiting_before_start=waiting["waiting_before_start"], waiting_after_start=waiting["waiting_after_start"],
+                waiting_8h=waiting["waiting_8h"], played=len(played), void=voids, latest_result=last,
+                events_played=len({r["event"] for r, _ in played}), verified_played=verified,
+                timing_unconfirmed=len(played)-verified,
+                abstained_played=sum(not op.number(r.get("candidate")) for r, _ in played),
+                verified_missing=dict(missing), matched=len(matched), events_matched=len({r["event"] for r, _ in matched}),
+                changed=len(changed), changed_events=len({r["event"] for r in changed}),
+                by_result=[dict(stage=k, rows=v) for k, v in sorted(reasons.items())])
+
+
+def paired_errors(entries):
+    """Same matched, timing-verified rows on both sides. No substitute for a missing prediction.
+    Point errors include exact pushes. Direction hits require a decisive prediction from both arms.
+    A line-only control has no baseline direction and is evaluated on point error alone."""
+    keys = {tuple(r.get(k) for k in op.GROUP) for r, _ in entries}
+    _check(len(keys) <= 1, "mixed outcome groups")
+    matched = _matched(entries)
+    n = len(matched)
+    baseline = bool(n) and all(op.number(r.get("baseline")) for r, _ in matched)
+    directions = [(r, y) for r, y in matched if baseline and r["line"] not in (y, r["baseline"], r["candidate"])]
+    mae = {}
+    hits = {}
+    for k in ("line", "baseline", "candidate"):
+        mae[k] = (math.fsum(abs(r[k]-y) for r, y in matched) / n
+                  if n and (baseline or k != "baseline") else None)
+        if k != "line":
+            hits[k] = (sum((r[k] > r["line"]) == (y > r["line"]) for r, y in directions) if directions else None)
+    return dict(n=n, events=len({r["event"] for r, _ in matched}), mae=mae,
+                pushes=sum(r["line"] == y for r, y in matched), decisions=len(directions),
+                candidate_hits=hits["candidate"], baseline_hits=hits["baseline"])
+
+
 def evaluate(pages, *, now=None):
     now = time.time() if now is None else now
     ordered = sorted(_verify(pages, now), key=lambda f: (op.ts(f["sealed"]), f["seq"]))
@@ -296,12 +371,13 @@ def evaluate(pages, *, now=None):
             if any("count_continuity" in row or "count_continuity_error" in row for row, result in v):
                 from scripts import count_continuity_report
                 summary["count_continuity"] = count_continuity_report.summarize(v)
-        summary.update(outcome_timing=_timing_groups(v), pending_checks=dict(waiting[k]))
+        summary.update(outcome_timing=_timing_groups(v), pending_checks=dict(waiting[k]),
+                       progress=progress(v, now), verified_matched=paired_errors(v))
         output.append(summary)
     report = dict(sport=first["sport"], basis=first["basis"], status=first["status"], total=len(ordered),
                 excluded=dict(excluded), selected=len(seen), automatic_release=False,
                 last_seal=ordered[-1]["sealed"] if ordered else None,
-                groups=output)
+                groups=output, progress=progress([item for v in groups.values() for item in v], now))
     if any("later_market" in f for f in ordered):
         _check(first["sport"] in NATIVE and first["basis"] == "production", "unexpected market recheck")
         from scripts import market_recheck_report
