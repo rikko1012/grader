@@ -2714,6 +2714,7 @@ def _slip_table_compute(srv):
         pass
     times["lol"] = round(time.perf_counter() - t, 3)
     table = sq.calibration_table(units)
+    table.setdefault("cs2_periods", {})   # unknown historical scope is never evidence for any live map count
     bands, missed, failed = {}, False, []
     for lg in sq.RESEARCH_SPORTS:          # sb-1: NBA / NFL (and soccer / tennis) legs rank by their sport's settled chance band
         t = time.perf_counter()

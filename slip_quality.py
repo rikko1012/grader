@@ -106,7 +106,9 @@ def units_from_p1(export):
         if not isinstance(p, (int, float)) or isinstance(p, bool) or y not in (0, 1) or not 0 < p < 1:
             continue
         over = p >= 0.5
+        period = {"1": "map1", "12": "maps12", "123": "maps13"}.get(str(r.get("scope")))
         out.append({"sport": "cs2", "stat": r.get("prop"), "side": "over" if over else "under", "printed": max(p, 1 - p),
+                    **({"period": period} if period else {}),
                     "hit": int(y if over else 1 - y), "match": r.get("match"), "start": r.get("start")})
     return out
 
@@ -148,6 +150,19 @@ def _line(us, k_line):
 
 def calibration_table(units, k=PRIOR_K, k_line=LINE_K):
     """The settled record sq-1 ranks by: {cells: {sport|stat|side|band: {n, matches, printed, observed}}, lines: {sport|stat: line}}."""
+    # P1 carries several map scopes. Keep the legacy table for raw replays,
+    # but never let a different map count determine a live leg's rating.
+    periods = {}
+    for u in units or ():
+        if u["sport"] == "cs2" and u.get("period"):
+            periods.setdefault(u["period"], []).append(u)
+    table = _band_table(units, k, k_line)
+    if periods:
+        table["cs2_periods"] = {p: _band_table(rows, k, k_line) for p, rows in periods.items()}
+    return table
+
+
+def _band_table(units, k, k_line):
     groups, stats = {}, {}
     for u in units or ():
         i = band_index(u["printed"])
@@ -284,6 +299,8 @@ def exclusion(rec, now, feeds=None, research_ok=False):
     p = sc.get("p_over") if side == "over" else sc.get("p_under")
     if not _num(p) or not 0 < p < 1:
         return "chance"
+    if cs2_decided(rec) and sc.get("p_push") is not None and not (_num(sc["p_push"]) and 0 <= sc["p_push"] < 1):
+        return "chance"
     if _sports_push_basis(rec):
         probs = [sc.get(k) for k in ("p_over", "p_under", "p_push")]
         if (not all(_num(x) and 0 <= x <= 1 for x in probs)
@@ -322,6 +339,20 @@ def exclusion(rec, now, feeds=None, research_ok=False):
         if not research_ok:
             return "research"
     return None
+
+
+def cs2_decided(rec):
+    """The CS2 card publishes a single conditional side. Both-side raw records retain their own basis."""
+    if rec.get("sport") != "cs2":
+        return False
+    sc = rec.get("scout") or {}
+    basis = sc.get("chance_basis")
+    if basis is not None:
+        return basis == "excl_push"
+    other = "p_under" if sc.get("side") == "over" else "p_over"
+    return ((sc.get("validation") or {}).get("kind") == "live"
+            and sc.get("p_side") is not None and sc.get(other) is None
+            and sc["p_side"] == sc.get("p_" + str(sc.get("side"))))
 
 
 def _sports_push_basis(rec):
@@ -365,9 +396,14 @@ def make_leg(rec, table):
         # population, then restore absolute win mass exactly once.
         decided = sc["p_over"] + sc["p_under"]
         p_rank = p / decided
-    q, band = ranked_chance(rec["sport"], m["stat"], side, p_rank, 0.0 if dota or typed else sc.get("p_push"), research, table)
-    if typed:
-        q *= 1 - sc["p_push"]
+    import os
+    decided_cs2 = cs2_decided(rec) and os.environ.get("SCOUT_CS2_DECIDED_RANK", "1") != "0"
+    if decided_cs2 and table and "cs2_periods" in table:
+        table = table["cs2_periods"].get(m["period"])
+    push = 0.0 if dota or typed or decided_cs2 else sc.get("p_push")
+    q, band = ranked_chance(rec["sport"], m["stat"], side, p_rank, push, research, table)
+    if typed or decided_cs2:
+        q *= 1 - (sc.get("p_push") or 0.0)
     elif (dota or rec["sport"] in EXPANSION_SPORTS) and _num(sc.get("p_push")) and 0 < sc["p_push"] < 1:
         q *= 1 - sc["p_push"]                       # soccer / tennis chances are stated on a non-push result; all_hit multiplies rank_p
     elif rec["sport"] in ("nba", "nfl") and research_push_on() and _num(sc.get("p_push")) and 0 < sc["p_push"] < 1:
@@ -382,6 +418,7 @@ def make_leg(rec, table):
             "research": research, "model_staked": units_all.approved(sc), "grade": sc.get("grade"), "multiplier": (offer.get(side) or {}).get("payout"), "model_version": sc.get("model_version"),
             "prop": prop_key(rec), "revision": offer.get("revision"), "read_rev": sc.get("read_rev"), "projection": sc.get("projection"),
             **({"price_basis": "sports-decided-rank-1"} if typed else {}),
+            **({"price_basis": "cs2-decided-rank-1"} if decided_cs2 else {}),
             # an AWPer's CS2 headshot line (record_of marks the AWPer): the member's AWPer-headshot rule (workspace_api._gen_opts)
             "awper_hs": rec["sport"] == "cs2" and m["stat"] == "hs" and bool(rec["player"].get("awper"))}
 
