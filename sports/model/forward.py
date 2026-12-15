@@ -413,10 +413,11 @@ class _PutBatch:
     batch the same way - at most one batch, never a half-written forecast). The books job
     (beside_exclusive) waits at most PUT_BATCH_S for the write lock (its busy timeout is 30 s)."""
 
-    def __init__(self, con, size=None, max_s=None):
+    def __init__(self, con, size=None, max_s=None, after_commit=None):
         import time
         self._time = time.monotonic
         self.con = con
+        self.after_commit = after_commit    # audit-1215 #0: the saved inputs of forecasts just committed
         self.size = int(_env_num("SPORTS_FORECAST_PUT_BATCH", PUT_BATCH, int) if size is None else size)
         self.max_s = float(_env_num("SPORTS_FORECAST_PUT_BATCH_S", PUT_BATCH_S) if max_s is None else max_s)
         self.n, self.t0, self.commits = 0, None, 0
@@ -424,7 +425,10 @@ class _PutBatch:
     def put(self, rec):
         if self.size <= 1:
             self.commits += 1
-            return store.put(self.con, rec)
+            res = store.put(self.con, rec)
+            if self.after_commit is not None:
+                self.after_commit()
+            return res
         if self.t0 is None:
             self.t0 = self._time()
         res = store.put(self.con, rec, commit=False)
@@ -437,7 +441,19 @@ class _PutBatch:
         if self.con.in_transaction:
             self.con.commit()
             self.commits += 1
+            if self.after_commit is not None:
+                self.after_commit()
         self.n, self.t0 = 0, None
+
+
+def _missing_inputs_at(scon, icon, res):
+    """audit-1215 #0: a forecast made again from unchanged inputs ('unchanged') whose saved inputs row is missing (a run
+    killed between its forecast commit and its inputs commit) -> the STORED forecast's forecast_at, so the row is written
+    once, as it would have been; else None. Same input key = same row / PMF / policy; nothing else is read or written."""
+    if res.get("status") != "unchanged" or \
+            icon.execute("SELECT 1 FROM inputs WHERE forecast_id = ?", (res["record_id"],)).fetchone():
+        return None
+    return getattr(store.get(scon, res["record_id"]), "forecast_at", None)
 
 
 def _assert_known(scon, ids, forecast_at, known):
@@ -609,7 +625,7 @@ def forecast_league(scon, hcon, league, forecast_at=None, log=print):
     cur_hl, df = None, None
     # fwd-speed-1212: same rows, fewer commits / reads / fits. An error that leaves this function also leaves its batch
     # open: fwd.run's store.opened() closes the connection, which rolls the open batch back.
-    batch, known, mi_memo = _PutBatch(scon), {}, {}
+    batch, known, mi_memo = _PutBatch(scon, after_commit=icon.commit), {}, {}
     for mk in _ordered(league, art["markets"]):
         sh_items, sm1_probs, ro1_items = [], {}, []
         rvs1_items = []
@@ -745,9 +761,11 @@ def forecast_league(scon, hcon, league, forecast_at=None, log=print):
                     rvs1_items.append((rid, o, urow, res["record_id"], fcx))
                 if name == "sm-1" and rec7 is not None and mk in rec7.MARKETS:   # nmr-1 / rvs-2: the stored revision
                     fwd_items.append((rid, o, urow, res["record_id"], fcx))
-                if res["status"] == "inserted":
+                healed_at = _missing_inputs_at(scon, icon, res)
+                if res["status"] == "inserted" or healed_at:
                     icon.execute("INSERT OR IGNORE INTO inputs VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                                 (fcx.forecast_id, name, league, mk, rid, art["sha"], forecast_at,
+                                 (res["record_id"] if healed_at else fcx.forecast_id, name, league, mk, rid,
+                                  art["sha"], healed_at or forecast_at,
                                   json.dumps(inp.get("row"), default=str),
                                   json.dumps(inp.get("sources"), default=str), lo if pmfx is not None else None,
                                   json.dumps([float(x) for x in pmfx]) if pmfx is not None else None,
@@ -894,9 +912,11 @@ def _nba8_league(scon, hcon, forecast_at, up, idmap, events, out, icon, log):
                 out.setdefault("contract_errors", {})[k] = out.get("contract_errors", {}).get(k, 0) + 1
                 log({"league": "nba", "market": mk, "model": "nba8-1", "offer": rid, "contract_error": str(e)[:300]})
                 continue
-            if res["status"] == "inserted":
+            healed_at = _missing_inputs_at(scon, icon, res)
+            if res["status"] == "inserted" or healed_at:
                 icon.execute("INSERT OR IGNORE INTO inputs VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                             (fc.forecast_id, nba8.VERSION, "nba", mk, rid, art["sha"], forecast_at,
+                             (res["record_id"] if healed_at else fc.forecast_id, nba8.VERSION, "nba", mk, rid,
+                              art["sha"], healed_at or forecast_at,
                               json.dumps(row), None, 0, json.dumps([float(x) for x in pmf]),
                               json.dumps(pol, default=str), now_utc()))
             w["nba8-1"] = w.get("nba8-1", 0) + (1 if res["status"] == "inserted" else 0)
