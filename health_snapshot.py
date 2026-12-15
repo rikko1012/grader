@@ -26,8 +26,12 @@ class HealthSnapshot:
             if not self.running and now - self.attempted >= self.ttl:
                 self.running = True
                 self.attempted = now
-                threading.Thread(target=self._refresh, args=(collect,),
-                                 name='health-diagnostics', daemon=True).start()
+                try:
+                    threading.Thread(target=self._refresh, args=(collect,),
+                                     name='health-diagnostics', daemon=True).start()
+                except BaseException:       # audit-1215 #41: no thread ("can't start new thread"): free the slot, retry after ttl
+                    self.running = False
+                    self.error = 'thread_start_failed'
             age = now - (self.updated or self.created)
             stale = age > self.STALE_S
             hung = self.running and now - self.attempted > self.HANG_S

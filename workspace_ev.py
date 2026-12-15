@@ -94,13 +94,16 @@ def _tables():
     gradecore.payouts, so this is once per process). Before 2026-11-20 every leg of every build re-solved every Flex table
     (default_entry -> entries -> payouts.entry_types): 83% of a build. Same numbers, computed once."""
     from gradecore import payouts
+    import workspace_rules
     cfg, raw = payouts.pickem_config(), payouts._pickem_raw()
     hit = _TABLES.get("v")
     if hit is not None and hit[0] is cfg and hit[1] is raw:      # held references: an identity check, never a reused id
         return hit[2]
     es = [{"app": e["book"], "entry": e["entry"], "n": e["n"], "break_even": e["break_even"], "american": e["american"]}
           for e in payouts.entry_types() if e["book"] in APPS and e["break_even"] is not None
-          and payouts.in_app(e["book"], e["entry"], e["n"])]
+          and payouts.in_app(e["book"], e["entry"], e["n"])
+          # audit-1215 #8: an Underdog entry the slip rules give no payout (4-pick Flex: two published tables) is not priced here either
+          and not (e["book"] == "underdog" and e["entry"] == "flex" and e["n"] not in workspace_rules.UD_FLEX_LISTED)]
     t = {"entries": es, "default": {}}
     _TABLES["v"] = (cfg, raw, t)
     return t

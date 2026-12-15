@@ -77,6 +77,7 @@ LEAD_S = 120                                        # a line that starts within 
 MIN_PICKS, MAX_PICKS, MAX_SLIPS = 2, 6, 12
 POOL_CAP = 60
 MIXED_RESERVE = 8          # mix=mixed: each sport keeps at least its best 8 legs in the search pool (SR-1)
+MATCH_RESERVE = 8          # audit-1215 #69 (SCOUT_AUDIT1215_POOLMATCH=1): each match left out of a too-narrow pool adds its best 8 legs
 NODE_LIMIT = 20000
 RETRY_NODES = NODE_LIMIT        # "No repeat props" batch that came up short: the extra search for a larger batch, in all
 REUSE_PENALTY = 0.35                                # log-chance per earlier use of the same prop or player (repeats allowed)
@@ -488,8 +489,17 @@ def _score(l, uses):
     return math.log(max(l["rank_p"], 1e-9)) - REUSE_PENALTY * uses(l)
 
 
-def _search_pool(cands, mix, uses):
-    """[(score, leg)] best first: the legs one slip's search looks at (the best POOL_CAP, plus each sport's MIXED_RESERVE when mixed)."""
+def pool_match_on():
+    """audit-1215 #69 (DEFAULT OFF, changes which slips Auto-build makes): SCOUT_AUDIT1215_POOLMATCH=1 widens a search pool that spans
+    fewer matches than a slip needs; unset or anything else = today's pool byte for byte."""
+    import os
+    return os.environ.get("SCOUT_AUDIT1215_POOLMATCH") == "1"
+
+
+def _search_pool(cands, mix, uses, need_matches=None):
+    """[(score, leg)] best first: the legs one slip's search looks at (the best POOL_CAP, plus each sport's MIXED_RESERVE when mixed).
+    need_matches (distinct matches a slip needs; None when one match may repeat): with pool_match_on(), a pool spanning fewer
+    matches than that adds each left-out match's best MATCH_RESERVE legs, so the cap alone never makes a slip impossible."""
     ranked = sorted(((_score(l, uses), l) for l in cands), key=lambda t: (-t[0], t[1]["key"]))
     scored = ranked[:POOL_CAP]
     if mix == "mixed":
@@ -507,6 +517,17 @@ def _search_pool(cands, mix, uses):
                 extra.append(t)
         if extra:
             scored = sorted(scored + extra, key=lambda t: (-t[0], t[1]["key"]))
+    if need_matches and pool_match_on():
+        cover = {(l["sport"], l["event"]) for _, l in scored}
+        if len(cover) < need_matches:
+            have, extra = {}, []
+            for t in ranked[POOL_CAP:]:
+                mk = (t[1]["sport"], t[1]["event"])
+                if mk not in cover and have.get(mk, 0) < MATCH_RESERVE:
+                    have[mk] = have.get(mk, 0) + 1
+                    extra.append(t)
+            if extra:
+                scored = sorted(scored + extra, key=lambda t: (-t[0], t[1]["key"]))
     return scored
 
 
@@ -536,7 +557,7 @@ def _can_add(l, chosen, players, matches, platform, mix, need, allow_same, gobli
 
 def _best_slip(cands, size, platform, entry_type, same_match, mix, uses, taken, goblin_cap=None):
     """Exact branch-and-bound for one slip. -> (legs or None, nodes, exact)."""
-    scored = _search_pool(cands, mix, uses)
+    scored = _search_pool(cands, mix, uses, None if same_match and same_match_allowed(platform) else size)
     scores = [s for s, _ in scored]
     legs = [l for _, l in scored]
     n = len(legs)
@@ -614,7 +635,7 @@ def no_repeat_pack_on():
 
 def _enum_slips(cands, size, platform, entry_type, same_match, mix, goblin_cap):
     """-> ([(score, legs)] every valid slip of the search pool, complete). complete False = stopped at ENUM_MAX or NODE_LIMIT."""
-    scored = _search_pool(cands, mix, lambda l: 0)
+    scored = _search_pool(cands, mix, lambda l: 0, None if same_match and same_match_allowed(platform) else size)
     legs = [l for _, l in scored]
     scores = [s for s, _ in scored]
     n, out, st = len(legs), [], {"nodes": 0, "cut": False}
