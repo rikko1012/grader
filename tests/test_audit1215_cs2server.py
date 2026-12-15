@@ -138,3 +138,34 @@ def test_54_card_never_takes_another_market_types_capped_stake(site):
     assert v["units"] == 1.0 and "cap_n" not in v                      # the standard card keeps the standard row's stake
     d = server.board_stake(res, "kills", "12", 36.5, "demon", book="prizepicks")
     assert d["units"] == 0.5 and d["cap_n"] == 4 and d["units_full"] == 1.0   # the demon card still gets its own cap
+
+
+# ------------------------------------------------------------------ #63 search: a query longer than any name is not scanned
+def test_63_long_search_query_is_not_prefix_scanned(site):
+    import hltv
+
+    class Counting(dict):
+        n = 0
+
+        def get(self, k, d=None):
+            Counting.n += 1
+            return super().get(k, d)
+
+    class NoData:
+        def __init__(self, *a, **k):
+            pass
+
+        def search_players(self, q, n):
+            return {"results": []}
+
+        def close(self):
+            pass
+    site.setattr(hltv, "search_players", lambda q, n: None)           # the HLTV index is loading / failed: falls through
+    site.setattr(server, "_SEARCH", Counting())
+    site.setattr(server, "CS2Data", NoData)
+    h = get("/api/search?q=" + "a" * 5000)
+    assert h.code == 200 and h.body()["results"] == []
+    assert Counting.n <= 64                                           # was 4,999 lookups (one per prefix length)
+    Counting.n = 0
+    h = get("/api/search?q=s0und")                                    # a real query still searches
+    assert h.code == 200 and Counting.n >= 1

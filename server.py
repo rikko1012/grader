@@ -6849,7 +6849,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(*failure_body(e, u.path))
 
     def search(self, q):
-        if len(q) < 2:
+        if len(q) < 2 or len(q) > 64:                    # audit-1215 #63: no nick / name is longer (bounds the prefix scan)
             return self.send(200, {"results": []})
         ql = q.lower()
         # typing: a longer query can be answered from a shorter one's complete list (<8 hits)
