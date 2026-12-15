@@ -333,3 +333,36 @@ def test_a_holds_db_failure_before_the_send_still_sends_nothing(monkeypatch, tmp
     monkeypatch.setattr(sources, "sqlite3", types.SimpleNamespace(connect=connect, Error=sqlite3.Error))
     with pytest.raises(sqlite3.OperationalError):
         sources._held("soccer", "https://site.api.espn.com/apis/x", lambda: pytest.fail("sent without the holds"))
+
+
+# ----------------------------------------------- #57 one row that fails its content-hash check no longer stalls the drain
+def test_one_bad_payload_row_stays_hot_and_the_next_passes_drain_the_rest(monkeypatch):
+    from sports import archive
+    from sports.tests.test_archive_drain_1119 import NOW, _all, _reference, _world
+    con = store.connect()
+    try:
+        _world(con)
+        monkeypatch.setattr(archive, "PART_ROWS", 10)
+        ref = _reference(con)
+        groups = {}
+        for rid, lg, day in ref:
+            groups.setdefault((lg, day), []).append(rid)
+        (lg, day), rids = max(groups.items(), key=lambda kv: len(kv[1]))
+        assert len(rids) >= 2 * archive.PART_ROWS                       # the group drained first, in full parts
+        bad = rids[0]
+        con.execute("UPDATE records SET content_hash = 'tampered' || rid WHERE rid = ?", (bad,))
+        con.commit()
+        before = _all(con)
+        first = archive.run_pass(con, now=NOW, time_budget_s=600)       # the refusing pass: exactly as before
+        assert "do not re-derive their content hash" in first["error"] and first["rows"] == 0 and _all(con) == before
+        assert archive._read_json(archive._state_path())["refused"] == {str(bad): 1}
+        second = archive.run_pass(con, now=NOW, time_budget_s=600)      # before the fix: the same refusal, 0 rows
+        assert second["error"] is None and second["rows"] == len(ref) - 1, second
+        assert {r[0] for r in _reference(con)} == {bad}                 # only the refused row is still hot
+        assert _all(con)[bad] == before[bad]                            # unchanged, never removed
+        assert archive.last_pass()["refused_rows"] == 1                 # ops sees it
+        third = archive.run_pass(con, now=NOW, time_budget_s=600)
+        assert third["error"] is None and third["rows"] == 0 and {r[0] for r in _reference(con)} == {bad}
+        assert archive.verify(con)["bad"] == []
+    finally:
+        con.close()

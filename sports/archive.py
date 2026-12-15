@@ -821,6 +821,17 @@ def part_sql(kinds=("offer",)):
             "delete": f"DELETE FROM records NOT INDEXED WHERE rid IN (SELECT r FROM temp.arch_ids) AND {k}"}
 
 
+REFUSED_MAX = 5000                                  # audit-1215 #57: refused rids remembered in scan_state.json
+
+
+class PayloadRejected(RuntimeError):
+    """audit-1215 #57: a part with rows whose payloads do not re-derive their content hash - a property of those rows,
+    not a transient failure. `rids` names them; nothing is removed."""
+    def __init__(self, msg, rids):
+        super().__init__(msg)
+        self.rids = tuple(rids)
+
+
 def _archive_part(con, league, day, rids, now_s, kinds=("offer",), adir=None, label="offer", preset=6):
     """Archive one part: exactly these rids (all of kind in `kinds`) into one verified file in adir (default: the
     NBA / NFL store's archive/records), manifest kind `label`, file name '<label>-<league>-<day>-<seq>.jsonl.xz'."""
@@ -861,9 +872,10 @@ def _archive_part(con, league, day, rids, now_s, kinds=("offer",), adir=None, la
     if n != len(rows) or d2 != digest or back != [r["rid"] for r in rows]:
         raise RuntimeError(f"archive {name} failed verification ({len(rows)} expected, {n} re-read)")
     with lzma.open(tmp, "rb") as f:
-        bad = sum(1 for raw in f.read().split(b"\n") if raw and not _payload_ok(json.loads(raw)))
+        bad = [d.get("rid") for d in (json.loads(raw) for raw in f.read().split(b"\n") if raw) if not _payload_ok(d)]
     if bad:
-        raise RuntimeError(f"archive {name}: {bad} payloads do not re-derive their content hash; nothing removed")
+        raise PayloadRejected(f"archive {name}: {len(bad)} payloads do not re-derive their content hash; nothing removed",
+                              bad)
     os.replace(tmp, final)
     _fsync(adir)
     _step("renamed", final=final)
@@ -1153,6 +1165,10 @@ def _drain(con, now, deadline, max_parts, out, prog, do_part, save, stage, state
     first_mark = {}                                     # (league, day) -> (seq, resume key from before its oldest rid)
     emitted, slowest, exhausted, wrapped, stopped, seq, n_pending = set(), 0.0, False, False, None, 0, 0
     held = set()                                        # rids in `pending`
+    refused = {str(k): int(v) for k, v in (saved.get("refused") or {}).items()}   # audit-1215 #57: rid -> refusals
+    skip = {int(k) for k in refused}                    # refused by an earlier pass: stay hot, never re-queued
+    if refused:
+        prog["refused_rows"] = len(refused)
 
     def update_state():
         resume = min(first_mark.values(), key=lambda m: m[0])[1] if first_mark else cursor
@@ -1164,6 +1180,8 @@ def _drain(con, now, deadline, max_parts, out, prog, do_part, save, stage, state
         state.clear()
         state.update(cursor=list(resume) if resume else None, lap=dict(lap), last_lap=last_lap, cutoff=cutoff,
                      updated_at=datetime.now(timezone.utc).strftime(TS))
+        if refused:
+            state["refused"] = dict(refused)
         prog["cold_rows_held"] = n_pending
         prog["lap_rows_scanned"] = lap["scanned"]
         prog["last_lap"] = last_lap
@@ -1207,7 +1225,7 @@ def _drain(con, now, deadline, max_parts, out, prog, do_part, save, stage, state
             lap["scanned"] += b["scanned"]
             lap["cold"] += b["cold"]
             for rid, lg, day in b["rows"]:
-                if rid in held:                         # rescanned after a wrap while still held: once only
+                if rid in held or rid in skip:          # rescanned after a wrap while still held: once only
                     continue
                 held.add(rid)
                 g = pending.get((lg, day))
@@ -1246,7 +1264,21 @@ def _drain(con, now, deadline, max_parts, out, prog, do_part, save, stage, state
             if time.time() + slowest > deadline:
                 stop, stopped = True, "time budget"
                 break
-            slowest = max(slowest, do_part(key[0], key[1], rids))
+            try:
+                slowest = max(slowest, do_part(key[0], key[1], rids))
+            except PayloadRejected as e:
+                # audit-1215 #57: this pass still ends here (nothing removed, the error reported), but the refused rows
+                # are remembered: later passes leave them hot and drain everything else (before, the same part was
+                # rebuilt and refused on every pass and nothing behind the cursor ever moved)
+                for r in e.rids:
+                    refused[str(r)] = refused.get(str(r), 0) + 1
+                while len(refused) > REFUSED_MAX:
+                    refused.pop(next(iter(refused)))
+                if not state:
+                    state.update(saved)                 # keep the saved cursor / lap exactly as before
+                state["refused"] = dict(refused)
+                prog["refused_rows"] = len(refused)
+                raise
             done = set(rids)
             rest = [r for r in pending[key] if r not in done]
             held.difference_update(done)
