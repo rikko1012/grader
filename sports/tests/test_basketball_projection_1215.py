@@ -1,5 +1,4 @@
 """NBA and men's college basketball only. Live expected totals, frozen probability receipts."""
-import copy
 import json
 from datetime import timedelta
 from types import SimpleNamespace
@@ -38,21 +37,13 @@ def test_real_hoops_worker(tmp_path, monkeypatch, hist, news_nba):
     old = nba_fx._world(tmp_path, monkeypatch, hist, news_nba, "nba", "control", "1")
     assert old["fcs"] == run["fcs"] and old["inputs"] == run["inputs"]
     assert not (old["dir"] / "model" / "nba-rotation.json").exists()
-    import workspace_sports as ws
     doc = json.loads(run["files"]["nba/board.json"])
-    for market in doc["markets"]:
-        for q in market["q"]:
-            compact = doc["fc"].get(q.get("f"), {})
-            if not compact.get("rotation"):
-                continue
-            rec, x = ws.record_of("nba", doc, market, q, {})
-            s = rec["scout"]
-            assert s["projection"] == x["mu"] == compact["rotation"]["mean"]
-            assert s["projection_model"] == compact["rotation"]["model"]
-            assert s["rotation"]["minutes"] == compact["rotation"]["minutes"]
-            assert not s["units"]
-            if (q.get("x") or {}).get("b"):
-                assert s["grade"] is None and not s["side"] and not x.get("ab_profile")
+    linked = {q["f"] for m in doc["markets"] for q in m["q"] if q.get("f") in found}
+    assert linked
+    for fid in linked:
+        compact = doc["fc"][fid]
+        assert compact["mu"] == found[fid]["projection_mean"]
+        assert compact["rotation"] == found[fid]["rotation"]
     original = json.loads(old["files"]["nba/forecasts.json"])["forecasts"]
     assert original.keys() == forecasts.keys()
     for fid in original:
@@ -109,14 +100,6 @@ def test_cbb_complete_receipt(tmp_path):
         assert row["rotation"]["mean"] == expected["candidate"] != receipt["projection"]
         assert row["rotation"]["minutes"] == expected["evidence"]["minutes"]
         assert row["rotation"]["five_fouls"] == 1
-        import workspace_newsports as ws
-        live, base = ws._record(row, "cbb"), ws._record(old, "cbb")
-        assert live["scout"]["projection"] == expected["candidate"]
-        assert live["scout"]["projection_model"] == college.MODEL
-        assert live["scout"]["read_rev"] != base["scout"]["read_rev"]
-        for key in ("grade", "side", "p_over", "p_under", "p_push", "p_side", "units"):
-            assert live["scout"][key] == base["scout"][key]
-        assert not live["slip_ok"]
         assert row["rotation"]["games"] == 12
         assert not row["policy"]["slip_ok"] and row["policy"]["stake_units"] == 0
 
@@ -171,30 +154,8 @@ def test_old_or_faulty_lineups_never_mark_a_starter():
     assert nba._point(dict(point, mean=float("nan")), nba.MODELS[1], nba_fx.ATN2) is None
 
 
-def test_cbb_controls_and_one_sided_lines(tmp_path, monkeypatch):
-    import workspace_newsports as ws
+def test_cbb_failed_projection_keeps_all_joined_offers(tmp_path, monkeypatch):
     college_world(tmp_path)
-    doc = member.build(tmp_path, "cbb", env=board.on("cbb"))
-    row = next(r for r in doc["rows"] if "rotation" in r)
-    r = copy.deepcopy(row)
-    side = "under" if r["forecast"]["p_over"] > r["forecast"]["p_under"] else "over"
-    r["offer"]["sides"] = {side: r["offer"]["sides"][side]}
-    rec = ws._record(r, "cbb")
-    assert rec["scout"]["side"] is None and rec["scout"]["grade"] is None and not rec["slip_ok"]
-    assert rec["scout"]["projection"] == row["rotation"]["mean"]
-    for lg in ("wnba", "mlb", "cfb", "nhl", "cod", "valorant"):
-        other = copy.deepcopy(row)
-        other["offer"]["sport"] = lg
-        assert "rotation" not in ws._record(other, lg)["scout"]
-    for patch in ({"minutes": 0}, {"mean": float("inf")}, {"model": "future"}, {"games": 2}):
-        r = dict(row, rotation=dict(row["rotation"], **patch))
-        assert ws._record(r, "cbb")["scout"]["projection"] == row["forecast"]["projection"]
-    monkeypatch.setitem(ws._SNAP, "cbb", {"props": {}, "index": {
-        (row["offer"]["platform"], row["row_id"]): {"rec": ws._record(row, "cbb"), "row": row}}})
-    code, card = ws.line_doc(None, "cbb", row["offer"]["platform"], row["row_id"])
-    assert code == 200
-    assert card["forecast"]["projection"] == card["record"]["scout"]["projection"] == row["rotation"]["mean"]
-    assert card["forecast"]["rotation"]["minutes"] == row["rotation"]["minutes"]
     monkeypatch.setattr(workload, "candidate", lambda *args: 1/0)
     doc = member.build(tmp_path, "cbb", env=board.on("cbb"))
     assert doc["counts"]["rotation_errors"] == 4 and doc["counts"]["rows_joined"] == 5

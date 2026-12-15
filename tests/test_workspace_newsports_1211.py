@@ -775,3 +775,45 @@ def test_valorant_prior_only_contract(tmp_path, linked):
     assert record["history"]["avg"] == 23 and len(wn._past_games(r, "valorant")) == 1
     assert not any(record["scout"].get(k) for k in ("p_side", "grade", "units", "projection", "side"))
     assert not record.get("point_estimate")
+
+
+def test_college_scoring_minutes_reach_only_verified_cbb_cards(tmp_path, monkeypatch):
+    """The web adapter reads the real college worker output, including its fallback policy."""
+    import copy
+    from sports.tests.test_basketball_projection_1215 import college_world
+
+    college_world(tmp_path)
+    doc = member.build(tmp_path, "cbb", env=S.on("cbb"))
+    off = member.build(tmp_path, "cbb", env=dict(S.on("cbb"), SPORTS_CBB_ROTATION="0"))
+    assert sum("rotation" in row for row in doc["rows"]) == 4
+    for row, old in zip(doc["rows"], off["rows"]):
+        if not row.get("rotation"):
+            continue
+        live, base = wn._record(row, "cbb"), wn._record(old, "cbb")
+        assert live["scout"]["projection"] == row["rotation"]["mean"]
+        assert live["scout"]["projection_model"] == row["rotation"]["model"]
+        assert live["scout"]["read_rev"] != base["scout"]["read_rev"]
+        for key in ("grade", "side", "p_over", "p_under", "p_push", "p_side", "units"):
+            assert live["scout"][key] == base["scout"][key]
+        assert not live["slip_ok"]
+
+    row = next(r for r in doc["rows"] if "rotation" in r)
+    r = copy.deepcopy(row)
+    side = "under" if r["forecast"]["p_over"] > r["forecast"]["p_under"] else "over"
+    r["offer"]["sides"] = {side: r["offer"]["sides"][side]}
+    rec = wn._record(r, "cbb")
+    assert rec["scout"]["side"] is None and rec["scout"]["grade"] is None and not rec["slip_ok"]
+    assert rec["scout"]["projection"] == row["rotation"]["mean"]
+    for lg in ("wnba", "mlb", "cfb", "nhl", "cod", "valorant"):
+        other = copy.deepcopy(row)
+        other["offer"]["sport"] = lg
+        assert "rotation" not in wn._record(other, lg)["scout"]
+    for patch in ({"minutes": 0}, {"mean": float("inf")}, {"model": "future"}, {"games": 2}):
+        r = dict(row, rotation=dict(row["rotation"], **patch))
+        assert wn._record(r, "cbb")["scout"]["projection"] == row["forecast"]["projection"]
+    monkeypatch.setitem(wn._SNAP, "cbb", {"props": {}, "index": {
+        (row["offer"]["platform"], row["row_id"]): {"rec": wn._record(row, "cbb"), "row": row}}})
+    code, card = wn.line_doc(None, "cbb", row["offer"]["platform"], row["row_id"])
+    assert code == 200
+    assert card["forecast"]["projection"] == card["record"]["scout"]["projection"] == row["rotation"]["mean"]
+    assert card["forecast"]["rotation"]["minutes"] == row["rotation"]["minutes"]
