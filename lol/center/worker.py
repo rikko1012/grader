@@ -295,7 +295,7 @@ def market_due(platform, now):
     return now >= (MKT_BACKOFF.get(platform) or {}).get("next", 0.0)
 
 
-def market_result(platform, ok, now):
+def market_result(platform, ok, now, retry_after=None):
     if ok:
         MKT_BACKOFF.pop(platform, None)
         return
@@ -303,6 +303,8 @@ def market_result(platform, ok, now):
     b = MKT_BACKOFF.setdefault(platform, {"fails": 0, "next": 0.0})
     b["fails"] += 1
     wait = 0.0 if b["fails"] <= 1 else min(MKT_BACKOFF_MAX, markets.EVERY_S * 2 ** (b["fails"] - 2))
+    if retry_after:                                # audit-1215 #66: a provider Retry-After is honoured from the first failure
+        wait = max(wait, min(float(retry_after), MKT_BACKOFF_MAX))
     b["next"] = now + wait
 
 
@@ -313,18 +315,19 @@ def markets_loop():
         for platform in ("underdog", "prizepicks"):
             if not market_due(platform, time.time()):
                 continue
-            ok = False
+            ok, ra = False, None
             try:
                 with stage(f"markets:{platform}"):
                     STATE["markets"][platform] = dict(markets.poll(con, platform), at=store.now_iso())
                 ok = bool(STATE["markets"][platform].get("ok"))
+                ra = STATE["markets"][platform].get("retry_after")
             except Exception as e:                 # a failure of one poll never stops the archive
                 _err(f"markets:{platform}", e)
                 try:
                     con.rollback()
                 except Exception:
                     pass
-            market_result(platform, ok, time.time())
+            market_result(platform, ok, time.time(), retry_after=ra)
         time.sleep(markets.EVERY_S + random.uniform(-10, 10))
 
 

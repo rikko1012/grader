@@ -333,9 +333,11 @@ def poll(con, platform, fetcher=None):
     25 h) the same response is written again after a rollback, up to WRITE_TRIES times - never a second request."""
     t0 = time.time()
     fetched = _fetch_parse(platform, fetcher)
+    ra = _RETRY_AFTER.pop(platform, None)
     for attempt in range(WRITE_TRIES):
         try:
-            return _write(con, platform, t0, *fetched)
+            out = _write(con, platform, t0, *fetched)
+            return dict(out, retry_after=ra) if ra else out
         except sqlite3.OperationalError as e:
             if not _locked(e) or attempt == WRITE_TRIES - 1:
                 raise
@@ -346,9 +348,29 @@ def poll(con, platform, fetcher=None):
             time.sleep(WRITE_RETRY_S)
 
 
+_RETRY_AFTER = {}         # audit-1215 #66: platform -> the provider's Retry-After (s) from this poll's refused fetch
+
+
+def _retry_after_s(value):
+    """Retry-After header -> seconds (delta-seconds or an HTTP date); None when absent or unreadable."""
+    if not value:
+        return None
+    v = str(value).strip()
+    try:
+        return max(0.0, float(v))
+    except ValueError:
+        pass
+    try:
+        from email.utils import parsedate_to_datetime
+        return max(0.0, parsedate_to_datetime(v).timestamp() - time.time())
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
 def _fetch_parse(platform, fetcher):
     at = store.now_iso()
     http, raw, err = None, None, None
+    _RETRY_AFTER.pop(platform, None)
     try:
         http, raw = (fetcher or fetch)(platform)
         body = json.loads(raw)
@@ -357,6 +379,9 @@ def _fetch_parse(platform, fetcher):
             raise ValueError("lines present but none parsed - format change?")
     except urllib.error.HTTPError as e:
         http, err = e.code, f"HTTP {e.code}"
+        ra = _retry_after_s(e.headers.get("Retry-After") if e.headers else None)
+        if ra:
+            _RETRY_AFTER[platform] = ra
     except Exception as e:
         err = f"{type(e).__name__}: {str(e)[:200]}"
     return at, http, raw, err, (offers if not err else None)
