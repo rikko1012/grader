@@ -169,3 +169,39 @@ def test_63_long_search_query_is_not_prefix_scanned(site):
     Counting.n = 0
     h = get("/api/search?q=s0und")                                    # a real query still searches
     assert h.code == 200 and Counting.n >= 1
+
+
+# ------------------------------------------------------------------ #5 verify: an outage is "retry", a real change is not
+def test_5_verify_marks_outage_only_answers_transient():
+    import slip_builder as sb
+    from tests.test_slip_builder import M, NOW, _boards, board
+    rows = board(4, per_match=1, seed=21)
+    slip = sb.build(rows, {"sizes": [2], "count": 1}, model=M, now=NOW)["slips"][2][0]
+    ok = sb.verify_before_copy(slip, _boards(rows, NOW.timestamp()), now=NOW, model=M)
+    assert ok["ok"] and ok["transient"] is False
+    err = _boards(rows, NOW.timestamp())
+    err["underdog"]["feed"]["error"] = "HTTP 503"                      # the latest Underdog refresh failed
+    v = sb.verify_before_copy(slip, err, now=NOW, model=M)
+    assert v["ok"] is False and v["action"] == "rebuild" and v["transient"] is True   # action / changes unchanged
+    retry = [dict(r, hltv_retry=True) if r["id"] == slip["legs"][0]["row_id"] else r for r in rows]
+    assert sb.verify_before_copy(slip, _boards(retry, NOW.timestamp()), now=NOW, model=M)["transient"] is True
+    moved = [dict(r, line=r["line"] + 1, graded_line=r["line"] + 1) if r["id"] == slip["legs"][0]["row_id"] else r for r in rows]
+    mixed = _boards(moved, NOW.timestamp())
+    mixed["underdog"]["feed"]["error"] = "HTTP 503"                    # an outage AND a real line move: a real change
+    assert sb.verify_before_copy(slip, mixed, now=NOW, model=M)["transient"] is False
+    gone = [r for r in rows if r["id"] != slip["legs"][0]["row_id"]]   # the line was pulled: a real change
+    assert sb.verify_before_copy(slip, _boards(gone, NOW.timestamp()), now=NOW, model=M)["transient"] is False
+    bad = dict(slip, legs=[dict(slip["legs"][0], team=None, book_team=None)] + slip["legs"][1:])
+    assert sb.verify_before_copy(bad, _boards(rows, NOW.timestamp()), now=NOW, model=M)["transient"] is False   # a leg defect
+
+
+@pytest.mark.skipif(__import__("shutil").which("node") is None, reason="node not installed")
+def test_5_studio_page_keeps_the_slip_on_retry(tmp_path):
+    from tests.test_pplink import CUR, STUDIO_OPEN, run_file
+    out = run_file(tmp_path, CUR("index.html"), STUDIO_OPEN, {"d": {"ok": False, "action": "retry", "book": "prizepicks",
+                                                                     "changes": ["x kills 30.5 Over: Underdog feed not fresh"]}})
+    assert "rebuild" not in out["T"] and out["OPENED"] == [] and out["notes"]["b1/s1"] == ["x kills 30.5 Over: Underdog feed not fresh"]
+    assert out["label"] == "Open in PrizePicks"
+    out = run_file(tmp_path, CUR("index.html"), STUDIO_OPEN, {"d": {"ok": False, "action": "rebuild", "book": "prizepicks",
+                                                                     "changes": ["line moved"]}})
+    assert "rebuild" in out["T"]                                        # a real change is still rebuilt

@@ -7123,9 +7123,14 @@ class Handler(BaseHTTPRequestHandler):
         v = sb.verify_before_copy(rec, {book: {"feed": feed, "graded": graded}}, model=graded.get("version"))
         # one stored row per request id - or per slip per 30 s without one (the answer is still computed every time)
         key = "v:" + (idem or f"{rec['slip_id']}:{int(time.time() // 30)}")
+        if not v["ok"] and v.get("transient"):
+            # audit-1215 #5: only "can't be confirmed right now" (a feed / HLTV outage) - no 'verify_changed' event (that
+            # marks the slip changed for good); not copied now, verified again once the sources recover
+            v = dict(v, action="retry")
         try:
-            sb.record_event(rec["batch_id"], rec["slip_id"], "verify_ok" if v["ok"] else "verify_changed",
-                            key=key, detail={"changes": v["changes"][:10]})
+            if v["action"] != "retry":
+                sb.record_event(rec["batch_id"], rec["slip_id"], "verify_ok" if v["ok"] else "verify_changed",
+                                key=key, detail={"changes": v["changes"][:10]})
         except ValueError:
             pass
         out = dict(v, slip_id=rec["slip_id"], batch_id=rec["batch_id"], book=book,

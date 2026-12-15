@@ -1230,7 +1230,7 @@ def verify_before_copy(slip, boards, now=None, model=None, settings=None):
     Any change = rebuild: the old chance is never carried to a new line."""
     now = now or datetime.now(timezone.utc)
     st = normalize_settings(settings or slip.get("settings") or {"book": slip.get("book")})
-    out, flat = [], []
+    out, flat, real = [], [], 0
     for i, l in enumerate(slip.get("legs") or []):
         lab = f"{l.get('nick')} {l.get('prop')} {l.get('line')} {_side_word(l.get('side'))}"
         ch = []
@@ -1240,6 +1240,7 @@ def verify_before_copy(slip, boards, now=None, model=None, settings=None):
         else:
             graded, feed = b.get("graded"), _feed_board(b.get("feed") or b.get("graded"))
         lc_status = None
+        tr = 0                                            # audit-1215 #5: changes that only mean "can't be confirmed right now"
         cur0 = next((r for r in (graded or {}).get("rows") or [] if r.get("id") == l.get("row_id")
                      and (r.get("book") or "underdog") == (l.get("book") or "underdog")), None)
         # the lock rule on the leg as built AND on its current row (a match rescheduled earlier locks at the new start)
@@ -1261,11 +1262,15 @@ def verify_before_copy(slip, boards, now=None, model=None, settings=None):
             lc_status = lc.get("status")
             if lc_status != "verified":
                 ch.append(f"{lab}: {lc.get('note') or lc_status}")
+                # a feed that failed / is not fresh (not a leg missing its team, start or side - a fixed defect)
+                tr += lc_status == "stale" or (lc_status == "failed" and l.get("side") in ("More", "Less")
+                                               and bool(l.get("book_team") or l.get("team")) and _ts(l.get("start")) is not None)
             elif (l.get("book") or "underdog") == "underdog" and (lc.get("stale") or (feed or {}).get("error")):
                 # line_check keeps "verified" for a stale Underdog feed (other callers rely on that); underdog.board()
                 # keeps the last rows when a refresh fails - neither confirms the line is up NOW
                 lc_status = "stale"
                 ch.append(f"{lab}: Underdog feed not fresh - this line can't be confirmed right now")
+                tr += 1
         cur = None
         for r in (graded or {}).get("rows") or []:
             if r.get("id") == l.get("row_id") and (r.get("book") or "underdog") == (l.get("book") or "underdog"):
@@ -1276,6 +1281,7 @@ def verify_before_copy(slip, boards, now=None, model=None, settings=None):
         elif cur.get("hltv_retry"):
             # the board kept its last grade while live data is unavailable: stale, not a current forecast of this line
             ch.append(f"{lab}: the grade is a saved one kept while live data is unavailable - can't be confirmed right now")
+            tr += 1
         else:
             if cur.get("line") is None or l.get("line") is None or float(cur["line"]) != float(l["line"]):
                 ch.append(f"{lab}: line moved {l.get('line')} -> {cur.get('line')}")
@@ -1301,7 +1307,11 @@ def verify_before_copy(slip, boards, now=None, model=None, settings=None):
                 ch.append(f"{lab}: no longer eligible ({why})")
         out.append({"leg": i, "status": "ok" if not ch else "changed", "line_check": lc_status, "changes": ch})
         flat += ch
-    return {"ok": not flat, "action": "copy" if not flat else "rebuild", "checked_at": _now_iso(now), "legs": out, "changes": flat}
+        real += len(ch) - tr
+    # transient: every change is an outage ("can't be confirmed right now"), none a real change of a line - the caller
+    # (studio_verify) asks for a retry instead of marking the slip changed for good (transient failures change nothing)
+    return {"ok": not flat, "action": "copy" if not flat else "rebuild", "checked_at": _now_iso(now), "legs": out, "changes": flat,
+            "transient": bool(flat) and not real}
 
 
 # ---------------------------------------------------------------- copy text
