@@ -1,0 +1,9 @@
+{
+  "registered": "2026-12-15T04:22:16.184770+00:00",
+  "series": "cs2-map1-no-opponent-history-1215-v1",
+  "scope": "Only new, pregame two-way standard first-map lines in identified BO1 matches, kills and headshots separately, after registration. This arm never replaces published projections, existing study abstentions, units or grades.",
+  "identity": "Require an exact first-map native control, content verified FH1 snapshot, one verified player, the same named opponent in both the scheduled fixture and observed cache miss. Both reads predate issue by less than 24 hours. Reject a missing cache read, any conflicting team evidence or any opponent map samples. Do not borrow the senior squad, another team or a retrospectively populated roster.",
+  "player": "Recompute available full-history player opportunities before the match day. Use the existing LAN adjustment and a neutral opponent factor only when no opponent exists in the recorded club history. Compare on the observed player-only rounds exposure, with the first-map predictive distribution and existing kill limits.",
+  "price": "As a separate arm only, use a current first-map BO1 match-winner price for MR12 expected rounds and overtime under the registered opening-map price checks. A stale, mismatched or missing price supplies no market forecast. No prop threshold in the mean.",
+  "measure": "Keep both arms separate from the opponent-informed population. Apply the same pregame seals, first-map settlement and point error versus native control and line, probability diagnostics, side accuracy excluding ties, and clustered event comparisons. Count observations and unavailable data separately. No member releases or override."
+}
