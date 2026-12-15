@@ -7,6 +7,7 @@ import pytest
 
 from sports import config, store
 from sports.model import forward
+from sports.tests.test_fwd_league_order import harness  # noqa: F401 - fixture
 from sports.tests.test_fwd_speed_1212 import AT, _run, world  # noqa: F401 - fixture
 
 
@@ -81,3 +82,34 @@ def test_0_a_run_killed_mid_market_leaves_no_forecast_without_inputs_after_the_n
     got = _inputs()
     assert set(got) == set(_forecasts(scon))                          # every stored forecast has its saved inputs
     assert {k: v for k, v in got.items() if k in want} == {k: v for k, v in want.items() if k in got}
+
+
+# ------------------------------------------------------------------------------------- #21 one league's exception
+def test_21_an_exception_in_one_league_still_forecasts_the_other_and_publishes(harness, monkeypatch):
+    from sports.model import fwd, pipeline
+    calls, _ = harness
+    snaps = []
+    monkeypatch.setattr(pipeline, "write_snapshot", lambda **k: snaps.append(k) or {"leagues": {}})
+    real = forward.forecast_league
+
+    def league(scon, hcon, lg, forecast_at=None, log=None):
+        if lg == "nba":
+            calls.append("forecast nba")
+            scon.execute("CREATE TABLE IF NOT EXISTS half (x)")
+            scon.execute("BEGIN")
+            scon.execute("INSERT INTO half VALUES (1)")              # an open batch when it raises
+            raise sqlite3.OperationalError("database is locked")
+        return real(scon, hcon, lg, forecast_at=forecast_at, log=log)
+    monkeypatch.setattr(forward, "forecast_league", league)
+    for _ in range(2):                                   # main: NBA first (raises, NFL never runs), then NFL first
+        calls.clear()                                    # but NBA last raises before the snapshot - never published
+        with pytest.raises(sqlite3.OperationalError):
+            fwd.run(["nba", "nfl"], log=lambda *x: None)
+        assert "forecast nfl" in calls and "forecast nba" in calls
+    assert len(snaps) == 2                               # published on every run
+    st = fwd.league_stamps()
+    assert st["nfl"]["ok_at"] and "ok_at" not in st["nba"] and "database is locked" in st["nba"]["error"]
+    assert st["_run"]["complete"] is True
+    import json
+    rec = json.loads(fwd.run_record_path().read_text(encoding="utf-8"))
+    assert "database is locked" in rec["leagues"]["nba"]["error"] and rec["leagues"]["nfl"]["error"] is None

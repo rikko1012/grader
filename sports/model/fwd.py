@@ -533,6 +533,7 @@ def run(leagues=None, forecast_at=None, log=print):
     steps = {"setup": time.time() - t0}                   # fwd-speed-1212: phase seconds in the stamps file
     done = [False]
     shadow_s = {}
+    failed = []
 
     def step(name, t):
         steps[name] = time.time() - t
@@ -545,7 +546,7 @@ def run(leagues=None, forecast_at=None, log=print):
             before = scon.execute("SELECT COUNT(*) FROM forecast_keys").fetchone()[0]
             for lg in leagues:
                 t1 = time.time()
-                r = forward.forecast_league(scon, hcon, lg, forecast_at=forecast_at, log=log)
+                r = _forecast_league(forward, scon, hcon, lg, forecast_at, log, failed)     # audit-1215 #21
                 out["leagues"][lg] = r
                 _stamp_league(lg, r, hist.get(f"{lg}_refresh"), now_utc(), time.time() - t1)   # fo-1: survives a kill
                 if isinstance(r.get("shadow_rvs1"), dict):
@@ -623,7 +624,23 @@ def run(leagues=None, forecast_at=None, log=print):
     pipeline.publish_run(_summary(out))
     if "nfl" in leagues:                                # lr-1: after the run is published; bounded, never raises
         out["sn1_auto"] = sn1_autoscore(out.get("sn1_heldout"))
+    if failed:                                          # audit-1215 #21: the job still fails, after publishing
+        raise failed[0]
     return out
+
+
+def _forecast_league(forward, scon, hcon, lg, forecast_at, log, failed):
+    """audit-1215 #21: one league's forecast_league. An Exception (not the scheduler's kill) in one league no longer
+    skips the other league and the snapshot: its open batch is rolled back, the league is stamped with the error (ops
+    forward_league_stale shows it) and fwd.run re-raises it once everything else is published."""
+    try:
+        return forward.forecast_league(scon, hcon, lg, forecast_at=forecast_at, log=log)
+    except Exception as e:                              # noqa: BLE001 - re-raised at the end of fwd.run
+        if scon.in_transaction:
+            scon.rollback()
+        failed.append(e)
+        log({"league": lg, "error": f"{type(e).__name__}: {str(e)[:200]}"})
+        return {"error": f"{type(e).__name__}: {str(e)[:200]}"}
 
 
 SN1_ATTEMPT_EVERY_S = 20 * 3600
