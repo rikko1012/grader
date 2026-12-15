@@ -181,6 +181,12 @@ def alias_reread_on():
     return os.environ.get('SOCCER_FM_TEAM_REREAD', '1') != '0'
 
 
+def outage_pending_on():
+    """audit-1215 #14 (default off): a FotMob outage on a match page leaves the pass's remaining finals pending."""
+    import os
+    return os.environ.get('SPORTS_AUDIT1215_FOTMOB_PENDING', '0').strip().lower() in ('1', 'true', 'yes', 'on')
+
+
 def alias_match(match):
     """A final of a club whose FotMob join came from an fm-team-1204 alias (flag on)."""
     return alias_reread_on() and any(p.get('id') in ALIAS_REREAD_TEAMS for p in match.get('participants') or [])
@@ -474,6 +480,11 @@ def collect_details(catalogs,get,persist,directory,recent=None):
                     realias[match['event_id']] = ALIAS_REREAD
                 state[match['event_id']]=now_utc()
             except (net.HttpError,ValueError,OSError) as e:
+                if outage_pending_on() and (fotmob_outage(e) or isinstance(e,OSError)):
+                    # audit-1215 #14: an outage / Retry-After hold is not about this match - it and every later one
+                    # stay pending (never stamped as read), the pass stops as the league-page step does
+                    errors.append(net.error_label(e))
+                    break
                 attempted(match)
                 state[match['event_id']]=now_utc()
                 errors.append(net.error_label(e))

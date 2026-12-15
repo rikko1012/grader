@@ -162,3 +162,45 @@ def test_the_rss_restart_stops_the_children_before_it_exits(monkeypatch):
     with pytest.raises(Exited):
         service._watchdog(None, every=5.0)
     assert service._STATE["draining"] is True and calls == ["record", "stop_children"]
+
+
+# --------------------------------------------------------- #14 a FotMob outage on a match page leaves finals pending
+def _detail_run(tmp_path, monkeypatch, failure, flag):
+    import json
+    import time as _t
+    from sports import expansion_soccer_detail as detail
+    from sports.tests import test_fotmob_pages_1204 as fp
+    if flag is None:
+        monkeypatch.delenv("SPORTS_AUDIT1215_FOTMOB_PENDING", raising=False)
+    else:
+        monkeypatch.setenv("SPORTS_AUDIT1215_FOTMOB_PENDING", flag)
+    calls, base = [], fp.serve([])
+
+    def get(url, params, timeout=10, page=None):
+        calls.append(url)
+        if url.endswith('/match/5795544'):
+            if failure == 'held':
+                raise net.HttpError(429, url, '', not_before=_t.time() + 300, held=True)
+            raise net.HttpError(failure, url, '')
+        return base(url, params, timeout=timeout, page=page)
+    m = fp.espn_match()
+    errors = detail.collect_details({'eng.1': {'e': m}}, get, lambda *a: None, tmp_path, recent={})
+    state = json.loads((tmp_path / 'detail-history-state.json').read_text())
+    return m['event_id'] in state, errors, calls
+
+
+@pytest.mark.parametrize("failure", ['held', 429, 503, None])
+def test_flag_off_an_outage_on_the_match_page_still_stamps_it_as_before(tmp_path, monkeypatch, failure):
+    stamped, errors, calls = _detail_run(tmp_path, monkeypatch, failure, None)
+    assert stamped and len(errors) == 1 and calls[-1].endswith('/match/5795544')
+
+
+@pytest.mark.parametrize("failure", ['held', 429, 503, None])
+def test_flag_on_an_outage_on_the_match_page_leaves_the_final_pending(tmp_path, monkeypatch, failure):
+    stamped, errors, calls = _detail_run(tmp_path, monkeypatch, failure, "1")
+    assert not stamped and len(errors) == 1 and errors[0].startswith('HttpError:')
+
+
+def test_flag_on_a_match_specific_failure_is_still_stamped(tmp_path, monkeypatch):
+    stamped, errors, _ = _detail_run(tmp_path, monkeypatch, 404, "1")
+    assert stamped and errors == ['HttpError:404:www.fotmob.com/match/{id}']
