@@ -67,6 +67,7 @@ BANNED = re.compile(r"hit rate|unconfirmed|not confirmed|unverified|line moved",
 _LOCK = threading.Lock()
 _STORE = {"loaded": False, "doc": None, "gen": 0}
 _NO = {}                              # (sport, day) -> {row state: expiry} - lasting check failures, bounded to the open days
+_UNSTAKED = {}                        # audit-1215 #9: (sport, day) -> True when the last pass saw that day's rows and none staked
 STATUS = {"passes": 0, "last_at": None, "errors": 0, "last_error": None, "frozen": 0, "settled": 0, "checks": 0}
 
 
@@ -198,6 +199,7 @@ def reset():
     with _LOCK:
         _STORE.update(loaded=False, doc=None, gen=_STORE["gen"] + 1)
         _NO.clear()
+        _UNSTAKED.clear()
 
 
 def gen():
@@ -669,6 +671,7 @@ def tick_sport(srv, sport, now):
         todo = [d for d in _days(now) if not _frozen(doc, sport, d) and not _closed(doc, d)]
     if todo:
         snap, items = board(srv, sport)
+        _note_unstaked(sport, todo, items)
         for day in todo:
             first = _first_of(items, day)
             first_iso = _first_start(sport, day, first.isoformat() if first else None)
@@ -679,6 +682,24 @@ def tick_sport(srv, sport, now):
                 freeze(sport, pick)
     refresh_maps(srv, sport, now)
     settle(srv, sport, now)
+
+
+def _note_unstaked(sport, days, items):
+    """audit-1215 #9: remember, per open day, whether this pass saw that day's PrizePicks rows and none carries a stake (the POTD's
+    binding minimum, staked()): then no pick can be chosen, and next_pick_at names no time. A day with no rows read (a failed
+    board read included) keeps its last answer. Display only: choosing and the window are untouched."""
+    seen = {}
+    for _, rec in items:
+        ev = rec.get("event") or {}
+        s = _ts(ev.get("lock_utc")) or _ts(ev.get("start_utc"))
+        d = ct_day(s) if s is not None else None
+        if d in days:
+            seen[d] = seen.get(d, False) or staked(sport, rec.get("scout") or {})
+    with _LOCK:
+        for k in [k for k in _UNSTAKED if k[1] < days[0]]:
+            _UNSTAKED.pop(k, None)                     # bounded: the open days only
+        for d, any_staked in seen.items():
+            _UNSTAKED[(sport, d)] = not any_staked
 
 
 def refresh_maps(srv, sport, now):
@@ -841,8 +862,9 @@ def next_pick_at(sport, now, today, frozen_days):
     with _LOCK:
         doc = _load()
         first = dict(doc["first"].get(sport) or {}) if _STORE["loaded"] else {}
+        unstaked = {d for (s, d), v in _UNSTAKED.items() if s == sport and v}     # audit-1215 #9: no staked line, no pick to promise
     for day in sorted(first):
-        if day < today or day in frozen_days or _closed(doc, day):
+        if day < today or day in frozen_days or _closed(doc, day) or day in unstaked:
             continue
         t = _ts(first[day])
         if t is None:

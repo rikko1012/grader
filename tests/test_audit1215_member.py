@@ -84,3 +84,36 @@ def test_underdog_flex_4_is_not_priced_where_the_slip_rules_refuse_it():
     assert got == [t for t in full if t[:3] != ("underdog", "flex", 4)]
     assert we.default_entry("underdog") == ("standard", 2) and we.default_entry("prizepicks") == ("flex", 6)
     assert we.params({"app": "underdog", "entry": "flex", "n": "4"}, [])[:3] != ("underdog", "flex", 4)
+
+
+# ------------------------------------------------------------------------------------------------ #9 POTD next-pick promise
+def _potd_rec(start, units):
+    return {"offer": {"platform": "prizepicks"}, "event": {"start_utc": start, "lock_utc": start},
+            "scout": {"side": "over", "grade": "A", "units": units, "units_model": units}}
+
+
+@pytest.mark.parametrize("units,shown", [(0.0, False), (1.0, True)])
+def test_next_pick_time_only_when_the_day_has_a_staked_line(monkeypatch, units, shown):
+    """#9: the background pass saw tomorrow's PrizePicks rows and none carries a stake (the POTD's binding minimum), so no pick
+    can be chosen: the tab states the rule with no time. A day with a staked line keeps today's time; a pass that read no rows
+    (a failed board read) changes nothing."""
+    import potd
+    potd.reset()
+    now = datetime.now(timezone.utc)
+    tomorrow = (datetime.fromisoformat(potd.ct_day(now)) + timedelta(days=1)).date()
+    first = datetime(tomorrow.year, tomorrow.month, tomorrow.day, 19, 0, tzinfo=potd._tz()).astimezone(timezone.utc)
+    with potd._LOCK:
+        potd._STORE.update(loaded=True, doc={"v": 1, "picks": {}, "first": {"nba": {tomorrow.isoformat(): first.isoformat()}}, "lost": None})
+    want = (first - timedelta(hours=2)).isoformat(timespec="seconds").replace("+00:00", "Z")
+    assert potd.sport_doc("nba", False, now)["next_pick_at"] == want                  # before any pass: as today
+    items = [(("prizepicks", "r1"), _potd_rec(first.isoformat(), units))]
+    monkeypatch.setattr(potd, "board", lambda srv, sport: ({"index": {}}, items))
+    monkeypatch.setattr(potd, "choose", lambda *a, **k: pytest.fail("the window is not open"))
+    potd.tick_sport(None, "nba", now)
+    assert ("next_pick_at" in potd.sport_doc("nba", False, now)) is shown
+    monkeypatch.setattr(potd, "board", lambda srv, sport: (None, []))                 # a failed read: the last answer stands
+    potd.tick_sport(None, "nba", now)
+    assert ("next_pick_at" in potd.sport_doc("nba", False, now)) is shown
+    potd.reset()
+    assert potd.sport_doc("nba", False, now).get("next_pick_at") in (None, want)
+    potd.reset()
