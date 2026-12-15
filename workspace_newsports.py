@@ -386,7 +386,9 @@ def _college_projection(row, sc):
             or not _num(p.get("starts")) or not 0 <= p["starts"] <= 1
             or type(p.get("five_fouls")) is not int or not 0 <= p["five_fouls"] <= p["games"]):
         return
-    sc.update(projection=p["mean"], projection_model=p["model"], projection_at=row["join"]["evaluated_at"],
+    # The rotation uses only the game revisions known at the original forecast.
+    # An unchanged quote can renew join.evaluated_at without a new projection.
+    sc.update(projection=p["mean"], projection_model=p["model"], projection_at=f["forecast_at"],
               rotation={k: p[k] for k in ("minutes", "games", "starts", "five_fouls")})
     sc["read_rev"] = f["id"] + "-" + hashlib.sha256(json.dumps(p, sort_keys=True).encode()).hexdigest()[:12]
     msg = f"Minutes and scoring rates from {p['games']} games. The chance uses a separate distribution."

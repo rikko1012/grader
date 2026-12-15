@@ -819,6 +819,36 @@ def test_college_scoring_minutes_reach_only_verified_cbb_cards(tmp_path, monkeyp
     assert card["forecast"]["rotation"]["minutes"] == row["rotation"]["minutes"]
 
 
+def test_cbb_new_quote_does_not_redate_a_playing_time_projection(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from sports.new_sports import current_quotes
+    from sports.tests.test_basketball_projection_1215 import college_world
+
+    college_world(tmp_path)
+    doc = member.build(tmp_path, "cbb", env=S.on("cbb"))
+    row = next(r for r in doc["rows"] if r.get("rotation"))
+    prior = wn._record(row, "cbb")["scout"]
+    then = member._instant(row["join"]["evaluated_at"])
+    updated = then + timedelta(seconds=2)
+    offer = dict(row["offer"], observed_at=member._iso(updated))
+    renewed = current_quotes._reconcile("cbb", row["row_id"], offer, row, None, updated)
+    assert renewed["join"]["evaluated_at"] != row["join"]["evaluated_at"]
+    assert renewed["join"]["quote_observed_at"] == offer["observed_at"]
+    monkeypatch.setattr(wn, "time", SimpleNamespace(time=updated.timestamp))
+    assert wn._row_problem(renewed, "cbb", updated.timestamp()) is None
+    rec = wn._record(renewed, "cbb")
+    key = (offer["platform"], row["row_id"])
+    monkeypatch.setitem(wn._SNAP, "cbb", {"props": {}, "index": {key: {"rec": rec, "row": renewed}}})
+    code, card = wn.line_doc(None, "cbb", *key)
+    assert code == 200
+    current = rec["scout"]
+    for field in ("read_rev", "projection", "rotation", "grade", "units", "p_side"):
+        assert prior[field] == current[field]
+    assert prior["projection_at"] == current["projection_at"] == row["forecast"]["forecast_at"]
+    assert card["forecast"]["projection_at"] == card["forecast"]["made_at"] == current["projection_at"]
+    assert card["record"]["scout"]["projection_at"] == current["projection_at"]
+
+
 @pytest.mark.parametrize("side,line,average,offered,split", [
     ("under", 18.5, 20.0, ("over", "under"), True),
     ("over", 19.5, 18.5, ("over",), True),
