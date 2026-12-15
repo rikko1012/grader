@@ -1099,6 +1099,7 @@ def cadence_every(cadence, now_ts, snap_root=None):
 class Scheduler:
     lane = frozenset()          # r9-1204: the collector-lane jobs (set in __init__; empty = lane off)
     lane_on = False
+    _member_until = 0.0  # No active reservation before startup, including capacity-only schedulers.
 
     def __init__(self, jobs=None, budget=None, now=time.time, tick_s=TICK_S, triggers=None, aging_s=None,
                  snap_root=None, max_heavy_n=None, runs_path=None):
