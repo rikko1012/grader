@@ -284,7 +284,7 @@ def page(source, n=4, offset=0, limit=LIMIT_MAX, role=None, paths=None, settlers
             [_leg(l.get("sport"), l.get("player"), l.get("team"), l.get("stat"), _PERIOD_SCOPE.get(l.get("period"), l.get("period")), l.get("line"),
                   l.get("side"), l.get("p"), l.get("grade"), l.get("match_slug") or l.get("event"),
                   {"event": l.get("event"), "start": l.get("start"), "line_type": l.get("line_type"), "rank_p": l.get("rank_p"), "row_id": l.get("row_id"),
-                   **{k: l[k] for k in ("model", *autobuild_log.EVIDENCE) if k in l},
+                   **{k: l[k] for k in ("model", *autobuild_log.EVIDENCE, *autobuild_log.ORDER_EVIDENCE) if k in l},
                    "book": l.get("book"), **({"awper_hs": True} if l.get("awper_hs") else {}),
                    **({"_settle": l["settle"]} if l.get("settle") else {})}) for l in r.get("legs") or []])], dedupe=True)
     elif source == "tracked":

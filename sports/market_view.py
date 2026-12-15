@@ -13,7 +13,7 @@ row: Kalshi, Polymarket, each Odds API book (oddsapi:<book>) and the books' own 
     midpoint, spread <= 0.05, liquidity > 0, divided by 1 - DNP share);
   - per source the quote nearest the target line, moved to the target line with the dispersion.json shape;
   - equal-weight mean of log-odds across sources (one vote per source); never best-price normalisation across books;
-  - the target's own platform is never a source for it (a PrizePicks / Underdog board is never a source at all).
+  - the target's own pricing family is never a source for it (including relays and other Kambi sites).
 The REGISTERED mc-1 forecasts (sports/model/forward.py) keep their registered source set (REGISTER.md 10, amendment A4:
 the direct book feeds are single-source candidates there). This view is a display of the market, not a model record;
 its version string is DISPLAY_VERSION and the manifest names the rule and the source set.
@@ -174,10 +174,12 @@ def book_list(target, items, event, now, dnp):
 
 
 def consensus_at(target, books, league, exclude=None):
-    """mc-1 rule over the eligible books of book_list(), at target.line, excluding platform `exclude`.
+    """mc-1 rule over the eligible books at target.line, excluding the target's pricing family.
     -> dict(po, pu, pp, n, used) or None."""
+    from .board_view import family_of
     from .model import market
-    per = {b["p"]: (b["rid"], b["l"], b["pc"]) for b in books if b["in"] and b["p"] != exclude}
+    omitted = {family_of(target.platform), family_of(exclude)}
+    per = {b["p"]: (b["rid"], b["l"], b["pc"]) for b in books if b["in"] and family_of(b["p"]) not in omitted}
     if not per:
         return None
     res = market.consensus(target, per)
@@ -221,9 +223,11 @@ def row_view(targets, items, event, now, league, dnp, fallback=False):
       l   headline line (first pick'em line, else the first book line)
       c   headline consensus {po, pu, pp, n, used} at l, or None
       bk  per-book list (book_list)
-      at  {record_id: consensus excluding that quote's own platform, at its line} for every target quote whose value
+      at  {record_id: consensus excluding that quote's own family, at its line} for every target quote whose value
           differs from `c` (absent = same as the headline)
-      fb  only with fallback=True (SPORTS_MARKET_FALLBACK) and c None: fallback_at(books, l) when it exists"""
+      fb  only with fallback=True (SPORTS_MARKET_FALLBACK) and c None: fallback_at(books, l) when it exists
+      fb_at  overrides for same-line targets whose family contributes to fb. Null means no independent price."""
+    from .board_view import family_of
     if not targets:
         return None
     pick = [t for t in targets if t[1].platform in TARGET_BOARDS] or targets
@@ -232,24 +236,48 @@ def row_view(targets, items, event, now, league, dnp, fallback=False):
     at = {}
     cache = {}
     lists = {head.line: books}
+    own_only = []
     for rid, t in targets:
         # the exclusion is decided on the book list actually used at t.line (bug sweep 2026-11-06 #8): the head's list
         # can hold a different (stale) quote of t's platform, which let t's own book into its own consensus
         if t.line not in lists:
             lists[t.line] = book_list(t, items, event, now, dnp)
         tb = lists[t.line]
-        key = (t.line, t.platform if any(b["p"] == t.platform and b["in"] for b in tb) else None)
+        # A display-only target can still have a sibling source in this list
+        # (Unibet AU and BetRivers), even when its own price is never counted.
+        family = family_of(t.platform)
+        key = (t.line, family if any(b["in"] and family_of(b["p"]) == family for b in tb) else None)
         if key not in cache:
-            cache[key] = consensus_at(t, tb, league, exclude=key[1])
+            cache[key] = consensus_at(t, tb, league)
         at[rid] = cache[key]
+        if (at[rid] is None and family and t.platform not in TARGET_BOARDS
+                and any(b["in"] and b["p"] != t.platform and family_of(b["p"]) == family for b in tb)):
+            # A sibling was the only comparator. Losing that comparator
+            # must not bypass the non-positive-edge hold.
+            own_only.append(rid)
     head_c = at[pick[0][0]]
     slim = [{k: (round(v, 4) if isinstance(v, float) else v) for k, v in b.items() if k not in ("rid", "pc")}
             for b in books]
     # `at` keeps only quotes whose market chance differs from the headline (the UI falls back to `c`): size
     out = {"l": head.line, "hp": head.platform, "c": head_c, "bk": slim,
            "at": {rid: v for rid, v in at.items() if v != head_c}}
+    if own_only:
+        out["own_family_only"] = own_only
     if fallback and head_c is None:
-        fb = fallback_at(slim, head.line)
+        def older_prices(own):
+            return fallback_at([b for b in slim if family_of(b["p"]) != own], head.line)
+
+        fb = older_prices(family_of(head.platform))
         if fb:
             out["fb"] = fb
+            # Filter each affected target before averaging. Keep explicit None
+            # so a target without another book cannot inherit its own price.
+            contributors = {family_of(p) for p in fb["books"]}
+            by_family = {}
+            for rid, t in targets:
+                family = family_of(t.platform)
+                if t.line == head.line and at[rid] is None and family in contributors:
+                    if family not in by_family:
+                        by_family[family] = older_prices(family)
+                    out.setdefault("fb_at", {})[rid] = by_family[family]
     return out

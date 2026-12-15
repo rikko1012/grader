@@ -350,7 +350,14 @@ def evaluate(pages, *, now=None):
     fields = tuple(k for k in op.GROUP if not line_only or k!="version")
     excluded, seen, facts = Counter(), set(), {}
     waiting = defaultdict(Counter)
+    blocked = {}
+    if pages[0]["sport"] == "tennis" and pages[0]["basis"] == "production":
+        from scripts import tennis_bo3_report_1215
+        blocked = tennis_bo3_report_1215.exclusions(ordered, pages, now, _result)
     for f in ordered:
+        if f["batch"] in blocked:
+            excluded[blocked[f["batch"]]] += 1
+            continue
         row = f["row"]
         if row.get("environment") != "production" or "non_production" in row.get("flags", ()):
             excluded["non_production"] += 1

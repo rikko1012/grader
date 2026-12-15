@@ -128,6 +128,10 @@ def _id(row):
 
 
 def _offer(row, data):
+    # The shared quote reader changed its treatment of separately listed
+    # alternates. Keep legacy receipts readable but out of new price fits.
+    basis = data.get("price_basis", "legacy")
+    population = "first_regular" + ("" if basis == "legacy" else "_" + basis)
     c = pt.Cohort(
         row["sport"],
         row["stat"],
@@ -139,7 +143,7 @@ def _offer(row, data):
         data["route"],
         "raw_decisive",
         data["rules"],
-        "first_regular",
+        population,
     )
     key = Market(c.sport, row["event"], row["player"], c.stat, c.scope, row["line"], c.variant, c.settlement)
     prices = tuple(map(tuple, data["prices"]))
@@ -169,6 +173,7 @@ def previous(row, res, settled_at, day):
     if (
         d.get("protocol") != PROTOCOL
         or d.get("version") != VERSION
+        or d.get("price_basis", "legacy") not in ("legacy", mr.PRICE_BASIS)
         or d.get("identity") != _id(row)
         or d.get("signature") != mr._sha({k: v for k, v in d.items() if k != "signature"})
         or row.get("environment") != "production"
@@ -349,6 +354,7 @@ class Trial:
             version=VERSION,
             model=row["candidate_version"],
             protocol=PROTOCOL,
+            price_basis=mr.PRICE_BASIS,
             identity=_id(row),
             route="with_game_price" if line_used else "without_game_price",
             rules=o.rule_version,

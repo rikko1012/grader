@@ -1245,7 +1245,7 @@ def build(con, league, now=None, base=None, history=True, results=True):
                 "market_view": {"version": market_view.DISPLAY_VERSION, **mv_stats,
                                 **({"fallback": True} if market_view.fallback_on() else {}),    # flag off: the key is absent
                                 "rule": "mc-1 rule (sports/model/market.py quote_prob filters + equal-weight log-odds "
-                                        "per source, nearest line moved with dispersion.json); target platform excluded",
+                                        "per source, nearest line moved with dispersion.json); target pricing family excluded",
                                 "sources": "every verified source: kalshi, polymarket, oddsapi:<book>, fanduel, "
                                            "betrivers (owner decision 2026-10-23); registered mc-1 forecasts keep "
                                            "REGISTER.md 10"},
@@ -1601,6 +1601,11 @@ def guard_row(league, row, forecasts, view_row, now, avail=None, opens=None, cou
             # its code); logged like sg-2 so tracked picks (held_quote) refuse it too
             x, pcode = board_view.price_age_hold(league, x, q.get("platform"), q.get("last_seen_at") or q.get("observed_at"), now)
             code = pcode or code
+            if (not code and not x.get("b") and x.get("ln") and mkc is None
+                    and q.get("record_id") in (row.get("market") or {}).get("own_family_only", ())):
+                code = "own_family_only"
+                x = board_view._held_side({"b": code, "v": "price-family-1",
+                                           "t": "Only a related book priced this line. No independent comparison."}, league, x)
         # cw-1204 / cw-1204b: the mark is stamped on the FINAL x - after av-1 and os-2 replace it - so every held quote
         # (any x.b) carries it (quote_x's own mark is re-derived here; idempotent). SPORTS_CW_ALL_HELD=0: only av-1 is
         # re-stamped, exactly as round 1 (an os-2 side hold then carries no mark, as before)
@@ -1613,7 +1618,8 @@ def guard_row(league, row, forecasts, view_row, now, avail=None, opens=None, cou
                         "record_id": q.get("record_id"), "line": line, "projection": mu, "p_over": po,
                         "p_under": pu, "lean": board_view.lean_of(*board_view.side_chances(league, po, pu, model_pp), mu, line), "l10": l10, "model": model,
                         "forecast_id": fid, "via": "forecast" if q.get("forecast_id") == fid else "line_read",
-                        "reason": code, "rule": availability.VERSION if avail else board_view.UE_VERSION
+                        "reason": code, "rule": availability.VERSION if avail else "price-family-1"
+                        if code == "own_family_only" else board_view.UE_VERSION
                         if code == board_view.UE_CODE else board_view.BD_VERSION
                         if code == board_view.BD_CODE else board_view.PRICE_AGE_VERSION
                         if code == board_view.PRICE_AGE_CODE else board_view.SANITY_VERSION,
@@ -1873,6 +1879,13 @@ def compact_forecasts(forecasts, rows):
         out[fid] = {"m": f["model_version"], "mu": f["projection_mean"], "po": f["p_over"], "pu": f["p_under"],
                     "pp": f["p_push"], "at": f["forecast_at"], "ro": 1 if f["research_only"] else 0,
                     "rv": f["for_revision"], "ln": f["line"], "k": f.get("kind")}
+        # Only an exact native forecast may join same-version settlement evidence.
+        # The website also checks the revision and signal against this tuple.
+        rid = f.get("offer_record_id")
+        if (rid and f["model_version"] == "sm-1" and f.get("grade_policy_version") == "sports-gp-1"
+                and not f["for_revision"] and f.get("offer_snapshot_ids") == f.get("input_snapshot_ids") == [rid]
+                and f.get("scope") == "full_game" and f.get("artifact_version") and f.get("calibration_version")):
+            out[fid]["ab"] = [f["artifact_version"], f["calibration_version"], rid]
         if f.get("confirmed_at"):                       # fc-confirm-1204: re-made from the same inputs at (absent = never)
             out[fid]["rc"] = f["confirmed_at"]
         d = f.get("detail") or {}
@@ -2021,7 +2034,7 @@ RESULTS_EVENTS_PER_PASS = 4
 def _event_settlements(con, event_ids):
     """CURRENT settlement per (platform, offer, side) of these events only (records_event index)."""
     cur = {}
-    for r in con.execute(f"SELECT payload FROM records WHERE kind='settlement' AND event_id IN "
+    for r in con.execute(f"SELECT payload FROM records WHERE kind='settlement' AND late=0 AND event_id IN "
                          f"({','.join('?' * len(event_ids))})", list(event_ids)):
         s = from_dict(store._unpack(r["payload"]))
         k = (s.platform, s.offer_id, s.side)
@@ -2032,7 +2045,7 @@ def _event_settlements(con, event_ids):
 
 def _current_settlements(con, league):
     cur = {}
-    for _, s in store.settlements(con):
+    for _, s in store.settlements(con, include_late=False):
         if league and s.event_id and not s.event_id.startswith(league + ":"):
             continue
         k = (s.platform, s.offer_id, s.side)

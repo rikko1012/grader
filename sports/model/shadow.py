@@ -595,9 +595,20 @@ def settle(scon, path=None, now=None, deadline=None, fired=None):
         if row:
             newest = max(newest, row[0] or newest)
     n = 0
-    from .learning import event_sig
+    from .learning import (
+        _current_for_side,
+        _pending_checks,
+        _reuse_scored,
+        _settlements_for_event,
+        event_sig,
+    )
     done = dict(con.execute("SELECT event_id, sig FROM shadow_events"))
     meta = dict(con.execute("SELECT key, value FROM shadow_meta"))
+    pending = _pending_checks(scon, con, evs.intersection(done), meta.get("resume_event"), deadline)
+    if pending is None:
+        con.close()
+        return {"shadow_scored": 0, "partial": True, "events_left": max(1, len(evs))}
+    pending.intersection_update(evs)  # retention can retire a forecast event between passes
     left, cursor, i = 0, None, 0
     evs = sorted(evs)
     order, k = evs, 0
@@ -609,7 +620,8 @@ def settle(scon, path=None, now=None, deadline=None, fired=None):
     sweep = (meta.get("sweep_start") or meta["resume_event"]) if sweeping else (order[0] if order else None)
     sweep_newest = (meta.get("sweep_newest") or newest) if sweeping else newest
     todo = len(order)
-    if sweeping and order and deadline is not None:    # an unbounded run walks every event
+    # A pre-upgrade sweep can already have passed an event that needs checking.
+    if sweeping and order and deadline is not None and not pending:
         sk = next((j for j, e in enumerate(evs) if e >= sweep), len(evs)) % len(evs)
         todo = (sk - k) % len(evs) or len(evs)
     for i, ev in enumerate(order[:todo]):
@@ -622,27 +634,29 @@ def settle(scon, path=None, now=None, deadline=None, fired=None):
         f_n, f_top, f_tot = con.execute("SELECT COUNT(*), MAX(rowid), SUM(rowid) FROM shadow_forecasts "
                                         "WHERE event_id = ?", (ev,)).fetchone()
         sig = f"{event_sig(scon, ev)}|{f_n}:{f_top}:{f_tot}"
-        if done.get(ev) == sig:
+        if ev not in pending and done.get(ev) == sig:
             continue
-        by_offer = {}
-        for r in scon.execute("SELECT source, source_key, payload FROM records WHERE kind='settlement' AND event_id=? "
-                              "ORDER BY source_key, revision", (ev,)):
-            by_offer.setdefault((r["source"], r["source_key"].rsplit("|", 1)[0]), []).append(store._rec(r))
+        resume_sig = sig + "|current" if ev in pending else sig
+        by_offer = _settlements_for_event(scon, ev)
         if not by_offer:
+            if ev in pending:
+                con.execute("DELETE FROM settlement_checks_v1 WHERE event_id=?", (ev,))
+                con.commit()
             continue
+        current = _current_for_side(by_offer)
         stopped = False
         # inside the event a stopped run left off in, records unchanged since: start at the forecast it stopped at
         start = int(meta["resume_rowid"]) if (i == 0 and ev == meta.get("resume_event") and meta.get("resume_rowid")
-                                              and meta.get("resume_sig") == sig) else 0
+                                              and meta.get("resume_sig") == resume_sig) else 0
         for row, sid, rid, line, side, p_side, p_push, lg, st, mv in con.execute(
                 "SELECT rowid, shadow_id, offer_record_id, line, chosen_side, p_side, p_push, league, stat, "
                 "model_version FROM shadow_forecasts WHERE event_id = ? AND rowid >= ? ORDER BY rowid",
-                (ev, start)).fetchall():
+                (ev, start)):
             if deadline is not None and time.time() >= deadline:
                 stopped = True                             # 2026-11-20: checked per forecast too; no mark for this event
-                cursor = None if (fired and fired()) else (row, sig)    # see learning.on_settled
+                cursor = None if (fired and fired()) else (row, resume_sig)    # see learning.on_settled
                 break
-            if side is None:
+            if side is None or _reuse_scored(con, sid, side, current, shadow=True):
                 continue
             offer = store.get(scon, rid)
             if offer is None:
@@ -652,9 +666,6 @@ def settle(scon, path=None, now=None, deadline=None, fired=None):
             if not sts:
                 continue
             cur = max(sts, key=lambda x: x.revision)
-            if con.execute("SELECT 1 FROM shadow_scorecard WHERE shadow_id = ? AND settlement_id = ?",
-                           (sid, cur.settlement_id)).fetchone():
-                continue                                   # already scored against its current settlement
             status, _ = settlement.at_line(cur, line, side)
             con.execute("UPDATE shadow_scorecard SET superseded = 1 WHERE shadow_id = ? AND settlement_id != ?",
                         (sid, cur.settlement_id))
@@ -668,6 +679,8 @@ def settle(scon, path=None, now=None, deadline=None, fired=None):
             left = todo - i
             break
         con.execute("INSERT OR REPLACE INTO shadow_events (event_id, sig) VALUES (?, ?)", (ev, sig))
+        if ev in pending:
+            con.execute("DELETE FROM settlement_checks_v1 WHERE event_id=?", (ev,))
         con.commit()
     con.execute("DELETE FROM shadow_meta WHERE key IN ('resume_event', 'resume_rowid', 'resume_sig', 'sweep_start', "
                 "'sweep_newest')")

@@ -428,9 +428,9 @@ def build_resolver(con, lg, observed_at, out):
     batch = adapters.Batch()
     for d in range(-1, WINDOW_DAYS.get(league, 2) + 1):
         body = espn.scoreboard_raw(lg, today + timedelta(days=d))
-        batch.extend(adapters.espn_events(body, lg, observed_at, prev))
+        batch.extend(adapters.espn_events(body, lg, now_utc(), prev))
     res = store.put_many(con, batch.records)
-    store.quarantine_many(con, batch.quarantine, league, observed_at)
+    store.quarantine_many(con, batch.quarantine, league, now_utc())
     out["espn_events"] = {k: res[k] for k in ("inserted", "duplicate", "revision", "invalid")}
     events = [r for r in batch.records if r.KIND == "event"]
     rosters = identity.Rosters()
@@ -447,9 +447,9 @@ def build_resolver(con, lg, observed_at, out):
         except net.HttpError as e:
             rb.q("player", "espn", tid, f"roster_fetch_failed: {e}")
             continue
-        rb.extend(adapters.espn_roster(body, lg, tid, observed_at, rosters, open_m))
+        rb.extend(adapters.espn_roster(body, lg, tid, now_utc(), rosters, open_m))
     res = store.put_many(con, rb.records)
-    store.quarantine_many(con, rb.quarantine, league, observed_at)
+    store.quarantine_many(con, rb.quarantine, league, now_utc())
     out["espn_rosters"] = {"teams": len(team_ids), **{k: res[k] for k in ("inserted", "duplicate", "revision")}}
     all_events = list(_stored_events(con, league).values())
     return adapters.Resolver(league, teams, all_events, rosters)
@@ -529,15 +529,19 @@ def ingest_league(con, league, sources=SOURCES):
     if "pp" in sources:
         try:
             body = cache.fetch("lines:prizepicks", league, lines.REFRESH_S, lambda: lines._fetch_pp(lg), refresh=True)
-            out["prizepicks"] = _store_offers(con, "prizepicks", league, adapters.pp_offers(body, lg, observed_at,
-                                                                                            resolver), observed_at, True)
+            # Resolver and feed reads take time. Neither an offer nor a
+            # withdrawal was known at run start. Date each successful read.
+            received = now_utc()
+            batch = adapters.pp_offers(body, lg, received, resolver)
+            out["prizepicks"] = _store_offers(con, "prizepicks", league, batch, received, True)
         except (net.HttpError, ValueError) as e:
             out["prizepicks"] = {"ok": False, "error": str(e)[:200]}
     if "ud" in sources:
         try:
             body = cache.fetch("lines:underdog", league, lines.REFRESH_S, lambda: lines._fetch_ud(lg), refresh=True)
-            out["underdog"] = _store_offers(con, "underdog", league, adapters.ud_offers(body, lg, observed_at, resolver),
-                                            observed_at, True)
+            received = now_utc()
+            batch = adapters.ud_offers(body, lg, received, resolver)
+            out["underdog"] = _store_offers(con, "underdog", league, batch, received, True)
         except (net.HttpError, ValueError) as e:
             out["underdog"] = {"ok": False, "error": str(e)[:200]}
     if "kalshi" in sources and kalshi.SERIES.get(league):
@@ -560,10 +564,10 @@ def ingest_league(con, league, sources=SOURCES):
                 continue
             # The ESPN lookup and the shared gate can take time. Don't mark
             # a price available at worker start before the page was received.
-            one=adapters.kalshi_offers(evs, lg, now_utc() if fair else observed_at, market, resolver)
+            one=adapters.kalshi_offers(evs, lg, now_utc(), market, resolver)
             progress.append((series,attempted,"ok",len(one.records)))
             kb.extend(one)
-        out["kalshi"] = _store_offers(con, "kalshi", league, kb, now_utc() if fair else observed_at,
+        out["kalshi"] = _store_offers(con, "kalshi", league, kb, now_utc(),
                                        not failed and (not fair or not kb.quarantine))
         if fair:
             kalshi_cycle.record(league,progress)
@@ -573,9 +577,11 @@ def ingest_league(con, league, sources=SOURCES):
             out["kalshi"]["errors"] = failed[:5]
     if "injuries" in sources:
         try:
-            ib = adapters.espn_injuries(_espn_injuries_raw(lg), lg, observed_at)
+            report = _espn_injuries_raw(lg)
+            received = now_utc()
+            ib = adapters.espn_injuries(report, lg, received)
             res = store.put_many(con, ib.records)
-            store.quarantine_many(con, ib.quarantine, league, observed_at)
+            store.quarantine_many(con, ib.quarantine, league, received)
             out["injuries"] = {k: res[k] for k in ("inserted", "duplicate", "revision", "invalid")}
         except (net.HttpError, ValueError) as e:
             out["injuries"] = {"ok": False, "error": str(e)[:200]}

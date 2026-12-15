@@ -37,6 +37,7 @@ def signature(platform, entry_type, keys):
 # re-forecast can change the allocation without changing the line at all.
 # Observation timestamps, settlement lookups and member filters are excluded.
 EVIDENCE = ("projection", "p_push", "multiplier", "model_staked", "revision", "pkey", "price_basis")
+ORDER_EVIDENCE = ("selection_score", "selection_evidence")
 IDENTITY = ("sport", "event", "book", "row_id", "stat", "period", "line", "line_type", "start", "side",
             "model", "p", "grade", "rank_p", "rank_p_c1", "awper_hs", *EVIDENCE)
 
@@ -46,7 +47,14 @@ def _digest(value):
 
 
 def _line_sig(rec):
-    parts = sorted(_digest([leg.get(field) for field in IDENTITY]) for leg in rec.get("legs") or [])
+    # Keep every historical signature byte-identical when no matched cell was used.
+    def signature(leg):
+        fields = [leg.get(field) for field in IDENTITY]
+        ev = leg.get("selection_evidence")
+        if isinstance(ev, dict) and ev:
+            fields.extend([leg.get("selection_score"), {k: v for k, v in ev.items() if k not in ("as_of", "label")}])
+        return _digest(fields)
+    parts = sorted(signature(leg) for leg in rec.get("legs") or [])
     return _digest([rec.get("platform"), rec.get("entry_type"), parts])
 
 
@@ -99,6 +107,8 @@ def _leg(l, slug=None, settle=None):
          "event": l.get("event"), "start": l.get("start"), "p": l.get("p"), "rank_p": round(l["rank_p"], 4) if isinstance(l.get("rank_p"), float) else l.get("rank_p"),
          "grade": l.get("grade"), "model": l.get("model_version")}
     d.update((k, l[k]) for k in EVIDENCE if l.get(k) is not None)
+    if l.get("selection_evidence") and l.get("selection_score") is not None:
+        d.update(selection_score=l["selection_score"], selection_evidence=l["selection_evidence"])
     if l.get("awper_hs"):
         d["awper_hs"] = True
     if l.get("rank_p_c1") is not None:          # c1 shadow rank (slip_rank_c1, AUTOBUILD_RANK_C1_LOG=1 only): logged, never used to rank

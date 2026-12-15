@@ -227,6 +227,11 @@ def ranked_chance(sport, stat, side, p, p_push, research, table):
 def band_text(rec, sport, line_type="standard"):
     if not rec or not rec.get("n"):
         return "No settled record for this band yet"
+    if rec.get("matched"):
+        games = rec["matches"]
+        return (f"{rec['label']} {rec['side'].title()} · {rec['band']} · "
+                f"{rec['observed'] * 100:.1f}% hit rate with equal weight per game "
+                f"({rec['n']} settled across {games} {'games' if games != 1 else 'game'})")
     if rec.get("sport_band"):
         return f"{SPORT_LABEL.get(sport, sport)} picks stated {rec['band']}: won {rec['observed'] * 100:.1f}% of {rec['n']} settled"
     alt = " (standard lines)" if sport == "cs2" and line_type in ("goblin", "demon") else ""
@@ -414,6 +419,10 @@ def make_leg(rec, table):
         q *= 1 - sc["p_push"]                       # soccer / tennis chances are stated on a non-push result; all_hit multiplies rank_p
     elif rec["sport"] in ("nba", "nfl") and research_push_on() and _num(sc.get("p_push")) and 0 < sc["p_push"] < 1:
         q *= 1 - sc["p_push"]                       # sp-1 (default OFF): a whole-number NBA / NFL line's push is not a win either
+    selection = {}
+    if rec["sport"] in ("nba", "nfl") and rec.get("_ab_profile"):
+        import auto_build_evidence
+        selection = auto_build_evidence.selection(rec, table, SPORT_BANDS, p_rank, q, PRIOR_K)
     start = rec["event"].get("lock_utc") or rec["event"].get("start_utc")
     return {"key": leg_key(offer["platform"], offer["offer_id"], side), "sport": rec["sport"], "book": offer["platform"], "row_id": str(offer["offer_id"]),
             "side": side, "line": offer.get("line"), "line_type": m.get("line_type") or "standard", "event": str(rec["event"]["id"]),
@@ -423,6 +432,7 @@ def make_leg(rec, table):
             "period_label": m.get("period_label") or m["period"], "p": p, "p_push": sc.get("p_push") or 0.0, "rank_p": q, "band": band,
             "research": research, "model_staked": units_all.approved(sc), "grade": sc.get("grade"), "multiplier": (offer.get(side) or {}).get("payout"), "model_version": sc.get("model_version"),
             "prop": prop_key(rec), "revision": offer.get("revision"), "read_rev": sc.get("read_rev"), "projection": sc.get("projection"),
+            **selection,
             **({"price_basis": "sports-decided-rank-1"} if typed else {}),
             **({"price_basis": "cs2-decided-rank-1"} if decided_cs2 else {}),
             # an AWPer's CS2 headshot line (record_of marks the AWPer): the member's AWPer-headshot rule (workspace_api._gen_opts)
@@ -452,7 +462,7 @@ def pool(records, now=None, feeds=None, research_ok=False, table=None, exclude=(
             if by_book is not None:
                 b = by_book.setdefault(str(((rec.get("offer") if isinstance(rec, dict) else None) or {}).get("platform")), {})
                 b[r] = b.get(r, 0) + 1
-    legs.sort(key=lambda l: (-l["rank_p"], -l["p"], l["key"]))
+    legs.sort(key=order_key)
     seen = {}
     for l in legs:                                          # rank on its own platform: the slip a member builds is one platform
         seen[l["book"]] = seen.get(l["book"], 0) + 1
@@ -557,8 +567,17 @@ def scope_choice(legs, value=lambda l: l["rank_p"]):
     return [l for l in legs if id(l) not in drop], notes
 
 
+def order_value(leg):
+    """Ranking only. Payouts, hit probabilities and grades never consume this."""
+    return leg.get("selection_score", leg["rank_p"])
+
+
+def order_key(leg):
+    return (-order_value(leg), -leg["p"], leg["key"])
+
+
 def _score(l, uses):
-    return math.log(max(l["rank_p"], 1e-9)) - REUSE_PENALTY * uses(l)
+    return math.log(max(order_value(l), 1e-9)) - REUSE_PENALTY * uses(l)
 
 
 def _search_pool(cands, mix, uses):
@@ -797,11 +816,13 @@ def payout(platform, entry_type, legs):
     return None if m is None else {"multiple": m, "entry_type": entry_type or "standard", "source": rules.UD_PAYOUTS, "page_date": rules.UD_PAYOUT_PAGE}
 
 
-def why_line(legs, pool_size, first, reused, spread=False, exact=True):
+def why_line(legs, pool_size, first, reused, spread=False, exact=True, matched=False):
     matches = len({(l["sport"], l["event"]) for l in legs})
     ranks = ", ".join(str(l["rank"]) for l in sorted(legs, key=lambda l: l["rank"]))
     head = ("Best all-hit chance that leaves room for more slips without repeated props" if spread
             else "Best all-hit chance on the board" if first else "Best all-hit chance left" + ("" if reused else " with unused props"))
+    if matched:
+        head = "Ranked using settled results by stat and side where available"
     if matches < len(legs):
         head = "Shared match, so no combined probability"
     elif not exact:
@@ -813,7 +834,7 @@ def why_line(legs, pool_size, first, reused, spread=False, exact=True):
     cohort = ("NBA/NFL" if all(l["sport"] in ("nba","nfl") for l in research)
               else "/".join(sorted({l["sport"].upper() for l in research})))
     tail = f"; {len(research)} {cohort} {'leg' if len(research) == 1 else 'legs'} ranked by Grader chance (no settled record yet)" if research else ""
-    if research or matches < len(legs) or not exact:
+    if matched or research or matches < len(legs) or not exact:
         games = "match" if matches == 1 else "matches"
         return f"{head}. {matches} {games}, {one}. Selected legs rank {ranks} of {pool_size}{tail}."
     return f"{head}: {matches} matches, {one}; legs rank {ranks} of {pool_size} by share of settled picks won{tail}."
@@ -848,6 +869,7 @@ def build(legs, opts):
         return out
     cap = max_goblins(lines)
     cands = [l for l in legs if l["book"] == platform and line_ok(l, lines)]
+    matched = any("selection_score" in l for l in cands)
     # the "of N" in why_line counts the pool the ranks come from: pool() ranks every leg of the platform, before the member's line
     # rule drops goblins / demons here (counting cands gave "legs rank 4, 5, 6 of 5" when goblins were left out)
     ranked_n = sum(1 for l in legs if l["book"] == platform)
@@ -907,7 +929,7 @@ def build(legs, opts):
         got = sorted(got, key=lambda l: l["rank"])
         slips.append({"platform": platform, "entry_type": et, "legs": got, "all_hit": all_hit(got), "payout": payout(platform, et, got),
                       "same_match": len({(l["sport"], l["event"]) for l in got}) < len(got),
-                      "why": why_line(got, ranked_n, k == 0, reused, spread=spread and k == 0, exact=exact and packed is not False)})
+                      "why": why_line(got, ranked_n, k == 0, reused, spread=spread and k == 0, exact=exact and packed is not False, matched=matched)})
     shortage = None
     if len(slips) < count:
         shortage = _shortage(legs, cands, slips, opts, platform, size, lines, mix, same_match, no_repeat, exact, packed)
@@ -971,7 +993,7 @@ def _shortage(legs, cands, slips, opts, platform, size, lines, mix, same_match, 
 def _brief(l):
     return {"key": l["key"], "sport": l["sport"], "book": l["book"], "row_id": l["row_id"], "side": l["side"], "player": l["player"],
             "line": l["line"], "stat_label": l["stat_label"], "period_label": l["period_label"], "p": l["p"], "rank": l["rank"],
-            "band": band_text(l["band"], l["sport"], l["line_type"])}
+            "band": band_text(l.get("selection_evidence") or l["band"], l["sport"], l["line_type"])}
 
 
 def advise(slip, legs_by_key, ranked, entry_type=None, lines="all"):
@@ -1006,8 +1028,10 @@ def advise(slip, legs_by_key, ranked, entry_type=None, lines="all"):
         bar = (me["rank_p"] + REPLACE_GAIN) if me is not None else -1.0
         base = set(problems(others, s.get("book"), entry_type)) if others else set()     # what the other legs already break is theirs
         for c in ranked:                                    # best first: the first fitting leg above the bar is the answer
-            if c["rank_p"] <= bar:
-                break
+            # Order can incorporate matched history. A replacement still
+            # needs the original gain in chance AND a better ranking score.
+            if c["rank_p"] <= bar or (me is not None and order_value(c) <= order_value(me)):
+                continue
             if c["book"] != s.get("book"):
                 continue
             if not line_ok(c, lines):

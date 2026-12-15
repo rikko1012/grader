@@ -1464,7 +1464,7 @@ def _event_settlement_rows(scon, eid):
     """{(platform, offer_id): {side: settlement dict + "_known_at" / "_revision"}} - the CURRENT (highest) settlement
     revision per side of each offer of one event (settlements are never archived; one indexed read)."""
     best = {}
-    for r in scon.execute("SELECT source, source_key, revision, known_at, payload FROM records WHERE kind = 'settlement' AND "
+    for r in scon.execute("SELECT source, source_key, revision, known_at, payload FROM records WHERE kind = 'settlement' AND late=0 AND "
                           "event_id = ?", (eid,)):
         k = (r["source"], r["source_key"])
         if k not in best or r["revision"] > best[k][0]:

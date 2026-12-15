@@ -65,6 +65,18 @@
     else if (mk.c && nn(mk.l) && mk.l === q.l) c = mk.c;
     return c && c.n > 0 && nn(c.po) && nn(c.pu) ? c : null;
   }
+  // Mirrors board_view.family_of for older snapshots without per-quote fallbacks.
+  function fallbackFamily(platform) {
+    var p = String(platform || "").split(":").pop().toLowerCase();
+    return p === "betrivers" || p === "unibet_au" ? "kambi" : p;
+  }
+  function fallbackAt(mk, q) {
+    if (!mk || !mk.fb) return null;
+    var fb = mk.fb_at && Object.prototype.hasOwnProperty.call(mk.fb_at, q.r) ? mk.fb_at[q.r] : mk.fb;
+    if (!fb || !Array.isArray(fb.books)) return null;
+    var own = fallbackFamily(q.p);
+    return fb.books.some(function (p) { return fallbackFamily(p) === own; }) ? null : fb;
+  }
   // = sports/board_view.PUSH_COND_LEAGUES / side_chances (n4s-1 contract 2026-12-03): an NBA whole line (push chance pp > 0)
   // leans on P(side | no push) = p / (1 - pp); every other league / half line reads po / pu as given
   var PUSH_COND_LEAGUES = ["nba"], N4_SPLIT_LEAGUES = ["nba"];   // = board_view N4_SPLIT_LEAGUES (n4s-1)
@@ -157,7 +169,7 @@
     }
     // SPORTS_MARKET_FALLBACK (snapshot mk.fb, display only): the books' own readings at this exact line when none passed
     // the frozen 15-minute rule. Shown in the Market cell as a stale fallback; never a lean, edge, gap or sort input.
-    var fb = m.mk && m.mk.fb;
+    var fb = fallbackAt(m.mk, q);
     r.marketFallback = !mkc && fb && fb.n > 0 && nn(fb.po) && fb.l === q.l ? fb : null;
     // ml-1204: a fallback whose oldest price is past the po-1204 30-minute limit (or of unknown age) is not shown (display only)
     if (r.marketFallback && !S.oldLabels() && !(nn(fb.age) && fb.age <= S.KALSHI_MAX_S)) r.marketFallback = null;

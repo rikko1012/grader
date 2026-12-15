@@ -1020,6 +1020,8 @@ def league_block(con, lg, now, rows, mv_preview=None, prepared=None):
                                     "ROW_NUMBER() OVER (PARTITION BY k3 ORDER BY a, b, m, pos) AS rn FROM opp) WHERE rn = 1 "
                                     "ORDER BY first")
         total, stats = Summary(unique_props=True), {}
+        from .auto_build_results import Reliability
+        auto_build = Reliability(lg, now, BANDS)
         cal, bnd, grd = Calibration(), Bands(), Grades(lg)
         batch_rec, batch_cal = [], []
         for pos, (blob,) in enumerate(props):
@@ -1031,6 +1033,7 @@ def league_block(con, lg, now, rows, mv_preview=None, prepared=None):
             acc.add(r)
             cal.add(r)
             bnd.add(r)
+            auto_build.add(r)
             if lg == "nba" and r.get("model") == "sm-1":    # mvlean-1: the open line of the row's single pick'em book
                 oks = _open_keys(r)
                 got = sp.execute("SELECT ln FROM opn WHERE k = ?", (repr(oks[0]),)).fetchone() if len(oks) == 1 else None
@@ -1075,7 +1078,8 @@ def league_block(con, lg, now, rows, mv_preview=None, prepared=None):
             "recent": rec, "model_gate": model_gate(lg),
             "calendar": calendar,
             "head_to_head": {"version": HH_VERSION, "method": HH_METHOD, "rows": hh_rows},
-            "raw_counts": raw, "counting": COUNTING}
+            "raw_counts": raw, "counting": COUNTING,
+            **auto_build.result(con)}
 
 
 def _spill_rows(sp, rows):

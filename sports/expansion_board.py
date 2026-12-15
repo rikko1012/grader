@@ -1954,6 +1954,7 @@ def collect(sport):
     from . import net
     from .expansion_sources import get_json
     rows, sources = [], {}
+    private_terms = None
     pp = lambda league: (PP_URL, {"league_id": league, "per_page": 1000, "single_stat": "true", "game_mode": "pickem"})
     leagues_path = sport == "soccer" and pp_leagues_on()
     shared = _shared_pp(sport)
@@ -1998,6 +1999,12 @@ def collect(sport):
                 remember(body, sport, root(sport))      # v3 card pictures only; never fails the read
             else:
                 found = adapters.underdog(body, observed) if sport == "tennis" else adapters.underdog_soccer(body, observed)
+                if sport == "tennis" and os.getenv("SCOUT_TENNIS_BO3_RECONCILE", "1") == "1":
+                    try:
+                        from . import tennis_bo3_terms_1215
+                        private_terms = tennis_bo3_terms_1215.prepare(body, found, observed)
+                    except Exception:
+                        private_terms = None  # private proof must never affect the board read
             del body
             if source == "prizepicks_mls":
                 found = [r for r in found if r["variant"] == "standard"]   # members see standard lines only
@@ -2026,7 +2033,13 @@ def collect(sport):
     else:
         odds, odds_sources=collect_odds(sport,lambda url,**kw:get_json(sport,url,**kw),directory)
     sources.update(odds_sources)
-    return save(sport, rows, sources, now_utc(),game_odds=odds)
+    snapshot = save(sport, rows, sources, now_utc(),game_odds=odds)
+    if private_terms is not None:
+        try:
+            tennis_bo3_terms_1215.save(directory, private_terms)
+        except Exception:
+            pass  # the optional comparison will skip a missing or stale proof
+    return snapshot
 
 
 def board(req):

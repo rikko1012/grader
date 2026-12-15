@@ -2724,6 +2724,7 @@ def _slip_table_compute(srv):
             if got and bands_keep_on():
                 _LAST_BANDS[lg] = got
         except Exception:                   # the sports Results file is down: that league ranks at the research weight
+            mod = None
             # audit 2026-11-28 (transient-failure rule): a failed read keeps the league's last good bands, and the table is
             # read again after BANDS_RETRY_S instead of caching the fallback for CAL_TTL (15 min of pre-sb-1 ordering)
             got = (_LAST_BANDS.get(lg) or []) if bands_keep_on() else []
@@ -2734,6 +2735,16 @@ def _slip_table_compute(srv):
         times[lg] = round(time.perf_counter() - t, 3)
         if got:
             bands[lg] = got
+            if lg in ("nba", "nfl") and lg not in failed and mod is not None and os.environ.get("AUTOBUILD_MATCHED_1215", "1") != "0":
+                # This optional lookup reuses the Results cache, never _LAST_BANDS.
+                try:
+                    import auto_build_evidence
+                    history = mod.auto_build_history(srv, lg)
+                    matched = auto_build_evidence.index(history, lg, sq.SPORT_BANDS, horizon=CAL_TTL + GEN_TTL)
+                    if matched:
+                        table.setdefault("matched", {})[lg] = matched
+                except Exception:              # isolated missing/bad history must not drop any legs
+                    pass
     table["sport_bands"] = bands
     _TABLE_READS.update(failed=tuple(failed), at=time.time(), times=times)
     return (200, table, BANDS_RETRY_S) if missed and bands_keep_on() else (200, table)
@@ -2893,12 +2904,19 @@ def _cs2_canon(index):
     return out
 
 
+def _pool_matches(hit, snap, sport):
+    if not hit or hit[0] is not snap["body"]:
+        return False
+    # Private version proofs may change while the displayed bytes are reused.
+    return sport not in ("nba", "nfl") or (len(hit) > 5 and hit[5] is snap.get("index"))
+
+
 def _slip_pool_of(snap, sport, table, books_out=None):
     """The cached pool of one snapshot build. books_out receives the per-platform counts of that same build."""
     body = snap["body"]
     with _SLIP_LOCKS[sport]:
         hit = _SLIP_POOL.get(sport)
-        if hit and hit[0] is body and hit[1] is table:
+        if _pool_matches(hit, snap, sport) and hit[1] is table:
             if books_out is not None:
                 books_out.update(hit[4])
             return hit[2], hit[3]
@@ -2913,6 +2931,8 @@ def _slip_pool_of(snap, sport, table, books_out=None):
             b["source"] += 1
             try:
                 rec = record_of(x) if sport == "cs2" else x if sport == "dota" else x["rec"] if isinstance(x["rec"], dict) else json.loads(x["rec"])
+                if sport in ("nba", "nfl") and x.get("ab_profile"):
+                    rec = dict(rec, _ab_profile=x["ab_profile"])
                 if canon:
                     eid, kind = event_id(x)
                     if kind == "derived" and canon.get(eid):
@@ -2940,7 +2960,7 @@ def _slip_pool_of(snap, sport, table, books_out=None):
                     source_event = event_id(raw)[0]
                     if source_event != leg["event"] and canon.get(source_event) == leg["event"]:
                         leg["source_event"] = source_event
-        _SLIP_POOL[sport] = (body, table, legs, why, books)
+        _SLIP_POOL[sport] = (body, table, legs, why, books, snap.get("index") if sport in ("nba", "nfl") else None)
         if books_out is not None:
             books_out.update(books)
         return legs, why
@@ -3025,7 +3045,7 @@ def _wire_slip(s, srv, now):
                      "revision": l.get("revision"), "read_rev": l.get("read_rev"), "player_key": l.get("pkey"),
                      **({"source_event": l["source_event"]} if l.get("source_event") else {}),
                      "player": l["player"], "p": l["p"], "rank": l["rank"], "rank_p": round(l["rank_p"], 4), "research": l["research"],
-                     "record": sq.band_text(l["band"], l["sport"], l["line_type"]),
+                     "record": sq.band_text(l.get("selection_evidence") or l["band"], l["sport"], l["line_type"]),
                      "start": l.get("start"), "event": l.get("event"), "stat": l.get("stat"), "period": l.get("period")} for l in s["legs"]]}
     # A draft is useful for research even when no stake is approved. Never turn the
     # displayed letter, a table example or a previously saved entry into approval.
@@ -3108,7 +3128,7 @@ def _eligible(o, legs):
 
 def _ranked(legs):
     """Copies, best first, each ranked on its own platform."""
-    legs = sorted(legs, key=lambda l: (-l["rank_p"], -l["p"], l["key"]))
+    legs = sorted(legs, key=sq.order_key)
     out, seen = [], {}
     for l in legs:
         seen[l["book"]] = seen.get(l["book"], 0) + 1
@@ -3201,7 +3221,7 @@ def ev_supported(srv, app, sports, ev_doc, horizon=None):
         if snap is None:
             continue
         hit = _SLIP_POOL.get(sport)
-        table = hit[1] if hit and hit[0] is snap["body"] else _slip_table(srv)
+        table = hit[1] if _pool_matches(hit, snap, sport) else _slip_table(srv)
         got = _slip_pool(srv, sport, table)
         if got is None:
             continue

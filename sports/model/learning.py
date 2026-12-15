@@ -75,6 +75,66 @@ def event_sig(scon, ev):
     return "projection-review-1|" + "|".join(out)
 
 
+_CHECK_PAGE = 4096
+_CHECK_SQL = """SELECT source, source_key, late, revision, rid
+    FROM records INDEXED BY records_current
+    WHERE kind='settlement' AND (source, source_key, late, revision, rid) > (?, ?, ?, ?, ?)
+    ORDER BY source, source_key, late, revision, rid LIMIT ?"""
+
+
+def _pending_checks(scon, scores, marked, resume, deadline):
+    """One-time check of pre-fix marks in either scorecard. No store writes.
+
+    Only a delayed arrival or a third (or later) revision can have left the
+    wrong result active. Page the covering index once, fetching event IDs
+    only for these candidates. Cursor and queue commit together. A fresh
+    scorecard has no previous marks to check. New arrivals already change
+    event_sig. Completed events keep their ordinary signatures.
+    """
+    scores.execute("CREATE TABLE IF NOT EXISTS settlement_checks_v1 (event_id TEXT PRIMARY KEY, cursor TEXT)")
+    row = scores.execute("SELECT cursor FROM settlement_checks_v1 WHERE event_id=''").fetchone()
+    if not row and not marked and not resume:
+        scores.execute("INSERT INTO settlement_checks_v1 VALUES ('', 'done')")
+        scores.commit()
+        return set()
+    cursor = row[0] if row else None
+    while cursor != "done":
+        if _past(deadline):
+            return None
+        key = json.loads(cursor) if cursor else ("", "", 0, 0, 0)
+        page = scon.execute(_CHECK_SQL, (*key, _CHECK_PAGE)).fetchall()
+        ids = [rid for _, _, late, rev, rid in page if late or rev >= 3]
+        for j in range(0, len(ids), 256):
+            part = ids[j:j + 256]
+            query = "SELECT DISTINCT event_id FROM records WHERE rid IN (" + ",".join("?" * len(part)) + ")"
+            scores.executemany("INSERT OR IGNORE INTO settlement_checks_v1(event_id) VALUES (?)",
+                               ((ev,) for ev, in scon.execute(query, part) if ev and (ev in marked or ev == resume)))
+        cursor = json.dumps(tuple(page[-1])) if len(page) == _CHECK_PAGE else "done"
+        scores.execute("INSERT OR REPLACE INTO settlement_checks_v1 VALUES ('', ?)", (cursor,))
+        scores.commit()
+    return {r[0] for r in scores.execute("SELECT event_id FROM settlement_checks_v1 WHERE event_id <> ''")}
+
+
+def _settlements_for_event(scon, ev):
+    """Latest non-delayed row per offer and side by store revision.
+
+    A delayed row consumes a store revision but never becomes current.
+    The next genuine correction can reuse its payload revision number.
+    """
+    latest = {}
+    for row in scon.execute("SELECT source, source_key, revision, payload FROM records INDEXED BY records_event "
+                            "WHERE kind='settlement' AND event_id=? AND late=0", (ev,)):
+        key = row["source"], row["source_key"]
+        if key not in latest or row["revision"] > latest[key]["revision"]:
+            latest[key] = row
+    by_offer = {}
+    for (platform, key), row in latest.items():
+        s = store._rec(row)
+        if s.event_id == ev and s.identity() == (platform, key):
+            by_offer.setdefault((platform, s.offer_id), []).append(s)
+    return by_offer
+
+
 def _pit(fc, value, pmf_row=None, lo=None):
     if pmf_row is None or value is None:
         return None
@@ -137,6 +197,26 @@ def _current_for_side(by_offer):
     return out
 
 
+def _reuse_scored(con, key, side, current, *, shadow=False):
+    """A -> B -> A reuses A's immutable ID. Reactivate its scored
+    pair without rereading an archived offer or replacing any history.
+    An incomplete main review still goes through _score_one.
+    """
+    if shadow:
+        read = "SELECT settlement_id,superseded FROM shadow_scorecard WHERE shadow_id=?"
+        activate = "UPDATE shadow_scorecard SET superseded=(settlement_id != ?) WHERE shadow_id=?"
+    else:
+        read = ("SELECT s.settlement_id,s.superseded FROM scorecard s "
+                "JOIN projection_reviews p USING(forecast_id,settlement_id) WHERE s.forecast_id=?")
+        activate = "UPDATE scorecard SET superseded=(settlement_id != ?) WHERE forecast_id=?"
+    for sid, superseded in con.execute(read, (key,)):
+        if side in current.get(sid, ()):
+            if superseded:
+                con.execute(activate, (sid, key))
+            return True
+    return False
+
+
 def on_settled(scon, log=None, now=None, days=30, deadline=None, shadow_share=SHADOW_SHARE):
     """Score every forecast whose event has a settlement learned within the last `days`.
     Idempotent: one row per forecast x current settlement; a corrected settlement supersedes the earlier row.
@@ -188,10 +268,15 @@ def on_settled(scon, log=None, now=None, days=30, deadline=None, shadow_share=SH
     evs, order, left, pos, interrupted, cursor, todo = [], [], 0, 0, False, None, 0
     sweep = None
     try:
-        evs = [r[0] for r in scon.execute("SELECT DISTINCT event_id FROM records WHERE kind='settlement' AND "
-                                          "known_at >= ? AND event_id IS NOT NULL ORDER BY event_id", (cutoff,))]
         done = dict(lcon.execute("SELECT event_id, sig FROM learn_events"))
         resume = meta.get("resume_event")
+        pending = _pending_checks(scon, lcon, done, resume, main_deadline)
+        if pending is None:
+            left = 1                                    # discovery saved its cursor; keep the current sweep
+        else:
+            evs = sorted(pending.union(r[0] for r in scon.execute(
+                "SELECT DISTINCT event_id FROM records WHERE kind='settlement' AND known_at >= ? "
+                "AND event_id IS NOT NULL", (cutoff,))))
         k = next((j for j, e in enumerate(evs) if e >= resume), len(evs)) if resume else 0
         order = evs[k:] + evs[:k]
         # settlepost-1120 review: a sweep may span runs. It began at sweep_start; this run walks the events from where
@@ -201,7 +286,9 @@ def on_settled(scon, log=None, now=None, days=30, deadline=None, shadow_share=SH
         # change right after one full run is. A sweep starting now (none in progress) is the whole circle.
         sweep = (meta.get("sweep_start") or resume) if sweeping else (order[0] if order else None)
         todo = len(order)
-        if sweeping and order and sweep and deadline is not None:   # an unbounded run walks every event
+        # A pre-upgrade sweep can already have passed a queued event.
+        # Finish every queued check before declaring the scorecard caught up.
+        if sweeping and order and sweep and deadline is not None and not pending:
             sk = next((j for j, e in enumerate(evs) if e >= sweep), len(evs)) % len(evs)
             todo = (sk - k) % len(evs) or len(evs)
         for pos, ev in enumerate(order[:todo]):
@@ -213,14 +300,16 @@ def on_settled(scon, log=None, now=None, days=30, deadline=None, shadow_share=SH
             # is committed with the event's rows, so a run killed mid-way keeps what it finished (settle 1,500 s
             # timeouts, 2026-11-08: each run re-decoded every forecast of the season before its already-scored check).
             sig = event_sig(scon, ev)
-            if done.get(ev) == sig:
+            if ev not in pending and done.get(ev) == sig:
                 n_skip += 1
                 continue
-            by_offer = {}
-            for r in scon.execute("SELECT source, source_key, payload FROM records WHERE kind='settlement' AND "
-                                  "event_id=? ORDER BY source_key, revision", (ev,)):
-                by_offer.setdefault((r["source"], r["source_key"].rsplit("|", 1)[0]), []).append(store._rec(r))
+            # Never use a pre-fix cursor to skip the beginning of a repair.
+            resume_sig = sig + "|current" if ev in pending else sig
+            by_offer = _settlements_for_event(scon, ev)
             if not by_offer:
+                if ev in pending:
+                    lcon.execute("DELETE FROM settlement_checks_v1 WHERE event_id=?", (ev,))
+                    lcon.commit()
                 continue
             n_scored_ev += 1
             current = _current_for_side(by_offer)
@@ -229,7 +318,7 @@ def on_settled(scon, log=None, now=None, days=30, deadline=None, shadow_share=SH
             # before that point were all passed by that run (its rows committed before the cursor was saved), so they
             # are not walked again - an event bigger than one budget still finishes
             start = int(meta["resume_rid"]) if (pos == 0 and ev == meta.get("resume_event") and meta.get("resume_rid")
-                                                and meta.get("resume_sig") == sig) else 0
+                                                and meta.get("resume_sig") == resume_sig) else 0
             # The window selects newly learned results, not forecast ages. A delayed result or
             # correction must still update an older forecast. Stream this event's forecasts
             # so catching up a long history does not materialize every payload in memory.
@@ -239,15 +328,14 @@ def on_settled(scon, log=None, now=None, days=30, deadline=None, shadow_share=SH
                     stopped = True                      # rows so far are committed below; no mark for this event
                     # no cursor once the backstop fired: a read it interrupted may have answered None (a forecast
                     # skipped without a row) - the event is walked again from its first forecast
-                    cursor = None if fired[0] else (fr["rid"], sig)
+                    cursor = None if fired[0] else (fr["rid"], resume_sig)
                     break
                 fc = store._rec(fr)
                 fid = fr["record_id"]
                 if fc is None or not fc.offer_snapshot_ids or fc.chosen_side is None:
                     continue
                 n_fc += 1
-                if any(fc.chosen_side in current.get(sid, ()) for (sid,) in lcon.execute(
-                        "SELECT settlement_id FROM projection_reviews WHERE forecast_id=?", (fid,))):
+                if _reuse_scored(lcon, fid, fc.chosen_side, current):
                     n_fast += 1                         # already scored against its current settlement
                     continue
                 offer = store.get(scon, fc.offer_snapshot_ids[0])
@@ -259,9 +347,6 @@ def on_settled(scon, log=None, now=None, days=30, deadline=None, shadow_share=SH
                 if not sts:
                     continue
                 cur = max(sts, key=lambda x: x.revision)
-                if lcon.execute("SELECT 1 FROM projection_reviews WHERE forecast_id=? AND settlement_id=?",
-                                (fid, cur.settlement_id)).fetchone():
-                    continue
                 a, d = _score_one(lcon, icon, fid, fc, offer, cur)
                 n_new += a
                 n_diag += d
@@ -271,6 +356,8 @@ def on_settled(scon, log=None, now=None, days=30, deadline=None, shadow_share=SH
                 break
             lcon.execute("INSERT OR REPLACE INTO learn_events (event_id, sig, scored_at) VALUES (?,?,?)",
                          (ev, sig, now_utc()))
+            if ev in pending:
+                lcon.execute("DELETE FROM settlement_checks_v1 WHERE event_id=?", (ev,))
             lcon.commit()
     except sqlite3.OperationalError as e:
         if "interrupt" not in str(e).lower():

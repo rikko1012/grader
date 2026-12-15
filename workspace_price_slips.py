@@ -77,7 +77,12 @@ def positive_pool(legs, doc, horizon=20):
         key = '|'.join((leg['sport'], leg['book'], str(leg['row_id'])))
         r = rows.get((key, leg['side']))
         if r and r['line'] == leg['line'] and leg.get('line_type') == 'standard' and leg.get('multiplier') in (None, 1, 1.0):
-            out.append(dict(leg, rank_p=r['p_market']))
+            priced = dict(leg, rank_p=r['p_market'])
+            # Research order belongs to normal Auto-build only. This copy
+            # must use the exact consensus even when both sources exist.
+            priced.pop("selection_score", None)
+            priced.pop("selection_evidence", None)
+            out.append(priced)
     return out
 
 

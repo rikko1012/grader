@@ -846,9 +846,11 @@ def forecasts(con, league=None, event_id=None, player_id=None, model_version=Non
     return [x for x in recs if model_version is None or x[1].model_version == model_version]
 
 
-def settlements(con, offer_id=None, platform=None, forecast_id=None):
-    """Every settlement revision (oldest first). The CURRENT one per (offer, side) is the highest revision."""
+def settlements(con, offer_id=None, platform=None, forecast_id=None, *, include_late=True):
+    """Every settlement revision, oldest first. Current readers select the latest non-delayed revision."""
     w, a = ["kind = 'settlement'"], []
+    if not include_late:
+        w.append(CURRENT_SQL)
     if platform:
         w.append("platform = ?")
         a.append(platform)

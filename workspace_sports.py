@@ -558,7 +558,7 @@ def _exchange_ask(k, i):
 
 # owner 2026-11-12 ("make sure they all have grades"): a sports row without a letter names why in a few plain words on the row
 # (hold.short); the full sentence stays in hold.reason. The rules themselves are unchanged (sports/board_view, availability).
-HOLD_SHORT = {"cap": "Priced far from even", "gate": "Letters switched off", "ratio_low": "Projection far below line",
+HOLD_SHORT = {"own_family_only": "No independent price", "cap": "Priced far from even", "gate": "Letters switched off", "ratio_low": "Projection far below line",
               "ratio_high": "Projection far above line", "l10_contra": "Last 10 games disagree", "floor": "Not enough player data",
               "certain": "Forecast out of range", "thin": "Fewer than 3 games", "stale": "No game in the last year",
               "small_low": "Projection far below line", "role_low": "Projection far below line",
@@ -783,6 +783,12 @@ def record_of(lg, doc, m, q, view):
          "lean": lean, "start": ev.get("start_utc"), "started": bool(ev.get("started") or ev.get("locked")), "e": m.get("e"), "pid": m.get("pid"), "name": m.get("n") or "", "team": team, "st": m.get("st"),
          "scope": scope, "rev": rec["offer"]["revision"], "read_rev": rec["scout"]["read_rev"], "rid": rid, "pkey": pkey, "variant":q.get('v'),
          "line_type": rec["market"]["line_type"], "oid": oid}
+    if (lg in ("nba", "nfl") and held is None and not wh and not no_stake
+            and grade in ("A", "B", "C") and not rec["scout"].get("uncalibrated") and x["fid"]):
+        import auto_build_evidence
+        proof = auto_build_evidence.profile(q, (doc.get("fc") or {}).get(x["fid"]) or {}, x)
+        if proof:
+            x["ab_profile"] = proof
     if wh:
         x.update(po=None, pu=None, pp=None, wh=1)          # cw-1204 / po-1204: the index carries no chance either (check_leg / payload)
     # "Behind the grade" (card_grade_inputs.py; server side only, never in the board body): the forecast a line read came from, the
@@ -1991,6 +1997,16 @@ def _letters(d):
         return []
     return [{"name": g.get("grade"), "picks": g.get("n") or 0, "wins": g.get("wins"), "losses": g.get("losses"), "pushes": g.get("pushes"), "observed": g.get("hit_rate"), "printed": None}
             for g in grades.get("rows") or [] if g.get("n")]
+
+
+def auto_build_history(srv, lg):
+    """Internal same-version aggregates from the cached Results response."""
+    st, doc = _public(srv)
+    if st == 200:
+        import auto_build_evidence
+        group = ((doc.get("leagues") or {}).get(lg) or {}).get("auto_build")
+        return auto_build_evidence.same_clock(group, doc.get("as_of"))
+    return None
 
 
 def results(srv, lg):

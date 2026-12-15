@@ -16,6 +16,9 @@ def _opportunities(root, sport, doc, stats):
         jobs.append(("all_courts", exp.observe_all_courts, {}))
         from . import tennis_matchup
         jobs.append(("tennis_matchup", tennis_matchup.observe, {}))
+        if os.getenv("SCOUT_TENNIS_BO3_RECONCILE", "1") == "1":
+            from . import tennis_bo3_receipts_1215
+            jobs.append(("tennis_bo3_reconciliation", tennis_bo3_receipts_1215.observe, {}))
     elif sport == "soccer":
         from . import soccer_period_results, soccer_combined, soccer_team_trial
         jobs.append(("private_halves", soccer_period_results.recover, {}))

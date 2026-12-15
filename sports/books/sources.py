@@ -267,7 +267,7 @@ def oddsapi_ingest(con, league, observed_at, resolver, teams_raw):
             break                                            # budget or provider refusal: stop this cycle
         out["credits"] += len(mk)
         out["events"] += 1
-        bb = adapters.oddsapi_offers(body, lg, observed_at)
+        bb = adapters.oddsapi_offers(body, lg, now_utc())
         start = adapters._ts(body.get("commence_time"))
         day = identity.us_date(start)
         away, home = full.get(body.get("away_team")), full.get(body.get("home_team"))
@@ -343,9 +343,10 @@ def polymarket_ingest(con, league, observed_at, resolver):
     try:
         info = {}
         evs = polymarket_raw(league, info)
-        b = polymarket_offers(evs, league, observed_at, resolver)
+        received = now_utc()
+        b = polymarket_offers(evs, league, received, resolver)
         res = store.put_many(con, b.records)
-        store.quarantine_many(con, b.quarantine, league, observed_at)
+        store.quarantine_many(con, b.quarantine, league, received)
         return {"events": len(evs), "offers": len(b.records), "pages": info.get("pages"),
                 "events_seen": info.get("events_seen"), "truncated": info.get("truncated"),
                 **{k: res[k] for k in ("inserted", "duplicate", "revision", "invalid")},
