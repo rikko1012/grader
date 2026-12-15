@@ -390,3 +390,22 @@ def test_a_refusal_that_clears_before_the_limit_archives_normally(monkeypatch):
         assert out["error"] is None and first["rows"] + out["rows"] == len(ref) and _reference(con) == []
     finally:
         con.close()
+
+
+# ------------------------------------------------------------------ #68 SIGTERM as PID 1 exits instead of lingering
+def test_sigterm_exits_143_when_the_self_kill_does_not_end_the_process(monkeypatch):
+    import signal
+
+    from sports import service
+    calls = []
+    monkeypatch.setattr(service, "_STATE", {"draining": False})
+    monkeypatch.setattr(service, "_record_exit", lambda *a, **k: calls.append("record"))
+    monkeypatch.setattr(service, "_stop_children", lambda *a, **k: calls.append("stop_children"))
+    monkeypatch.setattr(signal, "signal", lambda sig, h: calls.append(("handler", sig, h)))   # this process keeps its own
+    monkeypatch.setattr(service.os, "kill", lambda pid, sig: calls.append(("kill", sig)))   # PID 1: ignored, returns
+    monkeypatch.setattr(service.time, "sleep", lambda s: calls.append(("sleep", s)))
+    monkeypatch.setattr(service.os, "_exit", lambda code: calls.append(("exit", code)))
+    service._on_sigterm(signal.SIGTERM, None)
+    assert service._STATE["draining"] is True
+    assert calls == ["record", "stop_children", ("handler", signal.SIGTERM, signal.SIG_DFL), ("kill", signal.SIGTERM),
+                     ("sleep", 2.0), ("exit", 143)]

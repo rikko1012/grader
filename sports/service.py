@@ -1326,6 +1326,11 @@ def _on_sigterm(signum, frame):
     _stop_children()
     signal.signal(signal.SIGTERM, signal.SIG_DFL)
     os.kill(os.getpid(), signal.SIGTERM)
+    # audit-1215 #68: as PID 1 (Dockerfile.sports exec-form CMD) a default-action signal to itself is ignored inside its
+    # own PID namespace, so the re-kill above returns and the process lingered until the platform's SIGKILL. Not PID 1:
+    # it already died at the kill and never gets here. 143 = 128 + SIGTERM, the status the default action reports.
+    time.sleep(2.0)
+    os._exit(143)
 
 
 def _stop_children(join_s=None):
