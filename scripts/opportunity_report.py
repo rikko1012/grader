@@ -298,10 +298,15 @@ def evaluate(pages, *, now=None):
                 summary["count_continuity"] = count_continuity_report.summarize(v)
         summary.update(outcome_timing=_timing_groups(v), pending_checks=dict(waiting[k]))
         output.append(summary)
-    return dict(sport=first["sport"], basis=first["basis"], status=first["status"], total=len(ordered),
+    report = dict(sport=first["sport"], basis=first["basis"], status=first["status"], total=len(ordered),
                 excluded=dict(excluded), selected=len(seen), automatic_release=False,
                 last_seal=ordered[-1]["sealed"] if ordered else None,
                 groups=output)
+    if any("later_market" in f for f in ordered):
+        _check(first["sport"] in NATIVE and first["basis"] == "production", "unexpected market recheck")
+        from scripts import market_recheck_report
+        report["later_market"] = market_recheck_report.summarize(ordered, now, _result)
+    return report
 
 
 def main():

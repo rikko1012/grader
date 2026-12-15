@@ -591,6 +591,12 @@ def forecast_league(scon, hcon, league, forecast_at=None, log=print):
             rec7.rivals = market_rivals.begin(rec7, quotes, (eid for eid, _ in idmap))
         except Exception as exc:
             out["rivals_unavailable"] = type(exc).__name__
+        if getattr(rec7, "rivals", None) is not None:
+            try:
+                from forecast_feedback import market_recheck
+                out["market_recheck"] = market_recheck.capture(rec7, window, events)
+            except Exception as exc:
+                out["market_recheck"] = {"error": type(exc).__name__}
     tw = _tw1(league, art["sha"])                                             # tw-1 per-market layer (REGISTER A7 8)
     f12 = (nflfix.F12Recorder(forecast_at) if league == "nfl" and (nflfix.f12_on() or nflfix.rush1_on())
            else None)                                                         # F12 / rush-1 SHADOW log (both off)

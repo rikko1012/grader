@@ -1,7 +1,7 @@
 """Private, paginated, read-only export for opportunity-1214.
 
 No fits, scans of member tables, or scoring in HTTP workers. SQLite gives
-the first page one snapshot. Subsequent pages keep both high watermarks.
+the first page one snapshot. Subsequent pages keep the same forecast, result and optional recheck limits.
 The receiver verifies complete sealed batches before using any results.
 """
 from __future__ import annotations
@@ -52,10 +52,12 @@ def _cursor(sport, basis, token):
     try:
         if not isinstance(token, str) or len(token) > 512:
             raise ValueError
-        s, b, end, rid, after = json.loads(base64.b64decode(token, altchars=b"-_", validate=True))
+        s, b, end, rid, after, *extra = json.loads(base64.b64decode(token, altchars=b"-_", validate=True))
+        if extra and (sport not in NATIVE or basis != "production" or len(extra) != 1 or not _uint(extra[0])):
+            raise ValueError
         if (s == sport and b == basis and _uint(rid) and _position(s, end)
                 and _position(s, after) and after < end):
-            return end, rid, after
+            return (end, rid, after, *extra)
     except (ValueError, TypeError, OverflowError, RecursionError):
         pass
     raise ValueError("invalid page cursor")
@@ -119,7 +121,13 @@ def _native_rows(con, sport, bounds, basis):
         rid = con.execute(f"SELECT coalesce(max(rowid),0) FROM {results}").fetchone()[0]
         after = 0
     else:
-        end, rid, after = bounds
+        end, rid, after = bounds[:3]
+    ceiling = 0
+    if basis == "production" and con.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='fwd_market_retry'").fetchone():
+        # Keep old three-position cursors valid and never add new receipts during pagination.
+        ceiling = (con.execute("SELECT coalesce(max(rowid),0) FROM fwd_market_retry").fetchone()[0]
+                   if bounds is None else bounds[3] if len(bounds) == 4 else 0)
     page = con.execute(f"""
         SELECT r.rowid, r.row_json,r.batch_id,s.registered,s.sealed,s.digest,s.n,r.seq,r.row_id,
                x.result_json,x.settled_at
@@ -137,12 +145,19 @@ def _native_rows(con, sport, bounds, basis):
         rows.append(dict(batch=key, digest=digest, seq=seq, count=count, registered=reg,
                          sealed=stamp, row=row, result=json.loads(result) if result else None,
                          settled_at=observed))
+        if ceiling:
+            extra = con.execute("""SELECT receipt FROM fwd_market_retry
+                                   WHERE cohort=? AND row_id=? AND rowid<=?""",
+                                (prefix, row_id, ceiling)).fetchone()
+            if extra:
+                rows[-1]["later_market"] = json.loads(extra[0])
         if has_wait and not result:
             waiting = con.execute("""SELECT reason,last_check,next_check,attempts,aged FROM trial_wait
                                      WHERE cohort=? AND row_id=?""", (prefix,row_id)).fetchone()
             if waiting:
                 rows[-1]["follow_up"] = dict(zip(("reason","checked","next","checks","daily"), waiting))
-    return rows, (end, rid, page[LIMIT-1][0]) if len(page) > LIMIT else None
+    resume = (end, rid, page[LIMIT-1][0]) if len(page) > LIMIT else None
+    return rows, (*resume, ceiling) if resume and ceiling else resume
 
 
 def response(folder, sport, query):
