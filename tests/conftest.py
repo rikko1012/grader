@@ -1,4 +1,9 @@
 import os
+
+# No daemon may outlive its fixture and use another test's image or HLTV
+# source. The image fixtures call fetch_one with local bytes. Worker tests
+# explicitly enable startup around a controlled target.
+os.environ["SCOUT_IMG_WARM"] = "0"
 os.environ.setdefault("SCOUT_UI_V3", "0")   # tests pin the classic pages unless a test turns v3 on (live default is ON)
 os.environ.setdefault("SCOUT_DOTA_FORECAST_SHOW", "0")   # tests pin Dota estimates off unless a test turns them on (live default is ON)
 import os

@@ -568,8 +568,11 @@ def start_warmer():
         if t is not None and t.is_alive():
             return
         t = threading.Thread(target=_loop, name="img-warmer", daemon=True)
+        # Keep the liveness check and startup atomic. Two first requests
+        # could otherwise each see a not-yet-started worker and both run
+        # the same image discovery jobs. No image I/O runs on this thread.
+        t.start()
         _WARMER[0] = t
-    t.start()
 
 
 def prune(max_files=MAX_FILES, max_bytes=MAX_BYTES):
