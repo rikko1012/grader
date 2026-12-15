@@ -440,12 +440,17 @@ def build_resolver(con, lg, observed_at, out):
             open_m[m.player_id] = m
     team_ids = sorted({t for e in events for t in (e.home_team_id, e.away_team_id)})
     rb = adapters.Batch()
+    keep = _roster_keep_on()                            # audit-1215 #15 (SPORTS_AUDIT1215_ROSTER, default off)
     for tid in team_ids:
         espn_tid = tid.split(":")[-1]
         try:
             body = _espn_roster(lg, espn_tid)
-        except net.HttpError as e:
+        except (net.HttpError, ValueError) as e:
+            if not keep and not isinstance(e, net.HttpError):
+                raise
             rb.q("player", "espn", tid, f"roster_fetch_failed: {e}")
+            if keep:
+                _stored_roster(con, tid, open_m, rosters)
             continue
         rb.extend(adapters.espn_roster(body, lg, tid, observed_at, rosters, open_m))
     res = store.put_many(con, rb.records)
@@ -453,6 +458,22 @@ def build_resolver(con, lg, observed_at, out):
     out["espn_rosters"] = {"teams": len(team_ids), **{k: res[k] for k in ("inserted", "duplicate", "revision")}}
     all_events = list(_stored_events(con, league).values())
     return adapters.Resolver(league, teams, all_events, rosters)
+
+
+def _roster_keep_on():
+    return os.environ.get("SPORTS_AUDIT1215_ROSTER", "0").strip().lower() in ("1", "true", "yes", "on")
+
+
+def _stored_roster(con, team_id, open_m, rosters):
+    """audit-1215 #15: a failed roster read resolves that team's players from the stored last good read (its open ESPN
+    memberships + each player's stored name), identity only - no record is written, so a transient ESPN failure never
+    turns the team's offers into new player_id=None revisions."""
+    for pid, m in open_m.items():
+        if m.team_id != team_id:
+            continue
+        p = store.latest(con, "player", "canonical", pid)
+        if p is not None and getattr(p, "name", None):
+            rosters.add(team_id, pid, p.name)
 
 
 def _latest_memberships(con, league):
@@ -926,7 +947,7 @@ def settle_league(con, league, ctx=None, now=None, since=None, max_catchup=None,
         espn_id = e.event_id.split(":")[-1]
         try:                                    # re-read within the lookback: ESPN corrects final box scores
             summ, raw = espn.summary_and_raw(lg, espn_id, refresh=quick_finals or e.status == "final")
-        except net.HttpError:
+        except (net.HttpError, ValueError):            # audit-1215 #15: an unreadable 200 leaves this game unresolved
             continue
         if quick_finals and summ.get("completed") is not True:
             continue
