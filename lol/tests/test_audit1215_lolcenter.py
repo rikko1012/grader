@@ -1,6 +1,7 @@
 """audit-1215 (lolcenter cluster): LoL data center settlement / build fixes. Every team, player and number is a TEST FIXTURE
 (no network)."""
 import json
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
@@ -217,3 +218,68 @@ def test_73_flag_off_and_on_build_the_same_tables_without_a_midnight_pair(tmp_pa
         finally:
             c.close()
     assert dumps[0] == dumps[1] and len(dumps[0]) == 2
+
+
+# ---------------------------------------------------------------- #55: a forecast no cycle re-confirms stops being shown (flag)
+def _board_rows(con, now=None):
+    b = forecast.board(con, now=now)
+    return [(r["market_key"], r["grade"], r["stake"], (r["forecast"] or {}).get("id")) for r in b["rows"]]
+
+
+def test_55_a_persistently_skipped_offer_keeps_its_letter_with_the_flag_off(con, tmp_path, monkeypatch):
+    from lol import model
+    from lol.tests.test_consolidation import _future_world
+    monkeypatch.delenv("SCOUT_AUDIT1215_LOLCONFIRM", raising=False)
+    db, start, raw = _future_world(con, tmp_path, monkeypatch)
+    assert forecast.run(con, db)["saved"] == 1
+    monkeypatch.setattr(model, "FIT", None)                    # every later cycle skips the offer (nothing re-confirms it)
+    assert forecast.run(con, db).get("skip: no fitted model (lol/model_fit.json missing)") == 1
+    later = datetime.now(timezone.utc) + timedelta(hours=1)
+    (key, grade, stake, fid), = _board_rows(con, now=later)
+    assert grade and fid                                        # the defect as live: still lettered an hour on
+    assert store.get_meta(con, forecast.CONFIRM_META) is None   # flag off: nothing new is written
+
+
+def test_55_flag_on_hides_a_forecast_no_cycle_has_confirmed_within_the_limit(con, tmp_path, monkeypatch):
+    from lol import model
+    from lol.tests.test_consolidation import _future_world
+    monkeypatch.setenv("SCOUT_AUDIT1215_LOLCONFIRM", "1")
+    db, start, raw = _future_world(con, tmp_path, monkeypatch)
+    assert forecast.run(con, db)["saved"] == 1
+    soon = datetime.now(timezone.utc) + timedelta(minutes=5)
+    (key, grade, stake, fid), = _board_rows(con, now=soon)
+    assert grade and fid                                        # confirmed this cycle: shown
+    assert forecast.run(con, db).get("unchanged") == 1         # an unchanged re-check confirms it again
+    fit = model.FIT
+    monkeypatch.setattr(model, "FIT", None)
+    forecast.run(con, db)                                       # skipped: not confirmed
+    later = datetime.now(timezone.utc) + timedelta(seconds=forecast.CONFIRM_MAX_AGE_S + 60)
+    (key, grade, stake, fid), = _board_rows(con, now=later)
+    assert grade is None and stake is None and fid is None      # hidden, no label
+    monkeypatch.setattr(model, "FIT", fit)
+    forecast.run(con, db)                                       # confirmed again
+    (key, grade, stake, fid), = _board_rows(con, now=soon)
+    assert grade and fid
+
+
+def test_55_flag_on_missing_confirmation_keeps_showing(con, tmp_path, monkeypatch):
+    from lol.tests.test_consolidation import _future_world
+    monkeypatch.delenv("SCOUT_AUDIT1215_LOLCONFIRM", raising=False)
+    db, start, raw = _future_world(con, tmp_path, monkeypatch)
+    forecast.run(con, db)                                       # saved while the flag was off: no confirmation recorded
+    off = _board_rows(con)
+    monkeypatch.setenv("SCOUT_AUDIT1215_LOLCONFIRM", "1")
+    assert _board_rows(con) == off and off[0][1]
+
+
+def test_55_flag_off_board_is_identical(con, tmp_path, monkeypatch):
+    from lol.tests.test_consolidation import _future_world
+    monkeypatch.setenv("SCOUT_AUDIT1215_LOLCONFIRM", "1")
+    db, start, raw = _future_world(con, tmp_path, monkeypatch)
+    forecast.run(con, db)
+    now = datetime.now(timezone.utc)
+    on = forecast.board(con, now=now)
+    monkeypatch.delenv("SCOUT_AUDIT1215_LOLCONFIRM")
+    off = forecast.board(con, now=now)
+    on.pop("at"), off.pop("at")
+    assert json.dumps(on, sort_keys=True, default=str) == json.dumps(off, sort_keys=True, default=str)
