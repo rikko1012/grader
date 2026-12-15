@@ -4005,6 +4005,14 @@ def board_gradable(feeds, now_ts=None):
     return gradable
 
 
+def _shadow_row(r, g, v, row):
+    """audit-1215 #1 / #50: the stored row of a sr-bo3-2 shadow grade (grade_display.shadow_board_row: no side, chance,
+    letter or stake) plus the model version / match / player of the grade it hides (regrade order, started-match drop)."""
+    out = grade_display.shadow_board_row(r, g, v, time.time(), row.get("graded_at"))
+    out.update({k: row.get(k) for k in ("graded_model", "match_start", "nick", "player_id")})
+    return out
+
+
 def board_forever():
     """Grade every Underdog CS2 line in the background (gives way to members), so the Board tab is
     instant. Each graded line is also logged (test=2: not a member's pick) so it settles and the
@@ -4104,7 +4112,7 @@ def board_forever():
                             traceback.print_exc()
                     rf = comparison.record_for_scope(pb, r.get("scope"))   # the line's own maps - never Maps 1-2 for Map 1
                     fw = ((pb.get("overall") or {}).get("form_windows") or {}).get("3m") or {}
-                    BOARD[r["id"]] = {"at": time.time(), "graded_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                    row = {"at": time.time(), "graded_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
                                       "player_id": (pb.get("player") or {}).get("id"),     # BO3.gg id: Underdog -> player map
                                       "match_start": (res.get("next_match") or {}).get("start"),   # comparison audit
                                       # match headers + compact rows (UI 2026-10-09)
@@ -4151,6 +4159,10 @@ def board_forever():
                                       "graded_sides": {"under": r.get("under_available"), "over": r.get("over_available")},
                                       # display gd-1 (owner 2026-10-15): model grade / stake reason / availability, separate
                                       **grade_display.annotate(g, v)}
+                    # audit-1215 #1: a sr-bo3-2 shadow grade is never stored as a member row, not even while the steps
+                    # below run (a board build in that window published its side / chance / letter / stake); #50: it
+                    # carries its model / match so it is not regraded first as an "older model" after every restart
+                    BOARD[r["id"]] = (_shadow_row(r, g, v, row) if grade_display.bo3_shadow(g) else row)
                     res["verdict"] = v
                     try:                                  # the hub card's copy of the classic card's panels (display only,
                         import cs2_card_ctx               # memory only; never a grade input - cs2_card_ctx.py)
@@ -4163,7 +4175,7 @@ def board_forever():
                         if not grade_transient(g):            # an outage grade is no evidence of a changed forecast
                             comparison.snapshot(res, pnl, picklog.MODEL_VERSION)
                         if pnl:
-                            BOARD[r["id"]].update(support=(pnl["supports"] or [None])[0], concern=pnl["concern"])
+                            row.update(support=(pnl["supports"] or [None])[0], concern=pnl["concern"])
                     except Exception:
                         traceback.print_exc()
                     # the platform and the provider's market id travel with the logged forecast (one row per platform)
@@ -4205,7 +4217,7 @@ def board_forever():
                     if grade_display.bo3_shadow(g):
                         # sr-bo3-2: a BO3.gg-route projection is logged exactly as above but never shown - the stored row has
                         # no side, so the board, slips, compare table and content book skip the line (admin sees it as SHADOW)
-                        BOARD[r["id"]] = grade_display.shadow_board_row(r, g, v, time.time(), BOARD[r["id"]].get("graded_at"))
+                        BOARD[r["id"]] = _shadow_row(r, g, v, row)
                 except Exception:
                     traceback.print_exc()
                 if len(BOARD) % 10 == 0:

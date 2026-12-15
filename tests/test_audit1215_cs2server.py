@@ -1,0 +1,85 @@
+"""audit-1215 cluster "cs2server" (server.py): one regression test per fixed finding. Every upstream is a stub - no network,
+no database. Every player and team here is a TEST FIXTURE."""
+import json
+import os
+import sys
+import time
+import types
+from datetime import datetime, timedelta, timezone
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import pytest
+
+import comparison
+import cs2_scout
+import perf_shadow
+import picklog
+import prizepicks
+import server
+import underdog
+from tests.test_audit13_site import START, _grade_stub, card, get, iso, site  # noqa: F401 (fixtures)
+
+
+def _run_board_once(site, row, res, probe):
+    """One board_forever pass over one feed row with cs2_scout.grade stubbed (the av-cs2-1 harness); probe() runs inside
+    perf_shadow.attach - the window between the first store and the end of one()."""
+    site.setattr(underdog, "board", lambda wait=False: {"at": time.time(), "rows": [dict(row)], "error": None})
+    site.setattr(prizepicks, "board", lambda wait=False, now=None: {"state": "ok", "at": time.time(), "rows": [], "error": None})
+    site.setattr(server, "_board_load", lambda: None)
+    site.setattr(server, "_board_save", lambda: None)
+    for name in ("maybe_batch", "settle_all"):
+        site.setattr(server.slip_batches, name, lambda *a, **k: None)
+    site.setattr(server.slips, "log_recommended", lambda *a, **k: None)
+    site.setattr(server.roles, "refresh_hltv", lambda *a, **k: None)
+    site.setattr(server.roles, "refresh", lambda *a, **k: None)
+    site.setattr(comparison, "snapshot", lambda *a, **k: None)
+    site.setattr(cs2_scout, "grade", lambda *a, **k: json.loads(json.dumps(res)))
+    site.setattr(picklog, "log_async", lambda *a, **k: None)
+    site.setattr(perf_shadow, "attach", lambda *a, **k: probe())
+
+    class Stop(BaseException):
+        pass
+    n = [0]
+
+    def fake_sleep(s):
+        n[0] += 1
+        if n[0] > 1:
+            raise Stop()
+    site.setattr(server, "time", types.SimpleNamespace(time=time.time, sleep=fake_sleep))
+    with pytest.raises(Stop):
+        server.board_forever()
+
+
+# ------------------------------------------------------------------ #1 / #50 sr-bo3-2 shadow row from the first store
+def test_1_50_bo3_shadow_grade_never_stored_as_a_member_row(site):
+    fut = iso(datetime.now(timezone.utc) + timedelta(hours=3))
+    row = {"id": "ud-bo3", "scope": "12", "player": "s0und", "team": "T", "opponent": "O", "matchup": "T vs O",
+           "start": fut, "prop": "kills", "line": 36.5, "alt": False, "under_available": True, "over_available": True}
+    res = _grade_stub(line=36.5, projection_source="perf-2-bo3")
+    res["next_match"]["start"] = fut
+    seen = []
+
+    def probe():                    # mid-flight: what a member board build reads at this moment
+        seen.append((dict(server.BOARD.get("ud-bo3") or {}), server.board_payload("underdog")["rows"]))
+    _run_board_once(site, row, res, probe)
+    assert len(seen) == 1                                            # the window was actually probed
+    mid, payload = seen[0]
+    assert mid.get("state") == "SHADOW" and not mid.get("side") and mid.get("grade") is None and mid.get("p") is None
+    assert mid.get("units") is None and payload == []
+    b = server.BOARD["ud-bo3"]
+    assert b["state"] == "SHADOW" and not b.get("side") and b["shadow_grade"]["side"] == "Less"
+    # #50: the hidden grade's own model / match travel with it (not an "older model" row, started-match drop applies)
+    assert b["graded_model"] == picklog.MODEL_VERSION and b["match_start"] == fut and b["nick"] == "s0und"
+
+
+def test_1_hltv_route_row_is_stored_unchanged(site):
+    fut = iso(datetime.now(timezone.utc) + timedelta(hours=3))
+    row = {"id": "ud-hl", "scope": "12", "player": "s0und", "team": "T", "opponent": "O", "matchup": "T vs O",
+           "start": fut, "prop": "kills", "line": 36.5, "alt": False, "under_available": True, "over_available": True}
+    res = _grade_stub(line=36.5)
+    res["next_match"]["start"] = fut
+    seen = []
+    _run_board_once(site, row, res, lambda: seen.append(dict(server.BOARD.get("ud-hl") or {})))
+    assert len(seen) == 1 and seen[0]["side"] == "Less" and seen[0]["grade"] and "shadow" not in seen[0]
+    b = server.BOARD["ud-hl"]
+    assert b["side"] == "Less" and b["p"] == 0.64 and b["units"] == 1.0 and b["graded_model"] == picklog.MODEL_VERSION
