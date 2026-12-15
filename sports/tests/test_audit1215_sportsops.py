@@ -302,3 +302,34 @@ def test_history_stored_at_moves_only_when_new_rows_are_stored(monkeypatch, tmp_
     second = history.collect('tennis', max_requests=2)
     assert second['records'] > 0                                              # the same rows were read and re-put
     assert second['stored_at'] == first['stored_at'] == history.results_at('tennis')
+
+
+# --------------------------------------------- #56 a broken holds db after the send never discards a request's answer
+def test_a_holds_db_failure_after_the_send_keeps_the_answer(monkeypatch, tmp_path):
+    import sqlite3
+    import types
+    from sports import expansion_sources as sources
+    sent = []
+    real = sqlite3.connect
+
+    def connect(*a, **k):
+        if sent:
+            raise sqlite3.OperationalError("database is locked")
+        return real(*a, **k)
+    monkeypatch.setattr(sources, "_path", lambda sport: tmp_path / "request-holds.db")
+    monkeypatch.setattr(sources, "sqlite3", types.SimpleNamespace(connect=connect, Error=sqlite3.Error))
+    assert sources._held("soccer", "https://site.api.espn.com/apis/x", lambda: sent.append(1) or {"ok": 1}) == {"ok": 1}
+
+
+def test_a_holds_db_failure_before_the_send_still_sends_nothing(monkeypatch, tmp_path):
+    """The pre-send read applies other processes' Retry-After holds: it stays fail-closed (no request)."""
+    import sqlite3
+    import types
+    from sports import expansion_sources as sources
+
+    def connect(*a, **k):
+        raise sqlite3.OperationalError("database is locked")
+    monkeypatch.setattr(sources, "_path", lambda sport: tmp_path / "request-holds.db")
+    monkeypatch.setattr(sources, "sqlite3", types.SimpleNamespace(connect=connect, Error=sqlite3.Error))
+    with pytest.raises(sqlite3.OperationalError):
+        sources._held("soccer", "https://site.api.espn.com/apis/x", lambda: pytest.fail("sent without the holds"))
