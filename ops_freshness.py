@@ -49,7 +49,9 @@ LIMITS = {
     # esgaps-1211: EXTERNAL collectors' own watermarks (hltv-scraper, Dota collector - repos outside this one). Their cadence is
     # not defined here, so these warn only (fail_s None) and never change a grade; limits are assumptions stated per row.
     "hltv_collector_schedule": (6 * 3600, None, 1800),         # upcoming_matches.scraped_at; hltv.SCHEDULE_MAX_AGE_H = 6 h
-    "hltv_collector_state": (6 * 3600, None, 1800),            # newest scraper_state.updated_at (assumed: written every sweep)
+    # hltv_scraper.pipeline.refresh_roles checks every 20 h. Allow two ordinary
+    # 2 h scans for a retry. The real listings clock above still alerts at 6 h.
+    "hltv_collector_state": (24 * 3600, None, 1800),           # role refresh only
     "hltv_collector_match_pages": (48 * 3600, None, 1800),     # newest raw_pages.fetched_at (event-driven: new match pages)
     "hltv_collector_mapstats": (48 * 3600, None, 1800),        # newest mapstats_pages.fetched_at (event-driven)
     "dota_collector_series": (6 * 3600, None, 1800),           # newest dota.series.scraped_at (assumed: every DLTV sweep)
@@ -363,7 +365,10 @@ def _read_specs(con, specs):
                         continue
                 lead = _lead_cols(idx.get(table, []))
                 if col in lead or (schema, table) in SMALL_TABLES:
-                    cur.execute(f"SELECT max({col}) FROM {q}")
+                    # The other state keys are written by migrations or fallback
+                    # listings. Neither is evidence that player roles were updated.
+                    where = " WHERE key = 'roles_refreshed_at'" if (schema, table) == ("public", "scraper_state") else ""
+                    cur.execute(f"SELECT max({col}) FROM {q}{where}")
                     out[name] = {"at": _iso_any((cur.fetchone() or [None])[0]), "bounded_by": col if col in lead else "small table"}
                 elif key and key in lead:
                     cur.execute(f"SELECT max({col}) FROM (SELECT {col} FROM {q} ORDER BY {key} DESC LIMIT {WM_BOUND_ROWS}) t")
@@ -451,6 +456,8 @@ def collector_checks(wm, now_ts, started, hltv_on=True, dota_on=True):
             key = f"{side}_collector_{name}"
             w = got.get(name) or ({"error": got["error"]} if got.get("error") else {})
             src = f"{schema}.{table}.{col}"
+            if key == "hltv_collector_state":
+                src += " (roles_refreshed_at)"
             if not on:
                 out[key] = dict(state="ok", enabled=False, source=src)
                 continue
