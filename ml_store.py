@@ -51,6 +51,8 @@ import threading
 import time
 from collections import Counter
 from datetime import datetime, timedelta, timezone
+from functools import lru_cache
+from itertools import islice
 from pathlib import Path
 
 # raw quotes stay live this many days. 4 (was 7) since 2026-10-29: at ~110 MB/day the 7-day window filled the live
@@ -101,21 +103,46 @@ def _cold_after():
     return CONTEXT_DAYS if os.environ.get("ML_COLD_CONTEXT", "1") == "1" else None
 
 
+def _start_key(raw):
+    """SQLite MIN/MAX order for non-NULL start values (BINARY text collation)."""
+    return (2 if isinstance(raw, bytes) else 1 if isinstance(raw, str) else 0, raw)
+
+
+def _forecast_bounds(con, parse):
+    """The first and last *stored* starts, parsed after finding both extrema.
+
+    The forecast PK is not covering. GROUP BY match_id walks the whole index
+    and repeatedly fetches table pages in match order. Stream the row store
+    once instead, keeping just two values per match and no sort file.
+    """
+    bounds = {}
+    for mid, raw in con.execute("SELECT match_id, start FROM ml_forecasts NOT INDEXED "
+                                "WHERE match_id IS NOT NULL AND start IS NOT NULL"):
+        value = _start_key(raw)
+        pair = bounds.get(mid)
+        if pair is None:
+            bounds[mid] = [value, value]
+        elif value < pair[0]:
+            pair[0] = value
+        elif value > pair[1]:
+            pair[1] = value
+    for mid, (lo, hi) in bounds.items():
+        bounds[mid] = (parse(lo[1]), parse(hi[1]))
+    return bounds
+
+
 def _keep_rowids(con, now_ts, before=None):
     """rowids of linked ml_quotes rows that stay live (see the module docstring). Unlinked rows are never kept. Only rowids
     received before `before` (an ISO day) are returned - newer rows are not archive candidates anyway (bounded memory)."""
     import ml_eval
-    _ts = ml_eval._ts
+    # Repeated starts and identical capture / receipt timestamps in this pass only.
+    _ts = lru_cache(maxsize=4096, typed=True)(ml_eval._ts)
     cut_s = ml_eval.CUTOFF_MIN * 60
     age_s = ml_eval.MAX_AGE_H * 3600
     allowed = ("series", "match", "game", "moneyline")
-    fc_min, fc_max = {}, {}
+    bounds = {}
     if con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='ml_forecasts'").fetchone():
-        for m, first_start, last_start in con.execute(
-                "SELECT match_id, MIN(start), MAX(start) FROM ml_forecasts "
-                "WHERE match_id IS NOT NULL GROUP BY match_id"):
-            fc_min[m], fc_max[m] = _ts(first_start), _ts(last_start)
-    q_min = dict(con.execute("SELECT match_id, MIN(start) FROM ml_quotes WHERE match_id IS NOT NULL GROUP BY match_id"))
+        bounds = _forecast_bounds(con, _ts)
     keep = set()
     settled_before = now_ts - SETTLED_DAYS * 86400
     context_days = _cold_after()
@@ -127,8 +154,10 @@ def _keep_rowids(con, now_ts, before=None):
         keep.update(r[0] for r in rows if r[0] in k and (before is None or str(r[11]) < before))
 
     def _one(mid, rows, keep):
-        qmin = q_min.get(mid)
-        cands = [t for t in (_ts(qmin), fc_min.get(mid)) if t is not None]
+        # These are all the same match's rows. Reuse them for MIN(start) rather than re-reading the table.
+        qmin = min((r[9] for r in rows if r[9] is not None), key=_start_key, default=None)
+        fc_first, fc_last = bounds.get(mid, (None, None))
+        cands = [t for t in (_ts(qmin), fc_first) if t is not None]
         e_fwd = min(cands) if cands else None                       # forward_rows' earliest (per-table MIN, parsed)
         side_starts = [_ts(r[9]) for r in rows if r[3] in ("a", "b")]
         side_starts = [t for t in side_starts if t is not None]
@@ -141,7 +170,7 @@ def _keep_rowids(con, now_ts, before=None):
             keep.update(r[0] for r in rows)                         # not settled long ago (or no start): all stay
             return
         # A later reschedule or an uncertain start must never shorten a current game's context.
-        latest = fc_max.get(mid)
+        latest = fc_last
         latest_quote = None
         certain = True
         for r in rows:
@@ -399,12 +428,10 @@ def archive_pass(now=None, max_days=MAX_DAYS_PER_PASS, time_budget_s=600):
             out["kept_old_rows"] = len(keep)
             con.execute("CREATE TEMP TABLE IF NOT EXISTS ml_keep (r INTEGER PRIMARY KEY)")
             con.execute("DELETE FROM temp.ml_keep")
+            # Autocommit connection: one bounded TEMP statement per batch, not a transaction per id.
             it = iter(sorted(keep))
-            while True:
-                chunk = [(x,) for _, x in zip(range(5000), it)]
-                if not chunk:
-                    break
-                con.executemany("INSERT INTO temp.ml_keep (r) VALUES (?)", chunk)
+            while batch := tuple(islice(it, 500)):
+                con.execute("INSERT INTO temp.ml_keep (r) VALUES " + ",".join(["(?)"] * len(batch)), batch)
             del keep
             days = [d for d, _n in eligible_days(con, now.timestamp())]
             out["pending_days"] = len(days)
