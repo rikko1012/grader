@@ -224,6 +224,7 @@ def _flush(con, pgs):
 
 SRC_LE_TEAM, SRC_LE_PLAYER, SRC_LE_MATCH, SRC_LE_GAME = "lolesports:team", "lolesports:player", "lolesports:match", "lolesports:game"
 SERIES_NOW_META = "series_now:"     # audit-1215 #7: meta key prefix, LE series sid -> the Leaguepedia sid now holding that series
+RELINK_META, RELINK_MAX = "relink_builds", 3     # audit-1215 #71: builds in a row whose second pass still linked ids
 
 
 def le_patch(version):
@@ -949,6 +950,15 @@ def build(con, at=None, _again=True):
     out["cross_source_links"] = linked
     out["crosscheck"] = crosscheck(con, overlaps, at) if not (linked and _again) else {"pending": "after the re-build"}
     store.set_meta(con, "last_build", out)
+    # audit-1215 #71: the second pass still linked ids - its tables were written before those links, so the store stays dirty
+    # (the next build window rebuilds); at most RELINK_MAX builds in a row, reset by a pass that links nothing
+    if linked and not _again:
+        n = (store.get_meta(con, RELINK_META) or 0) + 1
+        store.set_meta(con, RELINK_META, n)
+        if n <= RELINK_MAX:
+            store.set_meta(con, "dirty", store.now_iso())
+    elif not linked and store.get_meta(con, RELINK_META) is not None:
+        store.set_meta(con, RELINK_META, None)
     con.commit()
     if linked and _again:
         return dict(build(con, at, _again=False), cross_source_links=linked)

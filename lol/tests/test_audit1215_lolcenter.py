@@ -107,3 +107,59 @@ def test_26_clean_series_settles_as_before(con):
     pid = store.find_entity(con, "player", "leaguepedia:page", "AlphMid")
     r = settle.settle(con, "underdog", "kills", "maps_1_2", pid, s["sid"], 5.5)
     assert r["status"] == "graded" and r["actual"] == 7
+
+
+# ---------------------------------------------------------------- #71: ids linked in the second build pass ask for one more build
+def test_71_second_pass_links_mark_the_store_dirty_bounded(con, monkeypatch):
+    """Control flow (a real pass-2-only overlap needs a 20-60 min game-time gap plus a new roster): link_overlaps still links in
+    the second pass -> the store stays dirty so the next build window rebuilds; at most build.RELINK_MAX times in a row."""
+    load_world(con)
+    real = build.link_overlaps
+    calls = []
+
+    def linking(con_, overlaps, at):
+        calls.append(1)
+        real(con_, overlaps, at)
+        return 1                                         # every pass "links" something (the worst case: never converges)
+    monkeypatch.setattr(build, "link_overlaps", linking)
+    for i in range(build.RELINK_MAX):
+        build.build(con)
+        assert store.get_meta(con, "dirty"), i           # the ids written before the second pass's links: rebuild again
+    build.build(con)
+    assert not store.get_meta(con, "dirty")              # bounded: no endless full rebuilds
+    monkeypatch.setattr(build, "link_overlaps", lambda con_, overlaps, at: 0)
+    build.build(con)                                     # a build that links nothing resets the bound
+    assert store.get_meta(con, build.RELINK_META) is None and not store.get_meta(con, "dirty")
+
+
+def test_71_a_build_that_links_nothing_leaves_dirty_clear(con):
+    load_world(con)
+    out = build.build(con)
+    assert not out.get("cross_source_links") and store.get_meta(con, "dirty") is None
+
+
+# ---------------------------------------------------------------- #72: rows committed by a unit that then fails mark the store dirty
+def test_72_rows_committed_before_a_failed_unit_mark_the_store_dirty(con, monkeypatch):
+    from lol.center import cargo as lp, ingest
+    page = [{"GameId": f"G{i}", "DateTime_UTC": "2026-10-02 00:00:00"} for i in range(lp.PAGE)]
+
+    def first_page_then_fail(tables, fields, order, where=None, join_on=None, offset=0, **k):
+        if offset:
+            raise lp.RateLimited("x")
+        return page, b"{}", {"offset": offset}
+    monkeypatch.setattr(lp, "cargo", first_page_then_fail)
+    unit = ("window", ("ScoreboardGames", "2026-10-01 00:00:00", "2026-10-15 00:00:00"))
+    ok, _ = ingest.run_unit(con, unit)
+    assert not ok and con.execute("SELECT COUNT(*) FROM lp_current").fetchone()[0] == lp.PAGE     # page 1 was committed
+    assert store.get_meta(con, "dirty")                                  # ... and asks for a build in the same commit
+
+
+def test_72_a_sweep_with_only_unchanged_rows_does_not_mark_dirty(con, monkeypatch):
+    from lol.center import cargo as lp, ingest
+    rows = [{"GameId": "G1", "DateTime_UTC": "2026-10-02 00:00:00"}]
+    monkeypatch.setattr(lp, "cargo", lambda *a, offset=0, **k: (rows, b"{}", {"offset": offset}))
+    ingest.sweep(con, "ScoreboardGames", "2026-10-01 00:00:00", "2026-10-15 00:00:00")
+    store.set_meta(con, "dirty", None)
+    con.commit()
+    ingest.sweep(con, "ScoreboardGames", "2026-10-01 00:00:00", "2026-10-15 00:00:00")
+    assert store.get_meta(con, "dirty") is None
