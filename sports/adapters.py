@@ -312,6 +312,10 @@ def kalshi_offers(events, lg, observed_at, series_market, resolver=None) -> Batc
         codes = [c for c in (away, home) if c]
         for m in ev.get("markets") or []:
             key = m.get("ticker")
+            if not kalshi_src.same_event(ev, m):
+                b.q("offer", "kalshi", key, "event_ticker_mismatch",
+                    {"parent": ev.get("event_ticker"), "market": m.get("event_ticker")})
+                continue
             t = _K_TITLE.match((m.get("yes_sub_title") or "").strip())
             strike = _f(m.get("floor_strike"))
             if not t or not day or m.get("strike_type") != "greater" or strike is None \

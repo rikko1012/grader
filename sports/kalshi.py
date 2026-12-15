@@ -52,11 +52,23 @@ def _f(x):
         return None
 
 
+def same_event(event, market):
+    """A series page may contain a leg from another game. Never inherit its parent."""
+    parent = event.get("event_ticker")
+    child, tick = market.get("event_ticker"), market.get("ticker")
+    if child is not None and (not isinstance(child, str) or not child or child != parent):
+        return False
+    return not (isinstance(parent, str) and parent and isinstance(tick, str)
+                and tick.startswith("KX") and "-" in tick and not tick.startswith(parent + "-"))
+
+
 def parse(events, league, market):
     out = []
     for ev in events or []:
         day = event_date(ev.get("event_ticker"))
         for m in ev.get("markets") or []:
+            if not same_event(ev, m):
+                continue
             t = _TITLE.match((m.get("yes_sub_title") or "").strip())
             bid, ask, strike = _f(m.get("yes_bid_dollars")), _f(m.get("yes_ask_dollars")), _f(m.get("floor_strike"))
             if (not t or not day or m.get("status") != "active" or m.get("strike_type") != "greater" or strike is None

@@ -690,11 +690,25 @@ def ingest_league(con, league, sources=SOURCES):
         except (net.HttpError, ValueError) as e:
             out["underdog"] = {"ok": False, "error": str(e)[:200]}
     if "kalshi" in sources and kalshi.SERIES.get(league):
-        from . import kalshi_cycle
+        from . import kalshi_cycle, kalshi_window
         kb, failed, progress = adapters.Batch(), [], []
         fair=tuple(sources)==("kalshi",) and kalshi_cycle.enabled()
         series_list=kalshi.SERIES[league]
-        for series, market in (kalshi_cycle.order(league,series_list) if fair else series_list.items()):
+        known = kalshi_window.targets(league, time.time()) if fair else {}
+        work = kalshi_cycle.order(league, series_list) if fair else series_list.items()
+        if known:
+            # One extra recovery pass, strictly a partial observation. An empty
+            # or denied batch must not cost 10 more calls or remove other rows.
+            work = ()
+            try:
+                fresh = kalshi_window.fresh(known)
+                received = now_utc()
+                for series, events in fresh.items():
+                    kb.extend(adapters.kalshi_offers(events, lg, received, series_list[series], resolver))
+            except (net.HttpError, ValueError):
+                kb = adapters.Batch()
+                failed.append("event recovery unavailable")
+        for series, market in work:
             attempted=time.time()
             try:
                 evs = cache.fetch("kalshi:events", series, kalshi.REFRESH_S, lambda s=series: kalshi._events(s),
@@ -713,7 +727,10 @@ def ingest_league(con, league, sources=SOURCES):
             progress.append((series,attempted,"ok",len(one.records)))
             kb.extend(one)
         out["kalshi"] = _store_offers(con, "kalshi", league, kb, now_utc(),
-                                       not failed and (not fair or not kb.quarantine))
+                                       not known and not failed and not kb.quarantine)
+        if known:
+            usable = sum(r.availability == "open" and any(q.offered for q in r.sides) for r in kb.records)
+            out["kalshi"]["repriced"] = usable if not out["kalshi"].get("invalid") else 0
         if fair:
             kalshi_cycle.record(league,progress)
             out["kalshi"]["series_checked"]=sum(v[2]=="ok" for v in progress)
@@ -1219,7 +1236,9 @@ def cmd_ingest(a, con):
             for lg, f in futs.items():
                 results[lg] = f.result()
     if fair and not any((results.get(k) or {}).get("state")=="failed" for k in ordering):
-        kalshi_cycle.finish(started,sum(len(kalshi.SERIES.get(k,{})) for k in ordering))
+        refreshed = any((row.get("result") or {}).get("kalshi", {}).get("repriced")
+                        for row in results.values() if row.get("state") == "done")
+        kalshi_cycle.finish(started, sum(len(kalshi.SERIES.get(k, {})) for k in ordering), refreshed=refreshed)
     results["rss_mb"] = rss_mb()
     results["store_mb"] = round(store.size_mb(), 1)
     _print(results)

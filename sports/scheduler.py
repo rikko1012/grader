@@ -1672,6 +1672,10 @@ class Scheduler:
                 if trig and (ns is None or t >= ns) and trig():
                     out.append(name)
             elif t >= st["next_start"]:
+                if name == "ingest-kalshi":
+                    from . import kalshi_window
+                    if kalshi_window.waiting(st, t):
+                        continue
                 out.append(name)
         def eff(n):
             ns = JOBS[n]["next_start"] or t
