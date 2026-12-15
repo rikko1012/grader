@@ -156,6 +156,11 @@ def consensus(key, target, as_of, quotes):
         if isinstance(pair, str):
             drops[pair] += len(latest)
             continue
+        # Proportional price pairs can have identical no-vig probabilities
+        # but different payouts. They are not interchangeable duplicates.
+        if len(latest) > 1 and len({(q.over, q.under) for q in latest}) != 1:
+            drops["conflicting_latest"] += len(latest)
+            continue
         drops["duplicate_relay"] += len(latest) - 1
         p, expiry = pair
         q = min(latest, key=lambda x: x.known)

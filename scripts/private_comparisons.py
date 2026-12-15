@@ -36,9 +36,39 @@ def _compare(v):
                 brier_delta=interval([(b-y)**2-(a-y)**2 for _,a,b,y in v],events,reps=2000,seed=1214))
 
 
+def _price_coverage(entries):
+    """An absent trial, an unpriced trial and a printed chance are different facts.
+
+    A single offer may have several dropped quotes, including two or more
+    conflicting latest observations. Never count those as separate offers.
+    """
+    checks, shown, dropped, affected, verified = Counter(), Counter(), Counter(), Counter(), Counter()
+    for row, result in entries:
+        r = row.get("rivals")
+        state = (r["reason"] or "consensus") if r else "no_comparison"
+        checks[state] += 1
+        if result and result["status"] == "played" and result["verified"] is True:
+            verified[state] += 1
+        display = (result or {}).get("as_shown") or {}
+        if isinstance(display, dict) and type(display.get("p_over")) in (int, float) and 0 <= display["p_over"] <= 1:
+            shown[state] += 1
+        if r:
+            dropped.update(r["drops"])
+            affected.update(reason for reason, count in r["drops"].items() if count)
+    return {
+        "offers": sum(checks.values()),
+        "first_check": dict(checks),
+        "as_shown_by_check": dict(shown),
+        "timing_verified_played_by_check": dict(verified),
+        "quote_drop_counts": dict(dropped),
+        "offers_by_drop_reason": dict(affected),
+    }
+
+
 def rivals(entries):
     """Same offers for both sides of each comparison. Never pool a different price basis."""
     from gradecore import market_rivals as mr
+    entries = list(entries)
     cohorts = defaultdict(list)
     absent = Counter()
     for row, result in entries:
@@ -56,9 +86,9 @@ def rivals(entries):
                 or any(p[5] <= offer.at or p[3] > p[4] for p in offer.market.prices)):
             raise ValueError("wrong comparison basis")
         c=offer.cohort
-        cohorts[(c.route,c.variant,c.settlement)].append((row,result,r))
+        cohorts[(c.route,c.variant,c.settlement,r.get("price_basis", "legacy"))].append((row,result,r))
     out=[]
-    for (route,variant,settlement), rows in sorted(cohorts.items()):
+    for (route,variant,settlement,basis), rows in sorted(cohorts.items()):
         losses, books = defaultdict(list), defaultdict(list)
         why=Counter()
         for row,result,r in rows:
@@ -77,9 +107,17 @@ def rivals(entries):
             for fam,book,p,*_ in r["prices"]:
                 books[book].append((event,base,p,y))
         out.append(dict(route=route,variant=variant,rule_version=settlement,coverage=dict(why),
+                        **({"price_basis": basis} if basis != "legacy" else {}),
                         vs_independent={k:_compare(a) for k,a in sorted(losses.items())},
                         prices_vs_independent={k:_compare(a) for k,a in sorted(books.items())}))
-    return dict(cohorts=out,absent=dict(absent))
+    matched = [(row, result) for row, result in entries if row.get("candidate") is not None
+               and result and result["status"] == "played"]
+    return {
+        "cohorts": out,
+        "absent": dict(absent),
+        "price_coverage": _price_coverage(entries),
+        "played_with_candidate_price_coverage": _price_coverage(matched),
+    }
 
 
 def line_group(group, entries):

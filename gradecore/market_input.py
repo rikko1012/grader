@@ -75,7 +75,8 @@ def _exact(sport, key, src, q):
                 prices[s["side"]] = s.get("price")
     active = q.get("availability") == "open" and q.get("variant") in REGULAR and q.get("promotional") is False
     return Quote(
-        key, src, stamp, posted, rule, prices.get("over"), prices.get("under"), active, rule is not None
+        key, src, stamp, posted, rule, prices.get("over"), prices.get("under"), active, rule is not None,
+        expires=q.get("expires"),
     )
 
 

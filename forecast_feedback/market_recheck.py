@@ -240,7 +240,11 @@ def _candidate(row, seal, digest, rid, o, times, event, raw, cutoff, counts):
     )
 
 
-def _setup(con):
+def _setup(con, prefix):
+    _require(prefix in PREFIX.values(), "unknown_cohort")
+    # The native records are append-only. SQLite appends rowid to this
+    # index, so the first receipt is one seek per current offer revision.
+    con.execute(f"CREATE INDEX IF NOT EXISTS {prefix}_market_offer ON {prefix}_rows(offer_record_id)")
     con.execute("""CREATE TABLE IF NOT EXISTS fwd_market_retry(
        cohort TEXT NOT NULL, row_id TEXT NOT NULL, receipt TEXT NOT NULL, PRIMARY KEY(cohort,row_id))""")
     for action in ("UPDATE", "DELETE"):
@@ -249,13 +253,20 @@ def _setup(con):
 
 
 def _read(con, prefix, keys):
+    # A model-only refresh replaces *_last.row_id but does not replace the
+    # offer revision. Only the first sealed row has the signed rival terms.
+    # Never substitute a different revision, or a later eligible forecast.
     for i in range(0, len(keys), 128):
         part = keys[i : i + 128]
         yield from con.execute(
             f"""SELECT l.offer_record_id,r.row_id,r.row_json,s.sealed,s.digest
-            FROM {prefix}_last l JOIN {prefix}_rows r ON r.row_id=l.row_id
+            FROM {prefix}_last l JOIN {prefix}_rows r ON r.rowid=(
+                SELECT f.rowid FROM {prefix}_rows f INDEXED BY {prefix}_market_offer
+                WHERE f.offer_record_id=l.offer_record_id ORDER BY f.rowid LIMIT 1)
             JOIN {prefix}_seals s ON s.batch_id=r.batch_id
             WHERE l.offer_record_id IN ({",".join("?" for _ in part)})
+            AND EXISTS (SELECT 1 FROM {prefix}_rows h WHERE h.row_id=l.row_id
+                        AND h.offer_record_id=l.offer_record_id)
             AND NOT EXISTS (SELECT 1 FROM fwd_market_retry m WHERE m.cohort=? AND m.row_id=r.row_id)
             ORDER BY l.offer_record_id""",
             (*part, prefix),
@@ -298,7 +309,7 @@ def capture(rec, window, events, *, clock=time.time, budget=1.0):
     stats["screen"] = len(targets)
     if not targets:
         return dict(stats)
-    _setup(con)
+    _setup(con, prefix)
     if con.execute("SELECT count(*) FROM fwd_market_retry").fetchone()[0] >= LIMIT:
         return dict(stats, cap=1)
     planned = []

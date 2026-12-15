@@ -22,6 +22,7 @@ from .market_snapshot import Market, Reference
 REGISTERED = "2026-12-14T16:33:12Z"
 PROTOCOL = "01f659397b27b0eb05cda8fa177f734a53032d94ad41efea093a3470090e4bbd"
 VERSION = "market-rivals-1"
+PRICE_BASIS = "direct-pair-1215"
 FILE = Path(__file__).resolve().with_name("coverage_1214.json")
 MAX_HISTORY = 3000                  # rows per league, streamed once, newest first
 PER_COHORT = 500
@@ -69,20 +70,62 @@ def _terms(q, last=None, updated=None):
     return payload
 
 
+def _listing(q, terms, rid, cutoff):
+    """A direct read can contain separate main and alternate markets at one line.
+
+    sports.books.bridge keys offers by market type. Only split products when
+    both native IDs and the provider market IDs confirm the distinction in the
+    same open read. A relay, withdrawal or ambiguous identity stays in history.
+    """
+    if (q.platform not in ("fanduel", "betrivers") or not rid
+            or terms["availability"] != "open" or terms["promotional"] is not False
+            or terms["variant"] not in ("main", "alternate") or terms["known_at"] > cutoff
+            or "expires" not in terms
+            or not mi.present(terms["rule_version"])):
+        return None
+    updated = terms["source_updated_at"]
+    if updated is not None and _at(updated) > terms["observed_at"]:
+        return None
+    extra = dict(getattr(q, "extras", ()))
+    keys = (extra.get("provider_event_id"), extra.get("jurisdiction"),
+            getattr(q, "offer_id", None), getattr(q, "market_id", None))
+    if (extra.get("provider") != q.platform
+            or not all(type(v) in (str, int) and mi.present(str(v or "")) for v in keys)):
+        return None
+    event, region, offer, market = map(str, keys)
+    if str(extra.get("provider_market_id")) != market:
+        return None
+    read = (q.platform, event, region, terms["observed_at"], terms["expires"], terms["rule_version"],
+            mi._identity(terms))
+    return read, (str(rid), offer, market)
+
+
 def quote_bundle(o, quotes, when, start):
     target = _terms(o)
     sources, provenance, errors = [], [], Counter()
+    mains, alternates = {}, {}
+    cutoff = _at(when)
     for rid, q, seen, source_at in quotes:
         if q.line != o.line or q.scope != o.scope:
             errors["different_market"] += 1
             continue
         try:
             terms = _terms(q, seen, source_at)
-            if getattr(q, "listed_time_kind", None) == "start" and _at(q.listed_start_utc) <= _at(when):
-                terms["availability"] = "suspended"
+            if getattr(q, "listed_time_kind", None) == "start":
+                terms["expires"] = _at(q.listed_start_utc)
+                if terms["expires"] <= cutoff:
+                    terms["availability"] = "suspended"
             if not rid:
                 terms['rule_version'] = None
-            provenance.append((str(rid), _sha(terms)))
+            listing = _listing(q, terms, rid, cutoff)
+            proof = _sha([terms, listing]) if listing else _sha(terms)
+            if listing:
+                read, ids = listing
+                if terms["variant"] == "main":
+                    mains.setdefault(read, []).append(ids)
+                else:
+                    alternates[len(sources)] = listing
+            provenance.append((str(rid), proof))
         except (TypeError, ValueError, AttributeError):
             # Preserve a malformed newer revision as an invalid observation,
             # so this book cannot fall back to a superseded attractive price.
@@ -90,15 +133,25 @@ def quote_bundle(o, quotes, when, start):
             terms = {name: getattr(q, name, None) for name in FIELDS}
             terms.update(known_at=when, rule_version=None, sides=[])
         sources.append({"source": q.platform, "quote": terms})
+    # Keep every input in the proof, including the alternate. Never promote
+    # an alternate to a price or let it stand in for a missing main side.
+    for i, (read, ids) in sorted(alternates.items(), reverse=True):
+        if read in mains and all(all(a != b for a, b in zip(ids, main)) for main in mains[read]):
+            errors["separate_alternate"] += 1
+            del sources[i]
     ref = mi.reference(target, sources, when, start)
     errors.update(dict(ref.drops))
     return ref, _sha(sorted(provenance)), dict(errors)
 
 
 def _cohort(row, r):
+    basis = r.get("price_basis", "legacy")
+    if basis not in ("legacy", PRICE_BASIS):
+        raise ValueError("unknown price basis")
+    population = "first_regular_two_sided" + ("" if basis == "legacy" else "_" + basis)
     return pt.Cohort(row["sport"], row["stat"], row["period"], row["platform"], row["variant"],
                      r["model"], row["version"], r["route"], "raw_before_display_no_push",
-                     r["settlement"], "first_regular_two_sided")
+                     r["settlement"], population)
 
 
 def _offer(row, r):
@@ -126,6 +179,8 @@ def _previous(row, result, settled_at, cutoff):
     offer = _offer(row, m)
     available = _at(result["available"])
     resolved = _at(settled_at)
+    if any(p[5] <= _at(result["sealed"]) for p in offer.market.prices):
+        return None  # same expiry guard as the paired score report
     if not (_at(REGISTERED) <= offer.at <= _at(row["issued"]) <= _at(result["sealed"]) < offer.start
             < available <= resolved < cutoff):
         return None
@@ -213,7 +268,7 @@ class Trial:
             return None
         inputs = self.quotes.get((o.event_id, o.player_id, o.stat), ())
         ref, digest, drops = quote_bundle(o, inputs, when, start)
-        data = dict(version=VERSION, protocol=PROTOCOL, as_of=when, start=start, model=base.model_version,
+        data = dict(version=VERSION, protocol=PROTOCOL, price_basis=PRICE_BASIS, as_of=when, start=start, model=base.model_version,
                     target_known=_at(o.known_at), route=base.calibration_version or "raw",
                     settlement=o.rule_version, prices=[list(p) for p in ref.prices], source_hash=digest,
                     reason=ref.reason, drops=drops, before=self.day)
