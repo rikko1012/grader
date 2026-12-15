@@ -418,12 +418,16 @@ def _records(con, ids, kind, deadline, sample):
     for i in range(0, len(numbers), 128):
         _clock(deadline)
         part = numbers[i : i + 128]
+        # The view spans hot records and both archive formats. A kind filter
+        # makes SQLite choose the league indexes and walk ALL offers for every
+        # 128 requested ids. Seek each primary key first, then require exactly
+        # the same kind, eligibility and immutable revision before decoding.
         query = (
-            f"SELECT rid,record_id,{columns} FROM records_meta_all "
-            "WHERE kind='offer' AND late=0 AND rid IN (" + ",".join("?" * len(part)) + ")"
+            f"SELECT rid,record_id,kind,late,{columns} FROM records_meta_all "
+            "WHERE rid IN (" + ",".join("?" * len(part)) + ")"
         )
-        for number, rid, *indexed in con.execute(query, part):
-            if cold.get(number) == rid:
+        for number, rid, row_kind, late, *indexed in con.execute(query, part):
+            if row_kind == kind and late == 0 and cold.get(number) == rid:
                 metadata[number] = indexed
     sample.stage = "archive"
     for number, payload in auto_build_archive.read(con, sample.league, metadata, cold, deadline):
