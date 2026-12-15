@@ -912,6 +912,8 @@ def settle_league(con, league, ctx=None, now=None, since=None, max_catchup=None,
     out = {"events": 0, "observations": {}, "settlements": {"inserted": 0, "unchanged": 0, "revision": 0, "kept": 0},
            "empty_box": 0, "moved": 0, "moved_skipped": 0, "moved_examples": [], "moved_check_s": 0.0,
            "settle_io": {"compact": _compact_settle(), "offers": 0, "sides": 0, "read_s": 0.0, "write_s": 0.0}}
+    from . import settle_archive_reuse
+    archive_reads = settle_archive_reuse.Pass(out["settle_io"]["compact"] and not quick_finals)
     if quick_finals:
         deadline = time.monotonic() + 75.0
         out["recent"] = {"candidates": total, "checked": 0, "finals": 0}
@@ -961,7 +963,8 @@ def settle_league(con, league, ctx=None, now=None, since=None, max_catchup=None,
                        and not any(r.participation == "played" for r in obs.get(pid, {}).values())}
             sts = []
             t_read = time.monotonic()
-            cand = _settle_candidates(con, e.event_id)
+            with archive_reads.reading():
+                cand = _settle_candidates(con, e.event_id)
             io = out["settle_io"]
             io["offers"] += len(cand)
             io["read_s"] += round(time.monotonic() - t_read, 4)
@@ -991,6 +994,7 @@ def settle_league(con, league, ctx=None, now=None, since=None, max_catchup=None,
             if ctx:
                 ctx.checkpoint({"done": sorted(done)})
         out["events"] += 1
+    out["settle_io"]["archive"] = archive_reads.stats()
     out["moved_check_s"] = round(out["moved_check_s"], 2)
     if out["moved"]:
         print(f"[settle] {league}: {out['moved']} offer(s) read under a game whose CURRENT revision names another game"

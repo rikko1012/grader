@@ -44,7 +44,7 @@ from collections import OrderedDict
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from . import config
+from . import config, settle_archive_reuse
 
 VERSION = "arch-2"           # arch-2 (2026-10-24): one index row per identity segment + a tiny row per revision
 AFTER_H = float(os.environ.get("SPORTS_ARCHIVE_AFTER_H", "72"))
@@ -153,10 +153,14 @@ class _Files:
         path = Path(con_path).parent / "archive" / "records" / name
         # arbfresh-1130: read line by line - the same lines as f.read().split(b"\n") without holding the whole
         # decompressed file (~8 MB) next to its lines while loading (load peak ~2x -> ~1x the file)
-        with lzma.open(path, "rb") as f:
-            lines = [ln[:-1] if ln.endswith(b"\n") else ln for ln in f]
-        raw_len = sum(len(ln) + 1 for ln in lines)
-        parsed = _Lines(lines)
+        with settle_archive_reuse.loading(key) as packed, lzma.open(path, "rb") as f:
+            if packed:
+                parsed = settle_archive_reuse.Blocks(f)
+                raw_len = parsed.size
+            else:
+                lines = [ln[:-1] if ln.endswith(b"\n") else ln for ln in f]
+                raw_len = sum(len(ln) + 1 for ln in lines)
+                parsed = _Lines(lines)
         with self.lock:
             self.stats["loads"] += 1
             have = self.lru.get(key)
