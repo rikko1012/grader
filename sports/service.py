@@ -812,6 +812,7 @@ def ops():
             "threads_max": THREADS, "rss_mb": round(rss_mb() or 0, 1),
             "rss_max_mb": MAX_MB, "draining": _STATE["draining"], "threads": threading.active_count(),
             "db_pool": web.pool_stats(), "cache": web.cache_stats(), "flags": flags.state(), "scheduler": scheduler_state(),
+            "offer_controls": offer_controls(),
             "scheduler_alive": bool(_SCHED["thread"] and _SCHED["thread"].is_alive()) if _SCHED["thread"] else None,
             "prebuilt": prebuilt_state(),
             "board_builds": board_builds(),
@@ -1483,9 +1484,28 @@ def check(url):
 DEFAULT_ON = ("SPORTS_CONTEXT_RECONCILE", "SPORTS_MARKET_FALLBACK", "SCOUT_BOARD_H2H")
 
 
+# Server-only defaults. A local replay must still opt into each policy.
+# These flags do not change model weights, stake schedules or grade bands.
+OFFER_CONTROLS = {
+    "team_rosters": "SPORTS_AUDIT1215_ROSTER",
+    "prizepicks_complete": "SPORTS_AUDIT1215_PP_COMPLETE",
+    "underdog_complete": "SPORTS_UD_COMPLETE_1215",
+    "soccer_retries": "SPORTS_AUDIT1215_FOTMOB_PENDING",
+    "price_cutoff": "SPORTS_AUDIT1215_QUOTE_SEEN",
+}
+
+
+def offer_controls(env=os.environ):
+    return {k: env.get(flag, "").strip().lower() in ("1", "true", "yes", "on")
+            for k, flag in OFFER_CONTROLS.items()}
+
+
 def apply_default_flags(env=os.environ):
     for k in DEFAULT_ON:
         env.setdefault(k, "1")
+    if env.get("RENDER", "").strip().lower() == "true":
+        for flag in OFFER_CONTROLS.values():
+            env.setdefault(flag, "1")
 
 
 def main(argv=None):

@@ -618,6 +618,40 @@ def _pp_read_complete(body, batch=None):
     return bounded
 
 
+def _ud_shape(body):
+    """A successful HTTP response without the actual slate is not a withdrawal."""
+    if not isinstance(body, dict):
+        return False
+    for field in ("over_under_lines", "players", "appearances", "games", "solo_games"):
+        entries = body.get(field, [] if field == "solo_games" else None)
+        if not isinstance(entries, list):
+            return False
+        if any(not isinstance(r, dict) or not isinstance(r.get("id"), (int, str)) or not str(r["id"]).strip()
+               for r in entries):
+            return False
+    return True
+
+
+def _ud_read_complete(body, batch):
+    """Save individually valid lines, but expire absent ones only on a complete board."""
+    if not _ud_shape(body) or any(q["reason"] == "missing_line_player_or_start" for q in batch.quarantine):
+        return False
+    for field in ("over_under_lines", "players", "appearances", "games", "solo_games"):
+        rows = body.get(field, [])
+        if len({str(row["id"]) for row in rows}) != len(rows):
+            return False
+    for page in (body, body.get("meta", {}), body.get("pagination", {})):
+        if not isinstance(page, dict) or any(page.get(k) for k in (
+                "has_more", "partial", "truncated", "next_page", "errors", "error")):
+            return False
+        if page.get("total_pages") not in (None, 1) or page.get("current_page") not in (None, 1):
+            return False
+        if page.get("total_count") not in (None, len(body["over_under_lines"])):
+            return False
+    links = body.get("links", {})
+    return isinstance(links, dict) and not any(links.get(k) for k in ("next", "previous", "prev"))
+
+
 def ingest_league(con, league, sources=SOURCES):
     _check_budget()
     lg = config.league(league)
@@ -634,16 +668,25 @@ def ingest_league(con, league, sources=SOURCES):
                 out["prizepicks"] = {"ok": False, "error": "missing projections list", "removed": 0}
             else:
                 batch = adapters.pp_offers(body, lg, received, resolver)
-                out["prizepicks"] = _store_offers(con, "prizepicks", league, batch, received,
-                                                  _pp_read_complete(body, batch))
+                complete = _pp_read_complete(body, batch)
+                out["prizepicks"] = _store_offers(con, "prizepicks", league, batch, received, complete)
+                if _pp_guard_on():
+                    out["prizepicks"]["complete"] = complete
         except (net.HttpError, ValueError) as e:
             out["prizepicks"] = {"ok": False, "error": str(e)[:200]}
     if "ud" in sources:
         try:
             body = cache.fetch("lines:underdog", league, lines.REFRESH_S, lambda: lines._fetch_ud(lg), refresh=True)
             received = now_utc()
-            batch = adapters.ud_offers(body, lg, received, resolver)
-            out["underdog"] = _store_offers(con, "underdog", league, batch, received, True)
+            guard = os.environ.get("SPORTS_UD_COMPLETE_1215", "0").strip().lower() in ("1", "true", "yes", "on")
+            if guard and not _ud_shape(body):
+                out["underdog"] = {"ok": False, "error": "incomplete player or offer lists", "removed": 0}
+            else:
+                batch = adapters.ud_offers(body, lg, received, resolver)
+                complete = not guard or _ud_read_complete(body, batch)
+                out["underdog"] = _store_offers(con, "underdog", league, batch, received, complete)
+                if guard:
+                    out["underdog"]["complete"] = complete
         except (net.HttpError, ValueError) as e:
             out["underdog"] = {"ok": False, "error": str(e)[:200]}
     if "kalshi" in sources and kalshi.SERIES.get(league):
