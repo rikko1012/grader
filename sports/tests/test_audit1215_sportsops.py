@@ -353,9 +353,11 @@ def test_one_bad_payload_row_stays_hot_and_the_next_passes_drain_the_rest(monkey
         con.execute("UPDATE records SET content_hash = 'tampered' || rid WHERE rid = ?", (bad,))
         con.commit()
         before = _all(con)
-        first = archive.run_pass(con, now=NOW, time_budget_s=600)       # the refusing pass: exactly as before
-        assert "do not re-derive their content hash" in first["error"] and first["rows"] == 0 and _all(con) == before
-        assert archive._read_json(archive._state_path())["refused"] == {str(bad): 1}
+        for n in range(1, archive.REFUSE_AFTER + 1):                    # the refusing passes: exactly as before
+            first = archive.run_pass(con, now=NOW, time_budget_s=600)
+            assert "do not re-derive their content hash" in first["error"] and first["rows"] == 0
+            assert _all(con) == before
+            assert archive._read_json(archive._state_path())["refused"] == {str(bad): n}
         second = archive.run_pass(con, now=NOW, time_budget_s=600)      # before the fix: the same refusal, 0 rows
         assert second["error"] is None and second["rows"] == len(ref) - 1, second
         assert {r[0] for r in _reference(con)} == {bad}                 # only the refused row is still hot
@@ -364,5 +366,27 @@ def test_one_bad_payload_row_stays_hot_and_the_next_passes_drain_the_rest(monkey
         third = archive.run_pass(con, now=NOW, time_budget_s=600)
         assert third["error"] is None and third["rows"] == 0 and {r[0] for r in _reference(con)} == {bad}
         assert archive.verify(con)["bad"] == []
+    finally:
+        con.close()
+
+
+def test_a_refusal_that_clears_before_the_limit_archives_normally(monkeypatch):
+    from sports import archive
+    from sports.tests.test_archive_drain_1119 import NOW, _reference, _world
+    con = store.connect()
+    try:
+        _world(con)
+        monkeypatch.setattr(archive, "PART_ROWS", 10)
+        ref = _reference(con)
+        bad = ref[0][0]
+        good_hash = con.execute("SELECT content_hash FROM records WHERE rid = ?", (bad,)).fetchone()[0]
+        con.execute("UPDATE records SET content_hash = 'tampered' || rid WHERE rid = ?", (bad,))
+        con.commit()
+        first = archive.run_pass(con, now=NOW, time_budget_s=600)
+        assert first["error"] and bad in {r[0] for r in _reference(con)}
+        con.execute("UPDATE records SET content_hash = ? WHERE rid = ?", (good_hash, bad))   # the cause went away
+        con.commit()
+        out = archive.run_pass(con, now=NOW, time_budget_s=600)
+        assert out["error"] is None and first["rows"] + out["rows"] == len(ref) and _reference(con) == []
     finally:
         con.close()

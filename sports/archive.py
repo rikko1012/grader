@@ -821,7 +821,8 @@ def part_sql(kinds=("offer",)):
             "delete": f"DELETE FROM records NOT INDEXED WHERE rid IN (SELECT r FROM temp.arch_ids) AND {k}"}
 
 
-REFUSED_MAX = 5000                                  # audit-1215 #57: refused rids remembered in scan_state.json
+REFUSED_MAX = 20000                                 # audit-1215 #57: refused rids remembered in scan_state.json
+REFUSE_AFTER = 3                                    # passes that refused a row before later passes leave it hot
 
 
 class PayloadRejected(RuntimeError):
@@ -1166,7 +1167,7 @@ def _drain(con, now, deadline, max_parts, out, prog, do_part, save, stage, state
     emitted, slowest, exhausted, wrapped, stopped, seq, n_pending = set(), 0.0, False, False, None, 0, 0
     held = set()                                        # rids in `pending`
     refused = {str(k): int(v) for k, v in (saved.get("refused") or {}).items()}   # audit-1215 #57: rid -> refusals
-    skip = {int(k) for k in refused}                    # refused by an earlier pass: stay hot, never re-queued
+    skip = {int(k) for k, v in refused.items() if v >= REFUSE_AFTER}   # refused REFUSE_AFTER times: stay hot
     if refused:
         prog["refused_rows"] = len(refused)
 
