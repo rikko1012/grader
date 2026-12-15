@@ -7,7 +7,7 @@ from pathlib import Path
 from . import entities,facts
 from .collect import Client,ESPN
 from .archive import save
-from .identity import key,instant,team_keys
+from .identity import key,instant,team_keys,offer_team_keys
 
 
 def _calendar_queue(offers, now, state):
@@ -112,7 +112,7 @@ def batch(sport,day,root,max_details=4,client=None):
     def relevant(e):
         aliases={v for t in e['teams'] for v in team_keys(e, t)}
         return any(abs((instant(e['start'])-instant(o['start'])).total_seconds())<=900 and
-                   ({key(o.get('team')),key(o.get('team_name'))}-{''})&aliases for o in offers)
+                   offer_team_keys(o)&aliases for o in offers)
     events=[e for e in events if relevant(e)]
     for event in events:facts.append(directory,sport,'event',event['id'],event,at)
     from forecast_feedback import event_clock

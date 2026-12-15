@@ -93,6 +93,46 @@ def team_keys(event, team):
     return keys
 
 
+def offer_team_keys(offer):
+    """Calendar candidate tags only. The full ordered pair still needs proof below."""
+    own = {key(offer.get('team')), key(offer.get('team_name'))} - {''}
+    if (offer.get('sport') == 'nhl' and offer.get('platform') == 'underdog'
+            and key(offer.get('team')) == 'nj' and 'newjerseydevils' in own):
+        own.add('njd')
+    return own
+
+
+def _ud_devils(offer, event, sets, index, owners):
+    """Underdog and NHL schedule both store away, home. Never alias NJ globally."""
+    if (event.get('source') != 'nhl' or not str(event['id']).startswith('nhl:nhl:')
+            or any(not str(offer.get(k) or '').startswith('nhl:underdog:') or
+                   not str(offer[k]).split(':', 2)[-1] for k in ('player_id', 'event_id'))):
+        return False
+    pair = offer.get('teams') or []
+    if (len(pair) != 2 or pair[index] != offer.get('team') or pair[1-index] != offer.get('opponent')
+            or offer.get('match') != f'{pair[0]} @ {pair[1]}' or pair.count('NJ') != 1):
+        return False
+    for i, team in enumerate(event['teams']):
+        tag = pair[i]
+        aliases = team.get('aliases') or []
+        tid = str(team.get('id'))
+        label = key(offer.get('team_name' if i == index else 'opponent_name'))
+        if not aliases or not label or owners.get(key(tag), set()) - {tid}:
+            return False
+        if tag == 'NJ':
+            if tid != '1' or aliases[0] != 'NJD' or 'devils' not in sets[i] or label != 'newjerseydevils':
+                return False
+        else:
+            # A schedule may carry just the nickname. Only use an independently
+            # verified full name for the same ID, abbreviation and nickname.
+            if tag != aliases[0] or (label not in sets[i] and not (
+                    tid == '3' and tag == 'NYR' and 'rangers' in sets[i] and label == 'newyorkrangers')):
+                return False
+        if owners.get(label, set()) - {tid} or owners.get(key(aliases[0]), set()) - {tid}:
+            return False
+    return True
+
+
 def player_keys(player, *, espn):
     names = {key(player.get('name')), *map(key, player.get('aliases') or [])} - {''}
     pid = str(player.get('id'))
@@ -145,7 +185,8 @@ def resolve(offer,events,players,*,now,max_age_s=21600,start_tolerance_s=900,mem
         catalog = memo[_INDEX] = _Catalog(events, players)
     person = tuple(offer.get(k) for k in (
         "sport", "platform", "player_id", "event_id", "player", "team",
-        "team_name", "opponent", "opponent_name", "start")) + (str(offer.get('role')) if offer.get('sport') == 'nhl' else '',)
+        "team_name", "opponent", "opponent_name", "start")) + (
+            (str(offer.get('role')), str(offer.get('match'))) if offer.get('sport') == 'nhl' else ())
     token = (person, tuple(offer.get("teams", [])), now, max_age_s, start_tolerance_s,
              id(events), id(players))
     if token not in memo:
@@ -166,7 +207,7 @@ def _resolve(offer, events, players, now, max_age_s, start_tolerance_s, catalog=
     sport=offer['sport'];at=instant(now);start=instant(offer['start'])
     if start<=at:
         return {'resolved':False,'reason':'event_started'}
-    own={key(offer.get('team')),key(offer.get('team_name'))}-{''}
+    own=offer_team_keys(offer)
     opponent=key(offer.get('opponent'))
     pair={key(v) for v in offer.get('teams',[]) if key(v)}
     # ns-refusals-1212: the provider's own full label of the opponent (UD full_team_names_title, PP market + nickname). It
@@ -185,13 +226,15 @@ def _resolve(offer, events, players, now, max_age_s, start_tolerance_s, catalog=
           and len(offer.get('teams') or [])==2 and pair=={key(offer.get('team')),opponent}
           and key(offer.get('opponent_name')) in ('','newjerseydevils','devils')
           and all(str(offer.get(k) or '').startswith('nhl:prizepicks:') for k in ('event_id','player_id')))
+    ud_nj = sport == 'nhl' and offer.get('platform') == 'underdog' and (
+        'nj' in pair or key(offer.get('team')) == 'nj' or opponent == 'nj')
     abbr_owner=catalog.owners if catalog else {}
-    if (opponent_name or nj) and not catalog:
+    if (opponent_name or nj or ud_nj) and not catalog:
         for e in events:
             for t in e.get('teams') or []:
                 for v in t.get('aliases',[]):
                     abbr_owner.setdefault(key(v),set()).add(str(t.get('id')))
-    if nj and abbr_owner.get('nj',set())-{'1'}:
+    if (nj or ud_nj) and abbr_owner.get('nj',set())-{'1'}:
         return {'resolved':False,'reason':'ambiguous_identity'}
     matched=[]
     for e in (catalog.candidates(own) if catalog else events):
@@ -218,7 +261,10 @@ def _resolve(offer, events, players, now, max_age_s, start_tolerance_s, catalog=
                             and p.get('team_id')==t['id'] and p.get('sport')=='cod'
                             and 0<=(at-instant(p['observed_at'])).total_seconds()<=max_age_s} for t in teams]
                 if any(len(roster)!=4 for roster in rosters) or rosters[0]&rosters[1]:continue
-            if pair:
+            if ud_nj:
+                if not _ud_devils(offer, e, sets, index, abbr_owner):
+                    continue
+            elif pair:
                 # The book may use GC while the stat feed uses GCU. The player's
                 # own full team label has already matched this side exactly.
                 if len(pair)!=2:continue
@@ -244,6 +290,7 @@ def _resolve(offer, events, players, now, max_age_s, start_tolerance_s, catalog=
             elif not opponent or opponent not in sets[other]:continue
             for p in (catalog.by_team.get((sport,team["id"]), ()) if catalog else players):
                 if p.get('sport')!=sport or p.get('team_id')!=team['id']:continue
+                if ud_nj and not str(p.get('id') or '').startswith('nhl:nhl:'):continue
                 if (delayed or p.get('event_id')) and p.get('event_id')!=e['id']:continue
                 if not str(p.get('id','')).startswith(sport+':'):continue
                 if not 0<=(at-instant(p['observed_at'])).total_seconds()<=max_age_s:continue
