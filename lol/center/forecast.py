@@ -348,11 +348,10 @@ LINEUP_HOLD_VERSION = "lav-1"
 LINEUP_RECENT_DAYS = 120
 AVAIL_META = "avail_holds"
 # audit-1215 #55 (SCOUT_AUDIT1215_LOLCONFIRM, default off): per open offer, the last cycle that re-confirmed its saved forecast (saved,
-# unchanged, or a documented "the last saved forecast stands" skip). A forecast no cycle has re-confirmed for CONFIRM_MAX_AGE_S
+# or unchanged). A skipped computation never renews an old answer. A forecast no cycle has re-confirmed for CONFIRM_MAX_AGE_S
 # (esports_stale.LOL_FORECAST_MAX_AGE_S, ops' lol_forecasts warn limit) is not shown - hide, never label. A failed offer (an
 # exception) keeps its last confirmation: the bound is its grace. No confirmation recorded yet = shown as before.
 CONFIRM_META, CONFIRM_FLAG, CONFIRM_MAX_AGE_S = "forecast_confirmed", "SCOUT_AUDIT1215_LOLCONFIRM", 2700
-CONFIRM_STANDS = ("lpf-1 ", "so-1 ", "series started")
 
 
 def _confirm_on():
@@ -366,8 +365,11 @@ def confirmations(con):
 
 def unconfirmed(conf, platform, market_key, now):
     """True when no cycle re-confirmed this offer's saved forecast within CONFIRM_MAX_AGE_S (never for a missing entry)."""
-    seen = _when((conf or {}).get(f"{platform}|{market_key}"))
-    return seen is not None and (now - seen).total_seconds() > CONFIRM_MAX_AGE_S
+    key = f"{platform}|{market_key}"
+    if not conf or key not in conf:
+        return False
+    seen = _when(conf[key])
+    return seen is None or not 0 <= (now - seen).total_seconds() <= CONFIRM_MAX_AGE_S
 # lnk-1: a saved forecast is shown only while its line is still linked to that player and series. A definite roster /
 # schedule answer from the linker hides it; a link that failed for missing data keeps it (transient rule).
 LINK_LOST = {"player_not_on_team", "player_ambiguous", "series_ambiguous", "no_scheduled_series"}
@@ -989,8 +991,6 @@ def run(con, db=None, now=None, market=None):
                 rec = forecast_one(con, h, offer, dict(r), now, market)
                 if "skip" in rec:
                     counts["skip: " + rec["skip"]] = counts.get("skip: " + rec["skip"], 0) + 1
-                    if conf is not None and rec["skip"].startswith(CONFIRM_STANDS):
-                        conf[f"{r['platform']}|{r['market_key']}"] = stamp
                     if rec.get("hold"):
                         holds[f"{r['platform']}|{r['market_key']}"] = rec["hold"]
                     continue
