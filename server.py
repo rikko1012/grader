@@ -1348,7 +1348,9 @@ def ops_checks(now=None):
         # as 943 MB/h "growth"); real growth after it still warns
         allh = [h for h in list(membudget.HISTORY) if h.get("anon") is not None]
         hist = allh[MEM_WARMUP_MIN:][-60:]
-        growth = round((hist[-1]["anon"] - hist[0]["anon"]) * 60 / max(len(hist) - 1, 1), 1) if len(hist) >= 10 else None
+        # audit-1215 #32: median of the first 5 vs the last 5 samples (one spike or trim at either end is not "growth")
+        med5 = lambda xs: sorted(h["anon"] for h in xs)[2]
+        growth = round((med5(hist[-5:]) - med5(hist[:5])) * 60 / (len(hist) - 5), 1) if len(hist) >= 10 else None
         anon_share = round(m["container_anon_mb"] / lim, 3) if lim and m.get("container_anon_mb") else None
         kills = (m.get("container_events") or {}).get("oom_kill")
         out["memory"] = _check("fail" if kills else "warn" if (anon_share or 0) > 0.8 or (growth or 0) > 150 else "ok",

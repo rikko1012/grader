@@ -83,3 +83,24 @@ def test_1_hltv_route_row_is_stored_unchanged(site):
     assert len(seen) == 1 and seen[0]["side"] == "Less" and seen[0]["grade"] and "shadow" not in seen[0]
     b = server.BOARD["ud-hl"]
     assert b["side"] == "Less" and b["p"] == 0.64 and b["units"] == 1.0 and b["graded_model"] == picklog.MODEL_VERSION
+
+
+# ------------------------------------------------------------------ #32 memory growth: one spike at an end is not growth
+def _mem(monkeypatch, hist):
+    import collections
+    import membudget
+    monkeypatch.setattr(membudget, "process_memory", lambda: {"container_limit_mb": 4295.0, "container_anon_mb": 1022.9,
+                                                             "container_mb": 4200.0, "container_events": {"oom_kill": 0, "max": 5}})
+    monkeypatch.setattr(membudget, "HISTORY", collections.deque(hist, maxlen=1440))
+    return server.ops_checks(now=datetime(2026, 12, 14, 4, 6, tzinfo=timezone.utc))["checks"]["memory"]
+
+
+def test_32_one_transient_sample_is_not_growth(monkeypatch):
+    warm = [{"anon": 30.0 * i} for i in range(server.MEM_WARMUP_MIN)]
+    flat = [{"anon": 1000.0} for _ in range(23)]
+    spike = _mem(monkeypatch, warm + flat[:-1] + [{"anon": 1490.0}])     # a 490 MB build allocation in the last sample
+    assert spike["state"] == "ok" and spike["anon_growth_mb_per_h"] == 0.0 and spike["growth_window_min"] == 23
+    trim = _mem(monkeypatch, warm + [{"anon": 1000.0 + 2.5 * i} for i in range(22)] + [{"anon": 600.0}])   # 150 MB/h, then a trim
+    assert 140 <= trim["anon_growth_mb_per_h"] <= 160                    # still read (endpoints: -1,091 MB/h)
+    leak = _mem(monkeypatch, warm + [{"anon": 600.0 + 5 * i} for i in range(40)])   # a steady 300 MB/h still warns
+    assert leak["state"] == "warn" and leak["anon_growth_mb_per_h"] == 300.0
