@@ -3544,6 +3544,8 @@ def post_track(h, srv, q, member, scratch, name, n):
     receipts = []
     if smoke_ns.active():                       # belt and braces: the test store's rows are scratch too
         scratch = True
+    elif h.load_test() and name == "Load test":     # audit-1215 #61: a plain load test's rows never reach the public slip record
+        scratch = True
     for i, l in enumerate(legs):
         r = res["legs"][l["id"]]
         x = r["_x"]

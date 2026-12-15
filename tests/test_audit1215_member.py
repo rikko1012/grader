@@ -117,3 +117,32 @@ def test_next_pick_time_only_when_the_day_has_a_staked_line(monkeypatch, units, 
     potd.reset()
     assert potd.sport_doc("nba", False, now).get("next_pick_at") in (None, want)
     potd.reset()
+
+
+# ------------------------------------------------------------------------------------------------ #61 plain load-test receipts
+from tests.test_workspace_api import ADMIN, env, idem, pair, post  # noqa: E402,F401  (env is the fixture)
+
+
+def _receipt_scratch(tmp):
+    import sqlite3
+    con = sqlite3.connect(tmp / "workspace.db")
+    try:
+        return (con.execute("SELECT COUNT(*), MIN(scratch), MAX(scratch) FROM receipts").fetchone(),
+                con.execute("SELECT COUNT(*), MIN(scratch), MAX(scratch) FROM slips").fetchone())
+    finally:
+        con.close()
+
+
+def test_plain_load_test_track_writes_scratch_rows_only(env, tmp_path):
+    """#61: a plain X-Load-Test request (no X-Test-Member, no session) still exercises Track, but its slip and receipts are
+    scratch, so the public slip record (scratch = 0 only) never counts load-test traffic. A real member's rows stay scratch = 0."""
+    legs = pair(env)
+    st, d = post(env, "track", {"idem": idem(), "entry_key": "underdog", "entry_type": "standard", "legs": legs},
+                 user=None, headers={"X-Load-Test": ADMIN})
+    assert st == 200 and d["ok"] and len(d["receipts"]) == 2, d
+    assert _receipt_scratch(tmp_path) == ((2, 1, 1), (1, 1, 1))
+    st, d = post(env, "track", {"idem": idem(), "entry_key": "underdog", "entry_type": "standard", "legs": legs})
+    assert st == 200 and d["ok"]
+    assert _receipt_scratch(tmp_path) == ((4, 0, 1), (2, 0, 1))
+    import public_record
+    assert "scratch = 0" in public_record.SLIPS_SQL
