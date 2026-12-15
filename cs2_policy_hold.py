@@ -19,13 +19,19 @@ def _get(row, key):
         return None
 
 
+def _note(note):
+    if isinstance(note, dict) and isinstance(note.get("rule"), str) and note["rule"].strip():
+        return note
+    return {"rule": "unreadable_pending_note"}
+
+
 def pending(row):
     """The active platform note on an open pick, accepting both SQLite and decoded records."""
     if _get(row, "status") != "open":
         return None
     direct = _get(row, "rule_pending")
     if direct is not None:
-        return direct if isinstance(direct, dict) and direct else {"rule": "unreadable_pending_note"}
+        return _note(direct)
     saved = _get(row, "result")
     if isinstance(saved, str):
         if "rule_pending" not in saved:
@@ -37,7 +43,7 @@ def pending(row):
     note = saved.get("rule_pending") if isinstance(saved, dict) else None
     if note is None:
         return None
-    return note if isinstance(note, dict) and note else {"rule": "unreadable_pending_note"}
+    return _note(note)
 
 
 def conflicting_forfeit(previous, platform, count, state):

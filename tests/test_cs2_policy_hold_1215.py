@@ -356,7 +356,15 @@ def test_rekey_after_reopening_retires_old_key_forecast():
     db.close()
 
 
-@pytest.mark.parametrize("bad", ['{"rule_pending":', '{"rule_pending":true}', '{"rule_pending":{}}'])
+@pytest.mark.parametrize(
+    "bad",
+    [
+        '{"rule_pending":',
+        '{"rule_pending":true}',
+        '{"rule_pending":{}}',
+        '{"rule_pending":{"reason":"lost"}}',
+    ],
+)
 def test_unreadable_pending_marker_fails_closed(monkeypatch, bad):
     bad_row = dict(pending(), result=bad)
     assert holds.pending(bad_row)
@@ -382,6 +390,25 @@ def test_saved_known_forfeit_requires_consistent_evidence(count, played, platfor
     assert holds.conflicting_forfeit(receipt, platform, count, (played, played, 3)) is conflicts
 
 
+def test_forfeit_proof_survives_an_intermittent_unconfirmed_rename(monkeypatch):
+    from unittest.mock import MagicMock
+
+    row = pending()
+    monkeypatch.setattr(hltv, "_connect", lambda: MagicMock())
+    monkeypatch.setattr(picklog, "_player_identity", lambda *a: ([1], False))
+    monkeypatch.setattr(hltv, "_series_rows", lambda *a, **kw: [])
+    monkeypatch.setattr(picklog, "_rename_roster_ok", lambda *a: False)
+    monkeypatch.setattr(picklog, "_save_result", lambda k, v: row.update(result=json.dumps(v)))
+    result = picklog.scope_result(row)
+    assert result["status"] == "pending"
+    picklog._note_pending(row, result)
+    assert holds.pending(row) == receipt
+    assert holds.conflicting_forfeit(holds.pending(row), "prizepicks", 0, ({1, 2, 3}, {1, 2, 3}, 3))
+    picklog._note_pending(row, {"rule": "reschedule", "platform": "prizepicks"}, base={"seen": True})
+    assert holds.pending(row) == receipt
+    assert json.loads(row["result"])["seen"] is True
+
+
 @pytest.mark.parametrize("case", ["zero", "different", "consistent"])
 def test_both_settlement_routes_require_consistent_evidence(monkeypatch, case):
     from unittest.mock import MagicMock
@@ -397,7 +424,9 @@ def test_both_settlement_routes_require_consistent_evidence(monkeypatch, case):
     monkeypatch.setattr(picklog, "_forfeited", lambda *a: 0 if case == "zero" else 1)
     monkeypatch.setattr(picklog, "_match_date", lambda *a: "2026-12-07")
     monkeypatch.setattr(hltv, "settle_totals", lambda *a: {"found": True, "headshots": 18})
-    monkeypatch.setattr(hltv, "_series_rows", lambda *a, **kw: [{"hltv_match": 1, "number": 2, "team": "red"}])
+    monkeypatch.setattr(
+        hltv, "_series_rows", lambda *a, **kw: [{"hltv_match": 1, "number": 2, "team": "red"}]
+    )
     monkeypatch.setattr(hltv, "opponent_rows", lambda cur, rows, opp: (rows, "exact"))
     monkeypatch.setattr(picklog, "_timed", lambda *a: pytest.fail("must not infer a total"))
     # TEST FIXTURE ONLY. A future verified policy could settle compatible evidence.

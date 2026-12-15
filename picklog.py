@@ -1698,6 +1698,13 @@ def _note_pending(r, res, base=None):
     """A settlement the platform's published rules do not decide: the pick stays open (never voided by the clock) and
     the reason is recorded on it once (result.rule_pending) for the admin output. base: the result to store it with
     (the match's result read this pass, 2026-10-23 reschedule rule) instead of the row's stored one."""
+    # A later transient roster or reschedule check must not erase a previously proven forfeit.
+    # Only a compatible decision at the original book can resolve that hold.
+    previous = cs2_policy_hold.pending(r)
+    if previous and previous.get("rule") in ("forfeit_in_scope", "forfeit_outside_scope"):
+        if base is not None:
+            _save_result(r["id"], _keep_unresolved(r, dict(base, rule_pending=previous)))
+        return
     note = {"rule_pending": {"reason": res.get("reason"), "rule": res.get("rule"), "platform": res.get("platform"),
                              "forfeited_maps": res.get("forfeited_maps")}}
     if base is not None:
@@ -1926,6 +1933,9 @@ def scope_result(r, same_day_only=False):
                                          {"d": day}, maxn=3, need=(1,)) if ids else []
             if link is not None and not _rename_roster_ok(cur, r, link):
                 # closeout 2026-10-23: unconfirmed = pending (never voided by the clock, no BO3.gg fallback), not a guess
+                previous = cs2_policy_hold.pending(r)
+                if previous and previous.get("rule") in ("forfeit_in_scope", "forfeit_outside_scope"):
+                    return dict(previous, status="pending")
                 return {"status": "pending", "reason": f"HLTV match {link}: dated team rename not confirmed by its lineup - not settled",
                         "rule": "rename-lineup", "platform": platform_rules.platform_of(_col(r, "book"))}
             opp = (r["opponent"] or "").strip()
