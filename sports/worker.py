@@ -541,6 +541,26 @@ def _store_offers(con, platform_prefix, league, batch, observed_at, read_ok):
         "quarantine_reasons": {f"{s}:{r}": n for (s, r), n in batch.reason_counts().items()}}
 
 
+def _pp_read_complete(body):
+    """audit-1215 #20 (SPORTS_AUDIT1215_PP_COMPLETE, default off -> always True, as before): a PrizePicks answer that
+    SAYS it is partial (links.next, more than one page, total_count != the rows sent) still stores its offers but
+    withdraws nothing. An answer without pagination fields is taken as complete (no evidence otherwise)."""
+    if os.environ.get("SPORTS_AUDIT1215_PP_COMPLETE", "0").strip().lower() not in ("1", "true", "yes", "on"):
+        return True
+    if not isinstance(body, dict):
+        return True
+    links, meta = body.get("links"), body.get("meta")
+    if isinstance(links, dict) and links.get("next"):
+        return False
+    if isinstance(meta, dict):
+        if meta.get("total_pages") not in (None, 1) or meta.get("current_page") not in (None, 1):
+            return False
+        data = body.get("data")
+        if meta.get("total_count") is not None and isinstance(data, list) and meta["total_count"] != len(data):
+            return False
+    return True
+
+
 def ingest_league(con, league, sources=SOURCES):
     _check_budget()
     lg = config.league(league)
@@ -551,7 +571,8 @@ def ingest_league(con, league, sources=SOURCES):
         try:
             body = cache.fetch("lines:prizepicks", league, lines.REFRESH_S, lambda: lines._fetch_pp(lg), refresh=True)
             out["prizepicks"] = _store_offers(con, "prizepicks", league, adapters.pp_offers(body, lg, observed_at,
-                                                                                            resolver), observed_at, True)
+                                                                                            resolver), observed_at,
+                                              _pp_read_complete(body))
         except (net.HttpError, ValueError) as e:
             out["prizepicks"] = {"ok": False, "error": str(e)[:200]}
     if "ud" in sources:

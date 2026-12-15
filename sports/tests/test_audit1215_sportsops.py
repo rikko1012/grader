@@ -204,3 +204,50 @@ def test_flag_on_an_outage_on_the_match_page_leaves_the_final_pending(tmp_path, 
 def test_flag_on_a_match_specific_failure_is_still_stamped(tmp_path, monkeypatch):
     stamped, errors, _ = _detail_run(tmp_path, monkeypatch, 404, "1")
     assert stamped and errors == ['HttpError:404:www.fotmob.com/match/{id}']
+
+
+# ------------------------------------------------------- #20 a PrizePicks answer that says it is partial withdraws nothing
+def _pp_cycle(db, monkeypatch, body):
+    from datetime import datetime, timedelta, timezone
+    from sports import lines
+    seen = (datetime.now(timezone.utc) - timedelta(minutes=2)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    a = h.offer(line=20.5, listed_start_utc="2099-01-01T00:00:00Z", observed_at=seen)
+
+    def pp_offers(b, lg, at, res):
+        batch = adapters.Batch()
+        if b.get("data"):
+            batch.add(a)
+        return batch
+    monkeypatch.setattr(worker, "_check_budget", lambda: None)
+    monkeypatch.setattr(worker, "build_resolver", lambda con, lg, at, out: None)
+    monkeypatch.setattr(adapters, "pp_offers", pp_offers)
+    monkeypatch.setattr(lines, "_fetch_pp", lambda lg: {"data": [1], "meta": {"current_page": 1, "total_pages": 1}})
+    worker.ingest_league(db, "nba", sources=("pp",))
+    assert store.offers(db, league="nba")[0][1].availability == "open"
+    monkeypatch.setattr(lines, "_fetch_pp", lambda lg: body)
+    out = worker.ingest_league(db, "nba", sources=("pp",))
+    return store.offers(db, league="nba")[0][1].availability, out["prizepicks"]["removed"]
+
+
+PARTIAL = [{"data": [], "links": {"next": "https://partner-api.prizepicks.com/projections?page=2"}},
+           {"data": [], "meta": {"current_page": 1, "total_pages": 2}},
+           {"data": [], "meta": {"total_count": 250}}]
+
+
+@pytest.mark.parametrize("body", PARTIAL)
+def test_flag_off_a_partial_prizepicks_answer_withdraws_as_before(db, monkeypatch, body):
+    monkeypatch.delenv("SPORTS_AUDIT1215_PP_COMPLETE", raising=False)
+    assert _pp_cycle(db, monkeypatch, body) == ("removed", 1)
+
+
+@pytest.mark.parametrize("body", PARTIAL)
+def test_flag_on_a_partial_prizepicks_answer_withdraws_nothing(db, monkeypatch, body):
+    monkeypatch.setenv("SPORTS_AUDIT1215_PP_COMPLETE", "1")
+    assert _pp_cycle(db, monkeypatch, body) == ("open", 0)
+
+
+@pytest.mark.parametrize("body", [{"data": []}, {"data": [], "meta": {"current_page": 1, "total_pages": 1}},
+                                  {"data": [], "meta": {"total_count": 0}, "links": {"self": "x"}}])
+def test_flag_on_a_complete_empty_board_still_withdraws(db, monkeypatch, body):
+    monkeypatch.setenv("SPORTS_AUDIT1215_PP_COMPLETE", "1")
+    assert _pp_cycle(db, monkeypatch, body) == ("removed", 1)
