@@ -104,3 +104,21 @@ def test_32_one_transient_sample_is_not_growth(monkeypatch):
     assert 140 <= trim["anon_growth_mb_per_h"] <= 160                    # still read (endpoints: -1,091 MB/h)
     leak = _mem(monkeypatch, warm + [{"anon": 600.0 + 5 * i} for i in range(40)])   # a steady 300 MB/h still warns
     assert leak["state"] == "warn" and leak["anon_growth_mb_per_h"] == 300.0
+
+
+# ------------------------------------------------------------------ #38 the content book's results line: pushes apart
+def test_38_content_book_never_says_a_push_counts_as_won(monkeypatch):
+    import content_book
+    import posts
+    monkeypatch.setattr(server, "board_payload", lambda bk="underdog": {"rows": []})
+    monkeypatch.setattr(posts, "drafts", lambda *a, **k: {"drafts": [], "skipped": []})
+    monkeypatch.setattr(server, "results_payload", lambda: {"picks": {"picks": 10, "matches": 4, "printed": 0.61, "observed": 0.5},
+                                                           "as_of": "x"})
+    page = server.content_book_page()
+    page = page if isinstance(page, str) else page.decode() if isinstance(page, bytes) else json.dumps(page)
+    assert "won 50.0% (pushes counted separately, not in the rate)" in page
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    md = open(os.path.join(root, "content", "CONTENT_BOOK.md"), encoding="utf-8").read()
+    for text in (page, md, "\n".join(content_book.__dict__.get("PRODUCT_GUIDE", []) or [])):
+        assert "a push counts as won" not in text
+    assert "a push counts as won" not in open(os.path.join(root, "content_book.py"), encoding="utf-8").read()

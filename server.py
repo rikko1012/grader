@@ -1510,7 +1510,7 @@ def content_book_page():
         pk = r.get("picks") or {}
         if pk.get("picks"):
             res = (f"{pk['picks']} picks in {pk.get('matches')} matches: printed {pk['printed'] * 100:.1f}% average chance, "
-                   f"won {pk['observed'] * 100:.1f}% (a push counts as won), as of {r.get('as_of')}")
+                   f"won {pk['observed'] * 100:.1f}% (pushes counted separately, not in the rate), as of {r.get('as_of')}")
     except Exception:
         res = None
     return content_book.page(content_book.live_scripts(drafts, rows), datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
