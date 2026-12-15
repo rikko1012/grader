@@ -662,6 +662,18 @@ def pass_ok_at(st, prev):
     return prev.get('finished_at') if prev.get('finished_at') and not prev.get('failed') and not prev.get('refused') else None
 
 
+def pass_ok_at_by_platform(st, prev):
+    """audit-1215 #19: per platform, the time of the last successful pass that actually listed that platform (its latest read was
+    fresh: read_at set). A platform this pass did not see, and every platform on a failed / refused pass, keeps its earlier time."""
+    prev = prev if isinstance(prev, dict) else {}
+    out = dict(prev.get('ok_at_by_platform') or {}) if isinstance(prev.get('ok_at_by_platform'), dict) else {}
+    if not st.get('failed') and not st.get('refused'):
+        for platform, seen in (st.get('listed') or {}).items():
+            if isinstance(seen, dict) and seen.get('read_at'):
+                out[platform] = st.get('finished_at')
+    return out
+
+
 def run_pass(read_maps_fn=None, read_fixtures_fn=None, now_fn=None, read_lh_fn=None):
     """One forecast pass (the child process). Returns the pass status (also written to pass_status.json). Holds pass.lock for
     its whole run: a second pass (an orphan left by a restarted worker, or a duplicate) is refused, never run beside it."""
@@ -684,7 +696,9 @@ def run_pass(read_maps_fn=None, read_fixtures_fn=None, now_fn=None, read_lh_fn=N
         st['wall_s'] = round(time.time() - t0, 1)
         st['rss_mb'], st['peak_rss_mb'] = rss_mb()
         st['finished_at'] = now_iso()
-        st['ok_at'] = pass_ok_at(st, _read_json(cap.journal_dir() / 'pass_status.json'))
+        prev = _read_json(cap.journal_dir() / 'pass_status.json')
+        st['ok_at'] = pass_ok_at(st, prev)
+        st['ok_at_by_platform'] = pass_ok_at_by_platform(st, prev)
         trace.finish(st, cap.journal_dir(), _write_json)
         st = json.loads(json.dumps(st, default=lambda x: dict(x) if isinstance(x, Counter) else str(x)))
         _write_json(cap.journal_dir() / 'pass_status.json', st)
