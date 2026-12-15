@@ -1,0 +1,21 @@
+{
+  "protocol": "47b923862e5e60658700074bf7089c1eb33bb4c3b7cae9e12c7407df0f466302",
+  "model": "sm1-count-continuity-1@5eb9f555bcf81b04bfc0",
+  "sealed": "2026-12-15T00:43:29.189956+00:00",
+  "preregistered_commit": "006e8fea1b7c7d50f43adb5ec22d5ce6f63f9c39",
+  "private_file_sha256": "276b2ec8617ec4fe9c064fdfd99a12d20e6536e4463b1ed8b3c3ff9564d4a070",
+  "earliest_start": "2026-12-15T01:00:00Z",
+  "observations": 821,
+  "events": 24,
+  "by_market": {
+    "nba_points": 211,
+    "nfl_pass_yds": 66,
+    "nfl_rec": 156,
+    "nfl_rec_yds": 288,
+    "nfl_rush_att": 100
+  },
+  "abstained": {
+    "outside_grid": 2
+  },
+  "scope": "Local pregame comparison only. First eligible pre-existing receipts in the verified static export. Keep the original forecast and line. Exclude amended starts unless original timing can be confirmed, require separate pregame evidence through this seal. No player data, game identifiers or prices are published here."
+}
