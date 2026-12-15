@@ -17,9 +17,9 @@ import server
 import workspace_api
 
 ROOT = Path(__file__).resolve().parents[1]
-HASHED = ("grader.py", "sim.py", "cs2_scout.py", "hltv.py", "perf.py", "perf_live.py", "scope.py", "hltv_store.py", "market_odds.py",
+HASHED = ("grader.py", "sim.py", "cs2_scout.py", "hltv.py", "perf.py", "perf_live.py", "perf_n0_2400942.py", "scope.py", "hltv_store.py", "market_odds.py",
           "thunderpick.py", "pick_verdict.py", "bo3.py", "roles.py", "polymarket.py", "oddspapi.py", "cm1.py", "cm2.py", "cm2_model.json", "cs2_source.py", "hltv_source.py")
-FROZEN_TAG_LF = "ecfd065ea4"          # n0-resume-1210 (2026-12-10: perf_live.py N0 fix); 78646dfa25 since rr-1205, 7cea16b4e9 before it
+FROZEN_TAG_LF = "b0560d95c5"          # scoped N0 1215, prior tag ecfd065ea4, n0-resume-1210 (2026-12-10: perf_live.py N0 fix); 78646dfa25 since rr-1205, 7cea16b4e9 before it
 
 
 def hrow(team, roles_, igl=False, team_match=True, wiki=None):

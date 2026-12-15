@@ -9,9 +9,9 @@ import pytest
 
 from history_point import nba_forms
 from sports import listed_research as research
+from sports.tests.service_contract_1215 import web_record
 from sports.tests.test_listing_continuity_1213 import NOW, PP, UD, line, run, send
 from sports.tests.test_period_inventory_1213 import game_db
-from workspace_listings import _record
 
 
 @pytest.fixture
@@ -40,7 +40,7 @@ def baseline(root, rows=None, book=PP):
 
 
 def card(proof, row, book=PP):
-    return _record("nba", book, NOW + 5, row, {}, proof, NOW + 5)[1]
+    return web_record("nba", row, book=book, proof=proof, at=NOW + 5)
 
 
 @pytest.mark.parametrize(

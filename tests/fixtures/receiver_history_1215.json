@@ -1,0 +1,48 @@
+{
+  "now": 1796961600.0,
+  "offer": [
+    "line",
+    1796965200.0,
+    "game",
+    "book-player",
+    "Justin Jefferson",
+    "MIN",
+    "DET",
+    "WR",
+    "longest_reception",
+    "Longest Rec",
+    "full_game",
+    24.5,
+    true,
+    true,
+    0
+  ],
+  "series": {
+    "3ac90b425814a24921949a1f": [
+      "4262921",
+      [
+        [
+          "2026-12-10",
+          "DET",
+          19
+        ],
+        [
+          "2026-12-08",
+          "DET",
+          19
+        ],
+        [
+          "2026-12-03",
+          "DET",
+          19
+        ]
+      ],
+      {
+        "model": "history-p1",
+        "projection": 19.0,
+        "n": 3,
+        "through": "2026-12-10"
+      }
+    ]
+  }
+}

@@ -84,7 +84,10 @@ def catalog(root, at=NOW, start=EARLY):
         "source": "vlr",
         "status": "scheduled",
         "start": start,
-        "teams": [{"id": "0", "aliases": ["Blue Club", "BLUE"]}, {"id": "1", "aliases": ["Orange Club", "ORG"]}],
+        "teams": [
+            {"id": "0", "aliases": ["Blue Club", "BLUE"]},
+            {"id": "1", "aliases": ["Orange Club", "ORG"]},
+        ],
         "observed_at": seen,
         "context": {"best_of": 5},
     }
@@ -125,7 +128,21 @@ def prepare(root):
 
 
 def capture(root, at):
-    report = shadow.run(root, env={shadow.ENV_FLAG: "1"}, sports=["valorant"], now=at.isoformat())
+    # Measure the actual worker in a fresh interpreter. A single CI process also
+    # holds allocations from thousands of unrelated model and archive checks.
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    result = subprocess.run(
+        [sys.executable, "-m", "sports.tests.test_vlr_refresh_1215", str(root), at.isoformat()],
+        cwd=Path(__file__).resolve().parents[2],
+        text=True,
+        check=True,
+        stdout=subprocess.PIPE,
+        timeout=40,
+    )
+    report = json.loads(result.stdout)
     assert report["status"] == "ok", report
     return report["capture"]
 
@@ -133,6 +150,21 @@ def capture(root, at):
 def receipts(root):
     with closing(sqlite3.connect(root / forecast.DB_NAME)) as db:
         return [json.loads(x) for (x,) in db.execute("SELECT payload FROM forecasts ORDER BY rowid")]
+
+
+def test_limit_exceeded_keeps_revised_valorant_offer_out_of_journal(tmp_path):
+    prepare(tmp_path)
+    report = shadow.run(
+        tmp_path,
+        env={shadow.ENV_FLAG: "1"},
+        sports=["valorant"],
+        now=NOW.isoformat(),
+        rss=lambda: shadow.MAX_RSS_MB + 1,
+    )
+    assert report["status"] == "memory"
+    assert not report["capture"].get("inserted:ok")
+    assert capture(tmp_path, NOW) == {"inserted:ok": 1}
+    assert len(receipts(tmp_path)) == 1
 
 
 def test_revision_retries_immediately_but_only_after_vlr_agrees(tmp_path):
@@ -195,7 +227,17 @@ def test_pair_refresh_reserves_rotation_and_respects_budget(tmp_path, monkeypatc
 
 @pytest.mark.parametrize(
     "case",
-    ["off", "stale", "expired", "other_sport", "unknown", "ambiguous", "other_platform", "other_pair", "small"],
+    [
+        "off",
+        "stale",
+        "expired",
+        "other_sport",
+        "unknown",
+        "ambiguous",
+        "other_platform",
+        "other_pair",
+        "small",
+    ],
 )
 def test_never_priority_without_current_unique_pair_and_space(tmp_path, case, monkeypatch):
     entries = [offer()]
@@ -219,4 +261,20 @@ def test_never_priority_without_current_unique_pair_and_space(tmp_path, case, mo
     inventory(tmp_path, entries)
     assert not vlr_priority.offered_matches(
         tmp_path, list(pairs), pairs, NOW.isoformat(), 1 if case == "small" else 4
+    )
+
+
+if __name__ == "__main__":
+    import sys
+    from pathlib import Path
+
+    print(
+        json.dumps(
+            shadow.run(
+                Path(sys.argv[1]),
+                env={shadow.ENV_FLAG: "1"},
+                sports=["valorant"],
+                now=sys.argv[2],
+            )
+        )
     )

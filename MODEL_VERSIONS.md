@@ -1,5 +1,13 @@
 # Grader versions (test week from the 2026-10-07 freeze)
 
+## 2026-12-15 · CS2 verified history and settlement identity
+
+- The prior default tag was `ecfd065ea4`. With the new input reader, the Linux tag at code defaults is `b0560d95c5`. With only `CS2_N0_KEEP_2400942_1215=1` active it is `3f4e5394c8`. Both include the complete `perf_n0_2400942.py` dependency. Other grade switches and map weighting retain their own versioning.
+- The Render entry point chooses the scoped setting before the model loads, only against the known baseline or its verified successor. See [CS2 history evidence and rollback](docs/cs2-n0-2400942-1215.md). The wider resume switch remains off. Setting the scoped switch to 0 and restarting returns to the original history source. The old version remains available at 86cdec2024.
+- The only permitted reason for carrying a previous verdict is the documented rank transition on match 2400942. Other losses still refuse the refresh. The ledger stores the input revision separately. No letter cut, stake scale, or fitted coefficient changed.
+- Indexed export counts preserve IDs and holes. [Cross-book rule checks](docs/cs2-policy-holds-1215.md) protect open partial forfeits, including during later roster or date checks. Verified outcomes at another book cannot supply a missing result. Corrections to training history are appended as revisions.
+- [Reviewed changes](tests/cs2_identity_1215_frozen_edits.json) reconstruct 16 input-reader, 17 pick log and 9 learning edits on top of the existing frozen history. The executable tag tests use the same ordered files as the forecast writer. Prior settlement, earlier model and dependency checks all continue to run.
+
 ## rvs-1 — NFL rush attempts = team rush volume x player share, prospective SHADOW (branch claude/nfl-rush-vol-share-1214; draft PR, NOT deployed; NO model tag change, NO member output)
 
 - **What**: `sports/model/rvs1.py`, registered in `sports/research/REGISTER.md` A16 before the artifact was fitted. E[carries] = team carries expected in this game (frozen Poisson log-linear: recent EW team carries and plays, carries the opponent allowed, home, spread / implied total when a game line is stored; no line -> separately fitted no-line coefficients + flag `line_missing`) x the back's share (rotation shares on the games he appeared in; a definite-Out rotation back's share is redistributed: rho 0.55 to the remaining rotation backs in proportion to their shares, blended with the team's own games without him, capped at 0.857, the rest unassigned). PMF = negative binomial (alpha 0.30) on the sm-1 0..50 grid.

@@ -1697,12 +1697,15 @@ def test_model_hash_files_are_untouched():
     # n0-resume-1210 (2026-12-10 launch blocker, MODEL_VERSIONS.md): perf_live.py carries exactly the recorded edits
     # (tests/n0_resume_1210_frozen_edits.json: CS2_N0_RESUME_1210 carry, named refusals, durable guard baseline)
     n01210 = json.loads((ROOT / "tests" / "n0_resume_1210_frozen_edits.json").read_text(encoding="utf-8"))
+    # Restore the exact earlier baseline first. Each additional context block must apply exactly once.
+    identity = json.loads((ROOT / "tests" / "cs2_identity_1215_frozen_edits.json").read_text(encoding="utf-8"))
+    assert {name: len(v) for name, v in identity.items()} == {"perf_live.py": 16, "learning.py": 9, "picklog.py": 17}
     strict = [f for f in files if f not in ("cs2_scout.py", "bo3.py", "roles.py", "perf_live.py")]
     assert subprocess.run(["git", "diff", "--exit-code", "--quiet", "4877218", "--", *strict], cwd=ROOT).returncode == 0
     for name, edits in (("cs2_scout.py", hltv1205), ("bo3.py", hltv1205), ("roles.py", rf1205), ("perf_live.py", n01210)):
         base = subprocess.run(["git", "show", f"4877218:{name}"], cwd=ROOT, capture_output=True, text=True, encoding="utf-8",
                               check=True).stdout
-        for old_, new_ in edits[name]:
+        for old_, new_ in edits[name] + identity.get(name, []):
             assert base.count(old_) == 1, name
             base = base.replace(old_, new_)
         assert base == (ROOT / name).read_text(encoding="utf-8"), name
@@ -1711,7 +1714,7 @@ def test_model_hash_files_are_untouched():
     audit1128 = json.loads((ROOT / "tests" / "audit1128_frozen_edits.json").read_text(encoding="utf-8"))
     learning_base = subprocess.run(["git", "show", "4877218:learning.py"], cwd=ROOT, capture_output=True, text=True,
                                    encoding="utf-8", check=True).stdout
-    for old_, new_ in audit1128["learning.py"]:
+    for old_, new_ in audit1128["learning.py"] + identity["learning.py"]:
         assert learning_base.count(old_) == 1
         learning_base = learning_base.replace(old_, new_)
     assert learning_base == (ROOT / "learning.py").read_text(encoding="utf-8")
@@ -1759,7 +1762,7 @@ def test_model_hash_files_are_untouched():
     # Reconstruct all seven exact settlement edits before comparing the entire tree, including the forecast writer.
     fixes = json.loads((ROOT / "tests" / "cs2_settlement_1215_frozen_edits.json").read_text(encoding="utf-8"))
     assert len(fixes["picklog.py"]) == 7
-    for old, new in fixes["picklog.py"]:
+    for old, new in fixes["picklog.py"] + identity["picklog.py"]:
         assert baseline_picklog.count(old) == 1
         baseline_picklog = baseline_picklog.replace(old, new)
     vm2_pick_row = ('try:\n    import vm2\n    row["_vm2"] = vm2.inputs_of(res, g, gi, match_id=(row.get("_vm1") or {}).get("match_id"))\n'

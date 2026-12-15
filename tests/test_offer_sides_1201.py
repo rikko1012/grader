@@ -226,7 +226,7 @@ def test_frozen_files_untouched():
     frozen = ["sim.py", "cs2_scout.py", "hltv.py", "perf.py", "perf_live.py", "scope.py", "hltv_store.py", "market_odds.py", "thunderpick.py",
               "pick_verdict.py", "bo3.py", "roles.py", "polymarket.py", "oddspapi.py", "cm1.py", "cm2.py", "cm2_model.json", "platform_rules.py",
               "grader.py", "learning.py", "picklog.py", "sports/expansion_forecasts.py", "closing_lines.py", "gradecore/policy.py",
-              "sports/expansion_elig.py"]   # expansion-elig-1204: make_forecast / publish call its holds (frozen with the model)
+              "perf_n0_2400942.py", "cs2_policy_hold.py", "sports/expansion_elig.py"]   # expansion-elig-1204: make_forecast / publish call its holds (frozen with the model)
     base = subprocess.run(["git", "merge-base", "HEAD", "origin/main"], cwd=root, capture_output=True, text=True)
     if base.returncode != 0:
         pytest.skip("no origin/main in this checkout")
@@ -271,11 +271,16 @@ def test_frozen_files_untouched():
                 # hltv-only-1205 (owner order 2026-12-05, BO3.gg removed; tag c1cbd15d33, MODEL_VERSIONS.md)
                 "cs2_scout.py": "c2a4c0a8ec360f8f50e547df2153e595d2c79caf",
                 "bo3.py": "12dfd66443b74b58a08d60566b43721c9b851721",
-                "picklog.py": "ac659b4d47d4ee5aeb4122c3b465561dde135e1d",   # 1215: exact Underdog settlement diff pinned in test_workspace_api (was 430089e2)
+                # 1215: named 2400942 refresh, indexed counts and exact-book forfeit isolation.
+                # Prior picklog ac659b4d, prior perf_live 0f9dca5d. Reconstruct each hunk in test_workspace_api.
+                "picklog.py": "ce5fad7b17c698650ad89b0330409f3cf71e958f",
+                "learning.py": "19a86f4f45d842e5ad75beb52401826d569d1335",
+                "cs2_policy_hold.py": "aec157bb822ced3df4de2efddb51df60e83cb97c",
+                "perf_n0_2400942.py": "7eb179a80da9de6ba7eaac08d2182d83d47ccb2d",
                 # rf-1205 (owner 2026-12-05: confirmed role changes first, role_overrides.json; MODEL_VERSIONS.md)
                 "roles.py": "25906ea837347b5d621d117adb64b4a3a41a0e01",   # rr-1205: + this week's HLTV weapon stats (week_role)
-                # n0-resume-1210 (2026-12-10 launch blocker; CS2_N0_RESUME_1210 default OFF; MODEL_VERSIONS.md)
-                "perf_live.py": "0f9dca5ddc0d27dc16c38df95b27bc2d9405e19f"}
+                # CS2_N0_RESUME_1210 remains off. Only the named, audited transition can be accepted.
+                "perf_live.py": "144cbd927de75aeb11aca45a417a364b319ab5cb"}
     changed = [p for p in out.stdout.split() if p]
     for p in list(changed):
         blob = subprocess.run(["git", "rev-parse", "HEAD:" + p], cwd=root, capture_output=True, text=True).stdout.strip()

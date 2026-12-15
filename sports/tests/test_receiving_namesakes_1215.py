@@ -150,7 +150,7 @@ def test_no_inferred_identity(games, mismatch, monkeypatch):
 
 
 def test_no_foreign_values_no_full_game_substitution_and_no_new_grade(games):
-    from workspace_listings import _record
+    from pathlib import Path
 
     whole = offer()
     quarter = offer("rec_yds", "Rec Yards", "q1")
@@ -161,10 +161,12 @@ def test_no_foreign_values_no_full_game_substitution_and_no_new_grade(games):
     assert pid == RECEIVER and [r[-1] for r in days] == [19, 19, 19]
     assert estimate["model"] == "history-p1" and estimate["projection"] == 19
     assert "previous_clubs_only" not in estimate
-    _, card, _ = _record("nfl", "underdog", NOW, whole, {}, {"series": series}, NOW)
-    assert card["point_estimate"]["projection"] == 19
-    assert card["research_only"] and not card["slip_ok"]
-    assert all(card["scout"][k] is None for k in ("projection", "p_side", "side", "grade", "units"))
+    # Carry the real serialized contract across the service boundary. The web-side
+    # test reads the same bytes and verifies the member card remains research only.
+    fixture = Path(__file__).resolve().parents[2] / "tests/fixtures/receiver_history_1215.json"
+    assert json.loads(json.dumps({"now": NOW, "offer": whole, "series": series})) == json.loads(
+        fixture.read_text(encoding="utf8")
+    )
 
 
 def test_exact_unambiguous_player_unchanged_without_a_roster(games, monkeypatch):

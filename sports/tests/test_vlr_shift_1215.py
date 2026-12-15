@@ -63,7 +63,7 @@ def build(root, **kwargs):
 
 
 def test_price_never_crosses_the_schedule_change_and_no_reread(tmp_path, monkeypatch):
-    import workspace_newsports
+    from sports.tests.service_contract_1215 import web_record
 
     old = prepare(tmp_path, monkeypatch)
     doc = build(tmp_path)
@@ -85,7 +85,7 @@ def test_price_never_crosses_the_schedule_change_and_no_reread(tmp_path, monkeyp
         inventory(tmp_path, [offer(now, LATER)], now)
         (fresh,) = current_quotes.current(tmp_path, "valorant", env, now=now)["rows"]
         assert fresh["quote"]["missing_reason"] == "refresh_pending"
-        record = workspace_newsports._bare_record(fresh, "valorant")
+        record = web_record("valorant", fresh)
         assert record["point_estimate"]["projection"] == 57 and record["event"]["lock_utc"] == EARLY
         assert record["scout"]["validation"]["label"] == "Updating"
         assert record["research_only"] and not record["slip_ok"]
