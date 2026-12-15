@@ -1,0 +1,32 @@
+{
+  "picklog.py": [
+    [
+      "    bo2_void = os.environ.get(\"CS2_BO2_MAP3_VOID\", \"1\").strip() != \"0\"   # audit 2026-11-28; '0' = main's rule exactly\n    bo2_state = None\n    con = hltv._connect()\n",
+      "    bo2_void = os.environ.get(\"CS2_BO2_MAP3_VOID\", \"1\").strip() != \"0\"   # audit 2026-11-28; '0' = main's rule exactly\n    bo2_state = None\n    bracket = None\n    con = hltv._connect()\n"
+    ],
+    [
+      "            else:\n                on, how = hltv.opponent_rows(cur, rows, opp)     # opponent's HLTV team id first, exact names as fallback\n            if same_day_only and link is None:\n",
+      "            else:\n                on, how = hltv.opponent_rows(cur, rows, opp)     # opponent's HLTV team id first, exact names as fallback\n            if (own is not None and not on and rows and opp.casefold().endswith(\" winner\")\n                    and _col(r, \"scope\") == \"123\"):\n                # Require the actual qualifier result and each of this match's\n                # map rosters. Do not replace the opponent on the original offer.\n                from cs2_result_identity import finalist\n                bracket = finalist(cur, r, own, ids, rows)\n                if bracket:\n                    on = rows\n            if same_day_only and link is None:\n"
+    ],
+    [
+      "            # which identity the match was read under (stored with the settlement - evaluation keys on verified ones)\n            \"identity\": \"hltv id\" if own is not None else (how or \"canonical match\") if link is not None else \"date window (matchid not loaded)\",\n            \"date\": ms[0].get(\"date\")}             # HLTV's UTC match date (start evidence for the reschedule rule)\n",
+      "            # which identity the match was read under (stored with the settlement - evaluation keys on verified ones)\n            \"identity\": \"hltv id\" if own is not None else (how or \"canonical match\") if link is not None else \"date window (matchid not loaded)\",\n            **({\"bracket\": bracket} if bracket else {}),\n            \"date\": ms[0].get(\"date\")}             # HLTV's UTC match date (start evidence for the reschedule rule)\n"
+    ],
+    [
+      "def _ident(res):\n    \"\"\"The settlement's identity label, for the stored result (absent when the lookup did not say).\"\"\"\n    return {\"identity\": res[\"identity\"]} if res.get(\"identity\") else {}\n\n",
+      "def _ident(res):\n    \"\"\"The settlement's identity label, for the stored result (absent when the lookup did not say).\"\"\"\n    return {key: res[key] for key in (\"identity\", \"bracket\") if res.get(key)}\n\n"
+    ],
+    [
+      "    None = not yet (stats or headshots not scraped); void after VOID_AFTER_D days without them.\"\"\"\n    import hltv\n    tot, transient, mdate = {\"found\": False}, False, None\n",
+      "    None = not yet (stats or headshots not scraped); void after VOID_AFTER_D days without them.\"\"\"\n    import hltv\n    missed = None\n    tot, transient, mdate = {\"found\": False}, False, None\n"
+    ],
+    [
+      "                                          \"forfeited_maps\": sorted(fset) if fset else None})\n                        return None\n        finally:\n",
+      "                                          \"forfeited_maps\": sorted(fset) if fset else None})\n                        return None\n                elif ff == 0 and not tot.get(\"found\") and not transient:\n                    # Missing totals alone are not evidence of nonparticipation.\n                    from cs2_result_identity import missed_series\n                    missed = missed_series(cur, r, mid)\n                    if missed:\n                        mdate = _match_date(cur, mid)\n        finally:\n"
+    ],
+    [
+      "        if hltv.is_transient(e):\n            return None                               # forfeit unknown while HLTV is unreachable: next pass (2026-10-13 audit)\n    if actual is None:\n",
+      "        if hltv.is_transient(e):\n            return None                               # forfeit unknown while HLTV is unreachable: next pass (2026-10-13 audit)\n    if missed and mdate:\n        lo, hi, src = _hltv_start_evidence(mid, mdate)\n        return _timed(r, (\"void\", None, None, None),\n                      {\"source\": \"hltv\", \"identity\": \"hltv id\", \"hltv_match\": mid, \"dnp\": missed}, lo, hi, src)\n    if actual is None:\n"
+    ]
+  ]
+}

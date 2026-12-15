@@ -1755,6 +1755,13 @@ def test_model_hash_files_are_untouched():
     for old, new in n01210["picklog.py"]:          # n0-resume-1210: CS2_N0_RESUME_1210 hashed into the tag when on
         assert baseline_picklog.count(old) == 1
         baseline_picklog = baseline_picklog.replace(old, new)
+    # 1215: only scope_result, _ident and _settle_hltv, to resolve a named finalist or complete nonparticipation.
+    # Reconstruct all seven exact settlement edits before comparing the entire tree, including the forecast writer.
+    fixes = json.loads((ROOT / "tests" / "cs2_settlement_1215_frozen_edits.json").read_text(encoding="utf-8"))
+    assert len(fixes["picklog.py"]) == 7
+    for old, new in fixes["picklog.py"]:
+        assert baseline_picklog.count(old) == 1
+        baseline_picklog = baseline_picklog.replace(old, new)
     vm2_pick_row = ('try:\n    import vm2\n    row["_vm2"] = vm2.inputs_of(res, g, gi, match_id=(row.get("_vm1") or {}).get("match_id"))\n'
                     'except Exception:\n    row["_vm2"] = None')
     vm2_shadow_if = ('if vm2_x is not None:\n    try:\n        import vm2\n'
