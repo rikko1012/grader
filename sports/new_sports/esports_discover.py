@@ -10,7 +10,7 @@ from .archive import save
 from .collect import Client
 
 
-def targets(sport,html,*,unresolved=None,active=None):
+def targets(sport,html,*,unresolved=None,active=None,pairs=None):
     if sport=='cod':
         page=history.cod_page(html);out={};found=False
         if active is not None:
@@ -41,6 +41,8 @@ def targets(sport,html,*,unresolved=None,active=None):
             teams=a.select('.match-item-vs-team-name')
             if len(teams)==2 and any(t.get_text(strip=True).upper()=='TBD' for t in teams):
                 unresolved.add(mid[1])
+            elif len(teams)==2 and pairs is not None:
+                pairs[mid[1]] = tuple(sorted(esports_entities.key(t.get_text(' ',strip=True)) for t in teams))
         if mid:out[mid[1]]='https://www.vlr.gg'+a['href']
     return out
 
@@ -81,7 +83,8 @@ def batch(sport,day,root,max_details=4,client=None):
     url='https://breakingpoint.gg/matches' if sport=='cod' else 'https://www.vlr.gg/matches/?all=1'
     unresolved=set()
     active={}
-    todo=targets(sport,client.get(url),unresolved=unresolved,active=active)
+    pairs={}
+    todo=targets(sport,client.get(url),unresolved=unresolved,active=active,pairs=pairs)
     if len(todo)>500:raise ValueError('upcoming index exceeds bounded catalog')
     at=datetime.now(timezone.utc).isoformat()
     # This replaces eligibility immediately: removed/live events cannot survive
@@ -95,6 +98,13 @@ def batch(sport,day,root,max_details=4,client=None):
             save(directory/(mid+'.json'),{'pending_teams':True,'observed_at':at})
     ordered=sorted(eligible,key=lambda mid:(directory/(mid+'.json')).stat().st_mtime if (directory/(mid+'.json')).exists() else 0)
     details=max_details
+    offered=[]
+    if sport=="valorant" and max_details>=2 and len(ordered)>max_details:
+        # A changed book time gets a chance to find a fresh official clock.
+        # This only orders requests. A book pairing never proves a fixture.
+        from .vlr_priority import offered_matches
+        offered=offered_matches(root,ordered,pairs,at,max_details)
+        ordered=offered+[mid for mid in ordered if mid not in offered]
     if sport=="cod" and max_details>=2:
         # Verify both near-term slots together. Keep at least one rotating detail,
         # and reserve one existing request for the official series results.
@@ -165,6 +175,7 @@ def batch(sport,day,root,max_details=4,client=None):
         except (ValueError,KeyError,TypeError):
             errors.append({'event':str(tournament),'reason':'series_index_invalid'})
     return {'sport':sport,'events':len(todo),'fetched':fetched,'errors':errors,'pending_teams':pending,
+            **({'active_fixture_checks':len(offered)} if offered else {}),
             'checked_at':datetime.now(timezone.utc).isoformat(),'cycle_complete':len(eligible)<=details,
             **({'needs_calendar_followup': True} if late_detail or active else {})}
 

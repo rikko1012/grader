@@ -571,6 +571,9 @@ def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_B
     offers = keep
     offers.sort(key=lambda po: (str(po[1]["start"]), str(po[1]["platform"]), str(po[1]["offer_id"])))
     rows, bare, seen = [], [], set()
+    rescheduled = []
+    check_val = (sport == "valorant" and env.get("SCOUT_NEWSPORT_CURRENT_QUOTES", "1") != "0"
+                 and env.get("SPORTS_VAL_RESCHEDULE_FORM", "1") == "1")
     fpath, lpath = root / forecast.DB_NAME, root / LEDGER_DB
     src = source_success(root, sport)                   # raises on a sqlite error: no snapshot this pass, the last one stays
     src_age = (now.timestamp() - src) if src is not None else None
@@ -598,12 +601,18 @@ def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_B
                 count("duplicate_offer")
                 continue
             seen.add(rid)
+            latest = None
 
             def unjoined(why=None):
                 # ns-sweep-1212: a transient failure of an offer that HAS a current-model ok forecast hides the line (counted
                 # under its reason, as before); it never becomes a "No forecast" row
                 if why in TRANSIENT and has_ok_receipt(con, sport, platform, o["offer_id"]):
                     count("withheld_transient")
+                    # The inventory bridge shows these current quotes as Updating.
+                    # Stage a fresh history check only for a change of start.
+                    if check_val and why == "quote_differs" and latest and platform == "underdog":
+                        from . import vlr_shift
+                        vlr_shift.stage(rescheduled, rid, o, latest, now)
                     return
                 # the member key of a row with no identity proof is this sport's provider event / player ids; a line must be a number
                 if not all(str(o.get(k) or "").startswith(sport + ":") for k in ("event_id", "player_id")):
@@ -631,6 +640,8 @@ def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_B
                 if r.get("version") != forecast.VERSION or r.get("artifact_sha256") != forecast.ARTIFACT_SHA256:
                     why = "other_model"
                     continue
+                if latest is None and check_val:
+                    latest = r
                 if not quote_matches(o, r):
                     why = "quote_differs"
                     continue
@@ -755,6 +766,12 @@ def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_B
                         counts["prior_players"]=past
         except Exception:  # Optional research can never block publication of the current board.
             counts["research_unavailable"] = 1
+    if rescheduled and src_ok:
+        try:
+            from . import vlr_shift
+            vlr_shift.attach(root / sport, doc, rescheduled, now, max_rows, max_bytes, budget_s - (clock() - t0))
+        except Exception:
+            counts["reschedule_research_unavailable"] = 1
     return doc
 
 

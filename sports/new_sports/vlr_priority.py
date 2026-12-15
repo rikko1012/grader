@@ -4,6 +4,7 @@ The default results feed omits some tournaments. Use a portion of the normal
 archive detail budget. Keep the regular one-year sweep moving on every batch.
 """
 import json
+import os
 import re
 import sqlite3
 from contextlib import closing
@@ -12,6 +13,30 @@ from datetime import datetime, timezone
 from bs4 import BeautifulSoup
 
 LINK = re.compile(r'^/([0-9]{1,12})/[a-zA-Z0-9-]{1,220}$')
+
+
+def offered_matches(root, ordered, pairs, at, details):
+    """Refresh offered, unique VLR pairs inside half of the existing detail budget.
+
+    Never add an ID from a book or revive a deleted, live or TBD match. Keep
+    oldest-first rotation both within the active set and for all other games.
+    """
+    if details < 2 or not pairs or os.environ.get("SPORTS_VAL_ACTIVE_FIXTURES", "1") != "1":
+        return []
+    from collections import Counter
+    from . import member
+    from .identity import instant, key
+
+    now = instant(at)
+    wanted = set()
+    for platform, o in member.read_offers(root, "valorant", now, {}, {}):
+        if platform != "underdog" or not member._offer_ok("valorant", platform, o, now, {}):
+            continue
+        a, b = key(o.get("team_name")), key(o.get("opponent_name"))
+        if a and b and a != b:
+            wanted.add(tuple(sorted((a, b))))
+    counts = Counter(pairs.get(mid) for mid in ordered)
+    return [mid for mid in ordered if pairs.get(mid) in wanted and counts[pairs[mid]] == 1][:min(2, details // 2)]
 
 
 def related(html, current):

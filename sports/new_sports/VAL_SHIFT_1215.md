@@ -1,0 +1,9 @@
+# Prior series for delayed Valorant lines
+
+The member worker now checks up to 64 delayed Underdog Valorant offers, using at most half a second of spare research time. The old forecast still fails the current quote join and stays withheld. The current quote remains Updating. An exact new receipt takes precedence when the regular worker confirms the changed schedule.
+
+Eligibility requires a prior current-model wall-clock forecast on the same price, sides, player, team tags, provider IDs and map scope. The book must move the start by more than 15 minutes and no more than two hours while both times are still in the future. Only standard kills lines on maps 1–2 or 1–3 qualify. An independent fresh VLR event with matching full names, the same player and team IDs, a complete ten-player roster and the original start must still exist.
+
+The worker reads the latest 120 prior map rows, taking at most 20 complete series for the exact positions. The existing history-p1 rule needs at least three usable games. Only the history value and game log may be attached. Every sibling on the provider event keeps the earlier lock. No chance, letter, stake or slip can be assigned. The history pass runs after the existing board and cannot remove any other offer. Set `SPORTS_VAL_RESCHEDULE_FORM=0` to disable.
+
+`reschedule_logs` and `reschedule_points` count completed histories and their qualified estimates. `withheld_transient` still counts the withheld old forecasts. An offline clock-shift simulation used the saved December 14 VLR roster, Underdog inventory and official archived maps. Eight eligible players each had six to ten complete three-map series. The replay added eight exact history points, retained zero priced forecasts and assigned no points to two unmatched players. These were synthetic schedule changes and test receipts. Current production coverage and accuracy remain unmeasured.
