@@ -69,3 +69,30 @@ def test_forward_report_scores_paired_predictions_only(tmp_path):
     assert row['original_mae']==1 and row['candidate_mae']<1
     assert row['candidate_brier'] < row['original_brier']
     assert row['grade']=='B' and 'soccer' in row['labels']
+
+def test_cold_store_does_not_starve_first_feedback_row(tmp_path, monkeypatch):
+    # A slow first schema/open used all 200 ms before the first trial on CI.
+    # Simulate that deterministically. One row must progress, never a second
+    # after the deadline. The exact original publication remains immutable.
+    from types import SimpleNamespace
+    tick = [10.]
+    real = fb._open
+
+    def cold(path):
+        conn = real(path)
+        tick[0] += .3
+        return conn
+
+    monkeypatch.setattr(fb, "time", SimpleNamespace(monotonic=lambda:tick[0]))
+    monkeypatch.setattr(fb, "_open", cold)
+    a, b = forecast(1), forecast(2)
+    assert fb.batch(tmp_path, [(a,None)], a["made_at"], budget=0)["predicted"] == 0
+    rows = [(a,None), (b,None)]
+    saved = fb.batch(tmp_path, rows, a["made_at"])
+    assert saved["predicted"] == 1 and saved["partial"]
+    with closing(sqlite3.connect(tmp_path/"residual-v1.db")) as c:
+        assert c.execute("SELECT ref FROM follow").fetchall() == [("1",)]
+    assert fb.batch(tmp_path, [(a,None)], a["made_at"])["predicted"] == 0
+    assert record(tmp_path, a, 5, 1) == 1
+    assert trial(tmp_path, b)[2] == 1
+    assert fb.batch(tmp_path, [(forecast(3),None)], forecast(3)["start"])["predicted"] == 0

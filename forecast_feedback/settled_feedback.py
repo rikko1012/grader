@@ -119,8 +119,12 @@ def batch(root, rows, now=None, budget=.2, policy_fn=None):
     counts = {'predicted': 0, 'learned': 0}
     try:
         with closing(_open(root/'residual-v1.db')) as db, db:
-            for f, result in rows:
-                if time.monotonic() >= end:
+            # One bounded lookup can still make progress when opening the
+            # store used the whole window. Keep the original deadline for
+            # every later row. Capture time below is read after opening, so
+            # a delayed worker cannot backdate a trial across game start.
+            for index, (f, result) in enumerate(rows):
+                if not budget > 0 or (index and time.monotonic() >= end):
                     counts['partial'] = True
                     break
                 try:
