@@ -16,7 +16,7 @@ from collections import Counter, defaultdict
 from contextlib import closing
 from pathlib import Path
 
-from gradecore import new_sports_protocol as protocol
+from gradecore.new_sports_protocol import MODEL_VERSION, PROTOCOL_SHA256, _t, select_captures
 from .catalog import NEW_SPORTS
 
 FILE = "forecast-side-counts-v1.json"
@@ -44,7 +44,7 @@ SECTIONS = ("standard", "single", "other")
 
 
 def _at(s):
-    return protocol._t(s).timestamp()
+    return _t(s).timestamp()
 
 
 def _num(n):
@@ -82,7 +82,7 @@ def _lite(f):
     """Apply the registered clock/version/lead rules while only forecasts are in hand."""
     if f.get("sport") not in NEW_SPORTS:
         return
-    chosen, _ = protocol.select_captures((f,))
+    chosen, _ = select_captures((f,))
     if not chosen:
         return
     key = next(iter(chosen))
@@ -318,7 +318,7 @@ def _update_index(db, path, check, now):
             seg.execute("PRAGMA cache_size=-256")
             src.append((seg, "seg_rows", "_rowid"))
         if saved and (
-            saved[2] != protocol.PROTOCOL_SHA256
+            saved[2] != PROTOCOL_SHA256
             or not any(
                 c.execute(f"SELECT id FROM {t} WHERE {rid}=?", (saved[0],)).fetchone() == (saved[1],)
                 for c, t, rid in src
@@ -338,7 +338,7 @@ def _update_index(db, path, check, now):
             with db:
                 db.executemany("INSERT INTO selected_v1 VALUES (?,?,?,?)", rows)
                 db.execute("DELETE FROM cursor_v1")
-                db.execute("INSERT INTO cursor_v1 VALUES (?,?,?)", (n, ident, protocol.PROTOCOL_SHA256))
+                db.execute("INSERT INTO cursor_v1 VALUES (?,?,?)", (n, ident, PROTOCOL_SHA256))
 
         count = 0
         batch = []
@@ -368,15 +368,15 @@ def _clean(doc):
     from . import settle
 
     if (
-        doc["model"] != protocol.MODEL_VERSION
-        or doc["protocol"] != protocol.PROTOCOL_SHA256
+        doc["model"] != MODEL_VERSION
+        or doc["protocol"] != PROTOCOL_SHA256
         or doc["settle"] != settle.VERSION
         or type(doc["as_of"]) is not int
     ):
         return {}
     return {
-        "model": protocol.MODEL_VERSION,
-        "protocol": protocol.PROTOCOL_SHA256,
+        "model": MODEL_VERSION,
+        "protocol": PROTOCOL_SHA256,
         "settle": settle.VERSION,
         "as_of": doc["as_of"],
         "days": 30,
@@ -435,8 +435,8 @@ def refresh(root, *, seconds, rss_ok, clock=time.monotonic):
         ) as receipts:
             stats = aggregate(records, receipts, now, check)
     doc = dict(
-        model=protocol.MODEL_VERSION,
-        protocol=protocol.PROTOCOL_SHA256,
+        model=MODEL_VERSION,
+        protocol=PROTOCOL_SHA256,
         settle=settle.VERSION,
         as_of=int(now),
         sports=stats,

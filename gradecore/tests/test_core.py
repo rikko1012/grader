@@ -70,6 +70,18 @@ def test_only_explicit_forecast_capture_boundaries_import_core():
                 "sports/grader_runtime.py": ("new_sports_policy", {"SPORTS", "ARTIFACT_ENV"}),
             }
             path = p.relative_to(ROOT).as_posix()
+            if path == "sports/new_sports/side_record.py":
+                # The private scorecard must use the registered selection
+                # and exact version. No import of a grader, writer or policy.
+                tree = ast.parse(p.read_text(encoding="utf-8"))
+                direct = [node for node in ast.walk(tree) if isinstance(node, ast.ImportFrom)
+                          and (node.module or "").split(".")[0] == "gradecore"]
+                assert len(direct) == 1 and direct[0].module == "gradecore.new_sports_protocol"
+                assert [(a.name, a.asname) for a in direct[0].names] == [
+                    ("MODEL_VERSION", None), ("PROTOCOL_SHA256", None), ("_t", None), ("select_captures", None)]
+                assert not any(isinstance(node, ast.Import) and any(a.name.startswith("gradecore") for a in node.names)
+                               for node in ast.walk(tree))
+                continue
             if path in diagnostics:
                 policy, names = diagnostics[path]
                 tree = ast.parse(p.read_text(encoding="utf-8"))

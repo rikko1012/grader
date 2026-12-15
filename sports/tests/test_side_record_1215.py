@@ -34,7 +34,7 @@ def case(tmp_path):
         if isinstance(a, list):
             return [shift(v) for v in a]
         if isinstance(a, str) and len(a) > 18 and a.startswith("2026-") and a[10] == "T":
-            return iso(sr.protocol._t(a) + off)
+            return iso(sr._t(a) + off)
         return a
 
     f = shift(f)
@@ -170,7 +170,7 @@ def test_index_is_disposable_latest_private_atomic(case, tmp_path, monkeypatch):
         sr.refresh(tmp_path, seconds=8, rss_ok=lambda: False)
     assert (tmp_path / sr.FILE).read_bytes() == last
     for row in corrected(r):
-        row.update(settled_at=(sr.protocol._t(f["start_at"]) + timedelta(hours=5)).isoformat())
+        row.update(settled_at=(sr._t(f["start_at"]) + timedelta(hours=5)).isoformat())
         settle.record(tmp_path / settle.DB_NAME, row)
     assert pull() == "published"
     assert sr.read(tmp_path)["sports"]["wnba"]["standard"]["loss"] == 1
@@ -205,7 +205,7 @@ def test_verified_archive_corrections_and_lookup_conflict(case, tmp_path, monkey
 
     assert pull()["win"] == 1
     for v in corrected(rs):
-        v["settled_at"] = (sr.protocol._t(f["start_at"]) + timedelta(hours=4)).isoformat()
+        v["settled_at"] = (sr._t(f["start_at"]) + timedelta(hours=4)).isoformat()
         settle.record(tmp_path / settle.DB_NAME, v)
     now += 1200
     assert pull()["loss"] == 1
