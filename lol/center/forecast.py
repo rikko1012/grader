@@ -1038,6 +1038,14 @@ def run(con, db=None, now=None, market=None):
                             counts["_single_pressure"] = recorded
             except Exception as exc:
                 counts["_single_pressure"] = {"error": type(exc).__name__}
+            if news:
+                try:
+                    from . import map_exposure
+                    measured = map_exposure.observe(con, h, news)
+                    if measured:
+                        counts["_map_exposure"] = measured
+                except Exception as exc:
+                    counts["_map_exposure"] = {"error": type(exc).__name__}
     finally:
         if db is None:
             h.db.close()
