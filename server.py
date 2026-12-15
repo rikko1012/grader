@@ -4057,6 +4057,7 @@ def board_forever():
             # Private prospective measurements. No new network calls or member-path work.
             round_pairs = []
             round_single = []
+            position_pairs, position_single = [], []
             def one(r):
                 members_idle()                            # members first, but the board never stalls
                 # audit 21: the row as the feed has it NOW (the pass's snapshot can be minutes or hours old while members
@@ -4196,14 +4197,25 @@ def board_forever():
                             picklog.log_async(res, v, test=2)
                             if not grade_display.bo3_shadow(g):
                                 from forecast_feedback import cs2_rounds
-                                prior = len(round_pairs)
-                                cs2_rounds.collect(round_pairs, res, v, picklog.MODEL_VERSION)
-                                if len(round_pairs) == prior + 2 and round_pairs[prior].get("missing") == "missing_replay":
+                                # Local to one worker invocation. Never infer this producer's
+                                # rows from the size of a queue shared with the other workers.
+                                current = []
+                                cs2_rounds.collect(current, res, v, picklog.MODEL_VERSION)
+                                if len(current) == 2 and current[0].get("missing") == "missing_replay":
                                     from forecast_feedback import cs2_new_opponent
-                                    cs2_new_opponent.extend(round_pairs, prior, res, picklog.MODEL_VERSION)
+                                    cs2_new_opponent.extend(current, 0, res, picklog.MODEL_VERSION)
+                                round_pairs.extend(current[:max(0, 2500 - len(round_pairs))])
+                                singles = []
                                 if res["book"].get("book") == "underdog":
                                     from forecast_feedback import esports_single
-                                    esports_single.collect(round_single, res, v, picklog.MODEL_VERSION)
+                                    esports_single.collect(singles, res, v, picklog.MODEL_VERSION)
+                                    round_single.extend(singles[:max(0, 2500 - len(round_single))])
+                                if len(current) == 1 or singles:
+                                    from forecast_feedback import cs2_veto_marginals
+                                    if len(current) == 1:
+                                        cs2_veto_marginals.collect(position_pairs, res, current[0], picklog.MODEL_VERSION)
+                                    if singles:
+                                        cs2_veto_marginals.collect(position_single, res, singles[0], picklog.MODEL_VERSION)
                         except Exception:
                             traceback.print_exc()
                     if grade_display.bo3_shadow(g):
@@ -4260,6 +4272,7 @@ def board_forever():
             _board_save()
             try:
                 from forecast_feedback import esports_single
+                round_single.extend(position_single[:max(0, 2500 - len(round_single))])
                 single = esports_single.finish(round_single, picklog.DB)
                 if single:
                     print("cs2 one-side opportunity", single, flush=True)
@@ -4267,6 +4280,7 @@ def board_forever():
                 print("cs2 one-side opportunity error", type(exc).__name__, flush=True)
             try:
                 from forecast_feedback import cs2_rounds
+                round_pairs.extend(position_pairs[:max(0, 2500 - len(round_pairs))])
                 recorded = cs2_rounds.finish(round_pairs, picklog.DB)
                 from forecast_feedback import event_clock
                 event_clock.record("hltv", Path(picklog.DB).parent, hltv._connect)

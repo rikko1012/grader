@@ -1087,6 +1087,7 @@ def cycle(now=None, matches=None, log=True):
                "start": m.get("start"), "computed_at": _iso(now), "version": vm.version(), "problem": problem,
                "cutoff": (meta or {}).get("cutoff"), "teams": [m.get("team1"), m.get("team2")], "vm1": sv}
         with _LOCK:
+            ent["research_positions"] = _slot_receipt(rec, _now().isoformat())
             _STORE[mid] = ent
             _WANT.pop(mid, None)
         if YIELD_S:
@@ -1101,6 +1102,29 @@ def cycle(now=None, matches=None, log=True):
 
 
 # ====================================================================== member reads (memory only)
+def _slot_receipt(rec, observed):
+    """Small, complete position probabilities for a prospective comparison only.
+
+    Keep the member payload (a truncated display) and vm-1 untouched. No lookup
+    loads data or runs a prediction. Replace the receipt with its cache entry.
+    """
+    if (not rec or rec.get("state") != "pending" or rec.get("pre_start") is not True):
+        return None
+    inp = rec.get("inputs") or {}
+    if inp.get("format") != "bo3" or inp.get("known_actions") or inp.get("known_problem"):
+        return None
+    maps = (rec.get("output") or {}).get("maps") or {}
+    return {"id": rec.get("id"), "version": rec.get("version"), "event": inp.get("match_id"),
+            "start": inp.get("match_start"), "generated": rec.get("logged_at"), "seen": observed,
+            "pool": tuple(inp.get("pool") or ()),
+            "slots": (maps.get("map1"), maps.get("map2"))}
+
+
+def research_positions(match_id):
+    with _LOCK:
+        return (_STORE.get(match_id) or {}).get("research_positions")
+
+
 def for_match(match_id):
     """The member payload for a canonical match id, or None. A dict lookup - never computes."""
     with _LOCK:
