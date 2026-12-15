@@ -66,3 +66,22 @@ for (const skew of [120000, -360000, 0]) {            // server clock minus devi
 console.log(JSON.stringify(out));
 """
     assert _node(js) == [True, False, True, False, True, False]
+
+
+# ---------------------------------------------------------------------------------------------------- #39 board "N ago"
+def test_39_board_read_ago_words_use_the_server_clock():
+    """The hub's 'read N ago' words judge server timestamps; a device 10 min fast read a 1-minute-old line as '11m ago' while the
+    server-clock checks beside it (unavailableReason) treated it as current."""
+    line = next(x for x in _src("upgrade-hub.js").splitlines() if x.startswith("  const age = at =>"))
+    js = r"""
+let SKEW = 0; const C = {serverNow: () => Date.now() + SKEW};
+""" + line + r"""
+const out = [];
+for (const skew of [-600000, 600000, 0]) {           // device 10 min fast, 10 min slow, right
+  SKEW = skew;
+  out.push(age(new Date(C.serverNow() - 60000).toISOString()), age(new Date(C.serverNow() - 3 * 3600000).toISOString()));
+}
+out.push(age('nope'));
+console.log(JSON.stringify(out));
+"""
+    assert _node(js) == ["1m ago", "3h ago", "1m ago", "3h ago", "1m ago", "3h ago", "Time unavailable"]
