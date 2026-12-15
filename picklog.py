@@ -23,6 +23,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import cs2_policy_hold
+import cs2_settlement_evidence as evidence
 import platform_rules
 
 DB = Path(os.environ.get("CS2_DATA_DIR") or Path(__file__).resolve().parent) / "picks.db"
@@ -1247,7 +1248,7 @@ def _settle_one(b, map_rows, r, now):
     if hv in ("transient", "pending"):
         return 0          # 2026-10-13 audit D5: HLTV unreachable - never BO3.gg's result or a void as if HLTV had no match
         #                   2026-10-23: "pending" = HLTV shows a case the platform's published rules do not decide
-    if hv == "wait" and now < start + timedelta(hours=HLTV_WAIT_H):
+    if hv == "wait" and (getattr(b, "source", "bo3") == "hltv" or now < start + timedelta(hours=HLTV_WAIT_H)):
         return 0          # HLTV has the match but not this stat yet (scraped every ~2 h)
     if isinstance(hv, tuple):
         return _set_result(r, hv, now)
@@ -1259,7 +1260,9 @@ def _settle_one(b, map_rows, r, now):
         mt = None
     else:
         # fresh list (15 min): a 12-hour-old copy still shows finished matches as upcoming
-        ms = b.player_matches(r["player_id"], pages=1, ttl=0.25).get("results") or []
+        ms = evidence.schedule_rows(b.player_matches(r["player_id"], pages=1, ttl=0.25))
+        if ms is None:
+            return 0
         mt = next((m for m in ms if m.get("slug") == r["match_slug"]), None)
     upd = None
     stat = "headshots" if r["prop"] == "hs" else "kills"
@@ -1277,7 +1280,7 @@ def _settle_one(b, map_rows, r, now):
         if len(maps) < 2 or any(x.get(stat) is None for x in maps):
             qr = _quick_rows(b, r["player_id"], mt)       # full stats not out yet
             maps, quick = (qr, True) if qr else (maps, False)
-        if len(maps) == 2 and all(x.get(stat) is not None for x in maps):   # D13: a missing stat is never a 0
+        if len(maps) == 2 and all(x.get(stat) is not None and not x.get("partial") for x in maps):
             # quick=True: settled from BO3.gg's quick scoreboard - recheck_bo3_quick() re-derives it from the full
             # scoreboard once that is out (2026-10-12 audit: the quick one can be a kill short)
             actual = sum(x[stat] for x in maps)
@@ -1293,14 +1296,14 @@ def _settle_one(b, map_rows, r, now):
                                   "per_map": [[x.get("kills"), x.get("headshots")] for x in maps]}, lo, hi, src)
             if upd is None:
                 return 0                              # pending with the reason: never the clock's void below
-        elif (len([g for g in mt.get("games") or [] if (g.get("number") or 9) <= 2]) >= 2
-              and now < start + timedelta(days=VOID_AFTER_D)):
-            return 0      # Maps 1-2 were played but BO3.gg hasn't published the stats yet: wait
+        elif not evidence.definite_bo1(mt):
+            return 0      # A finished match with missing player stats is not a DNP or forfeit.
         else:
-            upd = ("void", json.dumps([x["map"] for x in maps]), None, None)   # forfeit / BO1 / sat out
+            upd = ("void", json.dumps([x["map"] for x in maps]), None, None)   # confirmed BO1
     elif mt and mt.get("status") == "defwin":            # forfeit: no maps played
         upd = ("void", None, None, None)
-    elif now > start + timedelta(days=VOID_AFTER_D):
+    elif now > start + timedelta(days=VOID_AFTER_D) and (
+            (not mt and hv != "wait") or (mt and mt.get("status") in ("cancelled", "canceled"))):
         upd = ("void", None, None, None)
     return _set_result(r, upd, now)
 
@@ -1817,7 +1820,10 @@ def _canonical_hltv(r, how=False):
     table loaded (tests; a first boot without the database) - the previous rule (date window) applies."""
     import matchid
     try:
-        if not ((matchid.status().get("teams") or {}).get("rows")):
+        health = matchid.status()
+        if not ((health.get("teams") or {}).get("rows")):
+            if evidence.stale_identity(health):
+                return (None, None, "match identity unavailable") + ((None,) if how else ())
             return (None, None, None) + ((None,) if how else ())
     except Exception:
         return (None, None, "match identity unavailable") + ((None,) if how else ())
@@ -1839,6 +1845,8 @@ def _canonical_hltv(r, how=False):
             return rel if how else rel[:3]
         if rel[2]:
             why.append(rel[2])
+    if evidence.stale_identity(health) or evidence.stale_identity(matchid.status()):
+        why.append("match identity unavailable")
     out = (None, None, "; ".join(why) or "no canonical match")
     return out + (None,) if how else out
 
@@ -1857,7 +1865,7 @@ def _relisted_hltv(r, matchid):
                 k = str((side[1] if len(side) == 2 else None) or matchid.team_key(_col(r, "opponent")) or "")
                 found[int(cm["hltv_match"])] = (int(k[5:]) if k.startswith("team:") else None, o)
                 break
-            if cm.get("status") == "ambiguous":
+            if cm.get("status") == "ambiguous" or evidence.lookup_failed(cm.get("reason")):
                 why.append(f"re-listed start {_z(st)}: {cm.get('reason')}")
                 break
     if len(found) == 1 and not why:
@@ -1916,7 +1924,8 @@ def scope_result(r, same_day_only=False):
     own = int(slug[5:]) if slug.startswith("hltv-") and slug[5:].isdigit() else None
     link, oid, why, how = (own, None, None, None) if own is not None else _canonical_hltv(r, how=True)
     if link is None and why:
-        return {"status": "none", "reason": f"no canonical HLTV match for this pick ({why}) - not settled from HLTV"}
+        status = "transient" if evidence.lookup_failed(why) else "none"
+        return {"status": status, "reason": f"no canonical HLTV match for this pick ({why}) - not settled from HLTV"}
     best_of = None
     bo2_void = os.environ.get("CS2_BO2_MAP3_VOID", "1").strip() != "0"   # audit 2026-11-28; '0' = main's rule exactly
     bo2_state = None
@@ -1928,7 +1937,8 @@ def scope_result(r, same_day_only=False):
             if refused:
                 # 2026-10-12 audit: a nick-only match (foggers of Rooster -> an HLTV 'foggers' who never played for
                 # Rooster) is not this player - never settle on it (Maps 1-2 falls back to BO3.gg's player id)
-                return {"status": "none", "reason": "player/team identity not confirmed in HLTV"}
+                return {"status": "none", "known_match": link is not None and evidence.has_overview(cur, link),
+                        "reason": "player/team identity not confirmed in HLTV"}
             if link is not None:
                 rows = hltv._series_rows(cur, ids, "2000-01-01", "AND mo.matchid = %(mid)s", {"mid": link}, maxn=3, need=(1,)) if ids else []
             else:                                            # matchid not loaded: the previous rule
@@ -1961,6 +1971,8 @@ def scope_result(r, same_day_only=False):
                     on = rows
             if same_day_only and link is None:
                 on = [x for x in on if x["date"] >= day]     # an earlier meeting is not this match (previous rule)
+            if link is not None and not rows and evidence.has_overview(cur, link):
+                return {"status": "wait", "reason": "HLTV match found without player stats for this scope"}
             mids = {x["hltv_match"] for x in on}
             forfeits = _forfeited(cur, next(iter(mids))) if len(mids) == 1 else None
             plat = platform_rules.platform_of(_col(r, "book"))
@@ -1982,7 +1994,7 @@ def scope_result(r, same_day_only=False):
     finally:
         con.close()
     if not on and rows and link is not None:
-        return {"status": "none", "reason": f"HLTV match {link}: the player's rows are not against {opp!r} - not settled"}
+        return {"status": "none", "known_match": True, "reason": f"HLTV match {link}: the player's rows are not against {opp!r} - not settled"}
     if not on:
         return {"status": "none", "reason": "match not in HLTV yet"}
     if len(mids) > 1:
@@ -2017,9 +2029,12 @@ def scope_result(r, same_day_only=False):
         return {"status": "wait", "reason": "HLTV map scoreboard incomplete (captured before the map finished)"}
     maps = [{"number": x["number"], "kills": x["kills"], "headshots": x["headshots"], "won": x["won"]} for x in ms]
     total, used = scope_total(maps, sc, r["prop"], best_of=best_of)
-    if (bo2_void and total is None and sc == "123" and best_of == 2 and {x["number"] for x in ms} == {1, 2}
-            and _bo2_backed(bo2_state) and _bo2_map3_void(_col(r, "book"))):
-        used = MAP3_NOT_IN_FORMAT                      # audit 2026-11-28: a best-of-2 never has a map 3 (1-1 or 2-0)
+    if (bo2_void and total is None and sc == "123" and best_of == 2 and len(ms) == 2
+            and {x["number"] for x in ms} == {1, 2} and _bo2_backed(bo2_state)):
+        if _bo2_map3_void(_col(r, "book")):
+            used = MAP3_NOT_IN_FORMAT
+        elif plat == "prizepicks":                    # keep the standing delayed void only on a proven BO2
+            return {"status": "wait", "confirmed_bo2": True, "reason": "map 3 not in best-of-2 format"}
     # MAP3_NOT_PLAYED (a BO3 over 2-0) is platform-blind: it voids for every book, PrizePicks included, although PrizePicks'
     # player_missed_map_in_scope rule is unverified (0 PrizePicks cases so far). Owner follow-up - left unchanged here.
     if total is None and (used == MAP3_NOT_PLAYED or (bo2_void and used == MAP3_NOT_IN_FORMAT)):
@@ -2031,7 +2046,7 @@ def scope_result(r, same_day_only=False):
             return {"status": "wait", "reason": "1-1 after two maps: map 3 not in yet"}
         if any(x[("headshots" if r["prop"] == "hs" else "kills")] is None for x in ms):
             return {"status": "wait", "reason": "stat not scraped yet"}
-        return {"status": "error", "reason": used}
+        return {"status": "error", "known_match": True, "reason": used}
     return {"status": "ok", "total": total, "maps_used": used, "maps": [x["map"] for x in ms if x["number"] in used],
             "per_map": [[x["kills"], x["headshots"]] for x in ms], "rounds": [x["rounds"] for x in ms],
             "won": [x["won"] for x in ms], "hltv_match": ms[0]["hltv_match"],
@@ -2074,21 +2089,18 @@ def _ident(res):
 
 
 def _settle_scope(r, now, start):
-    """A Maps 1-3 or Map 1 line, from HLTV via scope_result(). None = not yet; void after VOID_AFTER_D days."""
+    """A Maps 1-3 or Map 1 line. Incomplete results never age into a void."""
     try:                                              # the match's own day first; the +-1 day window (time zones) only once the
         res = scope_result(r, same_day_only=now < start + timedelta(hours=36))   # right match had time to be scraped
-    except Exception as e:
-        import hltv
-        if hltv.is_transient(e):
-            return None                               # HLTV unreachable: never a void on that (2026-10-11 audit)
-        res = {"status": "none"}
+    except Exception:
+        return None                                   # a failed lookup never proves absence
     if res["status"] == "void":
         return ("void", None, None, None)
     if res["status"] == "pending":                    # platform rule not published: open, never voided by the clock
         _note_pending(r, res)
         return None
     if res["status"] != "ok":
-        if cs2_policy_hold.pending(r):
+        if cs2_policy_hold.pending(r) or not evidence.can_age_void(res):
             return None
         if now > start + timedelta(days=VOID_AFTER_D):
             hold = _reschedule_hold(r) if not str(_col(r, "match_slug") or "").startswith("hltv-") else None
@@ -2276,15 +2288,16 @@ def _hltv_totals(r, same_day_only=False):
     the BO3.gg fallback could settle or void the pick while HLTV was down."""
     try:
         res = scope_result(r, same_day_only=same_day_only)
-    except Exception as e:
-        import hltv
-        return "transient" if hltv.is_transient(e) else None
+    except Exception:
+        return "transient"
+    if res["status"] == "transient":
+        return "transient"
     if res["status"] == "void":
         return ("void", None, None, None)
     if res["status"] == "pending":                    # 2026-10-23: platform rule not published - no BO3.gg fallback either
         _note_pending(r, res)
         return "pending"
-    if res["status"] == "wait":
+    if res["status"] == "wait" or res.get("known_match"):
         return "wait"
     if res["status"] != "ok":
         return None
@@ -2327,22 +2340,22 @@ def recheck_with_hltv():
 
 def _settle_hltv(r, now, start):
     """A match only HLTV has: Maps 1-2 kills / headshots from the hltv-scraper database.
-    None = not yet (stats or headshots not scraped); void after VOID_AFTER_D days without them."""
+    None = not yet. The age clock is only for an absent match, never an incomplete scoreboard."""
     import hltv
     missed = None
-    tot, transient, mdate = {"found": False}, False, None
+    tot, transient, mdate, ff = {"found": False}, False, None, None
     for team in _settle_teams(r):                     # the match's team first, then the BO3.gg profile team (2026-10-13)
         try:
             tot = hltv.settle_totals(r["player"], team, int(r["match_slug"].split("-", 1)[1]))
-        except Exception as e:
-            tot = {"found": False, "transient": hltv.is_transient(e)}
+        except Exception:
+            tot = {"found": False, "transient": True}
         transient = transient or bool(tot.get("transient"))
         if tot.get("found"):
             break
     if not tot.get("found") and transient:
         tot = dict(tot, transient=True)
     previous = cs2_policy_hold.pending(r)
-    actual = tot.get("headshots" if r["prop"] == "hs" else "kills") if tot.get("found") else None
+    actual = tot.get("headshots" if r["prop"] == "hs" else "kills") if tot.get("found") and not tot.get("partial") else None
     if actual is None and tot.get("transient"):
         return None                                   # HLTV unreachable: never a void on that (2026-10-11 audit)
     try:                                              # a forfeited map voids the pick (2026-10-08) - per platform since
@@ -2353,6 +2366,8 @@ def _settle_hltv(r, now, start):
                 if actual is not None:                # the match's UTC date (start evidence, 2026-10-23 reschedule rule)
                     mdate = _match_date(cur, mid)
                 ff = _forfeited(cur, mid)
+                if actual is None and ff is None and now > start + timedelta(days=VOID_AFTER_D) and evidence.has_overview(cur, mid):
+                    return None
                 plat = platform_rules.platform_of(_col(r, "book"))
                 ms = _map_state(cur, mid) if ff and plat else None
                 if cs2_policy_hold.conflicting_forfeit(previous, plat, ff, ms):
@@ -2375,14 +2390,14 @@ def _settle_hltv(r, now, start):
         finally:
             con.close()
     except Exception as e:
-        if previous or hltv.is_transient(e):
+        if previous or actual is None or hltv.is_transient(e):
             return None                               # forfeit unknown while HLTV is unreachable: next pass (2026-10-13 audit)
     if missed and mdate:
         lo, hi, src = _hltv_start_evidence(mid, mdate)
         return _timed(r, ("void", None, None, None),
                       {"source": "hltv", "identity": "hltv id", "hltv_match": mid, "dnp": missed}, lo, hi, src)
     if actual is None:
-        if previous:
+        if previous or tot.get("found") or tot.get("partial") or ff is not None:
             return None
         return ("void", None, None, None) if now > start + timedelta(days=VOID_AFTER_D) else None
     maps = json.dumps(tot.get("maps"))
