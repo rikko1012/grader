@@ -1566,10 +1566,14 @@ def _held(p):
 
 def _ingest(con, picks, now, bad_units, corr_ids):
     """Append ledger rows for every unit whose evaluation changed (idempotent). Returns counts."""
+    from cs2_policy_hold import pending
     units = collections.defaultdict(list)
+    held = set()
     for p in picks:
         if (p.get("test") or 0) in (0, 2) and p.get("match_slug"):
             units[unit_key(p)].append(p)
+            if p["status"] == "open" and pending(p):
+                held.add(p["id"])
     # 2026-10-15: a unit's forecasts are found by PICK id, never by the unit key stored on the copy. The key is written when
     # the forecast is copied, but the unit's canonical match can change later (a new pick links a BO3.gg slug to its
     # hltv-<id>), and stale keys left units "without a forecast" (production: 202 incomplete units vs 13 on a fresh build)
@@ -1578,26 +1582,36 @@ def _ingest(con, picks, now, bad_units, corr_ids):
                          "probs_raw FROM forecast_copy WHERE pick_id IS NOT NULL"):
         fc[r["pick_id"]].append(r)
     latest = {r["unit_key"]: r for r in con.execute(
-        "SELECT l.unit_key, l.settlement_version, l.fingerprint, l.rid, l.processed_at FROM ledger l JOIN "
+        "SELECT l.unit_key, l.settlement_version, l.fingerprint, l.rid, l.processed_at, l.pick_ids FROM ledger l JOIN "
         "(SELECT unit_key, MAX(settlement_version) v FROM ledger GROUP BY unit_key) m ON m.unit_key = l.unit_key AND m.v = l.settlement_version")}
     src_rank = {"board": 2, "board_pp": 1, "member": 0}
+    # Pick ids survive a change of canonical match. A reopened hold must also retire an older-key score.
+    prior_held = set()
+    if held:
+        for prior in latest.values():
+            prior_held.update(held.intersection(json.loads(prior["pick_ids"] or "[]")))
     added = superseded = backfilled = 0
     for uk, rows in units.items():
         st = {r["status"] for r in rows}
-        if not st & {"settled", "push", "void"}:
+        holds = {r["id"] for r in rows if r["id"] in held} if held else set()
+        had_history = bool(holds and (uk in latest or holds & prior_held))
+        if not st & {"settled", "push", "void"} and not had_history:
             continue
         acts = {r["actual"] for r in rows if r["status"] in ("settled", "push") and r.get("actual") is not None}
-        if "open" in st and not acts:
+        if "open" in st and not acts and not had_history:
             continue                                   # partly void, partly still open: wait
         p0 = rows[0]
         prop, scope = p0.get("prop"), p0.get("scope") or "12"
         starts = [s for s in (_ts(r.get("match_start")) for r in rows) if s]
         start = min(starts) if starts else None
         pids = {r["id"] for r in rows}
+        # Preserve every source id for audit and re-keying. A held offer must never inherit a sibling's result.
+        eligible_ids = ({r["id"] for r in rows if r["status"] in ("settled", "push") and r.get("actual") is not None}
+                        if holds else pids)
         snap = None
         if start:
             cut = _iso(start - timedelta(minutes=EVAL_LEAD_MIN))
-            el = [f for pid in pids for f in fc.get(pid, []) if f["logged_at"] and f["logged_at"] <= cut]
+            el = [f for pid in eligible_ids for f in fc.get(pid, []) if f["logged_at"] and f["logged_at"] <= cut]
             if el:
                 snap = max(el, key=lambda f: (f["logged_at"], f["line_type"] in (None, "standard"), src_rank.get(f["source"], 0), -f["forecast_id"]))
         f = dict(con.execute("SELECT * FROM forecast_copy WHERE forecast_id = ?", (snap["forecast_id"],)).fetchone()) if snap else None
@@ -1621,7 +1635,7 @@ def _ingest(con, picks, now, bad_units, corr_ids):
         elif not acts and st <= {"void"}:
             bucket, reason = "void", "void (forfeit / not played / never found)"
         elif not acts:
-            bucket, reason = "incomplete", "settled without a total"
+            bucket, reason = "incomplete", ("platform rule pending" if holds else "settled without a total")
         elif f is None:
             bucket, reason = "incomplete", ("no forecast 30+ min before the start" if start else "no match start")
         elif not (0 < (line or 0) <= PLAUSIBLE_MAX.get(prop, {}).get(scope, 1e9)):
@@ -1641,7 +1655,7 @@ def _ingest(con, picks, now, bad_units, corr_ids):
         if start and actual is not None:
             cut = _iso(start - timedelta(minutes=EVAL_LEAD_MIN))
             per = {}
-            for fr_ in (f_ for pid in pids for f_ in fc.get(pid, [])):
+            for fr_ in (f_ for pid in eligible_ids for f_ in fc.get(pid, [])):
                 if fr_["logged_at"] and fr_["logged_at"] <= cut and fr_["line"] is not None:
                     k = (float(fr_["line"]), fr_["line_type"] or "standard")
                     if k not in per or fr_["logged_at"] > per[k]["logged_at"]:
@@ -1653,11 +1667,13 @@ def _ingest(con, picks, now, bad_units, corr_ids):
                               "logged_at": fr_["logged_at"]})
         fp = _sha([bucket, reason, f["forecast_id"] if f else None, actual, line, res.get("per_map"), res.get("rounds"), res.get("maps_used"),
                    [(x["forecast_id"], x["line"]) for x in lines]])
+        if holds:
+            fp = _sha(["policy-held-v1", fp, sorted(holds), sorted(pids), sorted(eligible_ids)])
         prev = latest.get(uk)
         if prev and prev["fingerprint"] == fp:
             continue                                   # already processed: nothing changed (idempotent)
         fp_pre = _sha([bucket, reason, f["forecast_id"] if f else None, actual, line, res.get("per_map"), res.get("rounds"), res.get("maps_used")])
-        if prev and prev["fingerprint"] == fp_pre:
+        if not holds and prev and prev["fingerprint"] == fp_pre:
             # the same settlement, recorded before the lines column existed (2026-10-12): fill the new column in place -
             # not a new settlement version, nothing else changes
             con.execute("UPDATE ledger SET lines = ?, fingerprint = ? WHERE rid = ?", (json.dumps(lines), fp, prev["rid"]))
@@ -1665,6 +1681,9 @@ def _ingest(con, picks, now, bad_units, corr_ids):
             continue
         over = int(actual > line) if bucket == "scored" else None
         diag = _diag(feat, res, prop, scope, lam, actual, line, rows) if bucket == "scored" else {}
+        if holds:
+            diag["policy_held_pick_ids"] = sorted(holds)
+            diag["policy_eligible_pick_ids"] = sorted(eligible_ids)
         dims = {"stat": prop, "scope": scope, "env": feat.get("env") or "unknown", "history": history_band(feat),
                 "version": (f or {}).get("model_version") or "untagged", "projection": projection_source(feat, lam),
                 "source": (f or {}).get("source") or source_of(p0)} if f else {}
@@ -1796,6 +1815,9 @@ def product_units(con, rows=None, pushes=None):
             continue
         cut = _iso(_ts(r["match_start"]) - timedelta(minutes=EVAL_LEAD_MIN))
         pids = set(json.loads(r["pick_ids"] or "[]"))
+        diag = r["diag"] if "diag" in r.keys() else None
+        if "policy_eligible_pick_ids" in (diag or ""):
+            pids.intersection_update(json.loads(diag)["policy_eligible_pick_ids"])
         ph = ",".join("?" * len(pids)) or "NULL"
         fs = [dict(f) for f in con.execute(          # by pick id (see _ingest: stored unit keys can be stale)
             f"SELECT * FROM forecast_copy WHERE pick_id IN ({ph}) AND source IN ('board', 'board_pp') AND COALESCE(line_type, 'standard') = "
@@ -2784,7 +2806,8 @@ def training_step(con, now, force=False):
 
 def _board_line_index(con, picks):
     """Board standard lines by the CURRENT canonical unit of their pick (never the key stored on the copy)."""
-    uk = {p["id"]: unit_key(p) for p in picks or [] if p.get("id") is not None}
+    from cs2_policy_hold import pending
+    uk = {p["id"]: unit_key(p) for p in picks or [] if p.get("id") is not None and not pending(p)}
     idx = collections.defaultdict(list)
     for r in con.execute("SELECT forecast_id, pick_id, logged_at, book, line, features FROM forecast_copy WHERE source IN ('board', 'board_pp') "
                          "AND COALESCE(line_type, 'standard') = 'standard' AND book IS NOT NULL AND line IS NOT NULL"):

@@ -45,6 +45,7 @@ from itertools import combinations
 from pathlib import Path
 
 from bo3 import DATA_DIR
+import cs2_policy_hold
 import platform_rules
 
 VERSION = "batch-4"           # batch-4 (2026-10-23): platform entry rules in selection + same-team refund
@@ -218,7 +219,9 @@ def select(rows, controls=CONTROLS):
 def _leg(r):
     return {k: r.get(k) for k in ("id", "nick", "player", "team", "opponent", "match_slug", "start", "prop", "scope",
                                   "line", "side", "p", "grade", "units", "graded_at", "graded_line", "graded_model",
-                                  "awp", "awp_conf", "igl")} | {"mult": _mult(r)}
+                                  "awp", "awp_conf", "igl")} | {"mult": _mult(r),
+                                  "book": r.get("book") or PLATFORM, "market_id": r.get("market_id") or r.get("id"),
+                                  "line_type": r.get("line_type") or r.get("odds_type") or "standard"}
 
 
 def maybe_batch(rows, grader_version):
@@ -343,7 +346,7 @@ def _held(r):
 def leg_result_from_picks(picks):
     """leg -> result from the pick log: same player, prop, scope and EXACT match slug; the leg's own line decides.
     2026-10-13 audit: a pick held for review is not a result yet (the leg waits), and an HLTV settlement (authoritative)
-    decides over a BO3.gg one."""
+    decides over a BO3.gg one. While a sibling is held by a platform rule, only an exact offer can decide a leg."""
     idx = {}
     for r in picks:
         idx.setdefault(((r.get("player") or "").lower(), r.get("prop"), r.get("scope") or "12", r.get("match_slug")), []).append(r)
@@ -352,6 +355,7 @@ def leg_result_from_picks(picks):
         if not l.get("match_slug"):
             return None                                   # never settle a leg without its exact match
         rows = idx.get(((l.get("nick") or l.get("player") or "").lower(), l["prop"], l.get("scope") or "12", l["match_slug"]), [])
+        rows = cs2_policy_hold.for_leg(rows, l)
         done = sorted((r for r in rows if r.get("status") in ("settled", "push") and r.get("actual") is not None and not _held(r)),
                       key=lambda r: '"source": "hltv"' not in str(r.get("result") or ""))
         if done:
@@ -374,6 +378,7 @@ def leg_actual_from_picks(picks):
         if not l.get("match_slug"):
             return None
         rows = idx.get(((l.get("nick") or l.get("player") or "").lower(), l.get("prop"), l.get("scope") or "12", l["match_slug"]), [])
+        rows = cs2_policy_hold.for_leg(rows, l)
         done = sorted((r for r in rows if r.get("status") in ("settled", "push") and r.get("actual") is not None and not _held(r)),
                       key=lambda r: '"source": "hltv"' not in str(r.get("result") or ""))
         return done[0]["actual"] if done else None

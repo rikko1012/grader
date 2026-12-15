@@ -22,6 +22,7 @@ import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+import cs2_policy_hold
 import platform_rules
 
 DB = Path(os.environ.get("CS2_DATA_DIR") or Path(__file__).resolve().parent) / "picks.db"
@@ -1229,6 +1230,8 @@ def _settle_one(b, map_rows, r, now):
     if now < start:
         return 0          # 2026-10-13 audit D1: never before the listed start (was 12 h before: an earlier meeting of the
         #                   same teams that day could settle it)
+    if (cs2_policy_hold.pending(r) or {}).get("rule") == "unreadable_pending_note":
+        return 0  # retain the damaged note for review
     if (_col(r, "scope") or "12") != "12":         # Maps 1-3 / Map 1 lines: HLTV only (has map 3 and BO1)
         return _set_result(r, _settle_scope(r, now, start), now)
     if early and not (r["match_slug"] or "").startswith("hltv-"):
@@ -1245,6 +1248,8 @@ def _settle_one(b, map_rows, r, now):
         return 0          # HLTV has the match but not this stat yet (scraped every ~2 h)
     if isinstance(hv, tuple):
         return _set_result(r, hv, now)
+    if cs2_policy_hold.pending(r):
+        return 0  # an absent or incomplete recheck cannot turn a policy hold into a clock void
     if getattr(b, "source", "bo3") == "hltv":
         # HLTV-only data client (2026-12-05, owner: no BO3.gg): a BO3.gg-slug pick settles from HLTV alone (above) - its
         # stored BO3.gg player id is never read as an HLTV id. Still not on HLTV: the VOID_AFTER_D clock below.
@@ -1970,6 +1975,9 @@ def scope_result(r, same_day_only=False):
     if len(mids) > 1:
         return {"status": "error", "reason": f"{len(mids)} HLTV matches vs this opponent around that day - ambiguous"}
     sc = _col(r, "scope") or "12"
+    previous = cs2_policy_hold.pending(r)
+    if cs2_policy_hold.conflicting_forfeit(previous, plat, forfeits, mstate):
+        return {**previous, "status": "pending"}
     if forfeits:
         # 2026-10-23 platform rules (platform_rules.py): Underdog voids only a forfeit inside the line's maps (a map-3
         # forfeit after Maps 1-2 were played grades); PrizePicks publishes no CS2 forfeit rule -> pending, never guessed;
@@ -2067,6 +2075,8 @@ def _settle_scope(r, now, start):
         _note_pending(r, res)
         return None
     if res["status"] != "ok":
+        if cs2_policy_hold.pending(r):
+            return None
         if now > start + timedelta(days=VOID_AFTER_D):
             hold = _reschedule_hold(r) if not str(_col(r, "match_slug") or "").startswith("hltv-") else None
             if hold:                                  # 2026-10-23: re-listed inside the platform's window, identity not
@@ -2318,6 +2328,7 @@ def _settle_hltv(r, now, start):
             break
     if not tot.get("found") and transient:
         tot = dict(tot, transient=True)
+    previous = cs2_policy_hold.pending(r)
     actual = tot.get("headshots" if r["prop"] == "hs" else "kills") if tot.get("found") else None
     if actual is None and tot.get("transient"):
         return None                                   # HLTV unreachable: never a void on that (2026-10-11 audit)
@@ -2329,9 +2340,11 @@ def _settle_hltv(r, now, start):
                 if actual is not None:                # the match's UTC date (start evidence, 2026-10-23 reschedule rule)
                     mdate = _match_date(cur, mid)
                 ff = _forfeited(cur, mid)
+                plat = platform_rules.platform_of(_col(r, "book"))
+                ms = _map_state(cur, mid) if ff and plat else None
+                if cs2_policy_hold.conflicting_forfeit(previous, plat, ff, ms):
+                    return None
                 if ff:
-                    plat = platform_rules.platform_of(_col(r, "book"))
-                    ms = _map_state(cur, mid) if plat else None
                     fset = platform_rules.forfeited_numbers(ff, ms[0], ms[2]) if ms else None
                     d = platform_rules.forfeit_decision(plat, "12", fset, any_played=bool(ms[0]) if ms else True)
                     if d["action"] == "void":
@@ -2349,13 +2362,15 @@ def _settle_hltv(r, now, start):
         finally:
             con.close()
     except Exception as e:
-        if hltv.is_transient(e):
+        if previous or hltv.is_transient(e):
             return None                               # forfeit unknown while HLTV is unreachable: next pass (2026-10-13 audit)
     if missed and mdate:
         lo, hi, src = _hltv_start_evidence(mid, mdate)
         return _timed(r, ("void", None, None, None),
                       {"source": "hltv", "identity": "hltv id", "hltv_match": mid, "dnp": missed}, lo, hi, src)
     if actual is None:
+        if previous:
+            return None
         return ("void", None, None, None) if now > start + timedelta(days=VOID_AFTER_D) else None
     maps = json.dumps(tot.get("maps"))
     if actual == r["line"]:
@@ -2455,7 +2470,7 @@ def picks_page(after_id=0, cutoff_id=None, limit=None):
             "total_in_cutoff": total, "page_max": PICKS_PAGE_MAX}
 
 
-SETTLEMENT_COLS = "player, prop, scope, match_slug, status, actual, result"   # what slip_batches.leg_result_from_picks reads
+SETTLEMENT_COLS = "id, player, prop, scope, match_slug, status, actual, result, book, market_id, line, line_type"   # what slip_batches.leg_result_from_picks reads
 
 
 def settlement_rows():

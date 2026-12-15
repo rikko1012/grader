@@ -823,12 +823,13 @@ def _cs2_results(refs):
                                                   f"WHERE id IN ({','.join('?' * len(part))})", part)]
     finally:
         con.close()
-    f = slip_batches.leg_result_from_picks(rows)
     out = {}
     for r in refs:
         row = next((x for x in rows if x["id"] == r.get("pick_id")), None)
         if row is None:
             continue                                   # not read: the last result stays
+        # A sibling receipt in this read cannot settle the frozen card's exact pick.
+        f = slip_batches.leg_result_from_picks([row])
         res = f({"nick": r["nick"], "prop": r["prop"], "scope": r["scope"], "match_slug": r["match_slug"], "line": r["line"], "side": r["side"]})
         if res:
             out[r["pick_id"]] = {"result": res, "actual": None if res == "void" else row.get("actual"), "settled_at": row.get("settled_at")}
