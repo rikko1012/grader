@@ -333,6 +333,9 @@ class _Session:
         self._hit(url, kw)
         if url.endswith("/events") and "kalshi" in url:
             return _Resp({"events": self.K["events"], "cursor": ""})
+        if url.endswith("/markets/orderbooks"):
+            return _Resp({"orderbooks": [dict(self.K["orderbooks"][t], ticker=t)
+                                         for t in kw["params"]["tickers"]]})
         if "/orderbook" in url:
             return _Resp(self.K["orderbooks"][url.split("/markets/")[1].split("/")[0]])
         if url.endswith("/events"):
@@ -344,7 +347,9 @@ class _Session:
         return _Resp(self.P["books"])
 
 
-def test_adapters_send_user_agent_and_bounded_timeouts():
+@pytest.mark.parametrize("batch, calls", [("0", 10), ("1", 1)])
+def test_adapters_send_user_agent_and_bounded_timeouts(monkeypatch, batch, calls):
+    monkeypatch.setenv("KALSHI_BATCH_BOOKS", batch)
     s = _Session()
     kraw = kalshi.fetch(s, now=NOW)
     praw = polymarket_ml.fetch(s, now=NOW)
@@ -352,7 +357,8 @@ def test_adapters_send_user_agent_and_bounded_timeouts():
     assert s.calls
     for url, kw in s.calls:
         assert kw["timeout"] == 10 and kw["headers"]["User-Agent"] == "cs2-scout/1.0"
-    assert sum("/orderbook" in u for u, _ in s.calls) == 10
+    assert sum("/orderbook" in u for u, _ in s.calls) == calls
+    assert len(kraw["books"]) == 10 and not kraw["book_errors"]
 
 
 def test_book_timeouts_degrade_but_listing_timeout_fails_refresh():

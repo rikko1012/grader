@@ -2,14 +2,14 @@
 """
 kalshi.py - Kalshi CS2 SERIES-WINNER markets, normalized to one quote per team (public data, no key).
 
-Docs used (checked 2026-10-12, docs.kalshi.com, trade-api v2):
+Docs used (checked 2026-12-15, docs.kalshi.com, trade-api v2):
   GET /events?series_ticker=KXCS2GAME&status=open&with_nested_markets=true   (cursor paging, limit <= 200)
   GET /markets/{ticker}/orderbook   -> {"orderbook_fp": {"yes_dollars": [[price, size]...], "no_dollars": [...]}}
       The book holds BIDS only.  A NO bid at X is a YES ask at 1 - X (same market, same size).
       Live: levels arrive worst -> best, so we take max() rather than trusting the order.
-  Rate limits: Basic tier read budget = 200 tokens/s, default 10 tokens per request (~20 req/s).
-      One refresh = 1 events call + 1 orderbook call per open, not-started market (~30-60 calls/min),
-      4 at a time, 40 s budget (a book not read in time falls back to the market's own best levels).
+  GET /markets/orderbooks?tickers=A&tickers=B -> {"orderbooks": [{"ticker": "A", "orderbook_fp": ...}, ...]}
+      Batch the optional depth requests in groups of 32 under the same send and recovery limits.
+      The public endpoint can be throttled independently of authenticated tiers.
 Host: external-api.kalshi.com/trade-api/v2 (public market data).
 
 Market structure (verified live): one EVENT per match (KXCS2GAME-26OCT121300MEGUNK) with TWO markets,
@@ -20,6 +20,8 @@ different scope and is never read here.
 Kalshi supplies no quote timestamp (updated_time is "last non-trading metadata update"), so
 source_ts is always None; received_ts is our fetch time.
 """
+import math
+import os
 import re
 import threading
 import time
@@ -37,6 +39,8 @@ MAX_PAGES = 10
 PLATFORM = "kalshi"
 BOOK_WORKERS = 4          # staggered reads under one per-process send gate
 BOOK_BUDGET = 40          # seconds; books not started by then fall back to the market's best levels
+BOOK_BATCH = 32           # below the 100-ticker API limit, also bounded for proxies
+_depth_after = 0.0        # give event listings priority on recovery from a depth 429
 
 _MONTHS = {m: i for i, m in enumerate(
     ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"], 1)}
@@ -148,6 +152,70 @@ def fetch_orderbook(ticker, session=None):
     return _get(f"{API}/markets/{ticker}/orderbook", session).json()
 
 
+def _valid_depth(row):
+    """A legitimate one-sided market can have an empty list on either side."""
+    fp = row.get("orderbook_fp")
+    if not isinstance(fp, dict):
+        return False
+    for name in ("yes_dollars", "no_dollars"):
+        levels = fp.get(name)
+        if not isinstance(levels, list):
+            return False
+        seen = set()
+        for level in levels:
+            if not isinstance(level, list) or len(level) != 2 or any(isinstance(v, bool) for v in level):
+                return False
+            try:
+                price, size = map(float, level)
+            except (TypeError, ValueError, OverflowError):
+                return False
+            if price in seen or not (0 < price < 1 and math.isfinite(size) and size > 0):
+                return False
+            seen.add(price)
+    return True
+
+
+def _fetch_batches(wanted, session):
+    """Join by exact requested ticker. Never fan out to singles on failure."""
+    global _depth_after
+    books, received, errors = {}, {}, {}
+    deadline = time.monotonic() + BOOK_BUDGET
+    for start in range(0, len(wanted), BOOK_BATCH):
+        batch = wanted[start:start + BOOK_BATCH]
+        try:
+            with _cooling:
+                wait = _depth_after - time.time()
+            if wait > 0:
+                errors.update(dict.fromkeys(wanted[start:], "RateLimited: optional depth cooling down"))
+                break
+            if time.monotonic() > deadline:
+                raise TimeoutError("depth budget spent")
+            data = _get(f"{API}/markets/orderbooks", session, {"tickers": batch}).json()
+            if not isinstance(data, dict) or not isinstance(data.get("orderbooks"), list):
+                raise ValueError("missing orderbooks")
+            stamp = now_iso()
+        except Exception as exc:  # as for singles, a depth outage must leave usable event listings
+            if isinstance(exc, RateLimited):
+                with _cooling:
+                    _depth_after = max(_depth_after, time.time() + exc.retry_after + 300)
+            errors.update(dict.fromkeys(wanted[start:], f"{type(exc).__name__}: Kalshi depth unavailable"))
+            break
+        by_ticker = {}
+        for row in data["orderbooks"]:
+            ticker = row.get("ticker") if isinstance(row, dict) else None
+            if isinstance(ticker, str) and ticker in batch:
+                # Ambiguous duplicates are invalid even if one record looks usable.
+                by_ticker[ticker] = None if ticker in by_ticker else row
+        for ticker in batch:
+            row = by_ticker.get(ticker)
+            if row and _valid_depth(row):
+                books[ticker] = {"orderbook_fp": row["orderbook_fp"]}
+                received[ticker] = stamp
+            else:
+                errors[ticker] = "Missing, duplicate or malformed Kalshi depth"
+    return books, received, errors
+
+
 def fetch(session=None, now=None):
     """One refresh: events + one orderbook per open, not-started team market.
     An orderbook failure never fails the refresh - that quote falls back to the market's own
@@ -162,6 +230,11 @@ def fetch(session=None, now=None):
         for m in ev.get("markets") or []:
             if m.get("status") == "active" and not (start is not None and start <= now) and m.get("ticker"):
                 wanted.append(m["ticker"])
+    wanted = list(dict.fromkeys(wanted))
+    if os.environ.get("KALSHI_BATCH_BOOKS", "1") != "0":
+        books, book_ts, book_errors = _fetch_batches(wanted, session)
+        return {"events": events, "received_ts": received_list, "books": books,
+                "book_ts": book_ts, "book_errors": book_errors}
     t0 = time.time()
 
     def one(t):

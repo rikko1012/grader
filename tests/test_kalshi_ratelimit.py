@@ -58,6 +58,7 @@ def test_without_retry_after_the_cooldown_doubles_and_resets_on_success():
 
 
 def test_a_rate_limited_book_stops_the_other_workers_requests(monkeypatch):
+    monkeypatch.setenv("KALSHI_BATCH_BOOKS", "0")
     calls = []
 
     def book(t, session=None):
