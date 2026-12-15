@@ -148,11 +148,14 @@ def _box_rows(data, opponent):
     return rows
 
 
-def _history(lg, r, proof, now):
+def _history(lg, r, proof, now, app=None):
     """history-p1 is computed upstream. No guessing at previously unbound facts."""
     if r[14] or not isinstance(proof, dict):
         return None, [], None
     item = (proof.get("series") or {}).get(_binding(lg, r))
+    if item is None and lg == "nba" and app == "prizepicks":
+        from history_point import nba_forms
+        item = nba_forms.lookup(proof, r, now)
     if not item or not isinstance(item, list) or len(item) != 3:
         return None, [], None
     pid, series, point = item
@@ -238,7 +241,7 @@ def _record(lg, app, at, r, events, proof, now):
         }
     if lock < start and lock < _ts(event.get("lock_utc") or event.get("start_utc")):
         event = {**event, "lock_utc": _iso(lock)}
-    pid, series, point = _history(lg, r, proof, now)
+    pid, series, point = _history(lg, r, proof, now, app)
     pid = pid or lg + ":" + app + ":" + aid
     pkey = core._norm(pid)
     side_kind = core.line_type_of(dict(p=app, v="standard", o=[_offered(o), _offered(u)]))

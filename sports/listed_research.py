@@ -15,7 +15,7 @@ import sqlite3
 import zlib
 import time
 
-from history_point import estimate
+from history_point import estimate, nba_forms
 from . import names, listed, listed_stats as scores, nba_observed, listed_roster, listed_defense, listed_nfl_context as nfl_context
 from .games import store
 
@@ -67,6 +67,31 @@ PARTICIPANT_LIMIT = 125_000
 
 def _share():
     return os.environ.get("SPORTS_RESEARCH_SHARE_1213", "1").strip().lower() in ("1", "on", "true", "yes")
+
+
+def _receivers_on():
+    return os.environ.get("SPORTS_NFL_RECEIVER_HISTORY", "1").strip().lower() in ("1", "on", "true", "yes")
+
+
+def _receiver_market(row):
+    # Use the typed provider stat and scope in the binding, never a display
+    # label or another market on the same athlete. These are single players.
+    if row[14] or row[7] not in ("WR", "TE", "RB", "FB"):
+        return False
+    if row[8] in ("rec", "rec_yds", "rush_rec_td"):
+        return row[10] in ("q1", "first_half", "full_game")
+    return row[10] == "full_game" and row[8] in ("longest_reception", "first_td_scorer", "fumbles_lost")
+
+
+def _verified_receiver(row, club, pid, rosters):
+    """Disambiguate different clubs only after a unique *on-club* historical ID."""
+    if not rosters or not _receivers_on() or not _receiver_market(row):
+        return False
+    name = listed_roster.exact_name(row[4])
+    # listed_defense.read verifies the active offense, both clocks, and
+    # duplicates including inactive players before returning these entries.
+    matches = [r for r in rosters if r[3] == pid or (r[0] == club and r[1] == name)]
+    return matches == [(club, name, "offense:" + row[7], pid)]
 
 
 def identities(db, lg, rows, at, *, rosters=(), participants=None, related=None, prior_only=None):
@@ -146,8 +171,12 @@ def identities(db, lg, rows, at, *, rosters=(), participants=None, related=None,
         if len(by_name[k]) != 1:
             # Same name across teams. Never select between two on this
             # club or change the regular NBA or canonical grading paths.
-            if not (lg == "nfl" and listed_defense.on() and len(clubs) == 1
-                    and listed_defense.verifies(r, clubs[0], pid, rosters)):
+            if lg != "nfl" or len(clubs) != 1:
+                continue
+            if not (
+                (listed_defense.on() and listed_defense.verifies(r, clubs[0], pid, rosters))
+                or _verified_receiver(r, clubs[0], pid, rosters)
+            ):
                 continue
         if not pid.isdigit():
             continue
@@ -163,7 +192,7 @@ def identities(db, lg, rows, at, *, rosters=(), participants=None, related=None,
     return wanted, proof
 
 
-def compute(db, lg, rows, at, deadline, *, rosters=(), periods=None, supporting=None):
+def compute(db, lg, rows, at, deadline, *, rosters=(), periods=None, supporting=None, nba_cache=None):
     participants = {} if _share() else None
     generation = db.execute('PRAGMA data_version').fetchone()[0] if participants is not None else None
     related = {} if lg == "nfl" and supporting is not None and nfl_context.on() else None
@@ -178,6 +207,8 @@ def compute(db, lg, rows, at, deadline, *, rosters=(), periods=None, supporting=
         raise OverflowError("too many research bindings")
     if not wanted:
         return {}
+    if nba_cache is not None:
+        nba_cache.bind(proof)
     boxes_needed = {
         pid for pid, pairs in wanted.items() if any(stat in nba_observed.LABELS for _, stat in pairs)
     } if lg == "nba" else set()
@@ -322,6 +353,8 @@ def compute(db, lg, rows, at, deadline, *, rosters=(), periods=None, supporting=
             opponent = labels[players[pid]["opp_id"]]
             if not opponent:
                 continue
+            if nba_cache is not None:
+                nba_cache.observe(pid, eid, g["start"], opponent, bx)
             for scope, stat in wanted[pid]:
                 group = pid, scope, stat
                 if len(samples[group]) >= 20:
@@ -359,6 +392,7 @@ def _prepare(root, lg, at, stats, final):
 
     inputs = []
     source_times = []
+    nba_cache = None
     for book in listed.APPS:
         try:
             f = listed._path(root, lg, book)
@@ -374,6 +408,8 @@ def _prepare(root, lg, at, stats, final):
                 stats["inputs"][book] = len(capture["rows"])
                 inputs.extend(capture["rows"])
                 source_times.extend([capture["at"]] * len(capture["rows"]))
+                if lg == "nba" and book == "prizepicks" and nba_forms.enabled():
+                    nba_cache = nba_forms.Pregame(capture["rows"], binding)
         except (OSError, ValueError, KeyError, TypeError):
             pass
     if not inputs:
@@ -387,13 +423,20 @@ def _prepare(root, lg, at, stats, final):
     prefix = b""
     if nba_boxes:
         prefix = (b"nba-extra-1213|" if nba_observed.extra_enabled() else b"nba-box-1213|")
+    if nba_cache is not None:
+        prefix += nba_cache.token()
     if lg == "nfl":
         defense=listed_defense.on() and any(listed_defense.market(r) for r in inputs)
         moves=listed_defense.moves_enabled() and any(listed_defense.transition(r) for r in inputs)
-        if defense or moves:
+        receivers = _receivers_on() and any(_receiver_market(r) for r in inputs)
+        if defense or moves or receivers:
             # One shared cache read. Never fetch extra roster pages from the publisher.
-            rosters = listed_defense.read(root.parent / "cache.db",at,publish_ttl=CACHE_AGE,include_offense=moves)
+            rosters = listed_defense.read(
+                root.parent / "cache.db", at, publish_ttl=CACHE_AGE, include_offense=moves or receivers
+            )
             prefix = (b"nfl-defense-1213|" if defense else b"") + (b"nfl-team-change-1214|" if moves else b"")
+            if receivers:
+                prefix += b"nfl-receiver-history-1215|"
     if prefix:
         stats["roster_clubs"] = len({entry[0] for entry in rosters})
         stats["roster_ids"] = len(rosters)
@@ -415,7 +458,7 @@ def _prepare(root, lg, at, stats, final):
             current = False
         if current:
             return "current"
-    return inputs, active, token, rosters
+    return inputs, active, token, rosters, nba_cache
 
 
 def run(root, at=None, seconds=11):
@@ -448,7 +491,7 @@ def run(root, at=None, seconds=11):
     # Reserve NFL's share if both need work. Otherwise the sole pending
     # league gets the unused time within the original combined budget.
     for lg in list(pending):
-        inputs, active, token, rosters = pending.pop(lg)
+        inputs, active, token, rosters, nba_cache = pending.pop(lg)
         final = root / ("listed-" + lg + "-stats.json")
         tmp = final.with_suffix(".part")
         periods = None
@@ -468,7 +511,8 @@ def run(root, at=None, seconds=11):
                 db.set_progress_handler(lambda: int(time.monotonic() >= deadline), 5000)
                 with research_periods.Summaries(root, lg) as periods:
                     context = {}
-                    out = compute(db, lg, inputs, at, deadline, rosters=rosters, periods=periods, supporting=context)
+                    out = compute(db, lg, inputs, at, deadline, rosters=rosters, periods=periods,
+                                  supporting=context, nba_cache=nba_cache)
             regular = dict(v=1, league=lg, at=at, token=token, series=out)
             context = {k: v for k, v in context.items() if k in active}
             data = json.dumps(dict(regular, supporting=context) if context else regular,
@@ -487,6 +531,8 @@ def run(root, at=None, seconds=11):
                 ).encode()
             if len(data) > WIRE_LIMIT:
                 raise ValueError("oversize research cache")
+            if nba_cache is not None:
+                data = nba_cache.append(data, out, at, WIRE_LIMIT, deadline)
             tmp.write_bytes(data)
             os.replace(tmp, final)
             stats.update(ready=len(out.keys() & active), file_bytes=len(data), age=0)
