@@ -374,6 +374,7 @@ def _workload_counts(result):
             "slate books preparation features distribution target market_fit storage commits recorders additional",
         ),
         ("shadow_nba8", "written offers_in_population already_recorded seconds"),
+        ("rotation", "rows"),
         (
             "shadow_n8r1",
             "written controls mismatched unchanged errors future_input skipped_limit cap_skipped "

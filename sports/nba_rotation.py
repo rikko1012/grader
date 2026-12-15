@@ -20,6 +20,7 @@ MODELS = (MODEL, MODEL + "+nba_starters_v1")
 MAX_BYTES = 6 * 1024 * 1024
 MAX_ROWS = 12000
 MAX_AGE_S = 30 * 60
+RECHECK_LIMIT_S = 90 * 60  # age of the exact sm-1 link, never of a displayed point
 
 
 def enabled():
@@ -94,7 +95,9 @@ def collect(rows, recorder, market, items, events):
             point = _point(result, model, at)
             if point:
                 rows[stored_id] = [rid, offer.event_id, offer.player_id, market, offer.line,
-                                   start, fc.projection_mean, point]
+                                   start, fc.projection_mean, point,
+                                   {k: u.get(k) for k in ("team", "opp", "home", "prev_started_utc")},
+                                   [events[offer.event_id].home_team_id, events[offer.event_id].away_team_id]]
         except (KeyError, AttributeError, IndexError, ValueError, OverflowError, TypeError):
             continue
 
@@ -123,15 +126,18 @@ def attach(forecasts, events, now, *, src=None):
     if not isinstance(doc.get("rows"), dict) or len(doc["rows"]) > MAX_ROWS:
         return 0
     at, built, clock = map(parse_utc, (doc["as_of"], doc["built_at"], now))
-    if not at <= built <= clock or (clock - at).total_seconds() > MAX_AGE_S:
+    age = (clock - at).total_seconds()
+    if not at <= built <= clock or age > RECHECK_LIMIT_S:
         return 0
+    refresh = age > MAX_AGE_S
+    pending = {}
     n = 0
     for fid, row in doc["rows"].items():
         f = forecasts.get(fid)
         if not f or f.get("league") != "nba" or f.get("model_version") != "sm-1":
             continue
         try:
-            rid, eid, pid, market, line, start, base, point = row
+            rid, eid, pid, market, line, start, base, point = row[:8]
             event = events[eid][1]
             if (not _valid(point) or f.get("for_revision") or market not in MARKETS
                     or f["scope"] != "full_game" or f["artifact_version"] != BASE
@@ -143,6 +149,15 @@ def attach(forecasts, events, now, *, src=None):
                     or set(f["sides_available"]) != {"over", "under"}
                     or max(parse_utc(f["forecast_at"]), parse_utc(f.get("confirmed_at") or f["forecast_at"])) != at):
                 continue
+            if len(row) == 10:
+                context, teams = row[8:]
+                if [event.home_team_id, event.away_team_id] != teams:
+                    continue
+            elif len(row) != 8 or refresh:
+                continue
+            if refresh:
+                pending[fid] = (f, event, context, point)
+                continue
             # Only the materialized view changes. The historical forecast id,
             # distribution and calibration refer to the native probability model.
             f["rotation"] = dict(point, at=doc["as_of"], control=base)
@@ -150,4 +165,7 @@ def attach(forecasts, events, now, *, src=None):
             n += 1
         except (KeyError, AttributeError, IndexError, ValueError, OverflowError, TypeError):
             continue
+    if pending and os.environ.get("SPORTS_NBA_ROTATION_RECHECK", "1") == "1":
+        from .nba_rotation_recheck import renew
+        n += renew(pending, now, doc["as_of"])
     return n
