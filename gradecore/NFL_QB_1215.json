@@ -1,0 +1,14 @@
+{
+  "series": "nfl-full-role-1",
+  "registered": "2026-12-15T11:06:00Z",
+  "parent": "cec2c266cae174bf7f5f1890b27a013936c75f292201000190ed7a899691b65b",
+  "control": "sm-1:cc56aeb8b88c31d8",
+  "workload": "rvs-2:d42a7e0ea3a6ff9e",
+  "population": "First post-registration pregame standard two-sided full-game pass_yds forecasts. Keep the first by issue per event, player and platform across revisions. Group by exact models, platform and cutoff alignment. Report role scenario separately even when the rvs-2 control abstains.",
+  "assumption": "Estimate the distribution conditional on primary-quarterback workload. The candidate is not a starter confirmation. Do not import the current line or prices into the distribution. No effect on live decisions.",
+  "history": "Use only complete NFL quarterback games observed, known and at least six hours old before the run. Require a verified ESPN identity, opponent and schedule. Use 2022 onward, up to the last five years. At least half of offensive snaps and one pass for the reference group. Separate low-volume quarterbacks at the existing sm-1 domain threshold of 15 attempts over up to six recent appearances.",
+  "model": "One-year exponential half-life. Shrink team and opponent attempts by eight full-role games, player and opponent yards per attempt by 250 attempts. Scale the empirical yardage distribution to the implied mean. Round to whole yards and compute pushes separately. Keep the graded model's mean and conditional probability as controls.",
+  "measurement": "Score immutable rows against verified native settlements only. Keep pushes, reschedules, incomplete timing, historical controls, voids and missing player results separate. Report the first exact offer per player, event and book before filtering outcomes. Compare absolute errors against the line and sm-1. Report conditional Brier and accuracy plus game-clustered differences. Never combine artifacts. No financial returns without settlement-specific entry payouts.",
+  "development": "The December 6 to 13 replay and all previously seen outcomes are development material. It motivated this hypothesis. Do not backdate or use those outcomes as prospective evidence.",
+  "release": false
+}

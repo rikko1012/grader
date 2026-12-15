@@ -360,7 +360,8 @@ def _forecast_content(row):
     """
     ignored = {"issued", "known", "input_cutoff", "forecast_at", "baseline_at",
                "baseline_forecast_id", "first_observation", "rivals", "line_feedback", "line_feedback_error",
-               "count_continuity", "count_continuity_error", "receiving_volume", "receiving_volume_error"}
+               "count_continuity", "count_continuity_error", "receiving_volume", "receiving_volume_error",
+               "qb_workload", "qb_workload_error"}
     return "v2:" + _sha({k:v for k,v in row.items() if k not in ignored})[:32]
 
 
@@ -543,6 +544,12 @@ class Recorder:
                     res = {"ok": False, "reason": f"error:{type(e).__name__}", "components": {}, "flags": []}
                 if self.PREFIX == "rvs2" and market == "rec_yds" and environment() == "production":
                     res = _receiving_candidate(self, urow, ev, res)
+                if self.PREFIX == "rvs2" and market == "pass_yds" and environment() == "production":
+                    try:
+                        from . import qb_workload
+                        res = qb_workload.prepare(self, urow, ev, res)
+                    except Exception as exc:  # noqa: BLE001 - preserve the existing signed control
+                        res = dict(res, _qb_error=type(exc).__name__[:45])
                 self._cache[gk] = res
             todo.append((rid, o, urow, start, self._cache[gk], sm1_rid, fcx))
         self._add("forecast_s", t)
@@ -652,6 +659,18 @@ class Recorder:
                 row = _count_diagnostic(row, self.c)
             if last is None and P == "rvs2" and market == "rec_yds" and "_receiving" in res:
                 row = _receiving_diagnostic(row, res["_receiving"], base, o, self.c)
+            if last is None and P == "rvs2" and market == "pass_yds":
+                try:
+                    if "_qb_error" in res:
+                        row = dict(row, qb_workload_error=res["_qb_error"])
+                    elif "_qb" in res:
+                        from . import qb_workload
+                        info = qb_workload.annotate(row, res["_qb"], base, o)
+                        if info is not None:
+                            json.dumps(info, allow_nan=False)
+                            row = dict(row, qb_workload=info)
+                except Exception as exc:  # noqa: BLE001 - preserve the existing signed control
+                    row = dict(row, qb_workload_error=type(exc).__name__[:45])
             rows.append((rid, row, detail, content))
         if not rows:
             return 0
@@ -669,7 +688,19 @@ class Recorder:
             if row["components_sha"] not in have:
                 new_detail[row["components_sha"]] = dj
         nbytes = sum(len(r[2]) for r in packed) + sum(len(v) for v in new_detail.values())
-        if self._over_cap(len(packed), nbytes):
+        over_cap = self._over_cap(len(packed), nbytes)
+        if over_cap and P == "rvs2" and market == "pass_yds" and any(
+                "qb_workload" in r[1] or "qb_workload_error" in r[1] for r in packed):
+            # Never crowd an existing research control out of its own storage budget.
+            for rid, row, detail, content in rows:
+                row.pop("qb_workload", None)
+                row.pop("qb_workload_error", None)
+            packed = [(rid, row, json.dumps(row, sort_keys=True, separators=(",", ":"), allow_nan=False), dj, key)
+                      for rid, row, _, dj, key in packed]
+            nbytes = sum(len(r[2]) for r in packed) + sum(len(v) for v in new_detail.values())
+            self.c["qb_workload_no_space"] = self.c.get("qb_workload_no_space", 0) + len(packed)
+            over_cap = self._over_cap(len(packed), nbytes)
+        if over_cap:
             self.c["cap_skipped"] += len(packed)
             return 0
         sealed = _now()

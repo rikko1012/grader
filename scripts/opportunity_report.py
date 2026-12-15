@@ -405,6 +405,10 @@ def evaluate(pages, *, now=None):
                 from scripts import nfl_receiving_report
                 summary["receiving_volume"] = nfl_receiving_report.summarize(
                     v, {id(f["row"]): f["sealed"] for f in ordered})
+            if any("qb_workload" in row or "qb_workload_error" in row for row, _ in v):
+                from scripts import qb_workload_report
+                summary["qb_workload"] = qb_workload_report.summarize(
+                    v, {id(f["row"]): f["sealed"] for f in ordered})
         summary.update(outcome_timing=_timing_groups(v), pending_checks=dict(waiting[k]),
                        progress=progress(v, now), verified_matched=paired_errors(v))
         output.append(summary)
