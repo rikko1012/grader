@@ -1496,7 +1496,9 @@
       + '<div class="v3p-c2__sum" aria-label="Last ' + n + ' ' + esc(unitOf(r, n)) + esc(short) + '">' + sum.join('') + '</div>'
       + '<div class="v3p-c2__plot"' + (line != null ? ' style="--ln:' + (line / hi * 100).toFixed(1) + '%"' : '') + '>' + axis + (line != null ? '<span class="v3p-c2__line" aria-hidden="true"><em class="sc-num">' + esc(line) + '</em></span>' : '') + '<div class="v3p-c2__bars' + (n > 12 ? ' is-many' : n > 6 ? ' is-some' : '') + '" data-n="' + n + '">' + bars + '</div></div>'
       + '<p class="v3p-c2__cap">Last ' + n + ' ' + esc(unitOf(r, n)) + esc(short) + ', oldest to newest' + (line != null ? ' · dashed line = ' + esc(line) : '') + '</p>'
-      + detail + (L3 ? '<details class="v3p-c2__tbl"><summary>View as a table</summary><div class="v3p-c2__scroll"><table><thead><tr><th>Date</th><th>Opponent</th><th>' + esc(per || 'Period') + '</th><th class="r">' + esc(stat) + '</th><th class="r">Result</th></tr></thead><tbody>'
+      + detail + (L3 && V.inspectLine ? V.inspectLine({r: r, doc: doc, line: line, side: side, list: list, sel: sel, stat: stat, period: per,
+          grade: !r.extra && doc.grade_inputs && doc.grade_inputs.sport === r.sport && sameBlock(r, doc.grade_inputs) ? doc.grade_inputs : null}) : '')
+      + (L3 ? '<details class="v3p-c2__tbl"><summary>View as a table</summary><div class="v3p-c2__scroll"><table><thead><tr><th>Date</th><th>Opponent</th><th>' + esc(per || 'Period') + '</th><th class="r">' + esc(stat) + '</th><th class="r">Result</th></tr></thead><tbody>'
         + list.map(function (g) { return '<tr><td>' + esc(shortDate(g.date) || '') + '</td><td>' + esc(g.opponent || '—') + '</td><td>' + esc((g.maps || []).map(mapName).join(', ') || '—') + '</td><td class="r sc-num">' + esc(raw(g.value)) + '</td><td class="r">' + esc(line == null ? '—' : g.value === line ? 'Push' : g.value > line ? 'Over' : 'Under') + '</td></tr>'; }).join('') + '</tbody></table></div></details>' : '')
       + '<p class="v3p-c2__foot"><span class="v3p-c2__legend">' + legend + '</span><span>Results use today’s line. The forecast is shown separately.</span></p></section>';
   }
