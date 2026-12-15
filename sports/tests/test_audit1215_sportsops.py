@@ -251,3 +251,38 @@ def test_flag_on_a_partial_prizepicks_answer_withdraws_nothing(db, monkeypatch, 
 def test_flag_on_a_complete_empty_board_still_withdraws(db, monkeypatch, body):
     monkeypatch.setenv("SPORTS_AUDIT1215_PP_COMPLETE", "1")
     assert _pp_cycle(db, monkeypatch, body) == ("removed", 1)
+
+
+# ------------------------------------------------------- #34 nothing runs beside a timed-out ingest league's thread
+def _ingest(monkeypatch, concurrency, first):
+    import types
+    from sports import flags, kalshi_cycle
+    ran = []
+
+    class FakeJobs:
+        def __init__(self, con):
+            pass
+
+        def run(self, key, job, fn):
+            lg = key.split(":")[1]
+            ran.append(lg)
+            return first if lg == "nba" else {"state": "done"}
+    monkeypatch.setattr(worker, "CONCURRENCY", concurrency)
+    monkeypatch.setattr(worker, "Jobs", FakeJobs)
+    monkeypatch.setattr(flags, "require", lambda *a: None)
+    monkeypatch.setattr(kalshi_cycle, "enabled", lambda: False)
+    monkeypatch.setattr(worker, "rss_mb", lambda: 1.0)
+    monkeypatch.setattr(worker.store, "size_mb", lambda *a: 1.0)
+    monkeypatch.setattr(worker, "_print", lambda x: None)
+    a = types.SimpleNamespace(sources="kalshi", leagues=["nba", "nfl"], bucket_min=1)
+    return worker.cmd_ingest(a, None), ran
+
+
+def test_a_timed_out_league_stops_the_rest_of_a_serial_ingest(monkeypatch):
+    res, ran = _ingest(monkeypatch, 1, {"state": "failed", "error": "timeout", "still_running": True})
+    assert ran == ["nba"] and res["nfl"]["state"] == "not_run" and worker._still_running(res)
+
+
+def test_a_serial_ingest_without_a_timeout_runs_every_league_as_before(monkeypatch):
+    res, ran = _ingest(monkeypatch, 1, {"state": "done"})
+    assert ran == ["nba", "nfl"] and res["nba"] == res["nfl"] == {"state": "done"}

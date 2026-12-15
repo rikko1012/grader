@@ -1071,10 +1071,22 @@ def cmd_ingest(a, con):
     started=time.time()
     ordering=kalshi_cycle.leagues(a.leagues) if fair else a.leagues
     with ThreadPoolExecutor(max_workers=max(1, CONCURRENCY)) as ex:
-        futs = {lg: ex.submit(jobs.run, f"ingest:{lg}:{','.join(srcs)}:{bucket(a.bucket_min)}", "ingest",
-                              lambda ctx, lg=lg: ingest_league(con, lg, srcs)) for lg in ordering}
-        for lg, f in futs.items():
-            results[lg] = f.result()
+        if CONCURRENCY <= 1:
+            # audit-1215 #34: one league at a time, and nothing runs beside a timed-out league's thread (still writing
+            # on this connection) - the rest are not_run and main() ends the process, as cmd_settle does
+            ordering = list(ordering)
+            for i, lg in enumerate(ordering):
+                results[lg] = ex.submit(jobs.run, f"ingest:{lg}:{','.join(srcs)}:{bucket(a.bucket_min)}", "ingest",
+                                        lambda ctx, lg=lg: ingest_league(con, lg, srcs)).result()
+                if results[lg].get("still_running"):
+                    for rest in ordering[i + 1:]:
+                        results[rest] = {"state": "not_run", "error": f"{lg} ingest still running after its timeout"}
+                    break
+        else:
+            futs = {lg: ex.submit(jobs.run, f"ingest:{lg}:{','.join(srcs)}:{bucket(a.bucket_min)}", "ingest",
+                                  lambda ctx, lg=lg: ingest_league(con, lg, srcs)) for lg in ordering}
+            for lg, f in futs.items():
+                results[lg] = f.result()
     if fair and not any((results.get(k) or {}).get("state")=="failed" for k in ordering):
         kalshi_cycle.finish(started,sum(len(kalshi.SERIES.get(k,{})) for k in ordering))
     results["rss_mb"] = rss_mb()
