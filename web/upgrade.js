@@ -389,7 +389,7 @@
   function freshCheck() {
     const c = T.check;
     if (!c || T.checkSig !== sig()) return null;
-    const age = (Date.now() - new Date(c.checked_at)) / 1000;
+    const age = (serverNow() - Date.parse(c.checked_at)) / 1000;   /* checked_at is the server's time: judged on its clock (SKEW) */
     return age >= -60 && age < c.ttl_s ? c : null;
   }
   function entries() {

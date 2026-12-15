@@ -44,3 +44,25 @@ def test_2_card_last5_date_only_string_is_the_hltv_day_west_and_east_of_utc():
         assert re.fullmatch(r"\D*\b5\b\D*", got[0]) and "Nov" in got[0], (tz, got)
         assert re.fullmatch(r"\D*\b1\b\D*", got[1]) and "Jan" in got[1], (tz, got)
         assert got[2] == "bad", (tz, got)
+
+
+# ---------------------------------------------------------------------------------------------------- #13 slip check clock
+def test_13_slip_check_age_is_judged_on_the_server_clock_not_the_device_clock():
+    """checked_at is the server's time; a device clock 2 min slow (or 6 min fast) must not reject every check as soon as it lands
+    (Track and Copy stayed blocked). The page already keeps the server clock (SKEW / serverNow from the Date header)."""
+    fn = _slice(_src("upgrade.js"), "  function freshCheck() {", "  function entries() {")
+    js = r"""
+let SKEW = 0; const serverNow = () => Date.now() + SKEW;
+const T = {check: null, checkSig: 's'}; const sig = () => 's';
+""" + fn + r"""
+const out = [];
+for (const skew of [120000, -360000, 0]) {            // server clock minus device clock: device 2 min slow, 6 min fast, right
+  SKEW = skew;
+  T.check = {checked_at: new Date(serverNow() - 5000).toISOString(), ttl_s: 300};   // checked 5 s ago on the server
+  out.push(!!freshCheck());
+  T.check = {checked_at: new Date(serverNow() - 301000).toISOString(), ttl_s: 300}; // past its 300 s on the server
+  out.push(!!freshCheck());
+}
+console.log(JSON.stringify(out));
+"""
+    assert _node(js) == [True, False, True, False, True, False]
