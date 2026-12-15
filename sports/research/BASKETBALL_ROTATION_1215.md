@@ -12,7 +12,11 @@ CBB full-game points, points + rebounds, points + assists and points + rebounds 
 
 For CBB the card and board flag opposing estimates when the selected side is offered. The badge reads "Models differ". It explains the playing-time projection and the side favored by the probability model. The side, price, chance, hold and eligibility do not change. A one-sided offer never gains its missing side.
 
-To keep all eligible CBB offers within the build budget, group history reads by player and original forecast time during a single pass. Check the 40 most recent records first. If any required revision is missing, repeat the original 500-record lookup at that exact time. Reuse calculations only when the event, player, market, clock, prior and complete set of revisions agree. Discard both caches at the end of the build. The order of offers and the original four-second time limit stay in place.
+The first CBB build after the December 15 restart at 21:40 UTC updated 170 of 321 eligible offers in four seconds. The next full pass caught up, but the first pass still matters. Group reads by player and original forecast time. On a pinned active database, request the games named by those receipts first. Match the latest available correction for each game and period, then check the exact revision. Filtering by revision before that ranking would allow a replaced record through. For players with more than 500 stored rows, segmented stores or incomplete references, use the standard reader. If any required revision is missing in the first 40 results, repeat the original 500-record lookup at that exact time.
+
+Reuse calculations only when event, player, market, clock, prior and complete input references agree. Discard both caches at the end of the build. Small slates retain the four-second allowance. Starting with 24 distinct player and time pairs, the worker can borrow up to eight extra seconds from the same college build, reserving seven seconds for matchup research before borrowing. No change to the scheduler, service limits or any other sport. Track rotation_history_reads, rotation_games_read, rotation_ms and rotation_limited. A slow or missing input leaves the original total and the offer in place.
+
+For opposing CBB projections, use one decimal when it preserves the side, two when needed and “just above” or “just below” for differences smaller than the second decimal can show. The calculation and stored total use their original precision.
 
 ## Evidence and limitations
 

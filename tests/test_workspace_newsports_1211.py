@@ -843,3 +843,19 @@ def test_cbb_split_label_never_changes_the_model_or_offered_side(side, line, ave
     held.pop("rotation_split", None)
     wn._college_split(dict(row, scout=held))
     assert "rotation_split" not in held and held["hold"]["short"] == "Withheld"
+
+
+@pytest.mark.parametrize("total,side,shown", [
+    (5.536446, "under", "5.54 points"),
+    (5.470512, "over", "5.47 points"),
+    (5.500003, "under", "just above 5.5 points"),
+    (5.499999, "over", "just below 5.5 points"),
+])
+def test_college_close_line_explains_direction_without_false_precision(total, side, shown):
+    sc = dict(side=side, projection=total, rotation={"minutes": 20.0}, p_side=.51,
+              hold={"short": "Model estimate"}, validation={"kind": "model_estimate"})
+    wn._college_split(dict(scout=sc, offer=dict(line=5.5, under=dict(offered=True), over=dict(offered=True)),
+                           market=dict(stat="points")))
+    assert shown in sc["hold"]["reason"]
+    assert str(total) not in sc["hold"]["reason"]
+    assert sc["projection"] == total and sc["rotation_split"] and sc["p_side"] == .51

@@ -141,13 +141,15 @@ def history_batch(*, reuse_nhl=False, reuse_cfb=False, reuse_vlr=False):
             if reuse in (None, "nhl") and len(group) >= 24 and path not in cached and len(cached) < 2:
                 cached[path] = (as_of, nhl_window.prime(snapshot(path), group, _instant(as_of), deadline, windows.get(path)))
 
-        def read(path, sport, player, limit=200, *, as_of=None):
+        def read(path, sport, player, limit=200, *, as_of=None, _cbb_events=None):
             path = Path(path)
             if sport == "nhl" and limit == 40 and path in cached:
                 stamp, by_player = cached[path]
                 if as_of == stamp and player in by_player:
                     return _unpack(by_player[player])
             con = snapshot(path)
+            if sport == "cbb" and _cbb_events and as_of and con is not None and con.in_transaction:
+                return history(path, sport, player, limit, as_of=as_of, _snapshot=con, _cbb_events=_cbb_events)
             if con is not None and not con.in_transaction and reuse:
                 # An interrupted read may have ended the snapshot. Go back
                 # through the archive-aware reader for every cold miss.
@@ -177,7 +179,7 @@ def _instant(as_of):
     return cutoff.astimezone(timezone.utc).isoformat()
 
 
-def history(path, sport, player, limit=200, *, as_of=None, _snapshot=None):
+def history(path, sport, player, limit=200, *, as_of=None, _snapshot=None, _cbb_events=None):
     """Latest correction per event/period, bounded; read-only requests do not create a DB."""
     if sport not in NEW_SPORTS or not player.startswith(sport+':'):
         raise ValueError('wrong sport/player')
@@ -200,6 +202,16 @@ def history(path, sport, player, limit=200, *, as_of=None, _snapshot=None):
             restriction += (' AND NOT EXISTS (SELECT 1 FROM import_availability i '
                             'WHERE i.revision=observations.revision AND i.imported_at>?)')
             params = (sport, player, cutoff, cutoff, cutoff, limit)
+        # The college receipt already names its games. Only narrow the active
+        # database when *every* row fits the ordinary 500-row fallback. An
+        # event restriction keeps all corrections in the same window partition.
+        # Never filter by revision before eligibility and ranking.
+        if (sport == "cbb" and cutoff and _snapshot is not None and con.in_transaction
+                and _cbb_events and len(_cbb_events) <= 40
+                and not con.execute("SELECT 1 FROM observations WHERE sport=? AND player=? LIMIT 1 OFFSET 500",
+                                    (sport, player)).fetchone()):
+            restriction += " AND event IN (" + ",".join("?" for _ in _cbb_events) + ")"
+            params = (*params[:-1], *_cbb_events, limit)
         rows=con.execute('SELECT payload,imported_at,revision FROM (SELECT payload,start,revision,'+availability+''' AS imported_at,ROW_NUMBER() OVER
             (PARTITION BY event,scope ORDER BY observed DESC,rowid DESC) AS rn
             FROM observations WHERE sport=? AND player=?''' + restriction +

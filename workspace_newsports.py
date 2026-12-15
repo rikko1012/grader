@@ -403,8 +403,12 @@ def _college_split(rec):
         return
     if (total - line) * (1 if side == "over" else -1) >= 0:
         return
-    # A rounded average that prints exactly at the line needs more precision here.
-    value = f"{total:.1f}" if float(f"{total:.1f}") != line else str(total)
+    # Never turn a near miss into a tie or suggest six decimals of accuracy.
+    value = f"{total:.1f}"
+    if (float(value) - line) * (total - line) <= 0:
+        value = f"{total:.2f}"
+        if (float(value) - line) * (total - line) <= 0:
+            value = f"just {'above' if total > line else 'below'} {line:g}"
     unit = {"points": "points", "pr": "points + rebounds", "pa": "points + assists",
             "pra": "points + rebounds + assists"}.get((rec.get("market") or {}).get("stat"), "total")
     reason = (f"Playing time suggests {value} {unit}. The probability model favors "

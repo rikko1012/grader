@@ -15,6 +15,7 @@ STATS = ("points", "pr", "pa", "pra")
 MODEL = "workload-1@ef187d29fe1a87f618c0"
 CONTROL = "e0ca1d26d4b51d2a3457fb06603e9016087d891eb5fe7c13cd9520e856c7de63"
 MAX_SECONDS = 4.0
+COLD_MAX_SECONDS = 12.0  # only from unused CBB time, after all offers have a place
 
 
 def prepare(pending, row, receipt, now):
@@ -31,17 +32,19 @@ def prepare(pending, row, receipt, now):
                 or row["policy"].get("letters")):
             return
         prior = receipt["prior"][0]["shrunk_rate"]
-        keys = tuple(g["revision"] for g in receipt["inputs"] if "rate" in g["used_for"])
+        inputs = [g for g in receipt["inputs"] if "rate" in g["used_for"]]
+        keys = tuple(g["revision"] for g in inputs)
         if (type(prior) not in (int, float) or not math.isfinite(prior) or prior < 0
                 or not 3 <= len(keys) == len(set(keys)) <= 20 or not all(keys)):
             return
-        pending[f["id"]] = (i["event_id"], i["player_id"], o["stat"], f["forecast_at"], prior, keys)
+        events = tuple(g.get("event_id") if isinstance(g.get("event_id"), str) else None for g in inputs)
+        pending[f["id"]] = (i["event_id"], i["player_id"], o["stat"], f["forecast_at"], prior, keys, events)
     except (KeyError, TypeError, IndexError, AttributeError, ValueError, OverflowError):
         return
 
 
 def _predict(data, read, worker):
-    event, player, stat, at, prior, keys = data
+    event, player, stat, at, prior, keys = data[:6]
     history = read(player, at)
     if not all(key in history for key in keys):
         return
@@ -67,7 +70,7 @@ def attach(path, doc, pending, room, seconds):
     if (not pending or room < 256 or seconds <= 0 or not path.is_file()
             or doc.get("sport") != "cbb" or workload.VERSION != MODEL):
         return
-    end = time.monotonic() + min(seconds, MAX_SECONDS)
+    start = time.monotonic()
     counts = doc["counts"]
     added = failed = 0
     # Group work, never the board. A player often has two books and four
@@ -78,10 +81,27 @@ def attach(path, doc, pending, room, seconds):
         data = pending.get((row.get("forecast") or {}).get("id"))
         if data:
             by_clock.setdefault((data[1], data[3]), []).append((row, data))
+    # No extra time for small slates. Preserve at least seven seconds for
+    # CBB matchup history whenever using the larger cold-read allowance.
+    allowance = MAX_SECONDS
+    if len(by_clock) >= 24:
+        allowance = max(allowance, min(COLD_MAX_SECONDS, seconds - 7.0))
+    end = start + min(seconds, allowance)
+    games = {}
+    for key, group in by_clock.items():
+        ids = {eid for _, data in group for eid in (data[6] if len(data) > 6 else (None,))}
+        if 0 < len(ids) <= 40 and all(isinstance(e, str) and e for e in ids):
+            games[key] = tuple(sorted(ids))
     with store.history_batch() as lookup:
         @lru_cache(maxsize=2)
         def window(player, at, limit):
-            return {g["_revision"]: g for g in lookup(path, "cbb", player, limit, as_of=at)}
+            opts = {}
+            if limit == 40 and (player, at) in games:
+                opts["_cbb_events"] = games[player, at]
+            rows = lookup(path, "cbb", player, limit, as_of=at, **opts)
+            counts["rotation_history_reads"] = counts.get("rotation_history_reads", 0) + 1
+            counts["rotation_games_read"] = counts.get("rotation_games_read", 0) + len(rows)
+            return {g["_revision"]: g for g in rows}
 
         @lru_cache(maxsize=16)
         def predict(data):
@@ -116,5 +136,6 @@ def attach(path, doc, pending, room, seconds):
             predict.cache_clear()
     counts["rotation"] = added
     counts["rotation_eligible"] = len(pending)
+    counts["rotation_ms"] = round(1000 * (time.monotonic() - start))
     if failed:
         counts["rotation_errors"] = failed

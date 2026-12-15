@@ -111,6 +111,95 @@ def test_cbb_missing_roles_leaves_estimate(tmp_path):
     assert all("rotation" not in r for r in doc["rows"])
 
 
+def test_college_rotation_limits_cold_history_to_the_receipt(tmp_path, monkeypatch):
+    receipts = college_world(tmp_path)
+    player = receipts[0]["player_id"]
+    # Additional old games stay in the database and must not be decoded.
+    store.append(tmp_path / "cbb" / "history.db", [
+        college_fx.game("p1", j, pts=34, sport="cbb", start=board.NOW - timedelta(days=2*j+1))
+        for j in range(20, 75)])
+    original = store.history
+    queries = []
+
+    def observe(path, sport, pid, *args, **kwargs):
+        result = original(path, sport, pid, *args, **kwargs)
+        if pid == player and kwargs.get("_cbb_events"):
+            queries.append((len(result), set(kwargs["_cbb_events"])))
+        return result
+
+    monkeypatch.setattr(store, "history", observe)
+    doc = member.build(tmp_path, "cbb", env=board.on("cbb"))
+    assert doc["counts"]["rotation"] == 4
+    assert queries == [(12, {g["event_id"] for g in receipts[0]["inputs"]})]
+    assert doc["counts"]["rotation_games_read"] == 12
+    assert doc["counts"]["rotation_history_reads"] == 1
+
+
+def test_college_inputs_rank_imports_and_corrections_before_selecting(tmp_path):
+    from contextlib import closing
+    path = tmp_path / "cbb" / "history.db"
+    now = board.NOW
+    early = college_fx.game("p1", 0, pts=5, sport="cbb", start=now-timedelta(days=4))
+    early.update(observed_at=board.iso(now-timedelta(days=2)), known_at=board.iso(now-timedelta(days=2)))
+    new = dict(early, stats=dict(early["stats"], pts=24), observed_at=board.iso(now-timedelta(days=1)),
+               known_at=board.iso(now-timedelta(days=1)))
+    other = dict(early, event_id="cbb:other")
+    store.append(path, [early, new, other])
+    with closing(store.open_store(path)) as con, con:
+        con.execute("CREATE TABLE import_availability(revision TEXT PRIMARY KEY, imported_at TEXT NOT NULL)")
+        con.execute("INSERT INTO import_availability SELECT revision,? FROM observations WHERE event=? "
+                    "ORDER BY observed DESC LIMIT 1", ((now+timedelta(hours=1)).isoformat(), early["event_id"]))
+    with store.history_batch() as lookup:
+        for delta, expected in [(0,5), (2,24)]:
+            at = board.iso(now+timedelta(hours=delta))
+            args = (path, "cbb", early["player_id"], 40)
+            inputs = lookup(*args, as_of=at, _cbb_events=(early["event_id"],))
+            assert [r for r in lookup(*args, as_of=at) if r["event_id"] == early["event_id"]] == inputs
+            assert len(inputs) == 1 and inputs[0]["stats"]["pts"] == expected
+
+
+def test_cbb_event_filter_never_promotes_a_game_past_the_original_cap(tmp_path):
+    path = tmp_path / "cbb" / "history.db"
+    games = [college_fx.game("p1", j, pts=5, sport="cbb", start=board.NOW-timedelta(days=j+1))
+             for j in range(501)]
+    store.append(path, games)
+    pid, oldest = games[0]["player_id"], games[-1]["event_id"]
+    with store.history_batch() as lookup:
+        at = board.iso(board.NOW+timedelta(days=1))
+        args = (path, "cbb", pid, 40)
+        filtered = lookup(*args, as_of=at, _cbb_events=(oldest,))
+        assert filtered == lookup(*args, as_of=at)
+        assert len(filtered) == 40 and all(g["event_id"] != oldest for g in filtered)
+
+
+@pytest.mark.parametrize("remaining,expected", [(35, 32), (4, 16), (12, 20)])
+def test_cbb_slow_read_uses_only_spare_time_and_leaves_every_line(tmp_path, monkeypatch, remaining, expected):
+    from contextlib import contextmanager
+    path = tmp_path / "history.db"
+    path.touch()
+    ticks = [0.]
+    monkeypatch.setattr(college, "time", SimpleNamespace(monotonic=lambda: ticks[0]))
+
+    @contextmanager
+    def batch():
+        def read(*args, **kwargs):
+            ticks[0] += 0.25
+            return [{"_revision": r} for r in ("a", "b", "c")]
+        yield read
+
+    monkeypatch.setattr(store, "history_batch", batch)
+    monkeypatch.setattr(workload, "candidate", lambda *_: {"candidate": 16, "evidence": {
+        "minutes": 32, "appearances": 3, "recent_start_share": .6, "five_foul_games": 0}})
+    jobs = {str(i): ("ev", "cbb:" + str(i), "points", "t", .4, ("a","b","c"), ("1","2","3"))
+            for i in range(32)}
+    rows = [{"forecast": {"id": fid}} for fid in jobs]
+    doc = {"sport": "cbb", "rows": rows, "counts": {}}
+    college.attach(path, doc, jobs, 1_000_000, remaining)
+    assert doc["counts"]["rotation"] == expected
+    assert len(doc["rows"]) == 32 and ticks[0] <= remaining
+    assert bool(doc["counts"].get("rotation_limited")) == (expected < 32)
+
+
 def test_cbb_batched_history_does_not_mix_clocks_or_reorder_offers(tmp_path, monkeypatch):
     from contextlib import contextmanager
 
