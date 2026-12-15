@@ -70,6 +70,8 @@ class Client:
         import requests
         time.sleep(max(0,1.0-(time.monotonic()-self.last)))
         self.last=time.monotonic()
+        requested=time.time()
+        self.index_date=None
         with requests.get(url,timeout=(5,20),stream=True,headers={'User-Agent':'PropGrader research collector/1.0'}) as r:
             r.raise_for_status()  # 403/429 stop; never rotate IPs or retry blocked requests
             parts=[];size=0;limit=response_limit(url)
@@ -78,6 +80,9 @@ class Client:
                 if size>limit:
                     raise ValueError('source response exceeds bounded size limit')
                 parts.append(part)
+            if getattr(self,"observe_index",False):
+                headers=getattr(r,"headers",None) or {}
+                self.index_date=(headers.get("Date"),headers.get("Age"),requested)
         return b''.join(parts).decode('utf-8')
 
 
@@ -89,6 +94,18 @@ def mlb_completed(event):
             and not detail.startswith(("cancelled", "canceled", "postponed", "suspended")))
 
 
+def _index_proof(client, sport, day, raw):
+    root=getattr(client,"observe_index",None)
+    if not root:
+        return
+    try:
+        from . import index_clocks
+        client.index_proof=index_clocks.capture(root,sport,day,raw,getattr(client,"index_date",None))
+    except Exception as exc:
+        # A diagnostic can never consume a target, reset a cursor or stop the live collector.
+        client.index_proof={"error":type(exc).__name__}
+
+
 def targets(sport, day, client, page=1):
     """Yield completed detail targets. IDs come from returned indexes, never names."""
     if sport in ESPN:
@@ -96,15 +113,18 @@ def targets(sport, day, client, page=1):
         groups='&groups=80' if sport=='cfb' else '&groups=50' if sport=='cbb' else ''
         d=json.loads(client.get(f'{base}/scoreboard?dates={day:%Y%m%d}&limit=500{groups}'))
         if not isinstance(d.get('events'),list):raise ValueError('ESPN event index missing')
+        _index_proof(client,sport,day,d)
         return [(f'{base}/summary?event={e["id"]}',e) for e in d.get('events',[]) if e.get('status',{}).get('type',{}).get('completed')]
     if sport=='mlb':
         d=json.loads(client.get(f'https://statsapi.mlb.com/api/v1/schedule?sportId=1&date={day}'))
         if not isinstance(d.get('dates'),list):raise ValueError('MLB date index missing')
+        _index_proof(client,sport,day,d)
         return [(f'https://statsapi.mlb.com/api/v1/game/{e["gamePk"]}/boxscore',e) for x in d.get('dates',[]) for e in x.get('games',[])
                 if mlb_completed(e)]
     if sport=='nhl':
         d=json.loads(client.get(f'https://api-web.nhle.com/v1/score/{day}'))
         if not isinstance(d.get('games'),list):raise ValueError('NHL game index missing')
+        _index_proof(client,sport,day,d)
         return [(f'https://api-web.nhle.com/v1/gamecenter/{e["id"]}/boxscore',e) for e in d.get('games',[]) if e.get('gameState') in ('FINAL','OFF')]
     if sport=='valorant':
         from bs4 import BeautifulSoup
@@ -134,7 +154,10 @@ def targets(sport, day, client, page=1):
 def collect(sport, day, root, max_details=8, client=None, *, target_list=None, cursor_name=None, tournament=None):
     if sport not in NEW_SPORTS or not 1<=max_details<=8:
         raise ValueError('unsupported sport or request budget')
-    client=client or Client(max_details+1+(sport=='nhl'))
+    if client is None:
+        client=Client(max_details+1+(sport=='nhl'))
+        if target_list is None and sport in (*ESPN, 'nhl','mlb') and not os.environ.get("GITHUB_ACTIONS"):
+            client.observe_index=Path(root)
     path=Path(root)/sport/'history.db'
     try:
         todo=targets(sport,day,client) if target_list is None else target_list
@@ -143,6 +166,8 @@ def collect(sport, day, root, max_details=8, client=None, *, target_list=None, c
             exc.failed_target = "index"
         raise
     report={'sport':sport,'date':str(day),'found':len(todo),'fetched':0,'new_rows':0,'errors':[]}
+    if getattr(client,"index_proof",None):
+        report['index_proof']=client.index_proof
     if sport == "cbb" and target_list is None:
         report["index_read"] = True
     # Rotate within a day's slate so bounded runs do not starve later games.
