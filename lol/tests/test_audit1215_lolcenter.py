@@ -78,3 +78,32 @@ def test_7_a_settled_unit_whose_series_later_drops_out_is_left_alone(con):
                 "VALUES ('prizepicks|mk1|6.5', 1, 'x', 'prizepicks', 'graded', 'f')")
     con.commit()
     assert forecast.settle_all(con) == {}
+
+
+# ---------------------------------------------------------------- #26: duplicate game numbers are never settled on
+def _restart_copy_of_game_1(kills1=(0, 0, 1, 0, 0)):
+    """An aborted game 1 with its own scoreboard (no remake flag): a second non-remake game numbered 1."""
+    sg, sp = game_rows("M1", 1, "Alpha Esports", "Beta Gaming", "2026-10-10 08:20:00", kills1=kills1)
+    sg = dict(sg, GameId="M1_1r")
+    sp = [dict(r, GameId="M1_1r", UniqueLine=r["UniqueLine"].replace("M1_1", "M1_1r")) for r in sp]
+    return sg, sp
+
+
+def test_26_series_with_duplicate_game_numbers_stays_pending(con):
+    load_world(con, extra_games=[_restart_copy_of_game_1()])
+    build.build(con)
+    s = con.execute("SELECT sid, flags FROM c_series").fetchone()
+    assert "game_order_invalid" in s["flags"]
+    pid = store.find_entity(con, "player", "leaguepedia:page", "AlphMid")
+    for platform in ("underdog", "prizepicks"):
+        r = settle.settle(con, platform, "kills", "maps_1_2", pid, s["sid"], 5.5)
+        assert r["status"] == "pending" and "game order" in r["reasons"][0]
+
+
+def test_26_clean_series_settles_as_before(con):
+    load_world(con)
+    build.build(con)
+    s = con.execute("SELECT sid, flags FROM c_series").fetchone()
+    pid = store.find_entity(con, "player", "leaguepedia:page", "AlphMid")
+    r = settle.settle(con, "underdog", "kills", "maps_1_2", pid, s["sid"], 5.5)
+    assert r["status"] == "graded" and r["actual"] == 7
