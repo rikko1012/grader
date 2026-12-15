@@ -98,5 +98,5 @@ def test_ud_and_dota_pp_read_the_http_date_retry_after_bounded(mod):
     assert m._retry_after(_http_error("soon")) == 0.0 and m._retry_after(_http_error(None)) == 0.0
     assert m._retry_after(_http_error("Thu, 01 Jan 1970 00:05:00 GMT")) == 0.0             # a past date: no wait
     assert m._retry_after(_http_error("Thu, 01 Jan 1960 00:00:00 -0000")) == 0.0           # naive pre-epoch date: never raises
-    assert bp._retry_after("Thu, 01 Jan 1960 00:00:00 -0000") is None
+    assert bp._retry_after("Thu, 01 Jan 1960 00:00:00 -0000") in (None, 0.0)              # None on Windows, 0.0 on Linux
 

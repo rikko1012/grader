@@ -49,12 +49,26 @@ def test_lol_market_retry_after_http_date_and_cap():
     later = email.utils.formatdate(time.time() + 240, usegmt=True)
     assert markets._retry_after_s(later) == pytest.approx(240, abs=5)
     assert markets._retry_after_s("soon") is None and markets._retry_after_s(None) is None
-    assert markets._retry_after_s("Thu, 01 Jan 1960 00:00:00 -0000") is None
-    assert net._retry_after_s("Thu, 01 Jan 1960 00:00:00 -0000") is None
+    # naive pre-epoch date never raises: None on Windows (OSError), 0.0 on Linux (a past date) - both mean no wait
+    assert markets._retry_after_s("Thu, 01 Jan 1960 00:00:00 -0000") in (None, 0.0)
+    assert net._retry_after_s("Thu, 01 Jan 1960 00:00:00 -0000") in (None, 0.0)
     worker.MKT_BACKOFF.clear()
     try:
         worker.market_result("underdog", False, 0.0, retry_after=10 ** 6)
-        assert worker.MKT_BACKOFF["underdog"]["next"] == worker.MKT_BACKOFF_MAX      # bounded like the failure backoff
+        assert worker.MKT_BACKOFF["underdog"]["next"] == worker.MKT_RETRY_AFTER_MAX == 21600   # only a garbage value is cut
+    finally:
+        worker.MKT_BACKOFF.clear()
+
+
+def test_lol_market_retry_after_over_ten_minutes_is_waited_in_full():
+    worker.MKT_BACKOFF.clear()
+    try:
+        worker.market_result("prizepicks", False, 1000.0, retry_after=1800)
+        assert worker.MKT_BACKOFF["prizepicks"]["next"] == pytest.approx(1000.0 + 1800)   # not shortened to MKT_BACKOFF_MAX
+        assert not worker.market_due("prizepicks", 1000.0 + 1799) and worker.market_due("prizepicks", 1000.0 + 1800)
+        for _ in range(8):                                                     # failure backoff alone stays capped at 600
+            worker.market_result("underdog", False, 0.0)
+        assert worker.MKT_BACKOFF["underdog"]["next"] == worker.MKT_BACKOFF_MAX == 600
     finally:
         worker.MKT_BACKOFF.clear()
 

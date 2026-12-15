@@ -289,6 +289,7 @@ def moneylines_loop():
 # a successful poll resets it. The other platform is unaffected. A failed poll still writes its market_polls row as before.
 MKT_BACKOFF = {}
 MKT_BACKOFF_MAX = 600
+MKT_RETRY_AFTER_MAX = 6 * 3600   # audit-1215 #66: a server Retry-After is waited in full up to 6 h (only a garbage value is cut)
 
 
 def market_due(platform, now):
@@ -304,7 +305,7 @@ def market_result(platform, ok, now, retry_after=None):
     b["fails"] += 1
     wait = 0.0 if b["fails"] <= 1 else min(MKT_BACKOFF_MAX, markets.EVERY_S * 2 ** (b["fails"] - 2))
     if retry_after:                                # audit-1215 #66: a provider Retry-After is honoured from the first failure
-        wait = max(wait, min(float(retry_after), MKT_BACKOFF_MAX))
+        wait = max(wait, min(float(retry_after), MKT_RETRY_AFTER_MAX))
     b["next"] = now + wait
 
 
