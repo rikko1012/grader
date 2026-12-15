@@ -666,7 +666,11 @@ def pass_ok_at_by_platform(st, prev):
     """audit-1215 #19: per platform, the time of the last successful pass that actually listed that platform (its latest read was
     fresh: read_at set). A platform this pass did not see, and every platform on a failed / refused pass, keeps its earlier time."""
     prev = prev if isinstance(prev, dict) else {}
-    out = dict(prev.get('ok_at_by_platform') or {}) if isinstance(prev.get('ok_at_by_platform'), dict) else {}
+    if isinstance(prev.get('ok_at_by_platform'), dict):
+        out = dict(prev['ok_at_by_platform'])
+    else:                       # a status from before this clock: its success time was the clock of both platforms
+        was = pass_ok_at({'failed': 'seed'}, prev)
+        out = {p: was for p in ('prizepicks', 'underdog')} if was else {}
     if not st.get('failed') and not st.get('refused'):
         for platform, seen in (st.get('listed') or {}).items():
             if isinstance(seen, dict) and seen.get('read_at'):

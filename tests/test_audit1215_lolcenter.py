@@ -52,6 +52,11 @@ def test_19_a_pass_that_saw_no_underdog_listing_does_not_stamp_underdog():
     assert w.pass_ok_at_by_platform(dict(st, refused='pass_running'), prev) == prev['ok_at_by_platform']
     assert w.pass_ok_at_by_platform({'finished_at': '2026-12-14T11:00:00Z'}, prev) == prev['ok_at_by_platform']
     assert w.pass_ok_at_by_platform(st, None) == {'prizepicks': '2026-12-14T11:00:00Z'}
+    # the first pass after the worker update: the old status's success time seeds both platforms (never an empty clock)
+    old = {'finished_at': '2026-12-14T10:55:00Z', 'ok_at': '2026-12-14T10:55:00Z'}
+    assert w.pass_ok_at_by_platform(dict(st, failed='X'), old) == {'prizepicks': '2026-12-14T10:55:00Z',
+                                                                   'underdog': '2026-12-14T10:55:00Z'}
+    assert w.pass_ok_at_by_platform(st, old) == {'prizepicks': '2026-12-14T11:00:00Z', 'underdog': '2026-12-14T10:55:00Z'}
 
 
 def test_19_underdog_estimate_unseen_by_the_worker_is_withheld_with_the_flag_on(monkeypatch):
