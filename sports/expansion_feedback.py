@@ -14,6 +14,8 @@ def _opportunities(root, sport, doc, stats):
     jobs = [("opportunity", exp.observe, {}), ("one_side", exp.observe, dict(budget=.55, single=True))]
     if sport == "tennis":
         jobs.append(("all_courts", exp.observe_all_courts, {}))
+        from . import tennis_matchup
+        jobs.append(("tennis_matchup", tennis_matchup.observe, {}))
     elif sport == "soccer":
         from . import soccer_period_results, soccer_combined
         jobs.append(("private_halves", soccer_period_results.recover, {}))
