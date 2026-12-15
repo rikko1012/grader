@@ -66,3 +66,21 @@ def test_his_kills_line_and_other_players_hs_lines_are_unchanged():
         r = _check(x, "over")
         assert r["ok"] is True and r["problems"] == []
         assert r["current"]["scout_side"] == "under" and r["current"]["p_side"] == 0.692
+
+
+# ------------------------------------------------------------------------------------------------ #8 Underdog Flex 4 on the EV board
+def test_underdog_flex_4_is_not_priced_where_the_slip_rules_refuse_it():
+    """#8: workspace_rules leaves Underdog 4-pick Flex out (two published payouts) and refuses to price it on a slip; the EV
+    board's entry list (and Auto-build's ready EV slips, which read it) drop it too. Every other entry is unchanged."""
+    import workspace_ev as we
+    import workspace_rules as R
+    from gradecore import payouts
+    we._TABLES.clear()
+    got = [(e["app"], e["entry"], e["n"], e["break_even"]) for e in we.entries()]
+    full = [(e["book"], e["entry"], e["n"], e["break_even"]) for e in payouts.entry_types()
+            if e["book"] in we.APPS and e["break_even"] is not None and payouts.in_app(e["book"], e["entry"], e["n"])]
+    assert ("underdog", "flex", 4) in {t[:3] for t in full}
+    assert R.payout_multiple("flex", 4) is None and R.payout_multiple("flex", 5) is not None
+    assert got == [t for t in full if t[:3] != ("underdog", "flex", 4)]
+    assert we.default_entry("underdog") == ("standard", 2) and we.default_entry("prizepicks") == ("flex", 6)
+    assert we.params({"app": "underdog", "entry": "flex", "n": "4"}, [])[:3] != ("underdog", "flex", 4)
