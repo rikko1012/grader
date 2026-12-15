@@ -1,4 +1,4 @@
-"""Short-lived read-through for repeated NHL and college football cards on a busy, unchanged history file.
+"""Short-lived read-through for NHL, college football and delayed VLR history on an unchanged file.
 
 Keep only source rows. Re-run correction ranking, import-time, pre-game, player,
 opponent and market checks on every pass. Unrelated to the forecast, payout,
@@ -49,7 +49,8 @@ def _encode(x):
 
 
 def start(path, *, sport="nhl"):
-    if (sport not in ("nhl", "cfb") or path.name != "history.db"
+    if (sport not in ("nhl", "cfb", "valorant") or path.name != "history.db"
+            or (sport == "valorant" and path.parent.name != sport)
             or os.environ.get("SPORTS_" + sport.upper() + "_WINDOW_REUSE", "1") != "1"
             or path.parent.name != sport and not (path.parent.name=="splits" and path.parent.parent.name==sport)):
         return None
@@ -78,8 +79,9 @@ class Window:
         self.stamp = stamp
         self.con = con
         self.sport = path.parent.parent.name if path.parent.name == "splits" else path.parent.name
-        if self.sport not in ("nhl","cfb"):
+        if self.sport not in ("nhl","cfb","valorant"):
             raise ValueError("unsupported history directory")
+        self.sample = 120 if self.sport == "valorant" else 40
         self.limit = CFB_PLAYERS if self.sport=="cfb" else MAX_PLAYERS
         self.path = path.with_name("." + self.sport + "-card-sources-v1.bin")
         self.players = {}
@@ -131,7 +133,7 @@ class Window:
                         or not all(isinstance(row[i], str) for i in (0, 1, 2, 3, 5, 6))
                         or (row[7] is not None and not isinstance(row[7], str)) for row in values)):
                 raise ValueError("bad source window")
-            return nhl_window.select(values, cutoff)
+            return nhl_window.select(values, cutoff, limit=self.sample)
         except (ValueError, zlib.error, TypeError, KeyError, RecursionError, IndexError):
             self.players.pop(player, None)
             return None
@@ -157,7 +159,7 @@ class Window:
                     return None
                 values.append(row)
             self.cache(player, values)
-            return nhl_window.select(values, cutoff)
+            return nhl_window.select(values, cutoff, limit=self.sample)
         except (ValueError, TypeError, sqlite3.Error):
             return None
 

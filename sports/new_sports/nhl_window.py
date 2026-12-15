@@ -1,6 +1,7 @@
-"""Read a slate's last 40 player games per store in rowid order.
+"""Read an NHL slate's last 40 games per player in rowid order.
 
-Only for the NHL card's optional history on an existing, unsegmented WAL snapshot.
+The per-player selector also serves college football and VLR research.
+Only for optional history on an existing, unsegmented WAL snapshot.
 Never used for forecast, identity or settlement. A miss means use store.history.
 """
 
@@ -86,7 +87,7 @@ def _read(con, players, cutoff, deadline, window=None):
     return out
 
 
-def select(values, cutoff):
+def select(values, cutoff, *, limit=40):
     # Match history() exactly. Exclude unavailable revisions BEFORE
     # selecting the newest correction and use rowid as its tie breaker.
     last = {}
@@ -97,5 +98,5 @@ def select(values, cutoff):
         if prev is None or (stamp, rid) > prev[:2]:
             last[event, scope] = stamp, rid, start, raw, known, rev
     # SQL window partition order breaks ties between equal starts.
-    ranked = sorted(sorted(last), key=lambda key: last[key][2], reverse=True)[:40]
+    ranked = sorted(sorted(last), key=lambda key: last[key][2], reverse=True)[:limit]
     return [last[key][3:] for key in ranked]

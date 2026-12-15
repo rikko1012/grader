@@ -130,10 +130,14 @@ def attach(directory, doc, queue, now, max_rows, max_bytes, seconds):
         return
     room = max_bytes - len(member._canon(doc).encode()) - 256
     rows, locks = [], {}
-    with store.history_batch() as read:
+    checked = proved = 0
+    # Keep only complete raw player windows on an unchanged history file.
+    # Repeat all receipt, VLR, clock and series checks on every build.
+    with store.history_batch(reuse_vlr=True) as read:
         for rid, offer, old in queue[:LIMIT]:
             if time.monotonic() >= end or room < 256 or len(doc["rows"]) + len(rows) >= max_rows:
                 break
+            checked += 1
             try:
                 proof = member_research._vlr_research(offer, events, players, as_of)
                 if not proof or proof != old:
@@ -146,6 +150,7 @@ def attach(directory, doc, queue, now, max_rows, max_bytes, seconds):
                 ):
                     continue
                 stamp = proof["source_start"]
+                proved += 1
                 locks[offer["event_id"]] = stamp
                 history = read(directory / "history.db", "valorant", proof["player_id"], 120, as_of=as_of)
                 log = _log(offer, proof, history, as_of)
@@ -160,7 +165,14 @@ def attach(directory, doc, queue, now, max_rows, max_bytes, seconds):
                     room -= size
             except (KeyError, ValueError, AttributeError, TypeError, OverflowError, IndexError):
                 continue
+    progress = {
+        "reschedule_candidates": min(len(queue), LIMIT),
+        "reschedule_checked": checked,
+        "reschedule_proved": proved,
+    }
     if not rows:
+        if room >= 0:
+            doc["counts"].update(progress)
         return
     # An earlier verified clock binds every sibling line, even one without
     # enough history. Never extend a shorter expiry or an existing lock.
@@ -176,6 +188,7 @@ def attach(directory, doc, queue, now, max_rows, max_bytes, seconds):
     combined.sort(key=lambda r: (r["offer"]["start"], r["offer"]["platform"], str(r["offer"]["offer_id"])))
     counts = {
         **doc["counts"],
+        **progress,
         "rows": len(combined),
         "reschedule_logs": len(rows),
         "reschedule_points": sum("point" in r["research_log"] for r in rows),
