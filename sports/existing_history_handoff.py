@@ -866,6 +866,14 @@ def apply(packet, packet_id, games_path=None, expansion_root=None, now=None):
     return apply_canonical(packet, packet_id, expansion_root, now)
 
 
+def _queue_key(p):
+    """Oldest first; a file removed after the glob sorts last (audit-1215 #74 follow-up) and is skipped at its read."""
+    try:
+        return (0, p.stat().st_mtime_ns, p.name)
+    except FileNotFoundError:
+        return (1, 0, p.name)
+
+
 def drain(family, directory=None, seconds=20, games_path=None, expansion_root=None, now=None):
     """Apply queued packets oldest first, each in one transaction. Applied / held -> durable receipt (a held packet
     and its conflict report are kept under held/); capacity, busy or I/O errors leave the packet queued."""
@@ -876,13 +884,15 @@ def drain(family, directory=None, seconds=20, games_path=None, expansion_root=No
     directory = Path(directory) if directory is not None else root(family)
     deadline = time.monotonic() + seconds
     out = {"applied": 0, "added": 0, "present": 0, "superseded": 0, "held": 0, "rejected": 0, "errors": 0}
-    pending = sorted((directory / "pending").glob("*.json"), key=lambda p: (p.stat().st_mtime_ns, p.name))
+    pending = sorted((directory / "pending").glob("*.json"), key=_queue_key)
     for path in pending:
         if time.monotonic() >= deadline:
             break
         try:                    # audit-1215 #74: an I/O error reading the spool is not the packet's content - it
             size = path.stat().st_size                 # stays queued (resumed next run), never a terminal 'rejected'
             raw = path.read_bytes() if size <= MAX_PACKED + 256 else None
+        except FileNotFoundError:                      # removed between the glob and the read: nothing to apply here,
+            continue                                   # the rest of the queue still drains
         except OSError as exc:
             out["errors"] += 1
             out["last_error_type"] = type(exc).__name__
