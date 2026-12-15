@@ -200,10 +200,13 @@ def test_5_verify_marks_outage_only_answers_transient():
 @pytest.mark.skipif(__import__("shutil").which("node") is None, reason="node not installed")
 def test_5_studio_page_keeps_the_slip_on_retry(tmp_path):
     from tests.test_pplink import CUR, STUDIO_OPEN, run_file
-    out = run_file(tmp_path, CUR("index.html"), STUDIO_OPEN, {"d": {"ok": False, "action": "retry", "book": "prizepicks",
-                                                                     "changes": ["x kills 30.5 Over: Underdog feed not fresh"]}})
-    assert "rebuild" not in out["T"] and out["OPENED"] == [] and out["notes"]["b1/s1"] == ["x kills 30.5 Over: Underdog feed not fresh"]
-    assert out["label"] == "Open in PrizePicks"
+    body = STUDIO_OPEN.replace("label: btn.textContent,", "label: btn.textContent, disabled: btn.disabled,")
+    assert body != STUDIO_OPEN
+    out = run_file(tmp_path, CUR("index.html"), body, {"d": {"ok": False, "action": "retry", "book": "prizepicks",
+                                                              "changes": ["x kills 30.5 Over: Underdog feed not fresh"]}})
+    assert "rebuild" not in out["T"] and out["OPENED"] == [] and "b1/s1" not in (out["notes"] or {})   # never 'Changed'
+    assert out["label"] == "Open in PrizePicks" and out["disabled"] is False                         # Verify stays usable
+    assert any("verify again in a moment" in t for t in out["T"])
     out = run_file(tmp_path, CUR("index.html"), STUDIO_OPEN, {"d": {"ok": False, "action": "rebuild", "book": "prizepicks",
                                                                      "changes": ["line moved"]}})
     assert "rebuild" in out["T"]                                        # a real change is still rebuilt

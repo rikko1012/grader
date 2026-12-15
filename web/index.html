@@ -3873,9 +3873,14 @@ async function studioVerify(id, btn, open, reviewed) {
       studioCall("POST", "/api/slip_studio/event", {batch_id: d.batch_id, slip_id: id, kind: "copy", idem: rid()}).catch(() => {});
       return studioRender();
     }
+    // audit-1215 #5: "retry" = a source can't confirm a line right now (nothing changed) - the slip is kept as it is (no
+    // note, never rebuilt) and the button stays usable
+    if (d.action === "retry") {
+      toast("A source can't confirm a line right now – verify again in a moment.", 3500);
+      btn.disabled = false; btn.textContent = lab0;
+      return studioRender();
+    }
     STUDIO.notes[id] = d.changes && d.changes.length ? d.changes : ["something on this slip changed"];
-    // audit-1215 #5: "retry" = a source can't confirm a line right now (nothing changed) - the slip is kept, never rebuilt
-    if (d.action === "retry") { btn.disabled = false; btn.textContent = lab0; return studioRender(); }
     // the server refuses a slip that was already replaced (action "replaced"): name the change and its replacement, never
     // ask for a second replacement (that answers 400); "rebuild" (changed / dismissed) or an older answer: replace it
     if (d.action === "replaced") {

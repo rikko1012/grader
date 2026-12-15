@@ -633,7 +633,10 @@ def forecast_league(scon, hcon, league, forecast_at=None, log=print):
     cur_hl, df = None, None
     # fwd-speed-1212: same rows, fewer commits / reads / fits. An error that leaves this function also leaves its batch
     # open: fwd.run's store.opened() closes the connection, which rolls the open batch back.
-    batch, known, mi_memo = _PutBatch(scon, after_commit=icon.commit), {}, {}
+    # audit-1215 #0: saved inputs committed with each forecast batch only with SPORTS_AUDIT1215_INPUTS_HEAL on; off = the
+    # per-market icon.commit() below stays the only inputs commit (what survives a mid-market kill is unchanged)
+    heal = inputs_heal_on()
+    batch, known, mi_memo = _PutBatch(scon, after_commit=icon.commit if heal else None), {}, {}
     for mk in _ordered(league, art["markets"]):
         sh_items, sm1_probs, ro1_items = [], {}, []
         rvs1_items = []
@@ -778,6 +781,8 @@ def forecast_league(scon, hcon, league, forecast_at=None, log=print):
                                   json.dumps(inp.get("sources"), default=str), lo if pmfx is not None else None,
                                   json.dumps([float(x) for x in pmfx]) if pmfx is not None else None,
                                   json.dumps(polx, default=str), now_utc()))
+                    if heal and batch.n == 0:       # this put just committed its batch: its own inputs row goes with it
+                        icon.commit()
                 out["written"][name] = out["written"].get(name, 0) + (1 if res["status"] == "inserted" else 0)
                 if res["status"] == "unchanged":
                     out["unchanged"][name] = out["unchanged"].get(name, 0) + 1
