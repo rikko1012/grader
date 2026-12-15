@@ -1103,11 +1103,19 @@ def settle_all(con):
                                               "MAX(version) AS v FROM lol_settlements GROUP BY unit_key) z ON z.unit_key = x.unit_key "
                                               "AND z.v = x.version")}
     done = set() if full else set(latest)
-    rows = con.execute("SELECT f.* FROM lol_forecasts f JOIN (SELECT platform, market_key, line, MAX(id) AS id FROM lol_forecasts "
-                       "WHERE forecast_at < series_start GROUP BY platform, market_key, line) z ON z.id = f.id "
-                       "JOIN c_series s ON s.sid = f.sid WHERE s.status = 'complete'").fetchall()
+    # audit-1215 #7: LEFT JOIN - a forecast whose series id is no longer in c_series (an LE copy left out for its Leaguepedia
+    # series) settles on the series that now holds it (build's settlement-only pointer), else it is counted, never skipped silently
+    rows = con.execute("SELECT f.*, s.sid AS c_series_sid FROM lol_forecasts f JOIN (SELECT platform, market_key, line, MAX(id) AS id "
+                       "FROM lol_forecasts WHERE forecast_at < series_start GROUP BY platform, market_key, line) z ON z.id = f.id "
+                       "LEFT JOIN c_series s ON s.sid = f.sid WHERE s.sid IS NULL OR s.status = 'complete'").fetchall()
     for f in rows:
         unit = f"{f['platform']}|{f['market_key']}|{f['line']}"
+        if f["c_series_sid"] is None:
+            if full or unit not in latest:
+                st = _settle_orphan(con, f, unit, latest.get(unit, "link_mismatch"))
+                if unit not in latest or st not in ("orphaned_sid", "orphaned_sid_pending"):
+                    out[st] = out.get(st, 0) + 1
+            continue
         if unit in done:
             out["unchanged"] = out.get("unchanged", 0) + 1
             continue
@@ -1121,6 +1129,24 @@ def settle_all(con):
         store.set_meta(con, "settle_pass", key)
         con.commit()
     return out
+
+
+def _settle_orphan(con, f, unit, last_status):
+    """audit-1215 #7: a unit whose saved series id left c_series. With the build's pointer to the complete series now holding it,
+    it settles there (the team check as in settle_all: new units and link_mismatch units); a dnp / link_mismatch / pending result
+    on that path stays unresolved (it can mean an id not linked yet - missing data, never a void). -> the status counted."""
+    from .build import SERIES_NOW_META
+    target = store.get_meta(con, SERIES_NOW_META + f["sid"]) if f["sid"] else None
+    s = con.execute("SELECT status FROM c_series WHERE sid = ?", (target,)).fetchone() if target else None
+    if not s:
+        return "orphaned_sid"
+    if s["status"] != "complete":
+        return "orphaned_sid_pending"
+    args = (f["platform"], f["stat"], "maps_" + "_".join(f["scope"]), store.canonical_id(con, f["pid"]), target, f["line"])
+    kw = dict(tid=f["tid"] if last_status == "link_mismatch" else None, original_start=posted_start(con, f) if f["platform"] == "underdog" else None)
+    if settle.settle(con, *args, **kw)["status"] in ("pending", "dnp", "link_mismatch"):
+        return "orphaned_sid_pending"
+    return settle.record(con, unit, *args, **kw)["status"]
 
 
 def posted_start(con, f):

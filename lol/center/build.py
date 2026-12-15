@@ -223,6 +223,7 @@ def _flush(con, pgs):
 
 
 SRC_LE_TEAM, SRC_LE_PLAYER, SRC_LE_MATCH, SRC_LE_GAME = "lolesports:team", "lolesports:player", "lolesports:match", "lolesports:game"
+SERIES_NOW_META = "series_now:"     # audit-1215 #7: meta key prefix, LE series sid -> the Leaguepedia sid now holding that series
 
 
 def le_patch(version):
@@ -438,6 +439,11 @@ def link_overlaps(con, overlaps, at):
             # no link without corroboration: the box scores do not show the same two teams (or the feed has no rows)
             store.quarantine(con, "series", f"lolesports:{mid}", "cross_source_box_scores_differ", {"lp_series": s["sid"]}, at)
             continue
+        # audit-1215 #7: an LE series written by an earlier build (forecasts may carry its sid) now has its corroborated
+        # Leaguepedia copy - a settlement-only pointer (never a merge: the series ids themselves stay as they are)
+        le_sid = store.find_entity(con, "series", SRC_LE_MATCH, str(mid))
+        if le_sid and le_sid != s["sid"]:
+            store.set_meta(con, SERIES_NOW_META + le_sid, s["sid"])
         for le_tid, lp_tid in tmap.items():
             team_votes[str(le_tid)][lp_tid] += 1
         for p in rows:
