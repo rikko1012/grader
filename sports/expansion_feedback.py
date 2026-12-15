@@ -17,9 +17,10 @@ def _opportunities(root, sport, doc, stats):
         from . import tennis_matchup
         jobs.append(("tennis_matchup", tennis_matchup.observe, {}))
     elif sport == "soccer":
-        from . import soccer_period_results, soccer_combined
+        from . import soccer_period_results, soccer_combined, soccer_team_trial
         jobs.append(("private_halves", soccer_period_results.recover, {}))
         jobs.append(("paired_counts", soccer_combined.observe, {}))
+        jobs.append(("team_pressure", soccer_team_trial.observe, {}))
     own = not history._EVENTS_ON[0] and os.getenv("SCOUT_FORECAST_READ_CACHE", "1") == "1"
     try:
         if own:

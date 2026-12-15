@@ -165,6 +165,14 @@ def on_final(root, summary, match, known, *, clock=time.time):
     """After a validated summary commits, append outcomes, including corrections.
     Use the native event index and never scan an entire season of forecasts.
     """
+    # Capture future opponents even where this final has no first-half lines.
+    try:
+        from . import soccer_team_boxes
+        soccer_team_boxes.capture(root, summary, match, known, clock=clock)
+    except (ArithmeticError, AttributeError, ImportError, KeyError, OSError, RuntimeError, TypeError, ValueError, sqlite3.Error) as exc:
+        # Private inputs must never interrupt independent result collection.
+        import logging
+        logging.getLogger(__name__).debug("Skipped private team box (%s)", type(exc).__name__)
     if not (root / "forecasts.db").is_file():
         return {}
     folders = list(_folders(root))
