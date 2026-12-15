@@ -371,6 +371,10 @@ def evaluate(pages, *, now=None):
             if any("count_continuity" in row or "count_continuity_error" in row for row, result in v):
                 from scripts import count_continuity_report
                 summary["count_continuity"] = count_continuity_report.summarize(v)
+            if any("receiving_volume" in row or "receiving_volume_error" in row for row, result in v):
+                from scripts import nfl_receiving_report
+                summary["receiving_volume"] = nfl_receiving_report.summarize(
+                    v, {id(f["row"]): f["sealed"] for f in ordered})
         summary.update(outcome_timing=_timing_groups(v), pending_checks=dict(waiting[k]),
                        progress=progress(v, now), verified_matched=paired_errors(v))
         output.append(summary)

@@ -360,7 +360,7 @@ def _forecast_content(row):
     """
     ignored = {"issued", "known", "input_cutoff", "forecast_at", "baseline_at",
                "baseline_forecast_id", "first_observation", "rivals", "line_feedback", "line_feedback_error",
-               "count_continuity", "count_continuity_error"}
+               "count_continuity", "count_continuity_error", "receiving_volume", "receiving_volume_error"}
     return "v2:" + _sha({k:v for k,v in row.items() if k not in ignored})[:32]
 
 
@@ -392,6 +392,39 @@ def _same_receipt(con, prefix, last, content):
     # A pre-upgrade comparison must retain its original hash and integrity.
     existing = con.execute(f"SELECT row_json FROM {prefix}_rows WHERE row_id=?", (last[1],)).fetchone()
     return bool(existing and _forecast_content(json.loads(existing[0])) == content)
+
+
+def _receiving_candidate(recorder, urow, event, volume):
+    """One optional trial per NFL pass. Freeze player distributions before reading lines."""
+    try:
+        from . import receiving_volume as rv
+        if not rv.enabled(recorder.forecast_at):
+            return volume
+        if not hasattr(recorder, "_receiving"):
+            try:
+                recorder._receiving = rv.Trial(recorder.hcon, recorder.forecast_at, recorder.art)
+            except rv.Missing as exc:
+                recorder._receiving = str(exc)
+            except Exception as exc:
+                recorder._receiving = "setup:" + type(exc).__name__[:45]
+        trial = recorder._receiving
+        value = trial if isinstance(trial, str) else trial.predict(urow, event, volume)
+        return dict(volume, _receiving=value)
+    except Exception as exc:
+        return dict(volume, _receiving="projection:" + type(exc).__name__[:45])
+
+
+def _receiving_diagnostic(row, projection, base, offer, counters):
+    try:
+        from . import receiving_volume as rv
+        value = rv.annotate(row, projection, base, offer)
+        if value is None:
+            return row
+        json.dumps(value, allow_nan=False)
+        return dict(row, receiving_volume=value)
+    except Exception as exc:
+        counters["receiving_volume_errors"] = counters.get("receiving_volume_errors", 0) + 1
+        return dict(row, receiving_volume_error=type(exc).__name__[:45])
 
 
 class Recorder:
@@ -508,6 +541,8 @@ class Recorder:
                 except Exception as e:                   # noqa: BLE001 - one player never stops the rest
                     self.c["errors"] += 1
                     res = {"ok": False, "reason": f"error:{type(e).__name__}", "components": {}, "flags": []}
+                if self.PREFIX == "rvs2" and market == "rec_yds" and environment() == "production":
+                    res = _receiving_candidate(self, urow, ev, res)
                 self._cache[gk] = res
             todo.append((rid, o, urow, start, self._cache[gk], sm1_rid, fcx))
         self._add("forecast_s", t)
@@ -615,6 +650,8 @@ class Recorder:
                 row = worker.annotate(model, row)
             if last is None and P in ("nmr1", "rvs2"):
                 row = _count_diagnostic(row, self.c)
+            if last is None and P == "rvs2" and market == "rec_yds" and "_receiving" in res:
+                row = _receiving_diagnostic(row, res["_receiving"], base, o, self.c)
             rows.append((rid, row, detail, content))
         if not rows:
             return 0
