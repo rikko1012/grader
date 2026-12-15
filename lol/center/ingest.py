@@ -182,6 +182,8 @@ def sweep(con, tbl, lo, hi, max_pages=200):
         at = store.now_iso()
         snap = store.save_raw(con, "leaguepedia", f"cargoquery:{tbl}", params, raw, n_rows=len(rows), fetched_at=at, dedupe=True)
         c = store.put_rows(con, tbl, rows, s["key"], lambda r: r.get(s["tcol"]), snap, at)
+        if c["new"] or c["changed"]:            # audit-1215 #72: committed rows ask for a build even if the unit fails later
+            store.set_meta(con, "dirty", store.now_iso())
         con.commit()
         tot["pages"] += 1
         tot["rows"] += len(rows)
@@ -193,6 +195,8 @@ def sweep(con, tbl, lo, hi, max_pages=200):
         if tot["pages"] >= max_pages:
             raise RuntimeError(f"{tbl} {lo}: more than {max_pages} pages - window too large")
     tot["gone"] = store.mark_gone(con, tbl, lo, hi, started, store.now_iso())
+    if tot["gone"]:
+        store.set_meta(con, "dirty", store.now_iso())
     con.commit()
     return tot
 

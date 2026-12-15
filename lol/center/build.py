@@ -14,6 +14,7 @@ Canonical LoL tables from the stored Leaguepedia rows: internal ids with source 
 c_series / c_games / c_player_games are rebuilt from scratch on every build; ids, mappings, history and quarantine persist.
 """
 import json
+import os
 import re
 import time
 from collections import Counter, defaultdict
@@ -223,6 +224,9 @@ def _flush(con, pgs):
 
 
 SRC_LE_TEAM, SRC_LE_PLAYER, SRC_LE_MATCH, SRC_LE_GAME = "lolesports:team", "lolesports:player", "lolesports:match", "lolesports:game"
+SERIES_NOW_META = "series_now:"     # audit-1215 #7: meta key prefix, LE series sid -> the Leaguepedia sid now holding that series
+RELINK_META, RELINK_MAX = "relink_builds", 3     # audit-1215 #71: builds in a row whose second pass still linked ids
+ADJACENT_DAY_FLAG, ADJACENT_DAY_TOL_S = "SCOUT_AUDIT1215_LOLDAY", 3 * 3600   # audit-1215 #73 (default off)
 
 
 def le_patch(version):
@@ -438,6 +442,11 @@ def link_overlaps(con, overlaps, at):
             # no link without corroboration: the box scores do not show the same two teams (or the feed has no rows)
             store.quarantine(con, "series", f"lolesports:{mid}", "cross_source_box_scores_differ", {"lp_series": s["sid"]}, at)
             continue
+        # audit-1215 #7: an LE series written by an earlier build (forecasts may carry its sid) now has its corroborated
+        # Leaguepedia copy - a settlement-only pointer (never a merge: the series ids themselves stay as they are)
+        le_sid = store.find_entity(con, "series", SRC_LE_MATCH, str(mid))
+        if le_sid and le_sid != s["sid"]:
+            store.set_meta(con, SERIES_NOW_META + le_sid, s["sid"])
         for le_tid, lp_tid in tmap.items():
             team_votes[str(le_tid)][lp_tid] += 1
         for p in rows:
@@ -544,6 +553,16 @@ def _lolesports(con, at, series, games, pgs, checks, overlaps=None):
         # series on the same day by code. Both names on the same day also need the same-numbered games to start within
         # 60 minutes when the times are known.
         same = [s for s in same if times_agree(s, 3600) is not False]
+        if not same and t0 is None and start and os.environ.get(ADJACENT_DAY_FLAG, "0").strip().lower() in ("1", "true", "on", "yes"):
+            # audit-1215 #73 (SCOUT_AUDIT1215_LOLDAY, default off): an upcoming match whose two scheduled times fall on either side
+            # of 00:00 UTC - the adjacent days' Leaguepedia series with the same two teams, scheduled within 3 h of this start
+            st = _ts(start)
+            days = {datetime.fromtimestamp(st + d, timezone.utc).strftime("%Y-%m-%d") for d in (-86400, 86400)}
+            same = [s for d in days for s in lp_by_day.get(d, []) if {s["team1"], s["team2"]} & a and {s["team1"], s["team2"]} & b
+                    and _ts(s.get("scheduled_utc") or s.get("first_game_utc")) is not None
+                    and abs(_ts(s.get("scheduled_utc") or s.get("first_game_utc")) - st) <= ADJACENT_DAY_TOL_S]
+            if same:
+                out["left_out_adjacent_day_scheduled"] += 1
         if not same:
             # 2026-10-17 audit: a team named differently in the two sources ("kt Challengers" / "KT Rolster Challengers")
             # hid real overlaps. The same series = one team known AND game 1 starting within 20 minutes of the
@@ -943,6 +962,15 @@ def build(con, at=None, _again=True):
     out["cross_source_links"] = linked
     out["crosscheck"] = crosscheck(con, overlaps, at) if not (linked and _again) else {"pending": "after the re-build"}
     store.set_meta(con, "last_build", out)
+    # audit-1215 #71: the second pass still linked ids - its tables were written before those links, so the store stays dirty
+    # (the next build window rebuilds); at most RELINK_MAX builds in a row, reset by a pass that links nothing
+    if linked and not _again:
+        n = (store.get_meta(con, RELINK_META) or 0) + 1
+        store.set_meta(con, RELINK_META, n)
+        if n <= RELINK_MAX:
+            store.set_meta(con, "dirty", store.now_iso())
+    elif not linked and store.get_meta(con, RELINK_META) is not None:
+        store.set_meta(con, RELINK_META, None)
     con.commit()
     if linked and _again:
         return dict(build(con, at, _again=False), cross_source_links=linked)
