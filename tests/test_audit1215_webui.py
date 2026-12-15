@@ -124,3 +124,26 @@ const p = {awpHs: 'out'};                          // the saved value loadPrefer
 console.log(JSON.stringify({h: H.awpHs, t: T.awpHs, saves}));
 """
     assert _node(js) == {"h": "allow", "t": "allow", "saves": 1}
+
+
+# ---------------------------------------------------------------------------------------------------- #4 ready slip line
+def test_4_ready_slip_never_takes_a_moved_line_under_the_same_offer_id():
+    """A ready slip priced Over 18.5 must not become Over 19.5 in the tray / clipboard because the PP line moved under the same
+    offer id; like the hub's genRec it refuses, so the 'line changed' message fires and a fresh slip is read."""
+    fn = _slice(_src("upgrade-hub.js"), "  async function autoSlip(s){", "  async function paintEv(){")
+    js = r"""
+const SC = %s;
+const recs = new Map([['prizepicks|a', {id: 'a', offer: {line: SC.line_a}}], ['prizepicks|b', {id: 'b', offer: {line: 20.5}}]]);
+const R = {boards: {nba: {recs}}};
+const C = {loadBoard: async () => {}, offerKey: (b, r) => b + '|' + r, started: () => false,
+           makeLeg: (r, side) => ({row_id: r.id, side, line: r.offer.line})};
+""" + fn + r"""
+autoSlip({platform: 'prizepicks', entry_type: 'power', legs: [
+  {sport: 'nba', book: 'prizepicks', row_id: 'a', side: 'over', line: 18.5},
+  {sport: 'nba', book: 'prizepicks', row_id: 'b', side: 'under', line: 20.5}]})
+  .then(x => console.log(JSON.stringify({legs: x.legs})), e => console.log(JSON.stringify({error: e.message})));
+"""
+    moved = _node(js % json.dumps({"line_a": 19.5}))
+    assert moved == {"error": "A line in this slip just changed. A new slip is built within a minute."}, moved
+    same = _node(js % json.dumps({"line_a": "18.5"}))          # the same line, whatever its JSON type
+    assert [l["line"] for l in same["legs"]] == ["18.5", 20.5], same

@@ -3593,7 +3593,7 @@ export function mount(C) {
   async function autoSlip(s){
     const sports=[...new Set(s.legs.map(l=>l.sport))];
     await Promise.all(sports.map(sp=>C.loadBoard(sp)));
-    const legs=s.legs.map(l=>{const r=R.boards[l.sport]?.recs?.get(C.offerKey(l.book,l.row_id));return r&&!C.started(r)?C.makeLeg(r,l.side):null;});
+    const legs=s.legs.map(l=>{const r=R.boards[l.sport]?.recs?.get(C.offerKey(l.book,l.row_id));return r&&!C.started(r)&&Number(r.offer.line)===Number(l.line)?C.makeLeg(r,l.side):null;});   /* never a moved line under the same offer id (genRec) */
     if(legs.some(x=>!x))throw new Error('A line in this slip just changed. A new slip is built within a minute.');
     return {platform:s.platform,entry_type:s.entry_type,legs};
   }
