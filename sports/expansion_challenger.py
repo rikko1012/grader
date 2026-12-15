@@ -230,8 +230,13 @@ def collect(catalogs,get,persist,directory,persist_backfill=None):
             except (net.HttpError,ValueError,OSError) as exc:
                 errors.append(type(exc).__name__);continue
             stored=True
-            for comp,feed in parse_games(data,now_utc()).items():
-                stored=(persist_backfill if phase=='backfill' else persist)(feed,comp) is not False and stored
+            checked=now_utc()
+            for comp,feed in parse_games(data,checked).items():
+                kept=(persist_backfill if phase=='backfill' else persist)(feed,comp) is not False
+                if phase=='live' and kept:
+                    from forecast_feedback import event_clock
+                    event_clock.record("challenger",directory,"tennis",data,feed.matches,checked)
+                stored=kept and stored
             if phase=='backfill' and stored:
                 offset=1 if offset+7>90 else offset+7
         pending=[m for comp in ('atp_challenger','wta125') for m in catalogs.get(comp,{}).values()

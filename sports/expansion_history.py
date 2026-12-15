@@ -1386,6 +1386,15 @@ def collect(sport, max_requests=16, max_seconds=150):
                         records.records.extend(parse_context(summary,match,now_utc()).records)
                         if persist(records, actual):    # declined at the budget: still unchecked, read again later
                             soccer_final.stamp(match, now_utc(), complete, quarantine)
+                            if complete is True:
+                                try:
+                                    from . import soccer_period_results
+                                    period = soccer_period_results.on_final(directory,summary,match,now_utc())
+                                    if period:
+                                        box.setdefault('private_halves', []).append(period)
+                                except Exception as exc:
+                                    # Comparison storage cannot invalidate a saved full match.
+                                    box.setdefault('private_halves', []).append({'error':type(exc).__name__})
                             if verify and quarantine:
                                 box.setdefault('excluded_reserves', []).append({
                                     'competition': actual, 'event': eid, 'ids': quarantine})

@@ -35,6 +35,52 @@ def enabled(folder, sport):
             and (Path(folder) / op.FILE).is_file())
 
 
+def _source(sport,event):
+    if sport=="tennis" and isinstance(event,str) and re.fullmatch(
+            r"(?:atp_challenger:atp:365scores:atp_challenger|wta125:wta:365scores:wta125):[1-9]\d*:[1-9]\d*",event):
+        return "365scores"
+    return SOURCES.get(sport)
+
+
+def challenger(folder,sport,body,matches,checked):
+    """The live lower-tour draw uses its own provider, identity and status vocabulary.
+    A score or a running clock contradicts a scheduled label. Never use old draws.
+    """
+    if sport!="tennis" or not enabled(folder,sport):
+        return 0
+    games={}
+    for raw in body.get("games") or []:
+        if not isinstance(raw,dict):
+            continue
+        key=raw.get("id")
+        if type(key) is int:
+            games[key]=raw if key not in games else None
+    proofs={}
+    for m in matches:
+        try:
+            comp=m["competition"]
+            tour={"atp_challenger":"atp","wta125":"wta"}[comp]
+            event=comp+":"+m["event_id"]
+            g=games.get(m["source_event_id"])
+            if not g or m["status"]!="scheduled" or _source(sport,event)!="365scores":
+                continue
+            if (g.get("sportId")!=3 or g.get("statusGroup")!=2 or g.get("statusText")!="Scheduled"
+                or g.get("stages") or g.get("gameTime")!=-1 or g.get("justEnded") or g.get("isLive")
+                or op.ts(g["startTime"])!=op.ts(m["start"])
+                or event!=f'{comp}:{tour}:365scores:{comp}:{g["competitionId"]}:{g["id"]}'):
+                continue
+            people=[g["homeCompetitor"],g["awayCompetitor"]]
+            if (any(p.get("score")!=-1 or p.get("sportId")!=3 or p.get("type")!=4 for p in people)
+                or len({p['id'] for p in people})!=2
+                or [f'{tour}:player:365scores:{p["id"]}' for p in people]!=[p["id"] for p in m["participants"]]):
+                continue
+            proof=_proof(sport,event,False,checked,m["start"],g)
+            proofs[event]=proof if event not in proofs or proofs[event]==proof else None
+        except (AttributeError,ValueError,TypeError,KeyError,OverflowError):
+            continue
+    return _persist(folder,sport,proofs)
+
+
 def _valid(sport, event):
     if not isinstance(event, str) or len(event) > 250 or event in ("", "None"):
         return False
@@ -43,7 +89,8 @@ def _valid(sport, event):
     if sport in ("soccer", "tennis"):
         # Match IDs are namespaced by sport/tour, competition, tournament and match.
         comp, sep, native = event.partition(":")
-        return bool(sep and comp and (":espn:" + comp + ":") in native)
+        return (_source(sport,event)=="365scores" or
+                bool(sep and comp and (":espn:" + comp + ":") in native))
     prefix = "hltv:" if sport == "cs2" else sport + ":" + SOURCES[sport] + ":"
     return event.startswith(prefix) and event[len(prefix):].isdigit()
 
@@ -55,7 +102,7 @@ def _proof(sport, event, actual, observed, start, fingerprint):
     at, seen = op.ts(start), op.ts(observed)
     if actual != (sport in FIRST) or (seen >= at if not actual else seen <= at):
         raise ValueError("bad clock order")
-    return dict(v=V, sport=sport, event=event, source=SOURCES[sport],
+    return dict(v=V, sport=sport, event=event, source=_source(sport,event),
                 kind="first_game" if actual else "not_started", observed=op.iso(seen),
                 start=op.iso(at), source_digest=op.digest(fingerprint))
 
@@ -118,6 +165,8 @@ def log_schedule(folder, sport, events, *, clock=time.time):
             if e["status"] != "scheduled" or e["sport"] != sport or e["source"] != SOURCES[sport]:
                 continue
             k = str(e["id"])
+            if _source(sport,k)!=e["source"]:
+                continue  # a Challenger match must go through the draw checks
             p = _proof(sport,k,False,e["observed_at"],e["start"],e)
             proofs[k] = p if k not in proofs or proofs[k] == p else None
         except (ValueError,TypeError,KeyError,OverflowError):
@@ -200,7 +249,7 @@ def confirmed(f, r):
         return False
     doc = info["source"]
     sport, event = f["row"]["sport"],f["row"]["event"]
-    if (doc.get("v")!=V or doc.get("source")!=SOURCES.get(sport) or sport not in SOURCES
+    if (doc.get("v")!=V or doc.get("source")!=_source(sport,event) or sport not in SOURCES
             or doc.get("event")!=event or doc.get("sport")!=sport or not _valid(sport,event)
             or op.digest(doc)!=info.get("digest")
             or not re.fullmatch("[a-f0-9]{64}",doc.get("source_digest",""))):
@@ -256,7 +305,7 @@ def _record(kind, *args):
     try:
         return {"added": {
             "hltv":hltv_clock, "lol":lol, "game":game_clocks,
-            "schedule":log_schedule, "expansion":expansion,
+            "schedule":log_schedule, "expansion":expansion, "challenger":challenger,
         }[kind](*args)}
     except Exception as exc:
         # Provider changes, contention, storage pressure and a missing optional
@@ -267,7 +316,7 @@ def _record(kind, *args):
 
 def record(kind, *args):
     result = _record(kind, *args)
-    if kind in {"schedule", "expansion"} and len(args) > 1:
+    if kind in {"schedule", "expansion", "challenger"} and len(args) > 1:
         # Some slates have no two-sided quotes at all. Independently seal
         # the same fresh source observation only when a supplement exists.
         try:
