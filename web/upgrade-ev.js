@@ -110,6 +110,10 @@ const age = s => typeof s !== 'number' ? '—' : s < 90 ? Math.round(s) + 's' : 
 const side = s => s === 'over' ? 'Over' : 'Under';
 const ENTRY = {power: 'Power', flex: 'Flex', standard: 'Standard'};
 const MODEL_EV_HIDDEN = ['nba', 'nfl'];
+/* audit-1215 #3 (pb-2): the Grader chance printed here is the one the board and card print (p_shown: excluding pushes on an NBA
+   whole line); p_model stays the raw chance. A doc from before p_shown prints p_model, as it did. The
+   chance filters read the same printed chance */
+const shownP = r => r.p_shown !== undefined ? r.p_shown : r.p_model;
 const REASON = {'different line': 'on another line', 'settlement rules differ': 'settles a sit-out differently from the app', stale: 'older than its limit', 'one-sided': 'one side priced only', wide: 'book cut too large', 'different line too far': 'line too far from the app\'s line',
   'different line and no line-shift shape': 'different line, no shape for this stat', 'no valid quote time': 'no time on the price'};
 const reason = r => REASON[r] || (r.startsWith('exchange spread') ? 'buy-sell gap too wide' : r.includes('liquidity') ? 'less money on it than your minimum' : r);
@@ -118,13 +122,13 @@ const reason = r => REASON[r] || (r.startsWith('exchange spread') ? 'buy-sell ga
 const fold = s => String(s ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 const textHas = (text, q) => { const t = fold(text); return fold(q).split(/\s+/).filter(Boolean).every(w => t.includes(w)); };
 function quickOk(r) {
-  const p = r.basis === 'market' ? r.p_market : r.p_model;
+  const p = r.basis === 'market' ? r.p_market : shownP(r);
   if (S.f.quick === 'favorites') return typeof p === 'number' && p >= 0.6;
   if (S.f.quick === 'longshots') return typeof p === 'number' && p < 0.5;
   return true;
 }
 function keep(r) {
-  const f = S.f, p = r.basis === 'market' ? r.p_market : r.p_model;
+  const f = S.f, p = r.basis === 'market' ? r.p_market : shownP(r);
   if (f.sport !== 'all' && r.sport !== f.sport) return false;
   if (f.q && !textHas([r.player, r.team, r.event, r.stat_label].join(' '), f.q)) return false;
   if (f.lo !== '' && !(typeof p === 'number' && p * 100 >= Number(f.lo))) return false;
@@ -181,14 +185,14 @@ function rowHtml(r, sports) {
     + `<div class="ev-cell" data-label="App leg">${legOdds(r)}</div>`
     + `<div class="ev-cell ev-hit" data-label="To hit"><b>${pct(r.p_market)}</b></div>`
     + `<div class="ev-cell ev-ev${evClass(r.ev)}" data-label="Edge vs base"><b>${evText(r.ev)}</b></div>`
-    + `<div class="ev-cell" data-label="Grader"><span>${pct(r.p_model)}</span></div>`
+    + `<div class="ev-cell" data-label="Grader"><span>${pct(shownP(r))}</span></div>`
     + `<div class="ev-cell" data-label="Market"><button class="ev-books" data-ev="books" data-id="${esc(id)}" aria-expanded="${open}">${esc(r.books_label || (r.books + (r.books === 1 ? ' book' : ' books')))} ${open ? '▴' : '▾'}</button></div>`
     + `<div class="ev-cell ev-act">${addBtn(r)}</div>${open ? sourcesHtml(r) : ''}</li>`;
 }
 function modelRowHtml(r, sports) {
   return `<li class="ev-row ev-model-row"><div class="ev-cell ev-play" data-label="Play">${play(r, sports)}</div>`
     + `<div class="ev-cell" data-label="App leg">${legOdds(r)}</div>`
-    + `<div class="ev-cell ev-hit" data-label="Grader"><b>${pct(r.p_model)}</b> <span class="ev-badge">No book price</span></div>`
+    + `<div class="ev-cell ev-hit" data-label="Grader"><b>${pct(shownP(r))}</b> <span class="ev-badge">No book price</span></div>`
     /* owner audit 2026-11-06 (T5): an NBA / NFL research chance has not held up on settled results (NFL 65%+ won 55.9%), so a leg
        with no book price shows no return figure there; the server sends none either (workspace_ev.build) */
     + (MODEL_EV_HIDDEN.includes(r.sport) || typeof r.ev_model !== 'number' ? '<div class="ev-cell ev-ev"></div>'

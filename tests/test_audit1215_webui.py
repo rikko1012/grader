@@ -9,6 +9,8 @@ from pathlib import Path
 
 import pytest
 
+from gradecore.tests.pickem_ref import reference_tables  # noqa: F401  (fixture: PrizePicks REFERENCE rates, as tests/test_pickem_ev.py)
+
 ROOT = Path(__file__).resolve().parents[1]
 WEB = ROOT / "web"
 NODE = shutil.which("node")
@@ -176,3 +178,76 @@ let renders = 0; const render = () => { renders++; };
 """
     got = _node(js)
     assert got["after_old"] == "new" and got["doc"] == "newest" and got["error"] is False, got
+
+
+# ---------------------------------------------------------------------------------------------------- #3 EV page Grader chance
+def _ev_fake(monkeypatch):
+    """An NBA whole line (pb-2 excl_push record: the board prints scout.shown) and a half line (incl_push: the raw chance)."""
+    import workspace_books as wb
+    import workspace_ev as we
+    from tests.book_rules_fixture import like_the_app
+    from tests.test_pickem_ev import book, rec, snap
+    like_the_app(monkeypatch)
+    wb.reset()
+    we._FAIR.clear(); we._LEGS.clear()
+    whole = rec("w1", 24, p_over=0.52, p_under=0.42)
+    whole["scout"].update(side="over", p_side=0.52, p_push=0.06, chance_basis="excl_push",
+                          shown={"basis": "excl_push", "label": "Chance excluding pushes", "p_side": 0.5532, "p_over": 0.5532,
+                                 "p_under": 0.4468, "p_push": 0.06})
+    priced = rec("w2", 18, p_over=0.47, p_under=0.45)
+    priced["scout"].update(side="over", p_side=0.47, p_push=0.08, chance_basis="excl_push",
+                           shown={"basis": "excl_push", "label": "Chance excluding pushes", "p_side": 0.5109, "p_over": 0.5109,
+                                  "p_under": 0.4891, "p_push": 0.08})
+    half = rec("h1", 20.5, p_over=0.58, p_under=0.42)
+    items = [(whole, []), (priced, [book("fanduel", 18, 1.80, 2.00, 60), book("betrivers", 18, 1.82, 1.98, 60)]), (half, [])]
+    s = snap(items)
+    monkeypatch.setattr(wb, "records", lambda srv, sport: ([r for r, _ in items], s) if sport == "nba" else (None, None))
+    return we
+
+
+def test_3_ev_rows_carry_the_chance_the_board_prints_and_keep_the_raw_one_for_math(monkeypatch, reference_tables):
+    we = _ev_fake(monkeypatch)
+    d = we.build(None, we.params({}, ["fanduel", "betrivers"]), {"nba": True})
+    mo = {(r["key"].split("|")[2], r["side"]): r for r in d["model_only"]}
+    w = mo[("pr-w1", "over")]
+    assert w["p_model"] == 0.52 and w["p_shown"] == 0.5532                  # raw kept; the board's printed (excl push) chance beside it
+    assert mo[("pr-w1", "under")]["p_shown"] == 0.4468
+    h = mo[("pr-h1", "over")]
+    assert h["p_shown"] == h["p_model"] == 0.58                               # an incl_push record prints its raw chance, as the board
+    ranked = [r["p_shown"] for r in d["model_only"]]                          # the list is ranked by the chance it now prints
+    assert ranked == sorted(ranked, reverse=True)
+    m = next(r for r in d["rows"] if r["key"].endswith("pr-w2") and r["side"] == "over")
+    assert m["p_model"] == 0.47 and m["p_shown"] == 0.5109
+
+
+def test_3_ev_page_prints_the_shown_chance_in_both_grader_cells():
+    ev = _src("upgrade-ev.js")
+    helpers = "\n".join(x for x in ev.splitlines() if x.startswith(("const pct = ", "const evText = ", "const evClass = ", "const MODEL_EV_HIDDEN = ", "const shownP = ")))
+    row = _slice(ev, "function rowHtml(r, sports) {", "\nfunction modelRowHtml")
+    model = _slice(ev, "function modelRowHtml(r, sports) {", "\n}\n") + "\n}\n"
+    js = helpers + r"""
+const S = {open: new Set()}; const esc = s => String(s);
+const play = () => '', legOdds = () => '', addBtn = () => '', sourcesHtml = () => '';
+""" + row + "\n" + model + r"""
+const base = {key: 'nba|prizepicks|w1', side: 'over', sport: 'nba', p_model: 0.52, p_shown: 0.5532};
+const old = {key: 'nba|prizepicks|w1', side: 'over', sport: 'nba', p_model: 0.52};          // a doc from before p_shown
+console.log(JSON.stringify([rowHtml(Object.assign({p_market: 0.55, ev: 0.01, books: 2}, base), 1), modelRowHtml(base, 1),
+                            modelRowHtml(old, 1)]));
+"""
+    market, model_only, legacy = _node(js)
+    assert "55.3%" in market and "52.0%" not in market
+    assert "55.3%" in model_only and "52.0%" not in model_only
+    assert "52.0%" in legacy
+
+
+def test_3_ev_chance_filters_read_the_printed_chance():
+    ev = _src("upgrade-ev.js")
+    shown = next(x for x in ev.splitlines() if x.startswith("const shownP = "))
+    fns = _slice(ev, "const fold = s =>", "\nfunction play(")
+    js = shown + "\n" + fns + r"""
+const S = {f: {sport: 'all', q: '', lo: '55', hi: '', quick: 'all'}};
+const row = {basis: 'model only', sport: 'nba', p_model: 0.52, p_shown: 0.5532};
+const a = keep(row); S.f.lo = ''; S.f.hi = '54'; const b = keep(row);
+console.log(JSON.stringify([a, b]));
+"""
+    assert _node(js) == [True, False]          # a printed 55.3% passes 'at least 55%' and fails 'at most 54%'
