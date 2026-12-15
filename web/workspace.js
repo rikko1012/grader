@@ -157,9 +157,20 @@
   const lostBook = (row, P) => !row.offers.some((o) => o.offer.platform === P.platform);
   const rowFlag = (row) => (started(row.lead) ? "started" : "");
   const chanceOf = (rec, side) => (side === "under" ? rec.scout.p_under : side === "over" ? rec.scout.p_over : null);
+  /* The model and revisions stay intact for tracking. The preview reports
+     the book's availability instead of rating a side members cannot take. */
+  function offerNotice(rec, side) {
+    const s = rec.scout, f = s.offer_fact;
+    if (rec.extra && !rec.extra.graded) return "";
+    if (side && side !== s.side && rec.offer[side] && rec.offer[side].offered === false) return `${cap(side)} not offered`;
+    if (f && f.actionable === false) return f.label || f.text || "No pick on this line";
+    return s.side && rec.offer[s.side] && rec.offer[s.side].offered === false ? `${cap(s.side)} not offered` : "";
+  }
   function verdict(rec, side) {
     const s = rec.scout, sd = side || s.side, one = s.hold && ["Over only", "Under only"].includes(s.hold.label) ? s.hold.label : null;
     if (one) return { html: `<span class="verdict">${one}</span>`, text: one };          /* LoL os-1 / sports cap-2: never graded */
+    const notice = offerNotice(rec, side);
+    if (notice) return { html: `<span class="verdict">${esc(notice)}</span>`, text: notice, unavailable: true, modelLabel: !!(s.offer_fact && s.offer_fact.label) };
     if (!sd) return { html: '<span class="verdict">No lean</span>', text: "No lean" };
     if (s.side && sd !== s.side) return { html: `<span class="verdict">Grader side is ${cap(s.side)}</span>`, text: `Grader side is ${cap(s.side)}` };
     if (s.hold) return { html: `<span class="verdict">${cap(sd)}</span>`, text: `Model estimate ${cap(sd)}` };
@@ -570,9 +581,12 @@
     if (f.market !== "all" && r.market.stat_label !== f.market) return false;
     if (f.period !== "all" && r.market.period !== f.period) return false;
     if (f.side !== "all" && r.scout.side !== f.side) return false;
-    if (f.tier === "graded" && !r.scout.grade) return false;
-    if (f.tier === "lean" && (r.scout.grade || r.scout.hold)) return false;
-    if (f.tier === "estimate" && !r.scout.hold) return false;
+    if (f.tier !== "all") {
+      const selected = lead(row), sc = selected.scout, notice = offerNotice(selected);
+      if (f.tier === "graded" && (!sc.grade || notice)) return false;
+      if (f.tier === "lean" && (sc.grade || sc.hold || notice)) return false;
+      if (f.tier === "estimate" && !sc.hold && !notice) return false;
+    }
     if (f.gapsOnly && !row.siblings.length) return false;
     if (f.hideOff && rowFlag(row)) return false;
     return true;
@@ -688,13 +702,14 @@
     const on = rowLegs(rec), inSlip = on.length > 0;
     const pick = on[0] ? `${on[0].player} ${cap(on[0].side)} ${on[0].line} on ${on[0].platform_label}` : `${rec.player.name} ${cap(side || "over")} ${rec.offer.line} on ${rec.offer.platform_label}`;
     const addBtn = flag ? `<button class="add" type="button" disabled aria-label="${esc(rec.player.name)}: Match started">${ICON.plus}</button>`
-      : !side && !inSlip ? `<button class="add" type="button" ${act("row-choose", row.id)} aria-label="Choose a side for ${esc(rec.player.name)}">${ICON.plus}</button>`
+      : (!side || v.unavailable) && !inSlip ? `<button class="add" type="button" ${act("row-choose", row.id)} aria-label="Choose a side for ${esc(rec.player.name)}">${ICON.plus}</button>`
         : `<button class="add" type="button" aria-pressed="${inSlip}" ${act("row-add", row.id)} aria-label="${inSlip ? "Remove" : "Add"} ${esc(pick)} ${inSlip ? "from" : "to"} slip">${inSlip ? ICON.check : ICON.plus}</button>`;
-    const read = flag ? startWord(rec) : side ? `Grader ${v.text} ${pct(s.p_side)}` : s.p_over != null ? `Over ${pct(s.p_over)}, Under ${pct(s.p_under)}` : "No lean";
+    const read = flag ? startWord(rec) : v.modelLabel ? v.text : side ? `Grader ${v.text} ${pct(s.p_side)}` : s.p_over != null ? `Over ${pct(s.p_over)}, Under ${pct(s.p_under)}` : "No lean";
     const marketLabel = esc(rec.market.stat_label) + (rec.market.period === "full_game" ? "" : ` · ${esc(rec.market.period_label)}`);
-    const est = s.hold ? `<span class="g-est">Model estimate</span>` : "";
-    const sub2 = [est, s.projection != null ? `Proj ${esc(tenth(s.projection))}` : "", s.units ? `${esc(s.units)}U` : "", rec.sport === "lol" && s.grade && !s.units ? "0U" : ""].filter(Boolean).join('<span class="sc-rest"> · </span>');
+    const est = s.hold || v.unavailable ? `<span class="g-est">Model estimate</span>` : "";
+    const sub2 = [est, s.projection != null ? `Proj ${esc(tenth(s.projection))}` : "", !v.unavailable && s.units ? `${esc(s.units)}U` : "", !v.unavailable && rec.sport === "lol" && s.grade && !s.units ? "0U" : ""].filter(Boolean).join('<span class="sc-rest"> · </span>');
     const scout = flag ? `<span class="off-note">${startWord(rec)}</span>`
+      : v.modelLabel ? `<div class="sc-top">${v.html}</div><span class="sc-sub">${sub2}</span>`
       : !side && s.p_over != null ? `<div class="sc-top sc-both"><span><span class="sr">Over </span><i aria-hidden="true">O</i> <b>${pct(s.p_over)}</b></span><span><span class="sr">Under </span><i aria-hidden="true">U</i> <b>${pct(s.p_under)}</b></span></div><span class="sc-sub">${sub2}</span>`
         : `<div class="sc-top"><b class="pct">${side ? pct(s.p_side) : "--"}</b>${v.html}</div><span class="sc-sub">${sub2}</span>`;
     const sportTag = sportsOn().length > 1 ? `<span class="s-tag">${esc(D.sports[rec.sport])}</span>` : "";
@@ -792,8 +807,9 @@
     const against = /^(?:Grader|Scout) side/.test(l.shown_label);
     /* combined-1204 review: a draft leg whose line is held now (its live record withholds the chance) prints no chance */
     const live = findOffer(l.book, l.row_id), held = !!(live && live.event.id === l.event_id && live.scout && live.scout.chance_withheld);
+    const notice = live && live.sport === l.sport && live.event.id === l.event_id && live.key === l.key && live.offer.line === l.line && offerNotice(live, l.side);
     const read = held ? esc(cap(l.side) + (live.scout.hold && live.scout.hold.short ? " · " + live.scout.hold.short : ""))
-      : against ? esc(l.shown_label) : `${esc(l.shown_label)} ${pct(l.shown_p)}`;
+      : notice ? esc(notice) : against ? esc(l.shown_label) : `${esc(l.shown_label)} ${pct(l.shown_p)}`;
     return `<div class="leg${c && !c.ok ? " bad" : ""}">
       <span class="leg-name">${esc(l.player)}<span class="s-tag">${esc(D.sports[l.sport])}</span></span>
       <span class="leg-pick">${cap(l.side)} <b>${esc(l.line)}</b> ${esc(l.stat_label)} · ${esc(l.period_label)}</span>
@@ -988,11 +1004,11 @@
     const s = rec.scout, v = verdict(rec, side), p = chanceOf(rec, side), val = s.validation || {};
     const off = s.side && side !== s.side && p == null;
     const stake = s.hold && !("units_model" in s) ? "None" : `${s.units == null ? 0 : s.units}U`;   /* ua-1: a side with no letter yet: its Lean stake */
-    const reason = s.stake_reason ? `<p class="consensus">${esc(s.stake_reason)}</p>` : "";
-    const detail = val.detail ? `<p class="consensus">${esc(val.detail)}</p>` : "";
-    const label = val.label ? `<span class="tag">${esc(val.label)}</span>` : "";
+    const reason = !v.unavailable && s.stake_reason ? `<p class="consensus">${esc(s.stake_reason)}</p>` : "";
+    const detail = (!v.unavailable || s.hold) && val.detail ? `<p class="consensus">${esc(val.detail)}</p>` : "";
+    const label = !v.unavailable && val.label ? `<span class="tag">${esc(val.label)}</span>` : "";
     return `<section class="sec" aria-label="Grader forecast"><div class="sec-h"><h3 class="eyebrow">Grader forecast</h3>${label}</div>
-      <div class="forecast"><div class="fc-top"><div class="fc-num">${off ? "--" : pct(p)}</div><div class="fc-lab">${off ? `Grader saved a chance for ${cap(s.side)} only` : `Forecast chance of ${cap(side)} ${esc(rec.offer.line)}`}<br>${v.html} · Stake ${esc(stake)}</div></div>${s.range80 ? `<p class="consensus">80% range ${esc(s.range80[0])} to ${esc(s.range80[1])}</p>` : ""}${reason}${detail}</div></section>`;
+      <div class="forecast"><div class="fc-top"><div class="fc-num">${off ? "--" : pct(p)}</div><div class="fc-lab">${off ? `Grader saved a chance for ${cap(s.side)} only` : `Forecast chance of ${cap(side)} ${esc(rec.offer.line)}`}<br>${v.html}${v.unavailable ? "" : " · Stake " + esc(stake)}</div></div>${s.range80 ? `<p class="consensus">80% range ${esc(s.range80[0])} to ${esc(s.range80[1])}</p>` : ""}${reason}${detail}</div></section>`;
   }
   function secDetails(rec) {
     const ln = lineOf(rec).doc, f = ln && ln.forecast;
@@ -1010,7 +1026,7 @@
   }
   function secBooks(row, rec) {
     const others = row.siblings.map((s) => {
-      const v = verdict(s.lead), sp = s.lead.scout.p_side, line = esc(s.lead.offer.line);
+      const v = verdict(s.lead), sp = v.modelLabel ? null : s.lead.scout.p_side, line = esc(s.lead.offer.line);
       return `<div class="ln-group other"><div class="ln-title"><span><b>${line}</b> <span class="tag">Different line</span></span><button class="link-btn" type="button" ${act("p-line", s.id)}>Open ${line}</button></div>
         <p class="ln-note">Not the same bet as ${esc(rec.offer.line)}. Its own forecast: ${esc(v.text)} ${sp == null ? "" : pct(sp)}.</p>${bookTable(s.offers, s)}</div>`;
     }).join("");
