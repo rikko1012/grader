@@ -262,6 +262,24 @@ def lc1_autofit(con, now=None, run=None):
     return out
 
 
+# audit-1215 #31: the last autofit result is kept in store meta (beside lc1_autofit_day / lc1_autofit_try), so a restarted worker
+# still reports it - STATE starts empty after every restart and /health read that as 'starting' inside the 25 h grace.
+LC1_LAST_KEY = "lc1_autofit_last"
+
+
+def lc1_remember(con, out):
+    """Keep a non-None autofit summary in meta (None = not run this cycle: the kept one stays). Returns `out`."""
+    if out is not None:
+        store.set_meta(con, LC1_LAST_KEY, out)
+        con.commit()
+    return out
+
+
+def lc1_last(con):
+    """The autofit result for the status file: this process's own, else the one kept in meta by an earlier process."""
+    return STATE.get("lc1_autofit") or store.get_meta(con, LC1_LAST_KEY)
+
+
 def moneylines_loop():
     from .. import odds
     from . import winner_form
@@ -491,6 +509,7 @@ def build_loop():
                     lc1 = _step(con, "lc1_autofit", lambda: lc1_autofit(con))
                     if lc1 is not None:
                         STATE["lc1_autofit"] = lc1
+                        _step(con, "lc1_autofit_keep", lambda: lc1_remember(con, lc1))
                     # lu-1 (line_usual_store.py): closings + "line vs usual" blocks, own stage after the forecasts (never inside
                     # forecast_one), own file; SCOUT_LINE_USUAL=0 = off. A failure leaves the board as it was without the blocks.
                     lu1 = _step(con, "line_usual", lambda: line_usual_store.cycle(con))
@@ -569,7 +588,7 @@ def write_status():
                "last_build": store.get_meta(con, "last_build"), "links": STATE["links"],
                "riot_live_at": store.get_meta(con, "le_live_at"),     # esm-1211: the LoL Esports live read's own stored time
                "last_export": store.get_meta(con, "last_export"), "forecasts": STATE.get("forecasts"), "settled": STATE.get("settled"),
-               "lc1_autofit": STATE.get("lc1_autofit"), "lc1_autofit_try": store.get_meta(con, "lc1_autofit_try"),
+               "lc1_autofit": lc1_last(con), "lc1_autofit_try": store.get_meta(con, "lc1_autofit_try"),
                "export_pending": store.get_meta(con, "export_pending"),
                "history_handoff": STATE.get("handoff"), "last_history_import": store.get_meta(con, "last_handoff"),
                "quarantine": {r[0]: r[1] for r in con.execute(
