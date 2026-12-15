@@ -153,8 +153,15 @@ def event_rows(path, sport, event_id, at):
     if not path.exists():
         return []
     cutoff = instant(at).isoformat()
-    # live + archived source segments (ns-src-archive-1); the SQL below is unchanged and ranks over the union
+    # Rank over the same verified live + archived union (ns-src-archive-1).
     with source_archive.view(path, "history", "sport=? AND event=?", (sport, event_id)) as con:
+        # Some SQLite plans prefer the player index for the window order
+        # and scan every player in the sport for a single requested event.
+        # Only name the exact non-partial index when this store has it.
+        indexed = any(r[1] == "event_history" and not r[4] for r in con.execute("PRAGMA index_list(observations)"))
+        hint = ""
+        if indexed and [r[2] for r in con.execute("PRAGMA index_info(event_history)")] == ["sport", "event"]:
+            hint = " INDEXED BY event_history"
         imported = con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='import_availability'").fetchone()
         avail = ("(SELECT i.imported_at FROM import_availability i WHERE i.revision=observations.revision)"
                  if imported else "NULL")
@@ -164,12 +171,16 @@ def event_rows(path, sport, event_id, at):
                      " AND i.imported_at>?)")
             params.append(cutoff)
         rows = con.execute(
-            "SELECT revision,observed,payload,imported_at FROM (SELECT revision,observed,payload," + avail + " AS imported_at,"
+            "SELECT revision,observed,payload,imported_at,player,scope,start FROM ("
+            "SELECT revision,observed,payload,player,scope,start," + avail + " AS imported_at,"
             " ROW_NUMBER() OVER (PARTITION BY player,scope ORDER BY observed DESC,rowid DESC) AS rn FROM observations"
-            " WHERE sport=? AND event=? AND observed<=?" + extra + ") WHERE rn=1 LIMIT 2000", params).fetchall()
+            + hint + " WHERE sport=? AND event=? AND observed<=?" + extra + ") WHERE rn=1 LIMIT 2000", params).fetchall()
     out = []
-    for revision, observed, payload, imported_at in rows:
+    for revision, observed, payload, imported_at, player, scope, start in rows:
         r = json.loads(payload)
+        if not isinstance(r, dict) or (r.get("sport"), r.get("event_id"), r.get("player_id"),
+                r.get("scope"), r.get("start"), r.get("observed_at")) != (sport, event_id, player, scope, start, observed):
+            raise ValueError("event observation differs from its indexed identity")
         r["_revision"], r["_observed"] = revision, observed
         if imported_at:
             r["source_known_at"], r["imported_at"] = r["known_at"], imported_at
