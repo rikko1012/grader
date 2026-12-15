@@ -122,3 +122,19 @@ def test_38_content_book_never_says_a_push_counts_as_won(monkeypatch):
     for text in (page, md, "\n".join(content_book.__dict__.get("PRODUCT_GUIDE", []) or [])):
         assert "a push counts as won" not in text
     assert "a push counts as won" not in open(os.path.join(root, "content_book.py"), encoding="utf-8").read()
+
+
+# ------------------------------------------------------------------ #54 board_stake: the card's own market type only
+def test_54_card_never_takes_another_market_types_capped_stake(site):
+    from tests.test_audit13_site import _pp_cut_row
+    demon = _pp_cut_row(id="pp-d", line=36.5, line_type="demon", odds_type="demon", units=0.5, units_full=1.0, cap_n=4)
+    std = _pp_cut_row(id="pp-s", line=36.5, line_type="standard", odds_type="standard", units=1.0)
+    for k in ("units_full", "cap_n"):
+        std.pop(k)
+    site.setattr(server, "_bs_rows", lambda: [demon, std])            # the demon row first, cap-cut from 1.0U to 0.5U
+    res = _grade_stub(line=36.5)
+    res["verdict"] = {"side": "Less", "grade": "B+", "p": 0.64, "units": 1.0}
+    v = server.board_stake(res, "kills", "12", 36.5, "standard", book="prizepicks")
+    assert v["units"] == 1.0 and "cap_n" not in v                      # the standard card keeps the standard row's stake
+    d = server.board_stake(res, "kills", "12", 36.5, "demon", book="prizepicks")
+    assert d["units"] == 0.5 and d["cap_n"] == 4 and d["units_full"] == 1.0   # the demon card still gets its own cap

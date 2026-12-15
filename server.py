@@ -2375,6 +2375,9 @@ def board_stake(res, prop, scope, line, line_type="standard", book=None):
         exact = [r for r in rows if (r.get("book") or "underdog") == bk
                  and str(r.get("nick") or r.get("player") or "").lower() == nick.lower() and r.get("prop") == prop
                  and (r.get("scope") or "12") == scope and float(r.get("line") or -1) == float(line) and r.get("side") == v["side"]
+                 # audit-1215 #54: a row that names its market type (PrizePicks feed rows do) must be the card's own
+                 and (not (r.get("line_type") or r.get("odds_type"))
+                      or _lt_norm(r.get("line_type") or r.get("odds_type")) == _lt_norm(line_type))
                  and (st or slug) and same_match(r, slug, st, mid)]
         for r in exact:
             ru = units_all.model_units(r)       # ua-1: the board row's stake before the floor (the card floors its own)
