@@ -111,10 +111,64 @@ def test_21_an_exception_in_one_league_still_forecasts_the_other_and_publishes(h
     assert len(snaps) == 2                               # published on every run
     st = fwd.league_stamps()
     assert st["nfl"]["ok_at"] and "ok_at" not in st["nba"] and "database is locked" in st["nba"]["error"]
-    assert st["_run"]["complete"] is True
+    assert st["_run"]["complete"] is False                # follow-up: a league that raised = the run is not complete
     import json
     rec = json.loads(fwd.run_record_path().read_text(encoding="utf-8"))
     assert "database is locked" in rec["leagues"]["nba"]["error"] and rec["leagues"]["nfl"]["error"] is None
+
+
+def test_21_a_failed_league_keeps_the_last_good_runs_forecast_time_and_reasons(harness, monkeypatch):
+    import json
+
+    from sports import snapshots
+    from sports.model import fwd, pipeline
+    calls, _ = harness
+    monkeypatch.setattr(pipeline, "write_snapshot", lambda **k: {"leagues": {}})
+    state = {"fail": set(), "n": 0}
+
+    def league(scon, hcon, lg, forecast_at=None, log=None):
+        calls.append(f"forecast {lg}")
+        if lg in state["fail"]:
+            raise RuntimeError("one odd offer")
+        state["n"] += 1
+        return {"league": lg, "forecast_at": f"2026-12-15T0{state['n']}:00:00Z", "written": {},
+                "why_none": {f"{lg}:e|{lg}:p|points": "no played games in the player history"}}
+    monkeypatch.setattr(forward, "forecast_league", league)
+    fwd.run(["nba", "nfl"], log=lambda *x: None)
+    good = {lg: snapshots.forward_run(lg) for lg in ("nba", "nfl")}
+    assert good["nba"]["forecast_at"] and good["nba"]["why_none"]
+    assert fwd.league_stamps()["_run"]["complete"] is True
+    state["fail"] = {"nba"}
+    for _ in range(2):                                   # a failed run, then a second one (a carry of a carry)
+        with pytest.raises(RuntimeError):
+            fwd.run(["nba", "nfl"], log=lambda *x: None)
+        run = snapshots.forward_run("nba")
+        assert run["forecast_at"] == good["nba"]["forecast_at"] and run["why_none"] == good["nba"]["why_none"]
+        assert snapshots.forward_run("nfl")["forecast_at"] > good["nfl"]["forecast_at"]    # the other league moved on
+        rec = json.loads(fwd.run_record_path().read_text(encoding="utf-8"))
+        assert "one odd offer" in rec["leagues"]["nba"]["error"]
+        assert fwd.league_stamps()["_run"]["complete"] is False
+    row = {"event_id": "nba:e", "player_id": "nba:p", "stat": "points", "capability": "supported"}
+    assert snapshots.no_forecast_reason(row, {"gradable": True}, snapshots.forward_run("nba")) == \
+        "No Grader forecast: no played games in the player history"       # base: 'No forecast run yet'
+
+
+def test_21_a_first_ever_run_with_a_failed_league_has_no_previous_record_to_carry(harness, monkeypatch):
+    from sports import snapshots
+    from sports.model import fwd
+    real = forward.forecast_league
+
+    def league(scon, hcon, lg, forecast_at=None, log=None):
+        if lg == "nba":
+            raise RuntimeError("one odd offer")
+        return real(scon, hcon, lg, forecast_at=forecast_at, log=log)
+    monkeypatch.setattr(forward, "forecast_league", league)
+    assert fwd.last_run() is None
+    with pytest.raises(RuntimeError):
+        fwd.run(["nba", "nfl"], log=lambda *x: None)
+    run = snapshots.forward_run("nba")
+    assert run["forecast_at"] is None and run["why_none"] == {}             # nothing earlier to keep
+    assert snapshots.forward_run("nfl")["forecast_at"]
 
 
 # ------------------------------------------------------------------------------- #45 re-sighted after forecast time

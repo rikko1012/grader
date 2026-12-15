@@ -547,6 +547,8 @@ def run(leagues=None, forecast_at=None, log=print):
             for lg in leagues:
                 t1 = time.time()
                 r = _forecast_league(forward, scon, hcon, lg, forecast_at, log, failed)     # audit-1215 #21
+                if r.get("error") and set(r) == {"error"}:
+                    r = _with_last_good(lg, r)
                 out["leagues"][lg] = r
                 _stamp_league(lg, r, hist.get(f"{lg}_refresh"), now_utc(), time.time() - t1)   # fo-1: survives a kill
                 if isinstance(r.get("shadow_rvs1"), dict):
@@ -572,8 +574,8 @@ def run(leagues=None, forecast_at=None, log=print):
         out["peak_rss_mb"] = _peak_rss_mb()
         pipeline._atomic_write(run_record_path(), _summary(out))
         pipeline.publish_run(_summary(out))
-        done[0] = True
-        _stamp_run(leagues, started, True, steps, shadow_s)       # fo-1: this run got to the end (forecasts published)
+        done[0] = not failed                            # audit-1215 #21: a league that raised = not complete
+        _stamp_run(leagues, started, done[0], steps, shadow_s)    # fo-1: this run got to the end (forecasts published)
         t1 = time.time()
         try:                                            # sm-2 locked test L2 (REGISTER A5 8): count, score once
             from . import shadow
@@ -645,6 +647,19 @@ def _forecast_league(forward, scon, hcon, lg, forecast_at, log, failed):
         failed.append(e)
         log({"league": lg, "error": f"{type(e).__name__}: {str(e)[:200]}"})
         return {"error": f"{type(e).__name__}: {str(e)[:200]}"}
+
+
+def _with_last_good(lg, r):
+    """audit-1215 #21 follow-up: a failed league's run-record entry keeps the previous run's forecast_at and why_none
+    (what snapshots.forward_run reads), so a member's ungraded line keeps the last good run's reason instead of 'No
+    forecast run yet'. The record on disk is still the previous run's here (this run writes it after every league)."""
+    prev = ((last_run() or {}).get("leagues") or {}).get(lg) or {}
+    out = dict(r)
+    if prev.get("forecast_at"):
+        out["forecast_at"] = prev["forecast_at"]
+    if isinstance(prev.get("why_none"), dict):
+        out["why_none"] = prev["why_none"]
+    return out
 
 
 SN1_ATTEMPT_EVERY_S = 20 * 3600
