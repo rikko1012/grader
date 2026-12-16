@@ -159,5 +159,5 @@ html[data-ui-v3]:not(.hub-open):has(#u-tray-btn:not([hidden])) body.sc-v3-shell 
   html[data-ui-v3]:has(body.sc-v3-shell>.wrap>.modes){--u-tray-lift:calc(60px + env(safe-area-inset-bottom))!important}
 }
 @media (max-width:640px){html[data-ui-v3] body.sc-v3-shell:has(>.wrap>.modes) .u-tray-btn:not(.u-docked){bottom:calc(60px + env(safe-area-inset-bottom))!important}}
-/* ui-qol-1216 (D): the Edge strip's first and last pill rest clear of the scroll fade */
-@media (max-width:1023px){html[data-ui-v3] #u-hub .sc-v3-edge__list{padding-left:8px;padding-right:24px}}
+/* ui-qol-1216 (D): scrolled to its end, the Edge strip's last pill rests clear of the fade */
+@media (max-width:1023px){html[data-ui-v3] #u-hub .sc-v3-edge__list{padding-right:24px}}

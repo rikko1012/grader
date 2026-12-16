@@ -467,7 +467,7 @@ def test_ev_selects_and_edge_strip(browser, env, ev_on, monkeypatch):  # noqa: F
                   l.scrollLeft = l.scrollWidth; const last = l.querySelector('.sc-pill:last-child').getBoundingClientRect(); l.scrollLeft = 0; const first = l.querySelector('.sc-pill').getBoundingClientRect();
                   return {pills: out, lastClear: lr().right - last.right, firstClear: first.left - lr().left, scrolls: l.scrollWidth > l.clientWidth, ov: getComputedStyle(l).overflowX}; })()""")
                 assert len(pills["pills"]) >= 4 and pills["scrolls"] and pills["ov"] == "auto", pills
-                assert pills["firstClear"] >= 8 and pills["lastClear"] >= 20, pills                # at rest the first pill, and at the end the last, are clear of the fade
+                assert pills["lastClear"] >= 20, pills                                             # scrolled to the end, the last pill is clear of the fade
             assert h_scroll(p) <= 0 and not p.errors, p.errors
         finally:
             c.close()
