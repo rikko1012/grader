@@ -885,3 +885,14 @@ html[data-ui-v3] #u-hub #hub-table .h-add:not(.h-add-info):not(.h-add-alt):not(.
   html[data-ui-v3] #u-hub #hub-table.h-has-medge>tbody>tr[data-record].sc-foot2.sc-foot2.sc-foot2{grid-template-areas:"pl pl pl pl sd sd sd sd" "mk mk mk mk mk mk mk mk" "ln ln pj pj pj gr gr gr" "hi hi hi hi hi ed ed ed" "mx mx mx mx mx mx mx mx" "nt nt nt nt nt nt nt nt" "me me me me me me me me" "cp cp cp . . . . ." "mo mo mo mo mo mo st ad"!important}
   html[data-ui-v3] #u-hub #hub-table>tbody>tr[data-record].sc-foot2>td.h-c-compare{justify-self:start}
 }
+/* bugfix-1216 (phones): the colour key ("60%+ / 40-59% / under 40%") was cut at the right edge; List / By game stays beside Sort down to 360px */
+@media (max-width:640px){
+  html[data-ui-v3] #u-hub .sc-bd-legend{flex-wrap:wrap;gap:2px 8px;overflow:visible}
+  html[data-ui-v3] #u-hub .sc-bd-legend .sc-lg-short{white-space:normal}
+  html[data-ui-v3] #u-hub .sc-bd-legend .sc-key i:first-child{margin-left:0}
+}
+@media (min-width:350px) and (max-width:385px){
+  html[data-ui-v3] #u-hub #hub-board-section .h-sortbar{flex:1 1 190px}
+  html[data-ui-v3] #u-hub #hub-board-section .h-viewmode button{padding:0 9px!important}
+  html[data-ui-v3] #u-hub #hub-board-section #hub-sort{padding-left:10px!important;padding-right:24px!important}
+}

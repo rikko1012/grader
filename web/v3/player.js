@@ -1871,7 +1871,7 @@
         + ' aria-label="' + esc(m.name + (has ? ', ' + fx(mv, 1) + ' ' + word + ' a map over ' + m.n + (m.n === 1 ? ' map' : ' maps') + (on >= 0 ? ', Pick ' + (on + 1) + ', press to remove' : ', press to pick') : ', none of his maps here in the last 12 months')) + '">'
         + '<span class="v3p-t3__img v3p-map2__art" aria-hidden="true"' + (PHOTO[m.key] ? '' : ' data-v3p-art="' + esc(a) + '"') + '>' + (PHOTO[m.key] ? '<img src="/v3/photo/map-' + m.key + '-320.webp" srcset="/v3/photo/map-' + m.key + '-320.webp 320w, /v3/photo/map-' + m.key + '-640.webp 640w" sizes="(min-width:1024px) 220px, 46vw" width="320" height="180" alt="" loading="lazy" decoding="async">' : '') + '<i class="v3p-t3__ck">' + (on >= 0 ? '✓' : '') + '</i></span>'
         + '<span class="v3p-t3__nm"><b class="v3p-mapname">' + esc(m.name) + '</b>' + (on >= 0 ? '<em>Pick ' + (on + 1) + '</em>' : '') + '</span>'
-        + '<span class="v3p-t3__st">' + (has ? '<b class="sc-num">' + esc(fx(mv, 1)) + '</b> ' + word + ' a map · ' + m.n + (m.n === 1 ? ' map' : ' maps') : 'None of his maps here in 12 months') + '</span>'
+        + '<span class="v3p-t3__st">' + (has ? '<b class="sc-num">' + esc(fx(mv, 1)) + '</b> ' + word + ' a map · ' + m.n + (m.n === 1 ? ' map' : ' maps') : 'No maps here in 12 months') + '</span>'
         + (veto ? '<span class="v3p-t3__vt">' + esc(veto) + '</span>' : '') + (conf ? '<span class="v3p-t3__vt">' + esc(conf) + '</span>' : '') + '</button>';
     }).join('');
     var said = SAID[k] || (sel.length === 2 ? 'Two maps picked. Picking a third replaces Pick 1.' : sel.length === 1 ? 'One map picked. Pick one more to combine them.' : 'Pick two maps to combine them.');
@@ -2076,12 +2076,21 @@
     /* the hub repainted the whole card: keep the member where they were (a tab change keeps the tabs in view) */
     var tab = box.dataset.tab;
     if (last.id === id && box.__v3pPainted !== box.firstElementChild) {
-      var tabs = box.querySelector(':scope > .h-card-tabs');
-      var want = last.tab === tab ? last.top : Math.min(last.top, tabs ? tabs.offsetTop : last.top);
+      var want = last.tab === tab ? last.top : Math.min(last.top, tabsTop(box));
       if (Math.abs(box.scrollTop - want) > 2) box.scrollTop = want;
     }
     box.__v3pPainted = box.firstElementChild;
     last.id = id; last.tab = tab;
+  }
+  /* where the card's tab row sits in the scrolled card. Layout 3 hides the hub's own row (its offsetTop reads 0, which threw a phone back
+     to the top of the card on every tab press) and its own row is sticky, so it is measured unstuck. */
+  function tabsTop(box) {
+    var t = box.querySelector(':scope > .v3p-tabs3') || box.querySelector(':scope > .h-card-tabs');
+    if (!t || !t.getClientRects().length) return Infinity;
+    var pos = t.style.position; t.style.position = 'static';
+    var y = t.getBoundingClientRect().top - box.getBoundingClientRect().top - box.clientTop + box.scrollTop;
+    t.style.position = pos;
+    return Math.max(0, Math.round(y));
   }
   /* the phone shows the combined bar only once the card's own Add button (the decision strip) has scrolled out of view: on first view
      the strip itself is the action, and the bar never sits over the pick summary (player.css, max-width 1023px) */
@@ -2132,11 +2141,16 @@
     if (t.hasAttribute('data-v3p-fold')) { e.preventDefault(); FOLD3 = !t.parentNode.open; paint(); return; }
     if (t.hasAttribute('data-v3p-tab')) {
       var tb = t.getAttribute('data-v3p-tab'), own = tb === 'results' || tb === 'maps' || tb === 'duo' || tb === 'evidence', cg = tb === 'game' ? gameOf(cur3rec(box), cur3doc()) : null, hubTab = own ? 'overview' : cg ? cg.hub : tb;
+      var wasTop = box.scrollTop;
       T3[id] = tb;
       var hb = box.querySelector(':scope > .h-card-tabs [data-hub="card-tab"][data-id="' + hubTab + '"]');
       if (hb && box.dataset.tab !== hubTab) hb.click();
       paint();
       var nt = box.querySelector('[data-v3p-tab="' + tb + '"]'); if (nt) nt.focus({preventScroll: true});
+      /* a new view starts at the tab row: never above it (the row was off the screen), never mid-way down the new view */
+      var keep = Math.min(wasTop, tabsTop(box));
+      if (Math.abs(box.scrollTop - keep) > 2) box.scrollTop = keep;
+      last.top = box.scrollTop;
       return;
     }
     if (t.hasAttribute('data-v3p-pool')) {

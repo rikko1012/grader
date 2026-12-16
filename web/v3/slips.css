@@ -550,6 +550,10 @@ html[data-ui-v3] #u-hub .h-batch-slots i.on{background:var(--sc-accent);height:1
   html[data-ui-v3] #u-hub #hub-studio-section .sb-band{padding-right:max(24px,calc(100% - var(--sc-max) + 24px))}
 }
 
+/* bugfix-1216: the settings showed through the gap between the docked Generate bar and the bottom bar */
+@media (max-width:1023px){
+  html[data-ui-v3] #u-hub .sb-rail::after{content:"";position:absolute;top:100%;left:0;right:0;height:24px;background:var(--sc-bg);pointer-events:none}
+}
 /* bugfix-1216: My slip's two actions are 377px side by side: "Download lineup image" ran 33px off a 360px phone and 73px off a 320px one */
 @media (max-width:430px){
   html[data-ui-v3] #u-hub #hub-studio-section .sb-band .h-studio-intro>button{padding:0 8px;gap:5px;font-size:13px}

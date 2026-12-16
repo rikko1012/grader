@@ -6,6 +6,7 @@
 import pytest
 
 import server
+import whop_auth
 from tests.test_card_factors_browser import FLAGS
 from tests.test_expansion_main_board import expansion  # noqa: F401
 from tests.test_pickem_ev_browser import ev_on  # noqa: F401
@@ -92,5 +93,79 @@ def test_ev_empty_title_stands_on_its_own_line(browser, env, ev_on, monkeypatch)
     try:
         p.wait_for_selector("#hub-ev-section:not([hidden]) .h-empty-title")
         assert p.evaluate("getComputedStyle(document.querySelector('#hub-ev-section .h-empty-title')).display") == "block"
+    finally:
+        c.close()
+
+
+@pytest.mark.parametrize("width", [360, 375])
+def test_phone_toolbar_key_and_view_switch_fit(browser, env, expansion, monkeypatch, width):  # noqa: F811
+    """List / By game beside Sort, and the colour key whole (it was cut at "60%")"""
+    c, p = open_page(browser, env, monkeypatch, width)
+    try:
+        p.wait_for_selector(ROW)
+        p.wait_for_timeout(400)
+        sort, mode = p.evaluate(BOX, "#hub-sort")[0], p.evaluate(BOX, "#hub-board-section .h-viewmode")[0]
+        assert abs((sort["t"] + sort["b"]) / 2 - (mode["t"] + mode["b"]) / 2) <= 4 and mode["r"] <= width, (sort, mode)
+        key = p.evaluate(BOX, "#u-hub .sc-bd-legend .sc-key")[0]
+        assert key["r"] <= width - 8, key
+    finally:
+        c.close()
+
+
+def test_phone_card_tabs_stay_in_view(browser, env, expansion, monkeypatch):  # noqa: F811
+    """every press on a tab keeps the tab row on the screen (six of the eight threw the card back to its top, the row below the fold)"""
+    c, p = open_page(browser, env, monkeypatch, 375, height=740)
+    try:
+        open_card(p)
+        p.wait_for_selector("#hub-detail .mp-form")
+        p.wait_for_timeout(500)
+        p.evaluate("document.querySelector('#hub-detail').scrollTop = 900")
+        p.wait_for_timeout(200)
+        tabs = p.locator("#hub-detail .v3p-tabs3 button")
+        n = tabs.count()
+        assert n >= 5
+        for i in [*range(1, n), 0]:
+            tabs.nth(i).click()
+            p.wait_for_timeout(450)
+            row = p.evaluate(BOX, "#hub-detail .v3p-tabs3")[0]
+            assert 0 <= row["t"] and row["b"] <= 740 - 60, (i, row)
+            assert p.evaluate("document.querySelector('#hub-detail').scrollTop") > 100, i
+        assert not p.errors
+    finally:
+        c.close()
+
+
+def test_phone_pages_open_at_the_top_and_the_board_keeps_its_place(browser, env, expansion, monkeypatch):  # noqa: F811
+    c, p = open_page(browser, env, monkeypatch, 375)
+    top = "document.getElementById('hub-center').scrollTop"
+    nav = lambda key: (p.locator(f'[data-v3-nav="{key}"]:visible').last.click(), p.wait_for_timeout(600))   # noqa: E731
+    try:
+        p.wait_for_selector(ROW)
+        p.wait_for_timeout(500)
+        p.evaluate(f"{top} = 700")
+        p.wait_for_timeout(200)
+        nav("slips")
+        assert p.evaluate(top) == 0
+        nav("board")
+        assert p.evaluate(top) > 500
+        nav("edge")
+        assert p.evaluate(top) == 0
+    finally:
+        c.close()
+
+
+@pytest.mark.parametrize("ua,capped", [("Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Version/18.0 Mobile/15E148 Safari/604.1", True),
+                                       ("Mozilla/5.0 (Linux; Android 15) AppleWebKit/537.36 Chrome/140.0 Mobile Safari/537.36", False)])
+def test_iphone_menus_do_not_zoom_the_page(browser, env, expansion, monkeypatch, ua, capped):  # noqa: F811
+    """Safari zooms in on a control under 16px unless the page says maximum-scale=1; Android keeps its pinch zoom"""
+    for k in ("SCOUT_UI_V3", "UI_NEXT"):
+        monkeypatch.setenv(k, "1")
+    c = browser.new_context(user_agent=ua, viewport={"width": 390, "height": 844})
+    try:
+        c.add_cookies([{"name": whop_auth.COOKIE, "value": "good-the-owner", "url": env.url}])
+        p = c.new_page()
+        p.goto(env.url + "/#all-sports")
+        p.wait_for_selector("[data-v3-nav]", state="attached")
+        assert ("maximum-scale=1" in p.get_attribute('meta[name="viewport"]', "content")) is capped
     finally:
         c.close()

@@ -22,6 +22,14 @@
   var PAGE = root.dataset.v3Page || '';
   var MEMBER = {cs2: 1, lol: 1, sports: 1, 'sports-results': 1};
 
+  /* iPhone / iPad: Safari zooms the whole page in when a box or menu with text under 16px is pressed, and can stay zoomed with the page cut
+     off at the side (every filter, sort and line menu is 13-15px). There maximum-scale=1 stops only that: pinch zoom still works. Android
+     would lose pinch zoom, so it is never set there. An iPad says it is a Mac; only an iPad has touch points. */
+  if (/iP(hone|ad|od)/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1)) {
+    var vp = document.querySelector('meta[name="viewport"]');
+    if (vp && !/maximum-scale/.test(vp.content)) vp.content += ', maximum-scale=1';
+  }
+
   var ICON = {
     search: '<svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="9" cy="9" r="5.6"/><path d="M13.2 13.2L17 17"/></svg>',
     sun: '<svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="3.4"/><path d="M10 2v1.8M10 16.2V18M2 10h1.8M16.2 10H18M4.3 4.3l1.3 1.3M14.4 14.4l1.3 1.3M4.3 15.7l1.3-1.3M14.4 5.6l1.3-1.3"/></svg>',
