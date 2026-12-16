@@ -506,11 +506,13 @@
   }
 
   // ---------------------------------------------------------------------------------------------------- board
+  function boardForecast(q, f) { return R.boardForecast ? R.boardForecast(q, f) : f; }
   function decodeBoard(b) {
     return b.markets.map(function (m) { m.ev = b.events[m.e]; m.matchup = matchup(m.ev); return m; });
   }
   function loadBoard(more) {
-    var reqs = [Api.get("/api/sports/board", {league: state.lg}),
+    var lg = state.lg, primary = lg === "nba" ? {league: lg, part: "primary"} : {league: lg};
+    var reqs = [Api.get("/api/sports/board", primary),
                 // bv-1 per-prop history hit rates (sports/board_view.py); a board without it shows "—", never a guess
                 Api.get("/api/sports/board", {league: state.lg, part: "view"}).catch(function () { return {data: {rows: {}}}; })];
     if (more) reqs.push(Api.get("/api/sports/board", {league: state.lg, part: "more"}));
@@ -518,6 +520,7 @@
       var b = rs[0].data, fc = Object.assign({}, b.fc), markets = decodeBoard(b), stats = b.stats;
       if (rs[2]) { markets = markets.concat(decodeBoard(rs[2].data)); Object.assign(fc, rs[2].data.fc); }
       Object.keys(fc).forEach(function (k) { fc[k].id = k; });          // compact copies keyed by forecast id
+      if (lg === "nba" && R.starterMarkets) markets = R.starterMarkets(b, markets, fc, Date.now());
       return {got: rs[0], board: b, markets: markets, fc: fc, stats: stats, injuries: b.injuries || {},
               view: (rs[1].data && rs[1].data.rows) || {}};
     });
@@ -672,7 +675,7 @@
         techDetails([esc(f.m) + " · " + esc(settledText(settledOf(B, f.m))), runLine(B) ? esc(runLine(B)) : ""], fcSource(q.f, f, q)) + "</div>";
     }
     if (q.lr) {
-      var src0 = B.fc[q.lr.f];
+      var src0 = boardForecast(q, B.fc[q.lr.f]);
       return '<div class="sw-num-block sw-scout"><div class="sw-num-label">Grader model</div>' +
         (src0 && src0.mu !== null && src0.mu !== undefined ? '<div class="sw-proj">Projected: <b>' + S.num(src0.mu, 1) + "</b> " + esc(stat) + (src0.iv ? ' <span class="sw-faint">· 80% range ' + src0.iv[0] + "–" + src0.iv[1] + "</span>" : "") + "</div>" : "") +
         (chanceWithheld(q) ? WITHHELD_HTML : q.ca ? threeChances(q.ca.po, q.ca.pu, q.ca.pp, q.l, null, q.x) : threeChances(q.lr.po, q.lr.pu, q.lr.pp, q.l, null, q.x)) + gradeLine(q) +
@@ -708,7 +711,7 @@
       : q.k ? "YES " + S.cents(q.k[0]) + " / " + S.cents(q.k[1]) : q.m ? "O " + S.mult(q.m[0]) + " · U " + S.mult(q.m[1]) : "Standard payout";
     return '<li class="sw-cmp-item"><div class="sw-cmp-top">' + book(q.p) + '<a class="sw-line" href="' + marketHref(m, q) + '"><span class="sw-sr">Line </span>' + S.line(q.l) + "</a></div>" +
       '<div class="sw-cmp-meta"><span><span class="sw-sr">Price / multiplier: </span>' + esc(price) + "</span><span>" + esc(offeredText(q.o)) + "</span><span>Observed " + esc(S.age(q.t)) + "</span>" + quoteSource(q) + "</div>" +
-      (q.p !== "kalshi" ? renderActions(m, q, q.f ? B.fc[q.f] : null, B) : "") + "</li>";
+      (q.p !== "kalshi" ? renderActions(m, q, q.f ? boardForecast(q, B.fc[q.f]) : null, B) : "") + "</li>";
   }
   function compareTables(m, quotes, kq, B) {            // matching lines together; other ordinary lines apart
     if (!quotes.length && !kq.length) return "";
@@ -723,7 +726,7 @@
   }
   function boardCards(rows, B) {
     function offer(m, q) {
-      var f = q.f ? B.fc[q.f] : null;
+      var f = q.f ? boardForecast(q, B.fc[q.f]) : null;
       return '<div class="sw-offer"><div class="sw-offer-head">' + book(q.p) +
         '<a class="sw-line" href="' + marketHref(m, q) + '"><span class="sw-k">Line</span> ' + S.line(q.l) +
         ' <span>' + esc(B.stats[m.st] || m.st) + ' · ' + esc(bookName(q.p)) + '</span></a></div>' +

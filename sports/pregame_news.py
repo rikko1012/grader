@@ -169,7 +169,7 @@ def run_league(con, lg, now=None) -> dict:
         if league == "nba" and selected:
             try:
                 from . import nba_lineups
-                out["nba_starters"] = nba_lineups.capture(con, selected, core.observe)
+                out["nba_starters"] = nba_lineups.capture(con, selected, core.observe, archive=core)
             except Exception as exc:  # noqa: BLE001 - independent source, never log response text or affect ESPN
                 out["nba_starters"] = {"errors": 1, "error": type(exc).__name__}
         for s, e in selected:

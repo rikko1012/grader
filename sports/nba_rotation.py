@@ -61,6 +61,10 @@ def _point(result, model, at):
     point = {"model": model, "mean": round(float(result["mean"]), 6),
              "minutes": round(float(m["value"]), 2), "games": m["own_games"],
              "role": ("starter" if role["starter"] else "bench") if confirmed else "recent"}
+    # A first-pass starter and a later refresh need the same observation
+    # identity. It is distinct from both the forecast and the board build.
+    if confirmed and role["starter"] and model == MODELS[1]:
+        point["starter_at"] = role["observed_at"]
     if team.get("basis") == "rotation_state_known":
         point["out"] = len(team["teammates_out"])
     if _valid(point):
@@ -167,15 +171,12 @@ def attach(forecasts, events, now, *, src=None):
             f["projection_mean"] = point["mean"]
             n += 1
             if (starters and len(row) == 10 and point.get("model") == MODELS[1]
-                    and point["role"] == "recent" and (parse_utc(start) - clock).total_seconds() <= 3600):
+                    and point["role"] in ("recent", "starter") and (parse_utc(start) - clock).total_seconds() <= 3600):
                 pending[fid] = (f, event, context, point)
         except (KeyError, AttributeError, IndexError, ValueError, OverflowError, TypeError):
             continue
     if pending and os.environ.get("SPORTS_NBA_ROTATION_RECHECK", "1") == "1":
         from .nba_rotation_recheck import renew
-        # Reacting to a lineup replaces a fresh projection in place. It
-        # must never make the attachment count larger than the slate.
-        changed = renew(pending, now, doc["as_of"])
-        if refresh:
-            n += changed
+        # Net change includes expired renewals and superseded starters.
+        n += renew(pending, now, doc["as_of"])
     return n

@@ -2,7 +2,8 @@
 
 Only in the existing background board build. Replay must reproduce the
 sealed point. A newly confirmed starter can then use the forward model's
-existing lineup input. The original receipt and chance remain unchanged.
+existing lineup input. A verified substitution can withdraw the old
+starter overlay. The original receipt and chance remain unchanged.
 """
 import os
 import sqlite3
@@ -31,19 +32,55 @@ def renew(pending, now, original):
     memory = _rss_mb()
     if BUDGET_S <= 0 or memory is None or memory > 390:
         return 0
+    withdrawn = []
     try:
-        fresh = _replay(pending, now, original, deadline)
+        fresh = _replay(pending, now, original, deadline, withdrawn)
     except (sqlite3.Error, OSError, KeyError, ValueError, TypeError, OverflowError):
+        fresh = None
+    if time.monotonic() >= deadline:
         return 0
-    if not fresh or time.monotonic() >= deadline:
-        return 0
-    for f, point in fresh:
+    changed = 0
+    for f in withdrawn:
+        f["projection_mean"] = f.pop("rotation")["control"]
+        changed -= 1
+    for f, point in fresh or ():
+        changed += int("rotation" not in f)
         f["rotation"] = point
         f["projection_mean"] = point["mean"]
-    return len(fresh)
+    return changed
 
 
-def _replay(pending, now, original, deadline):
+def _replaced(prior, current, event, f, context, original, now, wall):
+    """Require two complete official fives and an identified incoming player.
+
+    Absence on its own says nothing about participation or availability.
+    """
+    from . import identity, nba_swaps
+    from .model import nba_starters
+
+    if not prior or not current or parse_utc(current["observed_at"]) <= parse_utc(original):
+        return False
+    if any(type(s["status"]) is not int or s.get("withdrawn") for s in (prior, current)):
+        return False
+    u = dict(context, player_id=f["player_id"], game_id=f["event_id"], start_utc=event.start_utc)
+    side = "home" if u["home"] else "away"
+    players = current[side].get("starters") or []
+    if len(players) != 5 or not nba_starters._role(prior, event, u, original, parse_utc(original)):
+        return False
+    old = prior[side]["starters"]
+    if any(type(p[k]) is not str for p in (*players, *old) for k in ("espn", "nba")):
+        return False
+    # Use the same transfer, source-time and identity rules as the pregame
+    # publisher. The existing role reader also validates all five players'
+    # positions, clocks, event and opponent at the time of this board build.
+    if (side, u["player_id"]) not in nba_swaps._removed(prior, current):
+        return False
+    incoming = next(p for p in players if not any(p["espn"] == q["espn"] for q in old))
+    target = dict(u, player_id=identity.player_id("nba", incoming["espn"]))
+    return bool(nba_starters._role(current, event, target, now, wall))
+
+
+def _replay(pending, now, original, deadline, withdrawn):
     from .model import fwd, fwdrec
     cutoff, issued = parse_utc(now), parse_utc(original)
     expired = (cutoff - issued).total_seconds() > MAX_AGE_S
@@ -54,29 +91,49 @@ def _replay(pending, now, original, deadline):
     with closing(news):
         _limit(news, deadline)
         news.execute("BEGIN")
+        from .model import nba_starters, nmr1
+        starters = nba_starters.active(now)
+        games, blocked, checked_players = {}, set(), set()
+        replay = expired
+        if starters and update and nmr1.enabled():
+            prior, replaced = {}, {}
+            for fid, (f, event, context, point) in pending.items():
+                if time.monotonic() >= deadline:
+                    return None
+                eid = f["event_id"]
+                try:
+                    if eid not in games:
+                        games[eid] = None  # Read even a malformed observation only once.
+                        games[eid] = nba_starters._snapshot(news, eid, event.start_utc, now)
+                    if not games[eid] or parse_utc(games[eid]["observed_at"]) <= issued:
+                        continue
+                    if point["role"] == "recent":
+                        replay = True
+                        continue
+                    if point["role"] != "starter" or point["model"] != MODEL + "+" + nba_starters.feed.KIND:
+                        continue
+                    if eid not in prior:
+                        prior[eid] = None
+                        prior[eid] = nba_starters._snapshot(news, eid, event.start_utc, original)
+                    key = (eid, f["player_id"], context["team"], context["opp"], context["home"], context["prev_started_utc"])
+                    if key not in replaced:
+                        if len(checked_players) >= MAX_PLAYERS:
+                            return None
+                        checked_players.add(key)
+                        replaced[key] = _replaced(prior[eid], games[eid], event, f, context,
+                                                  original, now, parse_utc(fwdrec._now()))
+                    if replaced[key]:
+                        blocked.add(fid)
+                        if not expired:
+                            withdrawn.append(f)
+                except (KeyError, TypeError, AttributeError, IndexError, ValueError, OverflowError):
+                    continue
+        if not replay:
+            return None
         checked = fwdrec.report_read_at(news, "nba", now)
         if (not checked or not 0 <= (cutoff - parse_utc(checked)).total_seconds() <= MAX_AGE_S
                 or (expired and parse_utc(checked) <= issued)):
             return None
-        from .model import nba_starters, nmr1
-        starters = nba_starters.active(now)
-        games = {}
-        if not expired:
-            if not starters or not update:
-                return None
-            # Cheap exit before reading any history when the league
-            # hasn't published a more recent five for the eligible games.
-            for f, event, _, _ in pending.values():
-                eid = f["event_id"]
-                if eid not in games:
-                    if time.monotonic() >= deadline:
-                        return None
-                    try:
-                        games[eid] = nba_starters._snapshot(news, eid, event.start_utc, now)
-                    except (KeyError, TypeError, IndexError, ValueError, OverflowError):
-                        games[eid] = None
-            if not any(game and parse_utc(game["observed_at"]) > issued for game in games.values()):
-                return None
         art = nmr1.load()
         if not art or nmr1.VERSION + ":" + art["sha"] != MODEL or not nmr1.enabled():
             return None
@@ -96,7 +153,9 @@ def _replay(pending, now, original, deadline):
             # transaction. Include the whole roster and never cache across builds.
             return fwdrec.read_availability(news, "nba", now, eid, start, ids, checked)
 
-        for f, event, context, previous in pending.values():
+        for fid, (f, event, context, previous) in pending.items():
+            if fid in blocked or (not expired and previous["role"] != "recent"):
+                continue
             if time.monotonic() >= deadline:
                 return None
             if model != previous["model"]:
@@ -112,8 +171,9 @@ def _replay(pending, now, original, deadline):
                     continue
                 key = (eid, pid, context["team"], context["opp"], context["home"], context["prev_started_utc"])
                 if key not in players:
-                    if len(players) >= MAX_PLAYERS:
+                    if key not in checked_players and len(checked_players) >= MAX_PLAYERS:
                         return None
+                    checked_players.add(key)
                     u = dict(context, player_id=pid, game_id=eid, start_utc=start)
                     c = nmr1.core(boxes, params, u, now, lambda ids: availability(eid, start, tuple(sorted(ids))))
                     if not c["ok"] or c["availability"].get("lineup_schedule_mismatch"):

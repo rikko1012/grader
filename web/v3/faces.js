@@ -33,10 +33,37 @@
   var EMPTY_RETRY_MS = 15000;                              /* a list that came back empty (a cold server) is asked again sooner */
 
   /* ---------------------------------------------------------------- the ready-picture lists */
-  function want(sport) {
+  // A restart can return a team logo minutes before its player's photo. Only
+  // recheck a visible missing CS2 face, never fetch an unverified file by name.
+  var csCheck = 0, csRechecks = 0;
+  function missingCS2Photo() {
+    var selector = '#hub-detail[data-id^="cs2|"] .v3p-avatar, ' +
+      '#hub-detail[data-id^="cs2|"] .h-card-head > .u-face, ' +
+      '.v3p-duo .d-portrait, .v3p-duo .d-mini, #hub-rows tr[data-record^="cs2|"] .h-c-player';
+    var boxes = D.querySelectorAll(selector);
+    for (var i=0; i<boxes.length; i++) {
+      var n = boxes[i], rect = n.getBoundingClientRect();
+      if (rect.top >= window.innerHeight || rect.bottom <= 0 || !rect.width || !rect.height) continue;
+      if (!n.querySelector('.v3f-img, .u-face-shot, [data-kind="portrait"] img') &&
+          !(n.dataset.face && n.querySelector('img'))) return true;
+    }
+    return false;
+  }
+  function checkCS2() {
+    csCheck = 0;
+    if (D.hidden || LOADING.cs2 || csRechecks >= 4 || !missingCS2Photo()) return;
+    if (Date.now() - LAST.cs2 < EMPTY_RETRY_MS) return;
+    csRechecks++;
+    want('cs2', true);
+  }
+  function want(sport, visibleCS2) {
     if (!WITH[sport] || PAGE === 'landing' || PAGE === 'record') return;
     SEEN[sport] = 1;
-    if (LOADING[sport] || (LAST[sport] && Date.now() - LAST[sport] < REFRESH_MS)) return;
+    if (sport === 'cs2' && !csCheck && csRechecks < 4 && !D.hidden) {
+      csCheck = setTimeout(checkCS2, 22500);
+    }
+    var refresh = sport === 'cs2' && visibleCS2 === true ? EMPTY_RETRY_MS : REFRESH_MS;
+    if (LOADING[sport] || (LAST[sport] && Date.now() - LAST[sport] < refresh)) return;
     LOADING[sport] = 1;
     fetch('/img/index/' + sport + '.json', {credentials: 'same-origin'}).then(function (r) {
       return r.ok ? r.json() : null;

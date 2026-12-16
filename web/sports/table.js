@@ -41,13 +41,81 @@
     }
     return sc;
   }
+  // Classic reuses each part separately (including stale replies). Apply the current NBA notice
+  // to both sets of quotes on every read. Never change the cached feed or an offer/forecast ID.
+  var starterNotices = new Map(), starterCopies = new WeakMap();
+  function boardForecast(q, f) {
+    var copy = starterCopies.get(q);
+    return f && copy && copy.id === f.id ? copy : f;
+  }
+  function starterMarkets(head, markets, fc, now) {
+    if (head.league !== "nba" || head.part !== "primary" || !Number.isFinite(now)) return markets;
+    function clock(s) {
+      return typeof s === "string" && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(s) &&
+        Number.isFinite(Date.parse(s)) && new Date(s).toISOString() === s.slice(0, -1) + ".000Z";
+    }
+    function point(n) { return Number.isFinite(n) && n > 0 && n <= 200; }
+    // Keep confirmed withdrawals until tip across an out-of-order or incomplete re-read.
+    starterNotices.forEach(function (n, key) { if (Date.parse(n.start) <= now) starterNotices.delete(key); });
+    var change = head.nba_starter_changes;
+    if (change && change.v === 1 && Array.isArray(change.rows) && change.rows.length <= 128) {
+      change.rows.forEach(function (n) {
+        if (!n || ![n.event, n.player, n.home, n.away].every(function (v) { return typeof v === "string"; }) ||
+            !/^nba:espn:[1-9]\d*$/.test(n.event) || !/^nba:player:espn:[1-9]\d*$/.test(n.player) ||
+            !/^nba:team:espn:[1-9]\d*$/.test(n.home) || !/^nba:team:espn:[1-9]\d*$/.test(n.away) ||
+            n.home === n.away || (n.team !== n.home && n.team !== n.away) ||
+            ![n.prior, n.seen, n.start].every(clock) || n.prior >= n.seen || Date.parse(n.seen) > now || Date.parse(n.start) <= now) return;
+        var key = [n.event, n.player, n.home, n.away, n.team, n.start, n.prior, n.seen].join("|");
+        starterNotices.set(key, Object.assign({}, n));
+        if (starterNotices.size > 128) starterNotices.delete(starterNotices.keys().next().value);
+      });
+    }
+    if (!starterNotices.size) return markets;
+    var notices = Array.from(starterNotices.values());
+    return markets.map(function (m) {
+      var ev = m.ev;
+      if (!ev || ev.started || ev.locked || ev.status !== "scheduled" || !ev.home || !ev.away || !Array.isArray(m.q) ||
+          ["points", "rebounds", "assists", "threes"].indexOf(m.st) < 0) return m;
+      var match = notices.filter(function (n) {
+        return m.e === n.event && m.pid === n.player && m.tid === n.team && ev.start_utc === n.start &&
+          ev.home.team_id === n.home && ev.away.team_id === n.away && Date.parse(n.seen) <= now;
+      });
+      if (!match.length) return m;
+      return Object.assign({}, m, {q: m.q.map(function (q) {
+        var sc = scoutAt(q, fc), f = sc && fc[sc.fid], r = f && f.rotation;
+        if (!r || q.v === "one_sided" || f.m !== "sm-1" || r.model !== "nmr-1:92b96882d1b7c7a5+nba_starters_v1" ||
+            r.role !== "starter" || !clock(r.starter_at) || !clock(r.at) || r.starter_at > r.at ||
+            !match.some(function (n) { return r.starter_at <= n.prior && r.at < n.seen; })) return q;
+        // same_line_forecasts also shares q.f across books. Unlike a line read,
+        // the other book must quote the native forecast's exact line.
+        var sourceLine = q.f === sc.fid ? q.l : q.lr && q.lr.ln, ab = f.ab, control = null;
+        function sameCalibration(src) { return !src.ca || src.ca.f === undefined || src.ca.f === sc.fid; }
+        if (point(r.control) && point(f.mu) && Number.isFinite(f.ln) && f.mu === r.mean && !f.rv && Array.isArray(ab) && ab.length === 3 &&
+            ab[0] === "sm-1:5ec8adf73a6dad18" && ab[2] && sourceLine === f.ln && sameCalibration(q) &&
+            (q.r === ab[2] ? [q] : m.q).some(function (src) {
+              return src.f === sc.fid && src.r === ab[2] && src.l === f.ln && sameCalibration(src) && PICKEM_ORDER.indexOf(src.p) >= 0 &&
+                Array.isArray(src.o) && src.o.length === 2 && src.o[0] === 1 && src.o[1] === 1 &&
+                (src.v === "standard" || src.v === "balanced");
+            })) control = r.control;
+        var copy = Object.assign({}, q), shown = propRow(m, q, {fc: fc, now: now});
+        var after = leanOf(Object.assign({}, sc, {mu: control}), q.l, "nba");
+        // A control can invalidate a published side, never grant a new one, even on an older board.
+        if (!shown.heldCode && (control === null || (shown.lean && shown.lean !== after) ||
+            (!shown.lean && after && !(q.x && q.x.v === "cf-2")))) {
+          copy.x = {b: "starter_change", wh: "cw-1204b", t: "The starting lineup changed. Waiting for a new forecast."};
+        }
+        starterCopies.set(copy, Object.assign({}, f, {mu: control, rotation: null}));
+        return copy;
+      })});
+    });
+  }
   function scoutRaw(q, fcmap) {
-    var f = q.f ? fcmap[q.f] : null;
+    var f = q.f ? boardForecast(q, fcmap[q.f]) : null;
     if (f && S.kindOf(f.m) !== "market" && nn(f.po) && nn(f.pu))
       return withRc({po: f.po, pu: f.pu, pp: f.pp || 0, mu: nn(f.mu) ? f.mu : null, iv: f.iv || null, model: f.m, fid: f.id || q.f,
               at: f.at, via: "forecast", vs: f.vs || null}, f);
     if (q.lr && nn(q.lr.po) && nn(q.lr.pu)) {
-      var s = fcmap[q.lr.f] || {};
+      var s = boardForecast(q, fcmap[q.lr.f]) || {};
       return withRc({po: q.lr.po, pu: q.lr.pu, pp: q.lr.pp || 0, mu: nn(s.mu) ? s.mu : null, iv: s.iv || null, model: s.m || "sm-1",
               fid: q.lr.f, at: s.at || null, via: "line_read", vs: s.vs || null, srcLine: q.lr.ln}, s);
     }
@@ -311,7 +379,7 @@
              leanOf: leanOf, sideChances: sideChances, noStakeKind: noStakeKind, NO_STAKE_TEXT: NO_STAKE_TEXT, CHANCE_EXCL_LABEL: CHANCE_EXCL_LABEL, graderChances: graderChances, leanWithMarket: leanWithMarket, chanceWithheld: chanceWithheld, hitAt: hitAt, confidence: confidence, propRow: propRow, hitRate: hitRate,
              primaryQuote: primaryQuote, started: started, SORTS: SORTS, sortRows: sortRows, effectiveSort: effectiveSort, groupRows: groupRows,
              edgeText: edgeText, hitText: hitText, seasonLabel: seasonLabel, headshotUrl: headshotUrl, logoUrl: logoUrl,
-             espnId: espnId};
+             espnId: espnId, boardForecast: boardForecast, starterMarkets: starterMarkets};
   if (typeof module !== "undefined" && module.exports) { module.exports = api; return; }
   root.SportsRows = api;
 

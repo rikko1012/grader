@@ -238,11 +238,21 @@ def _snapshot(feed, start, event, index, counts):
     return result
 
 
-def capture(con, due, observe):
+def capture(con, due, observe, *, archive=None):
     """Run independently of ESPN summary success. Never write generic lineup rows."""
     counts = Counter(requested=0, games=0, teams_verified=0, teams_unverified=0, written=0, errors=0)
     if not enabled():
         return {"disabled": True}
+    from . import nba_swaps
+    swaps = []
+
+    def finish(**extra):
+        try:
+            counts["active_swaps"] = nba_swaps.publish(swaps, now())
+        except Exception:  # Keep the archive usable even if the cache is unavailable.
+            counts["swap_errors"] += 1
+        return dict(counts, **extra)
+
     at = now()
     day = eastern(at).strftime("%Y%m%d")
     eligible = []
@@ -269,12 +279,12 @@ def capture(con, due, observe):
         except (KeyError, ValueError, TypeError):
             continue
     if not eligible:
-        return dict(counts)
+        return finish()
     by_event = Counter(eid for _, _, eid, _ in eligible)
     by_pair = Counter(pair for _, _, _, pair in eligible)
     roster = listed_roster.entries(config.CACHE_DB, at.timestamp(), publish_ttl=WINDOW.total_seconds())
     if not roster:
-        return dict(counts, roster_unavailable=True)
+        return finish(roster_unavailable=True)
     index = _index(roster)
     feed = _feed(day, at, counts)
     for start, e, eid, pair in eligible:
@@ -328,6 +338,11 @@ def capture(con, due, observe):
             )
             counts["written"] += r["new"] + r["changed"]
             counts["budget_skipped"] += r["budget_skipped"]
+            if archive is not None and teams and last and (r.get("new") or r.get("changed") or r.get("unchanged")):
+                try:
+                    swaps.extend(nba_swaps.changes(con, eid, pair, start, observed, snap, archive))
+                except Exception:  # A cache refresh cannot invalidate a committed observation.
+                    counts["swap_errors"] += 1
         except (KeyError, ValueError, TypeError, AttributeError, OverflowError):
             counts["errors"] += 1
-    return dict(counts)
+    return finish()

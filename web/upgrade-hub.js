@@ -2014,11 +2014,16 @@ export function mount(C) {
   function rotationHtml(r) {
     const p=r.scout?.rotation, college=r.sport==='cbb';
     if ((!college&&r.sport!=='nba')||!p||!num(p.minutes)||!num(p.games)||!num(r.scout.projection))return '';
-    const role=college?'Recent rotation':p.role==='starter'?'Confirmed starter':p.role==='bench'?'Confirmed bench':'Recent rotation';
+    // A cached card may predate a lineup change. This clock belongs to the estimate.
+    const at=r.scout.projection_at;
+    const starter=!college&&p.role==='starter';
+    const role=starter
+      ?(typeof at==='string'&&Number.isFinite(Date.parse(at))?'Starter in '+when(at)+' estimate':'Starter when projected')
+      :!college&&p.role==='bench'?'Confirmed bench':'Recent rotation';
     const basis=college
       ?'Minutes reflect how often this player started recently and how long they played in each role. Games with five fouls are counted separately when there is enough history.'
       :p.role==='recent'?'Minutes use recent playing time, starts and rest. No confirmed lineup was available for this projection.'
-      :'Minutes use the pregame lineup, recent playing time and rest.';
+      :'Minutes use the pregame lineup, recent playing time and rest.'+(starter?' The lineup can change before tipoff.':'');
     const news=college?'':!num(p.out)?' No verified absence adjustment.':p.out===0?' No rotation teammates were confirmed out.':
       ' The model redistributes minutes and opportunities for '+p.out+(p.out===1?' absent teammate.':' absent teammates.');
     const notes=college?'A separate model estimates the chance of clearing the line. This total alone cannot earn a grade.':
@@ -3362,8 +3367,8 @@ export function mount(C) {
     const sp=mtArbSplit(x);
     const leg=(l,i)=>`<div class="h-pc-cell h-pc-leg" data-label="Bet ${i+1}"><span>${esc(l.book_label)} ${esc(mtSide(l.side))} ${esc(x.line)} ${esc(l.american||'')}</span><small>stake <b>${sp?mtCents(sp.stakes[i]):'—'}</b></small><small class="h-pc-leg-age">checked ${esc(mtAgo(mtAge(l)).replace('Time unavailable','—').toLowerCase())}</small></div>`;   /* T21: each leg's own age */
     return `<li class="h-pc-row h-pc-arb"><div class="h-pc-cell h-pc-pick" data-label="Pick">${mtPick({...x,side:null})}${mtAlt(x)}</div>${(x.legs||[]).map(leg).join('')}`
-      +`<div class="h-pc-cell h-pc-value" data-label="Either way you get">${sp?`<span class="h-pc-chip"><b>${mtCents(sp.back)}</b> back <i>(+${mtCents(sp.back-sp.total)})</i></span>`:'<span class="h-pc-chip h-pc-short">No margin at this stake</span>'}${NEXT?`<small class="h-pc-margin">Margin ${Number(x.return_per_100).toFixed(2)}%</small>`:''}</div>`
-      +`<div class="h-pc-cell h-pc-age" data-label="Oldest leg checked">${esc(mtAgo(mtLegsAge(x)))}${sp?mtDraftControl(x,'arb'):'<small>Rounding to whole cents leaves no margin at this total. A larger total keeps it.</small>'}</div></li>`;
+      +`<div class="h-pc-cell h-pc-value" data-label="Either way you get">${sp?`<span class="h-pc-chip"><b>${mtCents(sp.back)}</b> back <i>(+${mtCents(sp.back-sp.total)})</i></span>`:'<span class="h-pc-chip h-pc-short">No margin at this stake</span>'}${NEXT&&sp?`<small class="h-pc-margin">Margin ${Number(x.return_per_100).toFixed(2)}% before rounding</small>`:''}</div>`
+      +`<div class="h-pc-cell h-pc-age" data-label="Oldest leg checked">${esc(mtAgo(mtLegsAge(x)))}${sp?mtDraftControl(x,'arb'):'<small>Rounding to whole cents leaves no margin at this total.</small>'}</div></li>`;
   }
   const mtHead=cols=>`<li class="h-pc-row h-pc-head" aria-hidden="true">${cols.map(c=>`<div class="h-pc-cell">${c}</div>`).join('')}</li>`;
   function mtCompareMarkets(rows,filters){

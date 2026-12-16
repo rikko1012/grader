@@ -161,3 +161,24 @@ def test_card_math():
     if not node:
         pytest.skip("Node is not installed")
     subprocess.run([node, str(Path(__file__).with_name("cs2_matchups.test.js"))], check=True, timeout=12)
+
+
+def test_boot_warm_obeys_ui_switch_and_failure_is_isolated(monkeypatch):
+    import img_index
+    import server
+
+    called = []
+    monkeypatch.setattr(img_index, "warm_cs2", lambda srv: called.append(srv) or len(called) > 1)
+    monkeypatch.setenv("SCOUT_UI_V3", "0")
+    assert server._try_cs2_portraits() is True
+    assert not called
+    monkeypatch.setenv("SCOUT_UI_V3", "1")
+    assert server._try_cs2_portraits() is False
+    assert server._try_cs2_portraits() is True
+    assert called == [server, server]
+
+    def fail(srv):
+        raise OSError
+
+    monkeypatch.setattr(img_index, "warm_cs2", fail)
+    assert server._try_cs2_portraits() is False

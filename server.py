@@ -4028,11 +4028,23 @@ def _shadow_row(r, g, v, row):
     return out
 
 
+def _try_cs2_portraits():
+    """Start the existing image warmer from an already-built board, once per boot."""
+    try:
+        if not ui_v3.ui_v3_default():
+            return True
+        import img_index
+        return img_index.warm_cs2(sys.modules[__name__])
+    except Exception:
+        return False  # optional artwork must never interrupt grading
+
+
 def board_forever():
     """Grade every Underdog CS2 line in the background (gives way to members), so the Board tab is
     instant. Each graded line is also logged (test=2: not a member's pick) so it settles and the
     grader can be measured on a large, unbiased set of real lines."""
     _board_load()                                     # last grades show right away after a restart
+    images_started = _try_cs2_portraits()
     time.sleep(20)
     try:                                              # lu-1 (SCOUT_LINE_USUAL): line vs usual + reason, its own thread every
         import cs2_line_usual                         # few minutes; weight 0, display + side store only
@@ -4048,6 +4060,8 @@ def board_forever():
     except Exception:
         traceback.print_exc()
     while True:
+        if not images_started:
+            images_started = _try_cs2_portraits()
         try:
             # both platforms' lines, each graded at its own line and market type with the same pipeline (same
             # projection for the same player / match / stat / maps and model version; only the line differs)

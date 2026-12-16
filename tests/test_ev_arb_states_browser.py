@@ -105,6 +105,8 @@ def test_arb_row_amounts_equal_draft_after_stake_change(browser, env, monkeypatc
                 t = rows.nth(i).inner_text()
                 if got is None:                                   # $1 on the thin pair: no margin after cent rounding
                     assert 'No margin at this stake' in t and rows.nth(i).locator('[data-hub="price-draft"]').count() == 0, t
+                    assert not rows.nth(i).locator(".h-pc-margin").count()
+                    assert "A larger total keeps it" not in t
                     continue
                 (sa, sb), back = got
                 assert money(sa) in t and money(sb) in t and money(back) + ' back' in t, (stake, t)

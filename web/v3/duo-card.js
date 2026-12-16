@@ -40,15 +40,30 @@
     if (!V.duoPhoto || !active(ctx) || !ctx.match) return;
     var roster = [ctx.match.player].concat(ctx.match.rivals.map(function (r) { return r.player; }));
     ctx.node.querySelectorAll('[data-face]').forEach(function (n) {
-      if (n.querySelector('img') || n.dataset.missing) return;
+      var previous = n.querySelector('img');
       var p = roster.find(function (a) { return a.id === n.dataset.face; });
       if (!p) return;
       var img = V.duoPhoto(p.id,p.team), url = /^(logo|crest)$/.test(n.dataset.kind) ? img.logo : img.portrait;
+      if (previous) {
+        if (previous.getAttribute('src') === url) return;
+        previous.remove();
+        n.classList.remove('d-ready');
+      }
       if (!url || !/^\/img\/[pt]\/cs2\/[1-9][0-9]{0,8}\.webp(?:\?v=[a-f0-9]{1,16})?$/i.test(url)) return;
+      if (n.dataset.missing === url && Date.now() < n.__retryAt) return;
       var im = document.createElement('img');
       im.alt = ''; im.decoding = 'async';
-      im.onload = function () { n.classList.add('d-ready'); };
-      im.onerror = function () { n.dataset.missing = '1'; im.remove(); };
+      im.onload = function () {
+        if (im.parentNode !== n) return;
+        delete n.dataset.missing;
+        n.classList.add('d-ready');
+      };
+      im.onerror = function () {
+        if (im.parentNode !== n) return;
+        n.dataset.missing = url;
+        n.__retryAt = Date.now()+15000;
+        im.remove();
+      };
       n.appendChild(im); im.src = url;
     });
   }
@@ -359,9 +374,23 @@
     var key = ctx.event, found = cache.get(key);
     if (!force && found && Date.now() < found.until) return found.promise;
     var box = {until:Date.now()+ttl}, ac = typeof AbortController === 'function' ? new AbortController() : null;
-    var timer = ac && setTimeout(function () { ac.abort(); },18000);
-    box.promise = Promise.resolve().then(function () {
-      return ctx.fetcher.call(window,ctx.url,{credentials:'same-origin',cache:'no-store',signal:ac?ac.signal:undefined});
+    var timer;
+    function read(owner) {
+      if (ac) timer = setTimeout(function () { ac.abort(); },18000);
+      return owner.fetcher.call(window,owner.url,{credentials:'same-origin',cache:'no-store',signal:ac?ac.signal:undefined});
+    }
+    // One server-requested retry stays inside the event's shared promise. Don't
+    // re-open a closed tab, repeat a permanent failure or poll a busy source.
+    box.promise = Promise.resolve().then(function () { return read(ctx); }).then(function (res) {
+      var wait = res.status === 503 && res.headers && res.headers.get('Retry-After');
+      if (!/^[1-8]$/.test(wait)) return res;
+      if (timer) clearTimeout(timer);
+      return new Promise(function (resolve) { setTimeout(resolve,Number(wait)*1000); }).then(function () {
+        var owner = last;
+        if (cache.get(key) !== box || document.hidden || !owner || !active(owner) ||
+            owner.event !== key || !owner.url || !owner.fetcher || !owner.node.getClientRects().length) return res;
+        return read(owner);
+      });
     }).then(function (res) {
       if (!res.ok) { var e = new Error('compare'); e.status = res.status; throw e; }
       return res.json();

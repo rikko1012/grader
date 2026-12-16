@@ -1,4 +1,4 @@
-/* Matchup header for all sports. The Head-to-head panel itself retains duos.css.
+/* Matchup header for all sports. Head-to-head retains its own dedicated styles.
    Use the original image and game metadata. The clock, event and ranks can wrap. */
 html[data-ui-v3][data-v3-page] #u-hub #hub-detail.v3p-l3 {
   --c-faint:var(--c-muted);--c-head:var(--pg-title);--c-body:var(--sc-font)
