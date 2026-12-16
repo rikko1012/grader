@@ -130,6 +130,9 @@ def attach(forecasts, events, now, *, src=None):
     if not at <= built <= clock or age > RECHECK_LIMIT_S:
         return 0
     refresh = age > MAX_AGE_S
+    # A starter can be confirmed between two scheduled runs, even when
+    # the original point is still fresh. Never infer a reserve from absence.
+    starters = os.environ.get("SPORTS_NBA_ROTATION_STARTERS", "1") == "1"
     pending = {}
     n = 0
     for fid, row in doc["rows"].items():
@@ -163,9 +166,16 @@ def attach(forecasts, events, now, *, src=None):
             f["rotation"] = dict(point, at=doc["as_of"], control=base)
             f["projection_mean"] = point["mean"]
             n += 1
+            if (starters and len(row) == 10 and point.get("model") == MODELS[1]
+                    and point["role"] == "recent" and (parse_utc(start) - clock).total_seconds() <= 3600):
+                pending[fid] = (f, event, context, point)
         except (KeyError, AttributeError, IndexError, ValueError, OverflowError, TypeError):
             continue
     if pending and os.environ.get("SPORTS_NBA_ROTATION_RECHECK", "1") == "1":
         from .nba_rotation_recheck import renew
-        n += renew(pending, now, doc["as_of"])
+        # Reacting to a lineup replaces a fresh projection in place. It
+        # must never make the attachment count larger than the slate.
+        changed = renew(pending, now, doc["as_of"])
+        if refresh:
+            n += changed
     return n

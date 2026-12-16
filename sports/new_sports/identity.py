@@ -153,6 +153,9 @@ _BOOK_SPELLINGS = {
     'cbb:prizepicks:360448': ('DUKE', 'G', 'John Blackwell', 'cbb:espn:5103630', 'G', 'John Blackwell'),
     'cbb:underdog:3b22da9d-f74a-42a9-ba97-248494519502':
         ('DUKE', 'C', 'Patrick Ngongba', 'cbb:espn:4873209', 'C', 'Patrick Ngongba II'),
+    # ESPN 401926136 and the 2026-27 Rutgers roster both list the Jr. suffix.
+    'cbb:underdog:ea7e46b9-29bb-4b3d-abfa-6f7dc218335b':
+        ('RUTG', 'G', 'Darren Buchanan', 'cbb:espn:5105402', 'G', 'Darren Buchanan Jr.'),
 }
 
 # Full team labels on those same book fixtures (2026-12-15). The NHL
@@ -171,6 +174,8 @@ _BOOK_TEAMS = {
     'cbb': {
         'DUKE': ('150', 'DUKE', 'Blue Devils', 'Duke Blue Devils'),
         'CAMP': ('2097', 'CAM', 'Fighting Camels', 'Campbell Fighting Camels'),
+        'RUTG': ('164', 'RUTG', 'Scarlet Knights', 'Rutgers Scarlet Knights'),
+        'SPC': ('2612', 'SPU', 'Peacocks', "Saint Peter's Peacocks"),
     },
 }
 
@@ -305,7 +310,7 @@ def _resolve(offer, events, players, now, max_age_s, start_tolerance_s, catalog=
     ud_nj = sport == 'nhl' and offer.get('platform') == 'underdog' and (
         'nj' in pair or key(offer.get('team')) == 'nj' or opponent == 'nj')
     spelling = _BOOK_SPELLINGS.get(offer.get('player_id')) if (
-        sport == 'nhl' or (sport == 'cbb' and 'camp' in pair)) else None
+        sport == 'nhl' or (sport == 'cbb' and ('camp' in pair or pair == {'rutg', 'spc'}))) else None
     if spelling and sport == 'nhl' and offer.get('player') == spelling[5]:
         spelling = None  # Exact roster spelling takes the normal path.
     abbr_owner=catalog.owners if catalog else {}
