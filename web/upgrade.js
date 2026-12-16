@@ -82,14 +82,17 @@
   }
   async function apiOnce(path, body, keepalive) {
     if (SESSION.ended) throw sessionError();
-    const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), path.startsWith("sport-lines?") ? 7000 : 15000), headers = TOKEN ? { "X-Admin-Token": TOKEN } : {};
+    // These two shared GETs can wait for a cold build. Price age checks still use the original timestamps.
+    const priceRead = body === undefined && (path === "market-tools" || path === "auto-slips");
+    const timeout = path.startsWith("sport-lines?") ? 7000 : priceRead ? 30000 : 15000;
+    const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), timeout), headers = TOKEN ? { "X-Admin-Token": TOKEN } : {};
     try {
       const opt = { signal: ctl.signal, credentials: "same-origin", headers };
       if (body !== undefined) Object.assign(opt, { method: "POST", body: JSON.stringify(body), keepalive: !!keepalive, headers: Object.assign({ "Content-Type": "application/json" }, headers) });
       const r = await fetch(API + path, opt);
       noteServerTime(r);
       let doc = null;
-      try { doc = await r.json(); } catch (e) { doc = null; }
+      try { doc = await r.json(); } catch (e) { if (priceRead && r.ok) throw e; }
       if (!r.ok) {
         const err = await failed(r.status, doc);
         throw path.startsWith("sport-lines?") ? withRetryTime(r, err) : err;

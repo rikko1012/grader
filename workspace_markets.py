@@ -57,6 +57,7 @@ import json
 import math
 import threading
 import time
+from functools import lru_cache
 
 import book_providers as bp
 import workspace_books as wb
@@ -228,7 +229,7 @@ def _others(quotes, exclude, sport, book_rules):
             and q["over"] and q["under"] and book_rules.family_of(q["book"]) != fam and alike(q["book"])]
 
 
-def _consensus(quotes, exclude, side, now, mt, devig, sport=None):
+def _consensus(quotes, exclude, side, now, mt, worst_case, sport=None):
     """Mean over pricing FAMILIES of each other fresh, non-wide, two-sided sportsbook's worst-case fair chance for `side`
     (books of one family are averaged first and count once) -> (p, books, width, families) or None."""
     from gradecore import book_rules
@@ -239,7 +240,7 @@ def _consensus(quotes, exclude, side, now, mt, devig, sport=None):
         w = mt.market_width(q["over"], q["under"])
         if w["wide"]:
             continue
-        wc = devig.worst_case([q["over"], q["under"]], 0 if side == "over" else 1)
+        wc = worst_case(q["over"], q["under"], 0 if side == "over" else 1)
         if wc is None:
             continue
         by.setdefault(book_rules.family_of(q["book"]), []).append(wc[0]); books.append(q["book_label"]); widths.append(w["overround"])
@@ -398,6 +399,13 @@ def arb_eligible(book, sport):
 
 def sheet(srv, sport, now):
     from gradecore import book_rules, devig, market_tools as mt
+
+    # The same exact odds recur across rivals and alternate lines. Only the arithmetic
+    # is reusable. Each quote still has its own clock, settlement rules and family.
+    @lru_cache(maxsize=4096, typed=True)
+    def worst_case(over, under, side):
+        return devig.worst_case([over, under], side)
+
     gs = groups(srv, sport, now)
     if gs is None:
         return {"state": "unavailable", "error": "Board not loaded yet", "ev": [], "arbitrage": [], "flagged": [], "excluded": {}}
@@ -510,7 +518,7 @@ def sheet(srv, sport, now):
                 else:
                     if whole:
                         ex("Whole-number line: push chance not priced"); continue
-                    c = _consensus(quotes, q["book"], side, now, mt, devig, sport)
+                    c = _consensus(quotes, q["book"], side, now, mt, worst_case, sport)
                     if c is None:
                         ex(NO_CONSENSUS); continue
                     p, books, cwidth, cfams = c

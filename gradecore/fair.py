@@ -166,7 +166,7 @@ def _no_push(r, side):
 
 def fair_chance(quotes, side, line, now, *, weights=None, preset="equal", method="worst", min_books=1,
                 required_books=(), min_liquidity=MIN_LIQUIDITY, max_spread=MAX_SPREAD, max_width=MAX_WIDTH,
-                freshness=None, reader=None, exact=False):
+                freshness=None, reader=None, exact=False, _devig_side=None):
     """The weighted fair chance of `side` ('over' / 'under') at the pick'em `line`.
 
     -> {"p": chance given no push or None, "push", "books": clusters used, "sources": [...], "dropped": [...],
@@ -175,6 +175,8 @@ def fair_chance(quotes, side, line, now, *, weights=None, preset="equal", method
         raise ValueError("side must be over or under")
     if method not in METHODS:
         raise ValueError(f"unknown devig method {method!r}")
+    # A bulk scanner may reuse only the pure odds calculation for this pass.
+    solve = devig_side if _devig_side is None else _devig_side
     limits = dict(FRESHNESS_S, **(freshness or {}))
     w_table = dict(PRESETS.get(preset) or {}, **{k.lower(): float(v) for k, v in (weights or {}).items()})
     sources, dropped = [], []
@@ -216,7 +218,7 @@ def fair_chance(quotes, side, line, now, *, weights=None, preset="equal", method
             if width > max_width + 1e-12:
                 drop(q, "wide")
                 continue
-            d = devig_side(q.over, q.under, "over", method if method != "worst" else "multiplicative")
+            d = solve(q.over, q.under, "over", method if method != "worst" else "multiplicative")
             if d is None:
                 drop(q, "unusable prices")
                 continue
@@ -236,7 +238,7 @@ def fair_chance(quotes, side, line, now, *, weights=None, preset="equal", method
             # Worst case for the CHOSEN side at the pick'em line: read every method through the shift, keep the lowest.
             best = None
             for name in WORST_CASE_METHODS:
-                d = devig_side(q.over, q.under, "over", name)
+                d = solve(q.over, q.under, "over", name)
                 if d is None:
                     continue
                 rr = at_line(d[0], q.line, line, reader)

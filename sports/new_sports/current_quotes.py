@@ -6,6 +6,7 @@ a non-actionable row until the regular producer supplies an exact join.
 """
 from datetime import datetime, timedelta, timezone
 import json
+import os
 from pathlib import Path
 import threading
 
@@ -232,17 +233,50 @@ def _combine(sport, base, prior, captures, now):
     return doc
 
 
+def _cbb_base(base, captures, enabled, now):
+    """Remove unproved prior joins before either quote renewal or history restoration."""
+    if not base or (enabled and "underdog" not in captures):
+        return base
+    from .cbb_roster import renewable
+    inventory = captures.get("underdog", (None, {}))[1]
+    rows = []
+    changed = False
+    for row in base["rows"]:
+        old, rid = row["offer"], row["row_id"]
+        if "forecast" in row and old["platform"] == "underdog":
+            fresh = inventory.get(rid)
+            if not renewable(fresh or old, row, enabled):
+                changed = True
+                # A new inventory supplies its own bare quote in _combine.
+                # A disabled switch must also retract a cached join between captures.
+                if "underdog" not in captures:
+                    lock = m._instant(row["source_lock"]) if row.get("source_lock") else None
+                    pending = _reconcile("cbb", rid, old, None, lock, now)
+                    if pending:
+                        rows.append(pending)
+                continue
+        rows.append(row)
+    if not changed:
+        return base
+    counts = dict(base.get("counts", {}), rows=len(rows), rows_joined=sum("forecast" in r for r in rows),
+                  awaiting_analysis=sum(r.get("quote", {}).get("missing_reason") == "refresh_pending" for r in rows))
+    return dict(base, rows=rows, counts=counts)
+
+
 def current(root, sport, env, now=None):
     now = m._instant(now) if now is not None else datetime.now(timezone.utc)
+    numbers = sport != "cbb" or (env.get("SPORTS_CBB_ROSTER_NUMBERS", "1") == "1"
+                                 and os.environ.get("SPORTS_CBB_ROSTER_NUMBERS", "1") == "1")
     if env.get(SWITCH, "1") == "0" or not m.snapshot_on(env):
-        return m.read_snapshot(root, sport, now)
+        base = m.read_snapshot(root, sport, now)
+        return base if numbers else _cbb_base(base, {}, False, now)
     directory = Path(root) / sport
     with _LOCKS[sport]:
         prior = m._load_snapshot(root, sport)
         base = prior if m._fresh(prior, now) else None
         stamps = tuple((p, name, _stamp(directory / name)) for p, name in m.SNAPSHOTS)
         histories = env.get("SCOUT_QUOTE_HISTORY","1") != "0"
-        key = (str(directory), bool(base), stamps, histories)
+        key = (str(directory), bool(base), stamps, histories, numbers)
         cached = _CACHE.get(sport)
         if cached and cached[0] == key and cached[1] is prior and m._fresh(cached[2], now):
             return cached[2]
@@ -259,6 +293,8 @@ def current(root, sport, env, now=None):
                                    repair=repair)
                 if capture is not None:
                     captures[p] = capture
+        if sport == "cbb":
+            base = _cbb_base(base, captures, numbers, now)
         result = _combine(sport, base, prior, captures, now) if captures else base
         if histories and captures and base and result and result["counts"].get("awaiting_analysis"):
             _restore(sport, result, {r["row_id"]:r for r in base["rows"]}, now)

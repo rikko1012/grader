@@ -3,6 +3,8 @@
 Do not strip names globally. Bind the official surname to one unique jersey,
 role and scheduled game. No extra network requests or change to quote hashes.
 """
+import hashlib
+import json
 import os
 import re
 from collections import Counter
@@ -97,3 +99,34 @@ def bound(offer, proof):
     return (os.environ.get("SPORTS_CBB_ROSTER_NUMBERS", "1") == "1"
             and _number(proof["cbb_number"]) and proof["cbb_number"] == offer.get("cbb_number")
             and proof.get("cbb_opponent") == offer.get("opponent_name"))
+
+
+def binding(offer, row, *, numbered):
+    """Bind a worker-verified match without publishing jersey data or changing quote hashes.
+
+    The proof digest already covers the official team IDs. Omit price fields so
+    the same evidence can authorize a history-only refresh on a changed line.
+    """
+    identity = row["identity"]
+    fields = [offer.get(k) for k in (
+        "sport", "platform", "offer_id", "event_id", "player_id", "player", "role", "start",
+        "team", "team_name", "opponent", "opponent_name", "teams", "match")]
+    fields.append(row["forecast"].get("id"))
+    fields.extend(identity.get(k) for k in ("source", "event_id", "player_id", "proof_sha256"))
+    if numbered:
+        if not _number(offer.get("cbb_number")):
+            return None
+        fields.append(offer["cbb_number"])
+    return ("jersey:" if numbered else "direct:") + hashlib.sha256(json.dumps(fields).encode()).hexdigest()
+
+
+def renewable(offer, row, enabled):
+    # Older snapshots have neither the roster number nor the type of proof.
+    # They cannot authorize another quote with only a provider name/line match.
+    if not isinstance(row.get("identity"), dict) or not isinstance(row.get("forecast"), dict):
+        return False
+    tag = row["identity"].get("cbb_binding")
+    if not isinstance(tag, str):
+        return False
+    numbered = tag.startswith("jersey:")
+    return (enabled or not numbered) and tag == binding(offer, row, numbered=numbered)
