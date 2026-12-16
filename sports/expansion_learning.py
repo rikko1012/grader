@@ -533,6 +533,23 @@ def cycle(sport,now=None,budget_s=20):
         capture_reserve=0
     from . import expansion_review_worker
     settled=stage('settle',expansion_review_worker.settle, .10)
+    # Calibration receipts expire. Take them after the primary captures and
+    # settlement, before slow compaction and supplementary feedback. The
+    # recorder still enforces its own .85s limit and the original cycle end.
+    published_cycle=isinstance(published,dict) and 'published' in published
+    def record_forward():
+        started=time.monotonic()
+        try:
+            from . import pregame_calibration
+            return pregame_calibration.capture(sport, now, deadline)
+        except Exception as exc:
+            return {'state':'error','reason':type(exc).__name__}
+        finally:
+            stages['pg04_forward']={'seconds':round(time.monotonic()-started,3)}
+    before_upkeep=(published_cycle and early and os.getenv('SPORTS_EARLY_FORWARD_1216','1')=='1'
+                   and deadline-time.monotonic() >= .85+budget_s*.10)
+    if before_upkeep:
+        forward=record_forward()
     upkeep={'forecasts': stage('forecast_compact',fc.compact, .05),
             # Page repacking took 2.17s on the live 100 MB tennis store. Keep it
             # within the existing cycle deadline, with room beyond archive reads.
@@ -568,13 +585,8 @@ def cycle(sport,now=None,budget_s=20):
             upkeep['quality']=after_traces(boards.root(sport), sport, now=now)
         except Exception as exc:
             upkeep['quality']={'state':'error','reason':type(exc).__name__}
-    if isinstance(published,dict) and 'published' in published:
-        # PG-04F reserves no scheduling time. No feedback into grades or publication.
-        try:
-            from . import pregame_calibration
-            upkeep['pg04_forward'] = pregame_calibration.capture(sport, now, deadline)
-        except Exception as exc:
-            upkeep['pg04_forward'] = {'state':'error','reason':type(exc).__name__}
+    if published_cycle:
+        upkeep['pg04_forward'] = forward if before_upkeep else record_forward()
     result={'sport':sport,'at':now,'reviews':reviewed,'forecasts':captured,'totals':totals,
             'mode':'shadow','release_allowed':False, 'published_model':published, 'published_reviews':settled,
             'upkeep':upkeep,'storage':{'learning':_step(storage,sport),'forecasts':_step(fc.storage,sport)}}

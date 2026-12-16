@@ -2,10 +2,51 @@
 import json
 import os
 import sqlite3
+import time
+from collections import Counter
 from contextlib import closing
 from datetime import datetime, timezone
 
 from forecast_feedback import settled_feedback as fb
+
+
+def _opportunity_step(step, root, sport, doc, opts):
+    """Recover one rolled-back outcome batch within the original worker slot."""
+    from . import opportunity_expansion as exp
+
+    deadline = time.monotonic() + opts.get("budget", .8)
+    try:
+        return step(root, sport, doc, **opts)
+    except TimeoutError as exc:
+        # Never retry a failed pregame commit, expired offer or unrelated job.
+        if (step is not exp.observe or str(exc) != "opportunity settlement budget"
+                or os.getenv("SPORTS_REVIEW_RETRY_1216", "1") != "1"
+                or time.monotonic() >= deadline):
+            raise
+        single = opts.get("single", False)
+        journal = exp.single_offer.journal(root) if single else root
+        # Stock observer aborted the complete transaction. Advance checked only
+        # for this prefix, alongside its original results and availability times.
+        reviews, checked = exp._reviews(root, sport, time.time(), single=single)
+        remaining = deadline - time.monotonic()
+        if remaining <= 0 or not checked:
+            raise
+        prefix = checked[:8]
+        outcomes = [row for row in reviews if row[1] in prefix]
+        result = exp.op.write(journal, outcomes=outcomes, checked=prefix, budget=min(.25, remaining))
+        if result.get("paused"):
+            return result
+        result.update(retry_checked=len(prefix), deferred_checks=len(checked) - len(prefix))
+        # A backlog should not suppress newly offered pregame observations.
+        # Recheck freshness with the real clock and enforce the same write guard.
+        if time.monotonic() < deadline:
+            counts = Counter()
+            rows = exp._outputs(root, sport, doc, time.time(), deadline, counts, single=single)
+            result.update(counts)
+            remaining = deadline - time.monotonic()
+            if rows and remaining > 0:
+                result.update(exp.op.write(journal, rows, budget=min(.25, remaining)))
+        return result
 
 
 def _opportunities(root, sport, doc, stats):
@@ -30,7 +71,7 @@ def _opportunities(root, sport, doc, stats):
             history._EVENTS_ON[0] = True
         for name, step, opts in jobs:
             try:
-                result = step(root, sport, doc, **opts)
+                result = _opportunity_step(step, root, sport, doc, opts)
                 if result:
                     stats[name] = result
             except Exception as exc:
