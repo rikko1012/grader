@@ -686,4 +686,5 @@ html[data-ui-v3] #u-hub #hub-detail #hub-decision>.v3p-lmeta>span:last-child{mar
 @media (max-width:480px){
   html[data-ui-v3] #u-hub #hub-detail .h-line-shop :is(th,td){padding-left:4px;padding-right:4px}
   html[data-ui-v3] #u-hub #hub-detail .h-line-shop td:first-child button{gap:6px;padding-left:0;padding-right:0}
+  html[data-ui-v3] #u-hub #hub-detail .h-odds-table :is(th,td){padding-left:2px;padding-right:2px}   /* the one-line "Seen" must fit in wider fallback fonts too (2px over on Linux) */
 }
