@@ -573,12 +573,15 @@ html[data-ui-v3] #u-hub #hub-board-section .h-toolbar>.h-ev-link{display:none!im
 html[data-ui-v3] #u-hub.sc-slip-empty #hub-focus{display:none!important}
 /* the Edge explanation wraps instead of being cut */
 html[data-ui-v3] #u-hub .sc-bd-legend .sc-lg-edge{white-space:normal!important;overflow:visible!important;text-overflow:clip!important}
-/* avatars: every desktop row (the hub's face for NBA / NFL, an initial elsewhere, as mock 11); none on the phone (mock 06) */
+/* Keep the portrait beside the player on phones too. Use the initial until a verified portrait loads. */
 html[data-ui-v3] #u-hub #hub-table .sc-bd-av{display:inline-grid;place-items:center;flex:none;width:32px;height:32px;border-radius:50%;float:left;margin:2px 10px 0 0;
   color:#F1F3F8;font:600 13px/1 var(--sc-font);background:radial-gradient(110% 100% at 32% 12%,#3A4E78 0%,#22304D 55%,#141C2E 100%);box-shadow:inset 0 0 0 1px rgba(200,215,255,.12)}
 :root[data-ui-v3][data-theme="light"] #u-hub #hub-table .sc-bd-av{color:var(--sc-muted);background:var(--sc-s2);box-shadow:inset 0 0 0 1px var(--sc-edge)}
 @media (max-width:1100px){
-  html[data-ui-v3] #u-hub #hub-table>tbody>tr[data-record] .h-face,html[data-ui-v3] #u-hub #hub-table .sc-bd-av{display:none!important}
+  html[data-ui-v3] #u-hub #hub-table>tbody>tr[data-record]>td.h-c-player>:is(.h-face,.sc-bd-av){
+    display:inline-grid!important;--face:32px;width:32px;height:32px;flex:0 0 32px;margin:0;align-self:center;place-items:center}
+  html[data-ui-v3] #u-hub #hub-table>tbody>tr[data-record] .h-player :is(b,.h-vs,small>.h-vs){
+    max-width:100%;white-space:normal!important;overflow:visible!important;text-overflow:clip!important;overflow-wrap:anywhere}
   /* every row keeps its hit-rate line; an empty window reads — (the rule for missing values), never a dropped line */
   html[data-ui-v3] #u-hub #hub-table>tbody>tr[data-record].h-nohits{grid-template-areas:"pl pl pl pl sd sd sd sd" "ln mk pj gr gr gr gr gr" "hi hi hi hi hi ed ed ed" "nt nt nt nt nt nt nt nt" "me me me me cp mo st ad"!important}
   html[data-ui-v3] #u-hub #hub-table.h-has-medge>tbody>tr[data-record].h-nohits{grid-template-areas:"pl pl pl pl sd sd sd sd" "ln mk pj gr gr gr gr gr" "hi hi hi hi hi ed ed ed" "mx mx mx mx mx mx mx mx" "nt nt nt nt nt nt nt nt" "me me me me cp mo st ad"!important}
@@ -668,11 +671,11 @@ html[data-ui-v3] #u-hub .sc-bd-meta,html[data-ui-v3] #u-hub #hub-games-body .h-c
 @media (min-width:1101px){
   html[data-ui-v3] #u-hub #hub-table :is(th,td):is(.h-c-proj,.h-c-edge,.h-c-medge){text-align:right!important}
   html[data-ui-v3] #u-hub #hub-table th.h-c-medge .h-th-sort{flex-direction:column;align-items:flex-end;gap:2px;width:100%;text-align:right}
-  html[data-ui-v3] #u-hub #hub-table .h-scout>.h-direction>b{min-width:3.65em}   /* the width "▼ Under" takes (47px at 13px Outfit) */
+  html[data-ui-v3] #u-hub #hub-table .h-scout>.h-direction>b{min-width:3.95em}   /* fixed width for both sides in Inter */
 }
 /* 1101-1180px (110px Grader column): "▼ Under 69.8%" is 106.4px with the 8px gap and overran the cell by 1-2px; a 6px gap fits it */
 @media (min-width:1101px) and (max-width:1180px){
-  html[data-ui-v3] #u-hub #hub-table .h-scout>.h-direction{gap:6px}
+  html[data-ui-v3] #u-hub #hub-table .h-scout>.h-direction{gap:4px}
 }
 
 /* restrained accent: the sport accent marks selection and state (sport tab, pressed filters, picked row, the add tick, the watch

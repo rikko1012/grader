@@ -125,6 +125,19 @@ def test_edge_tools_are_one_tap_apart(browser, env, monkeypatch, size):
             p.wait_for_selector("#hub-board-section:not([hidden])")
             p.locator(".sc-v3-tabs [data-v3-nav=edge]").click()
             p.wait_for_selector("#hub-books-section:not([hidden])")
+            # Returning through Edge recreates the list after it was hidden on Board.
+            visible_tab = """() => {
+              const tab = document.querySelector('.sc-v3-edge [data-v3-edge=books][aria-current]');
+              if (!tab) return false;
+              const r = tab.getBoundingClientRect(), row = tab.parentElement.getBoundingClientRect();
+              return r.width > 0 && r.left >= row.left - 1 && r.right <= row.right + 1;
+            }"""
+            p.wait_for_function(visible_tab, timeout=2000)
+            if size["width"] < 500:
+                p.set_viewport_size({"width": size["height"], "height": size["width"]})
+                p.wait_for_function(visible_tab, timeout=2000)
+                p.set_viewport_size(size)
+                p.wait_for_function(visible_tab, timeout=2000)
         else:
             p.locator(".sc-v3-bar [data-v3-nav=picks]").click()
             p.wait_for_selector("#hub-picks-section:not([hidden])")

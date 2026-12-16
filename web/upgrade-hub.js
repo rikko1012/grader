@@ -1098,7 +1098,7 @@ export function mount(C) {
     // the matchup sits on the game header row; without headers (another sort) the row names the opponent itself
     const vs=H.sortBy!=='start'&&r.player.opponent?` vs ${r.player.opponent}`:'', name=esc(r.player.name);
     const add=on?['On slip ✓',`On slip: show ${name} in the slip`]:choose?['Side',`Choose a side for ${name}`]:['+ Add',`Add ${name} ${sideWord(side)} ${esc(r.offer.line)} to slip`];
-    return `<tr data-record="${k}" data-hub="expand" data-id="${k}" data-offer-rev="${esc(r.offer.revision||'')}" class="h-row${open?' is-expanded':''}${group||(g&&!g.inPlayer)?'':' is-sub'}${noHits(r)?' h-nohits':''}${g&&openLadders.has(g.key)?' has-ladder':''}"${g?` data-prop="${esc(g.key)}"`:''}>
+    return `<tr data-record="${k}" data-hub="expand" data-id="${k}" data-offer-rev="${esc(r.offer.revision||'')}" data-face-id="${esc(r.player.id||'')}" class="h-row${open?' is-expanded':''}${group||(g&&!g.inPlayer)?'':' is-sub'}${noHits(r)?' h-nohits':''}${g&&openLadders.has(g.key)?' has-ladder':''}"${g?` data-prop="${esc(g.key)}"`:''}>
       <td class="h-c-watch"><button class="h-star" data-hub="watch" data-id="${k}" aria-label="Watch ${name}" aria-pressed="${watched}">${watched?'★':'☆'}</button></td>
       <td class="h-c-player${['cs2','lol'].includes(r.sport)?'':' h-c-names'+(['nba','nfl'].includes(r.sport)?' h-nba-nfl'+(String(r.player.name||'').length>24?' h-long-name':''):'')}">${faceOf(r,32)}<button class="h-player" data-hub="expand" data-id="${k}" aria-haspopup="dialog" aria-expanded="${open}"><b>${name}</b><small>${rowRole(r)}<span class="h-vs">${esc(r.player.team)}${esc(vs)}</span><i>${SPORTS[r.sport]}</i></small></button></td>
       <td class="h-c-market"><div class="h-mcell"><div><b title="${esc(r.market.stat_label)}">${esc(r.market.stat_label)}</b><small>${esc(r.market.period_label)}</small><small class="h-m-vs" aria-hidden="true"> · ${esc(r.player.team)}${r.player.opponent?' vs '+esc(r.player.opponent):''}</small>${MX?gapChip(r):''}</div>${toggle}</div></td>
@@ -1151,7 +1151,7 @@ export function mount(C) {
   /* by player: one header per player (sticky while their props scroll), then their props by stat */
   function playerRow(p,cols) {
     const r=p.first,watched=H.watch.includes(playerKey(r));
-    return `<tr class="h-player-row h-span-row" data-player="${esc(p.key)}"><td colspan="${cols}"><div class="h-player-head">${faceOf(r,24)}<b>${esc(r.player.name)}</b>${rowRole(r)}<span>${esc(r.player.team)}${r.player.opponent?` vs ${esc(r.player.opponent)}`:''} · ${SPORTS[r.sport]}</span><small>${plural(p.props.length,'prop')} · ${plural(p.lines,'line')}</small><button class="h-star" data-hub="watch" data-id="${esc(key(r))}" aria-label="Watch ${esc(r.player.name)}" aria-pressed="${watched}">${watched?'★':'☆'}</button></div></td></tr>`;
+    return `<tr class="h-player-row h-span-row" data-player="${esc(p.key)}"><td colspan="${cols}"><div class="h-player-head" data-face-id="${esc(r.player.id||'')}">${faceOf(r,24)}<b>${esc(r.player.name)}</b>${rowRole(r)}<span>${esc(r.player.team)}${r.player.opponent?` vs ${esc(r.player.opponent)}`:''} · ${SPORTS[r.sport]}</span><small>${plural(p.props.length,'prop')} · ${plural(p.lines,'line')}</small><button class="h-star" data-hub="watch" data-id="${esc(key(r))}" aria-label="Watch ${esc(r.player.name)}" aria-pressed="${watched}">${watched?'★':'☆'}</button></div></td></tr>`;
   }
   /* ct-1204d (card speed): a prop group's line keys as the board last drew them, so markOpen can tell a group row its line is open */
   const LINES_OF=new Map();
@@ -2529,6 +2529,9 @@ export function mount(C) {
       <div class="h-card-tabs" role="tablist" aria-label="Player research">${CARD_TABS.map(([t,l])=>`<button role="tab" id="hub-tab-${t}" data-hub="card-tab" data-id="${t}" aria-selected="${H.cardTab===t}" aria-controls="hub-card-body" tabindex="${H.cardTab===t?0:-1}">${l}</button>`).join('')}</div>
       <div class="h-card-body" id="hub-card-body" role="tabpanel" aria-labelledby="hub-tab-${H.cardTab}" tabindex="0">${tabHtml(r)}</div>`;
     box.dataset.tab=H.cardTab;box.dataset.id=H.detail;
+    // Use only the document accepted by researchRead for this open card. A hover
+    // or rejected revision of the same offer can also reach the fetch observers.
+    if(V3UI())box.querySelector('.h-card-head').__v3Card={pid:r.player.id,doc:H.detailState==='ready'?H.detailDoc:null};
     if(wasTab===H.cardTab&&wasId===H.detail){$('hub-card-body').scrollTop=top;box.scrollTop=outer;}   /* H3: a short phone scrolls the whole card */
     if(H.cardTab==='overview')drawChart();
     restoreFocus();

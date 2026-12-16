@@ -1,0 +1,209 @@
+/* My picks, both Public Record views and Tools. The member and public records use
+   the same two measures. Only prop records with a measured gap have a pair. */
+html[data-ui-v3][data-v3-page] #u-hub #hub-center:has(>:is(#hub-picks-section,#hub-record-section,#hub-tools-section,#hub-alerts-section):not([hidden])) #hub-title {
+  font:800 30px/1.12 var(--pg-title)!important;letter-spacing:-.036em!important
+}
+@media(min-width:1024px) {
+  html[data-ui-v3][data-v3-page] #u-hub #hub-center:has(>:is(#hub-picks-section,#hub-record-section,#hub-tools-section,#hub-alerts-section):not([hidden])) #hub-title {
+    font-size:40px!important
+  }
+}
+html[data-ui-v3][data-v3-page] #u-hub #hub-center:has(>:is(#hub-picks-section,#hub-record-section):not([hidden]))::before {
+  height:220px;background:var(--pg-clouds);opacity:.6
+}
+html[data-ui-v3][data-v3-page="record"] main>header a.v3-brand .v3-brand-word,
+html[data-ui-v3][data-v3-page="record"] main>h1 {
+  font-family:var(--pg-title);font-weight:800;letter-spacing:-.036em
+}
+html[data-ui-v3][data-v3-page] #u-hub :is(#hub-tools-section,#hub-alerts-section,#hub-picks-section,#hub-record-section) :is(h2,h3,h4),
+html[data-ui-v3][data-v3-page] #u-hub #hub-record-section .h-record-card>header h2,
+html[data-ui-v3][data-v3-page="record"] #record :is(h2,h3) {
+  font-family:var(--pg-title);font-weight:800;letter-spacing:-.026em
+}
+html[data-ui-v3][data-v3-page] #u-hub :is(#hub-picks-section,#hub-record-section,#hub-tools-section)>.h-section-head p {
+  margin:0;max-width:62ch;font:400 15px/1.5 var(--sc-font);text-wrap:pretty
+}
+/* The hub's h1 names this page already. Keep the section heading for readers. */
+html[data-ui-v3][data-v3-page] #u-hub .h-top:has(#hub-title)~#hub-record-section>.h-section-head h2 {
+  position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;margin:0
+}
+
+/* Sport and receipt filters share a pressed state with the other member tabs. */
+html[data-ui-v3][data-v3-page] #u-hub :is(#hub-picks-section,#hub-record-section) .v3c-pill,
+html[data-ui-v3][data-v3-page="record"] main nav[aria-label="Record sport"] button {
+  min-height:44px;padding:0 14px;border-radius:11px;background:var(--sc-s1);
+  font:600 14px/1 var(--sc-font);box-shadow:inset 0 0 0 1px var(--sc-hair)
+}
+html[data-ui-v3][data-v3-page] #u-hub :is(#hub-picks-section,#hub-record-section) .v3c-pill[aria-pressed="true"],
+html[data-ui-v3][data-v3-page="record"] main nav[aria-label="Record sport"] button[data-sport][aria-pressed="true"] {
+  color:var(--pg-left);background:color-mix(in srgb,var(--pg-left) 10%,var(--sc-s1));
+  box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--pg-left) 44%,transparent)
+}
+html[data-ui-v3][data-v3-page] #u-hub #hub-picks-section .v3c-pill[aria-pressed="true"] .v3c-pill-n {color:inherit}
+html[data-ui-v3][data-v3-page] #u-hub #hub-record-section .v3c-pills {flex-wrap:wrap}
+html[data-ui-v3][data-v3-page] #u-hub #hub-record-body>p {margin:0 16px 0 0}
+html[data-ui-v3][data-v3-page] #u-hub #hub-record-section .h-section-head {margin-bottom:6px}
+html[data-ui-v3][data-v3-page] #u-hub #hub-record-section .h-record-card>header {
+  background:none;flex-wrap:wrap;gap:5px 12px
+}
+html[data-ui-v3][data-v3-page] #u-hub #hub-record-section .h-score,
+html[data-ui-v3][data-v3-page] #u-hub #hub-picks-section .v3c-score,
+html[data-ui-v3][data-v3-page="record"] #record .scores {
+  background:var(--pg-stripe);box-shadow:inset 0 0 0 1px var(--sc-hair);border-radius:var(--pg-r)
+}
+html[data-ui-v3][data-v3-page] #u-hub #hub-record-section .h-score>div>b,
+html[data-ui-v3][data-v3-page] #u-hub #hub-picks-section .v3c-tile>b,
+html[data-ui-v3][data-v3-page="record"] #record .scores>div>b {
+  font-family:var(--sc-font);font-weight:700;letter-spacing:-.042em;
+  font-variant-numeric:tabular-nums;white-space:normal;overflow-wrap:anywhere
+}
+html[data-ui-v3][data-v3-page] #u-hub #hub-record-section .h-score:has(.v3c-delta)>div:nth-child(2)>b,
+html[data-ui-v3][data-v3-page="record"] #record .scores:has(.v3-delta)>div:nth-child(2)>b {color:var(--pg-left)}
+html[data-ui-v3][data-v3-page] #u-hub #hub-record-section .h-score:has(.v3c-delta)>div:nth-child(3)>b,
+html[data-ui-v3][data-v3-page="record"] #record .scores:has(.v3-delta)>div:nth-child(3)>b {color:var(--pg-right)}
+html[data-ui-v3][data-v3-page] #u-hub #hub-record-section .h-score .v3c-delta,
+html[data-ui-v3][data-v3-page="record"] #record .scores .v3-delta {white-space:normal}
+
+/* A stated ring surrounds an actual dot even when the values coincide.
+   Keep the same reported positions, gaps, grade text and calendar marks. */
+html[data-ui-v3][data-v3-page] #u-hub #hub-record-section .h-rel-scale .stated {
+  width:15px;height:15px;margin-left:-7.5px;top:-7px;box-shadow:inset 0 0 0 2px var(--pg-right)
+}
+html[data-ui-v3][data-v3-page] #u-hub #hub-record-section .h-rel-scale .actual {
+  width:9px;height:9px;margin-left:-4.5px;top:-4px;background:var(--pg-left)
+}
+html[data-ui-v3][data-v3-page] #u-hub #hub-record-section .h-reliability .h-axis {
+  margin:7px 144px 0 110px;font-variant-numeric:tabular-nums
+}
+html[data-ui-v3][data-v3-page] #u-hub #hub-record-section .h-record-calendar>header {flex-wrap:wrap;gap:6px}
+/* Generic record disclosures lay out their children horizontally. A calendar
+   day's date, rate and decided count need their own lines within each tile. */
+html[data-ui-v3][data-v3-page] #u-hub #hub-record-section .h-record-calendar .h-calendar-grid details>summary {
+  display:grid;align-content:center;justify-items:center;grid-template-columns:minmax(0,1fr);
+  line-height:1.35;min-height:76px;overflow-wrap:anywhere
+}
+html[data-ui-v3][data-v3-page] #u-hub #hub-record-section .h-record-calendar .h-calendar-grid small {font-size:11px}
+html[data-ui-v3][data-v3-page] #u-hub #hub-record-section .h-record-calendar h3 small {
+  display:inline-block;margin-left:4px;letter-spacing:0;font-family:var(--sc-font)
+}
+html[data-ui-v3][data-v3-page] #u-hub #hub-record-section .h-calendar-grid .h-cal-gap:only-child {
+  grid-column:1/-1;min-height:56px;background:var(--sc-s1)
+}
+html[data-ui-v3][data-v3-page] #u-hub #hub-record-section .h-calendar-grid :is(.h-cal-gap,.h-cal-run) :is(time,small) {color:var(--sc-muted)}
+@media(max-width:640px) {
+  html[data-ui-v3][data-v3-page] #u-hub #hub-record-section .h-reliability .h-axis {margin-inline:74px 102px}
+}
+
+@media(max-width:365px) {
+  html[data-ui-v3][data-v3-page] #u-hub #hub-record-section .v3c-pills {gap:5px}
+  html[data-ui-v3][data-v3-page] #u-hub #hub-record-section .v3c-pill {padding-inline:8px;min-width:44px;justify-content:center}
+  html[data-ui-v3][data-v3-page] #u-hub #hub-record-body>p {margin-right:12px;font-size:13px}
+}
+
+/* The shareable record. Only props have the counting-rules disclosure followed
+   by stated/actual columns. The slips tables contain unrelated counts. */
+html[data-ui-v3][data-v3-page="record"] main::before {
+  background:var(--pg-glint) top/100% 2px no-repeat,var(--pg-clouds);height:290px
+}
+html[data-ui-v3][data-v3-page="record"] main>h1 {margin-top:clamp(26px,4vw,56px);font-size:clamp(34px,5vw,56px)}
+html[data-ui-v3][data-v3-page="record"] main>h1 .v3-h1-sub {font-size:.61em;line-height:1.25;letter-spacing:-.03em}
+html[data-ui-v3][data-v3-page="record"] main>h1+p {font-size:15px;margin-top:12px}
+html[data-ui-v3][data-v3-page="record"] main nav[aria-label="Record sport"] {margin:22px 0;gap:8px}
+html[data-ui-v3][data-v3-page="record"] #record nav.view {background:var(--pg-well);border-radius:12px}
+html[data-ui-v3][data-v3-page="record"] #record nav.view button[aria-pressed="true"] {background:var(--pg-pressed)}
+html[data-ui-v3][data-v3-page="record"] #record>details~.table-wrap :is(th,td):nth-child(3) {color:var(--pg-right);font-weight:600}
+html[data-ui-v3][data-v3-page="record"] #record>details~.table-wrap :is(th,td):nth-child(4) {color:var(--pg-left);font-weight:600}
+html[data-ui-v3][data-v3-page="record"] #record .rel-chart circle {fill:var(--pg-left)}
+html[data-ui-v3][data-v3-page="record"] #record .rel-chart line[stroke-dasharray] {stroke:var(--pg-right)}
+
+/* Thirty consecutive dates, with room for a three-digit percentage. */
+@media(max-width:640px) {
+  html[data-ui-v3][data-v3-page="record"] #record .calendar {grid-template-columns:repeat(auto-fit,minmax(min(65px,100%),1fr))}
+  html[data-ui-v3][data-v3-page="record"] #record .calendar small {font-size:11px}
+}
+html[data-ui-v3][data-v3-page] #u-hub #hub-record-section .h-record-card>details>summary,
+html[data-ui-v3][data-v3-page="record"] #record>details>summary {
+  display:list-item;min-height:44px;font:500 14px/1.4 var(--sc-font);padding:11px 0;color:var(--sc-link);cursor:pointer
+}
+
+/* Tracked picks. The saved chance only appears beside a decided hit rate. */
+html[data-ui-v3][data-v3-page] #u-hub #hub-picks-section .v3c-tile.is-hero:has(.v3c-vsaw)>b {color:var(--pg-left)}
+html[data-ui-v3][data-v3-page] #u-hub #hub-picks-section .v3c-tile.is-hero .v3c-vsaw {color:var(--pg-right);text-wrap:balance}
+html[data-ui-v3][data-v3-page] #u-hub #hub-picks-section .h-picks-group>header {background:var(--pg-wash)}
+html[data-ui-v3][data-v3-page] #u-hub #hub-picks-section .h-picks-group h4,
+html[data-ui-v3][data-v3-page] #u-hub #hub-picks-section .u-pick>button b {
+  font-family:var(--pg-title);font-weight:800;letter-spacing:-.02em;overflow-wrap:anywhere
+}
+html[data-ui-v3][data-v3-page] #u-hub #hub-picks-section .u-pick>button[aria-expanded="true"] {
+  background:var(--pg-wash),var(--sc-s2);box-shadow:inset 2px 0 0 var(--pg-left)
+}
+html[data-ui-v3][data-v3-page] #u-hub #hub-picks-body>.h-empty {
+  padding:clamp(32px,5vw,64px) 20px;gap:10px;border-radius:var(--pg-r);box-shadow:var(--sc-ring);
+  background:var(--pg-stripe)
+}
+html[data-ui-v3][data-v3-page] #u-hub #hub-picks-body>.h-empty h3 {
+  margin:0;font:800 22px/1.25 var(--pg-title);letter-spacing:-.035em;text-wrap:balance
+}
+html[data-ui-v3][data-v3-page] #u-hub #hub-picks-body>.h-empty p {
+  max-width:42ch;margin:0;color:var(--sc-muted);font:400 14px/1.5 var(--sc-font);text-wrap:pretty
+}
+html[data-ui-v3][data-v3-page] #u-hub #hub-picks-body>.h-empty button {margin-top:10px;font-size:14px}
+
+html[data-ui-v3][data-v3-page] #u-hub #hub-picks-section .v3c-saw {
+  max-width:100%;min-width:0;white-space:normal;text-wrap:balance;overflow-wrap:anywhere
+}
+/* On narrow receipts the status and saved chance sit below the player,
+   leaving room for the full name, portrait and tracked line. */
+@media(min-width:300px) and (max-width:440px) {
+  html[data-ui-v3][data-v3-page] #u-hub #hub-picks-section .u-pick>button {
+    grid-template-columns:auto minmax(0,1fr);grid-template-areas:"who who" "st saw";
+    gap:8px;justify-items:start
+  }
+  html[data-ui-v3][data-v3-page] #u-hub #hub-picks-section .u-pick.u-pick-face>button {
+    grid-template-columns:36px auto minmax(0,1fr);grid-template-areas:"face who who" ". st saw"
+  }
+  html[data-ui-v3][data-v3-page] #u-hub #hub-picks-section :is(.u-st,.v3c-saw) {justify-self:start}
+}
+
+/* The account and game lines have distinct grouped controls. Keep the game
+   table's own scroll region and any errors inside the same card. */
+html[data-ui-v3][data-v3-page] #u-hub #hub-tools-section :is(.v3-acct,.h-prefs,.h-tool-grid>article,.h-tools-alerts),
+html[data-ui-v3][data-v3-page] #u-hub #hub-tools-section #hub-game-prices,
+html[data-ui-v3][data-v3-page] #u-hub #hub-alerts-section #hub-alerts-body {
+  padding:clamp(16px,2vw,22px);border:0;border-radius:var(--pg-r);background:var(--sc-s1);
+  box-shadow:inset 0 0 0 1px var(--sc-hair);min-width:0
+}
+html[data-ui-v3][data-v3-page] #u-hub #hub-tools-section section.v3-acct {background:var(--pg-stripe)}
+html[data-ui-v3][data-v3-page] #u-hub #hub-tools-section .v3-acct>div {min-width:0;overflow-wrap:anywhere}
+html[data-ui-v3][data-v3-page] #u-hub #hub-tools-section .v3-acct a {
+  background:var(--sc-s1);box-shadow:inset 0 0 0 1px var(--sc-edge)
+}
+html[data-ui-v3][data-v3-page] #u-hub #hub-tools-section #hub-game-prices {margin:0 0 16px}
+html[data-ui-v3][data-v3-page] #u-hub #hub-tools-section #hub-game-prices .h-book-controls {border-color:var(--sc-hair)}
+html[data-ui-v3][data-v3-page] #u-hub #hub-tools-section #hub-game-prices>button {min-height:44px;padding:0 16px}
+html[data-ui-v3][data-v3-page] #u-hub #hub-tools-section #hub-game-prices .h-book-game>summary {background:var(--pg-wash)}
+html[data-ui-v3][data-v3-page] #u-hub #hub-tools-section #hub-game-prices .h-book-match strong {
+  font:800 16px/1.3 var(--pg-title);letter-spacing:-.02em
+}
+html[data-ui-v3][data-v3-page] #u-hub #hub-tools-section #hub-game-prices .h-book-table tbody tr:nth-child(odd) td:nth-child(2),
+html[data-ui-v3][data-v3-page] #u-hub #hub-tools-section #hub-game-prices .h-book-table tbody tr:nth-child(odd) td:has(small) {color:var(--pg-left)}
+html[data-ui-v3][data-v3-page] #u-hub #hub-tools-section #hub-game-prices .h-book-table tbody tr:nth-child(even) td:nth-child(2),
+html[data-ui-v3][data-v3-page] #u-hub #hub-tools-section #hub-game-prices .h-book-table tbody tr:nth-child(even) td:has(small) {color:var(--pg-right)}
+/* The moneyline header needs a whole word even inside the narrow Tools card. */
+@media(max-width:390px) {
+  html[data-ui-v3][data-v3-page] #u-hub #hub-game-prices .h-book-game[data-event] .h-book-table :is(th,td) {padding-inline:4px}
+  html[data-ui-v3][data-v3-page] #u-hub #hub-game-prices .h-book-game[data-event] .h-book-table thead th {font-size:11.5px!important}
+  html[data-ui-v3][data-v3-page] #u-hub #hub-game-prices .h-book-game[data-event] .h-book-table thead th:first-child {width:30%}
+  html[data-ui-v3][data-v3-page] #u-hub #hub-game-prices .h-book-game[data-event] .h-book-table thead th:nth-child(2) {width:28%}
+}
+html[data-ui-v3][data-v3-page] #u-hub #hub-tools-section .h-tool-grid>article {background:var(--pg-wash),var(--sc-s1)}
+html[data-ui-v3][data-v3-page] #u-hub #hub-tools-section .h-tool-grid h2 {margin:8px 0 0}
+html[data-ui-v3][data-v3-page] #u-hub #hub-tools-section .h-tool-grid p {margin:6px 0 12px;text-wrap:pretty}
+html[data-ui-v3][data-v3-page] #u-hub #hub-tools-section .h-tool-links :is(a,button) {
+  min-height:44px;font:600 14px/1.35 var(--sc-font);gap:5px;color:var(--sc-link)
+}
+html[data-ui-v3][data-v3-page] #u-hub :is(#hub-tools-section,#hub-alerts-section) .h-alert {
+  flex-wrap:wrap;gap:10px 14px;overflow-wrap:anywhere;font-family:var(--sc-font)
+}
+html[data-ui-v3][data-v3-page] #u-hub :is(#hub-tools-section,#hub-alerts-section) .h-alert>* {min-width:0}
+html[data-ui-v3][data-v3-page] #u-hub :is(#hub-tools-section,#hub-alerts-section) .h-alert>button {background:var(--sc-s1)}

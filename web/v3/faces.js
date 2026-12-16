@@ -115,14 +115,22 @@
     var im = D.createElement('img');
     im.className = cls; im.alt = ''; im.setAttribute('aria-hidden', 'true'); im.decoding = 'async';
     im.width = im.height = cls === 'v3f-img' ? 160 : 128;
-    im.addEventListener('load', function () { im.classList.add('is-in'); if (cls === 'v3f-img') box.classList.add('v3f-on'); });
+    function loaded() {
+      if (im.parentNode !== box) return;   /* a repaint superseded this request */
+      im.classList.add('is-in');
+      if (cls === 'v3f-img') box.classList.add('v3f-on');
+      /* Keep the hub's existing picture until its own replacement is ready. */
+      box.querySelectorAll(cls === 'v3f-img' ? ':scope > img.u-face-shot' : ':scope > img.u-face-logo').forEach(function (n) { n.remove(); });
+    }
+    im.addEventListener('load', loaded);
     im.addEventListener('error', function () {
+      if (im.parentNode !== box) return;
       im.remove();
       if (cls === 'v3f-img') box.classList.remove('v3f-on');      /* the monogram under it stays */
     });
+    box.appendChild(im);
     im.src = src;
-    if (im.complete && im.naturalWidth) { im.classList.add('is-in'); if (cls === 'v3f-img') box.classList.add('v3f-on'); }
-    return im;
+    if (im.complete && im.naturalWidth) loaded();
   }
   /* NBA / NFL: the hub's own face carries the exact ESPN id in its hotlink (kept on the node once the hotlink is swapped) */
   function espnPid(box) {
@@ -149,11 +157,9 @@
     box.setAttribute('data-v3f', sig);
     box.classList.add('v3f');
     box.querySelectorAll(':scope > .v3f-img, :scope > .v3f-badge').forEach(function (n) { n.remove(); });
-    if (f.i) box.querySelectorAll(':scope > img.u-face-shot').forEach(function (n) { n.remove(); });   /* the ESPN hotlink */
-    if (f.t) box.querySelectorAll(':scope > img.u-face-logo').forEach(function (n) { n.remove(); });
-    if (!f.i) box.classList.remove('v3f-on');
-    if (f.i) box.appendChild(img('v3f-img', f.i, box));
-    if (f.t) box.appendChild(img('v3f-badge', f.t, box));
+    box.classList.remove('v3f-on');
+    if (f.i) img('v3f-img', f.i, box);
+    if (f.t) img('v3f-badge', f.t, box);
   }
   function newBox(name, size, cls) {
     var s = D.createElement('span');
@@ -171,7 +177,7 @@
       var b = btn.querySelector('b'), tr = td.closest('tr[data-record]');
       var sport = tr ? sportOfKey(tr.getAttribute('data-record')) : '', name = b ? b.textContent.trim() : '';
       if (!WITH[sport] || !name) return;
-      var box = td.querySelector(':scope > .u-face'), f = face(sport, name, espnPid(box));
+      var box = td.querySelector(':scope > .u-face'), f = face(sport, name, (tr && tr.dataset.faceId) || espnPid(box));
       if (!box) {
         if (!anyPics(sport)) return;
         var init = td.querySelector(':scope > .sc-bd-av');           /* board.js's desktop initial: replaced, never a second avatar */
@@ -181,11 +187,11 @@
       paint(box, f);
     });
     scope.querySelectorAll('#u-hub .h-player-head').forEach(function (h) {
-      var b = h.querySelector(':scope > b'), sp = h.querySelector(':scope > span');
+      var b = h.querySelector(':scope > b'), sp = h.querySelector(':scope > span:not(.u-face)');
       var name = b ? b.textContent.trim() : '', bits = sp ? sp.textContent.split(' · ') : [];
       var sport = SPORT_OF[(bits[bits.length - 1] || '').trim()] || '';
       if (!WITH[sport] || !name) return;
-      var box = h.querySelector(':scope > .u-face'), f = face(sport, name, espnPid(box));
+      var box = h.querySelector(':scope > .u-face'), f = face(sport, name, (h.dataset && h.dataset.faceId) || espnPid(box));
       if (!box) { if (!anyPics(sport)) return; box = newBox(name, 24, 'h-face'); h.insertBefore(box, h.firstChild); }
       paint(box, f);
     });
@@ -199,7 +205,7 @@
     var box = head.querySelector(':scope > .u-face, :scope > .v3p-avatar');
     if (!WITH[sport]) { if (box) clear(box); return; }         /* LoL / unknown: the monogram, never another sport's face */
     /* the card is one exact record: its line doc's player id (or the NBA / NFL hotlink id) or no picture - never its name */
-    var pid = (c && c.sport === sport && c.id) || espnPid(box);
+    var pid = (head.__v3Card ? head.__v3Card.pid : c && c.sport === sport && c.id) || espnPid(box);
     if (box) paint(box, pid ? face(sport, name, pid) : null);
     scope.querySelectorAll('#u-hub #hub-detail .sc-matchup__team').forEach(function (t) {
       var b = t.querySelector(':scope > b'), team = b ? b.textContent.trim() : '', logo = teamLogo(sport, team);

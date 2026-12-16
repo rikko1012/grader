@@ -202,6 +202,9 @@
   function decorateRow(tr) {
     if (tr.getAttribute('data-sc') === '1') return;
     tr.setAttribute('data-sc', '1');
+    // Preserve a full-width name and role when a portrait shares a narrow row.
+    var playerName = tr.querySelector('.h-c-player .h-player b');
+    if (playerName && playerName.textContent.trim().length > 12) tr.classList.add('sc-long-player');
     var line = tr.querySelector('td.h-c-line');
     if (line) decorateLine(line);
     var d = tr.querySelector('.h-direction>b');

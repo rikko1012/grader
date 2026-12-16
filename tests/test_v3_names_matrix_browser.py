@@ -4,7 +4,7 @@ web/upgrade-next.css never applied), in a real browser (Playwright Chromium) aga
 Every sport's fixture players carry long real-world names (CS2 / LoL nicks and multi-word names, NBA, NFL, soccer, tennis; see
 tests/v3_names_harness.py). Matrix: three font modes x four phone widths (320 / 360 / 390 / 414 CSS px), one page per cell
 (CI runs 8 of the 12 cells, V3_NAMES_FULL=1 all 12):
-  webfont  the real Outfit web font from Google Fonts (the only network the page gets; the cell asserts Outfit loaded)
+  webfont  the real self-hosted Manrope face, with a check it loaded
   blocked  font requests fail (a phone whose font download fails): the system fallback draws
   wide     blocked + Verdana / DejaVu Sans widths for every v3 face (what Linux and many Android phones draw)
 and in every cell three text sizes: 100%, then 125% and 150% (page zoom: Chrome / Safari text size lays the page out on a narrower
@@ -143,12 +143,12 @@ def test_v3_long_names_read_whole(browser, env, expansion, monkeypatch, font, wi
     try:
         H.assert_v3(p)
         f = p.evaluate(H.FONT_PROOF)
-        if font == "webfont":                                   # the real Outfit drew the names
-            assert f["outfit_loaded"] >= 1 and f["family"].startswith("Outfit"), f
-        elif font == "wide":                                    # Verdana / DejaVu Sans letters for every v3 face (an aliased Outfit loads)
+        if font == "webfont":                                   # the real Manrope drew the names
+            assert f["manrope_loaded"] >= 1 and f["family"].startswith("Manrope"), f
+        elif font == "wide":                                    # Verdana / DejaVu Sans letters for every v3 face (an aliased Manrope loads)
             assert f["family"].startswith("Verdana"), f
         else:                                                   # the web font never loads, the system font draws
-            assert f["outfit_loaded"] == 0, f
+            assert f["manrope_loaded"] == 0, f
         seed(p, env)
         # 100%
         surfaces(p, cell, midword=width >= 360, slip_midword=width >= 390, card_midword=True, cards=CARDS)

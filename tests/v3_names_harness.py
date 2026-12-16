@@ -1,6 +1,6 @@
 """Long player names in the ACTIVE member interface (v3, html[data-ui-v3="1"]): shared harness for tests/test_v3_names_matrix_browser.py
 (real web fonts, font-loading failure, a wide fallback font; 320 / 360 / 390 / 414 px; 100%, 125% and 150%). Fixture data only, no network unless a caller asks for
-the real web fonts (font_mode="webfont" lets fonts.googleapis.com / fonts.gstatic.com through).
+the same self-hosted font files served on the member pages.
 
 Every measurement first proves it is reading the v3 interface: html[data-ui-v3="1"], the /v3/member.css bundle loaded with
 web/v3/board.css inside it, and the legacy redesign stylesheet (web/upgrade-next.css, /upgrade/next.css) not applied.
@@ -72,10 +72,10 @@ def rename(env, expansion):
 
 
 # ----------------------------------------------------------------------------------------------------------------- font modes
-WIDE_CSS = ("html,html[data-ui-v3]{--sc-font:Verdana,'DejaVu Sans',sans-serif!important}"
-            # any face a v3 or hub rule names (Outfit / Inter / Geist) is drawn with Verdana's (DejaVu Sans') wide letters
+WIDE_CSS = ("html,html[data-ui-v3]{--pg-title:Verdana,sans-serif!important;--sc-font:Verdana,'DejaVu Sans',sans-serif!important}"
+            # any face a v3 or hub rule names (Manrope / Inter / Geist) is drawn with Verdana's (DejaVu Sans') wide letters
             + "".join(f"@font-face{{font-family:'{fam}';font-weight:{w};src:local('Verdana{b}'),local('DejaVu Sans{b}'),local('DejaVuSans{bb}')}}"
-                      for fam in ("Outfit", "Inter", "Geist") for w, b, bb in (("100 500", "", ""), ("600 900", " Bold", "-Bold"))))
+                      for fam in ("Manrope", "Inter", "Geist") for w, b, bb in (("100 500", "", ""), ("600 900", " Bold", "-Bold"))))
 WIDE_JS = """(() => { const s = document.createElement('style'); s.id = 'v3names-wide'; s.textContent = %r;
   const add = () => { const r = document.head || document.documentElement; if (r && !s.isConnected) r.appendChild(s); };
   add(); document.addEventListener('DOMContentLoaded', add); })();""" % WIDE_CSS
@@ -83,10 +83,11 @@ FONT_MODES = ("webfont", "blocked", "wide")
 
 
 def font_routes(ctx, mode):
-    """webfont: the real Outfit from Google Fonts (network); blocked: font requests fail, the system fallback draws; wide: blocked +
+    """webfont: the real self-hosted Manrope and Inter; blocked: font requests fail, the system fallback draws; wide: blocked +
     Verdana / DejaVu Sans widths (what Linux and many Android phones draw)."""
+    ctx.route("https://fonts.*/**", lambda r: r.abort())
     if mode != "webfont":
-        ctx.route("https://fonts.*/**", lambda r: r.abort())
+        ctx.route("**/v3/font/**", lambda r: r.abort())
     if mode == "wide":
         ctx.add_init_script(WIDE_JS)
 
@@ -123,9 +124,9 @@ def assert_v3(p):
 
 
 FONT_PROOF = """async () => { await document.fonts.ready;
-  const faces = [...document.fonts].filter(f => /outfit/i.test(f.family)).map(f => f.status);
+  const faces = [...document.fonts].filter(f => /manrope/i.test(f.family)).map(f => f.status);
   const name = document.querySelector('#hub-rows .h-player b') || document.querySelector('.h-player b');
-  return {outfit_loaded: faces.filter(s => s === 'loaded').length, outfit_faces: faces.length, family: name ? getComputedStyle(name).fontFamily : null,
+  return {manrope_loaded: faces.filter(s => s === 'loaded').length, manrope_faces: faces.length, family: name ? getComputedStyle(name).fontFamily : null,
           name_px: name ? Math.round(name.getBoundingClientRect().width * 10) / 10 : null}; }"""
 
 

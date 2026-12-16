@@ -126,14 +126,26 @@ def _expansion_extra(snap, recs):
     """soccer / tennis: the PrizePicks player id and ESPN team id behind each record (from the offer index the snapshot keeps),
     and the per-player PrizePicks picture map the sports service sends (workspace_expansion keeps it as snap['images'])."""
     images = {k: v for k, v in ((snap or {}).get("images") or {}).items() if isinstance(k, str) and PP_ID.match(k)}
-    by_offer = {}
-    for (_plat, oid), it in ((snap or {}).get("index") or {}).items():
-        o, res = it.get("offer") or {}, it.get("research") or {}
-        by_offer[oid] = (o.get("player_id"), (res.get("identity") or {}).get("team_id"))
+    index = (snap or {}).get("index") or {}
+    # The public offer id hashes the source id alone. Legacy cards without
+    # a platform can use it only when exactly one source owns the id.
+    unique = {}
+    for platform, oid in index:
+        unique[oid] = platform if oid not in unique else None
     for r in recs:
-        pp, team = by_offer.get((r.get("offer") or {}).get("offer_id"), (None, None))
-        if isinstance(pp, str) and PP_ID.match(pp):
+        offer = r.get("offer") or {}
+        oid = offer.get("offer_id")
+        platform = offer.get("platform", unique.get(oid))
+        it = index.get((platform, oid)) or {}
+        identity = (it.get("research") or {}).get("identity") or {}
+        pid = (r.get("player") or {}).get("id")
+        if not pid or (identity.get("player_id") and identity["player_id"] != pid):
+            continue
+        pp = (it.get("offer") or {}).get("player_id")
+        m = isinstance(pp, str) and PP_ID.fullmatch(pp)
+        if platform == "prizepicks" and m and m[1] == r.get("sport") and (not PP_ID.match(str(pid)) or pid == pp):
             r["_pp_id"] = pp
+        team = identity.get("team_id")
         if team:
             r["_team_id"] = team
     return images
@@ -145,7 +157,10 @@ def build(srv, sport):
         return None, EMPTY
     extra = _expansion_extra(snap, recs) if sport in ("soccer", "tennis") else None
     p, tn, names, memo = {}, {}, {}, {}
+    registered = {}
     for r in recs:
+        if r.get("sport") and r["sport"] != sport:
+            continue
         pl = r.get("player") or {}
         pid, name = str(pl.get("id") or ""), str(pl.get("name") or "").strip()
         img = logo = ""
@@ -163,7 +178,11 @@ def build(srv, sport):
             continue
         (pkey, purls), (tkey, turls, tname) = _candidates(sport, r, extra)
         if pkey and purls:
-            ic.register(pkey, purls)
+            # register replaces the whole candidate list. Another market
+            # for this athlete may have ESPN only, without the PP fallback.
+            if len(purls) > registered.get(pkey, 0):
+                ic.register(pkey, purls)
+                registered[pkey] = len(purls)
             meta = ic.ready(pkey)
             if meta:
                 img = ic.url_path(pkey, meta[0])
@@ -175,6 +194,9 @@ def build(srv, sport):
                 if tname:
                     tn.setdefault(tname, set()).add(logo)
         if pid and (img or logo):
+            prev = p.get(pid)
+            if prev and prev[2] == tname:
+                img, logo = img or prev[0], logo or prev[1]
             p[pid] = [img, logo, tname]
         if name:
             names.setdefault(name, set()).add(pid or ("?" + name))

@@ -1,6 +1,6 @@
 """Section 7 polish (2026-11-30) in a real browser against the real Handler with FIXTURE data only (no network, no production read):
 the source-health line follows the server's own feed state (never a client offer-age rule) with one text on the board and on Slips;
-a board read that failed says so; board numbers are Outfit tabular figures and the desktop number columns line up; OS light with no
+a board read that failed says so; board numbers are Inter tabular figures and the desktop number columns line up; OS light with no
 saved theme keeps each sport's light accent; the accent marks selection and state only; the rarer filters sit behind one "More
 filters" disclosure (same ids, remembered); the first load shows skeleton rows; reduced motion stops the refresh spin. Display only:
 no grade, chance, stake or request changes."""
@@ -217,7 +217,7 @@ def test_board_numbers_are_tabular_figures(browser, env, monkeypatch, size, them
         assert len(present) >= 6, got
         bad = [g for g in present if "tabular-nums" not in g[1]]
         assert not bad, bad
-        assert all(g[2].startswith("Outfit") for g in present), present
+        assert all(g[2].startswith("Inter") for g in present), present
         assert not p.errors, p.errors
     finally:
         c.close()
@@ -227,7 +227,7 @@ def test_board_numbers_are_tabular_figures(browser, env, monkeypatch, size, them
 def test_desktop_number_columns_line_up(browser, env, monkeypatch, width):
     c, p = open_board(browser, env, monkeypatch, "/#all-sports", {"width": width, "height": 900}, "dark")
     try:
-        p.evaluate("document.fonts.ready.then(() => 1)")        # V3_FONTS=1 measures the real Outfit, not the fallback face
+        p.evaluate("document.fonts.ready.then(() => 1)")        # measure using the shipped, locally hosted type
         m = p.evaluate("""() => {
           const al = s => [...document.querySelectorAll('#hub-table ' + s)].map(e => getComputedStyle(e).textAlign);
           const rows = [...document.querySelectorAll('#hub-rows>tr[data-record]')].slice(0, 10);
