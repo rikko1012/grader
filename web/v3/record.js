@@ -20,9 +20,9 @@
     var link = document.querySelector('main > header > a[href="/"]');
     if (link && !link.querySelector('.sc-brand__mark')) {
       var mark = document.createElement('span');
-      mark.className = 'sc-brand__mark';
+      mark.className = 'sc-brand__mark sc-brand__mark--img';
       mark.setAttribute('aria-hidden', 'true');
-      mark.textContent = '1T';
+      mark.innerHTML = '<img src="/favicon-96.png" width="30" height="30" alt="">';
       link.insertBefore(mark, link.firstChild);
       link.classList.add('v3-brand');
       /* the same Prop Grader header as every member page: "Prop Grader" beside the mark (qa-1210 tools-12: it read "Grader") (the page's own wordmark stays for readers) */

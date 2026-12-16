@@ -220,3 +220,5 @@ body.multi2 .dock .btn::after{content:"";position:absolute;top:0;bottom:0;left:-
 @media (max-width:299px){body.multi2 .dock{padding:8px 8px 8px 10px}body.multi2 .dock .dk2-mk{display:none}body.multi2 .dock .dk2-ar{display:none}body.multi2 .dock .btn{padding:0 14px}}
 @media (prefers-reduced-motion:reduce){body.multi2 .dock .btn::after{display:none}body.multi2 .dock .dk2-ar{animation:none}}
 body.multi2 .dock .dk2-ar svg{display:block}
+/* ui-qol-1216: the brand tile shows the Prop Grader meter mark (the site icon) in place of the old text tile; same box */
+body.multi2 .dock .dk2-mk{background:url(/favicon-96.png) center/100% 100% no-repeat;box-shadow:none}

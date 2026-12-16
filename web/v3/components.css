@@ -36,6 +36,9 @@
   font:600 15px/1 var(--sc-font);letter-spacing:-.02em;box-shadow:inset 0 -1px 0 rgba(8,11,19,.12),0 1px 2px rgba(0,0,0,.3)}
 /* r5 (PLAYER-2): the tile is the brand mark: white-filled in BOTH themes, same size and place on every page */
 :root[data-theme="light"] .sc-brand__mark{background:#fff;color:#080B13;box-shadow:0 0 0 1px rgba(16,24,48,.10),0 1px 2px rgba(16,24,48,.14)}
+/* ui-qol-1216: the tile holds the Prop Grader meter mark (the site icon), same box and radius as the old text tile */
+.sc-brand__mark.sc-brand__mark--img,:root[data-theme="light"] .sc-brand__mark.sc-brand__mark--img{background:none;box-shadow:none;overflow:hidden}
+.sc-brand__mark--img>img{display:block;width:100%;height:100%;border-radius:inherit}
 .sc-iconbtn{display:inline-grid;place-items:center;min-width:44px;height:44px;border:0;border-radius:var(--sc-r-md);background:none;color:var(--sc-text);font:500 15px/1 var(--sc-font);cursor:pointer}
 .sc-iconbtn--outline{box-shadow:var(--sc-ring);padding:0 14px}
 .sc-iconbtn svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}

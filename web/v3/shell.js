@@ -112,7 +112,7 @@
       h = '<div class="sc-errbox" role="alert">' + ICON.alert + '<p>' + esc(o.text || 'This did not load.') + '</p>' +
         (o.retry ? '<button type="button" class="sc-btn" data-v3-act>' + esc(o.action || 'Try again') + '</button>' : '') + '</div>';
     } else if (kind === 'boot') {
-      h = '<div class="sc-boot" role="status"><div><span class="sc-brand__mark" aria-hidden="true">1T</span><p>' + esc(o.text || 'Loading') + '</p><i></i></div></div>';
+      h = '<div class="sc-boot" role="status"><div><span class="sc-brand__mark sc-brand__mark--img" aria-hidden="true"><img src="/favicon-96.png" width="40" height="40" alt=""></span><p>' + esc(o.text || 'Loading') + '</p><i></i></div></div>';
     }
     el.innerHTML = h;
     var act = el.querySelector('[data-v3-act]'), fn = o.retry || o.onAction;
@@ -161,7 +161,7 @@
   var bar = document.createElement('div');                  /* not <header>/<nav>: the pages style those tags globally */
   bar.className = 'sc-appbar sc-v3-bar sc-app';
   bar.setAttribute('role', 'banner');
-  bar.innerHTML = '<a class="sc-brand" href="' + B + '#/board" data-v3-nav="board" aria-label="Prop Grader home"><span class="sc-brand__mark" aria-hidden="true">1T</span>Prop Grader</a>' +
+  bar.innerHTML = '<a class="sc-brand" href="' + B + '#/board" data-v3-nav="board" aria-label="Prop Grader home"><span class="sc-brand__mark sc-brand__mark--img" aria-hidden="true"><img src="/favicon-96.png" width="30" height="30" alt=""></span>Prop Grader</a>' +
     '<div class="sc-nav" role="navigation" aria-label="Research hub">' + nav + '</div>' +
     '<div class="sc-appbar__end"><button class="sc-iconbtn" type="button" data-v3="search" aria-label="Search players, teams and games">' + ICON.search + '</button>' +
     '<a class="sc-slip" href="' + B + '#/slips" data-v3-nav="slips">' + ICON.slip + 'Slip <b class="sc-num" data-v3-count="slip">0</b></a>' +

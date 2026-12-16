@@ -407,3 +407,5 @@ body.lad{margin:0;background:var(--sc-bg);color:var(--sc-text);font:400 16px/1.5
   .lad-now{display:block;flex-basis:100%;margin:0;font-size:13px;font-weight:500;color:var(--sc-text)}
   .lad-now:empty{display:none}
 }
+/* ui-qol-1216: the brand tile shows the Prop Grader meter mark (the site icon) in place of the old text tile; same box */
+.lad-mark,.lad-bbrand i{background:url(/favicon-96.png) center/100% 100% no-repeat}
