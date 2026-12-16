@@ -69,6 +69,7 @@ export function mount(C) {
   const U9B=()=>U9.board===true&&V3UI(), U9A=()=>U9.autobuild===true&&V3UI();
   H.extraRecs=[];H.extraState=null;H.mx={};H.mxAt={};H.polledAt={};
   H.par={odds:'american',sizing:'quarter',bankroll:null};H.parKeep=null;
+  window.GraderOddsFormat=()=>H.par.odds;   /* to-1: the card's match banner (web/v3/player.js) prints the member's Odds format */
   /* owner 2026-11-05: a book shows in the Platform toggle only on a sport tab where it has lines right now. Extra books: the shared
      /book-lines counts (null until the first read, so extra buttons start hidden; a failed read keeps the last good copy). PrizePicks /
      Underdog: a row on the board for that sport (shown while the sport is still loading). */

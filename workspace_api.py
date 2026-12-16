@@ -2106,6 +2106,22 @@ def policy_letter(p, book, variant, multiplier=None):
     return policy.grade(p, book, variant, multiplier=multiplier).letter
 
 
+def get_team_odds(h, srv, q, member, scratch, name):
+    """to-1: the match banner's team prices, one shared body per sport (team_odds.py). Display only."""
+    import team_odds
+    sport = _sport_q(h, srv, q)
+    if sport not in team_odds.SPORTS:
+        return h.send(404, {"error": "not found"})
+    if sport == "cs2":
+        snap, rec = (lambda: snapshot(srv)), record_of
+    else:
+        snap = (lambda: _adapter("lol").snapshot(srv)) if sport == "lol" else (lambda: _adapter(sport).snapshot(srv, sport))
+        rec = lambda x: x["rec"] if isinstance(x["rec"], dict) else json.loads(x["rec"])
+    st, body = team_odds.shared(srv, sport, snap, rec)
+    # X-Served-At: the server's clock as this copy leaves, so an open card ages each price on the server's clock
+    return h.send_shared(("ws_team_odds", sport), st, body, headers={"X-Served-At": datetime.now(timezone.utc).isoformat(timespec="milliseconds")})
+
+
 PMAPS_TTL = 120
 
 
@@ -3870,6 +3886,9 @@ def handle(h, srv, method, path, q, n=0, prefix=None):
         fn = get_player_series                       # tm-1, v3 + flag only: off, "player-series" is the unknown-route answer
     if fn is None and method == "GET" and name == "potd" and os.environ.get("SCOUT_POTD", "").strip() == "1":
         fn = get_potd                                # potd-1 (SCOUT_POTD): off, "potd" is the unknown-route answer
+    if fn is None and method == "GET" and name == "team-odds" and _v3_request(h):
+        import team_odds
+        fn = get_team_odds if team_odds.on() else None   # to-1 (SCOUT_TEAM_ODDS): off, "team-odds" is the unknown-route answer
     if fn is None and method == "POST" and name in FLAGGED_POST and board_parity.on(FLAGGED_POST[name][0]):
         fn = FLAGGED_POST[name][1]
     if fn is None:

@@ -157,6 +157,7 @@
         var u = typeof input === 'string' ? input : (input && input.url) || '';
         var m = (init && init.method) || (input && typeof input === 'object' && input.method) || 'GET';
         if (/\/api\/upgrade\/line\?/.test(u) && String(m).toUpperCase() === 'GET') {
+          toLoad((/[?&]sport=([a-z0-9]+)/.exec(u) || [0, 'cs2'])[1]);   /* beside the card's own read, so the odds arrive with it */
           var pre = hmUrlOf(u);
           if (pre) hmStart(pre);
           /* the hub reads the rewritten doc: a CS2 doc is HLTV only before any of it is painted (never the original on a failure) */
@@ -361,6 +362,57 @@
       stake: stake ? stake.textContent.trim() : '', proj: proj ? proj.textContent.trim() : '', below: below ? below.outerHTML : ''};
   }
 
+  /* ---------------------------------------------------------------- to-1 (owner 2026-12-16): each team's match odds in the banner.
+     One small shared answer per sport ({board event id: prices}, team_odds.py), re-read at most once a minute while a card is open.
+     A price shows only while it is current and the match has not started (the server's clock); no price = nothing is said. Display only. */
+  var TO = {}, TO_SPORTS = {cs2: 1, lol: 1, nba: 1, nfl: 1, soccer: 1, tennis: 1};
+  function toLoad(sport) {
+    if (!TO_SPORTS[sport] || typeof nativeFetch !== 'function') return;
+    var e = TO[sport] || (TO[sport] = {at: 0, tried: 0, served: 0, doc: null, busy: false});
+    if (e.busy || Date.now() - e.tried < 60000) return;
+    e.busy = true; e.tried = Date.now();
+    nativeFetch.call(window, '/api/upgrade/team-odds?sport=' + encodeURIComponent(sport), {credentials: 'same-origin'}).then(function (res) {
+      if (!res.ok) throw new Error(String(res.status));
+      var served = Date.parse(res.headers.get('X-Served-At') || '');
+      return res.json().then(function (d) { e.doc = d; e.at = Date.now(); e.served = isNaN(served) ? e.at : served; });
+    }).catch(function () { /* the last answer stays until its own prices expire */ }).then(function () { e.busy = false; schedule(); });
+  }
+  function toText(kind, v) {
+    if (!num(v)) return '';
+    if (kind === 'chance') return Math.round(v * 100) + '%';
+    var dec = kind === 'decimal' ? v : v > 0 ? 1 + v / 100 : 1 - 100 / v;
+    if (dec <= 1) return '';
+    if (window.GraderOddsFormat && window.GraderOddsFormat() === 'decimal') return dec.toFixed(2);
+    var a = kind === 'american' ? Math.round(v) : dec >= 2 ? Math.round((dec - 1) * 100) : -Math.round(100 / (dec - 1));
+    return (a > 0 ? '+' : MINUS) + Math.abs(a);
+  }
+  /* -> {a: the player's team, b: the opponent, draw, src, age (min)} or null */
+  function teamOdds(r) {
+    var e = TO[r.sport], o = e && e.doc && e.doc.events && e.doc.events[r.event && r.event.id];
+    if (!o || !o.teams || !o.prices) return null;
+    var now = e.served + (Date.now() - e.at);
+    if (!(Date.parse(o.expires_at) > now)) return null;
+    var low = function (s) { return String(s || '').trim().toLowerCase(); };
+    var team = low(r.player.team || (r.sport === 'tennis' ? r.player.name : '')), i = low(o.teams[0]) === team ? 0 : low(o.teams[1]) === team ? 1 : -1;
+    if (i < 0 || low(o.teams[0]) === low(o.teams[1])) return null;
+    var a = toText(o.kind, o.prices[i]), b = toText(o.kind, o.prices[1 - i]);
+    if (!a || !b) return null;
+    return {a: a, b: b, draw: o.draw == null ? '' : toText(o.kind, o.draw), chance: o.kind === 'chance', src: o.source,
+      age: Math.max(0, Math.round((now - Date.parse(o.seen_at)) / 60000))};
+  }
+  function toPrice(t, team, chance) {
+    return '<span class="v3p-odds" aria-label="' + esc(team + (chance ? ' market win chance ' : ' match odds ') + t) + '"><span class="sc-num">' + esc(t) + '</span></span>';
+  }
+  function toSrc(o) {
+    var ago = o.age < 1 ? 'just now' : o.age < 60 ? o.age + ' min ago' : Math.round(o.age / 60) + ' h ago';
+    return '<small class="v3p-odds-src">' + (o.draw ? '<span>Draw ' + esc(o.draw) + '</span> ' : '') + '<span>' + esc(o.src) + '</span> ' + (o.chance ? '<span>win chance</span> ' : '') + '<span>' + ago + '</span></small>';
+  }
+  setInterval(function () {                /* an open card: a fresh read once a minute, and an expired price leaves by itself */
+    var box = document.getElementById('hub-detail'), sport = box && box.dataset.id && box.offsetParent && !document.hidden ? box.dataset.id.split('|')[0] : '';
+    if (!TO_SPORTS[sport]) return;
+    toLoad(sport); schedule();
+  }, 30000);
+
   /* ---------------------------------------------------------------- the lead: match strip, meta, stat grid, pick summary */
   function rankHtml(rk) {
     if (!rk || !num(rk.rank)) return '';
@@ -373,6 +425,7 @@
     var cdText = cd ? cd.textContent : '';
     var team = r.player.team || (r.sport === 'tennis' ? r.player.name || '' : ''), opp = oppOf(r);   /* tennis: the player is the side */
     if (!team && !opp) return '';
+    var to = teamOdds(r);
     var mark = function (name) {
       if (!L3 || !name) return '';
       var words = String(name).trim().split(/\s+/).slice(0, 2);
@@ -380,9 +433,9 @@
       return '<span class="mp-club" aria-hidden="true">' + esc(initials) + '</span>';
     };
     return '<div class="sc-matchup v3p-match" role="group" aria-label="Match">'
-      + '<div class="sc-matchup__team sc-matchup__team--a">' + mark(team) + '<b>' + esc(team || '—') + '</b>' + (r.sport === 'cs2' ? rankHtml(hc.ranking) : '') + '</div>'
-      + '<div class="sc-matchup__clock">' + (cdText ? '<span class="sc-live-dot"></span>' + (/^in /i.test(cdText) ? 'Starts ' : '') + '<b><span class="h-countdown" data-start="' + esc(r.event.start_utc || '') + '">' + esc(cdText) + '</span></b>' : '') + (bo ? '<small>Best of ' + esc(bo) + '</small>' : '') + '</div>'
-      + '<div class="sc-matchup__team sc-matchup__team--b">' + mark(opp) + '<b>' + esc(opp || '—') + '</b>' + (r.sport === 'cs2' ? rankHtml(hc.opp_ranking) : '') + '</div></div>';
+      + '<div class="sc-matchup__team sc-matchup__team--a">' + mark(team) + '<b>' + esc(team || '—') + '</b>' + (r.sport === 'cs2' ? rankHtml(hc.ranking) : '') + (to ? toPrice(to.a, team, to.chance) : '') + '</div>'
+      + '<div class="sc-matchup__clock">' + (cdText ? '<span class="sc-live-dot"></span>' + (/^in /i.test(cdText) ? 'Starts ' : '') + '<b><span class="h-countdown" data-start="' + esc(r.event.start_utc || '') + '">' + esc(cdText) + '</span></b>' : '') + (bo ? '<small>Best of ' + esc(bo) + '</small>' : '') + (to ? toSrc(to) : '') + '</div>'
+      + '<div class="sc-matchup__team sc-matchup__team--b">' + mark(opp) + '<b>' + esc(opp || '—') + '</b>' + (r.sport === 'cs2' ? rankHtml(hc.opp_ranking) : '') + (to ? toPrice(to.b, opp, to.chance) : '') + '</div></div>';
   }
   /* qa 1120: the feeds' competition codes as members read them. Soccer: the ESPN league slugs the expansion feed stores
      (sports/expansion_offers.PP_SOCCER_LEAGUES + the other leagues it reads); an unknown slug stays as it is. Tennis: 'atp_challenger'
