@@ -181,13 +181,40 @@ def test_capacity_never_truncates_json(worker):
     assert json.loads(path.read_bytes()) == {"v": 1, "rows": rows[:n]}
 
 
-def test_capture_correction_reaches_explicit_primary_before_a_new_build(worker, monkeypatch):
+ESPN = "2026-12-16T03:37:42Z"
+
+
+def espn_starter(con, at=ESPN, *, source="espn summary", start=TIP, event=EVENT["id"],
+                 player=ROW["player"], team="POR", **flags):
+    from sports.pregame_news import parse_summary
+
+    athlete = dict(athlete=dict(id=player.rsplit(":", 1)[1], displayName="Sidy Cissoko"),
+                   starter=True, active=True, didNotPlay=False)
+    athlete.update(flags)
+    body = {"boxscore": {"players": [{"team": {"abbreviation": team},
+                                     "statistics": [{"athletes": [athlete]}]}]}}
+    _, lineup = parse_summary(body, "nba")
+    core.observe(con, "sports", "nba", "lineup", "event:nba:" + event,
+                 {(player, event): next(iter(lineup.values()))}, observed_at=at, start_at=start, source=source)
+
+
+@pytest.mark.parametrize("espn", [None, ESPN])
+def test_capture_correction_reaches_explicit_primary_before_a_new_build(worker, monkeypatch, espn):
     """The collector, atomic file and conditional board read agree on one clock."""
     from types import SimpleNamespace
     from sports import api_board, nba_starter_wire
 
-    run, _, path = worker
+    run, con, path = worker
     run(FIRST, old())
+    if espn:
+        # run_league archives ESPN after the official capture. A direct ESPN
+        # starter takes precedence over the official supplement in nmr-1.
+        from sports.model import fwdrec
+        espn_starter(con, espn)
+        av = fwdrec.read_availability(con, "nba", "2026-12-16T03:43:10Z",
+                                      ROW["event"], TIP, ["5081727"], FIRST)
+        info = av["players"]["5081727"]
+        assert info["lineup"]["starter"] is True and info["lineup_observed_at"] == espn
     board = config.DATA_DIR / "snapshots" / "nba" / "board.json"
     board.parent.mkdir(parents=True, exist_ok=True)
     sealed = b'{"league":"nba","part":"primary","markets":[]}'
@@ -201,9 +228,33 @@ def test_capture_correction_reaches_explicit_primary_before_a_new_build(worker, 
     assert first == sealed
     assert run(NEXT, sheet())["active_swaps"] == 1
     changed = api_board.board(req)[1]
-    assert json.loads(changed)["nba_starter_changes"] == {"v": 1, "rows": [ROW]}
+    expected = dict(ROW, prior=espn or FIRST)
+    assert json.loads(changed)["nba_starter_changes"] == {"v": 1, "rows": [expected]}
     assert api_board.board(req)[1] is changed
     assert api_board.board(SimpleNamespace(query={"league": "nba"}))[1] == sealed
     assert board.read_bytes() == sealed and path.is_file()
     assert run(TIP, sheet())["active_swaps"] == 0
     assert api_board.board(req)[1] == sealed
+
+
+@pytest.mark.parametrize("invalid", [
+    {"source": "other"}, {"event": "401910117"}, {"team": "DEN"}, {"player": "nba:player:espn:4279888"},
+    {"start": "2026-12-16T04:10:00Z"}, {"starter": False}, {"starter": 1}, {"active": False},
+    {"didNotPlay": True}, {"at": FIRST}, {"at": "2026-12-16T03:45:00Z"}, {"at": NEXT},
+])
+def test_unrelated_or_conflicting_espn_does_not_extend_the_official_clock(worker, invalid):
+    run, con, path = worker
+    run(FIRST, old())
+    espn_starter(con, **invalid)
+    run(NEXT, sheet())
+    assert json.loads(path.read_bytes())["rows"] == [ROW]
+
+
+def test_espn_after_replacement_cannot_extend_an_earlier_starter(worker):
+    run, con, path = worker
+    run(FIRST, old())
+    run(NEXT, sheet())
+    espn_starter(con, "2026-12-16T03:52:11Z")
+    # A later refresh of the same replacement cannot undo a reconfirmation.
+    run("2026-12-16T03:59:40Z", sheet(True, 58, "03:59:38", "03:59:08"))
+    assert json.loads(path.read_bytes())["rows"] == [ROW]

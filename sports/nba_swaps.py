@@ -6,6 +6,7 @@ archive. Keep this producer independent of forecast and history imports.
 import json
 import os
 import re
+import sqlite3
 import tempfile
 from collections import Counter
 from datetime import timedelta
@@ -98,6 +99,44 @@ def _removed(old, new):
             yield side, identity.player_id("nba", pid)
 
 
+def _starter_bound(con, eid, player, side, old, current, prior, following, archive):
+    """A direct ESPN starter can supply nmr-1's clock just after the NBA five.
+
+    The official substitution is already proved. Only extend its prior clock
+    for the same starter, while that five was current, never past the incoming
+    player's source time or across another official observation.
+    """
+    players = old[side]["starters"]
+    previous = {p["espn"] for p in players}
+    incoming = min(p["source_at"] for p in current[side]["starters"] if p["espn"] not in previous)
+    end = min(following, incoming)
+    if end <= prior:
+        return prior
+    try:
+        rows = con.execute(
+            """SELECT observed_at, start_at, source, version, content_hash, payload FROM news
+               WHERE sport='sports' AND league='nba' AND subject=? AND kind='lineup' AND scope=? AND event=?
+                 AND observed_at>? AND observed_at<? ORDER BY observed_at DESC, id DESC LIMIT 2""",
+            (player, "event:nba:" + eid, eid, prior, end),
+        ).fetchall()
+        if not rows or (len(rows) == 2 and rows[0][0] == rows[1][0]):
+            return prior
+        seen, start, source, version, digest, raw = rows[0]
+        at = _clock(seen)
+        if (source != "espn summary" or start != old["start"] or version != archive.VERSION
+                or archive._hash(raw) != digest or any(at - _clock(p["source_at"]) > feed.AGE for p in players)):
+            return prior
+        item = json.loads(raw)
+        if (item.get("team") == old[side]["abbr"] and item.get("starter") is True
+                and (item.get("active") is None or item["active"] is True)
+                and (item.get("did_not_play") is None or item["did_not_play"] is False)
+                and not any(item.get(k) for k in ("absent", "withdrawn", "truncated"))):
+            return seen
+    except (*_INVALID, sqlite3.Error):
+        pass  # Optional corroboration must not cancel the official correction.
+    return prior
+
+
 def changes(con, eid, pair, tip, observed, snap, archive):
     """Read only committed rows. A repeated HTTP read never advances seen."""
     if con.in_transaction:
@@ -121,7 +160,7 @@ def changes(con, eid, pair, tip, observed, snap, archive):
     teams = {k: identity.team_id("nba", current[k]["id"]) for k in SIDES}
     result = []
     # Roster refreshes can create distinct starter_at clocks for the same five.
-    for row in rows[1:LOOKBACK]:
+    for i, row in enumerate(rows[1:LOOKBACK], 1):
         prior = row[0]
         if prior >= seen or counts[prior] != 1:
             continue
@@ -130,8 +169,9 @@ def changes(con, eid, pair, tip, observed, snap, archive):
             if not old:
                 continue
             for side, player in _removed(old, current):
+                bound = _starter_bound(con, eid, player, side, old, current, prior, rows[i - 1][0], archive)
                 result.append(dict(event=subject, player=player, start=current["start"], **teams,
-                                   team=teams[side], prior=prior, seen=seen))
+                                   team=teams[side], prior=bound, seen=seen))
         except _INVALID:
             continue
     return result
