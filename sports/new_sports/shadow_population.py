@@ -26,6 +26,7 @@ and the newest PRIORS_KEEP priors sets; any cache error = a miss (never a failed
 """
 import hashlib
 import json
+import os
 import sqlite3
 import time
 from contextlib import closing
@@ -47,6 +48,60 @@ class ReadBudget(TimeoutError):
 def _check_time(deadline):
     if deadline is not None and time.monotonic() >= deadline:
         raise ReadBudget("population read budget exhausted")
+
+
+CBB_KEYS_MAX = 320000  # bound temporary start times, release before loading any population payloads
+
+
+def _college_keys(con, low, cut, imported, deadline):
+    """Read only the three existing covering indexes in one pinned archive view.
+
+    The CBB history is >570 MiB. Scanning its box scores merely to check
+    the prior cache can cost most of the worker's turn. Recover the same
+    row numbers in the same order as _ranked, without materializing JSON.
+    Row numbers never persist. Unsupported store or size -> ordinary scan.
+    """
+    required = {"player_history", "revision_latest", "sqlite_autoindex_observations_1"}
+    if not required.issubset(r[1] for r in con.execute("PRAGMA index_list(observations)") if not r[4]):
+        return None
+    times, starts = {}, {}
+    for rid, value in con.execute("SELECT rowid,start FROM observations INDEXED BY player_history"
+                                  " WHERE sport='cbb' AND start>=? AND start<?", (low, cut)):
+        if len(starts) >= CBB_KEYS_MAX or len(times) > 32000:
+            return None
+        starts[rid] = times.setdefault(value, value)
+    _check_time(deadline)
+
+    # Filter *before* choosing the newest correction. A later import or
+    # moved start cannot hide an earlier, available version of that game.
+    search = ("SELECT rowid,player,event,scope FROM observations INDEXED BY revision_latest"
+              " WHERE sport='cbb' AND observed<=?")
+    params = [cut]
+    if imported:
+        search += (" AND rowid NOT IN (SELECT rowid FROM observations INDEXED BY sqlite_autoindex_observations_1"
+                   " WHERE revision IN (SELECT revision FROM import_availability NOT INDEXED"
+                   " WHERE imported_at>? AND revision IS NOT NULL))")
+        params.append(cut)
+    order = []
+    last = None
+    for rid, player, event, scope in con.execute(
+            search + " ORDER BY player,event,scope,observed DESC,rowid DESC", params):
+        group = player, event, scope
+        if group != last and rid in starts:
+            order.append(rid)
+            last = group
+    _check_time(deadline)
+    # A stable sort preserves the window partition order at a tied cutoff.
+    order.sort(key=starts.__getitem__, reverse=True)
+    chosen = dict.fromkeys(order[:POPULATION_LIMIT])
+    del order, times, starts
+    _check_time(deadline)
+    for rid, rev in con.execute("SELECT rowid,revision FROM observations INDEXED BY sqlite_autoindex_observations_1"):
+        if rid in chosen:
+            chosen[rid] = rev
+    if None in chosen.values():
+        raise sqlite3.DatabaseError("incomplete CBB revision lookup")
+    return list(chosen.items())
 
 
 def _ranked(con, sport, at, mode, deadline):
@@ -72,10 +127,14 @@ def _ranked(con, sport, at, mode, deadline):
         where, params = " AND start<=? AND start>=?", [(cut - timedelta(hours=REPLAY_LAG_H)).isoformat(), low]
     else:
         raise ValueError("unknown availability mode")
-    keys = con.execute("SELECT rid,revision FROM (SELECT rowid AS rid,start,revision,"
-                       " ROW_NUMBER() OVER (PARTITION BY player,event,scope"
-                       " ORDER BY observed DESC,rowid DESC) AS rn FROM observations NOT INDEXED WHERE sport=?" + where +
-                       ") WHERE rn=1 ORDER BY start DESC LIMIT ?", [sport, *params, POPULATION_LIMIT]).fetchall()
+    keys = None
+    if sport == "cbb" and mode == "observed" and os.environ.get("SPORTS_CBB_INDEX_READ", "1") == "1":
+        keys = _college_keys(con, low, cut.isoformat(), imported, deadline)
+    if keys is None:
+        keys = con.execute("SELECT rid,revision FROM (SELECT rowid AS rid,start,revision,"
+                           " ROW_NUMBER() OVER (PARTITION BY player,event,scope"
+                           " ORDER BY observed DESC,rowid DESC) AS rn FROM observations NOT INDEXED WHERE sport=?" + where +
+                           ") WHERE rn=1 ORDER BY start DESC LIMIT ?", [sport, *params, POPULATION_LIMIT]).fetchall()
     _check_time(deadline)
     known = dict.fromkeys(rev for _, rev in keys)
     if imported and keys:
