@@ -110,7 +110,7 @@ export function panels(X) {
       ['Team win chance', num(c?.p_win) ? `${pct(c.p_win)} <small>betting markets</small>` : null]]);
     if (matchBody || vh) out.push(sec('cs2-match', 'Match and map veto', matchBody + (vh ? `<p class="h-fx-lab">Map veto</p>${vh}` : '')));
     if (hl || hc.eco || hc.ranking || (hc.last5 || []).length) {
-      const last = (hc.last5 || []).map(m => `<tr><td>${shortDate(m.date)}</td><td>${esc(m.map)}${m.number ? ` <small>M${esc(m.number)}</small>` : ''}</td><td>${esc(m.opponent)}</td><td>${esc(String(m.score ?? '–').replace(/-/g, '–'))}</td><td>${esc(String(m.kd ?? '–').replace(/-/g, '–'))}</td><td>${n(m.rating, 2)}</td></tr>`);
+      const last = (hc.last5 || []).map(m => `<tr><td class="h-nw">${shortDate(m.date)}</td><td>${esc(m.map)}${m.number ? ` <small>M${esc(m.number)}</small>` : ''}</td><td>${esc(m.opponent)}</td><td class="h-nw">${esc(String(m.score ?? '–').replace(/-/g, '–'))}</td><td class="h-nw">${esc(String(m.kd ?? '–').replace(/-/g, '–'))}</td><td>${n(m.rating, 2)}</td></tr>`);
       const wr = x => x && x.played ? `${Math.round(100 * x.won / x.played)}% (${esc(x.played)})` : '–';
       out.push(sec('cs2-hltv', 'HLTV', kv([
         ['Rating 3.0', hl && num(hl.rating) ? `${n(hl.rating, 2)}${num(hl.ct_rating) ? ` <small>CT ${n(hl.ct_rating, 2)} · T ${n(hl.t_rating, 2)}</small>` : ''}` : null],
@@ -255,7 +255,7 @@ export function panels(X) {
       const seasons = games.filter(g => g.pl), season = seasons.length ? seasons[0].s : null, sg = games.filter(g => g.s === season);
       const w = [[5, summary(games, ln, 5)], [10, summary(games, ln, 10)], [20, summary(games, ln, 20)], ['Season', summary(sg, ln, null)]].filter(([, s]) => s.n);
       const dnp = games.slice(0, 20).filter(g => !g.pl).length;
-      let h = table(['Window', 'Games', 'Mean', 'Median', 'Spread', `At ${esc(r.offer.line)}`], w.map(([k, s]) => `<tr><td>${k === 'Season' ? 'Season' : 'L' + k}</td><td>${s.n}</td><td>${n(s.mean, 1)}</td><td>${n(s.median, 1)}</td><td>sd ${n(s.sd, 1)} · ${n(s.min, 0)}–${n(s.max, 0)}</td><td>Over ${s.over} · Under ${s.under}${s.push ? ` · Push ${s.push}` : ''}</td></tr>`));
+      let h = table(['Window', 'Games', 'Mean', 'Median', 'Spread', `At ${esc(r.offer.line)}`], w.map(([k, s]) => `<tr><td>${k === 'Season' ? 'Season' : 'L' + k}</td><td>${s.n}</td><td>${n(s.mean, 1)}</td><td>${n(s.median, 1)}</td><td><span class="h-nw">sd ${n(s.sd, 1)}</span> · <span class="h-nw">${n(s.min, 0)}–${n(s.max, 0)}</span></td><td><span class="h-nw">Over ${s.over}</span> · <span class="h-nw">Under ${s.under}</span>${s.push ? ` · <span class="h-nw">Push ${s.push}</span>` : ''}</td></tr>`));
       if (dnp) h += note(`Did not play in ${dnp} of his last 20 team games (not counted).`);
       const sp = splits(games, ln, opp);
       if (sp.length) h += `<p class="h-fx-lab">Splits (last ${Math.min(82, games.filter(g => g.pl).length)} games held)</p>` + table(['Split', 'Games', 'Mean', 'Median', 'Over', 'Under', 'Push'], sp.map(x => `<tr><td>${esc(x.label)}</td><td>${x.n}</td><td>${n(x.mean, 1)}</td><td>${n(x.median, 1)}</td><td>${x.over}</td><td>${x.under}</td><td>${x.push}</td></tr>`)) + note('Descriptive only: splits move the projection only after a chronological test.');

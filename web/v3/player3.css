@@ -482,3 +482,21 @@ html[data-ui-v3][data-theme="light"] #u-hub #hub-detail.v3p-l3 :is(.h-fx,.h-stat
   html[data-ui-v3]:not([data-theme]) #u-hub #hub-detail.v3p-l3 a[href]:not([class]){color:var(--c-blue)}
   html[data-ui-v3]:not([data-theme]) #u-hub #hub-detail.v3p-l3 :is(.h-fx,.h-stat-group,.h-dota-explain){background:var(--c-raise);border-color:var(--c-line2)}
 }
+/* ui-qol-1216 (2): a card still reading its line (or whose read failed) has only the hub's own chance / grade / stake nodes: the
+   labelled cells are added once the line is read. Until then they take the loaded card's places (chance | Grade | Stake) rather than
+   the grid's first free cell, where "Stake 0.5U" sat on top of the chance. Same words, same numbers. */
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3>#hub-decision>.h-dec-chance:not(.v3p-cgs)>.h-dec-pick{grid-area:gl / gl / pick / pick;align-self:end;margin-top:0;display:grid;gap:4px;justify-items:start}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3>#hub-decision>.h-dec-chance:not(.v3p-cgs)>.h-dec-pick::before{content:"Grade";font:400 13px/1.3 var(--c-body);color:var(--c-faint)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3>#hub-decision>.h-dec-chance:not(.v3p-cgs)>.h-dec-stake{grid-area:sk / sk / skv / skv;align-self:end;display:block;width:min-content;font:600 17px/1.3 var(--c-body);color:var(--c-text)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3>#hub-decision>.h-dec-chance:not(.v3p-cgs)>.h-dec-stake::first-line{font-weight:400;font-size:13px;color:var(--c-faint)}
+/* ui-qol-1216 (9): a section heading that follows a note keeps the gap the other section headings have */
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3>#hub-card-body .h-history-note+.h-sec-head{margin-top:22px}
+@media (max-width:1023px){
+  /* ui-qol-1216 (3): the bottom bar. The pick keeps to two lines and the book line to two, each ending in an ellipsis */
+  html[data-ui-v3] #u-hub #hub-detail.v3p-l3>.v3p-dock .v3p-dock-who{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:anywhere}
+  html[data-ui-v3] #u-hub #hub-detail.v3p-l3>.v3p-dock .sc-dock__ctx small{display:-webkit-box!important;-webkit-box-orient:vertical;-webkit-line-clamp:2;white-space:normal!important;overflow:hidden!important}
+  html[data-ui-v3] #u-hub #hub-detail.v3p-l3>.v3p-dock{gap:8px}
+  html[data-ui-v3] #u-hub #hub-detail.v3p-l3>.v3p-dock :is(.v3p-dock-slip,.v3p-dock-add){padding-left:12px;padding-right:12px}
+  /* ui-qol-1216 (4): room after the last tab, and a short fade where more tabs wait past the edge */
+  html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-tabs3__in{padding-right:20px;-webkit-mask-image:linear-gradient(90deg,#000 calc(100% - 20px),transparent);mask-image:linear-gradient(90deg,#000 calc(100% - 20px),transparent)}
+}

@@ -677,3 +677,12 @@ html[data-ui-v3] #u-hub #hub-detail .v3p-source-log summary:focus-visible {outli
 @media(max-width:480px) {
   html[data-ui-v3] #u-hub #hub-detail .v3p-source-log table {font-size:13px}
 }
+/* ui-qol-1216 (5): a value is never broken mid-number ("20 min / ago", "13– / 9", "Nov / 5", "sd 3.0 · 18– / 25"). A table that then
+   needs more room scrolls inside its own .h-scroll-x */
+html[data-ui-v3] #u-hub #hub-detail .h-nw,html[data-ui-v3] #u-hub #hub-detail .h-line-shop tbody td:last-child,html[data-ui-v3] #u-hub #hub-detail .h-odds-table :is(time,.h-odds-seen-m){white-space:nowrap}
+html[data-ui-v3] #u-hub #hub-detail #hub-decision>.v3p-lmeta{flex-wrap:wrap;row-gap:0}
+html[data-ui-v3] #u-hub #hub-detail #hub-decision>.v3p-lmeta>span{white-space:nowrap;min-width:0;max-width:100%;overflow:hidden;text-overflow:ellipsis}
+@media (max-width:480px){
+  html[data-ui-v3] #u-hub #hub-detail .h-line-shop :is(th,td){padding-left:4px;padding-right:4px}
+  html[data-ui-v3] #u-hub #hub-detail .h-line-shop td:first-child button{gap:6px;padding-left:0;padding-right:0}
+}

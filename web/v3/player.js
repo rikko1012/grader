@@ -1138,7 +1138,7 @@
 
   /* ---------------------------------------------------------------- the combined bar (sticky at the foot of the card) */
   function dockHtml(r, doc, st, k) {
-    var who = '<b>' + esc(r.player.name) + '</b> ' + esc((st && st.side ? st.side + ' ' : '') + (r.offer.line != null ? r.offer.line + ' ' : '') + (r.market.stat_label || ''));
+    var who = '<span class="v3p-dock-who"><b>' + esc(r.player.name) + '</b> ' + esc((st && st.side ? st.side + ' ' : '') + (r.offer.line != null ? r.offer.line + ' ' : '') + (r.market.stat_label || '')) + '</span>';
     var sub = '';
     if (r.sport === 'cs2' && doc) { var pool = mapPool(r, doc); if (pool.state === 'ok') sub = comboText(r, pool, (SEL[k] || []).filter(function (x) { return pool.by[x] && pool.by[x].n > 0; })); }
     if (!sub) sub = bookAge(r.offer);
@@ -1164,6 +1164,21 @@
     return n;
   }
   function drop(box, cls) { var n = box.querySelector(':scope > .' + cls); if (n) n.remove(); }
+  /* ui-qol-1216: a repaint that rebuilds the tab strip leaves it scrolled back at the start, so a tab past the edge (Stats, Ask on a
+     phone) became active out of sight. The rebuilt strip goes back to where it was, then moves just far enough to show the active tab
+     (no motion under prefers-reduced-motion). Only the strip scrolls: the card and the page stay put, focus is not touched. */
+  function tabSeen3(tabs, was, left) {
+    var s = tabs && tabs.firstElementChild;
+    if (!s || s === was || s.scrollWidth <= s.clientWidth + 1) return;
+    if (left) s.scrollLeft = left;
+    var a = s.querySelector('[aria-selected="true"]');
+    if (!a) return;
+    var sr = s.getBoundingClientRect(), ar = a.getBoundingClientRect(), pad = 24, to = s.scrollLeft;
+    if (ar.left < sr.left + pad) to += ar.left - sr.left - pad; else if (ar.right > sr.right - pad) to += ar.right - sr.right + pad; else return;
+    to = Math.max(0, Math.min(Math.round(to), s.scrollWidth - s.clientWidth));
+    var calm = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (s.scrollTo && !calm) s.scrollTo({left: to, behavior: 'smooth'}); else s.scrollLeft = to;
+  }
   /* hc-1 roster-core H2H (h2h_core.py, owner 2026-11-20 "3 people = a team's core"): the doc's h2h counts every series in which he
      faced 3+ of tonight's opponent's current HLTV players, under any team name, plus the same-team meetings. This block, appended
      inside the hub's own H2H section (nothing of the hub's moved or removed), says for each meeting how it counts: the team name
@@ -1886,7 +1901,9 @@
     else if (cur !== 'results' && cur !== 'maps' && cur !== 'evidence') cur = 'results';
     T3[id] = cur; box.dataset.v3tab = cur; box.dataset.v3sport = r.sport || '';
     box.dataset.v3side = sideOf(r, st) || '';        /* chart colours: green = went the side on screen, red = missed it (owner 2026-12-04) */
+    var strip0 = box.querySelector(':scope > .v3p-tabs3 > .v3p-tabs3__in'), left0 = strip0 ? strip0.scrollLeft : 0;
     var tabs = put(box, 'v3p-tabs3', tabs3Html(box, r, cur, g), dec || lead);
+    tabSeen3(tabs, strip0, left0);
     var anchor = put(box, 'v3p-top2', chart2Html(r, doc, st, id) + ev3Html(r, doc, st, id, true) + matchupPanel(doc), tabs);
     var gh = prof3Html(r, doc) + opp3Html(r, doc);
     if (gh) { anchor = put(box, 'v3p-game3', gh, anchor); anchor.classList.toggle('is-inline', !g); } else drop(box, 'v3p-game3');
