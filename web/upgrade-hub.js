@@ -3623,8 +3623,12 @@ export function mount(C) {
   }
   const stopJump=()=>{H.alertsJump=0;};
   for(const t of ['wheel','touchmove','keydown','pointerdown'])document.addEventListener(t,stopJump,{passive:true,capture:true});
-  function paintMarkets(){
-    if(!R.me.features?.market_tools||!mtSection())return;
+  function paintMarkets(enter=false){
+    if(!R.me.features?.market_tools||!mtSection()||!isOpen())return;
+    H.marketPending=document.hidden;
+    if(H.marketPending)return;
+    // Retry an empty sheet on entry, never from the redraw after a failed request.
+    if(enter&&!H.marketDoc&&!H.marketLoading)return actions['refresh-markets']();
     const mode=mtMode(),host=mode==='arb'?$('hub-arb-body'):mode==='ev'?$('hub-ev-priced'):null;
     /* one Price check component: it lives in the section on screen (Tools, EV or Arbitrage) and is rebuilt when that changes */
     if($('hub-market-tools')&&$('hub-market-tools').dataset.mode!==mode)$('hub-market-tools').remove();
@@ -3639,7 +3643,6 @@ export function mount(C) {
       box.addEventListener('change',e=>{if(e.target.id!=='hub-mt-q')read(e);if(e.target.id==='hub-mt-league')paintMarkets();});
       box.addEventListener('toggle',e=>{if(e.target.classList?.contains('h-mt-more'))H.mt.moreOpen=e.target.open;},true);
       $('hub-market-results').addEventListener('input',mtStakeInput);
-      if(!H.marketDoc&&!H.marketLoading&&!H.marketError)actions['refresh-markets']();
     }
     mtFollowTab();
     /* QOL 2026-11-07: while a refresh is out the button says so and does nothing (a second press sent a second request) */
@@ -3690,9 +3693,13 @@ export function mount(C) {
     return {platform:s.platform,entry_type:s.entry_type,legs};
   }
   async function paintEv(){
-    const box=$('hub-ev-body');if(!box||H.section!=='ev'||!EVB)return;
-    try{(await import('/upgrade/ev.js')).paint(box,{api,esc,when,SPORTS,fresh:freshState,serverNow:C.serverNow,generateEV,mtOn:MT_ON,checkEV:C.checkGenerated,openEV:C.openGenerated,bookLinks:!!R.me.features?.book_links,autoOn:EVB,autoSlip,useGenerated:C.useGenerated,legWithheld:C.legWithheld,addLeg(id,side){const r=rec(id);if(!r)return C.say('Open the board first, then add this line.');if(unavailableReason(r)||C.started(r))return C.say('This offer needs a fresh source check. Refresh the board.');if(C.onSlip(r))return revealSlip(r);if(!r.offer[side]?.offered)return openCard(id,'overview');if(C.addLeg(r,side)){refreshSlip();C.say('Added to your slip.');}}});}
-    catch(e){box.innerHTML=`<p class="h-mt-state">EV could not be loaded. Use Refresh to try again.</p>`;window.scoutBuild?.assetFailed?.();}
+    const box=$('hub-ev-body'),active=()=>isOpen()&&H.section==='ev'&&$('hub-ev-body')===box;
+    if(!box||!EVB||!active())return;
+    try{
+      const ev=await import('/upgrade/ev.js');
+      if(!active())return;
+      ev.paint(box,{api,esc,when,SPORTS,fresh:freshState,serverNow:C.serverNow,generateEV,mtOn:MT_ON,checkEV:C.checkGenerated,openEV:C.openGenerated,bookLinks:!!R.me.features?.book_links,autoOn:EVB,autoSlip,useGenerated:C.useGenerated,legWithheld:C.legWithheld,addLeg(id,side){const r=rec(id);if(!r)return C.say('Open the board first, then add this line.');if(unavailableReason(r)||C.started(r))return C.say('This offer needs a fresh source check. Refresh the board.');if(C.onSlip(r))return revealSlip(r);if(!r.offer[side]?.offered)return openCard(id,'overview');if(C.addLeg(r,side)){refreshSlip();C.say('Added to your slip.');}}});}
+    catch(e){if(!active())return;box.innerHTML=`<p class="h-mt-state">EV could not be loaded. Use Refresh to try again.</p>`;window.scoutBuild?.assetFailed?.();}
   }
   function section(name,navigate=true) {
     if(name==='games'){H.view='games';name='board';}
@@ -3714,7 +3721,7 @@ export function mount(C) {
     $('u-hub').classList.toggle('h-studio-mode',name==='studio');
     $('u-hub').classList.toggle('h-board-mode',name==='board');
     $('hub-title').textContent=TITLES[name]||'Player props';hubTitle();
-    if(name==='board'){paintBoard();edgeIfStale();if(from!=='board'&&H.boardScroll!=null&&center){center.scrollTop=H.boardScroll;H.boardScroll=null;}}else if(name==='studio'){paintStudio();paintBatch();C.loadMine();}else if(name==='record')showRecord();else if(name==='picks'){paintPicks();C.loadMine();}else if(name==='tools'){paintTools();paintMarkets();paintAlerts();}else if(name==='ev'){paintEv();paintMarkets();}else if(name==='arb')paintMarkets();else if(name==='books'){paintBookStrip();loadBookLines();
+    if(name==='board'){paintBoard();edgeIfStale();if(from!=='board'&&H.boardScroll!=null&&center){center.scrollTop=H.boardScroll;H.boardScroll=null;}}else if(name==='studio'){paintStudio();paintBatch();C.loadMine();}else if(name==='record')showRecord();else if(name==='picks'){paintPicks();C.loadMine();}else if(name==='tools'){paintTools();paintMarkets(true);paintAlerts();}else if(name==='ev'){paintEv();paintMarkets(true);}else if(name==='arb')paintMarkets(true);else if(name==='books'){paintBookStrip();loadBookLines();
       /* audit-books-1210: PrizePicks / Underdog rows count every sport's board (the All tab's own reads, kept BOARD_KEEP) */
       Promise.allSettled(allowed().map(s=>C.loadBoard(s))).then(()=>{if(H.section==='books')paintBookStrip();});gameBooks($('hub-book-board'),H.gameBookLeague||allowed().find(s=>['nba','nfl'].includes(s)),H.gameBook||'draftkings');}else paintAlerts();
   }
@@ -3874,10 +3881,10 @@ export function mount(C) {
     'market-density'(){H.mt.dense=!H.mt.dense;try{localStorage.setItem('scout-market-density',H.mt.dense?'compact':'comfortable');}catch(e){}$('hub-mt-dense')?.setAttribute('aria-pressed',String(H.mt.dense));paintMarketResults();},
     async 'refresh-markets'(){
       if(H.marketLoading)return;
-      const refocus=document.activeElement?.dataset?.hub==='refresh-markets';
+      const refocus=document.activeElement?.dataset?.hub==='refresh-markets'?document.activeElement:null;
       H.marketLoading=true;H.marketError=null;paintMarkets();
       try{H.marketDoc=await api('market-tools');}catch(e){H.marketError='Prices could not be loaded.';}
-      finally{H.marketLoading=false;paintMarkets();if(refocus)document.querySelector('#hub-market-tools [data-hub="refresh-markets"]')?.focus({preventScroll:true});}
+      finally{H.marketLoading=false;paintMarkets();if(refocus?.isConnected&&!document.hidden&&!refocus.closest('[hidden]'))refocus.focus({preventScroll:true});}
     },
     /* QOL 2026-11-07: "No prices match these filters" clears them in one press (Sport keeps following the board's sport tab) */
     'market-alt'(){H.mt.alt=!H.mt.alt;$('hub-mt-alt')?.setAttribute('aria-pressed',String(H.mt.alt));paintMarkets();},
@@ -4225,7 +4232,11 @@ export function mount(C) {
   /* Price check left open: coming back to the tab reloads a sheet older than 2 min, and once a minute the rows are redrawn (no
      request) so a price or both-sides pair past the server's age limit drops off even if nobody touches the page */
   const mtOld=()=>{const t=Date.parse(H.marketDoc?.as_of);return !Number.isFinite(t)||Date.now()-t>120000;};
-  document.addEventListener('visibilitychange',()=>{if(isOpen()&&!document.hidden&&mtSection()&&H.marketDoc&&!H.marketLoading&&mtOld())actions['refresh-markets']();});
+  document.addEventListener('visibilitychange',()=>{
+    if(!MT_ON||!isOpen()||document.hidden||!mtSection())return;
+    if(!H.marketLoading&&(!H.marketDoc||mtOld()))actions['refresh-markets']();
+    else if(H.marketPending)paintMarkets();
+  });
   setInterval(()=>{const box=$('hub-market-results'),tools=$('hub-market-tools');if(document.hidden||!mtSection()||!H.marketDoc||!box)return;
     if(tools&&tools.contains(document.activeElement)&&/^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement.tagName))return;
     const t=Date.parse(H.marketDoc.as_of);if(isOpen()&&!H.marketLoading&&(!Number.isFinite(t)||Date.now()-t>55000))actions['refresh-markets']();else if(!box.contains(document.activeElement))paintMarketResults();},60000);

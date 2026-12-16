@@ -20,15 +20,17 @@ const PAGE_SIZE = 50;
    the server's background scan (workspace_auto.py: every verified entry, built from legs that beat it on 2 independent books), and
    the page re-reads both the prices and the ready slips once a minute while it is on screen. Nothing needs pressing. */
 const AUTO_MS = 60000;
-const A = {doc: null, error: false, busy: '', msg: {}, seq: 0};
+const A = {doc: null, error: false, busy: '', msg: {}, seq: 0, loading: false};
 let autoTimer = 0;
 /* a card's message follows its slip (book rows + sides), not its position, so a re-read never shows it under another slip */
 const sigOf = s => s.platform + ':' + s.entry_type + ':' + s.legs.map(l => l.book + '|' + l.row_id + '|' + l.side).join(',');
 async function fetchAuto() {
   if (!C.autoOn) return;
   const n = ++A.seq;                                   /* the newest read wins: an older answer landing last is dropped (fetchDoc's S.seq) */
+  A.loading = true;  // Automatic reads share the current request. A failed slip check can still demand a newer one.
   try { const d = await C.api('auto-slips'); if (n !== A.seq) return; A.doc = d; A.error = false; }
   catch (e) { if (n !== A.seq) return; A.error = true; }
+  finally { if (n === A.seq) A.loading = false; }
   render();
 }
 const onScreen = () => !!box && box.isConnected && !box.closest('[hidden]') && !document.hidden;
@@ -36,7 +38,7 @@ const typing = () => { const a = document.activeElement; return !!a && box.conta
 function tick() {
   if (!onScreen() || typing()) return;
   if (!S.loading && !generating && !draftBusy) fetchDoc();
-  fetchAuto();
+  if (!A.loading) fetchAuto();
 }
 let pageKey = '', marketPage = 0, modelPage = 0;
 function pager(kind, page, count) {
@@ -78,7 +80,7 @@ async function fetchDoc() {
     try { d = await C.api('pickem-ev?' + query()); }
     catch (e) {
       // A cold price build may outlast the request. Retry this read once, never a generation action.
-      if (e.name !== 'AbortError' || seq !== S.seq) throw e;
+      if (e.name !== 'AbortError' || seq !== S.seq || !onScreen()) throw e;
       d = await C.api('pickem-ev?' + query());
     }
     if (seq !== S.seq) return; S.doc = d; S.p.app = d.app; S.p.entry = d.entry; S.p.n = d.n; S.docP = JSON.parse(JSON.stringify(S.p));
@@ -87,7 +89,9 @@ async function fetchDoc() {
       if (filtersHideAll(d)) {
         Object.assign(S.p, DEF_P()); S.f = DEF_F();
         S.notice = 'Your saved view showed no legs right now, so the default view is shown.';
-        S.loading = false; return fetchDoc();
+        S.loading = false;
+        if (!onScreen()) { S.doc = S.docP = null; return; }  // Read the default view on return.
+        return fetchDoc();
       }
     }
   }
@@ -250,7 +254,7 @@ function focusKey(a) {
   return `[data-ev="${cssEsc(a.dataset.ev)}"]` + (a.dataset.id != null ? `[data-id="${cssEsc(a.dataset.id)}"]` : '') + (a.dataset.side ? `[data-side="${cssEsc(a.dataset.side)}"]` : '');
 }
 function render() {
-  if (!box) return;
+  if (!onScreen()) return;
   const fk = focusKey(document.activeElement);
   paintBox();
   armExpiry();
@@ -649,6 +653,13 @@ function onInput(e) {
   const q = box.querySelector('#ev-q'); if (q) { q.focus({preventScroll: true}); try { q.setSelectionRange(pos, pos); } catch (err) { /* type=search */ } }
 }
 
+function resumePrices() {
+  if (!onScreen()) return;
+  if (!S.loading && (!S.doc || nowMs() - Date.parse(S.doc.as_of) > AUTO_MS)) fetchDoc();
+  else render();  // A request may have finished while the section was closed.
+  if (C.autoOn && !A.loading && (!A.doc || nowMs() - Date.parse(A.doc.as_of) > AUTO_MS)) fetchAuto();
+}
+
 /* ctx: {api, esc, when, SPORTS, addLeg(key, side)} from the hub. paint() is called each time the #/ev section opens. */
 export function paint(el, ctx) {
   C = ctx;
@@ -663,11 +674,9 @@ export function paint(el, ctx) {
     if (d && d.p && typeof d.p === 'object' && d.f && typeof d.f === 'object') { Object.assign(S.p, d.p); Object.assign(S.f, d.f); } else load();
     if (sb && !S.draftHook) { S.draftHook = true; sb.onBeforeRefresh(save => save('ev.view', {p: S.p, f: S.f})); }
   }
-  if (!S.doc && !S.loading) fetchDoc(); else render();
-  if (C.autoOn && (!A.doc || nowMs() - Date.parse(A.doc.as_of) > AUTO_MS)) fetchAuto();
-  if (S.doc && !S.loading && nowMs() - Date.parse(S.doc.as_of) > AUTO_MS) fetchDoc();
+  resumePrices();
   if (!autoTimer) {
     autoTimer = setInterval(tick, AUTO_MS);
-    document.addEventListener('visibilitychange', () => { if (onScreen() && S.doc && nowMs() - Date.parse(S.doc.as_of) > AUTO_MS) tick(); });
+    document.addEventListener('visibilitychange', () => { if (!typing() && !generating && !draftBusy) resumePrices(); });
   }
 }
