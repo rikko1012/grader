@@ -27,6 +27,7 @@ import json
 import os
 import threading
 import time
+from functools import lru_cache
 
 import workspace_books as wb
 
@@ -308,14 +309,18 @@ def _shown_p(sc, side):
 def _priced(srv, p, now):
     """The fair chance of every leg under these fair parameters, memoised per board generation (the entry type and the
     sports a member sees never re-price)."""
-    from gradecore import ev_board
+    from gradecore import ev_board, fair
     token, legs = _legs(srv)
     fkey = (token, p[3:])
     with _LOCK:
         hit = _FAIR.get(fkey)
         if hit is not None and now - hit[0] < TTL:
             return legs, hit[1]
-    opts = dict(_fair_opts(p), freshness=price_limits(), exact=True)
+    # The same exact decimal pair recurs on both sides and across players and apps.
+    # Keep only the solver's immutable (probability, method) within this scan. All
+    # quote age, eligibility, line, and source checks still run on every leg.
+    solve = lru_cache(maxsize=4096, typed=True)(fair.devig_side)
+    opts = dict(_fair_opts(p), freshness=price_limits(), exact=True, _devig_side=solve)
     out = {}
     for i, leg in enumerate(legs, 1):
         _yield(i)
