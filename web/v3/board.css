@@ -857,3 +857,8 @@ html[data-ui-v3] #u-hub #hub-board-section:has(#hub-empty:not([hidden]) [data-hu
   html[data-ui-v3] #u-hub #hub-platform{padding:4px 0!important;margin-top:-4px;margin-bottom:-4px}
   html[data-ui-v3] #u-hub #hub-platform>button::after{inset:-4px 0}
 }
+/* ui-qol-1216 (F): the star's tap area reaches 40px wide: 2px more room on each side of it, the hit area takes the rest */
+@media (max-width:640px){
+  html[data-ui-v3] #u-hub #hub-table>tbody>tr[data-record] .h-star{margin:0 2px}
+  html[data-ui-v3] #u-hub #hub-table>tbody>tr[data-record] .h-star::after{inset:-6px -7px}
+}
