@@ -2116,7 +2116,7 @@ def get_team_odds(h, srv, q, member, scratch, name):
         snap, rec = (lambda: snapshot(srv)), record_of
     else:
         snap = (lambda: _adapter("lol").snapshot(srv)) if sport == "lol" else (lambda: _adapter(sport).snapshot(srv, sport))
-        rec = lambda x: x["rec"] if isinstance(x["rec"], dict) else json.loads(x["rec"])
+        rec = (lambda x: x) if sport == "dota" else (lambda x: x["rec"] if isinstance(x["rec"], dict) else json.loads(x["rec"]))
     st, body = team_odds.shared(srv, sport, snap, rec)
     # X-Served-At: the server's clock as this copy leaves, so an open card ages each price on the server's clock
     return h.send_shared(("ws_team_odds", sport), st, body, headers={"X-Served-At": datetime.now(timezone.utc).isoformat(timespec="milliseconds")})

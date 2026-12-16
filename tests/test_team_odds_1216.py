@@ -62,34 +62,93 @@ def game(teams, prices, start=7200, seen=-60, gid="1", source="DraftKings", kind
             "quotes": [*more, {"source": source, "kind": kind, "prices": prices}]}
 
 
-same = lambda a, b: norm(a) == norm(b)                                                            # noqa: E731
+FIT = team_odds.fits("soccer", norm)
 
 
 def test_nfl_by_exact_event_id_and_age_limit():
     ev = {"nfl:espn:9": (["SF", "LAC"], NOW + timedelta(hours=2))}
     g = game(["San Francisco 49ers", "Los Angeles Chargers"], [-660, 482], gid="espn:9")
-    e = team_odds.games("nfl", ev, {"games": [g]}, same, NOW)["nfl:espn:9"]
+    e = team_odds.games("nfl", ev, {"games": [g]}, FIT, NOW)["nfl:espn:9"]
     assert (e["teams"], e["prices"], e["source"]) == (["SF", "LAC"], [-660, 482], "DraftKings")
     old = dict(g, seen_at=iso(-76 * 60))
-    assert not team_odds.games("nfl", ev, {"games": [old]}, same, NOW)
-    assert team_odds.games("nfl", ev, {"games": [dict(old, start=iso(3 * 86400))]}, same, NOW)     # days away: read a few times a day
-    assert not team_odds.games("nfl", ev, {"games": [dict(g, id="espn:8")]}, same, NOW)
+    assert not team_odds.games("nfl", ev, {"games": [old]}, FIT, NOW)
+    assert team_odds.games("nfl", ev, {"games": [dict(old, start=iso(3 * 86400))]}, FIT, NOW)     # days away: read a few times a day
+    assert not team_odds.games("nfl", ev, {"games": [dict(g, id="espn:8")]}, FIT, NOW)
 
 
 def test_soccer_draw_reversed_names_and_two_listings():
     ev = {"s:1": (["Napoli", "Fiorentina"], NOW + timedelta(hours=2))}
     g = game(["Fiorentina", "Draw", "Napoli"], [180, 230, 150])
-    e = team_odds.games("soccer", ev, {"games": [g]}, same, NOW)["s:1"]
+    e = team_odds.games("soccer", ev, {"games": [g]}, FIT, NOW)["s:1"]
     assert (e["prices"], e["draw"]) == ([150, 180], 230)
-    assert not team_odds.games("soccer", ev, {"games": [g, dict(g, start=iso(7300))]}, same, NOW)   # which one is it: neither
-    assert not team_odds.games("soccer", ev, {"games": [game(["Fiorentina W", "Draw", "Napoli"], [1, 2, 3])]}, same, NOW)
-    assert not team_odds.games("soccer", ev, {"games": [dict(g, start=iso(30 * 3600))]}, same, NOW)
+    assert not team_odds.games("soccer", ev, {"games": [g, dict(g, start=iso(7300))]}, FIT, NOW)   # which one is it: neither
+    assert not team_odds.games("soccer", ev, {"games": [game(["Fiorentina W", "Draw", "Napoli"], [1, 2, 3])]}, FIT, NOW)
+    assert not team_odds.games("soccer", ev, {"games": [dict(g, start=iso(30 * 3600))]}, FIT, NOW)
 
 
 def test_club_form_words_only():
     c = lambda x: team_odds.club(x, norm)                                                         # noqa: E731
     assert c("Arsenal FC") == c("Arsenal") and c("SSC Napoli") == c("Napoli")
     assert c("Arsenal FC Women") != c("Arsenal FC") and c("Chelsea U21") != c("Chelsea") and c("FC") == "fc"
+
+
+def soccer(board, listed, gap=0):
+    ev = {"s": (board, NOW + timedelta(hours=2))}
+    g = game([listed[0], "Draw", listed[1]], [100, 200, 300], start=7200 + gap)
+    e = team_odds.games("soccer", ev, {"games": [g]}, FIT, NOW).get("s")
+    return e and e["prices"]
+
+
+def test_other_spelling_needs_one_exact_team_at_the_same_kickoff():
+    assert soccer(["Bayern M\u00fcnchen", "Werder Bremen"], ["Bayern Munich", "Werder Bremen"]) == [100, 300]
+    assert soccer(["Werder Bremen", "Bayern M\u00fcnchen"], ["Bayern Munich", "Werder Bremen"]) == [300, 100]
+    assert soccer(["Bayern M\u00fcnchen", "Werder Bremen"], ["Bayern Munich", "Werder Bremen"], gap=3600) is None
+    assert soccer(["Manchester City", "Real Betis"], ["Hull City", "Real Madrid"]) is None                       # common words prove nothing
+    assert soccer(["Inter Milan", "US Lecce"], ["AC Milan", "Lazio"]) is None
+
+
+def test_boards_that_print_codes_use_their_full_names():
+    ev = {"cfb:1": (["USA", "FRES"], NOW + timedelta(hours=2)), "cfb:2": (["TXST", "WMU"], NOW + timedelta(hours=2))}
+    row = lambda e, t, n, o, on: {"rec": {"event": {"id": e, "teams": [t, o], "start_utc": "x"}}, "row": {"offer": {"team": t, "team_name": n, "opponent": o, "opponent_name": on}}}   # noqa: E731
+    snap = {"index": dict(enumerate([row("cfb:1", "USA", "Jaguars", "FRES", "Fresno State Bulldogs"), row("cfb:1", "FRES", "Bulldogs", "USA", "South Alabama Jaguars"),
+                                     row("cfb:2", "TXST", "Texas State Bobcats", "WMU", "Western Michigan Broncos")]))}
+    snap["index"]["app"] = {"rec": {"event": {"id": "cfb:pp", "teams": ["FRES", "USA"], "start_utc": "x"}}, "row": {"offer": {}}}
+    assert team_odds.board_names(snap)["cfb:pp"]["USA"] == {"Jaguars", "South Alabama Jaguars"}           # an app's own copy of the match
+    fit, more = team_odds.fits("cfb", norm), team_odds.board_names(snap)
+    run = lambda *n: team_odds.games("cfb", ev, {"games": [game(list(n), [.39, .61], kind="midpoint", source="Polymarket")]}, fit, NOW, more)   # noqa: E731
+    out = run("Fresno State", "South Alabama")
+    assert list(out) == ["cfb:1"] and out["cfb:1"]["prices"] == [.61, .39] and out["cfb:1"]["kind"] == "chance"
+    assert not run("Texas", "Western Illinois") and not run("Alabama", "Georgia")
+
+
+def test_esports_names_and_academies():
+    f = team_odds.fits("valorant", norm)
+    assert f({"YFP"}, "YFP Gaming") == 2 and f({"Spirit"}, "Team Spirit") == 2 and f({"Falcons"}, "Falcons Academy") == 0
+
+
+def test_the_public_list_is_read_once_per_two_minutes_and_kept_on_a_failure(monkeypatch):
+    calls = []
+    start = (NOW + timedelta(hours=2)).strftime("%Y-%m-%d %H:%M:%S+00")
+    mk = lambda i, q, bid=.6, ask=.62, **kw: dict({"id": i, "question": q, "outcomes": json.dumps(q.split(" (")[0].split(" vs ")), "gameStartTime": start, "bestBid": bid,   # noqa: E731
+        "bestAsk": ask, "active": True, "acceptingOrders": True, "closed": False, "sportsMarketType": "moneyline", "events": [{}]}, **kw)
+
+    class Http:
+        def get(self, *a, **k):
+            calls.append(k["params"])
+            if len(calls) > 1:
+                raise OSError("down")
+            body = [mk(1, "Aurora vs Falcons (BO3)"), mk(2, "Tundra vs Spirit (BO2)"), mk(3, "OG vs Liquid (BO3)", bid=.2, ask=.6), mk(4, "A vs B (BO3)", events=[{"live": True}])]
+            return type("R", (), {"raise_for_status": lambda s: None, "json": lambda s: body})()
+    monkeypatch.setattr(team_odds, "_HTTP", Http()), monkeypatch.setattr(team_odds, "_POLY", {})
+    assert [g["teams"] for g in team_odds.poly_games("dota", NOW)["games"]] == [["Aurora", "Falcons"]]
+    team_odds.poly_games("dota", NOW + timedelta(seconds=100))
+    assert len(calls) == 1
+    old = team_odds.poly_games("dota", NOW + timedelta(seconds=130))                               # a failed read: the last list, its own age
+    assert len(calls) == 2 and old["observed_at"].startswith("2026-12-16T21:00:00")
+    ev = {"d": (["Falcons", "Aurora"], NOW + timedelta(hours=2))}
+    fit = team_odds.fits("dota", norm)
+    assert team_odds.games("dota", ev, old, fit, NOW + timedelta(seconds=130))["d"]["prices"] == pytest.approx([.39, .61])
+    assert not team_odds.games("dota", ev, old, fit, NOW + timedelta(seconds=601))
 
 
 def test_combos_have_no_one_price():

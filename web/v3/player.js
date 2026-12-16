@@ -365,7 +365,7 @@
   /* ---------------------------------------------------------------- to-1 (owner 2026-12-16): each team's match odds in the banner.
      One small shared answer per sport ({board event id: prices}, team_odds.py), re-read at most once a minute while a card is open.
      A price shows only while it is current and the match has not started (the server's clock); no price = nothing is said. Display only. */
-  var TO = {}, TO_SPORTS = {cs2: 1, lol: 1, nba: 1, nfl: 1, soccer: 1, tennis: 1};
+  var TO = {}, TO_SPORTS = {cs2: 1, lol: 1, nba: 1, nfl: 1, soccer: 1, tennis: 1, dota: 1, valorant: 1, cod: 1, nhl: 1, cbb: 1, cfb: 1, mlb: 1, wnba: 1};
   function toLoad(sport) {
     if (!TO_SPORTS[sport] || typeof nativeFetch !== 'function') return;
     var e = TO[sport] || (TO[sport] = {at: 0, tried: 0, served: 0, doc: null, busy: false});
@@ -379,7 +379,7 @@
   }
   function toText(kind, v) {
     if (!num(v)) return '';
-    if (kind === 'chance') return Math.round(v * 100) + '%';
+    if (kind === 'chance') return v > .99 ? '>99%' : v < .01 ? '<1%' : Math.round(v * 100) + '%';
     var dec = kind === 'decimal' ? v : v > 0 ? 1 + v / 100 : 1 - 100 / v;
     if (dec <= 1) return '';
     if (window.GraderOddsFormat && window.GraderOddsFormat() === 'decimal') return dec.toFixed(2);
