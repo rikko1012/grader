@@ -52,7 +52,7 @@ def key():
     on the same bodies, so its switches join here - only when set away from their defaults (the key reads as before otherwise).
     elig-1s (soccer / tennis held rows at 0U) joins the same way: nothing at its default."""
     import offer_sides
-    import expansion_reliability
+    from offer_contracts import expansion_reliability
     return (("ua", enabled()) + offer_sides.key() + (() if expansion_reliability.enabled() else (("st-rel", False),)) + (() if elig_zero_stake_on() else (("e1s", False),)) +
             (() if elig_display_on() else (("e1d", False),)) + (() if elig_passed_stake_on() else (("e1p", False),)) +
             (() if expansion_chance_withhold_on() else (("ecw", False),)) +

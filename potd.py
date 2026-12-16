@@ -972,7 +972,7 @@ def sport_doc(sport, owner, now=None):
     if sport in ("tennis", "soccer"):
         # The freeze predates the hold. Do not promote it while it can still
         # be played, and never remove it from the log or its settlement.
-        import expansion_reliability as rel
+        from offer_contracts import expansion_reliability as rel
         if rel.enabled():
             rows = [p for p in rows if p.get("result") or (_ts(p.get("start_utc")) or now) <= now
                     or not rel.failed_band(sport, p.get("model_version"), p.get("p"),

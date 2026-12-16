@@ -13,7 +13,7 @@ from datetime import datetime, timezone
 import card_grade_inputs
 import card_sample
 import expansion_leagues
-import expansion_reliability as reliability
+from offer_contracts import expansion_reliability as reliability
 import offer_sides
 import units_all
 import workspace_sports as remote

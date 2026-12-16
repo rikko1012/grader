@@ -130,7 +130,7 @@ def research_body(sport, data):
     (2026-11-18: it was rebuilt and json-encoded inside the service on every request). Bytes are identical to the
     former per-request encoding (web._json: json.dumps(obj, default=str))."""
     from .expansion_research import attach
-    import expansion_reliability as reliability
+    from offer_contracts import expansion_reliability as reliability
     directory = root(sport)
     key = (sport, data.get('version'), data.get('built_at'), reliability.enabled(), _signature(directory / 'research.json'),
            _signature(directory / 'forecasts.json'), _signature(directory / 'images.json'))

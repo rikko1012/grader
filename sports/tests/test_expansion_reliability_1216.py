@@ -1,7 +1,7 @@
 """Publication is independent from raw history and calibration experiments."""
 import json
 
-import expansion_reliability as rel
+from offer_contracts import expansion_reliability as rel
 from scripts import review_expansion_reliability as review
 from sports import expansion_board as board, expansion_elig, expansion_forecasts, expansion_research, expansion_settle
 
@@ -43,3 +43,18 @@ def test_daily_calibration_uses_only_reviews_known_before_issue_day():
     assert len(scored) == 1 and scored[0][0] == next_day and .5 <= scored[0][1] < next_day["p_side"]
     assert review.fit([("one-match", 1., 1)] * 300) is None
     assert review.fit([(str(i), 1., 1) for i in range(100)]) <= 1
+
+
+def test_shared_offer_contract_uses_only_the_standard_library():
+    """This view rule must never pull in a sport, stake writer or grade engine."""
+    import ast
+    from pathlib import Path
+    import sys
+
+    root = Path(rel.__file__).parent
+    for path in (root / "__init__.py", Path(rel.__file__)):
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf8"))):
+            if isinstance(node, ast.Import):
+                assert all(a.name.split(".")[0] in sys.stdlib_module_names for a in node.names)
+            if isinstance(node, ast.ImportFrom):
+                assert not node.level and node.module.split(".")[0] in sys.stdlib_module_names
