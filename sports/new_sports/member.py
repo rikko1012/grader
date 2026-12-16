@@ -375,6 +375,10 @@ def join_problem(offer, r, now):
     ident = r.get("identity") or {}
     if identity_problem(offer, ident):
         return "identity_not_bound"
+    if sport == "cbb" and "cbb_number" in ident["proof"]:
+        from .cbb_roster import bound
+        if not bound(offer, ident["proof"]):
+            return "identity_not_bound"
     if r.get("event_id") != ident.get("event_id") or r.get("player_id") != ident.get("player_id"):
         return "identity_not_bound"
     try:

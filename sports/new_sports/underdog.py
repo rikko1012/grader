@@ -36,6 +36,9 @@ def parse(body,sport,observed_at):
     # without storing raw provider bodies. Bounded; counts only, never a grade input.
     markets_out={}
     family='football' if sport=='cfb' else 'basketball'
+    if sport=='cbb':
+        from .cbb_roster import provider_number, unique_provider_numbers
+        unique=unique_provider_numbers(body['players'])
     def skip(why):excluded[why]=excluded.get(why,0)+1
     for line in body['over_under_lines']:
         ou=line.get('over_under') or {};stat=ou.get('appearance_stat') or {}
@@ -108,5 +111,11 @@ def parse(body,sport,observed_at):
                 skip('unverified_team');continue
             row.update(team=full[index],opponent=full[1-index],teams=full)
         row['revision']=hashlib.sha256(json.dumps({k:v for k,v in row.items() if k not in ('observed_at','source_updated_at','opponent_name')},sort_keys=True).encode()).hexdigest()
+        # Supplemental identity evidence only. Like opponent_name, it is not
+        # part of the price revision. A derived match rechecks both on use.
+        if sport=='cbb':
+            number_seen=provider_number(player,app,team_ids,unique)
+            if number_seen is not None:
+                row['cbb_number']=number_seen
         rows.append(row)
     return {'offers':rows,'excluded':excluded,'excluded_markets':markets_out,'received':len(body['over_under_lines'])}

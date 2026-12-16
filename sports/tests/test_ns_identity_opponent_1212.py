@@ -77,7 +77,11 @@ def test_underdog_rows_carry_the_opponent_full_name_without_changing_the_revisio
     row = rows[0]
     assert row["team"] == "GONZ" and row["team_name"] == "Gonzaga Bulldogs" and row["opponent_name"] == "Creighton Bluejays"
     import hashlib
-    old = hashlib.sha256(json.dumps({k: v for k, v in row.items() if k not in ("observed_at", "source_updated_at", "opponent_name", "revision")},
+    # Pin all quote revisions produced by b1a03cce5 before the extra roster
+    # evidence. Neither a team label nor a uniform number changes the price.
+    assert hashlib.sha256(''.join(r['revision'] for r in rows).encode()).hexdigest() == (
+        "70b8be52fd7b68f32458e2ee4e5af9f0705be43c16943f57b13a30f886c04154")
+    old = hashlib.sha256(json.dumps({k: v for k, v in row.items() if k not in ("observed_at", "source_updated_at", "opponent_name", "cbb_number", "revision")},
                                     sort_keys=True).encode()).hexdigest()
     assert row["revision"] == old                                       # no quote re-queued by the new field
     nofull = copy.deepcopy(body)

@@ -1,5 +1,11 @@
 # NBA and men's CBB expected totals, December 15
 
+## College roster verification, December 16
+
+The CBB Underdog parser preserves an independently checkable uniform number outside the price revision. If the book omits Jr., the ESPN roster must give the same full name with Jr., the same position and a unique matching number. Check both team labels, both team codes, home and away slots, exact start, active roster and provider IDs. This uses the regular lineup and roster reads. It never assigns a player from a surname alone. Keep 0 distinct from 00. A namesake or duplicate fixture still prevents the derived match.
+
+The member lookup rechecks the number and opponent against the receipt. Missing or changed evidence withholds that join while an unchanged price keeps its revision. Existing exact matches and approved spelling pairs retain their own checks. Set SPORTS_CBB_ROSTER_NUMBERS=0 to stop deriving and serving these joins. Old roster files gain the extra evidence during their next scheduled refresh. No change to grades or settlement.
+
 ## What changes
 
 NBA full-game points, rebounds, assists and made threes use the current nmr-1 minutes and rates calculation. It starts from recent minutes and per-minute rates, incorporates rest and redistributes the opportunity of confirmed absences. The lineup version uses verified pregame starters when available. A recent rotation and a confirmed lineup are separate cases on the card. A missing report never counts as a healthy team.
