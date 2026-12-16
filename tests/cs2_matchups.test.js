@@ -47,7 +47,9 @@ assert.deepEqual(stats.atLine(pairs,target),{totals:[30],series:1,over:0,under:0
 assert.equal(stats.atLine(pairs,{...target,line:29.5}).over,1);
 assert.equal(stats.atLine(pairs,{...target,stat:'hs'}).totals.length,0);
 assert.equal(stats.atLine(pairs,{...target,period:'map1'}).under,1);
-assert.equal(stats.atLine(pairs,{...target,period:'maps123'}).totals.length,0);
+assert.equal(stats.atLine(pairs,{...target,period:'maps13'}).totals.length,0);
+const third={...left,number:3,statsId:102,mapId:9};
+assert.deepEqual(stats.atLine([...pairs,[third,{...b.maps[0],number:3,statsId:102,mapId:9}]],{...target,period:'maps13',line:40}).totals,[42]);
 assert.equal(stats.atLine(pairs,{...target,bestOf:5}),null);
 assert.equal(stats.atLine(pairs.slice(0,1),target).totals.length,0);
 assert.equal(stats.atLine([pairs[0],pairs[0],pairs[1]],target).totals.length,0);

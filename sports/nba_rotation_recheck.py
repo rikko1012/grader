@@ -80,6 +80,13 @@ def _replaced(prior, current, event, f, context, original, now, wall):
     return bool(nba_starters._role(current, event, target, now, wall))
 
 
+def _seen_apart(point):
+    """The point without the time its starter was read. bugfix-1216: past MAX_AGE_S the first sighting has aged out, so the same five
+    are always a later sighting; with that clock in the comparison no confirmed starter was ever renewed and the projection fell
+    back to the pre-lineup number until the next forward run. Superseded starters are already in `blocked`."""
+    return {k: v for k, v in point.items() if k != "starter_at"}
+
+
 def _replay(pending, now, original, deadline, withdrawn):
     from .model import fwd, fwdrec
     cutoff, issued = parse_utc(now), parse_utc(original)
@@ -209,7 +216,7 @@ def _replay(pending, now, original, deadline, withdrawn):
                     if old != previous or point["role"] != "starter":
                         continue
                     point = dict(point, starter_at=confirmed)
-                elif point != previous:
+                elif _seen_apart(point) != _seen_apart(previous):
                     continue
                 control = f["projection_mean"] if expired else f["rotation"]["control"]
                 fresh.append((f, dict(point, at=now, original_at=original, report_at=checked, control=control)))

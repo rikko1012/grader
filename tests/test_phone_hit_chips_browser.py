@@ -169,7 +169,7 @@ def test_desktop_row_keeps_its_one_line_strip(browser, live):
     try:
         def compact(where):
             h = p.evaluate("[...document.querySelectorAll('#hub-rows tr[data-record]')].map(r => Math.round(r.getBoundingClientRect().height))")
-            assert h and all(h_ <= 72 for h_ in h), (where, h)                                  # the compact desktop row
+            assert h and all(h_ <= (80 if where in ('sleeper', 'dabble') else 72) for h_ in h), (where, h)   # both prices of a priced book take two lines                                  # the compact desktop row
             assert p.evaluate("getComputedStyle(document.querySelector('#hub-rows .h-strip-cell'), '::before').content") in ('none', 'normal')
             assert p.locator('#hub-table thead .h-strip-head .h-th-sort').count() == 5
         for s in ('cs2', 'lol', 'nba', 'nfl'):

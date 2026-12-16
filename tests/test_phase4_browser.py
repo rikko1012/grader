@@ -129,7 +129,7 @@ def test_book_toggle_stale_feed_hides_the_book_until_lines_return(ctx, env, slee
 @pytest.mark.parametrize('size', [DESK, PHONE])
 def test_book_toggle_follows_the_sport_tab(browser, env, sleeper, monkeypatch, size):
     """CS2 tab: All, PP, UD, SL. LoL tab (Sleeper lists no LoL): no SL. FanDuel / BetRivers (NBA / NFL only) never show on CS2 or LoL,
-    and not on All sports for a member without NBA / NFL. A chosen book with no lines on the new tab falls back to All."""
+    and not on All sports for a member without NBA / NFL. A sport the chosen book lists no lines for has no tab until All is chosen."""
     monkeypatch.setenv('SCOUT_BOOK_FANDUEL', '1')
     monkeypatch.setenv('SCOUT_BOOK_BETRIVERS', '1')
     c = context(browser, env, size)
@@ -141,6 +141,9 @@ def test_book_toggle_follows_the_sport_tab(browser, env, sleeper, monkeypatch, s
         in_sheet(p, '#hub-platform [data-id="sleeper"]').click(); close_sheet(p)
         assert p.locator('#hub-platform [data-id="sleeper"]').get_attribute('aria-pressed') == 'true'
         p.wait_for_function("[...document.querySelectorAll('#hub-rows tr[data-record]')].length===2", timeout=20000)
+        # 63237ee9e (Dec 11): a sport tab shows only with current lines at the chosen book, so LoL is back once All is chosen
+        p.wait_for_function("!document.querySelector('#hub-sports [data-id=\"lol\"]')", timeout=20000)
+        in_sheet(p, '#hub-platform [data-id="all"]').click(); close_sheet(p)
         p.locator('#hub-sports [data-id="lol"]').click()
         p.wait_for_function("document.querySelector('#hub-platform [data-id=\"all\"]').getAttribute('aria-pressed')==='true'", timeout=20000)
         shown = p.evaluate(SHOWN_BOOKS)

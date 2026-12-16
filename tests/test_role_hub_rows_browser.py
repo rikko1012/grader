@@ -8,7 +8,6 @@ roles"). Real Handler + fixtures (no network), the roles_env fixture of tests/te
   empty and with a leg on the slip), 1280, 1101, 1100 and 390; desktop rows stay <= 72 px; the tag stays inside its cell; no
   sideways scroll at 390.
 ROLE_SHOTS=<folder> keeps a screenshot of every width."""
-import re
 
 import pytest
 
@@ -148,9 +147,10 @@ def test_more_props_sub_rows_and_by_game_carry_the_tag(browser, roles_env, size)
 def test_the_row_tag_is_the_cards_tag_markup_text():
     """one source: the row's tag and the card's tag both print r.player.role, escaped, with the card's .h-role look"""
     js = open("web/upgrade-hub.js", encoding="utf-8").read()
-    assert re.search(r"const rowRole = r => r\.player\.role\?`<em class=\"h-role h-row-role\">\$\{esc\(r\.player\.role\)\}</em>`:''", js)
+    assert "const rowRole = r => cardRole(r)?`<em class=\"h-role h-row-role\">${esc(cardRole(r))}</em>`:'';" in js
+    assert "const cardRole = r => {const t=String(r.player.role||'').trim();return /^player$/i.test(t)?'':t;};" in js
     assert "<small>${rowRole(r)}<span class=\"h-vs\">" in js
-    assert "${r.player.role?`<i class=\"h-role\">${esc(r.player.role)}</i>`:''}" in js
+    assert "${cardRole(r)?`<i class=\"h-role\">${esc(cardRole(r))}</i>`:''}" in js
 
 
 SPAN = """() => { const th = [...document.querySelector('#hub-table thead tr').cells].filter(c => getComputedStyle(c).display !== 'none');

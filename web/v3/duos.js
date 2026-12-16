@@ -58,7 +58,7 @@
      distinct. This is never a historical pick record or settlement. */
   function atLine(pairs, offer) {
     if (!num(offer.line) || offer.line < 0 || ['kills','hs'].indexOf(offer.stat)<0) return null;
-    var count = {map1:1,maps12:2,maps123:3}[offer.period];
+    var count = {map1:1,maps12:2,maps13:3}[offer.period];
     if (!count || (count>1 && Number(offer.bestOf)!==3)) return null;
     var key = offer.stat === 'hs'?'hs':'k', matches = new Map(), over = 0, under = 0, totals = [];
     pairs.forEach(function (pair) {

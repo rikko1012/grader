@@ -25,6 +25,7 @@ _LOCK = threading.Lock()
 _current = ()               # exact (native HLTV id, displayed nick, displayed team)
 _ready = {}                 # identity -> (verified row, same-origin URL)
 _generation = 0
+_removals = 0                # bugfix-1216: portraits taken back or swapped. A list built before one is wrong; before an addition, only older
 _expires = math.inf
 _work = ()
 # The following state belongs only to the single image warmer.
@@ -134,8 +135,16 @@ def portraits(roster):
             and _live(k, now, cached[k][0][3]) is not False}
 
 
+def removals():
+    """Counts portraits taken back or swapped (read after version(), which applies expiry). Unchanged = an older list is still right."""
+    if not enabled():
+        return -1
+    with _LOCK:
+        return _removals
+
+
 def version():
-    global _ready, _generation, _expires
+    global _ready, _generation, _expires, _removals
     if not enabled():
         return -1
     now = time.time()
@@ -144,6 +153,7 @@ def version():
             _ready = {k: v for k, v in _ready.items() if v[0][4] > now}
             _expires = min((v[0][4] for v in _ready.values()), default=math.inf)
             _generation += 1
+            _removals += 1
         return _generation
 
 
@@ -199,9 +209,9 @@ def _save(rows):
     path = _path()
     tmp = path.with_name(path.name + f".{os.getpid()}.tmp")
     try:
-        with tmp.open("xb") as fh:
-            fh.write(data)
-        try:
+        try:                                            # bugfix-1216: a write that failed half way (full disk) left the temp file,
+            with tmp.open("wb") as fh:                  # and "xb" then refused every later save by this process id
+                fh.write(data)
             os.replace(tmp, path)
         finally:
             tmp.unlink(missing_ok=True)
@@ -255,7 +265,7 @@ def _unchanged(row, now):
 
 def step():
     """One paced step on img_cache's single warmer. No database or network calls."""
-    global _cursor, _next, _disk, _save_at, _ready, _generation, _work, _expires
+    global _cursor, _next, _disk, _save_at, _ready, _generation, _work, _expires, _removals
     now = time.time()
     if not enabled():
         return
@@ -295,6 +305,8 @@ def step():
             _cursor = 0
             return
         if after != before:
+            if any(k not in after or after[k][1] != v[1] for k, v in before.items()):
+                _removals += 1
             _ready = after
             _expires = min((v[0][4] for v in _ready.values()), default=math.inf)
             _generation += 1
@@ -309,8 +321,9 @@ def step():
 
 
 def reset():
-    global _current, _ready, _generation, _cursor, _disk, _save_at, _next, _expires, _work
+    global _current, _ready, _generation, _cursor, _disk, _save_at, _next, _expires, _work, _removals
     with _LOCK:
+        _removals += 1
         _current, _ready, _work = (), {}, ()
         _expires = math.inf
         _generation += 1

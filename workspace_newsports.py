@@ -540,13 +540,15 @@ def _build(srv, sport):
 
 
 def snapshot(srv, sport):
-    """The current snapshot of one switched-on new sport, or None (switch off, sports service down, stale or wrong file)."""
+    """The current snapshot of one switched-on new sport, or None (switch off, never read, or the last good file past its own
+    SNAPSHOT_MAX_AGE_S). bugfix-1216: one failed read keeps the last good file inside that limit, as the NBA / NFL board does;
+    it emptied the board and answered 503. A slip leg is still re-checked on the sports service (check_leg fails closed)."""
     if sport not in enabled():
         return None
     try:
         srv.shared(("ws_newsports", sport), lambda: _build(srv, sport), ttl=SNAP_TTL)
-    except Exception:
-        return None
+    except Exception:                                  # noqa: BLE001 - transient-failure rule: the age limit below decides
+        pass
     s = _SNAP.get(sport)
     if s is None or not 0 <= time.time() - s["built_at"] <= SNAPSHOT_MAX_AGE_S:
         return None

@@ -556,3 +556,21 @@ def test_no_series_says_0_and_draws_no_table(browser, on, monkeypatch):
         assert not p.errors, p.errors
     finally:
         c.close()
+
+
+@pytest.mark.parametrize("width", [360, 375])
+def test_member_layout_table_fits_the_phone(browser, on, monkeypatch, width):
+    """bugfix-1216: layout 3 (what members see; the tests above run the rollback layout): the table needs no sideways scroll"""
+    from tests.test_ui_v3_card_layout3_browser import open3, tab3
+    monkeypatch.delenv("SCOUT_CARD_LAYOUT", raising=False)
+    c, p = page(browser, on, {"width": width, "height": 812}, "dark")
+    try:
+        open3(p, "cs2", "vargo")
+        tab3(p, "maps")
+        p.wait_for_selector("#hub-detail > .v3p-tmh .v3p-tmhtable", timeout=20000)
+        p.wait_for_timeout(400)
+        if os.environ.get("TMH_SHOTS"):
+            p.locator("#hub-detail > .v3p-tmh").screenshot(path=str(SHOTS / f"tmh-l3-{width}.png"))
+        fits(p)
+    finally:
+        c.close()

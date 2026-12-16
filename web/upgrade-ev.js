@@ -253,8 +253,10 @@ function focusKey(a) {
   if (!a.dataset.ev) return null;
   return `[data-ev="${cssEsc(a.dataset.ev)}"]` + (a.dataset.id != null ? `[data-id="${cssEsc(a.dataset.id)}"]` : '') + (a.dataset.side ? `[data-side="${cssEsc(a.dataset.side)}"]` : '');
 }
+let unpainted = false;   /* bugfix-1216: a redraw skipped while the page was hidden is owed on return, also with a filter in focus */
 function render() {
-  if (!onScreen()) return;
+  if (!onScreen()) { unpainted = true; return; }
+  unpainted = false;
   const fk = focusKey(document.activeElement);
   paintBox();
   armExpiry();
@@ -426,7 +428,7 @@ function eligShort(sc, size, count, noRep, app) {
   if (!s.legs) {
     if (!p.legs) return `No ${app} leg has a current book price right now.`;
     if (!v.legs) return `No ${app} leg beats this entry right now (${pl(p.legs, 'priced leg')} checked).`;
-    return `${pl(v.legs, 'leg')} ${v.legs === 1 ? 'beats' : 'beat'} this entry, but none can go in a ${app} slip right now (started, held, or not on the app's standard line).`;
+    return `${pl(v.legs, 'leg')} ${v.legs === 1 ? 'beats' : 'beat'} this entry, but none can go in ${/^[AEIOU]/.test(app) ? 'an' : 'a'} ${app} slip right now (started, held, or not on the app's standard line).`;
   }
   if (s.games < size) return `A ${size}-pick entry needs ${size} different games; ${pl(s.games, 'game')} ${s.games === 1 ? 'has' : 'have'} a qualifying leg.`
     + (sc.largest_n ? ` The largest entry that can be filled is ${sc.largest_n}-pick.` : '');
@@ -677,6 +679,6 @@ export function paint(el, ctx) {
   resumePrices();
   if (!autoTimer) {
     autoTimer = setInterval(tick, AUTO_MS);
-    document.addEventListener('visibilitychange', () => { if (!typing() && !generating && !draftBusy) resumePrices(); });
+    document.addEventListener('visibilitychange', () => { if (!typing() && !generating && !draftBusy) resumePrices(); else if (unpainted) render(); });
   }
 }

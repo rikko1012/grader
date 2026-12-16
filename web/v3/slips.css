@@ -360,7 +360,7 @@ html[data-ui-v3] .u-toast .u-toast-undo{float:right;min-height:32px;margin-left:
   html[data-ui-v3] .u-toast{bottom:calc(72px + env(safe-area-inset-bottom))!important}
   html[data-ui-v3] #u-hub .h-mobile-slip{bottom:calc(72px + env(safe-area-inset-bottom))!important}
   html[data-ui-v3] #u-hub.h-studio-mode #hub-center{padding:0 16px calc(76px + env(safe-area-inset-bottom))}
-  html[data-ui-v3] #u-hub #hub-studio-section .sb-band{margin:0 -16px;padding:24px 16px 16px;grid-template-columns:1fr 1fr;row-gap:0}
+  html[data-ui-v3] #u-hub #hub-studio-section .sb-band{margin:0 -16px;padding:24px 16px 16px;grid-template-columns:minmax(0,auto) minmax(0,1fr);row-gap:0}
   html[data-ui-v3] #u-hub #hub-studio-section .sb-band .sc-lit__title{grid-column:1/-1;font-size:30px}
   html[data-ui-v3] #u-hub #hub-studio-section .sb-band .h-sync{grid-column:1/-1}
   html[data-ui-v3] #u-hub #hub-studio-section .sb-band .h-studio-intro>button{grid-row:3;margin-top:16px}
@@ -437,7 +437,7 @@ html[data-ui-v3] #u-hub #hub-studio-section .h-generated-card:is([data-state=his
 html[data-ui-v3] #u-hub #hub-studio-section .h-generated-card>footer button[disabled]{opacity:.5;cursor:not-allowed}
 html[data-ui-v3] #u-hub #hub-studio-section .h-generated-card>footer :is(small.h-batch-closed,.h-fresh){grid-column:1/-1}
 /* 2026-11-30 Auto-build: eligibility stages, repeated-player exposure, member market filter (v3 tokens) */
-html[data-ui-v3] #u-hub #hub-studio-section .h-elig{margin:0 0 12px;border-radius:var(--sc-r-lg);background:var(--sc-s1);box-shadow:var(--sc-ring)}
+html[data-ui-v3] #u-hub #hub-studio-section .h-elig{margin:0 0 12px;border:0;border-radius:var(--sc-r-lg);background:var(--sc-s1);box-shadow:var(--sc-ring)}
 html[data-ui-v3] #u-hub #hub-studio-section .h-elig>summary{display:flex;align-items:center;min-height:44px;padding:0 14px;color:var(--sc-text);font:600 13.5px/1.3 var(--sc-font);font-variant-numeric:tabular-nums;cursor:pointer}
 html[data-ui-v3] #u-hub #hub-studio-section .h-elig-short{margin:0 14px 10px;color:var(--sc-text);font:500 13.5px/1.5 var(--sc-font)}
 html[data-ui-v3] #u-hub #hub-studio-section .h-elig-stages{margin:0;padding:0 14px;list-style:none}
@@ -494,7 +494,7 @@ html[data-ui-v3] #u-hub #hub-studio-section .h-gen-act{display:inline-flex;flex-
 html[data-ui-v3] #u-hub #hub-studio-section .h-gen-act:hover{transform:translateY(-1px)}
 html[data-ui-v3] #u-hub #hub-studio-section .h-gen-act:focus-visible{outline:2px solid var(--sc-accent);outline-offset:2px}
 html[data-ui-v3] #u-hub #hub-studio-section .h-gen-act small{font:400 11.5px/1.2 var(--sc-font);opacity:.72}
-html[data-ui-v3] #u-hub #hub-studio-section .h-gen-mix>.h-gen-act{margin-left:auto}
+html[data-ui-v3] #u-hub #hub-studio-section .h-gen-mix>.h-gen-act{margin-left:auto;justify-content:center}
 /* a short batch: the ways to fill it, from the server's own counts */
 html[data-ui-v3] #u-hub #hub-studio-section .h-gen-fix{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:0 14px 14px}
 html[data-ui-v3] #u-hub #hub-studio-section .h-gen-fix-h{width:100%;color:var(--sc-text);font:600 13px/1.3 var(--sc-font)}
@@ -502,7 +502,7 @@ html[data-ui-v3] #u-hub #hub-studio-section .h-gen-fix-h{width:100%;color:var(--
 html[data-ui-v3] #u-hub #hub-generation-sports .h-gen-n{margin-left:7px;padding-left:7px;border-left:1px solid var(--sc-edge);color:var(--sc-muted);font:500 11.5px/1 var(--sc-font);font-variant-numeric:tabular-nums}
 html[data-ui-v3] #u-hub #hub-generation-sports .h-gen-n[data-zero="true"]{color:var(--sc-poor)}
 @media (max-width:640px){
-  html[data-ui-v3] #u-hub #hub-studio-section .h-gen-mix>.h-gen-act{margin-left:0;width:100%}
+  html[data-ui-v3] #u-hub #hub-studio-section .h-gen-mix>.h-gen-act{margin-left:0;width:100%;align-items:center;justify-content:center;text-align:center}
   html[data-ui-v3] #u-hub #hub-studio-section .h-gen-fix .h-gen-act{width:100%}
 }
 
@@ -548,4 +548,13 @@ html[data-ui-v3] #u-hub .h-batch-slots i.on{background:var(--sc-accent);height:1
   html[data-ui-v3] #u-hub #hub-studio-section{max-width:none;margin:0}
   html[data-ui-v3] #u-hub #hub-studio-section>:not(.sb-band){max-width:var(--sc-max)}
   html[data-ui-v3] #u-hub #hub-studio-section .sb-band{padding-right:max(24px,calc(100% - var(--sc-max) + 24px))}
+}
+
+/* bugfix-1216: My slip's two actions are 377px side by side: "Download lineup image" ran 33px off a 360px phone and 73px off a 320px one */
+@media (max-width:430px){
+  html[data-ui-v3] #u-hub #hub-studio-section .sb-band .h-studio-intro>button{padding:0 8px;gap:5px;font-size:13px}
+}
+@media (max-width:345px){
+  html[data-ui-v3] #u-hub #hub-studio-section .sb-band .h-studio-intro>button{grid-column:1/-1;grid-row:auto}
+  html[data-ui-v3] #u-hub #hub-studio-section .sb-band .h-studio-intro>button+button{margin-top:8px}
 }

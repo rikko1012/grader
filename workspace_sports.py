@@ -132,7 +132,8 @@ def _hold(path, query):
     return _BOARD_BREAK.get(key, _BREAK) if all(isinstance(v, str) for v in key) else _BREAK
 
 
-_INTERNAL = {"down_until": 0.0, "fallbacks": 0, "ok": 0, "public": 0, "last_ok_at": None, "last_error": None, "last_error_at": None}
+SLOW_HOLD_S = 30                        # two slow answers in a row: no second try for this long (never double the load on a slow service)
+_INTERNAL = {"down_until": 0.0, "slow_until": 0.0, "slow": 0, "fallbacks": 0, "ok": 0, "public": 0, "last_ok_at": None, "last_error": None, "last_error_at": None}
 
 
 def internal_base():
@@ -169,7 +170,7 @@ def reset():
     _BREAK["until"] = 0.0
     for hold in _BOARD_BREAK.values():
         hold["until"] = 0.0
-    _INTERNAL.update(down_until=0.0, fallbacks=0, ok=0, public=0, last_ok_at=None, last_error=None, last_error_at=None)
+    _INTERNAL.update(down_until=0.0, slow_until=0.0, slow=0, fallbacks=0, ok=0, public=0, last_ok_at=None, last_error=None, last_error_at=None)
 
 
 class Down(Exception):
@@ -262,11 +263,26 @@ def _open(url, head, timeout):
 
 def _open_routed(base, path_q, head, timeout):
     """The private-network address first (when on), else / after a refused connection the public base. Only a failure to
-    connect falls back (5 min, never the breaker); an HTTP answer from the internal address is the service's answer."""
+    connect falls back (5 min, never the breaker); an HTTP answer from the internal address is the service's answer.
+    bugfix-1216: urllib wraps a failed connection in URLError, so a bare TimeoutError means the service took the request and was
+    slow to answer. That is no broken network: one more private try, the route stays private. Before, each slow answer sent
+    every read over the public URL, billed as bandwidth, for 5 minutes (live Dec 16: 27k public reads against 12k private)."""
     ib = internal_base()
     if ib and time.time() >= _INTERNAL["down_until"]:
         try:
-            r = _open(ib + path_q, head, timeout)
+            try:
+                r = _open(ib + path_q, head, timeout)
+            except TimeoutError:
+                _INTERNAL["slow"] += 1
+                if time.time() < _INTERNAL["slow_until"]:
+                    raise
+                try:
+                    r = _open(ib + path_q, head, timeout)
+                except TimeoutError:
+                    _INTERNAL["slow_until"] = time.time() + SLOW_HOLD_S
+                    raise
+        except TimeoutError:
+            raise                                   # slow, not refused: this read failed (_service pauses its board), the route stands
         except urllib.error.HTTPError:
             _INTERNAL["ok"] += 1                    # the service answered over the private network (a 304 / 4xx is its answer)
             _INTERNAL["last_ok_at"] = time.time()
@@ -303,6 +319,7 @@ def transport_status(now=None):
     iso = lambda t: datetime.fromtimestamp(t, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ") if t else None
     mode = "off" if not ib else "public" if _INTERNAL["down_until"] > now else "private"
     return {"state": state, "mode": mode, "internal": ib or None, "internal_ok": _INTERNAL["ok"], "public_reads": _INTERNAL["public"],
+            "slow_answers": _INTERNAL["slow"],
             "public_fallback": _INTERNAL["fallbacks"], "fallbacks": _INTERNAL["fallbacks"], "last_ok_at": iso(ok_at), "last_error": _INTERNAL["last_error"],
             "last_error_at": iso(err_at), "public_until": iso(_INTERNAL["down_until"]) if _INTERNAL["down_until"] > now else None}
 

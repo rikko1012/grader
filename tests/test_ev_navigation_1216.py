@@ -169,3 +169,29 @@ def test_failed_slip_action_can_supersede_a_pending_minute_read(member):
         member.auto[1].fulfill(json=doc)
     p.evaluate("() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))")
     assert "Updated slip" in p.locator(".ev-ready-card").first.inner_text()
+
+
+def test_prices_that_land_while_the_tab_is_hidden_show_on_return_with_a_filter_in_focus(member):
+    """bugfix-1216: change Entry, go to the book's app before the prices land, come back: the page stayed on "Checking..." with the
+    old entry until the dropdown lost focus."""
+    p = member.p
+    held, hold = [], [False]
+    p.route("**/api/upgrade/pickem-ev?*", lambda r: held.append(r) if hold[0] else r.continue_())
+    go(p, "ev")
+    p.wait_for_selector("#hub-ev-section [data-ev='refresh']:not([disabled])")
+    hold[0] = True
+    p.focus("#ev-entry")
+    old = p.eval_on_selector("#ev-entry", "e => e.value")
+    new = p.eval_on_selector("#ev-entry", "e => [...e.options].map(o => o.value).find(v => v !== e.value)")
+    with p.expect_request("**/api/upgrade/pickem-ev?*"):
+        p.select_option("#ev-entry", new)
+    assert new != old and p.is_disabled("#hub-ev-section [data-ev='refresh']")
+    p.evaluate("""() => { Object.defineProperty(document, 'hidden', {configurable: true, get: () => window.__hide});
+                          window.__hide = true; document.dispatchEvent(new Event('visibilitychange')); }""")
+    with p.expect_response("**/api/upgrade/pickem-ev?*"):
+        held[0].continue_()
+    p.wait_for_timeout(200)
+    p.focus("#ev-entry")
+    p.evaluate("() => { window.__hide = false; document.dispatchEvent(new Event('visibilitychange')); }")
+    p.wait_for_selector("#hub-ev-section [data-ev='refresh']:not([disabled])", timeout=3000)
+    assert p.evaluate("document.activeElement.id") == "ev-entry" and p.input_value("#ev-entry") == new

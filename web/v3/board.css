@@ -49,7 +49,7 @@ html[data-ui-v3] #u-hub #hub-sports::-webkit-scrollbar{display:none}
 html[data-ui-v3] #u-hub #hub-sports>button{flex:none;display:inline-flex!important;flex-direction:row!important;align-items:center;gap:8px;min-height:44px;height:auto;padding:0 12px!important;border:0!important;border-radius:0!important;
   background:none!important;color:var(--sc-muted)!important;font:500 15px/1 var(--sc-font)!important;box-shadow:none!important;cursor:pointer}
 html[data-ui-v3] #u-hub #hub-sports>button span{display:inline!important;min-width:0;padding:0;background:none!important;border:0;color:var(--sc-faint)!important;font:500 12px/1 var(--sc-font)!important}
-html[data-ui-v3] #u-hub #hub-sports>button span.h-n-wait{display:inline-block!important;width:14px;height:8px;border-radius:3px;background:var(--sc-s2)!important}
+html[data-ui-v3] #u-hub #hub-sports>button span.h-n-wait{display:inline-block!important;width:14px;height:8px;font-size:0!important;border-radius:3px;background:var(--sc-s2)!important}
 html[data-ui-v3] #u-hub #hub-sports>button[aria-pressed="true"]{color:var(--sc-text)!important;font-weight:600!important;box-shadow:inset 0 -2px 0 var(--sc-accent-fill)!important}
 html[data-ui-v3] #u-hub #hub-sports>button[aria-pressed="true"] span{color:var(--sc-muted)!important}
 html[data-ui-v3] #u-hub #hub-sports>button:hover{color:var(--sc-text)!important}
@@ -142,7 +142,7 @@ html[data-ui-v3] #u-hub #hub-empty{padding:40px 20px!important;border:0!importan
   color:var(--sc-muted)!important;font:400 14px/1.5 var(--sc-font)!important;text-align:center}
 /* QA 2026-12-10 books-14: every other empty-state title (Tools: "No arbitrage right now") took the hub's dark-theme near-white (#e8eef6),
    invisible on the light theme's white card: the page's own ink in both themes */
-html[data-ui-v3] #u-hub .h-empty-title{color:var(--sc-text)}
+html[data-ui-v3] #u-hub .h-empty-title{display:block;margin-bottom:4px;color:var(--sc-text)}   /* a title ran into its sentence on the EV page */
 html[data-ui-v3] #u-hub #hub-board-section .h-empty-title{display:block;margin:0 0 10px;color:var(--sc-text)!important;font:600 17px/1.3 var(--sc-font)!important}
 html[data-ui-v3] #u-hub #hub-board-section .h-empty button{min-height:40px;padding:0 18px;border:0!important;border-radius:var(--sc-r-md)!important;background:var(--sc-s2)!important;color:var(--sc-text)!important;
   font:500 14px/1 var(--sc-font)!important;box-shadow:inset 0 0 0 1px var(--sc-edge)!important;cursor:pointer}
@@ -563,7 +563,8 @@ html[data-ui-v3] #u-hub #hub-table .h-scout-grade .sc-lean{max-width:none!import
    header nav (desktop) and the More sheet (phone), the hub's own EV section either way */
 html[data-ui-v3] #u-hub #hub-board-section .h-toolbar>.h-ev-link{display:none!important}
 @media (max-width:480px){
-  html[data-ui-v3] #u-hub #hub-platform{flex:0 1 auto!important;min-width:0;overflow-x:auto;scrollbar-width:none}
+  /* bugfix-1216: basis 0 + max-content: the app pills give up room (they scroll) before Views or Refresh drops to a line of its own */
+  html[data-ui-v3] #u-hub #hub-platform{flex:1 1 0!important;min-width:150px;max-width:max-content;overflow-x:auto;scrollbar-width:none}
   html[data-ui-v3] #u-hub #hub-platform::-webkit-scrollbar{display:none}
   html[data-ui-v3] #u-hub #hub-platform>button{padding:0 8px!important}
   html[data-ui-v3] #u-hub #hub-board-section .h-toolbar>.h-pop-wrap:first-of-type{margin-left:auto}

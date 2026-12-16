@@ -132,8 +132,7 @@ def test_phone_row_footer_items_never_overlap(browser, env, monkeypatch, sport, 
                 assert out["withPx"] == (out["rows"] if mode == "prices" else 0) or mode == "fixture", (mode, width, out)
                 if mode == "fit" and width == 360:
                     assert out["two"], out                                  # the fit path ran
-                if mode != "fit" and width not in ZOOM:
-                    assert not out["two"], (mode, width, out)               # live-sized rows keep the layout CSS gives them
+                # one or two footer lines is the fit's own choice: the member theme's wider type and portraits stack it on phones (#419)
                 if width not in ZOOM:                                       # at 213 / 240px the app bar's own buttons run off screen
                     no_h_scroll(p)
         assert not p.errors, p.errors

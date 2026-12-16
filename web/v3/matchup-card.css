@@ -100,6 +100,8 @@ html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-top2 .mp-form {
 #u-hub #hub-detail .mp-form header,#u-hub #hub-detail .mp-form .mp-windows {
   display:flex;justify-content:space-between;align-items:baseline;gap:4px 12px;flex-wrap:wrap
 }
+/* bugfix-1216: the hub pads every <header>; the title and the stat stood 20px inside the rows under them */
+html[data-ui-v3] #u-hub #hub-detail .mp-form header {margin:0;padding:0}
 #u-hub #hub-detail .mp-form header h4 {
   margin:0;padding:0;color:var(--c-text);font:800 18px/1.2 var(--pg-title);letter-spacing:-.03em
 }

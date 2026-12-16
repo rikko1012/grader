@@ -276,19 +276,24 @@ def index(srv, sport):
     if sport not in ic.SPORTS:
         return None
     ic.start_warmer()
-    stamp = img_restart.version() if sport == "cs2" else None
+    stamp = (img_restart.version(), img_restart.removals()) if sport == "cs2" else None
 
     def current():
         hit = _MEMO.get(sport)
         return hit if hit and (sport != "cs2" or hit[1][1] == stamp) else None
+
+    def last():
+        """bugfix-1216: the list to answer with while one builds or after a failed build. Portraits only added since it was made
+        leave it right, just older; one taken back or swapped does not (a wrong face never shows)."""
+        hit = _MEMO.get(sport)
+        return hit[3] if hit and (sport != "cs2" or hit[1][1][1] == stamp[1]) else EMPTY
 
     hit = current()
     if hit and time.time() - hit[2] < MIN_REBUILD_S:
         return hit[3]
     lock = _SPORT_LOCKS[sport]
     if not lock.acquire(blocking=False):               # another request is building: never wait on it
-        hit = current()
-        return hit[3] if hit else EMPTY
+        return last()
     try:
         hit = current()
         now = time.time()
@@ -303,7 +308,7 @@ def index(srv, sport):
         try:
             body, out = build(srv, sport)
         except Exception:                              # noqa: BLE001 - pictures are optional: the last list, or none
-            out = hit[3] if hit else EMPTY
+            out = last()
             _MEMO[sport] = (None, v, now, out)
             return out
         if hit and hit[3] == out:

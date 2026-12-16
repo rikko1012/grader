@@ -74,9 +74,11 @@ html[data-ui-v3] #u-hub #hub-detail.v3p-l3>#hub-decision>.h-dec-chance>.v3p-gl{g
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3>#hub-decision>.h-dec-chance>:is(.h-dec-pick,.v3p-lean,.v3p-nog){grid-area:pick;align-self:start;margin-top:4px;font:600 17px/1.3 var(--c-body);color:var(--c-text)}
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3>#hub-decision>.h-dec-chance :is(.h-grade,.h-grade-text,.h-hold-chip){font:600 17px/1.3 var(--c-body);color:var(--c-text);background:none;border:0;padding:0;box-shadow:none;min-width:0;height:auto;white-space:normal}
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3>#hub-decision>.h-dec-chance .h-grade-text{font-weight:500;font-size:14px;color:var(--c-muted)}
-html[data-ui-v3] #u-hub #hub-detail.v3p-l3>#hub-decision>.h-dec-chance>.v3p-sk{grid-area:sk / sk / skv / skv;display:grid;gap:4px;align-self:end}
-html[data-ui-v3] #u-hub #hub-detail.v3p-l3>#hub-decision>.h-dec-chance>.v3p-sk span{font:400 13px/1.3 var(--c-body);color:var(--c-faint);text-transform:none;letter-spacing:0}
-html[data-ui-v3] #u-hub #hub-detail.v3p-l3>#hub-decision>.h-dec-chance>.v3p-sk b{font:600 17px/1.3 var(--c-body)!important;letter-spacing:0;color:var(--c-text)}
+/* bugfix-1216: the label and the value sit in the Grade row and its letter row (one box spanning both sat 3px off them) */
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3>#hub-decision>.h-dec-chance>.v3p-sk{display:contents}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3>#hub-decision>.h-dec-chance>.h-dec-pick{min-height:0;height:auto}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3>#hub-decision>.h-dec-chance>.v3p-sk span{grid-area:sk;align-self:end;font:400 13px/1.3 var(--c-body);color:var(--c-faint);text-transform:none;letter-spacing:0}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3>#hub-decision>.h-dec-chance>.v3p-sk b{grid-area:skv;align-self:start;margin-top:4px;font:600 17px/1.3 var(--c-body)!important;letter-spacing:0;color:var(--c-text)}
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3>#hub-decision>.h-dec-chance>:is(.h-below,.h-hold-why,.h-dec-size){grid-area:below;margin-top:8px;font:400 13px/1.4 var(--c-body);color:var(--c-muted);white-space:normal;text-transform:none;letter-spacing:0}
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3>#hub-decision .v3p-sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3>#hub-decision .v3p-hide{display:none}
@@ -483,7 +485,7 @@ html[data-ui-v3][data-theme="light"] #u-hub #hub-detail.v3p-l3 :is(.h-fx,.h-stat
    the grid's first free cell, where "Stake 0.5U" sat on top of the chance. Same words, same numbers. */
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3>#hub-decision>.h-dec-chance:not(.v3p-cgs)>.h-dec-pick{grid-area:gl / gl / pick / pick;align-self:end;margin-top:0;display:grid;gap:4px;justify-items:start}
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3>#hub-decision>.h-dec-chance:not(.v3p-cgs)>.h-dec-pick::before{content:"Grade";font:400 13px/1.3 var(--c-body);color:var(--c-faint)}
-html[data-ui-v3] #u-hub #hub-detail.v3p-l3>#hub-decision>.h-dec-chance:not(.v3p-cgs)>.h-dec-stake{grid-area:sk / sk / skv / skv;align-self:end;display:block;width:min-content;font:600 17px/1.3 var(--c-body);color:var(--c-text)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3>#hub-decision>.h-dec-chance:not(.v3p-cgs)>.h-dec-stake{grid-area:sk / sk / skv / skv;align-self:end;display:block;width:min-content;min-width:min-content;font:600 17px/1.3 var(--c-body);color:var(--c-text)}
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3>#hub-decision>.h-dec-chance:not(.v3p-cgs)>.h-dec-stake::first-line{font-weight:400;font-size:13px;color:var(--c-faint)}
 /* ui-qol-1216 (9): a section heading that follows a note keeps the gap the other section headings have */
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3>#hub-card-body .h-history-note+.h-sec-head{margin-top:22px}

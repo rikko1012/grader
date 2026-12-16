@@ -267,6 +267,22 @@ class SharedWaitTimeout(Exception):
     """shared(..., wait=s): the running computation did not finish within s seconds for this caller (it keeps running)."""
 
 
+# bugfix-1216: the boards read from the sports service (key[0]). Each was rebuilt every 20 s by the member who asked first, who waited
+# for all of it: 5-11 s live on Dec 16 for /api/upgrade/sport-lines, which the page gives up on after 7 s. They are now served for
+# this many seconds past their ttl while one background build replaces them. 20 + 60 s stays inside the 120 s after which a slip check
+# refuses a board; a line's own price-age, lock and revision checks are unchanged. SCOUT_BOARD_STALE_S=0 = wait as before.
+STALE_BOARDS = ("ws_sports", "ws_expansion", "ws_newsports")
+
+
+def _board_stale(key):
+    if not (isinstance(key, tuple) and key and key[0] in STALE_BOARDS):
+        return None
+    try:
+        return max(0, min(60, int(os.environ.get("SCOUT_BOARD_STALE_S", "60")))) or None
+    except ValueError:
+        return 60
+
+
 def shared(key, compute, ttl=RESULT_TTL, wait=None, stale=None):
     """Run compute() once per key: callers arriving while it runs wait for that answer, callers
     within `ttl` seconds after get it instantly. compute() returns (status, body_bytes).
@@ -282,6 +298,7 @@ def shared(key, compute, ttl=RESULT_TTL, wait=None, stale=None):
     (book-lines: a 0.5 KB answer took 8-12 s whenever its 30 s window ran out). A failed refresh keeps the last answer until the
     stale window ends (transient-failure rule); after it, callers wait for a computation as before. None = no stale serving.
     A request in the smoke-test namespace gets its own key for a build that appends to a production log (smoke_ns.LOGGED_KEYS)."""
+    stale = _board_stale(key) if stale is None else stale
     key = smoke_ns.shared_key(key)
     now = time.time()
     bg = served = None

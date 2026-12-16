@@ -116,11 +116,14 @@ def test_v3_delta_arrows_follow_the_sign(browser, env, monkeypatch):
 def test_v3_no_line_is_never_zero(browser, env, monkeypatch, size):
     """the LoL no-line state: offer.line null. The card shows dashes; nothing reads 0, null or NaN, no hit strip is counted against 0"""
     setup(env, monkeypatch, "dark")
-    c, p = page(browser, env, size, "dark")
-
     def noline(doc):
         doc["record"]["offer"]["line"] = None
-    reshape(p, "**/api/upgrade/line?sport=lol*", noline)
+
+    def board(doc):                                        # the card refuses a document whose offer is not the board's own
+        for r in doc.get("records") or []:
+            if r["player"]["name"] == "Kratos":
+                r["offer"]["line"] = None
+    c, p = page_with(browser, env, size, "dark", [("**/api/upgrade/board?sport=lol*", board), ("**/api/upgrade/line?sport=lol*", noline)])
     try:
         p.locator('#hub-sports [data-id=lol]').click()
         search(p, "Kratos")

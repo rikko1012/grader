@@ -219,6 +219,9 @@ html[data-ui-v3] #u-hub #hub-detail .h-link{color:var(--sc-link)}
 html[data-ui-v3] #u-hub #hub-detail .h-ask input{border:0;border-radius:var(--sc-r-md);background:var(--sc-s2);color:var(--sc-text);box-shadow:var(--sc-ring);min-height:44px}
 html[data-ui-v3] #u-hub #hub-detail .h-ask button{border:0;border-radius:var(--sc-r-md);background:var(--sc-cta-bg);color:var(--sc-cta-ink);font-weight:600;min-height:44px}
 html[data-ui-v3] #u-hub #hub-detail .h-warning{color:var(--sc-text);background:var(--sc-poor-tint);border-color:transparent}
+/* bugfix-1216: the failed-research box had no padding: its words and buttons ran to its edges */
+html[data-ui-v3] #u-hub#u-hub #hub-detail#hub-detail #hub-card-body p.h-warning{margin:16px 0;padding:12px 14px;border-radius:var(--sc-r-md)}
+html[data-ui-v3] #u-hub #hub-detail #hub-card-body p.h-warning button{margin:8px 6px 0 0}
 html[data-ui-v3] #u-hub #hub-detail .h-detail-loading{color:var(--sc-muted)}
 html[data-ui-v3] #u-hub #hub-detail .h-history-chart svg text,html[data-ui-v3] #u-hub #hub-detail .h-lh-chart svg text{fill:var(--sc-muted)}
 html[data-ui-v3] #u-hub #hub-detail .h-history-chart svg .grid,html[data-ui-v3] #u-hub #hub-detail .h-lh-chart svg .grid{stroke:var(--sc-hair)}
@@ -404,7 +407,7 @@ html[data-ui-v3] #u-hub #hub-detail .v3p-tmhtable td.h-at-under{color:var(--sc-n
 html[data-ui-v3] #u-hub #hub-detail .v3p-tmhtable td.h-at-push{color:var(--sc-near);font-weight:600}
 /* r5b: a Maps 1-2 row with the pair at other map positions: research context, no result ('—' + screen-reader text) */
 html[data-ui-v3] #u-hub #hub-detail .v3p-tmhtable td.h-at-ctx{color:var(--sc-muted);font-weight:500}
-@media (max-width:599px){html[data-ui-v3] #u-hub #hub-detail .v3p-tmhtable thead th.sc-num{white-space:normal}}
+@media (max-width:599px){html[data-ui-v3] #u-hub #hub-detail .v3p-tmhtable thead th.sc-num,html[data-ui-v3] #u-hub #hub-detail .v3p-tmhtable td small{white-space:normal}}
 
 /* ------------------------------------------------------------------ cl-1 / cl-2 card layout 2 (player.js "cl-1"; ?card=2, off by default)
    The map cards' wrapper is display:contents everywhere, so the layout without the flag is unchanged.

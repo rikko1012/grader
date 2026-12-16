@@ -27,21 +27,38 @@ def _old(doc, days):
     doc["history"].pop("matching", None)
 
 
+def rewrite_record(r):
+    """the offer itself, the same on the board and on its card (the card refuses a document that is not the board's offer)"""
+    if r["sport"] == "tennis":
+        r["event"]["best_of"] = None
+    else:
+        r["player"]["role"] = "Goalkeeper"
+        r["market"].update(stat="saves", stat_label="Goalie Saves")
+        r["scout"]["side"] = "under"
+
+
+def board_handler(route):
+    resp = route.fetch()
+    body = resp.json()
+    for r in body.get("records") or []:
+        if r.get("sport") in ("soccer", "tennis"):
+            rewrite_record(r)
+    h = {k: v for k, v in resp.headers.items() if k.lower() not in ("etag", "content-length", "content-encoding")}
+    route.fulfill(status=resp.status, body=json.dumps(body), headers={**h, "content-type": "application/json"})
+
+
 def rewrite(doc):
     r = doc["record"]
+    rewrite_record(r)
     rows = doc["context"]["rows"]
     if r["sport"] == "tennis":
         # Darwin Blanch (live): no surface / format for this match, 3 old results, averages listed alphabetically
         doc["context"]["rows"] = [x for x in rows if x.get("label") not in ("Surface", "Match format")] + [
             {"label": "Bp Chances · last 3", "value": 7.11, "group": "Full match averages"},
             {"label": "Aces · last 3", "value": 4.67, "group": "Full match averages"}]
-        r["event"]["best_of"] = None
         _old(doc, 100)
     else:
         # Robin Roefs (live): a keeper's saves prop; the averages list starts with assists, fouls, goals
-        r["player"]["role"] = "Goalkeeper"
-        r["market"].update(stat="saves", stat_label="Goalie Saves")
-        r["scout"]["side"] = "under"
         doc["forecast"] = {"id": "f1", "sample": 0, "side": "under", "line": r["offer"]["line"]}
         r["scout"]["validation"] = {"kind": "model_estimate", "label": "Model estimate",
                                     "detail": "Model estimate from 0 completed games at the same stat and period and the average of similar players."}
@@ -82,6 +99,8 @@ def test_tennis_and_soccer_card_quick_wins(browser, env, expansion, monkeypatch,
     p.errors = []
     p.on("pageerror", lambda e: p.errors.append(str(e)))
     p.route("**/api/upgrade/line?*", handler)
+    for sp in ("soccer", "tennis"):
+        p.route(f"**/api/upgrade/board?sport={sp}*", board_handler)
     try:
         p.goto(env.url + "/#scout/board?sport=soccer")
         # soccer keeper: saves first, team shots on target faced (own team only), minutes; no assists / fouls / goals
