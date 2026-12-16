@@ -8,6 +8,9 @@ html[data-ui-v3] #u-hub #hub-detail.v3p-l3 > .v3p-duo {
   font:400 14px/1.5 var(--d-font); color:var(--c-text); font-variant-numeric:tabular-nums;
 }
 html[data-ui-v3][data-theme="light"] #u-hub #hub-detail.v3p-l3 > .v3p-duo {--da:#0667a9;--db:#a64b06}
+@media (prefers-color-scheme:light) {
+  html[data-ui-v3]:not([data-theme]) #u-hub #hub-detail.v3p-l3 > .v3p-duo {--da:#0667a9;--db:#a64b06}
+}
 @container v3card (min-width:900px) {
   html[data-ui-v3] #u-hub #hub-detail.v3p-l3 > .v3p-duo {grid-column:2}
 }
