@@ -1559,6 +1559,10 @@ def guard_row(league, row, forecasts, view_row, now, avail=None, opens=None, cou
     tracked picks leave it out. counts (optional dict): "view_forecast_missing" += quotes whose Grader view names a
     source forecast absent from `forecasts` (ue-1204 cannot read its reason codes there: reported, never silent)."""
     out = []
+    from .model import nflpa
+    pa_on = nflpa.on(league, row.get("stat"))            # pa-1b (default off): corrected NFL projection + chance
+    pa_ref = nflpa.refs(row["stat"], row.get("quotes") or [], lambda z: scout_view(z, forecasts)) if pa_on else None
+    pa_main = {id(z) for z in row.get("quotes") or [] if nflpa.is_main(z)} if pa_on else ()
     for q in (row.get("quotes") or []) + (row.get("kalshi") or []) + (row.get("alternates") or []):
         q.pop("x", None)
         sv = scout_view(q, forecasts)
@@ -1582,7 +1586,9 @@ def guard_row(league, row, forecasts, view_row, now, avail=None, opens=None, cou
         mkc = board_view.market_at(row.get("market"), q.get("record_id"), line)
         q.pop("cal", None)
         vpp = _view_push(q, forecasts, fid)
-        ca = board_view.calibrated(league, row["stat"], po, pu, vpp, model, mkc)
+        ca = (nflpa.adjust(row["stat"], po, pu, vpp, mu, line, id(q) in pa_main, pa_ref)
+              if pa_on and nflpa.on(league, row["stat"], model) else None)
+        ca = ca or board_view.calibrated(league, row["stat"], po, pu, vpp, model, mkc)
         calfb = board_view.cal_unfitted(league, row["stat"], po, pu, vpp, model, ca)     # cf-1
         if ca:                                           # cal-mi-1 (REGISTER A8): every surface shows this chance
             ca["f"] = fid
@@ -1599,6 +1605,10 @@ def guard_row(league, row, forecasts, view_row, now, avail=None, opens=None, cou
         x, code = board_view.quote_x(league, row["stat"], po, pu, mu, line, mkc, l10, iv, raw=raw, view=view_row,
                                      now=now, platform=q.get("platform"), own_po=board_view.own_chance(q),
                                      model_pp=model_pp, calfb=calfb, model=model, reason_codes=codes, books=bx)
+        if pa_on and not x.get("b") and nflpa.contradicts(ca, x.get("ln"), line):      # the holds above read the raw mean
+            x, code = board_view.quote_x(league, row["stat"], po, pu, ca["mu"], line, mkc, l10, iv, raw=raw, view=view_row,
+                                         now=now, platform=q.get("platform"), own_po=board_view.own_chance(q),
+                                         model_pp=model_pp, calfb=calfb, model=model, reason_codes=codes, books=bx)
         rotation = (src or {}).get("rotation") if league == "nba" else None
         if rotation and not avail and not x.get("b"):
             # A better expected total is not a new calibration. Let the existing

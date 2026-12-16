@@ -439,6 +439,9 @@ def scout_at(q, fc):
     ca = q.get("ca")
     if sc and ca and _nn(ca.get("po")) and _nn(ca.get("pu")):
         sc.update(po=ca["po"], pu=ca["pu"], pp=ca["pp"] if _nn(ca.get("pp")) else sc["pp"])
+        if _nn(ca.get("mu")) and _nn(sc.get("mu")):       # pa-1b: the corrected NFL projection, its range moved with it
+            d, iv = ca["mu"] - sc["mu"], sc.get("iv")
+            sc.update(mu=ca["mu"], iv=[round(max(0.0, v + d), 2) if _nn(v) else v for v in iv] if isinstance(iv, (list, tuple)) else iv)
     return sc
 
 
@@ -834,6 +837,7 @@ def record_of(lg, doc, m, q, view):
     # hold's own version tag (av-1 / cap-3 ...), the calibration and grade policy the quote names
     for k, v in (("lf", (q.get("lr") or {}).get("f") if sc and not sc.get("fid") else None), ("hv", signal.get("v") if signal.get("b") else None),
                  # cf-1: no calibration is named for a quote whose stat's calibration has no fitted parameters (ca.calfb)
+                 ("pa", 1 if sc and _nn((q.get("ca") or {}).get("mu")) else None),          # pa-1b: corrected NFL projection
                  ("cal", (q.get("ca") or {}).get("v") if sc and not (q.get("ca") or {}).get("calfb") else None),
                  ("gp", signal.get("gp")),
                  # cf-1: the card's letter block gives no chance band for this Lean (its chance is not why it is a Lean)
@@ -2077,6 +2081,12 @@ def line_doc(srv, lg, book, rid, snap=None):
             if rec["scout"].get("rotation"):
                 point["projection_at"] = rec["scout"]["projection_at"]
             doc["sports_card"] = dict(card, forecast=point)
+    if x.get("pa") and isinstance(doc.get("sports_card"), dict) and doc["sports_card"].get("forecast"):
+        # pa-1b: the card prints the corrected projection; the uncorrected distribution, its median and steps do not describe it
+        fc_ = {k: v for k, v in doc["sports_card"]["forecast"].items() if k not in ("median", "contributions")}
+        det_ = doc["sports_card"].get("detail")
+        doc["sports_card"] = dict(doc["sports_card"], forecast=dict(fc_, mean=rec["scout"].get("projection"), interval=rec["scout"].get("range80")),
+                                  **({"detail": dict(det_, bins=[])} if isinstance(det_, dict) else {}))
     if x.get("wh") and isinstance(doc.get("sports_card"), dict) and doc["sports_card"].get("detail"):
         # cw-1204 / po-1204: the forecast's ladder and distribution chart are chances too - withheld on this held line (a new
         # dict: the cached player file is not touched). x.wh covers the po-1204 price_old holds too (record_of above)
@@ -2136,7 +2146,7 @@ def board_ladder(card, rec, x):
     po, pu, pp = src.get("p_over"), src.get("p_under"), src.get("p_push")
     if po is None and pu is None and not x.get("wh"):
         po, pu, pp = x.get("po"), x.get("pu"), x.get("pp")      # the index entry's chances = the record's (same sc)
-    own, cal = _line6(x.get("l")), bool(x.get("cal"))
+    own, cal = _line6(x.get("l")), bool(x.get("cal") or x.get("pa"))
     rows = []
     for r in det["ladder"]:
         if _line6(r.get("line")) == own:

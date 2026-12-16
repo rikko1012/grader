@@ -35,6 +35,7 @@ def inspect():
         "soccer.lineups": os.getenv("SCOUT_SOCCER_LINEUPS_1213", "1") == "1",
         "soccer.name_pairs": os.getenv("SOCCER_VERIFIED_LINKS_1213", "1") == "1",
         "nfl.pmf_cap": switch("SPORTS_NFL_PMF_CAP"),
+        "nfl.pa1": switch("SPORTS_NFL_PA1"),
         "nfl.rush1": switch("SPORTS_NFL_RUSH1"),
         "nfl.f12": switch("SPORTS_NFL_F12_SHADOW"),
         "expansion.no_games": expansion_elig.zero_on(),

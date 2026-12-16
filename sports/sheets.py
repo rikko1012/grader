@@ -36,6 +36,7 @@ from pathlib import Path
 
 from . import board_view, capabilities, snapshots
 from .contracts import now_utc
+from .model import nflpa
 
 VERSION = "sh-1"
 CONSISTENT_VERSION = "cs-1"
@@ -169,7 +170,13 @@ def sheet_markets(player_file, history_games, platform, events, now):
             raw = (po, pu)
             l10 = vr["lines"].get(board_view.line_key(ln))
             mkc = board_view.market_at(row.get("market"), cq.get("r"), ln)
-            ca = board_view.calibrated(lg, row["stat"], po, pu, pp, src.get("model_version") or "sm-1", mkc)
+            ca = None
+            if nflpa.on(lg, row["stat"], src.get("model_version") or "sm-1"):       # pa-1b: the board's corrected numbers
+                tq0 = full.get(cq.get("r"))
+                ca = nflpa.adjust(row["stat"], po, pu, pp, src.get("projection_mean"), ln,
+                                  tq0 is not None and nflpa.is_main(tq0) and any(z is tq0 for z in row.get("quotes") or []),
+                                  nflpa.refs(row["stat"], row.get("quotes") or [], lambda z: snapshots.scout_view(z, forecasts)))
+            ca = ca or board_view.calibrated(lg, row["stat"], po, pu, pp, src.get("model_version") or "sm-1", mkc)
             calfb = board_view.cal_unfitted(lg, row["stat"], po, pu, pp, src.get("model_version") or "sm-1", ca)
             if ca:                                    # cal-mi-1 (REGISTER A8): the same displayed chance as the board
                 ca["f"] = src.get("forecast_id")
@@ -179,15 +186,19 @@ def sheet_markets(player_file, history_games, platform, events, now):
             tq = full.get(cq.get("r"))
             bx = (board_view.exact_line_books(tq, allq, now, lg)        # bd-1204 reads the exact-line book price
                   if tq is not None and board_view.books_hold_wants(lg, (po, pu) + raw) else None)
-            cq["x"], _ = board_view.quote_x(lg, row["stat"], po, pu, src.get("projection_mean"), ln, mkc,
-                                            list(l10[:4]) if l10 else None, (src.get("detail") or {}).get("interval"),
-                                            raw=raw, view=vr if history_games is not None else None, now=now,
-                                            platform=cq.get("p"), own_po=board_view.own_chance(cq),
-                                            model_pp=(ca or {}).get("pp", pp or 0.0), calfb=calfb,
-                                            # ue-1204 / cw-1204: the source forecast's model and reason codes (the
-                                            # sheet's quotes are one platform: no exact-line book text, the static one)
-                                            model=src.get("model_version") or "sm-1",
-                                            reason_codes=src.get("reason_codes"), books=bx)
+            def signal_at(mean):
+                return board_view.quote_x(lg, row["stat"], po, pu, mean, ln, mkc,
+                                          list(l10[:4]) if l10 else None, (src.get("detail") or {}).get("interval"),
+                                          raw=raw, view=vr if history_games is not None else None, now=now,
+                                          platform=cq.get("p"), own_po=board_view.own_chance(cq),
+                                          model_pp=(ca or {}).get("pp", pp or 0.0), calfb=calfb,
+                                          # ue-1204 / cw-1204: the source forecast's model and reason codes (the
+                                          # sheet's quotes are one platform: no exact-line book text, the static one)
+                                          model=src.get("model_version") or "sm-1",
+                                          reason_codes=src.get("reason_codes"), books=bx)[0]
+            cq["x"] = signal_at(src.get("projection_mean"))
+            if not cq["x"].get("b") and nflpa.contradicts(ca, cq["x"].get("ln"), ln):       # pa-1b, as guard_row
+                cq["x"] = signal_at(ca["mu"])
         markets_out.append({**({"nv": nv} if nv else {}), "k": row["key"], "e": row["event_id"], "pid": row["player_id"],
                             "n": row.get("player"),
                             "pos": row.get("position"), **({"ro": row["role"]} if row.get("role") else {}), "tm": row.get("team"), "tid": row.get("team_id"),

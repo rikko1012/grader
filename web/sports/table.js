@@ -38,6 +38,11 @@
     if (sc && ca && nn(ca.po) && nn(ca.pu)) {
       sc.raw = {po: sc.po, pu: sc.pu, pp: sc.pp};
       sc.po = ca.po; sc.pu = ca.pu; sc.pp = nn(ca.pp) ? ca.pp : sc.pp; sc.cal = ca.v; sc.calMode = ca.mode;
+      if (nn(ca.mu) && nn(sc.mu)) {                       // pa-1b: the corrected NFL projection, its range moved with it
+        var d = ca.mu - sc.mu;
+        sc.mu = ca.mu;
+        if (Array.isArray(sc.iv)) sc.iv = sc.iv.map(function (v) { return nn(v) ? Math.round(100 * Math.max(0, v + d)) / 100 : v; });
+      }
     }
     return sc;
   }
