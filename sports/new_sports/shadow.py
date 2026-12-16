@@ -19,6 +19,8 @@ directory, no database, no report). When on, one bounded invocation against <roo
                 need order   within a sport, an offer's current quote that was NEVER attempted comes first (soonest start
                              first), then re-confirmations of ok forecasts (oldest attempt first: the member board drops a
                              forecast FORECAST_MAX_AGE_S after its last confirmation), refusals last (oldest attempt first).
+                             In CBB only, prevent tonight's expired forecasts waiting behind tomorrow's lines. See
+                             _college_order. No extra turns, relaxed confirmation age or extra cross-sport slots.
                              Before, candidates were ordered by start alone and every attempt was eligible again after
                              RECAPTURE_MIN_S, so the soonest offers took the slots back every hour and the later ones were
                              never reached (a 2,000-line CBB board had 7 estimates).
@@ -270,6 +272,28 @@ def need_key(start, key, last_attempt, last_status):
     return (2 if last_status not in (None, "ok") else 1, last_attempt, start, key)
 
 
+def _college_order(need, start, at, observed, last_status):
+    """Use CBB's last possible refresh before tip for quotes at risk.
+
+    An unchanged offer can be attempted only once in RECAPTURE_MIN_S.
+    In that last window, consider fresh first attempts and successful
+    forecasts due to expire before tip. Preserve the normal order for
+    refusals and still-valid forecasts. Within a tip, first attempts win.
+    """
+    if not 0 < (start - at).total_seconds() <= RECAPTURE_MIN_S:
+        return need
+    from .identity import instant
+    from .member import FORECAST_MAX_AGE_S, QUOTE_MAX_AGE_S
+    try:
+        if not 0 <= (at - instant(observed)).total_seconds() <= QUOTE_MAX_AGE_S:
+            return need
+        if need[0] and (last_status != "ok" or (start - instant(need[1])).total_seconds() <= FORECAST_MAX_AGE_S):
+            return need
+    except (TypeError, ValueError, OverflowError):
+        return need
+    return (-1, need[2], need[1], need[3])
+
+
 def deal_round_robin(queues, order, limit):
     """queues: {sport: [items most needed first]}. One item per sport per round, sports in `order`, until `limit`."""
     picked, idx = [], {s: 0 for s in order}
@@ -493,6 +517,8 @@ def run(root, *, now=None, env=None, max_offers=MAX_OFFERS, max_settle=MAX_SETTL
                             title = ((by_event.get(proof["event_id"]) or {}).get("context") or {}).get("title_id")
                         q = queues.setdefault(sport, [])
                         need = need_key(start.isoformat(), key, last[0] if last else None, last[1] if last else None)
+                        if sport == "cbb" and env.get("SPORTS_CBB_TIP_REFRESH", "1") == "1":
+                            need = _college_order(need, start, at, offer.get("observed_at"), last[1] if last else None)
                         q.append((need, key, sport, offer, proof, title, qhash))
                         if len(q) >= 2 * max(1, max_offers):          # bounded: keep the max_offers most needed only
                             q.sort(key=lambda c: c[0])

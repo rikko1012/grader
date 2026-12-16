@@ -53,6 +53,10 @@ Underdog's Darren Buchanan on Saint Peter's at Rutgers matches [Darren Buchanan 
 
 ## College forecast refresh
 
+At 01:21 UTC on December 16, 90 of the 95 Clemson at South Carolina offers had a joined forecast. The other five had unchanged quotes with expired confirmations. The latest pass had confirmed 26 lines for later games. A one-slot replay reproduced the ordering issue. An unattempted quote for tomorrow could take the last slot before today's game even when the existing estimate would expire before tip.
+
+Within CBB's existing allocation, the last recheck window (one hour) now prioritizes fresh quotes that need a first estimate or whose previously successful forecast will expire before tip. The game starting first goes first. New quotes precede renewals at the same tip. The usual identity, age, confirmation interval and forecast checks still apply. An unsuccessful or expired forecast does not become visible merely by entering the queue. Set SPORTS_CBB_TIP_REFRESH=0 to restore the prior CBB order.
+
 On December 15 at 23:52 UTC, 93 of 598 fresh CBB offers had an expired underlying forecast. The rotation step processed 274 of 274 eligible offers. Earlier in the pipeline, the CBB worker had spent 46.6 seconds loading history and processed only 21 of 518 due offers. Watch warm_s.cbb and capture_by_sport.cbb in the shadow report, then compare forecast_stale, quote_differs and no_forecast on a newly built board. A price update alone must never extend a forecast.
 
 For CBB in observed mode, the worker can recover the original ordered population keys from existing indexes in one read snapshot. It checks event start, observation and import availability before ranking corrections, including records in archives. The 400-day window, 60,000-row limit, full payload lookup, prior fingerprints, model and forecast expiry are unchanged. Missing indexes or an oversized set use the original scan. SPORTS_CBB_INDEX_READ=0 restores that scan independently. No extra database or index is created.
