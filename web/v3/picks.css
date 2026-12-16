@@ -344,3 +344,16 @@ html[data-ui-v3] #u-hub #hub-books-section .h-books-list button:is(:hover,:focus
 html[data-ui-v3] #u-hub #hub-books-section .h-books-list b{color:var(--sc-text);font:600 17px/1.2 var(--sc-font);letter-spacing:-.01em}
 html[data-ui-v3] #u-hub #hub-books-section .h-books-list span{color:var(--sc-muted)}
 html[data-ui-v3] #u-hub #hub-books-section .h-books-list small{color:var(--sc-accent)}
+/* ui-qol-1216 (C): desktop page gutter. My picks, Public Record, the Edge tools and Pick of the day start at the Board's 24px
+   (they sat at 32px and 44px), so the left edge holds when the section changes. Phone and tablet are untouched. */
+@media (min-width:1101px){
+  html[data-ui-v3] #u-hub:not(.h-board-mode) .h-center:has(>:is(#hub-picks-section,#hub-record-section,#hub-ev-section,#hub-arb-section,#hub-books-section,#potd-section):not([hidden])){padding-left:24px!important;padding-right:24px!important}
+  html[data-ui-v3] #u-hub:not(.h-board-mode) .h-center:has(>:is(#hub-picks-section,#hub-record-section,#hub-ev-section,#hub-arb-section,#hub-books-section,#potd-section):not([hidden]))>:is(.h-top,#hub-picks-section,#hub-record-section,#hub-ev-section,#hub-arb-section,#hub-books-section,#potd-section){padding-left:0!important;padding-right:0!important}
+  html[data-ui-v3] #u-hub:not(.h-board-mode):not(.h-studio-mode) .h-center:has(>:is(#hub-picks-section,#hub-record-section,#hub-ev-section,#hub-arb-section,#hub-books-section,#potd-section):not([hidden])) .sc-v3-edge{padding-left:0;padding-right:0}
+  html[data-ui-v3] #u-hub .h-center>#potd-section{max-width:932px}      /* its card keeps the width it had inside the old padding */
+}
+/* ui-qol-1216 (D): selects on these pages carry the board filters' chevron in place of the browser's own arrow (:not(#_) only
+   lifts the rule over the background shorthands above, focus included) */
+html[data-ui-v3] #u-hub :is(#hub-picks-section,#hub-record-section,#hub-ev-section,#hub-arb-section,#hub-books-section,#hub-game-prices,#hub-market-tools) select:not(#_){appearance:none;-webkit-appearance:none;padding-right:34px!important;
+  background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none' stroke='%237A869E' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 8l4 4 4-4'/%3E%3C/svg%3E")!important;
+  background-repeat:no-repeat!important;background-position:right 10px center!important;background-size:14px!important}

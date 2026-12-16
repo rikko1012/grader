@@ -542,3 +542,10 @@ html[data-ui-v3] #u-hub .h-batch-slots i.on{background:var(--sc-accent);height:1
 @media (max-width:640px){
   html[data-ui-v3] #u-hub :is(#hub-studio-body,#hub-slip-content) .u-leg .u-x::after{content:"";position:absolute;inset:-4px}
 }
+/* ui-qol-1216 (C): desktop. Slips starts at the Board's 24px gutter instead of a centred column (it sat at 104px on a 1440 screen),
+   and its header band runs the full width like the Board's, with no hard left / right edge. The content keeps its 1232px measure. */
+@media (min-width:1101px){
+  html[data-ui-v3] #u-hub #hub-studio-section{max-width:none;margin:0}
+  html[data-ui-v3] #u-hub #hub-studio-section>:not(.sb-band){max-width:var(--sc-max)}
+  html[data-ui-v3] #u-hub #hub-studio-section .sb-band{padding-right:max(24px,calc(100% - var(--sc-max) + 24px))}
+}
