@@ -59,16 +59,20 @@ def outcome(sport, report):
 
 
 class Gaps:
-    """A failure remains visible until the *same* missing NHL game returns
+    """A failure remains visible until the *same* missing NHL or CBB game returns
     with player records. An idle or unrelated good batch cannot clear it."""
     def __init__(self):
         self.outstanding={}
         self.recovered=0
 
     def update(self, sport, report, state):
-        if sport!='nhl' or report.get('status')!='collected':
+        if sport not in ('nhl','cbb') or report.get('status')!='collected':
             return
-        verified=set(map(str,report.get('verified_events', ())))
+        if sport=='cbb' and report.get('sport')!='cbb':
+            return
+        verified={(sport,str(eid)) for eid in report.get('verified_events', ())}
+        if sport=='cbb':
+            verified.difference_update((sport,str(e.get("event"))) for e in report.get("errors",[]) if isinstance(e,dict))
         if verified:
             remaining={}
             for ids,count in self.outstanding.items():
@@ -84,11 +88,11 @@ class Gaps:
         if (state in ('failed','degraded') and problems and
                 all(isinstance(e,dict) and e.get('reason')=='completed_event_without_stats'
                     and str(e.get('event','')).isdigit() for e in problems)):
-            ids=frozenset(str(e['event']) for e in problems)
+            ids=frozenset((sport,str(e['event'])) for e in problems)
             self.outstanding[ids]=self.outstanding.get(ids,0)+1
 
     def pending(self):
-        return sorted(set().union(*self.outstanding))
+        return sorted({eid for ids in self.outstanding for _,eid in ids})
 
 
 class SourceRetries:
