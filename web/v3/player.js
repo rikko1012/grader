@@ -601,7 +601,7 @@
   }
   function pickHtml(r, doc, st) {
     if (!st || !st.side) return '';
-    var side = st.side.toLowerCase(), scout = r.scout && r.scout.side === side;
+    var side = st.side.toLowerCase(), scout = r.scout && !r.scout.reliability && r.scout.side === side;
     if (scout && leanOnly(r)) st = Object.assign({}, st, {pick: '<span class="h-grade-text">Lean ' + (side === 'over' ? 'Over' : 'Under') + '</span>', stake: 'Stake ' + leanUnits(r) + 'U'});
     else if (scout && bareLean(r)) st = Object.assign({}, st, {pick: st.pick.replace(/>\s*Lean\s*</, '>Lean ' + (side === 'over' ? 'Over' : 'Under') + '<')});
     var pct = parseFloat(st.chance), hasChance = isFinite(pct);
@@ -1134,6 +1134,7 @@
       var nf = r.scout && r.scout.offer_fact && r.scout.offer_fact.actionable === false ? r.scout.offer_fact : null;
       var gs = nf ? nf.model_side : r.scout && r.scout.side, gw = nf ? 'Model' : 'Grader';
       if (!nf && r.sport === 'cbb' && r.scout && r.scout.rotation_split) gs = null;
+      if (r.scout && r.scout.reliability && r.scout.chance_withheld) gs = null;
       var sd = bt.getAttribute('data-id'), want = (r.offer.line != null ? ' ' + r.offer.line : '') + '|' + (gs === sd ? gw : '');
       if (bt.__v3p === want) return;
       bt.__v3p = want;

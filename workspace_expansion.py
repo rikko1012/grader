@@ -13,6 +13,7 @@ from datetime import datetime, timezone
 import card_grade_inputs
 import card_sample
 import expansion_leagues
+from gradecore import expansion_reliability as reliability
 import offer_sides
 import units_all
 import workspace_sports as remote
@@ -102,6 +103,18 @@ def _forecast(o, research, forecasts, published_at=None):
                  not 0 <= time.time()-datetime.fromisoformat(str(published_at).replace('Z','+00:00')).timestamp() < PUBLICATION_FRESH_S) or
                 datetime.fromisoformat(f['made_at'].replace('Z','+00:00')) >= datetime.fromisoformat(o['start'].replace('Z','+00:00'))):
             return None
+        if 'reliability' in f:
+            # Already withheld by the sports service. All identity, quote revision
+            # and publication-time checks above still apply. Never a playable row.
+            return f if reliability.protected(f) else None
+        if 'omitted_inverse' in f:
+            # Reconstruct the complement only for the private mass and os-3
+            # checks. A missing price cannot create a playable opposite side.
+            other = reliability.inverse(f)
+            if (f['omitted_inverse'] != reliability.RULE or not other or other in o['sides'] or
+                    f['side'] not in o['sides'] or 'p_' + other in f):
+                return None
+            f = {**f, 'p_' + other: 1 - f['p_push'] - f['p_'+f['side']]}
         probabilities = [f['p_'+s] for s in ('over','under','push')]
         if (any(not isinstance(p,(float,int)) or not math.isfinite(p) or not 0<=p<=1 for p in probabilities) or
                 abs(sum(probabilities)-1)>1e-6 or f['p_push']>=1 or
@@ -338,6 +351,10 @@ def withhold_record(rec, hold):
     s_.update(p_side=None, p_over=None, p_under=None, p_push=None, chance_withheld=True, hold=hold)
     s_.pop('shown', None)
     s_.pop('chance_basis', None)
+    _remove_missing_chance(s_)
+
+
+def _remove_missing_chance(s_):
     fact = s_.get('offer_fact')
     if not isinstance(fact, dict):
         return
@@ -415,6 +432,35 @@ def _display_opponent(o):
     return teams[1 - matches[0]].strip() if len(matches) == 1 else ''
 
 
+def _held_estimate(record, f):
+    """The point estimate, identity and history are still usable for research."""
+    s = record['scout']
+    why = ('Past matches alone have overstated the chance against new opponents.'
+           if record['sport'] == 'tennis' else
+           'Past games alone have overstated the chance for this matchup.')
+    hold = {'short': 'History only', 'reason': why + ' No reliable percentage or stake.'}
+    s.update(side=f['side'], read_rev=f['id'], projection=f['projection'], range80=f.get('range80'),
+             grade=f['grade'], units=0.0, model_version=f['model_version'], forecast_at=f['made_at'],
+             stake_reason=hold['reason'], reliability=reliability.RULE,
+             validation={'kind': 'history', 'label': hold['short'], 'detail': hold['reason']})
+    record['slip_ok'] = False
+    offer_sides.apply(record)
+    withhold_record(record, hold)
+    return record
+
+
+def _unavailable_estimate(record, f):
+    """Keep the estimate on the side the app actually lists. Never sell the inverse."""
+    s = record['scout']
+    side = reliability.inverse(f)
+    if not side or record['offer'][side]['offered']:
+        return
+    s['p_' + side] = None
+    if (s.get('offer_fact') or {}).get('kind') == 'model_side_not_offered':
+        _remove_missing_chance(s)
+        s['offer_fact']['chance_withheld'] = True
+
+
 def _record(o, research, forecast=None):
     identity = research['identity']
     games = member_games(research)
@@ -461,7 +507,11 @@ def _record(o, research, forecast=None):
         'market_chance': None, 'state': {'kind': 'ok', 'reason': None},
         'research_only': True}
     if forecast:
-        f = forecast
+        # The web service can receive a carried full forecast or a publication
+        # already protected by the sports service. Apply one decision to both.
+        f = reliability.member_copy(forecast)
+        if reliability.protected(f):
+            return _held_estimate(record, f)
         unit = 'matches' if o['sport'] == 'tennis' else 'games'
         basis = (f"Model estimate from {f['sample']} completed {unit} at the same stat and period and the average of "
                  "similar players. " if f.get('thin_model') or f.get('population_model') else
@@ -540,6 +590,8 @@ def _record(o, research, forecast=None):
         offer_sides.apply(record)       # os-3: an unavailable side is never actionable (grader values untouched)
         if hold_doc is not None:
             withhold_record(record, hold_doc)   # ecw-1 after os-3: same kind / actionable as with the flag off, chances scrubbed
+        else:
+            _unavailable_estimate(record, f)
     return record
 
 
@@ -1133,6 +1185,9 @@ def line_doc(srv, sport, book, rid):
     fc = member_forecast(x.get('forecast'))
     if fc and fc.get('grade') and r['scout'].get('grade') == 'Lean' and elig_hold(x.get('forecast')) in ('zero', 'failed', 'ratio'):
         fc['grade'] = 'Lean'        # elig-1d: the card states the letter the board shows (a carried pre-elig letter is a Lean)
+    if fc and r['scout'].get('reliability') == reliability.RULE:
+        fc['grade'] = r['scout']['grade']
+        fc['reliability'] = reliability.RULE
     if fc and r['scout'].get('chance_withheld'):
         fc.pop('p_side', None)      # ecw-1: the card prints no chance where the board withholds it
     doc = {'record': r, 'forecast': fc, 'history': hist, 'context': {'rows': context}, 'books': books,

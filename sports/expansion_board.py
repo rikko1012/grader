@@ -130,8 +130,9 @@ def research_body(sport, data):
     (2026-11-18: it was rebuilt and json-encoded inside the service on every request). Bytes are identical to the
     former per-request encoding (web._json: json.dumps(obj, default=str))."""
     from .expansion_research import attach
+    from gradecore import expansion_reliability as reliability
     directory = root(sport)
-    key = (sport, data.get('version'), data.get('built_at'), _signature(directory / 'research.json'),
+    key = (sport, data.get('version'), data.get('built_at'), reliability.enabled(), _signature(directory / 'research.json'),
            _signature(directory / 'forecasts.json'), _signature(directory / 'images.json'))
     instant = datetime.now(timezone.utc).timestamp()
     with _SNAPSHOT_LOCK:
@@ -139,7 +140,9 @@ def research_body(sport, data):
         if hit and instant < hit['expires']:
             return hit['body']
         expires = next((v['expires'] for v in _PREPARED.values() if v['data'] is data), instant + 30)
-    out = attach(sport, data)
+    # Filter the member copy after the research joins. Settlement, calibration
+    # and historical review continue to consume the original forecast files.
+    out = reliability.publication(attach(sport, data))
     from .expansion_images import for_board
     images = for_board(directory, out.get('offers') if isinstance(out, dict) else None)
     if images:                         # v3 card pictures (expansion_images.py); no file / no match = the same bytes as before

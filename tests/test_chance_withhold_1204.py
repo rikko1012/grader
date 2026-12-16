@@ -264,9 +264,9 @@ def test_held_card_guides_print_the_hold_reason_not_a_hedge():
     assert r"${s.hold&&s.hold.reason?esc(String(s.hold.reason).replace(/[.\s]+$/,''))+'.':''}" in up
     assert r"${s.hold&&s.hold.reason?' '+esc(String(s.hold.reason).replace(/[.\s]+$/,''))+'.':''}" in hub
     # a withheld os-3 row prints no chance node at all (pct(null) printed a dash beside "Model: Under")
-    assert "${s.chance_withheld?'':`<span>${pct(nfP(r))}</span>`}" in hub
-    assert "${s.chance_withheld?'':` <b>${pct(nfP(r))}</b>`}" in hub
-    assert "${s.chance_withheld?'':`<b class=\"h-ld-p\">${pct(nfP(q))}</b>`}" in hub
+    assert "${s.chance_withheld||!num(nfP(r))?'':`<span>${pct(nfP(r))}</span>`}" in hub
+    assert "${s.chance_withheld||!num(nfP(r))?'':` <b>${pct(nfP(r))}</b>`}" in hub
+    assert "${s.chance_withheld||!num(nfP(q))?'':`<b class=\"h-ld-p\">${pct(nfP(q))}</b>`}" in hub
 
 
 # ------------------------------------------------------------------- receipts (combined-1204 fix 1c, owner correction 2)

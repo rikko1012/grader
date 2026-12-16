@@ -153,6 +153,7 @@ def actionable(r):
     """False when the record has no pick members can take on its side: the server's os-3 fact says so (offer_sides.py), or the
     offer states that side is not offered. A record without per-side offer facts keeps today's reading (offered)."""
     sc=r.get('scout') or {}
+    if sc.get('reliability') and sc.get('chance_withheld'):return False
     if (sc.get('offer_fact') or {}).get('actionable') is False:return False
     side=sc.get('side')
     return not (side in ('over','under') and ((r.get('offer') or {}).get(side) or {}).get('offered') is False)

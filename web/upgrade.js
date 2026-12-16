@@ -345,6 +345,7 @@
   const oneSidedNote = (rec) => `${oneSided(rec)}: Grader grades lines that offer both sides.`;
   function verdictText(rec, side) {
     const s = rec.scout, sd = side || s.side;
+    if (s.reliability && s.chance_withheld) return 'No pick · History only';
     if (oneSided(rec)) return oneSided(rec);
     if (s.offer_fact && s.offer_fact.actionable === false) return s.offer_fact.label || s.offer_fact.text;     /* os-3: no pick on this line */
     if (!sd) return "No lean";
@@ -500,6 +501,7 @@
     if (R.boards[rec.sport]?.refreshFailed || R.boards[rec.sport]?.error)
       return "Rechecking this line. Try again when the board reconnects.";
     if (rec.inventory_only) return 'Line for research only. No tracked slip for this market.';
+    if (rec.scout?.reliability && rec.scout.hold?.reason) return rec.scout.hold.reason;
     if (rec.research_only && !rec.slip_ok && rec.sport === 'dota') return 'View only.';     /* dw-1211: Dota letters are live; never "needs a released forecast" */
     if (rec.research_only && !rec.slip_ok) return 'This prop has verified history; tracked slips need a released forecast and settlement rules.';
     if (started(rec)) return `${startWord(rec)} at ${when(rec.event.start_utc)}.`;

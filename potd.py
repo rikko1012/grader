@@ -969,6 +969,14 @@ def sport_doc(sport, owner, now=None):
     except Exception:
         return {"sport": sport, "label": LABEL[sport], "today": None, "recent": []}
     rows = [p for p in picks(sport) if p.get("day")]
+    if sport in ("tennis", "soccer"):
+        # The freeze predates the hold. Do not promote it while it can still
+        # be played, and never remove it from the log or its settlement.
+        from gradecore import expansion_reliability as rel
+        if rel.enabled():
+            rows = [p for p in rows if p.get("result") or (_ts(p.get("start_utc")) or now) <= now
+                    or not rel.failed_band(sport, p.get("model_version"), p.get("p"),
+                                           p.get("platform"), p.get("stat"), p.get("period"))]
     cur = [p for p in rows if p["day"] >= today]
     # the pick on screen: the earliest frozen day from today whose match has not started; once it has started and a later day is
     # already frozen (a first match between 00:00 and 02:00 CT is chosen the evening before), the later one, with this one listed
