@@ -3,6 +3,8 @@ import copy
 import json
 
 from tests.test_nbanfl_sweep_1212 import BINS, LADDER, _ix, player  # noqa: F401 (fixture)
+import pytest
+
 import workspace_sports as ws
 
 
@@ -32,3 +34,11 @@ def test_corrected_card(monkeypatch, player):  # noqa: F811
 def test_without_the_mark_the_card_is_unchanged(monkeypatch, player):  # noqa: F811
     c = _doc(monkeypatch, False)["sports_card"]
     assert c["forecast"]["mean"] == 5.84 and c["detail"]["bins"] == BINS and len(c["detail"]["ladder"]) == len(LADDER)
+
+
+def test_the_hub_reads_the_corrected_projection_without_touching_the_cache():
+    fc = {"f1": {"po": .25, "pu": .75, "pp": 0, "mu": 3.0, "iv": [1.0, 6.0], "m": "sm-1"}}
+    keep = copy.deepcopy(fc)
+    ca = {"po": .426383, "pu": .573617, "pp": 0.0, "raw": [.25, .75, 0.0], "v": "pa-1b:2026-12-14", "mode": "L", "mu": 3.855, "mu0": 3.0}
+    sc = ws.scout_at({"f": "f1", "ca": ca}, fc)
+    assert sc["mu"] == ca["mu"] and sc["po"] == ca["po"] and sc["iv"] == pytest.approx([1.855, 6.855], abs=.006) and fc == keep

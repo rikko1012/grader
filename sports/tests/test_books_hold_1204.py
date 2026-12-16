@@ -118,6 +118,7 @@ def _replay(monkeypatch, tmp_path, ue, bd):
     monkeypatch.setenv("SPORTS_UNSUPPORTED_HOLD", ue)
     monkeypatch.setenv("SPORTS_CHANCE_WITHHOLD", "0")
     monkeypatch.setenv("SPORTS_CW_ALL_HELD", "0")
+    monkeypatch.setenv("SPORTS_NFL_PA1", "0")           # saved Dec 3 board: before pa-1b (test_nflpa_1216.py)
     monkeypatch.setenv("SPORTS_BOOKS_HOLD", bd)
     return json.loads(json.dumps(ue1204_replay.run(FIX), sort_keys=True, default=str)), FIX
 

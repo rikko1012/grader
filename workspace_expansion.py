@@ -13,7 +13,7 @@ from datetime import datetime, timezone
 import card_grade_inputs
 import card_sample
 import expansion_leagues
-from offer_contracts import expansion_reliability as reliability
+from offer_contracts import expansion_px, expansion_reliability as reliability
 import offer_sides
 import units_all
 import workspace_sports as remote
@@ -127,9 +127,15 @@ def _forecast(o, research, forecasts, published_at=None):
         offered = [f['p_'+s] for s in ('over','under') if s in o['sides']] or probabilities[:2]
         if f['p_side']+1e-6 < max(offered)/(1-f['p_push']):
             return None
-        return f
+        return expansion_px.correct(f, lambda p: _letter_at(p, o, f['side']))
     except (KeyError,ValueError,TypeError):
         return None
+
+
+def _letter_at(p, o, side):
+    """px-1: the stored letter's own rule (sports/expansion_forecasts.make_forecast) read at the corrected chance."""
+    from gradecore import policy
+    return policy.grade(p, o['platform'], o.get('variant') or 'unknown', multiplier=(o['sides'].get(side) or {}).get('multiplier')).letter
 
 
 def member_stake_reason(f, saved_games=None, shown=None):
@@ -584,6 +590,8 @@ def _record(o, research, forecast=None):
             if (record['scout']['units'], record['scout'].get('stake_reason')) != new:
                 record['scout'].update(units=new[0], stake_reason=new[1])
                 record['scout']['elig'] = {'version': units_all.ELIG_COMPONENT_VERSION, 'model_letter': f['grade']}
+        if f.get('px_no_signal') and record['scout']['units'] is not None and hold_doc is None:
+            record['scout'].update(units=0.0, stake_reason=expansion_px.NO_SIGNAL_TEXT)      # px-1: no stake on a stat with no signal
         record['slip_ok'] = (f.get('settlement_scope') != 'regulation_plus_extra_time' and
                              f.get('component_model') not in _unsettled_components() and
                              not (o['sport'] == 'soccer' and f.get('history_scope') in UNSETTLED_SOCCER_SCOPES))

@@ -1110,7 +1110,7 @@ controls the extra NFL markets, and `SPORTS_MARKET_RIVALS` controls exact prices
 The NBA extension requires both the NBA research model and `nmr-1` to run.
 The price study follows the native `nmr-1` and `rvs-2` streams.
 
-## pa-1b: NFL projection and chance pulled toward the line (2026-12-16, `SPORTS_NFL_PA1`, default OFF)
+## pa-1b: NFL projection and chance pulled toward the line (2026-12-16, ON by owner decision after the board preview; `SPORTS_NFL_PA1=0` turns it off)
 
 Code: `sports/model/nflpa.py`, read by `snapshots.guard_row` and `sheets.sheet_markets`. Display only: the stored sm-1 forecast never
 changes and every hold still reads the raw numbers. Evidence: `cs2_scout_ops/logs/props_1202/conf1216/` (PROTOCOL_PA1.md, pa.py, pb.py).
@@ -1126,3 +1126,14 @@ Forward test, frozen now: W and V stay as committed. Score the same way (last fo
 starting after 2026-12-17T00:00Z, once, at 600 props on rec + rec_yds and 25 games or after the regular season, whichever is first. Passes
 when the paired log-loss and the scaled-miss differences against raw sm-1 both have game-bootstrap 95% intervals below 0. Report
 printed against won for every letter whatever the result. Failing turns the switch off.
+
+## px-1: the same correction for tennis and soccer (2026-12-16, ON, `EXPANSION_PX1=0` turns it off)
+
+Code: `offer_contracts/expansion_px.py`, applied once in `workspace_expansion._forecast`. The protocol was frozen before any score
+(`conf1216/PROTOCOL_PX1.md`); 17,001 settled props, day-by-day. Eight groups passed and are corrected: tennis games_won set1, sets_won,
+games_played (match, set1); soccer passes_attempted, saves, tackles, attempted_dribbles. Goals, shots, shots on target, assists, fouls,
+clearances, sets_played and tie_breakers did not pass and keep their numbers. Alternate lines were checked after the scores: too few to
+decide, unchanged. Sides never change. The stored forecasts, their reviews and the PG-04F control stay raw.
+
+Forward check, frozen now: w and v stay as committed. Score each group the same way on starts after 2026-12-18T00:00Z, once, at 300 props.
+A group whose log-loss and miss intervals are both above 0 against the raw forecast is removed.

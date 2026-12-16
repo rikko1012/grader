@@ -1,9 +1,8 @@
-"""pa-1b (sports/model/nflpa.py): corrected NFL projection + chance, default off."""
+"""pa-1b (sports/model/nflpa.py): corrected NFL projection + chance, on by default, SPORTS_NFL_PA1=0 turns it off."""
 import copy
 
 import pytest
 
-import workspace_sports as ws
 from sports import snapshots
 from sports.model import nflpa
 
@@ -33,8 +32,10 @@ def on(monkeypatch):
     monkeypatch.setenv("SPORTS_NFL_PA1", "1")
 
 
-def test_off_by_default_and_only_nfl_sm1(monkeypatch):
+def test_the_switch_and_only_nfl_sm1(monkeypatch):
     monkeypatch.delenv("SPORTS_NFL_PA1", raising=False)
+    assert nflpa.on("nfl", "rec")
+    monkeypatch.setenv("SPORTS_NFL_PA1", "0")
     assert not nflpa.on("nfl", "rec")
     q = _run("rec", _fc(0.30, 3.6, 4.5), [_q(4.5)])["quotes"][0]
     assert "mu" not in (q.get("cal") or {})
@@ -83,6 +84,14 @@ def test_an_alternate_moves_with_the_main_line_and_has_no_letter(on):
     assert x.get("gr") not in ("A", "B", "C") and x["cr"]
 
 
+def test_a_book_at_the_main_number_reads_like_the_app_and_elsewhere_gets_no_letter(on):
+    lr = {"f": "f1", "ln": 4.5, "po": 0.25, "pu": 0.75, "pp": 0.0}
+    row = _run("rec", _fc(0.25, 3.0, 4.5), [_q(4.5), _q(4.5, "fanduel", "r4", lr=lr), _q(5.5, "fanduel", "r5", lr=dict(lr, po=.15, pu=.85))])
+    app, same, other = row["quotes"]
+    assert same["cal"]["pu"] == app["cal"]["pu"] and "calfb" not in same["cal"]
+    assert other["cal"]["calfb"] and (other["x"].get("gr") or "Lean") == "Lean"
+
+
 def test_an_alternate_past_the_corrected_projection_has_no_stale_side(on):
     alt = _q(3.5, rid="r3", variant="goblin", lr={"f": "f1", "ln": 4.5, "po": 0.40, "pu": 0.60, "pp": 0.0})
     x = _run("rec", _fc(0.25, 3.0, 4.5), [_q(4.5)], [alt])["alternates"][0]["x"]
@@ -92,14 +101,6 @@ def test_an_alternate_past_the_corrected_projection_has_no_stale_side(on):
 def test_the_raw_numbers_still_drive_the_holds(on):
     q = _run("rush_yds", _fc(0.999, 150.0, 20.5), [_q(20.5)])["quotes"][0]
     assert q["x"].get("b") and not q["x"].get("ln")
-
-
-def test_the_hub_reads_the_corrected_projection_without_touching_the_cache():
-    fc = {"f1": {"po": .25, "pu": .75, "pp": 0, "mu": 3.0, "iv": [1.0, 6.0], "m": "sm-1"}}
-    keep = copy.deepcopy(fc)
-    ca = nflpa.adjust("rec", .25, .75, 0.0, 3.0, 4.5, True, [])
-    sc = ws.scout_at({"f": "f1", "ca": ca}, fc)
-    assert sc["mu"] == ca["mu"] and sc["po"] == ca["po"] and sc["iv"] == pytest.approx([1.855, 6.855], abs=.006) and fc == keep
 
 
 @pytest.mark.parametrize("flag", ["0", "1"])

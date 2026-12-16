@@ -662,11 +662,19 @@
   // prints its Grader chance (the forecast keeps it). The market block is the books' own number and is not affected.
   function chanceWithheld(q) { return window.SportsRows.chanceWithheld(q); }
   var WITHHELD_HTML = '<div class="sw-chances" data-withheld="cw-1204"><p class="sw-small">Grader shows no chance on this line.</p></div>';
+  // pa-1b (sports/model/nflpa.py): the quote's corrected NFL projection, its range moved with it; null without one
+  function corrected(ca, mean, iv) {
+    if (!ca || typeof ca.mu !== "number" || typeof mean !== "number") return null;
+    var d = ca.mu - mean;
+    return {mu: ca.mu, iv: Array.isArray(iv) ? iv.map(function (v) { return typeof v === "number" ? Math.round(100 * Math.max(0, v + d)) / 100 : v; }) : iv};
+  }
   function scoutBlock(m, q, f, B) {                     // Grader's own projection (sm-1) or mi-1, labelled
     if (q.v === "one_sided")                            // owner 2026-11-06 (cap-2): labelled by its side, never graded
       return '<div class="sw-num-block sw-scout" data-onesided><div class="sw-num-label">' + (q.o && q.o[0] ? "Over only" : "Under only") +
         '</div><p class="sw-small">Grader grades lines that offer both sides.</p></div>';
     var stat = (B.stats[m.st] || m.st).toLowerCase(), kind = f ? S.kindOf(f.m) : null;
+    var pa = f ? corrected(q.ca, f.mu, f.iv) : null;
+    if (pa) f = Object.assign({}, f, pa);
     if (f && kind !== "market") {
       return '<div class="sw-num-block sw-scout"><div class="sw-num-label">' + esc(S.kindLabel(f.m)) + "</div>" +
         '<div class="sw-proj">' + (f.mu !== null && f.mu !== undefined ? 'Projected: <b data-fc="' + esc(f.id) + '" data-fcside="mean">' + S.num(f.mu, 1) + "</b> " + esc(stat) +
@@ -675,7 +683,8 @@
         techDetails([esc(f.m) + " · " + esc(settledText(settledOf(B, f.m))), runLine(B) ? esc(runLine(B)) : ""], fcSource(q.f, f, q)) + "</div>";
     }
     if (q.lr) {
-      var src0 = boardForecast(q, B.fc[q.lr.f]);
+      var src0 = boardForecast(q, B.fc[q.lr.f]), pa0 = src0 ? corrected(q.ca, src0.mu, src0.iv) : null;
+      if (pa0) src0 = Object.assign({}, src0, pa0);
       return '<div class="sw-num-block sw-scout"><div class="sw-num-label">Grader model</div>' +
         (src0 && src0.mu !== null && src0.mu !== undefined ? '<div class="sw-proj">Projected: <b>' + S.num(src0.mu, 1) + "</b> " + esc(stat) + (src0.iv ? ' <span class="sw-faint">· 80% range ' + src0.iv[0] + "–" + src0.iv[1] + "</span>" : "") + "</div>" : "") +
         (chanceWithheld(q) ? WITHHELD_HTML : q.ca ? threeChances(q.ca.po, q.ca.pu, q.ca.pp, q.l, null, q.x) : threeChances(q.lr.po, q.lr.pu, q.lr.pp, q.l, null, q.x)) + gradeLine(q) +
@@ -1155,6 +1164,8 @@
         if (!q) return h + '<p class="sw-muted">No pick’em line for this stat.</p></section>';
         if (!fc) {
           var lr = q.line_read, lsrc = lr ? P.forecasts[lr.f] : null;
+          var lpa = lsrc ? corrected(q.cal, lsrc.projection_mean, (lsrc.detail || {}).interval) : null;
+          if (lpa) lsrc = Object.assign({}, lsrc, {projection_mean: lpa.mu, detail: Object.assign({}, lsrc.detail, {interval: lpa.iv})});
           if (lr) {
             return h + '<p class="sw-small sw-muted">Read at this line from the Grader forecast at ' + S.line(lr.ln) + " (same distribution, same inputs)" + (lsrc ? " " + fcSource(lr.f, lsrc, {r: q.record_id}) : "") + "</p>" +
               (lsrc && lsrc.projection_mean !== null ? '<div class="sw-big"><div><span class="sw-k">Projected</span><span class="sw-v">' + S.num(lsrc.projection_mean, 1) + "</span></div>" + (lsrc.detail && lsrc.detail.interval ? '<div class="sw-small sw-muted">80% range ' + lsrc.detail.interval[0] + "–" + lsrc.detail.interval[1] + "</div>" : "") + "</div>" : "") +
@@ -1162,6 +1173,11 @@
           }
           return h + '<p class="sw-muted">Projection unavailable: ' + esc(q.no_fc || (mk.capability !== "supported" ? (mk.capability_reason || "market not supported by the Grader model") :
             q.gradable ? "no Grader forecast for this line in the last run" : ((q.not_gradable_because || []).map(L.gateReason).filter(Boolean).join("; ") || "Not settled by Grader"))) + "</p>" + slipButtons(q, null) + "</section>";
+        }
+        var pa = corrected(q.cal, fc.projection_mean, (fc.detail || {}).interval);
+        if (pa) {                                          // the uncorrected distribution and its median do not describe it
+          fc = Object.assign({}, fc, {projection_mean: pa.mu, detail: Object.assign({}, fc.detail, {interval: pa.iv, median: undefined})});
+          det = null;
         }
         var n = S.forecastNumbers(fc, q.cal && q.cal.f === fc.forecast_id ? q.cal : null), wh = chanceWithheld(q);
         var sides = {}; q.sides.forEach(function (s) { sides[s.side] = s; });

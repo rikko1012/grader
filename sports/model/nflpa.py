@@ -13,7 +13,7 @@ chosen after a first version (with an intercept) changed sides and lost them: a 
 confirmation. Protocol and scripts: cs2_scout_ops/logs/props_1202/conf1216 (PROTOCOL_PA1.md, pa.py, pb.py).
 
 The stored sm-1 forecast never changes. Every safety hold (board_view.quote_x: ratio, role, certain) still reads the RAW projection and chance.
-Switch: SPORTS_NFL_PA1=1 (default off: every output byte-identical).
+Switch: on (owner 2026-12-16); SPORTS_NFL_PA1=0 turns it off and every output is byte-identical to before.
 """
 import math
 import os
@@ -30,7 +30,7 @@ MAIN_VARIANTS = (None, "", "standard", "balanced", "main")
 
 def on(league, stat=None, model="sm-1"):
     return (league == "nfl" and model == "sm-1" and (stat is None or stat in W)
-            and os.environ.get("SPORTS_NFL_PA1", "").strip().lower() in ("1", "true", "yes", "on"))
+            and os.environ.get("SPORTS_NFL_PA1", "1").strip().lower() not in ("0", "false", "no", "off"))
 
 
 def _num(x):
@@ -70,6 +70,7 @@ def adjust(stat, po, pu, pp, mu, line, main, ref):
         return None
     pp = float(pp) if _num(pp) and 0 <= pp < 1 else 0.0
     v, a, why = max(V[stat], V_MIN), float(line), None
+    main = main or any(r[0] == a for r in ref)            # any app or book at a main line's number: the same tested prop
     if not main:
         why = "not-a-main-line"
         near = min(ref, key=lambda r: (abs(r[0] - a), r[0])) if ref else None

@@ -38,6 +38,7 @@ def _run(lg, tmp_path, monkeypatch, role_guard=False, ue=False, cwb=False, price
     monkeypatch.setenv("SPORTS_CW_ALL_HELD", "1" if cwb else "0")
     # po-1204 (R3, 2026-12-04) likewise: pinned by test_price_age_hold_changes_only_old_non_pickem_quotes below
     monkeypatch.setenv("SPORTS_PRICE_AGE_HOLD_1204", "1" if price_age else "0")
+    monkeypatch.setenv("SPORTS_NFL_PA1", "0")            # pa-1b (2026-12-16) came after these goldens: sports/tests/test_nflpa_1216.py
     pipe.production_containment(monkeypatch)
     monkeypatch.setattr(config, "DATA_DIR", tmp_path / lg)
     cal.reset_cache()
