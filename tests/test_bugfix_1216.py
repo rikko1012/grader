@@ -202,3 +202,29 @@ def test_a_half_written_portrait_save_never_blocks_the_next(tmp_path, monkeypatc
     left.write_bytes(b"half")
     assert restart._save({1: [1, "a"]}) is True
     assert json.loads(path.read_bytes())["rows"] == [[1, "a"]] and not left.exists()
+
+
+def _hint(monkeypatch, apps, listing, snap=True):
+    """GET sport-lines?sport=nfl over a board showing `apps`; -> (status, body, how often the period listings were read)"""
+    import datetime
+    from types import SimpleNamespace
+
+    import workspace_api as wa
+    import workspace_listings as wl
+    start = (datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(hours=3)).isoformat()
+    rec = {"event": {"start_utc": start, "lock_utc": start, "status": "scheduled"}, "state": {"kind": "fresh"}}
+    board = {"index": {(a, "1"): {"rec": json.dumps(rec)} for a in apps}, "feeds": {}} if snap else None
+    read, sent = [], []
+    monkeypatch.setattr(wa, "_adapter", lambda s: SimpleNamespace(snapshot=lambda srv, lg: board))
+    monkeypatch.setattr(wa, "_sport_q", lambda h, srv, q: "nfl")
+    monkeypatch.setattr(wl, "view", lambda srv, lg, s: read.append(lg) or listing and {"cards": {(a, "9"): (json.dumps(rec), None) for a in listing}})
+    wa.get_sport_lines(SimpleNamespace(send=lambda st, body: sent.append((st, body))), None, {}, None, None, None)
+    return (*sent[0], len(read))
+
+
+def test_the_availability_hint_reads_the_period_listings_only_when_an_app_is_missing(monkeypatch):
+    """live 2026-12-16: NBA / NFL took 4-11 s (the page gives up at 7 s) rebuilding listings that could not change the answer"""
+    assert _hint(monkeypatch, ["prizepicks", "underdog"], ["prizepicks"]) == (200, {"sport": "nfl", "books": ["prizepicks", "underdog"]}, 0)
+    assert _hint(monkeypatch, ["prizepicks"], ["underdog"]) == (200, {"sport": "nfl", "books": ["prizepicks", "underdog"]}, 1)
+    assert _hint(monkeypatch, [], ["underdog"], snap=False) == (200, {"sport": "nfl", "books": ["underdog"]}, 1)
+    assert _hint(monkeypatch, [], None, snap=False)[0] == 503

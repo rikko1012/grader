@@ -1960,18 +1960,11 @@ def get_sport_lines(h, srv, q, member, scratch, name):
     if sport is None:
         return h.send(404, {"error": "not found"})
     snap = snapshot(srv) if sport == "cs2" else (_adapter("lol").snapshot(srv) if sport == "lol" else _adapter(sport).snapshot(srv, sport))
-    listing=None
-    if sport in ("nba","nfl"):
-        import workspace_listings
-        listing=workspace_listings.view(srv,sport,snap)
-        if not snap and listing:
-            snap={"index":{}}
-    if snap is None:
-        return h.send(503, {"error": "board_unavailable"})
     books = set()
     now = time.time()
     from itertools import chain
-    for (book, _), item in chain(snap["index"].items(), snap.get("pending_cards", {}).items()):
+    board = snap or {"index": {}}
+    for (book, _), item in chain(board["index"].items(), board.get("pending_cards", {}).items()):
         if book in books:
             continue
         try:
@@ -1993,6 +1986,14 @@ def get_sport_lines(h, srv, q, member, scratch, name):
             continue
         if {"prizepicks", "underdog"} <= books:
             break
+    # bugfix-1216: the period listings are rebuilt with every new board and the asker waited for it (NBA / NFL 4-11 s live, the page gives
+    # up at 7 s). They can only add an app, so they are read only when the board itself does not already show both.
+    listing = None
+    if sport in ("nba", "nfl") and not {"prizepicks", "underdog"} <= books:
+        import workspace_listings
+        listing = workspace_listings.view(srv, sport, snap)
+    if snap is None and not listing:
+        return h.send(503, {"error": "board_unavailable"})
     if listing:
         for (book,_), (blob,_) in listing["cards"].items():
             if book not in books and workspace_listings._ts(json.loads(blob)["event"]["lock_utc"])>now:
