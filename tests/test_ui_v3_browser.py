@@ -63,7 +63,7 @@ def test_v3_shell_on_every_page_group(browser, env, monkeypatch, group, size, th
         want = "dark" if group in LANDINGS else theme         # the v3 landing (landing_v3.py) is pinned dark
         assert p.evaluate("document.documentElement.dataset.theme") == want
         bg = p.evaluate("getComputedStyle(document.documentElement).getPropertyValue('--sc-bg').trim()")
-        assert bg.upper() == ("#F6F7F9" if want == "light" else "#080B13")
+        assert bg.upper() == ("#F6F7F9" if want == "light" else "#080B13" if group in LANDINGS else "#0C0E11")
         if group == "landing-rollback":                        # the Prop Grader landing (owner brief Nov 23): Geist, its own tokens
             assert p.evaluate("getComputedStyle(document.body).fontFamily").startswith('Geist')
         elif group == "landing":
@@ -73,7 +73,8 @@ def test_v3_shell_on_every_page_group(browser, env, monkeypatch, group, size, th
             assert p.evaluate("getComputedStyle(document.documentElement).getPropertyValue('--sc-font')").strip().startswith("Outfit")
             assert p.evaluate("document.documentElement.dataset.v3Page") == "landing" and p.locator(".nav-cta").count() >= 1
         else:
-            assert p.evaluate("getComputedStyle(document.documentElement).getPropertyValue('--sc-font')").strip().startswith("Outfit")
+            family = p.evaluate("getComputedStyle(document.documentElement).getPropertyValue('--sc-font')").strip()
+            assert family.startswith('"Inter"'), family
         if member:
             p.wait_for_selector(".sc-appbar.sc-v3-bar", state="visible")
             assert p.locator(".sc-v3-bar").count() == 1 and p.locator(".sc-v3-tabs").count() == 1

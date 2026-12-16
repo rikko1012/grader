@@ -1,0 +1,152 @@
+/* Matchup header for all sports. The Head-to-head panel itself retains duos.css.
+   Use the original image and game metadata. The clock, event and ranks can wrap. */
+html[data-ui-v3][data-v3-page] #u-hub #hub-detail.v3p-l3 {
+  --c-faint:var(--c-muted);--c-head:var(--pg-title);--c-body:var(--sc-font)
+}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3>.h-card-head.v3p-head {
+  --v3f-ring:var(--pg-left);gap:7px 14px;padding:14px 0 10px
+}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3>.h-card-head.v3p-head>:is(.u-face,.v3p-avatar) {
+  border-radius:50%;overflow:visible;--v3f-ring:var(--pg-left);background:color-mix(in srgb,var(--pg-left) 12%,var(--c-raise));
+  box-shadow:0 0 0 2px var(--c-bg),0 0 0 3.5px var(--pg-left);color:var(--pg-left);font-weight:800
+}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3>.h-card-head.v3p-head h3 {
+  font-weight:800;letter-spacing:-.032em;overflow-wrap:anywhere
+}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3>.h-card-head.v3p-head .v3p-who {
+  color:var(--pg-left);font-weight:600;overflow-wrap:anywhere
+}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3>.v3p-lead[data-v3p-block] {gap:8px;margin-bottom:12px}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .sc-matchup.v3p-match {
+  display:grid;grid-template-columns:minmax(0,1fr) minmax(min(92px,32%),.85fr) minmax(0,1fr);
+  padding:10px 12px;gap:6px;background:var(--pg-stripe);border-radius:14px;overflow:hidden;isolation:isolate
+}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .sc-matchup.v3p-match .sc-matchup__team {
+  display:flex;flex-direction:column;justify-content:center;gap:3px;align-items:center;
+  min-width:0;white-space:normal;text-align:center;overflow-wrap:anywhere;font-size:12px
+}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .sc-matchup.v3p-match .sc-matchup__team--a {--club:var(--pg-left)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .sc-matchup.v3p-match .sc-matchup__team--b {--club:var(--pg-right)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .sc-matchup.v3p-match .sc-matchup__team--b::before,
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .sc-matchup.v3p-match .sc-matchup__clock small::before {display:none}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .sc-matchup.v3p-match .sc-matchup__team b {
+  color:var(--club);font:800 16px/1.16 var(--pg-title);letter-spacing:-.018em;overflow:visible;
+  text-overflow:clip;white-space:normal;overflow-wrap:anywhere;max-width:100%
+}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .sc-matchup.v3p-match .sc-matchup__team>img {
+  width:28px;height:28px;flex:none;margin:1px 0 3px;border-radius:50%;
+  box-shadow:0 0 0 2px var(--pg-stage),0 0 0 3px var(--club)
+}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .sc-matchup.v3p-match .sc-matchup__clock {
+  order:0;display:block;text-align:center;max-width:100%;line-height:1.35;
+  font-size:12px;font-weight:500;white-space:normal;overflow-wrap:anywhere;justify-self:center
+}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .sc-matchup.v3p-match .sc-live-dot {display:inline-block;margin-right:3px}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .sc-matchup.v3p-match .sc-matchup__clock b {
+  display:block;font:800 15px/1.35 var(--c-head);white-space:normal;letter-spacing:-.012em
+}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .sc-matchup.v3p-match .sc-matchup__clock small {
+  display:block;font-size:12px;white-space:normal
+}
+@container v3card (min-width:600px) {
+  html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .sc-matchup.v3p-match {
+    grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);gap:14px;padding:13px 22px
+  }
+  html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .sc-matchup.v3p-match .sc-matchup__team {
+    flex-direction:row;justify-content:flex-start;text-align:left;gap:12px;flex-wrap:wrap
+  }
+  html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .sc-matchup.v3p-match .sc-matchup__team--b {flex-direction:row-reverse;text-align:right}
+  html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .sc-matchup.v3p-match .sc-matchup__team b {font-size:20px}
+  html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .sc-matchup.v3p-match .sc-matchup__team>img {width:38px;height:38px;margin:0}
+  html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .sc-matchup.v3p-match .sc-matchup__clock {max-width:min(215px,34cqi)}
+  html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .sc-matchup.v3p-match .sc-matchup__clock b {font-size:18px}
+}
+@container v3card (min-width:900px) {
+  html[data-ui-v3] #u-hub #hub-detail.v3p-l3>.h-card-head.v3p-head {padding-top:20px;padding-bottom:14px}
+  html[data-ui-v3] #u-hub #hub-detail.v3p-l3>.v3p-lead[data-v3p-block] {margin-bottom:20px}
+}
+/* Forecast, listed line and form. Do not recolour settled outcomes or the grade bands. */
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3>#hub-decision.v3p-line {
+  background:var(--pg-wash),var(--c-raise);box-shadow:inset 0 0 0 1px var(--c-line)
+}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3>#hub-decision .h-dec-chance.v3p-cgs>b,
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3>#hub-decision .v3p-cmp3 summary b:first-of-type {color:var(--pg-left)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3>#hub-decision .v3p-cmp3 summary b+b,
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3>#hub-decision .v3p-scale3 .is-line {color:var(--pg-right)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3>#hub-decision :is(.v3p-sel3 h4,.h-dec-chance>b) {
+  letter-spacing:-.035em;font-weight:800
+}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3>#hub-decision .h-segment.h-side-toggle {
+  background:var(--pg-well);border:0;padding:3px;gap:3px;border-radius:13px
+}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3>#hub-decision .h-segment.h-side-toggle button {border:0;border-radius:10px}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3>#hub-decision .h-segment.h-side-toggle button[aria-pressed="true"] {
+  background:var(--pg-pressed);box-shadow:inset 0 0 0 1px var(--pg-edge);color:var(--c-text)
+}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-top2 .v3p-c2__seg {border-radius:12px;gap:2px;padding:3px;border:0;background:var(--pg-well)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-top2 .v3p-c2__seg button {border:0;border-radius:9px;font-size:13px;min-width:40px;padding:0 8px}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-top2 .v3p-c2__seg button[aria-pressed="true"] {
+  background:var(--pg-pressed);box-shadow:inset 0 0 0 1px var(--pg-edge);font-weight:700
+}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-top2 .v3p-c2__bar i {border-radius:6px 6px 1px 1px}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-top2 .v3p-c2__sum b {font-family:var(--pg-title);font-weight:800}
+
+/* Paired form windows share a scale. These are recorded results, never forecasts. */
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-top2 .mp-form {
+  margin-top:18px;background:var(--c-raise);border-radius:var(--pg-r);padding:18px;
+  container:form-window / inline-size;min-width:0;font:400 14px/1.42 var(--c-body);
+  color:var(--c-text);font-variant-numeric:tabular-nums
+}
+#u-hub #hub-detail .mp-form header,#u-hub #hub-detail .mp-form .mp-windows {
+  display:flex;justify-content:space-between;align-items:baseline;gap:4px 12px;flex-wrap:wrap
+}
+#u-hub #hub-detail .mp-form header h4 {
+  margin:0;padding:0;color:var(--c-text);font:800 18px/1.2 var(--pg-title);letter-spacing:-.03em
+}
+#u-hub #hub-detail .mp-form :is(header small,.mp-windows span,p) {
+  margin:0;font:500 12px/1.45 var(--c-body);color:var(--c-muted);overflow-wrap:anywhere
+}
+#u-hub #hub-detail .mp-form .mp-windows {margin:16px 0 3px;font-size:14px}
+#u-hub #hub-detail .mp-form .mp-windows strong:first-child {color:var(--pg-left)}
+#u-hub #hub-detail .mp-form .mp-windows strong:last-child {color:var(--pg-right)}
+#u-hub #hub-detail .mp-form .mp-compare {
+  display:grid;grid-template-columns:minmax(0,1fr) minmax(76px,26%) minmax(0,1fr);
+  align-items:center;gap:10px;text-align:center;padding:8px 0
+}
+#u-hub #hub-detail .mp-form .mp-compare>span {font-size:13px;color:var(--c-muted);overflow-wrap:anywhere}
+#u-hub #hub-detail .mp-form .mp-side {display:flex;align-items:center;gap:9px;min-width:0;color:var(--ink)}
+#u-hub #hub-detail .mp-form .mp-a {--ink:var(--pg-left);text-align:left}
+#u-hub #hub-detail .mp-form .mp-b {--ink:var(--pg-right);flex-direction:row-reverse;text-align:right}
+#u-hub #hub-detail .mp-form .mp-side b {font:800 16px/1.3 var(--pg-title);min-width:4ch;overflow-wrap:anywhere}
+#u-hub #hub-detail .mp-form .mp-side i {display:block;border-radius:20px;height:5px}
+#u-hub #hub-detail .mp-form .mp-side>i {background:var(--c-line);flex:1;min-width:0}
+#u-hub #hub-detail .mp-form .mp-side i i {background:var(--ink)}
+#u-hub #hub-detail .mp-form .mp-a i i {margin-left:auto}
+#u-hub #hub-detail .mp-form p {padding-top:12px;margin-top:8px;border-top:1px solid var(--c-line)}
+@container form-window (max-width:440px) {
+  #u-hub #hub-detail .mp-form .mp-compare {gap:7px}
+  #u-hub #hub-detail .mp-form .mp-side {display:block}
+  #u-hub #hub-detail .mp-form .mp-side>i {margin-top:4px;height:4px}
+  #u-hub #hub-detail .mp-form .mp-side i i {height:4px}
+  #u-hub #hub-detail .mp-form .mp-windows {gap:4px;font-size:13px}
+}
+/* A ready team logo gets a matching monogram on the other side if just one
+   club provided artwork. Do not reserve empty space on a matchup with no logos. */
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .sc-matchup.v3p-match .sc-matchup__team .mp-club {display:none}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .sc-matchup.v3p-match:has(.v3f-team.is-in) .sc-matchup__team:not(:has(.v3f-team)) .mp-club {
+  display:grid;place-items:center;flex:none;margin:1px 0 3px;width:28px;height:28px;border-radius:50%;font:800 13px/1 var(--pg-title);
+  background:color-mix(in srgb,var(--club) 13%,var(--pg-stage));color:var(--club);
+  box-shadow:0 0 0 2px var(--pg-stage),0 0 0 3px var(--club)
+}
+@container v3card (min-width:600px) {
+  html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .sc-matchup.v3p-match:has(.v3f-team.is-in) .sc-matchup__team:not(:has(.v3f-team)) .mp-club {
+    width:38px;height:38px;margin:0;font-size:16px
+  }
+}
+
+/* Continue the dock background across the gutters of full-bleed panels. */
+@media(max-width:1023px) {
+  html[data-ui-v3][data-v3-page] #u-hub #hub-detail.v3p-l3>.v3p-dock {
+    box-shadow:0 -1px 0 var(--c-line), -24px 0 var(--c-raise), 24px 0 var(--c-raise)
+  }
+}

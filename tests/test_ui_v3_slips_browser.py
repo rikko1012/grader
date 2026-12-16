@@ -155,7 +155,7 @@ def test_v3_desktop_slip_column_reads_like_the_board_row(browser, env, monkeypat
         assert p.locator('.h-slip > header h2').inner_text().startswith('Slip')
         assert p.locator('.h-slip > footer').inner_text().startswith('One entry per platform')
         bg = p.evaluate("getComputedStyle(document.querySelector('#u-hub .h-slip')).backgroundColor")
-        assert bg == ('rgb(246, 247, 249)' if theme == 'light' else 'rgb(8, 11, 19)')
+        assert bg == ('rgb(246, 247, 249)' if theme == 'light' else 'rgb(12, 14, 17)')
         no_h_scroll(p)
         shot(p, f"slips-column-1440-{theme}")
         assert not p.errors, p.errors

@@ -196,7 +196,20 @@ def espn_box(body, sport, observed_at):
                 next((x for x in teams if x != p['team']),None),parsed['start'],observed_at,explicit.get(p['id'],{}),
                 **({'opponent_id':opponent_ids[p['team']]} if p['team'] in opponent_ids else {}),
                 completed=True,**details.get(p['id'],{})))
-    return out
+    return cbb_confirmed_box(out) if sport == 'cbb' else out
+
+
+def cbb_confirmed_box(rows):
+    """ESPN can mark an entire roster DNP before the player table arrives.
+
+    Treat that response as an unverified final, even if the opponent has
+    stats. A personal DNP needs an actual appearance on the same team.
+    """
+    played = {r.get('team') for r in rows if r.get('stats')}
+    if any(r.get('team') not in played and (r.get('context') or {}).get('did_not_play') is True
+           for r in rows):
+        return []
+    return rows
 
 
 VLR_ZONE = 'America/New_York'

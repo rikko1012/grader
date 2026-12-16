@@ -331,12 +331,23 @@
   /* The Edge strip: one row of the edge tools on top of whichever one is on screen (EV, Arbitrage, Sportsbooks, Moneylines, or the
      board in Line moves / Lines differ), phone and desktop. Inside the hub (not inert); each button presses the hub's own control. */
   var strip = null, stripItems = [];
+  function revealEdge() {
+    if (!strip || strip.hidden) return;
+    var list = strip.lastElementChild, cur = strip.querySelector('[aria-current]');
+    if (!cur || !list || list.scrollWidth <= list.clientWidth) return;
+    var item = cur.getBoundingClientRect(), row = list.getBoundingClientRect();
+    if (item.left < row.left || item.right > row.right)
+      list.scrollLeft += item.left - row.left - 8;
+  }
   function paintStrip() {
     var center = document.getElementById('hub-center');
     if (!center) return;
     if (!strip) {
       strip = document.createElement('div');
       strip.className = 'sc-v3-edge';
+      window.addEventListener('resize', function () {
+        if (!strip.hidden) window.requestAnimationFrame(revealEdge);
+      }, {passive: true});
       strip.setAttribute('role', 'navigation');
       strip.setAttribute('aria-label', 'Edge tools');
       strip.hidden = true;
@@ -352,6 +363,9 @@
     if (strip.parentNode !== center || (after ? strip.previousElementSibling !== after : strip !== center.firstElementChild))
       center.insertBefore(strip, after ? after.nextSibling : center.firstChild);
     var now = edgeNow(), items = now ? edgeItems() : [];
+    /* Measure the active pill only once the strip is visible on a direct link. */
+    var show = !!now && items.length > 1;
+    if (strip.hidden === show) strip.hidden = !show;
     var sig = now + '|' + items.map(function (it) { return it.key + (it.ext ? '^' : ''); }).join(',');
     if (strip.getAttribute('data-sig') !== sig) {
       stripItems = items;
@@ -360,11 +374,8 @@
         return '<button type="button" class="sc-pill" data-v3-edge="' + it.key + '"' + (it.key === now ? ' aria-current="page"' : '') + '>' + ICON[it.icon] + '<span>' + esc(it.text) + '</span>' +
           (it.ext ? ICON.ext : '') + '</button>';
       }).join('') + '</div>';
-      var list = strip.lastChild, cur = strip.querySelector('[aria-current]');   /* the current tool in view on a narrow strip */
-      if (cur && list.scrollWidth > list.clientWidth) list.scrollLeft = Math.max(0, cur.offsetLeft - list.offsetLeft - 8);
+      revealEdge();
     }
-    var show = !!now && items.length > 1;
-    if (strip.hidden === show) strip.hidden = !show;
     if (root.classList.contains('sc-v3-edge-on') !== show) root.classList.toggle('sc-v3-edge-on', show);
   }
   function lastEdge(items) {

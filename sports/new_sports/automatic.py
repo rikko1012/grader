@@ -65,10 +65,10 @@ def tick(root, *, now=None, collector=collect, archive_collector=None, entity_co
         con.execute('BEGIN IMMEDIATE')
         seed(con,today,now)
         split_run=include_splits and catch_up and not recent_only and sport in ('cfb','nhl')
-        allow_gaps=catch_up and not recent_only and sport=='nhl' and kind is None
+        allow_gaps=catch_up and not recent_only and sport in ('nhl','cbb') and kind is None
         if allow_gaps:
-            from .collect import hockey_gaps
-            targets=hockey_gaps(root,now)
+            from .collect import cbb_gaps, hockey_gaps
+            targets=cbb_gaps(root,now) if sport=="cbb" else hockey_gaps(root,now)
             if targets:
                 con.execute("INSERT OR IGNORE INTO jobs(sport,kind,day,due) VALUES(?,?,?,?)",
                             (sport,'late_boxes',str(today),now))

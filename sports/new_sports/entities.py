@@ -92,12 +92,19 @@ def roster(body,sport,team_id,observed):
         raw=[]
         for group in body.get('athletes',[]):
             raw.extend(group['items']) if 'items' in group else raw.append(group)
+        if sport=='cbb':
+            from .cbb_roster import official_numbers
+            numbers=official_numbers(raw)
         for p in raw:
             if not p.get('id') or not p.get('displayName'):continue
             players.append({'id':f'{sport}:espn:{p["id"]}','sport':sport,'team_id':str(team_id),
                 'name':p['displayName'],'aliases':[p['fullName']] if p.get('fullName') else [],
                 'role':(p.get('position') or {}).get('abbreviation'),'observed_at':observed,
                 'context':{'experience':p.get('experience'),'status':p.get('status'),'injuries':p.get('injuries')}})
+            if sport=='cbb':
+                jersey=numbers.get((str(p['id']),p['displayName']))
+                if jersey is not None:
+                    players[-1]['context']['cbb_number']=jersey
     elif sport=='nhl':
         for kind in ('forwards','defensemen','goalies'):
             for p in body.get(kind,[]):

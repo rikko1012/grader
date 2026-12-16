@@ -37,8 +37,8 @@
   const FACE_LG = { nba: 1, nfl: 1 };
   function espnIdOf(sport, id, key) {
     if (!FACE_LG[sport]) return null;
-    const m = /:espn:(\d+)$/.exec(String(id || "")) || /^(?:nba|nfl)playerespn(\d+)$/.exec(String(key || ""));
-    return m ? m[1] : null;
+    const m = id ? /^(nba|nfl):player:espn:(\d+)$/.exec(String(id)) : /^(nba|nfl)playerespn(\d+)$/.exec(String(key || ""));
+    return m && m[1] === sport ? m[2] : null;
   }
   const headshotUrl = (sport, id, key) => { const n = espnIdOf(sport, id, key); return n ? `https://a.espncdn.com/i/headshots/${sport}/players/full/${n}.png` : null; };
   const logoUrl = (sport, abbr) => (FACE_LG[sport] && /^[A-Za-z]{2,4}$/.test(String(abbr || "")) ? `https://a.espncdn.com/i/teamlogos/${sport}/500/${String(abbr).toLowerCase()}.png` : null);

@@ -161,7 +161,9 @@ def test_v3_board_rows_cs2_monogram_nba_exact_picture(browser, env, monkeypatch,
         for pid, src in rows:                                               # each row: its own exact ESPN id's picture
             assert src is None or src.startswith(f"/img/p/nba/{pid.rsplit(':', 1)[1]}.webp?v="), (pid, src)
         boxes = p.evaluate("[...document.querySelectorAll('#hub-rows .u-face.v3f-on')].map(f => f.getBoundingClientRect()).filter(r => r.width).map(r => [r.width, r.height])")
-        assert boxes or size is PHONE, "no visible NBA face"                  # the hub hides sports row faces at phone width
+        assert boxes, "ready NBA portraits must remain visible on phones and desktop"
+        # A visible img attached inside a hidden wrapper still has a 0x0 rectangle.
+        assert p.locator("#hub-rows .u-face.v3f-on .v3f-img.is-in").first.is_visible()
         assert all(abs(w - h) < 0.5 and w >= 24 for w, h in boxes), boxes   # round, square, a real size
         same_origin_only(p)
         no_h_scroll(p)

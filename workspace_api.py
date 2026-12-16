@@ -2147,6 +2147,33 @@ def get_player_maps(h, srv, q, member, scratch, name):
     return h.send(st, body)
 
 
+def get_player_compare(h, srv, q, member, scratch, name):
+    """CS2 card. Members can select a current board offer, never arbitrary match or player IDs."""
+    book, rid = q.get("book"), q.get("id")
+    if (q.get("sport") != "cs2" or _sport_q(h, srv, q) != "cs2" or book not in BOOKS
+            or not isinstance(rid, str) or not _ID_RE.fullmatch(rid)):
+        return h.send(404, {"error": "not found"})
+    snap = snapshot(srv)
+    index = snap["index"] if snap else {}
+    x = index.get((book, rid))
+    if not x:
+        return h.send(404, {"error": "not found"})
+    import cs2_matchups
+    event = event_id(x)[0]
+    fx = cs2_matchups.fixture(event, (
+        (r.get("player_id"), _nick(r), r.get("team_name") or r.get("team"),
+         r.get("opp_name") or r.get("opponent"), _role(r))
+        for r in index.values() if event_id(r)[0] == event))
+    if not fx or not any(str(p["id"]) == str(x.get("player_id")) for p in fx["listed"]):
+        return h.send(200, {"event": event, "players": [], "reason": "lineup_pending"})
+    key, compute = cs2_matchups.job(fx, role_label=srv.card_role_label)
+    try:
+        st, body = srv.shared(key, compute, ttl=300, wait=8)
+    except Exception:
+        return h.send(503, {"error": "hltv_unavailable"}, headers={"Retry-After": "5"})
+    return h.send(st, body)
+
+
 def get_player_series(h, srv, q, member, scratch, name):
     """tm-1 (owner 2026-11-30): the board row's player's completed HLTV BO3s of the last 12 months with the maps in order and the
     verified kills / headshots per map (two_map_history.py), for the v3 card's two-map history. One answer per player, not per map
@@ -3828,6 +3855,9 @@ def handle(h, srv, method, path, q, n=0, prefix=None):
         fn = GENIE["GET" if method == "GET" else "POST"]
     if fn is None and method == "GET" and name == "player-maps" and _v3_request(h):
         fn = get_player_maps                         # v3 only: off, "player-maps" is the unknown-route answer
+    if (fn is None and method == "GET" and name == "player-compare" and _v3_request(h)
+            and os.environ.get("SCOUT_CS2_COMPARE") != "0"):
+        fn = get_player_compare
     if fn is None and method == "GET" and name == "player-series" and _v3_request(h) and os.environ.get("SCOUT_TWO_MAP_HISTORY") == "1":
         fn = get_player_series                       # tm-1, v3 + flag only: off, "player-series" is the unknown-route answer
     if fn is None and method == "GET" and name == "potd" and os.environ.get("SCOUT_POTD", "").strip() == "1":

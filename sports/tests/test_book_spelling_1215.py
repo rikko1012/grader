@@ -53,6 +53,14 @@ GAMES = {
         ("150", "DUKE", "Blue Devils"),
         ("2097", "CAM", "Fighting Camels"),
     ),
+    "RUTG": (
+        401926136,
+        ("SPC", "RUTG"),
+        "Rutgers Scarlet Knights",
+        "Saint Peter's Peacocks",
+        ("164", "RUTG", "Scarlet Knights"),
+        ("2612", "SPU", "Peacocks"),
+    ),
 }
 CASES = [
     ("TB", 204520, 348301, "Jeff Viel", "F", 8479705, "Jeffrey Viel", "L"),
@@ -91,6 +99,16 @@ CASES = [
         "Patrick Ngongba II",
         "C",
     ),
+    (
+        "RUTG",
+        224868,
+        "ea7e46b9-29bb-4b3d-abfa-6f7dc218335b",
+        "Darren Buchanan",
+        "G",
+        5105402,
+        "Darren Buchanan Jr.",
+        "G",
+    ),
 ]
 
 
@@ -98,8 +116,10 @@ CASES = [
 def records(request):
     club, game, pid, name, role, oid, official, position = request.param
     gid, pair, title, other, team, rival = GAMES[club]
-    sport, source = ("cbb", "espn") if club == "DUKE" else ("nhl", "nhl")
+    sport, source = ("cbb", "espn") if club in ("DUKE", "RUTG") else ("nhl", "nhl")
     start = LATER if club == "SEA" else START
+    if club == "RUTG":
+        start = "2026-12-16T23:30:00+00:00"
     platform = "prizepicks" if isinstance(pid, int) else "underdog"
     offer = {
         "sport": sport,

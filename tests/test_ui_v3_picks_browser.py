@@ -138,7 +138,7 @@ def test_my_picks_v3_keeps_every_field(browser, env, monkeypatch, size, theme):
         assert p.locator(f"{sec} .u-pick-body .u-time li").count() >= 1
         # the light / dark ground is the v3 one, and the page clears the phone bottom bar
         bg = p.evaluate("getComputedStyle(document.getElementById('hub-center')).backgroundColor")
-        assert bg == ("rgb(246, 247, 249)" if theme == "light" else "rgb(8, 11, 19)")
+        assert bg == ("rgb(246, 247, 249)" if theme == "light" else "rgb(12, 14, 17)")
         readable(p, "#hub-picks-section")
         no_h_scroll(p)
         shot(p, f"picks-{size['width']}-{theme}")
@@ -192,7 +192,7 @@ def test_member_record_v3_keeps_every_field(browser, env, monkeypatch, size, the
         # the pill sport switch presses the select
         assert p.locator("#hub-record-section .v3c-pills[data-for=hub-record-sport] button").count() >= 2
         bg = p.evaluate("getComputedStyle(document.getElementById('hub-center')).backgroundColor")
-        assert bg == ("rgb(246, 247, 249)" if theme == "light" else "rgb(8, 11, 19)")
+        assert bg == ("rgb(246, 247, 249)" if theme == "light" else "rgb(12, 14, 17)")
         readable(p, "#hub-record-section")
         no_h_scroll(p)
         shot(p, f"record-hub-{size['width']}-{theme}")
@@ -263,9 +263,9 @@ def test_public_record_v3_keeps_every_field(browser, env, monkeypatch, size, the
         for k in ("Wins–losses", "Won of decided picks", "Average stated chance", "How this record is counted", "Stated vs actual, by tier", "Snapshot"):
             assert k in txt, k
         assert p.locator("main > footer").inner_text().startswith("Forecasts were saved before their games")
-        assert p.evaluate("getComputedStyle(document.body).fontFamily").startswith("Outfit")
+        assert p.evaluate("getComputedStyle(document.body).fontFamily").startswith("Inter")
         bg = p.evaluate("getComputedStyle(document.body).backgroundColor")
-        assert bg == ("rgb(246, 247, 249)" if theme == "light" else "rgb(8, 11, 19)")
+        assert bg == ("rgb(246, 247, 249)" if theme == "light" else "rgb(12, 14, 17)")
         # sport switch still works (record.js's own buttons)
         p.locator("nav[aria-label='Record sport'] button", has_text="LoL").click()
         p.wait_for_function("document.querySelector('#record h2') && document.querySelector('#record h2').textContent==='LoL'")
@@ -300,7 +300,7 @@ def v3_member(browser, env, monkeypatch, size, theme, path, ready, route=None):
 
 def ground(p, theme):
     bg = p.evaluate("getComputedStyle(document.getElementById('hub-center')).backgroundColor")
-    assert bg == ("rgb(246, 247, 249)" if theme == "light" else "rgb(8, 11, 19)")
+    assert bg == ("rgb(246, 247, 249)" if theme == "light" else "rgb(12, 14, 17)")
 
 
 @pytest.mark.parametrize("theme", THEMES)
@@ -321,14 +321,14 @@ def test_ev_v3_keeps_every_control_and_column(browser, env, ev_on, monkeypatch, 
         assert rows.count() >= 1 and "Austin Reaves" in rows.first.inner_text()
         labels = rows.first.evaluate("r => [...r.querySelectorAll('.ev-cell')].map(c => c.dataset.label || '')")
         assert "Play" in labels and len(labels) >= 5
-        assert p.evaluate("getComputedStyle(document.querySelector('#hub-ev-body .ev-list')).backgroundColor") == ("rgb(255, 255, 255)" if theme == "light" else "rgb(15, 21, 36)")
+        assert p.evaluate("getComputedStyle(document.querySelector('#hub-ev-body .ev-list')).backgroundColor") == ("rgb(255, 255, 255)" if theme == "light" else "rgb(21, 24, 29)")
         pos = p.locator("#hub-ev-body .ev-ev.is-pos b")
         if pos.count():
             good = p.evaluate("getComputedStyle(document.documentElement).getPropertyValue('--sc-good').trim()")
             assert pos.first.evaluate("e => getComputedStyle(e).color") == {"#5BD69A": "rgb(91, 214, 154)", "#0F7A4A": "rgb(15, 122, 74)"}[good.upper()]
         gen = p.locator('#hub-ev-body [data-ev="generate"]')
         if gen.count():
-            assert gen.evaluate("e => getComputedStyle(e).backgroundColor") == ("rgb(14, 19, 32)" if theme == "light" else "rgb(232, 236, 243)")
+            assert gen.evaluate("e => getComputedStyle(e).backgroundColor") == ("rgb(8, 103, 194)" if theme == "light" else "rgb(74, 168, 255)")
         rows.first.locator('[data-ev="books"]').click()
         p.wait_for_selector("#hub-ev-body .ev-src table")
         src = p.locator("#hub-ev-body .ev-src").first.inner_text()
@@ -441,7 +441,7 @@ def test_line_discrepancy_chip_keeps_its_words_and_tip(browser, env, monkeypatch
         p.evaluate("""() => { const td = document.querySelector('#hub-rows tr[data-record] td:nth-child(2)') || document.querySelector('#hub-rows tr[data-record] td');
           td.insertAdjacentHTML('beforeend', '<span class="h-gap" title="Line discrepancy: PrizePicks lists 34.5 for the same player, stat and maps, 1 higher than this line." tabindex="0">≠ PrizePicks 34.5</span>'); }""")
         g = p.locator("#hub-rows .h-gap").first
-        assert g.evaluate("e => getComputedStyle(e).fontFamily").startswith("Outfit")
+        assert g.evaluate("e => getComputedStyle(e).fontFamily").startswith("Inter")
         assert g.evaluate("e => getComputedStyle(e).color") != "rgb(255, 155, 138)"            # neutral ink, never a value colour
         no_h_scroll(p)
         g.scroll_into_view_if_needed()
@@ -528,7 +528,7 @@ def test_public_record_v3_chart_calendar_slips_and_error(browser, env, monkeypat
         assert p.locator("#record .calendar details[data-v3=poor]").count() == 1 and p.locator("#record .calendar details[data-v3=good]").count() == 1
         assert "average stated chance, 58.3%" in p.locator("#record .v3-cal-key").inner_text()
         text_fill = p.evaluate("getComputedStyle(document.querySelector('.rel-chart text')).fill")
-        assert text_fill == ("rgb(93, 104, 128)" if theme == "light" else "rgb(122, 134, 158)")
+        assert text_fill == ("rgb(83, 94, 110)" if theme == "light" else "rgb(146, 158, 174)")
         readable(p, "main")
         no_h_scroll(p)
         shot(p, f"record-public-chart-{size['width']}-{theme}", full=True)
@@ -587,7 +587,7 @@ def test_tools_game_lines_follow_the_theme(browser, env, monkeypatch, size, them
     try:
         game = p.locator("#hub-game-prices .h-book-game").first
         s1 = p.evaluate("getComputedStyle(document.documentElement).getPropertyValue('--sc-s1').trim()")
-        want = {"#FFFFFF": "rgb(255, 255, 255)", "#0F1524": "rgb(15, 21, 36)"}[s1.upper()]
+        want = {"#FFFFFF": "rgb(255, 255, 255)", "#15181D": "rgb(21, 24, 29)"}[s1.upper()]
         assert game.evaluate("e => getComputedStyle(e).backgroundColor") == want
         p.locator("#hub-game-prices .h-book-game summary").first.click()                     # the price table, open, in both themes
         p.wait_for_selector("#hub-game-prices .h-book-game[open] table")

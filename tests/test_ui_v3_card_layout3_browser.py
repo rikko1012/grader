@@ -225,6 +225,7 @@ def test_layout3_views_and_game_tab(browser, env, monkeypatch, sport, size):
         names = dict(tabs3(p))
         assert list(names)[0] == "results" and "evidence" in names and {"lines", "stats", "ask"} <= set(names)
         assert ("maps" in names) == (sport == "cs2")
+        assert ("duo" in names) == (sport == "cs2")
         assert "game" in names, names
         if sport in GAME:
             assert names["game"] == GAME[sport]
@@ -238,7 +239,8 @@ def test_layout3_views_and_game_tab(browser, env, monkeypatch, sport, size):
                 if p.locator(sel).count():
                     want = k == t or (k == "game" and t == "results" and p.locator(sel + ".is-inline").count() > 0)
                     assert vis(p, sel) == want, (sport, t, k)
-            assert vis(p, "#hub-card-body") == (t not in ("results", "maps")), (sport, t)
+            assert vis(p, "#hub-card-body") == (t not in ("results", "maps", "duo")), (sport, t)
+            assert vis(p, "#hub-detail > .v3p-duo") == (t == "duo")
             no_h_scroll(p)
         # the game tab: this game's own measures
         tab3(p, "game")
@@ -313,6 +315,11 @@ def test_layout3_soccer_and_tennis_profile(browser, env, expansion, monkeypatch,
             assert p.locator("#hub-detail .v3p-c2__bar").count() > 0
             assert p.locator("#hub-detail [data-hub=detail-add]").count() == 0   # view-only stays view-only
             assert p.locator("#hub-decision .h-dec-chance.is-void").count() == 1 and not vis(p, "#hub-decision .h-dec-chance")   # no grid of dashes
+            if sport == "soccer":
+                # A full-match price can be paired with regulation-only history.
+                assert doc_of(p)["record"]["market"]["period"] == "full_game"
+                for sel in (".v3p-c2__ctx", ".mp-form header"):
+                    assert "Regulation time" in text(p, "#hub-detail " + sel)
             # the date labels under the bars never overlap
             assert p.evaluate("""(() => { const xs = [...document.querySelectorAll('#hub-detail .v3p-c2__bar small')].filter(e => getComputedStyle(e).visibility !== 'hidden')
               .map(e => { const r = document.createRange(); r.selectNodeContents(e); return r.getBoundingClientRect(); }).sort((a, b) => a.left - b.left);
@@ -349,6 +356,7 @@ def test_layout3_dota_heroes_and_lanes(browser, env, monkeypatch, size):
         ready3(p)
         names = dict(tabs3(p))
         assert names.get("game") == "Heroes & lanes", names
+        assert "series" in text(p, "#hub-detail .v3p-c2__cap")
         low = text(p).casefold()
         assert "grader estimate" not in low and "grader chance" not in low        # a Dota line never borrows the Grader caption
         tab3(p, "game")
@@ -613,9 +621,156 @@ def test_layout3_cs2_interactions(browser, env, monkeypatch, size):
         p.keyboard.press("Enter")
         p.wait_for_function("document.querySelector('#hub-detail').dataset.v3tab === 'evidence'")
         assert p.evaluate("document.activeElement.dataset.v3pTab") == "evidence"
+        # A repainted phone tab list used to focus Evidence beyond its right edge.
+        visible_tab = """() => {
+          const tab = document.querySelector('#hub-detail .v3p-tabs3 button[aria-selected="true"]');
+          if (!tab || tab.dataset.v3pTab !== "evidence") return false;
+          const r = tab.getBoundingClientRect(), strip = tab.parentElement.getBoundingClientRect();
+          return r.left >= strip.left - 1 && r.right <= strip.right + 1;
+        }"""
+        p.wait_for_function(visible_tab, timeout=2000)
+        if size["width"] < 500:
+            p.set_viewport_size({"width": size["height"], "height": size["width"]})
+            p.wait_for_function(visible_tab, timeout=2000)
+            p.set_viewport_size(size)
+            p.wait_for_function(visible_tab, timeout=2000)
         clean(p)
         # Back closes the card and the board is where it was
         close(p)
         assert vis(p, "#hub-rows tr[data-record]")
+    finally:
+        c.close()
+
+
+@pytest.mark.parametrize("width,theme", [(320, "light"), (390, "dark"), (1280, "dark")])
+def test_member_form_pairs_complete_windows_at_this_line_only(browser, env, monkeypatch, width, theme):
+    """Recent form uses complete windows of this same stat and period, independent of pick state."""
+    setup(env, monkeypatch, theme)
+    c, p = l3_page(browser, env, {"width": width, "height": 844}, theme)
+
+    def custom(route):
+        resp = route.fetch()
+        doc = resp.json()
+        hist = doc.get("history") or {}
+        if hist.get("series"):
+            record = doc["record"]
+            line = float(record["offer"]["line"])
+            # Newest five include a push, a real zero and two Overs. The prior five
+            # include a push and four Overs. The older ten must not enter that window.
+            vals = [line, 0, line + 2, line + 2, line - 2] + [line] + [line + 3] * 4 + [0] * 10
+            hist["series"] = [dict(hist["series"][0], value=v) for v in vals]
+        route.fulfill(response=resp, json=doc)
+
+    try:
+        p.route("**/api/upgrade/line?*", custom)
+        open3(p, "cs2", WANT["cs2"][0])
+        panel = p.locator("#hub-detail .mp-form")
+        assert panel.count() == 1
+        line = float(doc_of(p)["record"]["offer"]["line"])
+        assert panel.locator(".mp-windows strong").all_inner_texts() == ["Last 5", "Previous 5"]
+        stats = panel.locator(".mp-compare")
+        assert stats.nth(0).locator("b").all_inner_texts() == [f"{(line * 4 + 2) / 5:.1f}", f"{line + 2.4:.1f}"]
+        assert stats.nth(2).locator("b").all_inner_texts() == ["2/4", "4/4"]
+        assert stats.nth(3).locator("b").all_inner_texts() == ["1", "1"]
+        p.locator('#hub-decision .h-side-toggle button[aria-pressed="false"]').first.click()
+        p.wait_for_function("document.querySelector('.mp-form .mp-compare:nth-child(5)>span').innerText.startsWith('Under')")
+        assert stats.nth(2).locator("b").all_inner_texts() == ["2/4", "0/4"]
+        chance = text(p, "#hub-decision .h-dec-chance > b")
+        p.locator('[data-v3p-n="20"]').click()
+        p.wait_for_function("document.querySelector('.mp-form .mp-windows strong').textContent==='Last 10'")
+        assert stats.nth(2).locator("b").all_inner_texts() == ["2/8", "10/10"]
+        assert text(p, "#hub-decision .h-dec-chance > b") == chance
+        assert panel.evaluate("el => el.scrollWidth <= el.clientWidth + 1")
+        clean(p)
+    finally:
+        c.close()
+
+
+def _portrait_page(browser, env, sport, images, names):
+    """Real board + line handlers, in-memory same-origin image index and portraits."""
+    c = context(browser, env, DESK)
+    c.add_init_script(INIT % "dark")
+    p = c.new_page()
+    p.errors = []
+    p.on("pageerror", lambda e: p.errors.append(str(e)))
+    urls = {pid: f"/img/p/{sport}/{key}.webp" for pid, key in images.items()}
+    index = {"p": {pid: [url, "", ""] for pid, url in urls.items()}, "n": names, "tn": {}}
+    p.route(f"**/img/index/{sport}.json", lambda route: route.fulfill(json=index))
+    p.route(f"**/img/p/{sport}/*.webp", lambda route: route.fulfill(
+        content_type="image/svg+xml", body='<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"/>'))
+    return c, p, urls
+
+
+def test_card_rejected_and_late_replies_never_supply_history_or_face(browser, env, monkeypatch):
+    setup(env, monkeypatch, "dark")
+    pid, other = "nba:player:espn:301", "nba:player:espn:999"
+    c, p, urls = _portrait_page(browser, env, "nba", {pid: 301, other: 999}, {})
+    reject = True
+    reads = []
+
+    def answer(route):
+        response = route.fetch()
+        doc = response.json()
+        reads.append(route.request.url)
+        if reject:
+            # Same offer and line. The hub must reject this changed revision even
+            # though the fetch observer got a successful and chartable reply.
+            doc["record"]["offer"]["revision"] = "changed"
+            doc["record"]["player"]["id"] = other
+            doc["history"]["series"] = [{"value": 999}] * 10
+        route.fulfill(response=response, json=doc)
+
+    try:
+        p.route("**/api/upgrade/line?*", answer)
+        p.goto(env.url + "/#all-sports")
+        pick3(p, "nba", WANT["nba"][0])
+        retry = p.locator('#hub-detail [data-hub="detail-retry"]')
+        retry.wait_for(state="attached")
+        avatar = p.locator("#hub-detail .h-card-head .v3f-img.is-in")
+        avatar.wait_for(state="attached")
+        panel = p.locator("#hub-detail .mp-form")
+        assert (avatar.get_attribute("src"), panel.count()) == (urls[pid], 0)
+        assert retry.is_visible()
+        reject = False
+        retry.click()
+        panel.wait_for()
+        expected = panel.inner_text()
+        assert "999" not in expected
+        # A later read for the same key must not repaint a validated card.
+        reject = True
+        p.evaluate("""async url => {
+          await (await fetch(url)).json();
+          await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
+        }""", reads[-1])
+        assert panel.inner_text() == expected
+        assert avatar.get_attribute("src") == urls[pid]
+        assert not p.errors, p.errors
+    finally:
+        c.close()
+
+
+def test_board_uses_exact_portraits_for_same_nickname(browser, env, monkeypatch):
+    # Two real fixture events, same nickname and different player IDs.
+    owners = {}
+    for row in env.rows:
+        if row["nick"] in ("vargo", "orlo"):
+            owners[row["team"]] = str(row["player_id"])
+            row["player"] = row["nick"] = "vargo"
+    setup(env, monkeypatch, "dark")
+    first, second = owners["Halcyon"], owners["Vanta"]
+    # Simulate an index whose stale name entry predates the second player.
+    c, p, urls = _portrait_page(browser, env, "cs2", {first: 101, second: 102}, {"vargo": first})
+    try:
+        p.goto(env.url + "/#all-sports")
+        p.locator('#hub-sports [data-id="cs2"]').click()
+        search(p, "vargo")
+        # Assert from the rendered team, never from the ID being tested.
+        for team, pid in owners.items():
+            cells = p.locator("#hub-rows .h-c-player").filter(has_text=team)
+            cells.locator(".h-player b").filter(has_text="vargo").first.wait_for()
+            avatar = cells.locator(".v3f-img.is-in").first
+            avatar.wait_for(state="attached")
+            assert avatar.get_attribute("src") == urls[pid], team
+        assert not p.errors, p.errors
     finally:
         c.close()

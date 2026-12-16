@@ -26,6 +26,8 @@ def test_isolated_collect_and_resume_use_one_reviewed_build():
         assert "git grep -q 'self.csv_attempts'" in text
         assert "git grep -q 'series_winner_conflict'" in text
         assert "git grep -q 'soccer_final.exclude_unused'" in text
+        assert "git grep -q 'def cbb_gaps('" in text
+        assert "git grep -q 'def cbb_confirmed_box('" in text
         assert text.index("Collector build") < text.index("SPORT_HISTORY_COLLECTOR_TOKEN:")
         assert "sport-history-v1-" in text
         assert "SPORTS_DATA_DIR=$RUNNER_TEMP/history-$SPORT" in text
@@ -54,6 +56,8 @@ def test_pinned_collector_has_expected_capabilities():
         ("sports/new_sports/discover.py", "def _calendar_queue("),
         ("sports/new_sports/automatic.py", "needs_calendar_followup"),
         ("scripts/upload_sport_history.py", "CBB_HANDOFF_SECONDS"),
+        ("sports/new_sports/history.py", "def cbb_confirmed_box("),
+        ("sports/new_sports/collect.py", "def cbb_gaps("),
         ("scripts/github_sport_backfill.py", "series_only"),
         ("sports/expansion_history.py", "soccer_final."),
         ("sports/new_sports/collect.py", "def mlb_completed("),
