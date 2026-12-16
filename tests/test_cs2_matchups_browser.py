@@ -42,7 +42,8 @@ def test_compare_is_lazy_role_paired_and_map_picker_is_independent(browser, env,
     def serve(route):
         requests.append(route.request.url)
         if len(requests) == 1:
-            return route.fulfill(status=503, json={"error":"hltv_unavailable"})
+            headers = {"Retry-After": "1"} if width == 390 else {}
+            return route.fulfill(status=503, headers=headers, json={"error":"hltv_unavailable"})
         return route.fulfill(json=comparison())
 
     p.route("**/api/upgrade/player-compare?*", serve)
@@ -59,7 +60,8 @@ def test_compare_is_lazy_role_paired_and_map_picker_is_independent(browser, env,
         assert p.locator('.v3p-t3[aria-pressed="true"]').count() == 2
         assert not requests
         tab3(p, "duo")
-        p.locator('[data-duo="retry"]').click()
+        if width != 390:  # explicit short server delay on the 390px case recovers by itself
+            p.locator('[data-duo="retry"]').click()
         box = p.locator("#hub-detail > .v3p-duo")
         box.locator(".d-score").wait_for()
         assert len(requests) == 2 and "sport=cs2" in requests[-1]
@@ -99,5 +101,103 @@ def test_compare_is_lazy_role_paired_and_map_picker_is_independent(browser, env,
         assert len(requests) == 2
         assert p.locator("#hub-decision").inner_text() == decision
         assert not p.errors
+    finally:
+        ctx.close()
+
+
+def test_compare_retries_only_once_and_never_after_leaving(browser, env, monkeypatch):
+    for k in FLAGS:
+        monkeypatch.setenv(k, "1")
+    setup(env, monkeypatch, "dark")
+    ctx, p = l3_page(browser, env, {"width": 390, "height": 844})
+    calls = []
+
+    def unavailable(route):
+        calls.append(route.request.url)
+        return route.fulfill(status=503, headers={"Retry-After":"1"}, json={"error":"hltv_unavailable"})
+
+    p.route("**/api/upgrade/player-compare?*", unavailable)
+    try:
+        open3(p, "cs2", "vargo")
+        initial = p.locator("#hub-decision").inner_text()
+        with p.expect_response("**/api/upgrade/player-compare?*"):
+            tab3(p, "duo")
+        tab3(p, "maps")
+        p.wait_for_timeout(1100)
+        assert len(calls) == 1 and not p.locator(".v3p-duo").count()
+        tab3(p, "duo")
+        p.locator('.v3p-duo [data-duo="retry"]').wait_for(timeout=8000)
+        p.wait_for_timeout(1100)
+        assert len(calls) == 3 and len(set(calls)) == 1
+        assert p.locator("#hub-decision").inner_text() == initial and not p.errors
+    finally:
+        ctx.close()
+
+
+def test_logo_only_then_real_portrait_without_reopening_phone_card(browser, env, monkeypatch, tmp_path):
+    # A real local index and a synthetic image from the existing same-origin fixture.
+    import json
+    import img_index
+    import server
+    from tests.test_ui_v3_faces_browser import seed_cs2_hltv
+    for k in FLAGS:
+        monkeypatch.setenv(k, "1")
+    setup(env, monkeypatch, "dark")
+    player = seed_cs2_hltv(monkeypatch, tmp_path, "vargo")
+    data = json.loads(img_index.build(server, "cs2")[1])
+    target = str(player["id"])
+    assert data["p"][target][0] and data["p"][target][1]
+    partial = json.loads(json.dumps(data))
+    partial["p"][target][0] = ""
+    calls = []
+    ctx, p = l3_page(browser, env, {"width": 390, "height": 844})
+
+    def index(route):
+        calls.append(1)
+        route.fulfill(json=partial if len(calls) == 1 else data)
+
+    p.route("**/img/index/cs2.json", index)
+    p.route("**/api/upgrade/player-compare?*", lambda r: r.fulfill(json=comparison()))
+    try:
+        p.clock.install()
+        p.reload()
+        open3(p, "cs2", "vargo")
+        assert len(calls) == 1
+        tab3(p, "duo")
+        box = p.locator("#hub-detail .d-person").first
+        box.locator(".d-logo.d-ready").wait_for()
+        box.scroll_into_view_if_needed()
+        assert not box.locator(".d-portrait img").count()
+        p.clock.fast_forward(23500)
+        shot = box.locator(".d-portrait.d-ready img")
+        shot.wait_for(timeout=7000)
+        assert shot.evaluate("el=>el.naturalWidth>0 && el.getBoundingClientRect().width>40")
+        assert shot.get_attribute("src").startswith("/img/p/cs2/990101.webp")
+        assert len(calls) == 2 and not p.errors
+        # A later index can withdraw a portrait. A failed version cannot
+        # prevent the new verified picture appearing on this same open tab.
+        p.evaluate("""() => {
+          const v = window.ScoutV3;
+          window.originalPhoto = v.duoPhoto;
+          v.duoPhoto = () => ({portrait: "", logo: ""});
+          v.duos.photosReady();
+        }""")
+        assert not box.locator(".d-portrait img, .d-ready").count()
+        p.route("**/img/p/cs2/990101.webp?v=bad", lambda r: r.abort())
+        p.evaluate("""() => {
+          const v = window.ScoutV3;
+          v.duoPhoto = () => ({portrait: "/img/p/cs2/990101.webp?v=bad", logo: ""});
+          v.duos.photosReady();
+        }""")
+        box.locator(".d-portrait[data-missing]").wait_for()
+        p.evaluate("""() => {
+          const v = window.ScoutV3;
+          v.duoPhoto = window.originalPhoto;
+          v.duos.photosReady();
+        }""")
+        shot.wait_for(timeout=7000)
+        assert shot.get_attribute("src") == data["p"][target][0]
+        assert not p.errors
+        no_h_scroll(p)
     finally:
         ctx.close()

@@ -22,6 +22,7 @@ import threading
 import time
 
 import img_cache as ic
+import img_restart
 
 ESPN_ID = re.compile(r"^(nba|nfl|soccer|tennis):player:espn:(\d{1,12})$")
 PP_ID = re.compile(r"^(soccer|tennis):prizepicks:(\d{1,12})$")
@@ -115,9 +116,14 @@ def _cs2(rec, memo):
         return memo[k]
 
     name, tname = str(pl.get("name") or "").strip(), str(pl.get("team") or "").strip()
-    k = ("player", name, tname)
+    native = img_restart.native(rec)
+    pid = str(pl.get("id") or "") if native else None
+    k = ("player", name, tname, pid)
     if k not in memo:
         hid = img_hltv.player(name, tname) if name and tname else None
+        # A file can outlive its resolved identity or a rejected shared image.
+        if native and hid and not img_restart.belongs(hid, pid, name, tname):
+            hid = None
         memo[k] = listed("p", hid) if hid else ""
     return memo[k], team_logo(tname), team_logo(pl.get("opponent"))
 
@@ -151,6 +157,47 @@ def _expansion_extra(snap, recs):
     return images
 
 
+def warm_cs2(srv):
+    """Background boot hook. Use an existing snapshot only, never fetch a board here."""
+    try:
+        if not img_restart.enabled():
+            return False
+        import img_hltv
+        import workspace_api
+        body = workspace_api._SNAP.get("body")
+        published = json.loads(body).get("records") if body else None
+        if published:
+            roster = img_restart.observe(published)
+        else:
+            # _board_load precedes the first member snapshot. Seed lookup work
+            # only. Publishing still checks the current member board's exact IDs.
+            from datetime import datetime, timezone
+            rows = getattr(srv, "BOARD", None)
+            if not isinstance(rows, dict) or len(rows) > 4096:
+                return False
+            now, records = datetime.now(timezone.utc), []
+            for x in rows.values():
+                if not isinstance(x, dict):
+                    continue
+                try:
+                    start = datetime.fromisoformat(str(x.get("match_start")).replace("Z", "+00:00"))
+                except ValueError:
+                    continue
+                if start.tzinfo is not None and start > now:
+                    records.append({"sport": "cs2", "player": {"id": x.get("player_id"),
+                                    "name": x.get("nick"), "team": x.get("team_name")}})
+            roster = img_restart.observe(records, boot=True)
+        if not roster:
+            return False
+        for _, nick, team in roster:
+            img_hltv.player(nick, team)
+            img_hltv.team(team)
+        ic.start_warmer()
+        return True
+    except Exception:  # optional art must not delay grading
+        return False
+
+
 def build(srv, sport):
     body, recs, snap = _records(srv, sport)
     if body is None:
@@ -158,6 +205,7 @@ def build(srv, sport):
     extra = _expansion_extra(snap, recs) if sport in ("soccer", "tennis") else None
     p, tn, names, memo = {}, {}, {}, {}
     registered = {}
+    restored = img_restart.portraits(img_restart.observe(recs)) if sport == "cs2" else {}
     for r in recs:
         if r.get("sport") and r["sport"] != sport:
             continue
@@ -167,6 +215,8 @@ def build(srv, sport):
         if sport == "cs2":
             tname, opp = str(pl.get("team") or "").strip(), str(pl.get("opponent") or "").strip()
             img, logo, opp_logo = _cs2(r, memo)
+            if not img and pid in restored and img_restart.native(r):
+                img = restored[pid]
             if logo and tname:
                 tn.setdefault(tname, set()).add(logo)
             if opp_logo and opp:                       # the card's match strip names the opponent too: its logo by exact id
@@ -226,19 +276,27 @@ def index(srv, sport):
     if sport not in ic.SPORTS:
         return None
     ic.start_warmer()
-    hit = _MEMO.get(sport)
+    stamp = img_restart.version() if sport == "cs2" else None
+
+    def current():
+        hit = _MEMO.get(sport)
+        return hit if hit and (sport != "cs2" or hit[1][1] == stamp) else None
+
+    hit = current()
     if hit and time.time() - hit[2] < MIN_REBUILD_S:
         return hit[3]
     lock = _SPORT_LOCKS[sport]
     if not lock.acquire(blocking=False):               # another request is building: never wait on it
-        hit = _MEMO.get(sport)
+        hit = current()
         return hit[3] if hit else EMPTY
     try:
-        hit = _MEMO.get(sport)
+        hit = current()
         now = time.time()
         if hit and now - hit[2] < MIN_REBUILD_S:
             return hit[3]
         v = ic.version()                               # read BEFORE the build: a picture stored meanwhile rebuilds next time
+        if sport == "cs2":
+            v = (v, stamp)
         if hit and hit[1] == v and hit[0] is not None and hit[0] == _body_id(srv, sport):
             _MEMO[sport] = (hit[0], v, now, hit[3])    # same board, same pictures: nothing to rebuild
             return hit[3]
@@ -257,5 +315,6 @@ def index(srv, sport):
 
 
 def reset():
+    img_restart.reset()
     with _LOCK:
         _MEMO.clear()
