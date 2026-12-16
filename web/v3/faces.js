@@ -142,6 +142,20 @@
     if (pid) box.setAttribute('data-v3f-pid', pid);
     return pid;
   }
+  /* Keep the same identity on the avatar after replacing a hotlink. The
+     board's exact ID takes precedence, including when names are duplicated. */
+  function recordPid(box, exact) {
+    if (!exact) return espnPid(box);
+    if (box && box.getAttribute('data-v3f-pid') !== String(exact)) {
+      var previous = espnPid(box);
+      if (previous && previous !== String(exact)) {
+        clear(box);
+        box.querySelectorAll(':scope > img.u-face-shot, :scope > img.u-face-logo').forEach(function (n) { n.remove(); });
+      }
+      box.setAttribute('data-v3f-pid', String(exact));
+    }
+    return exact;
+  }
   /* box: the card's avatar node (hub .u-face, slips .sb-av / .sb-face, player .v3p-avatar, or one added here) */
   function clear(box) {                                    /* no picture for this card (any more): back to the monogram */
     if (!box || !box.hasAttribute('data-v3f')) return;
@@ -177,7 +191,7 @@
       var b = btn.querySelector('b'), tr = td.closest('tr[data-record]');
       var sport = tr ? sportOfKey(tr.getAttribute('data-record')) : '', name = b ? b.textContent.trim() : '';
       if (!WITH[sport] || !name) return;
-      var box = td.querySelector(':scope > .u-face'), f = face(sport, name, (tr && tr.dataset.faceId) || espnPid(box));
+      var box = td.querySelector(':scope > .u-face'), f = face(sport, name, recordPid(box, tr && tr.dataset.faceId));
       if (!box) {
         if (!anyPics(sport)) return;
         var init = td.querySelector(':scope > .sc-bd-av');           /* board.js's desktop initial: replaced, never a second avatar */
@@ -191,7 +205,7 @@
       var name = b ? b.textContent.trim() : '', bits = sp ? sp.textContent.split(' · ') : [];
       var sport = SPORT_OF[(bits[bits.length - 1] || '').trim()] || '';
       if (!WITH[sport] || !name) return;
-      var box = h.querySelector(':scope > .u-face'), f = face(sport, name, (h.dataset && h.dataset.faceId) || espnPid(box));
+      var box = h.querySelector(':scope > .u-face'), f = face(sport, name, recordPid(box, h.dataset && h.dataset.faceId));
       if (!box) { if (!anyPics(sport)) return; box = newBox(name, 24, 'h-face'); h.insertBefore(box, h.firstChild); }
       paint(box, f);
     });
@@ -205,7 +219,7 @@
     var box = head.querySelector(':scope > .u-face, :scope > .v3p-avatar');
     if (!WITH[sport]) { if (box) clear(box); return; }         /* LoL / unknown: the monogram, never another sport's face */
     /* the card is one exact record: its line doc's player id (or the NBA / NFL hotlink id) or no picture - never its name */
-    var pid = (head.__v3Card ? head.__v3Card.pid : c && c.sport === sport && c.id) || espnPid(box);
+    var pid = recordPid(box, head.__v3Card ? head.__v3Card.pid : c && c.sport === sport && c.id);
     if (box) paint(box, pid ? face(sport, name, pid) : null);
     scope.querySelectorAll('#u-hub #hub-detail .sc-matchup__team').forEach(function (t) {
       var b = t.querySelector(':scope > b'), team = b ? b.textContent.trim() : '', logo = teamLogo(sport, team);
