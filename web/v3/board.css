@@ -840,3 +840,20 @@ html[data-ui-v3] #u-hub #hub-table td.h-c-line>b>.h-bump small,html[data-ui-v3] 
   html[data-ui-v3] #u-hub #hub-table>tbody>tr[data-record]>td.h-c-market .h-mcell>.h-prop-toggle{justify-self:end;height:auto!important;min-height:20px;white-space:normal!important;text-align:right}
   html[data-ui-v3] #u-hub #hub-table>tbody>tr[data-record]>td.h-c-compare{justify-self:start}
 }
+/* ui-qol-1216 (7): an empty board offers one clear action (the empty state's own button), not the toolbar link as well */
+html[data-ui-v3] #u-hub #hub-board-section:has(#hub-empty:not([hidden]) [data-hub="clear-filters"]) #hub-clear{display:none}
+/* ui-qol-1216 (8): a hold reason may take two lines before it is cut (its full text is the title); other rows keep their height */
+@media (min-width:1101px){
+  html[data-ui-v3] #u-hub #hub-table .h-scout-grade>.h-hold-why:not(.sc-bd-hide){display:-webkit-box!important;-webkit-box-orient:vertical;-webkit-line-clamp:2;white-space:normal!important;height:auto;min-height:24px;padding-top:4px;padding-bottom:4px;line-height:16px!important}
+}
+/* ui-qol-1216 (6): phone tap targets reach 40px through an invisible hit area; nothing is drawn bigger and no row grows */
+@media (max-width:640px){
+  html[data-ui-v3] #u-hub #hub-table>tbody>tr[data-record] :is(.h-star,.h-add,.h-compare,.h-prop-toggle),html[data-ui-v3] #u-hub #hub-platform>button{position:relative}
+  html[data-ui-v3] #u-hub #hub-table>tbody>tr[data-record] :is(.h-star,.h-add,.h-compare,.h-prop-toggle)::after,html[data-ui-v3] #u-hub #hub-platform>button::after{content:"";position:absolute}
+  html[data-ui-v3] #u-hub #hub-table>tbody>tr[data-record] .h-star::after{inset:-6px -7px}
+  html[data-ui-v3] #u-hub #hub-table>tbody>tr[data-record] .h-add::after{inset:-5px -3px}
+  html[data-ui-v3] #u-hub #hub-table>tbody>tr[data-record] .h-compare::after{inset:-8px 0}
+  html[data-ui-v3] #u-hub #hub-table>tbody>tr[data-record] .h-prop-toggle::after{inset:-10px 0}
+  html[data-ui-v3] #u-hub #hub-platform{padding:4px 0!important;margin-top:-4px;margin-bottom:-4px}
+  html[data-ui-v3] #u-hub #hub-platform>button::after{inset:-4px 0}
+}

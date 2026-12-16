@@ -1296,7 +1296,7 @@ export function mount(C) {
     const f=boardFilter(), base=tabLines();
     const hidden=base.filter(r=>(H.sport==='all'||r.sport===H.sport)&&!matches(r,f)).length;
     /* H17: an empty search says it is the search ("15 lines hidden by filters" with only a search typed) */
-    const q=NEXT?String(H.q||'').trim():'',only=q&&!activeFilters()&&H.book==='all';
+    const q=NEXT||V3UI()?String(H.q||'').trim():'',only=q&&!activeFilters()&&H.book==='all';
     if(hidden)return `<b class="h-empty-title">${hidden.toLocaleString()} ${hidden===1?'line':'lines'} hidden by ${only?`your search “${esc(q)}”`:q?'your search and filters':'filters'}</b><button data-hub="clear-filters">${only?'Clear search':'Clear filters'}</button>`;
     /* books-3: a book read ok with nothing on this tab says so, with the way back to every book */
     if(isExtra(H.book))return `<b class="h-empty-title">${noLinesText()}</b><button data-hub="book" data-id="all">Show all books</button>`;
