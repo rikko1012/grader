@@ -399,36 +399,41 @@ def test_v3_no_face_across_sports_lol_cs2_rows_card_and_autobuild_legs(browser, 
         c.close()
 
 
-def seed_cs2_hltv(monkeypatch, tmp_path, nick):
+def seed_cs2_hltv(monkeypatch, tmp_path, nick, *, source="hltv"):
     """One CS2 fixture player as production would have him after the background step: nick + team resolved to an exact HLTV
     player id (SYNTHETIC ids and URLs, stubbed upstream), his team and the opponent resolved to HLTV team ids."""
     import time
     import img_hltv
+    monkeypatch.setenv("CS2_SOURCE", source)
     seed_pictures(monkeypatch, tmp_path, sports=())
     rec = next(r for r in ix._records(server, "cs2")[1] if (r.get("player") or {}).get("name") == nick)
     pl = rec["player"]
     assert pl.get("id") and pl.get("team") and pl.get("opponent"), pl
     far = time.time() + 3600
     cdn = "https://img-cdn.hltv.org"
-    img_hltv._IDENT[("p", img_hltv._norm(nick), img_hltv._norm(pl["team"]))] = (990101, 990700, far)
+    # Native board and source IDs must agree. The legacy adapter has its own namespace.
+    hid = int(pl["id"]) if source == "hltv" else 990101
+    img_hltv._IDENT[("p", img_hltv._norm(nick), img_hltv._norm(pl["team"]))] = (hid, 990700, far)
     img_hltv._IDENT[("t", img_hltv._norm(pl["team"]))] = (990700, 990700, far)
     img_hltv._IDENT[("t", img_hltv._norm(pl["opponent"]))] = (990800, 990800, far)
-    img_hltv._ART[("p", 990101)] = ((f"{cdn}/playerbodyshot/FixtureKey0101.png?w=200&s=f1",), far)
+    img_hltv._ART[("p", hid)] = ((f"{cdn}/playerbodyshot/FixtureKey0101.png?w=200&s=f1",), far)
     img_hltv._ART[("t", 990700)] = ((f"{cdn}/teamlogo/FixtureKey0700.png?w=200&s=f2",), far)
     img_hltv._ART[("t", 990800)] = ((f"{cdn}/teamlogo/FixtureKey0800.png?w=200&s=f3",), far)
     warm(("cs2",))
     out = json.loads(ix.build(server, "cs2")[1])
-    assert out["p"][str(pl["id"])][0].startswith("/img/p/cs2/990101.webp?v="), out
+    assert out["p"][str(pl["id"])][0].startswith(f"/img/p/cs2/{hid}.webp?v="), out
     return pl
 
 
 @pytest.mark.parametrize("size", [PHONE, DESK], ids=["390", "1280"])
-def test_v3_cs2_exact_hltv_id_shows_photo_on_row_card_and_team_logos(browser, env, monkeypatch, tmp_path, size):
+@pytest.mark.parametrize("source", ["hltv", "bo3"])
+def test_v3_cs2_exact_hltv_id_shows_photo_on_row_card_and_team_logos(browser, env, monkeypatch, tmp_path, size, source):
     """Owner 2026-12-03 "HLTV photos and logos": the CS2 player whose exact HLTV id is resolved shows the same-origin picture
     named by that HLTV id on his board row and card hero, and the match strip's two team names get their HLTV logos; every other
     CS2 player keeps the monogram (no name guess); nothing is asked from a third-party host."""
     card_setup(env, monkeypatch, "dark")
-    pl = seed_cs2_hltv(monkeypatch, tmp_path, "vargo")
+    pl = seed_cs2_hltv(monkeypatch, tmp_path, "vargo", source=source)
+    hid = int(pl["id"]) if source == "hltv" else 990101
     c, p = card_page(browser, env, size, "dark")
     track_img(p)
     try:
@@ -437,13 +442,13 @@ def test_v3_cs2_exact_hltv_id_shows_photo_on_row_card_and_team_logos(browser, en
         p.wait_for_selector("#hub-rows .u-face .v3f-img", state="attached", timeout=15000)
         rows = p.evaluate("""[...document.querySelectorAll('#hub-rows td.h-c-player')].map(td => [td.querySelector('.h-player b').textContent.trim(),
             td.querySelector('.u-face .v3f-img') && td.querySelector('.u-face .v3f-img').getAttribute('src')])""")
-        assert rows and all((src or "").startswith("/img/p/cs2/990101.webp?v=") == (name == "vargo") for name, src in rows), rows
+        assert rows and all((src or "").startswith(f"/img/p/cs2/{hid}.webp?v=") == (name == "vargo") for name, src in rows), rows
         no_h_scroll(p)
         shot(p, f"board-cs2-hltv-{size['width']}")
         open_card(p, "cs2", "vargo")
         p.wait_for_selector("#hub-detail .h-card-head > .v3f .v3f-img.is-in", timeout=15000)
         src = p.evaluate("document.querySelector('#hub-detail .h-card-head > .v3f .v3f-img').getAttribute('src')")
-        assert src.startswith("/img/p/cs2/990101.webp?v="), src
+        assert src.startswith(f"/img/p/cs2/{hid}.webp?v="), src
         if p.locator("#hub-detail .sc-matchup__team").count():
             p.wait_for_selector("#hub-detail .sc-matchup__team > .v3f-team.is-in", state="attached", timeout=15000)
             logos = p.evaluate("[...document.querySelectorAll('#hub-detail .sc-matchup__team > .v3f-team')].map(i => i.getAttribute('src'))")

@@ -74,9 +74,9 @@ def test_700_members_get_cs2_hltv_pictures(big_queue, env, monkeypatch, tmp_path
     for k in fb.FLAGS:
         monkeypatch.setenv(k, "1")
     monkeypatch.setattr(whop_auth, "cookie_valid", lambda v: bool(v and v.startswith("good-")))
-    seed_cs2_hltv(monkeypatch, tmp_path, "vargo")
+    player = seed_cs2_hltv(monkeypatch, tmp_path, "vargo")
     monkeypatch.setattr(ic, "_http_get", lambda url: pytest.fail("a member request never calls upstream: " + url))
-    paths = ("/img/index/cs2.json", "/img/p/cs2/990101.webp", "/img/t/cs2/990700.webp", "/img/t/cs2/990800.webp")
+    paths = ("/img/index/cs2.json", f"/img/p/cs2/{player['id']}.webp", "/img/t/cs2/990700.webp", "/img/t/cs2/990800.webp")
     want = {p: hashlib.sha256(ic.answer(p)[1]).hexdigest() for p in paths[1:]}
 
     def member(i):

@@ -172,7 +172,7 @@ def test_logo_only_then_real_portrait_without_reopening_phone_card(browser, env,
         shot = box.locator(".d-portrait.d-ready img")
         shot.wait_for(timeout=7000)
         assert shot.evaluate("el=>el.naturalWidth>0 && el.getBoundingClientRect().width>40")
-        assert shot.get_attribute("src").startswith("/img/p/cs2/990101.webp")
+        assert shot.get_attribute("src").startswith(f"/img/p/cs2/{target}.webp")
         assert len(calls) == 2 and not p.errors
         # A later index can withdraw a portrait. A failed version cannot
         # prevent the new verified picture appearing on this same open tab.
@@ -183,12 +183,12 @@ def test_logo_only_then_real_portrait_without_reopening_phone_card(browser, env,
           v.duos.photosReady();
         }""")
         assert not box.locator(".d-portrait img, .d-ready").count()
-        p.route("**/img/p/cs2/990101.webp?v=bad", lambda r: r.abort())
-        p.evaluate("""() => {
+        p.route(f"**/img/p/cs2/{target}.webp?v=bad", lambda r: r.abort())
+        p.evaluate("""url => {
           const v = window.ScoutV3;
-          v.duoPhoto = () => ({portrait: "/img/p/cs2/990101.webp?v=bad", logo: ""});
+          v.duoPhoto = () => ({portrait: url, logo: ""});
           v.duos.photosReady();
-        }""")
+        }""", f"/img/p/cs2/{target}.webp?v=bad")
         box.locator(".d-portrait[data-missing]").wait_for()
         p.evaluate("""() => {
           const v = window.ScoutV3;
