@@ -164,6 +164,7 @@ def collect(sport, day, root, max_details=8, client=None, *, target_list=None, c
         offset=0
     if offset==0:newest=None
     picked=todo[offset:offset+max_details] if tournament_pass else (todo[offset:]+todo[:offset])[:max_details]
+    cbb_pending = set(_missing_cbb(path,events=[str(e["id"]) for _,e in picked])) if sport == "cbb" else set()
     goalie_summary = None
     if sport == 'nhl' and picked:
         ids = [str(event['id']) for _, event in picked]
@@ -246,9 +247,13 @@ def collect(sport, day, root, max_details=8, client=None, *, target_list=None, c
         else:
             at=datetime.now(timezone.utc).isoformat()
             if sport in ESPN:
-                rows=history.espn_box(json.loads(raw),sport,at)
+                body=json.loads(raw)
+                rows=history.espn_box(body,sport,at)
                 if sport == "cbb" and any(r["event_id"] != "cbb:espn:"+str(event["id"]) for r in rows):
                     raise ValueError("CBB box does not match the scheduled game")
+                if sport == "cbb" and str(event["id"]) in cbb_pending:
+                    if not _confirmed_cbb_box(body,str(event["id"]),rows):
+                        rows=[]
             elif sport=='mlb':rows=history.mlb_box(json.loads(raw),event['gamePk'],event['gameDate'],at,completed=True)
             elif sport=='nhl':
                 data=json.loads(raw)
@@ -297,6 +302,68 @@ def collect(sport, day, root, max_details=8, client=None, *, target_list=None, c
     report['cycle_complete']=not todo or offset+attempted>=len(todo)
     report['newest_start']=newest
     return report
+
+
+def _missing_cbb(path, *, now=None, events=()):
+    """Only exact ESPN IDs already recorded as completed without a player box."""
+    if not path.is_file() or (not events and now is None):
+        return []
+    sql = """SELECT source_event FROM coverage
+             WHERE problem='completed_event_without_stats' AND player_rows=0
+               AND length(source_event)=9 AND source_event NOT GLOB '*[^0-9]*'"""
+    if events:
+        sql += " AND source_event IN (" + ",".join("?" for _ in events) + ")"
+        args = events
+    else:
+        sql += " AND checked_at<=? ORDER BY checked_at,source_event LIMIT 4"
+        args = (datetime.fromtimestamp(now-300,timezone.utc).isoformat(),)
+    with closing(sqlite3.connect(path.resolve().as_uri()+'?mode=ro',uri=True,timeout=1)) as db:
+        if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='coverage'").fetchone():
+            return []
+        return [r[0] for r in db.execute(sql,args)]
+
+
+def cbb_gaps(root, now):
+    base='https://site.api.espn.com/apis/site/v2/sports/'+ESPN['cbb']+'/summary?event='
+    return [(base+eid, {'id':eid}) for eid in _missing_cbb(Path(root)/'cbb'/'history.db',now=now)]
+
+
+def _confirmed_cbb_box(body, eid, rows):
+    """A partial table cannot close a known gap, including on an ordinary slate reread."""
+    header = body.get("header") or {}
+    comps = header.get("competitions") or []
+    if not rows or str(header.get("id")) != eid or len(comps) != 1:
+        return False
+    game = comps[0]
+    if str(game.get("id")) != eid or game.get("status",{}).get("type",{}).get("completed") is not True:
+        return False
+    teams = game.get("competitors") or []
+    boxes = (body.get("boxscore") or {}).get("players") or []
+    if len(teams) != 2 or len(boxes) != 2:
+        return False
+    expected = {}
+    for item in teams:
+        team = item.get("team") or {}
+        tag, tid, score = team.get("abbreviation"), team.get("id"), str(item.get("score"))
+        if not tag or not tid or not score.isascii() or not score.isdigit():
+            return False
+        expected[tag] = (str(tid),int(score))
+    actual = {(b["team"].get("abbreviation"),str(b["team"].get("id"))) for b in boxes}
+    if len(expected) != 2 or len({tid for tid,_ in expected.values()}) != 2 or (
+            actual != {(tag,tid) for tag,(tid,_) in expected.items()}):
+        return False
+    totals, seen = {},set()
+    for r in rows:
+        if r["player_id"] in seen:
+            return False
+        seen.add(r["player_id"])
+        if not r["stats"]:
+            continue
+        pts = r["stats"].get("pts")
+        if pts is None or pts < 0 or int(pts) != pts:
+            return False
+        totals[r["team"]] = totals.get(r["team"],0) + pts
+    return totals == {tag:score for tag,(_,score) in expected.items()}
 
 
 def hockey_gaps(root, now, limit=4):
