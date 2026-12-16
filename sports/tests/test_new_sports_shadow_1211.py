@@ -418,3 +418,32 @@ def test_cheap_pass_fairness_cursor_progresses_under_a_tiny_budget(tmp_path, mon
     assert 'c1' in seen                                            # the later sport is reached
     wnba_firsts = [f[0] for f in firsts if f]
     assert len(set(wnba_firsts)) == len(wnba_firsts) >= 2          # each run resumes where the last one stopped
+
+
+def test_ordinary_refresh_repairs_identity_without_an_offer_rewrite(tmp_path):
+    # Run with the isolated worker checks. shadow.run reads the process's real RSS.
+    from sports.tests import test_cbb_roster_numbers_1216 as cbb
+
+    root=tmp_path/'cbb'
+    (root/'calendar').mkdir(parents=True)
+    (root/'rosters').mkdir()
+    (root/'calendar'/'2026-12-16.json').write_text(json.dumps(dict(observed_at=cbb.NOW,events=[cbb.game()])))
+    schedule=root/'rosters'/'58.json'
+    schedule.write_text(json.dumps(dict(observed_at=cbb.NOW,players=cbb.roster(cbb.other(jersey=None)))))
+    offers=root/'underdog-offers.json'
+    offers.write_text(json.dumps(dict(sport='cbb',built_at=cbb.NOW,offers=[cbb.parse(cbb.feed())])))
+    original=offers.read_bytes()
+    at=datetime.fromisoformat(cbb.NOW)
+    store.append(root/'history.db', [game(pid, i, sport='cbb', start=at-timedelta(days=2*i+1))
+                                    for pid in ['5313548']+[str(88+j) for j in range(18)] for i in range(12)])
+    settings={shadow.ENV_FLAG:'1'}
+    shadow.run(tmp_path, env=settings, now=cbb.NOW)
+    assert not receipts(tmp_path)
+    schedule.write_text(json.dumps(dict(observed_at=cbb.NOW,players=cbb.roster(cbb.other()))))
+    second=shadow.run(tmp_path,env=settings,now=(at+timedelta(seconds=30)).isoformat())
+    assert second['capture']=={'inserted:ok':1}
+    saved=receipts(tmp_path)
+    assert saved[0]['player_id']=='cbb:espn:5313548' and saved[0]['identity']['proof']['cbb_number']=='4'
+    assert list(saved[0]['quote']['sides'])==['over']
+    shadow.run(tmp_path,env=settings,now=(at+timedelta(seconds=60)).isoformat())
+    assert offers.read_bytes()==original and receipts(tmp_path)==saved

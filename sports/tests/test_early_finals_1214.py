@@ -198,3 +198,27 @@ def test_unavailable_inventory_does_not_claim_zero(tmp_path, monkeypatch):
     s = shadow.run(tmp_path, env=ENABLED, now=asof(195))
     assert s["receipt_inventory"]["state"] == "unavailable"
     assert s["settle"] == {"inserted:pending:no_final_for_event": 2}
+
+
+def test_previously_stored_blank_box_waits_for_player_stats(tmp_path):
+    build(tmp_path, [offer(sport="cbb")], sport="cbb")
+    path = tmp_path / "cbb" / "history.db"
+    shadow.run(tmp_path, env=ENABLED, now=iso(NOW))
+    rows = []
+    for i in range(1, 7):
+        row = game("p" + str(i), 0, event="cbb:espn:E1", start=START, sport="cbb")
+        row["observed_at"] = row["known_at"] = asof(110)
+        row["stats"] = {}
+        row["context"].update(did_not_play=True, starter=i <= 5, participation="did_not_play",
+                              participation_source=settle.ESPN_DNP_SOURCE)
+        rows.append(row)
+    store.append(path, rows)
+    assert not shadow.run(tmp_path, env=ENABLED, now=asof(115))["settle"]
+    due = shadow.run(tmp_path, env=ENABLED, now=asof(185))
+    assert due["settle"] == {"inserted:pending:no_final_for_event": 2}
+    player = game("p1", 0, pts=19, event="cbb:espn:E1", start=START, sport="cbb")
+    player["observed_at"] = player["known_at"] = asof(190)
+    store.append(path, [player])
+    assert shadow.run(tmp_path, env=ENABLED, now=asof(216))["settle"] == {"correction:win": 1, "correction:loss": 1}
+    with closing(sqlite3.connect(path)) as db:
+        assert db.execute("SELECT COUNT(*) FROM observations").fetchone()[0] == 7

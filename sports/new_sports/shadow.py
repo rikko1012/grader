@@ -761,6 +761,10 @@ def run(root, *, now=None, env=None, max_offers=MAX_OFFERS, max_settle=MAX_SETTL
                     if token in games:
                         return games[token]
                     result = settle.event_rows(*token)
+                    if game_sport == "cbb":
+                        # Older collectors may already have stored a placeholder box.
+                        from .history import cbb_confirmed_box
+                        result = cbb_confirmed_box(result)
                     while games and (kept_rows + len(result) > 1200 or len(games) >= 32):
                         kept_rows -= len(games.pop(next(iter(games))))
                     if len(result) <= 1200:

@@ -156,33 +156,3 @@ def test_combined_provider_snapshot_keeps_the_proof(tmp_path,monkeypatch):
         from_stream=parse(snapshot.league("CBB"))
     assert from_stream == parse(feed())
     assert match(from_stream)["resolved"]
-
-
-def test_ordinary_refresh_repairs_identity_without_an_offer_rewrite(tmp_path):
-    from datetime import timedelta
-    from sports.new_sports import shadow, store
-    from sports.tests.test_new_sports_shadow_1211 import game as past_game, receipts
-
-    root=tmp_path/'cbb'
-    (root/'calendar').mkdir(parents=True)
-    (root/'rosters').mkdir()
-    (root/'calendar'/'2026-12-16.json').write_text(json.dumps(dict(observed_at=NOW,events=[game()])))
-    schedule=root/'rosters'/'58.json'
-    schedule.write_text(json.dumps(dict(observed_at=NOW,players=roster(other(jersey=None)))))
-    offers=root/'underdog-offers.json'
-    offers.write_text(json.dumps(dict(sport='cbb',built_at=NOW,offers=[parse(feed())])))
-    original=offers.read_bytes()
-    at=datetime.fromisoformat(NOW)
-    store.append(root/'history.db', [past_game(pid, i, sport='cbb', start=at-timedelta(days=2*i+1))
-                                    for pid in ['5313548']+[str(88+j) for j in range(18)] for i in range(12)])
-    settings={shadow.ENV_FLAG:'1'}
-    shadow.run(tmp_path, env=settings, now=NOW)
-    assert not receipts(tmp_path)
-    schedule.write_text(json.dumps(dict(observed_at=NOW,players=roster(other()))))
-    second=shadow.run(tmp_path,env=settings,now=(at+timedelta(seconds=30)).isoformat())
-    assert second['capture']=={'inserted:ok':1}
-    saved=receipts(tmp_path)
-    assert saved[0]['player_id']=='cbb:espn:5313548' and saved[0]['identity']['proof']['cbb_number']=='4'
-    assert list(saved[0]['quote']['sides'])==['over']
-    shadow.run(tmp_path,env=settings,now=(at+timedelta(seconds=60)).isoformat())
-    assert offers.read_bytes()==original and receipts(tmp_path)==saved
