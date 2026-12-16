@@ -850,8 +850,8 @@ html[data-ui-v3] #u-hub #hub-board-section:has(#hub-empty:not([hidden]) [data-hu
 @media (max-width:640px){
   html[data-ui-v3] #u-hub #hub-table>tbody>tr[data-record] :is(.h-star,.h-add,.h-compare,.h-prop-toggle),html[data-ui-v3] #u-hub #hub-platform>button{position:relative}
   html[data-ui-v3] #u-hub #hub-table>tbody>tr[data-record] :is(.h-star,.h-add,.h-compare,.h-prop-toggle)::after,html[data-ui-v3] #u-hub #hub-platform>button::after{content:"";position:absolute}
-  html[data-ui-v3] #u-hub #hub-table>tbody>tr[data-record] .h-star::after{inset:-6px -7px}
-  html[data-ui-v3] #u-hub #hub-table>tbody>tr[data-record] .h-add::after{inset:-5px -3px}
+  html[data-ui-v3] #u-hub #hub-table>tbody>tr[data-record] .h-star::after{inset:-6px -3px -6px -5px}   /* all the room between "+N props" and + Add: 34px wide, 40 tall */
+  html[data-ui-v3] #u-hub #hub-table>tbody>tr[data-record] .h-add::after{inset:-5px -6px -5px 0}
   html[data-ui-v3] #u-hub #hub-table>tbody>tr[data-record] .h-compare::after{inset:-8px 0}
   html[data-ui-v3] #u-hub #hub-table>tbody>tr[data-record] .h-prop-toggle::after{inset:-10px 0}
   html[data-ui-v3] #u-hub #hub-platform{padding:4px 0!important;margin-top:-4px;margin-bottom:-4px}

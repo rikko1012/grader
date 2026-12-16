@@ -81,10 +81,11 @@ def h_scroll(p):
 ONE_LINE = """els => els.filter(e => e.getClientRects().length).map(e => { const cs = getComputedStyle(e), lh = parseFloat(cs.lineHeight) || parseFloat(cs.fontSize) * 1.4;
   const r = document.createRange(); r.selectNodeContents(e); return [e.textContent.trim(), r.getClientRects().length ? Math.round((r.getBoundingClientRect().height / lh) * 10) / 10 : 0]; })"""
 
-# the element a finger lands on, 19px either side of the control's centre (a 40px target), is the control itself
-HIT = """sel => [...document.querySelectorAll(sel)].filter(e => { const r = e.getBoundingClientRect(); return r.width > 0 && r.top > 70 && r.bottom < innerHeight - 80; }).slice(0, 6).map(e => {
+# the tap area of a control: from its centre, how far a finger can land in each direction and still hit it (scanned to 24px)
+HIT = """sel => [...document.querySelectorAll(sel)].filter(e => { const r = e.getBoundingClientRect(); return r.width > 0 && r.top > 80 && r.bottom < innerHeight - 90; }).slice(0, 6).map(e => {
   const r = e.getBoundingClientRect(), cx = r.left + r.width / 2, cy = r.top + r.height / 2, at = (x, y) => { const h = document.elementFromPoint(x, y); return !!h && (h === e || e.contains(h)); };
-  return {t: (e.getAttribute('aria-label') || e.textContent).trim().slice(0, 30), c: at(cx, cy), up: at(cx, cy - 19), down: at(cx, cy + 19), left: at(cx - Math.min(19, r.width / 2 + 0), cy), right: at(cx + Math.min(19, r.width / 2 + 0), cy)}; })"""
+  const reach = (dx, dy) => { let n = 0; while (n < 24 && at(cx + dx * (n + 1), cy + dy * (n + 1))) n++; return n; };
+  return {t: (e.getAttribute('aria-label') || e.textContent).trim().slice(0, 30), c: at(cx, cy), w: reach(-1, 0) + reach(1, 0) + 1, h: reach(0, -1) + reach(0, 1) + 1}; })"""
 
 
 # ------------------------------------------------------------------ 1 logo
@@ -107,6 +108,7 @@ def test_logo_is_the_meter_mark(browser, env, expansion, monkeypatch):  # noqa: 
         assert not re.search(r">1T<|'1T'", (WEB / rel).read_text(encoding="utf-8")), rel
     for rel in ("v3/landing-multi.css", "v3/landing-multi2.css", "v3/landing-demo.css"):
         assert "url(/favicon-96.png)" in (WEB / rel).read_text(encoding="utf-8"), rel
+    assert "content:'1T'" not in (WEB / "scout-ui.css").read_text(encoding="utf-8") and "url(/favicon-96.png)" in (WEB / "scout-ui.css").read_text(encoding="utf-8")
     assert "/favicon-96.png" in server.SITE_ICONS                                            # served publicly, cached a week
 
 
@@ -124,8 +126,7 @@ def test_reading_card_draws_chance_grade_stake_apart(browser, env, expansion, mo
         got = p.evaluate("""(() => { const ch = document.querySelector('#hub-decision > .h-dec-chance'), box = s => { const e = ch.querySelector(s); if (!e || !e.getClientRects().length) return null;
             const r = e.getBoundingClientRect(); return [Math.round(r.left), Math.round(r.top), Math.round(r.right), Math.round(r.bottom)]; };
           return {painted: ch.classList.contains('v3p-cgs'), b: box(':scope > b'), pick: box(':scope > .h-dec-pick'), stake: box(':scope > .h-dec-stake'), text: ch.innerText}; })()""")
-        if got["painted"]:
-            pytest.skip("the card painted before the line read was held")
+        assert not got["painted"], got                                                             # the line read is held / aborted above: the labelled cells are not there yet
         b, pick, stake = got["b"], got["pick"], got["stake"]
         assert b and pick and stake, got
         assert stake[0] >= b[2] and pick[0] >= b[2] and stake[0] >= pick[2], got                   # chance | grade | stake, left to right
@@ -229,16 +230,14 @@ def test_phone_tap_targets(browser, env, expansion, monkeypatch):  # noqa: F811
     c, p = member(browser, env, PHONE)
     try:
         before = p.evaluate("""[...document.querySelectorAll('#hub-rows tr[data-record]')].slice(0, 3).map(r => Math.round(r.getBoundingClientRect().height))""")
-        for sel in ("#hub-rows .h-star", "#hub-rows .h-add", "#hub-rows .h-compare", "#hub-rows .h-prop-toggle"):
+        sizes = {}
+        for sel in ("#hub-rows .h-star", "#hub-rows .h-add", "#hub-rows .h-compare", "#hub-rows .h-prop-toggle", "#hub-platform > button"):
             hits = p.evaluate(HIT, sel)
-            assert hits, sel
-            for h in hits:
-                assert h["c"] and h["up"] and h["down"], (sel, h)
-        for sel in ("#hub-rows .h-star", "#hub-rows .h-add"):
-            for h in p.evaluate(HIT, sel):
-                assert h["left"] and h["right"], (sel, h)
-        chips = p.evaluate(HIT, "#hub-platform > button")
-        assert chips and all(h["c"] and h["up"] and h["down"] for h in chips), chips
+            assert hits and all(h["c"] for h in hits), (sel, hits)                                 # its own centre is still its own
+            sizes[sel] = (min(h["w"] for h in hits), min(h["h"] for h in hits))
+        assert all(h >= 40 for _, h in sizes.values()), sizes                                      # 40px tall everywhere
+        # 40px wide too, but for the star: it sits 5px from "+N props" and 3px from + Add, so it takes all the room between them (34px)
+        assert all(w >= (34 if sel.endswith(".h-star") else 40) for sel, (w, _) in sizes.items()), sizes
         # the row's own tap (the player name opens the card) still lands on the row, and the visual sizes did not move
         vis = p.evaluate("""(() => { const q = s => { const r = document.querySelector(s).getBoundingClientRect(); return [Math.round(r.width), Math.round(r.height)]; };
           return {star: q('#hub-rows .h-star'), add: q('#hub-rows .h-add'), chip: q('#hub-platform > button')[1], cmp: q('#hub-rows .h-compare')[1], more: q('#hub-rows .h-prop-toggle')[1]}; })()""")
@@ -261,7 +260,7 @@ def test_phone_tap_targets(browser, env, expansion, monkeypatch):  # noqa: F811
         p.wait_for_selector("#hub-studio-body .u-leg .u-x, #hub-slip-content .u-leg .u-x")
         p.wait_for_timeout(500)
         legs = p.evaluate(HIT, "#u-hub .u-leg .u-x")
-        assert legs and all(h["c"] and h["up"] and h["down"] and h["left"] and h["right"] for h in legs), legs
+        assert legs and all(h["c"] and h["w"] >= 40 and h["h"] >= 40 for h in legs), legs
         assert not p.errors, p.errors
     finally:
         c.close()
@@ -300,10 +299,13 @@ def test_board_hold_reason_has_full_text(browser, env, expansion, monkeypatch): 
     setup(env, monkeypatch, "dark")
     c, p = member(browser, env, DESK)
     try:
-        holds = p.evaluate("""[...document.querySelectorAll('#hub-rows .h-hold-why')].filter(e => e.getClientRects().length).map(e => [e.textContent.trim(), e.title, e.scrollWidth - e.clientWidth, Math.round(e.closest('tr').getBoundingClientRect().height)])""")
+        pick_sport(p, "nba")
+        holds = p.evaluate("""[...document.querySelectorAll('#hub-rows .h-hold-why')].filter(e => e.getClientRects().length).map(e => { const r = document.createRange(); r.selectNodeContents(e);
+          return [e.textContent.trim(), e.title, e.scrollWidth - e.clientWidth, Math.round(e.closest('tr').getBoundingClientRect().height), r.getBoundingClientRect().height / parseFloat(getComputedStyle(e).lineHeight)]; })""")
         rows = p.evaluate("""[...document.querySelectorAll('#hub-rows tr[data-record]')].filter(r => !r.querySelector('.h-hold-why')).slice(0, 4).map(r => Math.round(r.getBoundingClientRect().height))""")
-        assert holds and all(t and title for t, title, _, _ in holds), holds
-        assert all(over <= 1 for _, _, over, _ in holds), holds                                    # the reason is not cut
-        assert rows and max(h for _, _, _, h in holds) <= max(rows) + 1, (holds, rows)             # and its row is no taller than the others
+        far = [h for h in holds if h[0].startswith("Projection far")]
+        assert far and all(t and title for t, title, *_ in holds), holds
+        assert all(over <= 1 and 1.5 < lines <= 2.1 for _, _, over, _, lines in far), far          # the whole reason shows, on two lines, not "Projection far ..."
+        assert rows and max(h[3] for h in holds) <= max(rows) + 20, (holds, rows)                  # only the held row takes the second line (one text line more); the others are untouched
     finally:
         c.close()
