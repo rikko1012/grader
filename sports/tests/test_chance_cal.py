@@ -224,7 +224,8 @@ def test_sub_threshold_rows_stay_lean_not_no_bet():
                               stake_gate_passed=True)["label"] == "Lean Over"
 
 
-def test_failed_held_out_league_keeps_letters_held_but_prints_calibrated_chance():
+def test_failed_held_out_league_keeps_letters_held_but_prints_calibrated_chance(monkeypatch):
+    monkeypatch.setenv("SPORTS_NFL_PA1", "0")           # pc-1 alone: pa-1b wins for NFL while it is on
     _write(_obj(nba=("platt", [0.0, 0.5], "contain-rule"), nfl=("platt", [0.0, 0.5], "held")))
     assert containment.contained("nfl", "rec_yds") and not containment.contained("nba", "points")
     assert containment.snapshot()["pc1_held"] == {"nba": False, "nfl": True}
