@@ -143,3 +143,21 @@ html[data-ui-v3] #u-hub .h-share-field{display:block;box-sizing:border-box;width
   padding:0 12px;border:0;border-radius:var(--sc-r-md);background:var(--sc-s2);color:var(--sc-text);font:13px/1 var(--sc-font);box-shadow:var(--sc-ring)}
 html[data-ui-v3] .sc-v3-more .sc-more__a:focus-visible{outline:2px solid var(--sc-accent);outline-offset:-2px}
 @media (prefers-reduced-motion:reduce){html[data-ui-v3] .u-toast,html[data-ui-v3] .sc-v3-more,html[data-ui-v3] .sc-v3-scrim{transition:none!important;animation:none!important}}
+/* ------------------------------------------------------------------ ui-qol-1216 (B): the classic page under the v3 header
+   One brand, one slip counter, nothing hidden behind the v3 bars. The classic header keeps its game switch, grader form, tag and
+   Slip tray button; only its repeat of the brand gives way (the heading stays for screen readers). The rail starts below the v3
+   header and drops its own brand block. The v3 slip number reads the hub's slip, which is not on screen here, so it steps aside
+   while the page's own Slip tray button (the working counter) is shown. Phone: the classic section nav was drawn under the v3 tab
+   bar (out of reach); it sits in the page below the header instead, and the Slip tray bar rests on the tab bar with no gap. */
+html[data-ui-v3] body.sc-v3-shell>.scout-rail{top:var(--sc-top-h)}
+html[data-ui-v3] body.sc-v3-shell>.scout-rail>:is(.rail-brand,.rail-edition){display:none}
+html[data-ui-v3] body.sc-v3-shell>.wrap>header>.logo{display:none}
+html[data-ui-v3] body.sc-v3-shell>.wrap>header>h1{position:absolute;width:1px;height:1px;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+html[data-ui-v3]:not(.hub-open):has(#u-tray-btn:not([hidden])) body.sc-v3-shell [data-v3-count="slip"]{display:none}
+@media (max-width:760px){
+  html[data-ui-v3] body.sc-v3-shell>.wrap>.modes{position:static;padding:10px 0 2px;background:none;border:0;backdrop-filter:none;-webkit-backdrop-filter:none}
+  html[data-ui-v3]:has(body.sc-v3-shell>.wrap>.modes){--u-tray-lift:calc(60px + env(safe-area-inset-bottom))!important}
+}
+@media (max-width:640px){html[data-ui-v3] body.sc-v3-shell:has(>.wrap>.modes) .u-tray-btn:not(.u-docked){bottom:calc(60px + env(safe-area-inset-bottom))!important}}
+/* ui-qol-1216 (D): the Edge strip's first and last pill rest clear of the scroll fade */
+@media (max-width:1023px){html[data-ui-v3] #u-hub .sc-v3-edge__list{padding-left:8px;padding-right:24px}}
