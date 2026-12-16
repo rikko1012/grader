@@ -851,14 +851,18 @@ html[data-ui-v3] #u-hub #hub-board-section:has(#hub-empty:not([hidden]) [data-hu
   html[data-ui-v3] #u-hub #hub-table>tbody>tr[data-record] :is(.h-star,.h-add,.h-compare,.h-prop-toggle),html[data-ui-v3] #u-hub #hub-platform>button{position:relative}
   html[data-ui-v3] #u-hub #hub-table>tbody>tr[data-record] :is(.h-star,.h-add,.h-compare,.h-prop-toggle)::after,html[data-ui-v3] #u-hub #hub-platform>button::after{content:"";position:absolute}
   html[data-ui-v3] #u-hub #hub-table>tbody>tr[data-record] .h-star::after{inset:-6px -3px -6px -5px}   /* all the room between "+N props" and + Add: 34px wide, 40 tall */
-  html[data-ui-v3] #u-hub #hub-table>tbody>tr[data-record] .h-add::after{inset:-5px -6px -5px 0}
+  html[data-ui-v3] #u-hub #hub-table>tbody>tr[data-record] .h-add::after{inset:-5px 0}
+  /* only the 34px icon button needs the 6px beside it; the wider Side / Info buttons are 44px already, and a hit area past them made a full row read as too wide (board.js fitFooters) */
+  html[data-ui-v3] #u-hub #hub-table>tbody>tr[data-record] .h-add:not(.h-add-info):not(.h-add-alt):not(.selected)::after{inset:-5px -6px -5px 0}
   html[data-ui-v3] #u-hub #hub-table>tbody>tr[data-record] .h-compare::after{inset:-8px 0}
   html[data-ui-v3] #u-hub #hub-table>tbody>tr[data-record] .h-prop-toggle::after{inset:-10px 0}
   html[data-ui-v3] #u-hub #hub-platform{padding:4px 0!important;margin-top:-4px;margin-bottom:-4px}
   html[data-ui-v3] #u-hub #hub-platform>button::after{inset:-4px 0}
 }
-/* ui-qol-1216 (F): the star's tap area reaches 40px wide: 2px more room on each side of it, the hit area takes the rest */
-@media (max-width:640px){
+/* ui-qol-1216 (F): the star's tap area. 380px and wider: 2px more room on each side of it and the hit area takes the rest (40px
+   wide). Narrower phones have no spare width on the row's action line, so there it only takes the gaps it has (36px). */
+@media (max-width:640px){html[data-ui-v3] #u-hub #hub-table>tbody>tr[data-record] .h-star::after{inset:-6px -5px}}
+@media (min-width:380px) and (max-width:640px){
   html[data-ui-v3] #u-hub #hub-table>tbody>tr[data-record] .h-star{margin:0 2px}
   html[data-ui-v3] #u-hub #hub-table>tbody>tr[data-record] .h-star::after{inset:-6px -7px}
 }
