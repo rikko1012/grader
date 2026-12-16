@@ -1,7 +1,7 @@
 """Publication is independent from raw history and calibration experiments."""
 import json
 
-from gradecore import expansion_reliability as rel
+import expansion_reliability as rel
 from scripts import review_expansion_reliability as review
 from sports import expansion_board as board, expansion_elig, expansion_forecasts, expansion_research, expansion_settle
 

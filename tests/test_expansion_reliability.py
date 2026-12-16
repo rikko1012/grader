@@ -104,7 +104,7 @@ def test_below_band_other_models_and_rollback(monkeypatch):
 
 
 def test_published_hold_is_bound_to_the_same_offer_and_original_history():
-    from gradecore import expansion_reliability as rel
+    import expansion_reliability as rel
     doc = source("tennis")
     o, facts, f = case("tennis", doc, .96)
     frozen = copy.deepcopy(doc)
@@ -135,7 +135,7 @@ def test_published_hold_is_bound_to_the_same_offer_and_original_history():
     ("soccer", "prizepicks", "shots", "full_game", False),
 ])
 def test_do_not_pool_other_prices_stats_or_periods(sport, app, stat, scope, held):
-    from gradecore import expansion_reliability as rel
+    import expansion_reliability as rel
     f = dict(model_version=MODEL, sport=sport, platform=app, stat=stat, scope=scope, p_side=.65)
     assert rel.applies(f) is held
     assert not rel.applies(dict(f, p_side=.64999))
@@ -164,7 +164,7 @@ def test_frozen_pick_before_kickoff_is_held_but_settled_record_remains(monkeypat
 @pytest.mark.parametrize("sport,size", [("tennis", PHONE), ("soccer", DESK)])
 def test_held_estimate_member_view(expansion, sport, size, ctx, env):
     from playwright.sync_api import expect
-    from gradecore import expansion_reliability as rel
+    import expansion_reliability as rel
     doc = expansion[sport]
     case(sport, doc, .96560459, app="prizepicks")
     if sport == "soccer":
@@ -188,7 +188,7 @@ def test_held_estimate_member_view(expansion, sport, size, ctx, env):
 
 @pytest.mark.parametrize("side", ["over", "under"])
 def test_single_sided_publication_keeps_offered_chance_only(side):
-    from gradecore import expansion_reliability as rel
+    import expansion_reliability as rel
     doc = source("soccer")
     o, facts, f = case("soccer", doc, .04, side=side, single=True, push=.2)
     f["grade"] = "Lean"
