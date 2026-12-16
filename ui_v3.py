@@ -26,8 +26,8 @@ PREVIEW = "/preview/v3"                      # owner only: ?off=1 clears; /previ
 
 # Bundles: served at /v3/<name>. Order matters (tokens, then components, then the shell, then the page groups).
 BUNDLES = {
-    "member.css": ("tokens.css", "components.css", "shell.css", "board.css", "slips.css", "picks.css", "player.css", "player3.css", "line-inspector.css", "account.css", "views.css", "faces.css"),
-    "member.js": ("shell.js", "board.js", "slips.js", "picks.js", "art.js", "line-inspector.js", "player.js", "account.js", "views.js", "faces.js"),
+    "member.css": ("tokens.css", "components.css", "shell.css", "board.css", "slips.css", "picks.css", "player.css", "player3.css", "line-inspector.css", "account.css", "views.css", "faces.css", "duos.css"),
+    "member.js": ("shell.js", "board.js", "slips.js", "picks.js", "art.js", "line-inspector.js", "duos.js", "duo-card.js", "player.js", "account.js", "views.js", "faces.js"),
     "record.css": ("tokens.css", "components.css", "shell.css", "record.css"),
     "record.js": ("shell.js", "record.js"),
     "landing.css": ("tokens.css", "components.css", "shell.css", "landing.css"),
@@ -118,6 +118,8 @@ def route(path):
 
 def bundle(name):
     parts = BUNDLES[name]
+    if name.startswith("member.") and os.environ.get("SCOUT_CS2_COMPARE") == "0":
+        parts = tuple(p for p in parts if p not in ("duos.css", "duos.js", "duo-card.js"))
     mtimes = tuple((V3 / p).stat().st_mtime for p in parts)
     hit = _BUNDLE.get(name)
     if hit and hit[0] == mtimes:

@@ -225,6 +225,7 @@ def test_layout3_views_and_game_tab(browser, env, monkeypatch, sport, size):
         names = dict(tabs3(p))
         assert list(names)[0] == "results" and "evidence" in names and {"lines", "stats", "ask"} <= set(names)
         assert ("maps" in names) == (sport == "cs2")
+        assert ("duo" in names) == (sport == "cs2")
         assert "game" in names, names
         if sport in GAME:
             assert names["game"] == GAME[sport]
@@ -238,7 +239,8 @@ def test_layout3_views_and_game_tab(browser, env, monkeypatch, sport, size):
                 if p.locator(sel).count():
                     want = k == t or (k == "game" and t == "results" and p.locator(sel + ".is-inline").count() > 0)
                     assert vis(p, sel) == want, (sport, t, k)
-            assert vis(p, "#hub-card-body") == (t not in ("results", "maps")), (sport, t)
+            assert vis(p, "#hub-card-body") == (t not in ("results", "maps", "duo")), (sport, t)
+            assert vis(p, "#hub-detail > .v3p-duo") == (t == "duo")
             no_h_scroll(p)
         # the game tab: this game's own measures
         tab3(p, "game")

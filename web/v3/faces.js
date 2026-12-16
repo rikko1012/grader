@@ -44,6 +44,7 @@
       LOADING[sport] = 0; LAST[sport] = Date.now();
       if (d && d.p && d.n) {
         IDX[sport] = d;
+        if (sport === 'cs2' && window.ScoutV3.duos) window.ScoutV3.duos.photosReady();
         if (!Object.keys(d.p).length) LAST[sport] = Date.now() - REFRESH_MS + EMPTY_RETRY_MS;
         schedule();
       }
@@ -70,6 +71,11 @@
     if (sport) want(sport);
     return d && d.tn && team ? d.tn[String(team).trim()] || '' : '';
   }
+  /* Reuse the existing first-party index. Never match a CS2 photo by nickname. */
+  if (window.ScoutV3.duos) window.ScoutV3.duoPhoto = function (pid, team) {
+    var f = pid && face('cs2', '', pid);
+    return {portrait: f && f.i || '', logo: teamLogo('cs2', team) || (f && f.team === team && f.t) || ''};
+  };
 
   /* ---------------------------------------------------------------- the hub's line docs (teed, never re-fetched) */
   var nativeFetch = window.fetch;

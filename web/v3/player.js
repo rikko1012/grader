@@ -1729,7 +1729,7 @@
   }
   function tabs3Html(box, r, cur, g) {
     var hubTabs = [].slice.call(box.querySelectorAll(':scope > .h-card-tabs [data-hub="card-tab"]')).map(function (b) { return [b.getAttribute('data-id'), b.textContent.trim()]; }).filter(function (t) { return t[0] && t[0] !== 'overview'; });
-    var list = [['results', 'Results']].concat(r.sport === 'cs2' ? [['maps', 'Maps']] : [], g ? [['game', g.label]] : [], [['evidence', 'Evidence']], hubTabs);
+    var list = [['results', 'Results']].concat(r.sport === 'cs2' ? [['maps', 'Maps']] : [], r.sport === 'cs2' && V.duos ? [['duo', 'Head-to-head']] : [], g ? [['game', g.label]] : [], [['evidence', 'Evidence']], hubTabs);
     return '<div class="v3p-tabs3__in" role="tablist" aria-label="Research">' + list.map(function (t) { return '<button type="button" role="tab" data-v3p-tab="' + esc(t[0]) + '" aria-selected="' + (t[0] === cur) + '">' + esc(t[1]) + '</button>'; }).join('') + '</div>';
   }
   /* evidence: what supports the side, what works against it, and context. Every item says its sample and whether it moved the grade. */
@@ -1877,17 +1877,23 @@
     var dec = box.querySelector(':scope > #hub-decision'), hubTabs = box.querySelector(':scope > .h-card-tabs');
     var cur = T3[id] || 'results', g = gameOf(r, doc);
     if (cur === 'maps' && r.sport !== 'cs2') cur = 'results';
+    if (cur === 'duo' && (r.sport !== 'cs2' || !V.duos)) cur = 'results';
     if (cur === 'game' && !g) cur = 'results';
     /* the hub moved to one of its own tabs (a deep link, a keyboard shortcut): follow it. The game tab sits on one of the hub's tabs
        (g.hub) and keeps its place while the hub is on that one. */
     var ht = box.dataset.tab || 'overview';
     if (cur === 'game') { if (g.hub !== ht) cur = ht === 'overview' ? 'results' : ht; }
     else if (ht !== 'overview') cur = ht;
-    else if (cur !== 'results' && cur !== 'maps' && cur !== 'evidence') cur = 'results';
+    else if (cur !== 'results' && cur !== 'maps' && cur !== 'evidence' && cur !== 'duo') cur = 'results';
     T3[id] = cur; box.dataset.v3tab = cur; box.dataset.v3sport = r.sport || '';
     box.dataset.v3side = sideOf(r, st) || '';        /* chart colours: green = went the side on screen, red = missed it (owner 2026-12-04) */
     var tabs = put(box, 'v3p-tabs3', tabs3Html(box, r, cur, g), dec || lead);
-    var anchor = put(box, 'v3p-top2', chart2Html(r, doc, st, id) + ev3Html(r, doc, st, id, true) + matchupPanel(doc), tabs);
+    var afterTabs = tabs;
+    if (cur === 'duo') {
+      afterTabs = put(box, 'v3p-duo', '', tabs);
+      V.duos.mount(afterTabs, r, hmUrl(r, doc), nativeFetch);
+    } else drop(box, 'v3p-duo');
+    var anchor = put(box, 'v3p-top2', chart2Html(r, doc, st, id) + ev3Html(r, doc, st, id, true) + matchupPanel(doc), afterTabs);
     var gh = prof3Html(r, doc) + opp3Html(r, doc);
     if (gh) { anchor = put(box, 'v3p-game3', gh, anchor); anchor.classList.toggle('is-inline', !g); } else drop(box, 'v3p-game3');
     if (cur === 'game') openFx(box);
@@ -1927,6 +1933,7 @@
     var box = cur.box, doc = cur.doc, head = box.querySelector(':scope > .h-card-head');
     if (!head) return;
     var id = box.dataset.id, r = doc ? doc.record : null;
+    if (!r || r.sport !== 'cs2' || !L3) drop(box, 'v3p-duo');
     /* a record missing a part (no event / player / market block) still gets the v3 blocks, with dashes, never a thrown paint */
     if (r && !(r.event && r.player && r.market && r.offer)) r = Object.assign({}, r, {event: r.event || {}, player: r.player || {}, market: r.market || {}, offer: r.offer || {}});
     if (!r && LX && box.querySelector('#hub-card-body .h-detail-loading') && !box.querySelector('#hub-card-body .h-warning')) {
@@ -2040,7 +2047,7 @@
     }
     if (t.hasAttribute('data-v3p-fold')) { e.preventDefault(); FOLD3 = !t.parentNode.open; paint(); return; }
     if (t.hasAttribute('data-v3p-tab')) {
-      var tb = t.getAttribute('data-v3p-tab'), own = tb === 'results' || tb === 'maps' || tb === 'evidence', cg = tb === 'game' ? gameOf(cur3rec(box), cur3doc()) : null, hubTab = own ? 'overview' : cg ? cg.hub : tb;
+      var tb = t.getAttribute('data-v3p-tab'), own = tb === 'results' || tb === 'maps' || tb === 'duo' || tb === 'evidence', cg = tb === 'game' ? gameOf(cur3rec(box), cur3doc()) : null, hubTab = own ? 'overview' : cg ? cg.hub : tb;
       T3[id] = tb;
       var hb = box.querySelector(':scope > .h-card-tabs [data-hub="card-tab"][data-id="' + hubTab + '"]');
       if (hb && box.dataset.tab !== hubTab) hb.click();
