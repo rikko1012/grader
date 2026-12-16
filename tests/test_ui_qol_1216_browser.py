@@ -6,6 +6,8 @@ side, stake, projection or payload changes: every check below is about where som
 3 phone dock: the pick name keeps to two lines, both buttons 44px                   8 a board hold reason carries its full text
 4 phone tab strip: the active tab is scrolled into view                             9 "Market edge" heading has room above it
 5 table values do not break mid-number
+Batch 2: A the older landing variants and the sport pages draw the same mark        C desktop: Board / My picks / Slips / POTD / Edge share one left edge
+         B classic page under the v3 header: one brand, one slip counter            D EV selects carry the board's chevron; no Edge pill is left cut
 Real Handler, fixture data only."""
 import re
 from pathlib import Path
@@ -18,6 +20,8 @@ from tests.test_card_factors_browser import WANT, FLAGS
 from tests.test_expansion_main_board import expansion  # noqa: F401
 from tests.test_ui_v3_player_browser import setup, search
 from tests.test_ui_v3_card_layout3_browser import ready3
+from tests.test_pickem_ev_browser import ev_on  # noqa: F401
+from tests.test_landing_v3 import srv, seed as landing_seed, board as landing_board, JOIN  # noqa: F401
 
 WEB = Path(__file__).resolve().parents[1] / "web"
 ROW = "#hub-rows tr[data-record]"
@@ -236,8 +240,8 @@ def test_phone_tap_targets(browser, env, expansion, monkeypatch):  # noqa: F811
             assert hits and all(h["c"] for h in hits), (sel, hits)                                 # its own centre is still its own
             sizes[sel] = (min(h["w"] for h in hits), min(h["h"] for h in hits))
         assert all(h >= 40 for _, h in sizes.values()), sizes                                      # 40px tall everywhere
-        # 40px wide too, but for the star: it sits 5px from "+N props" and 3px from + Add, so it takes all the room between them (34px)
-        assert all(w >= (34 if sel.endswith(".h-star") else 40) for sel, (w, _) in sizes.items()), sizes
+        # 40px wide too, the star included (batch 2 F: 2px more room each side of it; its hit area ends where "+N props" and + Add begin)
+        assert all(w >= 40 for w, _ in sizes.values()), sizes
         # the row's own tap (the player name opens the card) still lands on the row, and the visual sizes did not move
         vis = p.evaluate("""(() => { const q = s => { const r = document.querySelector(s).getBoundingClientRect(); return [Math.round(r.width), Math.round(r.height)]; };
           return {star: q('#hub-rows .h-star'), add: q('#hub-rows .h-add'), chip: q('#hub-platform > button')[1], cmp: q('#hub-rows .h-compare')[1], more: q('#hub-rows .h-prop-toggle')[1]}; })()""")
@@ -309,3 +313,161 @@ def test_board_hold_reason_has_full_text(browser, env, expansion, monkeypatch): 
         assert rows and max(h[3] for h in holds) <= max(rows) + 20, (holds, rows)                  # only the held row takes the second line (one text line more); the others are untouched
     finally:
         c.close()
+
+
+# ================================================================== batch 2
+SEEN = "e => { const r = e.getBoundingClientRect(), cs = getComputedStyle(e); return r.width > 4 && r.height > 4 && cs.visibility !== 'hidden' && cs.display !== 'none' && !e.closest('[hidden]'); }"
+
+
+# ------------------------------------------------------------------ A the logo on the older landing variants and the sport pages
+@pytest.mark.parametrize("variant", ["story-pro", "story", "page", "sport"])
+def test_landing_variants_draw_the_meter_mark(browser, srv, monkeypatch, variant):  # noqa: F811
+    import landing_v3
+    import seo
+    for k in ("SCOUT_LANDING_FEATURES", "SCOUT_LANDING_HERO", "SCOUT_LANDING_PRO", "SCOUT_LANDING_AD", "SCOUT_LANDING_MULTI", "SCOUT_LANDING_MULTI2"):
+        monkeypatch.delenv(k, raising=False)
+    monkeypatch.setenv("SCOUT_LANDING_STORY", "0" if variant == "page" else "1")
+    if variant == "story":
+        monkeypatch.setenv("SCOUT_LANDING_PRO", "0")
+    landing_seed(srv, monkeypatch, landing_board())
+    landing_v3.reset()
+    try:
+        html = seo.sport_page("cs2", JOIN) if variant == "sport" else landing_v3.build(srv, JOIN, fetch=False)
+        html = html.decode("utf-8") if isinstance(html, bytes) else html
+        c = browser.new_context(viewport={"width": 1440, "height": 900}, color_scheme="dark")
+        try:
+            c.route("https://fonts.*/**", lambda r: r.abort())
+            c.route("http://pg.test/**", lambda r: r.fulfill(status=200, content_type="text/html", body=html) if r.request.url == "http://pg.test/" else r.abort())
+            p = c.new_page()
+            p.goto("http://pg.test/", wait_until="load")
+            p.wait_for_timeout(900)
+            got = p.evaluate("""() => { const tiles = [...document.querySelectorAll('.mark, .hx-brand i, .fx-brand i, .demo-nav strong i, .v3-ph__brand > span')];
+              const own = e => [...e.childNodes].filter(n => n.nodeType === 3).map(n => n.textContent).join('').trim();
+              return {tiles: tiles.map(e => [e.textContent.trim(), getComputedStyle(e).backgroundImage, Math.round(e.getBoundingClientRect().width), Math.round(e.getBoundingClientRect().height)]),
+                      old: [...document.querySelectorAll('body *')].filter(e => own(e) === '1T').map(e => e.outerHTML.slice(0, 120)), imgs: [...document.images].map(i => i.getAttribute('src'))}; }""")
+            assert len(got["tiles"]) >= 2 and not got["old"], got
+            for text, bg, w, h in got["tiles"]:
+                assert text == "" and "/favicon-96.png" in bg, got["tiles"]
+                assert (w, h) == (0, 0) or (w == h and 20 <= w <= 34), got["tiles"]            # the old tile's own square box (0 = a block not on screen at this width)
+            assert all("favicon" not in (i or "") for i in got["imgs"])                        # drawn from CSS: the pages' <img> lists are unchanged
+            low = p.evaluate("document.body.innerText").lower()
+            assert "hit rate" not in low and "hard rock" not in low
+        finally:
+            c.close()
+    finally:
+        landing_v3.reset()
+
+
+# ------------------------------------------------------------------ B the classic page under the v3 header
+@pytest.mark.parametrize("size", [DESK, {"width": 1000, "height": 800}, PHONE], ids=["desktop", "tablet", "phone"])
+def test_classic_page_has_one_brand_and_one_slip_counter(browser, env, monkeypatch, size):
+    c = context(browser, env, size, user="member1")
+    c.add_init_script("try{localStorage.setItem('scout-theme','dark')}catch(e){}")
+    p = c.new_page()
+    p.set_default_timeout(25000)
+    p.errors = []
+    p.on("pageerror", lambda e: p.errors.append(str(e)))
+    try:
+        p.goto(env.url + "/?view=classic#board")
+        p.wait_for_selector("#boardout .brow2.crow")
+        p.wait_for_selector("#u-tray-btn")
+        p.wait_for_timeout(800)
+        p.locator("#boardout button:has-text('Slip')").first.click()                       # the page's own slip takes a pick
+        p.wait_for_function("/Slip tray · 1/.test(document.querySelector('#u-tray-btn').textContent)")
+        p.evaluate("window.scrollTo(0, 0)")
+        p.wait_for_timeout(400)
+        got = p.evaluate("""() => { const seen = """ + SEEN + """, q = s => [...document.querySelectorAll(s)].filter(seen), box = e => { const r = e.getBoundingClientRect(); return [Math.round(r.left), Math.round(r.top), Math.round(r.right), Math.round(r.bottom)]; };
+          const tray = document.querySelector('#u-tray-btn'), bar = document.querySelector('.sc-v3-bar'), tabs = q('.sc-v3-tabs')[0], rail = q('.scout-rail')[0], hdr = document.querySelector('.wrap>header');
+          return {brands: q('.sc-v3-bar .sc-brand, .wrap>header>.logo, .wrap>header>h1, .rail-brand, .rail-mark, .rail-word, .rail-edition').map(e => e.className),
+            counters: q('#u-tray-btn, [data-v3-count=slip]').map(e => e.id || 'v3'), tray: box(tray), trayText: tray.textContent, bar: box(bar), tabs: tabs ? box(tabs) : null, rail: rail ? box(rail) : null, hdr: box(hdr),
+            h1: !!document.querySelector('.wrap>header>h1'), sportsw: q('.wrap>header .sportsw a').length, nav: q('#mode button, .scout-rail .rail-link').map(e => [e.textContent.trim(), box(e)]),
+            railTop: rail ? document.elementFromPoint(rail.getBoundingClientRect().left + 30, rail.getBoundingClientRect().top + 40) !== null && rail.contains(document.elementFromPoint(rail.getBoundingClientRect().left + 30, rail.getBoundingClientRect().top + 40)) : null,
+            hscroll: document.documentElement.scrollWidth - document.documentElement.clientWidth}; }""")
+        assert got["brands"] == ["sc-brand"], got                                             # the v3 header's brand is the only one drawn
+        assert got["counters"] == ["u-tray-btn"] and "Slip tray · 1" in got["trayText"], got   # one counter, and it is the one that counts this page's slip
+        assert got["h1"] and got["sportsw"] >= 2, got                                         # the heading stays in the page; the game switch is still there
+        bar_bottom = got["bar"][3]
+        assert got["hdr"][1] >= bar_bottom, got                                               # the classic header starts below the v3 header
+        if got["rail"]:
+            assert got["rail"][1] >= bar_bottom and got["railTop"], got                       # so does the rail: nothing of it under the bar
+        assert len(got["nav"]) >= 4, got                                                      # the classic section links are on screen
+        for name, b in got["nav"]:
+            hit = p.evaluate("([x, y]) => { const e = document.elementFromPoint(x, y); return e ? (e.closest('#mode button, .rail-link') || e).textContent.trim() : null; }", [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2])
+            assert hit == name, (name, hit, b)                                                # and each one takes its own tap (none sits under the v3 tab bar)
+        if got["tabs"]:
+            assert got["tray"][3] <= got["tabs"][1], got                                      # the Slip tray button ends where the v3 tab bar begins
+            if size["width"] <= 640:
+                assert got["tray"][3] == got["tabs"][1], got                                  # phone: resting on it, no strip of page between them
+        assert got["hscroll"] <= 0 and not p.errors, (got["hscroll"], p.errors)
+        p.locator("#u-tray-btn").click()                                                      # and it still opens the tray
+        p.wait_for_selector("#u-tray[open]")
+    finally:
+        c.close()
+
+
+# ------------------------------------------------------------------ C one left edge across the sections (desktop)
+LEFT_EDGE = """() => { const seen = """ + SEEN + """; const c = document.querySelector('#hub-center');
+  const e = [...c.querySelectorAll('h1, h2, .h-section-head, .pd-head, .sb-band .sc-lit__title')].filter(seen).filter(e => e.getBoundingClientRect().top < innerHeight)[0];
+  return e ? Math.round(e.getBoundingClientRect().left) : null; }"""
+
+
+def test_sections_share_the_boards_left_edge(browser, env, expansion, ev_on, monkeypatch):  # noqa: F811
+    import potd
+    from tests.test_potd_browser import pick as potd_pick
+    setup(env, monkeypatch, "dark")
+    potd.reset()
+    potd.freeze("cs2", potd_pick())
+    pages = {"board": "/#all-sports", "picks": "/#/picks", "slips": "/#/slips", "potd": "/#/tools?v3=potd", "ev": "/#/ev", "record": "/#/record"}
+    try:
+        edges = {}
+        for name, size in (("1440", DESK), ("1920", {"width": 1920, "height": 1000}), ("390", PHONE)):
+            c, p = member(browser, env, size)
+            try:
+                for k, path in pages.items():
+                    p.goto(env.url + path)
+                    p.wait_for_timeout(1500)
+                    edges[(name, k)] = p.evaluate(LEFT_EDGE)
+                    assert h_scroll(p) <= 0, (name, k)
+                if name == "1440":
+                    p.goto(env.url + "/#/slips")
+                    p.wait_for_selector("#hub-studio-section:not([hidden]) .sb-band")
+                    band = p.evaluate("(() => { const r = document.querySelector('#hub-studio-section .sb-band').getBoundingClientRect(); return [Math.round(r.left), Math.round(innerWidth - r.right)]; })()")
+                    assert band == [0, 0], band                                               # the Slips header band runs edge to edge, like the Board's
+                assert not p.errors, p.errors
+            finally:
+                c.close()
+        for name in ("1440", "1920"):
+            assert {edges[(name, k)] for k in pages} == {24}, edges                           # the Board's gutter, everywhere
+        assert [edges[("390", k)] for k in pages] == [16, 16, 16, 24, 16, 16], edges              # phone: as it was
+    finally:
+        potd.reset()
+
+
+# ------------------------------------------------------------------ D EV selects and the Edge strip
+def test_ev_selects_and_edge_strip(browser, env, ev_on, monkeypatch):  # noqa: F811
+    setup(env, monkeypatch, "dark")
+    for size in (DESK, PHONE):
+        c, p = member(browser, env, size)
+        try:
+            board_chevron = p.evaluate("getComputedStyle(document.querySelector('#hub-sort')).backgroundImage")
+            assert "svg" in board_chevron
+            p.goto(env.url + "/#scout/ev")
+            p.wait_for_selector("#hub-ev-body #ev-entry")
+            p.wait_for_timeout(600)
+            sel = p.evaluate("""[...document.querySelectorAll('#hub-ev-section select')].filter(e => e.getClientRects().length).map(e => { const cs = getComputedStyle(e); return [e.id, cs.appearance, cs.backgroundImage, parseFloat(cs.paddingRight), Math.round(e.getBoundingClientRect().height)]; })""")
+            assert {"ev-entry", "ev-slip-count"} <= {s[0] for s in sel}, sel
+            for sid, appearance, bg, pr, h in sel:
+                assert appearance == "none" and bg == board_chevron and pr >= 30 and h >= 40, (sid, appearance, bg[:40], pr, h)   # the board filters' chevron, with room for it
+            p.locator("#ev-entry").focus()
+            assert p.evaluate("getComputedStyle(document.querySelector('#ev-entry')).backgroundImage") == board_chevron      # focus keeps it
+            if size is PHONE:
+                # every Edge pill can be brought fully into the strip's clear part (inside the fade at each end)
+                pills = p.evaluate("""(() => { const l = document.querySelector('#u-hub .sc-v3-edge__list'), out = [], lr = () => l.getBoundingClientRect();
+                  for (const b of l.querySelectorAll('.sc-pill')) { l.scrollLeft = b.offsetLeft - l.offsetLeft - 8; const r = b.getBoundingClientRect(); out.push([b.textContent.trim(), r.left - lr().left >= 8 - .5, lr().right - r.right >= 20 - .5 || l.scrollLeft < l.scrollWidth - l.clientWidth - 1]); }
+                  l.scrollLeft = l.scrollWidth; const last = l.querySelector('.sc-pill:last-child').getBoundingClientRect(); l.scrollLeft = 0; const first = l.querySelector('.sc-pill').getBoundingClientRect();
+                  return {pills: out, lastClear: lr().right - last.right, firstClear: first.left - lr().left, scrolls: l.scrollWidth > l.clientWidth, ov: getComputedStyle(l).overflowX}; })()""")
+                assert len(pills["pills"]) >= 4 and pills["scrolls"] and pills["ov"] == "auto", pills
+                assert pills["firstClear"] >= 8 and pills["lastClear"] >= 20, pills                # at rest the first pill, and at the end the last, are clear of the fade
+            assert h_scroll(p) <= 0 and not p.errors, p.errors
+        finally:
+            c.close()
