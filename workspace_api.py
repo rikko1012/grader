@@ -2165,8 +2165,8 @@ def get_player_compare(h, srv, q, member, scratch, name):
          r.get("opp_name") or r.get("opponent"), _role(r))
         for r in index.values() if event_id(r)[0] == event))
     if not fx or not any(str(p["id"]) == str(x.get("player_id")) for p in fx["listed"]):
-        return h.send(200, {"event": event, "players": [], "reason": "unconfirmed"})
-    key, compute = cs2_matchups.job(fx)
+        return h.send(200, {"event": event, "players": [], "reason": "lineup_pending"})
+    key, compute = cs2_matchups.job(fx, role_label=srv.card_role_label)
     try:
         st, body = srv.shared(key, compute, ttl=300, wait=8)
     except Exception:

@@ -45,6 +45,30 @@ def test_recent_team_members_never_displace_listed_players(monkeypatch):
     assert len(m._complete(fixture(), today, 99)) == 2
 
 
+def test_only_verified_recent_players_receive_the_existing_display_label(monkeypatch):
+    recent = dict(id=3, name="rookie", team="Aces", source="recent", role="")
+    monkeypatch.setattr(m, "_recent", lambda team, *_: [recent.copy()] if team == "Aces" else [])
+    monkeypatch.setattr(m.source, "_run", lambda f: f(None))
+    calls = []
+
+    def label(data):
+        calls.append(data["player_block"])
+        return "Entry"
+
+    def read(cur, people, *args):
+        assert not calls and people[-1]["role"] == ""
+        return people
+
+    monkeypatch.setattr(m, "_read", read)
+    _, compute = m.job(fixture(), role_label=label)
+    people = json.loads(compute()[1])["players"]
+    assert calls == [{"player": {"nick": "rookie"}, "playing_for": "Aces"}]
+    assert {p["id"]: p["role"] for p in people} == {1: "IGL · Support", 2: "IGL", 3: "Entry"}
+    monkeypatch.setattr(m, "_read", lambda cur, people, *args: people[:-1])
+    compute()
+    assert len(calls) == 1
+
+
 def test_recent_age_gate_and_status(monkeypatch):
     monkeypatch.setattr(m.source, "resolve_team", lambda team: 4)
     today = dt.date(2026, 12, 16)

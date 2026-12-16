@@ -150,14 +150,6 @@ def _complete(fx, today, skip):
     for p in extras:
         if freq[p["id"]] != 1:
             continue
-        try:
-            import cs2_roles
-            import role_display
-            nick, team = p["name"], p["team"]
-            stat = cs2_roles.card_role(nick, team, facts=True)
-            p["role"] = _text(role_display.cs2_label(nick, team, stat=stat))
-        except Exception:
-            pass  # a player can be compared without assigning them a role
         people.append(p)
     return people
 
@@ -197,7 +189,7 @@ def _read(cur, people, today, skip):
     return list(verified.values())
 
 
-def job(fx):
+def job(fx, *, role_label=None):
     """Same bounded computation for every offered player, book, stat and side of this fixture."""
     today = dt.datetime.now(dt.timezone.utc).date()
     key = ("ws_cs2_compare", today.isoformat(), hashlib.sha256(json.dumps(fx, sort_keys=True).encode()).hexdigest())
@@ -206,6 +198,16 @@ def job(fx):
         skip = int(fx["event"].split(":")[1])
         people = _complete(fx, today, skip)
         verified = source._run(lambda cur: _read(cur, people, today, skip))
+        # Only decorate verified roster additions. Reuse the server's card label
+        # after reading the numbers so a display role can never affect a stat.
+        for p in verified:
+            if role_label is None or p.get("source") != "recent":
+                continue
+            try:
+                block = {"player": {"nick": p["name"]}, "playing_for": p["team"]}
+                p["role"] = _text(role_label({"player_block": block}))
+            except Exception:
+                p["role"] = ""  # a missing role never blocks a comparison
         doc = {"event": fx["event"], "teams": fx["teams"], "players": verified, "fields": FIELDS,
                "asOf": today.isoformat(), "maxMaps": MAX_MAPS}
         return 200, json.dumps(doc, allow_nan=False, separators=(",", ":")).encode("utf-8")
