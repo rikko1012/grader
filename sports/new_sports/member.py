@@ -717,6 +717,9 @@ def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_B
                 "history": {"games": games, "windows": windows,
                             "avg": (sum(g["value"] for g in games[:10]) / len(games[:10])) if games else None},
             })
+            if sport == "cbb" and o["platform"] == "underdog":
+                from .cbb_roster import binding
+                rows[-1]["identity"]["cbb_binding"] = binding(o, rows[-1], numbered="cbb_number" in ident["proof"])
             if rotation is not None:
                 cbb_rotation.prepare(rotation, rows[-1], r, now)
     finally:
