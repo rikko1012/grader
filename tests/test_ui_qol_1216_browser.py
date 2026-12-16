@@ -236,7 +236,18 @@ def test_phone_tap_targets(browser, env, expansion, monkeypatch):  # noqa: F811
         before = p.evaluate("""[...document.querySelectorAll('#hub-rows tr[data-record]')].slice(0, 3).map(r => Math.round(r.getBoundingClientRect().height))""")
         sizes = {}
         for sel in ("#hub-rows .h-star", "#hub-rows .h-add", "#hub-rows .h-compare", "#hub-rows .h-prop-toggle", "#hub-platform > button"):
-            hits = p.evaluate(HIT, sel)
+            if sel == "#hub-platform > button":                 # the app strip scrolls sideways (bugfix-1216: Refresh keeps its place on the row)
+                hits = []
+                for i in range(p.locator(sel + ":visible").count()):
+                    p.locator(sel + ":visible").nth(i).evaluate("b => { const s = b.parentElement; s.scrollLeft = b.offsetLeft - s.offsetLeft - (s.clientWidth - b.offsetWidth) / 2; }")
+                    p.wait_for_timeout(120)
+                    name = p.locator(sel + ":visible").nth(i).evaluate("b => b.getAttribute('aria-label') || b.textContent.trim()")
+                    one = [h for h in p.evaluate(HIT, sel) if h["t"] == name or name.startswith(h["t"])]
+                    assert one, name
+                    hits += one
+                p.evaluate("document.querySelector('#hub-platform').scrollLeft = 0")
+            else:
+                hits = p.evaluate(HIT, sel)
             assert hits and all(h["c"] for h in hits), (sel, hits)                                 # its own centre is still its own
             sizes[sel] = (min(h["w"] for h in hits), min(h["h"] for h in hits))
         assert all(h >= 40 for _, h in sizes.values()), sizes                                      # 40px tall everywhere
