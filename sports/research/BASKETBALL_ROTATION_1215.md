@@ -40,3 +40,9 @@ The NBA comparison covered recent-role forecasts. It does not establish the accu
 Check the NBA forward summary's rotation count, then inspect compact forecasts and player views for the same total. For CBB check rotation, rotation_eligible, rotation_limited and rotation_errors in board counts. Compare new outcomes by market, game, exact version and lineup basis. Preserve unavailable offers and reasons in coverage checks.
 
 Set SPORTS_NBA_ROTATION=0 or SPORTS_CBB_ROTATION=0 on the sports service and rebuild the affected snapshot to revert just that sport. Each switch leaves the base model and prospective research records intact. No database migration is involved.
+
+## College forecast refresh
+
+On December 15 at 23:52 UTC, 93 of 598 fresh CBB offers had an expired underlying forecast. The rotation step processed 274 of 274 eligible offers. Earlier in the pipeline, the CBB worker had spent 46.6 seconds loading history and processed only 21 of 518 due offers. Watch warm_s.cbb and capture_by_sport.cbb in the shadow report, then compare forecast_stale, quote_differs and no_forecast on a newly built board. A price update alone must never extend a forecast.
+
+For CBB in observed mode, the worker can recover the original ordered population keys from existing indexes in one read snapshot. It checks event start, observation and import availability before ranking corrections, including records in archives. The 400-day window, 60,000-row limit, full payload lookup, prior fingerprints, model and forecast expiry are unchanged. Missing indexes or an oversized set use the original scan. SPORTS_CBB_INDEX_READ=0 restores that scan independently. No extra database or index is created.
