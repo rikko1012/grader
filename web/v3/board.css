@@ -869,3 +869,18 @@ html[data-ui-v3] #u-hub #hub-board-section:has(#hub-empty:not([hidden]) [data-hu
   html[data-ui-v3] #u-hub #hub-table>tbody>tr[data-record] .h-star{margin:0 2px}
   html[data-ui-v3] #u-hub #hub-table>tbody>tr[data-record] .h-star::after{inset:-6px -7px}
 }
+/* ui-qol-1216: the icon-only add button keeps its (zero-size) words in a second grid row; pack both rows so the icon sits in the middle */
+html[data-ui-v3] #u-hub #hub-table .h-add:not(.h-add-info):not(.h-add-alt):not(.selected){align-content:center}
+/* ui-qol-1216: on phones Sort asks for the room its longest common label needs, not the widest option, so List / By game stays beside it */
+@media (max-width:640px){
+  html[data-ui-v3] #u-hub #hub-board-section .h-sortbar{flex:1 1 215px}
+  html[data-ui-v3] #u-hub #hub-board-section #hub-sort{padding-right:28px!important}
+}
+/* ui-qol-1216: a 320px phone. The widest footer ("5 books" "+52 props" star "Info") no longer fits one line since the portrait and the
+   wider font came in: the add button left the card. Only a row board.js measured as too wide (.sc-foot2) takes the stacked footer the
+   narrower screens use; every other row keeps its one line. */
+@media (min-width:301px) and (max-width:359px){
+  html[data-ui-v3] #u-hub #hub-table>tbody>tr[data-record].sc-foot2.sc-foot2.sc-foot2{grid-template-areas:"pl pl pl pl sd sd sd sd" "mk mk mk mk mk mk mk mk" "ln ln pj pj pj gr gr gr" "hi hi hi hi hi ed ed ed" "nt nt nt nt nt nt nt nt" "me me me me me me me me" "cp cp cp . . . . ." "mo mo mo mo mo mo st ad"!important}
+  html[data-ui-v3] #u-hub #hub-table.h-has-medge>tbody>tr[data-record].sc-foot2.sc-foot2.sc-foot2{grid-template-areas:"pl pl pl pl sd sd sd sd" "mk mk mk mk mk mk mk mk" "ln ln pj pj pj gr gr gr" "hi hi hi hi hi ed ed ed" "mx mx mx mx mx mx mx mx" "nt nt nt nt nt nt nt nt" "me me me me me me me me" "cp cp cp . . . . ." "mo mo mo mo mo mo st ad"!important}
+  html[data-ui-v3] #u-hub #hub-table>tbody>tr[data-record].sc-foot2>td.h-c-compare{justify-self:start}
+}

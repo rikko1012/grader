@@ -471,3 +471,18 @@ def test_ev_selects_and_edge_strip(browser, env, ev_on, monkeypatch):  # noqa: F
             assert h_scroll(p) <= 0 and not p.errors, p.errors
         finally:
             c.close()
+
+
+def test_phone_sort_row_stays_one_line_and_add_icon_is_centred(browser, env, expansion, monkeypatch):  # noqa: F811
+    """List / By game sits beside Sort at 390px, and the icon-only add button keeps its icon in the middle."""
+    c, p = member(browser, env, PHONE)
+    try:
+        tops = p.evaluate("['.h-sortbar', '.h-viewmode'].map(s => Math.round(document.querySelector('#hub-board-section ' + s).getBoundingClientRect().top))")
+        assert abs(tops[0] - tops[1]) <= 2, tops
+        row1 = p.evaluate(f"(b => [getComputedStyle(b).alignContent, getComputedStyle(b).gridTemplateRows, b.clientHeight])(document.querySelector('{ROW} .h-add'))")
+        rows = [float(x) for x in re.findall(r"[\d.]+", row1[1])]
+        assert row1[0] == "center" and rows[0] <= 16 and sum(rows) <= 17, row1   # 15px icon row + an empty text row, packed in the middle
+        assert p.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        assert not p.errors, p.errors
+    finally:
+        c.close()
