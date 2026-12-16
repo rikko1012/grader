@@ -179,3 +179,22 @@ def test_700_open_cards_build_once_and_a_failed_read_is_a_503(monkeypatch):
     assert len(out) == 700 and {s for s, _ in out} == {200} and len(built) == 1
     assert json.loads(out[0][1])["events"]["hltv:1"]["prices"] == [1.5, 2.6]
     assert team_odds.shared(server, "nba", lambda: 1 / 0, None)[0] == 503
+
+
+def test_lol_names_follow_the_shared_alias_file_without_importing_lol():
+    same = [("Cloud9 Kia", "C9"), ("BNK FearX", "FOX"), ("Team Liquid", "Liquid"), ("FURIA Esports", "FURIA"), ("Team WE", "WE")]
+    other = [("Karmine Corp Blue", "Karmine Corp"), ("The Secret Club", "Team Secret"), ("T1", "T2"), ("", "T1"), (None, None)]
+    assert all(team_odds.lol_same(a, b) and team_odds.lol_same(b, a) for a, b in same)
+    assert not any(team_odds.lol_same(a, b) for a, b in other)
+
+
+def test_the_listing_reader_keeps_only_open_tight_two_team_markets():
+    at = NOW.timestamp()
+    m = {"id": "1", "outcomes": '["A", "B"]', "gameStartTime": (NOW + timedelta(hours=2)).strftime("%Y-%m-%d %H:%M:%S+00"),
+         "bestBid": .60, "bestAsk": .64, "active": True, "acceptingOrders": True, "closed": False, "sportsMarketType": "moneyline"}
+    got = team_odds.winners([{"markets": [m, m]}], at)["games"]
+    assert len(got) == 1 and got[0]["teams"] == ["A", "B"] and abs(got[0]["quotes"][0]["prices"][0] - .62) < 1e-9
+    bad = [{"closed": True}, {"closed": None}, {"active": False}, {"acceptingOrders": False}, {"bestAsk": .75}, {"bestBid": 0},
+           {"outcomes": '["A", "A"]'}, {"outcomes": "broken"}, {"sportsMarketType": "totals"}, {"gameStartTime": "2020-01-01 00:00:00+00"}]
+    assert not [x for x in bad if team_odds.winners([{"markets": [dict(m, **x)]}], at)["games"]]
+    assert not team_odds.winners([{"live": True, "markets": [m]}], at)["games"]

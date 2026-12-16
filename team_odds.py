@@ -14,7 +14,10 @@ A price is left out, never guessed, when:
 SCOUT_TEAM_ODDS=0 turns it off (the route is then the unknown route and the card shows no odds)."""
 import json
 import os
+import re
+import unicodedata
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 # Polymarket's tag of each sport's matches (GET /sports, read 2026-12-16) and, where one tag holds two competitions, the series wanted
 POLY = {"dota": (102366, None), "valorant": (101672, None), "cod": (100230, None), "nhl": (899, None), "cbb": (102114, "ncaa-cbb"),
@@ -283,10 +286,79 @@ POLY_KEYS = ("id", "question", "outcomes", "gameStartTime", "bestBid", "bestAsk"
              "sportsMarketType", "events")
 
 
+def _jl(v):
+    try:
+        v = json.loads(v) if isinstance(v, str) else v
+    except ValueError:
+        return []
+    return v if isinstance(v, list) else []
+
+
+def winners(events, at):
+    """Polymarket events -> winner games: an open listing that has not started, two teams, both sides quoted within 10 points. The same
+    rule as the LoL worker's own file (lol/odds.py); the member app never imports lol (lol/tests/test_lol_isolation.py)."""
+    seen = datetime.fromtimestamp(at, timezone.utc)
+    out, ids = [], set()
+    for e in events:
+        if any(e.get(k) for k in ("closed", "live", "ended", "archived")):
+            continue
+        for m in e.get("markets") or []:
+            if (m.get("sportsMarketType") != "moneyline" or m.get("closed") is not False or m.get("archived")
+                    or m.get("acceptingOrders") is False or m.get("active") is False):
+                continue
+            start = _ts(re.sub(r"([+-]\d{2})$", r"\1:00", str(m.get("gameStartTime") or "").strip().replace(" ", "T", 1)))
+            names, key = _jl(m.get("outcomes")), m.get("id")
+            if not start or start <= seen or not key or key in ids or len(names) != 2 or names[0] == names[1]:
+                continue
+            if not all(isinstance(n, str) and n.strip() for n in names):
+                continue
+            try:
+                bid, ask = float(m.get("bestBid") or 0), float(m.get("bestAsk") or 0)
+            except (TypeError, ValueError):
+                continue
+            if not (0 < bid <= ask < 1 and ask - bid <= 0.10 + 1e-12):
+                continue
+            mid = (bid + ask) / 2
+            ids.add(key)
+            out.append({"id": str(key), "teams": names, "start": start.isoformat(), "seen_at": seen.isoformat(),
+                        "quotes": [{"source": "Polymarket", "kind": "midpoint", "prices": [mid, 1 - mid]}]})
+    return {"observed_at": seen.isoformat(), "games": sorted(out, key=lambda g: g["start"])}
+
+
+LOL_GENERIC = {"team", "esports", "esport", "gaming", "e", "sports"}
+LOL_ALIASES = Path(__file__).resolve().parent / "lol" / "team_aliases.json"
+_LOL = {}
+
+
+def _lol_keys(name):
+    """(whole name, name without generic words), as lol/teams.py reads a team."""
+    s = unicodedata.normalize("NFKD", str(name or ""))
+    s = "".join(c for c in s if not unicodedata.combining(c)).lower()
+    words = re.sub(r"[^a-z0-9 ]+", " ", s).split()
+    return re.sub(r"[^a-z0-9]", "", s), "".join([w for w in words if w not in LOL_GENERIC] or words)
+
+
+def lol_same(a, b):
+    """lol/teams.same_team: equal names, equal without generic words, or one group of lol/team_aliases.json (read as data)."""
+    if not a or not b:
+        return False
+    if not _LOL:
+        try:
+            groups = json.loads(LOL_ALIASES.read_text(encoding="utf-8")).get("groups") or []
+        except (OSError, ValueError):
+            groups = []
+        for i, names in enumerate(groups):
+            for k in {k for n in names for k in _lol_keys(n) if k}:
+                _LOL.setdefault(k, set()).add(i)
+    (na, ca), (nb, cb) = _lol_keys(a), _lol_keys(b)
+    if na == nb or (ca == cb and len(ca) >= 2):
+        return True
+    ids = lambda *ks: set().union(*(_LOL.get(k, set()) for k in ks))                                                    # noqa: E731
+    return bool(ids(na, ca) & ids(nb, cb))
+
+
 def poly_games(sport, now):
-    """The read as winner games (lol.odds.series_winners: an open listing, two teams, both sides quoted within 10 points). A best-of-2
-    can end level, so its price is not a win chance."""
-    from lol.odds import series_winners
+    """The read as winner games. A best-of-2 can end level, so its price is not a win chance."""
     at, rows = poly_read(sport, now)
     events = []
     for m in rows:
@@ -295,7 +367,7 @@ def poly_games(sport, now):
         if (series and e.get("seriesSlug") != series) or "(BO2)" in str(m.get("question")):
             continue
         events.append({k: e.get(k) for k in ("closed", "live", "ended", "archived")} | {"markets": [m]})
-    return series_winners(events, at)
+    return winners(events, at)
 
 
 def payload(srv, sport, snap, record, now=None):
@@ -317,10 +389,8 @@ def payload(srv, sport, snap, record, now=None):
     if sport == "cs2":
         return {"sport": sport, "events": cs2(events, doc, norm, now)}
     if sport == "lol":
-        from lol.teams import same_team
-
         def fit(names, listed):
-            return 2 * any(same_team(n, listed) for n in names)
+            return 2 * any(lol_same(n, listed) for n in names)
     else:
         fit = fits(sport, norm)
     return {"sport": sport, "events": games(sport, events, doc, fit, now)}
