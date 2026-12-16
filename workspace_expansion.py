@@ -134,8 +134,8 @@ def _forecast(o, research, forecasts, published_at=None):
 
 def _letter_at(p, o, side):
     """px-1: the stored letter's own rule (sports/expansion_forecasts.make_forecast) read at the corrected chance."""
-    from gradecore import policy
-    return policy.grade(p, o['platform'], o.get('variant') or 'unknown', multiplier=(o['sides'].get(side) or {}).get('multiplier')).letter
+    import workspace_api
+    return workspace_api.policy_letter(p, o['platform'], o.get('variant') or 'unknown', (o['sides'].get(side) or {}).get('multiplier'))
 
 
 def member_stake_reason(f, saved_games=None, shown=None):

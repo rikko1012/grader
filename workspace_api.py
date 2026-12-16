@@ -2099,6 +2099,13 @@ def get_line(h, srv, q, member, scratch, name):
     return h.send(st, body)
 
 
+def policy_letter(p, book, variant, multiplier=None):
+    """The shared policy's letter at one chance (px-1's member display re-reads a stored letter at the corrected chance). This module is
+    the member app's gradecore boundary (gradecore/tests/test_core.py); no capture, no stake."""
+    from gradecore import policy
+    return policy.grade(p, book, variant, multiplier=multiplier).letter
+
+
 PMAPS_TTL = 120
 
 
