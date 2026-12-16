@@ -117,7 +117,7 @@
     var f = h('figure', 'v3-phone');
     f.setAttribute('aria-label', 'The Grader player page on a phone: map stats, Anubis and Dust 2 picked and combined');
     f.innerHTML = '<div class="v3-phone__screen"><div class="v3-phone__ui">'
-      + '<div class="v3-ph__bar"><span class="v3-ph__brand"><span aria-hidden="true">1T</span>Prop Grader</span><span class="v3-ph__grow"></span><span class="v3-ph__ic" aria-hidden="true">' + (I.search || '') + '</span><span class="v3-ph__ic" aria-hidden="true">' + (I.sun || '') + '</span></div>'
+      + '<div class="v3-ph__bar"><span class="v3-ph__brand"><span aria-hidden="true"></span>Prop Grader</span><span class="v3-ph__grow"></span><span class="v3-ph__ic" aria-hidden="true">' + (I.search || '') + '</span><span class="v3-ph__ic" aria-hidden="true">' + (I.sun || '') + '</span></div>'
       + '<div class="v3-ph__body"><div class="v3-ph__head"><b>Map stats</b><small>HLTV, last 12 months, to 28 Oct · colour vs all-maps avg</small></div>'
       + '<p class="v3-ph__h">Likeliest in Maps 1-2</p>' + card(CAP.maps[0]) + card(CAP.maps[1])
       + '<p class="v3-ph__sort">Sort the rest <span class="sc-pill" aria-pressed="true">In Maps 1-2</span></p>' + card(CAP.maps[2]) + card(CAP.maps[3]) + '</div>'

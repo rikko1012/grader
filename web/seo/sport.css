@@ -153,3 +153,5 @@ h3{font-size:19px;line-height:1.25;font-weight:600;letter-spacing:-.01em}
   .foot nav a{min-height:44px}
 }
 @media (prefers-reduced-motion:reduce){html{scroll-behavior:auto}.btn,.sp-card{transition:none}.btn:hover,.sp-card:hover{transform:none}}
+/* ui-qol-1216: the brand tile shows the Prop Grader meter mark (the site icon) in place of the old text tile; same box */
+.mark{background:url(/favicon-96.png) center/100% 100% no-repeat}

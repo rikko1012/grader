@@ -552,3 +552,5 @@ button,input,select{font-family:inherit}
 .sport-explorer>small{display:block;color:#aab8cc;font-size:11px;line-height:1.5;margin-top:10px}
 @media(max-width:480px){.sport-explorer summary span{display:block;margin-left:17px}.sport-explorer{margin-top:20px}}
 @media(max-width:520px){.pk{gap:10px}.pk-c{padding:14px}.pk-p b{font-size:22px}}
+/* ui-qol-1216: the brand tile shows the Prop Grader meter mark (the site icon) in place of the old text tile; same box */
+.mark,.demo-nav strong i{background:url(/favicon-96.png) center/100% 100% no-repeat}

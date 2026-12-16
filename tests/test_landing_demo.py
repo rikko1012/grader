@@ -47,11 +47,11 @@ ROOT = landing_v3.ROOT
 # /terms, /privacy and /contact (landing-page.css: their 44 px tap height). The story footer sits outside the PRO / NOPRO blocks, so the PRO-disabled page gains the same
 # links and test_landing_pro.PRIOR_TEMPLATE is re-pinned with it.
 PINNED = {
-    "web/v3/landing-story.html": "39bb041731afccba", "web/v3/landing-story.css": "68540e2be99b17f2",
-    "web/v3/landing-story.js": "c66a8d06cd207e0d", "web/v3/landing-hero.css": "7eca23e52fc0fc5b",
-    "web/v3/landing-hero.js": "0190f8b1438ca90b", "web/v3/landing-features.css": "2b89da07a8d4d7e9",
-    "web/v3/landing-features.js": "db64d649264cab0b", "web/v3/landing.html": "36a86911ae065749",
-    "web/v3/landing-page.css": "bb8996621244404a", "web/v3/landing-page.js": "62f116f87fbd7bde",
+    "web/v3/landing-story.html": "09ccecb5a1a6d4b8", "web/v3/landing-story.css": "ef70ac8ea09b3a16",
+    "web/v3/landing-story.js": "c073c74e25a07681", "web/v3/landing-hero.css": "8765f7580d1ce67a",
+    "web/v3/landing-hero.js": "eda617faf02ddbe1", "web/v3/landing-features.css": "3341429c2d1f17e0",
+    "web/v3/landing-features.js": "af691b236511a176", "web/v3/landing.html": "c1ef16f8b42bf435",
+    "web/v3/landing-page.css": "a9c92f813e339b50", "web/v3/landing-page.js": "62f116f87fbd7bde",
     "web/v3/landing-fallback.json": "e0d34723c2a983e8", "web/landing.html": "d29b79d1d3a7525e",
 }
 HEDGE = re.compile(r"\b(may|might|likely|probably|perhaps|possibly|could be|tonight)\b", re.I)

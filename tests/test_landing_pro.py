@@ -26,7 +26,7 @@ from tests.test_landing_v3 import JOIN, REVIEWS, board, seed, srv, wait_builder 
 from tests.test_landing_words import hits, inline_js, strip_js_comments, words
 
 ROOT = landing_v3.ROOT
-PRIOR_TEMPLATE = "24a3ac3d886da1c6"       # web/v3/landing-story.html before the upgrade pass (tests/test_landing_demo.py pinned it); legal-1210 footer links re-pinned
+PRIOR_TEMPLATE = "5b5e8b30d0bb6021"       # web/v3/landing-story.html before the upgrade pass (tests/test_landing_demo.py pinned it); legal-1210 footer links re-pinned
 SECTIONS = ("experience", "how", "inside", "f-card", "f-maps", "f-lines", "f-slip", "tools", "sports", "why", "members", "pricing", "plans",
             "faq", "final")
 # what the references print and this page never does: results, income, user counts, trials, sportsbooks, rivals
@@ -354,7 +354,7 @@ def test_page_fits_and_every_new_block_shows(browser, live, size):
         assert [r for r in p.reqs if r[0] in ("fetch", "xhr", "script")] == []
         pics = [r[1].split("/landing/")[-1] for r in p.reqs if r[0] == "image"]
         # the device hero's three real screens load where it shows (980 px and under) and nowhere else
-        assert sorted(pics) == (["pro-laptop.webp", "pro-phone.webp", "pro-tablet.webp"] if size[0] <= 980 else []), pics
+        assert sorted(pics) == [live + "favicon-96.png"] + (["pro-laptop.webp", "pro-phone.webp", "pro-tablet.webp"] if size[0] <= 980 else []), pics
         # reduced motion: every revealed block is fully shown
         assert p.evaluate("""[...document.querySelectorAll('.pro-rv, .tl-grid > li')].every(e => { const cs = getComputedStyle(e);
             return cs.opacity === '1' && (cs.transform === 'none' || cs.transform === 'matrix(1, 0, 0, 1, 0, 0)'); })""")

@@ -492,3 +492,5 @@ html[data-ui-v3] .v3-more .hc{position:relative!important;left:auto!important;to
   html[data-ui-v3] .v3-more__r{order:-1}
 }
 @media (max-width:560px){html.v3-hero[data-ui-v3] .hero .ctas>.btn{flex:1 1 100%}}
+/* ui-qol-1216: the brand tile shows the Prop Grader meter mark (the site icon) in place of the old text tile; same box */
+html[data-ui-v3] .brand>span,html[data-ui-v3] .v3-ph__brand>span{background:url(/favicon-96.png) center/100% 100% no-repeat;font-size:0}

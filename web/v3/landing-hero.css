@@ -326,3 +326,5 @@
   .hx-page .fin-act{padding:18px}
   .hx-page .fin-act .btn{height:56px}
 }
+/* ui-qol-1216: the brand tile shows the Prop Grader meter mark (the site icon) in place of the old text tile; same box */
+.hx-brand i{background:url(/favicon-96.png) center/100% 100% no-repeat}

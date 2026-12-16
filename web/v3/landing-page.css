@@ -669,3 +669,5 @@ h3{font-size:30px;line-height:1.2;font-weight:600;letter-spacing:-.02em;text-wra
   html{scroll-behavior:auto}
   *,*::before,*::after{transition-duration:0ms!important;animation-duration:0ms!important;transition-delay:0ms!important}
 }
+/* ui-qol-1216: the brand tile shows the Prop Grader meter mark (the site icon) in place of the old text tile; same box */
+.mark{background:url(/favicon-96.png) center/100% 100% no-repeat}

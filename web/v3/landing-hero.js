@@ -40,7 +40,7 @@
 
   root.innerHTML = `
 <div class="hx-win">
-  <div class="hx-bar"><span class="hx-brand"><i>1T</i>Prop Grader</span>
+  <div class="hx-bar"><span class="hx-brand"><i></i>Prop Grader</span>
     <nav aria-hidden="true"><span class="on">Board</span><span>Slips</span><span>EV</span><span>My picks</span></nav>
     <span class="hx-tag">Saved example</span>
     <button class="hx-slipbtn" type="button" data-act="slipbtn">Slip <b class="hx-cnt">0</b></button></div>

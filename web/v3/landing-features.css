@@ -375,3 +375,5 @@
 
 /* with the feature sections on, the lone count strip is dropped: the Record section right below carries the same number */
 .fx~.proof{display:none}
+/* ui-qol-1216: the brand tile shows the Prop Grader meter mark (the site icon) in place of the old text tile; same box */
+.fx-brand i{background:url(/favicon-96.png) center/100% 100% no-repeat}
