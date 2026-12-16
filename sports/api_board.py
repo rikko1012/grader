@@ -175,7 +175,14 @@ def board(req):
     files = {"primary": "board.json", "more": "board_more.json", "view": "board_view.json"}
     if part not in files:
         return 400, {"error": "part must be primary, more, view or prices"}
-    return _serve(_root() / lg / files[part])
+    response = _serve(_root() / lg / files[part])
+    if lg == "nba" and req.query.get("part") == "primary" and response[0] == 200:
+        try:
+            from . import nba_starter_wire
+            return 200, nba_starter_wire.include(response[1]), response[2]
+        except Exception:
+            pass  # The optional handoff must never interrupt the prebuilt board.
+    return response
 
 
 def _player_file(req, folder):

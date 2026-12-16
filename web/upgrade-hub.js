@@ -2014,11 +2014,16 @@ export function mount(C) {
   function rotationHtml(r) {
     const p=r.scout?.rotation, college=r.sport==='cbb';
     if ((!college&&r.sport!=='nba')||!p||!num(p.minutes)||!num(p.games)||!num(r.scout.projection))return '';
-    const role=college?'Recent rotation':p.role==='starter'?'Confirmed starter':p.role==='bench'?'Confirmed bench':'Recent rotation';
+    // A cached card may predate a lineup change. This clock belongs to the estimate.
+    const at=r.scout.projection_at;
+    const starter=!college&&p.role==='starter';
+    const role=starter
+      ?(typeof at==='string'&&Number.isFinite(Date.parse(at))?'Starter in '+when(at)+' estimate':'Starter when projected')
+      :!college&&p.role==='bench'?'Confirmed bench':'Recent rotation';
     const basis=college
       ?'Minutes reflect how often this player started recently and how long they played in each role. Games with five fouls are counted separately when there is enough history.'
       :p.role==='recent'?'Minutes use recent playing time, starts and rest. No confirmed lineup was available for this projection.'
-      :'Minutes use the pregame lineup, recent playing time and rest.';
+      :'Minutes use the pregame lineup, recent playing time and rest.'+(starter?' The lineup can change before tipoff.':'');
     const news=college?'':!num(p.out)?' No verified absence adjustment.':p.out===0?' No rotation teammates were confirmed out.':
       ' The model redistributes minutes and opportunities for '+p.out+(p.out===1?' absent teammate.':' absent teammates.');
     const notes=college?'A separate model estimates the chance of clearing the line. This total alone cannot earn a grade.':

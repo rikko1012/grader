@@ -565,7 +565,7 @@ HOLD_SHORT = {"own_family_only": "No independent price", "cap": "Priced far from
               "role_high": "Projection far above line", "av_out": "Ruled out", "av_injured_reserve": "Injured reserve",
               "av_suspended": "Suspended", "av_inactive": "Inactive",
               # os-2 (grade_rules.side_hold): PrizePicks does not list Grader's side on this line (sweep 2026-11-23: was a bare "No grade")
-              "side": "Side not offered",
+              "side": "Side not offered", "starter_change": "Starting lineup changed",
               # ue-1204 (sports/board_view.unsupported_check): the model's own tag - this player's recent games are outside the
               # population it was fitted and tested on, and its chance is extreme
               "unsupported": "Outside tested range",
@@ -682,6 +682,11 @@ def record_of(lg, doc, m, q, view):
     else:
         reason, short = "A published grade is not available for this forecast yet.", "No grade yet"
     hold = None if grade else {"label": one or HOLD_LABEL, "reason": reason, "short": one or short or "No grade"}
+    # Make the correction after the published side and hold are fixed.
+    # scout_at returns a new dict. Never change the cached forecast itself.
+    withdrawn = lg == "nba" and sc and "_starter_control" in q
+    if withdrawn:
+        sc["mu"] = q["_starter_control"]
     line = q.get("l")
     v = view.get(m.get("k")) or {}
     a = (v.get("lines") or {}).get(line_key(line)) if line is not None else None
@@ -719,7 +724,10 @@ def record_of(lg, doc, m, q, view):
                        **(_board_columns(v, line, opp) if workspace_h2h.board_enabled() else {})},
            "market_chance": {"p_over": mkc["po"], "p_under": mkc["pu"], "sources": mkc.get("n")} if mkc else None,
            "state": {"kind": "ok", "reason": None}}
-    if lg == "nba" and sc and sc.get("model") == "sm-1":
+    if withdrawn:
+        target = rec["scout"]
+        target["read_rev"] = _starter_rev(target["read_rev"], target["projection"])
+    elif lg == "nba" and sc and sc.get("model") == "sm-1":
         fg = (doc.get("fc") or {}).get(sc.get("fid") or (q.get("lr") or {}).get("f")) or {}
         rotation = fg.get("rotation")
         if (isinstance(rotation, dict) and rotation.get("mean") == sc.get("mu")
@@ -958,6 +966,184 @@ def _price_age_pass(lg, cands, now):
         elif dq is not None and (due is None or dq < due):
             due = dq
     return None if due is None else max(due, now.timestamp() + PRICE_RECHECK_S)
+
+
+# An independently corrected lineup can arrive before the next complete board.
+# Only Sports can verify the substitution. These clocks all come from its UTC
+# wire contract, so a cached observation can be fenced without a new forecast.
+_NBA_STARTER_MODEL = "nmr-1:92b96882d1b7c7a5+nba_starters_v1"
+_NBA_ROTATION_STATS = ("points", "rebounds", "assists", "threes")
+
+
+def _starter_clock(t):
+    return isinstance(t, str) and re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", t) and _ts(t) is not None
+
+
+def _starter_changes(head, now):
+    change = head.get("nba_starter_changes")
+    if (head.get("league") != "nba" or head.get("part") != "primary" or not isinstance(change, dict)
+            or type(change.get("v")) is not int or change["v"] != 1 or not isinstance(change.get("rows"), list)):
+        return {}
+    out = {}
+    for r in change["rows"]:
+        if not isinstance(r, dict):
+            continue
+        e, p, h, a, t = (r.get(k) for k in ("event", "player", "home", "away", "team"))
+        start, prior, seen = (r.get(k) for k in ("start", "prior", "seen"))
+        if (all(isinstance(v, str) and re.fullmatch(prefix + r"[1-9][0-9]*", v) for v, prefix in (
+                (e, "nba:espn:"), (p, "nba:player:espn:"), (h, "nba:team:espn:"), (a, "nba:team:espn:")))
+                and h != a and t in (h, a) and all(map(_starter_clock, (start, prior, seen)))
+                and prior < seen <= now < start):
+            out.setdefault((e, p, t, start, h, a), []).append((prior, seen))
+    return out
+
+
+def _starter_control(m, q, f, fid, rotation):
+    # ab identifies the original, exact two-way forecast. A line read may
+    # borrow its point only from the original quote in this very market.
+    ab, control = f.get("ab"), rotation.get("control")
+    if (not _nn(control) or not 0 < control <= 200 or not _nn(f.get("mu"))
+            or not 0 < f["mu"] <= 200 or f["mu"] != rotation.get("mean") or f.get("rv")
+            or not isinstance(ab, list) or len(ab) != 3 or ab[0] != "sm-1:5ec8adf73a6dad18" or not ab[2]):
+        return None
+    # Sports also shares a native forecast ID across identical lines.
+    source_line = q.get("l") if q.get("f") == fid else (q.get("lr") or {}).get("ln")
+    if (not _nn(f.get("ln")) or source_line != f["ln"]
+            or (q.get("ca") or {}).get("f", fid) != fid):
+        return None
+    sources = [q] if q.get("r") == ab[2] else (m.get("q") or [])
+    if any(src.get("f") == fid and src.get("r") == ab[2] and src.get("l") == f.get("ln")
+           and src.get("p") in PICKEM and src.get("o") == [1, 1] and src.get("v") in ("standard", "balanced")
+           and (src.get("ca") or {}).get("f", fid) == fid for src in sources):
+        return control
+
+
+def _starter_rev(base, control):
+    return "r-" + _hash(base, "nba-starters-1", control)
+
+
+def _starter_notices(s, head, now):
+    # Short-lived evidence can disappear between provider refreshes. Keep
+    # immutable, validated identities and clocks only, newest first.
+    rows = {r for r in s.get("starter_notices", ()) if r[0][3] > now}
+    for key, pairs in _starter_changes(head, now).items():
+        rows.update((key, prior, seen) for prior, seen in pairs)
+    return tuple(sorted(rows, key=lambda r: (r[2], r[1], r[0]), reverse=True)[:128])
+
+
+def _superseded(notices, key, starter, at):
+    return any(k == key and starter <= prior and at < seen for k, prior, seen in notices)
+
+
+def _nba_starter_pass(head, cands, now, notices=None, pending=None):
+    """Correct only copies of affected quotes, including retained secondary markets and line reads."""
+    if head.get("league") != "nba" or head.get("part") != "primary":
+        return
+    if notices is None:
+        notices = _starter_notices({}, head, now)
+    for i, (d, m, q) in enumerate(cands):
+        fc = d.get("fc") or {}
+        if not ((fc.get(q.get("f")) or {}).get("rotation")
+                or (fc.get((q.get("lr") or {}).get("f")) or {}).get("rotation")):
+            continue
+        eid = m.get("e")
+        e = (d.get("events") or {}).get(eid) or {}
+        key = (eid, m.get("pid"), m.get("tid"), e.get("start_utc"),
+               (e.get("home") or {}).get("team_id"), (e.get("away") or {}).get("team_id"))
+        if (e.get("started") or e.get("locked") or e.get("status") != "scheduled"
+                or not _starter_clock(key[3]) or key[3] <= now
+                or m.get("st") not in _NBA_ROTATION_STATS):
+            continue
+        _, sc, mkc, lean, held, grade = _read_of(d, m, q)
+        if not sc or sc.get("model") != "sm-1":
+            continue
+        fid = sc.get("fid") or (q.get("lr") or {}).get("f")
+        f = (d.get("fc") or {}).get(fid) or {}
+        r = f.get("rotation")
+        if not isinstance(r, dict) or r.get("role") != "starter" or r.get("model") != _NBA_STARTER_MODEL:
+            continue
+        starter, at = r.get("starter_at"), r.get("at")
+        # Same lineup may have been confirmed several times. A later return
+        # to the five has its own observation and must keep the newer point.
+        if not (_starter_clock(starter) and _starter_clock(at) and starter <= at <= now):
+            continue
+        control = _starter_control(m, q, f, fid, r)
+        q = dict(q, _starter_control=control)
+        # Never publish a new side. Keep every pre-existing hold and any
+        # zero-stake limit. A conflicting recommendation cannot survive.
+        if (held is None and not (q.get("x") or {}).get("b")
+                and (control is None or (lean and lean_of(dict(sc, mu=control), q["l"], "nba") != lean))):
+            q["x"] = {"b": "starter_change", "v": "nba-starters-1", "wh": "cw-1204b",
+                      "t": "The starting lineup changed. Waiting for a new forecast."}
+        if _superseded(notices, key, starter, at):
+            cands[i] = d, m, q
+        elif pending is not None:
+            # A partial response may bring news but lose a whole platform.
+            # Retain a small delta for each eligible row, not the whole board.
+            # Only a potential new hold needs the original quote context.
+            hold, revision = None, None
+            if (q.get("x") or {}).get("b") == "starter_change":
+                market = {k: m[k] for k in ("e", "k", "pid", "n", "tid", "tm", "st", "nv") if k in m}
+                if mkc:
+                    market["mk"] = {"l": q["l"], "c": mkc}
+                hold = ({"events": {eid: e}, "fc": {fid: f}}, market, q)
+            else:
+                text = HOLD_DETAIL.format(LG="NBA") if held == "" else held
+                revision = _starter_rev(read_rev(lean, sc, text, grade), control)
+            pending.append((key, starter, at, m["k"], m["st"], q["p"], q["r"], q["l"], control, revision, hold))
+
+
+def _retained_starters(s, notices):
+    """On a failed platform read only a verified withdrawal may change the last good data."""
+    out = dict(s, starter_notices=notices)
+    added = set(notices).difference(s.get("starter_notices", ()))
+    if not added or not s.get("starter_replay"):
+        return out
+    changed, cut = {}, {}
+    for key, starter, at, market, stat, book, rid, line, control, revision, hold in json.loads(gzip.decompress(s["starter_replay"])):
+        if not _superseded(added, tuple(key), starter, at):
+            continue
+        ident = book, row_id_of(book, rid)
+        old = s["index"].get(ident)
+        if old is None:
+            if book in (s.get("cut") or {}):
+                cut[(book, market, rid, line)] = {"_starter_control": control, **({"x": hold[2]["x"]} if hold else {})}
+            continue
+        if (old["e"], old["pid"], old["st"], old["l"], old["r"]) != (key[0], key[1], stat, line, rid):
+            continue
+        rec = json.loads(old["rec"])
+        if hold:
+            new, x = record_of("nba", *hold, {})
+            rec["scout"] = new["scout"]
+            rec.pop("parity", None)
+            board_parity.attach(rec)
+            x["books"] = old["books"]
+        else:
+            # Keep the previous hold, chances, quote, move and history exactly
+            # as displayed, even if a website flag has since changed.
+            sc = rec["scout"]
+            for k in ("rotation", "projection_at", "projection_model"):
+                sc.pop(k, None)
+            sc.update(projection=control, read_rev=revision)
+            x = dict(old, mu=control, read_rev=revision)
+        x["rec"] = json.dumps(rec, separators=(",", ":")).encode()
+        changed[ident] = x
+    if changed:
+        # Index order is board order. Splice just the changed records from
+        # the same compact encoding, without parsing thousands of other rows.
+        raw, chunks, offset = s["body"], [], 0
+        for ident, old in s["index"].items():
+            if ident in changed:
+                pos = raw.index(old["rec"], offset)
+                chunks.extend((memoryview(raw)[offset:pos], changed[ident]["rec"]))
+                offset = pos + len(old["rec"])
+        chunks.append(memoryview(raw)[offset:])
+        out.update(index={**s["index"], **changed}, body=b"".join(chunks))
+    if cut:
+        out["starter_cut"] = {**s.get("starter_cut", {}), **cut}
+    if changed or cut:
+        out["gen"] += 1
+    return out
 
 
 def _part(srv, lg, part, etag):
@@ -1278,7 +1464,11 @@ def cut_rows(snap, platform):
     g = json.loads(gzip.decompress(c[0]))
     d = {"events": g.get("events") or {}, "fc": g.get("fc") or {}, "stats": g.get("stats") or {}}
     ms = g.get("markets") or []
-    return [(d, ms[mi], q) for mi, q in g.get("rows") or []], g.get("view") or {}
+    rows = [(d, ms[mi], q) for mi, q in g.get("rows") or []]
+    if snap.get("starter_cut"):
+        patch = snap["starter_cut"]
+        rows = [(d, m, dict(q, **patch.get((platform, m.get("k"), q.get("r"), q.get("l")), {}))) for d, m, q in rows]
+    return rows, g.get("view") or {}
 
 
 def cut_count(snap, platform):
@@ -1320,6 +1510,10 @@ def _build(srv, lg):
     alias = {}                                      # sweep-1212: (platform, dropped duplicate row id) -> kept row id
     cands, seen = _candidates(head, more, alias)
     price_due = _price_age_pass(lg, cands, now) if price_age_hub_on() else None     # po-1204, before the cap ranks rows
+    if lg == "nba":
+        notices = _starter_notices(s, head, now_iso)
+        pending = []
+        _nba_starter_pass(head, cands, now_iso, notices, pending)
     keep, omitted, left = _select_full(cands)
     cut = _cut_pack(cands, left, view)              # audit-nbacap-1210: the left-out book rows, per book, compressed
     del left
@@ -1341,6 +1535,12 @@ def _build(srv, lg):
         platforms.setdefault(q["p"], {"label": book_label(q["p"]), "short": book_short(q["p"]), "slip": q["p"] in PICKEM, "kind": _kind(q["p"]),
                                       **({"types": [["standard", "Standard"], ["flex", "Flex"]] if q["p"] == "underdog" else [["power", "Power"], ["flex", "Flex"]]} if q["p"] in PICKEM else {})})
     del shared_books
+    if lg == "nba" and (notices or s.get("starter_notices")) and _keep_last(s, counts):
+        # Do not record moves from the rejected board or refresh source clocks.
+        kept = _retained_starters(s, notices)
+        if _SNAP[lg] is s:
+            _SNAP[lg] = kept
+        return 200, _SNAP[lg]["body"]
     for rec, x in built:                            # site audit N7: after the whole board is read, so a doubled line is known
         _note_move(lg, rec, x, now_iso, seen)
         x["rec"] = json.dumps(rec, default=str, separators=(",", ":")).encode()
@@ -1359,6 +1559,9 @@ def _build(srv, lg):
     del out
     if s["body"] == body:
         body = s["body"]
+    if lg == "nba":
+        replay = gzip.compress(json.dumps(pending, separators=(",", ":")).encode(), 1) if pending else None
+        s = dict(s, starter_notices=notices, starter_replay=replay, starter_cut={})
     _SNAP[lg] = dict(s, at=time.time(), body=body, index=index, props=props, feeds=feeds, as_of=as_of, gen=s["gen"] + 1, injuries=head.get("injuries") or {},
                      built_at=head.get("built_at"), src=src,
                      ua=units_all.key(), price_due=price_due,
@@ -1848,13 +2051,15 @@ def line_doc(srv, lg, book, rid, snap=None):
                  "h2h": card_h2h(hist, x["st"], rec["player"]["opponent"], x.get("oid"), x["l"]) if series else None,
                  "context": context_of(x, player, lg), "sports_card": sports_card(x, hist, player, lg),
                  "market": {"available": True, "p_over": mk["p_over"], "p_under": mk["p_under"], "source": f"{mk['sources']} market sources at this line"} if mk else {"available": False, "reason": "No market price at this exact line."}}
-    if lg == "nba" and rec["scout"].get("rotation"):
-        # Player and board snapshots can straddle a pass. Use the same
-        # point and clock as the selected board row even on the Stats tab.
+    if lg == "nba" and x.get("model") == "sm-1" and x.get("st") in _NBA_ROTATION_STATS and "projection" in rec["scout"]:
+        # The player cache can still carry the superseded starter mean after
+        # the board has reverted to the native point or suppressed it.
         card = doc.get("sports_card") or {}
         if card.get("forecast"):
-            doc["sports_card"] = dict(card, forecast=dict(card["forecast"], mean=rec["scout"]["projection"],
-                                                      projection_at=rec["scout"]["projection_at"]))
+            point = dict(card["forecast"], mean=rec["scout"]["projection"])
+            if rec["scout"].get("rotation"):
+                point["projection_at"] = rec["scout"]["projection_at"]
+            doc["sports_card"] = dict(card, forecast=point)
     if x.get("wh") and isinstance(doc.get("sports_card"), dict) and doc["sports_card"].get("detail"):
         # cw-1204 / po-1204: the forecast's ladder and distribution chart are chances too - withheld on this held line (a new
         # dict: the cached player file is not touched). x.wh covers the po-1204 price_old holds too (record_of above)
