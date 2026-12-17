@@ -137,6 +137,19 @@ def multi2_enabled():
         return False
 
 
+# The third pass (2026-12-17: the app's current look, the one-tap Auto-build builds, saved examples from after the NFL projection
+# fix): landing_multi3.py, web/v3/landing-multi3.*, web/landing/multi3-*.webp. It serves only where the 2026-12-12 page would; with
+# the switch "0", an unreadable examples file or a failed build that page serves byte for byte (tests/test_landing_multi3.py).
+def multi3_enabled():
+    if not multi2_enabled():
+        return False
+    try:
+        import landing_multi3
+        return landing_multi3.ready()
+    except Exception:
+        return False
+
+
 # The sports switcher: what the member board lists per sport. Markets are the stat names on the member boards of 2026-12-01
 # (CS2, NBA, NFL, soccer, tennis read that day; LoL's board was between events, its three markets are the ones lol/center/markets.py
 # maps: kills, assists, deaths). Only stats whose rows carried a side and a chance that day are listed: the NBA combos, steals, blocks
@@ -269,6 +282,9 @@ def _mt():
             return None
     if ad_enabled():
         return ("ad", m(AD_TEMPLATE)) + tuple(m(f) for f in AD_ASSETS.values()) + (m(AD_DATA),)
+    if multi3_enabled():
+        import landing_multi3
+        return landing_multi3.mtimes() + landing_multi3.m2.mtimes() + tuple(m(f) for f in {**STORY_ASSETS, **HERO_ASSETS, **PRO_ASSETS}.values())
     if multi2_enabled():
         import landing_multi2
         return landing_multi2.mtimes() + tuple(m(f) for f in {**STORY_ASSETS, **HERO_ASSETS, **PRO_ASSETS}.values())
@@ -1145,6 +1161,12 @@ def build(srv, join_url, fetch=True):
     checkout every Join button opens (server.landing_monthly_url; never the free trial, owner 2026-11-30)."""
     if ad_enabled():
         return build_ad(srv, join_url, fetch)
+    if multi3_enabled():
+        try:
+            import landing_multi3
+            return landing_multi3.build(srv, join_url, fetch)
+        except Exception:                             # the third pass never takes the landing down: the 2026-12-12 page serves
+            pass
     if multi2_enabled():
         try:
             import landing_multi2
@@ -1253,6 +1275,8 @@ def page(srv, join_url):
     if multi2_enabled():                                # + the new sport boards' member switches and the Dota 2 letters switch
         import landing_multi2
         key += ("multi2",) + landing_multi2.switches()
+    if multi3_enabled():                                # the third pass: the same inputs, its own page
+        key += ("multi3",)
     pg = _STATE["page"]
     if pg is None or _STATE["key"] != key:
         with _LOCK:
