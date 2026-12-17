@@ -43,10 +43,14 @@ def _candidate(history, league, start, now):
     return int(_t(seen)//SLOT), meta["record_id"], observed, seen, now
 
 
-def capture(recorder, events, now):
+def capture(recorder, events, now=None):
     """One pre-existing ESPN read per five minutes at most, no external call."""
     if not on() or recorder.PREFIX not in ("nmr1","rvs2") or recorder.con.in_transaction:
         return
+    # This checkpoint precedes issuing and sealing any forecasts. Observe
+    # the clock here, independently of the two receipt timestamps.
+    if now is None:
+        now = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
     from .. import store
     league = recorder.SPORT
     pending = []

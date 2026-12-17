@@ -529,7 +529,7 @@ class Recorder:
             if self.PREFIX in ("nmr1", "rvs2") and environment() == "production":
                 try:
                     from . import pregame_witness
-                    pregame_witness.capture(self, events, _now())
+                    pregame_witness.capture(self, events)
                 except Exception:
                     self.c["clock_capture_error"] = 1
         t = time.time()
