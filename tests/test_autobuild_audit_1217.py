@@ -59,6 +59,23 @@ def test_generate_timings_name_settings_never_members(fx):  # noqa: F811
 T0 = datetime.now(timezone.utc) + timedelta(hours=3)
 
 
+@pytest.fixture(autouse=True)
+def names_only(monkeypatch):
+    """Team identity from names and the maintained aliases; HLTV's tables count as loaded and are never read here."""
+    monkeypatch.setattr(matchid, "ready", lambda: True)
+    monkeypatch.setattr(matchid, "team_key", lambda name: None)
+    matchid._IDENT.clear()
+    yield
+    matchid._IDENT.clear()
+
+
+def test_a_build_before_the_hltv_tables_are_read_never_waits_for_them(monkeypatch):
+    monkeypatch.setattr(matchid, "ready", lambda: False)
+    monkeypatch.setattr(matchid, "same_team", lambda a, b: pytest.fail("would read HLTV"))
+    rows = [_row("a", "hltv:1", "hltv-1", "p1", "ABT", "Famalicao"), _row("b", None, None, "p2", "Famalicao", "ABT")]
+    assert len(set(_events(monkeypatch, rows)[1].values())) == 2
+
+
 def _row(rid, match_id, slug, player, team, opp, start=T0, p=0.62, book="underdog"):
     r = rec("cs2", book=book, rid=rid, event=match_id or slug or "x", player=player, team=team, p=p, now=datetime.now(timezone.utc))
     x = {"match_id": match_id, "match_slug": slug, "team_name": team, "opp_name": opp, "matchup": f"{team} v {opp}", "start": start.isoformat(), "_rec": r}

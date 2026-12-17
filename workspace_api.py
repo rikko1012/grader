@@ -2985,6 +2985,8 @@ def _slugless_canon(index, canon):
         at, (a, b) = sq._ts(x.get("start")), _teams(x)
         if at is not None and a and b:
             seen.setdefault(canon.get(eid, eid), (at, a, b))
+    if not any(k.startswith("row-") for k in seen) or not matchid.ready():      # a member's build never waits for HLTV's first read
+        return {}
     out, named = {}, {k: v for k, v in seen.items() if not k.startswith("row-")}
     for eid in sorted(k for k in seen if k.startswith("row-")):
         at, a, b = seen[eid]

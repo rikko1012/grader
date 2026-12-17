@@ -59,7 +59,7 @@ def test_generated_cards_print_no_chance_for_a_withheld_leg_and_no_slip_chance()
     up = (ROOT / "web" / "upgrade.js").read_text(encoding="utf-8")
     hub = (ROOT / "web" / "upgrade-hub.js").read_text(encoding="utf-8")
     ev = (ROOT / "web" / "upgrade-ev.js").read_text(encoding="utf-8")
-    assert "generateBatch, batchStatus, legWithheld, serverNow" in up
+    assert "generateBatch, trackedProps, batchStatus, legWithheld, serverNow" in up
     assert "const legWh=l=>!!(C.legWithheld&&C.legWithheld(l));" in hub
     assert "${legWh(l)?'':`<b>${pct(l.shown_p)}</b>" in hub and "</div><b>${pct(l.shown_p)}</b>" not in hub
     assert "const metrics=[anyWh?'':num(s.all_hit)?" in hub and "!anyWh&&s.ev&&num(s.ev.ev)?" in hub
