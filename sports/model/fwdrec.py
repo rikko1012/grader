@@ -62,7 +62,7 @@ from types import SimpleNamespace
 
 from .. import config
 from . import trial_queue
-from gradecore import stat_revisions as settled_stats
+from forecast_feedback import recheck_results
 
 # Only the forecast runner supplies this optional annotation factory for a single pass.
 _price_writer = ContextVar("forecast_price_writer", default=None)
@@ -320,7 +320,7 @@ CREATE TRIGGER IF NOT EXISTS fwd_results_no_update BEFORE UPDATE ON fwd_results
   BEGIN SELECT RAISE(ABORT, 'forward results are append-only'); END;
 CREATE TRIGGER IF NOT EXISTS fwd_results_no_delete BEFORE DELETE ON fwd_results
   BEGIN SELECT RAISE(ABORT, 'forward results are append-only'); END;
-""" + trial_queue.SCHEMA + settled_stats.SCHEMA
+""" + trial_queue.SCHEMA + recheck_results.SCHEMA
 
 
 def db(prefix=None, path=None):
@@ -1074,7 +1074,6 @@ def settle(scon, now=None, path=None, budget_s=SETTLE_S, max_events=SETTLE_EVENT
         if (only_events is None and room > .1 and max_rows > done and max_events > 0
                 and os.getenv("SCOUT_TRIAL_RESULT_RECHECK", "1") == "1"):
             try:
-                from . import recheck_results
                 out["recheck"] = recheck_results.check(
                     scon, con, _stat_result, _now, cohorts=COHORTS, budget=room-.05, cap=max_rows-done)
                 con.commit()
@@ -1183,7 +1182,7 @@ def export_results(cohort, since, path=None, include_unresolved=False):
     try:
         if not _has(con, "fwd_results"):
             return out
-        current = settled_stats.review(con)
+        current = recheck_results.current(con)
         for rj, at in con.execute("SELECT result_json,settled_at FROM fwd_results WHERE cohort = ? AND settled_at >= ? ORDER BY "
                                  "settled_at, row_id", (cohort, since)):
             r, at = current(json.loads(rj), at)

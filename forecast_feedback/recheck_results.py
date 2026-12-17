@@ -9,6 +9,24 @@ PAGE = 768
 SECONDS = .65
 
 
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS fwd_stat_observations (
+    seq INTEGER PRIMARY KEY, sport TEXT NOT NULL, event TEXT NOT NULL, player TEXT NOT NULL,
+    stat TEXT NOT NULL, seen TEXT NOT NULL, payload TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS fwd_observation_identity ON fwd_stat_observations
+    (sport, event, player, stat, seq);
+CREATE TRIGGER IF NOT EXISTS fwd_observation_no_update BEFORE UPDATE ON fwd_stat_observations
+    BEGIN SELECT RAISE(ABORT,'result observations are append-only'); END;
+CREATE TRIGGER IF NOT EXISTS fwd_observation_no_delete BEFORE DELETE ON fwd_stat_observations
+    BEGIN SELECT RAISE(ABORT,'result observations are append-only'); END;
+"""
+
+
+def current(con):
+    """Resolve one consistent private export against the observed stat revisions."""
+    return ledger.review(con)
+
+
 def _times(src):
     times = {s["stat"]: ledger.epoch(s["observed_at"]) for s in src if s["record_id"]}
     if not src or len(times) != len(src):
@@ -57,7 +75,7 @@ def check(scon, con, source, clock, *, cohorts, budget=SECONDS, cap=PAGE):
         if last:
             con.execute("UPDATE fwd_cursor SET v=0 WHERE k IN ('stats_last','stats_end')")
         return dict(out)
-    apply = ledger.review(con)
+    apply = current(con)
     seen = set()
     cached = {}
     changes = []

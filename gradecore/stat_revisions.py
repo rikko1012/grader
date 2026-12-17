@@ -8,19 +8,6 @@ import json
 from datetime import datetime
 from functools import lru_cache
 
-SCHEMA = """
-CREATE TABLE IF NOT EXISTS fwd_stat_observations (
-    seq INTEGER PRIMARY KEY, sport TEXT NOT NULL, event TEXT NOT NULL, player TEXT NOT NULL,
-    stat TEXT NOT NULL, seen TEXT NOT NULL, payload TEXT NOT NULL);
-CREATE INDEX IF NOT EXISTS fwd_observation_identity ON fwd_stat_observations
-    (sport, event, player, stat, seq);
-CREATE TRIGGER IF NOT EXISTS fwd_observation_no_update BEFORE UPDATE ON fwd_stat_observations
-    BEGIN SELECT RAISE(ABORT,'result observations are append-only'); END;
-CREATE TRIGGER IF NOT EXISTS fwd_observation_no_delete BEFORE DELETE ON fwd_stat_observations
-    BEGIN SELECT RAISE(ABORT,'result observations are append-only'); END;
-"""
-
-
 def epoch(iso):
     dt = datetime.fromisoformat(iso.replace("Z", "+00:00"))
     if dt.tzinfo is None:
