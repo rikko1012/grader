@@ -398,14 +398,23 @@ def load_maps_cached(force=False, read=None):
     return maps, read_at, False
 
 
-def read_maps():
+def read_maps(*, status=None):
     """The engine's own 6-month export (dota_projection_data.export_maps) over a forced read-only session."""
     from psycopg2.extras import RealDictCursor
     from dota_projection_data import export_maps
     con = cap.ro_connect()
     try:
         with con.cursor(cursor_factory=RealDictCursor) as cur:
-            return export_maps(cur, MAP_ROWS_LIMIT)
+            maps = export_maps(cur, MAP_ROWS_LIMIT)
+            if status is not None:
+                try:
+                    from forecast_feedback import dota_postgame
+                    observed = dota_postgame.observe(cur, cap.journal_dir(), maps)
+                    if observed:
+                        status["postgame_trials"] = observed
+                except Exception as exc:
+                    status["postgame_trials"] = {"error": type(exc).__name__}
+            return maps
     finally:
         con.close()
 
@@ -882,6 +891,8 @@ def _run_pass(st, read_maps_fn, read_fixtures_fn, now_fn, read_lh_fn=None):
     from dota_projection_candidate import project
     from dota_projection_job import timed_maps
     import dota_identity
+    if read_maps_fn is None and now_fn is None:
+        read_maps_fn = lambda: read_maps(status=st)
     adm = admission(PASS_RESERVE_MB)
     st['admission'] = adm
     if not adm['allowed']:

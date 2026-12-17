@@ -202,6 +202,15 @@ def pickem_config():
     return with_tables(verified, CODED_CONFIG)
 
 
+def unpriced_pp(offer):
+    """A one-direction PrizePicks offer has no verified default entry payout,
+    even when the feed marks the line standard. Require both sides explicitly.
+    """
+    return offer.get("platform") == "prizepicks" and not (
+        (offer.get("over") or {}).get("offered") is True and
+        (offer.get("under") or {}).get("offered") is True)
+
+
 def in_app(book, entry, n):
     """False for an entry the help center lists but the book's own app does not offer (pickem_payouts.json "not_in_app":
     PrizePicks Flex 2-pick, not in the in-app view of 2026-11-05). Its table row stays; no member surface offers it."""

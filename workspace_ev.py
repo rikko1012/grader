@@ -232,7 +232,7 @@ def _legs(srv):
     quotes (NBA / NFL) and the printed chances. Memoised per board generation (the token = each board body's identity) and
     re-cut at most every TTL s, so a start time passing drops its legs."""
     import workspace_live_prices as live
-    from gradecore import parity
+    from gradecore import payouts
     boards, token = [], []
     now = time.time()
     for sport in MARKET_SPORTS + MODEL_SPORTS:
@@ -291,7 +291,7 @@ def _legs(srv):
                              "player": (r.get("player") or {}).get("name"), "team": (r.get("player") or {}).get("team"),
                              "event": ev.get("label"), "start_utc": ev.get("start_utc"), "stat": m.get("stat"), "shape_market": stat,
                              "stat_label": m.get("stat_label"), "period_label": m.get("period_label"),
-                             "unpriced_pp": parity.unpriced_pp(o),
+                             "unpriced_pp": payouts.unpriced_pp(o),
                              "multiplier": so.get("payout"), "p_model": sc.get("p_" + side), "p_model_other": sc.get("p_" + other),
                              "p_shown": _shown_p(sc, side), "book_rows": bk})
     with _LOCK:

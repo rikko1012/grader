@@ -138,6 +138,8 @@ def _observations(con, sport, day, pooled=None):
 
 
 def _native(con, sport, day, pooled=None):
+    import stat_revisions as settled_stats
+    resolve = settled_stats.review(con, before=op.iso(day))
     prefix = NATIVE[sport]
     if not con.execute(
         "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (prefix + "_rows",)
@@ -173,7 +175,7 @@ def _native(con, sport, day, pooled=None):
             if len(rows) != n or op.digest(dict(registered=reg, sealed=sealed, forecasts=rows)) != digest:
                 raise ValueError("native seal mismatch")
             verified.add(bid)
-        v = json.loads(out)
+        v, received = resolve(json.loads(out), received)
         if not (
             v["status"] == "played"
             and v["timing_unresolved"] is False

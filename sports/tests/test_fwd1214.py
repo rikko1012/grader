@@ -883,6 +883,51 @@ def _stat(scon, league, ev, eid, stat, value, at, part="played"):
                                     source_ref=f"espn:summary:{eid}", final=True, observed_at=at, known_at=at))
 
 
+def test_late_final_is_separate_and_only_available_at_observation(worlds, tmp_path, monkeypatch):
+    import stat_revisions as settled_stats
+    from forecast_feedback import workload_evidence
+    L = LEAGUES["nba"]
+    d = _settle_world(worlds, tmp_path, "nba", "later")
+    db = d / "model" / "shadow.db"
+    before = _rows(db, "nmr1")
+    observed = "2026-03-19T17:01:00Z"
+    monkeypatch.setattr(fwdrec, "_now", lambda: observed)
+    monkeypatch.setenv("SCOUT_TRIAL_RESULT_RECHECK", "1")
+    with store.opened(d / "canonical.db") as scon:
+        _event(scon, L, "nba", "scheduled", "2026-03-18T01:55:00Z")
+        _event(scon, L, "nba", "in_progress", "2026-03-18T02:06:00Z")
+        _event(scon, L, "nba", "final", "2026-03-18T04:40:00Z")
+        _stat(scon, "nba", EVN, FOX, "pts", 27.0, "2026-03-18T04:45:00Z")
+        init = fwdrec.settle(scon, now="2026-03-18T05:00:00Z", path=db)
+        assert init["played"] > 0
+        _stat(scon, "nba", EVN, FOX, "pts", 26.0, "2026-03-19T16:59:00Z")
+        monkeypatch.setenv("SCOUT_TRIAL_RESULT_RECHECK", "0")
+        assert "recheck" not in fwdrec.settle(scon, now=observed, path=db)
+        monkeypatch.setenv("SCOUT_TRIAL_RESULT_RECHECK", "1")
+        update = fwdrec.settle(scon, now=observed, path=db)
+        assert update["recheck"]["corrections"] == 1, update
+        assert fwdrec.settle(scon, now=observed, path=db)["recheck"]["corrections"] == 0
+    assert _rows(db, "nmr1") == before
+    with sqlite3.connect(db) as con:
+        raw, at = con.execute("SELECT result_json,settled_at FROM fwd_results WHERE cohort='nmr1' AND stat='points'").fetchone()
+        r = json.loads(raw)
+        assert r["actual"] == 27.
+        for resolve in (settled_stats.review(con, before=observed), settled_stats.review(con, through=0)):
+            assert resolve(r, at) == (r, at)
+        v, stamp = settled_stats.review(con, before="2026-03-20T00:00:00Z")(r, at)
+        assert v["actual"] == 26. and v["first_settled_at"] == at and stamp == observed
+        for field, other in (("sport","nfl"), ("event","other"), ("player","other"), ("stat","threes")):
+            assert settled_stats.review(con)(dict(r, **{field:other}), at)[0]["actual"] == 27.
+        page, _ = workload_evidence._native_rows(con, "nba", None, "production")
+        assert any(i["result"] and i["result"]["actual"] == 26 and i["settled_at"] == observed for i in page)
+        for sql in ("UPDATE fwd_stat_observations SET stat='x'", "DELETE FROM fwd_stat_observations"):
+            with pytest.raises(sqlite3.DatabaseError, match="append-only"):
+                con.execute(sql)
+    con.close()
+    results = fwdrec.export_results("nmr1", "2026-03-17T00:00:00Z", path=db)
+    assert any(i.get("actual") == 26 and i["available"] == observed for i in results["results"])
+
+
 def test_settlement_records_a_verified_bracket_result_and_refuses_an_unverified_kickoff(worlds, tmp_path):
     L = LEAGUES["nba"]
     d = _settle_world(worlds, tmp_path, "nba", "ok")

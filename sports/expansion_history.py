@@ -237,6 +237,54 @@ _CLUB_1213 = {
 # ESPN roster must independently contain this exact ID and display name.
 # See docs/soccer_link_check_1213.md for sources, collisions and rollback.
 _PLAYER_1213 = {
+    # Verified 17 Dec 2026 on the Dec 19–20 ESPN scoreboards, team rosters and
+    # Underdog appearances: fixture, unique squad number, position and nation.
+    # These are individual spelling translations, never a runtime jersey match.
+    # Additional first-party checks on the less obvious names:
+    # https://ea.atalanta.it/news/welcome-ederson/
+    # https://www.levanteud.com/jugadores/dela
+    # https://schalke04.de/kader-2026-2027/
+    # https://www.elchecf.es/noticias/fer-nino-gol-y-trabajo-para-el-ataque-del-elche-cf
+    'soccer:underdog:f8d25cb9-f527-4965-be0f-79d525743497':
+        ('Alisson', 'eng.1', 'soccer:team:espn:364', 'soccer:player:espn:196876', 'Alisson Becker'),
+    'soccer:underdog:9b66ea6c-2b8b-4b01-84e5-88dfebd42569':
+        ('Florentino Luis', 'eng.1', 'soccer:team:espn:373', 'soccer:player:espn:256607', 'Florentino'),
+    'soccer:underdog:f67e492e-cd02-45a5-b015-00a7aadff44b':
+        ('Alvaro Garcia Rivera', 'esp.1', 'soccer:team:espn:101', 'soccer:player:espn:125200', '\xc1lvaro Garc\xeda'),
+    'soccer:underdog:c0be6013-f6a1-4d9f-be03-1f7213c44bc8':
+        ('Carlos Romero Serrano', 'esp.1', 'soccer:team:espn:102', 'soccer:player:espn:271904', 'Carlos Romero'),
+    'soccer:underdog:e9b06ae1-a944-4602-8a94-12019deb07c0':
+        ('Dela', 'esp.1', 'soccer:team:espn:1538', 'soccer:player:espn:276841', 'Adri\xe1n de la Fuente'),
+    'soccer:underdog:dcbfb16e-fd98-400b-be5b-665f7057e7b5':
+        ('Ivan Romero de Avila Araque', 'esp.1', 'soccer:team:espn:1538', 'soccer:player:espn:311054', 'Iv\xe1n Romero'),
+    'soccer:underdog:bb959ffc-3d80-4269-94cc-58eb5343824c':
+        ('Nacho Perez Gomez', 'esp.1', 'soccer:team:espn:1538', 'soccer:player:espn:409383', 'Nacho P\xe9rez'),
+    'soccer:underdog:e5b5aa5e-8690-4303-b12a-4571eeb77b4f':
+        ('Fernando Nino', 'esp.1', 'soccer:team:espn:3751', 'soccer:player:espn:301684', 'Fer Ni\xf1o'),
+    'soccer:underdog:d04b3e2e-0757-43b4-af7c-76f3844cbf9a':
+        ('Iker Luque Sierra', 'esp.1', 'soccer:team:espn:87', 'soccer:player:espn:417258', 'Iker Luque'),
+    'soccer:underdog:bce39602-290b-480d-9e70-1eed566bdeea':
+        ('Isak Bergmann Johannesson', 'ger.1', 'soccer:team:espn:122', 'soccer:player:espn:286815', '\xcdsak J\xf3hannesson'),
+    'soccer:underdog:75073e79-5668-4a96-9b3b-0a23e9d27fa0':
+        ('Kouakou Joane Gadou', 'ger.1', 'soccer:team:espn:124', 'soccer:player:espn:371500', 'Kouakou Gadou'),
+    'soccer:underdog:c31637f8-a492-4ce5-ba79-d709af7f271c':
+        ('Noel Aseko Nkili', 'ger.1', 'soccer:team:espn:125', 'soccer:player:espn:352179', 'No\xebl As\xe9ko'),
+    'soccer:underdog:0845b160-2bf8-4b51-aeed-558f81a378fe':
+        ('Ezequiel Fernandez Carballo', 'ger.1', 'soccer:team:espn:131', 'soccer:player:espn:364080', 'Ezequiel Fern\xe1ndez'),
+    'soccer:underdog:579be9fb-cb51-484c-947e-f938d950022c':
+        ('Soufiane El-Faouzi', 'ger.1', 'soccer:team:espn:133', 'soccer:player:espn:318343', 'Soufian El-Faouzi'),
+    'soccer:underdog:a99a42b5-6d31-4084-9e37-c79909ff176f':
+        ('Dan Zagadou', 'ger.1', 'soccer:team:espn:134', 'soccer:player:espn:258870', 'Dan-Axel Zagadou'),
+    'soccer:underdog:31dc3bb8-3d7f-432b-9608-2f24c559cc2d':
+        ('Abdulay Juma Bah', 'ger.1', 'soccer:team:espn:3841', 'soccer:player:espn:370703', 'Juma Bah'),
+    'soccer:underdog:4c48c81b-9da2-40fd-b94e-b98285d0b463':
+        ('Ederson Silva', 'ita.1', 'soccer:team:espn:105', 'soccer:player:espn:278210', '\xc9derson'),
+    'soccer:underdog:bc7bcf09-4633-42a0-86b9-ef9a2bcb669c':
+        ('Jose David Romero', 'ita.1', 'soccer:team:espn:115', 'soccer:player:espn:301980', 'Jos\xe9 Romero'),
+    'soccer:underdog:c23d9075-2a0f-4622-a046-3d798800c8f2':
+        ('Eray Coemert', 'ita.1', 'soccer:team:espn:239', 'soccer:player:espn:231697', 'Eray C\xf6mert'),
+    'soccer:underdog:e6322e24-869a-47bd-8b12-1163ca80be63':
+        ('Assane Diao Diaoune', 'ita.1', 'soccer:team:espn:2572', 'soccer:player:espn:364742', 'Assane Diao'),
     # Verified in the two ESPN rosters for 401884692 (Dec 19, 14:30 UTC).
     # SV Elversberg also confirms Francis Onyeka's spelling and squad no. 40.
     # https://sv07elversberg.de/francis-onyeka-kommt-auf-leihbasis-aus-leverkusen/

@@ -128,13 +128,8 @@ def held(rec):
     return bool(s.get("letter_held") or s.get("hold"))
 
 
-def unpriced_pp(offer):
-    """A one-direction PrizePicks offer has no verified default entry payout,
-    even when the feed marks the line standard. Require both sides explicitly.
-    """
-    return offer.get("platform") == "prizepicks" and not (
-        (offer.get("over") or {}).get("offered") is True and
-        (offer.get("under") or {}).get("offered") is True)
+# Same quote rule in the EV board, market comparison, slip and parity readers.
+unpriced_pp = payouts.unpriced_pp
 
 
 def of_record(rec, rated=False):

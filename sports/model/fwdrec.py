@@ -62,6 +62,7 @@ from types import SimpleNamespace
 
 from .. import config
 from . import trial_queue
+import stat_revisions as settled_stats
 
 # Only the forecast runner supplies this optional annotation factory for a single pass.
 _price_writer = ContextVar("forecast_price_writer", default=None)
@@ -319,7 +320,7 @@ CREATE TRIGGER IF NOT EXISTS fwd_results_no_update BEFORE UPDATE ON fwd_results
   BEGIN SELECT RAISE(ABORT, 'forward results are append-only'); END;
 CREATE TRIGGER IF NOT EXISTS fwd_results_no_delete BEFORE DELETE ON fwd_results
   BEGIN SELECT RAISE(ABORT, 'forward results are append-only'); END;
-""" + trial_queue.SCHEMA
+""" + trial_queue.SCHEMA + settled_stats.SCHEMA
 
 
 def db(prefix=None, path=None):
@@ -362,8 +363,24 @@ def _forecast_content(row):
                "baseline_forecast_id", "first_observation", "rivals", "line_feedback", "line_feedback_error",
                "count_continuity", "count_continuity_error", "receiving_volume", "receiving_volume_error",
                "qb_workload", "qb_workload_error", "count_distribution", "count_distribution_error",
-               "price_law", "price_law_error", "p1_reference"}
+               "price_law", "price_law_error", "p1_reference", "offer_response", "offer_response_error"}
     return "v2:" + _sha({k:v for k,v in row.items() if k not in ignored})[:32]
+
+
+def _offer_diagnostic(row, obj, baseline, counters):
+    if row.get("environment") != "production" or row.get("first_observation") is not True:
+        return row
+    try:
+        from forecast_feedback import offer_response
+        estimate = offer_response.predict(row, obj, baseline)
+        if estimate is not None:
+            json.dumps(estimate, allow_nan=False)
+            counters["offer_response"] = counters.get("offer_response", 0) + 1
+            return dict(row, offer_response=estimate)
+    except Exception as exc:
+        counters["offer_response_errors"] = counters.get("offer_response_errors", 0) + 1
+        return dict(row, offer_response_error=type(exc).__name__[:45])
+    return row
 
 
 def _count_diagnostic(row, counters):
@@ -680,6 +697,7 @@ class Recorder:
                 row = worker.annotate(model, row)
             if last is None and P in ("nmr1", "rvs2"):
                 row = _count_diagnostic(row, self.c)
+                row = _offer_diagnostic(row, o, base, self.c)
                 if self._law_inputs is not None:
                     try:
                         from forecast_feedback import price_fit
@@ -1052,6 +1070,17 @@ def settle(scon, now=None, path=None, budget_s=SETTLE_S, max_events=SETTLE_EVENT
                 con.rollback()
                 out["errors"] += 1
                 out["error"] = f"{type(e).__name__}: {str(e)[:160]}"
+        room = budget_s - (time.time() - t0)
+        if (only_events is None and room > .1 and max_rows > done and max_events > 0
+                and os.getenv("SCOUT_TRIAL_RESULT_RECHECK", "1") == "1"):
+            try:
+                from . import recheck_results
+                out["recheck"] = recheck_results.check(
+                    scon, con, _stat_result, _now, budget=room-.05, cap=max_rows-done)
+                con.commit()
+            except Exception as exc:  # separate transaction from all ordinary settlements
+                con.rollback()
+                out["recheck"] = {"error": type(exc).__name__}
     except Exception as e:                               # noqa: BLE001
         out["errors"] += 1
         out["error"] = f"{type(e).__name__}: {str(e)[:160]}"
@@ -1154,9 +1183,12 @@ def export_results(cohort, since, path=None, include_unresolved=False):
     try:
         if not _has(con, "fwd_results"):
             return out
-        for (rj,) in con.execute("SELECT result_json FROM fwd_results WHERE cohort = ? AND settled_at >= ? ORDER BY "
+        current = settled_stats.review(con)
+        for rj, at in con.execute("SELECT result_json,settled_at FROM fwd_results WHERE cohort = ? AND settled_at >= ? ORDER BY "
                                  "settled_at, row_id", (cohort, since)):
-            r = json.loads(rj)
+            r, at = current(json.loads(rj), at)
+            if r.get("correction_seq"):
+                r["available"] = at
             if r["timing_unresolved"]:
                 out["timing_unresolved"] += 1
                 if not include_unresolved:

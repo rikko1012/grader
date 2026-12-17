@@ -230,7 +230,9 @@ def previous(row, res, settled_at, day):
 
 
 def _history(con, prefix, day):
+    import stat_revisions as settled_stats
     if prefix == "n8r1":
+        resolve = settled_stats.review(con, before=day)
         sql = """SELECT r.row_json,t.result_json,t.settled_at
                FROM fwd_results t INDEXED BY fwd_results_settled
                JOIN n8r1_rows r ON r.row_id=t.row_id
@@ -247,7 +249,10 @@ def _history(con, prefix, day):
         sql + " ORDER BY t.settled_at DESC, t.rowid DESC LIMIT ?", (day, mr.MAX_HISTORY)
     ):
         try:
-            e = previous(json.loads(j), json.loads(k), s, day)
+            result = json.loads(k)
+            if prefix == "n8r1":
+                result, s = resolve(result, s)
+            e = previous(json.loads(j), result, s, day)
             if e is None:
                 continue
             row = e.offer

@@ -133,7 +133,7 @@ def edges(srv, sport, recs, now):
     """{platform|offer_id: {"fav": side edge, "scout": side edge (Grader's side when it is not the favoured one)} or {"why"}}."""
     if sport not in MARKET_SPORTS:
         return {}
-    from gradecore import parity, payouts
+    from gradecore import payouts
     cfg = payouts.pickem_config()
     legs, priced = we._priced(srv, _params(), now)
     by = {}
@@ -153,7 +153,7 @@ def edges(srv, sport, recs, now):
             continue
         # The board and price memo can refresh at different times.
         # Check both copies before using the standard PrizePicks table.
-        if parity.unpriced_pp(o):
+        if payouts.unpriced_pp(o):
             out[k] = {"why": WHY["be"]}
             continue
         sides = by.get((app, o.get("offer_id")))

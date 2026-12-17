@@ -7,6 +7,7 @@ and settlement scope have been verified against their own sport's result store.
 import hashlib
 import json
 import math
+import os
 import re
 
 from . import pp_wager
@@ -313,6 +314,12 @@ def _ud_ids(line, ou, app):
     return {"ud_ids": [ou_id, app.get("match_id"), app.get("match_type")]}
 
 
+# The FIFA feed currently spells its MD label "Midfielider". Two matching
+# position ids plus the provider code attest the role. Never infer it from
+# a name, jersey, stale roster, or a different player's appearance.
+_UD_FIFA_MD = '0825f733-6fee-4d74-8dd7-c56200770b33'
+
+
 def underdog_soccer(body, observed_at):
     """Underdog soccer (sport_id FIFA) player lines from body['games']. Only the sides Underdog lists are kept
     (2026-11-18: every line is 'higher' only); no Under is ever invented."""
@@ -322,6 +329,7 @@ def underdog_soccer(body, observed_at):
     players = {x["id"]: x for x in body.get("players") or []}
     apps = {x["id"]: x for x in body.get("appearances") or []}
     games = {x["id"]: x for x in body.get("games") or []}
+    fix_md = os.environ.get("SOCCER_UD_MIDFIELD_1217", "1") == "1"
     rows = []
     for line in body.get("over_under_lines") or []:
         ou = line.get("over_under") or {}
@@ -357,10 +365,19 @@ def underdog_soccer(body, observed_at):
         aliases = [[x for x in (full[i], short[i] if len(short) == 2 else None, abbr[i] if len(abbr) == 2 else None)
                     if x] for i in range(2)]
         mine = 0 if team == home else 1
+        role = p.get("position_display_name")
+        role_fact = {}
+        if (fix_md and role == "Midfielider" and p.get("position_name") == "MD"
+                and p.get("position_id") == app.get("position_id") == _UD_FIFA_MD
+                and p.get("team_id") == app.get("team_id") == team):
+            # Deliberately inside finish()'s revision. Same line and price,
+            # fresh model input. Never re-label an archived quote or receipt.
+            role_fact = {"role_basis": "ud-fifa-md-1217", "source_role": role}
+            role = "Midfielder"
         rows.append(finish({"sport": "soccer", "platform": "underdog", "offer_id": str(line["id"]),
             "event_id": f"soccer:underdog:{game['id']}", "player_id": f"soccer:underdog:{p['id']}",
             "player": " ".join(x for x in (p.get("first_name"), p.get("last_name")) if x),
-            "role": p.get("position_display_name"), "team": full[mine], "match": game.get("title"),
+            "role": role, **role_fact, "team": full[mine], "match": game.get("title"),
             "competition": game.get("sport_group_name"), "teams": [full[0], full[1]], "team_aliases": aliases, **_single_check(line, ou, sides),
             "stat": stat, "label": st.get("display_stat") or stat, "scope": ud_scope, "line": value,
             "variant": line.get("line_type") or "unknown", "start": start, "sides": sides,

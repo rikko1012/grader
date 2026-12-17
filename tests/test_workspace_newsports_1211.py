@@ -889,3 +889,214 @@ def test_college_close_line_explains_direction_without_false_precision(total, si
     assert shown in sc["hold"]["reason"]
     assert str(total) not in sc["hold"]["reason"]
     assert sc["projection"] == total and sc["rotation_split"] and sc["p_side"] == .51
+
+
+def test_worker_member_and_prior_receipt_unchanged(tmp_path, monkeypatch):
+    from copy import deepcopy
+    from history_point import cfb_usage as usage
+    from sports.tests.test_cfb_usage_1217 import build, enable_usage, T
+    enable_usage(monkeypatch)
+    doc, fixtures = build(tmp_path, monkeypatch, dual=True)
+    assert len(doc["rows"]) == 2
+    source = deepcopy(doc)
+    for row in doc["rows"]:
+        assert wn._row_problem(row, "cfb", T.timestamp()) is None
+        record = wn._record(row, "cfb")
+        point = record["point_estimate"]
+        control = row["research_log"]["point"]
+        assert control["model"] == "history-p1" and point["reference"] == control
+        assert point["model"] == usage.VERSION and point["projection"] != control["projection"]
+        assert point["version"] == usage.VERSION_SHA and point["n"] == control["n"] == 7
+        assert record["research_only"] and not record["slip_ok"] and "forecast" not in row
+        assert all(
+            record["scout"][key] is None
+            for key in ("side", "grade", "units", "projection", "p_side", "p_over", "p_under", "forecast_at")
+        )
+    assert source == doc
+    monkeypatch.setenv("SCOUT_CFB_USAGE_FORM", "0")
+    without = member.build(tmp_path, "cfb", now=T)
+    for r in source["rows"]:
+        assert r["research_log"].pop("cfb_usage")
+    assert without["rows"] == source["rows"]
+
+
+@pytest.mark.parametrize("market", ["pass_yds", "pass_rush_yds"])
+def test_usage_sample_included_without_changing_control(tmp_path, monkeypatch, market):
+    from copy import deepcopy
+    from sports.new_sports import period_model
+    from sports.tests.test_cfb_usage_1217 import build, enable_usage
+    enable_usage(monkeypatch)
+    doc, fixtures = build(tmp_path, monkeypatch, market)
+    (row,) = doc["rows"]
+    prior = deepcopy(row)
+    prior["research_log"].pop("cfb_usage")
+    verify = period_model.history_pair(tmp_path / "cfb", "cfb", doc, known=fixtures)
+    assert verify(row) == verify(prior)
+    monkeypatch.setenv("SCOUT_CFB_USAGE_" + market.upper(), "0")
+    assert wn._record(row, "cfb") == wn._record(prior, "cfb")
+
+
+def test_rechecked_receipt_bound_to_exact_terms(tmp_path, monkeypatch):
+    import time
+    from history_point import cfb_usage as usage, cfb_form
+    from sports.tests.test_cfb_usage_1217 import build, unpack, enable_usage, stamp
+    enable_usage(monkeypatch)
+    doc, _ = build(tmp_path, monkeypatch)
+    (row,) = doc["rows"]
+    proof, history = unpack(tmp_path, row)
+    log = row["research_log"]
+    row["link"] = {k: proof[k] for k in ("player_id", "event_id")}
+    row["quote"]["missing_reason"] = "quote_differs"
+    del log["cfb_usage"]
+    assert "point_estimate" not in wn._record(row, "cfb")
+    cfb_form.bind(row, log, stamp(0), proof)
+    assert cfb_form.verified(row)
+    assert usage.attach([(row, proof, history)], stamp(0), 5000, time.monotonic() + 2) == 1
+    assert cfb_form.verified(row)
+    previous = wn._record(row, "cfb")["point_estimate"]
+    assert previous["model"] == usage.VERSION
+    monkeypatch.setenv("SCOUT_CFB_PRICE_FORM", "0")
+    assert "point_estimate" not in wn._record(row, "cfb")
+    monkeypatch.setenv("SCOUT_CFB_PRICE_FORM", "1")
+    row["offer"]["line"] += 0.5
+    assert "point_estimate" not in wn._record(row, "cfb")
+    cfb_form.bind(row, log, stamp(0), proof)
+    assert wn._record(row, "cfb")["point_estimate"] == log["point"]
+    assert usage.attach([(row, proof, history)], stamp(0), 5000, time.monotonic() + 2) == 1
+    assert wn._record(row, "cfb")["point_estimate"]["projection"] == previous["projection"]
+
+
+@pytest.mark.parametrize(
+    "fault", ["measure", "model", "proof", "date", "start", "sides", "revision", "link", "expired"]
+)
+def test_tampering_never_shows_the_trial(tmp_path, monkeypatch, fault):
+    from history_point import cfb_usage as usage
+    from sports.tests.test_cfb_usage_1217 import build, enable_usage, stamp
+    enable_usage(monkeypatch)
+    doc, _ = build(tmp_path, monkeypatch)
+    (row,) = doc["rows"]
+    log = row["research_log"]
+    if fault == "measure":
+        log["cfb_usage"][2] += 10
+    elif fault == "model":
+        log["cfb_usage"][0] = "other"
+    elif fault == "proof":
+        log["cfb_usage"][3] = "other"
+    elif fault == "date":
+        log["cfb_usage"][1] = stamp(-24)
+    elif fault == "start":
+        row["offer"]["start"] = stamp(7)
+    elif fault == "sides":
+        del row["offer"]["sides"]["under"]
+    elif fault == "revision":
+        row["offer"]["revision"] = "b" * 64
+    elif fault == "link":
+        row["link"] = {"event_id": "cfb:espn:other"}
+    elif fault == "expired":
+        row["quote"]["expires_at"] = stamp(0)
+    assert wn._record(row, "cfb").get("point_estimate", {}).get("model") != usage.VERSION
+
+
+def test_stale_and_non_qb_do_not_capture(tmp_path, monkeypatch):
+    from sports.tests.test_cfb_usage_1217 import build, enable_usage, T
+    enable_usage(monkeypatch)
+    d, _ = build(tmp_path, monkeypatch, market="rush_yds")
+    (row,) = d["rows"]
+    assert "cfb_usage" not in row["research_log"]
+    assert wn._record(row, "cfb")["point_estimate"]["model"] == "history-p1"
+    monkeypatch.setattr(member, "source_success", lambda *_: T.timestamp() - member.SOURCE_MAX_AGE_S - 1)
+    (row,) = member.build(tmp_path, "cfb", now=T)["rows"]
+    assert "research_log" not in row
+
+
+@pytest.mark.parametrize(
+    "sport,market",
+    [
+        ("cbb", "rebounds"),
+        ("nhl", "shots_on_goal"),
+        ("nhl", "goals"),
+        ("nhl", "assists"),
+    ],
+)
+def test_worker_to_member_estimate(tmp_path, sport, market, monkeypatch):
+    from copy import deepcopy
+    from history_point import rate_projection as contract
+    from sports.new_sports import history_fit_1217
+    from sports.tests import test_basketball_projection_1215 as hoops
+    from sports.tests import test_new_sports_member_1211 as board
+    from sports.tests.test_member_rate_1217 import hockey, result
+
+    if sport == "nhl":
+        hockey(tmp_path, market)
+    else:
+        hoops.college_world(tmp_path)
+    env = board.on(sport)
+    doc = member.build(tmp_path, sport, env=env)
+    row = result(doc, market)
+    assert "workload" in row, (doc["counts"], row.get("policy"))
+    assert doc["counts"]["workload"]["display"] == 1
+    assert doc["counts"]["workload"]["reads"] == 1
+    raw = member.build(tmp_path, sport, env=dict(env, SCOUT_MEMBER_WORKLOAD="0"))
+    base = result(raw, market)
+    assert "workload" not in base
+    assert base["forecast"] == row["forecast"]
+    assert base["policy"] == row["policy"]
+    assert base["history"] == row["history"]
+    assert [x["row_id"] for x in doc["rows"]] == [x["row_id"] for x in raw["rows"]]
+    original = deepcopy(row)
+    sc = wn._record(json.loads(json.dumps(row)), sport)["scout"]
+    value, n, digest = contract.checked(row, sport)
+    assert row == original
+    # Exercise the actual inter-service JSON round trip, rendered board and card cache.
+    wire = json.dumps(doc, sort_keys=True, allow_nan=False)
+    monkeypatch.setattr(wn, "_SNAP", {})
+    monkeypatch.setattr(
+        wn.remote, "call", lambda *args, **kwargs: (json.loads(wire), {})
+    )
+    status, body = wn._build(None, sport)
+    assert status == 200
+    played = next(
+        x
+        for x in json.loads(body)["records"]
+        if x["offer"]["offer_id"] == row["row_id"]
+    )
+    assert played["scout"] == sc
+    params = (None, sport, row["offer"]["platform"], row["row_id"])
+    status, card = wn.line_doc(*params)
+    assert status == 200
+    for key in ("projection", "projection_at", "projection_model", "workload_games"):
+        assert card["forecast"][key] == sc[key]
+    assert card["record"]["scout"] == sc
+    assert card["forecast"]["id"] == row["forecast"]["id"]
+    assert sc["read_rev"].endswith(digest[:16])
+    # With a stale offer the remembered card must not present any prospective forecast.
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(
+        wn,
+        "time",
+        SimpleNamespace(time=lambda: wn._ts(row["join"]["expires_at"]) + 1),
+    )
+    assert wn.line_doc(*params)[0] == 404
+
+    assert sc["workload_games"] == n >= 5 and sc["projection"] == value
+    assert sc["projection_model"] == history_fit_1217.VERSION == contract.VERSION
+    assert sc["read_rev"] == row["forecast"]["id"] + "-" + digest[:16]
+    baseline = wn._record(base, sport)["scout"]
+    for field in (
+        "side",
+        "p_side",
+        "p_over",
+        "p_under",
+        "p_push",
+        "grade",
+        "units",
+        "forecast_at",
+    ):
+        assert sc.get(field) == baseline.get(field)
+    assert not sc["grade"] and not sc["units"]
+    assert wn._record(row, sport)["slip_ok"] is False
+    monkeypatch.setenv(
+        "SCOUT_MEMBER_WORKLOAD_" + sport.upper() + "_" + market.upper(), "0"
+    )
+    assert wn._record(row, sport)["scout"] == baseline

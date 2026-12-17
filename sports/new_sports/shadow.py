@@ -294,6 +294,28 @@ def _college_order(need, start, at, observed, last_status):
     return (-1, need[2], need[1], need[3])
 
 
+def _resume_unserved(sports, cursor, queues, outcomes):
+    """Advance past an entirely served prefix only when the next active
+    slate got no attempts due to the capture deadline. A newly active sport
+    keeps its place. Any partial, refused or capped queue keeps its turn.
+    """
+    resume = cursor
+    for offset in range(len(sports) - 1):  # never lap the original first sport
+        i = (cursor + offset) % len(sports)
+        sport = sports[i]
+        size = len(queues.get(sport, ()))
+        if not size:
+            continue
+        if outcomes[sport, "not_attempted_budget"] == size:
+            return resume
+        if (outcomes[sport, "not_attempted_max_offers"] or
+                outcomes[sport, "inserted:ok"] + outcomes[sport, "duplicate:ok"] != size):
+            break
+        if resume == i:
+            resume = (i + 1) % len(sports)
+    return cursor
+
+
 def deal_round_robin(queues, order, limit):
     """queues: {sport: [items most needed first]}. One item per sport per round, sports in `order`, until `limit`."""
     picked, idx = [], {s: 0 for s in order}
@@ -657,6 +679,19 @@ def run(root, *, now=None, env=None, max_offers=MAX_OFFERS, max_settle=MAX_SETTL
                 if len(pending) >= 16:
                     commit_attempts()
             commit_attempts()
+            # Only after all receipts commit. A crash still leaves the normal
+            # first-turn rotation above. Do not change an urgent CoD turn.
+            if (not stop and not archive and not priority and not errors and cap["not_attempted_budget"]
+                    and not cap["not_examined_budget"] and not cap["not_examined_budget:sport"]
+                    and env.get("SCOUT_NS_RESCUE_ROTATION", "1") == "1"):
+                resume = _resume_unserved(all_sports, next_rot, queues, by_sport)
+                if resume != next_rot:
+                    try:
+                        _set_cursor(led, "capture_sport", resume)
+                        report["capture_resume"] = all_sports[resume]
+                    except sqlite3.OperationalError as exc:
+                        # A busy ledger still has its original resume position.
+                        report["capture_resume_error"] = type(exc).__name__
             pops.close()
             for sp, st in pops.stats.items():
                 report.setdefault("warm_s", {})[sp] = round(st["key_s"] + st["load_s"], 3)

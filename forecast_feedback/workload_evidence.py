@@ -53,7 +53,7 @@ def _cursor(sport, basis, token):
         if not isinstance(token, str) or len(token) > 512:
             raise ValueError
         s, b, end, rid, after, *extra = json.loads(base64.b64decode(token, altchars=b"-_", validate=True))
-        if extra and (sport not in NATIVE or basis != "production" or len(extra) != 1 or not _uint(extra[0])):
+        if extra and (sport not in NATIVE or basis != "production" or len(extra) > 2 or not all(_uint(x) for x in extra)):
             raise ValueError
         if (s == sport and b == basis and _uint(rid) and _position(s, end)
                 and _position(s, after) and after < end):
@@ -127,7 +127,11 @@ def _native_rows(con, sport, bounds, basis):
             "SELECT 1 FROM sqlite_master WHERE type='table' AND name='fwd_market_retry'").fetchone():
         # Keep old three-position cursors valid and never add new receipts during pagination.
         ceiling = (con.execute("SELECT coalesce(max(rowid),0) FROM fwd_market_retry").fetchone()[0]
-                   if bounds is None else bounds[3] if len(bounds) == 4 else 0)
+                   if bounds is None else bounds[3] if len(bounds) >= 4 else 0)
+    # The correction ceiling, like the other three watermarks, is frozen on page one.
+    import stat_revisions as settled_stats
+    high = (settled_stats.ceiling(con) if bounds is None else bounds[4] if len(bounds) == 5 else 0) if not line_only else 0
+    resolve = settled_stats.review(con, through=high)
     page = con.execute(f"""
         SELECT r.rowid, r.row_json,r.batch_id,s.registered,s.sealed,s.digest,s.n,r.seq,r.row_id,
                x.result_json,x.settled_at
@@ -142,9 +146,9 @@ def _native_rows(con, sport, bounds, basis):
         row = json.loads(raw)
         if not digest or row["sport"] != sport:
             raise ValueError("unsealed forecast")
+        evidence, observed = resolve(json.loads(result), observed) if result else (None, observed)
         rows.append(dict(batch=key, digest=digest, seq=seq, count=count, registered=reg,
-                         sealed=stamp, row=row, result=json.loads(result) if result else None,
-                         settled_at=observed))
+                         sealed=stamp, row=row, result=evidence, settled_at=observed))
         if ceiling:
             extra = con.execute("""SELECT receipt FROM fwd_market_retry
                                    WHERE cohort=? AND row_id=? AND rowid<=?""",
@@ -157,6 +161,8 @@ def _native_rows(con, sport, bounds, basis):
             if waiting:
                 rows[-1]["follow_up"] = dict(zip(("reason","checked","next","checks","daily"), waiting))
     resume = (end, rid, page[LIMIT-1][0]) if len(page) > LIMIT else None
+    if resume and high:
+        return rows, (*resume, ceiling, high)
     return rows, (*resume, ceiling) if resume and ceiling else resume
 
 
