@@ -354,7 +354,12 @@ def test_a_short_batch_never_advises_what_cannot_be_done():
             o = opts(mode, size=size, entry_type=et, sports=every, **kw)
             s = sm.build(pool, o, None, pool[0] if mode == "around" else None)["shortage"]
             assert s and "fewer picks" not in s and "tick more" not in s and "widen" not in s, s
-        assert "fewer picks" in sm.build(pool, opts(mode, size=4, sports=every, **kw), None, pool[0] if mode == "around" else None)["shortage"]
+        # one leg fills no slip of any size; with a second game a smaller slip can be built
+        kw = dict(kw, **({"watch": frozenset(["nfl|a", "nfl|b"])} if mode == "watch" else {}))
+        two = ranked([one, leg("b", event="e2", team="CCC", start_h=0.5)])
+        for p, n in ((pool, False), (two, True)):
+            s = sm.build(p, opts(mode, size=4, sports=every, **kw), None, p[0] if mode == "around" else None)["shortage"]
+            assert ("fewer picks" in s) is n, s
     assert "Only 0" not in sq.build([], {**opts("soon", window=1), "mode": None})["shortage"]
 
 

@@ -714,7 +714,7 @@ def build_around(legs, opts, anchor):
     if len(slips) < count:
         label, name = rules.LABEL.get(platform, platform), sq.SPORT_LABEL.get(anchor["sport"], anchor["sport"])
         others = {_game(l) for l in cands if same or _game(l) != _game(anchor)}
-        fix = (["allow repeats across slips"] if used.no_repeat else []) + (["choose fewer picks per slip"] if _smaller(opts) else []) \
+        fix = (["allow repeats across slips"] if used.no_repeat else []) + (["choose fewer picks per slip"] if _smaller(opts) and others else []) \
             + (["set Sport mix to Any mix"] if mix != "any" else []) + (["widen your filters"] if _narrowed(opts) else [])
         if not same and len(others) < size - 1:
             k = len(others)
@@ -738,10 +738,11 @@ def build(legs, opts, table=None, anchor=None):
     for s in out["slips"]:
         s["mode"] = mode
     if out["shortage"]:
-        n, label = sum(1 for l in legs if l["book"] == opts["platform"]), rules.LABEL.get(opts["platform"], opts["platform"])
+        mine = [l for l in legs if l["book"] == opts["platform"]]
+        n, label = len(mine), rules.LABEL.get(opts["platform"], opts["platform"])
         legs_ = f"{n or 'No'} eligible {'leg' if n == 1 else 'legs'} on {label}"
         rest = out["shortage"] + " " if n >= int(opts["size"]) else ""          # with too few legs the first sentence says it all
-        fewer = ["choose fewer picks per slip"] if n and _smaller(opts) else []
+        fewer = ["choose fewer picks per slip"] if len({_game(l) for l in mine}) >= 2 and _smaller(opts) else []     # one leg, or one game, fills no slip
         sports = ["tick more sports"] if set(sq.SPORTS) - set(opts.get("sports") or ()) else []
         if mode == "soon":
             h = opts["window"]
@@ -749,7 +750,8 @@ def build(legs, opts, table=None, anchor=None):
             out["shortage"] = (f"{legs_} {'starts' if n == 1 else 'start'} within {h} {'hour' if h == 1 else 'hours'}. {rest}"
                                + _more(([f"choose {longer} hours"] if longer else []) + fewer + sports))
         elif mode == "watch":
-            out["shortage"] = (f"{legs_} {'comes' if n == 1 else 'come'} from players you watch. {rest}"
+            # the plain sentence counts the whole app ("right now"); here the few legs are the watchlist's
+            out["shortage"] = (f"{legs_} {'comes' if n == 1 else 'come'} from players you watch. "
                                + _more(["star more players on the board"] + fewer + ["try the other app"]))
         elif mode == "mixed":
             out["shortage"] += " " + _more(sports + fewer)

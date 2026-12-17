@@ -154,7 +154,7 @@ def line_timing():
             "by_history": {k: {"n": len(v), "p50": pct(v, .5), "p90": pct(v, .9)} for k, v in by_hist.items()},
             "steps": {k: {"n": len(v), "p50": pct(v, .5), "p90": pct(v, .9), "max": max(v)} for k, v in steps.items()},
             "slowest": sorted(rows, key=lambda r: -r["total_ms"])[:15], "card_warm": dict(CARD_WARM, on=card_warm_on())}
-_HITS = {"recheck": {}, "track": {}, "state": {}, "mine": {}, "genie": {}, "generate": {}, "advice": {}, "report": {}, "review_ask": {}}
+_HITS = {"recheck": {}, "track": {}, "state": {}, "mine": {}, "genie": {}, "generate": {}, "build_games": {}, "advice": {}, "report": {}, "review_ask": {}}
 _ST = {"store": None, "test_store": None}
 _ST_LOCK = threading.Lock()
 _SNAP = {"at": 0.0, "body": None, "index": {}, "props": {}, "last": {}, "doc": None, "gen": 0, "feeds": {}}
@@ -2701,7 +2701,7 @@ def get_grade_review(h, srv, q, member, scratch, name):
 # GEN_TTL s over srv.shared's single flight, so 700 members pressing Generate run a handful of searches, each bounded by
 # slip_quality.NODE_LIMIT. The band table is rebuilt at most every CAL_TTL s from the stored P1 export and the LoL settlements.
 
-GEN_PER_MIN, ADVICE_PER_MIN = 20, 60
+GEN_PER_MIN, ADVICE_PER_MIN, BUILD_GAMES_PER_MIN = 20, 60, 60      # the One game list never uses up a member's builds
 GEN_TTL, CAL_TTL = 20, 900
 EXCLUDE_MAX = 60
 SLIP_SCOPE = {"map1": "1", "maps12": "12", "maps13": "123"}
@@ -3544,7 +3544,7 @@ def get_build_games(h, srv, q, member, scratch, name):
     # the member's market filter, so "up to N picks" is what Generate can build; a sport with no market named keeps all of them
     stats = tuple(sorted({x for x in (q.get("stats") or "").split(",") if _STAT_TOKEN_RE.match(x) and x.split(":", 1)[0] in sports}))[:STATS_MAX]
     named = {x.split(":", 1)[0] for x in stats}
-    if _limited(h, srv, "generate", member, GEN_PER_MIN):
+    if _limited(h, srv, "build_games", member, BUILD_GAMES_PER_MIN):
         return None
 
     def compute():
