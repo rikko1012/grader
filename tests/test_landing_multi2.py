@@ -238,6 +238,10 @@ def test_dota_kills_are_graded_only_while_the_member_board_publishes_letters(pag
     monkeypatch.delenv(dota_policy.PROMOTE_ENV)
     for env in (dota_policy.OWNER_ENV,):
         monkeypatch.setenv(env, "dota-x1")
+        import dota_estimates
+        monkeypatch.setitem(dota_estimates._S, "stats", {"rows": 38, "policy_letters": 0})      # the switch names an older model
+        assert not landing_multi2.dota_letters() and "Dota 2 shows each app’s line with player history." in text(page)
+        monkeypatch.setitem(dota_estimates._S, "stats", {"rows": 38, "policy_letters": 38})
         assert landing_multi2.dota_letters()
         s = text(page)
         assert "Grades cover NBA, NFL, CS2, League of Legends, soccer, tennis and Dota 2." in s and "Dota 2 shows each app" not in s
