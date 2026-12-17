@@ -60,6 +60,9 @@ _CBB_PLAYERS = {
 # Alias recognition still requires one roster on the correct team, event,
 # time and source. Never strip arbitrary suffixes or use a shared last name.
 _CFB_PLAYERS = {
+    # Dec 17. ESPN game logs and same-game PrizePicks records have the
+    # suffix on the same player IDs. Underdog omits it for these two.
+    '5079653': 'Demond Williams Jr.', '5088888': 'Torrance Burgess Jr.',
     '4685345': 'JC French IV',
     '5296086': 'Chris Gacayan II', '4710860': 'Oran Singleton Jr.',
     '5084704': 'Patrick Clacks III', '5295436': 'Dwayne Early Jr.',
@@ -102,6 +105,48 @@ def offer_team_keys(offer):
     return own
 
 
+# Official club identity for ordered NHL fixtures. A nickname-only schedule
+# must still agree on ID, primary abbreviation and nickname, and the book
+# must supply the matching full title. Changing opponents does not change
+# an already verified player spelling. No team aliases apply globally.
+# https://api.nhle.com/stats/rest/en/team, checked 2026-12-17.
+_NHL_CLUBS = {
+    'NJD': ('1', 'NJD', 'Devils', 'New Jersey Devils'),
+    'NYI': ('2', 'NYI', 'Islanders', 'New York Islanders'),
+    'NYR': ('3', 'NYR', 'Rangers', 'New York Rangers'),
+    'PHI': ('4', 'PHI', 'Flyers', 'Philadelphia Flyers'),
+    'PIT': ('5', 'PIT', 'Penguins', 'Pittsburgh Penguins'),
+    'BOS': ('6', 'BOS', 'Bruins', 'Boston Bruins'),
+    'BUF': ('7', 'BUF', 'Sabres', 'Buffalo Sabres'),
+    'MTL': ('8', 'MTL', 'Canadiens', 'Montréal Canadiens'),
+    'OTT': ('9', 'OTT', 'Senators', 'Ottawa Senators'),
+    'TOR': ('10', 'TOR', 'Maple Leafs', 'Toronto Maple Leafs'),
+    'CAR': ('12', 'CAR', 'Hurricanes', 'Carolina Hurricanes'),
+    'FLA': ('13', 'FLA', 'Panthers', 'Florida Panthers'),
+    'TBL': ('14', 'TBL', 'Lightning', 'Tampa Bay Lightning'),
+    'WSH': ('15', 'WSH', 'Capitals', 'Washington Capitals'),
+    'CHI': ('16', 'CHI', 'Blackhawks', 'Chicago Blackhawks'),
+    'DET': ('17', 'DET', 'Red Wings', 'Detroit Red Wings'),
+    'NSH': ('18', 'NSH', 'Predators', 'Nashville Predators'),
+    'STL': ('19', 'STL', 'Blues', 'St. Louis Blues'),
+    'CGY': ('20', 'CGY', 'Flames', 'Calgary Flames'),
+    'COL': ('21', 'COL', 'Avalanche', 'Colorado Avalanche'),
+    'EDM': ('22', 'EDM', 'Oilers', 'Edmonton Oilers'),
+    'VAN': ('23', 'VAN', 'Canucks', 'Vancouver Canucks'),
+    'ANA': ('24', 'ANA', 'Ducks', 'Anaheim Ducks'),
+    'DAL': ('25', 'DAL', 'Stars', 'Dallas Stars'),
+    'LAK': ('26', 'LAK', 'Kings', 'Los Angeles Kings'),
+    'SJS': ('28', 'SJS', 'Sharks', 'San Jose Sharks'),
+    'CBJ': ('29', 'CBJ', 'Blue Jackets', 'Columbus Blue Jackets'),
+    'MIN': ('30', 'MIN', 'Wild', 'Minnesota Wild'),
+    'WPG': ('52', 'WPG', 'Jets', 'Winnipeg Jets'),
+    'VGK': ('54', 'VGK', 'Golden Knights', 'Vegas Golden Knights'),
+    'SEA': ('55', 'SEA', 'Kraken', 'Seattle Kraken'),
+    'UTA': ('68', 'UTA', 'Mammoth', 'Utah Mammoth'),
+}
+_NHL_SHORT = {"NJD": "NJ", "TBL": "TB", "LAK": "LA", "SJS": "SJ"}
+
+
 def _ud_devils(offer, event, sets, index, owners):
     """Underdog and NHL schedule both store away, home. Never alias NJ globally."""
     if (event.get('source') != 'nhl' or not str(event['id']).startswith('nhl:nhl:')
@@ -125,8 +170,13 @@ def _ud_devils(offer, event, sets, index, owners):
         else:
             # A schedule may carry just the nickname. Only use an independently
             # verified full name for the same ID, abbreviation and nickname.
-            if tag != aliases[0] or (label not in sets[i] and not (
-                    tid == '3' and tag == 'NYR' and 'rangers' in sets[i] and label == 'newyorkrangers')):
+            club = _NHL_CLUBS.get(aliases[0])
+            official = (club and tid == club[0] and key(club[2]) in sets[i] and label == key(club[3]))
+            # Only the three existing verified short forms are accepted.
+            # Never turn a matching nickname alone into a book team code.
+            if tag != aliases[0] and not (official and tag == _NHL_SHORT.get(aliases[0]) and key(tag) in sets[i]):
+                return False
+            if label not in sets[i] and not official:
                 return False
         if owners.get(label, set()) - {tid} or owners.get(key(aliases[0]), set()) - {tid}:
             return False
@@ -161,16 +211,7 @@ _BOOK_SPELLINGS = {
 # Full team labels on those same book fixtures (2026-12-15). The NHL
 # scoreboard includes the official tag and nickname but omits the city.
 _BOOK_TEAMS = {
-    'nhl': {
-        'TB': ('14', 'TBL', 'Lightning', 'Tampa Bay Lightning'),
-        'SEA': ('55', 'SEA', 'Kraken', 'Seattle Kraken'),
-        'CGY': ('20', 'CGY', 'Flames', 'Calgary Flames'),
-        'BOS': ('6', 'BOS', 'Bruins', 'Boston Bruins'),
-        'PIT': ('5', 'PIT', 'Penguins', 'Pittsburgh Penguins'),
-        'NSH': ('18', 'NSH', 'Predators', 'Nashville Predators'),
-        'BUF': ('7', 'BUF', 'Sabres', 'Buffalo Sabres'),
-        'FLA': ('13', 'FLA', 'Panthers', 'Florida Panthers'),
-    },
+    'nhl': {**_NHL_CLUBS, **{short: _NHL_CLUBS[code] for code, short in _NHL_SHORT.items()}},
     'cbb': {
         'DUKE': ('150', 'DUKE', 'Blue Devils', 'Duke Blue Devils'),
         'CAMP': ('2097', 'CAM', 'Fighting Camels', 'Campbell Fighting Camels'),

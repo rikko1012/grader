@@ -9,6 +9,7 @@ from __future__ import annotations
 from collections import Counter
 from contextlib import closing
 import json
+import os
 from pathlib import Path
 import sqlite3
 import time
@@ -34,19 +35,22 @@ def _recent(db, start):
         return end, todo
 
 
-def _key(entry):
+def _key(entry, candidate_version=workload.VERSION):
     _,sp,event,player,stat,period,platform,offer,*_ = entry
     return dict(sport=sp,event=str(event),player=str(player),stat=stat,period=period,platform=platform,
-                offer=offer,version=forecast.VERSION+"@"+forecast.ARTIFACT_SHA256,candidate_version=workload.VERSION)
+                offer=offer,version=forecast.VERSION+"@"+forecast.ARTIFACT_SHA256,candidate_version=candidate_version)
 
 
-def _capture(root, end_time, clock, *, single=False):
+def _capture(root, end_time, clock, *, single=False, deployment=None):
     path = root / forecast.DB_NAME
     if not path.is_file():
         return {}
     journal = single_offer.journal(root) if single else root
     registered = op.ts(single_offer.REGISTERED if single else op.REGISTERED)
-    after = op.cursor(journal, CURSOR)
+    # Different model versions must never mark each other's work complete.
+    variant = deployment.VERSION if deployment else workload.VERSION
+    cursor = "new-retry:" + variant if deployment else CURSOR
+    after = op.cursor(journal, cursor)
     end, todo = _recent(path, after)
     if not todo:
         return {}
@@ -58,13 +62,13 @@ def _capture(root, end_time, clock, *, single=False):
                 or (single and entry[6] != "underdog")
                 or not max(registered, now - forecast.QUOTE_FRESH_S) <= op.ts(at) <= now < op.ts(starts)):
             continue
-        valid[idx] = _key(entry)
+        valid[idx] = _key(entry, variant)
     done = op.recorded(journal, valid.values())
     rows, pos, last = [], after, (None,None)
     with closing(sqlite3.connect(path.resolve().as_uri()+"?mode=ro",uri=True,timeout=.06)) as con:
         for entry in todo:
             idx = entry[0]
-            if time.monotonic() >= end_time or len(rows) >= 160:
+            if time.monotonic() >= end_time or len(rows) >= (96 if deployment else 160):
                 break
             if idx not in valid or op.identity(valid[idx]) in done:
                 pos = idx
@@ -75,7 +79,7 @@ def _capture(root, end_time, clock, *, single=False):
                     raise ValueError("receipt_unavailable")
                 f = json.loads(payload[0])
                 shadow = f.get("shadow") or {}
-                key = _key(entry)
+                key = valid[idx]
                 if (shadow.get("clock") != "wall" or f["artifact_sha256"] != forecast.ARTIFACT_SHA256
                         or f.get("evidence") != "prospective" or f["version"] != forecast.VERSION
                         or not op.ts(f["forecast_at"]) <= op.ts(f["captured_at"]) <= now
@@ -89,7 +93,10 @@ def _capture(root, end_time, clock, *, single=False):
                     k = (sp,f["player_id"],f["forecast_at"])
                     if k != last[0]:
                         last = (k,store.history(root/sp/"history.db", sp, f["player_id"], 500, as_of=f["forecast_at"]))
-                    row = workload.prediction(f, last[1], shadow.get("title_id"), single=single)
+                    if deployment:
+                        row = deployment.prediction(f, last[1], shadow.get("title_id"))
+                    else:
+                        row = workload.prediction(f, last[1], shadow.get("title_id"), single=single)
                     if row is not None:
                         if op.identity(row) != op.identity(key):
                             raise ValueError("receipt_mismatch")
@@ -97,14 +104,22 @@ def _capture(root, end_time, clock, *, single=False):
                         done.add(op.identity(row))
                     else:
                         seen["ineligible"] += 1
-            except (ValueError, KeyError, TypeError) as exc:
+            except (ValueError, KeyError, TypeError, IndexError, AttributeError, ArithmeticError) as exc:
                 seen["unusable:" + type(exc).__name__] += 1
             pos = idx
     result = op.write(journal, rows, clock=clock)
     # A failure after the first commit may only repeat an immutable insert.
     if pos > after and not any(result.get(k) for k in ("deferred", "paused", "reserve_full")):
-        op.write(journal, cursor=(CURSOR,pos), clock=clock)
+        op.write(journal, cursor=(cursor,pos), clock=clock)
     return dict(result, remaining=max(0,end-pos), scanned=len(todo), filtered=dict(seen))
+
+
+def capture_deployment(root, *, budget=.6, clock=time.time):
+    """A spare-time second model. Use the normal outcome and correction path."""
+    if budget <= 0 or not op.on() or os.getenv("SCOUT_NS_DEPLOYMENT_TRIAL", "1") == "0":
+        return {}
+    from . import deployment_model
+    return _capture(Path(root), time.monotonic() + min(.8, budget), clock, deployment=deployment_model)
 
 
 def arrival(f, side, action):

@@ -975,6 +975,15 @@ def run(root, *, now=None, env=None, max_offers=MAX_OFFERS, max_settle=MAX_SETTL
                 report["linked_results"] = link_arrivals(root, arrival_hints, budget=min(.7, remaining - 5.5))
             except Exception:
                 report["linked_results"] = {"errors": 1}
+        # Leave priority with capture, settlement and the existing comparison
+        # queues. Never run on a replay clock or from a member request.
+        remaining = budget_s + SUMMARY_SLACK_S - (clock() - t0)
+        if remaining >= 4.25:
+            try:
+                from .workload_recovery import capture_deployment
+                report["deployment_trial"] = capture_deployment(root, budget=min(.8, remaining - 3.75))
+            except Exception as exc:
+                report["deployment_trial"] = {"error": type(exc).__name__}
     if not stop and budget_s + SUMMARY_SLACK_S - (clock() - t0) >= 3:
         try:
             from forecast_feedback.quality import after_traces
