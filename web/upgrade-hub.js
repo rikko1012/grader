@@ -2700,7 +2700,7 @@ export function mount(C) {
       if(stats)options.stats=stats;
       Object.assign(options,bmOptions());await bmReady();
       $('hub-generation-why').innerHTML='';
-      const batch=await C.generateBatch(pool,options,text=>{status.textContent=text;});
+      const batch=await C.generateBatch(pool,options,text=>{status.textContent=text;},await C.trackedProps());
       if(!batch.slips.length){$('hub-generation-why').innerHTML=eligibilityHtml(batch,options,true);throw new Error(batch.note||'No combinations passed recheck. Widen your settings.');}
       H.batch=batch;H.batchSaved=false;H.batchCheck={};H.batchMsg={};H.genFailed=false;paintBatch();
       await saveBatch();
@@ -3919,7 +3919,7 @@ export function mount(C) {
     try{
       await load(true,options.sports);
       const opts={...options,source:'ev',mix:'any',games:'spread',lines:'standard',side:'any',research:true};
-      const batch=await C.generateBatch([],opts);
+      const batch=await C.generateBatch([],opts,null,await C.trackedProps());
       if(!batch.slips.length)throw new Error(batch.note||'Not enough eligible positive-EV legs to form this entry.');
       return batch;
     }finally{H.generating=false;}

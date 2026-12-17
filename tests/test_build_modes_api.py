@@ -98,7 +98,7 @@ def test_correlated_slips(fx):
             recheck(fx, s)
     st, d = gen(fx, mode="corr", platform="prizepicks", type="power")
     assert st == 200 and not d["slips"] and d["shortage"] == "Grader has no correlated picks for CS2 on PrizePicks. Choose Underdog under Platform, where it does."
-    st, d = gen(fx, platform="prizepicks", type="power", games="stacks", sports="nfl")                    # the old Same match setting stays closed there
+    st, d = gen(fx, platform="prizepicks", type="power", games="stacks")                    # the old Same match setting stays closed there
     assert st == 400 and "same-match limits" in d["error"]
 
 

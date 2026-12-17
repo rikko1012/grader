@@ -550,9 +550,12 @@
   }
   /* sq-1 (slip_quality.py): the server ranks legs by their settled band record and builds each slip for the best all-hit chance,
      one leg per match, never repeating a prop when asked. This page maps each leg to the board record it already holds, rechecks
-     every slip, and asks again without a leg that fails (at most GEN_ROUNDS asks, GEN_CHECKS rechecks). Nothing is invented here. */
+     every slip, and asks again without a leg that fails (at most GEN_ROUNDS asks, GEN_CHECKS rechecks). Nothing is invented here.
+     2026-12-17: a slip that passed is kept. A later ask spends its rechecks on the missing slips only, and an ask or recheck the server
+     refuses ends the batch with the slips that passed and the reason the rest are missing. tracked(leg): whether the member already
+     tracks that prop (hub: C.trackedProps); recheck refuses it, so it is left out before one is spent. */
   const GEN_ROUNDS = 3, GEN_CHECKS = 16;
-  async function generateBatch(_records, opts, progress) {
+  async function generateBatch(_records, opts, progress, tracked) {
     const {platform, count, size, entryType, mix, games} = opts;
     if (!PLATFORMS[platform] || !Number.isInteger(count) || count < 1 || count > 12 || !Number.isInteger(size) || size < 2 || size > 6)
       throw new Error("Choose 1–12 slips and 2–6 picks per slip.");
@@ -564,13 +567,23 @@
     /* audit 2026-11-28: a leg the page could not map (its board copy is older than the server pool) or one that failed only because the
        page's copy was out of date (moved / display_mismatch: the swap codes) is re-asked once after the board reloads instead of being
        left out for the whole batch; it is left out only if it fails again on the reloaded board. */
-    const exclude = new Set(), passed = new Map(), stale = new Set();
+    const exclude = new Set(), stale = new Set();
     const staleOnly = (chk) => (chk?.problems || []).length > 0 && chk.problems.every((p) => p.swap && (p.code === "moved" || p.code === "display_mismatch"));
-    let checks = 0, last = null, picked = [], note = "", reloaded = false;
+    let checks = 0, last = null, picked = [], note = "", stopped = "", reloaded = false;
+    /* what the member's reuse rule counts across the batch; the pick of "Build around a pick" is on every slip by request */
+    const isAnchor = (l) => !!opts.around && [l.sport, l.book, l.row_id].join("|") === opts.around;
+    const reuseOf = (legs) => legs.filter((l) => !isAnchor(l)).map((l) => opts.noRepeatPlayers ? [l.sport, l.player_key].join("|") : [l.sport, l.event_id, l.player_key, l.stat, l.period].join("|"));
+    const setOf = (legs) => legs.map((l) => l.id).sort().join("\n");
+    const fits = (legs) => !picked.some((s) => setOf(s.legs) === setOf(legs))
+      && !((opts.noRepeatProps || opts.noRepeatPlayers) && reuseOf(legs).some((k) => picked.some((s) => reuseOf(s.legs).includes(k))));
     for (let round = 0; round < GEN_ROUNDS; round++) {
-      const q = new URLSearchParams({ platform, type: entryType, slips: String(count), picks: String(size), sports: opts.sports.join(","), mix, games,
+      /* repeats allowed: the same batch size again (its other slips stand in for the missing ones); no repeats: only the missing slips,
+         with the kept slips' own legs left out */
+      const lean = picked.length && (opts.noRepeatProps || opts.noRepeatPlayers);
+      const out = [...exclude, ...(lean ? picked.flatMap((s) => s.legs.filter((l) => !isAnchor(l)).map((l) => [l.book, l.row_id, l.side].join("|"))).filter((k) => !exclude.has(k)) : [])];
+      const q = new URLSearchParams({ platform, type: entryType, slips: String(lean ? count - picked.length : count), picks: String(size), sports: opts.sports.join(","), mix, games,
         repeats: opts.noRepeatPlayers ? "players" : opts.noRepeatProps ? "none" : "allow", lines: opts.lines || "no_goblins", research: opts.research ? "1" : "0", side: opts.side || "any", awp_hs: opts.awpHs === "allow" ? "allow" : "out" });
-      if (exclude.size) q.set("exclude", [...exclude].slice(0, 60).join(","));
+      if (out.length) q.set("exclude", out.slice(0, 60).join(","));
       if (Array.isArray(opts.stats) && opts.stats.length) q.set("stats", opts.stats.slice(0, 60).join(","));   /* member market filter */
       if (opts.mode) { q.set("mode", opts.mode); for (const k of ["window", "game", "around"]) if (opts[k]) q.set(k, String(opts[k])); }   /* bm-1 */
       let doc;
@@ -579,11 +592,16 @@
         q.set('app',platform);q.set('entry',entryType);q.set('n',String(size));
       }
       doc = await api((opts.source === 'ev' ? 'ev-slips?' : 'generate?') + q.toString()); }
-      catch (e) { if (e.doc && e.doc.error && e.status === 400) throw new Error(e.doc.error); throw e; }
+      catch (e) {
+        if (picked.length) { stopped = e.status === 429 ? "Grader builds a limited number of batches a minute. Generate again in a minute for the rest." : "Grader could not build the rest just now. Generate again for the rest."; break; }
+        if (e.doc && e.doc.error && e.status === 400) throw new Error(e.doc.error); throw e;
+      }
       /* bm-1: an answer that is not this build's is never shown as if it were */
+      if (opts.mode && doc.mode?.id !== opts.mode && picked.length) { stopped = "That build is not available right now."; break; }
       if (opts.mode && doc.mode?.id !== opts.mode) throw new Error("That build is not available right now, so nothing was built. Refresh the page or choose another build.");
-      last = doc; picked = []; let failed = false;
+      last = doc; let failed = false;
       for (const s of doc.slips || []) {
+        if (picked.length >= count) break;
         const recs = s.legs.map((l) => {
           const r = R.boards[l.sport]?.recs?.get(offerKey(l.book, l.row_id));
           // An offer id can survive a move. A check of the replacement
@@ -603,24 +621,28 @@
           note = "A line or forecast changed during generation. Only matching legs were kept.";
           failed = true; continue;
         }
-        const legs = recs.map((r, i) => makeLeg(r, s.legs[i].side)), signature = JSON.stringify(legs.map(l => JSON.stringify([l.id,l.row_id,l.rev,l.read_rev,l.shown_p])).sort());
-        let c = passed.get(signature) || null;
-        if (!passed.has(signature)) {
-          if (checks >= GEN_CHECKS) { note = "The server could not finish checking more combinations."; break; }
-          checks++;
-          progress?.(`Checking slip ${picked.length + 1} of ${count}…`);
-          try { c = await api("recheck", { idem: idem(), legs: legs.map(wireLeg), entry_types: { [platform]: entryType } }); }
-          catch (e) { if (!picked.length) throw e; note = e.status === 429 ? "Grader checks a limited number of slips a minute. Generate again in a minute for the rest." : "The server could not finish checking more combinations."; break; }
-          const bad = s.legs.filter((l, i) => !c.legs?.[legs[i].id]?.ok);
-          if (bad.length || !c.entries?.[platform]?.ok) {
-            (bad.length ? bad : s.legs).forEach((l) => {
-              const k = [l.book, l.row_id, l.side].join("|"), chk = c.legs?.[legs[s.legs.indexOf(l)].id];
-              if (bad.length && staleOnly(chk) && !(reloaded && stale.has(k))) stale.add(k); else exclude.add(k);
-            });
-            note = (bad.length ? c.legs?.[legs[s.legs.indexOf(bad[0])].id]?.problems?.[0]?.text : c.entries?.[platform]?.problems?.[0]?.text) || "Some current offers failed recheck.";
-            failed = true; continue;
-          }
-          passed.set(signature, c);
+        const legs = recs.map((r, i) => makeLeg(r, s.legs[i].side));
+        if (!fits(legs)) continue;
+        const mine = tracked ? s.legs.filter((l, i) => tracked(legs[i])) : [];
+        if (mine.some(isAnchor)) throw new Error("You already track that pick, so it cannot go on new slips. Choose another one to build around.");
+        if (mine.length) {                                /* the recheck would refuse it: ask again without that prop instead */
+          mine.forEach((l) => exclude.add([l.book, l.row_id, l.side].join("|")));
+          note = "You already tracked one of those picks."; failed = true; continue;
+        }
+        if (checks >= GEN_CHECKS) { stopped = "The server could not finish checking more combinations."; break; }
+        checks++;
+        progress?.(`Checking slip ${picked.length + 1} of ${count}…`);
+        let c;
+        try { c = await api("recheck", { idem: idem(), legs: legs.map(wireLeg), entry_types: { [platform]: entryType } }); }
+        catch (e) { if (!picked.length) throw e; stopped = e.status === 429 ? "Grader checks a limited number of slips a minute. Generate again in a minute for the rest." : "The server could not finish checking more combinations."; break; }
+        const bad = s.legs.filter((l, i) => !c.legs?.[legs[i].id]?.ok);
+        if (bad.length || !c.entries?.[platform]?.ok) {
+          (bad.length ? bad : s.legs).forEach((l) => {
+            const k = [l.book, l.row_id, l.side].join("|"), chk = c.legs?.[legs[s.legs.indexOf(l)].id];
+            if (bad.length && staleOnly(chk) && !(reloaded && stale.has(k))) stale.add(k); else exclude.add(k);
+          });
+          note = (bad.length ? c.legs?.[legs[s.legs.indexOf(bad[0])].id]?.problems?.[0]?.text : c.entries?.[platform]?.problems?.[0]?.text) || "Some current offers failed recheck.";
+          failed = true; continue;
         }
         const meta = s.legs.map((l) => ({ rank: l.rank, record: l.record, research: !!l.research, line_type: l.line_type, ...(l.source_event && l.event ? { group_event: l.event } : {}) }));
         /* R1 2026-11-30: the start / lock time the server built with backs up the board copy's, so a saved leg always knows when it starts */
@@ -632,11 +654,14 @@
           /* ar-r2 glue (2026-11-30): the server's per-slip price expiry (ev-slips only; null on plain generate) reaches upgrade-ev.js */
           expires_at: s.expires_at || null });
       }
-      if (!failed || note === "The server could not finish checking more combinations.") break;
+      if (stopped || !failed || picked.length >= count) break;
       await Promise.allSettled(opts.sports.map((sp) => loadBoard(sp, true)));
       reloaded = true;
+      /* a kept slip whose line or offer changed on the reloaded board is not kept: it is asked for and checked again */
+      picked = picked.filter((s) => s.legs.every((l) => { const r = R.boards[l.sport]?.recs?.get(offerKey(l.book, l.row_id)); return !r || (r.offer.line === l.line && r.offer.revision === l.rev); }));
     }
-    const short = picked.length < count ? (note || (last && last.shortage) || "Fewer valid slips than asked with these settings.") : "";
+    const missing = count - picked.length;
+    const short = missing > 0 ? (stopped ? `${missing} of ${count} slips ${missing === 1 ? "is" : "are"} missing. ${stopped}` : note || (last && last.shortage) || "Fewer valid slips than asked with these settings.") : "";
     /* R1 2026-11-30: built_at is the SERVER's build time and snapshots the board build each sport's pool came from, both kept with the
        saved batch so its status (batchStatus) never rests on this device's clock. created_at stays for batches saved before. */
     const P = last && last.pool;
@@ -644,6 +669,19 @@
       snapshots: P && isObj(P.snapshots) ? P.snapshots : null, options: opts, slips: picked, note: short,
       pool: P ? { legs: P.legs, matches: P.matches, markets: P.markets || [], ...(isObj(P.excluded) ? { excluded: P.excluded } : {}), ...(Array.isArray(P.unavailable) ? { unavailable: P.unavailable } : {}),
         ...(Array.isArray(P.stages) ? { stages: P.stages } : {}), ...(isObj(P.eligible) ? { eligible: P.eligible } : {}) } : null };
+  }
+  /* the member's open tracked props as a test for generateBatch: the receipt and the leg name the player, stat, maps, matchup and platform
+     from the same board record, so only exact equals match (workspace_api._same_prop's rule). Receipts that cannot be read: no test, and
+     the recheck still refuses a tracked prop. */
+  async function trackedProps() {
+    if (!T.mine) await loadMine();
+    const key = (player, stat, period, matchup, platform) => JSON.stringify([player, stat, period, matchup, platform]);
+    const open = new Map((T.mine?.receipts || []).filter((r) => r.status === "pending").map((r) => [key(r.player, r.stat_label, r.period_label, r.matchup, r.platform), Date.parse(r.start_utc || "")]));
+    if (!open.size) return null;
+    return (l) => {
+      const k = key(l.player, l.stat_label, l.period_label, l.event_label, l.book);
+      return open.has(k) && !(Math.abs(open.get(k) - Date.parse(l.start_utc || "")) > 6 * 3600000);       /* a rematch is another prop */
+    };
   }
   /* R1 2026-11-30: THE answer shape of checkGenerated / openGenerated / useGenerated (web/upgrade-ev.js and the hub read it). Each returns
      it when the slip passes; on a refusal, or when the check itself fails, each THROWS an Error whose .check is this object (a failed
@@ -1975,7 +2013,7 @@
       await window.scoutStylesReady;
       const hub = await import("/upgrade/hub.js");
       HUB = hub.mount({ api, registerSports, R, T, SPORTS, PLATFORMS, esc, pct, when, loadBoard, loadHits, hitsPending, hltvL10, tallies, siblings, started, priceText, lineLabel, offerKey,
-        research, researchDoc, chartSvg, addLeg, makeLeg, generateBatch, batchStatus, legWithheld, serverNow, checkGenerated, refreshAdvice: runAdvice, useGenerated, openGenerated, openLine, cleanLeg, onSlip, slipTab, openTray, loadMine, loadOlderMine, picksTab, recordTab, receiptHtml, moveHtml, movesOf, moveRow, resultsInto, say, chanceOf, printedChanceOf, chanceNote, verdictText, oneSided, oneSidedNote, shareSlip, faceHtml, lineKind, lineKindHtml });
+        research, researchDoc, chartSvg, addLeg, makeLeg, generateBatch, trackedProps, batchStatus, legWithheld, serverNow, checkGenerated, refreshAdvice: runAdvice, useGenerated, openGenerated, openLine, cleanLeg, onSlip, slipTab, openTray, loadMine, loadOlderMine, picksTab, recordTab, receiptHtml, moveHtml, movesOf, moveRow, resultsInto, say, chanceOf, printedChanceOf, chanceNote, verdictText, oneSided, oneSidedNote, shareSlip, faceHtml, lineKind, lineKindHtml });
     } catch (e) { window.scoutClassicMount?.(); window.scoutBuild?.assetFailed?.(); console.warn("Research hub unavailable; original tools remain available"); }
     window.scoutBootDone?.();
     await loadState();
