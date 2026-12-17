@@ -779,6 +779,23 @@ def _fit(st, fs, version, fcon, read_maps_fn):
         unlock(hl)
 
 
+def only_delayed(con, s):
+    """The app still lists this exact offer revision, with a saved, not withdrawn forecast, at a start after DLTV's by at most
+    dota_identity.MOVED_START_S. DLTV's upcoming list drops a series at its old start, so nothing contradicts the match: the forecast
+    (made before DLTV's start) stays. Anything else is withdrawn as before."""
+    import dota_identity
+    key = (s['platform'], str(s['offer_id']), s['revision'])
+    row = con.execute('SELECT made_at, body FROM forecasts WHERE platform=? AND offer_id=? AND revision=? ORDER BY made_at DESC LIMIT 1',
+                      key).fetchone()
+    if not row:
+        return False
+    mark = con.execute('SELECT max(at) FROM withdrawals WHERE platform=? AND offer_id=? AND revision=?', key).fetchone()[0]
+    if mark and _ts(mark) >= _ts(row[0]):
+        return False
+    listed = _ts(json.loads(row[1])['dltv']['series_start'])
+    return _ts(row[0]) < listed and 0 < (_ts(s['start_utc']) - listed).total_seconds() <= dota_identity.MOVED_START_S
+
+
 def _withdraw(st, fcon, s, reason):
     try:
         if withdraw(fcon, s, reason):
@@ -951,7 +968,10 @@ def _run_pass(st, read_maps_fn, read_fixtures_fn, now_fn, read_lh_fn=None):
             if r['status'] != 'matched':
                 st['excluded'][f"identity_{r['status']}"] += 1
                 trace.mark(st, s, 'identity_mismatch', r.get('reason'))
-                _withdraw(st, fcon, s, f"identity_{r['status']}")
+                if r.get('reason') == 'event_alias_series_not_listed' and only_delayed(fcon, s):
+                    st['kept_delayed'] = st.get('kept_delayed', 0) + 1
+                else:
+                    _withdraw(st, fcon, s, f"identity_{r['status']}")
                 continue
             fixture = r['fixture']
             made = datetime.now(timezone.utc) if now_fn is None else datetime.fromtimestamp(now_fn(), timezone.utc)
@@ -962,7 +982,10 @@ def _run_pass(st, read_maps_fn, read_fixtures_fn, now_fn, read_lh_fn=None):
                 trace.mark(st, s, 'started', 'clock_closed')
                 continue
             try:
-                forecast = project(to_record(s, r), to_fixture(fixture), history, bundle, made_at)
+                fx = to_fixture(fixture)
+                if fixture.get('moved_start'):      # same proven series, the app's newer start (the saved row keeps DLTV's own)
+                    fx['started_at'] = s['start_utc']
+                forecast = project(to_record(s, r), fx, history, bundle, made_at)
                 prov = provenance(forecast, s, r, fixture, maps_by_id, maps_read_at, fixtures_read_at, bundle, made_at)
                 if not prov['all_inputs_before_made_at']:
                     st['excluded']['input_after_made_at'] += 1

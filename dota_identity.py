@@ -10,6 +10,7 @@ Proof chain for one platform offer (all names compared after dota_history.norm_n
      else unmatched. Without one: the upcoming DLTV series starting within SERIES_WINDOW_S of the platform start whose two
      teams both resolve to different sides. Exactly one such series, else ambiguous / none. SERIES_WINDOW_S equals the
      engine's own fixture window (dota_projection_candidate.project, 900 s), so no alias is proven for an offer it refuses.
+     Delays: a series already named by its proven event id may be up to MOVED_START_S away ('moved_start' on the fixture).
   2. Team -> DLTV side. A proven stable team id (Underdog team id; PrizePicks captures none) names its DLTV team first; that
      team must be one side of the series and must not contradict an exact name, else that series is no candidate (inside a
      series fixed by a proven event id, the contradiction is a 'conflict' event). Otherwise an exact team name (series team
@@ -28,6 +29,7 @@ from collections import Counter, defaultdict
 from datetime import datetime, timezone
 
 SERIES_WINDOW_S = 15 * 60      # = dota_projection_candidate.project()'s 900 s fixture window
+MOVED_START_S = 3 * 3600      # a delayed match: a series named by a PROVEN event id may be this far from the app's start (never a new proof)
 ROSTER_CORE = 3
 
 ALIAS_SCHEMA = '''
@@ -274,6 +276,9 @@ def resolve_events(states, fixtures, aliases=None):
             continue
         if ealias:
             fs = [f for f in window if str(f['series_id']) == str(ealias['dltv_id'])]
+            if not fs:                  # the app moved the start before DLTV did (2026-12-17: 16:00 -> 16:30): still the same series
+                fs = [{**f, 'moved_start': True} for f in fixtures if str(f['series_id']) == str(ealias['dltv_id'])
+                      and abs((ts(f['started_at']) - start).total_seconds()) <= MOVED_START_S]
             if not fs:
                 out[key] = {'fixture': None, 'reason': 'event_alias_series_not_listed'}
                 continue
