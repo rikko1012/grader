@@ -279,7 +279,10 @@ def test_frozen_files_untouched():
                 "cs2_scout.py": "ae58b4b19333a2d36416bb87f7d9c11affea76ac",
                 "cm2.py": "dda047cb1ff39b3d116e9c149c0b72152accf75f",
                 "oddspapi.py": "40b7c9fae2be5f300c935f6946ca455a36050864",
-                "grader.py": "cd2bcd6c2e85138e4db2fccddc717625f0aa3cbe",
+                # Dec 17. A five-player rank requires four teammate ratings.
+                # test_model_hash_files_are_untouched reconstructs the signed prior
+                # from only the role hunks. No offered-side logic changed.
+                "grader.py": "412b22da89c7b969691ec251a35dc25cdd0126ff",
                 "hltv_source.py": "6c3089b3ea5954a520675aa645bcfc90e3a85d35",
                 "cs2_settlement_evidence.py": "563dad7db5bfaa5d1f59725e4ac6589200d8f867",
                 "bo3.py": "12dfd66443b74b58a08d60566b43721c9b851721",

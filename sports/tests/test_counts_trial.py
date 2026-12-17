@@ -312,3 +312,40 @@ def test_float_tick_rounds_ahead_of_current_wall_clock(monkeypatch):
     with pytest.raises(TimeoutError, match="stalled"):
         trial._issue_time(index, time.monotonic() + 5, lambda: True)
     assert seen == [0.016, 0.016]
+
+
+def test_archive_manifest_and_count_rows_share_one_read_snapshot(tmp_path, monkeypatch):
+    """A newer revision arriving during the window check belongs to the next read."""
+    f = setup_offers(tmp_path, "cod")["deaths"]
+    path = tmp_path / "cod" / "history.db"
+    with closing(sqlite3.connect(path)) as db:
+        assert db.execute("PRAGMA journal_mode=WAL").fetchone()[0] == "wal"
+        before = db.execute("SELECT COUNT(*) FROM observations").fetchone()[0]
+
+    original = trial.source_archive._relevant
+    inspected = []
+
+    def concurrent_arrival(con, *args):
+        assert con.in_transaction and con.execute("PRAGMA query_only").fetchone()[0]
+        assert con.execute("SELECT COUNT(*) FROM observations").fetchone()[0] == before
+        result = original(con, *args)
+        with closing(sqlite3.connect(path, timeout=1)) as other:
+            other.execute("INSERT INTO observations SELECT ?,sport,player,event,scope,start,observed,payload "
+                          "FROM observations LIMIT 1", ("after-check",))
+            other.commit()
+        return result
+
+    def observe(sp, at, population, players, older, budget_s):
+        inspected.extend(r["_revision"] for r in population)
+        inspected.extend(r["_revision"] for r in older)
+        return {}
+
+    monkeypatch.setattr(trial.source_archive, "_relevant", concurrent_arrival)
+    monkeypatch.setattr(trial.model, "build_index", observe)
+    trial._build(tmp_path, "cod", [f], time.monotonic() + 8, lambda: True)
+    assert inspected and "after-check" not in inspected
+    with closing(sqlite3.connect(path)) as db:
+        assert db.execute("SELECT COUNT(*) FROM observations").fetchone()[0] == before + 1
+        fresh = trial._stream(db, "cod", op.ts(f["forecast_at"]), [f["player_id"]],
+                              time.monotonic() + 8, lambda: True)
+        assert "after-check" in {r["_revision"] for r in fresh}
