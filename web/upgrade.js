@@ -69,7 +69,7 @@
   const serverNow = () => Date.now() + SKEW;
   function noteServerTime(r) {
     const t = Date.parse((r && r.headers && r.headers.get("Date")) || "");
-    if (Number.isFinite(t)) SKEW = t - Date.now();
+    if (Number.isFinite(t)) SKEW = t - (r.scoutAt || Date.now());   /* scoutAt: when an early answer landed, not when it was read (server.FAST_HEAD) */
   }
   function withRetryTime(r, err) {
     if (r.status === 429 || r.status === 503) {

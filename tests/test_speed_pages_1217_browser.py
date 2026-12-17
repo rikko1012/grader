@@ -5,6 +5,7 @@ ages: a refresh answered 304 (nothing changed on the server) still ages every pr
 import copy
 import json
 import time
+from pathlib import Path
 
 import pytest
 
@@ -147,3 +148,27 @@ def test_the_fast_board_is_the_same_board(browser, big, size, monkeypatch):  # n
     assert steps["304"]["rows"] != steps["2 minutes later, 304"]["rows"], "an unchanged price still grows older"
     assert "checked just now" not in steps["2 minutes later, 304"]["rows"]
     assert steps["changed lines"]["count"] != steps["304"]["count"]
+
+
+def test_an_early_answer_that_waited_never_sets_the_clock_back(browser, big, monkeypatch):  # noqa: F811
+    """The scripts arrive 40 s after the early answer: the page's clock is still the server's, so no price looks newer than it is."""
+    monkeypatch.setenv("SCOUT_FAST_PAGES", "1")
+    c = browser.new_context()
+    c.add_cookies([{"name": whop_auth.COOKIE, "value": "good-spclock", "url": big.url}])
+    c.route("https://**/*", lambda r: r.abort())
+    c.route("**/upgrade/upgrade.js*", lambda r: r.abort())                          # the page's own scripts never take the answer here
+    p = c.new_page()
+    p.clock.set_fixed_time(big.at)
+    p.goto(big.url + "/#scout/board?sport=cs2")
+    js = (Path(server.__file__).parent / "web" / "upgrade.js").read_text(encoding="utf8")
+    fn = js[js.index("function noteServerTime(r) {"):js.index("function withRetryTime(")]
+    try:
+        for path in ("me", "board"):
+            p.clock.set_fixed_time(big.at)
+            p.wait_for_function("!!window.scoutEarly")
+            p.evaluate("path=>{window.got=window.scoutEarly(path);return window.got.then(r=>r.ok)}", path)
+            p.clock.set_fixed_time(big.at + 40)
+            skew = p.evaluate("([fn])=>window.got.then(r=>{let SKEW=0;eval(fn+';noteServerTime(r)');return SKEW})", [fn])
+            assert abs(skew) <= 1000, (path, skew)
+    finally:
+        c.close()

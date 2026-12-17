@@ -5413,13 +5413,14 @@ else if(document.body.classList.contains('locked')){document.body.classList.remo
 # speed-1217 (SCOUT_FAST_PAGES): the member page asks for its sign-in answer, its first board and its scripts while the page itself is
 # still arriving, instead of one after the other (page, upgrade.js, /me, hub.js, board: five round trips on a phone). upgrade.js takes
 # each early answer once (scoutEarly); one that failed, stopped (15 s; a board, which shares the line with the scripts, 30 s) or is
-# older than that is simply asked for again. The board here is the one the
-# address opens; the server's own gates answer it exactly as a later read. Never with ?token= (the owner's link sends a header).
+# older than that is simply asked for again. Each is stamped when it lands (scoutAt): the page sets its clock by the answer's Date, and
+# an answer that waited for the scripts must not set it back (prices would look newer). The board here is the one the address opens;
+# the server's own gates answer it exactly as a later read. Never with ?token= (the owner's link sends a header).
 FAST_HEAD = br"""<link rel="modulepreload" href="/upgrade/hub.js"><script>(function(){
 window.scoutFast=true;
 if(!document.documentElement.classList.contains('scout-boot'))return;
 var q=new URLSearchParams(location.search),h=location.hash,e={};if(q.has('token'))return;
-var ask=function(p,low){var c=new AbortController(),o={credentials:'same-origin',cache:'no-store',signal:c.signal},ms=low?30000:15000;if(low)o.priority='low';setTimeout(function(){c.abort();},ms);e[p]={end:Date.now()+ms,r:fetch('/api/upgrade/'+p,o).catch(function(){return null;})};};
+var ask=function(p,low){var c=new AbortController(),o={credentials:'same-origin',cache:'no-store',signal:c.signal},ms=low?30000:15000;if(low)o.priority='low';setTimeout(function(){c.abort();},ms);e[p]={end:Date.now()+ms,r:fetch('/api/upgrade/'+p,o).then(function(r){r.scoutAt=Date.now();return r;}).catch(function(){return null;})};};
 ask('me');
 var m=/^#(?:\/|scout\/)board(?:\?(.*))?$/.exec(h),s=null;
 if(!q.has('player'))s=m?new URLSearchParams(m[1]||'').get('sport'):!h||/^#board(?:\/(?:all|prizepicks|underdog))?$/.test(h)?(location.pathname==='/'?'cs2':location.pathname==='/lol'?'lol':null):null;
