@@ -50,9 +50,10 @@
       + (shot ? `<img class="u-face-shot" src="${esc(shot)}" alt="${esc(o.name)} headshot" width="${size}" height="${size}" loading="lazy" decoding="async" referrerpolicy="no-referrer" data-face>` : "")
       + (logo ? `<img class="u-face-logo" src="${esc(logo)}" alt="${esc(team)} logo" loading="lazy" decoding="async" referrerpolicy="no-referrer" data-face>` : "") + "</span>";
   }
-  /* a face image that fails (no headshot, blocked, offline) hides itself; the initials under it stay */
+  /* a face image that fails (no headshot, blocked, offline) hides itself; the initials under it stay. speed-1217: by its style, not the
+     hidden attribute - the v3 sheet has :has(... [hidden]) rules, so each failed photo restyled every row in the middle of a scroll */
   document.addEventListener("load", (e) => { const t = e.target; if (t && t.tagName === "IMG" && t.hasAttribute("data-face")) t.classList.add("is-in"); }, true);
-  document.addEventListener("error", (e) => { const t = e.target; if (t && t.tagName === "IMG" && t.hasAttribute("data-face")) { t.hidden = true; t.closest(".u-face")?.classList.add(t.classList.contains("u-face-logo") ? "u-face-nologo" : "u-face-fb"); } }, true);
+  document.addEventListener("error", (e) => { const t = e.target; if (t && t.tagName === "IMG" && t.hasAttribute("data-face")) { if (window.scoutFast === true) t.style.display = "none"; else t.hidden = true; t.closest(".u-face")?.classList.add(t.classList.contains("u-face-logo") ? "u-face-nologo" : "u-face-fb"); } }, true);
   /* a leg's face: its board row when loaded (team abbreviation from the event), else what the leg saved */
   const legFace = (l, size) => { const r = R.boards[l.sport] && R.boards[l.sport].recs.get(offerKey(l.book, l.row_id)); return faceHtml(l.sport, { id: r && r.player.id, key: l.player_key || l.nick, name: l.player, team: (r && r.player.team_abbr) || l.team, size }); };
   /* PrizePicks lines always say which kind they are (audit 2026-11-05, B3): Goblin, Demon or Standard */
