@@ -627,6 +627,7 @@ html:not(.motion) .tr-c .tr-p{display:none}
 .fin-act{grid-template-columns:auto auto;justify-content:space-between;align-items:center}
 .fin-act .btn,.fin-sm{grid-column:1/-1}
 .fin-act p{font-size:13.5px}
+.fin-act a{display:inline-flex;align-items:center;min-height:44px}
 .foot{padding:20px 0 24px}
 .foot-in{gap:8px}
 }
