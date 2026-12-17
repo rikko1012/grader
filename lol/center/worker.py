@@ -24,6 +24,7 @@ starts nothing.) No member page reads any of this; member LoL pages are not rele
 import json
 import os
 import random
+import sqlite3
 import sys
 import threading
 import time
@@ -593,7 +594,7 @@ def write_status():
                "riot_live_at": store.get_meta(con, "le_live_at"),     # esm-1211: the LoL Esports live read's own stored time
                "last_export": store.get_meta(con, "last_export"), "forecasts": STATE.get("forecasts"), "settled": STATE.get("settled"),
                "lc1_autofit": lc1_last(con), "lc1_autofit_try": store.get_meta(con, "lc1_autofit_try"),
-               "export_pending": store.get_meta(con, "export_pending"),
+               "export_pending": store.get_meta(con, "export_pending"), "wal": STATE.get("wal"),
                "history_handoff": STATE.get("handoff"), "last_history_import": store.get_meta(con, "last_handoff"),
                "quarantine": {r[0]: r[1] for r in con.execute(
                    "SELECT kind || ':' || reason, COUNT(*) FROM quarantine WHERE resolved_at IS NULL GROUP BY kind, reason")},
@@ -614,6 +615,38 @@ def write_status():
     _write("status.json", out)
     _write("quarantine.json", {"at": out["at"], "rows": quarantine})
     _write("links.json", {"at": out["at"], "rows": links})
+
+
+# speed-storage-1217: lol.db-wal stood at 865 MB on 2026-12-17. SQLite reuses a write-ahead log but never shrinks it by itself, so one
+# large import keeps its size on the disk for good. A TRUNCATE checkpoint first copies every committed page into lol.db and only then
+# cuts the file: no row is lost. It runs on its own short-lived connection and gives up after WAL_WAIT_S when a reader or writer is
+# busy (the next try is WAL_EVERY_S later). LOL_WAL_LIMIT_MB=0 = off.
+WAL_EVERY_S, WAL_WAIT_S = 600, 1.0
+_WAL = {"next": 0.0}
+
+
+def trim_wal(now=None):
+    """-> {before_mb, after_mb, busy, seconds} when the log was over its limit and a checkpoint ran, else None."""
+    now = time.time() if now is None else now
+    limit = float(os.environ.get("LOL_WAL_LIMIT_MB") or 128)
+    if limit <= 0 or now < _WAL["next"]:
+        return None
+    _WAL["next"] = now + WAL_EVERY_S
+    path = store.db_path()
+    wal = path.with_name(path.name + "-wal")
+    if not wal.exists() or wal.stat().st_size <= limit * 1048576:
+        return None
+    before, t0 = wal.stat().st_size, time.monotonic()
+    con = sqlite3.connect(str(path), timeout=WAL_WAIT_S)
+    try:
+        con.execute("PRAGMA synchronous=NORMAL")
+        con.execute("PRAGMA wal_checkpoint(PASSIVE)").fetchone()        # the long part: takes no write lock
+        busy = con.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0]
+    finally:
+        con.close()
+    after = wal.stat().st_size if wal.exists() else 0
+    return {"at": store.now_iso(), "before_mb": round(before / 1e6, 1), "after_mb": round(after / 1e6, 1), "busy": bool(busy),
+            "seconds": round(time.monotonic() - t0, 2)}
 
 
 def main():
@@ -638,6 +671,12 @@ def main():
             write_status()
         except Exception as e:
             _err("status", e)
+        try:
+            done = trim_wal()
+            if done:
+                STATE["wal"] = done
+        except Exception as e:
+            _err("wal", e)
         time.sleep(60)
         if os.name == "posix" and os.getppid() != parent:     # the server is gone: stop too
             return 0

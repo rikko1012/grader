@@ -174,7 +174,9 @@ def _write(batch):
             _STATE["written"] += len(keep)
             _STATE["last_write"] = time.time()
     if time.time() - _STATE["last_prune"] > PRUNE_S:
-        prune()
+        # speed-storage-1217: days are no longer deleted for their age alone (nothing had archived them); the folder is ~7 MB
+        # and the MAX_TOTAL_BYTES rule still applies. SCOUT_EV_LOG_KEEP=0 = the RETENTION_DAYS rule again.
+        prune(by_age=os.environ.get("SCOUT_EV_LOG_KEEP", "1").strip() == "0")
 
 
 def files():
@@ -192,7 +194,7 @@ def files():
     return sorted(out, key=lambda x: (x[2], x[1]))
 
 
-def prune(now=None):
+def prune(now=None, by_age=True):
     """Drop days past RETENTION_DAYS, then the oldest days until the folder is under MAX_TOTAL_BYTES. -> files removed."""
     now = time.time() if now is None else now
     _STATE["last_prune"] = now
@@ -201,7 +203,7 @@ def prune(now=None):
     total = sum(f[3] for f in fs)
     today = datetime.fromtimestamp(now, timezone.utc).strftime("%Y%m%d")
     for p, _tool, day, size in fs:
-        if day < cut or (total > MAX_TOTAL_BYTES and day < today):
+        if (by_age and day < cut) or (total > MAX_TOTAL_BYTES and day < today):
             try:
                 p.unlink()
                 total -= size

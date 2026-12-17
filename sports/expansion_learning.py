@@ -606,6 +606,8 @@ def main():
     if not boards.enabled(args.sport):raise SystemExit('sport disabled')
     from .expansion_compact import bound_cache
     bound_cache()                   # drain-1119: archived results are read through a smaller file cache
+    from . import storage_room
+    storage_room.apply(boards.root(args.sport).parent)      # the stores' write stops (SPORTS_EXPANSION_ROOM=0 = the old ones)
     print(encode(cycle(args.sport)))
 
 

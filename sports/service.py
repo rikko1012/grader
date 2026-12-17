@@ -852,7 +852,32 @@ def ops_with_alerts():
         o["new_sports_history"] = new_sports_status(DATA_DIR / "new_sports", recent_only=True)
     o["alerts"] = alerts(o) + capture_alerts(o["new_sports_capture"], (o.get("service") or {}).get("uptime_s", 0))
     o["alerts"].extend(receipt_alerts(o["new_sports_shadow"]))
+    runway = storage_runway_state(o)
+    if runway is not None:
+        from forecast_feedback import storage_runway
+        o["storage_runway"] = runway
+        o["alerts"].extend(storage_runway.alerts(runway["stores"]))
     return o
+
+
+def storage_runway_state(o):
+    """speed-storage-1217: days until each store stops recording, from sizes this snapshot already holds plus one small hourly
+    sample file. None when SCOUT_STORAGE_RUNWAY=0 or on any failure (ops never breaks on it)."""
+    try:
+        from forecast_feedback import opportunity, storage_runway as sr
+        if not sr.on():
+            return None
+        from . import expansion_exchanges, storage_room
+        from .config import DATA_DIR
+        sizes, limits = sr.sports_limits(o, opportunity.CAP, storage_room.pg04_cap(DATA_DIR), expansion_exchanges.DB_MAX_BYTES)
+        if not sizes:
+            return None
+        samples = sr.record(DATA_DIR / sr.FILE, sizes)
+        return {"version": sr.VERSION, "stores": sr.check(samples, limits),
+                "mb_per_day": {k: sr.mb_per_day(samples, k) for k in sizes}}
+    except Exception as e:                              # noqa: BLE001
+        print(f"storage runway: {type(e).__name__}", flush=True)
+        return None
 
 
 # ------------------------------------------------------------------------------------ ro-1 summary for ops (fx1204)

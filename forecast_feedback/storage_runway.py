@@ -1,0 +1,141 @@
+"""forecast_feedback/storage_runway.py - days left before a store stops recording (speed-storage-1217). Both services' ops paths use it.
+
+Read-only for every store: it looks at sizes other code already reports (or one stat per file) and keeps its own small sample
+file (at most one sample an hour, KEEP_DAYS days). Growth is the MEDIAN of the last daily changes (up to 7), so one cleanup, one
+backup snapshot or one import day does not move it; under a day of samples there is no rate and only the share rule applies.
+
+A limit is the point where recording really stops (a write stop, an ingestion pause, a floor), never the raw disk size:
+  warn : under WARN_DAYS days left, or the store is past WARN_SHARE of its limit
+  page : under PAGE_DAYS days left, or past PAGE_SHARE
+SCOUT_STORAGE_RUNWAY=0 turns the checks, the alerts and the sample file off. No grade, price, forecast or settlement reads this."""
+import json
+import os
+import statistics
+import threading
+import time
+from pathlib import Path
+
+VERSION = "runway-1"
+FILE = "storage_runway.json"
+DAY = 86400.0
+EVERY_S = 3600
+KEEP_DAYS = 10
+RATE_DAYS = 7
+SLACK_S = 12 * 3600          # a "day ago" sample may be this much older (nobody read the page for a while)
+WARN_DAYS, PAGE_DAYS = 21.0, 7.0
+WARN_SHARE, PAGE_SHARE = 0.85, 0.95
+MAX_BYTES = 4 * 1024 * 1024
+RANK = {"ok": 0, "warn": 1, "page": 2}
+_LOCK = threading.Lock()
+
+
+def on():
+    return os.environ.get("SCOUT_STORAGE_RUNWAY", "1").strip() != "0"
+
+
+def load(path):
+    """[[epoch, {name: mb}], ...] oldest first; a missing or damaged file is an empty history (it only delays the rate)."""
+    try:
+        p = Path(path)
+        if p.stat().st_size > MAX_BYTES:
+            return []
+        rows = json.loads(p.read_text(encoding="utf-8"))["samples"]
+        return sorted([float(t), v] for t, v in rows if isinstance(v, dict))
+    except (OSError, ValueError, KeyError, TypeError):
+        return []
+
+
+def record(path, values, now=None):
+    """Add one sample when the last is an hour old. Returns the history with the current sizes as its last entry."""
+    now = time.time() if now is None else now
+    values = {k: round(float(v), 2) for k, v in values.items() if isinstance(v, (int, float)) and not isinstance(v, bool)}
+    with _LOCK:
+        rows = [r for r in load(path) if now - KEEP_DAYS * DAY <= r[0] <= now]
+        if not rows or now - rows[-1][0] >= EVERY_S:
+            kept = rows + [[round(now), values]]
+            tmp = Path(str(path) + ".tmp")
+            try:
+                tmp.write_text(json.dumps({"version": VERSION, "samples": kept}, separators=(",", ":")), encoding="utf-8")
+                os.replace(tmp, path)
+            except OSError:          # a full or read-only disk must not hide the warning itself
+                pass
+        return rows + [[now, values]]
+
+
+def mb_per_day(samples, name):
+    """Median daily change (MB) over the last RATE_DAYS days, or None with under a day of samples of this store."""
+    pts = [(t, v[name]) for t, v in samples if isinstance(v.get(name), (int, float))]
+    if len(pts) < 2:
+        return None
+    end, deltas = pts[-1], []
+    for _ in range(RATE_DAYS):
+        prior = [p for p in pts if end[0] - DAY - SLACK_S <= p[0] <= end[0] - DAY]
+        if not prior:
+            break
+        start = prior[-1]
+        deltas.append((end[1] - start[1]) / (end[0] - start[0]) * DAY)
+        end = start
+    return round(statistics.median(deltas), 2) if deltas else None
+
+
+def check(samples, limits):
+    """{name: {mb, limit_mb, share, mb_per_day, days_left, full_on, state, stops}} for limits {name: (limit_mb, what stops)}."""
+    out = {}
+    if not samples:
+        return out
+    now, cur = samples[-1]
+    for name, (limit, stops) in limits.items():
+        mb = cur.get(name)
+        if not isinstance(mb, (int, float)) or not isinstance(limit, (int, float)) or limit <= 0:
+            continue
+        rate = mb_per_day(samples, name)
+        days = round(max(0.0, limit - mb) / rate, 1) if rate and rate > 0 else None
+        share = mb / limit
+        state = ("page" if share >= PAGE_SHARE or (days is not None and days < PAGE_DAYS) else
+                 "warn" if share >= WARN_SHARE or (days is not None and days < WARN_DAYS) else "ok")
+        out[name] = {"mb": mb, "limit_mb": round(limit, 1), "share": round(share, 3), "mb_per_day": rate, "days_left": days,
+                     "full_on": time.strftime("%Y-%m-%d", time.gmtime(now + days * DAY)) if days is not None and days < 3650 else None,
+                     "state": state, "stops": stops}
+    return out
+
+
+def worst(rows):
+    return max((r["state"] for r in rows.values()), key=RANK.get, default="ok")
+
+
+# ----------------------------------------------------------------------------------------------------- sports service
+
+def sports_limits(o, trial_cap, pg04_cap, markets_cap):
+    """(sizes, limits) from one ops() snapshot: no file is opened. Disk figures are MB (1e6), the capped stores MiB, as ops has them."""
+    sizes, limits = {}, {}
+
+    def put(name, mb, limit, stops):
+        if isinstance(mb, (int, float)) and isinstance(limit, (int, float)) and limit > 0:
+            sizes[name], limits[name] = mb, (limit, stops)
+    feeds = o.get("feeds") or {}
+    cap, disk, areas = feeds.get("store_cap") or {}, feeds.get("disk") or {}, feeds.get("data_mb") or {}
+    put("data_dir", sum(v for v in areas.values() if isinstance(v, (int, float))) or None, cap.get("cap_mb"), "every sports feed (ingestion pause)")
+    put("disk", disk.get("used_mb"), (disk.get("total_mb") or 0) - (cap.get("free_floor_mb") or 0), "every sports feed (free-space floor)")
+    for sport, st in (o.get("expansion_storage") or {}).items():
+        if not isinstance(st, dict) or not st.get("enabled"):
+            continue
+        side, other = st.get("side_stores") or {}, st.get("other_mb") or {}
+        for name, stops in (("forecasts", "new grades: an unsaved forecast is not published"), ("learning", "new learning predictions")):
+            s = side.get(name) or {}
+            put(f"{sport}_{name}", s.get("live_mb"), s.get("hard_mb"), stops)
+        put(f"{sport}_trials", other.get("opportunity-1214.db"), trial_cap * 0.8 / 1048576, "new forecast trial records")
+        put(f"{sport}_calibration", other.get("pg04-forward-1213.db"), pg04_cap / 1048576 - 2, "forward calibration records")
+        put(f"{sport}_markets", other.get("markets.db"), markets_cap / 1048576, "exchange price log")
+    shadow = o.get("new_sports_shadow") or {}
+    for key, name in (("workload", "new_sports_trials"), ("one_side", "new_sports_one_side")):
+        b = (shadow.get(key) or {}).get("bytes")
+        put(name, b / 1048576 if isinstance(b, (int, float)) else None, trial_cap * 0.8 / 1048576, "new forecast trial records")
+    for name, mb in areas.items():       # each area's growth, to explain the total (no limit of its own)
+        if isinstance(mb, (int, float)) and mb >= 50:
+            sizes["area_" + name] = mb
+    return sizes, limits
+
+
+def alerts(rows):
+    return [{"level": r["state"], "code": "storage_runway", "detail": dict(r, store=name)}
+            for name, r in sorted(rows.items()) if r["state"] != "ok"]

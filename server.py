@@ -1409,6 +1409,15 @@ def ops_checks(now=None):
         out.update(ops_freshness.collect(sys.modules[__name__], now))
     except Exception as e:
         out["freshness"] = _check("warn", error=type(e).__name__)
+    try:                                   # speed-storage-1217: days until /data or a capped store stops recording
+        import storage_runway
+        if storage_runway.on() and os.environ.get("CS2_DATA_DIR"):      # the deployed volume only: a dev checkout is not sampled
+            import dota_capture
+            rows, sizes = storage_runway.website(DATA_DIR, LOL_CENTER, dota_capture.journal_dir())
+            out["storage_runway"] = _check({"page": "fail"}.get(storage_runway.worst(rows), storage_runway.worst(rows)),
+                                           stores=rows, sizes=sizes, warn_days=storage_runway.WARN_DAYS, fail_days=storage_runway.PAGE_DAYS)
+    except Exception as e:
+        out["storage_runway"] = _check("warn", error=type(e).__name__)
     rank = {"ok": 0, "warn": 1, "fail": 2}
     res = {"state": max((c.get("state", "warn") for c in out.values()), key=lambda x: rank.get(x, 1)), "at": now.isoformat(timespec="seconds"),
            "checks": out}
