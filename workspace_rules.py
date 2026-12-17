@@ -143,6 +143,17 @@ def _problem(code, text):
     return {"check": CHECK_COMBINATION, "code": code, "text": text}
 
 
+# bm-1 (2026-12-17): whether Grader builds and accepts PrizePicks entries with players of both teams of one game, per sport. One constant
+# per sport, closed until the owner has read PrizePicks' published rule for that sport. CS2, LoL and Dota have no switch here: their
+# rules are in the app chart only (platform_rules.RULES["prizepicks"]["entry_sport_specific"]).
+PP_SAME_GAME_NFL = False
+PP_SAME_GAME_NBA = False
+
+
+def pp_same_game(sport):
+    return (sport == "nfl" and PP_SAME_GAME_NFL) or (sport == "nba" and PP_SAME_GAME_NBA)
+
+
 def entry_status(platform, legs, entry_type=None):
     """One entry on one platform. legs: [{sport, book, team, nick | player, side, event}]. A team carries its sport, so NBA and NFL
     Dallas are two teams. -> {platform, sports, entry_type, status, ok, trackable, problems, rules}. status: valid | refused |
@@ -194,7 +205,7 @@ def entry_status(platform, legs, entry_type=None):
     else:
         matches = {}
         for l in legs:
-            if l.get("event"):
+            if l.get("event") and not pp_same_game(l.get("sport")):
                 matches.setdefault(str(l["event"]), set()).add(_norm(l.get("team")))
         if any(len(t) > 1 for t in matches.values()):
             used.append("opposing_players")

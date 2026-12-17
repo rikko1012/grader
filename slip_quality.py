@@ -432,7 +432,7 @@ def make_leg(rec, table):
             "team": slip_team(rec), "stat": m["stat"], "stat_label": m.get("stat_label") or m["stat"], "period": m["period"],
             "period_label": m.get("period_label") or m["period"], "p": p, "p_push": sc.get("p_push") or 0.0, "rank_p": q, "band": band,
             "research": research, "model_staked": units_all.approved(sc), "grade": sc.get("grade"), "multiplier": (offer.get(side) or {}).get("payout"), "model_version": sc.get("model_version"),
-            "prop": prop_key(rec), "revision": offer.get("revision"), "read_rev": sc.get("read_rev"), "projection": sc.get("projection"),
+            "prop": prop_key(rec), "role": rec["player"].get("role") or "", "revision": offer.get("revision"), "read_rev": sc.get("read_rev"), "projection": sc.get("projection"),
             **selection,
             **({"price_basis": "sports-decided-rank-1"} if typed else {}),
             **({"price_basis": "cs2-decided-rank-1"} if decided_cs2 else {}),
@@ -478,10 +478,11 @@ def _rule_leg(l):
             "nick": l.get("nick") or l["player"], "side": l["side"], "event": f"{l['sport']}|{l['event']}"}
 
 
-def same_match_allowed(platform):
+def same_match_allowed(platform, sport=None):
     """Underdog publishes that opposing players of one match are allowed (the payout may shift); PrizePicks keeps its same-match
-    limits in its app chart, so Grader does not offer them there."""
-    return platform == "underdog"
+    limits in its app chart, so Grader does not offer them there. bm-1 (2026-12-17): asked about one sport, PrizePicks follows that
+    sport's own switch (workspace_rules.PP_SAME_GAME_NFL / PP_SAME_GAME_NBA, both closed; an esport has none)."""
+    return platform == "underdog" or (platform == "prizepicks" and sport is not None and rules.pp_same_game(sport))
 
 
 def problems(legs, platform, entry_type=None, same_match=False):
@@ -503,7 +504,7 @@ def problems(legs, platform, entry_type=None, same_match=False):
                 out.append(f"{l['player']} is on this slip twice. One leg per player.")
         players[pk] = l
         mk = (l["sport"], l["event"])
-        if mk in matches and not (same_match and same_match_allowed(platform)):
+        if mk in matches and not (same_match and same_match_allowed(platform, l["sport"])):
             out.append(f"{l['player']} and {matches[mk]['player']} share a match. One leg per match.")
         elif mk in matches and matches[mk]["side"] != l["side"]:
             # deep dive 2026-11-16: an Over and an Under from one match both hit 2-3 points less often than unrelated legs
@@ -657,8 +658,9 @@ def _can_add(l, chosen, players, matches, platform, mix, need, allow_same, gobli
     return True
 
 
-def _best_slip(cands, size, platform, entry_type, same_match, mix, uses, taken, goblin_cap=None):
-    """Exact branch-and-bound for one slip. -> (legs or None, nodes, exact)."""
+def _best_slip(cands, size, platform, entry_type, same_match, mix, uses, taken, goblin_cap=None, must=None):
+    """Exact branch-and-bound for one slip. -> (legs or None, nodes, exact). must (bm-1, slip_modes "Build around a pick"): a leg that is
+    on the slip from the start; cands never hold it or its player."""
     scored = _search_pool(cands, mix, uses, None if same_match and same_match_allowed(platform) else size)
     scores = [s for s, _ in scored]
     legs = [l for _, l in scored]
@@ -717,12 +719,15 @@ def _best_slip(cands, size, platform, entry_type, same_match, mix, uses, taken, 
             if st["cut"]:
                 return
 
+    if must is not None:
+        chosen.append(must); players.add((must["sport"], must["pkey"])); matches[(must["sport"], must["event"])] = 1
+        gob[0] = 1 if must.get("line_type") == "goblin" else 0
     dfs(0, 0.0)
     # An omitted leg is at best as good as the original last retained rank.
     # If that upper bound could improve the solution, do not claim proof.
     exact = not st["cut"]
     if n < len(cands):
-        outside = sum(scores[:size - 1]) + scores[POOL_CAP - 1]
+        outside = sum(scores[:size - 1 - (must is not None)]) + scores[POOL_CAP - 1]
         exact = exact and best["legs"] is not None and best["score"] >= outside - 1e-12
     return best["legs"], st["nodes"], exact
 
@@ -1042,7 +1047,7 @@ def advise(slip, legs_by_key, ranked, entry_type=None, lines="all"):
             elif same_player:
                 notes.append({"code": "same_player", "text": f"{s.get('player')} is on this entry twice. One leg per player."})
             elif o.get("sport") == s.get("sport") and o.get("event") and o.get("event") == s.get("event"):
-                allowed = same_match_allowed(s.get("book"))
+                allowed = same_match_allowed(s.get("book"), s.get("sport"))
                 notes.append({"code": "same_match", "text": f"Same match as {o.get('player')}: results can move together."
                               + ("" if allowed else " PrizePicks same-match limits are in its app; Grader does not offer this.")})
         row = {"key": key, "notes": notes, "in_pool": me is not None}
