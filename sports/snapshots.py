@@ -139,7 +139,8 @@ def _iter_latest(con, kind, where="", args=(), as_of=None, limit=10 ** 7, index=
         cond += " AND known_at <= ?"
         a.append(as_of)
     best = {}
-    for row in con.execute(f"SELECT rid, record_id, source, source_key, revision, known_at, last_seen_at, "
+    by_rid = "rid, " if board_read.on() else ""
+    for row in con.execute(f"SELECT {by_rid}record_id, source, source_key, revision, known_at, last_seen_at, "
                            f"last_source_updated_at FROM records{' INDEXED BY ' + index if index else ''} WHERE {cond}", a):
         k = (row["source"], row["source_key"])
         cur = best.get(k)
@@ -151,7 +152,7 @@ def _iter_latest(con, kind, where="", args=(), as_of=None, limit=10 ** 7, index=
 def _decode_current_rows(con, rows):
     """Fetch payloads only for the selected current revisions, in bounded batches (by row id when the caller read it: the
     table page itself, without a second search of the record_id index)."""
-    by_rid = board_read.on() and bool(rows) and "rid" in rows[0].keys()
+    by_rid = bool(rows) and "rid" in rows[0].keys()       # only _iter_latest selects it, only with the switch on
     col, decode = ("rid", board_read.record) if by_rid else ("record_id", from_dict)
     for i in range(0, len(rows), 500):
         chunk = rows[i:i + 500]

@@ -192,19 +192,25 @@ class Revisions:
 
     def __init__(self, con, rids, idents):
         self.cur, self.rids, self.seen, self.prefix = _plain(con), rids, {}, {}
-        for k in idents:
-            p = f"offer:{k[0]}:{k[1]}"
-            self.prefix[p] = False if self.prefix.get(p, k) != k else k       # False: two identities read the same
+        # an id splits into source and key in one way only while no offer source holds a ':' (one index seek per source)
+        self.exact, last = True, ""
+        while self.exact and (r := self.cur.execute("SELECT source FROM records INDEXED BY records_current WHERE kind = "
+                                                    "'offer' AND source > ? ORDER BY source LIMIT 1", (last,)).fetchone()):
+            last = r[0]
+            self.exact = ":" not in last
+        self.idents = frozenset(idents)
+        if self.exact:
+            self.prefix = {f"offer:{k[0]}:{k[1]}": k for k in self.idents}
 
     def current(self, record_id):
         """(identity, revision) when record_id names a revision of one of `idents`, else None. Read from the record id
         itself ('offer:<source>:<key>:r<revision>:<hash>', store._put); holds() then says whether it is stored."""
-        m = _RID.fullmatch(record_id)
-        k = self.prefix.get(m[1]) if m else False
-        if k is False:                                   # another id format, or an ambiguous one: read the row
+        m = _RID.fullmatch(record_id) if self.exact else None
+        if m is None:                                    # another id format, or an ambiguous one: read the row
             r = self.cur.execute("SELECT source, source_key, revision FROM records WHERE record_id = ?",
                                  (record_id,)).fetchone()
-            return ((r[0], r[1]), r[2]) if r and f"offer:{r[0]}:{r[1]}" in self.prefix else None
+            return ((r[0], r[1]), r[2]) if r and (r[0], r[1]) in self.idents else None
+        k = self.prefix.get(m[1])
         return (k, int(m[2])) if k else None
 
     def holds(self, record_id):

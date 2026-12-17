@@ -116,9 +116,18 @@ def test_board_build_never_decodes_offers_or_forecasts_of_games_off_the_slate(mo
                 seen.append(rec.event_id)
             return rec
         monkeypatch.setattr(snapshots, "from_dict", spy)
+        from sports import board_read                     # SPORTS_BOARD_READ_1217 decodes here instead
+        fast = board_read.record
+
+        def spy_fast(d):
+            rec = fast(d)
+            if rec.KIND in ("offer", "forecast"):
+                seen.append(rec.event_id)
+            return rec
+        monkeypatch.setattr(board_read, "record", spy_fast)
         out = snapshots.build(con, "nba", now="2026-10-23T21:00:00Z", base=tmp_path, history=False, results=False)
     assert out["offers"] == 1 and out["forecasts"] == 1
-    assert "nba:espn:old" not in seen
+    assert "nba:espn:old" not in seen and "nba:espn:1" in seen
 
 
 def test_results_ledger_is_streamed_per_event(monkeypatch, tmp_path):

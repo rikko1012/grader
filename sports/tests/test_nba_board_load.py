@@ -137,9 +137,11 @@ def test_player_history_decodes_only_the_games_it_returns_and_each_game_once(mon
     con.close()
 
 
-def test_new_reads_use_their_index_never_a_walk_of_every_row():
+@pytest.mark.parametrize("board_read", ["0", "1"])
+def test_new_reads_use_their_index_never_a_walk_of_every_row(board_read, monkeypatch):
     """The first cut of these reads looked bounded but SQLite planned them over every stat / league row: live builds
     got slower (387-420 s). Every statement is checked with EXPLAIN on the SQL actually executed."""
+    monkeypatch.setenv("SPORTS_BOARD_READ_1217", board_read)
     con = store.connect()
     _history(con, 3)
     store.put(con, h.offer(oid="p1"))

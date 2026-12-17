@@ -15,8 +15,9 @@ FLAG = "SPORTS_BOARD_READ_1217"
 EV, EV2, OFF = "nba:espn:1", "nba:espn:2", "nba:espn:unlisted"
 
 
-def _chains(c):
-    """Every way an identity's current revision can differ from its newest slate revision."""
+def _chains(c, colons=False):
+    """Every way an identity's current revision can differ from its newest slate revision.
+    colons: sources holding a ':', so two offers' record ids can read the same."""
     root = h.offer()
     for oid in ("kept", "withdrawn", "reopened", "remap", "leaves", "late", "a:r2:0123456789", "nogame"):
         store.put(c, at(replace(root, offer_id=oid), 0))
@@ -31,16 +32,26 @@ def _chains(c):
     store.put(c, at(replace(root, offer_id="nogame", event_id=None), 14))
     store.put(c, at(replace(root, offer_id="late", line=8), 15))
     assert store.put(c, at(replace(root, offer_id="late", line=9), 10))["status"] == "late"
-    store.put(c, at(replace(root, platform="oddsapi", offer_id="x:y"), 3))            # these two ids read the same
-    store.put(c, at(replace(root, platform="oddsapi:x", offer_id="y", line=2.5), 3))
+    for oid in ("to_nfl", "nfl_back"):                                                # the key appears under another league
+        store.put(c, at(replace(root, offer_id=oid), 2))
+        store.put(c, at(replace(root, offer_id=oid, league="nfl", event_id=EV, line=4.5), 8))
+    store.put(c, at(replace(root, offer_id="nfl_back", line=6.5), 17))
+    store.put(c, at(replace(root, offer_id="nfl_only", league="nfl"), 2))
+    if colons:
+        for k, oid in enumerate(("y", "z")):
+            store.put(c, at(replace(root, platform="oddsapi", offer_id=f"x:{oid}"), 3))         # these two ids read the same
+            store.put(c, at(replace(root, platform="oddsapi:x", offer_id=oid, line=2.5), 3))
+            store.put(c, at(replace(root, platform=("oddsapi", "oddsapi:x")[k], offer_id=("x:y", "z")[k],  # one is withdrawn
+                                    availability="removed"), 4))
 
 
 @pytest.mark.parametrize("cut", [1, 5, 6, 11, 13, 19, 23, 28, 40])
 @pytest.mark.parametrize("forward", [False, True])
-def test_the_slate_read_is_the_previous_one_also_while_newer_rows_arrive(cut, forward, monkeypatch):
+@pytest.mark.parametrize("colons", [False, True])
+def test_the_slate_read_is_the_previous_one_also_while_newer_rows_arrive(cut, forward, colons, monkeypatch):
     """Every cut before 25 leaves rows known AFTER as_of in the store: what a collector beside the build writes."""
     with closing(store.connect()) as c:
-        _chains(c)
+        _chains(c, colons)
         for slate in ([], [EV], [EV2], [EV, EV2], [EV, EV, EV2]):
             monkeypatch.setenv(FLAG, "0")
             assert slate_read.offers(c, "nba", slate, t(cut)) is None
@@ -53,6 +64,7 @@ def test_the_slate_read_is_the_previous_one_also_while_newer_rows_arrive(cut, fo
                 continue
             now = {(o.platform, o.offer_id) for _, o, _ in old}
             older = board_read.Revisions(c, rids, sorted(now))
+            assert older.exact is not colons
             for rid, in [tuple(r) for r in c.execute("SELECT record_id FROM records WHERE kind='offer'")] + [("offer:x:gone:r1:ab",), ("odd id",)]:
                 want = ledger.get(rid)
                 want = want if want and want[:2] in now else None
@@ -65,7 +77,7 @@ def test_a_historical_read_and_a_store_without_the_indexes_keep_the_previous_rea
         _chains(c)
         monkeypatch.setattr(board_read, "FUTURE_MAX", 2)
         assert slate_read.offers(c, "nba", [EV], t(1)) is None
-        assert len(slate_read.current(c, "nba", [EV], t(1), forward=True)[0]) == 8
+        assert len(slate_read.current(c, "nba", [EV], t(1), forward=True)[0]) == 8                    # still served
         assert slate_read.offers(c, "nba", [EV], t(40)) is not None
         c.execute("DROP INDEX records_current_league")
         assert not board_read.ready(c) and slate_read.offers(c, "nba", [EV], t(40)) is None
@@ -193,7 +205,59 @@ def test_every_file_of_a_build_is_byte_identical(tmp_path, monkeypatch):
     assert any(f.get("for_revision") for f in json.loads(out["1"]["nba/forecasts.json"])["forecasts"].values())
 
 
-def test_a_temp_view_store_is_not_read_by_row_id():
-    c = sqlite3.connect(":memory:")
-    assert not board_read.ready(c) and not board_read.ready(object())
-    c.close()
+def test_every_record_type_comes_back_as_from_dict_makes_it():
+    """Each type from a stored dict with every field filled the way its annotation allows."""
+    from sports.contracts import schema
+    nested = {schema.SideQuote: {"side": "over", "offered": True}, schema.Alias: {"source": "x", "name": "y"},
+              schema.SourceId: {"source": "espn", "id": "1"}}
+    for kind, cls in contracts.RECORD_TYPES.items():
+        for filled in (True, False):
+            d = {"kind": kind}
+            for f in fields(cls):
+                sub = schema._NESTED.get((cls.__name__, f.name))
+                if sub is not None:
+                    row = nested.get(sub) or {x.name: "v" for x in fields(sub)}
+                    d[f.name] = [{x.name: row.get(x.name) for x in fields(sub)}] if filled else []
+                elif f.name in ("liquidity", "distribution", "extras"):
+                    d[f.name] = [["a", [1, 2]], ["b", None]] if filled else []
+                elif "tuple" in str(f.type):
+                    d[f.name] = ["a", "b"] if filled else None
+                elif "dict" in str(f.type):
+                    d[f.name] = {"k": [1, {"z": [2]}]}
+                else:
+                    d[f.name] = f"{f.name}" if filled else None
+            d["kind"] = kind                              # ContextSnapshot has a field of that name
+            if kind == "context":
+                d["context_kind"] = "injury"
+            want = contracts.from_dict(dict(d))
+            assert repr(board_read.record(dict(d))) == repr(want), (kind, filled)
+            assert all(type(getattr(board_read.record(dict(d)), f.name)) is type(getattr(want, f.name)) for f in fields(cls))
+
+
+def test_a_store_read_through_the_compat_view(monkeypatch):
+    """store.connect puts a temp view over a store the worker has not migrated: the slate keeps the previous reader, the
+    small reads (teams, events, players) give the same rows by row id."""
+    with closing(store.connect()) as c:
+        _store(c)
+        c.execute("CREATE TEMP VIEW records AS SELECT * FROM main.records")
+        assert not board_read.ready(c) and slate_read.offers(c, "nba", [EV], t(40)) is None
+        for kind in ("team", "event", "player"):
+            got = {}
+            for flag in ("0", "1"):
+                monkeypatch.setenv(FLAG, flag)
+                got[flag] = snapshots._latest(c, kind, "league = ?", ["nba"], "2026-10-23T21:00:00Z")
+            assert got["0"] == got["1"] and got["0"], kind
+    with closing(sqlite3.connect(":memory:")) as m:
+        assert not board_read.ready(m) and not board_read.ready(object())
+
+
+def test_the_off_switch_sends_the_previous_statements(monkeypatch):
+    monkeypatch.setenv(FLAG, "0")
+    with closing(store.connect()) as c:
+        _store(c)
+        seen = []
+        c.set_trace_callback(seen.append)
+        snapshots._latest(c, "team", "league = ?", ["nba"], "2026-10-23T21:00:00Z")
+        snapshots.player_games(c, "nba", KAT, "2026-10-23T21:00:00Z", {})
+        c.set_trace_callback(None)
+    assert seen and not any("rid IN" in s.replace("event_id IN", "") or "SELECT rid" in s for s in seen if "record_id IN" not in s)
