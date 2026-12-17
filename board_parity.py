@@ -59,6 +59,8 @@ def attach(rec, rated=False):
             v = None
         if v is not None:
             rec["parity"] = v
+        else:
+            rec.pop("parity", None)  # a prior quote's price cannot survive a side withdrawal
     return rec
 
 

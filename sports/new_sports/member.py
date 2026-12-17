@@ -544,6 +544,14 @@ def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_B
     now = _instant(now) if now is not None else datetime.now(timezone.utc)
     root = Path(root)
     counts, feeds = {}, {}
+    # The optional point comparison runs last, from spare board time and bytes.
+    rate_rows = None
+    if sport in ("cbb", "nhl") and env.get("SCOUT_MEMBER_WORKLOAD", "1") == "1":
+        try:
+            from . import member_rate
+            rate_rows = {}
+        except Exception as exc:  # Optional fit errors must never prevent a board refresh.
+            counts["workload_unavailable"] = type(exc).__name__
     rotation = None
     if sport == "cbb" and env.get("SPORTS_CBB_ROTATION", "1") == "1":
         from . import cbb_rotation
@@ -722,6 +730,8 @@ def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_B
                 rows[-1]["identity"]["cbb_binding"] = binding(o, rows[-1], numbered="cbb_number" in ident["proof"])
             if rotation is not None:
                 cbb_rotation.prepare(rotation, rows[-1], r, now)
+            if rate_rows is not None:
+                member_rate.prepare(rate_rows, rows[-1], r, now, env)
     finally:
         if con is not None:
             con.close()
@@ -792,6 +802,12 @@ def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_B
             vlr_shift.attach(root / sport, doc, rescheduled, now, max_rows, max_bytes, budget_s - (clock() - t0))
         except Exception:
             counts["reschedule_research_unavailable"] = 1
+    if rate_rows and src_ok and budget_s - (clock() - t0) > .25:
+        try:
+            member_rate.attach(root / sport / "history.db", doc, rate_rows,
+                               max_bytes - len(_canon(doc).encode()) - 512, budget_s - (clock() - t0))
+        except Exception as exc:  # Never suppress the base publication or a research log.
+            counts["workload_unavailable"] = type(exc).__name__
     return doc
 
 

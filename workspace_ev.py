@@ -232,6 +232,7 @@ def _legs(srv):
     quotes (NBA / NFL) and the printed chances. Memoised per board generation (the token = each board body's identity) and
     re-cut at most every TTL s, so a start time passing drops its legs."""
     import workspace_live_prices as live
+    from gradecore import parity
     boards, token = [], []
     now = time.time()
     for sport in MARKET_SPORTS + MODEL_SPORTS:
@@ -290,6 +291,7 @@ def _legs(srv):
                              "player": (r.get("player") or {}).get("name"), "team": (r.get("player") or {}).get("team"),
                              "event": ev.get("label"), "start_utc": ev.get("start_utc"), "stat": m.get("stat"), "shape_market": stat,
                              "stat_label": m.get("stat_label"), "period_label": m.get("period_label"),
+                             "unpriced_pp": parity.unpriced_pp(o),
                              "multiplier": so.get("payout"), "p_model": sc.get("p_" + side), "p_model_other": sc.get("p_" + other),
                              "p_shown": _shown_p(sc, side), "book_rows": bk})
     with _LOCK:
@@ -377,12 +379,14 @@ def build(srv, p, allowed, now=None):
         if not allowed.get(leg["sport"]):
             continue
         sel = p if leg["app"] == app else None
-        be = pbe(leg["app"], entry, n, leg["multiplier"]) if sel else None
+        # Preserve independent prices for research. An unpublished entry payout
+        # has no EV, including on the other app's positive-leg counter.
+        be = pbe(leg["app"], entry, n, leg["multiplier"]) if sel and not leg.get("unpriced_pp") else None
         f, why = priced.get((leg["key"], leg["side"]), (None, None))
         if leg["sport"] in MARKET_SPORTS and f is not None and f["p"] is not None and leg["app"] != app:
             # the other app's +EV count at its default entry (the "plays" chips)
             dflt = default_entry(leg["app"])
-            obe = pbe(leg["app"], *dflt, leg["multiplier"])
+            obe = None if leg.get("unpriced_pp") else pbe(leg["app"], *dflt, leg["multiplier"])
             if obe is not None and fair.leg_ev(f["p"], obe) > 0:
                 plays[leg["app"]] += 1
         if leg["app"] != app:

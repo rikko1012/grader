@@ -121,6 +121,9 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None)
     tags = _history_tags(events)
     memo = {}
     attached = 0
+    # Keep only references to already-loaded boxes. Never read another store
+    # or spend a byte of an existing log's allowance on optional QB form.
+    qb, qb_history, qb_room = [], {}, 512
 
     @lru_cache(maxsize=96)
     def split_games(pid):
@@ -273,6 +276,15 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None)
                 row["research_log"] = record
                 room -= needed
                 attached += 1
+                if (sport == "cfb" and point and o["scope"] == "full_game"
+                        and o["stat"] in ("pass_yds", "pass_rush_yds") and len(qb) < 96):
+                    if pid not in qb_history and qb_room > 0:
+                        prior = prior_games(pid)  # still in the same player's memoized read
+                        if len(prior) <= qb_room:
+                            qb_history[pid] = prior
+                            qb_room -= len(prior)
+                    if pid in qb_history:
+                        qb.append((row, proof, qb_history[pid]))
         except (KeyError, ValueError, TypeError):
             continue
     if locks:
@@ -284,4 +296,10 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None)
                 info = row.get("join") or row.get("quote")
                 if info and info.get("expires_at") and identity.instant(info["expires_at"]) > identity.instant(lock):
                     info["expires_at"] = lock
+    if qb and room >= 420 and time.monotonic() < end:
+        try:
+            from history_point import cfb_usage
+            cfb_usage.attach(qb, as_of, room, end)
+        except (ImportError, OSError, ValueError, TypeError, KeyError, AttributeError, ArithmeticError):
+            pass  # Keep the original control and all existing logs.
     return attached

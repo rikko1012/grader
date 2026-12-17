@@ -342,6 +342,12 @@ def _bare_record(row, sport):
                 and point.get("through") == games[0]["date"] and
                 _ts(row["quote"]["evaluated_at"]) < (_ts(rec["event"]["lock_utc"]) or 0)):
             workspace_points.attach(rec, point)
+            if sport == "cfb" and rec.get("point_estimate") and row["research_log"].get("cfb_usage"):
+                try:
+                    from history_point.cfb_usage import display
+                    display(rec, row)
+                except (ImportError, OSError):
+                    pass  # The existing form control remains available during rollback.
     return rec
 
 
@@ -366,7 +372,7 @@ def _estimate(rec, f, sides):
                 "line": rec["offer"]["line"]}
         if wx.ratio_extreme(held):
             wx.withhold_record(rec, wx.hold_of("ratio", held, rec["sport"]))
-        elif rec["sport"] == "cbb" and sc.get("rotation"):
+        elif (rec["sport"] == "cbb" and sc.get("rotation")) or sc.get("workload_games"):
             held["projection"] = sc["projection"]
             if wx.ratio_extreme(held):
                 wx.withhold_record(rec, wx.hold_of("ratio", held, rec["sport"]))
@@ -399,7 +405,7 @@ def _college_split(rec):
     """Describe opposing estimates without changing the recorded probability or offered side."""
     sc, o = rec["scout"], rec["offer"]
     side, total, line = sc.get("side"), sc.get("projection"), o.get("line")
-    if (not sc.get("rotation") or not sc.get("hold") or not _num(sc.get("p_side"))
+    if (not (sc.get("rotation") or sc.get("workload_games")) or not sc.get("hold") or not _num(sc.get("p_side"))
             or sc.get("chance_withheld") or (sc.get("offer_fact") or {}).get("actionable") is False
             or side not in ("over", "under") or not o[side]["offered"] or not _num(total) or not _num(line)):
         return
@@ -413,11 +419,33 @@ def _college_split(rec):
             value = f"just {'above' if total > line else 'below'} {line:g}"
     unit = {"points": "points", "pr": "points + rebounds", "pa": "points + assists",
             "pra": "points + rebounds + assists"}.get((rec.get("market") or {}).get("stat"), "total")
-    reason = (f"Playing time suggests {value} {unit}. The probability model favors "
+    if sc.get("workload_games"):
+        unit = {"shots_on_goal": "shots on goal", "goals": "goals", "assists": "assists", "ra": "rebounds + assists",
+                "threes": "made threes", "rebounds": "rebounds"}.get(rec["market"]["stat"], "total")
+    source = "Workload" if sc.get("workload_games") else "Playing time"
+    reason = (f"{source} suggests {value} {unit}. The probability model favors "
               f"{side.title()} {line:g}. No pick on this line.")
     sc["rotation_split"] = True
     sc["hold"].update(short="Models differ", reason=reason)
     sc["validation"]["detail"] = reason
+
+
+def _use_workload(row, rec):
+    """Use the checked point only on unlettered estimates, keeping the forecast receipt intact."""
+    from history_point import rate_projection
+    sc = rec["scout"]
+    if (not rec.get("research_only") or rec.get("slip_ok") or sc.get("chance_withheld")
+            or sc.get("rotation") or sc.get("grade") or sc.get("units") or not sc.get("hold")):
+        return
+    measured = rate_projection.checked(row, rec["sport"])
+    if not measured:
+        return
+    total, n, rev = measured
+    source = "Ice time and recent performance" if rec["sport"] == "nhl" else "Playing time and recent performance"
+    msg = f"{source} across {n} games inform this total. The chance uses a separate distribution."
+    sc.update(projection=total, projection_model=rate_projection.VERSION, projection_at=row["forecast"]["forecast_at"],
+              workload_games=n, read_rev=row["forecast"]["id"] + "-" + rev[:16])
+    sc["hold"]["reason"] = sc["validation"]["detail"] = msg
 
 
 def _record(row, sport):
@@ -468,8 +496,10 @@ def _record(row, sport):
     else:
         if sport == "cbb" and row.get("rotation"):
             _college_projection(row, rec["scout"])
+        if row.get("workload") and sport in ("nhl", "cbb"):
+            _use_workload(row, rec)
         _estimate(rec, f, o.get("sides") or {})
-        if sport == "cbb" and rec["scout"].get("rotation"):
+        if (sport == "cbb" and rec["scout"].get("rotation")) or rec["scout"].get("workload_games"):
             _college_split(rec)
         if row.get("inferred_roster"):
             rec["scout"]["hold"]["reason"] = "Roster inferred from PrizePicks and the last completed lineup. Research only."
@@ -702,6 +732,8 @@ def line_doc(srv, sport, book, rid):
           "side": sc["side"], "line": row["offer"]["line"], "projection": f.get("projection"), "grade": sc["grade"],
           **({k: sc[k] for k in ("projection", "projection_model", "projection_at", "rotation")}
              if sport == "cbb" and sc.get("rotation") else {}),
+          **({k: sc[k] for k in ("projection", "projection_model", "projection_at", "workload_games")}
+             if sc.get("workload_games") else {}),
           # the card prints a chance exactly where the board shows one (a lettered row, or a model estimate on the model's side)
           **({"p_side": sc["p_side"]} if sc["p_side"] is not None else {})}
     doc = {"record": r, "forecast": fc,

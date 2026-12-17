@@ -1160,7 +1160,7 @@
         var fin = isFinite(parseFloat(b.textContent));
         var dotaEst = (r.sport === 'dota' || r.dota_estimate) && !(r.scout && r.scout.side);   /* dota-grades-on-1211: a lettered Dota row reads as graded */
         if (L3 && !dotaEst) {
-          lab('v3p-cl', r.sport === 'cbb' && r.scout && r.scout.rotation_split ? 'Model chance' : 'Grader estimate', b, true);
+          lab('v3p-cl', (r.sport === 'cbb' || r.sport === 'nhl') && r.scout && r.scout.rotation_split ? 'Model chance' : 'Grader estimate', b, true);
           lab('v3p-me', fin ? esc('chance of ' + (word ? word + ' ' : '') + (r.offer.line != null ? r.offer.line : '')) : r.scout && r.scout.chance_withheld ? 'Grader shows no chance on this line.' : '', b, false);
         } else if (L2 && !dotaEst) {   /* the Dota strip keeps its owner-approved "Model estimate" caption */
           lab('v3p-cl', 'Grader chance (model estimate)', b, true);
@@ -1902,7 +1902,7 @@
     };
     var body = grp('is-for', 'Supports ' + S, sup) + grp('is-against', 'Works against ' + S, ag) + grp('is-ctx', 'Context', ctx);
     if (!body) return '';
-    var used = num(sc.projection) && line != null && !sc.chance_withheld && (r.sport !== 'dota' || sc.side) ? '<p class="v3p-ev3__used"><span class="v3p-tag3 is-g">' + (sc.rotation ? 'Minutes model' : 'Used in the grade') + '</span> Projection ' + esc(sc.projection.toFixed(1)) + ' against the ' + esc(line) + ' line. The items above are past results and research.</p>' : '';
+    var used = num(sc.projection) && line != null && !sc.chance_withheld && (r.sport !== 'dota' || sc.side) ? '<p class="v3p-ev3__used"><span class="v3p-tag3 is-g">' + (sc.workload_games ? 'Workload model' : sc.rotation ? 'Minutes model' : 'Used in the grade') + '</span> Projection ' + esc(sc.projection.toFixed(1)) + ' against the ' + esc(line) + ' line. The items above are past results and research.</p>' : '';
     return '<section class="v3p-ev3" aria-label="Evidence"><header><h4>Evidence</h4><p>' + (side ? 'What the record says about ' + esc(S + ' ' + line) + '.' : 'What the record says at this line.') + '</p></header>' + body + used
       + (brief ? '<button type="button" class="v3p-more3" data-v3p-tab="evidence">All evidence and model inputs</button>' : '') + '</section>';
   }
@@ -1963,9 +1963,14 @@
     var maps = doc.map_mix || [], hh = doc.h2h, html = '';
     var r = doc.record || {}, form = r.point_estimate;
     if (form && num(form.projection) && !(r.scout || {}).chance_withheld) {
+      var qbWork = r.sport === 'cfb' && form.model === 'cfb-usage-form-1';
+      var combinedYards = (r.market || {}).stat === 'pass_rush_yds';
       var firstScorer = /^(first_goal_scorer|first_td_scorer)$/.test((r.market || {}).stat || '');
-      html += '<div class="sc-match-head"><strong>' + (form.previous_clubs_only ? 'Prior team form' : 'Recent form projection') + '</strong><b>' + esc(form.projection.toFixed(2)) +
-        '</b></div><small>' + (form.previous_clubs_only ? 'All ' + esc(form.n) + ' results for this period came before the team change. His new role may differ.' :
+      html += '<div class="sc-match-head"><strong>' + (qbWork ? (combinedYards ? 'Combined QB workload projection' : 'QB workload projection') : form.previous_clubs_only ? 'Prior team form' : 'Recent form projection') + '</strong><b>' + esc(form.projection.toFixed(2)) +
+        '</b></div><small>' + (qbWork ?
+        (combinedYards ? 'Estimated directly from ' + esc(form.n) + ' full games with passing and rushing stats. ' :
+          'Based on ' + esc(form.n) + ' full games with passing stats. ') + 'Uses pass volume, completions and recent workload.' :
+        form.previous_clubs_only ? 'All ' + esc(form.n) + ' results for this period came before the team change. His new role may differ.' :
         'Based on ' + esc(form.n) + ' results for this stat and period. Recent games carry more weight.') + ' No grade or stake.</small>';
       if (firstScorer) {
         var recent = ((doc.history || {}).series || []).slice(0, form.n);

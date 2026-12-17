@@ -133,7 +133,7 @@ def edges(srv, sport, recs, now):
     """{platform|offer_id: {"fav": side edge, "scout": side edge (Grader's side when it is not the favoured one)} or {"why"}}."""
     if sport not in MARKET_SPORTS:
         return {}
-    from gradecore import payouts
+    from gradecore import parity, payouts
     cfg = payouts.pickem_config()
     legs, priced = we._priced(srv, _params(), now)
     by = {}
@@ -151,11 +151,19 @@ def edges(srv, sport, recs, now):
         if lt != "standard":
             out[k] = {"why": WHY["one" if lt.endswith(" only") else "type"]}
             continue
+        # The board and price memo can refresh at different times.
+        # Check both copies before using the standard PrizePicks table.
+        if parity.unpriced_pp(o):
+            out[k] = {"why": WHY["be"]}
+            continue
         sides = by.get((app, o.get("offer_id")))
         if not sides:
             continue                                     # started / not on the +EV legs: the board hides it anyway
         got, whys = {}, {}
         for side, leg in sides.items():
+            if leg.get("unpriced_pp"):
+                whys[side] = "be"
+                continue
             v, why = _side_edge(app, side, leg, priced, cfg)
             if v is not None:
                 got[side] = v
@@ -209,7 +217,10 @@ def _offers_of_record(r, cfg, limits, now):
             continue
         if book in APPS:
             mult = v.get("payout")
-            needs = _app_needs(book, mult, cfg)
+            # A regular-looking one-direction PrizePicks offer has no verified entry payout.
+            one_pp = book == "prizepicks" and (lt != "standard" or not all(
+                (o.get(sd) or {}).get("offered") is True for sd in ("over", "under")))
+            needs = None if one_pp else _app_needs(book, mult, cfg)
             # the price is the one the card's Books and lines table prints for this side (upgrade.js priceText): the app's own
             # decimal price when it sends one (Underdog's price_higher / price_lower), else the pick's payout when it is not the
             # entry's standard 1.00x (site audit 2026-11-06 N8: Best line read "1.00x" beside Books and lines' 1.90 / 1.90).
@@ -279,6 +290,13 @@ def _fact(r):
     """An extra-book record's read as its own tab prints it: {"t" seen, "sd" side, "p" printed side chance, "g" letter, "h" hold
     short}; absent keys = nothing to print. The printed chance follows pb-2 (scout.shown) and is never sent when withheld."""
     s = r.get("scout") or {}
+    # A model-only read on a missing side is still saved on the source record.
+    # Do not turn that into "Lean Under 66%" on a different book's card.
+    o, side, fact = r.get("offer") or {}, s.get("side"), s.get("offer_fact") or {}
+    if not s.get("hold") and (fact.get("actionable") is False or
+                              (side in ("over", "under") and (o.get(side) or {}).get("offered") is False)):
+        why = fact.get("text") if fact.get("actionable") is False else None
+        return {"h": why or "Side not offered", **({"t": o["seen_at"]} if o.get("seen_at") else {})}
     shown = s.get("shown") if isinstance(s.get("shown"), dict) else None
     p = (shown or s).get("p_side")
     f = {"t": (r.get("offer") or {}).get("seen_at"), "sd": s.get("side"), "g": s.get("grade"),

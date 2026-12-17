@@ -2,6 +2,9 @@ import copy
 import json
 from datetime import datetime, timezone
 
+# Feed times use whole seconds (workspace_books._iso). Fractional fixture
+# timestamps can land one float tick ahead of the clock on Windows.
+
 import pytest
 import slip_quality as sq
 import workspace_api as wa
@@ -68,7 +71,7 @@ def test_ev_generator_intersection_does_not_change_model_or_fill_with_negative_l
     legs=[sq.make_leg(r,None) for r in records]
     rows=[dict(key='|'.join((l['sport'],l['book'],l['row_id'])),side=l['side'],line=l['line'],basis='market',ev=.1,p_market=.67) for l in legs[:4]]
     rows+= [dict(rows[0],key='|'.join((legs[4]['sport'],legs[4]['book'],legs[4]['row_id'])),ev=-.1)]
-    doc={'rows':rows,'as_of':datetime.now(timezone.utc).isoformat()};
+    doc={'rows':rows,'as_of':datetime.now(timezone.utc).isoformat(timespec="seconds")};
     for r in rows:r['sources']=[dict(kind='sportsbook',age_s=30)]
     original=copy.deepcopy(legs)
     selected=positive_pool(legs,doc)
@@ -90,9 +93,24 @@ def test_ev_source_must_stay_fresh_through_generated_cache_window():
     l=sq.make_leg(r,None)
     row=dict(key='|'.join((l['sport'],l['book'],l['row_id'])),side=l['side'],line=l['line'],
              basis='market',ev=.1,p_market=.67,sources=[dict(kind='exchange',age_s=290)])
-    doc=dict(rows=[row],as_of=datetime.now(timezone.utc).isoformat())
+    doc=dict(rows=[row],as_of=datetime.now(timezone.utc).isoformat(timespec="seconds"))
     assert positive_pool([l],doc)==[]
     row['sources'][0]['age_s']=30
     assert len(positive_pool([l],doc))==1
     doc['as_of']='2020-01-01T00:00:00Z'
     assert positive_pool([l],doc)==[]
+
+
+def test_ev_snapshot_clock_rejects_future_and_stale_documents(monkeypatch):
+    import workspace_books
+    import workspace_price_slips
+    from types import SimpleNamespace
+
+    leg = sq.make_leg(rec("p", "e", .61, book="underdog", start="2099-01-01T00:00:00Z"), None)
+    row = dict(key="|".join((leg["sport"], leg["book"], leg["row_id"])), side=leg["side"],
+               line=leg["line"], basis="market", ev=.1, p_market=.67,
+               sources=[dict(kind="exchange", age_s=30)])
+    monkeypatch.setattr(workspace_price_slips, "time", SimpleNamespace(time=lambda: NOW))
+    for age, expected in ((-1, 0), (0, 1), (60, 1), (61, 0)):
+        doc = dict(rows=[row], as_of=workspace_books._iso(NOW - age))
+        assert len(positive_pool([leg], doc)) == expected

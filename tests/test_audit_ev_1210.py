@@ -3,6 +3,9 @@ AWPer-headshot words only for CS2, and "1 leg" / "2 legs". Counts and words only
 import json
 from datetime import datetime, timezone
 
+# Feed times use whole seconds (workspace_books._iso). Fractional fixture
+# timestamps can land one float tick ahead of the clock on Windows.
+
 import ev_eligibility as ee
 import slip_quality as sq
 import workspace_api as wa
@@ -38,7 +41,7 @@ def test_max_slips_and_distinct_slips():
 def test_breakdown_stages_and_the_one_sentence():
     legs = _nba_board()
     rows = [_row(l) for l in legs] + [dict(_row(legs[0]), key='nba|prizepicks|x', ev=-.02, event='e9')]   # priced, does not beat it
-    doc = {'as_of': datetime.now(timezone.utc).isoformat(), 'rows': rows}
+    doc = {'as_of': datetime.now(timezone.utc).isoformat(timespec="seconds"), 'rows': rows}
     sup = positive_pool(legs, doc)
     sc = ee.breakdown(rows, sup, 6, ['nba'], sizes=[2, 3, 4, 5, 6])['all']
     assert sc['priced'] == {'legs': 6, 'games': 5} and sc['positive'] == {'legs': 5, 'games': 4}
@@ -74,7 +77,7 @@ def test_awper_words_only_for_a_cs2_request():
 def test_ev_generate_shortage_comes_from_the_breakdown(monkeypatch):
     legs = _nba_board()
     rows = [_row(l) for l in legs]
-    doc = {'as_of': datetime.now(timezone.utc).isoformat(), 'rows': rows}
+    doc = {'as_of': datetime.now(timezone.utc).isoformat(timespec="seconds"), 'rows': rows}
     monkeypatch.setattr(wa, '_slip_table', lambda s: None)
     monkeypatch.setattr(wa, '_slip_pool', lambda *a: (legs, {}))
     monkeypatch.setattr(wa, '_wire_slip', lambda s, *a: {'legs': [{'sport': l['sport'], 'book': l['book'], 'row_id': l['row_id'], 'side': l['side']} for l in s['legs']]})
@@ -95,7 +98,7 @@ def test_ev_generate_shortage_comes_from_the_breakdown(monkeypatch):
 def test_ev_supported_reads_the_same_pool_as_generate(monkeypatch):
     legs = _nba_board()
     rows = [_row(l) for l in legs]
-    doc = {'as_of': datetime.now(timezone.utc).isoformat(), 'rows': rows}
+    doc = {'as_of': datetime.now(timezone.utc).isoformat(timespec="seconds"), 'rows': rows}
     monkeypatch.setattr(wa, '_sport_snap', lambda srv, s: {'body': object()} if s == 'nba' else None)
     monkeypatch.setattr(wa, '_slip_table', lambda s: None)
     monkeypatch.setattr(wa, '_slip_pool', lambda *a: (legs, {}))

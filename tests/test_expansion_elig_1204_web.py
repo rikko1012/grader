@@ -313,7 +313,7 @@ def _records(mod, inputs):
     return {name: mod._record(o, copy.deepcopy(r), copy.deepcopy(f)) for name, (o, r, f) in inputs.items()}
 
 
-# every flag ON (defaults): exactly these records change, and only these scout fields
+# Every flag ON: these scout fields change. A withheld chance also blocks manual slips.
 _WITHHELD = {'p_side', 'p_over', 'p_under', 'p_push', 'chance_withheld', 'hold'}      # ecw-1
 EXPECTED_WEB_DIFF = {}
 for _sport in ('soccer', 'tennis'):
@@ -359,7 +359,10 @@ def test_web_flags_off_replay_equals_main_and_on_diff_is_pinned(monkeypatch):
     for name in on:
         if on[name] != off[name]:
             assert {k for k in on[name] if k != 'scout'} == {k for k in off[name] if k != 'scout'}
-            assert all(on[name][k] == off[name][k] for k in on[name] if k != 'scout'), name
+            outside_scout = {k: v for k, v in off[name].items() if k != 'scout'}
+            if 'chance_withheld' in EXPECTED_WEB_DIFF[name]:
+                outside_scout['slip_ok'] = False
+            assert {k: v for k, v in on[name].items() if k != 'scout'} == outside_scout, name
             a, b = on[name]['scout'], off[name]['scout']
             moved[name] = {k for k in a.keys() | b.keys() if a.get(k) != b.get(k)}
     assert moved == EXPECTED_WEB_DIFF
@@ -416,6 +419,7 @@ def test_withheld_line_is_never_tracked_and_receipts_carry_no_chance(monkeypatch
     offer, research, f = setup('tennis', **BUREL)
     rec = wx._record(offer, copy.deepcopy(research), copy.deepcopy(f))
     assert rec['scout']['chance_withheld'] is True
+    assert rec['research_only'] and rec['slip_ok'] is False
     key = (offer['platform'], rec['offer']['offer_id'])
     snap = {'index': {key: {'rec': rec, 'forecast': f, 'offer': offer, 'research': research}}, 'pending': set(),
             'feeds': {offer['platform']: {'state': 'ok'}}, 'at': time.time()}
@@ -425,6 +429,25 @@ def test_withheld_line_is_never_tracked_and_receipts_carry_no_chance(monkeypatch
     out = wx.check_leg(None, leg, 'tennis', datetime.now(timezone.utc))
     assert out['ok'] is False and 'chance_withheld' in [p['code'] for p in out['problems']]
     assert wx.payload({'rec': rec}, leg, {})['displayed_p'] is None
+
+
+@pytest.mark.parametrize('sport', ['soccer', 'tennis'])
+def test_no_signal_recommendation_still_allows_manual_tracking(monkeypatch, sport):
+    import time
+    from datetime import datetime, timezone
+    offer, research, f = setup(sport, grade='Lean', sample=9, px_no_signal=True)
+    rec = wx._record(offer, research, f)
+    assert rec['scout']['units'] == 0.0 and rec['slip_ok'] is True
+    assert not rec['scout'].get('chance_withheld')
+    key = (offer['platform'], rec['offer']['offer_id'])
+    snap = {'index': {key: {'rec': rec, 'forecast': f, 'offer': offer, 'research': research}}, 'pending': set(),
+            'feeds': {offer['platform']: {'state': 'ok'}}, 'at': time.time()}
+    monkeypatch.setattr(wx, 'snapshot', lambda srv, sport: snap)
+    for side in ('over', 'under'):
+        leg = {'book': key[0], 'row_id': key[1], 'side': side, 'line': offer['line'], 'rev': offer['revision'],
+               'read_rev': rec['scout']['read_rev'], 'shown_p': rec['scout']['p_' + side]}
+        result = wx.check_leg(None, leg, sport, datetime.now(timezone.utc))
+        assert result['ok'], result['problems']
 
 
 def test_card_drops_the_chance_of_a_withheld_line_and_board_equals_card(expansion, monkeypatch):  # noqa: F811
@@ -440,6 +463,7 @@ def test_card_drops_the_chance_of_a_withheld_line_and_board_equals_card(expansio
     assert rec['scout']['chance_withheld'] is True and rec['scout']['p_side'] is None
     st, card = adapter.line_doc(server, 'tennis', 'prizepicks', rec['offer']['offer_id'])
     assert st == 200 and 'p_side' not in card['forecast'] and card['record']['scout'] == rec['scout']
+    assert rec['slip_ok'] is card['record']['slip_ok'] is False
     assert card['forecast']['projection'] == rec['scout']['projection']   # the projection and stats stay
     monkeypatch.setenv('EXPANSION_CHANCE_WITHHOLD', '0')
     adapter.reset()
@@ -448,6 +472,7 @@ def test_card_drops_the_chance_of_a_withheld_line_and_board_equals_card(expansio
                r['market']['period'] == 'full_game')
     st, card = adapter.line_doc(server, 'tennis', 'prizepicks', rec['offer']['offer_id'])
     assert rec['scout']['p_side'] is not None and card['forecast']['p_side'] == rec['scout']['p_side']
+    assert rec['slip_ok'] is card['record']['slip_ok'] is True
 
 
 def test_auto_build_excludes_withheld_and_held_rows():

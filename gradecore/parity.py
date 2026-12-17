@@ -128,10 +128,21 @@ def held(rec):
     return bool(s.get("letter_held") or s.get("hold"))
 
 
+def unpriced_pp(offer):
+    """A one-direction PrizePicks offer has no verified default entry payout,
+    even when the feed marks the line standard. Require both sides explicitly.
+    """
+    return offer.get("platform") == "prizepicks" and not (
+        (offer.get("over") or {}).get("offered") is True and
+        (offer.get("under") or {}).get("offered") is True)
+
+
 def of_record(rec, rated=False):
     """row() read from a dr-1 display record (CS2, LoL and NBA/NFL adapters all share this shape). `rated` = the caller's
     settled-results check passed for this row; a held row, a whole-number line or a sport other than CS2 is never rated."""
     s, o = rec.get("scout") or {}, rec.get("offer") or {}
+    if unpriced_pp(o):
+        return None
     side = s.get("side")
     mult = (o.get(side) or {}).get("payout") if side in ("over", "under") else None
     try:

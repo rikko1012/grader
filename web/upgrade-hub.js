@@ -682,7 +682,8 @@ export function mount(C) {
     return `<span class="h-edge${d>0?' positive':''}" title="${esc(`${beChance(r)} against the ${(be*100).toFixed(1)}% break-even of a ${entry}${why}`)}"><b>${d>0?'+':d<0?'−':'±'}${Math.abs(d).toFixed(1)}</b><small>pts</small></span>`;
   }
   /* ---- 4.16 parity helpers: display of the server's numbers only ---- */
-  const parOf = r => r.parity && typeof r.parity === 'object' && num(r.parity.be) ? r.parity : null;
+  const parOf = r => !unpricedPP(r) && r.parity && typeof r.parity === 'object' && num(r.parity.be) ? r.parity : null;
+  function unpricedPP(r) { return r.offer?.platform==='prizepicks' && (r.offer.over?.offered!==true || r.offer.under?.offered!==true); }
   /* the server sends ev / band / sizes only for a line the live slip check would rate (CS2, letter not held, half-point line,
      a chance band that passed the settled-results check); every other row keeps the points gap and gets no band */
   const evOf = r => {if(typeof notOffered==='function'&&notOffered(r))return null;const p=parOf(r);return p&&num(p.ev)?p:null;};
@@ -839,7 +840,7 @@ export function mount(C) {
   }
   /* ---- SCOUT_MARKET_EDGE: display of the server's numbers only ---- */
   const mxDoc = r => MX?H.mx[r.sport]||null:null;
-  const mxRow = r => mxDoc(r)?.rows?.[r.offer.platform+'|'+r.offer.offer_id]||null;
+  const mxRow = r => unpricedPP(r)?{why:'No published break-even for this pick’s payout.'}:mxDoc(r)?.rows?.[r.offer.platform+'|'+r.offer.offer_id]||null;
   const mxValue = r => {const v=mxRow(r)?.fav;return v&&num(v.edge)?v.edge*100:null;};
   const ptsText = e => `${e>0?'+':e<0?'−':'±'}${Math.abs(e*100).toFixed(1)}`;
   const MX_WHY = () => `The books’ chance for a side with their margin removed (at least ${MX?.min_books||2} books with a current price), minus what one pick needs to break even (${Object.values(MX?.entries||{}).map(e=>`${e.label} ${pct(e.be)}`).join(', ')}), in points. Shown for the side the books favour, and for Grader’s side too when Grader picks the other one. This is the books’ number, not Grader’s grade.`;
@@ -886,11 +887,18 @@ export function mount(C) {
     /* on the pick'em lines a member enters (PrizePicks, Underdog, Sleeper, Dabble), as the CS2 chip; never on an exchange's ladder rung */
     const pickem=['prizepicks','underdog'].includes(r.offer.platform)||r.extra?.kind==='pickem';
     const b=bestOf(r), L=Number(r.offer.line);if(!pickem||!b||r.market.line_type!=='standard'||!Number.isFinite(L))return null;
+    // An empty price string means listed. A null cell means the app does not offer this side.
+    const sides=r.scout.side?[r.scout.side]:['over','under'];
+    if(sides.some(s=>!r.offer[s]?.offered))return null;
+    const lines=(b.ls||[]).filter(([,line,book])=>{
+      const pair=b.bk?.find(([,ln,bk])=>bk===book&&ln===line);
+      return pair&&sides.every(s=>pair[s==='over'?3:4]!=null);
+    });
     let far=null;
-    for(const [label,line,book] of b.ls||[]){if(book===r.offer.platform)continue;const d=Number(line)-L;
+    for(const [label,line,book] of lines){if(book===r.offer.platform)continue;const d=Number(line)-L;
       const app=['prizepicks','underdog'].includes(book);   /* at an equal distance, the other pick'em app first (as the CS2 chip) */
       if(Math.abs(d)>=(MX.gap_min||1)-1e-9&&(!far||Math.abs(d)>Math.abs(far.d)+1e-9||(Math.abs(d)>Math.abs(far.d)-1e-9&&app&&!far.app)))far={label,line,book,d,app};}
-    return far?{...far,all:b.ls}:null;
+    return far?{...far,all:lines}:null;
   }
   /* ui-1209: bump (owner term, memory bumps-and-line-gaps: the line moved from where the app opened it) - direction, size and the
      opening line, from the record's own offer.moved_from (the app's opening line, workspace_api board record). A fact about the line,
@@ -1007,8 +1015,9 @@ export function mount(C) {
     const p=r.point_estimate;
     if(!p||r.scout?.chance_withheld||r.scout?.side||num(r.scout?.projection)||r.dota_estimate||!num(p.projection))return '';
     const prior=p.previous_clubs_only===true;
-    return '<span class="h-history-projection" title="'+(prior?'Previous teams only':'Recent form projection')+', '+esc(p.n)+' results. No grade.">'+
-      esc(p.projection.toFixed(Math.abs(p.projection)<10 ? 2 : 1))+'<small>'+(prior?'Prior team':'Form')+'</small></span>';
+    const qbWork=r.sport==='cfb'&&p.model==='cfb-usage-form-1';
+    return '<span class="h-history-projection" title="'+(qbWork?'QB workload projection':prior?'Previous teams only':'Recent form projection')+', '+esc(p.n)+' results. No grade.">'+
+      esc(p.projection.toFixed(Math.abs(p.projection)<10 ? 2 : 1))+'<small>'+(qbWork?'Workload':prior?'Prior team':'Form')+'</small></span>';
   }
   function scoutCell(r) {
     const s=r.scout;
@@ -1077,6 +1086,7 @@ export function mount(C) {
       if(m.some(([,v])=>num(v)&&Math.abs(v-1)>1e-9))return {text:m.filter(([,v])=>num(v)).map(([x,v])=>(sd?'':(x==='over'?'O ':'U '))+'Pays '+v.toFixed(2)+'x').join(' · '),title:`Underdog pays ${m.filter(([,v])=>num(v)).map(([x,v])=>`${v.toFixed(2)}x on the ${sideWord(x)}`).join(' and ')}, as the app lists it`};
     }
     if(kind!=='standard')return {text:`${C.lineLabel(r)}: no set payout`,title:`${r.offer.platform_label} publishes no fixed per-pick payout for ${C.lineLabel(r).toLowerCase()} lines`};
+    if(unpricedPP(r))return {text:'Check entry price',title:'No verified payout for this one-sided PrizePicks line'};
     const p=parOf(r)||(PAR?.break_even?.[r.offer.platform]?{...PAR.break_even[r.offer.platform],be_american:PAR.break_even[r.offer.platform].american,be_decimal:PAR.break_even[r.offer.platform].decimal}:null);
     if(!p||!num(p.be))return null;
     const o=H.par.odds==='decimal'&&num(p.be_decimal)?p.be_decimal.toFixed(2):num(p.be_american)?(p.be_american>0?'+':'−')+Math.abs(Math.round(p.be_american)):pct(p.be);
@@ -2089,6 +2099,11 @@ export function mount(C) {
   }
   function rotationHtml(r) {
     const p=r.scout?.rotation, college=r.sport==='cbb';
+    const s=r.scout;
+    if((college||r.sport==='nhl')&&num(s?.workload_games)&&num(s.projection)&&!s.chance_withheld&&s.hold?.reason){
+      const title=s.rotation_split?'Models differ':(college?'Playing time':'Ice time')+' · '+s.workload_games+' games';
+      return '<div class="h-rotation h-rotation-split" role="note"><b>'+esc(title)+'</b> '+esc(s.hold.reason)+'</div>';
+    }
     if ((!college&&r.sport!=='nba')||!p||!num(p.minutes)||!num(p.games)||!num(r.scout.projection))return '';
     // A cached card may predate a lineup change. This clock belongs to the estimate.
     const at=r.scout.projection_at;
@@ -2130,7 +2145,7 @@ export function mount(C) {
       <div class="h-segment h-side-toggle" role="group" aria-label="Side">${['over','under'].map(sd=>`<button data-hub="history-side" data-id="${sd}" aria-pressed="${side===sd}">${sideWord(sd)}</button>`).join('')}</div>
       <div class="h-dec-chance"><b title="${cnote?esc(cnote):'Grader chance (model estimate)'} · ${sideWord(side)} ${esc(line)}"${cnote?' data-basis="excl_push"':''}>${chance==null?'—':pct(chance)}</b>${pick?`<span class="h-dec-pick">${pick}</span>`:''}${num(s.units)&&s.side===side&&!notOffered(r)&&!C.oneSided(r)&&(!r.extra||!!r.extra.graded)?`<span class="h-dec-stake" title="Grader's stake on this line">Stake ${esc(String(s.units))}U</span>`:''}${s.side===side?belowChip(r):''}</div>
       <div class="h-dec-proj"><b>${num(s.projection)?esc(s.projection.toFixed(1)):num(de?.projection)?esc(de.projection.toFixed(1)):form?esc(form.projection.toFixed(duo || Math.abs(form.projection)<10 ? 2 : 1)):'—'}</b><span>${duo?'Form total':form?.previous_clubs_only?'Prior team':form?'Form proj.':'Proj.'}</span></div>${P('prefs')&&s.side===side&&parOf(r)&&!notOffered(r)?`<small class="h-dec-size">Break-even ${esc(beOdds(parOf(r)))}${sizeText(parOf(r))?` · ${esc(sizingLabel())}: ${esc(sizeText(parOf(r)))}`:''}</small>`:''}
-      ${r.research_only&&!r.slip_ok?`<div class="h-dec-act h-dec-view"><small>${duo?'Two separate histories. No pick or stake.':(r.format_note||r.forecast_pending||s.reliability)?esc(s.hold?.reason||'Research only'):r.price_pending?esc(s.hold?.reason||'Checking the updated price.'):de||r.sport==='dota'||r.view_only||R.me.features?.new_sports?.[r.sport]?'View only.':form?.previous_clubs_only?'Previous teams only. No pick or stake.':form?'Recent form only. No pick or stake.':s.projection!=null?'Model estimate · pick tracking is not connected for this sport yet.':'View only. Player history is available without a forecast.'}</small></div>`:against?againstHtml():offFact(r)?`<div class="h-dec-act h-dec-view"><small>${esc(offFact(r).label||offFact(r).text)}. No pick on this line.</small></div>`:C.oneSided(r)&&!r.extra?`<div class="h-dec-act h-dec-view"><small>${esc(C.oneSidedNote(r))}</small></div>`:r.extra?`<div class="h-dec-act h-dec-view"><small>View only. Slips are PrizePicks or Underdog entries; open ${esc(r.offer.platform_label)} to play this line.</small></div>`:`<div class="h-dec-act">${marketOnly?'<small>One side offered. Unavailable for slips.</small>':`<button class="h-dec-add${on?' is-on':''}" data-hub="detail-add" ${on||eligible?'':'disabled'}>${on?'On slip ✓':`Add ${sideWord(side)} ${esc(line)}`}</button>`}${BM()&&bmHas('around')&&eligible&&s.side&&r.offer[s.side].offered&&C.PLATFORMS[r.offer.platform]&&C.buildable(r)?`<button class="bm-around" data-hub="build-around" data-id="${esc(key(r))}" title="Every slip holds ${esc(bmLeg(r))}, Grader’s side">Build around this</button>`:''}${R.me.features?.book_links&&(['cs2','lol','nba','nfl'].includes(r.sport)||r.offer.has_entry_link===true)&&r.offer.platform==='underdog'?`<button data-hub="open-line" ${eligible?'':'disabled'}>Open in Underdog</button>`:''}</div>`}
+      ${r.research_only&&!r.slip_ok?`<div class="h-dec-act h-dec-view"><small>${duo?'Two separate histories. No pick or stake.':(r.format_note||r.forecast_pending||s.reliability||(s.chance_withheld&&(r.sport==='soccer'||r.sport==='tennis')))?esc(s.hold?.reason||'Research only'):r.price_pending?esc(s.hold?.reason||'Checking the updated price.'):de||r.sport==='dota'||r.view_only||R.me.features?.new_sports?.[r.sport]?'View only.':form?.previous_clubs_only?'Previous teams only. No pick or stake.':form?'Recent form only. No pick or stake.':s.projection!=null?'Model estimate · pick tracking is not connected for this sport yet.':'View only. Player history is available without a forecast.'}</small></div>`:against?againstHtml():offFact(r)?`<div class="h-dec-act h-dec-view"><small>${esc(offFact(r).label||offFact(r).text)}. No pick on this line.</small></div>`:C.oneSided(r)&&!r.extra?`<div class="h-dec-act h-dec-view"><small>${esc(C.oneSidedNote(r))}</small></div>`:r.extra?`<div class="h-dec-act h-dec-view"><small>View only. Slips are PrizePicks or Underdog entries; open ${esc(r.offer.platform_label)} to play this line.</small></div>`:`<div class="h-dec-act">${marketOnly?'<small>One side offered. Unavailable for slips.</small>':`<button class="h-dec-add${on?' is-on':''}" data-hub="detail-add" ${on||eligible?'':'disabled'}>${on?'On slip ✓':`Add ${sideWord(side)} ${esc(line)}`}</button>`}${BM()&&bmHas('around')&&eligible&&s.side&&r.offer[s.side].offered&&C.PLATFORMS[r.offer.platform]&&C.buildable(r)?`<button class="bm-around" data-hub="build-around" data-id="${esc(key(r))}" title="Every slip holds ${esc(bmLeg(r))}, Grader’s side">Build around this</button>`:''}${R.me.features?.book_links&&(['cs2','lol','nba','nfl'].includes(r.sport)||r.offer.has_entry_link===true)&&r.offer.platform==='underdog'?`<button data-hub="open-line" ${eligible?'':'disabled'}>Open in Underdog</button>`:''}</div>`}
       ${rotationHtml(r)}
       ${!r.offer[side].offered&&!against&&!r.extra?.reference_only?'<small class="h-dec-note">This side is not offered on the selected platform.</small>':''}`;
   }
@@ -2516,7 +2531,7 @@ export function mount(C) {
     const b=bestOf(r), x=mxRow(r);
     if(!mxDoc(r))return '';
     const cell=(sd)=>{const v=b?.[sd];if(!v)return `<tr><th scope="row">${sideWord(sd)}</th><td colspan="3">No book lists this side now</td></tr>`;
-      return `<tr><th scope="row">${sideWord(sd)}</th><td><b>${esc(v.line)}</b> <small>${esc(v.label)}</small></td><td>${esc(v.price||(v.book==='underdog'?'Standard':v.book==='prizepicks'?'Power 2-pick':'—'))}</td><td>${num(v.needs)?pct(v.needs):'—'}</td></tr>`;};
+      return `<tr><th scope="row">${sideWord(sd)}</th><td><b>${esc(v.line)}</b> <small>${esc(v.label)}</small></td><td>${esc(v.price||(!num(v.needs)?'—':v.book==='underdog'?'Standard':v.book==='prizepicks'?'Power 2-pick':'—'))}</td><td>${num(v.needs)?pct(v.needs):'—'}</td></tr>`;};
     const edges=[x?.fav,x?.scout].filter(v=>v&&num(v.p));
     const edgeLine=v=>`<li><b class="h-medge${num(v.edge)&&v.edge>0?' positive':''}">${sideWord(v.side)} ${num(v.edge)?ptsText(v.edge)+' pts':'—'}</b> <span>${esc(mxSay(v))}${v===x?.scout?' (Grader’s side)':''}.</span></li>`;
     const why=x?.fav?'':`<p class="h-history-note">${esc(mxWhy(r))}</p>`;

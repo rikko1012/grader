@@ -279,6 +279,8 @@ def derive(pid, label, kind, sport, recs, line, over, under, source_at, observed
         except Exception:                          # noqa: BLE001 - a failed read shows the line without them, never a wrong number
             chance, hist = None, None
     r = copy.deepcopy(base)
+    # A different app has different entry terms, even when the threshold matches.
+    r.pop("parity", None)
     m = r["market"]
     # Preserve provider classification; price/chance cannot establish a main line.
     m["line_type"] = ("standard" if kind == "pickem" or variant in ("main", "standard", "balanced")
@@ -301,6 +303,13 @@ def derive(pid, label, kind, sport, recs, line, over, under, source_at, observed
         elif hist:                                 # the saved L10 at this exact line stays; L5 / L20 / H2H / Season from the game log
             bh = base.get("history") or {}
             r["history"] = dict(hist, l10=bh.get("l10") or hist.get("l10"), avg=bh["avg"] if bh.get("avg") is not None else hist.get("avg"))
+    elif sport == "cs2" and m.get("stat") == "hs" and (base.get("player") or {}).get("role_change") and base["scout"].get("chance_withheld"):
+        # rf-1205 holds the player's headshot distribution, not just one app's
+        # line. Keep the copied hold and count history at the new threshold.
+        chance = None
+        r["scout"].update(forecast_at=None, read_rev="x-" + _sha(line, base["scout"].get("read_rev"), "role-held")[:16])
+        r["history"] = hist or {"l5": None, "l10": None, "l20": None, "avg": None, "recent": None}
+        r["market_chance"] = None
     else:
         c = chance or {}
         r["scout"] = {"side": c.get("side"), "read_rev": ("x-" + _sha(line, c.get("side"), c.get("p_over"), c.get("p_under"))[:16]) if chance else "x-none",
@@ -846,6 +855,9 @@ def chance_of(srv, sport, x, line):
     if x is None:
         return None
     if sport == "cs2":
+        import workspace_api as api
+        if api._role_held(x):
+            return None
         g = (getattr(srv, "BOARD", None) or {}).get(x.get("id")) or {}
         if not g.get("dist"):
             return None

@@ -506,6 +506,8 @@
     if (R.boards[rec.sport]?.refreshFailed || R.boards[rec.sport]?.error)
       return "Rechecking this line. Try again when the board reconnects.";
     if (rec.inventory_only) return 'Line for research only. No tracked slip for this market.';
+    if (rec.scout?.chance_withheld && (rec.sport === 'soccer' || rec.sport === 'tennis'))
+      return rec.scout.hold?.reason || 'This line is available for research only.';
     if (rec.scout?.reliability && rec.scout.hold?.reason) return rec.scout.hold.reason;
     if (rec.research_only && !rec.slip_ok && rec.sport === 'dota') return 'View only.';     /* dw-1211: Dota letters are live; never "needs a released forecast" */
     if (rec.research_only && !rec.slip_ok) return 'This prop has verified history; tracked slips need a released forecast and settlement rules.';

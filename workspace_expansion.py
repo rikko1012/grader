@@ -597,7 +597,8 @@ def _record(o, research, forecast=None):
                              not (o['sport'] == 'soccer' and f.get('history_scope') in UNSETTLED_SOCCER_SCOPES))
         offer_sides.apply(record)       # os-3: an unavailable side is never actionable (grader values untouched)
         if hold_doc is not None:
-            withhold_record(record, hold_doc)   # ecw-1 after os-3: same kind / actionable as with the flag off, chances scrubbed
+            withhold_record(record, hold_doc)   # Keep the offer and its availability facts visible after os-3.
+            record['slip_ok'] = False          # check_leg rejects withheld chances on either side.
         else:
             _unavailable_estimate(record, f)
     return record
