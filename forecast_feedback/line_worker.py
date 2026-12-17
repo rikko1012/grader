@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from contextlib import closing
+from dataclasses import replace
 import json
 import os
 from pathlib import Path
@@ -17,7 +18,7 @@ import sqlite3
 import tempfile
 import time
 
-from gradecore import line_feedback as lf
+from gradecore import conditional_counts as counts, line_feedback as lf
 from . import event_clock, opportunity as op, tail_probability as tail
 
 NATIVE = {"nba": "nmr1", "nfl": "rvs2"}
@@ -26,6 +27,13 @@ CACHE_LIMIT = 1024 * 1024
 SOURCE_WINDOW = 8192
 VERSION = op.version("line-feedback-1", __file__, lf.__file__, event_clock.__file__)
 START = op.ts(lf.REGISTERED)
+COUNT_START = op.ts(counts.REGISTERED)
+COUNT_VERSION = op.version("conditional-counts-1", __file__, counts.__file__, lf.__file__, event_clock.__file__)
+
+
+def count_enabled(sport):
+    return (os.getenv("SCOUT_COUNT_DISTRIBUTION", "1") == "1" and
+            os.getenv("SCOUT_COUNT_DISTRIBUTION_" + sport.upper(), "1") == "1")
 
 
 def enabled():
@@ -82,7 +90,18 @@ def make(row, actual, settled):
     )
 
 
-def _observations(con, sport, day):
+def _training(row, value, observed, pooled):
+    sample = make(row, value, observed)
+    if pooled is not None:
+        group = counts.route(row)
+        if group:
+            # Strip the conditional probability. Only the physical result,
+            # line and exact-version statistical forecast can cross apps.
+            pooled[group].append(replace(sample, cohort=group, over=None))
+    return sample
+
+
+def _observations(con, sport, day, pooled=None):
     if not con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='audit_clock'").fetchone():
         return
     # Latest revision at the cutoff. Do not train on a subsequently retracted
@@ -115,10 +134,10 @@ def _observations(con, sport, day):
             timing=event_clock.find(con, sport, row["event"], observed),
         )
         if event_clock.confirmed(dict(row=row, sealed=batch["sealed"]), outcome):
-            yield make(row, value, observed)
+            yield _training(row, value, observed, pooled)
 
 
-def _native(con, sport, day):
+def _native(con, sport, day, pooled=None):
     prefix = NATIVE[sport]
     if not con.execute(
         "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (prefix + "_rows",)
@@ -175,27 +194,46 @@ def _native(con, sport, day):
             and op.ts(sealed) <= op.ts(v["actual_start"]["not_started_seen_at"]) < op.ts(v["available"])
         ):
             continue
-        yield make(r, v["actual"], op.ts(received))
+        yield _training(r, v["actual"], op.ts(received), pooled)
 
 
-def train(path, sport, day, deadline):
+def train(path, sport, day, deadline, *, counts_only=False, include_counts=True):
     groups = defaultdict(list)
+    pooled = defaultdict(list) if include_counts and count_enabled(sport) else None
     reader = _native if sport in NATIVE else _observations
     with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=0.015)) as con:
         con.execute("PRAGMA query_only=ON")
         con.execute("PRAGMA cache_size=-768")
         con.set_progress_handler(lambda: int(time.monotonic() > deadline), 1000)
         con.execute("BEGIN")
-        for row in reader(con, sport, day):
+        for row in reader(con, sport, day, pooled):
             if time.monotonic() > deadline:
                 raise TimeoutError
-            groups[row.cohort].append(row)
+            if not counts_only:
+                groups[row.cohort].append(row)
     fitted = {}
     for key, records in groups.items():
         if time.monotonic() > deadline:
             raise TimeoutError
         fitted[key] = lf.fit(records, key, day)
-    return dict(sport=sport, version=VERSION, day=day, groups=fitted, rows=sum(map(len, groups.values())))
+    result = dict(sport=sport, version=VERSION, day=day, groups=fitted, rows=sum(map(len, groups.values())))
+    if time.monotonic() > deadline:
+        raise TimeoutError("daily refit budget")
+    if pooled is not None:
+        laws = {}
+        for group, records in pooled.items():
+            if time.monotonic() > deadline:
+                # A timed-out secondary fit must not discard the first one.
+                result["counts_deferred"] = True
+                return result
+            try:
+                laws[group] = counts.fit(records, group, day)
+            except (ValueError, ArithmeticError, ImportError, RuntimeError):
+                laws[group] = dict(reason="fit_error")
+        if time.monotonic() > deadline:
+            return dict(result, counts_deferred=True)
+        result.update(counts=laws, counts_version=COUNT_VERSION, counts_at=day)
+    return result
 
 
 def _read(cache, sport, day):
@@ -244,12 +282,27 @@ def prepare(path, sport, now, budget=2.5):
         model = _read(cache, sport, day)
     except (ValueError, KeyError, TypeError, OSError):
         model = None
+    deadline = time.monotonic() + budget
+    boundary = int(now // counts.WINDOW) * counts.WINDOW
     if model is None:
-        deadline = time.monotonic() + budget
-        model = train(path, sport, day, deadline)
-        if time.monotonic() > deadline:
-            raise TimeoutError("daily refit budget")
+        model = train(path, sport, day, deadline, include_counts=(boundary == day))
         _replace(cache, model)
+        if model.get("counts_deferred") or time.monotonic() > deadline:
+            return model
+    # Keep the original experiment on its registered midnight vintage.
+    # Games commonly settle just after midnight UTC. The separate count
+    # model can learn from them in time for the next slate.
+    if count_enabled(sport) and now >= COUNT_START and (
+            model.get("counts_at") != boundary or model.get("counts_version") != COUNT_VERSION):
+        try:
+            fresh = train(path, sport, boundary, deadline, counts_only=True)
+            if time.monotonic() > deadline or "counts" not in fresh:
+                return dict(model, counts_deferred=True)
+            model.update(counts=fresh["counts"], counts_at=boundary, counts_version=COUNT_VERSION)
+            model.pop("counts_deferred", None)
+            _replace(cache, model)
+        except Exception:
+            return dict(model, counts_deferred=True)
     return model
 
 
@@ -283,8 +336,28 @@ def annotate(model, row):
     try:
         trial = match(model, row)
         if trial and len(op.encode(trial)) < 620:
-            return dict(row, line_feedback=trial)
+            row = dict(row, line_feedback=trial)
     except Exception:
         # Contain a failing experiment, including malformed historical inputs.
         return dict(row, line_feedback_error="trial_inputs")
+    if (not trial or not count_enabled(row["sport"]) or
+            model.get("counts_version") != COUNT_VERSION or model.get("counts_deferred") or
+            not max(COUNT_START, model["counts_at"]) <= op.ts(row["baseline_at"]) <= op.ts(row["issued"])
+            < model["counts_at"] + counts.WINDOW):
+        return row
+    try:
+        group = counts.route(row)
+        if group:
+            law = model["counts"].get(group, {})
+            estimate = counts.predict(law, group, row["event"], op.ts(row["issued"]),
+                                      row["line"], row["baseline"],
+                                      cap=row["sport"] == "cs2" and row["stat"] == "kills")
+            if not lf.finite(row.get("raw_baseline_over")):
+                estimate.pop("over", None)
+                estimate.pop("push", None)
+            estimate.update(version=COUNT_VERSION, day=model["counts_at"],
+                            n=law.get("n", 0), events=law.get("events", 0))
+            row = dict(row, count_distribution=estimate)
+    except Exception:
+        return dict(row, count_distribution_error="trial_inputs")
     return row

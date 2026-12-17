@@ -395,6 +395,10 @@ def evaluate(pages, *, now=None):
         if first["basis"] in ("production","published"):
             from scripts.probability_report import paired
             summary["verified_probability_comparisons"] = paired(v)
+            for field in ("count_distribution", "price_law"):
+                if any(field in row or field+"_error" in row for row, _ in v):
+                    from scripts import distribution_report
+                    summary[field] = distribution_report.summarize(v, field)
             if any("line_feedback" in row or "line_feedback_error" in row for row,result in v):
                 from scripts import line_feedback_report
                 summary["line_learning"] = line_feedback_report.summarize(v)
