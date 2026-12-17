@@ -4,3 +4,4 @@ aiohttp>=3.8.0
 numpy>=1.26
 psycopg2-binary>=2.9   # hltv.py: reads the hltv-scraper database (optional)
 pillow>=11,<13      # reviews.py: member review photos re-encoded (metadata stripped); imported on the first upload only
+brotli>=1.1,<2      # server.py: smaller copies of the shared bodies (SCOUT_FAST_PAGES); not installed = gzip, as before

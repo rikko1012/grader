@@ -50,9 +50,10 @@
       + (shot ? `<img class="u-face-shot" src="${esc(shot)}" alt="${esc(o.name)} headshot" width="${size}" height="${size}" loading="lazy" decoding="async" referrerpolicy="no-referrer" data-face>` : "")
       + (logo ? `<img class="u-face-logo" src="${esc(logo)}" alt="${esc(team)} logo" loading="lazy" decoding="async" referrerpolicy="no-referrer" data-face>` : "") + "</span>";
   }
-  /* a face image that fails (no headshot, blocked, offline) hides itself; the initials under it stay */
+  /* a face image that fails (no headshot, blocked, offline) hides itself; the initials under it stay. speed-1217: by its style, not the
+     hidden attribute - the v3 sheet has :has(... [hidden]) rules, so each failed photo restyled every row in the middle of a scroll */
   document.addEventListener("load", (e) => { const t = e.target; if (t && t.tagName === "IMG" && t.hasAttribute("data-face")) t.classList.add("is-in"); }, true);
-  document.addEventListener("error", (e) => { const t = e.target; if (t && t.tagName === "IMG" && t.hasAttribute("data-face")) { t.hidden = true; t.closest(".u-face")?.classList.add(t.classList.contains("u-face-logo") ? "u-face-nologo" : "u-face-fb"); } }, true);
+  document.addEventListener("error", (e) => { const t = e.target; if (t && t.tagName === "IMG" && t.hasAttribute("data-face")) { if (window.scoutFast === true) t.style.display = "none"; else t.hidden = true; t.closest(".u-face")?.classList.add(t.classList.contains("u-face-logo") ? "u-face-nologo" : "u-face-fb"); } }, true);
   /* a leg's face: its board row when loaded (team abbreviation from the event), else what the leg saved */
   const legFace = (l, size) => { const r = R.boards[l.sport] && R.boards[l.sport].recs.get(offerKey(l.book, l.row_id)); return faceHtml(l.sport, { id: r && r.player.id, key: l.player_key || l.nick, name: l.player, team: (r && r.player.team_abbr) || l.team, size }); };
   /* PrizePicks lines always say which kind they are (audit 2026-11-05, B3): Goblin, Demon or Standard */
@@ -69,7 +70,7 @@
   const serverNow = () => Date.now() + SKEW;
   function noteServerTime(r) {
     const t = Date.parse((r && r.headers && r.headers.get("Date")) || "");
-    if (Number.isFinite(t)) SKEW = t - Date.now();
+    if (Number.isFinite(t)) SKEW = t - (r.scoutAt || Date.now());   /* scoutAt: when an early answer landed, not when it was read (server.FAST_HEAD) */
   }
   function withRetryTime(r, err) {
     if (r.status === 429 || r.status === 503) {
@@ -80,16 +81,19 @@
     }
     return err;
   }
+  /* speed-1217: an answer the page head already asked for (server.FAST_HEAD), taken once; null = ask as always */
+  const early = async (path) => { const p = window.scoutFast === true && !TOKEN && window.scoutEarly ? window.scoutEarly(path) : null; const r = p ? await p : null; return r && r.ok ? r : null; };
   async function apiOnce(path, body, keepalive) {
     if (SESSION.ended) throw sessionError();
     // These two shared GETs can wait for a cold build. Price age checks still use the original timestamps.
+    const pre = body === undefined && path === "me" ? await early(path) : null;
     const priceRead = body === undefined && (path === "market-tools" || path === "auto-slips");
     const timeout = path.startsWith("sport-lines?") ? 7000 : priceRead ? 30000 : 15000;
     const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), timeout), headers = TOKEN ? { "X-Admin-Token": TOKEN } : {};
     try {
       const opt = { signal: ctl.signal, credentials: "same-origin", headers };
       if (body !== undefined) Object.assign(opt, { method: "POST", body: JSON.stringify(body), keepalive: !!keepalive, headers: Object.assign({ "Content-Type": "application/json" }, headers) });
-      const r = await fetch(API + path, opt);
+      const r = pre || await fetch(API + path, opt);
       noteServerTime(r);
       let doc = null;
       try { doc = await r.json(); } catch (e) { if (priceRead && r.ok) throw e; }
@@ -204,9 +208,10 @@
   async function boardRead(path, etag) {
     for (let i = 0; ; i++) {
       if (SESSION.ended) throw sessionError();                        /* signed out mid-visit: the board poll stops asking */
+      const pre = !etag && i === 0 ? await early(path) : null;
       const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 15000), headers = Object.assign(TOKEN ? { "X-Admin-Token": TOKEN } : {}, etag ? { "If-None-Match": etag } : {});
       try {
-        const r = await fetch(API + path, { signal: ctl.signal, credentials: "same-origin", headers, cache: "no-store" });
+        const r = pre || await fetch(API + path, { signal: ctl.signal, credentials: "same-origin", headers, cache: "no-store" });
         if (r.status === 304 && etag) return { same: true };
         let doc = null;
         try { doc = await r.json(); } catch (e) { doc = null; }

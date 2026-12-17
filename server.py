@@ -481,6 +481,58 @@ def csp_headers(env=None):
     return out
 
 
+try:                                                  # speed-1217: the same bodies a third smaller (a 22-bit window sees the whole board;
+    import brotli                                     # gzip's 32 KB window cannot). Not installed = gzip, as before
+except ImportError:
+    brotli = None
+BROTLI_FAST_Q, BROTLI_PAGE_Q = 5, 9                   # boards and other JSON (rebuilt often) / scripts and styles (made once a deploy)
+BROTLI_MAX = 64 * 1024 * 1024
+
+
+def fast_pages_on():
+    """SCOUT_FAST_PAGES (default on): brotli copies of the shared bodies, the member page's early reads and the board's cheap
+    repaint. "0" = the exact headers, page bytes and paints of before. Read per response."""
+    return os.environ.get("SCOUT_FAST_PAGES", "1").strip().lower() not in ("0", "false", "off", "no")
+
+
+def accepts_brotli(header):
+    """True when Accept-Encoding names br (q=0 refuses it; "*" alone is not enough)."""
+    for part in (header or "").lower().split(","):
+        name, _, params = part.strip().partition(";")
+        if name.strip() == "br":
+            q = re.search(r"q\s*=\s*([0-9.]+)", params)
+            try:
+                return not q or float(q.group(1)) > 0
+            except ValueError:
+                return False
+    return False
+
+
+def encoded_br(key, body, ctype, keep=60):
+    """(etag, brotli bytes or None): encoded()'s twin, one compression per body object under `key` (single flight), in the same
+    store and byte budget. The ETag is the same one encoded() makes, so a browser moves between the copies freely."""
+    ek = ("!br", key)
+    with _RG:
+        hit = _RESULTS.get(ek)
+        if hit and hit[1][0] is body:
+            return hit[1][1], hit[2] or None
+    with _ENC_GUARD:
+        if len(_ENC_LOCKS) > 1000:
+            _ENC_LOCKS.clear()
+        lk = _ENC_LOCKS.setdefault(ek, threading.Lock())
+    with lk:
+        with _RG:
+            hit = _RESULTS.get(ek)
+            if hit and hit[1][0] is body:
+                return hit[1][1], hit[2] or None
+        etag = '"' + hashlib.blake2b(body, digest_size=12).hexdigest() + '"'
+        q = BROTLI_FAST_Q if str(ctype).startswith("application/json") else BROTLI_PAGE_Q
+        br = brotli.compress(body, quality=q) if GZIP_MIN <= len(body) <= BROTLI_MAX else b""
+        with _RG:
+            _store_result(ek, (body, etag), br, keep, keep)
+    return etag, br or None
+
+
 def encoded(key, body, keep=60):
     """(etag, gzip bytes or None) for `body` - computed once per body object under `key` (single flight: callers arriving
     while it is compressed wait for that copy). A different body under the same key (the next board build) replaces it."""
@@ -575,7 +627,7 @@ def etag_matches(header, etag):
             return True
         if t.startswith("W/"):
             t = t[2:]
-        if t.endswith('-gz"'):
+        if t.endswith(('-gz"', '-br"')):
             t = t[:-4] + '"'
         if t == etag:
             return True
@@ -5367,11 +5419,30 @@ else if(document.body.classList.contains('locked')){document.body.classList.remo
 })();</script>"""
 
 
+# speed-1217 (SCOUT_FAST_PAGES): the member page asks for its sign-in answer, its first board and its scripts while the page itself is
+# still arriving, instead of one after the other (page, upgrade.js, /me, hub.js, board: five round trips on a phone). upgrade.js takes
+# each early answer once (scoutEarly); one that failed, stopped (15 s; a board, which shares the line with the scripts, 30 s) or is
+# older than that is simply asked for again. Each is stamped when it lands (scoutAt): the page sets its clock by the answer's Date, and
+# an answer that waited for the scripts must not set it back (prices would look newer). The board here is the one the address opens;
+# the server's own gates answer it exactly as a later read. Never with ?token= (the owner's link sends a header).
+FAST_HEAD = br"""<link rel="modulepreload" href="/upgrade/hub.js"><script>(function(){
+window.scoutFast=true;
+if(!document.documentElement.classList.contains('scout-boot'))return;
+var q=new URLSearchParams(location.search),h=location.hash,e={};if(q.has('token'))return;
+var ask=function(p,low){var c=new AbortController(),o={credentials:'same-origin',cache:'no-store',signal:c.signal},ms=low?30000:15000;if(low)o.priority='low';setTimeout(function(){c.abort();},ms);e[p]={end:Date.now()+ms,r:fetch('/api/upgrade/'+p,o).then(function(r){r.scoutAt=Date.now();return r;}).catch(function(){return null;})};};
+ask('me');
+var m=/^#(?:\/|scout\/)board(?:\?(.*))?$/.exec(h),s=null;
+if(!q.has('player'))s=m?new URLSearchParams(m[1]||'').get('sport'):!h||/^#board(?:\/(?:all|prizepicks|underdog))?$/.test(h)?(location.pathname==='/'?'cs2':location.pathname==='/lol'?'lol':null):null;
+if(s&&s!=='all'&&/^[a-z0-9]{2,12}$/.test(s))ask(s==='cs2'?'board':'board?sport='+s,1);
+window.scoutEarly=function(p){var x=e[p];delete e[p];return x&&Date.now()<x.end?x.r:null;};
+})();</script>"""
+
+
 def upgrade_page(body, name):
     """The upgraded copy of a member page. Memoised per page OBJECT, as sports_nav is: send_shared caches the ETag + gzip by body
     identity, so a fresh copy per request would recompress the page every time."""
     tokens, lazy = ui_tokens_on(), name == "cs2" and classic_lazy_on()
-    tokens = (tokens, ui_next_default())                # the memo key carries both design switches
+    tokens = (tokens, ui_next_default(), fast_pages_on())   # the memo key carries the design switches and SCOUT_FAST_PAGES
     hit = _UPGRADE_MEMO.get((id(body), name, tokens, lazy))
     if hit is not None and hit[0] is body:
         return hit[1]
@@ -5410,14 +5481,16 @@ const link=document.createElement('link');link.rel='stylesheet';link.href=href;l
 </script>'''
     tail = f'<script src="/upgrade/upgrade.js" data-page="{name}"></script>'.encode()
     mark = f'<html data-upgrade="{name}" '
-    tokens, nxt = tokens if isinstance(tokens, tuple) else (tokens, False)
-    key = (id(body), name, (tokens, nxt), lazy)
+    tokens, nxt, fast = (tuple(tokens) + (False, False))[:3] if isinstance(tokens, tuple) else (tokens, False, False)
+    key = (id(body), name, (tokens, nxt, fast), lazy)
     if nxt:                                             # UI_NEXT=1 only: the redesign is the default; one literal flips
         head = head.replace(b"(false/*UI_NEXT*/&&", b"(true/*UI_NEXT*/&&", 1)
     if tokens:                                          # flag on only: the token sheet joins the two hub sheets, nothing else moves
         head = head.replace(b"html.scout-boot{background:#101215}", b"html.scout-boot{background:#080808}", 1)
         head = head.replace(b"['/upgrade/upgrade.css','/upgrade/hub.css']", b"['/upgrade/upgrade.css','/upgrade/hub.css','" + UI_TOKENS_ROUTE.encode() + b"']", 1)
         mark += 'data-ui-tokens="1" '
+    if fast:
+        head += FAST_HEAD
     i, j = body.rfind(b"</head>"), body.rfind(b"</body>")
     out = body
     if 0 <= i < j:                                      # a page without its markers goes out as it is
@@ -5703,21 +5776,33 @@ class Handler(BaseHTTPRequestHandler):
         if code != 304 and not getattr(self, "_head", False):   # HEAD (qa-1210 tools-14, every page): the same headers, no body
             self.wfile.write(data)
 
+    def _br_body(self):
+        """speed-1217: the bodies that travel as brotli - the member workspace's scripts, styles and shared API answers. The pages
+        themselves and the classic routes (/api/board, /api/lol/board) keep gzip (tests/test_qol_compression.py holds them to it)."""
+        return self.path.startswith((UPGRADE_API, WORKSPACE_API, "/upgrade/", "/v3/"))
+
     def send_shared(self, key, status, body, ctype="application/json", headers=None, keep=60):
         """A shared member body (board, LoL board, moneylines, the pages) with its once-made ETag and gzip copy:
         If-None-Match on the same body -> 304, Accept-Encoding gzip -> the compressed copy, Cache-Control private, no-cache.
         Anything that is not a 200 body goes through send() unchanged (no-store)."""
         if status != 200 or not isinstance(body, bytes):
             return self.send(status, body, ctype, headers)
-        etag, gz = encoded(key, body, keep)
-        use_gz = gz is not None and accepts_gzip(self.headers.get("Accept-Encoding"))
-        h = {"Cache-Control": MEMBER_CACHE, "Vary": "Accept-Encoding", "ETag": etag[:-1] + '-gz"' if use_gz else etag}
+        accept = self.headers.get("Accept-Encoding")
+        if brotli is not None and self._br_body() and fast_pages_on() and accepts_brotli(accept) and str(ctype).lower().startswith(_GZIP_TYPES):
+            etag, gz = encoded_br(key, body, ctype, keep)
+            coding = "br"
+        else:
+            etag, gz = encoded(key, body, keep)
+            coding = "gzip"
+        use_gz = gz is not None and (coding == "br" or accepts_gzip(accept))
+        h = {"Cache-Control": MEMBER_CACHE, "Vary": "Accept-Encoding",
+             "ETag": etag[:-1] + ('-br"' if coding == "br" else '-gz"') if use_gz else etag}
         h.update(headers or {})
         if etag_matches(self.headers.get("If-None-Match"), etag):
             STATS["not_modified"] = STATS.get("not_modified", 0) + 1
             return self.send(304, b"", ctype, h)
         if use_gz:
-            h["Content-Encoding"] = "gzip"
+            h["Content-Encoding"] = coding
         return self.send(200, gz if use_gz else body, ctype, h)
 
     def cookie(self, name):

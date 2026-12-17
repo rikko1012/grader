@@ -483,14 +483,17 @@
     if (inTabs) more.removeAttribute('aria-current'); else more.setAttribute('aria-current', 'page');
   }
   function text(id) { var el = document.getElementById(id); return el ? (el.textContent || '').trim() : ''; }
+  /* speed-1217: a badge is written only when its number changed (the same text written again restyles the whole page) */
+  var FAST = window.scoutFast === true;
+  function put(b, t) { if (!FAST || b.textContent !== t) b.textContent = t; }
   function paintCounts() {
     var n = text('hub-tab-slip-n') || text('hub-slip-count') || '0';
-    document.querySelectorAll('[data-v3-count="slip"]').forEach(function (b) { b.textContent = n; });
+    document.querySelectorAll('[data-v3-count="slip"]').forEach(function (b) { put(b, n); });
     var pill = bar.querySelector('.sc-slip');
     pill.classList.toggle('has-items', n !== '0' && n !== '');
     var al = text('hub-alert-count'), alm = text('hub-alert-count-m') || al;
-    bar.querySelectorAll('[data-v3-count="alerts"]').forEach(function (b) { b.textContent = al; });
-    tabs.querySelectorAll('[data-v3-count="alerts-m"]').forEach(function (b) { b.textContent = alm; });
+    bar.querySelectorAll('[data-v3-count="alerts"]').forEach(function (b) { put(b, al); });
+    tabs.querySelectorAll('[data-v3-count="alerts-m"]').forEach(function (b) { put(b, alm); });
   }
   function paintNav() {
     var h = document.getElementById('u-hub');
