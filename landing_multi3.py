@@ -1,0 +1,327 @@
+"""The multi-sport landing, third pass (2026-12-17). SCOUT_LANDING_MULTI3 (on in the running server, server.DEFAULT_ON; Render "0",
+a missing examples file or a failed build serves the 2026-12-12 page, landing_multi2.py, byte for byte). The earlier passes' modules,
+templates, pictures and saved examples are untouched: this page has its own (web/v3/landing-multi3.*, web/landing/multi3-*.webp).
+
+Rules (the earlier passes', kept):
+- every sport, app, sportsbook, prop, count and plan on the page comes from the product's own lists through landing_multi /
+  landing_multi2 (sports, props, copy, apps, books, dota_letters, shown) and plans: nothing is typed in twice;
+- the saved examples (web/v3/landing-multi3.json) are member rows, cards and Auto-build slips answered on 2026-12-17, after the NFL
+  projection fix of 2026-12-16. Each is dated and says lines move. Never a current line, an outcome, a size or a price to enter;
+- a row or a price whose app or sportsbook is switched off is not printed;
+- device pictures: the member app re-rendered by itself from its own saved answers; parts were removed, nothing was added. Each file
+  is hash-pinned in tests/test_landing_multi3.py after being read at full size.
+Display only: no board, feed or database read. The request path returns the bytes landing_v3.page() keeps."""
+import json
+import re
+from pathlib import Path
+
+import landing_multi as lm
+import landing_multi2 as m2
+import plans
+
+ROOT = Path(__file__).resolve().parent
+TEMPLATE = ROOT / "web" / "v3" / "landing-multi3.html"
+ASSETS = {"MULTI3_CSS": ROOT / "web" / "v3" / "landing-multi3.css", "MULTI3_JS": ROOT / "web" / "v3" / "landing-multi3.js"}
+DATA = ROOT / "web" / "v3" / "landing-multi3.json"
+FLAG = "SCOUT_LANDING_MULTI3"
+MOVES = m2.MOVES
+CHANCE = "A model estimate is a chance, not a promise."
+_CACHE = {}
+_num, _side, _grade, _gcls, _list = lm._num, lm._side, lm._grade, lm._gcls, lm._list
+_name, _tone, _initials, _app = m2._name, m2._tone, m2._initials, m2._app
+
+# The one-tap builds, as the member's Auto-build page prints them (web/upgrade-hub.js BM_NAME / bmText / BM_ICON and upgrade.css .bm-b;
+# tied to those files by tests/test_landing_multi3.py): id -> (name, the app's own line, colour, icon).
+BUILDS = {
+    "corr": ("Correlated", "Same-game picks that tend to go together.", "#8ea2ff", '<circle cx="8" cy="12" r="4.5"/><circle cx="16" cy="12" r="4.5"/>'),
+    "top": ("Top picks", "Grader’s top-ranked picks for your settings.", "#3ccf91", '<path d="M4 19V11M10 19V5M16 19v-6M4 19h16"/>'),
+    "game": ("One game", "Every pick from one game you choose.", "#ff7a59", '<rect x="4" y="5" width="16" height="14" rx="3"/><path d="M12 5v14"/>'),
+    "around": ("Build around a pick", "Choose one pick. Every slip includes it.", "#f0559a", '<circle cx="12" cy="12" r="2.5"/><path d="M12 3v4M12 17v4M3 12h4M17 12h4"/>'),
+    "soon": ("Starting soon", "Only games starting in the next few hours.", "#2bb3e0", '<circle cx="12" cy="12" r="8"/><path d="M12 7.5V12l3 2"/>'),
+    "watch": ("My watchlist", "Only players you have starred.", "#8f7bff", '<path d="M12 4l2.5 5 5.5.8-4 3.9.9 5.5-4.9-2.6-4.9 2.6.9-5.5-4-3.9 5.5-.8z"/>'),
+    "mixed": ("Mixed sports", "Two or more sports on every slip. PrizePicks.", "#1fc7b6", '<path d="M4 7h4l8 10h4M4 17h4l8-10h4"/>'),
+}
+LINKED = "Linked picks tend to hit together and miss together."          # the app's own words (upgrade-hub.js .bm-tip)
+APP_SETS = "The app sets the payout for same-game picks."                # the app's own words (slip_modes.PAYOUT_NOTE)
+
+
+def flag_on():
+    return lm._flag(FLAG)
+
+
+def data():
+    mt = lm._mt(DATA)
+    hit = _CACHE.get("data")
+    if hit and hit[0] == mt:
+        return hit[1]
+    try:
+        doc = json.loads(DATA.read_text(encoding="utf-8")) if mt is not None else None
+    except Exception:
+        doc = None
+    _CACHE["data"] = (mt, doc)
+    return doc
+
+
+def ready():
+    if not flag_on():
+        return False
+    doc = data()
+    return bool(isinstance(doc, dict) and doc.get("sets") and doc.get("cards") and doc.get("builds") and (doc.get("screens") or {}).get("date"))
+
+
+def mtimes():
+    return ("multi3", lm._mt(TEMPLATE)) + tuple(lm._mt(f) for f in ASSETS.values()) + (lm._mt(DATA),)
+
+
+# ------------------------------------------------------------------------------------------------------------------ pieces
+
+def _cap(date, tail=""):
+    return f"Saved {date}. {MOVES}" + (f" {tail}" if tail else "")
+
+
+def _sd(side):
+    return f'<span class="sd {side}"><i aria-hidden="true">{"▲" if side == "over" else "▼"}</i>{_side(side)}</span>'
+
+
+def _g(g, side):
+    return f'<i class="gr {_gcls(g)}">{_grade(g, side)}</i>'
+
+
+def _av(esc, name):
+    return f'<i class="av" aria-hidden="true">{esc(_initials(name))}</i>'
+
+
+def _cells(r):
+    out = ""
+    for k, lab in (("l5", "L5"), ("l10", "L10"), ("l20", "L20"), ("h2h", "H2H"), ("szn", "SZN")):
+        h = (r.get("hist") or {}).get(k) or {}
+        if h.get("n"):
+            v = h[r["side"]]
+            out += f'<span><em>{lab}</em><b class="{_tone(v, h["n"])}">{v}</b><small>/{h["n"]}</small></span>'
+        else:
+            out += f'<span><em>{lab}</em><small>–</small></span>'
+    return out
+
+
+def board(esc, doc, sp):
+    """(tabs, panels): the saved rows of one game per sport, laid out as the member board is. NBA is the open tab; on a phone each
+    panel opens with three rows and a button shows the rest (script only: without script every row is there)."""
+    sets = doc.get("sets") or {}
+    keys = [s for s in ("nba", "nfl", "cs2") if s in sets and s in sp and sets[s].get("rows")]
+    tabs, panels = "", ""
+    for i, s in enumerate(keys):
+        st, rows = sets[s], ""
+        tabs += (f'<button type="button" role="tab" id="bd-t-{s}" aria-controls="bd-p-{s}" aria-selected="{"false" if i else "true"}"{" tabindex=-1" if i else ""} data-sp="{s}">{esc(m2.LABEL[s])}</button>')
+        for j, r in enumerate(st["rows"]):
+            apps = ""
+            for x in r.get("lines") or []:
+                mv = f'<s>{esc(_num(x["from"]))}</s>' if x.get("from") is not None else ""
+                apps += f'<span title="{esc(x["label"])}"{" class=df" if x["line"] != r["line"] else ""}><i>{esc(m2.SHORT.get(x["app"], x["label"][:2].upper()))}</i>{mv}{esc(_num(x["line"]))}</span>'
+            rows += (f'<li class="rw{" xtra" if j > 2 else ""}"><div class="rw-who">{_av(esc, r["name"])}<p><b>{esc(r["name"])}</b><small>{f"<em>{esc(r["role"])}</em>" if r.get("role") else ""}{esc(r["team"])}</small></p></div>'
+                     f'<p class="rw-mk"><b>{esc(r["stat"])}</b><small>{esc(r["per"])}</small></p>'
+                     f'<p class="rw-ln"><b>{esc(_num(r["line"]))}</b><small>{esc(_app(r))}</small></p><p class="rw-pj"><em>Proj.</em><b>{esc(_num(r["proj"]))}</b></p>'
+                     f'<p class="rw-gr">{_sd(r["side"])}<b>{esc(r["p"])}%</b></p><p class="rw-lt">{_g(r["g"], r["side"])}</p>'
+                     f'<p class="rw-hs" aria-label="Past games on the Grader’s side at this line">{_cells(r)}</p><p class="rw-ap" aria-label="Line by app">{apps}</p></li>')
+        more = len(st["rows"]) - 3
+        panels += (f'<div class="bd-p" role="tabpanel" id="bd-p-{s}" aria-labelledby="bd-t-{s}" data-sp="{s}" tabindex="0"{" hidden" if i else ""}>'
+                   f'<p class="bd-g"><b>{esc(st["match"])}</b><span>Counts: past games on the Grader’s side at this line</span></p>'
+                   '<div class="bd-h" aria-hidden="true"><span>Player</span><span>Prop</span><span>Line</span><span>Proj.</span><span>Grader</span><span></span><span class="h5"><i>L5</i><i>L10</i><i>L20</i><i>H2H</i><i>SZN</i></span><span>By app</span></div>'
+                   f'<ul id="bd-r-{s}">{rows}</ul>'
+                   + (f'<button type="button" class="bd-more" aria-expanded="false" aria-controls="bd-r-{s}" data-more="Show {more} more rows" data-less="Show fewer rows">Show {more} more rows</button>' if more > 0 else "") + "</div>")
+    return tabs, panels
+
+
+def builds(esc, doc, ap):
+    """(buttons, panels) of the Auto-build section: every one-tap build in the app's order, Correlated open. Each panel is a slip
+    Auto-build really drafted on the saved day; My watchlist depends on the visitor's own stars, so it explains itself instead."""
+    on, label = {a for a, _l in ap}, dict(ap)
+    btn, pan, n = "", "", 0
+    for b in doc.get("builds") or []:
+        if b["id"] not in BUILDS or (b.get("app") and b["app"] not in on):
+            continue
+        name, text, hue, icon = BUILDS[b["id"]]
+        first = not n
+        n += 1
+        btn += (f'<button type="button" class="ab-b" data-b="{b["id"]}" style="--h:{hue}" aria-pressed="{"true" if first else "false"}" aria-controls="ab-p-{b["id"]}"><i aria-hidden="true"><svg viewBox="0 0 24 24">{icon}</svg></i>'
+                f'<span><b>{esc(name)}</b><small>{esc(text)}</small></span></button>')
+        head = f'<div class="ab-ph"><i aria-hidden="true"><svg viewBox="0 0 24 24">{icon}</svg></i><p><b>{esc(name)}</b><small>{{}}</small></p></div>'
+        if not b.get("legs"):
+            body = (head.format("Your own list of players")
+                    + '<ol class="ab-st"><li><b>Star a player</b><span>Tap the star on any board row or player card.</span></li><li><b>Tap My watchlist</b><span>Auto-build looks only at the players you starred.</span></li>'
+                      '<li><b>Review the slips</b><span>Open the ones you like. Every pick is rechecked first.</span></li></ol><p class="ab-no">No saved example here: this build is yours.</p>')
+        else:
+            legs = ""
+            for j, x in enumerate(b["legs"]):
+                tag = '<u>Your pick</u>' if b.get("anchor") == j else ""
+                legs += (f'<li class="leg" data-sp="{x["sport"]}" style="--i:{j}">{_av(esc, x["name"])}<p><b>{esc(x["name"])}{tag}</b><small>{_side(x["side"])} {esc(_num(x["line"]))} {esc(x["stat"])}</small>'
+                         f'<small class="leg-m">{esc(m2.LABEL[x["sport"]])}{"" if x["per"] == "Full game" else " · " + esc(x["per"])} · {esc(x["team"])}</small></p><span>{esc(x["p"])}%</span>{_g(x["g"], x["side"])}</li>')
+            pairs = b.get("pairs") or []
+            arcs = "".join(f'<i class="arc" data-k="{k}" style="--a:{p["a"]};--b:{p["b"]}"></i>' for k, p in enumerate(pairs))
+            why = ("" if not pairs else '<div class="ab-why"><h4>Why these go together</h4><ul>' + "".join(
+                f'<li data-k="{k}" data-a="{p["a"]}" data-b="{p["b"]}">{esc(p["text"])}</li>' for k, p in enumerate(pairs)) + f'</ul><p>{LINKED} {APP_SETS}</p></div>')
+            sub = {"corr": b["legs"][0]["match"], "game": f'You chose {b.get("pick", "")}', "around": f'You chose {b.get("pick", "")}',
+                   "soon": f'Games in the next {b.get("pick", "")}', "top": "Highest ranked for these settings",
+                   "mixed": _list([m2.LABEL[s] for s in dict.fromkeys(x["sport"] for x in b["legs"])])}[b["id"]]
+            body = (head.format(esc(sub))
+                    + f'<ol class="ab-fn"><li><b data-n="{int(b["seen"])}">{int(b["seen"]):,}</b><span>lines read on {esc(label[b["app"]])}</span></li><li><b data-n="{int(b["fit"])}">{int(b["fit"]):,}</b><span>graded and eligible</span></li>'
+                      f'<li><b data-n="{len(b["legs"])}">{len(b["legs"])}</b><span>picks on this slip</span></li></ol>'
+                    + f'<div class="ab-lg{" lk" if pairs else ""}">{arcs}<ul>{legs}</ul></div>{why}')
+        pan += f'<div class="ab-p" id="ab-p-{b["id"]}" role="group" aria-label="{esc(name)}: saved example" data-b="{b["id"]}" style="--h:{hue}"{"" if first else " hidden"}>{body}</div>'
+    return btn, pan
+
+
+def _odds(r, bk):
+    """(player's team odds, opponent odds, source line) of the card's odds banner; the source is named only when the landing may."""
+    o = r.get("odds") or {}
+    t, p = o.get("teams") or [], o.get("prices") or []
+    if len(t) != 2 or len(p) != 2 or (o.get("source") and o["source"] not in bk):
+        return "", "", ""
+    f = lambda v: f"+{v}" if v > 0 else f"−{abs(v)}"                                 # noqa: E731
+    mine = 0 if t[0] == r["team"] else 1
+    return f(p[mine]), f(p[1 - mine]), f'{o["source"]} odds' if o.get("source") else "Match odds"
+
+
+def cards(esc, doc, sp, bk):
+    """(tabs, panels) of the player-card section, laid out as the member card is. NBA and NFL: the Results tab with one bar a game.
+    CS2: the Head-to-head tab against each of the five opponents, the same role first."""
+    tabs, panels, names = "", "", [b for _a, b in bk]
+    keys = [s for s in ("nba", "nfl", "cs2") if s in (doc.get("cards") or {}) and s in sp]
+    for i, s in enumerate(keys):
+        r = doc["cards"][s]
+        over, line = r["side"] == "over", float(r["line"])
+        opp = r["opp"] or next(t for t in re.split(r" (?:at|vs) ", r["match"]) if t != r["team"])
+        a, b, src = _odds(r, names)
+        tabs += (f'<button type="button" role="tab" id="cd-t-{s}" aria-controls="cd-p-{s}" aria-selected="{"false" if i else "true"}"{" tabindex=-1" if i else ""} data-sp="{s}">{esc(m2.LABEL[s])}</button>')
+        lo, hi = sorted((line, float(r["proj"])))
+        pad = (hi - lo) * 0.9 or 1
+        pos = lambda v: f"{(v - lo + pad) / (hi - lo + 2 * pad) * 100:.1f}"          # noqa: E731
+        top = (f'<div class="cd-top">{_av(esc, r["name"])}<p><b>{esc(r["name"])}</b><small>{esc(", ".join(x for x in (r.get("role"), r["team"]) if x))}</small></p><span class="cd-sp">{esc(m2.LABEL[s])}</span></div>'
+               f'<div class="cd-od"><p><b>{esc(r["team"])}</b>{f"<em>{a}</em>" if a else ""}</p><small>{esc(src) or "vs"}</small><p>{f"<em>{b}</em>" if b else ""}<b>{esc(opp)}</b></p></div>')
+        est = (f'<div class="cd-est"><div><small>{_side(r["side"])} {esc(_num(line))} {esc(r["stat"])}</small><b><span data-c="{r["p"]}">{r["p"]}</span>%</b><small>model estimate · {esc(_app(r))}</small></div>'
+               f'<div class="cd-tr" role="img" aria-label="Projection {esc(_num(r["proj"]))} against the line {esc(_num(line))}"><i class="ln" style="left:{pos(line)}%"><u>Line {esc(_num(line))}</u></i><i class="pj" style="left:{pos(float(r["proj"]))}%"><u>Projection {esc(_num(r["proj"]))}</u></i></div>{_g(r["g"], r["side"])}</div>')
+        if r.get("games"):
+            g = r["games"]
+            mx = max([v for _d, v in g] + [line]) or 1
+            bars = "".join(f'<li class="{"pu" if v == line else "on" if (v > line) == over else "off"}" style="--v:{max(0.02, v / mx):.3f};--i:{j}"><b>{esc(_num(v))}</b><i></i><small>{esc(d)}</small></li>' for j, (d, v) in enumerate(g))
+            w = ""
+            for k, n in (("l5", 5), ("l10", 10), ("l20", 20)):
+                h = r["hist"][k]
+                w += f'<button type="button" aria-pressed="{"true" if n == 10 else "false"}" data-w="{n}" data-say="{h[r["side"]]} of {h["n"]}">L{n}</button>'
+            say = f'{r["hist"]["l10"][r["side"]]} of {r["hist"]["l10"]["n"]}'
+            body = (f'<div class="cd-rh"><p>{_side(r["side"])} {esc(_num(line))} in <b class="cd-say">{say}</b></p><div class="cd-ws" role="group" aria-label="Games counted">{w}</div></div>'
+                    f'<ol class="cd-bars" data-w="10" style="--ly:{line / mx:.3f}" aria-label="Past games against this line, oldest first">{bars}</ol>'
+                    f'<p class="cd-lg"><i class="on"></i>{_side(r["side"])}<i class="off"></i>{"Under" if over else "Over"}<span>dashed line = {esc(_num(line))}</span></p>')
+        else:
+            d, chips, bl = r["duo"], "", ""
+            for j, v in enumerate(d["rivals"]):
+                chips += f'<button type="button" aria-pressed="{"false" if j else "true"}" aria-controls="cd-v-{j}" data-v="{j}"><b>{esc(v["name"])}</b><small>{esc(v["role"])}</small></button>'
+                same = m2_role(d["role"]) & m2_role(v["role"])
+                rows = ""
+                for lab, x, y in v["stats"]:
+                    m = max(x, y) or 1
+                    pc = "%" if lab == "Opening wins" else ""
+                    rows += f'<li><b>{esc(x)}{pc}</b><span>{esc(lab)}</span><b>{esc(y)}{pc}</b><i style="--x:{x / m:.3f};--y:{y / m:.3f}" aria-hidden="true"><u></u><u></u></i></li>'
+                met = (f'When they met: {v["metk"][0]} and {v["metk"][1]} kills per map over {v["met"]} maps.' if v.get("metk") else "No maps against each other in the last 365 days.")
+                bl += (f'<div class="vs" id="cd-v-{j}"{" hidden" if j else ""}><div class="vs-h"><p><small>{esc(d["team"])}</small><b>{esc(r["name"])}</b><em>{esc(d["role"])}</em></p>'
+                       f'<p class="vs-m"><small>{esc(sorted(same)[0]) + " matchup" if same else "Head-to-head"}</small><b><span>{v["won"]}</span> : <span>{v["met"] - v["won"]}</span></b><small>Map wins, 365 days</small></p>'
+                       f'<p><small>{esc(v["team"])}</small><b>{esc(v["name"])}</b><em>{esc(v["role"])}</em></p></div><ul>{rows}</ul><p class="vs-w">{esc(met)} Bars: last {d["days"]} days, all opponents.</p></div>')
+            body = f'<div class="cd-rh"><p>Choose the opponent</p></div><div class="vs-c" role="group" aria-label="Opponents">{chips}</div>{bl}'
+        panels += (f'<div class="cd" role="tabpanel" id="cd-p-{s}" aria-labelledby="cd-t-{s}" data-sp="{s}" tabindex="0"{" hidden" if i else ""}>{top}{est}<div class="cd-b">{body}</div></div>')
+    return tabs, panels
+
+
+def m2_role(label):
+    """The roles in a CS2 role label ('IGL · Support'), as the member's matchup compares them (web/v3/duos.js roles)."""
+    s = str(label or "").lower()
+    return {n for n, pat in (("IGL", r"\bigl\b"), ("Star", r"\bstar\b"), ("Lurker", "lurk"), ("AWPer", "awp"), ("Entry", "entry|opener"), ("Support", "support"), ("Rifler", "rifl")) if re.search(pat, s)}
+
+
+def gap(esc, doc):
+    """The lines section: one saved prop whose apps list different numbers and whose line moved. {} = no such row left."""
+    r = (doc.get("cards") or {}).get("nfl") or {}
+    ls = r.get("lines") or []
+    vals = sorted({x["line"] for x in ls})
+    two = [x for x in ls if x["app"] in ("prizepicks", "underdog") and x.get("side")]
+    if len(vals) < 2 or len(two) != 2 or two[0]["line"] == two[1]["line"] or two[0]["side"] != two[1]["side"]:
+        return {}
+    cols = ""
+    for c, v in enumerate(vals):
+        items = ""
+        for x in (x for x in ls if x["line"] == v):
+            fr = x.get("from")
+            mv = f' class="mv" style="--d:{vals.index(fr) - c}"' if fr in vals and fr != v else ""
+            items += f'<li{mv}><b>{esc(x["label"])}</b>{f"<small>opened {esc(_num(fr))}</small>" if fr is not None and fr != v else ""}</li>'
+        cols += f'<div><h4>{esc(_num(v))}</h4><ul>{items}</ul></div>'
+    tiles = "".join(f'<li><span>{esc(x["label"])}</span><b>{_side(x["side"])} {esc(_num(x["line"]))}</b><em>{esc(x["p"])}%</em>{_g(x["g"], x["side"])}</li>' for x in sorted(two, key=lambda x: x["line"]))
+    mv = next((x for x in two if x.get("from") is not None), None)
+    return {"GAP_WHO": esc(r["name"]), "GAP_STAT": esc(f'{r["stat"]} · {r["match"]}'), "GAP_COLS": cols, "GAP_NC": str(len(vals)), "GAP_TILES": tiles,
+            "MOVE": esc(f'Line moved {_num(mv["from"])} → {_num(mv["line"])}') if mv else "", "MOVE_WHO": esc(f'{r["name"]} {r["stat"].lower()} on {mv["label"]}, {doc["date"]}') if mv else ""}
+
+
+def _template():
+    mt = mtimes()
+    hit = _CACHE.get("tpl")
+    if hit and hit[0] == mt:
+        return hit[1]
+    text = TEMPLATE.read_text(encoding="utf-8")
+    for k, f in ASSETS.items():
+        body = re.sub(r"(?s)/\*.*?\*/", "", f.read_text(encoding="utf-8"))
+        text = text.replace("{{" + k + "}}", re.sub(r"\n\s*", "\n", body).strip())
+    _CACHE["tpl"] = (mt, text)
+    return text
+
+
+def build(srv, join_url, fetch=True):
+    """The page bytes. Reads the reviews answer only (as the earlier passes do): no board, no feed. One prebuilt bytes object."""
+    import landing_v3 as lv
+    esc = lv.esc
+    raw = data()
+    inp = lv._inputs(srv, fetch, board=False)
+    sp = m2.sports(lv.sports_on())
+    ap, bk = lm.apps(), lm.books()
+    _head, rv, nrv, avg = lv.wall(inp["reviews"], stars=True)
+    base, date = lv.public_base(), raw["screens"]["date"]
+    label = dict(ap + bk)
+    cut = lambda r: {**r, "lines": [dict(x, label=label[x["app"]]) for x in r.get("lines") or [] if x["app"] in label]}   # noqa: E731
+    doc = {"sets": {k: {**st, "rows": [cut(r) for r in st["rows"]]} for k, st in raw["sets"].items()},
+           "cards": {k: cut(r) for k, r in raw["cards"].items()}, "builds": raw["builds"], "date": date}
+    grid = plans.grid_html({"monthly": join_url, "weekly": lv.weekly_url(srv)})
+    sp_tabs, sp_panels = m2.sports_tabs(esc, sp, {**lv.PRO_GLYPH, **m2.GLYPH})
+    graded, est = [s for s in sp if m2.props(s)["graded"]], [s for s in sp if s in m2.NEW]
+    rest = [s for s in sp if s not in graded and s not in est]
+    app_names, book_names = [b for _a, b in ap], [b for _a, b in bk]
+    brands = app_names + book_names
+    cs2_apps = [b for a, b in ap if a in dict(lm.BASE_APPS) or "cs2" in lm._provider_sports(a)]
+    bd_tabs, bd_panels = board(esc, doc, sp)
+    ab_btn, ab_pan = builds(esc, doc, ap)
+    cd_tabs, cd_panels = cards(esc, doc, sp, bk)
+    gp = gap(esc, doc)
+    cover = f"Grades cover {_list([_name(s) for s in graded])}." if graded else ""
+    if rest:
+        cover += f" {_list([m2.LONG[s] for s in rest])} {'show' if len(rest) > 1 else 'shows'} each app’s line with player history."
+    if est:
+        cover += f" {_list([m2.LABEL[s] for s in est])} {'show' if len(est) > 1 else 'shows'} {m2.ESTIMATE}, never a letter grade."
+    lead = [_name(s) for s in sp[:3]]
+    more = len(sp) - len(lead)
+    sport_lead = (", ".join(lead) + f" and {more} more {'sports' if more > 1 else 'sport'}") if more > 0 else _list(lead)
+    fill = {
+        "JOIN_URL": esc(join_url), "PRICE_M": esc(lv.PRICE_M), "PLAN_GRID": grid, "PLAN_WORDS": esc(plans.words()), "BASE": esc(base),
+        "SPORT_N": str(len(sp)), "APP_N": str(len(ap)), "BOOK_N": str(len(bk)), "PROP_N": str(m2.prop_count(sp)),
+        "SPORT_LONG": esc(_list([_name(s) for s in sp])), "SPORT_LEAD": esc(sport_lead), "SPORT_SHORT": esc(", ".join(m2.LABEL[s] for s in sp)),
+        "NEW_LIST": esc(_list([m2.LABEL[s] for s in est])), "NEW_LONG": esc(_list([_name(s) for s in est])), "ESTIMATE": esc(m2.ESTIMATE),
+        "APP_LIST": esc(_list(app_names)), "APP_COMMA": esc(", ".join(app_names)), "BOOK_LIST": esc(_list(book_names)), "BOOK_COMMA": esc(", ".join(book_names)),
+        "BRANDS": esc(_list(brands) if len(brands) < 3 else ", ".join(brands[:-1]) + " or " + brands[-1]),
+        "COVER": esc(cover), "CS2_APPS": esc(_list(cs2_apps)), "BD_TABS": bd_tabs, "BD_PANELS": bd_panels, "AB_BTN": ab_btn, "AB_PAN": ab_pan,
+        "CD_TABS": cd_tabs, "CD_PANELS": cd_panels, "SP_TABS": sp_tabs, "SP_PANELS": sp_panels, **gp,
+        "CAP": esc(_cap(date)), "CAP_C": esc(_cap(date, CHANCE)), "LINKED": LINKED, "APP_SETS": APP_SETS,
+        "RV_CARDS": rv, "RV_N": str(nrv), "RV_AVG": f"{avg:.1f}" if avg is not None else "",
+    }
+    out = _template()
+    for name, on in (("BASE", bool(base)), ("RATING", avg is not None and nrv > 0), ("RVCARDS", bool(rv)), ("PLANS", bool(grid)), ("BOOKS", bool(bk)),
+                     ("BOARD", bool(bd_tabs)), ("BUILDS", bool(ab_btn)), ("CARDS", bool(cd_tabs)), ("GAP", bool(gp)), ("MOVE", bool(gp.get("MOVE"))),
+                     ("SPORTS", bool(sp_tabs)), ("NEW", bool(est))):
+        out = re.sub(rf"<!--if:{name}-->(.*?)<!--/if:{name}-->", (lambda m: m.group(1)) if on else "", out, flags=re.S)
+    out = re.sub(r"\{\{([A-Z_0-9]+)\}\}", lambda m: fill.get(m.group(1), ""), out)
+    if "{{" in out or "<!--if:" in out:
+        raise ValueError("unfilled landing template")
+    return lv._seo(out.encode("utf-8"))

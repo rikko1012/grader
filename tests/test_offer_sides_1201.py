@@ -266,7 +266,11 @@ def test_frozen_files_untouched():
     # ee0b11cc blob byte for byte, the 14 insertions and the helper. Four paired
     # replays: 3,532 identical, 566 declined on both sides, one new rejection
     # at a 24-hour start mismatch. No new prediction, stake or letter.
-    reviewed = {"sports/expansion_forecasts.py": "b1865f73eb3ddcbd47cf9b880f2668e0f25f13d9",
+    # e8be0122 (tennis-sides-1, 2026-12-17): two calls into sports/tennis_sides.py in publish(), tennis only, SCOUT_TENNIS_SIDES
+    # default off. test_tennis_schedule_freeze_1213.py removes exactly those 5 lines and still requires b1865f73's schedule guards
+    # and the whole original ee0b11cc blob; sports/tests/test_tennis_sides_1217.py: flag off = same file, store and return value.
+    # f63d468e: the comment on the first of those lines only (hidden recording is now the default; 0 = off).
+    reviewed = {"sports/expansion_forecasts.py": "f63d468e64ad24f494158ab0b62b07c583c3ebaa",
                 "sports/expansion_elig.py": "a93eb42b79365472e30e9cbd8f8183adba14266e",
                 # hltv-only-1205 (owner order 2026-12-05, BO3.gg removed; tag c1cbd15d33, MODEL_VERSIONS.md)
                 # CS2 checked inputs 1215, a230d06d. SHA-256 checks of all current AND prior contents

@@ -1,0 +1,2167 @@
+{
+ "about": "Saved examples for the landing's third pass (SCOUT_LANDING_MULTI3). Every row, card and slip is a copy of what the member app answered on 2026-12-17 (12:05-13:30 UTC, read-only), after the NFL projection fix of 2026-12-16: board rows from NBA DAL at PHI, NFL SF at LAC and CS2 BBL vs HEROIC, picked to show the range of letters and Leans, not the best plays; rows the board holds are skipped. Cards: the same rows with the past games the Results tab drew, the team odds banner (the CS2 source's name is left off) and, for CS2, the Head-to-head tab's 90-day numbers against each of the five opponents. Slips: the first slip of each Auto-build tap (Mixed sports: the second, since the first repeats Top picks), each pick checked against its board row. Left out: stake sizes, payouts, member data. Labelled as saved examples.",
+ "screens": {
+  "date": "Dec 17, 2026"
+ },
+ "sets": {
+  "nba": {
+   "date": "Dec 17, 2026",
+   "board_at": "2026-12-17T12:05:30Z",
+   "match": "DAL at PHI",
+   "chips": [
+    {
+     "app": "prizepicks",
+     "label": "PrizePicks",
+     "n": 392
+    },
+    {
+     "app": "underdog",
+     "label": "Underdog",
+     "n": 402
+    },
+    {
+     "app": "fanduel",
+     "label": "FanDuel",
+     "n": 243
+    },
+    {
+     "app": "betrivers",
+     "label": "BetRivers",
+     "n": 264
+    },
+    {
+     "app": "unibet_au",
+     "label": "Unibet (AU)",
+     "n": 264
+    }
+   ],
+   "rows": [
+    {
+     "sport": "nba",
+     "match": "DAL at PHI",
+     "lock": "2026-12-18T00:00:00Z",
+     "name": "Joel Embiid",
+     "team": "PHI",
+     "opp": "DAL",
+     "role": "C",
+     "stat": "Assists",
+     "per": "Full game",
+     "app": "underdog",
+     "line": 4.5,
+     "side": "under",
+     "p": 61.4,
+     "g": "A",
+     "proj": 4.2,
+     "hist": {
+      "l5": {
+       "under": 2,
+       "n": 5
+      },
+      "l10": {
+       "under": 5,
+       "n": 10
+      },
+      "l20": {
+       "under": 11,
+       "n": 20
+      },
+      "h2h": {
+       "under": 0,
+       "n": 1
+      },
+      "szn": {
+       "under": 11,
+       "n": 20
+      }
+     },
+     "lines": [
+      {
+       "app": "underdog",
+       "label": "Underdog",
+       "line": 4.5,
+       "side": "under",
+       "p": 61.4,
+       "g": "A"
+      },
+      {
+       "app": "fanduel",
+       "label": "FanDuel",
+       "line": 4.5
+      },
+      {
+       "app": "betrivers",
+       "label": "BetRivers",
+       "line": 3.5
+      },
+      {
+       "app": "unibet_au",
+       "label": "Unibet (AU)",
+       "line": 3.5
+      }
+     ]
+    },
+    {
+     "sport": "nba",
+     "match": "DAL at PHI",
+     "lock": "2026-12-18T00:00:00Z",
+     "name": "LeBron James",
+     "team": "PHI",
+     "opp": "DAL",
+     "role": "PF",
+     "stat": "Assists",
+     "per": "Full game",
+     "app": "underdog",
+     "line": 5.5,
+     "side": "over",
+     "p": 56.8,
+     "g": "B",
+     "proj": 5.8,
+     "hist": {
+      "l5": {
+       "over": 2,
+       "n": 5
+      },
+      "l10": {
+       "over": 6,
+       "n": 10
+      },
+      "l20": {
+       "over": 11,
+       "n": 20
+      },
+      "h2h": {
+       "over": 2,
+       "n": 2
+      },
+      "szn": {
+       "over": 12,
+       "n": 21
+      }
+     },
+     "lines": [
+      {
+       "app": "underdog",
+       "label": "Underdog",
+       "line": 5.5,
+       "side": "over",
+       "p": 56.8,
+       "g": "B"
+      },
+      {
+       "app": "fanduel",
+       "label": "FanDuel",
+       "line": 5.5
+      },
+      {
+       "app": "betrivers",
+       "label": "BetRivers",
+       "line": 5.5
+      },
+      {
+       "app": "unibet_au",
+       "label": "Unibet (AU)",
+       "line": 5.5
+      }
+     ]
+    },
+    {
+     "sport": "nba",
+     "match": "DAL at PHI",
+     "lock": "2026-12-18T00:00:00Z",
+     "name": "Jaylen Brown",
+     "team": "PHI",
+     "opp": "DAL",
+     "role": "SF",
+     "stat": "Points",
+     "per": "Full game",
+     "app": "prizepicks",
+     "line": 15.5,
+     "side": "over",
+     "p": 54.6,
+     "g": "C",
+     "proj": 19.3,
+     "hist": {
+      "l5": {
+       "over": 4,
+       "n": 5
+      },
+      "l10": {
+       "over": 8,
+       "n": 10
+      },
+      "l20": {
+       "over": 18,
+       "n": 20
+      },
+      "h2h": {
+       "over": 2,
+       "n": 2
+      },
+      "szn": {
+       "over": 14,
+       "n": 16
+      }
+     },
+     "lines": [
+      {
+       "app": "prizepicks",
+       "label": "PrizePicks",
+       "line": 15.5,
+       "side": "over",
+       "p": 54.6,
+       "g": "C",
+       "from": 16.5
+      },
+      {
+       "app": "underdog",
+       "label": "Underdog",
+       "line": 15.5,
+       "side": "over",
+       "p": 54.6,
+       "g": "C"
+      },
+      {
+       "app": "fanduel",
+       "label": "FanDuel",
+       "line": 15.5
+      },
+      {
+       "app": "betrivers",
+       "label": "BetRivers",
+       "line": 16.5,
+       "from": 15.5
+      },
+      {
+       "app": "unibet_au",
+       "label": "Unibet (AU)",
+       "line": 16.5,
+       "from": 15.5
+      }
+     ]
+    },
+    {
+     "sport": "nba",
+     "match": "DAL at PHI",
+     "lock": "2026-12-18T00:00:00Z",
+     "name": "Naji Marshall",
+     "team": "DAL",
+     "opp": "PHI",
+     "role": "SF",
+     "stat": "Points",
+     "per": "Full game",
+     "app": "prizepicks",
+     "line": 11.5,
+     "side": "under",
+     "p": 52.2,
+     "g": "Lean",
+     "proj": 9.7,
+     "hist": {
+      "l5": {
+       "under": 4,
+       "n": 5
+      },
+      "l10": {
+       "under": 7,
+       "n": 10
+      },
+      "l20": {
+       "under": 12,
+       "n": 20
+      },
+      "szn": {
+       "under": 12,
+       "n": 22
+      }
+     },
+     "lines": [
+      {
+       "app": "prizepicks",
+       "label": "PrizePicks",
+       "line": 11.5,
+       "side": "under",
+       "p": 52.2,
+       "g": "Lean"
+      },
+      {
+       "app": "underdog",
+       "label": "Underdog",
+       "line": 11.5,
+       "side": "under",
+       "p": 52.2,
+       "g": "Lean"
+      },
+      {
+       "app": "fanduel",
+       "label": "FanDuel",
+       "line": 11.5
+      },
+      {
+       "app": "betrivers",
+       "label": "BetRivers",
+       "line": 11.5
+      },
+      {
+       "app": "unibet_au",
+       "label": "Unibet (AU)",
+       "line": 11.5
+      }
+     ]
+    },
+    {
+     "sport": "nba",
+     "match": "DAL at PHI",
+     "lock": "2026-12-18T00:00:00Z",
+     "name": "Kyrie Irving",
+     "team": "DAL",
+     "opp": "PHI",
+     "role": "PG",
+     "stat": "3-pointers made",
+     "per": "Full game",
+     "app": "prizepicks",
+     "line": 2.5,
+     "side": "under",
+     "p": 56.0,
+     "g": "B",
+     "proj": 2.3,
+     "hist": {
+      "l5": {
+       "under": 5,
+       "n": 5
+      },
+      "l10": {
+       "under": 7,
+       "n": 10
+      },
+      "l20": {
+       "under": 12,
+       "n": 20
+      },
+      "szn": {
+       "under": 12,
+       "n": 20
+      }
+     },
+     "lines": [
+      {
+       "app": "prizepicks",
+       "label": "PrizePicks",
+       "line": 2.5,
+       "side": "under",
+       "p": 56.0,
+       "g": "B"
+      },
+      {
+       "app": "underdog",
+       "label": "Underdog",
+       "line": 2.5,
+       "side": "under",
+       "p": 56.0,
+       "g": "B"
+      }
+     ]
+    },
+    {
+     "sport": "nba",
+     "match": "DAL at PHI",
+     "lock": "2026-12-18T00:00:00Z",
+     "name": "Tyrese Maxey",
+     "team": "PHI",
+     "opp": "DAL",
+     "role": "PG",
+     "stat": "Assists",
+     "per": "Full game",
+     "app": "underdog",
+     "line": 4.5,
+     "side": "over",
+     "p": 54.3,
+     "g": "C",
+     "proj": 4.8,
+     "hist": {
+      "l5": {
+       "over": 1,
+       "n": 5
+      },
+      "l10": {
+       "over": 5,
+       "n": 10
+      },
+      "l20": {
+       "over": 11,
+       "n": 20
+      },
+      "szn": {
+       "over": 13,
+       "n": 26
+      }
+     },
+     "lines": [
+      {
+       "app": "underdog",
+       "label": "Underdog",
+       "line": 4.5,
+       "side": "over",
+       "p": 54.3,
+       "g": "C"
+      },
+      {
+       "app": "fanduel",
+       "label": "FanDuel",
+       "line": 4.5
+      },
+      {
+       "app": "betrivers",
+       "label": "BetRivers",
+       "line": 4.5
+      },
+      {
+       "app": "unibet_au",
+       "label": "Unibet (AU)",
+       "line": 4.5
+      }
+     ]
+    },
+    {
+     "sport": "nba",
+     "match": "DAL at PHI",
+     "lock": "2026-12-18T00:00:00Z",
+     "name": "VJ Edgecombe",
+     "team": "PHI",
+     "opp": "DAL",
+     "role": "SG",
+     "stat": "Assists",
+     "per": "Full game",
+     "app": "underdog",
+     "line": 3.5,
+     "side": "over",
+     "p": 61.5,
+     "g": "A",
+     "proj": 4.8,
+     "hist": {
+      "l5": {
+       "over": 4,
+       "n": 5
+      },
+      "l10": {
+       "over": 9,
+       "n": 10
+      },
+      "l20": {
+       "over": 16,
+       "n": 20
+      },
+      "szn": {
+       "over": 17,
+       "n": 26
+      }
+     },
+     "lines": [
+      {
+       "app": "underdog",
+       "label": "Underdog",
+       "line": 3.5,
+       "side": "over",
+       "p": 61.5,
+       "g": "A"
+      },
+      {
+       "app": "fanduel",
+       "label": "FanDuel",
+       "line": 3.5
+      },
+      {
+       "app": "betrivers",
+       "label": "BetRivers",
+       "line": 3.5
+      },
+      {
+       "app": "unibet_au",
+       "label": "Unibet (AU)",
+       "line": 3.5
+      }
+     ]
+    }
+   ]
+  },
+  "nfl": {
+   "date": "Dec 17, 2026",
+   "board_at": "2026-12-17T12:11:29Z",
+   "match": "SF at LAC",
+   "chips": [
+    {
+     "app": "prizepicks",
+     "label": "PrizePicks",
+     "n": 1843
+    },
+    {
+     "app": "underdog",
+     "label": "Underdog",
+     "n": 3547
+    },
+    {
+     "app": "fanduel",
+     "label": "FanDuel",
+     "n": 469
+    },
+    {
+     "app": "betrivers",
+     "label": "BetRivers",
+     "n": 382
+    },
+    {
+     "app": "unibet_au",
+     "label": "Unibet (AU)",
+     "n": 407
+    }
+   ],
+   "rows": [
+    {
+     "sport": "nfl",
+     "match": "SF at LAC",
+     "lock": "2026-12-18T01:15:00Z",
+     "name": "Ladd McConkey",
+     "team": "LAC",
+     "opp": "SF",
+     "role": "WR",
+     "stat": "Receptions",
+     "per": "Full game",
+     "app": "underdog",
+     "line": 5.5,
+     "side": "under",
+     "p": 60.4,
+     "g": "A",
+     "proj": 4.7,
+     "hist": {
+      "l5": {
+       "under": 3,
+       "n": 5
+      },
+      "l10": {
+       "under": 8,
+       "n": 10
+      },
+      "l20": {
+       "under": 17,
+       "n": 20
+      },
+      "szn": {
+       "under": 8,
+       "n": 10
+      }
+     },
+     "lines": [
+      {
+       "app": "prizepicks",
+       "label": "PrizePicks",
+       "line": 5.0,
+       "side": "under",
+       "p": 50.9,
+       "g": "Lean"
+      },
+      {
+       "app": "underdog",
+       "label": "Underdog",
+       "line": 5.5,
+       "side": "under",
+       "p": 60.4,
+       "g": "A",
+       "from": 4.5
+      },
+      {
+       "app": "fanduel",
+       "label": "FanDuel",
+       "line": 5.5,
+       "from": 4.5
+      },
+      {
+       "app": "betrivers",
+       "label": "BetRivers",
+       "line": 4.5,
+       "from": 5.5
+      },
+      {
+       "app": "unibet_au",
+       "label": "Unibet (AU)",
+       "line": 4.5,
+       "from": 5.5
+      }
+     ]
+    },
+    {
+     "sport": "nfl",
+     "match": "SF at LAC",
+     "lock": "2026-12-18T01:15:00Z",
+     "name": "Kyle Juszczyk",
+     "team": "SF",
+     "opp": "LAC",
+     "role": "FB",
+     "stat": "Receptions",
+     "per": "Full game",
+     "app": "underdog",
+     "line": 0.5,
+     "side": "over",
+     "p": 58.2,
+     "g": "B",
+     "proj": 0.8,
+     "hist": {
+      "l5": {
+       "over": 2,
+       "n": 5
+      },
+      "l10": {
+       "over": 5,
+       "n": 10
+      },
+      "l20": {
+       "over": 12,
+       "n": 20
+      },
+      "szn": {
+       "over": 6,
+       "n": 12
+      }
+     },
+     "lines": [
+      {
+       "app": "underdog",
+       "label": "Underdog",
+       "line": 0.5,
+       "side": "over",
+       "p": 58.2,
+       "g": "B"
+      }
+     ]
+    },
+    {
+     "sport": "nfl",
+     "match": "SF at LAC",
+     "lock": "2026-12-18T01:15:00Z",
+     "name": "Kaelon Black",
+     "team": "SF",
+     "opp": "LAC",
+     "role": "RB",
+     "stat": "Receiving yards",
+     "per": "Full game",
+     "app": "prizepicks",
+     "line": 0.5,
+     "side": "over",
+     "p": 54.7,
+     "g": "C",
+     "proj": 2.8,
+     "hist": {
+      "l5": {
+       "over": 4,
+       "n": 5
+      },
+      "l10": {
+       "over": 5,
+       "n": 10
+      },
+      "l20": {
+       "over": 6,
+       "n": 13
+      },
+      "szn": {
+       "over": 6,
+       "n": 13
+      }
+     },
+     "lines": [
+      {
+       "app": "prizepicks",
+       "label": "PrizePicks",
+       "line": 0.5,
+       "side": "over",
+       "p": 54.7,
+       "g": "C"
+      },
+      {
+       "app": "underdog",
+       "label": "Underdog",
+       "line": 0.5,
+       "side": "over",
+       "p": 54.7,
+       "g": "C"
+      }
+     ]
+    },
+    {
+     "sport": "nfl",
+     "match": "SF at LAC",
+     "lock": "2026-12-18T01:15:00Z",
+     "name": "Quentin Johnston",
+     "team": "LAC",
+     "opp": "SF",
+     "role": "WR",
+     "stat": "Receiving yards",
+     "per": "Full game",
+     "app": "prizepicks",
+     "line": 42.5,
+     "side": "under",
+     "p": 52.0,
+     "g": "Lean",
+     "proj": 41.0,
+     "hist": {
+      "l5": {
+       "under": 4,
+       "n": 5
+      },
+      "l10": {
+       "under": 6,
+       "n": 10
+      },
+      "l20": {
+       "under": 13,
+       "n": 20
+      },
+      "szn": {
+       "under": 8,
+       "n": 12
+      }
+     },
+     "lines": [
+      {
+       "app": "prizepicks",
+       "label": "PrizePicks",
+       "line": 42.5,
+       "side": "under",
+       "p": 52.0,
+       "g": "Lean",
+       "from": 41.5
+      },
+      {
+       "app": "underdog",
+       "label": "Underdog",
+       "line": 46.5,
+       "from": 42.5
+      },
+      {
+       "app": "fanduel",
+       "label": "FanDuel",
+       "line": 46.5,
+       "from": 42.5
+      },
+      {
+       "app": "betrivers",
+       "label": "BetRivers",
+       "line": 38.5
+      },
+      {
+       "app": "unibet_au",
+       "label": "Unibet (AU)",
+       "line": 38.5
+      }
+     ]
+    },
+    {
+     "sport": "nfl",
+     "match": "SF at LAC",
+     "lock": "2026-12-18T01:15:00Z",
+     "name": "Christian McCaffrey",
+     "team": "SF",
+     "opp": "LAC",
+     "role": "RB",
+     "stat": "Rush yards",
+     "per": "Full game",
+     "app": "underdog",
+     "line": 62.5,
+     "side": "under",
+     "p": 50.2,
+     "g": "Lean",
+     "proj": 62.3,
+     "hist": {
+      "l5": {
+       "under": 3,
+       "n": 5
+      },
+      "l10": {
+       "under": 5,
+       "n": 10
+      },
+      "l20": {
+       "under": 10,
+       "n": 20
+      },
+      "szn": {
+       "under": 6,
+       "n": 13
+      }
+     },
+     "lines": [
+      {
+       "app": "prizepicks",
+       "label": "PrizePicks",
+       "line": 63.5
+      },
+      {
+       "app": "underdog",
+       "label": "Underdog",
+       "line": 62.5,
+       "side": "under",
+       "p": 50.2,
+       "g": "Lean"
+      },
+      {
+       "app": "fanduel",
+       "label": "FanDuel",
+       "line": 62.5
+      },
+      {
+       "app": "betrivers",
+       "label": "BetRivers",
+       "line": 63.5
+      },
+      {
+       "app": "unibet_au",
+       "label": "Unibet (AU)",
+       "line": 63.5
+      }
+     ]
+    },
+    {
+     "sport": "nfl",
+     "match": "SF at LAC",
+     "lock": "2026-12-18T01:15:00Z",
+     "name": "Keenan Allen",
+     "team": "SF",
+     "opp": "LAC",
+     "role": "WR",
+     "stat": "Receptions",
+     "per": "Full game",
+     "app": "prizepicks",
+     "line": 3.5,
+     "side": "over",
+     "p": 51.7,
+     "g": "Lean",
+     "proj": 3.8,
+     "hist": {
+      "l5": {
+       "over": 2,
+       "n": 5
+      },
+      "l10": {
+       "over": 6,
+       "n": 10
+      },
+      "l20": {
+       "over": 12,
+       "n": 20
+      },
+      "szn": {
+       "over": 8,
+       "n": 13
+      }
+     },
+     "lines": [
+      {
+       "app": "prizepicks",
+       "label": "PrizePicks",
+       "line": 3.5,
+       "side": "over",
+       "p": 51.7,
+       "g": "Lean",
+       "from": 3.0
+      },
+      {
+       "app": "underdog",
+       "label": "Underdog",
+       "line": 3.5,
+       "side": "over",
+       "p": 51.7,
+       "g": "Lean"
+      },
+      {
+       "app": "fanduel",
+       "label": "FanDuel",
+       "line": 3.5
+      },
+      {
+       "app": "betrivers",
+       "label": "BetRivers",
+       "line": 2.5
+      },
+      {
+       "app": "unibet_au",
+       "label": "Unibet (AU)",
+       "line": 2.5
+      }
+     ]
+    }
+   ]
+  },
+  "cs2": {
+   "date": "Dec 17, 2026",
+   "board_at": "2026-12-17T12:13:33+00:00",
+   "match": "BBL vs HEROIC",
+   "chips": [
+    {
+     "app": "prizepicks",
+     "label": "PrizePicks",
+     "n": 98
+    },
+    {
+     "app": "underdog",
+     "label": "Underdog",
+     "n": 121
+    }
+   ],
+   "rows": [
+    {
+     "sport": "cs2",
+     "match": "BBL vs HEROIC",
+     "lock": "2026-12-17T19:00:00Z",
+     "name": "IceBerg",
+     "team": "BBL",
+     "opp": "HEROIC",
+     "role": "IGL · Entry",
+     "stat": "Headshots",
+     "per": "Maps 1-2",
+     "app": "prizepicks",
+     "line": 13.5,
+     "side": "under",
+     "p": 58.2,
+     "g": "B",
+     "proj": 12.7,
+     "hist": {
+      "l5": {
+       "under": 3,
+       "n": 5
+      },
+      "l10": {
+       "under": 5,
+       "n": 10
+      },
+      "l20": {
+       "under": 14,
+       "n": 20
+      },
+      "h2h": {
+       "under": 1,
+       "n": 3
+      },
+      "szn": {
+       "under": 53,
+       "n": 91
+      }
+     },
+     "lines": [
+      {
+       "app": "prizepicks",
+       "label": "PrizePicks",
+       "line": 13.5,
+       "side": "under",
+       "p": 58.2,
+       "g": "B",
+       "from": 14.5
+      }
+     ]
+    },
+    {
+     "sport": "cs2",
+     "match": "BBL vs HEROIC",
+     "lock": "2026-12-17T19:00:00Z",
+     "name": "nilo",
+     "team": "HEROIC",
+     "opp": "BBL",
+     "role": "Rifler",
+     "stat": "Headshots",
+     "per": "Maps 1-2",
+     "app": "prizepicks",
+     "line": 18.0,
+     "side": "over",
+     "p": 58.1,
+     "g": "B",
+     "proj": 19.4,
+     "hist": {
+      "l5": {
+       "over": 1,
+       "n": 5
+      },
+      "l10": {
+       "over": 4,
+       "n": 10
+      },
+      "l20": {
+       "over": 10,
+       "n": 18
+      },
+      "h2h": {
+       "over": 2,
+       "n": 3
+      },
+      "szn": {
+       "over": 47,
+       "n": 82
+      }
+     },
+     "lines": [
+      {
+       "app": "prizepicks",
+       "label": "PrizePicks",
+       "line": 18.0,
+       "side": "over",
+       "p": 58.1,
+       "g": "B",
+       "from": 17.5
+      },
+      {
+       "app": "underdog",
+       "label": "Underdog",
+       "line": 18.5,
+       "side": "over",
+       "p": 54.3,
+       "g": "Lean",
+       "from": 17.5
+      }
+     ]
+    },
+    {
+     "sport": "cs2",
+     "match": "BBL vs HEROIC",
+     "lock": "2026-12-17T19:00:00Z",
+     "name": "Chr1zN",
+     "team": "HEROIC",
+     "opp": "BBL",
+     "role": "IGL · Support",
+     "stat": "Kills",
+     "per": "Maps 1-2",
+     "app": "prizepicks",
+     "line": 26.5,
+     "side": "over",
+     "p": 57.6,
+     "g": "B",
+     "proj": 28.0,
+     "hist": {
+      "l5": {
+       "over": 1,
+       "n": 5
+      },
+      "l10": {
+       "over": 4,
+       "n": 10
+      },
+      "l20": {
+       "over": 9,
+       "n": 20
+      },
+      "h2h": {
+       "over": 1,
+       "n": 3
+      },
+      "szn": {
+       "over": 45,
+       "n": 89
+      }
+     },
+     "lines": [
+      {
+       "app": "prizepicks",
+       "label": "PrizePicks",
+       "line": 26.5,
+       "side": "over",
+       "p": 57.6,
+       "g": "B"
+      },
+      {
+       "app": "underdog",
+       "label": "Underdog",
+       "line": 27.5,
+       "side": "over",
+       "p": 52.5,
+       "g": "Lean"
+      }
+     ]
+    },
+    {
+     "sport": "cs2",
+     "match": "BBL vs HEROIC",
+     "lock": "2026-12-17T19:00:00Z",
+     "name": "Brollan",
+     "team": "HEROIC",
+     "opp": "BBL",
+     "role": "Entry",
+     "stat": "Kills",
+     "per": "Maps 1-2",
+     "app": "prizepicks",
+     "line": 30.5,
+     "side": "under",
+     "p": 53.1,
+     "g": "Lean",
+     "proj": 29.9,
+     "hist": {
+      "l5": {
+       "under": 4,
+       "n": 5
+      },
+      "l10": {
+       "under": 7,
+       "n": 10
+      },
+      "l20": {
+       "under": 13,
+       "n": 20
+      },
+      "h2h": {
+       "under": 0,
+       "n": 2
+      },
+      "szn": {
+       "under": 54,
+       "n": 78
+      }
+     },
+     "lines": [
+      {
+       "app": "prizepicks",
+       "label": "PrizePicks",
+       "line": 30.5,
+       "side": "under",
+       "p": 53.1,
+       "g": "Lean"
+      },
+      {
+       "app": "underdog",
+       "label": "Underdog",
+       "line": 29.5,
+       "side": "over",
+       "p": 51.8,
+       "g": "Lean",
+       "from": 28.5
+      }
+     ]
+    },
+    {
+     "sport": "cs2",
+     "match": "BBL vs HEROIC",
+     "lock": "2026-12-17T19:00:00Z",
+     "name": "MartinezSa",
+     "team": "HEROIC",
+     "opp": "BBL",
+     "role": "AWPer",
+     "stat": "Headshots",
+     "per": "Maps 1-2",
+     "app": "prizepicks",
+     "line": 10.5,
+     "side": "over",
+     "p": 56.5,
+     "g": "B-",
+     "proj": 11.5,
+     "hist": {
+      "l5": {
+       "over": 2,
+       "n": 5
+      },
+      "l10": {
+       "over": 4,
+       "n": 10
+      },
+      "l20": {
+       "over": 9,
+       "n": 20
+      },
+      "h2h": {
+       "over": 2,
+       "n": 2
+      },
+      "szn": {
+       "over": 57,
+       "n": 96
+      }
+     },
+     "lines": [
+      {
+       "app": "prizepicks",
+       "label": "PrizePicks",
+       "line": 10.5,
+       "side": "over",
+       "p": 56.5,
+       "g": "B-"
+      },
+      {
+       "app": "underdog",
+       "label": "Underdog",
+       "line": 10.5,
+       "side": "over",
+       "p": 56.5,
+       "g": "B-"
+      }
+     ]
+    },
+    {
+     "sport": "cs2",
+     "match": "BBL vs HEROIC",
+     "lock": "2026-12-17T19:00:00Z",
+     "name": "leakz",
+     "team": "BBL",
+     "opp": "HEROIC",
+     "role": "Star rifler",
+     "stat": "Kills",
+     "per": "Maps 1-2",
+     "app": "prizepicks",
+     "line": 29.5,
+     "side": "over",
+     "p": 52.8,
+     "g": "Lean",
+     "proj": 30.1,
+     "hist": {
+      "l5": {
+       "over": 2,
+       "n": 5
+      },
+      "l10": {
+       "over": 6,
+       "n": 10
+      },
+      "l20": {
+       "over": 12,
+       "n": 20
+      },
+      "h2h": {
+       "over": 2,
+       "n": 3
+      },
+      "szn": {
+       "over": 58,
+       "n": 92
+      }
+     },
+     "lines": [
+      {
+       "app": "prizepicks",
+       "label": "PrizePicks",
+       "line": 29.5,
+       "side": "over",
+       "p": 52.8,
+       "g": "Lean"
+      }
+     ]
+    }
+   ]
+  }
+ },
+ "cards": {
+  "nba": {
+   "sport": "nba",
+   "match": "DAL at PHI",
+   "lock": "2026-12-18T00:00:00Z",
+   "name": "LeBron James",
+   "team": "PHI",
+   "opp": "DAL",
+   "role": "PF",
+   "stat": "Assists",
+   "per": "Full game",
+   "app": "underdog",
+   "line": 5.5,
+   "side": "over",
+   "p": 56.8,
+   "g": "B",
+   "proj": 5.8,
+   "hist": {
+    "l5": {
+     "over": 2,
+     "n": 5
+    },
+    "l10": {
+     "over": 6,
+     "n": 10
+    },
+    "l20": {
+     "over": 11,
+     "n": 20
+    },
+    "h2h": {
+     "over": 2,
+     "n": 2
+    },
+    "szn": {
+     "over": 12,
+     "n": 21
+    }
+   },
+   "lines": [
+    {
+     "app": "underdog",
+     "label": "Underdog",
+     "line": 5.5,
+     "side": "over",
+     "p": 56.8,
+     "g": "B"
+    },
+    {
+     "app": "fanduel",
+     "label": "FanDuel",
+     "line": 5.5
+    },
+    {
+     "app": "betrivers",
+     "label": "BetRivers",
+     "line": 5.5
+    },
+    {
+     "app": "unibet_au",
+     "label": "Unibet (AU)",
+     "line": 5.5
+    }
+   ],
+   "games": [
+    [
+     "Oct 22",
+     5.0
+    ],
+    [
+     "Oct 25",
+     5.0
+    ],
+    [
+     "Oct 28",
+     10.0
+    ],
+    [
+     "Oct 30",
+     8.0
+    ],
+    [
+     "Nov 3",
+     9.0
+    ],
+    [
+     "Nov 5",
+     8.0
+    ],
+    [
+     "Nov 7",
+     3.0
+    ],
+    [
+     "Nov 8",
+     5.0
+    ],
+    [
+     "Nov 11",
+     5.0
+    ],
+    [
+     "Nov 15",
+     11.0
+    ],
+    [
+     "Nov 19",
+     6.0
+    ],
+    [
+     "Nov 21",
+     6.0
+    ],
+    [
+     "Nov 24",
+     3.0
+    ],
+    [
+     "Nov 25",
+     12.0
+    ],
+    [
+     "Nov 28",
+     6.0
+    ],
+    [
+     "Dec 2",
+     7.0
+    ],
+    [
+     "Dec 5",
+     4.0
+    ],
+    [
+     "Dec 11",
+     4.0
+    ],
+    [
+     "Dec 13",
+     5.0
+    ],
+    [
+     "Dec 15",
+     6.0
+    ]
+   ],
+   "odds": {
+    "teams": [
+     "DAL",
+     "PHI"
+    ],
+    "prices": [
+     243,
+     -299
+    ],
+    "source": "DraftKings"
+   }
+  },
+  "nfl": {
+   "sport": "nfl",
+   "match": "SF at LAC",
+   "lock": "2026-12-18T01:15:00Z",
+   "name": "Ladd McConkey",
+   "team": "LAC",
+   "opp": "SF",
+   "role": "WR",
+   "stat": "Receptions",
+   "per": "Full game",
+   "app": "underdog",
+   "line": 5.5,
+   "side": "under",
+   "p": 60.4,
+   "g": "A",
+   "proj": 4.7,
+   "hist": {
+    "l5": {
+     "under": 3,
+     "n": 5
+    },
+    "l10": {
+     "under": 8,
+     "n": 10
+    },
+    "l20": {
+     "under": 17,
+     "n": 20
+    },
+    "szn": {
+     "under": 8,
+     "n": 10
+    }
+   },
+   "lines": [
+    {
+     "app": "prizepicks",
+     "label": "PrizePicks",
+     "line": 5.0,
+     "side": "under",
+     "p": 50.9,
+     "g": "Lean"
+    },
+    {
+     "app": "underdog",
+     "label": "Underdog",
+     "line": 5.5,
+     "side": "under",
+     "p": 60.4,
+     "g": "A",
+     "from": 4.5
+    },
+    {
+     "app": "fanduel",
+     "label": "FanDuel",
+     "line": 5.5,
+     "from": 4.5
+    },
+    {
+     "app": "betrivers",
+     "label": "BetRivers",
+     "line": 4.5,
+     "from": 5.5
+    },
+    {
+     "app": "unibet_au",
+     "label": "Unibet (AU)",
+     "line": 4.5,
+     "from": 5.5
+    }
+   ],
+   "games": [
+    [
+     "Oct 24",
+     6.0
+    ],
+    [
+     "Nov 2",
+     4.0
+    ],
+    [
+     "Nov 10",
+     4.0
+    ],
+    [
+     "Nov 16",
+     3.0
+    ],
+    [
+     "Nov 30",
+     4.0
+    ],
+    [
+     "Dec 9",
+     1.0
+    ],
+    [
+     "Dec 14",
+     2.0
+    ],
+    [
+     "Dec 21",
+     4.0
+    ],
+    [
+     "Dec 27",
+     1.0
+    ],
+    [
+     "Jan 12",
+     3.0
+    ],
+    [
+     "Sep 13",
+     5.0
+    ],
+    [
+     "Sep 20",
+     3.0
+    ],
+    [
+     "Sep 27",
+     4.0
+    ],
+    [
+     "Oct 4",
+     0.0
+    ],
+    [
+     "Oct 18",
+     1.0
+    ],
+    [
+     "Nov 1",
+     4.0
+    ],
+    [
+     "Nov 22",
+     5.0
+    ],
+    [
+     "Nov 29",
+     2.0
+    ],
+    [
+     "Dec 6",
+     6.0
+    ],
+    [
+     "Dec 13",
+     6.0
+    ]
+   ],
+   "odds": {
+    "teams": [
+     "SF",
+     "LAC"
+    ],
+    "prices": [
+     -610,
+     451
+    ],
+    "source": "DraftKings"
+   }
+  },
+  "cs2": {
+   "sport": "cs2",
+   "match": "BBL vs HEROIC",
+   "lock": "2026-12-17T19:00:00Z",
+   "name": "salazar",
+   "team": "BBL",
+   "opp": "HEROIC",
+   "role": "AWPer",
+   "stat": "Kills",
+   "per": "Maps 1-2",
+   "app": "prizepicks",
+   "line": 27.5,
+   "side": "under",
+   "p": 59.1,
+   "g": "B",
+   "proj": 25.8,
+   "hist": {
+    "l5": {
+     "under": 2,
+     "n": 5
+    },
+    "l10": {
+     "under": 2,
+     "n": 10
+    },
+    "l20": {
+     "under": 6,
+     "n": 20
+    },
+    "h2h": {
+     "under": 2,
+     "n": 3
+    },
+    "szn": {
+     "under": 43,
+     "n": 92
+    }
+   },
+   "lines": [
+    {
+     "app": "prizepicks",
+     "label": "PrizePicks",
+     "line": 27.5,
+     "side": "under",
+     "p": 59.1,
+     "g": "B"
+    },
+    {
+     "app": "underdog",
+     "label": "Underdog",
+     "line": 26.5,
+     "side": "under",
+     "p": 53.8,
+     "g": "Lean",
+     "from": 28.5
+    }
+   ],
+   "odds": {
+    "teams": [
+     "BBL",
+     "HEROIC"
+    ],
+    "prices": [
+     180,
+     -263
+    ]
+   },
+   "duo": {
+    "role": "AWPer",
+    "team": "BBL",
+    "days": 90,
+    "maps": 71,
+    "rivals": [
+     {
+      "name": "MartinezSa",
+      "role": "AWPer",
+      "team": "HEROIC",
+      "maps": 63,
+      "metk": [
+       11.8,
+       20.8
+      ],
+      "met": 4,
+      "won": 0,
+      "series": 2,
+      "stats": [
+       [
+        "Kills per map",
+        14.0,
+        14.2
+       ],
+       [
+        "Kills per round",
+        0.65,
+        0.69
+       ],
+       [
+        "Rating",
+        1.15,
+        1.13
+       ],
+       [
+        "Opening wins",
+        61.9,
+        65.2
+       ],
+       [
+        "ADR",
+        65.4,
+        68.9
+       ]
+      ]
+     },
+     {
+      "name": "susp",
+      "role": "Rifler",
+      "team": "HEROIC",
+      "maps": 63,
+      "metk": [
+       12.2,
+       13.3
+      ],
+      "met": 6,
+      "won": 2,
+      "series": 3,
+      "stats": [
+       [
+        "Kills per map",
+        14.0,
+        13.4
+       ],
+       [
+        "Kills per round",
+        0.65,
+        0.65
+       ],
+       [
+        "Rating",
+        1.15,
+        1.17
+       ],
+       [
+        "Opening wins",
+        61.9,
+        49.5
+       ],
+       [
+        "ADR",
+        65.4,
+        72.3
+       ]
+      ]
+     },
+     {
+      "name": "Chr1zN",
+      "role": "IGL · Support",
+      "team": "HEROIC",
+      "maps": 63,
+      "metk": [
+       12.2,
+       12.3
+      ],
+      "met": 6,
+      "won": 2,
+      "series": 3,
+      "stats": [
+       [
+        "Kills per map",
+        14.0,
+        13.1
+       ],
+       [
+        "Kills per round",
+        0.65,
+        0.64
+       ],
+       [
+        "Rating",
+        1.15,
+        1.11
+       ],
+       [
+        "Opening wins",
+        61.9,
+        53.2
+       ],
+       [
+        "ADR",
+        65.4,
+        71.4
+       ]
+      ]
+     },
+     {
+      "name": "nilo",
+      "role": "Rifler",
+      "team": "HEROIC",
+      "maps": 63,
+      "metk": [
+       12.2,
+       15.8
+      ],
+      "met": 6,
+      "won": 2,
+      "series": 3,
+      "stats": [
+       [
+        "Kills per map",
+        14.0,
+        15.3
+       ],
+       [
+        "Kills per round",
+        0.65,
+        0.74
+       ],
+       [
+        "Rating",
+        1.15,
+        1.24
+       ],
+       [
+        "Opening wins",
+        61.9,
+        54.2
+       ],
+       [
+        "ADR",
+        65.4,
+        79.8
+       ]
+      ]
+     },
+     {
+      "name": "Brollan",
+      "role": "Entry",
+      "team": "HEROIC",
+      "maps": 63,
+      "metk": [
+       11.8,
+       16
+      ],
+      "met": 4,
+      "won": 0,
+      "series": 2,
+      "stats": [
+       [
+        "Kills per map",
+        14.0,
+        14.7
+       ],
+       [
+        "Kills per round",
+        0.65,
+        0.71
+       ],
+       [
+        "Rating",
+        1.15,
+        1.22
+       ],
+       [
+        "Opening wins",
+        61.9,
+        51.2
+       ],
+       [
+        "ADR",
+        65.4,
+        79.4
+       ]
+      ]
+     }
+    ]
+   }
+  }
+ },
+ "builds": [
+  {
+   "id": "corr",
+   "app": "underdog",
+   "seen": 116,
+   "fit": 16,
+   "legs": [
+    {
+     "sport": "cs2",
+     "match": "LAG vs Marsborne",
+     "name": "Sandman",
+     "team": "LAG",
+     "role": "",
+     "stat": "Kills",
+     "per": "Maps 1-2",
+     "line": 26.5,
+     "side": "under",
+     "p": 58.6,
+     "g": "B"
+    },
+    {
+     "sport": "cs2",
+     "match": "LAG vs Marsborne",
+     "name": "WUMBO",
+     "team": "Marsborne",
+     "role": "Rifler",
+     "stat": "Kills",
+     "per": "Maps 1-2",
+     "line": 29.5,
+     "side": "under",
+     "p": 57.5,
+     "g": "B"
+    },
+    {
+     "sport": "cs2",
+     "match": "LAG vs Marsborne",
+     "name": "Bwills",
+     "team": "LAG",
+     "role": "",
+     "stat": "Kills",
+     "per": "Maps 1-2",
+     "line": 27.5,
+     "side": "under",
+     "p": 57.2,
+     "g": "B"
+    }
+   ],
+   "pairs": [
+    {
+     "a": 0,
+     "b": 1,
+     "text": "Sandman’s kills and WUMBO’s kills tend to fall together: short matches hold down both teams’ kills."
+    },
+    {
+     "a": 0,
+     "b": 2,
+     "text": "Sandman’s kills and Bwills’ kills tend to fall together: teammates play the same rounds, so fewer rounds give both fewer chances."
+    },
+    {
+     "a": 1,
+     "b": 2,
+     "text": "WUMBO’s kills and Bwills’ kills tend to fall together: short matches hold down both teams’ kills."
+    }
+   ]
+  },
+  {
+   "id": "top",
+   "app": "prizepicks",
+   "seen": 1011,
+   "fit": 48,
+   "legs": [
+    {
+     "sport": "nba",
+     "match": "POR at IND",
+     "name": "Jayson Kent",
+     "team": "POR",
+     "role": "PF",
+     "stat": "Rebounds",
+     "per": "Full game",
+     "line": 3.5,
+     "side": "under",
+     "p": 61.5,
+     "g": "A"
+    },
+    {
+     "sport": "nba",
+     "match": "DAL at PHI",
+     "name": "Dean Wade",
+     "team": "PHI",
+     "role": "PF",
+     "stat": "3-pointers made",
+     "per": "Full game",
+     "line": 0.5,
+     "side": "over",
+     "p": 60.8,
+     "g": "A"
+    },
+    {
+     "sport": "cs2",
+     "match": "BBL vs HEROIC",
+     "name": "IceBerg",
+     "team": "BBL",
+     "role": "IGL · Entry",
+     "stat": "Headshots",
+     "per": "Maps 1-2",
+     "line": 13.5,
+     "side": "under",
+     "p": 58.2,
+     "g": "B"
+    }
+   ]
+  },
+  {
+   "id": "game",
+   "app": "underdog",
+   "seen": 119,
+   "fit": 5,
+   "legs": [
+    {
+     "sport": "cs2",
+     "match": "HOTU vs PURE",
+     "name": "frontales",
+     "team": "HOTU",
+     "role": "AWPer",
+     "stat": "Kills",
+     "per": "Maps 1-2",
+     "line": 28.5,
+     "side": "over",
+     "p": 61.1,
+     "g": "B"
+    },
+    {
+     "sport": "cs2",
+     "match": "HOTU vs PURE",
+     "name": "tein",
+     "team": "PURE",
+     "role": "Rifler",
+     "stat": "Kills",
+     "per": "Maps 1-2",
+     "line": 23.5,
+     "side": "over",
+     "p": 61.1,
+     "g": "B"
+    },
+    {
+     "sport": "cs2",
+     "match": "HOTU vs PURE",
+     "name": "Polbandana",
+     "team": "PURE",
+     "role": "Rifler",
+     "stat": "Kills",
+     "per": "Maps 1-2",
+     "line": 26.5,
+     "side": "over",
+     "p": 60.9,
+     "g": "B"
+    }
+   ],
+   "pairs": [
+    {
+     "a": 0,
+     "b": 1,
+     "text": "frontales’ kills and tein’s kills tend to rise together: long matches raise both teams’ kills."
+    },
+    {
+     "a": 0,
+     "b": 2,
+     "text": "frontales’ kills and Polbandana’s kills tend to rise together: long matches raise both teams’ kills."
+    },
+    {
+     "a": 1,
+     "b": 2,
+     "text": "tein’s kills and Polbandana’s kills tend to rise together: teammates play the same rounds, so more rounds give both more chances."
+    }
+   ],
+   "pick": "HOTU vs PURE"
+  },
+  {
+   "id": "around",
+   "app": "underdog",
+   "seen": 1179,
+   "fit": 115,
+   "legs": [
+    {
+     "sport": "nba",
+     "match": "POR at IND",
+     "name": "Ivica Zubac",
+     "team": "IND",
+     "role": "C",
+     "stat": "Assists",
+     "per": "Full game",
+     "line": 2.5,
+     "side": "under",
+     "p": 61.9,
+     "g": "A"
+    },
+    {
+     "sport": "nba",
+     "match": "ATL at DEN",
+     "name": "Dyson Daniels",
+     "team": "ATL",
+     "role": "SF",
+     "stat": "Assists",
+     "per": "Full game",
+     "line": 7.5,
+     "side": "under",
+     "p": 61.7,
+     "g": "A"
+    },
+    {
+     "sport": "nba",
+     "match": "DAL at PHI",
+     "name": "LeBron James",
+     "team": "PHI",
+     "role": "PF",
+     "stat": "Assists",
+     "per": "Full game",
+     "line": 5.5,
+     "side": "over",
+     "p": 56.8,
+     "g": "B"
+    }
+   ],
+   "pick": "LeBron James Over 5.5 Assists",
+   "anchor": 2
+  },
+  {
+   "id": "soon",
+   "app": "prizepicks",
+   "seen": 97,
+   "fit": 15,
+   "legs": [
+    {
+     "sport": "cs2",
+     "match": "BBL vs HEROIC",
+     "name": "NickyB",
+     "team": "BBL",
+     "role": "Rifler",
+     "stat": "Kills",
+     "per": "Maps 1-2",
+     "line": 29.5,
+     "side": "under",
+     "p": 59.6,
+     "g": "B"
+    },
+    {
+     "sport": "cs2",
+     "match": "Inner Circle vs WBT",
+     "name": "cptkurtka023",
+     "team": "Inner Circle",
+     "role": "",
+     "stat": "Kills",
+     "per": "Maps 1-2",
+     "line": 29.5,
+     "side": "under",
+     "p": 58.4,
+     "g": "B"
+    },
+    {
+     "sport": "cs2",
+     "match": "9INE vs Illyrians",
+     "name": "BledarD",
+     "team": "Illyrians",
+     "role": "AWPer",
+     "stat": "Kills",
+     "per": "Maps 1-2",
+     "line": 27.5,
+     "side": "over",
+     "p": 58.2,
+     "g": "B"
+    }
+   ],
+   "pick": "6 hours"
+  },
+  {
+   "id": "watch"
+  },
+  {
+   "id": "mixed",
+   "app": "prizepicks",
+   "seen": 1029,
+   "fit": 48,
+   "legs": [
+    {
+     "sport": "cs2",
+     "match": "Inner Circle vs WBT",
+     "name": "zeRRoFIX",
+     "team": "Inner Circle",
+     "role": "",
+     "stat": "Headshots",
+     "per": "Maps 1-2",
+     "line": 16.5,
+     "side": "under",
+     "p": 57.2,
+     "g": "B"
+    },
+    {
+     "sport": "nba",
+     "match": "DAL at PHI",
+     "name": "Kyrie Irving",
+     "team": "DAL",
+     "role": "PG",
+     "stat": "3-pointers made",
+     "per": "Full game",
+     "line": 2.5,
+     "side": "under",
+     "p": 56.0,
+     "g": "B"
+    },
+    {
+     "sport": "nfl",
+     "match": "DAL at LAR",
+     "name": "Konata Mumpfield",
+     "team": "LAR",
+     "role": "WR",
+     "stat": "Receptions",
+     "per": "Full game",
+     "line": 3.5,
+     "side": "under",
+     "p": 60.8,
+     "g": "A"
+    }
+   ]
+  }
+ ],
+ "first_lock": "2026-12-17T19:00:00Z"
+}
