@@ -35,6 +35,7 @@ WINDOWS = (1, 3, 6)                 # hours: the "Starting soon" choices
 WATCH_MAX = 100                     # the hub keeps at most 100 watched players
 GAME_LEGS = 28                      # legs of one game and side that enter the group search
 GROUP_BEAM, GROUP_BEAM_ONE = 20, 60     # groups kept per size and game (one chosen game: wider)
+PROP_LINES, TEAM_LEGS = 2, 8        # ... of which at most this many lines of one prop and side, and this many sure places per team
 FILL_PER_GAME, FILL_MAX = 3, 80     # unpaired legs from other games that may complete a slip
 COMBO_NODES = 6000                  # per slip
 LINK_RHO = 0.10                     # a listed pair joins two legs only from this rho up (decided 2026-12-17; never lowered for a sport)
@@ -375,14 +376,24 @@ def _trim(legs, table):
     """The best legs of one game that have a listed partner, each kept with its best partner (about GAME_LEGS)."""
     legs = [l for l in legs if _norm(l["stat"]) in table.stats.get((l["sport"], _norm(l["period"])), ())]
     legs.sort(key=sq.order_key)
-    g = _Links(legs[:5 * GAME_LEGS], table)
+    per, some = {}, []
+    for l in legs:                                          # many lines of one prop never push the rest of the game out
+        k = (l["pkey"], l["stat"], l["period"], l["side"])
+        per[k] = per.get(k, 0) + 1
+        if per[k] <= PROP_LINES:
+            some.append(l)
+    g = _Links(some[:5 * GAME_LEGS], table)
     keep = set()
+    for t in {_team(l) for l in g.legs}:                    # each team keeps its best linked legs: a slip needs both teams
+        for i in [i for i in range(len(g.legs)) if g.link[i] and _team(g.legs[i]) == t][:TEAM_LEGS]:
+            keep.add(i)
+            keep.add((g.link[i] & -g.link[i]).bit_length() - 1)
     for i in range(len(g.legs)):
+        if len(keep) >= GAME_LEGS:
+            break
         if g.link[i]:
             keep.add(i)
             keep.add((g.link[i] & -g.link[i]).bit_length() - 1)       # legs are best first: the lowest bit is the best partner
-        if len(keep) >= GAME_LEGS:
-            break
     return [g.legs[i] for i in sorted(keep)]
 
 
@@ -538,10 +549,13 @@ def build_pairs(legs, opts, table):
         for rows in groups.values():
             rows.sort(key=lambda t: (-t[0], sorted(l["key"] for l in t[1])))
         if mode == "corr":
-            fill, per = [], {}
+            fill, per, n = [], {}, {}
+            one = platform == "underdog" or opts.get("mix") == "single"       # a slip is one sport: each sport gets its own reserve
             for s, l in sorted(((score(l), l) for l in cands if not used.blocked(l)), key=lambda t: (-t[0], t[1]["key"])):
-                if per.get(_game(l), 0) < FILL_PER_GAME and len(fill) < FILL_MAX:
+                k = l["sport"] if one else None
+                if per.get(_game(l), 0) < FILL_PER_GAME and n.get(k, 0) < FILL_MAX:
                     per[_game(l)] = per.get(_game(l), 0) + 1
+                    n[k] = n.get(k, 0) + 1
                     fill.append((s, [l]))
             groups[1] = fill
         got = _combine(groups, size, opts, table, used.taken, cap, st)
@@ -588,6 +602,26 @@ def _pair_slip(legs, table, mode, platform, et, ranked_n, reused):
             "same_match": True, "why": why, "mode": mode, "pairs": pairs, "payout_note": PAYOUT_NOTE}
 
 
+def _cap(x):
+    return x[:1].upper() + x[1:]
+
+
+def _smaller(opts):
+    """Whether one pick fewer is an entry the app takes (2 picks at least, 3 on Flex)."""
+    return int(opts["size"]) > (3 if opts.get("entry_type") == "flex" else sq.MIN_PICKS)
+
+
+def _narrowed(opts):
+    """Whether the member's own filters left something out, so widening them can help (the side has its own advice)."""
+    lines = opts["platform"] == "prizepicks" and (opts.get("lines") or "all") != "all"          # goblins and demons are PrizePicks lines
+    return lines or bool(opts.get("stats")) or bool(opts.get("filtered"))
+
+
+def _more(fix):
+    """Only advice that can be followed reaches here; with none left, the board itself has to change."""
+    return f"To get more, {_or(fix[:3])}." if fix else "Try again closer to game time."
+
+
 def _pair_shortage(cands, links, slips, opts, table, used):
     platform, size, mode, got = opts["platform"], int(opts["size"]), opts["mode"], len(slips)
     label, sports = rules.LABEL.get(platform, platform), tuple(opts.get("sports") or ())
@@ -597,22 +631,28 @@ def _pair_shortage(cands, links, slips, opts, table, used):
         return (f"Grader has no correlated picks for {_names(sports)} on {label}."
                 + (f" Choose {rules.LABEL.get(other, other)} under Platform, where it does." if other else f" Tick {_names(can)} to build correlated slips." if can else ""))
     if not cands:
-        return f"No eligible legs on {label} with these settings right now. Widen your filters, tick more sports or try again later."
+        fix = (["pick another game"] if mode == "game" else ["tick more sports"] if any(s not in sports for s in can) else []) \
+            + (["set Pick side to Either side"] if opts.get("side", "any") != "any" else []) + (["widen your filters"] if _narrowed(opts) else [])
+        return f"No eligible legs on {label} with these settings right now. {_more(fix)}"
     if not links:
         return (f"No two eligible legs of {'one game' if mode == 'corr' else 'the chosen game'} on {label} match a pair Grader lists right now. "
-                "Allow more markets, choose either side, or use Top picks.")
-    fix = (["allow repeats across slips"] if used.no_repeat else []) + (["choose fewer picks per slip"] if size > 2 else [])
+                + _cap(_or((["allow more markets"] if opts.get("stats") else []) + (["choose either side"] if opts.get("side", "any") != "any" else [])
+                           + (["tick more sports"] if mode == "corr" and any(s not in sports for s in can) else []) + ["use Top picks"])) + ".")
+    fix = (["allow repeats across slips"] if used.no_repeat else []) + (["choose fewer picks per slip"] if _smaller(opts) else [])
+    if size == 2 and not any(_team(g.legs[i]) != _team(g.legs[j]) for g in links.values() for i, j in g.rho):
+        fix.insert(0, "choose 3 or more picks per slip")       # only teammates are linked: a 2-pick slip of them is one team, refused
     if opts.get("side", "any") != "any":
         fix.append("set Pick side to Either side")
     if mode == "game":
         fix.append("pick another game")
     elif any(s not in sports for s in can):
         fix.append("tick more sports")
-    fix.append("widen your filters")
+    if _narrowed(opts):
+        fix.append("widen your filters")
     what = "in this game" if mode == "game" else f"on {label}"
     rep = " without repeating a player" if used.by_player else " without repeating a prop" if used.no_repeat else ""
     return (f"Grader found {got or 'no'} {size}-pick {'slip' if got == 1 else 'slips'} {what} whose same-game picks are joined by a listed pair{rep}. "
-            f"To get more, {_or(fix[:3])}.")
+            f"{_more(fix)}")
 
 
 def games(legs, opts, table):
@@ -624,7 +664,7 @@ def games(legs, opts, table):
     for l in cands:
         first.setdefault(_game(l), l)
     for k, g in _linked(cands, table).items():
-        grown = _grow(g, lambda l: sq._score(l, lambda _l: 0), sq.MAX_PICKS, 12, cap, {"nodes": 0, "cut": False})
+        grown = _grow(g, lambda l: sq._score(l, lambda _l: 0), sq.MAX_PICKS, GROUP_BEAM_ONE, cap, {"nodes": 0, "cut": False})
         top = max([n for n, rows in grown.items() if any(len({_team(l) for l in r[1]}) > 1 for r in rows)], default=0)
         if top >= 2:
             l = first[k]
@@ -674,8 +714,8 @@ def build_around(legs, opts, anchor):
     if len(slips) < count:
         label, name = rules.LABEL.get(platform, platform), sq.SPORT_LABEL.get(anchor["sport"], anchor["sport"])
         others = {_game(l) for l in cands if same or _game(l) != _game(anchor)}
-        fix = (["allow repeats across slips"] if used.no_repeat else []) + (["choose fewer picks per slip"] if size > 2 else []) \
-            + (["set Sport mix to Any mix"] if mix != "any" else []) + ["widen your filters"]
+        fix = (["allow repeats across slips"] if used.no_repeat else []) + (["choose fewer picks per slip"] if _smaller(opts) and others else []) \
+            + (["set Sport mix to Any mix"] if mix != "any" else []) + (["widen your filters"] if _narrowed(opts) else [])
         if not same and len(others) < size - 1:
             k = len(others)
             head = (f"A {size}-pick slip around {anchor['player']} needs legs from {size - 1} other {name + ' ' if one else ''}{'game' if size == 2 else 'games'} on {label}; "
@@ -683,7 +723,7 @@ def build_around(legs, opts, anchor):
         else:
             k = len(slips)
             head = f"Grader found {k or 'no'} {size}-pick {'slip' if k == 1 else 'slips'} with {leg_words(anchor)} on {label} for these settings."
-        short = f"{head} To get more, {_or(fix[:3])}."
+        short = f"{head} {_more(fix)}"
     return {"slips": slips, "shortage": short, "search": {"nodes": nodes, "exact": exact, "node_limit": sq.NODE_LIMIT, "pool_cap": sq.POOL_CAP}}
 
 
@@ -698,17 +738,21 @@ def build(legs, opts, table=None, anchor=None):
     for s in out["slips"]:
         s["mode"] = mode
     if out["shortage"]:
-        n, label = sum(1 for l in legs if l["book"] == opts["platform"]), rules.LABEL.get(opts["platform"], opts["platform"])
+        mine = [l for l in legs if l["book"] == opts["platform"]]
+        n, label = len(mine), rules.LABEL.get(opts["platform"], opts["platform"])
         legs_ = f"{n or 'No'} eligible {'leg' if n == 1 else 'legs'} on {label}"
-        rest = out["shortage"] + " " if n else ""                   # with no leg at all the first sentence says it all
+        rest = out["shortage"] + " " if n >= int(opts["size"]) else ""          # with too few legs the first sentence says it all
+        fewer = ["choose fewer picks per slip"] if len({_game(l) for l in mine}) >= 2 and _smaller(opts) else []     # one leg, or one game, fills no slip
+        sports = ["tick more sports"] if set(sq.SPORTS) - set(opts.get("sports") or ()) else []
         if mode == "soon":
             h = opts["window"]
             longer = next((w for w in WINDOWS if w > h), None)
             out["shortage"] = (f"{legs_} {'starts' if n == 1 else 'start'} within {h} {'hour' if h == 1 else 'hours'}. {rest}"
-                               f"To get more, {f'choose {longer} hours, ' if longer else ''}choose fewer picks per slip or tick more sports.")
+                               + _more(([f"choose {longer} hours"] if longer else []) + fewer + sports))
         elif mode == "watch":
-            out["shortage"] = (f"{legs_} {'comes' if n == 1 else 'come'} from players you watch. {rest}"
-                               "To get more, star more players on the board, choose fewer picks per slip or try the other app.")
+            # the plain sentence counts the whole app ("right now"); here the few legs are the watchlist's
+            out["shortage"] = (f"{legs_} {'comes' if n == 1 else 'come'} from players you watch. "
+                               + _more(["star more players on the board"] + fewer + ["try the other app"]))
         elif mode == "mixed":
-            out["shortage"] += " To get more, tick more sports or choose fewer picks per slip."
+            out["shortage"] += " " + _more(sports + fewer)
     return out

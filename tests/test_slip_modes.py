@@ -333,7 +333,7 @@ def test_around_shortage_says_what_is_missing():
     legs = ranked(spread(2))
     b = sm.build(legs, opts("around", size=4), None, legs[0])
     assert not b["slips"] and b["shortage"] == ("A 4-pick slip around P nfl0 needs legs from 3 other NFL games on Underdog; 1 has an eligible leg right now. "
-                                                 "To get more, choose fewer picks per slip or widen your filters.")
+                                                 "To get more, choose fewer picks per slip.")          # nothing is filtered out: no filter to widen
 
 
 def test_soon_and_watch_keep_only_their_legs():
@@ -341,8 +341,26 @@ def test_soon_and_watch_keep_only_their_legs():
     assert [l["pkey"] for l in (a, b, c) if sm.keeps(l, {"mode": "soon", "window": 3}, NOW)] == ["a", "b"]
     assert [l["pkey"] for l in (a, b, c) if sm.keeps(l, {"mode": "watch", "watch": frozenset(["nfl|c", "nba|a"])}, NOW)] == ["c"]
     s = build([], "soon", window=1)["shortage"]
-    assert s == "No eligible legs on Underdog start within 1 hour. To get more, choose 3 hours, choose fewer picks per slip or tick more sports."
+    assert s == "No eligible legs on Underdog start within 1 hour. To get more, choose 3 hours or tick more sports."
     assert "star more players" in build([a], "watch", watch=frozenset(["nfl|a"]))["shortage"]
+
+
+def test_a_short_batch_never_advises_what_cannot_be_done():
+    """Live 2026-12-17: 2-pick batches said "choose fewer picks per slip" (2 is the least), all-sport batches "tick more sports"."""
+    one, every = leg("a", start_h=0.5), tuple(sq.SPORTS)
+    for mode, kw in (("soon", {"window": 1}), ("watch", {"watch": frozenset(["nfl|a"])}), ("around", {})):
+        pool = ranked([one])
+        for size, et in ((2, "standard"), (3, "flex")):
+            o = opts(mode, size=size, entry_type=et, sports=every, **kw)
+            s = sm.build(pool, o, None, pool[0] if mode == "around" else None)["shortage"]
+            assert s and "fewer picks" not in s and "tick more" not in s and "widen" not in s, s
+        # one leg fills no slip of any size; with a second game a smaller slip can be built
+        kw = dict(kw, **({"watch": frozenset(["nfl|a", "nfl|b"])} if mode == "watch" else {}))
+        two = ranked([one, leg("b", event="e2", team="CCC", start_h=0.5)])
+        for p, n in ((pool, False), (two, True)):
+            s = sm.build(p, opts(mode, size=4, sports=every, **kw), None, p[0] if mode == "around" else None)["shortage"]
+            assert ("fewer picks" in s) is n, s
+    assert "Only 0" not in sq.build([], {**opts("soon", window=1), "mode": None})["shortage"]
 
 
 def test_mixed_slips_hold_two_sports():

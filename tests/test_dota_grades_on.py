@@ -309,6 +309,10 @@ def test_settle_keys_and_marks_are_stable():
 def test_pool_takes_a_graded_dota_leg_and_never_a_lean_or_unsettleable_one(show, monkeypatch):
     recs, _ = lettered(monkeypatch, show)
     now = datetime.now(timezone.utc)
+    # owner 2026-11-06: a line that offers one side only is never put on a slip by Auto-build
+    assert sq.pool([recs['11'], recs['12']], now=now, research_ok=True) == ([], {'side': 1, 'degenerate': 1})
+    for r in (recs['11'], recs['12']):
+        r['offer']['under'] = dict(r['offer'].get('under') or {}, offered=True)
     legs, why = sq.pool([recs['11'], recs['12']], now=now, research_ok=True)
     # '11' (A+ at the shown chance) is a leg; '12' states 99.9% (degenerate, as every sport)
     assert [l['row_id'] for l in legs] == [recs['11']['offer']['offer_id']] and why == {'degenerate': 1}
@@ -363,6 +367,12 @@ def test_autobuild_recheck_track_and_settle_a_dota_slip(show, env, monkeypatch):
     monkeypatch.setenv('SCOUT_DOTA_ENABLED', '1')
     records, snap = _http_snap(monkeypatch, show)
     workspace_api.reset()
+    # these fixture lines offer Over only, which Auto-build leaves out (owner 2026-11-06, the pool test above): read here as two-sided
+    real = sq.exclusion
+    def both(rec, *a, **k):
+        o = rec['offer']
+        return real(dict(rec, offer=dict(o, over=dict(o.get('over') or {}, offered=True), under=dict(o.get('under') or {}, offered=True))), *a, **k)
+    monkeypatch.setattr(sq, 'exclusion', both)
     st, doc = call(env, 'GET', API + 'generate?platform=underdog&type=standard&slips=1&picks=2&sports=dota', user='u1')
     assert st == 200 and doc['slips'], doc
     legs_out = doc['slips'][0]['legs']

@@ -562,3 +562,6 @@ html[data-ui-v3] #u-hub .h-batch-slots i.on{background:var(--sc-accent);height:1
   html[data-ui-v3] #u-hub #hub-studio-section .sb-band .h-studio-intro>button{grid-column:1/-1;grid-row:auto}
   html[data-ui-v3] #u-hub #hub-studio-section .sb-band .h-studio-intro>button+button{margin-top:8px}
 }
+/* autobuild-bugs-1217: the desktop status beside the form already says why a build stopped; the phone bar has room for one line of it */
+@media (min-width:1024px){html[data-ui-v3] #u-hub #hub-studio-section .h-gen-said{display:none}}
+html[data-ui-v3] #u-hub #hub-generation-sports label:has(input:checked) .h-gen-n:not([data-zero="true"]){color:inherit}

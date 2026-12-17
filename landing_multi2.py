@@ -164,13 +164,14 @@ def new_sports():
 
 
 def dota_letters():
-    """True while the owner's Dota letters switch is set: the forecasts are shown and SCOUT_DOTA_GRADES_OWNER_ON names a model
-    version (gradecore.dota_policy.owner_override; env only, no I/O). The promotion path (SCOUT_DOTA_GRADES_PROMOTED) also needs
+    """True while the owner's Dota letters switch is set AND the board's forecasts really carry letters. The switch names one exact
+    model version, so a new model ends the letters while the switch stays set (live 2026-12-13 to 12-17: 38 Dota lines, no letter,
+    and this page still said "graded"). Memory only, no I/O. The promotion path (SCOUT_DOTA_GRADES_PROMOTED) also needs
     a passing release look the landing cannot see without a read, so it alone never makes the page say "graded": the page may
     under-claim, never over-claim. Otherwise Dota 2 is lines and history only."""
     try:
         import dota_estimates
-        return bool(dota_estimates.show_enabled() and (os.environ.get(DOTA_OWNER_ENV) or "").strip())
+        return bool((os.environ.get(DOTA_OWNER_ENV) or "").strip() and dota_estimates.letters_published())
     except Exception:
         return False
 
