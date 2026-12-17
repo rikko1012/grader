@@ -32,6 +32,7 @@ def site(env, monkeypatch):  # noqa: F811
     monkeypatch.setenv("SCOUT_UPGRADE", "1")
     monkeypatch.setenv("SPORTS_UI", "1")
     monkeypatch.setenv("SCOUT_UI_V3", "1")
+    monkeypatch.setenv("SCOUT_MARKET_EDGE", "1")
     monkeypatch.setattr(whop_auth, "cookie_valid", lambda v: bool(v and v.startswith("good-")))
     monkeypatch.delenv("SCOUT_FAST_PAGES", raising=False)
     return env
@@ -94,7 +95,8 @@ def test_700_members_share_one_brotli_copy(site, monkeypatch):
     monkeypatch.setattr(server, "brotli", Counted)
     httpd = type("Srv", (ThreadingHTTPServer,), {"request_queue_size": 2048, "daemon_threads": True})(("127.0.0.1", 0), server.Handler)
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
-    paths = ("/", "/upgrade/hub.js", "/upgrade/upgrade.js", API + "me", API + "board?sport=nba", API + "board?sport=nfl", API + "board")
+    paths = ("/", "/upgrade/hub.js", "/upgrade/upgrade.js", "/upgrade/hub.css", "/v3/member.js", "/v3/member.css", API + "me",
+             API + "market-edge?sport=nba", API + "board?sport=nba", API + "board?sport=nfl", API + "board")
 
     def member(i):
         out, c = [], http.client.HTTPConnection("127.0.0.1", httpd.server_address[1], timeout=120)
