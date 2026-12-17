@@ -275,7 +275,7 @@ def _event(c, sport, comp, eid, now, by_key):
     return added
 
 
-def settle(sport, now=None, budget_s=3):
+def settle(sport, now=None, budget_s=3, *, queue_limit=None):
     """Run the existing bounded rotation, committing progress one event at a time."""
     # Empty stores have no saved reviews and bootstrap through their owner.
     if not (fc.boards.root(sport) / "forecasts.db").exists():
@@ -291,6 +291,12 @@ def settle(sport, now=None, budget_s=3):
         before = time.monotonic()
         rows = _queue(c, now)
         queue_s = round(time.monotonic() - before, 4)
+        # A slow queue must not consume the whole visit window. Borrow only
+        # measured time beyond half the normal allowance, within this cycle.
+        extra = 0.
+        if rows and queue_limit is not None and budget_s > 0:
+            extra = max(0., min(queue_limit-deadline, budget_s, queue_s-.5*budget_s))
+            deadline += extra
         for event in rows:
             if time.monotonic() >= deadline:
                 break
@@ -311,4 +317,7 @@ def settle(sport, now=None, budget_s=3):
             with c:
                 _mark(c, comp, eid, now, True)
             unread += 1
-    return {"added": added, "queued": len(rows), "queue_s": queue_s, "visited": visited, "unread": unread}
+    report = {"added": added, "queued": len(rows), "queue_s": queue_s, "visited": visited, "unread": unread}
+    if extra:
+        report["queue_extension_s"] = round(extra, 4)
+    return report
