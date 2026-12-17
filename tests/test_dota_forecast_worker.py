@@ -724,3 +724,48 @@ def test_watchdog_backoff_belongs_to_the_version_that_failed(monkeypatch):
     assert run()['fit_backoff']['failures'] == 4 and len(reads) == 1
     w._write_json(w.cache_dir() / 'fit_state.json', marker)
     assert run()['fit']['examples'] and len(reads) == 2
+
+
+# ------------------------------------------------------------------------------------------------ delayed matches (2026-12-17)
+
+def _marks():
+    con = w.forecasts_db()
+    n = con.execute('SELECT count(*) FROM withdrawals').fetchone()[0]
+    con.close()
+    return n
+
+
+def _pass_at(now, start, listed=True):
+    """One pass at `now` with the app's start at `start`; listed False: DLTV's upcoming list no longer has the series."""
+    capture([state(start=start)])
+    return w.run_pass(read_maps_fn=maps, read_fixtures_fn=lambda: [fixture()] if listed else [], now_fn=lambda: now.timestamp())
+
+
+def test_a_delayed_match_keeps_its_forecast():
+    """Live 2026-12-17: Underdog moved 16:00 -> 16:30, DLTV still said 16:00, and every Dota grade left the board."""
+    now = datetime.now(timezone.utc) + timedelta(minutes=2)      # the reads of the pass come before it
+    st = _pass_at(now, START)
+    assert st['written'] == 1, st
+    later = START + timedelta(minutes=30)
+    st = _pass_at(now + timedelta(minutes=1), later)                      # DLTV lists the old start: forecast again at the new one
+    assert st['written'] == 1 and not st.get('withdrawn'), st
+    doc = forecasts()[-1]
+    assert doc['start_utc'] == later.isoformat() and doc['dltv']['series_start'] == START.isoformat()
+    for _ in range(2):                                                    # the old start has passed: DLTV drops the series
+        st = _pass_at(now + timedelta(minutes=2), later, listed=False)
+        assert st['written'] == 0 and st['kept_delayed'] == 1 and _marks() == 0, st
+
+
+@pytest.mark.parametrize('move', [timedelta(0), timedelta(minutes=-30), timedelta(hours=4)])
+def test_an_unmoved_earlier_or_far_later_start_still_withdraws(move):
+    now = datetime.now(timezone.utc) + timedelta(minutes=2)      # the reads of the pass come before it
+    st = _pass_at(now, START)
+    assert st['written'] == 1, st
+    st = _pass_at(now + timedelta(minutes=1), START + move, listed=False)
+    assert st['withdrawn'] == 1 and not st.get('kept_delayed') and _marks() == 1, st
+
+
+def test_a_delay_never_proves_a_new_series():
+    late = START + timedelta(minutes=30)
+    st = _pass_at(datetime.now(timezone.utc) + timedelta(minutes=2), late)
+    assert st['written'] == 0 and st['identity'] == {'unmatched:no_dltv_series': 1}, st
