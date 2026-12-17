@@ -11,7 +11,7 @@ def without_tennis_sides(raw):
     assert marks == [842, 895]
     calls = [lines[marks[0]:marks[0]+3], lines[marks[1]:marks[1]+2]]
     assert hashlib.sha256(b"".join(calls[0] + calls[1])).hexdigest() == (
-        "e8909b00dbc234ebe3c0c471146282ee8e3d53d6cdff8516e9b5357d118a4a90")
+        "cd5da1abfe967de46cad35f5e3a59f34da63a67050ec0aa5018cf65787535764")
     del lines[marks[1]:marks[1]+2], lines[marks[0]:marks[0]+3]
     return b"".join(lines)
 

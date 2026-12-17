@@ -22,7 +22,7 @@ COLS = ('event', 'player', 'platform', 'stat', 'scope', 'line', 'p_over', 'p_und
 @pytest.fixture
 def root(tmp_path, monkeypatch):
     monkeypatch.setenv('SCOUT_EXPANSION_DATA_DIR', str(tmp_path))
-    monkeypatch.delenv('SCOUT_TENNIS_SIDES', raising=False)
+    monkeypatch.setenv('SCOUT_TENNIS_SIDES', '0')
     return tmp_path
 
 
@@ -137,7 +137,7 @@ def without_hook(root, monkeypatch, now=NOW):
         return fc.publish('tennis', now=now), (root / 'tennis/forecasts.json').read_bytes(), stored(root)
 
 
-@pytest.mark.parametrize('flag', ['', '0', 'off', 'C9'])
+@pytest.mark.parametrize('flag', ['0', 'off', 'C9'])
 def test_flag_off_is_byte_identical(root, monkeypatch, flag):
     slate(monkeypatch)
     want = without_hook(root, monkeypatch)
@@ -326,3 +326,11 @@ def test_soccer_never_enters(root, monkeypatch):
     monkeypatch.setattr(ts, 'current_mode', lambda *a: 1 / 0)
     monkeypatch.setenv('SCOUT_TENNIS_SIDES', 'c6')
     assert fc.publish('soccer', now=NOW)['published'] == 1
+
+
+def test_hidden_recording_is_the_default_and_zero_turns_it_off(monkeypatch):
+    for value, want in ((None, 'shadow'), ('', 'shadow'), ('0', ''), ('off', ''), ('c6', 'c6'), ('shadow', 'shadow')):
+        monkeypatch.delenv('SCOUT_TENNIS_SIDES', raising=False)
+        if value is not None:
+            monkeypatch.setenv('SCOUT_TENNIS_SIDES', value)
+        assert ts.mode() == want

@@ -5,8 +5,8 @@ of Nov 18 - Dec 16. Win rate on 3,530 walk-forward props: live 57.5%, C3 62.2%, 
 this is not a confirmation: that can only come from matches that start after the protocol's time.
 
 SCOUT_TENNIS_SIDES
-  unset / 0  nothing is computed, stored or shown.
-  shadow     each NEW forecast is stored with its C3 and C6 chance, the live chance, both payouts and the version (RECORD). No member
+  0          nothing is computed, stored or shown.
+  shadow     (the default since 2026-12-17) each NEW forecast is stored with its C3 and C6 chance, the live chance, both payouts and the version (RECORD). No member
              field, stored side, settlement value or px-1 value changes.
   c6 / c3    that chance replaces the live one in the forecast, before px-1 and the reliability holds. The stored side is the one
              members see (settlement and the record read it); the live values stay beside it (LIVE). px-1 is skipped: it was fitted on
@@ -44,7 +44,7 @@ SYNC_S, SYNC_REVIEWS = 0.6, 1500
 
 
 def mode():
-    m = os.environ.get('SCOUT_TENNIS_SIDES', '').strip().lower()
+    m = os.environ.get('SCOUT_TENNIS_SIDES', '').strip().lower() or 'shadow'
     return m if m in ('shadow', 'c6', 'c3') else ''
 
 

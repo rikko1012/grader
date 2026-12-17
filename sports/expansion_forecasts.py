@@ -840,7 +840,7 @@ def publish(sport, now=None, budget_s=8):
                 counts['archived_conflict'] = counts.get('archived_conflict',0)+1
                 continue
             current[key] = {k:v for k,v in frozen.items() if k not in ('inputs', PAYOUT_CAPTURE_KEY)}
-        if sport == 'tennis':        # tennis-sides-1 (SCOUT_TENNIS_SIDES, default off: `current` itself)
+        if sport == 'tennis':        # tennis-sides-1 (SCOUT_TENNIS_SIDES, recorded out of sight by default; 0 = `current` itself)
             from . import expansion_forecasts as fc, tennis_sides
             current = tennis_sides.second_pass(fc, c, current, board['offers'], lambda o: facts.get(research.key(o), {}), now, counts)
         c.commit()
