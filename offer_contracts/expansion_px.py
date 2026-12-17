@@ -51,6 +51,11 @@ def correct(f, regrade):
     line, mean = float(f["line"]), float(f["projection"])
     new = max(0.0, line + w * (mean - line))
     out = {**f, "p_over": live * q, "p_under": live * (1 - q), "p_side": side, "projection": new, "px": VERSION}
+    # Preserve the pre-correction decision on this transient copy. Rechecking
+    # only the compressed probability can expose the unavailable side again.
+    missing = reliability.inverse(f)
+    if missing:
+        out["px_withheld_inverse"] = missing
     if isinstance(f.get("range80"), (list, tuple)):
         out["range80"] = [round(max(0.0, x + new - mean), 1) for x in f["range80"]]
     if f.get("grade"):

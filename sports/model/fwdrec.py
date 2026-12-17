@@ -361,7 +361,8 @@ def _forecast_content(row):
     ignored = {"issued", "known", "input_cutoff", "forecast_at", "baseline_at",
                "baseline_forecast_id", "first_observation", "rivals", "line_feedback", "line_feedback_error",
                "count_continuity", "count_continuity_error", "receiving_volume", "receiving_volume_error",
-               "qb_workload", "qb_workload_error"}
+               "qb_workload", "qb_workload_error", "count_distribution", "count_distribution_error",
+               "price_law", "price_law_error", "p1_reference"}
     return "v2:" + _sha({k:v for k,v in row.items() if k not in ignored})[:32]
 
 
@@ -484,6 +485,8 @@ class Recorder:
                 self.error = f"{type(e).__name__}: {str(e)[:160]}"
             self.seconds += time.time() - t0
 
+    _law_inputs = None
+
     # -- subclass hooks
     def _prepare(self):
         raise NotImplementedError
@@ -523,6 +526,12 @@ class Recorder:
             self._prepare()
             self._ready = True
             self._add("prepare_s", t)
+            if self.PREFIX in ("nmr1", "rvs2") and environment() == "production":
+                try:
+                    from . import pregame_witness
+                    pregame_witness.capture(self, events)
+                except Exception:
+                    self.c["clock_capture_error"] = 1
         t = time.time()
         if len(items) > MAX_ROWS_PER_RUN:
             self.c["run_capped"] += len(items) - MAX_ROWS_PER_RUN
@@ -629,6 +638,15 @@ class Recorder:
         if not pending:
             return 0
         P = self.PREFIX
+        # The optional third comparator can only read a completed board
+        # before issuance. It never changes either original prediction.
+        p1 = None
+        if P == "n8r1" and environment() == "production":
+            try:
+                from . import nba_p1_receipt
+                p1 = nba_p1_receipt.prepare(self, market, pending)
+            except Exception:  # noqa: BLE001 - no diagnostic can break the native seal
+                self.c["p1_unavailable"] = self.c.get("p1_unavailable", 0) + 1
         issued = _now()                                   # both frozen predictions are ready now: never backdated
         rows = []
         for rid, o, urow, start, res, base, meta in pending:
@@ -650,6 +668,11 @@ class Recorder:
                 self.c["unchanged"] += 1
                 continue
             row["first_observation"] = last is None      # "first pregame observation" per offer and model pair
+            if p1 is not None and last is None:
+                try:
+                    row = p1.attach(row)
+                except Exception:  # noqa: BLE001 - retain the entire original pair
+                    self.c["p1_error"] = self.c.get("p1_error", 0) + 1
             if last is None and getattr(self, "rivals", None) is not None:
                 self.rivals.attach(row, o, base)  # primary pair and update key are already frozen
             if last is None and self._line_fit:
@@ -657,6 +680,12 @@ class Recorder:
                 row = worker.annotate(model, row)
             if last is None and P in ("nmr1", "rvs2"):
                 row = _count_diagnostic(row, self.c)
+                if self._law_inputs is not None:
+                    try:
+                        from forecast_feedback import price_fit
+                        row = price_fit.attach(self, row, o, base, res, tuple(detail["ds1"]))
+                    except Exception as exc:
+                        row = dict(row, price_law_error=type(exc).__name__[:45])
             if last is None and P == "rvs2" and market == "rec_yds" and "_receiving" in res:
                 row = _receiving_diagnostic(row, res["_receiving"], base, o, self.c)
             if last is None and P == "rvs2" and market == "pass_yds":
@@ -689,6 +718,19 @@ class Recorder:
                 new_detail[row["components_sha"]] = dj
         nbytes = sum(len(r[2]) for r in packed) + sum(len(v) for v in new_detail.values())
         over_cap = self._over_cap(len(packed), nbytes)
+        priority_fields = (("p1_reference",) if P == "n8r1" else
+                           ("price_law", "price_law_error", "count_distribution", "count_distribution_error"))
+        if over_cap and any(any(k in v[1] for k in priority_fields) for v in packed):
+            # The new diagnostics may use spare room, never displace a control.
+            for _, row, _, _ in rows:
+                for key in priority_fields:
+                    row.pop(key, None)
+            packed = [(rid, row, json.dumps(row, sort_keys=True, separators=(",", ":"), allow_nan=False), dj, key)
+                      for rid, row, _, dj, key in packed]
+            nbytes = sum(len(r[2]) for r in packed) + sum(len(v) for v in new_detail.values())
+            field = "p1_no_space" if P == "n8r1" else "distribution_no_space"
+            self.c[field] = self.c.get(field, 0) + len(packed)
+            over_cap = self._over_cap(len(packed), nbytes)
         if over_cap and P == "rvs2" and market == "pass_yds" and any(
                 "qb_workload" in r[1] or "qb_workload_error" in r[1] for r in packed):
             # Never crowd an existing research control out of its own storage budget.
@@ -708,6 +750,23 @@ class Recorder:
         self.c["not_pregame"] += len(packed) - len(keep)
         if not keep:
             return 0
+        # Recheck expiries at the batch seal. Keep both the serialized row
+        # and the digest consistent if a price expired while the batch ran.
+        for index, (rid, row, raw, detail_json, content) in enumerate(keep):
+            pricing = row.get("price_law")
+            if p1 is not None and "p1_reference" in row and (
+                    _ts(sealed) - _ts(row["p1_reference"]["seen"]) > nba_p1_receipt.AGE):
+                row.pop("p1_reference")
+                self.c["p1_expired"] = self.c.get("p1_expired", 0) + 1
+                updated = json.dumps(row, sort_keys=True, separators=(",", ":"), allow_nan=False)
+                keep[index] = (rid, row, updated, detail_json, content)
+                nbytes += len(updated) - len(raw)
+            elif pricing and not price_fit.alive_through(pricing, _ts(sealed), _ts(row["start"])):
+                row.pop("price_law")
+                row["price_law_error"] = "expired_by_seal"
+                updated = json.dumps(row, sort_keys=True, separators=(",", ":"), allow_nan=False)
+                keep[index] = (rid, row, updated, detail_json, content)
+                nbytes += len(updated) - len(raw)
         proto, reg = self.protocol(market)
         # The wall clock has second precision. A real late change or a
         # same-second A-B-A revision must never reuse a sealed row id.
@@ -901,6 +960,9 @@ def _timing(facts, issued, sealed):
               "first_live_source": {"record_id": fl["record_id"], "status": fl["status"]} if fl else None}
     if ns is None:
         return actual, True, "no_not_started_sighting"
+    if ns.get("checkpoint_at"):
+        actual["not_started_source"].update(checkpoint_at=ns["checkpoint_at"],
+                                            conflicting_last_seen_at=ns["conflicting_last_seen_at"])
     if fl is not None and _dt(ns["seen_at"]) >= _dt(fl["observed_at"]):
         return actual, True, "sightings_inconsistent"
     if _dt(sealed) is None or _dt(issued) is None:
@@ -1006,6 +1068,11 @@ def _wait(out, why):
 
 def _settle_event(scon, con, event, now, room, out):
     facts = _event_facts(scon, event)
+    try:
+        from . import pregame_witness
+        facts = pregame_witness.recover(scon, con, event, facts)
+    except Exception:
+        out["clock_recovery_error"] = out.get("clock_recovery_error", 0) + 1
     pend = trial_queue.pending(con, event, now, room)
     old = _iso(_dt(now) - timedelta(days=GIVE_UP_DAYS))
     void_game = facts["status"] in ("postponed", "cancelled")

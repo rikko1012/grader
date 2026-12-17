@@ -81,10 +81,13 @@ def inverse(f):
     """A low offered side does not license a percentage for its missing opposite."""
     if not isinstance(f, dict) or f.get("side") not in ("over", "under") or f.get("calibrated") is True:
         return None
+    opposite = "over" if f["side"] == "under" else "under"
+    if f.get("px") and f.get("px_withheld_inverse") == opposite:
+        return opposite
     p = f.get("p_side")
     if (isinstance(p, (int, float)) and (enabled() or f.get("omitted_inverse") == RULE)
             and failed_band(f.get("sport"), f.get("model_version"), 1 - p)):
-        return "over" if f["side"] == "under" else "under"
+        return opposite
     return None
 
 

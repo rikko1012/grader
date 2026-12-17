@@ -959,6 +959,7 @@ def run(con, db=None, now=None, market=None):
     ids = lambda col: {store.canonical_id(con, r[col]) for r in todo}
     h = History(db, ids("pid"), ids("tid") | ids("opp_tid"), now=now)
     news = []
+    rechecked = []
     try:
         h.fit, h.sim_states = fit_json(), {}
         h.factor_pids, h.factor_teams = ids("pid"), ids("tid") | ids("opp_tid")
@@ -976,7 +977,9 @@ def run(con, db=None, now=None, market=None):
             counts["lpf1_error"] = h.lpf1["error"]
         if h.lpf1 and h.lpf1.get("child"):
             counts["lpf1_child"] = h.lpf1["child"]
-        for r in todo:
+        # Rotate bounded rechecks across large slates, without changing the native offer order.
+        trial_block = (int(datetime.now(timezone.utc).timestamp()) // 300) % max(1, (len(todo) + 511) // 512)
+        for row_index, r in enumerate(todo):
             # audit 12: one bad offer (a feed row without a usable line, an error in its inputs) is counted and skipped;
             # it never stops the other offers, the commit, settlement or the board
             if conf is not None:                # an offer never confirmed yet gets the limit as its grace from now
@@ -1002,6 +1005,9 @@ def run(con, db=None, now=None, market=None):
                 if last and last[0] == sha and last[1] == rec["sid"] and (
                         store.canonical_id(con, last[2]) if last[2] else last[2]) == rec["pid"]:
                     counts["unchanged"] = counts.get("unchanged", 0) + 1
+                    if now is None and row_index // 512 == trial_block:
+                        # Recomputed this pass. The separate trial rechecks the saved control and quote after commit.
+                        rechecked.append((store.now_iso(), rec))
                     if conf is not None:
                         conf[f"{r['platform']}|{r['market_key']}"] = stamp
                     continue
@@ -1080,6 +1086,13 @@ def run(con, db=None, now=None, market=None):
                         counts["_map_exposure"] = measured
                 except Exception as exc:
                     counts["_map_exposure"] = {"error": type(exc).__name__}
+            try:
+                from forecast_feedback import moba_league
+                position = moba_league.observe(con, h, news, rechecked)
+                if position:
+                    counts["_position_trials"] = position
+            except Exception as exc:
+                counts["_position_trials"] = {"error": type(exc).__name__}
     finally:
         if db is None:
             h.db.close()

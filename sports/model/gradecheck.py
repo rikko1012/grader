@@ -21,7 +21,9 @@ from __future__ import annotations
 
 import json
 import math
+import os
 import sqlite3
+import tempfile
 from collections import Counter, defaultdict
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -76,6 +78,16 @@ def _outcome(value, line):
 def load_rows(lcon, icon=None, scon=None, league=None, days=None, now=None):
     """-> (rows, meta). One row per (event, platform, offer, stat, line): the last pre-start sm-1 forecast with its
     saved inputs, market chance at the same offer and forecast_at (A8 1), store and game context when reachable."""
+    with cal.input_batch(icon) as reader:
+        rows, meta = _read_rows(lcon, reader, league, days, now)
+    meta["store"] = scon is not None
+    if scon is not None:
+        _attach_store(scon, rows, meta)
+    return rows, meta
+
+
+def _read_rows(lcon, icon, league, days, now):
+    """Keep the input read transactions separate from the canonical offer lookups."""
     q = ("SELECT forecast_id, model_version, league, stat, event_id, platform, line, side, p_side, p_over, p_under, "
          "p_push, status, outcome, value, forecast_at, settled_at FROM scorecard WHERE superseded = 0")
     cutoff = None
@@ -108,19 +120,14 @@ def load_rows(lcon, icon=None, scon=None, league=None, days=None, now=None):
         cur = last.get(key)
         if cur is None or r["forecast_at"] > cur[0]["forecast_at"]:
             last[key] = (r, rid, has_x)
-    meta = {"scorecard_rows_read": n_read, "sm1_rows": n_sm, "inputs": icon is not None, "store": scon is not None}
+    meta = {"scorecard_rows_read": n_read, "sm1_rows": n_sm, "inputs": icon is not None}
     chosen = list(last.values())
     del last
-    peers = {}                                          # (offer id, forecast_at) -> [(forecast_id, model_version)]
-    for s, rid, has_x in chosen:
-        k = (rid, s["forecast_at"])
-        if has_x and k not in peers:
-            peers[k] = [(m["forecast_id"], m["model_version"]) for m in icon.execute(
-                "SELECT forecast_id, model_version FROM inputs WHERE offer_record_id = ? AND forecast_at = ?", k)]
-    probs = cal.market_probs(lcon, q, {m[0] for ms in peers.values() for m in ms}, "forecast_id", "model_version",
-                             "p_over", "p_under")
+    prices = cal.aligned_market_chances(lcon, icon, (
+        (rid, s["forecast_at"]) if has_x else None for s, rid, has_x in chosen))
     out = []
-    for s, _rid, has_x in chosen:
+    for i, ((s, _rid, has_x), price) in enumerate(zip(chosen, prices, strict=True)):
+        chosen[i] = prices[i] = None              # release the input as the enriched row replaces it
         r = {"fid": s["forecast_id"], "league": s["league"], "stat": s["stat"], "event": s["event_id"],
              "platform": s["platform"], "line": float(s["line"]), "po": float(s["p_over"]),
              "pu": float(s["p_under"]), "pp": float(s["p_push"] or 0.0), "status": s["status"],
@@ -154,30 +161,13 @@ def load_rows(lcon, icon=None, scon=None, league=None, days=None, now=None):
                                    float(ks[min(int((c < 0.9).sum()), len(ks) - 1)])]
                     except (ValueError, TypeError):
                         pass
-                ls, mc = [], None
-                for m_fid, m_mv in peers[(rid, r["forecast_at"])]:
-                    pr = probs.get(m_fid)
-                    if pr is None:
-                        continue
-                    c = cal.cond_over(pr[1], pr[2])
-                    if c is None:
-                        continue
-                    if m_mv.startswith("mkt-"):
-                        ls.append(cal._logit(c))
-                    elif m_mv == "mc-1":
-                        mc = c
-                if ls:
-                    pm = cal._sig(sum(ls) / len(ls))
-                    r["pm"], r["n_src"] = pm, len(ls)
-                elif mc is not None:
-                    r["pm"], r["n_src"] = mc, 1
+                if price is not None:
+                    r["pm"], r["n_src"] = price
         r["rid"] = rid
         r["ps"] = cal.cond_over(r["po"], r["pu"])
-    del chosen, peers, probs
-    rows = sorted(out, key=lambda r: r["forecast_at"])
-    if scon is not None:
-        _attach_store(scon, rows, meta)
-    return rows, meta
+    del chosen, prices
+    out.sort(key=lambda r: r["forecast_at"])
+    return out, meta
 
 
 def _attach_store(scon, rows, meta):
@@ -709,16 +699,99 @@ def cal_mi_compact(lcon, icon, league):
 
 
 # ================================================================================================ entry point
+_RECEIPT_BATCH = 1000
+
+
+def _quality_pages(spool):
+    """Read the ordered, compact quality samples in the same bounded batches."""
+    spool.seek(0)
+    for page in spool:
+        yield from json.loads(page)
+
+
+def _receipt_mark():
+    """Identify the append-only receipt store without holding a read lock across batches."""
+    from . import shown
+    path = shown.path()
+    try:
+        try:
+            info = path.stat()
+        except FileNotFoundError:
+            return None, 0
+        con = sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=10)
+        try:
+            table = con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='shown_as'").fetchone()
+            seq = con.execute("SELECT MAX(seq) FROM shown_as").fetchone()[0] if table else None
+            return (info.st_dev, info.st_ino, bool(table)), seq or 0
+        finally:
+            con.close()
+    except (sqlite3.Error, OSError) as exc:
+        raise shown.AsShownReadError(f"shown.db snapshot: {exc}") from exc
+
+
 def _daily_receipts(rows, lg, root):
-    snaps = _as_shown_snaps(rows)
-    count = apply_as_shown(rows, snaps)
-    if root is not None:
+    """Apply every recorded decision, including when optional quality export is off.
+
+    A full league of decoded board receipts can exceed the worker's RAM budget.
+    Keep one batch, including its corrections, and spool only its short quality
+    samples. The exporter's timeout excludes mandatory board reads as before.
+    """
+    from . import shown
+    guard = len(rows) > min(_RECEIPT_BATCH, shown.CHUNK)
+    if guard:
+        source, cutoff = _receipt_mark()
+        last = cutoff
+    spool = None
+    if root is not None and os.getenv("SCOUT_QUALITY_1213", "1") != "0":
         try:
             from forecast_feedback import quality, quality_sources
             at = datetime.now(timezone.utc).timestamp()
-            quality.write(root, lg, lambda: quality_sources.football_basketball(rows, snaps, at), now=at)
+            spool = tempfile.SpooledTemporaryFile(max_size=512 * 1024, mode="w+t", encoding="utf-8", dir=root)
         except Exception:
             pass
+    count = samples = 0
+    export = spool is not None
+    try:
+        # Preserve the original last platform preference even if a forecast
+        # appears twice on opposite sides of a batch boundary.
+        preferred = {r["fid"]: r.get("platform") for r in rows} if len(rows) > _RECEIPT_BATCH else None
+        for i in range(0, len(rows), _RECEIPT_BATCH):
+            part = rows[i:i + _RECEIPT_BATCH]
+            keys = ([{"fid": r["fid"], "platform": preferred[r["fid"]]} for r in part] if preferred else part)
+            snaps = _as_shown_snaps(keys)       # A failed read must still abort the whole review.
+            if guard:
+                current, tail = _receipt_mark()
+                if current != source or tail < last:
+                    raise shown.AsShownReadError("shown.db changed during the daily review")
+                # A correction keeps the original seq, so check its own seq too.
+                # Unrelated board writes can proceed without interrupting this review.
+                if any(s["seq"] > cutoff or s.get("correction_seq", 0) > cutoff for s in snaps.values()):
+                    raise shown.AsShownReadError("new receipt or correction during the daily review")
+                last = tail
+            count += apply_as_shown(part, snaps)
+            if export:
+                try:
+                    page = list(quality_sources.football_basketball(part, snaps, at))
+                    samples += len(page)
+                    if samples > quality.MAX_ROWS:
+                        export = False          # Same refusal as quality._scan. Never publish a prefix.
+                    elif page:
+                        spool.write(json.dumps(page, separators=(",", ":")) + "\n")
+                    del page
+                except Exception:
+                    export = False
+            del snaps
+        if export:
+            try:
+                quality.write(root, lg, lambda: _quality_pages(spool), now=at)
+            except Exception:
+                pass
+    finally:
+        if spool is not None:
+            try:
+                spool.close()
+            except OSError:
+                pass
     return count
 
 
@@ -758,7 +831,6 @@ def run(learning, inputs=None, store_path=None, history=None, games=None, league
             if pc_info.get("letters") is not None:      # A10: pc-1 prints the chance -> score the pc-1 chance
                 cal_q, cal_info = pc_q, {"pc1": pc_info}
                 score_rows(rows, cal_q, label="pc-1")
-                meta["as_shown_rows"] = _daily_receipts(rows, lg, quality_root)
             else:
                 cal_q, cal_info = cal_walk_q(rows, lg)
                 labels = None
@@ -768,12 +840,15 @@ def run(learning, inputs=None, store_path=None, history=None, games=None, league
                         cal_q = dict(cal_q, **a_q)
                         labels = {f: "ac-2" for f in a_q}
                 score_rows(rows, cal_q, labels=labels, cf1=cal_info)
-                meta["as_shown_rows"] = _daily_receipts(rows, lg, quality_root)
-            cal_info["walk_forward_a8a"] = cal_mi_compact(lcon, icon, lg)
+            pc_q = cal_q = a_q = labels = None
+            meta["as_shown_rows"] = _daily_receipts(rows, lg, quality_root)
             rep = league_report(rows, lg, cal_info)
             rep["meta"] = meta
+            # The independent A8a replay reads its own cohort. Release the
+            # enriched board rows before loading those inputs into memory.
+            del rows
+            rep["cal_mi"]["walk_forward_a8a"] = cal_mi_compact(lcon, icon, lg)
             out["leagues"][lg] = rep
-            rows = cal_q = None                         # gd-mem-1211: one league's scored rows in memory at a time
     finally:
         for c in (lcon, icon, scon, hcon):
             if c is not None:

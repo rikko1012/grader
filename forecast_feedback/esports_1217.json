@@ -1,0 +1,9 @@
+{
+  "registered": "2026-12-17T13:04:30Z",
+  "release": false,
+  "parent": "cec2c266cae174bf7f5f1890b27a013936c75f292201000190ed7a899691b65b",
+  "cs2": "BO1 and BO3 Maps 1-2 kills and headshots only. Compare the native control at its reference map win rate to the same player under an MR12 plus repeating OT distribution conditional on a fresh winner price. Separate opportunities on won and lost rounds. For Maps 1-2 require same-offer, as-of veto marginals and shrink per-map rates using the prior fixed by role.",
+  "dota": "Verified Maps 1-2. Adjust historical team opportunity conditional on outcome and own role by the positions the actual opposing lineup has faced. Compare against the same roles against other opponents in observed pregame history. Keep the map-pair distribution.",
+  "lol": "Official graded periods only. Use verified role, pregame champion pool, game length and pace, team strength, and historical position-specific share versus the scheduled opponent. No target champion. Reconfirmed unchanged quotes require a matching persisted control and fresh board timestamp. Never backdate.",
+  "measurement": "Private paired point and probability trials only. Earliest eligible regular two-sided offer per player, stat, period, event, platform and line. Track coverage, refusals, MAE vs line and control, hit rate, decisive Brier and log loss by sport, market, period and exact version, clustered by match. Preserve push/void and cap rules. Replay of previously seen outcomes is exploratory. Retain current release gates and require fresh prospective evaluation before member use."
+}

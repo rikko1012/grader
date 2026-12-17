@@ -24,6 +24,7 @@ import json
 import math
 import os
 import time
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -543,22 +544,113 @@ def market_probs(lcon, q, wanted, fid_col=0, mv_col=1, po_col=7, pu_col=8):
     return probs
 
 
-def rows_from_learning(lcon, icon=None, league=None):
-    """A8 3: settled sm-1 target-board props + the market chance at the same offer and forecast_at (A8 1).
-    league: only that league's rows - the same rows, in the same order, as filtering the full result.
+class _Inputs:
+    """Reuse a short SQLite read snapshot across nearby forecast lookups."""
 
-    gd-mem-1211 (memory, same rows): the last pre-start forecast per (event, platform, offer, stat, line) is chosen
-    first, from the scorecard values and the forecast's offer id alone; the market chance is then read for the chosen
-    forecasts only, and only the market rows they need are kept. Before, every settled sm-1 revision and every non-sm-1
-    scorecard row stayed in memory until the end (the grades-daily job was killed at its 540 MB cap on 2026-12-11)."""
+    def __init__(self, connection):
+        self.connection = connection
+        self.remaining = 0
+        self.opened = False
+
+    def close_batch(self):
+        if self.opened and self.connection.in_transaction:
+            self.connection.execute("ROLLBACK")
+        self.opened = False
+        self.remaining = 0
+
+    def execute(self, statement, args=()):
+        if not statement.startswith("SELECT "):
+            raise ValueError("input snapshots are read only")
+        if not self.remaining:
+            self.close_batch()
+            self.connection.execute("BEGIN")
+            self.opened = True
+            self.remaining = 512
+        self.remaining -= 1
+        return self.connection.execute(statement, args)
+
+
+@contextmanager
+def input_batch(icon):
+    """Never commit or roll back a transaction owned by the caller."""
+    import sqlite3
+    if not isinstance(icon, sqlite3.Connection) or icon.in_transaction:
+        yield icon
+        return
+    reader = _Inputs(icon)
+    try:
+        yield reader
+    finally:
+        reader.close_batch()
+
+
+def aligned_market_chances(lcon, icon, keys):
+    """One (conditional probability, source count) per selected offer or None.
+
+    Preserve the original peer order and the last non-null settlement for
+    each forecast. A repeated quote never becomes extra model evidence.
+    Keep integer references instead of the full peer rows, IDs and a second
+    lookup of all scorecard tuples while the enriched rows are materialized.
+    """
+    if icon is None:
+        return [None for _ in keys]
+    slots, groups = {}, []
+    for key in keys:
+        group = []
+        if key is not None:
+            for fid, model in icon.execute(
+                    "SELECT forecast_id, model_version FROM inputs WHERE offer_record_id = ? AND forecast_at = ?", key):
+                if model == "mc-1":
+                    group.append(-slots.setdefault(fid, len(slots) + 1))
+                elif model and model.startswith("mkt-"):
+                    group.append(slots.setdefault(fid, len(slots) + 1))
+        groups.append(tuple(group))
+    if isinstance(icon, _Inputs):
+        icon.close_batch()
+    if not slots:
+        return [None] * len(groups)
+    chances = [None] * (len(slots) + 1)
+    # The scorecard has a composite key (forecast, settlement). A query per
+    # peer would both reorder corrections and cause random disk reads.
+    for fid, po, pu in lcon.execute(
+            "SELECT forecast_id, p_over, p_under FROM scorecard WHERE superseded = 0 "
+            "AND model_version IS NOT 'sm-1' AND p_over IS NOT NULL AND p_under IS NOT NULL"):
+        slot = slots.get(fid)
+        if slot is not None:
+            chances[slot] = cond_over(po, pu)
+    del slots
+    for i, group in enumerate(groups):
+        logs, consensus = [], None
+        for index in group:
+            c = chances[abs(index)]
+            if c is not None:
+                if index > 0:
+                    logs.append(_logit(c))
+                else:
+                    consensus = c
+        if logs:
+            groups[i] = (_sig(sum(logs) / len(logs)), len(logs))
+        else:
+            groups[i] = (consensus, 1) if consensus is not None else None
+    return groups
+
+
+def _learning_winners(lcon, icon, league):
     last = {}
-    for r in lcon.execute(SCORECARD_Q):
+    for r in lcon.execute(SCORECARD_Q + " AND model_version = 'sm-1'"):
         fid, mv, lg, st, ev, plat, line, po, pu, pp, status, value, fat, sat = r
-        if mv != "sm-1":
-            continue
         if plat not in ("prizepicks", "underdog") or value is None or status not in ("win", "loss") \
                 or float(value) == float(line) or po is None or pu is None:
             continue
+        if league is not None:
+            # Only skip other leagues when the namespaces are disjoint.
+            # Legacy unqualified IDs keep the old cross-league tie order.
+            if not (isinstance(lg, str) and ":" not in lg and isinstance(ev, str)
+                    and ev.startswith(lg + ":")):
+                last.clear()
+                return _learning_winners(lcon, icon, None)
+            if lg != league:
+                continue
         rid = None
         if icon is not None:
             x = icon.execute("SELECT offer_record_id FROM inputs WHERE forecast_id = ?", (fid,)).fetchone()
@@ -567,39 +659,31 @@ def rows_from_learning(lcon, icon=None, league=None):
         cur = last.get(key)
         if cur is None or fat > cur[0][12]:
             last[key] = (tuple(r), rid)
-    chosen = [w for w in last.values() if league is None or w[0][2] == league]
-    del last
-    peers = {}                                          # (offer id, forecast_at) -> [(forecast_id, model_version)]
-    if icon is not None:
-        for t, rid in chosen:
-            if rid and (rid, t[12]) not in peers:
-                peers[(rid, t[12])] = [tuple(m) for m in icon.execute(
-                    "SELECT forecast_id, model_version FROM inputs WHERE offer_record_id = ? AND forecast_at = ?",
-                    (rid, t[12]))]
-    probs = market_probs(lcon, SCORECARD_Q, {m[0] for ms in peers.values() for m in ms})
+    return last
+
+
+def rows_from_learning(lcon, icon=None, league=None):
+    """A8 3: settled sm-1 target-board props + the market chance at the same offer and forecast_at (A8 1).
+    league: only that league's rows - the same rows, in the same order, as filtering the full result.
+
+    gd-mem-1211 (memory, same rows): the last pre-start forecast per (event, platform, offer, stat, line) is chosen
+    first, from the scorecard values and the forecast's offer id alone; the market chance is then read for the chosen
+    forecasts only, and only the market rows they need are kept. Before, every settled sm-1 revision and every non-sm-1
+    scorecard row stayed in memory until the end (the grades-daily job was killed at its 540 MB cap on 2026-12-11)."""
+    with input_batch(icon) as reader:
+        last = _learning_winners(lcon, reader, league)
+        chosen = [w for w in last.values() if league is None or w[0][2] == league]
+        del last
+        chances = aligned_market_chances(lcon, reader, ((rid, t[12]) if rid else None for t, rid in chosen))
     out = []
-    for t, rid in chosen:
+    for i, ((t, rid), price) in enumerate(zip(chosen, chances)):
+        chosen[i] = None
+        chances[i] = None
         fid, mv, lg, st, ev, plat, line, po, pu, pp, status, value, fat, sat = t
         r = {"fid": fid, "league": lg, "stat": st, "event": ev, "platform": plat, "line": float(line),
              "po": po, "pu": pu, "pp": pp or 0.0, "hit": 1.0 if float(value) > float(line) else 0.0,
              "forecast_at": fat, "settled_at": sat}
-        pm = None
-        if icon is not None and rid:
-            ls = []
-            mc = None
-            for mfid, mmv in peers[(rid, fat)]:
-                pr = probs.get(mfid)
-                if pr is None:
-                    continue
-                c = cond_over(pr[1], pr[2])
-                if c is None:
-                    continue
-                if mmv.startswith("mkt-"):
-                    ls.append(_logit(c))
-                elif mmv == "mc-1":
-                    mc = c
-            pm = _sig(sum(ls) / len(ls)) if ls else mc
-        r["pm"] = pm
+        r["pm"] = price[0] if price else None
         r["ps"] = cond_over(r["po"], r["pu"])
         out.append(r)
     return sorted(out, key=lambda r: r["forecast_at"])

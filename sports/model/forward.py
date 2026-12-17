@@ -814,7 +814,15 @@ def forecast_league(scon, hcon, league, forecast_at=None, log=print):
         if rec6 is not None:
             rec6.market(mk, rvs1_items, events)             # writes rvs1_* tables of shadow.db only; never raises
         if rec7 is not None:
-            rec7.market(mk, fwd_items, events)              # writes nmr1_* / rvs2_* + fwd_pending only; never raises
+            # Reuse the independent distributions and the actual prices from this pass.
+            # Let go of them before the next market. No new reads or long-lived cache.
+            if hasattr(rec7, "_law_inputs"):
+                rec7._law_inputs = (quotes, pmf_of, lo)
+            try:
+                rec7.market(mk, fwd_items, events)
+            finally:
+                if hasattr(rec7, "_law_inputs"):
+                    rec7._law_inputs = None
             if rotation_rows is not None:
                 try:
                     nba_rotation.collect(rotation_rows, rec7, mk, fwd_items, events)
