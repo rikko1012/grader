@@ -851,6 +851,13 @@ def _feedback(st, fcon, maps, docs, now_fn):
                     st["map_exposure"] = measured
             except Exception as exc:
                 st["map_exposure"] = {"error": type(exc).__name__}
+            try:
+                from forecast_feedback import dota_matchup
+                measured = dota_matchup.observe(cap.journal_dir(), maps, docs)
+                if measured:
+                    st["position_trials"] = measured
+            except Exception as exc:
+                st["position_trials"] = {"error": type(exc).__name__}
 
 
 def _run_pass(st, read_maps_fn, read_fixtures_fn, now_fn, read_lh_fn=None):
