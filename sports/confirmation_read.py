@@ -14,13 +14,14 @@ def enabled():
     return os.environ.get("SPORTS_CONFIRM_BATCH_1213", "1").strip().lower() not in {"off", "false", "no", "0"}
 
 
-def _read(con, batch, as_of):
+def _read(con, batch, as_of, key=None):
     """Preserve order, ignore index collisions, future confirmations and A -> B -> A flaps.
 
     Read the key index in lexical order and payloads in rowid order. This store has
     one confirmation per hash, *not* one per forecast_id. Check both.
     """
-    keys = [store.forecast_key(fc) for fc, _ in batch]
+    key = key or store.forecast_key
+    keys = [key(fc) for fc, _ in batch]
     try:
         matched = {
             k: (fid, seen)
@@ -43,14 +44,15 @@ def _read(con, batch, as_of):
     return out
 
 
-def attach(con, items, as_of, by_conf):
-    """Input elements are (forecast, tuple of hits). First-in tie break and hit order unchanged."""
+def attach(con, items, as_of, by_conf, key=None):
+    """Input elements are (forecast, tuple of hits). First-in tie break and hit order unchanged.
+    key: forecast -> its input key (default store.forecast_key), for a caller that still holds the stored dicts."""
     if not by_conf or not enabled():
         for fc, hits in items:
             yield fc, hits, store.confirmed_at(con, fc, as_of) if by_conf else None
         return
     pending = iter(items)
     while page := list(islice(pending, SIZE)):
-        times = _read(con, page, as_of)
+        times = _read(con, page, as_of, key)
         for (fc, hits), confirmed_at in zip(page, times):
             yield fc, hits, confirmed_at

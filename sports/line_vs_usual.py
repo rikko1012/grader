@@ -2445,6 +2445,7 @@ class BoardPass:
         lg = self.league
         start = self.events[eid][1].start_utc
         evset = set(evs)
+        espn_evs = {_espn(e) for e in evs}              # once per line: the box-score rows below are compared against it
         n = len(evs)
         facts = []
 
@@ -2496,7 +2497,7 @@ class BoardPass:
         # role_up (game store starter flags)
         gp = [r for r in gs_rows if r["played"] == 1 and r["start"] and r["start"] < start]
         last = gp[:RECENT_N]
-        th = [r for r in gp if _espn(r["event"]) in {_espn(e) for e in evs} and r["starter"] is not None]
+        th = [r for r in gp if _espn(r["event"]) in espn_evs and r["starter"] is not None]
         if len(last) == RECENT_N and all(r["starter"] == 1 for r in last) and len(th) >= MIN_GAMES:
             s = sum(1 for r in th if r["starter"] == 1)
             if s <= ROLE_MAX_SHARE * len(th):
