@@ -595,9 +595,11 @@ def _direct_reads(db, group, leagues, now, sink, fixed, lease, prepared=None):
                     info["budget"] = why
                     stopped.add(name)
                     continue
-            if not lease.renew():
+            with db.grouped():                          # lease and fetch start: one commit, before the request
+                held = lease.renew()
+                fid = store.start_fetch(db, name, key, "props", ev.provider_event_id, event_key, now=now) if held else None
+            if not held:
                 return failed
-            fid = store.start_fetch(db, name, key, "props", ev.provider_event_id, event_key, now=now)
             t0 = budget.clock() if budget is not None else None
             res = _bounded(prov.props, lg, ev)          # booksfix-1210: hard wall-clock cap (network only)
             t1 = budget.clock() if budget is not None else None
@@ -605,9 +607,20 @@ def _direct_reads(db, group, leagues, now, sink, fixed, lease, prepared=None):
             last_game = _k[:2]
             seen = _seen_at(now, fixed)
             complete = res.error is None
-            new, removed = store.save_offers(db, fid, name, key, ev.provider_event_id, event_key, res.offers,
-                                             complete, now=seen)
-            store.finish_fetch(db, fid, res, len(res.offers), new, removed, now=now)
+            # speed-1217: the read's rows, its result and its next due time are one books.db commit, before the sink
+            with db.grouped():
+                new, removed = store.save_offers(db, fid, name, key, ev.provider_event_id, event_key, res.offers,
+                                                 complete, now=seen)
+                store.finish_fetch(db, fid, res, len(res.offers), new, removed, now=now)
+                if complete:
+                    store.note_result(db, name, res, now=now)
+                    nd = schedule.next_due(ladder, ev.start, now)
+                    if not res.offers and prov.kind != "feed":      # props not posted yet (night before): a free
+                        nd = min(nd, now + timedelta(minutes=NOT_POSTED_RECHECK_MIN))  # feed is re-checked soon, not
+                    # at a long rung. The next due time is written BEFORE the sink (arbfresh-1130 review): a sink that
+                    # raised (canonical store locked) left it unset, so the same game was read again on every run,
+                    # above its ladder
+                    store.set_due(db, name, key, ev.provider_event_id, nd)
             info["fetched"] += 1
             info["offers"] += len(res.offers)
             info["new_quotes"] += new
@@ -626,13 +639,6 @@ def _direct_reads(db, group, leagues, now, sink, fixed, lease, prepared=None):
                     if getattr(res, "hung", False):
                         budget.skip(name, key, res.error, sum(1 for w in work[wi + 1:] if w[1] == name))
                 continue
-            store.note_result(db, name, res, now=now)
-            nd = schedule.next_due(ladder, ev.start, now)
-            if not res.offers and prov.kind != "feed":          # props not posted yet (night before): a free
-                nd = min(nd, now + timedelta(minutes=NOT_POSTED_RECHECK_MIN))  # feed is re-checked soon, not at a long rung
-            # the next due time is written BEFORE the sink (arbfresh-1130 review): a sink that raised (canonical store
-            # locked) left it unset, so the same game was read again on every run, above its ladder
-            store.set_due(db, name, key, ev.provider_event_id, nd)
             if sink is not None:
                 sink(name, lg, event_key, res.offers, True, iso(seen))
             _ok_at(db, name, key, seen, now)

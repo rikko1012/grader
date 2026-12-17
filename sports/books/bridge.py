@@ -18,10 +18,13 @@ from __future__ import annotations
 
 import hashlib
 import logging
+from dataclasses import fields
 
 from .. import names, store
 from ..adapters import Batch
 from ..contracts import OfferSnapshot, SideQuote
+from . import heads
+from .store import fast_write
 
 RULE = "book house rules (not read)"
 PERIOD_SCOPE = {"game": "full_game", "regulation": "regulation"}
@@ -34,6 +37,22 @@ FEED = {"fanduel": "fanduel sbapi (own public feed, Ohio)", "betrivers": "Kambi 
 DIRECT = ("fanduel", "betrivers", "bovada", "unibet_au", "pointsbet_au", "hardrockbet")
 # a multi-line market of these books has no main-line marker: its lines are ladder rungs, never an invented main line
 RUNG_BOOKS = ("bovada", "hardrockbet")
+
+
+_OFFER_FIELDS = tuple(f.name for f in fields(OfferSnapshot))
+_SIDE_FIELDS = tuple(f.name for f in fields(SideQuote))
+
+
+class BookOffer(OfferSnapshot):
+    """An OfferSnapshot whose to_dict does not deep-copy (speed-1217). The store asks for the dict up to three times per
+    quote (content hash, index columns, payload) and dataclasses.asdict was the largest CPU cost of a book read. Every
+    field here is a plain value, a tuple of plain pairs or a SideQuote, so one level is the same dict and the same hash."""
+
+    def to_dict(self):
+        d = {k: getattr(self, k) for k in _OFFER_FIELDS}
+        d["sides"] = tuple({k: getattr(s, k) for k in _SIDE_FIELDS} for s in self.sides)
+        d["kind"] = self.KIND
+        return d
 
 
 def platform_of(offer):
@@ -51,6 +70,7 @@ def to_offers(offers, lg, event_key, observed_at, resolver=None):
     b = Batch()
     league = lg["key"]
     event_id = f"{league}:espn:{event_key.split(':', 1)[1]}" if event_key and event_key.startswith("espn:") else None
+    record = BookOffer if fast_write() else OfferSnapshot
     groups = {}
     for o in offers:
         if o.get("market") is None or o.get("period") not in PERIOD_SCOPE:
@@ -72,7 +92,7 @@ def to_offers(offers, lg, event_key, observed_at, resolver=None):
             extras += (("unresolved_event", "book game not mapped to an ESPN event"),)
         elif pid is None:
             extras += (("unresolved_player", why),)
-        b.add(OfferSnapshot(
+        b.add(record(
             platform=platform_of(o), offer_id=key, market_id=o.get("provider_market_id"), league=league,
             event_id=event_id, event_ref=o.get("event_name"), player_id=pid, player_name=o["player"],
             player_key=names.key(o["player"]), team=None, stat=o["market"], source_stat=o.get("stat_label") or "",
@@ -90,7 +110,29 @@ def store_game(con, league, platforms, event_id, batch, observed_at, complete, p
     lists get a 'removed' revision (never after a failed / partial read, never on other games). prefix
     ("oddspapi:"): a league-wide read covers EVERY book of that provider, so current offers on this game of any platform
     starting with prefix are covered too - a book that dropped the game (or a game with no props left) is withdrawn,
-    matching books.db's save_offers for the same read (bug sweep 2026-11-06 #4)."""
+    matching books.db's save_offers for the same read (bug sweep 2026-11-06 #4).
+
+    speed-1217: the withdrawals are selected before the write lock is taken (the new quotes only touch identities the
+    read listed, so the selection is the same) and both writes share one transaction - one commit per read instead of
+    two or three, and none for a read with nothing to store."""
+    if fast_write():
+        stale, failed = [], None
+        if complete and event_id:
+            try:
+                stale = withdrawals(con, league, platforms, event_id, batch, observed_at, prefix)
+            except Exception as exc:                    # noqa: BLE001 - the read's own quotes are stored first, as before
+                failed = exc
+        if batch.records or stale:
+            with store.write_tx(con):
+                res = store.put_many(con, batch.records)
+                removed = store.put_many(con, stale)["revision"] if stale else 0
+        else:
+            res, removed = dict.fromkeys(("inserted", "duplicate", "revision", "invalid"), 0), 0
+        if batch.quarantine:
+            store.quarantine_many(con, batch.quarantine, league, observed_at)
+        if failed is not None:
+            raise failed
+        return {k: res[k] for k in ("inserted", "duplicate", "revision", "invalid")} | {"removed": removed}
     res = store.put_many(con, batch.records)
     store.quarantine_many(con, batch.quarantine, league, observed_at)
     removed = 0
@@ -111,17 +153,24 @@ def withdrawals(con, league, platforms, event_id, batch, observed_at, prefix=Non
     decoded); only the ones this read did NOT list are decoded, hot ones by primary key, archived ones streamed from their
     files (store.records_by_rid). The former full read decoded every current offer of the game per platform - for a
     week-listed NFL game mostly archived, withdrawn identities - through the shared archive file LRU and killed the books
-    job over its memory cap. Identity = (platform, offer_id) = the record's (source, source_key)."""
+    job over its memory cap. Identity = (platform, offer_id) = the record's (source, source_key).
+
+    speed-1217: a book's own feed is answered from the list carried between reads (books/heads.py), platform by
+    platform; the full selection below stays for a whole-provider read (prefix) and whenever that list cannot answer."""
     seen = {(r.platform, r.offer_id) for r in batch.records}
+    if not prefix:
+        parts = [heads.unlisted(con, league, event_id, p, seen, CURRENT_LIMIT) for p in platforms]
+        if all(p is not None for p in parts):
+            return [store.withdrawn(o, observed_at) for part in parts for o in part]
     if prefix:
         plats = set(platforms)
-        heads = [h for h in store.current_offer_heads(con, league=league, event_id=event_id, limit=CURRENT_LIMIT)
+        rows = [h for h in store.current_offer_heads(con, league=league, event_id=event_id, limit=CURRENT_LIMIT)
                  if h[3] in plats or (h[3] or "").startswith(prefix)]
     else:
-        heads = [h for p in platforms
+        rows = [h for p in platforms
                  for h in store.current_offer_heads(con, league=league, event_id=event_id, platform=p, limit=CURRENT_LIMIT)]
     order = {}
-    for i, (rid, source, key, _plat) in enumerate(heads):
+    for i, (rid, source, key, _plat) in enumerate(rows):
         if (source, key) not in seen:
             order.setdefault(rid, i)
     stale = [(order[rid], store.withdrawn(o, observed_at)) for rid, o in store.records_by_rid(con, list(order))

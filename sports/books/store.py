@@ -27,6 +27,7 @@ Line correctness (sports/LINE_CORRECTNESS.md, same rules as the canonical store)
 """
 import os
 import sqlite3
+from contextlib import contextmanager
 from datetime import datetime, timezone
 
 from .. import config
@@ -77,6 +78,13 @@ QUOTE_COLS = ("offer_key", "observed_at", "fetch_id", "provider", "book", "juris
               "status", "provider_market_id", "provider_selection_id", "provider_updated_at")
 
 
+def fast_write():
+    """SPORTS_BOOKS_FAST_WRITE_1217 (default on, speed-1217): one transaction for a read's books.db rows, its offers'
+    states read in batches, and one canonical transaction of cheap-to-hash records (bridge.py). 0 = the former
+    statement-by-statement writes. Stored rows are the same either way."""
+    return os.environ.get("SPORTS_BOOKS_FAST_WRITE_1217", "1").strip().lower() in ("1", "true", "on", "yes")
+
+
 def iso(t=None):
     return (t or datetime.now(timezone.utc)).strftime("%Y-%m-%dT%H:%M:%SZ")
 
@@ -91,6 +99,7 @@ class DB:
     def __init__(self, path=None, dsn=None, schema=None):
         schema = schema or SCHEMA
         self.pg = bool(dsn)
+        self._group = False
         if self.pg:
             import psycopg2
             import psycopg2.extras
@@ -133,7 +142,24 @@ class DB:
         return self.execute(sql, params).lastrowid
 
     def commit(self):
-        self.con.commit()
+        if not self._group:
+            self.con.commit()
+
+    @contextmanager
+    def grouped(self):
+        """The writes inside are one transaction: their own commit() calls wait for the end; an error undoes them all."""
+        if self._group or not fast_write():
+            yield
+            return
+        self._group = True
+        try:
+            yield
+        except BaseException:
+            self._group = False
+            self.rollback()
+            raise
+        self._group = False
+        self.commit()
 
     def rollback(self):
         self.con.rollback()
@@ -249,6 +275,22 @@ def _price_changed(st, o):
     return abs(a - b) > 1e-9
 
 
+_STATE = ("SELECT s.offer_key, s.last_quote_id, s.last_status, s.last_seen_at, s.last_provider_updated_at, "
+          "q.price_american, q.price_decimal, q.provider_updated_at FROM sports_book_offer_state s "
+          "JOIN sports_book_quotes q ON q.id = s.last_quote_id WHERE s.offer_key ")
+
+
+def _states(db, offers):
+    """offer_key -> its current state, read once for the whole answer. Each key is handled once and only its own row is
+    then written, so this equals a lookup per offer."""
+    keys, out = list(dict.fromkeys(o["offer_key"] for o in offers)), {}
+    for i in range(0, len(keys), 400):
+        part = keys[i:i + 400]
+        for r in db.all(_STATE + f"IN ({','.join('?' * len(part))})", part):
+            out[r["offer_key"]] = r
+    return out
+
+
 def save_offers(db, fid, provider, league, provider_event_id, event_key, offers, complete, now=None):
     """Store one game's offers from one fetch. -> (new quote rows, removed). A quote row is written only when the offer
     is new or its price / status differs from its CURRENT quote; last_seen_at moves on every observation (never
@@ -260,14 +302,13 @@ def save_offers(db, fid, provider, league, provider_event_id, event_key, offers,
     seen = set()
     db.begin_write(f"books:{provider}:{provider_event_id}")
     try:
+        states = _states(db, offers) if fast_write() else None
         for o in offers:
             k = o["offer_key"]
             if k in seen:
                 continue                                   # one offer listed twice in one answer is read once
             seen.add(k)
-            st = db.one("SELECT s.last_quote_id, s.last_status, s.last_seen_at, s.last_provider_updated_at, "
-                        "q.price_american, q.price_decimal, q.provider_updated_at FROM sports_book_offer_state s "
-                        "JOIN sports_book_quotes q ON q.id = s.last_quote_id WHERE s.offer_key = ?", (k,))
+            st = states.get(k) if states is not None else db.one(_STATE + "= ?", (k,))
             src = o.get("provider_updated_at")
             if st is not None:
                 cur_src = st["last_provider_updated_at"] or st["provider_updated_at"]
