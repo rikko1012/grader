@@ -160,6 +160,15 @@ def _result(f, now):
     return None if status == "pending" else dict(r, verified=verified)
 
 
+def _checked_result(f, now, facts):
+    """Apply the same identity, timing and total checks to every scored revision."""
+    outcome = _result(f, now)
+    if outcome and outcome["status"] == "played":
+        stat_key = tuple(f["row"][k] for k in op.IDENTITY[:6])
+        _check(facts.setdefault(stat_key, outcome["actual"]) == outcome["actual"], "conflicting results")
+    return outcome
+
+
 def _raw_scores(played):
     # Raw conditional probabilities are diagnostic only. They cannot be passed
     # as published numbers or used for ROI. A push has no decisive side.
@@ -350,6 +359,9 @@ def evaluate(pages, *, now=None):
     fields = tuple(k for k in op.GROUP if not line_only or k!="version")
     excluded, seen, facts = Counter(), set(), {}
     waiting = defaultdict(Counter)
+    native_moves = defaultdict(list)
+    native_production = pages[0]["basis"] == "production" and pages[0]["sport"] in NATIVE
+    price_seals = {}
     blocked = {}
     if pages[0]["sport"] == "tennis" and pages[0]["basis"] == "production":
         from scripts import tennis_bo3_report_1215
@@ -370,14 +382,19 @@ def evaluate(pages, *, now=None):
             continue
         key = (tuple(row[k] for k in op.IDENTITY[:-1]+("candidate_version",))
                if line_only else op.identity(row))
+        if "price_law" in row:
+            price_seals[id(row)] = f["sealed"]
         if key in seen:
+            # The original trial counts the first provider offer. Its ID can
+            # survive a change of line. For the distribution trials retain
+            # the first sealed observation of each new *revision* as well,
+            # then dedupe by the actual line in distribution_report.
+            if native_production and row.get("first_observation") is True:
+                native_moves[tuple(row[k] for k in fields)].append(f)
             excluded["later_revision"] += 1
             continue
         seen.add(key)
-        outcome = _result(f, now)
-        if outcome and outcome["status"] == "played":
-            stat_key = tuple(row[k] for k in op.IDENTITY[:6])
-            _check(facts.setdefault(stat_key, outcome["actual"]) == outcome["actual"], "conflicting results")
+        outcome = _checked_result(f, now, facts)
         group = tuple(row[k] for k in fields)
         if period or one_way:
             group += (row["sides_offered"][0] if one_way else "two_sided",)
@@ -392,13 +409,23 @@ def evaluate(pages, *, now=None):
     output = []
     for k,v in sorted(groups.items()):
         summary = line_group(k,v) if line_only else summarize(k,v,first["basis"])
+        if (first["basis"] == "history" and first["sport"] == "nba"
+                and k[1] in ("pra", "pr", "pa", "ra")):
+            from scripts import nba_p1_report
+            summary["p1_comparison"] = nba_p1_report.summarize(
+                v, {id(f["row"]): f["sealed"] for f in ordered})
         if first["basis"] in ("production","published"):
             from scripts.probability_report import paired
             summary["verified_probability_comparisons"] = paired(v)
+            moves = native_moves.get(k, ())
+            dist_entries = None
             for field in ("count_distribution", "price_law"):
-                if any(field in row or field+"_error" in row for row, _ in v):
+                if (any(field in row or field+"_error" in row for row, _ in v)
+                        or any(field in f["row"] or field+"_error" in f["row"] for f in moves)):
                     from scripts import distribution_report
-                    summary[field] = distribution_report.summarize(v, field)
+                    if dist_entries is None:
+                        dist_entries = v + [(f["row"], _checked_result(f, now, facts)) for f in moves]
+                    summary[field] = distribution_report.summarize(dist_entries, field, seals=price_seals)
             if any("line_feedback" in row or "line_feedback_error" in row for row,result in v):
                 from scripts import line_feedback_report
                 summary["line_learning"] = line_feedback_report.summarize(v)

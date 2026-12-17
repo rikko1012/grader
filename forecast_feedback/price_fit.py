@@ -115,20 +115,38 @@ def calculate(row, obj, base, role, source, inputs, low, *, history_key):
     sources = _price_rows(source, t)
     prices = [q for q in price_law.observations(target, sources, t, lock) if q[-1] > op.ts(row["issued"])]
     result = price_law.project(pmf, int(low), obj.line, prices, _role(row, role, t, base))
-    result.update(version=VERSION, prices=prices, as_of=t,
-                  source=op.digest([target, sources, shape["pmf_sha"], row["components_sha"]]))
+    result.update(version=VERSION, prices=prices, as_of=t, target_lock=lock,
+                  source=op.digest([target, lock, sources, shape["pmf_sha"], row["components_sha"]]))
     if len(op.encode(result)) > 1536:
         raise ValueError("evidence limit")
     return result
+
+
+def alive_through(result, sealed, start):
+    """Both the target and every book must still be open at the batch seal."""
+    if not isinstance(result, dict):
+        return False
+    lock, prices = result.get("target_lock"), result.get("prices")
+    return (op.number(lock) and op.number(sealed) and op.number(start) and sealed < lock <= start
+            and isinstance(prices, (tuple, list))
+            and all(isinstance(q, (tuple, list)) and len(q) == 7
+                    and op.number(q[-1]) and sealed < q[-1] for q in prices))
 
 
 def attach(recorder, row, obj, base, role, history_key):
     """Budget applies to all markets in this league, not each offer."""
     context = getattr(recorder, "_law_inputs", None)
     used = getattr(recorder, "_law_time", 0.)
-    if not context or os.getenv("SPORTS_PRICE_LAW", "1") != "1" or used >= BUDGET:
+    if not context or os.getenv("SPORTS_PRICE_LAW", "1") != "1":
         return row
     if os.getenv("SPORTS_PRICE_LAW_" + row["sport"].upper(), "1") != "1":
+        return row
+    if used >= BUDGET:
+        # Count skipped attempts only. Never write to the stored receipt,
+        # consume its byte allowance or change the order of the next pass.
+        counters = getattr(recorder, "c", None)
+        if isinstance(counters, dict):
+            counters["price_law_budget"] = counters.get("price_law_budget", 0) + 1
         return row
     started = time.monotonic()
     try:

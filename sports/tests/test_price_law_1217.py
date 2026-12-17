@@ -198,8 +198,52 @@ def test_expiry_between_statistical_forecast_and_capture():
 def test_elapsed_quote_does_not_destroy_original_seal(run, monkeypatch):
     run.rec._law_inputs = (None, None, 0)
     past = [("family","book",27.5,.5,100.,100.,120.)]
-    monkeypatch.setattr(worker,"attach",lambda rec,r,*a: dict(r, price_law={"prices":past}))
+    monkeypatch.setattr(worker,"attach",lambda rec,r,*a: dict(r, price_law={
+        "prices":past, "target_lock":op.ts(r["start"])}))
     assert run.write() == 1
     stored = run.read()["rows"][0]["row"]
     assert "price_law" not in stored and stored["price_law_error"] == "expired_by_seal"
     assert stored["baseline"] == 81 and "qb_workload" in stored
+
+
+def test_target_lock_is_the_earliest_start_and_binds_without_prices():
+    r, o, b, role, _, inputs, lo = context()
+    for reported, expected in ((NEXT, NEXT), ("2026-12-18T14:30:00Z", KICK)):
+        o.listed_start_utc = reported
+        result = worker.calculate(r, o, b, role, [], inputs, lo, history_key=("raw-game", "raw-player"))
+        assert result["target_lock"] == op.ts(expected)
+        assert result["prediction"] and not result["prices"]
+        assert worker.alive_through(result, op.ts(expected)-1, op.ts(KICK))
+        assert not worker.alive_through(result, op.ts(expected), op.ts(KICK))
+        assert not worker.alive_through(dict(result, target_lock=None), op.ts(AT), op.ts(KICK))
+
+
+def test_target_closes_at_seal_keeps_original_data_and_byte_count(run, monkeypatch):
+    run.rec._law_inputs = (None, None, 0)
+    monkeypatch.setattr(worker, "attach", lambda rec, r, *a: dict(
+        r, price_law={"prices":[], "target_lock":op.ts(r["issued"]), "version":worker.VERSION}))
+    assert run.write() == 1
+    page = run.read()["rows"][0]
+    row = page["row"]
+    assert "price_law" not in row and row["price_law_error"] == "expired_by_seal"
+    assert row["baseline"] == 81 and "qb_workload" in row
+    assert page["digest"] == op.digest(dict(registered=page["registered"], sealed=page["sealed"],
+                                             forecasts=[row]))
+    con = run.rec.con
+    expected = con.execute("SELECT length(row_json) FROM rvs2_rows").fetchone()[0]
+    expected += con.execute("SELECT length(detail_json) FROM rvs2_detail").fetchone()[0]
+    assert con.execute("SELECT v FROM rvs2_meta WHERE k='bytes'").fetchone()[0] == expected
+
+
+def test_budget_counts_only_skips_without_modifying_forecast(run, monkeypatch):
+    run.rec._law_inputs = (None, None, 0)
+    run.rec._law_time = worker.BUDGET
+    monkeypatch.setattr(worker, "calculate", lambda *a, **kw: pytest.fail("over budget"))
+    assert run.write() == 1
+    row = run.read()["rows"][0]["row"]
+    assert "price_law" not in row and "price_law_error" not in row
+    assert "qb_workload" in row and run.rec.c["price_law_budget"] == 1
+    assert run.write() == 0 and run.rec.c["price_law_budget"] == 1
+    monkeypatch.setenv("SPORTS_PRICE_LAW_NFL", "0")
+    assert worker.attach(run.rec, row, None, None, None, None) is row
+    assert run.rec.c["price_law_budget"] == 1

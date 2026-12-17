@@ -362,7 +362,7 @@ def _forecast_content(row):
                "baseline_forecast_id", "first_observation", "rivals", "line_feedback", "line_feedback_error",
                "count_continuity", "count_continuity_error", "receiving_volume", "receiving_volume_error",
                "qb_workload", "qb_workload_error", "count_distribution", "count_distribution_error",
-               "price_law", "price_law_error"}
+               "price_law", "price_law_error", "p1_reference"}
     return "v2:" + _sha({k:v for k,v in row.items() if k not in ignored})[:32]
 
 
@@ -638,6 +638,15 @@ class Recorder:
         if not pending:
             return 0
         P = self.PREFIX
+        # The optional third comparator can only read a completed board
+        # before issuance. It never changes either original prediction.
+        p1 = None
+        if P == "n8r1" and environment() == "production":
+            try:
+                from . import nba_p1_receipt
+                p1 = nba_p1_receipt.prepare(self, market, pending)
+            except Exception:  # noqa: BLE001 - no diagnostic can break the native seal
+                self.c["p1_unavailable"] = self.c.get("p1_unavailable", 0) + 1
         issued = _now()                                   # both frozen predictions are ready now: never backdated
         rows = []
         for rid, o, urow, start, res, base, meta in pending:
@@ -659,6 +668,11 @@ class Recorder:
                 self.c["unchanged"] += 1
                 continue
             row["first_observation"] = last is None      # "first pregame observation" per offer and model pair
+            if p1 is not None and last is None:
+                try:
+                    row = p1.attach(row)
+                except Exception:  # noqa: BLE001 - retain the entire original pair
+                    self.c["p1_error"] = self.c.get("p1_error", 0) + 1
             if last is None and getattr(self, "rivals", None) is not None:
                 self.rivals.attach(row, o, base)  # primary pair and update key are already frozen
             if last is None and self._line_fit:
@@ -704,7 +718,8 @@ class Recorder:
                 new_detail[row["components_sha"]] = dj
         nbytes = sum(len(r[2]) for r in packed) + sum(len(v) for v in new_detail.values())
         over_cap = self._over_cap(len(packed), nbytes)
-        priority_fields = ("price_law", "price_law_error", "count_distribution", "count_distribution_error")
+        priority_fields = (("p1_reference",) if P == "n8r1" else
+                           ("price_law", "price_law_error", "count_distribution", "count_distribution_error"))
         if over_cap and any(any(k in v[1] for k in priority_fields) for v in packed):
             # The new diagnostics may use spare room, never displace a control.
             for _, row, _, _ in rows:
@@ -713,7 +728,8 @@ class Recorder:
             packed = [(rid, row, json.dumps(row, sort_keys=True, separators=(",", ":"), allow_nan=False), dj, key)
                       for rid, row, _, dj, key in packed]
             nbytes = sum(len(r[2]) for r in packed) + sum(len(v) for v in new_detail.values())
-            self.c["distribution_no_space"] = self.c.get("distribution_no_space", 0) + len(packed)
+            field = "p1_no_space" if P == "n8r1" else "distribution_no_space"
+            self.c[field] = self.c.get(field, 0) + len(packed)
             over_cap = self._over_cap(len(packed), nbytes)
         if over_cap and P == "rvs2" and market == "pass_yds" and any(
                 "qb_workload" in r[1] or "qb_workload_error" in r[1] for r in packed):
@@ -737,8 +753,15 @@ class Recorder:
         # Recheck expiries at the batch seal. Keep both the serialized row
         # and the digest consistent if a price expired while the batch ran.
         for index, (rid, row, raw, detail_json, content) in enumerate(keep):
-            prices = (row.get("price_law") or {}).get("prices", ())
-            if prices and any(price[-1] <= _ts(sealed) for price in prices):
+            pricing = row.get("price_law")
+            if p1 is not None and "p1_reference" in row and (
+                    _ts(sealed) - _ts(row["p1_reference"]["seen"]) > nba_p1_receipt.AGE):
+                row.pop("p1_reference")
+                self.c["p1_expired"] = self.c.get("p1_expired", 0) + 1
+                updated = json.dumps(row, sort_keys=True, separators=(",", ":"), allow_nan=False)
+                keep[index] = (rid, row, updated, detail_json, content)
+                nbytes += len(updated) - len(raw)
+            elif pricing and not price_fit.alive_through(pricing, _ts(sealed), _ts(row["start"])):
                 row.pop("price_law")
                 row["price_law_error"] = "expired_by_seal"
                 updated = json.dumps(row, sort_keys=True, separators=(",", ":"), allow_nan=False)

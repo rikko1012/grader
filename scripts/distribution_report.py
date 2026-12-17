@@ -35,10 +35,15 @@ def _count(row, h):
     return h
 
 
-def _price(row, h):
+def _price(row, h, sealed=None):
     prices, at = h["prices"], h["as_of"]
-    if (at != op.ts(row["forecast_at"]) or not price_fit.START <= at <= op.ts(row["issued"]) < op.ts(row["start"])
-            or len(h["source"]) != 64 or h["families"] != len(prices)
+    if sealed is None:
+        sealed = op.ts(row["issued"])
+    if (at != op.ts(row["forecast_at"]) or at != op.ts(row["baseline_at"])
+            or not price_fit.START <= at <= op.ts(row["issued"]) <= sealed
+            or not price_fit.alive_through(h, sealed, op.ts(row["start"]))):
+        raise ValueError("invalid target or price lock")
+    if (len(h["source"]) != 64 or h["families"] != len(prices)
             or len({q[0] for q in prices}) != len(prices)
             or h["exact"] != sum(1 for q in prices if q[2] == row["line"])):
         raise ValueError("invalid family identity or clock")
@@ -76,7 +81,7 @@ def _metrics(pairs):
     return metrics
 
 
-def summarize(entries, field):
+def summarize(entries, field, *, seals=None):
     """Called per sport/stat/period/book/model pair after native seal verification."""
     if field == "price_law":
         version, begin, validate = price_fit.VERSION, price_fit.START, _price
@@ -106,7 +111,10 @@ def summarize(entries, field):
         player = row["event"], row["player"]
         first = player not in physical
         physical.add(player)
-        v = validate(row,h) if h else {}
+        if h and field == "price_law" and seals is not None:
+            v = validate(row, h, op.ts(seals[id(row)]))
+        else:
+            v = validate(row,h) if h else {}
         reasons[(h or {}).get("reason") or ("fitted" if v else
                 ("capture_error" if field + "_error" in row else "not_captured"))] += 1
         if not outcome or outcome.get("verified") is not True or outcome.get("status") != "played":

@@ -303,6 +303,32 @@ def _scalar(d,k):
     return None
 
 
+def _tennis_comparison(record):
+    """Only original over probabilities and side multipliers. Never export the input vector here."""
+    import math
+
+    if not isinstance(record, dict) or record.get('version') != 'tennis-sides-1':
+        return
+    fields = ('version', 'artifact', 'mode', 'c3', 'c6', 'live')
+    payload = {k: record.get(k) for k in fields}
+    artifact = payload['artifact']
+    if (payload['mode'] not in ('shadow', 'c3', 'c6') or not isinstance(artifact, str)
+            or len(artifact) != 12 or any(c not in '0123456789abcdef' for c in artifact)):
+        return
+    for field in ('c3', 'c6', 'live'):
+        value = payload[field]
+        if type(value) not in (int, float) or not 0 <= value <= 1:
+            return
+    payout = record.get('payout')
+    if not isinstance(payout, dict) or not {'over', 'under'} <= payout.keys():
+        return
+    payload['payout'] = {k: payout[k] for k in ('over', 'under')}
+    for m in payload['payout'].values():
+        if m is not None and (type(m) not in (int, float) or not 0 < m < math.inf):
+            return
+    return payload
+
+
 def _pair(g, f, review_id):
     import hashlib
     identity = f.get('identity')
@@ -364,6 +390,10 @@ def export(sport, after=0, limit=EXPORT_MAX, *, evidence=False, paired=False, th
             row.update(offered_payout=f["offered_payout"], offer_revision=f.get("offer_revision"))
         if paired:
             row.update(_pair(g,f,reviews.get(g['id'], (None, {}))[0]))
+            if sport == 'tennis' and row.get('sport') == sport and row['identity_ok']:
+                comparison = _tennis_comparison(f.get('tennis_sides'))
+                if comparison is not None:
+                    row['tennis_sides'] = comparison
         if evidence:
             import hashlib
             raw = g['payload'].encode('utf-8')

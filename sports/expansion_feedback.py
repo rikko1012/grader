@@ -56,6 +56,11 @@ def _paired_roles(root, sport, doc, **options):
     return soccer_tennis_capture_1217.observe(root, sport, doc, **options)
 
 
+def _single_roles(root, sport, doc, **options):
+    from .projection_candidates import soccer_tennis_single_1217
+    return soccer_tennis_single_1217.observe(root, sport, doc, **options)
+
+
 def _opportunities(root, sport, doc, stats):
     """Worker process only. Restore the cache and release every reader on error."""
     from . import opportunity_expansion as exp, expansion_history as history
@@ -74,6 +79,7 @@ def _opportunities(root, sport, doc, stats):
         jobs.append(("team_pressure", soccer_team_trial.observe, {}))
     if sport in {"soccer", "tennis"}:
         jobs.append(("tennis_balanced" if sport == "tennis" else "soccer_roles", _paired_roles, dict(budget=.7)))
+        jobs.append(("single_roles", _single_roles, dict(budget=.6)))
     own = not history._EVENTS_ON[0] and os.getenv("SCOUT_FORECAST_READ_CACHE", "1") == "1"
     try:
         if own:
