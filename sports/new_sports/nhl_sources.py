@@ -4,6 +4,7 @@ Keep only source rows. Re-run correction ranking, import-time, pre-game, player,
 opponent and market checks on every pass. Unrelated to the forecast, payout,
 settlement and training stores. A missed or damaged cache is a normal cold read.
 """
+import base64
 import hashlib
 import json
 import os
@@ -20,6 +21,7 @@ FILE_LIMIT = 2400 * 1024
 MAX_PLAYER_BYTES = 192 * 1024
 MAX_REVISIONS = 256
 MAX_PLAYERS = 128
+NHL_SLATE = 320       # compressed player slots only. File and per-query limits are unchanged.
 CFB_PLAYERS = 256
 MAX_SECONDS = 900
 
@@ -88,6 +90,9 @@ class Window:
         self.player_bytes = MAX_PLAYER_BYTES * (2 if self.sport == "valorant" else 1)
         self.sample = 120 if self.sport == "valorant" else 40
         self.limit = CFB_PLAYERS if self.sport=="cfb" else MAX_PLAYERS
+        self.wide = self.sport == "nhl" and os.environ.get("SPORTS_NHL_LARGE_SLATE_1217", "1") == "1"
+        if self.wide:
+            self.limit = NHL_SLATE
         self.path = path.with_name("." + self.sport + "-card-sources-v1.bin")
         self.players = {}
         self.priority = frozenset()
@@ -104,24 +109,49 @@ class Window:
             item = json.loads(blob[32:])
             if (type(item) is dict and item.get("id") == stamp and
                     0 <= self.started - item["created"] < MAX_SECONDS and
-                    type(item["players"]) is dict and len(item["players"]) <= self.limit):
+                    type(item["players"]) is dict and len(item["players"]) <= self.limit and
+                    all(isinstance(p, str) and isinstance(v, str)
+                        for p, v in item["players"].items())):
                 self.players = item["players"]
                 self.started = item["created"]
         except (OSError, ValueError, TypeError, KeyError, RecursionError):
             pass
 
-    def cache(self, player, values):
+    def cache(self, player, values, cutoff=None):
         if not self.con.in_transaction or len(values) > MAX_REVISIONS or player in self.players:
             return
-        raw = _encode(values)
+        if self.wide:
+            # No data can become newly available in an unchanged snapshot
+            # once every stored row, start and import is already in the past.
+            # Keep all versions if any clock is pending. Never use a reduced
+            # list for an earlier query. The DB/WAL stamp binds the whole set.
+            floor = None
+            if (cutoff and len(values) > self.sample
+                    and all(r[2] < cutoff and r[3] <= cutoff and (not r[7] or r[7] <= cutoff) for r in values)):
+                chosen = {rev for _, _, rev in nhl_window.select(values, cutoff, limit=self.sample)}
+                values = [r for r in values if r[5] in chosen]
+                floor = cutoff
+            raw = _encode([floor, values])
+        else:
+            raw = _encode(values)
         if len(raw) > self.player_bytes:
             return
-        if len(self.players) >= self.limit:
+        if self.wide:
+            packed = "w" + base64.b64encode(zlib.compress(raw, 5)).decode("ascii")
+            # The temporary compressed pool is also bounded. Drop optional
+            # reads first. A miss always has the ordinary source reader.
+            retained = sum(map(len, self.players.values()))
+            while len(self.players) >= self.limit or retained + len(packed) > 2 * FILE_LIMIT:
+                victim = next((pid for pid in self.players if pid not in self.priority), None)
+                if victim is None:
+                    return
+                retained -= len(self.players.pop(victim))
+        elif len(self.players) >= self.limit:
             first = next((pid for pid in self.players if pid not in self.priority), None)
             if first is None:
                 return
             self.players.pop(first)
-        self.players[player] = zlib.compress(raw, 1).hex()
+        self.players[player] = packed if self.wide else zlib.compress(raw, 1).hex()
         self.loaded += 1
         self.dirty = True
 
@@ -131,15 +161,28 @@ class Window:
             return None
         try:
             decoder = zlib.decompressobj()
-            data = decoder.decompress(bytes.fromhex(packed), self.player_bytes+1)
+            wide = self.wide and isinstance(packed, str) and packed.startswith("w")
+            blob = base64.b64decode(packed[1:], validate=True) if wide else bytes.fromhex(packed)
+            data = decoder.decompress(blob, self.player_bytes+1)
             if not decoder.eof or decoder.unused_data or len(data) > self.player_bytes:
                 raise ValueError("incomplete source rows")
             values = json.loads(data)
+            if wide:
+                if not isinstance(values, list) or len(values) != 2:
+                    raise ValueError("incorrect packed NHL source")
+                floor, values = values
+                if floor is not None and (not isinstance(floor, str) or cutoff < floor):
+                    return None
             if (type(values) is not list or len(values) > MAX_REVISIONS or
                     any(type(row) is not list or len(row) != 8 or type(row[4]) is not int
                         or not all(isinstance(row[i], str) for i in (0, 1, 2, 3, 5, 6))
                         or (row[7] is not None and not isinstance(row[7], str)) for row in values)):
                 raise ValueError("bad source window")
+            if self.wide and not wide and self.con.in_transaction:
+                # Free the space taken by legacy hex slots, on demand and
+                # only after validation against the same snapshot.
+                self.players.pop(player)
+                self.cache(player, values, cutoff)
             return nhl_window.select(values, cutoff, limit=self.sample)
         except (ValueError, zlib.error, TypeError, KeyError, RecursionError, IndexError):
             self.players.pop(player, None)
@@ -166,7 +209,7 @@ class Window:
                 if len(values) >= MAX_REVISIONS or size > self.player_bytes:
                     return None
                 values.append(row)
-            self.cache(player, values)
+            self.cache(player, values, cutoff)
             return nhl_window.select(values, cutoff, limit=self.sample)
         except (ValueError, TypeError, sqlite3.Error):
             return None

@@ -41,6 +41,31 @@ def prime(con, players, cutoff, deadline, window=None):
         con.set_progress_handler(None, 0)
 
 
+def prefetch_rest(window, roster, cutoff, deadline):
+    """Extend only the compressed source window, on the same view and original clock."""
+    window.priority = frozenset(roster)
+    if len(roster) <= MAX_PLAYERS or not window.con.in_transaction:
+        return
+    missing = [p for p in roster[MAX_PLAYERS:] if p not in window.players]
+    if len(missing) < 24 or any(not p.startswith("nhl:") for p in missing):
+        return
+    # The normal first batch may still occupy 128 slots. Do not retain the
+    # decoded result of another bulk. A short tail uses the single-player path.
+    connection = window.con
+    connection.set_progress_handler(lambda: int(time.monotonic() >= deadline), 4096)
+    try:
+        for i in range(0, len(missing), 48):
+            group = missing[i:i+48]
+            if len(group) < 24 or time.monotonic() >= deadline or not connection.in_transaction:
+                break
+            if not _read(connection, group, cutoff, deadline, window):
+                break
+    except sqlite3.Error:
+        pass  # Preserve the old miss path even on an interrupted optional read.
+    finally:
+        connection.set_progress_handler(None, 0)
+
+
 def _read(con, players, cutoff, deadline, window=None):
     # Pull just this slate's observations in physical order within one WAL view.
     marks = ",".join("?" for _ in players)
@@ -82,7 +107,7 @@ def _read(con, players, cutoff, deadline, window=None):
             return {}
         values = [(*r, imported.get(r[5])) for r in recent.get(player, ())]
         if window is not None:
-            window.cache(player, values)
+            window.cache(player, values, cutoff)
         out[player] = select(values, cutoff)
     return out
 

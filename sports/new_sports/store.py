@@ -137,9 +137,17 @@ def history_batch(*, reuse_nhl=False, reuse_cfb=False, reuse_vlr=False):
         def prime_nhl(path, players, as_of, deadline):
             from . import nhl_window
             path = Path(path)
-            group = list(dict.fromkeys(players))[:nhl_window.MAX_PLAYERS]
+            roster = list(dict.fromkeys(players))
+            group = roster[:nhl_window.MAX_PLAYERS]
             if reuse in (None, "nhl") and len(group) >= 24 and path not in cached and len(cached) < 2:
-                cached[path] = (as_of, nhl_window.prime(snapshot(path), group, _instant(as_of), deadline, windows.get(path)))
+                con = snapshot(path)
+                active = windows.get(path)
+                cutoff = _instant(as_of)
+                cached[path] = (as_of, nhl_window.prime(con, group, cutoff, deadline, active))
+                if active is not None and active.wide:
+                    # A later player in this same slate is just as important
+                    # as an early one. Only one bulk result stays in memory.
+                    nhl_window.prefetch_rest(active, roster[:active.limit], cutoff, deadline)
 
         def read(path, sport, player, limit=200, *, as_of=None, _cbb_events=None):
             path = Path(path)
