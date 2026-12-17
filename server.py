@@ -1413,7 +1413,7 @@ def ops_checks(now=None):
         import storage_runway
         if storage_runway.on() and os.environ.get("CS2_DATA_DIR"):      # the deployed volume only: a dev checkout is not sampled
             import dota_capture
-            rows, sizes = storage_runway.website(DATA_DIR, LOL_CENTER, dota_capture.journal_dir())
+            rows, sizes = storage_runway.cached(DATA_DIR, LOL_CENTER, dota_capture.journal_dir())
             out["storage_runway"] = _check({"page": "fail"}.get(storage_runway.worst(rows), storage_runway.worst(rows)),
                                            stores=rows, sizes=sizes, warn_days=storage_runway.WARN_DAYS, fail_days=storage_runway.PAGE_DAYS)
     except Exception as e:

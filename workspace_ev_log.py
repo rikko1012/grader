@@ -227,7 +227,8 @@ def status():
             "written": _STATE["written"], "queued": _Q.qsize(), "dropped_queue_full": _STATE["dropped_queue"],
             "dropped_day_full": _STATE["dropped_size"], "errors": _STATE["errors"],
             "last_write": None if _STATE["last_write"] is None else datetime.fromtimestamp(_STATE["last_write"], timezone.utc).isoformat(timespec="seconds"),
-            "limits": {"retention_days": RETENTION_DAYS, "max_total_bytes": MAX_TOTAL_BYTES, "max_day_bytes": MAX_DAY_BYTES,
+            "limits": {"retention_days": RETENTION_DAYS, "age_rule_on": os.environ.get("SCOUT_EV_LOG_KEEP", "1").strip() == "0",
+                       "max_total_bytes": MAX_TOTAL_BYTES, "max_day_bytes": MAX_DAY_BYTES,
                        "queue_max": QUEUE_MAX, "heartbeat_s": HEARTBEAT_S, "summary_s": SUMMARY_S, "page_max": PAGE_MAX}}
 
 

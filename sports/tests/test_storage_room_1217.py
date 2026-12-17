@@ -93,3 +93,50 @@ def test_raised_files_are_not_edited():
     root = Path(__file__).resolve().parents[2]
     assert b"HARD_BYTES = 2 * MAX_BYTES" in (root / "sports/expansion_forecasts.py").read_bytes()
     assert b"CAP = 48 * 1024**2" in (root / "forecast_feedback/opportunity.py").read_bytes()
+
+
+def test_a_new_forecast_is_saved_again_past_the_old_stop(old_limits, monkeypatch, tmp_path):
+    """The reason for the raise: at 300 MiB the old stop leaves a new line without a grade."""
+    from sports import expansion_archive as xa
+    from sports import expansion_board as board
+    from sports import expansion_research as research
+    from sports.tests.test_expansion_forecasts import fixture
+    disk(monkeypatch, 50)
+    monkeypatch.setenv("SCOUT_EXPANSION_DATA_DIR", str(tmp_path))
+    offer, facts = fixture()
+    monkeypatch.setattr(board, "board", lambda req: (200, {"offers": [offer]}))
+    monkeypatch.setattr(research, "saved", lambda s: {"players": {research.key(offer): facts}})
+    monkeypatch.setattr(xa, "live_bytes", lambda p: 300 * MIB)
+    monkeypatch.setenv("SPORTS_EXPANSION_ROOM", "0")
+    storage_room.apply(tmp_path)
+    old = fc.publish("soccer", "2026-11-17T23:00:00Z")
+    assert old["published"] == 0 and old["pending"]["storage_full"] == 1
+    monkeypatch.delenv("SPORTS_EXPANSION_ROOM")
+    storage_room.apply(tmp_path)
+    assert fc.publish("soccer", "2026-11-17T23:00:00Z")["published"] == 1
+
+
+def test_ops_gains_only_the_runway_and_its_alerts(monkeypatch, tmp_path):
+    import copy
+    from sports import config
+    monkeypatch.setattr(config, "DATA_DIR", tmp_path)
+    real = service.ops()
+    real.update(expansion_storage=ops_row()["expansion_storage"], feeds=dict(real.get("feeds") or {}, **ops_row(data=67000.0)["feeds"]))
+    monkeypatch.setattr(service, "ops", lambda: copy.deepcopy(real))
+    for name in ("SCOUT_NEW_SPORTS_IMPORT", "SCOUT_NEW_SPORTS_HISTORY"):
+        monkeypatch.setenv(name, "0")
+    monkeypatch.setenv("SCOUT_STORAGE_RUNWAY", "0")
+    off = service.ops_with_alerts()
+    monkeypatch.setenv("SCOUT_STORAGE_RUNWAY", "1")
+    on = service.ops_with_alerts()
+    assert "storage_runway" not in off and on.pop("storage_runway")["stores"]["data_dir"]["state"] == "page"
+    new = [a for a in on["alerts"] if a["code"] == "storage_runway"]
+    assert new and on["alerts"][:-len(new)] == off["alerts"] and off["alerts"]
+    on.pop("alerts"), off.pop("alerts")
+    assert on == off
+
+
+def test_import_files_are_in_the_runway():
+    o = dict(ops_row(), new_sports_import={"storage": {"valorant": {"file_mib": 500, "limit_mib": 512}}})
+    sizes, limits = sr.sports_limits(o, 48 * MIB, 96 * MIB, 50 * MIB)
+    assert sr.check([[0, sizes]], limits)["history_valorant"]["state"] == "page"

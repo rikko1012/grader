@@ -1,4 +1,5 @@
 """speed-storage-1217: days-left checks, the raised write stops and the LoL write-ahead-log trim."""
+import sqlite3
 import subprocess
 import sys
 from collections import namedtuple
@@ -125,3 +126,55 @@ def test_ev_log_days_are_kept_unless_switched_back(tmp_path, monkeypatch):
         assert not old.exists()
     finally:
         wl.configure(None)
+
+
+def test_health_gains_only_the_runway_check(tmp_path, monkeypatch):
+    from datetime import datetime, timezone
+    import prizepicks
+    import server
+    import underdog
+    now = datetime(2026, 12, 17, 1, 0, tzinfo=timezone.utc)
+    empty = {"at": None, "rows": [], "error": None, "state": "loading"}
+    monkeypatch.setattr(underdog, "board", lambda wait=False: dict(empty))          # a cold board would read the live feed
+    monkeypatch.setattr(prizepicks, "board", lambda *a, **k: dict(empty))
+    server.ops_checks(now)                                                          # first call opens the stores
+    monkeypatch.setenv("CS2_DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(server, "DATA_DIR", tmp_path)
+    monkeypatch.setattr(web, "_CACHE", {"t": 0.0, "v": None})
+    monkeypatch.setenv("SCOUT_STORAGE_RUNWAY", "0")
+    off = server.ops_checks(now)["checks"]
+    assert "storage_runway" not in off and not (tmp_path / sr.FILE).exists()
+    monkeypatch.setenv("SCOUT_STORAGE_RUNWAY", "1")
+    on = server.ops_checks(now)["checks"]
+    added = on.pop("storage_runway")
+    assert "error" not in added and "disk" in added["stores"] and (tmp_path / sr.FILE).exists()
+
+    for c in (on, off):
+        c.pop("memory", None)                                                       # this process's own size moves between calls
+    assert on == off
+
+
+def test_the_backup_row_stops_before_the_disk_row(tmp_path, monkeypatch):
+    import shutil
+    import esports_backup
+    usage = namedtuple("usage", "total used free")
+    monkeypatch.setattr(shutil, "disk_usage", lambda p: usage(20000 * 1048576, 12000 * 1048576, 8000 * 1048576))
+    lol = tmp_path / "lol"
+    lol.mkdir()
+    (lol / "lol.db").write_bytes(b"x" * 1048576)
+    rows, _ = web.website(tmp_path, lol, tmp_path / "dota", T0)
+    assert rows["backup_room"]["limit_mb"] == 20000 - esports_backup.FREE_MARGIN / 1048576 - 1 < rows["disk"]["limit_mb"]
+
+
+def test_switching_back_past_the_old_size_needs_a_size_not_zero(tmp_path, monkeypatch):
+    """Documents the rollback limit: below its current size a journal takes no result either, so it must not be shrunk."""
+    path = tmp_path / "j.db"
+    with closing(sqlite3.connect(path)) as con:
+        con.execute("CREATE TABLE t(x)")
+        con.executemany("INSERT INTO t VALUES(?)", [("x" * 3000,)] * 400)
+        con.commit()
+    with closing(sqlite3.connect(path)) as con:
+        pages = con.execute("PRAGMA page_count").fetchone()[0]
+        assert con.execute(f"PRAGMA max_page_count={pages // 2}").fetchone()[0] == pages
+        with pytest.raises(sqlite3.OperationalError, match="full"):
+            con.executemany("INSERT INTO t VALUES(?)", [("x" * 3000,)] * 50)

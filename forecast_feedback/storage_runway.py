@@ -130,6 +130,10 @@ def sports_limits(o, trial_cap, pg04_cap, markets_cap):
     for key, name in (("workload", "new_sports_trials"), ("one_side", "new_sports_one_side")):
         b = (shadow.get(key) or {}).get("bytes")
         put(name, b / 1048576 if isinstance(b, (int, float)) else None, trial_cap * 0.8 / 1048576, "new forecast trial records")
+    files = (o.get("new_sports_import") or {}).get("storage")
+    for name, f in (files if isinstance(files, dict) else {}).items():
+        if isinstance(f, dict):
+            put(f"history_{name}", f.get("file_mib"), f.get("limit_mib"), "new history rows (the originals stay queued)")
     for name, mb in areas.items():       # each area's growth, to explain the total (no limit of its own)
         if isinstance(mb, (int, float)) and mb >= 50:
             sizes["area_" + name] = mb

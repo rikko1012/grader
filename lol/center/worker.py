@@ -649,6 +649,18 @@ def trim_wal(now=None):
             "seconds": round(time.monotonic() - t0, 2)}
 
 
+def wal_loop():
+    """Own thread: the first trim copies ~865 MB and must not hold up the status heartbeat."""
+    while True:
+        time.sleep(60)
+        try:
+            done = trim_wal()
+            if done:
+                STATE["wal"] = done
+        except Exception as e:
+            _err("wal", e)
+
+
 def main():
     OUT.mkdir(parents=True, exist_ok=True)
     STATE["started_at"] = store.now_iso()
@@ -661,6 +673,7 @@ def main():
         threading.Thread(target=moneylines_loop, daemon=True, name="lol-moneylines").start()
     if os.environ.get("LOL_LP", "1") != "0":
         threading.Thread(target=ingest_loop, daemon=True, name="lol-ingest").start()
+    threading.Thread(target=wal_loop, daemon=True, name="lol-wal").start()
     threading.Thread(target=build_loop, daemon=True, name="lol-build").start()
     threading.Thread(target=refit_loop, daemon=True, name="lol-refit").start()
     if os.environ.get("LOL_LE", "1") != "0":
@@ -671,12 +684,6 @@ def main():
             write_status()
         except Exception as e:
             _err("status", e)
-        try:
-            done = trim_wal()
-            if done:
-                STATE["wal"] = done
-        except Exception as e:
-            _err("wal", e)
         time.sleep(60)
         if os.name == "posix" and os.getppid() != parent:     # the server is gone: stop too
             return 0
