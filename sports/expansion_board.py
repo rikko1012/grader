@@ -17,8 +17,8 @@ import sqlite3
 import tempfile
 import threading
 import time
-from functools import lru_cache
 
+from . import expansion_wire as wire
 from .contracts import now_utc, parse_utc
 from . import expansion_offers as adapters
 
@@ -28,7 +28,7 @@ _SNAPSHOT_LOCK = threading.Lock()
 _PREPARED = {}  # At most two eligible, encoded boards; shared by concurrent members.
 
 
-@lru_cache(maxsize=2)
+@wire.latest
 def _read_snapshot(path, stamp, size):
     # At most one parsed snapshot per new sport, rather than per member request.
     return read_board(path)
@@ -75,6 +75,13 @@ def _prepared(path, st, now, sport):
         hit = _PREPARED.get(key)
         if hit and hit['checked'] <= instant < hit['expires']:
             return hit['data']
+        # Drop the service's reference to the previous generation before
+        # parsing its replacement. Requests in flight retain their own bytes.
+        if wire.bounded():
+            for old in tuple(_PREPARED):
+                if old[0] == key[0]:
+                    del _PREPARED[old]
+            hit = None
         data = dict(_read_snapshot(*key))
         built = parse_utc(data['built_at']).timestamp()
         if not 0 <= instant - built <= MAX_AGE:
@@ -94,7 +101,7 @@ def _prepared(path, st, now, sport):
             [(r['platform'],r['offer_id'],r['revision']) for r in rows]+
             [('odds:'+r['platform'],r['offer_id'],r['revision']) for r in odds]),separators=(',',':')).encode()).hexdigest()
         # Serialize once per snapshot/eligibility boundary, not per member.
-        encoded = json.dumps(data,separators=(',',':')).encode('utf-8')
+        encoded = wire.encode(data)
         _PREPARED.pop(key, None)
         while len(_PREPARED) >= 2:
             _PREPARED.pop(next(iter(_PREPARED)))
@@ -139,6 +146,11 @@ def research_body(sport, data):
         hit = _RESEARCH_BODIES.get(key)
         if hit and instant < hit['expires']:
             return hit['body']
+        if wire.bounded():
+            for old in tuple(_RESEARCH_BODIES):
+                if old[0] == sport:
+                    del _RESEARCH_BODIES[old]
+            hit = None
         expires = next((v['expires'] for v in _PREPARED.values() if v['data'] is data), instant + 30)
     # Filter the member copy after the research joins. Settlement, calibration
     # and historical review continue to consume the original forecast files.
@@ -147,11 +159,7 @@ def research_body(sport, data):
     images = for_board(directory, out.get('offers') if isinstance(out, dict) else None)
     if images:                         # v3 card pictures (expansion_images.py); no file / no match = the same bytes as before
         out = {**out, 'images': images}
-    # Keep normal responses byte-for-byte stable. Only compact oversized
-    # soccer slates before they reach the 16 MiB member proxy ceiling.
-    body = json.dumps(out, default=str).encode('utf-8')
-    if sport == 'soccer' and len(body) > 15 * 1024 * 1024:
-        body = json.dumps(out, default=str, separators=(',', ':')).encode('utf-8')
+    body = wire.encode(out, research=True, sport=sport)
     with _SNAPSHOT_LOCK:
         _RESEARCH_BODIES.pop(key, None)
         while len(_RESEARCH_BODIES) >= 2:
@@ -160,15 +168,33 @@ def research_body(sport, data):
     return body
 
 
+_RESEARCH_LOCKS = {s: threading.Lock() for s in SPORTS}
+
+
+def _research_response(req, sport):
+    from types import SimpleNamespace
+    # A quote-only version must never suppress new history.
+    code, data = board(SimpleNamespace(query={k:v for k,v in req.query.items() if k != 'version'}))
+    if code != 200:
+        return code, data
+    return code, research_body(sport, data), 'application/json'
+
+
 def http_board(req):
     if req.query.get('research') == '1':
-        from types import SimpleNamespace
-        # Research has its own publication clock. A quote-only version must not
-        # suppress new history, nor make attach() consume an unchanged envelope.
-        code, data = board(SimpleNamespace(query={k:v for k,v in req.query.items() if k != 'version'}))
-        if code != 200:
-            return code, data
-        return code, research_body(req.query.get('sport', 'soccer'), data), 'application/json'
+        sport = req.query.get('sport', 'soccer')
+        if wire.bounded() and sport in SPORTS:
+            # Serialize same-sport builds, including cold misses. Waiters must
+            # check the current offers, deadlines and signatures after waiting.
+            from . import web
+            lock = _RESEARCH_LOCKS[sport]
+            if not lock.acquire(timeout=web.REQUEST_BUDGET_S):
+                raise web.Busy("expansion research is being built")
+            try:
+                return _research_response(req, sport)
+            finally:
+                lock.release()
+        return _research_response(req, sport)
     code, data = board(req)
     if code == 200 and not data.get('unchanged'):
         with _SNAPSHOT_LOCK:

@@ -11,11 +11,11 @@ import json
 import math
 import sqlite3
 import time
-from functools import lru_cache
 
 from gradecore import policy
 from . import expansion_board as boards, expansion_research as research, expansion_scope, expansion_stats as stats, store
 from . import expansion_thin_tennis as thin_tennis
+from . import expansion_wire as wire
 from .contracts import now_utc, parse_utc
 from .expansion import COMPETITIONS, isolated_database
 from .expansion_history import atomic_json, FM_ZERO_STATS, fm_zero_fill_on, fm_zero_settle_on, tennis_history_depth_on, HISTORY_DEPTH_VERSION
@@ -1009,7 +1009,7 @@ def compact(sport, now=None, budget_s=4, days=SLIM_AFTER_DAYS):
     return out
 
 
-@lru_cache(maxsize=2)
+@wire.latest
 def _saved(path, stamp, size):
     from pathlib import Path
     return json.loads(Path(path).read_text(encoding='utf-8'))

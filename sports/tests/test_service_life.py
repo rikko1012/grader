@@ -43,11 +43,22 @@ def test_exit_record_is_bounded_in_time_and_written_before_exit(data_dir, monkey
     service._record_exit("rss_over_max", 401.0)
     assert json.loads((data_dir / "service_life/last_exit.json").read_text())["reason"] == "rss_over_max"
     gate = threading.Event()
-    monkeypatch.setattr(service, "_exit_detail", lambda mb: gate.wait(10) or {})   # a lock that never frees
+    # Unblock after the timeout check. A successful wait returns True, which
+    # is not a mapping and used to crash the test's thread in the next case.
+    finished = threading.Event()
+
+    def delayed_detail(mb):
+        gate.wait(10)
+        return {}
+
+    monkeypatch.setattr(service, "_exit_detail", delayed_detail)
+    monkeypatch.setattr(service_life, "exit_record", lambda *a, **kw: finished.set())
     t0 = time.time()
     service._record_exit("rss_over_max", 401.0, wait_s=0.2)
     assert time.time() - t0 < 2
+    assert not finished.is_set()
     gate.set()
+    assert finished.wait(2)
 
 
 def test_records_never_raise_when_the_disk_write_fails(monkeypatch):
