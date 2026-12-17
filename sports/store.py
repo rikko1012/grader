@@ -750,10 +750,11 @@ def iter_offers(con, league=None, event_id=None, player_id=None, stat=None, plat
         yield r["record_id"], _rec(r)
 
 
-def scoped_offer_payloads(con, event_id, allow_source, limit=100000):
+def scoped_offer_payloads(con, event_id, allow_source, limit=100000, run=None):
     """Same order and revision window as offers(event_id=...). Filter by
     immutable OfferSnapshot.identity()[0] *after* the limit. No settlement
     reader should have to decompress unused price-reference payloads.
+    run: a settle run's index-only selection (settle_run.Run), the same rows.
     """
     if not event_id:
         raise ValueError("expected an event")
@@ -761,7 +762,9 @@ def scoped_offer_payloads(con, event_id, allow_source, limit=100000):
     from . import settle_archive_reuse, settle_heads
 
     started = perf_counter()
-    picks = settle_heads.current(con, event_id, limit, CURRENT_SQL)
+    picks = run.current(event_id, limit) if run is not None else None
+    if picks is None:
+        picks = settle_heads.current(con, event_id, limit, CURRENT_SQL)
     narrow = picks is not None
     if not narrow:
         picks = _archive_heads(con, f"kind = ? AND {CURRENT_SQL} AND event_id = ?", ["offer", event_id], limit)

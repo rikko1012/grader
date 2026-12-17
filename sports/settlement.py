@@ -154,11 +154,19 @@ def record_bounded(con, settlements):
     work. The event checkpoint stays after the last successful commit.
     """
     from time import monotonic
+    from . import settle_run
     counts = dict(inserted=0, unchanged=0, revision=0, kept=0)
-    i = 0
+    i = read_to = 0
+    prior = {}
     while i < len(settlements):
         s = settlements[i]
-        previous = store.latest(con, "settlement", *s.identity())
+        if i >= read_to:
+            # One indexed read per 512 sides instead of one each. An identity
+            # this call writes leaves the batch, so a repeat reads the store.
+            read_to = i + 512
+            prior = settle_run.latest_settlements(con, settlements[i:read_to]) or {}
+        key = s.identity()
+        previous = prior[key] if key in prior else store.latest(con, "settlement", *key)
         same = _unchanged(previous, s)
         if same:
             counts[same] += 1
@@ -171,6 +179,7 @@ def record_bounded(con, settlements):
             stop = monotonic() + 0.025
             end = min(i + 32, len(settlements))
             while i < end:
+                prior.pop(settlements[i].identity(), None)
                 row = record(con, (settlements[i],))
                 for key, value in row.items():
                     counts[key] += value

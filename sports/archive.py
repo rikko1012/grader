@@ -630,9 +630,73 @@ def _read_file(path):
     return n, h.hexdigest(), rids
 
 
+def _speed_on():
+    """SPORTS_ARCHIVE_SPEED_1217 (default on): the same file, index rows and checks with fewer passes over the same
+    bytes. 0 = as before."""
+    return os.environ.get("SPORTS_ARCHIVE_SPEED_1217", "1").strip().lower() in ("1", "true", "yes", "on")
+
+
+def _read_checked(path):
+    """_read_file and the payload check of every line in ONE decompression -> (rows, sha256, [rids], [refused rids]),
+    one line in memory at a time."""
+    h, rids, bad, n = hashlib.sha256(), [], [], 0
+    with lzma.open(path, "rb") as f:
+        for raw in f:
+            raw = raw[:-1] if raw.endswith(b"\n") else raw
+            if not raw:
+                continue
+            h.update(raw + b"\n")
+            d = json.loads(raw)
+            rids.append(d["rid"])
+            n += 1
+            if not _payload_ok(d):
+                bad.append(d.get("rid"))
+    return n, h.hexdigest(), rids, bad
+
+
+def _read_digest(path):
+    """(rows, sha256) as _read_file counts and hashes them. The bytes are proven by the hash, so no line is parsed."""
+    h, n = hashlib.sha256(), 0
+    with lzma.open(path, "rb") as f:
+        for raw in f:
+            raw = raw[:-1] if raw.endswith(b"\n") else raw
+            if raw:
+                h.update(raw + b"\n")
+                n += 1
+    return n, h.hexdigest()
+
+
+_OFFER_KEYS = None
+
+
+def _offer_hash(p):
+    """OfferSnapshot content hash straight from a stored payload dict, or None when the payload does not have exactly
+    the fields to_dict writes today (then only the full round trip through the record can judge it)."""
+    global _OFFER_KEYS
+    from dataclasses import fields
+    from .contracts import schema
+    if _OFFER_KEYS is None:
+        _OFFER_KEYS = ({f.name for f in fields(schema.OfferSnapshot)} | {"kind"},
+                       {f.name for f in fields(schema.SideQuote)})
+    keys, side_keys = _OFFER_KEYS
+    if p.get("kind") != "offer" or p.keys() != keys or not isinstance(p["sides"], list):
+        return None
+    if any(not isinstance(s, dict) or s.keys() != side_keys for s in p["sides"]):
+        return None
+    d = {k: v for k, v in p.items() if k not in schema.OfferSnapshot.HASH_EXCLUDE}
+    d["sides"] = [{k: v for k, v in s.items() if k not in ("bid_size", "ask_size")} for s in p["sides"]]
+    return hashlib.sha256(schema._canon(d).encode("utf-8")).hexdigest()[:32]
+
+
 def _payload_ok(d):
     """The archived payload still describes the record its hash names (no silent corruption / truncation)."""
     from .contracts import from_dict
+    if _speed_on():
+        try:
+            if _offer_hash(json.loads(d["payload"])) == str(d["content_hash"]).split("~", 1)[0]:
+                return True                             # every other case is judged by the full check below
+        except Exception:                               # noqa: BLE001
+            pass
     try:
         return from_dict(json.loads(d["payload"])).content_hash() == str(d["content_hash"]).split("~", 1)[0]
     except Exception:                                   # noqa: BLE001
@@ -861,6 +925,7 @@ def _archive_part(con, league, day, rids, now_s, kinds=("offer",), adir=None, la
     """Archive one part: exactly these rids (all of kind in `kinds`) into one verified file in adir (default: the
     NBA / NFL store's archive/records), manifest kind `label`, file name '<label>-<league>-<day>-<seq>.jsonl.xz'."""
     sql = part_sql(kinds)
+    t_read = time.monotonic()
     adir = Path(adir) if adir is not None else archive_dir()
     adir.mkdir(parents=True, exist_ok=True)
     try:
@@ -884,6 +949,7 @@ def _archive_part(con, league, day, rids, now_s, kinds=("offer",), adir=None, la
     # adjacent (lzma sees the repeats)
     if len(rows) != len(rids):
         raise RuntimeError("archive candidates changed before the write")
+    t_write = time.monotonic()
     h = hashlib.sha256()
     with lzma.open(tmp, "wb", preset=preset) as f:
         for r in rows:
@@ -893,22 +959,26 @@ def _archive_part(con, league, day, rids, now_s, kinds=("offer",), adir=None, la
     _fsync(tmp)
     digest = h.hexdigest()
     _step("written", tmp=tmp)
-    n, d2, back = _read_file(tmp)
+    t_check = time.monotonic()
+    speed = _speed_on()
+    n, d2, back, bad = _read_checked(tmp) if speed else (*_read_file(tmp), None)
     if n != len(rows) or d2 != digest or back != [r["rid"] for r in rows]:
         raise RuntimeError(f"archive {name} failed verification ({len(rows)} expected, {n} re-read)")
-    with lzma.open(tmp, "rb") as f:
-        bad = [d.get("rid") for d in (json.loads(raw) for raw in f.read().split(b"\n") if raw) if not _payload_ok(d)]
+    if not speed:
+        with lzma.open(tmp, "rb") as f:
+            bad = [d.get("rid") for d in (json.loads(raw) for raw in f.read().split(b"\n") if raw) if not _payload_ok(d)]
     if bad:
         raise PayloadRejected(f"archive {name}: {len(bad)} payloads do not re-derive their content hash; nothing removed",
                               bad)
     os.replace(tmp, final)
     _fsync(adir)
     _step("renamed", final=final)
-    n3, d3, _ = _read_file(final)
+    n3, d3 = _read_digest(final) if speed else _read_file(final)[:2]
     if n3 != len(rows) or d3 != digest:
         raise RuntimeError(f"archive {name} re-read after the rename does not match; nothing removed")
     size = final.stat().st_size
     dims = {}
+    t_move = time.monotonic()
     con.execute("BEGIN IMMEDIATE")
     try:
         again = con.execute(sql["stat"]).fetchone()
@@ -929,7 +999,9 @@ def _archive_part(con, league, day, rids, now_s, kinds=("offer",), adir=None, la
     except BaseException:
         con.execute("ROLLBACK")
         raise
-    return {"file": name, "rows": len(rows), "bytes": size}
+    end = time.monotonic()
+    return {"file": name, "rows": len(rows), "bytes": size, "split_s": {
+        "read": t_write - t_read, "write": t_check - t_write, "check": t_move - t_check, "move": end - t_move}}
 
 
 def _epoch(ts):
@@ -1109,6 +1181,9 @@ def run_pass(con=None, now=None, max_parts=None, time_budget_s=1200):
         tp = time.time()
         r = _archive_part(con, league, day, rids, out["at"])
         part_s.append(time.time() - tp)
+        split = prog.setdefault("part_split_s", {})     # admin ops: seconds of all parts by step
+        for k, v in (r.get("split_s") or {}).items():
+            split[k] = round(split.get(k, 0.0) + v, 2)
         out["parts"].append(r["file"])
         out["rows"] += r["rows"]
         out["bytes"] += r["bytes"]

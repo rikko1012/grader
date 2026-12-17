@@ -79,6 +79,7 @@ def test_old_database_without_one_index_keeps_reading_every_offer(monkeypatch):
 
 def test_settle_reader_has_bounded_work_and_reports_separate_costs(monkeypatch):
     monkeypatch.setenv(FLAG, "1")
+    monkeypatch.setenv("SPORTS_SETTLE_SPEED_1217", "0")   # this per-game query; a run's own: test_settle_speed_1217
     monkeypatch.setenv("SPORTS_SETTLE_COMPACT_1213", "1")
     monkeypatch.setenv("SPORTS_SETTLE_REUSE_1215", "1")
     _fake_espn(monkeypatch, {FIRST: 22})
