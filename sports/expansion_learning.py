@@ -160,12 +160,20 @@ def compact_archived(c, adir, deadline):
     from pathlib import Path
     adir = Path(adir)
     changed = 0
+    from . import expansion_scan
+    sweep = (expansion_scan.Scan(c, 'runtime', deadline)
+             if expansion_scan.enabled() and time.monotonic() < deadline else None)
     while time.monotonic() < deadline:
-        rows = c.execute('''SELECT * FROM predictions WHERE
-            json_extract(payload,'$.archived') IS NOT NULL AND
-            coalesce(json_extract(payload,'$.storage_version'),0)<2
-            ORDER BY start_at,id LIMIT 200''').fetchall()
+        if sweep is not None:
+            rows = sweep.take()
+        else:
+            rows = c.execute('''SELECT * FROM predictions WHERE
+                json_extract(payload,'$.archived') IS NOT NULL AND
+                coalesce(json_extract(payload,'$.storage_version'),0)<2
+                ORDER BY start_at,id LIMIT 200''').fetchall()
         if not rows:
+            if sweep is not None:
+                sweep.accepted()
             break
         name = json.loads(rows[0]['payload'])['archived']
         if not isinstance(name, str) or Path(name).name != name:
@@ -184,6 +192,8 @@ def compact_archived(c, adir, deadline):
         with lzma.open(path,'rb') as stream:
             for raw in stream:
                 if time.monotonic() >= deadline:
+                    if sweep is not None:
+                        sweep.finish()
                     return changed  # no edits from a partially verified file
                 if not raw.strip():
                     continue
@@ -213,6 +223,10 @@ def compact_archived(c, adir, deadline):
             before = c.total_changes
             c.executemany('UPDATE predictions SET payload=? WHERE id=? AND payload=?', changes.values())
             changed += c.total_changes-before
+        if sweep is not None and len(changes) == len(rows):
+            sweep.accepted()
+    if sweep is not None:
+        sweep.finish()
     return changed
 
 
@@ -240,12 +254,20 @@ def compact(sport, now=None, budget_s=4, days=SLIM_AFTER_DAYS):
         xa.ensure(c)
         c.commit()
         out['leftovers_removed'] = xa.remove_leftovers(c, adir, 'learning')
+        from . import expansion_scan
+        sweep = (expansion_scan.Scan(c, 'learning', work_deadline, cutoff)
+                 if expansion_scan.enabled() and time.monotonic() < work_deadline else None)
         while time.monotonic() < work_deadline:
-            rows = c.execute('''SELECT id,competition,event_id,player_id,stat,scope,start_at,made_at,payload
-                FROM predictions p WHERE start_at<? AND json_extract(payload,'$.archived') IS NULL
-                AND EXISTS (SELECT 1 FROM reviews r WHERE r.prediction_id=p.id) ORDER BY start_at,id LIMIT 2000''',
-                             (cutoff,)).fetchall()
+            if sweep is not None:
+                rows = sweep.take()
+            else:
+                rows = c.execute('''SELECT id,competition,event_id,player_id,stat,scope,start_at,made_at,payload
+                    FROM predictions p WHERE start_at<? AND json_extract(payload,'$.archived') IS NULL
+                    AND EXISTS (SELECT 1 FROM reviews r WHERE r.prediction_id=p.id) ORDER BY start_at,id LIMIT 2000''',
+                                 (cutoff,)).fetchall()
             if not rows:
+                if sweep is not None:
+                    sweep.accepted()
                 break
             rows = [tuple(r) for r in rows]
             name = xa.next_name(c, adir, 'learning')
@@ -255,10 +277,14 @@ def compact(sport, now=None, budget_s=4, days=SLIM_AFTER_DAYS):
                 kept['archived'] = name
                 return kept
             res = xa.archive_part(c, adir, 'learning', 'predictions', cols, rows,
-                                  'UPDATE predictions SET payload=? WHERE id=?',
-                                  [(encode(slim(json.loads(r[8]))), r[0]) for r in rows], key_col='start_at')
+                                  'UPDATE predictions SET payload=? WHERE id=? AND payload=?',
+                                  [(encode(slim(json.loads(r[8]))), r[0], r[8]) for r in rows], key_col='start_at')
             out['rows'] += res['rows']
             out['parts'] += 1
+            if sweep is not None:
+                sweep.accepted()
+        if sweep is not None:
+            out['scan'] = sweep.finish()
         out['archived'] = xa.stats(c)
         out['runtime_rows_compacted'] = compact_archived(c, adir, work_deadline)
     out['reclaim'] = xa.reclaim_space(boards.root(sport)/'learning.db', TARGET_BYTES,
@@ -493,11 +519,11 @@ def cycle(sport,now=None,budget_s=20):
     # a busy store repeatedly reached capture after its deadline. Reserve 15%
     # for prospective records without extending the job or changing forecasts.
     capture_reserve=max(0, budget_s*.15)
-    def stage(name, fn, fraction):
+    def stage(name, fn, fraction, **options):
         allowance=max(0, min(budget_s*fraction, deadline-time.monotonic()-capture_reserve))
         if allowance<=0:
             return defer(name)
-        out=timed(name,fn,sport,now,budget_s=allowance)
+        out=timed(name,fn,sport,now,budget_s=allowance,**options)
         stages[name]['allowance_s']=round(allowance,3)
         return out
     published=(stage('publish',fc.publish, .30) if os.environ.get('SPORTS_FORECAST')=='1'
@@ -532,7 +558,16 @@ def cycle(sport,now=None,budget_s=20):
         stages.setdefault('capture', {'seconds':0, 'available_s':0, 'open_failed':True})
         capture_reserve=0
     from . import expansion_review_worker
-    settled=stage('settle',expansion_review_worker.settle, .10)
+    from . import expansion_scan
+    paged = early and expansion_scan.enabled()
+    # The reviewed-event index alone can take two seconds on a cold volume.
+    # Borrow up to one more tenth from housekeeping only when the pregame
+    # receipt and its existing margin still fit after settlement.
+    settle_limit = deadline - max(.85 + budget_s * .10, budget_s * .20)
+    options = dict(queue_limit=settle_limit) if paged else {}
+    settled=stage('settle',expansion_review_worker.settle, .10, **options)
+    if isinstance(settled,dict) and settled.get('queue_extension_s'):
+        stages['settle']['queue_extension_s'] = settled['queue_extension_s']
     # Calibration receipts expire. Take them after the primary captures and
     # settlement, before slow compaction and supplementary feedback. The
     # recorder still enforces its own .85s limit and the original cycle end.
@@ -550,18 +585,6 @@ def cycle(sport,now=None,budget_s=20):
                    and deadline-time.monotonic() >= .85+budget_s*.10)
     if before_upkeep:
         forward=record_forward()
-    upkeep={'forecasts': stage('forecast_compact',fc.compact, .05),
-            # Page repacking took 2.17s on the live 100 MB tennis store. Keep it
-            # within the existing cycle deadline, with room beyond archive reads.
-            'learning': stage('learning_compact',compact, .25)}
-    if anchored is not None:
-        upkeep['projection_index'] = anchored
-    if sport == 'tennis':
-        # Codex F (2026-12-03): appended record corrections (relinked offers, two-store identity links), read by
-        # expansion_settle.record only - never a forecast input. At most one run per RUN_EVERY_S.
-        from . import expansion_record_links as record_links
-        upkeep['record_corrections'] = stage('record_corrections',record_links.append_corrections, .05)
-
     def learning_steps():
         with closing(connect(sport)) as c:
             review_deadline=min(deadline-capture_reserve,time.monotonic()+budget_s*.10)
@@ -570,7 +593,22 @@ def cycle(sport,now=None,budget_s=20):
             captured=current if early else collect_current(c)
             totals={name:c.execute('SELECT COUNT(*) FROM '+name).fetchone()[0] for name in ('predictions','reviews')}
         return reviewed, captured, totals
-    steps=_step(learning_steps)
+    upkeep={'forecasts': stage('forecast_compact',expansion_scan.compact_forecasts, .05)}
+    # Save current predictions and settle both queues before repacking
+    # historical learning pages. The legacy ordering remains available.
+    if paged:
+        steps=_step(learning_steps)
+    upkeep['learning'] = stage('learning_compact',compact, .25)
+    if anchored is not None:
+        upkeep['projection_index'] = anchored
+    if sport == 'tennis':
+        # Codex F (2026-12-03): appended record corrections (relinked offers, two-store identity links), read by
+        # expansion_settle.record only - never a forecast input. At most one run per RUN_EVERY_S.
+        from . import expansion_record_links as record_links
+        upkeep['record_corrections'] = stage('record_corrections',record_links.append_corrections, .05)
+
+    if not paged:
+        steps=_step(learning_steps)
     reviewed, captured, totals = steps if isinstance(steps, tuple) else (steps, steps, {})
     from . import expansion_feedback
     if early:
