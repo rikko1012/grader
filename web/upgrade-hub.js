@@ -3051,7 +3051,7 @@ export function mount(C) {
     around:'<circle cx="12" cy="12" r="2.5"/><path d="M12 3v4M12 17v4M3 12h4M17 12h4"/>',soon:'<circle cx="12" cy="12" r="8"/><path d="M12 7.5V12l3 2"/>',
     watch:'<path d="M12 4l2.5 5 5.5.8-4 3.9.9 5.5-4.9-2.6-4.9 2.6.9-5.5-4-3.9 5.5-.8z"/>',mixed:'<path d="M4 7h4l8 10h4M4 17h4l8-10h4"/>'};
   const bmText=id=>{const apps=bmPairApps(),on=apps.length===1?` Built on ${bmApp(apps[0])}.`:'';
-    return {corr:'Same-game picks that tend to rise or fall together.'+on,top:'Grader’s top-ranked picks for your settings.',game:'Every pick from one game you choose.'+on,around:'Choose one pick. Every slip holds it.',
+    return {corr:'Same-game picks that tend to go together.'+on,top:'Grader’s top-ranked picks for your settings.',game:'Every pick from one game you choose.'+on,around:'Choose one pick. Every slip holds it.',
       soon:'Only games starting in the next few hours.',watch:'Only players you have starred.',mixed:'Two or more sports on every slip. PrizePicks.'}[id];};
   H.bm={id:'top'};
   function modesHtml(){
@@ -3059,7 +3059,7 @@ export function mount(C) {
     const ids=['corr','top','game','around','soon','watch','mixed'].filter(bmHas);
     return `<div class="bm" id="hub-build-modes" role="group" aria-labelledby="hub-build-modes-h"><h3 id="hub-build-modes-h">One tap to build</h3><div class="bm-row${bmHas('corr')?' bm-lead':''}">${ids.map(id=>
       `<button type="button" class="bm-b" data-hub="build-mode" data-id="${id}" aria-pressed="${id===H.bm.id}"${['game','around','soon'].includes(id)?' aria-controls="hub-build-panel"':''}><i aria-hidden="true"><svg viewBox="0 0 24 24">${BM_ICON[id]}</svg></i><span><b>${BM_NAME[id]}</b><small>${esc(bmText(id))}</small></span></button>`).join('')}</div>
-      <div id="hub-build-panel" class="bm-panel" hidden></div><p id="hub-build-note" class="bm-note" role="status"></p></div>`;
+      ${bmHas('corr')?'<p class="bm-tip">Linked picks tend to hit together and miss together.</p>':''}<div id="hub-build-panel" class="bm-panel" hidden></div><p id="hub-build-note" class="bm-note" role="status"></p></div>`;
   }
   function paintModes(note){
     const box=$('hub-build-modes');if(!box)return;
@@ -3071,11 +3071,15 @@ export function mount(C) {
     if(el.value!==w){el.value=w;el.dispatchEvent(new Event('change',{bubbles:true}));}return true;};
   function bmTick(sports){for(const s of sports){const x=document.querySelector(`#hub-generation-sports input[value="${CSS.escape(s)}"]`);if(!x)return false;if(!x.checked){x.checked=true;x.dispatchEvent(new Event('change',{bubbles:true}));}}return true;}
   /* the app a same-game build needs, set on the Platform control and said in the note */
-  function bmPairApp(){
-    const apps=bmPairApps(),p=$('hub-generation-book').value;
-    if(!apps.length||apps.includes(p))return '';
-    bmSet('hub-generation-book',apps[0]);
-    return `Platform is now ${bmApp(apps[0])}: Grader builds same-game picks there.`;
+  function bmPairTo(){
+    const by=BM()?.pair_sports||{},p=$('hub-generation-book').value,on=[...document.querySelectorAll('#hub-generation-sports input:checked')].map(x=>x.value);
+    const has=a=>on.some(s=>by[a]?.includes(s));
+    return has(p)?p:bmPairApps().find(has)||p;               /* no app takes them for these sports: the batch says so */
+  }
+  function bmPairApp(to=bmPairTo()){
+    if(to===$('hub-generation-book').value)return '';
+    bmSet('hub-generation-book',to);
+    return `Platform is now ${bmApp(to)}: Grader builds same-game picks there for your sports.`;
   }
   function bmPick(next){                                     /* the one place the build changes; a mix this page set for Mixed sports goes back */
     if(H.bmMix&&next.id!=='mixed'&&$('hub-generation-mix').value==='mixed')bmSet('hub-generation-mix',H.bmMix);
@@ -3109,10 +3113,9 @@ export function mount(C) {
   }
   const bmShow=()=>{if(!DESKTOP.matches)$('hub-build-panel').scrollIntoView({block:'center'});};   /* on a phone the choices open under the last button */
   async function gamesPanel(){
-    const panel=$('hub-build-panel'),app=bmPairApps()[0];
+    const panel=$('hub-build-panel'),on=H.bmGamesApp=bmPairTo();
     panel.innerHTML='<p class="bm-wait">Finding games…</p>';
     paintModes('');
-    const on=bmPairApps().includes($('hub-generation-book').value)?$('hub-generation-book').value:app;
     const q=new URLSearchParams({platform:on,lines:$('hub-generation-lines').value,side:$('hub-generation-side').value,awp_hs:cleanAwpHs($('hub-generation-awphs')?.value)});
     let d;try{d=await api('build-games?'+q);}catch(e){if(panel.dataset.for==='game')panel.innerHTML='<p class="bm-wait">The games could not be read just now. Tap One game to try again.</p>';return;}
     if(panel.dataset.for!=='game'||panel.hidden)return;
@@ -3125,7 +3128,7 @@ export function mount(C) {
   function buildGame(id){
     const g=(H.bmGames||[]).find(x=>x.id===id);if(!g||H.generating)return;
     bmPick({id:'game',game:id,label:g.label});
-    const note=bmPairApp();
+    const note=bmPairApp(H.bmGamesApp);
     bmTick([g.sport]);
     $('hub-build-panel').hidden=true;
     paintModes([`Building from ${g.label}.`,note].filter(Boolean).join(' '));
@@ -4388,7 +4391,7 @@ export function mount(C) {
   $('hub-record-sport').addEventListener('change',showRecord);
   if(BM())for(const id of ['book','mix'])$('hub-generation-'+id).addEventListener('change',()=>{const m=H.bm.id,p=$('hub-generation-book').value;
     /* a setting changed by hand that this build cannot use is said at once; the build never changes by itself */
-    const bad=(m==='corr'||m==='game')&&!bmPairApps().includes(p)?`${BM_NAME[m]} slips are built on ${bmPairApps().map(bmApp).join(' or ')}. Tap ${BM_NAME[m]} to switch back, or choose another build.`
+    const bad=(m==='corr'||m==='game')&&bmPairTo()!==p?`For your sports, ${BM_NAME[m]} slips are built on ${bmApp(bmPairTo())}. Tap ${BM_NAME[m]} to switch back, or choose another build.`
       :m==='mixed'&&(p!=='prizepicks'||$('hub-generation-mix').value!=='mixed')?'Mixed sports needs PrizePicks. Tap Mixed sports to set it again, or choose another build.':'';
     if($('hub-build-note'))$('hub-build-note').textContent=bad;});
   function generationControls() {
@@ -4407,7 +4410,7 @@ export function mount(C) {
     if(cnt.selectedOptions[0]?.disabled){const cur=Number(cnt.value),ok=[...cnt.options].filter(o=>!o.disabled).map(o=>Number(o.value));
       if(ok.length)cnt.value=String(ok.reduce((a,b)=>Math.abs(b-cur)<Math.abs(a-cur)?b:a));}
     const stacks=$('hub-generation-games').querySelector('option[value="stacks"]');
-    stacks.disabled=p!=='underdog'&&!BM()?.pair_sports?.[p];if(stacks.disabled&&$('hub-generation-games').value==='stacks')$('hub-generation-games').value='spread';
+    stacks.disabled=p!=='underdog';if(stacks.disabled&&$('hub-generation-games').value==='stacks')$('hub-generation-games').value='spread';
     const mixed=$('hub-generation-mix').querySelector('option[value="mixed"]');
     mixed.disabled=p==='underdog';if(mixed.disabled&&$('hub-generation-mix').value==='mixed')$('hub-generation-mix').value='any';
   }

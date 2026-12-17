@@ -8,6 +8,7 @@ valid and the member is told that fact. Sources and page dates are in TABLE and 
 The Underdog table is a copy of sports/payouts.py (CS2 never imports sports; tests/test_workspace_rules.py reads that file
 and checks the two match). EV is workspace-only: never on a receipt, never on Results."""
 import json
+import os
 import re
 from functools import lru_cache
 from pathlib import Path
@@ -144,14 +145,18 @@ def _problem(code, text):
 
 
 # bm-1 (2026-12-17): whether Grader builds and accepts PrizePicks entries with players of both teams of one game, per sport. One constant
-# per sport, closed until the owner has read PrizePicks' published rule for that sport. CS2, LoL and Dota have no switch here: their
-# rules are in the app chart only (platform_rules.RULES["prizepicks"]["entry_sport_specific"]).
-PP_SAME_GAME_NFL = False
-PP_SAME_GAME_NBA = False
+# per sport. Opened for NFL, NBA and soccer on 2026-12-17: the Payouts page (prizepicks.com/help-center/payouts, updated 2026-12-10) says
+# lineups with several athletes of one game are taken and may have reduced payout rates. CS2, LoL and Dota have no switch here: their
+# rules are in the app chart only (platform_rules.RULES["prizepicks"]["entry_sport_specific"]). SCOUT_BUILD_MODES=0 closes them all.
+PP_SAME_GAME_NFL = True
+PP_SAME_GAME_NBA = True
+PP_SAME_GAME_SOCCER = True
 
 
 def pp_same_game(sport):
-    return (sport == "nfl" and PP_SAME_GAME_NFL) or (sport == "nba" and PP_SAME_GAME_NBA)
+    if os.environ.get("SCOUT_BUILD_MODES", "1").strip() == "0":
+        return False
+    return bool({"nfl": PP_SAME_GAME_NFL, "nba": PP_SAME_GAME_NBA, "soccer": PP_SAME_GAME_SOCCER}.get(sport))
 
 
 def entry_status(platform, legs, entry_type=None):

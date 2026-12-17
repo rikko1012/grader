@@ -111,7 +111,7 @@ def settings(q, allowed, gen_opts, get_state):
             return None, None, NO_TABLE
         if q.get("platform") == "prizepicks" and not sm.pair_sports(t, "prizepicks"):
             return None, None, sm.PP_CLOSED
-        q["games"], mode["table"] = "stacks", t
+        q["games"], mode["table"] = "spread", t                # the Same match setting keeps its own rule; the options carry the mode's below
         if q.get("mix") == "mixed" and m == "game":
             return None, None, "One game is one sport. Set Sport mix to Any mix."
     if m == "game":
@@ -143,6 +143,8 @@ def settings(q, allowed, gen_opts, get_state):
     o, why = gen_opts(q, allowed)
     if o is None:
         return None, None, why
+    if m in sm.PAIR_MODES:
+        o["same_match"] = True
     if m == "watch":
         mode["watch"] = watched(get_state(), o["sports"])
     return o, mode, None

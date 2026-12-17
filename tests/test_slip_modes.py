@@ -61,7 +61,7 @@ def test_load_missing_broken_then_fixed_file(tmp_path):
 
 
 def test_an_empty_or_negative_only_table_offers_no_pair_mode():
-    for rows in ([], [pair("nfl", "team", "pass_yds", "rec_yds", lift=-0.1)], [pair("nfl", "team", "pass_yds", "rec_yds", sides="opposite")],
+    for rows in ([], [pair("nfl", "team", "pass_yds", "rec_yds", lift=-0.1)], [pair("nfl", "team", "pass_yds", "rec_yds", rho=0.09)],
                  [pair("nfl", "team", "pass_yds", "rec_yds", holdout_ci=[-0.02, 0.1])]):
         assert sm.pair_sports(sm.Table({"version": "corr-1", "pairs": rows}), "underdog") == ()
     assert sm.pair_sports(None, "underdog") == ()
@@ -110,6 +110,10 @@ def check(b, o, t=T):
         assert not sm.slip_problems(s["legs"], t, o["mode"], o["platform"], o["entry_type"], o.get("game"))
         assert len(s["legs"]) == o["size"] and s["all_hit"] is None and s["payout"] is None
         assert cap is None or sum(l["line_type"] == "goblin" for l in s["legs"]) <= cap
+        for x, y in itertools.combinations(s["legs"], 2):
+            if x["event"] == y["event"]:
+                kind, row = t.relation(x, y)
+                assert kind != "against" and (x["side"] == y["side"] or kind == "for") and (kind is None or row["rho"] >= 0.10)
         assert s["pairs"] and s["mode"] == o["mode"] and s["payout_note"] == sm.PAYOUT_NOTE
         for p in s["pairs"]:
             assert t.relation(s["legs"][p["a"]], s["legs"][p["b"]])[0] == "for"
@@ -168,7 +172,7 @@ def test_games_list_says_the_most_picks_a_slip_can_hold():
 def test_sports_without_rows_say_so():
     legs = [leg(f"{e}{i}", "lol", event=e, team=f"T{i}", stat="kills", period="maps12") for e in "ab" for i in range(4)]
     b = build(legs, "corr", sports=("lol",))
-    assert not b["slips"] and b["shortage"].startswith("Grader lists no picks that move together for LoL on Underdog.") and "Tick" in b["shortage"]
+    assert not b["slips"] and b["shortage"].startswith("Grader has no correlated picks for LoL on Underdog.") and "Tick" in b["shortage"]
 
 
 def test_reuse_and_goblin_rules_hold_in_pair_modes():
@@ -181,25 +185,106 @@ def test_reuse_and_goblin_rules_hold_in_pair_modes():
     check(build(gob[:4] + legs[4:], "corr", lines="one_goblin", count=12), opts("corr", lines="one_goblin", count=12))
 
 
+# ---- what links two legs: rho, and an Over with an Under ----------------------------------------------------------------------------
+
+def test_a_pair_links_only_from_rho_010_and_a_weaker_one_still_rules_out_its_other_side():
+    assert sm.LINK_RHO == 0.10
+    a, b = leg("a", "nhl", stat="shots"), leg("b", "nhl", stat="shots")
+    assert rel(a, b) is None and rel(a, dict(b, side="under")) == "against"
+    assert "nhl" not in T.sports()
+    edge = sm.Table({"version": "corr-1", "pairs": [pair("nhl", "team", "shots", "shots", rho=0.10)]})
+    assert rel(a, b, edge) == "for"
+
+
+def test_equal_pair_counts_rank_by_rho_not_lift():
+    t = sm.Table({"version": "corr-1", "pairs": [pair("nfl", "opp", "pass_yds", "pass_yds", lift=0.3, rho=0.12), pair("nfl", "opp", "rec_yds", "rec_yds", lift=0.1, rho=0.25)]})
+    two = lambda e, stat, p: [leg(f"{e}{x}", event=e, team=f"{e}{x}", stat=stat, p=p) for x in "ab"]      # noqa: E731
+    b = build(two("e1", "pass_yds", 0.75) + two("e2", "rec_yds", 0.56), "corr", table=t, count=2)
+    assert [s["legs"][0]["event"] for s in b["slips"]] == ["e2", "e1"] and [s["pairs"][0]["rho"] for s in b["slips"]] == [0.25, 0.12]
+    assert b["slips"][0]["pairs"][0]["id"] == "nfl|full_game|opp|same|rec_yds:*|rec_yds:*"
+
+
+def test_an_unknown_role_never_matches_a_role_row():
+    qb, wr = nfl()[:2]
+    assert rel(qb, dict(wr, role="")) is None and rel(dict(qb, role=None), wr) is None
+
+
+def test_a_listed_over_and_under_go_together_and_an_unlisted_one_never_does():
+    rb = lambda pid, team, side, stat="rush_att", role="RB": leg(pid, team=team, stat=stat, role=role, side=side)      # noqa: E731
+    up, down = rb("u", "AAA", "over"), rb("d", "BBB", "under")
+    b = build([up, down], "corr", count=1)
+    check(b, opts("corr", count=1))
+    assert b["slips"][0]["pairs"][0]["text"] == ("P d's rush att Under and P u's rush att Over tend to hit together: the team that is ahead runs more and "
+                                                  "the other team runs less.")
+    assert sq.problems([up, down], "underdog", "standard", True)                                # the old Same match setting still refuses it
+    assert not build([up, dict(down, side="over")], "corr", count=1)["slips"]                   # its other side relation works against itself
+    odd = leg("x", team="BBB", stat="rec_yds", role="WR", side="under", p=0.9)                  # an Over / Under of one game no row lists
+    assert sm.slip_problems([up, down, odd], T, "corr", "underdog", "standard")
+    assert all("x" not in {l["pkey"] for l in s["legs"]} for s in build([up, down, odd, leg("y", event="e2", team="CCC")], "corr", size=3)["slips"])
+
+
 # ---- PrizePicks same-game constants -----------------------------------------------------------------------------------------------
 
-def test_prizepicks_same_game_is_closed_and_one_constant_opens_a_sport(monkeypatch):
-    assert rules.PP_SAME_GAME_NFL is False and rules.PP_SAME_GAME_NBA is False
-    legs = [dict(l, book="prizepicks", key=l["key"].replace("underdog", "prizepicks")) for l in nfl()]
+def pp(legs):
+    return [dict(l, book="prizepicks", key=l["key"].replace("underdog", "prizepicks")) for l in legs]
+
+
+def test_prizepicks_same_game_is_open_for_nfl_nba_soccer_only_in_the_new_modes(monkeypatch):
+    legs = pp(nfl())
     two = [legs[0], legs[3]]
     status = lambda ls: rules.entry_status("prizepicks", [sq._rule_leg(l) for l in ls], "power")      # noqa: E731
-    assert sm.pair_sports(T, "prizepicks") == () and not build(legs, "corr", platform="prizepicks", entry_type="power")["slips"]
-    assert sq.problems(two, "prizepicks", "power", True) and not status(two)["ok"]
-    monkeypatch.setattr(rules, "PP_SAME_GAME_NFL", True)
-    assert sm.pair_sports(T, "prizepicks") == ("nfl",)                                      # NBA, CS2 stay closed
-    b = build(legs, "corr", platform="prizepicks", entry_type="power", count=3)
-    check(b, opts("corr", platform="prizepicks", entry_type="power", count=3))
-    assert b["slips"] and not sq.problems(two, "prizepicks", "power", True) and status(two)["ok"]
-    for s in ("cs2", "lol", "dota", "nba"):
+    assert sm.pair_sports(T, "prizepicks") == ("nba", "nfl")                               # the fixture has an NBA row; CS2 stays closed
+    o = opts("corr", platform="prizepicks", entry_type="power", count=3)
+    b = sm.build(ranked(legs), o, T)
+    check(b, o)
+    assert b["slips"] and status(two)["ok"] and not sq.problems(two, "prizepicks", "power", True)
+    assert b["slips"][0]["payout_note"] == "The app sets the payout for same-game picks."
+    assert not status([legs[0], legs[1]])["ok"]                                             # one team only
+    for s in ("cs2", "lol", "dota", "tennis"):
         es = [dict(l, sport=s) for l in two]
         assert sq.problems(es, "prizepicks", "power", True) and not status(es)["ok"]
-    monkeypatch.setattr(rules, "PP_SAME_GAME_NBA", True)
-    assert all(not rules.pp_same_game(s) for s in ("cs2", "lol", "dota", "soccer", "tennis"))
+    assert all(rules.pp_same_game(s) for s in ("nfl", "nba", "soccer"))
+    assert not sq.same_match_allowed("prizepicks")                                          # the Same match setting
+    assert sq.problems(two, "prizepicks", "power")                                          # every other builder: one leg per match
+    for name, s in (("NFL", "nfl"), ("NBA", "nba"), ("SOCCER", "soccer")):
+        with monkeypatch.context() as m:
+            m.setattr(rules, "PP_SAME_GAME_" + name, False)
+            assert not rules.pp_same_game(s)
+    monkeypatch.setenv("SCOUT_BUILD_MODES", "0")
+    assert not any(rules.pp_same_game(s) for s in sq.SPORTS) and not status(two)["ok"]
+
+
+def test_prizepicks_legs_of_a_closed_sport_only_fill_from_other_games():
+    cs = pp([leg(f"c{i}", "cs2", event=f"m{i // 2}", team=f"T{i % 2}", stat="kills", period="maps12", role="Rifler", p=0.7) for i in range(6)])
+    o = opts("corr", platform="prizepicks", entry_type="power", size=4, sports=("cs2", "nfl"))
+    b = sm.build(ranked(pp(nfl()) + cs), o, T)
+    check(b, o)
+    assert b["slips"] and any(l["sport"] == "cs2" for s in b["slips"] for l in s["legs"])
+    assert all(len({l["event"] for l in s["legs"] if l["sport"] == "cs2"}) == sum(l["sport"] == "cs2" for l in s["legs"]) for s in b["slips"])
+
+
+# ---- the real table -----------------------------------------------------------------------------------------------------------------
+
+def test_the_shipped_table_loads_and_reads_as_decided():
+    import pathlib
+    t = sm.load_table(pathlib.Path(sm.__file__).resolve().parent / sm.TABLE_NAME)
+    assert t and len(t.rows) == 683 and t.sports() == ("cs2", "dota", "lol", "nfl", "soccer")                   # NBA's two rows are below LINK_RHO
+    assert sm.pair_sports(t, "prizepicks") == ("nfl", "soccer") and "nba" not in sm.pair_sports(t, "underdog")
+    kills = lambda team, side="over": leg(team, "cs2", team=team, stat="kills", period="maps12", role="", side=side)      # noqa: E731
+    assert rel(kills("A"), kills("B"), t) == "for" and rel(kills("A"), kills("B", "under"), t) == "against"
+    b = build([leg("s", "nba", stat="steals", role="PG"), leg("t", "nba", team="BBB", stat="turnovers", role="PG")], "corr", table=t, sports=("nba",))
+    assert not b["slips"] and b["shortage"].startswith("Grader has no correlated picks for NBA on Underdog.")
+    ids = [sm.pair_id(r) for r in t.rows]
+    assert len(ids) == len(set(ids))
+    for r in t.rows:
+        if sm._joins(r):
+            for side in ("over", "under"):
+                x = leg("a", r["sport"], stat=r["a"]["stat"], role=r["a"]["role"] or "", period=r["period"], side=side)
+                y = leg("b", r["sport"], team="AAA" if r["rel"] == "team" else "BBB", stat=r["b"]["stat"], role=r["b"]["role"] or "", period=r["period"],
+                        side=side if r["sides"] == "same" else {"over": "under", "under": "over"}[side])
+                kind, row = t.relation(x, y)
+                assert kind == "for" and not BANNED.search(sm.pair_text(x, y))
+                assert not any(c.isdigit() for c in sm._family(x, y, r["rel"] == "team"))
 
 
 # ---- around, soon, watch, mixed ---------------------------------------------------------------------------------------------------
@@ -277,7 +362,7 @@ def test_no_mode_ever_builds_a_slip_that_breaks_a_rule(seed):
     legs = random_pool(rng)
     sports = tuple(sorted({l["sport"] for l in legs}))
     for mode in sm.MODES:
-        pf = "prizepicks" if mode == "mixed" else "underdog" if mode in sm.PAIR_MODES else rng.choice(["underdog", "prizepicks"])
+        pf = "prizepicks" if mode == "mixed" else rng.choice(["underdog", "prizepicks"])
         size = rng.randint(2, 6)
         o = opts(mode, platform=pf, entry_type="power" if pf == "prizepicks" else "standard", sports=sports, size=size, count=rng.choice([1, 4, 12]),
                  lines=rng.choice(sq.LINE_RULES), no_repeat=rng.random() < .3, mix="mixed" if mode == "mixed" else "any")
@@ -302,7 +387,7 @@ def test_no_mode_ever_builds_a_slip_that_breaks_a_rule(seed):
             check(b, o)
         for s in b["slips"]:
             ls = s["legs"]
-            assert not sq.problems(ls, pf, o["entry_type"], mode in sm.PAIR_MODES) and len(ls) == size and s["mode"] == mode
+            assert not sq.problems(ls, pf, o["entry_type"], mode in sm.PAIR_MODES, opposite_ok=mode in sm.PAIR_MODES) and len(ls) == size and s["mode"] == mode
             assert all(sq.line_ok(l, o["lines"]) and sm.keeps(l, o, NOW) for l in ls)
             assert anchor is None or anchor in ls
             assert mode != "mixed" or len({l["sport"] for l in ls}) > 1

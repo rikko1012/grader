@@ -138,7 +138,7 @@ def record(path, at, options, slips, slug_of=None, source="generate", settle_of=
                    "options": options, "legs": [_leg(l) for l in legs],
                    # bm-1 (slip_modes): how the member asked for it, and the listed pairs that joined its same-game legs
                    **({"mode": s["mode"]} if s.get("mode") else {}),
-                   **({"pairs": [{k: p.get(k) for k in ("a", "b", "rel", "stats", "lift", "rho", "table")} for p in s["pairs"]]} if s.get("pairs") else {})}
+                   **({"pairs": [{k: p.get(k) for k in ("a", "b", "id", "rel", "stats", "rho", "table")} for p in s["pairs"]]} if s.get("pairs") else {})}
             sig = _line_sig(rec)
             order.append(sig)
             key = (str(path), sig)

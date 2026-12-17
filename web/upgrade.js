@@ -559,7 +559,7 @@
     if (platform === "underdog" && entryType === "flex" && size < 3) throw new Error("Underdog Flex needs at least 3 picks.");
     if (platform === "prizepicks" && entryType === "flex" && size < 3) throw new Error("PrizePicks Flex needs at least 3 picks.");   /* W9: the server refuses it too */
     if (platform === "underdog" && mix === "mixed") throw new Error("Underdog does not publish mixed-sport entries. Choose PrizePicks or one sport.");
-    if (platform === "prizepicks" && games === "stacks" && !R.me?.features?.build_modes?.pair_sports?.prizepicks) throw new Error("PrizePicks keeps its same-match limits in its app. Same-match legs are built on Underdog only.");
+    if (platform === "prizepicks" && games === "stacks") throw new Error("PrizePicks keeps its same-match limits in its app. Same-match legs are built on Underdog only.");
     if (!PLATFORMS[platform].types.some((t) => t[0] === entryType)) throw new Error("Choose a supported entry type.");
     /* audit 2026-11-28: a leg the page could not map (its board copy is older than the server pool) or one that failed only because the
        page's copy was out of date (moved / display_mismatch: the swap codes) is re-asked once after the board reloads instead of being

@@ -3074,7 +3074,7 @@ def _gen_opts(q, allowed):
         return None, "Underdog does not publish mixed-sport entries. Choose PrizePicks or one sport."
     if mix == "mixed" and len(sports) < 2:
         return None, "Mixed sports needs at least two sports."
-    if games == "stacks" and not any(sq.same_match_allowed(platform, s) for s in sports):
+    if games == "stacks" and not sq.same_match_allowed(platform):
         return None, "PrizePicks keeps its same-match limits in its app. Grader builds same-match legs on Underdog only."
     exclude = tuple(sorted({x for x in (q.get("exclude") or "").split(",") if x}))
     if len(exclude) > EXCLUDE_MAX or any(len(x) > 200 or not _LEG_ID_RE.match(x) for x in exclude):
@@ -3499,7 +3499,7 @@ def get_build_games(h, srv, q, member, scratch, name):
     sports = build_modes.sm.pair_sports(table, platform, tuple(s for s in SLIP_SPORTS if allowed.get(s)))
     if not sports:
         return h.send(200, {"platform": platform, "games": []})
-    o, why = _gen_opts({k: q[k] for k in ("platform", "lines", "side", "awp_hs") if k in q} | {"sports": ",".join(sports), "games": "stacks",
+    o, why = _gen_opts({k: q[k] for k in ("platform", "lines", "side", "awp_hs") if k in q} | {"sports": ",".join(sports),
                        "type": sq.ENTRY_TYPES[platform][0]}, allowed)
     if o is None:
         return h.send(400, {"error": why})

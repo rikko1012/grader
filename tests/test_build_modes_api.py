@@ -94,10 +94,12 @@ def test_correlated_slips(fx):
         for s in d["slips"]:
             assert s["mode"] == "corr" and s["same_match"] and "all_hit" not in s and "payout" not in s and "ev" not in s
             assert s["pairs"] and all("tend to" in p["text"] and not BANNED.search(p["text"]) for p in s["pairs"]) and s["payout_note"] == sm.PAYOUT_NOTE
-            assert all(s["legs"][p["a"]]["event"] == s["legs"][p["b"]]["event"] and s["legs"][p["a"]]["side"] == s["legs"][p["b"]]["side"] for p in s["pairs"])
+            assert all(s["legs"][p["a"]]["event"] == s["legs"][p["b"]]["event"] for p in s["pairs"])
             recheck(fx, s)
     st, d = gen(fx, mode="corr", platform="prizepicks", type="power")
-    assert st == 400 and d["error"] == sm.PP_CLOSED
+    assert st == 200 and not d["slips"] and d["shortage"] == "Grader has no correlated picks for CS2 on PrizePicks. Choose Underdog under Platform, where it does."
+    st, d = gen(fx, platform="prizepicks", type="power", games="stacks", sports="nfl")                    # the old Same match setting stays closed there
+    assert st == 400 and "same-match limits" in d["error"]
 
 
 def test_one_game_and_its_picker(fx):
@@ -218,7 +220,7 @@ def test_the_log_names_the_mode_and_the_pairs(fx, tmp_path):
     rows = [json.loads(x) for x in path.read_text().splitlines()[before:]]
     corr = [r for r in rows if r.get("mode") == "corr"]
     assert len(corr) == 4 and corr[0]["options"]["mode"] == {"id": "corr", "table": "corr-test"}
-    assert corr[0]["pairs"][0]["stats"] == ["kills", "kills"] and {"a", "b", "rel", "lift", "rho", "table"} < set(corr[0]["pairs"][0])
+    assert corr[0]["pairs"][0]["stats"] == ["kills", "kills"] and {"a", "b", "id", "rel", "rho", "table"} < set(corr[0]["pairs"][0])
     w = [r for r in rows if r.get("mode") == "watch"]
     assert len(w) == 1 and w[0]["options"]["mode"] == {"id": "watch"}
     assert [r for r in rows if "mode" not in r and "mode" not in r["options"]]

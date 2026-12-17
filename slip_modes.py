@@ -8,15 +8,18 @@ The pair table (slip_correlation.json, contract corr-1) lists pairs of props in 
 together more often than two unrelated picks. How a row is read for two legs a, b of one game:
   - it matches when sport, period and team relation (team = teammates, opp = opponents) agree and each leg has its stat and, where the
     row names one, its role; a row's a / b order is irrelevant; role null = any role; a two-part role ("IGL · AWPer") has both parts;
-  - FOR: the two legs' sides stand as the row says (same / opposite), and its lift, holdout lift and holdout interval are above zero;
-  - AGAINST: the row is FOR the other side relation, or the row's own lift is below zero for these sides. Any AGAINST row wins over
-    every FOR row, whatever roles they name: a pair the table lists as working against itself is never on a slip.
+  - FOR: the two legs' sides stand as the row says (same / opposite), its lift, holdout lift and holdout interval are above zero, and its
+    rho is at least LINK_RHO. A weaker row joins nothing (NBA has only those on 2026-12-17, so NBA has no correlated picks);
+  - AGAINST: the row is listed for the other side relation (at any rho), or its own lift is below zero for these sides. Any AGAINST row
+    wins over every FOR row, whatever roles they name: a pair the table lists as working against itself is never on a slip.
+A role the leg does not carry is no match, never a guess.
 Rules of a corr / game slip (checked again on every finished slip by slip_problems):
   - at least one FOR pair;
   - legs that share a game are connected through FOR pairs (QB-WR1 and QB-WR2 connect all three), with no AGAINST pair among them;
-  - every rule of slip_quality.problems and the platform's entry rules. Those already keep same-match legs on one side, so a row whose
-    sides are "opposite" can only rule a pair out here, never put one on a slip.
-Order: more FOR pairs first, then slip_quality's own per-leg order (with its reuse penalty). Search: bounded (GROUP_BEAM / COMBO_NODES)."""
+  - an Over and an Under of one game only as a FOR pair (slip_quality keeps every other same-match leg on one side);
+  - every other rule of slip_quality.problems and the platform's entry rules. Legs from other games fill what the pairs leave open.
+Order: more FOR pairs first, then their rho, then slip_quality's own per-leg order (with its reuse penalty). Search: bounded
+(GROUP_BEAM / COMBO_NODES)."""
 import json
 import math
 import os
@@ -34,7 +37,8 @@ GAME_LEGS = 28                      # legs of one game and side that enter the g
 GROUP_BEAM, GROUP_BEAM_ONE = 20, 60     # groups kept per size and game (one chosen game: wider)
 FILL_PER_GAME, FILL_MAX = 3, 80     # unpaired legs from other games that may complete a slip
 COMBO_NODES = 6000                  # per slip
-PAIR_W = 1000.0                     # one more listed pair outranks any difference in the per-leg order
+LINK_RHO = 0.10                     # a listed pair joins two legs only from this rho up (decided 2026-12-17; never lowered for a sport)
+PAIR_W, RHO_W = 1000.0, 100.0       # one more listed pair outranks every rho, and rho outranks the per-leg order
 TABLE_MAX_BYTES, TABLE_MAX_ROWS = 4_000_000, 5000
 
 
@@ -65,8 +69,8 @@ class Table:
             self.stats.setdefault((r["sport"], _norm(r["period"])), set()).update(ss)
 
     def sports(self):
-        """Sports with a pair a slip can hold (a usable row whose sides are the same, see the module text)."""
-        return tuple(sorted({r["sport"] for r in self.rows if r["sides"] == "same" and _works(r)}))
+        """Sports with a pair that can join two legs."""
+        return tuple(sorted({r["sport"] for r in self.rows if _joins(r)}))
 
     def relation(self, a, b):
         """-> ("for" | "against" | None, row or None) for two legs of ONE game."""
@@ -82,13 +86,22 @@ class Table:
                 continue
             if (r["sides"] != sides and _works(r)) or (r["sides"] == sides and r["lift"] < 0):
                 return "against", r
-            if r["sides"] == sides and _works(r) and (hit is None or r["lift"] > hit["lift"]):
+            if r["sides"] == sides and _joins(r) and (hit is None or r["rho"] > hit["rho"]):
                 hit = r
         return ("for", hit) if hit else (None, None)
 
 
 def _works(r):
     return r["lift"] > 0 and r["holdout_lift"] > 0 and r["holdout_ci"][0] > 0
+
+
+def _joins(r):
+    return _works(r) and r["rho"] >= LINK_RHO
+
+
+def pair_id(r):
+    """A row's stable name in the log: sport|period|rel|sides|stat:role|stat:role."""
+    return "|".join([r["sport"], r["period"], r["rel"], r["sides"]] + [f"{e['stat']}:{e.get('role') or '*'}" for e in (r["a"], r["b"])])
 
 
 def _end(end, leg):
@@ -178,7 +191,7 @@ def _game(l):
 
 def slip_problems(legs, table, mode, platform, entry_type=None, game=None):
     """Every rule a finished corr / game slip breaks ([] = it passes): slip_quality.problems plus the pair rules above."""
-    out = list(sq.problems(legs, platform, entry_type, same_match=True))
+    out = list(sq.problems(legs, platform, entry_type, same_match=True, opposite_ok=True))
     links, n_for, by_game = {i: set() for i in range(len(legs))}, 0, {}
     for i, a in enumerate(legs):
         by_game.setdefault(_game(a), set()).add(i)
@@ -193,6 +206,8 @@ def slip_problems(legs, table, mode, platform, entry_type=None, game=None):
                 n_for += 1
                 links[i].add(j)
                 links[j].add(i)
+            elif a["side"] != b["side"]:
+                out.append(f"{a['player']} and {b['player']} share a game on opposite sides with no listed pair.")
     if not n_for:
         out.append("No listed pair on this slip.")
     for members in by_game.values():
@@ -227,32 +242,63 @@ def _of(name):
     return f"{name}'" if name.endswith("s") else f"{name}'s"
 
 
+def _family(a, b, team):
+    """The plain reason two linked legs go together, by pair family. over / under: the pair's shared side; a mixed pair names both."""
+    sport, sa, sb = a["sport"], _norm(a["stat"]), _norm(b["stat"])
+    stats, over = {sa, sb}, a["side"] == "over"
+    if a["side"] != b["side"]:
+        if sport == "nfl" and team:
+            qb = a if sa in _PASS else b
+            return "more passing leaves fewer runs" if qb["side"] == "over" else "more running leaves fewer passes"
+        if sport == "nfl":
+            return "the team that is ahead runs more and the other team runs less"
+        if sport == "soccer":
+            gk = a if "goalie" in sa or "save" in sa else b
+            return "a goal for one team counts against the other team's goalkeeper" if gk["side"] == "under" else "fewer goals help the other team's goalkeeper"
+        if sport in ("lol", "dota"):
+            if stats == {"deaths"}:
+                return "the team that loses the fights dies more and the other team dies less"
+            return "a team that wins its fights gets the kills and dies less" if team else "when one team wins the fights, the other gets fewer kills"
+        return "one tends to go up when the other goes down"
+    if sport == "nfl" and team and stats <= _PASS | _CATCH:
+        if stats & _PASS and stats & _CATCH:
+            return "every catch counts for both" if over else "fewer catches hold both down"
+        return "more passing gives both more chances" if over else "less passing gives both fewer chances"
+    if sport == "nba" and team and "assists" in stats and stats & _POINTS:
+        return "an assist needs a teammate's basket"
+    if sport == "cs2":
+        if team:
+            return "teammates play the same rounds, so more rounds give both more chances" if over else "teammates play the same rounds, so fewer rounds give both fewer chances"
+        what = "kills" if stats == {"kills"} else "headshots" if stats == {"hs"} else "kills and headshots"
+        return f"long matches raise both teams' {what}" if over else f"short matches hold down both teams' {what}"
+    if sport in ("lol", "dota"):
+        if not team and "deaths" in stats and stats & {"kills", "assists"}:
+            return "a kill or assist for one team is a death for the other"
+        if team and stats == {"kills", "assists"}:
+            return "an assist needs a teammate's kill"
+        return "long games give both more time" if over else "short games give both less time"
+    if sport == "soccer" and not team and any("save" in x for x in stats):
+        return "a save needs a shot on target"
+    return "they are teammates in the same game" if team else "both teams share the pace of one game"
+
+
 def pair_text(a, b):
-    """One sentence for a listed pair, in plain words: a tendency and what ties the two, never a chance."""
-    over, same_team, sport = a["side"] == "over", _team(a) == _team(b), a["sport"]
-    move = "rise" if over else "fall"
-    sa, sb = _norm(a["stat"]), _norm(b["stat"])
-    if sport == "nfl" and same_team and ((sa in _PASS and sb in _CATCH) or (sb in _PASS and sa in _CATCH)):
-        if sb in _PASS:
-            a, b = b, a
-        who = _CATCHER.get(_norm(b.get("role")), "their teammate")
-        why = "every catch counts for both" if over else "fewer catches hold both down"
-        return f"{_of(a['player'])} {stat_words(a)} and {who} {_of(b['player'])} {stat_words(b)} tend to {move} together: {why}."
-    if sport == "nba" and same_team and ((sa == "assists" and sb in _POINTS) or (sb == "assists" and sa in _POINTS)):
-        why = "an assist needs a teammate's basket"
-    elif sport == "cs2":
-        why = "they play the same maps, so more rounds give both more chances" if over else "they play the same maps, so fewer rounds give both fewer chances"
-    elif sport in ("lol", "dota"):
-        why = "they play the same games, so a longer one gives both more time" if over else "they play the same games, so a shorter one gives both less time"
-    elif same_team:
-        why = "they are teammates in the same game"
-    else:
-        why = "both teams share the pace of one game"
-    return f"{_of(a['player'])} {stat_words(a)} and {_of(b['player'])} {stat_words(b)} tend to {move} together: {why}."
+    """One sentence for a linked pair, in plain words: a tendency and what ties the two. Never a number."""
+    team, who = _team(a) == _team(b), ""
+    if a["sport"] == "nfl" and team and _norm(b["stat"]) in _PASS and _norm(a["stat"]) not in _PASS:
+        a, b = b, a                                                 # the quarterback reads first
+    why = _family(a, b, team)
+    if a["sport"] == "nfl" and team and _norm(a["stat"]) in _PASS:
+        who = _CATCHER.get(_norm(b.get("role")), "their teammate") + " "
+    if a["side"] != b["side"]:
+        x, y = ((l, "Over" if l["side"] == "over" else "Under") for l in (a, b))
+        return f"{_of(x[0]['player'])} {stat_words(x[0])} {x[1]} and {who}{_of(y[0]['player'])} {stat_words(y[0])} {y[1]} tend to hit together: {why}."
+    move = "rise" if a["side"] == "over" else "fall"
+    return f"{_of(a['player'])} {stat_words(a)} and {who}{_of(b['player'])} {stat_words(b)} tend to {move} together: {why}."
 
 
-PAYOUT_NOTE = "The app sets the payout for same-game picks. Check it there before you enter."
-PP_CLOSED = "PrizePicks keeps its same-game rules in its app, so Grader builds these slips on Underdog. Choose Underdog under Platform."
+PAYOUT_NOTE = "The app sets the payout for same-game picks."
+PP_CLOSED = "Grader builds these slips on Underdog for your sports. Choose Underdog under Platform."
 
 
 def _names(sports):
@@ -304,24 +350,29 @@ def around_why(code, filtered=False):
 # ---------------------------------------------------------------------------------------------------------------- search (corr / game)
 
 class _Links:
-    """FOR / AGAINST bit masks between the legs of one game and side (one player's two legs rule each other out)."""
+    """FOR / AGAINST bit masks between the legs of one game (one player's two legs, and an Over with an Under that no FOR row joins, rule
+    each other out). rho: {(i, j): the joining row's rho}."""
 
     def __init__(self, legs, table):
         n = len(legs)
-        link, bad = [0] * n, [0] * n
+        link, bad, rho = [0] * n, [0] * n, {}
         for i in range(n):
             for j in range(i + 1, n):
-                kind = "against" if legs[i]["pkey"] == legs[j]["pkey"] else table.relation(legs[i], legs[j])[0]
+                kind, row = ("against", None) if legs[i]["pkey"] == legs[j]["pkey"] else table.relation(legs[i], legs[j])
                 if kind is None:
-                    continue
+                    if legs[i]["side"] == legs[j]["side"]:
+                        continue
+                    kind = "against"
+                if kind == "for":
+                    rho[i, j] = rho[j, i] = row["rho"]
                 m = link if kind == "for" else bad
                 m[i] |= 1 << j
                 m[j] |= 1 << i
-        self.legs, self.link, self.bad = legs, link, bad
+        self.legs, self.link, self.bad, self.rho = legs, link, bad, rho
 
 
 def _trim(legs, table):
-    """The best legs of one game and side that have a listed partner, each kept with its best partner (about GAME_LEGS)."""
+    """The best legs of one game that have a listed partner, each kept with its best partner (about GAME_LEGS)."""
     legs = [l for l in legs if _norm(l["stat"]) in table.stats.get((l["sport"], _norm(l["period"])), ())]
     legs.sort(key=sq.order_key)
     g = _Links(legs[:5 * GAME_LEGS], table)
@@ -336,7 +387,7 @@ def _trim(legs, table):
 
 
 def _grow(g, score, max_k, beam, goblin_cap, st):
-    """Connected groups of 2..max_k legs of one game and side -> {k: [(value, legs)]}, best first. score(leg) None = not usable now."""
+    """Connected groups of 2..max_k legs of one game -> {k: [(value, legs)]}, best first. score(leg) None = not usable now."""
     legs = g.legs
     sc = [score(l) for l in legs]
     gob = [1 if l.get("line_type") == "goblin" else 0 for l in legs]
@@ -360,7 +411,8 @@ def _grow(g, score, max_k, beam, goblin_cap, st):
                 j = bit.bit_length() - 1
                 if goblin_cap is not None and gb + gob[j] > goblin_cap:
                     continue
-                nxt.append((val + sc[j] + PAIR_W * bin(g.link[j] & mask).count("1"), m2, (reach | g.link[j]) & allowed, bad | g.bad[j], gb + gob[j], idx + (j,)))
+                pairs = sum(PAIR_W + RHO_W * g.rho[j, i] for i in idx if (j, i) in g.rho)
+                nxt.append((val + sc[j] + pairs, m2, (reach | g.link[j]) & allowed, bad | g.bad[j], gb + gob[j], idx + (j,)))
         if not nxt:
             break
         nxt.sort(key=lambda t: (-t[0], sorted(keys[i] for i in t[5])))
@@ -424,16 +476,17 @@ def _combine(groups, size, opts, table, taken, goblin_cap, st):
 
 
 def _candidates(legs, opts):
-    """The platform's legs a same-game slip may hold: the member's line rule, a sport whose same-game picks the app takes, one maps scope."""
+    """The platform's legs a corr / game slip may hold: the member's line rule, one maps scope."""
     lines = opts.get("lines") or "all"
-    return sq.scope_choice([l for l in legs if l["book"] == opts["platform"] and sq.line_ok(l, lines) and sq.same_match_allowed(l["book"], l["sport"])])[0]
+    return sq.scope_choice([l for l in legs if l["book"] == opts["platform"] and sq.line_ok(l, lines)])[0]
 
 
 def _linked(cands, table):
-    """{(sport, event, side): _Links} of every game and side with a listed pair."""
+    """{(sport, event): _Links} of every game with a listed pair, in the sports whose same-game picks the app takes."""
     by = {}
     for l in cands:
-        by.setdefault((l["sport"], l["event"], l["side"]), []).append(l)
+        if sq.same_match_allowed(l["book"], l["sport"]):
+            by.setdefault(_game(l), []).append(l)
     trimmed = {k: _trim(v, table) for k, v in by.items()}
     return {k: _Links(v, table) for k, v in trimmed.items() if v}
 
@@ -499,7 +552,7 @@ def build_pairs(legs, opts, table):
         slips.append(_pair_slip(sorted(got, key=lambda l: l["rank"]), table, mode, platform, et, ranked_n, reused))
         hit = {_game(l) for l in got}                               # only the games this slip used rank differently now
         for k, g in links.items():
-            if k[:2] in hit:
+            if k in hit:
                 grown[k] = _grow(g, score, size, beam, cap, st)
     short = _pair_shortage(cands, links, slips, opts, table, used) if len(slips) < count else None
     return {"slips": slips, "shortage": short, "search": {"nodes": st["nodes"], "exact": not st["cut"], "node_limit": COMBO_NODES, "pool_cap": GAME_LEGS}}
@@ -512,7 +565,7 @@ def _pair_slip(legs, table, mode, platform, et, ranked_n, reused):
             if _game(a) == _game(legs[j]):
                 kind, row = table.relation(a, legs[j])
                 if kind == "for":
-                    pairs.append({"a": i, "b": j, "text": pair_text(a, legs[j]), "rel": row["rel"], "lift": row["lift"], "rho": row["rho"],
+                    pairs.append({"a": i, "b": j, "text": pair_text(a, legs[j]), "id": pair_id(row), "rel": row["rel"], "lift": row["lift"], "rho": row["rho"],
                                   "stats": [a["stat"], legs[j]["stat"]], "table": table.version})
     n, games_ = len(pairs), len({_game(l) for l in legs})
     ranks = ", ".join(str(l["rank"]) for l in legs)
@@ -527,7 +580,9 @@ def _pair_shortage(cands, links, slips, opts, table, used):
     label, sports = rules.LABEL.get(platform, platform), tuple(opts.get("sports") or ())
     can = pair_sports(table, platform)
     if not any(s in can for s in sports):
-        return f"Grader lists no picks that move together for {_names(sports)} on {label}." + (f" Tick {_names(can)} to build correlated slips." if can else "")
+        other = next((p for p in sq.PLATFORMS if p != platform and any(s in pair_sports(table, p) for s in sports)), None)
+        return (f"Grader has no correlated picks for {_names(sports)} on {label}."
+                + (f" Choose {rules.LABEL.get(other, other)} under Platform, where it does." if other else f" Tick {_names(can)} to build correlated slips." if can else ""))
     if not cands:
         return f"No eligible legs on {label} with these settings right now. Widen your filters, tick more sports or try again later."
     if not links:
@@ -559,10 +614,8 @@ def games(legs, opts, table):
         grown = _grow(g, lambda l: sq._score(l, lambda _l: 0), sq.MAX_PICKS, 12, cap, {"nodes": 0, "cut": False})
         top = max([n for n, rows in grown.items() if any(len({_team(l) for l in r[1]}) > 1 for r in rows)], default=0)
         if top >= 2:
-            l = first[k[:2]]
-            x = out.setdefault(k[:2], {"id": f"{k[0]}|{k[1]}", "sport": k[0], "label": l["event_label"], "start": l["start"], "legs": 0, "max": 0})
-            x["legs"] += len(g.legs)
-            x["max"] = max(x["max"], top)
+            l = first[k]
+            out[k] = {"id": f"{k[0]}|{k[1]}", "sport": k[0], "label": l["event_label"], "start": l["start"], "legs": len(g.legs), "max": top}
     return sorted(out.values(), key=lambda x: (str(x["start"]), x["id"]))
 
 

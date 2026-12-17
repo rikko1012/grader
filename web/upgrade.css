@@ -384,6 +384,7 @@ html[data-upgrade] .u-below{grid-column:1/-1;margin:3px 0 0;font-size:12px;color
 /* bm-1 (SCOUT_BUILD_MODES): the one-tap builds on Auto-build, the choice panel under them, and a slip's "why these go together" */
 .bm{margin:18px 0 20px;--bm-ink:var(--sc-text,#e9ecf2);--bm-mute:var(--sc-muted,#9aa5bb);--bm-card:var(--sc-s1,#0f1524);--bm-edge:var(--sc-edge,rgba(160,180,230,.16));--bm-hue:#2bb3e0;font-family:var(--sc-font,inherit)}
 .bm>h3{margin:0 0 10px;font-size:15px;font-weight:600;line-height:1.2;color:var(--bm-ink)}
+#u-hub .bm .bm-tip{margin:10px 0 0;font-size:13px;color:var(--bm-ink)}
 #u-hub .bm>h3{color:var(--bm-ink)!important}
 .bm-row{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
 .bm-lead{grid-template-columns:minmax(0,1.35fr) repeat(3,minmax(0,1fr))}

@@ -481,12 +481,14 @@ def _rule_leg(l):
 def same_match_allowed(platform, sport=None):
     """Underdog publishes that opposing players of one match are allowed (the payout may shift); PrizePicks keeps its same-match
     limits in its app chart, so Grader does not offer them there. bm-1 (2026-12-17): asked about one sport, PrizePicks follows that
-    sport's own switch (workspace_rules.PP_SAME_GAME_NFL / PP_SAME_GAME_NBA, both closed; an esport has none)."""
+    sport's own switch (workspace_rules.pp_same_game: NFL, NBA and soccer; an esport has none). Asked without a sport - the
+    generator's Same match setting - PrizePicks stays closed."""
     return platform == "underdog" or (platform == "prizepicks" and sport is not None and rules.pp_same_game(sport))
 
 
-def problems(legs, platform, entry_type=None, same_match=False):
-    """Every hard rule a slip breaks, in member words ([] = the slip passes)."""
+def problems(legs, platform, entry_type=None, same_match=False, opposite_ok=False):
+    """Every hard rule a slip breaks, in member words ([] = the slip passes). opposite_ok (slip_modes.slip_problems only, which checks
+    every such pair itself): an Over and an Under of one match are not refused here."""
     out = []
     n = len(legs)
     if not MIN_PICKS <= n <= MAX_PICKS:
@@ -506,7 +508,7 @@ def problems(legs, platform, entry_type=None, same_match=False):
         mk = (l["sport"], l["event"])
         if mk in matches and not (same_match and same_match_allowed(platform, l["sport"])):
             out.append(f"{l['player']} and {matches[mk]['player']} share a match. One leg per match.")
-        elif mk in matches and matches[mk]["side"] != l["side"]:
+        elif mk in matches and matches[mk]["side"] != l["side"] and not opposite_ok:
             # deep dive 2026-11-16: an Over and an Under from one match both hit 2-3 points less often than unrelated legs
             # (every standard board row, both splits) - same-match legs stay on one side
             out.append(f"{l['player']} and {matches[mk]['player']} share a match on opposite sides. Same-match picks go the same way.")
