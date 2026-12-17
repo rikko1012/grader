@@ -117,7 +117,7 @@ def board(esc, doc, sp):
             for x in r.get("lines") or []:
                 mv = f'<s>{esc(_num(x["from"]))}</s>' if x.get("from") is not None else ""
                 apps += f'<span title="{esc(x["label"])}"{" class=df" if x["line"] != r["line"] else ""}><i>{esc(m2.SHORT.get(x["app"], x["label"][:2].upper()))}</i>{mv}{esc(_num(x["line"]))}</span>'
-            rows += (f'<li class="rw{" xtra" if j > 2 else ""}"><div class="rw-who">{_av(esc, r["name"])}<p><b>{esc(r["name"])}</b><small>{f"<em>{esc(r["role"])}</em>" if r.get("role") else ""}{esc(r["match"])}</small></p></div>'
+            rows += (f'<li class="rw{" xtra" if j > 2 else ""}"><div class="rw-who">{_av(esc, r["name"])}<p><b>{esc(r["name"])}</b><small>{f"<em>{esc(r["role"])}</em>" if r.get("role") else ""}{esc(r["team"])}</small></p></div>'
                      f'<p class="rw-mk"><b>{esc(r["stat"])}</b><small>{esc(r["per"])}</small></p>'
                      f'<p class="rw-ln"><b>{esc(_num(r["line"]))}</b><small>{esc(_app(r))}</small></p><p class="rw-pj"><em>Proj.</em><b>{esc(_num(r["proj"]))}</b></p>'
                      f'<p class="rw-gr">{_sd(r["side"])}<b>{esc(r["p"])}%</b></p><p class="rw-lt">{_g(r["g"], r["side"])}</p>'

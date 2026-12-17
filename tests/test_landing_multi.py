@@ -39,6 +39,7 @@ def _flags(monkeypatch, **over):
     # this suite tests the 2026-12-10 page, which now serves only with the second pass switched off (owner 2026-12-12: the
     # second pass serves at once, tests/test_landing_multi2.py); its tests pass SCOUT_LANDING_MULTI2="1" themselves
     monkeypatch.setenv("SCOUT_LANDING_MULTI2", "0")
+    monkeypatch.setenv("SCOUT_LANDING_MULTI3", "0")                 # nor the third pass (2026-12-17, tests/test_landing_multi3.py)
     for k, v in over.items():
         monkeypatch.setenv(k, v)
 
