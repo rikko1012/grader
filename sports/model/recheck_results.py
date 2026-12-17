@@ -3,7 +3,7 @@ import json
 import math
 import time
 from collections import Counter
-import stat_revisions as ledger
+from gradecore import stat_revisions as ledger
 
 PAGE = 768
 SECONDS = .65
@@ -44,7 +44,7 @@ def _window(con, last, ceiling, cap):
         (last, ceiling, cap)).fetchall()
 
 
-def check(scon, con, source, clock, *, budget=SECONDS, cap=PAGE):
+def check(scon, con, source, clock, *, cohorts, budget=SECONDS, cap=PAGE):
     """Keep the native clock. No member receipts or predictions are ever changed."""
     out = Counter()
     if budget <= 0 or cap <= 0:
@@ -67,7 +67,7 @@ def check(scon, con, source, clock, *, budget=SECONDS, cap=PAGE):
             break
         try:
             r = json.loads(doc)
-            if (cohort not in ("nmr1", "n8r1", "rvs1", "rvs2")
+            if (cohort not in cohorts or cohorts[cohort] != r.get("sport")
                     or r.get("timing_unresolved") is not False or not r.get("result_sources")
                     or r.get("status") not in ("played", "void")):
                 continue

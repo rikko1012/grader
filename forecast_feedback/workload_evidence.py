@@ -129,7 +129,7 @@ def _native_rows(con, sport, bounds, basis):
         ceiling = (con.execute("SELECT coalesce(max(rowid),0) FROM fwd_market_retry").fetchone()[0]
                    if bounds is None else bounds[3] if len(bounds) >= 4 else 0)
     # The correction ceiling, like the other three watermarks, is frozen on page one.
-    import stat_revisions as settled_stats
+    from gradecore import stat_revisions as settled_stats
     high = (settled_stats.ceiling(con) if bounds is None else bounds[4] if len(bounds) == 5 else 0) if not line_only else 0
     resolve = settled_stats.review(con, through=high)
     page = con.execute(f"""

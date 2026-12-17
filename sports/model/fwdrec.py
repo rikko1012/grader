@@ -62,7 +62,7 @@ from types import SimpleNamespace
 
 from .. import config
 from . import trial_queue
-import stat_revisions as settled_stats
+from gradecore import stat_revisions as settled_stats
 
 # Only the forecast runner supplies this optional annotation factory for a single pass.
 _price_writer = ContextVar("forecast_price_writer", default=None)
@@ -1076,7 +1076,7 @@ def settle(scon, now=None, path=None, budget_s=SETTLE_S, max_events=SETTLE_EVENT
             try:
                 from . import recheck_results
                 out["recheck"] = recheck_results.check(
-                    scon, con, _stat_result, _now, budget=room-.05, cap=max_rows-done)
+                    scon, con, _stat_result, _now, cohorts=COHORTS, budget=room-.05, cap=max_rows-done)
                 con.commit()
             except Exception as exc:  # separate transaction from all ordinary settlements
                 con.rollback()

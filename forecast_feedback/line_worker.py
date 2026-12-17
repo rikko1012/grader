@@ -138,7 +138,7 @@ def _observations(con, sport, day, pooled=None):
 
 
 def _native(con, sport, day, pooled=None):
-    import stat_revisions as settled_stats
+    from gradecore import stat_revisions as settled_stats
     resolve = settled_stats.review(con, before=op.iso(day))
     prefix = NATIVE[sport]
     if not con.execute(

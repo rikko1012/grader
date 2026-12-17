@@ -884,7 +884,7 @@ def _stat(scon, league, ev, eid, stat, value, at, part="played"):
 
 
 def test_late_final_is_separate_and_only_available_at_observation(worlds, tmp_path, monkeypatch):
-    import stat_revisions as settled_stats
+    from gradecore import stat_revisions as settled_stats
     from forecast_feedback import workload_evidence
     L = LEAGUES["nba"]
     d = _settle_world(worlds, tmp_path, "nba", "later")

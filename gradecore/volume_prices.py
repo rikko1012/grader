@@ -230,7 +230,7 @@ def previous(row, res, settled_at, day):
 
 
 def _history(con, prefix, day):
-    import stat_revisions as settled_stats
+    from . import stat_revisions as settled_stats
     if prefix == "n8r1":
         resolve = settled_stats.review(con, before=day)
         sql = """SELECT r.row_json,t.result_json,t.settled_at

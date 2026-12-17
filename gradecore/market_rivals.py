@@ -199,7 +199,7 @@ def _history(con, prefix, day):
                JOIN {prefix}_rows r ON r.row_id=t.row_id
                WHERE t.cohort=? AND t.settled_at<? AND t.status='played' AND t.timing_unresolved=0
                ORDER BY t.settled_at DESC, t.rowid DESC LIMIT ?"""
-    import stat_revisions as settled_stats
+    from . import stat_revisions as settled_stats
     resolve = settled_stats.review(con, before=day)
     cutoff = _at(day)
     for j, k, s in con.execute(sql, (prefix, day, MAX_HISTORY)):
