@@ -23,7 +23,14 @@ file's mtime every 30 s). A source that cannot be read changes nothing (a transi
 What a contained market shows on every member surface: the chance and the side as "Lean Over / Lean Under", no letter,
 0U stake, and one banner per contained sport: "<Sport> letters are held until stated chances match results."
 Never "No bet". Slips: a held leg has no rating (workspace_rules: no EV, no slip header; the generators take rated legs
-only)."""
+only).
+
+sel-1 (owner 2026-12-17, "beat the market must be fixed by tonight"; CS2_SEL1, default ON, =0 rolls back): CS2 kills letters
+are held by this same per-stat path, whatever SCOUT_LETTER_CONTAINMENT says. Protocol frozen before the test
+(cs2_scout_ops/logs/sel_1217/PROTOCOL_sel-1.md), walk-forward with each later block's groups chosen from earlier blocks:
+headshots Maps 1-2 at a stated 60%+ won 58.4% (688, match CI [54.6, 62.4]) - above the 54.2% a 5/6-pick flex leg needs -
+and keep their letters; kills at 60%+ won 52.3% (1,133 over all scopes; Maps 1-2 alone 53.6% of 1,033). Display only, like
+the rest of lc-1: chances, sides, projections and every logged forecast are unchanged."""
 import json
 import os
 import threading
@@ -48,6 +55,19 @@ _JOB = {"thread": None, "at": None, "results": None, "applied": None, "errors": 
 _LOCK = threading.Lock()
 
 
+SEL_VERSION = "sel-1"
+SEL_FLAG = "CS2_SEL1"
+SEL_STATS = {"cs2": ("kills",)}
+SEL_BANNER = "{sport} {names} picks show as Lean: top grades there have not won often enough on past results."
+
+
+def sel_stats(sport):
+    """sel-1: the stats of this sport whose letters are held (CS2_SEL1, default ON)."""
+    if os.environ.get(SEL_FLAG, "1").strip().lower() in ("0", "off", "false", "no"):
+        return ()
+    return SEL_STATS.get(sport, ())
+
+
 def enabled():
     return os.environ.get(FLAG, "").strip().lower() in _ON
 
@@ -69,9 +89,10 @@ def state(sport):
         return {"contained": True, "stats": [], "source": "owner"}
     if _calibration_held(sport):
         return {"contained": True, "stats": [], "source": "calibration"}
+    sel = list(sel_stats(sport))
     if not enabled():
-        return {"contained": False, "stats": [], "source": "flag off"}
-    return {"contained": bool(st["contained"]), "stats": list(st.get("stats") or []),
+        return {"contained": False, "stats": sel, "source": SEL_VERSION if sel else "flag off"}
+    return {"contained": bool(st["contained"]), "stats": sorted(set(st.get("stats") or []) | set(sel)),
             "source": "check" if st["source"] == "file" else "default"}
 
 
@@ -101,6 +122,8 @@ def banner(sport, st=None):
         return f"{LABEL[sport]} letters are held until stated chances match results."
     if st.get("stats"):
         names = " and ".join(STAT_LABEL.get(s, s) for s in st["stats"])
+        if st.get("source") == SEL_VERSION:
+            return SEL_BANNER.format(sport=LABEL[sport], names=names)
         return f"{LABEL[sport]} {names} letters are held until stated chances match results."
     return None
 

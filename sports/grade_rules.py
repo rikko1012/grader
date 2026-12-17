@@ -40,6 +40,14 @@ Rules and their switches (each one line to roll back: set the variable and rebui
   NBA_BEST_PROP (default OFF; =1 turns it on - display only, never rendered in a browser, ~85-90% Unders: owner call)
       - bp-1: for each NBA player and game, the one lettered pick'em quote with the highest shown chance is marked
       featured (q.x.bp = 1). No grade, chance or stake changes.
+
+  SPORTS_SEL1 (default ON; =0 rolls back on the next board build) - sel-1 (owner 2026-12-17: "beat the market must be
+      fixed by tonight"). Protocol frozen before the test: cs2_scout_ops/logs/sel_1217/PROTOCOL_sel-1.md. Walk-forward, the
+      groups of each later block chosen from earlier blocks only: NBA picks at a stated 60%+ in the kept stats won 59.6%
+      (1,757, game CI [57.4, 61.9]; Dec 14-16 holdout 59.7% of 308), NFL 59.8% (393, [54.7, 65.0]) - above the 54.2% a
+      5/6-pick flex leg needs. The stats below had 100+ such picks and won under 56% (NBA points 52.2% of 1,015; NFL
+      rec_yds 53.3% of 454, rush_att 52.2% of 316, rush_yds 47.9% of 263): their A-C letters are shown as "Lean <side>"
+      (side, chance and projection unchanged; never a slip leg by letter). The as-shown record follows the board.
 """
 from __future__ import annotations
 
@@ -54,6 +62,9 @@ SIDE_TEXT = {"over": "Over only line - Grader grades lines that offer both sides
              "under": "Under only line - Grader grades lines that offer both sides",
              None: "Grader's side is not offered on this line"}
 HOLD_TEXT = SIDE_TEXT[None]               # SPORTS_PP_SIDE_HOLD alone: the line's listed side keeps its letter
+SEL_VERSION = "sel-1"
+SEL_STATS = {"nba": frozenset({"points"}), "nfl": frozenset({"rec_yds", "rush_att", "rush_yds"})}
+SEL_WHY = "Shown as Lean: top grades on this stat have not won often enough on past results"
 MV_WHY = "Shown as Lean: this line already moved more than 0.75 toward Grader's side since it opened"
 
 
@@ -108,6 +119,24 @@ def mvlean_active(league, forecast_at):
     """The ONE activation test of mvlean-1 for the board, the record's Grades table and its recent list: flag on,
     NBA_MVLEAN1_FROM set and the forecast saved at or after it."""
     return mvlean_on(league) and _at_or_after(forecast_at, mvlean_from())
+
+
+def sel_on(league=None, stat=None):
+    """SPORTS_SEL1 (default ON): sel-1 shows this league's listed stats as Lean."""
+    return _on("SPORTS_SEL1", "1") and (league is None or (stat is None and league in SEL_STATS)
+                                        or stat in SEL_STATS.get(league, ()))
+
+
+def mark_sel(league, row, x):
+    """sel-1: an A-C letter on a stat that did not win above break-even on later results -> Lean (side and chance kept).
+    Uses the mvlean-1 mark fields, so marks_of / letter_for / the as-shown record read it like any board Lean."""
+    if not x or not x.get("ln") or x.get("gr") not in ("A", "B", "C") or not sel_on(league, row.get("stat")):
+        return False
+    x["gr0"] = x["gr"]
+    x["gr"] = "Lean"
+    x["mr"] = SEL_VERSION
+    x["mw"] = SEL_WHY
+    return True
 
 
 def pp_side_hold_on():
@@ -283,7 +312,7 @@ def preview_letter(x):
     alone is not enough: pb-1 and cf-1 also write it, and their Lean is the letter members see.)"""
     if not x:
         return None
-    return x.get("gr0") if x.get("mr") == MVLEAN_VERSION else x.get("gr")
+    return x.get("gr0") if x.get("mr") in (MVLEAN_VERSION, SEL_VERSION) else x.get("gr")
 
 
 def preview_quote(league, row, q, opens):

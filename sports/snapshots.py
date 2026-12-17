@@ -1444,7 +1444,9 @@ def build(con, league, now=None, base=None, history=True, results=True):
         n_players += 1
     sizes["board_view"] = view_out.close()
     # bp-1 (display only): one featured best prop per NBA player and game, from the guarded signals (grade_rules)
-    manifest["grade_rules"] = {"mvlean": {"version": grade_rules.MVLEAN_VERSION, "on": grade_rules.mvlean_on(league),
+    manifest["grade_rules"] = {"sel": {"version": grade_rules.SEL_VERSION, "on": grade_rules.sel_on(league),
+                                       "stats": sorted(grade_rules.SEL_STATS.get(league, ()))},
+                               "mvlean": {"version": grade_rules.MVLEAN_VERSION, "on": grade_rules.mvlean_on(league),
                                           "from": grade_rules.mvlean_from(),
                                           "open_keys": len(opens)},
                                "pp_side_hold": grade_rules.pp_side_hold_on(), "pp_onesided": grade_rules.pp_onesided_on(),
@@ -1670,6 +1672,7 @@ def guard_row(league, row, forecasts, view_row, now, avail=None, opens=None, cou
             x = grade_rules.side_hold(q, x) or x         # os-2 (SPORTS_PP_SIDE_HOLD): no letter on a side PP does not list
             grade_rules.mark_quote(league, row, q, x, opens,    # mvlean-1 (NBA, default off): moved toward Grader's side
                                    (forecasts.get(fid or "") or {}).get("forecast_at"))   # -> Lean (same test as the record)
+            grade_rules.mark_sel(league, row, x)         # sel-1 (default on): stats that did not hold up -> Lean
             # po-1204 (R3): a sportsbook / exchange price older than the too-old limit is held LAST (an existing hold keeps
             # its code); logged like sg-2 so tracked picks (held_quote) refuse it too
             x, pcode = board_view.price_age_hold(league, x, q.get("platform"), q.get("last_seen_at") or q.get("observed_at"), now)

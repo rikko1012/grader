@@ -29,6 +29,8 @@ def no_live_prizepicks(monkeypatch, tmp_path):
     monkeypatch.setattr(dota_pp_direct, "SNAPSHOT", tmp_path / "dota_pp_last.json")
     monkeypatch.setattr(dota_pp_direct, "LINES", tmp_path / "dota_pp_lines.jsonl")
     monkeypatch.setenv("SCOUT_DOTA_PP_DIRECT", "0")
+    monkeypatch.setenv("SPORTS_SEL1", "0")      # sel-1 (live default ON): sports/tests/test_sel1_1217.py turns it on
+    monkeypatch.setenv("CS2_SEL1", "0")         # the CS2 half: tests/test_sel1_cs2_1217.py turns it on
     dota_pp_direct.reset()
 
 
