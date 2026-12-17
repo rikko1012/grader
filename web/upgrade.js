@@ -80,16 +80,19 @@
     }
     return err;
   }
+  /* speed-1217: an answer the page head already asked for (server.FAST_HEAD), taken once; null = ask as always */
+  const early = async (path) => { const p = window.scoutFast === true && !TOKEN && window.scoutEarly ? window.scoutEarly(path) : null; const r = p ? await p : null; return r && r.ok ? r : null; };
   async function apiOnce(path, body, keepalive) {
     if (SESSION.ended) throw sessionError();
     // These two shared GETs can wait for a cold build. Price age checks still use the original timestamps.
+    const pre = body === undefined && path === "me" ? await early(path) : null;
     const priceRead = body === undefined && (path === "market-tools" || path === "auto-slips");
     const timeout = path.startsWith("sport-lines?") ? 7000 : priceRead ? 30000 : 15000;
     const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), timeout), headers = TOKEN ? { "X-Admin-Token": TOKEN } : {};
     try {
       const opt = { signal: ctl.signal, credentials: "same-origin", headers };
       if (body !== undefined) Object.assign(opt, { method: "POST", body: JSON.stringify(body), keepalive: !!keepalive, headers: Object.assign({ "Content-Type": "application/json" }, headers) });
-      const r = await fetch(API + path, opt);
+      const r = pre || await fetch(API + path, opt);
       noteServerTime(r);
       let doc = null;
       try { doc = await r.json(); } catch (e) { if (priceRead && r.ok) throw e; }
@@ -204,9 +207,10 @@
   async function boardRead(path, etag) {
     for (let i = 0; ; i++) {
       if (SESSION.ended) throw sessionError();                        /* signed out mid-visit: the board poll stops asking */
+      const pre = !etag && i === 0 ? await early(path) : null;
       const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 15000), headers = Object.assign(TOKEN ? { "X-Admin-Token": TOKEN } : {}, etag ? { "If-None-Match": etag } : {});
       try {
-        const r = await fetch(API + path, { signal: ctl.signal, credentials: "same-origin", headers, cache: "no-store" });
+        const r = pre || await fetch(API + path, { signal: ctl.signal, credentials: "same-origin", headers, cache: "no-store" });
         if (r.status === 304 && etag) return { same: true };
         let doc = null;
         try { doc = await r.json(); } catch (e) { doc = null; }

@@ -253,9 +253,16 @@
   /* ft-1209: a phone / tablet card whose line 4 (meta beside Compare, +N props, watch, add) cannot fit on one line takes the two-line
      footer (.sc-foot2: meta, then the controls under it). The controls never shrink below their width (board.css ft-1209), so such
      a row is wider than itself; rows that fit keep the one-line footer. Clear all, one layout, read all, write all. */
-  function fitFooters() {
+  function fitFooters(every) {
     if (!DESK || DESK.matches) return;
     var all = document.querySelectorAll('#hub-rows>tr[data-record]'), wide = [];
+    /* speed-1217: a row is measured once; a resize or the fonts arriving measures every row again. A row that kept its node kept its
+       width, so a refresh that changed two rows lays out for two */
+    if (FAST && every !== true) {
+      all = [].filter.call(all, function (tr) { return !tr.__fit; });
+      if (!all.length) return;
+    }
+    if (FAST) for (var f = 0; f < all.length; f++) all[f].__fit = true;
     for (var i = 0; i < all.length; i++) all[i].classList.remove('sc-foot2');
     for (var j = 0; j < all.length; j++) wide.push(all[j].scrollWidth > all[j].clientWidth + 1);
     for (var k = 0; k < all.length; k++) if (wide[k]) all[k].classList.add('sc-foot2');
@@ -294,14 +301,19 @@
   }
   var railUser = false, railBusy = false;
   function slipN() { var c = $('hub-slip-count'); return c ? parseInt(c.textContent, 10) || 0 : 0; }
+  /* speed-1217: reading window.innerWidth lays the page out; the width only changes on a resize */
+  var FAST = window.scoutFast === true, vwSeen = 0;
+  function viewWidth() { return FAST ? (vwSeen || (vwSeen = window.innerWidth)) : window.innerWidth; }
+  window.addEventListener('resize', function () { vwSeen = 0; });
   function railAuto() {
     var hub = $('u-hub'), btn = $('hub-focus');
     if (!hub || !btn) return;
     var n = slipN();
-    hub.classList.toggle('sc-slip-empty', n === 0);
+    if (!FAST || hub.classList.contains('sc-slip-empty') !== (n === 0)) hub.classList.toggle('sc-slip-empty', n === 0);
     if (n === 0) railUser = false;
-    if (window.innerWidth < 1025 || hub.classList.contains('h-studio-mode') || railUser) return;
-    var want = n > 0 && window.innerWidth >= 1440, open = !hub.classList.contains('h-focus-board');
+    var vw = viewWidth();
+    if (vw < 1025 || hub.classList.contains('h-studio-mode') || railUser) return;
+    var want = n > 0 && vw >= 1440, open = !hub.classList.contains('h-focus-board');
     if (open !== want) { railBusy = true; try { btn.click(); } finally { railBusy = false; } }
   }
   document.addEventListener('click', function (e) {
@@ -487,7 +499,7 @@
       var head = $('hub-table') && $('hub-table').tHead;
       if (head) mo.observe(head, {childList: true});
       wireSearch(hub);
-      var fitQ = 0, refit = function () { if (!fitQ) fitQ = requestAnimationFrame(function () { fitQ = 0; try { fitFooters(); } catch (e) { /* one-line footer */ } }); };
+      var fitQ = 0, refit = function () { if (!fitQ) fitQ = requestAnimationFrame(function () { fitQ = 0; try { fitFooters(true); } catch (e) { /* one-line footer */ } }); };
       window.addEventListener('resize', refit);
       if (document.fonts && document.fonts.ready) document.fonts.ready.then(refit);
       run();

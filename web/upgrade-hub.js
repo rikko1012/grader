@@ -106,12 +106,51 @@ export function mount(C) {
   /* QOL 2026-11-07: search ignores case and accents (Jokić = jokic) and matches every word typed, in any order */
   /* one fold for the board search and the Price check search (merge 1107): case, accents and extra spaces folded */
   const fold=s=>String(s??'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/\s+/g,' ').trim();
+  let foldIn=null,foldOut='';
+  const foldQ=q=>{if(q!==foldIn){foldOut=fold(q);foldIn=q;}return foldOut;};   /* the typed search is folded once, not once per line */
   const textHas=(text,q)=>{const t=fold(text);return fold(q).split(/\s+/).filter(Boolean).every(w=>t.includes(w));};
   const allowed = () => Object.keys(SPORTS).filter(s => R.me.sports && R.me.sports[s]);
   /* dota-grades-on-1211: the Generator lists Dota only once its board has a slip leg (letters on); otherwise as before (no Dota box) */
   const dotaSlips = () => { const b = R.boards && R.boards.dota; return !!(b && b.recs && [...b.recs.values()].some(r => r && r.slip_ok)); };
   const key = r => [r.sport,r.offer.platform,r.offer.offer_id].join('|');
   const playerKey = r => r.sport+'|'+r.player.key;
+  /* speed-1217 (SCOUT_FAST_PAGES, default on; "0" = every paint as before): the same board, drawn with less work. The page head sets
+     window.scoutFast. Display mechanics only: no row, count, order, text or price age changes.
+     - LIVE: the open lines of one paint (not started, source current), filtered once and read by every counter of that paint
+     - putRows / setHtml: a row whose markup did not change keeps its node, so a refresh lays out only what changed. The markup holds
+       the line's age, so a line whose age moved is always a changed row
+     - afterFrame: reads that need a finished layout wait until the frame is drawn instead of forcing a layout in the middle of one */
+  const FAST=window.scoutFast===true;
+  let LIVE=null;
+  const openLines=src=>src.filter(r=>!C.started(r)&&!unavailableReason(r));
+  const liveOf=src=>{if(!LIVE)return openLines(src);let l=LIVE.get(src);if(!l){l=openLines(src);LIVE.set(src,l);}return l;};
+  function setHtml(el,html){if(FAST&&el.__h===html)return;el.innerHTML=html;el.__h=html;}
+  function setText(el,t){if(!FAST||el.textContent!==t)el.textContent=t;}
+  const laterJobs=new Map();let laterQ=false;
+  function afterFrame(name,fn){
+    laterJobs.set(name,fn);if(laterQ)return;laterQ=true;
+    let ran=false;
+    const go=()=>{if(ran)return;ran=true;laterQ=false;const l=[...laterJobs.values()];laterJobs.clear();for(const f of l)try{f();}catch(e){/* a cosmetic fit: the next paint tries again */}};
+    requestAnimationFrame(()=>{const c=new MessageChannel();c.port1.onmessage=()=>{c.port1.close();go();};c.port2.postMessage(0);});
+    setTimeout(go,400);                                        /* a hidden tab draws no frame */
+  }
+  /* parts: [{html, sig}] in order, each one or more <tr>; the same sig keeps the same nodes (with the v3 look already on them) */
+  function putRows(box,parts){
+    if(!FAST){box.innerHTML=parts.map(p=>p.html).join('');return;}
+    const had=new Map();
+    for(const p of box.__parts||[]){if(p.nodes.some(n=>n.parentNode!==box||n.__changed))continue;const l=had.get(p.sig);if(l)l.push(p);else had.set(p.sig,[p]);}
+    const next=[],fresh=[];
+    for(const p of parts){const old=had.get(p.sig)?.shift(),q={sig:p.sig,nodes:old?old.nodes:[]};if(!old)fresh.push([q,p.html]);next.push(q);}
+    if(fresh.length){                                          /* one parse for every new row; a marker row ends each part */
+      const t=document.createElement('template');t.innerHTML='<table><tbody>'+fresh.map(([,h])=>h+'<tr data-cut></tr>').join('')+'</tbody></table>';
+      let i=0;for(const tr of [...t.content.firstChild.tBodies[0].rows]){if(tr.hasAttribute('data-cut'))i++;else fresh[i][0].nodes.push(tr);}
+    }
+    const keep=new Set(next.flatMap(q=>q.nodes));
+    for(const n of [...box.childNodes])if(!keep.has(n))n.remove();
+    let at=box.firstChild;
+    for(const q of next)for(const n of q.nodes){if(n===at)at=at.nextSibling;else box.insertBefore(n,at);}
+    box.__parts=next;
+  }
   const num = n => typeof n === 'number' && Number.isFinite(n);
   const filters = () => ({minGrade:H.minGrade,sport:H.sport,book:H.book,q:H.q,side:H.side,sort:H.sort,sortDir:H.sortDir,stat:H.stat,league:H.league,game:H.game,onlyDiff:H.onlyDiff,watched:H.watched,freshOnly:H.freshOnly,soonOnly:H.soonOnly,movedOnly:H.movedOnly});
   const filterKeys = ['minGrade','sport','book','q','side','sort','sortDir','stat','league','game','onlyDiff','watched','freshOnly','soonOnly','movedOnly'];
@@ -169,7 +208,7 @@ export function mount(C) {
       && (!f.freshOnly||!unavailableReason(r))
       && (!f.movedOnly||r.offer.moved_from!=null)
       && (!f.soonOnly||(Date.parse(r.event.start_utc)>Date.now()&&Date.parse(r.event.start_utc)-Date.now()<=3600000))
-      && (!f.q||!fold(f.q)||searchText(r).includes(fold(f.q)));
+      && (!f.q||!foldQ(f.q)||searchText(r).includes(foldQ(f.q)));
   }
   /* N6 (site audit 2026-11-06): Side reads Grader's lean; a line with no lean (most NBA / NFL rows) is listed under each side its book
      offers, so "Under" never empties a board that has Under lines. Minimum grade applies only where the tab has letters to rank: on a
@@ -190,7 +229,7 @@ export function mount(C) {
     // owner rules (no unsure labels; transient failures hide the line): a row whose source is stale, failed or held is left off, never labelled
     // games stay together: start time, then the game, then the player (a game header row opens each run)
     // never sort by an empty column: with no edge on any shown line, Edge sorting falls back to start time and the sort control says so
-    const f=boardFilter(), list=boardSource().filter(r=>!C.started(r)&&!unavailableReason(r)&&matches(r,f));
+    const f=boardFilter(), list=liveOf(boardSource()).filter(r=>matches(r,f));
     const sort=SORT_KEYS.includes(H.sort)?H.sort:DEFAULT_SORT;
     H.sortFallback=(sort==='edge'&&!list.some(r=>edgeValue(r)!=null))||(sort==='medge'&&!list.some(r=>mxValue(r)!=null))||(sort==='hit'&&!list.some(r=>parOf(r)?.hit))||(WINDOWS.has(sort)&&!list.some(r=>sortValue(r,sort)!=null));
     H.sortBy=H.sortFallback?'start':sort;
@@ -209,6 +248,7 @@ export function mount(C) {
       ||(researched.size?Number(researched.has(gameKey(b)))-Number(researched.has(gameKey(a))):0)
       ||gameKey(a).localeCompare(gameKey(b))
       ||Number(!!a.view_only)-Number(!!b.view_only)||a.player.name.localeCompare(b.player.name);
+    if(FAST)return mapsFirst(sortFast(list,asc,start,researched));
     /* an empty cell (no side, no games at this line, no edge) sorts after every filled one, in either direction */
     const byValue=(x,y)=>x==null&&y==null?0:x==null?1:y==null?-1:(asc?x-y:y-x);
     return mapsFirst(list.sort((a,b)=> {
@@ -225,6 +265,23 @@ export function mount(C) {
       if(H.sortBy==='hit'){const x=parOf(a)?.hit,y=parOf(b)?.hit,rk=h=>!h?2:h.below?1:0;return rk(x)-rk(y)||(x&&y?y.key-x.key:0)||byStart(a,b);}
       return byStart(a,b);
     }));
+  }
+  /* speed-1217: the comparator of rows() below, with each line's values read once instead of on every comparison (an 8,000-line board
+     compares ~100,000 times). Same order, same ties (both sorts are stable): tests/test_speed_pages_1217_browser.py holds them equal */
+  function sortFast(list,asc,start,researched) {
+    const by=H.sortBy, win=by==='line'||WINDOWS.has(by), useEv=P('edge');
+    const rows=list.map(r=>{const gk=gameKey(r);return {r,t:start(r),gk,re:researched.size&&researched.has(gk)?1:0,vo:r.view_only?1:0,n:r.player.name,
+      v:by==='chance'?sortValue(r,'chance'):win?sortValue(r,by):by==='medge'?mxValue(r):by==='edge'?edgeValue(r):null,
+      tier:by==='chance'||by==='edge'?noStakeTier(r):0, ev:by==='edge'&&useEv&&evOf(r)?1:0, h:by==='hit'?parOf(r)?.hit:null};});
+    const byStart=(a,b)=>a.t-b.t||b.re-a.re||(a.gk===b.gk?0:a.gk.localeCompare(b.gk))||a.vo-b.vo||(a.n===b.n?0:a.n.localeCompare(b.n));
+    const byValue=(x,y)=>x==null&&y==null?0:x==null?1:y==null?-1:(asc?x-y:y-x);
+    const rk=h=>!h?2:h.below?1:0;
+    const cmp=by==='start'?(a,b)=>asc?byStart(a,b):byStart(b,a)
+      :by==='player'?(a,b)=>(asc?1:-1)*a.n.localeCompare(b.n)||byStart(a,b)
+      :by==='chance'||by==='edge'?(a,b)=>a.v==null&&b.v==null?byStart(a,b):a.v==null?1:b.v==null?-1:(a.tier-b.tier)||(b.ev-a.ev)||(asc?a.v-b.v:b.v-a.v)||byStart(a,b)
+      :win||by==='medge'?(a,b)=>byValue(a.v,b.v)||byStart(a,b)
+      :by==='hit'?(a,b)=>rk(a.h)-rk(b.h)||(a.h&&b.h?b.h.key-a.h.key:0)||byStart(a,b):byStart;
+    return rows.sort(cmp).map(x=>x.r);
   }
   /* owner 2026-11-12 ("make sure map 1-2 lines show before map 1 lines"): in the default view (no sort chosen by the member), one
      player's stat on several maps scopes stays together where its first row landed, Maps 1-3, then Maps 1-2, then Map 1. A sort the
@@ -298,7 +355,8 @@ export function mount(C) {
   }
   /* QA 2026-12-10 books-11: the book row scrolls sideways on a phone; while books sit past its right edge it fades there, so the
      hidden pills read as "more this way" */
-  function pillsMore() {
+  function pillsMore(e) {
+    if(FAST&&!e?.type){afterFrame('pills',()=>pillsMore({type:'fit'}));return;}
     const el=$('hub-platform');if(!el)return;
     if(!el.dataset.moreWatch){el.dataset.moreWatch='1';el.addEventListener('scroll',pillsMore,{passive:true});addEventListener('resize',pillsMore,{passive:true});}
     el.classList.toggle('h-more-right',el.scrollWidth>el.clientWidth+4&&el.scrollLeft+el.clientWidth<el.scrollWidth-4);
@@ -477,8 +535,7 @@ export function mount(C) {
     const counts=new Map(),tabCount=s=>counts.get(s)||0;
     if(everyRead){
       const all=boardFilter('all'), bySport=new Map(sports.map(s=>[s,boardFilter(s)]));
-      for(const r of boardSource()){
-        if(C.started(r)||unavailableReason(r))continue;
+      for(const r of liveOf(boardSource())){
         if(matches(r,all))counts.set('all',tabCount('all')+1);
         const f=bySport.get(r.sport);
         if(f&&matches(r,f))counts.set(r.sport,tabCount(r.sport)+1);
@@ -512,6 +569,9 @@ export function mount(C) {
     }
     /* ns-member-1: a strip wider than the screen scrolls sideways; keep the open tab fully in view (8 px clear of either edge).
        Existing sports can also exceed the available width. */
+    if(FAST)afterFrame('strip',fitStrip);else fitStrip();
+  }
+  function fitStrip(){
     {const st=$('hub-sports'),on=st.querySelector('[aria-pressed="true"]');if(on&&st.scrollWidth>st.clientWidth+1){const sr=st.getBoundingClientRect(),br=on.getBoundingClientRect();
       if(br.left<sr.left+8)st.scrollLeft-=sr.left+8-br.left;else if(br.right>sr.right-8)st.scrollLeft+=br.right-(sr.right-8);}}
   }
@@ -529,8 +589,8 @@ export function mount(C) {
     syncSportTabs();
     const sportRows=H.records.filter(r=>!C.started(r)&&(H.sport==='all'||r.sport===H.sport));
     const markets=[...new Map(sportRows.map(r=>[statKey(r),r.market.stat_label+(H.sport==='all'?' · '+SPORTS[r.sport]:'')])).entries()];
-    $('hub-stat').innerHTML='<option value="all">All markets</option>'+markets.sort((a,b)=>a[1].localeCompare(b[1])).map(([id,name])=>`<option value="${esc(id)}">${esc(name)}</option>`).join('');
-    $('hub-stat').value=H.stat;
+    setHtml($('hub-stat'),'<option value="all">All markets</option>'+markets.sort((a,b)=>a[1].localeCompare(b[1])).map(([id,name])=>`<option value="${esc(id)}">${esc(name)}</option>`).join(''));
+    if(!FAST||$('hub-stat').value!==H.stat)$('hub-stat').value=H.stat;
     const lgs=[...new Map(sportRows.filter(r=>r.event.competition&&['soccer','tennis'].includes(r.sport)).map(r=>[leagueKey(r),leagueName(r)+(H.sport==='all'?' · '+SPORTS[r.sport]:'')])).entries()]
       .sort((a,b)=>((LEAGUE_FIRST.indexOf(a[0])+1||99)-(LEAGUE_FIRST.indexOf(b[0])+1||99))||a[1].localeCompare(b[1]));
     const lgSel=$('hub-league');
@@ -564,9 +624,9 @@ export function mount(C) {
   const pxCtx = r => ({notOffered:notOffered(r),notOfferedWhy:notOffered(r)?notOfferedWhy(r):'',platforms:C.PLATFORMS,lineKind:C.lineKind,oddsPref:H.par.odds,age,bookLabel:p=>C.PLATFORMS[p]?.label||String(p||'').replace(/^./,c=>c.toUpperCase()),extra:MX?(bestOf(r)?.bk||[]):[]});
   const STRIP = [['l5','L5'],['l10','L10'],['l20','L20'],...(COLS?[['h2h','H2H'],['season','SZN']]:[])];
   const STRIP_TITLE = {l5:'Last 5 results at this line',l10:'Last 10 results at this line',l20:'Last 20 results at this line',h2h:"Past meetings with tonight's opponent, at this line",season:"This season's results, at this line"};
-  const currentLines = () => H.records.filter(r=>!C.started(r)&&!unavailableReason(r));
+  const currentLines = () => liveOf(H.records);
   /* qa-boards-1210 (boards-3): the open tab's own open lines - an extra book's rows (boardSource), else the board's */
-  const tabLines = () => isExtra(H.book)?boardSource().filter(r=>!C.started(r)&&!unavailableReason(r)):currentLines();
+  const tabLines = () => isExtra(H.book)?liveOf(boardSource()):currentLines();
   /* one hit-strip cell: the rate on the cell, the exact counts in its tooltip; a window with fewer games than its size says so there */
   function stripCell(r,w,label) {
     const t=C.tallies(r)[w], side=r.scout.side, opp=r.player.opponent||'this opponent';
@@ -667,7 +727,7 @@ export function mount(C) {
     if(isExtra(id)&&id===H.book&&H.extraState?.book===id&&H.extraState.state!=='loading')return H.extraState.state==='ok'?H.extraRecs.filter(r=>(H.sport==='all'||r.sport===H.sport)&&!C.started(r)&&!unavailableReason(r)).length:null;
     /* a count the server kept from the last good read (named under "kept": bookCount reads it as unknown) prints no number either */
     if(isExtra(id)){const sp=H.sport==='all'?visibleSports():[H.sport],v=sp.map(s=>bookCount(id,s)).filter(Number.isInteger);return v.length?v.reduce((a,b)=>a+b,0):null;}
-    return H.records.filter(r=>r.offer.platform===id&&(H.sport==='all'||r.sport===H.sport)&&!C.started(r)&&!unavailableReason(r)).length;
+    return currentLines().filter(r=>r.offer.platform===id&&(H.sport==='all'||r.sport===H.sport)).length;
   }
   function syncPlays() {
     $('hub-platform').querySelectorAll('[data-hub="book"]').forEach(b=>{
@@ -699,7 +759,7 @@ export function mount(C) {
   /* by player: the member's choice, or a search that lands on a few players (their props together, grouped by stat) */
   const byPlayer=groups=>H.groupBy==='player'||(!!fold(H.q)&&new Set(groups.map(g=>g.player)).size<=3);
   function boardGroups(list){
-    const src=boardSource().filter(r=>!C.started(r)&&!unavailableReason(r)&&(H.sport==='all'||r.sport===H.sport));
+    const src=liveOf(boardSource()).filter(r=>H.sport==='all'||r.sport===H.sport);
     return groupProps(list,src,RANKED.has(H.sortBy),true);
   }
   /* NBA / NFL faces (audit 2026-11-05): ESPN headshot in a circle with the team logo; esports rows get none */
@@ -854,14 +914,16 @@ export function mount(C) {
   const edgeVisible = () => H.section==='board'||cardOpen();
   function edgeIfStale(sports=visibleSports()) {
     if(!MX||!edgeVisible())return;
-    const old=sports.filter(s=>Date.now()-(H.mxAt[s]||0)>60000);
+    const old=sports.filter(s=>Date.now()-(H.mxAt[s]||0)>60000&&!(FAST&&boardRequests.has(s)&&!R.boards[s]?.at));   /* speed-1217: a first board read asks for it when its lines land (load), so the lines come first */
     if(old.length)loadMarketEdge(old);
   }
+  const mxBusy=new Set();
   async function loadMarketEdge(sports) {
     if(!MX)return;
-    sports=sports.filter(s=>!['soccer','tennis'].includes(s));
-    sports.forEach(s=>{H.mxAt[s]=Date.now();});
-    const res=await Promise.allSettled(sports.map(s=>api('market-edge?sport='+encodeURIComponent(s)).then(d=>[s,d])));
+    sports=sports.filter(s=>!['soccer','tennis'].includes(s)&&!(FAST&&mxBusy.has(s)));
+    if(FAST&&!sports.length)return;
+    sports.forEach(s=>{H.mxAt[s]=Date.now();mxBusy.add(s);});
+    const res=await Promise.allSettled(sports.map(s=>api('market-edge?sport='+encodeURIComponent(s)).then(d=>[s,d]).finally(()=>mxBusy.delete(s))));
     let got=false;const miss=[];
     const tries=H.mxTries||(H.mxTries={});
     res.forEach((x,i)=>{if(x.status==='fulfilled'&&x.value[1]&&typeof x.value[1]==='object'){H.mx[x.value[0]]=x.value[1];tries[x.value[0]]=0;got=true;}else miss.push(sports[i]);});
@@ -1172,10 +1234,10 @@ export function mount(C) {
       const k=tr.dataset.id,p=tr.dataset.prop;
       const open=!!k&&(want===k||H.detail===k||(!!p&&!!H.detail&&(LINES_OF.get(p)||[]).includes(H.detail)));
       if(open&&want===k)found=true;
-      if(tr.classList.contains('is-expanded')!==open)tr.classList.toggle('is-expanded',open);
+      if(tr.classList.contains('is-expanded')!==open){tr.classList.toggle('is-expanded',open);tr.__changed=true;}
       const b=tr.querySelector('.h-player');if(b&&b.getAttribute('aria-expanded')!==String(open))b.setAttribute('aria-expanded',String(open));
     });
-    box.querySelectorAll('tr[data-line]').forEach(tr=>{const o=!!H.detail&&tr.dataset.line===H.detail;if(tr.classList.contains('is-open')!==o)tr.classList.toggle('is-open',o);});
+    box.querySelectorAll('tr[data-line]').forEach(tr=>{const o=!!H.detail&&tr.dataset.line===H.detail;if(tr.classList.contains('is-open')!==o){tr.classList.toggle('is-open',o);const own=tr.closest('#hub-rows>tr');if(own)own.__changed=true;}});
     return found;
   }
   function paintRowsNext(list,cols,headers) {
@@ -1328,12 +1390,14 @@ export function mount(C) {
     if(!had&&!H.extraRecs.length)return;   /* nothing published and nothing to publish (first paint, a fresh empty list): no event, no v3 re-run */
     document.dispatchEvent(new CustomEvent('scout-board-committed',{detail:{sport:'extra:books',records:H.extraRecs.length?new Map(H.extraRecs.map(r=>[key(r),r])):null}}));
   }
+  const someOpen=recs=>{for(const r of recs.values())if(!C.started(r))return true;return false;};
   function paintBoard() {
+    if(FAST&&!LIVE){LIVE=new Map();try{return paintBoard();}finally{LIVE=null;}}
     publishExtra();
     if(!isOpen()||H.section!=='board') return;
     if(!H.loading&&H.sport!=='all'&&R.boards[H.sport]?.at&&!R.boards[H.sport].error&&!R.boards[H.sport].refreshFailed&&
        !(slateHints.get(H.sport)?.at>R.boards[H.sport].at&&slateHints.get(H.sport).books.length)&&
-       !isExtra(H.book)&&![...R.boards[H.sport].recs.values()].some(r=>!C.started(r))){
+       !isExtra(H.book)&&!someOpen(R.boards[H.sport].recs)){
       Object.assign(H,{sport:'all',stat:'all',league:'all',game:'all',page:0});
       if(!H.detail&&!H.pending&&location.hash.includes('sport=')){
         const [prefix,query]=location.hash.split('?'),params=new URLSearchParams(query);
@@ -1354,26 +1418,28 @@ export function mount(C) {
     const page=players.slice(H.page*size,(H.page+1)*size);
     H.showEdge=HAS_EDGE;   /* B5: the same columns on every sport tab; a line with no published per-pick payout shows — */
     H.mxOff=!!MX&&isExtra(H.book)&&!list.some(r=>mxValue(r)!=null);   /* books-12 */
-    $('hub-table').tHead.innerHTML=headHtml(H.showEdge);$('hub-table').classList.toggle('h-has-edge',H.showEdge);$('hub-table').classList.toggle('h-has-medge',MXC());
+    setHtml($('hub-table').tHead,headHtml(H.showEdge));$('hub-table').classList.toggle('h-has-edge',H.showEdge);$('hub-table').classList.toggle('h-has-medge',MXC());
     const cols=9+(H.showEdge?1:0)+(MXC()?1:0), headers=H.sortBy==='start';
     /* the default Edge sort falls back to start time quietly; a sort the member chose says why it fell back */
-    $('hub-sort-note').textContent=H.sortFallback&&H.sortChosen?(H.sort==='hit'?'No line on screen has past results and a published payout, so the board is sorted by start time.':H.sort==='edge'?'No line on screen has an edge, so the board is sorted by start time.':H.sort==='medge'?'No line on screen has a market edge, so the board is sorted by start time.':`No line on screen has ${({l5:'L5',l10:'L10',l20:'L20',h2h:'H2H',season:'Season'})[H.sort]||sortName(H.sort)} results, so the board is sorted by start time.`)
+    const sortNote=H.sortFallback&&H.sortChosen?(H.sort==='hit'?'No line on screen has past results and a published payout, so the board is sorted by start time.':H.sort==='edge'?'No line on screen has an edge, so the board is sorted by start time.':H.sort==='medge'?'No line on screen has a market edge, so the board is sorted by start time.':`No line on screen has ${({l5:'L5',l10:'L10',l20:'L20',h2h:'H2H',season:'Season'})[H.sort]||sortName(H.sort)} results, so the board is sorted by start time.`)
       :H.sortBy==='hit'?'Lines whose past results on Grader’s side are below their break-even are listed last.':'';
+    setText($('hub-sort-note'),sortNote);
     let last=null,nx=null;
     if(NEXT)nx=paintRowsNext(list,cols,headers);
-    else{$('hub-rows').innerHTML=page.map(group=>{const r=group[0],g=gameKey(r),head=headers&&g!==last?gameRow(r,list,cols):'';last=g;
-      return head+row(r,group)+(openPlayers.has(boardPlayerKey(r))?group.slice(1).map(x=>row(x)).join(''):'');}).join('');
-    $('hub-count').textContent=`${players.length.toLocaleString()} ${players.length===1?'player':'players'} · ${list.length.toLocaleString()} ${list.length===1?'line':'lines'}`;}
-    if(H.loading&&!list.length)$('hub-count').textContent='Loading lines…';
+    else{const parts=[],part=(html,r)=>parts.push({html,sig:FAST?html+(r?'\u0000'+r.scout.units+'|'+r.offer.revision:''):''});   /* the v3 look prints the stake beside the hub's cells, so a changed stake is a changed row */
+      for(const group of page){const r=group[0],g=gameKey(r);if(headers&&g!==last)part(gameRow(r,list,cols));last=g;
+        part(row(r,group),r);if(openPlayers.has(boardPlayerKey(r)))for(const x of group.slice(1))part(row(x),x);}
+      putRows($('hub-rows'),parts);}
+    if(!NEXT||H.loading&&!list.length)setText($('hub-count'),H.loading&&!list.length?'Loading lines…':`${players.length.toLocaleString()} ${players.length===1?'player':'players'} · ${list.length.toLocaleString()} ${list.length===1?'line':'lines'}`);
     $('hub-clear').hidden=!activeFilters()&&H.book==='all'&&!H.q;
-    $('hub-chips').innerHTML=filterChips();
+    setHtml($('hub-chips'),filterChips());
     try{quick1209();}catch(e){/* the toolbar keeps its own controls */}
     if(!H.loading){const src=sourcesHtml();if($('hub-sources').innerHTML!==src)$('hub-sources').innerHTML=src;try{paintStudioSources();}catch(e){/* Slips keeps its own content */}}
     /* lc-1 (SCOUT_LETTER_CONTAINMENT, off unless the owner turns it on): one plain-fact banner per visible sport whose letters
        the server holds; those rows read Lean Over/Under with the chance, no letter, 0U */
     const heldSports=[...new Set(list.filter(r=>r.scout.letter_held).map(r=>r.sport))];
     // the Sports grades note belongs to the NBA and NFL boards only
-    $('hub-health').innerHTML=(isExtra(H.book)&&!(!list.length&&!H.loading&&extraUnready())?extraBanner():'')+cutNote()+heldSports.map(sp=>`<p class="h-letter-hold" role="status">${esc(SPORTS[sp]||sp.toUpperCase())} letters are held until stated chances match results.</p>`).join('')+(['nba','nfl'].includes(H.sport)&&list.some(r=>r.scout.validation?.kind==='research')?`<details><summary>About ${esc(SPORTS[H.sport])} grades</summary><p>Published letters rank the model’s current picks. ${list.some(r=>r.scout&&'units_model' in r.scout)?'Stakes follow the grade: A 1U · B 0.5U · C 0.5U · Lean 0.5U.'+(H.sport==='nba'?' A side stakes 0U when the market prices it at least as high, or when its grade holds only when pushes are excluded. Whole-number lines show the chance excluding pushes.':''):'Stakes are 0.'} See Public Record for stated chances and actual results.</p></details>`:'');
+    setHtml($('hub-health'),(isExtra(H.book)&&!(!list.length&&!H.loading&&extraUnready())?extraBanner():'')+cutNote()+heldSports.map(sp=>`<p class="h-letter-hold" role="status">${esc(SPORTS[sp]||sp.toUpperCase())} letters are held until stated chances match results.</p>`).join('')+(['nba','nfl'].includes(H.sport)&&list.some(r=>r.scout.validation?.kind==='research')?`<details><summary>About ${esc(SPORTS[H.sport])} grades</summary><p>Published letters rank the model’s current picks. ${list.some(r=>r.scout&&'units_model' in r.scout)?'Stakes follow the grade: A 1U · B 0.5U · C 0.5U · Lean 0.5U.'+(H.sport==='nba'?' A side stakes 0U when the market prices it at least as high, or when its grade holds only when pushes are excluded. Whole-number lines show the chance excluding pushes.':''):'Stakes are 0.'} See Public Record for stated chances and actual results.</p></details>`:''));
     /* ST-4 (sweep 2026-11-23): no soccer/tennis coverage status note on the member board (no status labels on member pages);
        the counts stay in the board data (coverage) and the admin ops diagnostics */
     const games=H.view==='games';
@@ -1385,9 +1451,10 @@ export function mount(C) {
     if(H.loading)$('hub-empty').textContent='Loading the available boards…';
     else if(!list.length)$('hub-empty').innerHTML=emptyReasons();
     if(nx)$('hub-pagination').innerHTML=games||!nx.n?'':`<span>${H.page*nx.size+1}–${Math.min((H.page+1)*nx.size,nx.n)} of ${nx.n.toLocaleString()} ${nx.word}</span><button data-hub="page" data-id="-1" ${H.page===0?'disabled':''}>Previous</button><button data-hub="page" data-id="1" ${H.page===nx.pages-1?'disabled':''}>Next</button>`;
-    else $('hub-pagination').innerHTML=games||!players.length?'':`<span>${H.page*size+1}–${Math.min((H.page+1)*size,players.length)} of ${players.length} players</span><button data-hub="page" data-id="-1" ${H.page===0?'disabled':''}>Previous</button><button data-hub="page" data-id="1" ${H.page===pages-1?'disabled':''}>Next</button>`;
+    else setHtml($('hub-pagination'),games||!players.length?'':`<span>${H.page*size+1}–${Math.min((H.page+1)*size,players.length)} of ${players.length} players</span><button data-hub="page" data-id="-1" ${H.page===0?'disabled':''}>Previous</button><button data-hub="page" data-id="1" ${H.page===pages-1?'disabled':''}>Next</button>`);
     /* QOL 2026-11-07: with nothing saved the menu says so and looks disabled (it offered "Choose a saved view" with nothing to choose) */
-    $('hub-views').innerHTML=`<option value="">${H.views.length?'Choose a saved view':'No saved views yet'}</option>`+H.views.map((v,i)=>`<option value="${i}">${esc(v.name)}</option>`).join('');
+    setHtml($('hub-views'),`<option value="">${H.views.length?'Choose a saved view':'No saved views yet'}</option>`+H.views.map((v,i)=>`<option value="${i}">${esc(v.name)}</option>`).join(''));
+    if(FAST&&$('hub-views').value!=='')$('hub-views').value='';     /* as a rebuilt list: nothing chosen */
     $('hub-views').disabled=!H.views.length;
     paintStrip();
     fitGameRows();
@@ -1431,7 +1498,7 @@ export function mount(C) {
     let box=$('hub-quick9');
     if(!U9B()){if(box)box.remove();return;}
     if(!box){const c=$('hub-chips');if(!c)return;box=document.createElement('div');box.id='hub-quick9';box.className='h-quick9';box.setAttribute('role','group');box.setAttribute('aria-label','Quick filters');c.before(box);}
-    const f=boardFilter(), base=boardSource().filter(r=>!C.started(r)&&!unavailableReason(r));
+    const f=boardFilter(), base=liveOf(boardSource());
     const n=extra=>{const filter={...f,...extra};return base.filter(r=>matches(r,filter)).length;};
     const items=[];
     if(gradeFilterOn())items.push(['grade','A grades',H.minGrade==='A-',{minGrade:'A-'}]);
@@ -1605,7 +1672,7 @@ export function mount(C) {
       const prev=paintedBoards.get(s), b=R.boards[s];
       return prev&&prev.at===b.at&&prev.recs===b.recs&&prev.error===b.error&&prev.refreshFailed===b.refreshFailed;
     }))return false;
-    H.records=visible.flatMap(s=>[...R.boards[s].recs.values()]);
+    if(!FAST||visible.length!==paintedBoards.size||!visible.every(s=>paintedBoards.get(s)?.recs===R.boards[s].recs))H.records=visible.flatMap(s=>[...R.boards[s].recs.values()]);
     paintedBoards=new Map(visible.map(s=>{
       const {at,recs,error,refreshFailed}=R.boards[s];
       return [s,{at,recs,error,refreshFailed}];
@@ -3816,7 +3883,12 @@ export function mount(C) {
   }
   const openPop = () => Object.entries(POPS).find(([,[,pop]])=>!$(pop).hidden)?.[0]||null;
   window.addEventListener('resize',()=>{const w=openPop();if(w)fitPop($(POPS[w][1]));});
-  const rec = id => H.records.find(r=>key(r)===id)||H.extraRecs.find(r=>key(r)===id);
+  const rec = id => {
+    if(!FAST)return H.records.find(r=>key(r)===id)||H.extraRecs.find(r=>key(r)===id);
+    if(typeof id!=='string')return undefined;
+    /* speed-1217: the row by its own id (sport|platform|offer id), not a key built for every line on the board; the same first match */
+    const is=r=>id.endsWith('|'+r.offer.offer_id)&&key(r)===id;
+    return H.records.find(is)||H.extraRecs.find(is);};
   const actions={
     'share-card'(){C.shareSlip();},
     quick(id){if(!V2||!['freshOnly','soonOnly','movedOnly'].includes(id))return;H[id]=!H[id];H.page=0;paintBoard();},
