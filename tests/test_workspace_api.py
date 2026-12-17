@@ -44,6 +44,9 @@ def env(monkeypatch, tmp_path):
     fx = Fixture(tmp_path)
     fx.install(monkeypatch.setattr)
     workspace_api.reset()
+    # Match server.main(). The stdlib backlog of five can drop the test's
+    # simultaneous connections on Windows before the handler sees them.
+    monkeypatch.setattr(ThreadingHTTPServer, "request_queue_size", 2048)
     httpd = ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
     httpd.daemon_threads = True
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
