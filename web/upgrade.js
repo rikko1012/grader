@@ -666,7 +666,7 @@
        saved batch so its status (batchStatus) never rests on this device's clock. created_at stays for batches saved before. */
     const P = last && last.pool;
     return { version: 1, generator: last ? last.version : null, created_at: new Date().toISOString(), built_at: (last && typeof last.built_at === "string") ? last.built_at : null,
-      snapshots: P && isObj(P.snapshots) ? P.snapshots : null, options: opts, slips: picked, note: short,
+      snapshots: P && isObj(P.snapshots) ? P.snapshots : null, options: opts, slips: picked, note: short, ...(!picked.length && last?.mode?.other_app ? { otherApp: last.mode.other_app } : {}),
       pool: P ? { legs: P.legs, matches: P.matches, markets: P.markets || [], ...(isObj(P.excluded) ? { excluded: P.excluded } : {}), ...(Array.isArray(P.unavailable) ? { unavailable: P.unavailable } : {}),
         ...(Array.isArray(P.stages) ? { stages: P.stages } : {}), ...(isObj(P.eligible) ? { eligible: P.eligible } : {}) } : null };
   }

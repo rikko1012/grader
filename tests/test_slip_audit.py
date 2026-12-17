@@ -111,5 +111,9 @@ def test_admin_route_serves_a_page(stores, monkeypatch):
         r = get(f"/admin/slip_audit.json?source={src}&n=4&limit=2", headers=h)
         assert r.code == 200, (src, r.body())
     assert get("/admin/slip_audit.json?source=studio", headers=h).body()["slips"][0]["result"] == "lost"
+    (stores["workspace"].parent / "autobuild_empty.jsonl").write_text('{"v": "abe-1", "asked": 8, "reason": "No eligible legs"}\n', encoding="utf-8")
+    empty = get("/admin/slip_audit.json?source=empty", headers=h).body()
+    assert empty["rows"] == [{"v": "abe-1", "asked": 8, "reason": "No eligible legs"}] and empty["next"] is None
+    assert get("/admin/slip_audit.json?source=empty").code != 200
     assert get("/admin/slip_audit.json?source=nope", headers=h).code == 400
     assert get("/admin/slip_audit.json?source=studio").code != 200

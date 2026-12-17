@@ -229,6 +229,7 @@ def test_recent_5xx_names_the_path_without_its_query(site, monkeypatch):  # noqa
     assert "secret" not in json.dumps(rows)
     t = get("/admin/timings", headers={"X-Admin-Token": "tok123"}).body()
     assert t["recent_5xx"][-1]["path"] == "/api/upgrade/book-lines"
+    assert {"recent", "built", "shared", "failed", "warm"} <= set(t["generate"])     # Auto-build times, audit 2026-12-17
     assert "recent_5xx" not in json.dumps(get("/health").body())
 
 

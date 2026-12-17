@@ -2683,7 +2683,7 @@ export function mount(C) {
   }
   async function generate() {
     if(H.generating)return;
-    H.generating=true;
+    H.generating=true;H.bmOther='';
     const button=$('hub-generate'), status=$('hub-generation-status');
     button.disabled=true;button.textContent='Checking live lines…';status.textContent='';
     try {
@@ -2701,6 +2701,7 @@ export function mount(C) {
       Object.assign(options,bmOptions());await bmReady();
       $('hub-generation-why').innerHTML='';
       const batch=await C.generateBatch(pool,options,text=>{status.textContent=text;},await C.trackedProps());
+      H.bmOther=batch.otherApp||'';
       if(!batch.slips.length){$('hub-generation-why').innerHTML=eligibilityHtml(batch,options,true);throw new Error(batch.note||'No combinations passed recheck. Widen your settings.');}
       H.batch=batch;H.batchSaved=false;H.batchCheck={};H.batchMsg={};H.genFailed=false;paintBatch();
       await saveBatch();
@@ -3108,7 +3109,7 @@ export function mount(C) {
     if(id==='soon'){panel.hidden=false;panel.dataset.for='soon';soonPanel();}else{panel.hidden=true;panel.innerHTML='';}
     paintModes(note);
     if(id==='watch'&&!H.watch.length){paintModes('You have not starred any players yet. Open the board, tap the star on a player, then build from your watchlist.');return;}
-    return generate();
+    return id==='corr'?corrBuild():generate();
   }
   function soonPanel(){
     $('hub-build-panel').innerHTML=`<div class="bm-seg" role="group" aria-label="Games starting within">${(BM()?.windows||[]).map(w=>`<button type="button" data-hub="build-window" data-id="${w}" aria-pressed="${H.bm.window===w}">${w} ${w===1?'hour':'hours'}</button>`).join('')}</div>`;
@@ -3183,6 +3184,7 @@ export function mount(C) {
   function bmFixHtml(b,o){
     const acts=[],size=Number(o.size)||0,min=o.entryType==='flex'?3:2,pairs=o.mode==='corr'||o.mode==='game',have=BM()?.pair_sports?.[o.platform]||[];
     if(pairs&&!(o.sports||[]).some(s=>have.includes(s))&&have.length)acts.push(['sports:'+have.join(','),`Add ${have.map(s=>SPORTS[s]).join(' + ')}`,'Grader lists picks that move together there']);
+    if(b.otherApp)acts.push([`platform:${b.otherApp}`,`Build on ${bmApp(b.otherApp)}`,'It has linked picks for your sports now']);
     if(size>min)acts.push([`size:${size-1}`,`Build ${size-1}-pick slips`,'Fewer picks fit more combinations']);
     if(o.noRepeatProps)acts.push(['repeats:allow','Allow repeats across slips','Picks may appear in more than one slip']);
     const longer=o.mode==='soon'&&(BM()?.windows||[]).find(w=>w>o.window);
@@ -3190,6 +3192,15 @@ export function mount(C) {
     if(o.side&&o.side!=='any')acts.push(['side:any','Either side','Overs and Unders']);
     acts.push(['mode:top','Use Top picks','Grader’s top-ranked picks for your settings']);
     return `<div class="h-gen-fix"><span class="h-gen-fix-h">Ways to fill this batch</span>${acts.slice(0,4).map(([id,t,s])=>`<button class="h-gen-act" data-hub="gen-fix" data-id="${esc(id)}"><b>${esc(t)}</b><small>${esc(s)}</small></button>`).join('')}</div>`;
+  }
+  /* the Correlated tap only: the app on the Platform control had no linked picks for these sports and the other one does, so the tap moves
+     there once and says so. Generate slips never moves: its answer names the other app and offers it. */
+  async function corrBuild(){
+    await generate();
+    const from=$('hub-generation-book').value,to=H.bmOther;if(!to||to===from||H.bm.id!=='corr')return;
+    if(!bmSet('hub-generation-book',to))return;
+    paintModes(`Platform is now ${bmApp(to)}: ${bmApp(from)} has no linked picks for your sports right now.`);
+    return generate();
   }
   function bmFix(k,v){
     if(k==='mode')return buildMode(v),true;

@@ -263,6 +263,20 @@ def test_prizepicks_legs_of_a_closed_sport_only_fill_from_other_games():
     assert all(len({l["event"] for l in s["legs"] if l["sport"] == "cs2"}) == sum(l["sport"] == "cs2" for l in s["legs"]) for s in b["slips"])
 
 
+def test_no_linked_picks_here_names_the_app_that_has_some():
+    """Real board 2026-12-17, CS2 + NFL ticked: PrizePicks had no linked NFL legs and takes no CS2 same-game picks; Underdog had CS2 pairs."""
+    cs = [leg(f"c{m}{i}", "cs2", event=f"m{m}", team=f"T{m}{i % 2}", stat="kills", period="maps12", role="Rifler", p=0.7) for m in range(3) for i in range(4)]
+    apart = [leg(f"n{i}", event=f"n{i}", team=f"N{i}") for i in range(4)]
+    pool = ranked(cs + pp(cs) + pp(apart))
+    o = opts("corr", platform="prizepicks", entry_type="power", sports=("cs2", "nfl"))
+    b = sm.build(pool, o, T)
+    assert b["slips"] == [] and b["other_app"] == "underdog"
+    assert b["shortage"] == "No two eligible legs of one game on PrizePicks match a pair Grader lists right now. Underdog has some for your sports: choose Underdog under Platform."
+    assert sm.build(pool, dict(o, platform="underdog", entry_type="standard"), T)["slips"]
+    none = sm.build(ranked(pp(cs) + pp(apart)), o, T)                                       # nothing on either app: no such advice
+    assert none["slips"] == [] and "other_app" not in none and "Underdog" not in none["shortage"]
+
+
 # ---- the real table -----------------------------------------------------------------------------------------------------------------
 
 def test_the_shipped_table_loads_and_reads_as_decided():

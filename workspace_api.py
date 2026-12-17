@@ -2967,11 +2967,16 @@ def _cs2_canon(index):
     return out
 
 
+_PLACEHOLDER_TEAM = re.compile(r"\s*(tb[da]|to be (decided|announced)|unknown|winner|loser)\b", re.I)
+
+
 def _slugless_canon(index, canon):
     """Auto-build audit 2026-12-17: a row with no match slug gets the id row-<hash>, which no slug can map, so on 2026-12-16 ABT v Famalicao
     stood in the pool as two matches and one-per-match slips held both teams. -> {row- id: the id the match's other rows carry}, by
     server.same_match's rule for a row without a slug (the listed start within its join window) plus both teams being the same
-    (matchid.same_team: HLTV identity or exact name variants, never fuzzy). Two possible matches: left alone."""
+    (matchid.same_team: HLTV identity or exact name variants, never fuzzy). Such a row often has no slug because one team's name is not
+    known ("ABT vs FC Famalicão Esports"), so one team the same and the same listed start also joins: a team plays one match at a time.
+    Two possible matches: left alone. Auto-build's match grouping only: no grade, line or settlement reads it."""
     import comparison
     import matchid
     seen = {}
@@ -2983,8 +2988,10 @@ def _slugless_canon(index, canon):
     out, named = {}, {k: v for k, v in seen.items() if not k.startswith("row-")}
     for eid in sorted(k for k in seen if k.startswith("row-")):
         at, a, b = seen[eid]
+        same = matchid.same_team
         hit = {k for k, (t, c, d) in named.items() if abs((t - at).total_seconds()) <= comparison.JOIN_START_MIN * 60
-               and ((matchid.same_team(a, c) and matchid.same_team(b, d)) or (matchid.same_team(a, d) and matchid.same_team(b, c)))}
+               and ((same(a, c) and same(b, d)) or (same(a, d) and same(b, c)))}
+        hit = hit or {k for k, (t, c, d) in named.items() if t == at and any(same(x, y) and not _PLACEHOLDER_TEAM.match(x) for x in (a, b) for y in (c, d))}
         if len(hit) == 1:
             out[eid] = hit.pop()
         elif not hit:
@@ -3423,7 +3430,7 @@ def _generate(srv, o, ev_doc=None, log=True, mode=None):
                     **({"ev": ev_scope} if ev_scope is not None else {}),
                     "markets": sorted(markets.values(), key=lambda x: (x["sport"], -x["legs"], x["stat"]))},
            "slips": [_wire_slip(s, srv, now) for s in b["slips"]], "shortage": b["shortage"], "search": b["search"],
-           **({"mode": build_modes.public(mode, b.get("blocked"))} if mode else {})}
+           **({"mode": build_modes.public(mode, b.get("blocked"), b.get("other_app"))} if mode else {})}
     if log:                                 # workspace_auto's background scan builds unlogged: the record keeps member-generated slips only
         _log_generated(srv, o, b["slips"], now, "ev-slips" if ev_doc is not None else "generate", table, sources, mode, b["shortage"])
     if ev_doc is not None:

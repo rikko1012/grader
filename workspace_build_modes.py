@@ -159,7 +159,7 @@ def key_of(mode):
     return ("mode", m) + tuple(extra.get(k) for k in ("window", "game", "around", "table", "watch"))
 
 
-def public(mode, code=None):
+def public(mode, code=None, other=None):
     """The mode as the answer and the log state it: never the watchlist or the member."""
     out = {"id": mode["mode"]}
     if mode.get("window"):
@@ -174,6 +174,8 @@ def public(mode, code=None):
         out["table"] = mode["table"].version
     if code:
         out["blocked"] = code
+    if other:
+        out["other_app"] = other                # this app had no linked picks for these sports and the other one does
     return out
 
 

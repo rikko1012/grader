@@ -6,6 +6,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 import autobuild_log
+import matchid
 import server
 import slip_audit
 import slip_quality as sq
@@ -84,7 +85,25 @@ def test_a_row_without_a_slug_joins_its_match_by_teams_and_start(monkeypatch):
     assert next(l for l in legs if l["row_id"] == "b")["source_event"].startswith("row-")   # the page maps the leg back to its own row
 
 
-@pytest.mark.parametrize("team,opp,minutes", [("Famalicao Academy", "ABT", 0), ("Famalicao", "ABT", 46), ("Famalica", "ABT", 0), ("Famalicao", "Other", 0)])
+def test_the_real_case_one_name_nobody_links(monkeypatch):
+    """2026-12-16 15:30Z: Underdog's row said "ABT vs FC Famalicão Esports", a name no alias maps to HLTV's Famalicão, so it had no slug."""
+    real = {"matchup": "ABT vs FC Famalicão Esports", "start": "2026-12-16T19:45:00Z"}
+    assert workspace_api.event_id(real)[0] == "row-cfd67f927fac"                    # the id in the saved slips
+    assert not matchid.same_team("FC Famalicão Esports", "Famalicão")
+    a = _row("a", "hltv:2401226", "hltv-2401226", "p1", "Famalicão", "ABT Esports")
+    b = _row("b", None, None, "p2", "ABT", "FC Famalicão Esports")
+    b.update(team_name=None, opp_name=None, team="ABT", opponent="FC Famalicão Esports")
+    legs, ev = _events(monkeypatch, [a, b])
+    assert set(ev.values()) == {"hltv:2401226"}
+    b["start"] = (T0 + timedelta(minutes=5)).isoformat()                            # one name only joins at the very same start
+    b["_rec"]["event"]["id"] = workspace_api.event_id(b)[0]
+    assert len(set(_events(monkeypatch, [a, b])[1].values())) == 2
+    for x in (a, b):
+        x["team_name"], x["start"] = "TBD", T0.isoformat()
+    assert workspace_api._slugless_canon({1: a, 2: b}, {}) == {}                    # an unnamed team is nobody
+
+
+@pytest.mark.parametrize("team,opp,minutes", [("Famalicao Academy", "ABT", 1), ("Famalicao", "ABT", 46), ("Famalica", "ABT", 1), ("Famalicao", "Other", 1), ("Famalicao Academy", "Other", 0)])
 def test_another_squad_spelling_or_time_is_never_joined(monkeypatch, team, opp, minutes):
     rows = [_row("a", "hltv:2401226", "hltv-2401226", "p1", "ABT", "Famalicao"), _row("b", None, None, "p2", team, opp, T0 + timedelta(minutes=minutes))]
     assert len(set(_events(monkeypatch, rows)[1].values())) == 2

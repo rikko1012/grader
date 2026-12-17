@@ -555,7 +555,20 @@ def build_pairs(legs, opts, table):
             if k in hit:
                 grown[k] = _grow(g, score, size, beam, cap, st)
     short = _pair_shortage(cands, links, slips, opts, table, used) if len(slips) < count else None
-    return {"slips": slips, "shortage": short, "search": {"nodes": st["nodes"], "exact": not st["cut"], "node_limit": COMBO_NODES, "pool_cap": GAME_LEGS}}
+    other = None if slips or mode != "corr" or opts.get("probe") else _other_app(legs, opts, table)
+    if other and not links and any(s in pair_sports(table, platform) for s in opts.get("sports") or ()):
+        here, there = rules.LABEL.get(platform, platform), rules.LABEL.get(other, other)
+        short = f"No two eligible legs of one game on {here} match a pair Grader lists right now. {there} has some for your sports: choose {there} under Platform."
+    return {"slips": slips, "shortage": short, **({"other_app": other} if other else {}), "search": {"nodes": st["nodes"], "exact": not st["cut"], "node_limit": COMBO_NODES, "pool_cap": GAME_LEGS}}
+
+
+def _other_app(legs, opts, table):
+    """The other app, when it can build at least one correlated slip from the same sports and settings now (real board 2026-12-17:
+    PrizePicks had no linked NFL legs while Underdog filled the batch from CS2). Found by building that one slip."""
+    for p, et in (("prizepicks", "power"), ("underdog", "standard")):
+        if p != opts["platform"] and build_pairs(legs, dict(opts, platform=p, entry_type=et, count=1, probe=True), table)["slips"]:
+            return p
+    return None
 
 
 def _pair_slip(legs, table, mode, platform, et, ranked_n, reused):

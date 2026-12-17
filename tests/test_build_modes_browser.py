@@ -291,3 +291,28 @@ def test_light_theme(browser, fx, monkeypatch):          # noqa: F811
             assert not p.errors
         finally:
             c.close()
+
+
+@SIZES
+def test_the_correlated_tap_moves_to_the_app_that_has_linked_picks(browser, fx, monkeypatch, size):          # noqa: F811
+    """CS2 and NFL ticked on PrizePicks, as the page opens: PrizePicks has no linked NFL picks, Underdog has CS2 ones."""
+    c, p = studio(browser, fx, monkeypatch, size)
+    try:
+        p.locator("#hub-generation-sports input[value=nfl]").evaluate("e=>{e.checked=true;e.dispatchEvent(new Event('change',{bubbles:true}))}")
+        pick(p, "book", "prizepicks")
+        said = done(p, lambda: p.locator("#hub-generate").click())                                      # Top picks first: stays on PrizePicks
+        assert p.locator("#hub-generation-book").input_value() == "prizepicks", said
+        button(p, "corr").click()
+        p.wait_for_function("document.querySelector('#hub-generation-book').value==='underdog' && !document.querySelector('#hub-generate').disabled && /4 of 4/.test(document.querySelector('#hub-generation-status').textContent)", timeout=30000)
+        assert p.locator("#hub-build-note").inner_text() == "Platform is now Underdog: PrizePicks has no linked picks for your sports right now."
+        assert pressed(p) == ["corr"] and p.locator(".bm-pairs").count() == 4
+        # Generate slips on PrizePicks again never moves: it names Underdog and offers it
+        pick(p, "book", "prizepicks")
+        said = done(p, lambda: p.locator("#hub-generate").click())
+        assert "choose Underdog under Platform" in said and p.locator("#hub-generation-book").input_value() == "prizepicks"
+        shot(p, "after-other-app")
+        done(p, lambda: p.locator("[data-hub=gen-fix][data-id='platform:underdog']").click())
+        assert p.locator("#hub-generation-book").input_value() == "underdog"
+        no_h_scroll(p)
+    finally:
+        c.close()
