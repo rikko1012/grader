@@ -44,22 +44,27 @@ ORDER BY known_at DESC, source, source_key LIMIT ?2
 """
 
 
+def full_views(con):
+    """Old or partially installed archive views can omit one of the arms. Only
+    the full schema may be read directly: never select IDs the payload reader
+    can't see."""
+    views = dict(con.execute(
+        "SELECT name, sql FROM temp.sqlite_master WHERE type='view' "
+        "AND name IN ('records','records_meta_all','records_all')"
+    ))
+    if "records" in views or len(views) != 2:
+        return False
+    return all("main.archive_rows" in v and "main.arch_segs" in v for v in views.values())
+
+
 def current(con, event_id, limit, current_sql):
     """Return None to use the original selection. An empty result is valid."""
     enabled = os.getenv("SPORTS_SETTLE_NARROW_1215", "1").strip().lower()
     if enabled not in ("1", "on", "true", "yes") or current_sql != "late = 0":
         return None
     try:
-        # Old or partially installed archive views can omit one of the arms.
-        # Only optimize the full schema. Never select IDs the payload reader
-        # can't see. An older database can also be missing an index.
-        views = dict(con.execute(
-            "SELECT name, sql FROM temp.sqlite_master WHERE type='view' "
-            "AND name IN ('records','records_meta_all','records_all')"
-        ))
-        if "records" in views or len(views) != 2:
-            return None
-        if not all("main.archive_rows" in v and "main.arch_segs" in v for v in views.values()):
+        # An older database can also be missing an index.
+        if not full_views(con):
             return None
         return con.execute(_QUERY, (event_id, int(limit))).fetchall()
     except sqlite3.OperationalError as exc:

@@ -77,8 +77,10 @@ def test_old_database_without_one_index_keeps_reading_every_offer(monkeypatch):
         assert worker._settle_candidates(con, FIRST) == expected
 
 
-def test_settle_reader_has_bounded_work_and_reports_separate_costs(monkeypatch):
+@pytest.mark.parametrize("run", ["1", "0"])
+def test_settle_reader_has_bounded_work_and_reports_separate_costs(monkeypatch, run):
     monkeypatch.setenv(FLAG, "1")
+    monkeypatch.setenv("SPORTS_SETTLE_SPEED_1217", run)
     monkeypatch.setenv("SPORTS_SETTLE_COMPACT_1213", "1")
     monkeypatch.setenv("SPORTS_SETTLE_REUSE_1215", "1")
     _fake_espn(monkeypatch, {FIRST: 22})
@@ -96,8 +98,11 @@ def test_settle_reader_has_bounded_work_and_reports_separate_costs(monkeypatch):
         metrics = report["settle_io"]["archive"]
         assert metrics["narrow_events"] == 1 and metrics["fallback_events"] == 0
         assert metrics["select_s"] >= 0 and metrics["payload_s"] >= 0
-        sql = next(v for v in seen if "settle_heads_1215" in v)
-        plan = "\n".join(r[3] for r in con.execute("EXPLAIN QUERY PLAN " + sql))
+        sqls = [v for v in seen if "settle_heads_1215" in v]
+        if run == "1":                                    # the run's own reads: marks, walk and archive arms
+            assert not sqls and report["settle_io"]["selection"]["indexed"] == 1
+            sqls = [v for v in seen if "INDEXED BY records_event" in v or "JOIN main.arch_text" in v]
+        plan = "\n".join(r[3] for sql in sqls for r in con.execute("EXPLAIN QUERY PLAN " + sql))
         for key in ("records_event", "archive_rows_event", "arch_segs_event", "arch_revs_seg"):
             assert key in plan
         assert "SCAN rr" not in plan

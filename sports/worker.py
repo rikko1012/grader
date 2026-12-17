@@ -930,7 +930,17 @@ def _settled_events(con, league):
                                       (f"{league}:%",))}
 
 
+def _settled_among(con, league, event_ids):
+    """The members of event_ids _settled_events returns: one seek per game, not a walk of every settlement row."""
+    low = f"{league}:".lower()                          # LIKE ignores ASCII case
+    return {x for x in event_ids if x.lower().startswith(low) and con.execute(
+        "SELECT 1 FROM records WHERE kind='settlement' AND event_id=? LIMIT 1", (x,)).fetchone()}
+
+
 def _events_with_offers(con, league, event_ids):
+    from . import settle_run
+    if settle_run.enabled():
+        return {x for x in event_ids if settle_run.event_exists(con, x)}
     out = set()
     ids = sorted(event_ids)
     for i in range(0, len(ids), 400):
@@ -987,7 +997,7 @@ def current_revision_on(env=None):
     return env.get("SPORTS_SETTLE_CURRENT_REVISION", "0").strip().lower() in ("1", "true", "yes", "on")
 
 
-def _moved_offers(con, e, cand, out, raise_errors=False):
+def _moved_offers(con, e, cand, out, raise_errors=False, run=None):
     """Record ids among cand (offers read under event e) whose identity's CURRENT revision is another record naming
     another game. Counts them into out['moved'] with up to MOVED_EXAMPLES_MAX {platform, offer_id, old_event,
     new_event} examples. A failed check is a diagnostic gap (out['moved_error']), never a settlement failure -
@@ -995,7 +1005,10 @@ def _moved_offers(con, e, cand, out, raise_errors=False):
     t1 = time.time()
     moved = set()
     try:
-        cur = _current_offer_revisions(con, [o.identity() for _, o in cand], moved_from=e.event_id)
+        idents = [o.identity() for _, o in cand]
+        if run is not None:                             # leaves out only identities proven to be this game's own row
+            idents = run.maybe_moved(e.event_id, idents)
+        cur = _current_offer_revisions(con, idents, moved_from=e.event_id)
         for rid, o in cand:
             c = cur.get(o.identity())
             if c is not None and c[0] != rid and c[1] is not None and c[1] != e.event_id:
@@ -1031,9 +1044,9 @@ def _compact_settle():
     return os.environ.get("SPORTS_SETTLE_COMPACT_1213", "1").strip().lower() in ("1", "true", "on", "yes")
 
 
-def _settle_candidates(con, event_id, limit=100000):
+def _settle_candidates(con, event_id, limit=100000, run=None):
     if _compact_settle():
-        rows = store.scoped_offer_payloads(con, event_id, _settle_source, limit)
+        rows = store.scoped_offer_payloads(con, event_id, _settle_source, limit, run)
     else:
         rows = store.offers(con, event_id=event_id, limit=limit)
     return [(rid, o) for rid, o in rows if settles_here(o)]
@@ -1076,7 +1089,8 @@ def settle_league(con, league, ctx=None, now=None, since=None, max_catchup=None,
     that has offers but NO settlement yet - a missed / failed / killed cycle - is settled too, at most max_catchup per
     run (oldest first), so a gap heals itself without re-reading every old game every hour. Idempotent: settlement.record
     stores an unchanged result once."""
-    from . import espn
+    from . import espn, settle_run
+    t_setup = time.monotonic()
     lg = config.league(league)
     now = now or now_utc()
     done = set((ctx.cursor or {}).get("done", [])) if ctx else set()
@@ -1091,7 +1105,8 @@ def settle_league(con, league, ctx=None, now=None, since=None, max_catchup=None,
         evs = [e for e in stored if e.start_utc >= recent]
         old = [e for e in stored if floor <= e.start_utc < recent]
     if old:
-        have = _settled_events(con, league)
+        have = (_settled_among(con, league, {e.event_id for e in old}) if settle_run.enabled()
+                else _settled_events(con, league))
         with_offers = _events_with_offers(con, league, {e.event_id for e in old} - have)
         old = sorted((e for e in old if e.event_id in with_offers), key=lambda x: x.start_utc)
         evs += old[:max_catchup if max_catchup is not None else SETTLE_CATCHUP_MAX]
@@ -1105,19 +1120,29 @@ def settle_league(con, league, ctx=None, now=None, since=None, max_catchup=None,
         out["recent"] = {"candidates": total, "checked": 0, "finals": 0}
     out["fresh_events"] = []
     fresh_since = (parse_utc(now) - timedelta(hours=12)).strftime("%Y-%m-%dT%H:%M:%SZ")
-    for e in (evs if quick_finals else sorted(evs, key=lambda x: x.start_utc)):
+    evs = evs if quick_finals else sorted(evs, key=lambda x: x.start_utc)
+    io = out["settle_io"]
+    run = None                                          # quick_finals reads at most six games: one walk costs more
+    if io["compact"] and not quick_finals and settle_run.enabled():
+        run = settle_run.Run(con, [e.event_id for e in evs], _settle_source)
+    io.update(games=len(evs), setup_s=round(time.monotonic() - t_setup, 2), espn_s=0.0, box_s=0.0)
+    for e in evs:
         if quick_finals:
             if time.monotonic() >= deadline:
                 out["recent"]["budget_stopped"] = True
                 break
             out["recent"]["checked"] += 1
         espn_id = e.event_id.split(":")[-1]
+        t_espn = time.monotonic()
         try:                                    # re-read within the lookback: ESPN corrects final box scores
             summ, raw = espn.summary_and_raw(lg, espn_id, refresh=quick_finals or e.status == "final")
         except (net.HttpError, ValueError):            # audit-1215 #15: an unreadable 200 leaves this game unresolved
             continue
+        finally:
+            io["espn_s"] = round(io["espn_s"] + time.monotonic() - t_espn, 2)
         if quick_finals and summ.get("completed") is not True:
             continue
+        t_box = time.monotonic()
         if raw is not None and summ.get("completed"):
             _game_store_final(lg, espn_id, raw)         # the game store's box score + play-by-play: same request
         observed_at = now_utc()
@@ -1129,6 +1154,7 @@ def settle_league(con, league, ctx=None, now=None, since=None, max_catchup=None,
         store.quarantine_many(con, b.quarantine, league, observed_at)
         for k in ("inserted", "duplicate", "revision"):
             out["observations"][k] = out["observations"].get(k, 0) + res[k]
+        io["box_s"] = round(io["box_s"] + time.monotonic() - t_box, 2)
         if e.status == "final":
             obs, obs_entered = {}, None
             for r in b.records:
@@ -1150,13 +1176,13 @@ def settle_league(con, league, ctx=None, now=None, since=None, max_catchup=None,
             sts = []
             t_read = time.monotonic()
             with archive_reads.reading():
-                cand = _settle_candidates(con, e.event_id)
-            io = out["settle_io"]
+                cand = (_settle_candidates(con, e.event_id, run=run) if run is not None
+                        else _settle_candidates(con, e.event_id))
             io["offers"] += len(cand)
             io["read_s"] += round(time.monotonic() - t_read, 4)
             # book prices are market references, never settled offers (settles_here)
             skip_moved = current_revision_on()
-            moved = _moved_offers(con, e, cand, out, raise_errors=skip_moved)
+            moved = _moved_offers(con, e, cand, out, raise_errors=skip_moved, run=run)
             for rid, o in cand:
                 if skip_moved and rid in moved:         # its current revision is another game's offer: that game
                     out["moved_skipped"] += 1           # settles it (its old revision never does)
@@ -1180,7 +1206,10 @@ def settle_league(con, league, ctx=None, now=None, since=None, max_catchup=None,
             if ctx:
                 ctx.checkpoint({"done": sorted(done)})
         out["events"] += 1
-    out["settle_io"]["archive"] = archive_reads.stats()
+    io["archive"] = archive_reads.stats()
+    io["recorded"] = dict(out["settlements"])           # admin ops: how much of a run was new work
+    if run is not None:
+        io["selection"] = dict(run.stats)
     out["moved_check_s"] = round(out["moved_check_s"], 2)
     if out["moved"]:
         print(f"[settle] {league}: {out['moved']} offer(s) read under a game whose CURRENT revision names another game"
