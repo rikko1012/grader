@@ -6,12 +6,13 @@ ago. That work grows with each price change of the game, so it peaks on the even
 
 Here the answer is carried from read to read in a small side file, book_heads.db beside canonical.db: per (game,
 platform) the identities not yet known to be removed, and the highest rid the list covers. Stored rows are never
-rewritten and rids only grow, so the next read needs just the game's rows above that rid - found in the records_event
-index alone - and decodes only offers that left the list since. The result is the same as the full read.
+rewritten and rids only grow, so the next read needs just the game's rows above that rid. They are found by a scan of the
+game's entries in the records_event index, without the table rows behind them, and only offers that left the list since
+are decoded. The result is the same as the full read.
 
 The side file is a cache and nothing else. It is rebuilt from canonical.db when missing, unreadable, older than
-MAX_AGE_S (well inside the 72 h after which rows move to the archive) or when the store does not hold the row it was
-built on (a restored backup). SPORTS_BOOKS_HEADS_1217=0 = the full read every time.
+its age limit (8-12 h, well inside the 72 h after which rows move to the archive) or when the store does not hold the
+very row it was read up to (a restored backup). SPORTS_BOOKS_HEADS_1217=0 = the full read every time.
 """
 import json
 import logging
@@ -33,6 +34,11 @@ _SCHEMA = ("CREATE TABLE IF NOT EXISTS heads (event_id TEXT NOT NULL, platform T
 
 def enabled():
     return os.environ.get("SPORTS_BOOKS_HEADS_1217", "1").strip().lower() in ("1", "true", "on", "yes")
+
+
+def _max_age(event_id, platform):
+    """60-100% of MAX_AGE_S, fixed per list, so the lists of one evening are not all rebuilt in the same run."""
+    return MAX_AGE_S * (0.6 + 0.4 * (zlib.crc32(f"{event_id}|{platform}".encode()) % 1000) / 1000)
 
 
 def _path(con):
@@ -57,17 +63,16 @@ def _load(path, event_id, platform):
                            (event_id, platform)).fetchone()
     finally:
         side.close()
-    if row is None or not 0 <= time.time() - row[0] <= MAX_AGE_S:
+    if row is None or not 0 <= time.time() - row[0] <= _max_age(event_id, platform):
         return None
     doc = json.loads(zlib.decompress(row[1]))
     if doc["v"] != VERSION:
         return None
-    return {"built": row[0], "rid": doc["rid"], "anchor": doc["anchor"], "live": doc["live"]}
+    return {"built": row[0], "mark": doc["mark"], "live": doc["live"]}
 
 
 def _save(path, event_id, platform, state):
-    body = zlib.compress(json.dumps({"v": VERSION, "rid": state["rid"], "anchor": state["anchor"],
-                                     "live": state["live"]}, separators=(",", ":")).encode(), 1)
+    body = zlib.compress(json.dumps({"v": VERSION, "mark": state["mark"], "live": state["live"]}, separators=(",", ":")).encode(), 1)
     side = _open(path)
     try:
         with side:
@@ -78,15 +83,15 @@ def _save(path, event_id, platform, state):
         side.close()
 
 
-def _last_rid(con):
-    """The highest rid ever given out (AUTOINCREMENT): one row, and it never goes back when rows are archived."""
-    row = con.execute("SELECT seq FROM main.sqlite_sequence WHERE name = 'records'").fetchone()
-    return int(row[0]) if row else 0
+def _mark(con):
+    """[rid, record_id] of the newest stored row of any kind. rids are AUTOINCREMENT, so every later row is above it."""
+    row = con.execute("SELECT rid, record_id FROM main.records ORDER BY rid DESC LIMIT 1").fetchone()
+    return [row[0], row[1]] if row else None
 
 
 def _build(con, league, event_id, platform, limit):
     """The full read's own selection. -> None when it reached the limit (the caller keeps the full read)."""
-    last = _last_rid(con)                               # before the selection: a row added meanwhile is read again
+    mark = _mark(con)                                   # before the selection: a row added meanwhile is read again
     w, a = store._offer_where(league, event_id, None, None, platform, None, None)
     picks = store._archive_heads(con, f"kind = ? AND {store.CURRENT_SQL} AND " + " AND ".join(w), ["offer"] + a, limit)
     if len(picks) >= limit:
@@ -94,22 +99,20 @@ def _build(con, league, event_id, platform, limit):
     live = {r[3]: [r[0], r[4], r[1], r[2]] for r in picks}      # source_key -> rid, revision, known_at, source
     if len(live) != len(picks):
         return None                                     # one key under two sources: not an offer of one platform
-    newest = max(picks, key=lambda r: r[0], default=None)
-    return {"built": time.time(), "rid": last, "live": live,
-            "anchor": [newest[0], newest[3], newest[4]] if newest else None}
+    return {"built": time.time(), "mark": mark, "live": live}
 
 
 def _advance(con, state, league, event_id, platform):
     """Add the game's rows written since. -> False when the store is not the one the list was built on."""
-    last, anchor = _last_rid(con), state["anchor"]
-    if last < state["rid"] or not anchor:
+    upto, mark = state["mark"], _mark(con)
+    if not upto or not mark:
         return False
-    row = con.execute("SELECT source_key, revision FROM main.records WHERE rid = ?", (anchor[0],)).fetchone()
-    if row is None or [row[0], row[1]] != anchor[1:]:
+    row = con.execute("SELECT record_id FROM main.records WHERE rid = ?", (upto[0],)).fetchone()
+    if row is None or row[0] != upto[1]:
         return False
     # rid is part of every index entry, so this step reads no table row
     rids = [r[0] for r in con.execute("SELECT rid FROM main.records INDEXED BY records_event WHERE kind = 'offer' "
-                                      "AND event_id = ? AND rid > ?", (event_id, state["rid"]))]
+                                      "AND event_id = ? AND rid > ?", (event_id, upto[0]))]
     changed = False
     for i in range(0, len(rids), 400):
         part = rids[i:i + 400]
@@ -122,11 +125,9 @@ def _advance(con, state, league, event_id, platform):
                 return False
             if have is None or rev > have[1]:
                 state["live"][key] = [rid, rev, known, source]
-            if rid > state["anchor"][0]:
-                state["anchor"] = [rid, key, rev]
             changed = True
-    state["rid"] = max(last, max(rids, default=0))
-    state["changed"] = changed
+    state["mark"] = mark
+    state["changed"] = changed or len(rids) > 200       # many rows of other platforms: do not read them again
     return True
 
 

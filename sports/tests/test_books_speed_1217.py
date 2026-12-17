@@ -28,12 +28,12 @@ class Resolver:
         return (None, "not on a roster") if n == 9 else (f"nba:player:espn:{100 + n}", None)
 
 
-def _offers(book, game, lines, price=1.9, upd=None, status="open"):
+def _offers(book, game, lines, price=1.9, upd=None, status="open", provider=None):
     out = []
     for n, line in lines:
         for side in ("over", "under"):
             out.append(base.make_offer(
-                provider=book, book=book, jurisdiction="oh", league="nba", provider_event_id=game, event_name="A @ H",
+                provider=provider or book, book=book, jurisdiction="oh", league="nba", provider_event_id=game, event_name="A @ H",
                 home="H", away="A", start=START, player=f"P {n}", market="points", stat_label="Points", period="game",
                 line=line, side=side, price_decimal=price + n / 100, market_type="standard", status=status,
                 provider_market_id=f"m{n}", provider_selection_id=f"s{n}{side}", provider_updated_at=upd))
@@ -51,6 +51,24 @@ class Feed(base.Provider):
 
     def props(self, lg, ev):
         return self.script(self.name, ev.provider_event_id)
+
+
+class LeagueFeed(Feed):
+    """Bovada / OddsPapi: the whole league per read, one batch per game; g2 is listed without props."""
+    kind, network_only = "feed_league", True
+
+    def interval_min(self, db, leagues_today, now):
+        return 5
+
+    def read_batches(self, db, lg, now=None):
+        for ev in self.events(lg).events:
+            res = self.script(self.name, ev.provider_event_id)
+            rows = [] if ev.provider_event_id == "g2" else res.offers
+            if self.name == "oddspapi":                 # two books per read; one of them drops the game half-way
+                two = [{**o, "provider": "oddspapi", "book": b} for o in rows for b in
+                       (("draftkings", "caesars") if len(rows) > 6 else ("draftkings",))]
+                rows = [base.make_offer(**{k: v for k, v in o.items() if k in base.OFFER_FIELDS}) for o in two]
+            yield base.FetchResult(events=[ev], offers=rows, requests=1, error=res.error, http_status=200)
 
 
 def _switch(monkeypatch, on):
@@ -108,7 +126,8 @@ def _evening(monkeypatch, folder, on):
             db.execute("DELETE FROM sports_book_schedule")
             db.execute("UPDATE sports_book_provider_state SET cooldown_until = NULL")
             db.commit()
-            provs = {b: Feed(b, ("g1", "g2", "g3"), script) for b in ("fanduel", "betrivers", "bovada")}
+            provs = {b: (LeagueFeed if b in ("bovada", "oddspapi") else Feed)(b, ("g1", "g2", "g3"), script)
+                     for b in ("fanduel", "betrivers", "bovada", "oddspapi")}
             out = worker.run_once(db, ("nba",), provs=provs, probe=False, sink=put)
             assert out["providers"]["fanduel"]["fetched"] == 3
         # a read that arrives late (observed before what is stored) and one observed twice at the same second
@@ -135,7 +154,8 @@ def test_the_same_evening_stores_the_same_rows_and_publishes_the_same_prices(mon
     assert new[1] == old[1] and new[2] == old[2]
     assert len(old[0]["archived"]) > len(old[0]["records"]) and any(old[1])          # not vacuous
     assert old[2]["fanduel"]["removed"] and old[2]["fanduel"]["duplicate"] and old[2]["fanduel"]["revision"]
-    assert any("r2" in r[2] for r in old[0]["records"])
+    assert old[2]["bovada"]["removed"] and old[2]["oddspapi"]["removed"]     # the league-wide reads ran too
+    assert {r[3] for r in old[0]["records"]} >= {"bovada", "oddspapi:draftkings", "oddspapi:caesars", "prizepicks"}
 
 
 @pytest.fixture
@@ -146,10 +166,10 @@ def con(monkeypatch):
     c.close()
 
 
-def _read(con, lines, minute, complete=True, book="fanduel", price=1.9):
+def _read(con, lines, minute, complete=True, book="fanduel", price=1.9, game=1):
     t = _iso(NOW + timedelta(minutes=minute))
-    batch = bridge.to_offers(_offers(book, "g1", lines, price), {"key": "nba"}, "espn:1", t, Resolver())
-    return bridge.store_game(con, "nba", [book], "nba:espn:1", batch, t, complete)
+    batch = bridge.to_offers(_offers(book, "g1", lines, price), {"key": "nba"}, f"espn:{game}", t, Resolver())
+    return bridge.store_game(con, "nba", [book], f"nba:espn:{game}", batch, t, complete)
 
 
 def test_a_repeat_read_selects_no_history_and_decodes_no_offer_already_withdrawn(con, monkeypatch):
@@ -199,6 +219,20 @@ def test_the_carried_list_is_only_a_cache(con, monkeypatch, damage):
         assert _read(con, A, 10)["removed"] == 6
     assert _read(con, B, 12)["removed"] == 2
     assert [_read(con, B, m)["removed"] for m in (15, 20)] == [0, 0]
+
+
+def test_a_store_rolled_back_to_after_the_games_last_row_is_noticed(con):
+    """The game's own rows survive the restore; the rows after them were lost and their rids given out again."""
+    _read(con, A, 0)
+    _read(con, A, 1, game=2)
+    _read(con, A, 5)                                    # the list is read up to game 2's last row
+    last = con.execute("SELECT max(rid) FROM records WHERE event_id = 'nba:espn:1'").fetchone()[0]
+    con.execute("DELETE FROM records WHERE rid > ?", (last,))
+    con.execute("UPDATE sqlite_sequence SET seq = ? WHERE name = 'records'", (last,))
+    con.commit()
+    _read(con, [(n, 30.5) for n in range(4)], 6, complete=False)        # game 1 again, on game 2's old rids
+    _read(con, A, 7, game=3)
+    assert _read(con, A, 10)["removed"] == 4
 
 
 def test_a_failed_selection_still_stores_the_quotes_then_raises(con, monkeypatch):
