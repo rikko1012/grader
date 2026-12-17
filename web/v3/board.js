@@ -502,6 +502,7 @@
       var fitQ = 0, refit = function () { if (!fitQ) fitQ = requestAnimationFrame(function () { fitQ = 0; try { fitFooters(true); } catch (e) { /* one-line footer */ } }); };
       window.addEventListener('resize', refit);
       if (document.fonts && document.fonts.ready) document.fonts.ready.then(refit);
+      if (FAST && document.fonts && document.fonts.addEventListener) document.fonts.addEventListener('loadingdone', refit);   /* speed-1217: a font that lands later changes every width */
       run();
       return true;
     };
