@@ -584,7 +584,7 @@
       const q = new URLSearchParams({ platform, type: entryType, slips: String(lean ? count - picked.length : count), picks: String(size), sports: opts.sports.join(","), mix, games,
         repeats: opts.noRepeatPlayers ? "players" : opts.noRepeatProps ? "none" : "allow", lines: opts.lines || "no_goblins", research: opts.research ? "1" : "0", side: opts.side || "any", awp_hs: opts.awpHs === "allow" ? "allow" : "out" });
       if (out.length) q.set("exclude", out.slice(0, 60).join(","));
-      if (Array.isArray(opts.stats) && opts.stats.length) q.set("stats", opts.stats.slice(0, 60).join(","));   /* member market filter */
+      if (Array.isArray(opts.stats) && opts.stats.length) q.set("stats", opts.stats.slice(0, 200).join(","));   /* member market filter */
       if (opts.mode) { q.set("mode", opts.mode); for (const k of ["window", "game", "around"]) if (opts[k]) q.set(k, String(opts[k])); }   /* bm-1 */
       let doc;
       try { if (opts.source === 'ev') {
@@ -666,7 +666,7 @@
        saved batch so its status (batchStatus) never rests on this device's clock. created_at stays for batches saved before. */
     const P = last && last.pool;
     return { version: 1, generator: last ? last.version : null, created_at: new Date().toISOString(), built_at: (last && typeof last.built_at === "string") ? last.built_at : null,
-      snapshots: P && isObj(P.snapshots) ? P.snapshots : null, options: opts, slips: picked, note: short, ...(!picked.length && last?.mode?.other_app ? { otherApp: last.mode.other_app } : {}),
+      snapshots: P && isObj(P.snapshots) ? P.snapshots : null, options: opts, slips: picked, note: short, ...(!picked.length && last?.mode?.other_app ? { otherApp: last.mode.other_app } : {}), ...(!picked.length && last?.mode?.blocked ? { blocked: String(last.mode.blocked) } : {}),
       pool: P ? { legs: P.legs, matches: P.matches, markets: P.markets || [], ...(isObj(P.excluded) ? { excluded: P.excluded } : {}), ...(Array.isArray(P.unavailable) ? { unavailable: P.unavailable } : {}),
         ...(Array.isArray(P.stages) ? { stages: P.stages } : {}), ...(isObj(P.eligible) ? { eligible: P.eligible } : {}) } : null };
   }
@@ -1106,6 +1106,10 @@
     return isNum(l.shown_d) ? l.shown_d : l.shown_p;
   }
   /* combined-1204 fix 1c: the draft leg's line is held now (its live record withholds the chance) */
+  /* a pick Auto-build can put on a slip by its grade and stake (slip_quality.exclusion's own cut): what "Build around this" is offered on */
+  const buildable = (r) => { const s = r && r.scout; if (!s || s.letter_held || s.hold) return false;
+    const u = r.sport === "cs2" && "units_model" in s ? s.units_model : s.units;
+    return (r.sport === "nba" || r.sport === "nfl" ? ["A", "B", "C"] : ["A+", "A", "A-", "B+", "B"]).includes(String(s.grade || "").trim()) && u !== 0; };
   function legWithheld(l) {
     const r = R.boards[l.sport] && R.boards[l.sport].recs.get(offerKey(l.book, l.row_id));
     return !!(r && r.event.id === l.event_id && r.scout && r.scout.chance_withheld);
@@ -1127,7 +1131,7 @@
     const lr = R.boards[l.sport] && R.boards[l.sport].recs.get(offerKey(l.book, l.row_id)), lt = l.line_type || (lr && lr.market.line_type);
     return `<div class="u-leg${c && !c.ok ? " bad" : ""}${below ? " u-leg-below" : ""}${FACE_LG[l.sport] ? " u-leg-face" : ""}"><span class="u-leg-index" aria-hidden="true">${String(position).padStart(2,'0')}</span><span class="u-leg-name">${legFace(l, 28)}${esc(l.player)}<i>${esc(SPORTS[l.sport])}</i></span>
       <span class="u-leg-pick">${cap(l.side)} <b>${esc(l.line)}</b> ${esc(l.stat_label)} · ${esc(l.period_label)}${lineKindHtml(l.book, lt)}</span>
-      <span class="u-leg-meta">${read}${evText}${safeBookLink(link,l.book) ? ` · <button class="u-btn" data-u="open-leg" data-id="${esc(l.id)}">Open this line</button>` : ""}${R.me?.features?.build_modes && document.getElementById("hub-studio-section") && lr && lr.scout?.side === l.side && !legWithheld(l) && !started(lr) ? ` · <button class="u-btn" type="button" data-hub="build-around" data-id="${esc([l.sport, l.book, l.row_id].join("|"))}">Build around this</button>` : ""}</span>
+      <span class="u-leg-meta">${read}${evText}${safeBookLink(link,l.book) ? ` · <button class="u-btn" data-u="open-leg" data-id="${esc(l.id)}">Open this line</button>` : ""}${R.me?.features?.build_modes && document.getElementById("hub-studio-section") && lr && lr.scout?.side === l.side && !legWithheld(l) && !started(lr) && buildable(lr) ? ` · <button class="u-btn" type="button" data-hub="build-around" data-id="${esc([l.sport, l.book, l.row_id].join("|"))}">Build around this</button>` : ""}</span>
       <button class="u-x" type="button" aria-label="Remove ${esc(l.player)} ${cap(l.side)} ${esc(l.line)}" data-u="leg-x" data-id="${esc(l.id)}">${X_ICON}</button>${need2}${noteHtml}${advHtml}${problems}</div>`;
   }
   /* an entry that only needs more picks is in progress, not refused: its size and two-team rules read as the next step, in
@@ -2013,7 +2017,7 @@
       await window.scoutStylesReady;
       const hub = await import("/upgrade/hub.js");
       HUB = hub.mount({ api, registerSports, R, T, SPORTS, PLATFORMS, esc, pct, when, loadBoard, loadHits, hitsPending, hltvL10, tallies, siblings, started, priceText, lineLabel, offerKey,
-        research, researchDoc, chartSvg, addLeg, makeLeg, generateBatch, trackedProps, batchStatus, legWithheld, serverNow, checkGenerated, refreshAdvice: runAdvice, useGenerated, openGenerated, openLine, cleanLeg, onSlip, slipTab, openTray, loadMine, loadOlderMine, picksTab, recordTab, receiptHtml, moveHtml, movesOf, moveRow, resultsInto, say, chanceOf, printedChanceOf, chanceNote, verdictText, oneSided, oneSidedNote, shareSlip, faceHtml, lineKind, lineKindHtml });
+        research, researchDoc, chartSvg, addLeg, makeLeg, generateBatch, trackedProps, batchStatus, legWithheld, serverNow, buildable, checkGenerated, refreshAdvice: runAdvice, useGenerated, openGenerated, openLine, cleanLeg, onSlip, slipTab, openTray, loadMine, loadOlderMine, picksTab, recordTab, receiptHtml, moveHtml, movesOf, moveRow, resultsInto, say, chanceOf, printedChanceOf, chanceNote, verdictText, oneSided, oneSidedNote, shareSlip, faceHtml, lineKind, lineKindHtml });
     } catch (e) { window.scoutClassicMount?.(); window.scoutBuild?.assetFailed?.(); console.warn("Research hub unavailable; original tools remain available"); }
     window.scoutBootDone?.();
     await loadState();

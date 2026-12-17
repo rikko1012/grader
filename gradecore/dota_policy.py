@@ -33,6 +33,12 @@ PROMOTE_ENV = "SCOUT_DOTA_GRADES_PROMOTED"
 # explicit owner override. SCOUT_DOTA_GRADES_OWNER_ON=<the forecast's exact model_version> gives letters for that cohort with no
 # release artifact; the decision is marked "override": "owner". Unset, empty or any other value: exactly the gate above.
 OWNER_ENV = "SCOUT_DOTA_GRADES_OWNER_ON"
+# The same model under a later name: {running version: the version the owner named}. The name hashes the engine's source text, so
+# the memory-only change 030de81b2 (2026-12-12: digest streamed, feature keys shared, fit matrix filled in place) renamed the model
+# and the letters the owner had ordered on ended on 2026-12-13 without a decision. Both versions give identical numbers (1,818
+# artifacts, fits and distributions over six random histories, tests/test_dota_same_model_1217.py); owner 2026-12-17: "Dota is
+# graded". Only a version proven number-identical may be added; a real model change needs the owner's own new switch value.
+SAME_MODEL = {"dota-lane-2+f66c4a53a572": "dota-lane-2+9338c51d5391"}
 MEMBER_LABEL = "Model estimate"
 CARD_EXPLANATION = ("Dota predictions are being evaluated against upcoming match results. "
                     "Letter grades and stakes are not available yet.")
@@ -128,9 +134,10 @@ def promotion_problems(doc, env=None):
 
 
 def owner_override(model_version, env=None):
-    """True only when SCOUT_DOTA_GRADES_OWNER_ON names this exact, non-empty model version."""
+    """True only when SCOUT_DOTA_GRADES_OWNER_ON names this exact, non-empty model version, or the version this one is proven
+    number-identical to (SAME_MODEL)."""
     flag = (os.environ if env is None else env).get(OWNER_ENV, "").strip()
-    return bool(flag) and bool(model_version) and flag == str(model_version)
+    return bool(flag) and bool(model_version) and flag in (str(model_version), SAME_MODEL.get(str(model_version)))
 
 
 def status(doc, model_version, env=None):

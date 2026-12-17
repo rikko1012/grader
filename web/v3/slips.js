@@ -176,15 +176,15 @@
     var rules = [], bm = sec.querySelector('.bm-b[aria-pressed=true]:not([data-id=top])'), build = bm ? parts.pop() : '';   /* bm-1: the build has its own row */
     var pairs = bm && /^(corr|game)$/.test(bm.getAttribute('data-id'));
     if (pairs) rules.push('Same-game picks');
-    [['hub-generation-games'], ['hub-generation-repeats', 'none'], ['hub-generation-lines'], ['hub-generation-awphs', 'out']].forEach(function (r) {
+    [['hub-generation-games'], ['hub-generation-repeats', '!allow'], ['hub-generation-lines'], ['hub-generation-awphs', 'out']].forEach(function (r) {
       var s = document.getElementById(r[0]);
-      if (!s || !s.selectedOptions[0] || (r[1] && s.value !== r[1]) || (pairs && r[0] === 'hub-generation-games')) return;
+      if (!s || !s.selectedOptions[0] || (r[1] && (r[1] === '!allow' ? s.value === 'allow' : s.value !== r[1])) || (pairs && r[0] === 'hub-generation-games')) return;
       if (r[0] === 'hub-generation-awphs') { if (s.closest('[hidden]') || !sec.querySelector('#hub-generation-sports input[value=cs2]:checked')) return; rules.push('No AWPer headshots'); return; }
       if (r[0] === 'hub-generation-lines' && s.value === 'all') return;
       rules.push(s.selectedOptions[0].textContent.trim());
     });
     var row = function (k, v) { return v ? '<div><dt>' + esc(k) + '</dt><dd>' + esc(v) + '</dd></div>' : ''; };
-    big.innerHTML = esc(parts[0]) + '<small>' + esc(parts.slice(1).join(' · ')) + '</small>';
+    big.innerHTML = esc(parts[0]) + '<small>' + esc((build ? [build] : []).concat(parts.slice(1)).join(' · ')) + '</small>';
     dl.innerHTML = row('Build', build) + row('Platform', parts[1] + (typeText ? ' · ' + typeText : '')) + row('Sports', parts[2]) + row('Rules', rules.join(' · ')) +
       (parts.length > 3 ? row('Filter', parts.slice(3).join(' · ')) : '');
   }
@@ -358,6 +358,8 @@
     /* the switch is ours until the member picks a tab: once the slip holds picks (a saved slip that loads late, or a pick added from
        the board) My slip comes back, so a member with picks never lands on Auto-build because of it */
     sec.addEventListener('click', function (e) { if (e.isTrusted && e.target.closest && e.target.closest('[data-hub=studio-tab]')) auto = false; }, true);
+    /* a build asked for on a card or a slip pick opens Auto-build on purpose: the switch is no longer ours */
+    document.addEventListener('click', function (e) { if (e.target.closest && e.target.closest('[data-hub=build-around]')) auto = false; }, true);
     function back() {
       if (!auto || !count() || sec.hidden) return;       /* hidden: done the next time Slips opens (the hidden observer) */
       auto = false;
