@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import os
 import time
 from collections import defaultdict
 
@@ -10,6 +11,18 @@ from history_point import rate_projection as contract
 from . import forecast, history_fit_1217 as fitted, store
 
 BUDGET = 2.0
+NHL_MAX_SECONDS = 8.0
+NHL_SECONDS_PER_READ = 0.030
+
+
+def _window(sport, reads, seconds):
+    # The cold 247-read slate took 17 ms per player/timestamp. Repriced offers
+    # sharing that group cost one history read, regardless of quote count.
+    # Stop as soon as the work is done. The remaining board time always wins.
+    cap = BUDGET
+    if sport == "nhl" and os.environ.get("SPORTS_NHL_WORKLOAD_WINDOW_1217", "1") == "1":
+        cap = min(NHL_MAX_SECONDS, max(cap, reads * NHL_SECONDS_PER_READ))
+    return min(cap, seconds - 0.15)
 
 
 def prepare(pending, row, receipt, now, env):
@@ -80,14 +93,16 @@ def attach(path, doc, pending, room, seconds):
     ):
         return
     start = time.monotonic()
-    end = start + min(BUDGET, seconds - 0.15)
     sport, counts = doc["sport"], doc["counts"]
     groups = defaultdict(list)
     for row in doc["rows"]:
         data = pending.get((row.get("forecast") or {}).get("id"))
         if data:
             groups[data[:2]].append((row, data))
+    allowance = _window(sport, len(groups), seconds)
+    end = start + allowance
     stats = {
+        "window_ms": round(1000 * allowance),
         "eligible": sum(map(len, groups.values())),
         "display": 0,
         "errors": 0,
