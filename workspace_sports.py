@@ -12,6 +12,7 @@ For 700 members: one snapshot per league every BOARD_TTL s, single flight, reval
 small request per part and no parse. A live pick check is shared per exact leg for CHECK_TTL s behind CHECK_SLOTS. The index keeps
 each record as bytes: at most MAX_RECORDS records per league are held, every PrizePicks / Underdog line among them (_select: over
 the limit only the least useful sportsbook / exchange rows are left out, counted on the board, never in feed order)."""
+from offer_contracts.projection_hold import initial_reason
 import board_parity
 import card_grade_inputs
 import line_usual
@@ -693,6 +694,13 @@ def record_of(lg, doc, m, q, view):
     elif held is not None:
         reason = held
         short = "Letters switched off" if not signal.get("b") or m.get("nv") else HOLD_SHORT.get(signal.get("b"), "No grade")
+        # Handle snapshots produced before this wording shipped too. Keep the
+        # original signal, hold code and read revision intact.
+        ca = q.get("ca")
+        if lg == "nfl" and not m.get("nv") and sc and ca and sc.get("mu") == ca.get("mu"):
+            note = initial_reason(lg, signal.get("b"), ca, q.get("l"))
+            if note:
+                short, reason = note
     elif not sc:
         reason, short = no_forecast(q.get("nf"), (doc.get("stats") or {}).get(m.get("st"), m.get("st")))
     elif not lean and mkc and lean_of(sc, q.get("l"), lg):

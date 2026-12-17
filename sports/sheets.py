@@ -36,6 +36,7 @@ from pathlib import Path
 
 from . import board_view, capabilities, snapshots
 from .contracts import now_utc
+from offer_contracts.projection_hold import initial_reason
 from .model import nflpa
 
 VERSION = "sh-1"
@@ -197,6 +198,10 @@ def sheet_markets(player_file, history_games, platform, events, now):
                                           model=src.get("model_version") or "sm-1",
                                           reason_codes=src.get("reason_codes"), books=bx)[0]
             cq["x"] = signal_at(src.get("projection_mean"))
+            if cq["x"].get("b"):
+                note = initial_reason(lg, cq["x"]["b"], ca, ln)
+                if note:
+                    cq["x"] = dict(cq["x"], t=note[1])
             if not cq["x"].get("b") and nflpa.contradicts(ca, cq["x"].get("ln"), ln):       # pa-1b, as guard_row
                 cq["x"] = signal_at(ca["mu"])
         markets_out.append({**({"nv": nv} if nv else {}), "k": row["key"], "e": row["event_id"], "pid": row["player_id"],

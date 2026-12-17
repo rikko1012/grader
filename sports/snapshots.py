@@ -47,6 +47,7 @@ from pathlib import Path
 
 from . import (availability, board_read, board_view, cache, capabilities, config, context_reconcile, fair, flags, forecast_detail, game_lines,
                grade_rules, identity, market_view, markets, role_display, scout_chance, store)
+from offer_contracts.projection_hold import initial_reason
 from .names import team_abbr
 from . import started_games
 from .contracts import (ContractError, Event, Membership, SourceId, StatObservation, from_dict, now_utc, parse_utc,
@@ -1643,6 +1644,10 @@ def guard_row(league, row, forecasts, view_row, now, avail=None, opens=None, cou
         x, code = board_view.quote_x(league, row["stat"], po, pu, mu, line, mkc, l10, iv, raw=raw, view=view_row,
                                      now=now, platform=q.get("platform"), own_po=board_view.own_chance(q),
                                      model_pp=model_pp, calfb=calfb, model=model, reason_codes=codes, books=bx)
+        if pa_on and x.get("b"):
+            note = initial_reason(league, x["b"], ca, line)
+            if note:
+                x = dict(x, t=note[1])
         if pa_on and not x.get("b") and nflpa.contradicts(ca, x.get("ln"), line):      # the holds above read the raw mean
             x, code = board_view.quote_x(league, row["stat"], po, pu, ca["mu"], line, mkc, l10, iv, raw=raw, view=view_row,
                                          now=now, platform=q.get("platform"), own_po=board_view.own_chance(q),

@@ -363,7 +363,7 @@ def _forecast_content(row):
                "baseline_forecast_id", "first_observation", "rivals", "line_feedback", "line_feedback_error",
                "count_continuity", "count_continuity_error", "receiving_volume", "receiving_volume_error",
                "qb_workload", "qb_workload_error", "count_distribution", "count_distribution_error",
-               "price_law", "price_law_error", "p1_reference", "offer_response", "offer_response_error"}
+               "price_law", "price_law_error", "price_law_exclusion", "p1_reference", "offer_response", "offer_response_error"}
     return "v2:" + _sha({k:v for k,v in row.items() if k not in ignored})[:32]
 
 
@@ -703,7 +703,15 @@ class Recorder:
                         from forecast_feedback import price_fit
                         row = price_fit.attach(self, row, o, base, res, tuple(detail["ds1"]))
                     except Exception as exc:
-                        row = dict(row, price_law_error=type(exc).__name__[:45])
+                        # A distribution without two measurable tails cannot
+                        # support a price. Keep the original receipt and count
+                        # the exclusion separately from malformed data.
+                        if type(exc) is ValueError and exc.args in (("unresolved tail",), ("degenerate PMF",)):
+                            why = "unresolved_tail" if exc.args[0] == "unresolved tail" else "degenerate_mass"
+                            row = dict(row, price_law_exclusion=why)
+                            self.c["price_law_excluded"] = self.c.get("price_law_excluded", 0) + 1
+                        else:
+                            row = dict(row, price_law_error=type(exc).__name__[:45])
             if last is None and P == "rvs2" and market == "rec_yds" and "_receiving" in res:
                 row = _receiving_diagnostic(row, res["_receiving"], base, o, self.c)
             if last is None and P == "rvs2" and market == "pass_yds":
@@ -737,7 +745,8 @@ class Recorder:
         nbytes = sum(len(r[2]) for r in packed) + sum(len(v) for v in new_detail.values())
         over_cap = self._over_cap(len(packed), nbytes)
         priority_fields = (("p1_reference",) if P == "n8r1" else
-                           ("price_law", "price_law_error", "count_distribution", "count_distribution_error"))
+                           ("price_law", "price_law_error", "price_law_exclusion",
+                            "count_distribution", "count_distribution_error"))
         if over_cap and any(any(k in v[1] for k in priority_fields) for v in packed):
             # The new diagnostics may use spare room, never displace a control.
             for _, row, _, _ in rows:
