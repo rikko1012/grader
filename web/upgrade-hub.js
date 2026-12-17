@@ -3063,7 +3063,9 @@ export function mount(C) {
   }
   function paintModes(note){
     const box=$('hub-build-modes');if(!box)return;
-    box.querySelectorAll('.bm-b').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.id===H.bm.id)));
+    const panel=$('hub-build-panel'),open=panel.hidden?'':panel.dataset.for;       /* an open choice list is marked on its own card too */
+    box.querySelectorAll('.bm-b').forEach(b=>{b.setAttribute('aria-pressed',String(b.dataset.id===H.bm.id));
+      if(b.hasAttribute('aria-controls'))b.setAttribute('aria-expanded',String(b.dataset.id===open));});
     if(note!==undefined)$('hub-build-note').textContent=note;
     generationSummary();
   }

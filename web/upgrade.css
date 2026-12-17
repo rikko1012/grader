@@ -398,8 +398,8 @@ html[data-upgrade] .u-below{grid-column:1/-1;margin:3px 0 0;font-size:12px;color
 .bm .bm-b b{font-size:15px;font-weight:600;line-height:1.2;letter-spacing:-.01em}
 .bm .bm-b small{font-size:12.5px;line-height:1.35;color:var(--bm-mute)}
 .bm .bm-b:hover{box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--bm-c) 55%,transparent)}
-.bm .bm-b[aria-pressed=true]{box-shadow:inset 0 0 0 2px var(--bm-c)}
-#u-hub .bm .bm-b[aria-pressed=true]:not([data-id=corr]){color:var(--bm-ink)!important;background:radial-gradient(130% 120% at 0 0,color-mix(in srgb,var(--bm-c) 34%,transparent),transparent 78%),var(--bm-card)!important}
+.bm .bm-b[aria-pressed=true],.bm .bm-b[aria-expanded=true]{box-shadow:inset 0 0 0 2px var(--bm-c)}.bm-row:has([aria-expanded=true]) .bm-b[aria-pressed=true]:not([aria-expanded=true]):not([data-id=corr]){box-shadow:inset 0 0 0 1px var(--bm-c)}
+#u-hub .bm .bm-b:is([aria-pressed=true],[aria-expanded=true]):not([data-id=corr]){color:var(--bm-ink)!important;background:radial-gradient(130% 120% at 0 0,color-mix(in srgb,var(--bm-c) 34%,transparent),transparent 78%),var(--bm-card)!important}
 .bm button:focus-visible,.bm input:focus-visible,.bm-around:focus-visible{outline:2px solid var(--sc-accent-fill,#2bb3e0);outline-offset:2px}
 .bm .bm-b[aria-disabled=true]{cursor:progress;opacity:.72}
 /* the lead button keeps its own deep colour in both themes, so its white text always reads */

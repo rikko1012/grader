@@ -146,6 +146,7 @@ def test_one_game_soon_watch_around_and_top(browser, fx, monkeypatch, size):    
         button(p, "game").click()
         p.wait_for_selector("#hub-build-panel [data-hub=build-game]")
         assert p.locator("#hub-build-panel [data-hub=build-game]").count() == 4 and "up to 6 picks" in p.locator("#hub-build-panel").inner_text()
+        assert button(p, "game").get_attribute("aria-expanded") == "true" and button(p, "around").get_attribute("aria-expanded") == "false"
         shot(p, "after-one-game")
         done(p, lambda: p.locator("#hub-build-panel [data-hub=build-game]").nth(1).click())
         assert pressed(p) == ["game"] and len(names(p)) == 4 and all(n.startswith("plr1") for s in names(p) for n in s)
