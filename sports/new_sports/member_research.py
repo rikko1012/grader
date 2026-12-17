@@ -91,7 +91,11 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None)
     started = time.monotonic()
     usual_end = started + min(seconds, 7.0)
     cold = sport == "nhl" and len(rows) >= 24 and any("forecast" not in r for r in rows)
-    end = started + min(seconds, 11.0) if cold else usual_end
+    large_cfb = False
+    if sport == "cfb" and len(rows) >= 400:
+        from . import cfb_window
+        large_cfb = cfb_window.enabled() and any("forecast" not in r for r in rows)
+    end = started + min(seconds, 11.0) if cold or large_cfb else usual_end
     events, players = discover.load(directory, as_of)
     if not events or not players:
         return 0
@@ -149,6 +153,11 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None)
         o = row["offer"]
         return "forecast" in row, str(o.get("event_id")), str(o.get("player_id"))
     ordered = sorted(rows, key=priority)
+    if large_cfb and end - time.monotonic() >= 4:
+        # Keep the original per-sport limit. Only missing histories get
+        # extra time inside it. Optional meetings use the original cutoff.
+        cfb_window.prepare(ordered, events, players, as_of, memo, path, split_db if split_ready else None,
+                           started + (end - started) * .36, metrics)
     if sport == "nhl" and len(ordered) >= 24 and hasattr(history, "prime_nhl"):
         # Link/identity is only a read hint. Every actual use still independently
         # verifies the current game, both teams and player below.

@@ -72,7 +72,10 @@ def _read(con, players, cutoff, deadline, window=None):
     # Unfiltered source rows can be re-ranked at a later cutoff without ever
     # reusing a prior decision. A one-shot read retains its early date filter.
     filter_time = " AND observed<=?" if window is None else ""
-    params = (*players, *((cutoff,) if filter_time else ()), MAX_OBSERVATIONS + 1)
+    sport = getattr(window, "sport", "nhl")
+    if sport not in ("cfb", "nhl") or any(not pid.startswith(sport + ":") for pid in players):
+        return {}
+    params = (sport, *players, *((cutoff,) if filter_time else ()), MAX_OBSERVATIONS + 1)
     # Bound even the rowid set before SQLite orders it. Check start below
     # so filtering out a future game can never disguise a truncated query.
     recent = {}
@@ -81,7 +84,7 @@ def _read(con, players, cutoff, deadline, window=None):
     sql = f"""SELECT rowid,player,event,scope,start,observed,revision,payload
               FROM observations WHERE rowid IN (
                   SELECT rowid FROM observations INDEXED BY revision_latest
-                  WHERE sport='nhl' AND player IN ({marks}){filter_time} LIMIT ?
+                  WHERE sport=? AND player IN ({marks}){filter_time} LIMIT ?
               ) ORDER BY rowid"""
     for n, row in enumerate(con.execute(sql, params), 1):
         rid, player, event, scope, start, stamp, rev, raw = row

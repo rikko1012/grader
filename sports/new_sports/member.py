@@ -774,7 +774,7 @@ def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_B
             from . import member_research
             n = member_research.attach(root / sport, sport, rows, _iso(now),
                                        max_bytes - len(_canon(doc).encode()) - 128, budget_s - (clock() - t0),
-                                       **({"metrics":counts} if sport=="nhl" else {}))
+                                       **({"metrics":counts} if sport in ("nhl", "cfb") else {}))
             if n:
                 counts["research_logs"] = n
             if sport in ("cod","valorant"):
