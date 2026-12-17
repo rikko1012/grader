@@ -4253,6 +4253,7 @@ _WARM_OPTS = {"platform": "prizepicks", "type": "power", "slips": "2", "picks": 
 
 
 WARM_MORE = ("nba", "nfl", "lol")        # the other sports ticked by default on the page; CS2 is warmed first
+WARM_MORE_WAIT_S = 60                   # ... each asked again for at most this long while its board is not there yet
 WARM_YIELD_S = 60                       # a later stage waits at most this long for members' own builds to finish
 
 
@@ -4289,10 +4290,17 @@ def autobuild_warm_once(srv, board_wait_s=AUTOBUILD_WARM_BOARD_WAIT_S, sleep=tim
         while _GEN_NOW[0] and left > 0:               # members first: one sport at a time, and only while no member's build runs
             sleep(1)
             left -= 1
-        try:
-            stage("pool_" + sport, lambda s=sport: _slip_pool(srv, s, table))
-        except Exception:                             # noqa: BLE001 - that sport's service is down: its first member build reads it
-            pass
+        asked = 0
+        while True:
+            try:
+                if stage("pool_" + sport, lambda s=sport: _slip_pool(srv, s, table)) is not None:
+                    break
+            except Exception:                         # noqa: BLE001 - that sport's service is down: asked again below, then left to members
+                pass
+            if asked >= min(board_wait_s, WARM_MORE_WAIT_S):
+                break
+            sleep(AUTOBUILD_WARM_POLL_S)              # live 2026-12-17: right after a restart the sport's board is not there yet (None
+            asked += AUTOBUILD_WARM_POLL_S            # in 0.0 s), so asking once warmed nothing
     AUTOBUILD_WARM.update(boot_done=True, boot_s=round(time.perf_counter() - t_all, 3), boot_stages=dict(st, board_wait_s=waited),
                           last_at=round(time.time(), 1))
     reads = " ".join(f"{k} {v:.2f}s" for k, v in (_TABLE_READS.get("times") or {}).items())

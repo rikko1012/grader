@@ -44,6 +44,21 @@ def test_the_warm_pass_waits_for_members_and_survives_a_sport_that_is_down(fx, m
     assert slept == [1, 1, 1] and workspace_api.AUTOBUILD_WARM["boot_done"] and "pool_nfl" in stages
 
 
+def test_the_warm_pass_asks_again_until_a_sports_board_is_there(fx, monkeypatch):  # noqa: F811
+    """Live 2026-12-17: after a restart the NBA / NFL / LoL boards answered None in 0.0 s, so one ask warmed nothing."""
+    asked, slept = [], []
+    real = workspace_api._slip_pool
+
+    def pool(srv, sport, *a, **k):
+        asked.append(sport)
+        return None if (sport == "nba" and asked.count("nba") < 3) or sport == "lol" else real(srv, sport, *a, **k)
+    monkeypatch.setattr(workspace_api, "_slip_pool", pool)
+    workspace_api.autobuild_warm_once(server, board_wait_s=20, sleep=slept.append)
+    assert asked.count("nba") == 3 and asked.count("nfl") == 1                     # kept asking, then moved on
+    assert asked.count("lol") == 1 + 20 // workspace_api.AUTOBUILD_WARM_POLL_S      # never there: bounded, members not held up
+    assert workspace_api.AUTOBUILD_WARM["boot_done"]
+
+
 def test_generate_timings_name_settings_never_members(fx):  # noqa: F811
     workspace_api.GEN_TIMES.clear()
     gen(fx, user="u1")
