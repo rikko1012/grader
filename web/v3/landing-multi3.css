@@ -431,6 +431,8 @@ html:not(.motion) .tr-c .tr-p{display:none}
 .cmp a{display:inline-block;padding:12px 0;margin:-12px 0}
 .dock{display:none}
 @media (max-width:1060px){
+.pk-c{padding:22px 18px}
+.pk-p b{font-size:34px}
 .links{display:none}
 .hero-in{grid-template-columns:1fr;gap:26px}
 .dv-st{margin-right:0}
