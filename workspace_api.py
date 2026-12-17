@@ -2984,16 +2984,16 @@ def _slugless_canon(index, canon):
         eid = event_id(x)[0]
         at, (a, b) = sq._ts(x.get("start")), _teams(x)
         if at is not None and a and b:
-            seen.setdefault(canon.get(eid, eid), (at, a, b))
+            seen.setdefault(canon.get(eid, eid), [set(), a, b])[0].add(at)          # every start the apps list for it
     if not any(k.startswith("row-") for k in seen) or not matchid.ready():      # a member's build never waits for HLTV's first read
         return {}
     out, named = {}, {k: v for k, v in seen.items() if not k.startswith("row-")}
     for eid in sorted(k for k in seen if k.startswith("row-")):
-        at, a, b = seen[eid]
+        ats, a, b = seen[eid]
         same = matchid.same_team
-        hit = {k for k, (t, c, d) in named.items() if abs((t - at).total_seconds()) <= comparison.JOIN_START_MIN * 60
+        hit = {k for k, (ts, c, d) in named.items() if any(abs((t - at).total_seconds()) <= comparison.JOIN_START_MIN * 60 for t in ts for at in ats)
                and ((same(a, c) and same(b, d)) or (same(a, d) and same(b, c)))}
-        hit = hit or {k for k, (t, c, d) in named.items() if t == at and any(same(x, y) and not _PLACEHOLDER_TEAM.match(x) for x in (a, b) for y in (c, d))}
+        hit = hit or {k for k, (ts, c, d) in named.items() if ts & ats and any(same(x, y) and not _PLACEHOLDER_TEAM.match(x) for x in (a, b) for y in (c, d))}
         if len(hit) == 1:
             out[eid] = hit.pop()
         elif not hit:
@@ -3066,7 +3066,7 @@ def _slip_pool_of(snap, sport, table, books_out=None):
 # owner 2026-11-16: "awper hs are costing alot of slips add a filter to disable them when people have cs2 enabled in slip studio".
 # out (default) = no CS2 headshot leg of an AWPer in a generated slip or a suggested swap; allow = the old pool. Grades are untouched.
 AWP_HS_RULES = ("out", "allow")
-STATS_MAX = 60
+STATS_MAX = 200            # the page's own cut (web/upgrade.js STATS_MAX): 60 dropped every market after the 60th without a word
 _STAT_TOKEN_RE = re.compile(r"^[a-z0-9]{2,8}:[a-z0-9_+\-]{1,40}$|^dota:[A-Za-z0-9_+\- ]{1,40}$")   # Dota stats read as the feed lists them ('MAPS 1-2 Kills')
 AWP_HS_DEFAULT = "out"
 
@@ -3541,6 +3541,9 @@ def get_build_games(h, srv, q, member, scratch, name):
                        "type": sq.ENTRY_TYPES[platform][0]}, allowed)
     if o is None:
         return h.send(400, {"error": why})
+    # the member's market filter, so "up to N picks" is what Generate can build; a sport with no market named keeps all of them
+    stats = tuple(sorted({x for x in (q.get("stats") or "").split(",") if _STAT_TOKEN_RE.match(x) and x.split(":", 1)[0] in sports}))[:STATS_MAX]
+    named = {x.split(":", 1)[0] for x in stats}
     if _limited(h, srv, "generate", member, GEN_PER_MIN):
         return None
 
@@ -3551,11 +3554,12 @@ def get_build_games(h, srv, q, member, scratch, name):
             for l in got[0] if got else ():
                 st = sq._ts(l["start"])
                 if (l["book"] == platform and st is not None and (st - now).total_seconds() >= sq.LEAD_S and o["side"] in ("any", l["side"])
-                        and not (o["awp_hs"] == "out" and l.get("awper_hs"))):
+                        and not (o["awp_hs"] == "out" and l.get("awper_hs"))
+                        and (l["sport"] not in named or f'{l["sport"]}:{l["stat"]}' in stats)):
                     legs.append(l)
         return 200, json.dumps({"platform": platform, "games": build_modes.sm.games(legs, o, table)}, separators=(",", ":")).encode()
     try:
-        st_, body = srv.shared(("ws_build_games", platform, sports, o["lines"], o["side"], o["awp_hs"], table.stamp), compute, ttl=GEN_TTL)
+        st_, body = srv.shared(("ws_build_games", platform, sports, o["lines"], o["side"], o["awp_hs"], stats, table.stamp), compute, ttl=GEN_TTL)
     except Exception:
         return h.send(503, {"error": "Grader could not list the games just now. Try again."})
     return h.send(st_, body)

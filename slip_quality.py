@@ -453,7 +453,11 @@ def pool(records, now=None, feeds=None, research_ok=False, table=None, exclude=(
         except (KeyError, TypeError, AttributeError):
             r = "invalid"
         if r is None:
-            leg = make_leg(rec, table)
+            try:
+                leg = make_leg(rec, table)
+            except (KeyError, TypeError, AttributeError, ValueError):     # one malformed row never takes the sport's pool down
+                leg, r = None, "invalid"
+        if r is None:
             if leg["key"] in skip:
                 r = "excluded"
             else:
@@ -645,9 +649,25 @@ def _slip_ok(chosen, platform, entry_type, same_match, mix):
     return not problems(chosen, platform, entry_type, same_match)
 
 
+def _against(l, chosen):
+    """Same-match legs go the same way (problems()): a leg whose match is already on the slip the other way can never complete it."""
+    return any(c["event"] == l["event"] and c["sport"] == l["sport"] and c["side"] != l["side"] for c in chosen)
+
+
+def _fillable(cands, size, one_sport, allow_same):
+    """The legs of the sports that can fill a whole slip by themselves, when a slip is one sport. A sport with fewer matches (players,
+    with same-match legs) than picks used to spend the whole search and leave the batch empty although another ticked sport had room."""
+    if not one_sport:
+        return cands
+    have = {}
+    for l in cands:
+        have.setdefault(l["sport"], set()).add(l["pkey"] if allow_same else l["event"])
+    return cands if all(len(v) >= size for v in have.values()) else [l for l in cands if len(have[l["sport"]]) >= size]
+
+
 def _can_add(l, chosen, players, matches, platform, mix, need, allow_same, goblins, goblin_cap):
     pk, mk = (l["sport"], l["pkey"]), (l["sport"], l["event"])
-    if pk in players or (mk in matches and not allow_same):
+    if pk in players or (mk in matches and (not allow_same or _against(l, chosen))):
         return False
     if platform == "underdog" and chosen and l["sport"] != chosen[0]["sport"]:
         return False                                    # Underdog publishes no mixed-sport entry
@@ -663,6 +683,8 @@ def _can_add(l, chosen, players, matches, platform, mix, need, allow_same, gobli
 def _best_slip(cands, size, platform, entry_type, same_match, mix, uses, taken, goblin_cap=None, must=None):
     """Exact branch-and-bound for one slip. -> (legs or None, nodes, exact). must (bm-1, slip_modes "Build around a pick"): a leg that is
     on the slip from the start; cands never hold it or its player."""
+    if must is None:
+        cands = _fillable(cands, size, platform == "underdog" or mix == "single", same_match and same_match_allowed(platform))
     scored = _search_pool(cands, mix, uses, None if same_match and same_match_allowed(platform) else size)
     scores = [s for s, _ in scored]
     legs = [l for _, l in scored]
@@ -702,7 +724,7 @@ def _best_slip(cands, size, platform, entry_type, same_match, mix, uses, taken, 
                 return
             l = legs[j]
             pk, mk = (l["sport"], l["pkey"]), (l["sport"], l["event"])
-            if pk in players or (mk in matches and not allow_same):
+            if pk in players or (mk in matches and (not allow_same or _against(l, chosen))):
                 continue
             if platform == "underdog" and chosen and l["sport"] != chosen[0]["sport"]:
                 continue                                    # Underdog publishes no mixed-sport entry
@@ -750,6 +772,7 @@ def no_repeat_pack_on():
 
 def _enum_slips(cands, size, platform, entry_type, same_match, mix, goblin_cap):
     """-> ([(score, legs)] every valid slip of the search pool, complete). complete False = stopped at ENUM_MAX or NODE_LIMIT."""
+    cands = _fillable(cands, size, platform == "underdog" or mix == "single", same_match and same_match_allowed(platform))
     scored = _search_pool(cands, mix, lambda l: 0, None if same_match and same_match_allowed(platform) else size)
     legs = [l for _, l in scored]
     scores = [s for s, _ in scored]

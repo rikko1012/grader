@@ -115,7 +115,7 @@ def test_market_filter_options_are_validated():
     o, why = workspace_api._gen_opts({"sports": "nba", "stats": "nba:points,nba:assists"}, allowed)
     assert why is None and o["stats"] == ("nba:assists", "nba:points")
     assert workspace_api._gen_opts({"sports": "nba"}, allowed)[0]["stats"] == ()
-    for bad in ("points", "darts:points", "nba:<b>", "nba:" + "x" * 41, ",".join(f"nba:s{i}" for i in range(61))):
+    for bad in ("points", "darts:points", "nba:<b>", "nba:" + "x" * 41, ",".join(f"nba:s{i}" for i in range(workspace_api.STATS_MAX + 1))):
         assert workspace_api._gen_opts({"sports": "nba", "stats": bad}, allowed)[0] is None, bad
     assert workspace_api._gen_opts({"sports": "nba", "stats": "cs2:kills"}, allowed)[1] == "Choose at least one market of a ticked sport."
 

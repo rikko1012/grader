@@ -35,6 +35,7 @@ WINDOWS = (1, 3, 6)                 # hours: the "Starting soon" choices
 WATCH_MAX = 100                     # the hub keeps at most 100 watched players
 GAME_LEGS = 28                      # legs of one game and side that enter the group search
 GROUP_BEAM, GROUP_BEAM_ONE = 20, 60     # groups kept per size and game (one chosen game: wider)
+PROP_LINES, TEAM_LEGS = 2, 8        # ... of which at most this many lines of one prop and side, and this many sure places per team
 FILL_PER_GAME, FILL_MAX = 3, 80     # unpaired legs from other games that may complete a slip
 COMBO_NODES = 6000                  # per slip
 LINK_RHO = 0.10                     # a listed pair joins two legs only from this rho up (decided 2026-12-17; never lowered for a sport)
@@ -375,14 +376,24 @@ def _trim(legs, table):
     """The best legs of one game that have a listed partner, each kept with its best partner (about GAME_LEGS)."""
     legs = [l for l in legs if _norm(l["stat"]) in table.stats.get((l["sport"], _norm(l["period"])), ())]
     legs.sort(key=sq.order_key)
-    g = _Links(legs[:5 * GAME_LEGS], table)
+    per, some = {}, []
+    for l in legs:                                          # many lines of one prop never push the rest of the game out
+        k = (l["pkey"], l["stat"], l["period"], l["side"])
+        per[k] = per.get(k, 0) + 1
+        if per[k] <= PROP_LINES:
+            some.append(l)
+    g = _Links(some[:5 * GAME_LEGS], table)
     keep = set()
+    for t in {_team(l) for l in g.legs}:                    # each team keeps its best linked legs: a slip needs both teams
+        for i in [i for i in range(len(g.legs)) if g.link[i] and _team(g.legs[i]) == t][:TEAM_LEGS]:
+            keep.add(i)
+            keep.add((g.link[i] & -g.link[i]).bit_length() - 1)
     for i in range(len(g.legs)):
+        if len(keep) >= GAME_LEGS:
+            break
         if g.link[i]:
             keep.add(i)
             keep.add((g.link[i] & -g.link[i]).bit_length() - 1)       # legs are best first: the lowest bit is the best partner
-        if len(keep) >= GAME_LEGS:
-            break
     return [g.legs[i] for i in sorted(keep)]
 
 
@@ -538,10 +549,13 @@ def build_pairs(legs, opts, table):
         for rows in groups.values():
             rows.sort(key=lambda t: (-t[0], sorted(l["key"] for l in t[1])))
         if mode == "corr":
-            fill, per = [], {}
+            fill, per, n = [], {}, {}
+            one = platform == "underdog" or opts.get("mix") == "single"       # a slip is one sport: each sport gets its own reserve
             for s, l in sorted(((score(l), l) for l in cands if not used.blocked(l)), key=lambda t: (-t[0], t[1]["key"])):
-                if per.get(_game(l), 0) < FILL_PER_GAME and len(fill) < FILL_MAX:
+                k = l["sport"] if one else None
+                if per.get(_game(l), 0) < FILL_PER_GAME and n.get(k, 0) < FILL_MAX:
                     per[_game(l)] = per.get(_game(l), 0) + 1
+                    n[k] = n.get(k, 0) + 1
                     fill.append((s, [l]))
             groups[1] = fill
         got = _combine(groups, size, opts, table, used.taken, cap, st)
@@ -625,6 +639,8 @@ def _pair_shortage(cands, links, slips, opts, table, used):
                 + _cap(_or((["allow more markets"] if opts.get("stats") else []) + (["choose either side"] if opts.get("side", "any") != "any" else [])
                            + (["tick more sports"] if mode == "corr" and any(s not in sports for s in can) else []) + ["use Top picks"])) + ".")
     fix = (["allow repeats across slips"] if used.no_repeat else []) + (["choose fewer picks per slip"] if _smaller(opts) else [])
+    if size == 2 and not any(_team(g.legs[i]) != _team(g.legs[j]) for g in links.values() for i, j in g.rho):
+        fix.insert(0, "choose 3 or more picks per slip")       # only teammates are linked: a 2-pick slip of them is one team, refused
     if opts.get("side", "any") != "any":
         fix.append("set Pick side to Either side")
     if mode == "game":
@@ -648,7 +664,7 @@ def games(legs, opts, table):
     for l in cands:
         first.setdefault(_game(l), l)
     for k, g in _linked(cands, table).items():
-        grown = _grow(g, lambda l: sq._score(l, lambda _l: 0), sq.MAX_PICKS, 12, cap, {"nodes": 0, "cut": False})
+        grown = _grow(g, lambda l: sq._score(l, lambda _l: 0), sq.MAX_PICKS, GROUP_BEAM_ONE, cap, {"nodes": 0, "cut": False})
         top = max([n for n, rows in grown.items() if any(len({_team(l) for l in r[1]}) > 1 for r in rows)], default=0)
         if top >= 2:
             l = first[k]

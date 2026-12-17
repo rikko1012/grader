@@ -3120,6 +3120,7 @@ export function mount(C) {
     panel.innerHTML='<p class="bm-wait">Finding games…</p>';
     paintModes('');
     const q=new URLSearchParams({platform:on,lines:$('hub-generation-lines').value,side:$('hub-generation-side').value,awp_hs:cleanAwpHs($('hub-generation-awphs')?.value)});
+    const st=chosenStats(BM()?.pair_sports?.[on]||[]);if(st?.length)q.set('stats',st.slice(0,200).join(','));     /* "up to N picks" under the member's own market filter */
     let d;try{d=await api('build-games?'+q);}catch(e){if(panel.dataset.for==='game')panel.innerHTML='<p class="bm-wait">The games could not be read just now. Tap One game to try again.</p>';return;}
     if(panel.dataset.for!=='game'||panel.hidden)return;
     H.bmGames=d.games||[];

@@ -584,7 +584,7 @@
       const q = new URLSearchParams({ platform, type: entryType, slips: String(lean ? count - picked.length : count), picks: String(size), sports: opts.sports.join(","), mix, games,
         repeats: opts.noRepeatPlayers ? "players" : opts.noRepeatProps ? "none" : "allow", lines: opts.lines || "no_goblins", research: opts.research ? "1" : "0", side: opts.side || "any", awp_hs: opts.awpHs === "allow" ? "allow" : "out" });
       if (out.length) q.set("exclude", out.slice(0, 60).join(","));
-      if (Array.isArray(opts.stats) && opts.stats.length) q.set("stats", opts.stats.slice(0, 60).join(","));   /* member market filter */
+      if (Array.isArray(opts.stats) && opts.stats.length) q.set("stats", opts.stats.slice(0, 200).join(","));   /* member market filter */
       if (opts.mode) { q.set("mode", opts.mode); for (const k of ["window", "game", "around"]) if (opts[k]) q.set(k, String(opts[k])); }   /* bm-1 */
       let doc;
       try { if (opts.source === 'ev') {
