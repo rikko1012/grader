@@ -633,6 +633,10 @@ def forecast_league(scon, hcon, league, forecast_at=None, log=print):
     if tw is not None:
         out["tw1"] = {"sha": tw["sha"], "markets": sorted(tw["markets"])}
     targets = _target_slate_by_market(scon, league, (key[0] for key in idmap), art["markets"], window=window)
+    late = None                                  # fwd-read-1217: only the NBA shadow pass reads the slate again
+    if league == "nba" and window is not None and forward_read.delta_on() and capabilities.nba_stats8_shadow_on():
+        late = window
+        late.only(TARGETS)                       # its two apps' rows; the books' rows are released here as before
     del window
     step("preparation")
     cur_hl, df = None, None
@@ -828,7 +832,7 @@ def forecast_league(scon, hcon, league, forecast_at=None, log=print):
     if league == "nba" and capabilities.nba_stats8_shadow_on():
         try:                                     # nba8-1 SHADOW (shadow.db only, never shown); never breaks sm-1
             rechecked = [] if rec7 is not None and _nba8_recheck_on() else None
-            out["shadow_nba8"] = _nba8_shadow(scon, hcon, forecast_at, idmap, events, rechecked=rechecked)
+            out["shadow_nba8"] = _nba8_shadow(scon, hcon, forecast_at, idmap, events, rechecked=rechecked, window=late)
             if rec7 is not None and (rechecked or out["shadow_nba8"].get("written", 0)):
                 try:
                     from . import n8r1
@@ -975,7 +979,7 @@ def _nba8_recheck_on():
     return os.getenv("SPORTS_NBA8_RECHECK", "1").strip().lower() in ("true", "on", "1", "yes")
 
 
-def _nba8_shadow(scon, hcon, forecast_at, idmap, events, path=None, *, rechecked=None):
+def _nba8_shadow(scon, hcon, forecast_at, idmap, events, path=None, *, rechecked=None, window=None):
     """nba8-1 FORWARD SHADOW (round-2 review 2026-11-21): every nba8-1 market that is not live (all 8 while NBA_STATS8
     is off) on the walk-forward population (capabilities.nba8_tested: PrizePicks standard / Underdog balanced, both
     sides offered, full game, not promotional), games not started. Written to model/shadow.db shadow_forecasts ONLY -
@@ -993,10 +997,10 @@ def _nba8_shadow(scon, hcon, forecast_at, idmap, events, path=None, *, rechecked
     mks = [m for m in capabilities.NBA_STATS8_ALL if m not in live]
     feats, pmfs, n, seen, known, why = {}, {}, 0, 0, 0, {}
     from . import forward_read
-    # A new window after all writes, never the one that was open before the primary fit.
+    # A new window after all writes, or the run's own one, which first adds every row written since (fwd-read-1217).
     # This retains latest-revision checks but uses the covering index when available.
     targets = _target_slate_by_market(scon, "nba", (key[0] for key in idmap), mks,
-                                      window=forward_read.open_window(scon, "nba"))
+                                      window=window or forward_read.open_window(scon, "nba"))
     revisit = rechecked is not None and _nba8_recheck_on()
     con = shadow.db(path)
     try:
