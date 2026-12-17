@@ -102,6 +102,14 @@ def test_700_members_share_one_brotli_copy(site, monkeypatch):
         out, c = [], http.client.HTTPConnection("127.0.0.1", httpd.server_address[1], timeout=120)
         h = {"Cookie": f"{whop_auth.COOKIE}=good-m{i}", "Accept-Encoding": CHROME}
         try:
+            for left in range(9, -1, -1):
+                try:
+                    c.connect()
+                    break
+                except ConnectionRefusedError:                                      # the client OS refused before the server saw it
+                    if not left:                                                    # (Windows accept backlog full), as the other load tests
+                        raise
+                    time.sleep(0.3)
             for p in paths:
                 c.request("GET", p, headers=h)
                 r = c.getresponse(); r.read()

@@ -917,13 +917,16 @@ export function mount(C) {
     const old=sports.filter(s=>Date.now()-(H.mxAt[s]||0)>60000&&!(FAST&&boardRequests.has(s)&&!R.boards[s]?.at));   /* speed-1217: a first board read asks for it when its lines land (load), so the lines come first */
     if(old.length)loadMarketEdge(old);
   }
-  const mxBusy=new Set();
+  /* speed-1217: one read per sport at a time. A read asked for while an older one is still on its way (the board just changed) is not
+     dropped: it goes out the moment that one lands, so the books' lines are never left at the older copy */
+  const mxBusy=new Set(), mxNext=new Set();
   async function loadMarketEdge(sports) {
     if(!MX)return;
-    sports=sports.filter(s=>!['soccer','tennis'].includes(s)&&!(FAST&&mxBusy.has(s)));
+    sports=sports.filter(s=>{if(['soccer','tennis'].includes(s))return false;if(FAST&&mxBusy.has(s)){mxNext.add(s);return false;}return true;});
     if(FAST&&!sports.length)return;
     sports.forEach(s=>{H.mxAt[s]=Date.now();mxBusy.add(s);});
     const res=await Promise.allSettled(sports.map(s=>api('market-edge?sport='+encodeURIComponent(s)).then(d=>[s,d]).finally(()=>mxBusy.delete(s))));
+    const next=sports.filter(s=>mxNext.delete(s));if(next.length&&edgeVisible())queueMicrotask(()=>loadMarketEdge(next));
     let got=false;const miss=[];
     const tries=H.mxTries||(H.mxTries={});
     res.forEach((x,i)=>{if(x.status==='fulfilled'&&x.value[1]&&typeof x.value[1]==='object'){H.mx[x.value[0]]=x.value[1];tries[x.value[0]]=0;got=true;}else miss.push(sports[i]);});

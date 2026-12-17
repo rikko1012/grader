@@ -17,7 +17,7 @@ from tests.test_upgrade_browser import browser, env  # noqa: F401
 N = 260
 SNAP = """()=>{const g=s=>document.querySelector(s)?.outerHTML||'', v=s=>document.querySelector(s)?.value??'';
  return {rows:g('#hub-rows'),count:document.querySelector('#hub-count').textContent,tabs:g('#hub-sports'),chips:g('#hub-chips'),quick:g('#hub-quick9'),
-  pages:g('#hub-pagination'),head:g('#hub-table thead'),books:g('#hub-platform').replace(' h-more-right',''),stat:g('#hub-stat'),views:g('#hub-views'),
+  pages:g('#hub-pagination'),head:g('#hub-table thead'),books:g('#hub-platform'),stat:g('#hub-stat'),views:g('#hub-views'),
   note:g('#hub-sort-note'),health:g('#hub-health'),empty:g('#hub-empty'),values:['side','stat','minGrade','sort','views','q'].map(k=>v('#hub-'+k)).join('|')}}"""
 
 
@@ -130,14 +130,21 @@ def run(browser, env, size, flag, monkeypatch):  # noqa: F811
                 p.evaluate(js)
                 p.wait_for_timeout(700 if name.startswith("card") else 250)
             p.wait_for_function("!document.querySelector('#hub-rows tr[data-record]:not([data-sc])')", timeout=15000)
-            out.append((name, p.evaluate(SNAP)))
+            snap = p.evaluate(SNAP)
+            for _ in range(20):                                                     # settled: the same twice, 250 ms apart
+                p.wait_for_timeout(250)
+                again = p.evaluate(SNAP)
+                if again == snap:
+                    break
+                snap = again
+            out.append((name, snap))
     finally:
         c.close()
     assert not errs, errs
     return out
 
 
-@pytest.mark.parametrize("size", [{"width": 390, "height": 844}, {"width": 1280, "height": 800}], ids=["phone", "desktop"])
+@pytest.mark.parametrize("size", [{"width": 390, "height": 844}, {"width": 640, "height": 900}, {"width": 1280, "height": 800}], ids=["phone", "tablet", "desktop"])
 def test_the_fast_board_is_the_same_board(browser, big, size, monkeypatch):  # noqa: F811
     old, new = run(browser, big, size, "0", monkeypatch), run(browser, big, size, "1", monkeypatch)
     for (name, a), (_, b) in zip(old, new):
@@ -171,4 +178,36 @@ def test_an_early_answer_that_waited_never_sets_the_clock_back(browser, big, mon
             skew = p.evaluate("([fn])=>window.got.then(r=>{let SKEW=0;eval(fn+';noteServerTime(r)');return SKEW})", [fn])
             assert abs(skew) <= 1000, (path, skew)
     finally:
+        c.close()
+
+
+def test_a_market_edge_read_asked_for_meanwhile_is_not_dropped(browser, big, monkeypatch):  # noqa: F811
+    """Two Refresh presses while the first market-edge read is still out: never two at once, and one more as soon as it lands, so the
+    books' lines on screen are never left at the older copy."""
+    monkeypatch.setenv("SCOUT_FAST_PAGES", "1")
+    monkeypatch.setenv("SCOUT_MARKET_EDGE", "1")
+    c = browser.new_context()
+    c.add_cookies([{"name": whop_auth.COOKIE, "value": "good-spedge", "url": big.url}])
+    c.route("https://**/*", lambda r: r.abort())
+    held, sent = [], []
+    c.route("**/market-edge?sport=cs2", lambda r: (sent.append(1), held.append(r)))
+    p = c.new_page()
+    try:
+        p.goto(big.url + "/#scout/board?sport=cs2")
+        p.wait_for_selector("#hub-rows tr[data-record]", state="attached", timeout=30000)
+        for _ in range(60):
+            p.wait_for_timeout(100)
+            if sent:
+                break
+        assert len(sent) == 1
+        for _ in range(2):
+            p.evaluate(click("#u-hub .h-refresh"))
+            p.wait_for_timeout(1200)
+        assert len(sent) == 1                                                       # one at a time
+        held.pop().fulfill(status=200, content_type="application/json", body="{}")
+        p.wait_for_timeout(1200)
+        assert len(sent) == 2                                                       # the newer read follows
+    finally:
+        for r in held:
+            r.abort()
         c.close()
