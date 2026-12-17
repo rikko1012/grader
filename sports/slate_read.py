@@ -7,7 +7,7 @@ The optional forward pass retains non-open rows and needs no revision ledger.
 """
 
 import os
-from . import store
+from . import board_read, store
 from .contracts import from_dict
 
 BATCH = 400
@@ -17,11 +17,26 @@ def enabled():
     return os.environ.get("SPORTS_SLATE_READ_1213", "1").strip().lower() in ("1", "true", "on", "yes")
 
 
+def offers(con, league, event_ids, as_of, *, forward=False):
+    """(rows, rids) - current()'s rows without visiting every stored revision's table row (board_read.heads), and the
+    sorted row ids of the slate's offer revisions; None = read them with current()."""
+    if not board_read.on() or not board_read.ready(con) or board_read.historical(con, league, as_of):
+        return None
+    event_ids = set(event_ids)
+    rids = board_read.slate_rids(con, event_ids, as_of)
+    rows = board_read.slate_offers(con, league, event_ids, rids, as_of, forward)
+    return None if rows is None else (rows, rids)
+
+
 def current(con, league, event_ids, as_of, *, forward=False):
     """Return current rows on the slate in the historical source/key order,
     plus the exact record->identity ledger used for old forecast attachments.
     A newer withdrawal or remap *outside the slate* must still suppress the old row.
     """
+    if forward:                                          # no ledger wanted: index entries answer the rest
+        fast = offers(con, league, event_ids, as_of, forward=True)
+        if fast is not None:
+            return fast[0], {}
     event_ids = set(event_ids)
     ids = sorted(event_ids)
     revs = {}

@@ -158,6 +158,8 @@ def test_new_reads_use_their_index_never_a_walk_of_every_row():
             want = "records_event"
         elif "kind = 'stat'" in sql or "kind = ? AND late = 0 AND player_id" in sql.replace("'stat'", "?"):
             want = "records_player"
+        elif "WHERE rid IN" in sql:                                 # board_read: the player's rows by row id, once
+            want = "USING INTEGER PRIMARY KEY"
         else:
             continue
         plan = " | ".join(r[3] for r in con.execute("EXPLAIN QUERY PLAN " + sql))

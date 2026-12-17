@@ -45,7 +45,7 @@ import time
 from collections import defaultdict
 from pathlib import Path
 
-from . import (availability, board_view, cache, capabilities, config, context_reconcile, fair, flags, forecast_detail, game_lines,
+from . import (availability, board_read, board_view, cache, capabilities, config, context_reconcile, fair, flags, forecast_detail, game_lines,
                grade_rules, identity, market_view, markets, role_display, scout_chance, store)
 from .names import team_abbr
 from . import started_games
@@ -139,7 +139,7 @@ def _iter_latest(con, kind, where="", args=(), as_of=None, limit=10 ** 7, index=
         cond += " AND known_at <= ?"
         a.append(as_of)
     best = {}
-    for row in con.execute(f"SELECT record_id, source, source_key, revision, known_at, last_seen_at, "
+    for row in con.execute(f"SELECT rid, record_id, source, source_key, revision, known_at, last_seen_at, "
                            f"last_source_updated_at FROM records{' INDEXED BY ' + index if index else ''} WHERE {cond}", a):
         k = (row["source"], row["source_key"])
         cur = best.get(k)
@@ -149,14 +149,17 @@ def _iter_latest(con, kind, where="", args=(), as_of=None, limit=10 ** 7, index=
 
 
 def _decode_current_rows(con, rows):
-    """Fetch payloads only for the selected current revisions, in bounded batches."""
+    """Fetch payloads only for the selected current revisions, in bounded batches (by row id when the caller read it: the
+    table page itself, without a second search of the record_id index)."""
+    by_rid = board_read.on() and bool(rows) and "rid" in rows[0].keys()
+    col, decode = ("rid", board_read.record) if by_rid else ("record_id", from_dict)
     for i in range(0, len(rows), 500):
         chunk = rows[i:i + 500]
-        pay = {r["record_id"]: r["payload"] for r in con.execute(
-            f"SELECT record_id, payload FROM records WHERE record_id IN ({','.join('?' * len(chunk))})",
-            [r["record_id"] for r in chunk])}
+        pay = {r[0]: r[1] for r in con.execute(
+            f"SELECT {col}, payload FROM records WHERE {col} IN ({','.join('?' * len(chunk))})",
+            [r[col] for r in chunk])}
         for row in chunk:
-            yield (row["record_id"], from_dict(store._unpack(pay[row["record_id"]])),
+            yield (row["record_id"], decode(store._unpack(pay[row[col]])),
                         {"known_at": row["known_at"], "revision": row["revision"], "last_seen_at": row["last_seen_at"],
                          "last_source_updated_at": row["last_source_updated_at"], "source_key": row["source_key"]})
 
@@ -663,20 +666,29 @@ def player_games(con, league, pid, before, teams, ev_cache=None):
     fam = FAMILY[league]
     ev_cache = {} if ev_cache is None else ev_cache
     # INDEXED BY: unforced, SQLite walked every stat row in the store here, once per player (2026-10-31)
-    ids = [r[0] for r in con.execute(f"SELECT DISTINCT event_id FROM records INDEXED BY records_player "
-                                     f"WHERE kind = 'stat' AND player_id = ? AND {store.CURRENT_SQL} AND known_at <= ?",
-                                     (pid, before)) if r[0]]
+    fast = board_read.on()
+    if fast:                                             # one visit per stat row, in page order (board_read.stat_rows)
+        order = board_read.stat_index(con, pid, before)
+        stored = board_read.stat_rows(con, order)
+        ids = list(dict.fromkeys(stored[x][0] for x in order if x in stored and stored[x][0]))
+    else:
+        ids = [r[0] for r in con.execute(f"SELECT DISTINCT event_id FROM records INDEXED BY records_player "
+                                         f"WHERE kind = 'stat' AND player_id = ? AND {store.CURRENT_SQL} AND known_at <= ?",
+                                         (pid, before)) if r[0]]
     evs = _events_of(con, ids, before, ev_cache)
     newest = sorted((x for x, r in evs.items() if r[1].start_utc and r[1].start_utc < before),
                     key=lambda x: evs[x][1].start_utc, reverse=True)[:MAX_GAMES]
     if not newest:
         return []
-    rows = _latest(con, "stat", f"player_id = ? AND event_id IN ({','.join('?' * len(newest))})", [pid, *newest], before,
-                   index="records_player")
+    if fast:
+        rows = board_read.current_stats(order, stored, set(newest))
+        del order, stored
+    else:
+        rows = [(rid, obs) for rid, obs, _ in _latest(
+            con, "stat", f"player_id = ? AND event_id IN ({','.join('?' * len(newest))})", [pid, *newest], before,
+            index="records_player") if obs.final]
     by_ev = defaultdict(dict)
-    for rid, obs, _ in rows:
-        if not obs.final:
-            continue
+    for rid, obs in rows:
         stat_key = (obs.scope, obs.stat)
         cur = by_ev[obs.event_id].get(stat_key)
         if cur is None or (obs.source == "espn" and cur[1].source != "espn"):  # box score beats the game log
@@ -898,7 +910,13 @@ def build(con, league, now=None, base=None, history=True, results=True):
     stage("events read")
     last_read = _last_read(con, league, now)
     stage("latest sightings")
-    if slate_read.enabled():
+    older = None                                         # board_read: older revisions looked up as they are asked for
+    got = slate_read.offers(con, league, ev_ids, now) if slate_read.enabled() else None
+    if got is not None:
+        (offers, rids), revs = got, None
+        older = board_read.Revisions(con, rids, [(o.platform, o.offer_id) for _, o, _ in offers])
+        del rids, got
+    elif slate_read.enabled():
         offers, revs = slate_read.current(con, league, ev_ids, now)
     else:
         offers = [(rid, o, m) for rid, o, m in _slate_offers(con, league, ev_ids, now)
@@ -919,15 +937,29 @@ def build(con, league, now=None, base=None, history=True, results=True):
     confirmed = {}                                          # forecast_id -> confirmed_at (re-confirmed ones only)
     from . import confirmation_read
 
+    raws = {}                                              # id(forecast) -> its stored dict, until its key is read
+    keyed = older is not None and by_conf and confirmation_read.enabled()
+
+    def stored_forecasts():
+        if older is None:
+            for fc in _all_forecasts(con, league, now, ev_ids):
+                yield fc, None
+        else:
+            yield from board_read.forecasts(con, ev_ids, now)
+
     def matches():
-        for fc in _all_forecasts(con, league, now, ev_ids):
+        for fc, raw in stored_forecasts():
             opens.add(fc)
             hits = []
             for orid in fc.offer_snapshot_ids:
                 if orid in by_rid:
                     hit = (fc, orid, None)
                 else:
-                    r = revs.get(orid)
+                    if older is not None:
+                        r = older.current(orid)
+                        r = r and (*r[0], r[1])
+                    else:
+                        r = revs.get(orid)
                     if not r:
                         continue
                     cur = by_ident.get((r[0], r[1]))
@@ -939,11 +971,16 @@ def build(con, league, now=None, base=None, history=True, results=True):
                         continue
                     if same_who and (co.event_id != fc.event_id or co.player_id != fc.player_id):
                         continue                                # re-linked offer: the old forecast is another player's
+                    if older is not None and not older.holds(orid):
+                        continue
                     hit = (fc, crid, r[2])
                 hits.append(hit)
             if hits:
+                if keyed:
+                    raws[id(fc)] = raw
                 yield fc, tuple(hits)
-    for fc, hits, stamp in confirmation_read.attach(con, matches(), now, by_conf):
+    for fc, hits, stamp in confirmation_read.attach(
+            con, matches(), now, by_conf, key=(lambda f: board_read.forecast_key(f, raws.pop(id(f), None))) if keyed else None):
         if stamp:
             confirmed[fc.forecast_id] = stamp
         for hit in hits:
@@ -963,7 +1000,7 @@ def build(con, league, now=None, base=None, history=True, results=True):
         confirmed = {f: c for f, c in confirmed.items() if f in fc_objs}
     else:                                                   # switch off: main exactly - no re-check time anywhere (the
         confirmed = {}                                      # board's rc fed table.js's stale-input cap; integration 12-04)
-    del best, revs
+    del best, revs, older
     from .model.fwd import league_stale
     stale_hold = league_stale(league, now)                  # sh-1 (default off): forward forecasts hours old
     if stale_hold:                                          # -> no forecast attached: no chance, side or letter
