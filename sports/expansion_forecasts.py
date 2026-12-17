@@ -840,6 +840,9 @@ def publish(sport, now=None, budget_s=8):
                 counts['archived_conflict'] = counts.get('archived_conflict',0)+1
                 continue
             current[key] = {k:v for k,v in frozen.items() if k not in ('inputs', PAYOUT_CAPTURE_KEY)}
+        if sport == 'tennis':        # tennis-sides-1 (SCOUT_TENNIS_SIDES, default off: `current` itself)
+            from . import expansion_forecasts as fc, tennis_sides
+            current = tennis_sides.second_pass(fc, c, current, board['offers'], lambda o: facts.get(research.key(o), {}), now, counts)
         c.commit()
     path = boards.root(sport)/'forecasts.json'
     eligible = {offer_key(o) for o in board['offers']}
@@ -890,6 +893,8 @@ def publish(sport, now=None, budget_s=8):
     if off:
         counts['carried_off_board'] = len(off)
         current = {**current, **off}
+    if sport == 'tennis':            # tennis-sides-1: entries carried from a run under another mode
+        current = tennis_sides.current_mode(current)
     atomic_json(path, {'sport':sport,'at':now,'forecasts':current})
     return {'published':len(current),'letters':sum(bool(v['grade']) for v in current.values()),'pending':counts,
             'pending_by':dict(sorted(detail.items(), key=lambda kv:(-kv[1],kv[0]))[:60])}

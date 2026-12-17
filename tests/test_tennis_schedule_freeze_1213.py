@@ -3,7 +3,21 @@ import hashlib
 from pathlib import Path
 
 
+def without_tennis_sides(raw):
+    """tennis-sides-1 (2026-12-17): its two calls in publish(), pinned byte for byte, then removed. Every check below still
+    reads the module as it was reviewed before them."""
+    lines = raw.replace(b"\r\n", b"\n").splitlines(keepends=True)
+    marks = [i for i, line in enumerate(lines) if b"tennis-sides-1" in line]
+    assert marks == [842, 895]
+    calls = [lines[marks[0]:marks[0]+3], lines[marks[1]:marks[1]+2]]
+    assert hashlib.sha256(b"".join(calls[0] + calls[1])).hexdigest() == (
+        "e8909b00dbc234ebe3c0c471146282ee8e3d53d6cdff8516e9b5357d118a4a90")
+    del lines[marks[1]:marks[1]+2], lines[marks[0]:marks[0]+3]
+    return b"".join(lines)
+
+
 def check_reviewed_schedule_guards(raw):
+    raw = without_tennis_sides(raw)
     # The old model, the insertions, and the helper must ALL match. Keeping
     # the old digest here prevents moving a formula with an exclusion change.
     raw = raw.replace(b"\r\n", b"\n")
@@ -27,7 +41,8 @@ def test_old_model_and_new_holds_are_separately_frozen():
     check_reviewed_schedule_guards(data)
     # Negative controls. Even one changed comparison or line of code fails.
     for edited in (data.replace(b"if conflict(offer, facts)", b"if False"),
-                   data.replace(b"1-fitted['p_push']", b"1.0")):
+                   data.replace(b"1-fitted['p_push']", b"1.0"),
+                   data.replace(b"tennis_sides.second_pass(fc, c, current,", b"tennis_sides.second_pass(fc, c, {},")):
         with pytest.raises(AssertionError):
             check_reviewed_schedule_guards(edited)
     helper = (folder / "tennis_schedule.py").read_bytes().replace(b"\r\n", b"\n")
