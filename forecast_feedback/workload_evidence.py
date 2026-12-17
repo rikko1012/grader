@@ -53,8 +53,16 @@ def _cursor(sport, basis, token):
         if not isinstance(token, str) or len(token) > 512:
             raise ValueError
         s, b, end, rid, after, *extra = json.loads(base64.b64decode(token, altchars=b"-_", validate=True))
-        if extra and (sport not in NATIVE or basis != "production" or len(extra) > 2 or not all(_uint(x) for x in extra)):
-            raise ValueError
+        if extra:
+            if len(extra) > 2 or not all(_uint(x) for x in extra):
+                raise ValueError
+            # The joint NBA history reader also freezes late stat corrections.
+            # It has no price recheck stream, so that slot must remain zero.
+            native = sport in NATIVE and basis == "production"
+            history = (sport in SUPPLEMENT and basis == "history" and len(extra) == 2
+                       and extra[0] == 0 and extra[1] > 0)
+            if not (native or history):
+                raise ValueError
         if (s == sport and b == basis and _uint(rid) and _position(s, end)
                 and _position(s, after) and after < end):
             return (end, rid, after, *extra)
