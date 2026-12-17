@@ -104,7 +104,20 @@ def _reconcile(sport, rid, offer, previous, lock, now):
             info.update(observed_at=offer["observed_at"], age_s=round((now-seen).total_seconds(), 1))
         if old_seen <= seen and now < limit:
             info.update(expires_at=m._iso(limit), evaluated_at=m._iso(now))
-            return {**previous, "offer": dict(previous["offer"], observed_at=offer["observed_at"]), field: info}
+            renewed = {**previous, "offer": dict(previous["offer"], observed_at=offer["observed_at"]), field: info}
+            if "workload" in renewed:
+                # A current line can outlive one snapshot. Its optional point
+                # was bound to ALL old fields, including the quote clock.
+                # Check the original first. Never bless a damaged point by
+                # recomputing its digest, nor loosen the reader's checks.
+                from history_point import rate_projection
+                point = renewed.pop("workload")
+                if (field == "join" and sport in rate_projection.LIMITS
+                        and previous["row_id"] == rid and old_seen <= seen <= now
+                        and rate_projection.checked(previous, sport)
+                        and rate_projection.supported(renewed)):
+                    renewed["workload"] = [point[0], rate_projection.seal(renewed, point[0])]
+            return renewed
     row = m._bare_row(sport, rid, offer, now, pending=True)
     row["quote"]["expires_at"] = m._iso(expiry)
     if lock is not None and lock < m._instant(offer["start"]):
