@@ -1,5 +1,9 @@
 # Grader versions (test week from the 2026-10-07 freeze)
 
+## 2026-12-17 · CS2 roster rank integrity
+
+The Linux default tag moves from `8764d0528c` to `3fb51dd470`. With only scoped N0 active it moves from `aaca854940` to `d8e6aa621b`. Other production switch combinations retain separate identities. The rating order requires a finite positive player rating and exactly four finite positive teammate ratings. An oversized or incomplete group keeps every raw rating and receives the existing unconfirmed role with no adjustment. An invalid rating cannot trigger the star calculation. IGL overrides, letter bands, caps, switch values and saved forecasts are unchanged. A new tag requeues open lines and requires new version-specific evidence. The integrity test verifies the updated bytes, reconstructs the previous grader and repeats the 1215 checks.
+
 ## 2026-12-15 · CS2 source checks and replay parity
 
 At the code defaults the Linux model tag changes from `b0560d95c5` to `8764d0528c`. With only the scoped N0 setting active it changes from `3f4e5394c8` to `aaca854940`. The code fingerprint moves even when the experiments below are disabled. Actual deployed switches are recorded separately. The prior source is commit `4297647d5c39b557900357212341e8787c171b9d`. The digest manifest in `tests/cs2_checked_inputs_1215.json` binds every changed input reader and the preimages used by the integration checks.

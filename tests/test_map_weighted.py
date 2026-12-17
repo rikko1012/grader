@@ -29,7 +29,7 @@ from tests.test_audit13_grader import _base, _hs
 ROOT = Path(__file__).resolve().parent.parent
 NOW = tv.NOW
 CAP, START = tv.CAP, tv.START
-FROZEN_TAG = "8764d0528c"          # checked inputs 1215, prior b0560d95c5 scoped N0 1215, prior tag ecfd065ea4, n0-resume-1210 (2026-12-10): perf_live.py N0 fix; 78646dfa25 since rr-1205, 7cea16b4e9 before
+FROZEN_TAG = "3fb51dd470"          # roster rank 1217, prior 8764d0528c checked inputs 1215, prior b0560d95c5 scoped N0 1215, prior tag ecfd065ea4, n0-resume-1210 (2026-12-10): perf_live.py N0 fix; 78646dfa25 since rr-1205, 7cea16b4e9 before
 HASHED = ("grader.py", "sim.py", "cs2_scout.py", "hltv.py", "perf.py", "perf_live.py", "perf_n0_2400942.py", "scope.py", "hltv_store.py",
           "market_odds.py", "thunderpick.py", "pick_verdict.py", "bo3.py", "roles.py", "polymarket.py", "oddspapi.py",
           "cm1.py", "cm2.py", "cm2_model.json", "cs2_source.py", "hltv_source.py")

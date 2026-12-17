@@ -49,6 +49,9 @@ def _capture(root, end_time, clock, *, single=False, deployment=None):
     registered = op.ts(single_offer.REGISTERED if single else op.REGISTERED)
     # Different model versions must never mark each other's work complete.
     variant = deployment.VERSION if deployment else workload.VERSION
+    select = getattr(deployment, "eligible", None)
+    if select:
+        registered = max(registered, op.ts(deployment.REGISTERED))
     cursor = "new-retry:" + variant if deployment else CURSOR
     after = op.cursor(journal, cursor)
     end, todo = _recent(path, after)
@@ -59,6 +62,7 @@ def _capture(root, end_time, clock, *, single=False, deployment=None):
     for entry in todo:
         idx, sp, *_, at, starts, version, status = entry
         if (sp not in forecast.NEW_SPORTS or version != forecast.VERSION or status != "ok" or not op.on(sp)
+                or (select and not select(sp, entry[4]))
                 or (single and entry[6] != "underdog")
                 or not max(registered, now - forecast.QUOTE_FRESH_S) <= op.ts(at) <= now < op.ts(starts)):
             continue

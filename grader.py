@@ -518,11 +518,15 @@ def grade_leg(d, cfg=CONFIG):
         lam *= trade_mult
 
     # 3a Role (rank by HLTV-style rating vs the 4 teammates)
-    rating, mates = d.get("rating"), [t for t in (d.get("teammate_ratings") or []) if t is not None]
+    # An expanded roster is not a starting five. Do not trim, sort or rewrite the supplied evidence.
+    rating, mates = d.get("rating"), d.get("teammate_ratings")
+    def valid_rating(v):
+        return type(v) in (float, int) and 0 < v < math.inf
     rank = None
     if d.get("is_igl"):
         role, role_tag = cfg["role_igl"], f"IGL ({cfg['role_igl'] - 1:+.0%}, out of hierarchy)"
-    elif rating is None or len(mates) < 4:
+    elif (not valid_rating(rating) or not isinstance(mates, (tuple, list)) or len(mates) != 4
+          or not all(valid_rating(t) for t in mates)):
         role, role_tag = 1.0, "unconfirmed (need player + 4 teammate ratings)"
         flags.append("Role unconfirmed - 0% role adjustment")
     else:
@@ -714,7 +718,7 @@ def grade_leg(d, cfg=CONFIG):
             lflags.append(f"Online match: players beat their lines online on real lines - projection +{shift:.1%}"
                           + (f" (all-maps share {1 - w:.0%} of the base rate)" if w > 0 else ""))
     rt = d.get("rating")
-    if rt and rt > cfg["star_rating"]:
+    if valid_rating(rt) and rt > cfg["star_rating"]:
         # capped at 6% (owner: don't underestimate stars - most of the 13% came from one day, Oct 5;
         # the other days stars missed by 1-3 kills, mostly because their LINES are set high)
         cut = min(cfg["star_cap"], cfg["star_k"] * (rt - cfg["star_rating"]))

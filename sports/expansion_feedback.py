@@ -50,6 +50,9 @@ def _opportunity_step(step, root, sport, doc, opts):
 
 
 def _paired_roles(root, sport, doc, **options):
+    if sport == "soccer" and os.getenv("SCOUT_SOCCER_PRECISION_1217", "1") == "1":
+        from .projection_candidates import soccer_precision_capture_1217
+        return soccer_precision_capture_1217.observe(root, sport, doc, single=False, **options)
     # Load in the isolated step so even a missing optional dependency cannot
     # suppress any existing trial, results check or publication.
     from .projection_candidates import soccer_tennis_capture_1217
@@ -57,6 +60,9 @@ def _paired_roles(root, sport, doc, **options):
 
 
 def _single_roles(root, sport, doc, **options):
+    if sport == "soccer" and os.getenv("SCOUT_SOCCER_PRECISION_1217", "1") == "1":
+        from .projection_candidates import soccer_precision_capture_1217
+        return soccer_precision_capture_1217.observe(root, sport, doc, single=True, **options)
     from .projection_candidates import soccer_tennis_single_1217
     return soccer_tennis_single_1217.observe(root, sport, doc, **options)
 

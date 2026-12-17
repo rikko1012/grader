@@ -4315,7 +4315,13 @@ def board_forever():
                     if not grade_transient(g):                # never logged as a forecast of the live model (calibration cohorts)
                         perf_shadow.attach(res, r)            # fh-1 shadow (full history), logged beside it - never a live input
                         try:
-                            picklog.log_async(res, v, test=2)
+                            # Board log only; this copy never reaches the grader, price selection or member view.
+                            try:
+                                import cs2_roster_observation
+                                log_result = cs2_roster_observation.for_log(res)
+                            except Exception:
+                                log_result = res
+                            picklog.log_async(log_result, v, test=2)
                             if not grade_display.bo3_shadow(g):
                                 from forecast_feedback import cs2_rounds
                                 # Local to one worker invocation. Never infer this producer's
