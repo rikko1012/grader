@@ -2065,6 +2065,54 @@
    "anchor": 2
   },
   {
+   "id": "soon",
+   "app": "prizepicks",
+   "seen": 97,
+   "fit": 15,
+   "legs": [
+    {
+     "sport": "cs2",
+     "match": "BBL vs HEROIC",
+     "name": "NickyB",
+     "team": "BBL",
+     "role": "Rifler",
+     "stat": "Kills",
+     "per": "Maps 1-2",
+     "line": 29.5,
+     "side": "under",
+     "p": 59.6,
+     "g": "B"
+    },
+    {
+     "sport": "cs2",
+     "match": "Inner Circle vs WBT",
+     "name": "cptkurtka023",
+     "team": "Inner Circle",
+     "role": "",
+     "stat": "Kills",
+     "per": "Maps 1-2",
+     "line": 29.5,
+     "side": "under",
+     "p": 58.4,
+     "g": "B"
+    },
+    {
+     "sport": "cs2",
+     "match": "9INE vs Illyrians",
+     "name": "BledarD",
+     "team": "Illyrians",
+     "role": "AWPer",
+     "stat": "Kills",
+     "per": "Maps 1-2",
+     "line": 27.5,
+     "side": "over",
+     "p": 58.2,
+     "g": "B"
+    }
+   ],
+   "pick": "6 hours"
+  },
+  {
    "id": "watch"
   },
   {

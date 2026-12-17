@@ -155,8 +155,8 @@ html:not(.motion) .tr-c .tr-p{display:none}
 .ab .hd p{color:#dfe5ff}
 .ab .cap{color:#cfd6f7}
 .ab-in{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:26px;align-items:start}
-.ab-l{display:grid;grid-template-columns:1fr 1fr;gap:10px;grid-template-rows:auto repeat(3,198px)}
-.ab-b{position:relative;display:flex;flex-direction:column;justify-content:space-between;gap:13px;min-height:132px;padding:16px;border-radius:19px;text-align:left;background:rgba(9,12,34,.58);border:1px solid rgba(255,255,255,.14);transition:transform .18s var(--ease),background .18s,border-color .18s}
+.ab-l{display:grid;grid-template-columns:1fr 1fr;gap:10px;grid-template-rows:auto repeat(3,152px)}
+.ab-b{position:relative;display:flex;flex-direction:column;justify-content:flex-start;gap:22px;min-height:132px;padding:16px;border-radius:19px;text-align:left;background:rgba(9,12,34,.58);border:1px solid rgba(255,255,255,.14);transition:transform .18s var(--ease),background .18s,border-color .18s}
 .ab-b:hover{transform:translateY(-2px);background:rgba(9,12,34,.74)}
 .ab-b>i,.ab-ph>i{flex:none;display:grid;place-items:center;width:38px;height:38px;border-radius:11px;color:var(--h);background:color-mix(in srgb,var(--h) 20%,#0a0e26)}
 .ab-b svg,.ab-ph svg{width:21px;height:21px}
@@ -404,7 +404,7 @@ html:not(.motion) .tr-c .tr-p{display:none}
 .acc{border-top:1px solid var(--ln)}
 .ai{border-bottom:1px solid var(--ln)}
 .ai h3{letter-spacing:-.015em}
-.ai button{display:flex;width:100%;align-items:center;justify-content:space-between;gap:16px;min-height:60px;padding:12px 2px;text-align:left;font:700 18px/1.3 var(--hf)}
+.ai button{display:flex;width:100%;align-items:center;justify-content:space-between;gap:16px;min-height:54px;padding:9px 2px;text-align:left;font:700 18px/1.3 var(--hf)}
 .ai button:hover{color:var(--bl)}
 .ai button i{flex:none;position:relative;width:16px;height:16px}
 .ai button i::before,.ai button i::after{content:"";position:absolute;left:0;top:7px;width:16px;height:2px;border-radius:2px;background:var(--bl);transition:transform .2s}
@@ -626,6 +626,7 @@ html:not(.motion) .tr-c .tr-p{display:none}
 .fin-act,.fin-act .btn{width:100%}
 .fin-act{grid-template-columns:auto auto;justify-content:space-between;align-items:center}
 .fin-act .btn,.fin-sm{grid-column:1/-1}
+.fin-act p{font-size:13.5px}
 .foot{padding:20px 0 24px}
 .foot-in{gap:8px}
 }
