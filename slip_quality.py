@@ -999,7 +999,7 @@ def _shortage(legs, cands, slips, opts, platform, size, lines, mix, same_match, 
                  FILTER_WORDS["excluded"] if f.get("excluded") else None]
         rule += "".join(" " + w for w in words if w)
     if len(cands) < size:
-        shortage = f"Only {len(cands)} eligible {'leg' if len(cands) == 1 else 'legs'} on {label}{rule} right now."
+        shortage = f"{f'Only {len(cands)}' if cands else 'No'} eligible {'leg' if len(cands) == 1 else 'legs'} on {label}{rule} right now."
     elif matches < size and not same_match:
         where = f"one sport on {label}" if one_sport else label
         mw = "match" if matches == 1 else "matches"           # T18 (UI sweep 2026-11-12): "1 matches"
