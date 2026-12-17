@@ -92,9 +92,12 @@ def plain(out):
     return out
 
 
-@pytest.mark.parametrize("seed", range(6))
-def test_a_run_selects_settles_and_stores_exactly_what_the_old_one_did(tmp_path, monkeypatch, seed):
+@pytest.mark.parametrize("seed,bound", [(0, None), (1, None), (2, None), (3, None), (4, ("CHUNK", 2)),
+                                        (5, ("SPAN_MAX", 10))])
+def test_a_run_selects_settles_and_stores_exactly_what_the_old_one_did(tmp_path, monkeypatch, seed, bound):
     clock(monkeypatch)
+    if bound:
+        monkeypatch.setattr(settle_run, *bound)
     with store.opened() as con:
         fill(con, seed)
         con.execute("PRAGMA wal_checkpoint(TRUNCATE)")
@@ -120,7 +123,12 @@ def test_a_run_selects_settles_and_stores_exactly_what_the_old_one_did(tmp_path,
                     out = worker.settle_league(con, "nba", now=STAMP)
                 got.append((plain(out), cands))
                 if flag == "1":
-                    assert out["settle_io"]["selection"]["indexed"] == len(cands) > 4
+                    used = out["settle_io"]["selection"]
+                    if bound == ("SPAN_MAX", 10):
+                        assert used["off"] == "rid range" and used["indexed"] == 0
+                    else:
+                        assert used["off"] is None and used["indexed"] == len(cands) > 4
+                        assert used["walks"] == (1 if bound is None else (used["indexed"] + 1) // 2)
             results[flag] = (got, dump(con))
     old, new = results["0"], results["1"]
     assert new[0] == old[0]
@@ -148,7 +156,7 @@ def test_a_run_reads_offer_choice_from_index_pages_only():
         marks = [p for s, p in plans.items() if "INDEXED BY records_event" in s]
         walks = [p for s, p in plans.items() if "INDEXED BY records_current" in s]
         assert len(marks) == len(GAMES) and len(walks) > 4
-        assert all("COVERING INDEX" in p and "TEMP B-TREE" not in p for p in marks + walks)
+        assert [p for p in marks + walks if "COVERING INDEX" not in p or "TEMP B-TREE" in p] == []
         cold = next(p for s, p in plans.items() if "arch_text" in s)
         assert all(x in cold for x in ("archive_rows_event", "arch_segs_event", "arch_revs_seg")) and "SCAN" not in cold
 
@@ -165,6 +173,29 @@ def test_limits_books_and_games_outside_the_run_keep_the_old_window(monkeypatch)
             assert every(con, limit)[1] == {e: worker._settle_candidates(con, e, limit) for e in GAMES}
         run, _ = every(con)
         assert run.current("nba:espn:777", 100000) is None
+
+
+def test_a_game_with_more_rows_than_the_limit_but_fewer_offers_stays_on_the_index():
+    with store.opened() as con:
+        fill(con, 16)
+        rows = {e: con.execute("SELECT COUNT(*) FROM records_meta_all WHERE kind='offer' AND event_id=?", (e,)).fetchone()[0]
+                for e in GAMES}
+        old = {e: worker._settle_candidates(con, e) for e in GAMES}
+        limit = max(rows.values()) - 1
+        run, got = every(con, limit)
+        assert got == old and run.others is not None and run.stats["other"] == 0
+
+
+def test_two_rows_with_one_revision_number_use_the_old_selection():
+    with store.opened() as con:
+        for i in range(3):
+            store.put(con, h.offer(oid=f"a{i}", event_id=GAMES[i], observed_at=ts(NOW)))
+            store.put(con, h.offer(oid=f"a{i}", event_id=GAMES[i], line=30.5, observed_at=ts(NOW)))
+        con.execute("DROP INDEX records_ident_rev")
+        con.execute("UPDATE records SET revision=1 WHERE source_key='a1'")
+        run, got = every(con)
+        assert got == {e: worker._settle_candidates(con, e) for e in GAMES}
+        assert run.stats["other"] == 1 and ("prizepicks", "a1") in run.maybe_moved(GAMES[1], [("prizepicks", "a1")])
 
 
 def test_rows_stored_after_the_walk_are_never_missed():
@@ -197,7 +228,7 @@ def test_archived_during_the_run_and_missing_index_use_the_old_selection():
         assert con.execute("SELECT COUNT(*) FROM records WHERE kind='offer'").fetchone()[0] == 0
         assert {e: worker._settle_candidates(con, e, run=run) for e in GAMES} == rows
         con.execute("DROP INDEX records_current")
-        assert settle_run.Run(con, GAMES, worker._settle_source).off
+        assert settle_run.Run(con, GAMES, worker._settle_source).stats["off"] == "no index records_current"
         assert {e: worker._settle_candidates(con, e) for e in GAMES} == rows
         assert settle_run.latest_settlements(con, settlement.settle_offer(
             h.offer(), {"pts": h.stat()}, h.event(status="final"), STAMP)) is None
@@ -262,6 +293,21 @@ def test_archive_pass_writes_identical_files_index_and_remaining_rows(tmp_path, 
                 seen[flag] = (files, dump(con), out["parts"])
                 assert con.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
     assert seen["0"] == seen["1"]
+
+
+def test_the_direct_offer_hash_is_the_records_own_hash():
+    from sports.contracts import from_dict
+    rnd, n = random.Random(3), 0
+    for i in range(300):
+        o = h.offer(oid=f"é{i}", platform=rnd.choice(BOOKS), line=rnd.choice((0.5, 7, 21.5, 1e-7)),
+                    event_id=rnd.choice((None, "nba:espn:1")), player_id=rnd.choice((None, PLAYERS[0])))
+        o = replace(o, sides=tuple(replace(s, price=rnd.choice((None, 1.9, -110, 2)), bid_size=rnd.choice((None, 5.0)))
+                                   for s in o.sides), extras=(("note", i),) if i % 3 else ())
+        p = json.loads(store.zlib.decompress(store._pack(o.to_dict())))
+        assert archive._offer_hash(p) == from_dict(p).content_hash() == o.content_hash()
+        n += 1
+    assert n == 300
+    assert archive._offer_hash({**p, "new": 1}) is None and archive._offer_hash({"kind": "stat"}) is None
 
 
 def spoil(con, rid, change):

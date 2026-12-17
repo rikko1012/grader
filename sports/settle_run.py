@@ -9,7 +9,8 @@ revision - rid) once per settled source. The archive arms stay per game and are 
 Equal to settle_heads.current + the source filter of store.scoped_offer_payloads:
 - the walk visits every hot row of each settled source, whatever its league, so no marked row is missed;
 - a row stored after the walk started is looked up before every use: its game is then selected the old way;
-- if the row limit could cut the list, or an index or archive view is missing, the old way is used.
+- if the row limit could cut the list, two rows share an identity's revision number, or an index or archive view is
+  missing, the old way is used. settle_io.selection in admin ops counts both ways and names why a run was off.
 SPORTS_SETTLE_SPEED_1217=0 turns this and the other settle reads of that date off.
 """
 
@@ -21,7 +22,7 @@ from . import archive, settle_heads, store
 
 CHUNK = 200                                # games marked per walk (one byte per rid: at most 255)
 SPAN_MAX = 64_000_000                      # bytes of the rid map; a wider range uses the old selection
-INDEXES = {"records_event", "records_current", "records_ident_rev", "archive_rows_ident", "archive_rows_event",
+INDEXES = {"records_event", "records_current", "archive_rows_ident", "archive_rows_event",
            "arch_segs_ident", "arch_segs_event", "arch_revs_seg"}
 
 _ARCHIVED = f"""
@@ -75,18 +76,20 @@ class Run:
         self.order = list(dict.fromkeys(event_ids))
         self.at = {eid: i // CHUNK for i, eid in enumerate(self.order)}
         self.chunk = None
-        self.stats = {"walks": 0, "indexed": 0, "other": 0}
-        self.off = not (enabled() and self._supported())
+        self.stats = {"walks": 0, "indexed": 0, "other": 0, "off": self._unsupported()}
 
-    def _supported(self):
-        """The full archive schema and every index, with the one-row-per-revision rule enforced."""
-        if os.getenv("SPORTS_SETTLE_NARROW_1215", "1").strip().lower() not in ("1", "on", "true", "yes"):
-            return False
+    @property
+    def off(self):
+        return self.stats["off"] is not None
+
+    def _unsupported(self):
+        """None, or why this store or setting keeps the old selection."""
+        if not enabled() or os.getenv("SPORTS_SETTLE_NARROW_1215", "1").strip().lower() not in ("1", "on", "true", "yes"):
+            return "switch"
         if store.CURRENT_SQL != "late = 0" or not settle_heads.full_views(self.con):
-            return False
-        have = {r[0] for r in self.con.execute("SELECT name FROM main.sqlite_master WHERE type='index'")}
-        return INDEXES <= have and any(r[1] == "records_ident_rev" and r[2] and not r[4]
-                                       for r in self.con.execute("PRAGMA main.index_list('records')"))
+            return "views"
+        missing = INDEXES - {r[0] for r in self.con.execute("SELECT name FROM main.sqlite_master WHERE type='index'")}
+        return "no index " + min(missing) if missing else None
 
     # ------------------------------------------------------------------------------------------------ the walk
     def _load(self, chunk):
@@ -94,7 +97,8 @@ class Run:
         events = self.order[chunk * CHUNK:(chunk + 1) * CHUNK]
         self.seen = con.execute("SELECT COALESCE(MAX(rid), 0) FROM main.records").fetchone()[0]
         self.new_events, self.new_idents = set(), set()
-        self.hot, self.heads, self.latest = {}, {}, {}
+        self.hot, self.heads, self.latest, self.unsure, self.others = {}, {}, {}, set(), None
+        self.mark, self.lo, self.slots = b"", 0, [None]
         rids, lo, hi = {}, None, None
         for eid in events:
             got = array("q", (r[0] for r in con.execute(
@@ -115,38 +119,64 @@ class Run:
         if not rids:
             return
         if hi - lo >= SPAN_MAX:
-            self.off = True
+            self.stats["off"] = "rid range"
             return
-        mark, names = bytearray(hi - lo + 1), [None]
+        self.mark, self.lo = bytearray(hi - lo + 1), lo
         for eid, got in rids.items():
-            slot = len(names)
-            names.append(self.heads[eid])
+            slot = len(self.slots)
+            self.slots.append(eid)
             for rid in got:
-                mark[rid - lo] = slot
+                self.mark[rid - lo] = slot
         del rids
-        size = len(mark)
         for source in _distinct(con, "records", "records_current", "kind='offer'"):
-            if not self.allow(source):
+            if self.allow(source):
+                for key, best, newest, tie in self._keys(source):
+                    for slot, head in best.items():
+                        self.heads[self.slots[slot]][(source, key)] = head
+                        if tie:                         # two rows with one revision: which one wins is SQLite's choice
+                            self.unsure.add(self.slots[slot])
+                    if not tie:
+                        self.latest[(source, key)] = newest
+
+    def _keys(self, source):
+        """Each key of the source with a row in a marked game -> (key, {slot: (revision, rid)} newest per game, rid of
+        its newest row anywhere, whether two rows share a revision). Index order: a key's rows are adjacent, oldest
+        first."""
+        mark, lo, size, seen = self.mark, self.lo, len(self.mark), self.seen
+        key, best, rid, rev, tie = None, {}, None, None, False
+        # late is tested here, not in SQL: with it fixed in WHERE SQLite sorts every key's rows again
+        for rid_, key_, late, rev_ in self.con.execute(
+                "SELECT rid, source_key, late, revision FROM main.records INDEXED BY records_current "
+                "WHERE kind='offer' AND source=? ORDER BY source_key, late, revision", (source,)):
+            if late != 0 or rid_ > seen:
                 continue
-            # index order: one key's revisions are adjacent, oldest first, so the last row of a key is its current one
-            key, held, rid = None, False, None
-            for rid_, key_, rev in con.execute(
-                    "SELECT rid, source_key, revision FROM main.records INDEXED BY records_current "
-                    "WHERE kind='offer' AND source=? AND late=0 ORDER BY source_key, late, revision", (source,)):
-                if rid_ > self.seen:
-                    continue
-                if key_ != key:
-                    if held:
-                        self.latest[(source, key)] = rid
-                        held = False
-                    key = key_
-                rid = rid_
-                i = rid_ - lo
-                if 0 <= i < size and mark[i]:
-                    names[mark[i]][(source, key_)] = (rev, rid_)
-                    held = True
-            if held:
-                self.latest[(source, key)] = rid
+            if key_ != key:
+                if best:
+                    yield key, best, rid, tie
+                    best = {}
+                key, rev, tie = key_, None, False
+            if rev_ == rev:
+                tie = True
+            rid, rev = rid_, rev_
+            i = rid_ - lo
+            if 0 <= i < size and mark[i]:
+                best[mark[i]] = (rev_, rid_)
+        if best:
+            yield key, best, rid, tie
+
+    def _fits(self, event_id, archived, limit):
+        """True when the game has at most `limit` identities, books included: the original cuts after sorting them
+        all. Counts are upper bounds (stored rows first, then hot identities + archived segments)."""
+        if self.hot[event_id] + archived <= limit:
+            return True
+        if self.others is None:                         # only a game with that many rows pays for the books' walk
+            self.others = dict.fromkeys(self.heads, 0)
+            for source in _distinct(self.con, "records", "records_current", "kind='offer'"):
+                if not self.allow(source):
+                    for _, best, _, _ in self._keys(source):
+                        for slot in best:
+                            self.others[self.slots[slot]] += 1
+        return len(self.heads[event_id]) + self.others[event_id] + archived <= limit
 
     def _refresh(self):
         """Offer rows stored since the walk: their games and identities are no longer answered from it."""
@@ -168,15 +198,15 @@ class Run:
         if self.at[event_id] != self.chunk:
             self._load(self.at[event_id])
         self._refresh()
-        if self.off or event_id in self.new_events:
+        if self.off or event_id in self.new_events or event_id in self.unsure:
             self.stats["other"] += 1
             return None
         con, dim = self.con, "(SELECT id FROM main.archive_dims WHERE v=?)"
-        stored = self.hot[event_id]
+        archived = 0
         for table, index in (("archive_rows", "archive_rows_event"), ("arch_segs", "arch_segs_event")):
-            stored += con.execute(f"SELECT COUNT(*) FROM main.{table} INDEXED BY {index} WHERE event_id={dim}",
+            archived += con.execute(f"SELECT COUNT(*) FROM main.{table} INDEXED BY {index} WHERE event_id={dim}",
                                   (event_id,)).fetchone()[0]
-        if stored > limit:                              # books count towards the limit: the original cuts after sorting
+        if not self._fits(event_id, archived, limit):
             self.stats["other"] += 1
             return None
         best = {}
