@@ -237,6 +237,21 @@ _CLUB_1213 = {
 # ESPN roster must independently contain this exact ID and display name.
 # See docs/soccer_link_check_1213.md for sources, collisions and rollback.
 _PLAYER_1213 = {
+    # Verified in the two ESPN rosters for 401884692 (Dec 19, 14:30 UTC).
+    # SV Elversberg also confirms Francis Onyeka's spelling and squad no. 40.
+    # https://sv07elversberg.de/francis-onyeka-kommt-auf-leihbasis-aus-leverkusen/
+    # These translate identifiers only. The book and source roles stay distinct.
+    'soccer:underdog:b24e3f0b-fda4-4854-9098-37c9307d6591':
+        ('Francis Onyeka', 'ger.1', 'soccer:team:espn:10388', 'soccer:player:espn:379180', 'Francis-Ikechukwu Onyeka'),
+    'soccer:underdog:68a26954-4281-47a4-b6e7-162d21bb55bd':
+        ('Lukas Pinckert', 'ger.1', 'soccer:team:espn:10388', 'soccer:player:espn:341826', 'Lukas Finn Pinckert'),
+    'soccer:underdog:7e29600a-6ff0-4121-b52d-c51a8dd476db':
+        ('Albert Gronbaek', 'ger.1', 'soccer:team:espn:127', 'soccer:player:espn:297750', 'Albert Gr\xf8nbaek'),
+    'soccer:underdog:786d42dd-d562-4447-a74b-1a1301b71217':
+        ('David Moller Wolfe', 'ger.1', 'soccer:team:espn:127', 'soccer:player:espn:313361', 'David M\xf8ller Wolfe'),
+    'soccer:underdog:94dedb2b-b4a5-4e9f-9d15-bcdf205bf42a':
+        ('Alexander Rossing-Lelesiit', 'ger.1', 'soccer:team:espn:127', 'soccer:player:espn:384471',
+         'Alexander R\xf8ssing-Lelesiit'),
     # Verified 14 Dec from Underdog, both ESPN rosters, the club names and DOB.
     # https://www.rcdespanyol.com/en/teams/rcd-espanyol/marcos/4104
     'soccer:underdog:7e5d9d43-c039-4492-b446-416d9aff7482':
@@ -384,6 +399,11 @@ def _pair_names_1213(offer, match, player, me):
 # feeds (ESPN events 401875016 and 401900851). These are bookmaker labels
 # for known club IDs. They must still pass _pair, ownership and player checks.
 _FIXTURE_NAMES_1214 = {
+    # Underdog 220219 and PrizePicks 205028, ESPN 401884692 and 401932186.
+    # SVE does not match ELV. Require the full bookmaker name on that side.
+    ('underdog', 'ger.1', 'soccer:team:espn:10388', 'SV Elversberg'): 'SV 07 Elversberg',
+    ('underdog', 'ger.1', 'soccer:team:espn:127', 'Hamburg SV'): 'Hamburger SV',
+    ('prizepicks', 'eng.league_cup', 'soccer:team:espn:3891', 'Fleetwood Town'): 'Fleetwood',
     # ESPN fixtures 401882772, 401900854, 401932163. The last pair is in
     # the League Cup. It does not change the Premier League rule below.
     ('underdog', 'esp.1', 'soccer:team:espn:88', 'Espanyol'): 'Reial Club Deportiu Espanyol',

@@ -254,7 +254,11 @@ def test_scheduled_seals_exact_pair_once_with_no_member_mutation(tmp_path, monke
     def drive(*a, **kw):
         return run(*a, **kw, clock=lambda: AT)
 
-    monkeypatch.setattr(worker, "observe", drive)
+    # Freeze the scheduler boundary so the paired worker and its optional
+    # precision observer both evaluate the same publication time.
+    scheduled = expansion_feedback._paired_roles
+    monkeypatch.setattr(expansion_feedback, "_paired_roles",
+                        lambda *a, **kw: scheduled(*a, **kw, clock=lambda: AT))
     # Don't let the older trials claim these test fixtures. Execute the real
     # schedule and the new trial steps, with their normal worker budgets.
     real = expansion_feedback._opportunity_step

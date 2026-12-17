@@ -44,6 +44,9 @@ def env(monkeypatch, tmp_path):
     fx = Fixture(tmp_path)
     fx.install(monkeypatch.setattr)
     workspace_api.reset()
+    # Match server.main(). The stdlib backlog of five can drop the test's
+    # simultaneous connections on Windows before the handler sees them.
+    monkeypatch.setattr(ThreadingHTTPServer, "request_queue_size", 2048)
     httpd = ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
     httpd.daemon_threads = True
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
@@ -1691,8 +1694,24 @@ def test_model_hash_files_are_untouched():
     manifest = (ROOT / "tests" / "cs2_checked_inputs_1215.json").read_text(encoding="utf-8")
     assert hashlib.sha256(manifest.encode()).hexdigest() == "6186594f027ac7326054af83bf9369a7731625f0cea5c83899773d7022e8c946"
     recovery = json.loads(manifest)
+    # CS2 rank integrity: attest the new bytes and reconstruct the exact pre-fix text.
+    # Keep the signed 1215 manifest and its entire earlier replay intact.
+    rank_edits = (
+        ('    # An expanded roster is not a starting five. Do not trim, sort or rewrite the supplied evidence.\n    rating, mates = d.get("rating"), d.get("teammate_ratings")\n    def valid_rating(v):\n        return type(v) in (float, int) and 0 < v < math.inf\n',
+         '    rating, mates = d.get("rating"), [t for t in (d.get("teammate_ratings") or []) if t is not None]\n'),
+        ('    elif (not valid_rating(rating) or not isinstance(mates, (tuple, list)) or len(mates) != 4\n          or not all(valid_rating(t) for t in mates)):\n',
+         '    elif rating is None or len(mates) < 4:\n'),
+        ('    if valid_rating(rt) and rt > cfg["star_rating"]:\n',
+         '    if rt and rt > cfg["star_rating"]:\n'),
+    )
     for name, expected in recovery["current"].items():
-        assert hashlib.sha256((ROOT / name).read_text(encoding="utf-8").encode()).hexdigest() == expected, name
+        content = (ROOT / name).read_text(encoding="utf-8")
+        if name == "grader.py":
+            assert hashlib.sha256(content.encode()).hexdigest() == "c85685b74083a1f8170c42815bdad2d9fa0e2dd7e84db8a6fd0ebaf4fb6769a3"
+            for new, previous in rank_edits:
+                assert content.count(new) == 1
+                content = content.replace(new, previous)
+        assert hashlib.sha256(content.encode()).hexdigest() == expected, name
 
     def before_recovery(name):
         if name not in recovery["previous"]:

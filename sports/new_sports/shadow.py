@@ -984,6 +984,15 @@ def run(root, *, now=None, env=None, max_offers=MAX_OFFERS, max_settle=MAX_SETTL
                 report["deployment_trial"] = capture_deployment(root, budget=min(.8, remaining - 3.75))
             except Exception as exc:
                 report["deployment_trial"] = {"error": type(exc).__name__}
+        remaining = budget_s + SUMMARY_SLACK_S - (clock() - t0)
+        if (remaining >= 5.0 and not sports and os.getenv("RENDER_SERVICE_ID")
+                and env.get("SCOUT_RATE_SHAPE", "1") == "1"):
+            try:
+                from . import history_fit_1217
+                report["history_trial"] = history_fit_1217.capture(
+                    root, budget=min(.7, remaining - 4.), clock=time.time)
+            except Exception as exc:
+                report["history_trial"] = {"error": type(exc).__name__}
     if not stop and budget_s + SUMMARY_SLACK_S - (clock() - t0) >= 3:
         try:
             from forecast_feedback.quality import after_traces
@@ -1020,6 +1029,23 @@ def run(root, *, now=None, env=None, max_offers=MAX_OFFERS, max_settle=MAX_SETTL
             report["side_counts"] = "budget"
         except Exception as exc:
             report["side_counts"] = type(exc).__name__
+    # Counts-1 uses only spare time after required work and earlier trials.
+    left = budget_s + SUMMARY_SLACK_S - (clock() - t0)
+    if (not supplied and not stop and report["status"] in ("ok", "budget") and left >= 8
+            and env.get("SCOUT_NS_COUNTS_TRIAL", "1") == "1" and os.getenv("RENDER_SERVICE_ID")
+            and any((not sports or sp in sports) and env.get("SCOUT_NS_COUNTS_" + sp.upper(), "1") == "1"
+                    for sp in ("valorant", "cod"))):
+        try:
+            from .counts_trial import capture as trial_counts
+
+            def counts_room():
+                current = rss()
+                return current is not None and current + 96 < max_rss_mb
+
+            report["counts_trial"] = trial_counts(root, sports=sports, env=env,
+                                                   budget=min(16., left - 4.), room=counts_room)
+        except Exception as exc:
+            report["counts_trial"] = {"error": type(exc).__name__}
     return report
 
 
