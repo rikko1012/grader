@@ -25,7 +25,7 @@ import sys
 import threading
 import time
 import zlib
-from collections import OrderedDict
+from collections import OrderedDict, deque
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
@@ -2963,6 +2963,32 @@ def _cs2_canon(index):
         out[str(slug)] = eid
     for k in bad:
         out.pop(k, None)
+    out.update(_slugless_canon(index, out))
+    return out
+
+
+def _slugless_canon(index, canon):
+    """Auto-build audit 2026-12-17: a row with no match slug gets the id row-<hash>, which no slug can map, so on 2026-12-16 ABT v Famalicao
+    stood in the pool as two matches and one-per-match slips held both teams. -> {row- id: the id the match's other rows carry}, by
+    server.same_match's rule for a row without a slug (the listed start within its join window) plus both teams being the same
+    (matchid.same_team: HLTV identity or exact name variants, never fuzzy). Two possible matches: left alone."""
+    import comparison
+    import matchid
+    seen = {}
+    for x in list(index.values()):
+        eid = event_id(x)[0]
+        at, (a, b) = sq._ts(x.get("start")), _teams(x)
+        if at is not None and a and b:
+            seen.setdefault(canon.get(eid, eid), (at, a, b))
+    out, named = {}, {k: v for k, v in seen.items() if not k.startswith("row-")}
+    for eid in sorted(k for k in seen if k.startswith("row-")):
+        at, a, b = seen[eid]
+        hit = {k for k, (t, c, d) in named.items() if abs((t - at).total_seconds()) <= comparison.JOIN_START_MIN * 60
+               and ((matchid.same_team(a, c) and matchid.same_team(b, d)) or (matchid.same_team(a, d) and matchid.same_team(b, c)))}
+        if len(hit) == 1:
+            out[eid] = hit.pop()
+        elif not hit:
+            named[eid] = seen[eid]                  # a later row- spelling of the same match joins this one
     return out
 
 
@@ -3243,12 +3269,15 @@ def _settle_of(l, sources=None):
     return None
 
 
-def _log_generated(srv, o, slips, now, source, table=None, sources=None, mode=None):
+def _log_generated(srv, o, slips, now, source, table=None, sources=None, mode=None, shortage=None):
     """Every distinct generated slip, appended once per shared build (autobuild_log.py: no member id, admin read only). The CS2
     legs carry the pick log's match slug so each can be settled later. Never raises: the log is for review, not for the member."""
     try:
         import autobuild_log
-        if not autobuild_log.enabled() or not slips or smoke_ns.active():   # a smoke test's build is never on the record
+        if not autobuild_log.enabled() or smoke_ns.active():   # a smoke test's build is never on the record
+            return
+        if not slips:
+            autobuild_log.record_empty(data_dir() / autobuild_log.EMPTY_NAME, now.isoformat(timespec="seconds"), o, mode["mode"] if mode else None, shortage, source)
             return
         index = ((_SNAP if sources is None else sources.get("cs2", {})).get("index") or {})
 
@@ -3396,7 +3425,7 @@ def _generate(srv, o, ev_doc=None, log=True, mode=None):
            "slips": [_wire_slip(s, srv, now) for s in b["slips"]], "shortage": b["shortage"], "search": b["search"],
            **({"mode": build_modes.public(mode, b.get("blocked"))} if mode else {})}
     if log:                                 # workspace_auto's background scan builds unlogged: the record keeps member-generated slips only
-        _log_generated(srv, o, b["slips"], now, "ev-slips" if ev_doc is not None else "generate", table, sources, mode)
+        _log_generated(srv, o, b["slips"], now, "ev-slips" if ev_doc is not None else "generate", table, sources, mode, b["shortage"])
     if ev_doc is not None:
         doc['version'] = 'ev-slips-1'
         for slip in doc['slips']:
@@ -3539,18 +3568,44 @@ def get_generate(h, srv, q, member, scratch, name):
     key = ("ws_gen", o["platform"], o["entry_type"], o["count"], o["size"], o["sports"], o["mix"], o["same_match"], o["no_repeat"], o.get("no_repeat_players", False), o["lines"],
            o["research"], o["side"], o["awp_hs"], hashlib.sha256("\n".join(o["exclude"]).encode()).hexdigest()[:16] if o["exclude"] else "",
            ",".join(o["stats"]))
+    t0, built, st_ = time.perf_counter(), [False], None
+
+    def compute():
+        built[0] = True
+        return _generate(srv, o, mode=mode) if mode else _generate(srv, o)
+    with _GEN_LOCK:
+        _GEN_NOW[0] += 1
     try:
         if mode:
             key += build_modes.key_of(mode)
-            if mode["mode"] in build_modes.OWN_STORE:
-                st_, body = build_modes.kept(smoke_ns.shared_key(key), lambda: _generate(srv, o, mode=mode), GEN_TTL)
-            else:
-                st_, body = srv.shared(key, lambda: _generate(srv, o, mode=mode), ttl=GEN_TTL)
+        if mode and mode["mode"] in build_modes.OWN_STORE:
+            st_, body = build_modes.kept(smoke_ns.shared_key(key), compute, GEN_TTL)
         else:
-            st_, body = srv.shared(key, lambda: _generate(srv, o), ttl=GEN_TTL)
+            st_, body = srv.shared(key, compute, ttl=GEN_TTL)
     except Exception:
         return h.send(503, {"error": "Grader could not build slips just now. Try again."})
+    finally:
+        with _GEN_LOCK:
+            _GEN_NOW[0] -= 1
+        GEN_TIMES.append({"at": round(time.time(), 1), "s": round(time.perf_counter() - t0, 3), "built": built[0], "ok": st_ == 200,
+                          "mode": mode["mode"] if mode else "top", "platform": o["platform"], "sports": ",".join(o["sports"]), "slips": o["count"], "picks": o["size"]})
     return h.send(st_, body)
+
+
+# audit 2026-12-17: how long /generate takes on live, for /admin/timings. Settings and seconds only, never who asked.
+GEN_TIMES = deque(maxlen=400)
+_GEN_NOW, _GEN_LOCK = [0], threading.Lock()     # members' /generate requests being answered now (the warm pass waits for them)
+
+
+def gen_timings(n=60):
+    """{"recent": the last n /generate answers, "built" / "shared": {n, p50_s, p95_s, max_s} of the kept ones, "warm": the boot pass}."""
+    rows = list(GEN_TIMES)
+
+    def stats(xs):
+        xs = sorted(xs)
+        return {"n": len(xs), **({"p50_s": xs[len(xs) // 2], "p95_s": xs[min(len(xs) - 1, int(len(xs) * .95))], "max_s": xs[-1]} if xs else {})}
+    return {"recent": rows[-n:], "built": stats([r["s"] for r in rows if r["built"]]), "shared": stats([r["s"] for r in rows if not r["built"]]),
+            "failed": sum(not r["ok"] for r in rows), "warm": {k: AUTOBUILD_WARM.get(k) for k in ("boot_done", "boot_s", "boot_stages")}}
 
 
 def _advice_legs(d):
@@ -4188,6 +4243,10 @@ AUTOBUILD_WARM = {"boot_done": False, "boot_s": None, "boot_stages": None, "refr
 _WARM_OPTS = {"platform": "prizepicks", "type": "power", "slips": "2", "picks": "2", "sports": "cs2"}   # Auto-build's own defaults
 
 
+WARM_MORE = ("nba", "nfl", "lol")        # the other sports ticked by default on the page; CS2 is warmed first
+WARM_YIELD_S = 60                       # a later stage waits at most this long for members' own builds to finish
+
+
 def autobuild_warm_on():
     return os.environ.get("SCOUT_AUTOBUILD_WARM") == "1"
 
@@ -4216,6 +4275,15 @@ def autobuild_warm_once(srv, board_wait_s=AUTOBUILD_WARM_BOARD_WAIT_S, sleep=tim
         o, _why = _gen_opts(_WARM_OPTS, {"cs2": True})
         if o is not None:
             stage("build", lambda: _generate(srv, o, log=False))
+    for sport in WARM_MORE:                           # audit 2026-12-17: the first NBA / NFL build after a deploy took about 8 s
+        left = WARM_YIELD_S
+        while _GEN_NOW[0] and left > 0:               # members first: one sport at a time, and only while no member's build runs
+            sleep(1)
+            left -= 1
+        try:
+            stage("pool_" + sport, lambda s=sport: _slip_pool(srv, s, table))
+        except Exception:                             # noqa: BLE001 - that sport's service is down: its first member build reads it
+            pass
     AUTOBUILD_WARM.update(boot_done=True, boot_s=round(time.perf_counter() - t_all, 3), boot_stages=dict(st, board_wait_s=waited),
                           last_at=round(time.time(), 1))
     reads = " ".join(f"{k} {v:.2f}s" for k, v in (_TABLE_READS.get("times") or {}).items())

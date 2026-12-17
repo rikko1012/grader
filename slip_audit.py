@@ -12,6 +12,8 @@ Sources (every place a generated slip is kept):
   recommended  the old on-page builder's slips (slips_recommended.jsonl, first appearance of each)
   loaded       slips members loaded from the old on-page builder (slips_loaded.jsonl)
   batches      the shadow batch builder (slip_batches.jsonl) - never shown to members
+  empty        Auto-build requests that gave no slip (autobuild_empty.jsonl since 2026-12-17): "rows" of what was asked and why, no "slips"
+An autobuild slip's "used" also says how many slips its build was asked for ("asked"), so a short batch shows as batch_size < asked.
 
 page(source, n, offset, limit, role) -> {"source", "n", "offset", "limit", "slips": [...], "next": offset | None}
 Each slip: {"source", "id", "at", "book", "entry_type", "member" (12-char hash or None), "used" (copy / load counts where kept),
@@ -29,7 +31,7 @@ import autobuild_log
 import picklog
 import slip_batches
 
-SOURCES = ("studio", "hub", "autobuild", "tracked", "recommended", "loaded", "batches")
+SOURCES = ("studio", "hub", "autobuild", "tracked", "recommended", "loaded", "batches", "empty")
 LIMIT_MAX = 200
 SEEN_MAX = 50000            # autobuild: the most recent distinct slips remembered while a page streams the log (= autobuild_log.SEEN_MAX)
 _PERIOD_SCOPE = {"map1": "1", "maps12": "12", "maps13": "123"}
@@ -265,6 +267,27 @@ def _settle(slips, role, settlers=None):
     return slips
 
 
+def _empty(path, offset, limit):
+    """Auto-build requests that gave no slip, oldest first; n is not used (every size asked for)."""
+    rows, more, i = [], False, 0
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            for line in f:
+                try:
+                    rec = json.loads(line)
+                except ValueError:
+                    continue
+                if i >= offset + limit:
+                    more = True
+                    break
+                if i >= offset:
+                    rows.append(rec)
+                i += 1
+    except OSError:
+        pass
+    return {"source": "empty", "offset": offset, "limit": limit, "rows": rows, "next": offset + len(rows) if more else None}
+
+
 def page(source, n=4, offset=0, limit=LIMIT_MAX, role=None, paths=None, settlers=None):
     """One page of `source`'s n-pick slips, settled. paths: {"studio", "workspace", "recommended", "loaded", "batches", "autobuild"} (server.py).
     settlers: {sport: reader(rows) -> {settle_key: {result, actual}}} for non-CS2 legs (server.py passes workspace_api._sources())."""
@@ -272,6 +295,8 @@ def page(source, n=4, offset=0, limit=LIMIT_MAX, role=None, paths=None, settlers
         raise ValueError("source must be one of " + ", ".join(SOURCES))
     n, offset, limit = int(n), max(0, int(offset)), max(1, min(LIMIT_MAX, int(limit)))
     p = paths or {}
+    if source == "empty":
+        return _empty(p["empty"], offset, limit)
     if source == "studio":
         got, more = _studio(p["studio"], n, offset, limit)
     elif source == "hub":
@@ -280,7 +305,8 @@ def page(source, n=4, offset=0, limit=LIMIT_MAX, role=None, paths=None, settlers
         got, more = _jsonl(p["autobuild"], n, offset, limit, lambda r: [(
             r.get("decision_id") or hashlib.sha256("|".join(sorted(f"{l.get('book')}:{l.get('row_id')}:{l.get('side')}" for l in r.get("legs") or [])).encode()).hexdigest()[:16],
             r.get("at"), r.get("platform"), r.get("entry_type"), None,
-            {k: r[k] for k in ("batch", "position", "batch_size", "mode", "pairs") if k in r},
+            {**{k: r[k] for k in ("batch", "position", "batch_size", "mode", "pairs") if k in r},
+             **({"asked": r["options"]["count"]} if isinstance((r.get("options") or {}).get("count"), int) else {})},
             [_leg(l.get("sport"), l.get("player"), l.get("team"), l.get("stat"), _PERIOD_SCOPE.get(l.get("period"), l.get("period")), l.get("line"),
                   l.get("side"), l.get("p"), l.get("grade"), l.get("match_slug") or l.get("event"),
                   {"event": l.get("event"), "start": l.get("start"), "line_type": l.get("line_type"), "rank_p": l.get("rank_p"), "row_id": l.get("row_id"),

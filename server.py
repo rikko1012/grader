@@ -6239,7 +6239,8 @@ class Handler(BaseHTTPRequestHandler):
                                                           role=lambda nick, team: awp_role(nick, {}, None, team),
                                                           paths={"studio": slip_builder.DB_PATH, "workspace": workspace_api.data_dir() / "workspace.db",
                                                                  "recommended": slips.RECOMMENDED, "loaded": slips.LOADED, "batches": slip_batches.LOG,
-                                                                 "autobuild": workspace_api.data_dir() / "autobuild_log.jsonl"},
+                                                                 "autobuild": workspace_api.data_dir() / "autobuild_log.jsonl",
+                                                                 "empty": workspace_api.data_dir() / "autobuild_empty.jsonl"},
                                                           settlers=workspace_api._sources()))
                 except ValueError as e:
                     return self.send(400, {"error": str(e)})
@@ -7000,6 +7001,7 @@ class Handler(BaseHTTPRequestHandler):
                                        "requests": list(REQ_TIMES)[-qint(q, "n", 60, 1):],
                                        "search_wait": list(SEARCH_TIMES)[-qint(q, "s", 1, 1):] if q.get("s") else [],
                                        "errors_5xx": STATS["errors_5xx"], "recent_5xx": list(RECENT_5XX),     # health-12
+                                       "generate": __import__("workspace_api").gen_timings(qint(q, "n", 60, 1)),
                                        "recent": list(cs2_scout.TIMINGS)[-qint(q, "n", 60, 1):]})
             if u.path == "/admin/probe" and self.authed(q.get("token")):
                 # private: raw shape of the backup data sources (keys never included)

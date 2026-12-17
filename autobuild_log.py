@@ -16,6 +16,7 @@ import hashlib
 import json
 import os
 import threading
+import time
 from collections import OrderedDict
 
 VERSION = "abl-1"
@@ -119,6 +120,35 @@ def _leg(l, slug=None, settle=None):
     if settle:
         d["settle"] = settle
     return d
+
+
+EMPTY_NAME = "autobuild_empty.jsonl"    # builds that gave no slip: what was asked and why, nothing of the member
+EMPTY_MAX_BYTES, EMPTY_REPEAT_S = 5 * 1024 * 1024, 600
+_EMPTY = OrderedDict()                  # {what was asked + reason: when it was last written}: the same empty build is one line per 10 min
+
+
+def record_empty(path, at, o, mode, reason, source="generate"):
+    """One line for a shared build that gave no slip (audit 2026-12-17: such builds left no trace). o: the route's options. -> written?"""
+    if not enabled():
+        return False
+    rec = {"v": "abe-1", "at": at, "source": source, "mode": mode, "platform": o.get("platform"), "entry_type": o.get("entry_type"), "asked": o.get("count"),
+           "n": o.get("size"), "sports": list(o.get("sports") or ()), "reason": str(reason or "")[:300]}
+    key, now = _digest([str(path)] + [v for k, v in rec.items() if k != "at"]), time.monotonic()
+    with _LOCK:
+        if now - _EMPTY.get(key, -EMPTY_REPEAT_S) < EMPTY_REPEAT_S:
+            return False
+        try:
+            if os.path.exists(path) and os.path.getsize(path) > EMPTY_MAX_BYTES:
+                return False
+            with open(path, "a", encoding="utf-8") as f:
+                f.write(json.dumps(rec, separators=(",", ":")) + "\n")
+        except OSError:
+            return False
+        _EMPTY[key] = now
+        _EMPTY.move_to_end(key)
+        while len(_EMPTY) > 500:
+            _EMPTY.popitem(last=False)
+    return True
 
 
 def record(path, at, options, slips, slug_of=None, source="generate", settle_of=None):

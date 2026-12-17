@@ -280,6 +280,10 @@ def test_700_members_with_700_watchlists_and_every_mode(big_queue, fx, monkeypat
     paths = {"watch": lambda i: base + "watch", "corr": lambda i: base + "corr",
              "around": lambda i: base + "around&" + urlencode({"around": f"cs2|underdog|{board[i % len(board)]['offer']['offer_id']}"}),
              "game": lambda i: base + "game&" + urlencode({"game": f"cs2|hltv:{900 + i % 4}"}), "soon": lambda i: base + f"soon&window={(3, 6)[i % 2]}"}
+    # audit 2026-12-17 item 3, measured: an exclude list per member (their tracked props) is a build and a stored answer per member. So the
+    # page asks for the shared batch, skips tracked props itself, and sends a list only when that batch held one.
+    paths["exclude_lists"] = lambda i: base.replace("&mode=", f"&exclude=underdog|tracked{i}|over")
+    paths["top"] = lambda i: base.replace("&mode=", "")
     out = {"members": N}
 
     def one(a):
@@ -305,10 +309,10 @@ def test_700_members_with_700_watchlists_and_every_mode(big_queue, fx, monkeypat
             got = list(ex.map(one, [(i, path(i)) for i in range(N)]))
         lat = sorted(g[1] for g in got)
         assert {g[0] for g in got} == {200}, sorted({str(g[0]) for g in got})
-        assert all(json.loads(g[2])["mode"]["id"] == name for g in got)
+        assert all((json.loads(g[2]).get("mode") or {"id": name})["id"] == name for g in got)
         out[name] = {"p50_s": round(lat[N // 2], 3), "p95_s": round(lat[int(N * .95)], 3), "max_s": round(lat[-1], 3), "wall_s": round(time.perf_counter() - t, 3),
                      "builds": len(builds) - n0, "distinct": len({g[2] for g in got}), "shared_store_growth": len(server._RESULTS) - kept0}
-        assert len(server._RESULTS) - kept0 < 20 and len(bm._KEPT) <= bm.KEEP and not bm._RUN
+        assert (len(server._RESULTS) - kept0 < 20 or name == "exclude_lists") and len(bm._KEPT) <= bm.KEEP and not bm._RUN
     assert len({tuple(v) for v in mine.values()}) == len(mine) >= N
     assert out["corr"]["builds"] <= 3 and out["soon"]["builds"] <= 6
     print(json.dumps(out, indent=1))

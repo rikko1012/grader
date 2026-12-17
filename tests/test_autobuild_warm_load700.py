@@ -151,7 +151,8 @@ def test_700_members_press_autobuild_right_after_a_restart(big_queue, env, monke
     after, after_keys, after_reads = run("after", "1", True)
     assert out["after"]["sports_reads_before_crowd"] == 3 and out["after"]["sports_reads_in_crowd"] == 0
     assert after == main                                                     # the same slips for the same options
-    assert after_keys <= main_keys                                           # nothing kept that main's own first build does not keep
+    # nothing kept that main's own first build does not keep, but the NBA / NFL / LoL boards members read anyway (warmed since 2026-12-17)
+    assert {k for k in after_keys if k[0] not in ("ws_sports", "ws_lol")} <= main_keys
     # latencies are printed / written (LOAD700_OUT), not asserted: the read counts above hold on any runner
 
     during, _, during_reads = run("during", "1", False)
