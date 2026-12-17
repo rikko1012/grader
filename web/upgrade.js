@@ -530,7 +530,7 @@
     T.legs.forEach((o) => {
       if (o.id === l.id || o.book !== l.book || o.sport !== l.sport) return;
       if (o.player_key === l.player_key) out.push(`${o.player} is on this entry twice. One leg per player.`);
-      else if (o.event_id === l.event_id) out.push(`Same match as ${o.player}: results can move together.${l.book === "prizepicks" && o.team !== l.team ? " PrizePicks keeps its same-match limits in its app; Grader does not offer opposing players here." : ""}`);
+      else if (o.event_id === l.event_id) out.push(`Same match as ${o.player}: results can move together.${l.book === "prizepicks" && o.team !== l.team && !R.me?.features?.build_modes?.pair_sports?.prizepicks?.includes(l.sport) ? " PrizePicks keeps its same-match limits in its app; Grader does not offer opposing players here." : ""}`);
     });
     return [...new Set(out)];
   }
@@ -559,7 +559,7 @@
     if (platform === "underdog" && entryType === "flex" && size < 3) throw new Error("Underdog Flex needs at least 3 picks.");
     if (platform === "prizepicks" && entryType === "flex" && size < 3) throw new Error("PrizePicks Flex needs at least 3 picks.");   /* W9: the server refuses it too */
     if (platform === "underdog" && mix === "mixed") throw new Error("Underdog does not publish mixed-sport entries. Choose PrizePicks or one sport.");
-    if (platform === "prizepicks" && games === "stacks") throw new Error("PrizePicks keeps its same-match limits in its app. Same-match legs are built on Underdog only.");
+    if (platform === "prizepicks" && games === "stacks" && !R.me?.features?.build_modes?.pair_sports?.prizepicks) throw new Error("PrizePicks keeps its same-match limits in its app. Same-match legs are built on Underdog only.");
     if (!PLATFORMS[platform].types.some((t) => t[0] === entryType)) throw new Error("Choose a supported entry type.");
     /* audit 2026-11-28: a leg the page could not map (its board copy is older than the server pool) or one that failed only because the
        page's copy was out of date (moved / display_mismatch: the swap codes) is re-asked once after the board reloads instead of being
@@ -572,6 +572,7 @@
         repeats: opts.noRepeatPlayers ? "players" : opts.noRepeatProps ? "none" : "allow", lines: opts.lines || "no_goblins", research: opts.research ? "1" : "0", side: opts.side || "any", awp_hs: opts.awpHs === "allow" ? "allow" : "out" });
       if (exclude.size) q.set("exclude", [...exclude].slice(0, 60).join(","));
       if (Array.isArray(opts.stats) && opts.stats.length) q.set("stats", opts.stats.slice(0, 60).join(","));   /* member market filter */
+      if (opts.mode) { q.set("mode", opts.mode); for (const k of ["window", "game", "around"]) if (opts[k]) q.set(k, String(opts[k])); }   /* bm-1 */
       let doc;
       try { if (opts.source === 'ev') {
         for (const [k,v] of new URLSearchParams(opts.evQuery || '')) q.set(k,v);
@@ -579,6 +580,8 @@
       }
       doc = await api((opts.source === 'ev' ? 'ev-slips?' : 'generate?') + q.toString()); }
       catch (e) { if (e.doc && e.doc.error && e.status === 400) throw new Error(e.doc.error); throw e; }
+      /* bm-1: an answer that is not this build's is never shown as if it were */
+      if (opts.mode && doc.mode?.id !== opts.mode) throw new Error("That build is not available right now, so nothing was built. Refresh the page or choose another build.");
       last = doc; picked = []; let failed = false;
       for (const s of doc.slips || []) {
         const recs = s.legs.map((l) => {
@@ -625,6 +628,7 @@
         picked.push({ id: idem(), legs: legs.map((l, i) => Object.assign(l, { gen: meta[i] })), checked_at: (c && c.checked_at) || new Date().toISOString(), entry_type: entryType, platform,
           why: s.why, all_hit: s.all_hit == null ? null : s.all_hit, payout: s.payout ? { multiple: s.payout.multiple, entry_type: s.payout.entry_type } : null,
           ev: s.ev || null, same_match: !!s.same_match,
+          ...(Array.isArray(s.pairs) && s.pairs.length ? { pairs: s.pairs.slice(0, 4).map((p) => String(p.text)), pair_n: s.pairs.length, payout_note: s.payout_note || null } : {}),   /* bm-1 */
           /* ar-r2 glue (2026-11-30): the server's per-slip price expiry (ev-slips only; null on plain generate) reaches upgrade-ev.js */
           expires_at: s.expires_at || null });
       }
@@ -1085,7 +1089,7 @@
     const lr = R.boards[l.sport] && R.boards[l.sport].recs.get(offerKey(l.book, l.row_id)), lt = l.line_type || (lr && lr.market.line_type);
     return `<div class="u-leg${c && !c.ok ? " bad" : ""}${below ? " u-leg-below" : ""}${FACE_LG[l.sport] ? " u-leg-face" : ""}"><span class="u-leg-index" aria-hidden="true">${String(position).padStart(2,'0')}</span><span class="u-leg-name">${legFace(l, 28)}${esc(l.player)}<i>${esc(SPORTS[l.sport])}</i></span>
       <span class="u-leg-pick">${cap(l.side)} <b>${esc(l.line)}</b> ${esc(l.stat_label)} · ${esc(l.period_label)}${lineKindHtml(l.book, lt)}</span>
-      <span class="u-leg-meta">${read}${evText}${safeBookLink(link,l.book) ? ` · <button class="u-btn" data-u="open-leg" data-id="${esc(l.id)}">Open this line</button>` : ""}</span>
+      <span class="u-leg-meta">${read}${evText}${safeBookLink(link,l.book) ? ` · <button class="u-btn" data-u="open-leg" data-id="${esc(l.id)}">Open this line</button>` : ""}${R.me?.features?.build_modes && document.getElementById("hub-studio-section") && lr && lr.scout?.side === l.side && !legWithheld(l) && !started(lr) ? ` · <button class="u-btn" type="button" data-hub="build-around" data-id="${esc([l.sport, l.book, l.row_id].join("|"))}">Build around this</button>` : ""}</span>
       <button class="u-x" type="button" aria-label="Remove ${esc(l.player)} ${cap(l.side)} ${esc(l.line)}" data-u="leg-x" data-id="${esc(l.id)}">${X_ICON}</button>${need2}${noteHtml}${advHtml}${problems}</div>`;
   }
   /* an entry that only needs more picks is in progress, not refused: its size and two-team rules read as the next step, in

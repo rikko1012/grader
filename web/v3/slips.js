@@ -173,17 +173,19 @@
     if (parts.length < 3) {                                  /* "Select at least one sport ..." */
       big.innerHTML = esc(p.textContent) + '<small></small>'; dl.innerHTML = ''; return;
     }
-    var rules = [];
+    var rules = [], bm = sec.querySelector('.bm-b[aria-pressed=true]:not([data-id=top])'), build = bm ? parts.pop() : '';   /* bm-1: the build has its own row */
+    var pairs = bm && /^(corr|game)$/.test(bm.getAttribute('data-id'));
+    if (pairs) rules.push('Same-game picks');
     [['hub-generation-games'], ['hub-generation-repeats', 'none'], ['hub-generation-lines'], ['hub-generation-awphs', 'out']].forEach(function (r) {
       var s = document.getElementById(r[0]);
-      if (!s || !s.selectedOptions[0] || (r[1] && s.value !== r[1])) return;
+      if (!s || !s.selectedOptions[0] || (r[1] && s.value !== r[1]) || (pairs && r[0] === 'hub-generation-games')) return;
       if (r[0] === 'hub-generation-awphs') { if (s.closest('[hidden]') || !sec.querySelector('#hub-generation-sports input[value=cs2]:checked')) return; rules.push('No AWPer headshots'); return; }
       if (r[0] === 'hub-generation-lines' && s.value === 'all') return;
       rules.push(s.selectedOptions[0].textContent.trim());
     });
     var row = function (k, v) { return v ? '<div><dt>' + esc(k) + '</dt><dd>' + esc(v) + '</dd></div>' : ''; };
     big.innerHTML = esc(parts[0]) + '<small>' + esc(parts.slice(1).join(' · ')) + '</small>';
-    dl.innerHTML = row('Platform', parts[1] + (typeText ? ' · ' + typeText : '')) + row('Sports', parts[2]) + row('Rules', rules.join(' · ')) +
+    dl.innerHTML = row('Build', build) + row('Platform', parts[1] + (typeText ? ' · ' + typeText : '')) + row('Sports', parts[2]) + row('Rules', rules.join(' · ')) +
       (parts.length > 3 ? row('Filter', parts.slice(3).join(' · ')) : '');
   }
 

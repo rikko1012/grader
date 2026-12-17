@@ -381,3 +381,51 @@ html[data-upgrade] .u-below{grid-column:1/-1;margin:3px 0 0;font-size:12px;color
    ended a few pixels past the screen edge. The entry now takes the room left in the row and wraps its own words when it is short of
    room, so it is never cut; below ~330px the row still scrolls as before. */
 @media(max-width:640px){html[data-upgrade] .workspace-tools>.h-entry{flex:1 1 0!important;min-width:88px;white-space:normal!important;text-align:center;line-height:1.15}}
+/* bm-1 (SCOUT_BUILD_MODES): the one-tap builds on Auto-build, the choice panel under them, and a slip's "why these go together" */
+.bm{margin:18px 0 20px;--bm-ink:var(--sc-text,#e9ecf2);--bm-mute:var(--sc-muted,#9aa5bb);--bm-card:var(--sc-s1,#0f1524);--bm-edge:var(--sc-edge,rgba(160,180,230,.16));--bm-hue:#2bb3e0;font-family:var(--sc-font,inherit)}
+.bm>h3{margin:0 0 10px;font-size:15px;font-weight:600;line-height:1.2;color:var(--bm-ink)}
+#u-hub .bm>h3{color:var(--bm-ink)!important}
+.bm-row{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+.bm-lead{grid-template-columns:minmax(0,1.35fr) repeat(3,minmax(0,1fr))}
+.bm-lead>.bm-b[data-id=corr]{grid-row:span 2}
+.bm .bm-b{--bm-c:var(--bm-hue);display:flex;align-items:flex-start;gap:12px;min-width:0;min-height:88px;margin:0;padding:14px;border:0;border-radius:16px;text-align:left;cursor:pointer;color:var(--bm-ink);
+  background:radial-gradient(130% 120% at 0 0,color-mix(in srgb,var(--bm-c) 17%,transparent),transparent 62%),var(--bm-card);box-shadow:inset 0 0 0 1px var(--bm-edge);transition:box-shadow .16s,transform .16s}
+.bm .bm-b[data-id=top]{--bm-c:#3ccf91}.bm .bm-b[data-id=game]{--bm-c:#ff7a59}.bm .bm-b[data-id=around]{--bm-c:#f0559a}.bm .bm-b[data-id=soon]{--bm-c:#2bb3e0}.bm .bm-b[data-id=watch]{--bm-c:#8f7bff}.bm .bm-b[data-id=mixed]{--bm-c:#1fc7b6}
+.bm .bm-b i{flex:none;display:grid;place-items:center;width:34px;height:34px;border-radius:10px;background:color-mix(in srgb,var(--bm-c) 24%,transparent);color:color-mix(in srgb,var(--bm-c) 72%,var(--bm-ink))}
+.bm .bm-b svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.bm .bm-b span{display:grid;gap:4px;min-width:0}
+.bm .bm-b b{font-size:15px;font-weight:600;line-height:1.2;letter-spacing:-.01em}
+.bm .bm-b small{font-size:12.5px;line-height:1.35;color:var(--bm-mute)}
+.bm .bm-b:hover{box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--bm-c) 55%,transparent)}
+.bm .bm-b[aria-pressed=true]{box-shadow:inset 0 0 0 2px var(--bm-c)}
+#u-hub .bm .bm-b[aria-pressed=true]:not([data-id=corr]){color:var(--bm-ink)!important;background:radial-gradient(130% 120% at 0 0,color-mix(in srgb,var(--bm-c) 34%,transparent),transparent 78%),var(--bm-card)!important}
+.bm button:focus-visible,.bm input:focus-visible,.bm-around:focus-visible{outline:2px solid var(--sc-accent-fill,#2bb3e0);outline-offset:2px}
+.bm .bm-b[aria-disabled=true]{cursor:progress;opacity:.72}
+/* the lead button keeps its own deep colour in both themes, so its white text always reads */
+.bm .bm-b[data-id=corr]{--bm-c:#8ea2ff;flex-direction:column;justify-content:space-between;gap:18px;padding:18px;color:#fff;background:radial-gradient(90% 110% at 100% 0,#7a4dff 0,transparent 60%),linear-gradient(140deg,#0b62c4,#3b34b8 62%,#52269c);box-shadow:0 18px 40px -26px #4b3fd0}
+.bm .bm-b[data-id=corr] i{width:42px;height:42px;border-radius:13px;background:rgba(255,255,255,.18);color:#fff}
+.bm .bm-b[data-id=corr] svg{width:26px;height:26px}
+.bm .bm-b[data-id=corr] b{font-size:22px;letter-spacing:-.02em}
+.bm .bm-b[data-id=corr] small{font-size:13.5px;color:rgba(255,255,255,.9)}
+.bm .bm-b[data-id=corr]:hover{box-shadow:0 20px 44px -24px #4b3fd0,inset 0 0 0 1px rgba(255,255,255,.4)}
+.bm .bm-b[data-id=corr][aria-pressed=true]{box-shadow:0 20px 44px -24px #4b3fd0,inset 0 0 0 2px #fff}
+.bm-note{margin:10px 0 0;font-size:13.5px;line-height:1.45;color:var(--bm-mute)}.bm-note:empty{display:none}
+.bm-panel{margin:10px 0 0;padding:14px;border-radius:16px;background:var(--bm-card);box-shadow:inset 0 0 0 1px var(--bm-edge)}.bm-panel[hidden]{display:none}
+.bm-h,.bm-wait{margin:0 0 10px;font-size:13.5px;line-height:1.45;color:var(--bm-mute)}.bm-wait:last-child{margin:0}
+.bm-list{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,260px),1fr));gap:8px;max-height:340px;overflow:auto;padding:2px}
+.bm-list button{display:grid;gap:3px;min-height:52px;min-width:0;margin:0;padding:10px 12px;border:0;border-radius:12px;text-align:left;cursor:pointer;color:var(--bm-ink);background:var(--sc-s2,#141b2d);box-shadow:inset 0 0 0 1px var(--bm-edge)}
+.bm-list button[aria-pressed=true],.bm-list button:hover{box-shadow:inset 0 0 0 1.5px var(--sc-accent-fill,#2bb3e0)}
+.bm-list b{font-size:14.5px;font-weight:600}.bm-list small{font-size:12.5px;line-height:1.35;color:var(--bm-mute)}
+.bm-list .bm-wait{grid-column:1/-1}
+.bm-seg{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:8px;max-width:420px}
+.bm-seg button{min-height:44px;margin:0;border:0;border-radius:12px;cursor:pointer;font-size:14px;font-weight:600;color:var(--bm-ink);background:var(--sc-s2,#141b2d);box-shadow:inset 0 0 0 1px var(--bm-edge)}
+.bm-seg button[aria-pressed=true]{color:#fff;background:#0b62c4;box-shadow:none}
+.bm-find{display:grid;gap:6px;margin:0 0 10px;font-size:13.5px;color:var(--bm-mute)}
+.bm-find input{box-sizing:border-box;width:100%;min-height:44px;margin:0;padding:0 12px;border:0;border-radius:12px;font-size:16px;color:var(--bm-ink);background:var(--sc-s2,#141b2d);box-shadow:inset 0 0 0 1px var(--bm-edge)}
+.bm-pairs{margin:10px 16px 4px;padding:12px 14px;border-radius:12px;font-size:13px;line-height:1.45;color:var(--sc-text,inherit);background:linear-gradient(120deg,color-mix(in srgb,#0b62c4 20%,transparent),color-mix(in srgb,#7a4dff 16%,transparent))}
+.bm-pairs>b{display:block;margin:0 0 4px;font-size:13px;font-weight:600}
+.bm-pairs p{margin:0 0 6px}
+.bm-pairs small{display:block;margin-top:6px;font-size:12.5px;color:var(--sc-muted,inherit)}
+@media (max-width:900px){.bm-row,.bm-lead{grid-template-columns:repeat(2,minmax(0,1fr))}.bm-lead>.bm-b[data-id=corr]{grid-row:auto;grid-column:1/-1}.bm .bm-b[data-id=corr]{flex-direction:row;justify-content:flex-start;align-items:center;gap:14px}}
+@media (max-width:430px){.bm .bm-b{padding:12px;gap:10px}.bm .bm-b:not([data-id=corr]){flex-direction:column;gap:8px}}
+@media (prefers-reduced-motion:reduce){.bm .bm-b{transition:none}}
