@@ -7,7 +7,7 @@ replay clocks. Corrections follow the same offer and saved forecast inputs.
 from __future__ import annotations
 
 from collections import Counter
-from contextlib import closing
+from contextlib import closing, nullcontext
 import json
 import os
 from pathlib import Path
@@ -198,6 +198,18 @@ def link_arrivals(root, recent, *, budget=.6, clock=time.time):
     return dict(counts)
 
 
+def _regular(journal, hints, clock, end_time):
+    for sport in forecast.NEW_SPORTS:
+        if not op.on(sport):
+            continue
+        if time.monotonic() >= end_time:
+            break
+        due = (op.due(journal, sport, limit=12, clock=clock) if hints is None
+               else _matching_pending(journal, sport, hints, clock))
+        for ref, link in due:
+            yield sport, ref, link
+
+
 def _reconcile(root, end_time, clock, *, single=False, journal=None, hints=None):
     path = root / settle.DB_NAME
     if not path.is_file():
@@ -205,43 +217,59 @@ def _reconcile(root, end_time, clock, *, single=False, journal=None, hints=None)
     if journal is None:
         journal = single_offer.journal(root) if single else root
     updates, checked, rejected, reverified = [], [], 0, 0
-    for sport in forecast.NEW_SPORTS:
-        if not op.on(sport):
-            continue
-        if time.monotonic() >= end_time:
-            break
-        due = (op.due(journal,sport,limit=12,clock=clock) if hints is None
-               else _matching_pending(journal, sport, hints, clock))
-        for ref, link in due:
-            if time.monotonic() >= end_time:
-                break
-            refparts, inputs = link["identity"],link["inputs"]
-            platform,offer,event,player,_,_,stat,scope,line = refparts[:9]
-            side = link.get("side") if single else "over"
-            if (op.digest([sport,refparts]) != ref or side not in ("over", "under")
-                    or (single and platform != "underdog")):
-                rejected += 1
-                continue
-            key = settle.offer_key(dict(sport=sport,platform=platform,offer_id=offer,side=side,line=line))
-            history = settle.history_of(path,key)
-            checked.append(ref)
-            if not history or history[-1]["status"] not in settle.DECIDED:
-                continue
-            r = history[-1]
-            shadow = r.get("shadow") or {}
-            if (r["side"] != side or settle.offer_key(r) != key or shadow.get("clock") != "wall"
-                    or [r["event_id"],r["player_id"],r["stat"],r["scope"]] != [event,player,stat,scope]
-                    or not inputs):
-                rejected += 1
-                continue
-            if shadow.get("forecast_inputs_hash") != inputs:
-                from . import refresh_proof
-                if not refresh_proof.confirms(root, sport, link, r, end_time):
+    fast = hints is None and os.getenv("SCOUT_FAST_OBSERVATIONS_1217", "1") == "1"
+    if fast:
+        from . import review_window
+        window = review_window.Sources(root, end_time)
+        queue = review_window.ready(journal, clock(), end_time)
+    else:
+        window = nullcontext()
+        queue = _regular(journal, hints, clock, end_time)
+    try:
+        with window as sources, closing(queue) as jobs:
+            for sport, ref, link in jobs:
+                if time.monotonic() >= end_time:
+                    break
+                refparts, inputs = link["identity"],link["inputs"]
+                platform,offer,event,player,_,_,stat,scope,line = refparts[:9]
+                side = link.get("side") if single else "over"
+                if (op.digest([sport,refparts]) != ref or side not in ("over", "under")
+                        or (single and platform != "underdog")):
                     rejected += 1
                     continue
-                reverified += 1
-            void = r["status"] == "void"
-            updates.append(op.resolution(sport,refparts,None if void else r["value"],r["settled_at"],void=void))
+                key = settle.offer_key(dict(sport=sport,platform=platform,offer_id=offer,side=side,line=line))
+                if sources:
+                    r = sources.latest(key)
+                else:
+                    history = settle.history_of(path, key)
+                    r = history[-1] if history else None
+                checked.append(ref)
+                if not r or r["status"] not in settle.DECIDED:
+                    continue
+                shadow = r.get("shadow") or {}
+                if (r["side"] != side or settle.offer_key(r) != key or shadow.get("clock") != "wall"
+                        or [r["event_id"],r["player_id"],r["stat"],r["scope"]] != [event,player,stat,scope]
+                        or not inputs):
+                    rejected += 1
+                    continue
+                if shadow.get("forecast_inputs_hash") != inputs:
+                    from . import refresh_proof
+                    if not refresh_proof.confirms(root, sport, link, r, end_time, sources=sources):
+                        if time.monotonic() >= end_time:
+                            # An interrupted read has no outcome and no new check time.
+                            checked.pop()
+                            break
+                        rejected += 1
+                        continue
+                    reverified += 1
+                void = r["status"] == "void"
+                updates.append(op.resolution(sport,refparts,None if void else r["value"],r["settled_at"],void=void))
+    except sqlite3.OperationalError as exc:
+        # A progress-handler interrupt leaves verified prior reads intact.
+        # The interrupted ref has not been visited. All other errors propagate.
+        if (not fast or getattr(exc, "sqlite_errorcode", None) != sqlite3.SQLITE_INTERRUPT
+                or time.monotonic() < end_time):
+            raise
     # An immediate retry must never defer the regular recovery queue.
     mark = checked if hints is None else ()
     return dict(op.write(journal,outcomes=updates,checked=mark,clock=clock), checked=len(checked), rejected=rejected,

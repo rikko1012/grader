@@ -12,7 +12,7 @@ from __future__ import annotations
 import json
 import sqlite3
 import time
-from contextlib import closing
+from contextlib import closing, nullcontext
 
 from forecast_feedback import opportunity as op
 
@@ -54,7 +54,7 @@ def _verified(row, sport, original, expected, receipt):
     return f
 
 
-def confirms(root, sport, link, receipt, end_time):
+def confirms(root, sport, link, receipt, end_time, *, sources=None):
     path = root / forecast.DB_NAME
     old = link["inputs"]
     new = receipt["shadow"].get("forecast_inputs_hash")
@@ -71,7 +71,9 @@ def confirms(root, sport, link, receipt, end_time):
     try:
         # The offer index restricts both reads to one book and native offer.
         # No table scan or selection of an arbitrary matching revision.
-        with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=0.02)) as con:
+        db = (nullcontext(sources.forecasts()) if sources else
+              closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=0.02)))
+        with db as con:
             con.set_progress_handler(lambda: int(time.monotonic() >= end_time), 1000)
             data = con.execute(
                 """SELECT inputs_hash,payload FROM forecasts INDEXED BY forecast_offer
@@ -97,6 +99,7 @@ def confirms(root, sport, link, receipt, end_time):
             before["identity"],
             receipt["side"],
             settled_at=receipt["settled_at"],
+            event_reader=sources.event if sources else None,
         )
         return checked["status"] in settle.DECIDED and all(
             checked.get(k) == receipt.get(k)

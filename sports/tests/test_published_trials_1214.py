@@ -214,8 +214,11 @@ def test_registered_and_result_identity(tmp_path, monkeypatch):
     from sports.new_sports import settle
 
     path = tmp_path / settle.DB_NAME
-    path.touch()
+    # Exercise identity checks with an append-only receipt chain. Both
+    # the bounded reader and the original reader must reject the bad ID.
     result = dict(
+        settle_version=settle.VERSION, outcome="win", reason=None, rule="test",
+        revisions=[],
         platform=platform,
         sport="cbb",
         offer_id=offer,
@@ -230,17 +233,20 @@ def test_registered_and_result_identity(tmp_path, monkeypatch):
         settled_at=op.iso(NOW + 9900),
         shadow={"clock": "wall", "forecast_inputs_hash": loc["inputs"]},
     )
-    monkeypatch.setattr(settle, "history_of", lambda *a: [result])
+    assert settle.record(path, result) == "inserted"
 
     def latest():
         return evidence.response(tmp_path, "cbb", {"basis": "published"})[1]["rows"][0]["result"]
 
     run(tmp_path, report, NOW + 10000)
     assert latest() is None
-    result.update(player_id=player)
+    result.update(player_id=player, settled_at=op.iso(NOW + 19000),
+                  revisions=[dict(scope=scope, revision="fixed", observed_at=op.iso(NOW + 18000))])
+    assert settle.record(path, result) == "correction"
     run(tmp_path, report, NOW + 20000)
     assert latest()["actual"] == 12
     result.update(value=11, settled_at=op.iso(NOW + 21000))
+    assert settle.record(path, result) == "correction"
     run(tmp_path, report, NOW + 86400)
     assert latest()["actual"] == 11
     with closing(op.reader(folder)) as con:
