@@ -1841,7 +1841,7 @@ export function mount(C) {
   async function loadPreferences() {
     try {
       const state=await api('state'), p=state.prefs?.researchHub||{};
-      if(state.studio?.version===1 && Array.isArray(state.studio.slips)) {
+      if(!H.batchMine && state.studio?.version===1 && Array.isArray(state.studio.slips)) {
         const slips=state.studio.slips.slice(0,12).filter(s=>s&&C.PLATFORMS[s.platform]&&C.PLATFORMS[s.platform].types.some(t=>t[0]===s.entry_type)&&Array.isArray(s.legs)&&s.legs.length>=2&&s.legs.length<=8&&s.legs.every(C.cleanLeg));
         /* R1 2026-11-30: a saved slip this page cannot read is never dropped silently - the batch says how many it could not show */
         H.batch={...state.studio,slips,unreadable:Math.min(12,state.studio.slips.length)-slips.length};H.batchSaved=true;H.batchCheck={};H.batchMsg={};paintBatch();
@@ -1879,6 +1879,7 @@ export function mount(C) {
       H.alerts=mergeSaved(p.alerts,H.alerts);
       preferencesReady=true;
       earlyFields.clear();
+      $('hub-studio-section')?.dispatchEvent(new Event('change'));      /* the summary card reads the settings just restored */
       if(R.me.features?.background_alerts)api('alert-delivery').then(d=>{H.delivery=d;paintAlerts();}).catch(()=>{H.saveError=true;});
     } catch(e) {H.saveError=true;}
   }
@@ -2129,7 +2130,7 @@ export function mount(C) {
       <div class="h-segment h-side-toggle" role="group" aria-label="Side">${['over','under'].map(sd=>`<button data-hub="history-side" data-id="${sd}" aria-pressed="${side===sd}">${sideWord(sd)}</button>`).join('')}</div>
       <div class="h-dec-chance"><b title="${cnote?esc(cnote):'Grader chance (model estimate)'} · ${sideWord(side)} ${esc(line)}"${cnote?' data-basis="excl_push"':''}>${chance==null?'—':pct(chance)}</b>${pick?`<span class="h-dec-pick">${pick}</span>`:''}${num(s.units)&&s.side===side&&!notOffered(r)&&!C.oneSided(r)&&(!r.extra||!!r.extra.graded)?`<span class="h-dec-stake" title="Grader's stake on this line">Stake ${esc(String(s.units))}U</span>`:''}${s.side===side?belowChip(r):''}</div>
       <div class="h-dec-proj"><b>${num(s.projection)?esc(s.projection.toFixed(1)):num(de?.projection)?esc(de.projection.toFixed(1)):form?esc(form.projection.toFixed(duo || Math.abs(form.projection)<10 ? 2 : 1)):'—'}</b><span>${duo?'Form total':form?.previous_clubs_only?'Prior team':form?'Form proj.':'Proj.'}</span></div>${P('prefs')&&s.side===side&&parOf(r)&&!notOffered(r)?`<small class="h-dec-size">Break-even ${esc(beOdds(parOf(r)))}${sizeText(parOf(r))?` · ${esc(sizingLabel())}: ${esc(sizeText(parOf(r)))}`:''}</small>`:''}
-      ${r.research_only&&!r.slip_ok?`<div class="h-dec-act h-dec-view"><small>${duo?'Two separate histories. No pick or stake.':(r.format_note||r.forecast_pending||s.reliability)?esc(s.hold?.reason||'Research only'):r.price_pending?esc(s.hold?.reason||'Checking the updated price.'):de||r.sport==='dota'||r.view_only||R.me.features?.new_sports?.[r.sport]?'View only.':form?.previous_clubs_only?'Previous teams only. No pick or stake.':form?'Recent form only. No pick or stake.':s.projection!=null?'Model estimate · pick tracking is not connected for this sport yet.':'View only. Player history is available without a forecast.'}</small></div>`:against?againstHtml():offFact(r)?`<div class="h-dec-act h-dec-view"><small>${esc(offFact(r).label||offFact(r).text)}. No pick on this line.</small></div>`:C.oneSided(r)&&!r.extra?`<div class="h-dec-act h-dec-view"><small>${esc(C.oneSidedNote(r))}</small></div>`:r.extra?`<div class="h-dec-act h-dec-view"><small>View only. Slips are PrizePicks or Underdog entries; open ${esc(r.offer.platform_label)} to play this line.</small></div>`:`<div class="h-dec-act">${marketOnly?'<small>One side offered. Unavailable for slips.</small>':`<button class="h-dec-add${on?' is-on':''}" data-hub="detail-add" ${on||eligible?'':'disabled'}>${on?'On slip ✓':`Add ${sideWord(side)} ${esc(line)}`}</button>`}${BM()&&bmHas('around')&&eligible&&s.side&&r.offer[s.side].offered&&C.PLATFORMS[r.offer.platform]?`<button class="bm-around" data-hub="build-around" data-id="${esc(key(r))}" title="Every slip holds ${esc(bmLeg(r))}, Grader’s side">Build around this</button>`:''}${R.me.features?.book_links&&(['cs2','lol','nba','nfl'].includes(r.sport)||r.offer.has_entry_link===true)&&r.offer.platform==='underdog'?`<button data-hub="open-line" ${eligible?'':'disabled'}>Open in Underdog</button>`:''}</div>`}
+      ${r.research_only&&!r.slip_ok?`<div class="h-dec-act h-dec-view"><small>${duo?'Two separate histories. No pick or stake.':(r.format_note||r.forecast_pending||s.reliability)?esc(s.hold?.reason||'Research only'):r.price_pending?esc(s.hold?.reason||'Checking the updated price.'):de||r.sport==='dota'||r.view_only||R.me.features?.new_sports?.[r.sport]?'View only.':form?.previous_clubs_only?'Previous teams only. No pick or stake.':form?'Recent form only. No pick or stake.':s.projection!=null?'Model estimate · pick tracking is not connected for this sport yet.':'View only. Player history is available without a forecast.'}</small></div>`:against?againstHtml():offFact(r)?`<div class="h-dec-act h-dec-view"><small>${esc(offFact(r).label||offFact(r).text)}. No pick on this line.</small></div>`:C.oneSided(r)&&!r.extra?`<div class="h-dec-act h-dec-view"><small>${esc(C.oneSidedNote(r))}</small></div>`:r.extra?`<div class="h-dec-act h-dec-view"><small>View only. Slips are PrizePicks or Underdog entries; open ${esc(r.offer.platform_label)} to play this line.</small></div>`:`<div class="h-dec-act">${marketOnly?'<small>One side offered. Unavailable for slips.</small>':`<button class="h-dec-add${on?' is-on':''}" data-hub="detail-add" ${on||eligible?'':'disabled'}>${on?'On slip ✓':`Add ${sideWord(side)} ${esc(line)}`}</button>`}${BM()&&bmHas('around')&&eligible&&s.side&&r.offer[s.side].offered&&C.PLATFORMS[r.offer.platform]&&C.buildable(r)?`<button class="bm-around" data-hub="build-around" data-id="${esc(key(r))}" title="Every slip holds ${esc(bmLeg(r))}, Grader’s side">Build around this</button>`:''}${R.me.features?.book_links&&(['cs2','lol','nba','nfl'].includes(r.sport)||r.offer.has_entry_link===true)&&r.offer.platform==='underdog'?`<button data-hub="open-line" ${eligible?'':'disabled'}>Open in Underdog</button>`:''}</div>`}
       ${rotationHtml(r)}
       ${!r.offer[side].offered&&!against&&!r.extra?.reference_only?'<small class="h-dec-note">This side is not offered on the selected platform.</small>':''}`;
   }
@@ -2681,44 +2682,58 @@ export function mount(C) {
     $('hub-studio-tab-n').textContent=String(T.legs.length);
     $('hub-studio-sync').textContent=T.saveFail?'Not yet synced. Your changes remain on this device.':T.pending||T.saving?'Saving your changes…':'Saved to your account · available on your other devices';
   }
+  function generationOptions(sports){
+    return Object.assign({platform:$('hub-generation-book').value,count:Number($('hub-generation-slips').value),size:Number($('hub-generation-count').value),entryType:$('hub-generation-type').value,
+        mix:$('hub-generation-mix').value,games:$('hub-generation-games').value,noRepeatProps:$('hub-generation-repeats').value!=='allow',noRepeatPlayers:$('hub-generation-repeats').value==='players',lines:$('hub-generation-lines').value,
+        research:sports.some(s=>s==='nba'||s==='nfl'),side:$('hub-generation-side').value,awpHs:cleanAwpHs($('hub-generation-awphs')?.value),sports},bmOptions());
+  }
   async function generate() {
     if(H.generating)return;
     H.generating=true;H.bmOther='';
     const button=$('hub-generate'), status=$('hub-generation-status');
-    button.disabled=true;button.textContent='Checking live lines…';status.textContent='';
+    button.disabled=true;button.textContent='Checking live lines…';status.textContent='';$('hub-generation-why').innerHTML='';bmBusyMark(true);
+    if(H.bmStars){H.bmStars=false;$('hub-build-note').textContent='';}
+    let options=null;
     try {
       const sports=[...document.querySelectorAll('#hub-generation-sports input:checked')].map(el=>el.value);
       if(!sports.length)throw new Error('Choose at least one sport.');
+      /* the request is what the controls say at the tap: a setting changed while the boards load belongs to the next build */
+      options=generationOptions(sports);const off=new Set(H.genMarketsOff);
       await Promise.allSettled(sports.map(s=>C.loadBoard(s,true)));
       H.records=allowed().flatMap(s=>[...R.boards[s].recs.values()]);
+      const named=options.mode==='around'&&rec(options.around);       /* its line may have moved since the tap */
+      if(named){options.modeLabel=bmLeg(named);if(H.bm.around===options.around){H.bm.label=options.modeLabel;generationSummary();}}
       const pool=H.records.filter(r=>sports.includes(r.sport)&&!unavailableReason(r)&&!C.started(r));
-      const options={platform:$('hub-generation-book').value,count:Number($('hub-generation-slips').value),size:Number($('hub-generation-count').value),entryType:$('hub-generation-type').value,
-        mix:$('hub-generation-mix').value,games:$('hub-generation-games').value,noRepeatProps:$('hub-generation-repeats').value!=='allow',noRepeatPlayers:$('hub-generation-repeats').value==='players',lines:$('hub-generation-lines').value,
-        research:sports.some(s=>s==='nba'||s==='nfl'),side:$('hub-generation-side').value,awpHs:cleanAwpHs($('hub-generation-awphs')?.value),sports};
-      const stats=chosenStats(sports);
+      const stats=chosenStats(sports,off);
       if(stats&&!stats.length)throw new Error('Choose at least one market under More filters.');
       if(stats)options.stats=stats;
-      Object.assign(options,bmOptions());await bmReady();
-      $('hub-generation-why').innerHTML='';
+      await bmReady(options.mode);
       const batch=await C.generateBatch(pool,options,text=>{status.textContent=text;},await C.trackedProps());
       H.bmOther=batch.otherApp||'';
       if(!batch.slips.length){$('hub-generation-why').innerHTML=eligibilityHtml(batch,options,true);throw new Error(batch.note||'No combinations passed recheck. Widen your settings.');}
-      H.batch=batch;H.batchSaved=false;H.batchCheck={};H.batchMsg={};H.genFailed=false;paintBatch();
+      H.batch=batch;H.batchMine=true;H.batchSaved=false;H.batchCheck={};H.batchMsg={};H.genFailed=false;paintBatch();
       await saveBatch();
-      status.textContent=`${batch.slips.length} of ${options.count} slips generated and rechecked. ${batch.note||'Review them below; your slip is unchanged.'}`;
+      status.textContent=`${batch.slips.length} of ${options.count} ${options.count===1?'slip':'slips'} generated and rechecked. ${batch.note||'Review them below; your slip is unchanged.'}`;
     } catch(e){
       /* R1 2026-11-30 (owner default, replaces T2's clear): a failed run keeps the earlier batch on screen with its own status and a line
          saying this run did not finish, so a reload never brings it back looking current; nothing saved is deleted */
       const kept=!!H.batch?.slips?.length;
-      status.textContent=(e.status?'Could not verify current offers. Your draft was kept. Try again.':e.message)+(kept?' Your earlier batch stays below with its status.':'');
+      const said=e.status===429?'You have built a lot of batches in the last minute. Wait a minute, then try again.'
+        :e.status||['TypeError','AbortError','TimeoutError'].includes(e.name)?'Could not verify current offers. Your draft was kept. Try again.':e.message;
+      status.textContent=said+(kept?' Your earlier batch stays below with its status.':'');
+      /* a phone's bar shows one line of it: the whole reason is in the form too */
+      const why=$('hub-generation-why');if(why&&!why.querySelector('.h-elig-short'))why.insertAdjacentHTML('afterbegin',`<p class="h-elig-short h-gen-said">${esc(said)}</p>`);
+      /* a pick named on the other app is refused before any counting, so its one-tap way back is offered here */
+      if(why&&options?.mode==='around'&&!why.querySelector('.h-gen-fix')&&String(options.around).split('|')[1]!==options.platform)why.insertAdjacentHTML('beforeend',bmFixHtml({blocked:'platform'},options));
       H.genFailed=kept;paintBatch();}
-    finally{H.generating=false;button.disabled=false;button.textContent='Generate slips';}
+    finally{H.generating=false;bmBusyMark(false);button.disabled=false;button.textContent='Generate slips';}
   }
   async function saveBatch() {
+    const batch=H.batch;                                     /* the batch on screen at the tap, whatever arrives meanwhile */
     try {
       for(let attempt=0;attempt<3;attempt++) {
         const state=await api('state');
-        try {await api('state',{rev:state.rev,studio:H.batch});H.batchSaved=true;break;}
+        try {await api('state',{rev:state.rev,studio:batch});H.batchSaved=H.batch===batch;break;}
         catch(e){if(e.status!==409||attempt===2)throw e;}
       }
     } catch(e){H.batchSaved=false;}
@@ -2777,7 +2792,7 @@ export function mount(C) {
     const rows=st.filter(x=>x.key==='source'||Object.keys(x.dropped||{}).length).map(x=>{
       const why=Object.entries(x.dropped||{}).filter(([,n])=>n>0).map(([k,n])=>`${esc(n)} ${esc(stageWord(x.key,k))}`).join(' · ');
       return `<li><span>${esc(x.label)}</span><b class="sc-num">${esc(x.kept)}</b>${why?`<small>Left out: ${why}</small>`:''}</li>`;}).join('');
-    const e=b.pool?.eligible, line=short&&!o.mode?shortLine(b,o):'', fix=short&&o.mode&&BM()?bmFixHtml(b,o):short&&U9A()?deadEnd1209(b,o):'';
+    const e=b.pool?.eligible, line=!short?'':o.mode?esc(b.note||''):shortLine(b,o), fix=short&&o.mode&&BM()?bmFixHtml(b,o):short&&U9A()?deadEnd1209(b,o):'';
     const head=e?`${esc(e.legs)} eligible ${e.legs===1?'leg':'legs'} · ${esc(e.props)} ${e.props===1?'prop':'props'} · ${esc(e.matches)} ${e.matches===1?'match':'matches'}`:'Eligible legs';
     return `<details class="h-elig"${short?' open':''}><summary>${head}</summary>${line?`<p class="h-elig-short">${line}</p>`:''}${fix}<ol class="h-elig-stages">${rows}</ol><p class="h-elig-note">Counts are for ${esc(C.PLATFORMS[o.platform]?.label||'')} across the ticked sports. Widening a filter adds legs; no leg is added just to fill a slip.</p></details>`;
   }
@@ -2801,9 +2816,11 @@ export function mount(C) {
     if(!acts.length)return '';
     return `<div class="h-gen-fix"><span class="h-gen-fix-h">Ways to fill this batch</span>${acts.map(([id,t,s])=>`<button class="h-gen-act" data-hub="gen-fix" data-id="${esc(id)}"><b>${esc(t)}</b><small>${esc(s)}</small></button>`).join('')}</div>`;
   }
-  function genFix(id){
-    if(H.generating)return;
-    const [k,v]=String(id||'').split(':');
+  async function genFix(id,el){
+    if(bmBusy())return;
+    const [k,v]=String(id||'').split(':'), o=H.batch?.options;
+    /* a button on the batch changes that batch: its own settings first (after a reload the controls show the defaults) */
+    if(o&&o.source!=='ev'&&el?.closest?.('#hub-generated')&&!await applyBatch(o))return;
     if(BM()&&bmFix(k,v))return;
     const set=(sel,val)=>{const el=$(sel);if(!el)return false;const w=String(val);if(![...el.options].some(x=>x.value===w&&!x.disabled))return false;
       if(el.value!==w){el.value=w;el.dispatchEvent(new Event('change',{bubbles:true}));}return true;};
@@ -2934,10 +2951,10 @@ export function mount(C) {
       for(const r of b.recs.values()){if(!C.PLATFORMS[r.offer?.platform])continue;const k=`${sp}:${r.market.stat}`;if(!seen.has(k))seen.set(k,{k,sp,label:r.market.stat_label||r.market.stat});}}
     return [...seen.values()].sort((a,b)=>a.sp.localeCompare(b.sp)||String(a.label).localeCompare(String(b.label)));
   }
-  function chosenStats(sports){
-    if(!H.genMarketsOff.size)return null;
+  function chosenStats(sports,off=H.genMarketsOff){
+    if(!off.size)return null;
     const all=marketList(sports);if(!all.length)return null;
-    return all.filter(m=>!H.genMarketsOff.has(m.k)).map(m=>m.k);
+    return all.filter(m=>!off.has(m.k)).map(m=>m.k);
   }
   function paintGenMarkets(){
     const box=$('hub-generation-markets-list');if(!box)return;
@@ -2968,7 +2985,7 @@ export function mount(C) {
     const fold=st.state==='historical';
     if(fold&&!box.dataset.oldToggle){box.dataset.oldToggle='1';box.addEventListener('toggle',e=>{if(e.target.classList?.contains('h-batch-old'))H.batchOldOpen=e.target.open;},true);}
     const statusHtml=`<div class="h-batch-status" data-state="${st.state}" role="status"><p>${H.genFailed?'<b>The latest Generate did not finish.</b> These are your earlier slips. ':''}${esc(batchWhy(st,b))}${old?` Chances, payouts and expected returns below are the values at generation (${genAt}), not current values.`:''}${b.unreadable?` ${b.unreadable} earlier ${b.unreadable===1?'slip':'slips'} could not be read.`:''}</p>${old?fresh:''}</div>`;
-    box.innerHTML=(fold?statusHtml+`<details class="h-batch-old"${H.batchOldOpen?' open':''}><summary><b>Earlier batch</b> · ${slips.length} ${slips.length===1?'slip':'slips'} · generated ${genAt} · every game has started</summary>`:'')+`<header class="h-batch-head"><div><span class="h-eyebrow">GENERATED LINEUPS</span><h2>${slips.length} separate slips</h2><p><span class="h-batch-state" data-state="${st.state}">${BATCH_STATE[st.state]}</span> · generated ${genAt} · ${H.batchSaved?'Saved to your account':'Not yet saved across devices'}${b.options?.mode?' · '+esc(bmTitle(b.options)):''}${b.options?.noRepeatPlayers?' · No repeat players':b.options?.noRepeatProps?' · No repeat props':''}${{no_goblins:' · No goblins',one_goblin:' · At most 1 goblin',standard:' · No goblins or demons'}[b.options?.lines]||''}${b.options?.awpHs==='out'&&(b.options?.sports||[]).includes('cs2')?' · No AWPer headshots':''}${statsText(b)}</p></div>${!H.batchSaved?'<button data-hub="save-batch">Retry save</button>':''}</header>`
+    box.innerHTML=(fold?statusHtml+`<details class="h-batch-old"${H.batchOldOpen?' open':''}><summary><b>Earlier batch</b> · ${slips.length} ${slips.length===1?'slip':'slips'} · generated ${genAt} · every game has started</summary>`:'')+`<header class="h-batch-head"><div><span class="h-eyebrow">GENERATED LINEUPS</span><h2>${slips.length} separate ${slips.length===1?'slip':'slips'}</h2><p><span class="h-batch-state" data-state="${st.state}">${BATCH_STATE[st.state]}</span> · generated ${genAt} · ${H.batchSaved?'Saved to your account':'Not yet saved across devices'}${b.options?.mode?' · '+esc(bmTitle(b.options)):''}${b.options?.noRepeatPlayers?' · No repeat players':b.options?.noRepeatProps?' · No repeat props':''}${{no_goblins:' · No goblins',one_goblin:' · At most 1 goblin',standard:' · No goblins or demons'}[b.options?.lines]||''}${b.options?.awpHs==='out'&&(b.options?.sports||[]).includes('cs2')?' · No AWPer headshots':''}${statsText(b)}</p></div>${!H.batchSaved?'<button data-hub="save-batch">Retry save</button>':''}</header>`
       +(fold?'':statusHtml)
       +(slips.some(s=>s.decision?.kind==='research')?'<p class="h-history-note">Research drafts \u00b7 0U. Check the final payout in your app. No stake is recommended.</p>':'')
       +exposureHtml(b)+eligibilityHtml(b,b.options||{},slips.length<(b.options?.count||0))
@@ -2984,7 +3001,7 @@ export function mount(C) {
       const dis=closed?` disabled aria-describedby="hub-batch-reason-${i}"`:'';
       const repl=T.legs.some(l=>l.book===s.platform), lab=esc(C.PLATFORMS[s.platform].label);
       const useLabel=recheck?(repl?`Recheck and replace the ${lab} entry`:'Recheck and open in My slip'):(repl?`Replace the ${lab} entry in My slip`:'Open in My slip');
-      return `<article class="h-generated-card" data-state="${esc(ss.state)}"><header><span>SLIP ${String(i+1).padStart(2,'0')}</span><strong>${lab} · ${esc(typeLabel(s))}</strong><small>${s.legs.length} picks · ${esc([...new Set(s.legs.map(l=>SPORTS[l.sport]))].join(' + '))}${ss.state!==st.state||st.state==='partly_started'?` · <span class="h-slip-state" data-state="${esc(ss.state)}">${BATCH_STATE[ss.state]}</span>`:''}</small></header>${s.why?`<p class="h-batch-why">${esc(s.why)}</p>`:''}${bmPairsHtml(s)}${metrics?`<div class="h-batch-range">${metrics}</div>`:''}<ol>${s.legs.map(l=>`<li${['nba','nfl'].includes(l.sport)?' class="h-leg-face"':''}>${legFace(l)}<div><strong>${esc(l.player)}</strong><small>${esc(SPORTS[l.sport])} · ${esc(l.event_label)}${l.start_utc?` · ${esc(when(l.start_utc))}`:''}</small><span>${esc(l.side)} <b>${esc(l.line)}</b> ${esc(l.stat_label)} · ${esc(l.period_label)}${lineTag(l)}</span>${legRead1209(l,legWh(l))}${legState(l,i)}${l.gen?.record?`<small class="h-batch-record">${esc(l.gen.record)}</small>`:''}<small>${use.get(l.sport+'|'+l.player_key)} of ${slips.length} slips use this player</small></div>${legWh(l)?'':`<b>${pct(l.shown_p)}</b>${old?'<small class="h-gen-at">at generation</small>':''}`}</li>`).join('')}</ol><footer><button data-hub="use-generated" data-id="${i}"${dis}>${useLabel}</button>${R.me.features?.book_links?`<button data-hub="open-generated" data-id="${i}"${dis}>${recheck?'Recheck and open':'Open'} in ${lab}</button>`:""}${why}${closed?fresh:''}<small id="hub-batch-message-${i}" role="status">${esc(H.batchMsg[i]||'')}</small></footer></article>`;
+      return `<article class="h-generated-card" data-state="${esc(ss.state)}"><header><span>SLIP ${String(i+1).padStart(2,'0')}</span><strong>${lab} · ${esc(typeLabel(s))}</strong><small>${s.legs.length} picks · ${esc([...new Set(s.legs.map(l=>SPORTS[l.sport]))].join(' + '))}${ss.state!==st.state||st.state==='partly_started'?` · <span class="h-slip-state" data-state="${esc(ss.state)}">${BATCH_STATE[ss.state]}</span>`:''}</small></header>${s.why?`<p class="h-batch-why">${esc(s.why)}</p>`:''}${bmPairsHtml(s)}${metrics?`<div class="h-batch-range">${metrics}</div>`:''}<ol>${s.legs.map(l=>`<li${['nba','nfl'].includes(l.sport)?' class="h-leg-face"':''}>${legFace(l)}<div><strong>${esc(l.player)}</strong><small>${esc(SPORTS[l.sport])} · ${esc(l.event_label)}${l.start_utc?` · ${esc(when(l.start_utc))}`:''}</small><span>${esc(l.side)} <b>${esc(l.line)}</b> ${esc(l.stat_label)} · ${esc(l.period_label)}${lineTag(l)}</span>${legRead1209(l,legWh(l))}${legState(l,i)}${l.gen?.record?`<small class="h-batch-record">${esc(l.gen.record)}</small>`:''}<small>${use.get(l.sport+'|'+l.player_key)} of ${slips.length} ${slips.length===1?'slip uses':'slips use'} this player</small></div>${legWh(l)?'':`<b>${pct(l.shown_p)}</b>${old?'<small class="h-gen-at">at generation</small>':''}`}</li>`).join('')}</ol><footer><button data-hub="use-generated" data-id="${i}"${dis}>${useLabel}</button>${R.me.features?.book_links?`<button data-hub="open-generated" data-id="${i}"${dis}>${recheck?'Recheck and open':'Open'} in ${lab}</button>`:""}${why}${closed?fresh:''}<small id="hub-batch-message-${i}" role="status">${esc(H.batchMsg[i]||'')}</small></footer></article>`;
     }).join('')}</div>`+(fold?'</details>':'');
     refocus();
     if(st.recheck_in)H.batchTimer=setTimeout(()=>{if(box.isConnected)paintBatch();},Math.min(st.recheck_in,2147483647));
@@ -3015,20 +3032,29 @@ export function mount(C) {
     catch(e){if(e.check)slipAnswer(i,e);else H.batchMsg[i]=e.message||'The line check failed. No book was opened. Try again.';paintBatch();}
   }
   /* Generate a fresh batch: the saved batch's own settings, then Generate, on this explicit click only (owner default 2026-11-30) */
-  function freshBatch(){
+  async function freshBatch(){
+    if(bmBusy())return;
     const o=H.batch?.options;
     if(o?.source==='ev'){$('hub-generate')?.focus({preventScroll:true});return;}   /* an EV batch is built on the EV page, never re-run here */
-    if(o?.mode&&!(BM()&&bmHas(o.mode))){const t=$('hub-generation-status');if(t)t.textContent=`${bmTitle(o)} is not available right now, so nothing was built. Choose another build.`;return;}   /* never another build in its place */
+    if(!await applyBatch(o))return;
+    $('hub-generate')?.focus({preventScroll:true});
+    return generate();
+  }
+  /* the saved batch's own settings, build and markets on the controls. false: its build is not available, nothing was changed */
+  async function applyBatch(o){
+    if(o?.mode&&!(BM()&&bmHas(o.mode))){const t=$('hub-generation-status');if(t)t.textContent=`${bmTitle(o)} is not available right now, so nothing was built. Choose another build.`;return false;}   /* never another build in its place */
     if(o){
+      const mix=$('hub-generation-mix').value, back=H.bmMix||(mix==='mixed'?'any':mix);
       const pick=(id,v)=>{const el=$(id);if(!el||v==null)return;const want=String(v);if(![...el.options].some(x=>x.value===want&&!x.disabled)||el.value===want)return;el.value=want;el.dispatchEvent(new Event('change',{bubbles:true}));};
       if(Array.isArray(o.sports)&&o.sports.length)document.querySelectorAll('#hub-generation-sports input').forEach(x=>{const on=o.sports.includes(x.value);if(x.checked!==on){x.checked=on;x.dispatchEvent(new Event('change',{bubbles:true}));}});
       pick('hub-generation-book',o.platform);pick('hub-generation-type',o.entryType);pick('hub-generation-slips',o.count);pick('hub-generation-count',o.size);
       pick('hub-generation-mix',o.mix);pick('hub-generation-games',o.games);pick('hub-generation-repeats',o.noRepeatPlayers?'players':o.noRepeatProps?'none':'allow');
       pick('hub-generation-lines',o.lines);pick('hub-generation-side',o.side||'any');pick('hub-generation-awphs',o.awpHs);
-      if(BM()){H.bmMix=null;H.bm=o.mode?{id:o.mode,window:o.window,game:o.game,around:o.around,label:o.modeLabel}:{id:'top'};const pn=$('hub-build-panel');pn.hidden=o.mode!=='soon';pn.dataset.for=o.mode||'';pn.innerHTML='';if(o.mode==='soon')soonPanel();paintModes('');}
+      if(BM()){H.bmMix=o.mode==='mixed'?back:null;H.bm=o.mode?{id:o.mode,window:o.window,game:o.game,around:o.around,label:o.modeLabel}:{id:'top'};const pn=$('hub-build-panel');pn.hidden=o.mode!=='soon';pn.dataset.for=o.mode||'';pn.innerHTML='';if(o.mode==='soon')soonPanel();paintModes('');}
     }
-    $('hub-generate')?.focus({preventScroll:true});
-    return restoreMarkets(o).then(generate);
+    H.bmPrep=true;
+    try{await restoreMarkets(o);}finally{H.bmPrep=false;}
+    return true;
   }
   /* the saved batch's market filter comes back with it: every market of its sports on the loaded boards that it did not choose is left out */
   async function restoreMarkets(o){
@@ -3055,6 +3081,9 @@ export function mount(C) {
     return {corr:'Same-game picks that tend to go together.'+on,top:'Grader’s top-ranked picks for your settings.',game:'Every pick from one game you choose.'+on,around:'Choose one pick. Every slip includes it.',
       soon:'Only games starting in the next few hours.',watch:'Only players you have starred.',mixed:'Two or more sports on every slip. PrizePicks.'}[id];};
   H.bm={id:'top'};
+  /* one build at a time: a tap during a run says so instead of doing nothing */
+  function bmBusy(){if(!H.generating&&!H.bmPrep)return false;C.say('Still building your last batch. Try again when it is done.');return true;}
+  function bmBusyMark(on){document.querySelectorAll('#hub-build-modes .bm-b').forEach(b=>{if(on)b.setAttribute('aria-disabled','true');else b.removeAttribute('aria-disabled');});}
   function modesHtml(){
     if(!BM())return '';
     const ids=['corr','top','game','around','soon','watch','mixed'].filter(bmHas);
@@ -3085,12 +3114,11 @@ export function mount(C) {
     return `Platform is now ${bmApp(to)}: Grader builds same-game picks there for your sports.`;
   }
   function bmPick(next){                                     /* the one place the build changes; a mix this page set for Mixed sports goes back */
-    if(H.bmMix&&next.id!=='mixed'&&$('hub-generation-mix').value==='mixed')bmSet('hub-generation-mix',H.bmMix);
-    if(next.id!=='mixed')H.bmMix=null;
+    if(next.id!=='mixed'){const back=H.bmMix;H.bmMix=null;if(back)bmSet('hub-generation-mix',back);}
     H.bm=next;
   }
   async function buildMode(id){
-    if(H.generating||!bmHas(id))return;
+    if(!bmHas(id)||bmBusy())return;
     const panel=$('hub-build-panel');
     if(id==='game'||id==='around'){                          /* these two need a choice first: the panel opens, the tap on a choice builds */
       const open=!panel.hidden&&panel.dataset.for===id;
@@ -3104,33 +3132,37 @@ export function mount(C) {
     if(id==='corr')note=bmPairApp();
     if(id==='mixed'){
       const p=$('hub-generation-book');if(p.value!=='prizepicks'){bmSet('hub-generation-book','prizepicks');note='Platform is now PrizePicks: Underdog does not publish mixed-sport entries.';}
-      if($('hub-generation-mix').value!=='mixed'){H.bmMix=$('hub-generation-mix').value;bmSet('hub-generation-mix','mixed');}
+      if($('hub-generation-mix').value!=='mixed'){const was=$('hub-generation-mix').value;bmSet('hub-generation-mix','mixed');H.bmMix=was;}
     }
     if(id==='soon'){panel.hidden=false;panel.dataset.for='soon';soonPanel();}else{panel.hidden=true;panel.innerHTML='';}
     paintModes(note);
-    if(id==='watch'&&!H.watch.length){paintModes('You have not starred any players yet. Open the board, tap the star on a player, then build from your watchlist.');return;}
+    if(id==='watch'&&!preferencesReady){paintModes('Reading your watchlist…');await ensurePreferences();if(H.bm.id!=='watch'||H.generating)return;
+      if(!preferencesReady){paintModes('Your watchlist could not be read just now. Try again.');return;}paintModes('');}
+    if(id==='watch'&&!H.watch.length){H.bmStars=true;paintModes('You have not starred any players yet. Open the board, tap the star on a player, then build from your watchlist.');return;}
     return id==='corr'?corrBuild():generate();
   }
   function soonPanel(){
     $('hub-build-panel').innerHTML=`<div class="bm-seg" role="group" aria-label="Games starting within">${(BM()?.windows||[]).map(w=>`<button type="button" data-hub="build-window" data-id="${w}" aria-pressed="${H.bm.window===w}">${w} ${w===1?'hour':'hours'}</button>`).join('')}</div>`;
   }
   const bmShow=()=>{if(!DESKTOP.matches)$('hub-build-panel').scrollIntoView({block:'center'});};   /* on a phone the choices open under the last button */
-  async function gamesPanel(){
-    const panel=$('hub-build-panel'),on=H.bmGamesApp=bmPairTo();
-    panel.innerHTML='<p class="bm-wait">Finding games…</p>';
-    paintModes('');
+  async function gamesPanel(again){                          /* again: a setting changed while the list is open; focus and scroll stay put */
+    const panel=$('hub-build-panel'),on=H.bmGamesApp=bmPairTo(),seq=H.bmGamesSeq=(H.bmGamesSeq||0)+1;
+    if(!again){panel.innerHTML='<p class="bm-wait">Finding games…</p>';paintModes('');}
     const q=new URLSearchParams({platform:on,lines:$('hub-generation-lines').value,side:$('hub-generation-side').value,awp_hs:cleanAwpHs($('hub-generation-awphs')?.value)});
-    let d;try{d=await api('build-games?'+q);}catch(e){if(panel.dataset.for==='game')panel.innerHTML='<p class="bm-wait">The games could not be read just now. Tap One game to try again.</p>';return;}
-    if(panel.dataset.for!=='game'||panel.hidden)return;
+    const st=chosenStats(BM()?.pair_sports?.[on]||[]);if(st?.length)q.set('stats',st.slice(0,200).join(','));     /* "up to N picks" under the member's own market filter */
+    let d;try{d=await api('build-games?'+q);}catch(e){if(panel.dataset.for==='game'&&seq===H.bmGamesSeq)panel.innerHTML=`<p class="bm-wait">${e.status===429?'You have opened this list a lot in the last minute. Wait a minute, then tap One game again.':'The games could not be read just now. Tap One game to try again.'}</p>`;return;}
+    if(panel.dataset.for!=='game'||panel.hidden||seq!==H.bmGamesSeq)return;
     H.bmGames=d.games||[];
     const size=Number($('hub-generation-count').value);
     panel.innerHTML=H.bmGames.length?`<p class="bm-h">Choose a game on ${esc(bmApp(on))}</p><div class="bm-list">${H.bmGames.map(g=>`<button type="button" data-hub="build-game" data-id="${esc(g.id)}" aria-pressed="${H.bm.game===g.id}"><b>${esc(g.label)}</b><small>${esc(SPORTS[g.sport]||g.sport)} · ${esc(when(g.start))} · up to ${esc(g.max)} picks a slip${g.max<size?` (you have ${size} set)`:''}</small></button>`).join('')}</div>`
       :`<p class="bm-wait">No game on ${esc(bmApp(on))} has enough eligible picks that Grader lists as moving together right now. Try again closer to game time, or use Top picks.</p>`;
-    panel.querySelector('button')?.focus({preventScroll:true});bmShow();
+    const at=document.activeElement;if(again)return;
+    if(!at||at===document.body||$('hub-build-modes').contains(at))panel.querySelector('button')?.focus({preventScroll:true});   /* a member already on another control keeps it */
+    bmShow();
   }
   function buildGame(id){
-    const g=(H.bmGames||[]).find(x=>x.id===id);if(!g||H.generating)return;
-    bmPick({id:'game',game:id,label:g.label});
+    const g=(H.bmGames||[]).find(x=>x.id===id);if(!g||bmBusy())return;
+    bmPick({id:'game',game:id,label:g.label,max:g.max});bmFocus('game');
     const note=bmPairApp(H.bmGamesApp);
     bmTick([g.sport]);
     $('hub-build-panel').hidden=true;
@@ -3138,6 +3170,8 @@ export function mount(C) {
     return generate();
   }
   const bmPool=()=>allowed().flatMap(s=>R.boards[s]?.recs?[...R.boards[s].recs.values()]:[]).filter(r=>C.PLATFORMS[r.offer?.platform]&&r.scout?.side&&r.offer[r.scout.side]?.offered&&!C.started(r)&&!unavailableReason(r)&&!offFact(r));
+  /* the choice panel closes under the focus: the build's own button takes it */
+  function bmFocus(id){if($('hub-build-panel').contains(document.activeElement))document.querySelector(`#hub-build-modes .bm-b[data-id="${id}"]`)?.focus({preventScroll:true});}
   const bmLeg=r=>`${r.player.name} ${sideWord(r.scout.side)} ${r.offer.line} ${r.market.stat_label||r.market.stat}`;
   function aroundPanel(){
     const panel=$('hub-build-panel');
@@ -3153,16 +3187,15 @@ export function mount(C) {
     const box=$('hub-build-hits');if(!box)return;
     const q=String(text||'').trim().toLowerCase();
     if(q.length<2){box.innerHTML='<p class="bm-wait">Type two letters of a name, or use “Build around this” on any card or slip pick.</p>';return;}
-    const lettered=r=>!r.scout.letter_held&&r.scout.grade&&!/^lean$/i.test(String(r.scout.grade).trim());
-    const hits=bmPool().filter(r=>String(r.player.name).toLowerCase().includes(q)).sort((a,b)=>(lettered(b)-lettered(a))||((b.scout.p_side||0)-(a.scout.p_side||0))||key(a).localeCompare(key(b)));
-    box.innerHTML=hits.length?hits.slice(0,12).map(r=>`<button type="button" data-hub="build-around" data-id="${esc(key(r))}"><b>${esc(r.player.name)}</b><small>${esc(sideWord(r.scout.side))} ${esc(r.offer.line)} ${esc(r.market.stat_label||r.market.stat)} · ${esc(r.market.period_label||'')} · ${esc(r.offer.platform_label)} · ${esc(lettered(r)?r.scout.grade:'Lean')}</small></button>`).join('')+(hits.length>12?`<p class="bm-wait">${hits.length-12} more. Type more of the name.</p>`:'')
-      :'<p class="bm-wait">No open PrizePicks or Underdog pick for that name in the sports you ticked.</p>';
+    const found=bmPool().filter(r=>String(r.player.name).toLowerCase().includes(q)),hits=found.filter(C.buildable).sort((a,b)=>((b.scout.p_side||0)-(a.scout.p_side||0))||key(a).localeCompare(key(b)));
+    box.innerHTML=hits.length?hits.slice(0,12).map(r=>`<button type="button" data-hub="build-around" data-id="${esc(key(r))}"><b>${esc(r.player.name)}</b><small>${esc(sideWord(r.scout.side))} ${esc(r.offer.line)} ${esc(r.market.stat_label||r.market.stat)} · ${esc(r.market.period_label||'')} · ${esc(r.offer.platform_label)} · ${esc(r.scout.grade)}</small></button>`).join('')+(hits.length>12?`<p class="bm-wait">${hits.length-12} more. Type more of the name.</p>`:'')
+      :found.length?'<p class="bm-wait">Every open pick for that name is a Lean or below the letter grades Auto-build uses. Try another player.</p>':'<p class="bm-wait">No open PrizePicks or Underdog pick for that name in the sports you ticked.</p>';
   }
   async function buildAround(id){
-    if(H.generating||!bmHas('around'))return;
+    if(!bmHas('around')||bmBusy())return;
     const r=rec(id);if(!r||!r.scout?.side||!C.PLATFORMS[r.offer.platform]){C.say('That pick is no longer on the board.');return;}
     H.studioTab='build';if(cardOpen())closeCard(false);section('studio');paintStudio();
-    bmPick({id:'around',around:id,label:bmLeg(r)});
+    bmPick({id:'around',around:id,label:bmLeg(r)});bmFocus('around');
     bmSet('hub-generation-book',r.offer.platform);
     if(r.offer.platform==='underdog'&&$('hub-generation-mix').value==='mixed')bmSet('hub-generation-mix','any');
     if(!bmTick([r.sport])){bmPick({id:'top'});paintModes('Auto-build does not use that sport.');return;}
@@ -3174,8 +3207,8 @@ export function mount(C) {
   /* the build and its choice, as the batch saves them and C.generateBatch sends them */
   function bmOptions(){const m=H.bm;return !BM()||m.id==='top'?{}:{mode:m.id,...(m.window?{window:m.window}:{}),...(m.game?{game:m.game}:{}),...(m.around?{around:m.around}:{}),...(m.label?{modeLabel:String(m.label).slice(0,120)}:{})};}
   const bmTitle=o=>!o?.mode?'':`${BM_NAME[o.mode]||'Build'}${o.mode==='soon'?` (${o.window} ${o.window===1?'hour':'hours'})`:o.modeLabel?`: ${o.modeLabel}`:''}`;
-  async function bmReady(){                                  /* the server reads the saved watchlist: a star tapped a moment ago is saved first */
-    if(H.bm.id!=='watch')return;
+  async function bmReady(mode){                              /* the server reads the saved watchlist: a star tapped a moment ago is saved first */
+    if(mode!=='watch')return;
     for(let i=0;i<60&&H.saveBusy;i++)await new Promise(r=>setTimeout(r,100));
     if(H.saveError)await savePreferences();
     if(H.saveBusy||H.saveError)throw new Error('Your watchlist could not be saved, so nothing was built. Try again.');
@@ -3183,15 +3216,28 @@ export function mount(C) {
   /* a short batch from a build: the member's own settings that can fill it, one tap each. Nothing changes without that tap. */
   function bmFixHtml(b,o){
     const acts=[],size=Number(o.size)||0,min=o.entryType==='flex'?3:2,pairs=o.mode==='corr'||o.mode==='game',have=BM()?.pair_sports?.[o.platform]||[];
+    const html=()=>`<div class="h-gen-fix"><span class="h-gen-fix-h">Ways to fill this batch</span>${acts.slice(0,4).map(([id,t,s])=>`<button class="h-gen-act" data-hub="gen-fix" data-id="${esc(id)}"><b>${esc(t)}</b><small>${esc(s)}</small></button>`).join('')}</div>`;
+    if(b.blocked){                                           /* the named pick itself cannot be used: only its own setting, another pick or another build helps */
+      const app=String(o.around||'').split('|')[1],one={line_rule:['lines:all','Allow any lines','Goblins and demons included'],awp_hs:['awphs:allow','Allow AWPer headshots','Your pick is one'],
+        market:['markets:all','Use every market','Your pick’s market is unticked'],platform:[`platform:${app}`,`Build on ${bmApp(app)}`,'Your pick is on that app'],side:o.side&&o.side!=='any'?['side:any','Either side','Overs and Unders']:null}[b.blocked];
+      if(one)acts.push(one);
+      acts.push(['mode:around','Choose another pick','Find a player to build around'],['mode:top','Use Top picks','Grader’s top-ranked picks for your settings']);
+      return html();
+    }
+    /* how many picks one slip of this build can hold now: the game's own limit, or the server's counts of eligible legs and matches */
+    const e=b.pool?.eligible,g=o.mode==='game'?(H.bm.game===o.game&&num(H.bm.max)?H.bm.max:(H.bmGames||[]).find(x=>x.id===o.game&&H.bmGamesApp===o.platform)?.max):null;
+    const room=o.mode==='game'?(num(g)?g:Infinity):pairs||!e?Infinity:Math.min(e.legs,o.games==='stacks'?Infinity:e.matches,o.noRepeatPlayers&&num(e.players)?e.players:Infinity);
+    const fit=Math.min(size-1,room);
     if(pairs&&!(o.sports||[]).some(s=>have.includes(s))&&have.length)acts.push(['sports:'+have.join(','),`Add ${have.map(s=>SPORTS[s]).join(' + ')}`,'Grader lists picks that move together there']);
     if(b.otherApp)acts.push([`platform:${b.otherApp}`,`Build on ${bmApp(b.otherApp)}`,'It has linked picks for your sports now']);
-    if(size>min)acts.push([`size:${size-1}`,`Build ${size-1}-pick slips`,'Fewer picks fit more combinations']);
-    if(o.noRepeatProps)acts.push(['repeats:allow','Allow repeats across slips','Picks may appear in more than one slip']);
+    if(fit>=min)acts.push([`size:${fit}`,`Build ${fit}-pick slips`,'Fewer picks fit more combinations']);
+    if(size===2&&/choose 3 or more picks/.test(b.note||''))acts.push(['size:3','Build 3-pick slips','Linked teammates need a pick from another team']);
+    if(o.noRepeatProps&&b.slips?.length)acts.push(['repeats:allow','Allow repeats across slips','Picks may appear in more than one slip']);
     const longer=o.mode==='soon'&&(BM()?.windows||[]).find(w=>w>o.window);
     if(longer)acts.unshift([`window:${longer}`,`Look ${longer} hours ahead`,'More games to build from']);
     if(o.side&&o.side!=='any')acts.push(['side:any','Either side','Overs and Unders']);
     acts.push(['mode:top','Use Top picks','Grader’s top-ranked picks for your settings']);
-    return `<div class="h-gen-fix"><span class="h-gen-fix-h">Ways to fill this batch</span>${acts.slice(0,4).map(([id,t,s])=>`<button class="h-gen-act" data-hub="gen-fix" data-id="${esc(id)}"><b>${esc(t)}</b><small>${esc(s)}</small></button>`).join('')}</div>`;
+    return html();
   }
   /* the Correlated tap only: the app on the Platform control had no linked picks for these sports and the other one does, so the tap moves
      there once and says so. Generate slips never moves: its answer names the other app and offers it. */
@@ -3207,9 +3253,12 @@ export function mount(C) {
     if(k==='window'){buildWindow(v);return true;}
     if(k==='sports'&&bmTick(v.split(','))){generate();return true;}
     if(k==='side'&&bmSet('hub-generation-side',v)){generate();return true;}
+    if(k==='lines'&&bmSet('hub-generation-lines',v)){generate();return true;}
+    if(k==='awphs'&&bmSet('hub-generation-awphs',v)){generate();return true;}
+    if(k==='markets'){H.genMarketsOff=new Set();paintGenMarkets();generationSummary();generate();return true;}
     return false;
   }
-  function buildWindow(v){const w=Number(v);if(H.generating||!BM()?.windows?.includes(w))return;H.bmWindow=w;bmPick({id:'soon',window:w});const p=$('hub-build-panel');p.hidden=false;p.dataset.for='soon';soonPanel();paintModes('');
+  function buildWindow(v){const w=Number(v);if(bmBusy()||!BM()?.windows?.includes(w))return;H.bmWindow=w;bmPick({id:'soon',window:w});const p=$('hub-build-panel');p.hidden=false;p.dataset.for='soon';soonPanel();paintModes('');
     $('hub-build-panel').querySelector(`[data-id="${w}"]`)?.focus({preventScroll:true});return generate();}
   /* the listed pairs of one slip in words, and who sets its payout */
   const bmPairsHtml=s=>!s.pairs?.length?'':`<div class="bm-pairs"><b>Why these go together</b>${s.pairs.map(t=>`<p>${esc(t)}</p>`).join('')}${s.pair_n>s.pairs.length?`<small>${s.pair_n-s.pairs.length} more ${s.pair_n-s.pairs.length===1?'pair':'pairs'} on this slip move together too.</small>`:''}${s.payout_note?`<small>${esc(s.payout_note)}</small>`:''}</div>`;
@@ -4077,7 +4126,7 @@ export function mount(C) {
     // By game keeps the board's filters: the games listed are the ones those filters show
     'game-board'(id){H.game=id;H.view='list';H.page=0;section('board');$('hub-center').scrollTop=0;},
     'price-draft':id=>priceDraft(id), 'copy-price-draft':()=>priceDraft(priceDraftRequest,true), 'price-draft-copy':id=>priceDraft(id,true),
-    'gen-fix'(id){if(U9A()||BM())genFix(id);},
+    'gen-fix'(id,el){if(U9A()||BM())return genFix(id,el);},
     'build-mode':buildMode, 'build-window':buildWindow, 'build-game':buildGame, 'build-around':buildAround,
     quick9(id){if(!U9B())return;if(id==='grade')H.minGrade=H.minGrade==='A-'?'all':'A-';else if(['soonOnly','movedOnly','watched'].includes(id))H[id]=!H[id];else return;H.page=0;paintBoard();document.querySelector(`#hub-quick9 [data-id="${CSS.escape(id)}"]`)?.focus({preventScroll:true});},
     generate, 'use-generated':useGenerated, 'open-generated':openGeneratedSlip, 'fresh-batch':freshBatch, 'open-line':()=>C.openLine(rec(H.detail),H.histSide), 'save-batch':saveBatch,
@@ -4301,7 +4350,8 @@ export function mount(C) {
   }
   function generationSummary(){
     const n=$('hub-generation-slips').value,size=$('hub-generation-count').value;
-    const sports=[...$('hub-generation-sports').querySelectorAll('input:checked')].map(x=>SPORTS[x.value]);
+    const own=BM()&&{game:H.bm.game,around:H.bm.around}[H.bm.id],one=own?String(own).split('|')[0]:'';      /* these two build from one sport, ticked or not */
+    const sports=H.bm.id==='game'&&SPORTS[one]?[SPORTS[one]]:[...$('hub-generation-sports').querySelectorAll('input')].filter(x=>x.checked||x.value===one).map(x=>SPORTS[x.value]);
     const book=$('hub-generation-book').selectedOptions[0].textContent;
     const side=$('hub-generation-side').value,sideText=side==='any'?'':side==='over'?'Overs only':'Unders only';
     const ticked=[...$('hub-generation-sports').querySelectorAll('input:checked')].map(x=>x.value), off=marketList(ticked).filter(m=>H.genMarketsOff.has(m.k)).length;
@@ -4309,7 +4359,7 @@ export function mount(C) {
     $('hub-generation-filter-count').textContent=active?`${active} active`:'';
     try{paintGenCounts();}catch(e){/* the sport boxes keep their names */}
     const known=ticked.filter(s=>typeof H.genOpen?.[s]==='number'),open=known.reduce((a,s)=>a+H.genOpen[s],0);
-    const avail=known.length&&known.length===ticked.length?` · ${open.toLocaleString()} open ${open===1?'line':'lines'} for this request`:'';
+    const avail=!own&&known.length&&known.length===ticked.length?` · ${open.toLocaleString()} open ${open===1?'line':'lines'} for this request`:'';
     $('hub-generation-summary').textContent=sports.length?`${n} ${n==1?'slip':'slips'} × ${size} ${size==1?'pick':'picks'} · ${book} · ${sports.join(' + ')}${avail}${sideText?' · '+sideText:''}${off?` · ${off} ${off===1?'market':'markets'} left out`:''}${BM()&&H.bm.id!=='top'?' · '+bmTitle(bmOptions()).replace(/ · /g,' '):''}`:'Select at least one sport to build your batch.';
   }
   $('hub-generation-markets-list')?.addEventListener('change',e=>{const x=e.target.closest('input[type=checkbox]');if(!x)return;
@@ -4319,7 +4369,13 @@ export function mount(C) {
     const sports=[...document.querySelectorAll('#hub-generation-sports input:checked')].map(el=>el.value);paintGenMarkets();
     await Promise.allSettled(sports.map(s=>C.loadBoard(s)));paintGenMarkets();});
   $('hub-generation-sports').addEventListener('change',()=>paintGenMarkets());
-  $('hub-studio-section').addEventListener('change',generationSummary);
+  $('hub-studio-section').addEventListener('change',e=>{
+    const set=e.target!==$('hub-studio-section')&&!e.target.closest?.('#hub-build-panel');
+    if(set&&!H.generating)$('hub-generation-status').textContent='';       /* the last result is not what Generate sends now */
+    generationSummary();
+    const p=$('hub-build-panel');
+    if(set&&p&&!p.hidden&&p.dataset.for==='game'){clearTimeout(H.bmGamesT);H.bmGamesT=setTimeout(()=>{if(!p.hidden&&p.dataset.for==='game'&&!H.generating)gamesPanel(true);},400);}
+  });
   generationSummary();
   $('hub-save-name').addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.isComposing){e.preventDefault();$('hub-save-confirm').click();}});
   $('hub-save-dialog').addEventListener('close',()=>{
@@ -4402,10 +4458,11 @@ export function mount(C) {
      Back keep it; before, the tab changed but the address and the read did not), the menu closes and a short note names the view */
   $('hub-views').addEventListener('change',()=>{const i=$('hub-views').value;if(i==='')return;const v=H.views[Number(i)];if(v){const was=H.sport;H.minGrade='all';for(const k of filterKeys) if(k in v.filters)H[k]=v.filters[k];H.page=0;H.view='list';togglePop(null);section('board');if(H.sport!==was){scrollTop();load(false);}$('hub-views-toggle').focus({preventScroll:true});C.say(`Showing your saved view: ${v.name}`);}});
   $('hub-record-sport').addEventListener('change',showRecord);
-  if(BM())for(const id of ['book','mix'])$('hub-generation-'+id).addEventListener('change',()=>{const m=H.bm.id,p=$('hub-generation-book').value;
+  if(BM())for(const id of ['book','mix'])$('hub-generation-'+id).addEventListener('change',()=>{const m=H.bm.id,p=$('hub-generation-book').value,app=String(H.bm.around||'').split('|')[1];if(id==='mix')H.bmMix=null;
     /* a setting changed by hand that this build cannot use is said at once; the build never changes by itself */
     const bad=(m==='corr'||m==='game')&&bmPairTo()!==p?`For your sports, ${BM_NAME[m]} slips are built on ${bmApp(bmPairTo())}. Tap ${BM_NAME[m]} to switch back, or choose another build.`
-      :m==='mixed'&&(p!=='prizepicks'||$('hub-generation-mix').value!=='mixed')?'Mixed sports needs PrizePicks. Tap Mixed sports to set it again, or choose another build.':'';
+      :m==='mixed'&&(p!=='prizepicks'||$('hub-generation-mix').value!=='mixed')?'Mixed sports needs PrizePicks. Tap Mixed sports to set it again, or choose another build.'
+      :m==='around'&&app&&app!==p?`That pick is on ${bmApp(app)}. Set Platform back to ${bmApp(app)}, or choose another pick.`:'';
     if($('hub-build-note'))$('hub-build-note').textContent=bad;});
   function generationControls() {
     const p=$('hub-generation-book').value,old=$('hub-generation-type').value;

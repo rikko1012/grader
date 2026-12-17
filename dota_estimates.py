@@ -496,6 +496,13 @@ def load(path, now=None, cache=None):
     return index, stats
 
 
+def letters_published():
+    """True when the forecasts in memory carry letters now (a model change ends the owner's switch, which names one exact version).
+    Memory only: False until the first member board read after a start."""
+    with _LOCK:
+        return bool(show_enabled() and (_S.get('stats') or {}).get('policy_letters'))
+
+
 def _refresh(gen):
     _pass_refresh()                         # every CHECK_S, also when the journal did not change (a stopped worker changes nothing)
     try:
