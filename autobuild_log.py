@@ -55,7 +55,8 @@ def _line_sig(rec):
             fields.extend([leg.get("selection_score"), {k: v for k, v in ev.items() if k not in ("as_of", "label")}])
         return _digest(fields)
     parts = sorted(signature(leg) for leg in rec.get("legs") or [])
-    return _digest([rec.get("platform"), rec.get("entry_type"), parts])
+    mode = (rec.get("mode"),) if rec.get("mode") else ()    # bm-1: the same legs reached through a build mode are their own line
+    return _digest([rec.get("platform"), rec.get("entry_type"), parts, *mode])
 
 
 def _remember(key):
@@ -134,7 +135,10 @@ def record(path, at, options, slips, slug_of=None, source="generate", settle_of=
             legs = s.get("legs") or []
             rec = {"v": VERSION, "at": at, "source": source, "platform": s.get("platform"), "entry_type": s.get("entry_type"), "n": len(legs),
                    "same_match": bool(s.get("same_match")), "all_hit": round(s["all_hit"], 4) if isinstance(s.get("all_hit"), float) else s.get("all_hit"),
-                   "options": options, "legs": [_leg(l) for l in legs]}
+                   "options": options, "legs": [_leg(l) for l in legs],
+                   # bm-1 (slip_modes): how the member asked for it, and the listed pairs that joined its same-game legs
+                   **({"mode": s["mode"]} if s.get("mode") else {}),
+                   **({"pairs": [{k: p.get(k) for k in ("a", "b", "rel", "stats", "lift", "rho", "table")} for p in s["pairs"]]} if s.get("pairs") else {})}
             sig = _line_sig(rec)
             order.append(sig)
             key = (str(path), sig)

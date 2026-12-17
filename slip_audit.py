@@ -280,7 +280,7 @@ def page(source, n=4, offset=0, limit=LIMIT_MAX, role=None, paths=None, settlers
         got, more = _jsonl(p["autobuild"], n, offset, limit, lambda r: [(
             r.get("decision_id") or hashlib.sha256("|".join(sorted(f"{l.get('book')}:{l.get('row_id')}:{l.get('side')}" for l in r.get("legs") or [])).encode()).hexdigest()[:16],
             r.get("at"), r.get("platform"), r.get("entry_type"), None,
-            {k: r[k] for k in ("batch", "position", "batch_size") if k in r},
+            {k: r[k] for k in ("batch", "position", "batch_size", "mode", "pairs") if k in r},
             [_leg(l.get("sport"), l.get("player"), l.get("team"), l.get("stat"), _PERIOD_SCOPE.get(l.get("period"), l.get("period")), l.get("line"),
                   l.get("side"), l.get("p"), l.get("grade"), l.get("match_slug") or l.get("event"),
                   {"event": l.get("event"), "start": l.get("start"), "line_type": l.get("line_type"), "rank_p": l.get("rank_p"), "row_id": l.get("row_id"),

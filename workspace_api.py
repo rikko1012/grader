@@ -36,6 +36,7 @@ import letter_containment as lc
 import offer_sides
 import slip_quality as sq
 import units_all
+import workspace_build_modes as build_modes
 import workspace_h2h
 import workspace_rules as rules
 import workspace_store as wstore
@@ -330,6 +331,7 @@ def reset():
     _hits_reset()
     _SLIP_POOL.clear()
     _LAST_BANDS.clear()
+    build_modes._KEPT.clear()
     _TABLE_READS.update(failed=(), at=0.0, times={})
     AUTOBUILD_WARM.update(boot_done=False, boot_s=None, boot_stages=None, refreshes=0, last_refresh_s=None, last_at=None, fail_streak=0,
                           errors=0, tried_at=0.0)
@@ -1667,7 +1669,7 @@ def get_me(h, srv, q, member, scratch, name):
                                      **({"ui_tokens": True} if os.getenv('SCOUT_UI_TOKENS', '').strip() == '1' else {}),
                                      **({"genie": True} if os.environ.get("SCOUT_GENIE") == "1" else {}),
                                      **({"genie_persona": True} if os.environ.get("SCOUT_GENIE") == "1" and os.environ.get("SCOUT_GENIE_PERSONA") == "1" else {}),
-                                     **_extra_books(), **board_parity.features(), **ui_1209_features(),
+                                     **_extra_books(), **board_parity.features(), **ui_1209_features(), **build_modes.features(sports),
                                      **({"pickem_ev": True} if os.getenv("SCOUT_PICKEM_EV", "").strip() == "1" else {}),
                                      **(workspace_market_edge.features() if workspace_market_edge.enabled() else {}),
                                      **({"board_h2h": _board_columns(srv)} if workspace_h2h.board_enabled() else {})}})
@@ -3072,7 +3074,7 @@ def _gen_opts(q, allowed):
         return None, "Underdog does not publish mixed-sport entries. Choose PrizePicks or one sport."
     if mix == "mixed" and len(sports) < 2:
         return None, "Mixed sports needs at least two sports."
-    if games == "stacks" and not sq.same_match_allowed(platform):
+    if games == "stacks" and not any(sq.same_match_allowed(platform, s) for s in sports):
         return None, "PrizePicks keeps its same-match limits in its app. Grader builds same-match legs on Underdog only."
     exclude = tuple(sorted({x for x in (q.get("exclude") or "").split(",") if x}))
     if len(exclude) > EXCLUDE_MAX or any(len(x) > 200 or not _LEG_ID_RE.match(x) for x in exclude):
@@ -3101,6 +3103,7 @@ def _wire_slip(s, srv, now):
     # R1 2026-11-30: each leg also carries its start / lock time, event, stat and period as the server built it, so a saved batch can say
     # which legs have started without a guess (display only: nothing here is a chance, side or stake)
     out = {"platform": s["platform"], "entry_type": s["entry_type"], "why": s["why"], "same_match": s["same_match"],
+           **(build_modes.wire(s) if s.get("mode") else {}),
            "legs": [{"sport": l["sport"], "book": l["book"], "row_id": l["row_id"], "side": l["side"], "line": l["line"], "line_type": l["line_type"],
                      "revision": l.get("revision"), "read_rev": l.get("read_rev"), "player_key": l.get("pkey"),
                      **({"source_event": l["source_event"]} if l.get("source_event") else {}),
@@ -3240,7 +3243,7 @@ def _settle_of(l, sources=None):
     return None
 
 
-def _log_generated(srv, o, slips, now, source, table=None, sources=None):
+def _log_generated(srv, o, slips, now, source, table=None, sources=None, mode=None):
     """Every distinct generated slip, appended once per shared build (autobuild_log.py: no member id, admin read only). The CS2
     legs carry the pick log's match slug so each can be settled later. Never raises: the log is for review, not for the member."""
     try:
@@ -3259,6 +3262,8 @@ def _log_generated(srv, o, slips, now, source, table=None, sources=None):
         opts["excluded"] = len(o.get("exclude") or ())
         if o.get("stats"):
             opts["stats"] = list(o["stats"])
+        if mode:
+            opts["mode"] = build_modes.log_fields(mode)
         if os.environ.get("AUTOBUILD_RANK_C1_LOG") == "1":   # c1 shadow (default off): its rank beside the live rank_p, never used to rank
             import slip_rank_c1                                  # imported only when on, so the log never depends on it
             slips = [dict(s, legs=[dict(l, rank_p_c1=slip_rank_c1.rank_leg(l, table)) for l in s["legs"]]) for s in slips]
@@ -3300,12 +3305,29 @@ def ev_eligibility(app, rows, supported, size, sports):
     return ee.breakdown(rows, supported, size, sports, sizes)
 
 
-def _generate(srv, o, ev_doc=None, log=True):
+def _why_not_leg(snap, sport, book, rid):
+    """bm-1: slip_quality.exclusion's reason for one line that is not in its sport's pool, read from the snapshot that built the pool."""
+    x = ((snap or {}).get("index") or {}).get((book, rid))
+    if x is None:
+        return "gone"
+    try:
+        rec = record_of(x) if sport == "cs2" else x if sport == "dota" else x["rec"] if isinstance(x["rec"], dict) else json.loads(x["rec"])
+        code = sq.exclusion(rec, datetime.now(timezone.utc), feeds=snap.get("feeds") or {}, research_ok=True)
+    except (KeyError, TypeError, ValueError, AttributeError):
+        return "invalid"
+    if code is None and sport in UNTRACKABLE_SPORTS and untrackable_out():
+        code = "no_forecast" if not x.get("fid") else "settle" if sport in ("nba", "nfl") and not x.get("g") else None
+    return code or "stale"                  # an eligible record outside the pool: its sport's age rule left it out
+
+
+def _generate(srv, o, ev_doc=None, log=True, mode=None):
+    """mode (bm-1, /generate with a build mode only): workspace_build_modes.settings' own; None = the batch as it always was."""
     now = datetime.now(timezone.utc)
     table = _slip_table(srv)
     legs, why, missing, filtered, snaps, stages, sources = [], {}, [], {}, {}, {}, {}
     stats = set(o.get("stats") or ())
-    filtered_by_book = {}
+    filtered_by_book, anchor_out = {}, None
+    anchor = mode.get("around") if mode else None
     for sport in o["sports"]:
         got = _slip_pool(srv, sport, table, snaps, stages, sources)
         if got is None:
@@ -3325,22 +3347,28 @@ def _generate(srv, o, ev_doc=None, log=True):
                 r = "excluded"
             elif o.get("awp_hs", AWP_HS_DEFAULT) == "out" and l.get("awper_hs"):
                 r = "awp_hs"
+            elif mode and not build_modes.sm.keeps(l, mode, now):
+                r = "mode_" + mode["mode"]
             else:
                 legs.append(l)
                 continue
+            if anchor and (l["sport"], l["book"], l["row_id"]) == anchor:
+                anchor_out = (r, r not in ("started", "research"))
             why[r] = why.get(r, 0) + 1
-            if r not in ("started", "research"):        # the member's own filters, named in the shortage text (as before)
+            if r not in ("started", "research") and not r.startswith("mode_"):        # the member's own filters, named in the shortage text (as before)
                 filtered[r] = filtered.get(r, 0) + (l["book"] == o["platform"])
             fb = filtered_by_book.setdefault(l["book"], {})
             fb[r] = fb.get(r, 0) + 1
         for k, v in got[1].items():
             why[k] = why.get(k, 0) + v
+        if anchor and sport == anchor[0] and anchor_out is None and not any((l["sport"], l["book"], l["row_id"]) == anchor for l in got[0]):
+            anchor_out = (_why_not_leg(sources.get(sport), *anchor), False)
     before_ev = sum(1 for l in legs if l["book"] == o["platform"])
     if ev_doc is not None:
         from workspace_price_slips import positive_pool
         legs = positive_pool(legs, ev_doc, horizon=GEN_TTL)
     legs = _ranked(legs)
-    b = sq.build(legs, dict(o, filtered=filtered))
+    b = build_modes.build(legs, dict(o, filtered=filtered), mode, anchor_out) if mode else sq.build(legs, dict(o, filtered=filtered))
     mine = [l for l in legs if l["book"] == o["platform"]]
     ev_scope = None
     if ev_doc is not None:
@@ -3365,9 +3393,10 @@ def _generate(srv, o, ev_doc=None, log=True):
                     "eligible": _eligible(o, legs), "banded": bool(table and table.get("cells")),
                     **({"ev": ev_scope} if ev_scope is not None else {}),
                     "markets": sorted(markets.values(), key=lambda x: (x["sport"], -x["legs"], x["stat"]))},
-           "slips": [_wire_slip(s, srv, now) for s in b["slips"]], "shortage": b["shortage"], "search": b["search"]}
+           "slips": [_wire_slip(s, srv, now) for s in b["slips"]], "shortage": b["shortage"], "search": b["search"],
+           **({"mode": build_modes.public(mode, b.get("blocked"))} if mode else {})}
     if log:                                 # workspace_auto's background scan builds unlogged: the record keeps member-generated slips only
-        _log_generated(srv, o, b["slips"], now, "ev-slips" if ev_doc is not None else "generate", table, sources)
+        _log_generated(srv, o, b["slips"], now, "ev-slips" if ev_doc is not None else "generate", table, sources, mode)
     if ev_doc is not None:
         doc['version'] = 'ev-slips-1'
         for slip in doc['slips']:
@@ -3460,8 +3489,49 @@ def get_market_slips(h, srv, q, member, scratch, name):
     log_draft(out)                               # the existing record (workspace_ev_log), off the request path
     return h.send(200, out)
 
+def get_build_games(h, srv, q, member, scratch, name):
+    """bm-1 "One game": the games of one app a slip can come from under the pair rules, with the most picks one slip can hold there.
+    One shared answer per app and line / side / AWPer setting; nothing of the member is in it."""
+    if not build_modes.sm.enabled():
+        return h.send(404, {"error": "not found"})
+    allowed, table = access(h, srv, q), build_modes.table()
+    platform = q.get("platform") or "underdog"
+    sports = build_modes.sm.pair_sports(table, platform, tuple(s for s in SLIP_SPORTS if allowed.get(s)))
+    if not sports:
+        return h.send(200, {"platform": platform, "games": []})
+    o, why = _gen_opts({k: q[k] for k in ("platform", "lines", "side", "awp_hs") if k in q} | {"sports": ",".join(sports), "games": "stacks",
+                       "type": sq.ENTRY_TYPES[platform][0]}, allowed)
+    if o is None:
+        return h.send(400, {"error": why})
+    if _limited(h, srv, "generate", member, GEN_PER_MIN):
+        return None
+
+    def compute():
+        now, slip_table, legs = datetime.now(timezone.utc), _slip_table(srv), []
+        for sport in sports:
+            got = _slip_pool(srv, sport, slip_table)
+            for l in got[0] if got else ():
+                st = sq._ts(l["start"])
+                if (l["book"] == platform and st is not None and (st - now).total_seconds() >= sq.LEAD_S and o["side"] in ("any", l["side"])
+                        and not (o["awp_hs"] == "out" and l.get("awper_hs"))):
+                    legs.append(l)
+        return 200, json.dumps({"platform": platform, "games": build_modes.sm.games(legs, o, table)}, separators=(",", ":")).encode()
+    try:
+        st_, body = srv.shared(("ws_build_games", platform, sports, o["lines"], o["side"], o["awp_hs"], table.stamp), compute, ttl=GEN_TTL)
+    except Exception:
+        return h.send(503, {"error": "Grader could not list the games just now. Try again."})
+    return h.send(st_, body)
+
+
 def get_generate(h, srv, q, member, scratch, name):
-    o, why = _gen_opts(q, access(h, srv, q))
+    mode = None
+    if build_modes.asked(q):
+        try:
+            o, mode, why = build_modes.settings(q, access(h, srv, q), _gen_opts, lambda: store().get_state(member))
+        except Exception:                               # only the watchlist read can fail: no answer rather than somebody else's
+            return h.send(503, {"error": "Grader could not read your watchlist just now. Try again."})
+    else:
+        o, why = _gen_opts(q, access(h, srv, q))
     if o is None:
         return h.send(400, {"error": why})
     if _limited(h, srv, "generate", member, GEN_PER_MIN):
@@ -3470,7 +3540,14 @@ def get_generate(h, srv, q, member, scratch, name):
            o["research"], o["side"], o["awp_hs"], hashlib.sha256("\n".join(o["exclude"]).encode()).hexdigest()[:16] if o["exclude"] else "",
            ",".join(o["stats"]))
     try:
-        st_, body = srv.shared(key, lambda: _generate(srv, o), ttl=GEN_TTL)
+        if mode:
+            key += build_modes.key_of(mode)
+            if mode["mode"] in build_modes.OWN_STORE:
+                st_, body = build_modes.kept(smoke_ns.shared_key(key), lambda: _generate(srv, o, mode=mode), GEN_TTL)
+            else:
+                st_, body = srv.shared(key, lambda: _generate(srv, o, mode=mode), ttl=GEN_TTL)
+        else:
+            st_, body = srv.shared(key, lambda: _generate(srv, o), ttl=GEN_TTL)
     except Exception:
         return h.send(503, {"error": "Grader could not build slips just now. Try again."})
     return h.send(st_, body)
@@ -3824,7 +3901,7 @@ def post_report_problem(h, srv, q, member, scratch, name, n):
 
 GET = {"game-books": get_game_books, "me": get_me, "board": get_board, "line": get_line, "mine": get_mine, "results": get_results, "state": get_state, "rules": get_rules,
        "diagnostics": get_diagnostics, "hits": get_hits, "stated": get_stated, "alert-delivery":get_alert_delivery,
-       "market-tools":get_market_tools, "grade-review":get_grade_review, "generate": get_generate, "ev-slips": get_ev_slips, "auto-slips": get_auto_slips, "market-slips": get_market_slips, "book-board": get_book_board,
+       "market-tools":get_market_tools, "grade-review":get_grade_review, "generate": get_generate, "build-games": get_build_games, "ev-slips": get_ev_slips, "auto-slips": get_auto_slips, "market-slips": get_market_slips, "book-board": get_book_board,
        "sport-lines": get_sport_lines, "book-lines": get_book_lines, "pickem-ev": get_pickem_ev, "market-edge": get_market_edge}
 POST = {"recheck": post_recheck, "track": post_track, "state": post_state, "alert-delivery":post_alert_delivery,
         "book-line":post_book_line, "slip-advice": post_slip_advice}
