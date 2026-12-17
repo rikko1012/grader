@@ -3052,7 +3052,7 @@ export function mount(C) {
     around:'<circle cx="12" cy="12" r="2.5"/><path d="M12 3v4M12 17v4M3 12h4M17 12h4"/>',soon:'<circle cx="12" cy="12" r="8"/><path d="M12 7.5V12l3 2"/>',
     watch:'<path d="M12 4l2.5 5 5.5.8-4 3.9.9 5.5-4.9-2.6-4.9 2.6.9-5.5-4-3.9 5.5-.8z"/>',mixed:'<path d="M4 7h4l8 10h4M4 17h4l8-10h4"/>'};
   const bmText=id=>{const apps=bmPairApps(),on=apps.length===1?` Built on ${bmApp(apps[0])}.`:'';
-    return {corr:'Same-game picks that tend to go together.'+on,top:'Grader’s top-ranked picks for your settings.',game:'Every pick from one game you choose.'+on,around:'Choose one pick. Every slip holds it.',
+    return {corr:'Same-game picks that tend to go together.'+on,top:'Grader’s top-ranked picks for your settings.',game:'Every pick from one game you choose.'+on,around:'Choose one pick. Every slip includes it.',
       soon:'Only games starting in the next few hours.',watch:'Only players you have starred.',mixed:'Two or more sports on every slip. PrizePicks.'}[id];};
   H.bm={id:'top'};
   function modesHtml(){
