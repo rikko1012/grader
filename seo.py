@@ -190,8 +190,38 @@ def reviews_page(body):
     return _cached(("reviews", base(), body), make)
 
 
+# The ad destination (owner 2026-12-18, "try 1"): Whop Ads held every ad that pointed at the home page. One plain page that describes
+# the product as what it is, a player-stat research tool, in the site's own look (sport.css). Not in the sitemap, noindex, and the
+# home page stays as it is. SCOUT_AD_PAGE=0 = unknown route.
+AD_PATH = "/research"
+
+
+def ad_page_on():
+    return (os.environ.get("SCOUT_AD_PAGE") or "1").strip().lower() not in ("0", "false", "off", "no")
+
+
+def ad_page(join_url):
+    key = ("adpage", base(), join_url, tuple(sports()), _mt(WEB / "tool.html"), _mt(WEB / "sport.css"), plans.cache_key(),
+           landing_v3.whop_pixel_on())
+    return _cached(key, lambda: landing_v3.pixel_page(_build_ad_page(join_url)))
+
+
+def _build_ad_page(join_url):
+    _tpl_sport, css = _tpl()
+    esc = landing_v3.esc
+    names = [landing_v3.LONG[s] for s in sports()]
+    line = (", ".join(names[:-1]) + " and " + names[-1]) if len(names) > 1 else "".join(names)
+    title = "Prop Grader · Player stat projections and line research"
+    desc = "A research tool for player stat lines: a projection, a model estimate and a letter grade for each graded line, with the reasons."
+    fill = {"TITLE": esc(title), "DESC": esc(desc), "URL": esc(base() + AD_PATH), "BASE": esc(base()), "CSS": css,
+            "JOIN_URL": esc(join_url), "PRICE_M": esc(landing_v3.PRICE_M), "N_SPORTS": str(len(names)),
+            "CHIPS": "".join(f"<li>{esc(n)}</li>" for n in names), "SPORT_LINE": esc(line + ".")}
+    tpl = (WEB / "tool.html").read_text(encoding="utf-8")
+    return re.sub(r"\{\{([A-Z_0-9]+)\}\}", lambda m: fill.get(m.group(1), ""), tpl).encode("utf-8")
+
+
 def handles(path):
-    return path in ICONS or path in TEXT_ROUTES or sport_for(path) is not None
+    return path in ICONS or path in TEXT_ROUTES or sport_for(path) is not None or (path == AD_PATH and ad_page_on())
 
 
 # ------------------------------------------------------------------------------------------------------------- X-Robots-Tag
@@ -472,6 +502,8 @@ def handle_get(h, srv, path):
         return h.send(200, sitemap_xml(), "application/xml; charset=utf-8", {"Cache-Control": "public, max-age=3600"})
     if path == "/site.webmanifest":
         return h.send(200, manifest(), "application/manifest+json", {"Cache-Control": "public, max-age=86400"})
+    if path == AD_PATH:                                 # the ad destination: public, never indexed (h._seo_index stays False)
+        return h.send_shared(("seo", "adpage"), 200, ad_page(srv.landing_monthly_url()), "text/html; charset=utf-8", keep=600)
     s = sport_for(path)
     h._seo_index = True
     return h.send_shared(("seo", "sport", s), 200, sport_page(s, srv.landing_monthly_url()), "text/html; charset=utf-8", keep=600)
