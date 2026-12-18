@@ -5099,6 +5099,8 @@ def web_file(name):
 
 _LANDING = {"raw": None, "url": None, "data": b""}
 LANDING_PATHS = ("/", "/index.html", "/lol", "/sports", "/sports/")
+OFFER_PATHS = ("/save50",)     # owner 2026-12-18: the win-back link. The landing for every visitor (signed in or not); its page script
+#                               adds the owner's Whop code SAVE50 to the Monthly buttons. Same cached bytes as '/'; '/' stays the indexed page.
 _LANDING_RV = {"body": None, "has": False}            # last summary body read -> has at least one published review
 
 
@@ -5980,6 +5982,10 @@ class Handler(BaseHTTPRequestHandler):
                                        "offer_controls": live_offer_controls.status(),
                                        "commit": os.environ.get("RENDER_GIT_COMMIT", "")[:40],
                                        **({"sports_transport": ws_.transport_status()} if ws_ and hasattr(ws_, "transport_status") else {})})
+            if u.path.rstrip("/") in OFFER_PATHS:        # the win-back link: the landing's own bytes for every visitor
+                if self._v3_on():
+                    return self.send_shared(("page", "landing", "v3"), 200, landing_v3_page(), "text/html; charset=utf-8", keep=600)
+                return self.send_shared(("page", "landing", ui_next_default()), 200, landing_page(), "text/html; charset=utf-8", keep=600)
             if u.path in LANDING_PATHS and landing_route(u.path) and self.signed_out():     # signed-out visitors only
                 self._seo_index = u.path == "/"         # seo-1210: the landing at '/' is the public page ('/' signed in = the board)
                 if self._v3_on():

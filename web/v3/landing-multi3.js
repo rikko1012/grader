@@ -24,6 +24,17 @@
     el.hidden = false;
   });
 
+  /* the win-back link (/save50): the Monthly buttons carry the owner's code to Whop's checkout. A fixed code, never text from the URL */
+  safe(function () {
+    if (location.pathname.replace(/\/+$/, '') !== '/save50') return;
+    var ref = $('a.btn-nav[href*="whop.com/checkout/"]');
+    if (!ref) return;
+    var base = ref.getAttribute('href');
+    $$('a[href]').forEach(function (a) {
+      if (a.getAttribute('href') === base) a.setAttribute('href', base + (base.indexOf('?') < 0 ? '?' : '&') + 'promoCode=SAVE50');
+    });
+  });
+
   /* tab lists: board, player cards, sports */
   function replay(el) { if (!MOTION || !el) return; el.classList.remove('go'); void el.offsetWidth; el.classList.add('go'); }
   $$('[role=tablist]').forEach(function (list) {
