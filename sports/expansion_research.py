@@ -10,10 +10,10 @@ import zlib
 import os
 import json
 import time
-from functools import lru_cache
 from pathlib import Path
 
 from . import expansion_board as boards
+from . import expansion_wire as wire
 from .contracts import now_utc
 
 
@@ -73,7 +73,7 @@ def gated_link_games(history, path, player, before, games, cursor=None):
     return (games if mark['complete'] else strip_fotmob(games)), mark
 
 
-@lru_cache(maxsize=2)
+@wire.latest
 def _read(path, stamp, size):
     doc = json.loads(Path(path).read_text(encoding='utf-8'))
     if isinstance(doc, dict) and 'players_z1' in doc:
