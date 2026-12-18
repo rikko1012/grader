@@ -25,8 +25,12 @@ def test_page_is_plain_research_copy_with_no_unfilled_marks(monkeypatch):
     assert not WORDS.search(t), WORDS.search(t)
     assert body.count(b'href="' + JOIN.encode() + b'"') == 3                 # Join stays a plain checkout link, three times
     assert b'<meta name="robots" content="noindex">' in body and landing_v3.PRICE_M.encode() in body
-    for s in seo.sports():
-        assert landing_v3.LONG[s] in t
+    import landing_multi2 as m2
+    sp = m2.sports(landing_v3.sports_on())                                   # every sport the landing names, not only the six with a page
+    assert len(sp) >= len(seo.sports()) and f"{len(sp)} sports and esports on one board" in t
+    for x in sp:
+        assert m2._name(x) in t
+    assert "Letter grades are on " + m2._list([m2._name(x) for x in sp if m2.props(x)["graded"]]) in t
 
 
 def test_route_switch_pixel_and_sitemap(monkeypatch):

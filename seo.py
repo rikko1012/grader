@@ -201,16 +201,20 @@ def ad_page_on():
 
 
 def ad_page(join_url):
-    key = ("adpage", base(), join_url, tuple(sports()), _mt(WEB / "tool.html"), _mt(WEB / "sport.css"), plans.cache_key(),
-           landing_v3.whop_pixel_on())
+    import landing_multi2 as m2
+    key = ("adpage", base(), join_url, tuple(m2.sports(landing_v3.sports_on())), m2.switches(), _mt(WEB / "tool.html"),
+           _mt(WEB / "sport.css"), plans.cache_key(), landing_v3.whop_pixel_on())
     return _cached(key, lambda: landing_v3.pixel_page(_build_ad_page(join_url)))
 
 
 def _build_ad_page(join_url):
     _tpl_sport, css = _tpl()
     esc = landing_v3.esc
-    names = [landing_v3.LONG[s] for s in sports()]
-    line = (", ".join(names[:-1]) + " and " + names[-1]) if len(names) > 1 else "".join(names)
+    import landing_multi2 as m2                          # the landing's own list: every sport on the board, and which carry letters
+    sp = m2.sports(landing_v3.sports_on())
+    names = [m2._name(x) for x in sp]
+    graded = [m2._name(x) for x in sp if m2.props(x)["graded"]]
+    line = m2._list(names) + ". Letter grades are on " + m2._list(graded)
     title = "Prop Grader · Player stat projections and line research"
     desc = "A research tool for player stat lines: a projection, a model estimate and a letter grade for each graded line, with the reasons."
     fill = {"TITLE": esc(title), "DESC": esc(desc), "URL": esc(base() + AD_PATH), "BASE": esc(base()), "CSS": css,
