@@ -420,8 +420,9 @@ def _tpl():
 
 def sport_page(sport, join_url):
     """The public page for one sport (bytes, one object per input key)."""
-    key = ("sport", sport, base(), join_url, tuple(sports()), _mt(WEB / "sport.html"), _mt(WEB / "sport.css"), plans.cache_key())
-    return _cached(key, lambda: _build_sport(sport, join_url))
+    key = ("sport", sport, base(), join_url, tuple(sports()), _mt(WEB / "sport.html"), _mt(WEB / "sport.css"), plans.cache_key(),
+           landing_v3.whop_pixel_on())
+    return _cached(key, lambda: landing_v3.pixel_page(_build_sport(sport, join_url)))
 
 
 def _glyph(s):

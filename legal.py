@@ -9,7 +9,7 @@ while the member uses the site (server.py); the other cookies are cs2s_pkce and 
 sign-in only) and scout_design (90 days, only when a member switches the design); alert delivery is opt-in Whop push keyed by
 the Whop user id (workspace_alerts.py: no email, phone or webhook); reviews and review photos are public and photos are
 re-encoded with all metadata dropped (reviews.py); no member page carries an analytics or advertising script; since 2026-12-18
-the public home page carries the Whop Pixel (landing_v3.WHOP_PIXEL, flag SCOUT_WHOP_PIXEL, skipped for Global Privacy Control /
+the public pages (home, sport pages, /reviews, /terms, /privacy, /contact) carry the Whop Pixel (landing_v3.WHOP_PIXEL, flag SCOUT_WHOP_PIXEL, skipped for Global Privacy Control /
 Do Not Track) and the optional Google / Bing site-verification meta tags (seo.VERIFY_ENV); the only hosts a browser loads from are Google Fonts and, in the
 classic / sports views and the POTD tab, ESPN's image host a.espncdn.com (web/sports/table.js, web/upgrade.js,
 web/upgrade-potd.js); v3 card pictures (HLTV, ESPN, PrizePicks) are fetched by the server and served from /img (img_cache.py).
@@ -126,14 +126,15 @@ PRIVACY = [
         "two short-lived cookies (15 minutes) used only during Whop sign-in, to secure it and to bring you back to the page you "
         "came from; and, only if you switch the site's design, a cookie that remembers that choice for 90 days. Your browser's "
         "local storage keeps display choices such as the theme. We set no advertising or analytics cookies of our own; the Whop "
-        "Pixel on the home page (see Trackers and third parties) can store an identifier in your browser.",
+        "Pixel on our public pages (see Trackers and third parties) can store an identifier in your browser.",
         "<b>Server logs.</b> Like most websites, our hosting provider keeps standard request logs (such as IP address, browser "
         "type, the page requested and the time) used for security and fixing problems."]),
     ("Trackers and third parties", [
-        "<b>Whop Pixel.</b> Our public home page (the page visitors see before signing in, including offer links to it) "
-        "loads the Whop Pixel, a script from Whop, the company that handles our sign-in and billing. It tells Whop that the "
+        "<b>Whop Pixel.</b> Our public pages (the home page visitors see before signing in and offer links to it, the sport "
+        "pages, Reviews, Terms, Privacy and Contact) "
+        "load the Whop Pixel, a script from Whop, the company that handles our sign-in and billing. It tells Whop that the "
         "page was viewed and lets Whop connect a later purchase to the ad that brought the visitor, so we can measure our "
-        "ads. Whop receives your IP address, browser details and the page address, and the script can store an identifier "
+        "ads; for that it adds a visitor identifier to the Join links that open Whop's checkout. Whop receives your IP address, browser details and the page address, and the script can store an identifier "
         "in your browser. It is not loaded when your browser sends a Global Privacy Control or Do Not Track signal, and the "
         "member pages (the board, cards, slips and your account) never load it. Prop Grader runs no other advertising "
         "trackers and no analytics scripts.",
@@ -146,7 +147,7 @@ PRIVACY = [
         "To sign you in and check your membership, to run the features you use (such as tracked picks, slips, alerts and "
         "prompts based on your tracked results), to show reviews, to keep the service secure and to fix problems."]),
     ("Sharing", [
-        "We do not sell your personal information. Apart from the Whop Pixel on the home page described above, we do not share "
+        "We do not sell your personal information. Apart from the Whop Pixel on our public pages described above, we do not share "
         "it for advertising. We share it only with the services that "
         "run Prop Grader for us (Whop for sign-in, billing and ad measurement, and our hosting provider), when the law requires it, or to "
         "protect the service and its members. Reviews you post are public by design."]),
@@ -223,7 +224,8 @@ def _body(path, origin):
 
 def page(path):
     """The bytes for one legal page (one object per page and canonical origin)."""
-    key = (path, _origin())
+    import landing_v3                                    # the Whop Pixel (flag SCOUT_WHOP_PIXEL): on the public pages, never a member page
+    key = (path, _origin(), landing_v3.whop_pixel_on())
     hit = _CACHE.get(key)
     if hit is None:
         with _LOCK:
@@ -231,11 +233,12 @@ def page(path):
             if hit is None:
                 if len(_CACHE) > 16:
                     _CACHE.clear()
-                hit = _CACHE[key] = _body(path, key[1])
+                hit = _CACHE[key] = landing_v3.pixel_page(_body(path, key[1]))
     return hit
 
 
 def handle_get(h, path):
     h._seo_index = True                                 # a public page: indexable on the canonical host, noindex elsewhere
-    return h.send_shared(("legal", path, _origin()), 200, page(path), "text/html; charset=utf-8",
+    body = page(path)
+    return h.send_shared(("legal", path, _origin(), len(body)), 200, body, "text/html; charset=utf-8",
                          {"Cache-Control": "public, max-age=3600"}, keep=600)

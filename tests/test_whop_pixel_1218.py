@@ -35,8 +35,6 @@ def test_every_landing_build_carries_it_and_member_pages_never(monkeypatch):
     for f in (root / "web").rglob("*"):                               # no template or script ships the pixel: only the landing build adds it
         if f.suffix in (".html", ".js") and f.is_file():
             assert "whop.tw" not in f.read_text(encoding="utf-8", errors="ignore"), f
-    for path in legal.PATHS:
-        assert b"whop.tw" not in legal.page(path)
 
 
 def test_csp_default_allows_the_pixel_host_only_when_on():
@@ -54,3 +52,26 @@ def test_the_real_landing_build_carries_it_once_in_head(page, monkeypatch):
     on = build(page)
     assert NEW3.encode() in on and on.count(b"t.whop.tw") == 1 and on.index(b"t.whop.tw") < on.index(b"</head>")
     assert on.replace(landing_v3.WHOP_PIXEL.encode(), b"") == off      # nothing else on the page changes
+
+
+def test_public_pages_carry_it_once_above_their_scripts_and_off_is_the_same_bytes(monkeypatch):
+    """Owner 2026-12-18: the sport pages, /reviews, /terms, /privacy and /contact too, exactly the landing's snippet."""
+    import seo
+    reviews_html = (landing_v3.ROOT / "web" / "reviews.html").read_bytes() if (landing_v3.ROOT / "web" / "reviews.html").exists() \
+        else server.Handler.web_file("reviews.html")
+    monkeypatch.setenv("SCOUT_WHOP_PIXEL", "0")
+    off = {p: legal.page(p) for p in legal.PATHS}
+    off.update({seo.SPORT_PATHS[s]: seo.sport_page(s, "https://whop.com/checkout/plan_x") for s in ("cs2", "nba")})
+    assert landing_v3.pixel_page(reviews_html) is reviews_html and all(b"whop.tw" not in b for b in off.values())
+    monkeypatch.delenv("SCOUT_WHOP_PIXEL", raising=False)
+    on = {p: legal.page(p) for p in legal.PATHS}
+    on.update({seo.SPORT_PATHS[s]: seo.sport_page(s, "https://whop.com/checkout/plan_x") for s in ("cs2", "nba")})
+    on["/reviews"], off["/reviews"] = landing_v3.pixel_page(reviews_html), reviews_html
+    snip = landing_v3.WHOP_PIXEL.encode()
+    for path, body in on.items():
+        assert body.count(snip) == 1 and body.count(b"t.whop.tw") == 1, path
+        assert body.replace(snip, b"") == off[path], path                       # nothing else changes
+        head = body[:body.index(b"</head>")]
+        assert head.index(snip) == head.index(b"<script"), path                 # above the page's other scripts
+    assert landing_v3.pixel_page(reviews_html) is on["/reviews"]              # one bytes object per page (ETag / gzip keyed on it)
+    assert b'href="https://whop.com/checkout/plan_x"' in on["/cs2-props"]      # Join stays a plain checkout link for the script

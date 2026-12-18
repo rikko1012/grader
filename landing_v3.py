@@ -43,6 +43,7 @@ that object's identity). One builder at a time rebuilds it at most every REBUILD
 bodies only; a missing input is asked for in that thread (single flight through srv.shared), never on a visitor's request. A
 missing or failed input drops its block; the page itself never fails over one.
 Display only: nothing here is read by the grader, stakes, forecasts or settlement."""
+import functools
 import html
 import json
 import os
@@ -1075,6 +1076,22 @@ def _pixel(out):
     if not whop_pixel_on() or b"</head>" not in out or b"t.whop.tw" in out:
         return out
     return out.replace(b"</head>", WHOP_PIXEL.encode("utf-8") + b"</head>", 1)
+
+
+@functools.lru_cache(maxsize=32)
+def _pixel_page_cached(out):
+    head = out.find(b"</head>")
+    if head < 0 or b"t.whop.tw" in out:
+        return out
+    first = out.find(b"<script", 0, head)                  # above the page's other scripts; none in <head> = last thing in it
+    i = first if first >= 0 else head
+    return out[:i] + WHOP_PIXEL.encode("utf-8") + out[i:]
+
+
+def pixel_page(out):
+    """A public page other than the landing (sport pages, /reviews, /terms, /privacy, /contact) with the Whop Pixel once in <head>,
+    above its other scripts (owner 2026-12-18). One bytes object per page body; flag off or no </head>: the same bytes."""
+    return _pixel_page_cached(out) if whop_pixel_on() else out
 
 
 def _seo(out):

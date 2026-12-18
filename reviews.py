@@ -153,6 +153,15 @@ def _off(flag):
     return os.environ.get(flag, "").strip().lower() in ("0", "false", "no", "off")
 
 
+def _pixel(body):
+    """The public /reviews page with the Whop Pixel (flag SCOUT_WHOP_PIXEL; off = the same bytes)."""
+    try:
+        import landing_v3
+        return landing_v3.pixel_page(body)
+    except Exception:
+        return body
+
+
 def page_on():
     return not _off("REVIEWS_PAGE")
 
@@ -799,8 +808,10 @@ def handle_get(h, srv, path, q):
         name, ctype = ("reviews.html", "text/html; charset=utf-8") if path == "/reviews" else ("reviews.js", "text/javascript; charset=utf-8")
         if path == "/reviews" and _seo_on():            # seo-1210 (SCOUT_SEO): the page names its canonical address; off = main's bytes
             import seo
-            return h.send_shared(("reviews_asset", name, "seo", seo.base()), 200, seo.reviews_page(srv.web_file(name)), ctype, keep=600)
-        return h.send_shared(("reviews_asset", name), 200, srv.web_file(name), ctype, keep=600)
+            body = _pixel(seo.reviews_page(srv.web_file(name)))
+            return h.send_shared(("reviews_asset", name, "seo", seo.base(), len(body)), 200, body, ctype, keep=600)
+        body = _pixel(srv.web_file(name)) if path == "/reviews" else srv.web_file(name)
+        return h.send_shared(("reviews_asset", name, len(body)), 200, body, ctype, keep=600)
     if path.startswith("/reviews/p/"):
         m = PHOTO_RE.match(path)
         data = photo_bytes(m.group(1), bool(m.group(2))) if m else None

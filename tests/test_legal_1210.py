@@ -72,7 +72,7 @@ def test_privacy_states_the_checked_facts():
     assert whop_auth.SESSION_DAYS == 7 and "up to 7 days" in t           # the session cookie's real lifetime
     for need in ("Whop user id", "username or display name", "membership is active", "never receive or store your card",
                  "Picks and slips you track", "Reviews, ratings and photos", "metadata", "no advertising or analytics cookies of our own",
-                 "no analytics scripts", "Whop Pixel", "Global Privacy Control", "never load it", "site-verification", "Google Fonts", "a.espncdn.com", "15 minutes", "90 days",
+                 "no analytics scripts", "Whop Pixel", "Global Privacy Control", "never load it", "the sport pages, Reviews, Terms, Privacy and Contact", "site-verification", "Google Fonts", "a.espncdn.com", "15 minutes", "90 days",
                  "never a phone number or email address", "do not sell your personal information",
                  "How long we keep it", "deleted", "under 18", "Changes to this policy"):
         assert need in t, need
