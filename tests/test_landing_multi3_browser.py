@@ -216,7 +216,7 @@ def test_still_page_is_complete(browser, base, kw):
     c, p = open_(browser, base, PHONE, **kw)
     try:
         assert p.locator("#ab-p-corr .leg").count() == 3 and p.locator("#ab-p-corr .ab-why").is_visible()
-        assert p.locator("#ab-p-corr .leg").first.is_visible() and "116" in p.locator("#ab-p-corr .ab-fn").inner_text()
+        assert p.locator("#ab-p-corr .leg").first.is_visible() and f'{DOC["builds"][0]["seen"]:,}' in p.locator("#ab-p-corr .ab-fn").inner_text()
         if "reduced_motion" in kw:
             p.locator(".ab-b[data-b=top]").click()
             assert p.locator(".ab-p.run").count() == 0 and p.locator("#ab-p-top .leg").first.is_visible()
