@@ -468,6 +468,9 @@ def csp_headers(env=None):
             extra = _csp_list(env.get("SCOUT_CSP_CONNECT"))
             if extra:
                 connect.append(extra)
+            if (env.get("SCOUT_WHOP_PIXEL") or "1").strip().lower() not in ("0", "false", "off", "no"):
+                connect.append("https://t.whop.tw")          # the landing's Whop Pixel (landing_v3.WHOP_PIXEL) loads and reports there
+                policy = policy.replace("script-src 'self' 'unsafe-inline'", "script-src 'self' 'unsafe-inline' https://t.whop.tw", 1)
             policy += "; connect-src " + " ".join(connect)
         if "frame-ancestors" not in policy:
             policy += "; frame-ancestors " + _csp_list(env.get("SCOUT_FRAME_ANCESTORS"), CSP_FRAME_ANCESTORS_DEFAULT)

@@ -31,6 +31,7 @@ def no_live_prizepicks(monkeypatch, tmp_path):
     monkeypatch.setenv("SCOUT_DOTA_PP_DIRECT", "0")
     monkeypatch.setenv("SPORTS_SEL1", "0")      # sel-1 (live default ON): sports/tests/test_sel1_1217.py turns it on
     monkeypatch.setenv("CS2_SEL1", "0")         # the CS2 half: tests/test_sel1_cs2_1217.py turns it on
+    monkeypatch.setenv("SCOUT_WHOP_PIXEL", "0")  # the landing's Whop Pixel (live default ON): tests/test_whop_pixel_1218.py turns it on
     dota_pp_direct.reset()
 
 

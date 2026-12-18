@@ -58,12 +58,13 @@ def test_report_mode_then_enforced_mode_keep_whop_frameable_and_the_body_identic
 
 def test_frame_ancestors_connect_src_hsts_and_an_own_policy_follow_their_switches():
     env = {"SCOUT_CSP": "1", "SCOUT_FRAME_ANCESTORS": "https://whop.com, https://apps.whop.com",
-           "SPORTS_API_BASE": "https://scout-sports-api.onrender.com/", "SCOUT_CSP_CONNECT": "https://x.example"}
+           "SPORTS_API_BASE": "https://scout-sports-api.onrender.com/", "SCOUT_CSP_CONNECT": "https://x.example",
+           "SCOUT_WHOP_PIXEL": "0"}          # the pixel host (on by default) has its own test: tests/test_whop_pixel_1218.py
     [(name, policy)] = server.csp_headers(env)
     assert name == "Content-Security-Policy"
     assert policy.endswith("frame-ancestors https://whop.com https://apps.whop.com")
     assert "connect-src 'self' https://scout-sports-api.onrender.com https://x.example" in policy
-    assert server.csp_headers({"SCOUT_CSP": "1", "SPORTS_API_BASE": "http://insecure"})[0][1].count("connect-src 'self';") == 1
+    assert server.csp_headers({"SCOUT_CSP": "1", "SPORTS_API_BASE": "http://insecure", "SCOUT_WHOP_PIXEL": "0"})[0][1].count("connect-src 'self';") == 1
     # header values can never carry a line break, whatever the env holds
     [(_, broken)] = server.csp_headers({"SCOUT_CSP": "1", "SCOUT_FRAME_ANCESTORS": "https://a.example\r\nX: y https://b.example"})
     assert "\n" not in broken and "\r" not in broken and broken.endswith("frame-ancestors https://a.example X: y https://b.example")

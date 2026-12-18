@@ -8,8 +8,9 @@ Facts the privacy page states were checked in the code on 2026-12-10: Whop sign-
 while the member uses the site (server.py); the other cookies are cs2s_pkce and the reviews return-page cookie (15 minutes,
 sign-in only) and scout_design (90 days, only when a member switches the design); alert delivery is opt-in Whop push keyed by
 the Whop user id (workspace_alerts.py: no email, phone or webhook); reviews and review photos are public and photos are
-re-encoded with all metadata dropped (reviews.py); no page carries an analytics or advertising script (only the optional
-Google / Bing site-verification meta tags, seo.VERIFY_ENV); the only hosts a browser loads from are Google Fonts and, in the
+re-encoded with all metadata dropped (reviews.py); no member page carries an analytics or advertising script; since 2026-12-18
+the public home page carries the Whop Pixel (landing_v3.WHOP_PIXEL, flag SCOUT_WHOP_PIXEL, skipped for Global Privacy Control /
+Do Not Track) and the optional Google / Bing site-verification meta tags (seo.VERIFY_ENV); the only hosts a browser loads from are Google Fonts and, in the
 classic / sports views and the POTD tab, ESPN's image host a.espncdn.com (web/sports/table.js, web/upgrade.js,
 web/upgrade-potd.js); v3 card pictures (HLTV, ESPN, PrizePicks) are fetched by the server and served from /img (img_cache.py).
 There is no support email address anywhere in the product, so contact goes through Whop.
@@ -19,7 +20,7 @@ Display only: nothing here is read by the grader, stakes, forecasts or settlemen
 import html
 import threading
 
-UPDATED = "December 10, 2026"
+UPDATED = "December 18, 2026"
 WHOP_STORE = "https://whop.com/1timeesports/"
 PATHS = ("/terms", "/privacy", "/contact")
 
@@ -124,11 +125,19 @@ PRIVACY = [
         "<b>Cookies and local storage.</b> A sign-in cookie that keeps you signed in (each visit renews it for up to 7 days); "
         "two short-lived cookies (15 minutes) used only during Whop sign-in, to secure it and to bring you back to the page you "
         "came from; and, only if you switch the site's design, a cookie that remembers that choice for 90 days. Your browser's "
-        "local storage keeps display choices such as the theme. We use no advertising or analytics cookies.",
+        "local storage keeps display choices such as the theme. We set no advertising or analytics cookies of our own; the Whop "
+        "Pixel on the home page (see Trackers and third parties) can store an identifier in your browser.",
         "<b>Server logs.</b> Like most websites, our hosting provider keeps standard request logs (such as IP address, browser "
         "type, the page requested and the time) used for security and fixing problems."]),
     ("Trackers and third parties", [
-        "Prop Grader runs no advertising trackers and no analytics scripts. The home page can carry Google and Bing "
+        "<b>Whop Pixel.</b> Our public home page (the page visitors see before signing in, including offer links to it) "
+        "loads the Whop Pixel, a script from Whop, the company that handles our sign-in and billing. It tells Whop that the "
+        "page was viewed and lets Whop connect a later purchase to the ad that brought the visitor, so we can measure our "
+        "ads. Whop receives your IP address, browser details and the page address, and the script can store an identifier "
+        "in your browser. It is not loaded when your browser sends a Global Privacy Control or Do Not Track signal, and the "
+        "member pages (the board, cards, slips and your account) never load it. Prop Grader runs no other advertising "
+        "trackers and no analytics scripts.",
+        "The home page can carry Google and Bing "
         "site-verification tags, which only prove we own the site and do not track visitors. Some pages load fonts from Google "
         "Fonts, and some NBA and NFL views load player photos and team logos from ESPN's image server (a.espncdn.com); those "
         "services receive your IP address when your browser fetches the files. Other player photos and team logos are served "
@@ -137,8 +146,9 @@ PRIVACY = [
         "To sign you in and check your membership, to run the features you use (such as tracked picks, slips, alerts and "
         "prompts based on your tracked results), to show reviews, to keep the service secure and to fix problems."]),
     ("Sharing", [
-        "We do not sell your personal information and do not share it for advertising. We share it only with the services that "
-        "run Prop Grader for us (Whop for sign-in and billing, and our hosting provider), when the law requires it, or to "
+        "We do not sell your personal information. Apart from the Whop Pixel on the home page described above, we do not share "
+        "it for advertising. We share it only with the services that "
+        "run Prop Grader for us (Whop for sign-in, billing and ad measurement, and our hosting provider), when the law requires it, or to "
         "protect the service and its members. Reviews you post are public by design."]),
     ("How long we keep it", [
         "We keep account data for as long as you use Prop Grader and as needed to run the service. A review stays until you "

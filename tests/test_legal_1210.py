@@ -56,7 +56,7 @@ def test_sitemap_lists_terms_and_privacy(live):
 
 def test_terms_cover_the_required_points():
     t = _text(legal.page("/terms"))
-    assert "Last updated December 10, 2026" in t
+    assert "Last updated December 18, 2026" in t
     for need in ("Nothing on Prop Grader is betting, financial or professional advice", "promise of any outcome", "at least 18 years old",
                  "21 where local law requires", "laws where you live", "not affiliated with or endorsed by PrizePicks, Underdog",
                  "sold and billed by Whop", "renew automatically", "cancel at any time from your Whop account",
@@ -68,11 +68,11 @@ def test_terms_cover_the_required_points():
 
 def test_privacy_states_the_checked_facts():
     t = _text(legal.page("/privacy"))
-    assert "Last updated December 10, 2026" in t
+    assert "Last updated December 18, 2026" in t
     assert whop_auth.SESSION_DAYS == 7 and "up to 7 days" in t           # the session cookie's real lifetime
     for need in ("Whop user id", "username or display name", "membership is active", "never receive or store your card",
-                 "Picks and slips you track", "Reviews, ratings and photos", "metadata", "no advertising or analytics cookies",
-                 "no analytics scripts", "site-verification", "Google Fonts", "a.espncdn.com", "15 minutes", "90 days",
+                 "Picks and slips you track", "Reviews, ratings and photos", "metadata", "no advertising or analytics cookies of our own",
+                 "no analytics scripts", "Whop Pixel", "Global Privacy Control", "never load it", "site-verification", "Google Fonts", "a.espncdn.com", "15 minutes", "90 days",
                  "never a phone number or email address", "do not sell your personal information",
                  "How long we keep it", "deleted", "under 18", "Changes to this policy"):
         assert need in t, need

@@ -1050,8 +1050,37 @@ def _seo_on():
         return False
 
 
+# The Whop Pixel (owner 2026-12-18 "install it": Whop Ads refuses an ad to propsgrader.com without it). Whop's own snippet
+# (docs.whop.com/developer/ads/pixel), scoped to the owner's account, on the public landing page only - never a member page.
+# A browser that sends Global Privacy Control or Do Not Track loads nothing. SCOUT_WHOP_PIXEL=0 = the page of before.
+WHOP_PIXEL_ACCOUNT = "biz_DUcXFafFOEEKqo"
+WHOP_PIXEL_HOST = "https://t.whop.tw"
+WHOP_PIXEL = ('<script>if(!(navigator.globalPrivacyControl||navigator.doNotTrack==="1"||window.doNotTrack==="1")){'
+              '!function(w,d,s,u,n,a,b){if(w[n])return;a=w[n]={q:[],t:+new Date,s:[],o:u,track:function(){a.q.push([+new Date]'
+              '.concat([].slice.call(arguments)))},setScope:function(){a.s=[].slice.call(arguments).filter(function(x){return '
+              'typeof x==="string"});a.q.push([+new Date,"setScope"].concat(a.s))},scope:function(){var c=[].slice.call(arguments);'
+              'return{track:function(){a.q.push([+new Date].concat([].slice.call(arguments)).concat([{__scope:c}]))}}}};'
+              'b=d.createElement(s);b.async=1;b.src=u+"/s.js";d.getElementsByTagName(s)[0].parentNode.insertBefore(b,'
+              'd.getElementsByTagName(s)[0])}(window,document,"script","%s","whop");'
+              'whop.setScope("%s");whop.track("page");}</script>' % (WHOP_PIXEL_HOST, WHOP_PIXEL_ACCOUNT))
+
+
+def whop_pixel_on(env=None):
+    env = os.environ if env is None else env
+    return (env.get("SCOUT_WHOP_PIXEL") or "1").strip().lower() not in ("0", "false", "off", "no")
+
+
+def _pixel(out):
+    """The landing bytes with the Whop Pixel as the last thing in <head> (once); flag off or no </head>: the same bytes."""
+    if not whop_pixel_on() or b"</head>" not in out or b"t.whop.tw" in out:
+        return out
+    return out.replace(b"</head>", WHOP_PIXEL.encode("utf-8") + b"</head>", 1)
+
+
 def _seo(out):
-    """SCOUT_SEO on: the built page + JSON-LD, icon links and the footer's sport links (seo.landing_extras); off: the same bytes."""
+    """SCOUT_SEO on: the built page + JSON-LD, icon links and the footer's sport links (seo.landing_extras); off: the same bytes.
+    Every landing build ends here, so the Whop Pixel (flag SCOUT_WHOP_PIXEL) is added here too."""
+    out = _pixel(out)
     if not _seo_on():
         return out
     try:
