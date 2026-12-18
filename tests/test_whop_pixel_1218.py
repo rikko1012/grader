@@ -4,6 +4,7 @@ Do Not Track, and SCOUT_WHOP_PIXEL=0 serves the bytes of before. The Privacy Pol
 import landing_v3
 import legal
 import server
+from tests.test_landing_multi3 import NEW3, build, page, srv  # noqa: F401  (the real landing build and its fixtures)
 
 PAGE = b"<html><head><title>x</title></head><body>hi</body></html>"
 
@@ -43,3 +44,13 @@ def test_csp_default_allows_the_pixel_host_only_when_on():
     assert "script-src 'self' 'unsafe-inline' https://t.whop.tw;" in on and "https://t.whop.tw" in on.split("connect-src")[1].split(";")[0]
     off = dict(server.csp_headers({"SCOUT_CSP": "1", "SCOUT_WHOP_PIXEL": "0"}))["Content-Security-Policy"]
     assert "whop.tw" not in off
+
+
+def test_the_real_landing_build_carries_it_once_in_head(page, monkeypatch):
+    """The live default: the third-pass landing (the page '/' and '/save50' serve) with the pixel on."""
+    monkeypatch.setenv("SCOUT_WHOP_PIXEL", "0")
+    off = build(page)
+    monkeypatch.delenv("SCOUT_WHOP_PIXEL", raising=False)
+    on = build(page)
+    assert NEW3.encode() in on and on.count(b"t.whop.tw") == 1 and on.index(b"t.whop.tw") < on.index(b"</head>")
+    assert on.replace(landing_v3.WHOP_PIXEL.encode(), b"") == off      # nothing else on the page changes
