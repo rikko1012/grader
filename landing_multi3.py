@@ -6,7 +6,8 @@ Rules (the earlier passes', kept):
 - every sport, app, sportsbook, prop, count and plan on the page comes from the product's own lists through landing_multi /
   landing_multi2 (sports, props, copy, apps, books, dota_letters, shown) and plans: nothing is typed in twice;
 - the saved examples (web/v3/landing-multi3.json) are member rows, cards and Auto-build slips answered on 2026-12-17, after the NFL
-  projection fix of 2026-12-16. Each is dated and says lines move. Never a current line, an outcome, a size or a price to enter;
+  projection fix of 2026-12-16 (the Correlated slip: 2026-12-18). A stat whose letters the live board holds (sel-1: CS2 kills, NBA
+  points, NFL receiving yards / rush attempts / rush yards) is only ever shown as Lean. Each is dated and says lines move. Never a current line, an outcome, a size or a price to enter;
 - a row or a price whose app or sportsbook is switched off is not printed;
 - device pictures: the member app re-rendered by itself from its own saved answers; parts were removed, nothing was added. Each file
   is hash-pinned in tests/test_landing_multi3.py after being read at full size.
@@ -133,7 +134,8 @@ def board(esc, doc, sp):
 
 def builds(esc, doc, ap):
     """(buttons, panels) of the Auto-build section: every one-tap build in the app's order, Correlated open. Each panel is a slip
-    Auto-build really drafted on the saved day; My watchlist depends on the visitor's own stars, so it explains itself instead."""
+    Auto-build really drafted on the saved day (its own date when that differs); My watchlist depends on the visitor's own stars and One
+    game has no saved slip (sel-1, 2026-12-18: none without CS2 kills), so those two explain themselves instead."""
     on, label = {a for a, _l in ap}, dict(ap)
     btn, pan, n = "", "", 0
     for b in doc.get("builds") or []:
@@ -145,7 +147,11 @@ def builds(esc, doc, ap):
         btn += (f'<button type="button" class="ab-b" data-b="{b["id"]}" style="--h:{hue}" aria-pressed="{"true" if first else "false"}" aria-controls="ab-p-{b["id"]}"><i aria-hidden="true"><svg viewBox="0 0 24 24">{icon}</svg></i>'
                 f'<span><b>{esc(name)}</b><small>{esc(text)}</small></span></button>')
         head = f'<div class="ab-ph"><i aria-hidden="true"><svg viewBox="0 0 24 24">{icon}</svg></i><p><b>{esc(name)}</b><small>{{}}</small></p></div>'
-        if not b.get("legs"):
+        if not b.get("legs") and b["id"] == "game":
+            body = (head.format("One game, both teams")
+                    + '<ol class="ab-st"><li><b>Tap One game</b><span>Auto-build lists the games where linked picks cover both teams.</span></li><li><b>Choose a game</b><span>Every pick on the slip comes from it.</span></li>'
+                      '<li><b>Review the slips</b><span>Open the ones you like. Every pick is rechecked first.</span></li></ol><p class="ab-no">No saved example here: the games on the list change through the day.</p>')
+        elif not b.get("legs"):
             body = (head.format("Your own list of players")
                     + '<ol class="ab-st"><li><b>Star a player</b><span>Tap the star on any board row or player card.</span></li><li><b>Tap My watchlist</b><span>Auto-build looks only at the players you starred.</span></li>'
                       '<li><b>Review the slips</b><span>Open the ones you like. Every pick is rechecked first.</span></li></ol><p class="ab-no">No saved example here: this build is yours.</p>')
@@ -159,9 +165,11 @@ def builds(esc, doc, ap):
             arcs = "".join(f'<i class="arc" data-k="{k}" style="--a:{p["a"]};--b:{p["b"]}"></i>' for k, p in enumerate(pairs))
             why = ("" if not pairs else '<div class="ab-why"><h4>Why these go together</h4><ul>' + "".join(
                 f'<li data-k="{k}" data-a="{p["a"]}" data-b="{p["b"]}">{esc(p["text"])}</li>' for k, p in enumerate(pairs)) + f'</ul><p>{LINKED} {APP_SETS}</p></div>')
-            sub = {"corr": b["legs"][0]["match"], "game": f'You chose {b.get("pick", "")}', "around": f'You chose {b.get("pick", "")}',
+            sub = {"corr": b["legs"][pairs[0]["a"] if pairs else 0]["match"], "game": f'You chose {b.get("pick", "")}', "around": f'You chose {b.get("pick", "")}',
                    "soon": f'Games in the next {b.get("pick", "")}', "top": "Highest ranked for these settings",
                    "mixed": _list([m2.LABEL[s] for s in dict.fromkeys(x["sport"] for x in b["legs"])])}[b["id"]]
+            if b.get("date"):                       # a slip saved on another day than the page's says so itself
+                sub += f' · saved {b["date"]}'
             body = (head.format(esc(sub))
                     + f'<ol class="ab-fn"><li><b data-n="{int(b["seen"])}">{int(b["seen"]):,}</b><span>lines read on {esc(label[b["app"]])}</span></li><li><b data-n="{int(b["fit"])}">{int(b["fit"]):,}</b><span>graded and eligible</span></li>'
                       f'<li><b data-n="{len(b["legs"])}">{len(b["legs"])}</b><span>picks on this slip</span></li></ol>'

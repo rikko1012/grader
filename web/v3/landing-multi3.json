@@ -1,5 +1,5 @@
 {
- "about": "Saved examples for the landing's third pass (SCOUT_LANDING_MULTI3). Every row, card and slip is a copy of what the member app answered on 2026-12-17 (12:05-13:30 UTC, read-only), after the NFL projection fix of 2026-12-16: board rows from NBA DAL at PHI, NFL SF at LAC and CS2 BBL vs HEROIC, picked to show the range of letters and Leans, not the best plays; rows the board holds are skipped. Cards: the same rows with the past games the Results tab drew, the team odds banner (the CS2 source's name is left off) and, for CS2, the Head-to-head tab's 90-day numbers against each of the five opponents. Slips: the first slip of each Auto-build tap (Mixed sports: the second, since the first repeats Top picks), each pick checked against its board row. Left out: stake sizes, payouts, member data. Labelled as saved examples.",
+ "about": "Saved examples for the landing's third pass (SCOUT_LANDING_MULTI3). Every row, card and slip is a copy of what the member app answered on 2026-12-17 (12:05-13:30 UTC, read-only), after the NFL projection fix of 2026-12-16: board rows from NBA DAL at PHI, NFL SF at LAC and CS2 BBL vs HEROIC, picked to show the range of letters and Leans, not the best plays; rows the board holds are skipped. Cards: the same rows with the past games the Results tab drew, the team odds banner (the CS2 source's name is left off) and, for CS2, the Head-to-head tab's 90-day numbers against each of the five opponents. Slips: the first slip of each Auto-build tap (Mixed sports: the second, since the first repeats Top picks), each pick checked against its board row. Reworked 2026-12-18 for the sel-1 rule (CS2 kills, NBA points and NFL receiving yards, rush attempts and rush yards show as Lean): every lettered example on one of those stats was swapped for another answer saved the same day from the same game, and the CS2 card now shows the same player’s headshots line. Correlated is the second slip the app drafted on 2026-12-18 at 06:49 UTC (the first has chances above the ordinary range), with its own date; no Correlated slip saved on 2026-12-17 was free of kills. One game has no saved example: on 2026-12-18 no game had linked picks on both teams, so the panel explains the build instead. Left out: stake sizes, payouts, member data. Labelled as saved examples.",
  "screens": {
   "date": "Dec 17, 2026"
  },
@@ -168,74 +168,56 @@
      "sport": "nba",
      "match": "DAL at PHI",
      "lock": "2026-12-18T00:00:00Z",
-     "name": "Jaylen Brown",
+     "name": "Dean Wade",
      "team": "PHI",
      "opp": "DAL",
-     "role": "SF",
-     "stat": "Points",
+     "role": "PF",
+     "stat": "Rebounds",
      "per": "Full game",
      "app": "prizepicks",
-     "line": 15.5,
+     "line": 3.5,
      "side": "over",
-     "p": 54.6,
+     "p": 55.3,
      "g": "C",
-     "proj": 19.3,
+     "proj": 4.7,
      "hist": {
       "l5": {
        "over": 4,
        "n": 5
       },
       "l10": {
-       "over": 8,
+       "over": 7,
        "n": 10
       },
       "l20": {
-       "over": 18,
+       "over": 11,
        "n": 20
       },
       "h2h": {
-       "over": 2,
+       "over": 1,
        "n": 2
       },
       "szn": {
-       "over": 14,
-       "n": 16
+       "over": 9,
+       "n": 15
       }
      },
      "lines": [
       {
        "app": "prizepicks",
        "label": "PrizePicks",
-       "line": 15.5,
+       "line": 3.5,
        "side": "over",
-       "p": 54.6,
-       "g": "C",
-       "from": 16.5
+       "p": 55.3,
+       "g": "C"
       },
       {
        "app": "underdog",
        "label": "Underdog",
-       "line": 15.5,
+       "line": 3.5,
        "side": "over",
-       "p": 54.6,
+       "p": 55.3,
        "g": "C"
-      },
-      {
-       "app": "fanduel",
-       "label": "FanDuel",
-       "line": 15.5
-      },
-      {
-       "app": "betrivers",
-       "label": "BetRivers",
-       "line": 16.5,
-       "from": 15.5
-      },
-      {
-       "app": "unibet_au",
-       "label": "Unibet (AU)",
-       "line": 16.5,
-       "from": 15.5
       }
      ]
     },
@@ -635,52 +617,44 @@
      "sport": "nfl",
      "match": "SF at LAC",
      "lock": "2026-12-18T01:15:00Z",
-     "name": "Kaelon Black",
-     "team": "SF",
-     "opp": "LAC",
+     "name": "Keaton Mitchell",
+     "team": "LAC",
+     "opp": "SF",
      "role": "RB",
-     "stat": "Receiving yards",
+     "stat": "Receptions",
      "per": "Full game",
-     "app": "prizepicks",
+     "app": "underdog",
      "line": 0.5,
      "side": "over",
-     "p": 54.7,
-     "g": "C",
-     "proj": 2.8,
+     "p": 59.5,
+     "g": "B",
+     "proj": 0.8,
      "hist": {
       "l5": {
-       "over": 4,
+       "over": 3,
        "n": 5
       },
       "l10": {
-       "over": 5,
+       "over": 7,
        "n": 10
       },
       "l20": {
-       "over": 6,
-       "n": 13
+       "over": 12,
+       "n": 20
       },
       "szn": {
-       "over": 6,
-       "n": 13
+       "over": 8,
+       "n": 12
       }
      },
      "lines": [
-      {
-       "app": "prizepicks",
-       "label": "PrizePicks",
-       "line": 0.5,
-       "side": "over",
-       "p": 54.7,
-       "g": "C"
-      },
       {
        "app": "underdog",
        "label": "Underdog",
        "line": 0.5,
        "side": "over",
-       "p": 54.7,
-       "g": "C"
+       "p": 59.5,
+       "g": "B"
       }
      ]
     },
@@ -1018,56 +992,57 @@
      "sport": "cs2",
      "match": "BBL vs HEROIC",
      "lock": "2026-12-17T19:00:00Z",
-     "name": "Chr1zN",
-     "team": "HEROIC",
-     "opp": "BBL",
-     "role": "IGL · Support",
-     "stat": "Kills",
+     "name": "NickyB",
+     "team": "BBL",
+     "opp": "HEROIC",
+     "role": "Rifler",
+     "stat": "Headshots",
      "per": "Maps 1-2",
      "app": "prizepicks",
-     "line": 26.5,
-     "side": "over",
-     "p": 57.6,
+     "line": 15.0,
+     "side": "under",
+     "p": 60.9,
      "g": "B",
-     "proj": 28.0,
+     "proj": 14.0,
      "hist": {
       "l5": {
-       "over": 1,
-       "n": 5
+       "under": 1,
+       "n": 4
       },
       "l10": {
-       "over": 4,
-       "n": 10
+       "under": 3,
+       "n": 9
       },
       "l20": {
-       "over": 9,
-       "n": 20
+       "under": 10,
+       "n": 18
       },
       "h2h": {
-       "over": 1,
+       "under": 1,
        "n": 3
       },
       "szn": {
-       "over": 45,
-       "n": 89
+       "under": 46,
+       "n": 80
       }
      },
      "lines": [
       {
        "app": "prizepicks",
        "label": "PrizePicks",
-       "line": 26.5,
-       "side": "over",
-       "p": 57.6,
-       "g": "B"
+       "line": 15.0,
+       "side": "under",
+       "p": 60.9,
+       "g": "B",
+       "from": 15.5
       },
       {
        "app": "underdog",
        "label": "Underdog",
-       "line": 27.5,
-       "side": "over",
-       "p": 52.5,
-       "g": "Lean"
+       "line": 14.5,
+       "side": "under",
+       "p": 56.2,
+       "g": "B-"
       }
      ]
     },
@@ -1569,53 +1544,38 @@
    "team": "BBL",
    "opp": "HEROIC",
    "role": "AWPer",
-   "stat": "Kills",
+   "stat": "Headshots",
    "per": "Maps 1-2",
    "app": "prizepicks",
-   "line": 27.5,
+   "line": 10.0,
    "side": "under",
-   "p": 59.1,
-   "g": "B",
-   "proj": 25.8,
+   "p": 56.4,
+   "g": "B-",
+   "proj": 9.7,
    "hist": {
-    "l5": {
-     "under": 2,
-     "n": 5
-    },
     "l10": {
-     "under": 2,
+     "under": 3,
      "n": 10
-    },
-    "l20": {
-     "under": 6,
-     "n": 20
-    },
-    "h2h": {
-     "under": 2,
-     "n": 3
-    },
-    "szn": {
-     "under": 43,
-     "n": 92
     }
    },
    "lines": [
     {
      "app": "prizepicks",
      "label": "PrizePicks",
-     "line": 27.5,
+     "line": 10.0,
      "side": "under",
-     "p": 59.1,
-     "g": "B"
+     "p": 56.4,
+     "g": "B-",
+     "from": 10.5
     },
     {
      "app": "underdog",
      "label": "Underdog",
-     "line": 26.5,
+     "line": 9.5,
      "side": "under",
-     "p": 53.8,
+     "p": 50.9,
      "g": "Lean",
-     "from": 28.5
+     "from": 10.5
     }
    ],
    "odds": {
@@ -1842,66 +1802,57 @@
   {
    "id": "corr",
    "app": "underdog",
-   "seen": 116,
-   "fit": 16,
+   "seen": 215,
+   "fit": 14,
    "legs": [
     {
      "sport": "cs2",
-     "match": "LAG vs Marsborne",
-     "name": "Sandman",
-     "team": "LAG",
+     "match": "ex-Alter Ego vs TYLOO",
+     "name": "Zero",
+     "team": "TYLOO",
      "role": "",
-     "stat": "Kills",
-     "per": "Maps 1-2",
-     "line": 26.5,
+     "stat": "Headshots",
+     "per": "Maps 1-3",
+     "line": 25.5,
      "side": "under",
-     "p": 58.6,
+     "p": 57.3,
      "g": "B"
     },
     {
      "sport": "cs2",
-     "match": "LAG vs Marsborne",
-     "name": "WUMBO",
-     "team": "Marsborne",
-     "role": "Rifler",
-     "stat": "Kills",
+     "match": "SAW vs WBT Academy",
+     "name": "ewjerkz",
+     "team": "SAW",
+     "role": "Entry",
+     "stat": "Headshots",
      "per": "Maps 1-2",
-     "line": 29.5,
+     "line": 15.5,
      "side": "under",
-     "p": 57.5,
+     "p": 61.1,
      "g": "B"
     },
     {
      "sport": "cs2",
-     "match": "LAG vs Marsborne",
-     "name": "Bwills",
-     "team": "LAG",
-     "role": "",
-     "stat": "Kills",
+     "match": "SAW vs WBT Academy",
+     "name": "MUTiRiS",
+     "team": "SAW",
+     "role": "IGL · Rifler",
+     "stat": "Headshots",
      "per": "Maps 1-2",
-     "line": 27.5,
+     "line": 13.5,
      "side": "under",
-     "p": 57.2,
+     "p": 60.5,
      "g": "B"
     }
    ],
    "pairs": [
     {
-     "a": 0,
-     "b": 1,
-     "text": "Sandman’s kills and WUMBO’s kills tend to fall together: short matches hold down both teams’ kills."
-    },
-    {
-     "a": 0,
-     "b": 2,
-     "text": "Sandman’s kills and Bwills’ kills tend to fall together: teammates play the same rounds, so fewer rounds give both fewer chances."
-    },
-    {
      "a": 1,
      "b": 2,
-     "text": "WUMBO’s kills and Bwills’ kills tend to fall together: short matches hold down both teams’ kills."
+     "text": "ewjerkz’s headshots and MUTiRiS’s headshots tend to fall together: teammates play the same rounds, so fewer rounds give both fewer chances."
     }
-   ]
+   ],
+   "date": "Dec 18, 2026"
   },
   {
    "id": "top",
@@ -1951,69 +1902,7 @@
    ]
   },
   {
-   "id": "game",
-   "app": "underdog",
-   "seen": 119,
-   "fit": 5,
-   "legs": [
-    {
-     "sport": "cs2",
-     "match": "HOTU vs PURE",
-     "name": "frontales",
-     "team": "HOTU",
-     "role": "AWPer",
-     "stat": "Kills",
-     "per": "Maps 1-2",
-     "line": 28.5,
-     "side": "over",
-     "p": 61.1,
-     "g": "B"
-    },
-    {
-     "sport": "cs2",
-     "match": "HOTU vs PURE",
-     "name": "tein",
-     "team": "PURE",
-     "role": "Rifler",
-     "stat": "Kills",
-     "per": "Maps 1-2",
-     "line": 23.5,
-     "side": "over",
-     "p": 61.1,
-     "g": "B"
-    },
-    {
-     "sport": "cs2",
-     "match": "HOTU vs PURE",
-     "name": "Polbandana",
-     "team": "PURE",
-     "role": "Rifler",
-     "stat": "Kills",
-     "per": "Maps 1-2",
-     "line": 26.5,
-     "side": "over",
-     "p": 60.9,
-     "g": "B"
-    }
-   ],
-   "pairs": [
-    {
-     "a": 0,
-     "b": 1,
-     "text": "frontales’ kills and tein’s kills tend to rise together: long matches raise both teams’ kills."
-    },
-    {
-     "a": 0,
-     "b": 2,
-     "text": "frontales’ kills and Polbandana’s kills tend to rise together: long matches raise both teams’ kills."
-    },
-    {
-     "a": 1,
-     "b": 2,
-     "text": "tein’s kills and Polbandana’s kills tend to rise together: teammates play the same rounds, so more rounds give both more chances."
-    }
-   ],
-   "pick": "HOTU vs PURE"
+   "id": "game"
   },
   {
    "id": "around",
@@ -2073,40 +1962,40 @@
     {
      "sport": "cs2",
      "match": "BBL vs HEROIC",
-     "name": "NickyB",
+     "name": "IceBerg",
      "team": "BBL",
-     "role": "Rifler",
-     "stat": "Kills",
+     "role": "IGL · Entry",
+     "stat": "Headshots",
      "per": "Maps 1-2",
-     "line": 29.5,
+     "line": 13.5,
      "side": "under",
-     "p": 59.6,
+     "p": 58.2,
      "g": "B"
     },
     {
      "sport": "cs2",
      "match": "Inner Circle vs WBT",
-     "name": "cptkurtka023",
+     "name": "zeRRoFIX",
      "team": "Inner Circle",
      "role": "",
-     "stat": "Kills",
+     "stat": "Headshots",
      "per": "Maps 1-2",
-     "line": 29.5,
+     "line": 16.5,
      "side": "under",
-     "p": 58.4,
+     "p": 57.2,
      "g": "B"
     },
     {
      "sport": "cs2",
      "match": "9INE vs Illyrians",
-     "name": "BledarD",
+     "name": "ammar",
      "team": "Illyrians",
-     "role": "AWPer",
-     "stat": "Kills",
+     "role": "Rifler",
+     "stat": "Headshots",
      "per": "Maps 1-2",
-     "line": 27.5,
+     "line": 16.5,
      "side": "over",
-     "p": 58.2,
+     "p": 58.9,
      "g": "B"
     }
    ],

@@ -217,7 +217,11 @@ def test_copy_keeps_the_landing_word_rules(page, monkeypatch):
         assert skip not in low
     assert not re.search(r"\b(?:he|she|his|her|him|hers)\b", rest, re.I)
     assert "—" not in w                                              # no em dashes in copy
-    assert set(re.findall(r"(?i)\b(?:dec|nov) \d{1,2}, 2026", re.sub(r"Paying member, [A-Z][a-z]+ \d+, 2026", "", w))) == {"Dec 17, 2026"}
+    own = {b["date"] for b in DOC["builds"] if b.get("date")}        # a slip saved on another day says so in its own panel
+    assert set(re.findall(r"(?i)\b(?:dec|nov) \d{1,2}, 2026", re.sub(r"Paying member, [A-Z][a-z]+ \d+, 2026", "", w))) == {"Dec 17, 2026"} | own
+    for b in DOC["builds"]:
+        p = re.search(rf'<div class="ab-p" id="ab-p-{b["id"]}".*?(?=<div class="ab-p"|</div></div>\n<p class="cap">)', raw.decode("utf-8"), re.S).group(0)
+        assert (f'saved {b["date"]}' in p) if b.get("date") else ("2026" not in p), b["id"]
     assert w.count("Saved Dec 17, 2026. Lines move; the live board is inside.") >= 4
     assert w.count("A model estimate is a chance, not a promise.") >= 2 and "letter grade or Lean" in w
     s = raw.decode("utf-8")
@@ -278,6 +282,35 @@ def test_saved_examples_are_dated_after_the_fix_and_trimmed():
         assert r["side"] in ("over", "under") and r["g"] and r["line"] > 0
         assert not (r["sport"] == "nfl" and r["g"][0] == "A" and r["p"] > 62)
     assert {r["g"][0] for r in DOC["sets"]["nba"]["rows"]} >= {"A", "B", "C", "L"}        # letters and a Lean
+
+
+def held_stats():
+    """sel-1: (sport, the landing's stat label) of every stat whose letters the live board holds, read from the two rules themselves."""
+    import letter_containment
+    from sports import grade_rules, markets
+    out = {(sp, letter_containment.STAT_LABEL[st]) for sp, sts in letter_containment.SEL_STATS.items() for st in sts}
+    fam = {"nba": "basketball", "nfl": "football"}
+    return out | {(lg, markets.MARKETS[fam[lg]][st]["label"]) for lg, sts in grade_rules.SEL_STATS.items() for st in sts}
+
+
+def test_no_saved_example_shows_a_letter_the_live_board_holds(page, monkeypatch):
+    held = held_stats()
+    assert {("cs2", "Kills"), ("nba", "Points"), ("nfl", "Receiving yards"), ("nfl", "Rush yards"), ("nfl", "Rush attempts")} <= held
+    rows = [r for s in DOC["sets"].values() for r in s["rows"]] + list(DOC["cards"].values())
+    legs = [x for b in DOC["builds"] for x in b.get("legs") or []]
+    seen = 0
+    for r in rows + legs:
+        if (r["sport"], r["stat"]) in held:
+            seen += 1
+            assert r["g"] == "Lean" and all(x.get("g", "Lean") == "Lean" for x in r.get("lines") or []), (r["name"], r["stat"], r["g"])
+    assert seen >= 3                                                 # held stats stay on the page, as Leans
+    assert not [x["name"] for x in legs if (x["sport"], x["stat"]) in held]         # Auto-build drafts from lettered picks only
+    s = text(page)
+    for sp, label in held:                                           # and nothing the page prints pairs such a stat with a letter
+        for m in re.finditer(rf'<li class="rw[^>]*>.*?</li>', re.search(rf'<ul id="bd-r-{sp}">.*?</ul>', s, re.S).group(0), re.S):
+            if f"<b>{label}</b>" in m.group(0):
+                assert 'class="gr lean"' in m.group(0), (sp, label)
+    assert next(b for b in DOC["builds"] if b["id"] == "game").get("legs") is None and "One game, both teams" in s
 
 
 def test_player_card_counts_match_its_bars_and_the_head_to_head_is_by_role(page):
