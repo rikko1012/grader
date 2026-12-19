@@ -112,7 +112,10 @@ def test_700_visitors_get_one_body_and_build_nothing(srv, monkeypatch):  # noqa:
 def test_held_groups_are_the_live_sel1_groups():
     """A saved letter never shows where the live model holds the group at Lean (sel-1: sports/grade_rules + letter_containment)."""
     import letter_containment
-    from sports import grade_rules
+    from pathlib import Path
+    # read the sports rule from its source: the esports side never imports the sports package (sports/tests/test_sports_isolation.py)
+    src = (Path(seo.__file__).parent / "sports" / "grade_rules.py").read_text(encoding="utf-8")
+    sports_sel = eval(re.search(r"^SEL_STATS = (\{.*\})$", src, re.M).group(1), {"__builtins__": {}, "frozenset": frozenset})
     key = {"Points": "points", "Receiving yards": "rec_yds", "Rush yards": "rush_yds", "Rush attempts": "rush_att", "Kills": "kills"}
-    live = {(lg, k) for lg, ks in grade_rules.SEL_STATS.items() for k in ks} | {(sp, k) for sp, ks in letter_containment.SEL_STATS.items() for k in ks}
+    live = {(lg, k) for lg, ks in sports_sel.items() for k in ks} | {(sp, k) for sp, ks in letter_containment.SEL_STATS.items() for k in ks}
     assert {(sp, key[lab]) for sp, lab in seo.START_HELD} == live
