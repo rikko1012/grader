@@ -123,7 +123,18 @@ def batch(sport, day, root, *, max_details=4, client=None, clock=None):
                     k="nhl:nhl:"+str(game["id"])
                     if k in scores or game["gameDate"]!=key:raise ValueError("ambiguous hockey index")
                     scores[k]=game
-                faces=_faceoffs(key,client)
+                try:
+                    faces=_faceoffs(key,client)
+                except HTTPError as exc:
+                    if getattr(exc.response,"status_code",None)!=400:
+                        raise
+                    # Two index calls and at most four game calls per page.
+                    # Leave other games unvisited so the next pass resumes them.
+                    from .nhl_draws import fallback
+                    if len(batch)>2:
+                        pending[key+"-deferred"]=batch[2:]
+                        batch=batch[:2]
+                    faces=fallback(batch,scores,client)
         except HTTPError as exc:
             if getattr(exc.response,"status_code",None) not in (404,410):
                 raise  # shared source holds include 403, 429 and Retry-After
