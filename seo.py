@@ -224,8 +224,103 @@ def _build_ad_page(join_url):
     return re.sub(r"\{\{([A-Z_0-9]+)\}\}", lambda m: fill.get(m.group(1), ""), tpl).encode("utf-8")
 
 
+# The ad-entry page (owner 2026-12-19, landing research): one job, no section nav. First screen asks which sport, then shows that sport's
+# rows from the member board (the landing's saved examples, dated), price and terms beside the button, what happens after joining,
+# a sticky Join bar on phones. Player names, teams and matchups are left off (the ad rules: no real athletes on ad pages); app and book names are left off
+# (ad copy stays research-tool wording). Rows in groups the live model holds at Lean (sel-1: NBA points, NFL yards, CS2 kills) are left
+# out, so no saved letter disagrees with today's board. ?sp=<sport> opens that sport (one link per ad creative). Not in the sitemap,
+# noindex, Join stays a plain checkout link. SCOUT_START_PAGE=0 = unknown route.
+START_PATH = "/start"
+START_SPORTS = ("nba", "nfl", "cs2")
+START_HELD = {("nba", "Points"), ("nfl", "Receiving yards"), ("nfl", "Rush yards"), ("nfl", "Rush attempts"), ("cs2", "Kills")}   # = sel-1 (test ties them)
+DISCORD_MEMBERS = "4,600+"                                          # Discord API, 2026-12-19: ~4,684 members
+ROLE = {"C": "Center", "PF": "Power forward", "SF": "Small forward", "PG": "Point guard", "SG": "Shooting guard", "G": "Guard", "F": "Forward",
+        "WR": "Wide receiver", "RB": "Running back", "FB": "Fullback", "TE": "Tight end", "QB": "Quarterback"}
+
+
+def start_page_on():
+    return (os.environ.get("SCOUT_START_PAGE") or "1").strip().lower() not in ("0", "false", "off", "no")
+
+
+def start_page(join_url, rv=None):
+    """rv = (count, average) of published reviews, or None."""
+    import landing_multi2 as m2
+    import landing_multi3 as m3
+    key = ("startpage", base(), join_url, rv, tuple(m2.sports(landing_v3.sports_on())), _mt(WEB / "start.html"), _mt(WEB / "start.css"),
+           _mt(m3.DATA), plans.cache_key(), landing_v3.whop_pixel_on())
+    return _cached(key, lambda: landing_v3.pixel_page(_build_start(join_url, rv)))
+
+
+def start_rows(doc, sport):
+    """The saved rows of one sport that the page shows: none in a group the live model holds at Lean."""
+    st = ((doc or {}).get("sets") or {}).get(sport) or {}
+    return [r for r in st.get("rows") or [] if (sport, r.get("stat")) not in START_HELD]
+
+
+def _start_row(esc, r):
+    """One saved row as the member board's phone card: role, stat, the model's side and chance, the line, the projection, the grade
+    or Lean, and the last 5 / 10 / 20 games on the model's side. No player, team, matchup or app."""
+    import landing_multi as lm
+    import landing_multi2 as m2
+    side = "over" if str(r.get("side")).lower() == "over" else "under"
+    role = ROLE.get(r.get("role"), r.get("role") or "")
+    cells = ""
+    for k, lab in (("l5", "L5"), ("l10", "L10"), ("l20", "L20")):
+        h = (r.get("hist") or {}).get(k) or {}
+        if h.get("n"):
+            v = h.get(side, 0)
+            cells += f'<span>{lab}<b class="{m2._tone(v, h["n"])}">{v}<small>/{h["n"]}</small></b></span>'
+    return (f'<li class="r"><div class="r-t"><div><p class="who"><em>{esc(m2.LABEL.get(r.get("sport"), ""))}</em>{esc(role)}</p>'
+            f'<p class="mk">{esc(r.get("stat", ""))} · {esc(r.get("per", ""))}</p></div>'
+            f'<p class="est"><small class="{side}">{lm._side(side)}</small><b>{esc(r.get("p"))}%</b></p></div>'
+            f'<div class="r-m"><p class="ln"><b>{esc(lm._num(r.get("line")))}</b><span>Proj. <b>{esc(lm._num(r.get("proj")))}</b></span></p>'
+            f'<i class="gr {lm._gcls(r.get("g"))}">{esc(lm._grade(r.get("g"), side))}</i></div>'
+            + (f'<p class="hs" aria-label="Recent games on the model’s side of this line">{cells}</p>' if cells else "") + "</li>")
+
+
+def _build_start(join_url, rv=None):
+    import landing_multi2 as m2
+    import landing_multi3 as m3
+    css = re.sub(r"\n\s*", "", re.sub(r"(?s)/\*.*?\*/", "", (WEB / "start.css").read_text(encoding="utf-8")))
+    esc = landing_v3.esc
+    doc = m3.data() or {}
+    sp = m2.sports(landing_v3.sports_on())
+    names = [m2._name(x) for x in sp]
+    graded = [m2._name(x) for x in sp if m2.props(x)["graded"]]
+    color = {"nba": "#ff9b54", "nfl": "#4fd18b", "cs2": "#39d0bb"}
+    keys = [s for s in START_SPORTS if s in sp and start_rows(doc, s)]
+    tabs = panels = ""
+    for i, s in enumerate(keys):
+        tabs += (f'<button type="button" role="tab" id="st-t-{s}" aria-controls="st-p-{s}" aria-selected="{"false" if i else "true"}"'
+                 f'{" tabindex=-1" if i else ""} data-sp="{s}" style="--c:{color[s]}"><i aria-hidden="true"></i>{esc(m2.LABEL[s])}</button>')
+        rs = start_rows(doc, s)
+        rows = "".join(_start_row(esc, r) for r in rs)
+        more = (f'<button type="button" class="all-b" aria-expanded="false" aria-controls="st-r-{s}">Show {len(rs) - 3} more</button>'
+                if len(rs) > 3 else "")                 # three rows first; script only (without script every row is there)
+        panels += (f'<div role="tabpanel" id="st-p-{s}" aria-labelledby="st-t-{s}"{" hidden" if i else ""}>'
+                   f'<ul class="rows{"" if i else " in"}" id="st-r-{s}">{rows}</ul>{more}</div>')
+    other = [m2._name(x) for x in sp if x not in keys]
+    rated = bool(rv and rv[0] and rv[1] is not None)
+    title = "Prop Grader · Player stat lines, projected and graded"
+    desc = "A research tool for player stat lines: a projection, a model estimate and a letter grade or Lean on each graded line."
+    fill = {"TITLE": esc(title), "DESC": esc(desc), "URL": esc(base() + START_PATH), "BASE": esc(base()), "CSS": css,
+            "JOIN_URL": esc(join_url), "PRICE_M": esc(landing_v3.PRICE_M), "N_SPORTS": str(len(names)), "GRADED_N": str(len(graded)), "FIRST": keys[0] if keys else "cs2",
+            "TABS": tabs, "PANELS": panels, "OTHER": esc(m2._list(other)) if other else "", "DISCORD_N": DISCORD_MEMBERS,
+            "RV_AVG": f"{rv[1]:.1f}" if rated else "", "RV_N": str(rv[0]) if rated else "",
+            "DATE": esc(((doc.get("screens") or {}).get("date")) or ""),
+            "SPORT_LINE": esc(m2._list(names) + ". Letter grades are on " + m2._list(graded) + ".")}
+    out = (WEB / "start.html").read_text(encoding="utf-8")
+    for name, on in (("RATING", rated), ("DEMO", bool(keys))):
+        out = re.sub(rf"<!--if:{name}-->(.*?)<!--/if:{name}-->", (lambda m: m.group(1)) if on else "", out, flags=re.S)
+    out = re.sub(r"\{\{([A-Z_0-9]+)\}\}", lambda m: fill.get(m.group(1), ""), out)
+    if "{{" in out or "<!--if:" in out:
+        raise ValueError("unfilled start page template")
+    return out.encode("utf-8")
+
+
 def handles(path):
-    return path in ICONS or path in TEXT_ROUTES or sport_for(path) is not None or (path == AD_PATH and ad_page_on())
+    return (path in ICONS or path in TEXT_ROUTES or sport_for(path) is not None or (path == AD_PATH and ad_page_on())
+            or (path == START_PATH and start_page_on()))
 
 
 # ------------------------------------------------------------------------------------------------------------- X-Robots-Tag
@@ -508,6 +603,17 @@ def handle_get(h, srv, path):
         return h.send(200, manifest(), "application/manifest+json", {"Cache-Control": "public, max-age=86400"})
     if path == AD_PATH:                                 # the ad destination: public, never indexed (h._seo_index stays False)
         return h.send_shared(("seo", "adpage"), 200, ad_page(srv.landing_monthly_url()), "text/html; charset=utf-8", keep=600)
+    if path == START_PATH:                              # the ad-entry page: public, never indexed
+        rv = None
+        try:
+            import reviews
+            if reviews.page_on():
+                _k, st, body = reviews.cached_summary(srv)  # the landing's shared entry: one read per 5 min, single flight
+                sm = (json.loads(body).get("summary") or {}) if st == 200 else {}
+                rv = (int(sm.get("count") or 0), sm.get("average"))
+        except Exception:
+            rv = None
+        return h.send_shared(("seo", "startpage", rv), 200, start_page(srv.landing_monthly_url(), rv), "text/html; charset=utf-8", keep=600)
     s = sport_for(path)
     h._seo_index = True
     return h.send_shared(("seo", "sport", s), 200, sport_page(s, srv.landing_monthly_url()), "text/html; charset=utf-8", keep=600)
