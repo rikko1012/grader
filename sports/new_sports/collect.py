@@ -131,6 +131,29 @@ def targets(sport, day, client, page=1):
     raise ValueError('unsupported sport')
 
 
+def _box_starts(rows, data):
+    """Official final box only. Neither order nor minutes proves a goalie start."""
+    result = {}
+    seen = set()
+    for side in ('homeTeam', 'awayTeam'):
+        players = data['playerByGameStats'].get(side, {}).get('goalies', [])
+        ids = [str(p.get('playerId')) for p in players]
+        if seen.intersection(ids) or len(set(ids)) != len(ids):
+            return rows
+        seen.update(ids)
+        if (not all(i.isdigit() for i in ids)
+                or not all(type(p.get('starter')) is bool for p in players)
+                or sum(p['starter'] for p in players) != 1):
+            continue
+        for player in players:
+            result[str(player['playerId'])] = player['starter']
+    for row in rows:
+        pid = row['player_id'].rsplit(':', 1)[-1]
+        if row['context']['role'] == 'goalie' and pid in result:
+            row['context'].update(goalie_started=result[pid], goalie_started_source='NHL boxscore.starter')
+    return rows
+
+
 def collect(sport, day, root, max_details=8, client=None, *, target_list=None, cursor_name=None, tournament=None):
     if sport not in NEW_SPORTS or not 1<=max_details<=8:
         raise ValueError('unsupported sport or request budget')
@@ -172,10 +195,16 @@ def collect(sport, day, root, max_details=8, client=None, *, target_list=None, c
             raise ValueError('invalid NHL game identifier')
         query = urlencode({'isAggregate': 'false', 'isGame': 'true', 'limit': 100,
                            'cayenneExp': ' or '.join('gameId='+mid for mid in ids)})
-        goalie_summary = json.loads(client.get('https://api.nhle.com/stats/rest/en/goalie/summary?'+query))
-        goalie_observed = datetime.now(timezone.utc).isoformat()
-        # Reject a partial/error response before advancing any event cursor.
-        history.nhl_goalie_starts([], goalie_summary, goalie_observed)
+        from requests import HTTPError
+        try:
+            goalie_summary = json.loads(client.get('https://api.nhle.com/stats/rest/en/goalie/summary?'+query))
+        except HTTPError as exc:
+            if getattr(exc.response, 'status_code', None) != 400:
+                raise
+            report['goalie_fallback'] = 'boxscore_400'
+        else:
+            goalie_observed = datetime.now(timezone.utc).isoformat()
+            history.nhl_goalie_starts([], goalie_summary, goalie_observed)
     cursor.parent.mkdir(parents=True,exist_ok=True)
     recheck = (sport=="cod" and cursor_name is None
                and os.environ.get("SCOUT_COD_RECHECK_1213","1")=="1")
@@ -260,6 +289,8 @@ def collect(sport, day, root, max_details=8, client=None, *, target_list=None, c
                 if 'id' in data and str(data['id'])!=str(event['id']):
                     raise ValueError('NHL box does not match the scheduled game')
                 rows=history.nhl_box(data,at)
+                if report.get('goalie_fallback') and rows:
+                    rows=_box_starts(rows,data)
             elif sport=='valorant':rows=history.vlr_match(raw,str(event['id']),at)
             else:
                 rows=history.cod_match(raw,at)
