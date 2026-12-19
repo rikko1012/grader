@@ -210,7 +210,7 @@ def test_copy_keeps_the_landing_word_rules(page, monkeypatch):
     js = strip_js_comments(inline_js(raw))
     assert hits(js) == []
     low = w.lower()
-    for bad in ("sure thing", "most accurate", "lock of", "hit rate", "guarantee", "free trial", "discord", "every line gets a letter", "win rate", "members have won",
+    for bad in ("sure thing", "most accurate", "lock of", "hit rate", "guarantee", "free trial", "every line gets a letter", "win rate", "members have won",
                 "hard rock", "research estimate", "pending", "updating", "thunderpick", "polymarket", "bovada"):
         assert bad not in low, bad
     for skip in landing_multi.LANDING_SKIP:
@@ -239,8 +239,11 @@ def test_head_plans_checkout_and_legal_links_are_the_earlier_pages(page, monkeyp
     grid = lambda s: re.search(r'<ul class="pk".*?</ul>', s, re.S).group(0)         # noqa: E731
     assert grid(new) == grid(old)
     foot = lambda s: re.search(r'<nav aria-label="Footer">.*?</nav>', s, re.S).group(0)  # noqa: E731
-    assert foot(new) == foot(old) and "Not affiliated with" in new and "1-800-GAMBLER" in new
-    assert set(re.findall(r'href="(https?://[^"]+)"', new)) == set(re.findall(r'href="(https?://[^"]+)"', old)) - {u for u in re.findall(r'href="(https?://[^"]+)"', old) if "fonts.g" in u}
+    # owner 2026-12-19: the third pass carries a "Free Discord" link (header + footer); everything else in the footer is the earlier page's
+    DISCORD = '<a href="https://discord.gg/EDS8SapbtH" target="_blank" rel="noopener">Free Discord</a>'
+    assert new.count(DISCORD) == 2 and DISCORD not in old
+    assert foot(new).replace(DISCORD, "") == foot(old) and "Not affiliated with" in new and "1-800-GAMBLER" in new
+    assert set(re.findall(r'href="(https?://[^"]+)"', new)) - {"https://discord.gg/EDS8SapbtH"} == set(re.findall(r'href="(https?://[^"]+)"', old)) - {u for u in re.findall(r'href="(https?://[^"]+)"', old) if "fonts.g" in u}
     assert plans.words() in re.sub(r"&#x27;", "'", new)
 
 
