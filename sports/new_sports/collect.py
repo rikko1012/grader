@@ -195,7 +195,6 @@ def collect(sport, day, root, max_details=8, client=None, *, target_list=None, c
             raise ValueError('invalid NHL game identifier')
         query = urlencode({'isAggregate': 'false', 'isGame': 'true', 'limit': 100,
                            'cayenneExp': ' or '.join('gameId='+mid for mid in ids)})
-        from requests import HTTPError
         try:
             goalie_summary = json.loads(client.get('https://api.nhle.com/stats/rest/en/goalie/summary?'+query))
         except HTTPError as exc:
