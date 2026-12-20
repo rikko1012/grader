@@ -37,10 +37,11 @@ REVIEW_TTL = 600                # a closing line saved after the page was kept i
 EVENTS_MAX = 50
 BODY_MAX = 8192
 
-_HITS = {"explain": {}, "events": {}, "review": {}, "genie": {}}
+_HITS = {"explain": {}, "events": {}, "review": {}}
 _SLOTS = threading.BoundedSemaphore(COMPUTE_SLOTS)
-_BOARDS = {}                    # sport -> (records list object, core.Board)
+_BOARDS = {}                    # sport -> (records list object, core.Board, generation)
 _BOARDS_LOCK = threading.Lock()
+_BOARD_GEN = [0]                # review-1220: rises by one per new core.Board, never reset (an answer key never meets an old number)
 _LOCK = threading.Lock()
 _CACHE = None
 
@@ -54,14 +55,19 @@ def on(flag):
 
 
 def any_on():
-    return any(on(f) for f in CLIENT_FLAGS)
+    return any(on(f) for f in CLIENT_FLAGS[:4]) or share_on()
+
+
+def share_on():
+    """D-N9 share card: its own flag and the spec's SCOUT_WB_POLISH (WAVE_B_SPEC D-N9); either at "0" turns it off."""
+    return on("SCOUT_WB_SHARE_CARD") and on("SCOUT_WB_POLISH")
 
 
 def features():
     """What the page script may show (also served inside pick-events / my-review answers)."""
     import workspace_genie
     return {"slip_check": on(FLAGS["slip-explain"]), "genie_slip": on(FLAGS["genie-slip"]) and workspace_genie.enabled(),
-            "track_watch": on(FLAGS["pick-events"]), "mypicks": on(FLAGS["my-review"]), "share_card": on("SCOUT_WB_SHARE_CARD")}
+            "track_watch": on(FLAGS["pick-events"]), "mypicks": on(FLAGS["my-review"]), "share_card": share_on()}
 
 
 def _cache():
@@ -101,25 +107,25 @@ def route(method, name):
 
 # ---------------------------------------------------------------------------------------------------------------- shared inputs
 
-def board(srv, sport):
-    """(core.Board, snapshot) of one sport's shared board, indexed once per board body; (None, None) when no board was read."""
+def board(srv, sport, gen=False):
+    """(core.Board, snapshot) of one sport's shared board, indexed once per board body; (None, None) when no board was read.
+    gen=True -> (core.Board, snapshot, generation): the generation is a number that rises with every new board body (an answer
+    keyed on it is never served for another body; id() of a freed list could come back)."""
     import workspace_books
     try:
         recs, s = workspace_books.records(srv, sport)
     except Exception:                               # noqa: BLE001 - a board blip: nothing is said about that sport
-        return None, None
+        recs = s = None
     if recs is None:
-        return None, None
+        return (None, None, None) if gen else (None, None)
     hit = _BOARDS.get(sport)
-    if hit and hit[0] is recs:
-        return hit[1], s
-    with _BOARDS_LOCK:
-        hit = _BOARDS.get(sport)
-        if hit and hit[0] is recs:
-            return hit[1], s
-        b = core.Board(recs)
-        _BOARDS[sport] = (recs, b)
-        return b, s
+    if not (hit and hit[0] is recs):
+        with _BOARDS_LOCK:
+            hit = _BOARDS.get(sport)
+            if not (hit and hit[0] is recs):
+                _BOARD_GEN[0] += 1
+                hit = _BOARDS[sport] = (recs, core.Board(recs), _BOARD_GEN[0])
+    return (hit[1], s, hit[2]) if gen else (hit[1], s)
 
 
 def _feeds_ok(snaps, now):
@@ -134,7 +140,7 @@ def _feeds_ok(snaps, now):
 
 
 def _limited(h, srv, bucket, member, limit=PER_MIN):
-    if srv.studio_rate_ok(member, None, bucket=_HITS[bucket], limit=limit):
+    if srv.studio_rate_ok(member, None, bucket=bucket if isinstance(bucket, dict) else _HITS[bucket], limit=limit):
         return False
     h.send(429, {"error": f"Too many requests. The limit is {limit} a minute."})
     return True
@@ -154,7 +160,8 @@ _RUN = {}                       # key -> [Event, entry or None]: one build per k
 
 def _send_cached(h, srv, key, build):
     """A kept answer for `key` or one build of it (single flight), sent with ETag / gzip / 304 like /mine. A failed build is
-    handed to the callers waiting as Busy and is never kept."""
+    handed to the callers waiting as Busy and is never kept. build() -> body bytes, or (body, keep): keep=False (a board or a
+    closing-line read failed inside it) answers this request and the callers already waiting, and is never kept."""
     import workspace_api as wa
     c = _cache()
     ent = c.get(key)
@@ -173,8 +180,11 @@ def _send_cached(h, srv, key, build):
             try:
                 _slot()
                 try:
-                    run[1] = wa._entry(build(), key)
-                    c.put(key, run[1])
+                    body = build()
+                    body, keep = body if isinstance(body, tuple) else (body, True)
+                    run[1] = wa._entry(body, key)
+                    if keep:                        # never cache a failure (a board blip, a closing-line read that failed)
+                        c.put(key, run[1])
                 finally:
                     _SLOTS.release()
                 ent = run[1]
@@ -207,15 +217,22 @@ def _legs(d, allowed):
     return out
 
 
-def _facts(srv, legs):
+def _boards(srv, legs):
+    """{sport: (Board or None, snapshot, generation)} for the sports on a slip (records() returns its kept parse: cheap)."""
+    return {s: board(srv, s, gen=True) for s in sorted({l["sport"] for l in legs})}
+
+
+def _facts(srv, legs, bs=None):
     import workspace_build_modes as wbm
-    sports = sorted({l["sport"] for l in legs})
-    boards = {s: board(srv, s)[0] for s in sports}
+    bs = bs if bs is not None else _boards(srv, legs)
+    boards = {s: v[0] for s, v in bs.items()}
     try:
         table = wbm.table()
     except Exception:                               # noqa: BLE001 - no pair table: the balance facts still stand
         table = None
-    return core.slip_facts(legs, boards, table), boards
+    now = time.time()
+    feeds_ok = _feeds_ok({s: v[1] for s, v in bs.items()}, now)
+    return core.slip_facts(legs, boards, table, now=now, feeds_ok=feeds_ok), boards
 
 
 def _legs_sig(legs):
@@ -238,18 +255,22 @@ def post_slip_explain(h, srv, q, member, scratch, name, n):
     if _limited(h, srv, "explain", member):
         return None
     sig = _legs_sig(legs)
-    boards_key = tuple((s, id(_BOARDS.get(s, (None,))[0])) for s in sorted({l["sport"] for l in legs}))
+    # review-1220: the boards are read first (records() is the kept parse) and the key carries each board's generation, so a new
+    # board body is a new key; a one-minute slot lets a leg turn "started" and a feed go stale while the body stays the same; the
+    # flags are in the key too (the page reads which parts to show from this answer). A slip with a sport whose board was not read
+    # is answered (those legs say nothing) and never kept.
+    bs = _boards(srv, legs)
+    boards_key = tuple((s, v[2]) for s, v in bs.items())
     try:
         feats = features()
 
         def build():
-            facts, _ = _facts(srv, legs)
+            facts, boards = _facts(srv, legs, bs)
             facts["as_of"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
             facts["features"] = feats
-            return core.dumps(facts)
-        # the board bodies are read inside build(); the key carries the bodies seen before it, so a new board is a new key; the
-        # flags are in the key too (the page reads which parts to show from this answer)
-        return _send_cached(h, srv, ("dx_explain", sig, boards_key, tuple(sorted(feats.items()))), build)
+            return core.dumps(facts), all(b is not None for b in boards.values())
+        key = ("dx_explain", sig, boards_key, int(time.time() // 60), tuple(sorted(feats.items())))
+        return _send_cached(h, srv, key, build)
     except Busy:
         return _busy(h)
 
@@ -277,7 +298,7 @@ def post_genie_slip(h, srv, q, member, scratch, name, n):
     legs = _legs(d, wa.access(h, srv, q))
     if not legs:
         return h.send(400, {"error": "bad slip"})
-    if _limited(h, srv, "genie", member, genie.PER_MIN):
+    if _limited(h, srv, wa._HITS["genie"], member, genie.PER_MIN):     # the line Genie's own per-minute bucket: one 10 a minute
         return None
     try:
         _slot()
@@ -320,15 +341,7 @@ def _rows(sql, args):
         return [dict(r) for r in con.execute(sql, args)]
 
 
-def _board_ids(srv, sports):
-    out = []
-    for s in sorted(sports):
-        b = board(srv, s)
-        out.append((s, id(_BOARDS.get(s, (None,))[0]) if b[0] is not None else None))
-    return tuple(out)
-
-
-def events_for(srv, member, now=None):
+def events_for(srv, member, now=None, complete=None):
     """D-N1 provider for the bell (changelog-bell-1220 bell_feed.py may call this directly): this member's tracked-pick watch
     events, newest tracked first, at most EVENTS_MAX. Each: {id, kind, receipt_id, sport, platform, player, stat_label,
     period_label, side, line_seen, line_now, grader_side, chance, letter, text, tracked_at, start_utc, link}. Derived on read from the
@@ -341,6 +354,8 @@ def events_for(srv, member, now=None):
     boards, snaps = {}, {}
     for s in sports:
         boards[s], snaps[s] = board(srv, s)
+    if complete is not None:                        # review-1220: a sport whose board was not read -> the answer is not kept
+        complete.append(all(b is not None for b in boards.values()))
     evs = core.watch_events(rows, boards, now=now, feeds_ok=_feeds_ok(snaps, now))
     for e in evs:
         e["link"] = "/#/picks?receipt=" + e["receipt_id"]
@@ -361,8 +376,10 @@ def get_pick_events(h, srv, q, member, scratch, name):
     key = ("dx_events", member, rev, int(time.time() // EVENTS_TTL), tuple(sorted(features().items())))
     try:
         def build():
-            return core.dumps({"version": core.VERSION, "as_of": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-                               "events": events_for(srv, member), "features": features()})
+            ok = []
+            doc = {"version": core.VERSION, "as_of": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                   "events": events_for(srv, member, complete=ok), "features": features()}
+            return core.dumps(doc), all(ok)
         return _send_cached(h, srv, key, build)
     except (Busy, wa.wstore.Busy):
         return _busy(h)
@@ -398,7 +415,7 @@ def _market_put(got, need, now, ok):
             _MARKETS.pop(next(iter(_MARKETS)))
 
 
-def _closes(srv, rows, now):
+def _closes(srv, rows, now, complete=None):
     """{receipt_id: closing line} for started receipts whose market has a saved, non-stale close and whose tracked line sits on
     that market's own move (closing_lines.in_band): an alternate line never borrows another line's close. Each market's
     (open, close) is kept per market for every member (_MARKETS), so 700 members with the same markets cost one read per market."""
@@ -430,6 +447,8 @@ def _closes(srv, rows, now):
             except Exception:                       # noqa: BLE001 - no closing database: nothing is said, nothing kept
                 ok = False
             _market_put(got, need, now, ok)
+            if not ok and complete is not None:
+                complete.append(False)
             have.update(got)
         want += [(r, k, have.get(k)) for r, k in cs2]
     lol = [(r, wa._lol_unit(r["settle_key"])) for r in started if r["sport"] == "lol"]
@@ -444,6 +463,8 @@ def _closes(srv, rows, now):
             except Exception:                       # noqa: BLE001
                 ok = False
             _market_put(got, need, now, ok)
+            if not ok and complete is not None:
+                complete.append(False)
             have.update(got)
         want += [(r, k, have.get(k)) for r, k in lol]
     sp = [(r, wa._sports_offer(r, r["settle_key"])) for r in started if r["sport"] in ("nba", "nfl")]
@@ -461,6 +482,8 @@ def _closes(srv, rows, now):
             except Exception:                       # noqa: BLE001
                 ok = False
             _market_put(got, need, now, ok)
+            if not ok and complete is not None:
+                complete.append(False)
             have.update(got)
         want += [(r, k, have.get(k)) for r, k in sp]
     for r, _, oc in want:
@@ -469,13 +492,13 @@ def _closes(srv, rows, now):
     return out
 
 
-def review_for(srv, member, now=None):
+def review_for(srv, member, now=None, complete=None):
     """D-N6 + D-N15 + the slip review's per-slip check time (D-N7): {close: {receipt_id: {close, rel}}, close_summary, tendencies,
     slips: {slip_id: {checked_at, problems}}}. No result, count of wins or money is read here."""
     import workspace_api as wa
     now = now if now is not None else time.time()
     rows = _rows(_REVIEW_SQL, (member, REVIEW_ROWS))
-    closes = _closes(srv, rows, now)
+    closes = _closes(srv, rows, now, complete)
     close = {}
     for r in rows:
         c = closes.get(r["receipt_id"])
@@ -510,9 +533,10 @@ def get_my_review(h, srv, q, member, scratch, name):
         return None
     try:
         def build():
-            doc = review_for(srv, member)
+            failed = []                             # review-1220: a closing-line read that failed -> answered, never kept
+            doc = review_for(srv, member, complete=failed)
             doc.update(as_of=datetime.now(timezone.utc).isoformat(timespec="seconds"), features=features())
-            return core.dumps(doc)
+            return core.dumps(doc), not failed
         return _send_cached(h, srv, key, build)
     except (Busy, wa.wstore.Busy):
         return _busy(h)

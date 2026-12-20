@@ -130,7 +130,7 @@ def _distinct_on():
 def bundle(name):
     parts = BUNDLES[name]
     if name.startswith("member."):                                              # distinct-1220
-        parts = parts + ((DISTINCT_PARTS[0],) if name.endswith(".css") else (DISTINCT_PARTS[1],)) if _distinct_on() else parts
+        parts = (parts + ((DISTINCT_PARTS[0],) if name.endswith(".css") else (DISTINCT_PARTS[1],))) if _distinct_on() else parts
     if name.startswith("member.") and os.environ.get("SCOUT_CS2_COMPARE") == "0":
         parts = tuple(p for p in parts if p not in ("duos.css", "duos.js", "duo-card.js"))
     mtimes = tuple((V3 / p).stat().st_mtime for p in parts)

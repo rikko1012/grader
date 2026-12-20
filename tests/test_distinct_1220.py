@@ -89,12 +89,53 @@ def test_slip_facts_gone_started_unknown_and_withheld():
     w = rec("3", "Cy", "under", 5.5, chance_withheld=True)
     board = core.Board([s, w])
     f = core.slip_facts([leg(a, "under"), leg(s, "over"), leg(w, "under"), dict(leg(a, "over"), sport="lol")],
-                        {"cs2": board, "lol": None}, None, now=NOW)
+                        {"cs2": board, "lol": None}, None, now=NOW, feeds_ok=lambda sport, book: True)
     assert [x["state"] for x in f["legs"]] == ["gone", "started", "same", "unknown"]
     assert f["legs"][2]["chance"] is None and f["legs"][2]["read"] == "Under"     # a held line prints no %
     assert [r["state"] for r in f["rechecks"]] == ["gone", "started"]            # no board read: nothing said
     assert f["pairs"] == [] or all(p["kind"] != "for" for p in f["pairs"])
     assert core.copy_problems(f) == []
+    # review-1220 (MINOR 5): a missing row is "gone" only while that app's feed is fresh and ok; otherwise nothing is said
+    for ok in (None, lambda sport, book: False):
+        f = core.slip_facts([leg(a, "under"), leg(w, "under")], {"cs2": board}, None, now=NOW, feeds_ok=ok)
+        assert f["legs"][0]["state"] == "unknown" and f["rechecks"] == []
+
+
+def test_unknown_leg_is_never_called_unchanged_or_unpaired_and_genie_is_free():
+    """review-1220 MAJOR 2: with a leg whose board could not be read, no "as you added it" / "no shared match" sentence, and the
+    Genie's "what changed" answer is unmatched (nothing charged)."""
+    a, b = rec("1", "Ann", "under", 25.5), rec("2", "Bo", "under", 20.5)
+    lol = dict(leg(a, "over"), sport="lol", row_id="77", player="Lee", player_key="lee", event_id="lol:1")
+    f = core.slip_facts([leg(a, "under"), lol], {"cs2": core.Board([a, b]), "lol": None}, None, now=NOW)
+    assert f["unresolved"] == 1 and f["rechecks"] == [] and f["notes"]["rechecks"] is None
+    assert f["notes"]["pairs"] == "No measured pair among these legs."
+    assert all("as you added" not in x for x in json.dumps(f).split('"'))
+    for q in ("What changed since I added them?", "Which leg does Grader like most?"):
+        out = core.genie_slip(f, q)
+        assert not out["matched"], (q, out)
+    # every leg read and unchanged: the true sentences come back
+    f = core.slip_facts([leg(a, "under"), leg(b, "under")], {"cs2": core.Board([a, b])}, None, now=NOW)
+    assert f["unresolved"] == 0 and f["notes"]["rechecks"] == "All 2 lines are as you added them."
+    out = core.genie_slip(f, "What changed since I added them?")
+    assert out["matched"] and out["sentences"] == ["All 2 lines are as you added them."]
+
+
+def test_goblin_leg_without_line_type_never_resolves_to_the_standard_row():
+    """review-1220 MINOR 5: the hub may not know a leg's line type; a goblin leg whose offer id changed is looked up across every
+    line type, an ambiguous market says nothing, and the standard row is never taken for it."""
+    gob = rec("1", "Ann", "over", 20.5)
+    gob["market"] = dict(gob["market"], line_type="goblin")
+    std = rec("2", "Ann", "under", 25.5)
+    new_gob = dict(gob, offer=dict(gob["offer"], offer_id="9"))                        # same goblin line, new offer id
+    l = leg(gob, "over")
+    f = core.slip_facts([l, leg(std, "under")], {"cs2": core.Board([new_gob, std])}, None, now=NOW, feeds_ok=lambda s, b: True)
+    assert f["legs"][0]["state"] == "same" and f["legs"][0]["line_now"] == 20.5
+    moved_gob = dict(gob, offer=dict(gob["offer"], offer_id="9", line=19.5))          # goblin moved: two line types, none at 20.5
+    f = core.slip_facts([l, leg(std, "under")], {"cs2": core.Board([moved_gob, std])}, None, now=NOW, feeds_ok=lambda s, b: True)
+    assert f["legs"][0]["state"] == "unknown" and f["rechecks"] == []                # never "no longer lists", never the standard row
+    f = core.slip_facts([dict(l, line_type="goblin"), leg(std, "under")], {"cs2": core.Board([moved_gob, std])}, None, now=NOW,
+                        feeds_ok=lambda s, b: True)
+    assert f["legs"][0]["state"] == "moved" and f["legs"][0]["line_now"] == 19.5     # with its line type: the goblin row
 
 
 def test_identity_finds_a_new_offer_id_after_a_line_move():
@@ -184,7 +225,7 @@ FLAGS = ("SCOUT_WB_SLIP_CHECK", "SCOUT_WB_GENIE_SLIP", "SCOUT_WB_TRACK_WATCH", "
 
 @pytest.fixture
 def srv(monkeypatch, tmp_path):
-    for k in ("REQUIRE_WHOP", "RENDER", "RAILWAY_ENVIRONMENT", "RAILWAY_ENVIRONMENT_NAME", "SCOUT_UPGRADE", "SPORTS_UI") + FLAGS:
+    for k in ("REQUIRE_WHOP", "RENDER", "RAILWAY_ENVIRONMENT", "RAILWAY_ENVIRONMENT_NAME", "SCOUT_UPGRADE", "SPORTS_UI", "SCOUT_WB_POLISH") + FLAGS:
         monkeypatch.delenv(k, raising=False)
     monkeypatch.setenv("SCOUT_GENIE", "1")
     monkeypatch.setenv("CS2_DATA_DIR", str(tmp_path))
@@ -300,6 +341,87 @@ def test_slip_explain_and_genie_slip_over_http(srv):
     assert st == 200 and g["matched"] and g["quota"]["questions_used"] == 1
     st, g, _ = req(srv, "POST", "genie-slip", {"legs": legs, "question": "What is the weather?"})
     assert st == 200 and not g["matched"] and g["quota"]["questions_used"] == 1      # unmatched: free
+
+
+def test_slip_explain_follows_the_board_and_never_keeps_a_blip(srv, monkeypatch):
+    """review-1220 MAJOR 1: the shared answer is keyed on the board read in this request (a generation, not id()), so a new board
+    body shows without any other route rebuilding it; a board read that failed is answered and never kept."""
+    a, b = rec("1", "Ann", "under", 25.5), rec("2", "Bo", "under", 20.5)
+    srv["board"]["recs"] = [a, b]
+    legs = [wire(leg(a, "under"), 0), wire(leg(b, "under"), 1)]
+    for _ in range(2):
+        st, doc, _ = req(srv, "POST", "slip-explain", {"legs": legs})
+        assert st == 200 and doc["legs"][0]["state"] == "same"
+    srv["board"]["recs"] = [dict(a, offer=dict(a["offer"], line=24.5)), b]             # the app moved Ann's line; nothing else ran
+    st, doc, _ = req(srv, "POST", "slip-explain", {"legs": legs}, user="u2")
+    assert st == 200 and doc["legs"][0]["state"] == "moved" and doc["legs"][0]["line_now"] == 24.5
+    # a board blip: answered with nothing said about those legs, and the next request reads the board again
+    real = workspace_books.records
+    calls = {"n": 0}
+
+    def flaky(srv_, sport):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise RuntimeError("blip")
+        return real(srv_, sport)
+    monkeypatch.setattr(workspace_books, "records", flaky)
+    srv["board"]["recs"] = [a, b]
+    st, doc, _ = req(srv, "POST", "slip-explain", {"legs": legs}, user="u3")
+    assert st == 200 and [x["state"] for x in doc["legs"]] == ["unknown", "unknown"]
+    assert "as you added" not in json.dumps(doc) and doc["notes"]["rechecks"] is None
+    st, doc, _ = req(srv, "POST", "slip-explain", {"legs": legs}, user="u4")
+    assert st == 200 and [x["state"] for x in doc["legs"]] == ["same", "same"]          # the blip answer was not kept
+    # the Genie is not charged for a slip it cannot read
+    calls["n"] = 0
+    st, g, _ = req(srv, "POST", "genie-slip", {"legs": legs, "question": "What changed since I added them?"}, user="u5")
+    assert st == 200 and not g["matched"] and g["quota"]["questions_used"] == 0
+
+
+def test_board_generation_never_repeats(srv):
+    """review-1220 MAJOR 1: a new board body always gets a new generation (id() of a freed list can come back)."""
+    gens = set()
+    for i in range(50):
+        srv["board"]["recs"] = [rec(str(i), "Ann", "under", 25.5)]
+        gens.add(distinct_api.board(None, "cs2", gen=True)[2])
+    assert len(gens) == 50
+    distinct_api.reset()
+    assert distinct_api.board(None, "cs2", gen=True)[2] not in gens                    # reset() never restarts the count
+
+
+def test_pick_events_and_my_review_never_keep_a_failed_read(srv, monkeypatch):
+    """review-1220 (advisor): pick-events with a board that could not be read, and my-review with a closing-line read that
+    failed, are answered and not kept."""
+    a = rec("1", "Ann", "under", 24.5, p_under=0.661)
+    seed("u1", [("rc-1", a, "under", 25.5, "under", NOW + 3600, iso(NOW - 600)),
+                ("rc-2", rec("7", "Old", "over", 10.5), "over", 10.5, "under", NOW - 7200, iso(NOW - 9000))])
+    real = workspace_books.records
+    monkeypatch.setattr(workspace_books, "records", lambda srv_, sport: (_ for _ in ()).throw(RuntimeError("blip")))
+    st, doc, _ = req(srv, "GET", "pick-events")
+    assert st == 200 and doc["events"] == []
+    monkeypatch.setattr(workspace_books, "records", real)
+    srv["board"]["recs"] = [a]
+    st, doc, _ = req(srv, "GET", "pick-events")
+    assert st == 200 and [e["kind"] for e in doc["events"]] == ["line_moved"]          # read again, not the kept blip
+    import closing_lines as cl
+    monkeypatch.setattr(cl, "enabled", lambda: True)
+    monkeypatch.setattr(cl, "lookup_idents", lambda idents, **k: (_ for _ in ()).throw(RuntimeError("db down")))
+    st, rv, _ = req(srv, "GET", "my-review")
+    assert st == 200 and rv["close"] == {}
+    monkeypatch.setattr(cl, "lookup_idents", lambda idents, **k: {i: {"open_line": 10.5, "line": 11.5, "lock_utc": None, "last_seen_at": None} for i in idents})
+    st, rv, _ = req(srv, "GET", "my-review")
+    assert st == 200 and rv["close"] == {"rc-2": {"close": 11.5, "rel": "better", "line_seen": 10.5}}
+
+
+def test_share_card_follows_the_polish_flag_too(monkeypatch):
+    """review-1220 MINOR 7: WAVE_B_SPEC names SCOUT_WB_POLISH for D-N9; either it or SCOUT_WB_SHARE_CARD at "0" turns Share off."""
+    for f in FLAGS + ("SCOUT_WB_POLISH",):
+        monkeypatch.delenv(f, raising=False)
+    assert distinct_api.features()["share_card"] is True
+    monkeypatch.setenv("SCOUT_WB_POLISH", "0")
+    assert distinct_api.features()["share_card"] is False
+    for f in FLAGS[:4]:
+        monkeypatch.setenv(f, "0")
+    assert distinct_api.any_on() is False                                       # nothing left on: the bundle is main's bytes
 
 
 def test_pick_events_and_my_review_over_http(srv, monkeypatch):

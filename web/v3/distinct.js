@@ -24,9 +24,11 @@
   /* the routes' own flags turn parts on: the Genie chips and Share stay hidden until an answer's `features` says they are on (each
      route answers its features; a route answering 403 / 404 turns its own part off) */
   var F = {slip: true, genie: false, watch: true, mypicks: true, share: false};
-  var S = {sig: '', facts: null, busy: false, timer: 0, open: false, genie: null, genieBusy: false, events: null, review: null,
-           reviewRev: null, eventsAt: 0, openReview: {}, reviewWait: 0};
-  function retryAfter(r) { var s = r && r.retry ? parseInt(r.retry, 10) : 0; return Math.max(60, isFinite(s) ? s : 0) * 1000; }
+  var S = {sig: '', facts: null, factsSig: '', trySig: '', busy: false, timer: 0, open: false, genie: null, genieBusy: false, events: null, review: null,
+           reviewRev: null, reviewAt: 0, eventsAt: 0, openReview: {}, reviewWait: 0, explainWait: 0, explainTries: 0, gen: 0};
+  var REVIEW_TTL = 600000;          /* the server keeps my-review 10 minutes: a close saved after the page loaded shows within that */
+  /* a busy / limited answer: wait what Retry-After says, at least `floor` seconds (my-review 60 s, the slip check 3 s) */
+  function retryAfter(r, floor) { var s = r && r.retry ? parseInt(r.retry, 10) : 0; return Math.max(floor == null ? 60 : floor, isFinite(s) ? s : 0) * 1000; }
 
   function num(x) { return typeof x === 'number' && isFinite(x); }
   function pct1(p) { return num(p) ? (p * 100).toFixed(1) + '%' : '\u2014'; }
@@ -46,6 +48,30 @@
     }, function () { return {status: 0, doc: null}; });
   }
   function hub() { return window.GraderDistinct || null; }
+  /* review-1220: one copy of the /mine doc and an id -> receipt map, rebuilt only when the hub's doc changes (a new doc, or older
+     pages added to it: hub stamp()). Before, every receipt button cloned the whole doc on every paint (~2 x N clones a tick). */
+  var M = {stamp: null, doc: null, byId: new Map(), at: 0, built: false};
+  function mineIdx() {
+    var g = hub();
+    if (!g) return M;
+    var st = g.stamp ? g.stamp() : null, now = Date.now();
+    /* an older hub without stamp(): one copy per paint at most (5 s) */
+    if (st !== null && st === M.stamp && M.built) return M;
+    if (st === null && M.built && now - M.at < 5000) return M;
+    var doc = null;
+    try { doc = g.mine(); } catch (e) { doc = null; }
+    var byId = new Map();
+    ((doc && doc.receipts) || []).forEach(function (r) { if (r && r.id != null) byId.set(r.id, r); });
+    M = {stamp: st, doc: doc, byId: byId, at: now, built: true};
+    return M;
+  }
+  function mineRev() {
+    var g = hub();
+    if (!g) return null;
+    if (g.rev) { try { return g.rev(); } catch (e) { return null; } }
+    var m = mineIdx().doc;
+    return m ? m.rev : null;
+  }
   function features(doc) {
     var f = doc && doc.features;
     if (!f) return;
@@ -105,12 +131,15 @@
     var head = (f.summary || [])[0] || '';
     var bal = (f.balance || []).map(function (b) { return '<li data-code="' + esc(b.code) + '">' + esc(b.text) + '</li>'; }).join('');
     var pairs = (f.pairs || []).map(function (p) { return '<li class="dx-pair dx-' + esc(p.kind) + '">' + esc(p.text) + '</li>'; }).join('');
+    /* review-1220: the "nothing to report" sentences come from the server (notes) and only when true for every leg; a leg whose board
+       could not be read is never described as unchanged or unpaired */
+    var notes = f.notes || {};
     var rec = (f.rechecks || []).map(function (r) { return '<li>' + esc(r.text) + '</li>'; }).join('') ||
-      ((f.summary || [])[1] ? '<li>' + esc(f.summary[1]) + '</li>' : '');
+      (notes.rechecks ? '<li>' + esc(notes.rechecks) + '</li>' : '');
     var legs = '<ol class="dx-legs">' + (f.legs || []).map(legRow).join('') + '</ol>';
     var explain = '<div class="dx-explain"' + (S.open ? '' : ' hidden') + '>' +
-      '<h4>How these legs go together</h4><ul class="dx-list">' + (pairs || '<li>No two legs here share a match: each leg stands on its own read.</li>') + '</ul>' +
-      '<h4>Since you added them</h4><ul class="dx-list">' + (rec || '<li>Every line is as you added it.</li>') + '</ul>' +
+      ((pairs || notes.pairs) ? '<h4>How these legs go together</h4><ul class="dx-list">' + (pairs || '<li>' + esc(notes.pairs) + '</li>') + '</ul>' : '') +
+      (rec ? '<h4>Since you added them</h4><ul class="dx-list">' + rec + '</ul>' : '') +
       (f.strongest ? '<p class="dx-strong">' + esc(f.strongest.text) + '</p>' : '') + genieHtml() +
       '<p class="dx-foot">From Grader\'s saved board data. Track rechecks every leg before it saves.</p></div>';
     return '<header><span class="dx-kicker">Slip check</span><h3>' + esc(head) + '</h3></header>' +
@@ -120,7 +149,8 @@
       explain;
   }
   function paintSlip() {
-    var ms = mounts(), f = S.facts, n = legsNow().length;
+    var legs = legsNow(), ms = mounts(), n = legs.length;
+    var f = S.facts && S.factsSig === sigOf(legs) ? S.facts : null;    /* review-1220: never the earlier slip's facts */
     ms.forEach(function (m) {
       var show = F.slip && !!f && n >= 2;
       if (m.hidden !== !show) m.hidden = !show;
@@ -137,16 +167,23 @@
     call('slip-explain', {legs: legs}).then(function (r) {
       S.busy = false;
       if (r.status === 403 || r.status === 404) { F.slip = false; S.facts = null; paintSlip(); return; }
-      if (r.status === 200 && r.doc && sig === sigOf(legsNow())) { features(r.doc); S.facts = r.doc; S.sig = sig; S.genie = null; }
+      if (r.status === 200 && r.doc && sig === sigOf(legsNow())) { features(r.doc); S.facts = r.doc; S.factsSig = sig; S.sig = sig; S.genie = null; S.explainTries = 0; }
       else if (r.status === 200 && legsNow().length >= 2) { clearTimeout(S.timer); S.timer = setTimeout(explainNow, 300); }   /* legs changed meanwhile */
+      else if (r.status !== 200 && sig === sigOf(legsNow()) && S.explainTries < 5) {
+        /* review-1220: busy / limited / failed: ask again after Retry-After (at least 3 s), at most 5 times for one slip */
+        S.explainTries++; S.explainWait = Date.now() + retryAfter(r, 3); S.sig = '';
+      }
       paintSlip();
     });
   }
   function watchSlip() {
     var legs = legsNow(), sig = sigOf(legs);
+    if (sig !== S.trySig) { S.trySig = sig; S.explainTries = 0; S.explainWait = 0; }
     if (sig !== S.sig) {
-      if (legs.length < 2) { S.sig = sig; S.facts = null; S.genie = null; paintSlip(); }
-      else { clearTimeout(S.timer); S.timer = setTimeout(explainNow, 700); S.sig = sig; }
+      if (legs.length < 2) { S.sig = sig; S.facts = null; S.genie = null; paintSlip(); return; }
+      paintSlip();                               /* the block hides at once: its facts belong to the earlier legs */
+      if (Date.now() < S.explainWait) return;    /* a busy answer: wait out its Retry-After */
+      clearTimeout(S.timer); S.timer = setTimeout(explainNow, 700); S.sig = sig;
     } else if (S.facts) paintSlip();          /* the hub repainted its section: keep the block in place */
   }
   function askGenie(q) {
@@ -182,9 +219,10 @@
         paintPicks();
       });
     }
-    var g = hub(), mine = g ? g.mine() : null, rev = mine ? mine.rev : null;
-    if (F.mypicks && rev != null && rev !== S.reviewRev && Date.now() >= S.reviewWait) {
-      S.reviewRev = rev;
+    var rev = mineRev();
+    /* a new receipt revision, or the server's 10-minute slot gone by (closes saved after the page loaded: review-1220) */
+    if (F.mypicks && rev != null && (rev !== S.reviewRev || now - S.reviewAt > REVIEW_TTL) && now >= S.reviewWait) {
+      S.reviewRev = rev; S.reviewAt = now;
       call('my-review').then(function (r) {
         if (r.status === 404) { F.mypicks = false; S.review = null; }
         else if (r.status === 200 && r.doc) { features(r.doc); S.review = r.doc; }
@@ -224,12 +262,7 @@
     return out;
   }
   function relWord(rel) { return rel === 'better' ? 'better line' : rel === 'worse' ? 'worse line' : 'same line'; }
-  function receiptOf(id) {
-    var g = hub(), mine = g ? g.mine() : null;
-    var list = (mine && mine.receipts) || [];
-    for (var i = 0; i < list.length; i++) if (list[i].id === id) return list[i];
-    return null;
-  }
+  function receiptOf(id) { return mineIdx().byId.get(id) || null; }
   function decorateReceipts() {
     var body = $('hub-picks-body');
     if (!body) return;
@@ -306,7 +339,7 @@
     var read = on ? (g ? g + ' ' + SIDE[r.side] : 'Lean ' + SIDE[r.side]) : (SIDE[r.scout_side] ? 'Grader\'s side: ' + SIDE[r.scout_side] : null);
     var p = on && num(r.displayed_p) ? r.displayed_p : null;
     var at = r.forecast_at || r.tracked_at;
-    var when = at ? new Date(at).toLocaleString(undefined, {month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit'}) : '';
+    var when = at ? new Date(at).toLocaleString(undefined, {month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZoneName: 'short'}) : '';
     return {title: r.player + ' ' + SIDE[r.side] + ' ' + lineTxt(r.line), market: [r.stat_label, r.period_label].filter(Boolean).join(' \u00b7 '),
             app: r.platform_label || '', read: read, letter: on ? (g || 'Lean') : null, chance: p, when: when, sport: r.sport};
   }
@@ -330,7 +363,7 @@
     x.fillStyle = '#FFFFFF'; x.font = '700 76px ' + font;
     wrap(x, f.title, 80, 280, W - 160, 88);
     if (f.letter) {
-      x.fillStyle = '#5BD69A'; round(x, 80, 520, 180, 180, 28); x.fill();
+      x.fillStyle = tileColor(f.letter); round(x, 80, 520, 180, 180, 28); x.fill();
       x.fillStyle = '#05121A'; x.font = '800 ' + (f.letter.length > 2 ? 64 : 96) + 'px ' + font; x.textAlign = 'center'; x.fillText(f.letter, 170, 645); x.textAlign = 'left';
     }
     x.fillStyle = '#E9ECF2'; x.font = '700 120px ' + font;
@@ -340,6 +373,11 @@
     if (f.when) x.fillText('Forecast saved ' + f.when, 80, 860);
     x.fillStyle = '#A9B6CE'; x.font = '600 34px ' + font; x.fillText(location.host + '/record \u00b7 Public Record', 80, 940);
     return c;
+  }
+  /* the letter tile's colour follows the letter (green A/B, amber C, red D/F, indigo Lean), as the board's value colours do */
+  function tileColor(l) {
+    var c = String(l || '').charAt(0);
+    return c === 'A' || c === 'B' ? '#5BD69A' : c === 'C' ? '#F2B84B' : c === 'D' || c === 'F' ? '#F07A7A' : '#8C9BFF';
   }
   function wrap(x, text, X, Y, maxW, lh) {
     var words = String(text).split(' '), line = '', y = Y;

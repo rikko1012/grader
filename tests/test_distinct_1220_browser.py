@@ -158,7 +158,7 @@ def test_slip_check_explain_genie_track_share_review(pw, env, size, engine, monk
             rids = [r[0] for r in con.execute("SELECT receipt_id FROM receipts ORDER BY leg_no")]
         assert all(re.fullmatch(r"[A-Za-z0-9_-]{4,64}", r) for r in rids), rids      # the deep link's id pattern fits Track's ids
         moved = move_first_line(monkeypatch)                                       # the app moves the first tracked line by 1
-        monkeypatch.setattr(distinct_api, "_closes", lambda srv, rows, now: {rids[0]: moved + 0.0})
+        monkeypatch.setattr(distinct_api, "_closes", lambda srv, rows, now, complete=None: {rids[0]: moved + 0.0})
         distinct_api.reset()
         p.goto(env.url + "/#/picks")
         p.wait_for_selector("#hub-picks-body .h-picks-group .u-pick")
@@ -182,6 +182,12 @@ def test_slip_check_explain_genie_track_share_review(pw, env, size, engine, monk
         p.evaluate("document.querySelector('#hub-picks-body .dx-share-btn').__mark = 1")
         p.wait_for_timeout(3500)                                                   # two decorate ticks: the button is kept, not rebuilt
         assert p.evaluate("(document.querySelector('#hub-picks-body .dx-share-btn')||{}).__mark") == 1
+        # review-1220 MAJOR 3: the /mine doc is copied only when it changes, never once per receipt per tick
+        p.evaluate("""(()=>{const g=window.GraderDistinct;window.__dxMine=0;window.GraderDistinct=Object.freeze({legs:g.legs,rev:g.rev,stamp:g.stamp,
+                      mine:()=>{window.__dxMine++;return g.mine();}});})()""")
+        p.wait_for_timeout(3500)                                                   # two ticks + the observer: no new copy
+        assert p.evaluate("window.__dxMine") <= 1, p.evaluate("window.__dxMine")      # one copy if the hub re-read /mine meanwhile
+        assert p.locator("#hub-picks-body .dx-share-btn").count() >= 1
         bw = p.evaluate("document.querySelector('#hub-picks-body .dx-share-btn').getBoundingClientRect().width")
         assert bw < 140, bw                                                        # a chip, not a full-width bar
         assert p.evaluate("getComputedStyle(document.querySelector('#dx-picks .dx-tend h3')).textAlign") in ("left", "start")
@@ -241,17 +247,17 @@ def move_first_line(monkeypatch):
         row = con.execute("SELECT row_id, line FROM receipts ORDER BY leg_no LIMIT 1").fetchone()
     real = distinct_api.board
 
-    def board(srv, sport):
-        b, snap = real(srv, sport)
+    def board(srv, sport, gen=False):
+        b, snap, g = real(srv, sport, gen=True)
         if b is None or sport != "cs2":
-            return b, snap
+            return (b, snap, g) if gen else (b, snap)
         recs = []
         for r in list(b.by_offer.values()):
             if str(r["offer"]["offer_id"]) == str(row[0]):
                 r = dict(r, offer=dict(r["offer"], line=row[1] - 1))
             recs.append(r)
         snap = dict(snap or {}, at=__import__("time").time(), feeds={k: {"state": "ok"} for k in ("prizepicks", "underdog")})
-        return distinct_core.Board(recs), snap
+        return (distinct_core.Board(recs), snap, g) if gen else (distinct_core.Board(recs), snap)
     monkeypatch.setattr(distinct_api, "board", board)
     return row[1] - 1
 

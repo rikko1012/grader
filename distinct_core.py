@@ -156,18 +156,36 @@ def read_text(rec):
 
 # ---------------------------------------------------------------------------------------------------------------- D-N5 slip check
 
-def resolve_leg(leg, board, now):
+LINE_TYPES = ("standard", "goblin", "demon")
+
+
+def resolve_leg(leg, board, now, feeds_ok=None):
     """A slip leg against its sport's board. -> (record now or None, state). state: "same" (the line the member added), "moved"
-    (same market, another line or offer now), "gone" (the app no longer lists the market), "started", "unknown" (no board)."""
+    (same market, another line or offer now), "gone" (the app no longer lists the market), "started", "unknown" (nothing definite:
+    no board, an alternate ladder with no row at the member's line, or a missing row while that app's feed is not fresh and ok).
+    review-1220: a leg without its line type is looked up across every line type (a goblin / demon leg never resolves to the
+    standard row); "gone" needs feeds_ok(sport, book) True (the watch_events rule) and no row of that market in any line type."""
     if board is None:
         return None, "unknown"
     rec = board.by_offer.get((leg.get("book"), str(leg.get("row_id"))))
+    rows = []
     if rec is None and leg.get("event_id") and leg.get("player_key") and leg.get("stat"):
-        key = (leg.get("sport"), leg.get("book"), str(leg["event_id"]), norm(leg["player_key"]), norm(leg["stat"]), norm(leg.get("period")),
-               leg.get("line_type") if leg.get("line_type") in ("goblin", "demon") else "standard")
-        rec = Board._one(board.by_ident.get(key), leg.get("line"))
+        lt = leg.get("line_type")
+        types = (lt if lt in ("goblin", "demon") else "standard",) if lt in LINE_TYPES else LINE_TYPES
+        head = (leg.get("sport"), leg.get("book"), str(leg["event_id"]), norm(leg["player_key"]), norm(leg["stat"]), norm(leg.get("period")))
+        by_type = [board.by_ident.get(head + (t,)) or [] for t in types]
+        with_rows = [r for r in by_type if r]
+        rows = [r for rs in with_rows for r in rs]
+        if len(with_rows) == 1:
+            rec = Board._one(with_rows[0], leg.get("line"))
+        elif with_rows:                             # several line types and no line type sent: only an exact row at the member's line
+            at = [r for r in rows if num((r.get("offer") or {}).get("line")) and num(leg.get("line")) and float(r["offer"]["line"]) == float(leg["line"])]
+            rec = at[0] if len(at) == 1 else None
     if rec is None:
-        return None, "gone"
+        if rows:                                    # the market is listed, which line is the member's is not definite
+            return None, "unknown"
+        ok = feeds_ok is not None and feeds_ok(leg.get("sport"), leg.get("book"))
+        return None, ("gone" if ok else "unknown")
     lk = lock_of(rec)
     if lk is not None and lk <= now:
         return rec, "started"
@@ -186,15 +204,18 @@ def _pair_leg(rec, side):
             "player": pl.get("name") or ""}
 
 
-def slip_facts(legs, boards, table, now=None):
+def slip_facts(legs, boards, table, now=None, feeds_ok=None):
     """The slip check + "Explain this slip" for one slip. legs: [{sport, book, row_id, side, line, event_id?, player_key?, stat?,
     period?, line_type?, player?}] in the member's order. boards: {sport: Board or None}. table: the slip_modes pair table or None.
-    -> {"legs": [...], "balance": [...], "pairs": [...], "rechecks": [...], "summary": [...], "strongest": {...}|None}. Count
-    facts only: no number here is new; each chance is the board's printed chance at the line on the board."""
+    feeds_ok(sport, book): True only when that app's feed is fresh and answering (a missing line is "gone" only then).
+    -> {"legs": [...], "balance": [...], "pairs": [...], "rechecks": [...], "summary": [...], "strongest": {...}|None,
+    "unresolved": n, "notes": {"pairs": text|None, "rechecks": text|None}}. Count facts only: no number here is new; each chance
+    is the board's printed chance at the line on the board. review-1220: the "nothing to report" sentences come from here (notes),
+    only when they are true for every leg: a leg with state "unknown" is never described as unchanged or unpaired."""
     now = now if now is not None else datetime.now(timezone.utc).timestamp()
     out_legs, pair_legs = [], []
     for i, l in enumerate(legs):
-        rec, state = resolve_leg(l, boards.get(l.get("sport")), now)
+        rec, state = resolve_leg(l, boards.get(l.get("sport")), now, feeds_ok)
         side = l.get("side")
         g_side = scout_side(rec) if rec else None
         m, pl, ev, of = ((rec or {}).get(k) or {} for k in ("market", "player", "event", "offer"))
@@ -291,11 +312,17 @@ def slip_facts(legs, boards, table, now=None):
     best = max((f for f in out_legs if f["on_side"] and f["chance"] is not None and f["state"] in ("same", "moved")),
                key=lambda f: f["chance"], default=None)
     strongest = None
-    if best is not None and n > 1:
+    # review-1220: "strongest leg here" only when every leg was read (an unread leg could be the strongest)
+    if best is not None and n > 1 and not any(f["state"] == "unknown" for f in out_legs):
         strongest = {"leg": best["i"], "text": f"Grader's strongest leg here: {best['player']} {SIDE[best['side']]} {line_txt(best['line_now'] if best['state'] == 'moved' else best['line'])}"
                      f" {best['stat_label']} · {best['read']}."}
+    unresolved = sum(1 for p in pair_legs if p is None)          # no board row now (gone or unknown): its pairs are not known
+    unknown = sum(1 for f in out_legs if f["state"] == "unknown")
+    notes = {"pairs": None if pairs else ("No two legs here share a match: each leg stands on its own read." if not unresolved
+                                           else "No measured pair among these legs."),
+             "rechecks": None if rechecks or unknown else (summary[1] if len(summary) > 1 else None)}
     return {"version": VERSION, "legs": out_legs, "balance": balance, "pairs": pairs, "rechecks": rechecks, "summary": summary,
-            "strongest": strongest}
+            "strongest": strongest, "unresolved": unknown, "notes": notes}
 
 
 # ---------------------------------------------------------------------------------------------------------------- Genie (slip)
@@ -328,20 +355,24 @@ def genie_slip(facts, question, persona=False):
     help_text = GENIE_PERSONA_HELP if persona else GENIE_HELP
     if not topics:
         return {"sentences": [help_text], "topics": [], "matched": False, "removed_numbers": 0, "suggestions": list(GENIE_SUGGESTIONS)}
+    # review-1220: a leg whose board row could not be read ("unknown") makes every "nothing to report" sentence unsafe (unchanged,
+    # unpaired, no strongest leg): with one on the slip the Genie says only definite facts, and with none left it answers the help
+    # text unmatched, so nothing is charged
+    sure = not facts.get("unresolved")
     said = []
     for t in topics:
         if t == "pairs":
             fors = [p["text"] for p in facts["pairs"] if p["kind"] == "for"]
             others = [p["text"] for p in facts["pairs"] if p["kind"] != "for"]
-            said += fors or ["No two legs here are a measured pair: each leg stands on its own read."]
+            said += fors or (["No measured pair among these legs."] if sure else [])
             said += others[:3]
         elif t == "risk":
-            said += [b["text"] for b in facts["balance"]] or ["No two legs share a side in one match, a team or a player."]
+            said += [b["text"] for b in facts["balance"]] or (["No two legs share a side in one match, a team or a player."] if sure else [])
             said += [p["text"] for p in facts["pairs"] if p["kind"] == "against"]
         elif t == "changed":
-            said += [r["text"] for r in facts["rechecks"]] or [s for s in facts["summary"][1:]] or ["Every line is as you added it."]
+            said += [r["text"] for r in facts["rechecks"]] or ([s for s in facts["summary"][1:]] if sure else [])
         elif t == "strongest":
-            said += [facts["strongest"]["text"]] if facts.get("strongest") else ["No leg on this slip is on Grader's side with a printed chance."]
+            said += [facts["strongest"]["text"]] if facts.get("strongest") else (["No leg on this slip is on Grader's side with a printed chance."] if sure else [])
     allowed = genie.allowed_numbers(facts)
     kept, removed = genie.verify(said, allowed)
     if not kept:
