@@ -145,7 +145,7 @@ def bundle(name):
     if name in POLISH_PARTS and os.environ.get("SCOUT_WB_POLISH", "").strip() == "1":
         parts = tuple(parts) + POLISH_PARTS[name]
     # --- /changelog-bell-1220 ---
-    mtimes =tuple((V3 / p).stat().st_mtime for p in parts)
+    mtimes = tuple((V3 / p).stat().st_mtime for p in parts)
     hit = _BUNDLE.get(name)
     if hit and hit[0] == mtimes:
         return hit[1]
