@@ -1,0 +1,48 @@
+{
+ "tables_meta": {
+  "built_at": "2026-12-18T23:59:59+00:00",
+  "rows": 341190,
+  "full_maps": 34119,
+  "players": 4673,
+  "teams": 1193,
+  "refits": [
+   "2026-11-30",
+   "2026-12-07",
+   "2026-12-14"
+  ],
+  "n_refits": 60,
+  "data_start": "2025-09-01",
+  "tables_sha": "7a995eb8eb205d4e",
+  "artifact_sha": "6e586047c5b1823a",
+  "version": "cm-2",
+  "rows_raw": 341674,
+  "unknown_env_rows": 20,
+  "history_rule": "HLTV database maps since 2025-09-01, complete scoreboards only (ten unique players, five per team, present nonnegative kills, one positive round count); unknown environment = overall history only; rows strictly before the match day; the latest weekly opponent refit on or before it; Elo at the start of that day"
+ },
+ "excluded_maps": {
+  "not_ten_rows": 44
+ },
+ "r2_overlap": {
+  "local_rows": 24661,
+  "export_rows": 24841,
+  "local_in_export": 1.0,
+  "export_in_local": 0.9927539148987561,
+  "local_maps": 2466,
+  "export_maps": 2484,
+  "maps_both": 2466,
+  "pass_99": true
+ },
+ "r2_rebuild": {
+  "shared_rows": 115698,
+  "both_with_lambda": 111747,
+  "within_0.05": 1.0,
+  "max_abs_diff": 5.684341886080802e-14,
+  "median_abs_diff": 0.0,
+  "lam_only_rebuilt": 0,
+  "lam_only_baseline": 0,
+  "pass_99": true
+ },
+ "hist_rows": 660733,
+ "series_rows": 128028,
+ "series_with_lam": 123766
+}

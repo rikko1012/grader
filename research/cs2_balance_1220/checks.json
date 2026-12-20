@@ -1,0 +1,126 @@
+{
+ "population_counts": {
+  "picks_rows": 53085,
+  "first_forecasts": 26421,
+  "board_standard_kh12_window": 21979,
+  "perf_cm2_before_start": 20437,
+  "scored": 19512,
+  "route_perf-2": 684,
+  "status_void": 661,
+  "route_perf-2-bo3": 723,
+  "route_None": 57,
+  "status_push": 169,
+  "logged_after_start": 78,
+  "status_open": 95,
+  "pool": 23134
+ },
+ "scored_rows": 19512,
+ "pool": 23134,
+ "R1": {
+  "rows": 19512,
+  "fail_rows": 0,
+  "fail_share": 0.0,
+  "fail_reasons": {},
+  "pass": true
+ },
+ "cm2_model_by_week": {
+  "2026-11-09": {
+   "cm-2": 3062
+  },
+  "2026-11-16": {
+   "cm-2": 3406
+  },
+  "2026-11-23": {
+   "cm-2": 1697
+  },
+  "2026-11-30": {
+   "cm-2": 5440
+  },
+  "2026-12-07": {
+   "cm-2": 2967
+  },
+  "2026-12-14": {
+   "cm-2": 2940
+  }
+ },
+ "tables_sha_distinct": 266,
+ "R3": {
+  "kills_rows": 10800,
+  "offline_computed": 10077,
+  "offline_ineligible": {
+   "ids_missing": 723
+  },
+  "within_0.5_of_all_kills_rows": 0.9276851851851852,
+  "within_0.5_of_computed": 0.9942443187456584,
+  "median_abs_diff": 0.003817558104383778,
+  "p90_abs_diff": 0.09629319390192492,
+  "pass": true,
+  "within_by_week": {
+   "2026-11-09": [
+    1475,
+    0.984406779661017
+   ],
+   "2026-11-16": [
+    1882,
+    0.9968119022316685
+   ],
+   "2026-11-23": [
+    902,
+    1.0
+   ],
+   "2026-11-30": [
+    2798,
+    0.9949964260185847
+   ],
+   "2026-12-07": [
+    1486,
+    0.9946164199192463
+   ],
+   "2026-12-14": [
+    1534,
+    0.9954367666232073
+   ]
+  }
+ },
+ "R4": {
+  "rows": 10460,
+  "within_0.5": 0.8979923518164435,
+  "median_abs_diff": 0.0,
+  "before_2026-12-05": 0.8639790737036467,
+  "from_2026-12-05": 0.9537995455693007
+ },
+ "side_recompute": {
+  "kills": {
+   "rows": 10800,
+   "saved_equals_recomputed": 10797,
+   "disagree": 3
+  },
+  "hs": {
+   "rows": 8712,
+   "saved_equals_recomputed": 8711,
+   "disagree": 1
+  }
+ },
+ "coverage": {
+  "kills": {
+   "rows": 10800,
+   "matches": 516,
+   "MB-1": 0.4532407407407407,
+   "F-L10": 1.0,
+   "H-core": 0.505
+  },
+  "hs": {
+   "rows": 8712,
+   "matches": 509,
+   "MB-1": 0.4382460973370064,
+   "F-L10": 1.0,
+   "H-core": 0.5222681359044995
+  }
+ },
+ "team_ids_per_match": {
+  "2": 478,
+  "1": 78,
+  "3": 4
+ },
+ "rows_team_id_missing": 397
+}
