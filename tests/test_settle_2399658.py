@@ -63,7 +63,8 @@ def hltv_db(monkeypatch):
         state["reads"] += 1
         assert params == {"mid": 2399658} and "mo.matchid" in extra
         nick = next(n for n in state["maps"] if hash(n) % 1000 + 1 == ids[0])
-        return [dict({"number": i + 1, "kills": k, "headshots": h, "rounds": 18 if i == 0 else 29, "won": True,
+        return [dict({"number": i + 1, "map": ("de_anubis", "de_dust2")[i], "kills": k, "headshots": h,
+                      "rounds": 18 if i == 0 else 29, "won": True,
                       "hltv_match": 2399658}, **({"partial": True} if state["partial"] and i == 1 else {}))
                 for i, (k, h) in enumerate(state["maps"][nick])]
     monkeypatch.setattr(hltv, "_connect", connect)
@@ -105,7 +106,8 @@ def test_fixes_only_this_matchs_short_settlements(db, hltv_db):
     res = json.loads(row(1)["result"])
     assert res["per_map"] == [[11, 8], [25, 14]] and res["rounds"] == [18, 29] and res["hltv_match"] == 2399658
     assert res["recheck_2399658"]["was"] == {"status": "settled", "actual": 28.0, "hit": 0}
-    assert json.loads(row(1)["actual_maps"])[1]["kills"] == 25
+    assert json.loads(row(1)["actual_maps"]) == ["de_anubis", "de_dust2"]                # the settlement's own shape: names
+    assert res["identity"] == "hltv id" and res["source"] == "hltv" and res["maps_used"] == [1, 2]   # labels readers accept
     log = [json.loads(x) for x in picklog.CORRECTIONS.read_text(encoding="utf-8").splitlines()]
     assert [x["id"] for x in log] == [1, 2, 3, 5, 8] and log[0]["new"] == {"status": "settled", "actual": 36, "hit": 1}
     import learning                                                       # the file learning checks agrees with the pick log
@@ -173,6 +175,27 @@ def test_a_no_op_with_skips_does_not_seal_the_job(db, hltv_db):
     assert out["skip"] == 1 and out["written_all"] == [] and not job.marker_path().exists()
     hltv_db["maps"]["Djon8"] = [(11, 8), (25, 14)]                       # next start: corrected and sealed
     assert job.run_once(sleep=lambda s: None)["written"] == 1 and job.marker_path().exists()
+
+
+def test_a_no_op_still_waiting_does_not_seal_the_job(db, hltv_db, monkeypatch):
+    db(1, "Djon8", SLUG, 30.0, "More", "settled", 28.0, 0, per_map=((11, 8), (17, 11)))
+    hltv_db["maps"]["Djon8"] = [(11, 8), (25, 14)]
+    hltv_db["partial"] = True                                             # every try: map 2 still incomplete
+    monkeypatch.setattr(job, "MAX_TRIES", 3)
+    out = job.run_once(sleep=lambda s: None)
+    assert out["retry"] == 1 and out["tries"] == 3 and out["written_all"] == [] and not job.marker_path().exists()
+    hltv_db["partial"] = False                                            # next start: corrected and sealed
+    assert job.run_once(sleep=lambda s: None)["written"] == 1 and job.marker_path().exists()
+
+
+def test_corrected_row_is_read_by_the_forecast_feedback_identity_rule(db, hltv_db):
+    db(1, "Djon8", SLUG, 30.0, "More", "settled", 28.0, 0,
+       result={"source": "hltv", "per_map": [[11, 8], [17, 11]], "hltv_match": 2399658, "identity": "canonical match"})
+    hltv_db["maps"]["Djon8"] = [(11, 8), (25, 14)]
+    assert job.run(apply=True)["written"] == 1
+    res = json.loads(row(1)["result"])
+    assert res["identity"] in ("canonical match", "hltv id")             # forecast_feedback/cs2_rounds.py accepts only these
+    assert sum(m[0] for m in res["per_map"]) == row(1)["actual"] == 36.0
 
 
 def test_rollback_flag_turns_the_job_off(db, hltv_db, monkeypatch):

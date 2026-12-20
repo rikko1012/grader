@@ -100,15 +100,16 @@ def _plan_row(r, cur):
         return dict(base, action="skip", reason=f"identity: HLTV map 1 {m1} != stored map 1 {old[:1]}")
     if any(x[key] is None for x in got):
         return dict(base, action="retry", reason=f"HLTV {key} not read yet")
-    maps = [{"number": x["number"], "kills": x["kills"], "headshots": x["headshots"], "won": x["won"]} for x in got]
-    status, maps_json, actual, hit = picklog._outcome(r, sum(x[key] for x in got), maps)
+    # actual_maps keeps the settlement's own shape: the map names (picklog.scope_result / settle_totals), never per-map dicts
+    status, maps_json, actual, hit = picklog._outcome(r, sum(x[key] for x in got), [x.get("map") for x in got])
     now = {"status": status, "actual": actual, "hit": hit}
     if (status, actual, hit) == (r["status"], r["actual"], r["hit"]):
         return dict(base, action="same", now=now)
+    # identity "hltv id": one of the labels readers accept (forecast_feedback.cs2_rounds); the job is named in recheck_2399658
     return dict(base, action="fix", now=now, maps=maps_json, flip=hit != r["hit"],
                 hltv={"source": "hltv", "rounds": [x["rounds"] for x in got], "won": [x["won"] for x in got],
                       "per_map": [[x["kills"], x["headshots"]] for x in got], "maps_used": [1, 2],
-                      "hltv_match": HLTV_MATCH, "identity": "hltv id (settle-2399658)"})
+                      "hltv_match": HLTV_MATCH, "identity": "hltv id"})
 
 
 def _write(row, stamp):
@@ -195,8 +196,9 @@ def run_once(sleep=time.sleep):
             break
         if i + 1 < MAX_TRIES:
             sleep(RETRY_S)
-    # never sealed on a no-op: rows were found but none written and some skipped -> no marker, the next start reads again
-    sealed = out is not None and out.get("error") is None and not (fixed == {} and out.get("skip"))
+    # never sealed on a no-op: rows were found but none written and some skipped or still waiting -> no marker, the next
+    # start reads again
+    sealed = out is not None and out.get("error") is None and not (fixed == {} and (out.get("skip") or out.get("retry")))
     if out is not None and out.get("error") is None:
         out["tries"] = i + 1
         out["written_all"] = [fixed[k] for k in sorted(fixed)]   # every row this job corrected, across tries
