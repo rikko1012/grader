@@ -15,21 +15,27 @@ two esports titles only, and it changes no rule of the frozen protocol:
                   settlement receipt of each offered side (live + sealed archive, one read snapshot). Decided = every offered side
                   agrees on one outcome; void / pending / rule_unverified / settlement_conflict / forecast_refused:<status> /
                   baseline_insufficient_history are counted and excluded, as the protocol lists them.
-                  Metrics exactly as NS-REL-3 names them: 3-outcome Brier of the model and of the empirical-at-line-1
+                  Pass metrics as NS-REL-3 defines them: 3-outcome Brier of the model and of the empirical-at-line-1
                   baseline (add-one over the outcomes possible at the line) per offer, the paired difference with an
                   event-clustered 95% bootstrap CI (gradecore.projection_study.interval, 2000 reps, seed 7); calibration of
                   the decided chance q = p_side / (p_over + p_under) for every offered side of every non-push decided offer,
                   pooled in the >= 57% region and per protocol bin, each with its event-clustered CI; Over and Under reported
-                  separately. Thresholds 1-5 are evaluated; verdict eligible_for_owner_review only when all pass.
-               3. write: one artifact per cohort (<root>/valcod-release/<cohort>.json, digest = protocol.body_digest) and a
+                  separately. Reported only (no pass rule): log loss of model and baseline (outcomes at probability 0 counted),
+                  projection MAE / bias of the model and of the baseline mean, and decided offers by settlement rule basis.
+                  Thresholds 1-5 are evaluated; verdict eligible_for_owner_review only when all pass. Only a COMPLETE pass
+                  (index current, settlements read, every cohort scored) is published; otherwise the summary says why.
+               3. write: every cohort's look (<root>/valcod-release-looks/<cohort>.json, digest = protocol.body_digest); the gate folder
+                  <root>/valcod-release/ holds ONLY the eligible artifacts (a cohort that stops passing loses its file); and a
                   constant-size summary (valcod-release-summary.json) read by the sports ops route: per cohort the counts,
                   the threshold results and what is still missing (settled offers and events short of 300 / 60).
   env_for()    VAL_GRADES / COD_GRADES (default "1"; "0" = rollback): for a Valorant / CoD row, the policy env names THIS
                cohort's own artifact, so gradecore.new_sports_policy re-derives it (every threshold, digest, protocol sha,
                cohort, model version and artifact sha) exactly as it would an owner-named artifact. A non-passing or missing
                artifact gives no letter: the switch can only ever authorise a cohort that passed NS-REL-3 on its own forward
-               record. No other sport is touched; an owner-named SCOUT_NEWSPORTS_EVAL_ARTIFACT is used when no cohort
-               artifact exists.
+               record. No other sport is touched; an owner-named SCOUT_NEWSPORTS_EVAL_ARTIFACT is used when this cohort
+               has no eligible artifact. NOTE: the protocol's verdict reads "eligible_for_owner_review"; with the switch on,
+               an eligible cohort shows letters without a separate owner step (owner rule "no shadow - ship live",
+               2026-12-20). VAL_GRADES=0 / COD_GRADES=0 restores the owner-review-only behaviour.
 
 Evidence class: prospective forward captures only (the protocol's rule); nothing replayed, nothing retrospective.
 """
@@ -53,7 +59,8 @@ SPORTS = ("valorant", "cod")
 SWITCH = {"valorant": "VAL_GRADES", "cod": "COD_GRADES"}
 INDEX = "valcod-release.db"
 SUMMARY = "valcod-release-summary.json"
-FOLDER = "valcod-release"
+FOLDER = "valcod-release"               # the gate folder: ONLY artifacts whose verdict is eligible (env_for reads here)
+LOOKS = "valcod-release-looks"          # every cohort's latest look, passing or not (evidence; never read by the gate)
 SUMMARY_MAX = 256 * 1024
 CYCLE_S = 1800
 PAGE = 400
@@ -106,8 +113,11 @@ def fingerprint(root, sport, env=None):
     """(name, mtime_ns, size) of this sport's cohort artifacts - part of member.board's cache key so a new, changed or
     withdrawn artifact re-gates the encoded board. One directory scan per sport per PRINT_S (700 concurrent readers share it).
     () for other sports or when the switch is off."""
-    if sport not in SPORTS or not grades_on(sport, env) or root is None:
+    if sport not in SPORTS or not grades_on(sport, env):
         return ()
+    if root is None:
+        from .member import _default_root
+        root = _default_root()
     now = time.monotonic()
     k = (str(root), sport)
     hit = _PRINTS.get(k)
@@ -180,6 +190,12 @@ def brier(p, outcome):
     return sum((p[k] - (1.0 if k == outcome else 0.0)) ** 2 for k in ("over", "under", "push"))
 
 
+def log_loss(p, outcome):
+    """Natural log loss; None when the observed outcome had probability 0 (reported as a count, never skipped silently)."""
+    v = p.get(outcome) or 0.0
+    return -math.log(v) if v > 0 else None
+
+
 def _interval(values, events):
     from gradecore.projection_study import interval
     return interval(values, events, reps=REPS, seed=SEED)
@@ -203,6 +219,14 @@ def score_cohort(cohort, items):
             continue
         decided.append(it)
     events = sorted({it["event"] for it in decided})
+    ll = {"model": [log_loss(it["probs"], it["outcome"]) for it in decided],
+          "baseline": [log_loss(it["baseline"], it["outcome"]) for it in decided]}
+    proj = {}
+    for who, key in (("model", "projection"), ("baseline", "baseline_projection")):
+        errs = [it[key] - it["value"] for it in decided if _num(it.get(key)) and _num(it.get("value"))]
+        proj[who] = {"n": len(errs), "mae": sum(abs(e) for e in errs) / len(errs) if errs else None,
+                     "bias": sum(errs) / len(errs) if errs else None}
+    bases = Counter(b for it in decided for b in (it.get("bases") or ["none"]))
     deltas = [brier(it["probs"], it["outcome"]) - brier(it["baseline"], it["outcome"]) for it in decided]
     ev = [it["event"] for it in decided]
     bd = _interval(deltas, ev) if deltas else {"mean": None, "ci95": None}
@@ -260,8 +284,16 @@ def score_cohort(cohort, items):
             "cohort": {**cohort, "model_version": protocol.MODEL_VERSION,
                        "model_artifact_sha256": protocol.MODEL_ARTIFACT_SHA256},
             "counts": {"selected": len(items), "settled_offers": len(decided), "events": len(events),
-                       "exclusions": dict(sorted(excl.items()))},
+                       "exclusions": dict(sorted(excl.items())),
+                       # decided offers by the basis of the settlement rules they used (registered_assumption = PrizePicks
+                       # scoped-maps / overtime assumption, valcod_settle) - countable separately, as the receipts record it
+                       "settled_by_rule_basis": dict(sorted(bases.items()))},
             "metrics": {"brier_delta": {"mean": bd["mean"], "ci95": bd["ci95"], "reps": REPS, "seed": SEED},
+                        "log_loss": {who: {"mean": (sum(v for v in vals if v is not None) / len(vals))
+                                           if vals and all(v is not None for v in vals) else None,
+                                           "zero_probability_outcomes": sum(v is None for v in vals)}
+                                     for who, vals in ll.items()},
+                        "projection": proj,
                         "calibration": {"pooled": pooled, "bins": bins}, "sides": sides},
             "thresholds": thresholds}
 
@@ -303,12 +335,14 @@ def compact(payload, rid):
             "sides": list(key[7]), "event": (r.get("identity") or {}).get("event_id") or r.get("event_id"),
             "status": r.get("status"),
             "probs": {k: probs.get(k) for k in ("over", "under", "push")} if r.get("status") == "ok" else None,
+            "projection": r.get("projection") if _num(r.get("projection")) else None,
             "baseline_values": baseline_values(r)}
     return (json.dumps(list(key), separators=(",", ":")), r.get("sport"), r["captured_at"], data), None
 
 
-def update_index(root, db, *, deadline, clock=time.monotonic, page=PAGE):
+def update_index(root, db, *, deadline, clock=time.monotonic, page=None):
     from . import forecast
+    page = page or PAGE
     src = Path(root) / forecast.DB_NAME
     if not src.exists():
         return {"state": "no_forecast_store"}
@@ -353,8 +387,7 @@ def side_key(data, side):
 
 def latest_receipts(spath, keys, *, deadline=None, clock=time.monotonic):
     """{offer_key: latest settlement receipt payload} over the live store and its sealed archive segments, from ONE read
-    snapshot: one IN query per 400 keys, plus an archive lookup per key only when segments exist. Keys with no receipt are
-    absent."""
+    snapshot: one IN query per 400 keys on the live table and on each sealed segment. Keys with no receipt are absent."""
     from . import receipt_archive as ra
     out, keys = {}, sorted(set(keys))
     spath = Path(spath)
@@ -370,13 +403,16 @@ def latest_receipts(spath, keys, *, deadline=None, clock=time.monotonic):
                 for k, seq, payload in con.execute(q, part):
                     if k not in best or seq > best[k][0]:
                         best[k] = (seq, payload)
-            if ra.manifest(con, "receipts"):
-                for k in keys:
+            if ra.manifest(con, "receipts"):           # sealed segments: one scan per segment per 400 keys
+                for i in range(0, len(keys), 400):
                     if deadline is not None and clock() >= deadline:
                         raise TimeoutError("archive lookup budget")
-                    row = ra.latest_archived_receipt(con, spath, k)
-                    if row is not None and (k not in best or row[1] > best[k][0]):
-                        best[k] = (row[1], row[3])
+                    part = keys[i:i + 400]
+                    where = "offer_key IN (%s)" % ",".join("?" * len(part))
+                    for k, seq, payload in ra._lookup(con, ra._root_of(spath), "receipts", "offer_key,seq,payload",
+                                                      where, part):
+                        if k not in best or seq > best[k][0]:
+                            best[k] = (seq, payload)
         finally:
             con.rollback()
     for k, (_, payload) in best.items():
@@ -385,6 +421,19 @@ def latest_receipts(spath, keys, *, deadline=None, clock=time.monotonic):
         except ValueError:
             continue
     return out
+
+
+def decided_facts(data, latest):
+    """(value, rule bases) of a decided capture's latest receipts (value from the first offered side)."""
+    value, bases = None, set()
+    for side in data["sides"]:
+        last = latest.get(side_key(data, side)) or {}
+        if value is None and _num(last.get("value")):
+            value = last["value"]
+        for r in last.get("rules_applied") or []:
+            if isinstance(r, dict) and isinstance(r.get("basis"), str):
+                bases.add(r["basis"])
+    return value, sorted(bases)
 
 
 def outcome_of(data, latest):
@@ -414,20 +463,52 @@ def outcome_of(data, latest):
     return "decided", next(iter(outs))
 
 
+def _write_summary(root, summary):
+    blob = json.dumps(summary, sort_keys=True, separators=(",", ":"), allow_nan=False, default=str)
+    if len(blob) > SUMMARY_MAX:
+        summary["cohorts"] = {k: {kk: v.get(kk) for kk in ("verdict", "settled_offers", "events", "missing")}
+                              for k, v in (summary.get("cohorts") or {}).items()}
+        blob = json.dumps(summary, sort_keys=True, separators=(",", ":"), allow_nan=False, default=str)
+    tmp = Path(root) / (SUMMARY + ".part")
+    tmp.write_text(blob, encoding="utf-8")
+    os.replace(tmp, Path(root) / SUMMARY)
+
+
+def _write_json(path, doc):
+    tmp = path.with_name(path.name + ".part")
+    tmp.write_text(json.dumps(doc, sort_keys=True, separators=(",", ":"), allow_nan=False), encoding="utf-8")
+    os.replace(tmp, path)
+
+
 def evaluate(root, *, seconds=20.0, now=None, clock=time.monotonic, force=False):
-    """One bounded pass: index -> score -> write. -> short status for the run report."""
+    """One bounded pass: index -> score -> write. -> short status for the run report.
+    A pass that runs out of time (index still behind, settlement read or scoring over budget) writes the summary with that
+    state, keeps the previous complete look's cohorts and gate files, and runs again next cycle (no 30-minute wait); it never
+    scores a partial index, so no verdict ever comes from part of the forward record."""
     from . import settle
     root = Path(root)
     t_end = clock() + max(1.0, float(seconds))
     last = read(root)
     wall = time.time() if now is None else now
-    if not force and last and 0 <= wall - (last.get("as_of") or 0) < CYCLE_S:
+    if not force and last.get("complete") and 0 <= wall - (last.get("as_of") or 0) < CYCLE_S:
         return "recent"
+    when = time.strftime("%Y-%m-%dT%H:%M:%S+00:00", time.gmtime(wall))
+    base = {"producer": TAG, "protocol": protocol.PROTOCOL, "model": protocol.MODEL_VERSION, "as_of": int(wall),
+            "evaluated_at": when, "switches": {s: grades_on(s) for s in SPORTS}}
+
+    def held(state, idx, skipped=None):
+        _write_summary(root, {**base, "complete": False, "state": state, "index": idx,
+                              "not_selected": skipped if skipped is not None else last.get("not_selected", {}),
+                              "cohorts": last.get("cohorts", {}), "cohorts_as_of": last.get("cohorts_as_of")})
+        return {"state": state, "index": idx}
+
     with closing(sqlite3.connect(root / INDEX, timeout=1)) as db:
         db.execute("PRAGMA journal_mode=WAL")
         _index(db)
         idx = update_index(root, db, deadline=t_end - 4, clock=clock)
         skipped = _meta(db, "skipped", {})
+        if idx.get("state") == "behind":
+            return held("indexing", idx, skipped)
         groups = defaultdict(list)
         for sport, data in db.execute("SELECT sport,data FROM chosen"):
             d = json.loads(data)
@@ -437,14 +518,11 @@ def evaluate(root, *, seconds=20.0, now=None, clock=time.monotonic, force=False)
     try:
         latest = latest_receipts(spath, wanted, deadline=t_end - 2, clock=clock)
     except TimeoutError:
-        return {"state": "budget", "index": idx}
-    when = time.strftime("%Y-%m-%dT%H:%M:%S+00:00", time.gmtime(wall))
-    out_dir = root / FOLDER
-    out_dir.mkdir(parents=True, exist_ok=True)
-    cohorts = {}
+        return held("budget_settlements", idx, skipped)
+    docs = {}
     for key in sorted(groups, key=lambda k: tuple(str(x) for x in k)):
         if clock() >= t_end:
-            return {"state": "budget", "index": idx}
+            return held("budget_scoring", idx, skipped)
         items = []
         for d in groups[key]:
             it = {"event": d["event"], "sides": d["sides"], "status": d["status"], "probs": d["probs"]}
@@ -452,36 +530,44 @@ def evaluate(root, *, seconds=20.0, now=None, clock=time.monotonic, force=False)
                 it["baseline"] = baseline_probs(d["baseline_values"], d["line"])
                 settled, outcome = outcome_of(d, latest)
                 it["settled"], it["outcome"] = settled, outcome
+                if settled == "decided":
+                    it["value"], it["bases"] = decided_facts(d, latest)
+                    it["projection"] = d.get("projection")
+                    vals = d["baseline_values"]
+                    it["baseline_projection"] = sum(vals) / len(vals) if vals else None
             items.append(it)
-        cohort = dict(zip(protocol.COHORT_KEYS, key))
-        doc = finish(score_cohort(cohort, items), when)
-        name = cohort_name(*key)
-        tmp = out_dir / (name + ".json.part")
-        tmp.write_text(json.dumps(doc, sort_keys=True, separators=(",", ":"), allow_nan=False), encoding="utf-8")
-        os.replace(tmp, out_dir / (name + ".json"))
-        c = doc["counts"]
+        docs[cohort_name(*key)] = finish(score_cohort(dict(zip(protocol.COHORT_KEYS, key)), items), when)
+    # complete look: every cohort's look to LOOKS; the gate folder holds exactly the eligible ones (a cohort that stops
+    # passing loses its file here, so its letters stop at the next board read)
+    looks, gate = root / LOOKS, root / FOLDER
+    looks.mkdir(parents=True, exist_ok=True)
+    gate.mkdir(parents=True, exist_ok=True)
+    eligible = set()
+    for name, doc in docs.items():
+        _write_json(looks / (name + ".json"), doc)
+        if doc["verdict"] == protocol.ELIGIBLE:
+            _write_json(gate / (name + ".json"), doc)
+            eligible.add(name)
+    for f in gate.glob("*.json"):
+        if f.stem not in eligible and f.name.split(".", 1)[0] in SPORTS:
+            f.unlink(missing_ok=True)
+    cohorts = {}
+    for name, doc in docs.items():
+        c, m = doc["counts"], doc["metrics"]
         cohorts[name] = {"verdict": doc["verdict"], "selected": c["selected"], "settled_offers": c["settled_offers"],
                          "events": c["events"], "exclusions": c["exclusions"],
+                         "settled_by_rule_basis": c["settled_by_rule_basis"],
                          "missing": {"settled_offers": max(0, protocol.MIN_SETTLED - c["settled_offers"]),
                                      "events": max(0, protocol.MIN_EVENTS - c["events"])},
-                         "brier_delta": doc["metrics"]["brier_delta"]["mean"],
-                         "brier_delta_ci95": doc["metrics"]["brier_delta"]["ci95"],
-                         "calibration_gap": doc["metrics"]["calibration"]["pooled"]["gap"],
-                         "sides": {s: {k: v for k, v in doc["metrics"]["sides"][s].items() if k != "calibration_region"}
+                         "brier_delta": m["brier_delta"]["mean"], "brier_delta_ci95": m["brier_delta"]["ci95"],
+                         "calibration_gap": m["calibration"]["pooled"]["gap"],
+                         "projection": m["projection"],
+                         "sides": {s: {k: v for k, v in m["sides"][s].items() if k != "calibration_region"}
                                    for s in ("over", "under")},
                          "failed": [t["id"] for t in doc["thresholds"] if not t["pass"]]}
-    summary = {"producer": TAG, "protocol": protocol.PROTOCOL, "model": protocol.MODEL_VERSION, "as_of": int(wall),
-               "evaluated_at": when, "index": idx, "not_selected": skipped,
-               "switches": {s: grades_on(s) for s in SPORTS}, "cohorts": cohorts}
-    blob = json.dumps(summary, sort_keys=True, separators=(",", ":"), allow_nan=False, default=str)
-    if len(blob) > SUMMARY_MAX:
-        summary["cohorts"] = {k: {kk: v[kk] for kk in ("verdict", "settled_offers", "events", "missing")}
-                              for k, v in cohorts.items()}
-        blob = json.dumps(summary, sort_keys=True, separators=(",", ":"), allow_nan=False, default=str)
-    tmp = root / (SUMMARY + ".part")
-    tmp.write_text(blob, encoding="utf-8")
-    os.replace(tmp, root / SUMMARY)
-    return {"state": "published", "cohorts": len(cohorts), "index": idx}
+    _write_summary(root, {**base, "complete": True, "state": "published", "index": idx, "not_selected": skipped,
+                          "cohorts": cohorts, "cohorts_as_of": when, "letters_authorised": sorted(eligible)})
+    return {"state": "published", "cohorts": len(cohorts), "eligible": len(eligible), "index": idx}
 
 
 def read(root):

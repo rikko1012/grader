@@ -125,13 +125,16 @@ def test_small_cohort_writes_a_failing_artifact_and_missing_counts(tmp_path):
     st = vr.evaluate(tmp_path, force=True)
     assert st['state'] == 'published' and st['cohorts'] == 1
     name = vr.cohort_name('valorant', 'prizepicks', 'standard', 'kills', 'maps1_2')
-    doc = json.loads((tmp_path / vr.FOLDER / (name + '.json')).read_text())
+    doc = json.loads((tmp_path / vr.LOOKS / (name + '.json')).read_text())
+    assert not (tmp_path / vr.FOLDER / (name + '.json')).exists()      # a failing look never sits in the gate folder
     assert doc['digest'] == proto.body_digest(doc) and doc['verdict'] == 'not_eligible'
     assert doc['counts']['settled_offers'] == 12 and doc['counts']['events'] == 4
     assert proto.artifact_problems(doc, {**doc['cohort']})                # the gate refuses it
     s = vr.read(tmp_path)
     assert s['cohorts'][name]['missing'] == {'settled_offers': 288, 'events': 56}
     assert 1 in s['cohorts'][name]['failed'] and 2 in s['cohorts'][name]['failed']
+    assert s['complete'] is True and s['letters_authorised'] == []
+    assert set(doc['metrics']) >= {'brier_delta', 'log_loss', 'projection', 'calibration', 'sides'}
 
 
 def test_exclusions_are_counted_not_scored(tmp_path):
@@ -163,12 +166,14 @@ def _passing(tmp_path):
     offers = _cohort_receipts(tmp_path, 320, 320)
     vr.evaluate(tmp_path, force=True)
     name = vr.cohort_name('valorant', 'prizepicks', 'standard', 'kills', 'maps1_2')
-    return offers, json.loads((tmp_path / vr.FOLDER / (name + '.json')).read_text())
+    return offers, json.loads((tmp_path / vr.LOOKS / (name + '.json')).read_text())
 
 
 def test_a_cohort_that_passes_every_threshold_is_eligible_and_gate_accepted(tmp_path):
     _, doc = _passing(tmp_path)
     assert doc['verdict'] == proto.ELIGIBLE, doc['thresholds']
+    gate = tmp_path / vr.FOLDER / (vr.cohort_name('valorant', 'prizepicks', 'standard', 'kills', 'maps1_2') + '.json')
+    assert json.loads(gate.read_text()) == doc and vr.read(tmp_path)['letters_authorised'] == [gate.stem]
     assert doc['metrics']['brier_delta']['ci95'][1] < 0
     assert nsp.artifact_problems(doc, 'valorant', proto.MODEL_VERSION, platform='prizepicks', stat='kills',
                                  scope='maps1_2', model_artifact_sha256=proto.MODEL_ARTIFACT_SHA256) == []
@@ -276,3 +281,86 @@ def test_attach_reads_history_once_per_player(tmp_path):
                                                                          [2, 'Lotus', 'sova', 20, 12]]
     other = {'offer': {'stat': 'kills', 'scope': 'maps1_2'}, 'research_log': {'player_id': 'x', 'games': []}}
     assert valcod_context.attach(d, 'valorant', [other], 5.0, env={valcod_context.SWITCH: '0'}) == 0
+
+
+# ---------------------------------------------------------------- review follow-ups (valcod-1220)
+
+def test_real_settlement_receipts_join_the_selected_captures(tmp_path):
+    """forecast receipt -> valcod_settle -> settle.record -> evaluate: the evaluator's key equals settle.offer_key for a
+    PrizePicks three-map series (assumption), a whole-number line (push) and an Underdog overtime map (official)."""
+    seen = M.NOW - timedelta(minutes=6)
+    cases = [('prizepicks', 19.5, series(maps=(1, 2, 3)), ('over', 'under')),
+             ('prizepicks', 20, series(), ('over', 'under')),
+             ('underdog', 19.5, series(overtime=(2,)), ('over',))]
+    spath = tmp_path / settle.DB_NAME
+    for platform, line, rows, sides in cases:
+        o = M.offer('valorant', 'o1', stat='kills', scope='maps1_2', line=line, platform=platform, sides=sides, seen=seen)
+        M.put(tmp_path, M.receipt(o, p_over=0.6))
+        for side in sides:
+            rec = vs.settle_rows(vo(platform, line=line), V_ID, side, rows, settled_at=V_AT, env={})
+            assert rec['status'] in ('win', 'loss', 'push'), rec
+            settle.record(spath, rec)
+    st = vr.evaluate(tmp_path, force=True)
+    assert st['state'] == 'published', st
+    c = vr.read(tmp_path)['cohorts']
+    pp = c[vr.cohort_name('valorant', 'prizepicks', 'standard', 'kills', 'maps1_2')]
+    ud = c[vr.cohort_name('valorant', 'underdog', 'standard', 'kills', 'maps1_2')]
+    assert pp['settled_offers'] == 2 and pp['exclusions'] == {}
+    assert pp['settled_by_rule_basis'].get(vs.ASSUMED) == 1               # the three-map series used the assumption
+    assert ud['settled_offers'] == 1 and ud['settled_by_rule_basis'].get('official') == 1
+    look = json.loads((tmp_path / vr.LOOKS / (vr.cohort_name('valorant', 'prizepicks', 'standard', 'kills', 'maps1_2')
+                                             + '.json')).read_text())
+    assert look['metrics']['projection']['model']['n'] == 2 and look['metrics']['projection']['baseline']['mae'] == 13.0
+
+
+def test_sealed_settlement_segments_are_read_in_batches(tmp_path, monkeypatch):
+    from sports.new_sports import receipt_archive as ra
+    _cohort_receipts(tmp_path, 6, 3)
+    calls = []
+    real = ra._lookup
+
+    def spy(con, root, table, cols, where, params, rowid=None):
+        calls.append(len(params))
+        return [('valorant|prizepicks|v0|over|32.5', 9, json.dumps({'settle_version': settle.VERSION, 'status': 'loss',
+                                                                     'outcome': 'under', 'value': 30}))] if table == 'receipts' else []
+    monkeypatch.setattr(ra, 'manifest', lambda con, table=None: [{'segment_id': 'x'}])
+    monkeypatch.setattr(ra, '_lookup', spy)
+    latest = vr.latest_receipts(tmp_path / settle.DB_NAME, [f'valorant|prizepicks|v{i}|{s}|32.5' for i in range(6)
+                                                             for s in ('over', 'under')])
+    assert calls == [12]                                                  # one batched scan, not one per key
+    assert latest['valorant|prizepicks|v0|over|32.5']['outcome'] == 'under'   # higher archived seq wins
+    assert real is not spy
+
+
+def test_budget_and_partial_index_never_publish_and_never_wait(tmp_path, monkeypatch):
+    _cohort_receipts(tmp_path, 8, 4)
+    monkeypatch.setattr(vr, 'PAGE', 3)
+    t = iter(range(0, 10000, 1))
+    out = vr.evaluate(tmp_path, seconds=6, clock=lambda: next(t) * 1.0)   # 2 s per page with a 6 s budget: still behind
+    assert out['state'] == 'indexing'
+    s = vr.read(tmp_path)
+    assert s['complete'] is False and s['state'] == 'indexing' and s['cohorts'] == {}
+    assert not (tmp_path / vr.FOLDER).exists()
+    assert vr.evaluate(tmp_path) != 'recent'                             # an incomplete pass does not wait the cycle
+    while vr.read(tmp_path).get('complete') is not True:
+        vr.evaluate(tmp_path)
+    assert vr.evaluate(tmp_path) == 'recent'
+
+
+def test_board_cache_follows_the_default_root(tmp_path, monkeypatch):
+    monkeypatch.setattr(member, '_default_root', lambda: tmp_path)
+    assert vr.fingerprint(None, 'valorant', {}) == ()
+    (tmp_path / vr.FOLDER).mkdir()
+    (tmp_path / vr.FOLDER / 'valorant.prizepicks.standard.kills.maps1_2.json').write_text('{}')
+    vr._PRINTS.clear()
+    assert vr.fingerprint(None, 'valorant', {})[0][0] == 'valorant.prizepicks.standard.kills.maps1_2.json'
+    assert vr.fingerprint(None, 'valorant', {'VAL_GRADES': '0'}) == ()
+
+
+def test_shadow_runner_runs_the_evaluator_on_the_wall_clock(tmp_path):
+    from sports.new_sports import shadow
+    out = shadow.run(tmp_path, env={shadow.ENV_FLAG: '1'}, sports=['valorant'])
+    assert out['status'] in ('ok', 'budget'), out
+    assert isinstance(out.get('valcod_release'), dict), out.get('valcod_release')
+    off = shadow.run(tmp_path, env={shadow.ENV_FLAG: '1', 'SCOUT_VALCOD_RELEASE': '0'}, sports=['valorant'])
+    assert 'valcod_release' not in off

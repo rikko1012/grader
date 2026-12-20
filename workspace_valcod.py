@@ -13,7 +13,7 @@ per-map values, those values):
   rounds      total rounds over the listed maps (Valorant always; CoD only when every listed map is Search & Destroy)
   overtime    Valorant: a listed map went past 24 rounds (12-12)
   high_round  Valorant: a listed map reached 24+ rounds (13-11 or overtime); CoD: a Search & Destroy map reached 10+ rounds
-  blowout     Valorant: a listed map ended in 17 or fewer rounds (13-4 or wider); CoD: a Search & Destroy map ended in 7 or
+  blowout     Valorant: a listed map ended in 18 or fewer rounds (13-5 or wider, margin 8+ as on the CS2 card); CoD: a Search & Destroy map ended in 7 or
               fewer rounds (6-1 or wider)
 doc["filters"] = {"maps": [[name, maps]], "agents" | "modes": [[name, maps]], "flags": {"high_round": n, "blowout": n,
 "overtime": n}} (counts of series). A flag is present only when its rounds are known: missing is never false.
@@ -24,7 +24,7 @@ import os
 SPORTS = ("valorant", "cod")
 SWITCH = "SCOUT_VALCOD_CONTEXT"
 VAL_REGULATION = 24          # 13-11 is the longest regulation map; more rounds = overtime
-VAL_BLOWOUT = 17             # 13-4 or wider
+VAL_BLOWOUT = 18             # 13-5 or wider: a margin of 8+ rounds, the CS2 card filter's blowout
 COD_SND_HIGH = 10            # 6-4 / 6-5
 COD_SND_BLOWOUT = 7          # 6-1 / 6-0
 SND = "Search & Destroy"

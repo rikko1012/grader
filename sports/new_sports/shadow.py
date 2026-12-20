@@ -875,7 +875,7 @@ def run(root, *, now=None, env=None, max_offers=MAX_OFFERS, max_settle=MAX_SETTL
                     for side in sorted(offer["sides"]):
                         # valcod-1220: Valorant / CoD rule overlay (valcod_settle; every other sport = settle.py unchanged)
                         from .valcod_settle import settle_from_history as _settle_side
-                        receipt = _settle_side(root, offer, r.get("identity"), side,
+                        receipt = _settle_side(root, offer, r.get("identity"), side, env=env,
                                                settled_at=at_iso, event_reader=event_reader)
                         receipt["shadow"] = {"runner": RUNNER, "clock": clock_name,
                                              "forecast_inputs_hash": r.get("inputs_hash")}

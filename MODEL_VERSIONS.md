@@ -13,6 +13,8 @@ research.MARKETS) and settle.py are not edited, so the model artifact sha and th
   - `SCOUT_VALCOD_PP_RULES` (default on, `=0` rollback): PrizePicks Maps 1-2 / 1-3 count their named maps only, and Valorant
     overtime counts. PrizePicks publishes no esports page, so this is a **registered assumption**: the same A1 assumption that
     settles PrizePicks Dota, and the CS2 board's practice. Every receipt names the rule and the basis `registered_assumption`.
+    Member-visible: member Track results (member.settle_answers) read these receipts, so tracked Valorant / CoD lines that
+    were held as unverified now settle.
   - Why: the Valorant 46-26 standard record was a biased subset. On 32,918 VLR Maps 1-2 player-series, a line settled only when
     no map 3 was played and neither map went to overtime (46.7% of series, mean 27.6 kills against 29.2 for all series), so
     the scored lines leaned Under by construction. 242 of 318 Valorant and 227 of 241 CoD selected lines were unverified.
@@ -21,7 +23,8 @@ research.MARKETS) and settle.py are not edited, so the model artifact sha and th
   exactly as the frozen protocol says. The summary is in ops `valcod_release`, with what is still missing per cohort.
 - **VAL_GRADES / COD_GRADES** (default on, `=0` rollback): a Valorant / CoD row's policy reads its own cohort's artifact.
   gradecore.new_sports_policy re-derives every threshold, so a letter appears only for a cohort that passes NS-REL-3 on its
-  forward record. A failing or missing artifact leaves the row exactly as today ("Model estimate", no letter).
+  forward record. A failing or missing artifact leaves the row exactly as today ("Model estimate", no letter). The
+  protocol verdict says "eligible_for_owner_review"; with the switch on there is no separate owner step.
 - **valcod-context-1220** (`SCOUT_VALCOD_CONTEXT`, default on): per-map map / agent / mode / rounds facts for the card
   filters. Data only; nothing enters a forecast.
 
