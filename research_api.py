@@ -90,17 +90,13 @@ def _cs2_row(srv, q):
 
 
 def _cs2_rev(srv, x):
-    """The identity of the grade behind a CS2 row: the saved distribution and outcomes the split chance re-reads (srv.BOARD),
-    when it was graded, the role hold and the shown read. A regrade at the same line is a new cache key, never the old answer."""
+    """The identity of what the split chance reads from the grade: the saved distribution (srv.BOARD), the row's outcomes and
+    the role hold. A regrade that changes them is a new split key, never the old answer; a regrade that changes nothing keeps
+    the key (the tabs never read the grade, so their keys carry none of this)."""
     import hashlib
     import workspace_api as wa
     g = (getattr(srv, "BOARD", None) or {}).get(x.get("id")) or {}
-    try:
-        rr = wa.read_rev(x)
-    except Exception:                                # noqa: BLE001
-        rr = None
-    raw = json.dumps([g.get("dist"), g.get("graded_at"), g.get("model_outcomes") or x.get("model_outcomes"), rr,
-                      bool(wa._role_held(x))], sort_keys=True, default=str)
+    raw = json.dumps([g.get("dist"), x.get("model_outcomes"), bool(wa._role_held(x))], sort_keys=True, default=str)
     return hashlib.sha256(raw.encode()).hexdigest()[:16]
 
 
@@ -185,9 +181,12 @@ def _cs2_tab(srv, x, tab):
     if tab == "form":
         lg = R.league()
         out = {"sport": "cs2"}
+        import research_cache as cache
         for side, name in (("team", team), ("opp", x.get("opp_name") or x.get("opponent"))):
             try:
                 out[side] = R.team_form(name, lg)
+            except cache.Busy:
+                raise                                # no free read slot: a retry (503), never a half-empty tab kept 90 s
             except Exception:                        # noqa: BLE001 - one side missing never hides the other
                 out[side] = None
         if out["team"] is None and out["opp"] is None:
@@ -239,8 +238,7 @@ def get_research(h, srv, q, member, scratch, name):
         x = _cs2_row(srv, q)
         if x is None:
             return h.send(404, {"error": "not found"})
-        key = ("ws_research", "cs2", tab, q["book"], q["id"], x.get("line"), x.get("prop"), str(x.get("scope") or "12"),
-               _cs2_rev(srv, x))
+        key = ("ws_research", "cs2", tab, q["book"], q["id"], x.get("line"), x.get("prop"), str(x.get("scope") or "12"))
         return _send(h, srv, key, _compute(lambda: _cs2_tab(srv, x, tab)), TAB_TTL)
     other = _OTHER.get(sport)
     if other is None:

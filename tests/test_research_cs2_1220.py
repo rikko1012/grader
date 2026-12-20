@@ -419,3 +419,77 @@ def test_slate_start_700_members_50_players_varied_filters(monkeypatch):
     print(f"700 members x 50 players: {took:.2f}s, peak {peak[0]} HLTV reads at once, {len(reads)} reads; "
           f"300 slider positions -> {len(keys)} split keys")
     assert len(keys) == 2 + 2 + 2
+
+
+def _hold_slots():
+    held = []
+    while R.READ_SLOTS.acquire(timeout=0.01):
+        held.append(1)
+    return held
+
+
+def test_busy_slots_make_form_and_maps_a_retry_never_a_half_empty_tab(base, monkeypatch):
+    """Form and maps catch a failed side as null; a busy read slot must instead be a 503 retry (a null side would be kept 90 s)."""
+    from types import SimpleNamespace
+    import research_api
+    research_cache.clear()
+    R.league_reset()
+    monkeypatch.setattr(R, "SLOT_WAIT", 0.05)
+    monkeypatch.setattr(R, "FORM_LOADER", None)
+    monkeypatch.setattr(R, "LEAGUE_LOADER", lambda a, b: (FX["league"]["def"], FX["league"]["events"], FX["league"]["ranks"]))
+    monkeypatch.setattr(R, "_league_path", lambda: str(Path(__file__).parent / "__no_such_dir__" / "league.json"))
+    held = _hold_slots()
+    try:
+        with pytest.raises(research_cache.Busy):
+            R.maps_merged(_x(), base)
+        st, body = research_api._compute(lambda: research_api._cs2_tab(SimpleNamespace(BOARD={}), _x(), "form"))()
+        assert st == 503 and b"research_unavailable" in body
+    finally:
+        for _ in held:
+            R.READ_SLOTS.release()
+        research_cache.clear()
+        R.league_reset()
+
+
+def test_league_read_sets_a_session_timeout_on_the_autocommit_pool(monkeypatch):
+    """Review finding 3: SET LOCAL is ignored on an autocommit connection (the pool's 5 s limit stayed). The league read runs a
+    session SET first - the pool resets it when the connection is handed back - and a failure of that SET is not swallowed."""
+    import hltv
+    seen = []
+
+    class Cur:
+        def __init__(self, fail):
+            self.fail = fail
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def execute(self, q, vars=None):
+            seen.append(q.strip().split("\n")[0])
+            if self.fail and q.lower().startswith("set"):
+                raise RuntimeError("SET refused")
+
+        def fetchall(self):
+            return []
+
+    class Con:
+        def __init__(self, fail=False):
+            self.fail = fail
+
+        def cursor(self):
+            return Cur(self.fail)
+
+        def rollback(self):
+            pass
+
+        def close(self):
+            pass
+    monkeypatch.setattr(hltv, "_connect", lambda: Con())
+    assert R._load_league("2026-07-01", "2025-11-05") == ([], [], [])
+    assert seen[0] == "SET statement_timeout = 60000" and len(seen) == 4
+    monkeypatch.setattr(hltv, "_connect", lambda: Con(fail=True))
+    with pytest.raises(RuntimeError):
+        R._load_league("2026-07-01", "2025-11-05")

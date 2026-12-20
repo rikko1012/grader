@@ -1225,6 +1225,8 @@ def maps_merged(x, base):
     for side, name in (("team_maps", team), ("opp_maps", opp)):
         try:
             out[side] = _team_maps(name)
+        except cache.Busy:
+            raise                                      # no free read slot: a retry (503), never a half-empty tab kept 90 s
         except Exception:                              # noqa: BLE001 - one block missing, never a failed card
             out[side] = None
     try:
