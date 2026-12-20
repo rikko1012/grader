@@ -708,7 +708,13 @@ def ingest_league(con, league, sources=SOURCES):
             except (net.HttpError, ValueError):
                 kb = adapters.Batch()
                 failed.append("event recovery unavailable")
-        for series, market in work:
+        work = list(work)
+        # svc-1220 (D8): per-league counts of why series were not read - held by the shared pace gate (no request sent,
+        # not recorded as an attempt), the sweep stopped by a 429 / hold, and series never reached - so a league that
+        # goes hours without a read can be explained from the ingest output. Counting only: no request, order or gate
+        # changes.
+        why = {"held": 0, "blocked_at": None, "not_reached": 0}
+        for i, (series, market) in enumerate(work):
             attempted=time.time()
             try:
                 evs = cache.fetch("kalshi:events", series, kalshi.REFRESH_S, lambda s=series: kalshi._events(s),
@@ -718,7 +724,10 @@ def ingest_league(con, league, sources=SOURCES):
                 blocked=(getattr(e,"status",None)==429 or getattr(e,"not_before",None) is not None)
                 if not getattr(e,"held",False):
                     progress.append((series,attempted,"limited" if blocked else "failed",0))
+                else:
+                    why["held"] += 1
                 if fair and blocked:
+                    why["blocked_at"], why["not_reached"] = series, len(work) - i - 1
                     break
                 continue
             # The ESPN lookup and the shared gate can take time. Don't mark
@@ -735,6 +744,7 @@ def ingest_league(con, league, sources=SOURCES):
             kalshi_cycle.record(league,progress)
             out["kalshi"]["series_checked"]=sum(v[2]=="ok" for v in progress)
             out["kalshi"]["series_total"]=len(series_list)
+            out["kalshi"]["series_skipped"]=why                 # svc-1220 (D8): telemetry only
         if failed:
             out["kalshi"]["errors"] = failed[:5]
     if "injuries" in sources:
