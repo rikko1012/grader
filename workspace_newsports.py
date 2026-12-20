@@ -469,25 +469,89 @@ def _college_split(rec):
     sc["validation"]["detail"] = reason
 
 
-def _use_workload(row, rec):
+def shared_workload_on():
+    """sweep-1220 NS-4 rollback: SCOUT_CBB_SHARED_WORKLOAD=0 -> each CBB quote shows only its own workload point."""
+    return os.environ.get("SCOUT_CBB_SHARED_WORKLOAD", "1") != "0"
+
+
+def _line_key(row):
+    o, i = row["offer"], row["identity"]
+    return (i["event_id"], i["player_id"], o["stat"], o["scope"], o["variant"], o["line"])
+
+
+def _same_forecast(row):
+    f = row["forecast"]
+    return (f["version"], f["artifact_sha256"], f["forecast_at"], f["p_over"], f["p_under"], f["p_push"], f["projection"])
+
+
+def _shared_workload(rows, sport):
+    """CBB only (sweep-1220 NS-4). One canonical line -> the verified workload point a sibling quote carries.
+
+    The worker attaches the point only to two-sided quotes, so an Underdog Higher-only quote of the
+    identical line and identical forecast kept the base total while PrizePicks showed the workload
+    total. Display only: the chance, side, letter, stake and slip state never read this. A line whose
+    quotes carry two different points shares none."""
+    if sport != "cbb" or not shared_workload_on():
+        return {}
+    from history_point import rate_projection
+    out = {}
+    for row in rows:
+        try:
+            if "forecast" not in row or not row.get("workload"):
+                continue
+            measured = rate_projection.checked(row, sport)
+            if not measured:
+                continue
+            k = _line_key(row)
+            item = (_same_forecast(row), measured, row["workload"][0]["version"])
+            out[k] = item if out.get(k, item) == item else None
+        except (KeyError, TypeError, ValueError, AttributeError, IndexError):
+            continue
+    return {k: v for k, v in out.items() if v}
+
+
+def _sibling_workload(row, sport, shared):
+    """-> (measured, version) for a quote with no point of its own, or None.
+
+    Requires the identical canonical line and the identical forecast (version, artifact, time, chances,
+    base total), and every other condition of the worker's attach except the offered sides."""
+    if not shared or sport != "cbb" or row.get("workload") or row.get("rotation"):
+        return None
+    try:
+        item = shared.get(_line_key(row))
+        if not item or item[0] != _same_forecast(row):
+            return None
+        from history_point import rate_projection
+        both = dict(row, offer=dict(row["offer"], sides={"over": None, "under": None}))
+        if not rate_projection.supported(both):
+            return None
+        return item[1], item[2]
+    except (KeyError, TypeError, ValueError, AttributeError, IndexError):
+        return None
+
+
+def _use_workload(row, rec, sibling=None):
     """Use the checked point only on unlettered estimates, keeping the forecast receipt intact."""
     from history_point import rate_projection
     sc = rec["scout"]
     if (not rec.get("research_only") or rec.get("slip_ok") or sc.get("chance_withheld")
             or sc.get("rotation") or sc.get("grade") or sc.get("units") or not sc.get("hold")):
         return
-    measured = rate_projection.checked(row, rec["sport"])
+    measured = rate_projection.checked(row, rec["sport"]) if row.get("workload") else None
+    version = row["workload"][0]["version"] if measured else None
+    if not measured and sibling:
+        measured, version = sibling
     if not measured:
         return
     total, n, rev = measured
     source = "Ice time and recent performance" if rec["sport"] == "nhl" else "Playing time and recent performance"
     msg = f"{source} across {n} games inform this total. The chance uses a separate distribution."
-    sc.update(projection=total, projection_model=row["workload"][0]["version"], projection_at=row["forecast"]["forecast_at"],
+    sc.update(projection=total, projection_model=version, projection_at=row["forecast"]["forecast_at"],
               workload_games=n, read_rev=row["forecast"]["id"] + "-" + rev[:16])
     sc["hold"]["reason"] = sc["validation"]["detail"] = msg
 
 
-def _record(row, sport):
+def _record(row, sport, shared=None):
     if "forecast" not in row:
         return _bare_record(row, sport)
     o, f, h = row["offer"], row["forecast"], row.get("history") or {}
@@ -534,8 +598,9 @@ def _record(row, sport):
     else:
         if sport == "cbb" and row.get("rotation"):
             _college_projection(row, rec["scout"])
-        if row.get("workload") and sport in ("nhl", "cbb"):
-            _use_workload(row, rec)
+        sibling = _sibling_workload(row, sport, shared) if shared else None
+        if (row.get("workload") or sibling) and sport in ("nhl", "cbb"):
+            _use_workload(row, rec, sibling)
         _estimate(rec, f, o.get("sides") or {})
         if (sport == "cbb" and rec["scout"].get("rotation")) or rec["scout"].get("workload_games"):
             _college_split(rec)
@@ -556,8 +621,9 @@ def _build(srv, sport):
         raise remote.Down("stale snapshot")
     records, index, props, left = [], {}, {}, {}
     shown, expired = {}, {}                  # per book: rows on the board / rows that aged out (newest observed_at)
-    for row in (doc.get("rows") or [])[:MAX_ROWS]:
-        why = _row_problem(row, sport, now)
+    checked = [(row, _row_problem(row, sport, now)) for row in (doc.get("rows") or [])[:MAX_ROWS]]
+    shared = _shared_workload([row for row, why in checked if not why], sport)
+    for row, why in checked:
         if why:
             left[why] = left.get(why, 0) + 1
             if why == "expired":
@@ -569,7 +635,7 @@ def _build(srv, sport):
                     expired[p] = max(expired.get(p, t), t)
             continue
         try:
-            rec = _record(row, sport)
+            rec = _record(row, sport, shared)
         except (KeyError, TypeError, ValueError, AttributeError, IndexError, OverflowError):
             left["malformed"] = left.get("malformed", 0) + 1
             continue

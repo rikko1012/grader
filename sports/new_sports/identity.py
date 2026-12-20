@@ -53,6 +53,10 @@ _CBB_PLAYERS = {
     '5060708': 'John Mobley Jr.', '5107148': 'Roddie Anderson III',
     '5144086': 'Nigel James Jr.', '5142715': 'Jason Crowe Jr.',
     '5314225': 'Leroy Blyden Jr.', '5254174': 'KJ Martin Jr.', '5177707': 'Corey Hadnot II',
+    # Dec 20. ESPN roster API and same-game PrizePicks rows carry the suffix
+    # on these IDs. Underdog omits it (sweep-1220 NS-3).
+    '5210917': 'Bruce Branch III', '5060709': 'Robert Wright III',
+    '5243130': 'Isaac Williams IV', '5037875': 'Tyrone Riley IV',
 }
 
 
