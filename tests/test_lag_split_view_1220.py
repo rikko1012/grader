@@ -6,6 +6,8 @@ import threading
 
 import pytest
 
+from tests.test_audit13_site import site  # noqa: F401  (the shared live-server fixture)
+
 import picklog
 from forecast_feedback import lag_summary
 
@@ -160,3 +162,25 @@ def test_view_under_concurrent_admin_calls(monkeypatch, tmp_path):
     for t in threads:
         t.join()
     assert len(out) == 20 and set(out) <= {200, 202} and 503 not in out
+
+
+def test_route_answers_202_pending_not_503_then_last_complete(site, monkeypatch, tmp_path):  # noqa: F811
+    import server
+    from tests.test_audit13_site import get
+    monkeypatch.setattr(server, "ADMIN_TOKEN", "tok123")
+    _db(monkeypatch, tmp_path, HELD + [None])
+    real = lag_summary.read
+
+    def locked(*a, **kw):
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(lag_summary, "read", locked)
+    h = get("/admin/unresolved.json?view=lag", headers={"X-Admin-Token": "tok123"})
+    assert h.code == 202 and h.body() == {"state": "pending", "why": "OperationalError"}
+    monkeypatch.setattr(lag_summary, "read", lambda *a, **kw: real(*a, **dict(kw, now=NOW)))
+    h = get("/admin/unresolved.json?view=lag", headers={"X-Admin-Token": "tok123"})
+    assert h.code == 200 and h.body()["state"] == "complete" and h.body()["open_after_8h"] == 4
+    monkeypatch.setattr(lag_summary, "read", locked)
+    h = get("/admin/unresolved.json?view=lag", headers={"X-Admin-Token": "tok123"})
+    assert h.code == 200 and h.body()["served"] == "last_complete" and h.body()["why"] == "OperationalError"
+    assert get("/admin/unresolved.json?view=lag").code == 404
