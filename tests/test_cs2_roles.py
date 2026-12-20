@@ -349,6 +349,10 @@ def test_never_a_model_input():
             with open(p, encoding="utf-8", errors="replace") as fh:
                 lines = fh.read().splitlines()
             hits = [ln for ln in lines if "cs2_roles" in ln]
+            if os.path.relpath(p, ROOT) == "research_cs2.py":
+                # research-data-1220 Role tab (display only, RESEARCH_TABS_1220): imports and reads card_role() for the tag
+                assert all(re.fullmatch(r"\s*(import cs2_roles|.*cs2_roles\.card_role\(.*)", ln) for ln in hits), p
+                continue
             if os.path.relpath(p, ROOT) != "server.py":
                 assert not hits, p
                 continue
