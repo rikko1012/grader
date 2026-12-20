@@ -471,3 +471,16 @@ No candidate demonstrated a reliable improvement; nothing promoted, no flag, no 
 Round-9 forward review scored the same day (R2_m1_0u, frozen rule + frozen judge, starts Nov 22 - Dec 9, 533 staked Map 1
 lines / 39 matches): staked 57.29% -> 58.08%, +0.79 [-0.14, +2.36] day-clustered, p 0.13; bad days 5 -> 5; gated-out Map 1
 staked 236-219 (51.9%). **Does not pass**; no change. Details in the round-11 RESULTS.md.
+
+## Round 12 - match kill balance / last-10 / roster-core H2H blends (cs2-balance-1220; frozen e61f3840 before scoring, results run once 2026-12-20)
+
+Definitions: `research/cs2_balance_1220/PREREG.md`; results `research/cs2_balance_1220/RESULTS.md`. TRAIN fit (2025-11-01..06-30) committed
+before scoring: MB-1 kappa 6.6518 alpha 0.7, L0 g 0.9963, F-L10 tau 144, H-core tau 55. Checks R1-R3 passed.
+
+| Candidate | TEST dMAE (Oct 1 - Dec 18, 2,123 m) | Holdout hit diff (19,512 rows, 516 m) | Over picks live -> cand | Under picks live -> cand | Verdict |
+|---|---|---|---|---|---|
+| MB-1 match kill balance | +0.004 [-0.007, +0.016] | -0.25 [-0.87, +0.30] pts; not testable (defined on 45% / 44% < 50%) | 53.75 -> 53.28 | 53.49 -> 53.50 | **Fails** (A1 A3 B0 B1 B2 B3 B4 C1) |
+| F-L10 last-10 blend | +0.000 [-0.003, +0.003] | -0.24 [-0.65, +0.13] pts | 53.75 -> 53.44 | 53.49 -> 53.32 | **Fails** (A1 B1 B2) |
+| H-core roster-core H2H blend | +0.003 [+0.001, +0.004] | -0.13 [-0.37, +0.08] pts | 53.75 -> 53.60 | 53.49 -> 53.37 | **Fails** (A1 A3 A5 B1 B2) |
+
+Nothing promoted; no flag, preview or forward check. MB-1 on the 2026-12-20 board would flip 11 Under -> Over (28 / 77 -> 39 / 66).

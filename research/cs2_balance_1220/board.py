@@ -72,13 +72,13 @@ def main():
         pf = data._perf_fields(f)
         if pf["version"] != "perf-cm2" or pf["cm2_lam"] is None:
             continue
-        key = (str(p.get("slug") or p.get("player") or "").lower(), p["prop"], float(p["line"]))
+        key = (str(p.get("player") or "").strip().lower(), p["prop"], float(p["line"]))
         best[key] = dict(pf, line=float(p["line"]), prop=p["prop"], forecast_id=f["id"], logged_at=f["logged_at"])
     recs = [r for r in b["records"] if r["market"]["period"] == "maps12" and r["market"]["stat"] in ("kills", "hs")]
     rows = []
     miss = 0
     for r in recs:
-        key = (str(r["player"]["key"]).lower(), r["market"]["stat"], float(r["offer"]["line"]))
+        key = (str(r["player"]["name"]).strip().lower(), r["market"]["stat"], float(r["offer"]["line"]))
         f = best.get(key)
         side = (r.get("scout") or {}).get("side")
         rows.append({"rec": r, "f": f, "side": side})

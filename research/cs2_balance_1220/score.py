@@ -297,7 +297,14 @@ def main():
     B = score_B(R, fc)
     print("B", B["rows"], flush=True)
     G = gates(A, B, fc)
-    res = {"fit_choice": fc, "fit_choice_sha256": want, "A": A, "B": B, "verdict": G,
+    # EXPLORATORY (not a PREREG rule, never gating): MB-1 / L0 with every board player of the match in the pool (no logged_at limit)
+    Rx = R.copy()
+    Rx["mb1_def"], Rx["S_A"], Rx["S_B"] = Rx.x_mb1_def, Rx.x_S_A, Rx.x_S_B
+    Bx = score_B(Rx, fc)
+    Bx = {"note": "exploratory: MB-1 pool = all first-grade board lambdas of the match, not only those logged by the row's time",
+          "rows": Bx["rows"], "live": {k: Bx["live"][k] for k in ("hit", "over_picks", "under_picks", "over_share")},
+          "cands": {k: Bx["cands"][k] for k in ("MB-1", "L0")}}
+    res = {"fit_choice": fc, "fit_choice_sha256": want, "A": A, "B": B, "B_exploratory_mb1_untimed": Bx, "verdict": G,
            "checks": json.load(open(os.path.join(HERE, "checks.json"))), "checks_r2": json.load(open(os.path.join(HERE, "checks_r2.json")))}
     json.dump(res, open(os.path.join(HERE, "results.json"), "w"), indent=1, default=str)
     print(json.dumps(G, indent=1))
