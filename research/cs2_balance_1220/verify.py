@@ -3,7 +3,8 @@ committed fit_choice.json; never calls score.py, never writes into the data fold
 (raw picks / forecasts loader, hits, MB-1 pools, L10, A-side MB-1 structure, sides, flips, bootstrap) - only the canonical-match rule
 (data.canon_map, the PREREG-cited pu_data rule), perf.hs_pmf / perf.kills_pmf (the live functions) and h2h_core pure rules are reused.
 
-    python verify.py OUT.json"""
+    python verify.py OUT.json             # main recompute
+    python verify.py --checks OUT.json    # raw-board recount, R1-R3 re-derived, artifact check, untimed MB-1"""
 from __future__ import annotations
 
 import bisect
@@ -481,7 +482,101 @@ def main():
     print(json.dumps(OUT, indent=1, default=str))
 
 
+def checks_mode(out_path):
+    """python verify.py --checks OUT.json: raw-board recount, R1 / R2 / R3 re-derived, artifact / model check, untimed MB-1 score."""
+    import cm2
+    o = {}
+    # board recount from the raw board pull (not board_effect.json)
+    with gzip.open(os.path.join(DATA, "board", "board.json.gz"), "rt", encoding="utf-8") as fh:
+        b = json.load(fh)
+    recs = [r for r in b["records"] if r["market"]["period"] == "maps12" and r["market"]["stat"] in ("kills", "hs")]
+    over = sorted((r["event"]["label"], r["player"]["name"], r["market"]["stat"], r["offer"]["line"], r["offer"]["platform"])
+                  for r in recs if (r.get("scout") or {}).get("side") == "over")
+    o["board_raw"] = {"board_at": b["board_at"], "records": len(recs), "sides": dict(Counter((r.get("scout") or {}).get("side") for r in recs)),
+                      "over": over}
+    eff = json.load(open(os.path.join(HERE, "board_effect.json")))
+    o["board_raw"]["over_keys_equal_board_effect"] = sorted(
+        (r["match"], r["player"], r["stat"], r["line"], r["platform"]) for r in eff["rows"] if r["side_now"] == "over") == over
+    # R1 / artifact
+    rr = load_picks()
+    fcs, _ = load_first()
+    rows, pool, _ = population(rr, fcs)
+    fit = cm2.FIT
+    bad, arts, mdl = Counter(), Counter(), Counter()
+    for r in rows:
+        pf = ((fcs[r["id"]].get("inputs") or {}).get("perf") or {})
+        c2 = pf.get("cm2_live") or {}
+        x = c2.get("features")
+        arts[c2.get("artifact_sha")] += 1
+        mdl[c2.get("model")] += 1
+        if not x or len(x) != 14:
+            bad["missing"] += 1; continue
+        lam = math.exp(fit["intercept"] + sum(bb * (v - m) / sd for bb, v, m, sd in zip(fit["coef"], x, fit["mean"], fit["std"])))
+        if abs(lam - c2["lambda"]) > 1e-6 * c2["lambda"]:
+            bad["replay"] += 1
+        if r["prop"] == "hs" and (pf.get("lambda_kills") is None or abs(pf["lambda_kills"] - c2["lambda"]) > 0.01):
+            bad["hs_lambda_kills"] += 1
+        if r["prop"] == "kills" and (pf.get("lambda") is None or abs(pf["lambda"] - c2["lambda"]) > 0.01):
+            bad["kills_lambda"] += 1
+    o["R1"] = {"rows": len(rows), "fail": dict(bad), "artifact_sha": dict(arts), "cm2_model": dict(mdl)}
+    # R2 rebuild vs baseline.pkl
+    S = pd.read_pickle(os.path.join(DATA, "hist_rows.pkl"))
+    Bp = pd.read_pickle("C:/Users/tikic/cs2_scout_ops/data/cs2_full/proj_full/baseline.pkl")[["matchid", "playerid", "cm2_lam12"]]
+    j = S[["matchid", "playerid", "lam"]].merge(Bp, on=["matchid", "playerid"]).dropna(subset=["lam", "cm2_lam12"])
+    d = (j.lam - j.cm2_lam12).abs()
+    o["R2_rebuild"] = {"rows": int(len(j)), "within_0.05": float((d <= 0.05).mean()), "max": float(d.max())}
+    # R3: fresh table build from hist_maps (the live cm2.build_tables code) and fresh projections for kills rows
+    h = pd.read_pickle(os.path.join(DATA, "hist_maps.pkl"))
+    t = D.cm2_tables(h)
+    diffs, miss = [], Counter()
+    nk = 0
+    for r in rows:
+        if r["prop"] != "kills":
+            continue
+        nk += 1
+        pf = ((fcs[r["id"]].get("inputs") or {}).get("perf") or {})
+        rs = pf.get("round_share") or {}
+        tid, oid = rs.get("team_id"), pf.get("hltv_opp_team")
+        if not r["pids"] or tid is None or oid is None or r["day"] is None or r["lan"] is None:
+            miss["ids_missing"] += 1; continue
+        q = cm2.projection(t, list(r["pids"]), int(tid), int(oid), int(r["day"]), bool(r["lan"]))
+        if q.get("ineligible"):
+            miss[q["ineligible"]] += 1; continue
+        diffs.append(abs(q["lambda"] - r["cm2_lam"]))
+    d = np.array(diffs)
+    o["R3"] = {"kills_rows": nk, "computed": len(d), "missing": dict(miss), "within_0.5_all": float((d <= 0.5).sum() / nk),
+               "within_0.5_computed": float((d <= 0.5).mean()), "median": float(np.median(d))}
+    # untimed MB-1 (exploratory in RESULTS) with my own pool
+    R = pd.DataFrame(rows).sort_values("id").reset_index(drop=True)
+    pu = pools(rows, pool, False)
+    R["S"] = R.id.map(lambda i: pu[i][2] + pu[i][3])
+    R["def"] = R.id.map(lambda i: pu[i][0] == 5 and pu[i][1] == 5)
+    R12 = np.array([((c.get("t1r") or 0) + 217.4) / ((c.get("t1w") or 0) + 10) + ((c.get("t2r") or 0) + 217.4) / ((c.get("t2w") or 0) + 10)
+                    for c in R.cin.map(lambda c: c or {})])
+    lam0 = R.cm2_lam.to_numpy(float)
+    mm = FC["MB-1"]["kappa"] * R12 / R.S.replace(0, np.nan).to_numpy()
+    lam = np.where(R["def"], lam0 * np.nan_to_num(mm, nan=1.0) ** FC["MB-1"]["alpha"], lam0)
+    hpk = R.hpk.map(lambda v: 0.5 if v is None or pd.isna(v) else float(v)).to_numpy()
+    prop, line, saved = R.prop.to_numpy(), R.line.to_numpy(), R.pick.to_numpy()
+    rs_ = np.array([side(p, l, k, ln) for p, l, k, ln in zip(prop, lam0, hpk, line)], dtype=object)
+    cs = np.array([side(p, l, k, ln) for p, l, k, ln in zip(prop, lam, hpk, line)], dtype=object)
+    flip = (saved == rs_) & (cs != None) & (cs != rs_)  # noqa: E711
+    pk = np.where(flip, cs, saved)
+    ow = (R.actual > R.line).to_numpy()
+    h0 = np.where(saved == "More", ow, ~ow).astype(float)
+    hh = np.where(pk == "More", ow, ~ow).astype(float)
+    o["MB1_untimed_exploratory"] = {"defined_kills": float(R["def"][prop == "kills"].mean()), "defined_hs": float(R["def"][prop == "hs"].mean()),
+                                    "W_L": wl(hh, np.ones(len(hh), bool)), "diff": boot(R.match.to_numpy(), hh - h0), "flips": int(flip.sum()),
+                                    "to_over": int((flip & (pk == "More")).sum()), "flipped_live_WL": wl(h0, flip), "flipped_cand_WL": wl(hh, flip)}
+    json.dump(o, open(out_path, "w"), indent=1, default=str)
+    print(json.dumps(o, indent=1, default=str))
+
+
 OPP_INDEX, PM_TEAM = {}, {}
+
+if __name__ == "__main__" and sys.argv[1] == "--checks":
+    checks_mode(sys.argv[2])
+    sys.exit(0)
 
 if __name__ == "__main__":
     hh = pd.read_pickle(os.path.join(DATA, "hist_maps.pkl"))

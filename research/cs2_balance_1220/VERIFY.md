@@ -100,7 +100,29 @@ R12 and S_A + S_B. Team B's rounds per map from the opponent's `t1r/t1w` equals 
 - The untimed pool, which is not the PREREG rule, would cover 73.4% / 74.0%.
 - MB-1's Over share is 4.66 pts from 50%, against the allowed 1.09 + 3 = 4.09, so B3 fails.
 - Every W-L, flip count and Over share matches RESULTS exactly. The intervals differ from RESULTS only by bootstrap seed.
-- Holm: the A1 one-sided p values are MB-1 0.756, F-L10 0.543 and H-core 0.994. All adjust to 1.0, as reported.
+- Holm: my own bootstrap gives A1 one-sided p values of MB-1 0.754, F-L10 0.514 and H-core 0.995. RESULTS has 0.756 / 0.543 /
+  0.994 with its own seed. Either set adjusts to 1.0. My B1(a) p values are 0.80, 0.88 and 0.87, which also adjust to 1.0.
+- **Untimed MB-1 (exploratory, re-derived with my own pool):**
+  - defined on 73.4% of kills and 74.0% of HS rows;
+  - W-L 10,387-9,125, diff -0.39 [-1.25, +0.39] pts;
+  - 1,804 flips (1,422 to Over), flipped rows 940-864 -> 864-940.
+
+  This matches RESULTS.
+
+## Live baseline reconstruction (re-derived, `verify.py --checks`)
+
+- **R1:** I replayed the saved `cm2_live.features` through `cm2.FIT` on all 19,512 rows: 0 failures.
+  - All rows carry `artifact_sha` `6e586047c5b1823a` and model `cm-2`.
+  - Every HS row's `lambda_kills` and every kills row's `lambda` equals `cm2_live.lambda` within 0.01.
+- **R2:** `hist_rows.lam` equals `baseline.pkl` `cm2_lam12` on 111,747 shared rows. 100% are within 0.05 and the max diff is
+  5.7e-14.
+- **R3:** I rebuilt the cm-2 tables from `hist_maps.pkl` with the live `cm2.build_tables` and re-projected every kills row.
+  - 92.77% of 10,800 kills rows are within 0.5 of the saved lambda.
+  - Among the 10,077 rows with saved team and opponent ids, 99.42% are within 0.5. The median |diff| is 0.0038.
+  - 723 rows lack an id.
+  - This is as reported, and it supports an as-of offline baseline.
+- **Picks export serves first grades.** 17,997 of the scored rows were later regraded (`regrades` > 0). Even so, the pick row's
+  lambda (kills rows) and its `logged_at` equal the first forecast's on every row.
 
 **Duplicates (exploratory, not gating):** the 19,512 rows are only 8,479 distinct (match, player, prop). Line moves and the two
 apps create repeats, and 5,368 (match, player, prop, book) keys have 2 or more rows. The intervals cluster by canonical match, as
@@ -125,17 +147,19 @@ They are all still negative, so the duplication does not hide a win.
 3. **MB-1 and B0.** The freeze-time 72% coverage counted every board player of the match. Under the frozen, timed rule MB-1 falls
    under the 50% floor, so it is "not testable" on B. Its point results are negative anyway, both timed (-0.25) and untimed
    (-0.39, exploratory). The fail does not depend on B0.
-4. **R3 coverage.** 723 kills rows lack a saved team or opponent id. They count as R3 misses (92.8%) and H-core is undefined on
-   them. Among rows with ids, agreement is 99.4%, which supports an as-of offline baseline.
+4. **R3 coverage.** 723 kills rows lack a saved team or opponent id. They count as R3 misses (92.8%; I re-derived this). H-core
+   is undefined wherever the opponent id is missing.
 5. **HS rows' `lambda` is the HS projection, not kills.** This is expected. The kills-lambda check was done on kills rows only,
    and R1 already ties the HS rows' `lambda_kills` to `cm2_live.lambda`.
 6. **Scope note.** `FACTOR_AUDIT.md` (repo root) gained a Round 12 section, which PREREG section 7 requires on a fail. Its
    figures match the results.
 
-## Board Overs (from `board_effect.json`, read 2026-12-20 05:23 UTC)
+## Board Overs (recounted from the raw board pull `board/board.json.gz`, board_at 2026-12-20 05:23:22 UTC)
 
-- I recounted the board at 105 Maps 1-2 kills/HS records: 28 Over and 77 Under.
+- I filtered the raw pull to `market.period == maps12` and stat kills/hs: 105 records, `scout.side` 28 Over and 77 Under.
+- The 28 Over keys (match, player, stat, line, platform) are identical to `board_effect.json`.
 - The 28 Over names and lines match the agent's list. Each line on both apps counts twice.
+- This is a snapshot, and the live board has moved since.
 - The 11 MB-1 Under-to-Over flips also match, giving 39 / 66.
 - MB-1 is defined on 2 of the 5 matches (BC.Game-FlyQuest and B8-Inner Circle).
 - MB-1 failed, so none of these flips is live.
