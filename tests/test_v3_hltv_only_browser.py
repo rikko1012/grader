@@ -247,8 +247,8 @@ def test_real_stadodo_docs_show_no_bo3_value_on_any_tab(browser, env, monkeypatc
             f, want = factor_rows(p), hv()
             assert f["Kills per round, official maps"].startswith(want["kpr3"]) and "HLTV" in f["Kills per round, official maps"], f
             assert want["kpr12"] in f["Kills per round, official maps"] and f"{want['maps3']} maps" in f["Kills per round, official maps"], f
-            assert f["Maps in his sample"].startswith(str(want["maps12"])) and "HLTV" in f["Maps in his sample"], f
-            assert f["Days since his last map"].startswith("8 ") and want["newest"] in f["Days since his last map"], f   # as_of 11-20 - 11-12
+            assert f["Maps in the player’s sample"].startswith(str(want["maps12"])) and "HLTV" in f["Maps in the player’s sample"], f
+            assert f["Days since last map"].startswith("8 ") and want["newest"] in f["Days since last map"], f   # as_of 11-20 - 11-12
             if label == "Headshots":
                 assert f["Headshot rate"].startswith(want["hs3"]), f
             assert not any(k in f for k in ("Opening kills", "Trade kills", "Recent kills per round")), f
@@ -276,7 +276,7 @@ def test_bo3_fields_stadodo_does_not_carry_are_dropped_too(browser, env, monkeyp
             assert "vs similar-ranked opponents" not in body and "awper" not in body, body[:300]    # BO3.gg rank band and AWP note
             f = factor_rows(p)
             if variant == "mutated":
-                assert f.get("Days since his last map", "").endswith("| Stake rule: max 1U"), f      # the grade's rule, not the HLTV 8 days
+                assert f.get("Days since last map", "").endswith("| Stake rule: max 1U"), f      # the grade's rule, not the HLTV 8 days
             if label == "Headshots":
                 ser = raw["history"]["hltv_series"]
                 over = sum(1 for g in ser[:10] if g["value"] > raw["record"]["offer"]["line"])

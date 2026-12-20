@@ -782,7 +782,7 @@
     var head = ['Map', 'Maps', 'Kills/map', 'KPR', 'HS%', 'K/D', 'Rating', 'ADR', 'KAST', 'Won'].map(function (h, i) { return '<th scope="col"' + (i ? ' class="sc-num"' : '') + '>' + h + '</th>'; }).join('');
     var rows = pool.list.map(function (m) { return detailRow(m.name, m.t); }).join('') + detailRow('All maps', pool.base, 'v3p-all');
     return '<details class="v3p-mapdetail"><summary>' + (L2 ? 'More numbers by map (KPR, HS%, K/D, Rating, ADR, KAST)' : 'All numbers by map') + '</summary><div class="v3p-tablewrap"><table class="v3p-maptable"><thead><tr>' + head + '</tr></thead><tbody>' + rows
-      + '</tbody></table></div><p class="sc-src">HLTV, last 12 months, every map he played. Rating, ADR and KAST weighted by rounds. Won: maps won–lost.</p></details>';
+      + '</tbody></table></div><p class="sc-src">HLTV, last 12 months, every map played. Rating, ADR and KAST weighted by rounds. Won: maps won–lost.</p></details>';
   }
   function outsideHtml(pool, inv) {
     if (!pool.out.length) return '';
@@ -825,12 +825,12 @@
         + ch + sub + '</span>'
         + '<span class="sc-scene__stats" data-n="' + stats.length + '">' + stats.join('') + '</span></button>';
     }).join('');
-    var src = ['HLTV, last 12 months, every map he played; deltas vs his all maps: Kills/map ' + fx(R.kpm(base), 1) + ', KPR ' + fx(R.kpr(base), 2)
+    var src = ['HLTV, last 12 months, every map played; deltas vs all maps: Kills/map ' + fx(R.kpm(base), 1) + ', KPR ' + fx(R.kpr(base), 2)
       + ', HS% ' + pctText(R.hs(base)) + ', K/D ' + fx(R.kd(base), 2)];
     if (pool.veto) src.push('In ' + per + ': Grader’s simulated veto, the share that puts the map in ' + per
       + (pool.list.some(function (m) { return m.inP == null && !m.inPer; }) ? ' (— = outside the veto’s shortlist for an open slot)' : ''));
     else if (pool.list.some(function (m) { return m.chance != null; })) src.push('map chance: HLTV simulated vetoes');
-    var miss = (pool.missing || []).length ? '<p class="v3p-miss">' + esc(pool.missing.join(', ') + (pool.missing.length === 1 ? ' is confirmed for ' : ' are confirmed for ') + per + (pool.missing.length === 1 ? ' and has' : ' and have') + ' no HLTV maps of his in the last 12 months, so no combined number includes it.') + '</p>' : '';
+    var miss = (pool.missing || []).length ? '<p class="v3p-miss">' + esc(pool.missing.join(', ') + (pool.missing.length === 1 ? ' is confirmed for ' : ' are confirmed for ') + per + (pool.missing.length === 1 ? ' and has' : ' and have') + ' no HLTV maps for this player in the last 12 months, so no combined number includes it.') + '</p>' : '';
     return '<div class="v3p-maps-list"><div class="v3p-maps-head"><h4>Maps</h4><span class="sc-muted">' + (L2 ? 'Research only: picking maps does not change the grade, chance or stake. ' : '') + (sel.length === 2 ? '2 maps combined · a third pick replaces the first' : sel.length === 1 ? '1 of 2 picked' : 'Pick 2 to combine') + '</span></div>' + miss + '<div class="v3p-mapcards">' + cards + '</div>'
       + '<p class="sc-src">' + esc(src.join(' · ')) + '</p>' + detailTable(pool) + outsideHtml(pool, inv) + '</div>' + pooledHtml(r, doc, pool, sel);
   }
@@ -1274,9 +1274,9 @@
       return '<tr><td>' + esc(m.date || '—') + '</td><td><b>' + esc((m.team || '—') + ' vs ' + (m.opponent || '—')) + '</b></td><td>' + esc((m.faced || []).join(', ')) + '</td><td class="sc-num">' + esc(sc) + '</td><td class="sc-num">—</td></tr>';
     }).join('');
     var head = function (cols) { return '<thead><tr>' + cols.map(function (c, i) { return '<th scope="col"' + (i >= cols.length - 2 ? ' class="sc-num"' : '') + '>' + esc(c) + '</th>'; }).join('') + '</tr></thead>'; };
-    return '<p class="h-history-note">A meeting counts when he faced 3 or more of tonight’s ' + esc(hh.opponent) + ' players (' + esc(hh.core.players.join(', ')) + '), under any team name, or the same team.</p>'
+    return '<p class="h-history-note">A meeting counts when the player faced 3 or more of tonight’s ' + esc(hh.opponent) + ' players (' + esc(hh.core.players.join(', ')) + '), under any team name, or the same team.</p>'
       + (rows ? '<div class="v3p-tablewrap"><table class="v3p-h2htable">' + head(['Date', 'Opponent then · maps', 'Faced', stat, 'At ' + r.offer.line]) + '<tbody>' + rows + '</tbody></table></div>' : '')
-      + (tc ? '<p class="h-history-note">His current team’s core against tonight’s core, without him:</p><div class="v3p-tablewrap"><table class="v3p-h2htable">' + head(['Date', 'Teams then', 'Faced', 'Maps won', stat]) + '<tbody>' + tc + '</tbody></table></div>' : '');
+      + (tc ? '<p class="h-history-note">Current team’s core against tonight’s core, without this player:</p><div class="v3p-tablewrap"><table class="v3p-h2htable">' + head(['Date', 'Teams then', 'Faced', 'Maps won', stat]) + '<tbody>' + tc + '</tbody></table></div>' : '');
   }
   function h2hCore(box, r, doc) {
     var sec = box.querySelector('#hub-card-body .h-h2h') || box.querySelector('.h-h2h');
@@ -1310,7 +1310,7 @@
 
   /* polish2: the Overview's "Likely maps" line (the hub's, HLTV's map chance, written as "62%") says which measure it is, with one
      decimal, and when Grader's veto covers the prop's maps it leads with the same In Maps 1-2 figures the map cards show, so the
-     Overview and the cards agree. Only the wording of that one line changes; the hub's "His kills a map there" part is kept. */
+     Overview and the cards agree. Only the wording of that one line changes; the hub's "Average kills a map there" part is kept. */
   function likelyMaps(box, r, doc) {
     var body = box.querySelector('#hub-card-body');
     if (!body || r.sport !== 'cs2' || !doc) return;
@@ -1321,7 +1321,7 @@
     if (!host) return;
     /* the hub's own wording is kept on the node, so a later paint (the HLTV map read landing after the first paint) rewrites it again */
     if (host.getAttribute('data-v3p-lm') !== host.innerHTML) host.__v3pOrig = host.innerHTML;
-    var tail = host.__v3pOrig || host.innerHTML, i = tail.indexOf('. His ');
+    var tail = host.__v3pOrig || host.innerHTML, i = tail.indexOf('. Average ');
     tail = i >= 0 ? tail.slice(i) : '';
     var hltv = mc.map(function (x) { return esc(x.name) + ' <b>' + esc(Number(x.pct).toFixed(1)) + '%</b>'; }).join(' · ');
     var pool = mapPool(r, doc), per = String(r.market.period_label || 'these maps');
@@ -1477,7 +1477,7 @@
       if (p.kind === 'champ') { var m = mean(gs.map(function (g) { return g.value; })); if (m != null) bits.push('average ' + fx(m, 1) + ' ' + p.stat + ' a game'); }
       else { var k = mean(gs.map(function (g) { return g.k; })), d = mean(gs.map(function (g) { return g.d; })), a = mean(gs.map(function (g) { return g.a; })); if (k != null && d != null && a != null) bits.push('average K/D/A ' + fx(k, 1) + ' / ' + fx(d, 1) + ' / ' + fx(a, 1)); }
       note = '<p class="v3p-pool__note" aria-live="polite"><b>' + esc(sel) + '</b> ' + esc(bits.join(', ')) + '.' + (p.kind === 'champ' ? ' The chart marks those series.' : '') + '</p>';
-    } else note = '<p class="v3p-pool__note" aria-live="polite">Tap one to see his numbers on it.</p>';
+    } else note = '<p class="v3p-pool__note" aria-live="polite">Tap one to see the player’s numbers on it.</p>';
     return '<section class="v3p-pool" aria-label="' + esc(p.word + ' played') + '"><header><h4>' + esc(p.word) + ' played</h4><p>' + esc(cap1(p.span)) + '. Past games only: the draft is set when the game starts.</p></header>'
       + '<div class="v3p-pool__strip">' + chips + '</div>' + note + '</section>';
   }
@@ -1784,7 +1784,7 @@
       if (s === 'nba') {
         var rc = eng('role_change'), sr = eng('starter_rate_l10');
         if (rc) add('Minutes change', (rc.value > 0 ? '+' : rc.value < 0 ? MINUS : '') + Math.abs(rc.value).toFixed(1) + ' min', 'Last 3 games against last 10 · ' + RES3.toLowerCase());
-        if (sr) add('Started', pc(sr.value), 'Share of his last 10 games');
+        if (sr) add('Started', pc(sr.value), 'Share of the last 10 games');
       } else {
         var share = S.part === 'targets' ? ['tgt_share_l3', 'Target share'] : S.part === 'rush_att' ? ['carry_share_l3', 'Carry share'] : null;
         if (S.part === 'targets') ENG.forEach(function (x) { if (x && /route/i.test(String(x.key || '')) && num(x.value) && x.status !== 'proxy' && !HEDGE3.test(String(x.label || ''))) add(String(x.label), x.value > 0 && x.value <= 1 && /share|rate/i.test(String(x.label)) ? pc(x.value) : fx(x.value, 1), RES3); });
@@ -1867,7 +1867,7 @@
     }).join('');
     var rows = gs.slice().reverse().map(function (g) { return '<tr><td>' + esc(g.d || '—') + '</td><td>' + esc((g.h === true ? 'vs ' : g.h === false ? 'at ' : '') + (g.o || '—')) + '</td><td class="sc-num">' + esc(raw(g.v)) + '</td><td>' + esc(word(g)) + '</td><td class="sc-num">' + esc(raw(g.p)) + '</td></tr>'; }).join('');
     return '<section class="v3p-o3"><header><div><h4>' + esc(stat + ' and ' + part.toLowerCase() + ', game by game') + '</h4><p>' + esc('Last ' + gs.length + ' games played, oldest on the left' + (num(line) ? '. Compared with today’s line of ' + line : '') + '.') + '</p></div></header>'
-      + '<div class="v3p-o3__plot" role="img" aria-label="' + esc(stat + ' above, ' + part.toLowerCase() + ' below, for his last ' + gs.length + ' games played. The table below lists every game.') + '">'
+      + '<div class="v3p-o3__plot" role="img" aria-label="' + esc(stat + ' above, ' + part.toLowerCase() + ' below, for the last ' + gs.length + ' games played. The table below lists every game.') + '">'
       + '<span class="v3p-o3__lab is-a">' + esc(stat) + '</span><span class="v3p-o3__lab is-b">' + esc(part) + '</span>'
       + (num(line) ? '<span class="v3p-o3__line" style="bottom:calc(var(--o3-dn) + ' + Math.round(line / vmax * 100) + ' * var(--o3-up) / 100)"><em class="sc-num">Line ' + esc(line) + '</em></span>' : '')
       + '<div class="v3p-o3__cols">' + cols + '</div></div>'
@@ -1900,7 +1900,7 @@
     }
     if (r.sport === 'cs2') {
       var pool = mapPool(r, doc), sel = pool.state === 'ok' ? defaultPick(id, pool).filter(function (x) { return pool.by[x] && pool.by[x].n > 0; }) : [], p = pool.state === 'ok' ? pooled(r, pool, sel) : null;
-      if (p && p.dv != null) cand.push({d: Math.abs(p.dv) < 1e-9 ? 0 : p.dv * up, html: 'On ' + esc(p.names) + ' he averages <b class="sc-num">' + esc(fx(p.v, 1)) + '</b> ' + (p.stat === 'hs' ? 'headshots' : 'kills') + ' a map, ' + esc(fx(Math.abs(p.dv), 1)) + ' ' + (p.dv > 0 ? 'above' : 'below') + ' the line’s pace of ' + esc(p.pace.text) + '.', smp: p.n + ' HLTV maps, last 12 months', tag: RES});
+      if (p && p.dv != null) cand.push({d: Math.abs(p.dv) < 1e-9 ? 0 : p.dv * up, html: 'On ' + esc(p.names) + ' the player averages <b class="sc-num">' + esc(fx(p.v, 1)) + '</b> ' + (p.stat === 'hs' ? 'headshots' : 'kills') + ' a map, ' + esc(fx(Math.abs(p.dv), 1)) + ' ' + (p.dv > 0 ? 'above' : 'below') + ' the line’s pace of ' + esc(p.pace.text) + '.', smp: p.n + ' HLTV maps, last 12 months', tag: RES});
     }
     if (sc.chance_withheld) ctx.push({html: 'Grader shows no chance on this line.' + (sc.hold && sc.hold.short ? ' ' + esc(sc.hold.short) + '.' : ''), smp: '', tag: ''});
     if (r.offer.moved_from != null && line != null) ctx.push({html: 'This line opened at <b class="sc-num">' + esc(r.offer.moved_from) + '</b> and is now <b class="sc-num">' + esc(line) + '</b>.', smp: bookAge(r.offer), tag: ''});
@@ -1934,14 +1934,14 @@
       var veto = pool.veto ? (m.inP != null ? 'Veto estimate · ' + fx(m.inP, 1) + '% in ' + per : '') : (m.chance != null ? 'HLTV map chance · ' + fx(+m.chance, 1) + '%' : '');
       var conf = m.conf ? 'Confirmed: ' + (m.conf.slot || 'in this series') + (m.conf.by ? ' · ' + m.conf.by + ' pick' : '') : '';
       return '<button type="button" class="v3p-t3' + (has ? '' : ' is-empty') + '" data-v3p-map="' + esc(m.key) + '" aria-pressed="' + (on >= 0) + '"' + (has ? '' : ' disabled')
-        + ' aria-label="' + esc(m.name + (has ? ', ' + fx(mv, 1) + ' ' + word + ' a map over ' + m.n + (m.n === 1 ? ' map' : ' maps') + (on >= 0 ? ', Pick ' + (on + 1) + ', press to remove' : ', press to pick') : ', none of his maps here in the last 12 months')) + '">'
+        + ' aria-label="' + esc(m.name + (has ? ', ' + fx(mv, 1) + ' ' + word + ' a map over ' + m.n + (m.n === 1 ? ' map' : ' maps') + (on >= 0 ? ', Pick ' + (on + 1) + ', press to remove' : ', press to pick') : ', no maps here in the last 12 months')) + '">'
         + '<span class="v3p-t3__img v3p-map2__art" aria-hidden="true"' + (PHOTO[m.key] ? '' : ' data-v3p-art="' + esc(a) + '"') + '>' + (PHOTO[m.key] ? '<img src="/v3/photo/map-' + m.key + '-320.webp" srcset="/v3/photo/map-' + m.key + '-320.webp 320w, /v3/photo/map-' + m.key + '-640.webp 640w" sizes="(min-width:1024px) 220px, 46vw" width="320" height="180" alt="" loading="lazy" decoding="async">' : '') + '<i class="v3p-t3__ck">' + (on >= 0 ? '✓' : '') + '</i></span>'
         + '<span class="v3p-t3__nm"><b class="v3p-mapname">' + esc(m.name) + '</b>' + (on >= 0 ? '<em>Pick ' + (on + 1) + '</em>' : '') + '</span>'
         + '<span class="v3p-t3__st">' + (has ? '<b class="sc-num">' + esc(fx(mv, 1)) + '</b> ' + word + ' a map · ' + m.n + (m.n === 1 ? ' map' : ' maps') : 'No maps here in 12 months') + '</span>'
         + (veto ? '<span class="v3p-t3__vt">' + esc(veto) + '</span>' : '') + (conf ? '<span class="v3p-t3__vt">' + esc(conf) + '</span>' : '') + '</button>';
     }).join('');
     var said = SAID[k] || (sel.length === 2 ? 'Two maps picked. Picking a third replaces Pick 1.' : sel.length === 1 ? 'One map picked. Pick one more to combine them.' : 'Pick two maps to combine them.');
-    var miss = (pool.missing || []).length ? '<p class="v3p-miss">' + esc(pool.missing.join(', ') + (pool.missing.length === 1 ? ' is confirmed for ' : ' are confirmed for ') + per + (pool.missing.length === 1 ? ' and has' : ' and have') + ' no HLTV maps of his in the last 12 months, so no combined number includes it.') + '</p>' : '';
+    var miss = (pool.missing || []).length ? '<p class="v3p-miss">' + esc(pool.missing.join(', ') + (pool.missing.length === 1 ? ' is confirmed for ' : ' are confirmed for ') + per + (pool.missing.length === 1 ? ' and has' : ' and have') + ' no HLTV maps for this player in the last 12 months, so no combined number includes it.') + '</p>' : '';
     var pair = '', p = pooled(r, pool, sel);
     if (p && p.v != null) {
       var proj = r.scout && r.scout.projection;
@@ -1950,10 +1950,10 @@
         var lo = Math.min(p.v, p.paceV), hi = Math.max(p.v, p.paceV), pad = Math.max((hi - lo) * 1.2, 2), a0 = Math.floor(lo - pad), a1 = Math.ceil(hi + pad), X = function (v) { return ((v - a0) / (a1 - a0) * 100).toFixed(1); };
         var ticks = [a0, Math.round((a0 + a1) / 2), a1];
         pair += '<div class="v3p-ps3" role="img" aria-label="' + esc('Average ' + fx(p.v, 1) + ' ' + word + ' a map against a line pace of ' + p.pace.text) + '"><span class="v3p-ps3__ax"></span>' + ticks.map(function (t) { return '<span class="v3p-ps3__tk sc-num" style="left:' + X(t) + '%">' + t + '</span>'; }).join('')
-          + '<span class="v3p-ps3__d" style="left:' + X(lo) + '%;width:' + ((hi - lo) / (a1 - a0) * 100).toFixed(1) + '%"></span><span class="v3p-ps3__m is-avg" style="left:' + X(p.v) + '%"><b class="sc-num">' + esc(fx(p.v, 1)) + '</b>his average</span><span class="v3p-ps3__m is-pace" style="left:' + X(p.paceV) + '%">line pace ' + esc(p.pace.text) + '</span></div>';
+          + '<span class="v3p-ps3__d" style="left:' + X(lo) + '%;width:' + ((hi - lo) / (a1 - a0) * 100).toFixed(1) + '%"></span><span class="v3p-ps3__m is-avg" style="left:' + X(p.v) + '%"><b class="sc-num">' + esc(fx(p.v, 1)) + '</b>average</span><span class="v3p-ps3__m is-pace" style="left:' + X(p.paceV) + '%">line pace ' + esc(p.pace.text) + '</span></div>';
       }
       pair += '<div class="v3p-q3"><div><small>Average on these maps</small><b class="sc-num">' + esc(fx(p.v, 1)) + ' a map</b><p>Pooled over ' + p.n + ' individual maps (exact ' + esc(p.value.text) + ').</p></div>'
-        + (p.paceV != null ? '<div><small>Line pace</small><b class="sc-num">' + esc(p.pace.text) + ' a map</b><p>What a ' + esc(r.offer.line) + ' ' + esc(per) + ' line needs. His average is ' + esc(fx(Math.abs(p.dv), 1)) + ' ' + (p.dv > 0 ? 'above' : p.dv < 0 ? 'below' : 'at') + ' it.</p></div>' : '')
+        + (p.paceV != null ? '<div><small>Line pace</small><b class="sc-num">' + esc(p.pace.text) + ' a map</b><p>What a ' + esc(r.offer.line) + ' ' + esc(per) + ' line needs. The average is ' + esc(fx(Math.abs(p.dv), 1)) + ' ' + (p.dv > 0 ? 'above' : p.dv < 0 ? 'below' : 'at') + ' it.</p></div>' : '')
         + (num(proj) ? '<div><small>Grader projection, ' + esc(per) + '</small><b class="sc-num">' + esc(proj.toFixed(1)) + '</b><p>The model’s own number for this match. It is not built from the map averages shown here.</p></div>' : '') + '</div>'
         + '<dl class="v3p-kv3"><div><dt>Kills per round</dt><dd class="sc-num">' + fx(p.kpr, 2) + '</dd></div><div><dt>Headshot %</dt><dd class="sc-num">' + pctText(p.hs) + '</dd></div><div><dt>K/D</dt><dd class="sc-num">' + fx(p.kd, 2) + '</dd></div><div><dt>Rating</dt><dd class="sc-num">' + fx(p.rating, 2) + '</dd></div></dl></div>';
     }
@@ -2018,7 +2018,7 @@
         '</b></div><small>' + (qbWork ?
         (combinedYards ? 'Estimated directly from ' + esc(form.n) + ' full games with passing and rushing stats. ' :
           'Based on ' + esc(form.n) + ' full games with passing stats. ') + 'Uses pass volume, completions and recent workload.' :
-        form.previous_clubs_only ? 'All ' + esc(form.n) + ' results for this period came before the team change. His new role may differ.' :
+        form.previous_clubs_only ? 'All ' + esc(form.n) + ' results for this period came before the team change. The new role may differ.' :
         'Based on ' + esc(form.n) + ' results for this stat and period. Recent games carry more weight.') + ' No grade or stake.</small>';
       if (firstScorer) {
         var recent = ((doc.history || {}).series || []).slice(0, form.n);

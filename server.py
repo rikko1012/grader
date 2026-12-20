@@ -1745,6 +1745,10 @@ def board_payload(book="underdog"):
     # ua-1 (owner 2026-11-30, every prop with a Grader side carries a stake): LAST, after the same-match cap and its cap_reason,
     # so the cap and its words work on the model's stake; units_model keeps that stake for every selection path
     units_all.cs2_rows(rows)
+    for x in rows:                            # nw-1220: frozen model files' reason phrases in neutral words (text only)
+        for k in ("reason", "stake_reason"):
+            if isinstance(x.get(k), str):
+                x[k] = grade_display.neutral_words(x[k])
     if moved is not None:
         _CL_MOVED[book] = moved               # closing lines only (never in the payload): the feed's line while a regrade is due
     # feed errors / sources reach members in words only - no host, port, driver or URL text (2026-10-13 audit)
@@ -4635,8 +4639,33 @@ def public(res):
         if isinstance(od.get("provenance"), dict):
             od["provenance"] = {k: od["provenance"][k] for k in _PROV_KEEP if k in od["provenance"]}
         res["odds"] = od
+    _neutral_card_text(res)
     protect_recipe(res)
     return res
+
+
+def _neutral_card_text(res):
+    """nw-1220 (owner: no he / him / his on member pages): the card's reason and note strings that frozen model files
+    write, in neutral words (grade_display.neutral_words). Text only - on the member copy, never the logged forecast."""
+    nw = grade_display.neutral_words
+    v = res.get("verdict")
+    if isinstance(v, dict):
+        for k in ("reason", "stake_reason", "cap_reason"):
+            if isinstance(v.get(k), str):
+                v[k] = nw(v[k])
+    for x in res.get("ladder") or []:
+        if isinstance(x, dict):
+            for k in ("reason", "stake_reason"):
+                if isinstance(x.get(k), str):
+                    x[k] = nw(x[k])
+    if isinstance(res.get("regional_note"), str):
+        res["regional_note"] = nw(res["regional_note"])
+    pb = res.get("player_block")
+    if isinstance(pb, dict) and isinstance(pb.get("team_note"), str):
+        pb["team_note"] = nw(pb["team_note"])
+    pf = res.get("perf")
+    if isinstance(pf, dict) and isinstance(pf.get("error"), str):
+        res["perf"] = dict(pf, error=nw(pf["error"]))
 
 
 # ---------------------------------------------------------------- keep the recipe private
@@ -4660,8 +4689,8 @@ _FLAG_RULES = (   # (starts with, member-friendly text or None = not shown)
     ("NO MARKET", "No betting market for this match - unit size limited"),
     ("STAND-IN", "Stand-in - playing for another team, unit size limited"),
     ("VETO UNCERTAINTY", None),
-    ("FORM FIGHT", "FORM FIGHT - his recent record at this line disagrees - no units"),
-    ("TAPE FIGHT", "TAPE FIGHT - his recent record at this line disagrees - small stake only"),
+    ("FORM FIGHT", "FORM FIGHT - the player's recent record at this line disagrees - no units"),
+    ("TAPE FIGHT", "TAPE FIGHT - the player's recent record at this line disagrees - small stake only"),
     ("0 units: SCOUT", "No upcoming match found - scouting view only"),
     ("0 units", None),
 )
@@ -4901,7 +4930,7 @@ def _public_flag(f, src=None, book=None):
         days = next((w for w in f.split() if w.isdigit()), None)
         return (f"Last official map {days} days ago" + (" - extra caution" if f.startswith("RUST") else "")) if days else None
     if f.startswith("TAPE:"):
-        return "Projection differs from his last-10 average"
+        return "Projection differs from the last-10 average"
     if f.startswith("HLTV STALE: "):                # its text is written for members (cs2_scout._hltv_staleness)
         return f[len("HLTV STALE: "):]
     if ": no Maps 1-2 on this map" in f:

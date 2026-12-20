@@ -58,8 +58,8 @@ export function panels(X) {
     const rk = hc.ranking, ork = hc.opp_ranking;
     const rows = [
       ['Kills per round, official maps', ho ? (num(hv.kpr3) ? `${n(hv.kpr3, 3)} ${hl3(`3 months · ${esc(hv.maps3)} maps${num(hv.kpr12) ? ` · 12 months ${n(hv.kpr12, 3)}` : ''}`)}` : null) : num(fw3?.kpr) ? `${n(fw3.kpr, 3)} <small>3 months · ${esc(fw3.maps)} maps</small>` : num(s.kpr) ? n(s.kpr, 3) : null, u('kpr')],
-      ['Tonight’s setting', tw ? `${tw === 'LAN' ? 'LAN' : 'Online'}${env?.[tonight]?.kpr != null ? ` · his ${tw} KPR ${n(env[tonight].kpr, 2)} <small>(${esc(env[tonight].maps)} maps)</small>` : ''}` : null, u('environment')],
-      ['Maps in his sample', ho ? (num(hv.maps12) ? `${esc(hv.maps12)} ${hl3('12 months, every map')}` : null) : s.maps_played != null ? esc(s.maps_played) : null, u('sample')],
+      ['Tonight’s setting', tw ? `${tw === 'LAN' ? 'LAN' : 'Online'}${env?.[tonight]?.kpr != null ? ` · ${tw} KPR ${n(env[tonight].kpr, 2)} <small>(${esc(env[tonight].maps)} maps)</small>` : ''}` : null, u('environment')],
+      ['Maps in the player’s sample', ho ? (num(hv.maps12) ? `${esc(hv.maps12)} ${hl3('12 months, every map')}` : null) : s.maps_played != null ? esc(s.maps_played) : null, u('sample')],
       ['Opponent', c?.match?.opponent ? esc(c.match.opponent) + (num(ork?.rank) ? ` <small>VRS #${esc(ork.rank)}</small>` : '') : null, u('opponent') ? 'Kills it gives up: used' : 0],
       ...(r.market.stat === 'hs' ? [['Headshot rate', ho ? (num(hv.hs3) ? `${n(hv.hs3, 1)}% ${hl3('3 months')}` : null) : num(fw3?.hs_pct) ? n(fw3.hs_pct, 1) + '%' : null, u('hs_per_kill')]] : []),
       ['Best of', c?.match?.bo ? 'BO' + esc(c.match.bo) : null, u('rounds') ? 'Expected rounds: used' : 0],
@@ -67,28 +67,28 @@ export function panels(X) {
       ['Vs teams ranked like the opponent', rb && rb.maps ? `${sgn((rb.ratio - 1) * 100, 0)}% kills per round <small>(${esc(rb.maps)} maps vs #${Math.max(1, rb.opp_rank - (rb.band || 10))}–${rb.opp_rank + (rb.band || 10)})</small>` : null, 0],
       ['Team VRS rank', num(rk?.rank) ? `#${esc(rk.rank)}${rk.change ? ` <small>(${rk.change > 0 ? '▲' : '▼'}${Math.abs(rk.change)} in 4 weeks)</small>` : ''}` : null, 0],
       ['Opponent VRS rank', num(ork?.rank) ? `#${esc(ork.rank)}${ork.change ? ` <small>(${ork.change > 0 ? '▲' : '▼'}${Math.abs(ork.change)} in 4 weeks)</small>` : ''}` : null, 0],
-      ['Rank gap', num(rk?.rank) && num(ork?.rank) ? `${rk.rank < ork.rank ? 'His team is ranked' : rk.rank > ork.rank ? 'Opponent is ranked' : 'Same rank'}${rk.rank !== ork.rank ? ` ${Math.abs(rk.rank - ork.rank)} places higher` : ''}` : null, 0],
+      ['Rank gap', num(rk?.rank) && num(ork?.rank) ? `${rk.rank < ork.rank ? 'Team is ranked' : rk.rank > ork.rank ? 'Opponent is ranked' : 'Same rank'}${rk.rank !== ork.rank ? ` ${Math.abs(rk.rank - ork.rank)} places higher` : ''}` : null, 0],
       ['CT · T rating', hl && num(hl.ct_rating) ? `${n(hl.ct_rating, 2)} · ${n(hl.t_rating, 2)}` : null, 0],
       ['Round Swing', hl && num(hl.round_swing) ? sgn(hl.round_swing, 2) + '%' : null, 0],
-      ['Recent kills per round', !ho && num(s.kpr_recent) ? `${n(s.kpr_recent, 3)}${num(s.trend_pct) ? ` <small>(${sgn(s.trend_pct, 0)}% vs his window)</small>` : ''}` : null, 0],
+      ['Recent kills per round', !ho && num(s.kpr_recent) ? `${n(s.kpr_recent, 3)}${num(s.trend_pct) ? ` <small>(${sgn(s.trend_pct, 0)}% vs the player’s window)</small>` : ''}` : null, 0],
       ['Head-to-head, team vs opponent', hc.h2h ? `${esc(hc.h2h.wins)}–${esc(hc.h2h.losses)} in series <small>12 months</small>` : null, 0],
       ['Win chance, betting markets', num(c?.p_win) ? pct(c.p_win) : null, 0],
       ['Opening kills', !ho && num(ck.opening?.kills_per_round) ? `${n(ck.opening.kills_per_round, 3)}/round · ${pc0(ck.opening.duel_win)} duels won` : null, 0],
       ['Trade kills', !ho && num(ck.trade_pr) ? n(ck.trade_pr, 3) + '/round' : null, 0],
-      ho ? ['Days since his last map', num(hv.days) ? `${esc(hv.days)} ${hl3(`last map ${esc(hv.newest)}`)}` : ck.rest_rule ? '30 or more' : null, ck.rest_rule ? 'Stake rule: max 1U' : 0]
-        : ['Days since his last map', num(ck.days_since_last_map) ? esc(ck.days_since_last_map) : null, num(ck.days_since_last_map) && ck.days_since_last_map >= 30 ? 'Stake rule: max 1U' : 0],
+      ho ? ['Days since last map', num(hv.days) ? `${esc(hv.days)} ${hl3(`last map ${esc(hv.newest)}`)}` : ck.rest_rule ? '30 or more' : null, ck.rest_rule ? 'Stake rule: max 1U' : 0]
+        : ['Days since last map', num(ck.days_since_last_map) ? esc(ck.days_since_last_map) : null, num(ck.days_since_last_map) && ck.days_since_last_map >= 30 ? 'Stake rule: max 1U' : 0],
     ];
     out.push(sec('cs2-factors', 'Every factor', factorTable(rows, show) + (show ? note('Used = it moves this projection. Weight 0 = shown for context: a factor moves grades only after a chronological test.') : ''), true));
     if (rb && rb.maps) out.push(sec('cs2-rank-band', 'Vs similar-ranked opponents', kv([
       [`Vs teams ranked #${Math.max(1, rb.opp_rank - (rb.band || 10))}–${rb.opp_rank + (rb.band || 10)} <small>(opponent #${esc(rb.opp_rank)})</small>`, `${esc(rb.maps)} maps · ${n(rb.kpr * 22, 1)} kills/map`],
       ['Kills per round there', `${n(rb.kpr, 3)} <small>vs ${n(rb.kpr_all, 3)} overall</small>`],
-      ['Difference', `<b class="${rb.ratio >= 1 ? 'h-fx-up' : 'h-fx-dn'}">${sgn((rb.ratio - 1) * 100, 0)}%</b> vs his usual`],
+      ['Difference', `<b class="${rb.ratio >= 1 ? 'h-fx-up' : 'h-fx-dn'}">${sgn((rb.ratio - 1) * 100, 0)}%</b> vs usual`],
       ['Teams', (rb.teams || []).length ? esc(rb.teams.slice(0, 8).join(', ')) : null]]) + note(`${esc(rb.source || 'HLTV')}, last 12 months · weight 0 in the grade.`), true));
     if (env && (env.lan || env.online)) out.push(sec('cs2-env', 'LAN vs online', kv([
       ['LAN', env.lan ? `${n(env.lan.kpr, 2)} KPR <small>(${esc(env.lan.maps)} maps)</small>` : null],
       ['Online', env.online ? `${n(env.online.kpr, 2)} KPR <small>(${esc(env.online.maps)} maps)</small>` : null],
       ['Tonight', tw ? `<b>${tw === 'LAN' ? 'LAN' : 'Online'}</b>${env.event ? ` <small>${esc(env.event)}</small>` : ''}` : null],
-      ['Tonight vs his average', num(env.ratio) ? `${sgn((env.ratio - 1) * 100, 0)}% kills per round` : null]]) + note('Last 12 months, every official map.'), true));
+      ['Tonight vs overall average', num(env.ratio) ? `${sgn((env.ratio - 1) * 100, 0)}% kills per round` : null]]) + note('Last 12 months, every official map.'), true));
     if (!ho && s && (s.rating != null || s.form_windows)) {
       const tiles = ['3m', '6m', '12m'].filter(k => s.form_windows?.[k]).map(k => [`${k} KPR · HS%`, `${n(s.form_windows[k].kpr, 3)} <small>${s.form_windows[k].hs_pct ?? '–'}% HS · ${esc(s.form_windows[k].maps)} maps</small>`]);
       const win = esc(String(s.window || '').replace('last_', 'last ').replace(/_/g, ' '));
@@ -100,7 +100,7 @@ export function panels(X) {
     }
     const pm = (c?.per_map || []).filter(m => m.map);
     const props = hc.prop_maps || [];
-    if (pm.length || props.length) out.push(sec('cs2-maps', 'Map pool', (pm.length ? table(['Map', 'KPR', 'Maps'], pm.map(m => `<tr><td>${esc(mapName(m.map))}</td><td>${n(m.kpr, 3)}</td><td>${esc(m.maps_played ?? 0)}</td></tr>`)) + note('BO3.gg, his window.') : '')
+    if (pm.length || props.length) out.push(sec('cs2-maps', 'Map pool', (pm.length ? table(['Map', 'KPR', 'Maps'], pm.map(m => `<tr><td>${esc(mapName(m.map))}</td><td>${n(m.kpr, 3)}</td><td>${esc(m.maps_played ?? 0)}</td></tr>`)) + note('BO3.gg, the player’s window.') : '')
       + (props.length ? `<p class="h-fx-lab">On the prop maps · last 6 months (HLTV)</p>` + table(['Map', 'Maps', 'KPR', 'Rating', 'ADR'], props.map(m => `<tr><td>${esc(m.map)}</td><td>${esc(m.maps)}</td><td>${n(m.kpr, 2)}</td><td>${n(m.rating, 2)}</td><td>${n(m.adr, 1)}</td></tr>`)) : '')));
     const vh = vetoHtml(doc?.veto, r.market.period === '1' || /map 1\b/i.test(r.market.period_label) && !/1.2|1.3/.test(r.market.period_label) ? '1' : null);
     const mt = c?.match || {};
@@ -137,7 +137,7 @@ export function panels(X) {
       ['AWP use', awp ? esc(awp) : null], ['Trade kills', num(ck.trade_pr) ? n(ck.trade_pr, 3) + '/round' : null],
       ['Opening kills', num(ck.opening?.kills_per_round) ? `${n(ck.opening.kills_per_round, 3)}/round · ${pc0(ck.opening.duel_win)} duels won` : null],
       ['Sample', (ck.sample || []).filter(f => !HEDGE.test(f)).length ? esc(ck.sample.filter(f => !HEDGE.test(f)).join('; ')) : null],
-      ['Days since his last map', num(ck.days_since_last_map) ? esc(ck.days_since_last_map) : null]]);
+      ['Days since last map', num(ck.days_since_last_map) ? esc(ck.days_since_last_map) : null]]);
     if (checks) out.push(sec('cs2-checks', 'Checks', checks));
     const ca = c?.csapi;
     if (ca) out.push(sec('cs2-csapi', 'Second source check', kv([['Team (CS API)', `${esc(ca.team || '–')}${ca.vrs_rank ? ` · VRS #${esc(ca.vrs_rank)}` : ''}`],
@@ -167,7 +167,7 @@ export function panels(X) {
       out.push(sec('lol-factors', 'Every factor',
         note(inG && num(F.multiplier) ? `In this grade: the projection is ${F.multiplier >= 1 ? 'raised' : 'lowered'} ${Math.abs((F.multiplier - 1) * 100).toFixed(1)}% by these factors together.` : 'Measured for this stat at weight 0: the test against results did not pass, so they do not move this grade.')
         + table(head, rows.slice(0, 8).map(tr)) + (rows.length > 8 ? `<details class="h-fx-more"><summary>All ${rows.length} factors</summary>${table(head, rows.slice(8).map(tr))}</details>` : '')
-        + note(`Values are this player’s numbers relative to his role (log ratios; 0 = average).${(F.not_pre_match || []).length ? ` Not in any grade (decided after props close, or no data source yet): ${esc(F.not_pre_match.join('; '))}.` : ''}`), true));
+        + note(`Values are this player’s numbers relative to the role average (log ratios; 0 = average).${(F.not_pre_match || []).length ? ` Not in any grade (decided after props close, or no data source yet): ${esc(F.not_pre_match.join('; '))}.` : ''}`), true));
     }
     if (win) out.push(sec('lol-win', 'Team win chance', win + note('The model’s win chance is in the projection. The market’s is saved with every forecast and is tested against results before it can count.'), true));
     const per = L.recent_per_game, games = {'game 1 only': 1, 'games 1 and 2 added': 2, 'games 1, 2 and 3 added': 3}[L.scope_games];
@@ -205,7 +205,7 @@ export function panels(X) {
     add('Regular season', g.filter(x => x.t === 'regular'));add('Postseason', g.filter(x => x.t === 'postseason'));
     return rows;
   }
-  const REASONS = {market_only_baseline: 'Market-only: the chance comes from Kalshi prices for this player and stat, not from his own statistics.',
+  const REASONS = {market_only_baseline: 'Market-only: the chance comes from Kalshi prices for this player and stat, not from the player’s own statistics.',
     kalshi_quote_time_unknown: 'Kalshi does not timestamp its quotes; their age is measured from when Grader observed them.',
     between_rungs: 'The line sits between two Kalshi rungs; the chance blends the reading from both.', same_line: 'Kalshi lists this exact line.',
     one_sided_shift: 'Read from the nearest Kalshi rung on one side of the line, moved to this line with the stat’s measured spread.',
@@ -256,7 +256,7 @@ export function panels(X) {
       const w = [[5, summary(games, ln, 5)], [10, summary(games, ln, 10)], [20, summary(games, ln, 20)], ['Season', summary(sg, ln, null)]].filter(([, s]) => s.n);
       const dnp = games.slice(0, 20).filter(g => !g.pl).length;
       let h = table(['Window', 'Games', 'Mean', 'Median', 'Spread', `At ${esc(r.offer.line)}`], w.map(([k, s]) => `<tr><td>${k === 'Season' ? 'Season' : 'L' + k}</td><td>${s.n}</td><td>${n(s.mean, 1)}</td><td>${n(s.median, 1)}</td><td><span class="h-nw">sd ${n(s.sd, 1)}</span> · <span class="h-nw">${n(s.min, 0)}–${n(s.max, 0)}</span></td><td><span class="h-nw">Over ${s.over}</span> · <span class="h-nw">Under ${s.under}</span>${s.push ? ` · <span class="h-nw">Push ${s.push}</span>` : ''}</td></tr>`));
-      if (dnp) h += note(`Did not play in ${dnp} of his last 20 team games (not counted).`);
+      if (dnp) h += note(`Did not play in ${dnp} of the team’s last 20 games (not counted).`);
       const sp = splits(games, ln, opp);
       if (sp.length) h += `<p class="h-fx-lab">Splits (last ${Math.min(82, games.filter(g => g.pl).length)} games held)</p>` + table(['Split', 'Games', 'Mean', 'Median', 'Over', 'Under', 'Push'], sp.map(x => `<tr><td>${esc(x.label)}</td><td>${x.n}</td><td>${n(x.mean, 1)}</td><td>${n(x.median, 1)}</td><td>${x.over}</td><td>${x.under}</td><td>${x.push}</td></tr>`)) + note('Descriptive only: splits move the projection only after a chronological test.');
       out.push(sec('sp-splits', `History and splits · ${r.market.stat_label}`, h, true));
@@ -273,7 +273,7 @@ export function panels(X) {
     let oh = '';
     if (tr.length >= 2) {
       const mx = Math.max(...tr.map(g => g.p), 1);
-      oh += `<div class="h-fx-spark" role="img" aria-label="${esc(S.part_label)} in his last ${tr.length} games">${tr.map(g => `<i style="height:${Math.max(4, Math.round(g.p / mx * 100))}%" title="${esc(g.d)}: ${esc(g.p)}"></i>`).join('')}</div>` + note(`${esc(S.part_label)}, last ${tr.length} games (oldest left). Last 3: ${n(pAvg(3), 1)} · last 10: ${n(pAvg(10), 1)}.`);
+      oh += `<div class="h-fx-spark" role="img" aria-label="${esc(S.part_label)} in the last ${tr.length} games">${tr.map(g => `<i style="height:${Math.max(4, Math.round(g.p / mx * 100))}%" title="${esc(g.d)}: ${esc(g.p)}"></i>`).join('')}</div>` + note(`${esc(S.part_label)}, last ${tr.length} games (oldest left). Last 3: ${n(pAvg(3), 1)} · last 10: ${n(pAvg(10), 1)}.`);
     }
     const stats = (S.stats || []).filter(x => (x.windows || []).length);
     if (stats.length) oh += table(['Per game', ...stats[0].windows.map(w => esc(w.window))], stats.map(x => `<tr><td>${esc(x.label)}</td>${x.windows.map(w => `<td>${n(w.mean, 1)} <small>n=${esc(w.n)}</small></td>`).join('')}</tr>`));

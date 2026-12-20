@@ -23,7 +23,7 @@
   var SLIP_PAGE = "#/slips";                            // Slip Studio is a route of this page (slips.html redirects here)
   var STALE_SNAPSHOT_S = 20 * 60, STALE_QUOTE_S = 30 * 60, CACHE_TTL_MS = 60000, BOARD_PAGE = 120;
   var REASONS = {
-    market_only_baseline: "Market-only: the chance comes from Kalshi prices for this player and stat, not from his own statistics.",
+    market_only_baseline: "Market-only: the chance comes from Kalshi prices for this player and stat, not from the player's own statistics.",
     kalshi_quote_time_unknown: "Kalshi does not timestamp its quotes; their age is measured from when Grader observed them.",
     research_only_no_grade: "No grade or stake: this model version has no grade policy.",
     between_rungs: "The line sits between two Kalshi rungs; the chance blends the reading from both.",

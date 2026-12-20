@@ -252,9 +252,9 @@ def test_lol_card_compares_series_totals_and_words_the_model_plainly(browser, ri
         avg = [t for t in texts if t.startswith('Averaged')]
         # the fixture's past series are 5 + 6 kills on Maps 1-2: the series total (11), never the 5.1 per-game form against the line
         assert avg and avg[0].startswith('Averaged 11, median 11'), texts
-        assert any(t.startswith('His base rate: 5.1 kills a game at an average team’s pace (125 earlier games)') for t in texts), texts
+        assert any(t.startswith('Base rate: 5.1 kills a game at an average team’s pace (125 earlier games)') for t in texts), texts
         assert any('give up 12% fewer kills a game than an average team' in t for t in texts), texts
-        assert any(t.startswith('Recent form: 5.1 kills a game over his last 10 games') for t in texts), texts
+        assert any(t.startswith('Recent form: 5.1 kills a game over the last 10 games') for t in texts), texts
         assert not any('factor' in t.lower() for t in texts), texts
         assert not p.errors, p.errors
     finally:

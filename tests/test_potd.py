@@ -267,7 +267,7 @@ def test_post_keeps_a_read_with_a_real_long_factor_label_and_the_cards_team_orde
     r = rec(sport="cs2")
     r["offer"]["line"] = 12.0
     r["scout"]["projection"] = 10.94
-    doc = {"grade_inputs": {"factors": [{"label": "Kills per round, adjusted for the opponents he faced", "value": "0.730", "live": True, "effect": 28.56}]}}
+    doc = {"grade_inputs": {"factors": [{"label": "Kills per round, adjusted for opponents faced", "value": "0.730", "live": True, "effect": 28.56}]}}
     p = {"player": "junior", "team": "Voca", "opponent": "Marsborne", "matchup": "Marsborne vs Voca", "side": "under", "line": 12.0,
          "stat_label": "Headshots", "period": "maps12", "period_label": "Maps 1-2", "grade": "B+", "p": 0.632, "projection": 10.94,
          "read": potd.read_line(r, doc), "maps": None, "start_utc": "2026-12-10T02:00:00+00:00"}

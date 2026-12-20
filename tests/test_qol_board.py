@@ -55,7 +55,7 @@ def test_why_panel_shows_the_rows_own_reasons(tmp_path):
               "Setting LAN", "Graded "):
         assert s in w1, s
     assert "B · 0U — same-match exposure cap" in txt(out["w3"])
-    assert "A- · 1U — A month or more since his last official map – stake limited." in txt(out["w4"])
+    assert "A- · 1U — A month or more since the last official map – stake limited." in txt(out["w4"])
     w5 = txt(out["w5"])                                                  # owner 2026-10-16: no hedge labels on member pages
     assert "Lean – the chance is under 55%, so 0 units" in w5 and "unreachable" not in w5 and "not confirmed" not in w5
     assert "not a bet" in txt(out["w6"]) and "Last 10" not in txt(out["w6"])    # no playable record for a side that is gone

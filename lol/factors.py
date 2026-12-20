@@ -26,12 +26,12 @@ FEATS = [f for g in GROUPS.values() for f in g] + ["no_history"]
 LABEL = {"pace_len": "expected game length (both teams)", "pace_ckpm": "combined kill pace (both teams)",
          "script_stomp": "expected stomp (team strength gap)", "lane_opp_deaths": "lane opponent's deaths per game",
          "lane_opp_kills": "lane opponent's kills per game", "lane_missing": "lane opponent unknown",
-         "form_k": "kills last 5 vs his average", "form_a": "assists last 5 vs his average", "form_d": "deaths last 5 vs his average",
-         "sample_opp_wr": "strength of the opponents in his last 10", "kp": "kill participation", "dmg_share": "damage share",
+         "form_k": "kills last 5 vs own average", "form_a": "assists last 5 vs own average", "form_d": "deaths last 5 vs own average",
+         "sample_opp_wr": "strength of the opponents in the last 10", "kp": "kill participation", "dmg_share": "damage share",
          "dpm": "damage per minute", "cspm": "CS per minute", "vspm": "vision per minute", "death_share": "death share",
          "kill_share": "kill share", "team_form": "team form (last 10)", "playoffs": "playoffs",
          "lg_lck": "LCK", "lg_lpl": "LPL", "lg_lec": "LEC", "lg_americas": "Americas leagues", "patch_age": "days since the patch",
-         "patch_share": "his games on the current patch", "patch_missing": "patch unknown", "rest": "days since the team's last game",
+         "patch_share": "share of games on the current patch", "patch_missing": "patch unknown", "rest": "days since the team's last game",
          "roster": "roster continuity", "champ_pool": "champion pool depth", "no_history": "no earlier games"}
 
 

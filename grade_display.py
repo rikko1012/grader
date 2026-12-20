@@ -29,6 +29,36 @@ BO3_SHADOW_VERSION = "sr-bo3-2"
 BO3_SHADOW_REASON = "No HLTV history for this player - a BO3.gg-only projection is kept in shadow, not shown"
 
 
+# nw-1220 (owner 2026-12-20: member text never uses he / him / his / she / her / hers): the exact phrases that frozen
+# model files (pick_verdict.py, cs2_scout.py - their bytes are pinned by tests/test_workspace_api.py) still write into
+# reasons and notes, in neutral words. Text only: applied where those strings leave the server for a member page
+# (server.board_payload rows, server.public); the logged forecast keeps its own text.
+NEUTRAL_PHRASES = (
+    ("No upcoming match found for his team", "No upcoming match found for the player's team"),
+    ("his last 10 matches", "the player's last 10 matches"),
+    ("his recent record", "the player's recent record"),
+    ("how much his totals swing", "how much the player's totals swing"),
+    ("roster lists him", "roster lists the player"),
+    ("his lineup is unknown", "the player's lineup is unknown"),
+    ("missing his team's next match", "missing the team's next match"),
+    ("has no maps for him", "has no maps for this player"),
+    ("no HLTV series for him", "no HLTV series for this player"),
+    ("his HLTV ", "the player's HLTV "),
+)
+_NEUTRAL_HINT = re.compile(r"\b(?:his|him)\b")
+
+
+def neutral_words(s):
+    """s with the frozen files' gendered phrases in neutral words (NEUTRAL_PHRASES); anything else (None, numbers, other
+    text) unchanged."""
+    if not isinstance(s, str) or not _NEUTRAL_HINT.search(s):
+        return s
+    for old, new in NEUTRAL_PHRASES:
+        if old in s:
+            s = s.replace(old, new)
+    return s
+
+
 def bo3_shadow_enabled():
     import os
     return os.environ.get("BO3_PROJ_SHADOW", "1").strip() != "0"
@@ -83,7 +113,7 @@ def _zero_reason(g, v):
     if g.get("zero_reason"):
         return str(g["zero_reason"])
     if g.get("form_fight"):
-        return "FORM FIGHT - his last 10 matches at this line disagree with the projection"
+        return "FORM FIGHT - the player's last 10 matches at this line disagree with the projection"
     return None
 
 
@@ -139,7 +169,7 @@ def annotate_saved(row):
     sr = None
     if d["model_grade"] in LETTERS and not units and not row.get("unavailable"):
         m = _ZERO_RE.search(str(row.get("reason") or ""))
-        sr = m.group(1).strip() if m else ("FORM FIGHT - his last 10 matches at this line disagree with the projection"
+        sr = m.group(1).strip() if m else ("FORM FIGHT - the player's last 10 matches at this line disagree with the projection"
                                            if "FORM FIGHT" in str(row.get("reason") or "") else "a stake rule held it at 0 units")
         if sr.startswith("same-match cap"):
             sr = sr.replace("same-match cap", "same-match exposure cap", 1)

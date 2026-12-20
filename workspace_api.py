@@ -622,7 +622,7 @@ def role_change_hold(rec, x):
     sc.update(side=None, p_side=None, p_over=None, p_under=None, p_push=None, projection=None, grade=None, units=0.0,
               stake_reason=None, chance_withheld=True,
               hold={"label": ROLE_CHANGE_SHORT, "short": ROLE_CHANGE_SHORT,
-                    "reason": f"{src}. His headshot history is mostly from his old role, so Grader gives no headshot grade "
+                    "reason": f"{src}. Headshot history is mostly from the old role, so Grader gives no headshot grade "
                               f"until it covers the new one"})
     return rec
 

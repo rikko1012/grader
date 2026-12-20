@@ -35,8 +35,8 @@
   ];
   /* Twistzz card, PrizePicks 30.5 (forecast 211105): last 20 Maps 1-2 totals, newest first; saved factors; HLTV 12-month map totals */
   const LAST20 = [28, 26, 20, 23, 27, 41, 47, 12, 34, 23, 23, 34, 32, 25, 38, 43, 39, 35, 39, 37];
-  const FACTORS = [['Kills per round, adjusted for the opponents he faced', '0.703', 1], ['Kills per round, all maps', '0.684', 1], ['Kills per round, LAN maps', '0.698', 1],
-    ['Tonight’s opponent, kills given up', '−6.3%', 1], ['Tonight’s setting', 'LAN', 1], ['Opponent Elo', '1699', 1], ['Rounds per map, his team', '22.1', 1],
+  const FACTORS = [['Kills per round, adjusted for opponents faced', '0.703', 1], ['Kills per round, all maps', '0.684', 1], ['Kills per round, LAN maps', '0.698', 1],
+    ['Tonight’s opponent, kills given up', '−6.3%', 1], ['Tonight’s setting', 'LAN', 1], ['Opponent Elo', '1699', 1], ['Rounds per map, own team', '22.1', 1],
     ['Rating', '1.11', 0], ['KAST', '74.9%', 0], ['Team win chance, betting markets', '46.2%', 0]];
   /* key, name, maps, kills, rounds, deaths */
   const MAPS = [['ancient', 'Ancient', 37, 538, 796, 517], ['mirage', 'Mirage', 37, 560, 813, 521], ['nuke', 'Nuke', 35, 547, 786, 502], ['dust2', 'Dust 2', 36, 555, 791, 536],
@@ -252,7 +252,7 @@
       $$('.fx-map', el).forEach(b => { const i = sel.indexOf(b.dataset.k); b.setAttribute('aria-pressed', String(i >= 0)); $('.fx-n', b).textContent = i >= 0 ? i + 1 : ''; });
       $('.fx-mh span', el).textContent = sel.length === 2 ? '2 maps combined · a third pick replaces the first' : sel.length === 1 ? '1 of 2 picked' : 'Pick 2 to combine';
       const out = $('.fx-comb', el), m = sel.map(k => MAPS.find(x => x[0] === k));
-      if (m.length < 2) { out.className = 'fx-comb empty'; out.innerHTML = `<p>${m.length ? esc(m[0][1]) + ' picked. Pick one more map.' : 'Pick 2 maps to combine his numbers.'}</p>`; return; }
+      if (m.length < 2) { out.className = 'fx-comb empty'; out.innerHTML = `<p>${m.length ? esc(m[0][1]) + ' picked. Pick one more map.' : 'Pick 2 maps to combine the player’s numbers.'}</p>`; return; }
       const n = m[0][2] + m[1][2], kills = m[0][3] + m[1][3], v = kills / n, d = v - PACE, pct = d / PACE * 100;
       out.className = 'fx-comb';
       out.innerHTML = `<div class="fx-ct"><b class="fx-cv" data-v="${PACE}">${PACE.toFixed(2)}</b><p><b class="${d < 0 ? 'dn' : 'up'}">${sgn(d, 2)}</b> vs line pace <b>${PACE}</b><br><b>${sgn(pct)}%</b> ${d < 0 ? 'below' : 'above'} pace</p></div>
@@ -266,7 +266,7 @@
       <div class="fx-mh"><h4>Maps</h4><span></span></div>
       <div class="fx-mcols"><div class="fx-mlist">${MAPS.map((m, i) => `<button type="button" class="fx-map m-${m[0]}" data-k="${m[0]}" aria-pressed="false" style="--i:${i}"><span class="fx-n" aria-hidden="true"></span><span class="fx-mn"><b>${m[1]}</b><small>${m[2]} maps${VETO[m[0]] ? ' · likely ' + VETO[m[0]] : ''}</small></span><span class="fx-mv2"><small>Kills/map</small><b>${(m[3] / m[2]).toFixed(1)}</b>${dl(m[3] / m[2] - BASE, 1)}</span><span class="fx-mv2"><small>KPR</small><b>${(m[3] / m[4]).toFixed(2)}</b></span><span class="fx-mv2"><small>K/D</small><b>${(m[3] / m[5]).toFixed(2)}</b></span></button>`).join('')}</div>
       <div class="fx-comb empty" aria-live="polite"></div></div>
-      <p class="fx-legend">HLTV, last 12 months, every map he played; change vs his all-map kills a map (${BASE.toFixed(1)}).</p></div>`;
+      <p class="fx-legend">HLTV, last 12 months, every map played; change vs all-map kills a map (${BASE.toFixed(1)}).</p></div>`;
     act(el, '.fx-map', b => { const k = b.dataset.k, i = sel.indexOf(k); if (i >= 0) sel.splice(i, 1); else { sel.push(k); if (sel.length > 2) sel.shift(); } paint(); });
     act(el, '.fx-clear', () => { sel = []; paint(); });
     return {

@@ -26,7 +26,7 @@ from tests.test_landing_v3 import JOIN, REVIEWS, board, seed, srv, wait_builder 
 from tests.test_landing_words import hits, inline_js, strip_js_comments, words
 
 ROOT = landing_v3.ROOT
-PRIOR_TEMPLATE = "5b5e8b30d0bb6021"       # web/v3/landing-story.html before the upgrade pass (tests/test_landing_demo.py pinned it); legal-1210 footer links re-pinned
+PRIOR_TEMPLATE = "cde0939e53a2f748"       # web/v3/landing-story.html before the upgrade pass (tests/test_landing_demo.py pinned it); legal-1210 footer links re-pinned; neutral-words-1220 copy re-pinned
 SECTIONS = ("experience", "how", "inside", "f-card", "f-maps", "f-lines", "f-slip", "tools", "sports", "why", "members", "pricing", "plans",
             "faq", "final")
 # what the references print and this page never does: results, income, user counts, trials, sportsbooks, rivals

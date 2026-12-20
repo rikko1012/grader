@@ -472,20 +472,20 @@ CM2_SHOW = {
     "log_all_rate": ("Kills per round, all maps", lambda x, s: f"{_exp(x):.3f}"),
     "log_environment_rate": (lambda s: f"Kills per round, {'LAN' if s.get('lan') else 'online'} maps", lambda x, s: f"{_exp(x):.3f}"),
     "log_opponent_allowance_ratio": ("Kills the opponent gives up, against the average team", lambda x, s: f"{(_exp(x) - 1) * 100:+.1f}%"),
-    "log1p_weighted_rounds": ("Rounds in his sample, recent maps count most", lambda x, s: f"{math.expm1(x):.0f}"),
-    "log1p_environment_weighted_rounds": (lambda s: f"Rounds in his {'LAN' if s.get('lan') else 'online'} sample, recent maps count most",
+    "log1p_weighted_rounds": ("Rounds in the player's sample, recent maps count most", lambda x, s: f"{math.expm1(x):.0f}"),
+    "log1p_environment_weighted_rounds": (lambda s: f"Rounds in the player's {'LAN' if s.get('lan') else 'online'} sample, recent maps count most",
                                           lambda x, s: f"{math.expm1(x):.0f}"),
-    "log1p_maps": ("Maps in his sample", lambda x, s: f"{math.expm1(x):.0f}"),
+    "log1p_maps": ("Maps in the player's sample", lambda x, s: f"{math.expm1(x):.0f}"),
     "lan_indicator": ("Tonight's setting", lambda x, s: "LAN" if x else "Online"),
     "own_elo_over_400": ("Team Elo", lambda x, s: f"{x * 400:.0f}"),
     "opponent_elo_over_400": ("Opponent Elo", lambda x, s: f"{x * 400:.0f}"),
     "elo_difference_over_400": ("Elo gap, team minus opponent", lambda x, s: f"{x * 400:+.0f}"),
-    "log_own_historical_rounds_per_map": ("Rounds per map, his team", lambda x, s: f"{_exp(x):.1f}"),
+    "log_own_historical_rounds_per_map": ("Rounds per map, own team", lambda x, s: f"{_exp(x):.1f}"),
     "log_opponent_historical_rounds_per_map": ("Rounds per map, opponent", lambda x, s: f"{_exp(x):.1f}"),
-    "log_opponent_adjusted_player_rate": ("Kills per round, adjusted for the opponents he faced", lambda x, s: f"{_exp(x):.3f}"),
+    "log_opponent_adjusted_player_rate": ("Kills per round, adjusted for opponents faced", lambda x, s: f"{_exp(x):.3f}"),
     "log_current_opponent_factor": ("Tonight's opponent, kills given up in the opponent adjustment", lambda x, s: f"{(_exp(x) - 1) * 100:+.1f}%"),
 }
-CM2_NOTE = ("Each effect is from the model's coefficients: the term's coefficient x (his input - the model's average input) / "
+CM2_NOTE = ("Each effect is from the model's coefficients: the term's coefficient x (this player's input - the model's average input) / "
             "the input's spread, shown as that term's share of the projection. "
             "The terms are fitted together, so one term's sign is read with the others.")
 # perf-2 (perf.project): rate x opponent factor x rounds per map x maps (x headshots per kill)
@@ -505,7 +505,7 @@ CS2_CONTEXT = (("recent_avg", "Last-10 average, Maps 1-2", lambda v: f"{v:.1f}")
                ("round_swing", "Round Swing", lambda v: f"{v:+.2f}%"),
                ("trade_pr", "Trade kills per round", lambda v: f"{v:.3f}"),
                ("p_team_market", "Team win chance, betting markets", lambda v: _pct(v)),
-               ("days_since_last_map", "Days since his last map", lambda v: f"{v:g}"))
+               ("days_since_last_map", "Days since last map", lambda v: f"{v:g}"))
 
 
 def _cm2_factors(rec_cm2, hs):
@@ -549,7 +549,7 @@ def _band_text(rb):
         return None
     t = f"{rb['kpr']:.3f} kills per round over {rb['maps']} maps"
     if _num(rb.get("ratio")):
-        t += f" ({(rb['ratio'] - 1) * 100:+.0f}% against his overall rate)"
+        t += f" ({(rb['ratio'] - 1) * 100:+.0f}% against the overall rate)"
     return t
 
 
@@ -635,7 +635,7 @@ def cs2(x, rec, saved=None, card=None, lvu=None):
     setting = None
     if tonight in ("lan", "online"):
         e = env.get(tonight) if isinstance(env.get(tonight), dict) else {}
-        setting = ("LAN" if tonight == "lan" else "Online") + (f" - his rate there {e['kpr']:.2f} kills per round over {e['maps']} maps"
+        setting = ("LAN" if tonight == "lan" else "Online") + (f" - rate there {e['kpr']:.2f} kills per round over {e['maps']} maps"
                                                                if _num(e.get("kpr")) and e.get("maps") else "")
     rows = [_row("opponent", "Opponent", (pl.get("opponent") or "") + (f" (VRS #{int(opp_rank)})" if pl.get("opponent") and _num(opp_rank) else "")),
             _row("rank_band", _band_label(rb), _band_text(rb)) if rb else None,

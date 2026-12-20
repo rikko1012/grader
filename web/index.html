@@ -1020,11 +1020,11 @@ html[data-ua="1"] .ua-off{display:none}html:not([data-ua="1"]) .ua-on{display:no
   <details class="card how" style="margin-top:12px">
     <summary>How grades work</summary>
     <div class="small" style="margin-top:10px;line-height:1.55">
-      <p><b>Built from official pro matches.</b> Map 1, Maps 1–2 and Maps 1–3 lines use our performance model on every official map a player has played on HLTV: his kills per round, with recent months counting most (a map from about three months ago counts half), weighted toward his numbers in tonight's setting (LAN or online), against how many kills the opponent gives up. Headshot lines add his headshots per kill. A player with a short history is pulled toward the pro average until his own maps take over. Maps 1–2 kills lines use the complete model: the same kill rates plus opponent-adjusted kills, both teams' Elo ratings and how long their maps run, fitted together on past matches. FACEIT games never count.</p>
+      <p><b>Built from official pro matches.</b> Map 1, Maps 1–2 and Maps 1–3 lines use our performance model on every official map a player has played on HLTV: the player's kills per round, with recent months counting most (a map from about three months ago counts half), weighted toward the numbers in tonight's setting (LAN or online), against how many kills the opponent gives up. Headshot lines add headshots per kill. A player with a short history is pulled toward the pro average until the player's own maps take over. Maps 1–2 kills lines use the complete model: the same kill rates plus opponent-adjusted kills, both teams' Elo ratings and how long their maps run, fitted together on past matches. FACEIT games never count.</p>
       <p><b>Maps 1–3 lines</b> count maps 1, 2 and 3 in full – never maps 4–5. In a best-of-5 all three are always played; in a best-of-3 that ends 2–0 there is no map 3 and Underdog voids the pick. When the performance model has no data for a player, the older model fills in (also on three full maps).</p>
       <p><b>Projection → chance → grade.</b> The projection is compared with the line (a 15.5 line needs 16 for an Over, 15 or less for an Under; on a whole line like 16, exactly 16 is a push) and turned into a chance from how much a player's totals normally swing from match to match. Kills chances are capped at 78% because big kill totals swing more than any model expects.</p>
-      <p class="ua-off"><b>Stake rules change the units, never the chance.</b> If his last 10 matches clearly disagree at this line, the stake drops to 0 (FORM FIGHT) or 0.5U (TAPE FIGHT). Stand-ins (max 1U), small samples (max 1.5U; under 5 recent maps 0), a month or more without an official map (max 1U) and the market-quality rule (a bookmaker price such as Thunderpick's, a thin exchange book or no betting market: max 1.5U) cap the stake; a player not on the listed team gets 0 units. Several bets that need the same team to do well (or badly) in one match share a 3U cap.</p>
-      <p class="ua-on"><b>Stake rules change the units, never the chance.</b> Every pick with a side carries a stake. If his recent record at this line disagrees (TAPE FIGHT) the stake is at most 0.5U. Stand-ins (max 1U), small samples (max 1.5U), a month or more without an official map (max 1U) and the market-quality rule (a bookmaker price such as Thunderpick's, a thin exchange book or no betting market: max 1.5U) cap the stake. A pick the model holds at 0 units (FORM FIGHT, under 5 recent maps, a player not on the listed team) shows its grade's stake within those caps, never under 0.5U, with the reason next to it. Several bets that need the same team to do well (or badly) in one match share a 3U cap; past 6 such picks the rest show 0.5U.</p>
+      <p class="ua-off"><b>Stake rules change the units, never the chance.</b> If the player's last 10 matches clearly disagree at this line, the stake drops to 0 (FORM FIGHT) or 0.5U (TAPE FIGHT). Stand-ins (max 1U), small samples (max 1.5U; under 5 recent maps 0), a month or more without an official map (max 1U) and the market-quality rule (a bookmaker price such as Thunderpick's, a thin exchange book or no betting market: max 1.5U) cap the stake; a player not on the listed team gets 0 units. Several bets that need the same team to do well (or badly) in one match share a 3U cap.</p>
+      <p class="ua-on"><b>Stake rules change the units, never the chance.</b> Every pick with a side carries a stake. If the player's recent record at this line disagrees (TAPE FIGHT) the stake is at most 0.5U. Stand-ins (max 1U), small samples (max 1.5U), a month or more without an official map (max 1U) and the market-quality rule (a bookmaker price such as Thunderpick's, a thin exchange book or no betting market: max 1.5U) cap the stake. A pick the model holds at 0 units (FORM FIGHT, under 5 recent maps, a player not on the listed team) shows its grade's stake within those caps, never under 0.5U, with the reason next to it. Several bets that need the same team to do well (or badly) in one match share a 3U cap; past 6 such picks the rest show 0.5U.</p>
       <p><b>Tested before it counts.</b> A factor moves the projection only after it beats the current model on matches it never saw, in date order. Maps, head-to-head, Round Swing, ratings, opening and trade kills, win chance and FACEIT are on every card as context; they move the grade only if they pass that test.</p>
       <p class="ua-off"><b>What the grades mean</b> (the model's estimated chance the pick wins): A+ 80%+ · A 74%+ · A− 68%+ · B+ 63%+ · B 57%+ · B− 55%+ · <i>Lean</i> = under 55%. A stake rule above can hold a graded pick at 0 units - it keeps its grade and says why (e.g. "B · 59.1% · 0U — same-match exposure cap"); 0-unit picks are never in "Bets only" or built slips.<br>
       <b>Units:</b> A+ 3U · A 2U · A− 1.5U · B+ 1U · B 0.5U · B− 0.5U · Lean 0U. The chance is graded unrounded and shown to 0.1%.</p>
@@ -1271,7 +1271,7 @@ function drawPosted(nick, loading) {
   const el = $("#pickoffers"); if (!el) return;
   POSTED = postedOf(nick);
   el.hidden = false;
-  el.innerHTML = loading && !POSTED.length ? `<span class="small muted">Looking up his posted lines…</span>`
+  el.innerHTML = loading && !POSTED.length ? `<span class="small muted">Looking up this player's posted lines…</span>`
     : !POSTED.length ? `<span class="small muted">No posted lines for ${esc(nick)} on the board right now – type a line to grade it.</span>`
     : `<span class="small muted">Posted lines:</span>` + POSTED.map((r, i) => { const t = mktType(r);
         return `<button type="button" class="chipbtn" data-posted="${i}" title="Grade this ${esc(bookName(r.book || "underdog"))} line for ${esc(r.team_name || r.team || "")} vs ${esc(r.opp_name || r.opponent || "")}">${esc(bookName(r.book || "underdog"))} <b>${esc(r.line)}</b> ${r.prop === "hs" ? "HS" : "K"} · ${({"1": "Map 1", "123": "Maps 1–3"})[r.scope] || "Maps 1–2"}${t !== "standard" ? " · " + esc(t) : ""} <span class="muted">vs ${esc(r.opp_name || r.opponent || "")}</span></button>`; }).join("");
@@ -1773,7 +1773,7 @@ function slateRow(x, i) {
   const lab = !v.side ? "–" : mGrade(v) === "LEAN" ? "L" : mGrade(v) || "–";
   const side = sideWord(v), note = noteOf(x.d, x);
   // no upcoming match: research only - it says so instead of an unexplained letter
-  const gcell = isScout(v) ? `<span class="muted small" title="No upcoming match found for his team – shown for research, nothing to bet yet">No match scheduled</span>`
+  const gcell = isScout(v) ? `<span class="muted small" title="No upcoming match found for the player's team – shown for research, nothing to bet yet">No match scheduled</span>`
     : `<span class="gtag ${gClass(mGrade(v))}">${esc(lab)}</span>`;
   return `<tr data-row="${i}"><td><b>${esc(x.d.player_block?.player?.nick || x.player)}</b></td><td class="num" style="text-align:left">${g.line ?? esc(x.line)} ${propWord(g.prop || x.prop)}${mapsWord(g.scope || x.sc)}${ltTag(g.line_type || x.lt)}</td>
     <td>${esc(side)}</td><td>${gcell}</td>
@@ -2153,7 +2153,7 @@ function slipHtml(s, where) {
     + (n < 2 ? `<div class="small muted" style="margin-top:10px">Add at least 2 picks (up to 6).</div>`
        : `<div class="slipest">${estimate ? studioChance({n, legs: s.map(x => ({line: x.l, scope: x.sc})), ...estimate}) : `<span class="small muted">Regrade every leg to calculate a combined chance.</span>`}</div>`)
     + pairs.map(pr => `<div class="warn">${pairText(s[pr.i], s[pr.j], pr.mates)}${best ? ` <button type="button" class="chipbtn swapb" data-swap="${pr.j}" title="${esc(rowLabel(best))} – ${esc(mGrade(best))} · ${esc(chanceTxt(best.p, best.prop))}">Swap ${esc(s[pr.j].p)} for the best pick from another match</button>` : ""}</div>`).join("")
-    + (dupPlayer ? `<div class="warn">The same player appears twice – his picks move together, so the real chance differs from the %. Check your app allows it.</div>` : "")
+    + (dupPlayer ? `<div class="warn">The same player appears twice – their picks move together, so the real chance differs from the %. Check your app allows it.</div>` : "")
     + (s.some(x => x.lt && x.lt !== "standard") ? `<div class="warn">Goblin / demon picks are their own PrizePicks entry type – check the entry in the app before you enter it.</div>` : "")
     + (leans ? `<div class="warn">${leans} pick${leans > 1 ? "s are" : " is a"} Lean${leans > 1 ? "s" : ""}${s.some(x => isLeanV({grade: x.g}) && +x.u > 0) ? "" : " (0 units)"} – the weakest legs on the slip.</div>` : "")
     + `<div class="actions"><button type="button" class="chipbtn"${page ? "" : ` id="slipcopy"`} data-slipcopy="1">Copy slip</button>${pplButton(s, plat)}<button type="button" class="chipbtn" data-slipshare="1" title="A link to these picks – it opens against the current board">Share link</button>`
@@ -2645,7 +2645,7 @@ const isFlagged = r => r.flagged != null ? !!r.flagged : !!(((r.dstat || [])[0] 
 const CAP_FULL = {"small sample": "Small sample of recent official maps – stake limited", "thin market": "Thin betting market – stake limited",
   "bookmaker price": "Bookmaker price – stake capped under the market-quality rule",
   "no betting market": "No betting market for this match – stake limited", "stand-in": "Stand-in for this team – stake limited",
-  "long break": "A month or more since his last official map – stake limited", "recent record disagrees": "His recent record at this line disagrees – small stake only"};
+  "long break": "A month or more since the last official map – stake limited", "recent record disagrees": "Recent record at this line disagrees – small stake only"};
 const capParts = t => String(t || "").split(/;\s*/).map(x => x.trim()).filter(Boolean);
 const capShort = t => capParts(t).map(x => /same[- ]match|together|one team|same team/i.test(x) ? "same match" : x.toLowerCase()).join(" + ") || "same match";
 const capReasonOf = x => x ? x.cap_reason || (x.cap_n && x.units_full > x.units ? "same match" : "") : "";
@@ -2872,7 +2872,7 @@ function drawBoard() {
       <div class="c-num"><span class="k">Proj</span>${r.proj != null ? num(r.proj, 1) : "–"}</div>
       <div class="c-pick b2pick">${pick}</div>
       <div class="c-stake">${stake}</div>
-      <div class="c-act">${whyB}${ctBtnRow(r)}${udRowLink(r)}${!r.side ? "<span></span>" : gone ? `<button type="button" class="bslip" disabled title="${esc(gone)}">Unavailable</button>` : r.state === "SCOUT" ? `<button type="button" class="bslip" disabled title="No upcoming match found for his team – there is nothing to enter on a slip yet">+ Slip</button>`
+      <div class="c-act">${whyB}${ctBtnRow(r)}${udRowLink(r)}${!r.side ? "<span></span>" : gone ? `<button type="button" class="bslip" disabled title="${esc(gone)}">Unavailable</button>` : r.state === "SCOUT" ? `<button type="button" class="bslip" disabled title="No upcoming match found for the player's team – there is nothing to enter on a slip yet">+ Slip</button>`
         : `<button type="button" class="bslip ${onSlip.has(slipKeyRow(r)) ? "on" : ""}" data-bslip="${esc(bslipKey(r))}">${onSlip.has(slipKeyRow(r)) ? "On slip" : "+ Slip"}</button>`}</div>
       ${meta ? `<div class="c-meta muted">${meta}</div>` : ""}${wOpen && r.side ? `<div class="c-why">${whyHtml(r)}</div>` : ""}
     </div>`; };
@@ -4115,27 +4115,27 @@ function usesBlock(d, g) {
   const li = xs => xs.map(x => `<li>${x}</li>`).join("");
   const cm2 = String(g.projection_source || "") === "perf-cm2";
   const proj = cm2 ? [
-      "His kills per round on official HLTV maps (recent months count most), overall and in tonight's setting (LAN or online), measured up to the match day",
-      "His kills adjusted for the opponents he faced, and how many kills tonight's opponent gives up",
-      "How much history he has (thin history is pulled toward the pro average)",
+      "Kills per round on official HLTV maps (recent months count most), overall and in tonight's setting (LAN or online), measured up to the match day",
+      "Kills adjusted for opponents faced, and how many kills tonight's opponent gives up",
+      "How much history the player has (thin history is pulled toward the pro average)",
       "Both teams' strength (Elo ratings and the gap between them) and how many rounds each team's maps usually last",
-      "All of these fitted together on past matches (the complete model, cm-2) → the projection; how much his totals swing → the chance"]
+      "All of these fitted together on past matches (the complete model, cm-2) → the projection; how much the player's totals swing → the chance"]
     : perfGrade(g) ? [
-      `His kills per round on official maps from ${bo3 ? "BO3.gg (HLTV has no history for him)" : "HLTV"}: recent months count most (a map about 3 months old counts half), measured up to the match day`,
-      "Weighted toward his numbers in tonight's setting (LAN or online)",
-      "Thin history is pulled toward the pro average until he has enough maps",
+      `Kills per round on official maps from ${bo3 ? "BO3.gg (HLTV has no history for this player)" : "HLTV"}: recent months count most (a map about 3 months old counts half), measured up to the match day`,
+      "Weighted toward the numbers in tonight's setting (LAN or online)",
+      "Thin history is pulled toward the pro average until the player has enough maps",
       "The opponent: how many kills players get per round against them",
-      ...(hs ? ["His headshots per kill (recent maps count most), with the night-to-night swing in headshot share"] : []),
-      `Expected rounds for ${(g.scope || "12") === "1" ? "one map" : (g.scope || "12") === "123" ? "three maps (maps 1–3, each in full)" : "two maps"}, and how much his totals swing from match to match → the chance`]
-    : ["Older model (when the performance model has no data for him): his BO3.gg Maps 1–2 rates and recent form, the maps when known, win chance, opponent rank, head-to-head and Round Swing, with a small cushion an Over must clear (1 kill / 0.6 HS); Map 1 = half of Maps 1–2, Maps 1–3 = three full maps"];
+      ...(hs ? ["Headshots per kill (recent maps count most), with the night-to-night swing in headshot share"] : []),
+      `Expected rounds for ${(g.scope || "12") === "1" ? "one map" : (g.scope || "12") === "123" ? "three maps (maps 1–3, each in full)" : "two maps"}, and how much the player's totals swing from match to match → the chance`]
+    : ["Older model (when the performance model has no data for this player): BO3.gg Maps 1–2 rates and recent form, the maps when known, win chance, opponent rank, head-to-head and Round Swing, with a small cushion an Over must clear (1 kill / 0.6 HS); Map 1 = half of Maps 1–2, Maps 1–3 = three full maps"];
   const stake = UA(d && d.verdict) ? [`Last 10 matches at this line: a recent record that disagrees (TAPE FIGHT) caps the stake at ${capOf(d, "tape", 0.5)}U`,
     `Roster: a stand-in is capped at ${capOf(d, "standin", 1)}U`,
-    `Sample: under 20 recent maps max ${capOf(d, "thin", 1.5)}U · a month or more since his last official map: max 1U`, `Market quality: a bookmaker price (Thunderpick, or a bookmaker other than Pinnacle / Betfair Exchange), a thin exchange book or no betting market: max ${capOf(d, "market", 1.5)}U`,
+    `Sample: under 20 recent maps max ${capOf(d, "thin", 1.5)}U · a month or more since the last official map: max 1U`, `Market quality: a bookmaker price (Thunderpick, or a bookmaker other than Pinnacle / Betfair Exchange), a thin exchange book or no betting market: max ${capOf(d, "market", 1.5)}U`,
     `Several bets on one team in one match: capped together at ${capOf(d, "same_result", 3)}U; past 6 picks the rest show 0.5U`,
     `Every pick with a side carries a stake: a Lean 0.5U; a grade the model holds at 0 units (FORM FIGHT, under 5 recent maps, a player not on the listed team${hs && d && d.caps && d.caps.awp_hs_gate ? ", an AWPer on a headshot line" : ""}) its grade's stake within these caps, never under 0.5U`]
     : [`Last 10 matches at this line: a clear disagreement holds the stake at 0 (FORM FIGHT) or ${capOf(d, "tape", 0.5)}U (TAPE FIGHT)`,
     `Roster: a stand-in is capped at ${capOf(d, "standin", 1)}U, a player not on the listed team gets 0 units`, ...(hs && d && d.caps && d.caps.awp_hs_gate ? ["AWPer on a headshot line: 0 units"] : []),
-    `Sample: under 5 recent maps 0 units, under 20 max ${capOf(d, "thin", 1.5)}U · a month or more since his last official map: max 1U`, `Market quality: a bookmaker price (Thunderpick, or a bookmaker other than Pinnacle / Betfair Exchange), a thin exchange book or no betting market: max ${capOf(d, "market", 1.5)}U`,
+    `Sample: under 5 recent maps 0 units, under 20 max ${capOf(d, "thin", 1.5)}U · a month or more since the last official map: max 1U`, `Market quality: a bookmaker price (Thunderpick, or a bookmaker other than Pinnacle / Betfair Exchange), a thin exchange book or no betting market: max ${capOf(d, "market", 1.5)}U`,
     `Several bets on one team in one match: capped together at ${capOf(d, "same_result", 3)}U`];
   const ctx = perfGrade(g) ? "Maps / veto, head-to-head, Round Swing, rating, opening and trade kills, FACEIT and win chance are shown for context – each was tested and either didn't improve the projection or hasn't been tested yet, so it doesn't move it." : "";
   return `<details class="small" style="margin-top:6px"><summary class="muted">What this grade uses</summary>
@@ -4218,7 +4218,7 @@ function render(d) {
       <div class="sub">${sub}</div>${ysel}
       ${d.letter_hold && d.letter_hold.banner ? `<div class="lhold small" role="status">${esc(d.letter_hold.banner)}</div>` : ""}
       ${gateStop ? `<span class="pill bad">${esc(g.reason || g.status)}</span>` : ""}
-      ${g.form_fight ? `<span class="pill warn">FORM FIGHT – his last 10 at this line disagree${UA(v) ? "" : " · 0 units"}${perfGrade(g) ? "" : " (older model: chance halved)"}</span>` : ""}
+      ${g.form_fight ? `<span class="pill warn">FORM FIGHT – last 10 at this line disagree${UA(v) ? "" : " · 0 units"}${perfGrade(g) ? "" : " (older model: chance halved)"}</span>` : ""}
       ${pb.standin_for ? `<span class="pill warn">STAND-IN for ${esc(pb.standin_for)} · max ${capOf(d, "standin", 1)}U</span>` : ""}
       ${g.tape_fight ? `<span class="pill warn">TAPE FIGHT – recent record at this line disagrees · max ${capOf(d, "tape", 0.5)}U</span>` : ""}
       ${g.market_quality && g.market_quality !== "HARD" && v.state !== "SCOUT" ? stakePill(d, g) : ""}
@@ -4259,7 +4259,7 @@ function render(d) {
   // an outage card with the board's saved grade: it can go on a slip (marked stale there, never verified) or be copied
   if (g.withheld && v.side && !sideGone(v)) h += `<div class="actions"><button type="button" class="chipbtn" data-act="slip" style="border-color:var(--accent)">+ Add to slip</button><button type="button" class="chipbtn" data-act="copy">Copy pick</button>
     <button type="button" class="chipbtn" data-act="link">Copy link</button><button type="button" class="chipbtn" data-act="compare">⇄ Compare</button></div>`;
-  if ("p_more" in g) h += `<div class="actions">${sideGone(v) ? `<span title="${esc(sideGone(v))}"><button type="button" class="chipbtn" disabled>+ Add to slip</button></span>` : v.state === "SCOUT" ? `<span title="No upcoming match found for his team – there is nothing to enter on a slip yet"><button type="button" class="chipbtn" disabled>+ Add to slip</button></span>` : `<button type="button" class="chipbtn" data-act="slip" style="border-color:var(--accent)">+ Add to slip</button>`}<button type="button" class="chipbtn" data-act="copy">Copy pick</button>${udCardLink(d)}
+  if ("p_more" in g) h += `<div class="actions">${sideGone(v) ? `<span title="${esc(sideGone(v))}"><button type="button" class="chipbtn" disabled>+ Add to slip</button></span>` : v.state === "SCOUT" ? `<span title="No upcoming match found for the player's team – there is nothing to enter on a slip yet"><button type="button" class="chipbtn" disabled>+ Add to slip</button></span>` : `<button type="button" class="chipbtn" data-act="slip" style="border-color:var(--accent)">+ Add to slip</button>`}<button type="button" class="chipbtn" data-act="copy">Copy pick</button>${udCardLink(d)}
     <button type="button" class="chipbtn" data-act="link">Copy link</button>${v.side ? `<button type="button" class="chipbtn${ctHas(ctRowOfCard(d)) ? " on" : ""}" data-act="compare" aria-pressed="${ctHas(ctRowOfCard(d))}">${ctHas(ctRowOfCard(d)) ? "✓ In Compare" : "⇄ Compare"}</button>` : ""}
     <button type="button" class="chipbtn" data-act="nudge" data-d="-1">Line &minus;1</button>
     <button type="button" class="chipbtn" data-act="nudge" data-d="1">Line +1</button></div>`;
@@ -4269,14 +4269,14 @@ function render(d) {
   h += `<section class="card sc"><h2>Match</h2>`;
   const mo = d.match_options || [];
   if (nm && mo.length > 1) {
-    h += `<div class="small" style="margin-bottom:8px">${esc(pb.player?.nick || "He")} has ${mo.length} upcoming matches – grading vs <b>${esc(nm.opponent)}</b>. Is your line for another one?</div><div class="seg" style="flex-wrap:wrap;margin-bottom:10px">`
+    h += `<div class="small" style="margin-bottom:8px">${esc(pb.player?.nick || "This player")} has ${mo.length} upcoming matches – grading vs <b>${esc(nm.opponent)}</b>. Is your line for another one?</div><div class="seg" style="flex-wrap:wrap;margin-bottom:10px">`
       + mo.map(o => `<button type="button" class="${o.slug === nm.slug ? "on" : ""}" data-match="${esc(o.slug)}">vs ${esc(o.opponent)} · ${when(o.start)}</button>`).join("") + `</div>`;
   }
   if (nm) h += `<div class="kv"><span>Opponent</span><span>${esc(nm.opponent)}${d.opponent_nationality?.id ? ` <span class="muted small">(${esc(d.opponent_nationality.label)})</span>` : ""}</span></div>
     <div class="kv"><span>Starts</span><span>${when(nm.start)}</span></div>
     <div class="kv"><span>Event</span><span>${esc(nm.event || "–")}</span></div>
     <div class="kv"><span>${scLab}</span><span>${nm.maps?.length ? nm.maps.slice(0, sc === "1" ? 1 : sc === "123" ? 3 : 2).map(mapName).join(" · ")
-      : "Not announced yet – using his all-maps stats"}</span></div>`;
+      : "Not announced yet – using all-maps stats"}</span></div>`;
   // map veto (veto-1 replaces the old Likely Map 1 / Map 2 lines; display only - the grade does not use predicted maps)
   if (nm && d.veto) h += vetoPanel(d.veto, {slots: sc === "1" ? ["Map 1", "Map"] : null});
   if (nm && d.map_chances) h += mapChancesPanel(d.map_chances);    // HLTV map chances: display only, weight 0
@@ -4345,7 +4345,7 @@ function render(d) {
   // ---- match simulation: built on this grade (same projection and spread) - how the prop plays out
   const sm = d.simulation;
   if (sm && sm.anchored && Array.isArray(sm.scenarios)) {
-    const tm = esc(pb.playing_for || pb.current_team || "his team"), unit = g.prop === "hs" ? "HS" : "kills";
+    const tm = esc(pb.playing_for || pb.current_team || "The team"), unit = g.prop === "hs" ? "HS" : "kills";
     const lab = x => x.label.startsWith("any overtime") ? "Any map goes to overtime <span class=\"muted\">(overlaps the rows above)</span>" : x.label === "win" ? `${tm} win the map` : x.label === "loss" ? `${tm} lose the map`
       : x.label === "win 3-0" ? `${tm} win 3–0` : x.label === "win 2-1" ? `${tm} win 2–1` : x.label === "lose 1-2" ? `${tm} lose 1–2` : x.label === "lose 0-3" ? `${tm} lose 0–3`
       : x.label.startsWith("win") ? `${tm} win 2–0` : x.label.startsWith("lose") ? `${tm} lose 0–2` : `Maps 1–2 split 1–1${x.label.includes("map 3") ? " → map 3 played" : ""}`;
@@ -4362,11 +4362,11 @@ function render(d) {
   }
 
   h += `<section class="card"><h2>Last ${rf.matches ?? 10} ${envW ? envW + " series" : "matches"} · ${sc === "123" && !has123 ? "Maps 1–2" : scLab}${cmpLine != null && rf.hit_rate != null ? ` · over ${g.line} in ${rf.overs}/${rf.decided ?? rf.series?.length ?? rf.matches} (${pct(rf.hit_rate,0)})${rf.pushes ? ` · ${rf.pushes} push` : ""}` : ""}</h2>`
-    + (sc === "123" ? `<div class="small muted" style="margin:-4px 0 8px">${has123 ? `Maps 1, 2 and 3 of series where map 3 was played (every BO5; a BO3 that went 1–1) – how a Maps 1–3 line settles; maps 4–5 never count${rf.form_from ? ` · his ${rf.form_from === "lan" ? "LAN" : "online"} series` : ""}. Shown for context; the grade doesn't use it.` : "His Maps 1–2 totals, for form – this line also counts map 3 when the series goes 1–1."}</div>` : "");
+    + (sc === "123" ? `<div class="small muted" style="margin:-4px 0 8px">${has123 ? `Maps 1, 2 and 3 of series where map 3 was played (every BO5; a BO3 that went 1–1) – how a Maps 1–3 line settles; maps 4–5 never count${rf.form_from ? ` · ${rf.form_from === "lan" ? "LAN" : "online"} series` : ""}. Shown for context; the grade doesn't use it.` : "Maps 1–2 totals, for form – this line also counts map 3 when the series goes 1–1."}</div>` : "");
   {
     const sk = Array.isArray(rf.env_skipped) ? rf.env_skipped.slice(0, 6) : [], skN = Math.max(+rf.env_skipped_n || 0, sk.length);
     const one = x => typeof x === "string" ? esc(x) : `${x.date ? shortDate(x.date) + " " : ""}vs ${esc(x.opponent || x.opp || "?")}${x.total != null ? " " + esc(x.total) : ""}`;
-    if (envW && skN) h += `<div class="envskip">Tonight is ${envW}, so his ${envW === "LAN" ? "online" : "LAN"} series aren't counted here${sk.length ? ": " + sk.map(one).join(" · ") : ""}${skN > sk.length ? ` · +${skN - sk.length} more` : ""}.</div>`;
+    if (envW && skN) h += `<div class="envskip">Tonight is ${envW}, so ${envW === "LAN" ? "online" : "LAN"} series aren't counted here${sk.length ? ": " + sk.map(one).join(" · ") : ""}${skN > sk.length ? ` · +${skN - sk.length} more` : ""}.</div>`;
   }
   if (rf.series?.length) {
     h += chart(rf.series, cmpLine, sc === "123" && !has123 ? null : g.lambda_final);
@@ -4401,7 +4401,7 @@ function render(d) {
   const maxR = Math.max(...mates.map(m => m.r || 0), 1.2);
   // each number names its own sample (2026-10-10 audit: one header count, 43, sat over windows of 39 / 79 / 124 maps)
   const winLab = esc((o.window || "").replace("last_", "last ").replace(/_/g, " "));
-  h += `<section class="card"><h2>Stats · Maps 1–2 only${o.form_windows_env ? ` · ${o.form_windows_env === "lan" ? "LAN" : "online"} maps only` : ""} · ${pb.data_source === "hltv" ? "HLTV" : "BO3.gg"} <span class="muted small">· ${!perfGrade(g) ? "these feed the older model's projection" : String(g.projection_source || "").endsWith("-bo3") ? `context – the projection uses his ${pb.data_source === "hltv" ? "HLTV" : "BO3.gg"} maps round by round` : "context – the projection uses HLTV"}</span></h2>
+  h += `<section class="card"><h2>Stats · Maps 1–2 only${o.form_windows_env ? ` · ${o.form_windows_env === "lan" ? "LAN" : "online"} maps only` : ""} · ${pb.data_source === "hltv" ? "HLTV" : "BO3.gg"} <span class="muted small">· ${!perfGrade(g) ? "these feed the older model's projection" : String(g.projection_source || "").endsWith("-bo3") ? `context – the projection uses the player's ${pb.data_source === "hltv" ? "HLTV" : "BO3.gg"} maps round by round` : "context – the projection uses HLTV"}</span></h2>
     <div class="stats">
       ${o.form_windows ? ["3m", "6m", "12m"].map(k => o.form_windows[k] ? `<div class="stat"><div class="k">${k} KPR · HS%</div><div class="v">${num(o.form_windows[k].kpr,3)}</div><div class="n">${o.form_windows[k].hs_pct ?? "–"}% HS · ${o.form_windows[k].maps} maps</div></div>` : "").join("") : ""}
       <div class="stat"><div class="k">Rating</div><div class="v">${num(o.rating)}</div><div class="n">${winLab} · ${o.maps_played ?? "–"} maps</div></div>
@@ -4442,7 +4442,7 @@ function render(d) {
       const rb = hc.rank_band;
       const env = hc.environment;
       if (env && (env.lan || env.online)) h += `<div class="kv"><span>LAN vs online <span class="muted small">· 12 months</span></span><span>${env.lan ? `LAN ${num(env.lan.kpr, 2)} KPR (${env.lan.maps} maps)` : "LAN –"} · ${env.online ? `online ${num(env.online.kpr, 2)} (${env.online.maps})` : "online –"}${env.tonight ? ` · tonight <b>${env.tonight === "lan" ? "LAN" : "online"}</b>` : ""}</span></div>`;
-      if (rb && rb.maps) h += `<div class="kv"><span>Vs teams ranked #${Math.max(1, rb.opp_rank - rb.band)}–${rb.opp_rank + rb.band} <span class="muted small">(opponent #${rb.opp_rank})</span></span><span>${rb.maps} maps · ${num(rb.kpr * 22, 1)} kills/map · <span style="color:${rb.ratio >= 1 ? "var(--good)" : "var(--bad)"}">${rb.ratio >= 1 ? "+" : ""}${Math.round((rb.ratio - 1) * 100)}%</span> vs his usual${rb.teams?.length ? ` <span class="muted small">(${esc(rb.teams.slice(0, 4).join(", "))}${rb.teams.length > 4 ? "…" : ""})</span>` : ""}</span></div>`;
+      if (rb && rb.maps) h += `<div class="kv"><span>Vs teams ranked #${Math.max(1, rb.opp_rank - rb.band)}–${rb.opp_rank + rb.band} <span class="muted small">(opponent #${rb.opp_rank})</span></span><span>${rb.maps} maps · ${num(rb.kpr * 22, 1)} kills/map · <span style="color:${rb.ratio >= 1 ? "var(--good)" : "var(--bad)"}">${rb.ratio >= 1 ? "+" : ""}${Math.round((rb.ratio - 1) * 100)}%</span> vs usual${rb.teams?.length ? ` <span class="muted small">(${esc(rb.teams.slice(0, 4).join(", "))}${rb.teams.length > 4 ? "…" : ""})</span>` : ""}</span></div>`;
       const rk = hc.ranking;
       if (rk) h += `<div class="kv"><span>Team VRS rank</span><span>#${rk.rank}${rk.change ? ` (${rk.change > 0 ? "▲" : "▼"}${Math.abs(rk.change)} in 4 weeks)` : ""}</span></div>`;
       const nm = hc.next_match;
@@ -4476,7 +4476,7 @@ function render(d) {
       const bk = hc.backup_source;
       if (bk || hl?.backup_maps) h += `<div class="small" style="margin-top:6px;color:var(--warn)">* ${bk ? bk.backup_maps : hl.backup_maps} map(s) came from the backup data source (replaced automatically when HLTV data arrives)</div>`;
       if (hl?.team_mismatch) h += `<div class="small" style="margin-top:6px;color:var(--warn)">${esc(hl.team_mismatch)}</div>`;
-      h += `<div class="small muted" style="margin-top:6px">${perfGrade(g) ? "Context only – this grade's projection comes from his kills-per-round history, the opponent and LAN / online (see “What this grade uses”)." : "Round Swing and his record vs similar-ranked teams feed the older model's grade; the rest is context."}</div></section>`;
+      h += `<div class="small muted" style="margin-top:6px">${perfGrade(g) ? "Context only – this grade's projection comes from the player's kills-per-round history, the opponent and LAN / online (see “What this grade uses”)." : "Round Swing and the record vs similar-ranked teams feed the older model's grade; the rest is context."}</div></section>`;
     }
   } catch (e) { console.warn("HLTV card skipped:", e); }
 
@@ -4505,7 +4505,7 @@ function render(d) {
   // ---- flags
   // "Projection differs from his last-10 average" says what the difference is, in one plain sentence (form_gap)
   const fgt = formGapText(d.form_gap || g.form_gap, scLab);
-  const flags = (g.flags || []).map(f => fgt && /^Projection differs from his last-10 average/.test(f) ? fgt : f).filter(f => !UNSURE.test(f));
+  const flags = (g.flags || []).map(f => fgt && /^Projection differs from (?:his|the) last-10 average/.test(f) ? fgt : f).filter(f => !UNSURE.test(f));
   if ((v.units || 0) > 0) flags.push(UA(v) ? "Units follow the grade (A+ 3U down to B- 0.5U, Lean 0.5U) - not a payout-based edge or a proven profit; check the payout before betting"
     : "Units show the model's relative confidence (A+ 3U down to B- 0.5U) - not a payout-based edge or a proven profit; check the payout before betting");
   if (flags.length) h += `<section class="card full"><h2>Notes</h2><ul class="flags">${flags.map(f => `<li>${esc(f)}</li>`).join("")}</ul></section>`;
@@ -4541,15 +4541,15 @@ const regionWords = t => String(t || "")
   .replace(/^Regional extension disabled - roster not confirmed$/, "")
   .replace(/^Regional extension doesn't apply - opponent is (.+)$/, "No same-region series shown – the opponent is $1")
   .replace(/^Regional extension: /, "Also shown: ").replace(/\(context - not in the projection\)/, "(context only – not in the projection)")
-  .replace(/^Also shown: no series/, "No series").replace(/ - searched the latest (\d+) opponents/, " (searched his latest $1 opponents)");
+  .replace(/^Also shown: no series/, "No series").replace(/ - searched the latest (\d+) opponents/, " (searched the latest $1 opponents)");
 function formGapText(fg, scLab) {
   if (!fg || fg.last10_avg == null) return "";
   const env = fg.last10_env === "lan" ? " LAN" : fg.last10_env === "online" ? " online" : "", more = [];
-  if (fg.months12_avg != null) more.push(`over 12 months his ${scLab || "Maps 1–2"} average is ${num(fg.months12_avg, 1)}`);
+  if (fg.months12_avg != null) more.push(`over 12 months the ${scLab || "Maps 1–2"} average is ${num(fg.months12_avg, 1)}`);
   const rb = fg.rank_band;
   if (rb && rb.kpr_ratio != null && rb.opp_rank != null) { const dd = Math.round((rb.kpr_ratio - 1) * 100);
-    more.push(`against teams ranked like tonight's opponent (#${esc(rb.opp_rank)}) he scores ${dd ? `${Math.abs(dd)}% ${dd < 0 ? "fewer" : "more"}` : "his usual"} kills per round`); }
-  return `His last 10${env} series averaged ${num(fg.last10_avg, 1)}${fg.projection != null ? ` (projection ${num(fg.projection, 1)})` : ""}`
+    more.push(`against teams ranked like tonight's opponent (#${esc(rb.opp_rank)}) the player scores ${dd ? `${Math.abs(dd)}% ${dd < 0 ? "fewer" : "more"}` : "the usual"} kills per round`); }
+  return `Last 10${env} series averaged ${num(fg.last10_avg, 1)}${fg.projection != null ? ` (projection ${num(fg.projection, 1)})` : ""}`
     + (more.length ? "; " + (more.length > 1 ? more.slice(0, -1).join(", ") + ", and " + more[more.length - 1] : more[0]) : "") + " – context.";
 }
 // ---------- match player projection comparison (owner 2026-10-09): OUR projections for every player in this match,
@@ -4581,9 +4581,9 @@ function mcWhy(c) {
   // 55.0% can be a 54.96% Lean - the explanation comes from the grader's own reason, never from the rounded figure
   const p = (c.p || 0) * 100, side = c.side === "More" ? "Over" : "Under", gate = /0 units:\s*(.+)$/.exec(c.reason || "");
   let t = `${side} chance ${p.toFixed(1)}% (graded on the unrounded chance).`;
-  if (UA(c) && isLeanV(c)) t += ` Lean: ${c.units}U, the Lean stake` + (c.state === "SCOUT" ? " - no match scheduled for his team." : p >= 55.05 && c.reason ? ` - ${c.reason}.` : " - below the 55% needed for a graded pick.");
+  if (UA(c) && isLeanV(c)) t += ` Lean: ${c.units}U, the Lean stake` + (c.state === "SCOUT" ? " - no match scheduled for the player's team." : p >= 55.05 && c.reason ? ` - ${c.reason}.` : " - below the 55% needed for a graded pick.");
   else if (UA(c)) t += ` Grade ${mGrade(c)} from the chance: B- 55%+, B 57%+, B+ 63%+, A- 68%+, A 74%+, A+ 80%+.` + (+mU(c) > 0 || !c.stake_reason ? "" : ` Stake ${c.units}U: ${c.stake_reason}.`);
-  else if (isLeanV(c)) t += c.state === "SCOUT" ? " Lean: 0 units - no match scheduled for his team." : gate ? ` Lean: 0 units - ${gate[1]}.` : p >= 55.05 ? ` Lean: 0 units - ${c.reason || "a gate held the stake at 0"}.`
+  else if (isLeanV(c)) t += c.state === "SCOUT" ? " Lean: 0 units - no match scheduled for the player's team." : gate ? ` Lean: 0 units - ${gate[1]}.` : p >= 55.05 ? ` Lean: 0 units - ${c.reason || "a gate held the stake at 0"}.`
     : " Lean: below the 55% needed for a graded pick, so 0 units.";
   else t += ` Grade ${mGrade(c)} from the chance: B- 55%+, B 57%+, B+ 63%+, A- 68%+, A 74%+, A+ 80%+.` + (+c.units > 0 ? "" : ` 0 units: ${c.stake_reason || "a stake rule holds it at 0"}.`);
   if (c.units_full > c.units) t += ` Stake cut from ${c.units_full}U by the same-match cap.`;

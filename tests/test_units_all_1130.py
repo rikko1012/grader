@@ -88,10 +88,10 @@ def test_form_fight_card_note_drops_no_units_when_the_pick_is_staked(monkeypatch
     f = "FORM FIGHT: model says Over but the last 10 matches went over 3/10"
     monkeypatch.setenv("SCOUT_UNITS_ALL", "1")
     t = server._public_flag(f)
-    assert t == "FORM FIGHT - his recent record at this line disagrees" and "units" not in t
+    assert t == "FORM FIGHT - the player's recent record at this line disagrees" and "units" not in t
     assert t.startswith(server._WARN_START)                       # still a member warning (has_warning / flagged)
     monkeypatch.setenv("SCOUT_UNITS_ALL", "0"); monkeypatch.setenv("SCOUT_SIDE_FACTS", "0")      # os-3 too: the full rollback = the base output
-    assert server._public_flag(f) == "FORM FIGHT - his recent record at this line disagrees - no units"
+    assert server._public_flag(f) == "FORM FIGHT - the player's recent record at this line disagrees - no units"
 
 
 def test_reasons_keep_the_fact_without_the_0_units_words():

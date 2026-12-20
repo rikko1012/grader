@@ -153,7 +153,7 @@ def test_board_shows_no_grade_on_his_headshot_lines():
     sc = workspace_api.record_of(x)["scout"]
     assert sc["side"] is None and sc["p_side"] is sc["p_over"] is sc["p_under"] is None
     assert sc["grade"] is None and sc["units"] == 0.0 and sc["projection"] is None and sc["chance_withheld"] is True
-    assert sc["hold"]["short"] == "Role change" and sc["hold"]["reason"].startswith(src + ". His headshot history")
+    assert sc["hold"]["short"] == "Role change" and sc["hold"]["reason"].startswith(src + ". Headshot history")
     import re
     assert not re.search(r"\b(questionable|doubtful|probable|unconfirmed|uncertain|may|likely|pending|unknown|yet)\b", sc["hold"]["reason"], re.I)
     rec = workspace_api.record_of(x)

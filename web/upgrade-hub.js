@@ -2183,16 +2183,16 @@ export function mount(C) {
   }
   /* one LoL model factor (lol/center/forecast.py _drivers) in plain words, with the way it pushes this side; null = leave it out */
   function lolDriver(d,r,side) {
-    const t=String(d), stat=esc(r.market.stat_label.toLowerCase()), opp=esc(r.player.opponent||'The opponent'), team=esc(r.player.team||'His team');
+    const t=String(d), stat=esc(r.market.stat_label.toLowerCase()), opp=esc(r.player.opponent||'The opponent'), team=esc(r.player.team||'The team');
     const push=v=>Math.abs(v-1)<0.005?0:(v>1)===(side==='over')?1:-1;
     let m;
     if((m=/^player (share of team output|per-game rate) ([\d.]+) \((\d+) earlier games\)/.exec(t)))
-      return {html:`His base rate: <b>${f1(+m[2])}</b> ${stat} a game${m[1].startsWith('share')?' at an average team’s pace':''} <small>(${esc(m[3])} earlier games)</small>`,dir:0};
+      return {html:`Base rate: <b>${f1(+m[2])}</b> ${stat} a game${m[1].startsWith('share')?' at an average team’s pace':''} <small>(${esc(m[3])} earlier games)</small>`,dir:0};
     if((m=/^team pace factor ([\d.]+)/.exec(t)))return {html:`${team} ${r.market.stat==='deaths'?'give up':'get'} <b>${moreFewer(+m[1])}</b> kills a game than an average team`,dir:push(+m[1])};
     if((m=/^opponent factor ([\d.]+)/.exec(t)))return {html:`${opp} ${r.market.stat==='deaths'?'get':'give up'} <b>${moreFewer(+m[1])}</b> kills a game than an average team`,dir:push(+m[1])};
     if((m=/^match-strength factor ([\d.]+) \(win chance (\d+)%\)/.exec(t)))
-      return Math.abs(+m[1]-1)<0.005?null:{html:`${team}’s <b>${esc(m[2])}%</b> win chance moves his number <b>${moreFewer(+m[1]).replace('more','up').replace('fewer','down')}</b>`,dir:push(+m[1])};
-    if(/^player's per-game average shrunk/.test(t))return {html:`His per-game average, pulled toward his role’s average <small>(${esc((/\((\d+) earlier games\)/.exec(t)||[])[1]||'')} earlier games)</small>`,dir:0};
+      return Math.abs(+m[1]-1)<0.005?null:{html:`${team}’s <b>${esc(m[2])}%</b> win chance moves the player’s number <b>${moreFewer(+m[1]).replace('more','up').replace('fewer','down')}</b>`,dir:push(+m[1])};
+    if(/^player's per-game average shrunk/.test(t))return {html:`Per-game average, pulled toward the role’s average <small>(${esc((/\((\d+) earlier games\)/.exec(t)||[])[1]||'')} earlier games)</small>`,dir:0};
     if(/^whole-match simulation/.test(t))return {html:'Grader simulates the whole match: both teams’ kill pace, game length and the win chance',dir:0};
     return null;
   }
@@ -2241,7 +2241,7 @@ export function mount(C) {
     }
     /* a Q1 / first-half line with no results at its own period: his full-game log as context, never counted against the line */
     const fg=(doc?.history?.full_game||[]).filter(g=>num(g.value));
-    if(!all.length&&fg.length>=3)add(`Full game: averaged <b>${f1(fg.reduce((a,g)=>a+g.value,0)/fg.length)}</b> ${stat} over his last ${fg.length} games <small>(this line counts ${esc(r.market.period_label)} only)</small>`,0);
+    if(!all.length&&fg.length>=3)add(`Full game: averaged <b>${f1(fg.reduce((a,g)=>a+g.value,0)/fg.length)}</b> ${stat} over the last ${fg.length} games <small>(this line counts ${esc(r.market.period_label)} only)</small>`,0);
     /* 4. this opponent */
     const hh=doc?.h2h;
     if(hh?.opponent&&hh.n){
@@ -2257,7 +2257,7 @@ export function mount(C) {
         const norm=n=>String(n).toLowerCase().replace(/^de_/,'').replace(/\s+/g,'');
         const mine=x=>[...per].find(([n])=>norm(n)===norm(x.name))?.[1];
         const his=top.filter(x=>mine(x)?.n).map(x=>{const e=mine(x);return `${esc(x.name)} <b>${f1(e.t/e.n)}</b> <small>(${e.n} ${e.n===1?'map':'maps'})</small>`;});
-        const html=`Likely maps: ${top.map(x=>`${esc(x.name)} <b>${esc(x.pct)}%</b>`).join(' · ')}${his.length?`. His ${stat.toLowerCase()} a map there: ${his.join(' · ')}`:''}`;
+        const html=`Likely maps: ${top.map(x=>`${esc(x.name)} <b>${esc(x.pct)}%</b>`).join(' · ')}${his.length?`. Average ${stat.toLowerCase()} a map there: ${his.join(' · ')}`:''}`;
         if(used)out.scout.push(fact(html,true,0));else add(html,0);
       }
       PX().cs2Facts(r,doc).forEach(x=>add(x.html,0));     /* vs similar-ranked opponents: context, weight 0 */
@@ -2269,10 +2269,10 @@ export function mount(C) {
       const series=ctxVal(doc,'Series length'), counted=ctxVal(doc,'Maps counted');
       if(series)add(`${esc(series)}${counted?` · ${esc(String(counted).replace(/ added$/,''))} count for this line`:''}`,0);
       const per=ctxVal(doc,'Recent per game'), rg=ctxVal(doc,'Recent games');
-      if(num(Number(per)))add(`Recent form: <b>${f1(Number(per))}</b> ${stat.toLowerCase()} a game${num(Number(rg))?` over his last ${esc(rg)} games`:''}`,0);
+      if(num(Number(per)))add(`Recent form: <b>${f1(Number(per))}</b> ${stat.toLowerCase()} a game${num(Number(rg))?` over the last ${esc(rg)} games`:''}`,0);
       const ts=ctxVal(doc,'Team win chance, Grader'), tm=ctxVal(doc,'Team win chance, market');
-      if(tm&&parseFloat(tm)<50&&ts&&parseFloat(ts)>=50)add(`Betting markets make ${esc(r.player.team||'his team')} the underdog: <b>${esc(tm)}</b> to win (Grader <b>${esc(ts)}</b>)`,-1);
-      else if(ts||tm)add(`${esc(r.player.team||'His team')}’s win chance: ${ts?`Grader <b>${esc(ts)}</b>`:''}${ts&&tm?' · ':''}${tm?`betting markets <b>${esc(tm)}</b>`:''}`,0);
+      if(tm&&parseFloat(tm)<50&&ts&&parseFloat(ts)>=50)add(`Betting markets make ${esc(r.player.team||'the team')} the underdog: <b>${esc(tm)}</b> to win (Grader <b>${esc(ts)}</b>)`,-1);
+      else if(ts||tm)add(`${esc(r.player.team||'The team')}’s win chance: ${ts?`Grader <b>${esc(ts)}</b>`:''}${ts&&tm?' · ':''}${tm?`betting markets <b>${esc(tm)}</b>`:''}`,0);
     } else {
       /* the player's own status first, when it is definite (out / injured reserve / suspended); hedge statuses never show */
       const inj=String(ctxVal(doc,'Injury report')||''), [st,...det]=inj.split(' · '), say=DEFINITE[String(st).trim().toLowerCase()];

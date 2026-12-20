@@ -813,7 +813,7 @@
 "name": "hs-cm2",
 "version": "042a5339de"
 },
-"effect_note": "Each effect is from the model's coefficients: the term's coefficient x (his input - the model's average input) / the input's spread, shown as that term's share of the projection. The terms are fitted together, so one term's sign is read with the others.",
+"effect_note": "Each effect is from the model's coefficients: the term's coefficient x (this player's input - the model's average input) / the input's spread, shown as that term's share of the projection. The terms are fitted together, so one term's sign is read with the others.",
 "factors": [
 {
 "id": "log_all_rate",
@@ -844,7 +844,7 @@
 },
 {
 "id": "log1p_weighted_rounds",
-"label": "Rounds in his sample, recent maps count most",
+"label": "Rounds in the player's sample, recent maps count most",
 "value": "976",
 "direction": "up",
 "live": true,
@@ -853,7 +853,7 @@
 },
 {
 "id": "log1p_environment_weighted_rounds",
-"label": "Rounds in his LAN sample, recent maps count most",
+"label": "Rounds in the player's LAN sample, recent maps count most",
 "value": "506",
 "direction": "down",
 "live": true,
@@ -862,7 +862,7 @@
 },
 {
 "id": "log1p_maps",
-"label": "Maps in his sample",
+"label": "Maps in the player's sample",
 "value": "185",
 "direction": "down",
 "live": true,
@@ -907,7 +907,7 @@
 },
 {
 "id": "log_own_historical_rounds_per_map",
-"label": "Rounds per map, his team",
+"label": "Rounds per map, own team",
 "value": "21.2",
 "direction": "down",
 "live": true,
@@ -925,7 +925,7 @@
 },
 {
 "id": "log_opponent_adjusted_player_rate",
-"label": "Kills per round, adjusted for the opponents he faced",
+"label": "Kills per round, adjusted for opponents faced",
 "value": "0.647",
 "direction": "down",
 "live": true,
@@ -1020,7 +1020,7 @@
 },
 {
 "id": "days_since_last_map",
-"label": "Days since his last map",
+"label": "Days since last map",
 "value": "8",
 "direction": "none",
 "live": false
@@ -1028,7 +1028,7 @@
 {
 "id": "rank_band",
 "label": "Vs teams ranked #158-178",
-"value": "0.635 kills per round over 9 maps (-4% against his overall rate)",
+"value": "0.635 kills per round over 9 maps (-4% against the overall rate)",
 "direction": "down",
 "live": false,
 "effect": -4.4,
@@ -1050,12 +1050,12 @@
 {
 "id": "rank_band",
 "label": "Vs teams ranked #158-178",
-"value": "0.635 kills per round over 9 maps (-4% against his overall rate)"
+"value": "0.635 kills per round over 9 maps (-4% against the overall rate)"
 },
 {
 "id": "setting",
 "label": "Setting",
-"value": "LAN - his rate there 0.67 kills per round over 78 maps"
+"value": "LAN - rate there 0.67 kills per round over 78 maps"
 },
 {
 "id": "format",

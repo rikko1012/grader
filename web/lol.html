@@ -650,7 +650,7 @@ function factorsHtml(x) {
     <h4>Every factor</h4><div class="small muted">${inG ? `In this grade: the projection is ${F.multiplier >= 1 ? "raised" : "lowered"} ${Math.abs((F.multiplier - 1) * 100).toFixed(1)}% by these factors together.` : "Measured for this stat at weight 0: the test against results did not pass, so they do not move this grade."}</div>
     <table class="ftab small"><thead><tr><th>Factor</th><th class="num">Value</th><th class="num">Effect</th></tr></thead><tbody>${top.map(tr).join("")}</tbody></table>
     ${rest.length ? `<details class="small"><summary>All ${rowsF.length} factors</summary><table class="ftab small"><tbody>${rest.map(tr).join("")}</tbody></table></details>` : ""}
-    <div class="small faint" style="margin-top:6px">Values are this player's numbers relative to his role (log ratios; 0 = average). Not in any grade (decided after props close, or no data source yet): ${esc(F.not_pre_match.join("; "))}.</div>`;
+    <div class="small faint" style="margin-top:6px">Values are this player's numbers relative to the role average (log ratios; 0 = average). Not in any grade (decided after props close, or no data source yet): ${esc(F.not_pre_match.join("; "))}.</div>`;
 }
 // ---------- Compare (owner 2026-10-25): up to 6 lines side by side - same match or other matches, any player, prop, scope or
 // platform - with a "better line" verdict on one stated rule. Display only: every number is the board row's own (p_over /

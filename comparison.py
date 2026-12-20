@@ -110,7 +110,7 @@ def hltv_maps_text(g):
     """The member text for an HLTV STALE flag (legal-1210, owner rule: HLTV is the only CS2 source on member pages): the definite
     fact of which HLTV maps the projection used. Never a claim about another source (BO3.gg has been off since 2026-12-05)."""
     ends = g.get("hltv_ends")
-    return f"Projection uses his HLTV maps up to {ends}" if ends else "Projection uses his HLTV maps"
+    return f"Projection uses the player's HLTV maps up to {ends}" if ends else "Projection uses the player's HLTV maps"
 
 
 def data_status(g, v):

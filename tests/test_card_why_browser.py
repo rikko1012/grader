@@ -75,7 +75,7 @@ def test_every_sport_card_opens_with_why_scout_leans(ctx, env, sp, size):
         assert 'Used in the grade' in w['key'] and 'Not used in the grade' in w['key']
     else:                                                            # no grade (NBA / NFL held letters): no "used in the grade" dot at all
         assert not any(x['dot'] for x in facts), facts
-    assert all(not x['used'] for x in facts if not x['text'].startswith(('Grader projects', 'Grader gives', 'His base rate', 'Likely maps')) and 'kills a game than' not in x['text'] and 'win chance moves' not in x['text'])
+    assert all(not x['used'] for x in facts if not x['text'].startswith(('Grader projects', 'Grader gives', 'Base rate', 'Likely maps')) and 'kills a game than' not in x['text'] and 'win chance moves' not in x['text'])
     text = ' '.join(x['text'] for x in facts).lower()
     for word in ('unconfirmed', 'uncertain', 'questionable', 'day_to_day', 'nan', 'undefined', 'null'):
         assert word not in text.split() and word not in text.replace('.', ' ').split(), (word, text)

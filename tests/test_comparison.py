@@ -267,14 +267,14 @@ def test_hltv_stale_text_is_an_hltv_only_fact():
     The concern and the board's data status now state the HLTV maps the projection used; no member-facing text names BO3.gg."""
     flag = "HLTV STALE: the projection's HLTV history ends 2025-10-30 - 4 newer matches (to 2026-12-06) are not in it"
     g = {"flags": [flag], "hltv_ends": "2025-10-30"}
-    assert cmp.data_status(g, {}) == ["verify", "Projection uses his HLTV maps up to 2025-10-30"]
-    assert cmp.data_status({"flags": [flag]}, {}) == ["verify", "Projection uses his HLTV maps"]      # no date: no "up to early"
+    assert cmp.data_status(g, {}) == ["verify", "Projection uses the player's HLTV maps up to 2025-10-30"]
+    assert cmp.data_status({"flags": [flag]}, {}) == ["verify", "Projection uses the player's HLTV maps"]      # no date: no "up to early"
     res = _res()
     res["grade"]["flags"] = [flag]
     res["grade"]["hltv_ends"] = "2025-10-30"
     p = cmp.panel(res, [_row()], board_at=NOW.timestamp(), now=NOW)
     texts = [x["text"] for x in p["supports"] + p["evidence_against"]] + [(p["concern"] or {}).get("text") or ""]
-    assert "Projection uses his HLTV maps up to 2025-10-30" in texts
+    assert "Projection uses the player's HLTV maps up to 2025-10-30" in texts
     assert not any("BO3" in t for t in texts)
     assert "BO3" not in json.dumps({k: p[k] for k in ("supports", "evidence_against", "concern")})
     # the classic board keeps this line's badge suppressed (a definite HLTV fact, not a warning badge)

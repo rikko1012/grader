@@ -83,7 +83,7 @@
     var panel = container.querySelector(".gwx-panel");
     if (!mates.length || !stats.length) {
       panel.innerHTML = '<h2 id="gwx-h">Games without a teammate</h2><p class="sw-muted sw-small">' +
-        (stats.length ? "No teammate missed any of his games in Grader’s box scores and game logs." : "No current lines to compare.") + "</p>";
+        (stats.length ? "No teammate missed any of this player’s games in Grader’s box scores and game logs." : "No current lines to compare.") + "</p>";
       return;
     }
     function curLine(m) { var q = (m.quotes || [])[0] || (m.alternates || [])[0]; return q ? q.line : null; }
@@ -92,7 +92,7 @@
     var l0 = o0.line === null || o0.line === undefined || o0.line === "" ? NaN : Number(o0.line);
     var st = {mate: mates[0].pid, stat: s0[0], line: hit && isFinite(l0) ? l0 : curLine(s0[2])};
     panel.innerHTML = '<h2 id="gwx-h">Games without a teammate</h2>' +
-      '<p class="sw-sub">His games when the chosen teammate did not play (box score: did not play / inactive, or on the roster with no stat line). History, not a prediction.</p>' +
+      '<p class="sw-sub">This player’s games when the chosen teammate did not play (box score: did not play / inactive, or on the roster with no stat line). History, not a prediction.</p>' +
       '<div class="gwx-controls"><label class="shx-field"><span>Teammate</span><select id="gwx-mate">' + mates.map(function (m) {
         return '<option value="' + esc(m.pid) + '">' + esc(m.name) + " (missed " + m.missed + ")</option>"; }).join("") + "</select></label>" +
       '<label class="shx-field"><span>Stat</span><select id="gwx-stat">' + stats.map(function (s) { return '<option value="' + esc(s[0]) + '"' + (s[0] === st.stat ? " selected" : "") + ">" + esc(s[1]) + "</option>"; }).join("") + "</select></label>" +
@@ -103,7 +103,7 @@
       var name = (mates.filter(function (m) { return m.pid === st.mate; })[0] || {}).name || "teammate";
       var h = '<div class="gwx-cmp"><div class="gwx-card"><div class="sw-eyebrow">Without ' + esc(name) + "</div><b>" + n1(w.mean) + "</b> avg · median " + n1(w.median) +
         '<div class="sw-small">' + (w.n ? "Over " + w.o + " · Under " + w.u + (w.p ? " · Push " + w.p : "") + " at " + lineTxt(st.line) + " · " + pctOf(w.o, w.n) + " over" : "") + '</div><div class="sw-faint sw-small">n = ' + w.n + (w.n === 1 ? " game" : " games") + "</div></div>" +
-        '<div class="gwx-card"><div class="sw-eyebrow">All his other games</div><b>' + n1(o.mean) + "</b> avg · median " + n1(o.median) +
+        '<div class="gwx-card"><div class="sw-eyebrow">All other games</div><b>' + n1(o.mean) + "</b> avg · median " + n1(o.median) +
         '<div class="sw-small">' + (o.n ? "Over " + o.o + " · Under " + o.u + (o.p ? " · Push " + o.p : "") + " · " + pctOf(o.o, o.n) + " over" : "") + '</div><div class="sw-faint sw-small">n = ' + o.n + (o.n === 1 ? " game" : " games") + " (teammate played or was not yet on the team)</div></div></div>";
       if (w.n && w.n < 5) h += '<p class="sw-small sw-muted">Small sample: ' + w.n + " game" + (w.n > 1 ? "s" : "") + ".</p>";
       if (w.n) {
@@ -113,7 +113,7 @@
             var opp = r.g.opponent ? (r.g.home === false ? "@ " : "vs ") + (r.g.opponent.abbr || r.g.opponent.name || "") : "";
             return "<tr><td>" + esc(day(r.g.start_utc)) + "</td><td>" + esc(opp) + '</td><td class="num">' + lineTxt(r.v) + "</td><td>" + res_ + '</td><td class="sw-small">' + (r.why === "dnp" ? "Did not play / inactive" : "No stat line (on roster)") + "</td></tr>";
           }).join("") + "</tbody></table></div>";
-      } else h += '<p class="sw-small sw-muted">He has no ' + esc(st.stat) + " value in a game this teammate missed.</p>";
+      } else h += '<p class="sw-small sw-muted">No ' + esc(st.stat) + " value in a game this teammate missed.</p>";
       container.querySelector("#gwx-out").innerHTML = h;
     }
     container.querySelector("#gwx-mate").addEventListener("change", function (e) { st.mate = e.target.value; paint(); });
