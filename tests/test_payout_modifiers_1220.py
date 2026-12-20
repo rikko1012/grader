@@ -59,3 +59,10 @@ def test_attach_never_changes_the_grade():
     before = dict(r["scout"])
     pm.attach(r)
     assert r["scout"] == before
+
+
+def test_attached_block_is_compact():
+    g = pm.attach(rec("prizepicks", "goblin"))["payout"]
+    assert "break_even" not in g and "platform" not in g and g["reason"] and g["modifier"] == "goblin"
+    s = pm.attach(rec("prizepicks"))["payout"]
+    assert "multiplier" not in s and "assumed" not in s and set(s["break_even"]) == {"over", "under"}

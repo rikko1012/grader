@@ -132,6 +132,19 @@ def side_edge(rec, block=None):
     return round(p - b[side], 4)
 
 
+def compact(blk):
+    """The block as sent on a board record: empty values left out (an NBA board carries ~7,000 records - bounded payload). The
+    platform is the record's own offer.platform, so it is not repeated."""
+    out = {k: v for k, v in blk.items() if k != "platform" and v is not None and v is not False}
+    for k in ("break_even", "multiplier"):
+        d = {s: v for s, v in (blk.get(k) or {}).items() if v is not None}
+        if d:
+            out[k] = d
+        else:
+            out.pop(k, None)
+    return out
+
+
 def attach(rec):
     """In place: rec["payout"] (flag on). Never raises: a record it cannot read gets no block."""
     if not enabled() or not isinstance(rec, dict):
@@ -141,7 +154,7 @@ def attach(rec):
         e = side_edge(rec, blk)
         if e is not None:
             blk["edge_vs_own_break_even"] = e
-        rec["payout"] = blk
+        rec["payout"] = compact(blk)
     except Exception:                               # noqa: BLE001 - display layer only
         pass
     return rec
