@@ -56,7 +56,7 @@ def _publish(path, sport, item):
     return "published"
 
 
-def run():
+def run(seconds=42):
     if not enabled():
         return {}
     directory = folder()
@@ -66,7 +66,7 @@ def run():
         start = int(cursor.read_text()) % len(SPORTS)
     except (OSError, ValueError):
         start = 0
-    until = time.monotonic() + 42
+    until = time.monotonic() + min(seconds, 42)
     report = {}
     for i in range(start, start + len(SPORTS)):
         remaining = until - time.monotonic()

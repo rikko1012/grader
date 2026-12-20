@@ -231,6 +231,16 @@ def main():
     if os.environ.get('SCOUT_NEW_SPORTS_IMPORT')!='1':
         print(json.dumps({'state':'disabled'}));return
     result=drain(root(),DATA_DIR/'new_sports')
+    if (not result['errors'] and not result['applied']
+            and os.getenv("SCOUT_NEWSPORT_MEMBER_SNAPSHOT") == "1"
+            and os.getenv("SCOUT_ROLE_AVERAGES", "1") == "1"):
+        # An idle import pass already has the history writer lock and memory
+        # reservation. No new scheduler slot and no delaying queued imports.
+        try:
+            from .. import role_publish
+            result['role_averages'] = role_publish.run(seconds=27)
+        except Exception as exc:
+            result['role_averages'] = {'error': type(exc).__name__}
     print(json.dumps(result))
     if result['errors']:raise SystemExit(1)
 

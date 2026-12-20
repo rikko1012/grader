@@ -2,17 +2,26 @@ import json
 import os
 from types import SimpleNamespace
 
-from sports import role_publish as rp, scheduler, web
+from sports import role_publish as rp, web
+from sports.new_sports import handoff
 
 
 def test_role_job_and_switch(monkeypatch):
     monkeypatch.setenv("SCOUT_NEWSPORT_MEMBER_SNAPSHOT", "1")
     monkeypatch.setenv("SCOUT_ROLE_AVERAGES", "1")
-    spec = scheduler.default_jobs()["role-averages"]
-    assert "sports.role_publish" in spec["argv"] and spec["timeout_s"] == 65
+    monkeypatch.setenv("SCOUT_NEW_SPORTS_IMPORT", "1")
+    calls = []
+    monkeypatch.setattr(handoff, "drain", lambda *_: dict(applied=1, errors=0))
+    with monkeypatch.context() as m:
+        m.setattr(rp, "run", lambda seconds: calls.append(seconds))
+        handoff.main()
+        assert not calls
+        m.setattr(handoff, "drain", lambda *_: dict(applied=0, errors=0))
+        handoff.main()
+        assert calls == [27]
     assert web.ROUTES["/api/sports/role-averages"][1] == web.MEMBER
     monkeypatch.setenv("SCOUT_ROLE_AVERAGES", "0")
-    assert "role-averages" not in scheduler.default_jobs() and rp.run() == {}
+    assert rp.run() == {}
 
 
 def test_publish_and_expiry(tmp_path, monkeypatch):
