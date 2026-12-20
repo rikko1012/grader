@@ -91,3 +91,24 @@ def test_letter_containment_preserves_research_only(graded, monkeypatch):
     for bad in (dict(hold={"reason": "held"}), dict(chance_withheld=True),
                 dict(grade="A"), dict(units=.5), dict(side=None)):
         assert release.comparison(board, x, dict(rec, scout={**sc, **bad})) is None
+
+
+def test_map_comparison_matches_scoped_release_only(graded, monkeypatch):
+    from pathlib import Path
+    import picklog
+
+    # Match the LF bytes deployed by the Linux worker even on CRLF checkouts.
+    read = Path.read_bytes
+    monkeypatch.setattr(Path, "read_bytes", lambda path: read(path).replace(b"\r\n", b"\n"))
+    assert picklog._model_version({"CS2_N0_KEEP_2400942_1215": "1"}) == release.BASE
+    g, o, pts = graded
+    release.capture(g, o, pts)
+    assert g["_map_total"]["base"] == release.BASE
+    x = {**o, **g}
+    rec = workspace_api.record_of(x)
+    old = dict(g, _map_total=dict(g["_map_total"], base="d8e6aa621b"))
+    assert release.comparison({o["id"]: old}, x, rec) is None
+    prior = dict(g, graded_model="d8e6aa621b")
+    prior.pop("_map_total")
+    release.capture(prior, o, [dict(p, version="d8e6aa621b") for p in pts])
+    assert "_map_total" not in prior
