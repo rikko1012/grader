@@ -458,7 +458,7 @@ def _settles_known(platform, league):
     """Was this book's own player-prop settlement rule for this league read (sit-out + overtime known)?"""
     if not league:
         return False
-    from .market_tools import settlement_confirmed    # board_view never imports gradecore (gradecore/tests/test_core.py)
+    from .market_tools import settlement_confirmed    # board_view imports gradecore.cal_tier only (gradecore/tests/test_core.py)
     return settlement_confirmed(_base_platform(platform), league)
 
 
@@ -1085,7 +1085,7 @@ def price_age_hold_on():
 
 
 # = gradecore.market_tools.EV_STALE_S (sports/tests/test_price_age_hold_1204.py keeps them equal). A local copy because
-# this display module is not a gradecore boundary (gradecore/tests/test_core.py lists the files that may import it).
+# this display module is a gradecore boundary for gradecore.cal_tier only (gradecore/tests/test_core.py lists the files that may import it).
 PRICE_MAX_AGE_S = 30 * 60
 
 
@@ -1156,9 +1156,32 @@ def calibrated(league, stat, po, pu, pp, model, mkc):
             return None                                 # cf-1: a cal-mi ON market with broken inputs is not re-routed
     except Exception:                                   # noqa: BLE001 - a calibration error never breaks a snapshot
         pass
+    ca = cal_tier_view(league, stat, po, pu, pp)          # cal-tier-1220: where no cal-mi market chance is shown
+    if ca:
+        return ca
     try:                                                # ac-2 (NBA_ASSISTS_CAL2, default OFF): NBA assists only, while
         from .model import ac2                          # cal-mi-1 is OFF for it (cal-mi wins whenever it passes)
         return ac2.adjust(league, stat, po, pu, pp)
+    except Exception:                                   # noqa: BLE001 - a calibration error never breaks a snapshot
+        return None
+
+
+def cal_tier_view(league, stat, po, pu, pp):
+    """cal-tier-1220 (gradecore/cal_tier.py, owner PDF 2026-12-20): the shown chance of a league whose per-tier calibration
+    passed its walk-forward test (NBA), fitted on the raw sm-1 chance. calibrated() reads it only where cal-mi shows no
+    market chance (its market off, or no cal-mi fit): the map was tested against the raw chance, never against cal-mi's
+    market blend, and replacing cal-mi would change the shown side on some rows (46 of 323 pick'em rows on the 2026-12-20
+    board) - so a cal-mi chance always wins. Push mass unchanged; the side of the raw chance never changes. None when off
+    (CAL_TIER_1220 unset / "0", CAL_TIER_1220_<LEAGUE>=0), the league did not pass, the stat was not tested, or the inputs
+    are unusable -> the previous rule (ac-2 or the raw chance)."""
+    try:
+        from gradecore import cal_tier
+        three = cal_tier.adjust_three(league, f"{stat}|full_game", po, pu, pp)
+        if three is None:
+            return None
+        return {"po": round(three[0], 6), "pu": round(three[1], 6), "pp": round(three[2], 6),
+                "raw": [round(float(po), 6), round(float(pu), 6), round(float(pp or 0.0), 6)],
+                "v": cal_tier.tag(), "mode": "T", "src": "cal-tier"}
     except Exception:                                   # noqa: BLE001 - a calibration error never breaks a snapshot
         return None
 

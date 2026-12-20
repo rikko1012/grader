@@ -124,7 +124,7 @@ def drafts(board_rows, book, db_path, now=None, min_grade="B-"):
                 # as the board row (gradecore/chance_cal.py) - and that chance's letter; the saved values stay in the draft
                 import esports_cal
                 cv = esports_cal.calibrate_verdict({"side": f["pick"], "p": f["p_pick"], "grade": f["grade"], "units": f["units"]},
-                                                   p["prop"])
+                                                   p["prop"], scope=p["scope"])
                 if not cv.get("cal_v") or cv.get("grade") not in allowed:
                     skipped.append({"line": label, "why": "the calibrated chance of the saved forecast earns no letter at this level"})
                     continue

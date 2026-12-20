@@ -1,0 +1,8 @@
+{"_note": "SHAPE fixture (Kalshi trade-api v2 GET /series fields: ticker, title, category, tags, frequency, settlement_sources). Tickers and titles are made up for the test - NOT observed Kalshi series.",
+ "series": [
+  {"ticker": "KXTESTCS2GAME", "title": "Counter-Strike 2 match winner", "category": "Sports", "tags": ["Esports", "Counter-Strike"], "frequency": "custom"},
+  {"ticker": "KXTESTCS2KILLS", "title": "CS2 player kills", "category": "Sports", "tags": ["Esports"], "frequency": "custom", "settlement_sources": [{"name": "HLTV", "url": "https://www.hltv.org"}]},
+  {"ticker": "KXTESTLOLKILLS", "title": "League of Legends player kills", "category": "Sports", "tags": ["Esports"], "frequency": "custom"},
+  {"ticker": "KXNBAPTS", "title": "Pro Basketball player points", "category": "Sports", "tags": ["Basketball"], "frequency": "custom"},
+  {"ticker": "KXNHLGOAL", "title": "NHL goals", "category": "Sports", "tags": ["Hockey"]}
+ ]}

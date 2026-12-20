@@ -16,12 +16,18 @@ the player card (server.grade: verdict, the Over / Under block, the 'Nearby line
 The public record's stated chance going forward: forward_export() maps the P1 rows logged after the layer went live (the
 per-tag start times saved by mark_live) through the tables that were live then; rows logged before keep their logged chance.
 
-Off (SCOUT_CAL_CHANCE unset / 0, or no valid artifact): every function returns its input unchanged."""
+Off (SCOUT_CAL_CHANCE unset / 0, or no valid artifact): every function returns its input unchanged.
+
+cal-tier-1220 (gradecore/cal_tier.py, owner PDF 2026-12-20): when ec-1 is off, the same layer serves the per-tier CS2 map if it is
+live for CS2 (its walk-forward test passed, or the owner named it in CAL_TIER_1220_OWNER_ON). On 2026-12-20 the CS2 map FAILED its
+frozen test (one fold's calibration error 0.0201 vs raw 0.0190), so it is not served unless the owner names it. Same rules: letter
+from the shown chance, stake = min(model stake, units at the shown chance), raw values ride along, the record maps forward rows."""
 import json
 import os
 from datetime import datetime, timezone
 from pathlib import Path
 
+from gradecore import cal_tier as ct
 from gradecore import chance_cal as cc
 
 LETTERS = ("A+", "A", "A-", "B+", "B", "B-")
@@ -31,7 +37,28 @@ _live = {"path": None, "doc": None, "mt": None}
 
 
 def _obj():
-    return cc.load() if cc.enabled() else None
+    if cc.enabled():
+        return cc.load()
+    block = ct.live("cs2")
+    return {"_ct": block} if block else None
+
+
+def _tag(obj):
+    return ct.tag() if "_ct" in obj else cc.tag(obj)
+
+
+def _side_chance(obj, prop, scope, side, p):
+    """The shown chance of the model's side (p = its no-push chance) under ec-1 or cal-tier-1220, or None."""
+    if "_ct" in obj:
+        return ct.side_chance("cs2", f"{prop}|{scope or '12'}", p, block=obj["_ct"])
+    return cc.side_chance("cs2", prop, side, p, obj)
+
+
+def _pair(obj, prop, scope, q_over, side):
+    if "_ct" in obj:
+        c = ct.side_chance("cs2", f"{prop}|{scope or '12'}", q_over, block=obj["_ct"])
+        return None if c is None else (c, 1 - c)
+    return cc.pair("cs2", prop, q_over, side, obj)
 
 
 def on():
@@ -68,7 +95,7 @@ def _confidence(p):
     return "high" if p >= 0.68 else "medium" if p >= 0.63 else "small" if p >= 0.57 else "low"
 
 
-def calibrate_verdict(x, prop, obj=None, tag=None):
+def calibrate_verdict(x, prop, obj=None, tag=None, scope=None):
     """One verdict-shaped dict (board row, card verdict, ladder chip: side More / Less, p, grade, units, reason, ...) -> a
     NEW dict with the calibrated chance, letter and stake, or x itself when the layer does not apply."""
     obj = obj if obj is not None else _obj()
@@ -78,10 +105,10 @@ def calibrate_verdict(x, prop, obj=None, tag=None):
     if side is None:
         return x
     raw = float(x["p"])
-    c = cc.side_chance("cs2", prop, side, raw, obj)
+    c = _side_chance(obj, prop, scope or x.get("scope"), side, raw)
     if c is None:
         return x
-    out = dict(x, p=round(c, 3), p_raw=x["p"], cal_v=tag or cc.tag(obj))
+    out = dict(x, p=round(c, 3), p_raw=x["p"], cal_v=tag or _tag(obj))
     if "reason" in x:
         out["reason"] = _reword(x.get("reason"), raw, c)
     if "confidence" in x:
@@ -112,25 +139,25 @@ def cs2_row(x, obj=None, tag=None):
     """A board row (server.board_payload) as members see it."""
     if not isinstance(x, dict):
         return x
-    return calibrate_verdict(x, x.get("prop"), obj, tag)
+    return calibrate_verdict(x, x.get("prop"), obj, tag, x.get("scope"))
 
 
 def cs2_rows(rows):
     obj = _obj()
     if not obj:
         return rows
-    tag = cc.tag(obj)
+    tag = _tag(obj)
     return [cs2_row(x, obj, tag) for x in rows or []]
 
 
-def _grade_block(g, side, obj, tag):
+def _grade_block(g, side, obj, tag, scope=None):
     """The card's Over / Under block (res["grade"]) with calibrated chances, letters and stakes; raw kept beside."""
     raw_more, raw_less = g.get("p_more"), g.get("p_less")
     if raw_more is None or raw_less is None:
         return g
     s = raw_more + raw_less
     q = raw_more / s if s > 0 else 0.5
-    pr = cc.pair("cs2", g.get("prop"), q, side, obj)
+    pr = _pair(obj, g.get("prop"), scope, q, side)
     if pr is None:
         return g
     cm, cl = pr
@@ -153,18 +180,19 @@ def cs2_card(res):
     obj = _obj()
     if not obj or not isinstance(res, dict) or res.get("cal_v"):
         return res
-    tag = cc.tag(obj)
+    tag = _tag(obj)
     out = dict(res, cal_v=tag)
     g = res.get("grade") if isinstance(res.get("grade"), dict) else None
     v = res.get("verdict") if isinstance(res.get("verdict"), dict) else None
     prop = (g or {}).get("prop")
+    scope = res.get("scope") or (g or {}).get("scope") or "12"
     if g and "p_more" in g:
         side = SIDE.get((v or {}).get("side")) or ("over" if (g.get("p_more") or 0) >= (g.get("p_less") or 0) else "under")
-        out["grade"] = _grade_block(g, side, obj, tag)
+        out["grade"] = _grade_block(g, side, obj, tag, scope)
     if v:
-        out["verdict"] = calibrate_verdict(v, prop, obj, tag)
+        out["verdict"] = calibrate_verdict(v, prop, obj, tag, scope)
     if isinstance(res.get("ladder"), list):
-        out["ladder"] = [calibrate_verdict(x, prop, obj, tag) if isinstance(x, dict) else x for x in res["ladder"]]
+        out["ladder"] = [calibrate_verdict(x, prop, obj, tag, scope) if isinstance(x, dict) else x for x in res["ladder"]]
     if isinstance(res.get("dist_view"), dict):
         out["dist_view"] = dict(res["dist_view"], note="The model's own distribution for this total, before calibration to settled results")
     return out
@@ -193,12 +221,17 @@ def mark_live(data_dir, now=None):
         doc = json.loads(p.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         doc = {"version": cc.VERSION, "tags": []}
-    tag = cc.tag(obj)
+    tag = _tag(obj)
     if any(e.get("tag") == tag for e in doc.get("tags") or []):
         return doc
     at = (now or datetime.now(timezone.utc)).strftime("%Y-%m-%dT%H:%M:%S+00:00")
-    doc.setdefault("tags", []).append({"tag": tag, "from": at, "games": {g: {"tables": d.get("tables"), "letters": d.get("letters")}
-                                                                         for g, d in obj["games"].items()}})
+    if "_ct" in obj:                                     # cal-tier-1220: the CS2 tables and tested keys that went live
+        doc.setdefault("tags", []).append({"tag": tag, "from": at, "kind": "cal-tier",
+                                           "cs2": {"tables": obj["_ct"].get("tables"), "keys": obj["_ct"].get("keys"),
+                                                   "verdict": obj["_ct"].get("verdict")}})
+    else:
+        doc.setdefault("tags", []).append({"tag": tag, "from": at, "games": {g: {"tables": d.get("tables"), "letters": d.get("letters")}
+                                                                             for g, d in obj["games"].items()}})
     p.parent.mkdir(parents=True, exist_ok=True)
     tmp = p.with_suffix(".tmp")
     tmp.write_text(json.dumps(doc, indent=1), encoding="utf-8")
@@ -226,7 +259,7 @@ def live_doc():
 def forward_export(export, doc=None):
     """The stored P1 export with each row LOGGED after the layer went live printed at the calibrated chance that was shown
     (the tables live at its logging time); earlier rows keep their logged chance. p_raw keeps the model's own. A new dict."""
-    doc = doc if doc is not None else (live_doc() if cc.enabled() else None)
+    doc = doc if doc is not None else (live_doc() if (cc.enabled() or ct.live("cs2")) else None)
     tags = sorted((doc or {}).get("tags") or [], key=lambda e: e.get("from") or "")
     if not tags or not isinstance(export, dict):
         return export
@@ -242,12 +275,17 @@ def forward_export(export, doc=None):
         e = entry(r.get("logged"))
         if e is None or r.get("p") is None:
             return r
-        pr = cc.pair("cs2", r.get("prop"), float(r["p"]), None, {"games": e["games"]})
+        if e.get("kind") == "cal-tier":
+            c = ct.side_chance("cs2", f"{r.get('prop')}|{r.get('scope') or '12'}", float(r["p"]), block=e.get("cs2") or {})
+            pr = None if c is None else (c, 1 - c)
+        else:
+            pr = cc.pair("cs2", r.get("prop"), float(r["p"]), None, {"games": e["games"]})
         return r if pr is None else dict(r, p=round(pr[0], 4), p_raw=r["p"], cal_v=e["tag"])
     return dict(export, rows=[one(r) for r in export.get("rows") or []], pushes=[one(r) for r in export.get("pushes") or []])
 
 
 def status():
     d = cc.status()
+    d["cal_tier"] = ct.status()
     d["live"] = [{"tag": e.get("tag"), "from": e.get("from")} for e in ((live_doc() or {}).get("tags") or [])]
     return d

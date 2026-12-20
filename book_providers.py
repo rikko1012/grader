@@ -1413,6 +1413,9 @@ def health(now=None):
                        poll_s=feed["poll_s"], stale_after_s=feed["stale_after_s"])
             if row["enabled"] and st["backoff_until"] > now:
                 row["state"] = "refused" if st["last_status"] == 403 else "backoff"
+        elif p.get("source") == "thunderpick":           # tp-props-1: read from the Thunderpick poller, never polled here
+            row.update(state="off" if not row["enabled"] else "via Thunderpick poller", stale_after_s=p["feed"]["stale_after_s"],
+                       note=p["feed"].get("note"))
         else:
             row.update(state="off" if not row["enabled"] else "via sports service", stale_after_s=p["feed"]["stale_after_s"],
                        note=p["feed"].get("note"))

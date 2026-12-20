@@ -1595,7 +1595,10 @@ def check(url):
 
 # owner 2026-11-05: these display-only switches are ON unless Render says otherwise ("0"/"off"); set when the service runs (its
 # scheduled jobs inherit them), never on import, so tests keep their explicit off checks. SCOUT_BOARD_H2H is read by the sheets job.
-DEFAULT_ON = ("SPORTS_CONTEXT_RECONCILE", "SPORTS_MARKET_FALLBACK", "SCOUT_BOARD_H2H")
+DEFAULT_ON = ("SPORTS_CONTEXT_RECONCILE", "SPORTS_MARKET_FALLBACK", "SCOUT_BOARD_H2H",
+              # cal-tier-1220 (gradecore/cal_tier.py, owner PDF 2026-12-20 "calibration comes first"): the shown NBA chance per
+              # grade tier from the walk-forward-passed map; Render "0" (or CAL_TIER_1220_NBA=0) = cal-mi / raw as before
+              "CAL_TIER_1220")
 
 
 # Server-only defaults. A local replay must still opt into each policy.

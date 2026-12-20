@@ -352,6 +352,8 @@ def derive(pid, label, kind, sport, recs, line, over, under, source_at, observed
     if dfs is not None:
         import dfs_platforms
         dfs_platforms.mark(r, pid)
+    import payout_modifiers
+    payout_modifiers.attach(r)                        # pmod-1: THIS book's modifier / break-even (the copied board block is dropped first)
     return r
 
 
@@ -560,6 +562,31 @@ def build(srv, sport, pid, now=None):
             if o.get("source_at"):
                 ages.append(now - o["source_at"])
             out.append(r)
+    elif p["source"] == "thunderpick" and sport == "cs2":
+        # tp-props-1: Thunderpick's Map 1 player kill lines from its poller's latest answer (tp_props; no request here). Matched to
+        # the board player of the SAME canonical match; derive() reads the Grader chance at that line and applies cap-3.
+        import tp_props
+        feed_state, feed_at = tp_props.feed_state(now=now)
+        offers, tcov = tp_props.snapshot(now=now)
+        for k_, v_ in (tcov.get("skipped") or {}).items():
+            cov["reasons"][k_] = cov["reasons"].get(k_, 0) + v_
+        cov["feed_player_markets"] = tcov.get("player_markets", 0)
+        cov["alternate_rungs"] = tcov.get("alternate_rungs", 0)
+        subj = subjects(recs)
+        read = reader(srv, sport, s)
+        for o in offers:
+            cov["offers"] += 1
+            got, why = tp_props.match_board(subj, o, name_key)
+            if got is None:
+                miss(why)
+                continue
+            cov["matched"] += 1
+            r = derive(pid, label, kind, sport, got, o["line"], o["over"], o["under"], None, o["observed_at"],
+                       (o["source_event_id"], o["player_norm"], o["period"], o["line"]), read=read)
+            r["extra"].update(market_chance_over=o["p_over_market"], margin=o["margin"], rungs=o["rungs"], tp_version=tp_props.VERSION)
+            cov["line_chance"] = cov.get("line_chance", 0) + bool(r["extra"].get("line_chance"))
+            cov["same_line"] += r["extra"]["same_line_as"] is not None
+            out.append(r)
     elif sport in ("nba", "nfl"):
         quotes, props = display_book_quotes(s, pid)
         read = reader(srv, sport, s)
@@ -627,6 +654,8 @@ def _quote_row(pid, label, kind, sport, got, k, b, t, now, read, own, cov):
     if plat != pid:                        # The Odds API: each book keeps its own name
         r["offer"]["platform_label"] = (b.get("platform_label") or plat) + " · The Odds API"
     cov["same_line"] += r["extra"]["same_line_as"] is not None
+    import payout_modifiers
+    payout_modifiers.attach(r)             # pmod-1: rebuilt after use_own / price_old changed the side or withheld the chance
     return r
 
 
