@@ -199,23 +199,26 @@ class _History:
     extra = 0
 
 
-def _twin(h, identity=LOW_ID, offer=UD):
+def _twin(h, identity=LOW_ID, offer=UD, memo=None):
     from sports.expansion_research import _tour_twin_identity
-    return _tour_twin_identity(h, dict(offer, start='2099-01-01T00:00:00Z'), [], identity, lambda comp: f'/{comp}.db')
+    return _tour_twin_identity(h, dict(offer, start='2099-01-01T00:00:00Z'), [], identity, lambda comp: f'/{comp}.db',
+                               memo)
 
 
 def test_st3_research_takes_the_tour_identity_only_under_min_games():
     # Alexandrova live: 4 matches in the 365Scores store, 10+ in ESPN's -> the tour identity
-    assert _twin(_History({LOW_ID['player_id']: 4, TOUR_ID['player_id']: 20})) == TOUR_ID
-    # a line with MIN_GAMES (5) or more 365Scores games keeps its identity: no shown chance moves
+    h = _History({LOW_ID['player_id']: 4, TOUR_ID['player_id']: 20})
+    assert _twin(h) == TOUR_ID
+    assert h.reads == [(LOW_ID['player_id'], 'games_played', 'full_game'), (TOUR_ID['player_id'], 'games_played', 'full_game')]
+    # a player with MIN_GAMES (5) or more 365Scores matches keeps the identity: no shown chance moves
     h = _History({LOW_ID['player_id']: 5, TOUR_ID['player_id']: 20})
     assert _twin(h) == LOW_ID
     assert h.reads == [(LOW_ID['player_id'], 'games_played', 'full_game')]
-    # only games the forecast may read count: 4 readable + 9 from a source that is not a forecast input -> under 5
+    # only matches the forecast may read count: 4 readable + 9 from a source that is not a forecast input -> under 5
     h = _History({LOW_ID['player_id']: 4, TOUR_ID['player_id']: 20})
     h.extra = 9
     assert _twin(h) == TOUR_ID
-    # the tour store has no more games: keep
+    # the tour store has no more matches: keep
     assert _twin(_History({LOW_ID['player_id']: 3, TOUR_ID['player_id']: 3})) == LOW_ID
     # no 365Scores answer at all -> the tour answer
     assert _twin(_History({}), identity=None) == TOUR_ID
@@ -224,13 +227,29 @@ def test_st3_research_takes_the_tour_identity_only_under_min_games():
     assert _twin(_History({}, twin=None), identity=None) is None
 
 
-def test_st3_research_keeps_resolve_answer_on_read_failure_and_for_components():
+def test_st3_one_decision_per_player_and_match_for_every_set_score_line():
+    """Every set-score line of one player in one match moves together (one memo entry), whatever its own stat's count;
+    theScore stats (aces / double faults / break points) and components keep the 365Scores identity, so a line whose
+    tour-store rows may not settle never moves."""
+    memo = {}
+    h = _History({LOW_ID['player_id']: 4, TOUR_ID['player_id']: 20})
+    for stat in ('games_played', 'games_won', 'sets_played', 'sets_won', 'tie_breakers_played'):
+        assert _twin(h, offer=dict(UD, stat=stat), memo=memo) == TOUR_ID
+    assert len(h.reads) == 2 and len(memo) == 1                       # decided once, reused for the siblings
+    for stat in ('breakpoints_won', 'aces', 'double_faults', 'fantasy_tennis'):
+        assert _twin(h, offer=dict(UD, stat=stat), memo=memo) == LOW_ID
+    keep = {}
+    h = _History({LOW_ID['player_id']: 7, TOUR_ID['player_id']: 20})
+    for stat in ('games_played', 'sets_won'):
+        assert _twin(h, offer=dict(UD, stat=stat), memo=keep) == LOW_ID
+    assert keep == {(LOW_ID['event_id'], LOW_ID['player_id'], TOUR_ID['event_id'], TOUR_ID['player_id']): False}
+
+
+def test_st3_research_keeps_resolve_answer_on_read_failure():
     class Broken(_History):
         def history_games(self, *a):
             raise self.sqlite3.OperationalError('locked')
     assert _twin(Broken({})) == LOW_ID
-    h = _History({LOW_ID['player_id']: 0, TOUR_ID['player_id']: 20})
-    assert _twin(h, offer=dict(UD, stat='fantasy_tennis')) == LOW_ID       # component line: no stored stat of its own
 
 
 def test_st3_flag(monkeypatch):

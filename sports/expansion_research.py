@@ -385,44 +385,50 @@ def _checked_paths(root, history):
     return checked
 
 
-def _tour_twin_identity(history, offer, matches, identity, checked):
+TWIN_STATS = ('games_won', 'games_played', 'sets_won', 'sets_played', 'tie_breakers_played')   # ESPN set scores
+TWIN_PROBE = 'games_played'
+
+
+def _tour_twin_identity(history, offer, matches, identity, checked, memo=None):
     """fix-expid-1220 (sweep 2026-12-20 ST-3, history.ud_tour_twin_on): an Underdog WTA 125K / ATP Challenger line resolves
     to the 365Scores store only, where e.g. Alexandrova had 4 stored matches ('Under 5 player matches', no chance) while
     PrizePicks read the same match from the ESPN tour store (L10 10, graded). The tour store's identity of the SAME match
-    (history.tour_twin: exact pair, one answer, starts <= 30 min apart) is used only when the 365Scores identity has
-    under MIN_GAMES past games at this stat (a line the member pages already show without a chance) and the tour store
-    has more; no 365Scores answer and a tour answer -> the tour answer. A line with MIN_GAMES+ 365Scores games keeps its
-    identity, so no shown chance moves. Component lines (no stored stat of their own) keep the resolve answer. Any read
-    failure keeps the resolve answer."""
+    (history.tour_twin: exact pair, one answer, starts <= 30 min apart) is taken for:
+      * a line with no 365Scores answer at all (the tour answer is the only identity);
+      * a set-score line (TWIN_STATS: the tour store's own ESPN rows, which settle every match it lists) of a player whose
+        365Scores identity holds under MIN_GAMES readable past matches (TWIN_PROBE games_played; readable = a forecast
+        input row) while the tour store holds more. Decided once per (365Scores event, player), so all of one player's
+        set-score lines of a match move together. Such a player's lines already show no chance on member pages; a player
+        with MIN_GAMES+ readable 365Scores matches keeps his identity, so no shown chance moves.
+    Aces / double faults / break points (theScore rows in the tour store) and component lines keep the resolve answer.
+    Any read failure keeps the resolve answer."""
     try:
         twin = history.tour_twin(offer, matches, identity)
         if not twin:
             return identity
         if identity is None:
             return twin
-        from .contracts import parse_utc
-        from .expansion_forecasts import MIN_GAMES
-        from .expansion_stats import model_of
-        if model_of(offer) is not None:
+        if offer.get('stat') not in TWIN_STATS:
             return identity
-        scope = offer['scope']
+        token = (identity['event_id'], identity['player_id'], twin['event_id'], twin['player_id'])
+        if memo is not None and token in memo:
+            return twin if memo[token] else identity
+        from .contracts import parse_utc
+        from .expansion_forecasts import MIN_GAMES, forecast_inputs
+        inputs = forecast_inputs()
         before = parse_utc(min(now_utc(), offer['start'], key=parse_utc)).replace(second=0, microsecond=0)
         before = before.isoformat().replace('+00:00', 'Z')
 
-        from .expansion_forecasts import forecast_inputs
-        inputs = forecast_inputs()
-
         def count(ident):
-            # games the forecast may read: (competition, source, stat) is a forecast input row (the tour store's
-            # breakpoints come from theScore, the 365Scores store's from 365Scores)
             path = checked(ident['competition'])
             games = history.history_games(str(path), history._file_signature(path), ident['player_id'],
-                                          offer['stat'], scope, before)
-            return sum((ident['competition'], g.get('source'), offer['stat']) in inputs for g in games)
+                                          TWIN_PROBE, 'full_game', before)
+            return sum((ident['competition'], g.get('source'), TWIN_PROBE) in inputs for g in games)
         own = count(identity)
-        if own >= MIN_GAMES:
-            return identity
-        return twin if count(twin) > own else identity
+        move = own < MIN_GAMES and count(twin) > own
+        if memo is not None:
+            memo[token] = move
+        return twin if move else identity
     except (OSError, ValueError, KeyError, TypeError, history.sqlite3.Error):
         return identity
 
@@ -674,6 +680,7 @@ def _publish(sport, budget_s=20, results_at=None):
         from .expansion_squads import load as load_links
         links = load_links(boards.root(sport))          # sg-squads: {} when the file is absent -> resolve as before
     resolve = _resolver(history, sport, matches, links)
+    twin_memo = {}                                       # ST-3: one tour-store decision per (365Scores event, player)
     draw = None
     if sport == "tennis" and tennis_schedule.enabled() and matches:
         draw = tennis_schedule.players(board["offers"], matches, now_utc())
@@ -733,7 +740,7 @@ def _publish(sport, budget_s=20, results_at=None):
             continue
         identity = resolve(offer)
         if sport == 'tennis' and offer.get('platform') == 'underdog' and history.ud_tour_twin_on():
-            identity = _tour_twin_identity(history, offer, matches, identity, checked)
+            identity = _tour_twin_identity(history, offer, matches, identity, checked, twin_memo)
         current_draw = False
         if not identity and draw_links and k in active_keys:
             identity = draw_links.lookup(offer, members.get(k))
