@@ -83,3 +83,9 @@ def test_bad_band_ignored(passing):
     doc["passing"][0]["min_chance"] = True
     passing.write_text(json.dumps(doc) + " ", encoding="utf-8")       # size change -> re-read
     assert _grade(0.7)["letter"] is None
+
+
+def test_evidence_digest():
+    tab = json.loads((ROOT / "gradecore" / "nhl_grades_1220.json").read_text(encoding="utf-8"))
+    body = (ROOT / tab["evidence"]).read_bytes().replace(b"\r\n", b"\n")
+    assert hashlib.sha256(body).hexdigest() == tab["evidence_sha256"]
