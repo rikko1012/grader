@@ -4,7 +4,7 @@ import Foundation
 // system authentication browser, never by URLSession. No existing account cookies are sent.
 private final class FirstRedirect:NSObject,URLSessionTaskDelegate,@unchecked Sendable {
     func urlSession(_ session:URLSession,task:URLSessionTask,willPerformHTTPRedirection response:HTTPURLResponse,
-                    newRequest request:URL,completionHandler:@escaping (URLRequest?)->Void){
+                    newRequest request:URLRequest,completionHandler:@escaping @Sendable (URLRequest?)->Void){
         completionHandler(nil)
     }
 }
