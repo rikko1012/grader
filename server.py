@@ -8159,8 +8159,8 @@ DEFAULT_ON = ("SCOUT_BOARD_H2H", "SCOUT_GENIE", "SCOUT_SLIP_HEADER", "SCOUT_PUBL
               # 2026-12-12 page byte for byte
               "SCOUT_LANDING_MULTI3",
               # cal-tier-1220 (gradecore/cal_tier.py, owner PDF 2026-12-20 "calibration comes first"): the shown chance per grade
-              # tier on every sport whose walk-forward test passed (tennis here; NBA on the sports service). Render "0" = off
-              # everywhere; CAL_TIER_1220_<SPORT>=0 per sport. A failed sport (CS2, soccer) is served only if named in
+              # tier on every sport whose walk-forward test passed (none here since v3; NBA on the sports service). Render "0" = off
+              # everywhere; CAL_TIER_1220_<SPORT>=0 per sport. A failed sport (CS2, soccer, tennis) is served only if named in
               # CAL_TIER_1220_OWNER_ON
               "CAL_TIER_1220")
 # NOT default-on (owner 2026-11-05, "dont turn on letter containment"): SCOUT_LETTER_CONTAINMENT stays OFF, so CS2 / LoL letters

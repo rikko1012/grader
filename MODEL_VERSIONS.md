@@ -5,38 +5,36 @@
 - **What:** gradecore/cal_tier.py maps the chance of the model's side to the chance it actually won. The map is monotone and per sport, with its own table per stat | period where there are 800+ settled lines. Bins sit on the sport's letter cuts; the fit is a weighted pool-adjacent-violators fit with a 30-row prior.
   - It never prints under 50%, so the side never flips and sides won are identical.
   - Letters come from the shown chance by each sport's existing rule. Stakes are never raised.
-  - Artifact: `gradecore/cal_tier_1220.json`, sha `1162c9567c63`, fitted on all settled lines up to 2026-12-20.
-- **Test:** walk-forward, 3 chronological folds. Protocol frozen before any result: cs2_scout_ops/logs/upgrade_1220/cal/PROTOCOL_cal-tier-1220.md, plus the v2 amendment written before any fold was scored. A sport passes when all three hold:
+  - Artifact: `gradecore/cal_tier_1220.json`, sha `708ab9885f8e` (replaces `1162c9567c63`), fitted on all settled lines up to 2026-12-20. Only stat | period keys with 100+ decided rows are served (protocol v3 item 2).
+- **Test:** walk-forward, 3 chronological folds. Protocol: cs2_scout_ops/logs/upgrade_1220/cal/PROTOCOL_cal-tier-1220.md (frozen before any result), the v2 amendment (before any fold was scored), and the v3 amendment (written AFTER the v2 results and the release review; it can only remove a pass). v3 drops tennis / soccer rows the expansion-reliability-1 hold withholds on the member board, on the raw chance. A sport passes when all three hold:
   - calibration error is lower pooled and in every fold;
   - log loss is lower, with the game-clustered 95% interval below 0;
   - neither side is worse.
 - **Pass, served:**
   - **NBA:** held-out 12,894 lines, 104 games.
-    - Shown 58.3% -> 53.7%, won 53.3%.
-    - Calibration error 5.0 -> 0.4 pts.
+    - Shown 58.3% -> 53.7%, won 53.3%. Calibration error 5.0 -> 0.4 pts. Log loss -0.0090 [-0.0142, -0.0042].
     - Lettered 9,592 -> 5,450; letters won 54.6% -> 56.9%.
-    - Fitted and tested on the RAW sm-1 chance. It was never tested against cal-mi's market blend, because the shown-chance history is not readable.
+    - Over/Under: the calibration gap shrank on both sides, but the Over share of letters falls 28.1% -> 25.4% (more Under-heavy).
+    - Fitted and tested on the RAW sm-1 chance, standard lines; the hook maps every line type. It was never tested against cal-mi's market blend, because the shown-chance history is not readable.
     - So a cal-mi chance always wins (sports/board_view.calibrated). The map shows only where the raw chance would show (a cal-mi market off).
     - Today's live NBA board is unchanged, because cal-mi is on for all four markets.
     - Replacing cal-mi would change the shown side on 46 of 323 pick'em rows today, so it was not built.
-  - **Tennis:** held-out 4,215 lines.
-    - Shown 58.3% -> 57.1%, won 56.8%.
-    - Calibration error 2.1 -> 0.6 pts.
-    - Applied after px-1, standard lines only (the member line type, so Underdog 'balanced' counts as standard). The letter never goes above the stored one (offer_contracts/expansion_cal_tier.py).
-    - On the saved Dec 16 tennis board: 46 of 47 rows changed; lettered 17 -> 11.
-    - Shared side map: tennis A Over still shows 68.7% and won 59.2%.
-- **Fail, not served:**
-  - **CS2:** calibration error 2.6 -> 0.55 pts pooled and log loss better, but the last fold was 2.01 vs 1.90. Served only if the owner sets `CAL_TIER_1220_OWNER_ON=cs2` (esports_cal hook: board, card, posts, and the record's forward rows).
-  - **Soccer:** fold 1 was 4.8 vs 4.1 pts. Owner switch `soccer`.
-  - **NFL:** the pa-1b chance is already under-confident; the map raised chances and log loss got worse. No hook.
-  - **Dota:** log loss interval crosses 0. No hook.
+- **Fail, not served** (each reachable only through the owner switch below, where noted):
+  - **Tennis (v3):** on member-visible rows, held-out 2,555 lines (592 matches): calibration error 1.5 -> 1.2 pts, but log loss -0.0009 [-0.0029, +0.0010] crosses 0 and the last fold is 2.24 vs 2.23 pts. Under v2 it passed only because about 40% of the scored rows are held on the member board (no chance shown). It also fails with only the 85%+ hold applied. Owner switch `tennis`.
+  - **CS2:** calibration error 2.6 -> 0.55 pts pooled and log loss better, but the last fold was 2.01 vs 1.90. Owner switch `cs2` (esports_cal hook: board, card, posts, and the record's forward rows).
+  - **Soccer (v3):** fold 1 was 4.9 vs 4.1 pts. Owner switch `soccer`.
+  - **NFL:** the pa-1b chance is already under-confident; the map raised chances and log loss got worse. No hook; cannot be named by the owner switch.
+  - **Dota:** log loss interval crosses 0. No hook; cannot be named.
 - **Insufficient, stays raw:** LoL has 39 settled lpf-1 lines.
 - **Measured only:** NHL, CBB, CFB and Valorant (no member letters).
+- **Net effect with defaults:** no member board changes in any sport today. NBA is under cal-mi; every other sport failed or is insufficient.
+- **Tennis / soccer hook guard:** the hook skips rows the reliability hold withholds on the raw chance, and keeps the unmapped chance when the mapped chance would itself trip a hold or withhold a missing side (release review: two Underdog sets_played Unders 64.3% -> 65.9% were newly withheld on the saved Dec 16 board). So the layer never creates a hold.
 - **Switches:**
   - `CAL_TIER_1220` is in DEFAULT_ON on both services; Render `0` turns it off everywhere. Unset in tests and scripts, the layer is inert.
   - `CAL_TIER_1220_<SPORT>=0` turns off one sport.
   - With the layer off, every member output is byte-identical to before (tests/test_cal_tier_1220.py, sports/tests/test_cal_tier_1220_sports.py). Status blocks (esports_cal.status, the grading_runtime fingerprint) show the artifact either way.
-  - Owner override `CAL_TIER_1220_OWNER_ON=cs2[,soccer]` serves a FAILED map (off unless set).
+  - **NBA rollback meaning:** `SPORTS_CAL_MI=0`, or a daily cal-mi refit switching an NBA market off, now shows the tier map on that market instead of the raw chance. A full revert to the raw chance also needs `CAL_TIER_1220_NBA=0`.
+  - **Owner override (owner decision):** `CAL_TIER_1220_OWNER_ON=cs2[,soccer][,tennis]` serves a FAILED map. It is off unless set, and it is an exception to the frozen rule "a failed sport stays raw". Only cs2, soccer and tennis can be named (OWNER_OK).
 - **Model tag:** no CS2 model-tag change. No hashed file was touched, and this is a display layer after the pick log. Stored forecasts, pick logs, settlement and the PG-04F control stay raw.
 - **Board preview (2026-12-20):** cs2_scout_ops/logs/upgrade_1220/cal_preview.md.
 

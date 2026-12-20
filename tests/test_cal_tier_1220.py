@@ -31,7 +31,7 @@ def test_the_committed_artifact_is_valid_and_records_the_verdicts():
     obj = ct.load(force=True)
     assert obj and obj["sha"] == ct._sha(obj["sports"])
     v = {s: d["verdict"] for s, d in obj["sports"].items()}
-    assert v == {"cs2": "fail", "nba": "pass", "nfl": "fail", "soccer": "fail", "tennis": "pass", "lol": "insufficient", "dota": "fail"}
+    assert v == {"cs2": "fail", "nba": "pass", "nfl": "fail", "soccer": "fail", "tennis": "fail", "lol": "insufficient", "dota": "fail"}
     for s, d in obj["sports"].items():
         assert d["why"] and d["input"]
         if d["verdict"] == "insufficient":
@@ -53,18 +53,20 @@ def test_inert_unless_switched_on(monkeypatch):
     for s in ct.SPORTS:
         assert ct.live(s) is None and ct.side_chance(s, "*", 0.7) is None
     _on(monkeypatch)
-    assert ct.live("nba") and ct.live("tennis")
+    assert ct.live("nba")
     assert ct.live("cs2") is None and ct.live("soccer") is None and ct.live("nfl") is None and ct.live("dota") is None
+    assert ct.live("tennis") is None                                  # v3: failed on member-visible rows
     assert ct.live("lol") is None
     monkeypatch.setenv("CAL_TIER_1220", "0")
     assert ct.live("nba") is None
 
 
 def test_per_sport_rollback_and_owner_override(monkeypatch):
-    _on(monkeypatch, CAL_TIER_1220_NBA="0")
+    _on(monkeypatch, CAL_TIER_1220_NBA="0", CAL_TIER_1220_OWNER_ON="tennis")
     assert ct.live("nba") is None and ct.live("tennis")
-    _on(monkeypatch, CAL_TIER_1220_OWNER_ON="cs2, soccer")
-    assert ct.live("cs2") and ct.live("soccer")
+    _on(monkeypatch, CAL_TIER_1220_OWNER_ON="cs2, soccer, Tennis, nfl, dota, lol")
+    assert ct.live("cs2") and ct.live("soccer") and ct.live("tennis")
+    assert ct.live("nfl") is None and ct.live("dota") is None          # not in OWNER_OK: never served by name
     assert ct.live("lol") is None                                     # insufficient: no tables to serve, ever
     _on(monkeypatch, CAL_TIER_1220_OWNER_ON="cs2", CAL_TIER_1220_CS2="0")
     assert ct.live("cs2") is None
@@ -73,7 +75,7 @@ def test_per_sport_rollback_and_owner_override(monkeypatch):
 # ------------------------------------------------------------------------------------------------------------ the map
 @pytest.mark.parametrize("sport", ["nba", "tennis", "cs2", "soccer"])
 def test_monotone_never_flips_and_reads_both_sides(monkeypatch, sport):
-    _on(monkeypatch, CAL_TIER_1220_OWNER_ON="cs2,soccer")
+    _on(monkeypatch, CAL_TIER_1220_OWNER_ON="cs2,soccer,tennis")
     b = ct.live(sport)
     assert b["keys"]
     for key in b["keys"]:                                             # every tested key: its own table or the pooled one
@@ -175,6 +177,8 @@ def test_expansion_hook_off_failed_or_untested_is_the_same_object(monkeypatch):
     f = _f()
     assert ect.correct(f, lambda p: "B", "standard") is f             # flag unset
     _on(monkeypatch)
+    assert ect.correct(f, lambda p: "B", "standard") is f             # on, tennis failed (v3): not served
+    _on(monkeypatch, CAL_TIER_1220_OWNER_ON="tennis")
     for g, v in ((_f(sport="soccer", stat="saves", scope="full_game"), "standard"),          # soccer failed
                  (_f(), "goblin"), (_f(), "alternate"),                                       # not a standard line
                  (_f(stat="aces", scope="full_game"), "standard"),                            # a stat the test never saw
@@ -186,7 +190,7 @@ def test_expansion_hook_off_failed_or_untested_is_the_same_object(monkeypatch):
 
 def test_expansion_hook_shows_the_tier_chance_and_never_raises_a_letter(monkeypatch):
     from offer_contracts import expansion_cal_tier as ect
-    _on(monkeypatch)
+    _on(monkeypatch, CAL_TIER_1220_OWNER_ON="tennis")
     f = _f()
     keep = copy.deepcopy(f)
     g = ect.correct(f, lambda p: "A+", None)
@@ -203,7 +207,7 @@ def test_expansion_hook_reads_the_member_line_type(monkeypatch):
     # line (the fit's population); its goblins / demons and a PrizePicks goblin are not
     import workspace_expansion as we
     from offer_contracts import expansion_cal_tier as ect
-    _on(monkeypatch)
+    _on(monkeypatch, CAL_TIER_1220_OWNER_ON="tennis")
     f = _f()
     for o, served in (({"platform": "underdog", "variant": "balanced"}, True), ({"platform": "prizepicks", "variant": "standard"}, True),
                       ({"platform": "prizepicks"}, True), ({"platform": "prizepicks", "variant": "goblin"}, False),
@@ -217,12 +221,74 @@ def test_expansion_forecast_path_rollback_is_byte_identical(monkeypatch):
              for s in ("over", "under")]
     unset = [json.dumps(ect.correct(px.correct(c, lambda p: "B"), lambda p: "B", "standard"), sort_keys=True) for c in cases]
     _on(monkeypatch)
+    assert [json.dumps(ect.correct(px.correct(c, lambda p: "B"), lambda p: "B", "standard"), sort_keys=True) for c in cases] == unset
+    _on(monkeypatch, CAL_TIER_1220_OWNER_ON="tennis")
     on = [json.dumps(ect.correct(px.correct(c, lambda p: "B"), lambda p: "B", "standard"), sort_keys=True) for c in cases]
     monkeypatch.setenv("CAL_TIER_1220", "0")
     off = [json.dumps(ect.correct(px.correct(c, lambda p: "B"), lambda p: "B", "standard"), sort_keys=True) for c in cases]
     assert off == unset and on != unset
     raw = [json.dumps(px.correct(c, lambda p: "B"), sort_keys=True) for c in cases]
     assert off == raw                                                  # off = exactly the px-1 path as before
+
+
+RAISING = {"verdict": "pass", "keys": None, "tables": {"*": {"x": [0.6, 0.7, 0.8], "y": [0.66, 0.76, 0.88], "n": 900}}}
+
+
+def test_the_map_never_creates_a_reliability_hold(monkeypatch):
+    # review 2026-12-20 MAJOR 2: the shown copy goes through reliability.member_copy (workspace_expansion._record), whose hold
+    # reads its p_side - a map that lifts an Underdog sets_played Under from 64.3% over 65% must not withhold it
+    from offer_contracts import expansion_cal_tier as ect, expansion_reliability as rel
+    _on(monkeypatch)
+    monkeypatch.setattr(ect.cal_tier, "live", lambda sport, obj=None: RAISING)
+    f = _f(0.643, "sets_played", "full_game", platform="underdog", grade="B")
+    assert not rel.applies(f) and ct.side_chance("tennis", "x", 0.643, block=RAISING) >= rel.UPPER
+    g = ect.correct(f, lambda p: "B", "balanced")
+    assert g is f and not rel.protected(rel.member_copy(g))
+    # the same row on PrizePicks (not a failed group) is mapped as usual
+    h = _f(0.643, "sets_played", "full_game", platform="prizepicks", grade="B")
+    assert ect.correct(h, lambda p: "B", "standard") is not h
+    # a one-sided line whose graded side is under 50%: lifting 1 - p over the extreme band would withhold the missing side
+    k = _f(0.2, "games_won", "set1", side="under", grade=None)
+    assert rel.inverse(k) is None and 1 - ct.side_chance("tennis", "x", 0.2, block=RAISING) >= rel.EXTREME
+    assert ect.correct(k, lambda p: "B", "standard") is k
+    # an extreme raw chance is held upstream and never mapped
+    e = _f(0.9, grade="A+")
+    assert rel.applies(e) and ect.correct(e, lambda p: "B", "standard") is e
+
+
+def test_record_path_with_the_owner_switch_keeps_holds_raw(monkeypatch):
+    # the full member path (px-1 -> cal-tier -> member_copy) over a grid: a row is withheld exactly when the px-1-only path withholds it
+    from offer_contracts import expansion_cal_tier as ect, expansion_px as px, expansion_reliability as rel
+    _on(monkeypatch, CAL_TIER_1220_OWNER_ON="tennis")
+    for plat in ("underdog", "prizepicks"):
+        for st, sc in (("sets_played", "full_game"), ("games_won", "set1"), ("games_played", "full_game"), ("tie_breakers_played", "full_game")):
+            for i in range(50, 99):
+                for s in ("over", "under"):
+                    f = _f(i / 100, st, sc, side=s, platform=plat, grade="B")
+                    base = px.correct(f, lambda p: "B")
+                    shown = ect.correct(base, lambda p: "B", "balanced" if plat == "underdog" else "standard")
+                    assert rel.protected(rel.member_copy(shown)) == rel.protected(rel.member_copy(base))
+                    assert rel.inverse(shown) == rel.inverse(base)
+
+
+def test_700_concurrent_reads_never_reread_the_artifact(monkeypatch):
+    # every board / card / record request reads ct.live(); once loaded, 700 concurrent readers parse the file 0 more times
+    from concurrent.futures import ThreadPoolExecutor
+    _on(monkeypatch, CAL_TIER_1220_OWNER_ON="cs2")
+    assert ct.live("nba") and ct.live("cs2")                          # warm
+    calls = []
+    real = ct.validate
+    monkeypatch.setattr(ct, "validate", lambda obj: calls.append(1) or real(obj))
+
+    def one(i):
+        sport = ("nba", "cs2")[i % 2]
+        b = ct.live(sport)
+        return ct.side_chance(sport, b["keys"][0], 0.5 + (i % 40) / 100, block=b)
+
+    with ThreadPoolExecutor(max_workers=64) as ex:
+        out = list(ex.map(one, range(700)))
+    assert len(out) == 700 and all(x is not None and 0.5 <= x <= 0.99 for x in out)
+    assert calls == []
 
 
 def test_server_turns_the_layer_on_by_default():

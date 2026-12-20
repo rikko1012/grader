@@ -2,11 +2,14 @@
 (gradecore/cal_tier.py; owner PDF 2026-12-20 "calibration comes first").
 
 Applied AFTER px-1 (workspace_expansion._forecast): the map was fitted on the chance members saw - px-1's for its 8 groups, the raw
-chance otherwise - on STANDARD lines only, so alternates / goblins / demons keep their numbers. Only a sport whose test passed is
-served (tennis on 2026-12-20; soccer failed and prints as before). The favoured side never changes; the push mass is kept; the letter
+chance otherwise - on STANDARD lines only, so alternates / goblins / demons keep their numbers, and only on rows the reliability
+hold shows (protocol v3). Only a sport whose test passed is served: on 2026-12-20 tennis and soccer both FAILED (v3, member-visible
+rows), so both print as before unless the owner names them in CAL_TIER_1220_OWNER_ON. The favoured side never changes; the push mass is kept; the letter
 is re-read by the policy's own rule at the shown chance and never goes above the stored letter (the stake follows the letter, so
 it is never raised). The stored forecast, its id, its review and the PG-04F control stay raw; the reliability holds are decided
-on the raw chance. Off: CAL_TIER_1220 unset / "0", or CAL_TIER_1220_TENNIS=0 / CAL_TIER_1220_SOCCER=0 -> f itself.
+on the raw chance: a row the hold would withhold is skipped, and a mapped chance that would itself trip a hold (member_copy /
+inverse read the shown copy) keeps the unmapped forecast, so the layer never creates a hold (review 2026-12-20 MAJOR 2: two
+Underdog sets_played Unders 64.3% -> 65.9% were newly withheld). Off: CAL_TIER_1220 unset / "0", or CAL_TIER_1220_TENNIS=0 / CAL_TIER_1220_SOCCER=0 -> f itself.
 """
 from gradecore import cal_tier
 
@@ -43,6 +46,8 @@ def correct(f, regrade, variant=None):
     missing = reliability.inverse(f)
     if missing and "px_withheld_inverse" not in out:
         out["px_withheld_inverse"] = missing           # the pre-correction decision on an unavailable side stays (as px-1)
+    if reliability.applies(out) or reliability.inverse(out) != missing:
+        return f                                        # the map never creates a reliability hold the raw chance did not
     g = f.get("grade")
     if g:
         new = regrade(side) or "Lean"

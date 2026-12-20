@@ -30,7 +30,8 @@ def _all():
 def test_rollback_is_byte_identical(monkeypatch, cal_mi):
     monkeypatch.setenv("SPORTS_CAL_MI", cal_mi)
     unset = _all()
-    for env in ({"CAL_TIER_1220": "0"}, {"CAL_TIER_1220": "1", "CAL_TIER_1220_NBA": "0"}):
+    for env in ({"CAL_TIER_1220": "0"}, {"CAL_TIER_1220": "1", "CAL_TIER_1220_NBA": "0"},
+                {"CAL_TIER_1220": "1", "CAL_TIER_1220_NBA": "0", "CAL_TIER_1220_OWNER_ON": "nfl"}):    # NFL is never owner-servable
         with pytest.MonkeyPatch.context() as m:
             for k, v in env.items():
                 m.setenv(k, v)

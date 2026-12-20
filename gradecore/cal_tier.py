@@ -21,7 +21,9 @@ min(model stake, rule stake at the shown chance)). Only sports whose walk-forwar
 Switch: CAL_TIER_1220=1 (both services set it in DEFAULT_ON; Render "0" turns it off everywhere). Per sport:
 CAL_TIER_1220_<SPORT>=0 (CS2, NBA, NFL, SOCCER, TENNIS, LOL, DOTA). Unset in tests / scripts: inert.
 A sport whose test FAILED keeps its fitted tables in the artifact (for the owner's board preview) but is never served, unless
-the owner names it in CAL_TIER_1220_OWNER_ON (comma list, e.g. "cs2"; unset = none) - the Dota owner-override pattern.
+the owner names it in CAL_TIER_1220_OWNER_ON (comma list; unset = none) - the Dota owner-override pattern. Only OWNER_OK sports
+can be named (cs2, soccer, tennis: their maps were fitted on the chance their hook receives and they missed on one rule); NFL (log
+loss worse, fitted on pa-1b while board_view would read raw sm-1) and Dota (no hook) cannot. Only NBA passed (2026-12-20, v3).
 
 Pure python (no numpy, no sport imports): the CS2 web server, the soccer / tennis member app and the sports service all read it.
 """
@@ -48,6 +50,7 @@ CUTS = {"esports": (0.55, 0.57, 0.63, 0.68, 0.74, 0.80),           # grader.grad
 CUT_FAMILY = {"cs2": "esports", "lol": "esports", "dota": "esports", "nba": "sports", "nfl": "sports",
               "soccer": "expansion", "tennis": "expansion"}
 OWNER_ENV = "CAL_TIER_1220_OWNER_ON"
+OWNER_OK = ("cs2", "soccer", "tennis")             # failed sports the owner switch may serve
 CHECK_S = 30.0
 _OFF = ("0", "false", "no", "off")
 _cache = {"t": 0.0, "mt": None, "obj": None}
@@ -133,7 +136,7 @@ def tag(obj=None):
 
 def owner_on():
     """The failed sports the owner turned on by name (CAL_TIER_1220_OWNER_ON)."""
-    return {x.strip().lower() for x in os.environ.get(OWNER_ENV, "").split(",") if x.strip()}
+    return {x.strip().lower() for x in os.environ.get(OWNER_ENV, "").split(",") if x.strip().lower() in OWNER_OK}
 
 
 def live(sport, obj=None):
