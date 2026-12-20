@@ -17,7 +17,8 @@
     - Over/Under: the calibration gap shrank on both sides, but the Over share of letters falls 28.1% -> 25.4% (more Under-heavy).
     - Fitted and tested on the RAW sm-1 chance, standard lines; the hook maps every line type. It was never tested against cal-mi's market blend, because the shown-chance history is not readable.
     - So a cal-mi chance always wins (sports/board_view.calibrated). The map shows only where the raw chance would show (a cal-mi market off).
-    - Today's live NBA board is unchanged, because cal-mi is on for all four markets.
+    - Today's live NBA board is unchanged, because cal-mi is on for all four markets. Counted on the saved 2026-12-20 NBA board read: all 1,874 sm-1 quotes (assists 349, points 556, rebounds 547, threes 422) carry a cal-mi chance, so 0 quotes reach the map. cal-mi returns a chance for every valid quote on an ON market (no market chance -> its S mode), so the map is reached only on an OFF market or with no cal-mi weights file.
+    - Not checked: the export has no hold field, so the NBA fit may include rows that printed no chance (price-age, role and other holds).
     - Replacing cal-mi would change the shown side on 46 of 323 pick'em rows today, so it was not built.
 - **Fail, not served** (each reachable only through the owner switch below, where noted):
   - **Tennis (v3):** on member-visible rows, held-out 2,555 lines (592 matches): calibration error 1.5 -> 1.2 pts, but log loss -0.0009 [-0.0029, +0.0010] crosses 0 and the last fold is 2.24 vs 2.23 pts. Under v2 it passed only because about 40% of the scored rows are held on the member board (no chance shown). It also fails with only the 85%+ hold applied. Owner switch `tennis`.
