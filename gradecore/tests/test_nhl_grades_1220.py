@@ -56,6 +56,15 @@ def test_passing_market_letters_and_band(passing):
     assert abs(low["chosen_p"] - 0.56) < 1e-9
 
 
+def test_band_hunk_turns_a_letter_into_lean(passing):
+    doc = json.loads(passing.read_text(encoding="utf-8"))
+    doc["passing"][0]["min_chance"] = 0.60
+    passing.write_text(json.dumps(doc) + "  ", encoding="utf-8")
+    g = _grade(0.59)            # 59% clears PrizePicks' 57.7% break-even (shared policy B+), but the tested band is 60%
+    assert g["letter"] == "Lean" and g["stake_units"] == 0 and g["label"] == "Lean Over" and g["chosen_side"] == "over"
+    assert _grade(0.61)["letter"] not in (None, "Lean")
+
+
 @pytest.mark.parametrize("kw", [dict(platform="underdog"), dict(stat="points"), dict(sha="0" * 64),
                                 dict(version="ns-base-2"), dict(sport="cbb")])
 def test_exact_cohort_only(passing, kw):

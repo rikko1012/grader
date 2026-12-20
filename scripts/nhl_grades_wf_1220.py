@@ -8,12 +8,12 @@ import gzip
 import hashlib
 import json
 import random
-import sqlite3
 import sys
 from collections import Counter, defaultdict
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+import sqlite_ro
 from sports.new_sports import nhl_proj
 
 PROTOCOL = Path(__file__).resolve().parents[1] / "gradecore" / "nhl_grades_protocol_1220.md"
@@ -36,7 +36,7 @@ def game_day(start):
 
 
 def load_box(db):
-    con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+    con = sqlite_ro.ro_connect(db)
     rows = {}
     for (p,) in con.execute("SELECT payload FROM observations WHERE scope = 'full_game' ORDER BY observed, revision"):
         d = json.loads(p)
