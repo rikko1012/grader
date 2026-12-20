@@ -1680,6 +1680,7 @@ def get_me(h, srv, q, member, scratch, name):
                                      "market_tools": os.getenv('SCOUT_MARKET_TOOLS')=='1', "book_links": bool(srv.PP_OPEN_LINK),
                                      **({"ui_tokens": True} if os.getenv('SCOUT_UI_TOKENS', '').strip() == '1' else {}),
                                      **({"genie": True} if os.environ.get("SCOUT_GENIE") == "1" else {}),
+                                     **({"tour": True} if _tour_on() else {}),   # tour-1220: absent when SCOUT_TOUR=0, so /me is as before
                                      **({"genie_persona": True} if os.environ.get("SCOUT_GENIE") == "1" and os.environ.get("SCOUT_GENIE_PERSONA") == "1" else {}),
                                      **__import__("archive_api").features(),   # [arch-1 line-timeline-1220] archive_1220
                                      **_extra_books(), **board_parity.features(), **ui_1209_features(), **build_modes.features(sports),
@@ -1689,6 +1690,13 @@ def get_me(h, srv, q, member, scratch, name):
                                      **({"pickem_ev": True} if os.getenv("SCOUT_PICKEM_EV", "").strip() == "1" else {}),
                                      **(workspace_market_edge.features() if workspace_market_edge.enabled() else {}),
                                      **({"board_h2h": _board_columns(srv)} if workspace_h2h.board_enabled() else {})}})
+
+
+def _tour_on():
+    """tour-1220: the member walkthrough + guide (ui_v3.tour_on, SCOUT_TOUR, default on). The hub defines its read-only /me getter
+    (window.GraderMe) only when /me carries features.tour, so with the flag off the page has none."""
+    import ui_v3
+    return ui_v3.tour_on()
 
 
 def _board_columns(srv=None):

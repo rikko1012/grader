@@ -250,7 +250,7 @@ def test_the_tokenizer_keeps_strings_and_drops_comments():
 
 
 JS = ["web/upgrade-cards.js", "web/upgrade-hub.js", "web/sports/app.js", "web/sports/without.js",
-      "web/v3/landing-features.js", "web/v3/landing-story.js", "web/v3/player.js"]
+      "web/v3/landing-features.js", "web/v3/landing-story.js", "web/v3/player.js", "web/v3/tour.js"]
 HTML = ["web/index.html", "web/landing.html", "web/lol.html", "web/sports/assistant.html", "web/v3/landing-story.html"]
 
 

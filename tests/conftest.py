@@ -159,3 +159,11 @@ def card_layout_one(monkeypatch):
     """The member default is card layout 3 since 2026-12-04 (ui_v3.card_layout). The suites written against the earlier card keep
     running on it through the rollback switch; tests/test_ui_v3_card_layout3_browser.py covers layout 3 and the default itself."""
     monkeypatch.setenv("SCOUT_CARD_LAYOUT", "1")
+
+
+@pytest.fixture(autouse=True)
+def tour_off(monkeypatch):
+    """tour-1220: the walkthrough (web/v3/tour.js, SCOUT_TOUR, default ON) opens once over the board on a new device. Every suite
+    written before it runs with it off (the member bundle then holds no tour code, byte for byte the earlier bundle);
+    tests/test_tour_1220.py and tests/test_tour_1220_browser.py cover the default itself."""
+    monkeypatch.setenv("SCOUT_TOUR", "0")
