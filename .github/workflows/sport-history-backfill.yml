@@ -15,7 +15,7 @@ jobs:
       fail-fast: false
       max-parallel: 11
       matrix:
-        sport: [nba, nfl, soccer, tennis, mlb, nhl, wnba, cbb, cfb, valorant, cod]
+        sport: [nhl]
     concurrency:
       group: history-backfill-${{ matrix.sport }}
       cancel-in-progress: false
@@ -102,9 +102,8 @@ jobs:
       - name: Verify restored state before making any changes
         id: restored
         run: python -m scripts.backfill_integrity --root "$SPORTS_DATA_DIR" --verify
-      - name: Recover the eight NHL finals missed during the summary outage
+      - name: Recover two days of NHL finals
         if: matrix.sport == 'nhl'
-        continue-on-error: true
         run: |
           python - <<'PY'
           import os
@@ -113,21 +112,20 @@ jobs:
           from scripts.github_sport_backfill import storage_check
           root = Path(os.environ["SPORTS_DATA_DIR"]).resolve()
           assert root.is_relative_to(Path(os.environ["RUNNER_TEMP"]).resolve())
-          done = root / "nhl-20261217-boxes.done"
-          if not done.exists() and storage_check(root)["state"] == "ok":
-              report = collect("nhl", "2026-12-17", root / "new_sports", max_details=8)
+          for day, first in [("2026-12-17",2026020551), ("2026-12-18",2026020559)]:
+              if storage_check(root)["state"] != "ok":
+                  raise SystemExit("Insufficient space")
+              report = collect("nhl", day, root / "new_sports", max_details=8)
               print(report)
-              if not report["errors"] and set(report["verified_events"]) == {str(x) for x in range(2026020551,2026020559)}:
-                  done.touch()
-              else:
-                  raise SystemExit('NHL recovery incomplete. Retry from the preserved store next run.')
+              if report["errors"] or set(report["verified_events"]) != {str(x) for x in range(first,first+8)}:
+                  raise SystemExit("NHL recovery incomplete for " + day)
           PY
       - name: Continue this sport's history
         # GitHub soccer history passed 512 MiB. Keep the isolated runner
         # disk reserve, the 1.5x live buffer and all serving limits intact.
         env:
           SCOUT_EXPANSION_HISTORY_MB: ${{ matrix.sport == 'soccer' && '2048' || '512' }}
-        run: python -m scripts.github_sport_backfill --sport '${{ matrix.sport }}' --minutes 40
+        run: python -m scripts.github_sport_backfill --sport '${{ matrix.sport }}' --minutes 1
       # The schedule keeper reads this step's conclusion (and the no_history
       # step below) from the jobs API to decide which sports need a
       # continuation. The sender fails on every state except caught_up.
