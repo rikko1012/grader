@@ -9,6 +9,10 @@ permissions:
   contents: read
 jobs:
   ios:
+    strategy:
+      fail-fast: false
+      matrix:
+        screen: [large, small]
     runs-on: macos-26
     timeout-minutes: 32
     steps:
@@ -18,15 +22,16 @@ jobs:
             ios
             web
           persist-credentials: false
-      - run: bash ios/scripts/verify.sh
+      - run: bash ios/scripts/verify.sh ${{ matrix.screen }}
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: iphone-simulator-check
+          name: iphone-simulator-check-${{ matrix.screen }}
           path: ios/Review/*.png
           if-no-files-found: error
           retention-days: 3
       - uses: actions/upload-artifact@v4
+        if: matrix.screen == 'large'
         with:
           name: release-archive-unsigned
           path: ${{ runner.temp }}/PropGrader-unsigned.zip

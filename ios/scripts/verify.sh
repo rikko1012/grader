@@ -1,5 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
+trap 'echo "::error::iPhone verification failed on shell line $LINENO"' ERR
+screen=${1:-large}
+case "$screen" in large|small) ;; *) exit 64 ;; esac
+echo "Starting $screen iPhone integration"
 cd "$(dirname "$0")/.."
 mkdir -p Review
 xcodebuild -version
@@ -16,6 +20,24 @@ build() {
     grep -E 'warning:|BUILD SUCCEEDED' "$RUNNER_TEMP/log-$name" | tail -35 || true
 }
 build Debug 'generic/platform=iOS Simulator'
+APP="$RUNNER_TEMP/Derived/Build/Products/Debug-iphonesimulator/PropGrader.app"
+if [[ "$screen" == small ]]; then
+  echo "Choosing the compact phone"
+small=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; devs=[d for k,g in json.load(sys.stdin)["devices"].items() if "iOS-26" in k for d in g if d["name"] in ("iPhone SE (3rd generation)","iPhone 16e","iPhone 17e","iPhone 16","iPhone 17")];print(sorted(devs,key=lambda d:0 if "SE " in d["name"] else 1 if d["name"].endswith("e") else 2)[0]["udid"])')
+echo "Booting smaller phone $small"
+xcrun simctl boot "$small"
+xcrun simctl bootstatus "$small" -b
+echo "Installing debug build on smaller phone"
+xcrun simctl install "$small" "$APP"
+xcrun simctl status_bar "$small" override --time '9:41' --wifiMode active --wifiBars 3 --cellularMode active --cellularBars 4 --batteryState charged --batteryLevel 100 || true
+echo "Starting smaller phone test"
+xcrun simctl launch --terminate-running-process "$small" com.propsgrader.ios --open-lab
+sleep 6
+bash scripts/site-smoke.sh "$small" small-
+xcrun simctl shutdown "$small"
+  sips -g pixelWidth -g pixelHeight Review/*.png
+  exit 0
+fi
 xcodebuild -project PropGrader.xcodeproj -scheme PropGrader -configuration Release -destination 'generic/platform=iOS' -derivedDataPath "$RUNNER_TEMP/Derived" -archivePath "$RUNNER_TEMP/PropGrader.xcarchive" CODE_SIGNING_ALLOWED=NO archive >"$RUNNER_TEMP/log-Release" 2>&1 || {
     grep -Ei -C 2 'error:|unexpected|failed' "$RUNNER_TEMP/log-Release" | tail -100
     exit 1
@@ -48,11 +70,4 @@ sleep 3
 xcrun simctl io "$device" screenshot Review/offline.png
 bash scripts/site-smoke.sh "$device"
 xcrun simctl shutdown "$device"
-small=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; devs=[d for k,g in json.load(sys.stdin)["devices"].items() if "iOS-26" in k for d in g if d["name"] in ("iPhone SE (3rd generation)","iPhone 16e","iPhone 17e","iPhone 16","iPhone 17")];print(sorted(devs,key=lambda d:0 if "SE " in d["name"] else 1 if d["name"].endswith("e") else 2)[0]["udid"])')
-xcrun simctl boot "$small"
-xcrun simctl bootstatus "$small" -b
-xcrun simctl install "$small" "$APP"
-xcrun simctl status_bar "$small" override --time '9:41' --wifiMode active --wifiBars 3 --cellularMode active --cellularBars 4 --batteryState charged --batteryLevel 100 || true
-bash scripts/site-smoke.sh "$small" small-
-xcrun simctl shutdown "$small"
 sips -g pixelWidth -g pixelHeight Review/*.png

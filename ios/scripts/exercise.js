@@ -38,7 +38,7 @@
         }
         if(scenario==='compact'){
           const tab=await find('#hub-detail [data-v3p-tab="results"]');
-          tab.click();await wait(200);tab.scrollIntoView({block:'start',behavior:'instant'});await wait(350);document.querySelector('#hub-detail').scrollBy(0,58);
+          tab.click();await wait(200);tab.scrollIntoView({block:'start',behavior:'instant'});await wait(350);document.querySelector('#hub-detail').scrollBy(0,6);
         }
       }else if(['more','slips','edge','picks'].includes(scenario)){
         (await find('.sc-v3-tabs ['+(scenario==='more'?'data-v3':'data-v3-nav')+'="'+scenario+'"]')).click();
