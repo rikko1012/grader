@@ -40,11 +40,12 @@ DROP_SPORTS = ("cs2", "lol", "dota", "nba", "nfl", "soccer", "tennis")
 BPLUS = ("A+", "A", "A-", "B+")
 LETTERS = ("A+", "A", "A-", "B+", "B", "B-", "C")
 PASS_S = 120
+STALE_S = 3 * PASS_S                    # a (sport, app) not observed for this long starts again from a baseline
 MERGE_S = 900
 GONE_KEEP_S = 6 * 3600
 KEEP_S = 3 * 86400
 SHOW_S = 86400
-KEYS_MAX = 60
+KEYS_MAX = 400                          # the page matches saved views on these; body() trims the oldest drops' keys first
 BEST_MAX = 3
 STATS_MAX = 6
 DROPS_MAX = 12
@@ -221,9 +222,48 @@ def summarize(sport, book, recs, now, prior=None):
             "more_keys": max(0, n - len(keys))}
 
 
+class Rows:
+    """The rows of one (sport, app) on a board snapshot. keys() are the snapshot's own index keys (no copy of a record is kept
+    between passes); rec(k) builds the display record of one key, only for the few keys a pass finds new. A plain list of
+    records (tests, callers holding records already) is wrapped by from_records."""
+    __slots__ = ("_index", "_book", "_make", "_keys")
+
+    def __init__(self, index, book, make):
+        self._index, self._book, self._make, self._keys = index, book, make, None
+
+    @classmethod
+    def from_records(cls, recs):
+        index = {row_key(r): r for r in recs or []}
+        rows = cls(index, None, lambda r: r)
+        rows._keys = set(index)
+        return rows
+
+    def keys(self):
+        if self._keys is None:
+            self._keys = {k for k in self._index if k[0] == self._book}
+        return self._keys
+
+    def rec(self, k):
+        try:
+            r = self._make(self._index[k])
+        except Exception:                               # noqa: BLE001 - one unreadable row is skipped, never a failed pass
+            return None
+        return r if isinstance(r, dict) else None
+
+    def __len__(self):
+        return len(self.keys())
+
+    def __iter__(self):
+        for k in self.keys():
+            r = self.rec(k)
+            if r is not None:
+                yield r
+
+
 class Watcher:
-    """Per (sport, app): the keys on the last pass and whether its feed was ok then; keys that left the board recently.
-    observe() -> the new rows that count toward a drop, or [] (baseline, feed not ok either side, or fewer than drop_min)."""
+    """Per (sport, app): the keys on the last pass, whether its feed was ok then and when; keys that left the board recently.
+    observe() -> the new rows that count toward a drop, or [] (baseline, feed not ok either side, not seen for STALE_S, or fewer
+    than drop_min). Only key sets are kept between passes; records are built for new keys only."""
 
     def __init__(self, drop_min=None):
         self.prev = {}
@@ -231,28 +271,36 @@ class Watcher:
         self.pending = {}
         self.drop_min = drop_min or drop_min_env()
 
-    def observe(self, sport, book, ok, recs, now):
+    def observe(self, sport, book, ok, rows, now):
         unit = (sport, book)
-        cur = {row_key(r): r for r in recs}          # every row the app lists (a held row that turns ok later is not "new")
+        rows = rows if isinstance(rows, Rows) else Rows.from_records(rows)
+        cur = rows.keys()                            # every row the app lists (a held row that turns ok later is not "new")
         was = self.prev.get(unit)
         gone = self.gone.setdefault(unit, {})
         for k in [k for k, t in gone.items() if now - t > GONE_KEEP_S]:
             del gone[k]
         if not ok:
-            self.prev[unit] = {"keys": was["keys"] if was else set(), "ok": False}
+            self.prev[unit] = {"keys": was["keys"] if was else set(), "ok": False, "t": now}
             return []
-        if was is None or not was["ok"]:
+        if was is None or not was["ok"] or now - was.get("t", now) > STALE_S:
             for k in cur:
                 gone.pop(k, None)
-            self.prev[unit] = {"keys": set(cur), "ok": True}
+            self.prev[unit] = {"keys": cur, "ok": True, "t": now}
+            self.pending[unit] = None
             _STATUS["baselines"] += 1
             return []
-        for k in was["keys"] - set(cur):
+        for k in was["keys"] - cur:
             gone[k] = now
-        new = [r for k, r in cur.items() if k not in was["keys"] and k not in gone and _live(r, now)]
+        new = []
+        for k in cur - was["keys"]:
+            if k in gone:
+                continue
+            r = rows.rec(k)
+            if r is not None and _live(r, now):
+                new.append(r)
         for k in cur:
             gone.pop(k, None)
-        self.prev[unit] = {"keys": set(cur), "ok": True}
+        self.prev[unit] = {"keys": cur, "ok": True, "t": now}
         # pieces of one drop that land across passes: kept until they reach drop_min within MERGE_S
         p = self.pending.get(unit)
         if p and now - p["t"] > MERGE_S:
@@ -310,9 +358,25 @@ def recent_drops(sports, now=None, root=None, limit=DROPS_MAX):
     return out
 
 
+def _maker(sport):
+    """index entry -> display record: CS2 rows through workspace_api.record_of (the board's own), the other boards keep it
+    under "rec" (a dict or its JSON bytes) or are the record themselves (Dota)."""
+    if sport == "cs2":
+        import workspace_api
+        return workspace_api.record_of
+
+    def make(x):
+        r = x.get("rec") if isinstance(x, dict) else None
+        if r is None:
+            return x if isinstance(x, dict) and isinstance(x.get("offer"), dict) else None
+        return r if isinstance(r, dict) else json.loads(r)
+    return make
+
+
 def _boards(srv):
-    """{(sport, app): (feed ok, [records])} from the snapshots the boards already keep (potd.board's reads: the same shared keys,
-    so this pass adds no board build of its own while members are on). Parsed only when a snapshot body changed."""
+    """{(sport, app): (feed ok, Rows)} from the snapshots the boards already keep (potd.board's reads: the same shared keys, so
+    this pass adds no board build of its own while members are on). Reads only the resident index keys and feed states: no
+    snapshot body is parsed and nothing is kept between passes but the Watcher's key sets."""
     import workspace_api as api
     out = {}
     for sport in DROP_SPORTS:
@@ -328,31 +392,15 @@ def _boards(srv):
             snap = api.snapshot(srv) if sport == "cs2" else api._adapter(sport).snapshot(srv, *(() if sport == "lol" else (sport,)))
         except Exception:
             continue
-        body = snap.get("body") if snap else None
-        if not body:
+        index = snap.get("index") if isinstance(snap, dict) else None
+        if not index:
             continue
-        hit = _PARSED.get(sport)
-        if hit and hit[0] is body:
-            out.update(hit[1])
-            continue
-        try:
-            doc = json.loads(body)
-        except (TypeError, ValueError):
-            continue
-        feeds = doc.get("feeds") or {}
-        units = {}
+        feeds, make = snap.get("feeds") or {}, _maker(sport)
         for book in DROP_BOOKS:
-            units[(sport, book)] = ((feeds.get(book) or {}).get("state") == "ok", [])
-        for r in doc.get("records") or []:
-            u = (r.get("sport") or sport, (r.get("offer") or {}).get("platform"))
-            if u in units:
-                units[u][1].append(r)
-        _PARSED[sport] = (body, units)
-        out.update(units)
+            out[(sport, book)] = ((feeds.get(book) or {}).get("state") == "ok", Rows(index, book, make))
     return out
 
 
-_PARSED = {}
 _WATCH = {"w": None}
 
 
@@ -429,6 +477,11 @@ def _fmt(x):
     return str(x or "")
 
 
+def _rev(r):
+    """workspace_alerts' seen-row revision of one record (the same hash _scan writes)."""
+    return hashlib.sha256(json.dumps([r["sport"], r["offer"]["platform"], r["offer"]["offer_id"], r["offer"]["revision"]]).encode()).hexdigest()
+
+
 def push_drop(doc, recs, now, root=None, state_for=None, send=None, access=None):
     """SCOUT_BOARD_DROP_PUSH: one Whop message per subscriber whose saved filters match rows of this drop, through workspace_alerts'
     subscription, cooldown, daily cap and deliveries rows. The rows it names are marked seen for that rule, so the saved-filter job
@@ -455,19 +508,22 @@ def push_drop(doc, recs, now, root=None, state_for=None, send=None, access=None)
             if sent >= wa.daily_cap() or not access(sub["destination"]):
                 continue
             prefs = (state_for(m).get("prefs") or {}).get("researchHub") or {}
-            best_rule, best_rows = None, []
+            best_rule, best_rid, best_rows = None, None, []
             for rule in (prefs.get("alerts") or [])[:12]:
                 if not isinstance(rule, dict) or not isinstance(rule.get("filters"), dict):
                     continue
-                hits = [r for r in recs if wa.match(r, rule["filters"], prefs.get("watch") or [], recs, now)]
+                rid = hashlib.sha256(json.dumps(rule, sort_keys=True).encode()).hexdigest()
+                # workspace_alerts._scan's rule: a new or changed rule gets its baseline from the saved-filter job first, never a push
+                if not db.execute("SELECT 1 FROM baselines WHERE member=? AND rule=?", (m, rid)).fetchone():
+                    continue
+                hits = [r for r in recs if wa.match(r, rule["filters"], prefs.get("watch") or [], recs, now)
+                        and not db.execute("SELECT 1 FROM seen WHERE member=? AND rule=? AND revision=?", (m, rid, _rev(r))).fetchone()]
                 if len(hits) > len(best_rows):
-                    best_rule, best_rows = rule, hits
+                    best_rule, best_rid, best_rows = rule, rid, hits
             if not best_rows:
                 continue
-            rid = hashlib.sha256(json.dumps(best_rule, sort_keys=True).encode()).hexdigest()
             for r in best_rows:
-                rev = hashlib.sha256(json.dumps([r["sport"], r["offer"]["platform"], r["offer"]["offer_id"], r["offer"]["revision"]]).encode()).hexdigest()
-                db.execute("INSERT OR IGNORE INTO seen VALUES(?,?,?,?)", (m, rid, rev, now))
+                db.execute("INSERT OR IGNORE INTO seen VALUES(?,?,?,?)", (m, best_rid, _rev(r), now))
             db.execute("UPDATE subscriptions SET last_sent=?, status=? WHERE member=?", (now, "sending", m))
             db.execute("INSERT INTO deliveries VALUES(?,?)", (m, now))
             db.commit()
@@ -507,8 +563,14 @@ def body(sports, now=None, root=None):
     doc = {"v": VERSION, "whatsnew": whatsnew.member_doc(), "drops": recent_drops(sports, now, root) if alerts_on() else [],
            "alerts": alerts_on(), "push": push_on()}
     raw = json.dumps(doc, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
-    while len(raw) > BODY_MAX and doc["drops"]:        # never past the payload budget: the oldest drop goes first
-        doc["drops"].pop()
+    while len(raw) > BODY_MAX and doc["drops"]:        # never past the payload budget: the oldest drop's keys go first, then the drop
+        keyed = [d for d in doc["drops"] if d.get("keys")]
+        if keyed:
+            d = keyed[-1]
+            d["more_keys"] = int(d.get("more_keys") or 0) + len(d["keys"])
+            d["keys"] = []
+        else:
+            doc["drops"].pop()
         raw = json.dumps(doc, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
     return raw
 

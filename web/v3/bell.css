@@ -53,6 +53,7 @@ html[data-ui-v3] .sc-bi__ic{display:inline-grid;place-items:center;width:34px;he
 html[data-ui-v3] .sc-bi__ic svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
 html[data-ui-v3] .sc-bi--potd .sc-bi__ic{color:#F3C969}
 html[data-ui-v3] .sc-bi--settled .sc-bi__ic{color:var(--sc-good)}
+html[data-ui-v3] .sc-bi--moved .sc-bi__ic{color:var(--sc-near)}
 html[data-ui-v3] .sc-bi__b{min-width:0}
 html[data-ui-v3] .sc-bi__k{display:flex;align-items:center;gap:8px;font-size:12px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--sc-faint)}
 html[data-ui-v3] .sc-bi__dot{font-style:normal;padding:1px 6px;border-radius:6px;background:var(--sc-accent-fill,var(--sc-accent));color:var(--sc-ink-on-accent,#05121A);letter-spacing:.04em;font-size:10px}
@@ -69,6 +70,7 @@ html[data-ui-v3] .sc-bi__l.is-lean{background:var(--sc-s1);box-shadow:var(--sc-r
 html[data-ui-v3] .sc-bi__p{font-size:17px;font-weight:700}
 html[data-ui-v3] .sc-bi__g small{font-size:12px;color:var(--sc-faint)}
 html[data-ui-v3] .sc-bi__e{font-size:13px;font-weight:600}
+html[data-ui-v3] .sc-bi__sd{font-size:13px;font-weight:600;color:var(--sc-text)}
 html[data-ui-v3] .sc-bi .is-good{color:var(--sc-good)}
 html[data-ui-v3] .sc-bi .is-near{color:var(--sc-near)}
 html[data-ui-v3] .sc-bi .is-poor{color:var(--sc-poor)}

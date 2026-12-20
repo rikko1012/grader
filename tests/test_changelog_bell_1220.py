@@ -2,6 +2,7 @@
 (bell_feed.py), the page-tour step counter, the flags (SCOUT_WB_POLISH / SCOUT_WB_ALERTS default ON in the running server; "0" = the
 unknown-route answer and the earlier member bundles), the owner-step deliveries (Whop push / Discord) behind flags that stay OFF, and
 the member copy rules on every new string. Real HTTP with server.Handler and a temporary data dir; no network, no production data."""
+import hashlib
 import http.client
 import json
 import re
@@ -124,8 +125,9 @@ def test_summary_counts_letters_best_and_caps_keys():
     assert [b["p"] for b in d["best"]] == [.71, .66, .64] and d["best"][0]["grade"] == "A"
     assert d["book_label"] == "PrizePicks" and d["sport_label"] == "CS2" and d["stats"] == [{"stat": "Headshots", "n": 7}]
     assert bell_feed.compact(recs[-1])["p"] is None                              # withheld: no chance, never 0
-    many = bell_feed.summarize("nba", "underdog", [rec(i, sport="nba", book="underdog") for i in range(150)], NOW)
-    assert len(many["keys"]) == bell_feed.KEYS_MAX and many["more_keys"] == 150 - bell_feed.KEYS_MAX
+    many = bell_feed.summarize("nba", "underdog", [rec(i, sport="nba", book="underdog") for i in range(450)], NOW)
+    assert bell_feed.KEYS_MAX == 400                                              # review m5: a 300-line NBA drop is matched whole
+    assert len(many["keys"]) == bell_feed.KEYS_MAX and many["more_keys"] == 450 - bell_feed.KEYS_MAX
     assert many["keys"][0] == "nba|underdog|0"
     assert bell_feed.drop_text(d).startswith("New CS2 lines on PrizePicks: 7, 3 graded B+ or better. Top: P0 Under 13.5 Headshots · A · 71.0% model estimate")
 
@@ -205,6 +207,10 @@ def test_push_uses_the_alert_jobs_cooldown_cap_and_seen_rows(tmp_path, monkeypat
             db.execute("INSERT INTO deliveries VALUES(?,?)", ("m3", now - 600))
     rule = {"name": "HS B+", "filters": {"sport": "cs2", "minGrade": "B+"}}
     state = {"prefs": {"researchHub": {"alerts": [rule]}}}
+    rid = hashlib.sha256(json.dumps(rule, sort_keys=True).encode()).hexdigest()
+    with workspace_alerts.connect(tmp_path) as db:                              # the saved-filter job has set each rule's baseline
+        for m in ("m1", "m2", "m3"):
+            db.execute("INSERT INTO baselines VALUES(?,?)", (m, rid))
     recs = [rec(i, grade="A" if i < 3 else "B") for i in range(8)]
     d = bell_feed.summarize("cs2", "prizepicks", recs, now)
     out = []
@@ -218,6 +224,103 @@ def test_push_uses_the_alert_jobs_cooldown_cap_and_seen_rows(tmp_path, monkeypat
     n2 = bell_feed.push_drop(d, recs, now + 60, root=tmp_path, state_for=lambda m: state, access=lambda dest: True,
                              send=lambda *a, **k: out.append(a) or "queued")
     assert n2 == 0                                                                # m1 now inside its cooldown
+
+
+def test_push_skips_a_rule_without_baseline_and_rows_already_seen(tmp_path, monkeypatch):
+    """review m6: a just-created or changed rule is never pushed on its first drop (workspace_alerts._scan sets its baseline first),
+    and rows the saved-filter job already sent for that rule are not counted again."""
+    monkeypatch.setenv("SCOUT_BACKGROUND_ALERTS", "1")
+    monkeypatch.setenv("WHOP_API_KEY", "test-key")
+    monkeypatch.setenv("WHOP_NOTIFICATION_EXPERIENCE_ID", "exp_test")
+    monkeypatch.setattr(workspace_alerts, "unsub_url", lambda m, base=None: None)
+    now = NOW
+    rule = {"name": "HS B+", "filters": {"sport": "cs2", "minGrade": "B+"}}
+    rid = hashlib.sha256(json.dumps(rule, sort_keys=True).encode()).hexdigest()
+    state = {"prefs": {"researchHub": {"alerts": [rule]}}}
+    recs = [rec(i, grade="A") for i in range(4)]
+    d = bell_feed.summarize("cs2", "prizepicks", recs, now)
+    with workspace_alerts.connect(tmp_path) as db:
+        db.execute("INSERT INTO subscriptions VALUES(?,?,?,?,?,?,?)", ("m1", "user_m1", json.dumps(["cs2"]), now, now + 86400, 0, "enabled"))
+    out = []
+    send = lambda dest, title, text, rest_path=None: out.append(text) or "queued"   # noqa: E731
+    assert bell_feed.push_drop(d, recs, now, root=tmp_path, state_for=lambda m: state, access=lambda dest: True, send=send) == 0
+    with workspace_alerts.connect(tmp_path) as db:
+        db.execute("INSERT INTO baselines VALUES(?,?)", ("m1", rid))
+        for r in recs[:3]:
+            db.execute("INSERT INTO seen VALUES(?,?,?,?)", ("m1", rid, bell_feed._rev(r), now - 30))
+    assert bell_feed.push_drop(d, recs, now, root=tmp_path, state_for=lambda m: state, access=lambda dest: True, send=send) == 1
+    assert out and ". 1 match 'HS B+'" in out[0], out
+
+
+def test_watcher_rebaselines_a_unit_missing_for_a_while():
+    """review m6: a (sport, app) absent from the pass (snapshot gone, sport switched off) for longer than STALE_S starts again from
+    a baseline - what was posted meanwhile is not one giant drop."""
+    w = bell_feed.Watcher(drop_min=3)
+    w.observe("nba", "prizepicks", True, [rec(i, sport="nba") for i in range(5)], NOW)
+    back = [rec(i, sport="nba") for i in range(40)]
+    assert w.observe("nba", "prizepicks", True, back, NOW + bell_feed.STALE_S + 60) == []
+    assert len(w.observe("nba", "prizepicks", True, back + [rec(i, sport="nba") for i in range(100, 104)], NOW + bell_feed.STALE_S + 180)) == 4
+
+
+def test_boards_reads_index_keys_and_feed_state_only(monkeypatch):
+    """review M3: the drop pass never parses a snapshot body or keeps records between passes - it reads the resident index keys and
+    feed states, and builds a record only for a key the pass finds new."""
+    import workspace_api as api
+    assert not hasattr(bell_feed, "_PARSED")
+    built = []
+    index = {("prizepicks", str(i)): {"rec": json.dumps(rec(i, sport="nba")).encode()} for i in range(30)}
+    index.update({("underdog", str(i)): {"rec": rec(i, sport="nba", book="underdog")} for i in range(30, 40)})
+    snap = {"body": object(), "index": index, "feeds": {"prizepicks": {"state": "ok"}, "underdog": {"state": "failed"}}}   # body: not JSON
+
+    class Adapter:
+        @staticmethod
+        def snapshot(srv, sport):
+            return snap if sport == "nba" else None
+
+    class Srv:
+        @staticmethod
+        def lol_public():
+            return False
+    monkeypatch.setenv("SPORTS_UI", "1")
+    monkeypatch.setattr(api, "snapshot", lambda srv: None)
+    monkeypatch.setattr(api, "_adapter", lambda sport: Adapter)
+    real = bell_feed._maker
+    monkeypatch.setattr(bell_feed, "_maker", lambda sport: (lambda x: built.append(1) or real(sport)(x)))
+    monkeypatch.setattr(bell_feed.json, "loads", _no_body_loads(bell_feed.json.loads))
+    boards = bell_feed._boards(Srv())
+    assert set(boards) == {("nba", "prizepicks"), ("nba", "underdog")}
+    (ok_pp, pp), (ok_ud, ud) = boards[("nba", "prizepicks")], boards[("nba", "underdog")]
+    assert (ok_pp, ok_ud, len(pp), len(ud)) == (True, False, 30, 10) and built == []        # keys only: nothing built yet
+    w = bell_feed.Watcher(drop_min=3)
+    assert w.observe("nba", "prizepicks", ok_pp, pp, NOW) == [] and built == []            # a baseline builds nothing
+    for i in range(30, 34):
+        index[("prizepicks", str(i))] = {"rec": json.dumps(rec(i, sport="nba")).encode()}
+    boards = bell_feed._boards(Srv())
+    got = w.observe("nba", "prizepicks", True, boards[("nba", "prizepicks")][1], NOW + 120)
+    assert sorted(r["offer"]["offer_id"] for r in got) == ["30", "31", "32", "33"] and len(built) == 4   # only the new keys
+    assert all(isinstance(k, tuple) for k in w.prev[("nba", "prizepicks")]["keys"])          # key sets, never records
+
+
+def _no_body_loads(real):
+    def loads(s, *a, **k):
+        if not isinstance(s, (str, bytes, bytearray)):
+            raise AssertionError("a snapshot body was parsed")
+        return real(s, *a, **k)
+    return loads
+
+
+def test_body_trims_the_oldest_drops_keys_before_dropping_a_drop(tmp_path, monkeypatch):
+    """review m5: with 400 keys a drop, the 96 KB bell body keeps every drop and empties the oldest drops' key lists first."""
+    monkeypatch.setenv("SCOUT_WB_POLISH", "1")
+    monkeypatch.setenv("SCOUT_WB_ALERTS", "1")
+    for j in range(8):
+        bell_feed.record_drop("nba", "prizepicks" if j % 2 else "underdog",
+                              [rec(f"{j}-{i}-{'x' * 20}", sport="nba", book="prizepicks" if j % 2 else "underdog") for i in range(400)],
+                              NOW + j * 1000, tmp_path)
+    raw = bell_feed.body(["nba"], NOW + 9000, tmp_path)
+    doc = json.loads(raw)
+    assert len(raw) <= bell_feed.BODY_MAX and len(doc["drops"]) == 8
+    assert doc["drops"][0]["keys"] and not doc["drops"][-1]["keys"] and doc["drops"][-1]["more_keys"] == 400
 
 
 # ---------------------------------------------------------------------------------------------------- page-tour counter

@@ -1,4 +1,4 @@
-/* v3 bell.js - changelog-bell-1220 (WAVE_B_SPEC S22, owner PDF "PickFinder vs Prop Grader": notifications, What's new, Discord).
+/* v3 bell.js - changelog-bell-1220 (WAVE_B_SPEC S22, owner feature-gap PDF: notifications, What's new, Discord).
    Part of /v3/member.js after tour.js, only while SCOUT_WB_POLISH=1 (ui_v3.POLISH_PARTS; Render "0" = the earlier bundle bytes).
 
    1. The bell (header, beside Search): one list of what changed for this member, every item ending in Grader's number
@@ -9,7 +9,10 @@
         - a starred player got a new line (the hub's watchlist against its own rows)
         - PrizePicks / Underdog put up a batch of new lines (GET /api/upgrade/bell drops; counted as new only when a saved view or a
           starred player is in it - filtered here, on this page's own rows, never per member on the server)
+        - a tracked pick still open whose line moved under the same offer (the member's /mine receipts against this page's rows):
+          the new line with Grader's number there, opening the row with its recheck
       Never a win, loss or money total. Unread = item ids not seen on this device (localStorage; the first visit is a baseline).
+      Seen alert ids are kept 14 days and never pruned while still listed; What's new ids are kept apart, pruned only to the list.
    2. What's new: the dated changelog (content/whatsnew.json via the bell doc), the same text the owner exports for X and win-back mail.
    3. Share to Discord (K7): "Copy for Discord" text from the saved numbers (line, side, letter, model estimate, forecast time) + the
       hub's own prop link (no member id). Any element with data-share-discord + window.scoutShare (the hook for the card and presets).
@@ -22,7 +25,7 @@
   if (!V || !{cs2: 1, lol: 1, sports: 1, 'sports-results': 1}[V.page] || window.scoutBell) return;
   var D = document, esc = V.esc;
   var API = '/api/upgrade/', TOKEN = new URLSearchParams(location.search).get('token');
-  var KEY = 'scout-bell-v1', SEEN_MAX = 400, ITEMS_MAX = 50, FOLLOW_MAX = 400;
+  var KEY = 'scout-bell-v1', SEEN_MAX = 1500, SEEN_KEEP = 14 * 864e5, ITEMS_MAX = 50, FOLLOW_MAX = 100, FOLLOW_KEYS = 300, GONE_KEEP = 6 * 36e5;
   var LETTERS = {'A+': 1, 'A': 1, 'A-': 1, 'B+': 1, 'B': 1, 'B-': 1, 'C': 1};
   var SPORT = {cs2: 'CS2', lol: 'LoL', dota: 'Dota 2', nba: 'NBA', nfl: 'NFL', soccer: 'Soccer', tennis: 'Tennis'};
   var ICON = {
@@ -35,7 +38,8 @@
     drop: '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 4.5h12v11H4z"/><path d="M4 8h12M8 11.5h4"/></svg>',
     news: '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 4.5h12v11H4z"/><path d="M7 8h6M7 11h6M7 14h3"/></svg>',
     share: '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M7 10.5l6-3.5M7 9.5l6 3.5"/><circle cx="5.5" cy="10" r="2"/><circle cx="14.5" cy="6" r="2"/><circle cx="14.5" cy="14" r="2"/></svg>',
-    discord: '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M6 5.5c1.3-.6 2.6-.9 4-.9s2.7.3 4 .9c1.4 2 2 4.1 1.9 6.6-1.2.9-2.4 1.5-3.7 1.8l-.7-1.2M6 5.5C4.6 7.5 4 9.6 4.1 12.1c1.2.9 2.4 1.5 3.7 1.8l.7-1.2"/><circle cx="7.9" cy="10" r=".9"/><circle cx="12.1" cy="10" r=".9"/></svg>'
+    moved: '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 14l4-4 3 3 5-6"/><path d="M12.5 7H16v3.5"/></svg>',
+    chat: '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 5.5A1.5 1.5 0 015.5 4h9A1.5 1.5 0 0116 5.5v6a1.5 1.5 0 01-1.5 1.5H9l-3.5 3v-3h0A1.5 1.5 0 014 11.5z"/><path d="M7 8.5h6"/></svg>'
   };
 
   /* ------------------------------------------------------------------ storage (this device only) */
@@ -44,19 +48,51 @@
     try { s = JSON.parse(localStorage.getItem(KEY) || 'null'); } catch (e) { s = null; }
     return s && typeof s === 'object' ? s : null;
   }
-  var S = load() || {};
-  S.seen = Array.isArray(S.seen) ? S.seen.slice(-SEEN_MAX) : [];
+  var S = load() || {}, T0 = Date.now();
+  /* seen: alert id -> when it was read (kept SEEN_KEEP, never pruned while the item is still listed); news: What's new ids read,
+     kept apart so alert traffic can never push them out (pruned only to the entries the bell doc still lists) */
+  var oldSeen = Array.isArray(S.seen) ? S.seen : [];
+  S.seen = S.seen && typeof S.seen === 'object' && !Array.isArray(S.seen) ? S.seen : {};
+  S.news = Array.isArray(S.news) ? S.news : [];
+  oldSeen.forEach(function (id) { if (/^new:/.test(id)) { if (S.news.indexOf(id) < 0) S.news.push(id); } else S.seen[id] = T0; });
   S.items = Array.isArray(S.items) ? S.items.slice(0, ITEMS_MAX) : [];
+  /* follow: starred player key -> {row key: last time it was on the board}; an older list form starts again from a baseline */
   S.follow = S.follow && typeof S.follow === 'object' ? S.follow : {};
+  Object.keys(S.follow).forEach(function (pk) { var f = S.follow[pk]; if (!f || typeof f !== 'object' || Array.isArray(f)) delete S.follow[pk]; });
   S.base = S.base && typeof S.base === 'object' ? S.base : {};   /* sources already read once on this device (their first read is a baseline) */
+  function listedIds() {                                      /* every alert id the bell can list now (before the ITEMS_MAX cut) */
+    var o = {};
+    try { candidates().forEach(function (x) { o[x.id] = 1; }); } catch (e) { /* a source not read yet */ }
+    return o;
+  }
+  function pruneSeen() {
+    var now = Date.now(), ks = Object.keys(S.seen), old = ks.filter(function (k) { return now - S.seen[k] > SEEN_KEEP; });
+    if (!old.length && ks.length <= SEEN_MAX) return;
+    var cur = listedIds();
+    old.forEach(function (k) { if (!cur[k]) delete S.seen[k]; });
+    ks = Object.keys(S.seen);
+    if (ks.length > SEEN_MAX) ks.filter(function (k) { return !cur[k]; }).sort(function (a, b) { return S.seen[a] - S.seen[b]; })
+      .slice(0, ks.length - SEEN_MAX).forEach(function (k) { delete S.seen[k]; });
+  }
   function save() {
-    S.seen = S.seen.slice(-SEEN_MAX); S.items = S.items.slice(0, ITEMS_MAX);
+    S.items = S.items.slice(0, ITEMS_MAX);
+    pruneSeen();
+    var nw = R.doc ? newsItems() : [];
+    if (nw.length) {                                          /* What's new: only once the list itself is known */
+      var cur = {}; nw.forEach(function (x) { cur[x.id] = 1; });
+      S.news = S.news.filter(function (id) { return cur[id]; });
+    }
     var fk = Object.keys(S.follow);
     if (fk.length > FOLLOW_MAX) fk.slice(0, fk.length - FOLLOW_MAX).forEach(function (k) { delete S.follow[k]; });
     try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { /* storage full or blocked: the bell still works this visit */ }
   }
-  function seen(id) { return S.seen.indexOf(id) >= 0; }
-  function markSeen(ids) { ids.forEach(function (id) { if (!seen(id)) S.seen.push(id); }); save(); }
+  function isNews(id) { return /^new:/.test(id); }
+  function seen(id) { return isNews(id) ? S.news.indexOf(id) >= 0 : Object.prototype.hasOwnProperty.call(S.seen, id); }
+  function markSeen(ids) {
+    var now = Date.now();
+    ids.forEach(function (id) { if (seen(id)) return; if (isNews(id)) S.news.push(id); else S.seen[id] = now; });
+    save();
+  }
 
   /* ------------------------------------------------------------------ numbers (the board's own rules) */
   function num(x) { return typeof x === 'number' && isFinite(x); }
@@ -78,26 +114,33 @@
     return sc.side === 'over' || sc.side === 'under' ? 'Lean ' + sideWord(sc.side) : null;
   }
   function hub() { try { return typeof window.GraderBell === 'function' ? window.GraderBell() : null; } catch (e) { return null; } }
-  /* the graded number of one board row: {side, line, stat, app, grade, p, pts, entry} (missing values stay missing, never 0) */
+  /* the graded number of one board row: {side, line, stat, app, grade, p, pts, ev, entry} (missing values stay missing, never 0).
+     pts / ev are the board's own Edge cell (upgrade-hub.js edgeValue through GraderBell.edge): none on a side the app does not
+     offer, EV % where the board shows EV, else points against that row's break-even. */
   function numbers(r, H) {
     if (!r) return null;
-    var sc = r.scout || {}, p = chanceOf(r), be = null;
-    try { be = H && H.be ? H.be(r) : null; } catch (e) { be = null; }
-    var pts = be && num(be.be) && num(sc.p_side) && sc.side ? (sc.p_side - be.be) * 100 : null;
+    var sc = r.scout || {}, p = chanceOf(r), e = null;
+    try { e = H && H.edge ? H.edge(r) : null; } catch (err) { e = null; }
+    var ok = e && num(e.v);
     return {side: sc.side || null, line: r.offer && r.offer.line, stat: r.market && (r.market.stat_label || r.market.stat), app: r.offer && (r.offer.platform_label || r.offer.platform),
-      grade: gradeOf(r), p: p, pts: pts, entry: be && be.entry || '', player: r.player && r.player.name, sport: r.sport, key: H && H.key ? H.key(r) : null,
-      forecast_at: sc.forecast_at || null, share: shareLink(r)};
+      grade: gradeOf(r), p: p, pts: ok && e.kind !== 'ev' ? e.v : null, ev: ok && e.kind === 'ev' ? e.v : null, entry: e && e.entry || '',
+      player: r.player && r.player.name, sport: r.sport, key: H && H.key ? H.key(r) : null, forecast_at: sc.forecast_at || null, share: shareLink(r)};
   }
   function tone(n) {
-    if (n && num(n.pts)) return n.pts > 0 ? 'good' : n.pts > -2 ? 'near' : 'poor';
+    var d = n && num(n.pts) ? n.pts : n && num(n.ev) ? n.ev : null;
+    if (d != null) return d > 0 ? 'good' : d > -2 ? 'near' : 'poor';
     return n && n.grade && LETTERS[n.grade] ? 'good' : 'near';
   }
+  function sgn(d) { return (d > 0 ? '+' : d < 0 ? '\u2212' : '\u00b1') + Math.abs(d).toFixed(1); }
   function gradedHtml(n) {
-    if (!n || (!n.grade && n.p == null)) return '';
-    var g = n.grade ? '<b class="sc-bi__l' + (LETTERS[n.grade] ? '' : ' is-lean') + '">' + esc(n.grade) + '</b>' : '';
+    if (!n || (!n.grade && n.p == null && !n.note)) return '';
+    var g = (n.note ? '<span class="sc-bi__sd">' + esc(n.note) + '</span>' : '') +
+      (n.grade ? '<b class="sc-bi__l' + (LETTERS[n.grade] ? '' : ' is-lean') + '">' + esc(n.grade) + '</b>' : '');
     var p = n.p != null ? '<span class="sc-bi__p is-' + tone(n) + '">' + pct(n.p) + '</span><small>model estimate</small>' : '';
     var e = num(n.pts) ? '<span class="sc-bi__e is-' + tone(n) + '" title="' + esc('Grader chance against the ' + (n.entry || 'entry') + ' break-even') + '">' +
-      (n.pts > 0 ? '+' : n.pts < 0 ? '\u2212' : '\u00b1') + Math.abs(n.pts).toFixed(1) + ' pts vs break-even</span>' : '';
+      sgn(n.pts) + ' pts vs break-even</span>' :
+      num(n.ev) ? '<span class="sc-bi__e is-' + tone(n) + '" title="' + esc('Average return a pick against the ' + (n.entry || 'entry') + ' break-even') + '">' +
+      sgn(n.ev) + '% EV</span>' : '';
     return '<div class="sc-bi__g">' + g + p + e + '</div>';
   }
 
@@ -116,7 +159,7 @@
   function pickText(x) {
     var head = '**' + [x.player, sideWord(x.side), fmtLine(x.line), x.stat].filter(Boolean).join(' ') + '**' + (x.scope ? ' (' + x.scope + ')' : '') + (x.app ? ' \u00b7 ' + x.app : '');
     var g = [x.grade ? 'Grader: **' + x.grade + '**' : 'Grader', x.p != null ? pct(x.p) + ' model estimate' : '', x.forecast_at ? 'forecast ' + when(x.forecast_at) : ''].filter(Boolean).join(' \u00b7 ');
-    return head + '\n' + g + (x.link ? '\n<' + x.link + '>' : '') + '\nResearch tool, not betting advice.';
+    return head + '\n' + g + (x.link ? '\n<' + x.link + '>' : '');
   }
   function presetText(x) {
     return '**Prop Grader view: ' + String(x.name || 'Saved view').slice(0, 80) + '**' + (x.summary ? '\n' + String(x.summary).slice(0, 300) : '') +
@@ -171,7 +214,7 @@
         R.busy[path] = false; R.at[path] = Date.now(); cb(d);
         if (!S.base[path]) {                                  /* the first read of a source on this device: what is there is not "new" */
           S.base[path] = 1;
-          markSeen((path === 'bell' ? dropItems().concat(newsItems()) : path === 'potd' ? potdItems() : settledItems()).map(function (x) { return x.id; }));
+          markSeen((path === 'bell' ? dropItems().concat(newsItems()) : path === 'potd' ? potdItems() : settledItems().concat(movedItems())).map(function (x) { return x.id; }));
         }
         if (B.open) readTab();                                  /* arrived while the panel is open: shown as New, counted as read */
         paint();
@@ -207,6 +250,31 @@
     });
     return out;
   }
+  /* Grader's letter and chance only on the side Grader graded; a pick on the other side names Grader's side, no letter */
+  function settledNumbers(r) {
+    var own = r.on_side !== false && (!r.scout_side || r.scout_side === r.side);
+    if (own) return {grade: LETTERS[r.grade] ? r.grade : null, p: num(r.displayed_p) ? r.displayed_p : null, pts: null};
+    return {grade: null, p: null, pts: null, note: r.scout_side === 'over' || r.scout_side === 'under' ? 'Grader: ' + sideWord(r.scout_side) : ''};
+  }
+  /* a tracked pick still open whose offer now shows another line (same offer id, the hub's genRec rule): the recheck prompt */
+  function movedItems() {
+    var H = hub(), out = [];
+    if (!H || !R.mine) return out;
+    var byKey = {};
+    (H.records || []).forEach(function (r) { byKey[H.key(r)] = r; });
+    (R.mine.receipts || []).forEach(function (r) {
+      if (r.status !== 'pending' || !r.row_id) return;
+      var row = byKey[[r.sport, r.platform, r.row_id].join('|')];
+      if (!row || !row.offer || H.unavailable(row) || Number(row.offer.line) === Number(r.line) || !num(Number(row.offer.line))) return;
+      var x = numbers(row, H), sd = sideWord(r.side);
+      if (x.side && x.side !== r.side) x = {grade: null, p: null, pts: null, key: x.key,
+        note: 'Grader at ' + fmtLine(row.offer.line) + ': ' + sideWord(x.side) + (LETTERS[x.grade] ? ' ' + x.grade : '') + (x.p != null ? ' ' + pct(x.p) + ' model estimate' : '')};
+      out.push({id: 'moved:' + r.id + ':' + fmtLine(row.offer.line), kind: 'moved', at: Date.parse(row.offer.seen_at || '') || Date.parse(r.tracked_at || '') || 0,
+        head: 'Your pick \u00b7 line moved, recheck', title: [r.player || r.nick, sd, fmtLine(r.line), r.stat_label].filter(Boolean).join(' ') + ' \u00b7 line now ' + fmtLine(row.offer.line),
+        sub: (r.platform_label || (row.offer && row.offer.platform_label) || '') + ' \u00b7 tracked at ' + fmtLine(r.line), n: x, go: {key: H.key(row)}});
+    });
+    return out.slice(0, 15);
+  }
   function settledItems() {
     var out = [], now = Date.now();
     ((R.mine && R.mine.receipts) || []).forEach(function (r) {
@@ -218,7 +286,7 @@
       out.push({id: 'settled:' + r.id + ':' + r.status, kind: 'settled', at: at, head: 'Settled \u00b7 ' + (SPORT[r.sport] || r.sport || ''),
         title: [r.player, sd, fmtLine(r.line), r.stat_label].filter(Boolean).join(' ') + ' ' + went + (num(r.final) ? ' (' + fmtLine(r.final) + ')' : ''),
         sub: 'Tracked at ' + fmtLine(r.line) + (r.platform_label ? ' on ' + r.platform_label : ''),
-        n: {grade: LETTERS[r.grade] ? r.grade : null, p: num(r.displayed_p) ? r.displayed_p : null, pts: null}, go: {hash: '#/picks'}});
+        n: settledNumbers(r), go: {hash: '#/picks'}});
     });
     return out.slice(0, 15);
   }
@@ -240,21 +308,34 @@
       keep({id: 'view:' + n.id + ':' + (r.offer.revision || ''), kind: 'view', at: n.at || Date.now(), head: 'Your view \u00b7 ' + (n.view || 'Saved view'),
         title: [x.player, x.side ? sideWord(x.side) : '', fmtLine(x.line), x.stat].filter(Boolean).join(' '), sub: x.app || '', n: x, go: {key: n.id}});
     });
-    var watch = H.watch || [];
-    if (watch.length) {
-      var now = Date.now(), fresh = {};
-      (H.records || []).forEach(function (r) {
+    var watch = H.watch || [], recs = H.records || [];
+    if (watch.length && recs.length) {
+      /* per starred player: every row key on the board now (time = now) plus keys gone less than GONE_KEEP; a key is announced
+         only when it was never known on this device. Capped by dropping keys no longer listed, oldest first - never a live one. */
+      var now = Date.now(), cur = {}, first = {};
+      recs.forEach(function (r) {
         var pk = H.playerKey(r);
         if (watch.indexOf(pk) < 0) return;
-        var k = H.key(r), list = S.follow[pk];
-        if (!list || fresh[pk]) { (S.follow[pk] = list || []).push(k); fresh[pk] = 1; return; }   /* first sight on this device: every line now is a baseline */
-        if (list.indexOf(k) >= 0) return;
-        list.push(k); if (list.length > 40) list.splice(0, list.length - 40);   /* a held or started line is known, never announced */
-        if (H.unavailable(r)) return;
-        var x = numbers(r, H);
-        keep({id: 'follow:' + k, kind: 'follow', at: now, head: 'Starred player \u00b7 new line',
-          title: [x.player, x.side ? sideWord(x.side) : '', fmtLine(x.line), x.stat].filter(Boolean).join(' '), sub: x.app || '', n: x, go: {key: k}});
+        (cur[pk] = cur[pk] || []).push(r);
       });
+      Object.keys(cur).forEach(function (pk) {
+        var st = S.follow[pk];
+        if (!st) { st = S.follow[pk] = {}; first[pk] = 1; }       /* first sight on this device: every line now is a baseline */
+        cur[pk].forEach(function (r) {
+          var k = H.key(r), known = Object.prototype.hasOwnProperty.call(st, k);
+          st[k] = now;
+          if (known || first[pk] || H.unavailable(r)) return;      /* a held or started line is known, never announced */
+          var x = numbers(r, H);
+          keep({id: 'follow:' + k, kind: 'follow', at: now, head: 'Starred player \u00b7 new line',
+            title: [x.player, x.side ? sideWord(x.side) : '', fmtLine(x.line), x.stat].filter(Boolean).join(' '), sub: x.app || '', n: x, go: {key: k}});
+        });
+        var ks = Object.keys(st);
+        ks.forEach(function (k) { if (now - st[k] > GONE_KEEP) delete st[k]; });
+        ks = Object.keys(st);
+        if (ks.length > FOLLOW_KEYS) ks.filter(function (k) { return st[k] < now; }).sort(function (a, b) { return st[a] - st[b]; })
+          .slice(0, ks.length - FOLLOW_KEYS).forEach(function (k) { delete st[k]; });
+      });
+      Object.keys(S.follow).forEach(function (pk) { if (watch.indexOf(pk) < 0) delete S.follow[pk]; });   /* unstarred: a later star starts fresh */
     }
     save();
   }
@@ -289,8 +370,9 @@
       return {id: 'new:' + e.id, kind: 'news', at: Date.parse(e.date) || 0, head: e.date, title: e.title, sub: e.text, go: {href: e.link}};
     });
   }
+  function candidates() { return potdItems().concat(settledItems(), movedItems(), dropItems(), S.items); }
   function alertItems() {
-    var all = potdItems().concat(settledItems(), dropItems(), S.items);
+    var all = candidates();
     all.sort(function (a, b) { return (b.at || 0) - (a.at || 0); });
     return all.slice(0, ITEMS_MAX);
   }
@@ -402,10 +484,10 @@
     });
     var list = B.tab === 'news' ? nw : a, L = B.panel.querySelector('.sc-bell__list');
     L.innerHTML = list.length ? list.map(itemHtml).join('') : '<div class="sc-bell__empty"><b>' + (B.tab === 'news' ? 'Nothing new yet' : 'All caught up') + '</b><p>' +
-      (B.tab === 'news' ? 'New features land here with their date.' : 'Pick of the Day, settled picks, saved-view matches, starred players and new boards show here with Grader\u2019s number.') + '</p></div>';
+      (B.tab === 'news' ? 'New features land here with their date.' : 'Pick of the Day, settled picks, line moves on your open picks, saved-view matches, starred players and new boards show here with Grader\u2019s number.') + '</p></div>';
     var w = R.doc && R.doc.whatsnew || {}, H = hub();
     B.panel.querySelector('.sc-bell__foot').innerHTML = (B.tab === 'alerts' ? '<a href="#/tools" data-bell="close">' + (H && H.alerts && H.alerts.length ? 'Manage saved views' : 'Save a view to get matches here') + '</a>' : '<span>Updates also post in the Discord.</span>') +
-      (w.discord ? '<a class="sc-bell__dc" href="' + esc(w.discord) + '" target="_blank" rel="noopener">' + ICON.discord + 'Discord</a>' : '');
+      (w.discord ? '<a class="sc-bell__dc" href="' + esc(w.discord) + '" target="_blank" rel="noopener">' + ICON.chat + 'Discord</a>' : '');
   }
   addEventListener('resize', function () { if (B.open) place(); }, {passive: true});
   D.addEventListener('click', function (e) {                     /* a click outside the open panel (desktop) closes it */
@@ -420,7 +502,7 @@
     var legal = sheet.querySelector('.sc-more__g[aria-label="Legal"]'), tmp = D.createElement('div');
     tmp.innerHTML = '<div class="sc-more__g" role="group" aria-label="Community" data-v3-bell-group><div class="sc-more__h" aria-hidden="true">Community</div><div class="sc-more__list">' +
       '<button type="button" class="sc-more__a" data-v3-bell-news>' + ICON.news + '<span>What\u2019s new</span></button>' +
-      (w.discord ? '<a class="sc-more__a" href="' + esc(w.discord) + '" target="_blank" rel="noopener">' + ICON.discord + '<span>Discord</span></a>' : '') + '</div></div>';
+      (w.discord ? '<a class="sc-more__a" href="' + esc(w.discord) + '" target="_blank" rel="noopener">' + ICON.chat + '<span>Discord</span></a>' : '') + '</div></div>';
     sheet.insertBefore(tmp.firstChild, legal || null);
   }
   function watchSheet() {

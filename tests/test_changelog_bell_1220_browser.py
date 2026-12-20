@@ -338,7 +338,6 @@ def test_drop_pass_on_the_real_board_snapshot(seeded, monkeypatch):
     from tests.workspace_fixture import iso, row
     flags(monkeypatch)
     monkeypatch.setattr(bell_feed, "_WATCH", {"w": bell_feed.Watcher(drop_min=4)})
-    monkeypatch.setattr(bell_feed, "_PARSED", {})
     boards = bell_feed._boards(server)
     pp, ud = boards[("cs2", "prizepicks")], boards[("cs2", "underdog")]
     now = time.time()

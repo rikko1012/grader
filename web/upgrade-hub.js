@@ -77,7 +77,9 @@ export function mount(C) {
      the hub's own matcher, and its checked open path (openPending: a gone or started offer says so). No request, nothing written. */
   window.GraderBell=()=>({records:boardSource(),notices:H.notices.slice(),alerts:H.alerts.slice(),watch:H.watch.slice(),
     matches:(r,f)=>matches(r,{sport:'all',book:'all',side:'all',minGrade:'all',...f}),key,playerKey,graded:r=>graded(r),
-    unavailable:r=>!!unavailableReason(r)||C.started(r),be:r=>{const p=edgeBe(r);return p?{be:p.be,entry:p.entry||''}:null;},
+    unavailable:r=>!!unavailableReason(r)||C.started(r),
+    edge:r=>{const v=edgeValue(r);if(v==null)return null;const ev=P('edge')&&!!evOf(r),par=ev?evOf(r):edgeBe(r);   /* the board's own Edge cell */
+      return {v,kind:ev?'ev':'pts',entry:par?(par.entry||''):(COLS?.entry||'Underdog standard')+' entry'};},
     open:k=>{H.pendingOpen=String(k||'').slice(0,300);openPending();}});
   /* owner 2026-11-05: a book shows in the Platform toggle only on a sport tab where it has lines right now. Extra books: the shared
      /book-lines counts (null until the first read, so extra buttons start hidden; a failed read keeps the last good copy). PrizePicks /
