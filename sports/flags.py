@@ -14,6 +14,28 @@ import os
 FLAGS = ("SPORTS_UI", "SPORTS_API", "SPORTS_INGEST", "SPORTS_TRAIN")
 _ON = {"1", "true", "yes", "on"}
 
+# unpark-3-1220 (owner 2026-12-20 "No more shadow tests. I want actual results."): soccer switches that were built OFF and
+# tested better (or fix correctness) are LIVE. They are set to "1" when the sports service starts (sports.service
+# apply_default_flags; its scheduled jobs inherit them) and by the GitHub history backfill, never on import, so tests keep
+# their explicit off checks. Each one's rollback is the value "0" in Render (any value but "1" is off, as before).
+#   SOCCER_FM_ZERO_FILL     fm-zero-1: FotMob omits crosses / dribbles when 0 -> a FotMob minutes game without the stat is a
+#                           0 game in history AND settlement (coupled: fm_zero_settle_on follows it). Holdout: dribbles letters
+#                           49.4% -> 71.2%, letter days under 53% 90 -> 2.
+#   SOCCER_GA_PRIOR         ga-prior-1: goals / assists shrink toward the thin-1 population rate (Brier better in the tune and
+#                           the late window; removes the goals letters that hit 38.8% / 43.1%).
+#   SOCCER_FM_LINK_1203     fl-1203: FotMob 'Joshua King' (1422593) = ESPN 'Josh King' (409541). The esports web service
+#                           reads unset as on (workspace_expansion.member_games), so the card and the forecast read the
+#                           same games; rollback "0" on both services.
+#   SOCCER_HALF_THIN_GUARD  half-thin-guard-1: a 1H / 2H line under 5 exact half games gets no forecast instead of a
+#                           full-match prior priced as a half (correctness).
+SOCCER_LIVE_1220 = ("SOCCER_FM_ZERO_FILL", "SOCCER_GA_PRIOR", "SOCCER_FM_LINK_1203", "SOCCER_HALF_THIN_GUARD")
+
+
+def apply_soccer_live(env=os.environ):
+    """setdefault "1" for SOCCER_LIVE_1220 on env (an explicit Render value, e.g. the rollback "0", always wins)."""
+    for k in SOCCER_LIVE_1220:
+        env.setdefault(k, "1")
+
 
 def on(name: str) -> bool:
     if name not in FLAGS:

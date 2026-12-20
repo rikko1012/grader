@@ -45,16 +45,19 @@ PLAYER_LINKS = {
     '535944': ('soccer:player:espn:201793', 'Zé Welison', 'José Welison'),  # 1995-03-11, #28
     '936701': ('soccer:player:espn:206952', 'Marcelo', 'Marcelo Rangel'),   # 1988-05-17, #88
 }
-# soccer-history-1203 (fl-1203): links that change live grades, so each waits behind SOCCER_FM_LINK_1203 (default OFF,
-# owner call after the board preview cs2_scout_ops/logs/soccer_history_1203/). Off: never joined, never re-read, and
+# soccer-history-1203 (fl-1203): links that change live grades, so each waits behind SOCCER_FM_LINK_1203 (code default
+# OFF; LIVE since unpark-3-1220, see below; first an owner call after the board preview
+# cs2_scout_ops/logs/soccer_history_1203/). Off: never joined, never re-read, and
 # any FotMob row already stored for the linked ESPN player is ignored by the forecast (from the next forecast publish
 # run: make_forecast runs every run) and the card (rollback = set it back to 0; no store rewrite needed). Set it on the
 # sports worker AND the esports web service (workspace_expansion mirrors GATED_PLAYERS without importing sports/).
 # FotMob 'Joshua King' (Fulham, FotMob team 9879) = ESPN 'Josh King' (Fulham, ESPN team 370, #24, born 2007-01-03 per
 # ESPN's roster). Evidence: 42 shared appearances, minutes consistent with ESPN's starter/sub flags in every one (48
 # Fulham matches in both stores, 0 disagreements: in the other 6 neither lists him); he is the only unmatched FotMob
-# Fulham player. FotMob-side birth date / shirt not checked yet (FotMob's squad read answered 401 from the checking
-# machine): check it from production before the flag goes on.
+# Fulham player. FotMob side checked 2026-12-20 on FotMob's public player page for id 1422593: born 2007-01-03, shirt
+# 24, Fulham (FotMob team 9879) - the same as ESPN. unpark-3-1220: the link is LIVE - the sports service sets
+# SOCCER_FM_LINK_1203=1 at start-up unless Render sets it (sports/flags.py SOCCER_LIVE_1220) and the esports web service
+# reads unset as on (workspace_expansion.member_games); rollback = "0" on both services.
 GATED_LINKS = {
     '1422593': ('soccer:player:espn:409541', 'Joshua King', 'Josh King'),
 }

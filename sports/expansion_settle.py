@@ -51,20 +51,24 @@ RECORD_TTL = 600
 # published multiplier and no variant in the forecast, so they cannot be told apart here (see the audit notes).
 # Was default OFF (owner preview first, audit_1128): these bands feed the member expansion record and Auto-build
 # ranked_chance, so the filter changes slip ranking. Codex F (2026-12-03, owner-delegated) approved it for TENNIS: default
-# ON for tennis, rollback SOCCER_TENNIS_RECORD_VISIBLE=0. Soccer was not part of that approval and keeps the old default
-# (OFF unless SOCCER_TENNIS_RECORD_VISIBLE=1). Raw rows are untouched: the filter only leaves them out of the bands.
+# ON for tennis, rollback SOCCER_TENNIS_RECORD_VISIBLE=0. unpark-3-1220 (owner 2026-12-20 "No more shadow tests. I want
+# actual results."): soccer default ON too - record correctness (35 of 635 lettered soccer rows were payout-unknown
+# PrizePicks rows no member could take). Rollbacks: SOCCER_RECORD_VISIBLE=0 (soccer only) or SOCCER_TENNIS_RECORD_VISIBLE=0
+# (both sports). Raw rows are untouched: the filter only leaves them out of the bands.
 # Before/after: cs2_scout_ops/logs/repairs_1203b/tennis/PREVIEW.md (and scripts/replay_record_visible_1128.py for 1127).
 MEMBER_HIDDEN_BASIS = frozenset({"chance_payout_unknown"})
 
 
 def record_visible_only_on(sport="tennis"):
-    """'0' = old population for every sport (rollback); '1' = filter for every sport; unset / anything else = the
-    per-sport default (tennis ON, soccer OFF)."""
+    """SOCCER_TENNIS_RECORD_VISIBLE '0' = old population for every sport (rollback); '1' = filter for every sport; unset /
+    anything else = the per-sport default: tennis ON, soccer ON (unpark-3-1220) unless SOCCER_RECORD_VISIBLE=0."""
     v = os.environ.get("SOCCER_TENNIS_RECORD_VISIBLE")
     if v == "0":
         return False
     if v == "1":
         return True
+    if sport == "soccer":
+        return os.environ.get("SOCCER_RECORD_VISIBLE", "1") != "0"
     return sport == "tennis"
 
 

@@ -1,5 +1,5 @@
 """soccer-history-1203: the member card's game series follows the forecast's input rules (xc-1 targets, the
-default-off Josh King FotMob link) without importing sports/ into the esports web process. Lives in tests/ because
+Josh King FotMob link, LIVE since unpark-3-1220: unset = on, "0" = rollback) without importing sports/ into the esports web process. Lives in tests/ because
 sports/tests may not import root modules (sports/tests/test_sports_isolation.py)."""
 from pathlib import Path
 
@@ -12,11 +12,17 @@ def test_card_series_drops_what_the_forecast_may_not_read(monkeypatch):
     fm = [{'event_id': 'f', 'date': '2026-11-21', 'value': 31, 'source': 'fotmob'}]
     tagged = [{'event_id': 't', 'date': '2026-11-22', 'value': 2, 'source': 'espn', 'competition': 'ita.1'}]
     king = {'identity': {'player_id': KING, 'competition': 'eng.1'}, 'games': tagged + fm + own}
-    monkeypatch.delenv('SOCCER_FM_LINK_1203', raising=False)
+    monkeypatch.setenv('SOCCER_FM_LINK_1203', '0')
     monkeypatch.setenv('SOCCER_XCOMP_HISTORY', '1')
-    assert wx.member_games(king) == own                    # xc-1 not applicable (no target) + King link off
+    assert wx.member_games(king) == own                    # xc-1 not applicable (no target) + King link rolled back
     monkeypatch.setenv('SOCCER_FM_LINK_1203', '1')
     assert wx.member_games(king) == fm + own
+    monkeypatch.delenv('SOCCER_FM_LINK_1203', raising=False)
+    assert wx.member_games(king) == fm + own               # unpark-3-1220: unset = the link is on (live default)
+    for off in ('0', 'off', ''):
+        monkeypatch.setenv('SOCCER_FM_LINK_1203', off)     # only '1' / unset is on, exactly as on the sports service
+        assert wx.member_games(king) == own, off
+    monkeypatch.setenv('SOCCER_FM_LINK_1203', '1')
     monkeypatch.setattr(wx, 'XCOMP_PASSED_TARGETS', frozenset({'eng.1'}))
     assert wx.member_games(king) == tagged + fm + own
     other = {'identity': {'player_id': 'soccer:player:espn:1', 'competition': 'eng.1'}, 'games': fm + own}
