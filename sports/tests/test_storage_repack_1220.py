@@ -163,6 +163,18 @@ def test_a_verification_mismatch_rolls_back(root, monkeypatch):
     assert snapshot(path) == before
 
 
+def test_a_store_held_by_another_writer_is_busy_not_an_error(root):
+    build_forecasts(n=50, fresh=5)
+    path = root / "soccer" / "forecasts.db"
+    before = snapshot(path)
+    with closing(sqlite3.connect(path, isolation_level=None)) as other:
+        other.execute("BEGIN IMMEDIATE")
+        rep = rp.repack_table(path, NOW, time.monotonic() + 5)
+        other.execute("ROLLBACK")
+    assert rep["state"] == "busy" and rep["rows"] == 0 and "error" not in rep
+    assert snapshot(path) == before
+
+
 def test_learning_predictions_wait_for_the_second_slimming(root):
     with closing(learn.connect("soccer")) as c:
         for i in range(30):

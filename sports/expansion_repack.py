@@ -6,7 +6,8 @@ it overflows, so a shrinking UPDATE leaves the page mostly empty, and new rows a
 never reuse that room. The stores' write stops count live pages (expansion_archive.live_bytes), so the archived history
 kept its old size: soccer forecasts.db held 255.8 MiB live on 2026-12-20 for ~175 MiB of rows. VACUUM would repack it
 but is not allowed on forecasts.db (implicit rowids are read as positions by the export / review readers) and does not
-finish inside the learning job's budget on the 118 MiB soccer learning.db (reclaim "interrupted" every cycle).
+finish inside the learning job's budget on the 118 MiB soccer learning.db (the 2026-12-20 ops snapshot shows its reclaim
+"deferred: interrupted").
 
 What: one short write transaction per batch, inside SQLite only:
   copy rows (rowid + every column) of a contiguous rowid range into a TEMP table -> DELETE that range -> INSERT the same
@@ -127,9 +128,9 @@ def repack_table(path, now, deadline, batch=BATCH):
         c.execute(f"CREATE TEMP TABLE IF NOT EXISTS repack_{table} (rid, {names})")
         select = f"SELECT rowid,{names} FROM main.{table} WHERE rowid>? AND rowid<=? ORDER BY rowid"
         while time.monotonic() < deadline:
-            c.execute("BEGIN IMMEDIATE")
             ok = False
             try:
+                c.execute("BEGIN IMMEDIATE")        # a store another writer holds -> "busy", rows stay where they are
                 cur = _cursor(c, table)
                 newest = c.execute(f"SELECT coalesce(max(rowid),0) FROM main.{table}").fetchone()[0]
                 head = c.execute(f"SELECT rowid,({done_sql}),{start_col} FROM main.{table} WHERE rowid>? "
@@ -169,7 +170,10 @@ def repack_table(path, now, deadline, batch=BATCH):
                     c.execute("ROLLBACK")
         else:
             out.setdefault("state", "budget")
-        out["through"] = _cursor(c, table)
+        try:
+            out["through"] = _cursor(c, table)
+        except sqlite3.OperationalError:
+            out["through"] = None
         try:
             c.execute("PRAGMA busy_timeout=100")
             out["checkpoint"] = list(c.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone())
