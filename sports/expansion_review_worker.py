@@ -75,7 +75,7 @@ def stat_reader(sport):
     return read
 
 
-def _write(c, f, now, actual, result_ids, known_at, participation=None, previous=None):
+def _write(c, f, now, actual, result_ids, known_at, participation=None, previous=None, void_rule=None):
     key = [f["id"], result_ids]
     if previous is not None:
         key.extend([previous, actual])
@@ -95,6 +95,8 @@ def _write(c, f, now, actual, result_ids, known_at, participation=None, previous
     }
     if participation is not None:
         report["participation"] = participation
+    if void_rule is not None:
+        report["void_rule"] = void_rule
     if previous is not None:
         report["supersedes"] = previous
     return c.execute(
@@ -105,7 +107,11 @@ def _write(c, f, now, actual, result_ids, known_at, participation=None, previous
 def _stat_review(c, f, by_key, now):
     # Match the frozen count/component rules, including opt-in FotMob
     # minutes, alternative scopes and superseded non-participation.
-    if f.get("component_model"):
+    # soccer-subvoid-1220: a substitute who came on is void on the start-rule platforms (fc._sub_void), first.
+    sub_rows = fc._sub_void(f, by_key)
+    if sub_rows:
+        actual, candidates = None, sub_rows
+    elif f.get("component_model"):
         actual, candidates = fc.stats.actual(f, by_key)
         if not candidates:
             candidates = fc._did_not_play(f, by_key)
@@ -149,14 +155,20 @@ def _stat_review(c, f, by_key, now):
             actual = next(iter(values)) if valid else None
     if not candidates:
         return fc._supersede_void(c, f, by_key, now)
+    result_ids = sorted(r["record_id"] for r, _ in candidates)
+    skip, previous = fc._sub_flip(c, f, by_key, actual, result_ids, bool(sub_rows))
+    if skip:
+        return 0
     return _write(
         c,
         f,
         now,
         actual,
-        sorted(r["record_id"] for r, _ in candidates),
+        result_ids,
         max(o.known_at for _, o in candidates),
         sorted({str(o.participation) for _, o in candidates}),
+        previous=previous,
+        void_rule=fc.SUB_RULE if sub_rows else None,
     )
 
 

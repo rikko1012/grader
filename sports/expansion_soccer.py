@@ -24,6 +24,25 @@ def dnp_void_on():
     return os.environ.get('SOCCER_DNP_VOID', '1') != '0'
 
 
+# soccer-subvoid-1220: a substitute who CAME ON (starter False, subbedIn True, appearances 1) of a match-day squad with its
+# real lineup (exactly 11 explicit starters). His real stats are stored exactly as before (history / projections unchanged);
+# this extra marker row, under its own stat key (value 0, participation did_not_play: inactive for settlement), is what
+# expansion_forecasts._sub_void reads to void his legs on the platforms whose rule requires a START. Platform rules
+# (read 2026-12-20): PrizePicks https://www.prizepicks.com/help-center/dnps-reboots-and-ties "certain sports like soccer
+# require players to start the game in order to be considered active"; Underdog
+# https://help.underdogsports.com/en/articles/11006231-pick-em-scoring-soccer-fifa "If a player does not start a game, their
+# projection will void" (also articles 8923389 and 10982402: "even if they enter the game later (e.g., as a ... substitute)").
+SUB_STAT = 'sub_appearance'
+
+
+def subvoid_on():
+    """soccer-subvoid-1220 kill switch SOCCER_SUBVOID_1220, default on ('0' = the previous rule exactly: parse_summary writes
+    no SUB_STAT marker rows and settlement grades a used substitute at his stats). Voids written while it was on are
+    superseded by a new review (never deleted) on the next settle visit after a rollback."""
+    import os
+    return os.environ.get('SOCCER_SUBVOID_1220', '1') != '0'
+
+
 def parse_context(body, match, observed_at):
     """Keep source-listed lineups separately from projected playing time.
 
@@ -111,9 +130,11 @@ def parse_summary(body, competition, source_event_id, observed_at):
         # 5 used subs / 4 unused per team). Only that explicit record is a did-not-play fact; a player missing from the
         # squad is never one. Stored under its own stat key (APPEARANCE_STAT), never on a real stat, so no history or
         # projection reader sees it; settlement uses it to void the pick the apps void (kill switch: dnp_void_on).
-        # A substitute who came on (subbedIn True, appearances 1) is NOT voided here: the platform rule says certain sports
-        # like soccer require players to START, so a used sub may also be void on the apps - owner decision, not implemented.
+        # A substitute who came on (subbedIn True, appearances 1) keeps every real stat row below and, with the same
+        # confirmed lineup, also gets a SUB_STAT marker (soccer-subvoid-1220, owner decision 2026-12-20: the apps void a
+        # player who did not START; kill switch subvoid_on).
         lineup=sum(1 for r in rows if r.get('starter') is True)==11
+        subvoid=subvoid_on()
         for row in rows:
             athlete=row.get('athlete') or {}
             pid=athlete.get('id')
@@ -140,4 +161,7 @@ def parse_summary(body, competition, source_event_id, observed_at):
                 if value is not None:
                     out.records.append(StatObservation(eid,'soccer',player.player_id,'player',scope,overtime,stat,
                         'count',value,'played','espn',str(source_event_id),True,observed_at,observed_at))
+            if lineup and subvoid and row.get('starter') is False and row.get('subbedIn') is True:
+                out.records.append(StatObservation(eid,'soccer',player.player_id,'player',scope,overtime,SUB_STAT,
+                    'count',0.0,'did_not_play','espn',str(source_event_id),True,observed_at,observed_at))
     return out

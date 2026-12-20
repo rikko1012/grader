@@ -33,7 +33,8 @@ KNOWN = '2026-11-18T20:00:00Z'
 @pytest.fixture(autouse=True)
 def _flags(monkeypatch):
     for k in ('SOCCER_FM_ZERO_FILL', 'SOCCER_FM_ZERO_SETTLE', 'SOCCER_TENNIS_SETTLE_ROTATION',
-              'SOCCER_SUMMARY_FINAL_REREAD', 'SOCCER_TENNIS_RECORD_VISIBLE', 'SOCCER_DNP_VOID', 'TENNIS_SET2_SETTLE'):
+              'SOCCER_SUMMARY_FINAL_REREAD', 'SOCCER_TENNIS_RECORD_VISIBLE', 'SOCCER_DNP_VOID', 'TENNIS_SET2_SETTLE',
+              'SOCCER_SUBVOID_1220'):
         monkeypatch.delenv(k, raising=False)
 
 
@@ -58,8 +59,9 @@ def test_unused_substitute_of_a_confirmed_squad_is_a_did_not_play_marker_only():
     marks = [r for r in rows if r.participant_id == 'soccer:player:espn:u1']
     assert [(m.stat, m.value, m.participation) for m in marks] == [(APPEARANCE_STAT, 0.0, 'did_not_play')]
     assert not marks[0].validate()
-    # no real stat key ever carries a did-not-play row (history / projections never see it)
-    assert all(r.participation == 'played' for r in rows if r.stat != APPEARANCE_STAT)
+    # no real stat key ever carries a did-not-play row (history / projections never see it); the used sub's own
+    # soccer-subvoid-1220 marker is its own key too (sports/tests/test_soccer_subvoid_1220.py)
+    assert all(r.participation == 'played' for r in rows if r.stat not in (APPEARANCE_STAT, expansion_soccer.SUB_STAT))
     # no confirmed lineup (10 starters) -> no fact
     b = _squad()
     b['rosters'][0]['roster'][0]['starter'] = False
