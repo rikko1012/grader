@@ -1,5 +1,6 @@
 import SwiftUI
 import WebKit
+import CryptoKit
 
 /// Only first-party reads go through this client. Never forward a member credential on redirect.
 final class DirectOnly: NSObject, URLSessionTaskDelegate {
@@ -39,6 +40,14 @@ final class MemberStore: ObservableObject {
     private let vault=WKWebsiteDataStore.default()
     private let client:URLSession
     private var etag:String?
+    private var sessionTag:String?
+    var nextExpiry:Date? {live.lazy.map(\.expiresAt).min()}
+    func pruneExpired(now:Date=Date()){
+        guard let expiry=nextExpiry, expiry<=now else{return}
+        let before=live.count
+        live.removeAll{$0.expiresAt<=now}
+        skipped+=before-live.count
+    }
     init() {
         favorites=Set(UserDefaults.standard.stringArray(forKey:"saved-players-v1") ?? [])
         let config=URLSessionConfiguration.ephemeral
@@ -56,12 +65,21 @@ final class MemberStore: ObservableObject {
         let k=line.playerKey
         if favorites.contains(k){favorites.remove(k)}else{favorites.insert(k)}
     }
-    private func request(_ path:String,_ query:[URLQueryItem]=[],cached:String?=nil)async throws -> (Data,HTTPURLResponse) {
+    private func memberCookie()async throws -> HTTPCookie {
         let cookies=await vault.httpCookieStore.allCookies()
         guard let cookie=cookies.first(where:{
             $0.name=="cs2s" && $0.domain==MemberHost.origin.host && $0.isSecure &&
             $0.isHTTPOnly && ($0.expiresDate ?? Date.distantFuture)>Date()
-        }) else { throw DataIssue.signIn }
+        }) else {throw DataIssue.signIn}
+        return cookie
+    }
+    // Only an opaque equality marker lives alongside Watchlist. No cookie is copied to preferences.
+    private func tag(_ cookie:HTTPCookie)->String {
+        Data(SHA256.hash(data:Data(("watchlist-v1|"+cookie.value).utf8))).base64EncodedString()
+    }
+    private func request(_ path:String,_ query:[URLQueryItem]=[],cached:String?=nil)async throws -> (Data,HTTPURLResponse) {
+        let cookie=try await memberCookie()
+        guard let sessionTag,sessionTag==tag(cookie),!Task.isCancelled else {throw DataIssue.expired}
         guard var parts=URLComponents(url:MemberHost.origin.appendingPathComponent(path),resolvingAgainstBaseURL:false) else{throw DataIssue.invalid}
         if !query.isEmpty{parts.queryItems=query}
         guard let url=parts.url,url.host==MemberHost.origin.host,url.scheme=="https" else{throw DataIssue.invalid}
@@ -83,10 +101,19 @@ final class MemberStore: ObservableObject {
         defer{if authEpoch==id {checking=false}}
         if !silent {sessionMessage=nil}
         do {
+            let login=try await memberCookie()
+            guard id==authEpoch else{return}
+            let fresh=tag(login)
+            sessionTag=fresh
             let (data,_)=try await request("auth/me")
             guard id==authEpoch else{return}
             let who=try JSONSerialization.jsonObject(with:data) as? JObject
             guard who?["signed_in"] as? Bool==true,who?["member"] as? Bool==true else{throw DataIssue.signIn}
+            let defaults=UserDefaults.standard
+            let previous=defaults.string(forKey:"saved-session-v1")
+            favorites=SavedPlayers.scoped(favorites,previousSession:previous,activeSession:fresh)
+            if previous != fresh {defaults.removeObject(forKey:"last-live-sport")}
+            defaults.set(fresh,forKey:"saved-session-v1")
             invalidate();connected=true;sessionMessage=nil
             sport=UserDefaults.standard.string(forKey:"last-live-sport").flatMap{Sport.all.contains($0) ? $0 : nil} ?? "nba"
             await refresh()
@@ -102,14 +129,22 @@ final class MemberStore: ObservableObject {
     }
     func leave() {
         invalidate()
-        if connected {favorites=favorites.filter{$0.hasPrefix("archive|")}}
+        sessionTag=nil
+        // On a cold offline launch saved live entries stay inaccessible until reauthentication.
+        if connected {
+            favorites=SavedPlayers.scoped(favorites,previousSession:nil,activeSession:nil)
+            UserDefaults.standard.removeObject(forKey:"saved-session-v1")
+            UserDefaults.standard.removeObject(forKey:"last-live-sport")
+        }
         connected=false;sport="nfl"
     }
     func clear()async {
-        authEpoch=UUID();checking=false;leave();sessionMessage=nil
+        authEpoch=UUID();checking=true;leave();sessionMessage=nil
         favorites.removeAll()
         UserDefaults.standard.removeObject(forKey:"last-live-sport")
+        UserDefaults.standard.removeObject(forKey:"saved-session-v1")
         await vault.removeData(ofTypes:WKWebsiteDataStore.allWebsiteDataTypes(),modifiedSince:.distantPast)
+        checking=false
     }
     func selectSport(_ value:String) async {
         guard sport != value, sports.contains(value) else{return}
@@ -129,11 +164,11 @@ final class MemberStore: ObservableObject {
             let (data,res)=try await request("api/upgrade/board",[.init(name:"sport",value:key)],cached:etag)
             guard id==epoch, connected, sport==key else{return}
             if res.statusCode==304,etag != nil {
-                live.removeAll{($0.locks ?? $0.start ?? .distantPast)<=Date() || Date().timeIntervalSince($0.seen ?? Date())>3600}
+                pruneExpired()
             } else {
                 let batch=try await Task.detached(priority:.userInitiated){try ResearchBatch.read(data,sport:key)}.value
                 guard id==epoch,connected,sport==key else{return}
-                live=batch.lines; skipped=batch.skipped
+                live=batch.lines; skipped=batch.skipped; pruneExpired()
                 etag=res.value(forHTTPHeaderField:"ETag")
             }
             lastChecked=Date();errorText=nil
@@ -157,6 +192,7 @@ final class MemberStore: ObservableObject {
         guard connected,sport==line.sport,let book=line.platform,let id=line.rowID else{throw DataIssue.expired}
         let (data,_)=try await request("api/upgrade/line",[.init(name:"sport",value:line.sport),.init(name:"book",value:book),.init(name:"id",value:id)])
         guard connected,sport==line.sport else{throw DataIssue.expired}
+        guard line.expiresAt>Date(),live.contains(where:{$0.id==line.id}) else{throw DataIssue.moved}
         return try ResearchBatch.results(data,matching:line)
     }
 }

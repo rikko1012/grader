@@ -24,6 +24,19 @@ import Foundation
         func parse()->ResearchLine? {ResearchBatch.parse(rec,sport:"nba",now:now)}
         precondition(parse()?.chance==0.602 && parse()?.push==0.12 && parse()?.grade=="A")
         let original=parse()!
+        let saved:Set<String>=["archive|nba|a","live|nba|b"]
+        precondition(SavedPlayers.scoped(saved,previousSession:"a",activeSession:"a")==saved)
+        precondition(SavedPlayers.scoped(saved,previousSession:"a",activeSession:"b")==["archive|nba|a"])
+        precondition(SavedPlayers.scoped(saved,previousSession:nil,activeSession:nil)==["archive|nba|a"])
+        precondition(original.expiresAt==now.addingTimeInterval(3599))
+        precondition(ResearchBatch.parse(rec,sport:"nba",now:original.expiresAt)==nil)
+        var timed=original
+        timed.start=now.addingTimeInterval(7)
+        timed.locks=now.addingTimeInterval(90)
+        precondition(timed.expiresAt==timed.start!)
+        timed.locks=now.addingTimeInterval(3)
+        precondition(timed.expiresAt==timed.locks!)
+        precondition(demo.allSatisfy{$0.expiresAt == .distantFuture})
         let sample=try JSONSerialization.data(withJSONObject:["sport":"nba","records":[rec,rec,[:]]] as JObject)
         let batch=try ResearchBatch.read(sample,sport:"nba",now:now)
         precondition(batch.lines.count==1 && batch.skipped==2)
@@ -40,6 +53,13 @@ import Foundation
         precondition(parse()?.grade=="Lean")
         rec["scout"]=["side":"over","grade":"A","p_side":0.59,"letter_held":true]
         precondition(parse()?.grade=="Lean")
+        let preHold=rec
+        for item:Any in [["reason":"Minutes uncertain"],["short":"Price too old"],true,"Hold"] as [Any] {
+            rec["scout"]=["side":"under","grade":"A","hold":item,"p_side":0.99,"projection":2.0]
+            let held=parse()!
+            precondition(held.note != nil && held.projection==2 && held.side==nil && held.chance==nil && held.grade==nil)
+        }
+        rec=preHold
         rec["forecast_pending"]=true
         precondition(parse()?.chance==nil && parse()?.grade==nil && parse()?.projection==nil)
         rec=prior

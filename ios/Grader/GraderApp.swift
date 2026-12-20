@@ -44,9 +44,15 @@ struct GraderApp: App {
 #endif
                 await member.verify(silent:true)
             }
+            .task(id:member.nextExpiry) {
+                // A row expires even when the connection stalls or every poll returns 304.
+                guard let deadline=member.nextExpiry else{return}
+                do {try await Task.sleep(for:.seconds(max(0,deadline.timeIntervalSinceNow)))} catch{return}
+                if !Task.isCancelled {member.pruneExpired()}
+            }
             .task(id:phase) {
                 guard phase == .active else{return}
-                if member.connected {await member.refresh()}
+                if member.connected {member.pruneExpired();await member.refresh()}
                 while !Task.isCancelled {
                     do{try await Task.sleep(for:.seconds(45))}catch{return}
                     if phase == .active && member.connected && activeTab < 2 {await member.refresh()}

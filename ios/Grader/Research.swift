@@ -89,6 +89,12 @@ struct ResearchLine:Identifiable,Codable,Hashable {
     var marketID:String?=nil
     var revision:String?=nil
     var locks:Date?=nil
+    // A cached response or a late lock must never keep a started event open.
+    var expiresAt:Date {
+        guard !isExample else {return .distantFuture}
+        guard let start, let seen else {return .distantPast}
+        return min(start,locks ?? start,seen.addingTimeInterval(3600))
+    }
     var playerKey:String {"\(isExample ? "archive":"live")|\(sport)|\(playerID)"}
     var family:[String] {[playerKey,event,marketID ?? stat,period]}
     var sideTitle:String {side?.capitalized ?? "Line"}
@@ -133,6 +139,14 @@ private func timestamp(_ v:Any?)->Date? {
     if let d=try? Date(s,strategy:.iso8601){return d}
     return try? Date(s,strategy:.iso8601.time(includingFractionalSeconds:true))
 }
+enum SavedPlayers {
+    static func scoped(_ previous:Set<String>,previousSession:String?,activeSession:String?) -> Set<String> {
+        guard let activeSession, !activeSession.isEmpty, previousSession == activeSession else {
+            return previous.filter{$0.hasPrefix("archive|")}
+        }
+        return previous
+    }
+}
 struct ResearchBatch {
     var lines:[ResearchLine]=[]
     var skipped=0
@@ -164,21 +178,21 @@ struct ResearchBatch {
         let lower=obj(o["under"])["offered"] as? Bool==true, higher=obj(o["over"])["offered"] as? Bool==true
         guard lower || higher else{return nil}
         guard let observed=timestamp(o["seen_at"]) ?? timestamp(feed["at"]),
-                now.timeIntervalSince(observed)<=3600,observed.timeIntervalSince(now)<=300 else{return nil}
+                now.timeIntervalSince(observed)<3600,observed.timeIntervalSince(now)<=300 else{return nil}
         let s=text(sc["side"]),held=obj(sc["hold"])
         let invalidSide=(s=="under" && !lower) || (s=="over" && !higher) || (s != "over" && s != "under")
         let pending=d["forecast_pending"] as? Bool==true
-        let withheld=pending || (sc["chance_withheld"] as? Bool==true) || (obj(sc["offer_fact"])["actionable"] as? Bool==false) || invalidSide
+        let holdText=text(held["short"]) ?? text(held["reason"]) ?? text(held["label"]) ?? text(sc["hold"])
+        let hasHold=holdText != nil || !held.isEmpty || sc["hold"] as? Bool==true
+        let withheld=hasHold || pending || (sc["chance_withheld"] as? Bool==true) || (obj(sc["offer_fact"])["actionable"] as? Bool==false) || invalidSide
         let shown=obj(sc["shown"])
         let excl=text(shown["basis"])=="excl_push"
         let confirmedBasis = !excl || (prob(shown["p_push"]) ?? 1)<1
         let chance=withheld || !confirmedBasis ? nil : prob((excl ? shown:sc)["p_side"])
         let grade=text(sc["grade"]).map{$0.lowercased()=="lean" ? "Lean":$0}
         let letter=grade.flatMap{["A+","A","A-","B+","B","B-","C+","C","C-","D","Lean"].contains($0) ? $0 : nil}
-        let holdText=text(held["short"]) ?? text(sc["hold"])
-        let note=holdText ?? (pending ? "Forecast pending" : withheld ? "Line only" : nil)
-        let blocked=note != nil || !held.isEmpty || sc["hold"] as? Bool==true
-        let safeGrade=chance == nil || blocked ? nil:(sc["letter_held"] as? Bool==true ? "Lean":letter)
+        let note=holdText ?? (hasHold ? "Held" : pending ? "Forecast pending" : withheld ? "Line only" : nil)
+        let safeGrade=chance == nil ? nil:(sc["letter_held"] as? Bool==true ? "Lean":letter)
         var history:[String:RecordCount]=[:]
         for key in ["l5","l10","l20","h2h","szn"] {
             let h=obj(obj(d["history"])[key])
@@ -191,7 +205,7 @@ struct ResearchBatch {
         return ResearchLine(id:[sport,book,oid,eventID,playerKey,text(m["stat"]) ?? stat,period,String(line),revision ?? ""].joined(separator:"|"),
             playerID:playerKey,sport:sport,event:eventID,eventName:text(event["label"]) ?? Sport.title(sport),
             name:who,role:text(player["role"]) ?? "",stat:stat,period:period,book:text(o["platform_label"]) ?? book,
-            line:line,grade:safeGrade,chance:chance,side:withheld ? nil:s,projection:pending ? nil:num(sc["projection"]),
+            line:line,grade:safeGrade,chance:chance,side:withheld || !confirmedBasis ? nil:s,projection:pending ? nil:num(sc["projection"]),
             isExample:false,history:history,opening:num(o["moved_from"]),push:excl && chance != nil ? prob(shown["p_push"]):nil,
             note:note,seen:observed,start:start,platform:book,rowID:oid,marketID:text(m["stat"]),revision:revision,locks:timestamp(event["lock_utc"]) ?? start)
     }
