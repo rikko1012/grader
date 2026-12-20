@@ -315,3 +315,68 @@ html[data-ui-v3][data-v3-page] #u-hub .sc-v3-edge button.sc-pill[aria-current="p
   color:var(--pg-left);background:color-mix(in srgb,var(--pg-left) 10%,var(--sc-s1));
   box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--pg-left) 44%,transparent)
 }
+
+/* Keep samples and market labels independent of the widths of the buttons in
+   the footer. Each pair occupies one existing grid row with a bounded slot on
+   the right. Wide totals wrap as whole labeled samples, never bare numbers. */
+@media (min-width:306px) and (max-width:1100px) {
+  html[data-ui-v3][data-v3-page] #u-hub #hub-board-section #hub-table>tbody>tr[data-record] {
+    --pg-edge-slot:106px;
+    --pg-side-slot:132px;
+  }
+  html[data-ui-v3][data-v3-page] #u-hub #hub-board-section #hub-table>tbody>tr[data-record]>td.h-c-hits {
+    grid-column:1/-1;justify-self:start;width:calc(100% - var(--pg-edge-slot) - 6px)!important;
+  }
+  html[data-ui-v3][data-v3-page] #u-hub #hub-board-section #hub-table>tbody>tr[data-record]>td.h-c-edge {
+    grid-column:1/-1;justify-self:end;max-width:var(--pg-edge-slot);white-space:normal;
+  }
+  html[data-ui-v3][data-v3-page] #u-hub #hub-board-section #hub-table>tbody>tr[data-record]>td.h-c-hits .h-strip {
+    display:flex;flex-wrap:wrap;gap:7px clamp(7px,2.6vw,14px)!important;align-items:flex-start;
+  }
+  html[data-ui-v3][data-v3-page] #u-hub #hub-board-section #hub-table>tbody>tr[data-record] .h-strip .h-strip-cell {
+    min-width:24px!important;flex:0 0 auto;white-space:nowrap;line-height:1.2;
+  }
+  html[data-ui-v3][data-v3-page] #u-hub #hub-board-section #hub-table>tbody>tr[data-record] .h-strip .h-strip-cell::before {
+    white-space:nowrap;
+  }
+  html[data-ui-v3][data-v3-page] #u-hub #hub-board-section #hub-table>tbody>tr[data-record]>td.h-c-market .h-mcell>div>b {
+    display:inline-block!important;max-width:100%;overflow-wrap:anywhere;
+  }
+  html[data-ui-v3][data-v3-page] #u-hub #hub-board-section #hub-table>tbody>tr[data-record]>td.h-c-proj {
+    display:inline-flex;align-items:baseline;flex-wrap:wrap;gap:2px 4px;line-height:20px!important;white-space:nowrap!important;
+  }
+  html[data-ui-v3][data-v3-page] #u-hub #hub-board-section #hub-table>tbody>tr[data-record]>td.h-c-proj::before {
+    display:inline!important;margin:0;line-height:1.2!important;white-space:nowrap;
+  }
+  html[data-ui-v3][data-v3-page] #u-hub #hub-board-section #hub-table>tbody>tr[data-record]:has(.h-bump)>td.h-c-proj {
+    align-self:start;
+  }
+}
+@media (min-width:306px) and (max-width:510px) {
+  html[data-ui-v3][data-v3-page] #u-hub #hub-board-section #hub-table>tbody>tr.sc-long-player[data-record] .h-c-market .h-mcell>div {
+    grid-column:1/-1;justify-self:start;width:calc(100% - var(--pg-side-slot) - 6px);
+  }
+  html[data-ui-v3][data-v3-page] #u-hub #hub-board-section #hub-table>tbody>tr[data-record] .h-scout>:is(.h-direction,.h-direction-options) {
+    max-width:var(--pg-side-slot);flex-wrap:wrap;justify-content:flex-end;row-gap:3px;
+  }
+}
+@media (min-width:306px) and (max-width:359px) {
+  html[data-ui-v3][data-v3-page] #u-hub #hub-board-section #hub-table>tbody>tr[data-record] {
+    --pg-side-slot:116px;
+  }
+  html[data-ui-v3][data-v3-page] #u-hub #hub-board-section #hub-table>tbody>tr[data-record] .h-c-market .h-mcell>div>small:not(.h-m-vs) {
+    font-size:12px!important;
+  }
+  html[data-ui-v3][data-v3-page] #u-hub #hub-board-section #hub-table>tbody>tr[data-record] td.h-c-line>b:has(>.u-lt,>.h-bump) {
+    align-self:start;flex-direction:column!important;align-items:flex-start!important;gap:3px!important;
+  }
+  html[data-ui-v3][data-v3-page] #u-hub #hub-board-section #hub-table>tbody>tr[data-record]:has(.u-lt,.h-bump)>td.h-c-proj {
+    align-self:start;
+  }
+  html[data-ui-v3][data-v3-page] #u-hub #hub-board-section #hub-table>tbody>tr[data-record]:has(.u-lt,.h-bump) .h-scout>.h-scout-grade {
+    max-width:112px;flex-wrap:wrap;justify-content:flex-end;row-gap:4px;
+  }
+  html[data-ui-v3][data-v3-page] #u-hub #hub-board-section #hub-table>tbody>tr[data-record]>td.h-c-hits .h-strip {
+    column-gap:6px!important;
+  }
+}

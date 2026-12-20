@@ -119,4 +119,3 @@ def test_sport_picker_reflects_resolved_tabs_and_preserves_book_row(browser, env
         no_h_scroll(p)
     finally:
         c.close()
-
