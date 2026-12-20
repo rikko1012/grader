@@ -231,3 +231,63 @@ def test_st3_flag(monkeypatch):
     assert history.ud_tour_twin_on()
     monkeypatch.setenv('SCOUT_TENNIS_UD_TOUR_TWIN', '0')
     assert not history.ud_tour_twin_on()
+
+
+# ---------------------------------------------------------------- admin links report (ST-2 / ST-4 / ST-5 / ST-6 / ST-10)
+def _offer(platform, event, player, start, rev='r1', oid=None, teams=('A', 'B'), stat='shots'):
+    return dict(sport='soccer', platform=platform, event_id=event, player_id=f'{platform}:{player}', player=player,
+                stat=stat, scope='full_game', start=start, offer_id=oid or f'{platform}-{player}-{stat}', revision=rev,
+                teams=list(teams), line=1.5)
+
+
+def test_links_report_lists_each_gap_class():
+    from sports import api_expansion_links as L
+    from sports.expansion_research import key
+    from sports.expansion_forecasts import offer_key
+    t = '2026-12-20T18:30:00Z'
+    gl = [_offer('prizepicks', 'pp:206106', n, t, teams=("M'gladbach", 'Schalke 04')) for n in ('Joe Scally', 'Daniel Batz')]
+    ud = [_offer('underdog', 'ud:1', n, t, teams=('SCH', 'BMG')) for n in ('Joe Scally', 'Kenan Karaman', 'Alieu X')]
+    nc = [_offer('prizepicks', 'pp:205986', 'Max Burgess', '2026-12-20T06:00:00Z'),
+          _offer('prizepicks', 'pp:205986', 'Joshua Smits', '2026-12-20T08:00:00Z')]
+    offers = gl + ud + nc
+    espn = 'soccer:espn:ger.1:401884693:401884693'
+    research = {key(o): {'identity': {'event_id': espn, 'player_id': o['player'], 'competition': 'ger.1'}}
+                for o in ud[:2]}
+    moved = dict(ud[0], revision='r0')                       # the same Underdog offer, published at its old revision
+    published = {offer_key(moved): {'platform': 'underdog', 'offer_id': ud[0]['offer_id']},
+                 offer_key(ud[1]): {'platform': 'underdog', 'offer_id': ud[1]['offer_id']}}
+    r = L.board_gaps(offers, research, published, 50, key, offer_key)
+    zero = {z['event_id']: z for z in r['zero_link_fixtures']['rows']}
+    assert set(zero) == {'pp:206106', 'pp:205986'}
+    assert zero['pp:206106']['other_book_events'] == [espn] and zero['pp:206106']['offers'] == 2
+    assert zero['pp:205986']['other_book_events'] == []
+    part, = r['unresolved_players']['rows']
+    assert part['event_id'] == 'ud:1' and part['unresolved'] == {'Alieu X': 1} and part['linked'] == 2
+    multi, = r['multi_start_events']['rows']
+    assert multi['event_id'] == 'pp:205986' and multi['starts'] == ['2026-12-20T06:00:00Z', '2026-12-20T08:00:00Z']
+    gap = r['revision_gap']
+    assert gap['total'] == 1 and gap['rows'][0]['player'] == 'Joe Scally' and gap['linked_offers'] == 2
+    assert gap['share'] == round(1 / len(offers), 4)
+    assert L.board_gaps(offers, research, published, 1, key, offer_key)['zero_link_fixtures']['total'] == 2
+
+
+def test_links_route_is_admin_only_bounded_and_reads_worker_files(tmp_path, monkeypatch):
+    import json
+    from sports import web, api_expansion_links as L
+    assert web.ROUTES['/api/sports/admin/expansion/links'] == ('sports.api_expansion_links:admin', web.ADMIN, ('GET',))
+    monkeypatch.setenv('SCOUT_EXPANSION_DATA_DIR', str(tmp_path))
+    req = lambda **q: type('R', (), {'query': q})()
+    assert L.admin(req(sport='nba'))[0] == 404
+    (tmp_path / 'soccer').mkdir()
+    rows = {str(i): {'name': f'P{i}', 'team_id': 'soccer:team:espn:359', 'competition': 'eng.1',
+                     'last_seen': f'2026-12-{10 + i:02d}T00:00:00Z', 'events': ['e1', 'e2']} for i in range(5)}
+    (tmp_path / 'soccer' / 'detail-unlinked.json').write_text(json.dumps(rows), encoding='utf-8')
+    got = L.fotmob_unlinked('soccer', 2)
+    assert got['state'] == 'ok' and got['total'] == 5 and [r['fotmob_id'] for r in got['rows']] == ['4', '3']
+    assert L.fotmob_unlinked('tennis', 2) is None
+    code, body = L.admin(req(sport='soccer', limit='2'))
+    assert code == 200 and body['sports']['soccer']['fotmob_unlinked']['total'] == 5
+    assert body['sports']['soccer']['board']['state'] == 'unavailable'      # no board on disk: reported, never a 5xx
+    (tmp_path / 'soccer' / 'detail-unlinked.json').unlink()
+    assert L.fotmob_unlinked('soccer', 2) == {'state': 'absent', 'rows': []}
+    assert L._limit(req(limit='9999')) == 200 and L._limit(req(limit='x')) == 50
