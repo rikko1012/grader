@@ -1691,6 +1691,12 @@ def grader_inputs(pb, args, odds=None, hh=None):
         # region-level fill-ins (2026-10-12) are context only: the tested regional definition is country / grouped region
         d["regional_series"] = [{"age_days": (today - date.fromisoformat(x["date"])).days, "total": x["total"]}
                                 for x in hh["series"] if x.get("regional") and x.get("regional_level") != "region" and x.get("date")]
+    # Apply exactly once to the saved forecast input, after odds selection.
+    # Replays and nearby lines then consume the same adjusted distribution.
+    if not (odds or {}).get("transient") and (odds or {}).get("found"):
+        from cs2_match_context import apply
+        if "_series_recheck" not in odds or odds["_series_recheck"]:
+            apply(d, odds.get("_series_recheck"))
     return d
 
 
@@ -3252,9 +3258,12 @@ def finish_line(res, args):
     # grade used (2026-10-13 review: it printed the selected source's price next to a grade made from the typed ones)
     res["odds"] = _cli_odds(args, res["odds"])
     _tick(res, "odds_check", t0)
-    res["grader_inputs"] = grader_inputs(pb, args, res.get("odds"), res.get("h2h"))
+    selection = res.get("odds")
+    if selection:
+        selection = dict(selection, _series_recheck=res["odds_check"])
+    res["grader_inputs"] = grader_inputs(pb, args, selection, res.get("h2h"))
     # the re-check itself, saved with the forecast (the inputs blob) - when the market input was last confirmed and what
-    # the re-check found; the grader never reads it
+    # the re-check found. A failed re-check cannot adjust a projection.
     res["grader_inputs"]["odds_check"] = copy.deepcopy(res["odds_check"])
     res["grade"] = grade_leg(res["grader_inputs"])
     od_ = res.get("odds") or {}

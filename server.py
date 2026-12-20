@@ -1966,7 +1966,7 @@ def _cap_team_key(rows):
 
 def _eligible_cap_enabled():
     # The retired display-only stake floor is incompatible with binding holds.
-    return not units_all.enabled() and os.environ.get("CS2_CAP_ELIGIBLE_ONLY", "0").strip() == "1"
+    return not units_all.enabled() and os.environ.get("CS2_CAP_ELIGIBLE_ONLY", "1").strip() == "1"
 
 
 def _cap_same_result(rows):
@@ -1979,12 +1979,14 @@ def _cap_same_result(rows):
     picks keep 0.5U and the rest become 0-unit Leans ('same-match cap')."""
     groups = {}
     team_of = _cap_team_key(rows) if os.environ.get("CS2_CAP_UNMAPPED_TEAM", "0").strip() == "1" else (lambda r: r.get("team"))
-    # Stage separately from the projection work. Removing a held row from the
-    # pool can increase a teammate's stake. Read containment once per board.
+    # Check for a shared matchup risk before filtering out held kills. The
+    # headshots still inherit that kill estimate even when kills have no stake.
     eligible_only = _eligible_cap_enabled()
     if eligible_only:
+        from cs2_match_context import common_exposure, exposure_key
         from workspace_api import _role_held
         holds = letter_containment.state("cs2")
+        risks = common_exposure(rows)
     for r in rows:
         if (r.get("units") or 0) > 0 and not r.get("unavailable"):   # a side no longer offered is no current bet
             if eligible_only and (not units_all.approved(r) or not r.get("side") or r.get("state") == "SCOUT"
@@ -1993,6 +1995,14 @@ def _cap_same_result(rows):
                 # for forecast identity checks and leave the saved pick unchanged.
                 r.setdefault("units_full", r["units"])
                 r["units"] = 0.0
+                continue
+            if (eligible_only and r.get("scope") == "12" and r.get("prop") in ("kills", "hs")
+                    and risks.get(exposure_key(r)) == r["side"]):
+                r.setdefault("units_full", r["units"])
+                r["units"] = 0.0
+                direction = "Under" if r["side"] == "Less" else "Over"
+                r["stake_reason"] = (f"All 10 players lean {direction} on kills for Maps 1–2. "
+                                     "One change in match length could affect every pick.")
                 continue
             groups.setdefault((r.get("matchup"), r.get("start"), team_of(r), r.get("side")), []).append(r)
     q = 0.25
@@ -4899,7 +4909,11 @@ def card_odds_info(res):
         out["fallback"] = None
         out["match_label"] = "Win chance"
         out["footer"] = None
-    if perf:
+    adjusted = bool(perf and src and ((g.get("detail") or {}).get("market_effect") or {}).get("projection") is True)
+    if adjusted:
+        out["use"] = ("The match winner price adjusts the opponent effect in the kills projection. "
+                      "The market-quality stake rule also applies.")
+    elif perf:
         out["use"] = ("How odds are used here: stake rule only (market-quality cap) and context win chance - the "
                       "projection does not use odds")
     else:
@@ -4923,7 +4937,7 @@ def card_odds_info(res):
         out["match_note"] = None
         out["tile_note"] = (f"{label}{' (margin removed)' if src == 'thunderpick' else ''} · context"
                             f"{' + stake cap' if mq not in (None, 'HARD') else ''}; not in the projection"
-                            if perf else f"{label} · in the projection")
+                            if perf and not adjusted else f"{label} · in the projection")
     # the price ACTUALLY used - Thunderpick or a fallback - with our retrieval time and its age when graded, and whether
     # the selected odds changed this grade (2026-10-14 owner: a source label alone is not projection integration)
     if src:

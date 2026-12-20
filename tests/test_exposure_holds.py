@@ -85,3 +85,51 @@ def test_legacy_floor_cannot_enable_new_allocation(monkeypatch):
     setup_cap(monkeypatch)
     monkeypatch.setenv("SCOUT_UNITS_ALL", "1")
     assert not server._eligible_cap_enabled()
+
+
+def lineup(side="Less"):
+    return [dict(slate()[0], team="A" if i < 5 else "B", nick=f"p{i}", player_id=i+1, side=side,
+                 book="prizepicks", match_id="hltv:123", scope="12", line=29.5,
+                 over_available=True, under_available=True) for i in range(10)]
+
+
+@pytest.mark.parametrize("side,word", [("Less", "Under"), ("More", "Over")])
+@pytest.mark.parametrize("contained", [True, False])
+def test_full_match_same_way_blocks_only_shared_exposure(monkeypatch, side, word, contained):
+    monkeypatch.delenv("CS2_CAP_ELIGIBLE_ONLY", raising=False)
+    monkeypatch.setattr(lc, "state", lambda sport: dict(contained=False, stats=["kills"] if contained else []))
+    rows = lineup(side)
+    hs = dict(rows[0], prop="hs", line=14.5)
+    saved = dict(hs)
+    separate = [dict(hs, side="Less" if side == "More" else "More"), dict(hs, book="underdog"),
+                dict(hs, scope="1"), dict(hs, match_id="hltv:456")]
+    server._cap_same_result(rows + [hs] + separate)
+    assert all(r["units"] == 0 and r["units_full"] == .5 for r in rows + [hs])
+    assert all(r["units"] == .5 for r in separate)
+    assert api._same_stake_and_grade(hs, saved)
+    sc = api.record_of(hs)["scout"]
+    assert sc["units"] == 0 and word in sc["stake_reason"] and sc["p_side"] == saved["p"]
+    assert not units_all.approved(sc)
+
+
+@pytest.mark.parametrize("change", [dict(team="A"), dict(player_id=3), dict(match_id=None),
+                                     dict(odds_type="demon"), dict(unavailable=True),
+                                     dict(scope="1"), dict(side="More"), dict(book="underdog")])
+def test_partial_mixed_or_duplicate_lineup_cannot_trigger_hold(monkeypatch, change):
+    setup_cap(monkeypatch)
+    rows = lineup()
+    rows[-1].update(change)
+    hs = dict(rows[0], prop="hs")
+    server._cap_same_result(rows + [hs])
+    assert hs["units"] == .5 and not hs.get("stake_reason")
+
+
+def test_match_price_text_follows_actual_saved_projection_effect():
+    res = dict(odds=dict(found=True, book="thunderpick"),
+               grade=dict(p_more=.57, projection_source="perf-cm2", market_quality="SOFT",
+                          detail=dict(market_effect=dict(projection=True))))
+    info = server.card_odds_info(res)
+    assert "adjusts" in info["use"] and info["tile_note"] == "Thunderpick · in the projection"
+    res["grade"]["detail"]["market_effect"]["projection"] = False
+    info = server.card_odds_info(res)
+    assert "does not use odds" in info["use"] and "not in the projection" in info["tile_note"]

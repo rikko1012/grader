@@ -577,9 +577,15 @@ def cs2(x, rec, saved=None, card=None, lvu=None):
         factors = []
         if pf and src == "perf-cm2" and live_cm2:
             try:
-                factors = _cm2_factors(live_cm2, hs)
+                context = pf.get("match_context")
+                factors = _cm2_factors(dict(live_cm2, **{"lambda": pf["lambda_kills"]}) if context else live_cm2, hs)
                 if factors:
                     out["effect_note"] = CM2_NOTE
+                    if context:
+                        out["effect_note"] += " The match price then softens a large opponent adjustment in close matchups."
+                        factors.append(_factor("p_team_market", "Match win chance · opponent adjustment",
+                                               f"{context['price']:.1%} · +{context['delta_kills']:.2f} kills", True,
+                                               100 * context["delta_kills"] / context["base_kills"], "pct"))
             except Exception:
                 factors = []
         elif pf and src != "perf-cm2":
@@ -594,6 +600,8 @@ def cs2(x, rec, saved=None, card=None, lvu=None):
         if src == "perf-cm2" and _num((pf.get("perf2") or {}).get("lambda")):
             factors.append(_factor("perf2_projection", "Previous model's projection", f"{pf['perf2']['lambda']:.1f}", False))
         for key, label, show in CS2_CONTEXT:
+            if key == "p_team_market" and any(f and f.get("id") == key for f in factors):
+                continue
             if _num(ctx.get(key)):
                 factors.append(_factor(key, label, show(ctx[key]), False))
         rb = gi.get("rank_band") if isinstance(gi.get("rank_band"), dict) else card.get("rank_band")
