@@ -151,7 +151,14 @@ def _set_read(con, league, where, now, keep, clock, stage):
         pay = dict(con.execute(f"SELECT rid, payload FROM records WHERE rid IN ({','.join('?' * len(part))})",
                                [h[0] for h in part]))
         for rid, record_id in part:
-            o = from_dict(store._unpack(pay[rid]))
+            # review fix: the read runs outside one transaction, so the archive pass (sports/archive.py deletes every
+            # revision of an identity unseen for SPORTS_ARCHIVE_AFTER_H) can remove a row between the newest-revision
+            # read and this one. Such an offer has left the hot store - skip it as if archived before the read, never
+            # a KeyError that ends the run with no file.
+            blob = pay.get(rid)
+            if blob is None:
+                continue
+            o = from_dict(store._unpack(blob))
             if keep(o):
                 yield record_id, o
 

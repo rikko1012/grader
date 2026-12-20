@@ -143,6 +143,25 @@ def test_rollback_flag_and_old_store_use_the_per_identity_read(built, monkeypatc
     assert out["read"] == "per_identity" and out["complete"] is True
 
 
+def test_row_archived_between_reads_is_skipped_not_a_crash(built, monkeypatch):
+    """review fix: the archive pass can delete an identity's rows between the newest-revision read and the payload
+    read (no transaction spans them). That offer is skipped; the run completes and writes its file."""
+    con = store.connect()
+    _seed(con)
+    real = mapping_audit._newest_revisions
+
+    def newest_then_archive(c, league, pairs, now, clock):
+        out = real(c, league, pairs, now, clock)
+        if ("fanduel", "fd:lines") in out:
+            c.execute("DELETE FROM records WHERE kind = 'offer' AND source = 'fanduel' AND source_key = 'fd:lines'")
+            c.commit()
+        return out
+    monkeypatch.setattr(mapping_audit, "_newest_revisions", newest_then_archive)
+    out = mapping_audit.run(con, "nba", now=NOW)
+    con.close()
+    assert out["read"] == "set" and out["complete"] is True and out["offers_checked"] >= 4
+
+
 def test_deadline_still_stops_the_set_read_and_writes_the_file(built, monkeypatch):
     calls = []
     real = mapping_audit._Clock.check
