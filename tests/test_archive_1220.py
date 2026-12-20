@@ -22,6 +22,13 @@ def _iso(t):
 T0 = datetime(2026, 12, 20, 12, 0, tzinfo=timezone.utc)
 
 
+@pytest.fixture(autouse=True)
+def _export_from_srv(monkeypatch):
+    """The calls index reads the export through A._load_export (a thin SQLite read of learning's store on the server); here the
+    stub server hands it over directly. test_thin_export_* cover the thin read itself."""
+    monkeypatch.setattr(A, "_load_export", lambda srv: srv._p1_export_printed())
+
+
 # ------------------------------------------------------------------------------------------------------------ pure helpers
 
 def test_downsample_keeps_first_last_and_every_change():
@@ -53,7 +60,7 @@ def test_printed_maps_through_the_records_calibration_same_side():
         out = []
         for r in export["rows"]:
             if r["logged"] >= _iso(T0 + timedelta(hours=3)):
-                r = dict(r, p=0.5 + (r["p"] - 0.5) * 0.5, p_raw=r["p"])
+                r = dict(r, p=0.5 + (r["p"] - 0.5) * 0.5, p_raw=r["p"], cal_v="t1")
             out.append(r)
         return dict(export, rows=out)
     got = A.printed(pts, "kills", mapper)
@@ -76,11 +83,14 @@ def picklog_db(monkeypatch, tmp_path):
     return picklog
 
 
-def _seed(con, slug, pid, nick, prop, scope, book, line, regrades, lt="standard", t0=T0, opp="Norrland"):
+def _seed(con, slug, pid, nick, prop, scope, book, line, regrades, lt="standard", t0=T0, opp="Norrland", pslug=None, test=2,
+          on_board=1):
     cur = con.execute("INSERT INTO picks(key, logged_at, player, slug, player_id, team, opponent, match_slug, match_start, prop, line, "
-                      "line_type, pick, p_pick, grade, units, status, test, scope, book) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'open',2,?,?)",
-                      (f"{slug}|{pid}|{prop}|{scope}|{book}|{line}|{lt}", _iso(t0), nick, nick, pid, "Halcyon", opp, slug,
-                       _iso(t0 + timedelta(hours=6)), prop, line, lt, "More", 0.6, "B", 0.5, scope, book))
+                      "line_type, pick, p_pick, grade, units, status, test, scope, book, on_board) "
+                      "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'open',?,?,?,?)",
+                      (f"{slug}|{pid}|{prop}|{scope}|{book}|{line}|{lt}|{pslug}|{test}", _iso(t0), nick,
+                       pslug or f"hltvp-{pid}", pid, "Halcyon", opp, slug,
+                       _iso(t0 + timedelta(hours=6)), prop, line, lt, "More", 0.6, "B", 0.5, test, scope, book, on_board))
     out = []
     for i, (side, p) in enumerate(regrades):
         at = _iso(t0 + timedelta(minutes=7 * i))
@@ -141,13 +151,37 @@ def test_first_to_move_only_when_the_order_is_known():
     f = A.first_to_move([pp, ud])
     assert f["platform"] == "prizepicks" and f["followed"][0]["platform"] == "underdog" and f["followed"][0]["lag_s"] == 900
     ud_close = _app("underdog", [(5, 25.5, "open"), (62, 24.5, "move")])
-    assert A.first_to_move([pp, ud_close]) is None                                   # 2 minutes apart: inside one poll window
+    assert A.first_to_move([pp, ud_close]) is None                                   # 2 minutes apart: inside one read gap
     assert A.first_to_move([pp, _app("underdog", [(5, 25.5, "open")], full=False)]) is None   # no full move log to compare
     late = _app("underdog", [(70, 24.5, "open")])                                     # listed after the move: not compared
     assert A.first_to_move([pp, late]) is None
     still = _app("underdog", [(5, 25.5, "open")])
-    f = A.first_to_move([pp, still])
+    now = (T0 + timedelta(minutes=60)).timestamp()
+    assert A.first_to_move([pp, still], now=now + 300) is None                        # not moved, but not read long enough after
+    f = A.first_to_move([pp, still], now=now + 700)
     assert f["platform"] == "prizepicks" and f["followed"] == []
+
+
+def test_first_to_move_respects_the_followers_read_gap():
+    """review #4: Underdog is read every 300 s (600 s on backoff) and a move is stamped with Grader's read time - a PrizePicks move
+    read at 12:01 and an Underdog move read at 12:05 are not ordered (Underdog may have moved at 12:00:30)."""
+    pp = _app("prizepicks", [(0, 25.5, "open"), (61, 24.5, "move")])
+    ud = _app("underdog", [(5, 25.5, "open"), (65, 24.5, "move")])
+    assert A.first_to_move([pp, ud]) is None
+    # ...unless Underdog was READ at its old line after the PrizePicks move (a stored payout change at 25.5 at 12:02)
+    ud_seen = _app("underdog", [(5, 25.5, "open"), (62, 25.5, "payout"), (65, 24.5, "move")])
+    f = A.first_to_move([pp, ud_seen])
+    assert f["platform"] == "prizepicks" and f["followed"][0]["lag_s"] == 240
+    # a sighting at the NEW line proves nothing; a platform without a known read gap needs the sighting
+    ud_new = _app("underdog", [(5, 25.5, "open"), (62, 24.5, "move"), (70, 24.5, "payout")])
+    assert A.first_to_move([pp, ud_new]) is None
+    far = _app("underdog", [(5, 25.5, "open"), (90, 24.5, "move")])
+    assert A.first_to_move([pp, far])["platform"] == "prizepicks"
+    assert A.first_to_move([pp, far], gaps={}) is None
+    # every follower must be proven, not just the second mover
+    sb = _app("sleeper", [(1, 25.5, "open"), (100, 24.5, "move")])
+    assert A.first_to_move([pp, far, sb]) is None                                     # Sleeper: no known read gap, no sighting
+    assert A.first_to_move([pp, far, sb], gaps={"prizepicks": 660, "underdog": 660, "sleeper": 660})["platform"] == "prizepicks"
 
 
 # ------------------------------------------------------------------------------------------------------------ calls
@@ -191,7 +225,7 @@ def test_calls_are_the_records_rows_for_this_player(picklog_db, monkeypatch):
     srv = _Srv(export, picklog_db)
     A.reset()
     monkeypatch.setattr(A, "_potd_keys", lambda reader: set())
-    x = {"player_id": 4242, "player": "vargo", "nick": "vargo"}
+    x = {"player_id": 4242, "player": "vargo", "nick": "vargo", "prop": "kills", "scope": "12"}
     doc = A.calls_doc(srv, x)
     picks, pushed, _ = rs.rule_picks({"rows": [r for r in export["rows"] if r["forecast_id"] in mine],
                                       "pushes": export["pushes"]})
@@ -223,7 +257,7 @@ def test_calls_summary_needs_five_settled_counted_calls(picklog_db, monkeypatch)
     con.close()
     A.reset()
     monkeypatch.setattr(A, "_potd_keys", lambda reader: set())
-    doc = A.calls_doc(_Srv(_export_for(meta), picklog_db), {"player_id": 77, "nick": "solo"})
+    doc = A.calls_doc(_Srv(_export_for(meta), picklog_db), {"player_id": 77, "nick": "solo", "prop": "kills", "scope": "12"})
     assert len(doc["calls"]) == 4 and doc["summary"] is None and doc["summary_min"] == 5
 
 
@@ -266,32 +300,6 @@ def test_index_rebuilt_only_when_the_stored_export_changes(picklog_db, monkeypat
     assert len(loads) == 2
 
 
-def test_index_memory_at_live_size(picklog_db):
-    """17,216 Record rows on live (Dec 20): the compact index stays small and builds fast."""
-    import time
-    import tracemalloc
-    con = sqlite3.connect(picklog_db.DB)
-    meta = []
-    for i in range(17216):
-        pid = 1000 + i % 900
-        cur = con.execute("INSERT INTO picks(key, player, player_id, team, opponent, match_slug, prop, scope, book, test) "
-                          "VALUES(?,?,?,?,?,?,?,?,?,2)", (f"k{i}", f"nick{pid}", pid, "Team A", f"Opp {i % 300}", f"hltv-{i}", "kills", "12", "prizepicks"))
-        f = con.execute("INSERT INTO forecasts(pick_id, logged_at, line, pick, p_pick) VALUES(?,?,?,?,?)", (cur.lastrowid, "2026-12-01T00:00:00+00:00", 30.5, "More", 0.6))
-        meta.append((f.lastrowid, f"hltv-{i}", 0.6, i % 2, 32.0, 30.5, "12", f"2026-11-{1 + i % 28:02d}T10:00:00+00:00", "2026-12-06T00:00:00+00:00"))
-    con.commit()
-    con.close()
-    export = _export_for(meta)
-    tracemalloc.start()
-    t0 = time.time()
-    by_id = A.build_index(export, picklog_db._read_db)
-    took = time.time() - t0
-    cur, peak = tracemalloc.get_traced_memory()
-    tracemalloc.stop()
-    assert sum(len(v) for v in by_id.values()) == 17216
-    print(f"index of 17,216 calls: {took:.2f}s, retained {cur / 1e6:.1f} MB, peak {peak / 1e6:.1f} MB")
-    assert cur < 40e6
-
-
 def test_band_only_when_it_ends_on_the_printed_chance():
     band = [{"at": "a", "line": 20.5, "side": "over", "p": 0.6}, {"at": "b", "line": 21.5, "side": "over", "p": 0.58}]
     rec = {"scout": {"side": "over", "p_side": 0.5804}}
@@ -324,3 +332,238 @@ def test_calls_index_never_built_and_busy_is_a_retry(monkeypatch):
     monkeypatch.setitem(A._IDX, "lock", Busy())
     with pytest.raises(RuntimeError):                     # -> the route's 503 with Retry-After, never an empty list cached
         A.p1_index(object(), now=1.0)
+
+
+# ------------------------------------------------------------------------------------------------------------ review fixes
+
+def test_whole_line_under_prints_the_logged_side_chance(picklog_db):
+    """review #5: a 26.0 Under logged at p_pick 0.58 with p_more 0.36 (push share 0.06) was shown at 58.0% - never 64.0%."""
+    con = sqlite3.connect(picklog_db.DB)
+    pk, _ = _seed(con, "slug-26", 4242, "vargo", "hs", "12", "prizepicks", 26.0, [])
+    con.execute("INSERT INTO forecasts(pick_id, kind, logged_at, line, pick, p_pick, p_more) VALUES(?,?,?,?,?,?,?)",
+                (pk, "first", _iso(T0), 26.0, "Less", 0.58, 0.36))
+    con.execute("INSERT INTO forecasts(pick_id, kind, logged_at, line, pick, p_pick, p_more) VALUES(?,?,?,?,?,?,?)",
+                (pk, "update", _iso(T0 + timedelta(minutes=9)), 26.0, "Less", 0.6, 0.35))
+    con.commit()
+    con.close()
+    rd = picklog_db._read_db()
+    try:
+        pts = A.read_chance(rd, "slug-26", 4242, "hs", "12", "standard", "prizepicks")
+    finally:
+        rd.close()
+    band = A.printed(pts, "hs", lambda e: e)
+    assert [(b["side"], b["p"]) for b in band] == [("under", 0.58), ("under", 0.6)]
+
+
+def test_band_reads_board_grades_of_this_platform_only(picklog_db):
+    """review #11: a member-typed line (test 0, no board provenance) or a NULL-book row never enters an Underdog band."""
+    con = sqlite3.connect(picklog_db.DB)
+    _seed(con, "slug-77", 4242, "vargo", "kills", "12", "underdog", 30.5, [("More", 0.61)])
+    _seed(con, "slug-77", 4242, "vargo", "kills", "12", "underdog", 29.5, [("More", 0.7)], test=0, on_board=0)
+    pk, _ = _seed(con, "slug-77", 4242, "vargo", "kills", "12", "underdog", 28.5, [("More", 0.8)])
+    con.execute("UPDATE picks SET book = NULL WHERE id = ?", (pk,))
+    con.commit()
+    con.close()
+    rd = picklog_db._read_db()
+    try:
+        pts = A.read_chance(rd, "slug-77", 4242, "kills", "12", "standard", "underdog")
+    finally:
+        rd.close()
+    assert [(p["line"], p["p"]) for p in pts] == [(30.5, 0.61)]
+
+
+def _calls_fixture(picklog_db, seeds):
+    """seeds: [(pid, nick, pslug, prop, scope, match, p, over)] -> export (Record rows for each)."""
+    con = sqlite3.connect(picklog_db.DB)
+    meta = []
+    for i, (pid, nick, pslug, prop, scope, match, p, o) in enumerate(seeds):
+        _, fc = _seed(con, match.replace(":", "-"), pid, nick, prop, scope, "prizepicks", 20.5 + i % 3, [("More", 0.6)],
+                      t0=T0 - timedelta(days=40 - i), opp=f"Team{i}", pslug=pslug)
+        meta.append((fc[0][0], match, p, o, 25.0 if o else 15.0, 20.5 + i % 3, scope,
+                     _iso(T0 - timedelta(days=40 - i, hours=-6)), _iso(T0 - timedelta(days=40 - i, hours=-1))))
+    con.commit()
+    con.close()
+    rows = []
+    for (fid, m, p, o, a, ln, sc, st, lg), sd in zip(meta, seeds):
+        rows.append({"match": m, "p": p, "over": o, "actual": a, "line": ln, "prop": sd[3], "scope": sc, "start": st, "logged": lg,
+                     "units": 0.5, "forecast_id": fid, "book": "prizepicks"})
+    return {"at": "2026-12-20T00:00:00+00:00", "rows": rows, "pushes": []}
+
+
+def test_calls_never_attach_another_players_calls(picklog_db, monkeypatch):
+    """review #1: id 17497 is YEKINDAR's BO3.gg id and may be another player's HLTV id - a pre-switch row (BO3.gg slug) or a row
+    whose nick differs never shows under this player."""
+    monkeypatch.setattr(A, "_potd_keys", lambda reader: set())
+    ex = _calls_fixture(picklog_db, [
+        (17497, "vargo", None, "kills", "12", "hltv:9001", 0.62, 1),                      # this player (HLTV-keyed)
+        (17497, "YEKINDAR", "yekindar", "kills", "12", "hltv:9002", 0.62, 1),             # BO3.gg-era row, same number
+        (17497, "vargo", "vargo", "kills", "12", "hltv:9003", 0.62, 1),                   # BO3.gg-era slug, even the same nick
+        (17497, "otherguy", None, "kills", "12", "hltv:9004", 0.62, 1),                   # HLTV slug, another nick
+    ])
+    A.reset()
+    doc = A.calls_doc(_Srv(ex, picklog_db), {"player_id": 17497, "nick": "vargo", "prop": "kills", "scope": "12"})
+    assert [c["match"] for c in doc["calls"]] == ["hltv:9001"]
+    c = doc["calls"][0]
+    assert c["player_source"] == "hltv" and c["player_id"] == 17497 and c["line_type"] == "standard" and c["forecast_id"]
+    assert c["call"]["grade"] == "B" and c["call"]["grade_saved"] is True
+
+
+def test_calls_summary_counts_the_rows_own_market_only(picklog_db, monkeypatch):
+    """review #2: 5 Kills Maps 1-2 calls and 5 HS Map 1 calls - the summary of a Kills Maps 1-2 row averages its own 5 only."""
+    monkeypatch.setattr(A, "_potd_keys", lambda reader: set())
+    seeds = [(55, "solo", None, "kills", "12", f"hltv:{700 + i}", 0.62, 1) for i in range(5)]
+    seeds += [(55, "solo", None, "hs", "1", f"hltv:{800 + i}", 0.62, 0) for i in range(5)]
+    ex = _calls_fixture(picklog_db, seeds)
+    import results_view
+    monkeypatch.setattr(results_view, "MAP1_RESULTS_MIN_STAKED", 0)
+    import results_stated
+    monkeypatch.setattr(results_stated, "MAP1_RESULTS_MIN_STAKED", 0)
+    A.reset()
+    doc = A.calls_doc(_Srv(ex, picklog_db), {"player_id": 55, "nick": "solo", "prop": "kills", "scope": "12"})
+    assert len(doc["calls"]) == 10 and sum(c["same_market"] for c in doc["calls"]) == 5
+    s = doc["summary"]
+    kills = [r for r in ex["rows"] if r["prop"] == "kills"]
+    assert (s["stat"], s["scope"], s["calls"]) == ("kills", "12", 5)
+    assert s["avg_line"] == round(sum(r["line"] for r in kills) / 5, 2) and s["avg_result"] == 25.0
+    A.reset()
+    hs = A.calls_doc(_Srv(ex, picklog_db), {"player_id": 55, "nick": "solo", "prop": "hs", "scope": "12"})
+    assert hs["summary"] is None                                       # no HS Maps 1-2 calls: no summary at all
+
+
+def test_potd_flag_matches_the_records_match_key(picklog_db, monkeypatch):
+    """review #3: the pick log says hltv-<id>, the Record's export hltv:<id> - unstubbed, the POTD call is flagged."""
+    import potd
+    ex = _calls_fixture(picklog_db, [(88, "ace", None, "kills", "12", "hltv:5555", 0.62, 1),
+                                     (88, "ace", None, "kills", "12", "hltv:5556", 0.62, 0)])
+    con = sqlite3.connect(picklog_db.DB)
+    pick_id = con.execute("SELECT id FROM picks WHERE match_slug = 'hltv-5555'").fetchone()[0]
+    con.close()
+    monkeypatch.setattr(potd, "picks", lambda sport: [{"settle": {"pick_id": pick_id}}] if sport == "cs2" else [])
+    A.reset()
+    doc = A.calls_doc(_Srv(ex, picklog_db), {"player_id": 88, "nick": "ace", "prop": "kills", "scope": "12"})
+    assert {c["match"]: c["potd"] for c in doc["calls"]} == {"hltv:5555": True, "hltv:5556": False}
+
+
+def test_sel1_calls_show_as_lean_by_logged_time(picklog_db, monkeypatch):
+    """review #14: CS2 kills letters show as Lean on the board since sel-1 (2026-12-18 03:02 UTC); the count is unchanged."""
+    c = A._call({"p": 0.7, "over": 1, "prop": "kills", "scope": "12", "logged": "2026-12-19T00:00:00+00:00", "line": 20.5,
+                 "actual": 25.0}, False, {"grade": "A-"})
+    assert (c["letter"], c["grade"], c["counted"]) == ("Lean", "Lean", True)
+    c = A._call({"p": 0.7, "over": 1, "prop": "kills", "scope": "12", "logged": "2026-12-17T00:00:00+00:00", "line": 20.5,
+                 "actual": 25.0}, False, {"grade": "A-"})
+    assert (c["letter"], c["grade"]) == ("A-", "A-")
+    c = A._call({"p": 0.7, "over": 1, "prop": "hs", "scope": "12", "logged": "2026-12-19T00:00:00+00:00", "line": 8.5,
+                 "actual": 9.0}, False, {"grade": "LEAN"})
+    assert (c["letter"], c["grade"]) == ("A-", "Lean")
+
+
+# a live P1 row's shape (Dec 20, ~1.7 KB): the challengers / candidates the calls index never reads ride along
+_LIVE_ROW = {"match": "hltv:2401199", "p": 0.499, "over": 1, "lam": 8.78, "actual": 11.0, "line": 8.5, "prop": "hs", "scope": "12",
+             "version": "d8e6aa621b", "revision": "N0 pinned (n0-r4)", "units": 0, "forecast_id": 311218,
+             "logged": "2026-12-19T10:03:09+00:00", "start": "2026-12-19T12:00:00+00:00", "book": "prizepicks",
+             "challengers": {f"ch-{i:03d}-abcdef12": {"p": 0.507534713420603, "p_base": 0.499, "lam": 8.570754067636212,
+                                                       "lam_base": 8.783} for i in range(7)},
+             "lm0": {"id": "lm-0", "version": "lm-0/2026-10-23", "live_source": "perf-cm2", "eligible": False,
+                     "reason": "live grade not on the old pipeline (the margin never applies)"},
+             "cands": {k: {"id": k, "version": f"{k}/2026-10-23", "constants_sha": "3d00b8c801fb160f96368e8e5b743f4d699fbac2fd920a"
+                                                                                  "610febef0db0744b33",
+                           "prop": "hs", "scope": "12", "live_source": "perf-cm2", "live": {"p_more": 0.499}, "eligible": False,
+                           "reason": f"not a {k} cell (hs 12)"} for k in ("rm1", "th1")}}
+
+
+def _learning_db(path, export):
+    con = sqlite3.connect(path)
+    con.execute("CREATE TABLE meta (k TEXT PRIMARY KEY, v TEXT)")
+    con.execute("INSERT INTO meta VALUES ('p1_units', ?)", (json.dumps(export),))
+    con.commit()
+    con.close()
+
+
+def test_thin_export_gives_the_records_own_filtered_rows(tmp_path):
+    """review #6: the thin SQLite read and the full export give the Record the same rows (rec-b1 hidden rows - lm0 as an object
+    and as a JSON string - and the Map 1 hold included)."""
+    import results_stated as rs
+    rows = []
+    for i in range(60):
+        r = json.loads(json.dumps(_LIVE_ROW))
+        r.update(forecast_id=1000 + i, scope="1" if i % 5 == 0 else "12", units=0.5 if i % 3 else 0,
+                 logged=f"2026-{10 + i % 3:02d}-2{i % 9}T10:00:00+00:00", p=0.4 + (i % 7) / 20, over=i % 2)
+        if i % 4 == 0:
+            r["lm0"] = dict(r["lm0"], live_source="perf-cm2-bo3 (x)")
+        if i % 8 == 1:
+            r["lm0"] = json.dumps({"live_source": "perf-cm2-bo3"})
+        if i % 11 == 0:
+            r.pop("lm0")
+        rows.append(r)
+    pushes = [{"match": "hltv:1", "p": 0.61, "prop": "kills", "scope": "12", "start": "2026-12-01T00:00:00+00:00",
+               "logged": "2026-11-30T00:00:00+00:00", "units": 1, "forecast_id": 99, "version": "v"}]
+    full = {"at": "2026-12-20T00:00:00+00:00", "rows": rows, "pushes": pushes, "challengers": ["x"]}
+    _learning_db(tmp_path / "learning.db", full)
+    thin = A.thin_export(tmp_path / "learning.db")
+    assert thin["at"] == full["at"] and len(thin["rows"]) == 60 and len(thin["pushes"]) == 1
+    for mi in (0, 10 ** 6):
+        a, b = rs.rule_picks(full, mi), rs.rule_picks(thin, mi)
+        assert a[0] == b[0] and a[1] == b[1]
+    assert [r["forecast_id"] for r in A._filtered(full)[0]] == [r["forecast_id"] for r in A._filtered(thin)[0]]
+    assert sum(rs.hidden_from_members(r) for r in thin["rows"]) == sum(rs.hidden_from_members(r) for r in rows) > 0
+    assert A.thin_export(tmp_path / "missing.db") == {}
+
+
+def test_index_memory_at_live_size_with_live_row_shapes(picklog_db, tmp_path):
+    """review #6: 17,234 Record rows of the live shape (~1.7 KB each, ~29 MB stored): the thin read + index stay small."""
+    import time
+    import tracemalloc
+    n = 17234
+    con = sqlite3.connect(picklog_db.DB)
+    rows = []
+    for i in range(n):
+        pid = 1000 + i % 900
+        cur = con.execute("INSERT INTO picks(key, player, slug, player_id, team, opponent, match_slug, prop, scope, book, test) "
+                          "VALUES(?,?,?,?,?,?,?,?,?,?,2)", (f"k{i}", f"nick{pid}", f"hltvp-{pid}", pid, "Team A", f"Opp {i % 300}",
+                                                             f"hltv-{i}", "hs", "12", "prizepicks"))
+        f = con.execute("INSERT INTO forecasts(pick_id, logged_at, line, pick, p_pick, grade) VALUES(?,?,?,?,?,?)",
+                        (cur.lastrowid, "2026-12-06T00:00:00+00:00", 8.5, "More", 0.6, "B"))
+        r = dict(_LIVE_ROW, forecast_id=f.lastrowid, match=f"hltv:{i}", p=0.6, over=i % 2)
+        rows.append(r)
+    con.commit()
+    con.close()
+    export = {"at": "2026-12-20T00:00:00+00:00", "rows": rows, "pushes": []}
+    _learning_db(tmp_path / "learning.db", export)
+    stored = (tmp_path / "learning.db").stat().st_size
+    del rows, export
+    tracemalloc.start()
+    t0 = time.time()
+    thin = A.thin_export(tmp_path / "learning.db")
+    by_id = A.build_index(thin, picklog_db._read_db)
+    del thin
+    took = time.time() - t0
+    cur, peak = tracemalloc.get_traced_memory()
+    tracemalloc.stop()
+    assert sum(len(v) for v in by_id.values()) == n
+    print(f"thin read + index of {n:,} live-shaped rows ({stored / 1e6:.1f} MB stored): {took:.2f}s, "
+          f"retained {cur / 1e6:.1f} MB, Python peak {peak / 1e6:.1f} MB")
+    assert cur < 40e6 and peak < 60e6
+
+
+def test_odds_keep_the_newest_prices_past_the_cap(tmp_path, monkeypatch):
+    """review #7: a match listed for days keeps its NEWEST quotes past the read cap (complete=false says so)."""
+    db = tmp_path / "ml.db"
+    con = sqlite3.connect(db)
+    con.execute("CREATE TABLE ml_quotes (match_id TEXT, platform TEXT, received_ts TEXT, team_name TEXT, prob REAL, bid REAL, "
+                "ask REAL, usable INTEGER)")
+    con.execute("CREATE TABLE ml_forecasts (match_id TEXT, logged_ts TEXT, prob_a REAL, team_a TEXT, team_b TEXT, platform TEXT, "
+                "available INTEGER, model_version TEXT)")
+    for i in range(50):
+        con.execute("INSERT INTO ml_quotes VALUES (?,?,?,?,?,?,?,?)", ("hltv:1", "polymarket", f"2026-12-{1 + i // 24:02d}T{i % 24:02d}:00:00Z",
+                                                                       "Halcyon", 0.40 + i / 200, None, None, 1))
+    con.execute("INSERT INTO ml_quotes VALUES (?,?,?,?,?,?,?,?)", ("hltv:1", "polymarket", "2026-12-09T00:00:00Z", "Halcyon", 0.99, None, None, 0))
+    con.commit()
+    con.close()
+    import workspace_api as wa
+    monkeypatch.setattr(wa, "event_id", lambda x: ("hltv:1", "canonical"))
+    monkeypatch.setattr(wa, "record_of", lambda x: {"event": {"teams": ["Halcyon", "Norrland"], "start_utc": "2026-12-10T00:00:00Z"}})
+    monkeypatch.setattr(A, "QUOTES_MAX", 10)
+    doc = A.odds_doc(None, {}, path=db)
+    pts = doc["series"][0]["points"]
+    assert doc["complete"] is False and len(pts) == 10 and pts[-1]["p"] == round(0.40 + 49 / 200, 3)
+    assert all(p["p"] != 0.99 for p in pts)                          # unusable rows never count toward the cap or the series

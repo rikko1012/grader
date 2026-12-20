@@ -13,38 +13,80 @@ sports/api_archive.py). Any other sport answers {"available": false, "reason"} w
 import json
 import os
 
-FLAG = "SCOUT_ARCHIVE_1220"
+FLAG = "SCOUT_ARCHIVE_1220"      # the umbrella: "0" = every tab off (the unknown-route answer byte for byte)
+# review #12: the spec's per-surface flags (WAVE_B_SPEC 6.2), each on unless "0", under the umbrella. Code defaults, not server.py
+# DEFAULT_ON, so the same names also work on the sports service (which has no DEFAULT_ON) - rollback = "=0" on BOTH Render
+# services (the sports service answers /api/sports/archive from its own env).
+TAB_FLAGS = {"line": "SCOUT_WB_MOVEMENT", "calls": "SCOUT_WB_CALLS"}
 TABS = ("line", "calls", "odds")
 TTL = {"line": 60, "calls": 300, "odds": 120}
 WAIT_S = 20
-BUDGET = 160 * 1024             # bytes per answer (the series caps keep a real answer far under this)
+BUDGET = 96 * 1024              # bytes per answer (spec 1.2 #14: <= 96 KB; the series caps keep a real answer far under this)
 SPORTS = ("nba", "nfl")
+SPORT_TABS = {"cs2": ("line", "calls", "odds"), "nba": ("line",), "nfl": ("line",)}
+
+
+def _off(name):
+    return os.environ.get(name, "1").strip().lower() in ("0", "off", "false", "no")
 
 
 def on():
-    return os.environ.get(FLAG, "1").strip() != "0"
+    return not _off(FLAG)
+
+
+def tab_on(tab):
+    return on() and tab in TABS and not (TAB_FLAGS.get(tab) and _off(TAB_FLAGS[tab]))
 
 
 def features():
-    """The member /me features entry: the page asks for the archive only when the server says it is on."""
-    return {"archive_1220": {"tabs": list(TABS), "sports": ["cs2", *SPORTS]}} if on() else {}
+    """The member /me features entry: the page asks for a tab only when the server lists it for that sport (review #13: NBA /
+    NFL list the line tab only). tabs / sports stay the union lists the page already reads."""
+    if not on():
+        return {}
+    by_sport = {sp: [t for t in tabs if tab_on(t)] for sp, tabs in SPORT_TABS.items()}
+    by_sport = {sp: tabs for sp, tabs in by_sport.items() if tabs}
+    if not by_sport:
+        return {}
+    return {"archive_1220": {"tabs": [t for t in TABS if any(t in v for v in by_sport.values())], "sports": list(by_sport),
+                             "by_sport": by_sport}}
 
 
-def _bytes(doc):
-    b = json.dumps(doc, separators=(",", ":"), default=str, allow_nan=False).encode()
-    if len(b) <= BUDGET:
-        return b
-    doc = dict(doc)                                  # over budget: the oldest half of each long list goes first, said so
+def _dump(doc):
+    return json.dumps(doc, separators=(",", ":"), default=str, allow_nan=False).encode()
+
+
+def _halve(doc):
+    """One trimming pass: the oldest half of each long list goes (said so). False when nothing was left to trim."""
+    cut = False
     for k in ("calls", "events"):
         if isinstance(doc.get(k), list) and len(doc[k]) > 20:
             doc[k] = doc[k][: len(doc[k]) // 2]
-            doc["trimmed_for_size"] = True
-    for a in doc.get("apps") or []:
+            cut = True
+    series = list(doc.get("apps") or []) + list(((doc.get("books") or {}).get("series")) or [])
+    for k in ("series", "baseline"):
+        if isinstance(doc.get(k), list):
+            series += [s for s in doc[k] if isinstance(s, dict) and "points" in s]
+    for a in series:
         for k in ("points", "chance"):
-            if len(a.get(k) or []) > 50:
+            if len(a.get(k) or []) > 10:
                 a[k] = a[k][-(len(a[k]) // 2):]
-                doc["trimmed_for_size"] = True
-    return json.dumps(doc, separators=(",", ":"), default=str, allow_nan=False).encode()
+                cut = True
+    if isinstance(doc.get("baseline"), list) and len(doc["baseline"]) > 10:
+        doc["baseline"] = doc["baseline"][-(len(doc["baseline"]) // 2):]
+        cut = True
+    if cut:
+        doc["trimmed_for_size"] = True
+    return cut
+
+
+def _bytes(doc):
+    b = _dump(doc)
+    if len(b) <= BUDGET:
+        return b
+    doc = json.loads(b)                              # a deep copy: the trimming never touches a shared structure
+    while len(b) > BUDGET and _halve(doc):           # review #9: trimmed until it fits (books.series included), re-checked
+        b = _dump(doc)
+    return b
 
 
 def _unavailable(h):
@@ -66,7 +108,8 @@ def _serve(h, srv, key, fn, ttl):
         return _unavailable(h)
     if st == 503:
         return h.send(st, body, headers={"Retry-After": "5"})
-    return h.send(st, body)
+    # review #8: the shared body goes with its once-made ETag + compressed copy (304 on If-None-Match), as the board does
+    return h.send_shared(("arch",) + tuple(key), st, body, keep=ttl)
 
 
 # ----------------------------------------------------------------------------------------------------------------- CS2
@@ -96,7 +139,7 @@ def _cs2(h, srv, q, tab):
         return _serve(h, srv, ("arch_line", wa._book(x), str(x.get("id")), wa.offer_rev(x), sib_keys),
                       lambda: A.line_doc(srv, x, sib), TTL["line"])
     if tab == "calls":
-        return _serve(h, srv, ("arch_calls", str(x.get("player_id")), A._norm(wa._nick(x))),
+        return _serve(h, srv, ("arch_calls", str(x.get("player_id")), A._norm(wa._nick(x)), x.get("prop"), str(x.get("scope") or "12")),
                       lambda: A.calls_doc(srv, x), TTL["calls"])
     mid, _ = wa.event_id(x)
     return _serve(h, srv, ("arch_odds", mid, tuple(rec["event"]["teams"] or ())), lambda: A.odds_doc(srv, x), TTL["odds"])
@@ -110,10 +153,8 @@ def _sports(h, srv, q, sport, tab):
 
 
 def get_archive(h, srv, q, member, scratch, name):
-    if not on():
-        return h.send(404, {"error": "not found"})
     tab = q.get("tab") or "line"
-    if tab not in TABS:
+    if not tab_on(tab):                              # umbrella or this tab's flag off, or an unknown tab: not found
         return h.send(404, {"error": "not found"})
     import workspace_api as wa
     sport = wa._sport_q(h, srv, q)
@@ -124,4 +165,4 @@ def get_archive(h, srv, q, member, scratch, name):
     if sport in SPORTS:
         return _sports(h, srv, q, sport, tab)
     return h.send(200, {"sport": sport, "tab": tab, "available": False,
-                        "reason": "The line archive is built for CS2, NBA and NFL; this sport's stored lines are not in it yet."})
+                        "reason": "The line archive covers CS2, NBA and NFL."})

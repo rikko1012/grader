@@ -164,13 +164,15 @@ def read(con, league, event_id, player_id, stat, scope):
 
 
 def view(req):
+    # review #12: the flags first (off = not found whatever the input), then validation. This service reads its OWN env:
+    # rollback = SCOUT_ARCHIVE_1220=0 (or SCOUT_WB_MOVEMENT=0) here AND on the esports web service.
+    if any(os.environ.get(f, "1").strip().lower() in ("0", "off", "false", "no") for f in ("SCOUT_ARCHIVE_1220", "SCOUT_WB_MOVEMENT")):
+        return 404, {"error": "not_found"}
     q = req.query or {}
     lg, ev, pid, st = q.get("league"), q.get("event"), q.get("player"), q.get("stat")
     scope = q.get("scope") or "full_game"
     if lg not in LEAGUES or not all(isinstance(v, str) and _ID_RE.match(v) for v in (ev, pid, st, scope)):
         return 400, {"error": "bad_request"}
-    if os.environ.get("SCOUT_ARCHIVE_1220", "1").strip() == "0":
-        return 404, {"error": "not_found"}
 
     def load():
         with web.store_ro() as con:

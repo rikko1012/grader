@@ -94,6 +94,11 @@ def test_view_flag_and_bad_request(con, monkeypatch):
     assert AR.view(types.SimpleNamespace(query={"league": "nba", "event": "e; drop", "player": "p", "stat": "s"}))[0] == 400
     monkeypatch.setenv("SCOUT_ARCHIVE_1220", "0")
     assert AR.view(req)[0] == 404
+    # review #12: the flag first - off is not found whatever the input (never a 400 that says the route exists)
+    assert AR.view(types.SimpleNamespace(query={"league": "mlb", "event": "e; drop"}))[0] == 404
+    monkeypatch.delenv("SCOUT_ARCHIVE_1220")
+    monkeypatch.setenv("SCOUT_WB_MOVEMENT", "0")
+    assert AR.view(req)[0] == 404
 
 
 def test_route_registered_member_only():
