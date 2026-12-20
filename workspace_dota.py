@@ -178,7 +178,7 @@ def remote_labels_on():
     return workspace_sports.no_status_labels_on()
 
 
-def _hold_cold(rows, feeds):
+def _hold_cold(rows, feeds, histories=None):
     """Hold recommendations during startup, keep checked prices and history.
     Cold lines live only in a separate read-only card index. Slip rechecks
     still retry. Never invent a missing model verdict from an empty cache.
@@ -195,7 +195,10 @@ def _hold_cold(rows, feeds):
                 r = dict(r, research_only=True, slip_ok=False, forecast_pending=True)
                 if remote_labels_on():
                     # fix-labels-1220 (NS-1 / ST-1): a definite fact, never the status label 'Updating' (nor "No forecast")
-                    short, reason = 'Research', 'The current line and past results.'
+                    # review: "past results" only when the card has a series for this line (snap histories, line_doc)
+                    has = histories is None or (bool(histories.get(r['offer']['offer_id'])) and history_supported(r))
+                    short, reason = (('Research', 'The current line and past results.') if has else
+                                     ('Line only', 'The app lists this line.'))
                 else:
                     short, reason = 'Updating', 'The current line and history are available while Grader checks the saved forecast.'
                 r['scout'] = dict(r['scout'], hold={'short':short, 'reason':reason},
@@ -330,7 +333,7 @@ def _build():
     _SHORT[0] = dota_pp_direct.enabled() and dota_pp_direct.reading()   # a direct read is running: rebuild in SHORT_KEEP s
     _SHORT[0] = _SHORT[0] or loading                                     # the first estimate load is running: the same
     feeds = {'prizepicks':feed}
-    rows, held = _hold_cold(rows, feeds)
+    rows, held = _hold_cold(rows, feeds, histories)
     _history_points(rows, feeds, histories)
     body = json.dumps({'sport':'dota','records':rows,'feeds':feeds,
                       'platforms':{'prizepicks':{'label':'PrizePicks','kind':'pickem'}}}).encode()
@@ -513,7 +516,7 @@ def _build_both():
     rows = pp_rows + ud_rows
     _SHORT[0] = _apply_estimates(rows) or _SHORT[0]
     feeds = {'prizepicks':pp_feed,'underdog':ud_feed}
-    rows, held = _hold_cold(rows, feeds)
+    rows, held = _hold_cold(rows, feeds, {**histories, **ud_hist})
     _history_points(pp_rows, feeds, histories)
     _history_points(ud_rows, feeds, ud_hist)
     body = json.dumps({'sport':'dota','records':rows,'feeds':feeds,'platforms':PLATFORMS}).encode()

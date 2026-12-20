@@ -220,7 +220,9 @@ def _soccer():
 def test_st1_history_row_waiting_row_and_price_point_are_definite(monkeypatch):
     o, facts = _soccer()
     rec = wx._record(o, facts)
-    assert rec["scout"]["hold"] == {"short": "Research", "reason": "Past results at this stat and period."}
+    # the soccer fixture's history is regulation time for a full-match line: the reason never claims "this period"
+    assert facts["scope"] != o["scope"]
+    assert rec["scout"]["hold"] == {"short": "Research", "reason": "Past results at this stat."}
     assert rec["scout"]["validation"]["label"] == "Research"
     wait = wx._waiting(o)["rec"]
     assert wait["scout"]["hold"]["short"] == "Line only" and "No forecast" not in _texts(wait)
@@ -282,3 +284,28 @@ def test_hub_failed_refresh_keeps_view_only_rows_as_info():
     js = (Path(__file__).resolve().parents[1] / "web" / "upgrade-hub.js").read_text(encoding="utf-8")
     assert "const failedView=!!R.boards[r.sport]?.refreshFailed&&(infoOnly(r)||notOffered(r)||C.oneSided(r)||!!r.extra);" in js
     assert "disabled>${failedView?'Info':add[0]}</button>" in js
+
+
+def test_dota_cold_row_names_past_results_only_when_its_card_has_them(monkeypatch):
+    import workspace_dota as d
+    monkeypatch.setattr(d._TL, "cold", True, raising=False)
+
+    def row(oid):
+        return {"market": {"stat": "kills"}, "offer": {"platform": "underdog", "offer_id": oid},
+                "scout": {"grade": None, "hold": None, "validation": None}, "history": {"l5": None, "l10": None, "l20": None}}
+    shown, held = d._hold_cold([row("a"), row("b")], {}, {"a": [{"value": 7}]})
+    assert held == {("underdog", "a"), ("underdog", "b")}
+    by = {r["offer"]["offer_id"]: r["scout"]["hold"] for r in shown}
+    assert by["a"] == {"short": "Research", "reason": "The current line and past results."}
+    assert by["b"] == {"short": "Line only", "reason": "The app lists this line."}
+    assert not any(w in json.dumps(by) for w in STATUS)
+
+
+def test_st1_history_at_another_scope_never_claims_this_period():
+    o, facts = _soccer()
+    same = wx._record(o, dict(facts, scope=o["scope"]))
+    assert same["scout"]["hold"] == {"short": "Research", "reason": "Past results at this stat and period."}
+    rec = wx._record(o, facts)
+    assert facts["scope"] != o["scope"]
+    assert rec["scout"]["hold"] == {"short": "Research", "reason": "Past results at this stat."}
+    assert "regulation time" in rec["scout"]["validation"]["detail"]

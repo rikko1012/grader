@@ -463,8 +463,12 @@ LEGACY_HISTORY_HOLD = {'short': 'Player research', 'reason': 'Verified game hist
 LINE_ONLY_HOLD = {'short': 'Line only', 'reason': 'The app lists this line.'}
 
 
-def _history_hold(sport):
-    return HISTORY_HOLD if sport in ('soccer', 'tennis') and remote.no_status_labels_on() else LEGACY_HISTORY_HOLD
+def _history_hold(sport, other_scope=False):
+    if sport not in ('soccer', 'tennis') or not remote.no_status_labels_on():
+        return dict(LEGACY_HISTORY_HOLD)
+    # review: history kept at another scope than the line's period (soccer regulation time vs a full-match line - the detail
+    # sentence says so) never claims "this period"
+    return dict(HISTORY_HOLD, reason='Past results at this stat.') if other_scope else dict(HISTORY_HOLD)
 
 
 def _held_estimate(record, f):
@@ -543,7 +547,7 @@ def _record(o, research, forecast=None):
         'scout': {'side': None, 'read_rev': 'history-only', 'p_side': None, 'p_over': None, 'p_under': None,
                   'p_push': None, 'projection': None, 'range80': None, 'grade': None, 'units': None,
                   'stake_reason': None, 'model_version': None, 'forecast_at': None,
-                  'hold': dict(_history_hold(o['sport'])),
+                  'hold': _history_hold(o['sport'], scope != period),
                   'validation': {'kind': 'history', 'label': _history_hold(o['sport'])['short'], 'detail': context_note}},
         'history': {**{f'l{n}': _tally(games, o['line'], n) for n in (5, 10, 20)},
                     'avg': sum(g['value'] for g in games[:10])/len(games[:10]) if games else None, 'recent': None,
