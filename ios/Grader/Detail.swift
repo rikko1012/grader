@@ -36,6 +36,9 @@ struct ResearchSheet:View {
                     if study.title != "Line Lab" {
                         Text(study.title).font(.title.bold()).tracking(-0.65)
                         Text(study.subtitle).font(.subheadline).foregroundStyle(Ink.muted).padding(.top,-15)
+                        if let note=study.historyNote,!note.isEmpty,!custom {
+                            Label(note,systemImage:"clock").font(.footnote).foregroundStyle(Ink.muted)
+                        }
                         if let url=study.link{
                             ShareLink(item:url){Label("Share original line · "+study.target.label,systemImage:"square.and.arrow.up")}.font(.subheadline.weight(.medium))
                         }

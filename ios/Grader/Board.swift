@@ -12,48 +12,89 @@ enum PhoneBridge {
       document.addEventListener('click',e=>{
         if(e.isTrusted && e.target.closest?.('a,button,[role="button"]'))send({action:'gesture'});
       },true);
-      function openLab(header) {
-        const doc=header?.__v3Card?.doc, r=doc?.record;
-        if (!header || !r?.player || !r?.offer || !r?.market || !Number.isFinite(r.offer.line)) {
-          send({action:'lab'});return;
-        }
-        // Read only the card document accepted for this offer by the live site, when the user asks.
+      // Read the site's accepted card at tap time. A hidden, loading or replaced card has no study.
+      function currentCard() {
+        const box=document.getElementById('hub-detail');
+        if (!box?.getClientRects().length || box.closest('[hidden]') || getComputedStyle(box).visibility!=='visible') return;
+        const doc=box.querySelector(':scope > .h-card-head')?.__v3Card?.doc, r=doc?.record;
+        if (!r?.player?.name || !r.market || !Number.isFinite(r.offer?.line) || Math.abs(r.offer.line)>10000) return;
+        const key=[r.sport,r.offer.platform,r.offer.offer_id].join('|');
+        const selected=box.querySelector('#hub-card-line')?.value;
+        if ((box.dataset.id && box.dataset.id!==key) || (selected && selected!==key)) return;
+        return doc;
+      }
+      function openLab() {
+        const doc=currentCard(), r=doc?.record;
+        if (!r) {send({action:'lab'});return;}
         const list=doc.history?.series?.length ? doc.history.series : doc.history?.hltv_series;
         const samples=(Array.isArray(list)?list:[])
           .filter(g=>Number.isFinite(g?.value) && Math.abs(g.value)<=10000).slice(0,20)
-          .map(g=>({label:text([g.date,g.opponent].filter(Boolean).join(' · ')),value:g.value})).reverse();
-        send({action:'lab',study:{title:text(r.player.name),subtitle:text([r.market.stat_label||r.market.stat,
+          .map(g=>({label:text([text(g.date).replace(/^(\d{4}-\d{2}-\d{2})T.*/,'$1'),g.opponent||g.opp].filter(Boolean).join(' · ')),value:g.value})).reverse();
+        const study={title:text(r.player.name),subtitle:text([r.market.stat_label||r.market.stat,
           r.market.period_label||r.market.period,r.offer.platform_label||r.offer.platform].filter(Boolean).join(' · ')),
           sport:text(r.sport),player:text(r.player.key),stat:text(r.market.stat),period:text(r.market.period),
-          book:text(r.offer.platform),target:r.offer.line,samples}});
+          book:text(r.offer.platform),target:r.offer.line,samples};
+        const scope=doc.history?.scope || r.history?.scope;
+        if (r.sport==='soccer' && scope==='regulation') {
+          study.historyNote='Historical soccer results cover regulation time.';
+          if (r.market.period==='full_game') study.historyNote+=' The app’s full-match settlement rules still apply.';
+        }
+        send({action:'lab',study});
       }
       const listen = (node,fn) => node.addEventListener('click',e=>{
         if (!e.isTrusted) return;
         e.preventDefault(); e.stopPropagation();fn();
       });
-      function button(label,style,fn) {
+      const chart='<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 16.5h14M5.5 13.5V9M10 13.5V4M14.5 13.5V7"/></svg>';
+      const options='<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 6h3m3 0h8M3 14h8m3 0h3"/><circle cx="7.5" cy="6" r="1.5"/><circle cx="12.5" cy="14" r="1.5"/></svg>';
+      function button(label,style,fn,icon='') {
         const b=document.createElement('button');b.type='button';b.className=style;b.dataset.pgIos='1';
-        b.textContent=label;listen(b,fn);return b;
+        const span=document.createElement('span');span.textContent=label;
+        if (icon) b.innerHTML=icon;
+        b.appendChild(span);listen(b,fn);return b;
       }
+      // Reserve the action column *before* the site measures and reveals its selected tab on redraw.
+      const style=document.createElement('style');
+      style.textContent=`
+        #u-hub #hub-detail > .v3p-tabs3{display:grid;grid-template-columns:minmax(0,1fr) 88px;align-items:center}
+        #u-hub #hub-detail > .v3p-tabs3 > .v3p-tabs3__in{min-width:0}
+        html[data-ui-v3] #u-hub #hub-detail.v3p-l3 > .v3p-tabs3 > button[data-pg-ios]{
+          position:relative;display:flex;align-items:center;justify-content:center;gap:4px;
+          min-height:48px;padding:0;border:0;background:none;color:var(--c-text);font:600 13px/1 var(--c-body)}
+        #hub-detail .v3p-tabs3 > button[data-pg-ios]::before{
+          content:"";position:absolute;inset:8px 1px;border-radius:10px;background:var(--c-blue);opacity:.12}
+        #hub-detail .v3p-tabs3 > button[data-pg-ios]:active::before{opacity:.24}
+        #hub-detail .v3p-tabs3 > button[data-pg-ios] svg{
+          width:16px;height:16px;fill:none;stroke:var(--c-blue);stroke-width:2;stroke-linecap:round}
+      `;
+      document.head.appendChild(style);
       function install() {
         const sheet=document.getElementById('sc-v3-more');
         if(sheet && !sheet.hidden && !sheet.querySelector('[data-pg-ios]')) {
           const g=document.createElement('div');g.className='sc-more__g';g.dataset.pgIos='1';
-          g.innerHTML='<div class="sc-more__h">On this iPhone</div><div class="sc-more__list"></div>';
-          const box=g.lastElementChild;
-          box.append(button('Line Lab','sc-more__a',()=>openLab(null)),
-                     button('iPhone options','sc-more__a',()=>send({action:'settings'})));
-          sheet.appendChild(g);
+          g.setAttribute('role','group');g.setAttribute('aria-label','On this iPhone');
+          g.innerHTML='<div class="sc-more__h" aria-hidden="true">On this iPhone</div><div class="sc-more__list"></div>';
+          const afterClosing=fn=>()=>{
+            // Use the site's close handler to restore focus and reset both More triggers.
+            const scrim=document.querySelector('.sc-v3-scrim:not([hidden])');
+            if (!sheet.hidden && scrim?.getClientRects().length) scrim.click();
+            fn();
+          };
+          g.lastElementChild.append(button('Line Lab','sc-more__a',afterClosing(openLab),chart),
+                     button('iPhone options','sc-more__a',afterClosing(()=>send({action:'settings'})),options));
+          sheet.insertBefore(g,sheet.querySelector(':scope > .sc-more__g[aria-label="Legal"]'));
         }
-        const tabs=document.querySelector('#hub-detail > .v3p-tabs3 > .v3p-tabs3__in');
-        if(tabs && !tabs.querySelector('[data-pg-ios]')) {
-          const b=button('Line Lab','',()=>openLab(document.querySelector('#hub-detail > .h-card-head')));
-          b.setAttribute('aria-label','Open this line in Line Lab on iPhone');
-          tabs.appendChild(b);
+        const tabs=document.querySelector('#hub-detail > .v3p-tabs3 > .v3p-tabs3__in[role="tablist"]');
+        if(tabs) {
+          const b=tabs.parentElement.querySelector(':scope > button[data-pg-ios]') || button('Line Lab','',openLab,chart);
+          const r=currentCard()?.record;
+          b.setAttribute('aria-label',r ? ['Line Lab for '+text(r.player.name),r.market.stat_label||r.market.stat,
+              r.offer.line,r.market.period_label||r.market.period,r.offer.platform_label||r.offer.platform].join(', ') : 'Open Line Lab');
+          if (tabs.nextElementSibling!==b) tabs.after(b);
         }
         const foot=document.querySelector('body.m3 footer .wrap');
         if(foot && !foot.querySelector('[data-pg-ios]')) {
-          foot.appendChild(button('Line Lab on iPhone','tl',()=>openLab(null)));
+          foot.appendChild(button('Line Lab on iPhone','tl',openLab));
         }
       }
       let queued=false;

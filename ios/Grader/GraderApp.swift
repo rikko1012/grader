@@ -38,6 +38,10 @@ final class PhoneScene:NSObject,UIWindowSceneDelegate {
                     let first=inbox.next;inbox.next=nil
                     await live.start(first)
                 }
+                .onContinueUserActivity(NSUserActivityTypeBrowsingWeb){activity in
+                    if let url=activity.webpageURL{live.openShared(url)}
+                }
+                .onOpenURL{url in live.openShared(url)}
                 .onChange(of:inbox.next){_,action in
                     guard started,let action else{return}
                     inbox.next=nil;Task{await live.quickAction(action)}
@@ -95,7 +99,7 @@ struct SessionView:View {
             }else if live.loading {
                 ZStack{Ink.base;ProgressView().tint(Ink.blue).accessibilityLabel("Opening Prop Grader")}
             }
-            if phase == .background{Ink.base.ignoresSafeArea()}
+            if phase != .active{Ink.base.ignoresSafeArea().accessibilityHidden(true)}
         }
         .sheet(item:$live.study){study in ResearchSheet(study:study)}
         .sheet(isPresented:Binding(get:{live.share != nil},set:{if !$0{live.share=nil}}),onDismiss:{
@@ -104,6 +108,7 @@ struct SessionView:View {
         .confirmationDialog("On this iPhone",isPresented:$live.options,titleVisibility:.visible){
             Button("Refresh"){live.refresh()}
             Button("Open Line Lab"){live.study = .empty}
+            Button("My picks"){Task{await live.quickAction("picks")}}
             Button("Sign out and clear website data",role:.destructive){clear=true}
             Button("Cancel",role:.cancel){}
         }

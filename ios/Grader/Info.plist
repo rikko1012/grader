@@ -22,6 +22,12 @@
 	<false/>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
+	<key>NSCameraUsageDescription</key>
+	<string>Take a photo to attach to your Prop Grader review. Photos you publish are public.</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>Save a Prop Grader lineup image to Photos when you choose Save Image.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>Choose a photo to attach to your Prop Grader review. Photos you publish are public.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>
@@ -31,11 +37,11 @@
 	<array>
 		<dict>
 			<key>UIApplicationShortcutItemIconSymbolName</key>
-			<string>rectangle.grid.1x2</string>
+			<string>checkmark.circle</string>
 			<key>UIApplicationShortcutItemTitle</key>
-			<string>Board</string>
+			<string>My picks</string>
 			<key>UIApplicationShortcutItemType</key>
-			<string>com.propsgrader.ios.board</string>
+			<string>com.propsgrader.ios.picks</string>
 		</dict>
 		<dict>
 			<key>UIApplicationShortcutItemIconSymbolName</key>

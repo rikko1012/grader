@@ -2,7 +2,7 @@ import Foundation
 @main enum Checks {
     static func main() throws {
         precondition(Site.publicRoot.absoluteString=="https://propsgrader.com/")
-        precondition(Site.board().absoluteString=="https://cs2-scout.onrender.com/#/board?sport=all")
+        precondition(Site.board().absoluteString=="https://cs2-scout.onrender.com/#/board")
         precondition(Site.showsBack(URL(string:"https://propsgrader.com/terms")!))
         precondition(Site.showsBack(URL(string:"https://propsgrader.com/?view=classic#moneylines")!))
         precondition(!Site.showsBack(Site.board()))
@@ -19,8 +19,25 @@ import Foundation
         for spoof in ["https://propsgrader.com.example.com/","https://someone@propsgrader.com/","http://propsgrader.com/","https://cs2-scout.onrender.com:444/","file:///etc/","javascript:alert(1)","https://foo.onrender.com","https://propsgrader.com@example.net"]{
             precondition(!Site.firstParty(URL(string:spoof)))
         }
-        precondition(Site.provider(URL(string:"https://api.whop.com/oauth/authorize")!))
-        precondition(!Site.provider(URL(string:"https://whop.com.example.com/")!))
+
+        // An authorization redirect is accepted only from the selected first-party login challenge.
+        let expected="checked-state-123"
+        let origin="https://api.whop.com/oauth/authorize"
+        let auth=origin+"?state="+expected+"&client_id=app&response_type=code&code_challenge_method=S256&code_challenge="+String(repeating:"a",count:43)+"&redirect_uri=https%3A%2F%2Fcs2-scout.onrender.com%2Fauth%2Fcallback"
+        precondition(Site.loginState(URL(string:auth)!)==expected)
+        for wrong in [auth+"&state=b",auth.replacingOccurrences(of:"api.whop.com",with:"api.whop.com.example.org"),
+                      auth.replacingOccurrences(of:"S256",with:"plain"),auth.replacingOccurrences(of:"%2Fcallback",with:"%2Fother"),
+                      auth.replacingOccurrences(of:"https://",with:"http://")]{
+            precondition(Site.loginState(URL(string:wrong)!)==nil)
+        }
+        let reply="https://cs2-scout.onrender.com/auth/callback?code=a%2Bb%26c&state="+expected
+        precondition(Site.exactItems(Site.completion(URL(string:reply)!,expected:expected)!)?["code"]=="a+b&c")
+        for wrong in [reply+"&code=other",reply+"&state="+expected,reply+"&error=expired",reply+"#bad",reply+"/",
+                      reply.replacingOccurrences(of:"onrender.com",with:"onrender.com.example.com"),
+                      reply.replacingOccurrences(of:"callback?",with:"logout?"),reply.replacingOccurrences(of:"checked",with:"changed")]{
+            precondition(Site.completion(URL(string:wrong)!,expected:expected)==nil)
+        }
+        precondition(Site.signInTarget(URL(string:"https://propsgrader.com/auth/login?next=//other.com")!,for:nil).host==Site.callbackHost)
         precondition(!Site.testOrigin(URL(string:"http://127.0.0.1:8764/")))
         let samples:[Double]=[4,5,5,6,7]
         precondition(Split(samples,line:5)?.ties==2 && Split(samples,line:5)?.above==2 && Split(samples,line:5)?.below==1)
@@ -33,7 +50,19 @@ import Foundation
         let study=Study.decode(msg)!
         precondition(study.samples.count==1 && study.samples[0].value==0 && Site.firstParty(study.link))
         let decoded=URLComponents(url:study.link!,resolvingAgainstBaseURL:false)!.queryItems!
-        precondition(decoded.count==6 && decoded[1].value=="a&next=/+" && study.link!.host=="propsgrader.com")
+        precondition(decoded.count==6 && decoded[1].value=="a&next=/+" && study.link!.host==Site.callbackHost)
+        precondition(Site.sharedLine(study.link!)==study.link!)
+        let webLine=study.link!.absoluteString.replacingOccurrences(of:Site.callbackHost,with:"propsgrader.com")
+        let deep=URL(string:webLine)!
+        precondition(Site.sharedLine(deep)==study.link!)
+        let login=Site.signInTarget(URL(string:"https://propsgrader.com/auth/login")!,for:deep)
+        precondition(Site.exactItems(login)?["next"]=="/?"+study.link!.query!)
+        for wrong in [webLine+"&token=abc",webLine+"&player=other",webLine+"#/ev",webLine.replacingOccurrences(of:"line=5.5",with:"line=NaN"),webLine.replacingOccurrences(of:"propsgrader.com",with:"example.com")]{
+            precondition(Site.sharedLine(URL(string:wrong)!)==nil)
+        }
+        msg["target"]=7
+        msg["historyNote"]="Regulation only"
+        precondition(Study.decode(msg)?.link?.query?.hasSuffix("&line=7")==true && Study.decode(msg)?.historyNote=="Regulation only")
         msg["target"]=false
         precondition(Study.decode(msg)==nil && Study.empty.link==nil)
         msg["target"]=1
