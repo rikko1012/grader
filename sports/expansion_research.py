@@ -389,7 +389,7 @@ TWIN_STATS = ('games_won', 'games_played', 'sets_won', 'sets_played', 'tie_break
 TWIN_PROBE = 'games_played'
 
 
-def _tour_twin_identity(history, offer, matches, identity, checked, memo=None):
+def _tour_twin_identity(history, offer, matches, identity, checked, memo=None, previous=None):
     """fix-expid-1220 (sweep 2026-12-20 ST-3, history.ud_tour_twin_on): an Underdog WTA 125K / ATP Challenger line resolves
     to the 365Scores store only, where e.g. Alexandrova had 4 stored matches ('Under 5 player matches', no chance) while
     PrizePicks read the same match from the ESPN tour store (L10 10, graded). The tour store's identity of the SAME match
@@ -401,7 +401,9 @@ def _tour_twin_identity(history, offer, matches, identity, checked, memo=None):
         set-score lines of a match move together. Such a player's lines already show no chance on member pages; a player
         with MIN_GAMES+ readable 365Scores matches keeps his identity, so no shown chance moves.
     Aces / double faults / break points (theScore rows in the tour store) and component lines keep the resolve answer.
-    Any read failure keeps the resolve answer."""
+    A read failure never moves a line (transient-failure rule): it keeps the identity its last research entry held
+    (`previous`) when that was this tour-store twin, otherwise the resolve answer; a failed decision is not memoised."""
+    twin = None
     try:
         twin = history.tour_twin(offer, matches, identity)
         if not twin:
@@ -430,7 +432,9 @@ def _tour_twin_identity(history, offer, matches, identity, checked, memo=None):
             memo[token] = move
         return twin if move else identity
     except (OSError, ValueError, KeyError, TypeError, history.sqlite3.Error):
-        return identity
+        held = isinstance(previous, dict) and isinstance(twin, dict) and all(
+            previous.get(k) == twin.get(k) for k in ('competition', 'event_id', 'player_id'))
+        return twin if held else identity
 
 
 def _other_competition_games(checked, index, identity, offer, scope, component, before, catalogs, history):
@@ -740,7 +744,8 @@ def _publish(sport, budget_s=20, results_at=None):
             continue
         identity = resolve(offer)
         if sport == 'tennis' and offer.get('platform') == 'underdog' and history.ud_tour_twin_on():
-            identity = _tour_twin_identity(history, offer, matches, identity, checked, twin_memo)
+            identity = _tour_twin_identity(history, offer, matches, identity, checked, twin_memo,
+                                           (previous.get(k) or {}).get('identity'))
         current_draw = False
         if not identity and draw_links and k in active_keys:
             identity = draw_links.lookup(offer, members.get(k))

@@ -317,3 +317,70 @@ def test_links_route_is_admin_only_bounded_and_reads_worker_files(tmp_path, monk
     (tmp_path / 'soccer' / 'detail-unlinked.json').unlink()
     assert L.fotmob_unlinked('soccer', 2) == {'state': 'absent', 'rows': []}
     assert L._limit(req(limit='9999')) == 200 and L._limit(req(limit='x')) == 50
+
+
+def test_st3_read_failure_keeps_the_last_identity():
+    """Transient-failure rule (review of 54f84201a): a failed store read never moves a line. A line whose last research
+    entry already held the tour-store twin keeps it; one that held the 365Scores identity keeps that; nothing is memoised."""
+    class Broken(_History):
+        def history_games(self, *a):
+            raise self.sqlite3.OperationalError('locked')
+    from sports.expansion_research import _tour_twin_identity
+    memo = {}
+    offer = dict(UD, start='2099-01-01T00:00:00Z')
+    got = _tour_twin_identity(Broken({}), offer, [], LOW_ID, lambda comp: f'/{comp}.db', memo, dict(TOUR_ID))
+    assert got == TOUR_ID and memo == {}
+    assert _tour_twin_identity(Broken({}), offer, [], LOW_ID, lambda comp: f'/{comp}.db', memo, dict(LOW_ID)) == LOW_ID
+    assert _tour_twin_identity(Broken({}), offer, [], LOW_ID, lambda comp: f'/{comp}.db', memo, None) == LOW_ID
+    other = dict(TOUR_ID, player_id='wta:player:espn:77')                  # the opponent's twin: not this line's
+    assert _tour_twin_identity(Broken({}), offer, [], LOW_ID, lambda comp: f'/{comp}.db', memo, other) == LOW_ID
+
+
+def test_st3_publish_saves_the_tour_identity_flag_on_only(tmp_path, monkeypatch):
+    """The research call site itself (expansion_research._publish): an Underdog WTA 125K games_played line of a player with
+    2 readable 365Scores matches and 6 in the ESPN tour store is saved under the tour identity; flag off, as before."""
+    from contextlib import closing
+    from sports import expansion_research as r, store
+    from sports.expansion import isolated_database
+    from sports.contracts import Event, StatObservation
+    now, start = '2026-12-20T10:00:00Z', '2026-12-20T14:30:00Z'
+    monkeypatch.setenv('SCOUT_EXPANSION_DATA_DIR', str(tmp_path))
+    monkeypatch.setattr(r, 'now_utc', lambda: now)
+    root = tmp_path / 'tennis'
+    root.mkdir()
+    o = dict(UD, platform='underdog', variant='balanced', line=20.5, sides={'over': {}, 'under': {}},
+             observed_at=now, event_id='tennis:underdog:1', player_id='tennis:underdog:a', offer_id='one', revision='v1')
+    monkeypatch.setattr(r.boards, 'board', lambda q: (200, {'offers': [o]}))
+    history.atomic_json(root / 'current-matches.json', [TOUR, LOW])
+
+    def seed(comp, league, source, pid, n):
+        with closing(store.connect(isolated_database(tmp_path, comp))) as c:
+            rows = []
+            for i in range(n):
+                ev, day = f'wta:{source}:{comp}:past:{i}', f'2026-12-{i + 1:02d}T10:00:00Z'
+                rows += [Event(ev, league, 2026, 'unknown', None, None, day, source, status='final',
+                               observed_at=day, known_at=day),
+                         StatObservation(ev, league, pid, 'player', 'full_game', 'no', 'games_played', 'count',
+                                         20 + i, 'played', source, str(i), True, day, day)]
+            rows.append(Event((TOUR if comp == 'wta' else LOW)['event_id'], league, 2026, 'unknown', None, None, start,
+                              source, status='scheduled', observed_at=now, known_at=now))
+            out = store.put_many(c, rows)
+            assert not out.get('quarantined'), out
+    seed('wta125', 'wta', '365scores', LOW_ID['player_id'], 2)
+    seed('wta', 'wta', 'espn', TOUR_ID['player_id'], 6)
+
+    def run():
+        (root / 'research-carry.json').unlink(missing_ok=True)       # never carry the last pass: re-read every time
+        r._publish('tennis', budget_s=8, results_at=now)
+        return r.saved('tennis')['players'][r.key(o)]
+    monkeypatch.setenv('SCOUT_TENNIS_UD_TOUR_TWIN', '0')
+    off = run()
+    assert off['identity'] == LOW_ID and len(off['games']) == 2
+    monkeypatch.setenv('SCOUT_TENNIS_UD_TOUR_TWIN', '1')
+    on = run()
+    assert on['identity'] == TOUR_ID and len(on['games']) == 6
+    # a break-points line of the same player keeps the 365Scores identity (its tour-store rows are theScore's)
+    bp = dict(o, stat='breakpoints_won', line=2.5, offer_id='two')
+    monkeypatch.setattr(r.boards, 'board', lambda q: (200, {'offers': [o, bp]}))
+    r._publish('tennis', budget_s=8, results_at=now)
+    assert r.saved('tennis')['players'][r.key(bp)]['identity'] == LOW_ID
