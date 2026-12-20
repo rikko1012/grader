@@ -1641,8 +1641,18 @@ def main(argv=None):
     if a.cmd and a.cmd[0] == "snapshots":
         from . import prebuilt
         rep = prebuilt.build(a.cmd[1:] or None)
+        ok = all(r.get("ok") for r in rep.values())
+        if ok and rep and len(a.cmd) == 1 and os.environ.get("_SCOUT_RESEARCH_WINDOW"):
+            try:
+                from . import research_publish
+                status = research_publish.after_snapshots()
+                if status is not None:
+                    print(json.dumps({"research_prebuilt": status}), file=sys.stderr)
+            except Exception as exc:
+                # An optional directory can never alter the scheduled snapshot result or exit code.
+                print(json.dumps({"research_prebuilt": {"error": type(exc).__name__}}), file=sys.stderr)
         print(json.dumps(rep))
-        raise SystemExit(0 if all(r.get("ok") for r in rep.values()) else 1)
+        raise SystemExit(0 if ok else 1)
     srv = serve(a.host, a.port)
     try:
         srv.serve_forever()

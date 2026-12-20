@@ -232,7 +232,8 @@ def _research(result, start):
     remaining = max(0, 27 - (time.monotonic() - start))
     skipped = ("skipped_import" if result["applied"] or result["errors"] else
                "skipped_time" if remaining < 4 else None)
-    attempts = {} if skipped else research_publish.run(seconds=remaining, rss_limit_mb=80)
+    attempts = {} if skipped else research_publish.run(
+        seconds=remaining, rss_limit_mb=80, visible_only=os.getenv("SCOUT_NEWSPORT_MEMBER_SNAPSHOT") != "1")
     status = research_publish.diagnostics(attempts, skipped)
     result["research"] = status
     # The drain persisted its own status before auxiliary work. Keep that
@@ -251,6 +252,7 @@ def _research(result, start):
 
 def main():
     from ..config import DATA_DIR
+    from .. import flags
     if os.environ.get('SCOUT_NEW_SPORTS_IMPORT')!='1':
         print(json.dumps({'state':'disabled'}));return
     result=drain(root(),DATA_DIR/'new_sports')
@@ -265,7 +267,8 @@ def main():
                 result['role_averages'] = role_publish.run(seconds=27)
             except Exception as exc:
                 result['role_averages'] = {'error': type(exc).__name__}
-    if os.getenv("SCOUT_RESEARCH_1220") != "0" and os.getenv("SCOUT_NEWSPORT_MEMBER_SNAPSHOT") == "1":
+    if os.getenv("SCOUT_RESEARCH_1220") != "0" and (
+            os.getenv("SCOUT_NEWSPORT_MEMBER_SNAPSHOT") == "1" or flags.on("SPORTS_API")):
         try:
             _research(result, start)
         except Exception as exc:

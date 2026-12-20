@@ -1,4 +1,5 @@
 """Single-writer, atomic research directory publication in idle import slots."""
+import math
 import os
 from pathlib import Path
 import threading
@@ -6,7 +7,7 @@ import time
 
 from offer_contracts.research import MAX_BYTES, pack
 
-from . import config, role_publish
+from . import config, flags, role_publish
 
 
 SPORTS = role_publish.SPORTS
@@ -65,21 +66,64 @@ def _visible(sport):
     return member_on(sport)
 
 
-def run(seconds=12, *, rss_limit_mb=None):
+def after_snapshots():
+    """Use only the unused tail of a successful scheduled prebuilt job. No new job or provider."""
+    marker = os.getenv("_SCOUT_RESEARCH_WINDOW")
+    if (not marker or os.getenv("SCOUT_RESEARCH_1220") == "0" or not flags.on("SPORTS_API")
+            or os.getenv("SCOUT_NEW_SPORTS_IMPORT") == "1"):
+        return None
+    try:
+        deadline, cap = map(float, marker.split("|"))
+    except ValueError:
+        return None
+    if not math.isfinite(deadline) or not math.isfinite(cap):
+        return None
+    seconds = min(9, deadline - time.monotonic() - 15)
+    if seconds < 4:
+        return diagnostics({}, "skipped_time")
+    # Leave space for a batch and the serialized result below the scheduler's hard cap.
+    limit = min(192, cap - 24)
+    rss = _rss_mb()
+    if rss is None or rss + 8 >= limit:
+        return diagnostics({}, "skipped_memory")
+    return diagnostics(run(seconds=seconds, rss_limit_mb=limit, visible_only=True))
+
+
+def _claim(file):
+    """No wait. Closing the handle or losing the process releases the cross-process lease."""
+    try:
+        if os.name == "nt":
+            import msvcrt
+            file.seek(0)
+            msvcrt.locking(file.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(file.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        return False
+    return True
+
+
+def run(seconds=12, *, rss_limit_mb=None, visible_only=False):
     if os.environ.get("SCOUT_RESEARCH_1220") == "0" or seconds < 4 or not _WRITER.acquire(False):
         return {}
     try:
         def guard():
             if rss_limit_mb and (_rss_mb() or 0) >= rss_limit_mb:
                 raise _Pressure
-        return _publish(time.monotonic() + min(seconds, 18), guard)
+        end = time.monotonic() + min(seconds, 18)
+        directory = folder()
+        directory.mkdir(parents=True, exist_ok=True)
+        with (directory / ".publisher.lock").open("a+b") as lease:
+            if not _claim(lease):
+                return {}
+            return _publish(end, guard, visible_only)
     finally:
         _WRITER.release()
 
 
-def _publish(end, guard):
+def _publish(end, guard, visible_only=False):
     directory = folder()
-    directory.mkdir(parents=True, exist_ok=True)
     cursor = directory / "cursor"
     try:
         start = int(cursor.read_text(encoding="ascii")) % len(SPORTS)
@@ -93,9 +137,11 @@ def _publish(end, guard):
         path = directory / (sp + ".json")
         if _fresh(path, role_publish.REFRESH):
             continue
-        role_publish._write(cursor, str((i+1) % len(SPORTS)).encode())
         try:
             guard()
+            if visible_only and not _visible(sp):
+                continue
+            role_publish._write(cursor, str((i+1) % len(SPORTS)).encode())
             from . import player_research_context, research_catalog
             at = int(time.time())
             zones = player_research_context.Zones(at) if sp == "nba" else None

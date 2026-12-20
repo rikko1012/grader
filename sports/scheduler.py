@@ -1018,6 +1018,13 @@ def _child_env(spec):
     e.update({"OPENBLAS_NUM_THREADS": "1", "OMP_NUM_THREADS": "1", "MKL_NUM_THREADS": "1", "MALLOC_ARENA_MAX": "2",
               "PYTHONUNBUFFERED": "1"})
     e.update(spec.get("env") or {})
+    # Reuse one existing worker only when the normal publication slot does not exist.
+    # The monotonic deadline includes process startup and all prebuilt work.
+    e.pop("_SCOUT_RESEARCH_WINDOW", None)
+    if (spec.get("argv") == _py("-m", "sports.service", "snapshots") and flags.on("SPORTS_API")
+            and e.get("SCOUT_NEW_SPORTS_IMPORT") != "1" and e.get("SCOUT_RESEARCH_1220") != "0"
+            and spec.get("timeout_s") and spec.get("cap_mb")):
+        e["_SCOUT_RESEARCH_WINDOW"] = f"{time.monotonic() + spec['timeout_s']}|{spec['cap_mb']}"
     return e
 
 
