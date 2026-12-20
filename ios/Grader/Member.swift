@@ -1,242 +1,277 @@
+import Foundation
 import SwiftUI
 import WebKit
-import CryptoKit
+import UniformTypeIdentifiers
 
-/// Only first-party reads go through this client. Never forward a member credential on redirect.
-final class DirectOnly: NSObject, URLSessionTaskDelegate {
-    func urlSession(_ session:URLSession,task:URLSessionTask,
-                    willPerformHTTPRedirection response:HTTPURLResponse,newRequest request:URLRequest,
-                    completionHandler:@escaping (URLRequest?)->Void) {completionHandler(nil)}
-}
-enum MemberHost {
-    // Host-only cookie issued by the current canonical Whop callback. See whop_auth.login_origin_redirect.
-    static let origin=URL(string:"https://cs2-scout.onrender.com")!
-    static let login=URL(string:"https://propsgrader.com/auth/login")!
-    static func allows(_ url:URL?) -> Bool {
-        guard let u=url,u.scheme=="https",let h=u.host?.lowercased(), u.user==nil,u.password==nil,u.port==nil || u.port==443 else{return false}
-        if h==origin.host || h=="propsgrader.com" {
-            return ["/auth/login","/auth/callback"].contains(u.path)
-        }
-        return (h=="whop.com" || h.hasSuffix(".whop.com")) && !u.path.hasPrefix("/checkout")
+@MainActor final class WeakBridge:NSObject,WKScriptMessageHandler {
+    weak var owner:GraderSession?
+    init(_ owner:GraderSession) {self.owner=owner}
+    func userContentController(_ userContentController:WKUserContentController,didReceive message:WKScriptMessage) {
+        guard let owner, message.name==PhoneBridge.name, message.webView === owner.web,
+              message.frameInfo.isMainFrame, let source=message.frameInfo.request.url,
+              (Site.firstParty(source) || Site.testOrigin(source)),source.host==owner.web.url?.host,
+              let body=message.body as? [String:Any] else{return}
+        if body["action"] as? String=="settings"{owner.options=true;return}
+        guard body["action"] as? String=="lab" else{return}
+        if let input=body["study"] {
+            guard let safe=Study.decode(input) else{return}
+            owner.study=safe
+        } else {owner.study = .empty}
     }
 }
-@MainActor
-final class MemberStore: ObservableObject {
-    @Published var connected=false
-    @Published var checking=false
-    @Published var sessionMessage:String?
-    @Published var sport="nfl"
-    @Published var live=[ResearchLine]()
-    @Published var busy=false
-    @Published var errorText:String?
-    @Published var lastChecked:Date?
-    @Published var skipped=0
-    @Published var favorites:Set<String> {
-        didSet {UserDefaults.standard.set(Array(favorites),forKey:"saved-players-v1")}
+
+@MainActor final class GraderSession:NSObject,ObservableObject,WKNavigationDelegate,WKUIDelegate {
+    @Published var options=false
+    @Published var study:Study?
+    @Published var loading=true
+    @Published var signingIn=false
+    @Published var issue:String?
+    @Published var dialog:SiteDialog?
+    @Published var share:URL?
+    @Published var auxPage=false
+    private var lastSiteURL:URL?
+    private var loaded=false
+    private var inFlightLogin=false
+    private var pending:String?
+    private var recovery:Date?
+    private var activeDownload:WKDownload?
+    private var downloadPath:URL?
+    private let control=UIRefreshControl()
+    private let dataStore=WKWebsiteDataStore.default()
+    lazy var web:WKWebView = {
+        let config=WKWebViewConfiguration()
+        config.websiteDataStore=dataStore
+        config.allowsInlineMediaPlayback=true
+        config.userContentController.add(WeakBridge(self),name:PhoneBridge.name)
+        PhoneBridge.start(on:config.userContentController)
+        let w=WKWebView(frame:.zero,configuration:config)
+        w.allowsBackForwardNavigationGestures=true
+        w.navigationDelegate=self
+        w.uiDelegate=self
+        w.isOpaque=false
+        w.backgroundColor = .clear
+        w.underPageBackgroundColor = UIColor(red:0.04,green:0.05,blue:0.065,alpha:1)
+        w.scrollView.contentInsetAdjustmentBehavior = .never
+        control.addTarget(self,action:#selector(refresh),for:.valueChanged)
+        w.scrollView.refreshControl=control
+        return w
+    }()
+    func start(_ route:String?=nil)async {
+        if loaded {if let route {await quickAction(route)};return}
+        loaded=true
+        let browser=web
+        let rules=#"[{"trigger":{"url-filter":"^https?://t\\.whop\\.tw/"},"action":{"type":"block"}}]"#
+        if let rule=try? await WKContentRuleListStore.default().compileContentRuleList(forIdentifier:"PropGraderNoPixel",encodedContentRuleList:rules) {
+            browser.configuration.userContentController.add(rule)
+        }
+#if DEBUG && targetEnvironment(simulator)
+        let flags=ProcessInfo.processInfo.arguments
+        if flags.contains("--open-lab") {study = .empty}
+        if flags.contains("--fixture") {
+            let action=flags.first(where:{$0.hasPrefix("--screen=")})?.dropFirst(9) ?? "board"
+            guard ["board","card","slips","more","edge","picks","lines","lab","tools","cs2","sport","potd","maps","compact"].contains(String(action)) else{return}
+            load(URL(string:"http://127.0.0.1:8764/?screen=\(action)#/board?sport=\(action=="cs2" || action=="maps" ? "cs2":"nba")")!)
+            return
+        }
+#endif
+        await quickAction(route ?? "home")
     }
-    let examples=ResearchLine.bundled()
-    private var epoch=UUID()
-    private var authEpoch=UUID()
-    private let vault=WKWebsiteDataStore.default()
-    private let client:URLSession
-    private var etag:String?
-    private var sessionTag:String?
-    var nextExpiry:Date? {live.lazy.map(\.expiresAt).min()}
-    func pruneExpired(now:Date=Date()){
-        guard let expiry=nextExpiry, expiry<=now else{return}
-        let before=live.count
-        live.removeAll{$0.expiresAt<=now}
-        skipped+=before-live.count
+    private func hasMemberSession()async ->Bool {
+        // Only check existence. WebKit owns the secure cookie and performs every authenticated request.
+        let cookies=await dataStore.httpCookieStore.allCookies()
+        return cookies.contains{$0.name=="cs2s" && $0.domain==Site.memberRoot.host && $0.isHTTPOnly && $0.isSecure && ($0.expiresDate ?? .distantFuture)>Date()}
     }
-    init() {
-        favorites=Set(UserDefaults.standard.stringArray(forKey:"saved-players-v1") ?? [])
-        let config=URLSessionConfiguration.ephemeral
-        config.httpShouldSetCookies=false
-        config.httpCookieStorage=nil
-        config.urlCache=nil
-        config.requestCachePolicy = .reloadIgnoringLocalCacheData
-        config.timeoutIntervalForRequest=20
-        config.timeoutIntervalForResource=30
-        client=URLSession(configuration:config,delegate:DirectOnly(),delegateQueue:nil)
+    func quickAction(_ route:String)async {
+        if route=="lab"{study = .empty;if web.url != nil{return}}
+        let member=await hasMemberSession()
+        if member {load(Site.board(route));return}
+        if Site.shortcuts[route] != nil {
+            pending=route
+            load(Site.login(for:route))
+        }else{load(Site.publicRoot)}
     }
-    var active:[ResearchLine]{connected ? live:examples.filter{$0.sport==sport}}
-    var sports:[String]{connected ? Sport.all:Sport.demo}
-    func toggle(_ line:ResearchLine) {
-        let k=line.playerKey
-        if favorites.contains(k){favorites.remove(k)}else{favorites.insert(k)}
+    private func load(_ target:URL) {
+        guard Site.firstParty(target)||Site.testOrigin(target) else{return}
+        issue=nil
+        if target.path=="/auth/login" {inFlightLogin=true}
+        if web.url==nil {loading=true}
+        web.load(URLRequest(url:target,cachePolicy:.reloadRevalidatingCacheData,timeoutInterval:35))
     }
-    private func memberCookie()async throws -> HTTPCookie {
-        let cookies=await vault.httpCookieStore.allCookies()
-        guard let cookie=cookies.first(where:{
-            $0.name=="cs2s" && $0.domain==MemberHost.origin.host && $0.isSecure &&
-            $0.isHTTPOnly && ($0.expiresDate ?? Date.distantFuture)>Date()
-        }) else {throw DataIssue.signIn}
-        return cookie
-    }
-    // Only an opaque equality marker lives alongside Watchlist. No cookie is copied to preferences.
-    private func tag(_ cookie:HTTPCookie)->String {
-        Data(SHA256.hash(data:Data(("watchlist-v1|"+cookie.value).utf8))).base64EncodedString()
-    }
-    private func request(_ path:String,_ query:[URLQueryItem]=[],cached:String?=nil)async throws -> (Data,HTTPURLResponse) {
-        let cookie=try await memberCookie()
-        guard let sessionTag,sessionTag==tag(cookie),!Task.isCancelled else {throw DataIssue.expired}
-        guard var parts=URLComponents(url:MemberHost.origin.appendingPathComponent(path),resolvingAgainstBaseURL:false) else{throw DataIssue.invalid}
-        if !query.isEmpty{parts.queryItems=query}
-        guard let url=parts.url,url.host==MemberHost.origin.host,url.scheme=="https" else{throw DataIssue.invalid}
-        var req=URLRequest(url:url)
-        req.allHTTPHeaderFields=HTTPCookie.requestHeaderFields(with:[cookie])
-        req.setValue("application/json",forHTTPHeaderField:"Accept")
-        if let cached { req.setValue(cached,forHTTPHeaderField:"If-None-Match") }
-        let (data,raw)=try await client.data(for:req)
-        guard let res=raw as? HTTPURLResponse,res.url?.host==MemberHost.origin.host else{throw DataIssue.invalid}
-        switch res.statusCode {
-        case 200,304: return(data,res)
-        case 401,403:throw DataIssue.expired
-        case 429,503:throw DataIssue.busy
-        default:throw DataIssue.unavailable
+    @objc func refresh() {
+        control.endRefreshing()
+        issue=nil
+        guard let url=web.url,Site.firstParty(url) || Site.testOrigin(url),!url.path.hasPrefix("/auth/") else{
+            load(lastSiteURL ?? Site.publicRoot);return
+        }
+        // Retain the open card, current filters and slip when the site can refresh in place.
+        web.evaluateJavaScript("""
+          (()=>{let b=document.querySelector('#u-hub [data-hub="refresh"]');
+            if(!b||!b.getClientRects().length||b.disabled)return false;
+            b.click();return true;})()
+          """){[weak self] value,_ in
+            guard let self,self.web.url==url else{return}
+            if value as? Bool != true {self.web.reload()}
         }
     }
-    func verify(silent:Bool=false) async {
-        let id=UUID();authEpoch=id;checking=true
-        defer{if authEpoch==id {checking=false}}
-        if !silent {sessionMessage=nil}
-        do {
-            let login=try await memberCookie()
-            guard id==authEpoch else{return}
-            let fresh=tag(login)
-            sessionTag=fresh
-            let (data,_)=try await request("auth/me")
-            guard id==authEpoch else{return}
-            let who=try JSONSerialization.jsonObject(with:data) as? JObject
-            guard who?["signed_in"] as? Bool==true,who?["member"] as? Bool==true else{throw DataIssue.signIn}
-            let defaults=UserDefaults.standard
-            let previous=defaults.string(forKey:"saved-session-v1")
-            favorites=SavedPlayers.scoped(favorites,previousSession:previous,activeSession:fresh)
-            if previous != fresh {defaults.removeObject(forKey:"last-live-sport")}
-            defaults.set(fresh,forKey:"saved-session-v1")
-            invalidate();connected=true;sessionMessage=nil
-            sport=UserDefaults.standard.string(forKey:"last-live-sport").flatMap{Sport.all.contains($0) ? $0 : nil} ?? "nba"
-            await refresh()
-        } catch {
-            if authEpoch==id {
-                if !silent || connected {sessionMessage=(error as? DataIssue)?.errorDescription ?? DataIssue.offline.errorDescription}
-                leave()
-            }
+
+    func reset()async {
+        web.stopLoading()
+        issue=nil;lastSiteURL=nil;signingIn=false;inFlightLogin=false;pending=nil
+        study=nil;auxPage=false;dialog?.cancel();dialog=nil
+        loading=true;web.isHidden=true
+        // A new WKWebView drops in-memory back-forward snapshots of the prior account.
+        let old=web
+        old.navigationDelegate=nil;old.uiDelegate=nil
+        await dataStore.removeData(ofTypes:WKWebsiteDataStore.allWebsiteDataTypes(),modifiedSince:.distantPast)
+        replaceBrowser()
+        load(Site.publicRoot)
+    }
+    @Published var revision=0
+    private func replaceBrowser() {
+        let config=web.configuration
+        let w=WKWebView(frame:.zero,configuration:config)
+        w.navigationDelegate=self;w.uiDelegate=self;w.allowsBackForwardNavigationGestures=true
+        w.isOpaque=false;w.backgroundColor = .clear;w.underPageBackgroundColor=web.underPageBackgroundColor
+        w.scrollView.contentInsetAdjustmentBehavior = .never
+        w.scrollView.refreshControl=control
+        web=w;revision+=1
+    }
+    func goBack() {
+        if signingIn {cancelLogin();return}
+        if web.canGoBack {web.goBack()}else{Task{await quickAction("home")}}
+    }
+    func cancelLogin() {
+        inFlightLogin=false;signingIn=false;pending=nil;web.stopLoading()
+        load(lastSiteURL ?? Site.publicRoot)
+    }
+    func retry(){
+        issue=nil;loading=true
+        if let target=lastSiteURL {load(target)}else{Task{await quickAction("home")}}
+    }
+    func webView(_ w:WKWebView,decidePolicyFor action:WKNavigationAction,decisionHandler:@escaping (WKNavigationActionPolicy)->Void) {
+        guard w===web,let u=action.request.url else{decisionHandler(.cancel);return}
+        if action.targetFrame?.isMainFrame==false {
+            decisionHandler(["https","about","blob","data"].contains(u.scheme ?? "") || Site.testOrigin(u) ? .allow:.cancel)
+            return
         }
-    }
-    private func invalidate() {
-        epoch=UUID();live=[];errorText=nil;lastChecked=nil;skipped=0;etag=nil;busy=false
-    }
-    func leave() {
-        invalidate()
-        sessionTag=nil
-        // On a cold offline launch saved live entries stay inaccessible until reauthentication.
-        if connected {
-            favorites=SavedPlayers.scoped(favorites,previousSession:nil,activeSession:nil)
-            UserDefaults.standard.removeObject(forKey:"saved-session-v1")
-            UserDefaults.standard.removeObject(forKey:"last-live-sport")
+        let newWindow=action.targetFrame==nil
+        let userTap=action.navigationType == .linkActivated
+        let fromSite=Site.firstParty(action.sourceFrame.request.url) || Site.testOrigin(action.sourceFrame.request.url)
+        if action.shouldPerformDownload && fromSite && (Site.firstParty(u) || u.scheme=="blob"){
+            decisionHandler(.download);return
         }
-        connected=false;sport="nfl"
-    }
-    func clear()async {
-        authEpoch=UUID();checking=true;leave();sessionMessage=nil
-        favorites.removeAll()
-        UserDefaults.standard.removeObject(forKey:"last-live-sport")
-        UserDefaults.standard.removeObject(forKey:"saved-session-v1")
-        await vault.removeData(ofTypes:WKWebsiteDataStore.allWebsiteDataTypes(),modifiedSince:.distantPast)
-        checking=false
-    }
-    func selectSport(_ value:String) async {
-        guard sport != value, sports.contains(value) else{return}
-        sport=value;invalidate()
-        if connected{
-            UserDefaults.standard.set(value,forKey:"last-live-sport")
-            await refresh()
-        }
-    }
-    func refresh()async {
-        guard connected,!busy else{return}
-        busy=true
-        let id=UUID(), key=sport
-        epoch=id
-        defer{if id==epoch{busy=false}}
-        do {
-            let (data,res)=try await request("api/upgrade/board",[.init(name:"sport",value:key)],cached:etag)
-            guard id==epoch, connected, sport==key else{return}
-            if res.statusCode==304,etag != nil {
-                pruneExpired()
-            } else {
-                let batch=try await Task.detached(priority:.userInitiated){try ResearchBatch.read(data,sport:key)}.value
-                guard id==epoch,connected,sport==key else{return}
-                live=batch.lines; skipped=batch.skipped; pruneExpired()
-                etag=res.value(forHTTPHeaderField:"ETag")
-            }
-            lastChecked=Date();errorText=nil
-        } catch {
-            guard id==epoch else{return}
-            if let reason=error as? DataIssue {
-                if reason == .expired || reason == .signIn {sessionMessage=reason.errorDescription;leave();return}
-                // /board deliberately answers 404 for non-members and unavailable sports alike.
-                if reason == .unavailable {
-                    if let (d,_)=try? await request("auth/me"),let v=try? JSONSerialization.jsonObject(with:d) as? JObject, v["member"] as? Bool != true, id==epoch {
-                        sessionMessage=DataIssue.expired.errorDescription;leave();return
-                    }
+        if Site.firstParty(u) || Site.testOrigin(u) {
+            if u.path=="/auth/login" {
+                inFlightLogin=true
+                if URLComponents(url:u,resolvingAgainstBaseURL:false)?.queryItems?.contains(where:{$0.name=="next"}) != true,
+                   u.host==Site.publicRoot.host,w.url?.path=="/",w.url?.query==nil {
+                    decisionHandler(.cancel);load(Site.login(for:pending ?? "board"));return
                 }
             }
-            guard id==epoch else{return}
-            invalidate();errorText=(error as? DataIssue)?.errorDescription ?? DataIssue.offline.errorDescription
+            if u.path=="/auth/logout" {
+                decisionHandler(.cancel)
+                Task {await reset()}
+                return
+            }
+            if newWindow {decisionHandler(.cancel);w.load(action.request);return}
+            decisionHandler(.allow);return
+        }
+        let allowedSSO=["appleid.apple.com","accounts.google.com","discord.com","login.live.com"].contains(u.host?.lowercased() ?? "")
+        if inFlightLogin && Site.https(u) && (Site.provider(u) || allowedSSO) && !u.path.lowercased().hasPrefix("/checkout") {
+            signingIn=true
+            if newWindow {decisionHandler(.cancel);w.load(action.request)} else{decisionHandler(.allow)}
+            return
+        }
+        if u.scheme=="blob" && fromSite {decisionHandler(.download);return}
+        // Only user-opened external links leave the app. Never forward a WebKit cookie or authorization header.
+        decisionHandler(.cancel)
+        if fromSite && (userTap || newWindow || action.navigationType == .other) &&
+            (Site.https(u) || ["mailto","tel","prizepicks","underdog","discord"].contains(u.scheme?.lowercased() ?? "")) {
+            UIApplication.shared.open(u,options:[:]){[weak self] ok in
+                if !ok {self?.dialog=SiteDialog(message:"This destination could not be opened on this iPhone.",accept:{},decline:nil)}
+            }
+        } else if inFlightLogin {
+            dialog=SiteDialog(message:"This sign-in option needs an external app. Use your membership email to continue.",accept:{},decline:nil)
         }
     }
-    func history(for line:ResearchLine)async throws -> [ResultPoint] {
-        if line.isExample{return line.games}
-        guard connected,sport==line.sport,let book=line.platform,let id=line.rowID else{throw DataIssue.expired}
-        let (data,_)=try await request("api/upgrade/line",[.init(name:"sport",value:line.sport),.init(name:"book",value:book),.init(name:"id",value:id)])
-        guard connected,sport==line.sport else{throw DataIssue.expired}
-        guard line.expiresAt>Date(),live.contains(where:{$0.id==line.id}) else{throw DataIssue.moved}
-        return try ResearchBatch.results(data,matching:line)
+    func webView(_ w:WKWebView,decidePolicyFor response:WKNavigationResponse,decisionHandler:@escaping (WKNavigationResponsePolicy)->Void){
+        if !response.canShowMIMEType, response.isForMainFrame {
+            decisionHandler(Site.firstParty(response.response.url) ? .download:.cancel);return
+        }
+        if response.isForMainFrame,let r=response.response as? HTTPURLResponse, r.statusCode>=500 {
+            decisionHandler(.cancel);failure("The service is temporarily unavailable. Your account has not been changed.");return
+        }
+        decisionHandler(.allow)
+    }
+
+    func webView(_ w:WKWebView,didCommit navigation:WKNavigation!){
+        guard w===web else{return}
+        issue=nil
+        if let u=w.url, Site.firstParty(u), !u.path.hasPrefix("/auth/"){
+            signingIn=false;inFlightLogin=false;pending=nil
+            let publicViews=["/terms","/privacy","/contact","/reviews","/record","/research"]
+            auxPage=publicViews.contains(u.path) || u.query?.contains("view=classic")==true
+            if u.path=="/" && u.query==nil {lastSiteURL=u}
+        }
+    }
+    func webView(_ w:WKWebView,didFinish navigation:WKNavigation!) {
+        guard w===web else{return}
+        control.endRefreshing();loading=false;issue=nil
+        if Site.firstParty(w.url),w.url?.path=="/",w.url?.query==nil{lastSiteURL=w.url}
+    }
+    private func failure(_ message:String) {
+        loading=false;issue=message;control.endRefreshing();signingIn=false;inFlightLogin=false
+    }
+    private func navigationError(_ error:Error){
+        let e=error as NSError
+        if (e.domain==NSURLErrorDomain && e.code==NSURLErrorCancelled) ||
+            (e.domain=="WebKitErrorDomain" && e.code==102) {return}
+        failure("Check your connection and try again. Current lines need a live connection.")
+    }
+    func webView(_ w:WKWebView,didFail navigation:WKNavigation!,withError error:Error){if w===web{navigationError(error)}}
+    func webView(_ w:WKWebView,didFailProvisionalNavigation navigation:WKNavigation!,withError error:Error){if w===web{navigationError(error)}}
+    func webViewWebContentProcessDidTerminate(_ w:WKWebView){
+        guard w===web else{return}
+        if let recovery, Date().timeIntervalSince(recovery)<45 {failure("Reopen your board to continue.");return}
+        recovery=Date()
+        if let u=w.url,Site.firstParty(u),!u.path.hasPrefix("/auth/") {w.reload()}else{retry()}
+    }
+    func webView(_ w:WKWebView,runJavaScriptAlertPanelWithMessage message:String,initiatedByFrame frame:WKFrameInfo,completionHandler:@escaping ()->Void) {
+        guard frame.isMainFrame,Site.firstParty(frame.request.url)||Site.provider(frame.request.url ?? Site.publicRoot),dialog==nil else{completionHandler();return}
+        dialog=SiteDialog(message:String(message.prefix(650)),accept:completionHandler,decline:nil)
+    }
+    func webView(_ w:WKWebView,runJavaScriptConfirmPanelWithMessage message:String,initiatedByFrame frame:WKFrameInfo,completionHandler:@escaping (Bool)->Void) {
+        guard frame.isMainFrame,Site.firstParty(frame.request.url),dialog==nil else{completionHandler(false);return}
+        dialog=SiteDialog(message:String(message.prefix(650)),accept:{completionHandler(true)},decline:{completionHandler(false)})
     }
 }
 
-struct MemberLogin:UIViewRepresentable {
-    let finish:(Bool,String?)->Void
-    func makeCoordinator()->Delegate{Delegate(finish:finish)}
-    func makeUIView(context:Context)->WKWebView {
-        let config=WKWebViewConfiguration()
-        config.websiteDataStore = .default()
-        let web=WKWebView(frame:.zero,configuration:config)
-        web.navigationDelegate=context.coordinator
-        web.load(URLRequest(url:MemberHost.login))
-        return web
-    }
-    func updateUIView(_ view:WKWebView,context:Context){}
-    static func dismantleUIView(_ view:WKWebView,coordinator:Delegate) {
-        view.navigationDelegate=nil; view.stopLoading()
-    }
-    @MainActor final class Delegate:NSObject,WKNavigationDelegate {
-        let finish:(Bool,String?)->Void
+struct SiteDialog:Identifiable {
+    let id=UUID()
+    let message:String
+    let accept:()->Void
+    let decline:(()->Void)?
+    func cancel(){(decline ?? accept)()}
+}
 
-        var complete=false
-        init(finish:@escaping (Bool,String?)->Void){self.finish=finish}
-        func deliver(_ success:Bool,_ note:String?){
-            guard !complete else{return}; complete=true
-            DispatchQueue.main.async{ self.finish(success,note) }
-        }
-        func webView(_ web:WKWebView,decidePolicyFor action:WKNavigationAction,decisionHandler:@escaping (WKNavigationActionPolicy)->Void) {
-            guard action.targetFrame?.isMainFrame != false else{decisionHandler(.allow);return}
-            let u=action.request.url
-
-            if let u,u.host==MemberHost.origin.host,u.scheme=="https",u.user==nil,u.password==nil,u.port==nil || u.port==443,u.path=="/" || u.path.isEmpty {
-                decisionHandler(.cancel)
-                let ok = !(URLComponents(url:u,resolvingAgainstBaseURL:false)?.queryItems?.contains{$0.name=="signin_error"} ?? false)
-                deliver(ok,ok ? nil:"Sign-in did not complete. Use your membership email to try again.")
-            }else if MemberHost.allows(u),action.targetFrame != nil {decisionHandler(.allow)}
-            else{decisionHandler(.cancel);deliver(false,"Use your Whop email code to sign in. Other sign-in options may open an outside service.")}
-        }
-        func webView(_ web:WKWebView,didFailProvisionalNavigation nav:WKNavigation!,withError error:Error){
-            if (error as NSError).code != NSURLErrorCancelled {deliver(false,"The sign-in page could not load. Check your connection and try again.")}
-        }
-        func webView(_ web:WKWebView,didFail nav:WKNavigation!,withError error:Error){
-            if (error as NSError).code != NSURLErrorCancelled {deliver(false,"Sign-in was interrupted. Try again.")}
-        }
+extension GraderSession:WKDownloadDelegate {
+    func webView(_ webView:WKWebView,navigationAction:WKNavigationAction,didBecome download:WKDownload){
+        download.delegate=self
+    }
+    func webView(_ webView:WKWebView,navigationResponse:WKNavigationResponse,didBecome download:WKDownload){
+        download.delegate=self
+    }
+    func download(_ download:WKDownload,decideDestinationUsing response:URLResponse,suggestedFilename name:String,completionHandler:@escaping(URL?)->Void){
+        let ext=(name as NSString).pathExtension.lowercased()
+        guard ["png","jpeg","jpg","pdf","csv","json","txt","webp"].contains(ext),
+              response.expectedContentLength<=25_000_000,activeDownload==nil else{completionHandler(nil);return}
+        let path=FileManager.default.temporaryDirectory.appendingPathComponent("PropGrader-"+UUID().uuidString).appendingPathExtension(ext)
+        activeDownload=download;downloadPath=path;completionHandler(path)
+    }
+    func downloadDidFinish(_ download:WKDownload) {
+        if download===activeDownload{share=downloadPath;downloadPath=nil;activeDownload=nil}
+    }
+    func download(_ download:WKDownload,didFailWithError error:Error,resumeData:Data?){
+        if download===activeDownload{if let downloadPath{try? FileManager.default.removeItem(at:downloadPath)};downloadPath=nil;activeDownload=nil}
     }
 }

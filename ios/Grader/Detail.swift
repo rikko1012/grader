@@ -1,226 +1,132 @@
 import SwiftUI
 import Charts
 
-struct HistoryBars:View {
-    let points:[ResultPoint]
-    let line:Double
-    let side:String?
+enum Ink {
+    static let base=Color(red:0.043,green:0.049,blue:0.062)
+    static let surface=Color(red:0.085,green:0.095,blue:0.11)
+    static let blue=Color(red:0.42,green:0.80,blue:1)
+    static let orange=Color(red:1,green:0.70,blue:0.44)
+    static let muted=Color(red:0.68,green:0.71,blue:0.76)
+}
+struct ResearchSheet:View {
+    let study:Study
+    @State private var line:Double
+    @State private var window=10
+    @State private var raw=""
+    @State private var custom=false
     @State private var focus:String?
-    var fixedWindow=false
-    @State private var period=10
+    @FocusState private var editing:Bool
+    @Environment(\.dismiss) private var close
+    init(study:Study){
+        self.study=study
+        _line=State(initialValue:study.target)
+        _custom=State(initialValue:study.samples.isEmpty)
+        _window=State(initialValue:min(study.samples.count,10))
+    }
     var body:some View{
-        let portion=fixedWindow ? points:Split.slice(points,window:period)
-        let idx=focus.flatMap{Int($0)}.flatMap{portion.indices.contains($0) ? $0:nil}
-        let i=idx ?? max(portion.count-1,0)
-        let hi=max(portion.map(\.value).max() ?? 1,line,1)
-        let lo=min(portion.map(\.value).min() ?? 0,line,0)
-        let pad=(hi-lo)*0.16
-        VStack(alignment:.leading,spacing:15){
-            HStack{
-                Text("Recent results").font(.headline).fixedSize(horizontal:false, vertical:true)
-                Spacer(minLength:8)
-                if !fixedWindow && points.count>5{
-                    Picker("History window",selection:$period){
-                        ForEach(Split.windows(points.count),id:\.self){n in Text("L\(n)").tag(n)}
-                    }.pickerStyle(.segmented).frame(maxWidth:158)
-                }
-            }
-            if let stats=Split(portion.map(\.value),line:line){
-                HStack(spacing:7){
-                    Text("\(stats.above) above").foregroundStyle(Ink.sky)
-                    Text("· \(stats.below) below").foregroundStyle(Ink.peach)
-                    if stats.ties>0{Text("· \(stats.ties) tied")}
-                    Spacer()
-                    Text("Avg \(stats.average.statText)").foregroundStyle(Ink.secondary)
-                }.font(.footnote.weight(.semibold)).monospacedDigit()
-                HStack(spacing:8){
-                    Rectangle().fill(.clear).frame(width:21,height:1)
-                        .overlay{LineKey().stroke(.white,style:StrokeStyle(lineWidth:1.25,dash:[3,2]))}
-                    Text("Line \(line.statText)").font(.caption.weight(.semibold))
-                    Spacer()
-                    Text("\(portion.count) results").captionStyle()
-                }
-                Chart{
-                    ForEach(portion.indices,id:\.self){k in
-                        let result=portion[k].value
-                        if result == 0 {
-                            PointMark(x:.value("Game",String(k)),y:.value("Result",0))
-                                .symbolSize(43)
-                                .foregroundStyle(result==line ? Ink.secondary:result>line ? Ink.sky:Ink.peach)
-                                .accessibilityLabel(Text(portion[k].label))
-                                .accessibilityValue("Zero")
-                        }else{
-                        BarMark(x:.value("Game",String(k)), y:.value("Result",result),width:.ratio(0.72))
-                            .foregroundStyle((result==line ? Ink.secondary:result>line ? Ink.sky:Ink.peach).gradient)
-                            .cornerRadius(4)
-                            .opacity(idx == nil || idx==k ? 1:0.54)
-                            .accessibilityLabel(Text(portion[k].label))
-                            .accessibilityValue(Text(result.statText))
+        let numbers=Split.numbers(raw)
+        let own=(numbers ?? []).enumerated().map{Sample(label:"Result \($0.offset+1)",value:$0.element)}
+        let source=custom ? own:study.samples
+        let options=Split.windows(source.count)
+        let selected=options.contains(window) ? window:source.count
+        let shown=Array(source.suffix(selected))
+        NavigationStack {
+            ScrollView{
+                VStack(alignment:.leading,spacing:20){
+                    if study.title != "Line Lab" {
+                        Text(study.title).font(.title.bold()).tracking(-0.65)
+                        Text(study.subtitle).font(.subheadline).foregroundStyle(Ink.muted).padding(.top,-15)
+                        if let url=study.link{
+                            ShareLink(item:url){Label("Share original line · "+study.target.label,systemImage:"square.and.arrow.up")}.font(.subheadline.weight(.medium))
                         }
                     }
-                    RuleMark(y:.value("Line",line))
-                        .lineStyle(StrokeStyle(lineWidth:1.2,dash:[4,3]))
-                        .foregroundStyle(.white)
-
-                }
-                .chartXAxis(.hidden)
-                .chartXScale(domain:portion.indices.map { String($0) })
-                .chartYAxis{
-                    AxisMarks(values:.automatic(desiredCount:4)){
-                        AxisGridLine().foregroundStyle(.white.opacity(0.09))
-                        AxisValueLabel().foregroundStyle(Ink.secondary)
+                    if !study.samples.isEmpty{
+                        Picker("Source",selection:$custom){Text("This player").tag(false);Text("My numbers").tag(true)}
+                            .pickerStyle(.segmented).onChange(of:custom){_,v in editing=false;focus=nil;window=v ? own.count:min(study.samples.count,10)}
                     }
-                }
-                .chartYScale(domain:(lo < 0 ? lo-pad:-pad/3)...(hi+pad/2))
-                .chartXSelection(value:$focus)
-                .frame(height:153).padding(.top,4)
-                HStack {
-                    Text(portion[i].label).foregroundStyle(Ink.secondary)
-                    Spacer()
-                    Text("\(portion[i].value.statText)  •  \(portion[i].value>line ? "Above" : portion[i].value<line ? "Below" : "Tied")").bold()
-                }.font(.footnote).monospacedDigit()
-                Text("Oldest to newest. Tap a bar for the result. A tie means the result equals the line.").captionStyle()
-            }
-        }.onChange(of:period){_,_ in focus=nil}
-            .onAppear{if points.count<10{period=points.count}}
-    }
-}
-struct LineKey:Shape {
-    func path(in rect:CGRect)->Path {
-        var p=Path()
-        p.move(to:CGPoint(x:rect.minX,y:rect.midY))
-        p.addLine(to:CGPoint(x:rect.maxX,y:rect.midY))
-        return p
-    }
-}
-struct Detail:View {
-    let initialID:String
-    let match:[String]
-    @State private var selection:String?
-    @State private var points=[ResultPoint]()
-    @State private var pending=false
-    @State private var warning:String?
-    @EnvironmentObject var store:MemberStore
-    var group:[ResearchLine] { (store.connected ? store.live:store.examples).filter{$0.family==match} }
-    var current: ResearchLine? { group.first{$0.id==(selection ?? initialID)} }
-    var body: some View {
-        ScrollView {
-            if let row=current {
-                VStack(alignment:.leading,spacing:14){
-                    Text(row.isExample ? "ARCHIVE  /  DEC 17, 2026":Sport.title(row.sport).uppercased()+"  /  MEMBER").kicker().foregroundStyle(Ink.sky)
-                    HStack(alignment:.center){
-                        VStack(alignment:.leading,spacing:6){
-                            Text(row.name).font(.largeTitle.bold()).tracking(-1)
-                            Text("\(row.eventName)  ·  \(row.period)").foregroundStyle(Ink.secondary).font(.subheadline)
-                            if let day=row.start {Text(day.formatted(date:.abbreviated,time:.shortened)).captionStyle()}
+                    if custom{
+                        VStack(alignment:.leading,spacing:9){
+                            Text("Past results").font(.headline)
+                            TextField("Enter results, oldest first",text:$raw,axis:.vertical)
+                                .keyboardType(.numbersAndPunctuation).lineLimit(2...6).focused($editing)
+                                .padding(14).background(Ink.surface,in:RoundedRectangle(cornerRadius:12))
+                            Text(!raw.isEmpty && numbers==nil ? "Check the numbers. Use up to 50 results.":"Use spaces or commas. Your entries stay on this phone until you close this sheet.")
+                                .font(.footnote).foregroundStyle(!raw.isEmpty && numbers==nil ? Ink.orange:Ink.muted)
                         }
-                        Spacer()
-                        Button{store.toggle(row)}label:{
-                            Image(systemName:store.favorites.contains(row.playerKey) ? "star.fill":"star")
-                                .font(.title3.weight(.medium)).foregroundStyle(Ink.peach).frame(width:46,height:46).background(Ink.raised,in:Circle())
-                        }.accessibilityLabel(store.favorites.contains(row.playerKey) ? "Remove saved player":"Save player")
                     }
-                    VStack(alignment:.leading,spacing:15){
-                        HStack {
-                            Text(row.stat).font(.headline)
-                            Spacer()
-                            Text(row.book).font(.subheadline.bold()).foregroundStyle(Ink.sky)
-                        }
-                        HStack(alignment:.center){
-                            VStack(alignment:.leading,spacing:3){
-                                Text(row.sideTitle+" "+row.line.statText).font(.system(.title,design:.rounded).bold()).monospacedDigit()
-                                if let opening=row.opening{Text("Opened at \(opening.statText)").captionStyle()}
+                    VStack(alignment:.leading,spacing:10){
+                        HStack(alignment:.center) {
+                            VStack(alignment:.leading,spacing:4) {
+                                Text("Test line").foregroundStyle(Ink.muted).font(.subheadline)
+                                Text(line.label).font(.system(size:37,weight:.bold)).contentTransition(.numericText()).minimumScaleFactor(0.6).lineLimit(1)
                             }
                             Spacer()
-                            ScoreBadge(line:row)
+                            Stepper("Test line",value:$line,in:-10000...10000,step:0.5).labelsHidden().accessibilityValue(line.label)
                         }
-                        Divider()
-                        HStack(alignment:.top,spacing:0){
-                            Tile(title:"Line",value:row.line.statText)
-                            Tile(title:"Projection",value:row.projection?.statText ?? "—")
-                            Tile(title:"Estimate",value:row.chance?.oddsText ?? "—",color:Ink.sky)
+                        let floor=max(-10000,min(study.target-5,source.map(\.value).min() ?? 0,line-1))
+                        let roof=min(10000,max(study.target+5,source.map(\.value).max() ?? 5,line+1))
+                        Slider(value:$line,in:floor...roof,step:0.5).accessibilityLabel("Change test line")
+                        if study.link != nil {
+                            Button("Reset to "+study.target.label){line=study.target}.disabled(line==study.target)
                         }
-                        if let push=row.push{Text("Estimate excludes pushes. Push estimate \(push.oddsText).").captionStyle()}
-                        if let gap=row.projection.map({$0-row.line}){
-                            Text("Projection \(abs(gap).statText) \(gap == 0 ? "from" : gap > 0 ? "above":"below") the line").font(.footnote.weight(.medium)).foregroundStyle(Ink.secondary)
-                        }
-                        if let note=row.note{Text(note).captionStyle()}
-                        if let seen=row.seen {Text("Source check \(seen.formatted(date:.omitted,time:.shortened))").captionStyle()}
-                    }.panel()
-                    if group.count>1{
-                        VStack(alignment:.leading,spacing:12){
-                            Text("Compare lines").font(.headline)
-                            ForEach(group){v in
-                                Button{
-                                    guard row.id != v.id else{return}
-                                    points=[];warning=nil; selection=v.id
-                                }label:{
-                                    HStack{
-                                        Image(systemName:v.id==row.id ? "checkmark.circle.fill":"circle").foregroundStyle(v.id==row.id ? Ink.sky:Ink.secondary)
-                                        Text(v.book).font(.subheadline.bold())
-                                        Spacer(minLength:2)
-                                        Text(v.line.statText).font(.headline)
-                                        Text(v.titleGrade).font(.caption.bold()).frame(minWidth:36)
-                                    }.monospacedDigit().padding(.horizontal,12).frame(minHeight:49)
-                                    .background(v.id==row.id ? Ink.sky.opacity(0.12):Ink.raised.opacity(0.65),in:RoundedRectangle(cornerRadius:12))
-                                }.buttonStyle(.plain).accessibilityAddTraits(v.id==row.id ? .isSelected:[])
-                            }
-                            if row.isExample && row.sport=="nfl" && row.stat=="Receptions" {
-                                Text("A five-catch game matches 5.0 exactly and falls below 5.5. The grade belongs to that specific line.").captionStyle()
-                            }
-                        }.panel()
+                    }.padding(16).background(Ink.surface,in:RoundedRectangle(cornerRadius:16))
+                    if options.count>1 {
+                        Picker("History",selection:Binding(get:{selected},set:{window=$0;focus=nil})){
+                            ForEach(options,id:\.self){n in Text(n==source.count ? "All \(n)":"L\(n)").tag(n)}
+                        }.pickerStyle(.segmented)
                     }
-                    if !row.games.isEmpty || !points.isEmpty {
-                        HistoryBars(points:row.isExample ? row.games:points,line:row.line,side:row.side).id(row.id).panel()
-                    }else if pending {ProgressView("Checking results…").frame(maxWidth:.infinity).padding()}
-                    if let warning {Text(warning).captionStyle()}
-                    if row.side != nil,!row.history.isEmpty && (row.games.isEmpty && points.isEmpty || row.history["h2h"] != nil || row.history["szn"] != nil){
-                        VStack(alignment:.leading,spacing:12){
-                            Text("History at \(row.line.statText)").font(.headline)
-                            ForEach(["l5","l10","l20","h2h","szn"],id:\.self){key in
-                                if let c=row.history[key],let h=c.hit(row.side) {
-                                    HStack{
-                                        Text(["h2h":"Head-to-head","szn":"Season"][key] ?? "Last \(String(key.dropFirst()))").font(.subheadline)
-                                        Spacer()
-                                        Text("\(h)/\(c.n) \(row.sideTitle)").font(.subheadline.bold()).monospacedDigit()
-                                    }
-                                    ProgressView(value:Double(h),total:Double(c.n)).tint(row.side=="under" ? Ink.peach:Ink.sky)
-                                }
-                            }
-                        }.panel()
+                    if let stats=Split(shown.map(\.value),line:line){
+                        Results(points:shown,summary:stats,line:line,focus:$focus)
                     }
-                    Text("The projection is the model’s estimate of the stat. The percentage estimates the displayed side. Recent results show what happened in past games.").captionStyle()
-                    Text("For research only. Outcomes are uncertain.").captionStyle()
-                }.padding(.horizontal,18).padding(.bottom,26)
-            } else {
-                ContentUnavailableView("Line changed",systemImage:"arrow.triangle.2.circlepath",description:Text("Return to the board to see the latest available offers."))
+                    Text("Historical counts only. Adjusting this line has no effect on the live grade, projection or slip.")
+                        .foregroundStyle(Ink.muted).font(.footnote)
+                }.padding(18).monospacedDigit()
             }
-        }.baseScreen().toolbar(.visible,for:.navigationBar).toolbar(.hidden,for:.tabBar)
-            .navigationTitle(current.map{Sport.title($0.sport)} ?? "Line").navigationBarTitleDisplayMode(.inline)
-            .task(id:current?.id){
-                points=[];warning=nil;pending=false
-                guard let row=current,!row.isExample else{return}
-                pending=true
-                do {
-                    let values=try await store.history(for:row)
-                    guard current?.id==row.id,!Task.isCancelled else{return}
-                    points=values
-                }catch{
-                    guard current?.id==row.id,!Task.isCancelled else{return}
-                    warning=(error as? DataIssue)?.errorDescription ?? DataIssue.offline.errorDescription
-                }
-                pending=false
+            .scrollDismissesKeyboard(.interactively)
+            .background(Ink.base).navigationTitle("Line Lab").navigationBarTitleDisplayMode(.inline)
+            .toolbar{
+                ToolbarItem(placement:.confirmationAction){Button("Done"){close()}}
+                ToolbarItemGroup(placement:.keyboard){Spacer();Button("Done"){editing=false}}
             }
+        }.tint(Ink.blue).preferredColorScheme(.dark)
     }
 }
-struct Tile:View {
-    let title:String
-    let value:String
-    var color:Color = .white
-    var body:some View{
-        VStack(alignment:.leading,spacing:5){
-            Text(title).captionStyle()
-            Text(value).font(.title3.bold()).monospacedDigit().foregroundStyle(color).lineLimit(1).minimumScaleFactor(0.75)
-        }.frame(maxWidth:.infinity,alignment:.leading)
+private struct Results:View {
+    let points:[Sample]
+    let summary:Split
+    let line:Double
+    @Binding var focus:String?
+    var body:some View {
+        let low=min(0,line,points.map(\.value).min() ?? 0)
+        let high=max(1,line,points.map(\.value).max() ?? 1)
+        let pad=(high-low)*0.12
+        let selected=focus.flatMap{Int($0)}.flatMap{points.indices.contains($0) ? $0 : nil}
+        VStack(alignment:.leading,spacing:12) {
+            HStack {
+                Text("\(summary.above) above").foregroundStyle(Ink.blue)
+                Spacer();Text("\(summary.ties) tied").foregroundStyle(Ink.muted)
+                Spacer();Text("\(summary.below) below").foregroundStyle(Ink.orange)
+            }.font(.subheadline.bold())
+            Chart{
+                ForEach(points.indices,id:\.self){i in
+                    let p=points[i]
+                    let c=p.value>line ? Ink.blue : p.value<line ? Ink.orange:Ink.muted
+                    if p.value==0 {
+                        PointMark(x:.value("Game",String(i)),y:.value("Result",0)).foregroundStyle(c)
+                            .accessibilityLabel(p.label).accessibilityValue("Zero")
+                    }else{
+                        BarMark(x:.value("Game",String(i)),y:.value("Result",p.value),width:.ratio(0.72))
+                            .cornerRadius(4).foregroundStyle(c.gradient).opacity(selected == nil || selected==i ? 1:0.5)
+                            .accessibilityLabel(p.label).accessibilityValue(p.value.label)
+                    }
+                }
+                RuleMark(y:.value("Line",line)).lineStyle(.init(lineWidth:1.35,dash:[4,3])).foregroundStyle(.white)
+            }.chartXScale(domain:points.indices.map{String($0)}).chartXAxis(.hidden)
+                .chartYScale(domain:(low-pad)...(high+pad)).chartXSelection(value:$focus).frame(height:180)
+            if let selected {
+                Text(points[selected].label+" · "+points[selected].value.label).font(.subheadline.bold())
+            }
+            Text("Mean \(summary.average.label)  ·  Median \(summary.median.label)").font(.subheadline).foregroundStyle(Ink.muted)
+        }
     }
 }

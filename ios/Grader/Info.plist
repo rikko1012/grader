@@ -27,6 +27,41 @@
 		<key>UIApplicationSupportsMultipleScenes</key>
 		<false/>
 	</dict>
+	<key>UIApplicationShortcutItems</key>
+	<array>
+		<dict>
+			<key>UIApplicationShortcutItemIconSymbolName</key>
+			<string>rectangle.grid.1x2</string>
+			<key>UIApplicationShortcutItemTitle</key>
+			<string>Board</string>
+			<key>UIApplicationShortcutItemType</key>
+			<string>com.propsgrader.ios.board</string>
+		</dict>
+		<dict>
+			<key>UIApplicationShortcutItemIconSymbolName</key>
+			<string>list.bullet.rectangle</string>
+			<key>UIApplicationShortcutItemTitle</key>
+			<string>Auto-build</string>
+			<key>UIApplicationShortcutItemType</key>
+			<string>com.propsgrader.ios.slips</string>
+		</dict>
+		<dict>
+			<key>UIApplicationShortcutItemIconSymbolName</key>
+			<string>chart.line.uptrend.xyaxis</string>
+			<key>UIApplicationShortcutItemTitle</key>
+			<string>Edge</string>
+			<key>UIApplicationShortcutItemType</key>
+			<string>com.propsgrader.ios.edge</string>
+		</dict>
+		<dict>
+			<key>UIApplicationShortcutItemIconSymbolName</key>
+			<string>chart.bar</string>
+			<key>UIApplicationShortcutItemTitle</key>
+			<string>Line Lab</string>
+			<key>UIApplicationShortcutItemType</key>
+			<string>com.propsgrader.ios.lab</string>
+		</dict>
+	</array>
 	<key>UILaunchScreen</key>
 	<dict/>
 	<key>UISupportedInterfaceOrientations</key>

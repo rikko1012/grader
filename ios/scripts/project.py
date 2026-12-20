@@ -10,13 +10,13 @@ scheme=C/'xcshareddata/xcschemes'
 scheme.mkdir(parents=True,exist_ok=True)
 def code(name):return hashlib.sha256(name.encode()).hexdigest()[:24].upper()
 def plist(path,obj):path.write_bytes(plistlib.dumps(obj))
-plist(app/'Info.plist',dict(CFBundleName='Prop Grader',CFBundleDisplayName='Prop Grader',CFBundleExecutable='$(EXECUTABLE_NAME)',CFBundleIdentifier='$(PRODUCT_BUNDLE_IDENTIFIER)',CFBundleInfoDictionaryVersion='6.0',CFBundleShortVersionString='$(MARKETING_VERSION)',CFBundleVersion='$(CURRENT_PROJECT_VERSION)',CFBundlePackageType='APPL',LSRequiresIPhoneOS=True,ITSAppUsesNonExemptEncryption=False,UILaunchScreen={},UIApplicationSceneManifest={'UIApplicationSupportsMultipleScenes':False},UISupportedInterfaceOrientations=['UIInterfaceOrientationPortrait'],UIUserInterfaceStyle='Dark'))
+plist(app/'Info.plist',dict(CFBundleName='Prop Grader',CFBundleDisplayName='Prop Grader',CFBundleExecutable='$(EXECUTABLE_NAME)',CFBundleIdentifier='$(PRODUCT_BUNDLE_IDENTIFIER)',CFBundleInfoDictionaryVersion='6.0',CFBundleShortVersionString='$(MARKETING_VERSION)',CFBundleVersion='$(CURRENT_PROJECT_VERSION)',CFBundlePackageType='APPL',LSRequiresIPhoneOS=True,ITSAppUsesNonExemptEncryption=False,UILaunchScreen={},UIApplicationShortcutItems=[{"UIApplicationShortcutItemType":"com.propsgrader.ios."+code,"UIApplicationShortcutItemTitle":label,"UIApplicationShortcutItemIconSymbolName":symbol} for code,label,symbol in [("board","Board","rectangle.grid.1x2"),("slips","Auto-build","list.bullet.rectangle"),("edge","Edge","chart.line.uptrend.xyaxis"),("lab","Line Lab","chart.bar")]],UIApplicationSceneManifest={'UIApplicationSupportsMultipleScenes':False},UISupportedInterfaceOrientations=['UIInterfaceOrientationPortrait'],UIUserInterfaceStyle='Dark'))
 plist(app/'PrivacyInfo.xcprivacy',dict(NSPrivacyTracking=False,NSPrivacyTrackingDomains=[],NSPrivacyAccessedAPITypes=[dict(NSPrivacyAccessedAPIType='NSPrivacyAccessedAPICategoryUserDefaults',NSPrivacyAccessedAPITypeReasons=['CA92.1'])],NSPrivacyCollectedDataTypes=[dict(NSPrivacyCollectedDataType='NSPrivacyCollectedDataType'+kind,NSPrivacyCollectedDataTypeLinked=True,NSPrivacyCollectedDataTypeTracking=False,NSPrivacyCollectedDataTypePurposes=['NSPrivacyCollectedDataTypePurposeAppFunctionality']) for kind in ('UserID','Name','EmailAddress','PurchaseHistory')]))
 info={'author':'xcode','version':1}
 (A/'Contents.json').write_text(json.dumps({'info':info},indent=2)+'\n')
 (A/'AppIcon.appiconset'/'Contents.json').write_text(json.dumps(dict(images=[{'filename':'AppIcon.png','idiom':'universal','platform':'ios','size':'1024x1024'}],info=info),indent=2)+'\n')
 files={p.name:'sourcecode.swift' for p in sorted(app.glob('*.swift'))}
-files.update({'Examples.json':'text.json','Assets.xcassets':'folder.assetcatalog','PrivacyInfo.xcprivacy':'text.xml','Info.plist':'text.plist.xml'})
+files.update({'Assets.xcassets':'folder.assetcatalog','PrivacyInfo.xcprivacy':'text.xml','Info.plist':'text.plist.xml'})
 records=[]
 def val(i):
  if isinstance(i,dict):return '{\n'+''.join(f'{k} = {val(v)};\n' for k,v in i.items())+'}'
@@ -34,8 +34,8 @@ group=add('app','PBXGroup',children=list(map(code,files)),path="Grader",sourceTr
 products=add('products','PBXGroup',children=[prod],name='Products',sourceTree='<group>')
 root=add('root','PBXGroup',children=[group,products],sourceTree='<group>')
 def phase(id,typ,items):return add(id,'PBX'+typ+'BuildPhase',buildActionMask=2147483647,files=[code('build'+name) for name in items],runOnlyForDeploymentPostprocessing=0)
-phases=[phase('sources','Sources',[f for f in files if f.endswith('.swift')]),phase('frameworks','Frameworks',[]),phase('resources','Resources',['Examples.json','Assets.xcassets','PrivacyInfo.xcprivacy'])]
-target_settings=dict(ASSETCATALOG_COMPILER_APPICON_NAME='AppIcon',CODE_SIGN_STYLE='Automatic',CURRENT_PROJECT_VERSION='1',GENERATE_INFOPLIST_FILE='NO',INFOPLIST_FILE='Grader/Info.plist',MARKETING_VERSION='1.0',PRODUCT_BUNDLE_IDENTIFIER='com.propsgrader.ios',PRODUCT_NAME='PropGrader',SUPPORTED_PLATFORMS='iphoneos iphonesimulator',SUPPORTS_MACCATALYST='NO',TARGETED_DEVICE_FAMILY='1',SWIFT_EMIT_LOC_STRINGS='YES',ENABLE_PREVIEWS='YES',LD_RUNPATH_SEARCH_PATHS=['$(inherited)','@executable_path/Frameworks'])
+phases=[phase('sources','Sources',[f for f in files if f.endswith('.swift')]),phase('frameworks','Frameworks',[]),phase('resources','Resources',['Assets.xcassets','PrivacyInfo.xcprivacy'])]
+target_settings=dict(ASSETCATALOG_COMPILER_APPICON_NAME='AppIcon',CODE_SIGN_STYLE='Automatic',CURRENT_PROJECT_VERSION='2',GENERATE_INFOPLIST_FILE='NO',INFOPLIST_FILE='Grader/Info.plist',MARKETING_VERSION='1.0',PRODUCT_BUNDLE_IDENTIFIER='com.propsgrader.ios',PRODUCT_NAME='PropGrader',SUPPORTED_PLATFORMS='iphoneos iphonesimulator',SUPPORTS_MACCATALYST='NO',TARGETED_DEVICE_FAMILY='1',SWIFT_EMIT_LOC_STRINGS='YES',ENABLE_PREVIEWS='YES',LD_RUNPATH_SEARCH_PATHS=['$(inherited)','@executable_path/Frameworks'])
 for group in ['proj','target']:
  cfgs=[]
  for name in ['Debug','Release']:

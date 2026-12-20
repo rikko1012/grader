@@ -28,7 +28,10 @@ test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$real/Info.plist
 test -e "$real/Assets.car"
 test ! -e "$real/BoardContract.json"
 file "$real/PropGrader"
-test -e "$real/Examples.json"
+test ! -e "$real/Examples.json"
+test ! -e "$real/BoardContract.json"
+test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$real/Info.plist")" = 2
+if strings "$real/PropGrader" | grep -q '127.0.0.1:8764'; then echo "Simulator mode in release"; exit 1; fi
 test -e "$real/PrivacyInfo.xcprivacy"
 xcrun simctl list devices available | grep -E 'iPhone .*Pro Max|iPhone (16e|17e|SE)' |head -14
 device=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; devs=[d for k,g in json.load(sys.stdin)["devices"].items() if "iOS-26" in k for d in g if d["name"] in ("iPhone 17 Pro Max","iPhone 16 Pro Max")];print(devs[-1]["udid"])')
@@ -36,24 +39,13 @@ xcrun simctl boot "$device"
 xcrun simctl bootstatus "$device" -b
 xcrun simctl install "$device" "$APP"
 xcrun simctl status_bar "$device" override --time '9:41' --wifiMode active --wifiBars 3 --cellularMode active --cellularBars 4 --batteryState charged --batteryLevel 100 || true
-for k in board detail nba lab saved; do
-    xcrun simctl launch --terminate-running-process "$device" com.propsgrader.ios --archive-"$k"
-    sleep 4
-    xcrun simctl io "$device" screenshot "Review/$k.png"
-done
+# First launch checks the actual production host. No cookies or customer credentials are used.
+xcrun simctl launch --terminate-running-process "$device" com.propsgrader.ios
+sleep 9
+xcrun simctl io "$device" screenshot Review/public.png
+xcrun simctl launch --terminate-running-process "$device" com.propsgrader.ios --open-lab
+sleep 3
+xcrun simctl io "$device" screenshot Review/lab.png
+if [[ -f scripts/site-smoke.sh ]]; then bash scripts/site-smoke.sh "$device"; fi
 xcrun simctl shutdown "$device"
 sips -g pixelWidth -g pixelHeight Review/*.png
-
-small=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; ds=[d["udid"]for k,g in json.load(sys.stdin)["devices"].items() if "iOS-26" in k for d in g if d["name"] in ("iPhone 16e","iPhone 17e","iPhone SE (3rd generation)")];print(ds[-1] if ds else "")')
-if [[ -n "$small" ]]; then
-    xcrun simctl boot "$small"
-    xcrun simctl bootstatus "$small" -b
-    xcrun simctl install "$small" "$APP"
-    xcrun simctl status_bar "$small" override --time '9:41' --wifiMode active --wifiBars 3 --cellularMode active --cellularBars 4 --batteryState charged --batteryLevel 100 || true
-    for k in board detail lab; do
-        xcrun simctl launch --terminate-running-process "$small" com.propsgrader.ios --archive-"$k"
-        sleep 4
-        xcrun simctl io "$small" screenshot "Review/small-$k.png"
-    done
-    xcrun simctl shutdown "$small"
-fi
