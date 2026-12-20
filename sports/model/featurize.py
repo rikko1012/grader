@@ -55,9 +55,10 @@ def _team_frame(con, table, league):
 
 
 def fix_prior_games_on():
-    """SPORTS_FIX_PRIOR_GAMES=1 (bug sweep 2026-11-06 #9, default OFF - it changes live inputs, owner decides): an
-    upcoming (unplayed) game is never a prior game of the same player's / team's LATER upcoming game. Off: unchanged."""
-    return os.environ.get("SPORTS_FIX_PRIOR_GAMES", "").strip().lower() in ("1", "true", "yes", "on")
+    """SPORTS_FIX_PRIOR_GAMES (bug sweep 2026-11-06 #9, default ON since unpark-2 2026-12-20 - pure correctness: 0 of
+    10,210 NBA / 4,072 NFL final forecasts change; =0 rolls back): an upcoming (unplayed) game is never a prior game of the
+    same player's / team's LATER upcoming game. Off: the previous behaviour."""
+    return os.environ.get("SPORTS_FIX_PRIOR_GAMES", "").strip().lower() not in ("0", "false", "no", "off")
 
 
 def split_upcoming(upcoming):

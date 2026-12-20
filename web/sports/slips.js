@@ -93,14 +93,37 @@
     if (!r.ok) throw new Error(b && (b.detail || b.error) || ("HTTP " + r.status));
     return b;
   }
-  async function trackCopied(legs) {                    // a validated slip copy = the member's picks (pk-1, stake 0)
+  function copiedItems(legs) {
+    return legs.map(function (l) {
+      return { platform: l.platform, record_id: l.record_id, side: l.side, forecast_id: l.forecast_id || null, surface: "slip_copy",
+        grade: l.forecast_id ? (l.research_grade || null) : null,
+        shown: l.forecast_id ? { p_over: l.side === "over" ? l.p_win : l.p_loss, p_under: l.side === "over" ? l.p_loss : l.p_win, p_push: l.p_push } : null };
+    });
+  }
+  async function trackCopied(legs, wait) {              // a validated slip copy = the member's picks (pk-1, stake 0)
     try {
-      var b = await postApi("/api/sports/picks/track", { picks: legs.map(function (l) {
-        return { platform: l.platform, record_id: l.record_id, side: l.side, forecast_id: l.forecast_id || null, surface: "slip_copy",
-          grade: l.forecast_id ? (l.research_grade || null) : null,
-          shown: l.forecast_id ? { p_over: l.side === "over" ? l.p_win : l.p_loss, p_under: l.side === "over" ? l.p_loss : l.p_win, p_push: l.p_push } : null };
-      }) });
-      var ok = (b.results || []).filter(function (x) { return x.ok; }).length;
+      var b = await postApi("/api/sports/picks/track", { picks: copiedItems(legs) });
+      var res = b.results || [], ok = res.filter(function (x) { return x.ok; }).length;
+      // mr-1: a leg refused 'updating' (Grader could not verify its letter just now) is retried once a moment later;
+      // one still refused after that is named, never silently left out
+      var again = legs.filter(function (l, i) { return res[i] && !res[i].ok && res[i].code === "updating"; });
+      if (again.length) {
+        await new Promise(function (r) { setTimeout(r, wait == null ? 1500 : wait); });
+        // review wf_4ab14450-6cd: the first pass already tracked its ok legs - a failed retry must never read as
+        // "nothing tracked", and a leg the retry refuses for another reason is still counted and named
+        var res2 = null, why = "";
+        try { res2 = (await postApi("/api/sports/picks/track", { picks: copiedItems(again) })).results || []; }
+        catch (e2) { why = "the retry did not reach Grader (" + e2.message + ") - copy again"; }
+        var ok2 = res2 ? res2.filter(function (x) { return x && x.ok; }).length : 0;
+        ok += ok2;
+        var left = again.length - ok2;
+        if (left) {
+          if (!why) why = res2.every(function (x) { return !x || x.ok || x.code === "updating"; })
+            ? "Grader is updating - copy again in a few seconds" : "Grader refused them on the retry - copy again";
+          return ok + " of " + legs.length + " picks tracked (stake 0) - " + left +
+            (left === 1 ? " pick" : " picks") + " not tracked: " + why + ". See My picks.";
+        }
+      }
       return ok + " of " + legs.length + " picks tracked (stake 0) - see My picks.";
     } catch (e) { return "The picks were not tracked: " + e.message; }
   }

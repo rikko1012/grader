@@ -1,4 +1,4 @@
-"""ai-1 (SPORTS_ATTACH_IDENTITY, default OFF; audit 2026-11-28): the board attaches a forecast made for an OLDER
+"""ai-1 (SPORTS_ATTACH_IDENTITY, default ON since unpark-2 2026-12-20, =0 rolls back; audit 2026-11-28): the board attaches a forecast made for an OLDER
 revision of an offer to the current revision only when the game and the player are also the same. A book that
 re-links one projection id to another player kept showing the first player's forecast on the second player's line.
 Off = the previous rule, byte for byte. Every name, line and probability is a TEST FIXTURE."""
@@ -40,7 +40,7 @@ def relinked():
 
 def test_off_keeps_the_old_rule(relinked, monkeypatch, tmp_path):
     con, o, f = relinked
-    monkeypatch.delenv("SPORTS_ATTACH_IDENTITY", raising=False)
+    monkeypatch.setenv("SPORTS_ATTACH_IDENTITY", "0")
     rid2 = store.put(con, replace(o, player_id="nba:player:espn:2", player_name="Player 2", player_key="player 2",
                                   observed_at=LATER, known_at=LATER))["record_id"]
     assert _board(con, tmp_path / "s")[rid2] == f.forecast_id            # the defect, pinned while the switch is off

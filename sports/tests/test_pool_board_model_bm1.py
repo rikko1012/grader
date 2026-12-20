@@ -1,4 +1,4 @@
-"""bm-1 (SPORTS_POOL_BOARD_MODEL, default OFF; audit 2026-11-28): the member slip pool takes the forecast the board shows
+"""bm-1 (SPORTS_POOL_BOARD_MODEL, default ON since unpark-2 2026-12-20, =0 rolls back; audit 2026-11-28): the member slip pool takes the forecast the board shows
 (newest per model, then the board's model preference), not the newest forecast of any model. An unchanged sm-1 keeps
 its first forecast_at while a market-only forecast is rewritten on every quote move, so the leg carried the market's
 side and chance. Off = the previous rule. Every name, line and probability is a TEST FIXTURE."""
@@ -19,7 +19,7 @@ def _two():
 
 
 def test_off_takes_the_newest_model(monkeypatch):
-    monkeypatch.delenv("SPORTS_POOL_BOARD_MODEL", raising=False)
+    monkeypatch.setenv("SPORTS_POOL_BOARD_MODEL", "0")
     sm1, mkt, old_mi = _two()
     assert pool._pick_forecast([sm1, mkt, old_mi], "member")[0] is mkt          # the defect, pinned while off
 

@@ -607,7 +607,7 @@ def test_9_an_unplayed_game_is_never_a_prior_game_under_the_flag(hist, monkeypat
             i = [k for k in np.flatnonzero(df["is_up"] == 1) if df["game_id"][k] == "t2"][0]
             return {c: float(df[c][i]) for c in cols}, df
         alone, _ = row([t2])
-        monkeypatch.delenv("SPORTS_FIX_PRIOR_GAMES", raising=False)
+        monkeypatch.setenv("SPORTS_FIX_PRIOR_GAMES", "0")
         both_off, _ = row([t1, t2])
         assert both_off["prior_n"] == alone["prior_n"] + 1                               # the bug, unchanged when off
         monkeypatch.setenv("SPORTS_FIX_PRIOR_GAMES", "1")
@@ -633,7 +633,7 @@ def test_10_projection_mean_flag(monkeypatch):
     t = dists.transform(p, lo, ks, [mu], 0.97, 0.88)[0]
     po, pu, _ = dists.line_probs(t, lo, 19.5)
     pmf_mean = float(dists.mean_of(t[None, :], ks)[0])
-    monkeypatch.delenv("SPORTS_FIX_PROJ_MEAN", raising=False)
+    monkeypatch.setenv("SPORTS_FIX_PROJ_MEAN", "0")
     assert forward.shown_projection_mean(t, ks, mu) == (mu, None)                        # off: unchanged
     assert board_view.lean_of(po, pu, mu, 19.5) is None                                  # the board's lean today
     assert board_view.lean_of(po, pu, pmf_mean, 19.5) == "under"                         # gradecheck's lean

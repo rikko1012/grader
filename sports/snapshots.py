@@ -82,11 +82,12 @@ NOT_HELD = {          # fallback only; the player file lists player_context.NOT_
 
 
 def attach_identity_on():
-    """ai-1 (SPORTS_ATTACH_IDENTITY, default OFF - grade-moving; audit 2026-11-28): a forecast made for an OLDER revision
+    """ai-1 (SPORTS_ATTACH_IDENTITY, default ON since unpark-2 2026-12-20 - never show another player's letter; =0 rolls
+    back; audit 2026-11-28): a forecast made for an OLDER revision
     of an offer is attached to the current revision only when the game and player are also the same (a book that
     re-links a projection to another player / game, or a corrected player mapping, otherwise kept showing the first
     player's forecast and letter). Off = the previous rule (line, stat, scope and offered sides only)."""
-    return os.environ.get("SPORTS_ATTACH_IDENTITY", "").strip().lower() in ("1", "true", "yes", "on")
+    return os.environ.get("SPORTS_ATTACH_IDENTITY", "").strip().lower() not in ("0", "false", "no", "off")
 
 
 def models_pref():

@@ -83,7 +83,7 @@ def _killed_mid_market(world, tmp_path, monkeypatch):
 
 
 def test_0_flag_off_a_run_killed_mid_market_keeps_mains_per_market_inputs_commit(world, tmp_path, monkeypatch):
-    monkeypatch.delenv("SPORTS_AUDIT1215_INPUTS_HEAL", raising=False)
+    monkeypatch.setenv("SPORTS_AUDIT1215_INPUTS_HEAL", "0")
     scon, stored, want = _killed_mid_market(world, tmp_path, monkeypatch)
     assert not set(stored) & set(_inputs())              # main: inputs only with the market's own commit - none survive
     scon.close()
@@ -288,13 +288,10 @@ def test_21_a_failed_real_league_releases_its_inputs_write_lock_before_the_next_
     scon.close()
 
 
-@pytest.mark.parametrize("val", [None, "0", "", "off"])
+@pytest.mark.parametrize("val", ["0", "false", "no", "off"])     # default ON since unpark-2: only an explicit off
 def test_0_flag_off_no_lost_inputs_row_is_written_again(world, tmp_path, monkeypatch, val):
     hcon, make = world
-    if val is None:
-        monkeypatch.delenv("SPORTS_AUDIT1215_INPUTS_HEAL", raising=False)
-    else:
-        monkeypatch.setenv("SPORTS_AUDIT1215_INPUTS_HEAL", val)
+    monkeypatch.setenv("SPORTS_AUDIT1215_INPUTS_HEAL", val)
     scon = make(tmp_path / "canonical.db")
     _run(scon, hcon, monkeypatch)
     want = _inputs()
@@ -340,7 +337,7 @@ def test_0_nba8_lost_inputs_row_is_healed_only_with_the_flag(tmp_path, monkeypat
     if heal:
         monkeypatch.setenv("SPORTS_AUDIT1215_INPUTS_HEAL", heal)
     else:
-        monkeypatch.delenv("SPORTS_AUDIT1215_INPUTS_HEAL", raising=False)
+        monkeypatch.setenv("SPORTS_AUDIT1215_INPUTS_HEAL", "0")
     hcon, scon = _nba8_world(tmp_path, monkeypatch)
     _run(scon, hcon, monkeypatch)
     fc = [f for _, f in store.forecasts(scon, model_version="nba8-1")]

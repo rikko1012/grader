@@ -32,7 +32,7 @@ def _pos_db(tbl, league):
 def test_upcoming_position_is_the_most_recent_listing_under_the_flag(monkeypatch, league, tbl, old, new):
     monkeypatch.delenv("SCOUT_NFL_TWO_WAY", raising=False)
     con = _pos_db(tbl, league)
-    monkeypatch.delenv("SPORTS_FIX_POS_ORDER", raising=False)
+    monkeypatch.setenv("SPORTS_FIX_POS_ORDER", "0")
     assert forward.upcoming_positions(con, league) == {"p1": old}       # off: whatever row SQLite returns last
     monkeypatch.setenv("SPORTS_FIX_POS_ORDER", "1")
     assert forward.upcoming_positions(con, league) == {"p1": new}       # on: the player's latest game decides
@@ -57,7 +57,7 @@ def test_exhausted_crawl_item_is_retried_daily_under_the_flag(tmp_path, monkeypa
     monkeypatch.setattr(datasets, "_nba_event", lambda con, eid, at: calls.append(eid) or True)
     con = _crawl_db(tmp_path)
     try:
-        monkeypatch.delenv("SPORTS_FIX_CRAWL_RETRY", raising=False)
+        monkeypatch.setenv("SPORTS_FIX_CRAWL_RETRY", "0")
         out = datasets.nba_crawl(con, budget_s=30)
         assert calls == [] and out["events"] == 0                       # off: an exhausted item is never read again
         assert _state(con, "event:1") == ("failed", 4)

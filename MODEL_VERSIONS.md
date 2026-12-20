@@ -11,6 +11,29 @@ No model tag change: no forecast, chance, letter or side moves. Each switch is r
 - `PP_OPEN_LINK=0` (both services) - "Open in PrizePicks" (pre-filled lineup) and "Open Underdog" (line market screen) on checked slips; owner-tested 2026-10-28 / 10-29.
 - `SCOUT_ONESIDED_STAKE_RULE=0` - os-3 (section below): a one-sided stake follows payout_cover(). Goblin / demon picks and Underdog picks at a modified or unconfirmed multiplier have no published payout, so they carry no stake (the row keeps its side, chance and letter and names the reason). 2026-12-20 boards: 0 positive stakes removed.
 
+## 2026-12-20 · unpark-2: sports switches LIVE by default (owner: "No more shadow tests. I want actual results.")
+
+Branch `claude/unpark-2-1220`. Each switch below (except mvlean-1, dropped) is ON with no Render env value; an explicit `0` / `false` / `no` / `off`
+rolls it back on the next worker run / board build. No CS2, LoL or Dota code changes. The sm-1 artifacts are unchanged.
+
+- **NBA_MVLEAN1** (mvlean-1): DROPPED, stays default OFF (review 2026-12-20). The audit_1121 F03 holdout gain (+0.60 pt,
+  2113-1824 vs 2218-1961) came from NBA points: 216 of the 257 demoted rows. sel-1 already shows NBA points as Lean, so on
+  the stats that still carry letters it moved 41 of 2,658 holdout rows (rebounds 35, assists 6, threes 0) for +0.12 pt
+  (54.23% -> 54.35%) - no evidence of gain. Main's activation rule is unchanged (NBA_MVLEAN1_FROM unset = never relabel).
+- **SPORTS_FIX_PRIOR_GAMES** (#9) and **SPORTS_FIX_PROJ_MEAN** (#10) above, **SPORTS_FIX_POS_ORDER** and
+  **SPORTS_FIX_CRAWL_RETRY** (audit 2026-11-28) above: correctness fixes, now ON.
+- **SPORTS_NFL_SNAPS_KEEP** (sk-1): a failed optional nflverse download reads the last saved copy instead of reloading
+  the season without snaps.
+- **SPORTS_ATTACH_IDENTITY** (ai-1): a forecast made for an older offer revision is attached only when game and player
+  are the same, so a re-linked projection never keeps another player's letter.
+- **SPORTS_POOL_BOARD_MODEL** (bm-1): the member slip pool takes the forecast the board shows. `scripts/replay_pool_bm1.py`
+  (production store, scout-sports-api Shell) was not run for this change.
+- **SPORTS_SETTLE_CURRENT_REVISION**: each offer settles only under its current revision's game (moved 0 of 0 when measured).
+- **SPORTS_AUDIT1215_INPUTS_HEAL**: a lost saved-inputs row is healed so its forecast gets a PMF again.
+- **SPORTS_MARKS_RETAIN** (mr-1, cherry-picked from `claude/marks-read-retain-1202`): a transient `grade_marks.json`
+  read failure keeps the last verified marks (and, new here, the cw-1204 withholding marks) for at most 25 min instead of
+  dropping to `{}`; Track answers a retry while a shown letter cannot be verified.
+
 ## 2026-12-20 · CS2 match context and exposure
 
 Linux default tag changes from `3fb51dd470` to `36b31540b4`, or from `d8e6aa621b` to `3983c08dbc` with only scoped N0 active. The tag includes cs2_match_context.py and both settings below. Keep old receipts under their original tag.
@@ -567,7 +590,7 @@ Keep each trial paired with the same offered line, side, event, period, observat
   seconds) started by the LoL worker's forecast cycle when lines / history changed; one child at a time (lock); never in the
   web process.
 
-## Sports sm-1 fixes held behind default-OFF flags (bug sweep 2026-11-06 #9 / #10; branch claude/bugs-sports-jobs; NOT switched on; artifacts unchanged NBA `5ec8adf73a6dad18` / NFL `cc56aeb8b88c31d8`)
+## Sports sm-1 fixes behind flags (bug sweep 2026-11-06 #9 / #10; branch claude/bugs-sports-jobs; default ON since unpark-2 2026-12-20, =0 rolls back; artifacts unchanged NBA `5ec8adf73a6dad18` / NFL `cc56aeb8b88c31d8`)
 
 - **SPORTS_FIX_PRIOR_GAMES=1 (#9):** an upcoming (unplayed) game is never a prior game of the same player's / team's later
   upcoming game (featurize.split_upcoming: each layer of upcoming games is featurized on its own). Off = today.
@@ -580,9 +603,9 @@ Keep each trial paired with the same offered line, side, event, period, observat
   board lean (lean_of's mean condition) moves. Measured on exports_2026-11-06 (model mean recovered from each saved chance;
   NFL rush_yds mixture not measurable): NBA 9,663 measured -> lean appears 258 / disappears 81; NFL 2,854 measured -> appears
   120 / disappears 54.
-- **Owner decides** whether either flag goes on.
+- **Decided 2026-12-20 (unpark-2):** both ON by default.
 
-## Sports model-input fixes held behind default-OFF flags (audit 2026-11-28, branch claude/audit1128-sportsmodel; NOT switched on; artifacts unchanged)
+## Sports model-input fixes behind flags (audit 2026-11-28, branch claude/audit1128-sportsmodel; default ON since unpark-2 2026-12-20, =0 rolls back; artifacts unchanged)
 
 - **SPORTS_FIX_POS_ORDER=1:** the upcoming row's position = the player's most recent listing (games.start_utc, game_id)
   in both leagues (forward.upcoming_positions). Off = the query without ORDER BY (rowid order; nfl_build re-inserts the
@@ -593,7 +616,7 @@ Keep each trial paired with the same offered line, side, event, period, observat
   (datasets.nba_crawl), so an ESPN outage across a few forward runs cannot drop a game / day from the model history for
   good. Off = unchanged. Today: 4 exhausted items, all ESPN 404s from the 2026-10-23 package build (prod run record
   pending = 4, none newer), so nothing moves until a transient failure happens.
-- **Owner decides** whether either flag goes on.
+- **Decided 2026-12-20 (unpark-2):** both ON by default.
 
 ## sn-1 — NFL snap-trend challenger, shadow only (branch claude/nfl-two-way-position, 2026-11-05; NOT deployed; sm-1 NFL artifact unchanged: `cc56aeb8b88c31d8`; no grade change)
 

@@ -308,11 +308,11 @@ CRAWL_RETRY_AFTER_H = 24     # SPORTS_FIX_CRAWL_RETRY: an item that used up max_
 
 
 def fix_crawl_retry_on():
-    """SPORTS_FIX_CRAWL_RETRY=1 (audit 2026-11-28, default OFF - a recovered game enters the model history, so it can
-    move later forecasts; owner decides): a crawl item that failed max_attempts times is retried once every
+    """SPORTS_FIX_CRAWL_RETRY (audit 2026-11-28, default ON since unpark-2 2026-12-20 - transient-failure rule: 4 games
+    were lost for good; =0 rolls back): a crawl item that failed max_attempts times is retried once every
     CRAWL_RETRY_AFTER_H instead of never, so an ESPN outage spanning a few forward runs does not drop the game (or the
     whole day) from the history for good. Off: retried only while attempts < max_attempts (unchanged)."""
-    return os.environ.get("SPORTS_FIX_CRAWL_RETRY", "").strip().lower() in ("1", "true", "yes", "on")
+    return os.environ.get("SPORTS_FIX_CRAWL_RETRY", "").strip().lower() not in ("0", "false", "no", "off")
 
 
 def nba_crawl(con, budget_s=270, max_attempts=4, log=None):
@@ -442,12 +442,12 @@ def nfl_prefetch(con, season):
 
 
 def snaps_keep_on():
-    """sk-1 (SPORTS_NFL_SNAPS_KEEP, default OFF - grade-moving): when an optional nflverse file (snap counts /
+    """sk-1 (SPORTS_NFL_SNAPS_KEEP, default ON since unpark-2 2026-12-20 - transient-failure rule; =0 rolls back): when an optional nflverse file (snap counts /
     play-by-play) cannot be fetched, a season rebuild reads the last saved copy of that file (any age) instead of
     reloading the season without it; with no saved copy at all the season's rows are left as they were. Off = exactly
     the previous behaviour (the season reloads without snap shares / zero-participation rows / red-zone columns)."""
     import os
-    return os.environ.get("SPORTS_NFL_SNAPS_KEEP", "").strip().lower() in ("1", "true", "yes", "on")
+    return os.environ.get("SPORTS_NFL_SNAPS_KEEP", "").strip().lower() not in ("0", "false", "no", "off")
 
 
 def _saved_copy(con, name, gz=False):
