@@ -47,18 +47,22 @@ def test_only_explicit_forecast_capture_boundaries_import_core():
     pricing = {'workspace_markets.py'}
     # ec-1 (owner 2026-11-05): the printed CS2 / LoL chance = the calibrated one. These read ONLY gradecore.chance_cal (the
     # committed tables); the projection, the pick log and every logged forecast stay the model's own.
-    calibration = {'esports_cal.py', 'lol/cal.py', 'lol/center/forecast.py'}
+    # cal-tier-1220 (owner PDF 2026-12-20): the shown chance per grade tier - the same display-only boundary, reading ONLY
+    # gradecore.cal_tier (the committed tables). sports/board_view.py reads it for the NBA display chance (never capture).
+    calibration = {'esports_cal.py', 'lol/cal.py', 'lol/center/forecast.py', 'sports/board_view.py'}
+    cal_mods = {'chance_cal', 'cal_tier'}
     for p in list(ROOT.glob("*.py")) + list((ROOT / "sports").rglob("*.py")) + list((ROOT / "lol").rglob("*.py")):
         if 'tests' in p.parts:
             continue
         if 'gradecore' in _imports(p) and p.relative_to(ROOT).as_posix() in calibration:
             tree = ast.parse(p.read_text(encoding='utf-8'))
             nodes = [n for n in ast.walk(tree) if isinstance(n, ast.ImportFrom) and (n.module or '').startswith('gradecore')
-                     and any(a.name == 'chance_cal' for a in n.names)]
-            assert nodes and all(n.module == 'gradecore' and [a.name for a in n.names] == ['chance_cal'] for n in nodes), p.name
+                     and any(a.name in cal_mods for a in n.names)]
+            assert nodes and all(n.module == 'gradecore' and len(n.names) == 1 and n.names[0].name in cal_mods
+                                 for n in nodes), p.name
             if p.name != 'forecast.py':          # the forecast writer is also a capture boundary (checked below)
                 others = [n for n in ast.walk(tree) if isinstance(n, ast.ImportFrom) and (n.module or '').startswith('gradecore')
-                          and not any(a.name == 'chance_cal' for a in n.names)]
+                          and not any(a.name in cal_mods for a in n.names)]
                 assert not others, p.name
                 continue
         if 'gradecore' in _imports(p):

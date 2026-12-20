@@ -1,5 +1,39 @@
 # Grader versions (test week from the 2026-10-07 freeze)
 
+## 2026-12-20 · cal-tier-1220: shown chance per grade tier, every sport (owner PDF: "Calibration comes first"; branch `claude/cal-tier-1220`, NOT deployed)
+
+- **What:** gradecore/cal_tier.py maps the chance of the model's side to the chance it actually won. The map is monotone and per sport, with its own table per stat | period where there are 800+ settled lines. Bins sit on the sport's letter cuts; the fit is a weighted pool-adjacent-violators fit with a 30-row prior.
+  - It never prints under 50%, so the side never flips and sides won are identical.
+  - Letters come from the shown chance by each sport's existing rule. Stakes are never raised.
+  - Artifact: `gradecore/cal_tier_1220.json`, sha `1162c9567c63`, fitted on all settled lines up to 2026-12-20.
+- **Test:** walk-forward, 3 chronological folds. Protocol frozen before any result: cs2_scout_ops/logs/upgrade_1220/cal/PROTOCOL_cal-tier-1220.md, plus the v2 amendment written before any fold was scored. A sport passes when all three hold:
+  - calibration error is lower pooled and in every fold;
+  - log loss is lower, with the game-clustered 95% interval below 0;
+  - neither side is worse.
+- **Pass, served:**
+  - **NBA:** held-out 12,894 lines, 104 games.
+    - Shown 58.3% -> 53.7%, won 53.3%.
+    - Calibration error 5.0 -> 0.4 pts.
+    - Lettered 9,592 -> 5,450; letters won 54.6% -> 56.9%.
+    - Fitted on the raw sm-1 chance, so the map replaces cal-mi on the NBA display (sports/board_view.cal_tier_view, the pc-1 precedent).
+  - **Tennis:** held-out 4,215 lines.
+    - Shown 58.3% -> 57.1%, won 56.8%.
+    - Calibration error 2.1 -> 0.6 pts.
+    - Applied after px-1, standard lines only. The letter never goes above the stored one (offer_contracts/expansion_cal_tier.py).
+- **Fail, not served:**
+  - **CS2:** calibration error 2.6 -> 0.55 pts pooled and log loss better, but the last fold was 2.01 vs 1.90. Served only if the owner sets `CAL_TIER_1220_OWNER_ON=cs2` (esports_cal hook: board, card, posts, and the record's forward rows).
+  - **Soccer:** fold 1 was 4.8 vs 4.1 pts. Owner switch `soccer`.
+  - **NFL:** the pa-1b chance is already under-confident; the map raised chances and log loss got worse. No hook.
+  - **Dota:** log loss interval crosses 0. No hook.
+- **Insufficient, stays raw:** LoL has 39 settled lpf-1 lines.
+- **Measured only:** NHL, CBB, CFB and Valorant (no member letters).
+- **Switches:**
+  - `CAL_TIER_1220` is in DEFAULT_ON on both services; Render `0` turns it off everywhere. Unset in tests and scripts, the layer is inert.
+  - `CAL_TIER_1220_<SPORT>=0` turns off one sport.
+  - With the layer off, every output is byte-identical to before (tests/test_cal_tier_1220.py, sports/tests/test_cal_tier_1220_sports.py).
+- **Model tag:** no CS2 model-tag change. No hashed file was touched, and this is a display layer after the pick log. Stored forecasts, pick logs, settlement and the PG-04F control stay raw.
+- **Board preview (2026-12-20):** cs2_scout_ops/logs/upgrade_1220/cal_preview.md.
+
 ## 2026-12-20 · unpark-0-1220: CS2 correctness holds ON by default + settle-2399658 (owner: "No more shadow tests")
 
 - **CS2_NO_LEGACY** (cs2_holds.no_legacy) is ON by default: an old-pipeline grade made because the performance model failed for a non-transient reason is held like an HLTV blip (board keeps the last grade or hides the line, nothing logged). `CS2_NO_LEGACY=0` rolls back; a blank value keeps it on. Replay of the latest 1,000 saved forecasts (2026-12-19 06:27 to 12-20 00:58 UTC): perf-cm2 935, perf-2 58, perf-2-bo3 7, legacy 0, so no logged line changes today.

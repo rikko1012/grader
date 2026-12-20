@@ -8157,7 +8157,12 @@ DEFAULT_ON = ("SCOUT_BOARD_H2H", "SCOUT_GENIE", "SCOUT_SLIP_HEADER", "SCOUT_PUBL
               # 2026-12-17 (landing_multi3.py): the landing in the app's current look, the one-tap Auto-build builds in the middle of the
               # page, every saved example and screen from after the NFL projection fix. Render "0", or a build that fails, serves the
               # 2026-12-12 page byte for byte
-              "SCOUT_LANDING_MULTI3")
+              "SCOUT_LANDING_MULTI3",
+              # cal-tier-1220 (gradecore/cal_tier.py, owner PDF 2026-12-20 "calibration comes first"): the shown chance per grade
+              # tier on every sport whose walk-forward test passed (tennis here; NBA on the sports service). Render "0" = off
+              # everywhere; CAL_TIER_1220_<SPORT>=0 per sport. A failed sport (CS2, soccer) is served only if named in
+              # CAL_TIER_1220_OWNER_ON
+              "CAL_TIER_1220")
 # NOT default-on (owner 2026-11-05, "dont turn on letter containment"): SCOUT_LETTER_CONTAINMENT stays OFF, so CS2 / LoL letters
 # show exactly as before. CS2_MAP_WEIGHTED stays OFF (shadow only); SCOUT_CAL_CHANCE / SPORTS_CHANCE_CAL stay OFF.
 # SCOUT_BOOK_DABBLE (owner 2026-11-05, "simply code it we are partnered"): api.dabble.com answered 200 without credentials, so it is

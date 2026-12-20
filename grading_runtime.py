@@ -171,6 +171,7 @@ def inspect(release, lol_center):
         "lol.cal": calibration,
         "entry.rules": state.fingerprint(BASE / "gradecore" / "pickem_payouts.json"),
         "esports.chance": state.fingerprint(BASE / "gradecore" / "chance_cal_ec1.json"),
+        "esports.chance_tier": state.fingerprint(BASE / "gradecore" / "cal_tier_1220.json"),
     }
     try:
         evidence = dota_evidence(dota_forecast_worker.admin_status(), release(), time.time())

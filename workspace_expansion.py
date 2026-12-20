@@ -13,7 +13,7 @@ from datetime import datetime, timezone
 import card_grade_inputs
 import card_sample
 import expansion_leagues
-from offer_contracts import expansion_px, expansion_reliability as reliability
+from offer_contracts import expansion_cal_tier, expansion_px, expansion_reliability as reliability
 import offer_sides
 import units_all
 import workspace_sports as remote
@@ -127,7 +127,9 @@ def _forecast(o, research, forecasts, published_at=None):
         offered = [f['p_'+s] for s in ('over','under') if s in o['sides']] or probabilities[:2]
         if f['p_side']+1e-6 < max(offered)/(1-f['p_push']):
             return None
-        return expansion_px.correct(f, lambda p: _letter_at(p, o, f['side']))
+        regrade = lambda p: _letter_at(p, o, f['side'])
+        # cal-tier-1220 after px-1: the shown chance per grade tier (gradecore/cal_tier.py; passed sports only, standard lines)
+        return expansion_cal_tier.correct(expansion_px.correct(f, regrade), regrade, o.get('variant'))
     except (KeyError,ValueError,TypeError):
         return None
 

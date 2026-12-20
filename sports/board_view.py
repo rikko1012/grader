@@ -1144,6 +1144,9 @@ def calibrated(league, stat, po, pu, pp, model, mkc):
             return ca
     except Exception:                                   # noqa: BLE001 - a calibration error never breaks a snapshot
         pass
+    ca = cal_tier_view(league, stat, po, pu, pp)          # cal-tier-1220: a passed per-tier map replaces cal-mi for display
+    if ca:
+        return ca
     try:
         from .model import cal
         ca = cal.adjust(league, stat, po, pu, pp, mkc)
@@ -1156,6 +1159,23 @@ def calibrated(league, stat, po, pu, pp, model, mkc):
     try:                                                # ac-2 (NBA_ASSISTS_CAL2, default OFF): NBA assists only, while
         from .model import ac2                          # cal-mi-1 is OFF for it (cal-mi wins whenever it passes)
         return ac2.adjust(league, stat, po, pu, pp)
+    except Exception:                                   # noqa: BLE001 - a calibration error never breaks a snapshot
+        return None
+
+
+def cal_tier_view(league, stat, po, pu, pp):
+    """cal-tier-1220 (gradecore/cal_tier.py, owner PDF 2026-12-20): the shown chance of a league whose per-tier calibration
+    passed its walk-forward test (NBA), fitted on the raw sm-1 chance - so it takes the raw chance and replaces cal-mi for
+    display, as pc-1 does. Push mass unchanged; the favoured side never changes. None when off (CAL_TIER_1220 unset / "0",
+    CAL_TIER_1220_<LEAGUE>=0), the league did not pass, or the inputs are unusable -> the previous rule."""
+    try:
+        from gradecore import cal_tier
+        three = cal_tier.adjust_three(league, f"{stat}|full_game", po, pu, pp)
+        if three is None:
+            return None
+        return {"po": round(three[0], 6), "pu": round(three[1], 6), "pp": round(three[2], 6),
+                "raw": [round(float(po), 6), round(float(pu), 6), round(float(pp or 0.0), 6)],
+                "v": cal_tier.tag(), "mode": "T", "src": "cal-tier"}
     except Exception:                                   # noqa: BLE001 - a calibration error never breaks a snapshot
         return None
 
