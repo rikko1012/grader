@@ -12,7 +12,7 @@ For 700 members: one snapshot per league every BOARD_TTL s, single flight, reval
 small request per part and no parse. A live pick check is shared per exact leg for CHECK_TTL s behind CHECK_SLOTS. The index keeps
 each record as bytes: at most MAX_RECORDS records per league are held, every PrizePicks / Underdog line among them (_select: over
 the limit only the least useful sportsbook / exchange rows are left out, counted on the board, never in feed order)."""
-from offer_contracts.projection_hold import initial_reason
+from offer_contracts.projection_hold import initial_reason, original_side_reason
 import board_parity
 import card_grade_inputs
 import line_usual
@@ -638,6 +638,14 @@ def withhold_record(rec, x=None):
         fact["stake"] = WITHHELD_STAKE
 
 
+def no_status_labels_on():
+    """fix-labels-1220 (owner no-status-label rule): soccer / tennis / new-sports / Dota rows waiting on a refresh or a re-publish
+    read as definite facts ("Research", "Line only", "Model estimate", "No forecast"), never "Updating" / "Checking price" /
+    "Player research". Default ON; SCOUT_NO_STATUS_LABELS=0 restores the old wording (rows, sides, chances and stakes are the
+    same either way)."""
+    return os.environ.get("SCOUT_NO_STATUS_LABELS", "1") != "0"
+
+
 def no_forecast(nf, stat_label):
     """(reason, short) for a line with no Grader forecast, from the sports pipeline's own reason (quote nf, snapshots
     no_forecast_reason). Model coverage and a line newer than the last forecast run are told apart; nothing is guessed."""
@@ -701,8 +709,16 @@ def record_of(lg, doc, m, q, view):
             note = initial_reason(lg, signal.get("b"), ca, q.get("l"))
             if note:
                 short, reason = note
+    elif not sc and str(signal.get("b") or "").startswith("av_") and signal.get("b") in HOLD_SHORT:
+        # fix-labels-1220 (D7): Sports stamps the av-1 hold on a quote with no forecast too (snapshots.guard_row); the row states
+        # that definite fact ("Ruled out") instead of "No forecast". No side, chance, letter or stake either way.
+        reason, short = signal.get("t") or HOLD_SHORT[signal["b"]], HOLD_SHORT[signal["b"]]
     elif not sc:
         reason, short = no_forecast(q.get("nf"), (doc.get("stats") or {}).get(m.get("st"), m.get("st")))
+    elif not lean and original_side_reason(lg, q.get("ca"), q.get("l"), lean_of(sc, q.get("l"), lg)):
+        # fix-labels-1220 (D5): pa-1b shows the adjusted projection, but the published side was decided on the original one;
+        # when that one is not on the adjusted side, say so instead of "No clear side". Label only: no side or grade.
+        short, reason = original_side_reason(lg, q.get("ca"), q.get("l"), lean_of(sc, q.get("l"), lg))
     elif not lean and mkc and lean_of(sc, q.get("l"), lg):
         reason, short = "The market already prices the model's preferred side at least as highly.", "No edge over books"
     elif not lean:
@@ -833,6 +849,9 @@ def record_of(lg, doc, m, q, view):
          "lean": lean, "start": ev.get("start_utc"), "started": bool(ev.get("started") or ev.get("locked")), "e": m.get("e"), "pid": m.get("pid"), "name": m.get("n") or "", "team": team, "st": m.get("st"),
          "scope": scope, "rev": rec["offer"]["revision"], "read_rev": rec["scout"]["read_rev"], "rid": rid, "pkey": pkey, "variant":q.get('v'),
          "line_type": rec["market"]["line_type"], "oid": oid}
+    if str(signal.get("b") or "").startswith("av_"):
+        # fix-labels-1220 (D7): server-side only (never in the board body) - workspace_listings names the same fact on period rows
+        x["av"], x["av_t"] = signal["b"], signal.get("t")
     if (lg in ("nba", "nfl") and held is None and not wh and not no_stake
             and grade in ("A", "B", "C") and not rec["scout"].get("uncalibrated") and x["fid"]):
         import auto_build_evidence

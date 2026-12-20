@@ -652,6 +652,7 @@
     var u = r && r.scout && r.scout.units;
     return typeof u === 'number' && isFinite(u) ? String(u) : '0';
   }
+  function researchRow(r) { return !!r && (r.sport === 'soccer' || r.sport === 'tennis'); }   /* fix-labels-1220: where "Research" replaced "Player research" */
   function pickHtml(r, doc, st) {
     if (!st || !st.side) return '';
     var side = st.side.toLowerCase(), scout = r.scout && !r.scout.reliability && r.scout.side === side;
@@ -660,7 +661,8 @@
     var pct = parseFloat(st.chance), hasChance = isFinite(pct);
     /* polish2: no Grader chance (player research only) = no side headline and no status chip: the prop itself leads */
     var noRead = !hasChance && !(r.scout && r.scout.side);
-    if (noRead) { scout = false; st = Object.assign({}, st, {pick: /Player research/.test(st.pick || '') ? '' : st.pick}); }
+    /* fix-labels-1220: soccer / tennis history rows now read "Research" (was "Player research"): still no status chip here */
+    if (noRead) { scout = false; st = Object.assign({}, st, {pick: /Player research/.test(st.pick || '') || (researchRow(r) && />\s*Research\s*</.test(st.pick || '')) ? '' : st.pick}); }
     var book = esc(bookAge(r.offer));
     return '<div class="sc-pick v3p-pick" aria-label="Pick summary">'
       + '<div class="sc-pick__side">' + (scout ? '<span class="sc-scout-tag">Grader</span>' : '') + '<b>' + esc((!noRead ? st.side : (r.market.stat_label || '')) + (r.offer.line != null ? ' ' + r.offer.line : '')) + '</b><small>' + esc((r.market.stat_label || '') + ' · ' + (r.market.period_label || '')) + '</small></div>'
@@ -1153,7 +1155,7 @@
     if (ch) {
       var lean = leanOnly(r) && r.scout.side === side;
       var hold = ch.querySelector('.h-hold-why');
-      if (hold) hold.classList.toggle('v3p-hide', lean || /^Player research$/.test(hold.textContent.trim()));   /* a status label, not drawn */
+      if (hold) hold.classList.toggle('v3p-hide', lean || /^Player research$/.test(hold.textContent.trim()) || (researchRow(r) && /^Research$/.test(hold.textContent.trim())));   /* a status label, not drawn */
       addIn(ch, 'v3p-lean', lean ? '<span class="h-grade-text">Lean ' + (side === 'over' ? 'Over' : 'Under') + '</span>' : '', null);
       leanSide(ch, r, side);
       /* polish2 (mocks 05 / 10): three labelled cells, Chance <side> + Model estimate | Grade | Stake. The hub's own nodes keep their

@@ -79,7 +79,7 @@ def test_member_card_for_a_lettered_line_without_saved_games(monkeypatch):
     assert status == 200 and len(pending["records"]) == 1
     rec = pending["records"][0]
     assert rec["view_only"] and not rec["slip_ok"]
-    assert rec["scout"]["hold"]["short"] == "Updating"
+    assert rec["scout"]["hold"]["short"] == "Line only"
     assert all(rec["scout"].get(k) is None for k in ("grade", "projection", "side", "p_side", "p_over", "p_under"))
     assert pending["coverage"]["pending_history"] == 1
     monkeypatch.setenv("EXPANSION_VIEW_ONLY", "0")

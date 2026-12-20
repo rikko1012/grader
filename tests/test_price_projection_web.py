@@ -50,7 +50,7 @@ def test_member_point_keeps_new_offer_but_no_pick_or_eligibility(monkeypatch, sp
     try:
         (r,) = json.loads(adapter._build(None, sport)[1])["records"]
         s = r["scout"]
-        assert s["projection"] == 3.7 and s["hold"]["short"] == "Checking price"
+        assert s["projection"] == 3.7 and s["hold"]["short"] == "Model estimate"
         assert s["units"] == 0 and r["slip_ok"] is False
         assert all(
             s.get(k) is None for k in ["side", "grade", "p_side", "p_over", "p_under", "p_push", "range80"]
