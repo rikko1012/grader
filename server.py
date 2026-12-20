@@ -1684,6 +1684,41 @@ def closing_lines_status():
         return None
 
 
+START_GAP_MIN_H = 1.0
+
+
+def cs2_start_gaps(min_h=START_GAP_MIN_H, limit=50):
+    """fix-cs2-1220 DEF-3 (admin diagnostics only, never on a member page): CS2 board lines whose platform's own listed start
+    differs from the graded match's start (HLTV next_match) by more than min_h hours - e.g. one platform listing a match 3 h
+    before HLTV and the other platform. Nothing here changes a lock, a grade or a display: each line still locks at the
+    EARLIER of the two (slip_builder.lock_time). Reads only the feeds' in-memory rows (never starts a feed read)."""
+    from slip_builder import _ts as _sb_ts               # aware UTC (a start without an offset = UTC), None when unreadable
+    groups = {}
+    feeds = (("underdog", lambda: underdog._BOARD.get("rows")), ("prizepicks", lambda: prizepicks._S.get("rows")))
+    for book, rows_of in feeds:
+        try:
+            rows = list(rows_of() or [])
+        except Exception:
+            continue
+        for r in rows:
+            try:
+                g = BOARD.get(r.get("id")) or {}
+                a, b = _sb_ts(r.get("start")), _sb_ts(g.get("match_start"))
+                if a is None or b is None or abs((a - b).total_seconds()) <= min_h * 3600:
+                    continue
+                match = g.get("settle_slug") or g.get("match_slug") or r.get("match_id")
+                k = (str(match), book, a.isoformat(timespec="minutes"), b.isoformat(timespec="minutes"))
+                if k not in groups:
+                    groups[k] = {"match": k[0], "book": book, "book_start": k[2], "graded_match_start": k[3],
+                                 "gap_h": round((a - b).total_seconds() / 3600, 2), "rows": 0}
+                groups[k]["rows"] += 1
+            except Exception:
+                continue
+    events = sorted(groups.values(), key=lambda e: (-abs(e["gap_h"]), e["match"], e["book"]))
+    return {"min_gap_h": min_h, "groups": len(events), "events": events[:limit],
+            "rule": "display / lock unchanged: each line locks at the earlier of its platform's start and the graded match's start"}
+
+
 def map1_results_status():
     """Admin diagnostics: Map 1's settled staked P1 units vs MAP1_RESULTS_MIN_STAKED (cached 5 minutes)."""
     import results_view
@@ -6323,7 +6358,8 @@ class Handler(BaseHTTPRequestHandler):
                     extra["closing_lines"] = closing_lines_status()
                 return self.send(200, dict(data, map1_results=map1_results_status(), map_chance_check=map_chance_check_status(),
                                            letter_containment=letter_containment.snapshot(), chance_calibration=esports_cal.status(),
-                                           dota_release=dota_release_status(), dota_estimates=dota_estimates_status(), **extra))
+                                           dota_release=dota_release_status(), dota_estimates=dota_estimates_status(),
+                                           cs2_start_gaps=cs2_start_gaps(), **extra))
             if u.path in ("/content-book", "/content-book.md"):
                 # the video creator's content book (owner 2026-10-19): the 1,000-idea library + today's real lines, built
                 # on every load from verified saved forecasts (posts.drafts). Admin token, or CONTENT_BOOK_KEY - a separate
