@@ -1085,7 +1085,8 @@ def _sub_marks(f, by_key):
     every one is final and typed did_not_play; [] otherwise. Ignores the kill switch and the platform (see _sub_void)."""
     from .expansion_soccer import SUB_STAT
     pid = f['identity']['player_id']
-    marks = [ro for (player, stat, _scope), rows in by_key.items() if player == pid and stat == SUB_STAT for ro in rows]
+    # keyed lookups only (parse_summary writes the marker at the match's scope): never a scan of the event per forecast
+    marks = [ro for scope in ('regulation', 'full_game') for ro in by_key.get((pid, SUB_STAT, scope), ())]
     if not marks or not all(o.final and o.participation == 'did_not_play' for _, o in marks):
         return []
     return marks

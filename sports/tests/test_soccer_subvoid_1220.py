@@ -184,3 +184,40 @@ def test_review_worker_applies_the_same_rule(tmp_path, monkeypatch):
         assert worker._stat_review(c, subs['w_sub'], by_key, '2026-11-19T02:00:00Z') == 1
         c.commit()
     assert es.results('soccer', ['w_sub'])['w_sub']['actual'] == 2.0
+
+
+def test_marker_never_reaches_history_and_the_subs_real_games_stay(tmp_path, monkeypatch):
+    from sports import expansion_history as history
+    _store(tmp_path, monkeypatch)
+    path = isolated_database(tmp_path, 'eng.1')
+    sig = history._file_signature(path)
+    before = '2026-11-30T00:00:00Z'
+    assert history._history(str(path), sig, SUB, SUB_STAT, 'regulation', before) == []
+    assert [g['value'] for g in history._history(str(path), sig, SUB, 'shots', 'regulation', before)] == [2.0]
+
+
+def _add_marker(tmp_path):
+    with closing(store.connect(isolated_database(tmp_path, 'eng.1'))) as c:
+        store.put_many(c, [r for r in parse_summary(_squad(), 'eng.1', '1', KNOWN).records
+                           if isinstance(r, StatObservation) and r.stat == SUB_STAT])
+
+
+def test_worker_settle_flips_a_graded_line_on_deploy_and_back_on_rollback(tmp_path, monkeypatch):
+    """Production path (expansion_review_worker.settle): a line graded before the marker existed becomes void once the
+    re-read summary stores the marker; =0 with the store untouched brings the grade back as the latest review."""
+    monkeypatch.setenv('SOCCER_SUBVOID_1220', '0')
+    _store(tmp_path, monkeypatch)                                # summary read before deploy: no marker
+    monkeypatch.delenv('SOCCER_SUBVOID_1220')
+    _forecast('pp_sub')
+    _forecast('pp_starter', pid=STARTER)
+    assert worker.settle('soccer', now='2026-11-19T00:00:00Z')['added'] == 2
+    assert es.results('soccer', ['pp_sub'])['pp_sub']['actual'] == 2.0
+    _add_marker(tmp_path)                                        # the summary is re-read after deploy
+    assert worker.settle('soccer', now='2026-11-19T06:00:00Z')['added'] == 1
+    assert es.results('soccer', ['pp_sub'])['pp_sub']['void'] is True
+    assert es.results('soccer', ['pp_starter'])['pp_starter']['actual'] == 1.0
+    monkeypatch.setenv('SOCCER_SUBVOID_1220', '0')
+    assert worker.settle('soccer', now='2026-11-19T12:00:00Z')['added'] == 1
+    got = es.results('soccer', ['pp_sub'])['pp_sub']
+    assert got['void'] is False and got['actual'] == 2.0
+    assert worker.settle('soccer', now='2026-11-19T18:00:00Z')['added'] == 0
