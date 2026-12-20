@@ -285,9 +285,17 @@ def test_the_guard_flag_reaches_the_child(monkeypatch, tmp_path):
     assert seen["max_rss_mb"] == 220.0
 
 
+def _argv(name, argv):
+    """svc-1220: mapping-audit's own in-child deadline (--budget-s) is the one later argv change; compared without it."""
+    if name == "mapping-audit" and "--budget-s" in argv:
+        i = argv.index("--budget-s")
+        return argv[:i] + argv[i + 2:]
+    return argv
+
+
 def test_no_other_job_changes(monkeypatch):
     on = _jobs(monkeypatch)
     old = _ref_scheduler()
     ref_jobs = old.default_jobs()
     assert {n: (s["cap_mb"], s["argv"], s["every_s"], s["prio"]) for n, s in ref_jobs.items() if n != SHADOW} == \
-        {n: (s["cap_mb"], s["argv"], s["every_s"], s["prio"]) for n, s in on.items() if n != SHADOW}
+        {n: (s["cap_mb"], _argv(n, s["argv"]), s["every_s"], s["prio"]) for n, s in on.items() if n != SHADOW}
