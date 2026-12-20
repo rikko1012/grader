@@ -193,7 +193,10 @@ class _History:
 
     def history_games(self, path, signature, player, stat, scope, before):
         self.reads.append((player, stat, scope))
-        return [{}] * self.counts.get(player, 0)
+        source = '365scores' if ':365scores:' in player else 'espn'
+        return [{'source': source}] * self.counts.get(player, 0) + [{'source': 'other'}] * self.extra
+
+    extra = 0
 
 
 def _twin(h, identity=LOW_ID, offer=UD):
@@ -208,6 +211,10 @@ def test_st3_research_takes_the_tour_identity_only_under_min_games():
     h = _History({LOW_ID['player_id']: 5, TOUR_ID['player_id']: 20})
     assert _twin(h) == LOW_ID
     assert h.reads == [(LOW_ID['player_id'], 'games_played', 'full_game')]
+    # only games the forecast may read count: 4 readable + 9 from a source that is not a forecast input -> under 5
+    h = _History({LOW_ID['player_id']: 4, TOUR_ID['player_id']: 20})
+    h.extra = 9
+    assert _twin(h) == TOUR_ID
     # the tour store has no more games: keep
     assert _twin(_History({LOW_ID['player_id']: 3, TOUR_ID['player_id']: 3})) == LOW_ID
     # no 365Scores answer at all -> the tour answer

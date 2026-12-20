@@ -409,10 +409,16 @@ def _tour_twin_identity(history, offer, matches, identity, checked):
         before = parse_utc(min(now_utc(), offer['start'], key=parse_utc)).replace(second=0, microsecond=0)
         before = before.isoformat().replace('+00:00', 'Z')
 
+        from .expansion_forecasts import forecast_inputs
+        inputs = forecast_inputs()
+
         def count(ident):
+            # games the forecast may read: (competition, source, stat) is a forecast input row (the tour store's
+            # breakpoints come from theScore, the 365Scores store's from 365Scores)
             path = checked(ident['competition'])
-            return len(history.history_games(str(path), history._file_signature(path), ident['player_id'],
-                                             offer['stat'], scope, before))
+            games = history.history_games(str(path), history._file_signature(path), ident['player_id'],
+                                          offer['stat'], scope, before)
+            return sum((ident['competition'], g.get('source'), offer['stat']) in inputs for g in games)
         own = count(identity)
         if own >= MIN_GAMES:
             return identity
