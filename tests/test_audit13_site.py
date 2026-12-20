@@ -661,7 +661,10 @@ NOCONF_FLAG = "OLD PROJECTION: the performance model is unavailable here (HLTV d
 
 def test_missing_hltv_database_is_an_outage_on_the_member_deployment(monkeypatch):
     monkeypatch.delenv("REQUIRE_WHOP", raising=False)
-    assert not server.perf_transient({"projection_source": NOCONF_SRC})      # locally: today's behaviour
+    monkeypatch.setenv("CS2_NO_LEGACY", "0")                                 # 2026-12-20 rollback: the old local behaviour
+    assert not server.perf_transient({"projection_source": NOCONF_SRC})      # locally: legacy published
+    monkeypatch.delenv("CS2_NO_LEGACY", raising=False)                       # code default: a legacy grade is held
+    assert server.perf_transient({"projection_source": NOCONF_SRC})
     assert "not configured on this server" in server._public_flag(NOCONF_FLAG)
     monkeypatch.setenv("REQUIRE_WHOP", "1")
     assert server.perf_transient({"projection_source": NOCONF_SRC}) and server.grade_transient({"projection_source": NOCONF_SRC})

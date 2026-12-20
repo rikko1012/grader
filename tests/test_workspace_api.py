@@ -1704,8 +1704,19 @@ def test_model_hash_files_are_untouched():
         ('    if valid_rating(rt) and rt > cfg["star_rating"]:\n',
          '    if rt and rt > cfg["star_rating"]:\n'),
     )
+    # unpark-0-1220 (owner 2026-12-20 "No more shadow tests"): CS2_NAMESAKE_REFUSE / CS2_NO_LEGACY code defaults flip to
+    # "1" in picklog.GRADE_ENV_SWITCHES - attest the new bytes, then restore the exact signed text.
+    unpark_edits = (
+        ('("CM2_MAX_AGE_H", ""), ("CS2_NAMESAKE_REFUSE", "1"), ("CS2_NO_LEGACY", "1"),',
+         '("CM2_MAX_AGE_H", ""), ("CS2_NAMESAKE_REFUSE", "0"), ("CS2_NO_LEGACY", "0"),'),
+    )
     for name, expected in recovery["current"].items():
         content = (ROOT / name).read_text(encoding="utf-8")
+        if name == "picklog.py":
+            assert hashlib.sha256(content.encode()).hexdigest() == "c4c2c22eb3901a0881ecafeaa7ee35388fae7d14f17a2e6a13645129010678a5"
+            for new, previous in unpark_edits:
+                assert content.count(new) == 1
+                content = content.replace(new, previous)
         if name == "grader.py":
             assert hashlib.sha256(content.encode()).hexdigest() == "c85685b74083a1f8170c42815bdad2d9fa0e2dd7e84db8a6fd0ebaf4fb6769a3"
             for new, previous in rank_edits:

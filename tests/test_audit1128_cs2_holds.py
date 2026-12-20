@@ -1,7 +1,8 @@
-"""Audit 2026-11-28 (CS2): cm-2 table freshness limit, the no-legacy hold and the projection-side namesake refusal - all
-behind switches that DEFAULT OFF (CM2_MAX_AGE_H unset, CS2_NO_LEGACY=0, CS2_NAMESAKE_REFUSE=0) and kept in cs2_holds.py /
-server.py, outside the model-tag files. Off, every path is unchanged; on, the line is HELD like an HLTV blip (the board
-keeps its last grade or hides the line), never a quiet projection from old tables or an old-pipeline grade.
+"""Audit 2026-11-28 (CS2): cm-2 table freshness limit, the no-legacy hold and the projection-side namesake refusal, kept in
+cs2_holds.py / server.py, outside the model-tag files. CM2_MAX_AGE_H stays unset by default (no limit); CS2_NO_LEGACY and
+CS2_NAMESAKE_REFUSE are ON by default since 2026-12-20 (owner: "No more shadow tests"), =0 rolls each back. On, the line
+is HELD like an HLTV blip (the board keeps its last grade or hides the line), never an old-pipeline grade or another
+player's history.
 Every team, player and number is a TEST FIXTURE."""
 from datetime import datetime, timedelta, timezone
 
@@ -46,14 +47,18 @@ def test_health_reports_the_cm2_table_age(tables_80h):
     assert out["cm2_tables"]["state"] == "warn" and out["cm2_tables"]["age_h"] > cs2_holds.HEALTH_WARN_H
 
 
-def test_legacy_grade_is_held_only_with_the_switch(monkeypatch):
+def test_legacy_grade_is_held_by_default_and_rolls_back_with_0(monkeypatch):
     """A non-transient performance-model failure (a code error, 'not found in HLTV' with no BO3.gg rows) published a legacy
-    grade with letters and stakes. With CS2_NO_LEGACY=1 it is held instead; off it is unchanged."""
+    grade with letters and stakes. Since 2026-12-20 it is held by default; CS2_NO_LEGACY=0 publishes it as before."""
     import server
     g = {"projection_source": "legacy (performance model unavailable: performance model failed: KeyError 'x')"}
-    monkeypatch.delenv("CS2_NO_LEGACY", raising=False)
     monkeypatch.delenv("CM2_MAX_AGE_H", raising=False)
+    monkeypatch.setenv("CS2_NO_LEGACY", "0")                                          # rollback: unchanged
     assert not server.grade_transient(g) and server._transient_causes(g) == []
+    monkeypatch.delenv("CS2_NO_LEGACY", raising=False)                                # code default: held
+    assert cs2_holds.no_legacy() and server.grade_transient(g) and server._transient_causes(g) == ["model"]
+    monkeypatch.setenv("CS2_NO_LEGACY", "")                                           # a blank value keeps the hold
+    assert server.grade_transient(g)
     monkeypatch.setenv("CS2_NO_LEGACY", "1")
     assert server.grade_transient(g) and server._transient_causes(g) == ["model"]
     ph = server.outage_placeholder({}, {"line": 30.5}, g=g)
@@ -64,9 +69,9 @@ def test_legacy_grade_is_held_only_with_the_switch(monkeypatch):
     assert not server.grade_transient({"projection_source": "perf-cm2"})
 
 
-def test_projection_side_namesake_is_refused_only_with_the_switch(monkeypatch):
+def test_projection_side_namesake_is_refused(monkeypatch):
     """Two HLTV players called 'bob', neither ever on 'Somebody': the projection used the one with the most recent maps
-    (settlement refuses the same case). CS2_NAMESAKE_REFUSE=1 installs a refusal; off hltv._player_ids is untouched."""
+    (settlement refuses the same case). The installed refusal returns no HLTV identity in exactly that case."""
     import hltv
     from tests.test_audit_b_hltv_perf import _PidCur
     monkeypatch.setattr(hltv, "resolve_team_id", lambda cur, name: 55 if name == "DENDELE CS" else None)
@@ -86,3 +91,37 @@ def test_holds_leave_the_model_tag_files_untouched():
     src = inspect.getsource(picklog._model_version)
     for f in ("cs2_holds.py", "server.py", "picklog.py"):
         assert f'"{f}"' not in src
+
+
+def test_namesake_refusal_is_installed_by_default_and_rolls_back_with_0(monkeypatch):
+    """2026-12-20: the server start installs the refusal unless CS2_NAMESAKE_REFUSE=0 (blank keeps it on)."""
+    import hltv
+    from tests.test_audit_b_hltv_perf import _PidCur
+    monkeypatch.setattr(hltv, "resolve_team_id", lambda cur, name: 55 if name == "DENDELE CS" else None)
+    monkeypatch.setattr(hltv, "_player_ids", hltv._player_ids)        # restored after the test
+    orig = hltv._player_ids
+    assert cs2_holds.apply_namesake_switch(hltv, env={"CS2_NAMESAKE_REFUSE": "0"}) is False
+    assert hltv._player_ids is orig and hltv._player_ids(_PidCur(), "bob", "Somebody") == [202]   # rollback: untouched
+    assert cs2_holds.namesake_refuse(env={}) and cs2_holds.namesake_refuse(env={"CS2_NAMESAKE_REFUSE": ""})
+    assert cs2_holds.apply_namesake_switch(hltv, env={}) is True                                   # code default: on
+    assert getattr(hltv._player_ids, "_audit1128", False) and hltv._player_ids(_PidCur(), "bob", "Somebody") == []
+
+
+def test_server_start_uses_the_default_on_namesake_switch():
+    import inspect
+    import server
+    src = inspect.getsource(server)
+    assert "cs2_holds.apply_namesake_switch()" in src and "if cs2_holds.namesake_refuse():" not in src
+
+
+def test_switch_defaults_and_the_model_tag(monkeypatch):
+    """GRADE_ENV_SWITCHES carries the new code defaults: unset = "1" = the code-default tag; the =0 rollback gets its own."""
+    import picklog
+    assert ("CS2_NO_LEGACY", "1") in picklog.GRADE_ENV_SWITCHES
+    assert ("CS2_NAMESAKE_REFUSE", "1") in picklog.GRADE_ENV_SWITCHES
+    for k, _ in picklog.GRADE_ENV_SWITCHES:
+        monkeypatch.delenv(k, raising=False)
+    base = picklog._model_version({"_": ""})
+    for name in ("CS2_NO_LEGACY", "CS2_NAMESAKE_REFUSE"):
+        assert picklog._model_version({name: "1"}) == base
+        assert picklog._model_version({name: "0"}) != base

@@ -715,9 +715,9 @@ def _hltv_unreachable(g):
 
 def model_hold(g):
     """A grade HELD because the live projection is unavailable for a non-network reason (never an HLTV blip - that is
-    perf_transient's own case), behind switches that default off (cs2_holds.py, audit 2026-11-28): a perf-cm2 grade while
-    the cm-2 tables are past CM2_MAX_AGE_H, or (CS2_NO_LEGACY=1) an old-pipeline grade made because the performance model
-    failed non-transiently. Both off: always False, every path unchanged."""
+    perf_transient's own case), behind switches (cs2_holds.py, audit 2026-11-28): a perf-cm2 grade while the cm-2 tables
+    are past CM2_MAX_AGE_H (unset = no limit), or an old-pipeline grade made because the performance model failed
+    non-transiently (CS2_NO_LEGACY, ON by default since 2026-12-20; =0 rolls back)."""
     import cs2_holds
     ps = str((g or {}).get("projection_source") or "")
     if _hltv_unreachable(g):
@@ -6764,6 +6764,9 @@ class Handler(BaseHTTPRequestHandler):
                         return self.send(200, {"matches": rows})
                 finally:
                     con.close()
+            if u.path == "/admin/settle_2399658.json" and self.authed(q.get("token")):
+                # settle-2399658: the one-time job's record (or a read-only dry run before it has finished)
+                return self.send(200, __import__("settle_2399658").report())
             if u.path == "/admin/recheck_hltv" and self.authed(q.get("token")):
                 changed = picklog.recheck_with_hltv()
                 return self.send(200, {"changed": sum(1 for x in changed if not x.get("review")),
@@ -8156,11 +8159,12 @@ if __name__ == "__main__":
     if os.environ.get("SCOUT_DOTA_FORECAST_JOB") == "1":
         threading.Thread(target=__import__("dota_forecast_worker").supervise, daemon=True, name="dota-forecast").start()
     import cs2_holds
-    if cs2_holds.namesake_refuse():                   # audit 2026-11-28 CS2_NAMESAKE_REFUSE=1 (default off)
-        cs2_holds.install_namesake_refusal()
+    cs2_holds.apply_namesake_switch()                 # audit 2026-11-28; ON by default since 2026-12-20 (CS2_NAMESAKE_REFUSE=0 rolls back)
     if PRELOAD:
         threading.Thread(target=preload_forever, daemon=True, name="preload").start()   # cleans up first
         threading.Thread(target=settle_forever, daemon=True, name="settle").start()     # own cadence (audit 2026-11-28)
+        # settle-2399658 (2026-12-20): one-time committed correction of one match's settlements (SCOUT_SETTLE_2399658=0 = off)
+        threading.Thread(target=__import__("settle_2399658").run_once, daemon=True, name="settle-2399658").start()
     else:
         threading.Thread(target=cleanup, daemon=True, name="cleanup").start()
     # research tools last (matchid tables, then the moneyline refreshers): their own thread, failures isolated
