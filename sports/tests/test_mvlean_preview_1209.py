@@ -15,6 +15,7 @@ FLAGS = ("NBA_MVLEAN1", "NBA_MVLEAN1_FROM", "NBA_BEST_PROP", "SPORTS_PP_ONESIDED
 def _clean(monkeypatch):
     for k in FLAGS:
         monkeypatch.delenv(k, raising=False)
+    monkeypatch.setenv("NBA_MVLEAN1", "0")        # mvlean-1 is default ON since unpark-2: the preview is checked with it off
 
 
 def _build(tmp_path, moved_line):

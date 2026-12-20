@@ -46,8 +46,16 @@ def private_sports_data(monkeypatch, tmp_path):
     monkeypatch.setattr(chance_cal, "DEFAULT_PATH", tmp_path / "no_chance_cal.json")
     monkeypatch.delenv("SPORTS_CHANCE_CAL", raising=False)
     chance_cal.reset_cache()
-    for k in ("SPORTS_SETTLE_ENTERED_PP", "SPORTS_SETTLE_CURRENT_REVISION"):
-        monkeypatch.delenv(k, raising=False)              # settlement platform-rule switches default off (= main)
+    monkeypatch.delenv("SPORTS_SETTLE_ENTERED_PP", raising=False)   # settlement platform-rule switch default off (= main)
+    # unpark-2 (owner 2026-12-20 "no more shadow tests"): these switches are LIVE (default ON) in production. Tests keep
+    # the pre-flip behaviour unless they opt in, so fixtures and goldens written before the flip still describe what
+    # they test; each switch's own default-ON + rollback test is in sports/tests/test_unpark2_defaults.py.
+    for k in ("SPORTS_SETTLE_CURRENT_REVISION", "SPORTS_FIX_PRIOR_GAMES", "SPORTS_FIX_PROJ_MEAN", "SPORTS_FIX_POS_ORDER",
+              "SPORTS_FIX_CRAWL_RETRY", "SPORTS_NFL_SNAPS_KEEP", "SPORTS_ATTACH_IDENTITY", "SPORTS_POOL_BOARD_MODEL",
+              "SPORTS_AUDIT1215_INPUTS_HEAL", "NBA_MVLEAN1"):
+        monkeypatch.setenv(k, "0")
+    for k in ("NBA_MVLEAN1_FROM", "SPORTS_MARKS_RETAIN"):
+        monkeypatch.delenv(k, raising=False)              # mr-1 retention (default ON) is exercised as live
     for k in ("SPORTS_CONTAIN_NBA", "SPORTS_CONTAIN_NFL", "SPORTS_CAL_AUTOFIT", "SPORTS_GRADECHECK_DAILY",
               "SPORTS_DAILY_AFTER_UTC_H"):
         monkeypatch.delenv(k, raising=False)

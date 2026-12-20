@@ -999,12 +999,13 @@ MOVED_EXAMPLES_MAX = 20
 
 
 def current_revision_on(env=None):
-    """SPORTS_SETTLE_CURRENT_REVISION (default '0' = origin/main): '1' settles each offer only under its CURRENT
-    revision's game. Off, the moved offers are still counted (settle_league 'moved' / admin ops settle_stages).
+    """SPORTS_SETTLE_CURRENT_REVISION (default ON since unpark-2 2026-12-20 - correctness, moved 0 of 0 when measured;
+    =0 rolls back): each offer settles only under its CURRENT revision's game. Off, the moved offers are still counted
+    (settle_league 'moved' / admin ops settle_stages).
     Owner decision pending: PrizePicks says picks may be DNPd when a game is postponed to a new day, so a reschedule
     may be a void rather than a regrade under the new game - the count shows the size before choosing."""
     env = os.environ if env is None else env
-    return env.get("SPORTS_SETTLE_CURRENT_REVISION", "0").strip().lower() in ("1", "true", "yes", "on")
+    return env.get("SPORTS_SETTLE_CURRENT_REVISION", "").strip().lower() not in ("0", "false", "no", "off")
 
 
 def _moved_offers(con, e, cand, out, raise_errors=False, run=None):

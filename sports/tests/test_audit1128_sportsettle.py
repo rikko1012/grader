@@ -34,7 +34,7 @@ def _moved_world(con):
 def test_moved_offer_switch_off_settles_as_main_and_counts_it(monkeypatch):
     """SPORTS_SETTLE_CURRENT_REVISION unset ('0' = origin/main): game A still settles the old revision and game B the
     new one (main's behaviour), but the run counts the moved offer with its old / new event ids for the owner."""
-    monkeypatch.delenv("SPORTS_SETTLE_CURRENT_REVISION", raising=False)
+    monkeypatch.setenv("SPORTS_SETTLE_CURRENT_REVISION", "0")
     _fake_espn(monkeypatch, {"nba:espn:A": 30.0, "nba:espn:B": 10.0})
     with store.opened() as con:
         _moved_world(con)
@@ -47,7 +47,7 @@ def test_moved_offer_switch_off_settles_as_main_and_counts_it(monkeypatch):
 
 
 def test_moved_offer_count_failure_never_stops_settlement(monkeypatch):
-    monkeypatch.delenv("SPORTS_SETTLE_CURRENT_REVISION", raising=False)
+    monkeypatch.setenv("SPORTS_SETTLE_CURRENT_REVISION", "0")
     _fake_espn(monkeypatch, {"nba:espn:A": 30.0, "nba:espn:B": 10.0})
 
     def boom(*a, **k):
@@ -67,7 +67,7 @@ def test_moved_offers_reach_the_settle_stages_file(monkeypatch):
     import json
     from sports import config
     monkeypatch.setenv("SPORTS_INGEST", "1")
-    monkeypatch.delenv("SPORTS_SETTLE_CURRENT_REVISION", raising=False)
+    monkeypatch.setenv("SPORTS_SETTLE_CURRENT_REVISION", "0")
     ex = {"platform": "prizepicks", "offer_id": "pp:1", "old_event": "nba:espn:A", "new_event": "nba:espn:B"}
     monkeypatch.setattr(worker, "settle_league", lambda con, lg, ctx=None, **k: {
         "events": 1, "moved": 3, "moved_skipped": 0, "moved_examples": [ex] * 25, "moved_check_s": 0.1})
@@ -260,7 +260,8 @@ def test_entered_plays_switch_values():
     assert settlement.entered_plays("prizepicks", {"SPORTS_SETTLE_ENTERED_PP": "0"}) is False
     assert settlement.entered_plays("prizepicks", {"SPORTS_SETTLE_ENTERED_PP": "1"}) is True
     assert settlement.entered_plays("underdog", {"SPORTS_SETTLE_ENTERED_PP": "1"}) is False
-    assert worker.current_revision_on({}) is False
+    assert worker.current_revision_on({}) is True                     # default ON since unpark-2 (2026-12-20)
+    assert worker.current_revision_on({"SPORTS_SETTLE_CURRENT_REVISION": "0"}) is False   # rollback
     assert worker.current_revision_on({"SPORTS_SETTLE_CURRENT_REVISION": "1"}) is True
 
 

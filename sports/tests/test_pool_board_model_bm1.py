@@ -19,7 +19,7 @@ def _two():
 
 
 def test_off_takes_the_newest_model(monkeypatch):
-    monkeypatch.delenv("SPORTS_POOL_BOARD_MODEL", raising=False)
+    monkeypatch.setenv("SPORTS_POOL_BOARD_MODEL", "0")
     sm1, mkt, old_mi = _two()
     assert pool._pick_forecast([sm1, mkt, old_mi], "member")[0] is mkt          # the defect, pinned while off
 

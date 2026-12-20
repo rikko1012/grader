@@ -33,8 +33,8 @@ def test_round2_defaults_only_the_side_hold_is_on():
     """Round-2 review: only the verified display bug fix (SPORTS_PP_SIDE_HOLD) defaults ON; every untested rule is off."""
     assert grade_rules.pp_side_hold_on()
     assert not grade_rules.pp_onesided_on() and not grade_rules.side_fix_on() and not grade_rules.best_prop_on("nba")
-    assert not grade_rules.mvlean_on("nba") and not grade_rules.latest_line_on("nba")
-    assert grade_rules.mvlean_from() is None                       # never relabel unless set
+    assert grade_rules.mvlean_on("nba") and not grade_rules.latest_line_on("nba")   # mvlean-1 default ON (unpark-2)
+    assert grade_rules.mvlean_from() == grade_rules.MVLEAN_DEFAULT_FROM            # unset FROM = the release time
     assert not grade_rules.pp_onesided_record_drop("2026-11-21T00:00:00Z")
 
 
@@ -96,8 +96,8 @@ def test_mark_quote_demotes_a_letter_when_the_line_moved_toward_the_side(monkeyp
     q = {"platform": "prizepicks", "line": 21.5}
     at = "2026-11-20T18:00:00Z"
     x = {"ln": "over", "gr": "A", "pl": 0.62}
-    assert grade_rules.mark_quote("nba", _row(), q, x, o, at) is None and x["gr"] == "A"   # default OFF
-    monkeypatch.setenv("NBA_MVLEAN1", "1")                      # on but NBA_MVLEAN1_FROM unset: never applies
+    assert grade_rules.mark_quote("nba", _row(), q, x, o, at) is None and x["gr"] == "A"   # before the default FROM
+    monkeypatch.setenv("NBA_MVLEAN1", "1")                      # on, NBA_MVLEAN1_FROM unset: the release time applies
     assert grade_rules.mark_quote("nba", _row(), q, x, o, at) is None and x["gr"] == "A"
     _mv_on(monkeypatch)
     assert grade_rules.mark_quote("nba", _row(), q, x, o, at) == 1.0   # +1.0 toward Over -> Lean, side kept
@@ -117,10 +117,29 @@ def test_mark_quote_demotes_a_letter_when_the_line_moved_toward_the_side(monkeyp
     monkeypatch.setenv("NBA_MVLEAN1", "0")
     x = {"ln": "over", "gr": "A"}
     assert grade_rules.mark_quote("nba", _row(), q, x, o, at) is None and x["gr"] == "A"     # rollback
-    for bad in ("never", "", "garbage"):
+    for bad in ("never", "0", "off", "garbage"):
         monkeypatch.setenv("NBA_MVLEAN1", "1")
         monkeypatch.setenv("NBA_MVLEAN1_FROM", bad)
         assert grade_rules.mvlean_from() is None and not grade_rules.mvlean_active("nba", at)
+    monkeypatch.setenv("NBA_MVLEAN1_FROM", "  ")                 # empty = unset: the release time
+    assert grade_rules.mvlean_from() == grade_rules.MVLEAN_DEFAULT_FROM
+
+
+def test_unpark2_mvlean_is_on_by_default_and_the_flag_rolls_it_back(monkeypatch):
+    """unpark-2 (owner 2026-12-20 "no more shadow tests"): mvlean-1 is LIVE with no env at all - a forecast saved at or
+    after MVLEAN_DEFAULT_FROM whose line moved > 0.75 toward Grader's side shows Lean; NBA_MVLEAN1=0 rolls it back."""
+    o = grade_rules.OpenLines()
+    o.add(_Fc("f1", "2026-12-21T00:00:00Z", 20.5))
+    q = {"platform": "prizepicks", "line": 21.5}
+    at = "2026-12-21T06:00:00Z"
+    assert grade_rules.mvlean_active("nba", at) and not grade_rules.mvlean_active("nba", "2026-12-20T23:59:59Z")
+    x = {"ln": "over", "gr": "A"}
+    assert grade_rules.mark_quote("nba", _row(), q, x, o, at) == 1.0 and x["gr"] == "Lean"
+    for off in ("0", "false", "no", "off"):
+        monkeypatch.setenv("NBA_MVLEAN1", off)
+        x = {"ln": "over", "gr": "A"}
+        assert grade_rules.mark_quote("nba", _row(), q, x, o, at) is None and x["gr"] == "A"
+        assert not grade_rules.mvlean_active("nba", at)
 
 
 # ------------------------------------------------------------------------------------------------ os-2
@@ -387,7 +406,8 @@ def test_record_relabels_mvlean_only_from_the_effective_time(monkeypatch):
     rows = [_rec("f1", 20.5, "2026-11-20T12:00:00Z", p=0.7, mean=24.0),
             _rec("f2", 21.5, "2026-11-20T18:00:00Z", p=0.7, mean=24.0)]
     reps = results_public.representative(rows)
-    monkeypatch.setenv("NBA_MVLEAN1", "1")                                # on, FROM unset: never relabels
+    monkeypatch.setenv("NBA_MVLEAN1", "1")                                # on, FROM unset: these forecasts predate
+                                                                          # MVLEAN_DEFAULT_FROM, so nothing relabels
     assert {x["grade"]: x["n"] for x in results_public.grades(reps, "nba")["rows"]}["A"] == 1
     _mv_on(monkeypatch, "2026-11-21T00:00:00Z")                           # forecast before the rule went live
     g = {x["grade"]: x["n"] for x in results_public.grades(reps, "nba")["rows"]}
@@ -500,7 +520,7 @@ def test_featured_leg_key_is_absent_unless_featured():
     assert back["featured"] is True and builder.leg_view(back)["featured"] is True
 
 
-DEFAULT_OFF = {"NBA_MVLEAN1": lambda: grade_rules.mvlean_on("nba"), "SPORTS_PP_ONESIDED": grade_rules.pp_onesided_on,
+DEFAULT_OFF = {"SPORTS_PP_ONESIDED": grade_rules.pp_onesided_on,
                "SPORTS_GP_SIDE_FIX": grade_rules.side_fix_on, "NBA_BEST_PROP": lambda: grade_rules.best_prop_on("nba"),
                "SPORTS_LATEST_LINE": lambda: grade_rules.latest_line_on("nba")}
 
@@ -524,6 +544,15 @@ def test_f3_explicit_yes_still_turns_rules_on(monkeypatch, value):
         monkeypatch.setenv(name, value)
         assert on(), (name, value)
         monkeypatch.delenv(name)
+
+
+def test_unpark2_mvlean_flag_empty_keeps_the_default_and_explicit_off_rolls_back(monkeypatch):
+    for value in ("", "  ", "none", "1"):
+        monkeypatch.setenv("NBA_MVLEAN1", value)
+        assert grade_rules.mvlean_on("nba"), value
+    for value in ("0", "false", "No", "OFF"):
+        monkeypatch.setenv("NBA_MVLEAN1", value)
+        assert not grade_rules.mvlean_on("nba"), value
 
 
 def test_f3_side_hold_empty_keeps_the_default_and_explicit_off_rolls_back(monkeypatch):

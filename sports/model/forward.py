@@ -32,11 +32,12 @@ PROJ_MEAN_CODE = "proj_mean:pmf"
 
 
 def fix_proj_mean_on():
-    """SPORTS_FIX_PROJ_MEAN=1 (bug sweep 2026-11-06 #10, default OFF - it moves the board's leans, owner decides): the
+    """SPORTS_FIX_PROJ_MEAN (bug sweep 2026-11-06 #10, default ON since unpark-2 2026-12-20 - the shown projection must
+    match the shown chance; chances unchanged; =0 rolls back): the
     sm-1 forecast's projection_mean is the mean of the calibrated PMF its chances come from (what gradecheck and the
     tw-1 / mi-1 paths use), not the pre-calibration model mean. Off: unchanged. Forecasts written with it carry
     the reason code proj_mean:pmf so replay recomputes the same mean."""
-    return os.environ.get("SPORTS_FIX_PROJ_MEAN", "").strip().lower() in ("1", "true", "yes", "on")
+    return os.environ.get("SPORTS_FIX_PROJ_MEAN", "").strip().lower() not in ("0", "false", "no", "off")
 
 
 def shown_projection_mean(pmf, ks, model_mean, tw=False):
@@ -142,12 +143,12 @@ def _current_team(con, league):
 
 
 def fix_pos_order_on():
-    """SPORTS_FIX_POS_ORDER=1 (audit 2026-11-28, default OFF - it can change an upcoming row's position, so it moves
-    inputs; owner decides): the upcoming row's position is the player's MOST RECENT listing (games.start_utc, then
+    """SPORTS_FIX_POS_ORDER (audit 2026-11-28, default ON since unpark-2 2026-12-20 - pure correctness, 0 of 863
+    forecasts change; =0 rolls back): the upcoming row's position is the player's MOST RECENT listing (games.start_utc, then
     game_id) in both leagues. Off: the original query without ORDER BY - SQLite returns nfl_pg / nba_pg in rowid order,
     and nfl_build re-inserts the season's zero-participation snap rows AFTER its stat rows, so an older listing can be
     the last one returned."""
-    return os.environ.get("SPORTS_FIX_POS_ORDER", "").strip().lower() in ("1", "true", "yes", "on")
+    return os.environ.get("SPORTS_FIX_POS_ORDER", "").strip().lower() not in ("0", "false", "no", "off")
 
 
 def upcoming_positions(hcon, league):
@@ -447,10 +448,11 @@ class _PutBatch:
 
 
 def inputs_heal_on():
-    """SPORTS_AUDIT1215_INPUTS_HEAL=1 (audit-1215 #0 follow-up, default OFF): a healed saved-inputs row gives its forecast
+    """SPORTS_AUDIT1215_INPUTS_HEAL (audit-1215 #0 follow-up, default ON since unpark-2 2026-12-20 - data correctness;
+    =0 rolls back): a healed saved-inputs row gives its forecast
     a PMF, which moves the chances / letters of sibling line-read pick'em lines (snapshots with_pmf_for -> scout_line_reads
     -> guard_row). Off: no heal read or write - base behaviour."""
-    return os.environ.get("SPORTS_AUDIT1215_INPUTS_HEAL", "").strip().lower() in ("1", "true", "yes", "on")
+    return os.environ.get("SPORTS_AUDIT1215_INPUTS_HEAL", "").strip().lower() not in ("0", "false", "no", "off")
 
 
 def _missing_inputs_at(scon, icon, res):

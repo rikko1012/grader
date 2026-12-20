@@ -3,7 +3,8 @@ applied ONCE, in the worker's snapshot build (snapshots.guard_row / build), and 
 workspace hub, slip pool, tracked picks) reads the result from the snapshot - nothing here runs per member request.
 
 Rules and their switches (each one line to roll back: set the variable and rebuild the snapshot). Round-2 review
-(fixer, 2026-11-21): only the verified display bug fix defaults ON; every untested rule is shadow (default OFF).
+(fixer, 2026-11-21): only the verified display bug fix defaulted ON; untested rules stay default OFF. unpark-2 (owner
+2026-12-20 "no more shadow tests"): mvlean-1, the one audit rule whose CI excludes 0, is default ON.
 
   SPORTS_PP_SIDE_HOLD (default ON; =0 rolls back) - os-2 side hold, a DISPLAY BUG FIX under the owner's 2026-11-06
       one-sided rule (cap-2): a PrizePicks quote whose Grader side PrizePicks does not list gets no side / letter (hold
@@ -19,8 +20,9 @@ Rules and their switches (each one line to roll back: set the variable and rebui
       saved at or after SPORTS_PP_ONESIDED_FROM (ISO UTC; unset / 'never' / invalid = no record drop at all), so the
       record never rewrites what members were shown. The Underdog cap-2 drop is unchanged (main's rule).
 
-  NBA_MVLEAN1 (default OFF; =1 turns it on - owner board preview first, it removes ~6% of NBA letters) + NBA_MVLEAN1_FROM
-      (ISO UTC; unset / 'never' / invalid = the rule never applies, on the board or in the record) - mvlean-1, the
+  NBA_MVLEAN1 (default ON since unpark-2 2026-12-20, owner "no more shadow tests"; =0 rolls back) + NBA_MVLEAN1_FROM
+      (ISO UTC; unset / empty = MVLEAN_DEFAULT_FROM, the release time; 'never' / '0' / 'off' / invalid = the rule never
+      applies, on the board or in the record) - mvlean-1, the
       CONFIRMED audit rule F03_mvlean1 (frozen logs/audit_1121/frozen/nba/F03_mvlean1.py, judged holdout/nba, verified
       verify/nba). For an NBA pick'em quote whose Grader side is known: mv = (+1 Over / -1 Under) x (line - open), where
       open = the line of the FIRST sm-1 forecast saved for the same (event, player, stat, platform). If mv > 0.75 the
@@ -55,6 +57,10 @@ import os
 
 MVLEAN_VERSION = "mvlean-1"
 MV_THRESHOLD = 0.75                       # frozen F03_mvlean1 THRESHOLD
+# unpark-2 (2026-12-20): the first forecast time mvlean-1 applies when NBA_MVLEAN1_FROM is unset. It must be AT OR AFTER the
+# deploy that turns the rule on: the record re-derives the label from the forecast time, so an earlier value would relabel
+# forecasts members saw with a letter. A Render NBA_MVLEAN1_FROM value overrides it.
+MVLEAN_DEFAULT_FROM = "2026-12-21T00:00:00Z"
 SIDE_VERSION = "os-2"
 BEST_VERSION = "bp-1"
 PICKEM = ("prizepicks", "underdog")
@@ -111,13 +117,14 @@ def _at_or_after(at, start):
 
 
 def mvlean_on(league=None):
-    """NBA_MVLEAN1 (default OFF). The rule acts only where mvlean_active() also holds (NBA_MVLEAN1_FROM set)."""
-    return (league is None or league == "nba") and _on("NBA_MVLEAN1", "0")
+    """NBA_MVLEAN1 (default ON since unpark-2; =0 rolls back). The rule acts only where mvlean_active() also holds
+    (forecast saved at or after mvlean_from())."""
+    return (league is None or league == "nba") and _on("NBA_MVLEAN1", "1")
 
 
 def mvlean_active(league, forecast_at):
-    """The ONE activation test of mvlean-1 for the board, the record's Grades table and its recent list: flag on,
-    NBA_MVLEAN1_FROM set and the forecast saved at or after it."""
+    """The ONE activation test of mvlean-1 for the board, the record's Grades table and its recent list: flag on and
+    the forecast saved at or after mvlean_from() (NBA_MVLEAN1_FROM, or MVLEAN_DEFAULT_FROM when it is unset)."""
     return mvlean_on(league) and _at_or_after(forecast_at, mvlean_from())
 
 
@@ -187,8 +194,11 @@ def move_toward(side, line, open_line):
 
 
 def mvlean_from():
-    """The first forecast time mvlean-1 applies (NBA_MVLEAN1_FROM, ISO UTC) normalised, or None (unset / 'never' /
-    invalid: the rule never relabels, on the board or in the record). Set it to the deploy time."""
+    """The first forecast time mvlean-1 applies, normalised: NBA_MVLEAN1_FROM (ISO UTC); unset / empty =
+    MVLEAN_DEFAULT_FROM (the release time); 'never' / '0' / 'off' / invalid = None (the rule never relabels, on the board
+    or in the record)."""
+    if not os.environ.get("NBA_MVLEAN1_FROM", "").strip():
+        return _utc(MVLEAN_DEFAULT_FROM)
     return _from("NBA_MVLEAN1_FROM")
 
 
@@ -497,6 +507,13 @@ _LOCKS_GUARD = __import__("threading").Lock()
 _PIN = __import__("threading").local()   # mr-1: one marks read pinned for a whole Track check (see pinned)
 
 
+def marks_retain_on():
+    """mr-1 (SPORTS_MARKS_RETAIN, default ON since unpark-2 2026-12-20 - transient-failure rule; =0 rolls back to the
+    previous behaviour: a failed grade_marks.json read answers {} - no marks, no withholding mark - and Track never
+    refuses with 'updating')."""
+    return _on("SPORTS_MARKS_RETAIN", "1")
+
+
 def _lock(league):
     lk = _LOCKS.get(league)
     if lk is None:
@@ -619,13 +636,16 @@ def _verified(league, now, mt, d):
     return "ok", d
 
 
-_WH = {}
+_WH = {}                           # league -> (checked_at, mtime_ns or None, withheld, verified_at)
 
 
 def withheld(league, rid):
     """cw-1204 / cw-1204b: the withholding mark (x.wh) the league's last snapshot stamped on this record id (grade_marks.json
-    "withheld", write_grade_marks), or None. Cached like marks(); a missing / unreadable file -> None. Tracked picks and the
-    slip pool read it, so a held quote whose hold sanity.json does not log (cap-3, gate, os-2) is refused as well."""
+    "withheld", write_grade_marks), or None. Cached like marks(); a missing file -> None. Tracked picks and the slip pool
+    read it, so a held quote whose hold sanity.json does not log (cap-3, gate, os-2) is refused as well.
+    mr-1 (SPORTS_MARKS_RETAIN, default ON): a TRANSIENT stat / read failure keeps the last verified withholding marks for
+    at most MARKS_RETAIN_S (a held quote never slips through Track or the pool during a blip) and the read is retried on
+    the next check; off = the previous rule (an unreadable file -> no withholding marks)."""
     import json
     import time
     if not rid:
@@ -633,23 +653,37 @@ def withheld(league, rid):
     now = time.time()
     c = _WH.get(league)
     if c is None or now - c[0] > MARKS_CHECK_S:
+        keep = c is not None and marks_retain_on() and c[3] is not None and now - c[3] <= MARKS_RETAIN_S
         try:
             from .snapshots import snap_root
             p = snap_root() / league / "grade_marks.json"
             mt = p.stat().st_mtime_ns
+        except FileNotFoundError:
+            mt, p = None, None
+            c = (now, None, {}, now)                     # no marks published: a verified empty answer
         except (OSError, ValueError):
             mt, p = None, None
-        if mt is None:
-            c = (now, None, {})
-        elif c is not None and c[1] == mt:
-            c = (now, mt, c[2])
+            c = (now, c[1], c[2], c[3]) if keep else (now, None, {}, None)
+        if p is None:
+            pass
+        elif c is not None and c[1] == mt and c[3] is not None:
+            c = (now, mt, c[2], c[3])
         else:
             try:
-                d = json.loads(p.read_text(encoding="utf-8")).get("withheld") or {}
-                d = d if isinstance(d, dict) else {}
+                doc = json.loads(p.read_text(encoding="utf-8"))
+                d = doc.get("withheld") or {}
+                if not isinstance(d, dict):
+                    raise ValueError("withheld is not an object")
+                c = (now, mt, d, now)
+            except FileNotFoundError:
+                c = (now, None, {}, now)
             except (OSError, ValueError, AttributeError):
-                d = {}
-            c = (now, mt, d)
+                if keep:
+                    c = (now, None, c[2], c[3])          # mtime not stored: the next check reads the file again
+                elif marks_retain_on():
+                    c = (now, None, {}, None)
+                else:
+                    c = (now, mt, {}, now)               # the previous rule: {} until the file changes
         _WH[league] = c
     return c[2].get(rid)
 
@@ -671,6 +705,8 @@ def withheld_of(rows):
 def _failed(league, c, e):
     import time
     now = time.time()                                    # AFTER the attempt: a slow failing read never makes a convoy
+    if not marks_retain_on():                            # SPORTS_MARKS_RETAIN=0: the previous rule ({} and status ok)
+        return _verified(league, now, None, {})
     f = dict(_FAIL.get(league) or {"retained_since": None})
     f["next_try"], f["error"] = now + MARKS_RETRY_S, type(e).__name__
     if f["retained_since"] is None and c is not None:

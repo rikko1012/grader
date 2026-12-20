@@ -40,7 +40,7 @@ def relinked():
 
 def test_off_keeps_the_old_rule(relinked, monkeypatch, tmp_path):
     con, o, f = relinked
-    monkeypatch.delenv("SPORTS_ATTACH_IDENTITY", raising=False)
+    monkeypatch.setenv("SPORTS_ATTACH_IDENTITY", "0")
     rid2 = store.put(con, replace(o, player_id="nba:player:espn:2", player_name="Player 2", player_key="player 2",
                                   observed_at=LATER, known_at=LATER))["record_id"]
     assert _board(con, tmp_path / "s")[rid2] == f.forecast_id            # the defect, pinned while the switch is off

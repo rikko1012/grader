@@ -227,7 +227,7 @@ def _graded(rid, o, at, p, model):
 def test_pool_reconfirmation_never_promotes_one_model_over_another(con, monkeypatch, flag, policy):
     """Default pool (SPORTS_POOL_BOARD_MODEL off) takes the newest forecast across models: a re-confirmed sm-1 (made T1,
     re-run T3) must not outrank a market forecast made at T2 - the leg's model stays main's, with the switch on or off."""
-    monkeypatch.delenv("SPORTS_POOL_BOARD_MODEL", raising=False)
+    monkeypatch.setenv("SPORTS_POOL_BOARD_MODEL", "0")
     monkeypatch.setenv("SPORTS_FC_CONFIRMED_1204", flag)
     o, rid = _offer(con)
     s1, mk = _graded(rid, o, T1, 0.62, "sm-1"), _graded(rid, o, T2, 0.45, "mkt-fanduel")
@@ -239,7 +239,7 @@ def test_pool_reconfirmation_never_promotes_one_model_over_another(con, monkeypa
 
 @pytest.mark.parametrize("policy", ["member", "research"])
 def test_pool_flap_within_the_model_main_picks_keeps_the_reconfirmed_forecast(con, monkeypatch, policy):
-    monkeypatch.delenv("SPORTS_POOL_BOARD_MODEL", raising=False)
+    monkeypatch.setenv("SPORTS_POOL_BOARD_MODEL", "0")
     o, rid = _offer(con)
     a, mk, b = (_graded(rid, o, T1, 0.62, "sm-1"), _graded(rid, o, "2026-10-23T20:00:30Z", 0.45, "mkt-fanduel"),
                 _graded(rid, o, T2, 0.55, "sm-1"))

@@ -39,7 +39,7 @@ def positions(con, league, on):
         if on:
             os.environ["SPORTS_FIX_POS_ORDER"] = "1"
         else:
-            os.environ.pop("SPORTS_FIX_POS_ORDER", None)
+            os.environ["SPORTS_FIX_POS_ORDER"] = "0"         # default ON since unpark-2: off must be explicit
         return forward.upcoming_positions(con, league)
     finally:
         if old is None:

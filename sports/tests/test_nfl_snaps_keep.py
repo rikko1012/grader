@@ -38,7 +38,7 @@ def _state(con):
 
 @pytest.fixture
 def con(tmp_path, monkeypatch):
-    monkeypatch.delenv("SPORTS_NFL_SNAPS_KEEP", raising=False)
+    monkeypatch.setenv("SPORTS_NFL_SNAPS_KEEP", "0")
     c = datasets.connect(tmp_path / "h.db")
     datasets.nfl_build(c, seasons=(2026,), files=_files([7]))
     yield c

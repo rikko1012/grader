@@ -82,11 +82,12 @@ NOT_HELD = {          # fallback only; the player file lists player_context.NOT_
 
 
 def attach_identity_on():
-    """ai-1 (SPORTS_ATTACH_IDENTITY, default OFF - grade-moving; audit 2026-11-28): a forecast made for an OLDER revision
+    """ai-1 (SPORTS_ATTACH_IDENTITY, default ON since unpark-2 2026-12-20 - never show another player's letter; =0 rolls
+    back; audit 2026-11-28): a forecast made for an OLDER revision
     of an offer is attached to the current revision only when the game and player are also the same (a book that
     re-links a projection to another player / game, or a corrected player mapping, otherwise kept showing the first
     player's forecast and letter). Off = the previous rule (line, stat, scope and offered sides only)."""
-    return os.environ.get("SPORTS_ATTACH_IDENTITY", "").strip().lower() in ("1", "true", "yes", "on")
+    return os.environ.get("SPORTS_ATTACH_IDENTITY", "").strip().lower() not in ("0", "false", "no", "off")
 
 
 def models_pref():
@@ -1670,7 +1671,7 @@ def guard_row(league, row, forecasts, view_row, now, avail=None, opens=None, cou
             x, code = availability.x_of(avail), avail
         else:
             x = grade_rules.side_hold(q, x) or x         # os-2 (SPORTS_PP_SIDE_HOLD): no letter on a side PP does not list
-            grade_rules.mark_quote(league, row, q, x, opens,    # mvlean-1 (NBA, default off): moved toward Grader's side
+            grade_rules.mark_quote(league, row, q, x, opens,    # mvlean-1 (NBA, default ON since unpark-2): moved toward Grader's side
                                    (forecasts.get(fid or "") or {}).get("forecast_at"))   # -> Lean (same test as the record)
             grade_rules.mark_sel(league, row, x)         # sel-1 (default on): stats that did not hold up -> Lean
             # po-1204 (R3): a sportsbook / exchange price older than the too-old limit is held LAST (an existing hold keeps
