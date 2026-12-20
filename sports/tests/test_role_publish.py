@@ -25,7 +25,7 @@ def test_role_job_and_switch(monkeypatch):
 
 
 def test_publish_and_expiry(tmp_path, monkeypatch):
-    monkeypatch.setattr(rp.config, "DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(rp.config, "DATA_DIR", tmp_path)
     monkeypatch.setenv("SCOUT_ROLE_AVERAGES", "1")
     def build(s, seconds):
         if s == "mlb":
@@ -34,6 +34,14 @@ def test_publish_and_expiry(tmp_path, monkeypatch):
     monkeypatch.setattr(rp, "_build", build)
     status = rp.run()
     assert status["nba"] == "published" and status["mlb"] == "ValueError"
+    assert rp.run() == {"mlb": "ValueError"}
+    monkeypatch.setenv("SCOUT_EXPANSION_DATA_DIR", str(tmp_path))
+    marker = tmp_path / "soccer" / "role-league" / "resume.json"
+    marker.parent.mkdir(parents=True)
+    marker.write_text(json.dumps("eng.1"))
+    old = rp.time.time() - 901
+    os.utime(rp.folder() / "soccer.json", (old, old))
+    assert rp.run() == {"soccer": "published", "mlb": "ValueError"}
     req = SimpleNamespace(query={"sport": "nba"})
     assert json.loads(rp.snapshot(req)[1])["sport"] == "nba"
     file = rp.folder() / "nba.json"

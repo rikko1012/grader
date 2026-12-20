@@ -74,7 +74,11 @@ def test_hltv_query_complete_maps_only_and_stat_roles(monkeypatch):
         INSERT INTO map_headshots VALUES(1,21,8);
         """)
         def query():
-            return m._roll("cs2", db.execute(m._CS2.replace("%s", "?"), ("2025-12-20","2026-12-20")), float("inf"), srv=server)
+            args = ("2025-12-20", "2026-12-20")
+            old = m._roll("cs2", db.execute(m._CS2.replace("%s", "?"), args), float("inf"), srv=server)
+            result = m._compact(db.execute(m._compact_sql().replace("%s", "?"), args), float("inf"), server)
+            assert old == result
+            return result
         players, cohorts = query()
         assert players == {"nickname":"IGL"}
         stats = cohorts["IGL"]["markets"]
@@ -83,6 +87,18 @@ def test_hltv_query_complete_maps_only_and_stat_roles(monkeypatch):
         assert "kills|maps13" not in stats
         db.execute("INSERT INTO map_rounds VALUES(22)")
         assert "kills|maps12" not in query()[1]["IGL"]["markets"]
+        db.execute("DELETE FROM map_rounds")
+        for mid in range(2, 15):
+            db.execute("INSERT INTO match_overview VALUES(?,'2026-12-19',0)", (mid,))
+            db.execute("INSERT INTO scrape_queue VALUES(?,'bo1','done',1,0)", (mid,))
+            db.execute("INSERT INTO match_maps VALUES(?,4,?,1)", (mid, 100+mid))
+            db.execute("INSERT INTO matches VALUES(?,4,3,0,13),(?,4,2,0,9)", (mid, mid))
+            db.execute("INSERT INTO player_stats VALUES(1,?,4,3,0,?)", (mid, mid))
+            if mid % 2 == 0:
+                db.execute("INSERT INTO map_headshots VALUES(1,?,?)", (100+mid, mid//2))
+        data = query()[1]["IGL"]["markets"]
+        assert data["kills|map1"]["avg"] == 9.5
+        assert data["hs|map1"]["games"] == 8 and data["kills|maps12"]["avg"] == 35
         db.execute("UPDATE match_overview SET forfeited_maps=1")
         assert query() == ({}, {})
 
