@@ -32,9 +32,19 @@ def test_card_grade_input_labels_and_notes_are_neutral():
     assert "Kills per round, adjusted for opponents faced" in texts
 
 
+def _lol_labels():
+    """lol/factors.py LABEL read from its source: CS2 tests never import lol (lol/tests/test_lol_isolation.py)."""
+    tree = ast.parse((ROOT / "lol" / "factors.py").read_text(encoding="utf-8"))
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Assign) and any(getattr(t, "id", None) == "LABEL" for t in node.targets):
+            return ast.literal_eval(node.value)
+    raise AssertionError("lol/factors.py has no LABEL")
+
+
 def test_lol_factor_labels_are_neutral():
     import grade_display
-    from lol import factors
+    from types import SimpleNamespace
+    factors = SimpleNamespace(LABEL=_lol_labels())
     assert not _bad(factors.LABEL.values()), _bad(factors.LABEL.values())
     # forecasts saved before this change carry the old labels in their factor panel: the LoL board / line doc bytes map them
     old = ["kills last 5 vs his average", "assists last 5 vs his average", "deaths last 5 vs his average",
