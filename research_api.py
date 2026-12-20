@@ -270,7 +270,124 @@ def _cs2_board(srv):
     return out
 
 
+# ============================================================================================================ LoL
+
+def _lol_row(h, srv, q):
+    import workspace_api as wa
+    if wa._sport_q(h, srv, q) != "lol":
+        return None
+    import workspace_lol as wl
+    book, rid = q.get("book"), q.get("id")
+    if not isinstance(book, str) or not book or len(book) > 40 or not isinstance(rid, str) or not wa._ID_RE.match(rid):
+        return None
+    if wl.snapshot(srv) is None:
+        return None
+    x = wl._SNAP["index"].get((book, rid))
+    if x is None:
+        return None
+    m = x.get("member") or {}
+    return dict(x, bo=m.get("best_of"))
+
+
+def _lol_tab(srv, x, tab):
+    import research_lol as L
+    if not x.get("pid"):
+        return 404, {"error": "not found"}
+    base = L.player_base(srv, x["pid"])
+    lg = L.league(srv) or {}
+    win_ps = lg.get("win_ps") or {}
+    p, elo = L.tonight_of(x)
+    if tab == "gamelog":
+        return L.gamelog(base, x, p, win_ps)
+    if tab == "role":
+        return L.role(base, x, p)
+    if tab == "odds":
+        return L.by_odds(base, x, p, win_ps)
+    if tab == "matchup":
+        return L.matchup(x, base, p, elo, win_ps)
+    if tab == "maps":
+        return {"sport": "lol", "available": False, "reason": "LoL has no map pool; the champion pool is on the Role tab."}
+    tid, opp = L.tonight_teams(srv, x, base)
+    if tab == "defense":
+        if not lg:
+            return 503, {"error": "research_pending"}
+        rl = L.role(base, x, p).get("role")
+        return {"sport": "lol", "opponent": (x.get("member") or {}).get("opponent"),
+                "defense": L.defense_for(lg, (x.get("member") or {}).get("opponent"), x.get("stat"), rl),
+                "league": (lg.get("defense") or {}).get("league"), "window_days": L.DEF_DAYS, "as_of": lg.get("as_of"), "rule": L.DEFENSE_RULE}
+    if tab == "form":
+        if not tid and not opp:
+            return {"sport": "lol", "team": None, "opp": None, "reason": "Tonight's teams are not linked in the LoL data center."}
+        out, failed = {"sport": "lol"}, 0
+        for side, t in (("team", tid), ("opp", opp)):
+            try:
+                out[side] = L.team_form(srv, t)
+            except Exception:                        # noqa: BLE001 - one side missing never hides the other
+                out[side] = None
+                failed += 1
+        if failed == 2:
+            return 503, {"error": "research_unavailable"}
+        return out
+    if tab == "similar":
+        if not opp:
+            return {"sport": "lol", "rows": [], "coverage": {"series": 0, "with_line": 0, "with_price": 0},
+                    "model_vs_team": {"n": 0, "avg_miss": None, "direction": None}, "reason": "Tonight's opponent is not linked."}
+        rl = L.role(base, x, p).get("role")
+        return L.similar(x, L.opponent_rows(srv, opp), lg, win_ps, p, rl)
+    return 404, {"error": "not found"}
+
+
+def _lol_research(h, srv, q, tab):
+    x = _lol_row(h, srv, q)
+    if x is None:
+        return h.send(404, {"error": "not found"})
+    key = ("ws_research", "lol", tab, q["book"], q["id"], x.get("line"), x.get("stat"), x.get("scope"), x.get("fid"))
+    return _send(h, srv, key, _compute(lambda: _lol_tab(srv, x, tab)), TAB_TTL)
+
+
+def _lol_split(h, srv, q):
+    import research_lol as L
+    x = _lol_row(h, srv, q)
+    if x is None or not x.get("pid"):
+        return h.send(404, {"error": "not found"})
+    f = rc.parse_filters(q, L.MARKETS)
+    key = ("ws_research_split", "lol", q["book"], q["id"], x.get("line"), x.get("fid"), rc.filter_key(f), rc.num(q.get("line")))
+
+    def fn():
+        base = L.player_base(srv, x["pid"])
+        lg = L.league(srv) or {}
+        return L.split(base, x, dict(q), L.tonight_of(x)[0], lg.get("win_ps") or {})
+    return _send(h, srv, key, _compute(fn), SPLIT_TTL)
+
+
+def _lol_rankings(h, srv, q):
+    import research_lol as L
+    import workspace_api as wa
+    if wa._sport_q(h, srv, q) != "lol":
+        return h.send(404, {"error": "not found"})
+    stat = str(q.get("stat") or "kills")
+    role_ = str(q.get("role") or "").strip().lower() or None
+    if stat not in L.STATS or (role_ is not None and not role_.isalpha()):
+        return h.send(404, {"error": "not found"})
+
+    def fn():
+        lg = L.league(srv)
+        if lg is None:
+            return 503, {"error": "research_pending"}
+        out = L.rankings(lg, stat, role_)
+        import workspace_lol as wl
+        rows = []
+        if wl.snapshot(srv) is not None:
+            for (book, rid), x in list(wl._SNAP["index"].items()):
+                rec = json.loads(x["rec"])
+                if (rec.get("scout") or {}).get("side"):
+                    rows.append((book, rid, x, rec))
+        out["softest_tonight"] = L.softest_tonight(lg, rows)
+        return out
+    return _send(h, srv, ("ws_research_def", "lol", stat, role_), _compute(fn), RANK_TTL)
+
+
 ROUTES = {"research": get_research, "research-split": get_split, "defense-rankings": get_rankings}
-_OTHER = {}            # sport -> fn(h, srv, q, tab): LoL / Dota / sports register below
-_OTHER_SPLIT = {}
-_OTHER_RANK = {}
+_OTHER = {"lol": _lol_research}            # sport -> fn(h, srv, q, tab)
+_OTHER_SPLIT = {"lol": _lol_split}
+_OTHER_RANK = {"lol": _lol_rankings}
