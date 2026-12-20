@@ -163,8 +163,8 @@ def _token(member, allowed, admin, headers):
         return _j(503, {"error": "sports_auth_not_configured"})
     _bump("token_minted")
     return _j(200, {"token": t["token"], "exp": t["exp"], "ttl_s": t["ttl_s"], "api_base": api_base(),
-                    # PP_OPEN_LINK owner switch (default off): the page draws "Open in PrizePicks" / "Open Underdog"
-                    **({"pp_open_link": True} if os.environ.get("PP_OPEN_LINK", "").strip() == "1" else {})},
+                    # PP_OPEN_LINK (default ON since 2026-12-20, =0 off): the page draws "Open in PrizePicks" / "Open Underdog"
+                    **({"pp_open_link": True} if os.environ.get("PP_OPEN_LINK", "1").strip().lower() not in ("0", "false", "off", "no") else {})},
               {"Cache-Control": "no-store"})
 
 

@@ -637,8 +637,9 @@ def test_joined_rows_change_only_by_the_newly_shown_chance_fields(ns, monkeypatc
     for k in ("g2", "g3"):
         fn, fo = flat(json.loads(new[k])), flat(json.loads(old[k]))
         diff = {x for x in set(fn) | set(fo) if fn.get(x, "<none>") != fo.get(x, "<none>")}
+        # E24 (default on): the newly shown chance is what the one-sided payout rule reads, so its stake fact may change with it
         assert allowed <= diff and diff - allowed <= {"scout.offer_fact.kind", "scout.offer_fact.actionable",
-                                                      "scout.offer_fact.text"}, (k, diff)
+                                                      "scout.offer_fact.text", "scout.offer_fact.stake", "scout.stake_reason"}, (k, diff)
 
 
 def test_unjoined_offer_groups_with_its_joined_game_and_player(ns, monkeypatch, tmp_path):

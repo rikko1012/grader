@@ -58,9 +58,11 @@ def test_builder_refuses(case, legs, why):
     assert url is None and why in reason, (case, reason)
 
 
-def test_flag_default_off():
-    assert pplink.enabled({}) is False and pplink.enabled({"PP_OPEN_LINK": "0"}) is False
-    assert pplink.enabled({"PP_OPEN_LINK": "true"}) is False and pplink.enabled({"PP_OPEN_LINK": "1"}) is True
+def test_flag_default_on_and_rollback_off():
+    """unpark-1220: on with no env (owner tested the links on web + app 2026-10-28); PP_OPEN_LINK=0 / false / off / no = off."""
+    assert pplink.enabled({}) is True and pplink.enabled({"PP_OPEN_LINK": "1"}) is True and pplink.enabled({"PP_OPEN_LINK": "true"}) is True
+    for off in ("0", "false", "off", "no", " 0 ", "FALSE"):
+        assert pplink.enabled({"PP_OPEN_LINK": off}) is False, off
     assert pplink.line_token(30.0) == "30" and pplink.line_token(31.5) == "31.5" and pplink.side_token("Higher") is None
 
 

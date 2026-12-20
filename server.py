@@ -2736,7 +2736,7 @@ def studio_flag(env=None):
     return (os.environ if env is None else env).get("SLIP_STUDIO", "1") != "0"
 
 
-PP_OPEN_LINK = pplink.enabled()   # "Open in PrizePicks" / "Open Underdog" on checked slips - OFF unless PP_OPEN_LINK=1 (owner app test)
+PP_OPEN_LINK = pplink.enabled()   # "Open in PrizePicks" / "Open Underdog" on checked slips - ON by default since 2026-12-20, PP_OPEN_LINK=0 = off
 SLIP_STUDIO = studio_flag()       # on by default (owner 2026-10-12); SLIP_STUDIO=0 turns the endpoints + panel off
 STUDIO_BUILDS_PER_MIN = 20        # Build presses per member per minute (a retry with the same idem key is free)
 STUDIO_EVENTS_PER_MIN = 40        # verify + event calls per member per minute (its own bucket - never eats build quota)

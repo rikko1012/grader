@@ -242,12 +242,23 @@ def _series_dump(con):
     return [tuple(r) for r in con.execute("SELECT * FROM c_series ORDER BY sid")]
 
 
-def test_73_flag_off_keeps_both_copies_as_today(con, monkeypatch):
-    monkeypatch.delenv("SCOUT_AUDIT1215_LOLDAY", raising=False)
+@pytest.mark.parametrize("off", ["0", "false", "off"])
+def test_73_rollback_keeps_both_copies_as_before(con, monkeypatch, off):
+    monkeypatch.setenv("SCOUT_AUDIT1215_LOLDAY", off)
     _upcoming_pair(con)
     out = build.build(con)
     assert con.execute("SELECT COUNT(*) FROM c_series WHERE scheduled_utc LIKE '2026-12-1%'").fetchone()[0] == 2   # the defect
     assert "left_out_adjacent_day_scheduled" not in out["lolesports"]
+
+
+def test_73_on_by_default_leaves_the_lolesports_copy_out_across_midnight(con, monkeypatch):
+    """unpark-1220 (owner: "No more shadow tests"): the adjacent-day link is live with no env set."""
+    monkeypatch.delenv("SCOUT_AUDIT1215_LOLDAY", raising=False)
+    assert build.adjacent_day_on()
+    _upcoming_pair(con)
+    out = build.build(con)
+    rows = con.execute("SELECT source FROM c_series WHERE scheduled_utc LIKE '2026-12-1%'").fetchall()
+    assert [r[0] for r in rows] == ["leaguepedia"] and out["lolesports"]["left_out_adjacent_day_scheduled"] == 1
 
 
 def test_73_flag_on_leaves_the_lolesports_copy_out_across_midnight(con, monkeypatch):

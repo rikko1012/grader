@@ -79,11 +79,11 @@ def test_check_answer_carries_each_legs_link(con, monkeypatch, mode):
     p = _ud_world(con)
     slip = _slip(p)
     cache.put(udlink.BUCKET, "nba", _body([l["offer_id"] for l in slip["legs"]]))
-    monkeypatch.delenv("PP_OPEN_LINK", raising=False)
+    monkeypatch.setenv("PP_OPEN_LINK", "0")
     off = validate.check(slip, p, mode, now=w.NOW)
-    assert off["ok"] and "legs_open" not in off
-    monkeypatch.setenv("PP_OPEN_LINK", "1")
-    on = validate.check(slip, p, mode, now=w.NOW)
+    assert off["ok"] and "legs_open" not in off                                             # rollback
+    monkeypatch.delenv("PP_OPEN_LINK", raising=False)
+    on = validate.check(slip, p, mode, now=w.NOW)                                           # default on (unpark-1220)
     want = [udlink.ud_link(OU[i], 211129, "Game") for i in range(len(slip["legs"]))]
     assert on["ok"] and on["legs_open"] == want
     assert {k: v for k, v in on.items() if k not in ("legs_open", "open_url")} == off
@@ -102,10 +102,10 @@ def test_board_quote_ud_only_when_on(monkeypatch):
     cache.put(udlink.BUCKET, "nba", _body(["ud:L1"]))
     q = {"record_id": "r1", "platform": "underdog", "offer_id": "ud:L1", "line": 20.5, "variant": "balanced", "last_seen_at": "t",
          "source_updated_at": None, "gradable": True, "sides": [{"side": "over", "offered": True}, {"side": "under", "offered": True}]}
-    monkeypatch.delenv("PP_OPEN_LINK", raising=False)
+    monkeypatch.setenv("PP_OPEN_LINK", "0")
     base = snapshots.compact_quote(q)
-    assert snapshots._ud_quote(base, q, "nba") == base
-    monkeypatch.setenv("PP_OPEN_LINK", "1")
-    assert snapshots._ud_quote(base, q, "nba") == dict(base, ud=udlink.ud_link(OU[0], 211129, "Game"))
+    assert snapshots._ud_quote(base, q, "nba") == base                                      # rollback
+    monkeypatch.delenv("PP_OPEN_LINK", raising=False)
+    assert snapshots._ud_quote(base, q, "nba") == dict(base, ud=udlink.ud_link(OU[0], 211129, "Game"))   # default on
     assert snapshots._ud_quote(base, dict(q, platform="prizepicks", offer_id="pp:1"), "nba") == base
     assert snapshots._ud_quote(base, dict(q, offer_id="ud:other"), "nba") == base

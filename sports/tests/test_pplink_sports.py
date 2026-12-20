@@ -54,11 +54,11 @@ def _slip(p, n=2):
 def test_copy_answer_carries_the_link_only_when_on_and_ok(con, monkeypatch):
     p = _pp_world(con)
     slip = _slip(p)
-    monkeypatch.delenv("PP_OPEN_LINK", raising=False)
+    monkeypatch.setenv("PP_OPEN_LINK", "0")
     off = validate.check(slip, p, "copy", now=w.NOW)
-    assert off["ok"] and "pp_link" not in off and "open_url" not in off               # default off: unchanged answer
-    monkeypatch.setenv("PP_OPEN_LINK", "1")
-    on = validate.check(slip, p, "copy", now=w.NOW)
+    assert off["ok"] and "pp_link" not in off and "open_url" not in off               # rollback: the answer without links
+    monkeypatch.delenv("PP_OPEN_LINK", raising=False)
+    on = validate.check(slip, p, "copy", now=w.NOW)                                    # default on (unpark-1220)
     want = PPB + ",".join(f"{l['offer_id'][3:]}-o-{l['line']:g}" for l in on["current"])
     assert on["ok"] and on["pp_link"] == want and "invite_code" not in want
     assert {k: v for k, v in on.items() if k != "pp_link"} == off
@@ -79,6 +79,10 @@ def test_token_answer_says_the_flag_only_when_on(monkeypatch):
     monkeypatch.setattr(gateway.authtoken, "mint", lambda u, role: {"token": "t", "exp": 1, "ttl_s": 1})
     args = (lambda: "m", lambda: True, lambda: False, {})
     monkeypatch.delenv("PP_OPEN_LINK", raising=False)
-    assert "pp_open_link" not in json.loads(gateway._token(*args)[1])
+    assert json.loads(gateway._token(*args)[1])["pp_open_link"] is True                 # default on (unpark-1220)
+    for off in ("0", "false", "off"):
+        monkeypatch.setenv("PP_OPEN_LINK", off)
+        assert "pp_open_link" not in json.loads(gateway._token(*args)[1]), off
+        assert not validate.open_link_on(), off
     monkeypatch.setenv("PP_OPEN_LINK", "1")
     assert json.loads(gateway._token(*args)[1])["pp_open_link"] is True

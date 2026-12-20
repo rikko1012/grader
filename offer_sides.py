@@ -19,8 +19,8 @@ them). apply() only adds scout.offer_fact and withdraws a stake that has no pick
                           chances (p_under > p_over), not a stake threshold. The same fact marks a one-sided sportsbook /
                           exchange line with NO Grader side (NBA / NFL research rows) whose model chances favour the missing side.
   one_sided               A one-sided line on the model's own side. Actionable as today (slip rules unchanged: soccer / tennis
-                          one-sided lines are never slip legs, slip_quality / check_leg). With SCOUT_ONESIDED_STAKE_RULE=1
-                          (default OFF - it removes stakes shown today, an owner call) its stake follows payout_cover().
+                          one-sided lines are never slip legs, slip_quality / check_leg). Its stake follows payout_cover()
+                          (default ON since 2026-12-20; rollback SCOUT_ONESIDED_STAKE_RULE=0).
 
 Rollback: SCOUT_SIDE_FACTS=0 (read per build; joins units_all.key(), so every cached body that carries stakes rebuilds).
 Root module: sports/ never imports it.
@@ -42,14 +42,15 @@ def enabled():
 
 
 def stake_rule_on():
-    """Default OFF: one-sided stakes follow payout_cover(). On only with SCOUT_ONESIDED_STAKE_RULE=1 (owner decision)."""
-    return os.environ.get("SCOUT_ONESIDED_STAKE_RULE", "").strip() == "1"
+    """Default ON since 2026-12-20 (owner Dec 1: one-sided eligibility follows the actual payout; owner Dec 20: "No more shadow
+    tests"): a one-sided stake follows payout_cover(). Rollback SCOUT_ONESIDED_STAKE_RULE=0 (or false / off / no)."""
+    return os.environ.get("SCOUT_ONESIDED_STAKE_RULE", "1").strip().lower() not in _OFF
 
 
 def key():
     """This layer's part of a cache key: empty at the defaults (so units_all.key() reads as before), else the flags."""
     on, rule = enabled(), stake_rule_on()
-    return () if (on and not rule) else (("sf", on), ("osr", rule))
+    return () if (on and rule) else (("sf", on), ("osr", rule))
 
 
 def _num(x):
@@ -128,7 +129,9 @@ def payout_cover(rec):
     if be is None:
         return False, f"No stake: {words}"
     p = sc.get("p_side")                                 # the RAW chance: a push is not a win (platform push rule)
-    if not _num(p) or p <= be:
+    if not _num(p):                                      # a held / withheld chance: never print a dash as if it were one
+        return False, "No stake: Grader shows no chance on this line"
+    if p <= be:
         if _shown(sc) and _num(p):                       # pb-2: never print the raw chance beside the printed one
             return False, f"No stake: counting a push as no win, the chance is under the {pct(be)} break-even of the {words}"
         return False, f"No stake: {pct(p)} is under the {pct(be)} break-even of the {words}"

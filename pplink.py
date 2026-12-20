@@ -10,7 +10,7 @@ the board's own rows.
 Underdog has no pre-fill link (only server-created share ids): an Underdog slip gets its copy text + UD_HOME, and never a
 claim that the picks are pre-filled.
 
-PP_OPEN_LINK=1 turns the feature on (default OFF until the owner's app test). This module is pure: no I/O, no network.
+Default ON since 2026-12-20 (the owner tested the links on the web and in the app on 2026-10-28); PP_OPEN_LINK=0 turns it off. This module is pure: no I/O, no network.
 The server's slip check (server.slip_check / studio verify) decides first; this only spells the link of a checked slip.
 """
 import math
@@ -26,8 +26,8 @@ _ID = re.compile(r"^[0-9]{1,15}$")
 
 
 def enabled(env=None):
-    """PP_OPEN_LINK=1 (exactly) turns the links on; unset / anything else = off (the pages are unchanged)."""
-    return (os.environ if env is None else env).get("PP_OPEN_LINK", "").strip() == "1"
+    """Default ON (unpark-1220). PP_OPEN_LINK=0 / false / off / no turns the links off (the pages as before the links)."""
+    return (os.environ if env is None else env).get("PP_OPEN_LINK", "1").strip().lower() not in ("0", "false", "off", "no")
 
 
 def projection_id(row_id):

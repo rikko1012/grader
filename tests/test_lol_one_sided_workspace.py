@@ -63,7 +63,8 @@ def test_prizepicks_lines_keep_todays_behaviour(env, monkeypatch):
     r = recs(fx, "lol")
     g = r[("Guigo", "prizepicks")]                                 # fixture row 0: allowed_wager_types over only - unchanged
     assert g["scout"]["hold"] is None and g["scout"]["side"] == "over" and g["scout"]["p_over"] is not None
-    assert g["scout"]["units"] == 0.0
+    assert g["scout"]["units"] is None                             # E24 (default on): no published payout for an Over-only PP line
+    assert g["scout"]["stake_reason"] == "No stake: PrizePicks does not publish the payout of an Over-only line"
     f = dict(fx.lol.rows[2]["forecast"], model_side="over", p_over=fx.lol.rows[2]["forecast"]["p_under"],
              p_under=fx.lol.rows[2]["forecast"]["p_over"])          # leaning the offered More side
     _rewrite(fx, 2, odds_type="goblin", sides=GOBLIN, forecast=f)  # Harky PrizePicks goblin, More only: letter kept
