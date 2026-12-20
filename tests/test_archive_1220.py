@@ -242,3 +242,51 @@ def test_quote_series_change_points_only():
 def test_no_banned_words_in_reasons():
     for text in (A.NO_EXACT_SCORE, json.dumps(A.first_to_move.__doc__)):
         assert "hit rate" not in text.lower() and "sharp" not in text.lower()
+
+
+def test_index_rebuilt_only_when_the_stored_export_changes(picklog_db, monkeypatch):
+    loads = []
+    keys = [("2026-12-20T00:00:00+00:00", 100)]
+
+    class Srv(_Srv):
+        def _p1_export_printed(self):
+            loads.append(1)
+            return self._export
+    monkeypatch.setattr(A, "_export_key", lambda srv: keys[0])
+    monkeypatch.setattr(A, "_potd_keys", lambda reader: set())
+    A.reset()
+    srv = Srv(_export_for([]), picklog_db)
+    t = 1_000_000.0
+    A.p1_index(srv, now=t)
+    A.p1_index(srv, now=t + 10)                            # inside the check window: nothing read
+    A.p1_index(srv, now=t + A.CALLS_CHECK_S + 1)          # looked at again, same stored export: not loaded again
+    assert len(loads) == 1
+    keys[0] = ("2026-12-20T01:00:00+00:00", 120)
+    A.p1_index(srv, now=t + 2 * A.CALLS_CHECK_S + 2)
+    assert len(loads) == 2
+
+
+def test_index_memory_at_live_size(picklog_db):
+    """17,216 Record rows on live (Dec 20): the compact index stays small and builds fast."""
+    import time
+    import tracemalloc
+    con = sqlite3.connect(picklog_db.DB)
+    meta = []
+    for i in range(17216):
+        pid = 1000 + i % 900
+        cur = con.execute("INSERT INTO picks(key, player, player_id, team, opponent, match_slug, prop, scope, book, test) "
+                          "VALUES(?,?,?,?,?,?,?,?,?,2)", (f"k{i}", f"nick{pid}", pid, "Team A", f"Opp {i % 300}", f"hltv-{i}", "kills", "12", "prizepicks"))
+        f = con.execute("INSERT INTO forecasts(pick_id, logged_at, line, pick, p_pick) VALUES(?,?,?,?,?)", (cur.lastrowid, "2026-12-01T00:00:00+00:00", 30.5, "More", 0.6))
+        meta.append((f.lastrowid, f"hltv-{i}", 0.6, i % 2, 32.0, 30.5, "12", f"2026-11-{1 + i % 28:02d}T10:00:00+00:00", "2026-12-06T00:00:00+00:00"))
+    con.commit()
+    con.close()
+    export = _export_for(meta)
+    tracemalloc.start()
+    t0 = time.time()
+    by_id, by_nick, _ = A.build_index(export, picklog_db._read_db)
+    took = time.time() - t0
+    cur, peak = tracemalloc.get_traced_memory()
+    tracemalloc.stop()
+    assert sum(len(v) for v in by_id.values()) == 17216
+    print(f"index of 17,216 calls: {took:.2f}s, retained {cur / 1e6:.1f} MB, peak {peak / 1e6:.1f} MB")
+    assert cur < 40e6

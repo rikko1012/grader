@@ -22,8 +22,10 @@ one bounded read per answer inside the route's shared single flight (archive_api
 input: nothing here is read by the grader, stakes, forecasts, settlement or the record."""
 import os
 import re
+import sys
 import threading
 import time
+from collections import namedtuple
 from datetime import datetime, timezone
 
 VERSION = "arch-1"
@@ -369,8 +371,31 @@ def _meta_for(con, fids):
     return out
 
 
+_CALL_FIELDS = ("date", "start", "match", "opponent", "team", "stat", "scope", "market", "book", "line", "actual", "side", "p",
+                "letter", "result", "grader_side_won", "counted", "pick_id", "player_id", "nick", "logged")
+CallT = namedtuple("CallT", _CALL_FIELDS)        # ~17k Record rows on live (Dec 20): one compact tuple each, shared strings
+
+
+def _compact(c):
+    call = c.pop("call") or {}
+    c.update(side=call.get("side"), p=call.get("p"), letter=call.get("letter"))
+    for k in ("date", "stat", "scope", "market", "book", "result", "side", "letter"):
+        if isinstance(c.get(k), str):
+            c[k] = sys.intern(c[k])
+    return CallT(**c)
+
+
+def call_dict(t):
+    """The member row of one indexed call."""
+    d = t._asdict()
+    side, p, letter = d.pop("side"), d.pop("p"), d.pop("letter")
+    d["call"] = None if side is None else {"side": side, "p": p, "letter": letter}
+    return d
+
+
 def build_index(export, reader):
-    """{player id: [calls]}, {nick: [calls]} (newest first) from the Record's export. reader() -> a pick-log read connection."""
+    """{player id: [calls]}, {nick: [calls logged before the source switch]}, {nick: {player ids before it}} (newest first) from
+    the Record's export. reader() -> a pick-log read connection."""
     rows, pushes = _filtered(export)
     con = reader()
     try:
@@ -382,18 +407,37 @@ def build_index(export, reader):
         m = meta.get(r.get("forecast_id"))
         if not m:
             continue
-        c = _call(r, push, m)
+        c = _compact(_call(r, push, m))
         if m.get("player_id") is not None:
             by_id.setdefault(str(m["player_id"]), []).append(c)
         n = _norm(m.get("nick"))
-        if n:
+        if n and str(r.get("logged") or "") < SOURCE_SWITCH:
             by_nick.setdefault(n, []).append(c)
-            if str(r.get("logged") or "") < SOURCE_SWITCH:
-                nick_ids.setdefault(n, set()).add(str(m.get("player_id")))
+            nick_ids.setdefault(n, set()).add(str(m.get("player_id")))
     for d in (by_id, by_nick):
         for v in d.values():
-            v.sort(key=lambda c: (str(c.get("start") or ""), str(c.get("logged") or "")), reverse=True)
+            v.sort(key=lambda c: (str(c.start or ""), str(c.logged or "")), reverse=True)
     return by_id, by_nick, nick_ids
+
+
+def _export_key(srv):
+    """(at, bytes) of the stored export, read in SQLite (json_extract) without loading it into Python, or None (then the export
+    itself is read). The index is rebuilt only when this changes: once per learning cycle, never per request."""
+    try:
+        import learning
+        from pathlib import Path
+        path = Path(learning.DB_PATH)
+        if not path.exists():
+            return None
+        import sqlite3
+        con = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=1)
+        try:
+            r = con.execute("SELECT json_extract(v, '$.at'), length(v) FROM meta WHERE k = 'p1_units'").fetchone()
+        finally:
+            con.close()
+        return tuple(r) if r and r[0] else None
+    except Exception:                                       # noqa: BLE001
+        return None
 
 
 def p1_index(srv, reader=None, now=None):
@@ -407,14 +451,18 @@ def p1_index(srv, reader=None, now=None):
     try:
         if now - _IDX["checked"] < CALLS_CHECK_S and _IDX["key"] is not None:
             return _IDX
-        read = getattr(srv, "_p1_export_printed", None) or srv._p1_export   # ec-1: the chance members were shown
-        export = read()
-        key = (export or {}).get("at"), len((export or {}).get("rows") or []), len((export or {}).get("pushes") or [])
-        if key != _IDX["key"]:
-            by_id, by_nick, nick_ids = build_index(export, reader or srv.picklog._read_db)
-            import results_stated as rs
-            _IDX.update(key=key, by_id=by_id, by_nick=by_nick, nick_ids=nick_ids, at=(export or {}).get("at"),
-                        rule=f"The favoured side when its printed chance was {round(rs.RULE * 100)}% or more")
+        key = _export_key(srv)
+        if key is None or key != _IDX["key"]:
+            read = getattr(srv, "_p1_export_printed", None) or srv._p1_export   # ec-1: the chance members were shown
+            export = read()
+            if key is None:
+                key = ("loaded", (export or {}).get("at"), len((export or {}).get("rows") or []), len((export or {}).get("pushes") or []))
+            if key != _IDX["key"]:
+                by_id, by_nick, nick_ids = build_index(export, reader or srv.picklog._read_db)
+                import results_stated as rs
+                _IDX.update(key=key, by_id=by_id, by_nick=by_nick, nick_ids=nick_ids, at=(export or {}).get("at"),
+                            rule=f"The favoured side when its printed chance was {round(rs.RULE * 100)}% or more")
+            del export
         _IDX["checked"] = now
         return _IDX
     finally:
@@ -466,9 +514,8 @@ def calls_doc(srv, x, reader=None, now=None):
     olds = idx["nick_ids"].get(n) or set()
     if len(olds) == 1:                                     # before the HLTV-only switch: one id behind this nick, read by name
         for c in idx["by_nick"].get(n, []):
-            if str(c.get("logged") or "") < SOURCE_SWITCH:
-                got.setdefault(id(c), c)
-    calls = sorted(got.values(), key=lambda c: (str(c.get("start") or ""), str(c.get("logged") or "")), reverse=True)
+            got.setdefault(id(c), c)
+    calls = [call_dict(c) for c in sorted(got.values(), key=lambda c: (str(c.start or ""), str(c.logged or "")), reverse=True)]
     rd = reader or srv.picklog._read_db
     potd = _potd_keys(rd)
     closing = _closing_by(nick, calls[:MAX_CALLS])
