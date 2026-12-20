@@ -168,42 +168,65 @@ def _export_for(rows_meta, pushes_meta=()):
     return {"at": "2026-12-20T00:00:00+00:00", "rows": rows, "pushes": pushes}
 
 
+def _settled(con, i, *, pid=4242, nick="vargo", p=.62, actual=33, line=30.5, book="prizepicks",
+             variant="standard", scope="12", when=None):
+    when = when or T0 - timedelta(hours=8 + i % 220)
+    match = 7000000 + i
+    slug = f"hltv-{match}"
+    side = "More" if p >= .5 else "Less"
+    pk, fc = _seed(con, slug, pid, nick, "kills", scope, book, line, [(side, max(p, 1 - p))],
+                   lt=variant, t0=when, opp=f"Team{i}")
+    parts = [actual // len(scope)] * (len(scope) - 1)
+    parts.append(actual - sum(parts))
+    detail = {"source": "hltv", "identity": "hltv id", "hltv_match": match, "maps_used": [int(n) for n in scope],
+              "per_map": [[k, k // 2] for k in parts]}
+    con.execute("UPDATE picks SET test=?,on_board=1,status=?,actual=?,result=? WHERE id=?",
+                (2 if i % 2 else 0, "push" if actual == line else "settled", actual, json.dumps(detail), pk))
+    con.execute("UPDATE forecasts SET units=.5 WHERE pick_id=?", (pk,))
+    row = {"forecast_id": fc[0][0], "match": slug, "prop": "kills", "scope": scope, "version": "V",
+           "start": _iso(when + timedelta(hours=6)), "logged": _iso(when), "units": .5, "p": p}
+    if actual != line:  # product_units intentionally leaves these fields off a push
+        row.update(actual=actual, book=book, line=line, over=int(actual > line))
+    return row
+
+
+def _board(**kw):
+    return dict({"player_id": 4242, "nick": "vargo", "player": "vargo", "prop": "kills", "scope": "12",
+                 "book": "prizepicks", "match_id": "hltv:900", "start": _iso(T0 + timedelta(hours=5))}, **kw)
+
+
+def _doc(picklog_db, monkeypatch, rows, pushes=(), **kw):
+    export = {"at": _iso(T0), "rows": rows, "pushes": list(pushes)}
+    A.reset()
+    monkeypatch.setattr(A, "_potd_keys", lambda reader: set())
+    return A.calls_doc(_Srv(export, picklog_db), _board(**kw), now=T0.timestamp())
+
+
 def test_calls_are_the_records_rows_for_this_player(picklog_db, monkeypatch):
     import results_stated as rs
     con = sqlite3.connect(picklog_db.DB)
-    meta, mine = [], set()
+    rows, mine = [], []
     rnd = random.Random(11)
     for i in range(24):
         pid, nick = (4242, "vargo") if i % 2 == 0 else (5151, "brandr")
-        _, fc = _seed(con, f"hltv-{1000 + i}", pid, nick, "kills", "12", "prizepicks", 30.5 + i % 3, [("More", 0.6)],
-                      t0=T0 - timedelta(days=30 - i), opp=f"Team{i}")
-        fid = fc[0][0]
         p = rnd.choice((0.52, 0.56, 0.6, 0.66, 0.42, 0.35))
-        o = rnd.choice((0, 1))
-        meta.append((fid, f"hltv-{1000 + i}", p, o, 30.5 + i % 3 + (2 if o else -2), 30.5 + i % 3, "12",
-                     _iso(T0 - timedelta(days=30 - i, hours=-6)), _iso(T0 - timedelta(days=30 - i, hours=-1))))
+        rows.append(_settled(con, i, pid=pid, nick=nick, p=p, line=30.5 + i % 3, actual=rnd.choice((28, 35))))
         if pid == 4242:
-            mine.add(fid)
-    _, pfc = _seed(con, "hltv-2000", 4242, "vargo", "kills", "12", "prizepicks", 33.0, [("More", 0.6)])
+            mine.append(rows[-1])
+    pushes = [_settled(con, 25, line=33, actual=33)]
     con.commit()
     con.close()
-    export = _export_for(meta, [(pfc[0][0], "hltv-2000", 0.61, _iso(T0))])
-    srv = _Srv(export, picklog_db)
-    A.reset()
-    monkeypatch.setattr(A, "_potd_keys", lambda reader: set())
-    x = {"player_id": 4242, "player": "vargo", "nick": "vargo"}
-    doc = A.calls_doc(srv, x)
-    picks, pushed, _ = rs.rule_picks({"rows": [r for r in export["rows"] if r["forecast_id"] in mine],
-                                      "pushes": export["pushes"]})
+    doc = _doc(picklog_db, monkeypatch, rows, pushes)
+    picks, pushed, _ = rs.rule_picks({"rows": mine, "pushes": pushes})
     counted = [c for c in doc["calls"] if c["counted"] and c["result"] in ("over", "under")]
-    assert len(counted) == len(picks)
+    assert len(counted) == len(picks) > 0
     assert sum(1 for c in counted if c["grader_side_won"]) == sum(p["win"] for p in picks)
     assert [c for c in doc["calls"] if c["result"] == "push"][0]["line"] == 33.0
     assert all(c["opponent"] and c["opponent"].startswith("Team") for c in doc["calls"] if c["result"] != "push")
     assert [c["start"] for c in doc["calls"]] == sorted((c["start"] for c in doc["calls"]), reverse=True)
     for c in doc["calls"]:
-        if c["call"] and c["call"]["p"] < 0.55:
-            assert c["call"]["letter"] == "Lean" and not c["counted"]
+        if c["call"]["p"] < 0.55:
+            assert c["call"]["letter"] is None and not c["call"]["grade_saved"] and not c["counted"]
     if len(counted) >= 5:
         s = doc["summary"]
         assert s["calls"] == len(counted) and s["grader_side"] + s["other_side"] == len(counted)
@@ -215,16 +238,100 @@ def test_calls_are_the_records_rows_for_this_player(picklog_db, monkeypatch):
 
 def test_calls_summary_needs_five_settled_counted_calls(picklog_db, monkeypatch):
     con = sqlite3.connect(picklog_db.DB)
-    meta = []
-    for i in range(4):
-        _, fc = _seed(con, f"hltv-{3000 + i}", 77, "solo", "kills", "12", "prizepicks", 30.5, [("More", 0.6)], t0=T0 - timedelta(days=i + 1))
-        meta.append((fc[0][0], f"hltv-{3000 + i}", 0.62, 1, 33.0, 30.5, "12", _iso(T0 - timedelta(days=i)), _iso(T0 - timedelta(days=i + 1))))
+    rows = [_settled(con, i) for i in range(5)]
     con.commit()
     con.close()
-    A.reset()
-    monkeypatch.setattr(A, "_potd_keys", lambda reader: set())
-    doc = A.calls_doc(_Srv(_export_for(meta), picklog_db), {"player_id": 77, "nick": "solo"})
+    doc = _doc(picklog_db, monkeypatch, rows[:4])
     assert len(doc["calls"]) == 4 and doc["summary"] is None and doc["summary_min"] == 5
+    assert _doc(picklog_db, monkeypatch, rows)["summary"]["calls"] == 5
+
+
+def test_calls_cache_is_scoped_to_requested_offer(monkeypatch):
+    import archive_api as api
+    import workspace_api as wa
+    monkeypatch.setattr(api, "_cs2_row", lambda srv, q: q)
+    monkeypatch.setattr(api, "_serve", lambda h, srv, key, fn, ttl: key)
+    monkeypatch.setattr(wa, "record_of", lambda x: {})
+    board = _board(id="abc", line=32.5)
+    key = api._cs2(None, None, board, "calls")
+    for change in ({"prop": "hs"}, {"scope": "123"}, {"book": "underdog"}, {"player_id": 1234},
+                   {"odds_type": "goblin"}, {"match_id": "hltv:901"}, {"line": 31.5}, {"nick": "other"}):
+        assert api._cs2(None, None, dict(board, **change), "calls") != key
+
+
+def test_14_rows_do_not_join_wrong_player_or_market(picklog_db, monkeypatch):
+    con = sqlite3.connect(picklog_db.DB)
+    all_rows = [_settled(con, i, pid=4242 if i != 12 else 5633,
+                         when=T0 - timedelta(days=40) if i == 12 else None,
+                         p=.53 if i == 8 else .38 if i == 13 else .62, line=33 if i == 7 else 30.5,
+                         book="underdog" if i == 9 else "prizepicks", variant="goblin" if i == 10 else "standard",
+                         scope="123" if i == 11 else "12") for i in range(14)]
+    con.commit()
+    con.close()
+    doc = _doc(picklog_db, monkeypatch, all_rows[:7] + all_rows[8:], [all_rows[7]])
+    assert doc["total"] == 10  # the name-only join used to return 14, including another player's match
+    assert {c["match"] for c in doc["calls"]} == {all_rows[i]["match"] for i in (*range(9), 13)}
+    assert all(c["player_source"] == "hltv" and c["player_id"] == 4242 and c["line_type"] == "standard"
+               and c["forecast_id"] and c["pick_id"] and c["logged_at"] < c["start"] for c in doc["calls"])
+    active = [c for c in doc["calls"] if c["call"]["side"] == "over"]
+    assert len(active) == 9 and sum(c["result"] == "push" for c in active) == 1
+    assert sum(c["counted"] and c["result"] != "push" for c in active) == 7
+    assert sum(c["call"]["grade_saved"] for c in active) == 8
+
+
+@pytest.mark.parametrize("row_patch", [
+    {"logged": "2026-12-20T04:00:00"}, {"start": "2026-12-21T10:00:00Z"}, {"line": 31.5},
+    {"actual": 25}, {"over": 0}, {"p": .39}, {"p": .63}, {"book": "underdog"}, {"prop": "hs"}, {"scope": "123"},
+    {"match": "hltv-07000000"}, {"lm0": {"live_source": "held-bo3"}}, {"forecast_id": True},
+])
+def test_inconsistent_record_is_omitted(picklog_db, monkeypatch, row_patch):
+    con = sqlite3.connect(picklog_db.DB)
+    row = _settled(con, 0)
+    con.commit()
+    con.close()
+    assert not _doc(picklog_db, monkeypatch, [dict(row, **row_patch)])["calls"]
+
+
+@pytest.mark.parametrize("action", [
+    "UPDATE picks SET status='open'", "UPDATE picks SET test=1", "UPDATE picks SET line_type=NULL",
+    "UPDATE picks SET line=29.5", "UPDATE picks SET on_board=0", "UPDATE picks SET on_board=2",
+    "UPDATE picks SET player_id=1234", "UPDATE picks SET team=opponent", "UPDATE picks SET actual=40",
+    "UPDATE picks SET result=NULL", "UPDATE picks SET result='{'", "UPDATE forecasts SET pick='Less'",
+    "UPDATE forecasts SET logged_at=match_start", "UPDATE forecasts SET match_start=NULL",
+    "UPDATE picks SET result=json_set(result,'$.source','other')",
+    "UPDATE picks SET result=json_set(result,'$.hltv_match',999)",
+    "UPDATE picks SET result=json_set(result,'$.identity','date window')",
+    "UPDATE picks SET result=json_set(result,'$.maps_used[1]',3)",
+    "UPDATE picks SET result=json_set(result,'$.per_map[0][0]',8)",
+])
+def test_unverified_forecasts_are_omitted(picklog_db, monkeypatch, action):
+    con = sqlite3.connect(picklog_db.DB)
+    row = _settled(con, 0)
+    con.execute(action)
+    con.commit()
+    con.close()
+    assert not _doc(picklog_db, monkeypatch, [row])["calls"]
+
+
+def test_ambiguous_units_and_inexact_grades(picklog_db, monkeypatch):
+    con = sqlite3.connect(picklog_db.DB)
+    one = _settled(con, 0)
+    other = _settled(con, 0, book="underdog")
+    legacy = _settled(con, 1, when=T0 - timedelta(days=40))
+    future = _settled(con, 2, when=T0 - timedelta(hours=1))
+    con.commit()
+    con.close()
+    for rows in ([one, one], [one, other], [legacy], [future]):
+        assert not _doc(picklog_db, monkeypatch, rows)["calls"]
+    assert not _doc(picklog_db, monkeypatch, [one], match_id="hltv:7000000")["calls"]
+    assert not _doc(picklog_db, monkeypatch, [one], match_id=None)["calls"]
+    assert not _doc(picklog_db, monkeypatch, [one], match_id="legacy:1234")["calls"]
+    assert not _doc(picklog_db, monkeypatch, [one], odds_type="demon")["calls"]
+    assert not _doc(picklog_db, monkeypatch, [one], book="underdog")["calls"]
+    assert not _doc(picklog_db, monkeypatch, [one], prop="hs")["calls"]
+    assert not _doc(picklog_db, monkeypatch, [one], scope="123")["calls"]
+    adjusted = _doc(picklog_db, monkeypatch, [dict(one, p=.59, p_raw=.62, cal_v="ec-1:fixture")])["calls"][0]
+    assert adjusted["call"] == {"side": "over", "p": .59, "grade_saved": False, "letter": None}
 
 
 # ------------------------------------------------------------------------------------------------------------ odds
@@ -271,16 +378,10 @@ def test_index_memory_at_live_size(picklog_db):
     import time
     import tracemalloc
     con = sqlite3.connect(picklog_db.DB)
-    meta = []
-    for i in range(17216):
-        pid = 1000 + i % 900
-        cur = con.execute("INSERT INTO picks(key, player, player_id, team, opponent, match_slug, prop, scope, book, test) "
-                          "VALUES(?,?,?,?,?,?,?,?,?,2)", (f"k{i}", f"nick{pid}", pid, "Team A", f"Opp {i % 300}", f"hltv-{i}", "kills", "12", "prizepicks"))
-        f = con.execute("INSERT INTO forecasts(pick_id, logged_at, line, pick, p_pick) VALUES(?,?,?,?,?)", (cur.lastrowid, "2026-12-01T00:00:00+00:00", 30.5, "More", 0.6))
-        meta.append((f.lastrowid, f"hltv-{i}", 0.6, i % 2, 32.0, 30.5, "12", f"2026-11-{1 + i % 28:02d}T10:00:00+00:00", "2026-12-06T00:00:00+00:00"))
+    rows = [_settled(con, i, pid=1000 + i % 900, nick=f"nick{1000 + i % 900}") for i in range(17216)]
     con.commit()
     con.close()
-    export = _export_for(meta)
+    export = {"at": _iso(T0), "rows": rows, "pushes": []}
     tracemalloc.start()
     t0 = time.time()
     by_id, by_nick, _ = A.build_index(export, picklog_db._read_db)

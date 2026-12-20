@@ -12,14 +12,16 @@ Three answers, each built from what Grader already stored (no new source, no pro
          stored, and only when the next app moved more than one poll window later - otherwise none is named).
   calls  the Grader's past calls on this player beside the results, read from the Public Record's own stored P1 export with the
          Record's own filters (results_stated: rec-b1 hidden rows, the Map 1 hold, the 57% rule; pushes apart), so the calls
-         counted here are exactly the ones the Record counts. Leans ride along marked counted=false. Closing line per call
-         from closing_lines (saved at lock); POTD calls flagged from potd.json. A summary only from 5 counted calls (counts).
+         shown here are a verified subset. A frozen grade needs exact support in the selected forecast.
+         No nickname or name-based closing lookup. A summary needs five settled, counted calls.
   odds   this match's series prices over time (moneyline ml_quotes: Polymarket / Kalshi, per team, change points only) and the
          exchange baseline chance logged before the start (ml_forecasts, ml-baseline-1). Exact-score prices: none are stored.
 
 Bounds: <= MAX_POINTS points per series (downsampled; every line / side change kept), <= MAX_EVENTS moves, <= MAX_CALLS calls,
 one bounded read per answer inside the route's shared single flight (archive_api: 700 members = one build). Never a grade
 input: nothing here is read by the grader, stakes, forecasts, settlement or the record."""
+import json
+import math
 import os
 import re
 import sys
@@ -331,54 +333,131 @@ def _filtered(export):
     return rows, pushes
 
 
-def _call(r, push, meta):
-    """One call row from one P1 row (+ its pick-log identity)."""
+def _stamp(value):
+    """Only timestamps with an explicit UTC offset can identify a pregame forecast."""
+    if not isinstance(value, str):
+        return None
+    try:
+        stamp = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        return stamp.astimezone(timezone.utc) if stamp.tzinfo else None
+    except (OverflowError, ValueError):
+        return None
+
+
+_SWITCH = _stamp(SOURCE_SWITCH)
+
+
+def _number(value):
+    return type(value) in (int, float) and math.isfinite(value)
+
+
+def _verified_result(m, event):
+    """Replay the approved scope reader over the saved HLTV settlement, never over team names."""
+    from scope import scope_total
+    try:
+        outcome = json.loads(m["detail"])
+    except (TypeError, ValueError, UnicodeError):
+        return None
+    if (not isinstance(outcome, dict) or outcome.get("source") != "hltv" or outcome.get("identity") != "hltv id"
+            or str(outcome.get("hltv_match")) != event or outcome.get("rule_pending") or outcome.get("forfeited_maps")):
+        return None
+    per_map = outcome.get("per_map")
+    if not isinstance(per_map, list) or not 1 <= len(per_map) <= 5:
+        return None
+    maps = []
+    for n, pair in enumerate(per_map, 1):
+        if not isinstance(pair, list) or len(pair) != 2:
+            return None
+        kills, hs = pair
+        if type(kills) is not int or kills < 0 or (hs is not None and (type(hs) is not int or not 0 <= hs <= kills)):
+            return None
+        maps.append({"number": n, "kills": kills, "headshots": hs})
+    total, used = scope_total(maps, m["scope"], m["stat"])
+    if total is None or outcome.get("maps_used") != used:
+        return None
+    return total if _number(m["actual"]) and total == m["actual"] else None
+
+
+def _call(r, push, m):
+    """One verified P1 forecast joined to its own published line and scoped result."""
     import results_stated as rs
-    from grader import grade_from_p
-    p = _num(r.get("p"))
-    side = None if p is None else ("over" if p >= 0.5 else "under")
-    side_p = None if p is None else max(p, 1 - p)
-    letter = None if side_p is None else grade_from_p(side_p)
-    line = _num(r.get("line")) if not push else _num(meta.get("line"))
-    actual = _num(r.get("actual")) if not push else line
-    if push:
-        result, won = "push", None
-    elif r.get("over") in (0, 1):
-        result = "over" if r["over"] else "under"
-        won = None if side is None else (result == side)
-    else:
-        result, won = None, None
-    counted = side_p is not None and side_p >= rs.RULE and (push or r.get("over") in (0, 1))
-    return {"date": str(r.get("start") or "")[:10], "start": r.get("start"), "match": r.get("match"), "opponent": meta.get("opponent") or None,
-            "team": meta.get("team") or None, "stat": r.get("prop"), "scope": r.get("scope") or "12",
-            "market": f"{rs.STAT.get(r.get('prop'), r.get('prop'))} {rs.SCOPE.get(r.get('scope') or '12', r.get('scope'))}",
-            "book": r.get("book") or meta.get("book"), "line": line, "actual": actual,
-            "call": None if side is None else {"side": side, "p": round(side_p, 3), "letter": letter if letter != "C" else "Lean"},
-            "result": result, "grader_side_won": won, "counted": bool(counted), "pick_id": meta.get("pick_id"),
-            "player_id": meta.get("player_id"), "nick": meta.get("nick"), "logged": r.get("logged")}
+    ref = re.fullmatch(r"hltv-([1-9][0-9]{0,14})", str(m["slug"]))
+    # picklog test=2 is a board grade. Opening one rewrites test to 0 but keeps on_board=1.
+    # Exclude owner tests (1), private member lines (0) and inferred legacy provenance (on_board=2).
+    board = m["test"] == 2 or (m["test"] == 0 and m["on_board"] == 1)
+    if (not ref or r.get("match") != m["slug"] or not board
+            or m["status"] not in ("settled", "push") or m["line_type"] != "standard"
+            or not re.fullmatch(r"[1-9][0-9]{0,14}", str(m["player_id"])) or not m["nick"]
+            or not m["team"] or not m["opponent"] or _norm(m["team"]) == _norm(m["opponent"])
+            or m["stat"] not in rs.STAT or m["stat"] != r.get("prop")
+            or m["scope"] not in rs.SCOPE or m["scope"] != r.get("scope")
+            or not m["book"] or r.get("book", m["book"] if push else None) != m["book"]):
+        return None
+    start, logged = _stamp(r.get("start")), _stamp(r.get("logged"))
+    first = _stamp(m["first_logged"])
+    if (not start or not logged or not first or not _SWITCH <= first <= logged < start
+            or (start - logged).total_seconds() < 1800 or logged != _stamp(m["logged"])
+            or start != _stamp(m["start"]) or start != _stamp(m["forecast_start"])):
+        return None
+    line, p = m["line"], r.get("p")
+    if (not _number(line) or line <= 0 or line != m["pick_line"] or not _number(p) or not 0 < p < 1
+            or r.get("line", line if push else None) != line):
+        return None
+    side = "over" if p >= .5 else "under"
+    stated = max(p, 1 - p)
+    # A post-processing change in side cannot be attributed to the saved recommendation.
+    if _SIDE.get(m["side"]) != side or not _number(m["p_pick"]) or not 0 < m["p_pick"] < 1:
+        return None
+    raw = r.get("p_raw", p)
+    forecast = m["p_more"] if m["p_more"] is not None else (m["p_pick"] if side == "over" else 1 - m["p_pick"])
+    if not _number(raw) or not _number(forecast) or not 0 < raw < 1 or abs(raw - forecast) > 1e-6:
+        return None
+    actual = _verified_result(m, ref[1])
+    if (actual is None or push != (actual == line) or (m["status"] == "push") != push or (not push and
+            (not _number(r.get("actual")) or actual != r["actual"] or r.get("over") != int(actual > line)))):
+        return None
+    result = "push" if push else "over" if actual > line else "under"
+    counted = stated >= rs.RULE
+    grade = m["grade"]
+    saved = (counted and "p_raw" not in r and not r.get("cal_v") and grade in rs.LETTERS
+             and _number(m["units"]) and m["units"] > 0
+             and abs(m["p_pick"] - stated) <= 1e-6)
+    return {"date": start.date().isoformat(), "start": start.isoformat(), "match": m["slug"],
+            "opponent": m["opponent"], "team": m["team"], "stat": m["stat"], "scope": m["scope"],
+            "market": f"{rs.STAT[m['stat']]} {rs.SCOPE[m['scope']]}", "book": m["book"], "line_type": m["line_type"],
+            "line": line, "actual": actual, "call": {"side": side, "p": round(stated, 3),
+            "grade_saved": saved, "letter": grade if saved else None}, "result": result,
+            "grader_side_won": None if push else result == side, "counted": counted,
+            "pick_id": m["pick_id"], "forecast_id": r["forecast_id"], "player_source": "hltv",
+            "player_id": m["player_id"], "nick": m["nick"], "logged_at": logged.isoformat()}
 
 
 def _meta_for(con, fids):
-    """forecast id -> pick-log identity (player id, nick, team, opponent, book, line, pick id): primary-key reads in chunks."""
-    out, fids = {}, [f for f in fids if f is not None]
+    """Bounded, indexed reads of just the exact pick and selected forecast."""
+    out = {}
     for i in range(0, len(fids), 500):
         part = fids[i:i + 500]
         q = ",".join("?" * len(part))
-        for fid, line, pid, nick, team, opp, book, pk in con.execute(
-                f"SELECT f.id, f.line, p.player_id, p.player, p.team, p.opponent, p.book, p.id FROM forecasts f "
-                f"JOIN picks p ON p.id = f.pick_id WHERE f.id IN ({q})", part):
-            out[fid] = {"line": line, "player_id": pid, "nick": nick, "team": team, "opponent": opp, "book": book, "pick_id": pk}
+        cur = con.execute(
+            "SELECT f.id AS fid,f.line,f.match_start AS forecast_start,f.logged_at AS logged,f.pick AS side,"
+            "f.p_pick,f.p_more,f.grade,f.units,p.player_id,p.player AS nick,p.team,p.opponent,p.book,p.id AS pick_id,"
+            "p.logged_at AS first_logged,p.match_slug AS slug,p.match_start AS start,p.prop AS stat,p.scope,"
+            "p.line_type,p.line AS pick_line,p.status,p.actual,p.result AS detail,p.test,p.on_board FROM forecasts f "
+            f"JOIN picks p ON p.id=f.pick_id WHERE f.id IN ({q})", part)
+        columns = [d[0] for d in cur.description]
+        for row in cur:
+            out[row[0]] = dict(zip(columns, row))
     return out
 
 
-_CALL_FIELDS = ("date", "start", "match", "opponent", "team", "stat", "scope", "market", "book", "line", "actual", "side", "p",
-                "letter", "result", "grader_side_won", "counted", "pick_id", "player_id", "nick", "logged")
-CallT = namedtuple("CallT", _CALL_FIELDS)        # ~17k Record rows on live (Dec 20): one compact tuple each, shared strings
+_CALL_FIELDS = ("date", "start", "match", "opponent", "team", "stat", "scope", "market", "book", "line_type", "line",
+                "actual", "side", "p", "letter", "grade_saved", "result", "grader_side_won", "counted", "pick_id",
+                "forecast_id", "player_source", "player_id", "nick", "logged_at")
+CallT = namedtuple("CallT", _CALL_FIELDS)
 
 
 def _compact(c):
-    call = c.pop("call") or {}
-    c.update(side=call.get("side"), p=call.get("p"), letter=call.get("letter"))
+    c.update(c.pop("call"))
     for k in ("date", "stat", "scope", "market", "book", "result", "side", "letter"):
         if isinstance(c.get(k), str):
             c[k] = sys.intern(c[k])
@@ -386,38 +465,42 @@ def _compact(c):
 
 
 def call_dict(t):
-    """The member row of one indexed call."""
+    """Only send a stored letter when the underlying forecast agrees with the printed call."""
     d = t._asdict()
-    side, p, letter = d.pop("side"), d.pop("p"), d.pop("letter")
-    d["call"] = None if side is None else {"side": side, "p": p, "letter": letter}
+    d["call"] = {key: d.pop(key) for key in ("side", "p", "letter", "grade_saved")}
+    d.pop("nick")
     return d
 
 
 def build_index(export, reader):
-    """{player id: [calls]}, {nick: [calls logged before the source switch]}, {nick: {player ids before it}} (newest first) from
-    the Record's export. reader() -> a pick-log read connection."""
+    """Only canonical, unique P1 units. No name index or source-ID fallback."""
     rows, pushes = _filtered(export)
+    pending = {}
+    for group, push in ((rows, False), (pushes, True)):
+        for r in group:
+            fid = r.get("forecast_id")
+            if type(fid) is int and fid > 0:
+                pending[fid] = None if fid in pending else (r, push)
+    units = {}
     con = reader()
     try:
-        meta = _meta_for(con, [r.get("forecast_id") for r in rows + pushes])
+        ids = [fid for fid in pending if pending[fid]]
+        for start in range(0, len(ids), 500):
+            for fid, m in _meta_for(con, ids[start:start + 500]).items():
+                call = _call(*pending[fid], m)
+                if not call:
+                    continue
+                key = (call["player_id"], call["match"], call["stat"], call["scope"])
+                units[key] = None if key in units else _compact(call)
     finally:
         con.close()
-    by_id, by_nick, nick_ids = {}, {}, {}
-    for r, push in [(r, False) for r in rows] + [(r, True) for r in pushes]:
-        m = meta.get(r.get("forecast_id"))
-        if not m:
-            continue
-        c = _compact(_call(r, push, m))
-        if m.get("player_id") is not None:
-            by_id.setdefault(str(m["player_id"]), []).append(c)
-        n = _norm(m.get("nick"))
-        if n and str(r.get("logged") or "") < SOURCE_SWITCH:
-            by_nick.setdefault(n, []).append(c)
-            nick_ids.setdefault(n, set()).add(str(m.get("player_id")))
-    for d in (by_id, by_nick):
-        for v in d.values():
-            v.sort(key=lambda c: (str(c.start or ""), str(c.logged or "")), reverse=True)
-    return by_id, by_nick, nick_ids
+    by_id = {}
+    for call in units.values():
+        if call:
+            by_id.setdefault(str(call.player_id), []).append(call)
+    for calls in by_id.values():
+        calls.sort(key=lambda c: (c.start, c.logged_at), reverse=True)
+    return by_id, {}, {}
 
 
 def _export_key(srv):
@@ -470,79 +553,52 @@ def p1_index(srv, reader=None, now=None):
 
 
 def _potd_keys(reader):
-    """{(match slug, stat, maps, player id)} of the frozen CS2 Picks of the Day (potd.json; resolved through their pick ids)."""
+    """Only an exact frozen pick ID can identify a Pick of the Day."""
     try:
         import potd
-        ids = [((p.get("settle") or {}).get("pick_id")) for p in potd.picks("cs2")]
-    except Exception:                                       # noqa: BLE001
+        return {pid for p in potd.picks("cs2")
+                if type(pid := (p.get("settle") or {}).get("pick_id")) is int and pid > 0}
+    except Exception:
         return set()
-    ids = [i for i in ids if isinstance(i, int)]
-    if not ids:
-        return set()
-    con = reader()
-    try:
-        q = ",".join("?" * len(ids))
-        return {(m, pr, s or "12", str(pid)) for m, pr, s, pid in
-                con.execute(f"SELECT match_slug, prop, scope, player_id FROM picks WHERE id IN ({q})", ids)}
-    finally:
-        con.close()
-
-
-def _closing_by(nick, calls):
-    """{(hltv key, stat, maps, book): closing line} for the markets these calls cover (closing_lines.rows_for: one indexed,
-    bounded read per player / stat / maps / app; a stale closing is left off)."""
-    try:
-        import closing_lines as cl
-    except Exception:                                       # noqa: BLE001
-        return {}
-    out = {}
-    for prop, scope, book in sorted({(c["stat"], c["scope"], c.get("book") or "underdog") for c in calls})[:8]:
-        for r in cl.rows_for(cl.norm(nick), prop, scope, book, "standard"):
-            k = (_hltv_key(r.get("event_id")), prop, scope, book)
-            if k not in out and _num(r.get("line")) is not None and not cl.is_stale(r):
-                out[k] = {"closing": _num(r["line"]), "opened": _num(r.get("open_line"))}
-    return out
 
 
 def calls_doc(srv, x, reader=None, now=None):
-    """tab=calls for the board row's own player."""
+    """Verified identity and exact board market only. No cross-source name aliasing."""
     import workspace_api as wa
-    idx = p1_index(srv, reader, now)
     pid, nick = x.get("player_id"), wa._nick(x)
-    n = _norm(nick)
-    got = {id(c): c for c in idx["by_id"].get(str(pid), [])} if pid is not None else {}
-    olds = idx["nick_ids"].get(n) or set()
-    if len(olds) == 1:                                     # before the HLTV-only switch: one id behind this nick, read by name
-        for c in idx["by_nick"].get(n, []):
-            got.setdefault(id(c), c)
-    calls = [call_dict(c) for c in sorted(got.values(), key=lambda c: (str(c.start or ""), str(c.logged or "")), reverse=True)]
-    rd = reader or srv.picklog._read_db
-    potd = _potd_keys(rd)
-    closing = _closing_by(nick, calls[:MAX_CALLS])
+    book, stat, scope = x.get("book"), x.get("prop"), x.get("scope")
+    active = _stamp(x.get("start"))
+    if (not re.fullmatch(r"[1-9][0-9]{0,14}", str(pid)) or not _norm(nick) or book not in wa.BOOKS
+            or not re.fullmatch(r"hltv[-:][1-9][0-9]{0,14}", str(x.get("match_id")))
+            or not active or active < _SWITCH or wa.line_type_of(x) != "standard"
+            or stat not in ("kills", "hs") or scope not in ("1", "12", "123")):
+        return {"sport": "cs2", "version": VERSION, "tab": "calls", "available": False,
+                "calls": [], "summary": None, "player": None, "rule": None,
+                "reason": "No verified call history for this market."}
+    idx = p1_index(srv, reader, now)
+    until = min(active.timestamp(), time.time() if now is None else now)
+    calls = [call_dict(c) for c in idx["by_id"].get(str(pid), [])
+             if _norm(c.nick) == _norm(nick) and c.stat == stat and c.scope == scope
+             and c.book == book and c.line_type == "standard" and _ts(c.start) < until
+             and _hltv_key(c.match) != _hltv_key(x.get("match_id"))]
+    potd = _potd_keys(reader or srv.picklog._read_db) if calls else set()
     out = []
     for c in calls[:MAX_CALLS]:
-        d = {k: v for k, v in c.items() if k not in ("pick_id", "player_id", "nick", "logged")}
-        d["potd"] = (c.get("match"), c.get("stat"), c.get("scope"), str(c.get("player_id"))) in potd
-        cl = closing.get((_hltv_key(c.get("match")), c.get("stat"), c.get("scope"), c.get("book") or "underdog"))
-        d["closing"] = cl["closing"] if cl else None
-        d["opened"] = cl["opened"] if cl and cl.get("opened") is not None and cl["opened"] != cl["closing"] else None
-        out.append(d)
+        c.update(potd=c["pick_id"] in potd, opened=None, closing=None)
+        out.append(c)
     counted = [c for c in calls if c["counted"]]
-    settled = [c for c in counted if c["result"] in ("over", "under")]
+    settled = [c for c in counted if c["result"] != "push"]
     summary = None
     if len(settled) >= SUMMARY_MIN:
-        lines = [c["line"] for c in settled if c["line"] is not None]
-        acts = [c["actual"] for c in settled if c["actual"] is not None]
-        summary = {"calls": len(settled), "grader_side": sum(1 for c in settled if c["grader_side_won"]),
-                   "other_side": sum(1 for c in settled if c["grader_side_won"] is False),
-                   "pushes": sum(1 for c in counted if c["result"] == "push"),
-                   "avg_line": round(sum(lines) / len(lines), 2) if lines else None,
-                   "avg_result": round(sum(acts) / len(acts), 2) if acts else None}
+        n = len(settled)
+        won = sum(1 for c in settled if c["grader_side_won"])
+        summary = {"calls": n, "grader_side": won, "other_side": n - won, "pushes": len(counted) - n,
+                   "avg_line": round(sum(c["line"] for c in settled) / n, 2),
+                   "avg_result": round(sum(c["actual"] for c in settled) / n, 2)}
     return {"sport": "cs2", "version": VERSION, "tab": "calls", "as_of": idx.get("at"), "player": {"id": pid, "name": nick},
             "rule": idx.get("rule"), "calls": out, "total": len(calls), "trimmed": max(0, len(calls) - MAX_CALLS),
             "summary": summary, "summary_min": SUMMARY_MIN, "record": {"sport": "cs2", "path": "/record"},
-            "basis": "The Public Record's own stored calls (same rows, same rule, pushes apart); a call under the rule is shown "
-                     "as counted=false. Closing line = the app's line saved at lock."}
+            "basis": "Verified calls in this app and market from the Public Record. Pushes are separate."}
 
 
 # ================================================================================================================ odds (series)

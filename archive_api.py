@@ -96,7 +96,8 @@ def _cs2(h, srv, q, tab):
         return _serve(h, srv, ("arch_line", wa._book(x), str(x.get("id")), wa.offer_rev(x), sib_keys),
                       lambda: A.line_doc(srv, x, sib), TTL["line"])
     if tab == "calls":
-        return _serve(h, srv, ("arch_calls", str(x.get("player_id")), A._norm(wa._nick(x))),
+        return _serve(h, srv, ("arch_calls", str(x.get("player_id")), wa._nick(x), x.get("book"), str(x.get("id")),
+                               str(x.get("match_id")), x.get("prop"), x.get("scope"), wa.line_type_of(x), wa.offer_rev(x)),
                       lambda: A.calls_doc(srv, x), TTL["calls"])
     mid, _ = wa.event_id(x)
     return _serve(h, srv, ("arch_odds", mid, tuple(rec["event"]["teams"] or ())), lambda: A.odds_doc(srv, x), TTL["odds"])
