@@ -378,9 +378,12 @@ def _ruled_out(index, snap=None):
     out = {}
     if not ruled_out_on():
         return out
-    for eid, held in ((snap or {}).get("av_events") or {}).items():
-        for pid, hit in held.items():
-            if hit and hit[0] in core.HOLD_SHORT:
+    av = (snap or {}).get("av_events") if isinstance(snap, dict) else None
+    for eid, held in (av.items() if isinstance(av, dict) else ()):
+        # workspace_sports._av_events_of stores (code, text) pairs; anything else (a raw {"b", "t"} dict from a foreign
+        # snapshot) is skipped, never raised: one bad entry must not cost the whole listings build (view() -> 503)
+        for pid, hit in (held.items() if isinstance(held, dict) else ()):
+            if isinstance(hit, (tuple, list)) and len(hit) == 2 and hit[0] in core.HOLD_SHORT:
                 out[(eid, pid)] = (hit[0], hit[1])
     for x in (index or {}).values():
         code = x.get("av") if isinstance(x, dict) else None

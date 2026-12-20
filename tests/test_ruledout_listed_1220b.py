@@ -72,3 +72,20 @@ def test_one_sided_line_of_a_ruled_out_player_reads_ruled_out(monkeypatch):
 
 def test_snapshot_store_reads_the_head_key():
     assert ws._empty()["av_events"] == {}
+
+
+def test_malformed_per_game_list_never_breaks_the_listings_build(monkeypatch):
+    # review 1220b: a snapshot whose av_events holds raw {"b", "t"} dicts (not _av_events_of pairs), a list, or junk must leave
+    # every listed row as it was, never raise (an exception in build() costs the whole listings view: 503)
+    import workspace_listings as lists
+    from tests.test_nfl_boxes_ui_1213 import source
+    now = 1809000000
+    monkeypatch.setattr(time, "time", lambda: now)
+    plain = _first(lists.build("nfl", None, source(now), now))
+    eid, pid = plain["event"]["id"], plain["player"]["id"]
+    for bad in ({eid: {pid: AV}}, {eid: [pid]}, {eid: {pid: ("av_out",)}}, {eid: {pid: None}}, [eid], "x"):
+        rec = _first(lists.build("nfl", {"index": {}, "av_events": bad}, source(now), now))
+        assert rec["scout"]["hold"] == plain["scout"]["hold"]
+    # a list pair (a JSON round trip of the tuple) still reads as the fact
+    rec = _first(lists.build("nfl", {"index": {}, "av_events": {eid: {pid: ["av_out", AV["t"]]}}}, source(now), now))
+    assert rec["scout"]["hold"]["short"] == "Ruled out"
