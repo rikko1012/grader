@@ -13,6 +13,12 @@ import Foundation
         precondition(Split([],line:0)==nil && Split([1,5],line:3)?.median==3)
         precondition(Split.numbers("7 5, 0 -2.5")==[7,5,0,-2.5] && Split.numbers("1 x 2")==nil)
         precondition(Split.numbers("nan")==nil && Split.numbers("inf")==nil && Split.numbers("1500000")==nil)
+        precondition(Split.windows(0).isEmpty && Split.windows(9)==[5,9] && Split.windows(20)==[5,10,20])
+        precondition(Split.windows(50)==[5,10,20,50])
+        let v=offers[0].games
+        precondition(Split(Split.slice(v,window:10).map(\.value),line:5.5)?.below==8)
+        precondition(Split(Split.slice(v,window:20).map(\.value),line:5.5)?.below==17)
+        precondition(Split.slice(Array(v.prefix(8)),window:10).count==8)
         let now=Date(timeIntervalSince1970:1800000000)
         var rec:JObject=["sport":"nba","player":["key":"p","name":"Player"],"event":["id":"match","status":"scheduled","start_utc":1800009000],"market":["stat":"ast","period":"game","line_type":"standard"],"offer":["platform":"demo","offer_id":"a","line":5.0,"over":["offered":true],"under":["offered":true],"seen_at":1799999999],"state":["kind":"ok"],"scout":["p_side":0.53,"grade":"A","side":"over","shown":["basis":"excl_push","p_push":0.12,"p_side":0.602]]]
         func parse()->ResearchLine? {ResearchBatch.parse(rec,sport:"nba",now:now)}
@@ -24,6 +30,22 @@ import Foundation
         precondition(ResearchBatch.parse(rec,sport:"cs2",now:now)==nil)
         precondition(ResearchBatch.parse(rec,sport:"nba",now:now,feeds:["demo":["state":"stale"]])==nil)
         precondition(ResearchBatch.parse(rec,sport:"nba",now:now.addingTimeInterval(7200))==nil)
+        let prior=rec
+        var o=rec["offer"] as! JObject
+        o["seen_at"]=nil
+        rec["offer"]=o
+        precondition(parse()==nil)
+        rec=prior
+        rec["scout"]=["side":"under","grade":"LEAN","p_side":0.61]
+        precondition(parse()?.grade=="Lean")
+        rec["scout"]=["side":"over","grade":"A","p_side":0.59,"letter_held":true]
+        precondition(parse()?.grade=="Lean")
+        rec["forecast_pending"]=true
+        precondition(parse()?.chance==nil && parse()?.grade==nil && parse()?.projection==nil)
+        rec=prior
+        rec["scout"]=["side":"over","grade":"B","shown":["basis":"excl_push","p_side":0.7,"p_push":1.0]]
+        precondition(parse()?.grade==nil && parse()?.chance==nil)
+        rec=prior
         rec["scout"]=["side":"over","grade":"A","p_side":0.95,"chance_withheld":true]
         precondition(parse()?.chance==nil && parse()?.grade==nil && parse()?.side==nil)
         rec["scout"]=["side":"under","grade":"A","p_side":0.99,"offer_fact":["actionable":false]]

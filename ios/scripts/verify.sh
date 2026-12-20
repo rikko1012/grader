@@ -16,9 +16,17 @@ build() {
     grep -E 'warning:|BUILD SUCCEEDED' "$RUNNER_TEMP/log-$name" | tail -35 || true
 }
 build Debug 'generic/platform=iOS Simulator'
-build Release 'generic/platform=iOS'
+xcodebuild -project PropGrader.xcodeproj -scheme PropGrader -configuration Release -destination 'generic/platform=iOS' -derivedDataPath "$RUNNER_TEMP/Derived" -archivePath "$RUNNER_TEMP/PropGrader.xcarchive" CODE_SIGNING_ALLOWED=NO archive >"$RUNNER_TEMP/log-Release" 2>&1 || {
+    grep -Ei -C 2 'error:|unexpected|failed' "$RUNNER_TEMP/log-Release" | tail -100
+    exit 1
+}
+grep -E 'warning:|ARCHIVE SUCCEEDED' "$RUNNER_TEMP/log-Release" | tail -35 || true
+ditto -c -k --keepParent "$RUNNER_TEMP/PropGrader.xcarchive" "$RUNNER_TEMP/PropGrader-unsigned.zip"
 APP="$RUNNER_TEMP/Derived/Build/Products/Debug-iphonesimulator/PropGrader.app"
-real="$RUNNER_TEMP/Derived/Build/Products/Release-iphoneos/PropGrader.app"
+real="$RUNNER_TEMP/PropGrader.xcarchive/Products/Applications/PropGrader.app"
+test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$real/Info.plist")" = 'com.propsgrader.ios'
+test -e "$real/Assets.car"
+test ! -e "$real/BoardContract.json"
 file "$real/PropGrader"
 test -e "$real/Examples.json"
 test -e "$real/PrivacyInfo.xcprivacy"
@@ -41,6 +49,7 @@ if [[ -n "$small" ]]; then
     xcrun simctl boot "$small"
     xcrun simctl bootstatus "$small" -b
     xcrun simctl install "$small" "$APP"
+    xcrun simctl status_bar "$small" override --time '9:41' --wifiMode active --wifiBars 3 --cellularMode active --cellularBars 4 --batteryState charged --batteryLevel 100 || true
     for k in board detail lab; do
         xcrun simctl launch --terminate-running-process "$small" com.propsgrader.ios --archive-"$k"
         sleep 4

@@ -6,9 +6,10 @@ struct HistoryBars:View {
     let line:Double
     let side:String?
     @State private var focus:String?
+    var fixedWindow=false
     @State private var period=10
     var body:some View{
-        let portion=Array(points.suffix(period))
+        let portion=fixedWindow ? points:Split.slice(points,window:period)
         let idx=focus.flatMap{Int($0)}.flatMap{portion.indices.contains($0) ? $0:nil}
         let i=idx ?? max(portion.count-1,0)
         let hi=max(portion.map(\.value).max() ?? 1,line,1)
@@ -18,9 +19,9 @@ struct HistoryBars:View {
             HStack{
                 Text("Recent results").font(.headline).fixedSize(horizontal:false, vertical:true)
                 Spacer(minLength:8)
-                if points.count>5{
+                if !fixedWindow && points.count>5{
                     Picker("History window",selection:$period){
-                        ForEach([5,10,20].filter{$0<=points.count},id:\.self){n in Text("L\(n)").tag(n)}
+                        ForEach(Split.windows(points.count),id:\.self){n in Text("L\(n)").tag(n)}
                     }.pickerStyle(.segmented).frame(maxWidth:158)
                 }
             }
@@ -81,7 +82,7 @@ struct HistoryBars:View {
                 Text("Oldest to newest. Tap a bar for the result. A tie means the result equals the line.").captionStyle()
             }
         }.onChange(of:period){_,_ in focus=nil}
-            .onAppear{if points.count<10{period=min(5,points.count)}}
+            .onAppear{if points.count<10{period=points.count}}
     }
 }
 struct LineKey:Shape {
@@ -151,7 +152,7 @@ struct Detail:View {
                             Text("Compare lines").font(.headline)
                             ForEach(group){v in
                                 Button{
-                                    guard selection != v.id else{return}
+                                    guard row.id != v.id else{return}
                                     points=[];warning=nil; selection=v.id
                                 }label:{
                                     HStack{

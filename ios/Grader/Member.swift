@@ -189,7 +189,7 @@ struct MemberLogin:UIViewRepresentable {
             guard action.targetFrame?.isMainFrame != false else{decisionHandler(.allow);return}
             let u=action.request.url
 
-            if let u,u.host==MemberHost.origin.host,u.scheme=="https",u.path=="/" || u.path.isEmpty {
+            if let u,u.host==MemberHost.origin.host,u.scheme=="https",u.user==nil,u.password==nil,u.port==nil || u.port==443,u.path=="/" || u.path.isEmpty {
                 decisionHandler(.cancel)
                 let ok = !(URLComponents(url:u,resolvingAgainstBaseURL:false)?.queryItems?.contains{$0.name=="signin_error"} ?? false)
                 deliver(ok,ok ? nil:"Sign-in did not complete. Use your membership email to try again.")

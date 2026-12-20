@@ -61,18 +61,20 @@ struct LineLab: View {
     @State private var resetID=0
     @State private var limit=5.5
     @State private var archived=true
+    @State private var window=10
     @FocusState private var editing:Bool
     private var sample:[ResultPoint]{ResearchLine.bundled().first{$0.sport=="nfl" && !$0.games.isEmpty}?.games ?? []}
     var body: some View {
         let numbers=Split.numbers(inputs)
-        let values=archived ? sample : (numbers ?? []).enumerated().map{ResultPoint(label:"Game \($0.offset+1)",value:$0.element)}
+        let all=archived ? sample : (numbers ?? []).enumerated().map{ResultPoint(label:"Game \($0.offset+1)",value:$0.element)}
+        let values=Split.slice(all,window:window)
         NavigationStack{
             ScrollView{
                 VStack(alignment:.leading,spacing:16){
                     Text("Line Lab").font(.largeTitle.bold()).tracking(-0.8)
                     Text("See how half a point changes the same set of results.").foregroundStyle(Ink.secondary)
                     Picker("Source",selection:$archived){Text("NFL example").tag(true);Text("My numbers").tag(false)}.pickerStyle(.segmented)
-                        .onChange(of:archived){_,_ in editing=false;limit=5.5}
+                        .onChange(of:archived){_,flag in editing=false;limit=5.5;window=flag ? 10:(numbers ?? []).count}
                     if archived{
                         Label("Receptions  ·  Dec 17, 2026 archive",systemImage:"clock.arrow.circlepath").captionStyle()
                     }else{
@@ -81,14 +83,14 @@ struct LineLab: View {
                             TextField("Separate results with spaces",text:$inputs,axis:.vertical)
                                 .keyboardType(.numbersAndPunctuation).focused($editing)
                                 .lineLimit(2...5).padding(12).background(Ink.raised,in:RoundedRectangle(cornerRadius:12))
-                                .onChange(of:inputs){_,s in if s.count>600{inputs=String(s.prefix(600))}}
+                                .onChange(of:inputs){_,s in if s.count>600{inputs=String(s.prefix(600))};window=Split.numbers(s)?.count ?? 0}
                             Text("Enter up to 50 results in order, oldest first. Use a period for decimals. Values stay on this device.").captionStyle()
                             if !inputs.isEmpty,numbers==nil {Text("Check the values. Use numbers from −10,000 to 10,000.").foregroundStyle(Ink.peach).font(.footnote)}
                             HStack{
                                 Button("Clear"){inputs="";resetID+=1}.disabled(inputs.isEmpty)
                                 Spacer()
-                                if let v=numbers,let median=Split(v,line:limit)?.median {
-                                    Button("Set line to median"){limit=(median*2).rounded()/2; editing=false}
+                                if let median=Split(values.map(\.value),line:limit)?.median {
+                                    Button("Use nearest half to median"){limit=(median*2).rounded()/2; editing=false}
                                 }
                             }.font(.subheadline.bold())
                         }.panel()
@@ -100,9 +102,17 @@ struct LineLab: View {
                                 Text(limit.statText).font(.system(.largeTitle,design:.rounded).bold()).monospacedDigit()
                             }
                             Spacer()
-                            Stepper("Change line by half",value:$limit,in:-10000...10000,step:0.5).labelsHidden()
+                            Stepper("Change line by half",value:$limit,in:(archived ? 0.0...10.0 : -10000.0...10000.0),step:0.5).labelsHidden()
+                                .accessibilityValue(limit.statText)
                         }
                         if archived{Slider(value:$limit,in:0...10,step:0.5).accessibilityLabel("Receptions line")}
+                        if all.count>5 {
+                            Picker("History window",selection:$window) {
+                                ForEach(Split.windows(all.count),id:\.self){n in
+                                    Text(n==all.count ? "All \(n)":"L\(n)").tag(n)
+                                }
+                            }.pickerStyle(.segmented)
+                        }
                         if let split=Split(values.map(\.value),line:limit){
                             Divider()
                             HStack{
@@ -110,10 +120,10 @@ struct LineLab: View {
                                 Tile(title:"Tied",value:String(split.ties))
                                 Tile(title:"Below",value:"\(split.below)/\(split.total)",color:Ink.peach)
                             }
-                            Text("All \(split.total) results  ·  Average \(split.average.statText)  ·  Median \(split.median.statText)").captionStyle()
+                            Text("\(split.total) results  ·  Average \(split.average.statText)  ·  Median \(split.median.statText)").captionStyle()
                         }
                     }.panel()
-                    if !values.isEmpty {HistoryBars(points:values,line:limit,side:nil).id("\(archived)-\(values.count)-\(resetID)").panel()}
+                    if !values.isEmpty {HistoryBars(points:values,line:limit,side:nil,fixedWindow:true).id("\(archived)-\(values.count)-\(resetID)").panel()}
                     Label("This is a history calculator. Changing the test line does not create a forecast or change a grade.",systemImage:"info.circle").captionStyle()
                 }.padding(.horizontal,18).padding(.vertical,20)
             }.baseScreen().scrollDismissesKeyboard(.interactively)
@@ -163,6 +173,7 @@ struct Profile:View {
                     VStack(alignment:.leading,spacing:16){
                         Button{guide=true}label:{Label("How to read a grade",systemImage:"book")}
                         Divider()
+                        Text("Whop verifies your existing membership. Prop Grader uses your account ID, profile name, membership status and email if provided. Your watchlist and Line Lab entries stay on this phone.").captionStyle()
                         Link(destination:URL(string:"https://propsgrader.com/privacy")!){Label("Privacy",systemImage:"hand.raised")}
                         Link(destination:URL(string:"https://propsgrader.com/terms")!){Label("Terms",systemImage:"doc.plaintext")}
                         Link(destination:URL(string:"https://propsgrader.com/contact")!){Label("Support and data requests",systemImage:"envelope")}

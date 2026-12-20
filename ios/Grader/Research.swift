@@ -44,6 +44,13 @@ struct Split:Equatable {
         average=s.reduce(0,+)/Double(n)
         median=(s[(n-1)/2]+s[n/2])/2
     }
+    static func windows(_ count:Int) ->[Int] {
+        guard count>0 else{return []}
+        return ([5,10,20].filter{$0<count}+[count])
+    }
+    static func slice(_ points:[ResultPoint],window:Int) ->[ResultPoint] {
+        Array(points.suffix(windows(points.count).contains(window) ? window:points.count))
+    }
     static func numbers(_ text:String)-> [Double]? {
         let parts=text.split(whereSeparator:{$0.isWhitespace || $0=="," || $0==";"})
         guard (1...50).contains(parts.count) else{return nil}
@@ -86,7 +93,7 @@ struct ResearchLine:Identifiable,Codable,Hashable {
     var family:[String] {[playerKey,event,marketID ?? stat,period]}
     var sideTitle:String {side?.capitalized ?? "Line"}
     var sub:String {role.isEmpty ? Sport.title(sport) : role}
-    var titleGrade:String {grade ?? (side == nil ? "Line" : "Estimate")}
+    var titleGrade:String {grade ?? (chance == nil ? "Line" : "Estimate")}
     static func bundled() -> [ResearchLine] {
         guard let url=Bundle.main.url(forResource:"Examples",withExtension:"json"),let data=try? Data(contentsOf:url) else{return []}
         return (try? JSONDecoder().decode([ResearchLine].self,from:data)) ?? []
@@ -156,19 +163,22 @@ struct ResearchBatch {
         guard (text(feed["state"]) ?? "ok")=="ok" else{return nil}
         let lower=obj(o["under"])["offered"] as? Bool==true, higher=obj(o["over"])["offered"] as? Bool==true
         guard lower || higher else{return nil}
-        let observed=timestamp(o["seen_at"]) ?? timestamp(feed["at"])
-        if let observed,now.timeIntervalSince(observed)>3600 || observed.timeIntervalSince(now)>300{return nil}
+        guard let observed=timestamp(o["seen_at"]) ?? timestamp(feed["at"]),
+                now.timeIntervalSince(observed)<=3600,observed.timeIntervalSince(now)<=300 else{return nil}
         let s=text(sc["side"]),held=obj(sc["hold"])
         let invalidSide=(s=="under" && !lower) || (s=="over" && !higher) || (s != "over" && s != "under")
-        let withheld=(sc["chance_withheld"] as? Bool==true) || (obj(sc["offer_fact"])["actionable"] as? Bool==false) || invalidSide
+        let pending=d["forecast_pending"] as? Bool==true
+        let withheld=pending || (sc["chance_withheld"] as? Bool==true) || (obj(sc["offer_fact"])["actionable"] as? Bool==false) || invalidSide
         let shown=obj(sc["shown"])
         let excl=text(shown["basis"])=="excl_push"
-        let confirmedBasis = !excl || prob(shown["p_push"]) != nil
+        let confirmedBasis = !excl || (prob(shown["p_push"]) ?? 1)<1
         let chance=withheld || !confirmedBasis ? nil : prob((excl ? shown:sc)["p_side"])
-        let grade=text(sc["grade"])
+        let grade=text(sc["grade"]).map{$0.lowercased()=="lean" ? "Lean":$0}
         let letter=grade.flatMap{["A+","A","A-","B+","B","B-","C+","C","C-","D","Lean"].contains($0) ? $0 : nil}
-        let note=text(held["short"]) ?? text(sc["hold"]) ?? (withheld ? "Line only" : nil)
-        let safeGrade=chance == nil || note != nil || sc["letter_held"] as? Bool==true ? nil : letter
+        let holdText=text(held["short"]) ?? text(sc["hold"])
+        let note=holdText ?? (pending ? "Forecast pending" : withheld ? "Line only" : nil)
+        let blocked=note != nil || !held.isEmpty || sc["hold"] as? Bool==true
+        let safeGrade=chance == nil || blocked ? nil:(sc["letter_held"] as? Bool==true ? "Lean":letter)
         var history:[String:RecordCount]=[:]
         for key in ["l5","l10","l20","h2h","szn"] {
             let h=obj(obj(d["history"])[key])
@@ -178,17 +188,20 @@ struct ResearchBatch {
             }
         }
         let revision=text(o["revision"])
-        return ResearchLine(id:[sport,book,oid,eventID,playerKey,String(line),revision ?? ""].joined(separator:"|"),
+        return ResearchLine(id:[sport,book,oid,eventID,playerKey,text(m["stat"]) ?? stat,period,String(line),revision ?? ""].joined(separator:"|"),
             playerID:playerKey,sport:sport,event:eventID,eventName:text(event["label"]) ?? Sport.title(sport),
             name:who,role:text(player["role"]) ?? "",stat:stat,period:period,book:text(o["platform_label"]) ?? book,
-            line:line,grade:safeGrade,chance:chance,side:withheld ? nil:s,projection:num(sc["projection"]),
+            line:line,grade:safeGrade,chance:chance,side:withheld ? nil:s,projection:pending ? nil:num(sc["projection"]),
             isExample:false,history:history,opening:num(o["moved_from"]),push:excl && chance != nil ? prob(shown["p_push"]):nil,
             note:note,seen:observed,start:start,platform:book,rowID:oid,marketID:text(m["stat"]),revision:revision,locks:timestamp(event["lock_utc"]) ?? start)
     }
     static func results(_ data:Data, matching line:ResearchLine, now:Date=Date()) throws->[ResultPoint] {
         let d=obj(try JSONSerialization.jsonObject(with:data))
         guard let r=parse(obj(d["record"]),sport:line.sport,now:now),r.id==line.id,r.family==line.family else{throw DataIssue.moved}
-        guard let raw=obj(d["history"])["series"] as? [JObject] else{throw DataIssue.noHistory}
+        let h=obj(d["history"])
+        let samples=h["series"] as? [JObject]
+        let raw=(samples?.isEmpty == false ? samples:h["hltv_series"] as? [JObject]) ?? []
+        guard !raw.isEmpty else {throw DataIssue.noHistory}
         // Server series are newest first. The chart is chronological.
         let points=[JObject](raw.prefix(20)).reversed().compactMap { x -> ResultPoint? in
             guard let value=num(x["value"]), let day=text(x["date"]), abs(value)<=10000 else{return nil}

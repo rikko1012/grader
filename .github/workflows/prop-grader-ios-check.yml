@@ -10,7 +10,7 @@ permissions:
 jobs:
   ios:
     runs-on: macos-26
-    timeout-minutes: 20
+    timeout-minutes: 32
     steps:
       - uses: actions/checkout@v4
         with:
@@ -23,3 +23,9 @@ jobs:
           path: ios/Review/*.png
           if-no-files-found: error
           retention-days: 3
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-archive-unsigned
+          path: ${{ runner.temp }}/PropGrader-unsigned.zip
+          if-no-files-found: error
+          retention-days: 2
