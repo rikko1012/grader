@@ -1,0 +1,18 @@
+'use strict';
+const assert = require('node:assert/strict');
+const d = require('../web/v3/research-defense.js');
+const row = ['Team B','headshots',7,50,10,6,1,4,'','','1'];
+const thin = [...row]; thin[4]=9;
+const c = {unit:'map',sport:'cs2',defense:[row],min_games:10};
+const rec = {sport:'cs2',player:{opponent:'Team B'},event:{competition:'Open'},market:{stat:'hs',period:'maps12'}};
+assert.equal(d.comparable(thin,c),false);
+assert.equal(d.comparable(thin,{...c,min_games:5}),false);
+assert.equal(d.comparable(thin,{unit:'game',sport:'nba',min_games:5}),true);
+assert.equal(d.comparable(row,c),true);
+assert.equal(d.clubIndex(c)(rec),row);
+assert.equal(d.clubIndex({...c,defense:[thin]})(rec),null);
+assert.equal(d.clubIndex(c)({...rec,market:{stat:'hs',period:'full_game'}}),null);
+assert.equal(d.clubIndex(c)({...rec,player:{opponent:'Team B',opponent_id:2}}),null);
+assert.equal(d.clubIndex({...c,defense:[row,row]})(rec),null);
+assert.equal(d.clubIndex({...c,sport:'lol'})({...rec,sport:'lol'}),null);
+assert.deepEqual(d.spokes([thin],thin,c),[]);

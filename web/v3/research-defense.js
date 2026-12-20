@@ -4,8 +4,9 @@
   const {fold}=root.ScoutMetrics||(typeof require==='function'?require('./research-metrics.js'):{});
   const key=x=>JSON.stringify([x[9]||'',x[10]||'',x[0]||'']);
   const name=x=>x[0];
-  const comparable=x=>Array.isArray(x)&&x.length>=10&&!!fold(name(x))&&!!fold(x[1])&&
-    [x[2],x[3],x[4],x[5],x[6],x[7]].every(Number.isFinite)&&x[3]>=x[4]&&x[4]>0&&x[6]>0&&x[7]>=x[6];
+  const comparable=(x,c)=>Array.isArray(x)&&x.length>=10&&!!fold(name(x))&&!!fold(x[1])&&
+    [x[2],x[3],x[4],x[5],x[6],x[7]].every(Number.isFinite)&&x[3]>=x[4]&&Number.isInteger(x[4])&&
+    x[4]>=Math.max(c?.unit==='map'?10:5,c?.min_games||0)&&x[6]>0&&x[7]>=x[6];
   const safeUnit=(r,unit)=>{
     const scope=r.market.period;
     if(unit==='map')return /^(?:map[1-7]|maps[1-7]_?[1-7]|[1-7]|12|123)$/.test(scope);
@@ -14,18 +15,21 @@
     return unit==='game'&&scope==='full_game';
   };
   const idx=(opp,stat)=>JSON.stringify([fold(opp),fold(stat)]);
-  const metric=m=>fold(m.stat).replace(/^maps? \d(-\d)? /,'');
+  const metric=r=>{
+    const stat=fold(r.market.stat).replace(/^maps? \d(-\d)? /,'');
+    return r.sport==='cs2'&&stat==='hs'?'headshots':stat;
+  };
   function clubIndex(c,role=''){
-    const names=new Map(), rows=(c?.defense||[]).filter(x=>comparable(x)&&x[8]===role);
+    const names=new Map(), rows=(c?.defense||[]).filter(x=>comparable(x,c)&&x[8]===role);
     for(const x of rows){
       const k=idx(name(x),x[1]);
       if(!names.has(k))names.set(k,[]);
       names.get(k).push(x);
     }
     return r=>{
-      if(!r||r.sport!==c?.sport||!safeUnit(r,c.unit)||!fold(r.player.opponent)||!metric(r.market))return null;
+      if(!r||r.sport!==c?.sport||!safeUnit(r,c.unit)||!fold(r.player.opponent)||!metric(r))return null;
       if(role&&fold(r.player.role)!==fold(role))return null;
-      let set=names.get(idx(r.player.opponent,metric(r.market)));
+      let set=names.get(idx(r.player.opponent,metric(r)));
       if(!set?.length)return null;
       const tid=r.player.opponent_id;
       const lg=fold(r.event.competition);
@@ -35,8 +39,8 @@
       return set.length===1?set[0]:null;
     };
   }
-  function spokes(rows,selected){
-    const points=rows.filter(x=>comparable(x)&&key(x)===key(selected)&&x[8]===selected[8]&&x[2]>=0&&x[5]>0)
+  function spokes(rows,selected,c){
+    const points=rows.filter(x=>comparable(x,c)&&key(x)===key(selected)&&x[8]===selected[8]&&x[2]>=0&&x[5]>0)
       .sort((a,b)=>(b[1]===selected[1])-(a[1]===selected[1])||b[4]-a[4]||b[3]-a[3]||String(a[1]).localeCompare(b[1])).slice(0,6);
     if(points[0]?.[1]!==selected[1])return [];
     return points;
@@ -74,11 +78,11 @@
   }
 
   function render(c,rows,focus,offers,ui){
-    if(!focus)return '';
-    const {e,fix,button,icon}=ui, points=spokes(rows,focus), plot=radar(points,c.labels);
+    if(!comparable(focus,c))return '';
+    const {e,fix,button,icon}=ui, points=spokes(rows,focus,c), plot=radar(points,c.labels);
     const on=offers(focus);
     const link=(x,n)=>button('against',n+' '+(n===1?'line':'lines')+' '+icon('arrow'),key(x),'aria-label="Open '+n+' matching '+e(c.labels[x[1]]||x[1])+' lines against '+e(name(x))+'"');
-    const available=rows.filter(x=>x[1]===focus[1]&&x[8]===focus[8]&&offers(x).length)
+    const available=rows.filter(x=>comparable(x,c)&&x[1]===focus[1]&&x[8]===focus[8]&&offers(x).length)
       .sort((a,b)=>a[6]-b[6]||name(a).localeCompare(name(b))).slice(0,4);
     const lead=available.length?'<section class="rx-shortlist"><header><h3>Most allowed on this board</h3><p>'+e(c.labels[focus[1]]||focus[1])+' per '+e(c.unit)+'</p></header><div>'+
       available.map(x=>'<div>'+button('lens','<span>#'+x[6]+'</span><b>'+e(name(x))+'</b><strong>'+fix(x[2],2)+'</strong>',key(x),'aria-pressed="'+(key(focus)===key(x))+'"')+link(x,offers(x).length)+'</div>').join('')+'</div></section>':'';

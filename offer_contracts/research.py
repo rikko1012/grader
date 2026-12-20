@@ -20,6 +20,8 @@ MAX_TEAM_SAMPLES = 4_000_000
 MAX_LABELS = 256
 MAX_BYTES = 6 * 1024 * 1024
 MIN_GAMES = 5
+MIN_MAPS = 10
+MAP_SPORTS = frozenset(("cs2", "dota", "lol", "valorant", "cod"))
 MIN_TEAMS = 4
 _UNSAFE = re.compile(r"[\x00-\x1f\x7f]")
 
@@ -61,9 +63,11 @@ def pack(doc, *, max_bytes=MAX_BYTES, deadline=None):
     _check(deadline)
     keys = ("sport", "at", "source", "days", "unit", "labels", "min_games", "min_teams", "scope")
     header = {key: doc[key] for key in keys if key in doc}
+    maps = short(header.get("sport"), 24) in MAP_SPORTS
+    minimum = MIN_MAPS if maps else MIN_GAMES
     if (not short(header.get("sport"), 24) or not short(header.get("source"), 100)
-            or header.get("unit") not in ("game", "map") or header.get("days") != 120
-            or header.get("min_games") != MIN_GAMES or header.get("min_teams") != MIN_TEAMS
+            or header.get("unit") != ("map" if maps else "game") or header.get("days") != 120
+            or header.get("min_games") != minimum or header.get("min_teams") != MIN_TEAMS
             or type(header.get("at")) not in (int, float)
             or header.get("scope") not in (None, "regulation", "full_game")):
         raise ValueError("catalog identity")
@@ -86,6 +90,8 @@ def pack(doc, *, max_bytes=MAX_BYTES, deadline=None):
                     type(v) not in (str, int, float) or isinstance(v, str) and len(v) > 160 for v in r)
                     for r in batch):
                 raise ValueError("catalog row shape")
+            if key == "defense" and any(type(r[4]) is not int or r[4] < minimum for r in batch):
+                raise ValueError("catalog defense sample")
             if offset:
                 out.extend(b',')
             out.extend(dump(batch)[1:-1])
@@ -177,13 +183,15 @@ class Catalog:
 
     def finish(self):
         _check(self.deadline)
+        unit = "map" if self.sport in MAP_SPORTS else "game"
+        minimum = MIN_MAPS if unit == "map" else MIN_GAMES
         cohorts = defaultdict(list)
         for i, ((league, stat, role, other), (total, n, games)) in enumerate(self.cells.items()):
             if not i % 512:
                 _check(self.deadline)
                 if self.guard:
                     self.guard()
-            if len(games) >= MIN_GAMES and (ngames := len(set(games))) >= MIN_GAMES:
+            if len(games) >= minimum and (ngames := len(set(games))) >= minimum:
                 _, name, tid = self.names[league, other]
                 cohorts[league, stat, role].append((round(total/n, 4), name, n, ngames, tid))
         defense = []
@@ -201,8 +209,7 @@ class Catalog:
                 if last != rate:
                     last, rank = rate, i
                 defense.append([name, stat, rate, n, games, round(avg, 4), rank, len(rows), role, league, tid])
-        unit = "map" if self.sport in ("cs2", "dota", "lol", "valorant", "cod") else "game"
         _check(self.deadline)
         return {"sport": self.sport, "at": int(self.at), "source": self.source, "days": 120, "unit": unit,
                 "labels": self.labels, "players": [v[:9] for v in sorted(self.players.values(), key=lambda x: (-x[6],x[2],x[0]))],
-                "defense": defense, "min_games": MIN_GAMES, "min_teams": MIN_TEAMS}
+                "defense": defense, "min_games": minimum, "min_teams": MIN_TEAMS}

@@ -68,3 +68,49 @@ html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .rc-marked .v3p-c2__bars[data-n="10"]
 }
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .rc-marked [data-rc-mark][aria-pressed=true]::after{color:var(--c-blue);background:color-mix(in srgb,var(--c-blue) 12%,transparent)}
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .rc-legend{white-space:pre-line;font:500 13px/1.55 var(--c-body);color:var(--c-text);margin:10px 0 0}
+
+/* Colour reinforces the explicit result text and the chart's hit / miss symbols. */
+#u-hub #hub-detail .rc-panel .rc-result.is-hit{color:color-mix(in srgb,var(--c-over) 70%,var(--c-text))}
+#u-hub #hub-detail .rc-panel .rc-result.is-miss{color:color-mix(in srgb,var(--c-miss) 69%,var(--c-text))}
+#u-hub #hub-detail .rc-panel .rc-result.is-push{color:var(--c-muted)}
+#u-hub #hub-detail .rc-panel .rc-mode button[aria-pressed=true]{color:var(--c-blue);font-weight:650}
+#u-hub #hub-detail .rc-panel .rc-summary{margin:14px 0 10px;border-radius:12px;background:color-mix(in srgb,var(--c-blue) 4%,var(--sc-s2))}
+#u-hub #hub-detail .rc-panel .rc-summary>div:first-child b{color:var(--c-blue)}
+#u-hub #hub-detail .rc-panel .rc-summary small{font-weight:450}
+#u-hub #hub-detail .rc-panel .rc-summary b{font-variant-numeric:tabular-nums;font-weight:700}
+#u-hub #hub-detail .rc-panel .rc-yours span{border-radius:0 7px 7px 0;font-weight:550;line-height:1.5}
+#u-hub #hub-detail .rc-panel .rc-note{font-size:13px}
+#u-hub #hub-detail .rc-panel .rc-who b{font-weight:650}
+#u-hub #hub-detail .rc-panel [data-rc-sort]{border-color:var(--c-line2)!important;color-scheme:inherit}
+#u-hub #hub-detail .rc-panel [data-rc-action=more]{font-weight:600;color:var(--c-blue)}
+#u-hub #hub-detail .rc-panel [data-rc-action=more]:hover{background:color-mix(in srgb,var(--c-blue) 7%,transparent)}
+@container rc (max-width:552px){
+#u-hub #hub-detail .rc-panel .rc-who b{font-size:15px}
+#u-hub #hub-detail .rc-panel .rc-key{font-weight:500}
+#u-hub #hub-detail .rc-panel tbody tr{gap:8px 6px;padding:15px 0}
+#u-hub #hub-detail .rc-panel tbody :is(td,td>b){line-height:1.38}
+#u-hub #hub-detail .rc-panel .rc-summary{margin-top:12px}
+#u-hub #hub-detail .rc-panel .rc-summary>div{padding:0 9px}
+#u-hub #hub-detail .rc-panel .rc-summary>div:first-child{padding-left:10px}
+#u-hub #hub-detail .rc-panel .rc-summary small{line-height:1.25}
+}
+@container rc (max-width:310px){
+#u-hub #hub-detail .rc-panel .rc-summary>div{padding:0 6px}
+#u-hub #hub-detail .rc-panel .rc-summary small{text-wrap:balance}
+#u-hub #hub-detail .rc-panel .rc-who small{font-size:12px}
+#u-hub #hub-detail .rc-panel .rc-result{font-size:13px}
+}
+@container rc (max-width:260px){
+#u-hub #hub-detail .rc-panel .rc-summary>div{padding-left:8px}
+#u-hub #hub-detail .rc-panel .rc-mode button{font-size:13px}
+#u-hub #hub-detail .rc-panel tbody td:not(.rc-who){display:flex;gap:2px 8px;flex-wrap:wrap;align-items:baseline}
+#u-hub #hub-detail .rc-panel tbody .rc-key{margin-right:auto}
+#u-hub #hub-detail .rc-panel tbody tr.rc-yours td{display:block}
+}
+
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .rc-marked [data-rc-mark="✓"]{--rc-mark:var(--c-over)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .rc-marked [data-rc-mark="×"]{--rc-mark:var(--c-miss)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .rc-marked [data-rc-mark="Y"]{--rc-mark:var(--c-blue)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .rc-marked [data-rc-mark]:not([aria-pressed=true])::after{background:color-mix(in srgb,var(--rc-mark,var(--c-muted)) 10%,var(--c-bg));color:color-mix(in srgb,var(--rc-mark,var(--c-muted)) 60%,var(--c-text))}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .rc-marked [data-rc-mark][aria-pressed=true]::after{outline:1.5px solid var(--c-blue);outline-offset:-1px}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .rc-marked .is-many [data-rc-mark]::after{font-size:12px}

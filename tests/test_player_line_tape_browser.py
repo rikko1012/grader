@@ -129,12 +129,20 @@ def test_local_tape_tracks_time_pulls_payouts_and_forecasts(browser,env,monkeypa
         assert panel.locator('.rt-prices .rt-c0').first.get_attribute('d').count("M")==2
         assert panel.locator('.rt-band .rt-dot').count()>=4
         assert panel.locator('.rt-band .is-now').count()==1
+        assert panel.locator('.rt-band .is-now.is-selected').count()==1
+        assert panel.locator('.rt-caption').evaluate("""key=>{
+          const top=key.previousElementSibling.getBoundingClientRect(), box=key.getBoundingClientRect(),
+            bottom=key.nextElementSibling.getBoundingClientRect();
+          return top.bottom<=box.top && box.bottom<=bottom.top;
+        }""")
         assert p.locator('.rx-runback').is_visible()
         check_fit(p,panel)
         shot(p,'line-history-'+suffix)
         cursor=panel.get_by_role('slider')
         cursor.press("Home")
         assert cursor.get_attribute("aria-valuenow")=="1"
+        assert panel.locator('.rt-prices .is-start.is-selected').count()==1
+        assert not panel.locator('.rt-band .is-selected').count()
         assert "Opened at" in panel.locator(".rt-read").inner_text()
         cursor.press("ArrowRight")
         assert 'PrizePicks' in cursor.get_attribute('aria-valuetext')

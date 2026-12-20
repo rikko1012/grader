@@ -181,7 +181,7 @@
   function plot(d) {
     const {first, last, lo, hi, x, y, visible, focused, pinned} = d;
     const lineX = t => (x(t) * 10).toFixed(2), lineY = p => y(p).toFixed(3);
-    const point = (t, value, type, index, message) => '<span class="rt-dot rt-c' + (index % 10) + ' ' + type
+    const point = (t, value, type, index, message) => '<span data-rt-at="' + t + '" class="rt-dot rt-c' + (index % 10) + ' ' + type
       + '" style="left:' + x(t).toFixed(3) + '%;top:' + value.toFixed(3) + '%" title="' + e(message) + '"></span>';
     const line = (app, key) => {
       let path = '', previous;
@@ -204,7 +204,7 @@
     const svg = content => '<svg viewBox="0 0 1000 100" preserveAspectRatio="none" aria-hidden="true">' + content + '</svg>';
     const axis = (label, top) => '<span class="rt-axis" style="top:' + top + '%">' + e(label) + '</span>';
     const grid = !num(lo) ? '' : hi === lo ? axis(quote(lo),50) : axis(quote(hi),6) + axis(quote((hi + lo) / 2),50) + axis(quote(lo),94);
-    const prices = !num(lo) ? '' : '<div class="rt-prices">' + grid + svg(visible.map(a => line(a, 'path')).join(''))
+    const prices = !num(lo) ? '' : '<div aria-hidden="true" class="rt-prices' + (hi === lo ? ' is-flat' : '') + '">' + grid + svg(visible.map(a => line(a, 'path')).join(''))
       + visible.map(a => line(a, 'points')).join('')
       + pinned.map(v => point(v.t, y(v.line), 'is-pin', v.app, stamp(v.t) + ' · ' + v.text)).join('') + '</div>';
     let band = '';
@@ -224,11 +224,11 @@
         prev = p;
       }
       const labels = min === max ? axis(pct(min),50) : axis(pct(max),12) + axis(pct(min),88);
-      band = '<div class="rt-band">' + labels + svg(fills + strokes) + marks + '</div>';
+      band = forecastButton(d) + '<div aria-hidden="true" class="rt-band">' + labels + svg(fills + strokes) + marks + '</div>';
     }
     const dateText = t => date.format(first) === date.format(last) ? hour.format(t) : date.format(t) + ' ' + hour.format(t);
     const time = first === last ? '<span>' + e(stamp(first)) + '</span>' : '<span>' + e(dateText(first)) + '</span><span>' + e(dateText(last)) + '</span>';
-    return '<div class="rt-chart"><div class="rt-scale"><div class="rt-plot" aria-hidden="true">' + prices + band
+    return '<div class="rt-chart"><div class="rt-scale"><div class="rt-plot">' + prices + band
       + '<span class="rt-hair"></span></div>'
       + '<div role="slider" tabindex="0" class="rt-scrub" aria-label="Explore changes by time" aria-valuemin="1" aria-valuemax="'
       + d.times.length + '" aria-valuenow="1"></div></div><div class="rt-time' + (first === last ? ' is-single' : '') + '">' + time + '</div></div>';
@@ -249,7 +249,7 @@
       const start = open ? 'Opened ' + quote(open.line) + ' · ' + stamp(open.t) : 'Opening unknown';
       const text = latest?.kind === 'pulled' ? 'Removed' : latest ? 'Last ' + quote(latest.line) : 'No line record';
       const diff = open && num(latest?.line) ? latest.line - open.line : 0;
-      return '<div><div><strong>' + e(a.name) + '</strong><small>' + e(start) + '</small></div>'
+      return '<div class="rt-c' + (a.index % 10) + '"><div><strong>' + e(a.name) + '</strong><small>' + e(start) + '</small></div>'
         + '<div><b>' + e(text) + (diff ? ' (' + (diff > 0 ? '+' : '') + quote(diff) + ')' : '') + '</b><small>'
         + (a.detailed ? a.changes + (a.changes === 1 ? ' move' : ' moves')
           : a.events.length > 1 ? open ? 'Open / last only' : 'Partial record' : 'One reading') + '</small></div></div>';
@@ -311,14 +311,15 @@
     if (!d?.times.length || s.mode === 'list') return;
     index = Math.max(0, Math.min(index, d.times.length - 1));
     const t = d.times[index], here = d.events.filter(x => x.t === t);
-    const main = here.map(x => {
-      const label = x.kind === 'forecast' ? d.focused.name + ' · ' + x.name : x.name;
-      return label + ' · ' + x.text + (x.price ? ' · ' + x.price : '');
-    });
+    const label = x => x.kind === 'forecast' ? d.focused.name + ' · ' + x.name : x.name;
+    const value = x => x.text + (x.price ? ' · ' + x.price : '');
+    const main = here.map(x => label(x) + ' · ' + value(x));
     const cursor = panel.querySelector('.rt-scrub');
     s.at = t;
     s.follow = index === d.times.length - 1;
     panel.querySelector('.rt-hair').style.left = d.x(t).toFixed(3) + '%';
+    panel.querySelectorAll('.rt-dot.is-selected').forEach(el => el.classList.remove('is-selected'));
+    panel.querySelectorAll('[data-rt-at="' + t + '"]').forEach(el => el.classList.add('is-selected'));
     cursor.setAttribute('aria-valuenow', String(index + 1));
     cursor.setAttribute('aria-valuetext', [stamp(t), ...main].join('. '));
     panel.querySelector('[data-rt=back]').setAttribute('aria-disabled',String(index === 0));
@@ -326,7 +327,10 @@
     // Keep the readout nodes stable while dragging. The card watches child
     // insertions for tab changes, so replacing HTML here would repaint it.
     panel.querySelector('.rt-read small').firstChild.data = stamp(t) + ' · ' + (index + 1) + ' of ' + d.times.length;
-    panel.querySelector('.rt-read strong').firstChild.data = main.join('\n');
+    panel.querySelector('.rt-read strong').firstChild.data = here.length === 1 ? label(here[0]) : main.join('\n');
+    const detail = panel.querySelector('.rt-selected-value');
+    detail.firstChild.data = here.length === 1 ? value(here[0]) : '';
+    detail.hidden = here.length !== 1;
   }
   function restoreFocus(panel, prior) {
     if (!prior || prior.isConnected) return;
@@ -360,11 +364,11 @@
         + '</b></span><span>' + e(quote(lead.from) + ' → ' + quote(lead.to) + ' · ' + stamp(lead.t)) + '</span></p>';
       if (ledger) html += '<p class="rt-note">Newest first · Local time</p>' + eventLog(s,d);
       else {
-        html += forecastButton(d) + plot(d)
+        html += plot(d)
           + '<div class="rt-controls">' + button('back',arrow(false),'aria-label="Previous change"')
-          + '<div class="rt-read" aria-live="polite" aria-atomic="true"><small> </small><strong> </strong></div>' + button('next',arrow(true),'aria-label="Next change"') + '</div>'
+          + '<div class="rt-read" aria-live="polite" aria-atomic="true"><small> </small><strong> </strong><span class="rt-selected-value"> </span></div>' + button('next',arrow(true),'aria-label="Next change"') + '</div>'
           + '<p class="rt-note">' + (d.times.length > 1 ? 'Tap or drag to explore. ' : '') + 'Times are local.'
-          + (d.focused ? ' The lower chart shows past Grader estimates.' : '')
+          + (d.focused ? ' Chances reflect the estimate at each reading.' : '')
           + (d.visible.some(a => !a.detailed) ? ' Unconnected dots indicate gaps in the records.' : '')
           + (d.pinned.length ? ' A diamond marks your tracked line.' : '') + '</p>' + openings(d);
       }

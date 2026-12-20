@@ -10,7 +10,8 @@ FEATURE = r"""
       const reply=await original.call(this,input,...rest);
       if(!reply.ok)return reply;
       const me=await reply.json();
-      me.features={...me.features,archive_1220:window.callMode==='disabled'?null:{sports:['cs2','nba','nfl'],tabs:['calls']}};
+      me.features={...me.features,public_record:window.callMode!=='no-grades',
+        archive_1220:window.callMode==='disabled'?null:{sports:['cs2','nba','nfl'],tabs:['calls']}};
       return new Response(JSON.stringify(me),{headers:{'Content-Type':'application/json'}});
     }
 """
@@ -137,7 +138,9 @@ def test_scoped_calls_preserve_saved_lines_and_isolate_receipts(browser,env,monk
         for value in ['You · Over 37.5','66.5%','Grade B+','Estimate','Push','1 push excluded']:
             assert value in txt
         assert 'A+' not in txt and 'Filtered out' not in txt and 'Private rejected' not in txt
-        assert panel.locator('a').get_attribute('href')=='/record?sport=cs2'
+        assert panel.locator('a').get_attribute('href')=='/record'
+        assert panel.locator('.rc-result.is-push').first.inner_text().endswith('Push')
+        assert panel.locator('.rc-result.is-miss').first.inner_text().endswith('Miss')
         check_fit(p,panel)
         shot(p,'saved-calls-'+suffix)
         if size['width']<500:
@@ -172,6 +175,8 @@ def test_scoped_calls_preserve_saved_lines_and_isolate_receipts(browser,env,monk
 def test_past_call_guards(browser,env,monkeypatch,mode):
     c,p,panel=open_calls(browser,env,monkeypatch,mode=mode)
     try:
+        if mode=='no-grades':
+            assert not panel.locator('a[href^="/record"]').count()
         if mode=='disabled':
             tab3(p,'history')
             assert p.evaluate('[requestsForCalls,requestsForPicks]')==[0,0]

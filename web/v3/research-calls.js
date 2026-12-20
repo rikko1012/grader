@@ -146,7 +146,7 @@
   }
   function outcomeCell(row) {
     const went = !num(row.actual) ? '' : row.line < row.actual ? 'Over' : row.line > row.actual ? 'Under' : 'On the line';
-    return '<b>' + (num(row.actual) ? fmt(row.actual) + ' · ' : '') + e(resultWord(row.status)) + '</b>'
+    return '<b class="rc-result is-' + e(row.status) + '">' + (num(row.actual) ? fmt(row.actual) + ' · ' : '') + e(resultWord(row.status)) + '</b>'
       + (went || row.corrected ? '<small>' + [went,row.corrected ? 'Corrected' : ''].filter(Boolean).join(' · ') + '</small>' : '');
   }
   function table(s,rows,mine,personal) {
@@ -202,7 +202,8 @@
         if (calls.some(c => !c.counted)) hints.push('Estimates are outside the Public Record count.');
         if (s.archive.partial) hints.push('Only part of this archive is available.');
         if (mine.length) hints.push('Only you see the picks marked “You”.');
-        html += '<footer><p>' + hints.join(' ') + '</p><a href="/record?sport=cs2">CS2 Public Record<span aria-hidden="true"> ↗</span></a></footer>';
+        const record = s.ctx.header.features?.public_record ? '<a href="/record">CS2 Public Record<span aria-hidden="true"> ↗</span></a>' : '';
+        if (record || hints.length) html += '<footer><p>' + hints.join(' ') + '</p>' + record + '</footer>';
       }
     } else if (!s.pending && !s.reading && !s.error) {
       html += '<p class="rc-note">' + (personal ? 'No loaded picks match this selection.' : 'No verified calls match this app, side and market.') + '</p>';
@@ -302,7 +303,8 @@
     if (!legend) {
       legend = document.createElement('p');
       legend.className = 'rc-legend';
-      (plot.closest('.v3s-scroll') || plot).insertAdjacentElement('afterend',legend);
+      const base = plot.closest('.v3s-scroll') || plot;
+      (base.nextElementSibling?.matches('.v3s-window') ? base.nextElementSibling : base).insertAdjacentElement('afterend',legend);
     }
     const key = [['✓','Hit'],['×','Miss'],['=','Push'],['E','Estimate'],['Y','Your pick']]
       .filter(([mark]) => legends.has(mark)).map(pair => pair.join(' ')).join(' · ');
