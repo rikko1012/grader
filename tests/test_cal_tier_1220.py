@@ -198,6 +198,19 @@ def test_expansion_hook_shows_the_tier_chance_and_never_raises_a_letter(monkeypa
     assert ect.correct(g, lambda p: "B") is g                          # never twice
 
 
+def test_expansion_hook_reads_the_member_line_type(monkeypatch):
+    # workspace_expansion passes line_type_of(o): Underdog's ordinary two-way line arrives as variant 'balanced' and is a standard
+    # line (the fit's population); its goblins / demons and a PrizePicks goblin are not
+    import workspace_expansion as we
+    from offer_contracts import expansion_cal_tier as ect
+    _on(monkeypatch)
+    f = _f()
+    for o, served in (({"platform": "underdog", "variant": "balanced"}, True), ({"platform": "prizepicks", "variant": "standard"}, True),
+                      ({"platform": "prizepicks"}, True), ({"platform": "prizepicks", "variant": "goblin"}, False),
+                      ({"platform": "underdog", "variant": "demon"}, False)):
+        assert (ect.correct(f, lambda p: "B", we.line_type_of(o)) is not f) == served, o
+
+
 def test_expansion_forecast_path_rollback_is_byte_identical(monkeypatch):
     from offer_contracts import expansion_cal_tier as ect, expansion_px as px
     cases = [_f(p, st, sc, side=s) for p in (0.55, 0.62, 0.7, 0.85) for st, sc in (("games_won", "set1"), ("sets_won", "full_game"))

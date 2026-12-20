@@ -15,11 +15,16 @@
     - Shown 58.3% -> 53.7%, won 53.3%.
     - Calibration error 5.0 -> 0.4 pts.
     - Lettered 9,592 -> 5,450; letters won 54.6% -> 56.9%.
-    - Fitted on the raw sm-1 chance, so the map replaces cal-mi on the NBA display (sports/board_view.cal_tier_view, the pc-1 precedent).
+    - Fitted and tested on the RAW sm-1 chance. It was never tested against cal-mi's market blend, because the shown-chance history is not readable.
+    - So a cal-mi chance always wins (sports/board_view.calibrated). The map shows only where the raw chance would show (a cal-mi market off).
+    - Today's live NBA board is unchanged, because cal-mi is on for all four markets.
+    - Replacing cal-mi would change the shown side on 46 of 323 pick'em rows today, so it was not built.
   - **Tennis:** held-out 4,215 lines.
     - Shown 58.3% -> 57.1%, won 56.8%.
     - Calibration error 2.1 -> 0.6 pts.
-    - Applied after px-1, standard lines only. The letter never goes above the stored one (offer_contracts/expansion_cal_tier.py).
+    - Applied after px-1, standard lines only (the member line type, so Underdog 'balanced' counts as standard). The letter never goes above the stored one (offer_contracts/expansion_cal_tier.py).
+    - On the saved Dec 16 tennis board: 46 of 47 rows changed; lettered 17 -> 11.
+    - Shared side map: tennis A Over still shows 68.7% and won 59.2%.
 - **Fail, not served:**
   - **CS2:** calibration error 2.6 -> 0.55 pts pooled and log loss better, but the last fold was 2.01 vs 1.90. Served only if the owner sets `CAL_TIER_1220_OWNER_ON=cs2` (esports_cal hook: board, card, posts, and the record's forward rows).
   - **Soccer:** fold 1 was 4.8 vs 4.1 pts. Owner switch `soccer`.
@@ -30,7 +35,8 @@
 - **Switches:**
   - `CAL_TIER_1220` is in DEFAULT_ON on both services; Render `0` turns it off everywhere. Unset in tests and scripts, the layer is inert.
   - `CAL_TIER_1220_<SPORT>=0` turns off one sport.
-  - With the layer off, every output is byte-identical to before (tests/test_cal_tier_1220.py, sports/tests/test_cal_tier_1220_sports.py).
+  - With the layer off, every member output is byte-identical to before (tests/test_cal_tier_1220.py, sports/tests/test_cal_tier_1220_sports.py). Status blocks (esports_cal.status, the grading_runtime fingerprint) show the artifact either way.
+  - Owner override `CAL_TIER_1220_OWNER_ON=cs2[,soccer]` serves a FAILED map (off unless set).
 - **Model tag:** no CS2 model-tag change. No hashed file was touched, and this is a display layer after the pick log. Stored forecasts, pick logs, settlement and the PG-04F control stay raw.
 - **Board preview (2026-12-20):** cs2_scout_ops/logs/upgrade_1220/cal_preview.md.
 
