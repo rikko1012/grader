@@ -1,0 +1,25 @@
+name: Prop Grader iPhone build
+on:
+  push:
+    branches: [codex/prop-grader-ios-1220]
+    paths:
+      - 'ios/**'
+      - '.github/workflows/prop-grader-ios-check.yml'
+permissions:
+  contents: read
+jobs:
+  ios:
+    runs-on: macos-26
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: ios
+          persist-credentials: false
+      - run: bash ios/scripts/verify.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: iphone-simulator-check
+          path: ios/Review/*.png
+          if-no-files-found: error
+          retention-days: 3

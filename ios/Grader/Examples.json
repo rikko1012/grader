@@ -1,0 +1,793 @@
+[
+  {
+    "id": "nfl-demo-0-0",
+    "playerID": "nfl-demo-0",
+    "sport": "nfl",
+    "event": "nfl-archive",
+    "eventName": "SF at LAC",
+    "name": "Wide receiver",
+    "role": "NFL",
+    "stat": "Receptions",
+    "period": "Full game",
+    "book": "PrizePicks",
+    "line": 5.0,
+    "grade": "Lean",
+    "chance": 0.509,
+    "side": "under",
+    "projection": null,
+    "isExample": true,
+    "archiveDate": "Dec 17, 2026",
+    "history": {},
+    "games": [
+      {
+        "label": "Oct 24",
+        "value": 6.0
+      },
+      {
+        "label": "Nov 2",
+        "value": 4.0
+      },
+      {
+        "label": "Nov 10",
+        "value": 4.0
+      },
+      {
+        "label": "Nov 16",
+        "value": 3.0
+      },
+      {
+        "label": "Nov 30",
+        "value": 4.0
+      },
+      {
+        "label": "Dec 9",
+        "value": 1.0
+      },
+      {
+        "label": "Dec 14",
+        "value": 2.0
+      },
+      {
+        "label": "Dec 21",
+        "value": 4.0
+      },
+      {
+        "label": "Dec 27",
+        "value": 1.0
+      },
+      {
+        "label": "Jan 12",
+        "value": 3.0
+      },
+      {
+        "label": "Sep 13",
+        "value": 5.0
+      },
+      {
+        "label": "Sep 20",
+        "value": 3.0
+      },
+      {
+        "label": "Sep 27",
+        "value": 4.0
+      },
+      {
+        "label": "Oct 4",
+        "value": 0.0
+      },
+      {
+        "label": "Oct 18",
+        "value": 1.0
+      },
+      {
+        "label": "Nov 1",
+        "value": 4.0
+      },
+      {
+        "label": "Nov 22",
+        "value": 5.0
+      },
+      {
+        "label": "Nov 29",
+        "value": 2.0
+      },
+      {
+        "label": "Dec 6",
+        "value": 6.0
+      },
+      {
+        "label": "Dec 13",
+        "value": 6.0
+      }
+    ]
+  },
+  {
+    "id": "nfl-demo-0-1",
+    "playerID": "nfl-demo-0",
+    "sport": "nfl",
+    "event": "nfl-archive",
+    "eventName": "SF at LAC",
+    "name": "Wide receiver",
+    "role": "NFL",
+    "stat": "Receptions",
+    "period": "Full game",
+    "book": "Underdog",
+    "line": 5.5,
+    "grade": "A",
+    "chance": 0.604,
+    "side": "under",
+    "projection": 4.7,
+    "isExample": true,
+    "archiveDate": "Dec 17, 2026",
+    "history": {
+      "l5": {
+        "under": 3,
+        "n": 5
+      },
+      "l10": {
+        "under": 8,
+        "n": 10
+      },
+      "l20": {
+        "under": 17,
+        "n": 20
+      },
+      "szn": {
+        "under": 8,
+        "n": 10
+      }
+    },
+    "games": [
+      {
+        "label": "Oct 24",
+        "value": 6.0
+      },
+      {
+        "label": "Nov 2",
+        "value": 4.0
+      },
+      {
+        "label": "Nov 10",
+        "value": 4.0
+      },
+      {
+        "label": "Nov 16",
+        "value": 3.0
+      },
+      {
+        "label": "Nov 30",
+        "value": 4.0
+      },
+      {
+        "label": "Dec 9",
+        "value": 1.0
+      },
+      {
+        "label": "Dec 14",
+        "value": 2.0
+      },
+      {
+        "label": "Dec 21",
+        "value": 4.0
+      },
+      {
+        "label": "Dec 27",
+        "value": 1.0
+      },
+      {
+        "label": "Jan 12",
+        "value": 3.0
+      },
+      {
+        "label": "Sep 13",
+        "value": 5.0
+      },
+      {
+        "label": "Sep 20",
+        "value": 3.0
+      },
+      {
+        "label": "Sep 27",
+        "value": 4.0
+      },
+      {
+        "label": "Oct 4",
+        "value": 0.0
+      },
+      {
+        "label": "Oct 18",
+        "value": 1.0
+      },
+      {
+        "label": "Nov 1",
+        "value": 4.0
+      },
+      {
+        "label": "Nov 22",
+        "value": 5.0
+      },
+      {
+        "label": "Nov 29",
+        "value": 2.0
+      },
+      {
+        "label": "Dec 6",
+        "value": 6.0
+      },
+      {
+        "label": "Dec 13",
+        "value": 6.0
+      }
+    ],
+    "opening": 4.5
+  },
+  {
+    "id": "nfl-demo-1-0",
+    "playerID": "nfl-demo-1",
+    "sport": "nfl",
+    "event": "nfl-archive",
+    "eventName": "SF at LAC",
+    "name": "Fullback",
+    "role": "NFL",
+    "stat": "Receptions",
+    "period": "Full game",
+    "book": "Underdog",
+    "line": 0.5,
+    "grade": "B",
+    "chance": 0.5820000000000001,
+    "side": "over",
+    "projection": 0.8,
+    "isExample": true,
+    "archiveDate": "Dec 17, 2026",
+    "history": {
+      "l5": {
+        "over": 2,
+        "n": 5
+      },
+      "l10": {
+        "over": 5,
+        "n": 10
+      },
+      "l20": {
+        "over": 12,
+        "n": 20
+      },
+      "szn": {
+        "over": 6,
+        "n": 12
+      }
+    },
+    "games": []
+  },
+  {
+    "id": "nfl-demo-5-0",
+    "playerID": "nfl-demo-5",
+    "sport": "nfl",
+    "event": "nfl-archive",
+    "eventName": "SF at LAC",
+    "name": "Wide receiver",
+    "role": "NFL",
+    "stat": "Receptions",
+    "period": "Full game",
+    "book": "PrizePicks",
+    "line": 3.5,
+    "grade": "Lean",
+    "chance": 0.517,
+    "side": "over",
+    "projection": 3.8,
+    "isExample": true,
+    "archiveDate": "Dec 17, 2026",
+    "history": {
+      "l5": {
+        "over": 2,
+        "n": 5
+      },
+      "l10": {
+        "over": 6,
+        "n": 10
+      },
+      "l20": {
+        "over": 12,
+        "n": 20
+      },
+      "szn": {
+        "over": 8,
+        "n": 13
+      }
+    },
+    "games": [],
+    "opening": 3.0
+  },
+  {
+    "id": "nfl-demo-5-1",
+    "playerID": "nfl-demo-5",
+    "sport": "nfl",
+    "event": "nfl-archive",
+    "eventName": "SF at LAC",
+    "name": "Wide receiver",
+    "role": "NFL",
+    "stat": "Receptions",
+    "period": "Full game",
+    "book": "Underdog",
+    "line": 3.5,
+    "grade": "Lean",
+    "chance": 0.517,
+    "side": "over",
+    "projection": null,
+    "isExample": true,
+    "archiveDate": "Dec 17, 2026",
+    "history": {},
+    "games": []
+  },
+  {
+    "id": "nba-demo-0-0",
+    "playerID": "nba-demo-0",
+    "sport": "nba",
+    "event": "nba-archive",
+    "eventName": "DAL at PHI",
+    "name": "Center",
+    "role": "NBA",
+    "stat": "Assists",
+    "period": "Full game",
+    "book": "Underdog",
+    "line": 4.5,
+    "grade": "A",
+    "chance": 0.614,
+    "side": "under",
+    "projection": 4.2,
+    "isExample": true,
+    "archiveDate": "Dec 17, 2026",
+    "history": {
+      "l5": {
+        "under": 2,
+        "n": 5
+      },
+      "l10": {
+        "under": 5,
+        "n": 10
+      },
+      "l20": {
+        "under": 11,
+        "n": 20
+      },
+      "h2h": {
+        "under": 0,
+        "n": 1
+      },
+      "szn": {
+        "under": 11,
+        "n": 20
+      }
+    },
+    "games": []
+  },
+  {
+    "id": "nba-demo-1-0",
+    "playerID": "nba-demo-1",
+    "sport": "nba",
+    "event": "nba-archive",
+    "eventName": "DAL at PHI",
+    "name": "Power forward",
+    "role": "NBA",
+    "stat": "Assists",
+    "period": "Full game",
+    "book": "Underdog",
+    "line": 5.5,
+    "grade": "B",
+    "chance": 0.568,
+    "side": "over",
+    "projection": 5.8,
+    "isExample": true,
+    "archiveDate": "Dec 17, 2026",
+    "history": {
+      "l5": {
+        "over": 2,
+        "n": 5
+      },
+      "l10": {
+        "over": 6,
+        "n": 10
+      },
+      "l20": {
+        "over": 11,
+        "n": 20
+      },
+      "h2h": {
+        "over": 2,
+        "n": 2
+      },
+      "szn": {
+        "over": 12,
+        "n": 21
+      }
+    },
+    "games": [
+      {
+        "label": "Oct 22",
+        "value": 5.0
+      },
+      {
+        "label": "Oct 25",
+        "value": 5.0
+      },
+      {
+        "label": "Oct 28",
+        "value": 10.0
+      },
+      {
+        "label": "Oct 30",
+        "value": 8.0
+      },
+      {
+        "label": "Nov 3",
+        "value": 9.0
+      },
+      {
+        "label": "Nov 5",
+        "value": 8.0
+      },
+      {
+        "label": "Nov 7",
+        "value": 3.0
+      },
+      {
+        "label": "Nov 8",
+        "value": 5.0
+      },
+      {
+        "label": "Nov 11",
+        "value": 5.0
+      },
+      {
+        "label": "Nov 15",
+        "value": 11.0
+      },
+      {
+        "label": "Nov 19",
+        "value": 6.0
+      },
+      {
+        "label": "Nov 21",
+        "value": 6.0
+      },
+      {
+        "label": "Nov 24",
+        "value": 3.0
+      },
+      {
+        "label": "Nov 25",
+        "value": 12.0
+      },
+      {
+        "label": "Nov 28",
+        "value": 6.0
+      },
+      {
+        "label": "Dec 2",
+        "value": 7.0
+      },
+      {
+        "label": "Dec 5",
+        "value": 4.0
+      },
+      {
+        "label": "Dec 11",
+        "value": 4.0
+      },
+      {
+        "label": "Dec 13",
+        "value": 5.0
+      },
+      {
+        "label": "Dec 15",
+        "value": 6.0
+      }
+    ]
+  },
+  {
+    "id": "nba-demo-4-0",
+    "playerID": "nba-demo-4",
+    "sport": "nba",
+    "event": "nba-archive",
+    "eventName": "DAL at PHI",
+    "name": "Point guard",
+    "role": "NBA",
+    "stat": "3-pointers made",
+    "period": "Full game",
+    "book": "PrizePicks",
+    "line": 2.5,
+    "grade": "B",
+    "chance": 0.56,
+    "side": "under",
+    "projection": 2.3,
+    "isExample": true,
+    "archiveDate": "Dec 17, 2026",
+    "history": {
+      "l5": {
+        "under": 5,
+        "n": 5
+      },
+      "l10": {
+        "under": 7,
+        "n": 10
+      },
+      "l20": {
+        "under": 12,
+        "n": 20
+      },
+      "szn": {
+        "under": 12,
+        "n": 20
+      }
+    },
+    "games": []
+  },
+  {
+    "id": "nba-demo-4-1",
+    "playerID": "nba-demo-4",
+    "sport": "nba",
+    "event": "nba-archive",
+    "eventName": "DAL at PHI",
+    "name": "Point guard",
+    "role": "NBA",
+    "stat": "3-pointers made",
+    "period": "Full game",
+    "book": "Underdog",
+    "line": 2.5,
+    "grade": "B",
+    "chance": 0.56,
+    "side": "under",
+    "projection": null,
+    "isExample": true,
+    "archiveDate": "Dec 17, 2026",
+    "history": {},
+    "games": []
+  },
+  {
+    "id": "nba-demo-5-0",
+    "playerID": "nba-demo-5",
+    "sport": "nba",
+    "event": "nba-archive",
+    "eventName": "DAL at PHI",
+    "name": "Point guard",
+    "role": "NBA",
+    "stat": "Assists",
+    "period": "Full game",
+    "book": "Underdog",
+    "line": 4.5,
+    "grade": "C",
+    "chance": 0.5429999999999999,
+    "side": "over",
+    "projection": 4.8,
+    "isExample": true,
+    "archiveDate": "Dec 17, 2026",
+    "history": {
+      "l5": {
+        "over": 1,
+        "n": 5
+      },
+      "l10": {
+        "over": 5,
+        "n": 10
+      },
+      "l20": {
+        "over": 11,
+        "n": 20
+      },
+      "szn": {
+        "over": 13,
+        "n": 26
+      }
+    },
+    "games": []
+  },
+  {
+    "id": "nba-demo-6-0",
+    "playerID": "nba-demo-6",
+    "sport": "nba",
+    "event": "nba-archive",
+    "eventName": "DAL at PHI",
+    "name": "Shooting guard",
+    "role": "NBA",
+    "stat": "Assists",
+    "period": "Full game",
+    "book": "Underdog",
+    "line": 3.5,
+    "grade": "A",
+    "chance": 0.615,
+    "side": "over",
+    "projection": 4.8,
+    "isExample": true,
+    "archiveDate": "Dec 17, 2026",
+    "history": {
+      "l5": {
+        "over": 4,
+        "n": 5
+      },
+      "l10": {
+        "over": 9,
+        "n": 10
+      },
+      "l20": {
+        "over": 16,
+        "n": 20
+      },
+      "szn": {
+        "over": 17,
+        "n": 26
+      }
+    },
+    "games": []
+  },
+  {
+    "id": "cs2-demo-0-0",
+    "playerID": "cs2-demo-0",
+    "sport": "cs2",
+    "event": "cs2-archive",
+    "eventName": "BBL vs HEROIC",
+    "name": "IGL · Entry",
+    "role": "CS2",
+    "stat": "Headshots",
+    "period": "Maps 1-2",
+    "book": "PrizePicks",
+    "line": 13.5,
+    "grade": "B",
+    "chance": 0.5820000000000001,
+    "side": "under",
+    "projection": 12.7,
+    "isExample": true,
+    "archiveDate": "Dec 17, 2026",
+    "history": {
+      "l5": {
+        "under": 3,
+        "n": 5
+      },
+      "l10": {
+        "under": 5,
+        "n": 10
+      },
+      "l20": {
+        "under": 14,
+        "n": 20
+      },
+      "h2h": {
+        "under": 1,
+        "n": 3
+      },
+      "szn": {
+        "under": 53,
+        "n": 91
+      }
+    },
+    "games": [],
+    "opening": 14.5
+  },
+  {
+    "id": "cs2-demo-1-0",
+    "playerID": "cs2-demo-1",
+    "sport": "cs2",
+    "event": "cs2-archive",
+    "eventName": "BBL vs HEROIC",
+    "name": "Rifler",
+    "role": "CS2",
+    "stat": "Headshots",
+    "period": "Maps 1-2",
+    "book": "PrizePicks",
+    "line": 18.0,
+    "grade": "B",
+    "chance": 0.581,
+    "side": "over",
+    "projection": 19.4,
+    "isExample": true,
+    "archiveDate": "Dec 17, 2026",
+    "history": {
+      "l5": {
+        "over": 1,
+        "n": 5
+      },
+      "l10": {
+        "over": 4,
+        "n": 10
+      },
+      "l20": {
+        "over": 10,
+        "n": 18
+      },
+      "h2h": {
+        "over": 2,
+        "n": 3
+      },
+      "szn": {
+        "over": 47,
+        "n": 82
+      }
+    },
+    "games": [],
+    "opening": 17.5
+  },
+  {
+    "id": "cs2-demo-1-1",
+    "playerID": "cs2-demo-1",
+    "sport": "cs2",
+    "event": "cs2-archive",
+    "eventName": "BBL vs HEROIC",
+    "name": "Rifler",
+    "role": "CS2",
+    "stat": "Headshots",
+    "period": "Maps 1-2",
+    "book": "Underdog",
+    "line": 18.5,
+    "grade": "Lean",
+    "chance": 0.5429999999999999,
+    "side": "over",
+    "projection": null,
+    "isExample": true,
+    "archiveDate": "Dec 17, 2026",
+    "history": {},
+    "games": [],
+    "opening": 17.5
+  },
+  {
+    "id": "cs2-demo-4-0",
+    "playerID": "cs2-demo-4",
+    "sport": "cs2",
+    "event": "cs2-archive",
+    "eventName": "BBL vs HEROIC",
+    "name": "AWPer",
+    "role": "CS2",
+    "stat": "Headshots",
+    "period": "Maps 1-2",
+    "book": "PrizePicks",
+    "line": 10.5,
+    "grade": "B-",
+    "chance": 0.565,
+    "side": "over",
+    "projection": 11.5,
+    "isExample": true,
+    "archiveDate": "Dec 17, 2026",
+    "history": {
+      "l5": {
+        "over": 2,
+        "n": 5
+      },
+      "l10": {
+        "over": 4,
+        "n": 10
+      },
+      "l20": {
+        "over": 9,
+        "n": 20
+      },
+      "h2h": {
+        "over": 2,
+        "n": 2
+      },
+      "szn": {
+        "over": 57,
+        "n": 96
+      }
+    },
+    "games": []
+  },
+  {
+    "id": "cs2-demo-4-1",
+    "playerID": "cs2-demo-4",
+    "sport": "cs2",
+    "event": "cs2-archive",
+    "eventName": "BBL vs HEROIC",
+    "name": "AWPer",
+    "role": "CS2",
+    "stat": "Headshots",
+    "period": "Maps 1-2",
+    "book": "Underdog",
+    "line": 10.5,
+    "grade": "B-",
+    "chance": 0.565,
+    "side": "over",
+    "projection": null,
+    "isExample": true,
+    "archiveDate": "Dec 17, 2026",
+    "history": {},
+    "games": []
+  }
+]

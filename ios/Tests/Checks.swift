@@ -1,0 +1,42 @@
+import Foundation
+
+@main enum Checks {
+    static func main() throws {
+        let demo=try JSONDecoder().decode([ResearchLine].self,from:Data(contentsOf:URL(fileURLWithPath:"Grader/Examples.json")))
+        precondition(demo.count>10 && Set(demo.map(\.id)).count==demo.count)
+        precondition(demo.allSatisfy{$0.isExample && $0.platform==nil && $0.rowID==nil})
+        let offers=demo.filter{$0.playerID=="nfl-demo-0"}
+        precondition(offers.count==2 && offers[0].family==offers[1].family)
+        precondition(offers[0].grade=="Lean" && offers[0].line==5 && offers[1].grade=="A" && offers[1].line==5.5)
+        let values=offers[0].games.suffix(10).map(\.value)
+        precondition(Split(values,line:5)?.ties==2 && Split(values,line:5.5)?.below==8)
+        precondition(Split([],line:0)==nil && Split([1,5],line:3)?.median==3)
+        precondition(Split.numbers("7 5, 0 -2.5")==[7,5,0,-2.5] && Split.numbers("1 x 2")==nil)
+        precondition(Split.numbers("nan")==nil && Split.numbers("inf")==nil && Split.numbers("1500000")==nil)
+        let now=Date(timeIntervalSince1970:1800000000)
+        var rec:JObject=["sport":"nba","player":["key":"p","name":"Player"],"event":["id":"match","status":"scheduled","start_utc":1800009000],"market":["stat":"ast","period":"game","line_type":"standard"],"offer":["platform":"demo","offer_id":"a","line":5.0,"over":["offered":true],"under":["offered":true],"seen_at":1799999999],"state":["kind":"ok"],"scout":["p_side":0.53,"grade":"A","side":"over","shown":["basis":"excl_push","p_push":0.12,"p_side":0.602]]]
+        func parse()->ResearchLine? {ResearchBatch.parse(rec,sport:"nba",now:now)}
+        precondition(parse()?.chance==0.602 && parse()?.push==0.12 && parse()?.grade=="A")
+        let original=parse()!
+        let sample=try JSONSerialization.data(withJSONObject:["sport":"nba","records":[rec,rec,[:]]] as JObject)
+        let batch=try ResearchBatch.read(sample,sport:"nba",now:now)
+        precondition(batch.lines.count==1 && batch.skipped==2)
+        precondition(ResearchBatch.parse(rec,sport:"cs2",now:now)==nil)
+        precondition(ResearchBatch.parse(rec,sport:"nba",now:now,feeds:["demo":["state":"stale"]])==nil)
+        precondition(ResearchBatch.parse(rec,sport:"nba",now:now.addingTimeInterval(7200))==nil)
+        rec["scout"]=["side":"over","grade":"A","p_side":0.95,"chance_withheld":true]
+        precondition(parse()?.chance==nil && parse()?.grade==nil && parse()?.side==nil)
+        rec["scout"]=["side":"under","grade":"A","p_side":0.99,"offer_fact":["actionable":false]]
+        precondition(parse()?.chance==nil && parse()?.grade==nil)
+        rec["scout"]=["side":"over","grade":"B","p_side":0.6]
+        var off=rec["offer"] as! JObject
+        off["over"]=["offered":false];rec["offer"]=off
+        precondition(parse()?.side==nil && parse()?.chance==nil && parse()?.grade==nil)
+        off["line"]=4.5;rec["offer"]=off
+        let swapped=try JSONSerialization.data(withJSONObject:["record":rec,"history":["series":[["date":"Feb 2","value":2]]]] as JObject)
+        do { _=try ResearchBatch.results(swapped,matching:original,now:now);fatalError("Mismatched line accepted") }catch DataIssue.moved{}
+        rec["market"]=["line_type":"demon","period":"game","stat":"ast"]
+        precondition(parse()==nil)
+        print("Passed archived parity, threshold ties, safe display, freshness, revisions, exclusion, identity and input checks.")
+    }
+}
