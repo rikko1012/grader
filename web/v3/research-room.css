@@ -1,0 +1,65 @@
+/* 1Time Room · the community panel owns this surface. */
+#u-hub .ot-room {
+  container:room / inline-size;
+  scroll-margin-block-start:120px;
+  padding:15px; margin:0 0 18px; border:1px solid var(--sc-edge); border-radius:14px;
+  background:var(--sc-s1); color:var(--sc-text); min-width:0; max-width:100%;
+  font:400 14px/1.45 var(--sc-font); font-variant-numeric:tabular-nums; overflow-wrap:anywhere;
+}
+#u-hub .ot-room * { box-sizing:border-box; min-width:0 }
+#u-hub .ot-room :is(h3,h4,p){margin:0}
+#u-hub .ot-room h3 {display:flex;align-items:center;gap:9px;font-size:18px;letter-spacing:-.025em;color:var(--sc-text)}
+#u-hub .ot-room h4 {font-size:16px;letter-spacing:-.02em;font-weight:650;color:var(--sc-text)}
+#u-hub .ot-room :is(p,small,.ot-line>div>span,.ot-actions>span){display:block;font-size:13px;color:var(--sc-muted)}
+#u-hub .ot-room p {margin-top:6px}
+#u-hub .ot-room :is(.ot-head,.ot-actions,.ot-line) {display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+#u-hub .ot-room :is(.ot-head,.ot-line) {justify-content:space-between}
+#u-hub .ot-room .ot-line {align-items:flex-start}
+#u-hub .ot-room .ot-line>div {flex:1 1 148px}
+#u-hub .ot-room .ot-line>div>small {margin-top:4px}
+#u-hub .ot-room time {white-space:nowrap}
+#u-hub .ot-room .ot-actions p {flex:1 0 100%;margin:0}
+#u-hub .ot-tag {
+  display:inline-flex;justify-content:center;align-items:center;vertical-align:middle;
+  min-width:26px;padding:2px 5px;border-radius:6px;
+  background:color-mix(in srgb,var(--sc-accent) 16%,var(--sc-s2));color:var(--sc-text);
+  font:700 12px/1.45 var(--sc-font);letter-spacing:-.04em;
+}
+#u-hub .ot-room .ot-tag {min-width:32px;min-height:32px;border-radius:9px;font-size:16px}
+#u-hub .ot-room .ot-status {font-size:12px;padding:4px 8px;background:var(--sc-s2);border-radius:6px;
+  color:var(--sc-muted);font-weight:550}
+#u-hub .ot-room .ot-status.ot-live {background:color-mix(in srgb,var(--sc-good,#40b887) 14%,var(--sc-s1));color:var(--sc-text)}
+#u-hub .ot-room .ot-grid {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+#u-hub .ot-room :is(.ot-grid:not(:empty),.ot-admin,.ot-grid+.ot-actions){margin-top:12px}
+#u-hub .ot-room .ot-grid>.ot-card:only-child {grid-column:1/-1}
+#u-hub .ot-room .ot-card {
+  display:flex;flex-direction:column;gap:10px;align-items:stretch;
+  padding:13px;border-radius:11px;border:1px solid var(--sc-edge);background:var(--sc-s1)
+}
+#u-hub .ot-room .ot-numbers {display:flex;gap:12px;flex-wrap:wrap;padding:9px 12px;background:var(--sc-s2);border-radius:8px}
+#u-hub .ot-room .ot-numbers span {font-size:12px;color:var(--sc-muted);flex:1 1 auto}
+#u-hub .ot-room .ot-numbers b {display:block;color:var(--sc-text);font-size:15px;font-weight:600}
+#u-hub .ot-room .ot-card>.ot-actions {margin-top:auto}
+#u-hub .ot-room :is(button,a) {
+  display:inline-flex;align-items:center;justify-content:center;text-align:center;
+  min-height:44px;min-width:44px;padding:7px 12px;border:1px solid var(--sc-edge);
+  border-radius:8px;background:var(--sc-s2);color:var(--sc-text);
+  cursor:pointer;font:550 13px/1.35 var(--sc-font);text-decoration:none;white-space:normal;
+  max-width:100%;scroll-margin-block:96px;
+}
+#u-hub .ot-room button.ot-main {background:color-mix(in srgb,var(--sc-accent) 17%,var(--sc-s1));border-color:var(--sc-accent)}
+#u-hub .ot-room :is(button,a):hover {background:var(--sc-s3)}
+#u-hub .ot-room :is(button,a):focus-visible {outline:2px solid var(--sc-accent);outline-offset:2px}
+#u-hub .ot-room button:disabled {opacity:.6;cursor:default}
+#u-hub .ot-room .ot-admin {padding:12px;background:var(--sc-s2);border:1px solid var(--sc-edge);border-radius:10px}
+#u-hub .ot-room .ot-note {border-inline-start:2px solid var(--sc-accent);padding:6px 10px;color:var(--sc-text)}
+@container room (max-width:680px) {
+  #u-hub .ot-room .ot-grid {grid-template-columns:minmax(0,1fr)}
+}
+@container room (max-width:430px) {
+  #u-hub .ot-room .ot-card {padding:10px}
+  #u-hub .ot-room .ot-admin {padding:9px}
+  #u-hub .ot-room .ot-card .ot-actions>* {flex:1 1 auto}
+  #u-hub .ot-room .ot-numbers {display:grid;grid-template-columns:1fr 1fr;gap:6px 10px}
+  #u-hub .ot-room .ot-head>.ot-actions {gap:6px}
+}

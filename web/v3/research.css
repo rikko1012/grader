@@ -994,3 +994,104 @@ html[data-ui-v3] #u-hub a.rx-grade-link:is(:hover,:focus-visible){
 }
 html[data-ui-v3] #u-hub #hub-board-section[data-rx-mode] .h-search input::placeholder{font-size:14px}
 html[data-ui-v3] #u-hub #hub-board-section[data-rx-mode] #hub-platform>button{justify-content:center}
+
+/* Line-level community context. Counts and a directional bar use their own
+   scale, separate from the model chance. Both sides remain legible on phones. */
+#u-hub .rx-body .rx-heat{
+  display:grid;gap:14px;grid-template-columns:repeat(auto-fit,minmax(min(350px,100%),1fr));align-items:start
+}
+#u-hub .rx-heat article,#u-hub .rx-discovery{
+  background:var(--sc-s1);border:1px solid var(--sc-edge);border-radius:16px;min-width:0;padding:17px;overflow-wrap:anywhere
+}
+#u-hub .rx-body .rx-heat header,#u-hub .rx-heat .rx-subject,#u-hub .rx-heat footer{
+  display:flex;align-items:center;gap:10px;justify-content:space-between;min-width:0
+}
+#u-hub .rx-heat header .rx-name{min-width:0;flex:1}
+#u-hub .rx-body .rx-heat header small,#u-hub .rx-body .rx-heat footer small{font-size:12px;color:var(--sc-muted)}
+#u-hub .rx-body .rx-heat header>small{text-align:right;max-width:36%}
+#u-hub .rx-heat .rx-subject{
+  margin:13px 0 19px;padding-top:12px;border-top:1px solid var(--sc-edge);flex-wrap:wrap;gap:6px
+}
+#u-hub .rx-heat .rx-subject strong{margin-left:auto;font-size:22px;line-height:1.15;letter-spacing:-.025em}
+#u-hub .rx-heat .rx-subject small{color:var(--sc-muted);font-size:13px}
+#u-hub .rx-heat .rx-crowd-track{
+  display:grid;grid-template-columns:auto 1fr auto;align-items:center;gap:9px;color:var(--sc-muted);font-size:12px;font-weight:550
+}
+#u-hub .rx-heat .rx-crowd-track span:first-child{color:var(--pg-left)}
+#u-hub .rx-heat .rx-crowd-track span:last-of-type{color:var(--pg-right)}
+#u-hub .rx-heat .rx-crowd-track span:nth-child(2){text-align:center}
+#u-hub .rx-heat .rx-crowd-track>div{grid-column:1/-1;height:7px;background:#ffb575;overflow:hidden;border-radius:20px}
+#u-hub .rx-heat .rx-crowd-track i{display:block;background:#66c3ff;height:100%;box-shadow:1.5px 0 0 var(--sc-s1)}
+#u-hub .rx-body .rx-heat footer{margin-top:14px;gap:4px}
+#u-hub .rx-body .rx-heat footer strong{font-size:15px;display:block;letter-spacing:-.01em}
+#u-hub .rx-body .rx-heat footer>span{font:550 11.5px/1.3 var(--sc-font);color:var(--sc-muted);text-align:center}
+#u-hub .rx-body .rx-heat footer>span.rx-opposed{color:var(--pg-right)}
+#u-hub .rx-body .rx-heat footer>div:last-child{text-align:right}
+#u-hub .rx-body .rx-heat .rx-grade-link{color:var(--pg-left)}
+#u-hub .rx-body .rx-heat p{margin:12px 0 0;font-size:13px;color:var(--sc-muted)}
+#u-hub .rx-body .rx-discovery{margin-bottom:18px;background:linear-gradient(120deg,rgba(103,192,255,.08),transparent 53%),var(--sc-s1)}
+#u-hub .rx-body .rx-discovery h3{font:700 18px/1.2 var(--sc-font);margin:0;letter-spacing:-.02em}
+#u-hub .rx-body .rx-discovery p{margin:5px 0 10px;color:var(--sc-muted);font-size:13px}
+#u-hub .rx-body .rx-discovery>div{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(310px,100%),1fr));gap:9px}
+#u-hub .rx-body .rx-discovery button{
+  display:grid;grid-template-columns:32px 1fr auto;text-align:left;justify-items:start;gap:9px;overflow-wrap:anywhere;
+  font-size:15px;padding:10px;background:var(--sc-bg);min-width:0
+}
+#u-hub .rx-body .rx-discovery button>span:last-child{font-variant-numeric:tabular-nums;color:var(--pg-left);text-align:right}
+#u-hub .rx-discovery button small{display:block;color:var(--sc-muted);font-size:12px;font-weight:500;margin-top:3px}
+#u-hub .rx-body .rx-leading-prop .rx-grade-seal small{font-size:11px;margin:0}
+@media(max-width:415px){
+  #u-hub .rx-body .rx-heat{gap:12px}
+  #u-hub .rx-body .rx-heat article,#u-hub .rx-body .rx-discovery{padding:13px}
+  #u-hub .rx-body .rx-discovery button{padding:9px 6px;gap:6px;font-size:14px}
+  #u-hub .rx-body .rx-heat footer strong{font-size:14px}
+}
+@media(max-width:355px){
+  #u-hub .rx-body .rx-heat footer{display:grid;grid-template-columns:1fr auto}
+  #u-hub .rx-body .rx-heat footer>span{grid-column:1/-1;grid-row:2}
+  #u-hub .rx-heat .rx-crowd-track{font-size:11.5px;gap:5px}
+}
+
+html[data-ui-v3] #u-hub #hub-board-section .rx-body .rx-discovery header{display:block!important;margin:0;padding:0;min-height:0}
+html[data-ui-v3] #u-hub #hub-board-section .rx-body .rx-discovery header h3{color:var(--sc-text)!important;margin:0 0 3px}
+html[data-ui-v3] #u-hub #hub-board-section .rx-body .rx-discovery header p{margin:0 0 12px}
+html[data-ui-v3] #u-hub #hub-board-section .rx-body .rx-heat article>header{padding:0;margin:0;min-height:38px;flex-flow:row nowrap;background:none}
+html[data-ui-v3] #u-hub #hub-board-section .rx-body .rx-heat article>footer{padding:0;min-height:38px;position:relative;background:none}
+html[data-ui-v3] #u-hub #hub-board-section .rx-body .rx-heat .rx-crowd-track span:first-child{color:var(--pg-left,var(--sc-text))}
+
+/* The first phone viewport contains complete pills. The overflow is paged by
+   touch or by the full app list with explicit names and counts. */
+@media (max-width:480px){
+  html[data-ui-v3] #u-hub #hub-board-section[data-rx-mode] .h-toolbar #hub-platform{
+    display:grid!important;grid-auto-flow:column;grid-template-columns:40px;
+    grid-auto-columns:calc((100% - 50px) / 2);max-width:min(245px,100%);
+    min-width:0;justify-content:start;align-content:center;align-items:center;
+    padding-inline:0!important;scroll-snap-type:x mandatory
+  }
+  html[data-ui-v3] #u-hub #hub-board-section[data-rx-mode] .h-toolbar #hub-platform:has(>button[data-id="all"]:only-child){
+    max-width:40px
+  }
+  html[data-ui-v3] #u-hub #hub-board-section[data-rx-mode] .h-toolbar #hub-platform>button{
+    padding-inline:3px!important;gap:3px!important;min-width:0;width:100%
+  }
+  html[data-ui-v3] #u-hub #hub-board-section[data-rx-mode] .h-toolbar #hub-platform.h-more-right{
+    mask-image:linear-gradient(90deg,#000 calc(100% - 3px),#0009);-webkit-mask-image:linear-gradient(90deg,#000 calc(100% - 3px),#0009)
+  }
+  html[data-ui-v3] #u-hub #hub-board-section[data-rx-mode] .h-toolbar #hub-platform>button .h-plays{margin-left:1px!important}
+  html[data-ui-v3] #u-hub #hub-board-section[data-rx-mode] .h-quick9{display:grid;grid-template-columns:auto 1fr auto;gap:5px}
+  html[data-ui-v3] #u-hub #hub-board-section[data-rx-mode] .h-quick9[hidden]{display:none}
+  html[data-ui-v3] #u-hub #hub-board-section[data-rx-mode] .h-quick9 .h-q9{
+    padding-inline:6px!important;gap:4px;justify-content:center;font-size:12px!important;letter-spacing:-.015em
+  }
+  html[data-ui-v3] #u-hub #hub-board-section[data-rx-mode] .h-quick9 .h-q9 small{font-size:11px}
+}
+@media (max-width:374px){
+  html[data-ui-v3] #u-hub #hub-board-section[data-rx-mode] .h-toolbar #hub-platform>button .h-plays{display:none}
+  html[data-ui-v3] #u-hub #hub-board-section[data-rx-mode] .h-quick9{grid-template-columns:1fr 1.32fr 1.15fr}
+  html[data-ui-v3] #u-hub #hub-board-section[data-rx-mode] .h-quick9 .h-q9{
+    flex-direction:column;align-items:center;gap:2px;min-height:46px;border-radius:10px!important;padding:4px 2px!important;
+    font-size:11.5px!important;line-height:1.2;white-space:normal
+  }
+  html[data-ui-v3] #u-hub #hub-board-section[data-rx-mode] .h-quick9 .h-q9 small{font-size:12px;line-height:1.15;background:none;padding:0}
+}
+html[data-ui-v3] #u-hub .rx-body .rx-form tr>td:nth-child(4) a.rx-grade-link{color:var(--sc-text);white-space:nowrap}

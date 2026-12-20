@@ -8119,7 +8119,7 @@ DEFAULT_ON = ("SCOUT_BOARD_H2H", "SCOUT_GENIE", "SCOUT_SLIP_HEADER", "SCOUT_PUBL
               # answered the sports service HTTP 403 on every read (never one line), so no member page lists it. Render
               # SCOUT_BOOK_HARDROCK=1 here + SPORTS_HARDROCK=1 on scout-sports-api restore books-on-1209 exactly.
               "SCOUT_BOOK_DRAFTKINGS", "SCOUT_BOOK_UNIBET_AU", "SCOUT_BOOK_BOVADA",
-              "SCOUT_GENIE_PERSONA", "SCOUT_ADMIN_COVERAGE",
+              "SCOUT_GENIE_PERSONA", "SCOUT_ADMIN_COVERAGE", "SCOUT_WB_ONETIME",
               # owner 2026-12-09 "I need more DFS boards" (dfs-1, dfs_platforms.py): Sleeper / Dabble rows graded by the PrizePicks /
               # Underdog rules on their own board tab, never on a slip; a side its own payout prices past 65% is held (cap-3). Render "0" on
               # either turns that platform back to view-only rows.

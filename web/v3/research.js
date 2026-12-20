@@ -374,10 +374,10 @@
    }
    function home(){pane='board';page=0;removeExtras();}
    function sport(){
-     page=0;situation='any';club=market=position=competition=search=chosen='';
+     page=0;crowdMode='';situation='any';club=market=position=competition=search=chosen='';
      const {games,teams,tiers,rival,role,periods,...rest}=f;focusDefense='';update(rest);
    }
-   function clear(){update({});page=0;situation='any';}
+   function clear(){update({});page=0;situation='any';crowdMode='';}
    function resetOrder(){const {order,asc,...rest}=f;update(rest);}
    function drawBar(){
      const mode=H.view==='games'?'games':pane;
@@ -478,6 +478,23 @@
      const sd=meta(r).side;
      return '<span class="rx-rate" data-tone="'+(p>=.60?'high':p<.40?'low':'mid')+'" title="'+t[sd]+' of '+t.n+' · '+(t.push??(t.n-t.over-t.under))+' pushes">'+pct(p,0)+'<small>'+t[sd]+'/'+t.n+'</small><i style="width:'+Math.round(100*p)+'%"></i></span>';
    }
+   function formModel(r,m){
+     const g=M.grade(r,m.side,currentTime), st=stakeNote(r);
+     if(m.model!=null){
+       const link=g&&gradeLink(r,m.model);
+       const sub=[g,st].filter(Boolean).join(' · ');
+       return '<b>'+pct(m.model)+'</b>'+(sub?'<small>'+(link?'<a class="rx-grade-link" href="'+e(link.url)+'" target="_blank" rel="noopener noreferrer" aria-label="'+e(link.label)+'">'+e(sub)+'</a>':e(sub))+'</small>':'');
+     }
+     // A letter-only hold can carry the same research estimate already printed
+     // on the CS2 board. Never pass it to metrics, price logic or build controls.
+     const s=r.scout;
+     if(r.sport==='cs2'&&s?.letter_held===true&&!s.grade&&s.side===m.side&&m.side&&s.units===0&&
+       !s.hold&&!s.chance_withheld&&!s.uncalibrated&&!r.extra&&!unavailable(r)&&M.quoteUntil(r,currentTime)){
+       const model=C.printedChanceOf?.(r,m.side);
+       if(finite(model)&&model>=0&&model<=1&&model===s.p_side)return text(pct(model),'Lean · 0U');
+     }
+     return '—';
+   }
    function formView(){
      if(!list.length)return noLines();
      fetchTeam();
@@ -493,7 +510,7 @@
         const rank=rankMap(r);
         const state=(m.avg==null&&!m.streak?'rx-no-trend ':'')+(m.book==null&&m.team==null&&!rank&&m.versus==null?'rx-no-context':'');
         return '<tr class="'+state+'"><td>'+player(r)+'</td><td>'+prop(r)+'</td><td>'+button('open',text(name+' '+line,r.offer.platform_label),key(r))+'</td>'+
-        '<td>'+text(pct(m.model),m.model!=null?M.grade(r,s,currentTime)||'':'')+'</td><td>'+text(pct(m.book),m.be!=null?'BE '+pct(m.be):'')+'</td><td>'+pct(m.team)+'</td>'+
+        '<td>'+formModel(r,m)+'</td><td>'+text(pct(m.book),m.be!=null?'BE '+pct(m.be):'')+'</td><td>'+pct(m.team)+'</td>'+
         '<td>'+fix(m.avg)+'</td><td class="'+sign(m.diff)+'">'+plus(m.diff)+'</td><td class="'+sign(m.pct)+'">'+(m.pct!=null?plus(m.pct)+'%':'—')+'</td>'+
         '<td>'+(m.streak?m.runSide+' ×'+m.streak:'—')+'</td>'+M.ranges.slice(0,6).map(x=>'<td>'+rate(r,x)+'</td>').join('')+
         '<td class="'+sign(m.versus)+'">'+(m.versus!=null?plus(m.versus)+' pts':'—')+'</td><td>'+(rank?text('#'+rank[6]+' / '+rank[7],fix(rank[2])+' per '+cats.unit):'—')+'</td></tr>';
@@ -510,7 +527,7 @@
      const q=r.offer[sd], offer=finite(q.ask)&&q.ask>0&&q.ask<1?fix(100*q.ask,1)+'¢ ask':
        finite(q.price)&&q.price>1?'Decimal '+fix(q.price,2):
        finite(q.payout)&&r.offer.platform==='underdog'?'Payout ×'+fix(q.payout,2):'';
-     return line+(offer?'<small>'+e(offer)+'</small>':'')+'<div class="rx-track">'+(g?'<b>'+e(g)+'</b> ':'')+(p!=null?pct(p)+' model':offer?'':'Line only')+'</div>'+
+     return line+(offer?'<small>'+e(offer)+'</small>':'')+'<div class="rx-track">'+(g?'<b>'+e(g)+(stakeNote(r)?' · 0U':'')+'</b> ':'')+(p!=null?pct(p)+' model':offer?'':'Line only')+'</div>'+
        (edge!=null?'<small class="'+sign(edge)+'">'+plus(100*edge)+' pts vs BE</small>':'')+
        (cost!=null?'<small>'+pct(cost)+' BE'+(v?.ev!=null&&Math.abs(v.be-cost)<=.00051?' · '+plus(100*v.ev)+'% EV':'')+'</small>':'')+
        (category(r)==='standard'?'':'<small>'+e(kinds[category(r)])+'</small>');
@@ -610,7 +627,7 @@
      const r=x.r;
      return button('open',avatar(r,30)+'<span>'+text(r.player.name,[r.offer.platform_label||r.offer.platform,r.market.period_label||r.market.period].filter(Boolean).join(' · '))+'</span>'+
         '<strong>'+e(x.side==='under'?'Under':'Over')+' '+e(r.offer.line)+'<small>'+e(r.market.stat_label||r.market.stat)+'</small></strong>'+
-        '<b class="rx-grade-seal">'+e(x.letter)+'</b>',key(r),'class="rx-leading-prop"');
+        '<b class="rx-grade-seal">'+e(x.letter)+(stakeNote(r)?'<small>0U</small>':'')+'</b>',key(r),'class="rx-leading-prop"');
    }
    function gameCard(k,rs,d,insight){
      const r=rs[0], ev=r.event,p=team(r),apps=[...new Map(rs.map(x=>[x.offer.platform,x.offer.platform_label||x.offer.platform])).entries()];
@@ -755,28 +772,74 @@
          '</td><td>'+(on.length?button('against',on.length+(on.length===1?' line':' lines')+' '+icon('arrow'),D.key(x)):'—')+'</td></tr>';
      }).join(''),'rx-defense'))+'<p class="rx-foot">Rank 1 allows the most. The mean gives each qualifying team equal weight. Minimum '+e(c.min_games)+' completed '+c.unit+'s across at least '+e(c.min_teams)+' teams. A high rank can matter differently for a positive stat and an error.</p>';
    }
+   let crowdMode='',room;
+   try{room=W.ScoutRoom?.create({...env,key,root:area});}catch{/* the aggregate works without the optional room */}
+   const showCount=n=>n>50?'≈'+Math.round(n/5)*5:String(n);
+   const stakeNote=r=>r?.scout?.units===0||r?.scout?.units_model===0||r?.scout?.no_stake?'0U':'';
    function crowdView(){
      request('community',90000);
-     const d=data('community'), records=d?.rows||[];
-     const map=new Map(list.map(r=>[key(r),r])), rows=[];
-     for(const [sport,app,id,line,event,kind,over,under] of records){
+     const d=data('community');
+     let roomHtml='';
+     try{roomHtml=room?.view(pool)||'';}catch{}
+     const records=d?.kind==='tracked'&&Number.isInteger(d.at)&&d.at*1000<=currentTime+5000&&
+       d.at*1000>currentTime-600000&&Array.isArray(d.rows)?d.rows:[];
+     const cutoff=Number.isInteger(d?.minimum)?Math.max(10,d.minimum):10;
+     const map=new Map(list.map(r=>[key(r),r])), rows=[],seen=new Set();
+     for(const saved of records){
+       if(!Array.isArray(saved)||saved.length!==8)continue;
+       const [sport,app,id,line,event,kind,over,under]=saved;
+       if(!Number.isSafeInteger(over)||!Number.isSafeInteger(under)||over<0||under<0||over+under<cutoff)continue;
        const r=map.get([sport,app,id].join('|'));
-       if(!r||unavailable(r)||r.offer.line!==line||String(r.event.id)!==String(event)||r.market.line_type!==kind||over+under<10)continue;
+       if(!r||seen.has(r)||unavailable(r)||r.offer.line!==line||String(r.event.id)!==String(event)||r.market.line_type!==kind)continue;
+       const end=M.quoteUntil(r,currentTime);
+       if(!end)continue;
        const side=over===under?null:over>under?'over':'under';
        if(side&&!M.active(r,side))continue;
-       const p=Math.max(over,under)/(over+under), chance=M.chance(r,side,currentTime), be=M.entry(r,side,currentTime)?.be;
-       const note=side&&p>=.70&&finite(chance)&&finite(be)&&chance<be?'Below break-even':side&&M.pick(r)&&side!==M.pick(r)?'Opposite sides':'';
-       rows.push({r,side,p,n:over+under,note,chance});
+       seen.add(r);recheckAt(end);
+       const p=Math.max(over,under)/(over+under),chance=side&&M.chance(r,side,currentTime), sd=M.pick(r);
+       const model=sd&&M.chance(r,sd,currentTime),letter=M.grade(r,sd,currentTime);
+       const keyed=r.payout&&['nba','nfl'].includes(r.sport);
+       const be=side&&(keyed?W.ScoutConsensus?.payout(r,side,currentTime)?.be:M.entry(r,side,currentTime)?.be);
+       const edge=sd&&M.payoutGap(r,sd,currentTime);
+       const opposed=!!(side&&sd&&finite(model)&&sd!==side);
+       const both=!!(side&&sd&&finite(model)&&sd===side);
+       const below=side&&p>=.7&&finite(chance)&&finite(be)&&chance<be;
+       rows.push({r,side,sd,n:over+under,p,overPct:over/(over+under),chance,model,letter,edge,opposed,both,below,be});
      }
-     selectedForBuild=rows.map(x=>x.r);
-     const title=head('Community','Active lines tracked by at least 10 members in 24 hours. Each person’s latest side counts once.');
-     if(!rows.length)return title+empty(state('community')==='loading'?'Reading tracked picks…':state('community')==='error'?'Picks could not load':'No qualifying lines in view',
-       'Individual picks stay private. Counts reflect tracked entries and exclude practice picks.',state('community')==='error'?button('retryHeat','Try again'):button('all','Clear filters'));
-     return title+paginate(rows,rs=>table(['Player','Prop','Members','Crowd side','Grader’s side','Model for crowd side'],rs.map(({r,side,p,n,note,chance})=>{
-       const model=meta(r), sd=model.side;
-       return '<tr><td>'+player(r)+'</td><td>'+prop(r)+'</td><td>'+n+'</td><td>'+(side?peg(r,side):'Even')+'<span class="rx-rank">'+pct(p,0)+'<i style="width:'+100*p+'%"></i></span></td><td>'+(sd?peg(r,sd):'—')+(note?'<small>'+e(note)+'</small>':'')+'</td><td>'+pct(chance)+'</td></tr>';
-     }).join('')));
+     const visible=rows.filter(x=>!crowdMode||x[crowdMode]);
+     selectedForBuild=visible.map(x=>x.r);
+     const title=head('Community','Tracked in the past 24 hours. Each member counts once per offer. At least '+cutoff+' members per line.',
+       rows.length?sel('crowd',crowdMode,[['','All tracked lines'],['both','Same side'],['opposed','Opposite sides'],['below','Popular side below cost']],'Filter by Grader side'):'');
+     const intro=roomHtml+title;
+     if(!rows.length)return intro+empty(state('community')==='loading'?'Reading tracked picks…':state('community')==='error'?'Picks could not load':'No qualifying lines in view',
+       'Individual picks stay private. Practice entries and closed lines are excluded.',state('community')==='error'?button('retryHeat','Try again'):button('all','Clear filters'));
+     if(!visible.length)return intro+empty('No lines match this comparison','The same privacy minimum applies to every filter.',button('resetCrowd','All tracked lines'));
+     // Discover quality among the less tracked half. This never infers a count
+     // for a suppressed pick, and it has no effect on a grade or the build pool.
+     const midpoint=rows.length>=3?[...rows].map(x=>x.n).sort((a,b)=>a-b)[Math.floor((rows.length-1)/2)]:0;
+     const overlooked=visible.filter(x=>x.n<=midpoint&&x.letter&&finite(x.edge)&&x.edge>0&&x.n<rows[0].n)
+       .sort((a,b)=>b.edge-a.edge||a.n-b.n).slice(0,3);
+     const spotlight=!overlooked.length?'':'<section class="rx-discovery"><header><h3>Quieter lines</h3><p>Fewer members tracked these lines. The model is above break-even for the listed two-pick entry.</p></header>'+
+       '<div>'+overlooked.map(({r,sd,edge,letter})=>button('open',avatar(r)+'<span>'+text(r.player.name,(sd==='over'?'Over ':'Under ')+r.offer.line+' · '+r.market.stat_label)+'</span><span>'+
+       text(plus(100*edge)+' pts',[letter,stakeNote(r)].filter(Boolean).join(' · '))+'</span>',key(r))).join('')+'</div></section>';
+     return intro+spotlight+paginate(visible,xs=>'<div class="rx-heat">'+xs.map(({r,n,sd,side,model,letter,overPct,p,be,below,opposed,both,chance})=>{
+       let badge='';
+       try{badge=room?.badge(r)||'';}catch{}
+       const status=opposed?'Opposite sides':both?'Same side':side?'':'Even split';
+       const note=below?'<p>'+e(side==='over'?'Over':'Under')+' is below cost at this entry. Model '+pct(chance)+' · break-even '+pct(be)+'.</p>':'';
+       const link=gradeLink(r,model);
+       const grade=link?'<a href="'+e(link.url)+'" class="rx-grade-link" target="_blank" rel="noopener noreferrer" aria-label="'+e(link.label)+'">'+e(letter)+'</a>':e(letter||'');
+       const units=stakeNote(r);
+       return '<article><header>'+player(r)+badge+'<small>'+e(r.offer.platform_label||display(r.offer.platform))+'</small></header>'+
+         '<div class="rx-subject">'+prop(r)+'<strong>'+e(r.offer.line)+'</strong></div>'+
+         '<div class="rx-crowd-track"><span>Over '+pct(overPct,0)+'</span><span>'+e(showCount(n))+' members</span><span>Under '+pct(1-overPct,0)+'</span>'+
+         '<div><i style="width:'+100*overPct+'%"></i></div></div>'+
+         '<footer><div><small>Members</small><strong>'+(side?(side==='over'?'Over ':'Under ')+pct(p,0):'Even')+'</strong></div>'+
+         (status?'<span class="'+(opposed?'rx-opposed':'')+'">'+status+'</span>':'')+
+         '<div><small>Grader'+(units?' · '+units:'')+'</small><strong>'+(sd&&finite(model)?(sd==='over'?'Over ':'Under ')+pct(model)+' '+grade:'—')+'</strong></div></footer>'+note+'</article>';
+     }).join('')+'</div>',18)+'<p class="rx-foot">Each bar shows the share tracked on each side. Counts above 50 round to the nearest five. The model stays independent of tracking activity. Auto-build checks the Grader’s side only.</p>';
    }
+
    function signalView(){
      const results=list.map(r=>[r,meta(r)]).filter(([,x])=>x.model!=null&&(x.book!=null||x.consensus?.pm?.length));
      const eligible=results.filter(([,x])=>x.be!=null&&x.book!=null);
@@ -877,7 +940,7 @@
        const o=q.offer,k=key(q),sd=M.pick(q),grade=M.grade(q,sd,currentTime),val=M.chance(q,sd,currentTime),kind=category(q);
        const name=o.platform_label||display(o.platform);
        const tag=kind==='standard'?'':(M.kind(q)==='standard'?'Multiple lines':C.lineLabel?.(q)||kind);
-       const md=val!=null?(sd==='over'?'Over ':'Under ')+pct(val)+(grade?' · '+grade:''):'';
+       const md=val!=null?(sd==='over'?'Over ':'Under ')+pct(val)+(grade?' · '+grade+(stakeNote(q)?' · 0U':''):''):'';
        const checked=Date.parse(o.seen_at), recency=finite(checked)&&currentTime>=checked?stamp(o.seen_at):'';
        const sub=[tag,md,recency?'Checked '+recency:''].filter(Boolean).join(' · ');
        return button('open','<span>'+e(name)+'</span><b>'+e(o.line)+'</b><span>'+sideCell(q,'over')+'</span><span>'+sideCell(q,'under')+
@@ -1088,6 +1151,7 @@
        case 'resetSignal':flag='';page=0;refresh();return;
        case 'all':flag='';actions['clear-filters']();return;
        case 'resetPlayers':club=search=H.q='';page=0;break;
+       case 'resetCrowd':crowdMode='';page=0;refresh();return;
        case 'retryHeat':request('community',90000,true);break;
        case 'retryIndex':request('research-index?sport='+encodeURIComponent(activeSp()),45000,true);break;
        case 'prev':case 'next':page+=action==='next'?1:-1;refresh();bar.scrollIntoView({block:'nearest'});return;
@@ -1116,6 +1180,7 @@
        case 'gameSort':matchSort=G.sort(x);break;
        case 'gameSituation':situation=G.situation(x);break;
        case 'signals':flag=x;break;
+       case 'crowd':crowdMode=x;break;
        case 'sortForm':resetOrder();update({...f,order:x});H.page=0;break;
        default:return;
      }

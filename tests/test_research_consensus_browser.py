@@ -108,7 +108,7 @@ def test_consensus_filters_and_locked_prices(browser, env, monkeypatch, width, t
         ctx.close()
 
 
-def _paired_board(route):
+def _paired_board(route, sample=None):
     """A single prop with different standard quotes on two eligible apps."""
     import copy
     response = route.fetch()
@@ -135,6 +135,17 @@ def _paired_board(route):
     alt['payout'] = dict(modifier='standard', basis='ud_power2', break_even=dict(over=3.5**-.5, under=3.5**-.5))
     alt['scout'].update(side='under', p_side=.51, p_over=.49, p_under=.51, grade='C')
     data['records'] = [r, alt]
+    if sample is not None:
+        data['records'] = []
+        for i, name in enumerate(('Jo Edwards','Adrian Boyd','Tyree Jackson','Small sample','Changed offer')):
+            q = copy.deepcopy(r)
+            key = 'test-row-'+str(i)
+            q['player'].update(name=name, key=key, id=key)
+            q['offer']['offer_id'] = key
+            q['payout']['edge_vs_own_break_even'] = .625-3**-.5
+            q['scout']['units'] = 0
+            data['records'].append(q)
+        sample.update(event=r['event']['id'])
     route.fulfill(response=response, json=data)
 
 
@@ -229,5 +240,54 @@ def test_game_prices_require_current_exact_source_event_and_scope(browser, env, 
         assert all(word in results[0] for word in ('+120','-140','Spread','Total','241','CLE','UTA'))
         assert results[1] == results[0]
         assert not any(results[2:]), results
+    finally:
+        c.close()
+
+
+@pytest.mark.parametrize('size,theme', [(390, 'dark'), (1440, 'light'), (320, 'dark')])
+def test_discovery_rank_never_recovers_small_or_moved_groups(browser, env, monkeypatch, size, theme):
+    """Only the linked, active offer with ten independent trackers can be shown."""
+    import time
+    for flag in PROD_FLAGS + ('SCOUT_UI_V3', 'SCOUT_PUBLIC_RECORD'):
+        monkeypatch.setenv(flag, '1')
+    c = context(browser, env, dict(width=size, height=854))
+    c.add_init_script(f"localStorage.setItem('scout-theme','{theme}')")
+    sample = {}
+    c.route('**/api/upgrade/board?sport=nba*', lambda route: _paired_board(route, sample))
+
+    def aggregate(route):
+        rows = [['nba','prizepicks','test-row-'+str(i),16.5 if i==4 else 15.5,
+                 sample['event'],'standard',a,b] for i,(a,b) in
+                enumerate(((52,9),(10,31),(6,4),(9,0),(12,18)))]
+        route.fulfill(json=dict(at=int(time.time()), minimum=10, kind='tracked', rows=rows+[rows[0],[],None]))
+
+    c.route('**/api/upgrade/community', aggregate)
+    p = c.new_page()
+    errors = []
+    p.on('pageerror',lambda message: errors.append(str(message)))
+    p.set_default_timeout(9000)
+    try:
+        p.goto(env.url+'/#/board?sport=nba')
+        p.wait_for_selector(ROW)
+        select_view(p,'community')
+        p.locator('.rx-heat').first.wait_for()
+        visible = p.locator('.rx-heat article')
+        assert visible.count() == 3
+        names = p.locator('.rx-heat').inner_text()
+        assert 'Small sample' not in names and 'Changed offer' not in names
+        assert '≈60' in names and '41 members' in names
+        assert '0U' in names and 'Opposite sides' in names
+        assert 'Jo Edwards' not in p.locator('.rx-discovery').inner_text()
+        assert 'Tyree Jackson' in p.locator('.rx-discovery').inner_text()
+        no_h_scroll(p)
+        assert p.locator('.rx-discovery h3').evaluate("""el=>getComputedStyle(el).color===
+            getComputedStyle(el.closest('.rx-body')).color""")
+        p.locator('.rx-heat article').first.evaluate("el=>el.scrollIntoView({block:'center'})")
+        capture(p,f'members-{size}-{theme}')
+        p.locator('[data-rxf=crowd]').select_option('opposed')
+        assert visible.count() == 1 and 'Adrian Boyd' in visible.first.inner_text()
+        p.locator('[data-rxf=crowd]').select_option('both')
+        assert visible.count() == 2
+        assert not errors,errors
     finally:
         c.close()

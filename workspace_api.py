@@ -1685,6 +1685,9 @@ def get_me(h, srv, q, member, scratch, name):
                                      **__import__("archive_api").features(),   # [arch-1 line-timeline-1220] archive_1220
                                      **_extra_books(), **board_parity.features(), **ui_1209_features(), **build_modes.features(sports),
                                      **({"focus_tools": True} if research_focus.enabled() and _v3_request(h) else {}),
+                                     **({"onetime_room": True} if os.getenv("SCOUT_WB_ONETIME") == "1"
+                                        and os.getenv("SCOUT_RESEARCH_1220") != "0" and _v3_request(h)
+                                        and not scratch and not smoke_ns.active() and not h.load_test() else {}),
                                      **({"view_build": [s for s in SLIP_SPORTS if sports.get(s)]}
                                         if research_pool.enabled() and _v3_request(h) else {}),
                                      **({"pickem_ev": True} if os.getenv("SCOUT_PICKEM_EV", "").strip() == "1" else {}),
@@ -4285,6 +4288,11 @@ def handle(h, srv, method, path, q, n=0, prefix=None):
         import research_focus
         if research_focus.enabled():
             fn = research_focus.get_focus
+    if fn is None and name in ("onetime-room", "onetime-drafts") and _v3_request(h):
+        import research_room
+        if research_room.enabled():
+            fn = {("GET", "onetime-room"): research_room.get_room, ("GET", "onetime-drafts"): research_room.get_drafts,
+                  ("POST", "onetime-room"): research_room.post_room}.get((method, name))
     if (fn is None and name == "research-tickets" and method in ("GET", "POST")
             and os.environ.get("SCOUT_RESEARCH_1220") != "0"
             and os.environ.get("SCOUT_RESEARCH_TICKETS") != "0" and _v3_request(h)):

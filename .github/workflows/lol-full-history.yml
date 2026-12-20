@@ -188,6 +188,7 @@ jobs:
           tests/test_research_focus_browser.py
           tests/test_research_game_views_browser.py
           tests/test_research_pool_browser.py
+          tests/test_research_room_browser.py
           tests/test_research_tickets_browser.py
           tests/test_research_updates_browser.py
           tests/test_research_views_browser.py
