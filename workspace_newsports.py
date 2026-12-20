@@ -555,6 +555,13 @@ def _record(row, sport, shared=None):
     if "forecast" not in row:
         return _bare_record(row, sport)
     o, f, h = row["offer"], row["forecast"], row.get("history") or {}
+    # grades-cbb-1220 (cbb-1; SPORTS_CBB_GRADES on the sports service): the sports service gave this CBB row cbb-1's chance and
+    # policy. The shown chance, side, projection and grade then come from cbb-1 (one model per row); the receipt stays the join.
+    c1 = row.get("cbb1") if sport == "cbb" and (row.get("policy") or {}).get("policy") == "cbb-1" else None
+    if c1:
+        f = dict(f, p_over=c1["p_over"], p_under=c1["p_under"], p_push=c1["p_push"], projection=c1["mean"], sample=c1["games"])
+        row = dict(row, forecast=f)
+    # /grades-cbb-1220
     ident = row["identity"]
     g = _graded(row)
     decided = 1 - f["p_push"]
@@ -595,6 +602,14 @@ def _record(row, sport, shared=None):
         rec["scout"].update(side=s, p_side=p, grade=letter, units=stake, stake_reason=f"Stake {stake:g}U", hold=None,
                             p_over=f["p_over"] / decided, p_under=f["p_under"] / decided, p_push=f["p_push"])
         rec["slip_ok"] = True
+    elif c1:                                            # grades-cbb-1220: cbb-1 Lean (0U, view only) on the model's own side
+        _estimate(rec, f, o.get("sides") or {})
+        sc, pol = rec["scout"], row["policy"]
+        sc["model_version"] = "cbb-1"
+        if pol.get("letter") == "Lean" and sc.get("side") and sc["side"] == pol.get("chosen_side"):
+            sc.update(grade="Lean", units=0.0, stake_reason="0U", hold=None,
+                      validation={"kind": "lean", "label": "Lean " + sc["side"].capitalize(),
+                                  "detail": pol.get("why") or "Lean: no letter on this market yet."})
     else:
         if sport == "cbb" and row.get("rotation"):
             _college_projection(row, rec["scout"])

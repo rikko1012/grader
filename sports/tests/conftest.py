@@ -24,6 +24,7 @@ def private_sports_data(monkeypatch, tmp_path):
     monkeypatch.delenv("ODDS_API_KEY", raising=False)
     monkeypatch.delenv("SPORTS_ODDSAPI", raising=False)
     monkeypatch.setenv("SPORTS_SEL1", "0")                # sel-1 (live default ON) is turned on by its own tests
+    monkeypatch.setenv("SPORTS_CBB_GRADES", "0")         # grades-cbb-1220 (live default ON): test_cbb_grades_1220.py turns it on
     monkeypatch.setenv("SPORTS_CONTEXT_INLINE", "1")      # snapshot builds compute player context in-process
     monkeypatch.setenv("SPORTS_MEMORY_MB", "512")         # the Starter plan unless a test sets another (never the CI box)
     for k in ("SPORTS_CHILD_BUDGET_MB", "SPORTS_MAX_HEAVY", "SPORTS_HEAVY_SLOTS"):
