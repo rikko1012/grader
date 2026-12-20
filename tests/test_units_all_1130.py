@@ -260,6 +260,7 @@ def test_board_and_card_agree_on_a_gated_letter(ua_on, site):
 # ------------------------------------------------------------------------------------------------------------- LoL / NBA / NFL
 def test_flag_off_workspace_records_are_the_base_commits(env, monkeypatch):
     monkeypatch.setenv("SCOUT_UNITS_ALL", "0"); monkeypatch.setenv("SCOUT_SIDE_FACTS", "0")      # os-3 too: the full rollback = the base output
+    monkeypatch.setattr(server, "PP_OPEN_LINK", False)        # unpark-1220: the links are on by default; PP_OPEN_LINK=0 is part of the base
     gold = json.loads(GOLDEN.read_text(encoding="utf-8"))
     for sp in ("nba", "nfl", "lol"):
         st, doc = get(env, f"board?sport={sp}")
