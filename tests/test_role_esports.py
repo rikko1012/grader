@@ -99,6 +99,19 @@ def test_hltv_query_complete_maps_only_and_stat_roles(monkeypatch):
         data = query()[1]["IGL"]["markets"]
         assert data["kills|map1"]["avg"] == 9.5
         assert data["hs|map1"]["games"] == 8 and data["kills|maps12"]["avg"] == 35
+        # Actual HLTV single-map queue rows store a map slug and round scores.
+        db.execute("UPDATE scrape_queue SET format='d2',score1=13,score2=9 WHERE matchid=14")
+        assert query()[1]["IGL"]["markets"] == data
+        db.execute("UPDATE scrape_queue SET score1=12 WHERE matchid=14")
+        assert query()[1]["IGL"]["markets"]["kills|map1"]["avg"] == 8.5
+        db.execute("UPDATE scrape_queue SET format='mrg',score1=13,score2=9 WHERE matchid=1")
+        assert "kills|maps12" not in query()[1]["IGL"]["markets"]
+        # Older completed matches have no format or series scores. Each
+        # finished map still has its number, score pair and player data.
+        db.execute("UPDATE scrape_queue SET format=NULL,score1=NULL,score2=NULL WHERE matchid=1")
+        assert query()[1]["IGL"]["markets"]["kills|maps12"]["avg"] == 35
+        db.execute("UPDATE matches SET score=12 WHERE matchid=1 AND mapid=7 AND teamid=3")
+        assert "kills|maps12" not in query()[1]["IGL"]["markets"]
         db.execute("UPDATE match_overview SET forfeited_maps=1")
         assert query() == ({}, {})
 

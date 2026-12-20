@@ -19,11 +19,18 @@ import time
 _CS2 = """
 WITH played AS MATERIALIZED (
     SELECT mm.matchid,mm.mapid,mm.mapstatsid,mm.number,mo.date,q.score1+q.score2 AS played,
+           q.format AS fmt,q.score1 AS s1,q.score2 AS s2,
            (SELECT count(*) FROM map_rounds r WHERE r.mapstatsid=mm.mapstatsid) AS nr
     FROM match_overview mo JOIN scrape_queue q USING(matchid) JOIN match_maps mm USING(matchid)
     WHERE mo.date >= %s AND mo.date <= %s AND mo.forfeited_maps=0 AND q.status='done'
       AND mm.number BETWEEN 1 AND 3 AND mm.mapstatsid IS NOT NULL
-      AND ((q.format='bo1' AND q.score1+q.score2=1)
+      -- New best-of-one records carry a map code and a round score.
+      -- Older imports have no queue scores. Only count complete numbered
+      -- maps from done, non-forfeited series with verified scores below.
+      AND ((q.format IS NULL AND q.score1 IS NULL AND q.score2 IS NULL)
+        OR (q.format IN ('mrg','anc','nuke','d2','inf','cch','anb','ovp','trn','bo1')
+            AND mm.number=1 AND NOT EXISTS (SELECT 1 FROM match_maps other
+                                           WHERE other.matchid=mm.matchid AND other.number>1))
         OR (q.format='bo3' AND ((q.score1=2 AND q.score2 IN (0,1)) OR (q.score2=2 AND q.score1 IN (0,1))))
         OR (q.format='bo5' AND ((q.score1=3 AND q.score2 IN (0,1,2)) OR (q.score2=3 AND q.score1 IN (0,1,2))))))
 SELECT ps.playerid,p.name,t.name,m.matchid,m.date,m.number,m.played,ps.k,h.hs,NULL,NULL,NULL
@@ -33,6 +40,12 @@ JOIN matches a ON a.matchid=m.matchid AND a.mapid=m.mapid AND a.teamid=ps.teamid
 JOIN matches b ON b.matchid=m.matchid AND b.mapid=m.mapid AND b.teamid<>ps.teamid AND b.sideid=0
 LEFT JOIN map_headshots h ON h.mapstatsid=m.mapstatsid AND h.playerid=ps.playerid
 WHERE a.score<>b.score AND a.score+b.score>0 AND (m.nr=0 OR m.nr>=a.score+b.score)
+  AND (m.fmt IN ('bo3','bo5') OR (
+      (m.fmt IS NULL OR (m.fmt='bo1' AND m.played=1)
+       OR (m.s1=a.score AND m.s2=b.score) OR (m.s1=b.score AND m.s2=a.score))
+      AND ((a.score=13 AND b.score BETWEEN 0 AND 11) OR (b.score=13 AND a.score BETWEEN 0 AND 11)
+        OR (a.score>=16 AND (a.score-16)/3*3=a.score-16 AND a.score-b.score BETWEEN 2 AND 4)
+        OR (b.score>=16 AND (b.score-16)/3*3=b.score-16 AND b.score-a.score BETWEEN 2 AND 4))))
 ORDER BY ps.playerid,m.date DESC,m.matchid DESC,m.number DESC
 """
 
