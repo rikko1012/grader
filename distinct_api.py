@@ -1,0 +1,434 @@
+"""distinct-1220 routes (WAVE_B_SPEC.md section 4: D-N1, D-N5 + K6 slip, D-N6, D-N7, D-N15; D-N9 share card is client only).
+Registered by one tagged hunk in workspace_api.handle(): route(method, name) answers None for an unknown name or a switched-off
+feature, so a flag at "0" leaves the unknown-route answer (404 GET / 403 POST) byte for byte.
+
+Routes under /api/upgrade/ (members only, the caller's identity and prefix gate):
+  POST slip-explain  {legs}            SCOUT_WB_SLIP_CHECK  slip balance check + "Explain this slip" (distinct_core.slip_facts)
+  POST genie-slip    {legs, question}  SCOUT_WB_GENIE_SLIP + SCOUT_GENIE=1   Ask the Genie about the slip, daily Genie cap
+  GET  pick-events                     SCOUT_WB_TRACK_WATCH tracked-pick watch events (contract: cs2_scout_ops/logs/upgrade_1220/distinct_api.md)
+  GET  my-review                       SCOUT_WB_MYPICKS     line seen vs close per receipt + My tendencies + slip check times
+Each flag is ON unless set to "0" (read per request; Render "<FLAG>=0" is the rollback, no deploy).
+
+Load (~700 members): no route runs a per-request scan. Board records are the shared parsed board (workspace_books.records), indexed
+once per board body. Answers are kept: slip-explain by (legs, board bodies) for every member alike; pick-events and my-review per
+member by (receipt revision, board bodies) in a bounded LRU. Receipt reads are one indexed query each (receipts_member), at most
+COMPUTE_SLOTS at once (a busy server answers 503 + Retry-After, the page keeps what it shows), and never through Store.mine's single
+page slot, so My picks is never starved. Per-member limits: 30 a minute (slip-explain, pick-events, my-review), the Genie's own 10."""
+import json
+import os
+import threading
+import time
+from datetime import datetime, timedelta, timezone
+
+import distinct_core as core
+
+FLAGS = {"slip-explain": "SCOUT_WB_SLIP_CHECK", "genie-slip": "SCOUT_WB_GENIE_SLIP", "pick-events": "SCOUT_WB_TRACK_WATCH",
+         "my-review": "SCOUT_WB_MYPICKS"}
+CLIENT_FLAGS = ("SCOUT_WB_SLIP_CHECK", "SCOUT_WB_GENIE_SLIP", "SCOUT_WB_TRACK_WATCH", "SCOUT_WB_MYPICKS", "SCOUT_WB_SHARE_CARD")
+PER_MIN = 30
+COMPUTE_SLOTS = 4
+COMPUTE_WAIT = 4.0
+WATCH_DAYS = 14                 # receipts tracked in the last 14 days can still be before their start
+WATCH_ROWS = 300
+REVIEW_ROWS = 2000              # My tendencies: the newest 2,000 receipts (the record's own RECORD_SCAN)
+CLOSE_ROWS = 200                # line seen vs close: the newest 200 started receipts
+REVIEW_TTL = 600                # a closing line saved after the page was kept is read within 10 minutes
+EVENTS_MAX = 50
+BODY_MAX = 8192
+
+_HITS = {"explain": {}, "events": {}, "review": {}, "genie": {}}
+_SLOTS = threading.BoundedSemaphore(COMPUTE_SLOTS)
+_BOARDS = {}                    # sport -> (records list object, core.Board)
+_BOARDS_LOCK = threading.Lock()
+_LOCK = threading.Lock()
+_CACHE = None
+
+
+class Busy(Exception):
+    pass
+
+
+def on(flag):
+    return os.environ.get(flag, "1").strip().lower() not in ("0", "false", "off", "no")
+
+
+def any_on():
+    return any(on(f) for f in CLIENT_FLAGS)
+
+
+def features():
+    """What the page script may show (also served inside pick-events / my-review answers)."""
+    import workspace_genie
+    return {"slip_check": on(FLAGS["slip-explain"]), "genie_slip": on(FLAGS["genie-slip"]) and workspace_genie.enabled(),
+            "track_watch": on(FLAGS["pick-events"]), "mypicks": on(FLAGS["my-review"]), "share_card": on("SCOUT_WB_SHARE_CARD")}
+
+
+def _cache():
+    global _CACHE
+    if _CACHE is None:
+        import workspace_api as wa
+        with _LOCK:
+            if _CACHE is None:
+                _CACHE = wa.Lru(n=4096, cap=12 * 1024 * 1024)
+    return _CACHE
+
+
+def reset():
+    global _CACHE
+    _CACHE = None
+    _BOARDS.clear()
+    for d in _HITS.values():
+        d.clear()
+
+
+def route(method, name):
+    """The handler for (method, name), or None (unknown name or its flag at "0")."""
+    if name == "slip-explain" and method == "POST" and on(FLAGS[name]):
+        return post_slip_explain
+    if name == "genie-slip" and method == "POST" and on(FLAGS[name]):
+        import workspace_genie
+        return post_genie_slip if workspace_genie.enabled() else None
+    if name == "pick-events" and method == "GET" and on(FLAGS[name]):
+        return get_pick_events
+    if name == "my-review" and method == "GET" and on(FLAGS[name]):
+        return get_my_review
+    return None
+
+
+# ---------------------------------------------------------------------------------------------------------------- shared inputs
+
+def board(srv, sport):
+    """(core.Board, snapshot) of one sport's shared board, indexed once per board body; (None, None) when no board was read."""
+    import workspace_books
+    try:
+        recs, s = workspace_books.records(srv, sport)
+    except Exception:                               # noqa: BLE001 - a board blip: nothing is said about that sport
+        return None, None
+    if recs is None:
+        return None, None
+    hit = _BOARDS.get(sport)
+    if hit and hit[0] is recs:
+        return hit[1], s
+    with _BOARDS_LOCK:
+        hit = _BOARDS.get(sport)
+        if hit and hit[0] is recs:
+            return hit[1], s
+        b = core.Board(recs)
+        _BOARDS[sport] = (recs, b)
+        return b, s
+
+
+def _feeds_ok(snaps, now):
+    def ok(sport, platform):
+        s = snaps.get(sport)
+        if not s:
+            return False
+        at = s.get("at")
+        fresh = core.num(at) and now - float(at) <= 300
+        return fresh and ((s.get("feeds") or {}).get(platform) or {}).get("state") == "ok"
+    return ok
+
+
+def _limited(h, srv, bucket, member, limit=PER_MIN):
+    if srv.studio_rate_ok(member, None, bucket=_HITS[bucket], limit=limit):
+        return False
+    h.send(429, {"error": f"Too many requests. The limit is {limit} a minute."})
+    return True
+
+
+def _slot():
+    if not _SLOTS.acquire(timeout=COMPUTE_WAIT):
+        raise Busy()
+
+
+def _busy(h):
+    return h.send(503, {"error": "busy"}, headers={"Retry-After": "2"})
+
+
+def _send_cached(h, srv, key, build):
+    """A kept answer for `key` or one build of it (bytes), sent with ETag / gzip / 304 like /mine."""
+    import workspace_api as wa
+    c = _cache()
+    ent = c.get(key)
+    if ent is None:
+        _slot()
+        try:
+            ent = c.get(key)
+            if ent is None:
+                ent = wa._entry(build(), key)
+                c.put(key, ent)
+        finally:
+            _SLOTS.release()
+    return wa._send_private(h, srv, ent)
+
+
+# ---------------------------------------------------------------------------------------------------------------- slip legs
+
+def _legs(d, allowed):
+    """The member's slip legs, validated as /recheck validates them, plus the optional identity fields the hub keeps."""
+    import workspace_api as wa
+    legs = wa._legs_of(d)
+    if legs is None:
+        return None
+    out = []
+    for l in legs:
+        if not allowed.get(l["sport"]):
+            return None
+        x = {k: l.get(k) for k in ("id", "sport", "book", "row_id", "side", "line", "player", "team")}
+        for k in ("event_id", "player_key", "stat", "period", "line_type", "stat_label"):
+            v = l.get(k)
+            if v is not None and (not isinstance(v, str) or len(v) > 160):
+                return None
+            x[k] = v
+        out.append(x)
+    return out
+
+
+def _facts(srv, legs):
+    import workspace_build_modes as wbm
+    sports = sorted({l["sport"] for l in legs})
+    boards = {s: board(srv, s)[0] for s in sports}
+    try:
+        table = wbm.table()
+    except Exception:                               # noqa: BLE001 - no pair table: the balance facts still stand
+        table = None
+    return core.slip_facts(legs, boards, table), boards
+
+
+def _legs_sig(legs):
+    return json.dumps([[l["sport"], l["book"], l["row_id"], l["side"], l["line"], l.get("event_id"), l.get("player_key"), l.get("stat"),
+                        l.get("period"), l.get("line_type")] for l in legs], separators=(",", ":"))
+
+
+def post_slip_explain(h, srv, q, member, scratch, name, n):
+    import workspace_api as wa
+    if n > BODY_MAX:
+        h.rfile.read(n)
+        return h.send(413, {"error": "request too large"})
+    d = wa._read_json(h, srv, n)
+    legs = _legs(d, wa.access(h, srv, q)) if d else None
+    if not legs:
+        return h.send(400, {"error": "bad slip"})
+    if _limited(h, srv, "explain", member):
+        return None
+    sig = _legs_sig(legs)
+    boards_key = tuple((s, id(_BOARDS.get(s, (None,))[0])) for s in sorted({l["sport"] for l in legs}))
+    try:
+        def build():
+            facts, _ = _facts(srv, legs)
+            facts["as_of"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
+            return core.dumps(facts)
+        # the board bodies are read inside build(); the key carries the bodies seen before it, so a new board is a new key
+        return _send_cached(h, srv, ("dx_explain", sig, boards_key), build)
+    except Busy:
+        return _busy(h)
+
+
+def post_genie_slip(h, srv, q, member, scratch, name, n):
+    """K6 `slip`: one question about the member's slip, answered from slip_facts only; charged to the Genie's daily cap only when
+    answered (workspace_genie.reserve), never in the smoke-test namespace."""
+    import smoke_ns
+    import workspace_api as wa
+    import workspace_genie as genie
+    if smoke_ns.active():
+        h.rfile.read(n)
+        return h.send(403, {"error": "not in the test namespace"})
+    if n > BODY_MAX:
+        h.rfile.read(n)
+        return h.send(413, {"error": "request too large"})
+    d = wa._read_json(h, srv, n)
+    if not d:
+        return h.send(400, {"error": "body must be a JSON object"})
+    question = d.get("question")
+    if not isinstance(question, str) or not question.strip():
+        return h.send(400, {"error": "question must be text"})
+    if len(question) > genie.QUESTION_MAX:
+        return h.send(413, {"error": "question_too_long", "max": genie.QUESTION_MAX})
+    legs = _legs(d, wa.access(h, srv, q))
+    if not legs:
+        return h.send(400, {"error": "bad slip"})
+    if _limited(h, srv, "genie", member, genie.PER_MIN):
+        return None
+    try:
+        _slot()
+    except Busy:
+        return _busy(h)
+    try:
+        facts, _ = _facts(srv, legs)
+    finally:
+        _SLOTS.release()
+    out = core.genie_slip(facts, question.strip(), persona=genie.persona_on())
+    if out["matched"]:
+        try:
+            ok, quota = genie.reserve(wa.data_dir(), member)
+        except genie.sqlite3.Error:
+            return _busy(h)
+        if not ok:
+            return h.send(429, {"error": "daily_limit_reached", "quota": quota})
+    else:
+        quota = genie.quota(wa.data_dir(), member)
+    return h.send(200, dict(out, quota=quota))
+
+
+# ---------------------------------------------------------------------------------------------------------------- receipts
+
+_WATCH_SQL = ("SELECT receipt_id, sport, platform, row_id, side, line, line_type, start_utc, tracked_at, "
+              "json_extract(payload, '$.scout_side') AS scout_side, json_extract(payload, '$.player') AS player, "
+              "json_extract(payload, '$.stat_label') AS stat_label, json_extract(payload, '$.period_label') AS period_label, "
+              "json_extract(payload, '$.matchup') AS matchup FROM receipts WHERE member = ? AND tracked_at >= ? "
+              "ORDER BY tracked_at DESC LIMIT ?")
+_REVIEW_SQL = ("SELECT r.receipt_id, r.slip_id, r.sport, r.platform, r.side, r.line, r.line_type, r.start_utc, r.match_key, r.nick, r.prop, "
+               "r.scope, r.settle_key, json_extract(r.payload, '$.scout_side') AS scout_side, "
+               "json_extract(r.payload, '$.stat_label') AS stat_label, json_extract(r.payload, '$.period_label') AS period_label "
+               "FROM receipts r WHERE r.member = ? ORDER BY r.tracked_at DESC LIMIT ?")
+
+
+def _rows(sql, args):
+    import workspace_api as wa
+    st = wa.store()
+    with st.reader() as con:
+        return [dict(r) for r in con.execute(sql, args)]
+
+
+def _board_ids(srv, sports):
+    out = []
+    for s in sorted(sports):
+        b = board(srv, s)
+        out.append((s, id(_BOARDS.get(s, (None,))[0]) if b[0] is not None else None))
+    return tuple(out)
+
+
+def events_for(srv, member, now=None):
+    """D-N1 provider for the bell (changelog-bell-1220 bell_feed.py may call this directly): this member's tracked-pick watch
+    events, newest tracked first, at most EVENTS_MAX. Each: {id, kind, receipt_id, sport, platform, player, stat_label,
+    period_label, side, line_seen, line_now, grader_side, chance, letter, text, tracked_at, start_utc, link}. Derived on read from the
+    member's receipts and the shared boards: an event lasts while its change stands (its id is stable for that change)."""
+    now = now if now is not None else time.time()
+    since = (datetime.fromtimestamp(now, timezone.utc) - timedelta(days=WATCH_DAYS)).isoformat(timespec="seconds")
+    rows = _rows(_WATCH_SQL, (member, since, WATCH_ROWS))
+    rows = [r for r in rows if (core.ts(r["start_utc"]) or now + 1) > now]
+    sports = sorted({r["sport"] for r in rows})
+    boards, snaps = {}, {}
+    for s in sports:
+        boards[s], snaps[s] = board(srv, s)
+    evs = core.watch_events(rows, boards, now=now, feeds_ok=_feeds_ok(snaps, now))
+    for e in evs:
+        e["link"] = "/#scout/picks?receipt=" + e["receipt_id"]
+    return evs[:EVENTS_MAX]
+
+
+def get_pick_events(h, srv, q, member, scratch, name):
+    import workspace_api as wa
+    if _limited(h, srv, "events", member):
+        return None
+    st = wa.store()
+    try:
+        rev = st.rev(member)
+    except Exception:                               # noqa: BLE001
+        return _busy(h)
+    # the sports with this member's receipts are not known before the read; the key uses every board body read so far
+    key = ("dx_events", member, rev, tuple((s, id(v[0])) for s, v in sorted(_BOARDS.items())))
+    try:
+        def build():
+            return core.dumps({"version": core.VERSION, "as_of": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                               "events": events_for(srv, member), "features": features()})
+        return _send_cached(h, srv, key, build)
+    except (Busy, wa.wstore.Busy):
+        return _busy(h)
+
+
+def _closes(srv, rows, now):
+    """{receipt_id: closing line} for started receipts whose market has a saved, non-stale close and whose tracked line sits on
+    that market's own move (closing_lines.in_band): an alternate line never borrows another line's close."""
+    import closing_lines as cl
+    import workspace_api as wa
+    out = {}
+    started = [r for r in rows if (core.ts(r["start_utc"]) or now + 1) <= now][:CLOSE_ROWS]
+    cs2 = []
+    for r in started:
+        if r["sport"] == "cs2":
+            i = wa._receipt_ident({"platform": r["platform"], "line_type": r["line_type"], "nick": r["nick"], "prop": r["prop"],
+                                   "scope": r["scope"]}, r["match_key"])
+            if i:
+                cs2.append((r, i))
+    if cs2 and cl.enabled():
+        try:
+            got = cl.lookup_idents([i for _, i in cs2], starts={i: r["start_utc"] for r, i in cs2})
+        except Exception:                           # noqa: BLE001 - no closing database: nothing is said
+            got = {}
+        for r, i in cs2:
+            row = got.get(i)
+            if row and not cl.is_stale(row) and cl.in_band(r["line"], row) and core.num(row.get("line")):
+                out[r["receipt_id"]] = float(row["line"])
+    lol = [(r, wa._lol_unit(r["settle_key"])) for r in started if r["sport"] == "lol"]
+    lol = [(r, u) for r, u in lol if u]
+    if lol:
+        try:
+            moves = wa._adapter("lol").line_moves(srv, [u for _, u in lol])
+        except Exception:                           # noqa: BLE001
+            moves = {}
+        for r, u in lol:
+            oc = moves.get(u)
+            if oc and cl.in_band(r["line"], {"open_line": oc[0], "line": oc[1]}):
+                out[r["receipt_id"]] = float(oc[1])
+    sp = [(r, wa._sports_offer(r, r["settle_key"])) for r in started if r["sport"] in ("nba", "nfl")]
+    sp = [(r, o) for r, o in sp if o]
+    if sp:
+        try:
+            moves = wa._adapter("nba").line_moves(srv, [(o[0], o[1], r["start_utc"]) for r, o in sp])
+        except Exception:                           # noqa: BLE001
+            moves = {}
+        for r, o in sp:
+            oc = moves.get(o)
+            if oc and cl.in_band(r["line"], {"open_line": oc[0], "line": oc[1]}):
+                out[r["receipt_id"]] = float(oc[1])
+    return out
+
+
+def review_for(srv, member, now=None):
+    """D-N6 + D-N15 + the slip review's per-slip check time (D-N7): {close: {receipt_id: {close, rel}}, close_summary, tendencies,
+    slips: {slip_id: {checked_at, problems}}}. No result, count of wins or money is read here."""
+    import workspace_api as wa
+    now = now if now is not None else time.time()
+    rows = _rows(_REVIEW_SQL, (member, REVIEW_ROWS))
+    closes = _closes(srv, rows, now)
+    close = {}
+    for r in rows:
+        c = closes.get(r["receipt_id"])
+        if c is not None:
+            close[r["receipt_id"]] = {"close": c, "rel": core.close_rel(r["side"], r["line"], c), "line_seen": r["line"]}
+    slip_ids = list(dict.fromkeys(r["slip_id"] for r in rows[:wa.wstore.PAGE_MAX]))
+    slips = {}
+    if slip_ids:
+        st = wa.store()
+        with st.reader() as con:
+            for i in range(0, len(slip_ids), 400):
+                part = slip_ids[i:i + 400]
+                for s in con.execute(f"SELECT slip_id, checks FROM slips WHERE member = ? AND slip_id IN ({','.join('?' * len(part))})", (member, *part)):
+                    try:
+                        c = json.loads(s["checks"] or "null") or {}
+                    except ValueError:
+                        c = {}
+                    slips[s["slip_id"]] = {"checked_at": c.get("checked_at"), "problems": len(c.get("fails") or [])}
+    return {"version": core.VERSION, "close": close, "close_summary": core.close_summary(list(close.values())),
+            "tendencies": core.tendencies(rows), "slips": slips}
+
+
+def get_my_review(h, srv, q, member, scratch, name):
+    import workspace_api as wa
+    st = wa.store()
+    try:
+        rev = st.rev(member)
+    except wa.wstore.Busy:
+        return _busy(h)
+    key = ("dx_review", member, rev, int(time.time() // REVIEW_TTL))
+    if _cache().get(key) is None and _limited(h, srv, "review", member):     # only a read that reaches the database counts
+        return None
+    try:
+        def build():
+            doc = review_for(srv, member)
+            doc.update(as_of=datetime.now(timezone.utc).isoformat(timespec="seconds"), features=features())
+            return core.dumps(doc)
+        return _send_cached(h, srv, key, build)
+    except (Busy, wa.wstore.Busy):
+        return _busy(h)

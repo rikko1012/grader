@@ -4054,6 +4054,9 @@ def handle(h, srv, method, path, q, n=0, prefix=None):
         fn = get_team_odds if team_odds.on() else None   # to-1 (SCOUT_TEAM_ODDS): off, "team-odds" is the unknown-route answer
     if fn is None and method == "POST" and name in FLAGGED_POST and board_parity.on(FLAGGED_POST[name][0]):
         fn = FLAGGED_POST[name][1]
+    if fn is None:                                   # distinct-1220 (distinct_api.py, SCOUT_WB_* each on unless "0"): off = the unknown-route answer
+        import distinct_api
+        fn = distinct_api.route(method, name)
     if fn is None:
         if method == "GET":
             return h.send(404, {"error": "not found"})
