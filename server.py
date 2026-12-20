@@ -5203,6 +5203,9 @@ SITE_ICONS = {"/favicon.ico": ("favicon.ico", "image/x-icon"), "/favicon-48.png"
               "/favicon-96.png": ("favicon-96.png", "image/png"), "/apple-touch-icon.png": ("apple-touch-icon.png", "image/png"),
               "/icon-192.png": ("icon-192.png", "image/png"), "/icon-512.png": ("icon-512.png", "image/png"),
               "/site.webmanifest": ("site.webmanifest", "application/manifest+json")}
+# aasa-1220: the iPhone app's Associated Domains file (webcredentials for the sign-in callback; applinks only for a shared
+# prop line "/" carrying all six keys). Static, public, identical on every host, never redirected (Apple's CDN needs a 200).
+AASA_PATH = "/.well-known/apple-app-site-association"
 
 
 def web_file(name):
@@ -6038,6 +6041,9 @@ class Handler(BaseHTTPRequestHandler):
             if u.path in SITE_ICONS:                        # favicon-1210: the brand mark for browser tabs + search results (public, any host)
                 f, ct = SITE_ICONS[u.path]
                 return self.send(200, web_file("icons/" + f), ct, {"Cache-Control": "public, max-age=604800"})
+            if u.path == AASA_PATH:                         # aasa-1220: public on any host, before every gate
+                return self.send(200, web_file(".well-known/apple-app-site-association"), "application/json",
+                                 {"Cache-Control": "public, max-age=3600"})
             if u.path == "/landing/og.png":                 # the link-preview image (original art, no numbers): public, cached like the screenshots
                 return self.send(200, web_file("landing/og.png"), "image/png", {"Cache-Control": "public, max-age=86400"})
             if legal.handles(u.path):                       # legal-1210: /terms /privacy /contact, public on every host (no flag)

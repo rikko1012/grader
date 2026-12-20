@@ -1,0 +1,30 @@
+{
+  "applinks": {
+    "details": [
+      {
+        "appIDs": [
+          "8F6KMHYFSY.com.propsgrader.ios"
+        ],
+        "components": [
+          {
+            "/": "/",
+            "?": {
+              "sport": "?*",
+              "player": "?*",
+              "stat": "?*",
+              "period": "?*",
+              "book": "?*",
+              "line": "?*"
+            },
+            "comment": "shared prop line only: all six keys"
+          }
+        ]
+      }
+    ]
+  },
+  "webcredentials": {
+    "apps": [
+      "8F6KMHYFSY.com.propsgrader.ios"
+    ]
+  }
+}
