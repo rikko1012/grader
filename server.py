@@ -8107,6 +8107,9 @@ if __name__ == "__main__":
     workspace_alerts.start(sys.modules[__name__])
     # ab-warm-1210 (SCOUT_AUTOBUILD_WARM): Auto-build's shared slip table / CS2 pool / EV gate built in the background after boot and kept
     # warm, so the first member's Auto-build is not the one that pays ~20 s. Its own daemon thread: /health never waits for it.
+    if os.getenv("SCOUT_ROLE_AVERAGES", "1") == "1":
+        threading.Thread(target=__import__("role_context").refresh_forever,
+                         args=(sys.modules[__name__],), daemon=True, name="role-averages").start()
     threading.Thread(target=__import__("workspace_api").autobuild_warm_forever, args=(sys.modules[__name__],), daemon=True, name="autobuild-warm").start()
     # potd-1 (SCOUT_POTD): the Pick of the Day pass - chooses, freezes and settles each sport's POTD from the boards' own snapshots,
     # every few minutes, never on a member request (the route reads the frozen store only). Off = the thread idles.

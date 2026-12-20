@@ -1971,6 +1971,41 @@
       d.__v3pFx = true; d.open = true;
     });
   }
+  /* Historical samples for this offer only. No grade, stake or implied direction. */
+  function rolePanel(r, doc) {
+    var c = doc && doc.role_context;
+    var text = function (s) { return typeof s === 'string' ? s.trim() : ''; };
+    var count = function (n) { return Number.isSafeInteger(n) && n > 0; };
+    if (!c || !r || !text(c.unit)) return '';
+    var personal = num(c.player_avg) && count(c.games);
+    var peers = num(c.peer_avg) && count(c.peers) && text(c.label);
+    var trend = personal && num(c.recent_avg) && num(c.previous_avg) && count(c.recent_games) && count(c.previous_games);
+    var note = text(c.role_change);
+    if (!peers && !trend && !(personal && note)) return '';
+    var title = c.kind === 'format' ? 'Format' : c.kind === 'usage' ? 'Usage' : 'Role';
+    title += peers ? (personal ? ' comparison' : ' average') : ' history';
+    var peak = peers && personal && c.player_avg >= 0 && c.peer_avg >= 0 ? Math.max(c.player_avg, c.peer_avg) : 0;
+    var average = function (v) { return v.toFixed(2).replace(/(\.\d)0$/, '$1'); };
+    var column = function (name, n, value) {
+      var bar = peak > 0 ? '<i aria-hidden="true"><i style="width:' + (value / peak * 100).toFixed(1) + '%"></i></i>' : '';
+      return '<div><span>' + esc(name) + '</span><b>' + average(value) + '</b><small>' + esc(n) + '</small>' + bar + '</div>';
+    };
+    var html = '<section class="v3p-role" aria-label="' + title + '"><div class="v3p-role__head"><strong>' + title +
+      '</strong><span>Avg ' + esc(c.unit) + '</span></div><div class="v3p-role__pair">';
+    var unit = /^(cs2|lol|dota|val|valorant|cod)$/.test(r.sport) ? 'series' : unitOf(r, c.games);
+    var name = text((r.player || {}).name);
+    if (personal) html += column(name || 'Player', c.games + ' ' + unit, c.player_avg);
+    if (peers) html += column(c.label, c.peers + (c.peers === 1 ? ' player' : ' players'), c.peer_avg);
+    html += '</div>';
+    if (trend) html += '<div class="v3p-role__trend"><span>Last ' + c.recent_games +
+      ' <b>' + average(c.recent_avg) + '</b></span><span>Previous ' + c.previous_games +
+      ' <b>' + average(c.previous_avg) + '</b></span></div>';
+    if (note) html += '<p>' + esc(note) + '</p>';
+    var group = peers ? 'All tracked players in this group' : '';
+    var basis = [group, text(c.basis)].filter(Boolean).join(' · ');
+    if (basis) html += '<small>' + esc(basis) + '</small>';
+    return html + '</section>';
+  }
   function matchupPanel(doc) {
     if (!doc) return '';
     var maps = doc.map_mix || [], hh = doc.h2h, html = '';
@@ -2048,7 +2083,7 @@
       afterTabs = put(box, 'v3p-duo', '', tabs);
       V.duos.mount(afterTabs, r, hmUrl(r, doc), nativeFetch);
     } else drop(box, 'v3p-duo');
-    var anchor = put(box, 'v3p-top2', chart2Html(r, doc, st, id) + ev3Html(r, doc, st, id, true) + matchupPanel(doc), afterTabs);
+    var anchor = put(box, 'v3p-top2', chart2Html(r, doc, st, id) + rolePanel(r, doc) + ev3Html(r, doc, st, id, true) + matchupPanel(doc), afterTabs);
     var gh = prof3Html(r, doc) + opp3Html(r, doc);
     if (gh) { anchor = put(box, 'v3p-game3', gh, anchor); anchor.classList.toggle('is-inline', !g); } else drop(box, 'v3p-game3');
     if (cur === 'game') openFx(box);
@@ -2069,7 +2104,7 @@
     drop(box, 'v3p-tmh');
     var lead = put(box, 'v3p-lead', matchHtml(r, doc) + metaHtml(r, doc), head);
     var dec = box.querySelector(':scope > #hub-decision'), tabs = box.querySelector(':scope > .h-card-tabs');
-    put(box, 'v3p-top2', chart2Html(r, doc, st, id) + key2Html(r, doc, st, id) + matchupPanel(doc), dec || lead);
+    put(box, 'v3p-top2', chart2Html(r, doc, st, id) + rolePanel(r, doc) + key2Html(r, doc, st, id) + matchupPanel(doc), dec || lead);
     var ph = poolHtml(r, doc, id);
     if (ph) put(box, 'v3p-pool2', ph, box.querySelector(':scope > .v3p-top2')); else drop(box, 'v3p-pool2');
     var anchor = tabs || box.lastElementChild;
@@ -2128,7 +2163,7 @@
     if (L3) paint3(box, r, doc, st, id, head);
     else if (L2) paint2(box, r, doc, st, id, head);
     else {
-      var lead = put(box, 'v3p-lead', leadHtml(r, doc, st), head);
+      var lead = put(box, 'v3p-lead', leadHtml(r, doc, st) + rolePanel(r, doc), head);
       var anchor = lead;
       if (r.sport === 'cs2') {
         var mh = mapsHtml(r, doc, id);

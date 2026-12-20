@@ -875,6 +875,12 @@ def default_jobs():
             timeout_s=90, flag="SCOUT_NEWSPORT_MEMBER_SNAPSHOT", cap_mb=180,
             cls=LIGHT, prio=6, locks=("new-sports-member",), fail_wait_max_s=120,
             cap_fixed_mb=180, starve_after_s=60)
+        if os.environ.get("SCOUT_ROLE_AVERAGES", "1") == "1":
+            J["role-averages"] = dict(
+                argv=_py("-m", "sports.role_publish"), every_s=180, timeout_s=65,
+                flag="SCOUT_NEWSPORT_MEMBER_SNAPSHOT", cap_mb=180, cap_fixed_mb=180,
+                cls=LIGHT, prio=8, locks=("role-averages",), fail_wait_max_s=300,
+                starve_after_s=600)
     scale, two = cap_scale(), max_heavy() >= 2
     for name, spec in J.items():
         key = "SPORTS_JOB_" + name.upper().replace("-", "_")

@@ -619,4 +619,5 @@ def line(view, book, rid):
     if other and not games:
         doc["related_boxes"] = json.loads(other)
         doc["history"]["unavailable"] = r["scout"]["validation"]["detail"]
-    return 200, _dump(workspace_h2h.enrich(doc))
+    import role_context
+    return 200, _dump(role_context.enrich(workspace_h2h.enrich(doc)))

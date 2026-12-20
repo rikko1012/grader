@@ -1,3 +1,19 @@
+/* Role context shares the head-to-head palette. Each meter starts at zero and uses the same maximum. */
+#hub-detail .v3p-role{margin-block:18px;padding:16px;border-radius:15px;background:var(--c-raise,var(--sc-s1));border:1px solid var(--c-line,var(--sc-hair));color:var(--c-text,var(--sc-text));font-size:14px;line-height:1.45;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+#hub-detail .v3p-role__head,#hub-detail .v3p-role__trend{display:flex;align-items:baseline;flex-wrap:wrap;gap:4px 18px;justify-content:space-between}
+#hub-detail .v3p-role__head strong{font:800 17px/1.3 var(--pg-title,system-ui);letter-spacing:-.025em}
+#hub-detail .v3p-role :is(small,.v3p-role__head span,.v3p-role__trend){font-size:13px;color:var(--c-muted,var(--sc-muted))}
+#hub-detail .v3p-role__pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;margin-top:13px}
+#hub-detail .v3p-role__pair>div{display:flex;flex-wrap:wrap;gap:0 8px;align-items:baseline;align-content:flex-end;color:var(--pg-left)}
+#hub-detail .v3p-role__pair>div+div{color:var(--pg-right)}
+#hub-detail .v3p-role__pair>div:only-child{grid-column:1/-1}
+#hub-detail .v3p-role__pair span{width:100%;font-weight:650}
+#hub-detail .v3p-role__pair b{font-size:24px;line-height:1.4;letter-spacing:-.035em}
+#hub-detail .v3p-role__pair i{display:block;height:4px;border-radius:4px;background:currentColor}
+#hub-detail .v3p-role__pair>div>i{width:100%;margin-top:6px;background:var(--c-line,var(--sc-hair))}
+#hub-detail .v3p-role__trend{margin-top:14px;border-top:1px solid var(--c-line,var(--sc-hair));padding-top:10px;justify-content:start}
+#hub-detail .v3p-role__trend b{color:var(--c-text,var(--sc-text));margin-left:3px}
+#hub-detail .v3p-role>small,#hub-detail .v3p-role>p{display:block;margin:8px 0 0}
 /* cl-7 (2026-12-03): card layout 3. Selection rail + one research view at a time (phone: selection, tabs, view). Off by default
    (?card=3). Few containers: only the selection is a surface; research sits on the page with spacing and hairlines. */
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3{--c-bg:#0c0e11;--c-raise:#15181d;--c-line:rgba(255,255,255,.09);--c-line2:rgba(255,255,255,.17);--c-text:#f3f5f7;--c-muted:#a3abb6;--c-faint:#7b8490;--c-blue:#4aa8ff;--c-blue-ink:#06121f;--c-over:#3ecf9a;--c-under:#e2a53f;--c-push:#8a93a0;--c-miss:#f0616d;

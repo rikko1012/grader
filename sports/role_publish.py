@@ -1,0 +1,110 @@
+"""Bounded background league aggregates. No provider requests or forecast writes."""
+from datetime import datetime, timezone
+import json
+import os
+from pathlib import Path
+import time
+
+from . import config
+
+SPORTS = ("nba", "nhl", "cbb", "nfl", "soccer", "tennis", "cfb", "valorant", "cod", "wnba", "mlb")
+MAX_BYTES = 6 * 1024 * 1024
+EXPIRY = 24 * 3600
+REFRESH = 3 * 3600
+
+
+def enabled():
+    return os.getenv("SCOUT_ROLE_AVERAGES", "1") == "1"
+
+
+def folder():
+    return Path(config.DATA_DIR) / "role-averages"
+
+
+def _write(path, data):
+    # Single writer via the scheduler. A kill leaves at most one replaceable scratch file.
+    tmp = path.with_suffix(".tmp")
+    tmp.write_bytes(data)
+    os.replace(tmp, path)
+
+
+def _build(sport, seconds):
+    root = Path(config.DATA_DIR) / "new_sports"
+    if sport in ("nba", "nfl"):
+        from . import role_league
+        return role_league.build(root, sport, seconds=seconds)
+    if sport in ("soccer", "tennis"):
+        from . import role_court
+        return role_court.build(sport, seconds=seconds)
+    path = root / sport / "history.db"
+    if not path.is_file():
+        return None
+    from .new_sports import role_league
+    return role_league.build(path, sport, datetime.now(timezone.utc).isoformat(),
+                             deadline=time.monotonic() + seconds)
+
+
+def _publish(path, sport, item):
+    if not item or not (item.get("cohorts") or item.get("competitions")):
+        return "waiting"
+    if item["sport"] != sport:
+        raise ValueError("league mismatch")
+    data = json.dumps(item, separators=(",", ":"), allow_nan=False).encode()
+    if len(data) > MAX_BYTES:
+        raise ValueError("snapshot over budget")
+    _write(path, data)
+    return "published"
+
+
+def run():
+    if not enabled():
+        return {}
+    directory = folder()
+    directory.mkdir(parents=True, exist_ok=True)
+    cursor = directory / "cursor"
+    try:
+        start = int(cursor.read_text()) % len(SPORTS)
+    except (OSError, ValueError):
+        start = 0
+    until = time.monotonic() + 42
+    report = {}
+    for i in range(start, start + len(SPORTS)):
+        remaining = until - time.monotonic()
+        if remaining < 9:
+            break
+        sp = SPORTS[i % len(SPORTS)]
+        file = directory / (sp + ".json")
+        if file.exists() and 0 <= time.time() - file.stat().st_mtime < REFRESH:
+            continue
+        _write(cursor, str((i + 1) % len(SPORTS)).encode())
+        try:
+            report[sp] = _publish(file, sp, _build(sp, min(28, remaining - 1)))
+        except Exception as exc:
+            # A single bad/missing source never invalidates the previous complete file.
+            report[sp] = type(exc).__name__
+    return report
+
+
+def snapshot(req):
+    """Authenticated member read of saved position groupings, counts and means only."""
+    sp = req.query.get("sport")
+    if not enabled() or sp not in SPORTS:
+        return 404, {"error": "not_found"}
+    path = folder() / (sp + ".json")
+    try:
+        info = path.stat()
+        if 0 <= time.time() - info.st_mtime <= EXPIRY and 0 < info.st_size <= MAX_BYTES:
+            with path.open("rb") as f:
+                body = f.read(MAX_BYTES + 1)
+            if len(body) <= MAX_BYTES:
+                return 200, body
+    except OSError:
+        pass
+    return 200, {"sport": sp, "state": "waiting"}
+
+
+if __name__ == "__main__":
+    report = run()
+    print(json.dumps(report))
+    if report and all(v not in ("waiting", "published") for v in report.values()):
+        raise SystemExit(1)
