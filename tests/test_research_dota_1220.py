@@ -46,3 +46,49 @@ def test_only_rows_before_the_start_count():
     rec["event"]["start_utc"] = (datetime.now(timezone.utc) - timedelta(days=5, hours=12)).strftime("%Y-%m-%dT%H:%M:%SZ")
     gl = D.gamelog(rec, ent)
     assert len(gl["series"]) == 12 - 4               # series ended 2..5 days ago are after this start
+
+
+class _H:
+    def __init__(self):
+        self.out = None
+
+    def send(self, status, body, headers=None):
+        self.out = (status, json.loads(body) if isinstance(body, (bytes, bytearray)) else body)
+
+
+def _route(monkeypatch, recs, ent, tab="gamelog", split=False, flag="1"):
+    import server
+    import research_api
+    import research_cache
+    import workspace_api as wa
+    import workspace_dota as wd
+    from tests.test_dota_cards import snapshot
+    monkeypatch.setenv("SCOUT_DOTA_CARD_DATA", flag)
+    snap = snapshot(recs, ent)
+    monkeypatch.setattr(wd, "snapshot", lambda srv, sport: snap)
+    monkeypatch.setattr(wa, "_sport_q", lambda h, srv, q: q.get("sport"))
+    server._RESULTS.clear()
+    research_cache.clear()
+    r = recs[0]
+    q = {"sport": "dota", "book": r["offer"]["platform"], "id": r["offer"]["offer_id"], "tab": tab}
+    h = _H()
+    if split:
+        research_api.get_split(h, server, dict(q, last="5"), "m-dota-test", False, "research-split")
+    else:
+        research_api.get_research(h, server, q, "m", False, "research")
+    return h.out
+
+
+def test_dota_routes_follow_the_card_gates(monkeypatch):
+    now = datetime.now(timezone.utc)
+    recs, ent = ud_records(), entry(now=now)
+    st, doc = _route(monkeypatch, recs[:1], ent)
+    assert st == 200 and doc["market"] == "kills:12" and len(doc["series"]) == 12
+    st, doc = _route(monkeypatch, recs[:1], ent, split=True)
+    assert st == 200 and doc["n"] == 5 and doc["split_chance"]["available"] is False
+    st, doc = _route(monkeypatch, recs[:1], ent, tab="defense")
+    assert st == 200 and doc["available"] is False
+    st, doc = _route(monkeypatch, recs[:1], ent, flag="0")              # SCOUT_DOTA_CARD_DATA off: the card shows no history
+    assert st == 200 and doc == {"sport": "dota", "available": False, "reason": D.NO_DATA}
+    st, doc = _route(monkeypatch, recs[:1], None)                     # no DLTV identity
+    assert st == 200 and doc["available"] is False

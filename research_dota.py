@@ -10,11 +10,22 @@ distribution to re-read), series results / win chances / team form (the history 
 and similar (they need a league-wide read the refresh does not make)."""
 import research_core as rc
 
-STATS = ("kills", "deaths", "assists", "fantasy")
+STATS = ("kills", "deaths", "assists", "kills_assists", "fantasy")
 BLOWOUT_KILLS = 15
 BLOWOUT_RULE = f"A stomp: a counted map ended {BLOWOUT_KILLS}+ team kills apart."
 NOT_STORED = ("result", "won", "winp_lo", "winp_hi", "tier", "env", "rank_lo", "rank_hi", "rounds_lo", "rounds_hi", "no_high")
 GAME_FIELDS = ("n", "hero", "role", "kills", "deaths", "assists", "gpm", "xpm", "last_hits", "team_kills", "opp_kills", "fantasy")
+NO_DATA = "No player history is shown for this line."
+
+
+def gate(rec, entry):
+    """The card's own gates (workspace_dota.line_doc): SCOUT_DOTA_CARD_DATA on, a scoring format with a confirmed table
+    (history_supported) and a DLTV identity for the player. -> None when the line may show history, else the reason."""
+    import dota_history
+    import workspace_dota
+    if not dota_history.card_data_enabled() or not workspace_dota.history_supported(rec) or entry is None:
+        return NO_DATA
+    return None
 NO_CHANCE = {"available": False, "reason": "The Dota forecast keeps no distribution that can be re-read on a filtered sample."}
 
 
@@ -50,7 +61,8 @@ def build(rec, entry):
             "n": r[pd.NUMBER], "hero": r[pd.HERO], "role": pd.ROLE_NAMES.get(role, role), "kills": r[pd.KILLS], "deaths": r[pd.DEATHS],
             "assists": r[pd.ASSISTS], "gpm": r[pd.GPM], "xpm": r[pd.XPM], "last_hits": pd.col(r, pd.LAST_HITS),
             "team_kills": pd.col(r, pd.TEAM_KILLS), "opp_kills": pd.col(r, pd.OPP_KILLS),
-            "fantasy": None if cents is None else fantasy_value(cents), "full_board": bool(pd.col(r, pd.FULL_BOARD))}
+            "fantasy": None if cents is None else fantasy_value(cents), "full_board": bool(pd.col(r, pd.FULL_BOARD)),
+            "kills_assists": None if r[pd.KILLS] is None or r[pd.ASSISTS] is None else r[pd.KILLS] + r[pd.ASSISTS]}
     out = []
     for sid in order:
         s = by[sid]
@@ -76,9 +88,9 @@ def scope_value(games, stat, maps):
 def market_of(rec):
     pd = _pd()
     import dota_history
-    stat = "fantasy" if dota_history.is_ud_fantasy(rec) else ("kills" if pd.stat_columns(rec["market"].get("stat")) == (pd.KILLS,) else
-                                                              "assists" if pd.stat_columns(rec["market"].get("stat")) == (pd.ASSISTS,) else
-                                                              "deaths" if pd.stat_columns(rec["market"].get("stat")) == (pd.DEATHS,) else None)
+    cols = pd.stat_columns(rec["market"].get("stat"))
+    stat = "fantasy" if dota_history.is_ud_fantasy(rec) else {(pd.KILLS,): "kills", (pd.ASSISTS,): "assists", (pd.DEATHS,): "deaths",
+                                                               (pd.KILLS, pd.ASSISTS): "kills_assists"}.get(cols)
     maps = dota_history.scope_numbers(rec["market"].get("period")) or []
     return stat, maps, None if stat is None or not maps else f"{stat}:{''.join(str(m) for m in maps)}"
 

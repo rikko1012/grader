@@ -2,7 +2,7 @@
 test never imports lol): the real SQL runs. Checks the gamelog's counting (remakes / forfeits / unfinished series out, Maps 1-3
 needs three games on a best-of-five line), finish ranks, kill share, long / stomp flags, saved win chances, the split chance
 (no filter = the printed chance exactly, from the saved negative binomial), defense by team and role, form, similar (saved
-projections vs actual), and the routes (flag off, members only, every tab)."""
+projections vs actual). Routes: tests/test_research_routes_1220.py."""
 import json
 import sqlite3
 from datetime import date, datetime, timedelta, timezone
@@ -12,7 +12,6 @@ import pytest
 
 import line_chance
 import research_cache
-import research_core as rc
 import research_lol as L
 from tests.workspace_other_fixture import lol_schema
 
@@ -173,66 +172,3 @@ def test_lol_db_missing_is_unavailable_never_data(tmp_path):
     research_cache.clear()
     with pytest.raises(research_cache.Unavailable):
         L.player_base(SimpleNamespace(LOL_CENTER=str(tmp_path / "none")), ME)
-
-
-# ---------------------------------------------------------------------------------------------------------- routes
-
-from tests.test_upgrade_browser import env  # noqa: E402,F401
-from tests.test_v3_player_maps import _get  # noqa: E402
-
-
-def _lol_row(env):
-    import workspace_lol as wl
-    import server
-    assert wl.snapshot(server) is not None
-    (book, rid), x = next((k, v) for k, v in wl._SNAP["index"].items() if v.get("pid"))
-    return book, rid
-
-
-def test_lol_routes(env, monkeypatch):
-    research_cache.clear()
-    L.league_reset()
-    monkeypatch.delenv("RESEARCH_TABS_1220", raising=False)
-    book, rid = _lol_row(env)
-    for tab in ("gamelog", "role", "defense", "form", "similar", "odds", "matchup", "maps"):
-        st, body = _get(env, f"/api/upgrade/research?sport=lol&book={book}&id={rid}&tab={tab}")
-        assert st in (200, 503), (tab, body[:300])
-        if tab != "defense":
-            assert st == 200, (tab, body[:300])
-        assert "hit rate" not in body.decode().lower()
-    st, body = _get(env, f"/api/upgrade/research?sport=lol&book={book}&id={rid}&tab=gamelog")
-    doc = json.loads(body)
-    assert doc["sport"] == "lol" and len(doc["series"]) == 11              # the fixture's 12 series minus the forfeited one
-    st, body = _get(env, f"/api/upgrade/research-split?sport=lol&book={book}&id={rid}&last=5")
-    assert st == 200 and json.loads(body)["n"] <= 5
-    st, body = _get(env, "/api/upgrade/defense-rankings?sport=lol&stat=kills")
-    assert st in (200, 503)
-    assert _get(env, f"/api/upgrade/research?sport=lol&book={book}&id={rid}&tab=gamelog", cookie=False)[0] in (401, 404)
-    assert _get(env, f"/api/upgrade/research?sport=lol&book={book}&id=nope&tab=gamelog")[0] == 404
-    monkeypatch.setenv("RESEARCH_TABS_1220", "0")
-    assert _get(env, f"/api/upgrade/research?sport=lol&book={book}&id={rid}&tab=gamelog") == _get(env, "/api/upgrade/no-such-route")
-    research_cache.clear()
-    L.league_reset()
-
-
-def test_lol_700_concurrent_members_one_read(env, monkeypatch):
-    import time
-    from concurrent.futures import ThreadPoolExecutor
-    research_cache.clear()
-    L.league_reset()
-    calls = []
-    real = L._load_player
-
-    def loader(srv, pid, since):
-        calls.append(pid)
-        time.sleep(0.3)
-        return real(srv, pid, since)
-    monkeypatch.setattr(L, "LOADER", loader)
-    book, rid = _lol_row(env)
-    paths = [f"/api/upgrade/research?sport=lol&book={book}&id={rid}&tab={t}" for t in ("gamelog", "role", "odds", "matchup")]
-    with ThreadPoolExecutor(max_workers=64) as ex:
-        res = list(ex.map(lambda i: _get(env, paths[i % len(paths)]), range(700)))
-    assert all(s == 200 for s, _ in res), [s for s, _ in res if s != 200][:5]
-    assert len(calls) == 1
-    research_cache.clear()
-    L.league_reset()

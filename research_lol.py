@@ -10,7 +10,6 @@ Reads (each one shared and bounded by research_cache):
     chances and projections (lol_forecasts.inputs), so no request ever scans those tables.
 Same game counting as workspace_lol.series_values / the settlement: remade / forfeited games and unfinished series are left out."""
 import json
-import math
 import os
 import threading
 import time

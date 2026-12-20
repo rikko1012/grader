@@ -5,13 +5,10 @@
 - the split chance with no filter is EXACTLY the official chance (kills normal and headshot beta-binomial), at the line and at a
   stepper line; a filter moves it; under 8 maps is flagged thin;
 - Role, Defense (rule, rank, labels), tiers, Similar (past lines, model miss), odds buckets, exact-score derivation;
-- routes: flag off = the unknown-route answer byte for byte; members only; the board row's own player; /line bytes unchanged;
-  700 concurrent members = one HLTV read."""
+- routes: tests/test_research_routes_1220.py."""
 import gzip
 import json
-import time
-from concurrent.futures import ThreadPoolExecutor
-from datetime import date, timedelta
+from datetime import date
 from pathlib import Path
 
 import pytest
@@ -86,6 +83,30 @@ def test_tiers_and_ranks_follow_the_stated_rules(league):
     idx = R._rank_index([(1, "2026-10-01", 5), (1, "2026-10-08", 3)])
     assert R.rank_at(idx, 1, "2026-10-07") == 5 and R.rank_at(idx, 1, "2026-09-01") is None
     assert R.rank_at(idx, 1, "2026-09-01", later=True) == 5
+
+
+def test_postgres_types_give_plain_json_numbers():
+    """psycopg returns date / Decimal / bool, not the fixture's strings and floats: every builder must give plain JSON numbers."""
+    from decimal import Decimal
+
+    def pg(row, dates=(), decs=()):
+        row = list(row)
+        for i in dates:
+            if isinstance(row[i], str):
+                row[i] = date.fromisoformat(row[i][:10])
+        for i in decs:
+            if isinstance(row[i], float):
+                row[i] = Decimal(str(row[i]))
+        return row
+    b = R.build_player(FX["pid"], [pg(r, (1,), (15, 16, 17)) for r in FX["rows"]], FX["mates"], [pg(r, (1,)) for r in FX["ranks"]], AS_OF)
+    lg = R.build_league([pg(r, (), (4, 6, 8, 10, 12)) for r in FX["league"]["def"]], [pg(r, (1,)) for r in FX["league"]["events"]],
+                        [pg(r, (1,)) for r in FX["league"]["ranks"]], AS_OF)
+    strict = lambda o: (_ for _ in ()).throw(TypeError(type(o).__name__))    # noqa: E731 - any non-JSON type fails the test
+    x = _x()
+    for doc in (R.gamelog(b, x, 38.5, 0.6, {}, lg["tiers"]), R.role(b, x, 38.5, 0.6, AS_OF), R.split(b, x, {"env": "lan"}, 0.6, {}, lg["tiers"], AS_OF),
+                R.rankings(lg, "hs"), R.defense_for(lg, FX["opp"]["name"], "kills")):
+        json.dumps(doc, default=strict)
+    assert R.gamelog(b, x, 38.5, 0.6, {}, lg["tiers"])["series"][0]["maps"][0][6] == 57.4
 
 
 # ---------------------------------------------------------------------------------------------------------- split
@@ -200,136 +221,3 @@ def test_odds_buckets_and_record_and_scores(base):
     assert abs(p["p_map"] ** 2 * (3 - 2 * p["p_map"]) - 0.8) < 2e-4 and p["expected_maps"] < 2.5
     assert abs(sum(rc.series_scores(0.65, 5)["scores"].values()) - 1) < 1e-3
     assert rc.no_vig([1.5, 2.6], "decimal") == [round((1 / 1.5) / (1 / 1.5 + 1 / 2.6), 4), round((1 / 2.6) / (1 / 1.5 + 1 / 2.6), 4)]
-
-
-# ---------------------------------------------------------------------------------------------------------- routes (real Handler)
-
-def _shift(rows, idx, days):
-    out = []
-    for r in rows:
-        r = list(r)
-        r[idx] = (date.fromisoformat(str(r[idx])[:10]) + timedelta(days=days)).isoformat()
-        out.append(r)
-    return out
-
-
-DELTA = (date.today() - timedelta(days=2) - AS_OF).days
-
-
-def _loader(nick, team, since):
-    return FX["pid"], _shift(FX["rows"], 1, DELTA), FX["mates"], _shift(FX["ranks"], 1, DELTA)
-
-
-@pytest.fixture
-def routes(monkeypatch, tmp_path):
-    research_cache.clear()
-    R.league_reset()
-    monkeypatch.setattr(R, "LOADER", _loader)
-    monkeypatch.setattr(R, "LEAGUE_LOADER", lambda a, b: (FX["league"]["def"], _shift(FX["league"]["events"], 1, DELTA),
-                                                          _shift(FX["league"]["ranks"], 1, DELTA)))
-    monkeypatch.setattr(R, "OPP_LOADER", lambda o, s: (FX["opp"]["id"], _shift(FX["opp"]["rows"], 1, DELTA)))
-    monkeypatch.setattr(R, "PRICES_LOADER", lambda: [])
-    monkeypatch.setattr(R, "PICKS_LOADER", lambda slugs: [])
-    monkeypatch.setattr(R, "_league_path", lambda: str(tmp_path / "league" / "league.json"))
-    monkeypatch.setattr(R, "FORM_LOADER", lambda team: {"team_id": 1, "series": [], "roster": [], "lineup": []})
-    yield
-    research_cache.clear()
-    R.league_reset()
-
-
-from tests.test_upgrade_browser import env  # noqa: E402,F401
-from tests.test_v3_player_maps import _get, _cs2_row  # noqa: E402
-
-
-def _graded(env):
-    book, rid = _cs2_row(env)
-    row = next(r for r in env.rows if r["id"] == rid)
-    x = _x(line=row["line"], lam=40.2)
-    row.update(dist=x["dist"], model_outcomes=x["model_outcomes"], p=x["p"], side=x["side"], perf_on=True)
-    return book, rid
-
-
-TABS = ("gamelog", "role", "defense", "form", "similar", "odds", "matchup", "maps")
-
-
-def test_flag_off_is_the_unknown_route_byte_for_byte(env, routes, monkeypatch):
-    monkeypatch.setenv("RESEARCH_TABS_1220", "0")
-    book, rid = _graded(env)
-    b = _get(env, f"/api/upgrade/no-such-route?sport=cs2&book={book}&id={rid}")
-    for path in ("research", "research-split", "defense-rankings"):
-        assert _get(env, f"/api/upgrade/{path}?sport=cs2&book={book}&id={rid}&tab=gamelog") == b
-
-
-def test_routes_members_only_board_row_and_every_tab(env, routes, monkeypatch):
-    monkeypatch.delenv("RESEARCH_TABS_1220", raising=False)
-    seen = []
-
-    def loader(nick, team, since):
-        seen.append(nick)
-        return _loader(nick, team, since)
-    monkeypatch.setattr(R, "LOADER", loader)
-    book, rid = _graded(env)
-    R.league(block=True)
-    path = f"/api/upgrade/research?sport=cs2&book={book}&id={rid}&tab=gamelog&nick=s1mple"
-    assert _get(env, path, cookie=False)[0] in (401, 404) and not seen
-    st, body = _get(env, path)
-    assert st == 200, body
-    assert seen == ["vargo"]
-    for tab in TABS:
-        st, body = _get(env, f"/api/upgrade/research?sport=cs2&book={book}&id={rid}&tab={tab}")
-        assert st == 200, (tab, body[:300])
-        doc = json.loads(body)
-        assert "hit rate" not in body.decode().lower()
-    assert _get(env, f"/api/upgrade/research?sport=cs2&book={book}&id=pp:nope&tab=role")[0] == 404
-    assert _get(env, f"/api/upgrade/research?sport=cs2&book={book}&id={rid}&tab=nope")[0] == 404
-    st, body = _get(env, f"/api/upgrade/research-split?sport=cs2&book={book}&id={rid}")
-    sp = json.loads(body)
-    assert st == 200 and sp["split_chance"]["available"] and sp["split_chance"]["p_side"] == sp["split_chance"]["official"]["p_side"]
-    st, body = _get(env, f"/api/upgrade/research-split?sport=cs2&book={book}&id={rid}&env=lan&last=10")
-    assert st == 200 and json.loads(body)["n"] <= 10
-    st, body = _get(env, "/api/upgrade/defense-rankings?sport=cs2&stat=kills")
-    dr = json.loads(body)
-    assert st == 200 and dr["teams"] and "softest_tonight" in dr
-    assert _get(env, "/api/upgrade/defense-rankings?sport=cs2&stat=evil")[0] == 404
-
-
-def test_hltv_down_is_503_never_data(env, routes, monkeypatch):
-    def down(*a):
-        raise TimeoutError("timed out")
-    monkeypatch.setattr(R, "LOADER", down)
-    book, rid = _graded(env)
-    st, body = _get(env, f"/api/upgrade/research?sport=cs2&book={book}&id={rid}&tab=gamelog")
-    assert st == 503 and b"research_unavailable" in body
-
-
-def test_line_doc_bytes_unchanged_by_the_flag(env, routes, monkeypatch):
-    import server
-    book, rid = _graded(env)
-    path = f"/api/upgrade/line?sport=cs2&book={book}&id={rid}"
-    monkeypatch.setenv("RESEARCH_TABS_1220", "0")
-    off = _get(env, path)
-    server._RESULTS.clear()
-    monkeypatch.setenv("RESEARCH_TABS_1220", "1")
-    on = _get(env, path)
-    assert off[0] == on[0] == 200 and json.loads(off[1]) == json.loads(on[1])
-
-
-def test_700_concurrent_members_one_read(env, routes, monkeypatch):
-    calls = []
-
-    def loader(nick, team, since):
-        calls.append(1)
-        time.sleep(0.4)
-        return _loader(nick, team, since)
-    monkeypatch.setattr(R, "LOADER", loader)
-    book, rid = _graded(env)
-    paths = [f"/api/upgrade/research?sport=cs2&book={book}&id={rid}&tab={t}" for t in ("gamelog", "role", "odds", "matchup")]
-    # (the split route is rate-limited per member - SPLIT_PER_MIN - and this test's 700 requests share one member cookie)
-    t0 = time.time()
-    with ThreadPoolExecutor(max_workers=64) as ex:
-        res = list(ex.map(lambda i: _get(env, paths[i % len(paths)]), range(700)))
-    took = time.time() - t0
-    bad = [s for s, _ in res if s != 200]
-    assert len(bad) <= 0, bad[:5]
-    assert len(calls) == 1, len(calls)
-    print(f"700 members over 4 research tabs: {took:.2f}s, one HLTV read")

@@ -75,6 +75,16 @@ def _cs2_row(srv, q):
     return wa._SNAP["index"].get((book, rid))
 
 
+def _cs2_graded(srv, x):
+    """The row with the grade's saved distribution, read where workspace_books reads it (srv.BOARD: board rows never carry
+    "dist"); a role-held headshot line (workspace_api._role_held) gets none, so it never shows a chance."""
+    import workspace_api as wa
+    if wa._role_held(x):
+        return dict(x, dist=None, perf_on=None)
+    g = (getattr(srv, "BOARD", None) or {}).get(x.get("id")) or {}
+    return dict(x, dist=g.get("dist"), perf_on=g.get("perf_on"))
+
+
 def _odds_doc(srv):
     """team_odds' shared CS2 body, parsed once per body (the body is one object while it is cached)."""
     import team_odds
@@ -226,8 +236,7 @@ def get_split(h, srv, q, member, scratch, name):
             base = _cs2_base(wa._nick(x), x.get("team_name") or x.get("team"))
             price = _cs2_tonight(srv, x)
             lg = R.league() or {}
-            qq = dict(q)
-            return R.split(base, x, qq, (price or {}).get("p_team"), R.prices(), lg.get("tiers"))
+            return R.split(base, _cs2_graded(srv, x), dict(q), (price or {}).get("p_team"), R.prices(), lg.get("tiers"))
         return _send(h, srv, key, _compute(fn), SPLIT_TTL)
     other = _OTHER_SPLIT.get(sport)
     if other is None:
@@ -417,13 +426,15 @@ def _dota_research(h, srv, q, tab):
     if got is None:
         return h.send(404, {"error": "not found"})
     rec, entry, snap = got
-    key = ("ws_research", "dota", tab, q["book"], q["id"], rec["offer"].get("revision"), id(snap))
+    import dota_history
+    key = ("ws_research", "dota", tab, q["book"], q["id"], rec["offer"].get("revision"), id(snap), dota_history.card_data_enabled())
 
     def fn():
         if tab in D.UNAVAILABLE:
             return {"sport": "dota", "available": False, "reason": D.UNAVAILABLE[tab]}
-        if entry is None:
-            return {"sport": "dota", "available": False, "reason": "No DLTV history for this player."}
+        why = D.gate(rec, entry)
+        if why:
+            return {"sport": "dota", "available": False, "reason": why}
         return D.gamelog(rec, entry) if tab == "gamelog" else D.role(rec, entry)
     return _send(h, srv, key, _compute(fn), TAB_TTL)
 
@@ -434,12 +445,15 @@ def _dota_split(h, srv, q):
     if got is None:
         return h.send(404, {"error": "not found"})
     rec, entry, snap = got
-    f = rc.parse_filters(q, tuple(f"{s}:{d}" for s in D.STATS for d in ("1", "12", "123")))
-    key = ("ws_research_split", "dota", q["book"], q["id"], rec["offer"].get("revision"), id(snap), rc.filter_key(f), rc.num(q.get("line")))
+    f = rc.parse_filters(q, tuple(f"{st}:{d}" for st in D.STATS for d in ("1", "12", "123")))
+    import dota_history
+    key = ("ws_research_split", "dota", q["book"], q["id"], rec["offer"].get("revision"), id(snap), dota_history.card_data_enabled(),
+           rc.filter_key(f), rc.num(q.get("line")))
 
     def fn():
-        if entry is None:
-            return {"sport": "dota", "available": False, "reason": "No DLTV history for this player."}
+        why = D.gate(rec, entry)
+        if why:
+            return {"sport": "dota", "available": False, "reason": why}
         return D.split(rec, entry, dict(q))
     return _send(h, srv, key, _compute(fn), SPLIT_TTL)
 
