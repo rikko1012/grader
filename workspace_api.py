@@ -31,6 +31,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 import board_parity
+import payout_modifiers
 import smoke_ns
 import letter_containment as lc
 import offer_sides
@@ -656,6 +657,7 @@ def _build(srv):
         for x in (p or {}).get("rows") or []:
             rec = record_of(x)                           # 4.16 parity numbers, only while a SCOUT_PARITY_* row flag is on;
             board_parity.attach(rec, rated=_parity_rated(x, rec, cells))   # EV / band / size only where the slip would rate it
+            payout_modifiers.attach(rec)                 # pm-1: this line's modifier and each side's own break-even (display only)
             records.append(rec)
             index[(_book(x), str(x.get("id")))] = x
             props.setdefault((rec["event"]["id"], rec["player"]["key"], x.get("prop"), x.get("scope") or "12"), []).append((_book(x), str(x.get("id"))))

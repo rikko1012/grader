@@ -352,6 +352,8 @@ def derive(pid, label, kind, sport, recs, line, over, under, source_at, observed
     if dfs is not None:
         import dfs_platforms
         dfs_platforms.mark(r, pid)
+    import payout_modifiers
+    payout_modifiers.attach(r)                        # pm-1: THIS book's modifier / break-even (the copied board block is replaced)
     return r
 
 
