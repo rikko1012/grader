@@ -68,14 +68,18 @@ def apply(d, recheck=None):
                      **{"lambda": adjusted})
 
 
-def common_exposure(rows):
+def common_exposure(rows, current_unoffered=None):
     """A full verified 5 vs 5 all on one side is one match-level risk.
     Don't count repeated lines, alternate variants, other books or periods.
     """
     groups = defaultdict(dict)
     for row in rows:
-        if (row.get("prop") != "kills" or row.get("scope") != "12" or row.get("unavailable")
-                or row.get("available") is False or row.get("hltv_retry") or row.get("shadow")
+        # A currently graded standard line can expose a common direction even if
+        # that side was never sold. It cannot receive a stake. Exclude stale sides.
+        unavailable = row.get("unavailable") or row.get("available") is False
+        observed = current_unoffered and row.get("unavailable") == current_unoffered
+        if (row.get("prop") != "kills" or row.get("scope") != "12" or (unavailable and not observed)
+                or row.get("hltv_retry") or row.get("shadow")
                 or row.get("state") in ("SCOUT", "UNAVAILABLE") or row.get("side") not in ("More", "Less")
                 or row.get("odds_type") in ("goblin", "demon")
                 or row.get("line_type") not in (None, "", "standard")):

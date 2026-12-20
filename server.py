@@ -1986,7 +1986,7 @@ def _cap_same_result(rows):
         from cs2_match_context import common_exposure, exposure_key
         from workspace_api import _role_held
         holds = letter_containment.state("cs2")
-        risks = common_exposure(rows)
+        risks = common_exposure(rows, SIDE_NOT_OFFERED)
     for r in rows:
         if (r.get("units") or 0) > 0 and not r.get("unavailable"):   # a side no longer offered is no current bet
             if eligible_only and (not units_all.approved(r) or not r.get("side") or r.get("state") == "SCOUT"
@@ -1995,14 +1995,20 @@ def _cap_same_result(rows):
                 # for forecast identity checks and leave the saved pick unchanged.
                 r.setdefault("units_full", r["units"])
                 r["units"] = 0.0
+                if "units_model" in r:
+                    r["units_model"] = 0.0
+                r["exposure_hold"] = r.get("stake_reason") or "This pick is held on the current board."
                 continue
             if (eligible_only and r.get("scope") == "12" and r.get("prop") in ("kills", "hs")
                     and risks.get(exposure_key(r)) == r["side"]):
                 r.setdefault("units_full", r["units"])
                 r["units"] = 0.0
+                if "units_model" in r:
+                    r["units_model"] = 0.0
                 direction = "Under" if r["side"] == "Less" else "Over"
                 r["stake_reason"] = (f"All 10 players lean {direction} on kills for Maps 1–2. "
                                      "One change in match length could affect every pick.")
+                r["exposure_hold"] = r["stake_reason"]
                 continue
             groups.setdefault((r.get("matchup"), r.get("start"), team_of(r), r.get("side")), []).append(r)
     q = 0.25
@@ -2556,6 +2562,12 @@ def board_stake(res, prop, scope, line, line_type="standard", book=None):
                       or _lt_norm(r.get("line_type") or r.get("odds_type")) == _lt_norm(line_type))
                  and (st or slug) and same_match(r, slug, st, mid)]
         for r in exact:
+            # A hard hold is binding even if a separate card refresh sized the stake differently.
+            if r.get("exposure_hold"):
+                held = dict(v, units=0.0, stake_reason=r["exposure_hold"])
+                if "units_model" in held:
+                    held["units_model"] = 0.0
+                return held
             ru = units_all.model_units(r)       # ua-1: the board row's stake before the floor (the card floors its own)
             if r.get("cap_n") and r.get("units_full") == v["units"] and ru < r["units_full"]:
                 out = dict(v, units=ru, units_full=r["units_full"], cap_n=r["cap_n"],
@@ -3801,7 +3813,7 @@ _GB_LOCKS = {"underdog": threading.Lock(), "prizepicks": threading.Lock()}
 def graded_board(book, max_age=5.0):
     """board_payload(book), rebuilt by ONE thread at most every `max_age` seconds; everyone else gets that copy (700
     Build presses = one board rebuild, not 700)."""
-    # Containment affects the allocation only under the opt-in exposure rule.
+    # Containment affects the allocation under the eligible-only exposure rule.
     ua = letter_containment.key("cs2") if _eligible_cap_enabled() else units_all.enabled()
     hit = _GB.get(book)
     if hit and time.time() - hit[0] <= max_age and hit[2:3] == (ua,):

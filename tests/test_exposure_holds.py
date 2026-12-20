@@ -124,6 +124,33 @@ def test_partial_mixed_or_duplicate_lineup_cannot_trigger_hold(monkeypatch, chan
     assert hs["units"] == .5 and not hs.get("stake_reason")
 
 
+@pytest.mark.parametrize("flag,expected", [(server.SIDE_NOT_OFFERED, 0), (server.SIDE_GONE, .5)])
+def test_current_unoffered_lean_is_evidence_only_and_stale_side_is_not(monkeypatch, flag, expected):
+    setup_cap(monkeypatch)
+    rows = [dict(r, book="underdog") for r in lineup()]
+    rows[-1].update(under_available=False, available=False, unavailable=flag, units=0)
+    hs = dict(rows[0], prop="hs")
+    server._cap_same_result(rows + [hs])
+    assert hs["units"] == expected and rows[-1]["units"] == 0
+
+
+@pytest.mark.parametrize("prop", ["kills", "hs"])
+def test_card_obeys_exact_exposure_hold_without_rewriting_receipt(monkeypatch, prop):
+    setup_cap(monkeypatch)
+    rows = lineup()
+    rows.append(dict(rows[0], prop="hs", line=14.5))
+    server._cap_same_result(rows)
+    monkeypatch.setattr(server, "_bs_rows", lambda: rows)
+    v = dict(side="Less", units=1, units_model=1, grade="A")
+    res = dict(player_block=dict(player=dict(nick="p0")), next_match=dict(start=rows[0]["start"]), verdict=v)
+    line = 14.5 if prop == "hs" else 29.5
+    shown = server.board_stake(res, prop, "12", line, book="prizepicks")
+    assert shown["units"] == shown["units_model"] == 0 and not units_all.approved(shown)
+    assert shown["stake_reason"] and v["units"] == v["units_model"] == 1
+    assert server.board_stake(res, prop, "12", line, book="underdog") is v
+    assert server.board_stake(res, prop, "12", line + 1, book="prizepicks") is v
+
+
 def test_match_price_text_follows_actual_saved_projection_effect():
     res = dict(odds=dict(found=True, book="thunderpick"),
                grade=dict(p_more=.57, projection_source="perf-cm2", market_quality="SOFT",

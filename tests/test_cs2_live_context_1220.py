@@ -62,6 +62,7 @@ def test_live_inputs_adjust_only_the_new_forecast(monkeypatch, prop):
     assert new["p_more"] > old["p_more"]
     assert new["lambda_final"] > old["lambda_final"]
     assert new["detail"]["market_effect"]["projection"]
+    assert new["detail"]["market_in_projection"] and not old["detail"]["market_in_projection"]
     assert not old["detail"]["market_effect"]["projection"]
     if prop == "hs":
         assert new["dist"]["lam_kills"] == pf["lambda_kills"]

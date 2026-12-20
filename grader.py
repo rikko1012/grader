@@ -992,7 +992,7 @@ def grade_leg(d, cfg=CONFIG):
         lambda_base=round(lam, 2), lambda_final=round(lam_final, 2), sd=round(sd, 2),
         scope=scope, lambda_maps12=round(lam12, 2), p_map3=None if p3 is None else round(p3, 3),
         detail={"rounds": rpm * 2, "stomp": stomp, "p_win": round(p_win, 3), "p_map": round(q, 3), "map_prob_basis": map_basis,
-                "market_in_projection": not perf_on,   # perf-2 takes no market input (only the market-quality cap)
+                "market_in_projection": not perf_on or bool(context),
                 "market_effect": market_effect,
                 "outcome_mult": round(outcome, 3), "underdog_mult": round(dog, 3), "rank_band_mult": round(band_mult, 3), "p_map1": round(q1, 3), "p_map2": round(q2, 3),
                 "tape_gap": tape_gap, "lambda_model": round(lam_model, 2), "trade_mult": round(trade_mult, 3), "last10_mult": round(last10_mult, 3),
