@@ -725,8 +725,6 @@ def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_B
                 "history": {"games": games, "windows": windows,
                             "avg": (sum(g["value"] for g in games[:10]) / len(games[:10])) if games else None},
             })
-            if sport == "cbb" and ident.get("opponent_id") is not None:     # grades-cbb-1220: cbb-1's opponent table key
-                rows[-1]["identity"]["opponent_id"] = str(ident["opponent_id"])
             if sport == "cbb" and o["platform"] == "underdog":
                 from .cbb_roster import binding
                 rows[-1]["identity"]["cbb_binding"] = binding(o, rows[-1], numbered="cbb_number" in ident["proof"])
@@ -763,16 +761,6 @@ def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_B
     fit_rows(doc, max_rows, max_bytes)
     counts["rows"] = len(rows)
     counts["rows_joined"] = sum(1 for r in rows if "forecast" in r)
-    # grades-cbb-1220 (SPORTS_CBB_GRADES, default ON, =0 rollback): cbb-1 chance + policy on the joined CBB rows. Runs before the
-    # optional research enrichments (a grade, not research); bounded by cbb_grades.MAX_SECONDS and the spare snapshot bytes.
-    if sport == "cbb" and src_ok and rows:
-        try:
-            from . import cbb_grades
-            cbb_grades.attach(root / sport, doc, now, env, max_bytes - len(_canon(doc).encode()) - 1024,
-                              min(cbb_grades.MAX_SECONDS, max(0.0, budget_s - (clock() - t0))), counts, clock)
-        except Exception as exc:  # never blocks the board: rows keep their ns-gp-1 policy
-            counts["cbb1_unavailable"] = type(exc).__name__
-    # /grades-cbb-1220
     if rotation:
         try:
             cbb_rotation.attach(root / sport / "history.db", doc, rotation,
@@ -978,12 +966,6 @@ def regate(doc, env=None):
     memo, rows = {}, []
     for row in doc.get("rows") or []:
         pol = row.get("policy") or {}
-        if pol.get("policy") == "cbb-1":                  # grades-cbb-1220: cbb-1 rows re-check against cbb-1 (off -> ns-gp-1 rows)
-            from . import cbb_grades
-            now_pol = cbb_grades.regrade(row, env)
-            rows.append(dict(row, policy=now_pol if now_pol is not None else
-                             {k: v for k, v in _withheld(pol).items() if k != "why"} | {"policy": nsp.POLICY}))
-            continue
         if pol.get("letters"):
             o, f = row["offer"], row["forecast"]
             k = (doc["sport"], o["platform"], o["variant"], o["stat"], o["scope"], f["version"], f["artifact_sha256"])
@@ -1072,14 +1054,10 @@ def validate(root, sport, q, env=None, now=None):
         problems.append("side")
     if (q.get("variant") not in (None, "") and q.get("variant") != o["variant"]) or o["variant"] not in VARIANTS:
         problems.append("variant")
-    if (row.get("policy") or {}).get("policy") == "cbb-1":    # grades-cbb-1220: a cbb-1 row re-checks against cbb-1
-        from . import cbb_grades
-        pol = cbb_grades.regrade(row, env)
-    else:
-        pol = _policy(sport, o, {"outcome_probs": {"over": row["forecast"]["p_over"], "under": row["forecast"]["p_under"],
-                                                   "push": row["forecast"]["p_push"]},
-                                 "version": row["forecast"]["version"], "artifact_sha256": row["forecast"]["artifact_sha256"]},
-                      env)
+    pol = _policy(sport, o, {"outcome_probs": {"over": row["forecast"]["p_over"], "under": row["forecast"]["p_under"],
+                                               "push": row["forecast"]["p_push"]},
+                             "version": row["forecast"]["version"], "artifact_sha256": row["forecast"]["artifact_sha256"]},
+                  env)
     stored = row.get("policy") or {}
     if pol is None or not pol["slip_ok"] or not stored.get("slip_ok") or pol["letter"] != stored.get("letter") \
             or pol["chosen_side"] != stored.get("chosen_side"):

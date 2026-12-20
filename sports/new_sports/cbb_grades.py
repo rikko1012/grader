@@ -1,4 +1,4 @@
-"""cbb-1 (grades-cbb-1220): college basketball player-prop projection + grade gate, NBA-style structure.
+"""cbb-1 (grades-cbb-1220): college basketball player-prop projection, NBA-style structure. Library only: NOT served.
 
 Projection (same shape as the NBA / deployment-2 basketball family, fitted to college box scores):
   expected minutes   recency-weighted, winsorized minutes from the player's last games, mixed over starter / bench role
@@ -9,20 +9,20 @@ Projection (same shape as the NBA / deployment-2 basketball family, fitted to co
 Inputs are box-score rows in the history-store payload shape (sports.new_sports.store.history), newest first, already cut
 to games that started before the forecast. Missing is never zero: a game counts only with minutes and every component.
 
-Grades (SPORTS_CBB_GRADES, default ON, "0" = rollback to the ns-gp-1 "Model estimate" rows):
-  the walk-forward test of 2026-12-20 (cs2_scout_ops/logs/upgrade_1220/grades_cbb, PROTOCOL.md sha a001990d) decides which
-  markets carry letters (LETTER_STATS) and which model's chance is shown (SHOWN). Every other CBB row with a decided chance
-  shows "Lean Over/Under" on the model's own offered side at 0U, never a slip leg. Nothing here makes a request.
+Status (2026-12-20 walk-forward, cs2_scout_ops/logs/upgrade_1220/grades_cbb/REPORT.md): NOT shown to members. cbb-1 picked Under
+on 81% of 1,310 real lines against a 50.7% over rate (Over/Under balance rule A8a: gap 31.5 points > 15), and the mean-scale
+variant (C3) that passes balance did not beat the live chance where its scale applied (blocks 2-4: 49.7% vs 50.3%). CBB rows
+keep the live ns-gp-1 "Model estimate" row. The member wiring (snapshot attach, Lean policy, web record) was removed; it is in
+git history at 605108c75 for a later test on new lines. This module makes no request and nothing imports it at run time
+except the study script and its unit tests.
 """
 from __future__ import annotations
 
 import math
-import os
 from collections import defaultdict
 from datetime import datetime, timedelta, timezone
 
 VERSION = "cbb-1"
-FLAG = "SPORTS_CBB_GRADES"
 PARTS = {"points": ("pts",), "rebounds": ("reb",), "assists": ("ast",), "threes": ("fg3m",), "pra": ("pts", "reb", "ast"),
          "pr": ("pts", "reb"), "pa": ("pts", "ast"), "ra": ("reb", "ast"), "steals": ("stl",), "blocks": ("blk",),
          "stocks": ("stl", "blk"), "turnovers": ("tov",)}
@@ -37,26 +37,6 @@ OPP_CLAMP = (0.75, 1.33)
 POP_DAYS = 120
 GAP_S = 12 * 3600                                   # a game counts only when it started 12 h before the forecast
 TAIL = 1e-12
-
-# Decided by the 2026-12-20 walk-forward test (REPORT.md beside PROTOCOL.md): 1,310 real lines, 45 games, Dec 15-20.
-# cbb-1 (with SHRINK) beat the live ns-base-3 chance (+2.1 points, log loss 0.715 vs 0.727) -> shown; no market passed the
-# letter rule (>= 100 picks, >= 54.2%, game-grouped CI low >= 50%, 3 of 4 blocks, both sides >= 50%) -> no letters yet.
-LETTER_STATS: frozenset = frozenset()
-# per-stat shrink of the chance toward 50% (sides unchanged), fitted on all 1,310 real lines (grades_cbb/shrink_final.json)
-SHRINK = {"assists": 0.751, "blocks": 0.979, "pa": 0.612, "points": 0.555, "pr": 0.608, "pra": 0.546, "ra": 0.802,
-          "rebounds": 0.572, "steals": 0.983, "stocks": 1.016, "threes": 0.895, "turnovers": 0.992}
-LEAN_WHY = "Shown as Lean: on past results, college lines on this stat have not won often enough for a letter."
-PRIORS_FILE = "cbb1-priors.json"
-PRIORS_MAX_AGE_S = 6 * 3600
-MAX_SECONDS = 6.0
-
-
-def on(env=None):
-    """Default ON; "0" = off. A passed env without the switch falls back to the process environment."""
-    v = (env or {}).get(FLAG)
-    if v is None:
-        v = os.environ.get(FLAG)
-    return (v or "1").strip() != "0"
 
 
 def _t(v):
@@ -242,180 +222,3 @@ def chances(mean, d, line):
 def side_of(p_over, p_under):
     return "over" if p_over > p_under else "under" if p_under > p_over else None
 
-
-def grade_row(stat, p_over, p_under, p_push, offered, platform, variant="standard", env=None):
-    """The CBB member policy for one row under SPORTS_CBB_GRADES: letters (shared policy) only on LETTER_STATS, else a Lean on
-    the model's own offered side at 0U (view only). None when the flag is off (caller keeps ns-gp-1)."""
-    if not on(env):
-        return None
-    d = p_over + p_under
-    if not (d > 0):
-        return None
-    po, pu = p_over / d, p_under / d
-    side = side_of(po, pu)
-    base = {"policy": VERSION, "letters": False, "letter": None, "stake_units": 0.0, "slip_ok": False, "chosen_side": None,
-            "chosen_p": None, "label": "Model estimate", "chances": {s: (po if s == "over" else pu) for s in offered}}
-    if side is None or side not in offered:
-        return base
-    if stat in LETTER_STATS:
-        from gradecore import policy
-        g = policy.grade_offer(po, pu, tuple(s for s in ("over", "under") if s in offered), platform, variant=variant)
-        gr = g["grade"]
-        letter = gr.letter if gr is not None else None
-        if letter is not None:
-            return dict(base, letters=True, letter=letter, stake_units=gr.stake_units, slip_ok=True,
-                        chosen_side=g["chosen_side"], chosen_p=g["chosen_p"], label=g["label"])
-    p = po if side == "over" else pu
-    return dict(base, letter="Lean", chosen_side=side, chosen_p=p, label="Lean " + side.capitalize(), why=LEAN_WHY)
-
-
-def shown(stat, mean, d, line):
-    """cbb-1's member chance at the line: negative binomial, then the per-stat SHRINK toward 50% on the decided chance.
-    -> (p_over, p_under, p_push) summing to 1, or None."""
-    c = chances(mean, d, line)
-    if c is None:
-        return None
-    po, pu, pp = c
-    dec = po + pu
-    if dec <= 0:
-        return None
-    q = min(max(po / dec, 1e-6), 1 - 1e-6)
-    s = SHRINK.get(stat, 1.0)
-    q = 1.0 / (1.0 + math.exp(-s * math.log(q / (1 - q))))
-    return q * dec, (1 - q) * dec, pp
-
-
-# ----- serving: the member snapshot builder (sports.new_sports.member.build) calls attach() for CBB only -----
-
-FIELDS = ("min", *COMPONENTS)
-
-
-def store_rows(path, since):
-    """A callable streaming the latest copy per (event, player) of the CBB full-game box rows that started at or after `since`
-    (live store + archived segments, read-only; SQLite's json_extract, one compact row at a time). Each call opens its own read."""
-    cols = [f"json_extract(payload, '$.stats.{k}')" for k in FIELDS]
-    sql = ("SELECT player, start, opponent, position, opponent_id, dnp, " + ", ".join(f"s{i}" for i in range(len(FIELDS))) +
-           " FROM (SELECT player, start, json_extract(payload, '$.opponent') AS opponent,"
-           " json_extract(payload, '$.context.position') AS position, json_extract(payload, '$.context.opponent_id') AS opponent_id,"
-           " json_extract(payload, '$.context.did_not_play') AS dnp, " +
-           ", ".join(f"{c} AS s{i}" for i, c in enumerate(cols)) +
-           ", ROW_NUMBER() OVER (PARTITION BY event, player ORDER BY observed DESC, rowid DESC) AS rn"
-           " FROM observations WHERE sport='cbb' AND scope='full_game' AND start>=?) WHERE rn=1")
-
-    def stream():
-        from . import source_archive
-        # live + sealed archive segments (ns-src-archive-1), the same read-through every history reader uses
-        with source_archive.view(path, "history", "sport=? AND start>=?", ("cbb", since), start_from=since) as con:
-            for row in con.execute(sql, (since,)):
-                if row[5]:
-                    continue
-                yield {"player_id": row[0], "start": row[1], "opponent": row[2],
-                       "stats": dict(zip(FIELDS, row[6:])), "context": {"position": row[3], "opponent_id": row[4]}}
-    return stream
-
-
-def priors_cached(sport_dir, now, counts):
-    """The population priors, refitted at most every PRIORS_MAX_AGE_S from the history store and kept beside it."""
-    import json
-    from pathlib import Path
-    p = Path(sport_dir) / PRIORS_FILE
-    try:
-        doc = json.loads(p.read_text(encoding="utf-8"))
-        if doc.get("version") == VERSION and 0 <= (now - _t(doc["built_at"])).total_seconds() <= PRIORS_MAX_AGE_S:
-            return doc
-    except (OSError, ValueError, KeyError, TypeError):
-        pass
-    hist = Path(sport_dir) / "history.db"
-    if not hist.is_file():
-        return None
-    since = (now - timedelta(days=POP_DAYS + 1)).isoformat()
-    doc = fit_priors(store_rows(hist, since), (now + timedelta(seconds=GAP_S)).isoformat())
-    if not doc:
-        return None
-    doc["built_at"] = now.isoformat()
-    tmp = p.with_suffix(".tmp")
-    tmp.write_text(json.dumps(doc, separators=(",", ":")), encoding="utf-8")
-    os.replace(tmp, p)
-    counts["cbb1_priors_refit"] = doc["rows"]
-    return doc
-
-
-def attach(sport_dir, doc, now, env=None, room=10 ** 9, seconds=MAX_SECONDS, counts=None, clock=None):
-    """Background only. Each joined CBB row of this build gets cbb-1's chance ("cbb1") and the cbb-1 policy (letters only on
-    LETTER_STATS, else Lean on the model's own offered side at 0U). A row the time / byte budget does not reach, or with too
-    little history, keeps its ns-gp-1 policy unchanged. Never raises into the build."""
-    import json
-    import time
-    from pathlib import Path
-    from . import store
-    counts = doc.setdefault("counts", {}) if counts is None else counts
-    clock = clock or time.monotonic
-    if not on(env) or doc.get("sport") != "cbb":
-        return 0
-    pri = priors_cached(sport_dir, now, counts)       # a refit (at most every PRIORS_MAX_AGE_S) is outside the row budget
-    if not pri:
-        counts["cbb1_unavailable"] = "no_priors"
-        return 0
-    t0 = clock()
-    hist = Path(sport_dir) / "history.db"
-    done = skipped = opp_used = 0
-    at = now.isoformat()
-    with store.history_batch() as read:
-        cache = {}
-        for row in doc.get("rows") or []:
-            f, o = row.get("forecast"), row.get("offer") or {}
-            if not f or o.get("stat") not in PARTS or o.get("scope") != "full_game" or o.get("variant") != "standard":
-                continue
-            if row.get("inferred_roster"):              # ns-gp-1 withholds roster-inferred rows ("Research only"): kept as is
-                counts["cbb1_inferred_roster"] = counts.get("cbb1_inferred_roster", 0) + 1
-                continue
-            if clock() - t0 > seconds or room < 512:
-                counts["cbb1_limited"] = 1
-                break
-            pid = (row.get("identity") or {}).get("player_id")
-            try:
-                if pid not in cache:
-                    cache[pid] = read(hist, "cbb", pid, 40, as_of=at)
-                opp = pri["ids"].get(str((row.get("identity") or {}).get("opponent_id")))
-                pr = project(cache[pid], o["stat"], pri, opponent=opp, as_of=at)
-                ch = shown(o["stat"], pr["mean"], pr["D"], float(o["line"])) if "mean" in pr else None
-            except Exception:                         # one bad history never blocks the rest
-                ch = None
-            if ch is None:
-                skipped += 1
-                continue
-            sides = tuple(s for s in ("over", "under") if s in (o.get("sides") or {}))
-            pol = grade_row(o["stat"], ch[0], ch[1], ch[2], sides, o.get("platform"), o.get("variant"), env)
-            if pol is None:
-                continue
-            add = {"model": VERSION, "mean": round(pr["mean"], 3), "p_over": ch[0], "p_under": ch[1], "p_push": ch[2],
-                   "minutes": round(pr["minutes"], 1), "games": pr["games"], "opponent": bool(pr["opponent_used"])}
-            cost = len(json.dumps(add)) + max(0, len(json.dumps(pol)) - len(json.dumps(row.get("policy") or {}))) + 16
-            if cost > room:
-                counts["cbb1_limited"] = 1
-                break
-            row["cbb1"] = add
-            row["policy"] = pol
-            room -= cost
-            done += 1
-            if pr["opponent_used"]:
-                opp_used += 1
-    counts["cbb1"] = done
-    counts["cbb1_opponent"] = opp_used                 # rows whose ESPN opponent id mapped to the opponent table
-    if skipped:
-        counts["cbb1_skipped"] = skipped
-    counts["cbb1_ms"] = round(1000 * (clock() - t0))
-    return done
-
-
-def regrade(row, env=None):
-    """The current cbb-1 policy of a stored row (read-time re-check: regate / validate), or None when it is not a cbb-1 row or
-    the switch is off (the caller then uses ns-gp-1)."""
-    c, o = row.get("cbb1"), row.get("offer") or {}
-    if not c or (row.get("policy") or {}).get("policy") != VERSION or not on(env):
-        return None
-    sides = tuple(s for s in ("over", "under") if s in (o.get("sides") or {}))
-    try:
-        return grade_row(o["stat"], c["p_over"], c["p_under"], c["p_push"], sides, o.get("platform"), o.get("variant"), env)
-    except (KeyError, TypeError, ValueError):
-        return None

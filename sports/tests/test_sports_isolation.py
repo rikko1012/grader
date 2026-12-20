@@ -38,8 +38,6 @@ def test_cs2_and_lol_import_no_sports():
                                                          # and workspace_api.py themselves import no sports module)
         if p.name == "test_ns_sweep_1212.py":            # ns-sweep-1212: the same contract-test pattern (feed state of the web
             continue                                     # adapter over the REAL member.py), built on test_workspace_newsports_1211
-        if p.name in ("test_cbb_grades_web_1220.py", "test_cbb_grades_1220_browser.py"):   # grades-cbb-1220: the same contract-test pattern (cbb-1 Lean rows of
-            continue                                     # the REAL member.py through the web adapter), built on the 1211 test
         assert "sports" not in _imports(p), f"{p.relative_to(ROOT)} imports sports"
 
 
