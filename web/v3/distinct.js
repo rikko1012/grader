@@ -261,9 +261,9 @@
         recs.map(function (r) {
           var c = close[r.id];
           var est = r.on_side === false ? 'Grader\'s side ' + (SIDE[r.scout_side] || '\u2014') : pct1(r.displayed_p);
-          return '<tr><td><b>' + esc(r.player) + ' ' + esc(SIDE[r.side] || '') + ' ' + esc(lineTxt(r.line)) + '</b><small>' + esc(r.stat_label || '') + '</small></td><td>' + esc(est) +
-            '</td><td>' + (c ? esc(lineTxt(r.line)) + ' vs ' + esc(lineTxt(c.close)) + ' <span class="dx-rel-' + esc(c.rel) + '">' + esc(relWord(c.rel)) + '</span>' : '\u2014') +
-            '</td><td>' + (num(r.final) ? esc(lineTxt(r.final)) + ' <small>' + esc(r.status === 'hit' ? 'went your way' : r.status === 'miss' ? 'went the other way' : r.status) + '</small>' : esc(r.status === 'void' ? 'void' : '\u2014')) + '</td></tr>';
+          return '<tr><td><b>' + esc(r.player) + ' ' + esc(SIDE[r.side] || '') + ' ' + esc(lineTxt(r.line)) + '</b><small>' + esc(r.stat_label || '') + '</small></td><td data-label="Model estimate when tracked">' + esc(est) +
+            '</td><td data-label="Line seen vs close">' + (c ? esc(lineTxt(r.line)) + ' vs ' + esc(lineTxt(c.close)) + ' <span class="dx-rel-' + esc(c.rel) + '">' + esc(relWord(c.rel)) + '</span>' : '\u2014') +
+            '</td><td data-label="Final">' + (num(r.final) ? esc(lineTxt(r.final)) + ' <small>' + esc(r.status === 'hit' ? 'went your way' : r.status === 'miss' ? 'went the other way' : r.status) + '</small>' : esc(r.status === 'void' ? 'void' : '\u2014')) + '</td></tr>';
         }).join('') + '</tbody></table>' +
         (chk && chk.checked_at ? '<p class="dx-foot">Rechecked at Track ' + esc(new Date(chk.checked_at).toLocaleString()) + '.</p>' : '');
       if (!box) { box = document.createElement('div'); box.className = 'dx-review'; g.appendChild(box); }
@@ -280,7 +280,7 @@
     openFromHash();
   }
   function openFromHash() {
-    var m = /^#scout\/picks\?(?:.*&)?receipt=([A-Za-z0-9_-]{4,64})/.exec(location.hash);
+    var m = /^#(?:scout)?\/picks\?(?:.*&)?receipt=([A-Za-z0-9_-]{4,64})/.exec(location.hash);
     if (!m || S.hashDone === m[1]) return;
     var btn = document.querySelector('#hub-picks-body [data-u="pick"][data-id="' + m[1] + '"]');
     if (!btn) return;

@@ -334,7 +334,7 @@ def events_for(srv, member, now=None):
         boards[s], snaps[s] = board(srv, s)
     evs = core.watch_events(rows, boards, now=now, feeds_ok=_feeds_ok(snaps, now))
     for e in evs:
-        e["link"] = "/#scout/picks?receipt=" + e["receipt_id"]
+        e["link"] = "/#/picks?receipt=" + e["receipt_id"]
     return evs[:EVENTS_MAX]
 
 

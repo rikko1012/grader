@@ -294,7 +294,7 @@ def test_pick_events_and_my_review_over_http(srv, monkeypatch):
     st, doc, _ = req(srv, "GET", "pick-events")
     assert st == 200, doc
     assert [(e["receipt_id"], e["kind"]) for e in doc["events"]] == [("rc-1", "line_moved")]
-    assert doc["events"][0]["link"] == "/#scout/picks?receipt=rc-1" and doc["features"]["track_watch"] is True
+    assert doc["events"][0]["link"] == "/#/picks?receipt=rc-1" and doc["features"]["track_watch"] is True
     # line seen vs close: the started CS2 receipt against its saved close (closing_lines), and the tendencies
     import closing_lines as cl
     monkeypatch.setattr(cl, "enabled", lambda: True)
