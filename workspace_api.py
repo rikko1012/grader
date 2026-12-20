@@ -3046,6 +3046,9 @@ def _slip_pool_of(snap, sport, table, books_out=None):
                 continue
         per = {}
         legs, why = sq.pool(recs, feeds={sport: snap.get("feeds") or {}}, research_ok=True, table=table, by_book=per)
+        if sport == "cs2":
+            import entry_comparison
+            entry_comparison.attach(legs, recs)
         bad = sum(b["invalid"] for b in books.values())
         if bad:
             why = dict(why, invalid=why.get("invalid", 0) + bad)
@@ -3439,6 +3442,15 @@ def _generate(srv, o, ev_doc=None, log=True, mode=None):
                     "markets": sorted(markets.values(), key=lambda x: (x["sport"], -x["legs"], x["stat"]))},
            "slips": [_wire_slip(s, srv, now) for s in b["slips"]], "shortage": b["shortage"], "search": b["search"],
            **({"mode": build_modes.public(mode, b.get("blocked"), b.get("other_app"))} if mode else {})}
+    # Check both complete entries against the same filtered pool. A table comparison
+    # is research only. Never change the member's app, picks, receipts or grade.
+    if (ev_doc is None and not mode and o.get("size") == 2 and "cs2" in o["sports"]
+            and os.environ.get("CS2_COMPARE_ENTRY", "1") == "1"):
+        import entry_comparison
+        for draft, public in zip(b["slips"], doc["slips"]):
+            comparison = entry_comparison.compare(draft, legs, now)
+            if comparison:
+                public["why"] = f"{public['why']} {comparison['note']}"
     if log:                                 # workspace_auto's background scan builds unlogged: the record keeps member-generated slips only
         _log_generated(srv, o, b["slips"], now, "ev-slips" if ev_doc is not None else "generate", table, sources, mode, b["shortage"])
     if ev_doc is not None:
