@@ -42,7 +42,7 @@ def _build(sport, seconds):
     from .new_sports import role_league
     at = datetime.now(timezone.utc)
     deadline = time.monotonic() + seconds
-    if sport in ("cod", "cfb"):
+    if sport == "cod":
         return role_league.build(path, sport, at.isoformat(), deadline=deadline)
     # Save only sums and counts between complete player groups. Long reads
     # resume at the next player, with one frozen lookback and import cutoff.
@@ -53,7 +53,7 @@ def _build(sport, seconds):
             saved = json.loads(checkpoint.read_bytes())
             prior = datetime.fromisoformat(saved["partial"]["as_of"])
             if (saved["partial"]["sport"] == sport and saved.get("version") == 1
-                    and 0 <= (at - prior).total_seconds() < REFRESH):
+                    and 0 <= (at - prior).total_seconds() < EXPIRY // 2):
                 page, at = saved, prior
     except (OSError, ValueError, TypeError, KeyError):
         pass
@@ -103,7 +103,17 @@ def run(seconds=42):
             break
         sp = SPORTS[i % len(SPORTS)]
         file = directory / (sp + ".json")
-        if file.exists() and 0 <= time.time() - file.stat().st_mtime < REFRESH:
+        # Partial competition coverage should continue on the next idle slot.
+        interval = REFRESH
+        if sp in ("soccer", "tennis"):
+            from .expansion_board import root
+            try:
+                resume = json.loads((root(sp) / "role-league" / "resume.json").read_bytes())
+                if resume:
+                    interval = 900
+            except (OSError, ValueError):
+                pass
+        if file.exists() and 0 <= time.time() - file.stat().st_mtime < interval:
             continue
         _write(cursor, str((i + 1) % len(SPORTS)).encode())
         try:

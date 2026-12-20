@@ -152,3 +152,18 @@ def test_role_pages_equal_uninterrupted_scan(tmp_path):
             page["after"] = page.pop("next")
             page = json.loads(json.dumps(page))
     assert batch == expected
+
+
+def test_cfb_pages_freeze_roster_at_start(tmp_path, monkeypatch):
+    path = tmp_path / "cfb/history.db"
+    store.append(path, [game("cfb", pid, 2, {"pass_yds": 200, "pass_att": 10}) for pid in (1, 2)])
+    roster = {(f"cfb:espn:{pid}", "A"): "Quarterbacks" for pid in (1, 2)}
+    monkeypatch.setattr(roles, "_college_rosters", lambda *_: roster)
+    expected = roles.build(path, "cfb", AT.isoformat())
+    page = {}
+    assert roles.build(path, "cfb", AT.isoformat(), deadline=roles.time.monotonic()+1, page=page) is None
+    page["after"] = page.pop("next")
+    roster.clear()
+    got = roles.build(path, "cfb", AT.isoformat(), deadline=roles.time.monotonic()+10,
+                      page=json.loads(json.dumps(page)))
+    assert got == expected and got["cohorts"]["Quarterbacks"]["markets"]["pass_yds|full_game"]["players"] == 2
