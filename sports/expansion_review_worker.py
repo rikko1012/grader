@@ -16,6 +16,7 @@ from contextlib import closing
 
 from . import expansion_doubles as doubles
 from . import expansion_forecasts as fc
+from . import soccer_subvoid as subvoid
 from . import store
 from .contracts import now_utc, parse_utc
 
@@ -107,8 +108,8 @@ def _write(c, f, now, actual, result_ids, known_at, participation=None, previous
 def _stat_review(c, f, by_key, now):
     # Match the frozen count/component rules, including opt-in FotMob
     # minutes, alternative scopes and superseded non-participation.
-    # soccer-subvoid-1220: a substitute who came on is void on the start-rule platforms (fc._sub_void), first.
-    sub_rows = fc._sub_void(f, by_key)
+    # soccer-subvoid-1220: a substitute who came on is void on the start-rule platforms (soccer_subvoid.sub_void), first.
+    sub_rows = subvoid.sub_void(f, by_key)
     if sub_rows:
         actual, candidates = None, sub_rows
     elif f.get("component_model"):
@@ -156,7 +157,7 @@ def _stat_review(c, f, by_key, now):
     if not candidates:
         return fc._supersede_void(c, f, by_key, now)
     result_ids = sorted(r["record_id"] for r, _ in candidates)
-    skip, previous = fc._sub_flip(c, f, by_key, actual, result_ids, bool(sub_rows))
+    skip, previous = subvoid.sub_flip(c, f, by_key, actual, result_ids, bool(sub_rows))
     if skip:
         return 0
     return _write(
@@ -168,7 +169,7 @@ def _stat_review(c, f, by_key, now):
         max(o.known_at for _, o in candidates),
         sorted({str(o.participation) for _, o in candidates}),
         previous=previous,
-        void_rule=fc.SUB_RULE if sub_rows else None,
+        void_rule=subvoid.SUB_RULE if sub_rows else None,
     )
 
 

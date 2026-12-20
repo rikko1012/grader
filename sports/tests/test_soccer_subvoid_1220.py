@@ -6,7 +6,7 @@ import json
 
 import pytest
 
-from sports import expansion_forecasts as model, expansion_review_worker as worker, expansion_settle as es, store
+from sports import soccer_subvoid as subvoid, expansion_forecasts as model, expansion_review_worker as worker, expansion_settle as es, store
 from sports.contracts import Event, StatObservation
 from sports.expansion import isolated_database
 from sports.expansion_soccer import APPEARANCE_STAT, SUB_STAT, parse_summary
@@ -101,20 +101,20 @@ def test_sub_who_came_on_is_void_and_a_starter_settles_normally(tmp_path, monkey
     _forecast('cm_sub', component_model='goals_assists', stat='goals_assists')
     _forecast('pp_starter', pid=STARTER)
     _forecast('other_sub', platform='kalshi')                    # no start rule on file for it: graded as before
-    assert model.settle('soccer', now='2026-11-19T00:00:00Z')['added'] == 5
+    assert worker.settle('soccer', now='2026-11-19T00:00:00Z')['added'] == 5
     got = es.results('soccer', ['pp_sub', 'ud_sub', 'cm_sub', 'pp_starter', 'other_sub'])
     for k in ('pp_sub', 'ud_sub', 'cm_sub'):
         assert got[k]['void'] is True and got[k]['actual'] is None, k
-        assert _reviews(k)[-1]['void_rule'] == model.SUB_RULE and _reviews(k)[-1]['outcome'] is None
+        assert _reviews(k)[-1]['void_rule'] == subvoid.SUB_RULE and _reviews(k)[-1]['outcome'] is None
     assert got['pp_starter'] == {**got['pp_starter'], 'void': False, 'actual': 1.0}
     assert got['other_sub']['void'] is False and got['other_sub']['actual'] == 2.0
-    assert model.settle('soccer', now='2026-11-19T01:00:00Z')['added'] == 0      # once only
+    assert worker.settle('soccer', now='2026-11-19T01:00:00Z')['added'] == 0      # once only
 
 
 def test_unused_sub_still_voids_as_before(tmp_path, monkeypatch):
     _store(tmp_path, monkeypatch)
     _forecast('pp_unused', pid=UNUSED)
-    assert model.settle('soccer', now='2026-11-19T00:00:00Z')['added'] == 1
+    assert worker.settle('soccer', now='2026-11-19T00:00:00Z')['added'] == 1
     assert es.results('soccer', ['pp_unused'])['pp_unused']['void'] is True
     assert 'void_rule' not in _reviews('pp_unused')[-1]
 
@@ -122,7 +122,7 @@ def test_unused_sub_still_voids_as_before(tmp_path, monkeypatch):
 def test_roster_without_eleven_starters_settles_the_sub_at_his_stats(tmp_path, monkeypatch):
     _store(tmp_path, monkeypatch, _squad(starters=10))
     _forecast('pp_sub')
-    assert model.settle('soccer', now='2026-11-19T00:00:00Z')['added'] == 1
+    assert worker.settle('soccer', now='2026-11-19T00:00:00Z')['added'] == 1
     assert es.results('soccer', ['pp_sub'])['pp_sub'] == {**es.results('soccer', ['pp_sub'])['pp_sub'],
                                                           'void': False, 'actual': 2.0}
 
@@ -131,7 +131,7 @@ def test_flag_off_settles_the_sub_at_his_stats(tmp_path, monkeypatch):
     _store(tmp_path, monkeypatch)                                # markers already stored while the flag was on
     monkeypatch.setenv('SOCCER_SUBVOID_1220', '0')
     _forecast('pp_sub')
-    assert model.settle('soccer', now='2026-11-19T00:00:00Z')['added'] == 1
+    assert worker.settle('soccer', now='2026-11-19T00:00:00Z')['added'] == 1
     got = es.results('soccer', ['pp_sub'])['pp_sub']
     assert got['void'] is False and got['actual'] == 2.0
     assert _reviews('pp_sub')[-1]['outcome'] == 'over'
@@ -143,19 +143,19 @@ def test_rollback_and_reenable_append_superseding_reviews(tmp_path, monkeypatch)
     _store(tmp_path, monkeypatch)
     _forecast('pp_sub')
     monkeypatch.setenv('SOCCER_SUBVOID_1220', '0')
-    assert model.settle('soccer', now='2026-11-19T00:00:00Z')['added'] == 1          # the pre-release grade
+    assert worker.settle('soccer', now='2026-11-19T00:00:00Z')['added'] == 1          # the pre-release grade
     monkeypatch.setenv('SOCCER_SUBVOID_1220', '1')
-    assert model.settle('soccer', now='2026-11-19T01:00:00Z')['added'] == 1
+    assert worker.settle('soccer', now='2026-11-19T01:00:00Z')['added'] == 1
     assert es.results('soccer', ['pp_sub'])['pp_sub']['void'] is True
     monkeypatch.setenv('SOCCER_SUBVOID_1220', '0')
-    assert model.settle('soccer', now='2026-11-19T02:00:00Z')['added'] == 1          # same result ids as the first grade
+    assert worker.settle('soccer', now='2026-11-19T02:00:00Z')['added'] == 1          # same result ids as the first grade
     got = es.results('soccer', ['pp_sub'])['pp_sub']
     assert got['void'] is False and got['actual'] == 2.0
-    assert model.settle('soccer', now='2026-11-19T03:00:00Z')['added'] == 0
+    assert worker.settle('soccer', now='2026-11-19T03:00:00Z')['added'] == 0
     monkeypatch.setenv('SOCCER_SUBVOID_1220', '1')
-    assert model.settle('soccer', now='2026-11-19T04:00:00Z')['added'] == 1
+    assert worker.settle('soccer', now='2026-11-19T04:00:00Z')['added'] == 1
     assert es.results('soccer', ['pp_sub'])['pp_sub']['void'] is True
-    assert model.settle('soccer', now='2026-11-19T05:00:00Z')['added'] == 0
+    assert worker.settle('soccer', now='2026-11-19T05:00:00Z')['added'] == 0
     rv = _reviews('pp_sub')
     assert [r['outcome'] for r in rv] == ['over', None, 'over', None]
     assert 'supersedes' not in rv[0] and all(r['supersedes'] for r in rv[1:])
@@ -177,7 +177,7 @@ def test_review_worker_applies_the_same_rule(tmp_path, monkeypatch):
         assert worker._stat_review(c, subs['w_sub'], by_key, '2026-11-19T01:00:00Z') == 0
         c.commit()
     got = es.results('soccer', ['w_sub', 'w_starter'])
-    assert got['w_sub']['void'] is True and _reviews('w_sub')[-1]['void_rule'] == model.SUB_RULE
+    assert got['w_sub']['void'] is True and _reviews('w_sub')[-1]['void_rule'] == subvoid.SUB_RULE
     assert got['w_starter']['void'] is False and got['w_starter']['actual'] == 1.0
     monkeypatch.setenv('SOCCER_SUBVOID_1220', '0')
     with closing(model.connect('soccer')) as c:

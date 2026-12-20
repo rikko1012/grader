@@ -27,7 +27,7 @@ def dnp_void_on():
 # soccer-subvoid-1220: a substitute who CAME ON (starter False, subbedIn True, appearances 1) of a match-day squad with its
 # real lineup (exactly 11 explicit starters). His real stats are stored exactly as before (history / projections unchanged);
 # this extra marker row, under its own stat key (value 0, participation did_not_play: inactive for settlement), is what
-# expansion_forecasts._sub_void reads to void his legs on the platforms whose rule requires a START. Platform rules
+# soccer_subvoid.sub_void (production settler expansion_review_worker) reads to void his legs on the platforms whose rule requires a START. Platform rules
 # (read 2026-12-20): PrizePicks https://www.prizepicks.com/help-center/dnps-reboots-and-ties "certain sports like soccer
 # require players to start the game in order to be considered active"; Underdog
 # https://help.underdogsports.com/en/articles/11006231-pick-em-scoring-soccer-fifa "If a player does not start a game, their

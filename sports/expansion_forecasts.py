@@ -1068,60 +1068,6 @@ def _played_rows(f, by_key):
             for r, o in rows if o.participation != 'did_not_play']
 
 
-# soccer-subvoid-1220: platforms whose published soccer rule voids a player who did not START (a substitute who came on
-# included). Rule pages read 2026-12-20 (quotes in expansion_soccer.SUB_STAT's note):
-#   prizepicks  help-center/dnps-reboots-and-ties: soccer requires players to start the game to be considered active
-#   underdog    articles 11006231 (Pick'em Scoring - Soccer/FIFA), 8923389, 10982402: not starting voids, even if the player
-#               enters later as a substitute
-# Soccer forecasts are saved for these two platforms only (the Sleeper / Dabble / Splash / EPICK boards are never settled
-# here). Any other platform keeps the old rule (graded at his stats). Underdog's 2H clause ("plays one second in the second
-# half ... 2H projections will grade") is a second-half exception: a second_half scope is never sub-voided.
-SUBVOID_PLATFORMS = frozenset({'prizepicks', 'underdog'})
-SUB_RULE = 'soccer_sub_not_started'
-
-
-def _sub_marks(f, by_key):
-    """The event's SUB_STAT marker rows for this forecast's player (a substitute who came on, confirmed lineup), only when
-    every one is final and typed did_not_play; [] otherwise. Ignores the kill switch and the platform (see _sub_void)."""
-    from .expansion_soccer import SUB_STAT
-    pid = f['identity']['player_id']
-    # keyed lookups only (parse_summary writes the marker at the match's scope): never a scan of the event per forecast
-    marks = [ro for scope in ('regulation', 'full_game') for ro in by_key.get((pid, SUB_STAT, scope), ())]
-    if not marks or not all(o.final and o.participation == 'did_not_play' for _, o in marks):
-        return []
-    return marks
-
-
-def _sub_void(f, by_key):
-    """soccer-subvoid-1220: the marker rows that void this leg (the player came on as a substitute and the forecast's
-    platform requires a start), or [] = settle as before. SOCCER_SUBVOID_1220=0: always []."""
-    from .expansion_soccer import subvoid_on
-    if not subvoid_on() or f.get('platform') not in SUBVOID_PLATFORMS or f.get('scope') == 'second_half':
-        return []
-    return _sub_marks(f, by_key)
-
-
-def _sub_flip(c, f, by_key, actual, result_ids, sub):
-    """(skip, previous) for a review about to be written for a used substitute. The review id is digest([forecast,
-    result_ids]), so after a verdict flip (kill switch turned off, then on again) the earlier review's id would already
-    exist and INSERT OR IGNORE would leave the other verdict latest for ever. When the latest review's sub-void verdict
-    differs from this one -> previous = its id (the caller keys the new review on it, and records 'supersedes'). When
-    the latest review already says exactly this -> skip. Players with no marker rows: (False, None), the old path."""
-    if not _sub_marks(f, by_key):
-        return False, None
-    last = c.execute('SELECT id, payload FROM reviews WHERE forecast_id=? ORDER BY rowid DESC LIMIT 1',
-                     (f['id'],)).fetchone()
-    if last is None:
-        return False, None
-    rv = json.loads(last[1])
-    was = rv.get('void_rule') == SUB_RULE
-    if was != sub:
-        return False, last[0]
-    if rv.get('result_ids') == result_ids and rv.get('actual') == actual:
-        return True, None
-    return False, None
-
-
 def _supersede_void(c, f, by_key, now):
     """audit_1128 expsettle (sticky void): a forecast with no result and no did-not-play fact used to be skipped, so a void
     written from the ESPN marker stayed its latest review even after another source (e.g. a FotMob minutes row) said the
@@ -1248,11 +1194,7 @@ def settle(sport, now=None, budget_s=3):
                 by_key.setdefault((obs.participant_id,obs.stat,obs.scope),[]).append((row,obs))
             for row in c.execute('SELECT id,payload FROM forecasts WHERE competition=? AND event_id=?',(comp,eid)):
                 f = json.loads(row['payload'])
-                # soccer-subvoid-1220: a substitute who came on is void on the start-rule platforms, whatever his stats
-                sub_rows = _sub_void(f, by_key)
-                if sub_rows:
-                    actual, candidates = None, sub_rows
-                elif f.get('component_model'):
+                if f.get('component_model'):
                     actual, candidates = stats.actual(f, by_key)
                     if not candidates:
                         candidates = _did_not_play(f, by_key)
@@ -1291,9 +1233,6 @@ def settle(sport, now=None, budget_s=3):
                         actual = next(iter(values)) if valid else None
                 result_ids = sorted(r['record_id'] for r,_ in candidates)
                 rid = digest([f['id'],result_ids])
-                skip, previous = _sub_flip(c, f, by_key, actual, result_ids, bool(sub_rows))
-                if skip:
-                    continue
                 outcome = None if actual is None else 'push' if actual==f['line'] else 'over' if actual>f['line'] else 'under'
                 report = {'forecast_id':f['id'],'actual':actual,'outcome':outcome,
                           'won':None if outcome in (None,'push') else outcome==f['side'],
@@ -1302,11 +1241,6 @@ def settle(sport, now=None, budget_s=3):
                           'kind':'model_evaluation','book_settlement':False,
                           # slip legs (expansion_settle): every source saying "did not play" voids a member's leg
                           'participation':sorted({str(o.participation) for _,o in candidates})}
-                if sub_rows:
-                    report['void_rule'] = SUB_RULE
-                if previous is not None:
-                    rid = digest([f['id'], result_ids, previous, actual])
-                    report['supersedes'] = previous
                 added += c.execute('INSERT OR IGNORE INTO reviews VALUES (?,?,?,?)',
                                    (rid,f['id'],now,encode(report))).rowcount
             c.execute('INSERT OR REPLACE INTO checked VALUES (?,?)',(comp+'|'+eid,now))
