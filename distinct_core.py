@@ -364,7 +364,8 @@ def genie_slip(facts, question, persona=False):
         if t == "pairs":
             fors = [p["text"] for p in facts["pairs"] if p["kind"] == "for"]
             others = [p["text"] for p in facts["pairs"] if p["kind"] != "for"]
-            said += fors or (["No measured pair among these legs."] if sure else [])
+            measured = fors or [p for p in facts["pairs"] if p["kind"] == "against"]
+            said += fors or (["No measured pair among these legs."] if sure and not measured else [])
             said += others[:3]
         elif t == "risk":
             said += [b["text"] for b in facts["balance"]] or (["No two legs share a side in one match, a team or a player."] if sure else [])

@@ -154,6 +154,11 @@ def test_genie_slip_answers_from_facts_and_checks_numbers(monkeypatch):
     assert out["matched"] and "66.1%" in out["sentences"][0] and out["intro"].startswith("🧞")
     miss = core.genie_slip(f, "What is the weather?")
     assert not miss["matched"] and miss["suggestions"]
+    # review-1220: an "against" pair and no "for" pair: the answer never also says there is no measured pair
+    c = rec("3", "Cy", "over", 30.5)
+    f2 = core.slip_facts([leg(a, "under"), leg(c, "over")], {"cs2": core.Board([a, c])}, Table(), now=NOW)
+    out = core.genie_slip(f2, "Why do these legs go together?")
+    assert out["matched"] and not any("No measured pair" in x for x in out["sentences"]) and "pulling against" in " ".join(out["sentences"])
     import workspace_genie
     kept, removed = workspace_genie.verify(["Ann Under 25.5 at 99.9%."], workspace_genie.allowed_numbers(f))
     assert kept == [] and removed == 1                                         # the same check drops a number the facts do not hold
@@ -375,6 +380,16 @@ def test_slip_explain_follows_the_board_and_never_keeps_a_blip(srv, monkeypatch)
     calls["n"] = 0
     st, g, _ = req(srv, "POST", "genie-slip", {"legs": legs, "question": "What changed since I added them?"}, user="u5")
     assert st == 200 and not g["matched"] and g["quota"]["questions_used"] == 0
+
+
+def test_feeds_ok_reads_the_live_snapshot_shape():
+    """review-1220: _feeds_ok against the shape every board snapshot carries (workspace_api._SNAP / the sports and LoL adapters:
+    a numeric build time `at`, feeds {book: {state, at ISO, error}}): fresh + ok only."""
+    now = time.time()
+    snap = {"at": now - 30, "body": "{}", "feeds": {"prizepicks": {"state": "ok", "at": iso(now - 30), "error": None},
+                                                    "underdog": {"state": "failed", "at": iso(now - 900), "error": "x"}}}
+    ok = distinct_api._feeds_ok({"cs2": snap, "lol": dict(snap, at=now - 900)}, now)
+    assert ok("cs2", "prizepicks") is True and not ok("cs2", "underdog") and not ok("lol", "prizepicks") and not ok("nba", "prizepicks")
 
 
 def test_board_generation_never_repeats(srv):

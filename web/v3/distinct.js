@@ -169,7 +169,7 @@
       if (r.status === 403 || r.status === 404) { F.slip = false; S.facts = null; paintSlip(); return; }
       if (r.status === 200 && r.doc && sig === sigOf(legsNow())) { features(r.doc); S.facts = r.doc; S.factsSig = sig; S.sig = sig; S.genie = null; S.explainTries = 0; }
       else if (r.status === 200 && legsNow().length >= 2) { clearTimeout(S.timer); S.timer = setTimeout(explainNow, 300); }   /* legs changed meanwhile */
-      else if (r.status !== 200 && sig === sigOf(legsNow()) && S.explainTries < 5) {
+      else if (r.status !== 200 && S.explainTries < 5) {
         /* review-1220: busy / limited / failed: ask again after Retry-After (at least 3 s), at most 5 times for one slip */
         S.explainTries++; S.explainWait = Date.now() + retryAfter(r, 3); S.sig = '';
       }
