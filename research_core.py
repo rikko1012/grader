@@ -148,6 +148,58 @@ def filter_key(f):
     return tuple(sorted((k, v) for k, v in f.items()))
 
 
+SPLIT_KEYS = ("line", "last", "stat", "won", "bo", "played", "tier", "env", "result", "no_high", "no_blowout", "opp", "map", "since") + _NUM_KEYS
+
+
+def snap_line(v, step=1.0):
+    """A line on the values' own grid (step 1 for counts): a line on the grid stays (a push is possible), any other becomes
+    the half step below it - 38.3 and 38.7 both settle exactly like 38.5 on whole-number values, so they share one answer."""
+    v = num(v)
+    if v is None or abs(v) >= 1e6:
+        return None
+    k = v / step
+    if abs(k - round(k)) < 1e-9:
+        return round(round(k) * step, 6)
+    return round(math.floor(k) * step + step / 2, 6)
+
+
+def canon_split_query(q, step=1.0, keep=()):
+    """The split request with only the known parameters, its line and value ranges snapped to the values' grid (`step`; ranges
+    on whole-number fields to whole numbers, the win-chance range to 0.01). The SAME dict is the cache key and the
+    computation's input, so two requests that settle identically share one answer and a key never serves another request's
+    numbers. On values that sit on the grid the snapped filters keep exactly the same series (lo rounds up, hi down)."""
+    out = {}
+    for k in SPLIT_KEYS + tuple(keep):
+        v = q.get(k)
+        if v is None or v == "":
+            continue
+        out[k] = v
+    if "line" in out:
+        ln = snap_line(out["line"], step)
+        if ln is None:
+            out.pop("line")
+        else:
+            out["line"] = ln
+    for k, st, up in (("lo", step, True), ("hi", step, False), ("rank_lo", 1.0, True), ("rank_hi", 1.0, False),
+                      ("rounds_lo", 1.0, True), ("rounds_hi", 1.0, False)):
+        v = num(out.get(k))
+        if k in out and (v is None or abs(v) >= 1e6):
+            out.pop(k)
+        elif v is not None:
+            out[k] = round((math.ceil(v / st - 1e-9) if up else math.floor(v / st + 1e-9)) * st, 6)
+    for k in ("winp_lo", "winp_hi"):
+        v = num(out.get(k))
+        if k in out and v is None:
+            out.pop(k)
+        elif v is not None:
+            out[k] = round(v, 2)
+    return {k: (str(v)[:64] if isinstance(v, str) else v) for k, v in out.items()}
+
+
+def canon_key(cq):
+    return tuple(sorted((k, str(v)) for k, v in cq.items()))
+
+
 def _in(v, lo, hi):
     v = num(v)
     if v is None:

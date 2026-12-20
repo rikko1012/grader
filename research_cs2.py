@@ -4,7 +4,7 @@ a grade, chance, stake or projection input and nothing is logged; the split chan
 of it, and the official grade is untouched.
 
 Reads (all bounded, all cached - research_cache: single flight, byte-bounded LRU, the last good answer kept on a failed read):
-  player  one read per player per PLAYER_TTL: his HLTV maps of the last 365 days (every map, every stat column), his teammates'
+  player  one read per player per PLAYER_TTL: the player's HLTV maps of the last 365 days (every map, every stat column), teammates'
           kills on those maps (kill share, finish rank) and the opponents' VRS ranks around those dates. LIMIT MAX_ROWS.
   league  one aggregate per LEAGUE_TTL for every member: per team, the stats its opponents recorded over DEF_DAYS (defense), the
           event tiers (median VRS rank of the teams at each event over TIER_DAYS) and every team's rank now / four weeks ago.
@@ -46,6 +46,12 @@ PRICES_LOADER = None           # tests: loader() -> [(match_id, team_a, team_b, 
 PICKS_LOADER = None            # tests: loader(slugs) -> [dict rows]
 FORM_LOADER = None             # tests: loader(team name) -> {"team_id", "series": [...], "roster": [...], "lineup": [...]}
 
+# research's own HLTV read slots (never the live card's hltv_maps.SLOTS): at most READ_SLOTS member-triggered research reads
+# (player year, opponent, team form, team maps) hold a pool connection at once. A read that finds every slot busy for
+# SLOT_WAIT s raises research_cache.Busy - a 503 with Retry-After that is NOT kept, so the next request simply tries again.
+READ_SLOTS = threading.BoundedSemaphore(max(1, int(os.environ.get("RESEARCH_HLTV_SLOTS", "2") or 2)))
+SLOT_WAIT = 2.0
+
 STATS = ("kills", "hs", "assists", "deaths")
 STAT_OF_PROP = {"kills": "kills", "hs": "hs"}
 SCOPES = {"1": (1,), "12": (1, 2), "123": (1, 2, 3)}
@@ -62,8 +68,10 @@ TIERS = ((12, "S"), (30, "A"), (60, "B"), (120, "C"))
 UNRANKED = 300
 SPLIT_CHANCE_BASIS = ("The live grade's own saved distribution and side rule (push removed, the kills cap). Only the player's "
                       "own form term is re-read on the filtered maps: kills per round (and headshots per kill on a headshot "
-                      "line) with the live performance model's shrinkage (perf-2: 120-day half-life, 300-round prior), as a "
-                      "ratio to the same term on all his maps. No filter = exactly the official chance.")
+                      "line) with the live performance model's time weights (120-day half-life), shrunk toward the player's "
+                      "own rate on all maps by the model's prior size (300 rounds; 25 kills for headshots per kill), as a "
+                      "ratio to that own rate. No filter = exactly the official chance; a filter that keeps no maps for this "
+                      "line gives no chance.")
 FIELDS_MAP = ("n", "map", "k", "d", "a", "hs", "adr", "kast", "rating", "rounds", "own", "opp", "team_k", "finish", "ot", "blowout")
 
 
@@ -117,6 +125,17 @@ def tier_of(median_rank):
         if median_rank <= cut:
             return t
     return "D"
+
+
+class _slot:
+    def __enter__(self):
+        if not READ_SLOTS.acquire(timeout=SLOT_WAIT):
+            raise cache.Busy("HLTV research read: all research read slots busy")
+        return self
+
+    def __exit__(self, *a):
+        READ_SLOTS.release()
+        return False
 
 
 # ======================================================================================================== player read
@@ -294,16 +313,10 @@ def player_base(nick, team, today=None):
         loader = LOADER
         if loader is None:
             import hltv
-            import hltv_maps
             if not hltv.dsn():
                 raise RuntimeError("HLTV database not configured")
-            if not hltv_maps.SLOTS.acquire(timeout=hltv_maps.SLOT_WAIT):
-                raise TimeoutError("HLTV research read: all read slots busy")
-            try:
-                pid, rows, mates, ranks = _load_player(nick, team, since)
-            finally:
-                hltv_maps.SLOTS.release()
-        else:
+            loader = _load_player
+        with _slot():
             pid, rows, mates, ranks = loader(nick, team, since)
         if not pid or not rows:
             return {"state": "none", "hltv_id": pid}
@@ -377,12 +390,46 @@ def _load_prices():
     import sqlite_ro
     con = sqlite_ro.ro_connect(p, timeout=2)
     try:
-        # the last row logged before the start, per match (SQLite: the bare columns come from the max row)
-        return con.execute("""SELECT match_id, team_a, team_b, prob_a, max(logged_ts) FROM ml_forecasts
-                              WHERE match_id LIKE 'hltv:%' AND prob_a IS NOT NULL AND (start IS NULL OR logged_ts <= start)
-                              GROUP BY match_id""").fetchall()
+        since = (date.today() - timedelta(days=DAYS + 30)).isoformat()
+        cur = con.execute("""SELECT match_id, team_a, team_b, prob_a, logged_ts, start FROM ml_forecasts
+                             WHERE model_version = ? AND match_id LIKE 'hltv:%' AND prob_a IS NOT NULL AND start IS NOT NULL
+                               AND logged_ts >= ?
+                             ORDER BY match_id, logged_ts""", (moneyline.MODEL_VERSION, since))
+        return pre_match_prices(cur, moneyline._parse)
     finally:
         con.close()
+
+
+def pre_match_prices(rows, parse):
+    """[(match_id, team_a, team_b, prob_a)]: per match, the market baseline's (ml-baseline-1 only: never the shadow candidate
+    or another model's row logged at the same time) last price logged strictly before the start. The start is the earliest one
+    any of the match's rows states (a rescheduled match), compared as parsed UTC times, never as text. rows: (match_id, team_a,
+    team_b, prob_a, logged_ts, start) ordered by match_id - one match is held at a time."""
+    out = []
+
+    def close(group):
+        starts = [s for s in (parse(r[5]) for r in group) if s is not None]
+        if not starts:
+            return
+        start = min(starts)
+        best = None
+        for r in group:
+            at = parse(r[4])
+            if at is not None and at < start and (best is None or at > best[0]):
+                best = (at, r)
+        if best:
+            r = best[1]
+            out.append((r[0], r[1], r[2], r[3]))
+    group, cur_id = [], None
+    for r in rows:
+        if r[0] != cur_id and group:
+            close(group)
+            group = []
+        cur_id = r[0]
+        group.append(r)
+    if group:
+        close(group)
+    return out
 
 
 def prices():
@@ -444,10 +491,9 @@ def _load_league(def_since, tier_since):
     con = hltv._connect()
     try:
         with con.cursor() as cur:
-            try:
-                cur.execute("SET LOCAL statement_timeout = 60000")
-            except Exception:                          # noqa: BLE001 - an autocommit connection keeps the pool's timeout
-                pass
+            # pool connections are autocommit (SET LOCAL would be ignored): a session SET, as hltv._load_index does - the pool
+            # sees "set statement_timeout" and resets the connection to its 5 s limit when it is handed back
+            cur.execute("SET statement_timeout = 60000")
             cur.execute(_DEF_SQL, {"since": def_since})
             d = cur.fetchall()
             cur.execute(_EVENT_SQL, {"since": tier_since})
@@ -640,8 +686,11 @@ def _weighted_rate(maps_by_day, today_ord, hs=False):
 
 
 def form_ratio(all_series, kept, today=None):
-    """(kills-per-round ratio, headshots-per-kill ratio, maps kept): the player's own form term on the kept series' maps over
-    the same term on every series' maps, both with perf-2's time weights and shrinkage (the live model's arithmetic)."""
+    """(kills-per-round ratio, headshots-per-kill ratio, maps kept) or None when the player has no counted rounds.
+
+    The kept maps' kills per round (perf-2's time weights) shrunk toward the PLAYER'S OWN all-maps rate by perf-2's prior
+    size (k0 rounds; k_hs kills for headshots per kill), over that own rate. A small filter therefore stays near the player's
+    own level (ratio near 1), never pulled toward the league average; kept = every series gives exactly 1."""
     import perf
     p = perf.PARAMS
     today_ord = (today or date.today()).toordinal() + 1      # history strictly before tomorrow: every past map counts
@@ -656,15 +705,22 @@ def form_ratio(all_series, kept, today=None):
             out += [(d, m) for m in s["maps"]]
         return out
     ma, mk = maps_of(all_series), maps_of(kept)
-
-    def rate(ms):
-        k, r = _weighted_rate(ms, today_ord)
-        return (k + p["k0"] * p["pop"] * p.get("prior_m", 1.0)) / (r + p["k0"])
-
-    def hsr(ms):
-        h, k = _weighted_rate(ms, today_ord, hs=True)
-        return (h + p["k_hs"] * p["pop_hs"]) / (k + p["k_hs"])
-    return rate(mk) / rate(ma), hsr(mk) / hsr(ma), sum(1 for _, m in mk if m[2] is not None)
+    nk = sum(1 for _, m in mk if m[2] is not None)
+    k_all, r_all = _weighted_rate(ma, today_ord)
+    if r_all <= 0 or k_all <= 0:
+        return None
+    if [s.get("id") for s in kept] == [s.get("id") for s in all_series]:
+        return 1.0, 1.0, nk
+    own = k_all / r_all
+    k_k, r_k = _weighted_rate(mk, today_ord)
+    kr = ((k_k + p["k0"] * own) / (r_k + p["k0"])) / own
+    h_all, hk_all = _weighted_rate(ma, today_ord, hs=True)
+    hr = 1.0
+    if h_all > 0 and hk_all > 0:
+        own_h = h_all / hk_all
+        h_k, hk_k = _weighted_rate(mk, today_ord, hs=True)
+        hr = ((h_k + p["k_hs"] * own_h) / (hk_k + p["k_hs"])) / own_h
+    return kr, hr, nk
 
 
 def split_chance(x, all_series, kept, line, today=None):
@@ -680,7 +736,16 @@ def split_chance(x, all_series, kept, line, today=None):
         line = float(line)
     except (TypeError, ValueError):
         return {"available": False, "reason": "No line."}
-    kr, hr, nmaps = form_ratio(all_series, kept, today)
+    market = market_of(x)
+    filtered = [s.get("id") for s in kept] != [s.get("id") for s in all_series]
+    # the thin flag and the empty check count maps the way the split summary does: the line's own maps, series with a value
+    counted = sum(int(s.get("maps_counted") or 0) for s in kept if rc.num((s.get("values") or {}).get(market)) is not None)
+    if filtered and counted == 0:
+        return {"available": False, "reason": "No maps for this line in the filtered sample."}
+    fr = form_ratio(all_series, kept, today) if filtered else (1.0, 1.0, None)
+    if fr is None:
+        return {"available": False, "reason": "No past maps to compare."}
+    kr, hr, form_maps = fr
     dist = dict(x["dist"])
     if dist.get("kind") == "normal":
         lam, sd = float(dist["lam"]), float(dist["sd"])
@@ -704,7 +769,8 @@ def split_chance(x, all_series, kept, line, today=None):
     return {"available": True, "line": line, "side": side, "p_side": po if side == "over" else pu, "p_over": po, "p_under": pu,
             "p_push": round(q, 4), "projection": round(mean, 1), "form_ratio": round(kr, 4),
             **({"hs_ratio": round(hr, 4)} if dist.get("kind") == "hs_bb" else {}),
-            "maps": nmaps, "thin": nmaps < rc.MIN_SPLIT_MAPS,
+            "maps": counted, "thin": counted < rc.MIN_SPLIT_MAPS,
+            "form_maps": form_maps if filtered else sum(1 for s in kept for m in s["maps"] if m[2] is not None),
             "official": {"line": rc.num(base_line), "side": official["side"], "p_side": official["p_side"],
                          "at_this_line": None if at_line is None else {"side": at_line["side"], "p_side": at_line["p_side"]}},
             "basis": SPLIT_CHANCE_BASIS}
@@ -854,6 +920,11 @@ def softest_tonight(league_doc, board_rows, limit=25):
 # --------------------------------------------------------------------------------------------- team form
 
 def _form_read(team):
+    with _slot():
+        return _form_read_now(team)
+
+
+def _form_read_now(team):
     if FORM_LOADER is not None:
         return FORM_LOADER(team)
     import hltv_source as hs
@@ -892,11 +963,13 @@ def team_form(team, league_doc=None, today=None):
             w = (g.get("winner_team_clan") or {}).get("team_id")
             a, b = g.get("winner_clan_score"), g.get("loser_clan_score")
             mine = (a, b) if w == tid else (b, a)
-            maps.append({"map": map_key(g.get("map_name")) or g.get("map_name"), "n": g.get("number"), "score": f"{mine[0]}-{mine[1]}",
-                         "won": w == tid})
-        res = "W" if (own_s or 0) > (opp_s or 0) else "L" if (opp_s or 0) > (own_s or 0) else None
+            known = w is not None and a is not None and b is not None
+            maps.append({"map": map_key(g.get("map_name")) or g.get("map_name"), "n": g.get("number"),
+                         "score": f"{mine[0]}-{mine[1]}" if known else None, "won": (w == tid) if w is not None else None})
+        both = own_s is not None and opp_s is not None       # a missing score is missing, never 0
+        res = None if not both else "W" if own_s > opp_s else "L" if opp_s > own_s else None
         ev = (m.get("tournament") or {}).get("name")
-        series.append({"id": m.get("id"), "date": m.get("start_date"), "opp": opp.get("name"), "score": f"{own_s}-{opp_s}",
+        series.append({"id": m.get("id"), "date": m.get("start_date"), "opp": opp.get("name"), "score": f"{own_s}-{opp_s}" if both else None,
                        "result": res, "event": ev, "tier": tiers.get(_norm(ev)), "env": m.get("env"), "bo": m.get("bo_type"),
                        "maps": maps, "forfeit": m.get("status") == "defwin"})
     streak = None
@@ -963,13 +1036,14 @@ def opponent_rows(opponent, today=None):
     def read():
         day = today or date.today()
         since = (day - timedelta(days=DEF_DAYS)).isoformat()
-        if OPP_LOADER is not None:
-            tid, rows = OPP_LOADER(opponent, since)
-        else:
+        loader = OPP_LOADER
+        if loader is None:
             import hltv
             if not hltv.dsn():
                 raise RuntimeError("HLTV database not configured")
-            tid, rows = _load_opp(opponent, since)
+            loader = _load_opp
+        with _slot():
+            tid, rows = loader(opponent, since)
         by = {}
         seen = set()
         for r in rows:
@@ -1012,8 +1086,9 @@ def similar(x, opp_doc, prices_=None, picks_rows=None, tonight=None):
     scope = str(x.get("scope") or "12")
     stat = STAT_OF_PROP.get(x.get("prop"), x.get("prop"))
     prices_ = prices_ or {}
+    opponent = x.get("opp_name") or x.get("opponent")
     line_of = {}
-    miss = []
+    miss, missed = [], set()
     for p in picks_rows or []:
         mid = str(p.get("match_slug") or "")
         if not mid.startswith("hltv-"):
@@ -1021,8 +1096,18 @@ def similar(x, opp_doc, prices_=None, picks_rows=None, tonight=None):
         k = (mid[5:], _norm(p.get("player")), p.get("prop"), str(p.get("scope") or "12"))
         if (p.get("line_type") or "standard") == "standard" and k not in line_of:
             line_of[k] = p
-        if p.get("actual") is not None and p.get("lambda") is not None and (p.get("line_type") or "standard") == "standard":
-            miss.append((k, float(p["actual"]) - float(p["lambda"])))
+        # the model's miss against this team: this line's market only (prop + map scope), players FACING the team (never its
+        # own players), one row per player and series (the same pick copied for another book counts once)
+        if (p.get("actual") is None or p.get("lambda") is None or (p.get("line_type") or "standard") != "standard"
+                or p.get("prop") != x.get("prop") or k[3] != scope or k in missed):
+            continue
+        if _same_team(p.get("team"), opponent) or not _same_team(p.get("opponent"), opponent):
+            continue
+        a, lam = rc.num(p.get("actual")), rc.num(p.get("lambda"))
+        if a is None or lam is None:
+            continue
+        missed.add(k)
+        miss.append((k, a - lam))
     by_series = {}
     for e in (opp_doc or {}).get("series") or ():
         by_series.setdefault(e["id"], []).append(e)
@@ -1049,7 +1134,8 @@ def similar(x, opp_doc, prices_=None, picks_rows=None, tonight=None):
             rows.append({"id": mid, "date": e["date"], "player": e["player"], "team": e["team"], "value": v, "spot": spot,
                          "role": (tag or {}).get("role") or (tag or {}).get("stat_role"),
                          "awper": bool((tag or {}).get("awp_share") is not None and (tag or {}).get("awp_share") >= 0.3),
-                         "win_p": team_price(prices_.get(mid), e["team"]), "result": "W" if (e["won"] or 0) > (e["lost"] or 0) else "L",
+                         "win_p": team_price(prices_.get(mid), e["team"]), "result": (None if e["won"] is None or e["lost"] is None else
+                                                                           "W" if e["won"] > e["lost"] else "L" if e["lost"] > e["won"] else None),
                          "line": line, "vs_line": None if line is None or v is None else ("over" if v > line else "under" if v < line else "push"),
                          "projection": rc.rnd((lp or {}).get("lambda"))})
     rows.sort(key=lambda r: (r["date"] or "", r["id"]), reverse=True)
@@ -1061,7 +1147,8 @@ def similar(x, opp_doc, prices_=None, picks_rows=None, tonight=None):
                         "under": sum(1 for r in lined if r["vs_line"] == "under")},
             "model_vs_team": {"n": len(ds), "avg_miss": rc.rnd(rc.mean(ds), 2),
                               "direction": None if not ds else ("undershot" if rc.mean(ds) > 0 else "overshot" if rc.mean(ds) < 0 else "even"),
-                              "basis": "actual - Grader projection, every settled standard line against this team in the pick log"},
+                              "basis": "actual - Grader projection on this line's market (same stat and maps), every settled "
+                                       "standard line of a player facing this team in the pick log, one per player and series"},
             "coverage": {"series": len(by_series), "with_line": sum(1 for r in rows if r["line"] is not None),
                          "with_price": sum(1 for r in rows if r["win_p"] is not None)}}
 
@@ -1074,7 +1161,7 @@ def matchup(x, base, tonight_entry, prices_=None):
     scope = str(x.get("scope") or "12")
     rows = [r for r in series_rows(base, scope, prices_) if _same_team(r.get("team"), x.get("team_name") or x.get("team"))]
     p = (tonight_entry or {}).get("p_team")
-    bo = _int(x.get("bo")) or 3
+    bo = _int(x.get("bo")) or None                   # unknown series length: no derived scores, never a best-of-3 guess
     return {"sport": "cs2", "team": x.get("team_name") or x.get("team"), "opp": x.get("opp_name") or x.get("opponent"), "bo": bo,
             "moneyline": tonight_entry, "exact_score": {"available": False, "reason": "No book exact-score prices are stored."},
             "derived_scores": rc.series_scores(p, bo) if bo in (3, 5) else None,
@@ -1085,7 +1172,7 @@ def by_odds(base, x, tonight=None, prices_=None):
     scope = str(x.get("scope") or "12")
     rows = series_rows(base, scope, prices_)
     out = rc.by_odds(rows, market_of(x), tonight)
-    out.update(sport="cs2", source="moneyline log (pre-match market chance, Polymarket / Kalshi / Thunderpick as logged)")
+    out.update(sport="cs2", source="moneyline log (the market baseline: the last Polymarket / Kalshi market chance logged before the start)")
     return out
 
 
@@ -1093,12 +1180,13 @@ def _team_maps(team, today=None):
     """{map: {"picked", "banned", "played", "won", "series"}} over the team's newest MAPS_SERIES series in MAPS_DAYS."""
     def read():
         import hltv_source as hs
-        tid = hs.resolve_team(team)
-        if not tid:
-            return {"team_id": None, "series": []}
-        cut = ((today or date.today()) - timedelta(days=MAPS_DAYS)).isoformat()
-        ser = [m for m, d in hs._team_series(tid) if d >= cut][:MAPS_SERIES]
-        return {"team_id": tid, "series": hs._matches(ser)}
+        with _slot():
+            tid = hs.resolve_team(team)
+            if not tid:
+                return {"team_id": None, "series": []}
+            cut = ((today or date.today()) - timedelta(days=MAPS_DAYS)).isoformat()
+            ser = [m for m, d in hs._team_series(tid) if d >= cut][:MAPS_SERIES]
+            return {"team_id": tid, "series": hs._matches(ser)}
     raw = cache.fetch(("r1220-tmaps", _norm(team)), read, FORM_TTL) if FORM_LOADER is None else FORM_LOADER(team)
     tid = raw.get("team_id")
     tab = {}

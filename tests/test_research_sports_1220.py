@@ -28,6 +28,17 @@ def test_gamelog_and_split_from_the_card_file():
     assert sp["thin"] == (sp["n"] < 8)
 
 
+def test_period_lines_never_count_full_game_values():
+    """Review finding 5: the history holds full-game values; a 1Q / 1H line was tallied against them (nearly all Over)."""
+    x = dict(X, scope="1q", l=5.5)
+    sp = S.split(x, _hist(), {"last": "10"}, "nba")
+    assert sp["available"] is False and sp["reason"] == S.PERIOD_SPLIT and sp["split_chance"]["available"] is False
+    assert "over" not in sp and "n" not in sp
+    gl = S.gamelog(x, _hist(), "nba")
+    assert gl["line"] is None and gl["note"] and gl["coverage"]["games"] == 19
+    assert S.gamelog(X, _hist(), "nba")["line"] == 21.5
+
+
 class _H:
     def __init__(self):
         self.out = None

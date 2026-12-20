@@ -8,6 +8,7 @@
 - routes: tests/test_research_routes_1220.py."""
 import gzip
 import json
+import re
 from datetime import date
 from pathlib import Path
 
@@ -193,10 +194,13 @@ def test_similar_lines_and_model_miss(monkeypatch):
     od = R.opponent_rows(FX["opp"]["name"], AS_OF)
     sid = od["series"][0]["id"]
     who = od["series"][0]["player"]
-    picks = [{"player": who, "prop": "kills", "scope": "12", "line": 20.5, "line_type": "standard", "lambda": 22.0, "actual": 25,
-              "match_slug": f"hltv-{sid}"},
-             {"player": who, "prop": "kills", "scope": "12", "line": 18.5, "line_type": "goblin", "lambda": 22.0, "actual": 25,
-              "match_slug": f"hltv-{sid}"}]
+    opp = FX["opp"]["name"]
+    team = od["series"][0]["team"]
+    slug = f"hltv-{sid}"
+    picks = [{"player": who, "team": team, "opponent": opp, "prop": "kills", "scope": "12", "line": 20.5, "line_type": "standard",
+              "lambda": 22.0, "actual": 25, "match_slug": slug, "book": "prizepicks"},
+             {"player": who, "team": team, "opponent": opp, "prop": "kills", "scope": "12", "line": 18.5, "line_type": "goblin",
+              "lambda": 22.0, "actual": 25, "match_slug": slug, "book": "prizepicks"}]
     si = R.similar(_x(), od, {sid: (od["series"][0]["team"], FX["opp"]["name"], 0.7)}, picks, 0.6)
     row = next(r for r in si["rows"] if r["id"] == sid and r["player"] == who)
     assert row["line"] == 20.5 and row["projection"] == 22.0 and row["win_p"] == 0.7
@@ -221,3 +225,197 @@ def test_odds_buckets_and_record_and_scores(base):
     assert abs(p["p_map"] ** 2 * (3 - 2 * p["p_map"]) - 0.8) < 2e-4 and p["expected_maps"] < 2.5
     assert abs(sum(rc.series_scores(0.65, 5)["scores"].values()) - 1) < 1e-3
     assert rc.no_vig([1.5, 2.6], "decimal") == [round((1 / 1.5) / (1 / 1.5 + 1 / 2.6), 4), round((1 / 2.6) / (1 / 1.5 + 1 / 2.6), 4)]
+
+
+def test_model_miss_counts_this_market_once_and_only_players_facing_the_team(monkeypatch):
+    """Review finding 2: one relevant kills Maps 1-2 pick (+2) beside a second book's copy, a headshot line, a Map 1 line and the
+    opponent's own player gave n=4, -5.5 "overshot". The answer is n=1, +2.0 "undershot"."""
+    research_cache.clear()
+    monkeypatch.setattr(R, "OPP_LOADER", lambda o, s: (FX["opp"]["id"], FX["opp"]["rows"]))
+    od = R.opponent_rows(FX["opp"]["name"], AS_OF)
+    sid, who, team = od["series"][0]["id"], od["series"][0]["player"], od["series"][0]["team"]
+    opp, slug = FX["opp"]["name"], f"hltv-{od['series'][0]['id']}"
+    row = {"player": who, "team": team, "opponent": opp, "prop": "kills", "scope": "12", "line": 30.5, "line_type": "standard",
+           "lambda": 30.0, "actual": 32, "match_slug": slug, "book": "prizepicks"}
+    picks = [row, dict(row, book="underdog", line=31.5),                                   # the same pick, another book
+             dict(row, prop="hs", line=12.5, **{"lambda": 20.0, "actual": 9}),            # another market
+             dict(row, scope="1", line=15.5, **{"lambda": 25.0, "actual": 10}),           # another map scope
+             dict(row, player="their_own", team=opp, opponent=team, **{"lambda": 40.0, "actual": 20})]   # the opponent's own player
+    m = R.similar(_x(), od, {}, picks, 0.6)["model_vs_team"]
+    assert m["n"] == 1 and m["avg_miss"] == 2.0 and m["direction"] == "undershot"
+    assert R.similar(_x(prop="hs", line=15.5, lam=38.0), od, {}, picks, 0.6)["model_vs_team"]["n"] == 1      # the hs pick alone
+    assert R.similar(_x(), od, {}, [], 0.6)["model_vs_team"] == dict(m, n=0, avg_miss=None, direction=None)
+    # a series with no stored score has no result, never an "L"
+    od2 = {"series": [dict(od["series"][0], won=None, lost=None)]}
+    assert all(r["result"] is None for r in R.similar(_x(), od2, {}, [], 0.6)["rows"])
+
+
+# ---------------------------------------------------------------------------------------------------------- split chance shrinkage
+
+@pytest.mark.parametrize("q", [{"opp": "Nobody FC"}, {"since": "2027-01-01"}, {"bo": "1"}])
+def test_a_filter_that_keeps_no_maps_gives_no_chance(base, q):
+    """Review blocker: a filter keeping 0 series answered Under 78.0% (ratio 0.7742: the league average)."""
+    for x in (_x(), _x(line=15.5, lam=38.0, prop="hs")):
+        sp = R.split(base, x, q, None, {}, {}, AS_OF)
+        assert sp["n"] == 0 and sp["split_chance"] == {"available": False, "reason": "No maps for this line in the filtered sample."}
+
+
+def test_split_chance_shrinks_toward_the_player_not_the_league(base):
+    rows = R.series_rows(base, "12")
+    assert R.form_ratio(rows, rows, AS_OF)[:2] == (1.0, 1.0)
+    assert R.form_ratio(rows, list(rows), AS_OF)[:2] == (1.0, 1.0)
+
+    def raw_kpr(series):
+        k = sum(m[2] for s in series for m in s["maps"] if m[2] is not None and m[9])
+        r = sum(m[9] for s in series for m in s["maps"] if m[2] is not None and m[9])
+        return k / r
+    own = raw_kpr(rows)
+    hot = [s for s in rows if s["maps"] and raw_kpr([s]) > own * 1.1][:6]
+    cold = [s for s in rows if s["maps"] and raw_kpr([s]) < own * 0.9][:6]
+    assert hot and cold
+    assert R.form_ratio(rows, hot, AS_OF)[0] > 1.0 > R.form_ratio(rows, cold, AS_OF)[0]
+    # one series at exactly the player's own rate moves nothing much: small filters centre on 1, not on the league average
+    ratios = [R.form_ratio(rows, [s], AS_OF)[0] for s in rows if s["maps"]]
+    assert 0.97 < sum(ratios) / len(ratios) < 1.03 and min(ratios) > 0.85 and max(ratios) < 1.15
+
+
+def test_split_chance_maps_and_thin_follow_the_summary(base):
+    for q in ({"rank_hi": "10", "no_high": "1"}, {"won": "0", "since": "2026-09-01"}, {"env": "lan", "last": "20"}, {"last": "5"}):
+        sp = R.split(base, _x(), q, None, {}, {}, AS_OF)
+        c = sp["split_chance"]
+        assert c["maps"] == sp["maps"] and c["thin"] == sp["thin"], q
+        assert not re.search(r"\b(he|him|his|she|her|hers)\b", c["basis"], re.I)
+
+
+# ---------------------------------------------------------------------------------------------------------- prices / form / matchup
+
+def test_prices_are_the_market_baseline_before_the_start(tmp_path, monkeypatch):
+    """Review finding 4: the shadow candidate shares the baseline's logged_ts; a row logged after the start must not count."""
+    import sqlite3
+    import moneyline
+    db = tmp_path / "ml.db"
+    con = sqlite3.connect(db)
+    con.executescript(moneyline._SCHEMA)
+    rows = [("hltv:1", moneyline.MODEL_VERSION, "2026-11-01T10:00:00.000000Z", 0.60, "2026-11-01T12:00:00Z"),
+            ("hltv:1", moneyline.MODEL_VERSION, "2026-11-01T11:30:00.000000Z", 0.62, "2026-11-01T12:00:00Z"),
+            ("hltv:1", "ml-candidate-1", "2026-11-01T11:30:00.000000Z", 0.99, "2026-11-01T12:00:00Z"),
+            ("hltv:1", moneyline.MODEL_VERSION, "2026-11-01T12:30:00.000000Z", 0.80, "2026-11-01T12:00:00Z"),     # after the start
+            ("hltv:2", moneyline.MODEL_VERSION, "2026-11-02T09:00:00.000000Z", 0.40, None),                       # no start
+            ("hltv:3", moneyline.MODEL_VERSION, "2026-11-03T09:00:00.000000Z", 0.30, "2026-11-03T10:00:00+00:00"),
+            ("hltv:3", moneyline.MODEL_VERSION, "2026-11-03T09:40:00.000000Z", 0.35, "2026-11-03T09:30:00+00:00")]  # moved earlier
+    for mid, mv, at, p, st in rows:
+        con.execute("INSERT INTO ml_forecasts (match_id, model_version, logged_ts, prob_a, team_a, team_b, start) VALUES (?,?,?,?,?,?,?)",
+                    (mid, mv, at, p, "Vitality", "Aurora", st))
+    con.commit()
+    con.close()
+    monkeypatch.setattr(moneyline, "db_path", lambda: db)
+    monkeypatch.setattr(R, "date", type("D", (), {"today": staticmethod(lambda: date(2026, 12, 1)), "fromisoformat": date.fromisoformat}))
+    got = {r[0]: r[3] for r in R._load_prices()}
+    assert got == {"hltv:1": 0.62, "hltv:3": 0.30}
+
+
+def test_team_form_never_shows_a_missing_score_as_a_value(monkeypatch):
+    research_cache.clear()
+    raw = {"team_id": 7, "roster": [], "lineup": [], "series": [
+        {"id": 1, "team1_id": 7, "team1": {"name": "A"}, "team2": {"name": "B"}, "team1_score": None, "team2_score": None,
+         "start_date": "2026-11-01", "games": [{"map_name": "de_nuke", "number": 1, "winner_team_clan": {}, "winner_clan_score": None,
+                                                 "loser_clan_score": None}]},
+        {"id": 2, "team1_id": 7, "team1": {"name": "A"}, "team2": {"name": "C"}, "team1_score": 2, "team2_score": 0,
+         "start_date": "2026-10-30", "games": []}]}
+    monkeypatch.setattr(R, "FORM_LOADER", lambda team: raw)
+    fo = R.team_form("A", None, date(2026, 11, 2))
+    s0 = fo["series"][0]
+    assert s0["score"] is None and s0["result"] is None and s0["maps"][0]["score"] is None and s0["maps"][0]["won"] is None
+    assert fo["series"][1]["score"] == "2-0" and fo["series"][1]["result"] == "W" and fo["streak"] is None
+    assert "None" not in json.dumps(fo)
+
+
+def test_matchup_without_a_series_length_derives_no_scores(base):
+    m = R.matchup(_x(bo=None), base, {"p_team": 0.6}, {})
+    assert m["bo"] is None and m["derived_scores"] is None
+    assert R.matchup(_x(bo=3), base, {"p_team": 0.6}, {})["derived_scores"]["basis"] == "derived"
+
+
+# ---------------------------------------------------------------------------------------------------------- load: keys and read slots
+
+def test_split_query_snaps_to_the_settling_grid(base):
+    c = rc.canon_split_query
+    assert c({"line": "38.3"})["line"] == c({"line": "38.7"})["line"] == c({"line": "38.5"})["line"] == 38.5
+    assert c({"line": "38"})["line"] == 38.0 and c({"line": "nan"}) == {} and c({"line": "1e9"}) == {}
+    assert c({"lo": "10.2", "hi": "14.8", "rank_lo": "3.5", "rank_hi": "20.9", "winp_lo": "0.4567", "junk": "x"}) == \
+        {"lo": 11, "hi": 14, "rank_lo": 4, "rank_hi": 20, "winp_lo": 0.46}
+    assert c({"lo": "10.004"}, 0.01)["lo"] == 10.01 and c({"line": "10.004"}, 0.01)["line"] == 10.005
+    # the snapped request settles exactly like the raw one on whole-number values
+    x = _x()
+    for raw in ({"line": "37.2", "stat": "kills:12", "lo": "30.4", "hi": "44.6"}, {"line": "40.9", "rounds_lo": "40.5"}):
+        a, b = R.split(base, x, raw, None, {}, {}, AS_OF), R.split(base, x, c(raw), None, {}, {}, AS_OF)
+        assert (a["n"], a["over"], a["under"], a["push"]) == (b["n"], b["over"], b["under"], b["push"])
+        assert a["split_chance"]["p_over"] == b["split_chance"]["p_over"]
+
+
+def test_busy_read_slots_are_a_retry_never_a_kept_failure(monkeypatch):
+    research_cache.clear()
+    calls = []
+    monkeypatch.setattr(R, "LOADER", lambda nick, team, since: calls.append(1) or (FX["pid"], FX["rows"], FX["mates"], FX["ranks"]))
+    monkeypatch.setattr(R, "SLOT_WAIT", 0.05)
+    held = [R.READ_SLOTS.acquire(timeout=1) for _ in range(2)]
+    try:
+        with pytest.raises(research_cache.Busy):
+            R.player_base(FX["nick"], FX["team"], AS_OF)
+        assert calls == []
+    finally:
+        for h in held:
+            if h:
+                R.READ_SLOTS.release()
+    b = R.player_base(FX["nick"], FX["team"], AS_OF)              # not cached as a failure: the next request reads at once
+    assert b["state"] == "ok" and calls == [1]
+
+
+def test_slate_start_700_members_50_players_varied_filters(monkeypatch):
+    """Review finding 7 (measured, not argued): 700 members open 50 different players at once, each with its own filters. The
+    research read slots hold at most READ_SLOTS HLTV reads at a time, every answer is the player's data or a Busy retry (never a
+    kept failure, never another player's data), each player is read once, and the varied split filters collapse to few keys."""
+    import threading
+    import time
+    from concurrent.futures import ThreadPoolExecutor
+    research_cache.clear()
+    lock = threading.Lock()
+    live, peak, reads = [0], [0], []
+
+    def loader(nick, team, since):
+        with lock:
+            live[0] += 1
+            peak[0] = max(peak[0], live[0])
+            reads.append(nick)
+        time.sleep(0.05)
+        with lock:
+            live[0] -= 1
+        return FX["pid"], FX["rows"], FX["mates"], FX["ranks"]
+    monkeypatch.setattr(R, "LOADER", loader)
+    players = [f"p{i}" for i in range(50)]
+
+    def member(i):
+        nick = players[i % 50]
+        for _ in range(40):                       # the client retries a 503 after Retry-After (shortened here)
+            try:
+                b = R.player_base(nick, "Team", AS_OF)
+                return "ok" if b["state"] == "ok" else "none"
+            except research_cache.Busy:
+                time.sleep(0.02)
+        return "gave up"
+    t0 = time.time()
+    with ThreadPoolExecutor(max_workers=128) as ex:
+        got = list(ex.map(member, range(700)))
+    took = time.time() - t0
+    assert 1 <= peak[0] <= 2                                                       # RESEARCH_HLTV_SLOTS default
+    assert got.count("ok") == 700, {k: got.count(k) for k in set(got)}
+    assert sorted(set(reads)) == sorted(players) and len(reads) == 50          # one read per player, whatever the retries
+    # a slider dragged across one point fires many raw values; the snapped requests share answers
+    keys = set()
+    for i in range(100):
+        for q in ({"line": str(38 + i / 100)}, {"stat": "kills:12", "lo": str(20 + i / 100)}, {"winp_lo": str(0.4 + i / 10000)}):
+            cq = rc.canon_split_query(q)
+            keys.add(rc.filter_key(rc.parse_filters(cq, R.MARKETS)) + (cq.get("line"),))
+    print(f"700 members x 50 players: {took:.2f}s, peak {peak[0]} HLTV reads at once, {len(reads)} reads; "
+          f"300 slider positions -> {len(keys)} split keys")
+    assert len(keys) == 2 + 2 + 2

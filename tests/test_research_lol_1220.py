@@ -172,3 +172,21 @@ def test_lol_db_missing_is_unavailable_never_data(tmp_path):
     research_cache.clear()
     with pytest.raises(research_cache.Unavailable):
         L.player_base(SimpleNamespace(LOL_CENTER=str(tmp_path / "none")), ME)
+
+
+def test_a_filter_that_keeps_no_games_gives_no_chance(db):
+    """Review blocker (LoL half): a filter keeping 0 series showed the official chance as the split chance."""
+    base = L.player_base(db, ME)
+    for q in ({"since": "2099-01-01"}, {"opp": "Nobody"}):
+        sp = L.split(base, _x(), q, 0.57, {})
+        assert sp["n"] == 0 and sp["split_chance"] == {"available": False, "reason": "No games for this line in the filtered sample."}
+
+
+def test_merged_team_ids_are_one_defense_row():
+    """Review finding 13: rows of a merged (old) team id add to the surviving id - one row, the one the name lookup finds."""
+    rows = [("lol:team:old", "mid", 4, 2, 10, 6, 12, 500, 50.0, 4), ("lol:team:B", "mid", 6, 3, 20, 9, 18, 700, 80.0, 6),
+            ("lol:team:B", "top", 6, 3, 12, None, 9, 800, None, None)]
+    got = L.merge_def_rows(rows, {"lol:team:old": "lol:team:B", "lol:team:B": "lol:team:B"})
+    assert got == [("lol:team:B", "mid", 10, 5, 30, 15, 30, 1200, 130.0, 10), ("lol:team:B", "top", 6, 3, 12, None, 9, 800, None, None)]
+    lg = L.build_league(got, [], {"lol:team:B": "Bravo"})
+    assert list(lg["defense"]["teams"]) == ["lol:team:B"] and lg["defense"]["teams"]["lol:team:B"]["maps"] == 5

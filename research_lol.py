@@ -290,6 +290,9 @@ def split_chance(x, rows, kept, line, market):
     games_kept = [v for r in kept for v in [r["values"].get(market)] if v is not None]
     if not games_all:
         return {"available": False, "reason": "No past series on these games."}
+    filtered = [r.get("id") for r in kept] != [r.get("id") for r in rows]
+    if filtered and not games_kept:
+        return {"available": False, "reason": "No games for this line in the filtered sample."}
     m_all = sum(games_all) / len(games_all)
     m_kept = (sum(games_kept) + SHRINK_GAMES * m_all) / (len(games_kept) + SHRINK_GAMES)
     ratio = m_kept / m_all if m_all > 0 else 1.0
@@ -298,7 +301,7 @@ def split_chance(x, rows, kept, line, market):
     side = "over" if o >= u else "under"
     at_line = line_chance.lol_at(x.get("lam"), x.get("nb"), base_line, x.get("po"), x.get("pu"), line)
     po, pu = round(o, 3), round(u, 3)
-    if not kept or kept == rows:
+    if not filtered:
         po, pu = round(at_line["p_over"], 3), round(at_line["p_under"], 3)
     maps = sum(int(r.get("maps_counted") or 0) for r in kept if r["values"].get(market) is not None)
     return {"available": True, "line": line, "side": side, "p_side": po if side == "over" else pu, "p_over": po, "p_under": pu,
@@ -404,18 +407,37 @@ _FC_SQL = ("SELECT sid, tid, pid, stat, scope, line, odds_type, lambda, series_s
 def _load_league(srv, since):
     con = _open(srv)
     try:
-        d = [tuple(r) for r in con.execute(_DEF_SQL, (since,)).fetchall()]
+        raw = [tuple(r) for r in con.execute(_DEF_SQL, (since,)).fetchall()]
         try:
             f = [tuple(r) for r in con.execute(_FC_SQL, (since,)).fetchall()]
         except Exception:                                # noqa: BLE001 - an older file without json1 / inputs: no prices, never a failure
             f = []
+        canon = {t: _canonical(con, t) for t in {r[0] for r in raw}}
+        d = merge_def_rows(raw, canon)
         names = {}
         for t in {r[0] for r in d}:
-            n = con.execute("SELECT label FROM entities WHERE eid = ?", (_canonical(con, t),)).fetchone()
+            n = con.execute("SELECT label FROM entities WHERE eid = ?", (t,)).fetchone()
             names[t] = n[0] if n else None
         return d, f, names
     finally:
         con.close()
+
+
+def merge_def_rows(rows, canon):
+    """Defense rows (opp_tid, role, player-games, games, kills, deaths, assists, cs, fantasy, fantasy n) with every merged team
+    id followed to its surviving id (meta merged:<eid>) and summed per (surviving id, role): a merged team is ONE row, the one
+    its name lookup finds. A game has one opponent id, so the games of two merged ids add up."""
+    out, order = {}, []
+    for r in rows:
+        key = (canon.get(r[0], r[0]), r[1])
+        if key not in out:
+            out[key] = [key[0], key[1]] + [None] * (len(r) - 2)
+            order.append(key)
+        e = out[key]
+        for i in range(2, len(r)):
+            if r[i] is not None:
+                e[i] = (e[i] or 0) + r[i]
+    return [tuple(out[k]) for k in order]
 
 
 def build_league(def_rows, fc_rows, names, today=None):

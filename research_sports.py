@@ -12,6 +12,7 @@ NOT_STORED = ("result", "won", "winp_lo", "winp_hi", "tier", "env", "rank_lo", "
               "no_blowout", "bo", "played", "map")
 NO_CHANCE = {"available": False, "reason": "Split chance is built for CS2 and LoL only."}
 PARTS = ("min", "targets", "rush_att", "pass_att")
+EXTRA_KEYS = ("home", "season_type", "min_lo", "min_hi")      # the sports split's own parameters beside research_core's
 
 
 def rows_of(hist):
@@ -32,16 +33,23 @@ def rows_of(hist):
 def gamelog(x, hist, league):
     rows = rows_of(hist)
     stat = x.get("st")
-    doc = {"sport": league, "source": "Grader sports history (ESPN game logs)", "market": stat, "line": rc.num(x.get("l")),
+    full = x.get("scope") == "full_game"
+    doc = {"sport": league, "source": "Grader sports history (ESPN game logs)", "market": stat,
+           "line": rc.num(x.get("l")) if full else None,           # full-game values are never set against a period line
            "scope": x.get("scope"), "coverage": {"games": len(rows), "with_value": sum(1 for r in rows if stat in r["values"]),
                                                  "with_price": 0, "with_rank": 0, "with_result": 0},
            "not_available": ["result", "win_p", "opp_rank", "blowout"],
-           "note": None if x.get("scope") == "full_game" else "Values are full-game; this line's period is not in the saved history.",
+           "note": None if full else "Values are full-game; this line's period is not in the saved history.",
            "series": [{k: r[k] for k in ("id", "date", "opp", "home", "season", "season_type", "values", "parts")} for r in rows]}
     return rc.budget(doc)
 
 
+PERIOD_SPLIT = "The saved history holds full-game values only; a split for this line's period is not available."
+
+
 def split(x, hist, q, league):
+    if x.get("scope") != "full_game":            # the card refuses history for period lines too (workspace_sports series_of)
+        return {"sport": league, "market": x.get("st"), "available": False, "reason": PERIOD_SPLIT, "split_chance": NO_CHANCE}
     rows = rows_of(hist)
     stat = x.get("st")
     markets = tuple(sorted({k for r in rows for k in r["values"]}))

@@ -17,7 +17,7 @@ TABS = ("gamelog", "role", "defense", "form", "similar", "odds", "matchup", "map
 TAB_TTL = 90
 SPLIT_TTL = 120
 RANK_TTL = 300
-SPLIT_PER_MIN = 120                    # one member's split requests a minute (each is CPU only, but a slider can fire fast)
+SPLIT_PER_MIN = 30                     # one member's split requests a minute (CPU only; the client debounces its slider)
 _SPLIT_HITS = {}
 _ODDS = {"body": None, "doc": None, "lock": threading.Lock()}
 
@@ -32,6 +32,20 @@ def _bytes(doc):
 
 def _unavailable(h, why="research_unavailable"):
     return h.send(503, {"error": why}, headers={"Retry-After": "5"})
+
+
+class NoBoard(Exception):
+    """The sport's board snapshot could not be read (none built yet, or too old): a 503 with Retry-After, never "not found"."""
+
+
+def _guard(fn):
+    def run(h, srv, q, member, scratch, name):
+        try:
+            return fn(h, srv, q, member, scratch, name)
+        except NoBoard:
+            return _unavailable(h)
+    run.__name__ = fn.__name__
+    return run
 
 
 def _send(h, srv, key, compute, ttl):
@@ -71,8 +85,23 @@ def _cs2_row(srv, q):
     if book not in wa.BOOKS or not isinstance(rid, str) or not wa._ID_RE.match(rid):
         return None
     if wa.snapshot(srv) is None:
-        return None
+        raise NoBoard("cs2")
     return wa._SNAP["index"].get((book, rid))
+
+
+def _cs2_rev(srv, x):
+    """The identity of the grade behind a CS2 row: the saved distribution and outcomes the split chance re-reads (srv.BOARD),
+    when it was graded, the role hold and the shown read. A regrade at the same line is a new cache key, never the old answer."""
+    import hashlib
+    import workspace_api as wa
+    g = (getattr(srv, "BOARD", None) or {}).get(x.get("id")) or {}
+    try:
+        rr = wa.read_rev(x)
+    except Exception:                                # noqa: BLE001
+        rr = None
+    raw = json.dumps([g.get("dist"), g.get("graded_at"), g.get("model_outcomes") or x.get("model_outcomes"), rr,
+                      bool(wa._role_held(x))], sort_keys=True, default=str)
+    return hashlib.sha256(raw.encode()).hexdigest()[:16]
 
 
 def _cs2_graded(srv, x):
@@ -210,7 +239,8 @@ def get_research(h, srv, q, member, scratch, name):
         x = _cs2_row(srv, q)
         if x is None:
             return h.send(404, {"error": "not found"})
-        key = ("ws_research", "cs2", tab, q["book"], q["id"], x.get("line"), x.get("prop"), str(x.get("scope") or "12"))
+        key = ("ws_research", "cs2", tab, q["book"], q["id"], x.get("line"), x.get("prop"), str(x.get("scope") or "12"),
+               _cs2_rev(srv, x))
         return _send(h, srv, key, _compute(lambda: _cs2_tab(srv, x, tab)), TAB_TTL)
     other = _OTHER.get(sport)
     if other is None:
@@ -228,15 +258,15 @@ def get_split(h, srv, q, member, scratch, name):
         x = _cs2_row(srv, q)
         if x is None:
             return h.send(404, {"error": "not found"})
-        f = rc.parse_filters(q, R.MARKETS)
-        line = rc.num(q.get("line"))
-        key = ("ws_research_split", "cs2", q["book"], q["id"], x.get("line"), rc.filter_key(f), line)
+        cq = rc.canon_split_query(q, 1.0)          # CS2 values are whole numbers: one answer per settling line / range
+        f = rc.parse_filters(cq, R.MARKETS)
+        key = ("ws_research_split", "cs2", q["book"], q["id"], x.get("line"), _cs2_rev(srv, x), rc.filter_key(f), cq.get("line"))
 
         def fn():
             base = _cs2_base(wa._nick(x), x.get("team_name") or x.get("team"))
             price = _cs2_tonight(srv, x)
             lg = R.league() or {}
-            return R.split(base, _cs2_graded(srv, x), dict(q), (price or {}).get("p_team"), R.prices(), lg.get("tiers"))
+            return R.split(base, _cs2_graded(srv, x), cq, (price or {}).get("p_team"), R.prices(), lg.get("tiers"))
         return _send(h, srv, key, _compute(fn), SPLIT_TTL)
     other = _OTHER_SPLIT.get(sport)
     if other is None:
@@ -256,8 +286,12 @@ def get_rankings(h, srv, q, member, scratch, name):
             lg = R.league()
             if lg is None:
                 return 503, {"error": "research_pending"}
+            try:
+                board = _cs2_board(srv)
+            except NoBoard:
+                return 503, {"error": "research_unavailable"}   # no board read: retry, never an empty list
             out = R.rankings(lg, stat)
-            out["softest_tonight"] = R.softest_tonight(lg, _cs2_board(srv))
+            out["softest_tonight"] = R.softest_tonight(lg, board)
             return out
         return _send(h, srv, ("ws_research_def", "cs2", stat), _compute(fn), RANK_TTL)
     other = _OTHER_RANK.get(sport)
@@ -269,7 +303,7 @@ def get_rankings(h, srv, q, member, scratch, name):
 def _cs2_board(srv):
     import workspace_api as wa
     if wa.snapshot(srv) is None:
-        return []
+        raise NoBoard("cs2")
     out = []
     for (book, rid), x in list(wa._SNAP["index"].items()):
         rec = _cs2_rec(x)
@@ -290,7 +324,7 @@ def _lol_row(h, srv, q):
     if not isinstance(book, str) or not book or len(book) > 40 or not isinstance(rid, str) or not wa._ID_RE.match(rid):
         return None
     if wl.snapshot(srv) is None:
-        return None
+        raise NoBoard("lol")
     x = wl._SNAP["index"].get((book, rid))
     if x is None:
         return None
@@ -359,13 +393,15 @@ def _lol_split(h, srv, q):
     x = _lol_row(h, srv, q)
     if x is None or not x.get("pid"):
         return h.send(404, {"error": "not found"})
-    f = rc.parse_filters(q, L.MARKETS)
-    key = ("ws_research_split", "lol", q["book"], q["id"], x.get("line"), x.get("fid"), rc.filter_key(f), rc.num(q.get("line")))
+    fantasy = str(x.get("stat") or "").startswith("fantasy") or str(q.get("stat") or "").startswith("fantasy")
+    cq = rc.canon_split_query(q, 0.01 if fantasy else 1.0)     # fantasy points sit on a 0.02 grid, the rest are counts
+    f = rc.parse_filters(cq, L.MARKETS)
+    key = ("ws_research_split", "lol", q["book"], q["id"], x.get("line"), x.get("fid"), rc.filter_key(f), cq.get("line"))
 
     def fn():
         base = L.player_base(srv, x["pid"])
         lg = L.league(srv) or {}
-        return L.split(base, x, dict(q), L.tonight_of(x)[0], lg.get("win_ps") or {})
+        return L.split(base, x, cq, L.tonight_of(x)[0], lg.get("win_ps") or {})
     return _send(h, srv, key, _compute(fn), SPLIT_TTL)
 
 
@@ -386,11 +422,12 @@ def _lol_rankings(h, srv, q):
         out = L.rankings(lg, stat, role_)
         import workspace_lol as wl
         rows = []
-        if wl.snapshot(srv) is not None:
-            for (book, rid), x in list(wl._SNAP["index"].items()):
-                rec = json.loads(x["rec"])
-                if (rec.get("scout") or {}).get("side"):
-                    rows.append((book, rid, x, rec))
+        if wl.snapshot(srv) is None:
+            return 503, {"error": "research_unavailable"}        # no board read: retry, never an empty list
+        for (book, rid), x in list(wl._SNAP["index"].items()):
+            rec = json.loads(x["rec"])
+            if (rec.get("scout") or {}).get("side"):
+                rows.append((book, rid, x, rec))
         out["softest_tonight"] = L.softest_tonight(lg, rows)
         return out
     return _send(h, srv, ("ws_research_def", "lol", stat, role_), _compute(fn), RANK_TTL)
@@ -409,8 +446,10 @@ def _dota_row(h, srv, q):
     if not isinstance(book, str) or not book or len(book) > 40 or not isinstance(rid, str) or not wa._ID_RE.match(rid):
         return None
     snap = wd.snapshot(srv, "dota")
-    rec = (snap or {}).get("index", {}).get((book, rid))
-    if not rec or time.time() - snap["at"] > 120:
+    if snap is None or time.time() - snap["at"] > 120:
+        raise NoBoard("dota")                      # no fresh board read: retry, never "not found"
+    rec = snap.get("index", {}).get((book, rid))
+    if not rec:
         return None
     import dota_history
     try:
@@ -445,16 +484,17 @@ def _dota_split(h, srv, q):
     if got is None:
         return h.send(404, {"error": "not found"})
     rec, entry, snap = got
-    f = rc.parse_filters(q, tuple(f"{st}:{d}" for st in D.STATS for d in ("1", "12", "123")))
+    cq = rc.canon_split_query(q, 0.01)            # fantasy points are not whole numbers; counts sit on this grid too
+    f = rc.parse_filters(cq, tuple(f"{st}:{d}" for st in D.STATS for d in ("1", "12", "123")))
     import dota_history
     key = ("ws_research_split", "dota", q["book"], q["id"], rec["offer"].get("revision"), id(snap), dota_history.card_data_enabled(),
-           rc.filter_key(f), rc.num(q.get("line")))
+           rc.filter_key(f), cq.get("line"))
 
     def fn():
         why = D.gate(rec, entry)
         if why:
             return {"sport": "dota", "available": False, "reason": why}
-        return D.split(rec, entry, dict(q))
+        return D.split(rec, entry, cq)
     return _send(h, srv, key, _compute(fn), SPLIT_TTL)
 
 
@@ -471,7 +511,7 @@ def _sports_row(h, srv, q):
     if not isinstance(book, str) or not book or len(book) > 40 or not isinstance(rid, str) or not wa._ID_RE.match(rid):
         return None
     if ws.snapshot(srv, lg) is None:
-        return None
+        raise NoBoard(lg)
     x = ws._SNAP[lg]["index"].get((book, rid))
     if x is None or not ws._PID_RE.match(str(x.get("pid") or "")):
         return None
@@ -508,12 +548,12 @@ def _sports_split(h, srv, q):
     if got is None:
         return h.send(404, {"error": "not found"})
     x, lg = got
-    key = ("ws_research_split", lg, q["book"], q["id"], x.get("l"),
-           tuple(sorted((k, str(v)[:40]) for k, v in q.items() if k not in ("sport", "book", "id")))[:24])
-    return _send(h, srv, key, _compute(lambda: S.split(x, _sports_hist(srv, lg, x), dict(q), lg)), SPLIT_TTL)
+    cq = rc.canon_split_query(q, 0.01, keep=S.EXTRA_KEYS)    # only known parameters: the key and the input are one dict
+    key = ("ws_research_split", lg, q["book"], q["id"], x.get("l"), x.get("scope"), rc.canon_key(cq))
+    return _send(h, srv, key, _compute(lambda: S.split(x, _sports_hist(srv, lg, x), cq, lg)), SPLIT_TTL)
 
 
-ROUTES = {"research": get_research, "research-split": get_split, "defense-rankings": get_rankings}
+ROUTES = {"research": _guard(get_research), "research-split": _guard(get_split), "defense-rankings": _guard(get_rankings)}
 _OTHER = {"lol": _lol_research, "dota": _dota_research, "nba": _sports_research, "nfl": _sports_research}   # sport -> fn(h, srv, q, tab)
 _OTHER_SPLIT = {"lol": _lol_split, "dota": _dota_split, "nba": _sports_split, "nfl": _sports_split}
 _OTHER_RANK = {"lol": _lol_rankings}

@@ -234,3 +234,30 @@ def test_lol_700_concurrent_members_one_read(env, monkeypatch):
     assert len(calls) == 1
     research_cache.clear()
     L.league_reset()
+
+
+def test_no_board_read_is_503_never_not_found(env, routes, monkeypatch):
+    """Review finding 11: a board snapshot that could not be read answered 404; it is a retry (503 + Retry-After)."""
+    import workspace_api as wa
+    book, rid = _graded(env, monkeypatch)
+    R.league(block=True)                               # the league is ready: only the board read is missing
+    monkeypatch.setattr(wa, "snapshot", lambda srv: None)
+    for path in (f"/api/upgrade/research?sport=cs2&book={book}&id={rid}&tab=gamelog",
+                 f"/api/upgrade/research-split?sport=cs2&book={book}&id={rid}",
+                 "/api/upgrade/defense-rankings?sport=cs2&stat=kills"):
+        st, body = _get(env, path)
+        assert st == 503 and b"research_unavailable" in body, (path, st, body[:200])
+
+
+def test_a_regrade_at_the_same_line_is_a_new_answer(env, routes, monkeypatch):
+    """Review finding 10: the split key carries the grade's identity, so a regrade never serves the old distribution."""
+    import server
+    book, rid = _graded(env, monkeypatch)
+    path = f"/api/upgrade/research-split?sport=cs2&book={book}&id={rid}"
+    first = json.loads(_get(env, path)[1])["split_chance"]
+    x2 = _x(line=first["line"], lam=44.0)
+    monkeypatch.setitem(server.BOARD, rid, dict(server.BOARD[rid], dist=x2["dist"], graded_at="2026-12-20T12:00:00+00:00"))
+    row = next(r for r in env.rows if r["id"] == rid)
+    row.update(model_outcomes=x2["model_outcomes"], p=x2["p"], side=x2["side"])
+    second = json.loads(_get(env, path)[1])["split_chance"]
+    assert first["available"] and second.get("projection") != first["projection"]      # never the old answer

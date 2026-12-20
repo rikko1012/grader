@@ -25,7 +25,7 @@ class Busy(RuntimeError):
 _MEM = membudget.BudgetLRU("research", membudget.env_mb("RESEARCH_MEM_MB", 48))
 _FLIGHTS = {}
 _LOCK = threading.Lock()
-STATS = {"reads": 0, "hits": 0, "stale": 0, "failed": 0}
+STATS = {"reads": 0, "hits": 0, "stale": 0, "failed": 0, "busy": 0}
 
 
 def clear():
@@ -59,7 +59,7 @@ def fetch(key, read, ttl, wait=WAIT):
             raise Busy(str(key)[:80])
         hit = _MEM.get(key)
         if hit is None:
-            raise Unavailable("no answer")
+            raise Busy(str(key)[:80])                  # the leader found its read slots busy and kept nothing: try again
         if hit[2]:
             return hit[1]
         raise Unavailable(str(hit[1]))
@@ -67,6 +67,14 @@ def fetch(key, read, ttl, wait=WAIT):
         STATS["reads"] += 1
         try:
             val = read()
+        except Busy:
+            # no free read slot: load, not a failed read - nothing is stored (the next request tries again at once), the last
+            # good answer is served when there is one
+            STATS["busy"] = STATS.get("busy", 0) + 1
+            if hit is not None and hit[2]:
+                STATS["stale"] += 1
+                return hit[1]
+            raise
         except Exception as e:                       # noqa: BLE001 - the transient-failure rule below
             STATS["failed"] += 1
             old = hit if hit is not None and hit[2] else None
