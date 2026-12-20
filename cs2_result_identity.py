@@ -3,6 +3,12 @@
 Only open, directly keyed Underdog selections may use these checks. Both the
 player and match must already carry HLTV IDs. The checks neither change the
 forecast-time opponent nor write to the source database.
+
+fix-cs2-1220 (DEF-1 / D1): the complete-absence check (missed_series) also covers
+PrizePicks rows (PrizePicks' verified 'player_dnp_match' void: no map of the match
+played) and rows with no platform at all (member research picks, a blank book).
+The bracket-winner check (finalist) stays Underdog-only. Rollback flags:
+CS2_DNP_PP_1220=0 (PrizePicks) and CS2_DNP_NOBOOK_1220=0 (no-platform rows).
 """
 
 from __future__ import annotations
@@ -25,7 +31,7 @@ def _date_consistent(r, day):
         return False
 
 
-def _keys(r, mid, scope):
+def _keys(r, mid, scope, platforms=("underdog",)):
     if os.getenv("CS2_EXACT_FINISHES_1214", "1") != "1":
         return None
     try:
@@ -43,12 +49,34 @@ def _keys(r, mid, scope):
             or r["scope"] != scope
             or r["status"] != "open"
             or r["prop"] not in ("kills", "hs")
-            or platform_rules.platform_of(r["book"]) != "underdog"
+            or _platform(r["book"]) not in platforms
         ):
             return None
         return pid
     except (IndexError, ValueError, KeyError, TypeError):
         return None
+
+
+NO_BOOK = "no_platform"
+
+
+def _platform(book):
+    """The row's platform ('underdog' / 'prizepicks'); NO_BOOK only for a truly blank book (a member research pick);
+    None for an unknown book name, which is never treated as 'no platform' (as picklog._bo2_map3_void)."""
+    p = platform_rules.platform_of(book)
+    if p is None and str(book or "").strip() == "":
+        return NO_BOOK
+    return p
+
+
+def _dnp_platforms():
+    """Which rows missed_series may decide: Underdog always; PrizePicks and no-platform rows unless switched off."""
+    out = ("underdog",)
+    if os.getenv("CS2_DNP_PP_1220", "1").strip() != "0":
+        out += ("prizepicks",)
+    if os.getenv("CS2_DNP_NOBOOK_1220", "1").strip() != "0":
+        out += (NO_BOOK,)
+    return out
 
 
 def _fixture(cur, mid, scope):
@@ -250,8 +278,13 @@ def finalist(cur, r, mid, ids, rows):
 
 
 def missed_series(cur, r, mid):
-    """A missing player on two *complete* maps can be a DNP, never zero kills."""
-    pid = _keys(r, mid, "12")
+    """A missing player on two *complete* maps can be a DNP, never zero kills.
+
+    The player must be absent from EVERY map the finished series played (full ten-player rosters from two tables), so
+    this is a did-not-play-the-match case for every platform: Underdog 'player_missed_map_in_scope' and PrizePicks
+    'player_dnp_match' (both verified voids, platform_rules). A row with no platform has no published rule; it gets the
+    same roster-proven void, recorded as 'no_platform_dnp' (verified False, like legacy_any_forfeit) - CS2_DNP_NOBOOK_1220."""
+    pid = _keys(r, mid, "12", _dnp_platforms())
     if not pid:
         return
     f = _fixture(cur, mid, "12")
@@ -275,11 +308,22 @@ def missed_series(cur, r, mid):
     roster = _roster(cur, mid, f)
     if not roster or any(p == pid or _norm(v[1]) == _norm(r["player"]) for (_, p), v in roster.items()):
         return
-    d = platform_rules.dnp_decision("underdog", "12", set(), {m[0] for m in maps})
+    plat = _platform(r["book"])
+    if plat == NO_BOOK:
+        return {
+            "rule": "no_platform_dnp",
+            "platform": None,
+            "player_id": pid,
+            "match": mid,
+            "maps_absent": [m[0] for m in maps],
+            "mapstats": [m[2] for m in maps],
+            "verified": False,
+        }
+    d = platform_rules.dnp_decision(plat, "12", set(), {m[0] for m in maps})
     if d and d.get("action") == "void" and d.get("verified") is True:
         return {
             "rule": d["rule"],
-            "platform": "underdog",
+            "platform": plat,
             "player_id": pid,
             "match": mid,
             "maps_absent": [m[0] for m in maps],

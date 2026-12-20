@@ -213,7 +213,8 @@ def test_timing_hold_precedes_outcome(replay, monkeypatch, maker):
 )
 def test_fail_closed_on_keys(data, change):
     assert ci.finalist(data, offer(**change), 821, [1001], data.rows) is None
-    assert ci.missed_series(data, missing(**change), 821) is None
+    if "book" not in change:        # fix-cs2-1220: PrizePicks / no-book rows may use missed_series (tests below)
+        assert ci.missed_series(data, missing(**change), 821) is None
 
 
 @pytest.mark.parametrize("field", ["game", "maps", "scores", "details", "overview"])
@@ -304,3 +305,85 @@ def test_transient_or_partial_remains_open(replay, monkeypatch, found):
     resolve, saved = replay
     monkeypatch.setattr(hltv, "settle_totals", lambda *a: found)
     assert resolve(missing()) is None and not saved
+
+
+# fix-cs2-1220 (DEF-1 / D1): a player absent from every map of a confirmed-final HLTV series is a did-not-play for
+# PrizePicks (verified player_dnp_match) and for no-platform rows (no_platform_dnp); the bracket check stays Underdog-only.
+
+
+def test_prizepicks_absent_from_every_map_voids_by_its_own_rule(data):
+    out = ci.missed_series(data, missing(book="prizepicks"), 821)
+    assert out["rule"] == "player_dnp_match" and out["platform"] == "prizepicks" and out["verified"] is True
+    assert out["maps_absent"] == [1, 2, 3, 4] and out["player_id"] == 1099 and out["match"] == 821
+
+
+def test_underdog_result_unchanged(data):
+    out = ci.missed_series(data, missing(), 821)
+    assert out["rule"] == "player_missed_map_in_scope" and out["platform"] == "underdog" and out["verified"] is True
+
+
+@pytest.mark.parametrize("book", [None, "", "  "])
+def test_no_book_row_absent_from_every_map_voids_unverified(data, book):
+    out = ci.missed_series(data, missing(book=book), 821)
+    assert out["rule"] == "no_platform_dnp" and out["platform"] is None and out["verified"] is False
+    assert out["maps_absent"] == [1, 2, 3, 4]
+
+
+@pytest.mark.parametrize("book", ["prizepicks", None, "underdog"])
+def test_player_on_any_map_never_voids(data, book):
+    data.overview[0] = (4, 11, 1099, "J", 10)       # J played map 1 (both tables agree)
+    data.details[0] = (101, 11, 1099, 10, 6)
+    assert ci.missed_series(data, missing(book=book), 821) is None
+
+
+@pytest.mark.parametrize("book", ["draftkings", "unknown book"])
+def test_unknown_book_name_is_not_no_platform(data, book):
+    assert ci.missed_series(data, missing(book=book), 821) is None
+
+
+@pytest.mark.parametrize("book", ["prizepicks", None])
+def test_series_not_confirmed_final_never_voids(data, book):
+    data.game = [(date(2026, 12, 13), "Open", "North", "South", 1, 2, "bo5")]     # 1-2 in a BO5: still being played
+    assert ci.missed_series(data, missing(book=book), 821) is None
+    data.game = []                                                                # not 'done' / forfeited: no row
+    assert ci.missed_series(data, missing(book=book), 821) is None
+
+
+@pytest.mark.parametrize("flag,book", [("CS2_DNP_PP_1220", "prizepicks"), ("CS2_DNP_NOBOOK_1220", None)])
+def test_rollback_flags_restore_previous_wait(data, monkeypatch, flag, book):
+    monkeypatch.setenv(flag, "0")
+    assert ci.missed_series(data, missing(book=book), 821) is None
+    assert ci.missed_series(data, missing(), 821)["rule"] == "player_missed_map_in_scope"      # Underdog unaffected
+
+
+@pytest.mark.parametrize("book", ["prizepicks", None, ""])
+def test_bracket_finalist_stays_underdog_only(data, book):
+    assert ci.finalist(data, offer(book=book), 821, [1001], data.rows) is None
+    assert ci.finalist(data, offer(), 821, [1001], data.rows)["rule"] == "confirmed_bracket_winner"
+
+
+@pytest.mark.parametrize("book", ["prizepicks", None])
+def test_full_path_voids_prizepicks_and_member_rows(replay, book):
+    resolve, saved = replay
+    assert resolve(missing(book=book)) == ("void", None, None, None)
+    assert saved["dnp"]["rule"] == ("player_dnp_match" if book else "no_platform_dnp")
+    assert saved["dnp"]["maps_absent"] == [1, 2, 3, 4] and saved["source"] == "hltv" and "schedule" in saved
+
+
+@pytest.mark.parametrize("book", ["prizepicks", None])
+@pytest.mark.parametrize("found", [dict(found=False, transient=True), dict(found=True, partial=True)])
+def test_full_path_transient_or_partial_keeps_open(replay, monkeypatch, book, found):
+    resolve, saved = replay
+    monkeypatch.setattr(hltv, "settle_totals", lambda *a: found)
+    assert resolve(missing(book=book)) is None and not saved
+
+
+@pytest.mark.parametrize("book", ["prizepicks", None])
+def test_full_path_database_failure_keeps_open(replay, monkeypatch, book):
+    resolve, saved = replay
+
+    def down():
+        raise OSError("hltv db unreachable")
+
+    monkeypatch.setattr(hltv, "_connect", down)
+    assert resolve(missing(book=book)) is None and not saved

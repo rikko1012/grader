@@ -86,6 +86,13 @@ def test_no_forecast_reason_comes_from_the_pipeline_not_a_guess():
     assert why(None)['short']=='No forecast'
 
 
+def test_new_line_reason_claims_no_fixed_forecast_cadence():
+    """svc-1220 (D1): the forecast run is not every 30 min after a deploy (50+ min live); the reason states the fact only."""
+    reason, short = ws.no_forecast('Line appeared after the last forecast run', 'Points')
+    assert short == 'New line' and reason == "This line appeared after Grader's last forecast run."
+    assert 'minutes' not in reason
+
+
 def test_every_hold_has_a_short_plain_reason():
     assert record()['hold']['short']=='No clear side'
     assert record(market={'l':10.5,'c':{'n':2,'po':.65,'pu':.35}})['hold']['short']=='No edge over books'

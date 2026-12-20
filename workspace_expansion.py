@@ -438,6 +438,39 @@ def _display_opponent(o):
     return teams[1 - matches[0]].strip() if len(matches) == 1 else ''
 
 
+# fix-labels-1220 (ST-9): separators that already join two sides in a feed's match text (PrizePicks tennis singles use ' \u00b7 ')
+_MATCH_SEPARATORS = (' \u00b7 ', ' vs ', ' vs. ', ' v ', ' @ ', ' \u2013 ', ' \u2014 ', ' - ')
+
+
+def _tennis_pair_opponent(o, shown):
+    """ST-9: a PrizePicks tennis doubles offer whose match text is only the OTHER pair (no opponent field, the player's own
+    name absent, no separator joining two sides) -> that pair, else ''. Display only."""
+    match = o.get('match')
+    if (o.get('sport') != 'tennis' or o.get('platform') != 'prizepicks' or o.get('opponent')
+            or not isinstance(match, str) or not match.strip() or not shown):
+        return ''
+    text = match.strip()
+    if any(sep in text for sep in _MATCH_SEPARATORS) or shown.casefold() in text.casefold():
+        return ''
+    return text
+
+
+# fix-labels-1220 (ST-1): the hold of a row with past results and no forecast for this exact line. One definite wording, true
+# whether the stat has no model (fouls_suffered) or its forecast is not yet re-published for this revision - never the old
+# 'Player research' / 'projections are not released' status label. Dota keeps its own path (dw-1211).
+HISTORY_HOLD = {'short': 'Research', 'reason': 'Past results at this stat and period.'}
+LEGACY_HISTORY_HOLD = {'short': 'Player research', 'reason': 'Verified game history. Grader projections are not released.'}
+LINE_ONLY_HOLD = {'short': 'Line only', 'reason': 'The app lists this line.'}
+
+
+def _history_hold(sport, other_scope=False):
+    if sport not in ('soccer', 'tennis') or not remote.no_status_labels_on():
+        return dict(LEGACY_HISTORY_HOLD)
+    # review: history kept at another scope than the line's period (soccer regulation time vs a full-match line - the detail
+    # sentence says so) never claims "this period"
+    return dict(HISTORY_HOLD, reason='Past results at this stat.') if other_scope else dict(HISTORY_HOLD)
+
+
 def _held_estimate(record, f):
     """The point estimate, identity and history are still usable for research."""
     s = record['scout']
@@ -445,6 +478,10 @@ def _held_estimate(record, f):
            if record['sport'] == 'tennis' else
            'Past games alone have overstated the chance for this matchup.')
     hold = {'short': 'History only', 'reason': why + ' No reliable percentage or stake.'}
+    if elig_hold(f) == 'zero':
+        # fix-labels-1220 (ST-8): a forecast that used none of the player's past games never claims past games overstated
+        # it - the row states elig-1's own zero fact. Display text only: the chance stays withheld, 0U, no slip.
+        hold = hold_of('zero', f, record['sport'])
     s.update(side=f['side'], read_rev=f['id'], projection=f['projection'], range80=f.get('range80'),
              grade=f['grade'], units=0.0, model_version=f['model_version'], forecast_at=f['made_at'],
              stake_reason=hold['reason'], reliability=reliability.RULE,
@@ -482,11 +519,16 @@ def _record(o, research, forecast=None):
     # dota_history), so a Dota record keeps the feed's name exactly as on main
     shown = shown_name(o['player']) if o['sport'] in ('soccer', 'tennis') else o['player']
     opponent = _display_opponent(o)
+    label = o['match']
+    pair_opponent = _tennis_pair_opponent(o, shown)
+    if pair_opponent:
+        # ST-9: name both pairs, in one fixed order, so both pairs' rows carry the same match label
+        opponent, label = pair_opponent, ' \u00b7 '.join(sorted((shown, pair_opponent), key=str.casefold))
     role = research.get('role') or o.get('role') or ''
     if o['sport'] == 'soccer' and role == 'Midfielider':
         role = 'Midfielder'
     record = {'sport': o['sport'], 'key': '|'.join([identity['event_id'], identity['player_id'], o['stat'], period, str(o['line'])]),
-        'event': {'id': identity['event_id'], 'id_kind': 'canonical', 'label': o['match'],
+        'event': {'id': identity['event_id'], 'id_kind': 'canonical', 'label': label,
                   'teams': [v for v in (o.get('team'), opponent) if v],
                   'competition': identity['competition'], 'competition_label': expansion_leagues.label(identity['competition']),
                   'best_of': research.get('context', {}).get('best_of'),
@@ -505,8 +547,8 @@ def _record(o, research, forecast=None):
         'scout': {'side': None, 'read_rev': 'history-only', 'p_side': None, 'p_over': None, 'p_under': None,
                   'p_push': None, 'projection': None, 'range80': None, 'grade': None, 'units': None,
                   'stake_reason': None, 'model_version': None, 'forecast_at': None,
-                  'hold': {'short': 'Player research', 'reason': 'Verified game history. Grader projections are not released.'},
-                  'validation': {'kind': 'history', 'label': 'Player research', 'detail': context_note}},
+                  'hold': _history_hold(o['sport'], scope != period),
+                  'validation': {'kind': 'history', 'label': _history_hold(o['sport'])['short'], 'detail': context_note}},
         'history': {**{f'l{n}': _tally(games, o['line'], n) for n in (5, 10, 20)},
                     'avg': sum(g['value'] for g in games[:10])/len(games[:10]) if games else None, 'recent': None,
                     'scope': scope, 'scope_label': PERIODS.get(scope, scope)},
@@ -746,9 +788,13 @@ def _waiting(o):
     A saved leg still needs a full check before it can be used again."""
     research = provider_research(o)
     rec = no_forecast(_record(o, research), "unlinked")
-    reason = "The app still lists this line. Player research is refreshing."
-    rec["scout"].update(read_rev="refresh", hold={"short":"Updating","reason":reason},
-                        validation={"kind":"history","label":"Updating","detail":reason})
+    if remote.no_status_labels_on():
+        # fix-labels-1220 (ST-1): the definite fact, never "Updating"; never "No forecast" either (a saved forecast may exist)
+        short, reason = LINE_ONLY_HOLD['short'], LINE_ONLY_HOLD['reason']
+    else:
+        short, reason = "Updating", "The app still lists this line. Player research is refreshing."
+    rec["scout"].update(read_rev="refresh", hold={"short":short,"reason":reason},
+                        validation={"kind":"history","label":short,"detail":reason})
     return {"rec":rec, "research":research, "offer":o, "forecast":None, "events":[]}
 
 
@@ -850,11 +896,17 @@ def _pending_point(offer, research, doc, now):
 def _apply_point(rec, p):
     if any(rec['scout'].get(k) is not None for k in ('projection','grade','side','p_side','p_over','p_under')):
         return
-    detail = 'The multiplier changed. This projection is unchanged. The grade needs a fresh price check.'
+    if remote.no_status_labels_on():
+        # fix-labels-1220 (ST-1): main's own no-letter wording (the projection is a model estimate; no grade at this price),
+        # never the status label 'Checking price'. The row, its projection, read_rev and price_pending are unchanged.
+        short, reason, detail = 'Model estimate', 'No grade for this line.', 'Model estimate. No grade for this line.'
+    else:
+        short = 'Checking price'
+        reason = detail = 'The multiplier changed. This projection is unchanged. The grade needs a fresh price check.'
     rec['scout'].update(projection=p['projection'], model_version=p['model_version'], forecast_at=p['made_at'],
                         read_rev='price-check-' + p['offer_revision'] + '-' + p['published_at'], units=0,
-                        hold={'short':'Checking price', 'reason':detail},
-                        validation={'kind':'model_estimate','label':'Checking price','detail':detail})
+                        hold={'short':short, 'reason':reason},
+                        validation={'kind':'model_estimate','label':short,'detail':detail})
     rec.update(slip_ok=False, research_only=True, price_pending=True)
     for window in ('l5','l10','l20'):
         if not (rec['history'].get(window) or {}).get('n'):
@@ -1033,7 +1085,8 @@ def _build(srv, sport):
             r.update(inventory_only=True,
                      inventory_until=datetime.fromisoformat(o['observed_at'].replace('Z','+00:00')).timestamp()+300)
             if o['platform'] in carried:
-                reason = "The app is reconnecting. This is the last price checked, for research only."
+                reason = ("The last price checked for this line, for research only." if remote.no_status_labels_on() else
+                          "The app is reconnecting. This is the last price checked, for research only.")
                 r["scout"]["hold"].update(reason=reason)
                 r["scout"]["validation"].update(detail=reason)
         k = (o["platform"], r["offer"]["offer_id"])

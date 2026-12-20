@@ -567,7 +567,13 @@ def default_jobs():
         # locks (review 2026-11-08): a heavy job without locks starts only when NO heavy job runs, and the other slot is
         # always backfilled first - mapping-audit sat 4 h unstarted. It reads the store and writes only its own
         # snapshots/<lg>/mapping_audit.json, so it pairs like sheets
-        "mapping-audit": dict(argv=_py("-m", "sports.mapping_audit", *lg), every_s=3600, timeout_s=240,
+        # svc-1220 (SVC-2): every run was killed at 240 s (no file, no last_ok); the child now stops itself at
+        # --budget-s (SPORTS_MAPPING_AUDIT_BUDGET_S, default 200 = mapping_audit.BUDGET_S, under this kill) and writes
+        # what it checked with "complete": false. Rollback: SPORTS_MAPPING_AUDIT_BUDGET_S=0 (no in-child deadline)
+        "mapping-audit": dict(argv=_py("-m", "sports.mapping_audit", *lg, *(
+                                  ("--budget-s", str(_env_num("SPORTS_MAPPING_AUDIT_BUDGET_S", 200, int)))
+                                  if _env_num("SPORTS_MAPPING_AUDIT_BUDGET_S", 200, int) > 0 else ())),
+                              every_s=3600, timeout_s=240,
                               flag="SPORTS_INGEST", cap_mb=250, cls=HEAVY, prio=3,
                               locks=("mapping-audit",)),  # one offer scan per league / hour
         "slips-ingest": dict(argv=_py("-m", "sports.slips", "ingest"), every_s=300, timeout_s=300,

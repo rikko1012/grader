@@ -326,7 +326,7 @@ def build(path, sport, as_of, *, deadline=None, page=None):
     if sport == "mlb":
         doc["players_by_market"] = {}
     if page is not None:
-        if sport in ("cod", "cfb") or deadline is None:
+        if sport == "cod" or deadline is None:
             raise ValueError("single-pass role group")
         if page.get("after"):
             doc = page["partial"]
@@ -335,7 +335,14 @@ def build(path, sport, as_of, *, deadline=None, page=None):
     latest_title = {}
     titles = {}
     scores = cod_extra.read_scores(Path(path).parent) if sport == "cod" else {}
-    roster = _college_rosters(Path(path).parent, at, deadline) if sport == "cfb" else {}
+    roster = {}
+    if sport == "cfb":
+        if page is not None and "roster" in page:
+            roster = {(pid, team): pos for pid, team, pos in page["roster"]}
+        else:
+            roster = _college_rosters(Path(path).parent, at, deadline)
+            if page is not None:
+                page["roster"] = [[pid, team, pos] for (pid, team), pos in roster.items()]
     try:
         for pid, games in _observations(Path(path), sport, at, deadline, page):
             if not games:

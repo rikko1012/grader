@@ -87,7 +87,7 @@ def test_price_never_crosses_the_schedule_change_and_no_reread(tmp_path, monkeyp
         assert fresh["quote"]["missing_reason"] == "refresh_pending"
         record = web_record("valorant", fresh)
         assert record["point_estimate"]["projection"] == 57 and record["event"]["lock_utc"] == EARLY
-        assert record["scout"]["validation"]["label"] == "Updating"
+        assert record["scout"]["validation"]["label"] == "Research"
         assert record["research_only"] and not record["slip_ok"]
         assert all(record["scout"][k] is None for k in ("projection", "p_over", "grade", "units", "side"))
     # An additional market change cannot inherit the point.

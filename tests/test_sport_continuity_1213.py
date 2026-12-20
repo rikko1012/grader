@@ -92,7 +92,7 @@ def test_fresh_offer_survives_lost_research_without_old_grade_or_slip(boards,spo
     assert (book,rid) not in current["index"] and (book,rid) in current["pending"]
     assert row["offer"]["line"]==4.5
     assert row["view_only"] and not row["slip_ok"] and row["research_only"]
-    assert row["scout"]["hold"]["short"]=="Updating"
+    assert row["scout"]["hold"]["short"]=="Line only"
     assert all(row["scout"][k] is None for k in ("grade","side","units","p_side","projection"))
     assert "point_estimate" not in row
     code,doc=api._line_for(srv,sport,book,rid)
@@ -170,7 +170,7 @@ def test_unreadable_research_preserves_fresh_price_and_independent_player(boards
     code,card=we.line_doc(srv,sport,*k)
     assert code==200 and card["history"]["series"]
     code,card=we.line_doc(srv,sport,*next(iter(snap["pending"])))
-    assert code==200 and card["record"]["scout"]["hold"]["short"]=="Updating"
+    assert code==200 and card["record"]["scout"]["hold"]["short"]=="Line only"
     assert not card["record"]["slip_ok"]
 
 
@@ -208,7 +208,7 @@ def test_light_inventory_survives_research_timeout(boards, sport, monkeypatch):
         row,=body["records"]
         assert row["offer"]["line"]==4.5 and not row["slip_ok"]
         assert row["scout"]["side"] is None and row["scout"]["grade"] is None
-        assert row["scout"]["hold"]["short"]=="Updating"
+        assert row["scout"]["hold"]["short"]=="Line only"
         assert not json.loads(api._line_for(srv,sport,book,key)[1])["history"]["series"]
     assert (book,key) in we.snapshot(srv,sport)["index"]
 

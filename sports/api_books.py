@@ -33,6 +33,9 @@ def admin(req):
                    "models": man.get("models"),
                    "mapping_audit": None if audit is None else {
                        "as_of": audit.get("as_of"), "offers_checked": audit.get("offers_checked"),
+                       # svc-1220: a run stopped by its budget says so (files before it have no field: complete)
+                       "complete": audit.get("complete", True) is True, "stopped_in": audit.get("stopped_in"),
+                       "stage_s": audit.get("stage_s"),
                        "total_mismatches": audit.get("total_mismatches"),
                        "checks": {k: {"count": v["count"], "by_platform": v["by_platform"],
                                       "examples": v["examples"][:5]} for k, v in (audit.get("checks") or {}).items()}}}

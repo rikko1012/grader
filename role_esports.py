@@ -36,6 +36,73 @@ WHERE a.score<>b.score AND a.score+b.score>0 AND (m.nr=0 OR m.nr>=a.score+b.scor
 ORDER BY ps.playerid,m.date DESC,m.matchid DESC,m.number DESC
 """
 
+_CS_MARKETS = [(stat, scope, n) for n, scope in enumerate(("map1", "maps12", "maps13"), 1)
+               for stat in ("kills", "hs")]
+
+
+def _compact_sql():
+    # Resolve each map once. Rank non-null series independently, so missing
+    # headshots, incomplete maps and short series never consume a sample slot.
+    series, ranks, sums = [], [], []
+    for i, (stat, _, n) in enumerate(_CS_MARKETS):
+        good = f"number <= {n}"
+        series.append(f"""CASE WHEN count(*) FILTER (WHERE {good}) = {n}
+                  AND count(DISTINCT number) FILTER (WHERE {good}) = {n}
+                  AND count({stat}) FILTER (WHERE {good}) = {n}
+                  THEN sum({stat}) FILTER (WHERE {good}) END AS s{i}""")
+        ranks.append(f"count(s{i}) OVER recent AS n{i}")
+        sums.append(f"sum(s{i}) FILTER (WHERE n{i} <= 10),count(s{i}) FILTER (WHERE n{i} <= 10)")
+    source = _CS2.split("ORDER BY ps.playerid", 1)[0]
+    return f"""
+    WITH raw(pid,nick,team,sid,played_on,number,played,kills,headshots,d,a,c) AS ({source}),
+    clean AS (
+        SELECT *, CASE WHEN headshots BETWEEN 0 AND kills THEN headshots END AS hs,
+               first_value(team) OVER (PARTITION BY pid ORDER BY played_on DESC,sid DESC,number DESC) AS latest
+        FROM raw
+    ), series AS (
+        SELECT pid,sid,played_on,max(nick) AS nick,max(latest) AS team,{','.join(series)}
+        FROM clean GROUP BY pid,played_on,sid
+    ), numbered AS (
+        SELECT *,{','.join(ranks)} FROM series
+        WINDOW recent AS (PARTITION BY pid ORDER BY played_on DESC,sid DESC ROWS UNBOUNDED PRECEDING)
+    )
+    SELECT pid,max(nick),max(team),{','.join(sums)}
+    FROM numbered GROUP BY pid
+    """
+
+
+def _compact(rows, deadline, srv):
+    players, observed, ambiguous = {}, set(), set()
+    groups = {}
+    for row in rows:
+        if time.monotonic() > deadline or len(observed) > 50000:
+            raise TimeoutError("CS2 role scan exceeded budget")
+        if not row[0]:
+            continue
+        name = str(row[1] or "").strip().casefold()
+        if name in observed:
+            ambiguous.add(name)
+        observed.add(name)
+        role = _role("cs2", row, srv)
+        if not name or not role:
+            continue
+        players[name] = role
+        markets = groups.setdefault(role, {"label": role, "kind": "role", "markets": {}})["markets"]
+        for i, (stat, scope, _) in enumerate(_CS_MARKETS):
+            total, n = row[3 + 2*i:5 + 2*i]
+            if n:
+                cell = markets.setdefault(stat + "|" + scope, dict(avg=0., players=0, games=0))
+                cell["avg"] += float(total) / n
+                cell["players"] += 1
+                cell["games"] += n
+    for name in ambiguous:
+        players.pop(name, None)
+    for group in groups.values():
+        for cell in group["markets"].values():
+            cell["avg"] = round(cell["avg"] / cell["players"], 3)
+    return players, groups
+
+
 _DOTA = """
 SELECT p.player_id,NULL,u.role,g.series_id,s.ended_at,g.number,NULL,p.kills,NULL,p.deaths,p.assists,p.last_hits
 FROM dota.game_players p JOIN dota.games g ON g.map_id=p.map_id
@@ -203,7 +270,7 @@ def build(srv, sport, now):
     elif sport in ("cs2", "dota"):
         import hltv
         if sport == "cs2":
-            con, sql, args = hltv._connect(), _CS2, (since.date(), at.date())
+            con, sql, args = hltv._connect(), _compact_sql(), (since.date(), at.date())
         else:
             import dota_history
             dsn = os.environ.get("DOTA_READ_DSN") or hltv.dsn()
@@ -221,7 +288,10 @@ def build(srv, sport, now):
             with tx.cursor(name="role_comparison", withhold=True) as cur:
                 cur.itersize = 2000
                 cur.execute(sql, args)
-                players, cohorts = _roll(sport, cur, deadline, srv=srv)
+                if sport == "cs2":
+                    players, cohorts = _compact(cur, deadline, srv)
+                else:
+                    players, cohorts = _roll(sport, cur, deadline, srv=srv)
     else:
         raise ValueError("unsupported esports source")
     return dict(sport=sport, as_of=at.isoformat(), players=players, cohorts=cohorts)

@@ -128,3 +128,52 @@ def test_record_reads_a_large_store_quickly(monkeypatch, tmp_path):
     t0 = time.monotonic()
     page = es.export("tennis", 0, 2000)
     assert time.monotonic() - t0 < 5 and len(page["rows"]) == 2000
+
+
+def test_record_slim_rows_give_the_same_answer_as_full_rows(monkeypatch, tmp_path):
+    """svc-1220 (SVC-1): record() keeps 5 fields per prop / quote instead of the whole 13-field row - same answer."""
+    monkeypatch.setenv("SCOUT_EXPANSION_DATA_DIR", str(tmp_path))
+    rows = []
+    for i in range(600):
+        prop = (f"e{i % 40}", f"p{i % 23}")                      # many forecasts per prop and per quote (same line)
+        made = f"2026-11-20T{i % 24:02d}:{i % 60:02d}:00Z"
+        side = "over" if i % 3 else "under"
+        grade = ("A", "B+", "Lean", "A-")[i % 4]
+        rows.append((f"f{i}", f"k{i % 90}", _f(f"f{i}", .5 + (i % 19) / 100, side, grade, line=2.5 + (i % 2), prop=prop,
+                                                made=made), [_rv(i % 6)] if i % 5 else []))
+    _seed("tennis", rows)
+    slim = es.record("tennis")
+    monkeypatch.setattr(es, "_slim", dict)                         # the full row, as before svc-1220
+    assert es.record("tennis") == slim and slim["forecasts"] > 0
+
+
+def test_record_route_700_concurrent_callers_one_real_scan(monkeypatch, tmp_path):
+    """svc-1220 load check: 700 concurrent /expansion/record callers on a cold cache over a real seeded store - every
+    caller answered 200 with the same body, one record() scan (the slim rows change nothing for the route)."""
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+    from sports.web import Request
+    monkeypatch.setenv("SCOUT_EXPANSION_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("SCOUT_TENNIS_ENABLED", "1")
+    monkeypatch.setattr(es, "_RECORD", {})
+    monkeypatch.setattr(es, "_RECORD_BUSY", set())
+    _seed("tennis", [(f"f{i}", f"k{i}", _f(f"f{i}", .6 + (i % 30) / 100, "over", "A"), [_rv(3 if i % 2 else 1)])
+                     for i in range(3000)])
+    real, calls, lock = es.record, [], threading.Lock()
+
+    def counted(sport):
+        with lock:
+            calls.append(sport)
+        return real(sport)
+    monkeypatch.setattr(es, "record", counted)
+    req = Request(path="/api/sports/expansion/record", query={"sport": "tennis"}, role="member", member="m")
+    start = threading.Barrier(700)
+
+    def call():
+        start.wait(30)
+        return es.http_record(req)
+    with ThreadPoolExecutor(max_workers=700) as ex:
+        out = [f.result(60) for f in [ex.submit(call) for _ in range(700)]]
+    assert len(calls) == 1
+    assert all(code == 200 for code, _ in out) and len({json.dumps(b, sort_keys=True) for _, b in out}) == 1
+    assert out[0][1]["forecasts"] == 3000

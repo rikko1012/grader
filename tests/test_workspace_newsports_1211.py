@@ -1104,3 +1104,107 @@ def test_worker_to_member_estimate(tmp_path, sport, market, monkeypatch):
         "SCOUT_MEMBER_WORKLOAD_" + sport.upper() + "_" + market.upper(), "0"
     )
     assert wn._record(row, sport)["scout"] == baseline
+
+
+# ---------------------------------------------------------------------------------------------------------------- sweep-1220 NS-4
+# One CBB line, one forecast -> one projection on every book. Display only; chances never move. Here (not a separate file)
+# because this contract test is the one tests/ file allowed to drive the real sports member build (test_sports_isolation).
+from copy import deepcopy as _ns4_copy  # noqa: E402
+from history_point import rate_projection as _ns4_contract  # noqa: E402
+
+_NS4_CHANCE = ("side", "p_side", "p_over", "p_under", "p_push", "grade", "units", "forecast_at", "model_version",
+               "stake_reason", "chance_withheld")
+
+
+def _ns4_higher_only(row):
+    """The same quote on Underdog with only Higher offered: the worker attaches no point to it."""
+    twin = _ns4_copy(row)
+    o = twin["offer"]
+    o.update(platform="underdog", offer_id="ud-" + str(o["offer_id"]), sides={"over": o["sides"]["over"]})
+    twin["row_id"] = "n-" + hashlib.sha256(f"cbb|underdog|{o['offer_id']}".encode()).hexdigest()[:24]
+    twin.pop("workload", None)
+    return twin
+
+
+@pytest.fixture
+def ns4_world(tmp_path, monkeypatch):
+    from sports.tests import test_basketball_projection_1215 as hoops
+    from sports.tests import test_new_sports_member_1211 as board_fx
+    from sports.tests.test_member_rate_1217 import result
+    hoops.college_world(tmp_path)
+    doc = member.build(tmp_path, "cbb", env=board_fx.on("cbb"))
+    row = result(doc, "rebounds")
+    assert "workload" in row and _ns4_contract.checked(row, "cbb")
+    return doc, row
+
+
+def _ns4_board(doc, monkeypatch):
+    wire = json.dumps(doc, sort_keys=True, allow_nan=False)
+    monkeypatch.setattr(wn, "_SNAP", {})
+    monkeypatch.setattr(wn.remote, "call", lambda *a, **k: (json.loads(wire), {}))
+    status, body = wn._build(None, "cbb")
+    assert status == 200
+    return {(r["offer"]["platform"], r["offer"]["offer_id"]): r for r in json.loads(body)["records"]}
+
+
+def test_identical_line_and_forecast_show_one_projection(ns4_world, monkeypatch):
+    doc, row = ns4_world
+    twin = _ns4_higher_only(row)
+    doc["rows"].append(twin)
+    shown = _ns4_board(doc, monkeypatch)
+    pp, ud = shown[(row["offer"]["platform"], row["row_id"])], shown[("underdog", twin["row_id"])]
+    for k in ("projection", "projection_model", "projection_at", "workload_games"):
+        assert ud["scout"][k] == pp["scout"][k], k
+    assert ud["scout"]["hold"]["reason"] == pp["scout"]["hold"]["reason"]
+    if ud["scout"]["side"] == pp["scout"]["side"]:
+        assert ud["scout"]["hold"] == pp["scout"]["hold"]
+    value, n, digest = _ns4_contract.checked(row, "cbb")
+    assert ud["scout"]["projection"] == value and ud["scout"]["read_rev"] == twin["forecast"]["id"] + "-" + digest[:16]
+    # Chance, side, letter, stake and slip state equal the Underdog row's own, unshared reading.
+    monkeypatch.setenv("SCOUT_CBB_SHARED_WORKLOAD", "0")
+    own = _ns4_board(doc, monkeypatch)[("underdog", twin["row_id"])]
+    assert own["scout"]["projection"] == twin["forecast"]["projection"] and not own["scout"].get("workload_games")
+    for k in _NS4_CHANCE:
+        assert ud["scout"].get(k) == own["scout"].get(k), k
+    assert ud["slip_ok"] is own["slip_ok"] is False and ud["offer"] == own["offer"]
+    # The card prints the same projection as the board.
+    monkeypatch.delenv("SCOUT_CBB_SHARED_WORKLOAD")
+    _ns4_board(doc, monkeypatch)
+    status, card = wn.line_doc(None, "cbb", "underdog", twin["row_id"])
+    assert status == 200 and card["forecast"]["projection"] == value and card["record"]["scout"] == ud["scout"]
+
+
+@pytest.mark.parametrize("change", [
+    lambda f, o: f.update(p_over=f["p_over"] - 0.01, p_under=f["p_under"] + 0.01),
+    lambda f, o: f.update(forecast_at="2026-12-17T15:20:00+00:00"),
+    lambda f, o: f.update(projection=f["projection"] + 0.5),
+    lambda f, o: o.update(line=o["line"] + 1),
+    lambda f, o: o.update(stat="assists"),
+])
+def test_a_different_forecast_or_line_shares_nothing(ns4_world, monkeypatch, change):
+    doc, row = ns4_world
+    twin = _ns4_higher_only(row)
+    change(twin["forecast"], twin["offer"])
+    twin["join"]["offer_revision"] = twin["offer"]["revision"]
+    doc["rows"].append(twin)
+    ud = _ns4_board(doc, monkeypatch).get(("underdog", twin["row_id"]))
+    assert ud is None or not ud["scout"].get("workload_games")
+
+
+def test_never_on_lettered_rows_other_sports_or_two_points(ns4_world, monkeypatch):
+    doc, row = ns4_world
+    twin = _ns4_higher_only(row)
+    assert wn._sibling_workload(twin, "nhl", {wn._line_key(row): object()}) is None
+    shared = wn._shared_workload([row], "cbb")
+    assert wn._sibling_workload(twin, "cbb", shared)
+    lettered = _ns4_copy(twin)
+    lettered["policy"]["letters"] = True
+    assert wn._sibling_workload(lettered, "cbb", shared) is None
+    # Two different verified points for one line: neither is shared.
+    other = _ns4_copy(row)
+    other["workload"][0]["mean"] += 1
+    assert wn._shared_workload([row, other], "cbb") == {wn._line_key(row): shared[wn._line_key(row)]}
+    monkeypatch.setattr(_ns4_contract, "checked", lambda r, s: (1.0, 9, "a" * 64) if r is row else (2.0, 9, "b" * 64))
+    assert wn._shared_workload([row, other], "cbb") == {}
+    monkeypatch.setenv("SCOUT_CBB_SHARED_WORKLOAD", "0")
+    assert wn._shared_workload([row], "cbb") == {}

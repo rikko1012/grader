@@ -276,6 +276,7 @@ def test_diagnostics_endpoint_has_clv_only_with_the_flag(site, picks, monkeypatc
     monkeypatch.setattr(server.esports_cal, "status", lambda: {"version": "ec-1"})               # admin view, its own tests
     monkeypatch.setattr(server, "dota_release_status", lambda: {"state": "not_run"})            # owner view, its own tests
     monkeypatch.setattr(server, "dota_estimates_status", lambda: {"state": "off"})              # owner view, its own tests
+    monkeypatch.setattr(server, "cs2_start_gaps", lambda: {"events": []})                       # admin view, its own tests (1220)
     on = site_get("/admin/diagnostics.json", headers={"X-Admin-Token": "tok123"}).body()
     assert on["closing_lines"]["groups"] and on["closing_lines"]["version"] == cl.VERSION
     monkeypatch.delenv(cl.FLAG)
@@ -284,7 +285,7 @@ def test_diagnostics_endpoint_has_clv_only_with_the_flag(site, picks, monkeypatc
     assert "closing_lines" not in off and off == {"cohorts": {}, "n": 1, "map1_results": None, "map_chance_check": None,
                                               "letter_containment": {"version": "lc-1"}, "chance_calibration": {"version": "ec-1"},
                                               "dota_release": {"state": "not_run"},
-                                              "dota_estimates": {"state": "off"}}
+                                              "dota_estimates": {"state": "off"}, "cs2_start_gaps": {"events": []}}
 
 
 def test_report_is_cached_and_a_failure_is_stated(picks, monkeypatch):

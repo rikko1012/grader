@@ -385,6 +385,58 @@ def _checked_paths(root, history):
     return checked
 
 
+TWIN_STATS = ('games_won', 'games_played', 'sets_won', 'sets_played', 'tie_breakers_played')   # ESPN set scores
+TWIN_PROBE = 'games_played'
+
+
+def _tour_twin_identity(history, offer, matches, identity, checked, memo=None, previous=None):
+    """fix-expid-1220 (sweep 2026-12-20 ST-3, history.ud_tour_twin_on): an Underdog WTA 125K / ATP Challenger line resolves
+    to the 365Scores store only, where e.g. Alexandrova had 4 stored matches ('Under 5 player matches', no chance) while
+    PrizePicks read the same match from the ESPN tour store (L10 10, graded). The tour store's identity of the SAME match
+    (history.tour_twin: exact pair, one answer, starts <= 30 min apart) is taken for:
+      * a line with no 365Scores answer at all (the tour answer is the only identity);
+      * a set-score line (TWIN_STATS: the tour store's own ESPN rows, which settle every match it lists) of a player whose
+        365Scores identity holds under MIN_GAMES readable past matches (TWIN_PROBE games_played; readable = a forecast
+        input row) while the tour store holds more. Decided once per (365Scores event, player), so all of one player's
+        set-score lines of a match move together. Such a player's lines already show no chance on member pages; a player
+        with MIN_GAMES+ readable 365Scores matches keeps his identity, so no shown chance moves.
+    Aces / double faults / break points (theScore rows in the tour store) and component lines keep the resolve answer.
+    A read failure never moves a line (transient-failure rule): it keeps the identity its last research entry held
+    (`previous`) when that was this tour-store twin, otherwise the resolve answer; a failed decision is not memoised."""
+    twin = None
+    try:
+        twin = history.tour_twin(offer, matches, identity)
+        if not twin:
+            return identity
+        if identity is None:
+            return twin
+        if offer.get('stat') not in TWIN_STATS:
+            return identity
+        token = (identity['event_id'], identity['player_id'], twin['event_id'], twin['player_id'])
+        if memo is not None and token in memo:
+            return twin if memo[token] else identity
+        from .contracts import parse_utc
+        from .expansion_forecasts import MIN_GAMES, forecast_inputs
+        inputs = forecast_inputs()
+        before = parse_utc(min(now_utc(), offer['start'], key=parse_utc)).replace(second=0, microsecond=0)
+        before = before.isoformat().replace('+00:00', 'Z')
+
+        def count(ident):
+            path = checked(ident['competition'])
+            games = history.history_games(str(path), history._file_signature(path), ident['player_id'],
+                                          TWIN_PROBE, 'full_game', before)
+            return sum((ident['competition'], g.get('source'), TWIN_PROBE) in inputs for g in games)
+        own = count(identity)
+        move = own < MIN_GAMES and count(twin) > own
+        if memo is not None:
+            memo[token] = move
+        return twin if move else identity
+    except (OSError, ValueError, KeyError, TypeError, history.sqlite3.Error):
+        held = isinstance(previous, dict) and isinstance(twin, dict) and all(
+            previous.get(k) == twin.get(k) for k in ('competition', 'event_id', 'player_id'))
+        return twin if held else identity
+
+
 def _other_competition_games(checked, index, identity, offer, scope, component, before, catalogs, history):
     """xc-1 (expansion_forecasts.xcomp_on, worker only): this exact ESPN player's games in the OTHER stored soccer
     competitions the history job's player-competitions.json lists for him, each enriched like the fixture's own games
@@ -632,6 +684,7 @@ def _publish(sport, budget_s=20, results_at=None):
         from .expansion_squads import load as load_links
         links = load_links(boards.root(sport))          # sg-squads: {} when the file is absent -> resolve as before
     resolve = _resolver(history, sport, matches, links)
+    twin_memo = {}                                       # ST-3: one tour-store decision per (365Scores event, player)
     draw = None
     if sport == "tennis" and tennis_schedule.enabled() and matches:
         draw = tennis_schedule.players(board["offers"], matches, now_utc())
@@ -690,10 +743,18 @@ def _publish(sport, budget_s=20, results_at=None):
             spent[group] += time.monotonic() - started
             continue
         identity = resolve(offer)
+        twin_on = sport == 'tennis' and offer.get('platform') == 'underdog' and history.ud_tour_twin_on()
+        if twin_on and identity:
+            identity = _tour_twin_identity(history, offer, matches, identity, checked, twin_memo,
+                                           (previous.get(k) or {}).get('identity'))
         current_draw = False
         if not identity and draw_links and k in active_keys:
             identity = draw_links.lookup(offer, members.get(k))
             current_draw = bool(identity)
+        if twin_on and not identity:
+            # ST-3 review: the tour store answers a line with no identity only after the current-draw link found none,
+            # so a draw-linked 365Scores line (which can already show a chance) is never re-keyed
+            identity = _tour_twin_identity(history, offer, matches, None, checked, twin_memo)
         sig = entry_sig(identity, False)                 # read BEFORE the store is read: a later write re-reads it
         if sig is not None:
             new_sigs[k] = sig

@@ -548,7 +548,10 @@ def test_phone_soccer_and_tennis_rows_read_the_whole_name_clear_of_the_stat_line
         assert all(r["gap"] >= 1 for r in got), got           # wrapped or not, the name ends above the stat line
         # Compare the two linked periods at identical name width. The view-only row has no role tag.
         assert len({r["top"] for r in got if r["name"] == name}) == 1, got
-        if width <= 360 or wide or sport == "tennis":
+        # fix-labels-1220: the view-only chip now reads "Research" (was "Player research"), so from 360px these names can fit on
+        # one line (font-dependent: CI and Windows differ); the never-cut / clear-of-the-stat-line checks above hold at every width,
+        # and 320px still forces the wrap this test exists for
+        if width <= 320:
             assert all(r["lines"] > 1 for r in got), got       # the case under test: the name takes more than one line
         assert not p.errors, p.errors
     finally:

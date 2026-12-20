@@ -73,6 +73,38 @@ def _receivers_on():
     return os.environ.get("SPORTS_NFL_RECEIVER_HISTORY", "1").strip().lower() in ("1", "on", "true", "yes")
 
 
+def _gap_guard():
+    """Rollback: SPORTS_NFL_PERIOD_GAP_GUARD=0 restores the old period samples."""
+    return os.environ.get("SPORTS_NFL_PERIOD_GAP_GUARD", "1").strip().lower() in ("1", "on", "true", "yes")
+
+
+# Every NFL key the official box itself can carry. When one of these is absent
+# the player had no such line that game, which is not a period-data miss.
+NFL_BOX_STATS = frozenset(
+    (*scores.NFL_FIELDS, *scores.NFL_SUMS, "defensive_assists", "completion_pct", "yards_per_carry")
+)
+NFL_USAGE = ("rush_att", "pass_att", "rec", "targets", "fg_att", "xp_att")
+
+
+def _nfl_appearance(bx, stat, full):
+    """True when this final gives the player a full-game value for the stat.
+
+    A period value is then expected from the same game. Missing it is a
+    dropped game (failed play-log reconciliation or an unusable log), never 0.
+    """
+    if scores.number(bx.get(stat)) or scores.number((full or {}).get(stat)):
+        return True
+    if stat in NFL_BOX_STATS:
+        return False
+    # Play-log-only stats (pp_fantasy): any recorded offensive or kicking usage.
+    return any(scores.number(bx.get(k)) and bx[k] > 0 for k in NFL_USAGE)
+
+
+def _gapped(marks):
+    """Withhold a period sample that is missing the latest or 2 of the last 3 games."""
+    return bool(marks) and (not marks[0] or marks.count(False) >= 2)
+
+
 def _receiver_market(row):
     # Use the typed provider stat and scope in the binding, never a display
     # label or another market on the same athlete. These are single players.
@@ -216,6 +248,10 @@ def compute(db, lg, rows, at, deadline, *, rosters=(), periods=None, supporting=
            FROM sports_game_players p WHERE p.league=? AND p.event_id=? AND p.played=1"""
     samples = defaultdict(list)
     detail = defaultdict(list)
+    # NFL period samples: per (pid, scope, stat), whether each of the player's
+    # 3 most recent qualifying finals produced a period value (newest first).
+    guard = lg == "nfl" and _gap_guard()
+    gaps = defaultdict(list)
     newest = listed.iso(at)
     oldest = listed.iso(at - 550 * 86400)
     game_sql = """SELECT event_id,start,home_id,away_id,home_abbr,away_abbr,n_plays,pbp_source,participants,
@@ -362,6 +398,13 @@ def compute(db, lg, rows, at, deadline, *, rosters=(), periods=None, supporting=
                 value = bx.get(stat) if scope == "full_game" else None
                 if value is None:
                     value = extra.get(pid, {}).get(scope, {}).get(stat)
+                if (
+                    guard
+                    and scope != "full_game"
+                    and len(gaps[group]) < 3
+                    and _nfl_appearance(bx, stat, extra.get(pid, {}).get("full_game"))
+                ):
+                    gaps[group].append(scores.number(value))
                 if not scores.number(value):
                     continue
                 samples[group].append((eid, g["start"], value))
@@ -376,6 +419,10 @@ def compute(db, lg, rows, at, deadline, *, rosters=(), periods=None, supporting=
             continue
         group = pid, r[10], r[8]
         if not samples.get(group):
+            continue
+        if guard and r[10] != "full_game" and _gapped(gaps.get(group)):
+            # Busy games fail reconciliation more often than empty ones, so
+            # the remaining sample is biased low. Show the line without Form.
             continue
         point = estimate(samples[group], "upcoming:" + str(r[2]), before=listed.iso(min(at, r[1])))
         if point and key in prior_only:
@@ -440,6 +487,9 @@ def _prepare(root, lg, at, stats, final):
     if prefix:
         stats["roster_clubs"] = len({entry[0] for entry in rosters})
         stats["roster_ids"] = len(rosters)
+    if lg == "nfl" and _gap_guard():
+        # Flipping the rollback flag must not reuse the other mode's series.
+        prefix += b"nfl-period-gaps-1220|"
     if lg == "nfl" and nfl_context.on():
         # These logs also depend on the app's game and athlete ids.
         prefix += b"nfl-role-box-1|" + json.dumps(sorted(
