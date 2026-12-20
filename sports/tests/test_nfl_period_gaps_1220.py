@@ -172,3 +172,20 @@ def test_rollback_flag_values(monkeypatch):
     assert not research._gap_guard()
     monkeypatch.setenv("SPORTS_NFL_PERIOD_GAP_GUARD", "1")
     assert research._gap_guard()
+
+
+def test_flag_is_part_of_the_research_cache_token(tmp_path, monkeypatch):
+    for flag in ("SCOUT_PERIOD_LISTINGS", "SCOUT_PP_COMBINED", "SCOUT_UD_COMBINED"):
+        monkeypatch.setenv(flag, "1")
+    root = tmp_path / "new_sports"
+    root.mkdir()
+    listed.write(root, "nfl", "underdog",
+                 dict(v=1, league="nfl", book="underdog", at=NOW, rows=[row("first_half")]))
+
+    def token():
+        plan = research._prepare(root, "nfl", NOW, {"inputs": {}}, root / "listed-nfl-stats.json")
+        return plan[2]
+
+    on = token()
+    monkeypatch.setenv("SPORTS_NFL_PERIOD_GAP_GUARD", "0")
+    assert token() != on
