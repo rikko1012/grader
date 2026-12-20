@@ -393,14 +393,15 @@ GATED_FOTMOB_PLAYERS = frozenset({'soccer:player:espn:409541'})  # = sports.expa
 def member_games(research):
     """The card's game series (newest 20): research's games, minus what the forecast may not read - other-competition
     games where xc-1 does not apply (SOCCER_XCOMP_HISTORY + XCOMP_PASSED_TARGETS) and a gated FotMob link's rows while
-    SOCCER_FM_LINK_1203 is off (fl-1203; set it on this web service AND the sports worker). Pure, no imports."""
+    SOCCER_FM_LINK_1203 is off (fl-1203). unpark-3-1220: the link is LIVE - unset = on here, as on the sports service
+    (sports/flags.py SOCCER_LIVE_1220); rollback = "0" on this web service AND the sports service. Pure, no imports."""
     games = research.get('games') or []
     identity = research.get('identity') or {}
     if games and any(g.get('competition') for g in games) and not (
             identity.get('competition') in XCOMP_PASSED_TARGETS and os.environ.get('SOCCER_XCOMP_HISTORY', '0') == '1'):
         games = [g for g in games if not g.get('competition')]
     if (games and identity.get('player_id') in GATED_FOTMOB_PLAYERS and
-            os.environ.get('SOCCER_FM_LINK_1203', '0') != '1'):
+            os.environ.get('SOCCER_FM_LINK_1203', '1') != '1'):
         games = [g for g in games if g.get('source') != 'fotmob' and 'fotmob:' not in str(g.get('sources') or '')]
     return games[:20]
 

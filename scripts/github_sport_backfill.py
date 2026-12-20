@@ -198,6 +198,10 @@ def main():
     excluded_reserves=set()
     if a.sport in ("soccer", "tennis"):
         os.environ.setdefault("SCOUT_HISTORY_PACE_1214","1")
+        # unpark-3-1220: the same live soccer switches as the sports service (the gated FotMob link's read cursor must
+        # not be recorded off by a backfill run while the service has it on)
+        from sports.flags import apply_soccer_live
+        apply_soccer_live(os.environ)
     while time.monotonic()<end-25:
         capacity=storage_check(root)
         if capacity.get('capacity_warnings') and not capacity_warned:

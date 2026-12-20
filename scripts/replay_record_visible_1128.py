@@ -3,7 +3,8 @@ demon / goblin forecasts (letter_basis 'chance_payout_unknown') are left out. Re
 (/api/sports/admin/expansion/results pages saved as {"rows": [...]}). The export has no player_id, so a prop is keyed
 (event, stat, scope, actual) as hitrates_1127/perprop.py does - an approximation of record()'s (event, player, stat, scope).
 The filter was default OFF at audit_1128; since Codex F (2026-12-03) it is default ON for tennis (rollback SOCCER_TENNIS_RECORD_VISIBLE=0),
-soccer keeps default OFF (=1 enables). "after" is the population with it on.
+and since unpark-3-1220 (2026-12-20) default ON for soccer too (soccer-only rollback SOCCER_RECORD_VISIBLE=0).
+"after" is the population with it on.
 usage: python scripts/replay_record_visible_1128.py <export.json> [...]"""
 import json
 import sys

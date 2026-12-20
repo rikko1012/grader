@@ -2083,6 +2083,8 @@ def _event(con, path, signature, event_id, before):
 # L5/L10/L20 and the projection sat on the non-zero games only (audit_1121: dribbles Over letters 46.9% hit vs 67.5%
 # printed). With the flag on, a FotMob 'minutes' game (0 < minutes <= 90, the parser's rule) without the stat row is a
 # 0 game - the same rule expansion_stats already uses for the FotMob component parts. Rollback: SOCCER_FM_ZERO_FILL=0.
+# unpark-3-1220: LIVE - the sports service sets SOCCER_FM_ZERO_FILL=1 at start-up unless Render sets it (sports/flags.py
+# SOCCER_LIVE_1220; the code default below stays off so tests and replays opt in). Settlement follows it (fm_zero_settle_on).
 FM_ZERO_STATS = frozenset({'crosses', 'attempted_dribbles'})
 
 

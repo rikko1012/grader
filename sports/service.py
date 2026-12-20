@@ -1574,6 +1574,9 @@ def offer_controls(env=os.environ):
 def apply_default_flags(env=os.environ):
     for k in DEFAULT_ON:
         env.setdefault(k, "1")
+    # unpark-3-1220: the soccer model / settlement switches that tested better are LIVE (sports/flags.py SOCCER_LIVE_1220;
+    # unlike DEFAULT_ON these change projections, letters and settlement; rollback = Render "0" per switch)
+    flags.apply_soccer_live(env)
     if env.get("RENDER", "").strip().lower() == "true":
         for flag in OFFER_CONTROLS.values():
             env.setdefault(flag, "1")

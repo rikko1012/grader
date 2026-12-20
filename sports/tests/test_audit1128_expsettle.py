@@ -10,7 +10,8 @@
 - settle() rotation: an event checked at kickoff is rechecked first once results can exist; reviewed old events retire.
 - A soccer summary read before the final is re-read at the final, not 24 h later.
 - The record can leave out member-hidden demon / goblin forecasts. Codex F (2026-12-03) approved it for tennis: tennis
-  default ON, soccer default OFF, SOCCER_TENNIS_RECORD_VISIBLE=0 = the old population for both (rollback), =1 = both.
+  default ON; unpark-3-1220 turned soccer default ON too. SOCCER_TENNIS_RECORD_VISIBLE=0 = the old population for both
+  (rollback), =1 = both; SOCCER_RECORD_VISIBLE=0 = soccer-only rollback.
 """
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
@@ -33,7 +34,8 @@ KNOWN = '2026-11-18T20:00:00Z'
 @pytest.fixture(autouse=True)
 def _flags(monkeypatch):
     for k in ('SOCCER_FM_ZERO_FILL', 'SOCCER_FM_ZERO_SETTLE', 'SOCCER_TENNIS_SETTLE_ROTATION',
-              'SOCCER_SUMMARY_FINAL_REREAD', 'SOCCER_TENNIS_RECORD_VISIBLE', 'SOCCER_DNP_VOID', 'TENNIS_SET2_SETTLE'):
+              'SOCCER_SUMMARY_FINAL_REREAD', 'SOCCER_TENNIS_RECORD_VISIBLE', 'SOCCER_RECORD_VISIBLE', 'SOCCER_DNP_VOID',
+              'TENNIS_SET2_SETTLE'):
         monkeypatch.delenv(k, raising=False)
 
 
@@ -296,18 +298,25 @@ def test_record_leaves_out_a_newer_demon_goblin_forecast_of_the_same_prop(monkey
     assert bands() == (0, 1)
 
 
-def test_soccer_record_filter_keeps_its_old_default(monkeypatch):
-    """Soccer was not part of the Codex F approval: default OFF, only '1' enables, '0' stays off."""
-    assert not es.record_visible_only_on('soccer')
-    for off in ('0', 'true', 'yes', ''):
-        monkeypatch.setenv('SOCCER_TENNIS_RECORD_VISIBLE', off)
-        assert not es.record_visible_only_on('soccer')
-    monkeypatch.setenv('SOCCER_TENNIS_RECORD_VISIBLE', '1')
+def test_soccer_record_filter_is_on_by_default_with_two_rollbacks(monkeypatch):
+    """unpark-3-1220 (owner 2026-12-20): soccer default ON like tennis; SOCCER_RECORD_VISIBLE=0 rolls back soccer only,
+    SOCCER_TENNIS_RECORD_VISIBLE=0 rolls back both, =1 forces both on."""
+    assert es.record_visible_only_on('soccer') and es.record_visible_only_on('tennis')
+    for on in ('true', 'yes', ''):
+        monkeypatch.setenv('SOCCER_TENNIS_RECORD_VISIBLE', on)
+        assert es.record_visible_only_on('soccer')
+    monkeypatch.delenv('SOCCER_TENNIS_RECORD_VISIBLE')
+    monkeypatch.setenv('SOCCER_RECORD_VISIBLE', '0')                               # soccer-only rollback
+    assert not es.record_visible_only_on('soccer') and es.record_visible_only_on('tennis')
+    monkeypatch.setenv('SOCCER_TENNIS_RECORD_VISIBLE', '1')                        # forced on for both
     assert es.record_visible_only_on('soccer')
+    monkeypatch.delenv('SOCCER_RECORD_VISIBLE')
+    monkeypatch.setenv('SOCCER_TENNIS_RECORD_VISIBLE', '0')                        # both rolled back
+    assert not es.record_visible_only_on('soccer') and not es.record_visible_only_on('tennis')
 
 
-def test_soccer_record_bands_keep_mains_population(monkeypatch, tmp_path):
-    """review of 00794510: soccer's record() bands - not only the flag - equal origin/main's for every value but '1'."""
+def test_soccer_record_bands_hide_payout_unknown_rows_by_default(monkeypatch, tmp_path):
+    """soccer's record() bands: default = main's hide=True population; each rollback = main's old (hide=False) population."""
     from sports.tests.test_expansion_settle import _seed, _f, _rv
     from sports.tests.test_tennis_record_1203 import record_before_branch, old_fields
     monkeypatch.setenv('SCOUT_EXPANSION_DATA_DIR', str(tmp_path))
@@ -318,20 +327,25 @@ def test_soccer_record_bands_keep_mains_population(monkeypatch, tmp_path):
                      ('a1', 'k3', _f('a1', .62, 'under', 'B'), [_rv(2)]),
                      ('a2', 'k4', {**_f('a2', .67, 'over', 'A'), 'platform': 'underdog'}, [_rv(2.5)]),
                      ('a3', 'k5', _f('a3', .53, 'over', 'Lean'), [_rv(4)])])
-    main_default = record_before_branch('soccer', hide=False)
-    assert {b['name']: (b['wins'], b['losses'], b['pushes']) for b in main_default['bands']} == {
+    old_population = record_before_branch('soccer', hide=False)
+    assert {b['name']: (b['wins'], b['losses'], b['pushes']) for b in old_population['bands']} == {
         '50-55%': (0, 0, 0), '55-60%': (0, 0, 0), '60-65%': (1, 0, 0), '65%+': (0, 1, 1)}     # g1 (hidden, newer) lost
-    for v in (None, '0', 'true', 'yes', ''):
+    hidden = record_before_branch('soccer', hide=True)
+    for v in (None, '1', 'true', ''):
         if v is None:
             monkeypatch.delenv('SOCCER_TENNIS_RECORD_VISIBLE', raising=False)
         else:
             monkeypatch.setenv('SOCCER_TENNIS_RECORD_VISIBLE', v)
         doc = es.record('soccer')
-        assert old_fields(doc) == main_default, v
+        assert old_fields(doc) == hidden, v
+        assert {b['name']: b['wins'] for b in doc['bands']}['55-60%'] == 1              # s1 counts, g1 left out
+    for k in ('SOCCER_RECORD_VISIBLE', 'SOCCER_TENNIS_RECORD_VISIBLE'):
+        monkeypatch.delenv('SOCCER_RECORD_VISIBLE', raising=False)
+        monkeypatch.delenv('SOCCER_TENNIS_RECORD_VISIBLE', raising=False)
+        monkeypatch.setenv(k, '0')
+        doc = es.record('soccer')
+        assert old_fields(doc) == old_population, k
         assert doc['corrections']['hidden_filter'] is False and doc['corrections']['left_out_hidden'] == 0
-    monkeypatch.setenv('SOCCER_TENNIS_RECORD_VISIBLE', '1')                          # main's only enabling value
-    assert old_fields(es.record('soccer')) == record_before_branch('soccer', hide=True)
-    assert {b['name']: b['wins'] for b in es.record('soccer')['bands']}['55-60%'] == 1
 
 
 def test_fm_zero_settle_doc_names_its_record_and_ranking_effect():
