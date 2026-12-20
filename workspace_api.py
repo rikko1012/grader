@@ -2911,10 +2911,10 @@ def pool_age_more_on():
 
 
 def pool_age_lol_on():
-    """W11 2026-11-30, DEFAULT OFF: LoL's check_leg refuses a quote not re-read within QUOTE_MAX_AGE_S (15 min, 'stale', retry). Unlike
-    the snapshot-age rules this is per quote, and whether a healthy LoL board holds quotes older than that was not measured, so it
-    changes which legs are offered only with AUTOBUILD_POOL_AGE_LOL=1 (owner call)."""
-    return os.environ.get("AUTOBUILD_POOL_AGE_LOL", "0") == "1"
+    """W11 2026-11-30, DEFAULT ON since 2026-12-20: LoL's check_leg refuses a quote not re-read within QUOTE_MAX_AGE_S (15 min,
+    'stale', retry), so Auto-build no longer offers such a leg (Track would refuse it). The LoL worker re-reads every open market
+    each poll (about every 2 minutes), so a healthy board keeps its legs. Rollback AUTOBUILD_POOL_AGE_LOL=0 (read per request)."""
+    return os.environ.get("AUTOBUILD_POOL_AGE_LOL", "1").strip().lower() not in ("0", "false", "off", "no")
 
 
 def _aged_out(snap, sport, legs, why, max_age=POOL_MAX_AGE_S, code="feed", by_book=None):

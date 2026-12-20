@@ -164,7 +164,7 @@ def test_cs2_pool_applies_the_30_second_snapshot_rule(monkeypatch):
     workspace_api._SLIP_POOL.clear()
 
 
-def test_lol_quote_age_rule_is_off_by_default_and_matches_check_leg_when_on(monkeypatch):
+def test_lol_quote_age_rule_is_on_by_default_and_matches_check_leg(monkeypatch):
     now = datetime.now(timezone.utc)
     rows = [(rec("lol", rid=f"l{i}", event=f"e{i}", player=f"p{i}", team=f"T{i}", grade="A", now=now), "f", True) for i in range(3)]
     snap = _nba_snap(rows)
@@ -174,10 +174,29 @@ def test_lol_quote_age_rule_is_off_by_default_and_matches_check_leg_when_on(monk
     monkeypatch.setenv("AUTOBUILD_UNTRACKABLE_OUT", "0")
     monkeypatch.delenv("AUTOBUILD_POOL_AGE_LOL", raising=False)
     workspace_api._SLIP_POOL.clear()
-    assert len(workspace_api._slip_pool(_Srv(), "lol", None)[0]) == 3          # default off: unchanged
-    monkeypatch.setenv("AUTOBUILD_POOL_AGE_LOL", "1")
-    legs, why = workspace_api._slip_pool(_Srv(), "lol", None)
+    legs, why = workspace_api._slip_pool(_Srv(), "lol", None)                  # default on (unpark-1220)
     assert [l["row_id"] for l in legs] == ["l1"] and why.get("stale") == 2       # 20 min old, and no re-read time at all
+    for off in ("0", "false", "off"):                                           # rollback: the pool as before
+        monkeypatch.setenv("AUTOBUILD_POOL_AGE_LOL", off)
+        workspace_api._SLIP_POOL.clear()
+        assert len(workspace_api._slip_pool(_Srv(), "lol", None)[0]) == 3, off
+    workspace_api._SLIP_POOL.clear()
+
+
+def test_a_lol_slate_with_fresh_quotes_still_fills_by_default(monkeypatch):
+    """unpark-1220: the LoL worker re-reads each open market about every 2 minutes, so a healthy slate keeps every leg with the
+    rule on (no live LoL slate was open on 2026-12-20 07:15Z to show it on production)."""
+    now = datetime.now(timezone.utc)
+    rows = [(rec("lol", rid=f"l{i}", event=f"e{i}", player=f"p{i}", team=f"T{i}", grade="A", now=now), "f", True) for i in range(6)]
+    snap = _nba_snap(rows)
+    for i in range(6):
+        snap["index"][("prizepicks", f"l{i}")]["checked"] = datetime.fromtimestamp(time.time() - 30 * (i + 1), timezone.utc).isoformat()
+    monkeypatch.setattr(workspace_api, "_sport_snap", lambda srv, s: snap)
+    monkeypatch.setenv("AUTOBUILD_UNTRACKABLE_OUT", "0")
+    monkeypatch.delenv("AUTOBUILD_POOL_AGE_LOL", raising=False)
+    workspace_api._SLIP_POOL.clear()
+    legs, why = workspace_api._slip_pool(_Srv(), "lol", None)
+    assert len(legs) == 6 and not why.get("stale")
     workspace_api._SLIP_POOL.clear()
 
 
