@@ -289,7 +289,7 @@ def test_dash_m_copy_of_the_learning_job_gets_the_soccer_learning_limit(root, li
     assert seen["tennis"] == 200 * MIB
 
 
-def test_a_bad_learning_archive_is_recorded_and_never_fails_the_job(root, monkeypatch):
+def test_a_bad_learning_archive_is_recorded_and_never_fails_the_job(root, limits, monkeypatch):
     import lzma
     with closing(learn.connect("soccer")):
         pass
