@@ -121,6 +121,13 @@ def test_unlinked_or_stale_feed_gives_no_rows():
     assert offers == [] and cov["unlinked_events_with_player_markets"] == 1
 
 
+def test_match_without_a_start_gives_no_rows():
+    p = _poller()
+    p.matched["hltv:1"].pop("hltv_start")
+    offers, cov = tp_props.snapshot(p)
+    assert offers == [] and cov["skipped"]["no match start"] == 2               # ZywOo Map 1 + Map 2 rungs chosen
+
+
 def test_started_match_rows_drop():
     p = _poller()
     p.matched["hltv:1"]["hltv_start"] = "2020-01-01T00:00:00+00:00"

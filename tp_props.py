@@ -22,7 +22,8 @@ What is read (exact rules - anything else is skipped and counted by reason, neve
   ladder    Thunderpick lists several baseLines per player and map: the rung marked isMainLine, else the rung priced nearest even
             (smallest |de-vigged Over - 50%|) is the row; the others are counted as "alternate rung".
   fresh     the endpoint's latest successful answer is nonempty and <= thunderpick.QUOTE_MAX_AGE_S old (endpoint_eligible - the
-            owner's 75-minute quote life), and the match has not started (canonical start in the future).
+            owner's 75-minute quote life), and the match has not started (canonical start in the future; a match with no
+            readable start is skipped as "no match start" - the feed also lists in-play events).
 
 The rows then go through workspace_books.derive like every extra sportsbook: the Grader chance at THAT line from the same saved
 distribution as the board's Map 1 row (line_chance), cap-3's near-even price hold (own two prices de-vigged), no stake, never on a
@@ -176,7 +177,7 @@ def snapshot(poller=None, now=None):
     with _LOCK:
         if _CACHE["sha"] == key and _CACHE["parsed"] is not None:
             offers, cov = _CACHE["parsed"]
-            return [o for o in offers if o["start_ts"] is None or o["start_ts"] > now], dict(cov)
+            return [o for o in offers if o["start_ts"] > now], dict(cov)
     by_sid = {}
     for mid, rec in matched.items():
         sid = (rec.get("event") or {}).get("source_event_id")
@@ -212,8 +213,11 @@ def snapshot(poller=None, now=None):
         start = None
         try:
             start = T._ts(rec.get("canonical_start") or rec.get("hltv_start"))
-        except Exception:                          # noqa: BLE001 - no start: the board record's own start decides later
+        except Exception:                          # noqa: BLE001 - unreadable start: skipped below, never priced
             start = None
+        if start is None:                          # fail closed: the feed carries in-play events; no start = no row
+            skipped("no match start", len(chosen))
+            continue
         for (pn, n), c in chosen.items():
             cov["by_map"][str(n)] = cov["by_map"].get(str(n), 0) + 1
             period = PERIOD.get(n)
@@ -233,7 +237,7 @@ def snapshot(poller=None, now=None):
                            "event_teams": [e.get("team1"), e.get("team2")], "url": e.get("url")})
     with _LOCK:
         _CACHE.update(sha=key, parsed=(offers, cov))
-    return [o for o in offers if o["start_ts"] is None or o["start_ts"] > now], dict(cov)
+    return [o for o in offers if o["start_ts"] > now], dict(cov)
 
 
 def match_board(subj, o, name_key=None):

@@ -1733,14 +1733,15 @@ def _extra_books():
 
 
 def get_market_column(h, srv, q, member, scratch, name):
-    """mc-1 (A3 coverage 2026-12-20): Prediction Markets + fair % columns for one sport's board (market_column; display only, one
+    """mcol-1 (A3 coverage 2026-12-20): Prediction Markets + fair % columns for one sport's board (market_column; display only, one
     shared build per sport). SCOUT_MARKET_COLUMN=0 = the unknown-route answer."""
     import market_column
     sport = _sport_q(h, srv, q)
     if not market_column.enabled() or sport is None:
         return h.send(404, {"error": "not found"})
     st, body = market_column.board(srv, sport)
-    return h.send(st, body, "application/json")
+    # one gzip copy + ETag per shared build (a full NFL board's column is ~4 MB raw / ~130 KB gzip): 700 members never each compress it
+    return h.send_shared(("ws_market_column", sport), st, body, keep=60)
 
 
 def get_book_board(h, srv, q, member, scratch, name):
