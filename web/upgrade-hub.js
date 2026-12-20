@@ -816,12 +816,17 @@ export function mount(C) {
     if(C.oneSided(r)) return `<span class="h-grade-text h-one-sided">${esc(C.oneSided(r))}</span>`;
     if(notOffered(r)) return `<span class="h-grade-text h-not-offered" title="${esc(notOfferedWhy(r))}">${esc(nfText(r))}</span>`;
     if(s.hold) return holdChip(s);
-    if(s.letter_held&&s.side) return `<span class="h-grade-text">Lean ${sideWord(s.side)}</span><small class="h-grade-tag">${esc(num(s.units)?s.units:0)}U</small>`;   /* lc-1: held letter (ua-1: its Lean stake) */
+    if(s.letter_held&&s.side) return `<span class="h-grade-text">Lean ${sideWord(s.side)}</span><small class="h-grade-tag rx-unit-tag">${esc(num(s.units)?s.units:0)}U</small>`;   /* lc-1: held letter (ua-1: its Lean stake) */
     if(s.line_chance&&s.side) return '<span class="h-grade-text h-line-chance" title="Grader\u2019s chance at this line">Chance at this line</span>';   /* short on the row (follow-up 2026-11-06: was cut off); the card keeps the full sentence */   /* audit 2026-11-05: another book's line, same saved distribution */
     /* qa-boards-1210 (boards-21): a published "Lean" never prints bare - "Lean Over" / "Lean Under", as the v3 board (board.js paintStake) writes
        it on the PrizePicks / Underdog rows (extra-book rows, e.g. Bovada, are not in its record map: "Over 51.8% Lean") */
     if(s.grade&&/^lean$/i.test(String(s.grade).trim())&&(s.side==='over'||s.side==='under')) return `<span class="h-grade h-grade-c sc-lean-word">Lean ${sideWord(s.side)}</span>${s.featured?'<small class="h-grade-tag h-best-prop" title="Grader’s best prop for this player in this game (highest chance among the lettered lines)">Best prop</small>':''}`;
-    if(s.grade) return `<span class="h-grade h-grade-${/^A/.test(s.grade)?'a':/^B/.test(s.grade)?'b':'c'}">${esc(s.grade)}</span>${s.featured?'<small class="h-grade-tag h-best-prop" title="Grader’s best prop for this player in this game (highest chance among the lettered lines)">Best prop</small>':''}`;   /* bp-1 (NBA_BEST_PROP): display only */
+    if(s.grade){
+      const jump=H.research?.gradeLink?.(r,disp(s).p_side), kind=/^A/.test(s.grade)?'a':/^B/.test(s.grade)?'b':'c';
+      const tag=jump?'<a class="h-grade h-grade-'+kind+' rx-grade-link" href="'+esc(jump.url)+'" aria-label="'+esc(jump.label)+'" title="'+esc(jump.label)+'" target="_blank" rel="noopener noreferrer">'+esc(s.grade)+'</a>':
+        '<span class="h-grade h-grade-'+kind+'">'+esc(s.grade)+'</span>';
+      return `${tag}${s.featured?'<small class="h-grade-tag h-best-prop" title="Grader’s best prop for this player in this game (highest chance among the lettered lines)">Best prop</small>':''}`;   /* bp-1 (NBA_BEST_PROP): display only */
+    }
     if(s.side) return `<span class="h-grade-text">Lean ${sideWord(s.side)}</span>`;
     return '';
   }
@@ -4495,6 +4500,7 @@ export function mount(C) {
     +'#u-hub .h-prefs-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px}#u-hub .h-prefs-grid label{display:grid;gap:6px}#u-hub .h-prefs-grid select,#u-hub .h-prefs-grid input{min-height:40px;box-sizing:border-box;width:100%}'
     +'#hub-report-dialog form{display:block;max-width:440px}#hub-report-dialog form>div{display:flex;gap:8px;justify-content:flex-end}#hub-report-dialog p{margin:0 0 12px}#hub-report-dialog textarea{width:100%;box-sizing:border-box}#hub-report-dialog label{display:grid;gap:6px;margin:0 0 12px}#hub-report-dialog select{min-height:40px}</style>');
   $('u-hub').addEventListener('click',e=>{
+    if(e.target.closest('a.rx-grade-link'))return;
     const b=e.target.closest('[data-hub]');if(!b||b.disabled)return;
     if(b.tagName==='TR'&&String(getSelection()||'').trim())return;
     e.preventDefault();

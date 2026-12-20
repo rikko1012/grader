@@ -20,6 +20,7 @@
  };
  const compact={signals:'Market',gaps:'Line gaps',community:'Crowd'};
  const typeIcon={
+   list:'M4 6h1m4 0h11M4 12h1m4 0h11M4 18h1m4 0h11',check:'M4 13l5 5L20 6',
    board:'M4 5h16v14H4zM4 10h16M4 14h16M10 10v9',
    form:'M3 18h18M5 15V8m5 7V5m5 10v-4m5 4V7',
    signals:'M3 7h11m4 0h3M3 12h4m4 0h10M3 17h8m4 0h6M14 5h4v4h-4zM7 10h4v4H7zM11 15h4v4h-4z',
@@ -84,7 +85,8 @@
      if(jobs>=2||!queue.length)return;
      const {path,ttl}=queue.shift();
      jobs++;
-     api(path).then(doc=>{cache.set(path,{data:doc,retry:Date.now()+(doc?.pending?12000:ttl)});},err=>{
+     const read=path.startsWith('market-column?')&&W.ScoutConsensus?.load ? W.ScoutConsensus.load(api,path) : api(path);
+     read.then(doc=>{cache.set(path,{data:doc,retry:Date.now()+(doc?.pending?12000:ttl)});},err=>{
        cache.set(path,{error:true,retry:Date.now()+(err?.status===404?300000:30000)});
      }).finally(()=>{
        jobs--;pending.delete(path);pump();
@@ -186,7 +188,7 @@
    const labelOf=id=>({prizepicks:'PP',underdog:'UD',fanduel:'FD',betrivers:'BR',draftkings:'DK',
      betmgm:'MGM',bovada:'BOV',fliff:'FL',betr:'Betr',sleeper:'SL',dabble:'DB',thunderpick:'TP',
      hardrockbet:'HR',caesars:'CZR'}[id]||String(display(id)).slice(0,6));
-   function currentSiblings(r){
+   function currentSiblings(r,now=currentTime){
      if(!r?.player?.key||!r.event.id||!r.market.stat||!r.market.period)return [];
      if(!priceIndex){
        const map=new Map();
@@ -198,9 +200,22 @@
        priceIndex=map;
      }
      const group=priceIndex.get(M.lineKey(r))||[];
-     const visible=ordered(group).filter(q=>!unavailable(q)&&M.quoteUntil(q,currentTime));
+     const visible=ordered(group).filter(q=>!unavailable(q)&&M.quoteUntil(q,now));
      if(!M.consistent([r,...visible]))return [];
      return visible;
+   }
+   // Public Record publishes letter groups for CS2/LoL and chance bands
+   // for NBA/NFL. A link contains just that group, never a player or offer id.
+   function gradeLink(r,probability){
+     if(!R.me?.features?.public_record||r?.extra||!r?.scout?.side)return null;
+     const grade=M.grade(r,r.scout.side,C.serverNow()), sport=r.sport;
+     if(!grade||!finite(probability)||probability<.5||probability>1)return null;
+     const letters=sport==='cs2'||sport==='lol';
+     if(!letters&&sport!=='nba'&&sport!=='nfl')return null;
+     if(letters&&!['A+','A','A-','B+','B','B-'].includes(grade))return null;
+     const band=letters?grade:probability>=.65?'65%+':probability>=.60?'60-65%':probability>=.55?'55-60%':'50-55%';
+     return {url:'/record#'+sport+'/props/'+encodeURIComponent(band),
+       label:grade+' · Open '+spName(sport)+' Public Record, '+(letters?'grade '+grade:'chance group '+band)+' in a new tab'};
    }
    function desktopTile(r){
      if(!r||inlineLook==='none'||H.view==='games'||pane!=='board'||unavailable(r))return '';
@@ -281,6 +296,68 @@
      const visible=rows.filter(q=>q===keep||q.offer.platform===H.book||!hide.includes(q.offer.platform));
      if(keep&&!visible.length)return [keep];
      return visible.sort((l,r)=>preference(l.offer.platform)-preference(r.offer.platform));
+   }
+   // A second, full-name picker makes the entire list reachable at large text
+   // sizes without moving or duplicating the board's authoritative book buttons.
+   for(const mode of host.querySelectorAll('.h-viewmode [data-hub="view"]')){
+     mode.title=mode.textContent.trim();mode.setAttribute('aria-label',mode.title);
+     mode.insertAdjacentHTML('afterbegin',icon(mode.dataset.id==='list'?'list':'games',18));
+   }
+   const appMenu=document.createElement('button');
+   appMenu.type='button';appMenu.className='rx-book-list';appMenu.hidden=true;
+   appMenu.setAttribute('aria-haspopup','dialog');
+   $('hub-title')?.parentNode?.after(appMenu);
+   appMenu.addEventListener('click',()=>{
+     openSheet('<h2 id="rx-title">Choose an app</h2><p>See one platform or compare the apps on your board.</p><div class="rx-book-menu"></div>',
+       button('manage','Manage apps')+button('close','Done','','class="rx-primary"'),'books');
+     paintApps();
+   });
+   function bookItems(){
+     const rows=Array.from($('hub-platform')?.querySelectorAll('[data-hub="book"]:not([hidden]):not(.rx-skip)')||[]);
+     return rows.map(el=>({id:el.dataset.id,el,n:el.querySelector('small, .h-count-badge, span')?.textContent.trim()||''}))
+        .sort((a,b)=>a.id==='all'?-1:b.id==='all'?1:preference(a.id)-preference(b.id));
+   }
+   function paintApps(){
+     const rows=bookItems(),count=rows.filter(v=>v.id!=='all').length;
+     const picked=rows.find(v=>v.id===H.book&&v.id!=='all');
+     const label=picked?display(picked.id):'All apps';
+     appMenu.hidden=!count&&!hide.length;
+     appMenu.setAttribute('aria-expanded',String(dlg.open&&dlg.dataset.kind==='books'));
+     appMenu.setAttribute('aria-label','Choose an app, '+label+' selected, '+count+' available');
+     const html=(picked?'<b>'+e(labelOf(picked.id))+'</b>':'Apps <b>'+count+'</b>')+icon('down',14);
+     if(appMenu.dataset.value!==html){appMenu.innerHTML=html;appMenu.dataset.value=html;}
+     if(dlg.open&&dlg.dataset.kind==='books'){
+       const cells=rows.map(({id,el,n})=>{
+         const name=id==='all'?'All apps':display(id);
+         const selected=id===H.book;
+         return button('book','<span class="rx-book-mark">'+(id==='all'?icon('board',17):e((el.firstChild?.textContent||labelOf(id)).trim().slice(0,5)))+
+         '</span><strong>'+e(name)+'</strong>'+(n?'<small>'+e(/^\d+$/.test(n)?Number(n).toLocaleString('en-US'):n)+'</small>':'')+
+         '<span class="rx-book-check">'+(selected?icon('check',16):'')+'</span>',id,'aria-pressed="'+selected+'"');
+       }).join('');
+       setMarkup(dlg.querySelector('.rx-book-menu'),cells);
+     }
+   }
+   const bookBar=$('hub-platform');
+   if(bookBar&&typeof MutationObserver!=='undefined'){
+     let pending=false;
+     new MutationObserver(()=>{
+       if(pending||H.section!=='board')return;
+       pending=true;requestAnimationFrame(()=>{pending=false;paintApps();});
+     }).observe(bookBar,{subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:['hidden','aria-pressed']});
+   }
+   let lastBook='';
+   function followBook(){
+     if(lastBook===H.book||!bookBar)return;
+     lastBook=H.book;
+     const selected=bookItems().find(x=>x.id===H.book);
+     if(!selected)return;
+     const el=selected.el;
+     requestAnimationFrame(()=>{
+       if(!el.isConnected||el.hidden||H.book!==selected.id)return;
+       const bounds=bookBar.getBoundingClientRect(),pos=el.getBoundingClientRect();
+       if(pos.left<bounds.left||pos.right>bounds.right-6)
+         bookBar.scrollLeft+=pos.left-bounds.left;
+     });
    }
    function appOrder(){
      const b=$('hub-platform');if(!b)return;
@@ -725,7 +802,7 @@
      list=shown;selectedForBuild=shown;
      const mode=H.view==='games'?'games':pane;
      if(mode!==currentPane){page=0;currentPane=mode;}
-     drawBar();appOrder();
+     drawBar();appOrder();paintApps();followBook();
      try{updates?.paint();}catch{updateArea.hidden=true;}
      const special=mode!=='board'&&(mode!=='games'||list.length);
      host.classList.toggle('rx-replace',!!special);
@@ -775,7 +852,7 @@
    }
    function readyRows(){
      if(!quotePlayer||M.lineKey(quotePlayer)!==quoteKey)return [];
-     const eligible=currentSiblings(quotePlayer);
+     const eligible=currentSiblings(quotePlayer,C.serverNow());
      const arr=eligible.filter(x=>list.includes(x)&&(exps||f.type||f.alts||category(x)==='standard'));
      return arr.sort((a,b)=>a.offer.line-b.offer.line||preference(a.offer.platform)-preference(b.offer.platform)||
        String(a.offer.platform_label||a.offer.platform).localeCompare(String(b.offer.platform_label||b.offer.platform)));
@@ -946,6 +1023,7 @@
        if(!env.cardOpen())(target?.isConnected?target:bar.querySelector('[aria-pressed="true"]'))?.focus({preventScroll:true});
        return;
      }
+     if(dlg.dataset.kind==='books'){paintApps();appMenu.focus({preventScroll:true});return;}
      const dest=dlg.dataset.kind==='pages'?'more':'filters';
      drawBar();bar.querySelector('[data-rx='+dest+']')?.focus({preventScroll:true});
    });
@@ -956,6 +1034,17 @@
      switch(action){
        case 'pane':if(dlg.open)dlg.close();show(id);return;
        case 'more':menu();return;
+       case 'book':{
+         const entry=bookItems().find(x=>x.id===id);
+         if(!entry){paintApps();C.say('App availability changed. Choose another app.');return;}
+         dlg.close();actions.book(entry.id);return;
+       }
+       case 'manage':{
+         refine();paintApps();
+         const section=dlg.querySelector('[data-rx="selectAll"]')?.closest('details');
+         if(section){section.open=true;section.querySelector('summary').focus();section.scrollIntoView({block:'start'});}
+         return;
+       }
        case 'use-view':buildFrom?.open(pane,panes[pane],selectedForBuild);return;
        case 'filters':refine();return;
        case 'share':if(dlg.open)dlg.close();share();return;
@@ -1050,8 +1139,8 @@
    setInterval(refreshQuotes,15000);
    return {matches,prepare,sorted,paint,home,sport,route,clear,resetOrder,clean:M.clean,resetUI:removeExtras,active:()=>active,
      snapshot:()=>M.clean(f),restore:x=>{update(x);page=0;},apps:()=>({order,hide,density,inlineLook}),desktopTile,
-     tileLabel:()=>inlineLook==='none'?'':'<span class="rx-inline-title">'+(inlineLook==='form'?'Recent form':'App lines')+'</span>',
-     setApps,ordered,preference};
+     tileLabel:()=>inlineLook==='none'?'':'<span class="rx-inline-title">'+(inlineLook==='form'?'Recent form':'Lines · Start')+'</span>',
+     setApps,ordered,preference,gradeLink};
  }
  W.ScoutResearch={create};
  W.dispatchEvent(new Event('scout:research-ready'));

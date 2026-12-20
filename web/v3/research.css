@@ -385,7 +385,7 @@ html[data-ui-v3] #u-hub .rx-body button.rx-name.rx-person{flex-flow:row nowrap;g
 #u-hub .rx-body .rx-games .rx-game summary:focus-visible{outline-offset:-1px}
 html[data-ui-v3] #u-hub #hub-board-section .rx-body button.rx-name.rx-person{display:flex!important;flex-direction:row!important;align-items:center;min-height:42px}
 #u-hub .rx-body .rx-name.rx-person .h-face{width:32px;height:32px;flex:0 0 32px;overflow:hidden;border-radius:50%}
-#u-hub .rx-body .rx-name.rx-person .h-face img{width:100%;height:100%;object-fit:cover}
+#u-hub .rx-body .rx-name.rx-person .h-face img:not(.v3f-img):not(.v3f-badge){width:100%;height:100%;object-fit:cover}
 #u-hub .rx-body .rx-person>span:last-child{text-align:left}
 #u-hub .rx-body .rx-person>span:last-child b{display:block}
 #u-hub .rx-body .rx-person>span:last-child small{display:block}
@@ -857,3 +857,140 @@ html[data-ui-v3] body dialog.rx-sheet footer button[data-rx=apply] small:empty{d
 #hub-detail .rx-fold:has(.rx-match-quote[hidden]):not(:has(.rx-match-quote:not([hidden]))){display:none!important}
 @media(min-width:700px){#hub-detail .rx-match-line b small{display:inline;margin-left:5px}}
 @media(max-width:365px){#hub-detail .rx-match-line{gap:4px;font-size:12px}#hub-detail .rx-match-line b{font-size:14px}}
+
+/* One consistent, reachably sized action rail. The full-name app list in the
+   header is always available, even for an app beyond the visible pill rail. */
+html[data-ui-v3] #u-hub:not(.h-board-mode) .rx-book-list,
+html[data-ui-v3] #u-hub .rx-book-list[hidden],
+html[data-ui-v3] #u-hub #hub-table .rx-unit-tag:has(~ .sc-stake){display:none!important}
+html[data-ui-v3] #u-hub.h-board-mode .h-top.sc-bd-band:has(.rx-book-list){
+  display:flex;align-items:center;justify-content:space-between;gap:14px;padding-block:25px 12px!important
+}
+html[data-ui-v3] #u-hub .h-top .rx-book-list{
+  display:inline-flex;align-items:center;justify-content:center;gap:8px;position:relative;flex:none;
+  color:var(--sc-text);line-height:1;font:550 14px/1 var(--sc-font);border-radius:10px;
+  background:color-mix(in srgb,var(--sc-s2) 72%,transparent);border:1px solid var(--sc-edge);
+  min-height:40px;cursor:pointer;padding:7px 10px;box-shadow:0 1px 0 #fff1 inset
+}
+html[data-ui-v3] #u-hub .h-top .rx-book-list b{font:680 13px/1.15 var(--sc-font);font-variant-numeric:tabular-nums;color:var(--sc-info,var(--sc-text))}
+html[data-ui-v3] #u-hub .h-top .rx-book-list:is(:hover,:focus-visible,[aria-expanded=true]){
+  border-color:color-mix(in srgb,var(--sc-text) 36%,transparent);background:var(--sc-s2)
+}
+html[data-ui-v3] #u-hub #hub-board-section[data-rx-mode] #hub-platform{
+  flex:1 1 0%!important;max-width:max-content;min-width:75px;overflow-x:auto;
+  scroll-snap-type:x proximity;overscroll-behavior-x:contain
+}
+html[data-ui-v3] #u-hub #hub-board-section[data-rx-mode] #hub-platform>button{scroll-snap-align:start}
+html[data-ui-v3] #u-hub #hub-board-section[data-rx-mode] #hub-platform.h-more-right{
+  mask-image:linear-gradient(90deg,#000 calc(100% - 8px),transparent);
+  -webkit-mask-image:linear-gradient(90deg,#000 calc(100% - 8px),transparent)
+}
+html[data-ui-v3] #u-hub #hub-board-section[data-rx-mode] .h-toolbar{column-gap:8px;row-gap:12px}
+html[data-ui-v3] #u-hub #hub-board-section[data-rx-mode] .h-toolbar>.h-pop-wrap:first-of-type{margin-left:0}
+html[data-ui-v3] #u-hub #hub-board-section[data-rx-mode] .h-toolbar>.h-pop-wrap:has(#hub-filters-toggle){margin-left:auto}
+html[data-ui-v3] #u-hub #hub-board-section[data-rx-mode] .h-toolbar>.h-search{flex:1 1 210px;max-width:290px}
+html[data-ui-v3] #u-hub #hub-board-section[data-rx-mode] #hub-platform>button{padding-inline:9px!important;gap:5px}
+html[data-ui-v3] #u-hub #hub-board-section[data-rx-mode] #hub-platform>button small{margin:0!important}
+dialog.rx-sheet .rx-book-menu{display:grid;gap:2px;margin-top:12px}
+dialog.rx-sheet .rx-book-menu button{
+  display:grid;grid-template-columns:40px 1fr auto 22px;grid-template-rows:auto;gap:12px;align-items:center;min-height:52px;
+  border:1px solid transparent;border-radius:12px;background:none;text-align:left;justify-content:normal;padding:7px 10px
+}
+dialog.rx-sheet .rx-book-menu button[aria-pressed=true]{
+  color:var(--sc-text);background:color-mix(in srgb,#55baff 10%,var(--sc-s2));border-color:color-mix(in srgb,#55baff 43%,var(--sc-edge))
+}
+dialog.rx-sheet .rx-book-menu button:is(:hover,:focus-visible){background:var(--sc-s2);border-color:var(--sc-edge)}
+dialog.rx-sheet .rx-book-menu button strong{font:650 15px/1.22 var(--sc-font);overflow-wrap:anywhere}
+dialog.rx-sheet .rx-book-menu button small{font:550 13px/1.2 var(--sc-font);color:var(--sc-faint);font-variant-numeric:tabular-nums}
+dialog.rx-sheet .rx-book-mark,dialog.rx-sheet .rx-book-check{
+  display:inline-flex;align-items:center;justify-content:center;letter-spacing:-.02em
+}
+dialog.rx-sheet .rx-book-mark{border:1px solid var(--sc-edge);border-radius:8px;min-height:32px;font:700 12px/1 var(--sc-font);background:var(--sc-s2)}
+dialog.rx-sheet .rx-book-check{grid-column:4}
+dialog.rx-sheet button[aria-pressed=true] .rx-book-check{border-radius:50%;background:#7acbff;color:#001423;width:20px;height:20px}
+@media (max-width:1100px){
+ html[data-ui-v3] #u-hub.h-board-mode .h-top.sc-bd-band:has(.rx-book-list){padding-block:17px 5px!important;gap:9px}
+ html[data-ui-v3] #u-hub .h-top .rx-book-list{min-height:38px;gap:6px;padding-inline:9px;font-size:13px}
+ html[data-ui-v3] #u-hub #hub-board-section[data-rx-mode] .h-toolbar{column-gap:6px;row-gap:10px}
+}
+@media (max-width:480px){
+ html[data-ui-v3] #u-hub #hub-board-section[data-rx-mode] #hub-platform>button{padding-inline:7px!important;gap:4px!important}
+ html[data-ui-v3] #u-hub #hub-board-section[data-rx-mode] #hub-platform{gap:4px}
+ html[data-ui-v3] #u-hub #hub-board-section[data-rx-mode] .h-toolbar #hub-views-toggle{min-width:45px;font-size:13px!important;padding-inline:6px!important}
+ html[data-ui-v3] #u-hub #hub-board-section[data-rx-mode] .h-toolbar #hub-views-toggle span{display:none!important}
+ html[data-ui-v3] #u-hub #hub-board-section[data-rx-mode] .rx-bar+.h-table-title{margin-top:6px}
+}
+@media (max-width:365px){
+  html[data-ui-v3] #u-hub.h-board-mode .h-top.sc-bd-band:has(.rx-book-list) h1#hub-title{font-size:21px!important}
+  html[data-ui-v3] #u-hub .h-top .rx-book-list{gap:4px;padding-inline:7px}
+  html[data-ui-v3] #u-hub #hub-board-section[data-rx-mode] #hub-platform>button{padding-inline:5px!important}
+  html[data-ui-v3] #u-hub #hub-board-section[data-rx-mode] #hub-platform>button small{font-size:11px!important}
+  html[data-ui-v3] #u-hub #hub-board-section[data-rx-mode] #hub-platform>button[aria-pressed=false] small{display:none}
+  dialog.rx-sheet .rx-book-menu button{gap:7px;padding:7px 8px}
+}
+
+
+/* Space first goes to the player and the offer. All metric definitions stay one tap away. */
+html[data-ui-v3] #u-hub.h-board-mode .h-top.sc-bd-band .h-top-actions:empty{display:none}
+html[data-ui-v3] #u-hub.h-board-mode .h-top.sc-bd-band>.rx-book-list{margin-left:auto}
+html[data-ui-v3] #u-hub #hub-board-section[data-rx-mode] #hub-platform>button .h-plays{
+  margin-left:1px!important;letter-spacing:-.015em
+}
+html[data-ui-v3] #u-hub #hub-board-section[data-rx-mode] #hub-health:has(>details:only-child){
+  margin-block:3px 0;min-height:0;line-height:1.1
+}
+html[data-ui-v3] #u-hub #hub-board-section[data-rx-mode] #hub-health>details:only-child{margin-top:2px}
+html[data-ui-v3] #u-hub #hub-board-section[data-rx-mode] #hub-health>details:only-child>summary{
+  font:520 12px/1.35 var(--sc-font);padding:5px 0;min-height:26px
+}
+html[data-ui-v3] #u-hub #hub-board-section[data-rx-mode] .h-toolbar{row-gap:9px!important}
+html[data-ui-v3] #u-hub #hub-board-section[data-rx-mode] .h-viewmode svg{display:none}
+@media (min-width:1101px){
+  html[data-ui-v3] #u-hub #hub-board-section[data-rx-mode] .h-toolbar>.h-search{max-width:260px}
+  html[data-ui-v3] #u-hub #hub-board-section[data-rx-mode] .h-toolbar{column-gap:10px}
+  html[data-ui-v3] #u-hub #hub-board-section[data-rx-mode] #hub-platform>button{padding-inline:9px!important}
+  html[data-ui-v3] #u-hub #hub-board-section[data-rx-mode] #hub-platform{gap:5px}
+  html[data-ui-v3] #u-hub #hub-board-section[data-rx-mode] .h-table-title{margin-block:10px 5px}
+  html[data-ui-v3] #u-hub #hub-board-section[data-rx-mode] .sc-bd-legend{margin-bottom:7px}
+}
+@media (max-width:480px){
+  html[data-ui-v3] #u-hub #hub-board-section[data-rx-mode] .h-q9{
+    padding:0 7px!important;gap:5px;font-size:12px!important;min-height:36px;height:auto
+  }
+  html[data-ui-v3] #u-hub #hub-board-section[data-rx-mode] .h-q9 small{padding:3px 4px}
+  html[data-ui-v3] #u-hub #hub-board-section[data-rx-mode] .h-quick9{gap:5px}
+  html[data-ui-v3] #u-hub #hub-board-section[data-rx-mode] .h-table-title{gap:5px;margin-bottom:3px}
+  html[data-ui-v3] #u-hub #hub-board-section[data-rx-mode] #hub-platform>button{padding-inline:9px!important}
+  html[data-ui-v3] #u-hub #hub-board-section[data-rx-mode] #hub-platform>button .h-plays{margin-left:3px!important}
+  html[data-ui-v3] #u-hub #hub-board-section[data-rx-mode] #hub-platform{
+    gap:5px;max-width:209px
+  }
+  html[data-ui-v3] #u-hub #hub-board-section[data-rx-mode] #hub-platform.h-more-right{
+    mask-image:linear-gradient(90deg,#000 calc(100% - 10px),transparent);
+    -webkit-mask-image:linear-gradient(90deg,#000 calc(100% - 10px),transparent)
+  }
+  html[data-ui-v3] #u-hub #hub-board-section[data-rx-mode] #hub-health>details:only-child>summary{font-size:12px}
+  html[data-ui-v3] #u-hub #hub-board-section[data-rx-mode] #sc-bd-legend{gap:2px 10px}
+  html[data-ui-v3] #u-hub #hub-board-section[data-rx-mode] #sc-bd-legend .sc-lg-short{letter-spacing:-.01em}
+}
+@media (max-width:373px){
+  html[data-ui-v3] #u-hub #hub-board-section[data-rx-mode] #hub-platform>button{padding-inline:7px!important}
+  html[data-ui-v3] #u-hub #hub-board-section[data-rx-mode] #hub-platform>button[aria-pressed=false] .h-plays{display:none}
+  html[data-ui-v3] #u-hub #hub-board-section[data-rx-mode] #hub-platform>button[aria-pressed=false]{min-width:43px}
+  html[data-ui-v3] #u-hub #hub-board-section[data-rx-mode] .h-viewmode button:has(svg){
+    font-size:0!important;padding:0!important;display:grid;place-items:center;min-width:38px
+  }
+  html[data-ui-v3] #u-hub #hub-board-section[data-rx-mode] .h-viewmode svg{display:block}
+  html[data-ui-v3] #u-hub #hub-board-section[data-rx-mode] .h-sortbar{flex:1 1 156px}
+  html[data-ui-v3] #u-hub #hub-board-section[data-rx-mode] #hub-sort{font-size:12px!important;letter-spacing:-.01em}
+}
+
+html[data-ui-v3] #u-hub a.rx-grade-link{
+  cursor:pointer;text-decoration-line:underline;text-decoration-thickness:1px;text-underline-offset:3px;
+  text-decoration-color:color-mix(in srgb,currentColor 55%,transparent)
+}
+html[data-ui-v3] #u-hub a.rx-grade-link:is(:hover,:focus-visible){
+  outline:2px solid currentColor;outline-offset:2px;text-decoration:none
+}
+html[data-ui-v3] #u-hub #hub-board-section[data-rx-mode] .h-search input::placeholder{font-size:14px}
+html[data-ui-v3] #u-hub #hub-board-section[data-rx-mode] #hub-platform>button{justify-content:center}

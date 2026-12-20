@@ -106,3 +106,128 @@ def test_consensus_filters_and_locked_prices(browser, env, monkeypatch, width, t
         assert not errors, errors
     finally:
         ctx.close()
+
+
+def _paired_board(route):
+    """A single prop with different standard quotes on two eligible apps."""
+    import copy
+    response = route.fetch()
+    data = response.json()
+    r = data['records'][0]
+    now = dt.datetime.now(dt.timezone.utc)
+    seen = (now-dt.timedelta(seconds=40)).isoformat()
+    start = (now+dt.timedelta(hours=3)).isoformat()
+    r.update(state={'kind': 'ok'}, sport='nba', inventory_only=False)
+    r['event'].update(start_utc=start, lock_utc=start, status='scheduled', teams=['UTA', 'CLE'])
+    r['market'].update(stat='points', stat_label='Points', line_type='standard', period='full_game')
+    r['player'].update(key='test:case', id='test:1', name='Contrast Test', team='UTA', opponent='CLE')
+    r['scout'].update(side='over', p_side=.625, p_over=.625, p_under=.375, p_push=0, grade='B',
+                      hold=None, letter_held=False, offer_fact=None, shown=None, read_rev='v3',
+                      chance_withheld=False, uncalibrated=False)
+    for side in ['over', 'under']:
+        r['offer'][side].update(offered=True, payout=1)
+    r['payout'] = dict(modifier='standard', basis='pp_power2', break_even=dict(over=3**-.5, under=3**-.5))
+    r['parity'] = dict(be=3**-.5, entry='PrizePicks Power 2-pick')
+    r['offer'].update(seen_at=seen, revision='v2', platform='prizepicks', platform_label='PrizePicks',
+                      offer_id='sp-120', line=15.5)
+    alt = copy.deepcopy(r)
+    alt['offer'].update(platform='underdog', platform_label='Underdog', offer_id='sp-121', line=16.5)
+    alt['payout'] = dict(modifier='standard', basis='ud_power2', break_even=dict(over=3.5**-.5, under=3.5**-.5))
+    alt['scout'].update(side='under', p_side=.51, p_over=.49, p_under=.51, grade='C')
+    data['records'] = [r, alt]
+    route.fulfill(response=response, json=data)
+
+
+@pytest.mark.parametrize("width,theme", [(320, "light"), (390, "dark"), (1440, "dark")])
+def test_every_platform_and_current_price_sheet(browser, env, monkeypatch, width, theme):
+    for flag in PROD_FLAGS + ("SCOUT_UI_V3", "SCOUT_PUBLIC_RECORD"):
+        monkeypatch.setenv(flag, '1')
+    c = context(browser, env, dict(width=width, height=844))
+    c.add_init_script(f"localStorage.setItem('scout-theme','{theme}')")
+    c.route("**/api/upgrade/board?sport=nba*", _paired_board)
+    c.route("**/api/record?sport=nba*", lambda r: r.fulfill(json=dict(status={}, bands=[
+        dict(name="50-55%", wins=5, losses=4), dict(name="60-65%", wins=2, losses=2)])))
+    p = c.new_page()
+    p.set_default_timeout(8500)
+    errors = []
+    p.on('pageerror', lambda e: errors.append(str(e)))
+    try:
+        p.goto(env.url + "/#/board?sport=nba")
+        p.wait_for_selector(ROW)
+        apps = p.locator(".rx-book-list")
+        apps.click()
+        assert 'PrizePicks' in p.locator('.rx-book-menu').inner_text()
+        assert 'Underdog' in p.locator('.rx-book-menu').inner_text()
+        p.locator('.rx-book-menu [data-rid=underdog]').click()
+        assert p.locator('#hub-platform button[aria-pressed=true]').get_attribute('data-id') == 'underdog'
+        assert 'UD' in apps.inner_text()
+        apps.click()
+        p.locator('[data-rx=manage]').click()
+        assert p.locator('dialog [data-rx=selectAll]').is_visible()
+        p.keyboard.press('Escape')
+        apps.click()
+        p.locator('.rx-book-menu [data-rid=all]').click()
+        assert p.locator('#hub-platform button[aria-pressed=true]').get_attribute('data-id') == 'all'
+        if width == 1440:
+            chips = p.locator(ROW).first.locator('.rx-inline button')
+            assert chips.count() == 2 and '15.5' in chips.all_text_contents()[0] + chips.all_text_contents()[1]
+            assert chips.first.is_visible()
+            link = p.locator(ROW+' a.rx-grade-link').first
+            href = link.get_attribute('href')
+            assert href in ('/record#nba/props/60-65%25', '/record#nba/props/50-55%25')
+            with c.expect_page() as opened:
+                link.click()
+            t = opened.value
+            t.wait_for_selector('tr.record-target[aria-current=true]', timeout=9000)
+            assert t.locator('tr.record-target').count() == 1
+            assert href.endswith(t.locator('tr.record-target td').first.text_content().replace('%', '%25'))
+            t.close()
+            assert not p.locator('#hub-detail').is_visible()
+        select_view(p,'gaps')
+        p.locator('.rx-more-quotes').first.click()
+        drawer = p.locator('dialog[open] .rx-drawer')
+        assert drawer.locator('.rx-offer').count() == 2
+        assert ['15.5','16.5'] == drawer.locator('.rx-offer b').all_text_contents()
+        no_h_scroll(p)
+        p.keyboard.press('Escape')
+        assert not errors, errors
+    finally:
+        c.close()
+
+
+def test_game_prices_require_current_exact_source_event_and_scope(browser, env, monkeypatch):
+    from tests.test_ui_v3_board_browser import open_board
+    c, p = open_board(browser,env,monkeypatch,'/#all-sports',dict(width=390,height=844),'dark')
+    try:
+        results = p.evaluate("""() => {
+            const now = Date.now(), ts = n => new Date(now+n).toISOString();
+            const show = (modify) => {
+                const r = {sport:'nba', player:{team:'UTA', opponent:'CLE', key:'nba:player:1'},
+                  event:{id:'nba:espn:123',status:'scheduled',teams:['UTA','CLE'],start_utc:ts(3000000)},
+                  market:{period:'full_game', stat:'points'},scout:{},offer:{}};
+                const quote = {event_id:r.event.id,teams:['UTA','CLE'],kind:'american',source:'Example book',
+                  prices:[120,-140],seen_at:ts(-15000),expires_at:ts(600000),
+                  spread:{lines:[1.5,-1.5],prices:[-110,-110]},total:{line:241,prices:[-109,-111]}};
+                const tonight={odds_expires_at:quote.expires_at,odds_seen_at:quote.seen_at,
+                  odds_kind:quote.kind,odds_source:quote.source,game_books:[quote]};
+                modify(r,quote,tonight);
+                const doc={},head={__v3Card:{doc,now:()=>now}};
+                const out=window.ScoutV3.playerExtras({r,doc,head,research:{tonight},side:'over'});
+                const el=document.createElement('div');el.innerHTML=out?.matchup||'';
+                return el.querySelector('.rx-match-quote')?.textContent||'';
+            };
+            return [
+              show(()=>{}),show(r=>r.sport='nfl'),
+              show((r,q)=>q.teams.reverse()), show((r,q)=>q.event_id='other-game'),
+              show((r,q)=>q.seen_at=ts(2000)),show((r,q)=>q.prices=[-110,0]),
+              show((r,q,h)=>h.game_books.push({...q})), show(r=>r.event.lock_utc=ts(-1)),
+              show(r=>r.player.opponent='TOR'), show(r=>r.event.status='started'),
+              show((r,q)=>q.expires_at=ts(-10)), show((r,q)=>q.seen_at=ts(-1900000)),
+              show((r,q,h)=>h.odds_source='Other book')
+            ];
+        }""")
+        assert all(word in results[0] for word in ('+120','-140','Spread','Total','241','CLE','UTA'))
+        assert results[1] == results[0]
+        assert not any(results[2:]), results
+    finally:
+        c.close()
