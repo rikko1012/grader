@@ -132,23 +132,38 @@ def results(sport, ids):
     return out
 
 
+def _new_tally():
+    return {name: {"wins": 0, "losses": 0, "pushes": 0, "_p": 0.0} for _, _, name in BANDS}
+
+
+def _tally_add(tally, f, o, p_sink=None):
+    """One row of _tally (settle-mem-1220: shared by the streamed record). 1 when it counted, else 0. p_sink(band, p),
+    when given, receives a win / loss chance instead of adding it to the band's _p here (the streamed record adds them
+    later in first-seen prop order, the order the in-memory scan adds them in)."""
+    p = f["p"]
+    if f["grade"] in NO_LETTER or not _num(p) or o not in ("over", "under", "push"):
+        return 0
+    band = next((name for lo, hi, name in BANDS if lo <= p < hi), None)
+    if band is None:
+        return 0
+    t = tally[band]
+    if o == "push":
+        t["pushes"] += 1
+        return 1
+    t["wins" if o == f["side"] else "losses"] += 1
+    if p_sink is None:
+        t["_p"] += p
+    else:
+        p_sink(band, p)
+    return 1
+
+
 def _tally(rows, outcome):
     """{band: {wins, losses, pushes, _p}}, n counted - rows are forecast dicts (p, grade, side, id)."""
-    tally = {name: {"wins": 0, "losses": 0, "pushes": 0, "_p": 0.0} for _, _, name in BANDS}
+    tally = _new_tally()
     n = 0
     for f in rows:
-        p, o = f["p"], outcome[f["id"]]
-        if f["grade"] in NO_LETTER or not _num(p) or o not in ("over", "under", "push"):
-            continue
-        band = next((name for lo, hi, name in BANDS if lo <= p < hi), None)
-        if band is None:
-            continue
-        t, n = tally[band], n + 1
-        if o == "push":
-            t["pushes"] += 1
-            continue
-        t["wins" if o == f["side"] else "losses"] += 1
-        t["_p"] += p
+        n += _tally_add(tally, f, outcome[f["id"]])
     return tally, n
 
 
@@ -169,9 +184,179 @@ def _slim(f):
     return {k: f[k] for k in _SLIM}
 
 
+# settle-mem-1220: record() used to hold the latest outcome of EVERY reviewed forecast, every unique prop and every quote in
+# Python dicts inside the sports web process (0.38-1.1 KB per stored row; a ~300k-row soccer store would cross the 500 MB
+# restart line). The streamed path keeps the same rules and the same numbers with memory independent of the store size:
+#   1. one SQL pass, forecasts in rowid order joined to their latest review (max rowid per forecast_id, an index seek on
+#      reviews_forecast), runs the same hidden / relink / link keying in Python a batch at a time and writes the slim row
+#      plus its key columns to a TEMP table (temp_store=FILE: spills to a temp file, bounded page cache);
+#   2. props: read back through a covering temp index (prop key, rowid), so one prop's rows arrive together in scan order -
+#      the newest-entry rule and max(counted or cands) run per group exactly as before. Each counted win / loss chance is
+#      parked in a second temp table under its prop's first rowid and summed per band in that order afterwards: the same
+#      float additions in the same order as the in-memory scan (byte-identical "printed", not just after rounding);
+#   3. quotes: the same through a (quote key, rowid) index (counts only - their chance sum is never returned).
+# Key parts stay native SQLite values (never text-serialised), so None == None and 2 == 2.0 group as Python dict keys do.
+# Only one batch / one group is in Python memory at a time; the corrections table (small, worker-appended) is still a dict.
+# Measured (settle-mem-1220, synthetic 300k-row soccer store): peak RSS over the import baseline 272 MB -> 9 MB (50k rows:
+# 47 -> 12 MB); one computation ~1.8x slower (4.5 s -> 7.9 s at 300k) - once per RECORD_TTL, others get the cached answer.
+# Rollback SOCCER_TENNIS_RECORD_STREAM=0 (the in-memory scan below, unchanged). A store without the reviews_forecast index
+# (every store opened by expansion_forecasts.connect since 2026-11-26 has it) also uses the in-memory scan.
+RECORD_TEMP_CACHE_KIB = 2048
+_FORECAST_COLS = ("json_extract(f.payload, '$.grade') AS grade, json_extract(f.payload, '$.p_side') AS p, "
+                  "json_extract(f.payload, '$.side') AS side, json_extract(f.payload, '$.made_at') AS made, "
+                  "json_extract(f.payload, '$.identity.event_id') AS ev, json_extract(f.payload, '$.identity.player_id') AS pl, "
+                  "json_extract(f.payload, '$.stat') AS stat, json_extract(f.payload, '$.scope') AS scope, "
+                  "json_extract(f.payload, '$.letter_basis') AS basis, json_extract(f.payload, '$.platform') AS platform, "
+                  "json_extract(f.payload, '$.offer_id') AS oid, json_extract(f.payload, '$.line') AS line")
+
+
+def record_stream_on():
+    """settle-mem-1220: default ON; SOCCER_TENNIS_RECORD_STREAM=0 = the in-memory scan (rollback)."""
+    return os.environ.get("SOCCER_TENNIS_RECORD_STREAM", "1") != "0"
+
+
+def _review_index(c):
+    """The reviews_forecast index (forecast_id first) exists - the streamed latest-review join is a seek per forecast."""
+    return c.execute("SELECT 1 FROM pragma_index_info('reviews_forecast') WHERE seqno=0 AND name='forecast_id'").fetchone() is not None
+
+
+def _record_streamed(c, hide, links, relinked, left):
+    """(tally, n, qtally, nq) with the in-memory scan's rules - see the settle-mem-1220 note. `left` is updated in place."""
+    c.execute("PRAGMA temp_store=FILE")
+    c.execute(f"PRAGMA temp.cache_size=-{int(RECORD_TEMP_CACHE_KIB)}")
+    # rid stands in for the forecast id (unique per row; only used to look a row's outcome up). rev / rpl: the stored
+    # identity, NULL when it equals the prop key's (no link moved it) - keeps the temp file small.
+    c.execute("CREATE TEMP TABLE rec_rows(rid INTEGER PRIMARY KEY, kev, kpl, stat, scope, moved, rev, rpl, platform, line, "
+              "grade, p, side, made, o)")
+    src = c.cursor()
+    src.row_factory = None
+    src.execute(f"SELECT f.rowid, {_FORECAST_COLS}, json_extract(r.payload, '$.outcome') "
+                "FROM forecasts f JOIN reviews r ON r.rowid = (SELECT max(x.rowid) FROM reviews x WHERE x.forecast_id = f.id) "
+                "ORDER BY f.rowid")
+    ins = "INSERT INTO temp.rec_rows VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"
+    while True:
+        batch = src.fetchmany(1000)
+        if not batch:
+            break
+        out = []
+        for rid, grade, p, side, made, ev, pl, stat, scope, basis, platform, oid, line, o in batch:
+            if hide and basis in MEMBER_HIDDEN_BASIS and platform == "prizepicks":
+                left["hidden"] += 1
+                continue
+            ident = (ev, pl)
+            rel = relinked.get((platform, str(oid))) if relinked else None
+            if rel and ident in rel[0]:
+                ident = rel[1]                          # the same quote, graded later under another identity: one key
+                left["relinked"] += 1
+            kev, kpl = kk = links.get(ident, ident)
+            moved = int(kk != ident)
+            out.append((rid, kev, kpl, stat, scope, moved, *(ident if moved else (None, None)), platform, line, grade, p, side,
+                        made, o))
+        c.executemany(ins, out)
+    # Covering indexes: each pass reads its rows grouped by key, rowid order inside a key, with no further sort.
+    c.execute("CREATE INDEX temp.rec_prop ON rec_rows(kev, kpl, stat, scope, rid, moved, rev, rpl, grade, p, side, made, o)")
+    c.execute("CREATE INDEX temp.rec_quote ON rec_rows(platform, kev, kpl, stat, scope, line, rid, grade, p, side, made, o)")
+    c.execute("CREATE TEMP TABLE rec_p(kf INTEGER PRIMARY KEY, band, p)")
+    rd = c.cursor()
+    rd.row_factory = None
+
+    tally, n = _new_tally(), 0
+    sink = []
+
+    def flush_prop(first, group, gout):
+        nonlocal n
+        if len(group) == 1:
+            f = next(iter(group.values()))
+        else:
+            left["linked"] += 1                         # identities joined by a link: the newest countable entry
+            cands = list(group.values())
+            counted = [f for f in cands if _countable(f, gout)]
+            f = max(counted or cands, key=lambda f: f["made"] or "")
+        n += _tally_add(tally, f, gout[f["id"]], lambda band, p: sink.append((first, band, p)))
+        if len(sink) >= 1000:
+            c.executemany("INSERT INTO temp.rec_p VALUES (?,?,?)", sink)
+            sink.clear()
+
+    key, first, group, gout = None, None, {}, {}
+    for kev, kpl, stat, scope, rid, moved, rev, rpl, grade, p, side, made, o in rd.execute(
+            "SELECT kev, kpl, stat, scope, rid, moved, rev, rpl, grade, p, side, made, o FROM temp.rec_rows INDEXED BY rec_prop "
+            "ORDER BY kev, kpl, stat, scope, rid"):
+        k = (kev, kpl, stat, scope)
+        if first is None or k != key:
+            if group:
+                flush_prop(first, group, gout)
+            key, first, group, gout = k, rid, {}, {}    # first: the prop's first row = its place in the scan order
+        raw = (rev, rpl, stat, scope) if moved else k   # the stored identity (after a relink re-key)
+        gout[rid] = o
+        if raw not in group or (made or "") >= (group[raw]["made"] or ""):
+            group[raw] = {"id": rid, "grade": grade, "p": p, "side": side, "made": made}
+    if group:
+        flush_prop(first, group, gout)
+    if sink:
+        c.executemany("INSERT INTO temp.rec_p VALUES (?,?,?)", sink)
+    for t in tally.values():
+        t["_p"] = 0.0
+    for band, p in rd.execute("SELECT band, p FROM temp.rec_p ORDER BY kf"):     # the in-memory scan's summation order
+        tally[band]["_p"] += p
+
+    qtally, nq = _new_tally(), 0
+    key, cur, cur_o = None, None, None
+    for platform, kev, kpl, stat, scope, line, rid, grade, p, side, made, o in rd.execute(
+            "SELECT platform, kev, kpl, stat, scope, line, rid, grade, p, side, made, o FROM temp.rec_rows INDEXED BY rec_quote "
+            "ORDER BY platform, kev, kpl, stat, scope, line, rid"):
+        k = (platform, kev, kpl, stat, scope, line)
+        if cur is None or k != key:
+            if cur is not None:
+                nq += _tally_add(qtally, cur, cur_o)
+            key = k
+        elif (made or "") < (cur["made"] or ""):
+            continue
+        cur, cur_o = {"id": rid, "grade": grade, "p": p, "side": side, "made": made}, o
+    if cur is not None:
+        nq += _tally_add(qtally, cur, cur_o)
+    return tally, n, qtally, nq
+
+
 def record(sport):
     """{"bands": [{name, wins, losses, pushes, printed, quotes}], "forecasts": unique props, "quotes": n, "basis",
-    "corrections"} - see the module note. Three plain scans (reviews, forecasts, the corrections table when present)."""
+    "corrections"} - see the module note. Streamed with bounded memory by default (settle-mem-1220 note above); the
+    in-memory scan below is the rollback and the reference."""
+    from . import expansion_record_links as links_mod
+    if not record_stream_on():
+        return _record_in_memory(sport)
+    c = _reader(sport)
+    if c is None:
+        return {"bands": [], "forecasts": 0}
+    with closing(c):
+        if not _review_index(c):
+            streamed = None
+        else:
+            hide = record_visible_only_on(sport)
+            dedupe = links_mod.dedupe_on()
+            left = {"hidden": 0, "relinked": 0, "linked": 0}
+            links, relinked, counts = links_mod.load(c) if dedupe else ({}, {}, {"identity_links": 0, "offer_relinks": 0})
+            streamed = _record_streamed(c, hide, links, relinked, left)
+    if streamed is None:
+        return _record_in_memory(sport)
+    return _record_doc(*streamed, counts, dedupe, hide, left)
+
+
+def _record_doc(tally, n, qtally, nq, counts, dedupe, hide, left):
+    bands = []
+    for name, t in tally.items():
+        k, qt = t["wins"] + t["losses"], qtally[name]
+        bands.append({"name": name, "wins": t["wins"], "losses": t["losses"], "pushes": t["pushes"],
+                      "printed": round(t["_p"] / k, 4) if k else None,
+                      "quotes": {"wins": qt["wins"], "losses": qt["losses"], "pushes": qt["pushes"]}})
+    return {"bands": bands, "forecasts": n, "quotes": nq, "basis": "unique_prop",
+            "corrections": {**counts, "applied": dedupe, "hidden_filter": hide,
+                            "left_out_hidden": left["hidden"], "relinked_rekeyed": left["relinked"],
+                            "linked_props": left["linked"]}}
+
+
+def _record_in_memory(sport):
+    """The pre-settle-mem-1220 scan (rollback SOCCER_TENNIS_RECORD_STREAM=0): every reviewed forecast in Python dicts.
+    Three plain scans (reviews, forecasts, the corrections table when present)."""
     from . import expansion_record_links as links_mod
     c = _reader(sport)
     if c is None:
