@@ -100,7 +100,11 @@ final class MemberStore: ObservableObject {
     private func invalidate() {
         epoch=UUID();live=[];errorText=nil;lastChecked=nil;skipped=0;etag=nil;busy=false
     }
-    func leave() {invalidate();connected=false;sport="nfl"}
+    func leave() {
+        invalidate()
+        if connected {favorites=favorites.filter{$0.hasPrefix("archive|")}}
+        connected=false;sport="nfl"
+    }
     func clear()async {
         authEpoch=UUID();checking=false;leave();sessionMessage=nil
         favorites.removeAll()
@@ -125,7 +129,7 @@ final class MemberStore: ObservableObject {
             let (data,res)=try await request("api/upgrade/board",[.init(name:"sport",value:key)],cached:etag)
             guard id==epoch, connected, sport==key else{return}
             if res.statusCode==304,etag != nil {
-                live.removeAll{($0.start ?? .distantPast)<=Date() || Date().timeIntervalSince($0.seen ?? Date())>3600}
+                live.removeAll{($0.locks ?? $0.start ?? .distantPast)<=Date() || Date().timeIntervalSince($0.seen ?? Date())>3600}
             } else {
                 let batch=try await Task.detached(priority:.userInitiated){try ResearchBatch.read(data,sport:key)}.value
                 guard id==epoch,connected,sport==key else{return}
@@ -174,7 +178,7 @@ struct MemberLogin:UIViewRepresentable {
     }
     @MainActor final class Delegate:NSObject,WKNavigationDelegate {
         let finish:(Bool,String?)->Void
-        var returned=false
+
         var complete=false
         init(finish:@escaping (Bool,String?)->Void){self.finish=finish}
         func deliver(_ success:Bool,_ note:String?){
@@ -184,10 +188,10 @@ struct MemberLogin:UIViewRepresentable {
         func webView(_ web:WKWebView,decidePolicyFor action:WKNavigationAction,decisionHandler:@escaping (WKNavigationActionPolicy)->Void) {
             guard action.targetFrame?.isMainFrame != false else{decisionHandler(.allow);return}
             let u=action.request.url
-            if u?.scheme=="https" && u?.host==MemberHost.origin.host && u?.path=="/auth/callback" {returned=true}
+
             if let u,u.host==MemberHost.origin.host,u.scheme=="https",u.path=="/" || u.path.isEmpty {
                 decisionHandler(.cancel)
-                let ok=returned && !(URLComponents(url:u,resolvingAgainstBaseURL:false)?.queryItems?.contains{$0.name=="signin_error"} ?? false)
+                let ok = !(URLComponents(url:u,resolvingAgainstBaseURL:false)?.queryItems?.contains{$0.name=="signin_error"} ?? false)
                 deliver(ok,ok ? nil:"Sign-in did not complete. Use your membership email to try again.")
             }else if MemberHost.allows(u),action.targetFrame != nil {decisionHandler(.allow)}
             else{decisionHandler(.cancel);deliver(false,"Use your Whop email code to sign in. Other sign-in options may open an outside service.")}

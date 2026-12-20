@@ -6,15 +6,17 @@ struct GraderApp: App {
     @Environment(\.scenePhase) private var phase
     @State private var login=false
     @State private var activeTab=0
+    @State private var generation=0
     var body:some Scene{
         WindowGroup {
             TabView(selection:$activeTab){
                 BoardView(saved:false,login:{login=true}).tabItem{Label("Board",systemImage:"rectangle.grid.1x2")}.tag(0)
                 BoardView(saved:true,login:{login=true}).tabItem{Label("Watchlist",systemImage:"star")}.tag(1)
-                LineLab().tabItem{Label("Line Lab",systemImage:"chart.xyaxis.line")}.tag(2)
+                LineLab().id(generation).tabItem{Label("Line Lab",systemImage:"chart.xyaxis.line")}.tag(2)
                 Profile(login:{login=true}).tabItem{Label("Account",systemImage:"person.crop.circle")}.tag(3)
             }
             .environmentObject(member)
+            .onReceive(NotificationCenter.default.publisher(for:Notification.Name("resetResearch"))){_ in generation+=1}
             .tint(Ink.sky).preferredColorScheme(.dark)
             .sheet(isPresented:$login){
                 NavigationStack{
@@ -56,6 +58,7 @@ struct GraderApp: App {
 
 struct LineLab: View {
     @State private var inputs=""
+    @State private var resetID=0
     @State private var limit=5.5
     @State private var archived=true
     @FocusState private var editing:Bool
@@ -82,7 +85,7 @@ struct LineLab: View {
                             Text("Enter up to 50 results in order, oldest first. Use a period for decimals. Values stay on this device.").captionStyle()
                             if !inputs.isEmpty,numbers==nil {Text("Check the values. Use numbers from −10,000 to 10,000.").foregroundStyle(Ink.peach).font(.footnote)}
                             HStack{
-                                Button("Clear"){inputs=""}.disabled(inputs.isEmpty)
+                                Button("Clear"){inputs="";resetID+=1}.disabled(inputs.isEmpty)
                                 Spacer()
                                 if let v=numbers,let median=Split(v,line:limit)?.median {
                                     Button("Set line to median"){limit=(median*2).rounded()/2; editing=false}
@@ -110,7 +113,7 @@ struct LineLab: View {
                             Text("All \(split.total) results  ·  Average \(split.average.statText)  ·  Median \(split.median.statText)").captionStyle()
                         }
                     }.panel()
-                    if !values.isEmpty {HistoryBars(points:values,line:limit,side:nil).id(archived).panel()}
+                    if !values.isEmpty {HistoryBars(points:values,line:limit,side:nil).id("\(archived)-\(values.count)-\(resetID)").panel()}
                     Label("This is a history calculator. Changing the test line does not create a forecast or change a grade.",systemImage:"info.circle").captionStyle()
                 }.padding(.horizontal,18).padding(.vertical,20)
             }.baseScreen().scrollDismissesKeyboard(.interactively)
@@ -172,7 +175,7 @@ struct Profile:View {
             }.baseScreen()
                 .sheet(isPresented:$guide){ReaderGuide()}
                 .confirmationDialog("Clear sign-in and watchlist on this device? Membership stays active.",isPresented:$confirm,titleVisibility:.visible){
-                    Button("Sign out and clear",role:.destructive){Task{await store.clear()}}
+                    Button("Sign out and clear",role:.destructive){Task{NotificationCenter.default.post(name:Notification.Name("resetResearch"),object:nil); await store.clear()}}
                     Button("Cancel",role:.cancel){}
                 }
         }

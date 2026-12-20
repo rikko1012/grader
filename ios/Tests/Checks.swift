@@ -37,6 +37,13 @@ import Foundation
         do { _=try ResearchBatch.results(swapped,matching:original,now:now);fatalError("Mismatched line accepted") }catch DataIssue.moved{}
         rec["market"]=["line_type":"demon","period":"game","stat":"ast"]
         precondition(parse()==nil)
+        if FileManager.default.fileExists(atPath:"Tests/BoardContract.json") {
+            let fixture=try Data(contentsOf:URL(fileURLWithPath:"Tests/BoardContract.json"))
+            let time=try Date("2026-11-20T20:49:30Z",strategy:.iso8601)
+            let actual=try ResearchBatch.read(fixture,sport:"cs2",now:time)
+            precondition(actual.lines.count==6 && actual.skipped==1 && !actual.lines.contains{$0.rowID=="pp:17255719"})
+            print("Saved CS2 API contract passed. Six upcoming standard lines. One held row excluded.")
+        }
         print("Passed archived parity, threshold ties, safe display, freshness, revisions, exclusion, identity and input checks.")
     }
 }

@@ -81,6 +81,7 @@ struct ResearchLine:Identifiable,Codable,Hashable {
     var rowID:String?=nil
     var marketID:String?=nil
     var revision:String?=nil
+    var locks:Date?=nil
     var playerKey:String {"\(isExample ? "archive":"live")|\(sport)|\(playerID)"}
     var family:[String] {[playerKey,event,marketID ?? stat,period]}
     var sideTitle:String {side?.capitalized ?? "Line"}
@@ -147,7 +148,8 @@ struct ResearchBatch {
         guard text(d["sport"])==sport, let who=text(player["name"]),let playerKey=text(player["key"]),
             let eventID=text(event["id"]),let stat=text(m["stat_label"]) ?? text(m["stat"]),let period=text(m["period_label"]) ?? text(m["period"]),
             let book=text(o["platform"]),let oid=text(o["offer_id"]),let line=num(o["line"]),abs(line)<=10000,
-            text(m["line_type"])=="standard",text(state["kind"])=="ok",
+            text(m["line_type"])=="standard",["ok","ready","fresh","live"].contains(text(state["kind"]) ?? ""),
+            d["inventory_only"] as? Bool != true,
             text(event["status"])=="scheduled",let start=timestamp(event["start_utc"]),start>now,
             (timestamp(event["lock_utc"]) ?? start)>now else {return nil}
         let feed=obj(feeds[book])
@@ -166,7 +168,7 @@ struct ResearchBatch {
         let grade=text(sc["grade"])
         let letter=grade.flatMap{["A+","A","A-","B+","B","B-","C+","C","C-","D","Lean"].contains($0) ? $0 : nil}
         let note=text(held["short"]) ?? text(sc["hold"]) ?? (withheld ? "Line only" : nil)
-        let safeGrade=chance == nil || !held.isEmpty || sc["letter_held"] as? Bool==true ? nil : letter
+        let safeGrade=chance == nil || note != nil || sc["letter_held"] as? Bool==true ? nil : letter
         var history:[String:RecordCount]=[:]
         for key in ["l5","l10","l20","h2h","szn"] {
             let h=obj(obj(d["history"])[key])
@@ -181,7 +183,7 @@ struct ResearchBatch {
             name:who,role:text(player["role"]) ?? "",stat:stat,period:period,book:text(o["platform_label"]) ?? book,
             line:line,grade:safeGrade,chance:chance,side:withheld ? nil:s,projection:num(sc["projection"]),
             isExample:false,history:history,opening:num(o["moved_from"]),push:excl && chance != nil ? prob(shown["p_push"]):nil,
-            note:note,seen:observed,start:start,platform:book,rowID:oid,marketID:text(m["stat"]),revision:revision)
+            note:note,seen:observed,start:start,platform:book,rowID:oid,marketID:text(m["stat"]),revision:revision,locks:timestamp(event["lock_utc"]) ?? start)
     }
     static func results(_ data:Data, matching line:ResearchLine, now:Date=Date()) throws->[ResultPoint] {
         let d=obj(try JSONSerialization.jsonObject(with:data))

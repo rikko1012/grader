@@ -35,3 +35,16 @@ for k in board detail nba lab saved; do
 done
 xcrun simctl shutdown "$device"
 sips -g pixelWidth -g pixelHeight Review/*.png
+
+small=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; ds=[d["udid"]for k,g in json.load(sys.stdin)["devices"].items() if "iOS-26" in k for d in g if d["name"] in ("iPhone 16e","iPhone 17e","iPhone SE (3rd generation)")];print(ds[-1] if ds else "")')
+if [[ -n "$small" ]]; then
+    xcrun simctl boot "$small"
+    xcrun simctl bootstatus "$small" -b
+    xcrun simctl install "$small" "$APP"
+    for k in board detail lab; do
+        xcrun simctl launch --terminate-running-process "$small" com.propsgrader.ios --archive-"$k"
+        sleep 4
+        xcrun simctl io "$small" screenshot "Review/small-$k.png"
+    done
+    xcrun simctl shutdown "$small"
+fi

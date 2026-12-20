@@ -5,18 +5,18 @@ struct HistoryBars:View {
     let points:[ResultPoint]
     let line:Double
     let side:String?
-    @State private var focus:Int?
+    @State private var focus:String?
     @State private var period=10
     var body:some View{
         let portion=Array(points.suffix(period))
-        let idx=focus.flatMap{portion.indices.contains($0) ? $0:nil}
+        let idx=focus.flatMap{Int($0)}.flatMap{portion.indices.contains($0) ? $0:nil}
         let i=idx ?? max(portion.count-1,0)
         let hi=max(portion.map(\.value).max() ?? 1,line,1)
         let lo=min(portion.map(\.value).min() ?? 0,line,0)
         let pad=(hi-lo)*0.16
         VStack(alignment:.leading,spacing:15){
             HStack{
-                Text("Recent results").font(.headline)
+                Text("Recent results").font(.headline).fixedSize(horizontal:false, vertical:true)
                 Spacer(minLength:8)
                 if points.count>5{
                     Picker("History window",selection:$period){
@@ -32,31 +32,45 @@ struct HistoryBars:View {
                     Spacer()
                     Text("Avg \(stats.average.statText)").foregroundStyle(Ink.secondary)
                 }.font(.footnote.weight(.semibold)).monospacedDigit()
+                HStack(spacing:8){
+                    Rectangle().fill(.clear).frame(width:21,height:1)
+                        .overlay{LineKey().stroke(.white,style:StrokeStyle(lineWidth:1.25,dash:[3,2]))}
+                    Text("Line \(line.statText)").font(.caption.weight(.semibold))
+                    Spacer()
+                    Text("\(portion.count) results").captionStyle()
+                }
                 Chart{
                     ForEach(portion.indices,id:\.self){k in
                         let result=portion[k].value
-                        BarMark(x:.value("Game",k), y:.value("Result",result))
+                        if result == 0 {
+                            PointMark(x:.value("Game",String(k)),y:.value("Result",0))
+                                .symbolSize(43)
+                                .foregroundStyle(result==line ? Ink.secondary:result>line ? Ink.sky:Ink.peach)
+                                .accessibilityLabel(Text(portion[k].label))
+                                .accessibilityValue("Zero")
+                        }else{
+                        BarMark(x:.value("Game",String(k)), y:.value("Result",result),width:.ratio(0.72))
                             .foregroundStyle((result==line ? Ink.secondary:result>line ? Ink.sky:Ink.peach).gradient)
                             .cornerRadius(4)
                             .opacity(idx == nil || idx==k ? 1:0.54)
                             .accessibilityLabel(Text(portion[k].label))
                             .accessibilityValue(Text(result.statText))
+                        }
                     }
                     RuleMark(y:.value("Line",line))
                         .lineStyle(StrokeStyle(lineWidth:1.2,dash:[4,3]))
                         .foregroundStyle(.white)
-                        .annotation(position:.top,alignment:.trailing,spacing:1){
-                            Text("Line \(line.statText)").font(.caption2.bold()).padding(.horizontal,5).padding(.vertical,2).background(Ink.background,in:Capsule())
-                        }
+
                 }
                 .chartXAxis(.hidden)
+                .chartXScale(domain:portion.indices.map { String($0) })
                 .chartYAxis{
                     AxisMarks(values:.automatic(desiredCount:4)){
                         AxisGridLine().foregroundStyle(.white.opacity(0.09))
                         AxisValueLabel().foregroundStyle(Ink.secondary)
                     }
                 }
-                .chartYScale(domain:(lo < 0 ? lo-pad:0)...(hi+pad))
+                .chartYScale(domain:(lo < 0 ? lo-pad:-pad/3)...(hi+pad/2))
                 .chartXSelection(value:$focus)
                 .frame(height:153).padding(.top,4)
                 HStack {
@@ -68,6 +82,14 @@ struct HistoryBars:View {
             }
         }.onChange(of:period){_,_ in focus=nil}
             .onAppear{if points.count<10{period=min(5,points.count)}}
+    }
+}
+struct LineKey:Shape {
+    func path(in rect:CGRect)->Path {
+        var p=Path()
+        p.move(to:CGPoint(x:rect.minX,y:rect.midY))
+        p.addLine(to:CGPoint(x:rect.maxX,y:rect.midY))
+        return p
     }
 }
 struct Detail:View {
@@ -118,6 +140,9 @@ struct Detail:View {
                             Tile(title:"Estimate",value:row.chance?.oddsText ?? "—",color:Ink.sky)
                         }
                         if let push=row.push{Text("Estimate excludes pushes. Push estimate \(push.oddsText).").captionStyle()}
+                        if let gap=row.projection.map({$0-row.line}){
+                            Text("Projection \(abs(gap).statText) \(gap == 0 ? "from" : gap > 0 ? "above":"below") the line").font(.footnote.weight(.medium)).foregroundStyle(Ink.secondary)
+                        }
                         if let note=row.note{Text(note).captionStyle()}
                         if let seen=row.seen {Text("Source check \(seen.formatted(date:.omitted,time:.shortened))").captionStyle()}
                     }.panel()
@@ -148,7 +173,7 @@ struct Detail:View {
                         HistoryBars(points:row.isExample ? row.games:points,line:row.line,side:row.side).id(row.id).panel()
                     }else if pending {ProgressView("Checking results…").frame(maxWidth:.infinity).padding()}
                     if let warning {Text(warning).captionStyle()}
-                    if row.side != nil,!row.history.isEmpty{
+                    if row.side != nil,!row.history.isEmpty && (row.games.isEmpty && points.isEmpty || row.history["h2h"] != nil || row.history["szn"] != nil){
                         VStack(alignment:.leading,spacing:12){
                             Text("History at \(row.line.statText)").font(.headline)
                             ForEach(["l5","l10","l20","h2h","szn"],id:\.self){key in
@@ -169,7 +194,7 @@ struct Detail:View {
             } else {
                 ContentUnavailableView("Line changed",systemImage:"arrow.triangle.2.circlepath",description:Text("Return to the board to see the latest available offers."))
             }
-        }.baseScreen().toolbar(.visible,for:.navigationBar)
+        }.baseScreen().toolbar(.visible,for:.navigationBar).toolbar(.hidden,for:.tabBar)
             .navigationTitle(current.map{Sport.title($0.sport)} ?? "Line").navigationBarTitleDisplayMode(.inline)
             .task(id:current?.id){
                 points=[];warning=nil;pending=false

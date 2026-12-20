@@ -91,8 +91,8 @@ struct RowCard: View {
                 Text(line.book)
                 if count>1 {Text("+\(count-1)").foregroundStyle(Ink.sky).bold()}
                 Spacer(minLength:1)
-                if let projection=line.projection{Text("Proj. \(projection.statText)").monospacedDigit()}
-                if let n=line.history["l10"],let hits=n.hit(line.side){Text("·   L10 \(hits)/\(n.n)").monospacedDigit()}
+                if let projection=line.projection{Text("Proj. \(projection.statText)").monospacedDigit().lineLimit(1)}
+                if let n=line.history["l10"],let hits=n.hit(line.side){Text("·  L10 \(hits)/\(n.n)").monospacedDigit().lineLimit(1)}
                 Image(systemName:"chevron.right").font(.caption2.bold())
             }.captionStyle()
         }.panel().contentShape(Rectangle())
@@ -170,7 +170,7 @@ struct BoardView: View {
                             Spacer()
                             Text("\(visible.count) \(visible.count==1 ? "line":"lines")").captionStyle()
                         }
-                        if !visible.isEmpty{Text("Percentages are model estimates. L10 shows recent results.").captionStyle()}
+                        if !visible.isEmpty{Text("Percentages are model estimates. L10 counts past results on that side.").captionStyle()}
                     }.padding(.horizontal,18)
                     if let message=member.errorText {
                         ContentUnavailableView{Label("Couldn’t load lines",systemImage:"arrow.clockwise.circle")} description:{Text(message)}actions:{Button("Retry"){Task{await member.refresh()}}}
@@ -192,7 +192,7 @@ struct BoardView: View {
                                 Button(member.favorites.contains(line.playerKey) ? "Remove from watchlist":"Save player",systemImage:"star"){member.toggle(line)}
                             }
                     }
-                    if member.connected && member.skipped>0 {Text("Standard upcoming lines only. \(member.skipped) other rows excluded at the last read.").captionStyle().padding(.horizontal,18)}
+                    if member.connected && member.skipped>0 {Text("Showing standard upcoming lines. \(member.skipped) other rows excluded at the last read.").captionStyle().padding(.horizontal,18)}
                     if !member.connected {Text("Archived examples show how the board works. Results and estimates are distinct.").captionStyle().padding(.horizontal,18)}
                 }.padding(.vertical,14)
             }
@@ -201,7 +201,7 @@ struct BoardView: View {
             .refreshable{await member.refresh()}
             .onChange(of:member.sport){_,_ in filter="All";query="";selected=nil}
             .onChange(of:member.connected){_,_ in filter="All";query="";selected=nil}
-             .task {
+            .task {
 #if DEBUG && targetEnvironment(simulator)
                 let flags=ProcessInfo.processInfo.arguments
                 if !saved,flags.contains("--archive-detail") {
