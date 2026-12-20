@@ -328,7 +328,10 @@ def test_lol_records_come_from_the_member_view(env, monkeypatch):
     assert a["scout"]["units"] == 0.0 and a["scout"]["grade"] == "A-" and a["scout"]["side"] == "under" and "0U" in a["scout"]["stake_reason"]
     assert a["player"]["role"] and a["offer"]["over"]["offered"] and a["offer"]["under"]["offered"]
     for k in r:
-        assert r[k]["scout"]["units"] == 0.0
+        if (r[k]["scout"].get("offer_fact") or {}).get("stake"):              # E24 (default on): a one-sided payout with no
+            assert r[k]["scout"]["units"] is None, k                         # published price has no stake at all
+        else:
+            assert r[k]["scout"]["units"] == 0.0, k
     for hidden in ("lol:player", "lol:series", "market_key", "ud:", "pp:"):       # the same line the member LoL board keeps
         assert hidden not in json.dumps(a), hidden
 
