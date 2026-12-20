@@ -278,7 +278,9 @@ def test_lol_rows_carry_the_grade_stake(ua_on, env):
     assert lean["grade"] is None and lean["side"] == "over" and lean["units"] == 0.5          # a Lean: 0.5U
     for k, x in r.items():
         s = x["scout"]
-        if s.get("hold") or not s.get("side") or not x["offer"][s["side"]]["offered"]:
+        if (s.get("offer_fact") or {}).get("stake"):                       # E24 (default on): a one-sided payout the policy does
+            assert s["units"] is None and s["stake_reason"] == s["offer_fact"]["stake"], k     # not price has no stake
+        elif s.get("hold") or not s.get("side") or not x["offer"][s["side"]]["offered"]:
             assert s["units"] is None and "units_model" not in s, k           # one-sided / not offered: no stake
         else:
             assert s["units"] >= 0.5, k
@@ -413,6 +415,7 @@ FAV = {"p_side": 0.55, "p_over": 0.55, "p_under": 0.45}       # the offered Over
 
 
 def test_soccer_tennis_letters_carry_their_stake(ua_on):
+    ua_on.setenv("SCOUT_ONESIDED_STAKE_RULE", "0")    # the ua-1 ladder on an Over-only fixture; E24's payout rule: test_offer_sides_1201
     for grade, want in (("A+", 3.0), ("A", 2.0), ("A-", 1.5), ("B+", 1.0), ("B", 0.5), ("Lean", 0.5)):
         s = _exp(grade, units=None, **FAV)["scout"]
         assert (s["units"], s["units_model"], s["stake_reason"]) == (want, 0.0, f"Stake {want:g}U · new model"), grade
@@ -448,6 +451,7 @@ def test_expansion_side_not_offered_has_no_stake(ua_on):
 
 
 def test_expansion_receipt_keeps_the_stake_shown(ua_on):
+    ua_on.setenv("SCOUT_ONESIDED_STAKE_RULE", "0")    # the ua-1 receipt on an Over-only fixture; E24's payout rule: test_offer_sides_1201
     rec = _exp("A", units=None, **FAV)
     x = {"rec": rec}
     p = wx.payload(x, {"side": "over"}, {})

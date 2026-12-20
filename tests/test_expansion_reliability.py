@@ -47,7 +47,7 @@ def test_carried_count_is_research_only(sport, p, side, push, single, monkeypatc
     s = rec["scout"]
     assert s.get("chance_withheld") and s.get("hold")
     assert all(s[k] is None for k in ("p_over", "p_under", "p_push", "p_side"))
-    assert s["grade"] == "Lean" and s["side"] == side and s["units"] == 0
+    assert s["grade"] == "Lean" and s["side"] == side and not s["units"]           # 0U, or no stake (E24 one-sided payout rule)
     assert s["projection"] == f["projection"] and s["read_rev"] == f["id"]
     assert not rec["slip_ok"] and not workspace_alerts.actionable(rec)
     assert "A+" not in json.dumps(s) and "%" not in json.dumps(s)

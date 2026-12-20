@@ -348,6 +348,7 @@ NOT_ACTIONABLE = ('no_pick', 'os_other')
 
 
 def test_web_flags_off_replay_equals_main_and_on_diff_is_pinned(monkeypatch):
+    monkeypatch.setenv('SCOUT_ONESIDED_STAKE_RULE', '0')    # this lane's flags only; E24's payout rule is pinned in test_offer_sides_1201
     main = _main_wx()
     inputs = _inputs()
     both_off(monkeypatch)
@@ -640,7 +641,7 @@ def test_withheld_one_sided_line_keeps_its_os3_kind_and_prints_no_percent(monkey
 
 
 def test_withheld_one_sided_stake_rule_text_names_no_chance(monkeypatch):
-    """SCOUT_ONESIDED_STAKE_RULE=1 (default OFF): payout_cover's text names the chance ("No stake: 52.0% is under the ...").
+    """SCOUT_ONESIDED_STAKE_RULE=1 (default ON since 2026-12-20): payout_cover's text names the chance ("No stake: 52.0% is under the ...").
     On a withheld line the text says Grader shows no chance instead; the break-even is the book's, not Grader's."""
     monkeypatch.setenv('SCOUT_ONESIDED_STAKE_RULE', '1')
     offer, research, f = setup('tennis', sample=2, grade='Lean', thin_model={'version': 'thin-t2', 'games': 2, 'tier': 'failed'},

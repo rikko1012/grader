@@ -1,6 +1,6 @@
 """os-3 (owner 2026-12-01 item 4): an unavailable side is never actionable; a one-sided offer whose graded side the model expects
 to lose reads as the model's estimate ("Model: Under 88.2% · only Over offered"), never "Lean Over" at 11.8%; no invented units and
-no 50% cut - one-sided stakes follow the actual payout, settlement and break-even, behind SCOUT_ONESIDED_STAKE_RULE (default OFF).
+no 50% cut - one-sided stakes follow the actual payout, settlement and break-even, SCOUT_ONESIDED_STAKE_RULE (default ON since 2026-12-20, =0 rollback).
 
 Every player, team, line and number below is a LABELLED TEST FIXTURE."""
 import copy
@@ -133,12 +133,25 @@ def test_genie_names_no_pick_for_a_non_actionable_line():
     assert txt == "Grader has no pick on Underdog 8.5: Model: Under 88.2% · only Over offered." and "Lean" not in txt
 
 
-# ------------------------------------------------------------------------- (c) one-sided stakes follow the payout (flag OFF)
-def test_stake_rule_is_off_by_default_and_keeps_todays_stakes():
-    r = rec(side="over", p_side=0.62, grade="A-", units=1.5, units_model=0.0)        # Underdog higher-only, model's own side
+# --------------------------------------------------------------- (c) one-sided stakes follow the payout (default ON, unpark-1220)
+def test_stake_rule_is_on_by_default_and_keeps_a_covered_stake():
+    r = rec(side="over", p_side=0.62, grade="A-", units=1.5, units_model=0.0)        # Underdog higher-only at 1.0x, model's own side
+    assert O.stake_rule_on()
     O.apply(r)
-    assert r["scout"]["offer_fact"]["kind"] == "one_sided" and r["scout"]["units"] == 1.5
-    assert O.key() == () and units_all.key() == ("ua", True)
+    assert r["scout"]["offer_fact"]["kind"] == "one_sided" and r["scout"]["units"] == 1.5       # 62% beats the 53.5% break-even
+    assert O.key() == () and units_all.key() == ("ua", True)                                    # the defaults keep the base key
+
+
+def test_stake_rule_on_by_default_removes_an_uncovered_stake_and_the_rollback_keeps_it(defaults):
+    kw = dict(book="prizepicks", line_type="goblin", side="over", p_side=0.55, grade="B", units=0.5, units_model=0.5)
+    r = O.apply(rec(**kw))                                                                         # default: rule on
+    assert r["scout"]["units"] is None and r["scout"]["stake_reason"] == "No stake: PrizePicks does not publish the payout of a goblin pick"
+    for off in ("0", "false", "off"):
+        defaults.setenv("SCOUT_ONESIDED_STAKE_RULE", off)
+        assert not O.stake_rule_on(), off
+        r = O.apply(rec(**kw))
+        assert r["scout"]["offer_fact"]["kind"] == "one_sided" and r["scout"]["units"] == 0.5, off
+        assert units_all.key() == ("ua", True, ("sf", True), ("osr", False)), off              # the rollback joins every stake body's key
 
 
 @pytest.mark.parametrize("case, want", [
@@ -159,7 +172,15 @@ def test_stake_rule_on_removes_stakes_the_payout_does_not_cover(defaults, case, 
     O.apply(r)
     assert r["scout"]["units"] is None and r["scout"]["units_model"] == 0.0 and r["scout"]["stake_reason"] == want
     assert r["scout"]["offer_fact"]["actionable"] is True                         # still a pick: only the stake follows the payout
-    assert units_all.key() != ("ua", True)                                         # the switch joins every stake body's cache key
+    assert units_all.key() == ("ua", True)                                         # =1 is the default: the base cache key
+
+
+def test_a_held_chance_never_prints_a_dash_in_the_stake_text():
+    """unpark-1220: a one-sided row whose chance is held (p_side None) on a priced payout read 'No stake: — is under the 53.5%
+    break-even'; it now says Grader shows no chance, the same words as the soccer / tennis withheld stake."""
+    r = O.apply(rec(book="underdog", side="over", p_side=None, grade="B", units=0.5, over_pay=1.0))
+    assert r["scout"]["units"] is None and r["scout"]["stake_reason"] == "No stake: Grader shows no chance on this line"
+    assert "—" not in r["scout"]["stake_reason"]
 
 
 def test_stake_rule_on_keeps_a_covered_payout(defaults):
@@ -179,7 +200,7 @@ def test_rollback_switch(defaults):
     r = rec()
     O.apply(r)
     assert "offer_fact" not in r["scout"] and r["scout"]["units"] == 0.0
-    assert units_all.key() == ("ua", True, ("sf", False), ("osr", False))
+    assert units_all.key() == ("ua", True, ("sf", False), ("osr", True))
 
 
 # ------------------------------------------------------------------------------------ the soccer / tennis builder (_record)
@@ -208,10 +229,19 @@ def test_expansion_record_reads_the_model_estimate_and_keeps_the_logged_grade():
     assert slip_quality.exclusion(r, datetime.now(timezone.utc)) == "side"
 
 
-def test_expansion_one_sided_on_the_models_side_keeps_the_ua1_stake_with_the_rule_off():
+def test_expansion_one_sided_on_the_models_side_keeps_the_ua1_stake_with_the_rule_off(defaults):
+    defaults.setenv("SCOUT_ONESIDED_STAKE_RULE", "0")
     r = _exp_record(0.6924, 0.3076)
     s = r["scout"]
     assert s["offer_fact"]["kind"] == "one_sided" and s["units"] == 0.5 and s["units_model"] == 0.0
+
+
+def test_expansion_one_sided_with_no_confirmed_multiplier_has_no_stake_by_default():
+    r = _exp_record(0.6924, 0.3076)                                    # Underdog Over-only, multiplier not confirmed by the feed
+    s = r["scout"]
+    assert s["offer_fact"]["kind"] == "one_sided" and s["units"] is None and s["units_model"] == 0.0
+    assert s["stake_reason"] == "No stake: Underdog did not confirm the multiplier for this side"
+    assert (s["side"], s["grade"]) == ("over", "Lean")                 # the grader's own values never move
 
 
 def test_expansion_two_sided_line_unchanged():
