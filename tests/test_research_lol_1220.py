@@ -213,3 +213,26 @@ def test_lol_routes(env, monkeypatch):
     assert _get(env, f"/api/upgrade/research?sport=lol&book={book}&id={rid}&tab=gamelog") == _get(env, "/api/upgrade/no-such-route")
     research_cache.clear()
     L.league_reset()
+
+
+def test_lol_700_concurrent_members_one_read(env, monkeypatch):
+    import time
+    from concurrent.futures import ThreadPoolExecutor
+    research_cache.clear()
+    L.league_reset()
+    calls = []
+    real = L._load_player
+
+    def loader(srv, pid, since):
+        calls.append(pid)
+        time.sleep(0.3)
+        return real(srv, pid, since)
+    monkeypatch.setattr(L, "LOADER", loader)
+    book, rid = _lol_row(env)
+    paths = [f"/api/upgrade/research?sport=lol&book={book}&id={rid}&tab={t}" for t in ("gamelog", "role", "odds", "matchup")]
+    with ThreadPoolExecutor(max_workers=64) as ex:
+        res = list(ex.map(lambda i: _get(env, paths[i % len(paths)]), range(700)))
+    assert all(s == 200 for s, _ in res), [s for s, _ in res if s != 200][:5]
+    assert len(calls) == 1
+    research_cache.clear()
+    L.league_reset()
