@@ -86,13 +86,25 @@ def de_vig(over, under):
     return io / (io + iu), io + iu - 1.0
 
 
-def parse_event(e):
+SAMPLE_LABELS = 3
+
+
+def parse_event(e, samples=None):
     """One normalized Thunderpick event (thunderpick.normalize) -> ([candidate rung], {skip reason: n}). A candidate is
-    {who, map, line, over, under, main, p_over, margin}. Pure."""
+    {who, map, line, over, under, main, p_over, margin}. samples (optional dict): up to SAMPLE_LABELS market labels per skip
+    reason (and the selection names when those were the reason) - so one server read shows what a real answer looks like."""
     out, skip = [], {}
+    m = None
 
     def miss(why):
         skip[why] = skip.get(why, 0) + 1
+        if samples is not None and m is not None:
+            lst = samples.setdefault(why, [])
+            if len(lst) < SAMPLE_LABELS:
+                lab = str(m.get("name") or "")[:120]
+                if why == "selections are not exactly Over / Under":
+                    lab += " | selections: " + ", ".join(str(k)[:40] for k in list((m.get("selections") or {}))[:4])
+                lst.append(lab)
     for m in e.get("markets") or ():
         who, n = classify(m.get("name"))
         if who is None:
@@ -166,11 +178,13 @@ def snapshot(poller=None, now=None):
 
     def skipped(why, n=1):
         cov["skipped"][why] = cov["skipped"].get(why, 0) + n
+    samples = {}
+    cov["skip_samples"] = samples
     for e in d.get("events") or ():
         if e.get("problem"):
             continue
         cov["events"] += 1
-        cands, sk = parse_event(e)
+        cands, sk = parse_event(e, samples)
         for k, v in sk.items():
             skipped(k, v)
         if not cands:
@@ -195,6 +209,9 @@ def snapshot(poller=None, now=None):
             period = PERIOD.get(n)
             if period is None:
                 skipped(f"no board scope for map {n}")
+                lst = samples.setdefault(f"no board scope for map {n}", [])
+                if len(lst) < SAMPLE_LABELS:
+                    lst.append(c["label"][:120])
                 continue
             offers.append({"sport": "cs2", "match_id": mid, "player": c["who"], "player_norm": pn, "stat": "kills",
                            "period": period, "line": c["line"],

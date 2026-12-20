@@ -67,3 +67,10 @@ def test_build_reads_the_snapshot_index(monkeypatch):
 def test_flag_zero(monkeypatch):
     monkeypatch.setenv("SCOUT_MARKET_COLUMN", "0")
     assert not mc.enabled()
+
+
+def test_other_sports_answer_with_a_note_not_a_read(monkeypatch):
+    monkeypatch.setattr(wb, "snap", lambda srv, sport: (_ for _ in ()).throw(AssertionError("no snapshot read")))
+    for sp in ("soccer", "tennis", "dota", "valorant", "lol"):
+        st, doc = mc.build(object(), sp)
+        assert st == 200 and doc["rows"] == {} and doc["note"]

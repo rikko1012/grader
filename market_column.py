@@ -13,6 +13,7 @@ request to any book here).
       once; Kambi books BetRivers / Unibet AU are one family; each exchange its own). `books` names them. disagree = |Grader
       chance of its side - fair chance of that side| >= 5.0 pts.
 
+NBA / NFL only (the boards whose snapshot carries every book's reading per line). Every other sport answers with a note.
 CS2 / LoL: Kalshi and Polymarket list series / map winners only (kalshi.py KXCS2GAME, polymarket.py) - no player market maps
 exactly, so these sports answer with the reason, never a number. Display only: nothing here changes a side, chance, letter or stake.
 For 700 members: one build per sport per TTL through srv.shared (single flight); members never trigger a book request.
@@ -114,11 +115,14 @@ def fair(rec, same_rows):
     return out, None
 
 
+SNAPSHOT_SPORTS = ("nba", "nfl")                    # workspace_sports boards: index {(platform, rid): x} with x["books"]
+
+
 def build(srv, sport):
     """-> (status, doc). doc.rows: {record key: {"pm": [...], "fair": {...}}} for rows with anything to show + counts."""
-    if sport in NO_PLAYER_MARKETS:
-        return 200, {"version": VERSION, "sport": sport, "rows": {}, "note": NO_PLAYER_MARKETS[sport],
-                     "counts": {"records": None}}
+    if sport not in SNAPSHOT_SPORTS:
+        note = NO_PLAYER_MARKETS.get(sport) or "no exchange or multi-book player prices are read for this sport's board"
+        return 200, {"version": VERSION, "sport": sport, "rows": {}, "note": note, "counts": {"records": None}}
     import workspace_books as wb
     s = wb.snap(srv, sport)
     if not s or s.get("body") is None:

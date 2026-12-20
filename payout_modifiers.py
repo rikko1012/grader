@@ -28,6 +28,15 @@ UD_STANDARD_2 = 3.5
 DFS_PAYOUT = ("sleeper", "hotstreak")
 DFS_PRICE = ("dabble",)
 LABEL = {"goblin": "Goblin", "demon": "Demon", "promo": "Promo", "standard": "Standard"}
+PP_PUBLISHED = ("standard", "promo", "over only", "under only")     # line types the Power table prices; anything else: no number
+# `basis` on a record is a short code (an NBA board carries ~7,000 records); the text for each code:
+LEGEND = {"pp_power2": "PrizePicks 2-pick Power 3x (published table, owner-verified 2026-11-05)",
+          "ud_std2": "Underdog 2-pick Standard 3.5x (published)",
+          "ud_mod2": "Underdog 2-pick Standard 3.5x x this pick's multiplier (assumed rule - Underdog does not publish how modifiers combine)",
+          "dfs_fixed": "1 / the app's own per-side payout multiplier (entry = product of picks)",
+          "dfs_price": "1 / the app's own per-side price (entry = product of picks)",
+          "own_implied": "the app's own implied chance per side",
+          "price": "1 / the decimal price (exchange: the ask)"}
 
 
 def enabled():
@@ -61,13 +70,16 @@ def classify(rec):
         if lt in ("goblin", "demon"):
             out.update(modifier=lt, label=LABEL[lt], reason=f"PrizePicks does not publish the payout of a {lt} pick")
             return out
+        if lt not in PP_PUBLISHED:                  # e.g. sports adapters' "unknown" odds_type: never priced as standard
+            out.update(modifier=lt, label=lt.title(), reason="PrizePicks payout for this line type is not known")
+            return out
         if lt == "promo":
             out.update(modifier="promo", label="Promo")
         v = PP_POWER_2 ** -0.5
         for s in ("over", "under"):
             if _side(rec, s) is not None:
                 be[s] = _r(v)
-        out["basis"] = "PrizePicks 2-pick Power 3x (published table, owner-verified 2026-11-05)"
+        out["basis"] = "pp_power2"
         return out
     if plat == "underdog":
         mods = []
@@ -84,9 +96,9 @@ def classify(rec):
                 mods.append(m)
         if mods:
             out.update(modifier="multiplier", label=" / ".join(f"{m:g}x" for m in mods), assumed=True,
-                       basis="Underdog 2-pick Standard 3.5x x this pick's multiplier (" + payouts.MODIFIER_RULE + ")")
+                       basis="ud_mod2")
         else:
-            out["basis"] = "Underdog 2-pick Standard 3.5x (published)"
+            out["basis"] = "ud_std2"
         if mult["over"] is None and mult["under"] is None:
             out["reason"] = "Underdog did not confirm a multiplier for this line"
         return out
@@ -98,7 +110,7 @@ def classify(rec):
                 mult[s] = _r(m)
                 be[s] = _r(1.0 / m)
         out.update(modifier="fixed" if plat in DFS_PAYOUT else "price", label="Fixed payout" if plat in DFS_PAYOUT else "Price",
-                   basis=f"1 / {plat.title()}'s own per-side {field} (entry = product of picks)")
+                   basis="dfs_fixed" if plat in DFS_PAYOUT else "dfs_price")
         return out
     # books / exchanges / other DFS: the price itself
     try:
@@ -106,7 +118,7 @@ def classify(rec):
         if plat in ("splash", "epick"):
             for s in ("over", "under"):
                 be[s] = _r(dfs_platforms.own_implied(plat, rec, s))
-            out.update(modifier="price", label="Price", basis=f"{plat.title()}'s own implied chance per side")
+            out.update(modifier="price", label="Price", basis="own_implied")
             return out
     except Exception:                               # noqa: BLE001 - no table: the block says so below
         pass
@@ -116,7 +128,7 @@ def classify(rec):
             be[s] = _r(o["ask"])
         elif _num(o.get("price")) and o["price"] > 1:
             be[s] = _r(1.0 / o["price"])
-    out.update(modifier="price", label="Price", basis="1 / the decimal price (exchange: the ask)")
+    out.update(modifier="price", label="Price", basis="price")
     if be["over"] is None and be["under"] is None:
         out["reason"] = "No current price"
     return out
@@ -135,7 +147,9 @@ def side_edge(rec, block=None):
 def compact(blk):
     """The block as sent on a board record: empty values left out (an NBA board carries ~7,000 records - bounded payload). The
     platform is the record's own offer.platform, so it is not repeated."""
-    out = {k: v for k, v in blk.items() if k != "platform" and v is not None and v is not False}
+    out = {k: v for k, v in blk.items() if k not in ("platform", "version") and v is not None and v is not False}
+    if out.get("label") == LABEL.get(out.get("modifier"), str(out.get("modifier")).title()):
+        out.pop("label")                            # derivable from modifier; kept only where it carries numbers (UD "0.85x")
     for k in ("break_even", "multiplier"):
         d = {s: v for s, v in (blk.get(k) or {}).items() if v is not None}
         if d:
@@ -160,6 +174,3 @@ def attach(rec):
     return rec
 
 
-def key():
-    """Cache-key part: () while off so every key reads exactly as before."""
-    return (VERSION,) if enabled() else ()

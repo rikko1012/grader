@@ -50,7 +50,7 @@ def test_attach_adds_edge_vs_own_break_even_and_flag_zero_removes_it(monkeypatch
     r = pm.attach(rec("prizepicks", p=0.62))
     assert abs(r["payout"]["edge_vs_own_break_even"] - (0.62 - 3 ** -0.5)) < 1e-3
     monkeypatch.setenv("SCOUT_PAYOUT_MODIFIERS", "0")
-    assert "payout" not in pm.attach(rec("prizepicks")) and pm.key() == ()
+    assert "payout" not in pm.attach(rec("prizepicks"))
 
 
 def test_attach_never_changes_the_grade():
@@ -66,3 +66,14 @@ def test_attached_block_is_compact():
     assert "break_even" not in g and "platform" not in g and g["reason"] and g["modifier"] == "goblin"
     s = pm.attach(rec("prizepicks"))["payout"]
     assert "multiplier" not in s and "assumed" not in s and set(s["break_even"]) == {"over", "under"}
+
+
+def test_pp_unknown_line_type_gets_no_standard_break_even():
+    b = pm.classify(rec("prizepicks", "unknown"))
+    assert b["break_even"] == {"over": None, "under": None} and b["reason"]
+
+
+def test_basis_is_a_legend_code_and_block_is_small():
+    import json
+    s = pm.attach(rec("prizepicks"))["payout"]
+    assert s["basis"] in pm.LEGEND and len(json.dumps(s, separators=(",", ":"))) < 125

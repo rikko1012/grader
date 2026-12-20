@@ -168,3 +168,13 @@ def test_admin_view_never_requests(monkeypatch):
     p.fetch_fns = None                                                   # any request attempt would raise
     v = tp_props.admin(p)
     assert v["offers"] == 1 and v["coverage"]["player_markets"] == 3
+
+
+def test_skip_reasons_carry_label_samples():
+    samples = {}
+    e = {"markets": [_mk("s1mple Kills - Map 1", 18.5, 1.9, 1.9),
+                     {"name": "s1mple Kills Over/Under (Incl. Overtime) - Map 1", "base_line": 18.5, "is_main_line": True,
+                      "selections": {"Yes": (1.9, 1.9), "No": (1.9, 1.9)}}]}
+    tp_props.parse_event(e, samples)
+    assert samples["overtime not stated"] == ["s1mple Kills - Map 1"]
+    assert "selections: Yes, No" in samples["selections are not exactly Over / Under"][0]

@@ -1,5 +1,28 @@
 # Grader versions (test week from the 2026-10-07 freeze)
 
+## 2026-12-20 · A3 coverage (claude/coverage-1220): tp-props-1, pm-1, mc-1, kes-1 - display only, no grading change
+
+No model tag change. Nothing below moves a forecast, chance, side, letter or stake. Each flag is ON by default; `=0` rolls it back.
+
+- **tp-props-1** (`SCOUT_BOOK_THUNDERPICK`): Thunderpick player kill markets become priced Map 1 rows on the CS2 board's Thunderpick tab.
+  - Each row shows Grader's chance at the line and is held under cap-3.
+  - Rows have no stake and are not in slips.
+  - Only labels that state "(Incl. Overtime)" are read.
+  - Map 2/3 are skipped (there is no board scope for them), and maps are never combined.
+  - Smoke route: /admin/tp_props.json (counts, skip reasons with label samples).
+- **pm-1** (`SCOUT_PAYOUT_MODIFIERS`): each CS2, LoL, NBA/NFL and extra-book board record carries `payout`, with the line's modifier and each side's own break-even.
+  - It is not attached on soccer, tennis, Dota or new-sport boards.
+  - PrizePicks goblin/demon get no break-even, because no payout is published.
+  - Underdog modified multipliers use the assumed MODIFIER_RULE, labelled "assumed".
+- **Frozen check of a grading rule on modified payouts (R1):** not shipped, because there was no sample.
+  - 0 CS2 Underdog picks were logged at a multiplier other than 1.0x.
+  - Report: cs2_scout_ops/logs/upgrade_1220/a3_modifiers/RESULT.md.
+- **mc-1** (`SCOUT_MARKET_COLUMN`): /api/workspace/market-column for NBA/NFL. It shows:
+  - Kalshi/Polymarket implied % at the exact line, with cap-3.
+  - A fair % from the no-vig consensus of 2 or more independent book families, with the books named. It is never called Pinnacle.
+  - A flag at a gap of 5 pts or more.
+- **kes-1** (`SCOUT_KALSHI_ESPORTS_STATS`): admin-only discovery of Kalshi esports player-stat series. It feeds nothing.
+
 ## 2026-12-20 · unpark-0-1220: CS2 correctness holds ON by default + settle-2399658 (owner: "No more shadow tests")
 
 - **CS2_NO_LEGACY** (cs2_holds.no_legacy) is ON by default: an old-pipeline grade made because the performance model failed for a non-transient reason is held like an HLTV blip (board keeps the last grade or hides the line, nothing logged). `CS2_NO_LEGACY=0` rolls back; a blank value keeps it on. Replay of the latest 1,000 saved forecasts (2026-12-19 06:27 to 12-20 00:58 UTC): perf-cm2 935, perf-2 58, perf-2-bo3 7, legacy 0, so no logged line changes today.
