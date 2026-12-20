@@ -387,7 +387,64 @@ def _lol_rankings(h, srv, q):
     return _send(h, srv, ("ws_research_def", "lol", stat, role_), _compute(fn), RANK_TTL)
 
 
+# ============================================================================================================ Dota
+
+def _dota_row(h, srv, q):
+    """(record, history entry) of a current Dota board row, from the board snapshot in memory (no database read), or None."""
+    import time
+    import workspace_api as wa
+    if wa._sport_q(h, srv, q) != "dota":
+        return None
+    import workspace_dota as wd
+    book, rid = q.get("book"), q.get("id")
+    if not isinstance(book, str) or not book or len(book) > 40 or not isinstance(rid, str) or not wa._ID_RE.match(rid):
+        return None
+    snap = wd.snapshot(srv, "dota")
+    rec = (snap or {}).get("index", {}).get((book, rid))
+    if not rec or time.time() - snap["at"] > 120:
+        return None
+    import dota_history
+    try:
+        entry = dota_history.entry_for(rec, snap.get("player_src", {}).get((book, rid)))
+    except Exception:                                # noqa: BLE001
+        entry = None
+    return rec, entry, snap
+
+
+def _dota_research(h, srv, q, tab):
+    import research_dota as D
+    got = _dota_row(h, srv, q)
+    if got is None:
+        return h.send(404, {"error": "not found"})
+    rec, entry, snap = got
+    key = ("ws_research", "dota", tab, q["book"], q["id"], rec["offer"].get("revision"), id(snap))
+
+    def fn():
+        if tab in D.UNAVAILABLE:
+            return {"sport": "dota", "available": False, "reason": D.UNAVAILABLE[tab]}
+        if entry is None:
+            return {"sport": "dota", "available": False, "reason": "No DLTV history for this player."}
+        return D.gamelog(rec, entry) if tab == "gamelog" else D.role(rec, entry)
+    return _send(h, srv, key, _compute(fn), TAB_TTL)
+
+
+def _dota_split(h, srv, q):
+    import research_dota as D
+    got = _dota_row(h, srv, q)
+    if got is None:
+        return h.send(404, {"error": "not found"})
+    rec, entry, snap = got
+    f = rc.parse_filters(q, tuple(f"{s}:{d}" for s in D.STATS for d in ("1", "12", "123")))
+    key = ("ws_research_split", "dota", q["book"], q["id"], rec["offer"].get("revision"), id(snap), rc.filter_key(f), rc.num(q.get("line")))
+
+    def fn():
+        if entry is None:
+            return {"sport": "dota", "available": False, "reason": "No DLTV history for this player."}
+        return D.split(rec, entry, dict(q))
+    return _send(h, srv, key, _compute(fn), SPLIT_TTL)
+
+
 ROUTES = {"research": get_research, "research-split": get_split, "defense-rankings": get_rankings}
-_OTHER = {"lol": _lol_research}            # sport -> fn(h, srv, q, tab)
-_OTHER_SPLIT = {"lol": _lol_split}
+_OTHER = {"lol": _lol_research, "dota": _dota_research}            # sport -> fn(h, srv, q, tab)
+_OTHER_SPLIT = {"lol": _lol_split, "dota": _dota_split}
 _OTHER_RANK = {"lol": _lol_rankings}
