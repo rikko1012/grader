@@ -20,6 +20,14 @@ offers checked so far and the stage it stopped in; leagues not reached keep thei
 missing / incomplete / oldest file first, so a cut-off league goes first next hour. Every file carries per-stage seconds
 ("stage_s") so the slow stage is measured, not guessed. The checks, their rules and the offers they read are unchanged;
 the slate's per-identity seeks (snapshots._slate_offers' reads) run here so the deadline can stop them between seeks.
+
+svc-1220b (SVC-2 follow-up, 2026-12-20: with the deadline in place live runs still ended at the budget - recent_ran_s
+188.3 / 213.7 / 201.1): the offer read is set-based (_open_offers_set). The candidate rows come with their rid / record_id
+/ revision, each candidate's newest revision comes from one covering records_offer_seen statement per 400 identities,
+and only offers whose newest revision is one of their candidate rows have their payload read - no per-identity
+records_current seek, table row and record_id seek. Same offers, same order, same checks; the file says which read ran
+("read": "set" | "per_identity"). Rollback: SPORTS_MAPPING_AUDIT_SETREAD=0 (also used on a store without
+records_offer_seen). The candidate reads through records_event are unchanged (same rows), so stage_s still shows them.
 """
 from __future__ import annotations
 
@@ -62,6 +70,109 @@ def _newest(con, league, pairs, now, clock):
         yield from _decode_current_rows(con, rows)
 
 
+SET_READ_FLAG = "SPORTS_MAPPING_AUDIT_SETREAD"   # svc-1220b: "0" = the former per-identity seeks (rollback)
+_DISCOVER_COLS = "rid, record_id, source, source_key, revision, late, known_at"
+
+
+def set_read_on():
+    import os
+    return os.environ.get(SET_READ_FLAG, "1") != "0"
+
+
+def _has_offer_seen(con):
+    try:
+        return con.execute("SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'records_offer_seen'"
+                           ).fetchone() is not None
+    except sqlite3.Error:
+        return False
+
+
+def _newest_revisions(con, league, pairs, now, clock):
+    """{(source, source_key): newest revision} - the newest non-late revision of this league known at `now`, the same
+    rule as _newest's records_current seek, read from records_offer_seen alone (covering: kind, source, league,
+    source_key, late, revision, ..., known_at - no table row, no payload page). One statement per 400 identities (a
+    VALUES list joined to a correlated MAX), clock checked between statements; the progress handler stops one slow
+    statement. Identities with no such revision are left out."""
+    out, pairs = {}, sorted(pairs)
+    for i in range(0, len(pairs), 400):
+        clock.check()
+        part = pairs[i:i + 400]
+        sql = ("WITH p(s, k) AS (VALUES " + ",".join(["(?, ?)"] * len(part)) + ") "
+               "SELECT p.s, p.k, (SELECT MAX(revision) FROM records INDEXED BY records_offer_seen "
+               "WHERE kind = 'offer' AND source = p.s AND league = ? AND source_key = p.k "
+               f"AND {store.CURRENT_SQL} AND known_at <= ?) FROM p")
+        args = [x for sk in part for x in sk] + [league, now]
+        for s, k, rev in con.execute(sql, args):
+            if rev is not None:
+                out[(s, k)] = rev
+    return out
+
+
+def _set_read(con, league, where, now, keep, clock, stage):
+    """svc-1220b (SVC-2 follow-up): the set-based form of one candidate read + _newest. `where` selects the candidate
+    rows through records_event exactly as the former DISTINCT did (same index, same table rows read), but each row's
+    rid / record_id / revision come with it instead of a DISTINCT, so the former per-identity records_current seek +
+    table row + record_id-index seek for the payload are gone: the newest revision of every candidate comes from one
+    covering records_offer_seen read per 400 identities, and only a candidate whose newest revision is one of its own
+    candidate rows (the newest still maps to an upcoming game / to no game) has its payload read - by rid, 400 per
+    statement. Why that is the same set: the newest revision (non-late, this league, known at `now`) of an identity
+    that the former read would yield maps to an upcoming game / to no game, so it is itself one of the candidate rows;
+    and the former read dropped every identity whose newest maps elsewhere. A candidate row that can never be the
+    newest (late, known after `now`) is kept out of the lookup but still counts its identity, as before.
+    First yields the candidate identity count (pairs / slate_identities as before), then (record_id, offer) in
+    (source, source_key) order after the same `keep` filter on the decoded offer."""
+    from .contracts import from_dict
+    # (source, key) -> (revision, rid, record_id) of its highest candidate row that can be the newest (None: none can).
+    # Only the highest is kept: the newest revision is >= every such row, so it is a candidate row only if it is that one
+    cand = {}
+    for sql_where, sql_args in where:
+        clock.check()
+        for n, (rid, record_id, source, key, rev, late, known_at) in enumerate(con.execute(
+                f"SELECT {_DISCOVER_COLS} FROM records INDEXED BY records_event WHERE kind = 'offer' AND {sql_where} "
+                "AND league = ?", [*sql_args, league])):
+            if n % 2000 == 0:
+                clock.check()
+            sk = (source, key)
+            top = cand.get(sk)
+            if late == 0 and known_at <= now:          # store.CURRENT_SQL + the as-of rule, as _newest
+                if top is None or rev > top[0]:
+                    cand[sk] = (rev, rid, record_id)
+            elif sk not in cand:
+                cand[sk] = None                        # counted as a candidate identity, as before; nothing to look up
+    yield len(cand)
+    clock.stage(stage)
+    clock.check()
+    newest = _newest_revisions(con, league, [sk for sk, top in cand.items() if top is not None], now, clock)
+    hits = [cand[sk][1:] for sk, rev in sorted(newest.items()) if cand[sk][0] == rev]
+    cand.clear()
+    for i in range(0, len(hits), 400):
+        clock.check()
+        part = hits[i:i + 400]
+        pay = dict(con.execute(f"SELECT rid, payload FROM records WHERE rid IN ({','.join('?' * len(part))})",
+                               [h[0] for h in part]))
+        for rid, record_id in part:
+            o = from_dict(store._unpack(pay[rid]))
+            if keep(o):
+                yield record_id, o
+
+
+def _open_offers_set(con, league, upcoming, now, clock):
+    """svc-1220b: _open_offers' set-based read (same offers, same order, same stages)."""
+    clock.stage("slate_identities")
+    ids = sorted(upcoming)
+    where = [("event_id IN (" + ",".join("?" * len(ids[i:i + 400])) + ")", ids[i:i + 400])
+             for i in range(0, len(ids), 400)]
+    gen = _set_read(con, league, where, now, lambda o: o.availability == "open" and o.event_id in upcoming,
+                    clock, "slate")
+    clock.slate_identities = next(gen)
+    yield from gen
+    clock.stage("no_game_identities")
+    gen = _set_read(con, league, [("event_id IS NULL", [])], now,
+                    lambda o: o.availability == "open" and o.event_id is None, clock, "no_game_offers")
+    clock.pairs = next(gen)
+    yield from gen
+
+
 def _open_offers(con, league, events, now, clock=None):
     """(record id, offer) for the CURRENT revision of every open offer whose game has not started or that has no game
     - the former league-wide _iter_latest read the table row of every hot offer revision of the league (2026-11-18:
@@ -73,6 +184,11 @@ def _open_offers(con, league, events, now, clock=None):
     is spent. A stage's seconds include the checks of the offers it yields (they run interleaved)."""
     clock = clock or _Clock(None)
     upcoming = {eid for eid, e in events.items() if (e.start_utc or "") > now}
+    if set_read_on() and _has_offer_seen(con):        # svc-1220b; rollback SPORTS_MAPPING_AUDIT_SETREAD=0
+        clock.read = "set"
+        yield from _open_offers_set(con, league, upcoming, now, clock)
+        return
+    clock.read = "per_identity"
     clock.stage("slate_identities")
     pairs, ids = set(), sorted(upcoming)
     for i in range(0, len(ids), 400):
@@ -106,7 +222,7 @@ class _Clock:
         self.mono = mono or time.monotonic
         self.deadline = deadline
         self.stages, self.current, self.since = {}, None, self.mono()
-        self.pairs = self.slate_identities = None
+        self.pairs = self.slate_identities = self.read = None
 
     def stage(self, name):
         t = self.mono()
@@ -168,7 +284,7 @@ def run(con, league, now=None, deadline=None, mono=None):
     out = {"version": VERSION, "league": league, "as_of": now, "offers_checked": offers_checked, "checks": checks,
            "total_mismatches": sum(c["count"] for c in checks.values()),
            "complete": stopped is None, "stopped_in": stopped, "stage_s": stage_s, "no_game_identities": clock.pairs,
-           "slate_identities": clock.slate_identities}
+           "slate_identities": clock.slate_identities, "read": clock.read}
     p = snap_root() / league / "mapping_audit.json"
     p.parent.mkdir(parents=True, exist_ok=True)
     p.write_text(json.dumps(out, indent=1, default=str), encoding="utf-8")
