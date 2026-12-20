@@ -13,6 +13,8 @@ environment variable SCOUT_NEWSPORTS_EVAL_ARTIFACT names a release-evaluation ar
 Anything malformed fails closed to withheld (never raises). Then the letter, stake and side come from the shared
 policy.grade_offer, unchanged. There is no owner-override switch here (unlike dota_policy): member visibility is decided
 separately by the owner through the per-sport board flags. Nothing in this module imports sports code.
+grades-nhl-1220: NHL has a second path - gradecore/nhl_grades.py (switch SPORTS_NHL_GRADES) letters only the exact cohorts
+in its walk-forward pass table (empty on 2026-12-20); anything else still needs NS-REL-3 above.
 """
 import json
 import math

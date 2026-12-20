@@ -1,15 +1,18 @@
 """grades-nhl-1220: NHL letters only for markets that passed the walk-forward test nhl-g-1220 at real offered lines.
 
-The pass table is gradecore/nhl_grades_1220.json, written from the committed evidence gradecore/reports/nhl_grades_wf_1220.json
-by scripts/nhl_grades_wf_1220.py under the frozen protocol gradecore/nhl_grades_protocol_1220.md. A cohort is authorised only
-when it matches a passing entry EXACTLY: platform, stat, full-game scope, standard variant, and the model version AND model
-artifact sha256 the table was scored with. Anything else falls through to the unchanged NS-REL-3 path in new_sports_policy
-(fail closed). The entry's min_chance (the tested band) is the lowest chance that may carry a letter; below it the row reads
-Lean, 0U.
+The pass table is gradecore/nhl_grades_1220.json, written by scripts/nhl_grades_wf_1220.py (4th argument) from passing_L of
+the committed evidence gradecore/reports/nhl_grades_wf_1220.json; gradecore/tests/test_nhl_grades_1220.py checks the two agree.
+A market enters passing_L only when it passes the frozen protocol gradecore/nhl_grades_protocol_1220.md AND the admission
+guards of gradecore/nhl_grades_protocol_1220_addendum.md (Over/Under balance, stated chance within 5 points of the won rate,
+every pre-start revision also clears 54.2%). A cohort is authorised only when it matches a passing entry EXACTLY: platform,
+stat, full-game scope, standard variant, and the model version AND model artifact sha256 the table was scored with. Anything
+else falls through to the unchanged NS-REL-3 path in new_sports_policy (fail closed). The entry's min_chance (the tested
+band) is the lowest chance that may carry a letter; below it the row reads Lean, 0U.
 
 Switch: SPORTS_NHL_GRADES, ON by default; 0 / false / no / off turns the whole gate off (NHL back to the NS-REL-3 path only).
 Result on 2026-12-20: zero markets passed (44 games), so the table is empty and no NHL row gets a letter from this gate today.
-Nothing here imports sports code; the table is read once per process and on file change (mtime), never per request.
+Nothing here imports sports code. The table is parsed once per process and re-read only when the file changes: one stat()
+per call (as the NS-REL-3 artifact check).
 """
 import json
 import os
@@ -59,7 +62,7 @@ def entry(model_version, *, platform=None, variant=None, stat=None, scope=None, 
             if isinstance(e, dict) and e.get("platform") == platform and e.get("stat") == stat:
                 mc = e.get("min_chance")
                 if isinstance(mc, (int, float)) and not isinstance(mc, bool) and 0.5 <= mc < 1:
-                    return {"platform": platform, "stat": stat, "min_chance": float(mc), "strong": bool(e.get("strong"))}
+                    return {"platform": platform, "stat": stat, "min_chance": float(mc)}
         return None
     except Exception:                                   # noqa: BLE001 - malformed input fails closed
         return None

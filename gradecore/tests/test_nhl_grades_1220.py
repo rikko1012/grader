@@ -38,6 +38,17 @@ def test_committed_table_matches_evidence_and_protocol():
     assert ev["live_model"] == [f"{tab['model_version']}@{tab['model_artifact_sha256']}"]
     # only PrizePicks standard could pass (Underdog side payouts were not saved)
     assert all(t["pass"] is False for t in ev["tests"] if t["platform"] == "underdog")
+    # review 2026-12-20 / protocol addendum: every table entry must also be ADMITTED - Over/Under balance, stated chance within
+    # 5 points of the won rate, and every pre-start revision (not only the last) clearing 54.2% game-grouped. Remove-only.
+    L = {(t["platform"], t["stat"], t["band"]): t for t in ev["tests"] if t["model"] == "L"}
+    assert all("admission" in t and "test_all_revisions" in t for t in L.values())
+    assert all(t["pass"] or not t["admitted"] for t in L.values())          # the addendum never admits a non-pass
+    assert all(t["admitted"] == (t["pass"] and all(t["admission"].values())) for t in L.values())
+    for x in tab["passing"]:
+        t = L[(x["platform"], x["stat"], x["min_chance"])]
+        assert t["pass"] and t["admitted"] and all(t["admission"].values())
+        assert not t["test"]["one_side_flag"] and abs(t["test"]["stated_mean"] - t["test"]["win"]) <= 0.05
+        assert t["test_all_revisions"]["rows"] >= 40 and t["test_all_revisions"]["ci95_games"][0] > 0.542
 
 
 def test_today_no_nhl_letters():
@@ -98,3 +109,32 @@ def test_evidence_digest():
     tab = json.loads((ROOT / "gradecore" / "nhl_grades_1220.json").read_text(encoding="utf-8"))
     body = (ROOT / tab["evidence"]).read_bytes().replace(b"\r\n", b"\n")
     assert hashlib.sha256(body).hexdigest() == tab["evidence_sha256"]
+
+
+def test_runner_writes_the_committed_table():
+    """The pass table is the runner's own output from the committed evidence (not hand-copied)."""
+    from scripts import nhl_grades_wf_1220 as W
+    tab_path = ROOT / "gradecore" / "nhl_grades_1220.json"
+    tab = json.loads(tab_path.read_text(encoding="utf-8"))
+    ev_path = ROOT / tab["evidence"]
+    body = ev_path.read_bytes().replace(b"\r\n", b"\n").decode("utf-8")
+    import tempfile
+    with tempfile.TemporaryDirectory() as d:
+        out = Path(d) / "t.json"
+        W.write_table(json.loads(body), body, ev_path, out)
+        assert json.loads(out.read_text(encoding="utf-8")) == tab
+
+
+def test_evidence_has_no_user_path_and_settlement_check():
+    tab = json.loads((ROOT / "gradecore" / "nhl_grades_1220.json").read_text(encoding="utf-8"))
+    ev = json.loads((ROOT / tab["evidence"]).read_text(encoding="utf-8"))
+    assert ev["inputs"]["receipt_pages"] == "cs2_scout_ops/logs/edge_1220/raw"
+    sc = ev["settlement_check"]
+    assert (sc["props"], sc["match"], sc["mismatch"]) == (1440, 1436, 4)
+    assert all(m["box"] == max(m["receipt"]) + 1 or m["box"] in m["receipt"] for m in sc["mismatches"])
+
+
+def test_entry_has_no_unused_fields(passing):
+    e = nhl_grades.entry("ns-base-3", platform="prizepicks", variant="standard", stat="shots_on_goal", scope="full_game",
+                         model_artifact_sha256=SHA, env={})
+    assert e == {"platform": "prizepicks", "stat": "shots_on_goal", "min_chance": 0.57}

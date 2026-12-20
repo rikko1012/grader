@@ -16,6 +16,19 @@
   rate, negative binomial. Scored on the same rows; no market shows a win-rate gain over ns-base-3 whose interval excludes 0
   (e.g. PrizePicks hits +3.3 pts [-0.6, +7.4], shots on goal -1.7 [-6.4, +3.0]); Brier lower on 11 of 12 markets (PrizePicks
   points higher; blocked shots equal to 4 decimals). Not wired: the board keeps printing ns-base-3 chances.
+- **Review fixes (same day, remove-only, no row changes).** Addendum `gradecore/nhl_grades_protocol_1220_addendum.md` (written
+  after scoring; frozen protocol and its pass untouched): a market enters the table only if it passes AND its test half is not
+  >= 90% one side, its stated chance is within 5 points of its won rate, and EVERY pre-start revision (8,401 settled rows, not
+  only the last) also clears 54.2% game-grouped. The runner now writes the table itself from `passing_L` (CI checks equality),
+  stores the receipts folder relative to the ops folder, and adds a settlement cross-check: receipts' own results vs box
+  scores, per (game, player, stat): **1,436 of 1,440 match; 4 later corrections, all box +1 (3 shots on goal, 1 blocked
+  shots)** (the earlier 1,437 / 3 was off by one). Rerun: every pre-existing evidence field identical apart from `run_at` and
+  the folder name; still zero markets admitted. The live model's stated chances run high: PrizePicks shots on goal at 57%+
+  stated 64.6%, won 58.3%. Switch visible as `new.nhl_grades` in the sports runtime flags; `=0` rollback tested through
+  `member._policy` and `member.regate`.
+- **Caveats.** The test half was not fully unseen: Dec 17 is in it, and the proj-1217 study of Dec 15-17 lines was read before
+  the freeze. nhl-g1 (evidence only) builds its population as of game-day 10:00 UTC, which can include games after an earlier
+  receipt's time, and uses the latest stat correction; the next protocol fixes both and scores every revision as primary.
 
 ## 2026-12-20 · unpark-0-1220: CS2 correctness holds ON by default + settle-2399658 (owner: "No more shadow tests")
 

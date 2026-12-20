@@ -3,8 +3,8 @@
  "protocol": "nhl-g-1220",
  "protocol_sha256": "fa6109915a5f783997ab96df3c3f8ce77624cc9a6afde1ea15baf27b8e37c8e4",
  "evidence": "gradecore/reports/nhl_grades_wf_1220.json",
- "evidence_sha256": "ea44210d7673ffa3122524507149a5e8414ce92f089388437d987f53639958fc",
- "run_at": "2026-12-20T22:20:31+00:00",
+ "evidence_sha256": "376cb0cf8eb51923658218c9c129942318c767ea1e046ea6cddaf41687d46cca",
+ "run_at": "2026-12-20T23:04:32+00:00",
  "rows": 3946,
  "games": 44,
  "model_version": "ns-base-3",
@@ -12,6 +12,6 @@
  "scope": "full_game",
  "variant": "standard",
  "passing": [],
- "note": "Zero markets passed on 2026-12-20 (44 games, Dec 14-19 game-days). PrizePicks: no market cleared 54.2% with its game-grouped lower bound. Underdog: cannot pass, per-side payouts were not saved with the receipts.",
+ "note": "Zero markets admitted (44 games). Written by scripts/nhl_grades_wf_1220.py from passing_L; Underdog cannot pass (per-side payouts not saved).",
  "evidence_sha256_basis": "LF line endings"
 }

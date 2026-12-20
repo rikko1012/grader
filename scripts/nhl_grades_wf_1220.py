@@ -1,8 +1,14 @@
 """nhl-g-1220 walk-forward runner (gradecore/nhl_grades_protocol_1220.md). Offline, read-only: saved receipt pages + an NHL
 history.db copy in, one result JSON out. No network.
 
-usage: python -m scripts.nhl_grades_wf_1220 <receipt_pages_dir> <history.db> <out.json>
-  receipt_pages_dir holds ns_nhl_production/ and ns_nhl_published/ (page_*.json.gz, the workload-evidence pages)."""
+usage: python -m scripts.nhl_grades_wf_1220 <receipt_pages_dir> <history.db> <out.json> [<pass_table.json>]
+  receipt_pages_dir holds ns_nhl_production/ and ns_nhl_published/ (page_*.json.gz, the workload-evidence pages).
+  pass_table.json (optional): writes gradecore/nhl_grades_1220.json from passing_L (CI checks the two agree).
+
+Review 2026-12-20 (gradecore/nhl_grades_protocol_1220_addendum.md, written AFTER scoring, remove-only): the frozen protocol's
+`checks` / `pass` are unchanged; a market is ADMITTED to the pass table only when it passes AND every `admission` guard holds
+(test half not >= 90% one side; stated chance within 5 points of the won rate; every pre-start revision scored, game-grouped,
+also clears 54.2%). The evidence also carries an all-revisions block and a settlement cross-check (receipt result.actual vs box)."""
 import glob
 import gzip
 import hashlib
@@ -25,6 +31,7 @@ BREAK_EVEN, STRONG = 0.542, 0.577
 SEL_MIN_ROWS, SEL_MIN_WIN, TEST_MIN_ROWS = 25, 0.56, 40
 BOOT = 4000
 LETTER_PLATFORMS = ("prizepicks",)
+CAL_MAX_GAP = 0.05                                                     # addendum: stated mean vs won rate, test half
 
 
 def ts(s):
@@ -51,7 +58,9 @@ def load_box(db):
     return out
 
 
-def load_rows(pages_dir, box_rows):
+def load_rows(pages_dir, box_rows, all_revisions=False):
+    """One row per prop (the last revision before the start), or with all_revisions=True every distinct pre-start revision
+    (addendum: what members could have seen; duplicates across the production / published bases counted once)."""
     revs = defaultdict(list)
     skip = Counter()
     for basis in ("production", "published"):
@@ -71,8 +80,18 @@ def load_rows(pages_dir, box_rows):
                 revs[(r["platform"], r["event"], r["player"], r["stat"], r["period"])].append((t, r))
     box = {(b["player"], b["event"]): b for b in box_rows}
     out = []
-    for k, v in revs.items():
-        t, r = max(v, key=lambda z: z[0])
+    if all_revisions:
+        pairs = []
+        for k, v in revs.items():
+            seen = set()
+            for t, r in sorted(v, key=lambda z: z[0]):
+                d = (t, r.get("line"), r.get("raw_baseline_over"))
+                if d not in seen:
+                    seen.add(d)
+                    pairs.append((k, t, r))
+    else:
+        pairs = [(k, *max(v, key=lambda z: z[0])) for k, v in revs.items()]
+    for k, t, r in pairs:
         s = ts(r["start"])
         if s >= PULL_CUTOFF:
             skip["start_after_pull"] += 1
@@ -168,7 +187,7 @@ def summarize(cands):
             "by_day": dict(sorted(day_win.items())), "worst_day": min(day_win.values())}
 
 
-def market_test(rows, platform, stat, model, band):
+def market_test(rows, platform, stat, model, band, all_rows=None):
     def cands(days):
         out = []
         for r in rows:
@@ -194,9 +213,29 @@ def market_test(rows, platform, stat, model, band):
         "beats_majority_side": bool(test) and maj is not None and t_sum["win"] >= maj,
     }
     passed = all(checks.values()) and platform in LETTER_PLATFORMS
-    return {"platform": platform, "stat": stat, "model": model, "band": band, "selection": s_sum, "test": t_sum,
-            "test_majority_side_win": maj, "checks": checks, "letter_platform": platform in LETTER_PLATFORMS,
-            "pass": passed, "strong": passed and t_sum["ci95_games"][0] > STRONG}
+    out = {"platform": platform, "stat": stat, "model": model, "band": band, "selection": s_sum, "test": t_sum,
+           "test_majority_side_win": maj, "checks": checks, "letter_platform": platform in LETTER_PLATFORMS,
+           "pass": passed, "strong": passed and t_sum["ci95_games"][0] > STRONG}
+    # addendum (after scoring, remove-only): the frozen pass above is unchanged; admission to the table needs these too
+    if all_rows is not None:
+        a_sum = summarize([c for c in _cands(all_rows, platform, stat, model, band, TEST_DAYS)])
+        out["test_all_revisions"] = a_sum
+        out["admission"] = {
+            "side_balance": bool(test) and not t_sum["one_side_flag"],
+            "calibrated": bool(test) and abs(t_sum["stated_mean"] - t_sum["win"]) <= CAL_MAX_GAP,
+            "all_revisions": a_sum["rows"] >= TEST_MIN_ROWS and a_sum["ci95_games"][0] > BREAK_EVEN,
+        }
+        out["admitted"] = passed and all(out["admission"].values())
+    return out
+
+
+def _cands(rows, platform, stat, model, band, days):
+    for r in rows:
+        if r["platform"] != platform or r["stat"] != stat or r["day"] not in days:
+            continue
+        p = pick(r, model)
+        if p and p[1] >= band:
+            yield {"event": r["event"], "day": r["day"], "side": p[0], "p": p[1], "won": p[2], "over_won": r["over_won"]}
 
 
 def gain_ci(rows, seed=1220):
@@ -226,13 +265,43 @@ def brier(rows, model):
     return round(sum(v) / len(v), 5) if v else None
 
 
-def main(pages_dir, db, out):
+def settlement_check(pages_dir, box_rows):
+    """Receipt result.actual (status played) vs the box value, one unit per (event, player, stat) across platforms,
+    revisions and bases. A mismatch is listed with both values (box = latest stat correction)."""
+    box = {(b["player"], b["event"]): b for b in box_rows}
+    seen = {}
+    for basis in ("production", "published"):
+        for f in sorted(glob.glob(str(Path(pages_dir) / f"ns_nhl_{basis}" / "page_*.json.gz"))):
+            for x in json.loads(gzip.decompress(Path(f).read_bytes()))["rows"]:
+                r, res = x["row"], x.get("result") or {}
+                a = nhl_proj._f(res.get("actual")) if res.get("status") == "played" else None
+                b = box.get((r["player"], r["event"]))
+                if a is None or b is None or not nhl_proj._f(b["stats"].get("minutes")):
+                    continue
+                v = nhl_proj._f(b["stats"].get(r["stat"]))
+                if v is not None:
+                    seen.setdefault((r["event"], r["player"], r["stat"]), (set(), v))[0].add(a)
+    bad = [{"event": k[0], "player": k[1], "stat": k[2], "receipt": sorted(a), "box": v}
+           for k, (a, v) in sorted(seen.items()) if a != {v}]
+    return {"unit": "(event, player, stat), all platforms / revisions / bases", "props": len(seen),
+            "match": len(seen) - len(bad), "mismatch": len(bad), "mismatches": bad}
+
+
+def _rel(pages_dir):
+    """Input folder named relative to the ops folder (no user path in committed evidence)."""
+    parts = Path(pages_dir).resolve().parts
+    return "/".join(parts[parts.index("cs2_scout_ops"):]) if "cs2_scout_ops" in parts else Path(pages_dir).name
+
+
+def main(pages_dir, db, out, table_out=None):
     proto = PROTOCOL.read_bytes()
     box_rows = load_box(db)
     rows, skip = load_rows(pages_dir, box_rows)
+    all_rows, all_skip = load_rows(pages_dir, box_rows, all_revisions=True)
     pop_info = add_g1(rows, box_rows)
     markets = sorted({(r["platform"], r["stat"]) for r in rows})
-    tests = [market_test(rows, p, s, m, b) for p, s in markets for m in ("L", "G1", "A") for b in BANDS]
+    tests = [market_test(rows, p, s, m, b, all_rows if m == "L" else None)
+             for p, s in markets for m in ("L", "G1", "A") for b in BANDS]
     report = {}
     for p, s in markets:
         rr = [r for r in rows if r["platform"] == p and r["stat"] == s]
@@ -245,8 +314,8 @@ def main(pages_dir, db, out):
                                   "won": pick(r, "G1")[2]} for r in rr if pick(r, "G1")]),
             "G1_minus_L": gain_ci(rr), "brier_L": brier(both, "L"), "brier_G1": brier(both, "G1"),
             "G1_missing": Counter(r.get("G1_status") for r in rr if r.get("G1_over") is None)}
-    passing = [{"platform": t["platform"], "stat": t["stat"], "band": t["band"], "strong": t["strong"]}
-               for t in tests if t["pass"] and t["model"] == "L"]
+    passing = [{"platform": t["platform"], "stat": t["stat"], "band": t["band"]}
+               for t in tests if t["model"] == "L" and t.get("admitted")]
     # one entry per market: the lowest passing band (both bands tested; a market passing at 0.57 also letters 0.60+ rows)
     best = {}
     for x in passing:
@@ -255,15 +324,39 @@ def main(pages_dir, db, out):
             best[k] = x
     doc = {"schema": "nhl-grades-wf-1", "protocol": "nhl-g-1220", "protocol_sha256": hashlib.sha256(proto).hexdigest(),
            "run_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-           "inputs": {"receipt_pages": str(pages_dir), "history_db_sha256": hashlib.sha256(Path(db).read_bytes()).hexdigest(),
+           "inputs": {"receipt_pages": _rel(pages_dir), "history_db_sha256": hashlib.sha256(Path(db).read_bytes()).hexdigest(),
                       "box_rows": len(box_rows), "pull_cutoff": PULL_CUTOFF.isoformat()},
            "rows": len(rows), "games": len({r["event"] for r in rows}), "skipped": dict(skip),
            "rows_by_day_platform": {f"{d}|{p}": n for (d, p), n in sorted(Counter((r["day"], r["platform"]) for r in rows).items())},
            "live_model": sorted({r["version"] for r in rows}), "g1_population": pop_info, "markets": report, "tests": tests,
-           "passing_L": sorted(best.values(), key=lambda x: (x["platform"], x["stat"]))}
-    Path(out).write_text(json.dumps(doc, indent=1, default=str), encoding="utf-8")
-    print(json.dumps({"rows": doc["rows"], "games": doc["games"], "skipped": doc["skipped"], "passing_L": doc["passing_L"]}, indent=1))
+           "passing_L": sorted(best.values(), key=lambda x: (x["platform"], x["stat"])),
+           "addendum": {"admission": "pass AND side_balance AND calibrated AND all_revisions (protocol addendum, after scoring)",
+                        "all_revisions_rows": len(all_rows), "all_revisions_skipped": dict(all_skip),
+                        "protocol_passes_L": sum(1 for t in tests if t["model"] == "L" and t["pass"])},
+           "settlement_check": settlement_check(pages_dir, box_rows)}
+    body = json.dumps(doc, indent=1, default=str)
+    Path(out).write_text(body, encoding="utf-8")
+    if table_out:
+        write_table(doc, body, out, table_out)
+    print(json.dumps({"rows": doc["rows"], "games": doc["games"], "skipped": doc["skipped"], "passing_L": doc["passing_L"],
+                      "settlement": {k: v for k, v in doc["settlement_check"].items() if k != "mismatches"}}, indent=1))
+
+
+def write_table(doc, body, evidence_path, table_out):
+    """gradecore/nhl_grades_1220.json from the evidence's passing_L (min_chance = the admitted band)."""
+    version, sha = doc["live_model"][0].split("@") if len(doc["live_model"]) == 1 else (None, None)
+    n = len(doc["passing_L"])
+    tab = {"schema": "nhl-grades-pass-1", "protocol": doc["protocol"], "protocol_sha256": doc["protocol_sha256"],
+           "evidence": "gradecore/reports/" + Path(evidence_path).name,
+           "evidence_sha256": hashlib.sha256(body.encode("utf-8").replace(b"\r\n", b"\n")).hexdigest(),
+           "run_at": doc["run_at"], "rows": doc["rows"], "games": doc["games"], "model_version": version,
+           "model_artifact_sha256": sha, "scope": "full_game", "variant": "standard",
+           "passing": [{"platform": x["platform"], "stat": x["stat"], "min_chance": x["band"]} for x in doc["passing_L"]],
+           "note": (f"{n} market(s) admitted" if n else "Zero markets admitted") + f" ({doc['games']} games). Written by "
+                   "scripts/nhl_grades_wf_1220.py from passing_L; Underdog cannot pass (per-side payouts not saved).",
+           "evidence_sha256_basis": "LF line endings"}
+    Path(table_out).write_text(json.dumps(tab, indent=1) + "\n", encoding="utf-8")
 
 
 if __name__ == "__main__":
-    main(*sys.argv[1:4])
+    main(*sys.argv[1:5])

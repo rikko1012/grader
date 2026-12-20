@@ -2,9 +2,9 @@
  "schema": "nhl-grades-wf-1",
  "protocol": "nhl-g-1220",
  "protocol_sha256": "fa6109915a5f783997ab96df3c3f8ce77624cc9a6afde1ea15baf27b8e37c8e4",
- "run_at": "2026-12-20T22:20:31+00:00",
+ "run_at": "2026-12-20T23:04:32+00:00",
  "inputs": {
-  "receipt_pages": "C:/Users/tikic/cs2_scout_ops/logs/edge_1220/raw",
+  "receipt_pages": "cs2_scout_ops/logs/edge_1220/raw",
   "history_db_sha256": "1ca73079cbf6c530d39ccf30f478c245a3ed48996ae23bc8cd91e96ae34c2df0",
   "box_rows": 60470,
   "pull_cutoff": "2026-12-20T07:20:00+00:00"
@@ -960,7 +960,35 @@
    },
    "letter_platform": true,
    "pass": false,
-   "strong": false
+   "strong": false,
+   "test_all_revisions": {
+    "rows": 80,
+    "games": 19,
+    "win": 0.575,
+    "ci95_games": [
+     0.3457,
+     0.77
+    ],
+    "stated_mean": 0.6336,
+    "over_rows": 12,
+    "over_win": 0.4167,
+    "under_rows": 68,
+    "under_win": 0.6029,
+    "over_share": 0.15,
+    "one_side_flag": false,
+    "by_day": {
+     "2026-12-17": 0.4737,
+     "2026-12-18": 0.5758,
+     "2026-12-19": 0.6429
+    },
+    "worst_day": 0.4737
+   },
+   "admission": {
+    "side_balance": true,
+    "calibrated": true,
+    "all_revisions": false
+   },
+   "admitted": false
   },
   {
    "platform": "prizepicks",
@@ -1021,7 +1049,35 @@
    },
    "letter_platform": true,
    "pass": false,
-   "strong": false
+   "strong": false,
+   "test_all_revisions": {
+    "rows": 52,
+    "games": 13,
+    "win": 0.6731,
+    "ci95_games": [
+     0.3846,
+     0.8966
+    ],
+    "stated_mean": 0.6574,
+    "over_rows": 7,
+    "over_win": 0.0,
+    "under_rows": 45,
+    "under_win": 0.7778,
+    "over_share": 0.1346,
+    "one_side_flag": false,
+    "by_day": {
+     "2026-12-17": 0.5556,
+     "2026-12-18": 0.7308,
+     "2026-12-19": 0.6471
+    },
+    "worst_day": 0.5556
+   },
+   "admission": {
+    "side_balance": true,
+    "calibrated": true,
+    "all_revisions": false
+   },
+   "admitted": false
   },
   {
    "platform": "prizepicks",
@@ -1324,7 +1380,34 @@
    },
    "letter_platform": true,
    "pass": false,
-   "strong": false
+   "strong": false,
+   "test_all_revisions": {
+    "rows": 18,
+    "games": 10,
+    "win": 0.6667,
+    "ci95_games": [
+     0.3889,
+     0.9375
+    ],
+    "stated_mean": 0.5997,
+    "over_rows": 0,
+    "over_win": null,
+    "under_rows": 18,
+    "under_win": 0.6667,
+    "over_share": 0.0,
+    "one_side_flag": true,
+    "by_day": {
+     "2026-12-17": 0.625,
+     "2026-12-19": 0.7
+    },
+    "worst_day": 0.625
+   },
+   "admission": {
+    "side_balance": false,
+    "calibrated": false,
+    "all_revisions": false
+   },
+   "admitted": false
   },
   {
    "platform": "prizepicks",
@@ -1383,7 +1466,34 @@
    },
    "letter_platform": true,
    "pass": false,
-   "strong": false
+   "strong": false,
+   "test_all_revisions": {
+    "rows": 8,
+    "games": 5,
+    "win": 0.625,
+    "ci95_games": [
+     0.3333,
+     0.875
+    ],
+    "stated_mean": 0.6225,
+    "over_rows": 0,
+    "over_win": null,
+    "under_rows": 8,
+    "under_win": 0.625,
+    "over_share": 0.0,
+    "one_side_flag": true,
+    "by_day": {
+     "2026-12-17": 0.5,
+     "2026-12-19": 1.0
+    },
+    "worst_day": 0.5
+   },
+   "admission": {
+    "side_balance": false,
+    "calibrated": false,
+    "all_revisions": false
+   },
+   "admitted": false
   },
   {
    "platform": "prizepicks",
@@ -1678,7 +1788,35 @@
    },
    "letter_platform": true,
    "pass": false,
-   "strong": false
+   "strong": false,
+   "test_all_revisions": {
+    "rows": 10,
+    "games": 4,
+    "win": 0.7,
+    "ci95_games": [
+     0.0,
+     1.0
+    ],
+    "stated_mean": 0.6582,
+    "over_rows": 0,
+    "over_win": null,
+    "under_rows": 10,
+    "under_win": 0.7,
+    "over_share": 0.0,
+    "one_side_flag": true,
+    "by_day": {
+     "2026-12-17": 0.0,
+     "2026-12-18": 1.0,
+     "2026-12-19": 0.6667
+    },
+    "worst_day": 0.0
+   },
+   "admission": {
+    "side_balance": false,
+    "calibrated": false,
+    "all_revisions": false
+   },
+   "admitted": false
   },
   {
    "platform": "prizepicks",
@@ -1737,7 +1875,35 @@
    },
    "letter_platform": true,
    "pass": false,
-   "strong": false
+   "strong": false,
+   "test_all_revisions": {
+    "rows": 8,
+    "games": 3,
+    "win": 0.875,
+    "ci95_games": [
+     0.0,
+     1.0
+    ],
+    "stated_mean": 0.6781,
+    "over_rows": 0,
+    "over_win": null,
+    "under_rows": 8,
+    "under_win": 0.875,
+    "over_share": 0.0,
+    "one_side_flag": true,
+    "by_day": {
+     "2026-12-17": 0.0,
+     "2026-12-18": 1.0,
+     "2026-12-19": 1.0
+    },
+    "worst_day": 0.0
+   },
+   "admission": {
+    "side_balance": false,
+    "calibrated": true,
+    "all_revisions": false
+   },
+   "admitted": false
   },
   {
    "platform": "prizepicks",
@@ -2034,7 +2200,35 @@
    },
    "letter_platform": true,
    "pass": false,
-   "strong": false
+   "strong": false,
+   "test_all_revisions": {
+    "rows": 102,
+    "games": 17,
+    "win": 0.6078,
+    "ci95_games": [
+     0.4937,
+     0.7043
+    ],
+    "stated_mean": 0.6537,
+    "over_rows": 30,
+    "over_win": 0.3333,
+    "under_rows": 72,
+    "under_win": 0.7222,
+    "over_share": 0.2941,
+    "one_side_flag": false,
+    "by_day": {
+     "2026-12-17": 0.5,
+     "2026-12-18": 0.0,
+     "2026-12-19": 0.6543
+    },
+    "worst_day": 0.0
+   },
+   "admission": {
+    "side_balance": true,
+    "calibrated": false,
+    "all_revisions": false
+   },
+   "admitted": false
   },
   {
    "platform": "prizepicks",
@@ -2094,7 +2288,34 @@
    },
    "letter_platform": true,
    "pass": false,
-   "strong": false
+   "strong": false,
+   "test_all_revisions": {
+    "rows": 71,
+    "games": 15,
+    "win": 0.6901,
+    "ci95_games": [
+     0.561,
+     0.7982
+    ],
+    "stated_mean": 0.6834,
+    "over_rows": 15,
+    "over_win": 0.3333,
+    "under_rows": 56,
+    "under_win": 0.7857,
+    "over_share": 0.2113,
+    "one_side_flag": false,
+    "by_day": {
+     "2026-12-17": 0.5,
+     "2026-12-19": 0.7368
+    },
+    "worst_day": 0.5
+   },
+   "admission": {
+    "side_balance": true,
+    "calibrated": false,
+    "all_revisions": true
+   },
+   "admitted": false
   },
   {
    "platform": "prizepicks",
@@ -2398,7 +2619,35 @@
    },
    "letter_platform": true,
    "pass": false,
-   "strong": false
+   "strong": false,
+   "test_all_revisions": {
+    "rows": 185,
+    "games": 23,
+    "win": 0.6541,
+    "ci95_games": [
+     0.5036,
+     0.7778
+    ],
+    "stated_mean": 0.6166,
+    "over_rows": 36,
+    "over_win": 0.6389,
+    "under_rows": 149,
+    "under_win": 0.6577,
+    "over_share": 0.1946,
+    "one_side_flag": false,
+    "by_day": {
+     "2026-12-17": 0.4259,
+     "2026-12-18": 0.6769,
+     "2026-12-19": 0.8182
+    },
+    "worst_day": 0.4259
+   },
+   "admission": {
+    "side_balance": true,
+    "calibrated": true,
+    "all_revisions": false
+   },
+   "admitted": false
   },
   {
    "platform": "prizepicks",
@@ -2459,7 +2708,35 @@
    },
    "letter_platform": true,
    "pass": false,
-   "strong": false
+   "strong": false,
+   "test_all_revisions": {
+    "rows": 99,
+    "games": 16,
+    "win": 0.6061,
+    "ci95_games": [
+     0.4316,
+     0.7419
+    ],
+    "stated_mean": 0.6433,
+    "over_rows": 10,
+    "over_win": 0.4,
+    "under_rows": 89,
+    "under_win": 0.6292,
+    "over_share": 0.101,
+    "one_side_flag": false,
+    "by_day": {
+     "2026-12-17": 0.4444,
+     "2026-12-18": 0.5946,
+     "2026-12-19": 0.8462
+    },
+    "worst_day": 0.4444
+   },
+   "admission": {
+    "side_balance": false,
+    "calibrated": false,
+    "all_revisions": false
+   },
+   "admitted": false
   },
   {
    "platform": "prizepicks",
@@ -2764,7 +3041,35 @@
    },
    "letter_platform": true,
    "pass": false,
-   "strong": false
+   "strong": false,
+   "test_all_revisions": {
+    "rows": 135,
+    "games": 25,
+    "win": 0.5185,
+    "ci95_games": [
+     0.3611,
+     0.6718
+    ],
+    "stated_mean": 0.6953,
+    "over_rows": 54,
+    "over_win": 0.6481,
+    "under_rows": 81,
+    "under_win": 0.4321,
+    "over_share": 0.4,
+    "one_side_flag": false,
+    "by_day": {
+     "2026-12-17": 0.5962,
+     "2026-12-18": 0.4898,
+     "2026-12-19": 0.4412
+    },
+    "worst_day": 0.4412
+   },
+   "admission": {
+    "side_balance": true,
+    "calibrated": false,
+    "all_revisions": false
+   },
+   "admitted": false
   },
   {
    "platform": "prizepicks",
@@ -2825,7 +3130,35 @@
    },
    "letter_platform": true,
    "pass": false,
-   "strong": false
+   "strong": false,
+   "test_all_revisions": {
+    "rows": 121,
+    "games": 24,
+    "win": 0.5124,
+    "ci95_games": [
+     0.3514,
+     0.6695
+    ],
+    "stated_mean": 0.7076,
+    "over_rows": 46,
+    "over_win": 0.6522,
+    "under_rows": 75,
+    "under_win": 0.4267,
+    "over_share": 0.3802,
+    "one_side_flag": false,
+    "by_day": {
+     "2026-12-17": 0.6087,
+     "2026-12-18": 0.5217,
+     "2026-12-19": 0.3448
+    },
+    "worst_day": 0.3448
+   },
+   "admission": {
+    "side_balance": true,
+    "calibrated": false,
+    "all_revisions": false
+   },
+   "admitted": false
   },
   {
    "platform": "prizepicks",
@@ -3130,7 +3463,35 @@
    },
    "letter_platform": true,
    "pass": false,
-   "strong": false
+   "strong": false,
+   "test_all_revisions": {
+    "rows": 371,
+    "games": 25,
+    "win": 0.5876,
+    "ci95_games": [
+     0.5028,
+     0.6667
+    ],
+    "stated_mean": 0.6378,
+    "over_rows": 172,
+    "over_win": 0.593,
+    "under_rows": 199,
+    "under_win": 0.5829,
+    "over_share": 0.4636,
+    "one_side_flag": false,
+    "by_day": {
+     "2026-12-17": 0.5844,
+     "2026-12-18": 0.6,
+     "2026-12-19": 0.5702
+    },
+    "worst_day": 0.5702
+   },
+   "admission": {
+    "side_balance": true,
+    "calibrated": false,
+    "all_revisions": false
+   },
+   "admitted": false
   },
   {
    "platform": "prizepicks",
@@ -3191,7 +3552,35 @@
    },
    "letter_platform": true,
    "pass": false,
-   "strong": false
+   "strong": false,
+   "test_all_revisions": {
+    "rows": 250,
+    "games": 23,
+    "win": 0.62,
+    "ci95_games": [
+     0.5124,
+     0.7212
+    ],
+    "stated_mean": 0.6634,
+    "over_rows": 128,
+    "over_win": 0.625,
+    "under_rows": 122,
+    "under_win": 0.6148,
+    "over_share": 0.512,
+    "one_side_flag": false,
+    "by_day": {
+     "2026-12-17": 0.6122,
+     "2026-12-18": 0.6522,
+     "2026-12-19": 0.5556
+    },
+    "worst_day": 0.5556
+   },
+   "admission": {
+    "side_balance": true,
+    "calibrated": true,
+    "all_revisions": false
+   },
+   "admitted": false
   },
   {
    "platform": "prizepicks",
@@ -3496,7 +3885,35 @@
    },
    "letter_platform": false,
    "pass": false,
-   "strong": false
+   "strong": false,
+   "test_all_revisions": {
+    "rows": 828,
+    "games": 25,
+    "win": 0.7186,
+    "ci95_games": [
+     0.6573,
+     0.777
+    ],
+    "stated_mean": 0.7095,
+    "over_rows": 28,
+    "over_win": 0.6071,
+    "under_rows": 800,
+    "under_win": 0.7225,
+    "over_share": 0.0338,
+    "one_side_flag": true,
+    "by_day": {
+     "2026-12-17": 0.7273,
+     "2026-12-18": 0.6987,
+     "2026-12-19": 0.7319
+    },
+    "worst_day": 0.6987
+   },
+   "admission": {
+    "side_balance": false,
+    "calibrated": true,
+    "all_revisions": true
+   },
+   "admitted": false
   },
   {
    "platform": "underdog",
@@ -3557,7 +3974,35 @@
    },
    "letter_platform": false,
    "pass": false,
-   "strong": false
+   "strong": false,
+   "test_all_revisions": {
+    "rows": 730,
+    "games": 25,
+    "win": 0.7411,
+    "ci95_games": [
+     0.6776,
+     0.8022
+    ],
+    "stated_mean": 0.7259,
+    "over_rows": 11,
+    "over_win": 0.6364,
+    "under_rows": 719,
+    "under_win": 0.7427,
+    "over_share": 0.0151,
+    "one_side_flag": true,
+    "by_day": {
+     "2026-12-17": 0.7459,
+     "2026-12-18": 0.7122,
+     "2026-12-19": 0.7675
+    },
+    "worst_day": 0.7122
+   },
+   "admission": {
+    "side_balance": false,
+    "calibrated": true,
+    "all_revisions": true
+   },
+   "admitted": false
   },
   {
    "platform": "underdog",
@@ -3843,7 +4288,16 @@
    },
    "letter_platform": false,
    "pass": false,
-   "strong": false
+   "strong": false,
+   "test_all_revisions": {
+    "rows": 0
+   },
+   "admission": {
+    "side_balance": false,
+    "calibrated": false,
+    "all_revisions": false
+   },
+   "admitted": false
   },
   {
    "platform": "underdog",
@@ -3885,7 +4339,16 @@
    },
    "letter_platform": false,
    "pass": false,
-   "strong": false
+   "strong": false,
+   "test_all_revisions": {
+    "rows": 0
+   },
+   "admission": {
+    "side_balance": false,
+    "calibrated": false,
+    "all_revisions": false
+   },
+   "admitted": false
   },
   {
    "platform": "underdog",
@@ -4114,7 +4577,35 @@
    },
    "letter_platform": false,
    "pass": false,
-   "strong": false
+   "strong": false,
+   "test_all_revisions": {
+    "rows": 632,
+    "games": 25,
+    "win": 0.7326,
+    "ci95_games": [
+     0.6714,
+     0.7934
+    ],
+    "stated_mean": 0.7573,
+    "over_rows": 0,
+    "over_win": null,
+    "under_rows": 632,
+    "under_win": 0.7326,
+    "over_share": 0.0,
+    "one_side_flag": true,
+    "by_day": {
+     "2026-12-17": 0.8144,
+     "2026-12-18": 0.659,
+     "2026-12-19": 0.7419
+    },
+    "worst_day": 0.659
+   },
+   "admission": {
+    "side_balance": false,
+    "calibrated": true,
+    "all_revisions": true
+   },
+   "admitted": false
   },
   {
    "platform": "underdog",
@@ -4175,7 +4666,35 @@
    },
    "letter_platform": false,
    "pass": false,
-   "strong": false
+   "strong": false,
+   "test_all_revisions": {
+    "rows": 614,
+    "games": 25,
+    "win": 0.7329,
+    "ci95_games": [
+     0.6709,
+     0.7941
+    ],
+    "stated_mean": 0.7624,
+    "over_rows": 0,
+    "over_win": null,
+    "under_rows": 614,
+    "under_win": 0.7329,
+    "over_share": 0.0,
+    "one_side_flag": true,
+    "by_day": {
+     "2026-12-17": 0.8165,
+     "2026-12-18": 0.659,
+     "2026-12-19": 0.7448
+    },
+    "worst_day": 0.659
+   },
+   "admission": {
+    "side_balance": false,
+    "calibrated": true,
+    "all_revisions": true
+   },
+   "admitted": false
   },
   {
    "platform": "underdog",
@@ -4480,7 +4999,35 @@
    },
    "letter_platform": false,
    "pass": false,
-   "strong": false
+   "strong": false,
+   "test_all_revisions": {
+    "rows": 561,
+    "games": 25,
+    "win": 0.672,
+    "ci95_games": [
+     0.6028,
+     0.7443
+    ],
+    "stated_mean": 0.6489,
+    "over_rows": 143,
+    "over_win": 0.6434,
+    "under_rows": 418,
+    "under_win": 0.6818,
+    "over_share": 0.2549,
+    "one_side_flag": false,
+    "by_day": {
+     "2026-12-17": 0.5347,
+     "2026-12-18": 0.6754,
+     "2026-12-19": 0.7566
+    },
+    "worst_day": 0.5347
+   },
+   "admission": {
+    "side_balance": true,
+    "calibrated": true,
+    "all_revisions": true
+   },
+   "admitted": false
   },
   {
    "platform": "underdog",
@@ -4541,7 +5088,35 @@
    },
    "letter_platform": false,
    "pass": false,
-   "strong": false
+   "strong": false,
+   "test_all_revisions": {
+    "rows": 437,
+    "games": 25,
+    "win": 0.6499,
+    "ci95_games": [
+     0.5753,
+     0.7266
+    ],
+    "stated_mean": 0.6663,
+    "over_rows": 100,
+    "over_win": 0.61,
+    "under_rows": 337,
+    "under_win": 0.6617,
+    "over_share": 0.2288,
+    "one_side_flag": false,
+    "by_day": {
+     "2026-12-17": 0.5207,
+     "2026-12-18": 0.6364,
+     "2026-12-19": 0.7514
+    },
+    "worst_day": 0.5207
+   },
+   "admission": {
+    "side_balance": true,
+    "calibrated": true,
+    "all_revisions": true
+   },
+   "admitted": false
   },
   {
    "platform": "underdog",
@@ -4846,7 +5421,35 @@
    },
    "letter_platform": false,
    "pass": false,
-   "strong": false
+   "strong": false,
+   "test_all_revisions": {
+    "rows": 722,
+    "games": 25,
+    "win": 0.6039,
+    "ci95_games": [
+     0.5447,
+     0.6644
+    ],
+    "stated_mean": 0.6307,
+    "over_rows": 290,
+    "over_win": 0.6586,
+    "under_rows": 432,
+    "under_win": 0.5671,
+    "over_share": 0.4017,
+    "one_side_flag": false,
+    "by_day": {
+     "2026-12-17": 0.6402,
+     "2026-12-18": 0.6047,
+     "2026-12-19": 0.5802
+    },
+    "worst_day": 0.5802
+   },
+   "admission": {
+    "side_balance": true,
+    "calibrated": true,
+    "all_revisions": true
+   },
+   "admitted": false
   },
   {
    "platform": "underdog",
@@ -4907,7 +5510,35 @@
    },
    "letter_platform": false,
    "pass": false,
-   "strong": false
+   "strong": false,
+   "test_all_revisions": {
+    "rows": 511,
+    "games": 25,
+    "win": 0.6243,
+    "ci95_games": [
+     0.5532,
+     0.7017
+    ],
+    "stated_mean": 0.6504,
+    "over_rows": 201,
+    "over_win": 0.7065,
+    "under_rows": 310,
+    "under_win": 0.571,
+    "over_share": 0.3933,
+    "one_side_flag": false,
+    "by_day": {
+     "2026-12-17": 0.6783,
+     "2026-12-18": 0.6116,
+     "2026-12-19": 0.6047
+    },
+    "worst_day": 0.6047
+   },
+   "admission": {
+    "side_balance": true,
+    "calibrated": true,
+    "all_revisions": true
+   },
+   "admitted": false
   },
   {
    "platform": "underdog",
@@ -5154,5 +5785,61 @@
    "strong": false
   }
  ],
- "passing_L": []
+ "passing_L": [],
+ "addendum": {
+  "admission": "pass AND side_balance AND calibrated AND all_revisions (protocol addendum, after scoring)",
+  "all_revisions_rows": 8401,
+  "all_revisions_skipped": {
+   "no_saved_chance": 125,
+   "push": 67,
+   "void_no_box_or_minutes": 117,
+   "start_after_pull": 669
+  },
+  "protocol_passes_L": 0
+ },
+ "settlement_check": {
+  "unit": "(event, player, stat), all platforms / revisions / bases",
+  "props": 1440,
+  "match": 1436,
+  "mismatch": 4,
+  "mismatches": [
+   {
+    "event": "nhl:nhl:2026020537",
+    "player": "nhl:nhl:8480797",
+    "stat": "shots_on_goal",
+    "receipt": [
+     5.0,
+     6.0
+    ],
+    "box": 6.0
+   },
+   {
+    "event": "nhl:nhl:2026020537",
+    "player": "nhl:nhl:8482073",
+    "stat": "blocked_shots",
+    "receipt": [
+     0.0
+    ],
+    "box": 1.0
+   },
+   {
+    "event": "nhl:nhl:2026020543",
+    "player": "nhl:nhl:8476887",
+    "stat": "shots_on_goal",
+    "receipt": [
+     6.0
+    ],
+    "box": 7.0
+   },
+   {
+    "event": "nhl:nhl:2026020548",
+    "player": "nhl:nhl:8478038",
+    "stat": "shots_on_goal",
+    "receipt": [
+     2.0
+    ],
+    "box": 3.0
+   }
+  ]
+ }
 }
