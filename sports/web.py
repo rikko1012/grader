@@ -111,6 +111,7 @@ ROUTES = {
     "/api/sports/results/public": ("sports.api_sheets:results_view", MEMBER, ("GET",)),
     "/api/sports/compare/check": ("sports.api_compare:check", MEMBER, ("GET",)),
     "/api/sports/offers/moves": ("sports.api_line_moves:view", MEMBER, ("GET",)),
+    "/api/sports/archive": ("sports.api_archive:view", MEMBER, ("GET",)),          # [arch-1 line-timeline-1220] B5 line archive
     **({"/api/sports/newsports/board": ("sports.api_newsports:board", MEMBER, ("GET",)),          # ns-member-1: only while a
         "/api/sports/newsports/validate": ("sports.api_newsports:validate", MEMBER, ("GET",)),    # SCOUT_NEWSPORT_MEMBER_*
         "/api/sports/newsports/settle": ("sports.api_newsports:settle", MEMBER, ("GET",))}       # switch is on (else unknown)
