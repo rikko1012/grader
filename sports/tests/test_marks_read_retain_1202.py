@@ -376,3 +376,31 @@ def test_slip_copy_retries_an_updating_leg_and_names_one_still_refused(slipjs): 
     assert slipjs["recovers"]["text"].startswith("2 of 2 picks tracked") and slipjs["recovers"]["calls"] == [["r1", "r2"], ["r1"]]
     assert slipjs["still"]["text"].startswith("1 of 2 picks tracked") and "1 pick not tracked: Grader is updating" in slipjs["still"]["text"]
     assert slipjs["other"]["calls"] == [["r1", "r2"]] and slipjs["other"]["text"].startswith("1 of 2 picks tracked")
+    t = slipjs["retry_throws"]["text"]                               # review wf_4ab14450-6cd: never "not tracked" for all
+    assert t.startswith("1 of 2 picks tracked") and "1 pick not tracked: the retry did not reach Grader (HTTP 503)" in t
+    t = slipjs["retry_other"]["text"]
+    assert t.startswith("1 of 2 picks tracked") and "1 pick not tracked: Grader refused them on the retry" in t
+
+
+class _SecondLookCleared(dict):
+    """_FAIL whose 2nd get() of the league returns None: a concurrent success popped it between two looks."""
+    def __init__(self, rec):
+        super().__init__(nba=rec)
+        self.n = 0
+
+    def get(self, k, d=None):
+        self.n += 1
+        return dict.get(self, k, d) if self.n == 1 else None
+
+
+def test_retained_marks_never_become_empty_when_a_concurrent_success_clears_the_failure(_root, monkeypatch):
+    """Deterministic version of the fast-path race (the thread test above does not fail on bf3590b8; this one does)."""
+    now = time.time()
+    grade_rules._MARKS["nba"] = (now - 20, 1, M1)                    # verified 20 s ago (stale), retained
+    rec = {"next_try": now + 60, "error": "PermissionError", "retained_since": now - 5, "first_at": now - 5}
+    monkeypatch.setattr(grade_rules, "_FAIL", _SecondLookCleared(rec))
+    assert grade_rules.marks("nba") == M1
+
+
+def test_the_retention_bound_is_the_tracking_freshness_rule():
+    assert grade_rules.MARKS_RETAIN_S == picks.STALE_S == 25 * 60   # unpatched defaults stay tied
