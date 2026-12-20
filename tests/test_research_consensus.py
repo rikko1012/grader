@@ -1,5 +1,6 @@
 """The exact member endpoint and its JS reader. All quotes here are synthetic."""
 import copy
+import gzip
 import json
 import shutil
 import subprocess
@@ -46,16 +47,16 @@ def price(book, line=5.5, over=1.9, under=1.9, age=30, **opts):
 
 
 def offer(sport="nba", platform="prizepicks", side="over", line=5.5, push=0.0, books=None,
-          marks=(1, 1), variant="standard", dirs=(1, 1), age=10):
+          marks=(1, 1), variant="standard", dirs=(1, 1), age=10, clock=NOW):
     """Use the actual adapter to produce both its JSON record and private index entry."""
     e = sport + ":espn:42"
     stat = "points" if sport == "nba" else "rec"
     a, b = .6 * (1 - push), .4 * (1 - push)
     doc = {"fc": {"f1": {"po": a if side == "over" else b, "pu": b if side == "over" else a,
                           "pp": push, "m": "sm-1", "mu": line + (1 if side == "over" else -1)}},
-           "events": {e: {"start_utc": wb._iso(NOW + 3600)}}}
+           "events": {e: {"start_utc": wb._iso(clock + 3600)}}}
     q = dict(p=platform, r="offer:" + platform + ":test", l=line, v=variant, o=list(dirs),
-             t=wb._iso(NOW - age), m=list(marks), f="f1",
+             t=wb._iso(clock - age), m=list(marks), f="f1",
              x={"v": "cf-2", "ln": side, "gr": "B", "gp": "sports-gp-1", "pbasis": "excl_push", "pp": push})
     if books is None:
         books = [price("betrivers", line), price("fanduel", line), price("kalshi", line, [.49, .51])]
@@ -68,8 +69,8 @@ def offer(sport="nba", platform="prizepicks", side="over", line=5.5, push=0.0, b
     return r, x
 
 
-def snap(*pairs, gen=1):
-    return {"as_of": wb._iso(NOW - 90), "built_at": wb._iso(NOW - 60), "gen": gen,
+def snap(*pairs, gen=1, clock=NOW):
+    return {"as_of": wb._iso(clock - 90), "built_at": wb._iso(clock - 60), "gen": gen,
             "body": json.dumps({"records": [r for r, x in pairs]}).encode(),
             "feeds": {k: {"state": "ok"} for k in wb.PICKEM},
             "index": {(x["p"], x["rid"]): x for r, x in pairs}}
@@ -187,6 +188,116 @@ def test_access_and_flags(client, monkeypatch):
     assert client.read(status=404)["error"] == "not found"
 
 
+def _page(client, index=0, member="fixture"):
+    q = {"sport": "nba", "view": "pages", "part": str(index)}
+    return api.GET["market-column"](client, client, q, member, False, "market-column")
+
+
+def _read_pages(pages, records):
+    if not NODE:
+        pytest.skip("Node not installed")
+    script = """
+      const api = require('./web/v3/research-consensus.js');
+      const {pages,records,at} = JSON.parse(require('fs').readFileSync(0,'utf8'));
+      (async()=>{
+        const calls=[];
+        const d=await api.load(async p=>{
+          calls.push(p);
+          const n=Number(new URLSearchParams(p.split('?')[1]).get('part') || 0);
+          if (!pages[n]) throw Error('disconnected');
+          return pages[n];
+        },'market-column?sport=nba',()=>at);
+        process.stdout.write(JSON.stringify({calls,count:Object.keys(d.rows).length,
+          values:records.map(r=>api.market(r,r.scout.side,d,at))}));
+      })().catch(e=>{ console.error(e); process.exitCode=1; });
+    """
+    args = json.dumps(dict(pages=pages, records=records, at=NOW * 1000))
+    result = subprocess.run([NODE, "-e", script], input=args, capture_output=True,
+                            text=True, encoding="utf-8", cwd=ROOT, timeout=20, check=True)
+    return json.loads(result.stdout)
+
+
+def test_paged_transport_honors_feature_and_member_access_before_read(client, monkeypatch):
+    assert _page(client, -1)[0] == _page(client, "01")[0] == _page(client, mc.PAGE_COUNT_LIMIT)[0] == 400
+    assert not client.bodies
+    monkeypatch.setenv("SCOUT_MARKET_COLUMN", "0")
+    assert _page(client)[0] == 404
+    monkeypatch.setenv("SCOUT_MARKET_COLUMN", "1")
+    monkeypatch.setattr(api, "access", lambda *_: {"nba": False})
+    assert _page(client)[0] == 404
+    assert not client.bodies
+
+
+def test_paged_endpoint_one_edition_exact_rows_and_two_families(client, monkeypatch):
+    # Two different app offers on the same row key, one of which has one book only.
+    p = offer(books=[price("fanduel"), price("betrivers")])
+    u = offer(platform="underdog", side="under", books=[price("kalshi", over=[.56, .58])])
+    extra = offer(books=[price("betrivers"), price("unibet_au")])
+    extra[0]["key"] = "single-family"
+    extra[0]["offer"]["offer_id"] = extra[1]["rid"] = "different-offer"
+    extra[0]["player"]["id"] = extra[1]["pid"] = "different-player"
+    extra[1]["rec"] = json.dumps(extra[0]).encode()
+    ws._SNAP["nba"] = snap(p, u, extra)
+    status, page = _page(client)
+    assert status == 200 and page["part"] == 0 and page["count"] == 2
+    assert _page(client, 1)[0] == 409
+    assert _page(client, member="different-account") == (status, page)
+    assert len(client.bodies) == 1
+    records = [p[0], u[0], extra[0]]
+    read = _read_pages([page], records)
+    assert len(read["calls"]) == read["count"] == 1
+    a, b, c = read["values"]
+    assert a["fair"]["families"] == 2 and b["fair"] is None and b["pm"][0]["p"] == .43 and c is None
+    legacy = _read_pages([client.read()], records)
+    assert legacy["values"] == read["values"]
+
+
+def _varied_records(n):
+    import random
+    rng = random.Random(12122)
+    source, idx = offer()
+    for i in range(n):
+        pid = f"p-{i}"
+        ids = ["%032x" % rng.getrandbits(128) for _ in range(3)]
+        rec = {**source, "key": f"row-{i}", "player": {**source["player"], "id": pid, "key": pid},
+               "offer": {**source["offer"], "offer_id": ids[0], "revision": ids[1]},
+               "scout": {**source["scout"], "read_rev": ids[2]}}
+        index = dict(idx, rid=ids[0], rev=ids[1], read_rev=ids[2], pid=pid, pkey=pid,
+                     rec=json.dumps(rec).encode())
+        yield rec, index
+
+
+def test_paged_stress_read_all_rows_no_partial_retry_or_mixed_edition(client, monkeypatch):
+    samples = list(_varied_records(2000))
+    ws._SNAP["nba"] = snap(*samples)
+    status, chunks = mc.board(client, "nba", paged=True)
+    assert status == 200 and 1 < len(chunks) <= mc.PAGE_COUNT_LIMIT
+    assert max(len(gzip.compress(b, 6, mtime=0)) for b in chunks) <= 96000
+    pages = [_page(client, n)[1] for n in range(len(chunks))]
+    assert len(client.bodies) == 1
+    assert sum(len(page["rows"]) for page in pages) == pages[0]["count"] == len(samples)
+    records = [samples[i][0] for i in (0, len(samples) // 2, -1)]
+    read = _read_pages(pages, records)
+    assert read["count"] == len(samples) and all(a["fair"]["families"] == 3 for a in read["values"])
+    assert read["calls"] == ["market-column?sport=nba&view=pages" + (f"&part={i}" if i else "")
+                             for i in range(len(pages))]
+    for bad in (None, dict(pages[1], rev="0" * 32), dict(pages[1], part=0), dict(pages[1], columns=[]),
+                dict(pages[1], sport="nfl"), dict(pages[1], until=NOW * 1000)):
+        invalid = _read_pages([pages[0], bad], records)
+        assert len(invalid["calls"]) == 2 and invalid["count"] == 0 and invalid["values"] == [None] * len(records)
+    ws._SNAP["nba"] = snap(*samples[:1], gen=2)
+    replacement = _page(client)[1]
+    assert replacement["rev"] != pages[0]["rev"] and replacement["count"] == 1
+    assert _page(client, 1)[0] == 409
+
+
+def test_paged_limit_never_silently_truncates(client, monkeypatch):
+    monkeypatch.setattr(mc, "PAGE_RAW_LIMIT", 700)
+    monkeypatch.setattr(mc, "PAGE_COUNT_LIMIT", 1)
+    ws._SNAP["nba"] = snap(*_varied_records(12))
+    assert _page(client)[0] == 503
+
+
 @pytest.mark.parametrize("value", [
     [], [["p-1", "points", "full_game", 5.5, 2.05, 1.8, "main"]],
     [["p-1", "points", "full_game", 6.5, 1.9, 1.9, "main"]],
@@ -262,6 +373,15 @@ def test_bad_record_does_not_remove_valid_prices_elsewhere(client):
 ])
 def test_no_stale_crossed_or_wrong_line_quote(client, bad):
     ws._SNAP["nba"] = snap(offer(books=[price("betrivers"), bad]))
+    assert not client.read()["rows"]
+
+
+def test_devig_from_confirmed_decimal_pair_when_redundant_reading_absent(client):
+    r, x = offer(books=[price("fanduel", c=None), price("betrivers", c=None)])
+    ws._SNAP["nba"] = snap((r, x))
+    assert client.read()["rows"][r["key"]]["fair"]["p_over"] == .5
+    x["books"][0][1].update(under=None)
+    ws._SNAP["nba"] = snap((r, x), gen=2)
     assert not client.read()["rows"]
 
 

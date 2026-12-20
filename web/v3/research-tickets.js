@@ -144,7 +144,7 @@
       const num=count===null?'':`<b>${count}</b>`;
       let body='';
       if (expanded) {
-        const intro=(mine?'Research only. ':'Drafts stay in this tab. ')+'Tracking records a price and never places a bet.';
+        const intro=(mine?'':'Drafts stay in this tab. ')+'Tracking records a price and never places a bet.';
         const list=showArchive?archived:active;
         body=`<div class="rt-body"><div class="rt-desc">${intro}</div>
           ${mine?'':drafts.map(x=>row(x.offer,x,true)).join('')||
@@ -279,7 +279,7 @@
       if (verb==='delete' && (confirm!==id||!record.archived)) return;
       confirm='';
       const action=verb==='delete'?'remove':verb;
-      return run(action==='result'?'Checking the final score…':'Updating your records…', async ensure=>{
+      return run(action==='result'?'Checking the final score…':'Saving changes…', async ensure=>{
         if (action==='result') {
           if (!hasFinal(record.offer)) throw Error('no_final');
           await api('game-books?league='+record.offer.sport);

@@ -35,9 +35,11 @@ def market(line, prices, *, now=NOW, event="g1", player="a", period="full_game",
     rec = {"event": {"id": event, "label": "Away at Home", "start_utc": wb._iso(now + 3600)},
            "player": {"key": player, "name": name, "team": "Away"},
            "market": {"stat": stat, "stat_label": stat.title(), "period": period, "period_label": period.replace("_", " ").capitalize()},
-           "offer": {"platform": "underdog", "line": line}, "scout": {}}
+           "offer": {"platform": "underdog", "line": line, "seen_at": wb._iso(now - age),
+                     "over": {"offered": True}, "under": {"offered": True}}, "scout": {}}
     if p is not None:
-        rec["scout"] = {"p_over": p, "p_under": 1 - p - push, "p_push": push,
+        rec["scout"] = {"p_over": p, "p_under": 1 - p - push, "p_push": push, "p_side": p,
+                        "grade": "B", "units": .5,
                         "side": "over", "model_version": "fixture", "forecast_at": wb._iso(now - 90)}
     return {"recs": [rec], "line": line,
             "quotes": [wm._quote(b, a, u, now - age, "fixture", variant=variant) for b, a, u in prices]}
@@ -133,6 +135,24 @@ def test_stake_increments_floor_both_limits_and_keep_money_unspent():
     assert js("return p.split(10000,2.25,1.96,50000,50000,17)") is None
 
 
+def test_scaled_margins_match_exhaustive_feasibility_after_rounding():
+    # At $10/$12 the lower net is -$0.80, but $10/$11 returns at least $21.01.
+    got = js("return p.split(10000,2.12,1.91,1000,10000,100)")
+    assert (got["a"], got["b"], got["floor"], got["spare"]) == (1000, 1100, 1, 7900)
+    # Large budget guarantees a binding cap. Compare with all positive whole
+    # increment combinations, including ties, unavoidable losses and break-even.
+    cases = [[100 * step, a / 1000, b / 1000, x * step, y * step, step]
+             for step in (1, 50, 100, 500)
+             for a, b in ((2120, 1910), (1910, 2120), (2200, 2080), (2000, 2000),
+                          (1999, 1999), (1060, 18000), (2301, 1778), (2289, 1779))
+             for x in range(1, 16) for y in range(1, 16)]
+    for case, observed in zip(cases, js("return input.map(args=>p.split(...args).floor > 0)", cases)):
+        _, a, b, ca, cb, step = case
+        possible = any(min(x * round(a * 1000), y * round(b * 1000)) // 1000 > x + y
+                       for x in range(step, ca + 1, step) for y in range(step, cb + 1, step))
+        assert observed == possible, case
+
+
 def test_pricing_cuts_and_strict_matching(monkeypatch):
     groups = sample()
     extras = [("kalshi", 2.6, 1.75), ("unibet_au", 2.12, 1.8), ("oddsapi:pointsbet_au", 2.0, 1.9),
@@ -168,13 +188,21 @@ def test_exact_weighted_multiple_books_and_required(monkeypatch):
     assert {q["book"] for q in got[0]["blend"]["sources"]} == {"betrivers", "hardrockbet"}
     assert not scan(doc, "ev", settings=config, filters={"book": "betrivers"})["rows"]
     assert not scan(doc, "ev", settings={**config, "maxWidth": 1})["rows"]
+    assert not scan(doc, "ev", settings={**config, "minWidth": 99})["rows"]
     assert not scan(doc, "ev", settings={**config, "maxVig": 0})["rows"]
     assert not scan(doc, "ev", now=NOW + 590)["rows"]  # Price still visible but expired as a fair source.
     assert not scan(doc, "ev", filters={"q": "different player"})["rows"]
     # A relay cannot provide a third independent family.
     doc["sports"]["nba"]["pricing"]["books"]["hardrockbet"]["family"] = "kambi"
     assert not scan(doc, "ev")["rows"]
-    assert scan(doc, "ev", settings={"minSources": 1})["rows"]
+    assert not scan(doc, "ev", settings={"minSources": 1})["rows"]
+
+
+def test_model_context_requires_an_identifiable_offer_source():
+    group = sample()[0]
+    for source in (None, " ", [], False):
+        group["recs"][0]["offer"]["platform"] = source
+        assert wm._research_model(group, "nba", "points", NOW, {"points": True}) is None
 
 
 def test_shared_feed_proportions_zero_weight_and_exact_relay_origin(monkeypatch):
@@ -236,6 +264,24 @@ def test_newer_relay_replaces_both_sides_and_stale_models_are_not_borrowed(monke
     assert any("model" in q for q in prices["markets"][0]["quotes"] if q["book"] == "betrivers")
 
 
+def test_latest_ambiguous_and_suspended_readings_cannot_restore_a_prior_price():
+    groups = sample()
+    quotes = groups[0]["quotes"]
+    relay = wm._quote("oddsapi:fanduel", 1.99, 1.81, quotes[0]["seen"], "fixture", variant="main")
+    quotes.append(relay)
+    def current():
+        result = wm._pricing_view({0: groups[0]}, "nba", NOW,
+                                  ("fanduel", "oddsapi:fanduel", "betrivers", "hardrockbet"))
+        return [q for q in result["markets"][0]["quotes"] if "fanduel" in q["book"]]
+    assert current() == []
+    quotes.reverse()
+    assert current() == []
+    relay["seen"] += 1
+    assert current()[0]["book"] == "oddsapi:fanduel"
+    relay.update(over=None, under=None)
+    assert current() == []
+
+
 def test_integer_refund_and_locked_markets(monkeypatch):
     low = market(5, [("fanduel", 2.2, 1.77), ("betrivers", 1.95, 1.90), ("hardrockbet", 1.8, 2.08)],
                  stat="rec", p=.55, push=.10)
@@ -243,7 +289,8 @@ def test_integer_refund_and_locked_markets(monkeypatch):
     doc = pricing_doc(monkeypatch, [low, high], sport="nfl")
     pairs = scan(doc, "middles")["rows"]
     assert len(pairs) == 2 and all(r["window"] == {"first": 6, "last": 7} for r in pairs)
-    assert all(r["chance"] == pytest.approx(.27) for r in pairs)
+    # Two manually quoted whole-number thresholds are not a verified, calibrated PMF.
+    assert all("chance" not in r and r["book"] is None and r["expected"] is None for r in pairs)
     ev = scan(doc, "ev", filters={"book": "fanduel", "side": "over"})["rows"][0]
     assert ev["push"] == .10 and ev["value"]["ev"] == pytest.approx((ev["value"]["fair"] * 2.2 - 1) * .9)
     assert not scan(pricing_doc(monkeypatch, [low, high], sport="nfl", released=False), "ev")["rows"]
@@ -268,7 +315,7 @@ def test_strict_middle_window_and_probability(monkeypatch):
     rows = scan(doc, "middles")["rows"]
     assert len(rows) == 2
     assert {r["a"]["book"] for r in rows} == {"fanduel", "hardrockbet"}
-    assert all(r["window"] == {"first": 21, "last": 23} and r["chance"] == pytest.approx(.25) for r in rows)
+    assert all(r["window"] == {"first": 21, "last": 23} and "chance" not in r and r["book"] is None for r in rows)
     assert all((r["a"]["side"], r["b"]["side"]) == ("over", "under") for r in rows)
     assert not scan(doc, "middles", now=NOW + 281)["rows"]
     assert not scan(doc, "middles", filters={"league": "nfl"})["rows"]
@@ -278,13 +325,66 @@ def test_strict_middle_window_and_probability(monkeypatch):
                      {"p_push": None}, {"p_over": .92, "p_under": .08}]:
         changed = sample()
         changed[1]["recs"][0]["scout"].update(mutation)
-        assert scan(pricing_doc(monkeypatch, changed), "middles")["rows"][0]["chance"] is None
-    assert scan(pricing_doc(monkeypatch, groups, released=False), "middles")["rows"][0]["chance"] is None
+        assert "chance" not in scan(pricing_doc(monkeypatch, changed), "middles")["rows"][0]
+    assert "chance" not in scan(pricing_doc(monkeypatch, groups, released=False), "middles")["rows"][0]
     groups[1]["quotes"][0]["line_type"] = "alternate"
     doc = pricing_doc(monkeypatch, groups)
     assert not scan(doc, "middles")["rows"] and scan(doc, "middles", filters={"alt": True})["rows"]
     assert js("return [p.windowOf(1,2),p.windowOf(1,1.5),p.windowOf(1,2.5),p.windowOf(10.5,11.5)];") == [
         None, None, {"first": 2, "last": 2}, {"first": 11, "last": 11}]
+
+
+def window_sample(now=NOW):
+    return [market(20.5, [("fanduel", 1.9, 1.9), ("betrivers", 1.8, 2.1)], now=now),
+            market(23.5, [("fanduel", 2.6, 1.55), ("betrivers", 2.5, 1.6)], now=now)]
+
+
+def test_no_vig_book_windows_and_expected_net(monkeypatch):
+    groups = window_sample()
+    doc = pricing_doc(monkeypatch, groups)
+    rows = scan(doc, "middles", filters={"stake":"100"})["rows"]
+    assert len(rows) == 2
+    low = (.5 + 2.1 / 3.9) / 2
+    high = (1.55 / 4.15 + 1.6 / 4.1) / 2
+    for row in rows:
+        book, amount = row["book"], row["amount"]
+        assert book["n"] == 2 and book["p"] == pytest.approx(low - high)
+        assert book["below"] == pytest.approx(1 - low) and book["above"] == pytest.approx(high)
+        expected = ((1 - low) * (amount["rb"] - amount["used"]) + (low - high) * amount["both"]
+                    + high * (amount["ra"] - amount["used"]))
+        assert row["expected"] == pytest.approx(expected)
+    assert not scan(doc, "middles", now=NOW + 281)["rows"]
+    groups[1]["quotes"][0]["over"] = 1.48  # an inconsistent / high-vig source cannot supply either boundary
+    assert all(r["book"] is None for r in scan(pricing_doc(monkeypatch, groups), "middles")["rows"])
+
+
+def test_whole_refund_requires_both_outer_half_steps():
+    def q(line, p, book):
+        return {"line": line, "over": 1/p, "under": 1/(1-p), "family": book, "base": book, "label": book}
+    quotes = [q(n, p, b) for b in ("fd", "br") for n, p in [(5.5, .56), (7.5, .29)]]
+    extras = [q(n, p, b) for b in ("fd", "br") for n, p in [(4.5, .65), (8.5, .25)]]
+    call = "const w=p.bookWindows(input,.08)(5,8);return [w,p.middleNet(w,p.split(10000,1.95,1.75))]"
+    w, ev = js(call, quotes)
+    assert w["p"] == pytest.approx(.27) and ev is None
+    w, ev = js(call, quotes + extras)
+    amount = js("return p.split(10000,1.95,1.75)")
+    assert w["lowPush"] == pytest.approx(.09) and w["highPush"] == pytest.approx(.04)
+    assert ev == pytest.approx(.56*amount["ra"] + .71*amount["rb"] + .09*amount["a"] + .04*amount["b"] - 10000)
+    assert js(call, [dict(v,family="same") for v in quotes]) == [None,None]
+    assert js(call, [dict(v,over=1/.65,under=1/.35) if v["line"] == 7.5 else v for v in quotes]) == [None,None]
+
+
+def test_independent_worksheet_rollbacks(monkeypatch):
+    monkeypatch.setenv("SCOUT_RESEARCH_1220", "1")
+    monkeypatch.setattr(wm, "groups", lambda srv, sport, now: dict(enumerate(sample())) if sport=="nba" else None)
+    monkeypatch.setenv("SCOUT_WB_ARB_CALC", "0")
+    doc = wm.build(None, NOW)
+    assert doc["method"]["worksheets"] == {"ev":True,"arb":False,"middles":True}
+    assert not scan(doc, "arb")["rows"] and scan(doc, "middles")["rows"]
+    assert doc["sports"]["nba"]["arbitrage"]  # original route is still present
+    monkeypatch.setenv("SCOUT_WB_EV_ADV","0")
+    monkeypatch.setenv("SCOUT_WB_MIDDLES","0")
+    assert "pricing" not in wm.build(None, NOW)["sports"]["nba"]
 
 
 def test_arb_only_eligible_pairs_and_no_research_drafts(monkeypatch):

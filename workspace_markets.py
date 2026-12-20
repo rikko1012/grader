@@ -82,6 +82,15 @@ CLOSEST_ROWS = 25        # owner audit 2026-11-06 (T6): with nothing above its f
 PRICING_MARKETS = 250
 PRICING_QUOTES = 1200
 PRICING_PER_MARKET = 32
+
+
+def _worksheets():
+    """Independent rollbacks. Neither the legacy price feed nor slip generation uses these settings."""
+    on = os.environ.get("SCOUT_RESEARCH_1220") != "0"
+    return {key: on and os.environ.get(flag) != "0" for key, flag in (
+        ("ev", "SCOUT_WB_EV_ADV"), ("arb", "SCOUT_WB_ARB_CALC"), ("middles", "SCOUT_WB_MIDDLES"))}
+
+
 # These settled totals have a known integer grid. In particular, a fantasy score, a
 # percentage, a quarter-line or an unfamiliar market must not inherit an integer window.
 INTEGER_TOTALS = {
@@ -409,18 +418,28 @@ def arb_eligible(book, sport):
 
 
 def _research_model(g, sport, stat, now, released):
-    """One coherent, released raw distribution at this exact threshold, or no model.
+    """One published board read at this exact threshold, or no model.
 
     These are unconditional wins, never scout.shown (which excludes pushes). Do not
     impute a missing push, use a newly changed quote's old model or move a projection
-    to another line. Two thresholds need matching forecast provenance in the client.
+    to another line. This is not a PMF or a release for interpolation.
     """
+    import payout_modifiers
+    first = g["recs"][0]
+    event, player, market = first["event"], first["player"], first["market"]
     for r in g["recs"]:
-        if (r.get("offer") or {}).get("line") != g["line"]:
+        offer = r.get("offer") or {}
+        seen = wb._ts(offer.get("seen_at"))
+        if (not isinstance(offer.get("platform"), str) or not offer["platform"].strip()
+                or offer.get("line") != g["line"] or seen is None or not 0 <= now - seen < 1800
+                or (r.get("event") or {}).get("id") != event.get("id")
+                or (r.get("player") or {}).get("key") != player.get("key")
+                or (r.get("market") or {}).get("stat") != stat
+                or (r.get("market") or {}).get("period") != market.get("period")):
             continue
         sc = r.get("scout") or {}
-        if (sc.get("chance_withheld") or sc.get("hold") or sc.get("letter_held")
-                or not sc.get("model_version") or (sc.get("offer_fact") or {}).get("actionable") is False):
+        if (not sc.get("model_version") or sc.get("grade") not in ("A", "B", "C", "Lean")
+                or payout_modifiers.released_chance(r) is None):
             continue
         over, under, push = (sc.get(k) for k in ("p_over", "p_under", "p_push"))
         if not all(type(v) in (int, float) and 0 <= v <= 1 for v in (over, under, push)):
@@ -437,8 +456,14 @@ def _research_model(g, sport, stat, now, released):
         projection = sc.get("projection")
         if projection is not None and (type(projection) not in (int, float) or not math.isfinite(projection)):
             continue
-        return {"over": over, "under": under, "push": push, "version": sc["model_version"],
-                "at": stamp, "side": sc.get("side"), "projection": projection}
+        value = {"over": over, "under": under, "push": push, "version": sc["model_version"],
+                 "at": stamp, "side": sc["side"], "projection": projection, "grade": sc["grade"],
+                 "source": _label(offer["platform"]), "until": int(seen + 1800) * 1000,
+                 "printed": (sc.get("shown") or {}).get("p_side", sc.get("p_side"))}
+        units = sc.get("units")
+        if type(units) in (int, float) and 0 < units < 100:
+            value["units"] = units
+        return value
     return None
 
 
@@ -464,6 +489,7 @@ def _pricing_view(gs, sport, now, eligible):
     """
     from gradecore import book_rules, market_tools as mt
     markets, catalog, released = {}, {}, {}
+    eligible_bases = {book_rules.base_book(book) for book in eligible}
     flags = set()
     for g in gs.values():
         start, line = start_of(g), g["line"]
@@ -480,22 +506,32 @@ def _pricing_view(gs, sport, now, eligible):
             continue
         # Deduplicate the latest known revision *before* checking for two sides.
         # A one-sided revision supersedes the older pair, even across relays.
-        newest = {}
+        newest, conflicts = {}, set()
         for q in g["quotes"]:
             book = q["book"]
             base = book_rules.base_book(book)
-            if (book not in eligible or base in NOT_FOR_US or base in PREDICTION
-                    or not _bettable(q) or not book_rules.confirmed(base, sport)):
+            if (base not in eligible_bases or base in NOT_FOR_US or base in PREDICTION
+                    or q["kind"] != "sportsbook" or q.get("exchange") or q["multiplier"]
+                    or not book_rules.confirmed(base, sport)):
                 continue
             if q["seen"] is None or not 0 <= now - q["seen"] <= mt.EV_STALE_S:
                 flags.add("expired")
                 continue
             prior = newest.get(base)
-            if not prior or (prior["seen"], prior["book"] == base) < (q["seen"], book == base):
+            if not prior or prior["seen"] < q["seen"]:
+                conflicts.discard(base)
                 newest[base] = q
+            elif prior["seen"] == q["seen"]:
+                if any(prior.get(k) != q.get(k) for k in ("over", "under", "line_type")):
+                    conflicts.add(base)
+                elif book == base or q.get("new_price"):
+                    newest[base] = q if not prior.get("new_price") else prior
         for base, q in newest.items():
             book = q["book"]
-            if not all(type(q.get(s)) in (int, float) and 1 < q[s] < 1e6 for s in ("over", "under")):
+            if base in conflicts:
+                flags.add("conflicting_price")
+                continue
+            if book not in eligible or not all(type(q.get(s)) in (int, float) and 1 < q[s] < 1e6 for s in ("over", "under")):
                 flags.add("one_sided")
                 continue
             rule = book_rules.rule(base, sport)
@@ -586,6 +622,7 @@ def sheet(srv, sport, now):
     def worst_case(over, under, side):
         return devig.worst_case([over, under], side)
 
+    tools, released_stats = _worksheets(), {}
     gs = groups(srv, sport, now)
     if gs is None:
         return {"state": "unavailable", "error": "Board not loaded yet", "ev": [], "arbitrage": [], "flagged": [], "excluded": {}}
@@ -791,11 +828,16 @@ def sheet(srv, sport, now):
                               "age_s": None if y["seen"] is None else round(now - y["seen"], 1), "seen_at": wb._iso(y["seen"]), "source": y["source"],
                               "flags": leg_flags(y, "under"), "line_type": y.get("line_type")}])
             if clean and not fl:
-                if os.environ.get("SCOUT_RESEARCH_1220") != "0":
+                if tools["arb"]:
                     # The classic sheet rounds for display. The optional worksheet must
                     # round down *from the original price* before calculating cents.
                     for leg, source in zip(row["legs"], (x, y)):
                         leg.update(quote_odds=source[leg["side"]], **_price_origin(source))
+                    if sport in INTEGER_TOTALS and not any(
+                            q.get("new_price") or _own_withheld(g, q["book"]) for q in (x, y)):
+                        read = _research_model(g, sport, g["recs"][0]["market"].get("stat"), now, released_stats)
+                        if read:
+                            row["model"] = read
                 arb.append(row)
                 break
             if not clean and fl:
@@ -823,7 +865,7 @@ def sheet(srv, sport, now):
             "arbitrage": arb[:MAX_ROWS], "flagged": flagged[:MAX_ROWS], "excluded": excluded, "excluded_lines": excluded_lines,
             "sections_possible": possible, "lag": lag, "arb_window": window,
             **({"pricing": _pricing_view(gs, sport, now, legs_ok)}
-               if sport in INTEGER_TOTALS and os.environ.get("SCOUT_RESEARCH_1220") != "0" else {}),
+               if sport in INTEGER_TOTALS and (tools["ev"] or tools["middles"]) else {}),
             "priced_by": [{"family": f, "books": [{"id": b, "label": l, "arb_leg": arb_eligible(b, sport)} for b, l in sorted(v)]}
                           for f, v in sorted(priced_by.items())],
             "arb_books": [{"id": b, "label": legs_ok[b]} for b in sorted(legs_ok, key=lambda b: (legs_ok[b], b))],
@@ -857,6 +899,8 @@ def build(srv, now=None):
             sports[sport] = {"state": "unavailable", "error": type(e).__name__, "ev": [], "arbitrage": [], "flagged": [], "excluded": {}}
     books = _books(sports.values())
     method = dict(METHOD, wide_overround=mt.WIDE_OVERROUND, arb_max_age_s=mt.ARB_MAX_AGE_S, ev_stale_s=mt.EV_STALE_S)
+    if os.environ.get("SCOUT_RESEARCH_1220") != "0" and not all(_worksheets().values()):
+        method["worksheets"] = _worksheets()
     return {"as_of": wb._iso(now), "sports": sports, "books": books, "method": method}
 
 

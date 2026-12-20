@@ -105,6 +105,8 @@ def test_price_check_and_saved_record_survive_navigation_without_a_prop(browser,
         games.locator("[data-rt=track]").wait_for()
         assert calls.count(("team-odds", "GET")) == requests + 1
         assert calls.count(("research-tickets", "POST")) == 1
+        assert games.evaluate("""el=>[...el.querySelectorAll('button')].filter(b=>b.getClientRects().length)
+            .every(b=>b.getBoundingClientRect().height>=43.5 && b.getBoundingClientRect().width>=43.5)""")
         shots(page, games, "ticket-ready")
         page.locator("[data-v3-nav=slips]:visible").first.click()
         page.locator('#hub-studio-section:not([hidden])').wait_for()

@@ -1757,6 +1757,8 @@ def get_market_column(h, srv, q, member, scratch, name):
     sport = _sport_q(h, srv, q)
     if not market_column.enabled() or sport is None:
         return h.send(404, {"error": "not found"})
+    if q.get("view") == "pages":
+        return market_column.send_page(h, srv, sport, q)
     st, body = market_column.board(srv, sport)
     # one gzip copy + ETag per shared build (a full NFL board's column is ~4 MB raw / ~130 KB gzip): 700 members never each compress it
     return h.send_shared(("ws_market_column", sport), st, body, keep=60)

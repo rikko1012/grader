@@ -1,4 +1,5 @@
-/* Read the current board's exact offer. No network, device storage, grading or stake changes. */
+/* Read the current board's exact offer. Use only the hub's gated shared API.
+   No provider reads, device storage, grading or stake changes. */
 (function (root) {
   'use strict';
   const evidence = root ? root.ScoutEvidence : require('./research-prices.js');
@@ -11,6 +12,63 @@
   const own = (o,k) => Object.prototype.hasOwnProperty.call(o,k);
   const stamp = v => typeof v === 'string' && /(?:Z|[+-]\d\d:\d\d)$/.test(v) ? Date.parse(v) : NaN;
   const second = ms => Math.floor(ms / 1000) * 1000;
+
+  function unpack(item, columns, index, rows) {
+    if (!Array.isArray(item) || item.length !== 3) return false;
+    const [side, f, contracts] = item;
+    const [key, ...id] = columns.map(c=>c[c.length === 1 ? 0 : index]);
+    if (typeof key !== 'string' || !key || !Array.isArray(contracts) || contracts.length > 2) return false;
+    const row = {id, side};
+    if (f !== null) {
+      if (!Array.isArray(f) || f.length !== 7 || typeof f[6] !== 'boolean') return false;
+      row.fair = {p_over:f[0], p_under:f[1], books:f[2], families:f[3], until:f[4],
+        gap:f[5], disagree:f[6], excl_push:true, sharp_book:false};
+    }
+    if (contracts.length) {
+      row.pm = [];
+      for (const p of contracts) {
+        if (!Array.isArray(p) || p.length !== 8 || typeof p[6] !== 'boolean') return false;
+        row.pm.push({platform:p[0], line:p[1], implied_over:p[2], implied_under:p[3], seen_at:p[4],
+          until:p[5], held:p[6], edge:p[7]});
+      }
+    }
+    if (!own(rows, key)) rows[key] = row;
+    else (rows[key].also ||= []).push(row);
+    return true;
+  }
+
+  async function load(api, path, clock = Date.now) {
+    const sport = /^market-column\?sport=(nba|nfl)$/.exec(path)?.[1];
+    if (!sport) return api(path);
+    const base = path + '&view=pages';
+    const first = await api(base);
+    if (first?.version === 'mcol-1' && first.sport === sport) return first; // older app server
+    const blank = () => ({version:'mcol-1', sport, at:0, until:0, rows:Object.create(null)});
+    if (first?.version !== 'mcol-p1' || first.sport !== sport || !epoch(first.count) || first.count < 0 ||
+        !epoch(first.at) || !epoch(first.until) || first.at > clock() || first.until - first.at > 60000 ||
+        typeof first.rev !== 'string' || !/^[a-f0-9]{32}$/.test(first.rev)) return blank();
+    const rows = Object.create(null);
+    let seen = 0;
+    // Keep one queue slot per sport. Never publish a partial edition or
+    // immediately restart a changed edition.
+    for (let i = 0; i < 16 && first.until > clock(); i++) {
+      let part = first;
+      if (i) {
+        try { part = await api(base + '&part=' + i); }
+        catch (_) { return blank(); }
+      }
+      if (part?.part !== i || !['version','sport','rev','at','until','board_at','count'].every(k=>part[k]===first[k]) ||
+          !Array.isArray(part.rows) || (!part.rows.length && first.count) || seen + part.rows.length > first.count ||
+          part.until <= clock()) return blank();
+      if (!Array.isArray(part.columns) || part.columns.length !== (part.rows.length ? 15 : 0) ||
+          !part.columns.every(c=>Array.isArray(c) && (c.length === 1 || c.length === part.rows.length))) return blank();
+      for (let j=0;j<part.rows.length;j++) if (!unpack(part.rows[j],part.columns,j,rows)) return blank();
+      seen += part.rows.length;
+      if (seen === first.count)
+        return {version:'mcol-1', sport, board_at:first.board_at, at:first.at, until:first.until, rows};
+    }
+    return blank();
+  }
 
   function offerUntil(r, side, now) {
     const o = r?.offer, ev = r?.event;
@@ -115,7 +173,7 @@
       be: table.be, gap: gap(be, released(r, side, now), block.edge_vs_own_break_even), reason: null, until};
   }
 
-  const api = {market, payout};
+  const api = {market, payout, load};
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   if (root) root.ScoutConsensus = api;
 })(typeof window === 'undefined' ? null : window);

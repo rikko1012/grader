@@ -21,6 +21,8 @@ CS2 / LoL: Kalshi and Polymarket list series / map winners only (kalshi.py KXCS2
 exactly, so these sports answer with the reason, never a number. Display only: nothing here changes a side, chance, letter or stake.
 For 700 members: one build per sport per TTL through srv.shared (single flight); members never trigger a book request.
 Flag SCOUT_MARKET_COLUMN (on unless "0"; "0" = the route answers 404 like an unknown route)."""
+import gzip
+import hashlib
 import json
 import math
 import os
@@ -30,6 +32,10 @@ from datetime import datetime
 import payout_modifiers
 
 VERSION = "mcol-1"
+PAGE_VERSION = "mcol-p1"
+PAGE_LIMIT = 95_000  # leave headroom below the 96 kB compressed budget
+PAGE_RAW_LIMIT = 768_000
+PAGE_COUNT_LIMIT = 16
 TTL = 30
 EXCHANGES = ("kalshi", "polymarket")
 FAMILY = {"betrivers": "kambi", "unibet_au": "kambi"}
@@ -273,7 +279,7 @@ def _verified(x, same, sport, now, handoff, latest):
     for book, (at, b) in latest.items():
         exchange = book in EXCHANGES
         limit = min(FRESH_S, prices.FRESHNESS_S["exchange" if exchange else "sportsbook"])
-        if (not b or not 0 <= now - at < limit or not _num(b.get("chance")) or not 0 < b["chance"] < 1
+        if (not b or not 0 <= now - at < limit
                 or b.get("variant") not in (None, "main", "alternate", "ladder_rung", "standard", "balanced")
                 or b.get("kind") != ("mid" if exchange else "devig")):
             continue
@@ -301,7 +307,13 @@ def _verified(x, same, sport, now, handoff, latest):
                     or float(x["l"]).is_integer() and book_rules.rule(book, sport).get("push") != "refund"):
                 continue
             chance = under / (over + under)
-        if abs(chance - b["chance"]) > .0001:     # Sports publishes decimal and implied readings at four places
+        # A complete pair tagged devig can omit the redundant rounded chance.
+        # Use its own decimal prices only, exactly as sports.market_view.reading.
+        # A contradictory reading always disqualifies the pair.
+        stored = b.get("chance")
+        if stored is None and exchange:
+            continue
+        if stored is not None and (not _num(stored) or not 0 < stored < 1 or abs(chance - stored) > .0001):
             continue
         rows.append(dict(b, platform=book, chance=chance, _contract_only=contract_only,
                          _until=int(at + limit) * 1000))
@@ -379,7 +391,87 @@ def build(srv, sport, *, snapshot=None, groups=None):
                  "at": at, "until": until}
 
 
-def board(srv, sport):
+def _packed_rows(doc):
+    """Omit repeated presentation copy. Preserve the complete identity and both rounded sides."""
+    for key, first in doc["rows"].items():
+        for row in (first, *first.get("also", ())):
+            f = row.get("fair")
+            prices = None
+            if f and f.get("sharp_book") is False and f.get("excl_push") is True:
+                prices = [f["p_over"], f["p_under"], f["books"], f["families"], f["until"],
+                          f.get("gap"), f.get("disagree") is True]
+            contracts = [[p["platform"], p["line"], p["implied_over"], p["implied_under"],
+                          p["seen_at"], p["until"], bool(p.get("held")), p.get("edge")]
+                         for p in row.get("pm", ())]
+            if prices or contracts:
+                yield (key, *row["id"]), (row["side"], prices, contracts)
+
+
+def _encode(value):
+    return json.dumps(value, separators=(",", ":"), allow_nan=False).encode()
+
+
+def _page_bytes(meta, batch):
+    # Keep each identity field in its own column so IDs, timestamps and labels
+    # can compress together. A constant column still has one explicit value.
+    columns = [col if len(set(col)) > 1 else col[:1] for col in zip(*(row[0] for row in batch))]
+    return _encode(dict(meta, columns=columns, rows=[row[1] for row in batch]))
+
+
+def _pages(doc):
+    """One immutable, complete edition per shared build. Never serve a prefix as a whole slate.
+
+    Measure the actual gzip level used in server.encoded. Dense boards can
+    fit extra rows on a page. High-entropy IDs cause smaller pages instead.
+    """
+    items = list(_packed_rows(doc))
+    meta = {"version": PAGE_VERSION, "sport": doc["sport"], "at": doc["at"], "until": doc["until"],
+            "board_at": doc["board_at"], "count": len(items)}
+    stamp = hashlib.blake2b(digest_size=16)
+    stamp.update(_encode(meta))
+    for start in range(0, len(items), 256):
+        stamp.update(_encode(items[start:start + 256]))
+    meta["rev"] = stamp.hexdigest()
+    pages, i = [], 0
+    while not pages or i < len(items):
+        if len(pages) >= PAGE_COUNT_LIMIT:
+            return 503, {"error": "market_board_too_large"}
+        meta["part"] = len(pages)
+        remaining = len(items) - i
+        count = min(1450, remaining)
+        while True:
+            body = _page_bytes(meta, items[i:i + count])
+            room = min(PAGE_RAW_LIMIT / len(body), PAGE_LIMIT / len(gzip.compress(body, 6, mtime=0)))
+            if room >= 1:
+                break
+            if count <= 1:
+                return 503, {"error": "market_row_too_large"}
+            count = max(1, int(count * room * .96))
+        more = min(remaining, 4096, int(count * room * .96))
+        if more > count:
+            larger = _page_bytes(meta, items[i:i + more])
+            if len(larger) <= PAGE_RAW_LIMIT and len(gzip.compress(larger, 6, mtime=0)) <= PAGE_LIMIT:
+                body, count = larger, more
+        pages.append(body)
+        i += count
+    return 200, tuple(pages)
+
+
+def send_page(h, srv, sport, q):
+    """Only called after the existing sport and member gate. A cursor cannot create a new build key."""
+    part = q.get("part", "0")
+    if sport not in SNAPSHOT_SPORTS or not isinstance(part, str) or part not in {str(i) for i in range(PAGE_COUNT_LIMIT)}:
+        return h.send(400, {"error": "invalid_market_page"})
+    n = int(part)
+    status, pages = board(srv, sport, paged=True)
+    if status != 200:
+        return h.send(status, pages)
+    if n >= len(pages):
+        return h.send(409, {"error": "market_board_changed"})
+    return h.send_shared(("ws_market_column", sport, PAGE_VERSION, n), 200, pages[n], keep=60)
+
+
+def board(srv, sport, *, paged=False):
     """Pin already published data before taking the shared result lock. No remote read."""
     snapshot, groups = {}, {}
     if sport in SNAPSHOT_SPORTS:
@@ -392,5 +484,7 @@ def board(srv, sport):
 
     def compute():
         st, doc = build(srv, sport, snapshot=snapshot, groups=groups)
+        if paged:
+            return _pages(doc) if st == 200 else (st, doc)
         return st, json.dumps(doc, default=str, separators=(",", ":")).encode()
-    return srv.shared(("ws_market_column", sport, VERSION, token), compute, ttl=TTL)
+    return srv.shared(("ws_market_column", sport, PAGE_VERSION if paged else VERSION, token), compute, ttl=TTL)

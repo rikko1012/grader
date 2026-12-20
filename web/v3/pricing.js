@@ -14,12 +14,15 @@
   const own = (o, k) => o && Object.prototype.hasOwnProperty.call(o, k);
   const METHODS = {worst: 'Worst case', multiplicative: 'Multiplicative', additive: 'Additive', power: 'Power', shin: 'Shin'};
   const MAX_SOURCES = 6;
+  const MIN_SOURCES = 2;
+  const MINIMA = [2, 3, 4, 5, 6];
+  const MIDDLE_LIMIT = 100;
   const PER_PAGE = 6;
   const AMOUNT_LIMIT = 100000;
   const STEPS = [1, 50, 100, 500]; // cents
   const KEY = 'scout-pricing-view-v1';
   const defaults = () => ({
-    method: 'worst', minSources: 2, maxVig: 8, maxWidth: '', kelly: 0.25, minKelly: '', minEV: '',
+    method: 'worst', minSources: 2, maxVig: 8, minWidth: '', maxWidth: '', kelly: 0.25, minKelly: '', minEV: '',
     step: 1, books: Object.create(null)
   });
   const rowPrefs = (p, id) => (own(p.books, id) ? p.books[id] : null)
@@ -89,6 +92,25 @@
     const parts = String(x).split('.');
     return Number(parts[0]) * 1000 + Number((parts[1] || '').slice(0, 3).padEnd(3, '0'));
   }
+  function positivePair(n, ca, cb, a, b, step) {
+    // x and y count whole stake increments. Both net returns must clear one
+    // cent after payout truncation, with no increase in the scaled budget.
+    const cent = 1000 / step;
+    const top = Math.min(ca, Math.floor((cb * (b - 1000) - cent) / 1000),
+      Math.floor((n * (b - 1000) - cent) / b));
+    // Beyond 1,000 units the upper bound repeats with an integer shift of
+    // a - 1000. For positive margins that shift exceeds the lower bound's
+    // growth. A feasible smaller x therefore also has a solution in this band.
+    for (let x = top; x > 0 && x > top - 1000; x--) {
+      const lo = Math.ceil((x * 1000 + cent) / (b - 1000));
+      const hi = Math.min(cb, n - x, Math.floor((x * (a - 1000) - cent) / 1000));
+      if (lo > hi) continue;
+      const y = Math.min(hi, Math.max(lo, Math.floor(x * a / b)));
+      const net = v => Math.floor(Math.min(x * a, v * b) * step / 1000) - (x + v) * step;
+      return [x, y < hi && net(y + 1) > net(y) ? y + 1 : y];
+    }
+    return null;
+  }
   function split(total, over, under, capOver = Infinity, capUnder = Infinity, step = 1) {
     if (!Number.isSafeInteger(total) || total < 2 || total > AMOUNT_LIMIT * 100 ||
         !validPrice(over) || !validPrice(under)) return null;
@@ -108,7 +130,13 @@
     const clamp = v => Math.max(min, Math.min(max, v));
     const low = clamp(Math.floor(n * b / (a + b))), high = clamp(low + 1);
     const gross = size => Math.min(size * a, (n - size) * b);
-    const used = n * step, sa = (gross(high) > gross(low) ? high : low) * step, sb = used - sa;
+    let sa = (gross(high) > gross(low) ? high : low) * step, sb = n * step - sa;
+    if (n < units && a - 1000 > 1e6 / (b - 1000) &&
+        Math.floor(Math.min(sa * a, sb * b) / 1000) <= sa + sb) {
+      const pair = positivePair(n, ca, cb, a, b, step);
+      if (pair) { sa = pair[0] * step; sb = pair[1] * step; }
+    }
+    const used = sa + sb;
     const ra = Math.floor(sa * a / 1000), rb = Math.floor(sb * b / 1000);
     return {a: sa, b: sb, used, spare: total - used, ra, rb, capReduced: n < units, remainder: total % step,
       floor: Math.min(ra, rb) - used, both: ra + rb - used,
@@ -127,15 +155,56 @@
       Math.abs(m.over + m.under + m.push - 1) <= 0.0002 &&
       (onGrid(q.line) || !m.push) && m.push < 1;
   }
-  function middleChance(low, high) {
-    if (!windowOf(low.line, high.line) || !validModel(low) || !validModel(high)) return null;
-    const a = low.model, b = high.model;
-    if (a.version !== b.version || a.at !== b.at || a.projection !== b.projection) return null;
-    // P(low < X < high) = 1 - P(X <= low) - P(X >= high).
-    // Raw wins already exclude equality. Never substitute a conditional hit rate.
-    const p = a.over + b.under - 1;
-    if (p < 0 || p > 1 || a.over < b.over + b.push - .0002 || b.under < a.under + a.push - .0002) return null;
-    return p;
+  // Only price an integer interval from coherent no-vig tails of the SAME
+  // book at BOTH half steps. A whole line is conditional on no push and is
+  // never a substitute. Two unrelated Grader reads cannot supply a PMF.
+  function bookWindows(prices, maxVig) {
+    const books = new Map(), cache = new Map();
+    for (const q of prices) {
+      if (!q.base || !q.family || !validLine(q.line) || onGrid(q.line)) continue;
+      const metrics = marketWidth(q.over, q.under);
+      if (!metrics || metrics.vig < -1e-9 || metrics.vig > maxVig + 1e-9) continue;
+      const f = noVig(q.over, q.under, 'multiplicative');
+      if (!f) continue;
+      if (!books.has(q.base)) books.set(q.base, {family:q.family, label:q.label, tails:new Map()});
+      const b = books.get(q.base);
+      b.tails.set(q.line, b.tails.has(q.line) || b.family !== q.family ? null : f[0]);
+    }
+    return (low, high) => {
+      const key = low + '|' + high;
+      if (cache.has(key)) return cache.get(key);
+      const window = windowOf(low, high);
+      if (!window) return null;
+      const left = window.first - .5, right = window.last + .5;
+      const families = new Map(), names = [];
+      for (const b of books.values()) {
+        const l = b.tails.get(left), r = b.tails.get(right);
+        if (!finite(l) || !finite(r) || l < r) continue;
+        const prior = onGrid(low) ? b.tails.get(low - .5) : l;
+        const after = onGrid(high) ? b.tails.get(high + .5) : r;
+        const lp = finite(prior) && prior >= l ? prior - l : null;
+        const hp = finite(after) && after <= r ? r - after : null;
+        if (!families.has(b.family)) families.set(b.family, []);
+        families.get(b.family).push({l,r,lp,hp});
+        names.push(b.label);
+      }
+      if (families.size < MIN_SOURCES) { cache.set(key,null); return null; }
+      const groups = [...families.values()];
+      const avg = k => groups.some(g => g.some(x => !finite(x[k]))) ? null :
+        groups.reduce((s,g) => s + g.reduce((n,x) => n + x[k],0) / g.length,0) / groups.length;
+      const l = avg('l'), r = avg('r');
+      const result = {p:l-r, below:1-l, above:r, lowPush:avg('lp'), highPush:avg('hp'), names,
+        left, right, n:groups.length};
+      cache.set(key, result);
+      return result;
+    };
+  }
+  function middleNet(book, amount) {
+    if (!book || !amount || !finite(book.lowPush) || !finite(book.highPush)) return null;
+    // Floor each side's payout first. A push refunds just that leg. A double
+    // win includes both returns, so no independent-outcomes assumption is used.
+    return amount.ra * (1 - book.below) + amount.rb * (1 - book.above) +
+      amount.a * book.lowPush + amount.b * book.highPush - amount.used;
   }
   function valueAt(conditional, price, push, fraction) {
     if (!validPrice(price) || !finite(conditional) || conditional <= 0 || conditional >= 1 ||
@@ -161,7 +230,7 @@
     }
     const missing = required.filter(id => !used.has(id));
     if (missing.length) return {missing};
-    if (families.size < minSources || sources.length > MAX_SOURCES) return null;
+    if (!MINIMA.includes(minSources) || families.size < minSources || sources.length > MAX_SOURCES) return null;
     let o = 0, u = 0, w = 0;
     for (const family of families.values()) {
       o += family.weight * family.over / family.sum;
@@ -206,9 +275,10 @@
   }
   const earliest = (n, limit) => positive(Number(n)) ? Math.min(Number(n), limit) : limit;
   const timestamp = t => typeof t === 'number' ? t * 1000 : typeof t === 'string' ? Date.parse(t) : NaN;
-  function evaluate(ctx, pane, prefs, now, filterBook = '', sort = '') {
+  function evaluate(ctx, pane, prefs, now, filterBook = '', sort = '', budget = ctx.filters?.stake) {
     const {doc, filters = {}} = ctx;
     const pair = pane !== 'ev';
+    if (ctx.doc?.method?.worksheets?.[pane] === false) return {rows:[], next:Infinity, why:[], supported:false};
     const required = Object.keys(prefs.books).filter(k => {
       const r = rowPrefs(prefs, k);
       return r.use && r.role === 'required';
@@ -236,6 +306,14 @@
       next = Math.min(next, t);
       return true;
     }
+    function checkedModel(q) {
+      const model = q.model;
+      if (!model) return q;
+      if (q.price_read === 'changed' || !validModel(q) || model.at * 1000 > now ||
+          !Number.isSafeInteger(model.until) || model.until <= now) return {...q, model:null};
+      next = Math.min(next,model.until);
+      return q;
+    }
     function include(m, legs) {
       candidates++;
       if (!matches(filters, m, legs) || filterBook && !legs.some(l => l.base === filterBook)) return false;
@@ -258,7 +336,7 @@
               1 / quote(over) + 1 / quote(under) >= 1) continue;
           const adapt = l => ({...l, odds: quote(l), base: baseOf(l.book), label: l.book_label || l.book, line: m.line});
           const a = adapt(over), b = adapt(under);
-          if (include(m, [a, b])) rows.push({sport, m, a, b, margin: 1 / (1 / a.odds + 1 / b.odds) - 1});
+          if (include(m, [a, b])) rows.push({sport, m:checkedModel(m), a, b, margin: 1 / (1 / a.odds + 1 / b.odds) - 1});
         }
         continue;
       }
@@ -267,6 +345,7 @@
       supported = true; trimmed ||= !!src.trimmed;
       for (const gap of array(src.gaps)) {
         const message = {one_sided: 'A price is missing one side.', expired: 'No current two-sided quote for a book.',
+          conflicting_price: 'Two readings of the same book disagree at the same time.',
           refund_unknown: 'A whole line lacks a confirmed refund rule.'}[gap];
         if (message) why.add(message);
       }
@@ -286,6 +365,7 @@
             if (cfg.role !== 'off' && positive(Number(cfg.weight))) {
               if (q.age > ttl) why.add('A comparison price is older than the source limit.');
               else if (q.metrics.vig > maxVig + 1e-12) why.add('A source exceeds the vig limit.');
+              else if (prefs.minWidth !== '' && q.metrics.width < Number(prefs.minWidth)) why.add('A source is below the minimum width.');
               else if (prefs.maxWidth !== '' && q.metrics.width > Number(prefs.maxWidth)) why.add('A source exceeds the width limit.');
               else {
                 const key = q.over + '|' + q.under;
@@ -296,16 +376,23 @@
               }
             }
           }
-          prices.push(q);
+          prices.push(checkedModel(q));
         }
         if (pane === 'middles') {
+          const windowPrices = bookWindows(prices, earliest(doc?.method?.wide_overround,.08));
+          const total = cents(budget);
           for (const left of prices) for (const right of prices) {
             if (left.line >= right.line || left.base === right.base || left.family === right.family) continue;
             const window = windowOf(left.line, right.line);
             if (!window) { why.add('There is no whole result strictly between two lines.'); continue; }
             const a = {...left, odds: left.over, side: 'over'}, b = {...right, odds: right.under, side: 'under'};
             if (!include(m, [a, b])) continue;
-            rows.push({sport, m, a, b, window, chance: middleChance(a, b), margin: 1 / (1 / a.odds + 1 / b.odds) - 1});
+            const book = windowPrices(left.line,right.line);
+            const amount = split(total,a.odds,b.odds,capOf(rowPrefs(prefs,a.base).cap),capOf(rowPrefs(prefs,b.base).cap),prefs.step);
+            const expected = middleNet(book,amount);
+            const gap = b.line - a.line;
+            rows.push({sport, m, a, b, window, book, expected, amount, gap, gapRate:a.line > 0 ? gap / a.line : null,
+              margin:1 / (1 / a.odds + 1 / b.odds) - 1});
           }
         } else {
           for (const q of prices) {
@@ -317,9 +404,7 @@
               continue;
             }
             if (!blendPrice) {
-              why.add(Number(prefs.minSources) > 1
-                ? 'Too few independent sources at the exact line. Select 1 under Minimum sources to allow labeled single-source comparisons.'
-                : 'No usable independent source at the exact line after excluding the target book.');
+              why.add('At least two independent sources must price this exact line after excluding the target book.');
               continue;
             }
             for (const side of ['over', 'under']) {
@@ -345,17 +430,23 @@
         if (selector === 'width') return x.target.metrics.width - y.target.metrics.width;
         return y.value.ev - x.value.ev;
       }
-      if (pane === 'middles' && selector === 'chance') return (y.chance ?? -1) - (x.chance ?? -1) || y.margin - x.margin;
+      if (selector === 'start') return timestamp(x.m.start_utc) - timestamp(y.m.start_utc);
+      if (pane === 'middles' && selector === 'chance') return (y.book?.p ?? -1) - (x.book?.p ?? -1) || y.margin - x.margin;
+      if (pane === 'middles' && selector === 'ev') return (y.expected ?? -Infinity) - (x.expected ?? -Infinity) || y.margin - x.margin;
+      if (pane === 'middles' && selector === 'gap') return y.gap - x.gap;
+      if (pane === 'middles' && selector === 'gapRate') return (y.gapRate ?? -1) - (x.gapRate ?? -1);
       if (pane === 'middles' && selector === 'window') return y.window.last - y.window.first - (x.window.last - x.window.first);
       return y.margin - x.margin;
     });
     if (candidates > 0 && !matched) why.add('Change the sport, book, side or search filter to see available prices.');
     else if (matched && !rows.length) why.add('Lower your expected return or Kelly minimum to see more prices.');
+    if (pane === 'middles' && rows.length > MIDDLE_LIMIT) { rows.length = MIDDLE_LIMIT; trimmed = true; }
     return {rows, next, why: [...why], trimmed, supported};
   }
 
   const esc = t => String(t ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
   const pct = x => finite(x) ? (x * 100).toFixed(2) + '%' : '—';
+  const pct1 = x => finite(x) ? (x * 100).toFixed(1) + '%' : '—';
   const dollars = n => finite(n) ? (n < 0 ? '−' : '') + '$' + (Math.abs(n) / 100).toFixed(2) : '—';
   const delta = x => (x > 0 ? '+' : '') + pct(x);
   const net = x => (x > 0 ? '+' : '') + dollars(x);
@@ -378,10 +469,10 @@
       const d = JSON.parse(root.localStorage.getItem(KEY) || 'null');
       if (!d || typeof d !== 'object') return p;
       if (own(METHODS, d.method)) p.method = d.method;
-      if ([1, 2, 3, 4, 5, 6].includes(d.minSources)) p.minSources = d.minSources;
+      if (MINIMA.includes(d.minSources)) p.minSources = d.minSources;
       if ([0, 0.1, 0.25, 0.5, 0.75, 1].includes(d.kelly)) p.kelly = d.kelly;
       if (STEPS.includes(d.step)) p.step = d.step;
-      for (const k of ['maxVig', 'maxWidth', 'minEV', 'minKelly']) {
+      for (const k of ['maxVig', 'minWidth', 'maxWidth', 'minEV', 'minKelly']) {
         if (d[k] !== undefined && validField(k, String(d[k]))) p[k] = d[k];
       }
       for (const [id, r] of Object.entries(d.books || {}).slice(0, 128)) {
@@ -401,7 +492,7 @@
       const n = cents(raw);
       return n !== null && n >= (k === 'cap' ? 0 : k === 'total' ? 2 : 1);
     }
-    if (!raw) return ['maxWidth', 'minEV', 'minKelly'].includes(k);
+    if (!raw) return ['minWidth', 'maxWidth', 'minEV', 'minKelly'].includes(k);
     if (!/^(?:\d{1,6}(?:\.\d{0,2})?|\.\d{1,2})$/.test(raw)) return false;
     const v = Number(raw);
     if (k === 'weight') return v <= 100;
@@ -447,24 +538,31 @@
     const pair = v.pane !== 'ev', mid = v.pane === 'middles';
     const targetTabs = !pair && v.books.size ? `<div class="pg-targets" role="group" aria-label="Price to compare">
       ${[['', 'All books'], ...v.books].map(([id, label]) => `<button type="button" data-pg-target="${esc(id)}" aria-pressed="${v.target === id}">${esc(label)}</button>`).join('')}</div>` : '';
-    const sortOpts = mid ? [['', 'Board order'], ['window', 'Widest window'], ['chance', 'Model probability'], ['margin', 'Outside return'], ['fresh', 'Latest prices']]
-      : pair ? [['', 'Board order'], ['margin', 'Highest return'], ['fresh', 'Latest prices']]
+    const sortOpts = mid ? [['', 'Board order'], ['ev', 'Expected net'], ['chance', 'Books’ window chance'], ['window', 'Widest window'],
+      ['gap', 'Largest line gap'], ['gapRate', 'Gap percentage'], ['start', 'Earliest start'], ['margin', 'Outside return'], ['fresh', 'Latest prices']]
+      : pair ? [['', 'Board order'], ['margin', 'Highest return'], ['start', 'Earliest start'], ['fresh', 'Latest prices']]
         : [['', 'Board order'], ['ev', 'Expected return'], ['kelly', 'Kelly size'], ['width', 'Narrowest width'], ['chance', 'Fair chance'], ['fresh', 'Latest prices']];
     const fields = pair ? input('total', v.total, 'Total budget ($)', 'Enter total') +
       list('step', prefs.step, STEPS.map(n => [n, dollars(n)]), 'Stake increment') :
       list('method', prefs.method, Object.entries(METHODS), 'Remove the vig') +
-      list('minSources', prefs.minSources, [1, 2, 3, 4, 5, 6].map(n => [n, n === 1 ? '1 · single source' : String(n)]), 'Minimum sources') +
+      list('minSources', prefs.minSources, MINIMA.map(n => [n, String(n)]), 'Minimum sources') +
       input('maxVig', prefs.maxVig, 'Max source vig (%)', '0 to 8') +
+      input('minEV', prefs.minEV, 'Min EV (%)', 'Any') +
+      input('minWidth', prefs.minWidth, 'Min width (¢)', 'Any') +
       input('maxWidth', prefs.maxWidth, 'Max width (¢)', 'Any') +
       list('kelly', prefs.kelly, [0, 0.1, 0.25, 0.5, 0.75, 1].map(n => [n, n ? n + '×' : 'Off']), 'Kelly multiplier') +
       input('bankroll', v.bankroll, 'Bankroll ($)', 'Optional') +
-      input('minKelly', prefs.minKelly, 'Min Kelly (%)', 'Any') +
-      input('minEV', prefs.minEV, 'Min EV (%)', 'Any');
+      input('minKelly', prefs.minKelly, 'Min Kelly (%)', 'Any');
     const about = mid ? 'The lower Over and higher Under both win only inside the window. Either outside result can lose money.'
       : pair ? 'Split one budget between two fresh prices on the same line. Amounts use whole cents. A push or void can return the stakes.'
         : 'Compare the target book against independent two-sided prices at the same line. The target’s own feed never counts as a source.';
-    return `<div class="pg-intro"><p>${about}</p><button type="button" data-pg-action="close" aria-label="Close price research">Close</button></div>
-      ${targetTabs}<div class="pg-fields">${fields}${list('sort', v.sort, sortOpts, 'Sort by')}</div>
+    const close = '<button type="button" data-pg-action="close" aria-label="Close price research">Close</button>';
+    const header = v.sheet ? `<div class="pg-sheet-bar"><h4>Advanced EV</h4>
+      <button type="button" data-pg-action="prices">Prices</button>${close}</div>` : '';
+    return `${header}<div class="pg-intro"><p>${about}</p>${v.sheet ? '' : close}</div>
+      ${targetTabs}${pair ? '<div class="pg-pair-controls">' : ''}
+      <div class="pg-fields${pair ? ' pg-budget' : ''}">${fields}${pair ? '' : list('sort', v.sort, sortOpts, 'Sort by')}</div>
+      ${pair ? `<div class="pg-pair-sort">${list('sort', v.sort, sortOpts, 'Sort by')}</div></div>` : ''}
       ${myBooks(v)}
       <div class="pg-commit"><button type="button" data-pg-action="save">Save settings</button><button type="button" data-pg-action="reset">Reset</button>
       <span class="pg-note" role="status"></span></div>
@@ -486,13 +584,37 @@
   }
   function sidePrice(l, stake, gross, cap) {
     const applied = oddsMilli(l.odds) / 1000;
+    const time = new Date(timestamp(l.seen_at));
+    const brief = time.toLocaleTimeString([], {hour:'numeric', minute:'2-digit'});
     return `<div class="pg-side"><b>${sideName(l.side)} ${esc(l.line)}</b>
       <span>${esc(l.label)}</span><strong title="Quoted decimal price ${esc(l.odds)}">${esc(oddsText(l.odds))}</strong>
-      <small>${esc(origin(l))}</small>
-      <small>Read ${esc(stamp(l.seen_at))}</small>
+      <small>${esc(origin(l))} · <time datetime="${time.toISOString()}" title="Read ${esc(stamp(l.seen_at))}">${esc(brief)}</time></small>
       ${applied !== l.odds ? `<small>Using ${applied.toFixed(3)} for stakes</small>` : ''}
       ${stake == null ? '' : `<div class="pg-stake"><span>Stake</span><b>${dollars(stake)}</b></div><div class="pg-stake"><span>Returns</span><b>${dollars(gross)}</b></div>`}
       ${finite(cap) ? `<small>Your cap ${dollars(cap)}</small>` : ''}</div>`;
+  }
+  function graderContext(q) {
+    const m = q?.model;
+    if (!m || !validModel(q) || !['over','under'].includes(m.side) || !finite(m.printed) ||
+        m.printed < 0 || m.printed > 1 || !m.source) return '';
+    const label = ['A','B','C','Lean'].includes(m.grade) ? ' · ' + m.grade : '';
+    const units = finite(m.units) && m.units > 0 ? ' · Grader stake ' + m.units + 'U' : '';
+    return `<p class="pg-model">Grader · ${esc(m.source)} · ${sideName(m.side)} ${esc(q.line)} <strong>${pct1(m.printed)}${label}</strong>${units}</p>`;
+  }
+
+  function windowBand(r, range) {
+    const b = r.book;
+    const labels = `<div class="pg-window-labels"><span>Over ${r.a.line}</span><strong>Both win ${range}</strong><span>Under ${r.b.line}</span></div>`;
+    if (!b) return `<div class="pg-window">${labels}<small>Two independent books need current prices on both boundaries for an estimate.</small></div>`;
+    const strip = `<div class="pg-strip" aria-hidden="true">
+      <i style="flex:${b.below}"></i><i style="flex:${b.p}"></i><i style="flex:${b.above}"></i></div>`;
+    const detail = `<div class="pg-window-labels"><span>Below ${pct1(b.below)}</span><strong>${pct1(b.p)}</strong><span>Above ${pct1(b.above)}</span></div>`;
+    return `<div class="pg-window">${labels}${strip}${detail}
+      <small>Books’ window chance · ${esc(b.names.join(' + '))}</small>
+      <details class="pg-evidence"><summary>How this window is priced</summary>
+        <p>Each book prices ${b.left} and ${b.right}. The difference between the two Over chances after removing the margin gives the window chance. Each independent source counts once.</p>
+        ${r.amount && r.expected == null ? '<p>A refund can change the total. The prices needed to estimate a push are missing.</p>' : ''}
+      </details></div>`;
   }
   function valueCard(v, r) {
     const q = r.target, value = r.value;
@@ -500,44 +622,49 @@
     const bankroll = cents(v.bankroll);
     const ideal = bankroll ? Math.floor(bankroll * value.kelly) : null;
     const amount = ideal == null ? null : Math.min(ideal, cap);
-    const badge = r.agrees ? '<span class="pg-agree">Model + market agree</span>' : '';
-    const single = r.blend.n === 1 ? '<span class="pg-badge">Single source</span>' : '';
+    const badge = r.agrees ? '<span class="pg-agree">Grader and books agree</span>' : '';
     const prices = r.blend.sources.map(x =>
       `<li><div><b>${esc(x.label)}</b><small>${esc(x.weight)}× · ${pct(x.share)} of blend</small></div>
-        <div><b>${pct(x.fair[q.side === 'over' ? 0 : 1])}</b><small>Vig ${pct(x.metrics.vig)} · ${esc(x.metrics.width)}¢</small></div>
+        <div><b>${pct1(x.fair[q.side === 'over' ? 0 : 1])}</b><small>Vig ${pct(x.metrics.vig)} · ${esc(x.metrics.width)}¢</small></div>
         <small>${esc(origin(x))} · ${esc(stamp(x.seen_at))}${x.shared ? ' · Shared feed' : ''}</small>
         <small>Over ${esc(oddsText(x.over))} · Under ${esc(oddsText(x.under))}</small></li>`).join('');
     return `<article class="pg-result"><div class="pg-cardtop">${identity(v, r)}
       <div class="pg-feature"><span>EV</span><strong class="${sign(value.ev)}">${delta(value.ev)}</strong></div></div>
-      <div class="pg-badges">${badge}${single}</div>
+      <div class="pg-badges">${badge}</div>
       <div class="pg-target"><b>${sideName(q.side)} ${esc(q.line)} · ${esc(q.label)}${q.line_type === 'alternate' ? ' · Alternate' : ''}</b><span title="Decimal price ${esc(q.odds)}">${esc(oddsText(q.odds))}</span></div>
-      <dl class="pg-metrics">${metric('Fair chance', pct(value.fair))}${metric('Needs', pct(value.need))}${metric('Fair odds', oddsText(1 / value.fair))}
+      ${graderContext(q)}
+      <dl class="pg-metrics">${metric('Fair chance', pct1(value.fair))}${metric('Needs', pct1(value.need))}${metric('Fair odds', oddsText(1 / value.fair))}
         ${metric('Vig', pct(q.metrics.vig))}${metric('Width', q.metrics.width + '¢')}
         ${metric('Kelly ' + prefs.kelly + '×', pct(value.kelly))}</dl>
-      ${amount == null ? '' : `<p>Kelly amount <b>${dollars(amount)}</b>${ideal > cap ? ' · capped at your limit' : ''}</p>`}
-      ${onGrid(q.line) ? `<p>Push ${pct(r.push)}. Fair chance and break-even exclude pushes. EV includes the refund.</p>` : ''}
+      ${amount == null ? '' : `<p>Kelly at your settings <b>${dollars(amount)}</b>${ideal > cap ? ' · capped at your limit' : ''}</p>`}
+      ${onGrid(q.line) ? `<p>Push ${pct1(r.push)}. Fair chance and break-even exclude pushes. EV includes the refund.</p>` : ''}
       <details class="pg-evidence"><summary>${r.blend.n} independent ${r.blend.n === 1 ? 'source' : 'sources'} · ${esc(METHODS[prefs.method])}</summary>
       <p>${esc(q.label)} · ${esc(origin(q))} · ${esc(stamp(q.seen_at))}. All sources quote ${esc(q.line)}.</p><ul>${prices}</ul></details></article>`;
   }
   function pairCard(v, r) {
     const a = r.a, b = r.b, middle = !!r.window;
     const ca = capOf(rowPrefs(prefs, a.base).cap), cb = capOf(rowPrefs(prefs, b.base).cap);
-    const amount = split(cents(v.total), a.odds, b.odds, ca, cb, prefs.step);
+    const amount = middle ? r.amount : split(cents(v.total), a.odds, b.odds, ca, cb, prefs.step);
+    const limits = amount?.capReduced ? [[a,ca,amount.a],[b,cb,amount.b]]
+      .filter(([,cap,stake]) => finite(cap) && stake + prefs.step > cap)
+      .map(([q,cap]) => esc(q.label) + ' ' + dollars(cap)).join(' and ') : '';
     const range = middle && (r.window.first === r.window.last ? String(r.window.first) : r.window.first + '–' + r.window.last);
-    const figure = middle ? range : amount ? net(amount.floor) : '—';
-    const badge = middle ? 'Both win at' : 'Lower net';
+    const figure = middle ? (finite(r.expected) ? net(Math.round(r.expected)) : range) : amount ? net(amount.floor) : '—';
+    const badge = middle ? (finite(r.expected) ? 'Expected net' : 'Both win at') : 'Lower net';
     const endpoint = middle && amount ? [onGrid(a.line) ? 'At ' + a.line + ', Over pushes · ' + net(amount.lowPush) : '',
       onGrid(b.line) ? 'At ' + b.line + ', Under pushes · ' + net(amount.highPush) : ''].filter(Boolean) : [];
     return `<article class="pg-result"><div class="pg-cardtop">${identity(v, r)}
       <div class="pg-feature"><span>${badge}</span><strong class="${!middle && amount ? sign(amount.floor) : ''}">${esc(figure)}</strong></div></div>
+      ${middle ? windowBand(r,range) : graderContext(r.m)}
       <div class="pg-sides">${sidePrice(a, amount?.a, amount?.ra, ca)}${sidePrice(b, amount?.b, amount?.rb, cb)}</div>
       ${amount ? `<dl class="pg-metrics">${metric('Total', dollars(amount.used))}
-        ${middle ? metric('Both win', net(amount.both), sign(amount.both)) + metric('Model chance', pct(r.chance))
+        ${middle ? metric('Both win', net(amount.both), sign(amount.both)) +
+          (finite(r.expected) ? metric('EV at stake', delta(r.expected / amount.used), sign(r.expected)) : metric('Line gap', r.gap))
           : metric('Lower return', dollars(Math.min(amount.ra, amount.rb))) + metric('Net rate', delta(amount.floor / amount.used), sign(amount.floor))}
         ${middle ? metric('Below ' + a.line, net(amount.rb - amount.used), sign(amount.rb - amount.used))
           + metric('Above ' + b.line, net(amount.ra - amount.used), sign(amount.ra - amount.used)) : ''}
         ${amount.spare > 0 ? metric('Unused', dollars(amount.spare)) : ''}</dl>
-        ${amount.capReduced ? '<p>Your cap reduced the total so the two returns stay balanced.</p>' : ''}
+        ${amount.capReduced ? `<p>Scaled to your ${limits || 'book'} limit. The remaining budget stays unused.</p>` : ''}
         ${amount.remainder ? `<p>${dollars(amount.remainder)} of the budget is below the ${dollars(prefs.step)} increment.</p>` : ''}
         ${!middle && amount.floor <= 0 ? '<p>There is no positive margin at this amount after rounding.</p>' : ''}
         ${!middle && onGrid(a.line) ? `<p>At ${esc(a.line)} both stakes are refunded. Net $0.00.</p>` : ''}
@@ -545,9 +672,7 @@
         : ca === 0 || cb === 0 ? `<p>Zero stake cap on ${esc([ca === 0 ? a.label : '', cb === 0 ? b.label : ''].filter(Boolean).join(' and '))}. This pair needs both stakes.</p>`
         : Math.min(ca, cb) < prefs.step ? `<p>A book’s cap is below the ${dollars(prefs.step)} stake increment.</p>`
         : '<p>A positive stake on both sides is required. Check your caps and budget.</p>'}
-      ${middle && r.chance == null ? `<p>Model chance unavailable. ${!validModel(a) || !validModel(b)
-        ? 'One or both lines lack a released win and push probability at the current price.'
-        : 'The two lines do not have consistent probabilities from the same forecast.'}</p>` : ''}</article>`;
+      </article>`;
   }
 
   function emptyState(v, result) {
@@ -570,6 +695,7 @@
         weight: 'In My books, use a weight from 0 to 100.',
         maxVig: 'Set maximum vig from 0% to 8%.',
         minKelly: 'Set minimum Kelly from 0% to 100% or clear it.',
+        minWidth: 'Enter a nonnegative width up to 100,000¢ or clear it.',
         maxWidth: 'Enter a nonnegative width up to 100,000¢ or clear it.',
         minEV: 'Enter a nonnegative minimum EV up to 100,000% or clear it.'
       }[el.dataset.pgField]);
@@ -578,6 +704,10 @@
     if (v.pane !== 'ev' && cents(v.total) < 2 * prefs.step)
       return 'Two stakes at this increment need a budget of at least ' + dollars(2 * prefs.step) + '.';
     if (v.pane === 'ev') {
+      if (prefs.minWidth !== '' && prefs.maxWidth !== '' && Number(prefs.minWidth) > Number(prefs.maxWidth)) {
+        v.body.querySelector('[data-pg-field="minWidth"]').setAttribute('aria-invalid', 'true');
+        return 'Minimum width cannot exceed maximum width.';
+      }
       let count = 0;
       for (const [id, name] of v.options) {
         const cfg = rowPrefs(prefs, id);
@@ -602,7 +732,7 @@
       return;
     }
     const now = typeof v.ctx.serverNow === 'function' ? v.ctx.serverNow() : Date.now();
-    const result = evaluate(v.ctx, v.pane, prefs, now, v.target, v.sort);
+    const result = evaluate(v.ctx, v.pane, prefs, now, v.target, v.sort, v.total);
     const count = result.rows.length, last = Math.max(0, Math.ceil(count / PER_PAGE) - 1);
     v.page = Math.min(v.page, last);
     const step = v.page * PER_PAGE;
@@ -613,7 +743,8 @@
       : 'Each pair is a separate scenario. Returns use decimal prices rounded down to three places, then pay down to the cent. A void can change the outcome.';
     const previous = new Set([...box.querySelectorAll('.pg-evidence[open]')].map(el => el.closest('[data-pg-key]').dataset.pgKey));
     const rows = page.map(r => {
-      const k = JSON.stringify([r.sport, r.m.player, r.m.event, r.m.stat, r.m.period, r.m.start_utc, r.target?.book, r.target?.line, r.target?.side]);
+      const k = JSON.stringify([r.sport, r.m.player, r.m.event, r.m.stat, r.m.period, r.m.start_utc, r.target?.book, r.target?.line, r.target?.side,
+        r.a?.book, r.a?.line, r.b?.book, r.b?.line]);
       return `<div data-pg-key="${esc(k)}">${v.pane === 'ev' ? valueCard(v, r) : pairCard(v, r)}</div>`;
     }).join('');
     box.innerHTML = `<div class="pg-count" role="status">${count ? `${step + 1}–${step + page.length} of ${count} ${v.pane === 'middles' ? 'windows' : v.pane === 'ev' ? 'prices' : 'pairs'}` : ''}
@@ -628,13 +759,36 @@
   }
 
   function display(v, pane) {
+    if (pane && !v.tabs.includes(pane)) return;
     clearTimeout(v.timer);
     if (v.pane !== pane) { v.page = 0; v.sort = ''; }
     v.pane = pane;
+    v.outer.dataset.worksheet = pane;
     for (const el of v.outer.querySelectorAll('[data-pg-pane]')) el.setAttribute('aria-expanded', String(el.dataset.pgPane === pane));
+    // Use the native top layer for a narrow EV worksheet. Focus and escape
+    // stay inside this panel, even when the host uses a nested board scroller.
+    if (pane !== 'ev' && v.sheet) {
+      v.sheet.close();
+      v.sheet.before(v.body);
+      v.sheet.remove();
+      v.sheet = null;
+    } else if (pane === 'ev' && !v.sheet && root.matchMedia?.('(max-width: 560px)').matches &&
+        typeof root.HTMLDialogElement?.prototype?.showModal === 'function') {
+      v.sheet = document.createElement('dialog');
+      v.sheet.className = 'pg-ev-sheet';
+      v.sheet.setAttribute('aria-label', 'Advanced EV');
+      v.body.before(v.sheet);
+      v.sheet.append(v.body);
+      v.sheet.addEventListener('cancel', e => {
+        e.preventDefault();
+        display(v, '');
+        v.outer.querySelector('[data-pg-pane="ev"]').focus({preventScroll: true});
+      });
+    }
     v.body.hidden = !pane;
     v.body.innerHTML = pane ? controls(v) : '';
     if (pane) repaint(v);
+    if (v.sheet && !v.sheet.open) v.sheet.showModal();
   }
   function update(v, el) {
     const field = el.dataset.pgField, group = el.closest('[data-pg-book]');
@@ -659,7 +813,7 @@
     } else if (['sort', 'bankroll', 'total'].includes(field)) {
       v[field] = value;
       if (field === 'total') v.edited = true;
-    } else if (['method', 'minSources', 'maxVig', 'maxWidth', 'kelly', 'minKelly', 'minEV', 'step'].includes(field)) {
+    } else if (['method', 'minSources', 'maxVig', 'minWidth', 'maxWidth', 'kelly', 'minKelly', 'minEV', 'step'].includes(field)) {
       prefs[field] = ['minSources', 'kelly', 'step'].includes(field) ? Number(value) : value;
     }
     repaint(v);
@@ -681,6 +835,12 @@
       if (pgAction === 'close') {
         const old = v.pane; display(v, '');
         v.outer.querySelector('[data-pg-pane="' + old + '"]').focus({preventScroll: true});
+      } else if (pgAction === 'prices') {
+        const dest = v.body.querySelector('.pg-warning:not([hidden]), .pg-readout');
+        if (dest) {
+          dest.tabIndex = -1; dest.focus({preventScroll: true});
+          dest.scrollIntoView({block: 'start'});
+        }
       } else if (pgTarget != null) {
         v.target = pgTarget; v.page = 0;
         for (const tab of v.body.querySelectorAll('[data-pg-target]')) tab.setAttribute('aria-pressed', String(tab === b));
@@ -716,21 +876,22 @@
   // Called by paintMarketResults only behind its existing feature gate. The host
   // replaces its result HTML regularly, so keep this worksheet as a sibling.
   function mount(anchor, ctx) {
-    if (!anchor || !['ev', 'arb'].includes(ctx?.mode)) {
+    const tabs = (ctx?.mode === 'ev' ? ['ev'] : ['arb','middles']).filter(p => ctx?.doc?.method?.worksheets?.[p] !== false);
+    if (!anchor || !['ev', 'arb'].includes(ctx?.mode) || !tabs.length) {
       if (active) { clearTimeout(active.timer); active.outer.remove(); active = null; }
       return;
     }
     if (!prefs) prefs = readPrefs();
-    if (!active || active.anchor !== anchor || !active.outer.isConnected || active.ctx.mode !== ctx.mode) {
+    if (!active || active.anchor !== anchor || !active.outer.isConnected || active.ctx.mode !== ctx.mode ||
+        active.tabs.join() !== tabs.join()) {
       if (active) { clearTimeout(active.timer); active.outer.remove(); }
       const outer = document.createElement('section');
       outer.className = 'pg-pricing'; outer.setAttribute('aria-label', 'Price research');
-      const tabs = ctx.mode === 'ev' ? ['ev'] : ['arb', 'middles'];
       outer.innerHTML = `<div class="pg-tabs"><span>Price research</span><div role="group" aria-label="Pricing tools">
         ${tabs.map(p => `<button type="button" data-pg-pane="${p}" aria-expanded="false" aria-controls="hub-price-worksheet">${panes[p]}</button>`).join('')}
       </div></div><div id="hub-price-worksheet" hidden></div>`;
       anchor.before(outer);
-      active = {outer, anchor, ctx, body: outer.querySelector('#hub-price-worksheet'), pane: '', page: 0, target: '',
+      active = {outer, anchor, ctx, tabs, body: outer.querySelector('#hub-price-worksheet'), pane: '', page: 0, target: '',
         sort: '', bankroll: '', booksOpen: false, total: String(ctx.filters?.stake ?? ''), timer: 0};
       bind(active);
     }
@@ -753,18 +914,21 @@
   function openMiddles() {
     pendingMiddle = true;
     if (active?.ctx.mode === 'arb' && active.outer.isConnected) {
-      pendingMiddle = false; display(active, 'middles');
+      pendingMiddle = false;
+      if (!active.tabs.includes('middles')) return;
+      display(active, 'middles');
       active.outer.scrollIntoView({block: 'start'});
     }
   }
   function openValue() {
-    if (active?.ctx.mode !== 'ev' || !active.outer.isConnected) return;
+    if (active?.ctx.mode !== 'ev' || !active.outer.isConnected || !active.tabs.includes('ev')) return;
     display(active, 'ev');
+    if (active.sheet) return;
     active.outer.querySelector('[data-pg-pane="ev"]').focus({preventScroll: true});
     active.outer.scrollIntoView({block: 'start'});
   }
   if (typeof module !== 'undefined' && module.exports) {
-    module.exports = {noVig, marketWidth, split, cents, windowOf, middleChance, valueAt, blend, defaults, evaluate, validField};
+    module.exports = {noVig, marketWidth, split, cents, windowOf, bookWindows, middleNet, valueAt, blend, defaults, evaluate, validField};
   }
   if (root) root.ScoutPricing = {mount, openMiddles, openValue, marketWidth};
 })(typeof window === 'undefined' ? null : window);

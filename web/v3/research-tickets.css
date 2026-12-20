@@ -5,7 +5,7 @@
 #u-hub .rt-wrap{border:1px solid var(--sc-edge);background:var(--sc-s2);border-radius:12px;overflow:hidden}
 #u-hub .rt-wrap *{box-sizing:border-box}
 #u-hub :is(.rt-wrap,.rt-offer) button{
-  display:inline-flex;align-items:center;justify-content:center;gap:6px;min-width:0;max-width:100%;min-height:38px;
+  display:inline-flex;align-items:center;justify-content:center;gap:6px;min-width:0;max-width:100%;min-height:44px;
   padding:8px 11px;border:1px solid var(--sc-edge);border-radius:8px;background:var(--sc-s2);
   color:var(--sc-text);font:600 13px/1.3 var(--sc-font);white-space:normal;cursor:pointer;
 }
@@ -40,7 +40,9 @@
 #u-hub .rt-wrap .rt-note:empty{display:none}
 #u-hub .rt-wrap .rt-note[data-error=true]{border-left:3px solid var(--sc-accent);padding-left:8px}
 @media(max-width:650px){
-  #u-hub :is(.rt-wrap,.rt-offer) button{min-height:44px}
-  #u-hub .rt-wrap :is(.rt-body,.rt-item){padding:9px}
+  #u-hub .rt-wrap :is(.rt-body,.rt-item){padding:10px}
+  #u-hub :is(.rt-wrap,.rt-offer) button{scroll-margin-block:84px}
+  #u-hub .rt-wrap .rt-actions button{flex:1 1 auto}
+  #u-hub .rt-wrap .rt-state{margin-block:6px}
   #u-hub .rt-offer button{flex-basis:86px}
 }
