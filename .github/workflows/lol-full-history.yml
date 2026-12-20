@@ -129,7 +129,7 @@ jobs:
       - run: pip install -r requirements-test.txt playwright==1.63.0
       - run: python -m playwright install --with-deps chromium
       - name: Redesign ports, v3 shell and landing, hub structure (isolated fixtures)
-        run: python -m pytest tests/test_ui_next_ported_shell_market_browser.py tests/test_ev_navigation_1216.py tests/test_ui_next_ported_audit_browser.py tests/test_ui_next_ported_research_roles_browser.py tests/test_ui_next_ported_structure_browser.py tests/test_ui_next_ported_cards_browser.py tests/test_hub_structure_browser.py tests/test_card_and_chips_browser.py tests/test_ui_v3_browser.py tests/test_ui_v3_integration_browser.py tests/test_cs2_matchups.py tests/test_cs2_matchups_browser.py tests/test_matchup_record_browser.py sports/tests/test_nba_starter_classic_1216.py tests/test_ui_v3_org_browser.py::test_edge_tools_are_one_tap_apart tests/test_ui_v3_moneylines_market_browser.py tests/test_landing_multi3_browser.py tests/test_research_routes_1220.py -q -p no:cacheprovider --junitxml=test-results/browser-ported.xml
+        run: python -m pytest tests/test_ui_next_ported_shell_market_browser.py tests/test_ev_navigation_1216.py tests/test_ui_next_ported_audit_browser.py tests/test_ui_next_ported_research_roles_browser.py tests/test_ui_next_ported_structure_browser.py tests/test_ui_next_ported_cards_browser.py tests/test_hub_structure_browser.py tests/test_card_and_chips_browser.py tests/test_ui_v3_browser.py tests/test_ui_v3_integration_browser.py tests/test_cs2_matchups.py tests/test_cs2_matchups_browser.py tests/test_matchup_record_browser.py sports/tests/test_nba_starter_classic_1216.py tests/test_ui_v3_org_browser.py::test_edge_tools_are_one_tap_apart tests/test_ui_v3_moneylines_market_browser.py tests/test_landing_multi3_browser.py -q -p no:cacheprovider --junitxml=test-results/browser-ported.xml
       - name: Preserve test results even when checks fail
         if: always()
         uses: actions/upload-artifact@v4
@@ -154,7 +154,7 @@ jobs:
       - name: Phone overlap, ladders and touch targets (isolated fixtures)
         env:
           FIX_SHOTS: test-results/mobile-screenshots
-        run: python -m pytest tests/test_ui_next_mobile_overlap_browser.py tests/test_bugfix_1216_browser.py tests/test_team_odds_1216_browser.py tests/test_ui_v3_two_map_history_browser.py tests/test_audit_cards_1210_browser.py tests/test_ui_v3_card_layout3_browser.py tests/test_ui_v3_faces_browser.py tests/test_ui_v3_card_assets_load700.py tests/test_card_speed_1204_browser.py tests/test_qa_boards_1210_browser.py tests/test_qa_boards_books_1210_browser.py tests/test_ui_qol_1216_browser.py -q -p no:cacheprovider --junitxml=test-results/browser-mobile.xml
+        run: python -m pytest tests/test_ui_next_mobile_overlap_browser.py tests/test_bugfix_1216_browser.py tests/test_team_odds_1216_browser.py tests/test_ui_v3_two_map_history_browser.py tests/test_audit_cards_1210_browser.py tests/test_ui_v3_card_layout3_browser.py tests/test_ui_v3_faces_browser.py tests/test_ui_v3_card_assets_load700.py tests/test_card_speed_1204_browser.py tests/test_qa_boards_1210_browser.py tests/test_qa_boards_books_1210_browser.py tests/test_ui_qol_1216_browser.py tests/test_research_routes_1220.py -q -p no:cacheprovider --junitxml=test-results/browser-mobile.xml
       - name: Preserve test results even when checks fail
         if: always()
         uses: actions/upload-artifact@v4
