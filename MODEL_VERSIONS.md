@@ -1,5 +1,16 @@
 # Grader versions (test week from the 2026-10-07 freeze)
 
+## 2026-12-20 · unpark-1220: six parked switches on by default (owner: "No more shadow tests")
+
+No model tag change: no forecast, chance, letter or side moves. Each switch is read with default ON; `=0` (or false / off / no) is the rollback.
+
+- `LOL_RECORD_PER_PROP=0` - pm-1: the member LoL record counts one result per player / stat / maps in each series (about 1,068 picks at 54.9% -> about 400 at about 51.2%, same results, each prop once). A learning.json without the pm-1 block still reads the line cohort.
+- `AUTOBUILD_POOL_AGE_LOL=0` - Auto-build leaves out LoL legs whose quote was not re-read within 15 minutes (the same rule LoL check_leg / Track applies).
+- `SCOUT_AUDIT1215_LOLDAY=0` - audit-1215 #73: an upcoming LoL Esports match listed across 00:00 UTC links to the adjacent day's Leaguepedia series (same two teams, within 3 h).
+- `SLIP_RESEARCH_PUSH=0` - sp-1: an untyped NBA / NFL slip leg takes its push chance off rank_p and the all-hit chance (replay on the 2026-12-20 boards, scripts/replay_research_push.py: NBA 79 / NFL 48 pool legs, none with a push chance, 0 of 32 slips changed).
+- `PP_OPEN_LINK=0` (both services) - "Open in PrizePicks" (pre-filled lineup) and "Open Underdog" (line market screen) on checked slips; owner-tested 2026-10-28 / 10-29.
+- `SCOUT_ONESIDED_STAKE_RULE=0` - os-3 (section below): a one-sided stake follows payout_cover(). Goblin / demon picks and Underdog picks at a modified or unconfirmed multiplier have no published payout, so they carry no stake (the row keeps its side, chance and letter and names the reason). 2026-12-20 boards: 0 positive stakes removed.
+
 ## 2026-12-20 · CS2 match context and exposure
 
 Linux default tag changes from `3fb51dd470` to `36b31540b4`, or from `d8e6aa621b` to `3983c08dbc` with only scoped N0 active. The tag includes cs2_match_context.py and both settings below. Keep old receipts under their original tag.
@@ -375,7 +386,7 @@ Keep each trial paired with the same offered line, side, event, period, observat
   NFL 1227: units>0 422 -> 422; not actionable 18 -> 61 (18 Grader side not offered + 43 research rows, model on the missing
   side); 11 one-sided rows on the model's side keep their stakes. Soccer 76 and tennis 462: units>0 76 / 456 unchanged; tennis
   not actionable 0 -> 5 (Underdog one-sided Leans at 5-24%, already unstaked). LoL board empty at the read.
-- **Owner decision, flag OFF:** `SCOUT_ONESIDED_STAKE_RULE=1` stakes a one-sided line only when its ACTUAL payout is one the
+- **Owner decision, flag OFF (default ON since 2026-12-20, unpark-1220; rollback `SCOUT_ONESIDED_STAKE_RULE=0`):** `SCOUT_ONESIDED_STAKE_RULE=1` stakes a one-sided line only when its ACTUAL payout is one the
   staking policy prices (gradecore.policy: a letter / stake only when the chance beats the payout's break-even): Underdog at a
   1.0x pick payout (verified table, 2-pick 53.45%), a sportsbook price (1/price), an exchange ask; the line settles the way Grader
   reviews it (slip_ok); and the chance beats that break-even. Not covered: goblin / demon, Underdog picks at a modified payout
