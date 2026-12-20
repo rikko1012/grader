@@ -647,13 +647,24 @@ def main():
     bound_cache()                   # drain-1119: archived results are read through a smaller file cache
     from . import storage_room
     storage_room.apply(boards.root(args.sport).parent, args.sport)   # the stores' write stops (SPORTS_EXPANSION_ROOM=0 = the old ones)
+    # storage-1220 review: the scheduler runs `python -m sports.expansion_learning`, so THIS file is __main__, a second
+    # copy of the module. storage_room sets the limit on the imported sports.expansion_learning; carry it to the copy
+    # whose capture() / storage() run here, else the soccer learning raise never reaches capture (stays 200 MiB) while the
+    # repack's status refresh (imported copy) reports 512 / not full. Imported normally (tests): the same module, no-op.
+    global MAX_BYTES
+    from . import expansion_learning as imported
+    MAX_BYTES=imported.MAX_BYTES
     result=cycle(args.sport)
     # storage-1220: lossless rowid-preserving repack of the archived rows, AFTER the cycle and in its own window (the
     # scheduler kills this job at 45 s); SPORTS_REPACK_1220=0 = no repack and the cycle's own status file unchanged.
     from . import expansion_repack
     if expansion_repack.enabled():
         window=min(expansion_repack.budget_s(), max(0.0, expansion_repack.JOB_END_S-(time.monotonic()-started)))
-        result=expansion_repack.after_cycle(args.sport, result, budget=window)
+        try:
+            result=expansion_repack.after_cycle(args.sport, result, budget=window)
+        except Exception as e:      # the cycle already published and saved its status: the repack never fails the job
+            if isinstance(result, dict) and isinstance(result.get('upkeep'), dict):
+                result['upkeep']['repack']={'error': f'{type(e).__name__}: {str(e)[:160]}'}
     print(encode(result))
 
 

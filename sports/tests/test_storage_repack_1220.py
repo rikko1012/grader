@@ -265,3 +265,53 @@ def test_soccer_write_stops_off_with_switch(limits, monkeypatch, tmp_path):
     monkeypatch.setenv("SPORTS_EXPANSION_ROOM", "0")
     assert storage_room.apply(tmp_path, "soccer") is False
     assert fc.HARD_BYTES == 256 * MIB and learn.MAX_BYTES == 200 * MIB
+
+
+@pytest.mark.filterwarnings("ignore::RuntimeWarning")      # runpy: the module is also in sys.modules, as under -m
+def test_dash_m_copy_of_the_learning_job_gets_the_soccer_learning_limit(root, limits, monkeypatch):
+    """review: the scheduler runs `python -m sports.expansion_learning`, a second copy of the module (__main__) next to the
+    sports.expansion_learning that storage_room raises. capture() / storage() of the running copy must see the raise."""
+    import runpy
+    monkeypatch.setenv("SCOUT_SOCCER_ENABLED", "1")
+    monkeypatch.setenv("SPORTS_REPACK_1220", "0")
+    g = runpy.run_module("sports.expansion_learning", run_name="as_dash_m")      # not __main__: main() not run yet
+    seen = {}
+    g["cycle"] = lambda s: seen.update(limit=g["MAX_BYTES"], full=g["storage"](s)["hard_mb"]) or {}
+    monkeypatch.setattr(sys, "argv", ["x", "soccer"])
+    g["main"]()
+    assert seen == {"limit": 512 * MIB, "full": 512} and learn.MAX_BYTES == 512 * MIB
+    monkeypatch.setattr(learn, "MAX_BYTES", 200 * MIB)    # one sport per job process
+    monkeypatch.setattr(sys, "argv", ["x", "tennis"])
+    monkeypatch.setenv("SCOUT_TENNIS_ENABLED", "1")
+    g = runpy.run_module("sports.expansion_learning", run_name="as_dash_m")
+    g["cycle"] = lambda s: seen.update(tennis=g["MAX_BYTES"]) or {}
+    g["main"]()
+    assert seen["tennis"] == 200 * MIB
+
+
+def test_a_bad_learning_archive_is_recorded_and_never_fails_the_job(root, monkeypatch):
+    import lzma
+    with closing(learn.connect("soccer")):
+        pass
+
+    def corrupt(*a, **k):
+        raise lzma.LZMAError("Corrupt input data")
+    monkeypatch.setattr(learn, "compact_archived", corrupt)
+    out = rp.after_cycle("soccer", {"upkeep": {}}, now=NOW, budget=1)
+    assert out["upkeep"]["repack"]["learning_runtime"]["error"].startswith("LZMAError")
+    assert "learning_runtime: LZMAError" in out["upkeep"]["repack"]["error"]
+
+    def eof(*a, **k):
+        raise EOFError("Compressed file ended before the end-of-stream marker was reached")
+    monkeypatch.setattr(learn, "compact_archived", eof)
+    assert rp.after_cycle("soccer", {"upkeep": {}}, now=NOW, budget=1)["upkeep"]["repack"]["learning_runtime"][
+        "error"].startswith("EOFError")
+    # and anything that still escapes after_cycle leaves the job's exit code and the cycle's result alone
+    monkeypatch.setattr(learn.boards, "enabled", lambda s: True)
+    monkeypatch.setattr(learn, "cycle", lambda s: {"upkeep": {}, "published_model": "ok"})
+
+    def boom(*a, **k):
+        raise MemoryError("x")
+    monkeypatch.setattr(rp, "after_cycle", boom)
+    monkeypatch.setattr(sys, "argv", ["x", "soccer"])
+    learn.main()

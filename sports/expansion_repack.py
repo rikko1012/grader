@@ -206,7 +206,7 @@ def run(sport, now=None, budget=None):
         deadline = time.monotonic() + (left / (len(steps) - i) if i < len(steps) - 1 else left)
         try:
             out[key] = fn(deadline)
-        except (sqlite3.Error, OSError, ValueError, RuntimeError, KeyError, TypeError) as e:
+        except Exception as e:      # incl. lzma.LZMAError / EOFError from a bad learning archive: recorded, never raised
             out[key] = {"error": f"{type(e).__name__}: {str(e)[:160]}"}
     out["seconds"] = round(time.monotonic() - t0, 2)
     return out
