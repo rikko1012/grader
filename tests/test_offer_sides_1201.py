@@ -320,7 +320,9 @@ def test_frozen_files_untouched():
                 "bo3.py": "12dfd66443b74b58a08d60566b43721c9b851721",
                 # 1215: named 2400942 refresh, indexed counts and exact-book forfeit isolation.
                 # Prior picklog ac659b4d, prior perf_live 0f9dca5d. Reconstruct each hunk in test_workspace_api.
-                "picklog.py": "42b4ba0ebfb15597c7759c37b9cf93cb3160dc69",
+                # unpark-0-1220 (owner 2026-12-20): CS2_NAMESAKE_REFUSE / CS2_NO_LEGACY defaults "0" -> "1" in GRADE_ENV_SWITCHES
+                # only (main blob 42b4ba0e); test_workspace_api pins the sha256 and swaps exactly that line back.
+                "picklog.py": "918e3a7c9fbc0e710be7bee15d4e456acbc42be5",
                 "learning.py": "19a86f4f45d842e5ad75beb52401826d569d1335",
                 "cs2_policy_hold.py": "aec157bb822ced3df4de2efddb51df60e83cb97c",
                 "perf_n0_2400942.py": "7eb179a80da9de6ba7eaac08d2182d83d47ccb2d",

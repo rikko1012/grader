@@ -1715,8 +1715,21 @@ def test_model_hash_files_are_untouched():
     assert set(edits_1220) <= set(recovery["current"])
     module = (ROOT / "cs2_match_context.py").read_text(encoding="utf-8")
     assert hashlib.sha256(module.encode()).hexdigest() == "d4b7e1e721df907f3a09746e97731f5856db6c01f9d2ebaf7baa5d014058c637"
+    # unpark-0-1220 (owner 2026-12-20 "No more shadow tests"): CS2_NAMESAKE_REFUSE / CS2_NO_LEGACY code defaults flip to
+    # "1" in picklog.GRADE_ENV_SWITCHES - attest the new bytes, swap them back to the "0" text the match-context hunks
+    # were recorded against, then undo the match-context hunks and check the exact signed text.
+    unpark_edits = (
+        ('("CM2_MAX_AGE_H", ""), ("CS2_NAMESAKE_REFUSE", "1"), ("CS2_NO_LEGACY", "1"),',
+         '("CM2_MAX_AGE_H", ""), ("CS2_NAMESAKE_REFUSE", "0"), ("CS2_NO_LEGACY", "0"),'),
+    )
+    assert "picklog.py" in recovery["current"]
     for name, expected in recovery["current"].items():
         content = (ROOT / name).read_text(encoding="utf-8")
+        if name == "picklog.py":
+            assert hashlib.sha256(content.encode()).hexdigest() == "78e06d64c9de18902a26174dc90b03e662d873254c7af1819ed7439642112cb0"
+            for new, previous in unpark_edits:
+                assert content.count(new) == 1
+                content = content.replace(new, previous)
         for new, previous in edits_1220.get(name, ()):
             assert content.count(new) == 1, name
             content = content.replace(new, previous)

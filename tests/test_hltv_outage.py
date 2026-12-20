@@ -77,7 +77,7 @@ def test_perf_input_retries_then_reports_transient(monkeypatch):
     assert not cs2_scout._perf_input({"player": {"nick": "x"}, "current_team": "y", "recent_maps": []}, _args()).get("transient")
 
 
-def test_grade_names_the_outage():
+def test_grade_names_the_outage(monkeypatch):
     import grader
     d = {"prop": "kills", "line": 30.5, "line_type": "standard", "scope": "12", "maps_played": 40, "kpr": 0.75, "hs_pct": 0.45,
          "sample_maps": 40, "rating": 1.1, "teammate_ratings": [1.0] * 4, "per_map": [], "map_stats": None, "is_igl": False,
@@ -86,7 +86,10 @@ def test_grade_names_the_outage():
     assert server.perf_transient(g) and g["projection_source"].startswith("legacy")
     assert any("OLD PROJECTION" in f and "unreachable" in f for f in g["flags"])
     assert not server.perf_transient({"projection_source": "perf-2"})
-    assert not server.perf_transient({"projection_source": "legacy (performance model unavailable: player 'x' (y) not found in HLTV)"})
+    nf = {"projection_source": "legacy (performance model unavailable: player 'x' (y) not found in HLTV)"}
+    assert server.perf_transient(nf) and server._transient_causes(nf) == ["model"]   # CS2_NO_LEGACY default on (2026-12-20)
+    monkeypatch.setenv("CS2_NO_LEGACY", "0")                                          # rollback: published as before
+    assert not server.perf_transient(nf)
 
 
 def test_board_keeps_last_hltv_grade():
