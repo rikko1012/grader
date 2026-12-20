@@ -413,9 +413,12 @@ def _team(games, mid_list, tid, name, now, ranking):
             s, opp = m["score"][idx], m["score"][1-idx]
             maps.append({"name": m["name"], "score": s, "against": opp})
             by_map[m["name"]].update(played=1, wins=int(s > opp))
-        roster = [v["name"] for v in g["maps"][0]["players"].values() if v["team"] == tid]
+        lineups = [{pid: v["name"] for pid, v in m["players"].items() if v["team"] == tid} for m in g["maps"]]
+        roster = list(lineups[0].values()) if all(side == lineups[0] for side in lineups) else []
         out.append(compact(date=g["date"], opponent=text(g["names"][1-idx]), score=a, against=b, result=_wld(a, b),
-                           maps=maps, event=g["event"], roster=sorted(roster) if len(set(roster)) == len(roster) == 5 else None))
+                           maps=maps, event=g["event"], best_of=g.get("best_of"),
+                           lan=g["lan"] if type(g.get("lan")) is bool else None,
+                           roster=sorted(roster) if all(roster) and len(set(roster)) == len(roster) == 5 else None))
         veto = g["veto"]
         if (len(veto) != 7 or [v[0] for v in veto] != list(range(1, 8)) or len({v[3] for v in veto}) != 7
                 or any(v[2] not in ("picked", "removed", "leftover") or (v[2] != "leftover" and v[1] not in g["teams"]) for v in veto)

@@ -150,7 +150,8 @@ def _game_books(srv, rec, price, now):
             if k in b and not games._inactive(known[b["source"]][group]):
                 row[k] = {"prices": b[k]["prices"], attr: b[k][attr]}
         out.append(row)
-    return out[:6] if any(b["source"] == price["source"] for b in out[:6]) else []
+    out.sort(key=lambda b: b["source"] != price["source"])
+    return out[:6] if out and out[0]["source"] == price["source"] else []
 
 
 def _odds(srv, rec, now):
@@ -165,12 +166,18 @@ def _odds(srv, rec, now):
     if not data or data.get("sport") != sport:
         return {}
     row = (data.get("events") or {}).get(event.get("id")) or {}
+    import research_games
+    if research_games._inactive(data) or research_games._inactive(row) or data.get("pending") or data.get("error"):
+        return {}
     expires, seen, start = ts(row.get("expires_at")), ts(row.get("seen_at")), ts(event.get("start_utc"))
-    if not (seen and expires and start and seen <= now < expires and now < start):
+    lock = ts(event.get("lock_utc") or event.get("start_utc"))
+    if not (seen and expires and start and lock and seen <= now < min(expires, start, lock)):
         return {}
     team = player.get("team") or (player.get("name") if sport == "tennis" else None)
     sides = row.get("teams") or []
     if not team or len(sides) != 2 or sides.count(team) != 1 or set(sides) != set(event.get("teams") or ()):
+        return {}
+    if sport in ("nba", "nfl") and sides != event["teams"]:
         return {}
     prices = list(row.get("prices") or [])
     if len(prices) != 2:
@@ -200,7 +207,7 @@ def _odds(srv, rec, now):
     return compact(win_pct=ratio(raw[slot], scale, 100), draw_pct=ratio(raw[2], scale, 100) if quotes else None,
                    opponent_pct=ratio(raw[1-slot], scale, 100), market_quotes=quotes,
                    game_books=game_books, odds_source=text(row.get("source")), odds_kind=kind,
-                   odds_seen_at=seen.isoformat(), odds_expires_at=min(start, expires).isoformat())
+                   odds_seen_at=seen.isoformat(), odds_expires_at=min(start, lock, expires).isoformat())
 
 
 def _exposure(row, attrs):

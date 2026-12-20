@@ -283,6 +283,8 @@ def test_cs2_verified_positions_and_team_scores_are_not_mixed(monkeypatch):
     assert sum(t["share_pct"] for t in out["teammates"]) == pytest.approx(100, abs=.003)
     assert len(out["matchup"]["similar"]) == 4 and all(v["name"] != "Ace" for v in out["matchup"]["similar"])
     assert out["matchup"]["form"][1]["games"][0]["result"] == "L"
+    assert out["matchup"]["form"][1]["games"][0]["best_of"] == 3
+    assert out["matchup"]["form"][1]["games"][0]["lan"] is False
     assert out["matchup"]["form"][1]["previous_rank"] == 10
     assert out["matchup"]["defense"][0] == {"stat": "kills", "team": "Bravo", "per_player": 24, "players": 5, "games": 1}
     pick = next(v for v in out["matchup"]["maps"] if v["team"] == "Alpha" and v["name"] == "Mirage")
@@ -393,10 +395,14 @@ def test_saved_league_team_roles_and_pregame_market(monkeypatch, tmp_path):
     r = record("lol", "kills", "maps12")
     before = datetime.now(timezone.utc) - timedelta(days=3)
     r["event"]["start_utc"] = (before + timedelta(days=6)).isoformat()
+    r["event"]["id"] = "lol-" + workspace_lol._hash("next")
     with closing(sqlite3.connect(tmp_path / "lol.db")) as con:
         con.executescript(lol_schema())
         con.execute("""INSERT INTO c_series(sid,best_of,status,ff,team1,team2,team1_name,team2_name,score1,score2,tournament)
                        VALUES ('old',3,'complete',0,'a','b','Alpha','Bravo',2,0,'Spring')""")
+        con.execute("UPDATE c_series SET scheduled_utc=? WHERE sid='old'", (before.isoformat(),))
+        con.execute("""INSERT INTO c_series(sid,best_of,status,team1,team2,team1_name,team2_name,scheduled_utc)
+                       VALUES ('next',3,'scheduled','b','a','Bravo','Alpha',?)""", (r["event"]["start_utc"],))
         con.execute("INSERT INTO entities(eid,kind,label,created_at) VALUES('b','team','Bravo',?)", (before.isoformat(),))
         for n in (1, 2):
             con.execute("""INSERT INTO c_games(gid,sid,game_n,team1,team2,winner_tid,team1_kills,team2_kills)
@@ -419,6 +425,12 @@ def test_saved_league_team_roles_and_pregame_market(monkeypatch, tmp_path):
     out = research.for_line(srv, {"record": r, "history": {}})
     row = out["series"][0]
     assert row["series_id"] == "lol-" + workspace_lol._hash("old")
+    a, b = out["matchup"]["form"]
+    assert a["team"] == "Alpha" and b["team"] == "Bravo"
+    assert a["games"][0]["score"] == 2 and a["games"][0]["result"] == "W"
+    assert b["games"][0]["against"] == 2 and b["games"][0]["result"] == "L"
+    assert b["games"][0]["opponent"] == "Alpha" and b["games"][0]["best_of"] == 3
+    assert "lan" not in a["games"][0] and "roster" not in b["games"][0]
     assert '"old"' not in json.dumps(out)
     assert row["stats"]["kills"] == 2 and row["stats"]["damage"] == 30000
     assert [m["damage"] for m in row["map_details"]] == [15000, 15000]
@@ -429,8 +441,10 @@ def test_saved_league_team_roles_and_pregame_market(monkeypatch, tmp_path):
     with closing(sqlite3.connect(tmp_path / "lol.db")) as con, con:
         con.execute("UPDATE c_player_games SET damage=NULL WHERE game_n=1")
         con.execute("UPDATE c_player_games SET side='Unknown' WHERE game_n=1")
+        con.execute("UPDATE c_series SET team1_name='Different' WHERE sid='next'")
     changed = research.for_line(srv, {"record": r, "history": {}})["series"][0]
     assert "damage" not in changed["stats"] and "damage" not in changed["map_details"][0]
+    assert "form" not in research.for_line(srv, {"record": r, "history": {}})["matchup"]
     assert changed["map_details"][1]["damage"] == 15000
     assert "map_sides" not in changed and "map_side" not in changed and "side" not in changed["map_details"][0]
     assert changed["map_details"][1]["side"] == "Red"

@@ -1135,7 +1135,7 @@ def opponent_rows(opponent, today=None):
 
 def similar(x, opp_doc, prices_=None, picks_rows=None, tonight=None):
     """Other players against tonight's opponent: their value of this market in each series, their spot on their team in that
-    series (finish by kills over the counted maps), their role, their team's pre-match chance, their offered line and result
+    series (finish by this stat over the counted maps), their role, their team's pre-match chance, their offered line and result
     where the pick log has one, and how the model's projection did against this team (actual - projection)."""
     scope = str(x.get("scope") or "12")
     stat = STAT_OF_PROP.get(x.get("prop"), x.get("prop"))
@@ -1172,10 +1172,11 @@ def similar(x, opp_doc, prices_=None, picks_rows=None, tonight=None):
             v = scope_value(e["maps"], stat, scope)
             vals[e["player_id"]] = v
         ranked = sorted((v, pid) for pid, v in vals.items() if v is not None)
+        full_team = (len(ranked) == len(es) == 5 and len({e.get("team") for e in es}) == 1 and es[0].get("team"))
         for e in es:
             v = vals.get(e["player_id"])
             spot = None
-            if v is not None:
+            if full_team and v is not None:
                 spot = 1 + sum(1 for vv, pid in ranked if pid != e["player_id"] and vv > v)
             lp = line_of.get((str(mid), _norm(e["player"]), x.get("prop"), scope))
             tag = None

@@ -198,7 +198,8 @@ def _public(doc, sport, tab, tag):
         return None
     if tab == "similar":
         fields = ("date", "player", "team", "value", "role", "awper", "spot", "win_p", "line", "projection", "book", "at")
-        samples = [{k: r[k] for k in fields if k in r} for r in doc.get("rows", [])
+        samples = [{k: r[k] for k in fields if k in r} | ({"result": r["result"]} if r.get("result") in ("W", "L") else {})
+                   for r in doc.get("rows", [])
                    if r.get("player") and _num(r.get("value")) and r.get("date")]
         if not samples:
             return None

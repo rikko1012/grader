@@ -690,7 +690,7 @@ def team_form(srv, tid, today=None):
 # ============================================================================================================ similar
 
 _OPP_SQL = ("SELECT p.sid, p.game_n, p.start_utc, p.pid, p.name_shown, p.tid, p.role, p.kills, p.deaths, p.assists, p.cs, p.win, "
-            "s.best_of, s.team1, s.score1, s.score2 FROM c_series s JOIN c_player_games p ON p.sid = s.sid "
+            "s.best_of, s.team1, s.score1, s.score2, s.team1_name, s.team2_name FROM c_series s JOIN c_player_games p ON p.sid = s.sid "
             "JOIN c_games g ON g.gid=p.gid AND g.sid=p.sid AND g.game_n=p.game_n "
             "WHERE (s.team1 = ? OR s.team2 = ?) AND p.opp_tid = ? AND s.status = 'complete' AND COALESCE(s.nullified,0)=0 "
             "AND p.tid IN (s.team1,s.team2) AND p.tid<>p.opp_tid "
@@ -713,6 +713,7 @@ def opponent_rows(srv, opp_tid, today=None):
     for r in rows:
         k = (r["sid"], r["pid"])
         e = by.setdefault(k, {"id": r["sid"], "date": str(r["start_utc"])[:10], "player_id": r["pid"], "player": r.get("name_shown"),
+                              "team": r.get("team1_name" if r.get("team1") == r.get("tid") else "team2_name"),
                               "team_id": r.get("tid"), "role": r.get("role"), "bo": r.get("best_of"), "games": [],
                               "won": (r["score1"] if r.get("team1") == r.get("tid") else r["score2"]),
                               "lost": (r["score2"] if r.get("team1") == r.get("tid") else r["score1"])})
@@ -734,18 +735,20 @@ def similar(x, opp_entries, lg, win_ps, tonight=None, role_=None):
     rows, miss = [], []
     for sid, es in by_series.items():
         vals = {e["player_id"]: scope_value(e["games"], stat, scope, e.get("bo"), x.get("bo")) for e in es}
+        full_team = (len(vals) == len(es) == 5 and len({e.get("team_id") for e in es}) == 1 and es[0].get("team_id")
+                     and all(v is not None for v in vals.values())
+                     and len({tuple(g["n"] for g in e["games"] if g["n"] in SCOPE_GAMES[scope]) for e in es}) == 1)
         for e in es:
             v = vals.get(e["player_id"])
-            spot = None if v is None else 1 + sum(1 for o in es if o["player_id"] != e["player_id"] and o.get("team_id") == e.get("team_id")
-                                                  and vals.get(o["player_id"]) is not None and vals[o["player_id"]] > v)
+            spot = 1 + sum(other > v for other in vals.values()) if full_team else None
             verified = fc.get((sid, e["player_id"], stat, scope, e.get("team_id"))) if v is not None else None
             ln, lm, book, at = verified or (None, None, None, None)
             if lm is not None and v is not None:
                 miss.append(v - lm)
             line = rc.num(ln)
-            rows.append({"id": sid, "date": e["date"], "player": e["player"], "role": e.get("role"), "value": v, "spot": spot,
+            rows.append({"id": sid, "date": e["date"], "player": e["player"], "team": e.get("team"), "role": e.get("role"), "value": v, "spot": spot,
                          "win_p": ((win_ps or {}).get(sid) or {}).get(e.get("team_id")),
-                         "result": None if e["won"] is None or e["lost"] is None else ("W" if e["won"] > e["lost"] else "L"),
+                         "result": None if e["won"] is None or e["lost"] is None or e["won"] == e["lost"] else ("W" if e["won"] > e["lost"] else "L"),
                          "line": line, "vs_line": None if line is None or v is None else ("over" if v > line else "under" if v < line else "push"),
                          "projection": rc.rnd(lm), "book": book, "at": at})
     rows.sort(key=lambda r: (r["date"] or "", r["id"]), reverse=True)

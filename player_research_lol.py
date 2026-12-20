@@ -40,12 +40,12 @@ FROM lol_forecasts ORDER BY id DESC LIMIT 1500
 BASE = ("kills", "deaths", "assists", "cs", "champion")
 
 
-def _read(path, fn):
-    if not league._DB.acquire(timeout=.12):
+def _read(path, fn, *, optional=False):
+    if not league._DB.acquire(timeout=0 if optional else .12):
         return {}
     try:
-        with closing(sqlite_ro.ro_connect(path, timeout=.1)) as con:
-            end = time.monotonic() + .25
+        with closing(sqlite_ro.ro_connect(path, timeout=.01 if optional else .1)) as con:
+            end = time.monotonic() + (.08 if optional else .25)
             con.set_progress_handler(lambda: int(time.monotonic() > end), 1000)
             return fn(con)
     except (OSError, sqlite3.Error):
@@ -159,13 +159,50 @@ def _merge(row, maps, pid, prices):
     return lineup
 
 
-def _shared(srv, key, read):
+def _form(con, sid, sides, start, cutoff):
+    """A single indexed team-history window per event. No private IDs or inferred rosters."""
+    anchor = con.execute("SELECT team1,team2,team1_name,team2_name,scheduled_utc FROM c_series WHERE sid=?",
+                         (sid,)).fetchone()
+    if not anchor or ts(anchor[4]) != start or not all(anchor[:4]) or anchor[0] == anchor[1]:
+        return {}
+    names = tuple(text(name).casefold() for name in anchor[2:4])
+    if names[0] == names[1] or sorted(names) != sorted(t.casefold() for t in sides):
+        return {}
+    a, b = anchor[:2]
+    rows = con.execute("""
+        SELECT team1,team2,team1_name,team2_name,score1,score2,best_of,tournament,coalesce(first_game_utc,scheduled_utc)
+          FROM c_series INDEXED BY cs_time
+         WHERE scheduled_utc>=? AND scheduled_utc<? AND sid<>? AND status='complete'
+           AND coalesce(ff,0)=0 AND coalesce(nullified,0)=0 AND (team1 IN (?,?) OR team2 IN (?,?))
+         ORDER BY scheduled_utc DESC LIMIT 120
+    """, ((cutoff-timedelta(days=365)).isoformat(), cutoff.isoformat(), sid, a, b, a, b))
+    records = {a: [], b: []}
+    for row in rows:
+        ids, labels, scores, bo, when = row[:2], row[2:4], row[4:6], row[6], ts(row[8])
+        if (not when or not cutoff - timedelta(days=365) <= when < cutoff or not all(ids) or ids[0] == ids[1]
+                or bo not in (1, 2, 3, 5) or not all(count(s) for s in scores)
+                or (sum(scores) != 2 if bo == 2 else max(scores) != (bo+1)//2 or scores[0] == scores[1])):
+            continue
+        for i, tid in enumerate(ids):
+            other, own, against = text(labels[1-i]), scores[i], scores[1-i]
+            if tid in records and other:
+                records[tid].append((when, compact(date=when.date().isoformat(), opponent=other, score=own,
+                    against=against, best_of=bo, event=text(row[7]), result="W" if own>against else "L" if own<against else "D")))
+    out = {}
+    for i, tid in enumerate((a, b)):
+        played = sorted(records[tid], key=lambda pair: pair[0], reverse=True)[:10]
+        if played:
+            out[names[i]] = dict(games=[g for _, g in played], days_since=(cutoff.date()-played[0][0].date()).days)
+    return out
+
+
+def _shared(srv, key, read, *, wait=1):
     if not hasattr(srv, "shared"):
         return read()
     # Tuple keys in a dictionary bypass the server's JSON-based memory accounting.
     # Store pairs so it can charge the whole history object graph against its byte
     # budget. Rebuild just the shallow lookup for this one supplemental request.
-    status, pairs = srv.shared(("ws_research_lol",) + key, lambda: (200, list(read().items())), ttl=300, wait=1)
+    status, pairs = srv.shared(("ws_research_lol",) + key, lambda: (200, list(read().items())), ttl=300, wait=wait)
     return dict(pairs) if status == 200 else {}
 
 
@@ -187,6 +224,13 @@ def enrich(srv, rec, result):
                         lambda: _read(path, lambda c: _history(c, pid, cutoff.isoformat())))
         if games:
             prices = _shared(srv, ("odds", str(path)), lambda: _read(path, _prices))
+        sid = x.get("sid")
+        sides = [text(rec["player"].get(k)) for k in ("team", "opponent")]
+        if sid and end and all(sides) and rec["event"].get("id") == "lol-" + league._hash(sid):
+            fkey = ("form", str(path), sid, end.isoformat(), tuple(sorted(sides)))
+            form = _shared(srv, fkey, lambda: _read(path, lambda c: _form(c, sid, sides, end, cutoff), optional=True), wait=.12)
+            if form:
+                result["matchup"]["form"] = [dict(form[t.casefold()], team=t) for t in sides if t.casefold() in form]
     rows, members = [], []
     occurrences = Counter(_signature(s) for s in history[:league.SERIES_KEEP])
     for series in history[:league.SERIES_KEEP]:

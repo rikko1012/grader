@@ -100,3 +100,30 @@ def test_game_books_attach_only_two_sided_quotes_from_exact_current_cached_event
     assert "spread" not in row and "total" not in row
     cache.pop(("ws_game_books", sport))
     assert not prices() and pr._odds(None,rec,now)["win_pct"] > 50
+
+
+@pytest.mark.parametrize("sport", ["cs2", "lol"])
+def test_peers_need_a_complete_roster_for_ranks_and_never_infer_a_result_from_kills(sport,monkeypatch):
+    import research_focus as f
+    rows = [dict(id=2, player_id=i, player=str(i), team="Team", team_id="T", date="2026-12-14",
+                 maps=[[1,"Map", i,1,2,1]], games=[dict(n=1,kills=i)], bo=3, won=1, lost=2)
+            for i in range(1,6)]
+    if sport == "cs2":
+        import research_cs2 as src
+        import sys
+        from types import SimpleNamespace
+        monkeypatch.setitem(sys.modules,"cs2_roles",SimpleNamespace(card_role=lambda *a, **k: {}))
+        def peers():
+            return src.similar(dict(scope="1", prop="kills"), {"series":rows})
+    else:
+        import research_lol as src
+        def peers():
+            return src.similar(dict(scope="Map 1", stat="kills"), rows, {}, {})
+    complete = f._public(peers(),sport,"similar",{})["data"]["rows"]
+    assert all(r["result"] == "L" and "id" not in r and "team_id" not in r for r in complete)
+    assert sorted(r["spot"] for r in complete) == [1,2,3,4,5]
+    rows.pop()
+    rows[0]["won"] = 2
+    raw = peers()["rows"]
+    assert not any(r.get("spot") for r in raw)
+    assert next(r for r in raw if r["player"] == "1")["result"] is None

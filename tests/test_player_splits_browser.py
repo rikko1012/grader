@@ -1,5 +1,6 @@
 """Isolated player split checks using the real member card and deterministic synthetic results."""
 import os
+import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -129,6 +130,7 @@ FIXTURE = r"""
     if (window.qaCase==='no-context') out.tonight={};
     if (window.qaCase==='no-history-field') out.tonight={surface:'Hard',role:'Entry'};
     if (window.qaCase==='odds-only') out.tonight={win_pct:67,odds_expires_at:out.tonight.odds_expires_at};
+    if (window.qaCase==='few-prices') rows.forEach((g,i)=>{g.win_pct=i<2?[33,65][i]:null});
     if (window.qaCase==='stale-odds-only') out.tonight={win_pct:67,odds_expires_at:new Date(Date.now()-360000).toISOString()};
     if (window.qaCase==='slow') await new Promise(r=>{window.finish=r});
     return new Response(JSON.stringify(out),{status:window.qaCase==='failed'?503:200,
@@ -263,6 +265,154 @@ def fit(p):
     }""") == []
 
 
+def test_all_thin_price_bins_give_counts_and_usable_actions(browser,env,monkeypatch):
+    c,p=open_fixture(browser,env,monkeypatch,{'width':320,'height':830},'light',mode='few-prices')
+    try:
+        tab3(p,'odds')
+        bins=p.locator('.v3s-buckets.is-counts')
+        assert bins.locator('button em').all_inner_texts()==['n=0','n=1','n=0','n=1','n=0']
+        assert bins.locator('button i').count()==0
+        assert bins.locator('button:enabled').count()==2
+        assert 44<=bins.locator('button').first.bounding_box()['height']<90
+        fit(p)
+        p.locator('.v3s-panel').evaluate("e=>e.scrollIntoView({block:'start'})")
+        shot(p,'odds-counts-320-light')
+        bins.locator('button:enabled').first.click()
+        assert p.locator('.v3p-c2__bar').count()==1
+    finally:
+        c.close()
+
+
+@pytest.mark.parametrize('sport,width,theme', [
+    ('cs2',320,'light'),('cs2',390,'dark'),('cs2',1280,'light'),('lol',390,'light')
+])
+def test_verified_rank_coverage_and_thin_price_bins(browser, env, monkeypatch, sport, width, theme):
+    marker="if (window.qaCase==='slow')"
+    assert marker in FIXTURE
+    source="""
+      rows.forEach((g,i)=>{
+        g.win_pct=i<6?[4,15,23,27,31,64][i]:null;
+        g.value=i<5?30:40;
+        g.map_details=i===0?[{n:1,kills:15,team_kills:50,share_pct:30,finish:1},
+          {n:2,kills:15,team_kills:75,share_pct:20,finish:3}]:[];
+        if(i===1)g.map_details=[{n:1,kills:17,team_kills:20,share_pct:85,finish:1},
+          {n:1,kills:13,team_kills:20,share_pct:65,finish:1}]; // duplicated map numbers
+        if(i===2)g.map_details=[{n:1,kills:17,team_kills:9,share_pct:99,finish:1}];
+        if(i===3)g.map_details=[{n:1,kills:17,team_kills:40,share_pct:42.5,finish:8}];
+        if(r.sport==='lol'){
+          if(i===0)g.map_sides=['Blue','Red'];
+          if(i===1){g.map_sides=['Red','Red'];g.map_side='Red';}
+          if(i===2){g.map_sides=['Blue'];g.map_side='Blue';}
+          if(i===3)g.map_sides=['North'];
+        }
+      });
+    """
+    monkeypatch.setattr(sys.modules[__name__],'FIXTURE',FIXTURE.replace(marker,source+marker))
+    c,p=open_fixture(browser,env,monkeypatch,{'width':width,'height':830},theme,sport=sport)
+    try:
+        tab3(p,'role')
+        panel=p.locator('.v3s-panel')
+        assert panel.locator('.v3s-ranks li').count()==5
+        assert '1 of 2 '+('games' if sport=='lol' else 'maps') in panel.inner_text()
+        assert '28.5%' in panel.inner_text()
+        assert panel.locator('.v3s-ranks li').first.inner_text().startswith('50%')
+        panel.evaluate("e=>e.scrollIntoView({block:'start'})")
+        shot(p,'role-ranks-%s-%s-%s'%(sport,width,theme))
+        fit(p)
+        tab3(p,'odds')
+        buckets=panel.locator('.v3s-buckets button')
+        assert buckets.count()==5
+        assert buckets.nth(0).locator('b').inner_text()=='—'
+        assert buckets.nth(0).locator('em').inner_text()=='n=2'
+        assert buckets.nth(1).locator('b').inner_text()=='30'
+        assert buckets.nth(1).locator('em').count()==0
+        assert buckets.nth(2).is_disabled()
+        assert buckets.nth(2).locator('em').inner_text()=='n=0'
+        assert buckets.nth(3).get_attribute('class')=='is-now'
+        assert '—' in buckets.nth(3).inner_text()
+        assert panel.locator('.v3s-odds tbody tr').nth(1).locator('td').nth(2).inner_text()=='-20.9%'
+        assert buckets.evaluate_all("""bs=>bs.every(b=>b.offsetWidth>=44&&b.offsetHeight>=44&&b.scrollWidth<=b.clientWidth+1)""")
+        panel.evaluate("e=>e.scrollIntoView({block:'start'})")
+        shot(p,'odds-thin-%s-%s-%s'%(sport,width,theme))
+        fit(p)
+        buckets.nth(0).click()
+        assert p.locator('.v3p-c2__bar').count()==2
+        if sport=='lol':
+            action(p,'clear').click()
+            action(p,'open').click()
+            side=p.locator('details[data-group=map_side]')
+            assert 'Game side' in side.locator('summary').inner_text()
+            if side.get_attribute('open') is None:
+                side.locator('summary').click()
+            assert 'North' not in side.inner_text()
+            side.locator('[data-value="Both sides"]').click()
+            action(p,'apply').click()
+            assert p.locator('.v3p-c2__bar').count()==1
+    finally:
+        c.close()
+
+
+@pytest.mark.parametrize('width,height,theme', [
+    (320,568,'light'), (375,812,'dark'), (390,844,'light'), (430,932,'dark'), (768,1024,'light'), (1280,900,'dark')
+])
+def test_dense_chart_taps_dates_and_keyboard(browser, env, monkeypatch, width, height, theme):
+    c,p=open_fixture(browser,env,monkeypatch,{'width':width,'height':height},theme)
+    try:
+        box=p.locator('.v3p-top2 [data-split-chart]')
+        for window in (5,10,15,20):
+            p.locator('[data-v3p-n="%s"]' % window).first.click()
+            assert box.locator('[data-v3p-bar]').count()==window
+            assert box.evaluate("""plot=>{
+                const bars=[...plot.querySelectorAll('[data-v3p-bar]')];
+                const near=(a,b)=>a.right<=b.left+.5 || a.top>=b.bottom || a.bottom<=b.top;
+                const check=selector=>{
+                    const r=[...plot.querySelectorAll(selector)].filter(el=>getComputedStyle(el).visibility==='visible')
+                        .map(el=>{const t=document.createRange();t.selectNodeContents(el);return t.getBoundingClientRect()});
+                    return r.every((rect,i)=>!i||near(r[i-1],rect));
+                };
+                return bars.every(bar=>bar.getBoundingClientRect().width>=23.5) &&
+                    check('[data-v3p-bar] b') && check('[data-v3p-bar] small');
+            }"""),(width,window)
+            fit(p)
+        assert p.locator('.v3s-browse button').evaluate_all("""buttons=>buttons.length===2 &&
+            buttons.every(b=>b.getBoundingClientRect().width>=43.5&&b.getBoundingClientRect().height>=43.5)""")
+        area=p.locator('.v3s-scroll')
+        if width <= 430:
+            assert area.evaluate("e=>e.scrollLeft>0 && e.scrollWidth-e.scrollLeft-e.clientWidth<2")
+            assert '–20 of 20' in p.locator('.v3s-window').inner_text()
+            assert area.evaluate("""e=>{
+                const tick=e.querySelector('.v3p-c2__axis i').getBoundingClientRect();
+                return Math.abs(e.getBoundingClientRect().left-tick.left)<1;
+            }""")
+        box.evaluate("e=>e.scrollIntoView({block:'center'})")
+        shot(p,'dense-chart-%s-%s'%(width,theme))
+        # A change of period preselects the latest game on the host card.
+        assert box.locator('[aria-pressed=true]').get_attribute('data-v3p-bar')=='0'
+        action(p,'older').click()
+        assert box.locator('[aria-pressed=true]').get_attribute('data-v3p-bar')=='1'
+        box.locator('[aria-pressed=true]').press("Home")
+        assert box.locator('[aria-pressed=true]').get_attribute('data-v3p-bar')=='19'
+        assert action(p,'older').get_attribute('aria-disabled')=='true'
+        assert area.evaluate('e=>e.scrollLeft<1')
+        if width <= 430:
+            p.wait_for_function("document.querySelector('.v3s-window').innerText.includes('1–')")
+        action(p,'newer').click()
+        assert box.locator('[aria-pressed=true]').get_attribute('data-v3p-bar')=='18'
+        assert p.evaluate("document.activeElement.dataset.splitAction")=='newer'
+        box.locator('[aria-pressed=true]').press("End")
+        assert box.locator('[aria-pressed=true]').get_attribute('data-v3p-bar')=='0'
+        assert area.evaluate('e=>e.scrollWidth-e.scrollLeft-e.clientWidth<2')
+        box.locator('[aria-pressed=true]').press("ArrowLeft")
+        assert box.locator('[aria-pressed=true]').get_attribute('data-v3p-bar')=='1'
+        assert action(p,'newer').get_attribute('aria-disabled')=='false'
+        box.locator('[aria-pressed=true]').press("Home")
+        assert box.locator('[aria-pressed=true]').get_attribute('data-v3p-bar')=='19'
+        assert area.evaluate('e=>e.scrollLeft<1')
+        fit(p)
+    finally:
+        c.close()
+
+
 @pytest.mark.parametrize("size", [PHONE, DESK], ids=["390","1280"])
 @pytest.mark.parametrize("theme", ["light", "dark"])
 def test_splits_chart_presets_and_log(browser, env, monkeypatch, size, theme):
@@ -293,6 +443,9 @@ def test_splits_chart_presets_and_log(browser, env, monkeypatch, size, theme):
         action(p,'open').focus()
         p.keyboard.press("Enter")
         p.wait_for_selector("dialog.v3s-modal[open]")
+        assert '24 recorded' in p.locator('.v3s-distribution').inner_text()
+        assert p.locator('.v3s-bounds input').evaluate_all("""els=>els.length===2 &&
+            els.every(e=>e.offsetHeight>=44 && e.style.getPropertyValue('--bound')!=='')""")
         shot(p,'filters-'+suffix)
         fit(p)
         p.locator('[data-split-metric]').select_option('rounds')

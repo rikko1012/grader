@@ -46,7 +46,8 @@
   };
   const categoryLabels = {
     lan: 'Location', best_of: 'Format', maps_won: 'Maps won', maps_played: 'Maps played',
-    maps: 'Maps', high_round: 'Long map', blowout: 'Blowout', result: 'Result', map_one: 'Map 1 result', home: 'Venue',
+    maps: 'Maps', modes: 'Game mode', map_side: 'Game side',
+    high_round: 'Long map', blowout: 'Blowout', result: 'Result', map_one: 'Map 1 result', home: 'Venue',
     opponent: 'Opponent', team: 'Team', event: 'Event', season: 'Season', role: 'Role',
     champion: 'Champion', hero: 'Hero', agent: 'Agent', surface: 'Surface', handedness: 'Handedness',
     starter: 'Starting lineup', roof: 'Roof', with_teammates: 'With teammate', without_teammates: 'Without teammate',
@@ -54,6 +55,18 @@
   };
   function categories(g, k) {
     if (k === 'maps') return unique(list(g.maps).map(mapName));
+    if (k === 'modes') {
+      if (!isList(g.modes) || g.modes.some(m => !plain(m)) || (isList(g.maps) && g.maps.length !== g.modes.length)) return [];
+      return unique(g.modes.map(plain));
+    }
+    if (k === 'map_side') {
+      // Never convert a mixed series into a single-side observation.
+      const sides = isList(g.map_sides) ? g.map_sides : [g.map_side];
+      if (!sides.every(x => x === 'Blue' || x === 'Red')
+          || (isList(g.map_sides) && isList(g.map_details) && g.map_sides.length !== g.map_details.length)
+          || (g.map_side != null && sides.some(x => x !== g.map_side))) return [];
+      return unique(sides).length === 1 ? [sides[0]] : ['Both sides'];
+    }
     if (k === 'best_of') return num(g.best_of) ? ['Bo' + g.best_of] : [];
     if (k === 'lan') return list(bool(g.lan, 'LAN', 'Online'));
     if (k === 'home') return list(bool(g.home, 'Home', 'Away'));
@@ -78,6 +91,7 @@
   function fieldsFor(c) {
     const rows = c.rows, fields = new Map();
     for (const [key, title] of Object.entries(categoryLabels)) {
+      if ((key === 'modes' && c.r.sport !== 'cod') || (key === 'map_side' && c.r.sport !== 'lol')) continue;
       const label = ['lol', 'dota'].includes(c.r.sport) ? title.replace(/^Map/, 'Game') : title;
       const counts = new Map();
       for (const g of rows) for (const v of unique(categories(g, key))) counts.set(v, (counts.get(v) || 0) + 1);
@@ -186,6 +200,7 @@
     active = null;
     if (!c) return;
     c.controller?.abort();
+    c.chartResize?.disconnect();
     clearTimeout(c.timer);
     clearTimeout(c.expiry);
     cancelEstimate(c);
@@ -419,7 +434,7 @@
       if (!ref || ref.side !== x.side || !sameNumber(ref.p_side, x.p_side, .0005)) return '';
     }
     const scoped = !req.full, label = scoped ? 'Sample estimate' : 'Test line estimate';
-    const facts = scoped ? req.maps + ' ' + req.unit + ' · ' + ids.length + ' series · Sample projection ' + fmt(x.projection, 1)
+    const facts = scoped ? req.maps + ' ' + req.unit + ' · ' + ids.length + ' series · Sample projection\u00a0' + fmt(x.projection, 1)
       : 'Original model at the test line';
     const pushes = x.p_push > 0 ? ' · Push ' + percent(x.p_push) + (req.identity.sport === 'cs2' ? ' excluded' : '') : '';
     return '<div class="v3s-verified' + (scoped ? ' is-sample' : '') + '"><b>' + percent(x.p_side) + '</b>'
@@ -523,7 +538,7 @@
       + (c.researchState === 'loading' ? '<span class="v3s-sr" role="status">Loading additional split fields</span>' : '')
       + (c.researchState === 'error' ? '<div class="v3s-more">Extra context unavailable.' + button('retry', 'Retry') + '</div>' : '')
       + (chips ? '<div class="v3s-chips">' + chips + button('clear', 'Clear all') + '</div>' : '')
-      + '<div class="v3s-readout" aria-live="polite"><span>' + (count ? '<b>' + c.filtered.length + ' of ' + c.rows.length + '</b> ' + esc(c.unit) + ' match'
+      + '<div class="v3s-readout" aria-live="polite"><span class="v3s-count">' + (count ? '<b>' + c.filtered.length + ' of ' + c.rows.length + '</b> ' + esc(c.unit) + ' match'
         + (shown.length < c.filtered.length ? ' · Last ' + shown.length : '') : 'Last ' + shown.length + ' of ' + c.rows.length)
       + '</span>' + rates(c, shown) + sample(c, shown) + '</div>'
       + '<div class="v3s-estimate" data-split-estimate="chart" aria-live="polite"></div></section>';
@@ -566,24 +581,153 @@
       + button('sort', esc(name) + (sort[0] === k ? (dir === 1 ? ' ↑' : ' ↓') : ''), 'data-field="' + esc(k) + '"') + '</th>').join('');
     return '<details class="v3p-c2__tbl v3s-log"><summary>Game log · ' + rows.length + ' results</summary>'
       + '<div class="v3p-c2__scroll" tabindex="0" role="region" aria-label="Sortable game log"><table><thead><tr>' + th + '</tr></thead><tbody>'
-      + ordered.map(g => '<tr>' + used.map(([, , get]) => {
+      + ordered.map(g => '<tr>' + used.map(([k, , get]) => {
         const v = get(g);
-        return '<td class="sc-num">' + (v == null || v === '' ? '—' : esc(num(v) ? fmt(v) : v)) + '</td>';
+        const val = v == null || v === '' ? '—' : esc(num(v) ? fmt(v) : v);
+        return '<td class="sc-num">' + (k === 'at' ? '<span class="v3s-at is-' + v.toLowerCase() + '">' + val + '</span>' : val) + '</td>';
       }).join('') + '</tr>').join('') + '</tbody></table></div></details>';
+  }
+  // The card can repaint on an offer update. Decorate each new plot only once.
+  // Preserve the original button, accessible label and per-map contents.
+  function preparePlot(c) {
+    const plot = c.box.querySelector('.v3p-top2 .v3p-c2__plot');
+    if (!plot || plot.hasAttribute('data-split-chart')) return;
+    const bars = [...plot.querySelectorAll('[data-v3p-bar]')];
+    if (!bars.length) return;
+    plot.setAttribute('data-split-chart', '');
+    const width = (selector, min, padding, digit = 7.6) => Math.max(min, ...[...plot.querySelectorAll(selector)].map(el =>
+      Math.ceil([...el.textContent].reduce((w, ch) => w + (ch === '.' ? 3.5 : digit), padding))));
+    const axis = width('.v3p-c2__axis span', 24, 7);
+    const line = width('.v3p-c2__line em', 0, 36);
+    const step = width('[data-v3p-bar] b', bars.length > 10 ? 36 : 24, 3, 6.7);
+    plot.style.setProperty('--split-axis', axis + 'px');
+    plot.style.setProperty('--split-line', line + 'px');
+    let scroll = plot.closest('.v3s-scroll');
+    if (!scroll && (bars.length >= 7 || step > 34)) {
+      scroll = document.createElement('div');
+      scroll.className = 'v3s-scroll';
+      plot.before(scroll);
+      scroll.append(plot);
+    }
+    if (scroll) {
+      scroll.__grid = {plot, step, line, axis, n: bars.length};
+      const range = document.createElement('div');
+      range.className = 'v3s-window';
+      range.hidden = true;
+      range.setAttribute('aria-hidden','true');
+      range.innerHTML = '<i><b></b></i><span> </span>';
+      scroll.after(range);
+      scroll.__grid.range = range;
+      scroll.addEventListener('scroll', () => rangePosition(scroll), {passive:true});
+      for (const tick of plot.querySelectorAll('.v3p-c2__axis span')) {
+        const label = document.createElement('i');
+        label.textContent = tick.textContent;
+        tick.replaceChildren(label);
+      }
+      scroll.setAttribute('role','region');
+      scroll.setAttribute('aria-label','Recent results, oldest on the left');
+    }
+    const detail = plot.closest('.v3p-c2')?.querySelector('.v3p-c2__detail');
+    if (!detail || bars.length < 2) return;
+    const at = bars.findIndex(el => el.getAttribute('aria-pressed') === 'true');
+    const nav = document.createElement('div');
+    nav.className = 'v3s v3s-browse';
+    const move = (direction, index, label) => button(direction,
+      '<svg aria-hidden="true" width="18" height="18" viewBox="0 0 20 20" fill="none"><path d="'
+      + (direction === 'older' ? 'M12.5 4 6.5 10l6 6' : 'M7.5 4l6 6-6 6')
+      + '" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+      'data-index="' + index + '" aria-label="' + label + ' result" aria-disabled="' + (index < 0 || index >= bars.length) + '"');
+    nav.innerHTML = move('older', at < 0 ? 0 : at - 1, at < 0 ? 'Oldest' : 'Older')
+      + move('newer', at < 0 ? bars.length - 1 : at + 1, at < 0 ? 'Newest' : 'Newer');
+    detail.before(nav);
+    nav.lastElementChild.before(detail);
+  }
+  function rangePosition(chart) {
+    const grid = chart.__grid, {n, range, visible, stride} = grid;
+    if (range.hidden || !stride) return;
+    const first = Math.max(0, Math.min(n - visible, Math.round(chart.scrollLeft / stride)));
+    if (grid.first === first) return;
+    grid.first = first;
+    range.style.setProperty('--window-start', (100 * first / n) + '%');
+    range.lastElementChild.firstChild.data = 'Swipe · ' + (first + 1) + '–' + (first + visible) + ' of ' + n;
+  }
+  function layoutHistory(chart) {
+    const width = chart.clientWidth;
+    if (!width || !chart.__grid || width === chart.__width) return;
+    const {plot, step, line, axis, n, range} = chart.__grid;
+    // Size the visible window to whole results, even after phone rotation.
+    // A clipped sliver of an adjacent game looks like an extra column.
+    const usable = width - axis - line;
+    const visible = Math.max(1, Math.min(n, Math.floor(usable / step)));
+    const end = !chart.__width || chart.scrollLeft + chart.__width >= chart.scrollWidth - 2;
+    chart.__width = width;
+    const stride = Math.max(step, usable / visible);
+    plot.style.minWidth = (stride * n + line) + 'px';
+    const dates = [...plot.querySelectorAll('[data-v3p-bar] small')];
+    const activeIndex = dates.findIndex(el => el.parentElement.getAttribute('aria-pressed') === 'true');
+    const anchor = activeIndex < 0 ? n - 1 : activeIndex;
+    const spacing = Math.max(1, Math.ceil((Math.max(...dates.map(el => el.offsetWidth)) + 7) / stride));
+    dates.forEach((el,i) => { el.style.visibility = (anchor - i) % spacing === 0 ? 'visible' : 'hidden'; });
+    const canScroll = chart.scrollWidth > width + 1;
+    chart.tabIndex = canScroll ? 0 : -1;
+    if (end) chart.scrollLeft = chart.scrollWidth;
+    Object.assign(chart.__grid, {stride, visible, first:null});
+    range.hidden = !canScroll;
+    range.style.setProperty('--window-size', (100 * visible / n) + '%');
+    rangePosition(chart);
+    const hint = chart.closest('.v3p-c2')?.querySelector('.v3p-c2__detail.is-hint p');
+    if (hint) {
+      if (!hint.__tip) hint.__tip = hint.textContent;
+      hint.textContent = canScroll ? 'Tap a bar or use the arrows.' : hint.__tip;
+    }
+  }
+  function goToBar(c, at, focusAction) {
+    const buttons = c.box.querySelectorAll('.v3p-top2 [data-v3p-bar]'), bar = buttons[at];
+    if (!bar) return;
+    const index = bar.dataset.v3pBar;
+    bar.click();
+    const target = c.box.querySelector('.v3p-top2 [data-v3p-bar="' + index + '"]');
+    const scroll = target?.closest('.v3s-scroll');
+    if (scroll) {
+      const pos = target.getBoundingClientRect(), bounds = scroll.getBoundingClientRect();
+      const margin = Math.min(bounds.width / 3, Math.max(44, scroll.querySelector('.v3p-c2__axis i')?.offsetWidth || 0));
+      if (at === 0) scroll.scrollLeft = 0;
+      else if (at === buttons.length - 1) scroll.scrollLeft = scroll.scrollWidth;
+      else if (pos.left < bounds.left + margin) scroll.scrollLeft -= bounds.left + margin - pos.left;
+      else if (pos.right > bounds.right - margin) scroll.scrollLeft += pos.right - bounds.right + margin;
+    }
+    if (focusAction) c.box.querySelector('.v3s-browse [data-split-action="' + focusAction + '"]')?.focus({preventScroll:true});
   }
   function capture(c) {
     const box = c.box, table = box.querySelector('.v3s-log'), chart = box.querySelector('.v3s-scroll'), focus = document.activeElement;
     return {table, chart, top: box.scrollTop, logOpen: table?.open, left: table?.querySelector('.v3p-c2__scroll')?.scrollLeft,
-      chartLeft: chart?.scrollLeft, focus: box.contains(focus) && focus.closest('.v3p-top2') ? focus : null};
+      chartLeft: chart && chart.clientWidth && chart.scrollWidth > chart.clientWidth ? chart.scrollLeft : null,
+      chartN: chart?.querySelector('.v3p-c2__bars')?.dataset.n,
+      focus: box.contains(focus) && focus.closest('.v3p-top2') ? focus : null};
   }
   function restore(c, old) {
     updateEstimate(c);
+    preparePlot(c);
     const box = c.box, table = box.querySelector('.v3s-log'), chart = box.querySelector('.v3s-scroll');
     if (table && table !== old.table && old.logOpen) {
       table.open = true;
       table.querySelector('.v3p-c2__scroll').scrollLeft = old.left || 0;
     }
-    if (chart && chart !== old.chart) chart.scrollLeft = old.chartLeft ?? chart.scrollWidth;
+    if (c.chart !== chart) {
+      c.chartResize?.disconnect();
+      c.chart = chart;
+      if (chart) {
+        layoutHistory(chart);
+        if (old.chartN === chart.querySelector('.v3p-c2__bars')?.dataset.n && old.chartLeft != null) {
+          chart.scrollLeft = old.chartLeft;
+          if (chart.__grid) rangePosition(chart);
+        }
+        if (window.ResizeObserver) {
+          c.chartResize = new ResizeObserver(() => { if (selected(c) && c.chart === chart) layoutHistory(chart); });
+          c.chartResize.observe(chart);
+        }
+      }
+    }
     if (old.focus && !old.focus.isConnected) {
       const key = old.focus.dataset, action = key.splitAction;
       const find = (attr, val) => [...box.querySelectorAll('.v3p-top2 [' + attr + ']')].find(el => el.getAttribute(attr) === val
@@ -651,7 +795,8 @@
       + '" aria-valuetext="' + esc(range[i]) + '"' + (vs.length < 2 ? ' disabled' : '') + '><output>' + esc(range[i]) + '</output></label>').join('');
     return '<div class="v3s-hist" role="img" aria-label="' + esc(f.label + ' · ' + vs.length + ' recorded, ' + f.min + ' to ' + f.max) + '">'
       + bins.map((count, i) => '<span data-bucket="' + i + '" style="height:' + (count * 100 / max).toFixed(2) + '%" title="' + count + ' results"></span>').join('')
-      + '</div><div class="v3s-bounds">' + ranges + '</div>';
+      + '</div><div class="v3s-distribution" aria-hidden="true"><span>' + esc(lo) + '</span><span>'
+      + vs.length + ' recorded</span><span>' + esc(hi) + '</span></div><div class="v3s-bounds">' + ranges + '</div>';
   }
   function updateDialog(c) {
     const d = c.dialog, rows = filterRows(c, c.draft), total = rows.length;
@@ -676,6 +821,10 @@
     const input = d.querySelector('[data-bound]');
     if (!input) return;
     const range = c.draft[f.key] || [f.min, f.max], step = (+input.max - +input.min) / 16;
+    d.querySelectorAll('[data-bound]').forEach(el => {
+      const ratio = (+el.value - +el.min) / (+el.max - +el.min || 1);
+      el.style.setProperty('--bound', (ratio * 100) + '%');
+    });
     d.querySelectorAll('[data-bucket]').forEach(el => {
       const low = +input.min + +el.dataset.bucket * step;
       el.classList.toggle('is-out', low > range[1] || low + step < range[0]);
@@ -697,7 +846,9 @@
       const numerous = f.values.length > 8;
       const hint = f.key === 'maps' ? 'Includes every selected map' : f.key === 'with_teammates' ? 'Each selected teammate played minutes on this team.'
         : f.key === 'without_teammates' ? 'Each selected teammate was listed with zero minutes or did not play. Unlisted players are excluded.'
-        : c.r.sport === 'cs2' && f.key === 'high_round' ? '24+ rounds on a selected map'
+        : f.key === 'map_side' ? 'Blue or Red requires that side in every game of the selected period.'
+        : f.key === 'modes' ? 'Includes series with at least one of the selected modes.'
+        : ['cs2','valorant','val'].includes(c.r.sport) && f.key === 'high_round' ? '24+ rounds on a selected map'
         : c.r.sport === 'cs2' && f.key === 'blowout' ? 'Margin of 8+ rounds on a selected map' : '';
       return '<details data-group="' + esc(f.key) + '"' + (open.has(f.key) || (!numerous && index < 3) ? ' open' : '') + '><summary>' + esc(f.label)
         + '<span>' + f.values.length + '</span></summary>' + (hint ? '<p>' + esc(hint) + '</p>' : '')
@@ -706,7 +857,7 @@
         + '</div></details>';
     }).join('');
     d.querySelector('header p').textContent = [c.stat, c.scope || c.period, plain(c.research?.source)].filter(Boolean).join(' · ');
-    body.innerHTML = '<p class="v3s-help">Filter recorded ' + esc(c.unit) + '. Unknown values are excluded for the filters you choose. Pushes are excluded from percentages.</p>'
+    body.innerHTML = '<p class="v3s-help">Filters use recorded values only. Percentages exclude pushes.</p>'
       + (keyCount(preset) ? button('preview', moon + 'Tonight’s setting') : '')
       + '<div data-saved-list>' + presetsHTML(c) + '</div><div class="v3s-chips" data-split-draft></div>'
       + numeric + categoriesHtml
@@ -805,6 +956,11 @@
       e.preventDefault(); c.dialog.querySelector('[data-split-action=save]').click();
     } else if (e.key === 'Enter' && t.matches('[data-split-line]')) {
       e.preventDefault(); commitLine(t);
+    } else if (t.matches('.v3p-top2 [data-v3p-bar]') && !e.altKey && !e.metaKey && !e.ctrlKey &&
+               ['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) {
+      e.preventDefault();
+      const bars = [...c.box.querySelectorAll('.v3p-top2 [data-v3p-bar]')];
+      goToBar(c, e.key === 'Home' ? 0 : e.key === 'End' ? bars.length - 1 : bars.indexOf(t) + (e.key === 'ArrowLeft' ? -1 : 1));
     } else if (t.matches('[data-v3p-tab]') && ['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) {
       e.preventDefault();
       const tabs = [...c.box.querySelectorAll('[data-v3p-tab]')], i = tabs.indexOf(t);
@@ -841,6 +997,10 @@
     const c = active, t = event.target.closest('[data-split-action]');
     if (!c || !selected(c) || !t || t.disabled || !c.box.contains(t)) return;
     const action = t.dataset.splitAction, key = t.dataset.field;
+    if (action === 'older' || action === 'newer') {
+      if (t.getAttribute('aria-disabled') !== 'true') goToBar(c, Number(t.dataset.index), action);
+      return;
+    }
     if (action === 'open') return openDialog(c);
     if (action === 'explore' && c.fields.get(key)?.numeric) {
       c.metric = key;
@@ -907,18 +1067,38 @@
     const known = c.rows.filter(g => validPct(g.win_pct));
     if (!known.length) return '';
     const overall = avg(c.rows.map(g => g.value)), tonight = tonightOdds(c);
-    const rows = oddsLabels.map((label, i) => {
+    const groups = oddsLabels.map((label, i) => {
       const past = known.filter(g => bucket(g.win_pct) === i);
-      const mean = avg(past.map(g => g.value)), now = i === bucket(tonight);
+      const mean = past.length >= 3 ? avg(past.map(g => g.value)) : null;
+      const change = num(mean) && overall > 0 ? Math.round(1000 * (mean / overall - 1)) / 10 : null;
+      return {label, n:past.length, mean, change, now:i === bucket(tonight)};
+    });
+    const top = Math.max(0, ...groups.map(g => g.mean || 0));
+    const base = Math.min(0, ...groups.map(g => g.mean || 0));
+    const height = value => (100 * Math.abs(value) / (top - base || 1)).toFixed(3) + '%';
+    const deltaLabel = change => num(change) ? delta(change) + '%' : '—';
+    const short = ['<20%', '20–40%', '40–60%', '60–80%', '80%+'];
+    const countsOnly = !groups.some(g => num(g.mean));
+    const chart = '<div class="v3s-buckets' + (countsOnly ? ' is-counts' : '') + '" role="group" aria-label="Results by pregame win chance">'
+      + groups.map(({label, n, mean, now},i) => {
+        const tip = (now ? 'Tonight · ' : '') + label + ' · ' + n + (n === 1 ? ' result' : ' results')
+          + (num(mean) ? ' · Average ' + fmt(mean,1) : ' · Fewer than three results');
+        const fill = num(mean) ? '<i style="height:' + height(mean) + ';bottom:' + height(Math.min(0,mean)-base) + '"></i>'
+          : '<em>n=' + n + '</em>';
+        return button('odds', '<b>' + fmt(mean,1) + '</b><span>' + fill + '</span><small>' + esc(short[i]) + '</small>',
+          'data-split-bin="' + i + '" class="' + (now ? 'is-now' : '') + '" aria-label="' + (n ? 'Show ' : '')
+          + esc(tip) + '" title="' + esc(tip) + '"' + (n ? '' : ' disabled'));
+      }).join('') + '</div>';
+    const rows = groups.map(({label,n,mean,now,change}, i) => {
       return '<tr' + (now ? ' class="is-now"' : '') + '><th scope="row">' + esc(label) + (now ? '<small>Tonight</small>' : '')
-        + '</th><td>' + past.length + '</td><td>' + fmt(mean, 1) + '</td><td>' + (num(mean) ? delta(mean - overall) : '—')
-        + '</td><td>' + (past.length ? button('odds', 'Show', 'data-split-bin="' + i + '" aria-label="Show ' + past.length + ' results at ' + esc(label) + '"') : '') + '</td></tr>';
+        + '</th><td>' + n + '</td><td>' + fmt(mean, 1) + '</td><td>' + deltaLabel(change)
+        + '</td><td>' + (n ? button('odds', 'Show', 'data-split-bin="' + i + '" aria-label="Show ' + n + ' results at ' + esc(label) + '"') : '') + '</td></tr>';
     }).join('');
     const note = c.stat + ' by pregame win chance. Odds recorded for ' + known.length + ' of ' + c.rows.length + ' ' + c.unit + '.';
     return panel(c, 'Performance by odds', note, '<div class="v3s-facts"><div><small>Overall average</small><b>' + fmt(overall, 1) + '</b></div>'
       + (num(tonight) ? '<div><small>Tonight’s win chance</small><b>' + fmt(tonight, 1) + '%</b></div>' : '') + '</div>'
-      + '<div class="v3s-table"><table><thead><tr><th>Win chance</th><th>Count</th><th>Avg</th><th>Δ avg</th><th><span class="v3s-sr">Results</span></th></tr></thead><tbody>'
-      + rows + '</tbody></table></div><p>Δ avg compares each group with the overall average. Show opens those results and replaces your active split.</p>');
+      + '<div class="v3s-odds">' + chart + '<div class="v3s-table"><table><thead><tr><th>Win chance</th><th>Count</th><th>Avg</th><th>vs avg</th><th><span class="v3s-sr">Results</span></th></tr></thead><tbody>'
+      + rows + '</tbody></table></div></div><p>Averages need three results. Percentages compare each group with the overall average. Choose a group to replace the active split.</p>');
   }
   function ratio(rows, a, b, scale = 1) {
     const paired = rows.filter(g => num(g[a]) && num(g[b]));
@@ -962,9 +1142,39 @@
         + body + '</tbody></table></div>';
     }).join('');
   }
+  function roleMaps(c) {
+    const ranks = [], shares = [];
+    if (['cs2','lol','dota'].includes(c.r.sport)) for (const g of c.rows) {
+      const maps = g.map_details || [];
+      if (maps.some(d => !Number.isInteger(d.n) || d.n < 1 || d.n > 5)
+          || unique(maps.map(d => d.n)).length !== maps.length) continue;
+      for (const d of maps) {
+        if (!Number.isInteger(d.kills) || d.kills < 0 || !Number.isInteger(d.team_kills) || d.kills > d.team_kills) continue;
+        if (d.team_kills > 0 && validPct(d.share_pct) && Math.abs(d.share_pct - 100 * d.kills / d.team_kills) <= .06) shares.push(d);
+        if (d.team_kills > 0 && c.r.sport !== 'dota' && Number.isInteger(d.finish) && d.finish >= 1 && d.finish <= 5) ranks.push(d.finish);
+      }
+    }
+    return {ranks, share: ratio(shares,'kills','team_kills',100), n:shares.length,
+      unit: count => (c.r.sport === 'cs2' ? 'map' : 'game') + (count === 1 ? '' : 's')};
+  }
+  function rankChart(c, evidence, series) {
+    if (c.r.sport === 'dota') return '';
+    const ranks = evidence.ranks.length ? evidence.ranks : series;
+    if (!ranks.length) return '';
+    const basis = evidence.ranks.length ? evidence.unit(ranks.length) : 'series';
+    const counts = Array.from({length:5}, (_,i) => ranks.filter(n => n === i+1).length);
+    const max = Math.max(...counts);
+    const label = counts[0] + ' of ' + ranks.length + ' ' + basis + ' ranked first or tied for first.';
+    return '<h5>Team rank by kills</h5><p>' + esc(label) + '</p>'
+      + '<ol class="v3s-ranks" aria-label="Kill rank distribution by ' + esc(basis) + '">'
+      + counts.map((n,i) => '<li aria-label="Rank ' + (i+1) + ', ' + n + ' of ' + ranks.length + '">'
+        + '<b>' + fmt(100*n/ranks.length,1) + '%</b><span aria-hidden="true"><i style="height:' + (100*n/max).toFixed(2)
+        + '%"></i></span><small>#' + (i+1) + ' · ' + n + '</small></li>').join('') + '</ol>';
+  }
   function rolePanel(c) {
     const rows = c.rows, role = plain(c.research?.tonight?.role || c.r.player.role);
-    const shares = rows.map(g => g.share_pct).filter(validPct), finishes = rows.map(g => g.finish).filter(n => Number.isInteger(n) && n >= 1 && n <= 20);
+    const maps = roleMaps(c), shares = rows.map(g => g.share_pct).filter(validPct);
+    const finishes = rows.map(g => g.finish).filter(n => Number.isInteger(n) && n >= 1 && n <= 5);
     const roster = (Array.isArray(c.research?.teammates) ? c.research.teammates : []).filter(t => t && plain(t.name)
       && validPct(t.share_pct) && num(t.kills) && num(t.maps)).sort((a, b) => b.kills - a.kills);
     const summary = rows.filter(g => g.stats).map(g => ({...g.stats, rounds: g.rounds ?? g.stats.rounds}));
@@ -988,22 +1198,17 @@
       }
     }
     const performance = characterPerformance(c);
-    if (!performance && !shares.length && !finishes.length && !roster.length && !mapData.size && !numbers.some(([, v]) => num(v))
+    if (!performance && !maps.ranks.length && !maps.n && !shares.length && !finishes.length && !roster.length && !mapData.size && !numbers.some(([, v]) => num(v))
         && !roles.some(group => group.length) && !(role && results.some(group => group.length))) return '';
-    const self = roster.find(t => t.name.toLowerCase() === plain(c.r.player.name).toLowerCase());
+    const matches = roster.filter(t => t.name.toLowerCase() === plain(c.r.player.name).toLowerCase());
+    const self = matches.length === 1 ? matches[0] : null;
     let html = '<div class="v3s-facts">'
       + (role && !/^player$/i.test(role) ? fact('Role', role) : '')
       + (self ? fact('By team kills', (roster.filter(t => t.kills > self.kills).length + 1) + ' of ' + roster.length) : '')
-      + (shares.length ? fact('Avg kill share', fmt(avg(shares), 1) + '%') : '')
+      + (num(maps.share) ? fact('Kill share', fmt(maps.share,1) + '%', maps.n + ' ' + maps.unit(maps.n))
+        : shares.length ? fact('Avg kill share', fmt(avg(shares), 1) + '%', shares.length + ' series') : '')
       + numbers.filter(([, v]) => num(v)).map(([name, v, suffix]) => fact(name, fmt(v) + (suffix || ''))).join('') + '</div>';
-    if (finishes.length) {
-      const maxFinish = Math.max(...finishes, roster.length);
-      html += '<h5>Team rank by kills</h5><p>' + finishes.length + ' recorded finishes</p>'
-        + Array.from({length: maxFinish}, (_, index) => {
-          const n = finishes.filter(r => r === index + 1).length;
-          return meter('#' + (index + 1), n, finishes.length, n + ' · ' + fmt(n / finishes.length * 100, 1) + '%');
-        }).join('');
-    }
+    html += rankChart(c,maps,finishes);
     function comparison(title, groups, labels) {
       if (!groups.some(group => group.length)) return '';
       const means = groups.map(group => avg(group.map(g => g.value))), line = c.comparable ? c.offeredLine : null;
