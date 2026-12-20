@@ -57,6 +57,7 @@ The page files on disk are never edited.
 |---|---|
 | `/v3/member.css` | tokens, components, shell, **board, slips, picks, player, account, views, faces** (`.css`) |
 | `/v3/member.js` | shell, **board, slips, picks, player, account, views, faces** (`.js`) |
+| (both member bundles, last) | **tour** (`tour.css` · `tour.js`): left out when `SCOUT_TOUR=0` (`ui_v3.tour_on`, default on) |
 | `/v3/record.css` · `.js` | tokens, components, shell, **record** · shell, **record** |
 | `/v3/landing.css` · `.js` | tokens, components, shell, **landing** · shell, **landing** |
 | `/v3/art/<scene>.svg` | the 19 scenes in `web/v3/art/` (fixed list `ui_v3.ART`) |
@@ -83,6 +84,7 @@ Adding a new file to a bundle is a one-line change to `ui_v3.BUNDLES`. Ask the s
 | `web/v3/landing.css` · `landing.js` | **D** | signed-out landing |
 | `web/v3/account.css` · `account.js` | **D** | member-side account / help / paywall / sign-in states, nav extras |
 | `web/v3/views.css` · `views.js` | **VIEWS** | Moneylines (`#/tools?v3=moneylines`: a v3 section in the hub; `/api/moneylines` + `/api/moneyline-games`, the classic tab's rules, read only while open), Line moves and Lines differ (`#/board?v3=moves\|differ`: the board with the hub's own `#hub-movedOnly` / `#hub-diff` on, a note, Views + More entries, each book's line per row in Lines differ). `tests/test_ui_v3_views_browser.py` |
+| `web/v3/tour.css` · `tour.js` | **TOUR** (tour-1220) | the member walkthrough (spotlight + coach card over the real board, card, slip, Edge, POTD, My picks, Record, More; once per device, `localStorage scout-tour-v1`; never over a deep link, token link, sign-in notice or open sheet) and the guide "What everything does" (`#/tools?v3=guide`, over the hub's Tools section, sections hidden for features this member does not have). More > Help holds both. Reads `window.GraderMe()` (upgrade-hub.js: the /me features the hub already loaded, defined only when /me carries `features.tour`, i.e. SCOUT_TOUR on); no request. Never opens by itself over a shared prop link (`?player=`), `open=`, `slip`/`p`/`bv`/`view`/`token` addresses. On classic pages (hub hidden) More > Help holds the guide only. `SCOUT_TOUR=0` = the bundles without them, pages unchanged. `tests/test_tour_1220.py`, `tests/test_tour_1220_browser.py` (Chromium desktop + WebKit phone taps; `TOUR_SHOTS=<dir>` keeps screenshots). Other suites pin `SCOUT_TOUR=0` (tests/conftest.py) so the tour never opens over them. |
 | `tests/test_ui_v3_<group>_browser.py` | each group | its own browser tests (see below); `tests/test_ui_v3_browser.py` + `tests/test_ui_v3_gate.py` are SHELL's |
 
 Existing files (`web/*.html`, `upgrade-*.js/css`, `sports/*`) stay untouched: v3 restyles by CSS and, where markup must change, by
