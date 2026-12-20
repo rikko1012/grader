@@ -11,7 +11,7 @@ Each flag is ON unless set to "0" (read per request; Render "<FLAG>=0" is the ro
 
 Load (~700 members): no route runs a per-request scan. Board records are the shared parsed board (workspace_books.records), indexed
 once per board body. Answers are kept: slip-explain by (legs, board bodies) for every member alike; pick-events and my-review per
-member by (receipt revision, board bodies) in a bounded LRU. Receipt reads are one indexed query each (receipts_member), at most
+member by (receipt revision, a time slot) in a bounded LRU. Receipt reads are one indexed query each (receipts_member), at most
 COMPUTE_SLOTS at once (a busy server answers 503 + Retry-After, the page keeps what it shows), and never through Store.mine's single
 page slot, so My picks is never starved. Per-member limits: 30 a minute (slip-explain, pick-events, my-review), the Genie's own 10."""
 import json
@@ -32,6 +32,7 @@ WATCH_DAYS = 14                 # receipts tracked in the last 14 days can still
 WATCH_ROWS = 300
 REVIEW_ROWS = 2000              # My tendencies: the newest 2,000 receipts (the record's own RECORD_SCAN)
 CLOSE_ROWS = 200                # line seen vs close: the newest 200 started receipts
+EVENTS_TTL = 60                 # pick-events: kept per member for this long (or until the member's receipts change)
 REVIEW_TTL = 600                # a closing line saved after the page was kept is read within 10 minutes
 EVENTS_MAX = 50
 BODY_MAX = 8192
@@ -77,6 +78,7 @@ def reset():
     global _CACHE
     _CACHE = None
     _BOARDS.clear()
+    _RUN.clear()
     for d in _HITS.values():
         d.clear()
 
@@ -145,20 +147,39 @@ def _busy(h):
     return h.send(503, {"error": "busy"}, headers={"Retry-After": "2"})
 
 
+_RUN = {}                       # key -> [Event, entry or None]: one build per key, callers arriving meanwhile wait for it
+
+
 def _send_cached(h, srv, key, build):
-    """A kept answer for `key` or one build of it (bytes), sent with ETag / gzip / 304 like /mine."""
+    """A kept answer for `key` or one build of it (single flight), sent with ETag / gzip / 304 like /mine. A failed build is
+    handed to the callers waiting as Busy and is never kept."""
     import workspace_api as wa
     c = _cache()
     ent = c.get(key)
     if ent is None:
-        _slot()
-        try:
+        with _LOCK:
             ent = c.get(key)
-            if ent is None:
-                ent = wa._entry(build(), key)
-                c.put(key, ent)
-        finally:
-            _SLOTS.release()
+            run = _RUN.get(key) if ent is None else None
+            lead = ent is None and run is None
+            if lead:
+                run = _RUN[key] = [threading.Event(), None]
+        if ent is None and not lead:
+            if not run[0].wait(COMPUTE_WAIT * 3) or run[1] is None:
+                raise Busy()
+            ent = run[1]
+        elif lead:
+            try:
+                _slot()
+                try:
+                    run[1] = wa._entry(build(), key)
+                    c.put(key, run[1])
+                finally:
+                    _SLOTS.release()
+                ent = run[1]
+            finally:
+                with _LOCK:
+                    _RUN.pop(key, None)
+                run[0].set()
     return wa._send_private(h, srv, ent)
 
 
@@ -326,8 +347,9 @@ def get_pick_events(h, srv, q, member, scratch, name):
         rev = st.rev(member)
     except Exception:                               # noqa: BLE001
         return _busy(h)
-    # the sports with this member's receipts are not known before the read; the key uses every board body read so far
-    key = ("dx_events", member, rev, tuple((s, id(v[0])) for s, v in sorted(_BOARDS.items())))
+    # the member's receipt revision and a one-minute slot: a board change shows within EVENTS_TTL, and a member's events are
+    # computed at most once a minute however often the page or the bell asks
+    key = ("dx_events", member, rev, int(time.time() // EVENTS_TTL))
     try:
         def build():
             return core.dumps({"version": core.VERSION, "as_of": datetime.now(timezone.utc).isoformat(timespec="seconds"),
