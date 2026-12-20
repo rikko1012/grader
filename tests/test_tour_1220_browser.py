@@ -176,6 +176,18 @@ def test_desktop_tour_guide_and_more_rows(browser, env, monkeypatch):
         press(p, ".sc-tour__card [data-tour=skip]", False)
         p.wait_for_selector(".sc-tour", state="hidden")
         assert p.evaluate("document.activeElement.getAttribute('data-v3')") == "more"   # focus back where it came from
+        # from Pick of the Day (a view over the same Tools section): only the guide shows
+        press(p, ".sc-v3-bar [data-potd-nav]", False)
+        p.wait_for_selector("#potd-section:not([hidden])", timeout=15000)
+        press(p, ".sc-v3-bar [data-v3=more]", False)
+        press(p, ".sc-v3-more [data-v3-tour=guide]", False)
+        p.wait_for_selector("#sc-guide:not([hidden])")
+        p.wait_for_timeout(300)
+        assert p.locator("#potd-section").is_hidden() and p.locator("#hub-tools-section").is_hidden()
+        assert p.locator("#sc-guide").is_visible()
+        press(p, ".sc-v3-bar .sc-nav [data-v3-nav=board]", False)
+        p.wait_for_selector("#sc-guide", state="hidden")
+        p.wait_for_selector("#hub-board-section:not([hidden])")
         # the guide
         press(p, ".sc-v3-bar [data-v3=more]", False)
         press(p, ".sc-v3-more [data-v3-tour=guide]", False)

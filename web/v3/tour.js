@@ -159,7 +159,7 @@
         var lines = [];
         var sd = dir ? (txt(dir.querySelector('b')) || txt(dir)).replace(/[\u25b2\u25bc]/g, '').trim() + ' ' + txt(dir.querySelector('span')) : '';
         lines.push('<li><b>' + esc(sd.trim() || 'Over / Under %') + '</b> Grader\u2019s side and its model estimate of the chance that side comes in at this line.</li>');
-        lines.push('<li><b>' + esc(g ? txt(g) : 'Letter') + '</b> The grade: the higher the letter, the higher the chance. <b>Lean Over</b> or <b>Lean Under</b> is Grader\u2019s side on a line that does not earn a letter, with no stake.</li>');
+        lines.push('<li><b>' + esc(g ? txt(g) : 'Letter') + '</b> The grade: the higher the letter, the higher the chance. <b>Lean Over</b> or <b>Lean Under</b> is Grader\u2019s side on a line that does not earn a letter.</li>');
         lines.push('<li><b>' + esc(st ? txt(st) : 'Stake') + '</b> The units Grader puts on the pick. A letter can show 0U when a stake rule holds it; the card says why.</li>');
         lines.push('<li><b>' + esc(ln ? (ln.firstChild && ln.firstChild.nodeType === 3 ? ln.firstChild.nodeValue.trim() : txt(ln)) : 'Line') + '</b> The line, the app it is on and when Grader last checked it. <b>Proj.</b> is Grader\u2019s projection.</li>');
         var h2h = el && el.querySelector('.h-s-h2h'), szn = el && el.querySelector('.h-s-season');
@@ -351,7 +351,14 @@
       else if (r.top - 14 - ch >= 16) { top = r.top - 14 - ch; left = cl(r.left); }
       else if (r.right + 14 + cw <= vw - 16) { left = r.right + 14; top = Math.max(16, Math.min(vh - ch - 16, r.top)); }
       else if (r.left - 14 - cw >= 16) { left = r.left - 14 - cw; top = Math.max(16, Math.min(vh - ch - 16, r.top)); }
-      else { left = vw - cw - 24; top = vh - ch - 24; }
+      else {                                                 /* no room beside it: the corner that covers the least of it */
+        var best = null, y0 = Math.max(16, b.top + 12);
+        [[16, y0], [vw - cw - 16, y0], [16, vh - ch - 16], [vw - cw - 16, vh - ch - 16]].forEach(function (p) {
+          var ox = Math.max(0, Math.min(r.right, p[0] + cw) - Math.max(r.left, p[0])), oy = Math.max(0, Math.min(r.bottom, p[1] + ch) - Math.max(r.top, p[1]));
+          if (!best || ox * oy < best[2]) best = [p[0], p[1], ox * oy];
+        });
+        left = best[0]; top = best[1];
+      }
     }
     c.style.left = Math.round(Math.max(8, left)) + 'px';
     c.style.top = Math.round(Math.max(8, Math.min(vh - ch - 8, top))) + 'px';
@@ -497,7 +504,7 @@
       ['Grader', 'Grader\u2019s side and its chance, with the grade letter or Lean and the stake.'],
       ['L5 \u00b7 L10 \u00b7 L20' + (h2hCols ? ' \u00b7 H2H \u00b7 SZN' : ''), 'How many past games went Grader\u2019s side at this line: the last 5, 10 and 20' + (h2hCols ? ', against this opponent, and this season' : '') + '. Green is 60% or more, grey 40\u201359%, red under 40%.'],
       h2hCols || par.edge ? ['Edge vs break-even', 'Grader\u2019s chance against what one pick needs on that app\u2019s entry. The note above the board says how each line is measured.'] : null,
-      mx ? ['Market edge', 'The sportsbooks\u2019 own chance, with their margin removed (two or more books), against what one pick needs. Esports player props have no sportsbook price, so they show a dash.'] : null,
+      mx ? ['Market edge', 'The sportsbooks\u2019 own chance for a side, with the bookmaker\u2019s cut taken out (two or more books with a current price), against what one pick needs to break even.'] : null,
       ['Compare', 'Every app and book with this player and stat, and the best line on each side.'],
       ['+ Add', 'Puts Grader\u2019s side on your slip.'],
       ['Star', 'Adds the player to your watchlist.'],
@@ -509,8 +516,8 @@
       ['Grader chance', 'The model\u2019s estimate of the chance Grader\u2019s side comes in at this line. It is labelled Model estimate.'],
       ['Grade letter', 'How strong that chance is: the higher the letter, the higher the chance. ' + (esports ? 'Esports, soccer and tennis use A+, A, A-, B+, B and B-. ' : '') + (us ? 'NBA and NFL use A, B and C.' : '')],
       ['Stake', 'The units Grader puts on the pick, such as 0.5U or 1U. A graded pick can show Stake 0U when a stake rule holds it at zero; the card says why.'],
-      ['Lean Over / Lean Under', 'Grader\u2019s side and chance on a line that does not earn a letter: the chance is below the letter range, or that kind of pick has not earned letters on past results. A Lean has no stake.'],
-      ['No chance shown', 'When Grader holds a line, it shows no chance for it and the card says why. Rows marked Form or No grade show recent form only, with no pick and no stake.'],
+      ['Lean Over / Lean Under', 'Grader\u2019s side and chance on a line that does not earn a letter: the chance is below the letter range, or that kind of pick has not earned letters on past results. Its stake shows beside it.'],
+      ['No chance shown', 'When Grader holds a line, it shows no chance for it and the card says why. Rows marked Form only or No grade show recent form, not a graded pick.'],
       ['Over only / Under only', 'The app offers one side of this line, so it cannot go on a slip.']
     ])});
     var tabs = l3 ? [['Results', TAB_TEXT.results]].concat(cs2 ? [['Maps (CS2)', TAB_TEXT.maps + ' Picking maps never changes the pick, chance or stake.']] : [], cs2 && V.duos ? [['Head-to-head (CS2)', TAB_TEXT.duo]] : [],
@@ -540,7 +547,7 @@
       dl(ms.map(function (k) { return [BM_NAME[k], BM_TEXT[k]]; }).concat([['Line rule', 'Your goblin and demon rule (No goblins unless you change it) applies to every slip Grader builds or suggests.']])) +
       (ms.indexOf('corr') >= 0 ? '<p>Linked picks tend to hit together and miss together.</p>' : '')});
     S.push({id: 'edge', h: 'Edge tools', show: edge.length > 0, html: dl(edge)});
-    S.push({id: 'potd', h: 'Pick of the Day', show: potdOn(), html: '<p>One standard PrizePicks line per sport each day, chosen by a fixed rule: a graded line with a positive stake, not yet started, that passes the same saved-forecast check a tracked pick passes. It stays fixed once posted and shows the result when the game is final.</p>'});
+    S.push({id: 'potd', h: 'Pick of the Day', show: potdOn(), html: '<p>One standard PrizePicks line per sport each day, chosen by a fixed rule from graded lines with a positive stake. It stays fixed once posted and shows the result when the game is final.</p>'});
     S.push({id: 'picks', h: 'My picks', show: true, html: '<p>Your tracked picks, with the line and chance saved when you tracked. Each settles at that line; pushes are counted apart.</p>'});
     S.push({id: 'record', h: 'Public Record', show: !!hubBtn('record'), html: '<p>Grader\u2019s stated chances beside actual outcomes. Different sport cohorts stay separate, and each card says its counting rule.</p>' +
       (f.public_record ? '<p>It also has a shareable page.</p>' : '')});
