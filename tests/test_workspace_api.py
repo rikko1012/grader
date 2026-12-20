@@ -1708,8 +1708,18 @@ def test_model_hash_files_are_untouched():
         ('    if valid_rating(rt) and rt > cfg["star_rating"]:\n',
          '    if rt and rt > cfg["star_rating"]:\n'),
     )
+    # Undo only the match-context hunks. This includes shallow CI checkouts.
+    context = (ROOT / "tests" / "cs2_context_1220_edits.json").read_text(encoding="utf-8")
+    assert hashlib.sha256(context.encode()).hexdigest() == "92273f63098cd8c5cfe82b72896c7bedda8be81a2d0bba5da0f05bfbb85668bb"
+    edits_1220 = json.loads(context)
+    assert set(edits_1220) <= set(recovery["current"])
+    module = (ROOT / "cs2_match_context.py").read_text(encoding="utf-8")
+    assert hashlib.sha256(module.encode()).hexdigest() == "d4b7e1e721df907f3a09746e97731f5856db6c01f9d2ebaf7baa5d014058c637"
     for name, expected in recovery["current"].items():
         content = (ROOT / name).read_text(encoding="utf-8")
+        for new, previous in edits_1220.get(name, ()):
+            assert content.count(new) == 1, name
+            content = content.replace(new, previous)
         if name == "grader.py":
             assert hashlib.sha256(content.encode()).hexdigest() == "c85685b74083a1f8170c42815bdad2d9fa0e2dd7e84db8a6fd0ebaf4fb6769a3"
             for new, previous in rank_edits:

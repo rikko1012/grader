@@ -80,6 +80,39 @@ def count_rechecks(p):
     return seen
 
 
+@pytest.mark.parametrize("size", [PHONE, DESK], ids=["390", "1280"])
+def test_research_decision_and_build_time_note_survive_reload(browser, env, monkeypatch, size):
+    import entry_comparison
+    import slip_quality
+
+    monkeypatch.delenv("SCOUT_UNITS_ALL", raising=False)
+    monkeypatch.setenv("CS2_COMPARE_ENTRY", "1")
+    note = "At build time on Underdog · <player> Over 25.5 → 24.5. Confirm both payouts in-app."
+    monkeypatch.setattr(entry_comparison, "compare", lambda *args: {"note": note})
+    monkeypatch.setattr(slip_quality, "payout", lambda book, entry, legs: {"entry_type": entry, "multiple": 3.0})
+    c, p = v3_page(browser, env, monkeypatch, "slips", size, "dark")
+    try:
+        batch = generate(p, env, slips=1)
+        s = batch["slips"][0]
+        assert s["decision"]["kind"] == "research"
+        assert s["decision"]["units_final"] == 0 and s["decision"]["eligible"] is False
+        assert s["payout"]["multiple"] and s["why"].endswith(note)
+        for reload_page in (False, True):
+            if reload_page:
+                reopen(p, env)
+            generated = p.locator("#hub-generated")
+            assert "Research drafts · 0U" in generated.inner_text()
+            metrics = generated.locator(".h-batch-range").inner_text()
+            assert "Base payout" in metrics and "All-hit payout" not in metrics
+            why = generated.locator(".h-batch-why")
+            assert why.is_visible() and note in why.inner_text()
+            assert why.evaluate("e=>e.scrollWidth<=e.clientWidth+1 && e.scrollHeight<=e.clientHeight+1")
+            no_h_scroll(p)
+        assert not p.errors, p.errors
+    finally:
+        c.close()
+
+
 @pytest.mark.parametrize("theme", ["dark", "light"])
 @pytest.mark.parametrize("size", [PHONE, DESK], ids=["390", "1280"])
 def test_fresh_batch_reads_current_and_keeps_server_built_at(browser, env, monkeypatch, size, theme):
