@@ -40,9 +40,18 @@ def _with_pm_block(env):
     fresh()
 
 
-def test_member_record_per_player_market_is_off_by_default(env, monkeypatch):
+def test_member_record_per_player_market_is_on_by_default(env, monkeypatch):
+    """unpark-1220 (owner: "No more shadow tests"): pm-1 is the live record with no env set."""
     _with_pm_block(env)
     monkeypatch.delenv("LOL_RECORD_PER_PROP", raising=False)
+    t = get(env, "results?sport=lol")[1]
+    assert t["totals"]["picks"] == 40 and t["totals"]["wins"] == 21 and "One result per player, stat and maps" in t["rule"]
+
+
+def test_member_record_without_a_pm_block_reads_the_line_cohort_by_default(env, monkeypatch):
+    """A learning.json saved before pm-1 existed: the default-on rule falls back to the line cohort, never an empty record."""
+    monkeypatch.delenv("LOL_RECORD_PER_PROP", raising=False)
+    fresh()
     t = get(env, "results?sport=lol")[1]
     assert t["totals"]["picks"] == 120 and t["rule"].startswith("One result per platform, market and line")
 
@@ -59,6 +68,8 @@ def test_member_record_counts_one_result_per_player_market(env, monkeypatch):
 
 def test_member_record_rollback_switch_reads_the_line_cohort(env, monkeypatch):
     _with_pm_block(env)
-    monkeypatch.setenv("LOL_RECORD_PER_PROP", "0")
-    t = get(env, "results?sport=lol")[1]
-    assert t["totals"]["picks"] == 120 and t["rule"].startswith("One result per platform, market and line")
+    for off in ("0", "false", "off"):
+        monkeypatch.setenv("LOL_RECORD_PER_PROP", off)
+        fresh()
+        t = get(env, "results?sport=lol")[1]
+        assert t["totals"]["picks"] == 120 and t["rule"].startswith("One result per platform, market and line"), off
