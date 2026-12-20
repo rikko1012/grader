@@ -8,9 +8,14 @@ on any filter the rows carry), role (role tag, kill share / assist share / parti
 per-hero numbers, role change). Not built for Dota (stated in each answer): split chance (the Dota forecast keeps no
 distribution to re-read), series results / win chances / team form (the history rows carry no winner and no prices), defense
 and similar (they need a league-wide read the refresh does not make)."""
+from datetime import datetime, timezone
+
 import research_core as rc
 
 STATS = ("kills", "deaths", "assists", "kills_assists", "fantasy")
+SCOPES = {"".join(map(str, range(i, j + 1))): tuple(range(i, j + 1))
+          for i in range(1, 6) for j in range(i, 6)}
+MARKETS = tuple(f"{stat}:{scope}" for stat in STATS for scope in SCOPES)
 BLOWOUT_KILLS = 15
 BLOWOUT_RULE = f"A stomp: a counted map ended {BLOWOUT_KILLS}+ team kills apart."
 NOT_STORED = ("result", "won", "winp_lo", "winp_hi", "tier", "env", "rank_lo", "rank_hi", "rounds_lo", "rounds_hi", "no_high")
@@ -23,7 +28,8 @@ def gate(rec, entry):
     (history_supported) and a DLTV identity for the player. -> None when the line may show history, else the reason."""
     import dota_history
     import workspace_dota
-    if not dota_history.card_data_enabled() or not workspace_dota.history_supported(rec) or entry is None:
+    if (not dota_history.card_data_enabled() or not workspace_dota.history_supported(rec) or not entry
+            or not entry.get("id") or not _pd().reference(rec) or not market_of(rec)[2]):
         return NO_DATA
     return None
 NO_CHANCE = {"available": False, "reason": "The Dota forecast keeps no distribution that can be re-read on a filtered sample."}
@@ -42,15 +48,37 @@ def _date(v):
 def rows_of(rec, entry):
     pd = _pd()
     ref = pd.reference(rec)
-    return [r for r in (entry or {}).get("rows", ()) if pd.available(r, ref)]
+    if not ref or not entry or not entry.get("id"):
+        return []
+    cutoff = min(ref, datetime.now(timezone.utc))
+    if entry.get("read_at") is not None:
+        read = pd.ts(entry["read_at"])
+        if not read:
+            return []
+        cutoff = min(cutoff, read)
+    valid, seen, invalid, teams = [], set(), set(), {}
+    for row in entry.get("rows", ()):
+        if len(row) <= pd.TEAM2_NAME or not row[pd.SERIES] or not pd.available(row, cutoff):
+            continue
+        sid, n = row[pd.SERIES], row[pd.NUMBER]
+        owner, stored = pd.col(row, pd.PLAYER_ID), pd.col(row, pd.SEEN)
+        if ((owner is not None and owner != entry["id"]) or (stored is not None and not pd.ts(stored))
+                or type(n) is not int or not 1 <= n <= 5):
+            continue
+        if (sid, n) in seen or teams.setdefault(sid, row[pd.TEAM]) != row[pd.TEAM]:
+            invalid.add(sid)
+            continue
+        seen.add((sid, n))
+        valid.append(row)
+    return [r for r in valid if r[pd.SERIES] not in invalid]
 
 
-def build(rec, entry):
+def build(rec, entry, rows=None):
     """Newest-first series: {"id", "date", "opp", "games": [{n, hero, role, k, d, a, gpm, xpm, lh, team_kills, opp_kills, fp}]}."""
     pd = _pd()
     from dota_history import fantasy_value
     by, order = {}, []
-    for r in pd.newest_first(rows_of(rec, entry)):
+    for r in pd.newest_first(rows_of(rec, entry) if rows is None else rows):
         sid = r[pd.SERIES]
         if sid not in by:
             by[sid] = {"id": sid, "date": _date(r[pd.ENDED]), "opp": pd.opponent(r), "team_id": r[pd.TEAM], "games": {}}
@@ -75,8 +103,8 @@ def scope_value(games, stat, maps):
     """Series total over exactly these maps, only when every scoped map was played with the stat recorded (the card's rule)."""
     if not maps:
         return None
-    g = {x["n"]: x for x in games}
-    if not set(maps) <= set(g):
+    g = {x["n"]: x for x in games if type(x.get("n")) is int}
+    if len(g) != len(games) or len(set(maps)) != len(maps) or not set(maps) <= set(g):
         return None
     vals = [g[m].get(stat) for m in maps]
     if any(v is None for v in vals):
@@ -91,20 +119,28 @@ def market_of(rec):
     cols = pd.stat_columns(rec["market"].get("stat"))
     stat = "fantasy" if dota_history.is_ud_fantasy(rec) else {(pd.KILLS,): "kills", (pd.ASSISTS,): "assists", (pd.DEATHS,): "deaths",
                                                                (pd.KILLS, pd.ASSISTS): "kills_assists"}.get(cols)
-    maps = dota_history.scope_numbers(rec["market"].get("period")) or []
+    maps = dota_history.scope_numbers(rec["market"].get("period") or "") or []
     return stat, maps, None if stat is None or not maps else f"{stat}:{''.join(str(m) for m in maps)}"
 
 
-def series_rows(series):
+def series_rows(series, maps, slider=None):
+    # Keep the three existing series columns, plus the offer and requested
+    # slider. Do not multiply every 600-map response by all possible periods.
+    scopes = dict.fromkeys(("1", "12", "123"))
+    if maps:
+        scopes["".join(map(str, maps))] = None
+    if slider:
+        scopes[slider.split(":")[1]] = None
     out = []
     for s in series:
         r = dict(s)
-        r["values"] = {f"{st}:{d}": scope_value(s["games"], st, m) for st in STATS for d, m in (("1", (1,)), ("12", (1, 2)), ("123", (1, 2, 3)))}
+        r["values"] = {f"{st}:{d}": scope_value(s["games"], st, SCOPES[d]) for st in STATS for d in scopes}
+        counted = [g for g in s["games"] if g["n"] in maps]
         r["maps_played"] = len(s["games"])
-        r["maps_counted"] = len(s["games"])
-        r["counted_maps"] = [g["hero"] for g in s["games"] if g.get("hero")]      # the map filter matches a hero played
+        r["maps_counted"] = len(counted)
+        r["counted_maps"] = [g["hero"] for g in counted if g.get("hero")]
         r["blowout"] = any(g["team_kills"] is not None and g["opp_kills"] is not None and abs(g["team_kills"] - g["opp_kills"]) >= BLOWOUT_KILLS
-                           for g in s["games"])
+                           for g in counted if g.get("full_board"))
         r.update(result=None, win_p=None, opp_rank=None, tier=None, env=None, bo=None, high_round=None, rounds=None)
         out.append(r)
     return out
@@ -112,7 +148,7 @@ def series_rows(series):
 
 def gamelog(rec, entry):
     stat, maps, market = market_of(rec)
-    rows = series_rows(build(rec, entry))
+    rows = series_rows(build(rec, entry), maps)
     doc = {"sport": "dota", "source": "DLTV (the board refresh's own read)", "market": market, "line": rc.num(rec["offer"].get("line")),
            "game_fields": list(GAME_FIELDS), "rules": {"blowout": BLOWOUT_RULE,
                                                        "fantasy": "Underdog fantasy: kills 3, assists 2, deaths -1, last hits 0.02.",
@@ -127,15 +163,17 @@ def gamelog(rec, entry):
 
 def split(rec, entry, q):
     stat, maps, market = market_of(rec)
-    rows = series_rows(build(rec, entry))
-    f = rc.parse_filters(q, tuple(f"{s}:{d}" for s in STATS for d in ("1", "12", "123")))
+    f = rc.parse_filters(q, MARKETS)
+    slider = f.get("stat") or market
+    rows = series_rows(build(rec, entry), maps, slider)
     for k in NOT_STORED:
         f.pop(k, None)
     kept = rc.apply_filters(rows, f, market)
     line = rc.num(q.get("line")) if rc.num(q.get("line")) is not None else rc.num(rec["offer"].get("line"))
-    out = rc.split_summary(rows, kept, f.get("stat") or market, line)
+    out = rc.split_summary(rows, kept, slider, line if slider == market else rc.num(q.get("line")),
+                           maps_of=lambda r: len(SCOPES[slider.split(":")[1]]))
     out.update(sport="dota", market=market, slider_market=f.get("stat") or market, filters=dict(f), split_chance=NO_CHANCE,
-               not_available=list(NOT_STORED), notes={"map": "a hero played in the series"})
+               not_available=list(NOT_STORED), notes={"map": "a hero played on a counted map"})
     return out
 
 
@@ -143,7 +181,7 @@ def role(rec, entry):
     pd = _pd()
     stat, maps, market = market_of(rec)
     rows = rows_of(rec, entry)
-    series = build(rec, entry)
+    series = build(rec, entry, rows)
     games = [g for s in series for g in s["games"]]
     roles = {}
     for g in games:
@@ -161,7 +199,9 @@ def role(rec, entry):
         e["total"] += v
     k = sum(g["kills"] for g in games if g["kills"] is not None and g["deaths"] is not None)
     d = sum(g["deaths"] for g in games if g["kills"] is not None and g["deaths"] is not None)
-    a = sum(g["assists"] for g in games if g["assists"] is not None and g["kills"] is not None and g["deaths"] is not None)
+    complete = [g for g in games if all(g[col] is not None for col in ("kills", "deaths", "assists"))]
+    ka = sum(g["kills"] + g["assists"] for g in complete)
+    deaths = sum(g["deaths"] for g in complete)
     gp = [g["gpm"] for g in games if g.get("gpm") is not None]
     try:
         sh = pd.shares(rows)
@@ -169,7 +209,7 @@ def role(rec, entry):
         sh = None
     return {"sport": "dota", "market": market, "games": len(games), "series": len(series), "role": main, "roles": roles,
             "role_change": bool(recent and main and any(r != main for r in recent)), "shares": sh,
-            "kda": round((k + a) / d, 2) if d else None, "kd": round(k / d, 2) if d else None,
+            "kda": round(ka / deaths, 2) if deaths else None, "kd": round(k / d, 2) if d else None,
             "gpm": round(sum(gp) / len(gp)) if gp else None,
             "heroes": sorted(({"hero": h, "games": e["games"], "avg": round(e["total"] / e["games"], 1)} for h, e in heroes.items()),
                              key=lambda e: (-e["games"], str(e["hero"])))[:15],

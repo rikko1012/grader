@@ -106,7 +106,10 @@ def _cs2_row(srv, q):
         return None
     if wa.snapshot(srv) is None:
         raise NoBoard("cs2")
-    return wa._SNAP["index"].get((book, rid))
+    x = wa._SNAP["index"].get((book, rid))
+    if x and str(x.get("scope")) in ("1", "12", "123") and x.get("prop") in ("kills", "hs"):
+        return x
+    return None
 
 
 def _cs2_identity(x):
@@ -177,6 +180,29 @@ def _stamp(raw):
     return value.astimezone(timezone.utc) if value.tzinfo else None
 
 
+def _before_offer(base, x, sport):
+    """Cut shared player results per offer. A date-only HLTV row cannot
+    establish that it finished earlier on the day of a past offer.
+    """
+    now = datetime.now(timezone.utc)
+    try:
+        start = _stamp(x.get("start"))
+    except (TypeError, ValueError, AttributeError, OverflowError):
+        start = None
+    if not start:
+        return dict(base, series=[], mates={})
+    if sport == "lol":
+        rows = [r for r in base.get("series", ()) if r["id"] != x.get("sid")
+                and r.get("_ended") and _stamp(r["_ended"]) < min(start, now)]
+    else:
+        ids = {str(x.get(k)) for k in ("match_id", "match_slug", "settle_slug")}
+        cut = start.date().isoformat() if start <= now else None
+        rows = [r for r in base.get("series", ()) if r.get("date") and (not cut or r["date"] < cut)
+                and not ids.intersection((f'hltv:{r["id"]}', f'hltv-{r["id"]}'))]
+    # Teammate totals span the original sample and must not survive a cut.
+    return base if len(rows) == len(base.get("series", ())) else dict(base, series=rows, mates={})
+
+
 def _cs2_tonight(srv, x):
     import workspace_api as wa
     try:
@@ -237,7 +263,7 @@ def _cs2_tab(srv, x, tab, price=_ABSENT):
             return 503, {"error": "research_unavailable"}
         return out
     if tab == "maps":
-        base = _cs2_base(nick, team)
+        base = _before_offer(_cs2_base(nick, team), x, "cs2")
         return R.maps_merged(x, base)
     if tab == "similar":
         opp = x.get("opp_name") or x.get("opponent")
@@ -250,7 +276,7 @@ def _cs2_tab(srv, x, tab, price=_ABSENT):
         except Exception:                          # The result can stand without any unverified line.
             picks_rows = []
         return R.similar(x, od, R.prices(), picks_rows, p)
-    base = _cs2_base(nick, team)
+    base = _before_offer(_cs2_base(nick, team), x, "cs2")
     if tab == "gamelog":
         tiers = (R.league() or {}).get("tiers")
         return R.gamelog(base, x, line, p, R.prices(), tiers)
@@ -311,7 +337,7 @@ def get_split(h, srv, q, member, scratch, name):
         def fn():
             base = _cs2_base(wa._nick(x), x.get("team_name") or x.get("team"))
             lg = R.league() or {}
-            return R.split(base, _cs2_graded(srv, x), cq, (price or {}).get("p_team"), R.prices(), lg.get("tiers"))
+            return R.split(_before_offer(base, x, "cs2"), _cs2_graded(srv, x), cq, (price or {}).get("p_team"), R.prices(), lg.get("tiers"))
         return _send(h, srv, key, _compute(fn), SPLIT_TTL, price)
     other = _OTHER_SPLIT.get(sport)
     if other is None:
@@ -371,7 +397,8 @@ def _lol_row(h, srv, q):
     if wl.snapshot(srv) is None:
         raise NoBoard("lol")
     x = wl._SNAP["index"].get((book, rid))
-    if x is None:
+    import research_lol as L
+    if x is None or x.get("scope") not in L.SCOPES or x.get("stat") not in L.STATS:
         return None
     m = x.get("member") or {}
     return dict(x, bo=m.get("best_of"))
@@ -381,7 +408,7 @@ def _lol_tab(srv, x, tab):
     import research_lol as L
     if not x.get("pid"):
         return 404, {"error": "not found"}
-    base = L.player_base(srv, x["pid"])
+    base = _before_offer(L.player_base(srv, x["pid"]), x, "lol")
     lg = L.league(srv) or {}
     win_ps = lg.get("win_ps") or {}
     p, elo = L.tonight_of(x)
@@ -430,7 +457,8 @@ def _lol_research(h, srv, q, tab):
     if x is None:
         return h.send(404, {"error": "not found"})
     key = ("ws_research", "lol", tab, q["book"], q["id"], x.get("line"), x.get("stat"), x.get("scope"),
-           x.get("fid"), x.get("pid"), x.get("sid"), x.get("rev"), x.get("read_rev"), x.get("bo"))
+           x.get("fid"), x.get("pid"), x.get("sid"), x.get("rev"), x.get("read_rev"), x.get("bo"),
+           x.get("start"), x.get("team"), x.get("at"), (x.get("member") or {}).get("opponent"))
     return _send(h, srv, key, _compute(lambda: _lol_tab(srv, x, tab)), TAB_TTL)
 
 
@@ -444,10 +472,10 @@ def _lol_split(h, srv, q):
     f = rc.parse_filters(cq, L.MARKETS)
     key = ("ws_research_split", "lol", q["book"], q["id"], x.get("line"), x.get("fid"), x.get("pid"),
            x.get("sid"), x.get("rev"), x.get("read_rev"), x.get("bo"), x.get("stat"), x.get("scope"),
-           rc.filter_key(f), cq.get("line"))
+           x.get("start"), x.get("team"), x.get("at"), rc.filter_key(f), cq.get("line"))
 
     def fn():
-        base = L.player_base(srv, x["pid"])
+        base = _before_offer(L.player_base(srv, x["pid"]), x, "lol")
         lg = L.league(srv) or {}
         return L.split(base, x, cq, L.tonight_of(x)[0], lg.get("win_ps") or {})
     return _send(h, srv, key, _compute(fn), SPLIT_TTL)
@@ -507,14 +535,20 @@ def _dota_row(h, srv, q):
     return rec, entry, snap
 
 
+def _dota_identity(rec, entry, snap):
+    import dota_history
+    o, m, p, e = (rec.get(k) or {} for k in ("offer", "market", "player", "event"))
+    return (o.get("revision"), o.get("line"), m.get("period"), m.get("stat"), p.get("key") or p.get("id"),
+            e.get("id"), e.get("start_utc"), (entry or {}).get("id"), snap.get("at"), dota_history.card_data_enabled())
+
+
 def _dota_research(h, srv, q, tab):
     import research_dota as D
     got = _dota_row(h, srv, q)
     if got is None:
         return h.send(404, {"error": "not found"})
     rec, entry, snap = got
-    import dota_history
-    key = ("ws_research", "dota", tab, q["book"], q["id"], rec["offer"].get("revision"), id(snap), dota_history.card_data_enabled())
+    key = ("ws_research", "dota", tab, q["book"], q["id"], _dota_identity(rec, entry, snap))
 
     def fn():
         if tab in D.UNAVAILABLE:
@@ -533,9 +567,8 @@ def _dota_split(h, srv, q):
         return h.send(404, {"error": "not found"})
     rec, entry, snap = got
     cq = rc.canon_split_query(q, 0.01)            # fantasy points are not whole numbers; counts sit on this grid too
-    f = rc.parse_filters(cq, tuple(f"{st}:{d}" for st in D.STATS for d in ("1", "12", "123")))
-    import dota_history
-    key = ("ws_research_split", "dota", q["book"], q["id"], rec["offer"].get("revision"), id(snap), dota_history.card_data_enabled(),
+    f = rc.parse_filters(cq, D.MARKETS)
+    key = ("ws_research_split", "dota", q["book"], q["id"], _dota_identity(rec, entry, snap),
            rc.filter_key(f), cq.get("line"))
 
     def fn():
@@ -575,13 +608,17 @@ def _sports_hist(srv, lg, x):
     return hist
 
 
+def _sports_identity(x):
+    return tuple(x.get(k) for k in ("pid", "e", "start", "team", "st", "scope", "l", "rev", "read_rev"))
+
+
 def _sports_research(h, srv, q, tab):
     import research_sports as S
     got = _sports_row(h, srv, q)
     if got is None:
         return h.send(404, {"error": "not found"})
     x, lg = got
-    key = ("ws_research", lg, tab, q["book"], q["id"], x.get("l"), x.get("st"), x.get("scope"))
+    key = ("ws_research", lg, tab, q["book"], q["id"], _sports_identity(x))
 
     def fn():
         if tab != "gamelog":
@@ -597,7 +634,7 @@ def _sports_split(h, srv, q):
         return h.send(404, {"error": "not found"})
     x, lg = got
     cq = rc.canon_split_query(q, 0.01, keep=S.EXTRA_KEYS)    # only known parameters: the key and the input are one dict
-    key = ("ws_research_split", lg, q["book"], q["id"], x.get("l"), x.get("scope"), rc.canon_key(cq))
+    key = ("ws_research_split", lg, q["book"], q["id"], _sports_identity(x), rc.canon_key(cq))
     return _send(h, srv, key, _compute(lambda: S.split(x, _sports_hist(srv, lg, x), cq, lg)), SPLIT_TTL)
 
 

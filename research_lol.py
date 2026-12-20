@@ -97,11 +97,18 @@ def value_of(g, stat):
 
 # ============================================================================================================ player base
 
+# Keep the indexed lower bound at the caller. Check completion and the real
+# game key before LIMIT so late corrections and remakes never displace games.
+_PLAYED_JOIN = (" JOIN c_games g ON g.gid=p.gid AND g.sid=p.sid AND g.game_n=p.game_n ")
+_FINAL = (" s.status='complete' AND coalesce(s.nullified,0)=0 AND coalesce(s.ff,0)=0 "
+          " AND coalesce(g.remake,0)=0 AND coalesce(g.ff,0)=0 "
+          " AND julianday(p.start_utc)+coalesce(g.length_s,0)/86400.0 < julianday('now') "
+          " AND (g.start_utc IS NULL OR julianday(g.start_utc)+coalesce(g.length_s,0)/86400.0 < julianday('now')) ")
 _PLAYER_SQL = ("SELECT p.gid, p.sid, p.game_n, p.start_utc, p.tid, p.opp_tid, p.side, p.role, p.champion, p.kills, p.deaths, "
                "p.assists, p.team_kills, p.gold, p.cs, p.damage, p.vision, p.win, s.best_of, s.status, s.ff, s.tournament, "
                "s.team1, s.team2, s.score1, s.score2, s.winner, g.remake, g.ff AS gff, g.length_s, g.team1 AS g_team1, "
                "g.team1_kills, g.team2_kills FROM c_player_games p JOIN c_series s ON s.sid = p.sid "
-               "LEFT JOIN c_games g ON g.gid = p.gid WHERE p.pid = ? AND p.start_utc >= ? ORDER BY p.start_utc DESC LIMIT ?")
+               + _PLAYED_JOIN + "WHERE p.pid = ? AND p.start_utc >= ? AND " + _FINAL + " ORDER BY p.start_utc DESC LIMIT ?")
 _MATES_SQL = ("SELECT gid, sid, tid, pid, name_shown, role, kills, deaths, assists, cs, team_kills, damage FROM c_player_games "
               "WHERE sid = ?")
 
@@ -131,55 +138,85 @@ def _load_player(srv, pid, since):
 def build_player(pid, rows, mates, names, today=None):
     """Newest-first series of one player: {"id", "date", "event", "bo", "team", "opp", "result", "score", "games": [...]} with
     every counted game's stats, finish rank on the team, team kills, length, sides and champion."""
-    today = today or date.today()
+    now = datetime.now(timezone.utc)
+    today = today or now.date()
+    since = today - timedelta(days=DAYS)
     by_gid = {}
     for m in mates:
         by_gid.setdefault(m["gid"], []).append(m)
-    series, order = {}, []
+    series, order, invalid = {}, [], set()
+    rosters = {}
     for r in rows:
-        if r.get("status") != "complete" or r.get("ff") or r.get("gff") or r.get("remake"):
+        when = _stamp(r.get("start_utc"))
+        tid, oid = r.get("tid"), r.get("opp_tid")
+        sides = r.get("team1"), r.get("team2")
+        length = rc.num(r.get("length_s")) if r.get("length_s") is not None else 0
+        if (r.get("status") != "complete" or r.get("nullified") or r.get("ff") or r.get("gff") or r.get("remake")
+                or type(r.get("game_n")) is not int or not 1 <= r["game_n"] <= 5 or not r.get("sid") or not r.get("gid")
+                or (tid and tid == oid) or (all(sides) and (tid not in sides or oid not in sides))
+                or when is None or length is None or not 0 <= length <= 86400 or not since <= when.date() <= today
+                or (now - when).total_seconds() <= length or (when + timedelta(seconds=length)).date() > today):
             continue
         sid = r["sid"]
         if sid not in series:
-            me1 = r.get("team1") == r.get("tid")
+            me1 = tid and r.get("team1") == tid
             own, opp = (r.get("score1"), r.get("score2")) if me1 else (r.get("score2"), r.get("score1"))
-            series[sid] = {"id": sid, "date": str(r["start_utc"])[:10], "event": r.get("tournament"), "bo": r.get("best_of"),
+            if not tid or tid not in sides:
+                own = opp = None
+            series[sid] = {"id": sid, "date": when.date().isoformat(), "event": r.get("tournament"), "bo": r.get("best_of"),
                            "team": names.get(r.get("tid")), "team_id": r.get("tid"), "opp": names.get(r.get("opp_tid")),
                            "opp_id": r.get("opp_tid"), "maps_won": own, "maps_lost": opp,
                            "result": None if own is None or opp is None or own == opp else ("W" if own > opp else "L"),
                            "score": None if own is None or opp is None else f"{own}-{opp}", "games": {}}
             order.append(sid)
-        team = [m for m in by_gid.get(r["gid"], []) if m.get("tid") == r.get("tid")]
+        if (r["game_n"] in series[sid]["games"] or series[sid]["team_id"] != tid or series[sid]["opp_id"] != oid):
+            invalid.add(sid)
+            continue
+        stop = (when + timedelta(seconds=length)).isoformat()
+        series[sid]["_ended"] = max(stop, series[sid].get("_ended", ""))
+        team = [m for m in by_gid.get(r["gid"], ()) if tid and m.get("tid") == tid and m.get("sid") == sid]
         k = r.get("kills")
         finish = None
-        if k is not None and len(team) >= 2:
-            finish = 1 + sum(1 for m in team if m.get("pid") != pid and (m.get("kills") or 0) > k)
-        g1 = r.get("g_team1") == r.get("tid")
-        tk, ok = (r.get("team1_kills"), r.get("team2_kills")) if g1 else (r.get("team2_kills"), r.get("team1_kills"))
+        tk = ok = None
+        if tid and r.get("g_team1") in (tid, oid) and r.get("g_team1"):
+            tk, ok = r.get("team1_kills"), r.get("team2_kills")
+            if r["g_team1"] != tid:
+                tk, ok = ok, tk
+        if r.get("team_kills") is not None:
+            tk = r["team_kills"] if tk is None or tk == r["team_kills"] else None
+        if (len(team) == len({m.get("pid") for m in team}) == 5
+                and all(m.get("pid") and type(m.get("kills")) is int and m["kills"] >= 0 for m in team)
+                and any(m["pid"] == pid and m["kills"] == k for m in team)):
+            finish = 1 + sum(m["kills"] > k for m in team)
+            if tk and tk == sum(m["kills"] for m in team):
+                rosters[sid, r["game_n"]] = (team, tk)
         series[sid]["games"][r["game_n"]] = {
             "n": r["game_n"], "champion": r.get("champion"), "side": r.get("side"), "role": r.get("role"), "win": r.get("win"),
             "kills": k, "deaths": r.get("deaths"), "assists": r.get("assists"), "cs": r.get("cs"), "gold": r.get("gold"),
-            "damage": r.get("damage"), "vision": r.get("vision"), "team_kills": r.get("team_kills") if r.get("team_kills") is not None else tk,
+            "damage": r.get("damage"), "vision": r.get("vision"), "team_kills": tk,
             "opp_kills": ok, "length_s": r.get("length_s"), "finish": finish,
             "long": r.get("length_s") is not None and r["length_s"] > LONG_GAME_S,
             "stomp": tk is not None and ok is not None and abs(tk - ok) >= STOMP_KILLS}
     out = []
     for sid in order[:MAX_SERIES]:
+        if sid in invalid:
+            continue
         s = series[sid]
         s["games"] = [s["games"][n] for n in sorted(s["games"])]
         out.append(s)
     mates_out = {}
-    sids = {s["id"]: s for s in out}
-    for m in mates:
-        s = sids.get(m.get("sid"))
-        if s is None or m.get("tid") != s["team_id"]:
-            continue
-        e = mates_out.setdefault(str(m["pid"]), {"name": m.get("name_shown"), "role": m.get("role"), "games": 0, "k": 0, "team_k": 0})
-        if m.get("kills") is None or not m.get("team_kills"):
-            continue
-        e["games"] += 1
-        e["k"] += m["kills"]
-        e["team_k"] += m["team_kills"]
+    # A series can have a substitution. Only sum maps this player shared,
+    # on the actual team, with a complete and consistent scoreboard.
+    for s in out:
+        for g in s["games"]:
+            team, tk = rosters.get((s["id"], g["n"]), ((), None))
+            for m in team:
+                side = mates_out.setdefault(str(s["team_id"]), {})
+                e = side.setdefault(str(m["pid"]), {"name": m.get("name_shown"), "role": m.get("role"),
+                                                     "games": 0, "k": 0, "team_k": 0})
+                e["games"] += 1
+                e["k"] += m["kills"]
+                e["team_k"] += tk
     return {"v": 1, "source": "LoL data center", "pid": pid, "as_of": today.isoformat(), "series": out, "mates": mates_out}
 
 
@@ -190,7 +227,7 @@ def player_base(srv, pid, today=None):
     def read():
         rows, mates, names = (LOADER or _load_player)(srv, pid, since)
         return build_player(pid, rows, mates, names, today)
-    return cache.fetch(("r1220-lol-player", pid), read, PLAYER_TTL)
+    return cache.fetch(("r1220-lol-player", pid, today), read, PLAYER_TTL)
 
 
 def scope_value(games, stat, scope, bo=None, line_bo=None):
@@ -221,6 +258,19 @@ def scope_value(games, stat, scope, bo=None, line_bo=None):
     return round(t, 2) if stat == "fantasy_points" else t
 
 
+def _series_value(series, stat, scope, line_bo):
+    """Two recorded games settle a three-map history only on a verified sweep.
+
+    A third game actually played with a substitute, or missing from the source,
+    cannot be treated as a sweep. Both history and opponent samples use this.
+    """
+    if scope == "123" and not any(g["n"] == 3 for g in series["games"]):
+        score = series.get("maps_won", series.get("won")), series.get("maps_lost", series.get("lost"))
+        if score not in ((2, 0), (0, 2)) or str(series.get("bo")) != "3":
+            return None
+    return scope_value(series["games"], stat, scope, series.get("bo"), line_bo)
+
+
 def series_rows(base, scope, win_ps=None, line_bo=None):
     win_ps = win_ps or {}
     try:
@@ -232,7 +282,7 @@ def series_rows(base, scope, win_ps=None, line_bo=None):
     for s in (base or {}).get("series") or ():
         r = dict(s)
         counted = [g for g in s["games"] if g["n"] in want]
-        r["values"] = {f"{st}:{d}": scope_value(s["games"], st, d, s.get("bo"), line_bo) for st in STATS for d in ("1", "12", "123")}
+        r["values"] = {f"{st}:{d}": _series_value(s, st, d, line_bo) for st in STATS for d in ("1", "12", "123")}
         r["maps_played"] = len(s["games"])
         r["high_round"] = any(g["long"] for g in counted)
         r["blowout"] = any(g["stomp"] for g in counted)
@@ -327,7 +377,10 @@ def split(base, x, q, tonight=None, win_ps=None):
         f.pop(k, None)
     kept = rc.apply_filters(rows, f, market)
     line = rc.num(q.get("line")) if rc.num(q.get("line")) is not None else rc.num(x.get("line"))
-    out = rc.split_summary(rows, kept, f.get("stat") or market, line)
+    slider = f.get("stat") or market
+    games = SCOPE_GAMES[slider.split(":")[1]]
+    out = rc.split_summary(rows, kept, slider, line if slider == market else rc.num(q.get("line")),
+                           maps_of=lambda r: sum(g["n"] in games for g in r["games"]))
     out.update(sport="lol", market=market, slider_market=f.get("stat") or market, filters=dict(f),
                split_chance=split_chance(x, rows, kept if f else rows, line, market),
                tonight={"bo": [x.get("bo")] if x.get("bo") else None,
@@ -346,14 +399,19 @@ def split(base, x, q, tonight=None, win_ps=None):
 def role(base, x, tonight=None):
     scope = SCOPES.get(x.get("scope"), "12")
     rows = series_rows(base, scope, None, x.get("bo"))
+    if x.get("team"):
+        rows = [r for r in rows if r.get("team") and rc.norm(r["team"]) == rc.norm(x["team"])]
     market = market_of(x)
     games = [g for r in rows for g in r["games"]]
-    k = sum(g["kills"] for g in games if g.get("kills") is not None)
-    d = sum(g["deaths"] for g in games if g.get("deaths") is not None and g.get("kills") is not None)
-    a = sum(g["assists"] for g in games if g.get("assists") is not None and g.get("kills") is not None)
-    tk = sum(g["team_kills"] for g in games if g.get("team_kills") and g.get("kills") is not None)
-    kon = sum(g["kills"] for g in games if g.get("team_kills") and g.get("kills") is not None)
-    kp = sum(g["kills"] + g["assists"] for g in games if g.get("team_kills") and g.get("kills") is not None and g.get("assists") is not None)
+    # Each rate uses the games with both its numerator and denominator.
+    kd_games = [g for g in games if g.get("kills") is not None and g.get("deaths") is not None]
+    kda_games = [g for g in kd_games if g.get("assists") is not None]
+    shared = [g for g in games if g.get("team_kills") and g.get("kills") is not None and 0 <= g["kills"] <= g["team_kills"]]
+    assisted = [g for g in shared if g.get("assists") is not None and 0 <= g["assists"] <= g["team_kills"] - g["kills"]]
+    k, d = sum(g["kills"] for g in kd_games), sum(g["deaths"] for g in kd_games)
+    ka, deaths = sum(g["kills"] + g["assists"] for g in kda_games), sum(g["deaths"] for g in kda_games)
+    kon, tk = sum(g["kills"] for g in shared), sum(g["team_kills"] for g in shared)
+    kp, total = sum(g["kills"] + g["assists"] for g in assisted), sum(g["team_kills"] for g in assisted)
     mins = [(g["cs"], g["length_s"]) for g in games if g.get("cs") is not None and g.get("length_s")]
     roles = {}
     for g in games:
@@ -372,7 +430,7 @@ def role(base, x, tonight=None):
         e["won"] += int(bool(g.get("win")))
     team_id = rows[0].get("team_id") if rows else None
     lst = []
-    for p, m in ((base or {}).get("mates") or {}).items():
+    for p, m in (((base or {}).get("mates") or {}).get(str(team_id)) or {}).items():
         if m["games"] < 3 or not m["team_k"]:
             continue
         lst.append({"name": m["name"], "role": m.get("role"), "games": m["games"], "share": round(m["k"] / m["team_k"], 3),
@@ -384,12 +442,12 @@ def role(base, x, tonight=None):
     return {"sport": "lol", "market": market, "line": rc.num(x.get("line")), "team_id": team_id, "games": len(games), "series": len(rows),
             "role": main_role, "roles": roles, "role_change": bool(recent_roles and main_role and any(r != main_role for r in recent_roles)),
             "spot": spot, "of": len(lst) or None, "kill_share": round(kon / tk, 3) if tk else None,
-            "kill_participation": round(kp / tk, 3) if tk else None, "team_kill_share": lst,
+            "kill_participation": round(kp / total, 3) if total else None, "team_kill_share": lst,
             "finish": rc.finish_distribution([g.get("finish") for g in games if g.get("kills") is not None]),
             "wins_losses": wl, "tonight_p": rc.rnd(tonight, 3),
             "if_win_lose": {"p_win": rc.rnd(tonight, 3), "expected": rc.blend(wl["win"]["avg"], wl["loss"]["avg"], tonight),
                             "basis": "p x average in wins + (1 - p) x average in losses, tonight's market win chance"},
-            "kda": round((k + a) / d, 2) if d else None, "kd": round(k / d, 2) if d else None,
+            "kda": round(ka / deaths, 2) if deaths else None, "kd": round(k / d, 2) if d else None,
             "cs_per_min": round(sum(c for c, _ in mins) / (sum(s for _, s in mins) / 60.0), 2) if mins else None,
             "champions": sorted(({"champion": c, "games": e["games"], "avg": round(e["total"] / e["games"], 1), "won": e["won"]}
                                  for c, e in champs.items()), key=lambda e: (-e["games"], e["champion"]))[:15],
@@ -401,12 +459,16 @@ def role(base, x, tonight=None):
 _DEF_SQL = ("SELECT p.opp_tid, p.role, COUNT(*), COUNT(DISTINCT p.gid), SUM(p.kills), SUM(p.deaths), SUM(p.assists), SUM(p.cs), "
             "SUM(CASE WHEN p.kills IS NOT NULL AND p.deaths IS NOT NULL AND p.assists IS NOT NULL AND p.cs IS NOT NULL THEN "
             "3 * p.kills + 2 * p.assists - p.deaths + 0.02 * p.cs END), "
-            "SUM(CASE WHEN p.kills IS NOT NULL AND p.deaths IS NOT NULL AND p.assists IS NOT NULL AND p.cs IS NOT NULL THEN 1 END) "
-            "FROM c_player_games p JOIN c_series s ON s.sid = p.sid LEFT JOIN c_games g ON g.gid = p.gid "
-            "WHERE p.start_utc >= ? AND s.status = 'complete' AND COALESCE(s.ff, 0) = 0 AND COALESCE(g.remake, 0) = 0 "
-            "AND COALESCE(g.ff, 0) = 0 AND p.opp_tid IS NOT NULL GROUP BY p.opp_tid, p.role")
+            "SUM(CASE WHEN p.kills IS NOT NULL AND p.deaths IS NOT NULL AND p.assists IS NOT NULL AND p.cs IS NOT NULL THEN 1 END), "
+            "COUNT(p.kills), COUNT(p.deaths), COUNT(p.assists), COUNT(p.cs) "
+            "FROM c_player_games p JOIN c_series s ON s.sid = p.sid " + _PLAYED_JOIN +
+            "WHERE p.start_utc >= ? AND " + _FINAL +
+            "AND p.tid IN (s.team1,s.team2) AND p.opp_tid IN (s.team1,s.team2) AND p.tid<>p.opp_tid "
+            "GROUP BY p.opp_tid, p.role")
 _FC_SQL = """SELECT f.sid, f.tid, f.pid, f.stat, f.scope, f.line, f.odds_type, f.lambda, f.series_start, f.forecast_at,
         CASE WHEN json_valid(f.inputs) THEN CASE WHEN json_extract(f.inputs,'$.team_win.market.found')=1
+          AND (json_extract(f.inputs,'$.team_win.market.retrieved_at') IS NULL
+               OR julianday(json_extract(f.inputs,'$.team_win.market.retrieved_at')) <= julianday(f.forecast_at))
           THEN json_extract(f.inputs, '$.team_win.market.p') END END, f.quote_observed_at, f.platform,
         coalesce(s.first_game_utc, (SELECT min(g.start_utc) FROM c_games g WHERE g.sid=s.sid))
     FROM lol_forecasts f JOIN c_series s ON s.sid=f.sid
@@ -471,18 +533,19 @@ def merge_def_rows(rows, canon):
 
 def build_league(def_rows, fc_rows, names, today=None):
     today = today or date.today()
+    now = datetime.now(timezone.utc)
     teams, by_role = {}, {}
-    for opp, rl, pg, games, k, dd, a, cs, fp, fpn in def_rows:
+    for opp, rl, pg, games, k, dd, a, cs, fp, fpn, *counts in def_rows:
         for key, tab in ((opp, teams), ((opp, rl or ""), by_role)):
             e = tab.setdefault(key, {"name": names.get(opp), "maps": 0, "player_maps": 0, "kills": 0, "kills_n": 0, "deaths": 0,
                                      "deaths_n": 0, "assists": 0, "assists_n": 0, "cs": 0, "cs_n": 0, "fantasy_points": 0.0,
                                      "fantasy_points_n": 0})
             e["maps"] = max(e["maps"], int(games or 0)) if tab is teams else int(games or 0)
             e["player_maps"] += int(pg or 0)
-            for st, v in (("kills", k), ("deaths", dd), ("assists", a), ("cs", cs)):
+            for i, (st, v) in enumerate((("kills", k), ("deaths", dd), ("assists", a), ("cs", cs))):
                 if v is not None:
                     e[st] += v
-                    e[st + "_n"] += int(pg or 0)
+                    e[st + "_n"] += int((counts[i] if len(counts) == 4 else pg) or 0)
             if fp is not None:
                 e["fantasy_points"] += fp
                 e["fantasy_points_n"] += int(fpn or 0)
@@ -498,7 +561,7 @@ def build_league(def_rows, fc_rows, names, today=None):
         sid, tid, pid, stat, scope, line, ot, lam, start, at, mp, observed, book, first = row
         logged, scheduled, played = _stamp(at), _stamp(start), _stamp(first)
         if (not sid or not tid or book not in ("underdog", "prizepicks") or not logged or not scheduled or not played
-                or logged >= min(scheduled, played) or played.date() > today
+                or logged >= min(scheduled, played) or played.date() > today or played >= now
                 or (observed is not None and (not _stamp(observed) or _stamp(observed) > logged))):
             continue
         if type(mp) in (float, int) and 0 < mp < 1:
@@ -631,10 +694,11 @@ def softest_tonight(lg, board_rows, limit=25):
 
 _TEAM_SERIES_SQL = ("SELECT sid, best_of, team1, team2, team1_name, team2_name, score1, score2, winner, ff, tournament, "
                     "COALESCE(first_game_utc, scheduled_utc) AS t FROM c_series WHERE (team1 = ? OR team2 = ?) AND status = 'complete' AND COALESCE(ff, 0) = 0 "
+                    "AND coalesce(nullified,0)=0 AND julianday(coalesce(first_game_utc,scheduled_utc)) < julianday('now') "
                     "ORDER BY t DESC LIMIT 20")
 _LINEUP_SQL = ("SELECT p.pid AS pid, MAX(p.name_shown) AS name_shown, MAX(p.role) AS role FROM c_player_games p "
-               "LEFT JOIN c_games g ON g.gid = p.gid WHERE p.sid = ? AND p.tid = ? AND COALESCE(g.remake, 0) = 0 "
-               "AND COALESCE(g.ff, 0) = 0 GROUP BY p.pid")
+               "JOIN c_series s ON s.sid=p.sid" + _PLAYED_JOIN +
+               "WHERE p.sid = ? AND p.tid = ? AND " + _FINAL + " GROUP BY p.pid")
 
 
 def _form_read(srv, tid):
@@ -691,10 +755,9 @@ def team_form(srv, tid, today=None):
 
 _OPP_SQL = ("SELECT p.sid, p.game_n, p.start_utc, p.pid, p.name_shown, p.tid, p.role, p.kills, p.deaths, p.assists, p.cs, p.win, "
             "s.best_of, s.team1, s.score1, s.score2, s.team1_name, s.team2_name FROM c_series s JOIN c_player_games p ON p.sid = s.sid "
-            "JOIN c_games g ON g.gid=p.gid AND g.sid=p.sid AND g.game_n=p.game_n "
-            "WHERE (s.team1 = ? OR s.team2 = ?) AND p.opp_tid = ? AND s.status = 'complete' AND COALESCE(s.nullified,0)=0 "
+            + _PLAYED_JOIN + "WHERE (s.team1 = ? OR s.team2 = ?) AND p.opp_tid = ? AND " + _FINAL +
             "AND p.tid IN (s.team1,s.team2) AND p.tid<>p.opp_tid "
-            "AND COALESCE(s.ff, 0) = 0 AND COALESCE(g.remake, 0) = 0 AND COALESCE(g.ff, 0) = 0 AND p.start_utc >= ? "
+            "AND p.start_utc >= ? "
             "ORDER BY p.start_utc DESC LIMIT 3000")
 
 
@@ -707,10 +770,15 @@ def _load_opp(srv, opp_tid, since):
 
 
 def opponent_rows(srv, opp_tid, today=None):
-    since = ((today or date.today()) - timedelta(days=DEF_DAYS)).isoformat()
-    rows = cache.fetch(("r1220-lol-opp", opp_tid), lambda: (OPP_LOADER or _load_opp)(srv, opp_tid, since), OPP_TTL)
+    now = datetime.now(timezone.utc)
+    today = today or now.date()
+    since = (today - timedelta(days=DEF_DAYS)).isoformat()
+    rows = cache.fetch(("r1220-lol-opp", opp_tid, today), lambda: (OPP_LOADER or _load_opp)(srv, opp_tid, since), OPP_TTL)
     by = {}
     for r in rows:
+        start = _stamp(r.get("start_utc"))
+        if not start or start >= now or start.date() > today:
+            continue
         k = (r["sid"], r["pid"])
         e = by.setdefault(k, {"id": r["sid"], "date": str(r["start_utc"])[:10], "player_id": r["pid"], "player": r.get("name_shown"),
                               "team": r.get("team1_name" if r.get("team1") == r.get("tid") else "team2_name"),
@@ -734,7 +802,7 @@ def similar(x, opp_entries, lg, win_ps, tonight=None, role_=None):
         by_series.setdefault(e["id"], []).append(e)
     rows, miss = [], []
     for sid, es in by_series.items():
-        vals = {e["player_id"]: scope_value(e["games"], stat, scope, e.get("bo"), x.get("bo")) for e in es}
+        vals = {e["player_id"]: _series_value(e, stat, scope, x.get("bo")) for e in es}
         full_team = (len(vals) == len(es) == 5 and len({e.get("team_id") for e in es}) == 1 and es[0].get("team_id")
                      and all(v is not None for v in vals.values())
                      and len({tuple(g["n"] for g in e["games"] if g["n"] in SCOPE_GAMES[scope]) for e in es}) == 1)
@@ -772,7 +840,9 @@ def tonight_of(x):
     mk = tw.get("market") or {}
     logged, start = _stamp(x.get("at")), _stamp(x.get("start"))
     p = rc.num(mk.get("p")) if mk.get("found") is True and logged and start and logged < start else None
-    if p is not None and not 0 < p < 1:
+    observed = _stamp(mk.get("retrieved_at"))
+    if p is not None and (not 0 < p < 1 or logged > datetime.now(timezone.utc)
+                          or (mk.get("retrieved_at") is not None and (not observed or observed > logged))):
         p = None
     return p, rc.num(tw.get("elo"))
 

@@ -158,6 +158,7 @@ LEFT JOIN matches sown ON sown.matchid = ps.matchid AND sown.teamid = ps.teamid 
 LEFT JOIN matches sopp ON sopp.matchid = ps.matchid AND sopp.teamid <> ps.teamid AND sopp.mapid = 0 AND sopp.sideid = 0
 LEFT JOIN scrape_queue sq ON sq.matchid = ps.matchid
 WHERE ps.playerid = ANY(%(ids)s) AND ps.sideid = 0 AND ps.mapid <> 0 AND mo.date >= %(since)s AND mo.source = 'hltv'
+  AND mo.date <= current_date AND mo.forfeited_maps = 0
 ORDER BY mo.date DESC, ps.matchid DESC, mm.number
 LIMIT %(lim)s
 """
@@ -235,24 +236,15 @@ def build_player(pid, rows, mates, ranks, today=None):
     today = today or date.today()
     since = (today - timedelta(days=DAYS)).isoformat()
     rix = _rank_index(ranks)
-    team_k, player_k = {}, {}
-    mate_rows = {}
-    seen_m = set()
+    teams, mate_rows = {}, {}
     for mid, mapid, tid, mpid, name, k, d in mates:
-        if (mid, mapid, mpid) in seen_m:
-            continue
-        seen_m.add((mid, mapid, mpid))
-        kk = _int(k)
-        if kk is None:
-            continue
-        key = (mid, mapid, tid)
-        team_k[key] = team_k.get(key, 0) + kk
-        player_k.setdefault(key, []).append((mpid, kk))
-        mate_rows.setdefault(tid, {}).setdefault(mpid, {"name": name, "maps": 0, "k": 0, "team_k_on": 0, "_maps": set()})
+        teams.setdefault((mid, mapid, tid), []).append((mpid, name, _int(k)))
     by, order, seen = {}, [], set()
     for r in rows:
         mid, mapid = r[0], r[4]
-        if mid is None or mapid is None or (mid, mapid) in seen or not _day(r[1]) or _day(r[1]) < since:
+        if (not mid or not mapid or (mid, mapid) in seen or not _day(r[1])
+                or not since <= _day(r[1]) <= today.isoformat() or r[25]
+                or not r[5] or not r[7] or r[5] == r[7] or not _final_score(_int(r[9]), _int(r[10]))):
             continue
         seen.add((mid, mapid))
         if mid not in by:
@@ -268,22 +260,25 @@ def build_player(pid, rows, mates, ranks, today=None):
         for r in sorted(rs, key=lambda x: (x[2] is None, x[2] or 0)):
             k, d, own, opp = _int(r[11]), _int(r[12]), _int(r[9]), _int(r[10])
             rounds = own + opp if own is not None and opp is not None else None
-            tk = team_k.get((mid, r[4], tid))
-            fin = None
-            if k is not None and (mid, r[4], tid) in player_k:
-                fin = 1 + sum(1 for p, kk in player_k[(mid, r[4], tid)] if p != pid and kk > k)
+            roster = teams.get((mid, r[4], tid), ())
+            tk = fin = None
+            # A truncated teammate query or a changed lineup must not create
+            # an artificial first-place finish or a one-player market share.
+            if (len(roster) == len({p for p, _, _ in roster}) == 5
+                    and all(p and kk is not None and kk >= 0 for p, _, kk in roster)
+                    and any(p == pid and kk == k for p, _, kk in roster)):
+                tk = sum(kk for _, _, kk in roster)
+                fin = 1 + sum(kk > k for _, _, kk in roster)
             ot = rounds is not None and rounds > OT_ROUNDS
             blow = own is not None and opp is not None and abs(own - opp) >= BLOWOUT_MARGIN
             maps.append([_int(r[2]), map_key(r[3]), k, d, _int(r[13]), verified_hs(k, r[14]), rc.rnd(r[15], 1), rc.rnd(r[16], 1),
                          rc.rnd(r[17], 2), rounds, own, opp, tk, fin, ot, blow])
             if tk:
-                for p, kk in player_k.get((mid, r[4], tid), ()):
-                    m = mate_rows.get(tid, {}).get(p)
-                    if m is not None and (mid, r[4]) not in m["_maps"]:
-                        m["_maps"].add((mid, r[4]))
-                        m["maps"] += 1
-                        m["k"] += kk
-                        m["team_k_on"] += tk
+                for p, name, kk in roster:
+                    m = mate_rows.setdefault(tid, {}).setdefault(p, {"name": name, "maps": 0, "k": 0, "team_k_on": 0})
+                    m["maps"] += 1
+                    m["k"] += kk
+                    m["team_k_on"] += tk
         won, lost = _int(first[23]), _int(first[24])
         played = sum(1 for m in maps if m[0] is not None)
         if won is None or lost is None:
@@ -305,7 +300,7 @@ def build_player(pid, rows, mates, ranks, today=None):
 
 def player_base(nick, team, today=None):
     """{"state": "ok", ...build_player} | {"state": "none"} (no HLTV player). Raises cache.Unavailable / cache.Busy."""
-    key = ("r1220-player", _norm(nick), _norm(team))
+    key = ("r1220-player", _norm(nick), _norm(team), today)
 
     def read():
         day = today or date.today()
@@ -469,12 +464,14 @@ LEFT JOIN match_maps mm ON mm.matchid = ps.matchid AND mm.mapid = ps.mapid
 LEFT JOIN map_player_stats mps ON mps.mapstatsid = mm.mapstatsid AND mps.playerid = ps.playerid AND mps.sideid = 0
 LEFT JOIN map_headshots mh ON mh.mapstatsid = mm.mapstatsid AND mh.playerid = ps.playerid
 WHERE ps.sideid = 0 AND ps.mapid <> 0 AND mo.date >= %(since)s AND mo.source = 'hltv'
+  AND mo.date <= current_date AND mo.forfeited_maps = 0
 GROUP BY opp.teamid, ot.name
 """
 _EVENT_SQL = """
 SELECT mo.event, min(mo.date), m.teamid FROM match_overview mo
 JOIN matches m ON m.matchid = mo.matchid AND m.mapid = 0 AND m.sideid = 0
 WHERE mo.date >= %(since)s AND mo.source = 'hltv' AND mo.event IS NOT NULL
+  AND mo.date <= current_date
 GROUP BY mo.event, m.teamid
 """
 _ALL_RANKS_SQL = "SELECT teamid, date, rank FROM team_rankings WHERE date >= %(since)s"
@@ -520,9 +517,11 @@ def build_league(def_rows, event_rows, rank_rows, today=None):
                            "assists": rc.num(a), "assists_n": int(an or 0), "hs": rc.num(hs), "hs_n": int(hsn or 0),
                            "rounds": rc.num(rounds)}
     table = rc.defense_table(teams, STATS)
-    rix = _rank_index(rank_rows)
+    rix = _rank_index(r for r in rank_rows if _day(r[1]) and _day(r[1]) <= today.isoformat())
     ev = {}
     for event, first, tid in event_rows:
+        if not _day(first) or _day(first) > today.isoformat():
+            continue
         rk = rank_at(rix, tid, _day(first), later=True)
         ev.setdefault(_norm(event), {"name": event, "ranks": []})["ranks"].append(rk if rk is not None else UNRANKED)
     tiers, names = {}, {}
@@ -837,7 +836,10 @@ def split(base, x, q, tonight=None, prices_=None, tiers=None, today=None):
     f = rc.parse_filters(q, MARKETS)
     kept = rc.apply_filters(rows, f, market)
     line = rc.num(q.get("line")) if rc.num(q.get("line")) is not None else rc.num(x.get("line"))
-    out = rc.split_summary(rows, kept, f.get("stat") or market, line)
+    slider = f.get("stat") or market
+    # An alternate distribution has its own scope and no implicit quote.
+    out = rc.split_summary(rows, kept, slider, line if slider == market else rc.num(q.get("line")),
+                           maps_of=lambda r: len(SCOPES[slider.split(":")[1]]))
     out.update(sport="cs2", market=market, slider_market=f.get("stat") or market, filters={k: v for k, v in f.items()},
                split_chance=split_chance(x, rows, kept, line, today), tonight=tonight_setting(x, tonight))
     if f.get("stat") and f["stat"] != market:
@@ -874,17 +876,18 @@ def role(base, x, line, tonight=None, today=None):
     rows = series_rows(base, scope)
     market = market_of(x)
     team = x.get("team_name") or x.get("team")
-    mine = [r for r in rows if _same_team(r.get("team"), team)] or rows
+    mine = [r for r in rows if _same_team(r.get("team"), team)] if team else rows
     tid = mine[0].get("team_id") if mine else None
     pid = (base or {}).get("hltv_id")
     all_maps = [m for r in mine for m in r["maps"]]
-    k = sum(m[2] for m in all_maps if m[2] is not None)
-    d = sum(m[3] for m in all_maps if m[3] is not None and m[2] is not None)
+    kd_maps = [m for m in all_maps if m[2] is not None and m[3] is not None]
+    k, d = sum(m[2] for m in kd_maps), sum(m[3] for m in kd_maps)
     team_k = sum(m[12] for m in all_maps if m[12] and m[2] is not None)
     k_on = sum(m[2] for m in all_maps if m[12] and m[2] is not None)
     rated = [(m[8], m[9]) for m in all_maps if m[8] is not None and m[9]]
     hs_rows = [(m[5], m[2]) for m in all_maps if m[5] is not None and m[2]]
     rounds = sum(m[9] for m in all_maps if m[9] and m[2] is not None)
+    round_kills = sum(m[2] for m in all_maps if m[9] and m[2] is not None)
     mates = ((base or {}).get("mates") or {}).get(str(tid)) or {}
     lst = []
     for p, m in mates.items():
@@ -916,7 +919,7 @@ def role(base, x, line, tonight=None, today=None):
             "wins_losses": wl, "tonight_p": rc.rnd(tonight, 3),
             "if_win_lose": {"p_win": rc.rnd(tonight, 3), "expected": rc.blend(wl["win"]["avg"], wl["loss"]["avg"], tonight),
                             "basis": "p x average in wins + (1 - p) x average in losses, tonight's no-vig win chance"},
-            "kd": round(k / d, 2) if d else None, "kpr": round(k / rounds, 3) if rounds else None,
+            "kd": round(k / d, 2) if d else None, "kpr": round(round_kills / rounds, 3) if rounds else None,
             "rating": round(sum(a * b for a, b in rated) / sum(b for _, b in rated), 2) if rated else None,
             "hs_pct": round(100.0 * sum(a for a, _ in hs_rows) / sum(b for _, b in hs_rows), 1) if hs_rows else None,
             "per_map": {mk: {"maps": e["maps"], "kpr": round(e["kills"] / e["rounds"], 3), "kills_per_map": round(e["kills"] / e["maps"], 1)}
@@ -1130,7 +1133,7 @@ def opponent_rows(opponent, today=None):
         for e in out:
             e["maps"].sort(key=lambda m: (m[0] is None, m[0] or 0))
         return {"team_id": tid, "series": out[:1500]}
-    return cache.fetch(("r1220-opp", _norm(opponent)), read, OPP_TTL)
+    return cache.fetch(("r1220-opp", _norm(opponent), today), read, OPP_TTL)
 
 
 def similar(x, opp_doc, prices_=None, picks_rows=None, tonight=None):
