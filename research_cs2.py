@@ -50,7 +50,7 @@ FORM_LOADER = None             # tests: loader(team name) -> {"team_id", "series
 # (player year, opponent, team form, team maps) hold a pool connection at once. A read that finds every slot busy for
 # SLOT_WAIT s raises research_cache.Busy - a 503 with Retry-After that is NOT kept, so the next request simply tries again.
 READ_SLOTS = threading.BoundedSemaphore(max(1, int(os.environ.get("RESEARCH_HLTV_SLOTS", "2") or 2)))
-SLOT_WAIT = 2.0
+SLOT_WAIT = .15
 
 STATS = ("kills", "hs", "assists", "deaths")
 STAT_OF_PROP = {"kills": "kills", "hs": "hs"}
@@ -330,8 +330,9 @@ def scope_value(maps, stat, scope):
     """The stat over the scope's maps (Map 1 / Maps 1-2 / Maps 1-3), or None when a scope map was not played or the stat is
     missing on one of them (the way a line settles: Maps 1-2 needs both maps)."""
     want = SCOPES[scope]
-    got = {m[0]: m for m in maps if m[0] in want}
-    if len(got) != len(want):
+    selected = [m for m in maps if type(m[0]) is int and m[0] in want]
+    got = {m[0]: m for m in selected}
+    if len(selected) != len(want) or len(got) != len(want):
         return None
     col = {"kills": 2, "deaths": 3, "assists": 4, "hs": 5}[stat]
     vals = [got[n][col] for n in want]
@@ -550,16 +551,22 @@ DEFENSE_RULE = (f"Stats a team allowed: what the players facing it recorded, per
 
 def _league_refresh():
     try:
+        from research_capacity import archive_slot
         today = date.today()
         ds, ts = (today - timedelta(days=DEF_DAYS)).isoformat(), (today - timedelta(days=TIER_DAYS)).isoformat()
-        if LEAGUE_LOADER is not None:
-            d, e, r = LEAGUE_LOADER(ds, ts)
-        else:
-            import hltv
-            if not hltv.dsn():
-                raise RuntimeError("HLTV database not configured")
-            d, e, r = _load_league(ds, ts)
-        doc = build_league(d, e, r, today)
+        with archive_slot() as acquired:
+            if acquired and LEAGUE_LOADER is None:
+                import hltv
+                if not hltv.dsn():
+                    raise RuntimeError("HLTV database not configured")
+                pool = hltv._CONNS.stats()
+                acquired = pool["max"] - pool["open"] + pool["idle"] >= min(4, pool["max"])
+            if not acquired:
+                with _LEAGUE_LOCK:
+                    _LEAGUE.update(tried=time.time() - LEAGUE_RETRY + 60)
+                return
+            d, e, r = (LEAGUE_LOADER or _load_league)(ds, ts)
+            doc = build_league(d, e, r, today)
         if not doc["defense"]["teams"]:
             raise RuntimeError("empty defense table")     # a failed read, never an empty artifact swapped in
         with _LEAGUE_LOCK:
@@ -1000,6 +1007,7 @@ SELECT ps.matchid, mo.date, mm.number, mp.name, ps.playerid, p.name, ps.teamid, 
        coalesce(mps.hs, mh.hs), own.score, om.score, sown.score, sopp.score
 FROM matches om
 JOIN match_overview mo ON mo.matchid = om.matchid
+JOIN scrape_queue sq ON sq.matchid = om.matchid AND sq.status = 'done'
 JOIN player_stats ps ON ps.matchid = om.matchid AND ps.mapid = om.mapid AND ps.teamid <> om.teamid AND ps.sideid = 0
 JOIN players p ON p.playerid = ps.playerid
 JOIN teams t ON t.teamid = ps.teamid
@@ -1011,6 +1019,8 @@ LEFT JOIN map_headshots mh ON mh.mapstatsid = mm.mapstatsid AND mh.playerid = ps
 LEFT JOIN matches sown ON sown.matchid = ps.matchid AND sown.teamid = ps.teamid AND sown.mapid = 0 AND sown.sideid = 0
 LEFT JOIN matches sopp ON sopp.matchid = ps.matchid AND sopp.teamid = om.teamid AND sopp.mapid = 0 AND sopp.sideid = 0
 WHERE om.teamid = %(tid)s AND om.sideid = 0 AND om.mapid <> 0 AND mo.date >= %(since)s AND mo.source = 'hltv'
+  AND mo.forfeited_maps = 0 AND mo.date <= current_date
+  AND mm.number BETWEEN 1 AND 5 AND mm.mapstatsid IS NOT NULL
 ORDER BY mo.date DESC, ps.matchid DESC
 LIMIT %(lim)s
 """
@@ -1030,6 +1040,14 @@ def _load_opp(opponent, since):
         con.close()
 
 
+def _final_score(a, b):
+    if any(type(v) is not int or v < 0 for v in (a, b)):
+        return False
+    high, low = max(a, b), min(a, b)
+    return ((high == 13 and low <= 11) or
+            (high >= 16 and (high - 16) % 3 == 0 and 2 <= high - low <= 4))
+
+
 def opponent_rows(opponent, today=None):
     """Every player's series against this team over DEF_DAYS: {"team_id", "series": [{"id", "date", "player", "player_id", "team",
     "maps": [[n, map, k, d, a, hs]], "won", "lost"}]}. Raises cache.Unavailable / cache.Busy."""
@@ -1044,39 +1062,28 @@ def opponent_rows(opponent, today=None):
             loader = _load_opp
         with _slot():
             tid, rows = loader(opponent, since)
-        by = {}
-        seen = set()
+        by, invalid, seen = {}, set(), set()
+        clipped = rows[-1][0] if len(rows) >= 4000 else None
         for r in rows:
             mid, d, n, mname, pid, pname, tid2, tname, k, dd, a, hs, own, opp, sw, sl = r
-            if (mid, pid, mname) in seen:
+            if (not tid or not tid2 or tid2 == tid or not pid or not mid or mid == clipped or not pname or not tname
+                    or not d or _day(d) > day.isoformat() or type(n) is not int or not 1 <= n <= 5
+                    or (mid, pid, n) in seen or (mid, pid, mname) in seen or not _final_score(own, opp)):
+                invalid.add((mid, pid))
                 continue
+            seen.add((mid, pid, n))
             seen.add((mid, pid, mname))
             e = by.setdefault((mid, pid), {"id": int(mid), "date": _day(d), "player": pname, "player_id": pid, "team": tname,
                                            "won": _int(sw), "lost": _int(sl), "maps": []})
+            if e["team"] != tname or e["date"] != _day(d) or e["player"] != pname:
+                invalid.add((mid, pid))
+                continue
             e["maps"].append([_int(n), map_key(mname), _int(k), _int(dd), _int(a), verified_hs(k, hs), _int(own), _int(opp)])
-        out = sorted(by.values(), key=lambda e: (e["date"] or "", e["id"]), reverse=True)
+        out = sorted((v for k, v in by.items() if k not in invalid), key=lambda e: (e["date"], e["id"]), reverse=True)
         for e in out:
             e["maps"].sort(key=lambda m: (m[0] is None, m[0] or 0))
         return {"team_id": tid, "series": out[:1500]}
     return cache.fetch(("r1220-opp", _norm(opponent)), read, OPP_TTL)
-
-
-def _load_picks(slugs):
-    import picklog
-    if not slugs:
-        return []
-    con = picklog._read_db()
-    try:
-        out = []
-        slugs = sorted(slugs)
-        for i in range(0, len(slugs), 200):
-            part = slugs[i:i + 200]
-            out += [dict(r) for r in con.execute(
-                f"SELECT player, team, opponent, prop, scope, line, line_type, lambda, actual, pick, hit, status, match_slug, book "
-                f"FROM picks WHERE match_slug IN ({','.join('?' * len(part))}) AND coalesce(test, 0) = 0", part)]
-        return out
-    finally:
-        con.close()
 
 
 def similar(x, opp_doc, prices_=None, picks_rows=None, tonight=None):
@@ -1137,7 +1144,8 @@ def similar(x, opp_doc, prices_=None, picks_rows=None, tonight=None):
                          "win_p": team_price(prices_.get(mid), e["team"]), "result": (None if e["won"] is None or e["lost"] is None else
                                                                            "W" if e["won"] > e["lost"] else "L" if e["lost"] > e["won"] else None),
                          "line": line, "vs_line": None if line is None or v is None else ("over" if v > line else "under" if v < line else "push"),
-                         "projection": rc.rnd((lp or {}).get("lambda"))})
+                         "projection": rc.rnd((lp or {}).get("lambda")),
+                         "book": (lp or {}).get("book"), "at": (lp or {}).get("logged_at")})
     rows.sort(key=lambda r: (r["date"] or "", r["id"]), reverse=True)
     ds = [d for _, d in miss]
     lined = [r for r in rows if r["vs_line"] in ("over", "under")]

@@ -11,7 +11,7 @@ import time
 import membudget
 
 FAIL_TTL = 30
-WAIT = 25                      # a follower waits at most this long for the leader's read, then raises Busy
+WAIT = 1.25                    # give back the request worker if another caller's read is slow
 
 
 class Unavailable(RuntimeError):

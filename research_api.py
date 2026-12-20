@@ -10,6 +10,7 @@ Every answer is one shared computation per row / tab (srv.shared, bounded) over 
 is a 503 with Retry-After, never data. Display / research only: no grade, chance, stake or log is written or changed."""
 import json
 import threading
+from datetime import datetime, timezone
 
 import research_core as rc
 
@@ -26,7 +27,22 @@ def on():
     return rc.on()
 
 
+def _public_lol(value):
+    """Match the board's opaque IDs even in nested form, roster and odds results."""
+    if isinstance(value, str) and value.startswith("lol:"):
+        import workspace_lol
+        kind = value.split(":", 2)[1]
+        return {"player": "p", "team": "t", "series": "lol-"}.get(kind, "l-") + workspace_lol._hash(value)
+    if isinstance(value, (tuple, list)):
+        return [_public_lol(v) for v in value]
+    if isinstance(value, dict):
+        return {_public_lol(k): _public_lol(v) for k, v in value.items()}
+    return value
+
+
 def _bytes(doc):
+    if isinstance(doc, dict) and doc.get("sport") == "lol":
+        doc = _public_lol(doc)
     return json.dumps(doc, separators=(",", ":"), default=str, allow_nan=False).encode()
 
 
@@ -48,10 +64,14 @@ def _guard(fn):
     return run
 
 
-def _send(h, srv, key, compute, ttl):
+def _send(h, srv, key, compute, ttl, price=None):
     import research_cache as cache
     try:
-        st, body = srv.shared(key, compute, ttl=ttl, wait=20)
+        if price:
+            key += (_bytes(price),)
+        st, body = srv.shared(key, compute, ttl=ttl, wait=1.25)
+        if price and datetime.now(timezone.utc) >= _stamp(price["expires_at"]):
+            return _unavailable(h)
     except (cache.Unavailable, cache.Busy):
         return _unavailable(h)
     except Exception as e:                           # noqa: BLE001 - SharedWaitTimeout, a failed read: retry, never data
@@ -87,6 +107,12 @@ def _cs2_row(srv, q):
     if wa.snapshot(srv) is None:
         raise NoBoard("cs2")
     return wa._SNAP["index"].get((book, rid))
+
+
+def _cs2_identity(x):
+    return _bytes([x.get(k) for k in ("player_id", "nick", "player", "match_id", "settle_slug", "match_slug",
+                                       "matchup", "team_name", "team", "opp_name", "opponent", "start", "lock_at",
+                                       "prop", "scope", "bo")])
 
 
 def _cs2_rev(srv, x):
@@ -146,12 +172,26 @@ def team_price(entry, team, norm=rc.norm):
             "seen_at": entry.get("seen_at"), "expires_at": entry.get("expires_at"), "no_vig": nv, "p_team": nv[hit[0]]}
 
 
+def _stamp(raw):
+    value = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+    return value.astimezone(timezone.utc) if value.tzinfo else None
+
+
 def _cs2_tonight(srv, x):
     import workspace_api as wa
     try:
         doc = _odds_doc(srv) or {}
         e = (doc.get("events") or {}).get(wa.event_id(x)[0])
-        return team_price(e, x.get("team_name") or x.get("team"))
+        team, opp = x.get("team_name") or x.get("team"), x.get("opp_name") or x.get("opponent")
+        if (not e or not team or not opp or not e.get("source") or e.get("kind") not in ("decimal", "chance")
+                or rc.norm(team) == rc.norm(opp)
+                or {rc.norm(t) for t in e["teams"]} != {rc.norm(team), rc.norm(opp)}
+                or any(type(v) not in (float, int) or not (0 < v < 1 if e["kind"] == "chance" else v > 1)
+                       for v in e["prices"])):
+            return None
+        expiry = min(_stamp(e["expires_at"]), _stamp(x["start"]), _stamp(x.get("lock_at") or x["start"]))
+        if _stamp(e["seen_at"]) <= datetime.now(timezone.utc) < expiry:
+            return team_price(dict(e, expires_at=expiry.isoformat()), team)
     except Exception:                                # noqa: BLE001 - no price is "no price", never an error
         return None
 
@@ -164,12 +204,16 @@ def _cs2_rec(x):
         return None
 
 
-def _cs2_tab(srv, x, tab):
+_ABSENT = object()
+
+
+def _cs2_tab(srv, x, tab, price=_ABSENT):
     import research_cs2 as R
     import workspace_api as wa
     nick, team = wa._nick(x), x.get("team_name") or x.get("team")
     line = x.get("line")
-    price = _cs2_tonight(srv, x)
+    if price is _ABSENT:
+        price = _cs2_tonight(srv, x)
     p = (price or {}).get("p_team")
     if tab == "defense":
         lg = R.league()
@@ -195,10 +239,20 @@ def _cs2_tab(srv, x, tab):
     if tab == "maps":
         base = _cs2_base(nick, team)
         return R.maps_merged(x, base)
+    if tab == "similar":
+        opp = x.get("opp_name") or x.get("opponent")
+        od = R.opponent_rows(opp) if opp else {}
+        ids = {str(s["id"]) for s in od.get("series") or ()}
+        try:
+            from research_focus import _picks, _verified
+            raw = R.PICKS_LOADER({"hltv-" + k for k in ids}) if R.PICKS_LOADER else _picks(ids)
+            picks_rows = list(_verified(R, x, od, raw, datetime.now(timezone.utc)).values())
+        except Exception:                          # The result can stand without any unverified line.
+            picks_rows = []
+        return R.similar(x, od, R.prices(), picks_rows, p)
     base = _cs2_base(nick, team)
-    lg = R.league() or {}
-    tiers = lg.get("tiers")
     if tab == "gamelog":
+        tiers = (R.league() or {}).get("tiers")
         return R.gamelog(base, x, line, p, R.prices(), tiers)
     if tab == "role":
         return R.role(base, x, line, p)
@@ -206,15 +260,6 @@ def _cs2_tab(srv, x, tab):
         return R.by_odds(base, x, p, R.prices())
     if tab == "matchup":
         return R.matchup(x, base, price, R.prices())
-    if tab == "similar":
-        opp = x.get("opp_name") or x.get("opponent")
-        od = R.opponent_rows(opp)
-        slugs = {f"hltv-{s['id']}" for s in od.get("series") or ()}
-        try:
-            picks_rows = (R.PICKS_LOADER or R._load_picks)(slugs)
-        except Exception:                            # noqa: BLE001 - no past lines: the rows stand without them
-            picks_rows = []
-        return R.similar(x, od, R.prices(), picks_rows, p)
     return 404, {"error": "not found"}
 
 
@@ -238,8 +283,9 @@ def get_research(h, srv, q, member, scratch, name):
         x = _cs2_row(srv, q)
         if x is None:
             return h.send(404, {"error": "not found"})
-        key = ("ws_research", "cs2", tab, q["book"], q["id"], x.get("line"), x.get("prop"), str(x.get("scope") or "12"))
-        return _send(h, srv, key, _compute(lambda: _cs2_tab(srv, x, tab)), TAB_TTL)
+        key = ("ws_research", "cs2", tab, q["book"], q["id"], x.get("line"), _cs2_identity(x))
+        price = _cs2_tonight(srv, x) if tab not in ("defense", "form", "maps") else None
+        return _send(h, srv, key, _compute(lambda: _cs2_tab(srv, x, tab, price)), TAB_TTL, price)
     other = _OTHER.get(sport)
     if other is None:
         return h.send(404, {"error": "not found"})
@@ -258,14 +304,15 @@ def get_split(h, srv, q, member, scratch, name):
             return h.send(404, {"error": "not found"})
         cq = rc.canon_split_query(q, 1.0)          # CS2 values are whole numbers: one answer per settling line / range
         f = rc.parse_filters(cq, R.MARKETS)
-        key = ("ws_research_split", "cs2", q["book"], q["id"], x.get("line"), _cs2_rev(srv, x), rc.filter_key(f), cq.get("line"))
+        key = ("ws_research_split", "cs2", q["book"], q["id"], x.get("line"), _cs2_identity(x),
+               _cs2_rev(srv, x), rc.filter_key(f), cq.get("line"))
+        price = _cs2_tonight(srv, x)
 
         def fn():
             base = _cs2_base(wa._nick(x), x.get("team_name") or x.get("team"))
-            price = _cs2_tonight(srv, x)
             lg = R.league() or {}
             return R.split(base, _cs2_graded(srv, x), cq, (price or {}).get("p_team"), R.prices(), lg.get("tiers"))
-        return _send(h, srv, key, _compute(fn), SPLIT_TTL)
+        return _send(h, srv, key, _compute(fn), SPLIT_TTL, price)
     other = _OTHER_SPLIT.get(sport)
     if other is None:
         return h.send(404, {"error": "not found"})
@@ -382,7 +429,8 @@ def _lol_research(h, srv, q, tab):
     x = _lol_row(h, srv, q)
     if x is None:
         return h.send(404, {"error": "not found"})
-    key = ("ws_research", "lol", tab, q["book"], q["id"], x.get("line"), x.get("stat"), x.get("scope"), x.get("fid"))
+    key = ("ws_research", "lol", tab, q["book"], q["id"], x.get("line"), x.get("stat"), x.get("scope"),
+           x.get("fid"), x.get("pid"), x.get("sid"), x.get("rev"), x.get("read_rev"), x.get("bo"))
     return _send(h, srv, key, _compute(lambda: _lol_tab(srv, x, tab)), TAB_TTL)
 
 
@@ -394,7 +442,9 @@ def _lol_split(h, srv, q):
     fantasy = str(x.get("stat") or "").startswith("fantasy") or str(q.get("stat") or "").startswith("fantasy")
     cq = rc.canon_split_query(q, 0.01 if fantasy else 1.0)     # fantasy points sit on a 0.02 grid, the rest are counts
     f = rc.parse_filters(cq, L.MARKETS)
-    key = ("ws_research_split", "lol", q["book"], q["id"], x.get("line"), x.get("fid"), rc.filter_key(f), cq.get("line"))
+    key = ("ws_research_split", "lol", q["book"], q["id"], x.get("line"), x.get("fid"), x.get("pid"),
+           x.get("sid"), x.get("rev"), x.get("read_rev"), x.get("bo"), x.get("stat"), x.get("scope"),
+           rc.filter_key(f), cq.get("line"))
 
     def fn():
         base = L.player_base(srv, x["pid"])

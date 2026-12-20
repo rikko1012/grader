@@ -66,7 +66,7 @@ def _open(srv):
     path = Path(srv.LOL_CENTER) / "lol.db"
     if not path.exists():
         raise cache.Unavailable("lol.db")
-    con = sqlite_ro.ro_connect(path, timeout=2)
+    con = sqlite_ro.ro_connect(path, timeout=.12)
     con.row_factory = sqlite3.Row
     return con
 
@@ -199,7 +199,13 @@ def scope_value(games, stat, scope, bo=None, line_bo=None):
     want = SCOPE_GAMES.get(str(scope))
     if not want:
         return None
-    gs = [g for g in games if g["n"] in want]
+    gs = [g for g in games if type(g["n"]) is int and g["n"] in want]
+    if sorted(g["n"] for g in gs) != list(range(1, len(gs) + 1)):
+        return None
+    try:
+        bo, line_bo = int(bo or 3), int(line_bo or 3)
+    except (ValueError, TypeError, OverflowError):
+        return None
     if len(want) == 1 and not gs:
         return None
     if len(want) == 2 and len(gs) < 2:
@@ -399,9 +405,30 @@ _DEF_SQL = ("SELECT p.opp_tid, p.role, COUNT(*), COUNT(DISTINCT p.gid), SUM(p.ki
             "FROM c_player_games p JOIN c_series s ON s.sid = p.sid LEFT JOIN c_games g ON g.gid = p.gid "
             "WHERE p.start_utc >= ? AND s.status = 'complete' AND COALESCE(s.ff, 0) = 0 AND COALESCE(g.remake, 0) = 0 "
             "AND COALESCE(g.ff, 0) = 0 AND p.opp_tid IS NOT NULL GROUP BY p.opp_tid, p.role")
-_FC_SQL = ("SELECT sid, tid, pid, stat, scope, line, odds_type, lambda, series_start, forecast_at, "
-           "json_extract(inputs, '$.team_win.market.p'), json_extract(inputs, '$.team_win.elo') FROM lol_forecasts "
-           "WHERE series_start >= ? ORDER BY id")
+_FC_SQL = """SELECT f.sid, f.tid, f.pid, f.stat, f.scope, f.line, f.odds_type, f.lambda, f.series_start, f.forecast_at,
+        CASE WHEN json_valid(f.inputs) THEN CASE WHEN json_extract(f.inputs,'$.team_win.market.found')=1
+          THEN json_extract(f.inputs, '$.team_win.market.p') END END, f.quote_observed_at, f.platform,
+        coalesce(s.first_game_utc, (SELECT min(g.start_utc) FROM c_games g WHERE g.sid=s.sid))
+    FROM lol_forecasts f JOIN c_series s ON s.sid=f.sid
+    WHERE f.series_start>=? AND s.status='complete' AND coalesce(s.ff,0)=0 AND coalesce(s.nullified,0)=0
+      AND ((f.tid=s.team1 AND f.opp_tid=s.team2) OR (f.tid=s.team2 AND f.opp_tid=s.team1))
+      AND f.tid<>f.opp_tid AND f.platform IN ('prizepicks','underdog') LIMIT 50001"""
+
+
+def _stamp(value):
+    try:
+        d = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        return d.astimezone(timezone.utc) if d.tzinfo else None
+    except (TypeError, AttributeError, ValueError, OverflowError):
+        return None
+
+
+def _latest(bucket, key, stamp, value):
+    prior = bucket.get(key)
+    if prior is None or stamp > prior[0]:
+        bucket[key] = stamp, value
+    elif stamp == prior[0] and value != prior[1]:
+        bucket[key] = stamp, None  # conflicting observations without an ordering
 
 
 def _load_league(srv, since):
@@ -410,6 +437,8 @@ def _load_league(srv, since):
         raw = [tuple(r) for r in con.execute(_DEF_SQL, (since,)).fetchall()]
         try:
             f = [tuple(r) for r in con.execute(_FC_SQL, (since,)).fetchall()]
+            if len(f) > 50000:
+                f = []  # a partial scan cannot prove which pregame call was last
         except Exception:                                # noqa: BLE001 - an older file without json1 / inputs: no prices, never a failure
             f = []
         canon = {t: _canonical(con, t) for t in {r[0] for r in raw}}
@@ -462,15 +491,28 @@ def build_league(def_rows, fc_rows, names, today=None):
     for (opp, rl), e in by_role.items():
         roles.setdefault(rl, {})[str(opp)] = e
     role_tables = {rl: rc.defense_table(t, STATS) for rl, t in roles.items() if rl}
-    win_ps, fc = {}, {}
-    for sid, tid, pid, stat, scope, line, ot, lam, start, at, mp, elo in fc_rows:
-        if mp is not None and tid:
-            win_ps.setdefault(sid, {})[tid] = round(float(mp), 4)
-        if (ot or "standard") in ("standard", None) and lam is not None and pid and stat:
-            fc[(sid, pid, stat, SCOPES.get(scope, str(scope)))] = (line, round(float(lam), 2))
-    return {"v": 1, "as_of": today.isoformat(), "built_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+    win_ps, prices, fc = {}, {}, {}
+    for row in fc_rows:
+        if len(row) != 14:
+            continue
+        sid, tid, pid, stat, scope, line, ot, lam, start, at, mp, observed, book, first = row
+        logged, scheduled, played = _stamp(at), _stamp(start), _stamp(first)
+        if (not sid or not tid or book not in ("underdog", "prizepicks") or not logged or not scheduled or not played
+                or logged >= min(scheduled, played) or played.date() > today
+                or (observed is not None and (not _stamp(observed) or _stamp(observed) > logged))):
+            continue
+        if type(mp) in (float, int) and 0 < mp < 1:
+            _latest(prices, (sid, tid), logged, round(mp, 4))
+        sc = SCOPES.get(scope, str(scope))
+        if (pid and stat in STATS and sc in SCOPE_GAMES and ot == "standard"
+                and rc.num(lam) is not None and rc.num(line) is not None):
+            _latest(fc, (sid, pid, stat, sc, tid), logged, (line, round(float(lam), 2), book, at))
+    for (sid, tid), (_, price) in prices.items():
+        if price is not None:
+            win_ps.setdefault(sid, {})[tid] = price
+    return {"v": 2, "as_of": today.isoformat(), "built_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
             "defense": table, "by_role": role_tables, "win_ps": win_ps,
-            "forecasts": [[s, p, st, sc, ln, lm] for (s, p, st, sc), (ln, lm) in fc.items()], "rule": DEFENSE_RULE}
+            "forecasts": [[*key, *value] for key, (_, value) in fc.items() if value], "rule": DEFENSE_RULE}
 
 
 def _league_path(srv):
@@ -508,7 +550,7 @@ def league(srv, block=False):
             try:
                 with open(p, encoding="utf-8") as fh:
                     d = json.load(fh)
-                if d.get("as_of") and (date.today() - date.fromisoformat(d["as_of"])).days <= 1:
+                if d.get("v") == 2 and d.get("as_of") and 0 <= (date.today() - date.fromisoformat(d["as_of"])).days <= 1:
                     with _LOCK:
                         _LEAGUE.update(doc=d, at=time.time() - LEAGUE_TTL / 2)
                     doc = d
@@ -649,7 +691,9 @@ def team_form(srv, tid, today=None):
 
 _OPP_SQL = ("SELECT p.sid, p.game_n, p.start_utc, p.pid, p.name_shown, p.tid, p.role, p.kills, p.deaths, p.assists, p.cs, p.win, "
             "s.best_of, s.team1, s.score1, s.score2 FROM c_series s JOIN c_player_games p ON p.sid = s.sid "
-            "LEFT JOIN c_games g ON g.gid = p.gid WHERE (s.team1 = ? OR s.team2 = ?) AND p.tid <> ? AND s.status = 'complete' "
+            "JOIN c_games g ON g.gid=p.gid AND g.sid=p.sid AND g.game_n=p.game_n "
+            "WHERE (s.team1 = ? OR s.team2 = ?) AND p.opp_tid = ? AND s.status = 'complete' AND COALESCE(s.nullified,0)=0 "
+            "AND p.tid IN (s.team1,s.team2) AND p.tid<>p.opp_tid "
             "AND COALESCE(s.ff, 0) = 0 AND COALESCE(g.remake, 0) = 0 AND COALESCE(g.ff, 0) = 0 AND p.start_utc >= ? "
             "ORDER BY p.start_utc DESC LIMIT 3000")
 
@@ -680,8 +724,9 @@ def similar(x, opp_entries, lg, win_ps, tonight=None, role_=None):
     scope = SCOPES.get(x.get("scope"), "12")
     stat = x.get("stat")
     fc = {}
-    for s, p, st, sc, ln, lm in (lg or {}).get("forecasts") or ():
-        fc[(s, p, st, sc)] = (ln, lm)
+    for f in (lg or {}).get("forecasts") or ():
+        if len(f) == 9:
+            fc[tuple(f[:5])] = f[5:]
     by_series = {}
     for e in opp_entries:
         e = dict(e, games=sorted(e["games"], key=lambda g: g["n"]))
@@ -693,7 +738,8 @@ def similar(x, opp_entries, lg, win_ps, tonight=None, role_=None):
             v = vals.get(e["player_id"])
             spot = None if v is None else 1 + sum(1 for o in es if o["player_id"] != e["player_id"] and o.get("team_id") == e.get("team_id")
                                                   and vals.get(o["player_id"]) is not None and vals[o["player_id"]] > v)
-            ln, lm = fc.get((sid, e["player_id"], stat, scope), (None, None))
+            verified = fc.get((sid, e["player_id"], stat, scope, e.get("team_id"))) if v is not None else None
+            ln, lm, book, at = verified or (None, None, None, None)
             if lm is not None and v is not None:
                 miss.append(v - lm)
             line = rc.num(ln)
@@ -701,7 +747,7 @@ def similar(x, opp_entries, lg, win_ps, tonight=None, role_=None):
                          "win_p": ((win_ps or {}).get(sid) or {}).get(e.get("team_id")),
                          "result": None if e["won"] is None or e["lost"] is None else ("W" if e["won"] > e["lost"] else "L"),
                          "line": line, "vs_line": None if line is None or v is None else ("over" if v > line else "under" if v < line else "push"),
-                         "projection": rc.rnd(lm)})
+                         "projection": rc.rnd(lm), "book": book, "at": at})
     rows.sort(key=lambda r: (r["date"] or "", r["id"]), reverse=True)
     lined = [r for r in rows if r["vs_line"] in ("over", "under")]
     return {"sport": "lol", "market": market_of(x), "opponent": (x.get("member") or {}).get("opponent"), "window_days": DEF_DAYS,
@@ -721,7 +767,10 @@ def tonight_of(x):
     """(market chance, Grader Elo chance) of the player's team tonight, from the row's own saved forecast inputs."""
     tw = (x.get("member") or {}).get("team_win") or {}
     mk = tw.get("market") or {}
-    p = rc.num(mk.get("p")) if mk.get("found") else None
+    logged, start = _stamp(x.get("at")), _stamp(x.get("start"))
+    p = rc.num(mk.get("p")) if mk.get("found") is True and logged and start and logged < start else None
+    if p is not None and not 0 < p < 1:
+        p = None
     return p, rc.num(tw.get("elo"))
 
 
@@ -734,6 +783,7 @@ def by_odds(base, x, tonight, win_ps):
 
 def matchup(x, base, tonight, elo, win_ps):
     rows = series_rows(base, SCOPES.get(x.get("scope"), "12"), win_ps, x.get("bo"))
+    rows = [r for r in rows if x.get("team") and rc.norm(r.get("team")) == rc.norm(x["team"])]
     bo = x.get("bo") or (x.get("member") or {}).get("best_of")
     try:
         bo = int(bo)
@@ -766,10 +816,13 @@ def tonight_teams(srv, x, base):
         finally:
             con.close()
     s = cache.fetch(("r1220-lol-sid", sid), read, FORM_TTL)
-    mine = {r.get("team_id") for r in ((base or {}).get("series") or [])[:5] if r.get("team_id")}
     t1, t2 = s.get("team1"), s.get("team2")
-    if t1 in mine or rc.norm(s.get("team1_name")) == rc.norm(x.get("team")):
+    team, opponent = rc.norm(x.get("team")), rc.norm((x.get("member") or {}).get("opponent"))
+    sides = rc.norm(s.get("team1_name")), rc.norm(s.get("team2_name"))
+    if not t1 or not t2 or t1 == t2 or not team or not opponent or team == opponent:
+        return None, None
+    if sides == (team, opponent):
         return t1, t2
-    if t2 in mine or rc.norm(s.get("team2_name")) == rc.norm(x.get("team")):
+    if sides == (opponent, team):
         return t2, t1
     return None, None
