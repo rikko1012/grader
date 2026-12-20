@@ -371,12 +371,20 @@ def ruled_out_on():
     return os.environ.get("SCOUT_LISTED_RULED_OUT", "1") != "0"
 
 
-def _ruled_out(index):
+def _ruled_out(index, snap=None):
     """{(event id, player id): (av-1 code, text)} from the primary board's own quotes (workspace_sports stamps x["av"] on a
-    quote whose only Sports signal is the av-1 hold). A player with no such primary quote is not named here."""
+    quote whose only Sports signal is the av-1 hold), then - sweep-1220 D7 - Sports' per-game av-1 list (snap["av_events"],
+    the same availability.hold call) for a player with no primary quote at all. A quote's own code wins where both name him."""
     out = {}
     if not ruled_out_on():
         return out
+    av = (snap or {}).get("av_events") if isinstance(snap, dict) else None
+    for eid, held in (av.items() if isinstance(av, dict) else ()):
+        # workspace_sports._av_events_of stores (code, text) pairs; anything else (a raw {"b", "t"} dict from a foreign
+        # snapshot) is skipped, never raised: one bad entry must not cost the whole listings build (view() -> 503)
+        for pid, hit in (held.items() if isinstance(held, dict) else ()):
+            if isinstance(hit, (tuple, list)) and len(hit) == 2 and hit[0] in core.HOLD_SHORT:
+                out[(eid, pid)] = (hit[0], hit[1])
     for x in (index or {}).values():
         code = x.get("av") if isinstance(x, dict) else None
         if code in core.HOLD_SHORT and x.get("e") and x.get("pid"):
@@ -437,7 +445,7 @@ def build(lg, snap, src, now):
     events = _maps(lg, snap)
     names = _names(snap)
     index = (snap or {}).get("index", {})
-    ruled = _ruled_out(index)
+    ruled = _ruled_out(index, snap)
     counts = {}
     stop = now + FRESH
     seen = set()

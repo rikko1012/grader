@@ -1227,6 +1227,13 @@ def build(con, league, now=None, base=None, history=True, results=True):
     def own_inj(pid):
         """The player's own record when it reads the same for every game of his board rows, else None (av-1204)."""
         return injuries.get(pid) if all(inj_shown(pid, eid) for eid in av_ev_of.get(pid, ())) else None
+
+    def av_code(pid_, eid_):
+        """The av-1 hold code of one player for one game (availability.hold) - the one call the row holds below and the
+        per-game held list (av_events) both use, so the two never disagree."""
+        return availability.hold(inj_cur.get(pid_), av_early[0].get(pid_), events[eid_][1].start_utc,
+                                 av_early[1].get((pid_, str(eid_).rsplit(":", 1)[-1])))
+    av_events = _av_events(events, team_players, now, av_code) if av_events_on() else {}
     # slate
     slate = []
     glines = game_lines.game_lines(league, {eid: e for eid, (_, e, _) in events.items()})
@@ -1318,7 +1325,10 @@ def build(con, league, now=None, base=None, history=True, results=True):
                                    "locked": _locked(e, now), "status_label": status_label(e, now)}
                              for eid, (_, e, _) in events.items()},
                   "injuries": {pid: injuries[pid] for pid in pids if pid in injuries and own_inj(pid)},
-                  "format": "compact quotes: r record id, p platform, l line, v variant, o offered [over, under], "
+                  # sweep-1220 D7: every roster player av-1 holds for an unstarted game, rows on this board or not (the hub's
+                  # listed-only rows name the same fact); absent when none, so a board without one is byte-identical
+                  **({"av_events": av_events} if av_events else {}),
+                  "format":"compact quotes: r record id, p platform, l line, v variant, o offered [over, under], "
                             "m multipliers [over, under], k Kalshi YES [bid, ask], t last seen, su source updated, "
                             "g gradable, f forecast id; fc forecasts: m model, mu mean, po/pu/pp chances, at time, "
                             "ro research only, rv offer revision it was made for"}
@@ -1372,9 +1382,7 @@ def build(con, league, now=None, base=None, history=True, results=True):
         view_out.add(vrows)
         for r in rows:                                   # vg-1 gate + sg-1 sanity guard on every Grader view (N1/N2)
             # sg-2 history rules (thin / stale) read the bv-1 row only when the history was actually read
-            e_r = events[r["event_id"]][1]
-            av = availability.hold(inj_cur.get(pid), av_desig.get(pid), e_r.start_utc,
-                                   av_lineup.get((pid, str(r["event_id"]).rsplit(":", 1)[-1])))
+            av = av_code(pid, r["event_id"])
             if av:
                 av_held[av] = av_held.get(av, 0) + 1
             log = guard_row(league, r, forecasts, vrows.get(r["key"]) if history else None, now, avail=av, opens=opens,
@@ -1589,6 +1597,31 @@ def _view_push(q, forecasts, fid):
     if q.get("forecast_id") == fid and f.get("p_push") is not None:
         return f["p_push"]
     return (q.get("line_read") or {}).get("pp") or 0.0
+
+
+def av_events_on():
+    """sweep-1220 D7: the primary board part names, per unstarted game, every roster player the av-1 hold rules out of it
+    ("av_events"), so the hub's listed-only rows (no primary quote) read "Ruled out" too. Default ON;
+    SPORTS_BOARD_AV_EVENTS=0 = the key is never written (board files exactly as before)."""
+    return os.environ.get("SPORTS_BOARD_AV_EVENTS", "1").strip().lower() not in ("0", "false", "no", "off")
+
+
+def _av_events(events, team_players, now, code_of):
+    """{event_id: {player_id: {"b", "t", "v"}}} for every current roster player of either team of every unstarted game whose
+    av-1 code (code_of = the same availability.hold call the row holds use) holds that game. Facts only: no code, no entry."""
+    out = {}
+    for eid, (_, e, _) in events.items():
+        if e.start_utc <= now:
+            continue
+        held = {}
+        for tid in (e.away_team_id, e.home_team_id):
+            for pid in sorted(team_players.get(tid, ())):
+                code = code_of(pid, eid)
+                if code:
+                    held[pid] = availability.x_of(code)
+        if held:
+            out[eid] = held
+    return out
 
 
 def guard_row(league, row, forecasts, view_row, now, avail=None, opens=None, counts=None):
