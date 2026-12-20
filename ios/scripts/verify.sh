@@ -6,7 +6,18 @@ case "$screen" in large|small) ;; *) exit 64 ;; esac
 echo "Starting $screen iPhone integration"
 cd "$(dirname "$0")/.."
 mkdir -p Review
+# ITMS-90725. Use a release Xcode with a full iPhone simulator set. A lower SDK
+# must fail the build, even if this runner's default changes.
+if [[ -d /Applications/Xcode_27.2.app/Contents/Developer ]]; then
+  export DEVELOPER_DIR=/Applications/Xcode_27.2.app/Contents/Developer
+fi
+case "$(cd "$(xcode-select -p)" && pwd -P)" in
+  *[Bb]eta*|*Release_Candidate*) echo "::error::Production Xcode required"; exit 1 ;;
+esac
 xcodebuild -version
+sdk=$(xcrun --sdk iphoneos --show-sdk-version)
+[[ "$sdk" =~ ^[0-9]+([.][0-9]+)*$ ]] && (( ${sdk%%.*} >= 27 )) || { echo "::error::iOS 27 SDK or later required"; exit 1; }
+echo "Distribution SDK $sdk"
 for f in Grader/Info.plist Grader/Domains.entitlements Grader/PrivacyInfo.xcprivacy PropGrader.xcodeproj/project.pbxproj; do plutil -lint "$f"; done
 xcrun swiftc Grader/Research.swift Tests/Checks.swift -o "$RUNNER_TEMP/checks"
 "$RUNNER_TEMP/checks"
@@ -27,7 +38,7 @@ build Debug 'generic/platform=iOS Simulator'
 APP="$RUNNER_TEMP/Derived/Build/Products/Debug-iphonesimulator/PropGrader.app"
 if [[ "$screen" == small ]]; then
   echo "Choosing the compact phone"
-small=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; devs=[d for k,g in json.load(sys.stdin)["devices"].items() if "iOS-26" in k for d in g if d["name"] in ("iPhone SE (3rd generation)","iPhone 16e","iPhone 17e","iPhone 16","iPhone 17")];print(sorted(devs,key=lambda d:0 if "SE " in d["name"] else 1 if d["name"].endswith("e") else 2)[0]["udid"])')
+small=$(xcrun simctl list devices available -j | python3 scripts/phone.py small "$sdk")
 echo "Booting smaller phone $small"
 xcrun simctl boot "$small"
 xcrun simctl bootstatus "$small" -b
@@ -55,7 +66,7 @@ test -e "$real/Assets.car"
 file "$real/PropGrader"
 test ! -e "$real/Examples.json"
 test ! -e "$real/BoardContract.json"
-test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$real/Info.plist")" = 2
+test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$real/Info.plist")" = 3
 strings "$real/PropGrader" > "$RUNNER_TEMP/compiled-text"
 if grep -Eq '127\.0\.0\.1:8764|--fixture|--open-lab|--screen=|Examples\.json' "$RUNNER_TEMP/compiled-text"; then echo "Simulator mode in release"; exit 1; fi
 test -e "$real/PrivacyInfo.xcprivacy"
@@ -69,6 +80,9 @@ for key in ('NSCameraUsageDescription','NSPhotoLibraryUsageDescription'):
     assert 'review' in meta[key].lower() and 'public' in meta[key].lower()
 assert 'Save' in meta['NSPhotoLibraryAddUsageDescription']
 assert meta['MinimumOSVersion'].startswith('17.4')
+assert meta['DTSDKName'].startswith('iphoneos') and int(meta['DTSDKName'][8:].split('.')[0])>=27
+assert int(meta['DTXcode'])>=2700
+print('Archived SDK',meta['DTSDKName'],'Xcode',meta['DTXcode'],'minimum iOS',meta['MinimumOSVersion'])
 assert {it['UIApplicationShortcutItemType'].split('.')[-1] for it in meta['UIApplicationShortcutItems']}=={'slips','edge','picks','lab'}
 domains=plistlib.loads(Path('Grader/Domains.entitlements').read_bytes())['com.apple.developer.associated-domains']
 assert set(domains)=={'applinks:propsgrader.com','applinks:cs2-scout.onrender.com','webcredentials:cs2-scout.onrender.com'}
@@ -80,7 +94,7 @@ assert photo['NSPrivacyCollectedDataTypePurposes']==['NSPrivacyCollectedDataType
 print('Review form privacy and use descriptions checked in the archive')
 PRIVACY
 xcrun simctl list devices available | grep -E 'iPhone .*Pro Max|iPhone (16e|17e|SE)' |head -14
-device=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; devs=[d for k,g in json.load(sys.stdin)["devices"].items() if "iOS-26" in k for d in g if d["name"] in ("iPhone 17 Pro Max","iPhone 16 Pro Max")];print(devs[-1]["udid"])')
+device=$(xcrun simctl list devices available -j | python3 scripts/phone.py large "$sdk")
 xcrun simctl boot "$device"
 xcrun simctl bootstatus "$device" -b
 xcrun simctl install "$device" "$APP"
