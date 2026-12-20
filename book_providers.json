@@ -327,6 +327,23 @@
       },
       "stats_note": "Keyed by HotStreak's category number (gid://hs3/Category/N; names from its system.sports list, 2026-12-09): NBA 1 Points, 2 Assists, 3 Rebounds, 4 Steals, 5 Turnovers, 6 Blocks, 7 Threes made, 10 Points assists, 11 Points rebounds, 12 Assists rebounds, 13 Points assists rebounds, 14 Steals blocks; NFL 70 Passing yards, 71 Passing tds, 72 Receiving yards, 74 Rushing yards, 76 Interceptions thrown, 77 Passing attempts, 78 Rushing attempts, 79 Receptions, 80 Receiving rushing yards, 81 Passing completions, 95 Passing rushing yards. Quarter / half, first-scorer, touchdown-scorer, longest-play, kicking, defensive, team and match categories have no board market and are counted as unmapped, never guessed. NCAA basketball, NHL, soccer and CS2 (listed but switched off by HotStreak) are not read."
     },
+    "thunderpick": {
+      "label": "Thunderpick",
+      "short": "TP",
+      "kind": "sportsbook",
+      "flag": "SCOUT_BOOK_THUNDERPICK",
+      "source": "thunderpick",
+      "board_only": true,
+      "sports": ["cs2"],
+      "feed": {"stale_after_s": 4500,
+               "note": "tp-props-1: Thunderpick's per-map player kill Over/Under markets from the Thunderpick poller's latest answer already on this server (no extra request). Map 1 lines only (the CS2 board's single-map scope); quote life = thunderpick.QUOTE_MAX_AGE_S (75 min, owner 2026-10-16)."},
+      "rules": {
+        "member": {"pick_price": "Thunderpick's decimal price for each side at that exact line."},
+        "pick_price": "decimal price per side at the exact line; both sides listed",
+        "overtime": "read only where the market label says 'Incl. Overtime'",
+        "sources": [{"url": "THUNDERPICK.md (partner odds feed, measured)", "read_at": "2026-12-20"}]
+      }
+    },
     "fanduel": {
       "label": "FanDuel",
       "short": "FD",

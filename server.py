@@ -6344,6 +6344,11 @@ class Handler(BaseHTTPRequestHandler):
                 if q.get("unmatched") == "1":   # coverage: current events that feed nothing, and why (no upstream call)
                     return self.send(200, _tp_redact(_tp_unmatched()))
                 return self.send(200, _tp_redact(tp_admin_view(min(int(q["samples"]), 20) if (q.get("samples") or "").isdigit() else 3)))
+            if u.path == "/admin/tp_props.json" and self.authed(q.get("token")):
+                # tp-props-1 smoke view (read-only, never an upstream request): player kill markets in the poller's latest answer,
+                # how many became rows and why the rest did not
+                import tp_props
+                return self.send(200, _tp_redact(tp_props.admin()))
             if u.path == "/admin/thunderpick_probe" and self.authed(q.get("token")):
                 # the explicit admin action: ONE controlled request through thunderpick's gateway (its persisted cooldown,
                 # single in-flight lease and the one shared budget for all Thunderpick traffic decide whether it is sent)
@@ -8113,6 +8118,9 @@ DEFAULT_ON = ("SCOUT_BOARD_H2H", "SCOUT_GENIE", "SCOUT_SLIP_HEADER", "SCOUT_PUBL
               # owner 2026-12-09 "Turn on all these we are partnered with all DFS & sports books" (hs-1): the HotStreak board,
               # the same two flags; Render "0" on either is the rollback
               "SCOUT_BOOK_HOTSTREAK", "SCOUT_DFS_HOTSTREAK",
+              # tp-props-1 (A3 coverage 2026-12-20): Thunderpick's Map 1 player kill lines on the CS2 board's Thunderpick tab, read
+              # from the Thunderpick poller already running (no extra request); Render "0" is the rollback
+              "SCOUT_BOOK_THUNDERPICK",
               # owner 2026-11-05 "Turn everything on": competitor-spec board fixes, line history, +EV board, slip header v2.
               # SCOUT_PARITY_PREFS = Kelly sizing as a % of bankroll (display only, never a grader stake).
               "SCOUT_PARITY_EDGE", "SCOUT_PARITY_EV_BAND", "SCOUT_PARITY_HIT_SAMPLES", "SCOUT_PARITY_HIT_SORT",
