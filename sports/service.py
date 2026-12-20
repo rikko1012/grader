@@ -103,6 +103,18 @@ TRIM_FRAC = 0.8                                         # malloc_trim when RSS p
 ARENA_MAX = _int("SPORTS_SERVICE_ARENA_MAX", "2")
 TRIM_EVERY_S = float(_int("SPORTS_SERVICE_TRIM_EVERY_S", "60"))
 ALLOC = {"arena_max": None, "platform": None, "trims": 0, "last_trim_freed_mb": None}
+# svc-1220 (SVC-1, live 2026-12-17/18: four rss_over_max exits at 405.7-420.9 MB while serving expansion/record /
+# expansion/board / newsports/board; rss_tail swung 302.7 -> 403.9 -> 302.7 MB inside a minute): the watchdog drained
+# and exited on the FIRST 5 s sample over MAX_MB after one trim, so a request peak that clears in seconds cost a restart
+# (children killed, the post-boot backlog). Now an exit needs OVER_SAMPLES consecutive samples over MAX_MB, each taken
+# after gc.collect() + malloc_trim (only on that path, never every 5 s) - default 3 = ~10-15 s sustained. A HARD ceiling
+# still exits on one sample: HARD_FRAC x MAX_MB (1.25 x 400 = 500 MB on Standard), so a real leak restarts as before and
+# the container is never put at OOM risk: service 500 + child budget 1,200 + collector lane 144 = 1,844 MB < 2,048 MB.
+# Rollback: SPORTS_SERVICE_OVER_SAMPLES=1 (the exit on the first sample over MAX_MB, as before). draining is set only
+# at the exit decision (no request is refused while the peak is merely being watched).
+OVER_SAMPLES = max(1, _int("SPORTS_SERVICE_OVER_SAMPLES", "3"))
+HARD_FRAC = 1.25
+WATCH = {"over_run": 0, "transient_peaks": 0, "last_transient_mb": None}
 BUSY_RESPONSE = (b"HTTP/1.1 503 Service Unavailable\r\nContent-Type: application/json\r\nContent-Length: 23\r\n"
                  b"Retry-After: 2\r\nConnection: close\r\n\r\n{\"error\":\"sports_busy\"}")
 
@@ -811,6 +823,7 @@ def ops():
     return {"version": VERSION, "service": s, "recent_failures": recent_failures,
             "threads_max": THREADS, "rss_mb": round(rss_mb() or 0, 1),
             "rss_max_mb": MAX_MB, "draining": _STATE["draining"], "threads": threading.active_count(),
+            "rss_watch": dict(WATCH, over_samples=OVER_SAMPLES, hard_mb=round(HARD_FRAC * MAX_MB, 1)),   # svc-1220
             "db_pool": web.pool_stats(), "cache": web.cache_stats(), "flags": flags.state(), "scheduler": scheduler_state(),
             "offer_controls": offer_controls(),
             "scheduler_alive": bool(_SCHED["thread"] and _SCHED["thread"].is_alive()) if _SCHED["thread"] else None,
@@ -1414,6 +1427,35 @@ def _trim(mb):
     return after
 
 
+def _collect():
+    """gc.collect() for the over-max path (svc-1220); never raises."""
+    try:
+        import gc
+        gc.collect()
+    except Exception:                                   # noqa: BLE001 - never break the watchdog
+        pass
+
+
+def _over_exit(mb):
+    """svc-1220 (SVC-1): True when this sample (taken after the trim) ends the service. Above HARD_FRAC x MAX_MB at
+    once; above MAX_MB only on the OVER_SAMPLES-th consecutive sample (OVER_SAMPLES=1: the first, as before). A sample at
+    or under MAX_MB ends the run and counts it as a transient peak. Never while already draining."""
+    if _STATE["draining"]:
+        return False
+    if not mb or mb <= MAX_MB:
+        if WATCH["over_run"]:
+            WATCH["transient_peaks"] += 1
+        WATCH["over_run"] = 0
+        return False
+    WATCH["over_run"] += 1
+    WATCH["last_transient_mb"] = round(mb, 1)
+    if mb > HARD_FRAC * MAX_MB or WATCH["over_run"] >= OVER_SAMPLES:
+        return True
+    sys.stderr.write(f"sports service rss {mb:.0f} MB > {MAX_MB} MB: sample {WATCH['over_run']} of {OVER_SAMPLES}, "
+                     "watching before a restart\n")
+    return False
+
+
 def _watchdog(srv, every=5.0):
     last_trim = 0.0
     while True:
@@ -1429,8 +1471,10 @@ def _watchdog(srv, every=5.0):
             mb = _trim(mb)
         if mb and mb > MAX_MB and not _STATE["draining"] and TRIM_EVERY_S > 0 and time.time() - last_trim >= 5:
             last_trim = time.time()                     # sched-sweep-1212: one last trim before a drain-and-restart
+            if OVER_SAMPLES > 1 and mb <= HARD_FRAC * MAX_MB:
+                _collect()                              # svc-1220: free cyclic garbage before the trim (over-max path only)
             mb = _trim(mb)
-        if mb and mb > MAX_MB and not _STATE["draining"]:
+        if _over_exit(mb):
             sys.stderr.write(f"sports service rss {mb:.0f} MB > {MAX_MB} MB: draining for a restart\n")
             _STATE["draining"] = True                   # stop taking work first; the record can never delay the exit
             _record_exit("rss_over_max", mb)

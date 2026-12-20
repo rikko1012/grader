@@ -156,6 +156,15 @@ def _countable(f, outcome):
             and any(lo <= p < hi for lo, hi, _ in BANDS))
 
 
+_SLIM = ("id", "grade", "p", "side", "made")
+
+
+def _slim(f):
+    """svc-1220 (SVC-1): only the fields _tally / _countable / the newest-entry rule read (id, grade, p, side, made) -
+    the record scan kept a 13-field dict per unique prop AND per quote inside the web process."""
+    return {k: f[k] for k in _SLIM}
+
+
 def record(sport):
     """{"bands": [{name, wins, losses, pushes, printed, quotes}], "forecasts": unique props, "quotes": n, "basis",
     "corrections"} - see the module note. Three plain scans (reviews, forecasts, the corrections table when present)."""
@@ -193,10 +202,12 @@ def record(sport):
             k = (*links.get(ident, ident), f["stat"], f["scope"])
             group = last.setdefault(k, {})
             if raw not in group or (f["made"] or "") >= (group[raw]["made"] or ""):
-                group[raw] = dict(f)                    # main's rule inside one stored identity
+                group[raw] = slim = _slim(f)            # main's rule inside one stored identity
+            else:
+                slim = None
             q = (f["platform"], *k, f["line"])
             if q not in quotes or (f["made"] or "") >= (quotes[q]["made"] or ""):
-                quotes[q] = dict(f)
+                quotes[q] = slim or _slim(f)
     chosen = []
     for group in last.values():
         if len(group) == 1:
