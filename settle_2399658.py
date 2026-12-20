@@ -9,13 +9,19 @@ once from the server start on the live service, never by hand.
 
 Rules:
 - only picks already settled / pushed whose match is this one: the BO3.gg slug, hltv-2399658, or a stored HLTV result for
-  2399658; and only when picklog.scope_result reads THIS HLTV match with status ok (complete scoreboard). Anything else
-  (wait, transient, pending, void, none, another match) is listed and never written - never a void from here.
-- the new outcome is picklog._outcome on HLTV's total, the same rule settlement uses; the write is compare-and-set on
-  the stored outcome, so a re-run (or a row changed meanwhile) writes nothing twice.
-- the stored result keeps its fields and gains the HLTV maps plus `recheck_2399658` (the old outcome and when).
-- SCOUT_SETTLE_2399658=0 turns the job off (nothing read, nothing written). A done-marker next to picks.db records the
-  per-row before / after; /admin/settle_2399658.json shows it (or a dry run before it has run).
+  2399658. All of them are Maps 1-2 lines (scope 12); another scope is listed, never written.
+- HLTV is read by this match id directly (hltv._player_ids + hltv._series_rows, exactly as hltv.settle_totals does for an
+  hltv-<id> pick): picklog.scope_result cannot re-find a BO3.gg-slug pick of October any more (the canonical match lookup
+  answers "no HLTV match of these teams within 3 h", dry run 2026-12-20), so it would skip every row.
+- identity check: HLTV's map 1 (complete on 2026-10-17) must equal the map 1 the stored settlement used, else skipped.
+  A map still incomplete, a missing player, an HLTV blip: retried, never written - never a void from here.
+- the new outcome is picklog._outcome on HLTV's Maps 1-2 total, the same rule settlement uses; the write is
+  compare-and-set on the stored outcome, so a re-run (or a row changed meanwhile) writes nothing twice. Every write is
+  appended to picklog.CORRECTIONS (settlement_corrections.jsonl: old + new, the file learning checks) and the stored
+  result gets the new per-map detail plus `recheck_2399658` (the old outcome and when).
+- SCOUT_SETTLE_2399658=0 turns the job off (nothing read, nothing written); it is not an undo - each correction's old
+  values are in the corrections file and the row's result. A done-marker next to picks.db records the per-row
+  before / after; /admin/settle_2399658.json shows it (or a dry run before it has run).
 """
 import json
 import os
@@ -51,27 +57,58 @@ def _candidates():
         con.close()
 
 
-def _plan_row(r):
+def _stored(r):
+    try:
+        d = json.loads(r.get("result") or "{}")
+    except (TypeError, ValueError):
+        d = {}
+    return d if isinstance(d, dict) else {}
+
+
+def _hltv_maps(cur, r):
+    """("ok", Maps 1-2 rows) | ("retry", reason) | ("skip", reason): this player's rows of HLTV match 2399658."""
+    import hltv
+    rows = []
+    for team in picklog._settle_teams(r):
+        ids = hltv._player_ids(cur, r["player"], team)
+        rows = hltv._series_rows(cur, ids, "2000-01-01", "AND mo.matchid = %(mid)s", {"mid": HLTV_MATCH}) if ids else []
+        if rows:
+            break
+    m12 = sorted(rows, key=lambda x: x["number"])[:2]
+    if [x["number"] for x in m12] != [1, 2]:
+        return "retry", "player's Maps 1-2 not in HLTV for this match"
+    if any(x.get("partial") for x in m12):
+        return "retry", "HLTV map scoreboard incomplete (captured before the map finished)"
+    return "ok", m12
+
+
+def _plan_row(r, cur):
     base = {"id": r["id"], "player": r["player"], "prop": r["prop"], "scope": r.get("scope") or "12", "line": r["line"],
             "pick": r["pick"], "was": {"status": r["status"], "actual": r["actual"], "hit": r["hit"]}}
+    if base["scope"] != "12":
+        return dict(base, action="skip", reason=f"scope {base['scope']} (this job corrects Maps 1-2 lines only)")
+    key = "headshots" if r["prop"] == "hs" else "kills"
     try:
-        res = picklog.scope_result(r)
+        st, got = _hltv_maps(cur, r)
     except Exception as e:                            # a failed lookup never proves anything: try again later
         return dict(base, action="retry", reason=f"HLTV read failed ({type(e).__name__})")
-    st = res.get("status")
-    if st in ("transient", "wait"):
-        return dict(base, action="retry", reason=res.get("reason") or st)
     if st != "ok":
-        return dict(base, action="skip", reason=f"{st}: {res.get('reason') or ''}".strip())
-    if int(res.get("hltv_match") or 0) != HLTV_MATCH:
-        return dict(base, action="skip", reason=f"HLTV reads match {res.get('hltv_match')}, not {HLTV_MATCH}")
-    status, maps, actual, hit = picklog._outcome(r, res["total"], res["maps"])
+        return dict(base, action=st, reason=got)
+    old = _stored(r).get("per_map") or []
+    m1 = [got[0]["kills"], got[0]["headshots"]]
+    if not old or list(old[0])[:2] != m1:
+        return dict(base, action="skip", reason=f"identity: HLTV map 1 {m1} != stored map 1 {old[:1]}")
+    if any(x[key] is None for x in got):
+        return dict(base, action="retry", reason=f"HLTV {key} not read yet")
+    maps = [{"number": x["number"], "kills": x["kills"], "headshots": x["headshots"], "won": x["won"]} for x in got]
+    status, maps_json, actual, hit = picklog._outcome(r, sum(x[key] for x in got), maps)
     now = {"status": status, "actual": actual, "hit": hit}
     if (status, actual, hit) == (r["status"], r["actual"], r["hit"]):
         return dict(base, action="same", now=now)
-    return dict(base, action="fix", now=now, maps=maps, flip=hit != r["hit"],
-                hltv={"source": "hltv", "rounds": res.get("rounds"), "won": res.get("won"), "per_map": res.get("per_map"),
-                      "maps_used": res.get("maps_used"), "hltv_match": res.get("hltv_match"), **picklog._ident(res)})
+    return dict(base, action="fix", now=now, maps=maps_json, flip=hit != r["hit"],
+                hltv={"source": "hltv", "rounds": [x["rounds"] for x in got], "won": [x["won"] for x in got],
+                      "per_map": [[x["kills"], x["headshots"]] for x in got], "maps_used": [1, 2],
+                      "hltv_match": HLTV_MATCH, "identity": "hltv id (settle-2399658)"})
 
 
 def _write(row, stamp):
@@ -93,16 +130,31 @@ def _write(row, stamp):
                         (row["now"]["status"], row["maps"], row["now"]["actual"], row["now"]["hit"],
                          json.dumps(result, default=str), row["id"]))
             con.commit()
-            return True
         finally:
             con.close()
+        with open(picklog.CORRECTIONS, "a", encoding="utf-8") as f:
+            f.write(json.dumps({"id": row["id"], "player": row["player"], "prop": row["prop"], "scope": row["scope"],
+                                "line": row["line"], "pick": row["pick"], "old": row["was"], "new": row["now"],
+                                "maps_used": [1, 2], "hltv_match": HLTV_MATCH, "corrected_at": stamp,
+                                "reason": "settle-2399658: map 2 stored before it finished (fix 7f1fe19)"}, default=str) + "\n")
+        return True
 
 
 def run(apply=False):
     """Plan (and with apply=True write) the correction. Returns a report; never raises on a single row."""
     with _RUN_LOCK:
         stamp = datetime.now(timezone.utc).isoformat(timespec="seconds")
-        rows = [_plan_row(r) for r in _candidates()]
+        cands = _candidates()
+        if not cands:
+            rows = []
+        else:
+            import hltv
+            con = hltv._connect()
+            try:
+                with con.cursor() as cur:
+                    rows = [_plan_row(r, cur) for r in cands]
+            finally:
+                con.close()
         if apply:
             for row in rows:
                 if row["action"] == "fix":
@@ -143,10 +195,13 @@ def run_once(sleep=time.sleep):
             break
         if i + 1 < MAX_TRIES:
             sleep(RETRY_S)
+    # never sealed on a no-op: rows were found but none written and some skipped -> no marker, the next start reads again
+    sealed = out is not None and out.get("error") is None and not (fixed == {} and out.get("skip"))
     if out is not None and out.get("error") is None:
         out["tries"] = i + 1
         out["written_all"] = [fixed[k] for k in sorted(fixed)]   # every row this job corrected, across tries
         out["outcome_flips_all"] = [x for x in out["written_all"] if x.get("flip")]
+    if sealed:
         tmp = marker_path().with_suffix(".tmp")
         tmp.write_text(json.dumps(out, indent=1, default=str), encoding="utf-8")
         os.replace(tmp, marker_path())
