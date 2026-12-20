@@ -1671,7 +1671,7 @@ def guard_row(league, row, forecasts, view_row, now, avail=None, opens=None, cou
             x, code = availability.x_of(avail), avail
         else:
             x = grade_rules.side_hold(q, x) or x         # os-2 (SPORTS_PP_SIDE_HOLD): no letter on a side PP does not list
-            grade_rules.mark_quote(league, row, q, x, opens,    # mvlean-1 (NBA, default ON since unpark-2): moved toward Grader's side
+            grade_rules.mark_quote(league, row, q, x, opens,    # mvlean-1 (NBA, default off): moved toward Grader's side
                                    (forecasts.get(fid or "") or {}).get("forecast_at"))   # -> Lean (same test as the record)
             grade_rules.mark_sel(league, row, x)         # sel-1 (default on): stats that did not hold up -> Lean
             # po-1204 (R3): a sportsbook / exchange price older than the too-old limit is held LAST (an existing hold keeps

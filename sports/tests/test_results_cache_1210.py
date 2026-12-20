@@ -30,7 +30,6 @@ def _frozen(monkeypatch):
     for k in ("SPORTS_RESULTS_CACHE", "SPORTS_RESULTS_CACHE_BUDGET_S", "SPORTS_LATEST_LINE", "SPORTS_PP_ONESIDED",
               "SPORTS_PP_ONESIDED_FROM", "NBA_STATS8", "SPORTS_UI_MODELS", "NBA_MVLEAN1", "NBA_MVLEAN1_FROM"):
         monkeypatch.delenv(k, raising=False)
-    monkeypatch.setenv("NBA_MVLEAN1", "0")        # default ON since unpark-2; the cache cases turn it on themselves
 
 
 def _files():

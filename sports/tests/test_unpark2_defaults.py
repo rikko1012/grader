@@ -24,7 +24,6 @@ SWITCHES = {
     "SPORTS_POOL_BOARD_MODEL": pool.board_model_on,                   # S19 bm-1
     "SPORTS_SETTLE_CURRENT_REVISION": worker.current_revision_on,     # S20
     "SPORTS_AUDIT1215_INPUTS_HEAL": forward.inputs_heal_on,           # S23
-    "NBA_MVLEAN1": lambda: grade_rules.mvlean_on("nba"),              # S01 mvlean-1
     "SPORTS_MARKS_RETAIN": grade_rules.marks_retain_on,               # S48 mr-1
 }
 
@@ -51,31 +50,16 @@ def test_settle_switch_reads_a_passed_env_the_same_way():
 
 
 # ------------------------------------------------------------------------------------------------ S01 mvlean-1
-def test_mvlean_default_from_is_the_release_time_and_a_render_value_overrides(monkeypatch):
+def test_mvlean_stays_off_by_default(monkeypatch):
+    """unpark-2 review: mvlean-1 is dropped (no evidence of gain on the stats that still carry letters after sel-1) -
+    off with no env, and with the flag on it still never relabels until NBA_MVLEAN1_FROM is set (main's rule)."""
     monkeypatch.delenv("NBA_MVLEAN1", raising=False)
     monkeypatch.delenv("NBA_MVLEAN1_FROM", raising=False)
-    assert grade_rules.mvlean_from() == grade_rules.MVLEAN_DEFAULT_FROM == "2026-12-21T00:00:00Z"
-    assert grade_rules.mvlean_active("nba", "2026-12-21T00:00:00Z")
-    assert not grade_rules.mvlean_active("nba", "2026-12-20T23:59:59Z")    # a forecast shown before the release: as shown
-    assert not grade_rules.mvlean_active("nfl", "2026-12-22T00:00:00Z")    # NBA only
-    monkeypatch.setenv("NBA_MVLEAN1_FROM", "2026-12-22T06:00:00Z")
-    assert not grade_rules.mvlean_active("nba", "2026-12-22T05:00:00Z")
-    monkeypatch.setenv("NBA_MVLEAN1_FROM", "never")
-    assert grade_rules.mvlean_from() is None and not grade_rules.mvlean_active("nba", "2026-12-25T00:00:00Z")
-    monkeypatch.delenv("NBA_MVLEAN1_FROM")
-    monkeypatch.setenv("NBA_MVLEAN1", "0")
-    assert not grade_rules.mvlean_active("nba", "2026-12-25T00:00:00Z")
-
-
-def test_mvlean_board_and_record_use_the_same_default_activation(monkeypatch):
-    """The record's shown_letter and the board's mark_quote read the one activation test, so with no env they agree."""
-    monkeypatch.delenv("NBA_MVLEAN1", raising=False)
-    monkeypatch.delenv("NBA_MVLEAN1_FROM", raising=False)
-    r = {"lean": "over", "line": 21.5, "mv_open": 20.5, "model": "sm-1", "forecast_at": "2026-12-21T06:00:00Z"}
-    assert grade_rules.shown_letter("nba", r, "A") == "Lean"
-    assert grade_rules.shown_letter("nba", dict(r, forecast_at="2026-12-20T06:00:00Z"), "A") == "A"
-    monkeypatch.setenv("NBA_MVLEAN1", "0")
-    assert grade_rules.shown_letter("nba", r, "A") == "A"
+    r = {"lean": "over", "line": 21.5, "mv_open": 20.5, "model": "sm-1", "forecast_at": "2026-12-25T06:00:00Z"}
+    assert not grade_rules.mvlean_on("nba") and grade_rules.mvlean_from() is None
+    assert not grade_rules.mvlean_active("nba", r["forecast_at"]) and grade_rules.shown_letter("nba", r, "A") == "A"
+    monkeypatch.setenv("NBA_MVLEAN1", "1")                       # on, FROM unset: still never relabels
+    assert not grade_rules.mvlean_active("nba", r["forecast_at"]) and grade_rules.shown_letter("nba", r, "A") == "A"
 
 
 # ------------------------------------------------------------------------------------------------ S48 mr-1

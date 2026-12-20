@@ -2,15 +2,13 @@
 
 ## 2026-12-20 · unpark-2: sports switches LIVE by default (owner: "No more shadow tests. I want actual results.")
 
-Branch `claude/unpark-2-1220`. Each switch below is ON with no Render env value; an explicit `0` / `false` / `no` / `off`
+Branch `claude/unpark-2-1220`. Each switch below (except mvlean-1, dropped) is ON with no Render env value; an explicit `0` / `false` / `no` / `off`
 rolls it back on the next worker run / board build. No CS2, LoL or Dota code changes. The sm-1 artifacts are unchanged.
 
-- **NBA_MVLEAN1** (mvlean-1, `sports/grade_rules.py`): an NBA pick'em A-C letter whose line already moved > 0.75 toward
-  Grader's side since the first sm-1 forecast shows as Lean (side and chance kept). Evidence: audit_1121 F03 holdout 2113-1824
-  (53.67%) vs 2218-1961 (53.07%), +0.60 pt, game CI [+0.15, +1.07]; bad days 4 -> 1 of 7; 94% of letters kept; demoted rows
-  won ~42-43%. Measured before sel-1 turned NBA points to Lean. `NBA_MVLEAN1_FROM` unset now means `MVLEAN_DEFAULT_FROM`
-  (`2026-12-21T00:00:00Z`; keep it at or after the deploy, or set the env to the deploy time) - the board and the Public
-  Record read the same activation test, so forecasts shown before it keep their letters. `never` / `0` / `off` = never.
+- **NBA_MVLEAN1** (mvlean-1): DROPPED, stays default OFF (review 2026-12-20). The audit_1121 F03 holdout gain (+0.60 pt,
+  2113-1824 vs 2218-1961) came from NBA points: 216 of the 257 demoted rows. sel-1 already shows NBA points as Lean, so on
+  the stats that still carry letters it moved 41 of 2,658 holdout rows (rebounds 35, assists 6, threes 0) for +0.12 pt
+  (54.23% -> 54.35%) - no evidence of gain. Main's activation rule is unchanged (NBA_MVLEAN1_FROM unset = never relabel).
 - **SPORTS_FIX_PRIOR_GAMES** (#9) and **SPORTS_FIX_PROJ_MEAN** (#10) above, **SPORTS_FIX_POS_ORDER** and
   **SPORTS_FIX_CRAWL_RETRY** (audit 2026-11-28) above: correctness fixes, now ON.
 - **SPORTS_NFL_SNAPS_KEEP** (sk-1): a failed optional nflverse download reads the last saved copy instead of reloading

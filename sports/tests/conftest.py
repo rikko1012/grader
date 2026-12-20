@@ -52,7 +52,7 @@ def private_sports_data(monkeypatch, tmp_path):
     # they test; each switch's own default-ON + rollback test is in sports/tests/test_unpark2_defaults.py.
     for k in ("SPORTS_SETTLE_CURRENT_REVISION", "SPORTS_FIX_PRIOR_GAMES", "SPORTS_FIX_PROJ_MEAN", "SPORTS_FIX_POS_ORDER",
               "SPORTS_FIX_CRAWL_RETRY", "SPORTS_NFL_SNAPS_KEEP", "SPORTS_ATTACH_IDENTITY", "SPORTS_POOL_BOARD_MODEL",
-              "SPORTS_AUDIT1215_INPUTS_HEAL", "NBA_MVLEAN1"):
+              "SPORTS_AUDIT1215_INPUTS_HEAL"):
         monkeypatch.setenv(k, "0")
     for k in ("NBA_MVLEAN1_FROM", "SPORTS_MARKS_RETAIN"):
         monkeypatch.delenv(k, raising=False)              # mr-1 retention (default ON) is exercised as live
