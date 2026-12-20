@@ -1,4 +1,5 @@
 """Offline contracts for the A2 research integration. No live providers or account storage."""
+import json
 import sys
 import time
 from datetime import date, datetime, timedelta, timezone
@@ -132,19 +133,23 @@ def test_fresh_cs2_price_needs_both_sides_and_active_event(monkeypatch):
 
 def test_cs2_similar_joins_only_verified_calls(monkeypatch):
     import research_focus as focus
+    monkeypatch.setattr(api, "datetime", SimpleNamespace(now=lambda tz: datetime(2026,12,20,tzinfo=tz)))
     monkeypatch.setitem(sys.modules, "workspace_api", SimpleNamespace(_nick=lambda x: x["player"]))
     monkeypatch.setitem(sys.modules, "cs2_roles", SimpleNamespace(card_role=lambda *a, **k: None))
     monkeypatch.setattr(api, "_cs2_tonight", lambda *a: None)
     monkeypatch.setattr(api, "_cs2_base", lambda *a: {})
     monkeypatch.setattr(cs, "league", lambda: {})
     monkeypatch.setattr(cs, "prices", lambda: {})
-    past = {"id": 5001, "player_id": 17, "player": "A", "team": "Blue", "date": "2025-06-10",
+    past = {"id": 5001, "player_id": 17, "player": "A", "team": "Blue", "date": "2026-12-10",
             "maps": [[1, "dust2", 18], [2, "inferno", 12]], "won": 2, "lost": 0}
     monkeypatch.setattr(cs, "opponent_rows", lambda *a: {"series": [past]})
     good = {"id": 1, "match_slug": "hltv-5001", "player_id": 17, "player": "A", "team": "Blue", "opponent": "Red",
-            "match_start": "2025-06-10T14:00:00Z", "logged_at": "2025-06-10T12:00:00Z", "line_type": "standard",
+            "match_start": "2026-12-10T14:00:00Z", "logged_at": "2026-12-10T12:00:00Z", "line_type": "standard",
+            "test": 2, "on_board": 1, "result": json.dumps(dict(source="hltv", identity="hltv id", hltv_match=5001,
+                                                             maps_used=[1,2], per_map=[[18,7],[12,4]])),
             "line": 28.5, "lambda": 29., "actual": 30., "book": "underdog", "status": "settled", "prop": "kills", "scope": "12"}
-    picks = [dict(good, player_id=7, line=40), dict(good, actual=20, line=41), dict(good, logged_at="2025-06-10T15:00:00Z", line=42)]
+    picks = [dict(good, player_id=7, line=40), dict(good, actual=20, line=41), dict(good, logged_at="2026-12-10T15:00:00Z", line=42),
+             dict(good, test=0, on_board=0, line=43), dict(good, result=None, line=44)]
     monkeypatch.setattr(cs, "PICKS_LOADER", lambda keys: picks)
     monkeypatch.setattr(focus, "_picks", lambda keys: picks)
     x = {"prop": "kills", "scope": "12", "team": "Blue", "opponent": "Red", "player": "B", "line": 19.5}

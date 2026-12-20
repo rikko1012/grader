@@ -20,7 +20,9 @@ _ALLOW = {"cs2": {"similar", "matchup", "role"}, "lol": {"similar", "matchup", "
 _BUDGET = 125 * 1024
 _LOAD = threading.BoundedSemaphore(2)
 _HITS = {}
-_PROVENANCE = re.compile(r"^hltv-([1-9]\d{0,14})$")
+_PROVENANCE = re.compile(r"^hltv-([1-9][0-9]{0,14})$")
+_HLTV_START = datetime(2026, 12, 5, tzinfo=timezone.utc)  # archive_cs2.SOURCE_SWITCH, pre-cutover IDs can be BO3.gg
+_BOARD_BOOKS = ("prizepicks", "underdog")
 
 
 def enabled():
@@ -59,6 +61,10 @@ def _picks(ids):
     """Bounded exact index lookups only. A missing local picks archive leaves just the results."""
     if not ids:
         return []
+    keys = ["hltv-" + x for x in sorted({str(i) for i in ids if re.fullmatch(r"[1-9][0-9]{0,14}", str(i))},
+                                       key=int, reverse=True)[:150]]
+    if not keys:
+        return []
     import picklog
     path = Path(picklog.DB).resolve()
     if not path.is_file():
@@ -67,20 +73,50 @@ def _picks(ids):
     try:
         db.row_factory = sqlite3.Row
         db.execute("PRAGMA query_only=ON")
-        deadline = time.monotonic() + .75
+        deadline = time.monotonic() + .35
         db.set_progress_handler(lambda: int(time.monotonic() >= deadline), 1500)
-        keys = ["hltv-" + x for x in sorted(ids)[:150] if str(x).isdigit()]
-        if not keys:
-            return []
+        # A member opening a published grade sets test=0 but preserves recorded board provenance.
+        # Inferred (on_board=2), private and owner test entries are not public evidence.
         sql = ("SELECT id,player_id,player,team,opponent,match_slug,match_start,logged_at,book,prop,scope,"
-               "line,line_type,lambda,actual,status FROM picks INDEXED BY picks_match "
+               "line,line_type,lambda,actual,status,test,on_board,result FROM picks INDEXED BY picks_match "
                "WHERE match_slug IN (" + ",".join("?" for _ in keys) + ") "
-               "AND coalesce(test,0)=0 AND line_type='standard' AND status IN ('settled','push') LIMIT 5001")
-        rows = [dict(r) for r in db.execute(sql, keys)]
-        # Avoid treating a clipped set of records as representative.
-        return rows if len(rows) <= 5000 else []
+               "AND (test=2 OR (test=0 AND on_board=1)) AND book IN ('prizepicks','underdog') "
+               "AND prop IN ('kills','hs') AND scope IN ('1','12','123') AND line_type='standard' "
+               "AND status IN ('settled','push') AND length(CAST(result AS BLOB)) BETWEEN 2 AND 8192 LIMIT 5001")
+        rows, size = [], 0
+        for r in db.execute(sql, keys):
+            size += len(r["result"])
+            if len(rows) == 5000 or size > 4 * 1024 * 1024 or time.monotonic() >= deadline:
+                return []   # Never report a clipped sample.
+            rows.append(dict(r))
+        return rows
     finally:
         db.close()
+
+
+def _settled(p, event, scope, stat):
+    """Require the saved HLTV identity and per-map evidence, as for past public calls."""
+    from scope import scope_total
+    try:
+        evidence = json.loads(p.get("result"))
+    except (TypeError, ValueError, RecursionError):
+        return False
+    if (not isinstance(evidence, dict) or evidence.get("source") != "hltv" or evidence.get("identity") != "hltv id"
+            or str(evidence.get("hltv_match")) != event or evidence.get("rule_pending") or evidence.get("forfeited_maps")):
+        return False
+    pairs = evidence.get("per_map")
+    if not isinstance(pairs, list) or not 1 <= len(pairs) <= 5:
+        return False
+    maps = []
+    for i, pair in enumerate(pairs, 1):
+        if not isinstance(pair, list) or len(pair) != 2:
+            return False
+        k, hs = pair
+        if type(k) is not int or not 0 <= k < 10**8 or (hs is not None and (type(hs) is not int or not 0 <= hs <= k)):
+            return False
+        maps.append({"number": i, "kills": k, "headshots": hs})
+    value, positions = scope_total(maps, scope, stat)
+    return value is not None and value == p["actual"] and evidence.get("maps_used") == positions
 
 
 def _verified(R, x, od, rows, now):
@@ -96,10 +132,13 @@ def _verified(R, x, od, rows, now):
     chosen = {}
     for p in rows:
         ref = _PROVENANCE.fullmatch(str(p.get("match_slug")))
-        if (not ref or not p.get("player_id") or not p.get("player") or p.get("line_type") != "standard"
-                or str(p.get("scope")) != scope or p.get("prop") != stat or not p.get("book")
+        board = p.get("test") == 2 or (p.get("test") == 0 and p.get("on_board") == 1)
+        if (not board or not ref or not re.fullmatch(r"[1-9][0-9]{0,14}", str(p.get("player_id")))
+                or not p.get("player") or p.get("line_type") != "standard"
+                or str(p.get("scope")) != scope or p.get("prop") != stat or p.get("book") not in _BOARD_BOOKS
                 or p.get("status") not in ("settled", "push") or not _num(p.get("actual"))
-                or not _num(p.get("line")) or p["line"] < 0 or not _num(p.get("lambda")) or p["lambda"] < 0):
+                or not _num(p.get("line")) or p["line"] <= 0 or not _num(p.get("lambda")) or p["lambda"] < 0
+                or (p["status"] == "push") != (p["actual"] == p["line"])):
             continue
         key = (ref[1], R._norm(p["player"]))
         cohort = by.get(key)
@@ -107,13 +146,14 @@ def _verified(R, x, od, rows, now):
             continue
         v = cohort[0]
         logged, start = _utc(p.get("logged_at")), _utc(p.get("match_start"))
-        if (not start or not logged or not logged < start < now or not v.get("date")
+        if (not start or not logged or not _HLTV_START <= logged < start < now or not v.get("date")
+                or (start - logged).total_seconds() < 1800
                 or start.date().isoformat() != str(v["date"])[:10] or str(v["player_id"]) != str(p["player_id"])
                 or not p.get("team") or not p.get("opponent") or not R._same_team(p.get("team"), v.get("team"))
                 or not R._same_team(p.get("opponent"), opp) or R._same_team(p.get("team"), opp)):
             continue
         value = R.scope_value(v["maps"], stat, scope)
-        if value is None or value != p["actual"]:
+        if value is None or value != p["actual"] or not _settled(p, ref[1], scope, stat):
             continue
         order = (logged, str(p.get("id") or ""))
         if key not in chosen or order > chosen[key][0]:
