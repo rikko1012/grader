@@ -73,7 +73,7 @@ def _convert(row, sport, market, scope):
         # The three inputs used by research_cs2.form_ratio. Missing fields
         # (map minutes, ratings, assists...) must remain missing, never zero.
         maps.append((None, None, k, None, None, hs if stat == "hs" else None, None, None, None, rounds))
-    return {"date": stamp.isoformat(), "maps": maps}
+    return {"date": stamp.isoformat(), "maps": maps, "maps_counted": len(maps), "values": {market: value}}
 
 
 def _binding(srv, rec):
@@ -91,7 +91,15 @@ def _binding(srv, rec):
             return None
         grade = (getattr(srv, "BOARD", None) or {}).get(raw.get("id")) or {}
         x = dict(raw, dist=grade.get("dist"), perf_on=grade.get("perf_on"))
-        if not x["dist"] or not x["perf_on"] or x.get("cal_v") or x.get("p_raw") is not None:
+        if not x["dist"] or not x["perf_on"]:
+            return None
+        if x.get("cal_v") or x.get("p_raw") is not None:
+            import esports_cal
+            layer = esports_cal._obj()
+            if not (num(x.get("p_raw")) and 0 <= x["p_raw"] <= 1 and layer
+                    and esports_cal._tag(layer) == x.get("cal_v")):
+                return None
+        if x.get("side") not in ("More", "Less"):
             return None
         solver = research_cs2.split_chance
         observed = x.get("graded_line")
@@ -170,6 +178,10 @@ def estimate(srv, rec, doc, ids, line):
     data = [_convert(g, rec["sport"], market, market.split(":")[1]) for g in rows]
     if not all(data):
         return None
+    # These IDs bind the exact chart set to both providers. They are local to this
+    # request; a different snapshot cannot reuse one even if the player is unchanged.
+    for row, converted in zip(rows, data):
+        converted["id"] = row["research_id"]
     kept = [data[i] for i in selected]
     if rec["sport"] == "cs2":
         p = solver(x, data, kept, line, today=datetime.now(timezone.utc).date())
@@ -180,6 +192,8 @@ def estimate(srv, rec, doc, ids, line):
     ref = p["official"]
     same = ref.get("at_this_line")
     sc = rec["scout"]
+    if (rec["sport"] == "cs2" and x.get("cal_v") != p.get("calibration")):
+        return result
     if (p.get("maps") != maps or not same or ref["line"] != rec["offer"]["line"]
             or ref["side"] != sc["side"] or abs(ref["p_side"] - sc["p_side"]) > .00051
             or p["side"] not in ("over", "under") or p["line"] != line

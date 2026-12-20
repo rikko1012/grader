@@ -122,7 +122,7 @@ def _cs2_rev(srv, x):
     import hashlib
     import workspace_api as wa
     g = (getattr(srv, "BOARD", None) or {}).get(x.get("id")) or {}
-    raw = json.dumps([g.get("dist"), x.get("model_outcomes"), bool(wa._role_held(x))], sort_keys=True, default=str)
+    raw = json.dumps([g.get("dist"), x.get("model_outcomes"), x.get("cal_v"), x.get("p_raw"), x.get("p"), bool(wa._role_held(x))], sort_keys=True, default=str)
     return hashlib.sha256(raw.encode()).hexdigest()[:16]
 
 

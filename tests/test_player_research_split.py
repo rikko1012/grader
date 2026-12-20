@@ -138,3 +138,45 @@ def test_stale_samples_bad_maps_held_and_moved_offer(monkeypatch):
     raw["graded_line"] = 32.5
     monkeypatch.setenv("RESEARCH_TABS_1220", "0")
     assert "split_market" not in get()[1]
+
+
+@pytest.mark.parametrize("stat", ["kills", "hs"])
+def test_split_uses_exact_live_calibration_or_returns_no_estimate(monkeypatch, stat):
+    import esports_cal as ec
+    import research_cs2
+
+    get, data, raw, rec = harness(monkeypatch, "cs2", stat)
+    original = copy.deepcopy(raw)
+    mapping = {"tag": "ct-1:live"}
+
+    def translate(p):
+        return round(.5 + (p - .5) * .5, 3)
+
+    monkeypatch.setattr(ec, "_obj", lambda: mapping)
+    monkeypatch.setattr(ec, "_tag", lambda obj: obj["tag"])
+    monkeypatch.setattr(ec, "_side_chance", lambda obj, prop, scope, side, p: translate(p))
+    raw.update(p_raw=raw["p"], p=translate(raw["p"]), cal_v=mapping["tag"])
+    rec.update(api.record_of(raw))
+    baseline = copy.deepcopy((raw, rec))
+    card = get()[1]
+    ids = [r["research_id"] for r in card["series"]]
+    assert len(ids) == 8
+    for test_line in ("32.5", "31", "36.5"):
+        for selected in (ids, ids[1:]):
+            res = get("player-split", ids=",".join(selected), line=test_line)[1]["split_chance"]
+            assert res["available"] and res["calibration"] == mapping["tag"]
+            rows = [dict(split._convert(r, "cs2", stat+":12", "12"), id=i) for i, r in enumerate(data["series"])]
+            expected = research_cs2.split_chance(original, rows, rows[-len(selected):], float(test_line),
+                                                 datetime.now(timezone.utc).date())
+            assert res["p_side"] == translate(expected["p_side"])
+            assert res["p_over"] + res["p_under"] == pytest.approx(1)
+            assert res["p_push"] == expected["p_push"]
+            assert res["official"]["p_side"] == raw["p"]
+    assert (raw, rec) == baseline
+    mapping["tag"] = "ct-1:other"
+    assert "split_market" not in get()[1]
+    direct = research_cs2.split_chance(raw, rows, rows, 32.5)
+    assert not direct["available"] and "p_side" not in direct
+    mapping["tag"] = raw["cal_v"]
+    raw["p_raw"] = .99
+    assert not research_cs2.split_chance(raw, rows, rows, 32.5)["available"]

@@ -730,11 +730,58 @@ def form_ratio(all_series, kept, today=None):
     return kr, hr, nk
 
 
+def _calibrated_split(x, all_series, kept, line, today):
+    """Replay the map that produced this exact shown side. Never grade or apply a second map."""
+    import esports_cal as ec
+    unavailable = {"available": False, "reason": "This line has no matching calibration for a split."}
+    raw, shown, tag = x.get("p_raw"), x.get("p"), x.get("cal_v")
+    if any(isinstance(p, bool) or not isinstance(p, (int, float)) or not 0 <= p <= 1 for p in (raw, shown)):
+        return unavailable
+    try:
+        layer = ec._obj()
+        if not layer or not tag or tag != ec._tag(layer):
+            return unavailable
+        # The usual line_chance check still has to reproduce the raw model at the observed offer.
+        base = {k: v for k, v in x.items() if k not in ("cal_v", "p_raw")}
+        base["p"] = raw
+        result = split_chance(base, all_series, kept, line, today)
+        if not result.get("available"):
+            return result
+        def adjusted(item):
+            side = item.get("side")
+            if side not in ("over", "under"):
+                raise ValueError("no side")
+            value = ec._side_chance(layer, x["prop"], x.get("scope"), side, item["p_side"])
+            if value is None or not 0 <= value <= 1:
+                raise ValueError("no matching calibration bin")
+            return round(value, 3)
+        official = result["official"]
+        if ({"More": "over", "Less": "under"}.get(x.get("side")) != official["side"]
+                or abs(adjusted(official) - shown) > .00051):
+            return unavailable
+        at = official["at_this_line"]
+        if not at:
+            return unavailable
+        at["p_side"] = adjusted(at)
+        official["p_side"] = shown
+        p = adjusted(result)
+        result["p_side"] = p
+        result["p_over"] = p if result["side"] == "over" else round(1 - p, 3)
+        result["p_under"] = round(1 - result["p_over"], 3)
+        result["calibration"] = tag
+        result["basis"] += " The same calibration as the line is applied once."
+        return result
+    except (AttributeError, KeyError, TypeError, ArithmeticError, ValueError):
+        return unavailable
+
+
 def split_chance(x, all_series, kept, line, today=None):
     """{"side", "p_side", "p_over", "p_under", "p_push", "projection", "official": {...}, "basis"} on the kept series, or
     {"available": False, "reason"} when the row's saved distribution is not the one behind its grade (line_chance's own check)."""
     import line_chance
     import dist_view
+    if x.get("cal_v") or x.get("p_raw") is not None:
+        return _calibrated_split(x, all_series, kept, line, today)
     base_line = x.get("graded_line") if x.get("graded_line") is not None else x.get("line")
     official = line_chance.cs2_at(x, base_line)
     if official is None:
