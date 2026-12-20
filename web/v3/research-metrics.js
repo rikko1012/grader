@@ -151,10 +151,45 @@
     return true;
   }
   function order(a,b,asc=false){return a==null?b==null?0:1:b==null?-1:(asc?1:-1)*(a-b);}
+  // The same 30-minute outer limit as gradecore.market_tools. Live sources
+  // can withdraw a quote sooner; callers also enforce current board state.
+  function quoteUntil(r,now){
+    const o=r?.offer,t=r?.event;
+    if(!o?.platform||!o.offer_id||!o.revision||!number(o.line)||!number(now)||!t?.id||
+       !r?.player?.key||!r?.market?.stat||!r.market.period||r.inventory_only||r.extra?.reference_only||
+       !['over','under'].some(side=>active(r,side))||!['ready','fresh','live','ok'].includes(r.state?.kind)||
+       ['started','locked','final','postponed','canceled','cancelled'].includes(t.status))return null;
+    const seen=Math.floor(Date.parse(o.seen_at)/1000)*1000;
+    const until=Math.min(seen+1800000,Date.parse(t.start_utc),Date.parse(t.lock_utc||t.start_utc));
+    return seen<=now&&now<until?until:null;
+  }
+  function consistent(rows){
+    const unique=new Set(),teams=new Set(),opps=new Set(),players=new Set();
+    for(const q of rows){
+      const id=q.player.id;
+      if(id!=null&&id!=='')players.add(String(id));
+      if(q.player.team)teams.add(fold(q.player.team));
+      if(q.player.opponent)opps.add(fold(q.player.opponent));
+      unique.add(Date.parse(q.event.start_utc));
+    }
+    return rows.length>0&&unique.size===1&&players.size<=1&&teams.size<=1&&opps.size<=1;
+  }
+  const payoutGap=(r,side,now)=>{
+    const price=entry(r,side,now);
+    if(!price)return null;
+    const p=chance(r,side,now);
+    if(p==null)return null;
+    if(r.payout&&['nba','nfl'].includes(r.sport)){
+      const approved=root?.ScoutConsensus?.payout(r,side,now);
+      if(!approved||approved.be==null||!number(approved.gap)||Math.abs(price.be-approved.be)>.0001)return null;
+      return approved.gap;
+    }
+    return p-price.be;
+  };
   function gaps(rows,now,preference=()=>0){
     const groups=new Map();
     for(const r of rows){
-      if(!r.player?.key||!r.event?.id||!r.market?.stat||!r.market?.period||!number(r.offer?.line))continue;
+      if(!quoteUntil(r,now))continue;
       const k=lineKey(r);
       if(!groups.has(k))groups.set(k,[]);
       groups.get(k).push(r);
@@ -162,8 +197,7 @@
     const out=[];
     for(const group of groups.values()){
       // Reject ambiguous name keys and compare only actual opposite, offered sides on different apps.
-      const ids=new Set(group.map(r=>r.player.id).filter(v=>v!=null).map(String));
-      if(ids.size>1||group.length<2)continue;
+      if(group.length<2||!consistent(group))continue;
       const best=new Map();
       for(const r of group)if(active(r,'under')){
         const b=best.get(r.offer.platform);if(!b||r.offer.line>b.offer.line)best.set(r.offer.platform,r);
@@ -177,8 +211,12 @@
         const d=hi.offer.line-lo.offer.line;
         if(d>0&&(!pair||pair.diff<d||(pair.diff===d&&
           preference(lo.offer.platform)+preference(hi.offer.platform)<preference(pair.lo.offer.platform)+preference(pair.hi.offer.platform)))){
-          const edges=[entry(lo,'over',now)?.ev,entry(hi,'under',now)?.ev].filter(number);
-          pair={lo,hi,diff:d,pct:lo.offer.line>0?100*d/lo.offer.line:null,ev:edges.length?Math.max(...edges):null,count:group.length};
+          const bestOf=xs=>xs.some(number)?Math.max(...xs.filter(number)):null;
+          pair={lo,hi,diff:d,pct:lo.offer.line>0?100*d/lo.offer.line:null,
+            ev:bestOf([entry(lo,'over',now)?.ev,entry(hi,'under',now)?.ev]),
+            edge:bestOf([payoutGap(lo,'over',now),payoutGap(hi,'under',now)]),
+            chance:bestOf([chance(lo,'over',now),chance(hi,'under',now)]),
+            lock:Math.min(Date.parse(lo.event.start_utc),Date.parse(hi.event.start_utc)),count:group.length};
         }
       }
       if(pair)out.push(pair);
@@ -197,7 +235,7 @@
     }
     return total.n?total:null;
   }
-  const kit={replay,active,pick,chance,grade,kind,lineTypes,entry,book,price,win,favorite,day,strings,ranges,sortKeys,clean,metrics,matches,order,gaps,lineKey,fold};
+  const kit={replay,quoteUntil,consistent,payoutGap,active,pick,chance,grade,kind,lineTypes,entry,book,price,win,favorite,day,strings,ranges,sortKeys,clean,metrics,matches,order,gaps,lineKey,fold};
   if(typeof module==='object'&&module.exports)module.exports=kit;
   else root.ScoutMetrics=kit;
 })(globalThis);

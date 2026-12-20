@@ -86,20 +86,74 @@
      (options?'<div class="rf-options">'+options+'</div>':'');
    if(!selected.length)return header+note('No appearances match these filters.')+button('reset','Clear filters');
    const priced=selected.filter(x=>n(x.line)), over=priced.filter(x=>x.value>x.line).length, under=priced.filter(x=>x.value<x.line).length;
-   const scored=selected.filter(x=>n(x.projection)), delta=mean(scored.map(x=>x.value-x.projection));
+   const scored=selected.filter(x=>n(x.projection)), delta=scored.length>=5?mean(scored.map(x=>x.value-x.projection)):null;
    const stats=group(metric(f(mean(selected.map(x=>x.value)),2),'Avg. across '+selected.length+' appearances'),
      priced.length?metric(over+' O · '+under+' U',priced.length+' saved lines · '+(priced.length-under-over)+' pushes'):'',
      delta!=null?metric(signed(delta),'Avg. result − projection'):'');
    const explain=delta!=null?note('Across '+scored.length+' saved projections in this sample, results averaged '+(delta===0?'exactly the projection':f(Math.abs(delta),2)+' '+(delta>0?'above':'below')+' the projection')+'.'+
-     (scored.length<8?' Small sample.':'')+' This comparison leaves the current grade unchanged.'):'';
+     (scored.length<8?' Small sample.':'')+' This comparison leaves the current grade unchanged.'):
+       scored.length?note('The average projection difference appears after five matched results.'):'';
    const shown=selected.slice(0,s.count), log=table(['Player','Series','Result','Own line','Projection','Difference','Win chance'],
-     shown.map(x=>[text(x.player,[x.team,x.role].filter(Boolean).join(' · ')),text(day(x.date),x.spot?'Finished #'+x.spot:''),
+     shown.map(x=>[text(x.player,[x.team,x.role].filter(Boolean).join(' · ')),text(day(x.date),[['W','L'].includes(x.result)?x.result:'',x.spot?'Finished #'+x.spot:''].filter(Boolean).join(' · ')),
        text(f(x.value),n(x.line)?x.value>x.line?'Over':x.value<x.line?'Under':'Push':''),
        text(f(x.line),x.book),f(x.projection),n(x.projection)?signed(x.value-x.projection):'—',pct(x.win_p)]));
    return header+stats+explain+log+(shown.length<selected.length?button('more','Show more · '+shown.length+' of '+selected.length):'')+
      note('Finish ranks each player within the team for this stat. Each appearance is counted once. Missing prices and forecasts stay blank.');
  }
 
+ // Never fetch a price as a side effect of opening Role. The two permitted
+ // sources are already tied to this event, market and offer revision.
+ const instant=value=>typeof value==='string'&&/(Z|[+-]\d\d:\d\d)$/.test(value)?Date.parse(value):NaN;
+ function roleContext(s){
+   const {r,head,header,doc,research}=s.ctx;
+   if(!['cs2','lol'].includes(r.sport)||!header?.member||header.doc!==doc||!head?.isConnected||
+       head.__v3Card!==header||!r.offer?.revision||!r.player.team||!r.player.opponent||
+       r.player.team===r.player.opponent||r.event.status&&r.event.status!=='scheduled')return {};
+   const now=header.now?.()??Date.now();
+   const close=Math.min(instant(r.event.start_utc),instant(r.event.lock_utc||r.event.start_utc),
+     r.offer.expires_at?instant(r.offer.expires_at):Infinity);
+   if(!(now<close))return {};
+   const sc=r.scout||{}, label=head.parentElement?.querySelector('#hub-decision .v3p-cmp3__t b');
+   const projection=n(sc.projection)&&sc.projection>=0&&!sc.hold&&!sc.chance_withheld&&!sc.letter_held&&
+     !sc.offer_fact?.chance_withheld&&!r.forecast_pending&&label?.getClientRects().length&&
+     label.textContent.trim()===sc.projection.toFixed(1)?sc.projection:null;
+   const cached=s.cache?.get('matchup'), price=cached?.data?.price;
+   if(price&&typeof price.source==='string'&&price.source.trim()&&prob(price.p_team)&&price.p_team>0&&price.p_team<1&&
+      instant(price.seen_at)<=now&&now<instant(price.expires_at)&&now<cached.expiry){
+     return {p:price.p_team,projection,until:Math.min(close,cached.expiry,instant(price.expires_at))};
+   }
+   const id=research?.identity, t=research?.tonight;
+   const required={sport:r.sport,book:r.offer.platform,id:r.offer.offer_id,revision:r.offer.revision,
+     stat:r.market.stat,period:r.market.period,player:r.player.key,event_id:r.event.id};
+   if(id&&t&&research.comparable===true&&(r.sport!=='cs2'||research.source==='HLTV')&&
+      Object.keys(required).every(key=>required[key]&&required[key]===id[key])&&(!t.team||t.team===r.player.team)&&
+      (!t.opponent||t.opponent===r.player.opponent)&&typeof t.odds_source==='string'&&t.odds_source.trim()&&
+      t.draw_pct==null&&n(t.win_pct)&&t.win_pct>0&&t.win_pct<100&&n(t.opponent_pct)&&t.opponent_pct>0&&
+      Math.abs(t.win_pct+t.opponent_pct-100)<.1&&now<instant(t.odds_expires_at)){
+     return {p:t.win_pct/100,projection,until:Math.min(close,instant(t.odds_expires_at))};
+   }
+   return {projection,until:close};
+ }
+ function resultRange(s,a,b){
+   const r=s.ctx.r, line=r.offer.line, {p,projection,until}=roleContext(s);
+   s.roleUntil=until;
+   const weighted=prob(p)?p*a.avg+(1-p)*b.avg:null;
+   const values=[line,a.avg,b.avg,weighted,projection].filter(n), low=Math.min(...values), high=Math.max(...values);
+   const x=v=>high===low?50:5+90*(v-low)/(high-low);
+   const mark=(kind,v)=>n(v)?'<i class="rf-point is-'+kind+'" style="left:'+x(v)+'%"></i>':'';
+   const key=(kind,name,value)=>'<div class="is-'+kind+'"><span>'+e(name)+'</span><b>'+e(value)+'</b></div>';
+   const left=Math.min(x(a.avg),x(b.avg)), width=Math.abs(x(a.avg)-x(b.avg));
+   const win=key('win','Wins',f(a.avg,2)),loss=key('loss','Losses',f(b.avg,2));
+   return '<section class="rf-range" aria-label="Historical averages by series result">'+
+     '<div class="rf-range-ends">'+(a.avg<b.avg?win+loss:loss+win)+'</div>'+
+     '<div class="rf-track" aria-hidden="true"><i class="rf-pair" style="left:'+left+'%;width:'+width+'%"></i>'+
+     mark('line',line)+mark('loss',b.avg)+mark('win',a.avg)+mark('official',projection)+mark('weighted',weighted)+'</div>'+
+     '<div class="rf-range-keys">'+key('line','Offered line',f(line,2))+
+       (n(projection)?key('official','Projection',projection.toFixed(1)):'')+
+       key('weighted',n(weighted)?'At '+pct(p)+' to win':'Weighted avg',f(weighted,2))+'</div>'+
+     note(n(weighted)?'The open dot uses '+r.player.team+'’s current win chance to weight these historical averages.':
+       'No verified two-way match price is available for this comparison.')+'</section>';
+ }
  function role(s,d){
    const r=s.ctx.r, games=d.games??d.maps;
    const first=[d.role,d.role_change?'Recent role change':'',d.stand_in===true?'Stand-in':''].filter(x=>typeof x==='string'&&x);
@@ -112,23 +166,26 @@
    const gameLabel=r.sport==='dota'?'Hero':'Champion';
    const log=records.length?'<h4>'+gameLabel+' results</h4>'+table([gameLabel,'Maps','Average per map'],records.map(x=>[text(x.hero||x.champion),x.games,f(x.avg,2)])):'';
    const a=d.wins_losses?.win,b=d.wins_losses?.loss;
-   const compare=a?.n>0&&b?.n>0&&n(a.avg)&&n(b.avg)&&d.wins_losses?.line===r.offer.line;
+   const sample=g=>Number.isSafeInteger(g?.n)&&g.n>0&&n(g.avg)&&g.avg>=0&&
+     [g.over,g.under,g.push].every(v=>Number.isSafeInteger(v)&&v>=0)&&g.over+g.under+g.push===g.n;
+   const compare=['cs2','lol'].includes(r.sport)&&sample(a)&&sample(b)&&n(r.offer.line)&&d.wins_losses?.line===r.offer.line;
    let content='';
    if(compare){
      const marks=(group,label)=>[text(label,group.n+' series'),f(group.avg,2),group.over??'—',group.under??'—',group.push??'—'];
      content='<h4>How much does a win matter?</h4>'+
        note((r.market.period_label||r.market.period)+' · '+stat(r)+' against '+r.offer.line+' · last 12 months')+
+       resultRange(s,a,b)+
        table(['Team','Average','Over','Under','Push'],[marks(a,'Wins'),marks(b,'Losses')]);
      const win=s.weight??50, total=(a.avg*win+b.avg*(100-win))/100;
      content+='<div class="rf-test"><label>Try a win chance for '+e(r.player.team)+
        '<output>'+win+'%</output><input type="range" data-rf-win min="0" max="100" step="1" value="'+win+'" /></label>'+
        '<div><span>'+e(stat(r))+' at this mix</span><b>'+f(total,2)+'</b></div></div>'+
-       note('Start at a 50/50 split. Move the slider to blend these two historical averages. This does not change the projection, grade or stake.'+
+       note('The slider starts at 50%. It only changes the historical mix. The projection, grade and stake stay the same.'+
        (Math.min(a.n,b.n)<8?' One group has fewer than eight series.':''));
    }
    if(!content&&!records.length&&!first.length&&head===group())return '';
    return '<h4>'+e(first.join(' · ')||'Role in the lineup')+'</h4>'+
-     note([n(games)?games+' maps':'',stat(r),'All maps'].filter(Boolean).join(' · '))+head+content+log;
+     note([n(games)?games+(r.sport==='cs2'?' maps':' games'):'',stat(r),r.market.period_label||r.market.period].filter(Boolean).join(' · '))+head+content+log;
  }
  function visible(s){
    const {head,r,doc}=s.ctx;
@@ -142,6 +199,14 @@
    const key=s.tab, data=s.cache.get(key), tabsToShow=s.names;
    let body='';
    if(data?.data)body=({matchup:series,similar:peers,role})[key](s,data.data);
+   if(key==='role'&&n(s.roleUntil)&&s.roleWake!==s.roleUntil){
+     const delay=s.roleUntil-(s.ctx.header.now?.()??Date.now());
+     clearTimeout(s.roleTimer);
+     s.roleWake=s.roleUntil;
+     if(delay>0&&delay<2147483600)s.roleTimer=setTimeout(()=>{
+       if(s.tab==='role'&&visible(s))paint(s);
+     },delay+30);
+   }
    if(!body&&s.waiting.has(key))body='<p role="status">Loading '+e(tabs[key].toLowerCase())+'…</p>';
    else if(!body&&data?.retry)body=note('This source hasn’t returned yet.')+button('retry','Try again');
    else if(!body&&data)body=note(({similar:'No verified games against this opponent for the selected market.',
@@ -152,7 +217,7 @@
    const focused=el.contains(document.activeElement)?document.activeElement:null;
    el._rf=markup;el.innerHTML=markup;
    if(focused){
-     const target=Array.from(el.querySelectorAll('button,select')).find(i=>focused.dataset.rfOpt?
+     const target=focused.hasAttribute('data-rf-win')?el.querySelector('[data-rf-win]'):Array.from(el.querySelectorAll('button,select')).find(i=>focused.dataset.rfOpt?
          i.dataset.rfOpt===focused.dataset.rfOpt:i.dataset.rf===focused.dataset.rf&&i.value===focused.value);
      target?.focus({preventScroll:true});
    }

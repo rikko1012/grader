@@ -38,7 +38,7 @@
  const metric=(a,b)=>'<div>'+marker(a,b)+'</div>';
  const result=a=>'<span class="rx-run" data-res="'+(a==='W'?'W':a==='L'?'L':'D')+'">'+e(a)+'</span>';
  function gameLog(games){
-   return table(['Date','Opponent','Score','Maps or sets'],games.map(g=>row(e(day(g.date)),marker(g.opponent,g.event),result(g.result)+' '+(n(g.score)&&n(g.against)?e(g.score+'–'+g.against):''),
+   return table(['Date','Opponent','Score','Maps or sets'],games.map(g=>row(marker(day(g.date),[Number.isInteger(g.best_of)&&g.best_of>0?'Bo'+g.best_of:'',typeof g.lan==='boolean'?g.lan?'LAN':'Online':''].filter(Boolean).join(' · ')),marker(g.opponent,g.event),result(g.result)+' '+(n(g.score)&&n(g.against)?e(g.score+'–'+g.against):''),
      arr(g.maps).map(m=>e(m.name)+' '+e(m.score)+'–'+e(m.against)).join('<br>')||'—')));
  }
  function teamForm(m){
@@ -73,19 +73,57 @@
    return panel('Map pool','Win rates use played maps. Pick and ban rates use complete vetoes only.',body);
  }
  const statName=x=>({kills:'Kills',hs:'Headshots',headshots:'Headshots',deaths:'Deaths',assists:'Assists',cs:'CS',last_hits:'Last hits'}[x]||String(x).replace(/_/g,' '));
+ // Whole-game prices are context for the player matchup. No blending into
+ // a player grade. Require both sides and the exact ordered event from the feed.
+ function gamePrices(r,h,now){
+   const ev=r.event, sides=arr(ev?.teams), src=arr(h.game_books);
+   const stop=Math.min(Date.parse(ev?.lock_utc||ev?.start_utc),Date.parse(ev?.start_utc),Date.parse(h.odds_expires_at));
+   const player=sides.indexOf(r.player.team);
+   if(!['nba','nfl'].includes(r.sport)||ev?.status!=='scheduled'||sides.length!==2||
+      !sides.every(x=>typeof x==='string'&&x.trim())||player<0||sides[0]===sides[1]||
+      r.player.opponent!==sides[1-player]||!ev.id||!src.length||src.length>6||
+      h.odds_kind!=='american'||!h.odds_source||src[0]?.source!==h.odds_source||
+      !(Date.parse(h.odds_seen_at)<=now&&stop>now)||new Set(src.map(v=>v?.source)).size!==src.length)return '';
+   const valid=pair=>arr(pair).length===2&&pair.every(v=>Number.isInteger(v)&&Math.abs(v)>=100&&Math.abs(v)<100000);
+   const signed=v=>(v>0?'+':'')+e(v);
+   const row=(label,left,right)=>'<div class="rx-match-line"><span>'+e(label)+'</span><b>'+left+'</b><b>'+right+'</b></div>';
+   const captions=row('Match',e(sides[0]),e(sides[1]));
+   function view(b){
+     const seen=Date.parse(b?.seen_at),until=Math.min(Date.parse(b?.expires_at),seen+1800000,stop);
+     if(!(seen<=now&&now<until)||b.kind!=='american'||b.event_id!==ev.id||!b.source||
+        b.teams?.length!==2||b.teams[0]!==sides[0]||b.teams[1]!==sides[1]||!valid(b.prices))return '';
+     let body=captions+row('Moneyline',...b.prices.map(signed));
+     const spread=b.spread,total=b.total;
+     if(valid(spread?.prices)&&spread?.lines?.length===2&&arr(spread.lines).every(n)&&spread.lines[0]+spread.lines[1]===0){
+       body+=row('Spread',...spread.lines.map((v,i)=>signed(v)+' <small>'+signed(spread.prices[i])+'</small>'));
+     }
+     if(valid(total?.prices)&&n(total.line)&&total.line>0){
+       body+=row('Total',...total.prices.map((v,i)=> (i===0?'O ':'U ')+e(total.line)+' <small>'+signed(v)+'</small>'));
+     }
+     return '<div class="rx-oprice rx-match-quote" data-expire="'+until+'"><div class="rx-match-id"><b>'+e(b.source)+
+       '</b><small>Checked '+e(clock(b.seen_at))+'</small></div>'+body+'</div>';
+   }
+   const first=view(src[0]);
+   if(!first)return '';
+   const more=src.slice(1).map(view).filter(Boolean);
+   const until=Math.min(stop,Date.parse(src[0].expires_at),Date.parse(src[0].seen_at)+1800000);
+   return '<div class="rx-oprice" data-expire="'+until+'">'+panel('Game lines','Full game · American odds',first+
+     (more.length?details('More prices',more.join('')):''))+'</div>';
+ }
  function matchup(r,d,now){
    const m=d?.matchup||{}, h=d?.tonight||{};
    const f=teamForm(m), maps=mapForm(m), defense=arr(m.defense), peers=arr(m.similar).filter(x=>n(x.value));
    let content='';
    const time=Date.parse(h.odds_expires_at);
-   if(n(h.win_pct)&&time>now){
+   if(n(h.win_pct)&&h.win_pct>=0&&h.win_pct<=100&&time>now&&
+       (!h.odds_seen_at||Date.parse(h.odds_seen_at)<=now)&&Date.parse(r.event?.lock_utc||r.event?.start_utc)>now){
      const b=Math.min(4,Math.floor(h.win_pct/20)), matching=arr(d.series).filter(q=>n(q.win_pct)&&Math.min(4,Math.floor(q.win_pct/20))===b);
      const marks=matching.filter(x=>n(x.value)), mean=marks.length?marks.reduce((s,x)=>s+x.value,0)/marks.length:null;
      content+='<div class="rx-oprice" data-expire="'+time+'">'+panel('Match price',h.odds_source||'Market', '<div class="rx-dual">'+metric(num(h.win_pct)+'%',r.player.team+' win')+(n(h.draw_pct)?metric(num(h.draw_pct)+'%','Draw'):'')+
-       (marks.length?metric(num(mean),'Avg. '+stat(r)+' in '+marks.length+' at similar odds'):'')+'</div>'+
-       (marks.length?'<button type="button" data-split-action="odds" data-split-bin="'+b+'">See games at '+(20*b)+'–'+(20*b+20)+'% odds</button>':''))+'</div>';
+       (marks.length>=3?metric(num(mean),'Avg. '+stat(r)+' in '+marks.length+' at similar odds'):'')+'</div>'+
+       (marks.length>=3?'<button type="button" data-split-action="odds" data-split-bin="'+b+'">See games at '+(20*b)+'–'+(20*b+20)+'% odds</button>':''))+'</div>';
    }
-   content+=f;
+   content+=gamePrices(r,h,now)+f;
    if(defense.length){
      content+=panel('Against '+(r.player.opponent||'this opponent'),r.market.period_label+' · allowed per opposing player. Full qualifying lineups only.',
        '<div class="rx-stats">'+defense.map(x=>'<div>'+marker(num(x.per_player,2),statName(x.stat))+'<small>'+e(x.players)+' appearances'+(x.games?' · '+x.games+' series':'')+'</small></div>').join('')+'</div>');

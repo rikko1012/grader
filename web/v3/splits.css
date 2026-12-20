@@ -248,3 +248,185 @@ html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-pitch ul{display:flex;gap:3px;ju
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-pitch li{flex:1;display:grid;justify-items:center;gap:5px;text-align:center;max-width:44%;font:550 12px/1.2 var(--c-body);text-wrap:balance}
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-pitch li span{width:15px;height:15px;background:var(--c-blue);border:2px solid var(--c-bg);box-shadow:0 0 0 1px var(--c-blue);border-radius:50%}
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-pitch ul:last-child li span{background:var(--c-text);box-shadow:0 0 0 1px var(--c-text)}
+
+/* One scale, with the value and date centred on the entire touch target.
+   The dotted reference and its label never take a pointer event. */
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 [data-split-chart]{margin-left:var(--split-axis);font-variant-numeric:tabular-nums}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 [data-split-chart] .v3p-c2__bars{gap:0;padding-right:var(--split-line)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 [data-split-chart] .v3p-c2__bar{position:relative;max-width:68px;touch-action:manipulation;padding-inline:3px;align-items:center;box-sizing:border-box}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 [data-split-chart] .v3p-c2__bar i{width:100%;flex:none;border-radius:5px 5px 0 0}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 [data-split-chart] .v3p-c2__bar b{position:relative;z-index:2;align-self:center;border-radius:4px;padding:2px 1px;margin-bottom:2px;background:var(--c-bg);font-weight:550;font-size:12px;font-variant-numeric:tabular-nums;white-space:nowrap}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 [data-split-chart] .v3p-c2__bar small{display:block;align-self:center;width:max-content;line-height:26px;color:var(--c-muted);text-align:center}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 [data-split-chart] .v3p-c2__bar[aria-pressed=true] :is(b,small){color:var(--c-blue);font-weight:700}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 [data-split-chart] .v3p-c2__bar:focus-visible{outline:2px solid var(--c-blue);outline-offset:-2px;border-radius:5px}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 [data-split-chart] .v3p-c2__line{pointer-events:none;opacity:1;border-color:color-mix(in srgb,var(--c-text) 75%,transparent)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 [data-split-chart] .v3p-c2__line em{background:var(--c-bg);color:var(--c-text);font-size:12px;line-height:1.35;white-space:nowrap;padding:2px 0 2px 4px}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 [data-split-chart] .v3p-c2__axis span{left:0;text-indent:calc(-1 * var(--split-axis));color:var(--c-muted)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-scroll [data-split-chart] .v3p-c2__axis span{text-indent:calc(-1 * var(--split-axis))}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-scroll [data-split-chart] .v3p-c2__bars.is-many .v3p-c2__bar:not([aria-pressed=true]) b{visibility:visible}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-scroll [data-split-chart] .v3p-c2__line em{position:absolute;top:-20px;right:0;transform:none}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-scroll{scrollbar-width:thin;scrollbar-color:var(--c-line2) transparent}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-browse{display:grid;grid-template-columns:44px minmax(0,1fr) 44px;gap:6px;align-items:center;background:var(--sc-s2);border-radius:12px;padding:5px 3px;margin-top:12px}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-browse .v3p-c2__detail{margin:0;padding:6px 0;min-height:44px;border:0;justify-content:center;align-items:baseline;text-align:center;overflow-wrap:anywhere;gap:3px 12px}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-browse .v3p-c2__detail.is-hint{align-items:center}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-browse button{color:var(--c-blue);padding:0;border:0}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-browse button[aria-disabled=true]{opacity:.45;color:var(--c-muted);cursor:default}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-browse button:focus-visible{outline-offset:-2px}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-browse .v3p-c2__res b{font-size:17px}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-browse .v3p-c2__detail .v3p-c2__more{font-size:13px}
+@container v3card (max-width:545px){
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 [data-split-chart] .v3p-c2__bars:is(.is-some,.is-many) .v3p-c2__bar b{font-size:11.5px;letter-spacing:-.02em}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 [data-split-chart] .v3p-c2__bars.is-many:not(:has([aria-pressed=true])) .v3p-c2__bar:nth-last-child(2n+1) small{visibility:visible}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 [data-split-chart] .v3p-c2__bar{padding-inline:2.5px}
+}
+@container v3card (max-width:365px){
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 [data-split-chart] .v3p-c2__bars:not(.is-some):not(.is-many):not(:has([aria-pressed=true])) .v3p-c2__bar:nth-last-child(even) small{visibility:hidden}
+}
+@container v3card (min-width:900px){
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 [data-split-chart] .v3p-c2__bar{padding-inline:5px}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-browse .v3p-c2__detail{gap:4px 18px}
+}
+/* Results are historical observations. Only published offers use the grade presentation. */
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-tools .v3s-readout{gap:6px 12px;color:var(--c-muted);align-items:baseline;margin:12px 0 5px}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-tools .v3s-readout b{font-size:15px}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-tools .v3s-readout .v3s-count{font-weight:550;color:var(--c-text)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-tools .v3s-thin{padding:3px 8px;border-radius:6px;background:color-mix(in srgb,var(--c-under) 10%,transparent)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-tools+.v3p-c2__sum{gap:5px 16px;font-size:13px}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-tools+.v3p-c2__sum b{font-size:14px}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-tools .v3s-chips button{min-height:44px}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-tools .v3s-step label{min-height:44px;cursor:text;font-size:12px;font-weight:500}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-step:focus-within{box-shadow:inset 0 0 0 2px var(--c-blue)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-step input:focus{outline:none}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-tools>.v3s-estimate{background:var(--c-raise);margin-bottom:10px}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-estimate .v3s-verified small{margin-top:3px;text-wrap:pretty}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-estimate .v3s-verified>b{font:700 15px/1.2 var(--c-head);background:color-mix(in srgb,var(--c-blue) 6%,var(--c-raise));font-variant-numeric:tabular-nums}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-log .v3p-c2__scroll{border:1px solid var(--c-line);border-radius:12px;scrollbar-width:thin;scrollbar-color:var(--c-line2) transparent}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-log .v3p-c2__scroll :is(td,th){padding:0 14px}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-log .v3p-c2__scroll td{height:44px;white-space:nowrap}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-log .v3p-c2__scroll th{background:var(--c-raise);box-shadow:0 1px 0 var(--c-line)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-log .v3p-c2__scroll th button{padding:0;min-width:44px;justify-content:flex-start}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-log .v3s-at{font-weight:600}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-log .v3s-at.is-over{color:color-mix(in srgb,var(--c-over) 82%,var(--c-text))}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-log .v3s-at.is-under{color:color-mix(in srgb,var(--c-miss) 78%,var(--c-text))}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-log .v3s-at.is-push{color:var(--c-muted)}
+@container v3card (max-width:545px){
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-log .v3p-c2__scroll :is(td,th){padding-inline:8px}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-tools .v3s-row>button{font-weight:550}
+}
+
+/* Keep axis values readable while moving through longer histories. */
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-scroll [data-split-chart] .v3p-c2__axis{left:calc(-1 * var(--split-axis))}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-scroll [data-split-chart] .v3p-c2__axis::before{content:"";display:block;height:100%;width:var(--split-axis);position:sticky;left:0;z-index:3;background:var(--c-bg)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-scroll [data-split-chart] .v3p-c2__axis span{left:0;right:0;text-indent:0}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-scroll [data-split-chart] .v3p-c2__axis span i{position:sticky;left:0;display:block;z-index:4;font-style:normal;width:var(--split-axis);line-height:20px;background:var(--c-bg);transform:translateY(-50%);text-align:left}
+
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 [data-split-chart] .v3p-c2__bars:has([aria-pressed=true]) .v3p-c2__bar:not(.is-off):not([aria-pressed=true]) i{opacity:.63}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-window:not([hidden]){display:flex;align-items:center;gap:12px;margin:0 0 8px;color:var(--c-muted);font:500 12px/1.3 var(--c-body);font-variant-numeric:tabular-nums}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-window i{display:block;position:relative;flex:1;min-width:20px;height:4px;border-radius:4px;background:var(--c-line)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-window b{display:block;position:absolute;width:var(--window-size);left:var(--window-start);height:4px;border-radius:4px;background:color-mix(in srgb,var(--c-blue) 65%,var(--c-line2))}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-distribution{display:flex;justify-content:space-between;color:var(--c-muted);margin:6px 0 5px;gap:6px;font:450 12px/1.35 var(--c-body);font-variant-numeric:tabular-nums}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-hist span:not(.is-out){background:linear-gradient(to top,color-mix(in srgb,var(--c-blue) 60%,var(--c-raise)),var(--c-blue))}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-bounds label{font-weight:500;grid-template-columns:34px minmax(54px,1fr) minmax(36px,auto)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-bounds output{font-variant-numeric:tabular-nums;font-size:14px}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-bounds input[type=range][data-bound]{min-height:44px;appearance:none;outline-offset:-2px;--start:var(--c-blue);--end:var(--c-line2);--range:linear-gradient(to right,var(--start) 0 var(--bound),var(--end) var(--bound) 100%)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-bounds input[type=range][data-bound="0"]{--start:var(--c-line2);--end:var(--c-blue)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-bounds input[type=range]::-webkit-slider-runnable-track{height:6px;border-radius:5px;background:var(--range)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-bounds input[type=range]::-moz-range-track{height:6px;border-radius:5px;background:var(--range)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-bounds input[type=range]::-webkit-slider-thumb{appearance:none;width:20px;height:20px;border-radius:50%;border:2px solid var(--c-raise);background:var(--c-blue);box-shadow:0 0 0 1px var(--c-line2),0 2px 5px #071a351c;margin-top:-7px}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-bounds input[type=range]::-moz-range-thumb{width:18px;height:18px;border-radius:50%;border:2px solid var(--c-raise);background:var(--c-blue);box-shadow:0 0 0 1px var(--c-line2),0 2px 5px #071a351c}
+@media(forced-colors:active){
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-bounds input[type=range][data-bound]{appearance:auto}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-bounds input[type=range]::-webkit-slider-thumb{appearance:auto}
+}
+@media(max-height:440px){
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-hist{height:40px}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-content .v3s-help{font-size:12px}
+}
+
+/* Series result comparison on the existing Role & results tab.
+   The projection and weighted average use separate lanes on one scale. */
+#u-hub #hub-detail .rf-panel .rf-range{container:role-range / inline-size;padding:14px 16px 12px;border:1px solid var(--c-line);border-radius:14px;background:var(--c-bg);margin:12px 0 14px;font-variant-numeric:tabular-nums}
+#u-hub #hub-detail .rf-panel .rf-range .is-win{--rf-pin:var(--c-over)}
+#u-hub #hub-detail .rf-panel .rf-range .is-loss{--rf-pin:var(--c-miss)}
+#u-hub #hub-detail .rf-panel .rf-range .is-line{--rf-pin:var(--c-muted)}
+#u-hub #hub-detail .rf-panel .rf-range .is-official{--rf-pin:var(--c-blue)}
+#u-hub #hub-detail .rf-panel .rf-range .is-weighted{--rf-pin:var(--c-text)}
+#u-hub #hub-detail .rf-panel .rf-range-ends{display:flex;justify-content:space-between;align-items:baseline;gap:10px}
+#u-hub #hub-detail .rf-panel .rf-range-ends>div{display:flex;align-items:baseline;gap:7px}
+#u-hub #hub-detail .rf-panel .rf-range-ends>div:last-child{flex-direction:row-reverse}
+#u-hub #hub-detail .rf-panel .rf-range :is(.rf-range-ends,.rf-range-keys) span{display:flex;align-items:center;gap:6px;color:var(--c-muted);font:500 13px/1.35 var(--c-body)}
+#u-hub #hub-detail .rf-panel .rf-range :is(.rf-range-ends,.rf-range-keys) b{font:650 18px/1.2 var(--c-head);font-variant-numeric:tabular-nums;color:var(--c-text)}
+#u-hub #hub-detail .rf-panel .rf-range :is(.rf-range-ends,.rf-range-keys) span::before{content:"";display:block;flex:none;width:9px;height:9px;border-radius:50%;background:var(--rf-pin);box-sizing:border-box}
+#u-hub #hub-detail .rf-panel .rf-range .rf-range-keys .is-weighted span::before{background:none;border:2px solid var(--rf-pin)}
+#u-hub #hub-detail .rf-panel .rf-range .rf-range-keys .is-line span::before{background:none;border-radius:0;border-left:2px dashed var(--rf-pin);width:3px;height:12px}
+#u-hub #hub-detail .rf-panel .rf-range .rf-track{position:relative;height:62px;margin:4px 0}
+#u-hub #hub-detail .rf-panel .rf-range .rf-track::before,.rf-range .rf-pair{content:"";position:absolute;top:50%;left:0;right:0;transform:translateY(-50%);height:3px;border-radius:2px;background:var(--c-line2)}
+#u-hub #hub-detail .rf-panel .rf-range .rf-pair{right:auto;background:var(--c-muted)}
+#u-hub #hub-detail .rf-panel .rf-range .rf-point{position:absolute;width:13px;height:13px;box-sizing:border-box;top:50%;transform:translate(-50%,-50%);border-radius:50%;background:var(--rf-pin);box-shadow:0 0 0 2px var(--c-bg)}
+#u-hub #hub-detail .rf-panel .rf-range .rf-point.is-line{width:0;height:56px;border-left:2px dashed var(--rf-pin);background:none;box-shadow:none;border-radius:0}
+#u-hub #hub-detail .rf-panel .rf-range .rf-point.is-official{top:18%}
+#u-hub #hub-detail .rf-panel .rf-range .rf-point.is-weighted{top:82%;background:var(--c-bg);border:2.5px solid var(--rf-pin)}
+#u-hub #hub-detail .rf-panel .rf-range-keys{display:flex;justify-content:space-between;align-items:flex-start;flex-wrap:wrap;gap:10px}
+#u-hub #hub-detail .rf-panel .rf-range-keys>div{display:grid;gap:4px}
+#u-hub #hub-detail .rf-panel .rf-range .rf-range-keys b{font-size:16px}
+#u-hub #hub-detail .rf-panel .rf-range>p{font:400 13px/1.45 var(--c-body);color:var(--c-muted);margin:12px 0 0}
+#u-hub #hub-detail .rf-panel .rf-test input[data-rf-win]{min-height:44px;touch-action:pan-y}
+#u-hub #hub-detail .rf-panel .rf-test output{color:var(--c-blue)}
+#u-hub #hub-detail .rf-panel .rf-range+.rx-scroll table :is(td,th){white-space:nowrap;overflow-wrap:normal;word-break:normal}
+@container v3card (max-width:400px){
+#u-hub #hub-detail .rf-panel .rf-range+.rx-scroll table :is(td,th){padding-inline:5px}
+}
+@container v3card (max-width:354px){
+#u-hub #hub-detail .rf-panel .rf-range+.rx-scroll table :is(td,th){padding-inline:3px;font-size:12px}
+}
+@container role-range (max-width:340px){
+#u-hub #hub-detail .rf-panel .rf-range :is(.rf-range-ends,.rf-range-keys) span{font-size:12px;gap:4px}
+#u-hub #hub-detail .rf-panel .rf-range .rf-range-keys b{font-size:15px}
+#u-hub #hub-detail .rf-panel .rf-range-keys{gap:6px}
+}
+@container role-range (max-width:270px){
+#u-hub #hub-detail .rf-panel .rf-range .rf-range-keys{display:grid;grid-template-columns:1fr;gap:7px}
+#u-hub #hub-detail .rf-panel .rf-range-keys>div{display:flex;align-items:baseline;justify-content:space-between}
+#u-hub #hub-detail .rf-panel .rf-range-ends>div{flex-wrap:wrap;gap:4px}
+}
+
+/* Role distributions and price bands share a zero baseline and a five-column scale. */
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-ranks,html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-buckets{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));align-items:stretch;gap:6px;margin:14px 0;padding:0;list-style:none;font-variant-numeric:tabular-nums}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-ranks li,html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-buckets button{display:grid;grid-template-rows:22px 80px auto;align-items:end;justify-content:stretch;justify-items:stretch;gap:6px;min-width:0;padding:4px;border-radius:9px;border:1px solid transparent;text-align:center}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-ranks li>span,html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-buckets button>span{position:relative;display:block;align-self:stretch;min-height:0;max-width:58px;width:100%;margin:0 auto;background:var(--c-line);border-radius:5px;overflow:hidden}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-ranks li>span i,html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-buckets button>span i{display:block;position:absolute;bottom:0;left:0;width:100%;background:var(--c-blue);border-radius:5px 5px 0 0}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-ranks li b,html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-buckets button b{font:650 14px/1.3 var(--c-body);color:var(--c-text)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-ranks li small,html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-buckets button small{font:500 12px/1.4 var(--c-body);color:var(--c-muted);margin:0;white-space:nowrap}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-buckets button{grid-template-rows:22px 118px auto;min-height:44px;border:1px solid var(--c-line);background:var(--c-raise);padding:6px 4px 9px}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-buckets button>span{max-width:36px;background:none;box-shadow:inset 0 -1px 0 var(--c-line2);border-radius:0}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-buckets button>span i{background:color-mix(in srgb,var(--c-blue) 24%,var(--c-muted))}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-buckets button.is-now{background:color-mix(in srgb,var(--c-blue) 9%,var(--c-raise));border-color:color-mix(in srgb,var(--c-blue) 50%,var(--c-line))}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-buckets button.is-now>span i{background:var(--c-blue)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-buckets button.is-now :is(small,b){color:var(--c-blue);font-weight:650}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-buckets button:disabled{opacity:1;background:none}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-buckets button>span em{position:absolute;inset:0;display:grid;place-items:center;color:var(--c-muted);font:500 12px/1.3 var(--c-body)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-buckets.is-counts button{grid-template-rows:32px auto}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-buckets.is-counts button b{display:none}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-buckets.is-counts button>span{box-shadow:none}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-odds{display:grid;gap:8px;align-items:center}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-odds .v3s-table{margin:0 0 10px}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-odds .v3s-table td{padding:3px 6px}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-odds .v3s-table th{padding:6px;font-variant-numeric:tabular-nums}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-odds .v3s-table td button{padding-inline:4px}
+@container v3card (min-width:1160px){
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-odds{grid-template-columns:minmax(290px,1fr) minmax(340px,1.15fr);gap:22px}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-buckets button{grid-template-rows:22px 174px auto}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-ranks li{grid-template-rows:22px 96px auto}
+}
+@container v3card (max-width:415px){
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-ranks,html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-buckets{gap:4px}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-ranks li,html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-buckets button{padding-inline:1px}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-buckets button{grid-template-rows:20px 92px auto}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-odds .v3s-table :is(td,th){font-size:13px;padding-inline:4px}
+}
+@container v3card (max-width:349px){
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-ranks li small,html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-buckets button small{font-size:11px;letter-spacing:-.035em}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-ranks li b,html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-buckets button b{font-size:13px}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-odds .v3s-table :is(td,th){padding-inline:2px;font-size:12px}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-odds .v3s-table td button{padding-inline:0;font-size:13px}
+}

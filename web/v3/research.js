@@ -67,7 +67,7 @@
    let updates;
    try{updates=W.ScoutUpdates?.create({...env,container:updateArea});}catch{/* Optional change summary. */}
    let pane='board', f={}, order=[], hide=[], appsEdited=false, pool=[], list=[], memo=new WeakMap();
-   let currentTime=0, active=false, appliedHash='', mainOrder='', flag='', page=0, gs='ev', matchSort='start', situation='any', chosen='', club='', market='', position='', competition='', search='', exps=false;
+   let currentTime=0, active=false, appliedHash='', mainOrder='', flag='', page=0, gs='edge', matchSort='start', situation='any', chosen='', club='', market='', position='', competition='', search='', exps=false;
    let classify=null, focusDefense='', defenseMatches=new Map();
    let currentPane='', orderDef='soft', jobs=0, timeout=0, generation=0, lastShared='';
    const cache=new Map(), pending=new Set(), queue=[];
@@ -118,8 +118,8 @@
    const columnPath=sp=>'market-column?sport='+sp;
    const eligibleMarkets=()=>W.ScoutConsensus&&(!document.hidden&&H.section==='board'&&H.view!=='games')&&
      (['form','signals'].includes(pane)||f.book||f.agree||['book','residual'].includes(f.order));
-   function fetchColumns(){
-     if(!eligibleMarkets())return;
+   function fetchColumns(inSheet=false){
+     if(!inSheet&&!eligibleMarkets())return;
      for(const sp of ['nba','nfl']){
        if((H.sport==='all'||H.sport===sp)&&pool.some(r=>r.sport===sp)&&allowed().includes(sp))request(columnPath(sp),30000);
      }
@@ -174,10 +174,75 @@
    }
    function update(x){f=M.clean(x);active=!!Object.keys(f).length;}
    function prepare(src){
-     pool=src;classify=null;currentTime=C.serverNow();memo=new WeakMap();
+     pool=src;quickExpiry=Infinity;priceIndex=null;classify=null;currentTime=C.serverNow();memo=new WeakMap();
      fetchColumns();
-     if(f.team||f.match||f.order==='team'||H.view==='games')fetchTeam();
+     if(f.team||f.match||f.order==='team'||H.view==='games'||(pane==='board'&&inlineLook==='form'))fetchTeam();
    }
+   // A glance at the *same* market on other apps belongs beside the player.
+   // Build the index once per board revision, only if a visible row needs it.
+   // It never re-prices the grade and never matches players on name alone.
+   let quickExpiry=Infinity,priceIndex,quickReturn=null,quoteKey='',quotePlayer=null;
+   let density='standard',inlineLook='apps';
+   const labelOf=id=>({prizepicks:'PP',underdog:'UD',fanduel:'FD',betrivers:'BR',draftkings:'DK',
+     betmgm:'MGM',bovada:'BOV',fliff:'FL',betr:'Betr',sleeper:'SL',dabble:'DB',thunderpick:'TP',
+     hardrockbet:'HR',caesars:'CZR'}[id]||String(display(id)).slice(0,6));
+   function currentSiblings(r){
+     if(!r?.player?.key||!r.event.id||!r.market.stat||!r.market.period)return [];
+     if(!priceIndex){
+       const map=new Map();
+       for(const q of pool){
+         const id=M.lineKey(q);
+         if(!map.has(id))map.set(id,[]);
+         map.get(id).push(q);
+       }
+       priceIndex=map;
+     }
+     const group=priceIndex.get(M.lineKey(r))||[];
+     const visible=ordered(group).filter(q=>!unavailable(q)&&M.quoteUntil(q,currentTime));
+     if(!M.consistent([r,...visible]))return [];
+     return visible;
+   }
+   function desktopTile(r){
+     if(!r||inlineLook==='none'||H.view==='games'||pane!=='board'||unavailable(r))return '';
+     const start=finite(Date.parse(r.event.start_utc))?when(r.event.start_utc):'';
+     if(inlineLook==='form'){
+       const m=meta(r);
+       const items=[];
+       if(m.avg!=null)items.push(['Avg L10',fix(m.avg)]);
+       if(m.streak)items.push(['Run',m.runSide+' × '+m.streak]);
+       if(m.versus!=null)items.push(['L10 vs BE',plus(m.versus)+' pts']);
+       if(m.team!=null&&items.length<3)items.push(['Team win',pct(m.team,0)]);
+       if(!items.length&&m.l10!=null)items.push(['L10',pct(m.l10,0)]);
+       if(items.length)return '<span class="rx-inline rx-inline-data">'+items.map(([a,b])=>'<span>'+text(b,a)+'</span>').join('')+'</span>';
+     } else {
+       const items=currentSiblings(r).filter(q=>category(q)==='standard');
+       const apps=new Map();
+       for(const q of items){
+         const id=q.offer.platform;
+         // Two simultaneous observations on one app can point at different prices.
+         if(!apps.has(id))apps.set(id,q);else apps.set(id,null);
+       }
+       const top=Array.from(apps.values()).filter(Boolean).sort((a,b)=>Number(key(b)===key(r))-Number(key(a)===key(r))||
+         preference(a.offer.platform)-preference(b.offer.platform)).slice(0,3);
+       if(top.length>1)for(const q of top)quickExpiry=Math.min(quickExpiry,M.quoteUntil(q,currentTime)??Infinity);
+       if(top.length>1)return '<span class="rx-inline">'+top.map(q=>{
+         const o=q.offer, name=o.platform_label||display(o.platform);
+         return '<button type="button" data-hub="expand" data-id="'+e(key(q))+'" aria-haspopup="dialog" title="'+
+           e(name+' · '+q.market.stat_label+' '+o.line)+'" aria-label="'+e('Open '+r.player.name+' '+o.line+' '+q.market.stat_label+' on '+name)+'"'+
+           (key(r)===key(q)?' class="rx-origin"':'')+'>'+text(o.line,labelOf(o.platform))+'</button>';
+       }).join('')+'</span>';
+     }
+     return start?'<span class="rx-inline rx-inline-date"><span>'+text(start,'Starts')+'</span></span>':'';
+   }
+   function fitTiles(){
+     const t=$('hub-table'),sample=t?.querySelector('tr[data-record] td.h-c-player');
+     if(!sample)return;
+     const width=sample.getBoundingClientRect().width;
+     const mode=width>=390?'wide':width>=312?'pair':'';
+     if(t.dataset.quotes!==mode)t.dataset.quotes=mode;
+   }
+   const observeTable=$('hub-table');
+   if(observeTable&&typeof ResizeObserver!=='undefined')new ResizeObserver(()=>fitTiles()).observe(observeTable);
    const category=r=>(classify||(classify=M.lineTypes(pool)))(r);
    const buildFrom=W.ScoutResearchBuild?.create({env,dlg,button,openSheet,e,unavailable,spName,category,preference:id=>preference(id)});
    let tickets;
@@ -206,6 +271,8 @@
      order=M.strings(a.order,40).filter(id=>ids().includes(id));
      hide=M.strings(a.hide,40).filter(id=>ids().includes(id));
      if(hide.length>=ids().length)hide=[];
+     density=a.density==='compact'?'compact':'standard';
+     inlineLook=['none','form'].includes(a.inlineLook)?a.inlineLook:'apps';
    }
    // Order equivalent offers only. An app preference can never replace a price or a grade.
    const preference=id=>{const i=order.indexOf(id);return i<0?order.length:i;};
@@ -360,10 +427,14 @@
      const source=W.ScoutConsensus?.payout(r,sd,currentTime), cost=r.payout&&W.ScoutConsensus&&['nba','nfl'].includes(r.sport)?source?.be:v?.be;
      if(source?.until)recheckAt(source.until);
      const line=button('open',peg(r,sd)+'<small>'+e(r.offer.platform_label||r.offer.platform)+'</small>',key(r),'class="rx-price"');
-     const q=r.offer[sd], offer=finite(q.ask)?fix(100*q.ask,1)+'¢ ask':
+     const quoteEnd=M.quoteUntil(r,currentTime);
+     if(quoteEnd)recheckAt(quoteEnd);
+     const edge=M.payoutGap(r,sd,currentTime);
+     const q=r.offer[sd], offer=finite(q.ask)&&q.ask>0&&q.ask<1?fix(100*q.ask,1)+'¢ ask':
        finite(q.price)&&q.price>1?'Decimal '+fix(q.price,2):
        finite(q.payout)&&r.offer.platform==='underdog'?'Payout ×'+fix(q.payout,2):'';
      return line+(offer?'<small>'+e(offer)+'</small>':'')+'<div class="rx-track">'+(g?'<b>'+e(g)+'</b> ':'')+(p!=null?pct(p)+' model':offer?'':'Line only')+'</div>'+
+       (edge!=null?'<small class="'+sign(edge)+'">'+plus(100*edge)+' pts vs BE</small>':'')+
        (cost!=null?'<small>'+pct(cost)+' BE'+(v?.ev!=null&&Math.abs(v.be-cost)<=.00051?' · '+plus(100*v.ev)+'% EV':'')+'</small>':'')+
        (category(r)==='standard'?'':'<small>'+e(kinds[category(r)])+'</small>');
    }
@@ -375,16 +446,17 @@
    function gapsView(){
      const a=M.gaps(list.filter(r=>!unavailable(r)&&(exps||f.type||f.alts||category(r)==='standard')),currentTime,preference);
      selectedForBuild=a.flatMap(({lo,hi})=>[...(M.pick(lo)==='over'?[lo]:[]),...(M.pick(hi)==='under'?[hi]:[])]);
-     const other=gs==='ev'?'pct':'ev';
-     a.sort((x,y)=>M.order(x[gs],y[gs])||M.order(x[other],y[other])||y.diff-x.diff);
+     const other=gs==='ev'?'edge':'pct';
+     a.sort((x,y)=>M.order(x[gs],y[gs],gs==='lock')||M.order(x[other],y[other])||y.diff-x.diff);
      const toggle=f.type||f.alts?'':button('extras',exps?'All line types':'Standard only','','aria-pressed="'+exps+'"');
      const h=head('Line gaps','Lowest Over and highest Under on different apps for the same prop. Compare prices before judging the gap.',
-       toggle+sel('sortGap',gs,[['ev','Entry EV, then gap %'],['diff','Largest gap'],['pct','Largest gap %']],'Order line gaps'));
+       toggle+sel('sortGap',gs,[['edge','Edge vs break-even'],['ev','Entry EV'],['diff','Largest gap'],['pct','Largest gap %'],['chance','Model chance'],['lock','Starts first']],'Order line gaps'));
      if(!a.length)return h+empty('No cross-app gaps in view','Use All apps to compare two offered sides. A line on just one platform cannot form a gap.',button('all','Show all apps'));
-     return h+paginate(a,rows=>'<div class="rx-gaps">'+rows.map(({lo,hi,diff,pct:diffPct})=>
+     return h+paginate(a,rows=>'<div class="rx-gaps">'+rows.map(({lo,hi,diff,pct:diffPct,count})=>
        '<article><header>'+player(lo)+'<div>'+prop(lo)+'</div></header>'+
-       '<div class="rx-pair"><div>'+bookEnd(lo,'over')+'</div>'+gapRail(lo,hi,diff,diffPct)+'<div>'+bookEnd(hi,'under')+'</div></div></article>').join('')+'</div>',24)+
-       '<p class="rx-foot">Gap % uses the lower line as the base. A gap alone does not mean a positive return. EV appears only where the entry and model qualify for a value calculation.</p>';
+       '<div class="rx-pair"><div>'+bookEnd(lo,'over')+'</div>'+gapRail(lo,hi,diff,diffPct)+'<div>'+bookEnd(hi,'under')+'</div></div>'+
+       button('quotes','Compare '+count+' offers '+icon('arrow',15),key(lo),'class="rx-more-quotes" aria-haspopup="dialog"')+'</article>').join('')+'</div>',24)+
+       '<p class="rx-foot">Gap % uses the lower line as the base. Edge compares the model to a verified entry break-even (BE). EV uses a published return estimate. Quotes drop out after 30 minutes or sooner when withdrawn or locked.</p>';
    }
 
    const gamePath=sp=>'research-games?sport='+encodeURIComponent(sp);
@@ -568,7 +640,7 @@
    function defenseView(){
      const sp=activeSp(), st=catalogState(), c=archive();
      defenseMatches=new Map();
-     const pool=(c?.defense||[]).filter(D.comparable);
+     const pool=(c?.defense||[]).filter(x=>D.comparable(x,c));
      let hint=c?.at?'Per player per '+c.unit+' over 120 days · '+c.source+' · through '+new Date(c.at*1000).toLocaleDateString():'Per-player production allowed in completed games.';
      const title=headerSport('Defense',hint);
      if(!pool.length)return title+empty(st==='loading'?'Loading opponent results…':'No comparable teams yet','Only complete samples from the same sport, competition and stat can be ranked.',st!=='loading'?button('retryIndex','Check again'):'');
@@ -658,6 +730,10 @@
      const special=mode!=='board'&&(mode!=='games'||list.length);
      host.classList.toggle('rx-replace',!!special);
      host.dataset.rxMode=mode;
+     host.dataset.rxDensity=density;
+     draftCount();
+     if(mode==='board')fitTiles();
+     if(dlg.open&&dlg.dataset.kind==='quotes')priceTable();
      const games=$('hub-games-body');
      games?.classList.toggle('rx-body',mode==='games'&&!!special);
      area.hidden=!special||mode==='games';
@@ -691,6 +767,55 @@
      dst.innerHTML=draftApps.map((x,i)=>'<div draggable="true" data-idx="'+i+'">'+check('app',x.id,x.label,x.on)+
        button('up','↑',i,'aria-label="Move '+e(x.label)+' up"'+(i===0?' disabled':''))+button('down','↓',i,'aria-label="Move '+e(x.label)+' down"'+(i===draftApps.length-1?' disabled':''))+'</div>').join('');
    }
+   function layoutKit(){
+     return '<details><summary>Board layout<span>Account preference</span></summary>'+
+       '<div class="rx-fields">'+field('Row height',sel('rowMode',density,[['standard','Comfortable'],['compact','Compact']],'Row height'))+
+       field('Beside player names',sel('inlineLook',inlineLook,[['apps','App lines'],['form','Recent form'],['none','Nothing']],'Beside player names'))+
+       '</div><p>The extra columns appear when the window is wide enough. App lines use two-sided standard offers only.</p></details>';
+   }
+   function readyRows(){
+     if(!quotePlayer||M.lineKey(quotePlayer)!==quoteKey)return [];
+     const eligible=currentSiblings(quotePlayer);
+     const arr=eligible.filter(x=>list.includes(x)&&(exps||f.type||f.alts||category(x)==='standard'));
+     return arr.sort((a,b)=>a.offer.line-b.offer.line||preference(a.offer.platform)-preference(b.offer.platform)||
+       String(a.offer.platform_label||a.offer.platform).localeCompare(String(b.offer.platform_label||b.offer.platform)));
+   }
+   function priceTable(){
+     const dst=dlg.querySelector('.rx-drawer');
+     if(!dst||!quotePlayer)return;
+     const rows=readyRows();
+     function sideCell(q,k){
+       const x=q.offer[k];
+       if(!M.active(q,k))return '<span aria-label="Unavailable">—</span>';
+       if(finite(x.ask)&&x.ask>0&&x.ask<1)return e(fix(100*x.ask,1))+'¢';
+       if(finite(x.price)&&x.price>1)return e(x.price.toFixed(2));
+       if(finite(x.payout)&&x.payout>0&&q.offer.platform==='underdog')return e(fix(x.payout,2))+'×';
+       return 'Offered';
+     }
+     const platforms=new Set(rows.map(r=>r.offer.platform));
+     const pre=rows.length?'<p>'+platforms.size+(platforms.size===1?' app':' apps')+' · '+rows.length+
+       (rows.length===1?' offer':' offers')+' in view. Tap any line for that exact card.</p>':'<p role="status">These offers are no longer on this board.</p>';
+     const names='<div class="rx-colnames"><span>App</span><span>Line</span><span>Over</span><span>Under</span></div>';
+     const cells=rows.map(q=>{
+       const o=q.offer,k=key(q),sd=M.pick(q),grade=M.grade(q,sd,currentTime),val=M.chance(q,sd,currentTime),kind=category(q);
+       const name=o.platform_label||display(o.platform);
+       const tag=kind==='standard'?'':(M.kind(q)==='standard'?'Multiple lines':C.lineLabel?.(q)||kind);
+       const md=val!=null?(sd==='over'?'Over ':'Under ')+pct(val)+(grade?' · '+grade:''):'';
+       const checked=Date.parse(o.seen_at), recency=finite(checked)&&currentTime>=checked?stamp(o.seen_at):'';
+       const sub=[tag,md,recency?'Checked '+recency:''].filter(Boolean).join(' · ');
+       return button('open','<span>'+e(name)+'</span><b>'+e(o.line)+'</b><span>'+sideCell(q,'over')+'</span><span>'+sideCell(q,'under')+
+         '</span>'+(sub?'<small>'+e(sub)+'</small>':''),k,'class="rx-offer"');
+     }).join('');
+     setMarkup(dst,pre+(rows.length?names+cells+'<p>Sportsbook prices are decimal. A × shows an app multiplier and ¢ shows a contract ask. A dash means that side is unavailable.</p>':''));
+   }
+   function showPrices(r,btn){
+     if(!r)return;
+     quotePlayer=r;quoteKey=M.lineKey(r);quickReturn=btn;
+     const title=[r.market.stat_label,r.market.period_label,r.event.label].filter(Boolean).join(' · ');
+     openSheet('<h2 id="rx-title">'+e(r.player.name)+'</h2><p>'+e(title)+'</p><div class="rx-drawer"></div>',
+       button('close','Back to gaps','','class="rx-primary"'),'quotes');
+     priceTable();
+   }
    function refine(){
      const games=new Map(),teams=new Map(),types=new Set(),tiers=new Map();
      const data=pool.filter(r=>H.sport==='all'||H.sport===r.sport);
@@ -713,16 +838,55 @@
        rangeGroup('Market and model',['team','book','be','model'])+
        '<div class="rx-switches">'+check('above','yes','Last 10 above entry break-even',f.above)+check('agree','yes','Model and market both above break-even',f.agree)+'</div>'+
        checks('games',games,'Games')+checks('teams',teams,'Teams')+checks('tiers',tiers,'Event tiers')+
-       '<details><summary>My apps<span>Account preference</span></summary><p>Show the apps you use and move favorites to the top. This order stays on your account.</p>'+button('selectAll','Show all')+'<div class="rx-applist"></div></details><p role="alert" id="rx-problem"></p>',
-       button('resetSheet','Reset filters')+button('apply','Apply filters','','class="rx-primary"'));
+       layoutKit()+'<details><summary>My apps<span>Account preference</span></summary><p>Show the apps you use and move favorites to the top. This order stays on your account.</p>'+button('selectAll','Show all')+'<div class="rx-applist"></div></details><p role="alert" id="rx-problem"></p>',
+       button('resetSheet','Reset filters')+button('apply','Apply filters<small aria-live="polite"></small>','','class="rx-primary"'));
      renderApps();
+     dlg.querySelectorAll('[data-range]').forEach(fillSliders);
+     draftCount();
    }
 
-   function apply(){
+   let countTimer=0;
+   function draftCount(){
+     clearTimeout(countTimer);
+     if(!dlg.open||dlg.dataset.kind!=='filters')return;
+     countTimer=setTimeout(()=>{
+       if(!dlg.open||dlg.dataset.kind!=='filters')return;
+       const node=dlg.querySelector('button[data-rx=apply] small');
+       if(!node)return;
+       const draft=readSheet(true);
+       if(!draft){node.textContent='';return;}
+       const {next,newHide}=draft, chosen=M.clean(next), base=env.boardFilter();
+       if(newHide.includes(base.book))base.book='all';
+       const needBooks=!!(chosen.book||chosen.agree||['residual','book'].includes(chosen.order));
+       const needTeam=!!(chosen.team||chosen.match||chosen.order==='team');
+       if(needBooks)fetchColumns(true);
+       if(needTeam)fetchTeam();
+       const loading=(needTeam||needBooks)&&[...pending].some(k=>needTeam&&k.startsWith('team-odds?')||needBooks&&k.startsWith('market-column?'));
+       if(loading){node.textContent='Checking prices…';return;}
+       let n=0,found=0;
+       for(const r of pool){
+         if(!env.matches(r,base)||(base.book==='all'&&newHide.includes(r.offer.platform)))continue;
+         n++;
+         if(M.matches(r,chosen,meta,currentTime,category))found++;
+       }
+       const phrase=found.toLocaleString()+' of '+n.toLocaleString()+' '+(n===1?'line':'lines');
+       if(node.textContent!==phrase)node.textContent=phrase;
+     },150);
+   }
+   function fillSliders(row){
+     const [a,l,h,b]=row.querySelectorAll('input');
+     const bar=row.querySelector('.rx-slider'),lo=Number(l.value),hi=Number(h.value);
+     bar.style.setProperty('--low',lo+'%');
+     bar.style.setProperty('--high',hi+'%');
+     bar.classList.toggle('rx-invalid',lo>hi);
+     l.style.zIndex=lo>95||l===document.activeElement?'3':'1';
+     h.style.zIndex=h===document.activeElement?'4':'2';
+   }
+   function readSheet(quiet=false){
      const val=k=>dlg.querySelector('[data-rxf="'+k+'"]')?.value||'';
      const next={match:val('match'),date:val('when'),alts:val('alts'),type:val('type'),order:val('order'),asc:val('dir')==='asc'};
      if(next.date==='calendar')next.date=$('rx-calendar').querySelector('input').value;
-     const fail=msg=>{$('rx-problem').textContent=msg;$('rx-problem').scrollIntoView({block:'nearest'});};
+     const fail=msg=>{if(quiet)return null;$('rx-problem').textContent=msg;$('rx-problem').scrollIntoView({block:'nearest'});};
      for(const el of dlg.querySelectorAll('[data-range]')){
        const [a,b]=el.querySelectorAll('input[type=number]');
        const lo=a.value===''?0:a.valueAsNumber, hi=b.value===''?100:b.valueAsNumber;
@@ -738,7 +902,15 @@
      if(!draftApps.some(x=>x.on))return fail('Keep at least one app visible.');
      if(next.type&&next.alts&&((next.type==='standard')!==(next.alts==='primary')))return fail('Choose a line type included by the alternates filter.');
      const newHide=draftApps.filter(x=>!x.on).map(x=>x.id), newOrder=draftApps.map(x=>x.id);
-     if(newHide.join()!==hide.join()||newOrder.join()!==allAppIds().join()){
+     const height=val('rowMode')==='compact'?'compact':'standard', beside=['form','none'].includes(val('inlineLook'))?val('inlineLook'):'apps';
+     return {next,newHide,newOrder,height,beside};
+   }
+   function apply(){
+     const draft=readSheet();
+     if(!draft)return;
+     const {next,newHide,newOrder,height,beside}=draft;
+     if(height!==density||beside!==inlineLook||newHide.join()!==hide.join()||newOrder.join()!==allAppIds().join()){
+       density=height;inlineLook=beside;
        appsEdited=true;order=newOrder;hide=newHide;
        if(hide.includes(H.book))H.book='all';
        savePreferences();
@@ -759,13 +931,21 @@
      const target=ev.target;
      if(target.dataset.rxf==='when')$('rx-calendar').hidden=target.value!=='calendar';
      if(target.name==='app'){const app=draftApps.find(v=>v.id===target.value);if(app)app.on=target.checked;}
+     draftCount();
      const row=target.closest('[data-range]');if(!row)return;
      const [a,l,h,b]=row.querySelectorAll('input');
      if(target===l){if(+l.value>+h.value)l.value=h.value;a.value=l.value;}
      if(target===h){if(+h.value<+l.value)h.value=l.value;b.value=h.value;}
-     if(target===a)l.value=a.value;if(target===b)h.value=b.value;
+     if(target===a)l.value=a.value||'0';if(target===b)h.value=b.value||'100';
+     fillSliders(row);
    });
    dlg.addEventListener('close',()=>{
+     if(dlg.dataset.kind==='quotes'){
+       const target=quickReturn;
+       quoteKey='';quotePlayer=quickReturn=null;
+       if(!env.cardOpen())(target?.isConnected?target:bar.querySelector('[aria-pressed="true"]'))?.focus({preventScroll:true});
+       return;
+     }
      const dest=dlg.dataset.kind==='pages'?'more':'filters';
      drawBar();bar.querySelector('[data-rx='+dest+']')?.focus({preventScroll:true});
    });
@@ -781,11 +961,15 @@
        case 'share':if(dlg.open)dlg.close();share();return;
        case 'apply':apply();return;
        case 'close':dlg.close();return;
-       case 'selectAll':draftApps.forEach(x=>x.on=true);renderApps();return;
+       case 'selectAll':draftApps.forEach(x=>x.on=true);renderApps();draftCount();return;
        case 'up':move(+id,+id-1);return;
        case 'down':move(+id,+id+1);return;
        case 'resetSheet':{const saved=f;f={};refine();f=saved;return;}
-       case 'open':if(dlg.open)dlg.close();if(list.some(r=>key(r)===id)||pool.some(r=>key(r)===id))env.openCard(id,'overview');return;
+       case 'quotes':showPrices(list.find(r=>key(r)===id),btn);return;
+       case 'open':if(dlg.open&&dlg.dataset.kind==='quotes'&&!readyRows().some(q=>key(q)===id)){
+         priceTable();C.say('That offer changed. Choose a current line.');return;
+       }
+       if(dlg.open)dlg.close();if(list.some(r=>key(r)===id)||pool.some(r=>key(r)===id))env.openCard(id,'overview');return;
        case 'game':actions['game-board'](id);return;
        case 'build':{
          const offer=list.find(x=>gameKey(x)===id&&x.offer.platform===btn.dataset.app);
@@ -859,13 +1043,15 @@
        if((cache.get(path)?.retry||0)<=Date.now())request(path,300000);
        return;
      }
-     if(H.view==='games'||f.team||f.match||f.book||f.model||f.agree||['book','team','residual'].includes(f.order)||
+     if((pane==='board'&&quickExpiry<=C.serverNow()+16)||H.view==='games'||f.team||f.match||f.book||f.model||f.agree||['book','team','residual'].includes(f.order)||
         ['form','gaps','community','signals'].includes(pane))refresh();
    }
    document.addEventListener('visibilitychange',refreshQuotes);
    setInterval(refreshQuotes,15000);
    return {matches,prepare,sorted,paint,home,sport,route,clear,resetOrder,clean:M.clean,resetUI:removeExtras,active:()=>active,
-     snapshot:()=>M.clean(f),restore:x=>{update(x);page=0;},apps:()=>({order,hide}),setApps,ordered,preference};
+     snapshot:()=>M.clean(f),restore:x=>{update(x);page=0;},apps:()=>({order,hide,density,inlineLook}),desktopTile,
+     tileLabel:()=>inlineLook==='none'?'':'<span class="rx-inline-title">'+(inlineLook==='form'?'Recent form':'App lines')+'</span>',
+     setApps,ordered,preference};
  }
  W.ScoutResearch={create};
  W.dispatchEvent(new Event('scout:research-ready'));

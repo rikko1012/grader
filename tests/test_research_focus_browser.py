@@ -5,6 +5,7 @@ from urllib.parse import parse_qs, urlsplit
 import pytest
 import research_focus as focus
 
+from tests import test_player_splits_browser as split
 from tests.test_player_splits_browser import open_fixture, switches, tab3, fit  # noqa: F401
 from tests.test_research_views_browser import capture
 from tests.test_upgrade_browser import browser, env, no_h_scroll  # noqa: F401
@@ -63,8 +64,19 @@ def test_tools_on_demand(browser, env, monkeypatch, width):
         slider = el.locator("input[type=range]")
         slider.wait_for()
         assert el.locator(".rf-test b").inner_text() == "27"
+        assert el.locator(".rf-range-keys .is-weighted b").inner_text() == "27"
+        assert el.locator(".rf-range .rf-point.is-weighted").count() == 1
+        assert el.locator(".rf-range-keys .is-line b").inner_text() == str(r["offer"]["line"])
+        assert el.locator(".rf-range").evaluate("e=>e.scrollWidth<=e.clientWidth+1")
+        assert el.locator(".rf-range + .rx-scroll").evaluate("""e=>e.scrollWidth<=e.clientWidth+1 &&
+            [...e.querySelectorAll('th,td:first-child b')].every(t=>{
+                const range=document.createRange();range.selectNodeContents(t);
+                return range.getClientRects().length===1;
+            })""")
+        assert slider.evaluate("e=>e.getBoundingClientRect().height>=44")
         slider.press("End")
         assert el.locator(".rf-test b").inner_text() == "32"
+        assert el.locator(".rf-range-keys .is-weighted b").inner_text() == "27"
         assert p.evaluate("document.querySelector('#hub-detail .h-card-head').__v3Card.doc.record") == r
         capture(p, f"scenario-{width}", el)
         el.locator("button[value=similar]").click()
@@ -72,5 +84,105 @@ def test_tools_on_demand(browser, env, monkeypatch, width):
         assert requests == ["similar","matchup","role"]
         no_h_scroll(p)
         assert not p.errors
+    finally:
+        ctx.close()
+
+
+@pytest.mark.parametrize("mode", ["current", "unpriced", "expired", "draw", "wrong-team", "bad-scope", "bad-count",
+                                  "late-pair", "late-stale", "late-wrong", "late-draw"])
+def test_role_uses_only_verified_two_way_history(browser,env,monkeypatch,mode):
+    monkeypatch.setattr(focus,"enabled",lambda: True)
+    marker="if (window.qaCase==='slow')"
+    assert marker in split.FIXTURE
+    patch="""
+      if(window.qaCase!=='unpriced'){
+        Object.assign(out.tonight,{odds_source:'Local fixture',win_pct:67.5,opponent_pct:32.5,
+          team:r.player.team,opponent:r.player.opponent});
+      }
+      if(window.qaCase==='wrong-team')out.tonight.team='Another team';
+      if(window.qaCase==='draw')out.tonight.draw_pct=12;
+    """
+    fixture=split.FIXTURE.replace(marker,patch+marker)
+    if mode.startswith("late-"):
+        # Release this independently loaded event quote after the role panel is visible.
+        delayed="""
+        if(url.pathname.endsWith('/api/upgrade/team-odds') && url.searchParams.get('sport')==='cs2'){
+          return new Promise(resolve=>{
+            window.returnRoleQuote=()=>{
+              const r=document.querySelector('#hub-detail .h-card-head').__v3Card.doc.record;
+              const q={source:'Delayed fixture',kind:'chance',prices:[.35,.65],
+                seen_at:new Date(Date.now()-(window.qaCase==='late-stale'?60000:1000)).toISOString(),
+                expires_at:new Date(Date.now()+120000).toISOString(),
+                teams:[r.player.opponent,r.player.team]};
+              if(window.qaCase==='late-wrong')q.teams[0]='Wrong opponent';
+              if(window.qaCase==='late-draw'){q.draw=.05;q.prices=[.30,.65]}
+              resolve(new Response(JSON.stringify({sport:'cs2',events:{[r.event.id]:q}}),
+                {headers:{'Content-Type':'application/json'}}));
+            };
+          });
+        }
+        """
+        quote_marker="if (url.pathname.endsWith('/api/upgrade/team-odds')"
+        assert quote_marker in fixture
+        fixture=fixture.replace(quote_marker,delayed+quote_marker,1).replace(marker,"""
+            if(window.qaCase!=='late-stale')out.tonight={};
+            else out.tonight.odds_seen_at=new Date(Date.now()-5000).toISOString();
+        """+marker)
+    monkeypatch.setattr(split,'FIXTURE',fixture)
+    ctx,p=open_fixture(browser,env,monkeypatch,{"width":390,"height":844},"light",mode=mode)
+    try:
+        r=p.evaluate("document.querySelector('#hub-detail .h-card-head').__v3Card.doc.record")
+        anchor=focus._tag(r,dict(sport=r["sport"],book=r["offer"]["platform"],id=str(r["offer"]["offer_id"]),
+                                 revision=r["offer"]["revision"]))
+        requests=[]
+        def route(req):
+            tab=parse_qs(urlsplit(req.request.url).query)["tab"][0]
+            requests.append(tab)
+            data=fake_source(anchor,tab)
+            if tab=="role":
+                if mode=="bad-scope":
+                    data["wins_losses"]["line"]+=1
+                if mode=="bad-count":
+                    data["wins_losses"]["win"]["n"]+=1
+            req.fulfill(json=dict(anchor=anchor,tab=tab,data=data))
+        p.route("**/research-focus?*",route)
+        tab3(p,"matchup")
+        el=p.locator(".rf-panel")
+        el.locator("[data-rf-opt=role]").wait_for()
+        el.locator("button[value=role]").click()
+        el.locator('.rf-metrics').wait_for()
+        assert requests==["similar","role"]
+        if mode in ("bad-count","bad-scope"):
+            assert not el.locator(".rf-range,.rf-test").count()
+            return
+        assert el.locator(".rf-test b").inner_text()=="27"
+        if mode.startswith("late-"):
+            if mode!="late-stale":
+                assert not el.locator(".rf-range .rf-point.is-weighted").count()
+            p.wait_for_function("typeof window.returnRoleQuote === 'function'")
+            p.evaluate("window.returnRoleQuote()")
+            p.wait_for_function("document.querySelector('#hub-detail .sc-matchup__team--a .v3p-odds')?.textContent==='65%'")
+            if mode=='late-pair':
+                p.wait_for_function("document.querySelector('.rf-range-keys .is-weighted b')?.textContent==='28.5'")
+                assert "65.0%" in el.locator(".rf-range").inner_text()
+            elif mode=='late-stale':
+                assert el.locator(".rf-range-keys .is-weighted b").inner_text()=="28.75"
+            else:
+                assert not el.locator(".rf-range .rf-point.is-weighted").count()
+            assert el.locator(".rf-test b").inner_text()=="27"
+        elif mode=="current":
+            assert el.locator(".rf-range-keys .is-weighted b").inner_text()=="28.75"
+            assert "67.5%" in el.locator(".rf-range").inner_text()
+            assert el.locator(".rf-range .rf-point.is-weighted").count()==1
+            el.locator(".rf-range").evaluate("e=>e.scrollIntoView({block:'center'})")
+            split.shot(p,'role-weighted-390')
+            el.locator("[data-rf-win]").press("Home")
+            assert el.locator(".rf-test b").inner_text()=="22"
+            assert el.locator(".rf-range-keys .is-weighted b").inner_text()=="28.75"
+        else:
+            assert not el.locator(".rf-range .rf-point.is-weighted").count()
+            assert el.locator(".rf-range-keys .is-weighted b").inner_text()=="—"
+        assert p.evaluate("document.querySelector('#hub-detail .h-card-head').__v3Card.doc.record")==r
+        fit(p)
     finally:
         ctx.close()

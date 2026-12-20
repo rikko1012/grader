@@ -145,7 +145,8 @@
   function tonightOdds(c) { return validPct(c.context?.tonight?.win_pct) ? c.context.tonight.win_pct : null; }
   function researchContext(c, feed) {
     if (!c.research) return null;
-    const r = c.r, start = Date.parse(r.event.start_utc || ''), t = {...c.research.tonight};
+    const r = c.r, t = {...c.research.tonight};
+    const start = Math.min(Date.parse(r.event.start_utc || ''), Date.parse(r.event.lock_utc || r.event.start_utc || ''));
     const now = Date.now() + (feed?.served && feed?.at ? feed.served - feed.at : c.timeOffset || 0);
     let until = Math.min(start, Date.parse(t.odds_expires_at || ''));
     if (!(now < until && validPct(t.win_pct))) {
@@ -156,7 +157,9 @@
     const metrics = window.ScoutMetrics, row = feed?.doc?.events?.[r.event.id];
     const price = metrics && feed?.doc?.sport === r.sport && now < start ? metrics.price(row, now) : null;
     const team = r.player.team || (r.sport === 'tennis' && r.player.name);
-    if (price && team && price.teams.includes(team) && Array.isArray(r.event.teams)
+    if (price && plain(price.source) && Date.parse(price.at) <= now
+        && (!validPct(t.win_pct) || !t.odds_seen_at || Date.parse(price.at) >= Date.parse(t.odds_seen_at))
+        && team && price.teams.includes(team) && Array.isArray(r.event.teams)
         && r.event.teams.length === 2 && price.teams.every(name => r.event.teams.includes(name))) {
       const i = price.teams.indexOf(team);
       until = Math.min(start, Date.parse(price.until));
@@ -167,9 +170,14 @@
         t.draw_pct = 100 * probs[2];
         t.market_quotes = {team: price.quotes[i], opponent: price.quotes[1 - i], draw: price.quotes[2]};
       } else {
-        delete t.draw_pct; delete t.opponent_pct; delete t.market_quotes;
+        delete t.draw_pct; delete t.market_quotes;
+        // A late team quote can replace both halves of the original price.
+        // Do not pair either selection with a stale or differently named rival.
+        if (r.player.opponent && price.teams[1-i] === r.player.opponent) t.opponent_pct = 100 * probs[1-i];
+        else delete t.opponent_pct;
       }
       t.odds_source = price.source;
+      t.odds_seen_at = price.at;
       t.odds_kind = price.kind;
       t.odds_expires_at = new Date(until).toISOString();
     }
