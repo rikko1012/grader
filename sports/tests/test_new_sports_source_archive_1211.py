@@ -416,6 +416,7 @@ def test_rowid_cursor_audit_every_reader_is_listed():
         "sports/new_sports/nhl_sources.py",     # unsegmented snapshot only, tie-break only, invalidated on rotation (test_nhl_sources_1213)
         "sports/new_sports/nhl_window.py",      # batch-local tie-break/order, segmented stores use store.history (test_nhl_window_1213)
         "sports/new_sports/forecast.py",        # same (population_rows)
+        "sports/new_sports/role_league.py",        # revision tie-break across verified segments, resume by player only
         "sports/new_sports/cod_maps.py",           # latest revision tie-break across source_archive.view, tested below
         "sports/new_sports/shadow_population.py",  # same tie-break via source_archive.view, verified across rotation
         "sports/new_sports/settle.py",          # same (event_rows)

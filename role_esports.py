@@ -84,13 +84,10 @@ def market_key(rec):
     return f"{stat}|{period}"
 
 
-def _role(sport, row):
+def _role(sport, row, srv):
     if sport == "cs2":
-        import cs2_roles
-        import role_display
         nick, team = row[1:3]
-        facts = cs2_roles.card_role(nick, team, facts=True)
-        label = role_display.cs2_label(nick, team, stat=facts)
+        label = srv.card_role_label({"player_block": {"player": {"nick": nick}, "current_team": team}})
         return label.split(" · ")[0] if label else None
     if sport == "dota":
         from dota_player_data import ROLE_NAMES
@@ -129,7 +126,7 @@ def _periods(sport, played):
         yield "maps15", (1, 2, 3, 4, 5)
 
 
-def _roll(sport, rows, deadline, aliases=None):
+def _roll(sport, rows, deadline, aliases=None, srv=None):
     """Aggregate each player's newest ten complete results *per stat and period*."""
     players, collisions, observed = {}, set(), set()
     totals = defaultdict(lambda: defaultdict(lambda: [0.0, 0, 0]))
@@ -143,7 +140,7 @@ def _roll(sport, rows, deadline, aliases=None):
             values, played = {}, None
             for r in maps:
                 if index == 0 and not values:
-                    label = _role(sport, r)
+                    label = _role(sport, r, srv)
                     key = str(pid)
                     if sport == "cs2":
                         key = str(r[1] or "").strip().casefold()
@@ -224,7 +221,7 @@ def build(srv, sport, now):
             with tx.cursor(name="role_comparison", withhold=True) as cur:
                 cur.itersize = 2000
                 cur.execute(sql, args)
-                players, cohorts = _roll(sport, cur, deadline)
+                players, cohorts = _roll(sport, cur, deadline, srv=srv)
     else:
         raise ValueError("unsupported esports source")
     return dict(sport=sport, as_of=at.isoformat(), players=players, cohorts=cohorts)

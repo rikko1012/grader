@@ -48,10 +48,11 @@ def test_lol_role_averages_read_off_slate_ids(tmp_path):
 
 
 def test_hltv_query_complete_maps_only_and_stat_roles(monkeypatch):
+    import server
     import cs2_roles
     import role_display
     monkeypatch.setattr(cs2_roles, "card_role", lambda *a, **k: {"role":"Support"})
-    monkeypatch.setattr(role_display, "cs2_label", lambda *a, **k: "IGL · " + k["stat"]["role"])
+    monkeypatch.setattr(role_display, "cs2_label", lambda *a, **k: "IGL · " + a[-1]["role"])
     with closing(sqlite3.connect(":memory:")) as db:
         db.executescript("""
         CREATE TABLE match_overview(matchid,date,forfeited_maps);
@@ -73,7 +74,7 @@ def test_hltv_query_complete_maps_only_and_stat_roles(monkeypatch):
         INSERT INTO map_headshots VALUES(1,21,8);
         """)
         def query():
-            return m._roll("cs2", db.execute(m._CS2.replace("%s", "?"), ("2025-12-20","2026-12-20")), float("inf"))
+            return m._roll("cs2", db.execute(m._CS2.replace("%s", "?"), ("2025-12-20","2026-12-20")), float("inf"), srv=server)
         players, cohorts = query()
         assert players == {"nickname":"IGL"}
         stats = cohorts["IGL"]["markets"]
