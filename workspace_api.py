@@ -1424,6 +1424,10 @@ def _line_body_timed(srv, x, tm):
            "h2h": h2h,
            "books": books, "context": ctx, "market": _market(x), "map_chances": mch,
            "cs2_card": card, "veto": _veto(x)}
+    if getattr(srv, "BOARD", None):
+        import cs2_member_positions
+        if alt := cs2_member_positions.comparison(srv.BOARD, x, rec):
+            doc["map_projection"] = alt
     tm.mark("veto")
     gin = _grade_inputs(x, rec, saved, card)
     if gin:

@@ -1,0 +1,76 @@
+import copy
+
+import pytest
+
+import cs2_member_positions as release
+import workspace_api
+from tests import test_cs2_veto_marginals_1215 as trial
+from tests.test_cs2_veto_marginals_1215 import cached
+
+
+@pytest.fixture
+def graded(monkeypatch, cached):
+    monkeypatch.setenv("SCOUT_CS2_POSITION_DISPLAY", "1")
+    monkeypatch.setattr(workspace_api.lc, "contained", lambda *a: False)
+    source = trial.native()
+    seed = trial.seed(source)
+    seed["version"] = release.BASE
+    points = []
+    trial.m.collect(points, source, seed, release.BASE)
+    assert len(points) == 2
+    assert points[1]["candidate_version"] == release.MODEL
+    now = trial.op.ts(trial.c.T) + 60
+    monkeypatch.setattr(release.time, "time", lambda: now)
+    b = source["book"]
+    offer = dict(id="pp:6", book=b["book"], market_id=b["market_id"], line=seed["line"],
+                 start=b["start"], prop="kills", over_available=True, under_available=True)
+    grade = dict(book=b["book"], player_id=7654, proj=seed["baseline"], side="More",
+                 graded_model=release.BASE, graded_at=seed["known"], graded_line=seed["line"],
+                 grade="B", p=.62, units=.5, match_start=b["start"], state="GRADE")
+    return grade, offer, points
+
+
+def test_saved_points_and_member_record_untouched(graded):
+    g, o, pts = graded
+    x = {**o, **g}
+    rec = workspace_api.record_of(x)
+    old = copy.deepcopy((g, pts, rec))
+    release.capture(g, o, pts)
+    assert release.comparison({o["id"]: g}, x, rec) == dict(total=pts[1]["candidate"], model=release.MODEL)
+    assert (x, pts, rec) == ({**o, **old[0]}, old[1], old[2])
+    assert workspace_api.record_of(x) == rec
+
+
+@pytest.mark.parametrize("change", [
+    dict(period="map1"), dict(stat="hs"), dict(version="changed"),
+    dict(candidate_version="changed"), dict(sides_offered=["over"]),
+    dict(variant="demon"), dict(candidate=float("nan")), dict(player="7655"), dict(offer="other"),
+])
+def test_wrong_candidate_never_released(graded, change):
+    g, o, pts = graded
+    pts[1].update(change)
+    release.capture(g, o, pts)
+    assert "_map_total" not in g
+
+
+@pytest.mark.parametrize("change", [
+    dict(line=30.5), dict(player_id=7655), dict(under_available=False), dict(graded_at="new"),
+    dict(alt=True), dict(maps_known=["mirage"]), dict(odds_type="promo"), dict(unavailable=True),
+])
+def test_changed_offers(graded, change):
+    g, o, pts = graded
+    release.capture(g, o, pts)
+    x = {**o, **g, **change}
+    assert release.comparison({o["id"]: g}, x, workspace_api.record_of(x)) is None
+
+
+def test_expiry_and_immediate_rollback(graded, monkeypatch):
+    g, o, pts = graded
+    release.capture(g, o, pts)
+    x = {**o, **g}
+    rec = workspace_api.record_of(x)
+    monkeypatch.setenv("SCOUT_CS2_POSITION_DISPLAY", "0")
+    assert release.comparison({o["id"]: g}, x, rec) is None
+    monkeypatch.setenv("SCOUT_CS2_POSITION_DISPLAY", "1")
+    monkeypatch.setattr(release.time, "time", lambda: trial.op.ts(trial.c.T) + 1800)
+    assert release.comparison({o["id"]: g}, x, rec) is None

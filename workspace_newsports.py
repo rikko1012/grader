@@ -420,7 +420,7 @@ def _college_split(rec):
     unit = {"points": "points", "pr": "points + rebounds", "pa": "points + assists",
             "pra": "points + rebounds + assists"}.get((rec.get("market") or {}).get("stat"), "total")
     if sc.get("workload_games"):
-        unit = {"shots_on_goal": "shots on goal", "goals": "goals", "assists": "assists", "ra": "rebounds + assists",
+        unit = {"points": "points", "shots_on_goal": "shots on goal", "goals": "goals", "assists": "assists", "ra": "rebounds + assists",
                 "threes": "made threes", "rebounds": "rebounds"}.get(rec["market"]["stat"], "total")
     source = "Workload" if sc.get("workload_games") else "Playing time"
     reason = (f"{source} suggests {value} {unit}. The probability model favors "
@@ -443,7 +443,7 @@ def _use_workload(row, rec):
     total, n, rev = measured
     source = "Ice time and recent performance" if rec["sport"] == "nhl" else "Playing time and recent performance"
     msg = f"{source} across {n} games inform this total. The chance uses a separate distribution."
-    sc.update(projection=total, projection_model=rate_projection.VERSION, projection_at=row["forecast"]["forecast_at"],
+    sc.update(projection=total, projection_model=row["workload"][0]["version"], projection_at=row["forecast"]["forecast_at"],
               workload_games=n, read_rev=row["forecast"]["id"] + "-" + rev[:16])
     sc["hold"]["reason"] = sc["validation"]["detail"] = msg
 

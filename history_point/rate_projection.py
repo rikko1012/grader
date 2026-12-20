@@ -14,7 +14,7 @@ VERSION = "rate-shape-1@ef3763f43bc2be87860f"
 CONTROL = "e0ca1d26d4b51d2a3457fb06603e9016087d891eb5fe7c13cd9520e856c7de63"
 REGISTERED = "2026-12-17T15:20:00Z"
 LIMITS = {
-    "nhl": {"shots_on_goal": 40, "assists": 20, "goals": 20},
+    "nhl": {"shots_on_goal": 40, "assists": 20, "goals": 20, "points": 20},
     "cbb": {"assists": 50, "rebounds": 60, "ra": 100, "threes": 30},
 }
 ERRORS = (
@@ -26,6 +26,19 @@ ERRORS = (
     IndexError,
     OSError,
 )
+
+
+ROTATION = "workload-1@ef187d29fe1a87f618c0"
+
+
+def use_rotation(sport, stat, env=None):
+    env = os.environ if env is None else env
+    return (
+        sport == "cbb"
+        and stat in ("rebounds", "assists")
+        and env.get("SPORTS_CBB_ROTATION", "1") == "1"
+        and env.get("SCOUT_CBB_ROLE_" + stat.upper(), "1") == "1"
+    )
 
 
 def enabled(sport, stat, env=None):
@@ -111,7 +124,9 @@ def checked(row, sport):
         value, n, evidence = point["mean"], point["games"], point["evidence"]
         if (
             set(point) != {"version", "games", "mean", "evidence"}
-            or point["version"] != VERSION
+            or (point["version"] != VERSION and not (
+                point["version"] == ROTATION and use_rotation(sport, o["stat"]) and n <= 20
+            ))
             or type(n) is not int
             or not 5 <= n <= 40
             or not _number(value)

@@ -1125,6 +1125,17 @@
     if (ref) { if (before ? n.nextElementSibling !== ref : n.previousElementSibling !== ref) { if (before) ref.before(n); else ref.after(n); } }
     else if (n.parentNode !== dec) dec.appendChild(n);
   }
+  function mapProjectionHtml(r, doc) {
+    var alt = doc && doc.map_projection, base = doc && doc.record, sc = r.scout || {};
+    if (!alt || !base || r.sport !== 'cs2' || r.extra || sc.hold || sc.chance_withheld ||
+        !num(alt.total) || !num(sc.projection) || !num(r.offer.line) || base.key !== r.key ||
+        base.offer.revision !== r.offer.revision || base.offer.offer_id !== r.offer.offer_id ||
+        base.scout.forecast_at !== sc.forecast_at || base.scout.projection !== sc.projection) return '';
+    var total = alt.total.toFixed(1), direction = +total > r.offer.line ? 'over' : +total < r.offer.line ? 'under' : '';
+    var note = direction && direction !== sc.side ? 'Opposite the graded side. ' : '';
+    return '<small>Map-weighted projection · <b class="sc-num">' + total + ' kills</b><br>' +
+      note + 'Uses predicted map order. The grade uses ' + sc.projection.toFixed(1) + ' kills.</small>';
+  }
   function paintLine(box, r, doc, st) {
     var dec = box.querySelector(':scope > #hub-decision'), sel = dec && dec.querySelector(':scope > .h-dec-line');
     if (!dec || !sel) return;
@@ -1134,6 +1145,7 @@
     var act = dec.querySelector(':scope > .h-dec-act');
     addIn(dec, 'v3p-facts', L3 ? '' : factsHtml(r, doc, st), act, !L2);
     addIn(dec, 'v3p-cmp3', L3 ? cmp3Html(r, doc, st) : '', act, false);
+    addIn(dec, 'v3p-map-projection', mapProjectionHtml(r, doc), dec.querySelector(':scope > .v3p-cmp3') || act, false);
     addIn(dec, 'v3p-sel3', L3 ? sel3Html(r, st) : '', dec.firstElementChild && !dec.firstElementChild.classList.contains('v3p-sel3') ? dec.firstElementChild : null, true);   /* layout 2: the Add button sits right under chance / grade / stake; projection, gap and the book-implied chance follow it */
     addIn(dec, 'v3p-hits', LX ? '' : hitsHtml(r, doc, st), null);   /* layout 2: the chart's L5 / L10 / L20 and the Overview's tiles carry these once */
     var ch = dec.querySelector(':scope > .h-dec-chance'), side = st && st.side ? st.side.toLowerCase() : '';

@@ -57,6 +57,7 @@ def hockey(path, stat="shots_on_goal"):
             observed_at=reveal,
         )
         r["stats"].update(assists=j % 2, goals=int(j % 4 == 0))
+        r["stats"]["points"] = r["stats"]["goals"] + r["stats"]["assists"]
     store.append(path / "nhl" / "history.db", rows)
     board.offers_file(path, "nhl", [o])
     board.put(path, rec)

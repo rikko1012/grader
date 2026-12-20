@@ -4342,8 +4342,13 @@ def board_forever():
                                     round_single.extend(singles[:max(0, 2500 - len(round_single))])
                                 if len(current) == 1 or singles:
                                     from forecast_feedback import cs2_veto_marginals
-                                    if len(current) == 1:
-                                        cs2_veto_marginals.collect(position_pairs, res, current[0], picklog.MODEL_VERSION)
+                                    if len(current) == 1 and len(position_pairs) <= 2498:
+                                        local_positions = []
+                                        cs2_veto_marginals.collect(local_positions, res, current[0], picklog.MODEL_VERSION)
+                                        position_pairs.extend(local_positions)
+                                        if local_positions:
+                                            import cs2_member_positions
+                                            cs2_member_positions.capture(row, r, local_positions)
                                     if singles:
                                         cs2_veto_marginals.collect(position_single, res, singles[0], picklog.MODEL_VERSION)
                                 if len(current) >= 2:

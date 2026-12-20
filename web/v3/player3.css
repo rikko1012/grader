@@ -84,6 +84,8 @@ html[data-ui-v3] #u-hub #hub-detail.v3p-l3>#hub-decision .v3p-sr{position:absolu
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3>#hub-decision .v3p-hide{display:none}
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3>#hub-decision>.h-dec-size{order:6;margin-top:8px;font:400 13px/1.4 var(--c-body);color:var(--c-muted)}
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3>#hub-decision>.v3p-cmp3{order:7;margin-top:16px}
+html[data-ui-v3] #u-hub #hub-detail>#hub-decision>.v3p-map-projection{order:7;margin-top:10px;color:var(--c-muted);line-height:1.4}
+html[data-ui-v3] #u-hub #hub-detail>#hub-decision>.v3p-map-projection b{color:var(--c-text)}
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3>#hub-decision .v3p-cmp3__t{font:400 14px/1.4 var(--c-body);color:var(--c-muted)}
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3>#hub-decision .v3p-cmp3__t b{font-weight:600;color:var(--c-text)}
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3>#hub-decision .v3p-scale3{position:relative;height:48px;margin:6px 0 0}

@@ -1014,6 +1014,7 @@ def test_stale_and_non_qb_do_not_capture(tmp_path, monkeypatch):
     [
         ("cbb", "rebounds"),
         ("nhl", "shots_on_goal"),
+        ("nhl", "points"),
         ("nhl", "goals"),
         ("nhl", "assists"),
     ],
@@ -1080,7 +1081,10 @@ def test_worker_to_member_estimate(tmp_path, sport, market, monkeypatch):
     assert wn.line_doc(*params)[0] == 404
 
     assert sc["workload_games"] == n >= 5 and sc["projection"] == value
-    assert sc["projection_model"] == history_fit_1217.VERSION == contract.VERSION
+    if sport == "cbb":
+        assert sc["projection_model"] == contract.ROTATION
+    else:
+        assert sc["projection_model"] == history_fit_1217.VERSION == contract.VERSION
     assert sc["read_rev"] == row["forecast"]["id"] + "-" + digest[:16]
     baseline = wn._record(base, sport)["scout"]
     for field in (

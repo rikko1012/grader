@@ -8,7 +8,7 @@ from collections import defaultdict
 
 from history_point import rate_projection as contract
 
-from . import forecast, history_fit_1217 as fitted, store
+from . import forecast, history_fit_1217 as fitted, store, workload
 
 BUDGET = 2.0
 NHL_MAX_SECONDS = 8.0
@@ -23,6 +23,37 @@ def _window(sport, reads, seconds):
     if sport == "nhl" and os.environ.get("SPORTS_NHL_WORKLOAD_WINDOW_1217", "1") == "1":
         cap = min(NHL_MAX_SECONDS, max(cap, reads * NHL_SECONDS_PER_READ))
     return min(cap, seconds - 0.15)
+
+
+def _prior(receipt):
+    try:
+        value = receipt["prior"][0]["shrunk_rate"]
+        if type(value) in (float, int) and 0 <= value < float("inf"):
+            return value
+    except contract.ERRORS:
+        pass
+
+
+def _total(f, rows, prior):
+    # Same pregame observations, quote and shrinkage prior as the issued
+    # workload trial. A missing role, short sample or version drift falls
+    # back to the existing rate model using the same frozen history.
+    if prior is not None and workload.VERSION == contract.ROTATION:
+        try:
+            fc = dict(f, prior=[{"shrunk_rate": prior}])
+            point = workload.candidate(fc, rows)
+            proof = point["evidence"]
+            if (
+                5 <= proof["appearances"] <= 20
+                and 0 < proof["minutes"] <= 70
+                and 0 <= proof["recent_start_share"] <= 1
+                and 0 < point["candidate"] <= contract.LIMITS["cbb"][f["market"]]
+            ):
+                return workload.VERSION, point, proof["appearances"]
+        except contract.ERRORS:
+            pass
+    item = fitted.candidate(f, rows)
+    return fitted.VERSION, item, item.get("evidence", {}).get("games")
 
 
 def prepare(pending, row, receipt, now, env):
@@ -79,6 +110,7 @@ def prepare(pending, row, receipt, now, env):
             i["team_id"],
             o["stat"],
             receipt["inputs_hash"],
+            _prior(receipt) if contract.use_rotation(o["sport"], o["stat"], env) else None,
         )
     except contract.ERRORS:
         return
@@ -126,8 +158,9 @@ def attach(path, doc, pending, room, seconds):
                     stats["limited"] = 1
                     break
                 try:
-                    _, _, event, team, stat, original = data
-                    key = (event, team, stat)
+                    _, _, event, team, stat, original, *extra = data
+                    prior = extra[0] if extra else None
+                    key = (event, team, stat, prior)
                     if key not in cache:
                         f = dict(
                             sport=sport,
@@ -138,8 +171,8 @@ def attach(path, doc, pending, room, seconds):
                             period="full_game",
                             identity={"team_id": team},
                         )
-                        cache[key] = fitted.candidate(f, rows)
-                    item = cache[key]
+                        cache[key] = _total(f, rows, prior)
+                    version, item, games = cache[key]
                     value = item.get("candidate")
                     if not value or not 0 < value <= contract.LIMITS[sport][stat]:
                         stats["unavailable"] = stats.get("unavailable", 0) + 1
@@ -149,8 +182,8 @@ def attach(path, doc, pending, room, seconds):
                         (original + "|" + proof["history"]).encode()
                     ).hexdigest()
                     point = dict(
-                        version=fitted.VERSION,
-                        games=proof["games"],
+                        version=version,
+                        games=games,
                         mean=value,
                         evidence=data_hash,
                     )
