@@ -6344,6 +6344,13 @@ class Handler(BaseHTTPRequestHandler):
                 if q.get("unmatched") == "1":   # coverage: current events that feed nothing, and why (no upstream call)
                     return self.send(200, _tp_redact(_tp_unmatched()))
                 return self.send(200, _tp_redact(tp_admin_view(min(int(q["samples"]), 20) if (q.get("samples") or "").isdigit() else 3)))
+            if u.path == "/admin/kalshi_esports_stats.json" and self.authed(q.get("token")):
+                # kes-1 smoke view: Kalshi esports player-stat series discovery (public data; at most one discovery per 6 h through
+                # kalshi.py's send gate; discovery only - feeds nothing)
+                import kalshi_esports_stats
+                if not kalshi_esports_stats.enabled():
+                    return self.send(404, {"error": "not found"})
+                return self.send(200, kalshi_esports_stats.status())
             if u.path == "/admin/tp_props.json" and self.authed(q.get("token")):
                 # tp-props-1 smoke view (read-only, never an upstream request): player kill markets in the poller's latest answer,
                 # how many became rows and why the rest did not
