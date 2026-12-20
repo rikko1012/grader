@@ -21,9 +21,12 @@
   var API = '/api/upgrade/';
   var TOKEN = new URLSearchParams(location.search).get('token');
   var SIDE = {over: 'Over', under: 'Under'};
-  var F = {slip: true, genie: true, watch: true, mypicks: true, share: true};   /* a route answering 403 / 404 turns its part off */
+  /* the routes' own flags turn parts on: the Genie chips and Share stay hidden until an answer's `features` says they are on (each
+     route answers its features; a route answering 403 / 404 turns its own part off) */
+  var F = {slip: true, genie: false, watch: true, mypicks: true, share: false};
   var S = {sig: '', facts: null, busy: false, timer: 0, open: false, genie: null, genieBusy: false, events: null, review: null,
-           reviewRev: null, eventsAt: 0, openReview: {}};
+           reviewRev: null, eventsAt: 0, openReview: {}, reviewWait: 0};
+  function retryAfter(r) { var s = r && r.retry ? parseInt(r.retry, 10) : 0; return Math.max(60, isFinite(s) ? s : 0) * 1000; }
 
   function num(x) { return typeof x === 'number' && isFinite(x); }
   function pct1(p) { return num(p) ? (p * 100).toFixed(1) + '%' : '\u2014'; }
@@ -39,7 +42,7 @@
     var opt = {credentials: 'same-origin', headers: headers(body !== undefined)};
     if (body !== undefined) { opt.method = 'POST'; opt.body = JSON.stringify(body); }
     return fetch(API + path, opt).then(function (r) {
-      return r.json().catch(function () { return null; }).then(function (d) { return {status: r.status, doc: d}; });
+      return r.json().catch(function () { return null; }).then(function (d) { return {status: r.status, doc: d, retry: r.headers.get('Retry-After')}; });
     }, function () { return {status: 0, doc: null}; });
   }
   function hub() { return window.GraderDistinct || null; }
@@ -134,7 +137,8 @@
     call('slip-explain', {legs: legs}).then(function (r) {
       S.busy = false;
       if (r.status === 403 || r.status === 404) { F.slip = false; S.facts = null; paintSlip(); return; }
-      if (r.status === 200 && r.doc && sig === sigOf(legsNow())) { S.facts = r.doc; S.sig = sig; S.genie = null; }
+      if (r.status === 200 && r.doc && sig === sigOf(legsNow())) { features(r.doc); S.facts = r.doc; S.sig = sig; S.genie = null; }
+      else if (r.status === 200 && legsNow().length >= 2) { clearTimeout(S.timer); S.timer = setTimeout(explainNow, 300); }   /* legs changed meanwhile */
       paintSlip();
     });
   }
@@ -179,12 +183,12 @@
       });
     }
     var g = hub(), mine = g ? g.mine() : null, rev = mine ? mine.rev : null;
-    if (F.mypicks && rev != null && rev !== S.reviewRev) {
+    if (F.mypicks && rev != null && rev !== S.reviewRev && Date.now() >= S.reviewWait) {
       S.reviewRev = rev;
       call('my-review').then(function (r) {
         if (r.status === 404) { F.mypicks = false; S.review = null; }
         else if (r.status === 200 && r.doc) { features(r.doc); S.review = r.doc; }
-        else S.reviewRev = null;
+        else { S.reviewRev = null; S.reviewWait = Date.now() + retryAfter(r); }   /* busy / limited: ask again after a minute at least */
         paintPicks();
       });
     }
@@ -287,6 +291,11 @@
     S.hashDone = m[1];
     if (btn.getAttribute('aria-expanded') !== 'true') btn.click();
     btn.scrollIntoView({block: 'center'});
+    var id = m[1], again = function () {                  /* the hub repaints My picks and resets its scroll after a route: follow it */
+      var b = document.querySelector('#hub-picks-body [data-u="pick"][data-id="' + id + '"]');
+      if (b) b.scrollIntoView({block: 'center'});
+    };
+    setTimeout(again, 450); setTimeout(again, 1200);
   }
 
   /* ------------------------------------------------------------------------------------------------ share card (saved forecast) */

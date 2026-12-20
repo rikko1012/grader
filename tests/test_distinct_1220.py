@@ -263,6 +263,12 @@ def test_routes_flag_off_are_the_unknown_route_answer(srv, monkeypatch):
         want = unknown_post if method == "POST" else unknown_get
         assert got[0] == want[0] and got[2] == want[2], (flag, got[:2])
         monkeypatch.delenv(flag)
+    monkeypatch.setenv("SCOUT_WB_SHARE_CARD", "0")                              # each answer says which parts the page may show
+    a, b = rec("1", "Ann", "under", 25.5), rec("2", "Bo", "under", 20.5)
+    srv["board"]["recs"] = [a, b]
+    _, doc, _ = req(srv, "POST", "slip-explain", {"legs": [wire(leg(a, "under"), 0), wire(leg(b, "under"), 1)]})
+    assert doc["features"]["share_card"] is False and doc["features"]["genie_slip"] is True
+    monkeypatch.delenv("SCOUT_WB_SHARE_CARD")
     monkeypatch.setenv("SCOUT_GENIE", "0")                                     # the slip Genie needs the Genie itself
     assert req(srv, "POST", "genie-slip", {"legs": []})[2] == unknown_post[2]
     assert req(srv, "GET", "pick-events", user=None)[0] in (401, 404)          # signed out: never an answer
@@ -277,8 +283,18 @@ def test_slip_explain_and_genie_slip_over_http(srv):
     assert doc["summary"][0] == "2 legs across 1 match · Grader's side on 2 of 2."
     assert "2 Unders in one match (Alpha vs Bravo)." in [x["text"] for x in doc["balance"]]
     assert core.copy_problems(doc) == []
+    assert doc["features"]["genie_slip"] is True and doc["features"]["share_card"] is True
     st2, doc2, _ = req(srv, "POST", "slip-explain", {"legs": legs}, user="u2")      # another member, same slip: the kept answer
     assert st2 == 200 and doc2 == doc
+    # a leg the board no longer lists is described from the member's own words: another member's words never come back
+    srv["board"]["recs"] = [b]
+    mine = [dict(legs[0], player="Ann"), legs[1]]
+    theirs = [dict(legs[0], player="Someone Else"), legs[1]]
+    _, d1, _ = req(srv, "POST", "slip-explain", {"legs": mine}, user="u3")
+    _, d2, _ = req(srv, "POST", "slip-explain", {"legs": theirs}, user="u4")
+    assert "Ann" in json.dumps(d1) and "Someone Else" not in json.dumps(d1)
+    assert "Someone Else" in json.dumps(d2) and "Ann Under" not in json.dumps(d2)
+    srv["board"]["recs"] = [a, b]
     assert req(srv, "POST", "slip-explain", {"legs": [{"bad": 1}]})[0] == 400
     st, g, _ = req(srv, "POST", "genie-slip", {"legs": legs, "question": "Which leg does Grader like most?"})
     assert st == 200 and g["matched"] and g["quota"]["questions_used"] == 1

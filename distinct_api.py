@@ -79,6 +79,8 @@ def reset():
     _CACHE = None
     _BOARDS.clear()
     _RUN.clear()
+    with _MARKETS_LOCK:
+        _MARKETS.clear()
     for d in _HITS.values():
         d.clear()
 
@@ -217,8 +219,11 @@ def _facts(srv, legs):
 
 
 def _legs_sig(legs):
+    """Every leg field that can reach the shared answer (a leg the board no longer lists is described from the member's own
+    player / team / stat label), so two members share an answer only when their slips are the same in every printed word."""
     return json.dumps([[l["sport"], l["book"], l["row_id"], l["side"], l["line"], l.get("event_id"), l.get("player_key"), l.get("stat"),
-                        l.get("period"), l.get("line_type")] for l in legs], separators=(",", ":"))
+                        l.get("period"), l.get("line_type"), l.get("player"), l.get("team"), l.get("stat_label")] for l in legs],
+                      separators=(",", ":"))
 
 
 def post_slip_explain(h, srv, q, member, scratch, name, n):
@@ -235,12 +240,16 @@ def post_slip_explain(h, srv, q, member, scratch, name, n):
     sig = _legs_sig(legs)
     boards_key = tuple((s, id(_BOARDS.get(s, (None,))[0])) for s in sorted({l["sport"] for l in legs}))
     try:
+        feats = features()
+
         def build():
             facts, _ = _facts(srv, legs)
             facts["as_of"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
+            facts["features"] = feats
             return core.dumps(facts)
-        # the board bodies are read inside build(); the key carries the bodies seen before it, so a new board is a new key
-        return _send_cached(h, srv, ("dx_explain", sig, boards_key), build)
+        # the board bodies are read inside build(); the key carries the bodies seen before it, so a new board is a new key; the
+        # flags are in the key too (the page reads which parts to show from this answer)
+        return _send_cached(h, srv, ("dx_explain", sig, boards_key, tuple(sorted(feats.items()))), build)
     except Busy:
         return _busy(h)
 
@@ -349,7 +358,7 @@ def get_pick_events(h, srv, q, member, scratch, name):
         return _busy(h)
     # the member's receipt revision and a one-minute slot: a board change shows within EVENTS_TTL, and a member's events are
     # computed at most once a minute however often the page or the bell asks
-    key = ("dx_events", member, rev, int(time.time() // EVENTS_TTL))
+    key = ("dx_events", member, rev, int(time.time() // EVENTS_TTL), tuple(sorted(features().items())))
     try:
         def build():
             return core.dumps({"version": core.VERSION, "as_of": datetime.now(timezone.utc).isoformat(timespec="seconds"),
@@ -359,51 +368,104 @@ def get_pick_events(h, srv, q, member, scratch, name):
         return _busy(h)
 
 
+_MARKETS = {}                   # (kind, market identity) -> ((open, close) or None, read at): shared by every member
+_MARKETS_LOCK = threading.Lock()
+MARKETS_MAX = 50_000
+MARKET_TTL = 600                # a found close is read again after 10 minutes, a missing one after 2
+MARKET_MISS_TTL = 120
+
+
+def _market_get(keys, now):
+    have, need = {}, []
+    with _MARKETS_LOCK:
+        for k in dict.fromkeys(keys):
+            e = _MARKETS.get(k)
+            if e is not None and now - e[1] <= (MARKET_TTL if e[0] is not None else MARKET_MISS_TTL):
+                have[k] = e[0]
+            else:
+                need.append(k)
+    return have, need
+
+
+def _market_put(got, need, now, ok):
+    """Keep what a read returned; a market the read did not return is kept as "none" only when the read itself worked."""
+    with _MARKETS_LOCK:
+        for k in need:
+            if k in got or ok:
+                _MARKETS.pop(k, None)
+                _MARKETS[k] = (got.get(k), now)
+        while len(_MARKETS) > MARKETS_MAX:
+            _MARKETS.pop(next(iter(_MARKETS)))
+
+
 def _closes(srv, rows, now):
     """{receipt_id: closing line} for started receipts whose market has a saved, non-stale close and whose tracked line sits on
-    that market's own move (closing_lines.in_band): an alternate line never borrows another line's close."""
+    that market's own move (closing_lines.in_band): an alternate line never borrows another line's close. Each market's
+    (open, close) is kept per market for every member (_MARKETS), so 700 members with the same markets cost one read per market."""
     import closing_lines as cl
     import workspace_api as wa
     out = {}
     started = [r for r in rows if (core.ts(r["start_utc"]) or now + 1) <= now][:CLOSE_ROWS]
+    want = []                                       # (receipt, market key)
     cs2 = []
     for r in started:
         if r["sport"] == "cs2":
             i = wa._receipt_ident({"platform": r["platform"], "line_type": r["line_type"], "nick": r["nick"], "prop": r["prop"],
                                    "scope": r["scope"]}, r["match_key"])
             if i:
-                cs2.append((r, i))
+                cs2.append((r, ("cs2", i)))
     if cs2 and cl.enabled():
-        try:
-            got = cl.lookup_idents([i for _, i in cs2], starts={i: r["start_utc"] for r, i in cs2})
-        except Exception:                           # noqa: BLE001 - no closing database: nothing is said
-            got = {}
-        for r, i in cs2:
-            row = got.get(i)
-            if row and not cl.is_stale(row) and cl.in_band(r["line"], row) and core.num(row.get("line")):
-                out[r["receipt_id"]] = float(row["line"])
+        have, need = _market_get([k for _, k in cs2], now)
+        if need:
+            starts = {}
+            for r, k in cs2:
+                starts.setdefault(k[1], r["start_utc"])
+            got, ok = {}, True
+            try:
+                rows_ = cl.lookup_idents([k[1] for k in need], starts={k[1]: starts.get(k[1]) for k in need})
+                for k in need:
+                    row = rows_.get(k[1])
+                    if row and not cl.is_stale(row) and core.num(row.get("line")):
+                        got[k] = (row.get("open_line"), float(row["line"]))
+            except Exception:                       # noqa: BLE001 - no closing database: nothing is said, nothing kept
+                ok = False
+            _market_put(got, need, now, ok)
+            have.update(got)
+        want += [(r, k, have.get(k)) for r, k in cs2]
     lol = [(r, wa._lol_unit(r["settle_key"])) for r in started if r["sport"] == "lol"]
-    lol = [(r, u) for r, u in lol if u]
+    lol = [(r, ("lol", u)) for r, u in lol if u]
     if lol:
-        try:
-            moves = wa._adapter("lol").line_moves(srv, [u for _, u in lol])
-        except Exception:                           # noqa: BLE001
-            moves = {}
-        for r, u in lol:
-            oc = moves.get(u)
-            if oc and cl.in_band(r["line"], {"open_line": oc[0], "line": oc[1]}):
-                out[r["receipt_id"]] = float(oc[1])
+        have, need = _market_get([k for _, k in lol], now)
+        if need:
+            got, ok = {}, True
+            try:
+                moves = wa._adapter("lol").line_moves(srv, [k[1] for k in need])
+                got = {k: tuple(moves[k[1]]) for k in need if moves.get(k[1])}
+            except Exception:                       # noqa: BLE001
+                ok = False
+            _market_put(got, need, now, ok)
+            have.update(got)
+        want += [(r, k, have.get(k)) for r, k in lol]
     sp = [(r, wa._sports_offer(r, r["settle_key"])) for r in started if r["sport"] in ("nba", "nfl")]
-    sp = [(r, o) for r, o in sp if o]
+    sp = [(r, ("sp", o)) for r, o in sp if o]
     if sp:
-        try:
-            moves = wa._adapter("nba").line_moves(srv, [(o[0], o[1], r["start_utc"]) for r, o in sp])
-        except Exception:                           # noqa: BLE001
-            moves = {}
-        for r, o in sp:
-            oc = moves.get(o)
-            if oc and cl.in_band(r["line"], {"open_line": oc[0], "line": oc[1]}):
-                out[r["receipt_id"]] = float(oc[1])
+        have, need = _market_get([k for _, k in sp], now)
+        if need:
+            starts = {}
+            for r, k in sp:
+                starts.setdefault(k, r["start_utc"])
+            got, ok = {}, True
+            try:
+                moves = wa._adapter("nba").line_moves(srv, [(k[1][0], k[1][1], starts.get(k)) for k in need])
+                got = {k: tuple(moves[k[1]]) for k in need if moves.get(k[1])}
+            except Exception:                       # noqa: BLE001
+                ok = False
+            _market_put(got, need, now, ok)
+            have.update(got)
+        want += [(r, k, have.get(k)) for r, k in sp]
+    for r, _, oc in want:
+        if oc and core.num(oc[1]) and cl.in_band(r["line"], {"open_line": oc[0], "line": oc[1]}):
+            out[r["receipt_id"]] = float(oc[1])
     return out
 
 
@@ -443,7 +505,7 @@ def get_my_review(h, srv, q, member, scratch, name):
         rev = st.rev(member)
     except wa.wstore.Busy:
         return _busy(h)
-    key = ("dx_review", member, rev, int(time.time() // REVIEW_TTL))
+    key = ("dx_review", member, rev, int(time.time() // REVIEW_TTL), tuple(sorted(features().items())))
     if _cache().get(key) is None and _limited(h, srv, "review", member):     # only a read that reaches the database counts
         return None
     try:

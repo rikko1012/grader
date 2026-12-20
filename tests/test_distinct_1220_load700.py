@@ -39,8 +39,28 @@ def seed_all(n, r):
                         "line_type, pick_id, forecast_id, match_slug, match_id, match_key, nick, prop, scope, start_utc, model_version, scratch, payload, settle_key) "
                         "VALUES(?,?,?,0,?,'cs2','prizepicks',?,'r1','under',25.5,'standard',?,'f','ms',NULL,'mk1','ann','kills','12',?,'perf',0,?,NULL)",
                         (rid, m, sid, iso(NOW - 600), str(r["offer"]["offer_id"]), 20_000 + i, iso(NOW + 3600), json.dumps(payload)))
+            # one started receipt of each kind the close reads (CS2 closing_lines, LoL and NBA line moves), same markets for all
+            for k, sport in enumerate(("cs2", "lol", "nba")):
+                con.execute("INSERT INTO receipts(receipt_id, member, slip_id, leg_no, tracked_at, sport, platform, row_id, offer_rev, side, line, "
+                            "line_type, pick_id, forecast_id, match_slug, match_id, match_key, nick, prop, scope, start_utc, model_version, scratch, payload, settle_key) "
+                            "VALUES(?,?,?,?,?,?,'prizepicks',?,'r1','over',20.5,'standard',?,'f','ms',NULL,'mk0','ann','kills','12',?,'perf',0,?,?)",
+                            (f"rs-{i}-{k}", m, sid, k + 1, iso(NOW - 9000), sport, f"old-{k}", 90_000 + i * 3 + k, iso(NOW - 3600),
+                             json.dumps({"player": "Ann", "stat_label": "Kills", "period_label": "Maps 1-2", "scout_side": "over"}), f"sk-{sport}"))
             st._bump(con, m)
     st.submit(op, wait=120)
+
+
+class Adapter:
+    """An upstream hop for the close reads: every call waits 20 ms, as a short sports-API / lol.db read would."""
+
+    def __init__(self, calls, lock):
+        self.calls, self.lock = calls, lock
+
+    def line_moves(self, srv, keys):
+        time.sleep(0.02)
+        with self.lock:
+            self.calls[0] += 1
+        return {(tuple(k[:2]) if len(k) == 3 else k): (20.5, 21.5) for k in keys}     # NBA / NFL keys carry the start; the answer does not
 
 
 _CONNS = {}
@@ -118,10 +138,28 @@ def test_700_members_on_the_distinct_routes(big_queue, srv, monkeypatch):    # n
     assert all(st == 200 for _, st, _ in again)
     print(f"pick-events 700 warm: {time.time() - t0:.1f} s, 0 reads")
 
+    import closing_lines as cl
+    hops, hl = [0], threading.Lock()
+    monkeypatch.setattr(cl, "enabled", lambda: True)
+    monkeypatch.setattr(cl, "is_stale", lambda row: False)
+
+    def lookup(idents, **k):
+        time.sleep(0.02)
+        with hl:
+            hops[0] += 1
+        return {i: {"open_line": 20.5, "line": 21.5} for i in idents}
+    monkeypatch.setattr(cl, "lookup_idents", lookup)
+    monkeypatch.setattr(workspace_api, "_receipt_ident", lambda r, mk: "cs2|" + str(mk))
+    monkeypatch.setattr(workspace_api, "_lol_unit", lambda sk: ("prizepicks", "m1") if sk == "sk-lol" else None)
+    monkeypatch.setattr(workspace_api, "_sports_offer", lambda r, sk: ("prizepicks", "o1") if sk == "sk-nba" else None)
+    monkeypatch.setattr(workspace_api, "_adapter", lambda sport: Adapter(hops, hl))
     t0 = time.time()
     rv = wave(srv["port"], "my-review")
-    assert all(st == 200 and d["tendencies"]["picks"] == 1 for _, st, d in rv), sorted({st for _, st, _ in rv})
-    print(f"my-review 700 cold: {time.time() - t0:.1f} s, {reads['review']} reads")
+    assert all(st == 200 for _, st, d in rv), sorted({st for _, st, _ in rv})
+    bad = [(d["tendencies"]["picks"], d["close"], d["close_summary"]) for _, _, d in rv
+           if not (d["tendencies"]["picks"] == 4 and len(d["close"]) == 3 and d["close_summary"]["better"] == 3)]
+    assert not bad, (len(bad), bad[:2])
+    print(f"my-review 700 cold with started CS2 / LoL / NBA receipts: {time.time() - t0:.1f} s, {reads['review']} reads, {hops[0]} close hops (20 ms each)")
 
     legs = [wire(leg(a, "under", 25.5), 0), wire(leg(b, "under"), 1)]
     t0 = time.time()

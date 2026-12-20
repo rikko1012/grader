@@ -11,6 +11,8 @@ from pathlib import Path
 import pytest
 from playwright import sync_api
 
+import distinct_api
+import distinct_core
 import whop_auth
 import workspace_api
 from tests.test_research_hub_browser import book
@@ -32,6 +34,9 @@ def pw():
 def flags(monkeypatch):
     for k in FLAGS:
         monkeypatch.setenv(k, "1")
+    distinct_api.reset()                          # every test starts from a fresh data dir: no kept answer from the last one
+    yield
+    distinct_api.reset()
 
 
 def open_hub(pw, env, size, engine):          # noqa: F811
@@ -102,7 +107,7 @@ def settle(env):
 
 
 @pytest.mark.parametrize("size,engine", [(PHONE, "webkit"), (DESK, "chromium")], ids=["390-webkit", "1440-chromium"])
-def test_slip_check_explain_genie_track_share_review(pw, env, size, engine):          # noqa: F811
+def test_slip_check_explain_genie_track_share_review(pw, env, size, engine, monkeypatch):          # noqa: F811
     phone = size == PHONE
     b, c, p = open_hub(pw, env, size, engine)
     try:
@@ -149,8 +154,25 @@ def test_slip_check_explain_genie_track_share_review(pw, env, size, engine):    
         p.wait_for_selector("#hub-studio-body [data-u=track]:not([disabled])", timeout=20000)
         press(p, "#hub-studio-body [data-u=track]", phone)
         p.wait_for_selector("#hub-studio-body .u-note.good")
+        with workspace_api.store().reader() as con:
+            rids = [r[0] for r in con.execute("SELECT receipt_id FROM receipts ORDER BY leg_no")]
+        assert all(re.fullmatch(r"[A-Za-z0-9_-]{4,64}", r) for r in rids), rids      # the deep link's id pattern fits Track's ids
+        moved = move_first_line(monkeypatch)                                       # the app moves the first tracked line by 1
+        monkeypatch.setattr(distinct_api, "_closes", lambda srv, rows, now: {rids[0]: moved + 0.0})
+        distinct_api.reset()
         p.goto(env.url + "/#/picks")
         p.wait_for_selector("#hub-picks-body .h-picks-group .u-pick")
+        p.wait_for_selector("#dx-picks:not([hidden]) .dx-events li", timeout=20000)
+        ev = p.locator("#dx-picks .dx-events").inner_text()
+        assert re.search(r"line now \d", ev) and "Grader" in ev, ev
+        clean(ev)
+        p.wait_for_selector("#dx-picks .dx-close")
+        assert "at a better line than the close" in p.locator("#dx-picks .dx-close").inner_text() or "worse" in p.locator("#dx-picks .dx-close").inner_text()
+        p.wait_for_selector(f'#hub-picks-body [data-u="pick"][data-id="{rids[0]}"] ~ .dx-rx .dx-chip, #hub-picks-body .u-pick .dx-rx .dx-chip')
+        p.locator("#dx-picks").scroll_into_view_if_needed()
+        shot(p, "mypicks-events-close")
+        press(p, "#dx-picks .dx-events [data-dx=open-receipt]", phone)
+        p.wait_for_function(f"document.querySelector('#hub-picks-body [data-u=\"pick\"][data-id=\"{rids[0]}\"]').getAttribute('aria-expanded') === 'true'")
         p.wait_for_selector("#dx-picks:not([hidden]) .dx-tend", timeout=20000)
         tend = p.locator("#dx-picks .dx-tend").inner_text()
         assert "my tendencies" in tend.lower() and "You tracked Grader's side on" in tend
@@ -177,6 +199,19 @@ def test_slip_check_explain_genie_track_share_review(pw, env, size, engine):    
         shot(p, "share-card")
         press(p, "#dx-share .dx-x", phone)
 
+        # the bell's link, loaded cold: My picks opens with that receipt expanded
+        p2 = c.new_page()
+        p2.errors = []
+        p2.on("pageerror", lambda e: p2.errors.append(str(e)))
+        p2.goto(env.url + f"/#/picks?receipt={rids[1]}")
+        p2.wait_for_function(f"(document.querySelector('#hub-picks-body [data-u=\"pick\"][data-id=\"{rids[1]}\"]')||{{getAttribute:()=>null}}).getAttribute('aria-expanded') === 'true'", timeout=20000)
+        p2.wait_for_timeout(1500)
+        top = p2.evaluate(f"document.querySelector('#hub-picks-body [data-u=\"pick\"][data-id=\"{rids[1]}\"]').getBoundingClientRect().top")
+        assert 0 <= top < p2.viewport_size["height"], top                            # the opened receipt is on screen
+        shot(p2, "deep-link-receipt")
+        assert not p2.errors, p2.errors
+        p2.close()
+
         # settled: Review this slip
         settle(env)
         p.goto(env.url + "/#/board")
@@ -193,6 +228,79 @@ def test_slip_check_explain_genie_track_share_review(pw, env, size, engine):    
         no_side_scroll(p)
         p.locator("#hub-picks-body .dx-review").scroll_into_view_if_needed()
         shot(p, "slip-review")
+        assert not p.errors, p.errors
+    finally:
+        c.close()
+        b.close()
+
+
+def move_first_line(monkeypatch):
+    """The CS2 board as members get it, with the first tracked receipt's row moved down by 1 (the app moved that line)."""
+    st = workspace_api.store()
+    with st.reader() as con:
+        row = con.execute("SELECT row_id, line FROM receipts ORDER BY leg_no LIMIT 1").fetchone()
+    real = distinct_api.board
+
+    def board(srv, sport):
+        b, snap = real(srv, sport)
+        if b is None or sport != "cs2":
+            return b, snap
+        recs = []
+        for r in list(b.by_offer.values()):
+            if str(r["offer"]["offer_id"]) == str(row[0]):
+                r = dict(r, offer=dict(r["offer"], line=row[1] - 1))
+            recs.append(r)
+        snap = dict(snap or {}, at=__import__("time").time(), feeds={k: {"state": "ok"} for k in ("prizepicks", "underdog")})
+        return distinct_core.Board(recs), snap
+    monkeypatch.setattr(distinct_api, "board", board)
+    return row[1] - 1
+
+
+def tracked_slip(p, env, phone=False):          # noqa: F811
+    p.locator("#hub-sports [data-id=cs2]").click()
+    book(p, "underdog")
+    for _ in range(2):
+        press(p, "#hub-rows .h-add:not([disabled]):not(.is-on):not(.selected)", phone)
+        if p.locator("#hub-card").is_visible():
+            press(p, "#hub-detail [data-hub=history-side][data-id=over]", phone)
+            press(p, "#hub-detail [data-hub=detail-add]:not([disabled])", phone)
+            press(p, "#hub-detail [data-hub=card-close]", phone)
+        p.wait_for_timeout(300)
+    p.wait_for_function("window.GraderDistinct.legs().length === 2")
+    p.goto(env.url + "/#/slips")
+    p.wait_for_selector("#dx-slip-studio:not([hidden]) .dx-legs li", timeout=20000)
+
+
+@pytest.mark.parametrize("flag", ["SCOUT_WB_GENIE_SLIP", "SCOUT_WB_SHARE_CARD", "SCOUT_WB_SLIP_CHECK"])
+def test_one_flag_off_hides_only_its_part(pw, env, monkeypatch, flag):          # noqa: F811
+    monkeypatch.setenv(flag, "0")
+    b, c, p = open_hub(pw, env, DESK, "chromium")
+    try:
+        if flag == "SCOUT_WB_SLIP_CHECK":
+            p.locator("#hub-sports [data-id=cs2]").click()
+            book(p, "underdog")
+            for _ in range(2):
+                p.locator("#hub-rows .h-add:not([disabled]):not(.is-on):not(.selected)").first.click()
+                p.wait_for_timeout(300)
+            p.goto(env.url + "/#/slips")
+            p.wait_for_selector("#hub-studio-body .u-leg")
+            p.wait_for_timeout(2500)
+            assert p.locator("#dx-slip-studio:not([hidden])").count() == 0             # slip check off: nothing under the slip
+        else:
+            tracked_slip(p, env)
+            p.locator("#dx-slip-studio [data-dx=explain]").click()
+            p.wait_for_selector("#dx-slip-studio .dx-explain:not([hidden])")
+            genie = p.locator("#dx-slip-studio [data-dx=genie]").count()
+            assert (genie == 0) == (flag == "SCOUT_WB_GENIE_SLIP"), genie
+        p.wait_for_selector("#hub-studio-body [data-u=track]:not([disabled])", timeout=20000)
+        p.locator("#hub-studio-body [data-u=track]").click()
+        p.wait_for_selector("#hub-studio-body .u-note.good")
+        p.goto(env.url + "/#/picks")
+        p.wait_for_selector("#hub-picks-body .h-picks-group .u-pick")
+        p.wait_for_selector("#dx-picks:not([hidden]) .dx-tend", timeout=20000)
+        p.wait_for_timeout(1600)
+        share = p.locator("#hub-picks-body .dx-share-btn").count()
+        assert (share == 0) == (flag == "SCOUT_WB_SHARE_CARD"), share
         assert not p.errors, p.errors
     finally:
         c.close()
