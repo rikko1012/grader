@@ -649,7 +649,8 @@ def no_forecast(nf, stat_label):
     if nf.startswith(("No Grader forecast:", "No Scout forecast:")):     # rows written before the rename
         return "Grader has no forecast for this player and stat: " + nf.split(":", 1)[1].strip(), "No forecast"
     if "after the last forecast run" in nf:
-        return "This line appeared after Grader's last forecast run (forecasts run every 30 minutes).", "New line"
+        # svc-1220 (D1): no fixed cadence claim - after a deploy the real gap was 50+ min, not 30
+        return "This line appeared after Grader's last forecast run.", "New line"
     return "Grader has no forecast for this line.", "No forecast"
 
 
