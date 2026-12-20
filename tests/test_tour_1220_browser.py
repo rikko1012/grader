@@ -129,6 +129,10 @@ def walk(p, tap, tag):
                 assert t in s["body"], s["body"]
         if s["step"] == "row":
             assert "Lean Over" in s["body"] and "Stake" in s["body"], s["body"]
+            c0, sp = s["card"], s["spot"]                                                # the box leaves the row in view
+            ox = max(0, min(c0[2], sp[0] + sp[2]) - max(c0[0], sp[0]))
+            oy = max(0, min(c0[3], sp[1] + sp[3]) - max(c0[1], sp[1]))
+            assert ox * oy / (sp[2] * sp[3]) < 0.05, (tag, s)
         if p.locator(".sc-tour__card [data-tour=next]").count() == 0:
             break
         press(p, ".sc-tour__card [data-tour=next]", tap)
@@ -365,6 +369,57 @@ def test_browser_keys_pass_and_scroll_comes_back(browser, env, monkeypatch):
         p.wait_for_timeout(300)
         after = p.evaluate("[document.getElementById('hub-center') ? document.getElementById('hub-center').scrollTop : 0, scrollY]")
         assert after == before, (before, after)
+        assert not p.errors, p.errors
+    finally:
+        c.close()
+
+
+def test_phone_scroll_comes_back_after_the_tour(webkit, env, monkeypatch):
+    """WebKit, real taps: the tour scrolls #hub-center to its targets; closing it gives the board back where the member was."""
+    flags(monkeypatch)
+    c, p = member(webkit, env, PHONE, phone=True)
+    try:
+        p.add_init_script("try{localStorage.setItem('scout-tour-v1','seen')}catch(e){}")
+        board(p, env)
+        p.evaluate("document.getElementById('hub-center').scrollTop = 600")
+        p.wait_for_timeout(400)
+        before = p.evaluate("document.getElementById('hub-center').scrollTop")
+        assert before > 100, before
+        press(p, ".sc-v3-tabs [data-v3=more]", True)
+        p.wait_for_selector(".sc-v3-more:not([hidden]) [data-v3-tour=tour]")
+        p.locator(".sc-v3-more [data-v3-tour=tour]").scroll_into_view_if_needed()
+        press(p, ".sc-v3-more [data-v3-tour=tour]", True)
+        p.wait_for_selector(".sc-tour:not([hidden]) .sc-tour__card[data-step=sports]")
+        for step in ("row", "chips"):
+            press(p, ".sc-tour__card [data-tour=next]", True)
+            p.wait_for_function("(() => { const c = document.querySelector('.sc-tour__card'); return !c.hasAttribute('aria-busy') && c.getAttribute('data-step') !== 'sports'; })()")
+        p.wait_for_timeout(500)
+        assert p.evaluate("document.getElementById('hub-center').scrollTop") != before       # the tour moved it
+        press(p, ".sc-tour__card .sc-tour__x", True)
+        p.wait_for_selector(".sc-tour", state="hidden")
+        p.wait_for_timeout(400)
+        assert abs(p.evaluate("document.getElementById('hub-center').scrollTop") - before) < 2
+        assert not p.errors, p.errors
+    finally:
+        c.close()
+
+
+def test_small_desktop_walk_and_getter_on_every_member_page(browser, env, monkeypatch):
+    """1366x768: every step keeps its box on screen without covering the row; the /me getter exists on /, /lol and /sports."""
+    flags(monkeypatch)
+    c, p = member(browser, env, {"width": 1366, "height": 768})
+    try:
+        for path in ("/lol", "/sports#/board"):
+            p.goto(env.url + path)
+            p.wait_for_function("typeof window.GraderMe === 'function' && window.GraderMe().sports.length > 0", timeout=30000)
+        p.evaluate("localStorage.removeItem('scout-tour-v1')")
+        board(p, env)
+        p.wait_for_selector(".sc-tour:not([hidden])", timeout=15000)
+        assert p.evaluate("typeof window.GraderMe") == "function"
+        seen = walk(p, False, "desktop768")
+        assert seen[:2] == ["sports", "row"] and seen[-1] == "more", seen
+        p.keyboard.press("Escape")
+        p.wait_for_selector(".sc-tour", state="hidden")
         assert not p.errors, p.errors
     finally:
         c.close()

@@ -427,8 +427,8 @@
     build();
     T.from = o.from || D.activeElement;
     T.auto = !!o.auto; T.rowKey = null; T.openedCard = false;
-    var hc = $('hub-center');
-    T.scroll = [hc ? hc.scrollTop : 0, window.scrollX, window.scrollY];
+    var hc = $('hub-center');                                /* the board's place, given back on close (not another section's) */
+    T.scroll = boardShown() && !G.on ? [hc ? hc.scrollTop : 0, window.scrollX, window.scrollY] : null;
     T.list = STEPS.filter(function (s) { try { return s.has(); } catch (e) { return false; } });
     if (!T.list.length) return false;
     markSeen();
