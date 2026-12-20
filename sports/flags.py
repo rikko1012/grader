@@ -23,8 +23,9 @@ _ON = {"1", "true", "yes", "on"}
 #                           49.4% -> 71.2%, letter days under 53% 90 -> 2.
 #   SOCCER_GA_PRIOR         ga-prior-1: goals / assists shrink toward the thin-1 population rate (Brier better in the tune and
 #                           the late window; removes the goals letters that hit 38.8% / 43.1%).
-#   SOCCER_FM_LINK_1203     fl-1203: FotMob 'Joshua King' (1422593) = ESPN 'Josh King' (409541). Set on the esports web
-#                           service too (server.DEFAULT_ON) so the card and the forecast read the same games.
+#   SOCCER_FM_LINK_1203     fl-1203: FotMob 'Joshua King' (1422593) = ESPN 'Josh King' (409541). The esports web service
+#                           reads unset as on (workspace_expansion.member_games), so the card and the forecast read the
+#                           same games; rollback "0" on both services.
 #   SOCCER_HALF_THIN_GUARD  half-thin-guard-1: a 1H / 2H line under 5 exact half games gets no forecast instead of a
 #                           full-match prior priced as a half (correctness).
 SOCCER_LIVE_1220 = ("SOCCER_FM_ZERO_FILL", "SOCCER_GA_PRIOR", "SOCCER_FM_LINK_1203", "SOCCER_HALF_THIN_GUARD")
