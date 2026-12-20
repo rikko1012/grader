@@ -385,6 +385,42 @@ def _checked_paths(root, history):
     return checked
 
 
+def _tour_twin_identity(history, offer, matches, identity, checked):
+    """fix-expid-1220 (sweep 2026-12-20 ST-3, history.ud_tour_twin_on): an Underdog WTA 125K / ATP Challenger line resolves
+    to the 365Scores store only, where e.g. Alexandrova had 4 stored matches ('Under 5 player matches', no chance) while
+    PrizePicks read the same match from the ESPN tour store (L10 10, graded). The tour store's identity of the SAME match
+    (history.tour_twin: exact pair, one answer, starts <= 30 min apart) is used only when the 365Scores identity has
+    under MIN_GAMES past games at this stat (a line the member pages already show without a chance) and the tour store
+    has more; no 365Scores answer and a tour answer -> the tour answer. A line with MIN_GAMES+ 365Scores games keeps its
+    identity, so no shown chance moves. Component lines (no stored stat of their own) keep the resolve answer. Any read
+    failure keeps the resolve answer."""
+    try:
+        twin = history.tour_twin(offer, matches, identity)
+        if not twin:
+            return identity
+        if identity is None:
+            return twin
+        from .contracts import parse_utc
+        from .expansion_forecasts import MIN_GAMES
+        from .expansion_stats import model_of
+        if model_of(offer) is not None:
+            return identity
+        scope = offer['scope']
+        before = parse_utc(min(now_utc(), offer['start'], key=parse_utc)).replace(second=0, microsecond=0)
+        before = before.isoformat().replace('+00:00', 'Z')
+
+        def count(ident):
+            path = checked(ident['competition'])
+            return len(history.history_games(str(path), history._file_signature(path), ident['player_id'],
+                                             offer['stat'], scope, before))
+        own = count(identity)
+        if own >= MIN_GAMES:
+            return identity
+        return twin if count(twin) > own else identity
+    except (OSError, ValueError, KeyError, TypeError, history.sqlite3.Error):
+        return identity
+
+
 def _other_competition_games(checked, index, identity, offer, scope, component, before, catalogs, history):
     """xc-1 (expansion_forecasts.xcomp_on, worker only): this exact ESPN player's games in the OTHER stored soccer
     competitions the history job's player-competitions.json lists for him, each enriched like the fixture's own games
@@ -690,6 +726,8 @@ def _publish(sport, budget_s=20, results_at=None):
             spent[group] += time.monotonic() - started
             continue
         identity = resolve(offer)
+        if sport == 'tennis' and offer.get('platform') == 'underdog' and history.ud_tour_twin_on():
+            identity = _tour_twin_identity(history, offer, matches, identity, checked)
         current_draw = False
         if not identity and draw_links and k in active_keys:
             identity = draw_links.lookup(offer, members.get(k))

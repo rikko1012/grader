@@ -1,0 +1,233 @@
+"""fix-expid-1220: soccer / tennis identity plumbing from the 2026-12-20 sweep (ST-3, ST-4, ST-5, ST-10).
+
+Replays of the live book labels (board reads 2026-12-20 01:54-02:13Z) against ESPN fixtures / rosters read the same night.
+Identity only: no threshold, chance rule, stake or side changes."""
+import pytest
+
+from sports import expansion_history as history
+
+
+def _side(tid, name, short=None, abbr=None):
+    return dict(id='soccer:team:espn:' + tid, name=name, short_name=short or name, abbreviation=abbr or '')
+
+
+def _soccer(comp, event, start, home, away, players):
+    return dict(competition=comp, start=start, event_id=f'soccer:espn:{comp}:{event}:{event}', status='scheduled',
+                participants=[home, away], players=players)
+
+
+# ---------------------------------------------------------------- ST-4: PrizePicks "M'gladbach" v 'Schalke 04'
+GLADBACH = _side('268', 'Borussia M\u00f6nchengladbach', 'Gladbach', 'BMG')
+SCHALKE = _side('133', 'Schalke 04', 'Schalke', 'S04')
+KICKOFF = '2026-12-20T18:30:00Z'
+
+
+def _gladbach_match():
+    players = [dict(id='soccer:player:espn:272135', name='Joe Scally', team_id=GLADBACH['id']),
+               dict(id='soccer:player:espn:318343', name='Soufian El-Faouzi', team_id=SCHALKE['id']),
+               dict(id='soccer:player:espn:220538', name='Nikola Kati\u0107', team_id=SCHALKE['id'])]
+    return _soccer('ger.1', '401884693', KICKOFF, SCHALKE, GLADBACH, players)
+
+
+def _pp(player, pid, team, teams, start=KICKOFF, code='ger.1', stat='passes_attempted'):
+    return dict(sport='soccer', platform='prizepicks', player=player, player_id='soccer:prizepicks:' + pid, team=team,
+                teams=teams, start=start, stat=stat, competition_code=code)
+
+
+def test_st4_gladbach_label_links_the_fixture(monkeypatch):
+    monkeypatch.setenv('SOCCER_VERIFIED_LINKS_1213', '1')
+    m = _gladbach_match()
+    scally = _pp('Joe Scally', '366618', "M'gladbach", ["M'gladbach", 'Schalke 04'])
+    assert history.resolve(scally, [m]) == dict(competition='ger.1', event_id=m['event_id'],
+                                                player_id='soccer:player:espn:272135')
+    katic = _pp('Nikola Katic', '366827', 'Schalke 04', ['Schalke 04', "M'gladbach"], stat='clearances')
+    assert history.resolve(katic, [m])['player_id'] == 'soccer:player:espn:220538'
+    # PrizePicks' own El-Faouzi spelling: its own checked entry (the Underdog one is keyed to the Underdog id)
+    faouzi = _pp('Soufiane El-Faouzi', '366823', 'Schalke 04', ['Schalke 04', "M'gladbach"])
+    assert history.resolve(faouzi, [m])['player_id'] == 'soccer:player:espn:318343'
+    assert history.resolve(dict(faouzi, player_id='soccer:prizepicks:1'), [m]) is None
+    assert history.resolve(dict(faouzi, start='2026-12-20T18:31:00Z'), [m]) is None     # the entry pins the kickoff
+    # still exact labels only: a near spelling of the club pairs with nothing
+    assert history.resolve(dict(scally, team='Mgladbach', teams=['Mgladbach', 'Schalke 04']), [m]) is None
+
+
+def test_st4_gladbach_alias_never_pairs_without_both_teams():
+    m = _gladbach_match()
+    other = _soccer('ger.1', '1', KICKOFF, _side('131', 'Bayer Leverkusen', 'Leverkusen', 'B04'), GLADBACH,
+                    [dict(id='soccer:player:espn:272135', name='Joe Scally', team_id=GLADBACH['id'])])
+    o = _pp('Joe Scally', '366618', "M'gladbach", ["M'gladbach", 'Schalke 04'])
+    assert history.resolve(o, [other]) is None
+    assert history.resolve(o, [m, dict(m, event_id='soccer:espn:ger.1:2:2')]) is None     # two fixtures: abstain
+
+
+# ---------------------------------------------------------------- ST-10: PrizePicks 'Newcastle' v 'Adelaide Utd'
+JETS = _side('5323', 'Newcastle Jets', 'Newcastle Jets', 'NEW')
+ADELAIDE = _side('5321', 'Adelaide United FC', 'Adelaide Utd', 'ADL')
+
+
+def _aus_match():
+    players = [dict(id='soccer:player:espn:9001', name='Max Burgess', team_id=JETS['id']),
+               dict(id='soccer:player:espn:9002', name='Ethan Alagich', team_id=ADELAIDE['id'])]
+    return _soccer('aus.1', '401892118', '2026-12-20T08:00:00Z', ADELAIDE, JETS, players)
+
+
+@pytest.mark.parametrize('start', ['2026-12-20T08:00:00Z', '2026-12-20T06:00:00Z'])
+def test_st10_newcastle_label_links_both_listed_kickoffs(start):
+    """PrizePicks listed 3 rows of event 205986 at 06:00Z and 3 at 08:00Z; ESPN has the one fixture at 08:00Z. Both
+    stay inside resolve's inclusive 2 h window (exactly 7200 s), so all six rows reach the same ESPN fixture."""
+    m = _aus_match()
+    o = _pp('Max Burgess', '283438', 'Newcastle', ['Newcastle', 'Adelaide Utd'], start=start, code=None)
+    o.pop('competition_code')
+    assert history.resolve(o, [m]) == dict(competition='aus.1', event_id=m['event_id'],
+                                           player_id='soccer:player:espn:9001')
+    o2 = _pp('Ethan Alagich', '1', 'Adelaide Utd', ['Adelaide Utd', 'Newcastle'], start=start, code=None)
+    o2.pop('competition_code')
+    assert history.resolve(o2, [m])['player_id'] == 'soccer:player:espn:9002'
+    late = dict(o, start='2026-12-20T05:59:00Z')                     # past the 2 h window: never linked
+    assert history.resolve(late, [m]) is None
+
+
+def test_st10_newcastle_alias_cannot_take_newcastle_united():
+    """'Newcastle' is Newcastle United's ESPN short name; the A-League alias belongs to ESPN 5323 only, so an eng.1
+    'Newcastle' v 'Sunderland' line keeps resolving to Newcastle United's fixture."""
+    united = _side('361', 'Newcastle United', 'Newcastle', 'NEW')
+    sunderland = _side('366', 'Sunderland', 'Sunderland', 'SUN')
+    eng = _soccer('eng.1', '7', '2026-12-20T08:00:00Z', united, sunderland,
+                  [dict(id='soccer:player:espn:1', name='Bruno Guimar\u00e3es', team_id=united['id'])])
+    aus = _aus_match()
+    aus['players'].append(dict(id='soccer:player:espn:2', name='Bruno Guimar\u00e3es', team_id=JETS['id']))
+    o = _pp('Bruno Guimaraes', '9', 'Newcastle', ['Newcastle', 'Sunderland'], start='2026-12-20T08:00:00Z', code=None)
+    o.pop('competition_code')
+    assert history.resolve(o, [eng, aus]) == dict(competition='eng.1', event_id=eng['event_id'],
+                                                  player_id='soccer:player:espn:1')
+    assert 'newcastle' in history.participant_names(JETS)
+    assert 'newcastle' not in history.participant_names(ADELAIDE)
+
+
+# ---------------------------------------------------------------- ST-5: Underdog spellings with a second surname
+UD_CASES = [
+    ('32ae3ffa-f3af-4e73-8ea1-51a3c265cca5', 'Alieu Eybi Njie', 'ita.1', '109', 'ACF Fiorentina', 'Fiorentina',
+     '107', 'Bologna FC', 'Bologna', '2026-12-20T11:30:00Z', '367743', 'Alieu Njie'),
+    ('d6df4e5c-e9ce-42b1-af9b-c9e338dfbccb', 'Alessandro Gianni Romano', 'ita.1', '2925', 'Cagliari Calcio', 'Cagliari',
+     '239', 'Torino FC', 'Torino', '2026-12-20T14:00:00Z', '6729', 'Alessandro Romano'),
+    ('47d21068-df56-45aa-b93e-8c93a56cf8ec', 'Juan Rodriguez Camejo', 'ita.1', '2925', 'Cagliari Calcio', 'Cagliari',
+     '239', 'Torino FC', 'Torino', '2026-12-20T14:00:00Z', '361506', 'Juan Rodr\u00edguez'),
+    ('5aa95393-e75b-468d-8438-ed2b5194dd45', 'Juan Berrocal Gonzalez', 'esp.1', '99', 'Malaga CF', 'M\u00e1laga',
+     '101', 'Rayo Vallecano', 'Rayo Vallecano', '2026-12-20T13:00:00Z', '262061', 'Juan Berrocal'),
+]
+
+
+@pytest.mark.parametrize('case', UD_CASES, ids=[c[1] for c in UD_CASES])
+def test_st5_underdog_second_surname_spellings(case, monkeypatch):
+    monkeypatch.setenv('SOCCER_VERIFIED_LINKS_1213', '1')
+    uid, label, comp, team, book_team, espn_team, opp, book_opp, espn_opp, start, pid, name = case
+    own, rival = _side(team, espn_team), _side(opp, espn_opp)
+    roster = [dict(id='soccer:player:espn:' + pid, name=name, team_id=own['id'])]
+    m = _soccer(comp, '1', start, own, rival, roster)
+    o = dict(sport='soccer', platform='underdog', player=label, player_id='soccer:underdog:' + uid, team=book_team,
+             teams=[book_team, book_opp], team_aliases=[[espn_team], [espn_opp]], start=start, stat='shots')
+    assert history.resolve(o, [m]) == dict(competition=comp, event_id=m['event_id'],
+                                           player_id='soccer:player:espn:' + pid)
+    assert history.resolve(dict(o, player_id='soccer:underdog:other'), [m]) is None
+    assert history.resolve(o, [dict(m, players=[dict(roster[0], team_id=rival['id'])])]) is None   # never the opponent
+    assert history.resolve(o, [dict(m, players=[dict(roster[0], name='Someone Else')])]) is None
+    monkeypatch.setenv('SOCCER_VERIFIED_LINKS_1213', '0')
+    assert history.resolve(o, [m]) is None
+
+
+# ---------------------------------------------------------------- ST-3: one tennis match, two stores, two books
+def _tennis(comp, eid, names, ids, start='2026-12-20T14:30:00Z'):
+    return {'competition': comp, 'event_id': eid, 'start': start, 'status': 'scheduled',
+            'participants': [{'id': i, 'name': n} for i, n in zip(ids, names)]}
+
+
+PAIR = ['Ekaterina Alexandrova', 'Joanna Garland']
+TOUR = _tennis('wta', 'wta:espn:wta:504-2026:187618', PAIR, ['wta:player:espn:3182', 'wta:player:espn:77'])
+LOW = _tennis('wta125', 'wta:365scores:wta125:6192:4926305', PAIR[::-1],
+              ['wta:player:365scores:51206', 'wta:player:365scores:25219'])
+UD = {'sport': 'tennis', 'platform': 'underdog', 'tour': 'wta', 'competition': 'WTA 125K Somewhere',
+      'player': 'Ekaterina Alexandrova', 'opponent': 'Joanna Garland', 'start': '2026-12-20T14:30:00Z',
+      'stat': 'games_played', 'scope': 'full_game'}
+PP = {'sport': 'tennis', 'platform': 'prizepicks', 'tour': None, 'player': 'Ekaterina Alexandrova',
+      'opponent': 'Joanna Garland', 'start': '2026-12-20T14:30:00Z'}
+TOUR_ID = {'competition': 'wta', 'event_id': TOUR['event_id'], 'player_id': 'wta:player:espn:3182'}
+LOW_ID = {'competition': 'wta125', 'event_id': LOW['event_id'], 'player_id': 'wta:player:365scores:25219'}
+
+
+def test_st3_resolve_itself_is_unchanged():
+    assert history.resolve(UD, [TOUR, LOW]) == LOW_ID          # Underdog: the 365Scores level store, as before
+    assert history.resolve(PP, [TOUR, LOW]) == TOUR_ID         # PrizePicks: the tour store (two-store rule)
+
+
+def test_st3_tour_twin_is_the_same_match_only():
+    assert history.tour_twin(UD, [TOUR, LOW], LOW_ID) == TOUR_ID
+    near = dict(LOW, start='2026-12-20T14:10:00Z')                         # 20 min apart: one match
+    assert history.tour_twin(UD, [TOUR, near], LOW_ID) == TOUR_ID
+    far = dict(LOW, start='2026-12-20T15:01:00Z')                          # 31 min apart: two matches
+    assert history.tour_twin(UD, [TOUR, far], LOW_ID) is None
+    assert history.tour_twin(UD, [TOUR], None) == TOUR_ID                  # only the tour store lists it
+    assert history.tour_twin(UD, [LOW], LOW_ID) is None
+    assert history.tour_twin(PP, [TOUR, LOW], TOUR_ID) is None             # PrizePicks already reads the tour store
+    assert history.tour_twin(dict(UD, competition='WTA Somewhere'), [TOUR, LOW], None) is None   # not a 125 label
+    assert history.tour_twin(dict(UD, tour='atp'), [TOUR, LOW], None) is None
+    swapped = dict(UD, opponent='Someone Else')
+    assert history.tour_twin(swapped, [TOUR, LOW], None) is None           # exact pair, both players
+    assert history.tour_twin(UD, [TOUR, dict(TOUR, event_id='dup')], LOW_ID) is None   # one answer only
+    chall = dict(UD, tour='atp', competition='2025 ATP Challenger Bogota', player='A B', opponent='C D')
+    atp = _tennis('atp', 'atp:espn:1', ['A B', 'C D'], ['atp:player:espn:1', 'atp:player:espn:2'])
+    assert history.tour_twin(chall, [atp], None)['player_id'] == 'atp:player:espn:1'
+
+
+class _History:
+    """The expansion_history calls _tour_twin_identity makes, with stored game counts per player id."""
+    import sqlite3
+
+    def __init__(self, counts, twin=TOUR_ID):
+        self.counts, self.twin, self.reads = counts, twin, []
+
+    def tour_twin(self, offer, matches, identity):
+        return self.twin
+
+    def _file_signature(self, path):
+        return (1, 1)
+
+    def history_games(self, path, signature, player, stat, scope, before):
+        self.reads.append((player, stat, scope))
+        return [{}] * self.counts.get(player, 0)
+
+
+def _twin(h, identity=LOW_ID, offer=UD):
+    from sports.expansion_research import _tour_twin_identity
+    return _tour_twin_identity(h, dict(offer, start='2099-01-01T00:00:00Z'), [], identity, lambda comp: f'/{comp}.db')
+
+
+def test_st3_research_takes_the_tour_identity_only_under_min_games():
+    # Alexandrova live: 4 matches in the 365Scores store, 10+ in ESPN's -> the tour identity
+    assert _twin(_History({LOW_ID['player_id']: 4, TOUR_ID['player_id']: 20})) == TOUR_ID
+    # a line with MIN_GAMES (5) or more 365Scores games keeps its identity: no shown chance moves
+    h = _History({LOW_ID['player_id']: 5, TOUR_ID['player_id']: 20})
+    assert _twin(h) == LOW_ID
+    assert h.reads == [(LOW_ID['player_id'], 'games_played', 'full_game')]
+    # the tour store has no more games: keep
+    assert _twin(_History({LOW_ID['player_id']: 3, TOUR_ID['player_id']: 3})) == LOW_ID
+    # no 365Scores answer at all -> the tour answer
+    assert _twin(_History({}), identity=None) == TOUR_ID
+    # no twin -> the resolve answer, whatever it is
+    assert _twin(_History({}, twin=None)) == LOW_ID
+    assert _twin(_History({}, twin=None), identity=None) is None
+
+
+def test_st3_research_keeps_resolve_answer_on_read_failure_and_for_components():
+    class Broken(_History):
+        def history_games(self, *a):
+            raise self.sqlite3.OperationalError('locked')
+    assert _twin(Broken({})) == LOW_ID
+    h = _History({LOW_ID['player_id']: 0, TOUR_ID['player_id']: 20})
+    assert _twin(h, offer=dict(UD, stat='fantasy_tennis')) == LOW_ID       # component line: no stored stat of its own
+
+
+def test_st3_flag(monkeypatch):
+    monkeypatch.delenv('SCOUT_TENNIS_UD_TOUR_TWIN', raising=False)
+    assert history.ud_tour_twin_on()
+    monkeypatch.setenv('SCOUT_TENNIS_UD_TOUR_TWIN', '0')
+    assert not history.ud_tour_twin_on()

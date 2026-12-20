@@ -184,6 +184,14 @@ BOOK_TEAM_ALIASES = {
     'soccer:team:espn:227': ('Club América',),            # América (v Tigres UANL exact, 2026-11-22 03:00Z, the only one)
     # close-1120 final e2e (PrizePicks LaLiga tab 531, raw pull 2026-11-21 01:50Z: team 'Celta', team_name 'Celta de Vigo')
     'soccer:team:espn:85': ('Celta',),                    # Celta Vigo (v Real Madrid exact, 2026-11-21 20:00Z, the only esp.1 fixture then)
+    # fix-expid-1220 (sweep 2026-12-20 ST-4 / ST-10, board + ESPN scoreboard reads 02:09-02:13Z):
+    # PrizePicks event 206106 "M'gladbach" v 'Schalke 04' (exact = ESPN 133) at 2026-12-20 18:30Z = ESPN ger.1 401884693,
+    # the only ger.1 fixture at that time; ESPN 268 is 'Borussia Mönchengladbach' / 'Gladbach' / 'BMG'.
+    'soccer:team:espn:268': ("M'gladbach",),
+    # PrizePicks event 205986 'Newcastle' v 'Adelaide Utd' (exact = ESPN 5321 short name) = ESPN aus.1 401892118
+    # 2026-12-20 08:00Z, the only aus.1 fixture that day; ESPN 5323 is 'Newcastle Jets' / 'Newcastle Jets' / 'NEW'.
+    # Newcastle United (eng.1) is another ESPN id: this label pairs only with a fixture team 5323 plays in.
+    'soccer:team:espn:5323': ('Newcastle',),
 }
 
 
@@ -351,6 +359,20 @@ _PLAYER_1213 = {
         ('Jordy Makengo Basambundu', 'ger.1', 'soccer:team:espn:126', 'soccer:player:espn:367558', 'Jordy Makengo'),
     'soccer:underdog:eb7b32db-95fb-4f01-96b7-9562fb49b84c':
         ('Ngalayel Mukau', 'fra.1', 'soccer:team:espn:166', 'soccer:player:espn:345988', "Ngal'ayel Mukau"),
+    # fix-expid-1220 (sweep 2026-12-20 ST-4 / ST-5): ESPN team rosters read 2026-12-20 02:12Z. Each book label adds a
+    # middle or second surname to ESPN's display name; same club, same listed position, the only roster player with
+    # that surname. 'Oscar' (Malaga), Ehizibue (Udinese) and Hidalgo (Alaves) are NOT listed: ambiguous / not on ESPN.
+    'soccer:underdog:32ae3ffa-f3af-4e73-8ea1-51a3c265cca5':     # Fiorentina #25, Forward, born 2005-05-14
+        ('Alieu Eybi Njie', 'ita.1', 'soccer:team:espn:109', 'soccer:player:espn:367743', 'Alieu Njie'),
+    'soccer:underdog:d6df4e5c-e9ce-42b1-af9b-c9e338dfbccb':     # Cagliari #4, Midfielder, born 2006-06-17
+        ('Alessandro Gianni Romano', 'ita.1', 'soccer:team:espn:2925', 'soccer:player:espn:6729', 'Alessandro Romano'),
+    'soccer:underdog:47d21068-df56-45aa-b93e-8c93a56cf8ec':     # Cagliari #15, Defender, born 2005-05-30
+        ('Juan Rodriguez Camejo', 'ita.1', 'soccer:team:espn:2925', 'soccer:player:espn:361506', 'Juan Rodr\xedguez'),
+    'soccer:underdog:5aa95393-e75b-468d-8438-ed2b5194dd45':     # Malaga #25, Defender, born 1999-02-05
+        ('Juan Berrocal Gonzalez', 'esp.1', 'soccer:team:espn:99', 'soccer:player:espn:262061', 'Juan Berrocal'),
+    # The PrizePicks spelling of the Schalke player already verified above for Underdog (same ESPN id and name).
+    'soccer:prizepicks:366823':
+        ('Soufiane El-Faouzi', 'ger.1', 'soccer:team:espn:133', 'soccer:player:espn:318343', 'Soufian El-Faouzi'),
 }
 
 
@@ -691,6 +713,48 @@ def resolve(offer, matches, links=None):
         if same and len(starts) == 2 and abs((starts[a['event_id']] - starts[b['event_id']]).total_seconds()) <= TWO_STORE_GAP_S:
             return a if a['competition'] in ('atp', 'wta') else b
     return next(iter(answer.values())) if len(answer) == 1 else None
+
+
+LOWER_LEVELS = {'atp_challenger': 'atp', 'wta125': 'wta'}     # 365Scores lower-level store -> its ESPN tour store
+
+
+def ud_tour_twin_on():
+    """fix-expid-1220 (sweep 2026-12-20 ST-3): an Underdog WTA 125 / ATP Challenger line whose 365Scores identity holds
+    under MIN_GAMES of the player's past matches reads the SAME match's identity in the ESPN tour store when that store
+    lists the exact pair (expansion_research). Rollback SCOUT_TENNIS_UD_TOUR_TWIN=0 (read per research pass): the
+    365Scores identity only, as before."""
+    return os.environ.get('SCOUT_TENNIS_UD_TOUR_TWIN', '1') != '0'
+
+
+def tour_twin(offer, matches, identity=None):
+    """The ESPN tour-store identity of an Underdog WTA 125K / ATP Challenger offer's match, or None.
+
+    The tour store is searched with resolve() itself (exact pair, both players, the offer's 2 h window, one answer
+    only) - never a looser rule. With `identity` (the 365Scores answer resolve gave) both stores must list the match at
+    most TWO_STORE_GAP_S apart (the PrizePicks two-store rule); an hour apart is two matches and nothing is returned."""
+    if offer.get('sport') != 'tennis' or offer.get('platform') != 'underdog':
+        return None
+    group = tour_label(offer.get('competition'))
+    level = ('atp_challenger' if group.startswith('ATP Challenger ') else
+             'wta125' if group.startswith('WTA 125K ') else None)
+    if level is None or COMPETITIONS[level][1] != offer.get('tour'):
+        return None
+    if identity is not None and identity.get('competition') != level:
+        return None
+    # No level label: resolve() reads the offer's tour (wta / atp) as the level, so only the tour store answers.
+    twin = resolve({**offer, 'competition': None}, matches)
+    if not twin or twin.get('competition') != LOWER_LEVELS[level]:
+        return None
+    if identity is not None:
+        starts = {m.get('event_id'): m.get('start') for m in matches
+                  if m.get('event_id') in (identity['event_id'], twin['event_id'])}
+        try:
+            gap = abs((parse_utc(starts[identity['event_id']]) - parse_utc(starts[twin['event_id']])).total_seconds())
+        except (KeyError, TypeError, ValueError):
+            return None
+        if gap > TWO_STORE_GAP_S:
+            return None
+    return twin
 
 
 def soccer_teams(offer, match):
