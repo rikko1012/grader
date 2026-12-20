@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import sqlite3
 from collections import Counter, defaultdict
 
 from . import flags, store
@@ -113,8 +114,11 @@ class _Clock:
             self.stages[self.current] = round(self.stages.get(self.current, 0.0) + t - self.since, 3)
         self.current, self.since = name, t
 
+    def expired(self):
+        return self.deadline is not None and self.mono() >= self.deadline
+
     def check(self):
-        if self.deadline is not None and self.mono() >= self.deadline:
+        if self.expired():
             raise Deadline(self.current)
 
     def close(self):
@@ -132,6 +136,12 @@ def run(con, league, now=None, deadline=None, mono=None):
         "player_team_not_in_event", "team_label_mismatch", "player_unresolved", "event_unresolved",
         "multiple_open_teams", "start_mismatch")}
     n, stopped = {"checked": 0}, None
+    # review fix: clock.check() runs only BETWEEN reads, so one slow statement (the _latest reference reads, the
+    # league-wide no-game DISTINCT) could still run into the 240 s kill with no file. With a deadline, SQLite itself is
+    # interrupted once it passes (progress handler, checked every 20k VM steps) and that counts as the deadline.
+    watch = deadline is not None and hasattr(con, "set_progress_handler")
+    if watch:
+        con.set_progress_handler(clock.expired, 20000)
     try:
         clock.stage("reference")
         teams = {t.team_id: t for _, t, _ in _latest(con, "team", "league = ?", [league], now)}
@@ -144,6 +154,13 @@ def run(con, league, now=None, deadline=None, mono=None):
         _check(_open_offers(con, league, events, now, clock), events, teams, open_teams, checks, clock, n)
     except Deadline as d:
         stopped = d.args[0] if d.args else clock.current
+    except sqlite3.OperationalError as e:
+        if not (watch and clock.expired() and "interrupt" in str(e).lower()):
+            raise
+        stopped = clock.current or "reference"
+    finally:
+        if watch:
+            con.set_progress_handler(None, 0)
     offers_checked = n["checked"]
     stage_s = clock.close()
     for c in checks.values():

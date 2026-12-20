@@ -1442,7 +1442,9 @@ def _over_exit(mb):
     or under MAX_MB ends the run and counts it as a transient peak. Never while already draining."""
     if _STATE["draining"]:
         return False
-    if not mb or mb <= MAX_MB:
+    if not mb:                                          # review: a failed RSS read is no sample - the run neither
+        return False                                    # counts nor resets (a read blip never delays a real exit)
+    if mb <= MAX_MB:
         if WATCH["over_run"]:
             WATCH["transient_peaks"] += 1
         WATCH["over_run"] = 0

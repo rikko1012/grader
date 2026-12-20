@@ -60,3 +60,55 @@ def test_debt_clears_on_the_first_turn_whatever_the_outcome(tmp_path):
         # so a population that never fits never holds the first place twice in a row
         shadow._note_skipped(db, {"cbb", "val"}, "cbb", Counter(), out, {})
         assert shadow._int_cursor(db, "skipped_runs:cbb") == 0
+
+
+def test_a_worker_killed_during_the_owed_turn_does_not_keep_it_first(tmp_path, monkeypatch):
+    """Review fix: the debt is paid when the turn is granted (beside the capture_sport cursor), so a worker killed during
+    the owed sport's cold read cannot put that sport first on every later run."""
+    from datetime import timedelta
+
+    from sports.new_sports import forecast, store
+    from sports.tests.test_new_sports_shadow_1211 import NOW, ON, build, game, iso, offer
+
+    _rescue_misses(monkeypatch)
+    order = ("cfb", "wnba", "cbb")
+    config = dict(ON, SCOUT_NS_RESCUE_ROTATION="1", SCOUT_NS_OWED_TURN="1")
+    with closing(shadow._ledger(tmp_path / shadow.LEDGER)) as db:
+        shadow._set_cursor(db, "warm_seconds:cbb", 110)
+    store.append(tmp_path / "cbb" / "history.db",
+                 [game(f"q{j}", i, pts=10 + j % 3, sport="cbb") for j in range(12) for i in range(6)]
+                 + [game("p1", i, pts=16, sport="cbb") for i in range(10)])
+    real = forecast.forecast_from_history
+
+    class Killed(BaseException):
+        pass
+
+    def killed_on_cbb(root, offer_row, *a, **k):
+        if offer_row.get("sport") == "cbb":
+            raise Killed
+        return real(root, offer_row, *a, **k)
+
+    reports = []
+    for idx in range(3):
+        at = NOW + timedelta(minutes=5 * idx)
+        for sport in order:
+            row = offer(oid=f"o{idx}", sport=sport)
+            row["observed_at"] = iso(at - timedelta(minutes=1))
+            if sport == "cfb":
+                row.update(stat="pass_att", role="QB")
+            build(tmp_path, [row], at=at, sport=sport, history=not idx)
+        if idx == 1:
+            monkeypatch.setattr(forecast, "forecast_from_history", killed_on_cbb)
+            try:
+                shadow.run(tmp_path, env=config, sports=order, now=iso(at), rss=lambda: 32)
+            except Killed:
+                reports.append(None)
+            else:
+                raise AssertionError("the owed cbb turn should have run first and been killed")
+            monkeypatch.setattr(forecast, "forecast_from_history", real)
+            continue
+        reports.append(shadow.run(tmp_path, env=config, sports=order, now=iso(at), rss=lambda: 32))
+    assert reports[0]["capture_by_sport"]["cbb"] == {"not_attempted_budget": 1}        # run 1: skipped -> owed
+    # run 2 granted cbb its owed turn and was killed inside it; run 3 must not hand cbb the first place again
+    assert reports[2].get("owed_turn") != "cbb"
+    assert set(reports[2]["capture_by_sport"]["cfb"]) <= {"inserted:ok", "inserted:insufficient_history"}   # cfb served

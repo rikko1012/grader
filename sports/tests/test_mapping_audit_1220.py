@@ -148,3 +148,38 @@ def test_scheduler_passes_a_budget_under_the_kill(monkeypatch):
     assert argv[argv.index("--budget-s") + 1] == str(mapping_audit.BUDGET_S)
     monkeypatch.setenv("SPORTS_MAPPING_AUDIT_BUDGET_S", "0")                        # rollback: no in-child deadline
     assert "--budget-s" not in scheduler.default_jobs()["mapping-audit"]["argv"]
+
+
+def test_deadline_interrupts_one_slow_statement(built, monkeypatch):
+    """Review fix: a single slow read (no clock.check() inside it) is interrupted by SQLite once the deadline passes;
+    the file is still written with complete: false instead of the child running into the scheduler's kill."""
+    finished = []
+
+    def slow_latest(con, *a, **k):
+        con.execute("WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < 50000000) "
+                    "SELECT count(*) FROM c").fetchone()
+        finished.append(True)
+        return []
+    monkeypatch.setattr(snapshots, "_latest", slow_latest)
+    con = store.connect()
+    mono = Mono(step=1.0)
+    out = mapping_audit.run(con, "nba", now=NOW, deadline=mono.t + 1.5, mono=mono)
+    con.execute("SELECT 1").fetchone()                                               # handler removed, connection usable
+    con.close()
+    assert not finished and out["complete"] is False and out["stopped_in"] == "reference"
+    doc = json.loads((snapshots.snap_root() / "nba" / "mapping_audit.json").read_text(encoding="utf-8"))
+    assert doc["complete"] is False
+
+
+def test_other_sqlite_errors_are_not_taken_for_the_deadline(built, monkeypatch):
+    import sqlite3
+
+    import pytest
+
+    def broken(con, *a, **k):
+        raise sqlite3.OperationalError("database is locked")
+    monkeypatch.setattr(snapshots, "_latest", broken)
+    con = store.connect()
+    with pytest.raises(sqlite3.OperationalError):
+        mapping_audit.run(con, "nba", now=NOW, deadline=10 ** 12, mono=Mono(0.001))
+    con.close()

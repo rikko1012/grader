@@ -626,6 +626,14 @@ def run(root, *, now=None, env=None, max_offers=MAX_OFFERS, max_settle=MAX_SETTL
             first_active = chosen[0][2] if chosen else all_sports[rot]
             next_rot = (all_sports.index(first_active) + 1) % len(all_sports)
             _set_cursor(led, "capture_sport", next_rot)
+            if owed_on and chosen and report.get("owed_turn") == first_active:
+                # svc-1220 review: the debt is paid when the turn is GRANTED (beside the cursor write above), not after
+                # the loop - a worker killed during the owed sport's cold read would otherwise keep the debt and put
+                # the same sport first on every run, starving the rest
+                try:
+                    _set_cursor(led, f"skipped_runs:{first_active}", 0)
+                except sqlite3.OperationalError as exc:
+                    report["skipped_runs_error"] = type(exc).__name__
             current, done, share_end = None, 0, None
             attempted = Counter()                   # svc-1220: forecasts attempted per sport this run
             for need, key, sport, offer, proof, title, qhash in chosen:

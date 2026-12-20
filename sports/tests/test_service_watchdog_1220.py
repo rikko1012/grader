@@ -95,3 +95,10 @@ def test_ops_names_the_watch_rule():
 def test_over_samples_env(monkeypatch, env, want):
     monkeypatch.setenv("SPORTS_SERVICE_OVER_SAMPLES", env)
     assert max(1, service._int("SPORTS_SERVICE_OVER_SAMPLES", "3")) == want
+
+
+def test_a_failed_rss_read_neither_counts_nor_resets(monkeypatch):
+    """Review fix: rss_mb() None (read failure) is not a sample under the cap - the sustained run continues."""
+    exited, seen, _ = _drive(monkeypatch, [410.0, 410.0, None, 410.0, 300.0])
+    assert exited and seen == [410.0, 410.0, None, 410.0]
+    assert service.WATCH["transient_peaks"] == 0
