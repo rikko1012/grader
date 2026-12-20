@@ -14,6 +14,7 @@ each record as bytes: at most MAX_RECORDS records per league are held, every Pri
 the limit only the least useful sportsbook / exchange rows are left out, counted on the board, never in feed order)."""
 from offer_contracts.projection_hold import initial_reason, original_side_reason
 import board_parity
+import payout_modifiers
 import card_grade_inputs
 import line_usual
 import offer_sides
@@ -1603,6 +1604,7 @@ def _build(srv, lg):
             continue
         rec, x = record_of(lg, d, m, q, view)
         board_parity.attach(rec)                    # 4.16 parity numbers, only while a SCOUT_PARITY_* row flag is on
+        payout_modifiers.attach(rec)                # pmod-1: this line's modifier and each side's own break-even (display only)
         records.append(rec)
         built.append((rec, x))
         counts[q["p"]] = counts.get(q["p"], 0) + 1

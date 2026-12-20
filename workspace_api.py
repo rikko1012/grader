@@ -31,6 +31,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 import board_parity
+import payout_modifiers
 import smoke_ns
 import letter_containment as lc
 import offer_sides
@@ -656,6 +657,7 @@ def _build(srv):
         for x in (p or {}).get("rows") or []:
             rec = record_of(x)                           # 4.16 parity numbers, only while a SCOUT_PARITY_* row flag is on;
             board_parity.attach(rec, rated=_parity_rated(x, rec, cells))   # EV / band / size only where the slip would rate it
+            payout_modifiers.attach(rec)                 # pmod-1: this line's modifier and each side's own break-even (display only)
             records.append(rec)
             index[(_book(x), str(x.get("id")))] = x
             props.setdefault((rec["event"]["id"], rec["player"]["key"], x.get("prop"), x.get("scope") or "12"), []).append((_book(x), str(x.get("id"))))
@@ -1728,6 +1730,18 @@ def _extra_books():
     if not book_providers.enabled_ids():
         return {}
     return {"extra_books": book_providers.features()}
+
+
+def get_market_column(h, srv, q, member, scratch, name):
+    """mcol-1 (A3 coverage 2026-12-20): Prediction Markets + fair % columns for one sport's board (market_column; display only, one
+    shared build per sport). SCOUT_MARKET_COLUMN=0 = the unknown-route answer."""
+    import market_column
+    sport = _sport_q(h, srv, q)
+    if not market_column.enabled() or sport is None:
+        return h.send(404, {"error": "not found"})
+    st, body = market_column.board(srv, sport)
+    # one gzip copy + ETag per shared build (a full NFL board's column is ~4 MB raw / ~130 KB gzip): 700 members never each compress it
+    return h.send_shared(("ws_market_column", sport), st, body, keep=60)
 
 
 def get_book_board(h, srv, q, member, scratch, name):
@@ -3988,7 +4002,8 @@ def post_report_problem(h, srv, q, member, scratch, name, n):
 GET = {"game-books": get_game_books, "me": get_me, "board": get_board, "line": get_line, "mine": get_mine, "results": get_results, "state": get_state, "rules": get_rules,
        "diagnostics": get_diagnostics, "hits": get_hits, "stated": get_stated, "alert-delivery":get_alert_delivery,
        "market-tools":get_market_tools, "grade-review":get_grade_review, "generate": get_generate, "build-games": get_build_games, "ev-slips": get_ev_slips, "auto-slips": get_auto_slips, "market-slips": get_market_slips, "book-board": get_book_board,
-       "sport-lines": get_sport_lines, "book-lines": get_book_lines, "pickem-ev": get_pickem_ev, "market-edge": get_market_edge}
+       "sport-lines": get_sport_lines, "book-lines": get_book_lines, "pickem-ev": get_pickem_ev, "market-edge": get_market_edge,
+       "market-column": get_market_column}
 POST = {"recheck": post_recheck, "track": post_track, "state": post_state, "alert-delivery":post_alert_delivery,
         "book-line":post_book_line, "slip-advice": post_slip_advice}
 FLAGGED_POST = {"report-problem": ("report", post_report_problem)}   # SCOUT_PARITY_REPORT only: off = the unknown-route answer
