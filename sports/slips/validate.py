@@ -31,7 +31,7 @@ from . import builder, joint, pool as poolmod, rules
 MAX_LEGS = 8
 MODES = ("load", "copy")
 
-# PP_OPEN_LINK (2026-10-28, owner switch, default OFF): an ok COPY answer also carries PrizePicks' own lineup link
+# PP_OPEN_LINK (2026-10-28; default ON since 2026-12-20, PP_OPEN_LINK=0 = off): an ok COPY answer also carries PrizePicks' own lineup link
 # (?projections=<projectionId>-<o|u>-<line_score>,...; the member's PrizePicks lineup builder opens with these picks and
 # the member enters it) or, for Underdog (no pre-fill link exists), its pick'em home. Built only from the checked current
 # legs; never an invite_code / wager_id. Same rules as the esports pplink.py (sports does not import CS2 modules).
@@ -41,7 +41,7 @@ _PP_ID = re.compile(r"^pp:([0-9]{1,15})$")
 
 
 def open_link_on(env=None):
-    return (os.environ if env is None else env).get("PP_OPEN_LINK", "").strip() == "1"
+    return (os.environ if env is None else env).get("PP_OPEN_LINK", "1").strip().lower() not in ("0", "false", "off", "no")
 
 
 def pp_link(legs):

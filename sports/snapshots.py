@@ -1550,8 +1550,9 @@ def compact_quote(q):
 
 def _ud_quote(cq, q, league):
     """PP_OPEN_LINK (2026-10-29): an Underdog quote also carries "ud", Underdog's link to that line's market screen (the
-    current Underdog board's ids - slips/udlink.py). Off, or no known market id: the quote is exactly as before."""
-    if q.get("platform") != "underdog" or not league or os.environ.get("PP_OPEN_LINK", "").strip() != "1":
+    current Underdog board's ids - slips/udlink.py). Default ON since 2026-12-20; PP_OPEN_LINK=0 (off), or no known market id: the
+    quote is exactly as before."""
+    if q.get("platform") != "underdog" or not league or os.environ.get("PP_OPEN_LINK", "1").strip().lower() in ("0", "false", "off", "no"):
         return cq
     from .slips import udlink
     lk = udlink.link_for(league, q.get("offer_id"))

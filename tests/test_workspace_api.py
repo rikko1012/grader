@@ -1033,8 +1033,12 @@ def test_seven_hundred_members_with_full_pages_fit_the_cache():
 
 
 # ---- open links and EV through the route
-def test_open_link_only_behind_its_flag(env, monkeypatch):
+def test_open_link_is_on_by_default_and_its_rollback_removes_it(env, monkeypatch):
+    """unpark-1220: server.PP_OPEN_LINK is pplink.enabled() at import, on with no env; PP_OPEN_LINK=0 (False here) removes it."""
+    import pplink
+    assert server.PP_OPEN_LINK == pplink.enabled() and pplink.enabled({}) is True
     legs = pair(env, "prizepicks")
+    monkeypatch.setattr(server, "PP_OPEN_LINK", False)
     assert "open" not in check(env, legs)[1]["entries"]["prizepicks"]
     monkeypatch.setattr(server, "PP_OPEN_LINK", True)
     e = check(env, legs)[1]["entries"]["prizepicks"]
