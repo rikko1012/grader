@@ -126,6 +126,21 @@ def active(srv, league, now):
     }
 
 
+def cached(srv, league, now):
+    """Already published handoffs only. This cannot wait on or initiate an upstream read.
+
+    _read replaces the entire groups map when a read completes. Its dictionaries
+    and price lists are never edited in place, so a reader can pin that map
+    even while the next request holds the league lock.
+    """
+    slot = _CACHE.get(league)
+    setting = os.environ.get("SCOUT_LIVE_BOOK_PRICES", "").strip().lower()
+    if not slot or slot["srv"] is not srv or setting in ("off", "false", "no", "0"):
+        return {}
+    groups = slot["groups"]
+    return {k: v if v[0] <= now else (v[0], []) for k, v in groups.items() if now - v[0] <= _KEEP}
+
+
 def revision(groups):
     # For a given book/game, identical timestamps with different rows
     # invalidate both pulls. An empty revision can never produce a quote.

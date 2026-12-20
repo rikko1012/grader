@@ -694,3 +694,46 @@ html[data-ui-v3] #u-hub #hub-detail .rf-panel h3{font-family:Manrope,Inter,syste
  #u-hub .rx-body :is(.rx-gaps,.rx-signals)>article{transition:box-shadow .18s,border-color .18s}
  #u-hub .rx-bar button,dialog.rx-sheet .rx-menu button{transition:background-color .15s,border-color .15s,color .15s}
 }
+
+/* Leave the price marker at the actual break-even on every row, even when a
+   single feed only provides two of the three measures. */
+#u-hub .rx-body .rx-signals .rx-chart>[data-axis=Model] i{background:var(--pg-left,var(--sc-link))}
+#u-hub .rx-body .rx-signals .rx-chart>[data-axis=Market] i{background:var(--pg-right,var(--sc-accent))}
+#u-hub .rx-body .rx-signals .rx-chart>[data-axis=Entry] i{background:var(--sc-faint)}
+#u-hub .rx-body .rx-chart>div b{font-variant-numeric:tabular-nums;font-size:14px}
+#u-hub .rx-body .rx-signals .rx-sources{
+ display:grid;gap:6px;border-radius:10px;background:color-mix(in srgb,var(--sc-s2) 75%,transparent);
+ padding:12px 13px;box-shadow:inset 0 0 0 1px var(--sc-hair);font-size:13px;line-height:1.45
+}
+#u-hub .rx-body .rx-signals .rx-sources>span{font-weight:630}
+#u-hub .rx-body .rx-signals .rx-sources p{margin:0;font-size:13px;color:var(--sc-muted);overflow-wrap:anywhere}
+#u-hub .rx-body .rx-signals .rx-sources>small:not(:first-child){border-top:1px solid var(--sc-edge);margin-top:3px;padding-top:10px}
+#u-hub .rx-body .rx-signals .rx-sources>div{display:grid;grid-template-columns:minmax(72px,1fr) auto minmax(66px,auto);align-items:center;gap:9px}
+#u-hub .rx-body .rx-signals .rx-sources small{color:var(--sc-muted);font-size:12px}
+#u-hub .rx-body .rx-signals .rx-sources>div :is(b,small){text-align:right;font-variant-numeric:tabular-nums}
+#u-hub .rx-body .rx-signals .rx-sources>div b{font-weight:675}
+html[data-ui-v3] #u-hub #hub-board-section .rx-body .rx-signals article>footer{
+ display:grid;grid-template-columns:auto minmax(76px,1fr) auto;gap:10px;align-items:center;
+ padding:13px 0 0;border-top:1px solid var(--sc-edge);margin-top:auto
+}
+#u-hub .rx-body .rx-signals article>footer>span{color:var(--sc-muted);text-align:left;font-size:12px;line-height:1.4}
+#u-hub .rx-body .rx-signals article>footer>span:first-child{grid-column:span 2}
+#u-hub .rx-body .rx-signals .rx-gap-val b{font:760 18px/1.25 Manrope,Inter,system-ui,sans-serif;letter-spacing:-.035em}
+#u-hub .rx-body .rx-signals .rx-gap-val small{font-size:12px;white-space:nowrap}
+#u-hub .rx-body .rx-signals article>footer button{color:var(--pg-left,var(--sc-link));min-height:40px}
+html[data-ui-v3][data-v3-page] .sc-tabbar.sc-v3-tabs a:not([aria-current=page]){
+ color:var(--sc-faint)!important;-webkit-text-fill-color:currentColor
+}
+html[data-ui-v3][data-v3-page] .sc-tabbar.sc-v3-tabs a[aria-current=page]{color:var(--pg-left,var(--sc-link))!important}
+@media(max-width:780px){
+ html[data-ui-v3] #u-hub #hub-board-section .rx-body .rx-form tr>td:nth-child(n+17){border-top:1px solid var(--sc-edge);padding-top:9px}
+}
+@media(max-width:369px){
+ html[data-ui-v3] #u-hub #hub-board-section .rx-body .rx-signals article>footer{grid-template-columns:1fr auto;gap:5px 8px}
+ #u-hub .rx-body .rx-signals article>footer>span{grid-column:1!important}
+ #u-hub .rx-body .rx-signals article>footer>button{grid-area:1/2/3/3}
+ #u-hub .rx-body .rx-signals .rx-sources{padding:10px}
+ html[data-ui-v3] #u-hub #hub-board-section[data-rx-mode] .h-toolbar #hub-views-toggle{padding-inline:6px;gap:0}
+ html[data-ui-v3] #u-hub #hub-board-section[data-rx-mode] .h-toolbar #hub-views-toggle span{display:none}
+ html[data-ui-v3] #u-hub #hub-board-section[data-rx-mode] .h-toolbar #hub-platform button{padding-inline:4px}
+}

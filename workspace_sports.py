@@ -1209,6 +1209,7 @@ def _retained_starters(s, notices):
             rec["scout"] = new["scout"]
             rec.pop("parity", None)
             board_parity.attach(rec)
+            payout_modifiers.attach(rec)       # A retained quote must lose the withdrawn side's edge too.
             x["books"] = old["books"]
         else:
             # Keep the previous hold, chances, quote, move and history exactly

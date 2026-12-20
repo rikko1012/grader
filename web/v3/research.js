@@ -98,8 +98,8 @@
    }
    let refreshPrice=0,nextExpiry=Infinity;
    function recheckAt(until){
-     const at=Date.parse(until);
-     if(!(at>currentTime)||at>=nextExpiry||at-currentTime>15000)return;
+     const at=finite(until)?until:Date.parse(until);
+     if(!(at>currentTime)||at>=nextExpiry||at-currentTime>16000)return;
      nextExpiry=at;
      clearTimeout(refreshPrice);
      refreshPrice=setTimeout(()=>{nextExpiry=Infinity;refreshQuotes();},Math.max(30,at-currentTime+5));
@@ -112,13 +112,70 @@
    };
    const unavailable=r=>C.started(r)||!!env.unavailableReason(r);
    const ctx={unavailable,now:()=>currentTime,tally:C.tallies,trend:r=>trend(r,R.hits),team,market:r=>mxRow(r)};
+   // The richer contract is optional. A new board, withdrawn quote or unknown
+   // settlement basis must never borrow an older estimate for the same nickname.
+   const controlledMarkets=new Set();
+   const columnPath=sp=>'market-column?sport='+sp;
+   const eligibleMarkets=()=>W.ScoutConsensus&&(!document.hidden&&H.section==='board'&&H.view!=='games')&&
+     (['form','signals'].includes(pane)||f.book||f.agree||['book','residual'].includes(f.order));
+   function fetchColumns(){
+     if(!eligibleMarkets())return;
+     for(const sp of ['nba','nfl']){
+       if((H.sport==='all'||H.sport===sp)&&pool.some(r=>r.sport===sp)&&allowed().includes(sp))request(columnPath(sp),30000);
+     }
+   }
+   function financials(r,m){
+     const adapter=W.ScoutConsensus;
+     if(!adapter||!m.side||unavailable(r)||!['nba','nfl'].includes(r.sport))return m;
+     const price=adapter.payout(r,m.side,currentTime);
+     if(price){
+       m.payout=price;
+       if(finite(price.until))recheckAt(price.until);
+     }
+     if(r.payout&&['prizepicks','underdog'].includes(r.offer.platform)&&(!price||price.be==null)){
+       m.be=null;m.versus=null;
+     }
+     const doc=data(columnPath(r.sport));
+     // Once a sport has handed off its exact board, a withdrawn or stale price
+     // must not fall through to the older, less specific book comparison.
+     if(doc?.version==='mcol-1'&&doc.sport===r.sport)controlledMarkets.add(r.sport);
+     if(controlledMarkets.has(r.sport)&&['underdog','prizepicks'].includes(r.offer.platform)&&
+         r.market.line_type==='standard'&&r.market.period==='full_game'){
+       m.book=null;m.residual=null;
+     }
+     if(!doc)return m;
+     const market=adapter.market(r,m.side,doc,currentTime);
+     if(market){
+       m.consensus=market;
+       recheckAt(market.until);
+       if(market.fair){
+         m.book=market.fair.gap!=null?market.fair.p:null;
+         m.residual=m.book!=null?100*market.fair.gap:null;
+       }
+     }
+     return m;
+   }
+   function priceSources(m){
+     const quote=m.consensus, price=m.payout;
+     const rows=(quote?.pm||[]).map(item=>'<div><span>'+e(item.label||display(item.platform))+'</span><b>'+pct(item.p)+'</b><small>'+
+       (item.held?'Price only':item.gap!=null?plus(item.gap*100)+' pts':'Midpoint')+'</small></div>').join('');
+     const source=quote?.fair?.gap!=null?quote.fair:null;
+     const sub=source&&Array.isArray(source.books)&&source.books.length?
+       '<p>'+e(source.books.map(x=>display(String(x))).join(' · '))+'</p>':'';
+     const note=price?.label&&price.multiplier!=null&&price.multiplier!==1?
+       '<p>'+e(price.label)+(price.be!=null?' · '+pct(price.be)+' break-even':'')+'</p>':'';
+     if(!rows&&!sub&&!note)return '';
+     return '<div class="rx-sources">'+(source?'<span>'+e(Array.isArray(source.families)?source.families.length:source.families)+' independent sources'+
+       (source.disagree?' · Model gap ≥ 5 pts':'')+'</span>'+sub:'')+(rows?'<small>Contract midpoints · Model minus price</small>'+rows:'')+note+'</div>';
+   }
    function meta(r){
-     if(!memo.has(r))memo.set(r,M.metrics(r,ctx));
+     if(!memo.has(r))memo.set(r,financials(r,M.metrics(r,ctx)));
      return memo.get(r);
    }
    function update(x){f=M.clean(x);active=!!Object.keys(f).length;}
    function prepare(src){
      pool=src;classify=null;currentTime=C.serverNow();memo=new WeakMap();
+     fetchColumns();
      if(f.team||f.match||f.order==='team'||H.view==='games')fetchTeam();
    }
    const category=r=>(classify||(classify=M.lineTypes(pool)))(r);
@@ -143,7 +200,7 @@
      return true;
    }
    const ids=()=>[...new Set(['prizepicks','underdog',...(env.EXTRA||[]).map(x=>x.id),...Array.from($('hub-platform')?.querySelectorAll('[data-hub="book"]')||[],b=>b.dataset.id).filter(x=>x!=='all')])];
-   const display=id=>({prizepicks:'PrizePicks',underdog:'Underdog'}[id]||(env.EXTRA||[]).find(x=>x.id===id)?.label||pool.find(r=>r.offer.platform===id)?.offer.platform_label||id);
+   const display=id=>({prizepicks:'PrizePicks',underdog:'Underdog',fanduel:'FanDuel',betrivers:'BetRivers',unibet_au:'Unibet AU',hardrockbet:'Hard Rock Bet',kalshi:'Kalshi',polymarket:'Polymarket'}[id]||(env.EXTRA||[]).find(x=>x.id===id)?.label||pool.find(r=>r.offer.platform===id)?.offer.platform_label||id);
    function setApps(a){
      if(appsEdited||!a)return;
      order=M.strings(a.order,40).filter(id=>ids().includes(id));
@@ -288,7 +345,7 @@
      return head('Form at this line','Recent results at each offer, on the side the Grader chose.',
       sel('sortForm',f.order||'',[['','Board order'],...Object.entries(orderNames)],'Order form rows'))+
       paginate(list,rs=>table(headers,rs.map(r=>{
-        const m=meta(r), s=m.side, name=['O','U'][['over','under'].indexOf(s)]||'', line=r.offer.line;
+        const m=meta(r), s=m.side, name=['Over','Under'][['over','under'].indexOf(s)]||'', line=r.offer.line;
         const rank=rankMap(r);
         const state=(m.avg==null&&!m.streak?'rx-no-trend ':'')+(m.book==null&&m.team==null&&!rank&&m.versus==null?'rx-no-context':'');
         return '<tr class="'+state+'"><td>'+player(r)+'</td><td>'+prop(r)+'</td><td>'+button('open',text(name+' '+line,r.offer.platform_label),key(r))+'</td>'+
@@ -300,12 +357,14 @@
    }
    function bookEnd(r,sd){
      const p=M.chance(r,sd,currentTime), v=M.entry(r,sd,currentTime), g=M.grade(r,sd,currentTime);
+     const source=W.ScoutConsensus?.payout(r,sd,currentTime), cost=r.payout&&W.ScoutConsensus&&['nba','nfl'].includes(r.sport)?source?.be:v?.be;
+     if(source?.until)recheckAt(source.until);
      const line=button('open',peg(r,sd)+'<small>'+e(r.offer.platform_label||r.offer.platform)+'</small>',key(r),'class="rx-price"');
      const q=r.offer[sd], offer=finite(q.ask)?fix(100*q.ask,1)+'¢ ask':
        finite(q.price)&&q.price>1?'Decimal '+fix(q.price,2):
        finite(q.payout)&&r.offer.platform==='underdog'?'Payout ×'+fix(q.payout,2):'';
      return line+(offer?'<small>'+e(offer)+'</small>':'')+'<div class="rx-track">'+(g?'<b>'+e(g)+'</b> ':'')+(p!=null?pct(p)+' model':offer?'':'Line only')+'</div>'+
-       (v?'<small>'+pct(v.be)+' BE'+(v.ev!=null?' · '+plus(100*v.ev)+'% EV':'')+'</small>':'')+
+       (cost!=null?'<small>'+pct(cost)+' BE'+(v?.ev!=null&&Math.abs(v.be-cost)<=.00051?' · '+plus(100*v.ev)+'% EV':'')+'</small>':'')+
        (category(r)==='standard'?'':'<small>'+e(kinds[category(r)])+'</small>');
    }
    function gapRail(lo,hi,diff,diffPct){
@@ -570,20 +629,23 @@
      }).join('')));
    }
    function signalView(){
-     const results=list.map(r=>[r,meta(r)]).filter(([,x])=>x.model!=null&&x.book!=null);
-     const eligible=results.filter(([,x])=>x.be!=null);
+     const results=list.map(r=>[r,meta(r)]).filter(([,x])=>x.model!=null&&(x.book!=null||x.consensus?.pm?.length));
+     const eligible=results.filter(([,x])=>x.be!=null&&x.book!=null);
      const selected=results.filter(([,x])=>flag==='both'?x.be!=null&&x.model>x.be&&x.book>x.be:
-       flag==='split'?x.be!=null&&(x.model>x.be)!==(x.book>x.be):true);
+       flag==='split'?x.be!=null&&x.book!=null&&(x.model>x.be)!==(x.book>x.be):
+       flag==='contracts'?x.consensus?.pm?.length:flag==='wide'?Math.abs(x.residual)>=5:true);
      selectedForBuild=selected.map(([r])=>r);
      selected.sort(([,a],[,b])=>Math.abs(b.residual)-Math.abs(a.residual));
      const top=head('Model vs. market','Compare the same side at the exact line. A gap can indicate a changing role or missing context. Open the player to check the evidence.',
-       sel('signals',flag,[['','All comparisons'],['both','Both above cost'],['split','Disagree on value']],'Compare signals'));
+       sel('signals',flag,[['','All comparisons'],['both','Both above cost'],['split','Disagree on value'],['wide','Gap of 5+ pts'],['contracts','Contract prices']],'Compare signals'));
+     if(!selected.length&&['nba','nfl'].some(sp=>pending.has(columnPath(sp))))return top+empty('Checking current prices','Matching the player, period, line and side across sources.');
+     if(!selected.length&&flag)return top+empty('No comparisons match this filter','Choose All comparisons to see every verified pair in view.',button('resetSignal','All comparisons'));
      if(!selected.length)return top+empty('No matching price pairs','A comparison needs a current model and an independent two-sided market for this exact line. Narrower views also need a verified entry break-even.',button('all','Clear filters'));
      const kpi='<div class="rx-kpis"><div>'+text(results.length,'Matched lines')+'</div><div>'+text(eligible.filter(([,x])=>x.model>x.be&&x.book>x.be).length,'Both above cost')+'</div><div>'+text(eligible.filter(([,x])=>(x.model>x.be)!==(x.book>x.be)).length,'Disagree on value')+'</div></div>';
      return top+kpi+paginate(selected,rows=>'<div class="rx-signals">'+rows.map(([r,x])=>{
-       const need=x.be==null?'No entry price':x.model>x.be&&x.book>x.be?'Both above cost':x.model>x.be?'Model only above cost':x.book>x.be?'Market only above cost':'Both at or below cost';
-       const marks=[['Model',x.model],['Market',x.book],['Entry',x.be]].map(([l,v],i)=>'<div><span>'+l+'</span><span class="rx-lane"><i style="width:'+(v==null?0:100*v)+'%"></i>'+(x.be!=null?'<u style="left:'+x.be*100+'%"></u>':'')+'</span><b>'+pct(v)+'</b></div>').join('');
-       return '<article><header>'+player(r)+'<div>'+text((x.side==='over'?'Over ':'Under ')+r.offer.line+' '+r.market.stat_label,r.offer.platform_label+' · '+r.market.period_label)+'</div></header><div class="rx-chart">'+marks+'</div><footer>'+text(plus(x.residual)+' pts','Model − market')+
+       const need=x.book==null?'Contract price only':x.be==null?'No entry price':x.model>x.be&&x.book>x.be?'Both above cost':x.model>x.be?'Model only above cost':x.book>x.be?'Market only above cost':'Both at or below cost';
+       const marks=[['Model',x.model],['Market',x.book],['Entry',x.be]].filter(([,v])=>v!=null).map(([l,v])=>'<div data-axis="'+l+'"><span>'+l+'</span><span class="rx-lane"><i style="width:'+(v==null?0:100*v)+'%"></i>'+(x.be!=null?'<u style="left:'+x.be*100+'%"></u>':'')+'</span><b>'+pct(v)+'</b></div>').join('');
+       return '<article><header>'+player(r)+'<div>'+text((x.side==='over'?'Over ':'Under ')+r.offer.line+' '+r.market.stat_label,r.offer.platform_label+' · '+r.market.period_label)+'</div></header><div class="rx-chart">'+marks+'</div>'+priceSources(x)+'<footer>'+(x.residual!=null?'<div class="rx-gap-val">'+text(plus(x.residual)+' pts','Model − market')+'</div>':'')+
          '<span>'+need+'</span>'+button('open','Evidence '+icon('arrow'),key(r))+'</footer></article>';
      }).join('')+'</div>',24)+'<p class="rx-foot">Entry is the break-even chance from the listed payout. Every comparison keeps the original grade, stake and restrictions.</p>';
    }
@@ -750,6 +812,7 @@
        case 'order':update({...f,order:id,asc:f.order===id&&!f.asc});page=H.page=0;break;
        case 'reset':clear();H.page=0;break;
        case 'resetSituation':situation='any';page=0;break;
+       case 'resetSignal':flag='';page=0;refresh();return;
        case 'all':flag='';actions['clear-filters']();return;
        case 'resetPlayers':club=search=H.q='';page=0;break;
        case 'retryHeat':request('community',90000,true);break;

@@ -164,6 +164,42 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
 
+  # These use only local fixtures. Offline installs don't load Playwright, so
+  # include the research controls in the same PR gate as the existing mobile UI.
+  member-browser-tests-research:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r requirements-test.txt playwright==1.63.0
+      - run: python -m playwright install --with-deps chromium
+      - name: Exercise the member research surface with real clicks
+        run: >-
+          python -m pytest -q --junitxml=test-results/browser-research.xml
+          tests/test_player_splits_browser.py
+          tests/test_player_research_calls_browser.py
+          tests/test_player_line_tape_browser.py
+          tests/test_pricing_1220_browser.py
+          tests/test_research_consensus_browser.py
+          tests/test_research_defense_browser.py
+          tests/test_research_focus_browser.py
+          tests/test_research_game_views_browser.py
+          tests/test_research_pool_browser.py
+          tests/test_research_tickets_browser.py
+          tests/test_research_updates_browser.py
+          tests/test_research_views_browser.py
+      - name: Preserve test results even when checks fail
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: browser-research-test-results-${{ github.run_attempt }}
+          path: test-results/browser-research.xml
+          if-no-files-found: warn
+          retention-days: 14
+
   full-history:
     if: github.event_name == 'workflow_dispatch'
     needs: offline-tests

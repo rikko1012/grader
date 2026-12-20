@@ -13,8 +13,8 @@ Per app (side = over / under):
                                 payout" (prizepicks.py) whose boost is not published either. The break-even is never guessed
                                 (grader.DEFAULTS pp_implied 0.65 / 0.35 has no source).
   Underdog                      the side's payout_multiplier m (documented per-pick modifier, help article 13780101): m = 1.0 ->
-                                2-pick Standard 3.5x published, 3.5 ** -1/2 = 53.5%; m != 1.0 -> gradecore.payouts.modifier_break_even
-                                (2, m), labelled "assumed" (Underdog does not publish how modifiers combine: MODIFIER_RULE)
+                                2-pick Standard 3.5x published, 3.5 ** -1/2 = 53.5%. A modified pick has no verified threshold.
+                                The historical classifier's assumed estimate is never an edge or an NBA/NFL member price.
   Sleeper / HotStreak           1 / the side's payout multiplier (entry = product of pick multipliers; the 65% price hold's number)
   Dabble                        1 / the side's price (its own unit; pairs sum to ~1.0 in 1/price - book_providers.json)
   sportsbooks (decimal price)   1 / price
@@ -24,12 +24,9 @@ import math
 import os
 
 VERSION = "pmod-1"                                 # not "pm-1": that tag is LOL_RECORD_PER_PROP (MODEL_VERSIONS.md)
-PP_POWER_2 = 3.0
-UD_STANDARD_2 = 3.5
 DFS_PAYOUT = ("sleeper", "hotstreak")
 DFS_PRICE = ("dabble",)
 LABEL = {"goblin": "Goblin", "demon": "Demon", "promo": "Promo", "standard": "Standard"}
-PP_PUBLISHED = ("standard", "over only", "under only")     # line types the Power table prices; anything else: no number
 PP_UNPUBLISHED = {"goblin": "PrizePicks does not publish the payout of a goblin pick",
                   "demon": "PrizePicks does not publish the payout of a demon pick",
                   "promo": "PrizePicks does not publish the boosted payout of a promo pick"}
@@ -56,8 +53,15 @@ def _r(x):
 
 
 def _side(rec, side):
-    o = ((rec.get("offer") or {}).get(side)) or {}
-    return o if o.get("offered") is not False else None
+    o = (rec.get("offer") or {}).get(side)
+    return o if isinstance(o, dict) and o.get("offered") is True else None
+
+
+def _standard(plat):
+    """Use the same verified two-pick table as the board. No fallback multiplier."""
+    from gradecore import parity
+    table = parity.break_even(plat)
+    return _r(table["be"]) if table else None
 
 
 def classify(rec):
@@ -65,7 +69,7 @@ def classify(rec):
     from gradecore import payouts
     offer, market = rec.get("offer") or {}, rec.get("market") or {}
     plat = str(offer.get("platform") or "").split(":", 1)[0]
-    lt = str(market.get("line_type") or "standard").lower()
+    lt = str(market.get("line_type") or "unknown").lower()
     out = {"version": VERSION, "platform": plat, "modifier": "standard", "label": "Standard",
            "break_even": {"over": None, "under": None}, "multiplier": {"over": None, "under": None}, "basis": None,
            "assumed": False, "reason": None}
@@ -74,25 +78,28 @@ def classify(rec):
         if lt in PP_UNPUBLISHED:
             out.update(modifier=lt, label=LABEL[lt], reason=PP_UNPUBLISHED[lt])
             return out
-        if lt not in PP_PUBLISHED:                  # e.g. sports adapters' "unknown" odds_type: never priced as standard
+        if lt != "standard" or payouts.unpriced_pp(offer):
             out.update(modifier=lt, label=lt.title(), reason="PrizePicks payout for this line type is not known")
             return out
-        v = PP_POWER_2 ** -0.5
-        for s in ("over", "under"):
-            if _side(rec, s) is not None:
-                be[s] = _r(v)
+        v = _standard(plat)
+        marks = [offer[s].get("payout") for s in ("over", "under")]
+        if not v or any(m is not None and not (_num(m) and m == 1) for m in marks):
+            out.update(reason="No verified standard payout for this line")
+            return out
+        be.update(over=v, under=v)
         out["basis"] = "pp_power2"
         return out
     if plat == "underdog":
-        mods = []
+        mods, standard = [], _standard(plat)
         for s in ("over", "under"):
             o = _side(rec, s)
             m = (o or {}).get("payout")
             if o is None or not _num(m) or m <= 0:
                 continue
             mult[s] = _r(m)
-            if abs(m - 1.0) < 1e-9:
-                be[s] = _r(UD_STANDARD_2 ** -0.5)
+            if m == 1:
+                if lt == "standard":
+                    be[s] = standard
             else:
                 be[s] = _r(payouts.modifier_break_even(2, float(m)))
                 mods.append(m)
@@ -108,7 +115,7 @@ def classify(rec):
         field = "payout" if plat in DFS_PAYOUT else "price"
         for s in ("over", "under"):
             m = (_side(rec, s) or {}).get(field)
-            if _num(m) and m > 0:
+            if _num(m) and m > 1:
                 mult[s] = _r(m)
                 be[s] = _r(1.0 / m)
         out.update(modifier="fixed" if plat in DFS_PAYOUT else "price", label="Fixed payout" if plat in DFS_PAYOUT else "Price",
@@ -119,7 +126,8 @@ def classify(rec):
         import dfs_platforms
         if plat in ("splash", "epick"):
             for s in ("over", "under"):
-                be[s] = _r(dfs_platforms.own_implied(plat, rec, s))
+                if _side(rec, s):
+                    be[s] = _r(dfs_platforms.own_implied(plat, rec, s))
             out.update(modifier="price", label="Price", basis="own_implied")
             return out
     except Exception:                               # noqa: BLE001 - no table: the block says so below
@@ -136,17 +144,53 @@ def classify(rec):
     return out
 
 
-def side_edge(rec, block=None):
-    """Grader chance of its side minus that side's own break-even (pts as a fraction), or None. Display only. None on a line
-    whose chance is withheld (price age, role change, held projection): break-even + edge would print the hidden chance."""
+def released_chance(rec):
+    """Grader's published side, conditional on a decision for the two sports boards.
+
+    Neither an old price nor another book's read may reveal a held forecast by subtraction.
+    """
     s = rec.get("scout") or {}
-    if s.get("chance_withheld"):
-        return None
+    o, extra = rec.get("offer") or {}, rec.get("extra") or {}
     side, p = s.get("side"), s.get("p_side")
-    b = (block or rec.get("payout") or {}).get("break_even") or {}
-    if side not in ("over", "under") or not _num(p) or not _num(b.get(side)):
+    if (side not in ("over", "under") or not _num(p) or not 0 <= p <= 1 or s.get("chance_withheld")
+            or s.get("letter_held") or s.get("hold") or s.get("uncalibrated")
+            or (s.get("offer_fact") or {}).get("actionable") is False or rec.get("inventory_only")
+            or (rec.get("state") or {}).get("kind") not in (None, "ok", "fresh", "ready")
+            or (rec.get("event") or {}).get("status") not in (None, "scheduled")
+            or o.get("platform") and not _side(rec, side)):
         return None
-    return round(p - b[side], 4)
+    if rec.get("sport") not in ("nba", "nfl") and (rec.get("sport") or s.get("p_push") is None):
+        return p
+    if extra and (not extra.get("own_record") or extra.get("line_chance")):
+        return None
+    po, pu, push = s.get("p_over"), s.get("p_under"), s.get("p_push")
+    if (not all(_num(x) and 0 <= x <= 1 for x in (po, pu, push)) or push >= 1
+            or abs(po + pu + push - 1) > .0002 or abs(p - s["p_" + side]) > .0002):
+        return None
+    p = p / (1 - push)
+    if not 0 <= p <= 1:
+        return None
+    shown = s.get("shown") or {}
+    if shown.get("basis") == "excl_push":
+        value = shown.get("p_side", shown.get("p_" + side))
+        if (not _num(value) or not 0 <= value <= 1 or abs(value - p) > .0002
+                or not _num(shown.get("p_push")) or abs(shown["p_push"] - push) > .0002):
+            return None
+        return value
+    return p
+
+
+def side_edge(rec, block=None):
+    """Model minus own break-even as a fraction. An assumption is never a price."""
+    block = block or rec.get("payout") or {}
+    side = (rec.get("scout") or {}).get("side")
+    b = (block.get("break_even") or {}).get(side)
+    if block.get("assumed") or not _num(b) or not 0 < b < 1:
+        return None
+    p = released_chance(rec)
+    if p is None:
+        return None
+    return round(p - b, 4)
 
 
 def compact(blk):
@@ -175,6 +219,10 @@ def attach(rec):
         return rec
     try:
         blk = classify(rec)
+        if rec.get("sport") in ("nba", "nfl") and blk.get("assumed"):
+            # Preserve the observed multipliers. Do not publish the hypothetical
+            # threshold or an implied standard threshold on the other leg.
+            blk.update(break_even={}, reason="Underdog does not publish how modified picks combine")
         e = side_edge(rec, blk)
         if e is not None:
             blk["edge_vs_own_break_even"] = e
