@@ -743,13 +743,18 @@ def _publish(sport, budget_s=20, results_at=None):
             spent[group] += time.monotonic() - started
             continue
         identity = resolve(offer)
-        if sport == 'tennis' and offer.get('platform') == 'underdog' and history.ud_tour_twin_on():
+        twin_on = sport == 'tennis' and offer.get('platform') == 'underdog' and history.ud_tour_twin_on()
+        if twin_on and identity:
             identity = _tour_twin_identity(history, offer, matches, identity, checked, twin_memo,
                                            (previous.get(k) or {}).get('identity'))
         current_draw = False
         if not identity and draw_links and k in active_keys:
             identity = draw_links.lookup(offer, members.get(k))
             current_draw = bool(identity)
+        if twin_on and not identity:
+            # ST-3 review: the tour store answers a line with no identity only after the current-draw link found none,
+            # so a draw-linked 365Scores line (which can already show a chance) is never re-keyed
+            identity = _tour_twin_identity(history, offer, matches, None, checked, twin_memo)
         sig = entry_sig(identity, False)                 # read BEFORE the store is read: a later write re-reads it
         if sig is not None:
             new_sigs[k] = sig

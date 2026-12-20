@@ -384,3 +384,33 @@ def test_st3_publish_saves_the_tour_identity_flag_on_only(tmp_path, monkeypatch)
     monkeypatch.setattr(r.boards, 'board', lambda q: (200, {'offers': [o, bp]}))
     r._publish('tennis', budget_s=8, results_at=now)
     assert r.saved('tennis')['players'][r.key(bp)]['identity'] == LOW_ID
+
+
+def test_st3_draw_linked_line_is_never_rekeyed(tmp_path, monkeypatch):
+    """Review of 54f84201a: a line resolve() cannot name but the current-draw link can (book 'Daniil Sarksian' v 365Scores
+    'Sarksian D.') keeps its 365Scores draw identity even when the ESPN tour store lists the exact pair at the same time;
+    the tour store answers a line with no identity only after the draw link found none."""
+    from sports import expansion_research as r, tennis_draw_links as links
+    from sports.tests.test_tennis_draw_links_1214 import NOW, START, game, quote
+    monkeypatch.setenv('SCOUT_EXPANSION_DATA_DIR', str(tmp_path))
+    monkeypatch.setattr(r, 'now_utc', lambda: NOW)
+    (tmp_path / 'tennis').mkdir()
+    o, m = quote(), game()
+    atp = {'competition': 'atp', 'event_id': 'atp:espn:atp:1-2026:5', 'start': START, 'status': 'scheduled',
+           'participants': [{'id': 'atp:player:espn:1', 'name': 'Daniil Sarksian'},
+                            {'id': 'atp:player:espn:2', 'name': 'M Rifqi Fitriadi'}]}
+    assert history.resolve(o, [m, atp]) is None
+    assert history.tour_twin(o, [m, atp], None)['player_id'] == 'atp:player:espn:1'
+    draw = links.checked([o], [m, atp], NOW).lookup(o, o)
+    assert draw and draw['competition'] == 'atp_challenger'
+    monkeypatch.setattr(r.boards, 'board', lambda q: (200, {'offers': [o]}))
+    history.atomic_json(tmp_path / 'tennis' / 'current-matches.json', [m, atp])
+    r._publish('tennis', budget_s=8, results_at=NOW)
+    fact = r.saved('tennis')['players'][r.key(o)]
+    assert fact['identity'] == draw and fact.get('current_draw_link')
+    # without the draw link (switched off) the tour store is the only identity
+    monkeypatch.setenv('SCOUT_TENNIS_CURRENT_DRAW', '0')
+    (tmp_path / 'tennis' / 'research-carry.json').unlink(missing_ok=True)
+    (tmp_path / 'tennis' / 'research.json').unlink(missing_ok=True)
+    r._publish('tennis', budget_s=8, results_at=NOW)
+    assert r.saved('tennis')['players'][r.key(o)]['identity']['player_id'] == 'atp:player:espn:1'
