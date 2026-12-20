@@ -21,6 +21,15 @@
  const compact={signals:'Market',gaps:'Line gaps',community:'Crowd'};
  const typeIcon={
    list:'M4 6h1m4 0h11M4 12h1m4 0h11M4 18h1m4 0h11',check:'M4 13l5 5L20 6',
+   hoops:'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0M6 6l12 12M6 18 18 6M3 11a8 8 0 0 1 10 10M11 3a8 8 0 0 0 10 10',
+   football:'M3 17Q3 3 17 3h4v4Q21 21 7 21H3zM8 7l9 9M10 14l4-4M5 13l6 6M13 5l6 6',
+   pitch:'M21.5 12a9.5 9.5 0 1 1-19 0 9.5 9.5 0 1 1 19 0M12 7l4.5 3.5-1.7 5.1H9.2l-1.7-5.1zM12 7V3M16.5 10.5 21 9M7.5 10.5 3 9M9.2 15.6l-2.4 4M14.8 15.6l2.4 4',
+   hockey:'M3 10a9 4 0 1 0 18 0 9 4 0 1 0-18 0M3 10v5a9 4 0 1 0 18 0v-5M7 14v3m3-2v3',
+   diamond:'M2.5 12 12 2.5l9.5 9.5L12 21.5zM9 11h6v3l-3 2-3-2z',
+   racket:'M21.5 12a9.5 9.5 0 1 1-19 0 9.5 9.5 0 1 1 19 0M4 7q10 0 14-2M6 19q0-10 14-2M4 7q6 1 9 3',
+   reticle:'M19 12a7 7 0 1 1-14 0 7 7 0 1 1 14 0M2 12h6m8 0h6M12 2v6m0 8v6M12 12h.1',
+   valor:'M4 4v6l8 10h4L4 4zM20 4 13 13h4l3-4V4z',
+   arena:'M4 3l4 1 10 11-3 3L4 7zM13 19l6-6m-2 4 4 4M4 21l4-4m-3-4 6 6M14 7l3-3 4-1-1 4-3 3M6 15l2-2',
    board:'M4 5h16v14H4zM4 10h16M4 14h16M10 10v9',
    form:'M3 18h18M5 15V8m5 7V5m5 10v-4m5 4V7',
    signals:'M3 7h11m4 0h3M3 12h4m4 0h10M3 17h8m4 0h6M14 5h4v4h-4zM7 10h4v4H7zM11 15h4v4h-4z',
@@ -303,6 +312,86 @@
      mode.title=mode.textContent.trim();mode.setAttribute('aria-label',mode.title);
      mode.insertAdjacentHTML('afterbegin',icon(mode.dataset.id==='list'?'list':'games',18));
    }
+   // Reflect the board's *resolved* sport tabs. A checking placeholder, a
+   // configured league or a stale count alone never creates an active board.
+   const sportsBar=$('hub-sports'),sportMenu=document.createElement('button');
+   const competitions={
+     nba:['NBA','Basketball','hoops'],wnba:['WNBA','Basketball','hoops'],
+     cbb:['CBB','College basketball','hoops'],nfl:['NFL','Football','football'],
+     cfb:['CFB','College football','football'],mlb:['MLB','Baseball','diamond'],
+     soccer:['Soccer','','pitch'],tennis:['Tennis','','racket'],nhl:['NHL','Hockey','hockey'],
+     cs2:['CS2','Counter-Strike 2','reticle'],lol:['LoL','League of Legends','arena'],
+     valorant:['Valorant','','valor'],dota:['Dota 2','','arena'],cod:['CoD','Call of Duty','reticle']
+   };
+   const digital=new Set(['cs2','lol','dota','valorant','cod']);
+   sportMenu.className='rx-sport-list';sportMenu.type='button';sportMenu.hidden=true;
+   sportMenu.setAttribute('aria-haspopup','dialog');
+   sportsBar?.before(sportMenu);
+   function sportsNow(){
+     return Array.from(sportsBar?.querySelectorAll('button[data-hub="sport"][data-id]:not([hidden]):not(:disabled)')||[])
+       .map(el=>({id:el.dataset.id,on:el.getAttribute('aria-pressed')==='true',amount:el.querySelector('span:not(.h-n-wait)')?.textContent.trim()||''}));
+   }
+   let lastSport='', alignFrame=0;
+   function anchorSport(){
+     if(!sportsBar||H.section!=='board'||!matchMedia('(max-width:780px)').matches)return;
+     const shown=sportsNow(),current=shown.find(x=>x.on);
+     if(!current)return;
+     const key=current.id+'|'+shown.map(o=>o.id).join('+')+'|'+sportsBar.clientWidth;
+     if(key===lastSport||!sportsBar.clientWidth)return;
+     lastSport=key;
+     cancelAnimationFrame(alignFrame);
+     alignFrame=requestAnimationFrame(()=>{
+       if(!sportsBar.isConnected||!sportsBar.clientWidth||sportsBar.scrollWidth<=sportsBar.clientWidth)return;
+       const entries=Array.from(sportsBar.querySelectorAll('button[data-hub=sport]')),index=entries.findIndex(b=>b.getAttribute('aria-pressed')==='true');
+       if(index<0)return;
+       // Show the selected sport next to its peers. Reserve room for the
+       // whole label at either extreme and leave member-initiated scroll alone.
+       const bounds=sportsBar.getBoundingClientRect(),selected=entries[index],type=digital.has(selected.dataset.id);
+       let first=selected;
+       for(let i=index-1;i>=0;i--){
+         const b=entries[i];
+         if(b.dataset.id!=='all'&&digital.has(b.dataset.id)!==type)break;
+         if(selected.getBoundingClientRect().right-b.getBoundingClientRect().left>bounds.width-26)break;
+         first=b;
+       }
+       const margin=first===entries[0]?0:9;
+       sportsBar.scrollLeft+=first.getBoundingClientRect().left-bounds.left-margin;
+     });
+   }
+   function paintSports(){
+     const all=sportsNow(),rows=all.filter(x=>x.id!=='all'),checking=!!sportsBar?.querySelector('[data-reserving]');
+     const count=rows.length,open=dlg.open&&dlg.dataset.kind==='sports';
+     sportMenu.hidden=!open&&!count;
+     sportMenu.setAttribute('aria-expanded',String(open));
+     const label=count+(count===1?' sport':' sports');
+     sportMenu.setAttribute('aria-label','Choose a sport, '+label+' with lines'+(checking?', checking more':''));
+     const content='<span>'+label+'</span>'+icon('down',15);
+     if(sportMenu.dataset.html!==content){sportMenu.innerHTML=content;sportMenu.dataset.html=content;}
+     anchorSport();
+     if(!open)return;
+     const pick=({id,on,amount})=>{
+       const [title,sub,symbol]=id==='all'?['All sports','','board']:competitions[id]||[SPORTS[id]||id.toUpperCase(),'','board'];
+       const total=/^\d+$/.test(amount)?Number(amount).toLocaleString('en-US'):'';
+       return button('chooseSport','<span class="rx-game-icon">'+icon(symbol,21)+'</span><span class="rx-game-name"><strong>'+e(title)+'</strong>'+
+         (sub?'<small>'+e(sub)+'</small>':'')+'</span>'+
+         (total?'<span class="rx-game-count">'+e(total)+'</span>':'')+
+         (on?'<span class="rx-game-check">'+icon('check',15)+'</span>':''),id,'aria-pressed="'+on+'"');
+     };
+     const group=(name,items)=>items.length?'<section aria-label="'+name+'"><h3>'+name+'</h3><div>'+items.map(pick).join('')+'</div></section>':'';
+     const book=H.book&&H.book!=='all'?display(H.book):'All apps';
+     setMarkup(dlg.querySelector('.rx-sports-menu'),
+       '<p>'+e(book)+' · '+label+' with lines'+(checking?' · Checking more…':'')+'</p>'+
+       all.filter(row=>row.id==='all').map(pick).join('')+
+       group('Sports',rows.filter(x=>!digital.has(x.id)))+
+       group('Esports',rows.filter(x=>digital.has(x.id))));
+   }
+   if(sportsBar&&typeof MutationObserver!=='undefined'){
+     new MutationObserver(paintSports).observe(sportsBar,{childList:true,subtree:true,characterData:true,attributes:true,attributeFilter:['disabled','aria-pressed','hidden']});
+   }
+   sportMenu.addEventListener('click',()=>{
+     openSheet('<h2 id="rx-title">Choose a sport</h2><div class="rx-sports-menu"></div>','','sports');
+     paintSports();
+   });
    const appMenu=document.createElement('button');
    appMenu.type='button';appMenu.className='rx-book-list';appMenu.hidden=true;
    appMenu.setAttribute('aria-haspopup','dialog');
@@ -865,7 +954,7 @@
      list=shown;selectedForBuild=shown;
      const mode=H.view==='games'?'games':pane;
      if(mode!==currentPane){page=0;currentPane=mode;}
-     drawBar();appOrder();paintApps();followBook();
+     drawBar();appOrder();paintSports();paintApps();followBook();
      try{updates?.paint();}catch{updateArea.hidden=true;}
      const special=mode!=='board'&&(mode!=='games'||list.length);
      host.classList.toggle('rx-replace',!!special);
@@ -1086,6 +1175,7 @@
        if(!env.cardOpen())(target?.isConnected?target:bar.querySelector('[aria-pressed="true"]'))?.focus({preventScroll:true});
        return;
      }
+     if(dlg.dataset.kind==='sports'){paintSports();(sportMenu.hidden?appMenu:sportMenu).focus({preventScroll:true});return;}
      if(dlg.dataset.kind==='books'){paintApps();appMenu.focus({preventScroll:true});return;}
      const dest=dlg.dataset.kind==='pages'?'more':'filters';
      drawBar();bar.querySelector('[data-rx='+dest+']')?.focus({preventScroll:true});
@@ -1097,6 +1187,11 @@
      switch(action){
        case 'pane':if(dlg.open)dlg.close();show(id);return;
        case 'more':menu();return;
+       case 'chooseSport':{
+         const selected=sportsNow().find(x=>x.id===id);
+         if(!selected){paintSports();C.say('Available sports changed. Choose another sport.');return;}
+         dlg.close();if(!selected.on)actions.sport(id);return;
+       }
        case 'book':{
          const entry=bookItems().find(x=>x.id===id);
          if(!entry){paintApps();C.say('App availability changed. Choose another app.');return;}

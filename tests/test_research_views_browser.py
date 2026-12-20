@@ -71,3 +71,52 @@ def test_research_modes(browser, env, monkeypatch, width, theme):
         assert not page.errors
     finally:
         c.close()
+
+
+@pytest.mark.parametrize("width,theme", [(320, "light"), (390, "dark"), (1280, "light")])
+def test_sport_picker_reflects_resolved_tabs_and_preserves_book_row(browser, env, monkeypatch, width, theme):
+    c, p = open_board(browser, env, monkeypatch, "/#all-sports", {"width": width, "height": 740}, theme)
+    p.set_default_timeout(6000)
+    try:
+        p.wait_for_function("document.querySelectorAll('#hub-sports button[data-hub=sport]').length>=3")
+        p.wait_for_timeout(200)
+        trigger = p.locator(".rx-sport-list")
+        rail = p.locator("#hub-sports")
+        book = p.locator("#hub-platform")
+        choices = p.locator("dialog.rx-sheet[open] .rx-sports-menu")
+        sports = sorted(rail.locator("[data-hub=sport]").evaluate_all("ns=>ns.map(n=>n.dataset.id)"))
+        assert "all" in sports
+        assert trigger.inner_text().strip() == f"{len(sports)-1} sports"
+        if width < 450:
+            assert book.bounding_box()["width"] > 100
+            assert book.bounding_box()["y"] >= rail.bounding_box()["y"] + rail.bounding_box()["height"] - 1
+            assert book.locator("[data-id=all]").is_visible()
+        trigger.click()
+        capture(p, f"{width}-{theme}-sports")
+        assert sorted(choices.locator("[data-rx=chooseSport]").evaluate_all("ns=>ns.map(n=>n.dataset.rid)")) == sports
+        assert choices.locator("[data-rid=all]").count() == 1
+        assert choices.locator("section[aria-label=Sports] [data-rid=nba]").count() == 1
+        assert choices.locator("section[aria-label=Esports] [data-rid=cs2]").count() == 1
+        assert choices.evaluate("n=>n.scrollWidth<=n.clientWidth+1")
+        p.keyboard.press("Escape")
+        p.wait_for_function("document.activeElement.matches('.rx-sport-list')")
+        trigger.click()
+        choices.locator("[data-rid=nba]").click()
+        p.wait_for_selector('#hub-sports [data-id=nba][aria-pressed=true]')
+        assert not choices.is_visible()
+        trigger.click()
+        assert choices.locator("[data-rid=nba]").get_attribute("aria-pressed") == "true"
+        # Inventory changes while the menu is already open. A reservation is not a sport.
+        p.evaluate("""() => {
+          const tab=document.querySelector('#hub-sports button[data-id=cs2]');
+          const check=document.createElement('button');
+          check.dataset.reserving='cs2'; check.disabled=true;
+          tab.replaceWith(check);
+        }""")
+        p.wait_for_function("!document.querySelector('.rx-sports-menu [data-rid=cs2]')")
+        assert choices.locator("[data-rx=chooseSport]").count() == len(sports) - 1
+        assert not p.errors
+        no_h_scroll(p)
+    finally:
+        c.close()
+
