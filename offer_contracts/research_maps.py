@@ -103,8 +103,10 @@ def collect(sport, source, now, deadline):
     return out
 
 
-def attach(doc, data, limit, encode):
-    """Map labels consume spare bytes only, after every offer, forecast and regular history."""
+def attach(doc, data, limit, encode, *, field="research_maps"):
+    """The supplement consumes spare bytes only, after every offer, forecast and regular history."""
+    if field not in ("research_maps", "research_boxes"):
+        return
     if not isinstance(data, dict) or not data or len(data) > MAX_OFFERS:
         return
     left = min(MAX_BYTES, limit - len(encode(doc)) - 128)  # member._canon always emits ASCII
@@ -123,7 +125,7 @@ def attach(doc, data, limit, encode):
         except (TypeError, KeyError, IndexError, ValueError):
             continue
     if keep:
-        doc["research_maps"] = keep
+        doc[field] = keep
 
 
 def _add_segments(sport, row, pos, more):

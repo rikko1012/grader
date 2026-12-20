@@ -672,6 +672,9 @@ def _other(rec, result, original):
     for (eid, stat), values in seen.items():
         if len(values) == 1:
             by[eid].setdefault("stats", {})[stat] = next(iter(values))
+    if sport in ("wnba","cbb","nhl","mlb","cfb") and result["comparable"] and snap.get("research_boxes"):
+        from offer_contracts import research_boxes
+        research_boxes.merge(sport, snap["research_boxes"], x["row"], by)
     for row in rows:
         stats = row.setdefault("stats", {})
         if ident["stat"] in BOX:

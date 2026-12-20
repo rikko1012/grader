@@ -242,6 +242,7 @@ def _combine(sport, base, prior, captures, now):
            "analysis_at": (base or {}).get("built_at"), "feeds": feeds, "rows": rows, "counts": counts}
     doc.pop("research_weather", None)  # Leave every line and optional historical log its full budget.
     doc.pop("research_maps", None)
+    doc.pop("research_boxes", None)
     m.fit_rows(doc, m.MAX_ROWS, m.MAX_BYTES)
     counts.update(rows=len(rows), rows_joined=sum("forecast" in r for r in rows),
                   awaiting_analysis=sum(r.get("quote", {}).get("missing_reason") == "refresh_pending" for r in rows))
@@ -319,6 +320,9 @@ def current(root, sport, env, now=None):
         if sport in ("valorant", "cod") and captures and base and result and base.get("research_maps") and research_on:
             from offer_contracts import research_maps
             research_maps.attach(result, base["research_maps"], m.MAX_BYTES, m._canon)
+        if sport in ("wnba","cbb","cfb","nhl","mlb") and captures and base and result and base.get("research_boxes") and research_on:
+            from offer_contracts import research_maps
+            research_maps.attach(result, base["research_boxes"], m.MAX_BYTES, m._canon, field="research_boxes")
         if result:
             _CACHE[sport] = (key, prior, result)
         else:

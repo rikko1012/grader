@@ -776,7 +776,7 @@ def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_B
         except Exception as exc:
             counts["rotation_unavailable"] = type(exc).__name__
         rotation.clear()
-    cfb_calendar, map_logs = [], {}
+    cfb_calendar, map_logs, box_logs = [], {}, {}
     if src_ok and rows and (root / sport / "history.db").exists():
         # Use spare bytes for exact-opponent meetings and map forecasts after every offer has its place.
         try:
@@ -785,6 +785,8 @@ def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_B
                                        max_bytes - len(_canon(doc).encode()) - 128, budget_s - (clock() - t0),
                                        **({"metrics":counts} if sport in ("nhl", "cfb") else {}),
                                        **({"map_logs":map_logs} if sport in ("valorant", "cod") and
+                                          env.get("SCOUT_RESEARCH_1220") != "0" else {}),
+                                       **({"box_logs":box_logs} if sport in ("wnba","cbb","cfb","nhl","mlb") and
                                           env.get("SCOUT_RESEARCH_1220") != "0" else {}),
                                        **({"cfb_calendar":cfb_calendar} if sport == "cfb" and
                                           env.get("SCOUT_RESEARCH_1220") != "0" else {}))
@@ -827,11 +829,16 @@ def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_B
             add_weather(doc, player_research_cfb.collect(cfb_calendar, rows, now.timestamp()), max_bytes)
         except Exception:
             pass  # A malformed calendar cannot affect the base publication.
-    if map_logs and budget_s - (clock() - t0) > .25:
+    if (map_logs or box_logs) and budget_s - (clock() - t0) > .25:
         try:
             from offer_contracts import research_maps
-            data = research_maps.collect(sport, map_logs, now, time.monotonic() + .12)
-            research_maps.attach(doc, data, max_bytes, _canon)
+            if box_logs:
+                from offer_contracts import research_boxes
+                data = research_boxes.collect(sport, box_logs, now, time.monotonic() + .12)
+                research_maps.attach(doc, data, max_bytes, _canon, field="research_boxes")
+            else:
+                data = research_maps.collect(sport, map_logs, now, time.monotonic() + .12)
+                research_maps.attach(doc, data, max_bytes, _canon)
         except Exception:
             pass  # Optional labels never displace or block offers.
     return doc
@@ -1028,6 +1035,7 @@ def board(root, sport, env=None, now=None):
     public = regate(doc, env)
     if not research_on:  # Also honor rollback while the file is still from the previous build.
         public.pop("research_maps", None)
+        public.pop("research_boxes", None)
         public.pop("research_weather", None)
     body = _canon(public).encode("utf-8")
     _BOARD[sport] = (key, body)

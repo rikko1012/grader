@@ -28,7 +28,7 @@ LOG_ONLY={"nhl":{"minutes":("minutes",)}}
 
 
 def card(rows, sport, player_id, market, line, scope='full_game', positions=None, *, before,context_filter=None,
-         known_by=None,game_limit=200,include_map_stats=False):
+         known_by=None,game_limit=200,include_map_stats=False,include_box_stats=False):
     """A line-specific log, actual denominators and data provenance for the existing card.
 
     before is the prop's start time. Current research can use records collected later
@@ -79,6 +79,11 @@ def card(rows, sport, player_id, market, line, scope='full_game', positions=None
         for g in games:
             if g['event_id'] not in latest or latest[g['event_id']]['known_at']<g['known_at']:latest[g['event_id']]=g
         games=sorted(latest.values(),key=lambda g:datetime.fromisoformat(g['start'].replace('Z','+00:00')),reverse=True)
+        if include_box_stats and scope == 'full_game':
+            # The latest correction has already won. Expose only references for the bounded final pass.
+            by_event = {r['event_id']: r['stats'] for r in selected if r['scope'] == scope}
+            for game in games[:20]:
+                game['box_stats'] = by_event[game['event_id']]
     def tally(n):
         w=games[:n]
         return {'n':len(w),'over':sum(g['value']>line for g in w),'under':sum(g['value']<line for g in w),
