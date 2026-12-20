@@ -275,3 +275,10 @@ def test_hub_js_prints_no_status_label_on_rows():
     v3 = (web / "v3" / "player.js").read_text(encoding="utf-8")
     assert "researchRow(r) && />\\s*Research\\s*</.test(st.pick" in v3
     assert "researchRow(r) && /^Research$/.test(hold.textContent.trim())" in v3
+
+
+# ---------------------------------------------------------------- review follow-ups
+def test_hub_failed_refresh_keeps_view_only_rows_as_info():
+    js = (Path(__file__).resolve().parents[1] / "web" / "upgrade-hub.js").read_text(encoding="utf-8")
+    assert "const failedView=!!R.boards[r.sport]?.refreshFailed&&(infoOnly(r)||notOffered(r)||C.oneSided(r)||!!r.extra);" in js
+    assert "disabled>${failedView?'Info':add[0]}</button>" in js
