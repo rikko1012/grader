@@ -4054,6 +4054,9 @@ def handle(h, srv, method, path, q, n=0, prefix=None):
         fn = get_team_odds if team_odds.on() else None   # to-1 (SCOUT_TEAM_ODDS): off, "team-odds" is the unknown-route answer
     if fn is None and method == "POST" and name in FLAGGED_POST and board_parity.on(FLAGGED_POST[name][0]):
         fn = FLAGGED_POST[name][1]
+    if fn is None and method == "GET" and name in ("research", "research-split", "defense-rankings"):
+        import research_api                          # research-1220 (RESEARCH_TABS_1220, on unless "0"): off = the unknown route
+        fn = research_api.ROUTES[name] if research_api.on() else None
     if fn is None:
         if method == "GET":
             return h.send(404, {"error": "not found"})
