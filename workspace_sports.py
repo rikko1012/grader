@@ -849,7 +849,7 @@ def record_of(lg, doc, m, q, view):
          "lean": lean, "start": ev.get("start_utc"), "started": bool(ev.get("started") or ev.get("locked")), "e": m.get("e"), "pid": m.get("pid"), "name": m.get("n") or "", "team": team, "st": m.get("st"),
          "scope": scope, "rev": rec["offer"]["revision"], "read_rev": rec["scout"]["read_rev"], "rid": rid, "pkey": pkey, "variant":q.get('v'),
          "line_type": rec["market"]["line_type"], "oid": oid}
-    if not sc and str(signal.get("b") or "").startswith("av_"):
+    if str(signal.get("b") or "").startswith("av_"):
         # fix-labels-1220 (D7): server-side only (never in the board body) - workspace_listings names the same fact on period rows
         x["av"], x["av_t"] = signal["b"], signal.get("t")
     if (lg in ("nba", "nfl") and held is None and not wh and not no_stake

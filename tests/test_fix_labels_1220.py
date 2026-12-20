@@ -130,6 +130,13 @@ def test_d7_listed_row_of_a_ruled_out_player_states_the_fact(monkeypatch):
     # another player / game is untouched; the rollback restores the row's own wording
     other = {"index": {("underdog", "other"): {"av": "av_out", "e": eid, "pid": "nfl:player:espn:9"}}}
     assert json.loads(next(iter(lists.build("nfl", other, source(now), now)["cards"].values()))[0])["scout"]["hold"]["short"] == "Player stats"
+    # the real primary-board index entry: a quote WITH a forecast held by av-1 (the usual case) is named too
+    q = {"p": "underdog", "r": "offer:underdog:3", "l": 40.5, "o": [1, 1], "f": "f1", "x": dict(AV)}
+    m = {"k": "k", "e": eid, "pid": pid, "n": "Sam Game", "st": "pass_yds", "mk": None}
+    _, x = ws.record_of("nfl", {"fc": {"f1": {"m": "sm-1", "po": .4, "pu": .6, "pp": 0, "mu": 38.0}}}, m, q, {})
+    assert x["av"] == "av_out"
+    real = {"index": {("underdog", x["rid"]): x}}
+    assert json.loads(next(iter(lists.build("nfl", real, source(now), now)["cards"].values()))[0])["scout"]["hold"]["short"] == "Ruled out"
     monkeypatch.setenv("SCOUT_LISTED_RULED_OUT", "0")
     assert json.loads(next(iter(lists.build("nfl", snap, source(now), now)["cards"].values()))[0])["scout"]["hold"]["short"] == "Player stats"
 
@@ -192,7 +199,10 @@ def test_ns8_one_label_and_team_order_per_match():
 
 def test_ns1_refresh_pending_row_has_no_status_label(monkeypatch):
     rec = wn._bare_record(_ns_row(_ns_offer(), pending=True), "valorant")
-    assert rec["scout"]["hold"]["short"] == "No forecast" and rec["scout"]["validation"]["label"] == "No forecast"
+    # a pending quote may still have a saved forecast (member.py ns-sweep-1212): never "Updating", never "No forecast"
+    assert rec["scout"]["hold"]["short"] == "Line only" and rec["scout"]["validation"]["label"] == "Line only"
+    assert "No forecast" not in _texts(rec)
+    assert wn._bare_record(_ns_row(_ns_offer()), "valorant")["scout"]["hold"]["short"] == "No forecast"   # not pending: as before
     assert not any(w in _texts(rec) for w in STATUS)
     assert all(rec["scout"][k] is None for k in ("side", "grade", "units", "p_side", "projection")) and not rec["slip_ok"]
     monkeypatch.setenv("SCOUT_NO_STATUS_LABELS", "0")
@@ -257,6 +267,11 @@ def test_st1_no_board_record_carries_a_status_label(sport, monkeypatch):
 
 
 def test_hub_js_prints_no_status_label_on_rows():
-    js = (Path(__file__).resolve().parents[1] / "web" / "upgrade-hub.js").read_text(encoding="utf-8")
+    web = Path(__file__).resolve().parents[1] / "web"
+    js = (web / "upgrade-hub.js").read_text(encoding="utf-8")
     assert '<span role="status">Updating</span>' not in js
     assert "Checking the updated price." not in js
+    # the v3 card keeps hiding the soccer / tennis history chip under its new wording
+    v3 = (web / "v3" / "player.js").read_text(encoding="utf-8")
+    assert "researchRow(r) && />\\s*Research\\s*</.test(st.pick" in v3
+    assert "researchRow(r) && /^Research$/.test(hold.textContent.trim())" in v3

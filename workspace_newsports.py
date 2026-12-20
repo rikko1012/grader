@@ -335,11 +335,15 @@ def _bare_record(row, sport):
     def side(name):
         v = (o.get("sides") or {}).get(name)
         return {"offered": v is not None, "payout": (v or {}).get("multiplier"), "price": None}
-    if (row.get("quote") or {}).get("missing_reason") == "refresh_pending" and not remote.no_status_labels_on():
-        # fix-labels-1220 (NS-1): with the flag on, a pending row keeps the definite coverage wording above ("No forecast" /
-        # "Stat not graded" / "Line not graded"); the quote keeps missing_reason for the ops counters
+    pending = (row.get("quote") or {}).get("missing_reason") == "refresh_pending"
+    if pending and not remote.no_status_labels_on():
         reason, short = "The book just updated this line. The next analysis runs automatically.", "Updating"
     games = _past_games(row, sport)
+    if pending and remote.no_status_labels_on():
+        # fix-labels-1220 (NS-1): a quote not yet joined to this snapshot - possibly a line whose saved forecast still exists
+        # (member.py ns-sweep-1212) - states what the row shows, never "Updating" and never "No forecast"; the quote keeps
+        # missing_reason for the ops counters
+        reason, short = ("Past results at this stat and period.", "Research") if games else ("The app lists this line.", "Line only")
     if games and sport=="valorant" and row["research_log"].get("prior_only"):
         reason = "Previous series only. This matchup or lineup has not been confirmed by VLR."
     rec = {"sport": sport,
