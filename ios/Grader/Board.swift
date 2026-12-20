@@ -131,5 +131,6 @@ enum PhoneBridge {
         }
 #endif
         c.addUserScript(WKUserScript(source:script,injectionTime:.atDocumentEnd,forMainFrameOnly:true))
+        c.addUserScript(WKUserScript(source:ClipboardSupport.script,injectionTime:.atDocumentEnd,forMainFrameOnly:true))
     }
 }

@@ -86,17 +86,19 @@ import UniformTypeIdentifiers
         }
 #if DEBUG && targetEnvironment(simulator)
         let flags=ProcessInfo.processInfo.arguments
-        if flags.contains("--open-lab") {study = .empty}
+        let launchRoute=flags.contains("--open-lab") ? "lab":(route ?? "home")
         if flags.contains("--fixture") {
             let action=flags.first(where:{$0.hasPrefix("--screen=")})?.dropFirst(9) ?? "board"
             guard ["board","card","slips","more","edge","picks","lines","lab","tools","cs2","sport","potd","maps","compact","nfl","history","evidence","match","search"].contains(String(action)) else{return}
             load(URL(string:"http://127.0.0.1:8764/?screen=\(action)#/board?sport=\(action=="cs2" || action=="maps" ? "cs2":(action=="nfl" ? "nfl":"nba"))")!)
             return
         }
+#else
+        let launchRoute=route ?? "home"
 #endif
         ready=true
         if let line=inbound{inbound=nil;openShared(line);return}
-        await quickAction(route ?? "home")
+        await quickAction(launchRoute)
     }
     private func hasMemberSession()async ->Bool {
         // Only check existence. WebKit owns the secure cookie and performs every authenticated request.
@@ -197,7 +199,7 @@ import UniformTypeIdentifiers
         discardExport();abandonAuth();generation=UUID();inbound=nil;retryLine=nil;edgeTask?.cancel()
         web.stopLoading()
         issue=nil;lastSiteURL=nil;signingIn=false;inFlightLogin=false;pending=nil;lastGesture=nil
-        study=nil;auxPage=false;dialog?.cancel();dialog=nil
+        study=nil;auxPage=false;dismissSiteDialog()
         loading=true;web.isHidden=true
         // A new WKWebView drops in-memory back-forward snapshots of the prior account.
         let old=web
@@ -209,6 +211,7 @@ import UniformTypeIdentifiers
     }
     @Published var revision=0
     private func replaceBrowser() {
+        dismissSiteDialog()
         discardExport()
         let config=web.configuration
         let w=WKWebView(frame:.zero,configuration:config)
@@ -218,6 +221,11 @@ import UniformTypeIdentifiers
         w.scrollView.alwaysBounceVertical=true
         w.scrollView.refreshControl=control
         web=w;revision+=1
+    }
+    private func dismissSiteDialog() {
+        let pendingDialog=dialog
+        dialog=nil
+        pendingDialog?.cancel()
     }
     func goBack() {
         if signingIn {cancelLogin();return}
@@ -240,7 +248,7 @@ import UniformTypeIdentifiers
     private func loginFailed(_ id:UUID, cancelled:Bool=false) {
         guard attempt==id else{return}
         cancelLogin()
-        if !cancelled {
+        if !cancelled,dialog==nil,!signingOut {
             dialog=SiteDialog(message:"Sign-in didn’t finish. Check your connection and try signing in again.",accept:{},decline:nil)
         }
     }
@@ -345,7 +353,7 @@ import UniformTypeIdentifiers
             if u.path=="/auth/logout" {
                 abandonAuth();generation=UUID();retryLine=nil;lastSiteURL=nil;pending=nil;lastGesture=nil
                 signingOut=true;logoutNeeded=true;loading=true
-                edgeTask?.cancel();discardExport();study=nil
+                edgeTask?.cancel();dismissSiteDialog();discardExport();study=nil
                 if u.host != Site.callbackHost {
                     decisionHandler(.cancel)
                     load(Site.memberRoot.appendingPathComponent("auth/logout"))
@@ -364,7 +372,8 @@ import UniformTypeIdentifiers
             (Site.https(u) || ["mailto","tel","prizepicks","underdog","discord"].contains(u.scheme?.lowercased() ?? "")) {
             lastGesture=nil
             UIApplication.shared.open(u,options:[:]){[weak self] ok in
-                if !ok {self?.dialog=SiteDialog(message:"This destination could not be opened on this iPhone.",accept:{},decline:nil)}
+                guard !ok,let self,self.web===w,!self.signingOut,self.dialog==nil else{return}
+                self.dialog=SiteDialog(message:"This destination could not be opened on this iPhone.",accept:{},decline:nil)
             }
         }
     }
@@ -437,6 +446,7 @@ import UniformTypeIdentifiers
     func webView(_ w:WKWebView,didFailProvisionalNavigation navigation:WKNavigation!,withError error:Error){if w===web{navigationError(error)}}
     func webViewWebContentProcessDidTerminate(_ w:WKWebView){
         guard w===web,!clearing else{return}
+        dismissSiteDialog()
         if signingOut{failure("Sign-out did not finish.");return}
         if inFlightLogin {
             abandonAuth();signingOut=false;loading=false
@@ -448,21 +458,13 @@ import UniformTypeIdentifiers
         if let u=w.url,Site.firstParty(u),!u.path.hasPrefix("/auth/") {w.reload()}else{retry()}
     }
     func webView(_ w:WKWebView,runJavaScriptAlertPanelWithMessage message:String,initiatedByFrame frame:WKFrameInfo,completionHandler:@escaping ()->Void) {
-        guard frame.isMainFrame,Site.firstParty(frame.request.url),dialog==nil else{completionHandler();return}
+        guard w===web,!signingOut,!inFlightLogin,frame.isMainFrame,Site.firstParty(frame.request.url),dialog==nil else{completionHandler();return}
         dialog=SiteDialog(message:String(message.prefix(650)),accept:completionHandler,decline:nil)
     }
     func webView(_ w:WKWebView,runJavaScriptConfirmPanelWithMessage message:String,initiatedByFrame frame:WKFrameInfo,completionHandler:@escaping (Bool)->Void) {
-        guard frame.isMainFrame,Site.firstParty(frame.request.url),dialog==nil else{completionHandler(false);return}
+        guard w===web,!signingOut,!inFlightLogin,frame.isMainFrame,Site.firstParty(frame.request.url),dialog==nil else{completionHandler(false);return}
         dialog=SiteDialog(message:String(message.prefix(650)),accept:{completionHandler(true)},decline:{completionHandler(false)})
     }
-}
-
-struct SiteDialog:Identifiable {
-    let id=UUID()
-    let message:String
-    let accept:()->Void
-    let decline:(()->Void)?
-    func cancel(){(decline ?? accept)()}
 }
 
 extension GraderSession:ASWebAuthenticationPresentationContextProviding {

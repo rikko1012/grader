@@ -74,8 +74,10 @@ enum Site {
             next=page.path+(page.fragment.map{"#"+$0} ?? "")
         }
         next = next ?? "/#/board"
-        if let next,next.count<=600,!next.hasPrefix("//"),!next.contains("\\"),
-           !next.lowercased().contains("token"),!next.contains("@"),!next.contains("://") {
+        if let next,next.count<=600,
+           let path=next.split(maxSplits:1,omittingEmptySubsequences:false,whereSeparator:{$0=="?" || $0=="#"}).first,
+           ["/","/sports","/sports/","/lol","/reviews","/record","reviews"].contains(String(path)),
+           !next.contains("\\"),!next.lowercased().contains("token"),!next.contains("@"),!next.contains("://") {
             dst.queryItems=[URLQueryItem(name:"next",value:next)]
             dst.percentEncodedQuery=dst.percentEncodedQuery?.replacingOccurrences(of:"+",with:"%2B")
         }
@@ -169,4 +171,21 @@ struct Split: Equatable {
 }
 extension Double {
     var label:String {formatted(.number.precision(.fractionLength(0...2)))}
+}
+
+struct SiteDialog:Identifiable {
+    let id=UUID()
+    let message:String
+    let accept:()->Void
+    let decline:(()->Void)?
+    // Dismissing the browser and responding to an alert can coincide. Complete WebKit only once.
+    init(message:String,accept:@escaping ()->Void,decline:(()->Void)?) {
+        self.message=message
+        var finished=false
+        self.accept={guard !finished else{return}; finished=true;accept()}
+        if let decline {
+            self.decline={guard !finished else{return}; finished=true;decline()}
+        } else {self.decline=nil}
+    }
+    func cancel(){(decline ?? accept)()}
 }

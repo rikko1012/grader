@@ -1,6 +1,12 @@
 import Foundation
 @main enum Checks {
     static func main() throws {
+        var choices:[String]=[]
+        let confirm=SiteDialog(message:"confirm",accept:{choices.append("yes")},decline:{choices.append("no")})
+        confirm.cancel();confirm.accept();confirm.decline?()
+        let notice=SiteDialog(message:"notice",accept:{choices.append("done")},decline:nil)
+        notice.accept();notice.cancel()
+        precondition(choices==["no","done"])
         precondition(Site.publicRoot.absoluteString=="https://propsgrader.com/")
         precondition(Site.board().absoluteString=="https://cs2-scout.onrender.com/#/board")
         precondition(Site.showsBack(URL(string:"https://propsgrader.com/terms")!))
@@ -37,7 +43,11 @@ import Foundation
                       reply.replacingOccurrences(of:"callback?",with:"logout?"),reply.replacingOccurrences(of:"checked",with:"changed")]{
             precondition(Site.completion(URL(string:wrong)!,expected:expected)==nil)
         }
-        precondition(Site.signInTarget(URL(string:"https://propsgrader.com/auth/login?next=//other.com")!,for:nil).host==Site.callbackHost)
+        for prohibited in ["//other.com","/admin","/auth/logout","/api/who","https://example.com","/?token=not-a-route"] {
+            var route=URLComponents(string:"https://propsgrader.com/auth/login")!
+            route.queryItems=[.init(name:"next",value:prohibited)]
+            precondition(Site.signInTarget(route.url!,for:nil)==Site.login(for:"board"))
+        }
         precondition(!Site.testOrigin(URL(string:"http://127.0.0.1:8764/")))
         let samples:[Double]=[4,5,5,6,7]
         precondition(Split(samples,line:5)?.ties==2 && Split(samples,line:5)?.above==2 && Split(samples,line:5)?.below==1)
