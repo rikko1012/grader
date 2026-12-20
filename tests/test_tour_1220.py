@@ -98,8 +98,18 @@ def test_no_request_of_its_own():
 def test_hub_getter_is_read_only_and_carries_no_v3_code():
     hub = (ROOT / "web" / "upgrade-hub.js").read_text(encoding="utf-8")
     line = [x for x in hub.splitlines() if "window.GraderMe=" in x]
-    assert len(line) == 1 and "JSON.parse(JSON.stringify(R.me?.features" in line[0]
+    assert len(line) == 1 and line[0].lstrip().startswith("if(R.me?.features?.tour===true)window.GraderMe=")   # none with the flag off
+    assert "JSON.parse(JSON.stringify(R.me?.features" in line[0]
     assert "/v3/" not in line[0] and "ScoutV3" not in line[0] and "fetch" not in line[0]
+
+
+def test_me_says_tour_only_when_the_flag_is_on(v3env, monkeypatch):
+    import json
+    monkeypatch.setenv("SCOUT_UPGRADE", "1")
+    monkeypatch.setenv("SCOUT_TOUR", "1")
+    assert json.loads(get(v3env.base, "/api/upgrade/me", "good-u1")[1])["features"].get("tour") is True
+    monkeypatch.setenv("SCOUT_TOUR", "0")
+    assert "tour" not in json.loads(get(v3env.base, "/api/upgrade/me", "good-u1")[1])["features"]       # /me as before the tour
 
 
 def test_more_rows_are_built_like_the_shells_rows():

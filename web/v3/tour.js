@@ -67,12 +67,14 @@
 
   /* ------------------------------------------------------------------ what this member's page has (its own nodes, no request) */
   function edgeTools() {
-    var out = [], more = D.querySelector('#hub-more');
-    if (hubBtn('ev')) out.push(['EV', 'Pick\u2019em legs whose chance from the books beats what the entry needs.']);
+    var out = [], more = D.querySelector('#hub-more'), f = me().features;
+    var ev = f.pickem_ev === true ? 'Pick\u2019em legs whose chance from the books beats what the entry needs.' : '';
+    if (f.market_tools === true) ev += (ev ? ' ' : '') + 'Sportsbook prices above their fair chance are listed too.';
+    if (hubBtn('ev') && ev) out.push(['EV', ev]);
     if (hubBtn('arb')) out.push(['Arbitrage', 'Lines where two books price the two sides of the same line differently enough to take one side at each.']);
     if ($('hub-movedOnly')) out.push(['Line moves', 'Lines that moved from where they opened; each row shows the line it moved from.']);
     if ($('hub-diff')) out.push(['Lines differ', 'Another book lists a different line for the same player, stat and maps or game. For an Over the lower line is the easier one, for an Under the higher one; payouts can differ.']);
-    if (hubBtn('books')) out.push(['Sportsbooks', 'Sportsbook prices for player props, game by game.']);
+    if (hubBtn('books')) out.push(['Sportsbooks', 'Every book Grader reads, with its open props and when it was last checked, plus NBA and NFL game lines: moneylines, spreads and totals.']);
     if (more && more.querySelector('[data-v3x-ml], a[href$="#moneylines"], a[href*="v3=moneylines"]')) out.push(['Moneylines', 'Series and game winners: compare upcoming games by team, source and time.']);
     return out;
   }
@@ -88,7 +90,8 @@
     mixed: 'Two or more sports on every slip. PrizePicks.'};
   function modes(m) {
     var bm = m.features.build_modes && typeof m.features.build_modes === 'object' ? m.features.build_modes : null;
-    var got = bm && Array.isArray(bm.modes) ? bm.modes : [];
+    if (!bm) return [];                                       /* no mode buttons on Auto-build without build_modes */
+    var got = Array.isArray(bm.modes) ? bm.modes : [];
     return ['corr', 'top', 'game', 'around', 'soon', 'watch', 'mixed'].filter(function (k) { return k === 'top' || got.indexOf(k) >= 0; });
   }
   var TAB_TEXT = {
@@ -163,7 +166,7 @@
         lines.push('<li><b>' + esc(st ? txt(st) : 'Stake') + '</b> The units Grader puts on the pick. A letter can show 0U when a stake rule holds it; the card says why.</li>');
         lines.push('<li><b>' + esc(ln ? (ln.firstChild && ln.firstChild.nodeType === 3 ? ln.firstChild.nodeValue.trim() : txt(ln)) : 'Line') + '</b> The line, the app it is on and when Grader last checked it. <b>Proj.</b> is Grader\u2019s projection.</li>');
         var h2h = el && el.querySelector('.h-s-h2h'), szn = el && el.querySelector('.h-s-season');
-        if (el && el.querySelector('.h-strip')) lines.push('<li><b>L5 \u00b7 L10 \u00b7 L20' + (h2h ? ' \u00b7 H2H' : '') + (szn ? ' \u00b7 SZN' : '') + '</b> Past games that went Grader\u2019s side at this line.</li>');
+        if (el && el.querySelector('.h-strip')) lines.push('<li><b>L5 \u00b7 L10 \u00b7 L20' + (h2h ? ' \u00b7 H2H' : '') + (szn ? ' \u00b7 SZN' : '') + '</b> The share of past results at this line that went Grader\u2019s side (pushes left out).</li>');
         return '<ul class="sc-tour__ul">' + lines.join('') + '</ul>';
       }},
     {id: 'chips', title: 'Line chips', has: function () { return !!D.querySelector('#hub-rows .h-bump, #hub-rows .h-gap'); },
@@ -201,7 +204,7 @@
         var m = me(), ms = modes(m), link = m.features.book_links === true;
         return '<p>Lines you add land on your slip, one entry per app. <b>Track</b> saves it to My picks at that line and chance; slip legs are rechecked before tracking. <b>Copy</b> copies the picks' +
           (link ? '; <b>Open in PrizePicks</b> or <b>Open in Underdog</b> takes you to that app.' : '.') + '</p>' +
-          '<p><b>Auto-build</b> makes whole slips from graded picks for the app, sports and size you choose: ' + esc(list(ms.map(function (k) { return BM_NAME[k]; }))) + '. Review each slip before you use it.</p>';
+          '<p><b>Auto-build</b> makes whole slips from graded picks for the app, sports and size you choose' + (ms.length ? ': ' + esc(list(ms.map(function (k) { return BM_NAME[k]; }))) : '') + '. Review each slip before you use it.</p>';
       }},
     {id: 'edge', title: 'Edge tools', has: function () { return edgeTools().length > 0; },
       prep: function () { closeCard(); return Promise.resolve(true); },
@@ -219,7 +222,7 @@
       target: function () { return first(['.sc-v3-bar [data-potd-nav]', '.sc-v3-tabs [data-v3="more"]', '.sc-v3-bar [data-v3="more"]']); },
       body: function () {
         var inBar = vis(D.querySelector('.sc-v3-bar [data-potd-nav]'));
-        return '<p>One standard PrizePicks line per sport each day, chosen by a fixed rule from graded lines with a positive stake. It stays fixed once posted and shows the result when the game is final.</p>' +
+        return '<p>Up to one standard PrizePicks line per sport each day, chosen by a fixed rule from graded lines with a positive stake. It stays fixed once posted and shows the result when the game is final.</p>' +
           (inBar ? '' : '<p>Find it in More.</p>');
       }},
     {id: 'picks', title: 'My picks', has: function () { return true; },
@@ -264,6 +267,9 @@
     D.body.appendChild(live);
     if (V._keepLive) { V._keepLive(o); V._keepLive(live); }
     T.el = o; T.card = o.querySelector('.sc-tour__card'); T.spot = o.querySelector('.sc-tour__spot'); T.live = live;
+    o.addEventListener('pointerdown', function (e) {        /* a tap on the dimmed page keeps focus in the card */
+      if (e.target.closest('[data-tour-block]')) { e.preventDefault(); var g = T.card.querySelector('.sc-tour__go'); if (g) g.focus({preventScroll: true}); }
+    });
     o.addEventListener('click', function (e) {
       var b = e.target.closest('[data-tour]');
       if (!b) return;
@@ -313,11 +319,14 @@
     if (!t || inBars(t)) return;
     var el = Array.isArray(t) ? t[0] : t, r = rectOf(t), b = bars();
     if (!r) return;
-    if (innerWidth < 640) {                                    /* phone: the target goes just under the header, the card below it */
-      var ch = Math.min(T.card.offsetHeight || 420, innerHeight * 0.52) + 14;
-      if (r.top >= b.top + 8 && r.bottom <= b.bottom - 8 && (b.bottom - r.bottom >= ch || r.top - b.top >= ch)) return;
-      var sc = scroller(el), d = r.top - (b.top + 12);
-      if (sc && Math.abs(d) > 2) { sc.scrollTop += d; return; }
+    /* unless it already has room above, below (or, wide, beside) it: on a phone the target goes just under the header and the card
+       below it; wider, the target goes to the foot of the screen and the card above it (the board's own sticky head sits at the top) */
+    var phone = innerWidth < 640, ch = (phone ? Math.min(T.card.offsetHeight || 420, innerHeight * 0.52) : (T.card.offsetHeight || 420)) + 14;
+    var cw = Math.min(400, innerWidth - 24) + 30, side = !phone && (innerWidth - r.right >= cw || r.left >= cw);
+    if (r.top >= b.top + 8 && r.bottom <= b.bottom - 8 && (b.bottom - r.bottom >= ch || r.top - b.top >= ch || side)) return;
+    if (phone || r.bottom - r.top + ch <= b.bottom - b.top - 20) {
+      var sc = scroller(el), d = phone ? r.top - (b.top + 12) : r.bottom - (b.bottom - 12), was = sc ? sc.scrollTop : 0;
+      if (sc && Math.abs(d) > 2) { sc.scrollTop += d; if (sc.scrollTop !== was) return; }
     }
     if (r.top >= b.top + 8 && r.bottom <= b.bottom - 8) return;
     try { el.scrollIntoView({block: r.bottom - r.top > (b.bottom - b.top) * 0.6 ? 'start' : 'center', inline: 'nearest', behavior: reduced() ? 'auto' : 'smooth'}); }
@@ -346,11 +355,23 @@
       else top = (r.top + r.bottom) / 2 > vh / 2 ? lo : hi;
     } else if (!r) { left = vw - cw - 24; top = vh - ch - 24; }
     else {
-      var cl = function (x) { return Math.max(16, Math.min(vw - cw - 16, x)); };
-      if (r.bottom + 14 + ch <= vh - 16) { top = r.bottom + 14; left = cl(r.left); }
-      else if (r.top - 14 - ch >= 16) { top = r.top - 14 - ch; left = cl(r.left); }
-      else if (r.right + 14 + cw <= vw - 16) { left = r.right + 14; top = Math.max(16, Math.min(vh - ch - 16, r.top)); }
-      else if (r.left - 14 - cw >= 16) { left = r.left - 14 - cw; top = Math.max(16, Math.min(vh - ch - 16, r.top)); }
+      /* below, above, right or left of it; a long step that fits nowhere at 400 px tries a wider, shorter card first */
+      var fit = function () {
+        var cl = function (x) { return Math.max(16, Math.min(vw - cw - 16, x)); };
+        if (r.bottom + 14 + ch <= vh - 16) return [cl(r.left), r.bottom + 14];
+        if (r.top - 14 - ch >= 16) return [cl(r.left), r.top - 14 - ch];
+        if (r.right + 14 + cw <= vw - 16) return [r.right + 14, Math.max(16, Math.min(vh - ch - 16, r.top))];
+        if (r.left - 14 - cw >= 16) return [r.left - 14 - cw, Math.max(16, Math.min(vh - ch - 16, r.top))];
+        return null;
+      };
+      var at = fit(), wide = Math.min(560, vw - 32);
+      if (!at && wide > cw) {
+        var cw0 = cw, ch0 = ch;
+        cw = wide; c.style.width = cw + 'px'; ch = c.offsetHeight;
+        at = fit();
+        if (!at) { cw = cw0; ch = ch0; c.style.width = cw + 'px'; }
+      }
+      if (at) { left = at[0]; top = at[1]; }
       else {                                                 /* no room beside it: the corner that covers the least of it */
         var best = null, y0 = Math.max(16, b.top + 12);
         [[16, y0], [vw - cw - 16, y0], [16, vh - ch - 16], [vw - cw - 16, vh - ch - 16]].forEach(function (p) {
@@ -377,13 +398,13 @@
         return show(nk, dir < 0 && k === 0 ? 1 : dir);
       }
       T.i = k;
-      reveal(t);
       var n = T.list.length;
       D.getElementById('sc-tour-n').textContent = 'Step ' + (k + 1) + ' of ' + n;
       T.card.querySelector('.sc-tour__bar i').style.width = Math.round((k + 1) / n * 100) + '%';
       D.getElementById('sc-tour-t').textContent = step.title;
       D.getElementById('sc-tour-b').innerHTML = step.body(Array.isArray(t) ? t[0] : t);
       T.card.querySelector('.sc-tour__acts').innerHTML = acts(step, k, n);
+      reveal(t);                                             /* after the body is drawn: the card's real height decides the room */
       T.card.setAttribute('data-step', step.id);
       T.card.removeAttribute('aria-busy');
       root.setAttribute('data-tour-step', step.id);
@@ -406,6 +427,8 @@
     build();
     T.from = o.from || D.activeElement;
     T.auto = !!o.auto; T.rowKey = null; T.openedCard = false;
+    var hc = $('hub-center');
+    T.scroll = [hc ? hc.scrollTop : 0, window.scrollX, window.scrollY];
     T.list = STEPS.filter(function (s) { try { return s.has(); } catch (e) { return false; } });
     if (!T.list.length) return false;
     markSeen();
@@ -423,6 +446,8 @@
     root.removeAttribute('data-tour-step');
     if (T.openedCard) closeCard();
     T.openedCard = false;
+    var sc = T.scroll; T.scroll = null;                       /* where the member was before the tour scrolled to its targets */
+    if (sc) { var hc = $('hub-center'); if (hc) hc.scrollTop = sc[0]; window.scrollTo(sc[1], sc[2]); }
     markSeen();
     T.live.textContent = 'Tour closed.';
     var f = T.from; T.from = null;
@@ -443,8 +468,8 @@
     }
     var inCard = T.card.contains(e.target);
     if ((e.key === 'ArrowRight' || e.key === 'ArrowLeft') && !(inCard && /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName))) { e.preventDefault(); go(e.key === 'ArrowRight' ? 1 : -1); }
-    if (!inCard) e.preventDefault();
-    e.stopImmediatePropagation();
+    if (!inCard && !e.ctrlKey && !e.metaKey && !e.altKey && /^(?:ArrowUp|ArrowDown|ArrowLeft|ArrowRight| |Spacebar|Enter|PageUp|PageDown|Home|End)$/.test(e.key)) e.preventDefault();
+    e.stopImmediatePropagation();                            /* the hub's own shortcuts underneath never see it; the browser's keys still work */
   }, true);
   D.addEventListener('focusin', function (e) {
     if (T.on && !T.card.contains(e.target)) { var g = T.card.querySelector('.sc-tour__go') || T.card.querySelector('button'); if (g) g.focus({preventScroll: true}); }
@@ -465,7 +490,7 @@
       !!D.querySelector('#hub-rows>tr[data-record][data-sc="1"]') && boardHash(location.hash);
   }
   function autoOpen() {
-    if (V.page === 'sports-results' || seen() !== null || !boardHash(START_HASH) || /[?&](?:token|view)=/.test(START_SEARCH)) return;
+    if (V.page === 'sports-results' || seen() !== null || !boardHash(START_HASH) || /[?&](?:token|view|player|open|slip|p|bv)=/.test(START_SEARCH)) return;   /* upgrade-hub.js route(): a shared prop, a slip, classic */
     var end = Date.now() + 60000, calm = 0;
     (function tick() {
       if (T.on || seen() !== null || Date.now() > end || !boardHash(location.hash)) return;
@@ -486,7 +511,9 @@
     var m = me(), f = m.features, names = sportNames(m), cs2 = m.sports.indexOf('cs2') >= 0, ms = modes(m), edge = edgeTools();
     var par = f.parity && typeof f.parity === 'object' ? f.parity : {}, h2hCols = !!f.board_h2h, quick = !!(f.ui_1209 && f.ui_1209.board), mx = !!f.market_edge;
     var l3 = cardLayout3(), genie = f.genie === true, bg = m.alerts === 'Alerts', links = f.book_links === true, desk = vis(D.querySelector('.sc-v3-bar .sc-nav [data-v3-nav="tools"]'));
-    var esports = m.sports.filter(function (s) { return s !== 'nba' && s !== 'nfl'; }).length > 0, us = m.sports.indexOf('nba') >= 0 || m.sports.indexOf('nfl') >= 0;
+    var has = function (k) { return m.sports.indexOf(k) >= 0; };
+    var letters = (has('cs2') || has('lol') ? 'CS2 and LoL use A+, A, A-, B+, B and B-. ' : '') + (has('dota') || has('soccer') || has('tennis') ? 'Dota 2, soccer and tennis use A+, A, A-, B+ and B. ' : '') +
+      (has('nba') || has('nfl') ? 'NBA and NFL use A, B and C.' : '');
     var S = [];
     S.push({id: 'sports', h: 'Sports covered', show: names.length > 0,
       html: '<p>Your board covers ' + esc(list(names)) + '. Each sport has its own tab on the board, and <b>All</b> shows them together.</p>'});
@@ -502,7 +529,7 @@
       ['Line', 'The number to beat, the app it is on, and when Grader last checked it.'],
       ['Proj.', 'Grader\u2019s projection for the stat.'],
       ['Grader', 'Grader\u2019s side and its chance, with the grade letter or Lean and the stake.'],
-      ['L5 \u00b7 L10 \u00b7 L20' + (h2hCols ? ' \u00b7 H2H \u00b7 SZN' : ''), 'How many past games went Grader\u2019s side at this line: the last 5, 10 and 20' + (h2hCols ? ', against this opponent, and this season' : '') + '. Green is 60% or more, grey 40\u201359%, red under 40%.'],
+      ['L5 \u00b7 L10 \u00b7 L20' + (h2hCols ? ' \u00b7 H2H \u00b7 SZN' : ''), 'The share of past results at this line that went Grader\u2019s side, pushes left out: the last 5, 10 and 20' + (h2hCols ? ', against this opponent, and this season' : '') + '. Green is 60% or more, grey 40\u201359%, red under 40%.'],
       h2hCols || par.edge ? ['Edge vs break-even', 'Grader\u2019s chance against what one pick needs on that app\u2019s entry. The note above the board says how each line is measured.'] : null,
       mx ? ['Market edge', 'The sportsbooks\u2019 own chance for a side, with the bookmaker\u2019s cut taken out (two or more books with a current price), against what one pick needs to break even.'] : null,
       ['Compare', 'Every app and book with this player and stat, and the best line on each side.'],
@@ -514,10 +541,10 @@
     ])});
     S.push({id: 'grades', h: 'Grades, chances, units and Lean', show: true, html: dl([
       ['Grader chance', 'The model\u2019s estimate of the chance Grader\u2019s side comes in at this line. It is labelled Model estimate.'],
-      ['Grade letter', 'How strong that chance is: the higher the letter, the higher the chance. ' + (esports ? 'Esports, soccer and tennis use A+, A, A-, B+, B and B-. ' : '') + (us ? 'NBA and NFL use A, B and C.' : '')],
+      ['Grade letter', ('How strong that chance is: the higher the letter, the higher the chance. ' + letters).trim()],
       ['Stake', 'The units Grader puts on the pick, such as 0.5U or 1U. A graded pick can show Stake 0U when a stake rule holds it at zero; the card says why.'],
-      ['Lean Over / Lean Under', 'Grader\u2019s side and chance on a line that does not earn a letter: the chance is below the letter range, or that kind of pick has not earned letters on past results. Its stake shows beside it.'],
-      ['No chance shown', 'When Grader holds a line, it shows no chance for it and the card says why. Rows marked Form only or No grade show recent form, not a graded pick.'],
+      ['Lean Over / Lean Under', 'Grader\u2019s side and chance on a line that does not earn a letter: the chance is below the letter range or does not clear what the entry needs, or that kind of pick has not earned letters on past results. Its stake shows beside it.'],
+      ['Held lines', 'When Grader holds a line, a few words in place of the letter say why, and the card gives the full reason. When Grader withholds the chance itself, no number shows. Rows marked Form only or No grade show recent form, not a graded pick.'],
       ['Over only / Under only', 'The app offers one side of this line, so it cannot go on a slip.']
     ])});
     var tabs = l3 ? [['Results', TAB_TEXT.results]].concat(cs2 ? [['Maps (CS2)', TAB_TEXT.maps + ' Picking maps never changes the pick, chance or stake.']] : [], cs2 && V.duos ? [['Head-to-head (CS2)', TAB_TEXT.duo]] : [],
@@ -532,8 +559,8 @@
     ].concat(tabs))});
     S.push({id: 'cs2', h: 'Head-to-head and map history (CS2)', show: cs2, html: dl([
       ['H2H', 'A past series counts as head-to-head when at least 3 of tonight\u2019s opponent\u2019s current players were on the other side, whatever the team was called then. Meetings with the same team count too.'],
-      ['Two maps combined', 'On the Maps tab, pick two maps to see the player\u2019s numbers on that pair. Research only: picking maps does not change the grade, chance or stake.'],
-      ['Two-map history', 'When the card shows it, it lists the last best-of-3 series that had both picked maps, the player\u2019s total on those two maps only, and Over, Under or Push at today\u2019s line. A Maps 1-2 line is compared only with series where those were maps 1 and 2.']
+      ['Two maps combined', (l3 ? 'On the Maps tab' : 'On Overview') + ', pick two maps to see the player\u2019s numbers on that pair. Research only: picking maps does not change the grade, chance or stake.'],
+      ['Two-map history', 'When the card shows it, it lists up to the last 10 best-of-3 series that had both picked maps and the player\u2019s total on those two maps only. On a Maps 1-2 line, series where those were maps 1 and 2 show Over, Under or Push at today\u2019s line; other series show as context. Map 1 and Maps 1-3 lines show totals only.']
     ])});
     S.push({id: 'slips', h: 'Slips', show: true, html: dl([
       ['Slip', 'Lines you add, one entry per app. Choose the entry type the app offers. Your slip follows your account across every sport.'],
@@ -547,7 +574,7 @@
       dl(ms.map(function (k) { return [BM_NAME[k], BM_TEXT[k]]; }).concat([['Line rule', 'Your goblin and demon rule (No goblins unless you change it) applies to every slip Grader builds or suggests.']])) +
       (ms.indexOf('corr') >= 0 ? '<p>Linked picks tend to hit together and miss together.</p>' : '')});
     S.push({id: 'edge', h: 'Edge tools', show: edge.length > 0, html: dl(edge)});
-    S.push({id: 'potd', h: 'Pick of the Day', show: potdOn(), html: '<p>One standard PrizePicks line per sport each day, chosen by a fixed rule from graded lines with a positive stake. It stays fixed once posted and shows the result when the game is final.</p>'});
+    S.push({id: 'potd', h: 'Pick of the Day', show: potdOn(), html: '<p>Up to one standard PrizePicks line per sport each day, chosen by a fixed rule from graded lines with a positive stake. It stays fixed once posted and shows the result when the game is final.</p>'});
     S.push({id: 'picks', h: 'My picks', show: true, html: '<p>Your tracked picks, with the line and chance saved when you tracked. Each settles at that line; pushes are counted apart.</p>'});
     S.push({id: 'record', h: 'Public Record', show: !!hubBtn('record'), html: '<p>Grader\u2019s stated chances beside actual outcomes. Different sport cohorts stay separate, and each card says its counting rule.</p>' +
       (f.public_record ? '<p>It also has a shareable page.</p>' : '')});
@@ -617,22 +644,28 @@
   }, true);
 
   /* ------------------------------------------------------------------ More > Help: "Take the tour" and "What everything does" */
-  function helpGroup() {
+  function helpGroup(tour) {
     return '<div class="sc-more__g" role="group" aria-label="Help" data-v3-tour-group><div class="sc-more__h" aria-hidden="true">Help</div><div class="sc-more__list">' +
-      '<button type="button" class="sc-more__a" data-v3-tour="tour">' + ICON_TOUR + '<span>Take the tour</span></button>' +
+      (tour ? '<button type="button" class="sc-more__a" data-v3-tour="tour">' + ICON_TOUR + '<span>Take the tour</span></button>' : '') +
       '<button type="button" class="sc-more__a" data-v3-tour="guide">' + ICON_GUIDE + '<span>What everything does</span></button></div></div>';
   }
+  /* classic pages keep the hub hidden, so the tour cannot start there: the group then holds the guide only (its own page has
+     "Take the tour", and it opens the hub). Rebuilt, never toggled hidden, whenever that changes (checked each time the sheet opens). */
   function addHelp(sheet) {
-    if (!$('u-hub') || sheet.querySelector('[data-v3-tour-group]') || !sheet.querySelector('.sc-more__g')) return;
-    var legal = sheet.querySelector('.sc-more__g[aria-label="Legal"]'), tmp = D.createElement('div');
-    tmp.innerHTML = helpGroup();
+    if (!$('u-hub') || !sheet.querySelector('.sc-more__g')) return;
+    var tour = !!hub(), had = sheet.querySelector('[data-v3-tour-group]');
+    if (had && !!had.querySelector('[data-v3-tour="tour"]') === tour) return;
+    var tmp = D.createElement('div');
+    tmp.innerHTML = helpGroup(tour);
+    if (had) { had.parentNode.replaceChild(tmp.firstChild, had); return; }
+    var legal = sheet.querySelector('.sc-more__g[aria-label="Legal"]');
     sheet.insertBefore(tmp.firstChild, legal || null);
   }
   function watchSheet(sheet) {
     if (sheet.__tour) return;
     sheet.__tour = true;
     addHelp(sheet);
-    new MutationObserver(function () { addHelp(sheet); }).observe(sheet, {childList: true});
+    new MutationObserver(function () { addHelp(sheet); }).observe(sheet, {childList: true, attributes: true, attributeFilter: ['hidden']});
     sheet.addEventListener('click', function (e) {
       var b = e.target.closest('[data-v3-tour]');
       if (!b) return;
@@ -640,7 +673,8 @@
       if (!vis(from)) from = D.querySelector('.sc-v3-bar [data-v3="more"]');
       if (scrim && !sheet.hidden) scrim.click();              /* the shell closes its own sheet (and gives focus back to More) */
       if (what === 'guide') openGuide();
-      else setTimeout(function () { start({from: from}); }, 0);
+      else if (hub()) setTimeout(function () { start({from: from}); }, 0);
+      else openGuide();                                       /* not reachable (the row is left out without the hub): the guide, never nothing */
     });
   }
   function findSheet() { var s = $('sc-v3-more'); if (s) watchSheet(s); return !!s; }

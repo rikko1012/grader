@@ -212,13 +212,23 @@ def test_desktop_tour_guide_and_more_rows(browser, env, monkeypatch):
         c.close()
 
 
-@pytest.mark.parametrize("path", ["/#/picks", "/#/slips", "/#/board?sport=cs2&open=cs2%7Cunderdog%7Cx", "/?token=nope#all-sports", "/#/tools?v3=guide"])
+@pytest.mark.parametrize("path", ["/#/picks", "/#/slips", "/#/board?sport=cs2&open=cs2%7Cunderdog%7Cx", "/?token=nope#all-sports", "/#/tools?v3=guide",
+                                  "/?sport=cs2&player=nobody&stat=kills&period=maps12&book=prizepicks&line=38.5",
+                                  "/?sport=cs2&player=vargo&stat=kills&period=maps12&book=underdog&line=38.5"])
 def test_never_opens_by_itself_over_a_deep_link(browser, env, monkeypatch, path):
     flags(monkeypatch)
     c, p = member(browser, env, DESK)
     try:
         p.goto(env.url + path)
         p.wait_for_function("!!window.scoutTour", timeout=30000)
+        if "player=" in path:                                                            # a shared prop link: the hub rewrites the address to
+            p.wait_for_selector(ROW, timeout=30000)                                      # the plain board; closing its card must not start it
+            try:
+                p.wait_for_selector("#hub-card:not([hidden]) [data-hub=card-close]", timeout=8000)
+                p.locator("#hub-card [data-hub=card-close]").first.click()
+                p.wait_for_selector("#hub-card", state="hidden")
+            except sync_api.TimeoutError:
+                pass                                                                     # no such prop now: the board with its notice
         p.wait_for_timeout(4000)
         assert p.locator(".sc-tour:not([hidden])").count() == 0
         assert p.evaluate("localStorage.getItem('scout-tour-v1')") is None
@@ -281,12 +291,80 @@ def test_flag_off_no_tour_no_rows(browser, env, monkeypatch):
         p.wait_for_function("!!window.ScoutV3")
         p.wait_for_timeout(2500)
         assert p.evaluate("typeof window.scoutTour") == "undefined"
+        assert p.evaluate("typeof window.GraderMe") == "undefined"                       # no hub getter either
         assert p.locator(".sc-tour").count() == 0
         p.locator(".sc-v3-bar [data-v3=more]").click()
         p.wait_for_selector(".sc-v3-more:not([hidden])")
         assert p.locator(".sc-v3-more [data-v3-tour]").count() == 0
         heads = p.evaluate("[...document.querySelectorAll('.sc-v3-more .sc-more__h')].map(e => e.textContent.trim())")
         assert heads == ["Edge", "Slips", "Research", "Grader", "Legal"], heads
+        assert not p.errors, p.errors
+    finally:
+        c.close()
+
+
+@pytest.mark.parametrize("path", ["/?view=classic#board", "/#matches"])
+def test_classic_pages_offer_the_guide_only(browser, env, monkeypatch, path):
+    """Classic keeps the hub hidden, so the tour cannot start there: More > Help holds "What everything does" only, and it works."""
+    flags(monkeypatch)
+    c, p = member(browser, env, DESK)
+    try:
+        p.add_init_script("try{localStorage.setItem('scout-tour-v1','seen')}catch(e){}")
+        p.goto(env.url + path)
+        p.wait_for_function("!!window.scoutTour && !!document.querySelector('.sc-v3-bar [data-v3=more]') && !!document.getElementById('u-hub')", timeout=30000)
+        p.wait_for_timeout(2500)
+        assert p.evaluate("(() => { const h = document.getElementById('u-hub'); return !h || h.hidden; })()")
+        press(p, ".sc-v3-bar [data-v3=more]", False)
+        p.wait_for_selector(".sc-v3-more:not([hidden]) [data-v3-tour=guide]")
+        assert p.locator(".sc-v3-more [data-v3-tour=tour]").count() == 0
+        heads = p.evaluate("[...document.querySelectorAll('.sc-v3-more .sc-more__g')].map(g => g.getAttribute('aria-label'))")
+        assert heads[-2:] == ["Help", "Legal"], heads
+        press(p, ".sc-v3-more [data-v3-tour=guide]", False)
+        p.wait_for_selector("#sc-guide:not([hidden])", timeout=30000)
+        p.locator("#sc-guide [data-tour-start]").click()                                  # the guide's own button starts the tour
+        p.wait_for_selector(".sc-tour:not([hidden]) .sc-tour__card[data-step=sports]", timeout=15000)
+        press(p, ".sc-tour__card [data-tour=skip]", False)
+        p.wait_for_selector(".sc-tour", state="hidden")
+        press(p, ".sc-v3-bar [data-v3=more]", False)                                      # the hub is on screen now: both rows
+        p.wait_for_selector(".sc-v3-more:not([hidden]) [data-v3-tour=tour]")
+        assert not p.errors, p.errors
+    finally:
+        c.close()
+
+
+def test_browser_keys_pass_and_scroll_comes_back(browser, env, monkeypatch):
+    flags(monkeypatch)
+    c, p = member(browser, env, DESK)
+    try:
+        p.add_init_script("try{localStorage.setItem('scout-tour-v1','seen')}catch(e){}")
+        board(p, env)
+        before = p.evaluate("[document.getElementById('hub-center') ? document.getElementById('hub-center').scrollTop : 0, scrollY]")
+        p.evaluate("window.scoutTour.start()")
+        p.wait_for_selector(".sc-tour:not([hidden]) .sc-tour__card[data-step=sports]")
+        p.mouse.click(5, 450)                                                            # the dimmed page: focus stays in the card
+        assert p.evaluate("document.querySelector('.sc-tour__card').contains(document.activeElement)")
+        got = p.evaluate("""(() => { const out = {};
+          for (const [k, o] of [['F5', {key: 'F5'}], ['ctrlR', {key: 'r', ctrlKey: true}], ['space', {key: ' '}], ['down', {key: 'ArrowDown'}]]) {
+            const e = new KeyboardEvent('keydown', Object.assign({bubbles: true, cancelable: true}, o));
+            document.body.dispatchEvent(e); out[k] = e.defaultPrevented; }
+          return out; })()""")
+        assert got == {"F5": False, "ctrlR": False, "space": True, "down": True}, got
+        press(p, ".sc-tour__card [data-tour=next]", False)                               # the row step: the card covers little of its row
+        p.wait_for_function("(() => { const c = document.querySelector('.sc-tour__card'); return c.getAttribute('data-step') === 'row' && !c.hasAttribute('aria-busy'); })()")
+        p.wait_for_timeout(700)
+        cover = p.evaluate("""(() => { const c = document.querySelector('.sc-tour__card').getBoundingClientRect(), s = document.querySelector('.sc-tour__spot').getBoundingClientRect();
+          const ox = Math.max(0, Math.min(c.right, s.right) - Math.max(c.left, s.left)), oy = Math.max(0, Math.min(c.bottom, s.bottom) - Math.max(c.top, s.top));
+          return ox * oy / (s.width * s.height); })()""")
+        assert cover < 0.05, cover
+        under = p.evaluate("""(() => { const s = document.querySelector('.sc-tour__spot').getBoundingClientRect();
+          const top = document.elementsFromPoint(s.left + s.width / 2, s.top + s.height / 2).find(e => !e.closest('.sc-tour'));
+          return !!(top && top.closest('#hub-rows>tr[data-record]')); })()""")
+        assert under, "the highlighted row is under something else (the board's sticky head)"
+        p.keyboard.press("Escape")
+        p.wait_for_selector(".sc-tour", state="hidden")
+        p.wait_for_timeout(300)
+        after = p.evaluate("[document.getElementById('hub-center') ? document.getElementById('hub-center').scrollTop : 0, scrollY]")
+        assert after == before, (before, after)
         assert not p.errors, p.errors
     finally:
         c.close()
