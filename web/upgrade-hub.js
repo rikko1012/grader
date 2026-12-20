@@ -73,7 +73,7 @@ export function mount(C) {
   /* tour-1220: what this page's /me answer already said (features, sports), read only, for the walkthrough and guide. No request.
      Defined only while /me says the tour is on (SCOUT_TOUR): with the flag off the page has no getter at all. */
   if(R.me?.features?.tour===true)window.GraderMe=()=>({features:JSON.parse(JSON.stringify(R.me?.features||{})),sports:allowed(),labels:{...SPORTS},alerts:ALERT_WORD});
-  /* changelog-bell-1220 (web/v3/bell.js): read-only view of this page's rows, saved filters, starred players and Live highlight notices,
+  /* changelog-bell-1220 (the bell in the member bundle): read-only view of this page's rows, saved filters, starred players and Live highlight notices,
      the hub's own matcher, and its checked open path (openPending: a gone or started offer says so). No request, nothing written. */
   window.GraderBell=()=>({records:boardSource(),notices:H.notices.slice(),alerts:H.alerts.slice(),watch:H.watch.slice(),
     matches:(r,f)=>matches(r,{sport:'all',book:'all',side:'all',minGrade:'all',...f}),key,playerKey,graded:r=>graded(r),

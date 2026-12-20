@@ -173,6 +173,7 @@
           S.base[path] = 1;
           markSeen((path === 'bell' ? dropItems().concat(newsItems()) : path === 'potd' ? potdItems() : settledItems()).map(function (x) { return x.id; }));
         }
+        if (B.open) readTab();                                  /* arrived while the panel is open: shown as New, counted as read */
         paint();
       }, function () { R.busy[path] = false; R.at[path] = Date.now(); });
   }

@@ -352,3 +352,23 @@ def test_new_member_copy_follows_the_rules():
         assert not MEMBER_BANNED.search(strings), (f, MEMBER_BANNED.search(strings).group(0))
         assert "<img" not in src and "logo" not in src.lower()
     assert not MEMBER_BANNED.search(bell_feed.drop_text(bell_feed.summarize("nba", "underdog", [rec(i, sport="nba") for i in range(6)], NOW)))
+
+
+def test_700_members_one_build(srv, monkeypatch):
+    """~700 members opening pages at once: one shared bell body per sports set, built once (single flight), every answer 200."""
+    from concurrent.futures import ThreadPoolExecutor
+    built = []
+    real = bell_feed.body
+
+    def counted(*a, **k):
+        built.append(1)
+        time.sleep(0.3)                                                           # a slow build: the others must wait, not rebuild
+        return real(*a, **k)
+    monkeypatch.setattr(bell_feed, "body", counted)
+    t0 = time.time()
+    with ThreadPoolExecutor(64) as ex:
+        res = list(ex.map(lambda i: req(srv, "GET", "/api/upgrade/bell", user=f"m{i}")[:1], range(700)))
+    took = time.time() - t0
+    assert res == [(200,)] * 700
+    assert len(built) == 1, len(built)
+    assert took < 60, took
