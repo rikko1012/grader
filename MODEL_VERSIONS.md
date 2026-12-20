@@ -1,5 +1,30 @@
 # Grader versions (test week from the 2026-10-07 freeze)
 
+## 2026-12-20 · valcod-1220: Valorant / CoD settlement rules + NS-REL-3 evaluator + VAL_GRADES / COD_GRADES
+
+Branch `claude/grades-valcod-1220`. **No letter, chance, side or stake moves today**: no Valorant or CoD cohort is near
+NS-REL-3's 300 settled offers / 60 events. No CS2, LoL, Dota or other new-sport code path changes; ns-base-3 (forecast.py,
+research.MARKETS) and settle.py are not edited, so the model artifact sha and the settle source hashes are unchanged.
+
+- **valcod-settle-1220** (sports/new_sports/valcod_settle.py; the shadow runner's one settle call goes through it). Valorant
+  and CoD lines that ns-settle-1 held as `rule_unverified` now settle:
+  - `SCOUT_VALCOD_UD_RULES` (default on, `=0` rollback): Underdog Valorant overtime counts. Basis: Underdog's official
+    esports scoring page (U1 in research/cs2_accuracy_2y/PLATFORM_RULES.md), "For CS and Valorant, overtime stats ... DO count".
+  - `SCOUT_VALCOD_PP_RULES` (default on, `=0` rollback): PrizePicks Maps 1-2 / 1-3 count their named maps only, and Valorant
+    overtime counts. PrizePicks publishes no esports page, so this is a **registered assumption**: the same A1 assumption that
+    settles PrizePicks Dota, and the CS2 board's practice. Every receipt names the rule and the basis `registered_assumption`.
+  - Why: the Valorant 46-26 standard record was a biased subset. On 32,918 VLR Maps 1-2 player-series, a line settled only when
+    no map 3 was played and neither map went to overtime (46.7% of series, mean 27.6 kills against 29.2 for all series), so
+    the scored lines leaned Under by construction. 242 of 318 Valorant and 227 of 241 CoD selected lines were unverified.
+- **valcod-release-1220** (sports/new_sports/valcod_release.py): the first producer of NS-REL-3 artifacts. Every 30 min in
+  the shadow worker (`SCOUT_VALCOD_RELEASE`, default on), each Valorant / CoD cohort is scored on its own forward captures,
+  exactly as the frozen protocol says. The summary is in ops `valcod_release`, with what is still missing per cohort.
+- **VAL_GRADES / COD_GRADES** (default on, `=0` rollback): a Valorant / CoD row's policy reads its own cohort's artifact.
+  gradecore.new_sports_policy re-derives every threshold, so a letter appears only for a cohort that passes NS-REL-3 on its
+  forward record. A failing or missing artifact leaves the row exactly as today ("Model estimate", no letter).
+- **valcod-context-1220** (`SCOUT_VALCOD_CONTEXT`, default on): per-map map / agent / mode / rounds facts for the card
+  filters. Data only; nothing enters a forecast.
+
 ## 2026-12-20 · unpark-0-1220: CS2 correctness holds ON by default + settle-2399658 (owner: "No more shadow tests")
 
 - **CS2_NO_LEGACY** (cs2_holds.no_legacy) is ON by default: an old-pipeline grade made because the performance model failed for a non-transient reason is held like an HLTV blip (board keeps the last grade or hides the line, nothing logged). `CS2_NO_LEGACY=0` rolls back; a blank value keeps it on. Replay of the latest 1,000 saved forecasts (2026-12-19 06:27 to 12-20 00:58 UTC): perf-cm2 935, perf-2 58, perf-2-bo3 7, legacy 0, so no logged line changes today.

@@ -899,6 +899,11 @@ def ops_with_alerts():
         o["model_side_record"] = side_counts(DATA_DIR / "new_sports")
     except Exception:
         o["model_side_record"] = {}
+    try:                                                # valcod-1220: Valorant / CoD NS-REL-3 evaluation summary (file read)
+        from .new_sports.valcod_release import read as valcod_release
+        o["valcod_release"] = valcod_release(DATA_DIR / "new_sports")
+    except Exception:
+        o["valcod_release"] = {}
     o["new_sports_capture"] = capture_status(DATA_DIR / "new_sports")
     if os.environ.get("SCOUT_NEW_SPORTS_IMPORT", "0") == "1":
         o["new_sports_import"] = settle_stages("new_sports_handoff/last-drain.json")

@@ -1209,3 +1209,27 @@ def test_never_on_lettered_rows_other_sports_or_two_points(ns4_world, monkeypatc
     assert wn._shared_workload([row, other], "cbb") == {}
     monkeypatch.setenv("SCOUT_CBB_SHARED_WORKLOAD", "0")
     assert wn._shared_workload([row], "cbb") == {}
+
+
+# valcod-1220: agent / map / mode filter fields on the real card document (workspace_valcod via line_doc)
+def test_valcod_line_doc_carries_the_filter_fields(tmp_path, monkeypatch):
+    """The real card document (workspace_newsports.line_doc, unjoined CoD row) gains per-game map / mode fields and the
+    filter summary; the series itself (doc.history.series) keeps its games and values."""
+    import workspace_valcod as wv
+    from sports.tests.test_cod_active_1213 import fixture, apply as cod_apply
+    rows = fixture(tmp_path)
+    assert cod_apply(tmp_path, rows) == 8
+    row = rows[0]
+    plain = _cod_active_card(row, monkeypatch)
+    log = row["research_log"]["games"]
+    row["valcod"] = {"v": 1, "stat": row["offer"]["stat"],
+                     "games": {g[0]: [[1, "Den", "Hardpoint", None, g[3]]] for g in log},
+                     "filters": {"maps": [["Den", len(log)]], "modes": [["Hardpoint", len(log)]]}}
+    doc = _cod_active_card(row, monkeypatch)
+    series = doc["history"]["series"]
+    assert [g["value"] for g in series] == [g["value"] for g in plain["history"]["series"]] and series
+    assert all(g["maps"] == ["Den"] and g["values"] == [g["value"]] for g in series)
+    assert all(g["modes"] == ["Hardpoint"] and g["map_names"] == ["Den"] for g in series)
+    assert doc["filters"]["modes"] == [["Hardpoint", len(log)]] and "filters" not in plain
+    monkeypatch.setenv(wv.SWITCH, "0")
+    assert "filters" not in _cod_active_card(row, monkeypatch)

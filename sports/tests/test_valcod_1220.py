@@ -1,0 +1,278 @@
+"""valcod-1220: Valorant / CoD settlement overlay (valcod_settle), the NS-REL-3 evaluator + VAL_GRADES / COD_GRADES gate
+(valcod_release), and the agent / map / mode filter data (valcod_context + workspace_valcod)."""
+import copy
+import json
+import sqlite3
+from datetime import timedelta
+
+import pytest
+
+from gradecore import new_sports_policy as nsp
+from gradecore import new_sports_protocol as proto
+from sports.new_sports import member, settle, valcod_context, valcod_release as vr, valcod_settle as vs
+from sports.tests import test_new_sports_member_1211 as M
+from sports.tests.test_new_sports_settle_1211 import V_AT, V_ID, offer as s_offer, series, vo
+
+
+@pytest.fixture(autouse=True)
+def fresh():
+    M.clock()
+    nsp._cache.update(key=None, doc=None, t=0.0)
+    member._READ.clear()
+    member._BOARD.clear()
+    vr._PRINTS.clear()
+    yield
+    nsp._cache.update(key=None, doc=None, t=0.0)
+    member._READ.clear()
+    member._BOARD.clear()
+    vr._PRINTS.clear()
+
+
+# ---------------------------------------------------------------- settlement overlay
+
+def test_underdog_valorant_overtime_grades_on_the_official_rule():
+    before = copy.deepcopy(settle.RULES)
+    out = vs.settle_rows(vo(), V_ID, 'over', series(overtime=(2,)), settled_at=V_AT, env={})
+    assert out['status'] == 'win' and out['value'] == 20
+    assert {'rule': 'valorant_overtime', 'basis': 'official'}.items() <= next(
+        r for r in out['rules_applied'] if r['rule'] == 'valorant_overtime').items()
+    assert settle.RULES == before                                         # restored after the call
+    # rollback: exactly ns-settle-1
+    off = vs.settle_rows(vo(), V_ID, 'over', series(overtime=(2,)), settled_at=V_AT, env={vs.UD_SWITCH: '0'})
+    assert off == settle.settle(vo(), V_ID, 'over', series(overtime=(2,)), settled_at=V_AT)
+    assert off['reason'] == 'rule_unverified'
+
+
+def test_prizepicks_scoped_maps_grade_as_a_registered_assumption():
+    three = series(maps=(1, 2, 3))
+    out = vs.settle_rows(vo('prizepicks'), V_ID, 'over', three, settled_at=V_AT, env={})
+    assert out['status'] == 'win' and out['value'] == 20                  # maps 1 + 2 only, map 3 not counted
+    rule = next(r for r in out['rules_applied'] if r['rule'] == 'maps_beyond_scope_played')
+    assert rule['basis'] == vs.ASSUMED
+    ot = vs.settle_rows(vo('prizepicks'), V_ID, 'under', series(overtime=(1,)), settled_at=V_AT, env={})
+    assert ot['status'] == 'loss' and next(r for r in ot['rules_applied'] if r['rule'] == 'valorant_overtime')['basis'] == vs.ASSUMED
+    off = vs.settle_rows(vo('prizepicks'), V_ID, 'over', three, settled_at=V_AT, env={vs.PP_SWITCH: '0'})
+    assert off['reason'] == 'rule_unverified' and off['rule'] == 'maps_beyond_scope_played'
+
+
+def test_other_sports_and_cod_overtime_untouched():
+    assert vs.overlay_for(s_offer('wnba', 'points', 14.5, '2026-07-01T23:00:00+00:00'), {}) == {}
+    assert vs.overlay_for({'sport': 'nhl', 'platform': 'prizepicks'}, {}) == {}
+    cod = vs.overlay_for({'sport': 'cod', 'platform': 'prizepicks'}, {})
+    assert set(cod) == {'maps_beyond_scope_played'}                      # no Valorant overtime rule on CoD
+    assert vs.overlay_for({'sport': 'cod', 'platform': 'underdog'}, {}) == {}
+
+
+def test_overlay_restores_rules_when_settlement_raises(monkeypatch):
+    before = copy.deepcopy(settle.RULES)
+
+    def boom(*a, **k):
+        assert settle.RULES['underdog']['valorant_overtime']['outcome'] == settle.GRADE
+        raise RuntimeError('x')
+    monkeypatch.setattr(settle, 'settle', boom)
+    with pytest.raises(RuntimeError):
+        vs.settle_rows(vo(), V_ID, 'over', [], settled_at=V_AT, env={})
+    assert settle.RULES == before
+
+
+# ---------------------------------------------------------------- evaluator
+
+def _settle_db(root, rows):
+    con = settle._connect(root / settle.DB_NAME)
+    with con:
+        for i, (key, status, outcome, reason) in enumerate(rows):
+            body = {'settle_version': settle.VERSION, 'status': status, 'outcome': outcome, 'reason': reason, 'seq': 1}
+            con.execute('INSERT INTO receipts VALUES(?,?,?,?,?,?,?)',
+                        (f'nsr-{i}', key, 1, None, V_AT, status, json.dumps(body)))
+    con.close()
+
+
+def _cohort_receipts(root, n, events, p_over=0.7, over_share=0.7, platform='prizepicks', settle_all=True):
+    """n Valorant maps1_2 kills captures over `events` events; the first round(over_share*n) settle Over."""
+    sides = ('over',) if platform == 'underdog' else ('over', 'under')
+    offers, settled = [], []
+    for i in range(n):
+        o = M.offer('valorant', f'v{i}', stat='kills', scope='maps1_2', line=32.5, platform=platform, sides=sides,
+                    seen=M.NOW - timedelta(minutes=6))            # quote read 1 min before the forecast: fresh
+        ident = M.proof(o)
+        ident = dict(ident, event_id=f'valorant:vlr:E{i % events}')
+        r = M.receipt(o, p_over=p_over, ident=ident)
+        M.put(root, r)
+        offers.append(o)
+        out = 'over' if (i % 10) < round(over_share * 10) else 'under'
+        if settle_all:
+            for s in sides:
+                st = 'win' if s == out else 'loss'
+                settled.append((f'valorant|{platform}|v{i}|{s}|32.5', st, out, None))
+    _settle_db(root, settled)
+    return offers
+
+
+def test_baseline_values_follow_the_protocol():
+    o = M.offer('valorant', 'b1', stat='kills', scope='maps1_2', line=32.5)
+    r = M.receipt(o)
+    vals = vr.baseline_values(r)
+    assert vals == [33.0] * 5                                             # series 0 is missing map 2: left out, never zero
+    p = vr.baseline_probs(vals, 32.5)
+    assert p == {'over': 6 / 7, 'under': 1 / 7, 'push': 0.0}
+    w = vr.baseline_probs([33.0] * 5, 33)
+    assert abs(sum(w.values()) - 1) < 1e-12 and w['push'] == 6 / 8
+    assert vr.baseline_probs([33.0] * 4, 32.5) is None
+
+
+def test_small_cohort_writes_a_failing_artifact_and_missing_counts(tmp_path):
+    _cohort_receipts(tmp_path, 12, 4)
+    st = vr.evaluate(tmp_path, force=True)
+    assert st['state'] == 'published' and st['cohorts'] == 1
+    name = vr.cohort_name('valorant', 'prizepicks', 'standard', 'kills', 'maps1_2')
+    doc = json.loads((tmp_path / vr.FOLDER / (name + '.json')).read_text())
+    assert doc['digest'] == proto.body_digest(doc) and doc['verdict'] == 'not_eligible'
+    assert doc['counts']['settled_offers'] == 12 and doc['counts']['events'] == 4
+    assert proto.artifact_problems(doc, {**doc['cohort']})                # the gate refuses it
+    s = vr.read(tmp_path)
+    assert s['cohorts'][name]['missing'] == {'settled_offers': 288, 'events': 56}
+    assert 1 in s['cohorts'][name]['failed'] and 2 in s['cohorts'][name]['failed']
+
+
+def test_exclusions_are_counted_not_scored(tmp_path):
+    offers = _cohort_receipts(tmp_path, 4, 4, settle_all=False)
+    _settle_db(tmp_path, [
+        ('valorant|prizepicks|v0|over|32.5', 'win', 'over', None), ('valorant|prizepicks|v0|under|32.5', 'loss', 'over', None),
+        ('valorant|prizepicks|v1|over|32.5', 'pending', None, 'rule_unverified'),
+        ('valorant|prizepicks|v1|under|32.5', 'pending', None, 'rule_unverified'),
+        ('valorant|prizepicks|v2|over|32.5', 'win', 'over', None), ('valorant|prizepicks|v2|under|32.5', 'win', 'under', None),
+    ])
+    vr.evaluate(tmp_path, force=True)
+    c = vr.read(tmp_path)['cohorts'][vr.cohort_name('valorant', 'prizepicks', 'standard', 'kills', 'maps1_2')]
+    assert c['settled_offers'] == 1
+    assert c['exclusions'] == {'pending': 1, 'rule_unverified': 1, 'settlement_conflict': 1}
+    assert len(offers) == 4
+
+
+def test_evaluate_is_incremental_and_respects_the_cycle(tmp_path):
+    _cohort_receipts(tmp_path, 6, 3)
+    vr.evaluate(tmp_path, force=True)
+    assert vr.evaluate(tmp_path) == 'recent'
+    with sqlite3.connect(tmp_path / vr.INDEX) as db:
+        cursor = json.loads(db.execute("SELECT v FROM meta WHERE k='cursor'").fetchone()[0])
+        assert cursor >= 6 and db.execute('SELECT COUNT(*) FROM chosen').fetchone()[0] == 6
+    assert vr.read(tmp_path / 'nothing') == {}
+
+
+def _passing(tmp_path):
+    offers = _cohort_receipts(tmp_path, 320, 320)
+    vr.evaluate(tmp_path, force=True)
+    name = vr.cohort_name('valorant', 'prizepicks', 'standard', 'kills', 'maps1_2')
+    return offers, json.loads((tmp_path / vr.FOLDER / (name + '.json')).read_text())
+
+
+def test_a_cohort_that_passes_every_threshold_is_eligible_and_gate_accepted(tmp_path):
+    _, doc = _passing(tmp_path)
+    assert doc['verdict'] == proto.ELIGIBLE, doc['thresholds']
+    assert doc['metrics']['brier_delta']['ci95'][1] < 0
+    assert nsp.artifact_problems(doc, 'valorant', proto.MODEL_VERSION, platform='prizepicks', stat='kills',
+                                 scope='maps1_2', model_artifact_sha256=proto.MODEL_ARTIFACT_SHA256) == []
+    # another cohort is never authorised by it
+    assert nsp.artifact_problems(doc, 'valorant', proto.MODEL_VERSION, platform='underdog', stat='kills',
+                                 scope='maps1_2', model_artifact_sha256=proto.MODEL_ARTIFACT_SHA256)
+
+
+def test_val_grades_switch_letters_only_the_passing_cohort(tmp_path):
+    _passing(tmp_path)
+    o = M.offer('valorant', 'live1', stat='kills', scope='maps1_2', line=32.5)
+    u = M.offer('valorant', 'live2', stat='kills', scope='maps1_2', line=32.5, platform='underdog', sides=('over',))
+    M.offers_file(tmp_path, 'valorant', [o])
+    M.offers_file(tmp_path, 'valorant', [u], platform='underdog')
+    M.put(tmp_path, M.receipt(o, p_over=0.72))
+    M.put(tmp_path, M.receipt(u, p_over=0.72))
+    env = M.on('valorant')                                                # no owner-named artifact
+    rows = {r['offer']['offer_id']: r for r in M.joined(member.build(tmp_path, 'valorant', env=env))}
+    assert rows['live1']['policy']['letters'] and rows['live1']['policy']['letter']
+    assert not rows['live2']['policy']['letters']                         # Underdog cohort has no artifact
+    off = {r['offer']['offer_id']: r for r in M.joined(member.build(tmp_path, 'valorant', env={**env, 'VAL_GRADES': '0'}))}
+    assert not any(r['policy']['letters'] for r in off.values())
+    # board re-gates when the artifact is withdrawn (no stale letters from the encoded cache)
+    member.run(tmp_path, env=env, sports=['valorant'])
+    st, body = member.board(tmp_path, 'valorant', env=env)
+    assert st == 200 and any(r['policy'].get('letters') for r in json.loads(body)['rows'] if 'policy' in r)
+    for f in (tmp_path / vr.FOLDER).iterdir():
+        f.unlink()
+    vr._PRINTS.clear()
+    st, body = member.board(tmp_path, 'valorant', env=env)
+    assert not any(r['policy'].get('letters') for r in json.loads(body)['rows'] if 'policy' in r)
+
+
+def test_todays_board_is_unchanged_without_a_passing_artifact(tmp_path):
+    """No cohort artifact (today) or a failing one: every Valorant / CoD row exactly as before (Model estimate, no letter)."""
+    o = M.offer('valorant', 'x1', stat='kills', scope='maps1_2', line=32.5)
+    M.offers_file(tmp_path, 'valorant', [o])
+    M.put(tmp_path, M.receipt(o, p_over=0.72))
+    env = M.on('valorant')
+    base = member.build(tmp_path, 'valorant', env={**env, 'VAL_GRADES': '0', 'SCOUT_VALCOD_CONTEXT': '0'})
+    member._READ.clear()
+    now = member.build(tmp_path, 'valorant', env={**env, 'SCOUT_VALCOD_CONTEXT': '0'})
+    assert [r.get('policy') for r in now['rows']] == [r.get('policy') for r in base['rows']]
+    _cohort_receipts(tmp_path, 12, 4)                                     # a failing artifact for the same cohort
+    vr.evaluate(tmp_path, force=True)
+    member._READ.clear()
+    failing = member.build(tmp_path, 'valorant', env={**env, 'SCOUT_VALCOD_CONTEXT': '0'})
+    pol = {r['offer']['offer_id']: r.get('policy') for r in failing['rows']}
+    assert pol['x1'] == [r.get('policy') for r in base['rows'] if r['offer']['offer_id'] == 'x1'][0]
+    assert not pol['x1']['letters']
+
+
+def test_env_for_other_sports_untouched(tmp_path):
+    env = {'X': '1'}
+    assert vr.env_for(tmp_path, 'nhl', {'platform': 'prizepicks'}, env) is env
+    assert vr.env_for(tmp_path, 'valorant', {'platform': 'prizepicks', 'variant': 'standard', 'stat': 'kills',
+                                             'scope': 'maps1_2'}, env) is env      # no artifact file
+    assert vr.fingerprint(tmp_path, 'nhl') == ()
+
+
+# ---------------------------------------------------------------- agent / map / mode data
+
+def _hist_row(sport, event, pid, pos, kills, map_name, agent=None, mode=None, rounds=20):
+    ctx = {'map_position': pos, 'map_name': map_name, 'completed': True}
+    if agent:
+        ctx['agents'] = [agent]
+    if mode:
+        ctx['mode'] = mode
+    return {'sport': sport, 'source': 'vlr' if sport == 'valorant' else 'bp', 'event_id': event, 'player_id': pid,
+            'scope': f'map{pos}', 'start': '2026-12-01T10:00:00+00:00', 'observed_at': '2026-12-01T15:00:00+00:00',
+            'known_at': '2026-12-01T15:00:00+00:00', 'stats': {'kills': kills, 'rounds': rounds}, 'context': ctx}
+
+
+def test_map_names_strip_elapsed_time():
+    assert valcod_context.map_name('Ascent  35:19') == 'Ascent'
+    assert valcod_context.map_name('Haven') == 'Haven' and valcod_context.map_name('') is None
+    assert valcod_context.map_name(None) is None
+
+
+def test_block_lists_scoped_maps_with_agents_and_counts():
+    rows = {'E1': {1: _hist_row('valorant', 'E1', 'P', 1, 18, 'Haven 40:02', 'jett', rounds=26),
+                   2: _hist_row('valorant', 'E1', 'P', 2, 15, 'Lotus', 'jett', rounds=17),
+                   3: _hist_row('valorant', 'E1', 'P', 3, 9, 'Bind', 'raze')},
+            'E2': {1: _hist_row('valorant', 'E2', 'P', 1, 20, 'Lotus', 'raze')}}
+    b = valcod_context.block('valorant', rows, ['E1', 'E2', 'E3'], 'kills', (1, 2))
+    assert b['games']['E1'] == [[1, 'Haven', 'jett', 26, 18], [2, 'Lotus', 'jett', 17, 15]]
+    assert b['games']['E2'] == [[1, 'Lotus', 'raze', 20, 20]] and 'E3' not in b['games']
+    assert b['filters'] == {'maps': [['Lotus', 2], ['Haven', 1]], 'agents': [['jett', 2], ['raze', 1]]}
+    cod = valcod_context.block('cod', {'E1': {1: _hist_row('cod', 'E1', 'P', 1, 25, 'Den', mode='Hardpoint')}},
+                               ['E1'], 'kills', None)
+    assert cod['filters']['modes'] == [['Hardpoint', 1]]
+
+
+def test_attach_reads_history_once_per_player(tmp_path):
+    from sports.new_sports import store
+    d = tmp_path / 'valorant'
+    d.mkdir()
+    rows_hist = [_hist_row('valorant', 'valorant:vlr:E1', 'valorant:vlr:P', p, 10 + p, m, 'sova')
+                 for p, m in ((1, 'Haven'), (2, 'Lotus'), (3, 'Bind'))]
+    store.append(d / 'history.db', rows_hist)
+    snap_row = {'offer': {'stat': 'kills', 'scope': 'maps1_2'},
+                'research_log': {'player_id': 'valorant:vlr:P', 'games': [['valorant:vlr:E1', '2026-12-01', 23]]}}
+    n = valcod_context.attach(d, 'valorant', [snap_row], 5.0, env={})
+    assert n == 1 and snap_row['valcod']['games']['valorant:vlr:E1'] == [[1, 'Haven', 'sova', 20, 11],
+                                                                         [2, 'Lotus', 'sova', 20, 12]]
+    other = {'offer': {'stat': 'kills', 'scope': 'maps1_2'}, 'research_log': {'player_id': 'x', 'games': []}}
+    assert valcod_context.attach(d, 'valorant', [other], 5.0, env={valcod_context.SWITCH: '0'}) == 0

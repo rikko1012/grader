@@ -448,10 +448,12 @@ def history_of(r, line):
     return games, {f"l{n}": tally(n) for n in (5, 10, 20)}
 
 
-def _policy(sport, offer, r, env):
+def _policy(sport, offer, r, env, root=None):    # valcod-1220: root names the cohort artifacts
     """gradecore.new_sports_policy.grade for this row's exact cohort (the receipt's own model version and artifact)."""
     from gradecore import new_sports_policy as nsp
     p = r["outcome_probs"]
+    from .valcod_release import env_for                 # valcod-1220: VAL_GRADES / COD_GRADES (this cohort's own artifact)
+    env = env_for(root, sport, offer, env)
     try:
         g = nsp.grade(sport, p["over"], p["under"], p["push"], tuple(offer["sides"]), offer["platform"], r["version"],
                       env=env, variant=offer["variant"], stat=offer["stat"], scope=offer["scope"],
@@ -679,7 +681,7 @@ def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_B
                 unjoined("forecast_stale")
                 continue
             line = number(o["line"])
-            pol = _policy(sport, o, r, env)
+            pol = _policy(sport, o, r, env, root)       # valcod-1220
             if pol is None:
                 count("probabilities_invalid")
                 unjoined()
@@ -794,6 +796,12 @@ def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_B
                     if past:
                         counts["research_logs"]=n+later+past
                         counts["prior_players"]=past
+                try:                                    # valcod-1220: agent / map / mode per map (card filter data)
+                    from . import valcod_context
+                    counts["valcod_context"] = valcod_context.attach(root / sport, sport, rows, min(
+                        8.0, budget_s - (clock() - t0)), room=max_bytes - len(_canon(doc).encode()) - 128)
+                except Exception as exc:
+                    counts["valcod_context_unavailable"] = type(exc).__name__
         except Exception:  # Optional research can never block publication of the current board.
             counts["research_unavailable"] = 1
     if rescheduled and src_ok:
@@ -958,7 +966,7 @@ def _withheld(pol):
                 label="Model estimate")
 
 
-def regate(doc, env=None):
+def regate(doc, env=None, root=None):                  # valcod-1220: root names the cohort artifacts
     """A copy whose rows keep a letter / stake / slip_ok only where the CURRENT policy still authorises that row's exact
     cohort (remove only: nothing is ever added here)."""
     from gradecore import new_sports_policy as nsp
@@ -970,7 +978,9 @@ def regate(doc, env=None):
             o, f = row["offer"], row["forecast"]
             k = (doc["sport"], o["platform"], o["variant"], o["stat"], o["scope"], f["version"], f["artifact_sha256"])
             if k not in memo:
-                memo[k] = nsp.status(k[0], k[5], env, platform=k[1], variant=k[2], stat=k[3], scope=k[4],
+                from .valcod_release import env_for     # valcod-1220: the same per-cohort env as _policy
+                cenv = env_for(root, k[0], {"platform": k[1], "variant": k[2], "stat": k[3], "scope": k[4]}, env)
+                memo[k] = nsp.status(k[0], k[5], cenv, platform=k[1], variant=k[2], stat=k[3], scope=k[4],
                                      model_artifact_sha256=k[6])["letters"]
             if not memo[k]:
                 row = dict(row, policy=_withheld(pol))
@@ -994,11 +1004,12 @@ def board(root, sport, env=None, now=None):
     art = (env.get(nsp.ARTIFACT_ENV) or "").strip()
     if art:
         nsp.load(art)                                   # stat per call (re-read when the file changes): the key below follows it
-    key = (doc["built_at"], id(doc), str(root), art, nsp._cache.get("key") if art else None)
+    from .valcod_release import fingerprint     # valcod-1220: a cohort artifact change re-encodes the board
+    key = (doc["built_at"], id(doc), str(root), art, nsp._cache.get("key") if art else None, fingerprint(root, sport, env))
     hit = _BOARD.get(sport)
     if hit is not None and hit[0] == key:
         return 200, hit[1]
-    body = _canon(regate(doc, env)).encode("utf-8")
+    body = _canon(regate(doc, env, root)).encode("utf-8")
     _BOARD[sport] = (key, body)
     return 200, body
 
@@ -1057,7 +1068,7 @@ def validate(root, sport, q, env=None, now=None):
     pol = _policy(sport, o, {"outcome_probs": {"over": row["forecast"]["p_over"], "under": row["forecast"]["p_under"],
                                                "push": row["forecast"]["p_push"]},
                              "version": row["forecast"]["version"], "artifact_sha256": row["forecast"]["artifact_sha256"]},
-                  env)
+                  env, root)                            # valcod-1220
     stored = row.get("policy") or {}
     if pol is None or not pol["slip_ok"] or not stored.get("slip_ok") or pol["letter"] != stored.get("letter") \
             or pol["chosen_side"] != stored.get("chosen_side"):

@@ -805,7 +805,9 @@ def line_doc(srv, sport, book, rid):
             context.append({"label": "Verified results", "value": len(games), "group": "Game log"})
         if r["player"]["role"]:
             context.append({"label": "Role", "value": r["player"]["role"], "group": "Player"})
-        return 200, {"record": r, "forecast": None,
+        import workspace_valcod                         # valcod-1220: agent / map / mode filter fields (data only)
+        vf = workspace_valcod.apply(sport, row, games, workspace_valcod.log_ids(row))
+        return 200, {"record": r, "forecast": None, **({"filters": vf} if vf else {}),
                      "history": {"series": games, "tally": r["history"]["l10"], "avg": r["history"]["avg"], "scope": row["offer"]["scope"]},
                      "context": {"rows": context}, "books": [{**r["offer"], "row_id": r["offer"]["offer_id"], "key": r["key"],
                                                                "line_type": r["market"]["line_type"], "scout_side": None,
@@ -844,6 +846,10 @@ def line_doc(srv, sport, book, rid):
            "history": {"series": games, "tally": r["history"]["l10"], "avg": r["history"]["avg"], "scope": row["offer"]["scope"]},
            "context": {"rows": context}, "books": books, "market_books": {"same": [], "other": []}, "h2h": hh, "map_mix": maps,
            "market": {"available": False, "reason": "No verified price for this exact player market."}}
+    import workspace_valcod                             # valcod-1220: agent / map / mode filter fields (data only)
+    vf = workspace_valcod.apply(sport, row, games, workspace_valcod.raw_ids(row))
+    if vf:
+        doc["filters"] = vf
     return 200, doc
 
 
