@@ -272,6 +272,113 @@ def fit(p):
     }""") == []
 
 
+@pytest.mark.parametrize('width,theme', [(320, 'light'), (390, 'dark'), (1280, 'dark')])
+def test_player_research_picker_and_role_shortcut(browser, env, monkeypatch, width, theme):
+    from urllib.parse import parse_qs, urlsplit
+    import research_focus as focus
+    from tests.test_research_focus_browser import fake_source
+
+    new_context = browser.new_context
+    monkeypatch.setattr(browser, 'new_context', lambda **kw: new_context(has_touch=True, **kw))
+    monkeypatch.setattr(focus, 'enabled', lambda: True)
+    c, p = open_fixture(browser, env, monkeypatch, {'width': width, 'height': 850}, theme, mode='map-labels')
+    try:
+        r = p.evaluate("document.querySelector('#hub-detail .h-card-head').__v3Card.doc.record")
+        anchor = focus._tag(r, dict(sport=r['sport'], book=r['offer']['platform'],
+                                    id=str(r['offer']['offer_id']), revision=r['offer']['revision']))
+        assert anchor
+        requested = []
+
+        def source(request):
+            tab = parse_qs(urlsplit(request.request.url).query)['tab'][0]
+            requested.append(tab)
+            request.fulfill(json=dict(anchor=anchor, tab=tab, data=fake_source(anchor, tab)))
+
+        p.route('**/research-focus?*', source)
+        picker = p.get_by_role('combobox', name='All research tabs')
+        strip = p.get_by_role('tablist', name='Research', exact=True)
+        picker.wait_for()
+        assert strip.get_by_role('combobox').count() == 0
+        assert picker.input_value() == 'results'
+        assert picker.evaluate("e=>Array.from(e.options,o=>[o.value,o.text])") == tabs3(p)
+        assert picker.evaluate("""e=>{
+            const b=e.getBoundingClientRect();
+            return b.height>=44 && b.width>=44 && b.left>=e.closest('.v3p-tabs3').firstElementChild.getBoundingClientRect().right-1;
+        }""")
+        p.locator('.v3p-tabs3').evaluate("e=>e.scrollIntoView({block:'start'})")
+        shot(p, f'tabs-{width}-{theme}')
+        picker.evaluate("e=>e.addEventListener('pointerdown',a=>window.realPickerTap=a.isTrusted&&a.pointerType==='touch',{once:true})")
+        picker.tap()
+        assert p.evaluate("window.realPickerTap")
+        picker.select_option('evidence')
+        p.locator('.v3p-evfull3').wait_for()
+        assert picker.input_value() == 'evidence'
+        p.wait_for_function("""()=> {
+          const b=document.querySelector('.v3p-tabs3 [aria-selected="true"]'), x=b.getBoundingClientRect(),
+            s=b.parentElement.getBoundingClientRect();
+          return b.dataset.v3pTab==='evidence' && x.left>=s.left-1 && x.right<=s.right+1;
+        }""")
+        picker.select_option('role')
+        jump = p.get_by_role('button', name='View role & results in Matchup')
+        jump.wait_for()
+        shot(p, f'role-jump-{width}-{theme}')
+        assert not requested
+        slider = p.locator('.rf-panel [data-rf-win]')
+        before = strip.bounding_box()['y']
+        jump.tap()
+        slider.wait_for()
+        assert strip.bounding_box()['y'] <= before + 60
+        assert requested == ['role']
+        assert picker.input_value() == 'matchup'
+        assert p.locator('.rf-panel button[value=role]').get_attribute('aria-pressed') == 'true'
+        assert p.evaluate("document.querySelector('#hub-detail .h-card-head').__v3Card.doc.record") == r
+        shot(p, f'role-results-{width}-{theme}')
+        strip.locator('[data-v3p-tab=results]').tap()
+        assert picker.input_value() == 'results'
+        assert not slider.is_visible()
+        fit(p)
+    finally:
+        c.close()
+
+
+def test_player_picker_reflows_and_keeps_native_action(browser, env, monkeypatch):
+    import research_focus as focus
+    monkeypatch.setattr(focus, 'enabled', lambda: False)
+    c, p = open_fixture(browser, env, monkeypatch, {'width':320, 'height':850}, 'dark')
+    try:
+        picker = p.locator('.v3p-picker3 select')
+        picker.wait_for()
+        picker.select_option('role')
+        assert p.locator('[data-v3p-role]').count() == 0
+        # iPhone inserts a separate button immediately after the strip. A rebuilt
+        # tablist must leave that element, its listener and its 88px slot intact.
+        p.locator('.v3p-tabs3__in').evaluate("""strip=>{
+           const b=document.createElement('button'); b.dataset.pgIos='1'; b.textContent='Line Lab';
+           b.onclick=()=>window.nativeHits=(window.nativeHits||0)+1; strip.after(b);
+        }""")
+        picker.select_option('maps')
+        native = p.locator('.v3p-tabs3 > button[data-pg-ios]')
+        native.click()
+        assert p.evaluate('window.nativeHits') == 1
+        assert native.evaluate("""e=>{
+          const b=e.getBoundingClientRect(), tabs=e.parentElement,
+            a=tabs.querySelector('.v3p-picker3').getBoundingClientRect(),
+            s=tabs.querySelector('.v3p-tabs3__in').getBoundingClientRect();
+          return b.width>=88 && b.height>=44 && a.left>=s.right-1 && a.right<=b.left+1 && b.right<=innerWidth;
+        }""")
+        native.evaluate('e=>e.remove()')
+        p.set_viewport_size({'width':1920,'height':920})
+        picker.wait_for(state='hidden')
+        assert p.locator('.v3p-tabs3__in').evaluate('s=>s.clientWidth>=s.scrollWidth-1')
+        p.set_viewport_size({'width':320,'height':850})
+        picker.wait_for()
+        assert picker.input_value() == 'maps'
+        assert p.locator('.v3p-picker3').count() == 1
+        fit(p)
+    finally:
+        c.close()
+
+
 @pytest.mark.parametrize('width,theme', [(320,'light'),(390,'dark'),(1280,'dark'),(1440,'light')])
 def test_map_labels_and_game_log_jump(browser,env,monkeypatch,width,theme):
     c,p=open_fixture(browser,env,monkeypatch,{'width':width,'height':900},theme,mode='map-labels')

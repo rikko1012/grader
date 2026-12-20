@@ -120,7 +120,11 @@
 #u-hub #hub-detail .rt-panel .rt-toggle button[aria-pressed=true]{color:var(--c-blue);font-weight:650}
 #u-hub #hub-detail .rt-panel .rt-apps button[aria-pressed=true]{border-color:color-mix(in srgb,var(--trace) 55%,var(--c-line));font-weight:600}
 #u-hub #hub-detail .rt-panel .rt-apps button{border-radius:10px}
-#u-hub #hub-detail .rt-panel .rt-controls{gap:5px;margin:14px 0 10px;background:color-mix(in srgb,var(--c-blue) 5%,var(--sc-s2))}
+#u-hub #hub-detail .rt-panel .rt-controls{gap:5px;margin:14px 0 10px;background:#1b2734}
+html[data-theme=light] #u-hub #hub-detail .rt-panel .rt-controls{background:#e2ebf4}
+@media(prefers-color-scheme:light){
+html:not([data-theme]) #u-hub #hub-detail .rt-panel .rt-controls{background:#e2ebf4}
+}
 #u-hub #hub-detail .rt-panel .rt-controls button{border-radius:9px}
 #u-hub #hub-detail .rt-panel .rt-controls button:not([aria-disabled=true]):hover{background:var(--c-raise)}
 #u-hub #hub-detail .rt-panel .rt-read{gap:2px}

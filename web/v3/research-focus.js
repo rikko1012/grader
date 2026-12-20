@@ -279,6 +279,18 @@
    queueMicrotask(()=>{if(visible(s))open(s);});
    return '<section data-rf-panel="'+s.token+'" class="rf-panel" aria-label="Deeper matchup research"></section>';
  }
+ // Enter the existing Matchup tool from the Role tab. The active card is
+ // checked again on click. The normal Matchup paint owns loading and retries.
+ build.hasRole=doc=>{
+   const s=states.get(doc), live=s?.ctx.head?.__v3Card;
+   return !!(s&&live&&live.doc===doc&&live.member===s.member&&live.features?.focus_tools
+     &&s.names.includes('role')&&s.id===JSON.stringify(identity(s.ctx.r)));
+ };
+ build.selectRole=doc=>{
+   if(!build.hasRole(doc))return false;
+   states.get(doc).tab='role';
+   return true;
+ };
  if(typeof module==='object'&&module.exports)module.exports={identity,same,pathModel,series,peers,role};
  else if(V)V.matchFocus=build;
 })(globalThis);

@@ -130,6 +130,19 @@ html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-tabs3__in::-webkit-scrollbar{dis
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-tabs3 button{flex:0 0 auto;min-height:48px;padding:0 12px;border:0;border-bottom:2px solid transparent;background:none;color:var(--c-muted);font:400 15px/1 var(--c-body);white-space:nowrap;cursor:pointer}
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-tabs3 button:hover{color:var(--c-text)}
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-tabs3 button[aria-selected="true"]{color:var(--c-text);font-weight:600;border-bottom-color:var(--c-text)}
+/* A native picker is available at the edge only when tabs overflow. Line Lab,
+   inserted immediately after the tablist by iPhone, keeps its own right slot. */
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3>.v3p-tabs3{display:flex;align-items:center;min-width:0}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3>.v3p-tabs3>.v3p-tabs3__in{flex:1 1 0%;min-width:0}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3>.v3p-tabs3>button[data-pg-ios]{order:2;flex:0 0 88px}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-picker3:not([hidden]){position:relative;display:flex;flex:none;align-items:center;height:48px;margin:0;padding:0 2px 0 6px;cursor:pointer}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-picker3>span{display:flex;align-items:center;gap:3px;border-radius:9px;border:1px solid var(--c-line);padding:0 7px 0 10px;height:32px;background:var(--c-raise);color:var(--c-blue);white-space:nowrap;font:600 13px/1 var(--c-body);letter-spacing:0}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-picker3>select{position:absolute;inset:0;display:block;width:100%;min-width:0;max-width:none;height:100%;margin:0;padding:0;border:0;opacity:0;cursor:pointer;font-size:16px}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-picker3:focus-within>span{outline:2px solid var(--c-blue);outline-offset:1px}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-picker3:hover>span{border-color:var(--c-blue)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-rolejump3{display:flex;align-items:center;justify-content:space-between;gap:10px;width:100%;min-height:46px;margin:0 0 16px;padding:8px 12px;border-radius:11px;border:1px solid var(--c-line);background:var(--c-raise);color:var(--c-blue);font:600 14px/1.25 var(--c-body);text-align:left;cursor:pointer}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-rolejump3 svg{flex:none}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-rolejump3:is(:hover,:focus-visible){border-color:var(--c-blue)}
 /* one view at a time */
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3>:is(.v3p-top2,.v3p-game3,.v3p-pool2,.v3p-evfull3,.v3p-res3,.v3p-maps,.v3p-tmh),html[data-ui-v3] #u-hub #hub-detail.v3p-l3>#hub-card-body{display:none;padding:0;border:0;border-radius:0;background:none;box-shadow:none;margin-top:24px}
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3[data-v3tab="results"]>:is(.v3p-top2,.v3p-game3.is-inline),html[data-ui-v3] #u-hub #hub-detail.v3p-l3[data-v3tab="game"]>:is(.v3p-game3,.v3p-pool2),html[data-ui-v3] #u-hub #hub-detail.v3p-l3[data-v3tab="maps"]>:is(.v3p-maps,.v3p-tmh),html[data-ui-v3] #u-hub #hub-detail.v3p-l3[data-v3tab="evidence"]>.v3p-evfull3,html[data-ui-v3] #u-hub #hub-detail.v3p-l3[data-v3tab="evidence"]>#hub-card-body,html[data-ui-v3] #u-hub #hub-detail.v3p-l3[data-v3tab="stats"]>.v3p-res3,html[data-ui-v3] #u-hub #hub-detail.v3p-l3:not([data-v3tab="results"]):not([data-v3tab="maps"]):not([data-v3tab="evidence"])>#hub-card-body{display:block}
@@ -514,5 +527,14 @@ html[data-ui-v3] #u-hub #hub-detail.v3p-l3>#hub-card-body .h-history-note+.h-sec
   html[data-ui-v3] #u-hub #hub-detail.v3p-l3>.v3p-dock{gap:8px}
   html[data-ui-v3] #u-hub #hub-detail.v3p-l3>.v3p-dock :is(.v3p-dock-slip,.v3p-dock-add){padding-left:12px;padding-right:12px}
   /* ui-qol-1216 (4): room after the last tab, and a short fade where more tabs wait past the edge */
-  html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-tabs3__in{padding-right:20px;-webkit-mask-image:linear-gradient(90deg,#000 calc(100% - 20px),transparent);mask-image:linear-gradient(90deg,#000 calc(100% - 20px),transparent)}
+  html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-tabs3__in{padding-right:20px}
+  /* Keep the reading position while the selected Matchup view loads. A
+     temporary one-line status used to pull the player header back on screen. */
+  html[data-ui-v3] #u-hub #hub-detail.v3p-l3>.v3p-extra[data-panel=matchup]:has(.rf-panel:empty,.rf-panel [role=status]){min-height:calc(100svh - 12rem)}
+}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-tabs3__in.v3p-can-prev{--tab-fade-l:transparent}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-tabs3__in.v3p-can-next{--tab-fade-r:transparent}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-tabs3__in:is(.v3p-can-next,.v3p-can-prev){--tab-fade:linear-gradient(90deg,var(--tab-fade-l,#000),#000 21px,#000 calc(100% - 25px),var(--tab-fade-r,#000));-webkit-mask-image:var(--tab-fade);mask-image:var(--tab-fade)}
+@media (max-width:360px){
+  html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-tabs3__in button{padding-inline:8px}
 }

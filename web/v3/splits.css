@@ -306,8 +306,13 @@ html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-log .v3p-c2__scroll td{height:44
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-log .v3p-c2__scroll th{background:var(--c-raise)!important;box-shadow:0 1px 0 var(--c-line)}
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-log .v3p-c2__scroll th button{padding:0;min-width:44px;justify-content:flex-start}
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-log .v3s-at{font-weight:600}
-html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-log .v3s-at.is-over{color:color-mix(in srgb,var(--c-over) 82%,var(--c-text))}
-html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-log .v3s-at.is-under{color:color-mix(in srgb,var(--c-miss) 78%,var(--c-text))}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-log{--log-over:#5fd6ab;--log-under:#f1828c}
+html[data-ui-v3][data-theme=light] #u-hub #hub-detail.v3p-l3 .v3s-log{--log-over:#0a704c;--log-under:#ac2634}
+@media(prefers-color-scheme:light){
+html[data-ui-v3]:not([data-theme]) #u-hub #hub-detail.v3p-l3 .v3s-log{--log-over:#0a704c;--log-under:#ac2634}
+}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-log .v3s-at.is-over{color:var(--log-over)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-log .v3s-at.is-under{color:var(--log-under)}
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-log .v3s-at.is-push{color:var(--c-muted)}
 @container v3card (max-width:545px){
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-log .v3p-c2__scroll :is(td,th){padding-inline:8px}
@@ -433,7 +438,7 @@ html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-odds .v3s-table td button{paddin
 
 /* Keep both scales readable. Compact map labels stay off very short segments. */
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3 [data-split-chart] .v3p-c2__bar i .v3s-part{container:split-segment / size;display:grid;place-items:center}
-html[data-ui-v3] #u-hub #hub-detail.v3p-l3 [data-split-chart] .v3s-slice{display:none;max-width:calc(100% - 4px);box-sizing:border-box;border-radius:5px;background:color-mix(in srgb,var(--c-bg) 96%,transparent);color:var(--c-text);font:500 11px/1.25 var(--c-body);font-variant-numeric:tabular-nums;letter-spacing:-.015em;text-align:center;pointer-events:none;position:relative;z-index:2}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 [data-split-chart] .v3s-slice{display:none;max-width:calc(100% - 4px);box-sizing:border-box;border-radius:5px;background:var(--c-bg);color:var(--c-text);font:500 11px/1.25 var(--c-body);font-variant-numeric:tabular-nums;letter-spacing:-.015em;text-align:center;pointer-events:none;position:relative;z-index:2}
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3 [data-split-chart] .v3s-slice strong{display:block;font:650 12px/1.25 var(--c-body);font-variant-numeric:tabular-nums}
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3 [data-split-chart] .v3s-slice>span{display:none;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 @container split-segment (min-width:25px) and (min-height:44px){

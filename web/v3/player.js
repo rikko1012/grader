@@ -1254,6 +1254,52 @@
     return n;
   }
   function drop(box, cls) { var n = box.querySelector(':scope > .' + cls); if (n) n.remove(); }
+  /* Native overflow picker. Keep the tablist, pointer gestures, hub routing and
+     iPhone's separate Line Lab action intact. Never refit by scrolling the page. */
+  function fitTabPicker(strip) {
+    var picker = strip.parentElement.querySelector(':scope > .v3p-picker3');
+    if (!picker || !strip.clientWidth) return;
+    // Include space occupied by the picker itself, so it can disappear on resize.
+    var fits = strip.scrollWidth <= strip.clientWidth + picker.offsetWidth + 1;
+    if (fits === picker.hidden) { tabEdges3(strip); return; }
+    if (fits && picker.contains(document.activeElement)) {
+      var selected = strip.querySelector('[aria-selected="true"]');
+      if (selected) selected.focus({preventScroll: true});
+    }
+    picker.hidden = fits;
+    tabEdges3(strip);
+  }
+  function tabEdges3(strip) {
+    var at = strip.scrollLeft;
+    strip.classList.toggle('v3p-can-prev', at > 1);
+    strip.classList.toggle('v3p-can-next', strip.scrollWidth - strip.clientWidth > at + 1);
+  }
+  function tabPicker3(tabs) {
+    var strip = tabs.firstElementChild;
+    var picker = tabs.querySelector(':scope > .v3p-picker3');
+    if (!picker) {
+      picker = document.createElement('label');
+      picker.className = 'v3p-picker3';
+      picker.hidden = true;
+      picker.innerHTML = '<span aria-hidden="true">All tabs<svg viewBox="0 0 16 16" width="14" height="14"><path d="m4 6 4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></span>'
+        + '<select aria-label="All research tabs" title="Go to a research tab"></select>';
+      picker.lastElementChild.onchange = function () {
+        var next = this.value;
+        var button = [].find.call(tabs.firstElementChild.children, function (b) { return b.dataset.v3pTab === next; });
+        if (button && button.getAttribute('aria-selected') !== 'true') button.click();
+      };
+      tabs.appendChild(picker);
+    }
+    if (picker.__strip === strip) return;
+    var select = picker.lastElementChild;
+    select.options.length = 0;
+    Array.prototype.forEach.call(strip.children, function (b) {
+      select.add(new Option(b.textContent, b.dataset.v3pTab, false, b.getAttribute('aria-selected') === 'true'));
+    });
+    picker.__strip = strip;
+    strip.addEventListener('scroll', function () { tabEdges3(strip); }, {passive: true});
+    fitTabPicker(strip);
+  }
   /* ui-qol-1216: a repaint that rebuilds the tab strip leaves it scrolled back at the start, so a tab past the edge (Stats, Ask on a
      phone) became active out of sight. The rebuilt strip goes back to where it was, then moves just far enough to show the active tab
      (no motion under prefers-reduced-motion). Only the strip scrolls: the card and the page stay put, focus is not touched. */
@@ -1408,6 +1454,7 @@
     // Restore a selection only on a newly built strip or a real width change.
     // Vertical scroll and a member's own horizontal browsing stay untouched.
     var strip = document.querySelector('#hub-detail > .v3p-tabs3 > .v3p-tabs3__in');
+    if (strip) fitTabPicker(strip);
     if (!strip || !strip.clientWidth || strip.__fitWidth === strip.clientWidth) return;
     strip.__fitWidth = strip.clientWidth;
     if (strip.scrollWidth <= strip.clientWidth) return;
@@ -2131,6 +2178,10 @@
             sample: study ? {rows: study.rows, comparable: study.comparable, shown: function () { return study.shown || []; }} : null,
             research: study && study.context, researchState: study ? study.researchState : 'empty'}) || {};
           panels.matchup = extra.matchup; panels.history = extra.history; panels.markets = extra.markets;
+          if (cur === 'role' && panels.role && panels.matchup && V.matchFocus && V.matchFocus.hasRole && V.matchFocus.hasRole(doc)) {
+            panels.role = '<button type="button" class="v3p-rolejump3" data-v3p-role>View role &amp; results in Matchup'
+              + '<svg aria-hidden="true" viewBox="0 0 18 18" width="18" height="18"><path d="M3 9h12m-5-5 5 5-5 5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg></button>' + panels.role;
+          }
         } catch (e) { /* the core research tabs remain accessible */ }
       }
     } else if (V.splits) V.splits.release();
@@ -2151,6 +2202,7 @@
     if (panels.markets) aboveTabs = put(box, 'v3p-market-links', panels.markets, aboveTabs);
     else drop(box, 'v3p-market-links');
     var tabs = put(box, 'v3p-tabs3', tabs3Html(box, r, cur, g, panels), aboveTabs);
+    tabPicker3(tabs);
     tabSeen3(tabs, strip0, left0);
     if (focusedTab && strip0 !== tabs.firstElementChild) {
       var found = tabs.querySelector('[data-v3p-tab="' + focusedTab + '"]');
@@ -2319,7 +2371,7 @@
 
   /* ---------------------------------------------------------------- events: map picks, clear, slip */
   function onClick(e) {
-    var t = e.target.closest && e.target.closest('[data-v3p-map],[data-v3p],[data-v3p-n],[data-v3p-bar],[data-v3p-pool],[data-v3p-tab],[data-v3p-fold]');
+    var t = e.target.closest && e.target.closest('[data-v3p-map],[data-v3p],[data-v3p-n],[data-v3p-bar],[data-v3p-pool],[data-v3p-tab],[data-v3p-fold],[data-v3p-role]');
     /* the hub's own History window buttons: the chart above follows them */
     var hwb = e.target.closest && e.target.closest('#hub-detail [data-hub="history-window"]');
     if (hwb && LX) { var hid2 = document.getElementById('hub-detail').dataset.id; if (hid2) { CHN[hid2] = +hwb.getAttribute('data-id'); CHSEL[hid2] = 0; } }
@@ -2335,6 +2387,11 @@
       return;
     }
     if (t.hasAttribute('data-v3p-fold')) { e.preventDefault(); FOLD3 = !t.parentNode.open; paint(); return; }
+    if (t.hasAttribute('data-v3p-role')) {
+      var matchup = box.querySelector(':scope > .v3p-tabs3 [data-v3p-tab="matchup"]');
+      if (matchup && V.matchFocus && V.matchFocus.selectRole && V.matchFocus.selectRole(cur3doc())) matchup.click();
+      return;
+    }
     if (t.hasAttribute('data-v3p-tab')) {
       var tb = t.getAttribute('data-v3p-tab'), own = tb === 'results' || tb === 'maps' || tb === 'duo' || tb === 'evidence' || isExtraTab(tb), cg = tb === 'game' ? gameOf(cur3rec(box), cur3doc()) : null, hubTab = own ? 'overview' : cg ? cg.hub : tb;
       var wasTop = box.scrollTop;
