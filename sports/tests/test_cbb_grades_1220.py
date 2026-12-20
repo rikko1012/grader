@@ -146,7 +146,7 @@ def test_member_snapshot_rows_get_cbb1_chance_and_lean(tmp_path, cbb_on, monkeyp
     pol = row["policy"]
     assert pol["policy"] == "cbb-1" and pol["letter"] == "Lean" and pol["chosen_side"] == "under"   # ~21 points vs 29.5
     assert pol["stake_units"] == 0.0 and not pol["slip_ok"]
-    assert doc["counts"]["cbb1"] == 1 and (tmp_path / "cbb" / G.PRIORS_FILE).is_file()
+    assert doc["counts"]["cbb1"] == 1 and doc["counts"]["cbb1_opponent"] == 1 and (tmp_path / "cbb" / G.PRIORS_FILE).is_file()
     # the read path keeps the Lean while on; =0 turns the stored rows back into ns-gp-1 "Model estimate" rows
     st, body = member.board(tmp_path, "cbb", env={member.switch_name("cbb"): "1", G.FLAG: "1"})
     assert st == 200 and json.loads(body)["rows"][0]["policy"]["letter"] == "Lean"
@@ -190,3 +190,28 @@ def test_time_budget_and_bytes_bound_the_work(monkeypatch, tmp_path):
     # a player with no history is skipped (keeps the ns-gp-1 policy), never given a chance
     doc = {"sport": "cbb", "counts": {}, "rows": [dict(row)]}
     assert G.attach(tmp_path, doc, T0, {G.FLAG: "1"}) == 0 and doc["counts"]["cbb1_skipped"] == 1
+
+
+def test_roster_inferred_rows_keep_their_research_only_policy(monkeypatch, tmp_path):
+    pri = G.fit_priors(population(), T0.isoformat())
+    monkeypatch.setattr(G, "priors_cached", lambda *a, **k: pri)
+    pol = {"policy": "ns-gp-1", "letter": None, "label": "Model estimate"}
+    row = {"forecast": {"id": "f"}, "identity": {"player_id": "cbb:espn:x"}, "inferred_roster": True, "policy": pol,
+           "offer": {"stat": "points", "scope": "full_game", "variant": "standard", "line": 10.5, "sides": {"over": {}, "under": {}}}}
+    doc = {"sport": "cbb", "counts": {}, "rows": [row]}
+    assert G.attach(tmp_path, doc, T0, {G.FLAG: "1"}) == 0
+    assert row["policy"] is pol and "cbb1" not in row and doc["counts"]["cbb1_inferred_roster"] == 1
+
+
+def test_priors_read_through_the_archive_view(tmp_path):
+    """store_rows streams the latest correction per (event, player), live store read through source_archive.view."""
+    rows = population(n_players=11, games=6)
+    fix = dict(rows[0], stats=dict(rows[0]["stats"], pts=40.0))
+    fix["observed_at"] = fix["known_at"] = (datetime.fromisoformat(rows[0]["observed_at"]) + timedelta(hours=1)).isoformat()
+    store.append(tmp_path / "history.db", rows + [fix])
+    got = list(G.store_rows(tmp_path / "history.db", (T0 - timedelta(days=60)).isoformat())())
+    assert len(got) == len(rows)
+    first = [r for r in got if r["player_id"] == rows[0]["player_id"] and r["start"] == rows[0]["start"]]
+    assert len(first) == 1 and first[0]["stats"]["pts"] == 40.0 and first[0]["context"]["opponent_id"] in ("1", "2")
+    a = G.fit_priors(G.store_rows(tmp_path / "history.db", (T0 - timedelta(days=60)).isoformat()), T0.isoformat())
+    assert a["rows"] == len(rows) and a["ids"] == {"1": "TUF", "2": "SFT"}

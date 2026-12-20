@@ -292,9 +292,7 @@ FIELDS = ("min", *COMPONENTS)
 
 def store_rows(path, since):
     """A callable streaming the latest copy per (event, player) of the CBB full-game box rows that started at or after `since`
-    (live store, read-only; SQLite's json_extract, one compact row at a time). Each call opens its own read."""
-    import sqlite3
-    from contextlib import closing
+    (live store + archived segments, read-only; SQLite's json_extract, one compact row at a time). Each call opens its own read."""
     cols = [f"json_extract(payload, '$.stats.{k}')" for k in FIELDS]
     sql = ("SELECT player, start, opponent, position, opponent_id, dnp, " + ", ".join(f"s{i}" for i in range(len(FIELDS))) +
            " FROM (SELECT player, start, json_extract(payload, '$.opponent') AS opponent,"
@@ -305,8 +303,9 @@ def store_rows(path, since):
            " FROM observations WHERE sport='cbb' AND scope='full_game' AND start>=?) WHERE rn=1")
 
     def stream():
-        with closing(sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=2)) as con:
-            con.execute("PRAGMA busy_timeout=500")
+        from . import source_archive
+        # live + sealed archive segments (ns-src-archive-1), the same read-through every history reader uses
+        with source_archive.view(path, "history", "sport=? AND start>=?", ("cbb", since), start_from=since) as con:
             for row in con.execute(sql, (since,)):
                 if row[5]:
                     continue
@@ -359,13 +358,16 @@ def attach(sport_dir, doc, now, env=None, room=10 ** 9, seconds=MAX_SECONDS, cou
         return 0
     t0 = clock()
     hist = Path(sport_dir) / "history.db"
-    done = skipped = 0
+    done = skipped = opp_used = 0
     at = now.isoformat()
     with store.history_batch() as read:
         cache = {}
         for row in doc.get("rows") or []:
             f, o = row.get("forecast"), row.get("offer") or {}
             if not f or o.get("stat") not in PARTS or o.get("scope") != "full_game" or o.get("variant") != "standard":
+                continue
+            if row.get("inferred_roster"):              # ns-gp-1 withholds roster-inferred rows ("Research only"): kept as is
+                counts["cbb1_inferred_roster"] = counts.get("cbb1_inferred_roster", 0) + 1
                 continue
             if clock() - t0 > seconds or room < 512:
                 counts["cbb1_limited"] = 1
@@ -388,7 +390,7 @@ def attach(sport_dir, doc, now, env=None, room=10 ** 9, seconds=MAX_SECONDS, cou
                 continue
             add = {"model": VERSION, "mean": round(pr["mean"], 3), "p_over": ch[0], "p_under": ch[1], "p_push": ch[2],
                    "minutes": round(pr["minutes"], 1), "games": pr["games"], "opponent": bool(pr["opponent_used"])}
-            cost = len(json.dumps(add)) + 64
+            cost = len(json.dumps(add)) + max(0, len(json.dumps(pol)) - len(json.dumps(row.get("policy") or {}))) + 16
             if cost > room:
                 counts["cbb1_limited"] = 1
                 break
@@ -396,7 +398,10 @@ def attach(sport_dir, doc, now, env=None, room=10 ** 9, seconds=MAX_SECONDS, cou
             row["policy"] = pol
             room -= cost
             done += 1
+            if pr["opponent_used"]:
+                opp_used += 1
     counts["cbb1"] = done
+    counts["cbb1_opponent"] = opp_used                 # rows whose ESPN opponent id mapped to the opponent table
     if skipped:
         counts["cbb1_skipped"] = skipped
     counts["cbb1_ms"] = round(1000 * (clock() - t0))
