@@ -149,3 +149,36 @@ def test_streamed_memory_does_not_grow_with_the_store(monkeypatch, tmp_path):
         peaks["inmem", sub] = _python_peak("soccer")
     assert peaks["stream", "large"] < peaks["stream", "small"] * 1.5 + 256 * 1024, peaks
     assert peaks["inmem", "large"] > 3 * peaks["stream", "large"], peaks
+
+
+def test_linked_identities_with_equal_made_at_keep_the_first_seen_identity(monkeypatch, tmp_path):
+    """Two stored identities joined by an identity_link, same made_at, both countable: max() keeps the identity seen first
+    in the scan (dict insertion order) - in both paths, whatever order the temp index returns rows in."""
+    monkeypatch.setenv("SCOUT_EXPANSION_DATA_DIR", str(tmp_path))
+    made = "2026-12-05T10:00:00Z"
+    rows = [("z1", .70, ("zz-ev", "zz-pl"), 1), ("a1", .58, ("aa-ev", "aa-pl"), 5)]   # z first in the scan, last by key
+    for order in (rows, rows[::-1]):
+        sub = tmp_path / ("fwd" if order is rows else "rev")
+        sub.mkdir()
+        monkeypatch.setenv("SCOUT_EXPANSION_DATA_DIR", str(sub))
+        with forecasts.connect("tennis") as c:
+            for fid, p, (ev, pl), actual in order:
+                f = {"id": fid, "platform": "underdog", "offer_id": fid, "stat": "aces", "scope": "full_game", "line": 2.5,
+                     "side": "over", "p_side": p, "grade": "A", "made_at": made, "identity": {"event_id": ev, "player_id": pl}}
+                c.execute("INSERT INTO forecasts VALUES (?,?,?,?,?,?)", (fid, fid, "c", ev, made, json.dumps(f)))
+                c.execute("INSERT INTO reviews VALUES (?,?,?,?)", (f"r-{fid}", fid, made,
+                                                                    json.dumps({"outcome": "over" if actual > 2.5 else "under"})))
+            c.execute("CREATE TABLE record_corrections(id TEXT PRIMARY KEY, kind TEXT, made_at TEXT, payload TEXT)")
+            c.execute("INSERT INTO record_corrections VALUES ('l1','identity_link','x',?)", (json.dumps(
+                {"alias": {"event_id": "aa-ev", "player_id": "aa-pl"}, "canonical": {"event_id": "zz-ev", "player_id": "zz-pl"}}),))
+            c.commit()
+        a, b = _both(monkeypatch, "tennis")
+        assert a == b
+        doc = json.loads(a)
+        by = {x["name"]: x for x in doc["bands"]}
+        assert doc["forecasts"] == 1 and doc["corrections"]["linked_props"] == 1
+        first = order[0][0]
+        if first == "z1":       # .70 (65%+), actual 1 under 2.5: a loss
+            assert (by["65%+"]["losses"], by["55-60%"]["wins"]) == (1, 0)
+        else:                   # .58 (55-60%), actual 5: a win
+            assert (by["55-60%"]["wins"], by["65%+"]["losses"]) == (1, 0)

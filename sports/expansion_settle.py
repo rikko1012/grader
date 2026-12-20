@@ -197,8 +197,9 @@ def _slim(f):
 #   3. quotes: the same through a (quote key, rowid) index (counts only - their chance sum is never returned).
 # Key parts stay native SQLite values (never text-serialised), so None == None and 2 == 2.0 group as Python dict keys do.
 # Only one batch / one group is in Python memory at a time; the corrections table (small, worker-appended) is still a dict.
-# Measured (settle-mem-1220, synthetic 300k-row soccer store): peak RSS over the import baseline 272 MB -> 9 MB (50k rows:
-# 47 -> 12 MB); one computation ~1.8x slower (4.5 s -> 7.9 s at 300k) - once per RECORD_TTL, others get the cached answer.
+# Measured (settle-mem-1220, synthetic 300k-row soccer store, Windows): peak RSS over the import baseline 272 MB -> 9 MB
+# (50k rows: 47 -> 9 MB); one computation 4.5 s -> ~7-10 s at 300k (once per RECORD_TTL; others get the cached answer) and
+# a transient temp file of ~86 MB. No writable temp dir = the read raises (route 503, nothing cached), never a RAM fallback.
 # Rollback SOCCER_TENNIS_RECORD_STREAM=0 (the in-memory scan below, unchanged). A store without the reviews_forecast index
 # (every store opened by expansion_forecasts.connect since 2026-11-26 has it) also uses the in-memory scan.
 RECORD_TEMP_CACHE_KIB = 2048
