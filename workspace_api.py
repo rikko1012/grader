@@ -2085,7 +2085,8 @@ def _line_for(srv, sport, book, rid):
             import role_context
             doc = role_context.enrich(workspace_h2h.enrich(doc))
         t = time.perf_counter()
-        body = json.dumps(doc, default=str, separators=(",", ":")).encode()
+        import grade_display                           # nw-1220: frozen model files' phrases (saved reasons, panels) in neutral words
+        body = grade_display.neutral_words(json.dumps(doc, default=str, separators=(",", ":"))).encode()
         rec = getattr(_LINE_TL, "rec", None) if sport == "cs2" else None
         if rec is not None:                            # ct-1204: the encode step of this thread's own build
             _LINE_TL.rec = None

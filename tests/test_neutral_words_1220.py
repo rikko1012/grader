@@ -1,9 +1,9 @@
 """nw-1220 (owner 2026-12-20): member-facing text never uses he / him / his / she / her / hers.
 
 Covers: the card's grade-input labels (card_grade_inputs), the LoL factor labels, the server's public flag texts, the
-comparison data status, the reason / note phrases that frozen model files (pick_verdict.py, cs2_scout.py - byte-pinned by
-tests/test_workspace_api.py) still write, after grade_display.neutral_words (applied in server.board_payload and
-server.public), and every string literal of the member pages' scripts and markup (comments are not member text and are
+comparison data status, the reason / note phrases that frozen model files (pick_verdict.py, cs2_scout.py, grader.py -
+byte-pinned by tests/test_workspace_api.py) still write, after grade_display.neutral_words (applied to server.board_payload
+rows, the card's bytes in server.card_body and the v3 line doc's bytes in workspace_api), and every string literal of the member pages' scripts and markup (comments are not member text and are
 skipped by a small tokenizer). Text only: no number, grade, chance, stake or side is touched."""
 import ast
 import re
@@ -33,8 +33,16 @@ def test_card_grade_input_labels_and_notes_are_neutral():
 
 
 def test_lol_factor_labels_are_neutral():
+    import grade_display
     from lol import factors
     assert not _bad(factors.LABEL.values()), _bad(factors.LABEL.values())
+    # forecasts saved before this change carry the old labels in their factor panel: the LoL board / line doc bytes map them
+    old = ["kills last 5 vs his average", "assists last 5 vs his average", "deaths last 5 vs his average",
+           "strength of the opponents in his last 10", "his games on the current patch"]
+    assert [grade_display.neutral_words(s) for s in old] == [factors.LABEL[k] for k in
+                                                             ("form_k", "form_a", "form_d", "sample_opp_wr", "patch_share")]
+    src = (ROOT / "server.py").read_text(encoding="utf-8")
+    assert "body = grade_display.neutral_words(body).encode()" in src                # /api/lol/board
 
 
 def test_server_public_flags_and_comparison_text_are_neutral(monkeypatch):
@@ -61,10 +69,10 @@ def _member_strings(path):
             and id(n) not in docs and GENDERED.search(n.value)]
 
 
-@pytest.mark.parametrize("name", ["pick_verdict.py", "cs2_scout.py"])
+@pytest.mark.parametrize("name", ["pick_verdict.py", "cs2_scout.py", "grader.py"])
 def test_frozen_model_text_reaches_members_in_neutral_words(name):
-    """pick_verdict.py and cs2_scout.py stay byte-identical (model hash); each of their gendered reason / note pieces
-    has a neutral_words phrase, so what the board and the card send is neutral."""
+    """pick_verdict.py, cs2_scout.py and grader.py stay byte-identical (model hash); each of their gendered reason / note /
+    flag pieces has a neutral_words phrase, so what the board, the card and the v3 line doc send is neutral."""
     import grade_display
     found = _member_strings(ROOT / name)
     assert found                                                    # the guard reads real strings
@@ -89,22 +97,32 @@ def test_pick_verdict_reason_shapes_are_neutral_after_the_boundary():
     assert zero and not GENDERED.search(zero)
 
 
-def test_card_and_board_boundaries_apply_neutral_words():
+def test_card_body_is_neutral_and_the_verdict_is_untouched():
+    """server.card_body = the card route's bytes (public(res), then neutral_words over the encoded text)."""
+    import json
     import server
-    res = {"verdict": {"reason": "FORM FIGHT - his last 10 matches at this line disagree with the projection - 0 units",
-                       "stake_reason": "FORM FIGHT - his last 10 matches at this line disagree with the projection",
-                       "units": 0.0, "p": 0.58},
+    reason = "FORM FIGHT - his last 10 matches at this line disagree with the projection - 0 units"
+    v = {"reason": reason, "stake_reason": "FORM FIGHT - his last 10 matches at this line disagree with the projection",
+         "units": 0.0, "p": 0.58, "side": "More"}
+    res = {"verdict": v,
+           "grade": {"prop": "kills", "flags": ["STAND-IN for Foo: different team and role than his usual - SD inflated, max 1U"]},
            "ladder": [{"line": 20.5, "stake_reason": "TAPE FIGHT - model Over 60.0%, but his recent record at this line disagrees"}],
            "regional_note": "Regional extension disabled - his lineup is unknown",
-           "player_block": {"team_note": "HLTV profile still shows Alpha; Bravo's roster lists him"},
+           "player_block": {"team_note": "HLTV profile still shows Alpha; Bravo's roster lists him",
+                            "overall": {"source": "HLTV (BO3.gg has no maps for him)"},
+                            "hltv_series": {"source": "HLTV, last good copy (database unreachable): no HLTV series for him"}},
+           "csapi": {"team_mismatch": "CS API has this player on X, BO3.gg on Y"},
            "perf": {"error": "HLTV database unreachable right now (his HLTV maps could not be read)", "transient": True}}
-    server._neutral_card_text(res)
-    texts = [res["verdict"]["reason"], res["verdict"]["stake_reason"], res["ladder"][0]["stake_reason"], res["regional_note"],
-             res["player_block"]["team_note"], res["perf"]["error"]]
-    assert not _bad(texts), texts
-    assert res["verdict"]["units"] == 0.0 and res["verdict"]["p"] == 0.58 and res["perf"]["transient"] is True
+    body = server.card_body(res).decode("utf-8")
+    assert not GENDERED.search(body), GENDERED.search(body)
+    out = json.loads(body)
+    assert out["verdict"]["units"] == 0.0 and out["verdict"]["p"] == 0.58 and out["verdict"]["side"] == "More"
+    assert out["verdict"]["reason"].startswith("FORM FIGHT - the player's last 10 matches")
+    assert v["reason"] == reason                                    # the verdict object (logged by picklog) keeps its text
     src = (ROOT / "server.py").read_text(encoding="utf-8")
-    assert "_neutral_card_text(res)\n" in src.replace("\r\n", "\n") and "x[k] = grade_display.neutral_words(x[k])" in src
+    assert "body = card_body(res)" in src and 'for k in ("reason", "stake_reason", "source"):' in src   # card route + board rows
+    wa = (ROOT / "workspace_api.py").read_text(encoding="utf-8")
+    assert 'body = grade_display.neutral_words(json.dumps(doc, default=str, separators=(",", ":"))).encode()' in wa   # v3 line doc
 
 
 # ------------------------------------------------------------------------------------------------------ page scripts

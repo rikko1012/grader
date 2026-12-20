@@ -1746,7 +1746,7 @@ def board_payload(book="underdog"):
     # so the cap and its words work on the model's stake; units_model keeps that stake for every selection path
     units_all.cs2_rows(rows)
     for x in rows:                            # nw-1220: frozen model files' reason phrases in neutral words (text only)
-        for k in ("reason", "stake_reason"):
+        for k in ("reason", "stake_reason", "source"):
             if isinstance(x.get(k), str):
                 x[k] = grade_display.neutral_words(x[k])
     if moved is not None:
@@ -2915,7 +2915,8 @@ def _lol_member_rebuild(path, mt):
             d["recommended"] = [s for s in d["recommended"] if not any(lg.get("key") in gated for lg in s.get("legs") or [])]
     doc = {"at": b.get("at"), "feeds": feeds, "rows": rows, "match_tables": tables, "stake_note": lol_stake_note(),
            "slips": slips}
-    body = json.dumps(letter_containment.lol_member_doc(doc)).encode()     # lc-1: held letters read Lean (display only)
+    body = json.dumps(letter_containment.lol_member_doc(doc))              # lc-1: held letters read Lean (display only)
+    body = grade_display.neutral_words(body).encode()                      # nw-1220: saved factor labels in neutral words
     _LOL_MEMBER.update(mtime=mt, body=body, until=min((u for u in until if u is not None), default=None))
     return body
 
@@ -4639,33 +4640,8 @@ def public(res):
         if isinstance(od.get("provenance"), dict):
             od["provenance"] = {k: od["provenance"][k] for k in _PROV_KEEP if k in od["provenance"]}
         res["odds"] = od
-    _neutral_card_text(res)
     protect_recipe(res)
     return res
-
-
-def _neutral_card_text(res):
-    """nw-1220 (owner: no he / him / his on member pages): the card's reason and note strings that frozen model files
-    write, in neutral words (grade_display.neutral_words). Text only - on the member copy, never the logged forecast."""
-    nw = grade_display.neutral_words
-    v = res.get("verdict")
-    if isinstance(v, dict):
-        for k in ("reason", "stake_reason", "cap_reason"):
-            if isinstance(v.get(k), str):
-                v[k] = nw(v[k])
-    for x in res.get("ladder") or []:
-        if isinstance(x, dict):
-            for k in ("reason", "stake_reason"):
-                if isinstance(x.get(k), str):
-                    x[k] = nw(x[k])
-    if isinstance(res.get("regional_note"), str):
-        res["regional_note"] = nw(res["regional_note"])
-    pb = res.get("player_block")
-    if isinstance(pb, dict) and isinstance(pb.get("team_note"), str):
-        pb["team_note"] = nw(pb["team_note"])
-    pf = res.get("perf")
-    if isinstance(pf, dict) and isinstance(pf.get("error"), str):
-        res["perf"] = dict(pf, error=nw(pf["error"]))
 
 
 # ---------------------------------------------------------------- keep the recipe private
@@ -4918,6 +4894,14 @@ def odds_blip_note(res):
             "the Thunderpick price on this card is not a current quote" if src == "thunderpick" else
             "this card has no betting-market odds")
     return f"Thunderpick lists this match but has no current quote{f' ({why})' if why else ''} - {used}."
+
+
+def card_body(res):
+    """The card's member JSON bytes: public(res), with the reason / note phrases that frozen model files write
+    (pick_verdict.py, cs2_scout.py, grader.py) in neutral words - nw-1220, owner: no he / him / his on member pages. One pass
+    over the encoded text (the phrases hold no JSON-escaped characters), so every field of the card is covered and the
+    verdict / grade objects (logged by picklog) are never touched. Text only."""
+    return grade_display.neutral_words(json.dumps(public(res), default=str)).encode()
 
 
 def _public_flag(f, src=None, book=None):
@@ -7567,7 +7551,7 @@ class Handler(BaseHTTPRequestHandler):
             res = letter_containment.cs2_card(res)       # lc-1: after the pick log - a held market reads Lean, 0U (display only)
             res = units_all.cs2_card(res)                # ua-1: last - the card's stake as the board shows it (display only)
             t0 = time.time()
-            body = json.dumps(public(res), default=str).encode()
+            body = card_body(res)
             tm["json"] = round(time.time() - t0, 2)
             REQ_TIMES.append(dict(tm, player=name, at=round(time.time()), total=round(time.time() - t_in, 2)))
             return 200, body, (5 if outage else None)    # an outage grade is reused for 5 s, not 60

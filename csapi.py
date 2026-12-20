@@ -104,10 +104,10 @@ def player_check(nick, bo3_team=None, bo3_last_date=None, today=None):
                "roster": roster, "vrs_rank": rank.get("rank") if rank else None,
                "newest_match": newest}
         if bo3_team and team.get("name") and _norm(bo3_team) != _norm(team["name"]):
-            out["team_mismatch"] = f"CS API has him on {team['name']}, BO3.gg on {bo3_team}"
+            out["team_mismatch"] = f"CS API has this player on {team['name']}, BO3.gg on {bo3_team}"
         if newest and bo3_last_date and (date.fromisoformat(bo3_last_date[:10]) -
                                          date.fromisoformat(newest[:10])).days > STALE_DAYS:
-            out["stale"] = (f"CS API data may be stale: its newest match is {newest}, his last "
+            out["stale"] = (f"CS API data may be stale: its newest match is {newest}, the player's last "
                             f"BO3.gg map is {bo3_last_date[:10]}")
         return out
     except Exception as e:

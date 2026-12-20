@@ -32,7 +32,7 @@ BO3_SHADOW_REASON = "No HLTV history for this player - a BO3.gg-only projection 
 # nw-1220 (owner 2026-12-20: member text never uses he / him / his / she / her / hers): the exact phrases that frozen
 # model files (pick_verdict.py, cs2_scout.py - their bytes are pinned by tests/test_workspace_api.py) still write into
 # reasons and notes, in neutral words. Text only: applied where those strings leave the server for a member page
-# (server.board_payload rows, server.public); the logged forecast keeps its own text.
+# (server.board_payload rows, server.card_body, workspace_api's line doc bytes); the logged forecast keeps its own text.
 NEUTRAL_PHRASES = (
     ("No upcoming match found for his team", "No upcoming match found for the player's team"),
     ("his last 10 matches", "the player's last 10 matches"),
@@ -44,6 +44,16 @@ NEUTRAL_PHRASES = (
     ("has no maps for him", "has no maps for this player"),
     ("no HLTV series for him", "no HLTV series for this player"),
     ("his HLTV ", "the player's HLTV "),
+    ("than his usual", "than usual"),                       # grader.py flag pieces (raw flags stay private; saved panels)
+    ("since his last map", "since the last map"),
+    ("graded on his ", "graded on the player's "),
+    ("match: his ", "match: the player's "),
+    (" vs his overall ", " vs the overall "),
+    ("= his last ", "= the last "),
+    ("his kill rates", "the player's kill rates"),
+    ("last 5 vs his average", "last 5 vs own average"),      # LoL factor labels saved in earlier forecasts (lol/factors.py)
+    ("opponents in his last 10", "opponents in the last 10"),
+    ("his games on the current patch", "share of games on the current patch"),
 )
 _NEUTRAL_HINT = re.compile(r"\b(?:his|him)\b")
 
