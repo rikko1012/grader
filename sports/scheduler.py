@@ -166,8 +166,10 @@ STATS = {"started": 0, "over_cap_kills": 0, "timeouts": 0, "deferred_ticks": 0, 
 #   budget             reserved caps + its cap > the child budget
 #   lane_busy, stopping  (lane jobs only) another lane child runs / a running job holds its lock; the scheduler stops
 #   handoff            (sched-sweep-1212) it would take a store lock the hand-off target waits for (_handoff_holds)
+#   core_first         (sched-boot-1220, flag off by default) the archive waits for owed collector reads (_core_owed)
+#   kalshi_turn        (sched-boot-1220, flag off by default) an exclusive job that could start lets Kalshi read first
 DEFER_GATES = ("yield", "excl_hold", "drain", "held", "serial_group", "exclusive_running", "excl_waits", "heavy_slot",
-               "lock", "budget", "lane_busy", "stopping", "handoff")
+               "lock", "budget", "lane_busy", "stopping", "handoff", "core_first", "kalshi_turn")
 
 
 LANE_RANDOM = random.Random()  # r9-1204: the lane jobs' jitter (seeded from the OS, never from the shared generator)
@@ -333,6 +335,43 @@ NEXT_FILE = "scheduler_next.json"
 NEXT_CARRY_MIN_EVERY_S = 300.0
 HANDOFF_MAX_S = 300.0
 
+# sched-boot-1220 (live 2026-12-20, sports admin/ops; deploys 00:44 / 01:42 / 02:17 / 03:54 / 04:49 / 05:56Z). Two parts,
+# each behind its own flag read when the Scheduler is built, BOTH DEFAULT OFF: each buys its job time from other jobs on
+# the shared canonical lock (the two pick'em collectors alone take ~308 s of every 300 s cadence), and which job pays is
+# an owner call. Unset / "0" = the scheduler exactly as before (replay-pinned in sports/tests/test_sched_boot_1220.py
+# against 677119666). The stale Kalshi prop read is alarmed instead (sports/service.py kalshi_alerts).
+# (1) KALSHI TURN (SPORTS_SCHED_KALSHI_TURN=1). ingest-kalshi (heavy, canonical lock, 21-32 s runs live) had 0 starts
+#     33 min after the 05:56:46Z boot (deferred held 2,551 / exclusive_running 2,297 / lock 1,134 / drain 254 ticks) and
+#     0 starts in the whole 00:44Z and 01:42Z processes: a non-urgent job reaches the canonical lock only through the 1-h
+#     starve rule, the two collectors (slotless, prio 1, passed by _may_pass) take that lock back to back, and hourly
+#     deploys reset the hour. With "1", on the tick an exclusive job (model-forward) fits and would start - the drain
+#     has already stopped every other heavy start, so the canonical lock is free - a due Kalshi whose recent runs are all
+#     short (<= KALSHI_TURN_RUN_MAX_S) starts first, once per wait of that exclusive job (its scheduled start), and the
+#     exclusive job keeps its place: no other heavy job starts until it does (beside jobs as in the drain; the hold ends
+#     when it starts, is no longer due, or the Kalshi run passes KALSHI_TURN_RUN_MAX_S). Kalshi's own pacing is
+#     untouched: while the shared Kalshi gate holds the job is not due (kalshi_window.waiting) and nothing is sent.
+#     Measured cost = one Kalshi run added in front of model-forward and everything queued behind it:
+#       05:56Z boot (8 seeds): Kalshi first 11.8 min (REF none in 60 min, 7 of 8 seeds); NBA board longest gap mean
+#         18.5 vs 17.4 min, single seeds 21.8 vs 15.4 / 21.7 vs 14.4; 01:42Z boot unchanged;
+#       12-12 restart replay (Kalshi 86.7 s): NBA / NFL board 18.7 / 18.8 -> 20.2 / 20.2 on every seed, collectors
+#         +1.1 to +5.1 min;
+#       6-h / 4-h production replays: settle longest gap 49.8 -> 54.2 min (1118 table), settle-post worst 63 -> 87 min,
+#         history 100 -> 115 min (test_sched_starvation_1204 / test_sports_heavy_1118 / test_ns_shadow_wait_1212 fail
+#         with "1").
+#     Tried and dropped: Kalshi first at boot (+2 s) or as a starved lock hand-off target (600 s) - boards up to +6 min
+#     mean / +16 min worst after some deploy times.
+# (2) CORE FIRST (SPORTS_SCHED_CORE_FIRST=1). After the 01:42:02Z boot the starve-carried
+#     archive (600 s pass budget) took the canonical lock at 01:46:40Z for 591 s before both collectors had read once
+#     (ingest-nba deferred 'lock' 1,441 ticks, NBA pick'em source 824 s old with LAL at DEN starting 02:00Z). With "1" the
+#     archive does not START while a pick'em collector sharing its lock is due and has not started since the boot or the
+#     end of the last exclusive run - at most CORE_FIRST_MAX_S after that, then as before. A running pass is never cut;
+#     its 600 s budget and 6-h cadence are unchanged (it is already behind: pending parts). Replayed: the 01:42Z boot NFL
+#     board longest gap 21.7 -> 18.0 min mean, NBA collector 23.5 -> 18.4, but settle's first start 41.7 -> 46.7 and
+#     model-forward 19.2 -> 21.6; after a deploy at 45 min the NBA collector 22.9 -> 24.1 mean (30.6 -> 33.8 worst). It
+#     only moves the archive's 10-min lock, it cannot shorten it.
+KALSHI_TURN_RUN_MAX_S = 120.0
+CORE_FIRST_MAX_S = 1800.0
+
 
 def lock_handoff_on(env=None):
     """SPORTS_SCHED_LOCK_HANDOFF (sched-sweep-1212, default ON): "0" / "off" = no hand-off (the scheduler as before)."""
@@ -343,6 +382,18 @@ def next_carry_on(env=None):
     """SPORTS_SCHED_NEXT_CARRY (sched-sweep-1212, default OFF): "1" / "on" = carry each interval job's next start over a
     restart; unset / "0" = every job's first run at boot as before."""
     return _flag_on("SPORTS_SCHED_NEXT_CARRY", False, env)
+
+
+def kalshi_turn_on(env=None):
+    """SPORTS_SCHED_KALSHI_TURN (sched-boot-1220, default OFF): "1" / "on" = Kalshi's read goes right before an
+    exclusive job's start; unset / "0" = Kalshi admitted exactly as before."""
+    return _flag_on("SPORTS_SCHED_KALSHI_TURN", False, env)
+
+
+def core_first_on(env=None):
+    """SPORTS_SCHED_CORE_FIRST (sched-boot-1220, default OFF): "1" / "on" = the archive waits for the owed collector
+    reads; unset / "0" = the archive admitted exactly as before."""
+    return _flag_on("SPORTS_SCHED_CORE_FIRST", False, env)
 
 
 def _env_num(name, default, cast=float):
@@ -1142,6 +1193,14 @@ class Scheduler:
         self.handoff_on = lock_handoff_on()
         self.handoff_max_s = _env_num("SPORTS_JOB_HANDOFF_MAX_S", HANDOFF_MAX_S)
         self._handoff_since = {}                        # job held by a hand-off -> (its scheduled start, held since)
+        # sched-boot-1220: (1) the Kalshi turn, (2) core ingest before the archive after a boot (flags above)
+        self.kalshi_turn = kalshi_turn_on()
+        self.core_first = core_first_on()
+        self._kalshi_pass = None                        # (1): the exclusive wait Kalshi last took its turn before
+        self._kalshi_hold = None                        # (1): the exclusive job held for while Kalshi's turn runs
+        self.core_first_max_s = _env_num("SPORTS_JOB_CORE_FIRST_MAX_S", CORE_FIRST_MAX_S)
+        self.boot_t = self.now()
+        self._core_ref = self.boot_t                    # (2): the boot, then the end of the last exclusive run
         self.running = {}                               # name -> (Popen, start_t)
         self.stop_ev = threading.Event()
         self.history = []                               # (t, event, name, detail) - bounded, for tests / ops
@@ -1750,6 +1809,48 @@ class Scheduler:
             return None                                 # the first urgent candidate decides: no later one jumps it
         return None
 
+    def _kalshi_before(self, name, waiting, t):
+        """sched-boot-1220 (1): the exclusive job `name` fits and would start now. If ingest-kalshi is due (so the shared
+        Kalshi gate does not hold it), not running, every recent run short (<= KALSHI_TURN_RUN_MAX_S; none recorded = no
+        turn: an unknown run could hold the canonical lock for its 900 s timeout), fits now and has not taken this turn
+        for this wait of `name` (keyed by its scheduled start), Kalshi starts instead and `name` starts after its ~30 s
+        run. The drain has already stopped every other heavy start, so the turn costs the exclusive job ~30 s and moves
+        nothing else. -> True when Kalshi started."""
+        k = "ingest-kalshi"
+        if not self.kalshi_turn or k not in waiting or k in self.running or k in self.lane or k not in self.specs:
+            return False
+        rec = JOBS[k].get("recent_ran_s")
+        if not rec or max(rec) > KALSHI_TURN_RUN_MAX_S:
+            return False
+        key = (name, JOBS[name].get("next_start"))
+        if self._kalshi_pass == key or self._fit_gate(k) is not None:
+            return False
+        self._kalshi_pass = key
+        self._kalshi_hold = name
+        st = JOBS[k]
+        st["kalshi_turns"] = st.get("kalshi_turns", 0) + 1      # ops (additive)
+        self.start(k)
+        return True
+
+    def _core_owed(self, name, waiting, t):
+        """sched-boot-1220 (2): the archive (flag on) does not start while a core canonical job - a slotless pick'em
+        collector sharing one of its locks - is due and has not started since the reference time: this
+        boot, then the end of the last exclusive run (model-forward: every collector is owed a read after its ~12-min
+        freeze). At most core_first_max_s after that reference, then as before. -> True = hold the archive this tick."""
+        ref = self._core_ref
+        if not self.core_first or name != "archive" or t - ref >= self.core_first_max_s:
+            return False
+        mine = set(self.specs[name].get("locks") or ())
+        for n in waiting:
+            sp = self.specs.get(n) or {}
+            core = sp.get("slotless") and bool(mine & set(sp.get("locks") or ()))
+            if not core:
+                continue
+            ls = JOBS[n].get("last_start")
+            if ls is None or ls < ref:
+                return True
+        return False
+
     def _handoff_holds(self, name, target, t):
         """May the heavy job `name` not start now because the hand-off target can start this tick and `name` would take
         its store lock? Only a heavy job sharing a lock with the target, and at most handoff_max_s per wait of its own (keyed by its
@@ -1864,6 +1965,8 @@ class Scheduler:
         if name == "new-sports-member":
             self._track_member_window(rc)
         spec, st = self.specs[name], JOBS[name]
+        if spec["cls"] == EXCLUSIVE and ran > 0:
+            self._core_ref = max(self._core_ref, self.now())    # sched-boot-1220 (2): core reads owed again
         st.update(pid=None, last_exit={"code": rc, "at": self.now(), "ran_s": round(ran, 1),
                                        "peak_rss_mb": st.get("last_peak_rss_mb")})
         if ran > 0:                                     # a spawn failure (0 s) says nothing about the run time
@@ -1951,6 +2054,13 @@ class Scheduler:
         excl = self._draining(due, t)
         excl_gate = "drain" if excl is not None else None   # r9-1204 telemetry: which hold (never read by admission)
         handoff = self._handoff_target(due, t)          # sched-sweep-1212 (2): None with the flag off
+        kh = self._kalshi_hold                          # sched-boot-1220 (1): the exclusive job Kalshi's turn went before
+        kr = self.running.get("ingest-kalshi")
+        if kh is not None and (kh in self.running or kh not in waiting
+                               or (kr is not None and t - kr[1] > KALSHI_TURN_RUN_MAX_S)):
+            # it started, is no longer due, or the Kalshi run overran its short bound: the hold ends (the exclusive job
+            # then waits for that run as for any other)
+            kh = self._kalshi_hold = None
         stopping = self.stop_ev.is_set() or _service_draining()     # audit-1215 #10: no new run during a drain
         for name in due:
             spec = self.specs[name]
@@ -1982,6 +2092,29 @@ class Scheduler:
                 if JOBS[name]["queued_since"] is None:
                     JOBS[name]["queued_since"] = t
                 self._deferred(name, "yield")
+                continue
+            if kh is not None and name != kh and not self._beside(spec):
+                # sched-boot-1220 (1): the exclusive job keeps its place while Kalshi's ~30 s turn runs - no other heavy
+                # start takes it (as during the drain); beside jobs as in the drain below
+                if JOBS[name]["queued_since"] is None:
+                    JOBS[name]["queued_since"] = t
+                self._deferred(name, "kalshi_turn")
+                continue
+            if kh is not None and name != kh:
+                beside = sum(self.specs[n]["cap_mb"] for n in self.running
+                             if self._beside(self.specs[n]) and n not in self.lane)
+                if not (self._fits(name) and beside + spec["cap_mb"] + self.specs[kh]["cap_mb"] <= self.budget):
+                    if JOBS[name]["queued_since"] is None:
+                        JOBS[name]["queued_since"] = t
+                    self._deferred(name, self._fit_gate(name) or "kalshi_turn")
+                    continue
+                self.start(name)
+                continue
+            if self._core_owed(name, waiting, t):
+                # sched-boot-1220 (2): the collectors / Kalshi read once after the boot before the archive's lock
+                if JOBS[name]["queued_since"] is None:
+                    JOBS[name]["queued_since"] = t
+                self._deferred(name, "core_first")
                 continue
             if handoff is not None and self._handoff_holds(name, handoff, t):
                 # sched-sweep-1212 (2): the store lock stays free for the waiting hand-off target (bounded per wait)
@@ -2025,6 +2158,12 @@ class Scheduler:
             may_pass = held is None or self._may_pass(name, held)
             fg = self._fit_gate(name) if may_pass else None
             if may_pass and fg is None:
+                if spec["cls"] == EXCLUSIVE and self._kalshi_before(name, waiting, t):
+                    # sched-boot-1220 (1, flag): Kalshi's read first; the exclusive job starts once it ends
+                    if JOBS[name]["queued_since"] is None:
+                        JOBS[name]["queued_since"] = t
+                    self._deferred(name, "kalshi_turn")
+                    continue
                 self.start(name)
                 continue
             if JOBS[name]["queued_since"] is None:

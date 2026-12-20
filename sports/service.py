@@ -30,6 +30,7 @@ import argparse
 import gzip
 import hashlib
 import json
+import math
 import os
 import random
 import socket
@@ -383,6 +384,7 @@ def alerts(o):
                 "attempt_day": daily_state.get("attempt_day")}})
     out.extend(scorecard_alerts(o, jobs))
     out.extend(forward_alerts(o, jobs))
+    out.extend(kalshi_alerts(o, jobs))
     if o.get("scheduler_alive") is False:
         out.append({"level": "page", "code": "scheduler_down", "detail": "the job scheduler thread is not running"})
     # the collector: "ingest" (one job) or one "ingest-<league>" job per league (game-day cadence, scheduler.py)
@@ -581,6 +583,47 @@ def forward_alerts(o, jobs, now=None):
         if s.get("refresh") in ("failed", "partial"):    # partial = sk-1 kept the season (a source file missing)
             out.append({"level": "warn", "code": "forward_history_refresh_failed",
                         "detail": {"league": lg, "state": s.get("refresh"), "attempted_at": s.get("attempted_at")}})
+    return out
+
+
+KALSHI_PROPS_STALE_S = 7200.0     # sched-boot-1220: a league's Kalshi prop series with no successful read in 2 h -> warn
+
+
+def kalshi_alerts(o, jobs, now=None):
+    """sched-boot-1220 (SVC-3 / D8): the Kalshi NBA / NFL prop sweep per league. The feed-level kalshi age (feed_stale,
+    150 min) follows the newest Kalshi write of ANY league, and the job alerts need 2-3 h of one process
+    (job_starved / grading_job_stale) - hourly deploys reset them. Live 2026-12-20 06:30Z: NBA prop series last read
+    02:29Z (4 h) while the feed age said 93 min and nothing alerted. This reads the persisted sweep progress
+    (kalshi_pacing.props.sports.<league>.last_series_ok, written by the worker) and warns when a league's newest successful
+    series read is older than SPORTS_ALERT_KALSHI_PROPS_STALE_S (7,200 s; 0 = off). Admin ops only; no new read."""
+    out = []
+    try:
+        lim = float(os.environ.get("SPORTS_ALERT_KALSHI_PROPS_STALE_S", KALSHI_PROPS_STALE_S))
+    except ValueError:
+        lim = KALSHI_PROPS_STALE_S
+    job = jobs.get("ingest-kalshi") or {}
+    pacing = o.get("kalshi_pacing")
+    if not lim or not job.get("enabled") or not isinstance(pacing, dict):
+        return out
+    sports = (pacing.get("props") or {}).get("sports") if isinstance(pacing.get("props"), dict) else None
+    if not isinstance(sports, dict):
+        return out
+    now = time.time() if now is None else now
+    for lg in sorted(sports)[:8]:
+        row = sports.get(lg)
+        if not isinstance(row, dict) or not row.get("series"):
+            continue
+        ok = row.get("last_series_ok")
+        ok = float(ok) if type(ok) in (int, float) and math.isfinite(ok) else None
+        age = None if ok is None else now - ok
+        if age is None or age > lim:
+            tried = row.get("attempted")
+            out.append({"level": "warn", "code": "kalshi_props_stale", "detail": {
+                "league": lg, "last_series_ok_age_s": None if age is None else round(age),
+                "attempted_age_s": round(now - tried) if type(tried) in (int, float) and math.isfinite(tried) else None,
+                "latest_ok": row.get("latest_ok"), "series": row.get("series"), "limit_s": lim,
+                "state": (pacing.get("props") or {}).get("state"), "hold_s": pacing.get("hold_s"),
+                "job_starts": job.get("starts"), "job_queued_since": job.get("queued_since")}})
     return out
 
 
