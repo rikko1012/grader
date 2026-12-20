@@ -173,6 +173,11 @@ def _apply_estimates(rows):
     return loading
 
 
+def remote_labels_on():
+    import workspace_sports
+    return workspace_sports.no_status_labels_on()
+
+
 def _hold_cold(rows, feeds):
     """Hold recommendations during startup, keep checked prices and history.
     Cold lines live only in a separate read-only card index. Slip rechecks
@@ -188,9 +193,13 @@ def _hold_cold(rows, feeds):
             held.add((r['offer']['platform'], r['offer']['offer_id']))
             if os.environ.get('SCOUT_DOTA_COLD_LINES', '1') != '0':
                 r = dict(r, research_only=True, slip_ok=False, forecast_pending=True)
-                reason = 'The current line and history are available while Grader checks the saved forecast.'
-                r['scout'] = dict(r['scout'], hold={'short':'Updating', 'reason':reason},
-                                  validation={'kind':'history','label':'Updating','detail':reason},
+                if remote_labels_on():
+                    # fix-labels-1220 (NS-1 / ST-1): a definite fact, never the status label 'Updating' (nor "No forecast")
+                    short, reason = 'Research', 'The current line and past results.'
+                else:
+                    short, reason = 'Updating', 'The current line and history are available while Grader checks the saved forecast.'
+                r['scout'] = dict(r['scout'], hold={'short':short, 'reason':reason},
+                                  validation={'kind':'history','label':short,'detail':reason},
                                   side=None, grade=None, units=None, projection=None, p_over=None, p_under=None,
                                   p_push=None, p_side=None, range80=None, model_version=None, stake_reason=None)
                 r.pop('point_estimate', None)

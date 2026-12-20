@@ -94,7 +94,7 @@ def test_every_offered_standard_line_is_on_the_board_unlinked_ones_view_only(boa
     u = by[rid('unlinked')]
     assert u['event']['id'] == f'{sport}:prizepicks:e-unlinked' and u['event']['id_kind'] == 'prizepicks'   # the feed's own id
     assert u['player']['key'] == f'{sport}:prizepicks:p-unlinked'
-    assert 'view_only' not in by[rid('linked')] and by[rid('linked')]['scout']['hold']['short'] == 'Player research'
+    assert 'view_only' not in by[rid('linked')] and by[rid('linked')]['scout']['hold']['short'] == 'Research'
     # coverage keeps its meaning (lines with history) and names the view-only rows
     assert doc['coverage']['current_offers'] == 4 and doc['coverage']['with_history'] == 2
     assert doc['coverage']['pending_history'] == 2 and doc['coverage']['view_only'] == 2

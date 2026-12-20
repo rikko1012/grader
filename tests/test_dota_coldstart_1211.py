@@ -68,7 +68,7 @@ def test_cold_start_never_shows_no_forecast_on_a_forecastable_row(cold, monkeypa
     assert len(kills) == 2
     for row in kills:
         sc = row['scout']
-        assert sc['hold']['short'] == 'Updating' and not row.get('slip_ok')
+        assert sc['hold']['short'] == 'Research' and not row.get('slip_ok')
         assert not any(sc.get(k) for k in ('side','projection','p_side','p_over','p_under','grade','units'))
         assert not row.get('dota_estimate') and not row.get('point_estimate')
         code, card = d.line_doc(None,'dota',row['offer']['platform'],row['offer']['offer_id'])
@@ -111,7 +111,7 @@ def test_a_failed_first_load_keeps_holding_until_a_load_completes(cold, monkeypa
     assert not est.ready() and est.status()['error'] == 'OSError'
     b = _board()                                                       # no completed read: still held, never "No forecast"
     assert sorted(r['market']['stat_label'] for r in b['records']) == ['Fantasy Points','Kills','Kills']
-    assert sum(r['scout']['hold']['short'] == 'Updating' for r in b['records']) == 2
+    assert sum(r['scout']['hold']['short'] == 'Research' for r in b['records']) == 2
     assert b['feeds']['underdog']['state'] == 'loading'
     assert len(d._build_shared()) == 2                                 # a failure is not rebuilt every 5 s (normal TTL)
     cold['state']['fail'] = False
@@ -156,7 +156,7 @@ def test_partial_board_is_not_cached_as_complete(cold, monkeypatch):
     for t in ts:
         t.join(30)
     assert not errs and len(builds) == 1 and len(cold['calls']) == 1
-    assert sum(r['scout']['hold']['short'] == 'Updating' for r in json.loads(snaps[0]['body'])['records']) == 2
+    assert sum(r['scout']['hold']['short'] == 'Research' for r in json.loads(snaps[0]['body'])['records']) == 2
 
     def age(s):                                     # move the cached board s seconds into the past
         with server._RG:

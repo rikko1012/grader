@@ -344,6 +344,38 @@ def _record(lg, app, at, r, events, proof, now):
     return rid, rec, series
 
 
+def ruled_out_on():
+    """fix-labels-1220 (D7): a listed row of a player Sports holds as ruled out for this game (av-1) states that fact
+    (default ON; SCOUT_LISTED_RULED_OUT=0 = the row's research wording as before)."""
+    return os.environ.get("SCOUT_LISTED_RULED_OUT", "1") != "0"
+
+
+def _ruled_out(index):
+    """{(event id, player id): (av-1 code, text)} from the primary board's own quotes (workspace_sports stamps x["av"] on a
+    quote whose only Sports signal is the av-1 hold). A player with no such primary quote is not named here."""
+    out = {}
+    if not ruled_out_on():
+        return out
+    for x in (index or {}).values():
+        code = x.get("av") if isinstance(x, dict) else None
+        if code in core.HOLD_SHORT and x.get("e") and x.get("pid"):
+            out[(x["e"], x["pid"])] = (code, x.get("av_t"))
+    return out
+
+
+def _apply_ruled_out(rec, ruled):
+    hit = ruled.get((rec["event"]["id"], rec["player"]["id"])) if ruled else None
+    if not hit:
+        return
+    code, text = hit
+    short, reason = core.HOLD_SHORT[code], text or core.HOLD_SHORT[code]
+    sc = rec["scout"]
+    sc["hold"] = dict(sc["hold"], short=short, reason=reason)
+    sc["validation"] = dict(sc["validation"], label=short, detail=reason)
+    rec.pop("point_estimate", None)       # no form projection for a player ruled out of this game
+    rec.pop("pair_form", None)
+
+
 def _base_id(app, key):
     return core.row_id_of(app, ("pp:" if app == "prizepicks" else "ud:") + key)
 
@@ -383,6 +415,7 @@ def build(lg, snap, src, now):
         proof = {}
     events = _maps(lg, snap)
     index = (snap or {}).get("index", {})
+    ruled = _ruled_out(index)
     counts = {}
     stop = now + FRESH
     seen = set()
@@ -438,11 +471,14 @@ def build(lg, snap, src, now):
                         # Preserve provider links and keys. Do not join a different player card or offer.
                         reason = ("Defensive results only. Return TDs do not measure rushing or receiving TDs."
                                   if boxes["kind"] == "defense" else
-                                  "Individual stats shown. The scoring rules for this fantasy line are unverified.")
+                                  # fix-labels-1220 (D4): a definite fact, never hedge wording on a member page
+                                  "Individual stats shown. No grade for this fantasy line.")
                         rec["scout"]["hold"].update(short="Player stats", reason=reason)
                         rec["scout"]["validation"].update(label="Player stats", detail=reason)
                         rec["related_games"] = len(boxes["games"])
                         supporting[app,rid] = _dump(boxes)
+                if not r[14]:
+                    _apply_ruled_out(rec, ruled)
                 blob = _dump(rec)
                 if allocated + len(blob) > MAX_BYTES:
                     if src.get("pair_forms"):

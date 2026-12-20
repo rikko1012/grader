@@ -282,6 +282,40 @@ def _past_tally(games, offer):
     return h
 
 
+# fix-labels-1220 (NS-8): a feed's match text that already names both sides ("SEN @ 100T"). PrizePicks esports send only the
+# opponent plus the period ("100 Thieves MAPS 1-2"), which differs per team, so the match header depended on row order.
+_MATCHUP = re.compile(r"\s(?:@|vs\.?|v)\s", re.IGNORECASE)
+
+
+def _pair(o):
+    team, opp = o.get("team"), o.get("opponent")
+    return (team, opp) if all(isinstance(v, str) and v.strip() for v in (team, opp)) and team != opp else None
+
+
+def _event_label(o):
+    """One label per match whichever team's row is read: the feed's matchup text when it names both sides, else the two teams
+    in a fixed (alphabetical) order. Display only."""
+    match = o.get("match")
+    if isinstance(match, str) and _MATCHUP.search(match):
+        return match
+    pair = _pair(o)
+    if pair:
+        return " vs ".join(sorted(pair, key=str.casefold))
+    return match or " vs ".join(v for v in (o.get("team"), o.get("opponent")) if v)
+
+
+def _event_teams(o):
+    """The two teams in one order per match: the feed's listed order when it lists exactly this pair, else alphabetical."""
+    pair = _pair(o)
+    if not pair:
+        return [v for v in (o.get("team"), o.get("opponent")) if v]
+    listed = o.get("teams")
+    if (isinstance(listed, (list, tuple)) and len(listed) == 2 and all(isinstance(v, str) for v in listed)
+            and sorted(listed) == sorted(pair)):
+        return list(listed)
+    return sorted(pair, key=str.casefold)
+
+
 def _bare_record(row, sport):
     """ns-all-lines-1212: an offer with no forecast, worded as main's ungraded rows (workspace_sports.no_forecast): "No forecast"
     / "Stat not graded" / "Line not graded". Point-only research cannot supply a chance, letter, stake or slip."""
@@ -301,16 +335,17 @@ def _bare_record(row, sport):
     def side(name):
         v = (o.get("sides") or {}).get(name)
         return {"offered": v is not None, "payout": (v or {}).get("multiplier"), "price": None}
-    if (row.get("quote") or {}).get("missing_reason") == "refresh_pending":
+    if (row.get("quote") or {}).get("missing_reason") == "refresh_pending" and not remote.no_status_labels_on():
+        # fix-labels-1220 (NS-1): with the flag on, a pending row keeps the definite coverage wording above ("No forecast" /
+        # "Stat not graded" / "Line not graded"); the quote keeps missing_reason for the ops counters
         reason, short = "The book just updated this line. The next analysis runs automatically.", "Updating"
     games = _past_games(row, sport)
     if games and sport=="valorant" and row["research_log"].get("prior_only"):
         reason = "Previous series only. This matchup or lineup has not been confirmed by VLR."
     rec = {"sport": sport,
             "key": "|".join([eid, pid, o["stat"], o["scope"], str(o["line"])]),
-            "event": {"id": eid, "id_kind": "canonical" if link.get("event_id") else "provider", "label": o.get("match") or " vs ".join(
-                          v for v in (o.get("team"), o.get("opponent")) if v),
-                      "teams": [v for v in (o.get("team"), o.get("opponent")) if v],
+            "event": {"id": eid, "id_kind": "canonical" if link.get("event_id") else "provider", "label": _event_label(o),
+                      "teams": _event_teams(o),
                       "competition": LABEL[sport], "competition_label": LABEL[sport], "best_of": None,
                       "start_utc": o["start"], "lock_utc": row.get("source_lock") or o["start"], "status": "scheduled"},
             "player": {"id": pid, "key": pid, "name": o.get("player") or "",
@@ -465,9 +500,8 @@ def _record(row, sport):
     sample = f.get("sample") or 0
     rec = {"sport": sport,
            "key": "|".join([ident["event_id"], ident["player_id"], o["stat"], o["scope"], str(o["line"])]),
-           "event": {"id": ident["event_id"], "id_kind": "canonical", "label": o.get("match") or " vs ".join(
-                         v for v in (o.get("team"), o.get("opponent")) if v),
-                     "teams": [v for v in (o.get("team"), o.get("opponent")) if v],
+           "event": {"id": ident["event_id"], "id_kind": "canonical", "label": _event_label(o),
+                     "teams": _event_teams(o),
                      "competition": LABEL[sport], "competition_label": LABEL[sport], "best_of": None,
                      "start_utc": o["start"], "lock_utc": row.get("source_lock") or o["start"], "status": "scheduled"},
            "player": {"id": ident["player_id"], "key": ident["player_id"], "name": o.get("player") or "",
