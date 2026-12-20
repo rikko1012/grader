@@ -8,9 +8,9 @@ from sports.new_sports import shadow, store
 from sports.tests.test_new_sports_shadow_1211 import NOW, ON, build, game, iso, offer, receipts
 
 
-def _passes(folder, rescue):
+def _passes(folder, rescue, owed="1"):
     order = ("cfb", "wnba", "cbb")
-    config = dict(ON, SCOUT_NS_RESCUE_ROTATION=rescue)
+    config = dict(ON, SCOUT_NS_RESCUE_ROTATION=rescue, SCOUT_NS_OWED_TURN=owed)   # svc-1220: owed turn (own test)
     with closing(shadow._ledger(folder / shadow.LEDGER)) as db:
         # A CBB population is too costly for a late turn. Its first turn is
         # protected by the normal worker even when a cold load was expensive.
@@ -40,7 +40,7 @@ def test_retry_missed_slate_before_already_served_sport(tmp_path):
     current.mkdir()
     prior.mkdir()
     live, new = _passes(current, "1")
-    old, base = _passes(prior, "0")
+    old, base = _passes(prior, "0", owed="0")       # the code before both rules
     assert old[0]["capture_by_sport"] == live[0]["capture_by_sport"]
     assert old[0]["capture_by_sport"]["cbb"] == {"not_attempted_budget": 1}
     assert old[0]["capture_by_sport"]["wnba"] == {"inserted:ok": 1}

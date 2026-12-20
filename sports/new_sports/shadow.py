@@ -294,6 +294,31 @@ def _college_order(need, start, at, observed, last_status):
     return (-1, need[2], need[1], need[3])
 
 
+def _int_cursor(led, name):
+    try:
+        return int(float(_cursor(led, name, "0")))
+    except (TypeError, ValueError):
+        return 0
+
+
+def _note_skipped(led, active, attempted, outcomes, report):
+    """svc-1220 (NS-6): count the runs in a row in which a sport with chosen quotes got NO attempt because the capture
+    budget ran out (cursor skipped_runs:<sport>); its first attempt clears it. A busy ledger keeps the previous value."""
+    for sport in sorted(active):
+        prev = _int_cursor(led, f"skipped_runs:{sport}")
+        if attempted[sport]:
+            nxt = 0
+        elif outcomes[sport, "not_attempted_budget"]:
+            nxt = prev + 1
+        else:
+            continue                                # stopped for memory / archive / a crash: not a budget skip
+        if nxt != prev:
+            try:
+                _set_cursor(led, f"skipped_runs:{sport}", nxt)
+            except sqlite3.OperationalError as exc:
+                report["skipped_runs_error"] = type(exc).__name__
+
+
 def _resume_unserved(sports, cursor, queues, outcomes):
     """Advance past an entirely served prefix only when the next active
     slate got no attempts due to the capture deadline. A newly active sport
@@ -575,8 +600,19 @@ def run(root, *, now=None, env=None, max_offers=MAX_OFFERS, max_settle=MAX_SETTL
             # Keep the rotating first sport, then defer costly warmups until cheaper
             # slates have had a turn. Never postpone a league on its own first turn.
             ranked = [s for s in order if queues.get(s)]
+            # svc-1220 (NS-6, live 2026-12-20 01:45 / 02:13Z: CBB not_attempted_budget 93 then 221, 0 forecasts, while
+            # NHL inserted 32 / 191): a sport whose whole turn the capture budget skipped last run (the cold-warm skip
+            # below or a spent share) is OWED one turn - it sorts right after the first sport and is exempt from the
+            # cold-warm skip once; the cursor clears on its first attempt. Sport-agnostic; the population read keeps its
+            # own deadline (pops.deadline) and the RSS guard. Rollback SCOUT_NS_OWED_TURN=0.
+            owed = set()
+            if ranked and env.get("SCOUT_NS_OWED_TURN", "1") == "1":
+                owed = {s for s in ranked[1:] if _int_cursor(led, f"skipped_runs:{s}") > 0}
+                if owed:
+                    report["owed_turn"] = sorted(owed)
             if ranked:
-                ranked[1:] = sorted(ranked[1:],key=lambda s:float(_cursor(led,f"warm_seconds:{s}","0")) >= 20)
+                ranked[1:] = sorted(ranked[1:], key=lambda s: (s not in owed,
+                                                               float(_cursor(led,f"warm_seconds:{s}","0")) >= 20))
             chosen.sort(key=lambda c: (-1 if priority and c[2] == "cod" else ranked.index(c[2]), c[0]))
             sports_left = Counter(c[2] for c in chosen)
             # Rotate past the first active sport, even if the process is killed
@@ -586,6 +622,7 @@ def run(root, *, now=None, env=None, max_offers=MAX_OFFERS, max_settle=MAX_SETTL
             next_rot = (all_sports.index(first_active) + 1) % len(all_sports)
             _set_cursor(led, "capture_sport", next_rot)
             current, done, share_end = None, 0, None
+            attempted = Counter()                   # svc-1220: forecasts attempted per sport this run
             for need, key, sport, offer, proof, title, qhash in chosen:
                 if sport != current:
                     # One sport's population (up to forecast.POPULATION_LIMIT rows, peak 231 MB measured at 54.6k rows)
@@ -604,7 +641,7 @@ def run(root, *, now=None, env=None, max_offers=MAX_OFFERS, max_settle=MAX_SETTL
                     # Don't pay for a population that won't fit. A sport always
                     # gets its first turn regardless of the prior measurement.
                     cold = float(_cursor(led, f"warm_seconds:{sport}", "0"))
-                    if sport != first_active and cold > 0 and remaining < cold * 1.15 + 2:
+                    if sport != first_active and sport not in owed and cold > 0 and remaining < cold * 1.15 + 2:
                         share_end = elapsed[0]
                         halt = "budget"
                 elif not halt and elapsed[0] >= share_end:
@@ -619,6 +656,7 @@ def run(root, *, now=None, env=None, max_offers=MAX_OFFERS, max_settle=MAX_SETTL
                     continue
                 try:
                     done += 1
+                    attempted[sport] += 1
                     # ns-sweep-1212: the sport's population is pinned for the run and its priors come from the exact-key cache
                     # (shadow_population.RunPopulations): the population is read only when a forecast needs a prior that is
                     # not stored. Codex 483799e4's cold-read accounting stays: the read's cost (key read + any load, now
@@ -679,6 +717,7 @@ def run(root, *, now=None, env=None, max_offers=MAX_OFFERS, max_settle=MAX_SETTL
                 if len(pending) >= 16:
                     commit_attempts()
             commit_attempts()
+            _note_skipped(led, {c[2] for c in chosen}, attempted, by_sport, report)
             # Only after all receipts commit. A crash still leaves the normal
             # first-turn rotation above. Do not change an urgent CoD turn.
             if (not stop and not archive and not priority and not errors and cap["not_attempted_budget"]
