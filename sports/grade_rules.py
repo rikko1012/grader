@@ -667,7 +667,7 @@ def withheld(league, rid):
         if p is None:
             pass
         elif c is not None and c[1] == mt and c[3] is not None:
-            c = (now, mt, c[2], c[3])
+            c = (now, mt, c[2], now)                     # the same verified file, re-confirmed by this stat
         else:
             try:
                 doc = json.loads(p.read_text(encoding="utf-8"))

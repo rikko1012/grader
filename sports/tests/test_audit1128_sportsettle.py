@@ -32,7 +32,7 @@ def _moved_world(con):
 
 
 def test_moved_offer_switch_off_settles_as_main_and_counts_it(monkeypatch):
-    """SPORTS_SETTLE_CURRENT_REVISION unset ('0' = origin/main): game A still settles the old revision and game B the
+    """SPORTS_SETTLE_CURRENT_REVISION=0 (the rollback; the pre-unpark-2 default): game A still settles the old revision and game B the
     new one (main's behaviour), but the run counts the moved offer with its old / new event ids for the owner."""
     monkeypatch.setenv("SPORTS_SETTLE_CURRENT_REVISION", "0")
     _fake_espn(monkeypatch, {"nba:espn:A": 30.0, "nba:espn:B": 10.0})

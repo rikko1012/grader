@@ -334,18 +334,19 @@ def check(con, item, now=None):
     if shown_grade is not None and shown_grade not in GRADES:
         raise ValueError("grade must be A, B, C or Lean")
     from . import grade_rules
-    with grade_rules.pinned(o.league) as pin:            # mr-1: the letter is judged on ONE marks read (status + data)
+    # mr-1: the letter AND the as-shown record's stake reason are judged on ONE marks read (status + data)
+    with grade_rules.pinned(o.league) as pin:
         expect = research_grade(fc, side, o.league, displayed, rid) if fc else None
-    if shown_grade is not None and pin["used"] and pin["status"] != "ok":
-        # mr-1: the shown letter depended on grade marks that could not be verified (retained after a failed read, or
-        # none) - an explicit retry, never a guess or a dropped letter. A letter the marks never touched is unaffected.
-        raise Refused("updating", "Grader is updating this line - try again in a few seconds")
-    mismatch = None
-    if shown_grade is not None and shown_grade != expect:      # never a letter the forecast record cannot carry
-        mismatch, shown_grade = shown_grade, None
-    a_s = as_shown_at_track(o.league, rid, side, displayed, shown_grade,
-                            [bool(getattr(o.side(s_), "offered", False)) for s_ in ("over", "under")], t,
-                            cal_v=(ca or {}).get("v")) if fc else None
+        if shown_grade is not None and pin["used"] and pin["status"] != "ok":
+            # mr-1: the shown letter depended on grade marks that could not be verified (retained after a failed read,
+            # or none) - an explicit retry, never a guess or a dropped letter. A letter the marks never touched is unaffected.
+            raise Refused("updating", "Grader is updating this line - try again in a few seconds")
+        mismatch = None
+        if shown_grade is not None and shown_grade != expect:      # never a letter the forecast record cannot carry
+            mismatch, shown_grade = shown_grade, None
+        a_s = as_shown_at_track(o.league, rid, side, displayed, shown_grade,
+                                [bool(getattr(o.side(s_), "offered", False)) for s_ in ("over", "under")], t,
+                                cal_v=(ca or {}).get("v")) if fc else None
     return {"version": VERSION, "tracked_at": t, "surface": surface, "league": o.league, "platform": platform,
             "offer_id": o.offer_id, "record_id": rid, "revision": meta.get("revision"),
             "offer_observed_at": o.observed_at, "offer_last_seen_at": last, "event_id": o.event_id,

@@ -573,7 +573,7 @@ Keep each trial paired with the same offered line, side, event, period, observat
   seconds) started by the LoL worker's forecast cycle when lines / history changed; one child at a time (lock); never in the
   web process.
 
-## Sports sm-1 fixes held behind default-OFF flags (bug sweep 2026-11-06 #9 / #10; branch claude/bugs-sports-jobs; NOT switched on; artifacts unchanged NBA `5ec8adf73a6dad18` / NFL `cc56aeb8b88c31d8`)
+## Sports sm-1 fixes behind flags (bug sweep 2026-11-06 #9 / #10; branch claude/bugs-sports-jobs; default ON since unpark-2 2026-12-20, =0 rolls back; artifacts unchanged NBA `5ec8adf73a6dad18` / NFL `cc56aeb8b88c31d8`)
 
 - **SPORTS_FIX_PRIOR_GAMES=1 (#9):** an upcoming (unplayed) game is never a prior game of the same player's / team's later
   upcoming game (featurize.split_upcoming: each layer of upcoming games is featurized on its own). Off = today.
@@ -586,9 +586,9 @@ Keep each trial paired with the same offered line, side, event, period, observat
   board lean (lean_of's mean condition) moves. Measured on exports_2026-11-06 (model mean recovered from each saved chance;
   NFL rush_yds mixture not measurable): NBA 9,663 measured -> lean appears 258 / disappears 81; NFL 2,854 measured -> appears
   120 / disappears 54.
-- **Owner decides** whether either flag goes on.
+- **Decided 2026-12-20 (unpark-2):** both ON by default.
 
-## Sports model-input fixes held behind default-OFF flags (audit 2026-11-28, branch claude/audit1128-sportsmodel; NOT switched on; artifacts unchanged)
+## Sports model-input fixes behind flags (audit 2026-11-28, branch claude/audit1128-sportsmodel; default ON since unpark-2 2026-12-20, =0 rolls back; artifacts unchanged)
 
 - **SPORTS_FIX_POS_ORDER=1:** the upcoming row's position = the player's most recent listing (games.start_utc, game_id)
   in both leagues (forward.upcoming_positions). Off = the query without ORDER BY (rowid order; nfl_build re-inserts the
@@ -599,7 +599,7 @@ Keep each trial paired with the same offered line, side, event, period, observat
   (datasets.nba_crawl), so an ESPN outage across a few forward runs cannot drop a game / day from the model history for
   good. Off = unchanged. Today: 4 exhausted items, all ESPN 404s from the 2026-10-23 package build (prod run record
   pending = 4, none newer), so nothing moves until a transient failure happens.
-- **Owner decides** whether either flag goes on.
+- **Decided 2026-12-20 (unpark-2):** both ON by default.
 
 ## sn-1 — NFL snap-trend challenger, shadow only (branch claude/nfl-two-way-position, 2026-11-05; NOT deployed; sm-1 NFL artifact unchanged: `cc56aeb8b88c31d8`; no grade change)
 

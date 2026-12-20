@@ -185,21 +185,51 @@ def test_mr1_withheld_retention_never_outlives_the_freshness_rule(marks_root, mo
     assert grade_rules.withheld("nba", "r9") is None
 
 
-def test_mr1_700_concurrent_callers_during_a_failure_make_one_file_attempt(marks_root, monkeypatch):
-    """700 members at once (owner load rule) while grade_marks.json is locked: every caller gets the retained marks and
-    withholding mark, the marks file is attempted ONCE in the retry interval, and nobody waits on the lock."""
+def test_mr1_withheld_retention_counts_from_the_last_good_check_not_the_last_file_change(marks_root, monkeypatch):
+    """A board not rebuilt for 25+ min (the file unchanged) still keeps its withholding marks through a later blip: each
+    good same-mtime check re-confirms them."""
     monkeypatch.delenv("SPORTS_MARKS_RETAIN", raising=False)
     lk = _Locked(monkeypatch)
     _write(marks_root, {"marks": M1, "withheld": WH1})
-    assert grade_rules.marks("nba") == M1 and grade_rules.withheld("nba", "r9") == "cap"
+    assert grade_rules.withheld("nba", "r9") == "cap"
+    c = grade_rules._WH["nba"]
+    grade_rules._WH["nba"] = (c[0] - grade_rules.MARKS_CHECK_S - 1, c[1], c[2], c[3] - grade_rules.MARKS_RETAIN_S - 1)
+    assert grade_rules.withheld("nba", "r9") == "cap"            # good stat, same file: re-confirmed now
+    _write(marks_root, {"marks": M1, "withheld": WH1})
+    lk.on = True
+    _expire()
+    assert grade_rules.withheld("nba", "r9") == "cap"            # the blip after it keeps the hold
+
+
+def test_mr1_700_concurrent_callers_arriving_at_expiry_make_one_marks_attempt(marks_root, monkeypatch):
+    """700 members at once (owner load rule) arriving just as the marks cache expires while grade_marks.json is locked:
+    ONE read attempt on the file, every caller gets the retained marks and the board's Lean, nobody gets {}."""
+    monkeypatch.delenv("SPORTS_MARKS_RETAIN", raising=False)
+    lk = _Locked(monkeypatch)
+    _write(marks_root, {"marks": M1, "withheld": WH1})
+    assert grade_rules.marks("nba") == M1
     monkeypatch.setattr(grade_rules, "MARKS_RETRY_S", 30.0)
     _write(marks_root, {"marks": M1, "withheld": WH1})
     lk.on = True
     _expire()
-    assert grade_rules.marks("nba") == M1                        # the one failed attempt of this interval
-    grade_rules.withheld("nba", "r9")                            # and the withheld check's one
     lk.reads = 0
-    got = wave(lambda i: (grade_rules.marks("nba") == M1, grade_rules.letter_for("nba", "r1", "over", "B"),
-                          grade_rules.withheld("nba", "r9")), 700, deadline_s=120)
-    assert len(got) == 700 and all(g == (True, "Lean", "cap") for g in got)
-    assert lk.reads == 0                                         # no caller re-read the locked file inside the interval
+    got = wave(lambda i: (grade_rules.marks("nba") == M1, grade_rules.letter_for("nba", "r1", "over", "B")), 700,
+               deadline_s=120)
+    assert len(got) == 700 and all(g == (True, "Lean") for g in got)
+    assert lk.reads == 1                                         # one attempt; the rest were served the retained marks
+
+
+def test_mr1_700_concurrent_withheld_checks_at_expiry_all_keep_the_hold(marks_root, monkeypatch):
+    """withheld() has no lock (as on main): callers arriving at expiry may each try the file, but during a blip every one
+    of them still gets the retained withholding mark - never None."""
+    monkeypatch.delenv("SPORTS_MARKS_RETAIN", raising=False)
+    lk = _Locked(monkeypatch)
+    _write(marks_root, {"marks": M1, "withheld": WH1})
+    assert grade_rules.withheld("nba", "r9") == "cap"
+    _write(marks_root, {"marks": M1, "withheld": WH1})
+    lk.on = True
+    _expire()
+    lk.reads = 0
+    got = wave(lambda i: grade_rules.withheld("nba", "r9"), 700, deadline_s=120)
+    assert len(got) == 700 and all(g == "cap" for g in got)
+    assert 1 <= lk.reads <= 700

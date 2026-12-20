@@ -1002,8 +1002,8 @@ def current_revision_on(env=None):
     """SPORTS_SETTLE_CURRENT_REVISION (default ON since unpark-2 2026-12-20 - correctness, moved 0 of 0 when measured;
     =0 rolls back): each offer settles only under its CURRENT revision's game. Off, the moved offers are still counted
     (settle_league 'moved' / admin ops settle_stages).
-    Owner decision pending: PrizePicks says picks may be DNPd when a game is postponed to a new day, so a reschedule
-    may be a void rather than a regrade under the new game - the count shows the size before choosing."""
+    Not settled by this flip: PrizePicks says picks may be DNPd when a game is postponed to a new day, so a reschedule
+    may be a void rather than a regrade under the new game - the 'moved' count shows how many offers that touches."""
     env = os.environ if env is None else env
     return env.get("SPORTS_SETTLE_CURRENT_REVISION", "").strip().lower() not in ("0", "false", "no", "off")
 

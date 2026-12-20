@@ -278,9 +278,9 @@ def test_a_letter_the_marks_never_touch_is_recorded_during_a_failure(_root, monk
     lk.stats = lk.reads = 0
     rec = picks.check(con, _item(rid, f, side="under", grade="B"), now=w.NOW)   # not the lean side: no marks needed
     assert rec["grade_not_recorded"] == "B"              # recorded during the failure, never refused with 'updating'
-    # main after mr-1: the as-shown record (as_shown_at_track) reads the marks once per Track for its stake reason - ONE
-    # attempt on the file, which fails and serves the retained marks; never more than one stat + one read per check
-    assert lk.stats <= 1 and lk.reads <= 1
+    # main after mr-1: the as-shown record (as_shown_at_track) reads the marks for its stake reason; it shares the check's
+    # one pinned read - ONE attempt on the file (it fails and serves the retained marks), never a second
+    assert lk.stats == 1 and lk.reads == 1
 
 
 def test_a_concurrent_successful_retry_never_turns_retained_marks_into_empty(_root, monkeypatch):   # fast-path race

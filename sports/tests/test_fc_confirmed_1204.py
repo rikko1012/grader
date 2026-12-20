@@ -225,7 +225,7 @@ def _graded(rid, o, at, p, model):
 @pytest.mark.parametrize("flag", ["1", "0"])
 @pytest.mark.parametrize("policy", ["member", "research"])
 def test_pool_reconfirmation_never_promotes_one_model_over_another(con, monkeypatch, flag, policy):
-    """Default pool (SPORTS_POOL_BOARD_MODEL off) takes the newest forecast across models: a re-confirmed sm-1 (made T1,
+    """The rollback pool (SPORTS_POOL_BOARD_MODEL=0, the pre-unpark-2 default) takes the newest forecast across models: a re-confirmed sm-1 (made T1,
     re-run T3) must not outrank a market forecast made at T2 - the leg's model stays main's, with the switch on or off."""
     monkeypatch.setenv("SPORTS_POOL_BOARD_MODEL", "0")
     monkeypatch.setenv("SPORTS_FC_CONFIRMED_1204", flag)

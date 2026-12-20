@@ -1,7 +1,7 @@
 """NFL season refresh never replaces good rows with a partial read (audit 2026-11-28, datasets.nfl_build):
 - default ON: one transaction per season - a kill while the snap counts load leaves the previous season rows (main
   committed the stats first, so every row lost its snap share and the zero-participation rows were gone);
-- sk-1 (SPORTS_NFL_SNAPS_KEEP, default OFF): a snap / play-by-play file that cannot be fetched is read from its last
+- sk-1 (SPORTS_NFL_SNAPS_KEEP, default ON since unpark-2 2026-12-20, =0 rolls back): a snap / play-by-play file that cannot be fetched is read from its last
   saved copy; with no copy the season is kept as it was and the refresh retries next run. Off = old behaviour.
 No network. Every team, player and number is a TEST FIXTURE."""
 import io
