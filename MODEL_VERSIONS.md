@@ -1,5 +1,23 @@
 # Grader versions (test week from the 2026-10-07 freeze)
 
+## 2026-12-20 · mw-1 (mlb-wnba-1220): MLB / WNBA shown chance before the seasons (branch claude/mlb-wnba-1220, NOT merged)
+
+- **What:** `sports/new_sports/mlbwnba.py`. On the markets that passed a frozen walk-forward test on the 2026 seasons, the member
+  row of a hidden new sport shows mw-1's chance instead of the ns-base-3 receipt's: MLB hits, hits+runs+RBIs, runs, RBIs, home
+  runs, pitcher strikeouts, hits allowed; WNBA PRA, P+A, P+R, assists. Every other market keeps ns-base-3. mw-1 = starts-only
+  history (spring training / WBC / preseason / All-Star dropped), rate shrunk to the role prior, opposing probable starter
+  (hitters) / opposing lineup (pitchers) / opponent allowed per minute (WNBA), MLB park, the frozen ns-base-3 count helpers.
+- **Letters:** none. No MLB / WNBA line has been captured, so no market can pass a real-line test; letters stay the runbook's
+  ns-gp-1 gate, and a row whose chance mw-1 replaced never keeps a letter, stake or slip (its authority was evaluated on
+  ns-base-3's chances). Frozen real-line letter rule: cs2_scout_ops/logs/upgrade_1220/mlb_wnba/PROTOCOL.md (sha 46c4932c).
+- **Evidence:** REPORT.md beside the protocol. Test windows MLB 2026-07-01..10-29, WNBA 07-15..11-01; ranked probability score
+  vs ns-base-3 with game-grouped CIs, e.g. MLB hits -0.0074 [-0.0089, -0.0059], pitcher strikeouts -0.0254 [-0.0395, -0.0104],
+  WNBA PRA -0.0412 [-0.0613, -0.0215]; proxy-line log loss / ECE / side checks held. Projection evidence, not results at lines.
+- **Switches:** `SPORTS_MLB` / `SPORTS_WNBA` (default on, `0` = the ns-base-3 rows as before). They never publish a sport:
+  tabs stay `SCOUT_NEWSPORT_MEMBER_<SPORT>` (default off) and show only while the snapshot has rows (hidden until lines post).
+  The receipt id / model version on each row are unchanged (forecast.base keeps ns-base-3's numbers, forecast.shown_model =
+  "mw-1"). No CS2 / LoL / Dota / NBA / NFL code or model tag changes.
+
 ## 2026-12-20 · unpark-0-1220: CS2 correctness holds ON by default + settle-2399658 (owner: "No more shadow tests")
 
 - **CS2_NO_LEGACY** (cs2_holds.no_legacy) is ON by default: an old-pipeline grade made because the performance model failed for a non-transient reason is held like an HLTV blip (board keeps the last grade or hides the line, nothing logged). `CS2_NO_LEGACY=0` rolls back; a blank value keeps it on. Replay of the latest 1,000 saved forecasts (2026-12-19 06:27 to 12-20 00:58 UTC): perf-cm2 935, perf-2 58, perf-2-bo3 7, legacy 0, so no logged line changes today.

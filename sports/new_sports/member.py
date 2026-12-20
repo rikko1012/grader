@@ -761,6 +761,16 @@ def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_B
     fit_rows(doc, max_rows, max_bytes)
     counts["rows"] = len(rows)
     counts["rows_joined"] = sum(1 for r in rows if "forecast" in r)
+    # mw-1220 (mlb-wnba-1220): MLB / WNBA letter gate + mw-1 shown chance (sports/new_sports/mlbwnba.py,
+    # SPORTS_MLB / SPORTS_WNBA, default on, "0" = the ns-base-3 rows as before). Optional: never blocks the board.
+    if sport in ("mlb", "wnba") and rows:
+        try:
+            from . import mlbwnba
+            mlbwnba.attach(root, sport, doc, now, env, max_bytes - len(_canon(doc).encode()) - 256,
+                           max(0.0, budget_s - (clock() - t0)), counts, clock)
+        except Exception as exc:
+            counts["mw1_unavailable"] = type(exc).__name__
+    # /mw-1220
     if rotation:
         try:
             cbb_rotation.attach(root / sport / "history.db", doc, rotation,

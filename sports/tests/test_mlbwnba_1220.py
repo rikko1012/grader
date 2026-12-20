@@ -1,0 +1,235 @@
+"""mw-1220 (sports/new_sports/mlbwnba.py): MLB / WNBA season filter, mw-1 projection, the SPORTS_MLB / SPORTS_WNBA switches,
+the member snapshot hook (SHOWN markets only, never a letter). The web tab rule is tests/test_mlbwnba_tabs_1220.py (isolation:
+sports tests import no web module)."""
+import json
+import sqlite3
+from datetime import datetime, timedelta, timezone
+
+import pytest
+
+from sports.new_sports import forecast as fc
+from sports.new_sports import history, member, mlbwnba as mw, store
+
+NOW = datetime(2027, 6, 20, 15, 30, tzinfo=timezone.utc)
+
+
+def iso(d):
+    return d.isoformat()
+
+
+def wrow(pid, eid, start, *, team="AAA", opp="BBB", pts=10, reb=4, ast=3, mins=30, pos="G"):
+    return history._row("wnba", "espn", eid, pid, None, team, opp, iso(start), iso(start + timedelta(hours=3)),
+                        {"min": mins, "pts": pts, "reb": reb, "ast": ast, "fg3m": 1}, position=pos, starter=True,
+                        completed=True)
+
+
+def mrow(pid, pk, start, *, team=147, opp=111, order="300", pa=4, hits=1, sp=False, bf=None, k=None, home=True):
+    stats = {"plate_appearances": pa, "hits": hits, "total_bases": hits, "runs": 0, "rbi": 0, "home_runs": 0} if not sp else \
+        {"batters_faced": bf, "pitcher_strikeouts": k, "hits_allowed": 5, "earned_runs": 2, "walks_allowed": 1}
+    ctx = {"batting_order": order, "home": home, "completed": True}
+    if sp:
+        ctx = {"pitcher_started": True, "pitcher_started_source": "x", "home": home, "completed": True}
+    return history._row("mlb", "mlb", pk, pid, None, team, opp, iso(start), iso(start + timedelta(hours=4)), stats, **ctx)
+
+
+# ---------------------------------------------------------------- season filter + switches
+
+def test_spring_training_and_preseason_never_feed_mw1():
+    reg = {"event_id": "mlb:mlb:823244", "start": "2026-04-02T23:05:00+00:00"}
+    spring_pk = {"event_id": "mlb:mlb:831752", "start": "2026-04-02T23:05:00+00:00"}
+    spring_date = {"event_id": "mlb:mlb:823000", "start": "2026-03-10T18:05:00+00:00"}
+    post = {"event_id": "mlb:mlb:849799", "start": "2026-10-29T00:00:00+00:00"}
+    assert mw.in_season("mlb", reg, {}) and mw.in_season("mlb", post, {})
+    assert not mw.in_season("mlb", spring_pk, {}) and not mw.in_season("mlb", spring_date, {})
+    # the 2026 spring gamePk range never removes another year's regular-season game
+    assert mw.in_season("mlb", {"event_id": "mlb:mlb:831752", "start": "2027-04-10T23:05:00+00:00"}, {})
+    assert not mw.in_season("wnba", {"event_id": "wnba:espn:1", "start": "2026-04-28T23:00:00+00:00"}, {})
+    assert mw.in_season("wnba", {"event_id": "wnba:espn:1", "start": "2026-05-20T23:00:00+00:00"}, {})
+    # an unlisted year: the env names the opening day, else the default month-day
+    row = {"event_id": "wnba:espn:1", "start": "2028-05-03T23:00:00+00:00"}
+    assert not mw.in_season("wnba", row, {})
+    assert mw.in_season("wnba", row, {"SPORTS_WNBA_OPENING": "2028-05-01"})
+
+
+def test_switches_default_on_and_zero_is_rollback():
+    assert mw.on("mlb", {}) and mw.on("wnba", {})
+    assert not mw.on("mlb", {"SPORTS_MLB": "0"}) and not mw.on("wnba", {"SPORTS_WNBA": " 0 "})
+    assert not mw.on("nba", {})
+
+
+# ---------------------------------------------------------------- the projection
+
+def _wnba_population(n_players=12, games=10, start=NOW - timedelta(days=30)):
+    rows = []
+    for p in range(n_players):
+        for g in range(games):
+            rows.append(wrow(f"P{p}", f"E{g}-{p // 2}", start + timedelta(days=g), team=f"T{p % 4}", opp=f"T{(p + 1) % 4}",
+                             pts=8 + p, reb=3 + p % 3, ast=2 + p % 2, mins=24 + p % 6))
+    return rows
+
+
+def test_thin_history_and_missing_minutes_give_no_projection():
+    rows = _wnba_population()
+    tab = mw.tables("wnba", rows, iso(NOW), {})
+    mine = [r for r in rows if r["player_id"] == "wnba:espn:P1"][:4]
+    assert mw.project("wnba", "points", mine, tab, at=iso(NOW), env={}) is None
+    bad = [dict(r, stats={k: v for k, v in r["stats"].items() if k != "min"}) for r in rows
+           if r["player_id"] == "wnba:espn:P1"]
+    assert mw.project("wnba", "points", bad, tab, at=iso(NOW), env={}) is None   # missing exposure is never zero
+    good = mw.project("wnba", "points", [r for r in rows if r["player_id"] == "wnba:espn:P1"], tab, at=iso(NOW), env={})
+    assert good and good["games"] == 10 and abs(sum(good["pmf"]) - 1) < 1e-6 and good["mean"] > 0
+
+
+def test_inputs_must_start_12h_before_the_forecast():
+    rows = _wnba_population()
+    late = wrow("P1", "LATE", NOW - timedelta(hours=6), pts=60)
+    mine = [r for r in rows if r["player_id"] == "wnba:espn:P1"]
+    tab = mw.tables("wnba", rows + [late], iso(NOW), {})
+    a = mw.project("wnba", "points", mine, tab, at=iso(NOW), env={})
+    b = mw.project("wnba", "points", mine + [late], tab, at=iso(NOW), env={})
+    assert a["mean"] == b["mean"]
+
+
+def test_hitters_count_starts_only_and_a_hittable_starter_raises_hits():
+    start = NOW - timedelta(days=60)
+    rows = []
+    for g in range(40):
+        for h in range(12):
+            rows.append(mrow(f"H{h}", 822000 + g * 10 + h // 6, start + timedelta(days=g), team=147 if h < 6 else 111,
+                             opp=111 if h < 6 else 147, hits=int((g + h) % 3 == 0), home=h < 6))
+        rows.append(mrow("SPA", 822000 + g * 10, start + timedelta(days=g), team=111, opp=147, sp=True, bf=25, k=6,
+                         home=False))
+    # one weak starter who allowed many hits, one stingy
+    weak = [mrow("WEAK", 822900 + g, start + timedelta(days=g), team=111, opp=147, sp=True, bf=25, k=4) for g in range(8)]
+    tough = [mrow("TOUGH", 822950 + g, start + timedelta(days=g), team=111, opp=147, sp=True, bf=25, k=9) for g in range(8)]
+    for r in weak:
+        r["stats"]["hits_allowed"] = 12
+    for r in tough:
+        r["stats"]["hits_allowed"] = 1
+    allrows = rows + weak + tough
+    tab = mw.tables("mlb", allrows, iso(NOW), {})
+    mine = [r for r in rows if r["player_id"] == "mlb:mlb:H1"]
+    sub = [mrow("H1", 829000 + g, start + timedelta(days=g, hours=1), order="301", pa=1, hits=0) for g in range(30)]
+    p_a = mw.project("mlb", "hits", mine, tab, at=iso(NOW), opp_sp="mlb:mlb:WEAK", home_team=147, env={})
+    p_b = mw.project("mlb", "hits", mine + sub, tab, at=iso(NOW), opp_sp="mlb:mlb:WEAK", home_team=147, env={})
+    assert p_a["games"] == p_b["games"] == 40                       # pinch-hit cameos (slot 301) are not starts
+    assert p_a["mean"] == p_b["mean"]
+    p_tough = mw.project("mlb", "hits", mine, tab, at=iso(NOW), opp_sp="mlb:mlb:TOUGH", home_team=147, env={})
+    assert p_a["mean"] > p_tough["mean"]
+    k = mw.project("mlb", "pitcher_strikeouts", [r for r in rows if r["player_id"] == "mlb:mlb:SPA"], tab, at=iso(NOW),
+                   opp_team=147, home_team=147, env={})
+    assert k and 0 < k["mean"] < 25
+
+
+# ---------------------------------------------------------------- the member snapshot hook
+
+def _receipts(root, fid, ident):
+    con = fc._connect(root / fc.DB_NAME)
+    with con:
+        con.execute("INSERT INTO forecasts VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    (fid, fc.VERSION, "wnba", "prizepicks", "o1", ident["event_id"], ident["player_id"], "pra",
+                     "full_game", 25.5, iso(NOW), iso(NOW + timedelta(hours=4)), "h", "ok",
+                     json.dumps({"identity": ident})))
+    con.close()
+
+
+def _doc(stat="pra", letters=False):
+    pol = {"policy": "ns-gp-1", "letters": letters, "letter": "B" if letters else None, "stake_units": 1.0 if letters else 0,
+           "slip_ok": letters, "chosen_side": "over", "chosen_p": 0.6, "label": "B" if letters else "Lean Over", "chances": {}}
+    return {"sport": "wnba", "counts": {}, "rows": [{
+        "row_id": "n-" + "a" * 24,
+        "offer": {"sport": "wnba", "platform": "prizepicks", "offer_id": "o1", "stat": stat, "scope": "full_game",
+                  "line": 25.5, "variant": "standard", "sides": {"over": {}, "under": {}}},
+        "forecast": {"id": "nsf-" + "b" * 32, "version": fc.VERSION, "artifact_sha256": fc.ARTIFACT_SHA256,
+                     "p_over": 0.6, "p_under": 0.4, "p_push": 0.0, "projection": 27.0},
+        "policy": pol}]}
+
+
+@pytest.fixture
+def wnba_root(tmp_path, monkeypatch):
+    rows = _wnba_population(start=NOW - timedelta(days=40))
+    store.append(tmp_path / "wnba" / "history.db", rows)
+    _receipts(tmp_path, "nsf-" + "b" * 32, {"event_id": "wnba:espn:NEXT", "player_id": "wnba:espn:P3",
+                                            "team_id": "1", "opponent_id": "2"})
+    monkeypatch.setattr(mw, "SHOWN", {"mlb": frozenset(), "wnba": frozenset({"pra"})})
+    return tmp_path
+
+
+def test_shown_market_gets_mw1_chance_and_never_a_letter(wnba_root):
+    mw._PROJ.clear()
+    doc = _doc(letters=True)
+    n = mw.attach(wnba_root, "wnba", doc, NOW, env={})
+    assert n == 1
+    row = doc["rows"][0]
+    f = row["forecast"]
+    assert f["shown_model"] == "mw-1" and f["base"] == {"p_over": 0.6, "p_under": 0.4, "p_push": 0.0, "projection": 27.0}
+    assert abs(f["p_over"] + f["p_under"] + f["p_push"] - 1) < 1e-9 and f["p_over"] != 0.6
+    assert f["id"] == "nsf-" + "b" * 32 and f["version"] == fc.VERSION          # the join proof is unchanged
+    assert row["policy"]["letter"] is None and not row["policy"]["slip_ok"] and row["policy"]["stake_units"] == 0
+    assert doc["counts"]["mw1"] == 1 and (wnba_root / "wnba" / mw.TABLES_FILE).is_file()
+
+
+def test_projection_reused_across_builds_until_ttl(wnba_root, monkeypatch):
+    mw._PROJ.clear()
+    assert mw.attach(wnba_root, "wnba", _doc(), NOW, env={}) == 1
+    calls = []
+    real = mw.project
+    monkeypatch.setattr(mw, "project", lambda *a, **k: calls.append(1) or real(*a, **k))
+    doc = _doc()
+    assert mw.attach(wnba_root, "wnba", doc, NOW + timedelta(seconds=60), env={}) == 1 and calls == []
+    assert mw.attach(wnba_root, "wnba", _doc(), NOW + timedelta(seconds=mw.PROJ_TTL_S + 61), env={}) == 1 and calls == [1]
+    mw._PROJ.clear()
+
+
+def test_shown_markets_are_the_walk_forward_passes():
+    assert mw.SHOWN["mlb"] == {"hits", "hits_runs_rbi", "runs", "rbi", "home_runs", "pitcher_strikeouts", "hits_allowed"}
+    assert mw.SHOWN["wnba"] == {"assists", "pa", "pr", "pra"}
+    assert not ({"total_bases", "earned_runs", "walks_allowed", "pitcher_outs"} & mw.SHOWN["mlb"])
+
+
+def test_rollback_and_unlisted_markets_keep_the_ns_base_3_row(wnba_root):
+    for env, stat in (({"SPORTS_WNBA": "0"}, "pra"), ({}, "points")):
+        doc = _doc(stat=stat, letters=True)
+        before = json.dumps(doc, sort_keys=True)
+        assert mw.attach(wnba_root, "wnba", doc, NOW, env=env) == 0
+        assert json.dumps(doc, sort_keys=True) == before
+
+
+def test_no_history_or_no_time_keeps_rows(tmp_path, monkeypatch):
+    monkeypatch.setattr(mw, "SHOWN", {"mlb": frozenset(), "wnba": frozenset({"pra"})})
+    doc = _doc()
+    before = json.dumps(doc["rows"], sort_keys=True)
+    assert mw.attach(tmp_path, "wnba", doc, NOW, env={}) == 0
+    assert json.dumps(doc["rows"], sort_keys=True) == before
+    assert doc["counts"]["mw1_unavailable"] == "no_tables"
+
+
+def test_refit_waits_for_build_time_and_a_fresh_file_is_reused(wnba_root):
+    mw._PROJ.clear()
+    doc = _doc()
+    assert mw.attach(wnba_root, "wnba", doc, NOW, env={}, seconds=5) == 0          # no file + too little time: no refit
+    assert doc["counts"]["mw1_refit_deferred"] == 1 and not (wnba_root / "wnba" / mw.TABLES_FILE).exists()
+    assert mw.attach(wnba_root, "wnba", _doc(), NOW, env={}) == 1                  # enough time: refit + file
+    later = NOW + timedelta(hours=8)                                               # past 6 h, inside 24 h, short build
+    doc = _doc()
+    assert mw.attach(wnba_root, "wnba", doc, later, env={}, seconds=5) == 1 and "mw1_tables_refit" not in doc["counts"]
+    mw._PROJ.clear()
+
+
+def test_streaming_tables_accept_a_list_or_a_reader():
+    rows = _wnba_population()
+    a = mw.tables("wnba", rows, iso(NOW), {})
+    b = mw.tables("wnba", lambda: iter(rows), iso(NOW), {})
+    assert a == b and a["rows"] == len(rows) and a["prior"]["points|G"] > 0
+
+
+def test_member_build_hook_is_delimited_and_optional():
+    src = (member.__file__)
+    text = open(src, encoding="utf-8").read()
+    assert text.count("# mw-1220 (mlb-wnba-1220)") == 1 and text.count("# /mw-1220") == 1
+    hunk = text[text.index("# mw-1220 (mlb-wnba-1220)"):text.index("# /mw-1220")]
+    assert "except Exception" in hunk and 'sport in ("mlb", "wnba")' in hunk
+
+
+def test_protocol_pin():
+    assert "46c4932c" in mw.__doc__

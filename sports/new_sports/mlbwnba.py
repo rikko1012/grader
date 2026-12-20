@@ -1,0 +1,582 @@
+"""mw-1 (mlb-wnba-1220): MLB and WNBA player-prop projection + the shown-chance switch. Makes no network request.
+
+Owner ask (2026-12-20, PLAN A5): MLB (hits, total bases, strikeouts, ...) and WNBA pipelines ready before their seasons, tabs
+hidden until lines post, models trained on last season, walk-forward tested, letters only for passing markets.
+
+What already exists and is NOT redone here (sports/new_sports, Codex 2026-12-10..17): collection (MLB StatsAPI, ESPN WNBA),
+schedules + rosters (probable pitchers), PrizePicks capture for both sports and Underdog for WNBA, the ns-base-3 baseline
+forecast + shadow receipts, the member snapshot / routes, settlement, and the per-sport member switches
+SCOUT_NEWSPORT_MEMBER_MLB / _WNBA (default OFF; the web tab shows only while the switch is on AND the snapshot has rows -
+workspace_newsports.visible, so the tab stays hidden until lines post).
+
+What this module adds (switches SPORTS_MLB / SPORTS_WNBA, default ON, "0" = rollback to the ns-base-3 / ns-gp-1 rows as today;
+they never turn a sport on - member publishing stays SCOUT_NEWSPORT_MEMBER_<SPORT>):
+  1. in_season(): spring training, WBC, WNBA preseason and All-Star games never feed mw-1 (the collector stores them).
+  2. project(): starts-only, recency-weighted per-exposure rate shrunk to the role prior, opponent factor (MLB hitters: the
+     opposing probable starter's hits / ER allowed per batter faced; MLB pitchers: the opposing lineup's K / hits / walks /
+     runs per PA; WNBA: the opponent's allowed per minute), MLB park factor, count distribution from the frozen ns-base-3
+     helpers (forecast.per_unit_pmf: binomial / negative binomial over the player's recent exposures).
+  3. SHOWN: the markets where mw-1's chance beat ns-base-3's on the 2026 walk-forward test (protocol
+     cs2_scout_ops/logs/upgrade_1220/mlb_wnba/PROTOCOL.md sha 46c4932c). On those rows the member sees mw-1's chance through the
+     shared policy (Lean Over/Under on the model's offered side, 0U, or Model estimate), never a letter or a slip leg.
+     Letters stay the runbook's ns-gp-1 gate on real lines; none can pass before MLB / WNBA lines are captured.
+"""
+from __future__ import annotations
+
+import math
+import os
+from collections import defaultdict
+from datetime import datetime, timedelta, timezone
+
+from . import forecast as base
+
+VERSION = "mw-1"
+SPORTS = ("mlb", "wnba")
+FLAG = {"mlb": "SPORTS_MLB", "wnba": "SPORTS_WNBA"}
+
+# Season starts. A game before its season's opening never feeds mw-1 (spring training / preseason). Years missing here use
+# the env override SPORTS_<SPORT>_OPENING (YYYY-MM-DD) or the default month-day below. 2027 dates are the usual windows:
+# set the env when the league publishes its schedule if they differ.
+OPENING = {"mlb": {2026: "2026-03-25", 2027: "2027-03-25"}, "wnba": {2026: "2026-05-08", 2027: "2027-05-07"}}
+DEFAULT_OPENING = {"mlb": "03-25", "wnba": "05-07"}
+# 2026 spring training / WBC gamePks (regular 822xxx-825xxx, postseason 849xxx). Per year: another year's ranges are unknown
+# until its schedule exists, so other years rely on the opening date alone.
+MLB_SPRING_PK = {2026: (830000, 840000)}
+
+MARKETS = {
+    "mlb": {"hits": ("hits",), "total_bases": ("total_bases",), "hits_runs_rbi": ("hits", "runs", "rbi"),
+            "runs": ("runs",), "rbi": ("rbi",), "home_runs": ("home_runs",),
+            "pitcher_strikeouts": ("pitcher_strikeouts",), "hits_allowed": ("hits_allowed",),
+            "earned_runs": ("earned_runs",), "walks_allowed": ("walks_allowed",), "pitcher_outs": ("pitcher_outs",)},
+    "wnba": {"points": ("pts",), "rebounds": ("reb",), "assists": ("ast",), "threes": ("fg3m",),
+             "pra": ("pts", "reb", "ast"), "pr": ("pts", "reb"), "pa": ("pts", "ast"), "ra": ("reb", "ast")},
+}
+PITCHER = {"pitcher_strikeouts", "hits_allowed", "earned_runs", "walks_allowed", "pitcher_outs"}
+BINOMIAL = {"hits", "home_runs", "pitcher_strikeouts", "hits_allowed", "walks_allowed"}
+# MLB opponent table: which allowed rate moves which market
+SP_ALLOWED = {"hits": "hits_allowed", "total_bases": "hits_allowed", "hits_runs_rbi": "hits_allowed",
+              "home_runs": "hits_allowed", "runs": "earned_runs", "rbi": "earned_runs"}
+LINEUP = {"pitcher_strikeouts": "batter_strikeouts", "hits_allowed": "hits", "walks_allowed": "batter_walks",
+          "earned_runs": "runs"}
+
+MIN_GAMES = 5
+GAP_S = 12 * 3600                          # an input game must have started 12 h before the forecast (= ns-base-3 replay)
+POP_DAYS = 400
+HIST_MAX = 120
+EXPOSURES = {"hitter": 15, "pitcher": 10, "wnba": 10}
+K_SP, K_TEAM, K_PARK, K_OPP_MIN = 300.0, 1500.0, 3000.0, 2000.0
+# Hyper-parameters: chosen on the fit window only (PROTOCOL.md). Filled from the study's fit-window choice.
+PARAMS = {   # the fit-window choice (cs2_scout_ops/logs/upgrade_1220/mlb_wnba/work/fit_<sport>.json)
+    "hitter": {"H": float("inf"), "k": 600.0, "a": 1.0, "park": 1.0},
+    "pitcher": {"H": 8.0, "k": 100.0, "a": 1.0, "park": 1.0},
+    "wnba": {"H": float("inf"), "k": 60.0, "a": 1.0, "park": 0.0},
+}
+
+# Decided by the walk-forward test (REPORT.md beside PROTOCOL.md). Letters: none here - they stay the runbook's ns-gp-1 gate
+# (a genuine real-line evaluation artifact for the exact cohort), and no MLB / WNBA line has ever been captured.
+SHOWN = {                                                  # markets whose shown chance is mw-1 (else ns-base-3 stays)
+    # REPORT.md: game-grouped RPS CI below 0 vs ns-base-3, proxy log loss and ECE no worse, each side >= 50% (n >= 200)
+    "mlb": frozenset({"hits", "hits_runs_rbi", "runs", "rbi", "home_runs", "pitcher_strikeouts", "hits_allowed"}),
+    "wnba": frozenset({"assists", "pa", "pr", "pra"}),
+}
+
+
+def on(sport, env=None):
+    env = os.environ if env is None else env
+    return sport in FLAG and (env.get(FLAG[sport]) or "1").strip() != "0"
+
+
+def _t(v):
+    d = datetime.fromisoformat(str(v).replace("Z", "+00:00"))
+    return (d if d.tzinfo else d.replace(tzinfo=timezone.utc)).astimezone(timezone.utc)
+
+
+def _start(row):
+    """The row's start as an aware datetime (a caller may pre-parse it into '_st')."""
+    st = row.get("_st")
+    return st if isinstance(st, datetime) else _t(row["start"])
+
+
+def _num(v):
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) and v >= 0
+
+
+def opening(sport, year, env=None):
+    env = os.environ if env is None else env
+    o = (env.get("SPORTS_" + sport.upper() + "_OPENING") or "").strip()
+    if o[:4] == str(year):
+        return o[:10]
+    return OPENING[sport].get(year) or f"{year}-{DEFAULT_OPENING[sport]}"
+
+
+def in_season(sport, row, env=None):
+    """False for spring training / WBC (MLB) and preseason (WNBA) games. All-Star squads are dropped by team_games()."""
+    try:
+        st = _start(row)
+    except (KeyError, TypeError, ValueError):
+        return False
+    if st.date().isoformat() < opening(sport, st.year, env):
+        return False
+    if sport == "mlb":
+        try:
+            pk = int(str(row.get("event_id", "")).rsplit(":", 1)[-1])
+        except ValueError:
+            return False
+        lo, hi = MLB_SPRING_PK.get(st.year, (0, 0))
+        if lo <= pk < hi:
+            return False
+    return True
+
+
+def role(sport, stat):
+    return "wnba" if sport == "wnba" else ("pitcher" if stat in PITCHER else "hitter")
+
+
+def exposure_of(sport, stat, row):
+    """The exposure of a usable game of this role, else None (missing is never zero; non-starts are not this role)."""
+    s, c = row.get("stats") or {}, row.get("context") or {}
+    r = role(sport, stat)
+    if r == "wnba":
+        e = s.get("min")
+        return float(e) if _num(e) and e > 0 else None
+    if r == "pitcher":
+        e = s.get("batters_faced")
+        return float(e) if c.get("pitcher_started") is True and _num(e) and e > 0 else None
+    slot = str(c.get("batting_order") or "")
+    e = s.get("plate_appearances")
+    return float(e) if len(slot) == 3 and slot.endswith("00") and slot[0] in "123456789" and _num(e) and e > 0 else None
+
+
+def target_of(sport, stat, row):
+    vals = [(row.get("stats") or {}).get(p) for p in MARKETS[sport][stat]]
+    return float(sum(vals)) if all(_num(v) for v in vals) else None
+
+
+def usable(sport, stat, row):
+    e = exposure_of(sport, stat, row)
+    y = target_of(sport, stat, row) if e is not None else None
+    return None if y is None else (y, e)
+
+
+# ---------------------------------------------------------------- tables (population as of a time)
+
+def latest(rows):
+    """Latest copy per (event, player, scope) by observed time (the store keeps every revision)."""
+    out = {}
+    for r in rows:
+        k = (r.get("event_id"), r.get("player_id"), r.get("scope", "full_game"))
+        if k not in out or str(r.get("observed_at") or "") >= str(out[k].get("observed_at") or ""):
+            out[k] = r
+    return list(out.values())
+
+
+def team_games(rows):
+    g = defaultdict(set)
+    for r in rows:
+        g[str(r.get("team"))].add(r.get("event_id"))
+    return {t: len(v) for t, v in g.items()}
+
+
+def tables(sport, rows, at, env=None, min_team_games=3):
+    """Every population table mw-1 reads, from in-season full-game rows that started GAP_S before `at` (and within POP_DAYS).
+    rows: history payload dicts, or a callable returning a FRESH iterable of them (read twice: team counts, then one
+    streaming pass of sums - no row is kept, so a season of MLB rows never sits in memory). -> dict (JSON-safe)."""
+    src = rows if callable(rows) else (lambda: rows)
+    cut = _t(at) - timedelta(seconds=GAP_S)
+    low = cut - timedelta(days=POP_DAYS)
+
+    def eligible():
+        for r in src():
+            if r.get("scope", "full_game") == "full_game" and in_season(sport, r, env) and low <= _start(r) <= cut:
+                yield r
+
+    events, home_of = defaultdict(set), {}
+    for r in eligible():
+        events[str(r.get("team"))].add(r.get("event_id"))
+        if (r.get("context") or {}).get("home") is True:
+            home_of[r["event_id"]] = str(r.get("team"))
+    tg = {k: len(v) for k, v in events.items()}
+    del events
+    stats = list(MARKETS[sport])
+    grp_sums = {s: defaultdict(lambda: [0, 0.0, 0.0]) for s in stats}           # group -> [n, sum y, sum e]
+    moments = {s: defaultdict(lambda: [0, 0.0, 0.0, 0.0, 0.0, 0.0]) for s in stats}   # player -> n, y, e, yy, ye, ee
+    sp, team, park = defaultdict(lambda: defaultdict(float)), defaultdict(lambda: defaultdict(float)), defaultdict(
+        lambda: defaultdict(float))
+    allowed, lg = defaultdict(lambda: defaultdict(float)), defaultdict(float)
+    n_rows = 0
+    for r in eligible():
+        if tg.get(str(r.get("team")), 0) < min_team_games or tg.get(str(r.get("opponent")), 0) < min_team_games:
+            continue
+        n_rows += 1
+        for stat in stats:
+            u = usable(sport, stat, r)
+            if u is None:
+                continue
+            y, e = u
+            grp = (r.get("context") or {}).get("position") if sport == "wnba" else role(sport, stat)
+            for g in (str(grp), "*"):
+                a = grp_sums[stat][g]
+                a[0] += 1
+                a[1] += y
+                a[2] += e
+            m = moments[stat][r["player_id"]]
+            m[0] += 1
+            m[1] += y
+            m[2] += e
+            m[3] += y * y
+            m[4] += y * e
+            m[5] += e * e
+        s, c = r.get("stats") or {}, r.get("context") or {}
+        if sport == "mlb":
+            if c.get("pitcher_started") is True and _num(s.get("batters_faced")) and s["batters_faced"] > 0:
+                d = sp[r["player_id"]]
+                d["bf"] += s["batters_faced"]
+                for f in ("hits_allowed", "earned_runs"):
+                    if _num(s.get(f)):
+                        d[f] += s[f]
+                        lg["sp_" + f] += s[f]
+                lg["sp_bf"] += s["batters_faced"]
+            pa = s.get("plate_appearances")
+            if _num(pa) and pa > 0:
+                d = team[str(r.get("team"))]
+                d["pa"] += pa
+                lg["pa"] += pa
+                hp = park[home_of.get(r["event_id"], "?")]
+                hp["pa"] += pa
+                for f in ("batter_strikeouts", "hits", "batter_walks", "runs", "total_bases", "rbi", "home_runs"):
+                    if _num(s.get(f)):
+                        d[f] += s[f]
+                        lg[f] += s[f]
+                        hp[f] += s[f]
+        else:
+            mins = s.get("min")
+            if _num(mins) and mins > 0:
+                d = allowed[str(r.get("opponent"))]
+                d["min"] += mins
+                lg["min"] += mins
+                for f in ("pts", "reb", "ast", "fg3m"):
+                    if _num(s.get(f)):
+                        d[f] += s[f]
+                        lg[f] += s[f]
+    out = {"version": VERSION, "sport": sport, "at": _t(at).isoformat(), "rows": n_rows, "prior": {}, "disp": {}}
+    for stat in stats:
+        for g, (n, sy, se) in grp_sums[stat].items():
+            if n >= 50 and se > 0:
+                out["prior"][f"{stat}|{g}"] = sy / se
+        num = den = 0.0
+        for n, sy, se, syy, sye, see in moments[stat].values():
+            if n < MIN_GAMES or se <= 0:
+                continue
+            rp = sy / se
+            if rp <= 0:
+                continue
+            # sum over the player's games of (y - e rp)^2, and of e rp (= the old per-game loop, expanded)
+            num += max(0.0, syy - 2 * rp * sye + rp * rp * see)
+            den += rp * se
+        out["disp"][stat] = max(1.0, num / den) if den > 0 else 1.0
+    if sport == "mlb":
+        out["sp"] = {k: dict(v) for k, v in sp.items()}
+        out["team"] = {k: dict(v) for k, v in team.items()}
+        out["park"] = {k: dict(v) for k, v in park.items() if k != "?"}
+    else:
+        out["allowed"] = {k: dict(v) for k, v in allowed.items()}
+    out["lg"] = dict(lg)
+    return out
+
+
+def _ratio(num, den, lg_rate, k):
+    if not lg_rate or lg_rate <= 0:
+        return 1.0
+    return ((num + k * lg_rate) / (den + k)) / lg_rate
+
+
+def opponent_factor(sport, stat, tab, *, opp_team=None, opp_sp=None):
+    """Multiplicative opponent factor (shrunk; 1.0 when unknown)."""
+    lg = tab.get("lg") or {}
+    if sport == "wnba":
+        d = (tab.get("allowed") or {}).get(str(opp_team))
+        if not d or not lg.get("min"):
+            return 1.0
+        comps = MARKETS["wnba"][stat]
+        lr = sum(lg.get(c, 0.0) for c in comps) / lg["min"]
+        return _ratio(sum(d.get(c, 0.0) for c in comps), d.get("min", 0.0), lr, K_OPP_MIN)
+    if stat in PITCHER:
+        f = LINEUP.get(stat)
+        d = (tab.get("team") or {}).get(str(opp_team))
+        if not f or not d or not lg.get("pa"):
+            return 1.0
+        return _ratio(d.get(f, 0.0), d.get("pa", 0.0), lg.get(f, 0.0) / lg["pa"], K_TEAM)
+    f = SP_ALLOWED.get(stat)
+    d = (tab.get("sp") or {}).get(str(opp_sp)) if opp_sp else None
+    if not f or not d or not lg.get("sp_bf"):
+        return 1.0
+    return _ratio(d.get(f, 0.0), d.get("bf", 0.0), lg.get("sp_" + f, 0.0) / lg["sp_bf"], K_SP)
+
+
+PARK_FIELD = {"hits": ("hits",), "total_bases": ("total_bases",), "hits_runs_rbi": ("hits", "runs", "rbi"),
+              "runs": ("runs",), "rbi": ("rbi",), "home_runs": ("home_runs",), "pitcher_strikeouts": ("batter_strikeouts",),
+              "hits_allowed": ("hits",), "earned_runs": ("runs",), "walks_allowed": ("batter_walks",)}
+
+
+def park_factor(stat, tab, home_team):
+    lg, d = tab.get("lg") or {}, (tab.get("park") or {}).get(str(home_team))
+    fs = PARK_FIELD.get(stat)
+    if not fs or not d or not lg.get("pa"):
+        return 1.0
+    return _ratio(sum(d.get(f, 0.0) for f in fs), d.get("pa", 0.0), sum(lg.get(f, 0.0) for f in fs) / lg["pa"], K_PARK)
+
+
+# ---------------------------------------------------------------- the projection
+
+def project(sport, stat, history, tab, *, at, opp_team=None, opp_sp=None, home_team=None, params=None, env=None):
+    """history: this player's rows (any order, any revision). -> {"mean", "pmf", "games", "rate", "factor"} or None
+    (thin history / unsupported). Only in-season usable games that started GAP_S before `at` count."""
+    if sport not in MARKETS or stat not in MARKETS[sport]:
+        return None
+    r = role(sport, stat)
+    p = dict(PARAMS[r], **(params or {}))
+    cut = _t(at) - timedelta(seconds=GAP_S)
+    low = cut - timedelta(days=POP_DAYS)
+    games = sorted((g for g in latest(history) if g.get("scope", "full_game") == "full_game" and in_season(sport, g, env)
+                    and low <= _start(g) <= cut), key=_start, reverse=True)
+    us = [u for g in games for u in [usable(sport, stat, g)] if u is not None][:HIST_MAX]
+    if len(us) < MIN_GAMES:
+        return None
+    pos = (games[0].get("context") or {}).get("position") if sport == "wnba" else r
+    prior = (tab.get("prior") or {}).get(f"{stat}|{pos}") or (tab.get("prior") or {}).get(f"{stat}|*")
+    if prior is None:
+        return None
+    H = p["H"]
+    num = den = 0.0
+    for i, (y, e) in enumerate(us):
+        w = 1.0 if not math.isfinite(H) else 0.5 ** (i / H)
+        num += w * y
+        den += w * e
+    rate = (num + p["k"] * prior) / (den + p["k"])
+    f_opp = opponent_factor(sport, stat, tab, opp_team=opp_team, opp_sp=opp_sp) ** p["a"]
+    f_park = park_factor(stat, tab, home_team) ** p["park"] if sport == "mlb" and home_team is not None else 1.0
+    rate *= f_opp * f_park
+    kind = "binomial" if stat in BINOMIAL else "count"
+    if kind == "binomial":
+        rate = min(rate, 0.95)
+    ex = [e for _, e in us[:EXPOSURES[r]]]
+    disp = (tab.get("disp") or {}).get(stat, 1.0)
+    pmf = base.trim(base.per_unit_pmf(kind, rate, ex, disp))
+    return {"mean": rate * sum(ex) / len(ex), "pmf": pmf, "games": len(us), "rate": rate, "factor": f_opp * f_park}
+
+
+def chances(pmf, line):
+    return base.at_line(pmf, float(line))
+
+
+# ---------------------------------------------------------------- serving: the member snapshot builder calls attach()
+
+TABLES_FILE = "mw1-tables.json"
+PROJ_TTL_S = 1800                  # a player's projection for one game is reused for 30 min across builds (60 s cadence)
+PROJ_MAX = 20000
+_PROJ = {}
+TABLES_MAX_AGE_S = 6 * 3600
+TABLES_STALE_MAX_S = 24 * 3600
+REFIT_MIN_S = 30.0                 # build time that must be left to refit the tables inside a member build
+MAX_SECONDS = 8.0
+STORE_FIELDS = ("pts", "reb", "ast", "fg3m", "min", "plate_appearances", "batters_faced", "hits", "total_bases", "runs",
+                "rbi", "home_runs", "batter_strikeouts", "batter_walks", "pitcher_strikeouts", "hits_allowed",
+                "earned_runs", "walks_allowed", "pitcher_outs")
+
+
+def store_rows(path, sport, since, until=None):
+    """-> a callable returning a fresh generator over the latest copy (as of `until`) per (event, player) of the sport's
+    full-game rows that started at or after `since`, compact (only the fields mw-1 reads), read-only. The store ranks
+    revisions, so superseded copies are never parsed; each call re-reads (tables() reads twice and keeps no row).
+    Archived segments are not read: tables cover the live store's recent window."""
+    import json
+    import sqlite3
+    from contextlib import closing
+
+    def gen():
+        with closing(sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=2)) as con:
+            con.execute("PRAGMA busy_timeout=500")
+            for ev, pl, st, obs, payload in con.execute(
+                    "SELECT event, player, start, observed, payload FROM (SELECT event, player, start, observed, payload, "
+                    "ROW_NUMBER() OVER (PARTITION BY event, player ORDER BY observed DESC, rowid DESC) AS rn FROM observations "
+                    "WHERE sport=? AND scope='full_game' AND start>=? AND observed<=?) WHERE rn=1",
+                    (sport, since, until or "9999")):
+                try:
+                    r = json.loads(payload)
+                except ValueError:
+                    continue
+                s, c = r.get("stats") or {}, r.get("context") or {}
+                if c.get("did_not_play"):
+                    continue
+                yield {"event_id": ev, "player_id": pl, "start": st, "scope": "full_game",
+                       "team": r.get("team"), "opponent": r.get("opponent"),
+                       "stats": {k: s[k] for k in STORE_FIELDS if k in s},
+                       "context": {k: c[k] for k in ("position", "batting_order", "pitcher_started", "home") if k in c}}
+    return gen
+
+
+def tables_cached(sport_dir, sport, now, counts, env=None, refit=True):
+    """mw-1's population tables, refitted at most every TABLES_MAX_AGE_S from the history store and kept beside it. A refit
+    reads the season twice (~20 s for a full MLB season, a few MB of Python memory); refit=False (too little build time
+    left) keeps a file up to TABLES_STALE_MAX_S old, else None (the build keeps its ns-base-3 rows)."""
+    import json
+    from pathlib import Path
+    p = Path(sport_dir) / TABLES_FILE
+    try:
+        doc = json.loads(p.read_text(encoding="utf-8"))
+        age = (now - _t(doc["built_at"])).total_seconds()
+        if doc.get("version") == VERSION and doc.get("sport") == sport and \
+                0 <= age <= (TABLES_MAX_AGE_S if refit else TABLES_STALE_MAX_S):
+            return doc
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    hist = Path(sport_dir) / "history.db"
+    if not hist.is_file() or not refit:
+        if not refit:
+            counts["mw1_refit_deferred"] = 1
+        return None
+    rows = store_rows(hist, sport, (now - timedelta(days=POP_DAYS + 1)).isoformat(), now.isoformat())
+    doc = tables(sport, rows, now.isoformat(), env)
+    if not doc.get("prior"):
+        return None
+    doc["built_at"] = now.isoformat()
+    tmp = p.with_suffix(".tmp")
+    tmp.write_text(json.dumps(doc, separators=(",", ":")), encoding="utf-8")
+    os.replace(tmp, p)
+    counts["mw1_tables_refit"] = doc["rows"]
+    return doc
+
+
+def _receipt_identities(path, fids):
+    """forecast receipt id -> its identity proof (team_id / opponent_id), one read-only pass, live store only."""
+    import json
+    import sqlite3
+    from contextlib import closing
+    from pathlib import Path
+    out = {}
+    if not fids or not Path(path).is_file():
+        return out
+    with closing(sqlite3.connect(Path(path).resolve().as_uri() + "?mode=ro", uri=True, timeout=2)) as con:
+        con.execute("PRAGMA busy_timeout=500")
+        ids = list(fids)
+        for i in range(0, len(ids), 400):
+            part = ids[i:i + 400]
+            for fid, ident in con.execute("SELECT id, json_extract(payload,'$.identity') FROM forecasts WHERE id IN (" +
+                                          ",".join("?" for _ in part) + ")", part):
+                try:
+                    out[fid] = json.loads(ident) if ident else {}
+                except ValueError:
+                    continue
+    return out
+
+
+def matchup(sport, sport_dir, ident, now):
+    """(opp_team, opp_sp, home_team) in history-row terms, from the receipt's identity and the pregame event facts.
+    Unknown parts are None (the factor is then 1.0)."""
+    from . import facts
+    team, opp = ident.get("team_id"), ident.get("opponent_id")
+    try:
+        ev = (facts.as_of(sport_dir, sport, "event", ident.get("event_id"), now.isoformat()) or {}).get("facts") or {}
+    except Exception:                                   # noqa: BLE001 - research input only; a bad read never blocks a row
+        ev = {}
+    teams = ev.get("teams") or []
+    if sport == "wnba":
+        tag = next((t.get("history_tag") for t in teams if str(t.get("id")) == str(opp)), None)
+        return tag, None, None
+    if len(teams) != 2:
+        return opp, None, None
+    side = "away" if str(teams[0].get("id")) == str(team) else "home" if str(teams[1].get("id")) == str(team) else None
+    pp = ((ev.get("context") or {}).get("probable_pitchers") or {})
+    sp = (pp.get({"away": "home", "home": "away"}.get(side)) or {}).get("id") if side else None
+    return opp, (f"mlb:mlb:{sp}" if sp else None), teams[1].get("id")
+
+
+def attach(root, sport, doc, now, env=None, room=10 ** 9, seconds=60.0, counts=None, clock=None):
+    """Background only (sports.new_sports.member.build, after the rows are fitted; `seconds` = the build time left). For MLB /
+    WNBA under SPORTS_<SPORT>, on
+    SHOWN markets only: the row's shown chance becomes mw-1's (the ns-base-3 receipt's numbers move to forecast.base; the receipt
+    id / version stay, so the join proof is unchanged) and the shared policy is re-derived from it with every letter / stake /
+    slip removed (an ns-gp-1 letter authority was evaluated on the receipt model's chances, never on mw-1's). Letters on other
+    markets stay ns-gp-1's alone (a genuine real-line artifact for the exact cohort; none can exist before lines post).
+    A row the time / byte budget does not reach, or with too little history, keeps its ns-base-3 row. Never raises."""
+    import time
+    from pathlib import Path
+    from . import member, store
+    counts = doc.setdefault("counts", {}) if counts is None else counts
+    clock = clock or time.monotonic
+    if sport not in SPORTS or not on(sport, env) or doc.get("sport") != sport:
+        return 0
+    t0 = clock()
+    want = [r for r in doc.get("rows") or [] if r.get("forecast") and (r.get("offer") or {}).get("stat") in SHOWN[sport]
+            and (r.get("offer") or {}).get("scope") == "full_game" and (r.get("offer") or {}).get("variant") == "standard"]
+    if not want:
+        return 0
+    root = Path(root)
+    sport_dir = root / sport
+    try:
+        tab = tables_cached(sport_dir, sport, now, counts, env, refit=seconds >= REFIT_MIN_S)
+        idents = _receipt_identities(root / member.FORECAST_DB, {r["forecast"]["id"] for r in want})
+    except Exception as exc:                            # noqa: BLE001 - mw-1 is optional; the ns-base-3 rows stand
+        counts["mw1_unavailable"] = type(exc).__name__
+        return 0
+    if not tab:
+        counts["mw1_unavailable"] = "no_tables"
+        return 0
+    hist = sport_dir / "history.db"
+    seconds = min(MAX_SECONDS, max(0.0, seconds - (clock() - t0)))      # the projection loop's own share
+    t0 = clock()
+    done = skipped = 0
+    at = now.isoformat()
+    with store.history_batch() as read:
+        cache = {}
+        for row in want:
+            if clock() - t0 > seconds or room < 512:
+                counts["mw1_limited"] = 1
+                break
+            f, o = row["forecast"], row["offer"]
+            ident = idents.get(f["id"]) or {}
+            pid = ident.get("player_id")
+            try:
+                opp_team, opp_sp, home = matchup(sport, sport_dir, ident, now)
+                key = (sport, pid, o["stat"], str(opp_team), str(opp_sp), str(home), tab.get("built_at"),
+                       ident.get("event_id"))
+                hit = _PROJ.get(key)
+                if hit is not None and 0 <= now.timestamp() - hit[0] <= PROJ_TTL_S:
+                    pr = hit[1]
+                else:
+                    if pid not in cache:
+                        cache[pid] = read(hist, sport, pid, 200, as_of=at)
+                    pr = project(sport, o["stat"], cache[pid], tab, at=at, opp_team=opp_team, opp_sp=opp_sp,
+                                 home_team=home, env=env)
+                    pr = pr and {"mean": pr["mean"], "pmf": pr["pmf"]}
+                    _PROJ[key] = (now.timestamp(), pr)
+                    while len(_PROJ) > PROJ_MAX:
+                        _PROJ.pop(next(iter(_PROJ)))
+                ch = chances(pr["pmf"], float(o["line"])) if pr else None
+            except Exception:                           # noqa: BLE001 - one bad history never blocks the rest
+                ch = None
+            if ch is None:
+                skipped += 1
+                continue
+            new_f = dict(f, p_over=ch["over"], p_under=ch["under"], p_push=ch["push"], projection=round(pr["mean"], 4),
+                         shown_model=VERSION, base={k: f.get(k) for k in ("p_over", "p_under", "p_push", "projection")})
+            pol = member._policy(sport, o, {"outcome_probs": {"over": ch["over"], "under": ch["under"], "push": ch["push"]},
+                                            "version": f["version"], "artifact_sha256": f["artifact_sha256"]}, env)
+            if pol is None:
+                skipped += 1
+                continue
+            if pol.get("letters"):
+                # any letter authority (ns-gp-1 artifact) was evaluated on the receipt model's chances, not mw-1's
+                pol = member._withheld(pol)
+            cost = 160
+            if cost > room:
+                counts["mw1_limited"] = 1
+                break
+            row["forecast"], row["policy"] = new_f, pol
+            room -= cost
+            done += 1
+    counts["mw1"] = done
+    if skipped:
+        counts["mw1_skipped"] = skipped
+    counts["mw1_ms"] = round(1000 * (clock() - t0))
+    return done
