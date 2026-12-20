@@ -392,9 +392,9 @@ def _boards(srv):
             snap = api.snapshot(srv) if sport == "cs2" else api._adapter(sport).snapshot(srv, *(() if sport == "lol" else (sport,)))
         except Exception:
             continue
-        index = snap.get("index") if isinstance(snap, dict) else None
-        if not index:
+        if not isinstance(snap, dict) or not snap.get("body"):     # never read yet: not observed (an empty board still is)
             continue
+        index = snap.get("index") or {}
         feeds, make = snap.get("feeds") or {}, _maker(sport)
         for book in DROP_BOOKS:
             out[(sport, book)] = ((feeds.get(book) or {}).get("state") == "ok", Rows(index, book, make))

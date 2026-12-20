@@ -275,6 +275,7 @@ def test_first_visit_is_a_baseline(browser, seeded, monkeypatch):
 
 def test_phone_webkit_real_taps(webkit, seeded, monkeypatch):
     flags(monkeypatch)
+    seed_pending()
     c, p = member(webkit, seeded, PHONE, phone=True, init=BASELINE_DONE + "localStorage.setItem('scout-bell-v1', JSON.stringify({base: {bell: 1, potd: 1, mine: 1}}));")
     try:
         board(p, seeded)
@@ -284,6 +285,10 @@ def test_phone_webkit_real_taps(webkit, seeded, monkeypatch):
         box = p.evaluate("document.querySelector('#sc-bell .sc-bell__box').getBoundingClientRect().toJSON()")
         assert box["left"] >= -1 and box["right"] <= PHONE["width"] + 1 and abs(box["bottom"] - PHONE["height"]) < 3, box   # a bottom sheet
         assert "60.8%" in p.locator("#sc-bell .sc-bell__list").inner_text()
+        p.wait_for_selector("#sc-bell .sc-bi--moved", timeout=15000)
+        moved_matches_the_board(p)
+        p.locator("#sc-bell .sc-bi--moved").first.scroll_into_view_if_needed()
+        shot(p, "phone-bell-moved")
         no_h_scroll(p)
         shot(p, "phone-bell")
         press(p, '#sc-bell .sc-bell__x', True)
@@ -381,6 +386,48 @@ def seed_settled(user="a-member"):
     st.submit(op)
 
 
+def seed_pending(user="a-member"):
+    """review M4: one open tracked leg on the fixture's PrizePicks brandr offer (pp:7002, now at 34.5), tracked at 33.5: the offer
+    still lists under the same id at another line, so the bell shows the recheck item."""
+    from datetime import datetime, timedelta, timezone
+    import workspace_api
+    st, m = workspace_api.store(), workspace_api.member_key("whop:" + user)
+    t = (datetime.now(timezone.utc) - timedelta(hours=2)).isoformat(timespec="seconds")
+    payload = json.dumps({"player": "brandr", "stat_label": "Kills", "period_label": "Maps 1-2", "platform_label": "PrizePicks", "grade": "B",
+                          "displayed_p": 0.59, "scout_side": "under", "on_side": True})
+
+    def op(con):
+        con.execute("INSERT INTO slips(slip_id, member, tracked_at, platform, entry_type, sports, legs, rules_version, checks, scratch) "
+                    "VALUES(?,?,?,?,?,?,?,?,?,?)", ("s2", m, t, "prizepicks", "power", '["cs2"]', 2, "r1", "null", 0))
+        con.execute("INSERT INTO receipts(receipt_id, member, slip_id, leg_no, tracked_at, sport, platform, row_id, offer_rev, side, line, "
+                    "line_type, pick_id, forecast_id, match_slug, match_id, match_key, nick, prop, scope, start_utc, model_version, scratch, payload, settle_key) "
+                    "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    ("s2-r0", m, "s2", 0, t, "cs2", "prizepicks", "pp:7002", "rev0", "under", 33.5, "standard", 1001, "f1", "match-s2", None, "hltv-s2",
+                     "brandr", "kills", "12", None, "perf", 0, payload, None))
+        st._bump(con, m)
+    st.submit(op)
+
+
+MOVED_EDGE = """(() => { const H = GraderBell(), r = H.records.find(r => r.sport === 'cs2' && r.offer.platform === 'prizepicks' && r.offer.offer_id === 'pp:7002');
+  return r ? {line: r.offer.line, edge: H.edge(r)} : null; })()"""
+
+
+def moved_matches_the_board(p):
+    """The moved item names the new line and prints exactly the board's own Edge value for that row (or none when the board has none)."""
+    got = p.evaluate(MOVED_EDGE)
+    assert got and got["line"] == 34.5, got
+    text = p.locator("#sc-bell .sc-bi--moved").first.text_content()
+    assert "brandr Under 33.5 Kills · line now 34.5" in text and "line moved, recheck" in text, text
+    e = got["edge"]
+    if e:
+        v = e["v"]
+        fig = ("+" if v > 0 else "\u2212" if v < 0 else "\u00b1") + f"{abs(v):.1f}" + (" pts vs break-even" if e["kind"] == "pts" else "% EV")
+        assert fig in text, (fig, text)
+    else:
+        assert "break-even" not in text and "% EV" not in text, text
+    return text
+
+
 def test_desktop_every_item_kind_opens_its_row(browser, seeded, monkeypatch):
     """A returning member with a saved view (CS2, B or better) and a starred player: a settled pick, Pick of the Day, the saved view's
     new line, the starred player's new line and a board drop that matches the view each show with Grader's number; the drop that
@@ -391,6 +438,7 @@ def test_desktop_every_item_kind_opens_its_row(browser, seeded, monkeypatch):
     from tests.workspace_fixture import iso, row
     flags(monkeypatch)
     seed_settled()
+    seed_pending()
     c, p = member(browser, seeded, DESK, init=BASELINE_DONE + "if(!sessionStorage.getItem('bt')){sessionStorage.setItem('bt','1');"
                   "localStorage.setItem('scout-bell-v1', JSON.stringify({base: {bell: 1, potd: 1, mine: 1}}));}")
     try:
@@ -430,8 +478,12 @@ def test_desktop_every_item_kind_opens_its_row(browser, seeded, monkeypatch):
         bell_open(p, False)
         p.wait_for_function("document.querySelectorAll('#sc-bell .sc-bi--drop').length === 1", timeout=15000)
         kinds = p.evaluate("[...document.querySelectorAll('#sc-bell .sc-bi')].map(a => a.className.match(/sc-bi--(\\w+)/)[1])")
-        for k in ("settled", "potd", "drop"):
+        for k in ("settled", "potd", "drop", "moved"):
             assert k in kinds, (k, kinds)
+        moved_matches_the_board(p)
+        p.locator("#sc-bell .sc-bi--moved").first.scroll_into_view_if_needed()
+        shot(p, "desktop-bell-moved")
+        p.evaluate("document.querySelector('#sc-bell .sc-bell__list').scrollTop = 0")
         assert kinds.count("view") + kinds.count("follow") == 1, kinds                        # brandr's new line: starred and in the view, shown once                        # brandr's new line: starred and in the view, shown once
         text = p.locator("#sc-bell .sc-bell__list").text_content()
         assert "vargo Over 38.5 Kills went Over (41)" in text and "Tracked at 38.5 on Underdog" in text, text

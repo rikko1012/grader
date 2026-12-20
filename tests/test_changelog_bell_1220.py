@@ -301,6 +301,39 @@ def test_boards_reads_index_keys_and_feed_state_only(monkeypatch):
     assert all(isinstance(k, tuple) for k in w.prev[("nba", "prizepicks")]["keys"])          # key sets, never records
 
 
+def test_first_batch_onto_an_empty_board_is_a_drop(monkeypatch):
+    """An empty board (morning slate, first lines after an off day) is observed as an ok app with no rows, so its first batch is a
+    drop - never swallowed as a baseline or a stale re-baseline."""
+    import workspace_api as api
+    index = {}
+    snap = {"body": b'{"records":[]}', "index": index, "feeds": {"prizepicks": {"state": "ok"}, "underdog": {"state": "ok"}}}
+
+    class Adapter:
+        @staticmethod
+        def snapshot(srv, sport):
+            return snap if sport == "nba" else None
+
+    class Srv:
+        @staticmethod
+        def lol_public():
+            return False
+    monkeypatch.setenv("SPORTS_UI", "1")
+    monkeypatch.setattr(api, "snapshot", lambda srv: None)
+    monkeypatch.setattr(api, "_adapter", lambda sport: Adapter)
+    w = bell_feed.Watcher(drop_min=6)
+    boards = bell_feed._boards(Srv())
+    assert (boards[("nba", "prizepicks")][0], len(boards[("nba", "prizepicks")][1]), len(boards[("nba", "underdog")][1])) == (True, 0, 0)
+    t = NOW
+    for _ in range(5):                                                         # empty for 10 minutes (> STALE_S): observed each pass
+        assert w.observe("nba", "prizepicks", True, bell_feed._boards(Srv())[("nba", "prizepicks")][1], t) == []
+        t += bell_feed.PASS_S
+    assert t - NOW > bell_feed.STALE_S
+    for i in range(6):
+        index[("prizepicks", str(i))] = {"rec": rec(i, sport="nba", start=t + 7200)}
+    got = w.observe("nba", "prizepicks", True, bell_feed._boards(Srv())[("nba", "prizepicks")][1], t)
+    assert len(got) == 6
+
+
 def _no_body_loads(real):
     def loads(s, *a, **k):
         if not isinstance(s, (str, bytes, bytearray)):
