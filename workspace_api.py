@@ -1732,6 +1732,17 @@ def _extra_books():
     return {"extra_books": book_providers.features()}
 
 
+def get_market_column(h, srv, q, member, scratch, name):
+    """mc-1 (A3 coverage 2026-12-20): Prediction Markets + fair % columns for one sport's board (market_column; display only, one
+    shared build per sport). SCOUT_MARKET_COLUMN=0 = the unknown-route answer."""
+    import market_column
+    sport = _sport_q(h, srv, q)
+    if not market_column.enabled() or sport is None:
+        return h.send(404, {"error": "not found"})
+    st, body = market_column.board(srv, sport)
+    return h.send(st, body, "application/json")
+
+
 def get_book_board(h, srv, q, member, scratch, name):
     """One extra book's display lines for one sport (workspace_books). Provider off = the unknown-route answer."""
     import book_providers
@@ -3990,7 +4001,8 @@ def post_report_problem(h, srv, q, member, scratch, name, n):
 GET = {"game-books": get_game_books, "me": get_me, "board": get_board, "line": get_line, "mine": get_mine, "results": get_results, "state": get_state, "rules": get_rules,
        "diagnostics": get_diagnostics, "hits": get_hits, "stated": get_stated, "alert-delivery":get_alert_delivery,
        "market-tools":get_market_tools, "grade-review":get_grade_review, "generate": get_generate, "build-games": get_build_games, "ev-slips": get_ev_slips, "auto-slips": get_auto_slips, "market-slips": get_market_slips, "book-board": get_book_board,
-       "sport-lines": get_sport_lines, "book-lines": get_book_lines, "pickem-ev": get_pickem_ev, "market-edge": get_market_edge}
+       "sport-lines": get_sport_lines, "book-lines": get_book_lines, "pickem-ev": get_pickem_ev, "market-edge": get_market_edge,
+       "market-column": get_market_column}
 POST = {"recheck": post_recheck, "track": post_track, "state": post_state, "alert-delivery":post_alert_delivery,
         "book-line":post_book_line, "slip-advice": post_slip_advice}
 FLAGGED_POST = {"report-problem": ("report", post_report_problem)}   # SCOUT_PARITY_REPORT only: off = the unknown-route answer
