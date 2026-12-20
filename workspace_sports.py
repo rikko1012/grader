@@ -152,7 +152,7 @@ _NOT_MODIFIED = object()
 
 
 def _empty():
-    return {"at": 0.0, "body": None, "index": {}, "props": {}, "feeds": {}, "etags": {}, "as_of": None, "gen": 0, "injuries": {}}
+    return {"at": 0.0, "body": None, "index": {}, "props": {}, "feeds": {}, "etags": {}, "as_of": None, "gen": 0, "injuries": {}, "av_events": {}}
 
 
 _SNAP = {lg: _empty() for lg in LEAGUES}
@@ -646,6 +646,32 @@ def no_status_labels_on():
     return os.environ.get("SCOUT_NO_STATUS_LABELS", "1") != "0"
 
 
+def ruled_out_one_sided_on():
+    """sweep-1220 D7: a one-sided primary line of a player Sports holds as ruled out (av-1 x.b) reads "Ruled out" (default ON;
+    SCOUT_RULED_OUT_ONE_SIDED=0 = "Over only" / "Under only" as before). Label, side, chance and grade unchanged."""
+    return os.environ.get("SCOUT_RULED_OUT_ONE_SIDED", "1") != "0"
+
+
+def _av_events_of(head):
+    """sweep-1220 D7: Sports' per-game av-1 list (sports/snapshots._av_events: {event id: {player id: {"b", "t", "v"}}}) as a
+    plain dict, only entries whose code this module names (HOLD_SHORT av_*); a board without the key (older Sports,
+    SPORTS_BOARD_AV_EVENTS=0) or a malformed one gives {}. Never a hold on a quote: workspace_listings reads it for listed
+    rows only."""
+    raw = head.get("av_events") if isinstance(head, dict) else None
+    out = {}
+    if not isinstance(raw, dict):
+        return out
+    for eid, held in raw.items():
+        if not isinstance(eid, str) or not isinstance(held, dict):
+            continue
+        for pid, x in held.items():
+            code = x.get("b") if isinstance(x, dict) else None
+            if isinstance(pid, str) and isinstance(code, str) and code.startswith("av_") and code in HOLD_SHORT:
+                t = x.get("t")
+                out.setdefault(eid, {})[pid] = (code, t if isinstance(t, str) and t else None)
+    return out
+
+
 def no_forecast(nf, stat_label):
     """(reason, short) for a line with no Grader forecast, from the sports pipeline's own reason (quote nf, snapshots
     no_forecast_reason). Model coverage and a line newer than the last forecast run are told apart; nothing is guessed."""
@@ -698,7 +724,12 @@ def record_of(lg, doc, m, q, view):
     held = None if held is None else held or HOLD_DETAIL.format(LG=lg.upper())
     signal = q.get("x") or {}
     short = None
-    if one:
+    av_one = bool(one and ruled_out_one_sided_on() and str(signal.get("b") or "").startswith("av_") and signal.get("b") in HOLD_SHORT)
+    if av_one:
+        # sweep-1220 D7: a one-sided line of a player av-1 rules out of this game states that fact ("Ruled out"), as his
+        # two-sided and listed rows do; the "Over only" / "Under only" label (the line type) stays. Never a chance or grade.
+        reason, short = signal.get("t") or HOLD_SHORT[signal["b"]], HOLD_SHORT[signal["b"]]
+    elif one:
         reason = f"{one}: Grader grades lines that offer both sides."
     elif held is not None:
         reason = held
@@ -726,7 +757,7 @@ def record_of(lg, doc, m, q, view):
         reason, short = "The forecast does not give a clear direction at this line.", "No clear side"
     else:
         reason, short = "A published grade is not available for this forecast yet.", "No grade yet"
-    hold = None if grade else {"label": one or HOLD_LABEL, "reason": reason, "short": one or short or "No grade"}
+    hold = None if grade else {"label": one or HOLD_LABEL, "reason": reason, "short": (short if av_one else one) or short or "No grade"}
     # Make the correction after the published side and hold are fixed.
     # scout_at returns a new dict. Never change the cached forecast itself.
     withdrawn = lg == "nba" and sc and "_starter_control" in q
@@ -1612,6 +1643,7 @@ def _build(srv, lg):
         replay = gzip.compress(json.dumps(pending, separators=(",", ":")).encode(), 1) if pending else None
         s = dict(s, starter_notices=notices, starter_replay=replay, starter_cut={})
     _SNAP[lg] = dict(s, at=time.time(), body=body, index=index, props=props, feeds=feeds, as_of=as_of, gen=s["gen"] + 1, injuries=head.get("injuries") or {},
+                     av_events=_av_events_of(head),
                      built_at=head.get("built_at"), src=src,
                      ua=units_all.key(), price_due=price_due,
                      etags={"primary": tag, "view": v_tag, "more": m_tag}, counts=counts, omitted=omitted, cut=cut, alias=alias,
