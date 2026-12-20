@@ -177,16 +177,21 @@ def team_games(rows):
     return {t: len(v) for t, v in g.items()}
 
 
-def tables(sport, rows, at, env=None, min_team_games=3):
+def tables(sport, rows, at, env=None, min_team_games=3, deadline=None, clock=None):
     """Every population table mw-1 reads, from in-season full-game rows that started GAP_S before `at` (and within POP_DAYS).
     rows: history payload dicts, or a callable returning a FRESH iterable of them (read twice: team counts, then one
     streaming pass of sums - no row is kept, so a season of MLB rows never sits in memory). -> dict (JSON-safe)."""
     src = rows if callable(rows) else (lambda: rows)
     cut = _t(at) - timedelta(seconds=GAP_S)
     low = cut - timedelta(days=POP_DAYS)
+    if deadline is not None:
+        import time
+        clock = clock or time.monotonic
 
     def eligible():
-        for r in src():
+        for i, r in enumerate(src()):
+            if deadline is not None and i % 2000 == 0 and clock() > deadline:
+                raise TimeoutError("mw-1 table refit ran out of build time")
             if r.get("scope", "full_game") == "full_game" and in_season(sport, r, env) and low <= _start(r) <= cut:
                 yield r
 
@@ -372,9 +377,58 @@ def chances(pmf, line):
 # ---------------------------------------------------------------- serving: the member snapshot builder calls attach()
 
 TABLES_FILE = "mw1-tables.json"
-PROJ_TTL_S = 1800                  # a player's projection for one game is reused for 30 min across builds (60 s cadence)
+PROJ_FILE = "mw1-proj.json"        # the member job is a fresh process every 60 s: the reuse cache lives beside the tables
+PROJ_TTL_S = 1800                  # a player's projection for one game is reused for 30 min across builds
 PROJ_MAX = 20000
-_PROJ = {}
+REFIT_RESERVE_S = 10.0             # build time kept back when a refit runs (the refit aborts at the deadline)
+SHOWN_DB = "mw1-shown.db"          # append-only: the first mw-1 chance shown per (forecast, offer revision, line)
+SHOWN_MAX_BYTES = 64 * 1024 * 1024
+
+
+def _load_proj(sport_dir, now):
+    import json
+    from pathlib import Path
+    try:
+        doc = json.loads((Path(sport_dir) / PROJ_FILE).read_text(encoding="utf-8"))
+        if doc.get("version") != VERSION:
+            return {}
+        t = now.timestamp()
+        return {k: (v[0], v[1]) for k, v in doc.get("entries", {}).items() if 0 <= t - v[0] <= PROJ_TTL_S}
+    except (OSError, ValueError, TypeError, AttributeError, IndexError, KeyError):
+        return {}
+
+
+def _save_proj(sport_dir, proj, now):
+    import json
+    from pathlib import Path
+    t = now.timestamp()
+    keep = sorted(((k, v) for k, v in proj.items() if 0 <= t - v[0] <= PROJ_TTL_S), key=lambda kv: kv[1][0])[-PROJ_MAX:]
+    p = Path(sport_dir) / PROJ_FILE
+    tmp = p.with_suffix(".tmp")
+    tmp.write_text(json.dumps({"version": VERSION, "entries": {k: [v[0], v[1]] for k, v in keep}},
+                              separators=(",", ":")), encoding="utf-8")
+    os.replace(tmp, p)
+
+
+def record_shown(sport_dir, items):
+    """Append-only record of the mw-1 chance a member saw: one row per (forecast receipt id, offer revision, line), first
+    sighting kept (INSERT OR IGNORE). Joined later to the settlement receipts by forecast id, it is what the frozen real-line
+    rule (PROTOCOL.md) scores for the SHOWN markets. Stops adding at SHOWN_MAX_BYTES (counted, never prunes)."""
+    import sqlite3
+    from contextlib import closing
+    from pathlib import Path
+    path = Path(sport_dir) / SHOWN_DB
+    if path.exists() and path.stat().st_size >= SHOWN_MAX_BYTES:
+        return -1
+    with closing(sqlite3.connect(path, timeout=2)) as con, con:
+        con.execute("CREATE TABLE IF NOT EXISTS shown (forecast_id TEXT NOT NULL, revision TEXT NOT NULL, offer_id TEXT NOT NULL, "
+                    "platform TEXT, stat TEXT NOT NULL, line REAL NOT NULL, p_over REAL, p_under REAL, p_push REAL, "
+                    "projection REAL, base_p_over REAL, base_p_under REAL, first_seen TEXT NOT NULL, model TEXT NOT NULL, "
+                    "PRIMARY KEY (forecast_id, revision, line))")
+        before = con.total_changes
+        con.executemany("INSERT OR IGNORE INTO shown VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                        [(*x, VERSION) for x in items])
+        return con.total_changes - before
 TABLES_MAX_AGE_S = 6 * 3600
 TABLES_STALE_MAX_S = 24 * 3600
 REFIT_MIN_S = 30.0                 # build time that must be left to refit the tables inside a member build
@@ -387,15 +441,14 @@ STORE_FIELDS = ("pts", "reb", "ast", "fg3m", "min", "plate_appearances", "batter
 def store_rows(path, sport, since, until=None):
     """-> a callable returning a fresh generator over the latest copy (as of `until`) per (event, player) of the sport's
     full-game rows that started at or after `since`, compact (only the fields mw-1 reads), read-only. The store ranks
-    revisions, so superseded copies are never parsed; each call re-reads (tables() reads twice and keeps no row).
-    Archived segments are not read: tables cover the live store's recent window."""
+    revisions, so superseded copies are never parsed; each call re-reads (tables() reads twice and keeps no row). Sealed
+    archive segments are read too (source_archive.view), so last season stays in the priors after an archive pass."""
     import json
-    import sqlite3
-    from contextlib import closing
+    from . import source_archive
 
     def gen():
-        with closing(sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=2)) as con:
-            con.execute("PRAGMA busy_timeout=500")
+        # live + sealed archive segments, as forecast.population_rows reads them (ns-src-archive-1)
+        with source_archive.view(path, "history", "sport=? AND start>=?", (sport, since), start_from=since) as con:
             for ev, pl, st, obs, payload in con.execute(
                     "SELECT event, player, start, observed, payload FROM (SELECT event, player, start, observed, payload, "
                     "ROW_NUMBER() OVER (PARTITION BY event, player ORDER BY observed DESC, rowid DESC) AS rn FROM observations "
@@ -415,28 +468,34 @@ def store_rows(path, sport, since, until=None):
     return gen
 
 
-def tables_cached(sport_dir, sport, now, counts, env=None, refit=True):
+def tables_cached(sport_dir, sport, now, counts, env=None, refit=True, deadline=None, clock=None):
     """mw-1's population tables, refitted at most every TABLES_MAX_AGE_S from the history store and kept beside it. A refit
     reads the season twice (~20 s for a full MLB season, a few MB of Python memory); refit=False (too little build time
     left) keeps a file up to TABLES_STALE_MAX_S old, else None (the build keeps its ns-base-3 rows)."""
     import json
     from pathlib import Path
     p = Path(sport_dir) / TABLES_FILE
+    stale = None
     try:
         doc = json.loads(p.read_text(encoding="utf-8"))
         age = (now - _t(doc["built_at"])).total_seconds()
-        if doc.get("version") == VERSION and doc.get("sport") == sport and \
-                0 <= age <= (TABLES_MAX_AGE_S if refit else TABLES_STALE_MAX_S):
-            return doc
+        if doc.get("version") == VERSION and doc.get("sport") == sport and 0 <= age <= TABLES_STALE_MAX_S:
+            if age <= TABLES_MAX_AGE_S or not refit:
+                return doc
+            stale = doc
     except (OSError, ValueError, KeyError, TypeError):
         pass
     hist = Path(sport_dir) / "history.db"
     if not hist.is_file() or not refit:
         if not refit:
             counts["mw1_refit_deferred"] = 1
-        return None
+        return stale
     rows = store_rows(hist, sport, (now - timedelta(days=POP_DAYS + 1)).isoformat(), now.isoformat())
-    doc = tables(sport, rows, now.isoformat(), env)
+    try:
+        doc = tables(sport, rows, now.isoformat(), env, deadline=deadline, clock=clock)
+    except TimeoutError:
+        counts["mw1_refit_timeout"] = 1
+        return stale                                    # the last file (<= TABLES_STALE_MAX_S old) or None
     if not doc.get("prior"):
         return None
     doc["built_at"] = now.isoformat()
@@ -514,7 +573,8 @@ def attach(root, sport, doc, now, env=None, room=10 ** 9, seconds=60.0, counts=N
     root = Path(root)
     sport_dir = root / sport
     try:
-        tab = tables_cached(sport_dir, sport, now, counts, env, refit=seconds >= REFIT_MIN_S)
+        tab = tables_cached(sport_dir, sport, now, counts, env, refit=seconds >= REFIT_MIN_S,
+                            deadline=t0 + max(0.0, seconds - REFIT_RESERVE_S), clock=clock)
         idents = _receipt_identities(root / member.FORECAST_DB, {r["forecast"]["id"] for r in want})
     except Exception as exc:                            # noqa: BLE001 - mw-1 is optional; the ns-base-3 rows stand
         counts["mw1_unavailable"] = type(exc).__name__
@@ -525,8 +585,10 @@ def attach(root, sport, doc, now, env=None, room=10 ** 9, seconds=60.0, counts=N
     hist = sport_dir / "history.db"
     seconds = min(MAX_SECONDS, max(0.0, seconds - (clock() - t0)))      # the projection loop's own share
     t0 = clock()
-    done = skipped = 0
+    done = skipped = no_matchup = 0
     at = now.isoformat()
+    proj = _load_proj(sport_dir, now)
+    shown = []
     with store.history_batch() as read:
         cache = {}
         for row in want:
@@ -538,9 +600,12 @@ def attach(root, sport, doc, now, env=None, room=10 ** 9, seconds=60.0, counts=N
             pid = ident.get("player_id")
             try:
                 opp_team, opp_sp, home = matchup(sport, sport_dir, ident, now)
-                key = (sport, pid, o["stat"], str(opp_team), str(opp_sp), str(home), tab.get("built_at"),
-                       ident.get("event_id"))
-                hit = _PROJ.get(key)
+                if (opp_team is None) if sport == "wnba" else (
+                        home is None or (o["stat"] not in PITCHER and opp_sp is None)):
+                    no_matchup += 1                     # served with factor 1.0 for the missing part
+                key = "|".join(map(str, (pid, o["stat"], opp_team, opp_sp, home, tab.get("built_at"),
+                                         ident.get("event_id"))))
+                hit = proj.get(key)
                 if hit is not None and 0 <= now.timestamp() - hit[0] <= PROJ_TTL_S:
                     pr = hit[1]
                 else:
@@ -548,10 +613,8 @@ def attach(root, sport, doc, now, env=None, room=10 ** 9, seconds=60.0, counts=N
                         cache[pid] = read(hist, sport, pid, 200, as_of=at)
                     pr = project(sport, o["stat"], cache[pid], tab, at=at, opp_team=opp_team, opp_sp=opp_sp,
                                  home_team=home, env=env)
-                    pr = pr and {"mean": pr["mean"], "pmf": pr["pmf"]}
-                    _PROJ[key] = (now.timestamp(), pr)
-                    while len(_PROJ) > PROJ_MAX:
-                        _PROJ.pop(next(iter(_PROJ)))
+                    pr = pr and {"mean": pr["mean"], "pmf": [round(v, 12) for v in pr["pmf"]]}
+                    proj[key] = (now.timestamp(), pr)
                 ch = chances(pr["pmf"], float(o["line"])) if pr else None
             except Exception:                           # noqa: BLE001 - one bad history never blocks the rest
                 ch = None
@@ -575,6 +638,17 @@ def attach(root, sport, doc, now, env=None, room=10 ** 9, seconds=60.0, counts=N
             row["forecast"], row["policy"] = new_f, pol
             room -= cost
             done += 1
+            shown.append((f["id"], str(o.get("revision") or ""), str(o.get("offer_id")), o.get("platform"), o["stat"],
+                          float(o["line"]), ch["over"], ch["under"], ch["push"], round(pr["mean"], 4), f.get("p_over"),
+                          f.get("p_under"), at))
+    try:
+        _save_proj(sport_dir, proj, now)
+        if shown:
+            counts["mw1_shown_new"] = record_shown(sport_dir, shown)
+    except Exception as exc:                            # noqa: BLE001 - bookkeeping never blocks the board
+        counts["mw1_record_unavailable"] = type(exc).__name__
+    if no_matchup:
+        counts["mw1_no_matchup"] = no_matchup
     counts["mw1"] = done
     if skipped:
         counts["mw1_skipped"] = skipped

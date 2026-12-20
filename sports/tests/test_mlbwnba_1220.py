@@ -156,7 +156,6 @@ def wnba_root(tmp_path, monkeypatch):
 
 
 def test_shown_market_gets_mw1_chance_and_never_a_letter(wnba_root):
-    mw._PROJ.clear()
     doc = _doc(letters=True)
     n = mw.attach(wnba_root, "wnba", doc, NOW, env={})
     assert n == 1
@@ -170,15 +169,67 @@ def test_shown_market_gets_mw1_chance_and_never_a_letter(wnba_root):
 
 
 def test_projection_reused_across_builds_until_ttl(wnba_root, monkeypatch):
-    mw._PROJ.clear()
+    """The member job is a new process every 60 s: the reuse cache is a file beside the tables."""
     assert mw.attach(wnba_root, "wnba", _doc(), NOW, env={}) == 1
+    assert (wnba_root / "wnba" / mw.PROJ_FILE).is_file()
     calls = []
     real = mw.project
     monkeypatch.setattr(mw, "project", lambda *a, **k: calls.append(1) or real(*a, **k))
-    doc = _doc()
-    assert mw.attach(wnba_root, "wnba", doc, NOW + timedelta(seconds=60), env={}) == 1 and calls == []
+    assert mw.attach(wnba_root, "wnba", _doc(), NOW + timedelta(seconds=60), env={}) == 1 and calls == []
     assert mw.attach(wnba_root, "wnba", _doc(), NOW + timedelta(seconds=mw.PROJ_TTL_S + 61), env={}) == 1 and calls == [1]
-    mw._PROJ.clear()
+
+
+def test_first_shown_chance_is_recorded_once_per_line(wnba_root):
+    doc = _doc()
+    assert mw.attach(wnba_root, "wnba", doc, NOW, env={}) == 1 and doc["counts"]["mw1_shown_new"] == 1
+    doc2 = _doc()
+    assert mw.attach(wnba_root, "wnba", doc2, NOW + timedelta(seconds=60), env={}) == 1
+    assert doc2["counts"]["mw1_shown_new"] == 0
+    con = sqlite3.connect(wnba_root / "wnba" / mw.SHOWN_DB)
+    rows = con.execute("SELECT forecast_id, stat, line, p_over, base_p_over, model, first_seen FROM shown").fetchall()
+    con.close()
+    assert len(rows) == 1 and rows[0][:3] == ("nsf-" + "b" * 32, "pra", 25.5) and rows[0][4] == 0.6
+    assert rows[0][3] == doc["rows"][0]["forecast"]["p_over"] and rows[0][5] == "mw-1" and rows[0][6] == iso(NOW)
+
+
+def test_refit_stops_at_the_deadline_and_keeps_the_last_file(wnba_root):
+    assert mw.attach(wnba_root, "wnba", _doc(), NOW, env={}) == 1
+    built = json.loads((wnba_root / "wnba" / mw.TABLES_FILE).read_text())["built_at"]
+    ticks = iter(range(0, 10 ** 6, 50))                     # every clock read = 50 s later: the refit is out of time at once
+    doc = _doc()
+    later = NOW + timedelta(hours=7)                        # past 6 h: a refit is due
+    n = mw.attach(wnba_root, "wnba", doc, later, env={}, seconds=59, clock=lambda: next(ticks))
+    assert doc["counts"].get("mw1_refit_timeout") == 1
+    assert json.loads((wnba_root / "wnba" / mw.TABLES_FILE).read_text())["built_at"] == built
+    assert n == 0 and doc["counts"].get("mw1_limited") == 1      # no projection time left either: rows keep ns-base-3
+
+
+def test_matchup_reads_the_real_schedule_facts(tmp_path):
+    from sports.new_sports import entities, facts
+    at = iso(NOW - timedelta(hours=3))
+    mlb_body = {"dates": [{"games": [{"gamePk": 900001, "gameDate": iso(NOW + timedelta(hours=4)),
+                                      "status": {"abstractGameState": "Preview"}, "gameNumber": 1, "doubleHeader": "N",
+                                      "venue": {"id": 1, "name": "Park"},
+                                      "teams": {"away": {"team": {"id": 147, "name": "New York Yankees", "abbreviation": "NYY"},
+                                                         "probablePitcher": {"id": 543037, "fullName": "A"}},
+                                                "home": {"team": {"id": 111, "name": "Boston Red Sox", "abbreviation": "BOS"},
+                                                         "probablePitcher": {"id": 605400, "fullName": "B"}}}}]}]}
+    ev = entities.schedule(mlb_body, "mlb", at)[0]
+    facts.append(tmp_path / "mlb", "mlb", "event", ev["id"], ev, at)
+    ident = {"event_id": "mlb:mlb:900001", "team_id": 147, "opponent_id": 111}
+    assert mw.matchup("mlb", tmp_path / "mlb", ident, NOW) == (111, "mlb:mlb:605400", 111)
+    ident_home = {"event_id": "mlb:mlb:900001", "team_id": 111, "opponent_id": 147}
+    assert mw.matchup("mlb", tmp_path / "mlb", ident_home, NOW) == (147, "mlb:mlb:543037", 111)
+    espn = {"events": [{"id": "401", "date": iso(NOW + timedelta(hours=4)), "season": {"year": 2027},
+                        "competitions": [{"id": "401", "date": iso(NOW + timedelta(hours=4)), "status": {"type": {"state": "pre"}},
+                                          "competitors": [
+                                              {"homeAway": "home", "team": {"id": "3", "abbreviation": "DAL", "displayName": "Dallas Wings"}},
+                                              {"homeAway": "away", "team": {"id": "20", "abbreviation": "ATL", "displayName": "Atlanta Dream"}}]}]}]}
+    ev = entities.schedule(espn, "wnba", at)[0]
+    facts.append(tmp_path / "wnba", "wnba", "event", ev["id"], ev, at)
+    assert mw.matchup("wnba", tmp_path / "wnba", {"event_id": ev["id"], "team_id": "3", "opponent_id": "20"}, NOW)[0] == "ATL"
+    # unknown event: no factor input (never a guess)
+    assert mw.matchup("mlb", tmp_path / "mlb", {"event_id": "mlb:mlb:1", "team_id": 147, "opponent_id": 111}, NOW)[1:] == (None, None)
 
 
 def test_shown_markets_are_the_walk_forward_passes():
@@ -205,7 +256,6 @@ def test_no_history_or_no_time_keeps_rows(tmp_path, monkeypatch):
 
 
 def test_refit_waits_for_build_time_and_a_fresh_file_is_reused(wnba_root):
-    mw._PROJ.clear()
     doc = _doc()
     assert mw.attach(wnba_root, "wnba", doc, NOW, env={}, seconds=5) == 0          # no file + too little time: no refit
     assert doc["counts"]["mw1_refit_deferred"] == 1 and not (wnba_root / "wnba" / mw.TABLES_FILE).exists()
@@ -213,7 +263,6 @@ def test_refit_waits_for_build_time_and_a_fresh_file_is_reused(wnba_root):
     later = NOW + timedelta(hours=8)                                               # past 6 h, inside 24 h, short build
     doc = _doc()
     assert mw.attach(wnba_root, "wnba", doc, later, env={}, seconds=5) == 1 and "mw1_tables_refit" not in doc["counts"]
-    mw._PROJ.clear()
 
 
 def test_streaming_tables_accept_a_list_or_a_reader():

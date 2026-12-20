@@ -17,6 +17,9 @@
   tabs stay `SCOUT_NEWSPORT_MEMBER_<SPORT>` (default off) and show only while the snapshot has rows (hidden until lines post).
   The receipt id / model version on each row are unchanged (forecast.base keeps ns-base-3's numbers, forecast.shown_model =
   "mw-1"). No CS2 / LoL / Dota / NBA / NFL code or model tag changes.
+- **Serving:** in the member build only (background, never per request); tables refit <= every 6 h with a deadline, projections
+  cached 30 min in a file, each shown mw-1 chance recorded once in `<sport>/mw1-shown.db` for the later real-line score. Rows
+  whose chance mw-1 replaced are not sampled by the published-workload-1 shadow journal (its receipt-equality check).
 
 ## 2026-12-20 · unpark-0-1220: CS2 correctness holds ON by default + settle-2399658 (owner: "No more shadow tests")
 
