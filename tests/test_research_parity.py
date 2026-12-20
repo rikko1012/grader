@@ -12,6 +12,32 @@ from offer_contracts import research
 NOW = 1800000000
 
 
+def test_legacy_workspace_rollback_keeps_original_history_without_hiding_new_hub_data(monkeypatch):
+    import research_trends
+    import units_all
+
+    games, line = [9, 7, 8], 7.5
+    tally = dict(n=3, over=2, under=1)
+    for switch in ("SCOUT_UNITS_ALL", "SCOUT_SIDE_FACTS", "SCOUT_RESEARCH_1220"):
+        monkeypatch.delenv(switch, raising=False)
+    original = units_all.key()
+    expected = {"trend": [8.0, 2, 1, 3, 1]}
+    assert research_trends.workspace_fields(games, line, tally) == expected
+    monkeypatch.setenv("SCOUT_UNITS_ALL", "0")
+    assert research_trends.workspace_fields(games, line) == expected
+    monkeypatch.setenv("SCOUT_SIDE_FACTS", "0")
+    rollback = units_all.key()
+    assert rollback != original
+    assert research_trends.workspace_fields(games, line) == {}
+    assert research_trends.workspace_fields(games, line, tally) == {}
+    assert research_trends.fields(games, line, tally) == expected
+    monkeypatch.setenv("SCOUT_UNITS_ALL", "1")
+    assert units_all.key() != rollback
+    assert research_trends.workspace_fields(games, line, tally) == expected
+    monkeypatch.setenv("SCOUT_RESEARCH_1220", "0")
+    assert research_trends.workspace_fields(games, line, tally) == {}
+
+
 def test_map_finishes_do_not_need_a_stable_lineup_or_use_a_missing_score_as_zero():
     from player_research import roster_stats
     row = {"stats": {}, "map_details": [dict(n=i, kills=9) for i in [1, 2]]}

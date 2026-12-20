@@ -3,6 +3,19 @@ import math
 import os
 
 
+def workspace_fields(games, line, tally=None):
+    """Keep the original NBA, NFL and LoL record shape on full workspace rollback.
+
+    These three adapters already cache by units_all.key(), including the side-facts
+    flag. The separately cached CS2 hits and newer sports use fields() directly.
+    """
+    import offer_sides
+    import units_all
+    if not (offer_sides.enabled() or units_all.enabled()):
+        return {}
+    return fields(games, line, tally)
+
+
 def fields(games, line, tally=None):
     """Return avg10, over/under/count in 15 and signed streak in the newest 20. A push stops a streak."""
     if not games or os.environ.get("SCOUT_RESEARCH_1220") == "0" or type(line) not in (int, float) or not math.isfinite(line):

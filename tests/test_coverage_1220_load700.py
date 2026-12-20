@@ -30,13 +30,17 @@ def _get(port, path, cookie):
 
 
 def _nba_snap(now):
+    from tests.test_research_consensus import offer, price, snap
     seen = wb._iso(now - 30)
-    rec = {"key": "nba.e1.p1.points.game.20.5", "offer": {"line": 20.5},
-           "scout": {"side": "over", "p_side": 0.6, "p_over": 0.6, "p_under": 0.4, "p_push": 0.0}}
-    books = [{"platform": "kalshi", "line": 20.5, "chance": 0.55, "in_consensus": True, "over": "0.54 / 0.56", "kind": "mid", "seen_at": seen},
-             {"platform": "fanduel", "line": 20.5, "chance": 0.52, "in_consensus": True, "over": 1.9, "kind": "devig", "seen_at": seen},
-             {"platform": "draftkings", "line": 20.5, "chance": 0.52, "in_consensus": True, "over": 1.9, "kind": "devig", "seen_at": seen}]
-    return {"body": b"{}", "index": {("prizepicks", "r1"): {"rec": json.dumps(rec).encode(), "books": (books, [])}}}
+    # Publish the actual adapter's versioned row, with both prices at the
+    # exact line and three independently eligible settlement families.
+    books = [price("kalshi", 20.5, [.54, .56], t=seen),
+             price("fanduel", 20.5, 1.9, 2.06, t=seen),
+             price("betrivers", 20.5, 1.9, 2.06, t=seen)]
+    rec, x = offer(line=20.5, books=books, clock=now)
+    rec["key"] = "nba.e1.p1.points.game.20.5"
+    x["rec"] = json.dumps(rec).encode()
+    return snap((rec, x), clock=now)
 
 
 def test_700_members_at_once(env, monkeypatch):
@@ -62,7 +66,11 @@ def test_700_members_at_once(env, monkeypatch):
     real_records, real_snap = wb.records, wb.snap
     monkeypatch.setattr(wb, "records", lambda srv, sport: (cs2, {"body": b"{}"}) if sport == "cs2" else real_records(srv, sport))
     monkeypatch.setattr(wb, "reader", lambda srv, sport, s_: (lambda base, line: (None, None)))
-    monkeypatch.setattr(wb, "snap", lambda srv, sport: nba if sport == "nba" else real_snap(srv, sport))
+    monkeypatch.setitem(workspace_sports._SNAP, "nba", nba)
+    def snapshot(srv, sport):
+        assert sport != "nba", "the market column must read the published NBA snapshot"
+        return real_snap(srv, sport)
+    monkeypatch.setattr(wb, "snap", snapshot)
     per_key, lock = {}, threading.Lock()
     real_b, real_m = wb.build, mc.build
 

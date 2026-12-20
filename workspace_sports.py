@@ -808,7 +808,7 @@ def record_of(lg, doc, m, q, view):
                      "validation": {"kind": "research", "label": "Grader grade" if grade else (one or HOLD_LABEL),
                                     "detail": "Grader grade. Stakes remain 0." if grade else reason}},
            "history": {"l5": _tally(a[4:8] if a else None), "l10": _tally(a[:4] if a else None), "l20": _tally((v.get("lines20") or {}).get(line_key(line))) if line is not None else None, "avg": None, "recent": None,
-                       **(research_trends.fields(v.get("recent20"), line, _tally(a[:4])) if a else {}),
+                       **(research_trends.workspace_fields(v.get("recent20"), line, _tally(a[:4])) if a else {}),
                        **(_board_columns(v, line, opp) if workspace_h2h.board_enabled() else {})},
            "market_chance": {"p_over": mkc["po"], "p_under": mkc["pu"], "sources": mkc.get("n")} if mkc else None,
            "state": {"kind": "ok", "reason": None}}

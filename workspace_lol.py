@@ -256,7 +256,7 @@ def record_of(x, raw, values):
                        **({"units_model": x["units_model"]} if "units_model" in x else {}),
                        "stake_reason": x.get("stake_reason"), "hold": None, "model_version": x.get("model_version"), "forecast_at": x.get("forecast_at"), "validation": {"kind": "live"},
                        **({"letter_held": True} if x.get("letter_held") else {})}),
-            "history": {**research_trends.fields(values, x.get("line")), "l5": _tally(values, x.get("line"), 5), "l10": _tally(values, x.get("line"), 10), "l20": _tally(values, x.get("line"), 20),
+            "history": {**research_trends.workspace_fields(values, x.get("line")), "l5": _tally(values, x.get("line"), 5), "l10": _tally(values, x.get("line"), 10), "l20": _tally(values, x.get("line"), 20),
                         "avg": round(sum(v["value"] for v in values[:10]) / len(values[:10]), 1) if values else x.get("recent_per_game"), "recent": x.get("recent_games"),
                         **({"h2h": workspace_h2h.board_h2h(values, x.get("opponent"), x.get("line")),
                             "season": workspace_h2h.board_season(values, x.get("line"))} if workspace_h2h.board_enabled() else {})},
