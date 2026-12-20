@@ -226,7 +226,13 @@ def _flush(con, pgs):
 SRC_LE_TEAM, SRC_LE_PLAYER, SRC_LE_MATCH, SRC_LE_GAME = "lolesports:team", "lolesports:player", "lolesports:match", "lolesports:game"
 SERIES_NOW_META = "series_now:"     # audit-1215 #7: meta key prefix, LE series sid -> the Leaguepedia sid now holding that series
 RELINK_META, RELINK_MAX = "relink_builds", 3     # audit-1215 #71: builds in a row whose second pass still linked ids
-ADJACENT_DAY_FLAG, ADJACENT_DAY_TOL_S = "SCOUT_AUDIT1215_LOLDAY", 3 * 3600   # audit-1215 #73 (default off)
+ADJACENT_DAY_FLAG, ADJACENT_DAY_TOL_S = "SCOUT_AUDIT1215_LOLDAY", 3 * 3600   # audit-1215 #73 (default ON since 2026-12-20)
+
+
+def adjacent_day_on():
+    """audit-1215 #73: link an upcoming LoL Esports match to the adjacent day's Leaguepedia series (same two teams, scheduled
+    within 3 h). Default ON since 2026-12-20; SCOUT_AUDIT1215_LOLDAY=0 (or false / off / no) is the rollback. Read per build."""
+    return os.environ.get(ADJACENT_DAY_FLAG, "1").strip().lower() not in ("0", "false", "off", "no")
 
 
 def le_patch(version):
@@ -553,8 +559,8 @@ def _lolesports(con, at, series, games, pgs, checks, overlaps=None):
         # series on the same day by code. Both names on the same day also need the same-numbered games to start within
         # 60 minutes when the times are known.
         same = [s for s in same if times_agree(s, 3600) is not False]
-        if not same and t0 is None and start and os.environ.get(ADJACENT_DAY_FLAG, "0").strip().lower() in ("1", "true", "on", "yes"):
-            # audit-1215 #73 (SCOUT_AUDIT1215_LOLDAY, default off): an upcoming match whose two scheduled times fall on either side
+        if not same and t0 is None and start and adjacent_day_on():
+            # audit-1215 #73 (SCOUT_AUDIT1215_LOLDAY, default on, =0 rollback): an upcoming match whose two scheduled times fall on either side
             # of 00:00 UTC - the adjacent days' Leaguepedia series with the same two teams, scheduled within 3 h of this start
             st = _ts(start)
             days = {datetime.fromtimestamp(st + d, timezone.utc).strftime("%Y-%m-%d") for d in (-86400, 86400)}
