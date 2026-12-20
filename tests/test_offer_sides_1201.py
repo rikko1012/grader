@@ -223,7 +223,7 @@ def test_frozen_files_untouched():
     import subprocess
     from pathlib import Path
     root = Path(__file__).resolve().parents[1]
-    frozen = ["sim.py", "cs2_scout.py", "hltv.py", "perf.py", "perf_live.py", "scope.py", "hltv_store.py", "market_odds.py", "thunderpick.py",
+    frozen = ["cs2_match_context.py", "sim.py", "cs2_scout.py", "hltv.py", "perf.py", "perf_live.py", "scope.py", "hltv_store.py", "market_odds.py", "thunderpick.py",
               "pick_verdict.py", "bo3.py", "roles.py", "polymarket.py", "oddspapi.py", "cm1.py", "cm2.py", "cm2_model.json", "platform_rules.py",
               "grader.py", "learning.py", "picklog.py", "sports/expansion_forecasts.py", "closing_lines.py", "gradecore/policy.py",
               "perf_n0_2400942.py", "cs2_policy_hold.py", "hltv_source.py", "cs2_settlement_evidence.py", "sports/expansion_elig.py"]   # expansion-elig-1204: make_forecast / publish call its holds (frozen with the model)
@@ -270,25 +270,27 @@ def test_frozen_files_untouched():
     # default off. test_tennis_schedule_freeze_1213.py removes exactly those 5 lines and still requires b1865f73's schedule guards
     # and the whole original ee0b11cc blob; sports/tests/test_tennis_sides_1217.py: flag off = same file, store and return value.
     # f63d468e: the comment on the first of those lines only (hidden recording is now the default; 0 = off).
-    reviewed = {"sports/expansion_forecasts.py": "f63d468e64ad24f494158ab0b62b07c583c3ebaa",
+    # Match context 1220. test_workspace_api reconstructs the exact pre-1220 inputs.
+    reviewed = {"cs2_match_context.py": "6319df77abc29bc5fbc15511a13ae2dfcec6fa05",
+                "sports/expansion_forecasts.py": "f63d468e64ad24f494158ab0b62b07c583c3ebaa",
                 "sports/expansion_elig.py": "a93eb42b79365472e30e9cbd8f8183adba14266e",
                 # hltv-only-1205 (owner order 2026-12-05, BO3.gg removed; tag c1cbd15d33, MODEL_VERSIONS.md)
                 # CS2 checked inputs 1215, a230d06d. SHA-256 checks of all current AND prior contents
                 # relative to 4297647d are in test_workspace_api. See MODEL_VERSIONS.md for the
                 # unchanged 550/550 probability replay and the five isolated opt-in readers.
-                "cs2_scout.py": "ae58b4b19333a2d36416bb87f7d9c11affea76ac",
+                "cs2_scout.py": "892164ff15dfbf77e5642bfa4df0fe59202a94e7",
                 "cm2.py": "dda047cb1ff39b3d116e9c149c0b72152accf75f",
                 "oddspapi.py": "40b7c9fae2be5f300c935f6946ca455a36050864",
                 # Dec 17. A five-player rank requires four teammate ratings.
                 # test_model_hash_files_are_untouched reconstructs the signed prior
                 # from only the role hunks. No offered-side logic changed.
-                "grader.py": "412b22da89c7b969691ec251a35dc25cdd0126ff",
+                "grader.py": "4f147a8d3fc0693f10c7cad662d6447325db1202",
                 "hltv_source.py": "6c3089b3ea5954a520675aa645bcfc90e3a85d35",
                 "cs2_settlement_evidence.py": "563dad7db5bfaa5d1f59725e4ac6589200d8f867",
                 "bo3.py": "12dfd66443b74b58a08d60566b43721c9b851721",
                 # 1215: named 2400942 refresh, indexed counts and exact-book forfeit isolation.
                 # Prior picklog ac659b4d, prior perf_live 0f9dca5d. Reconstruct each hunk in test_workspace_api.
-                "picklog.py": "a0fef6d565b34261c1c91fa137e035a15f70b1d0",
+                "picklog.py": "42b4ba0ebfb15597c7759c37b9cf93cb3160dc69",
                 "learning.py": "19a86f4f45d842e5ad75beb52401826d569d1335",
                 "cs2_policy_hold.py": "aec157bb822ced3df4de2efddb51df60e83cb97c",
                 "perf_n0_2400942.py": "7eb179a80da9de6ba7eaac08d2182d83d47ccb2d",

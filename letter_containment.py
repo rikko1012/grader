@@ -139,7 +139,7 @@ def hold_info(sport, st=None):
 def key(sport):
     """A small cache key for payloads built once and reused (the LoL member board): changes when the state does."""
     st = state(sport)
-    return (bool(st["contained"]), tuple(st["stats"]))
+    return (bool(st["contained"]), tuple(st.get("stats") or ()))
 
 
 # ------------------------------------------------------------------------------------------------ CS2 display masks

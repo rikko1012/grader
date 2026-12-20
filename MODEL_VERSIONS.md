@@ -23,6 +23,14 @@ rolls it back on the next worker run / board build. No CS2, LoL or Dota code cha
   read failure keeps the last verified marks (and, new here, the cw-1204 withholding marks) for at most 25 min instead of
   dropping to `{}`; Track answers a retry while a shown letter cannot be verified.
 
+## 2026-12-20 · CS2 match context and exposure
+
+Linux default tag changes from `3fb51dd470` to `36b31540b4`, or from `d8e6aa621b` to `3983c08dbc` with only scoped N0 active. The tag includes cs2_match_context.py and both settings below. Keep old receipts under their original tag.
+
+- `CS2_MATCH_CONTEXT=0` rolls back the two-map opponent penalty correction. Competitive series prices ease a large penalty by up to two kills. Headshots follow the revised distribution. The player prop line is not an input to the change.
+- `CS2_CAP_ELIGIBLE_ONLY=0` rolls back exposure allocation. Held legs cannot consume a team slot. All ten players leaning the same way on two-map kills places related same-direction exposure at zero for the affected app.
+- The 1220 test reverses the exact source changes before replaying the 1217 and earlier checks. A 287-offer affected sample reproduced 147 kills and 140 headshot forecasts. Correct directions changed from 81 to 87 and 85 to 85 respectively. Selection by affected pages and uncertainty across series preclude profit claims.
+
 ## 2026-12-17 · CS2 roster rank integrity
 
 The Linux default tag moves from `8764d0528c` to `3fb51dd470`. With only scoped N0 active it moves from `aaca854940` to `d8e6aa621b`. Other production switch combinations retain separate identities. The rating order requires a finite positive player rating and exactly four finite positive teammate ratings. An oversized or incomplete group keeps every raw rating and receives the existing unconfirmed role with no adjustment. An invalid rating cannot trigger the star calculation. IGL overrides, letter bands, caps, switch values and saved forecasts are unchanged. A new tag requeues open lines and requires new version-specific evidence. The integrity test verifies the updated bytes, reconstructs the previous grader and repeats the 1215 checks.

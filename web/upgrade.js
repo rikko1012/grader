@@ -650,6 +650,8 @@
         /* R1 2026-11-30: the start / lock time the server built with backs up the board copy's, so a saved leg always knows when it starts */
         legs.forEach((l, i) => { if (typeof s.legs[i].start === "string" && Number.isFinite(Date.parse(s.legs[i].start))) l.start_utc = s.legs[i].start; });
         picked.push({ id: idem(), legs: legs.map((l, i) => Object.assign(l, { gen: meta[i] })), checked_at: (c && c.checked_at) || new Date().toISOString(), entry_type: entryType, platform,
+          // A successful line recheck does not turn a research draft into a staked entry.
+          ...(isObj(s.decision) ? { decision: s.decision } : {}),
           why: s.why, all_hit: s.all_hit == null ? null : s.all_hit, payout: s.payout ? { multiple: s.payout.multiple, entry_type: s.payout.entry_type } : null,
           ev: s.ev || null, same_match: !!s.same_match,
           ...(Array.isArray(s.pairs) && s.pairs.length ? { pairs: s.pairs.slice(0, 4).map((p) => String(p.text)), pair_n: s.pairs.length, payout_note: s.payout_note || null } : {}),   /* bm-1 */

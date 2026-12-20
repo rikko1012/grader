@@ -5,7 +5,8 @@ import time
 from forecast_feedback import opportunity as op
 
 
-BASE = "d8e6aa621b"
+# Match context 1220 with scoped N0. Map research uses the same worker and new baseline.
+BASE = "3983c08dbc"
 MODEL = "cs2-mr12-positions-1@0405b4780c11932a224a"
 
 
