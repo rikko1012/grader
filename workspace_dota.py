@@ -300,6 +300,17 @@ def _pp_part():
     return rows, histories, {'state':state,'at':observed,'error':None}, saved.get('_lane_contexts',[]), now
 
 
+def _recent_trends(rows, histories):
+    """Display-only, on this app's own matched period. Never attach to a saved forecast."""
+    import research_trends
+    for row in rows:
+        h = row.get("history")
+        if not (h and h.get("l10") and row["player"].get("source_id") and history_supported(row)):
+            continue
+        series = histories.get(row["offer"]["offer_id"]) or []
+        h.update(research_trends.fields(series, row["offer"]["line"], h["l10"]))
+
+
 def _history_points(rows, feeds, histories):
     import history_point
     import workspace_points
@@ -519,6 +530,8 @@ def _build_both():
     rows, held = _hold_cold(rows, feeds, {**histories, **ud_hist})
     _history_points(pp_rows, feeds, histories)
     _history_points(ud_rows, feeds, ud_hist)
+    _recent_trends(pp_rows, histories)
+    _recent_trends(ud_rows, ud_hist)
     body = json.dumps({'sport':'dota','records':rows,'feeds':feeds,'platforms':PLATFORMS}).encode()
     snap = {'at':now,'body':body,'index':{(r['offer']['platform'],r['offer']['offer_id']):r for r in rows},'feeds':feeds,
             'ud_ids':ud_ids if ud_rows else {},
@@ -643,8 +656,8 @@ def _book_row(rec, rid):
             'grade':sc.get('grade')}
 
 
-def line_doc(srv, sport, book, rid):
-    snap = _SNAP                        # one snapshot for the whole card (a rebuild in between never mixes two)
+def line_doc(srv, sport, book, rid, snap=None):
+    snap = _SNAP if snap is None else snap
     rec = (snap or {}).get('index', {}).get((book,rid))
     if rec is None:
         rec = (snap or {}).get('warming', {}).get((book,rid))

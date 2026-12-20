@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import json
 import math
+import os
 from pathlib import Path
 
 from .model.grade_policy import STATES as _gp_states
@@ -642,6 +643,8 @@ def row_summary(stat, lines, games):
     w10 = pv[:10]
     out = {"lines": {}, "lines20": {}, "played": len(pv), "seasons10": sorted({x[1] for x in w10 if x[1] is not None}),
            "from10": w10[-1][2] if w10 else None, "to10": w10[0][2] if w10 else None, "sd10": _sd(vals[:10])}
+    if vals and os.environ.get("SCOUT_RESEARCH_1220") != "0":
+        out["recent20"] = vals[:20]  # Already scoped by period. No new history reads.
     for ln in sorted({float(x) for x in lines if x is not None}):
         out["lines"][line_key(ln)] = hit_counts(vals, ln, 10) + hit_counts(vals, ln, 5)
         # Additive field: existing consumers keep the eight-value L10/L5 contract.

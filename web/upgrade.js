@@ -83,6 +83,8 @@
   }
   /* speed-1217: an answer the page head already asked for (server.FAST_HEAD), taken once; null = ask as always */
   const early = async (path) => { const p = window.scoutFast === true && !TOKEN && window.scoutEarly ? window.scoutEarly(path) : null; const r = p ? await p : null; return r && r.ok ? r : null; };
+  // Optional suggestions never outlive their tab. Keep the member's draft save independent.
+  const adviceReads = new Set();
   async function apiOnce(path, body, keepalive) {
     if (SESSION.ended) throw sessionError();
     // These two shared GETs can wait for a cold build. Price age checks still use the original timestamps.
@@ -93,6 +95,7 @@
     try {
       const opt = { signal: ctl.signal, credentials: "same-origin", headers };
       if (body !== undefined) Object.assign(opt, { method: "POST", body: JSON.stringify(body), keepalive: !!keepalive, headers: Object.assign({ "Content-Type": "application/json" }, headers) });
+      if (path === "slip-advice") adviceReads.add(ctl);
       const r = pre || await fetch(API + path, opt);
       noteServerTime(r);
       let doc = null;
@@ -102,7 +105,7 @@
         throw path.startsWith("sport-lines?") ? withRetryTime(r, err) : err;
       }
       return doc;
-    } finally { clearTimeout(t); }
+    } finally { if (path === "slip-advice") adviceReads.delete(ctl); clearTimeout(t); }
   }
   async function api(path, body, keepalive) {                     /* a read told to wait by a busy server tries again; a press never repeats here */
     for (let i = 0; ; i++) {
@@ -557,7 +560,7 @@
      refuses ends the batch with the slips that passed and the reason the rest are missing. tracked(leg): whether the member already
      tracks that prop (hub: C.trackedProps); recheck refuses it, so it is left out before one is spent. */
   const GEN_ROUNDS = 3, GEN_CHECKS = 16;
-  async function generateBatch(_records, opts, progress, tracked) {
+  async function generateBatch(_records, opts, progress, tracked, viewRows=null) {
     const {platform, count, size, entryType, mix, games} = opts;
     if (!PLATFORMS[platform] || !Number.isInteger(count) || count < 1 || count > 12 || !Number.isInteger(size) || size < 2 || size > 6)
       throw new Error("Choose 1–12 slips and 2–6 picks per slip.");
@@ -593,7 +596,15 @@
         for (const [k,v] of new URLSearchParams(opts.evQuery || '')) q.set(k,v);
         q.set('app',platform);q.set('entry',entryType);q.set('n',String(size));
       }
-      doc = await api((opts.source === 'ev' ? 'ev-slips?' : 'generate?') + q.toString()); }
+      if (viewRows) {
+        if (opts.mode || opts.source === 'ev' || !viewRows.length) throw new Error('Select lines from a single view.');
+        doc = await api('generate-view?' + q.toString(), {rows:viewRows});
+        if (doc?.view?.requested !== viewRows.length) throw new Error('Cannot verify the selected lines. Refresh the board.');
+        const here = new Set(viewRows.map(row => JSON.stringify(row)));
+        if (!Array.isArray(doc.slips) || doc.slips.some(s => !s.legs?.length || s.legs.some(l =>
+            l.book !== platform || !here.has(JSON.stringify([l.sport,l.row_id,l.revision,l.read_rev,l.side,l.line])))))
+          throw new Error('One or more lines have changed. Refresh the board to build again.');
+      } else doc = await api((opts.source === 'ev' ? 'ev-slips?' : 'generate?') + q.toString()); }
       catch (e) {
         if (picked.length) { stopped = e.status === 429 ? "Grader builds a limited number of batches a minute. Generate again in a minute for the rest." : "Grader could not build the rest just now. Generate again for the rest."; break; }
         if (e.doc && e.doc.error && e.status === 400) throw new Error(e.doc.error); throw e;
@@ -803,6 +814,7 @@
   /* sq-1 adder: each leg's band record and the best replacement that fits the rest of its entry (slip_quality.advise). Read only:
      a replacement is applied only when the member presses Swap in, at the same position, so nothing is dropped or reordered. */
   async function runAdvice() {
+    if (document.hidden) return;
     if (!T.legs.length) { T.advice = null; return; }
     const before = sig(), rule = (T.slipLines || "no_goblins") + "|" + (T.awpHs || "out");
     try {
@@ -1566,7 +1578,12 @@
       if (k) { if (e.target.open) T.open.add(k); else T.open.delete(k); }
     }, true);
     window.addEventListener("focus", guard(() => { syncState(); if (T.mine) loadMine(); }));
-    window.addEventListener("pagehide", () => { if (T.pending) pushState(false, true); });
+    const cancelAdvice = () => { for (const read of adviceReads) read.abort(); };
+    document.addEventListener("visibilitychange", () => {
+      if (document.hidden) cancelAdvice();
+      else if (T.legs.length && !adviceReads.size && T.advice?.sig !== sig()) scheduleAdvice();
+    });
+    window.addEventListener("pagehide", () => { cancelAdvice(); if (T.pending) pushState(false, true); });
     setInterval(guard(() => {
       if (document.hidden) return;
       removeStarted();

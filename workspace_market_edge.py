@@ -129,13 +129,60 @@ def _side_edge(app, side, leg, priced, cfg):
     return dict(out, be=round(be, 6), edge=round(f["p"] - be, 6)), None
 
 
+def _comparison_evidence(r, sides, priced, priced_at, now):
+    """Bind both independent fair prices to the exact displayed offer.
+
+    Cached market-edge documents can outlive the underlying quote during a
+    refresh failure. The expiry follows the earliest source in the *original*
+    price pass, the document's stale window and the market's lock. A later
+    member request cannot reset any of these clocks. No provider calls here.
+    """
+    from gradecore import fair
+    ident = we.research_identity(r)
+    if not ident or _started(r, now) or not 0 < priced_at <= now:
+        return None
+    offer, event = r["offer"], r["event"]
+    lock = wb._ts(event.get("lock_utc") or event.get("start_utc"))
+    if lock is None or lock <= now or (r.get("state") or {}).get("kind") not in ("ok", "fresh", "ready", "live"):
+        return None
+    until = min(lock, now + TTL + STALE_S)
+    # C.serverNow is synchronized to the HTTP Date header (whole seconds).
+    # Align both boundaries to that resolution. A fresh response must be
+    # usable immediately and fractional seconds must not extend its expiry.
+    out = {"id": ident, "at": int(priced_at) * 1000}
+    n = None
+    for side in ("over", "under"):
+        leg = sides.get(side)
+        if (not leg or leg.get("_research_id") != ident or (offer.get(side) or {}).get("offered") is not True
+                or leg.get("multiplier") != offer[side].get("payout")):
+            return None
+        f, _ = priced.get((leg["key"], side), (None, None))
+        if not f or not _num(f.get("p")) or not 0 < f["p"] < 1:
+            return None
+        groups = set()
+        for q in f["sources"]:
+            age, limit = q.get("age_s"), fair.FRESHNESS_S.get(q.get("kind"))
+            if (not _num(age) or not limit or not 0 <= age < limit or q.get("shifted")
+                    or q.get("line") != offer["line"] or not q.get("group") or not q.get("weight")):
+                return None
+            groups.add(q["group"])
+            until = min(until, priced_at - age + limit)
+        if len(groups) < MIN_BOOKS or until <= now:
+            return None
+        n = len(groups) if n is None else min(n, len(groups))
+        # Worst-case methods need not be complementary. Preserve each side.
+        out[side] = round(f["p"], 6)
+    return dict(out, until=int(until) * 1000, n=n)
+
+
 def edges(srv, sport, recs, now):
     """{platform|offer_id: {"fav": side edge, "scout": side edge (Grader's side when it is not the favoured one)} or {"why"}}."""
     if sport not in MARKET_SPORTS:
         return {}
     from gradecore import payouts
     cfg = payouts.pickem_config()
-    legs, priced = we._priced(srv, _params(), now)
+    legs, priced, priced_at = we._priced(srv, _params(), now, with_time=True)
+    research = os.environ.get("SCOUT_RESEARCH_1220") != "0"
     by = {}
     for leg in legs:
         if leg["sport"] == sport:
@@ -175,6 +222,10 @@ def edges(srv, sport, recs, now):
             continue
         fav = max(got.values(), key=lambda v: (v["p"], v["side"] == "over"))
         row = {"fav": fav}
+        if research and len(got) == 2:
+            evidence = _comparison_evidence(r, sides, priced, priced_at, now)
+            if evidence:
+                row["evidence"] = evidence
         sd = s.get("side")
         if sd in ("over", "under") and sd != fav["side"]:
             if sd in got:

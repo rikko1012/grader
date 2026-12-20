@@ -156,8 +156,12 @@ def test_filters_change_the_fair(fake):
     req = we.build(None, we.params({"req": "betrivers,nope"}, ["fanduel", "betrivers"]), ALL)
     assert req["params"]["req"] == ["betrivers"]
     w = we.build(None, we.params({"preset": "custom", "w": "betrivers:0,fanduel:2"}, ["fanduel", "betrivers"]), ALL)
-    r = next(x for x in w["rows"] if x["key"].endswith("pr-p1") and x["side"] == "over")
-    assert {s["label"]: s["weight"] for s in r["sources"]}["BetRivers"] == 0.0
+    assert not any(x["key"].endswith("pr-p1") for x in w["rows"])  # Off plus two relays of FanDuel cannot meet two families.
+    single = we.build(None, we.params({"preset": "custom", "min_books": "1", "w": "betrivers:0,fanduel:2"},
+                                      ["fanduel", "betrivers"]), ALL)
+    r = next(x for x in single["rows"] if x["key"].endswith("pr-p1") and x["side"] == "over")
+    assert r["independent_books"] == 1 and {s["label"]: s["weight"] for s in r["sources"]} == {"FanDuel": 2.0}
+    assert any(x["label"] == "BetRivers" and x["reason"] == "weight 0" for x in r["left_out"])
 
 
 def test_params_are_normalised(reference_tables):

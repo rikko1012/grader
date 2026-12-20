@@ -1,0 +1,809 @@
+/* Optional research modes for the existing board. All actions go through the hub's checked handlers. */
+(function(W){
+ 'use strict';
+ const M=W.ScoutMetrics, G=W.ScoutGames, D=W.ScoutDefense, $=id=>document.getElementById(id), finite=Number.isFinite;
+ if(!M)return;
+ const pct=(p,k=1)=>finite(p)?(100*p).toFixed(k)+'%':'—';
+ const fix=(p,k=1)=>finite(p)?p.toFixed(k):'—';
+ const plus=(p,k=1)=>finite(p)?(p>0?'+':'')+fix(p,k):'—';
+ const sign=x=>x>0?'rx-pos':x<0?'rx-neg':'';
+ const human={l5:'Last 5',l10:'Last 10',l15:'Last 15',l20:'Last 20',h2h:'Head-to-head',season:'Season',team:'Team win chance',be:'Entry break-even',book:'Fair price',model:'Grader chance'};
+ const kinds={standard:'Standard',adjusted:'Adjusted payout',goblin:'Goblin',demon:'Demon',fixed:'Fixed',single:'One side',exchange:'Exchange',ladder:'Multiple lines',alternate:'Alternate',other:'Other'};
+ const orderNames={avg:'L10 average',diff:'Average − line',pct:'Difference %',streak:'Streak length',team:'Team win chance',book:'Fair price',l15:'L15 share',residual:'Model − market',versus:'L10 − break-even'};
+ const panes={board:'Props',form:'Form',signals:'Model vs. market',gaps:'Line gaps',games:'Games',players:'Players',defense:'Defense',community:'Community'};
+ const labels={board:'All props',form:'Player trends',signals:'Compare model and market',gaps:'Compare different lines',games:'Games and moneylines',players:'Players by sport',defense:'Opponent rankings',community:'Community picks'};
+ const summaries={
+   board:'All open lines, grades and projections',form:'Averages, streaks and results at each line',
+   signals:'Compare the grade to the fair price and entry cost',gaps:'Find where two apps set different lines',
+   games:'Match odds, game props and Auto-build',players:'Find and follow a player, even between games',
+   defense:'See what each opponent allows',community:'See where tracked picks and the model differ'
+ };
+ const compact={signals:'Market',gaps:'Line gaps',community:'Crowd'};
+ const typeIcon={
+   board:'M4 5h16v14H4zM4 10h16M4 14h16M10 10v9',
+   form:'M3 18h18M5 15V8m5 7V5m5 10v-4m5 4V7',
+   signals:'M3 7h11m4 0h3M3 12h4m4 0h10M3 17h8m4 0h6M14 5h4v4h-4zM7 10h4v4H7zM11 15h4v4h-4z',
+   gaps:'M4 7h16l-4-4m4 14H4l4 4M4 11v2m16-2v2',
+   games:'M3 5h18v14H3zM12 5v4m0 6v4M3 9h3v6H3m18-6h-3v6h3M15 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0',
+   players:'M14 7a4 4 0 1 1-8 0 4 4 0 1 1 8 0M3 21v-2a7 6 0 0 1 14 0v2m0-17a4 4 0 0 1 0 7m2 3q3 1 3 6',
+   defense:'M12 2 4 5v6q0 7 8 11 8-4 8-11V5zM12 6v12',
+   community:'M4 4h16a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1h-9l-6 4v-4H4a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1M7 9h10M7 13h6',
+   filters:'M4 7h8m4 0h4M4 17h4m4 0h8M12 5v4h4V5zM8 15v4h4v-4z',
+   link:'M10 13a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-2 2M14 11a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l2-2',
+   close:'M6 6l12 12M18 6L6 18', down:'M5 8l7 7 7-7',arrow:'M5 12h14m-6-6 6 6-6 6',
+   chart:'M3 19h18M6 15v-4m6 4V5m6 10V9',star:'M12 2l3.09 6.26L22 9.27l-5 4.88L18.18 21 12 17.75 5.82 21 7 14.15 2 9.27l6.91-1.01z'
+ };
+ const icon=(k,size=16)=>'<svg width="'+size+'" height="'+size+'" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="'+typeIcon[k]+'"/></svg>';
+ const safeEsc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+ const e=safeEsc;
+ function button(action,label,id='',attr=''){
+   return '<button type="button" data-rx="'+action+'" data-rid="'+e(id)+'" '+attr+'>'+label+'</button>';
+ }
+ const text=(s,d='')=>'<b>'+e(s)+'</b>'+(d?'<small>'+e(d)+'</small>':'');
+ const sel=(action,value,options,title)=>'<select data-rxf="'+action+'" aria-label="'+e(title)+'">'+options.map(([k,l])=>'<option value="'+e(k)+'"'+(value===k?' selected':'')+'>'+e(l)+'</option>').join('')+'</select>';
+ function table(headers,body,cls=''){
+   return '<div class="rx-scroll '+cls+'" tabindex="0" role="region" aria-label="Results table"><table><thead><tr>'+headers.map(x=>'<th scope="col">'+x+'</th>').join('')+'</tr></thead><tbody>'+body+'</tbody></table></div>';
+ }
+ function trend(r,hits){
+   const h=r.history||{}, more=hits?.[r.offer.platform+'|'+r.offer.offer_id], hltv=r.sport==='cs2'&&!r.extra;
+   const src=hltv?(more?.line===r.offer.line?more:{}):h;
+   const a=src.trend;
+   if(Array.isArray(a)&&a.length===5&&a.every(finite)){
+     const [avg10,over,under,n,streak]=a;
+     return {avg10,l15:{over,under,n},run:Math.abs(streak),run_side:streak>0?'O':streak<0?'U':''};
+   }
+   return !hltv&&h.l10?.n&&finite(h.avg)&&r.sport!=='lol'?{avg10:h.avg}:{};
+ }
+ function create(env){
+   const {H,R,C,SPORTS,api,when,key,gameKey,playerKey,mxRow,allowed,refresh,filters,actions,savePreferences}=env;
+   const host=$('hub-board-section'), title=host.querySelector('.h-table-title');
+   const bar=document.createElement('nav'), area=document.createElement('div'), dlg=document.createElement('dialog');
+   bar.className='rx-bar';bar.setAttribute('aria-label','Board research');
+   area.className='rx-body';area.hidden=true;
+   dlg.className='rx-sheet u-dialog';dlg.setAttribute('aria-labelledby','rx-title');
+   title.before(bar);title.after(area);document.body.appendChild(dlg);
+   const updateArea=document.createElement('div');
+   updateArea.hidden=true;bar.before(updateArea);
+   let updates;
+   try{updates=W.ScoutUpdates?.create({...env,container:updateArea});}catch{/* Optional change summary. */}
+   let pane='board', f={}, order=[], hide=[], appsEdited=false, pool=[], list=[], memo=new WeakMap();
+   let currentTime=0, active=false, appliedHash='', mainOrder='', flag='', page=0, gs='ev', matchSort='start', situation='any', chosen='', club='', market='', position='', competition='', search='', exps=false;
+   let classify=null, focusDefense='', defenseMatches=new Map();
+   let currentPane='', orderDef='soft', jobs=0, timeout=0, generation=0, lastShared='';
+   const cache=new Map(), pending=new Set(), queue=[];
+   const spName=sp=>SPORTS[sp]||String(sp||'').toUpperCase();
+   const activeSp=()=>H.sport!=='all'?H.sport:allowed().includes(chosen)?chosen:list[0]?.sport||allowed()[0];
+   const data=k=>cache.get(k)?.data;
+   const state=k=>pending.has(k)?'loading':cache.get(k)?.error?'error':data(k)?'ready':'idle';
+   const archive=()=>data('research-index?sport='+encodeURIComponent(activeSp()));
+   function request(path,ttl,force=false){
+     if(pending.has(path)||(!force&&(cache.get(path)?.retry||0)>Date.now()))return;
+     pending.add(path);queue.push({path,ttl});pump();
+   }
+   function pump(){
+     if(jobs>=2||!queue.length)return;
+     const {path,ttl}=queue.shift();
+     jobs++;
+     api(path).then(doc=>{cache.set(path,{data:doc,retry:Date.now()+(doc?.pending?12000:ttl)});},err=>{
+       cache.set(path,{error:true,retry:Date.now()+(err?.status===404?300000:30000)});
+     }).finally(()=>{
+       jobs--;pending.delete(path);pump();
+       clearTimeout(timeout);timeout=setTimeout(()=>{if(H.section==='board'&&!document.hidden&&bar.isConnected)refresh();},80);
+     });
+   }
+   const oddsPath=sp=>'team-odds?sport='+encodeURIComponent(sp);
+   function fetchTeam(){
+     const names=H.sport==='all'?new Set(pool.map(r=>r.sport)):[H.sport];
+     for(const sp of names)if(allowed().includes(sp))request(oddsPath(sp),55000);
+   }
+   let refreshPrice=0,nextExpiry=Infinity;
+   function recheckAt(until){
+     const at=Date.parse(until);
+     if(!(at>currentTime)||at>=nextExpiry||at-currentTime>15000)return;
+     nextExpiry=at;
+     clearTimeout(refreshPrice);
+     refreshPrice=setTimeout(()=>{nextExpiry=Infinity;refreshQuotes();},Math.max(30,at-currentTime+5));
+   }
+   const team=r=>{
+     const quote=data(oddsPath(r.sport))?.events?.[r.event.id];
+     const priced=M.price(quote,currentTime);
+     if(priced)recheckAt(priced.until);
+     return priced;
+   };
+   const unavailable=r=>C.started(r)||!!env.unavailableReason(r);
+   const ctx={unavailable,now:()=>currentTime,tally:C.tallies,trend:r=>trend(r,R.hits),team,market:r=>mxRow(r)};
+   function meta(r){
+     if(!memo.has(r))memo.set(r,M.metrics(r,ctx));
+     return memo.get(r);
+   }
+   function update(x){f=M.clean(x);active=!!Object.keys(f).length;}
+   function prepare(src){
+     pool=src;classify=null;currentTime=C.serverNow();memo=new WeakMap();
+     if(f.team||f.match||f.order==='team'||H.view==='games')fetchTeam();
+   }
+   const category=r=>(classify||(classify=M.lineTypes(pool)))(r);
+   const buildFrom=W.ScoutResearchBuild?.create({env,dlg,button,openSheet,e,unavailable,spName,category,preference:id=>preference(id)});
+   let tickets;
+   if(W.ScoutTickets){
+     for(const [id,selector] of [['slip','#hub-studio-section [data-studio-panel=slip]'],['mine','#hub-picks-section']]){
+       const panel=document.querySelector(selector);
+       if(!panel||panel.querySelector('[data-scout-tickets]'))continue;
+       const el=document.createElement('div');el.dataset.scoutTickets=id;panel.appendChild(el);
+     }
+     try{tickets=W.ScoutTickets.create(env);}catch{/* Optional research tool. */}
+   }
+   let selectedForBuild=[];
+   function matches(r){
+     return (H.book!=='all'||!hide.includes(r.offer.platform))&&(!active||M.matches(r,f,meta,currentTime,category));
+   }
+   function sorted(rows){
+     if(!f.order)return false;
+     rows.sort((a,b)=>M.order(meta(a)[f.order],meta(b)[f.order],f.asc)||Date.parse(a.event.start_utc)-Date.parse(b.event.start_utc));
+     H.sortBy='research';
+     return true;
+   }
+   const ids=()=>[...new Set(['prizepicks','underdog',...(env.EXTRA||[]).map(x=>x.id),...Array.from($('hub-platform')?.querySelectorAll('[data-hub="book"]')||[],b=>b.dataset.id).filter(x=>x!=='all')])];
+   const display=id=>({prizepicks:'PrizePicks',underdog:'Underdog'}[id]||(env.EXTRA||[]).find(x=>x.id===id)?.label||pool.find(r=>r.offer.platform===id)?.offer.platform_label||id);
+   function setApps(a){
+     if(appsEdited||!a)return;
+     order=M.strings(a.order,40).filter(id=>ids().includes(id));
+     hide=M.strings(a.hide,40).filter(id=>ids().includes(id));
+     if(hide.length>=ids().length)hide=[];
+   }
+   // Order equivalent offers only. An app preference can never replace a price or a grade.
+   const preference=id=>{const i=order.indexOf(id);return i<0?order.length:i;};
+   function ordered(rows,keep){
+     if(!hide.length&&!order.length)return rows;
+     const visible=rows.filter(q=>q===keep||q.offer.platform===H.book||!hide.includes(q.offer.platform));
+     if(keep&&!visible.length)return [keep];
+     return visible.sort((l,r)=>preference(l.offer.platform)-preference(r.offer.platform));
+   }
+   function appOrder(){
+     const b=$('hub-platform');if(!b)return;
+     for(const el of b.querySelectorAll('[data-hub="book"]')){
+       const s=el.dataset.id,i=order.indexOf(s);
+       el.classList.toggle('rx-skip',hide.includes(s)&&s!==H.book);
+       el.style.order=s==='all'?'-100':i<0?'':String(i-60);
+     }
+   }
+   const allAppIds=()=>[...new Set([...order,...ids()])];
+   function removeExtras(){
+     host.classList.remove('rx-replace','rx-games','rx-special-sort');area.hidden=true;area.replaceChildren();
+     if($('hub-games-body'))$('hub-games-body').classList.remove('rx-skip');
+   }
+   function home(){pane='board';page=0;removeExtras();}
+   function sport(){
+     page=0;situation='any';club=market=position=competition=search=chosen='';
+     const {games,teams,tiers,rival,role,periods,...rest}=f;focusDefense='';update(rest);
+   }
+   function clear(){update({});page=0;situation='any';}
+   function resetOrder(){const {order,asc,...rest}=f;update(rest);}
+   function drawBar(){
+     const mode=H.view==='games'?'games':pane;
+     const count=Object.keys(f).filter(x=>!['asc','periods','role'].includes(x)).length;
+     const tabs=Object.entries(panes).map(([id,label])=>button('pane',label,id,'aria-pressed="'+(id===mode)+'" title="'+labels[id]+'"')).join('');
+     const links=(buildFrom?.allows(mode)?button('use-view','Build<span> from view</span>','','aria-label="Build from this view" aria-haspopup="dialog" title="Auto-build from these lines"'):'')+button('share',icon('link'),'','aria-label="Copy link to this view" title="Copy link to this view"');
+     const mobile=button('more',(mode==='board'||mode==='form'?'Explore':compact[mode]||panes[mode])+icon('down',14),'','aria-haspopup="dialog" aria-label="Explore research views" class="rx-explore" aria-expanded="'+(dlg.open&&dlg.dataset.kind==='pages')+'" aria-pressed="'+!['board','form'].includes(mode)+'"');
+     const markup='<div class="rx-tabs">'+tabs+mobile+'</div><div class="rx-actions">'+links+button('filters',icon('filters')+' Refine'+(count?'<b>'+count+'</b>':''),'','aria-haspopup="dialog" aria-expanded="'+(dlg.open&&dlg.dataset.kind==='filters')+'"')+'</div>';
+     setMarkup(bar,markup);
+     host.classList.toggle('rx-special-sort',!!f.order);
+     if(f.order){
+       const note=$('hub-sort-note');
+       if(note){note.hidden=false;note.textContent=orderNames[f.order]+(f.asc?' ↑':' ↓');}
+     }
+     const chips=$('hub-chips');
+     if(chips){
+       chips.querySelectorAll('[data-rx]').forEach(b=>b.remove());
+       if(active)chips.insertAdjacentHTML('beforeend',button('reset',e(f.rival?'vs '+f.rival+(f.role?' · '+f.role:''):'Research')+' · '+count+' ×','','class="rx-clear" aria-label="Clear research filters"'));
+     }
+   }
+   function setMarkup(node,html){
+     if(node._rx===html&&node.firstElementChild&&(node.id!=='hub-games-body'||node.firstElementChild.matches('.rx-head')))return;
+     const on=node.contains(document.activeElement)?document.activeElement:null;
+     const name=on?.dataset.rxf, id=on?.dataset.rid, act=on?.dataset.rx;
+     const scroll=Array.from(node.querySelectorAll('.rx-scroll,.rx-tabs')).map(o=>o.scrollLeft);
+     const left=on?.selectionStart,right=on?.selectionEnd;
+     const expanded=new Set(Array.from(node.querySelectorAll('[data-event] [data-persist][open]'),n=>n.closest('[data-event]').dataset.event+'|'+n.dataset.persist));
+     node.innerHTML=html;node._rx=html;
+     for(const n of node.querySelectorAll('[data-event] [data-persist]')){
+       if(expanded.has(n.closest('[data-event]').dataset.event+'|'+n.dataset.persist))n.open=true;
+     }
+     node.querySelectorAll('.rx-scroll,.rx-tabs').forEach((o,j)=>o.scrollLeft=scroll[j]||0);
+     if(!on)return;
+     const again=[...node.querySelectorAll('[data-rx],[data-rxf]')].find(o=>name?o.dataset.rxf===name:o.dataset.rx===act&&id===o.dataset.rid);
+     again?.focus({preventScroll:true});if(again&&left!=null)again.setSelectionRange?.(left,right);
+   }
+   function show(mode){
+     if(!Object.hasOwn(panes,mode))return;
+     page=0;pane=mode==='games'?'board':mode;
+     if(mode==='games'||H.view==='games'){H.view=mode==='games'?'games':'list';env.section('board');}
+     else refresh();
+     const nav=bar.querySelector('.rx-tabs');
+     if(nav)nav.scrollLeft=0;
+   }
+   function decode(x){
+     if(!x||x.length>3500)return null;
+     try{
+       const s=JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(x.replace(/-/g,'+').replace(/_/g,'/')),c=>c.charCodeAt(0))));
+       if(!s||s.v!==1||!s.base||typeof s.base!=='object'||Array.isArray(s.base))return null;
+       const valid=(v,choices,def='all')=>choices.includes(v)?v:def, b=s.base;
+       const clean={book:valid(b.book,['all',...ids()]),sport:valid(b.sport,allowed()),side:valid(b.side,['over','under']),
+         sort:valid(b.sort,env.SORT_KEYS,'start'),sortDir:valid(b.sortDir,['asc','desc'],'desc'),minGrade:valid(b.minGrade,env.gradeOrder)};
+       for(const k of ['q','stat','league','game'])clean[k]=M.strings([b[k]])[0]||(k==='q'?'':'all');
+       for(const k of ['onlyDiff','freshOnly','soonOnly','movedOnly','watched'])clean[k]=b[k]===true;
+       return {base:clean,refine:M.clean(s.refine),pane:Object.hasOwn(panes,s.pane)?s.pane:'board'};
+     }catch{return null;}
+   }
+   function route(target){
+     if(target!=='board'&&target!=='games')return;
+     const x=new URLSearchParams(location.hash.split('?')[1]||'').get('research')||new URLSearchParams(location.search).get('research');
+     if(!x){appliedHash='';return;}
+     if(x===appliedHash)return;
+     appliedHash=x;
+     const v=decode(x);if(!v){C.say('This view link is invalid.');return;}
+     Object.assign(H,v.base,{page:0,view:v.pane==='games'?'games':'list'});
+     H.sortChosen=true;
+     update(v.refine);pane=v.pane==='games'?'board':v.pane;
+   }
+   async function share(){
+     const opt={v:1,base:filters(),refine:f,pane:H.view==='games'?'games':pane};
+     const x=btoa(String.fromCharCode(...new TextEncoder().encode(JSON.stringify(opt)))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
+     if(x.length>3500)return C.say('Select fewer teams or games to share this view.');
+     const url=location.origin+'/?research='+x+'#/board?sport='+encodeURIComponent(H.sport);
+     try{await navigator.clipboard.writeText(url);C.say('View link copied. Open it on any signed-in device.');}
+     catch{openSheet('<h2 id="rx-title">Copy this view</h2><input type="text" readonly aria-label="View link" value="'+e(url)+'">',button('close','Done'));dlg.querySelector('input').select();}
+   }
+   const empty=(title,copy,action='')=>'<div class="rx-empty"><span class="rx-symbol">'+icon(currentPane||'board',25)+'</span><h3>'+e(title)+'</h3><p>'+e(copy)+'</p>'+action+'</div>';
+   const head=(name,copy,tools='')=>'<header class="rx-head"><div><h2><span class="rx-symbol">'+icon(currentPane||'board',19)+'</span>'+e(name)+'</h2><p>'+e(copy)+'</p></div><div class="rx-head-actions">'+tools+'</div></header>';
+   const noLines=()=>empty('No lines match this view','Adjust the filters or return to all available props.',button('all','Clear filters'));
+   const avatar=(r,size=32)=>{
+     const meta=' data-rx-portrait="'+e(r.sport)+'" data-face-id="'+e(r.player.id||'')+'" data-name="'+e(r.player.name)+'"';
+     const pic=C.faceHtml?.(r.sport,{id:r.player.id,key:r.player.key,name:r.player.name,team:r.player.team_abbr||r.player.team,size,cls:'h-face'});
+     if(pic)return pic.replace('<span ',()=>'<span'+meta+' ');
+     const initials=String(r.player.name||'').split(/\s+/).filter(Boolean).slice(0,2).map(x=>x[0]).join('').toUpperCase();
+     return '<span class="u-face v3f v3f-new h-face rx-avatar" aria-hidden="true"'+meta+' style="--face:'+size+'px"><i>'+e(initials)+'</i></span>';
+   };
+   const player=r=>button('open',avatar(r)+'<span>'+text(r.player.name,[spName(r.sport),r.player.team,r.player.opponent?'vs '+r.player.opponent:''].filter(Boolean).join(' · '))+'</span>',key(r),'class="rx-name rx-person"');
+   const prop=r=>text(r.market.stat_label||r.market.stat,r.market.period_label||r.market.period);
+   const peg=(r,side)=>'<strong>'+e(side==='under'?'Under':'Over')+' '+e(r.offer.line)+'</strong>';
+   function paginate(rows,draw,size=32){
+     const pages=Math.max(1,Math.ceil(rows.length/size));page=Math.min(Math.max(0,page),pages-1);
+     return draw(rows.slice(page*size,(page+1)*size))+(pages===1?'':'<footer class="rx-pager">'+button('prev','Previous','',page?'':'disabled')+'<span>'+(page+1)+' / '+pages+'</span>'+button('next','Next','',page+1<pages?'':'disabled')+'</footer>');
+   }
+
+   function rate(r,period){
+     const t=period==='l15'?ctx.trend(r).l15:ctx.tally(r)[period], p=meta(r)[period];
+     if(p==null)return '—';
+     const sd=meta(r).side;
+     return '<span class="rx-rate" data-tone="'+(p>=.60?'high':p<.40?'low':'mid')+'" title="'+t[sd]+' of '+t.n+' · '+(t.push??(t.n-t.over-t.under))+' pushes">'+pct(p,0)+'<small>'+t[sd]+'/'+t.n+'</small><i style="width:'+Math.round(100*p)+'%"></i></span>';
+   }
+   function formView(){
+     if(!list.length)return noLines();
+     fetchTeam();
+     if(H.sport!=='all')request('research-index?sport='+encodeURIComponent(H.sport),300000);
+     const sort=(k,t)=>button('order',e(t)+(f.order===k?(f.asc?' ↑':' ↓'):' ↕'),k);
+     const headers=['Player','Market','Line','Model',sort('book','Fair'),sort('team','Team'),sort('avg','Avg L10'),sort('diff','Diff'),sort('pct','Diff %'),sort('streak','Run'),'L5','L10',sort('l15','L15'),'L20','H2H','Season',sort('versus','L10 vs BE'),'Allowed'];
+     const cats=H.sport==='all'?null:archive();
+     const rankMap=cats?D.clubIndex(cats):()=>null;
+     return head('Form at this line','Recent results at each offer, on the side the Grader chose.',
+      sel('sortForm',f.order||'',[['','Board order'],...Object.entries(orderNames)],'Order form rows'))+
+      paginate(list,rs=>table(headers,rs.map(r=>{
+        const m=meta(r), s=m.side, name=['O','U'][['over','under'].indexOf(s)]||'', line=r.offer.line;
+        const rank=rankMap(r);
+        const state=(m.avg==null&&!m.streak?'rx-no-trend ':'')+(m.book==null&&m.team==null&&!rank&&m.versus==null?'rx-no-context':'');
+        return '<tr class="'+state+'"><td>'+player(r)+'</td><td>'+prop(r)+'</td><td>'+button('open',text(name+' '+line,r.offer.platform_label),key(r))+'</td>'+
+        '<td>'+text(pct(m.model),m.model!=null?M.grade(r,s,currentTime)||'':'')+'</td><td>'+text(pct(m.book),m.be!=null?'BE '+pct(m.be):'')+'</td><td>'+pct(m.team)+'</td>'+
+        '<td>'+fix(m.avg)+'</td><td class="'+sign(m.diff)+'">'+plus(m.diff)+'</td><td class="'+sign(m.pct)+'">'+(m.pct!=null?plus(m.pct)+'%':'—')+'</td>'+
+        '<td>'+(m.streak?m.runSide+' ×'+m.streak:'—')+'</td>'+M.ranges.slice(0,6).map(x=>'<td>'+rate(r,x)+'</td>').join('')+
+        '<td class="'+sign(m.versus)+'">'+(m.versus!=null?plus(m.versus)+' pts':'—')+'</td><td>'+(rank?text('#'+rank[6]+' / '+rank[7],fix(rank[2])+' per '+cats.unit):'—')+'</td></tr>';
+      }).join(''),'rx-form'))+'<p class="rx-foot">Fair is the offered side’s market estimate after removing the margin. BE is the break-even rate for the listed two-pick entry. The comparison excludes pushes. Runs stop at a push. Diff compares the last 10 available results to this line. Historical percentages include pushes in the sample. Select one sport for opponent ranks.</p>';
+   }
+   function bookEnd(r,sd){
+     const p=M.chance(r,sd,currentTime), v=M.entry(r,sd,currentTime), g=M.grade(r,sd,currentTime);
+     const line=button('open',peg(r,sd)+'<small>'+e(r.offer.platform_label||r.offer.platform)+'</small>',key(r),'class="rx-price"');
+     const q=r.offer[sd], offer=finite(q.ask)?fix(100*q.ask,1)+'¢ ask':
+       finite(q.price)&&q.price>1?'Decimal '+fix(q.price,2):
+       finite(q.payout)&&r.offer.platform==='underdog'?'Payout ×'+fix(q.payout,2):'';
+     return line+(offer?'<small>'+e(offer)+'</small>':'')+'<div class="rx-track">'+(g?'<b>'+e(g)+'</b> ':'')+(p!=null?pct(p)+' model':offer?'':'Line only')+'</div>'+
+       (v?'<small>'+pct(v.be)+' BE'+(v.ev!=null?' · '+plus(100*v.ev)+'% EV':'')+'</small>':'')+
+       (category(r)==='standard'?'':'<small>'+e(kinds[category(r)])+'</small>');
+   }
+   function gapRail(lo,hi,diff,diffPct){
+     const gap=Number(diff.toFixed(3));
+     return '<div class="rx-distance"><b>+'+e(gap)+'</b><i aria-hidden="true"></i><small>'+
+       e(diffPct==null?'Gap':fix(diffPct)+'% gap')+'</small></div>';
+   }
+   function gapsView(){
+     const a=M.gaps(list.filter(r=>!unavailable(r)&&(exps||f.type||f.alts||category(r)==='standard')),currentTime,preference);
+     selectedForBuild=a.flatMap(({lo,hi})=>[...(M.pick(lo)==='over'?[lo]:[]),...(M.pick(hi)==='under'?[hi]:[])]);
+     const other=gs==='ev'?'pct':'ev';
+     a.sort((x,y)=>M.order(x[gs],y[gs])||M.order(x[other],y[other])||y.diff-x.diff);
+     const toggle=f.type||f.alts?'':button('extras',exps?'All line types':'Standard only','','aria-pressed="'+exps+'"');
+     const h=head('Line gaps','Lowest Over and highest Under on different apps for the same prop. Compare prices before judging the gap.',
+       toggle+sel('sortGap',gs,[['ev','Entry EV, then gap %'],['diff','Largest gap'],['pct','Largest gap %']],'Order line gaps'));
+     if(!a.length)return h+empty('No cross-app gaps in view','Use All apps to compare two offered sides. A line on just one platform cannot form a gap.',button('all','Show all apps'));
+     return h+paginate(a,rows=>'<div class="rx-gaps">'+rows.map(({lo,hi,diff,pct:diffPct})=>
+       '<article><header>'+player(lo)+'<div>'+prop(lo)+'</div></header>'+
+       '<div class="rx-pair"><div>'+bookEnd(lo,'over')+'</div>'+gapRail(lo,hi,diff,diffPct)+'<div>'+bookEnd(hi,'under')+'</div></div></article>').join('')+'</div>',24)+
+       '<p class="rx-foot">Gap % uses the lower line as the base. A gap alone does not mean a positive return. EV appears only where the entry and model qualify for a value calculation.</p>';
+   }
+
+   const gamePath=sp=>'research-games?sport='+encodeURIComponent(sp);
+   const formatPrice=(q,k)=>k==='american'?(q>0?'+':'')+q:k==='decimal'?q.toFixed(2):pct(q,0);
+   const stamp=t=>new Date(t).toLocaleTimeString([],{hour:'numeric',minute:'2-digit'});
+   function summary(r){
+     const base=team(r);
+     if(!base)return {};
+     const info=data(gamePath(r.sport))?.events?.[r.event.id], m=M.price(info,currentTime);
+     if(!m||m.at!==base.at||m.source!==base.source||m.kind!==base.kind||
+       m.quotes.length!==base.quotes.length||m.teams.some((x,i)=>x!==base.teams[i])||m.quotes.some((v,i)=>v!==base.quotes[i]))return {};
+     const books=(Array.isArray(info.books)?info.books:[]).filter(x=>{
+       const p=M.price(x,currentTime);
+       return p&&p.quotes.length===m.quotes.length&&p.teams.every((v,i)=>v===m.teams[i]);
+     });
+     for(const b of books)recheckAt(b.expires_at);
+     recheckAt(info.market_expires_at);recheckAt(info.pick?.expires_at);
+     const best=m.quotes.map((_,i)=>{
+       const q=books.filter(x=>!x.reference_only&&x.kind!=='chance'&&finite(x.decimal?.[i])&&x.decimal[i]>1);
+       return q.sort((a,b)=>b.decimal[i]-a.decimal[i])[0];
+     });
+     const pc=info.model?.ps;
+     const model=Array.isArray(pc)&&pc.length===2&&pc.every(v=>finite(v)&&v>0&&v<1)&&Math.abs(1-pc[0]-pc[1])<.001&&Date.parse(info.model.at)<=currentTime?info.model:null;
+     const value=model&&r.sport==='nba'&&Array.isArray(info.value)?info.value.map((v,i)=>{
+       if(!finite(v)||!best[i]||!(Date.parse(info.best?.[i]?.expires_at)>currentTime)||info.best[i].source!==best[i].source)return null;
+       const fair=model.ps[i]*best[i].decimal[i]-1;
+       return Math.abs(fair-v)<.0015?v:null;
+     }):[];
+     const movement=books.flatMap(q=>q.move||[]).filter(finite).map(Math.abs);
+     const pick=info.pick?.version==='winner-research-1'&&base.teams.includes(info.pick.board_team||info.pick.team)&&Array.isArray(info.pick.factors)&&
+       Date.parse(info.pick.at)<=currentTime&&currentTime<Date.parse(info.pick.expires_at)?info.pick:null;
+     const situations=(Array.isArray(info.situations)?info.situations:[]).filter(x=>x?.kind==='map_pool'&&x.label&&currentTime<Date.parse(x.expires_at));
+     return {books,best,model,value,pick,situations,start:info.start,market_id:info.market_id,market_expires_at:info.market_expires_at,scope:typeof info.scope==='string'?info.scope:'',form:Array.isArray(info.form)?info.form:[],movement:movement.length?Math.max(...movement):null,
+       bestValue:value.some(finite)?Math.max(...value.filter(finite)):null};
+   }
+   function moneyBooks(p,books){
+     if(!books?.length)return '';
+     const teams=p.quotes.map((_,i)=>p.teams[i]||'Draw');
+     const cell=(q,i)=>'<td>'+text(formatPrice(i===2?q.draw:q.prices[i],q.kind),finite(q.move?.[i])?plus(100*q.move[i])+' pts':null)+'</td>';
+     const columns=teams.length===3?[0,2,1]:[0,1];
+     const core=table(['Source',...columns.map(i=>e(teams[i]))],books.map(b=>'<tr><td>'+text(b.source,stamp(b.seen_at)+(b.reference_only?' · midpoint':''))+'</td>'+columns.map(i=>cell(b,i)).join('')+'</tr>').join(''),'rx-game-prices');
+     const spread=books.filter(x=>x.spread?.lines?.length===2||finite(x.total?.line));
+     const lines=spread.map(x=>{
+       const s=x.spread,t=x.total;
+       return '<div class="rx-market-detail"><b>'+e(x.source)+'</b>'+
+         (s?'<span>'+s.lines.map((z,i)=>e(teams[i])+' '+plus(z)+' ('+formatPrice(s.prices[i],'american')+')').join(' · ')+'</span>':'')+
+         (t?'<span>Total '+e(t.line)+' · Over '+formatPrice(t.prices[0],'american')+' · Under '+formatPrice(t.prices[1],'american')+'</span>':'')+'</div>';
+     }).join('');
+     const note=books.some(b=>b.move)?'<p>Changes compare the last two recorded fair chances at that source.</p>':'';
+     return '<details class="rx-booklist" data-persist="quotes"><summary>All prices · '+books.length+(lines?' · Spread & total':'')+'</summary>'+core+lines+note+'</details>';
+   }
+   function margins(p,form){
+     if(!form?.some(x=>x?.margins?.length))return '';
+     const vals=form.flatMap(x=>x?.margins||[]).filter(finite);
+     const max=Math.max(1,...vals.map(Math.abs));
+     const label=form.some(d=>d?.unit==='maps')?'Map margins':'Scoring margins';
+     const mark=v=>'<i style="--span:'+Math.max(2,Math.round(48*Math.abs(v)/max))+'%" class="'+(v>0?'is-plus':v<0?'is-minus':'is-flat')+'" title="'+e((v>0?'+':'')+v)+'"></i>';
+     return '<div class="rx-margins">'+p.teams.map((t,i)=>{
+       const d=form[i], a=d?.margins;
+       return '<div><strong>'+e(t)+'</strong>'+(a?.length&&a.every(finite)?
+         '<div class="rx-spark" role="img" aria-label="'+label+', newest first. '+e(a.join(', '))+'">'+a.map(mark).join('')+'</div>'+
+         '<small>'+e(d.streak||'')+(finite(d.rest_days)?' · '+d.rest_days+'d gap':'')+'</small>':'<small>No recent scores</small>')+'</div>';
+     }).join('')+'</div><p>'+label+', newest first. Full UTC days since each last recorded game.</p>';
+   }
+   function whyWinner(d){
+     const w=d.pick;
+     if(!w)return '';
+     const parts=w.factors.map(x=>'<div>'+text(x.label,x.team||'Even')+'<strong>'+pct(x.weight,1)+'</strong></div>').join('');
+     return '<details class="rx-winner" data-persist="winner"><summary>Grader pick · '+e(w.team)+'<small>'+e(w.basis)+'</small></summary>'+
+       '<p>How much each signal counts toward the pick</p>'+parts+
+       '<p>Factor weights, separate from win chances. '+e(w.source)+' · '+stamp(w.at)+'</p></details>';
+   }
+   function gradePreview(x){
+     const r=x.r;
+     return button('open',avatar(r,30)+'<span>'+text(r.player.name,[r.offer.platform_label||r.offer.platform,r.market.period_label||r.market.period].filter(Boolean).join(' · '))+'</span>'+
+        '<strong>'+e(x.side==='under'?'Under':'Over')+' '+e(r.offer.line)+'<small>'+e(r.market.stat_label||r.market.stat)+'</small></strong>'+
+        '<b class="rx-grade-seal">'+e(x.letter)+'</b>',key(r),'class="rx-leading-prop"');
+   }
+   function gameCard(k,rs,d,insight){
+     const r=rs[0], ev=r.event,p=team(r),apps=[...new Map(rs.map(x=>[x.offer.platform,x.offer.platform_label||x.offer.platform])).entries()];
+     const eligible=apps.filter(([id])=>env.canBuild(id,r.sport));
+     const cards=p?'<div class="rx-money">'+p.ps.map((v,i)=>{
+       const best=d.best?.[i], sd=best?best.source:p.source, amt=best?fix(best.decimal[i],2):formatPrice(p.quotes[i],p.kind);
+       const tip=(best?'Best ':'')+amt+' · '+sd;
+       const badge=p.teams[i]?'<span aria-hidden="true" class="rx-club" data-rx-sport="'+e(r.sport)+'" data-rx-club="'+e(p.teams[i])+'"></span>':'';
+       return '<div>'+badge+text(p.teams[i]||'Draw',tip)+'</div>';
+     }).join('')+'</div><div class="rx-meter" aria-hidden="true">'+p.ps.map(v=>'<i style="flex:'+Math.max(.00001,v)+'"></i>').join('')+'</div>'+
+       '<div class="rx-novig">'+p.ps.map(v=>'<b>'+pct(v)+'</b>').join('')+'</div><p>'+e(p.source)+' · '+(p.kind==='chance'?'Market midpoints':'Margin removed')+' · '+stamp(p.at)+'</p>':'';
+     const other=d.model?'<div class="rx-external"><small>'+e(d.model.source)+' · '+stamp(d.model.at)+'</small>'+
+       d.model.ps.map((v,i)=>'<div>'+e(p.teams[i])+' '+pct(v)+(finite(d.value[i])?'<b class="'+sign(d.value[i])+'">'+plus(100*d.value[i])+'% EV</b>':'')+'</div>').join('')+
+       (d.value.some(finite)?'<p>Estimated return at the best listed decimal prices, before fees. Uses ESPN’s forecast.</p>':'')+'</div>':'';
+     const app=eligible.find(([id])=>id===H.book)||eligible.find(([id])=>id==='prizepicks')||eligible[0];
+     const make=app?button('build','Build around game',k,'data-app="'+e(app[0])+'" title="Open Auto-build for '+e(app[1])+'"'):'';
+     const players=new Set(rs.map(x=>x.player.key)).size, markets=new Set(rs.map(x=>x.market.stat)).size;
+     const {top,graded,tags}=insight;
+     const spots=tags.length?'<div class="rx-cues">'+tags.map(x=>'<span>'+e(x)+'</span>').join('')+'</div>':'';
+     const preview=top.length?'<div class="rx-leaders" role="group" aria-label="Highest graded props in this view">'+top.map(gradePreview).join('')+'</div>':'';
+     const format=[d.scope||((Number.isInteger(ev.best_of)&&ev.best_of>0)?'Bo'+ev.best_of:''),ev.lan===true?'LAN':ev.lan===false?'Online':''].filter(Boolean).join(' · ');
+     const info=[players+' player'+(players===1?'':'s'),markets+' market'+(markets===1?'':'s'),graded?graded+' graded':''].filter(Boolean);
+     return '<article class="rx-game h-game-card" data-event="'+e(k)+'"><header><span>'+e(spName(r.sport))+(ev.tier?' · '+e(ev.tier):'')+(format?' · '+e(format):'')+'</span>'+
+        (p?'<span class="rx-badge">'+(p.ps.length===3?'3-way':'2-way')+'</span>':'')+'<time>'+e(when(ev.start_utc))+'</time></header>'+
+        '<h2>'+e(ev.label)+'</h2>'+spots+cards+whyWinner(d)+(tickets?.offer(r,d)||'')+other+(p?margins(p,d.form)+moneyBooks(p,d.books):'')+
+        '<p>'+info.join(' · ')+'</p>'+preview+'<div class="rx-game-apps h-game-books">'+apps.slice(0,4).map(([,label])=>'<span>'+e(label)+'</span>').join('')+(apps.length>4?' +'+(apps.length-4):'')+'</div>'+
+        '<footer><button type="button" data-hub="game-board" data-id="'+e(k)+'">'+rs.length+' '+(rs.length===1?'prop':'props')+' '+icon('arrow')+'</button>'+make+'</footer></article>';
+   }
+   function gamesView(){
+     if(!list.length)return '';
+     const events=new Map();
+     for(const r of list){const k=gameKey(r);if(!events.has(k))events.set(k,[]);events.get(k).push(r);}
+     for(const sport of new Set(list.map(x=>x.sport))){
+       if(state(oddsPath(sport))==='ready')request(gamePath(sport),45000);
+     }
+     const games=[...events].map(([k,rs])=>{
+       const r=rs[0], p=team(r), info=summary(r);
+       const insight=G.analyze(p,info,rs,currentTime,unavailable);
+       return {k,rs,info,insight,graded:insight.graded,grade:insight.grade,at:Date.parse(r.event.start_utc), close:p?Math.abs(p.ps[0]-p.ps[1]):null, move:info.movement,value:info.bestValue,
+         strong:p?Math.max(...p.ps.slice(0,2)):null,books:info.books?.length||0,total:rs.length};
+     });
+     games.sort((a,b)=>M.order(a[matchSort],b[matchSort],matchSort==='close')||a.at-b.at);
+     const sorts=Object.entries(G.sorting).filter(([k])=>matchSort===k||games.some(x=>finite(x[k])&&(k!=='graded'||x.graded>0)));
+     const totals=new Map();
+     for(const x of games)for(const id of x.insight.situations)totals.set(id,(totals.get(id)||0)+1);
+     const options=Object.entries(G.modes).filter(([k])=>k===situation||totals.has(k)).map(([k,title])=>[k,title+' · '+(totals.get(k)||0)]);
+     const shown=games.filter(x=>x.insight.situations.has(situation));
+     return head('Games','Local start times. Compare current prices, then open all props or build around one game.',
+       sel('gameSituation',situation,options,'Filter games by situation')+sel('gameSort',matchSort,sorts,'Order games'))+
+       (tickets?.panel('games')||'')+(shown.length?paginate(shown,rs=>'<div class="rx-games">'+rs.map(x=>gameCard(x.k,x.rs,x.info,x.insight)).join('')+'</div>',24):
+         empty('No games in this situation','Other matchups are still available.',button('resetSituation','Show all games')));
+   }
+   function headerSport(label,blurb,tools=''){
+     return head(label,blurb,(H.sport==='all'?sel('sport',activeSp(),allowed().map(sp=>[sp,spName(sp)]),'Choose sport'):'<span class="rx-sport">'+e(spName(activeSp()))+'</span>')+tools);
+   }
+   function catalogState(){
+     const path='research-index?sport='+encodeURIComponent(activeSp());
+     request(path,data(path)?.at?300000:45000);
+     return state(path);
+   }
+   const subNav=(html)=>'<div class="rx-options">'+html+'</div>';
+   function playersView(){
+     const sp=activeSp(), st=catalogState(), cat=archive(), all=new Map(), pidMap=new Map(), keyMap=new Map();
+     for(const r of pool)if(r.sport===sp){
+       const source=sp==='dota'?r.player.source_id:r.player.id;
+       const id=source!=null?String(source):'', k=playerKey(r);
+       let x=all.get(k);
+       if(!x){x={key:k,pid:id,name:r.player.name,team:r.player.team,role:r.player.role,rows:[]};all.set(k,x);}
+       x.rows.push(r);if(id)pidMap.set(id,x);keyMap.set(k,x);
+     }
+     const dup=new Set(), known=new Map();
+     for(const [pid,k,name,t,role,lg,at,n] of cat?.players||[]){
+       const token=k?sp+'|'+k:'';
+       if(token&&known.has(token)&&known.get(token)!==pid)dup.add(token);
+       if(token)known.set(token,pid);
+       const live=pidMap.get(String(pid))||keyMap.get(token);
+       if(live&&(!live.pid||!pid||String(pid)===live.pid)){live.played=n;live.last=at;continue;}
+       all.set('archive|'+sp+'|'+(pid||k),{key:token,pid,name,team:t,role,played:n,last:at,rows:[],league:lg});
+     }
+     const q=M.fold(search||H.q), a=[...all.values()], teams=[...new Set(a.map(x=>x.team).filter(Boolean))].sort();
+     const filtered=a.filter(x=>(!club||club===x.team)&&(!q||M.fold([x.name,x.team,x.role,x.league].join(' ')).includes(q)));
+     filtered.sort((x,y)=>Number(!x.rows.length)-Number(!y.rows.length)||Number(H.watch.includes(y.key))-Number(H.watch.includes(x.key))||String(x.name).localeCompare(String(y.name)));
+     const headText=cat?.at?'Open lines and players from the last 120 days. '+e(cat.source)+' through '+new Date(cat.at*1000).toLocaleDateString()+'.':
+       st==='loading'?'Loading recent players. Live lines are available now.':'Showing players with open lines. No recent directory is available for this sport yet.';
+     const header=headerSport('Players',headText)+subNav('<input data-rxf="search" type="search" aria-label="Search players" placeholder="Search player, team or role" value="'+e(search||H.q)+'">'+
+       sel('club',club,[['','All teams'],...teams.map(t=>[t,t])],'Team')+'<span>'+filtered.length.toLocaleString()+' players</span>');
+     if(!filtered.length)return header+empty('No players found','Check the spelling or try a different team.',button('resetPlayers','Clear search'));
+     return header+paginate(filtered,rows=>'<div class="rx-players">'+rows.map(x=>{
+       const r=x.rows.sort((a,b)=>Date.parse(a.event.start_utc)-Date.parse(b.event.start_utc))[0], locked=!x.key||dup.has(x.key);
+       const small=[x.team,x.role].filter(Boolean).join(' · ')||x.league;
+       const label=r?avatar(r,36)+'<span>'+text(x.name,small)+'</span>':text(x.name,small), watched=H.watch.includes(x.key);
+       const follow=locked?'':button('watch',icon('star')+'<span>'+(watched?'Following':'Follow')+'</span>',x.key,'aria-pressed="'+watched+'" aria-label="'+(watched?'Unfollow ':'Follow ')+e(x.name)+'" class="rx-follow"');
+       const stamp=r?text(when(r.event.start_utc),x.rows.length+(x.rows.length===1?' line':' lines')+(r.player.opponent?' vs '+r.player.opponent:'')):
+         text('No open line',x.last?'Last played '+new Date(x.last*1000).toLocaleDateString():'');
+       return '<article>'+(r?button('open',label,key(r),'class="rx-name rx-person"'):'<div>'+label+'</div>')+'<div>'+stamp+'</div>'+follow+'</article>';
+     }).join('')+'</div>',40);
+   }
+
+   const opponentLabel=x=>{
+     if(!x||!finite(x[5])||x[5]===0)return '—';
+     const rel=x[2]/x[5]-1;
+     return (rel>0?'+':'')+fix(100*rel)+'%';
+   };
+   function defenseView(){
+     const sp=activeSp(), st=catalogState(), c=archive();
+     defenseMatches=new Map();
+     const pool=(c?.defense||[]).filter(D.comparable);
+     let hint=c?.at?'Per player per '+c.unit+' over 120 days · '+c.source+' · through '+new Date(c.at*1000).toLocaleDateString():'Per-player production allowed in completed games.';
+     const title=headerSport('Defense',hint);
+     if(!pool.length)return title+empty(st==='loading'?'Loading opponent results…':'No comparable teams yet','Only complete samples from the same sport, competition and stat can be ranked.',st!=='loading'?button('retryIndex','Check again'):'');
+     const opts=a=>[...new Set(a)].sort();
+     const leagues=opts(pool.map(x=>x[9]));
+     if(!leagues.includes(competition))competition=leagues[0];
+     const eligible=pool.filter(x=>x[9]===competition);
+     const stats=opts(eligible.map(x=>x[1]));
+     if(!stats.includes(market))market=['kills','pts','points','rec_yds','sog','shots'].find(s=>stats.includes(s))||stats[0];
+     const positions=opts(eligible.filter(x=>x[1]===market).map(x=>x[8]));
+     if(!positions.includes(position))position=positions[0]||'';
+     const filters=subNav((leagues.length>1?sel('league',competition,leagues.map(x=>[x,x||spName(sp)]),'Competition'):'')+
+        sel('stat',market,stats.map(x=>[x,c.labels[x]||x]),'Stat allowed')+
+        (positions.length>1?sel('position',position,positions.map(x=>[x,x||'All roles']),'Role'):'')+
+        sel('rank',orderDef,[['soft','Most allowed'],['tough','Least allowed'],['today','On this board first']],'Order opponent ranks'));
+     const rows=eligible.filter(x=>x[1]===market&&x[8]===position);
+     const opponent=D.clubIndex(c,position);
+     for(const r of list){
+       if(r.sport!==sp||unavailable(r))continue;
+       const x=opponent(r);
+       if(!x||x[9]!==competition||x[1]!==market)continue;
+       const id=D.key(x);
+       if(!defenseMatches.has(id))defenseMatches.set(id,[]);
+       defenseMatches.get(id).push(r);
+     }
+     const offers=x=>defenseMatches.get(D.key(x))||[];
+     rows.sort((x,y)=>(orderDef==='today'?(Number(!!offers(y).length)-Number(!!offers(x).length)):0)||(orderDef==='tough'?y[6]-x[6]:x[6]-y[6]));
+     const focus=rows.find(x=>D.key(x)===focusDefense)||rows.find(x=>offers(x).length)||rows[0];
+     focusDefense=focus?D.key(focus):'';
+     const picture=D.render(c,eligible,focus,offers,{e,fix,button,icon});
+     return title+filters+picture+paginate(rows,part=>table(['Rank','Opponent','Allowed','vs. mean','Sample','On this board'],part.map(x=>{
+       const [club,,rate,n,g,mean,rk,nTeams]=x, on=offers(x), relative=(nTeams-rk+1)/nTeams;
+       return '<tr><td><b>#'+rk+'</b><small>of '+nTeams+'</small></td><td>'+button('lens',e(club),D.key(x),'aria-pressed="'+(focusDefense===D.key(x))+'"')+'</td><td>'+text(fix(rate,2),fix(mean,2)+' mean')+
+         '</td><td><span class="rx-rank">'+opponentLabel(x)+'<i style="width:'+fix(100*relative,2)+'%"></i></span></td><td>'+text(g+' '+c.unit+'s',n+' appearances')+
+         '</td><td>'+(on.length?button('against',on.length+(on.length===1?' line':' lines')+' '+icon('arrow'),D.key(x)):'—')+'</td></tr>';
+     }).join(''),'rx-defense'))+'<p class="rx-foot">Rank 1 allows the most. The mean gives each qualifying team equal weight. Minimum '+e(c.min_games)+' completed '+c.unit+'s across at least '+e(c.min_teams)+' teams. A high rank can matter differently for a positive stat and an error.</p>';
+   }
+   function crowdView(){
+     request('community',90000);
+     const d=data('community'), records=d?.rows||[];
+     const map=new Map(list.map(r=>[key(r),r])), rows=[];
+     for(const [sport,app,id,line,event,kind,over,under] of records){
+       const r=map.get([sport,app,id].join('|'));
+       if(!r||unavailable(r)||r.offer.line!==line||String(r.event.id)!==String(event)||r.market.line_type!==kind||over+under<10)continue;
+       const side=over===under?null:over>under?'over':'under';
+       if(side&&!M.active(r,side))continue;
+       const p=Math.max(over,under)/(over+under), chance=M.chance(r,side,currentTime), be=M.entry(r,side,currentTime)?.be;
+       const note=side&&p>=.70&&finite(chance)&&finite(be)&&chance<be?'Below break-even':side&&M.pick(r)&&side!==M.pick(r)?'Opposite sides':'';
+       rows.push({r,side,p,n:over+under,note,chance});
+     }
+     selectedForBuild=rows.map(x=>x.r);
+     const title=head('Community','Active lines tracked by at least 10 members in 24 hours. Each person’s latest side counts once.');
+     if(!rows.length)return title+empty(state('community')==='loading'?'Reading tracked picks…':state('community')==='error'?'Picks could not load':'No qualifying lines in view',
+       'Individual picks stay private. Counts reflect tracked entries and exclude practice picks.',state('community')==='error'?button('retryHeat','Try again'):button('all','Clear filters'));
+     return title+paginate(rows,rs=>table(['Player','Prop','Members','Crowd side','Grader’s side','Model for crowd side'],rs.map(({r,side,p,n,note,chance})=>{
+       const model=meta(r), sd=model.side;
+       return '<tr><td>'+player(r)+'</td><td>'+prop(r)+'</td><td>'+n+'</td><td>'+(side?peg(r,side):'Even')+'<span class="rx-rank">'+pct(p,0)+'<i style="width:'+100*p+'%"></i></span></td><td>'+(sd?peg(r,sd):'—')+(note?'<small>'+e(note)+'</small>':'')+'</td><td>'+pct(chance)+'</td></tr>';
+     }).join('')));
+   }
+   function signalView(){
+     const results=list.map(r=>[r,meta(r)]).filter(([,x])=>x.model!=null&&x.book!=null);
+     const eligible=results.filter(([,x])=>x.be!=null);
+     const selected=results.filter(([,x])=>flag==='both'?x.be!=null&&x.model>x.be&&x.book>x.be:
+       flag==='split'?x.be!=null&&(x.model>x.be)!==(x.book>x.be):true);
+     selectedForBuild=selected.map(([r])=>r);
+     selected.sort(([,a],[,b])=>Math.abs(b.residual)-Math.abs(a.residual));
+     const top=head('Model vs. market','Compare the same side at the exact line. A gap can indicate a changing role or missing context. Open the player to check the evidence.',
+       sel('signals',flag,[['','All comparisons'],['both','Both above cost'],['split','Disagree on value']],'Compare signals'));
+     if(!selected.length)return top+empty('No matching price pairs','A comparison needs a current model and an independent two-sided market for this exact line. Narrower views also need a verified entry break-even.',button('all','Clear filters'));
+     const kpi='<div class="rx-kpis"><div>'+text(results.length,'Matched lines')+'</div><div>'+text(eligible.filter(([,x])=>x.model>x.be&&x.book>x.be).length,'Both above cost')+'</div><div>'+text(eligible.filter(([,x])=>(x.model>x.be)!==(x.book>x.be)).length,'Disagree on value')+'</div></div>';
+     return top+kpi+paginate(selected,rows=>'<div class="rx-signals">'+rows.map(([r,x])=>{
+       const need=x.be==null?'No entry price':x.model>x.be&&x.book>x.be?'Both above cost':x.model>x.be?'Model only above cost':x.book>x.be?'Market only above cost':'Both at or below cost';
+       const marks=[['Model',x.model],['Market',x.book],['Entry',x.be]].map(([l,v],i)=>'<div><span>'+l+'</span><span class="rx-lane"><i style="width:'+(v==null?0:100*v)+'%"></i>'+(x.be!=null?'<u style="left:'+x.be*100+'%"></u>':'')+'</span><b>'+pct(v)+'</b></div>').join('');
+       return '<article><header>'+player(r)+'<div>'+text((x.side==='over'?'Over ':'Under ')+r.offer.line+' '+r.market.stat_label,r.offer.platform_label+' · '+r.market.period_label)+'</div></header><div class="rx-chart">'+marks+'</div><footer>'+text(plus(x.residual)+' pts','Model − market')+
+         '<span>'+need+'</span>'+button('open','Evidence '+icon('arrow'),key(r))+'</footer></article>';
+     }).join('')+'</div>',24)+'<p class="rx-foot">Entry is the break-even chance from the listed payout. Every comparison keeps the original grade, stake and restrictions.</p>';
+   }
+   function paint(shown){
+     list=shown;selectedForBuild=shown;
+     const mode=H.view==='games'?'games':pane;
+     if(mode!==currentPane){page=0;currentPane=mode;}
+     drawBar();appOrder();
+     try{updates?.paint();}catch{updateArea.hidden=true;}
+     const special=mode!=='board'&&(mode!=='games'||list.length);
+     host.classList.toggle('rx-replace',!!special);
+     host.dataset.rxMode=mode;
+     const games=$('hub-games-body');
+     games?.classList.toggle('rx-body',mode==='games'&&!!special);
+     area.hidden=!special||mode==='games';
+     if(!special){if(area.firstChild)area.replaceChildren();return;}
+     const output=({form:formView,gaps:gapsView,players:playersView,games:gamesView,defense:defenseView,community:crowdView,signals:signalView})[mode]?.()||'';
+     if(output)setMarkup(mode==='games'?games:area,output);else removeExtras();
+   }
+   const field=(label,value)=>'<label><span>'+e(label)+'</span>'+value+'</label>';
+   function menu(){
+     const mode=H.view==='games'?'games':pane;
+     const pick=Object.entries(panes).map(([k,title])=>button('pane','<span class="rx-symbol">'+icon(k,20)+'</span><span>'+text(title,summaries[k])+'</span>'+icon('arrow'),k,'aria-pressed="'+(mode===k)+'"')).join('');
+     openSheet('<h2 id="rx-title">Explore the board</h2><div class="rx-menu">'+pick+'</div>',button('share',icon('link')+' Copy current view')+button('close','Done','','class="rx-primary"'),'pages');
+   }
+   function openSheet(content,foot,kind='filters'){
+     dlg.dataset.kind=kind;
+     dlg.innerHTML='<div class="rx-x">'+button('close',icon('close',20),'','aria-label="Close"')+'</div><div class="rx-inner">'+content+'</div><footer>'+foot+'</footer>';
+     if(!dlg.open)dlg.showModal();drawBar();
+   }
+   const check=(k,id,label,checked)=>'<label><input type="checkbox" name="'+k+'" value="'+e(id)+'"'+(checked?' checked':'')+'><span>'+e(label)+'</span></label>';
+   function checks(k,items,label){
+     const opts=[...items].sort((a,b)=>String(a[1]).localeCompare(String(b[1])));
+     return opts.length?'<details><summary>'+e(label)+'<span>'+(f[k]?.length||'All')+'</span></summary><div class="rx-checks">'+opts.map(([id,n])=>check(k,id,n,f[k]?.includes(id))).join('')+'</div></details>':'';
+   }
+   const rangeGroup=(title,keys)=>'<details '+(keys.some(k=>f[k])?'open':'')+'><summary>'+title+'<small> %</small></summary><div class="rx-ranges">'+keys.map(k=>{
+     const [low,high]=f[k]||[0,100];
+     return '<div data-range="'+k+'"><span>'+human[k]+'</span><input type="number" value="'+low+'" min="0" max="100" step="any" aria-label="'+human[k]+' minimum"><div class="rx-slider"><input type="range" min="0" max="100" value="'+low+'" aria-label="'+human[k]+' lower handle"><input type="range" min="0" max="100" value="'+high+'" aria-label="'+human[k]+' upper handle"></div><input type="number" value="'+high+'" min="0" max="100" step="any" aria-label="'+human[k]+' maximum"></div>';
+   }).join('')+'</div></details>';
+   let draftApps=[];
+   function renderApps(){
+     const dst=dlg.querySelector('.rx-applist');if(!dst)return;
+     dst.innerHTML=draftApps.map((x,i)=>'<div draggable="true" data-idx="'+i+'">'+check('app',x.id,x.label,x.on)+
+       button('up','↑',i,'aria-label="Move '+e(x.label)+' up"'+(i===0?' disabled':''))+button('down','↓',i,'aria-label="Move '+e(x.label)+' down"'+(i===draftApps.length-1?' disabled':''))+'</div>').join('');
+   }
+   function refine(){
+     const games=new Map(),teams=new Map(),types=new Set(),tiers=new Map();
+     const data=pool.filter(r=>H.sport==='all'||H.sport===r.sport);
+     data.forEach(r=>{
+       games.set(gameKey(r),[r.event.label,when(r.event.start_utc)].join(' · '));
+       if(r.player.team)teams.set(r.sport+'|'+r.player.team,r.player.team+' · '+spName(r.sport));
+       types.add(category(r));if(r.event.tier)tiers.set(String(r.event.tier),String(r.event.tier));
+     });
+     if(f.type)types.add(f.type);
+     draftApps=allAppIds().map(id=>({id,label:display(id),on:!hide.includes(id)}));
+     const dayKind=f.date&&/^\d/.test(f.date)?'calendar':f.date||'';
+     const menus='<div class="rx-fields">'+field('When',sel('when',dayKind,[['','All dates'],['today','Today'],['next','Tomorrow'],['weekend','This weekend'],['calendar','Choose a date']],'Date'))+
+       '<label '+(dayKind==='calendar'?'':'hidden')+' id="rx-calendar"><span>Local date</span><input type="date" value="'+e(dayKind==='calendar'?f.date:M.day(currentTime))+'"></label>'+
+       field('Team',sel('match',f.match||'',[['','Either side'],['favorite','Favorite'],['dog','Underdog']],'Team price'))+
+       field('Line type',sel('type',f.type||'',[['','Every type'],...[...types].map(x=>[x,kinds[x]])],'Line type'))+
+       field('Alternates',sel('alts',f.alts||'',[['','Show all'],['primary','Standard only'],['alternate','Other lines']],'Alternates'))+
+       field('Order',sel('order',f.order||'',[['','Use board order'],...Object.entries(orderNames)],'Order'))+field('Direction',sel('dir',f.asc?'asc':'desc',[['desc','High to low'],['asc','Low to high']],'Direction'))+'</div>';
+     openSheet('<h2 id="rx-title">Refine the board</h2><p>Results use the exact line on the Grader’s side. Missing values drop out only when you set a range.</p>'+menus+
+       rangeGroup('Recent results',['l5','l10','l15','l20','h2h','season'])+
+       rangeGroup('Market and model',['team','book','be','model'])+
+       '<div class="rx-switches">'+check('above','yes','Last 10 above entry break-even',f.above)+check('agree','yes','Model and market both above break-even',f.agree)+'</div>'+
+       checks('games',games,'Games')+checks('teams',teams,'Teams')+checks('tiers',tiers,'Event tiers')+
+       '<details><summary>My apps<span>Account preference</span></summary><p>Show the apps you use and move favorites to the top. This order stays on your account.</p>'+button('selectAll','Show all')+'<div class="rx-applist"></div></details><p role="alert" id="rx-problem"></p>',
+       button('resetSheet','Reset filters')+button('apply','Apply filters','','class="rx-primary"'));
+     renderApps();
+   }
+
+   function apply(){
+     const val=k=>dlg.querySelector('[data-rxf="'+k+'"]')?.value||'';
+     const next={match:val('match'),date:val('when'),alts:val('alts'),type:val('type'),order:val('order'),asc:val('dir')==='asc'};
+     if(next.date==='calendar')next.date=$('rx-calendar').querySelector('input').value;
+     const fail=msg=>{$('rx-problem').textContent=msg;$('rx-problem').scrollIntoView({block:'nearest'});};
+     for(const el of dlg.querySelectorAll('[data-range]')){
+       const [a,b]=el.querySelectorAll('input[type=number]');
+       const lo=a.value===''?0:a.valueAsNumber, hi=b.value===''?100:b.valueAsNumber;
+       if(!finite(lo)||!finite(hi)||lo<0||hi>100||lo>hi)return fail('Check the minimum and maximum for '+human[el.dataset.range]+'.');
+       next[el.dataset.range]=[lo,hi];
+     }
+     for(const k of ['games','teams','tiers']){
+       next[k]=Array.from(dlg.querySelectorAll('input[name='+k+']:checked'),i=>i.value);
+       if(next[k].length>24)return fail('Choose up to 24 '+k+' or leave the group clear for all.');
+     }
+     if(f.rival&&next.games.length){next.rival=f.rival;next.role=f.role;next.periods=f.periods;}
+     for(const k of ['above','agree'])next[k]=dlg.querySelector('input[name='+k+']').checked;
+     if(!draftApps.some(x=>x.on))return fail('Keep at least one app visible.');
+     if(next.type&&next.alts&&((next.type==='standard')!==(next.alts==='primary')))return fail('Choose a line type included by the alternates filter.');
+     const newHide=draftApps.filter(x=>!x.on).map(x=>x.id), newOrder=draftApps.map(x=>x.id);
+     if(newHide.join()!==hide.join()||newOrder.join()!==allAppIds().join()){
+       appsEdited=true;order=newOrder;hide=newHide;
+       if(hide.includes(H.book))H.book='all';
+       savePreferences();
+     }
+     update(next);page=H.page=0;dlg.close();refresh();
+   }
+   function move(a,b){
+     if(!Number.isInteger(a)||!draftApps[a]||!draftApps[b]||a===b)return;
+     draftApps.splice(b,0,...draftApps.splice(a,1));renderApps();
+     dlg.querySelector('[data-idx="'+b+'"] input')?.focus();
+   }
+   let dragging=null;
+   dlg.addEventListener('dragstart',ev=>{const node=ev.target.closest('[data-idx]');if(node){dragging=Number(node.dataset.idx);ev.dataTransfer.setData('text/plain',node.dataset.idx);}});
+   dlg.addEventListener('dragend',()=>dragging=null);
+   dlg.addEventListener('dragover',ev=>{if(dragging!=null&&ev.target.closest('[data-idx]'))ev.preventDefault();});
+   dlg.addEventListener('drop',ev=>{const dest=ev.target.closest('[data-idx]');if(dest&&dragging!=null){ev.preventDefault();move(dragging,Number(dest.dataset.idx));dragging=null;}});
+   dlg.addEventListener('input',ev=>{
+     const target=ev.target;
+     if(target.dataset.rxf==='when')$('rx-calendar').hidden=target.value!=='calendar';
+     if(target.name==='app'){const app=draftApps.find(v=>v.id===target.value);if(app)app.on=target.checked;}
+     const row=target.closest('[data-range]');if(!row)return;
+     const [a,l,h,b]=row.querySelectorAll('input');
+     if(target===l){if(+l.value>+h.value)l.value=h.value;a.value=l.value;}
+     if(target===h){if(+h.value<+l.value)h.value=l.value;b.value=h.value;}
+     if(target===a)l.value=a.value;if(target===b)h.value=b.value;
+   });
+   dlg.addEventListener('close',()=>{
+     const dest=dlg.dataset.kind==='pages'?'more':'filters';
+     drawBar();bar.querySelector('[data-rx='+dest+']')?.focus({preventScroll:true});
+   });
+   function click(ev){
+     const btn=ev.target.closest('[data-rx]');
+     if(!btn||btn.disabled||!ev.currentTarget.contains(btn))return;
+     const id=btn.dataset.rid, action=btn.dataset.rx;
+     switch(action){
+       case 'pane':if(dlg.open)dlg.close();show(id);return;
+       case 'more':menu();return;
+       case 'use-view':buildFrom?.open(pane,panes[pane],selectedForBuild);return;
+       case 'filters':refine();return;
+       case 'share':if(dlg.open)dlg.close();share();return;
+       case 'apply':apply();return;
+       case 'close':dlg.close();return;
+       case 'selectAll':draftApps.forEach(x=>x.on=true);renderApps();return;
+       case 'up':move(+id,+id-1);return;
+       case 'down':move(+id,+id+1);return;
+       case 'resetSheet':{const saved=f;f={};refine();f=saved;return;}
+       case 'open':if(dlg.open)dlg.close();if(list.some(r=>key(r)===id)||pool.some(r=>key(r)===id))env.openCard(id,'overview');return;
+       case 'game':actions['game-board'](id);return;
+       case 'build':{
+         const offer=list.find(x=>gameKey(x)===id&&x.offer.platform===btn.dataset.app);
+         if(offer&&env.canBuild(btn.dataset.app,offer.sport))env.build(id,btn.dataset.app,offer.sport);
+         return;
+       }
+       case 'lens':{
+         focusDefense=id;refresh();
+         area.querySelector('.rx-compare')?.scrollIntoView({block:'center'});return;
+       }
+       case 'spoke':market=id;page=0;break;
+       case 'against':{
+         const found=defenseMatches.get(id)||[];
+         if(!found.length||!archive()||found[0].sport!==activeSp())return;
+         const games=[...new Set(found.map(gameKey))];
+         if(games.length>24){C.say('Choose a date to narrow these matchups.');return;}
+         update({...f,games,rival:found[0].player.opponent,role:position,periods:found.map(r=>r.market.period)});
+         H.stat=found[0].sport+'|'+found[0].market.stat;H.sport=found[0].sport;H.page=0;show('form');return;
+       }
+       case 'watch':
+         if(!id||id.length>180||!allowed().some(s=>id.startsWith(s+'|')))return;
+         H.watch=H.watch.includes(id)?H.watch.filter(x=>x!==id):[...H.watch,id].slice(-100);savePreferences();break;
+       case 'extras':exps=!exps;page=0;break;
+       case 'order':update({...f,order:id,asc:f.order===id&&!f.asc});page=H.page=0;break;
+       case 'reset':clear();H.page=0;break;
+       case 'resetSituation':situation='any';page=0;break;
+       case 'all':flag='';actions['clear-filters']();return;
+       case 'resetPlayers':club=search=H.q='';page=0;break;
+       case 'retryHeat':request('community',90000,true);break;
+       case 'retryIndex':request('research-index?sport='+encodeURIComponent(activeSp()),45000,true);break;
+       case 'prev':case 'next':page+=action==='next'?1:-1;refresh();bar.scrollIntoView({block:'nearest'});return;
+       default:return;
+     }
+     refresh();
+   }
+   [bar,area,dlg,$('hub-chips'),$('hub-games-body')].filter(Boolean).forEach(n=>n.addEventListener('click',click));
+   $('hub-games-body').addEventListener('change',ev=>{
+     const el=ev.target;
+     if(el.dataset.rxf==='gameSort')matchSort=G.sort(el.value);
+     else if(el.dataset.rxf==='gameSituation')situation=G.situation(el.value);
+     else return;
+     page=0;refresh();
+   });
+   area.addEventListener('change',ev=>{
+     const el=ev.target,x=el.value;
+     switch(el.dataset.rxf){
+       case 'sport':if(allowed().includes(x)){chosen=x;club=market=position=competition='';}break;
+       case 'stat':market=x;break;
+       case 'position':position=x;break;
+       case 'rank':orderDef=x;break;
+       case 'league':competition=x;break;
+       case 'club':club=x;break;
+       case 'sortGap':gs=x;break;
+       case 'gameSort':matchSort=G.sort(x);break;
+       case 'gameSituation':situation=G.situation(x);break;
+       case 'signals':flag=x;break;
+       case 'sortForm':resetOrder();update({...f,order:x});H.page=0;break;
+       default:return;
+     }
+     page=0;refresh();
+   });
+   area.addEventListener('input',ev=>{
+     if(ev.target.dataset.rxf==='search'){search=ev.target.value;page=0;if(H.q){H.q='';$('hub-q').value='';}refresh();}
+   });
+   // Holding the page open cannot keep quoting an expired price. Never refresh a hidden tab.
+   function refreshQuotes(){
+     if(document.hidden||H.section!=='board')return;
+     if(['players','defense'].includes(pane)&&H.view!=='games'){
+       const path='research-index?sport='+encodeURIComponent(activeSp());
+       if((cache.get(path)?.retry||0)<=Date.now())request(path,300000);
+       return;
+     }
+     if(H.view==='games'||f.team||f.match||f.book||f.model||f.agree||['book','team','residual'].includes(f.order)||
+        ['form','gaps','community','signals'].includes(pane))refresh();
+   }
+   document.addEventListener('visibilitychange',refreshQuotes);
+   setInterval(refreshQuotes,15000);
+   return {matches,prepare,sorted,paint,home,sport,route,clear,resetOrder,clean:M.clean,resetUI:removeExtras,active:()=>active,
+     snapshot:()=>M.clean(f),restore:x=>{update(x);page=0;},apps:()=>({order,hide}),setApps,ordered,preference};
+ }
+ W.ScoutResearch={create};
+ W.dispatchEvent(new Event('scout:research-ready'));
+})(window);

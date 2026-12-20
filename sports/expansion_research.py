@@ -548,7 +548,12 @@ def _publish(sport, budget_s=20, results_at=None):
     code, board = boards.board(SimpleNamespace(query={'sport': sport}))
     if code != 200:
         return {'state': 'quotes_unavailable'}
-    previous = saved(sport).get('players', {})
+    prior = saved(sport)
+    previous = prior.get('players', {})
+    previous_events = prior.get('events') or {}
+    lineups = {}
+    from . import player_research_lineups
+    show_lineups = sport == 'soccer' and player_research_lineups.enabled()
     players, unique, fact_cache, catalogs = {}, {}, {}, {}
     formats = {}
     stages = None
@@ -890,8 +895,19 @@ def _publish(sport, budget_s=20, results_at=None):
                         entry['history_extra'] = extra             # forecast input; member pages read 'games' only
                 ck = (str(path), history._file_signature(path), identity['event_id'], before)
                 if ck not in context_cache:
+                    # The optional lineup uses the existing match read, including both sides' role and
+                    # status rows. The ordinary research and forecast paths keep their original 64 rows.
+                    load_xi = show_lineups and identity['event_id'] not in lineups and len(lineups) < 128
                     with _research_reader(history, path, ck[1]) as con:
-                        contexts = history.store._latest_rows(con, 'context', 'event_id=?', [identity['event_id']], before, 64)
+                        contexts = history.store._latest_rows(con, 'context', 'event_id=?', [identity['event_id']], before,
+                                                              128 if load_xi else 64)
+                    if load_xi:
+                        try:
+                            lineups[identity['event_id']] = player_research_lineups.roster(
+                                match, (history.store._rec(row) for row in contexts), before)
+                        except Exception:
+                            lineups[identity['event_id']] = None
+                        contexts = contexts[:64]
                     if sport == 'soccer' or batch_tennis:
                         if len(context_cache) >= 8:
                             context_cache.clear()
@@ -986,6 +1002,17 @@ def _publish(sport, budget_s=20, results_at=None):
     doc, players = _publication(sport, players, {k: unique.get(k, {}).get('start') or member_starts.get(k, '') for k in players}, events,
                    results_at or history.results_at(sport), priority=active_keys)
     lu_stats = _line_usual(sport, board['offers'], players, doc)
+    if show_lineups and (lineups or previous_events):
+        try:
+            player_research_lineups.append(doc, players, lineups, previous_events, READ_LIMIT, EVENTS_BYTES)
+        except Exception:
+            pass  # A closed research file is still valid without optional match lineups.
+    if show_lineups and time.monotonic() < deadline - .05:
+        try:
+            player_research_lineups.possession(doc, players, active_keys, root, READ_LIMIT, EVENTS_BYTES,
+                                               min(deadline, time.monotonic() + .18))
+        except Exception:
+            pass  # Optional regulation team boxes never block player history.
     history.atomic_json(boards.root(sport) / 'research.json', doc)
     history.atomic_json(carry_path, {k: v for k, v in new_sigs.items() if k in players})
     out = {'offers': len(board['offers']), 'markets': len(players),

@@ -55,6 +55,7 @@ made once per build and sport set (member_bytes)."""
 import heapq
 import json
 import math
+import os
 import threading
 import time
 from functools import lru_cache
@@ -77,6 +78,16 @@ CONSENSUS_MAX_AGE_S = 10 * 60
 MIN_BOOKS = 2
 MAX_ROWS = 300
 CLOSEST_ROWS = 25        # owner audit 2026-11-06 (T6): with nothing above its fair chance, the sheet lists the closest prices
+# Limit the supplementary research view independently of the existing prices and slip pools.
+PRICING_MARKETS = 250
+PRICING_QUOTES = 1200
+PRICING_PER_MARKET = 32
+# These settled totals have a known integer grid. In particular, a fantasy score, a
+# percentage, a quarter-line or an unfamiliar market must not inherit an integer window.
+INTEGER_TOTALS = {
+    "nba": frozenset("points rebounds assists threes pra pr pa ra steals blocks stocks turnovers".split()),
+    "nfl": frozenset("pass_yds pass_td pass_att pass_cmp pass_int rush_yds rush_att rec rec_yds rush_rec_yds pass_rush_yds targets".split()),
+}
 FRESH_FILTERS = [[120, "2 min"], [600, "10 min"], [1800, "30 min"]]
 # Not a bet a US member can place: listed for the owner (EV rows, comparisons), never a member row or a both-sides leg. Their
 # prices still inform the books' fair chance through their pricing family (Unibet AU = Kambi, as BetRivers); that is unchanged.
@@ -397,6 +408,175 @@ def arb_eligible(book, sport):
                and book_rules.same_bet(b, o, sport) for o in known)
 
 
+def _research_model(g, sport, stat, now, released):
+    """One coherent, released raw distribution at this exact threshold, or no model.
+
+    These are unconditional wins, never scout.shown (which excludes pushes). Do not
+    impute a missing push, use a newly changed quote's old model or move a projection
+    to another line. Two thresholds need matching forecast provenance in the client.
+    """
+    for r in g["recs"]:
+        if (r.get("offer") or {}).get("line") != g["line"]:
+            continue
+        sc = r.get("scout") or {}
+        if (sc.get("chance_withheld") or sc.get("hold") or sc.get("letter_held")
+                or not sc.get("model_version") or (sc.get("offer_fact") or {}).get("actionable") is False):
+            continue
+        over, under, push = (sc.get(k) for k in ("p_over", "p_under", "p_push"))
+        if not all(type(v) in (int, float) and 0 <= v <= 1 for v in (over, under, push)):
+            continue
+        if abs(1 - over - under - push) > .0002 or (not float(g["line"]).is_integer() and push != 0):
+            continue
+        stamp = wb._ts(sc.get("forecast_at"))
+        if stamp is None or not 0 < stamp <= now:
+            continue
+        if stat not in released:
+            released[stat] = model_released(sport, stat)
+        if not released[stat]:
+            return None
+        projection = sc.get("projection")
+        if projection is not None and (type(projection) not in (int, float) or not math.isfinite(projection)):
+            continue
+        return {"over": over, "under": under, "push": push, "version": sc["model_version"],
+                "at": stamp, "side": sc.get("side"), "projection": projection}
+    return None
+
+
+def _price_origin(q):
+    """Member-safe source labels only. Do not copy provider metadata or identify a relay as a new book."""
+    out = {}
+    if q["book"].startswith("oddsapi:"):
+        out["via"] = "The Odds API"
+    elif str(q.get("source") or "").startswith("sports service · "):
+        out["via"] = "Sports feed"
+    if q.get("recent_read"):
+        out["price_read"] = "changed" if q.get("new_price") else "confirmed"
+    return out
+
+
+def _pricing_view(gs, sport, now, eligible):
+    """Member-safe, bounded input for local fair-price and middle comparisons only.
+
+    Unlike comparisons (ten reference examples per book), keep different thresholds
+    together. Partition by the actual identity and settlement rules on the server
+    so the client never joins on a player's name. Use the same shared snapshot,
+    with no extra reads of a book or changes to grading, rechecks or saved picks.
+    """
+    from gradecore import book_rules, market_tools as mt
+    markets, catalog, released = {}, {}, {}
+    flags = set()
+    for g in gs.values():
+        start, line = start_of(g), g["line"]
+        if start is None or not now < start < 253402300799:
+            continue
+        r = g["recs"][0]
+        player, event, market = r["player"], r["event"], r["market"]
+        stat, period = market.get("stat"), wb._per(market.get("period"))
+        if (not player.get("key") or not event.get("id") or not period
+                or event.get("started") or event.get("locked")
+                or event.get("status") not in (None, "scheduled", "upcoming", "pregame")
+                or stat not in INTEGER_TOTALS.get(sport, ())
+                or type(line) not in (int, float) or not -1e6 < line < 1e6 or line * 2 != int(line * 2)):
+            continue
+        # Deduplicate the latest known revision *before* checking for two sides.
+        # A one-sided revision supersedes the older pair, even across relays.
+        newest = {}
+        for q in g["quotes"]:
+            book = q["book"]
+            base = book_rules.base_book(book)
+            if (book not in eligible or base in NOT_FOR_US or base in PREDICTION
+                    or not _bettable(q) or not book_rules.confirmed(base, sport)):
+                continue
+            if q["seen"] is None or not 0 <= now - q["seen"] <= mt.EV_STALE_S:
+                flags.add("expired")
+                continue
+            prior = newest.get(base)
+            if not prior or (prior["seen"], prior["book"] == base) < (q["seen"], book == base):
+                newest[base] = q
+        for base, q in newest.items():
+            book = q["book"]
+            if not all(type(q.get(s)) in (int, float) and 1 < q[s] < 1e6 for s in ("over", "under")):
+                flags.add("one_sided")
+                continue
+            rule = book_rules.rule(base, sport)
+            if float(line).is_integer() and rule.get("push") != "refund":
+                flags.add("refund_unknown")
+                continue
+            identity = (event["id"], player["key"], stat, period, start, rule["dnp"], rule["overtime"])
+            if identity not in markets:
+                markets[identity] = {
+                    "player": player.get("name"), "team": player.get("team"), "event": event.get("label"),
+                    "stat": stat, "stat_label": market.get("stat_label") or stat, "period": period,
+                    "period_label": market.get("period_label") or period, "start_utc": wb._iso(start),
+                    "quotes": {},
+                }
+            bucket = markets[identity]["quotes"]
+            previous = bucket.get((line, base))
+            if previous and (previous[0]["seen"], previous[0]["book"] == base) >= (q["seen"], book == base):
+                continue
+            bucket[line, base] = q, g
+            catalog[book] = {"base": base, "label": q["book_label"], "family": book_rules.family_of(base),
+                             "refund": rule.get("push") == "refund"}
+
+    def rank(m):
+        # Preserve the most useful groups in a busy snapshot. One-sided, stale
+        # and incompatible rows never displace a current matched pair.
+        families, by_line = set(), {}
+        for (line, base), (q, _) in m["quotes"].items():
+            family = catalog[q["book"]]["family"]
+            families.add(family)
+            if now - q["seen"] <= CONSENSUS_MAX_AGE_S:
+                by_line.setdefault(line, set()).add(family)
+        if len(families) < 2:
+            return None
+        depth = max(map(len, by_line.values()), default=0)
+        standard = sum(q.get("line_type") != "alternate" for q, _ in m["quotes"].values())
+        return (int(depth >= 3) + int(len(by_line) > 1), depth, min(standard, 3),
+                max(q["seen"] for q, _ in m["quotes"].values()))
+
+    ranked = [(score, m) for m in markets.values() if (score := rank(m)) is not None]
+    out, used, count, trimmed = [], set(), 0, len(ranked) > PRICING_MARKETS
+    for _, m in heapq.nlargest(PRICING_MARKETS, ranked, key=lambda row: row[0]):
+        entries = list(m["quotes"].values())
+        if len(entries) > PRICING_PER_MARKET:
+            # Preserve the first revision of each family even if one book has
+            # enough alternate thresholds to fill the entire market budget.
+            entries.sort(key=lambda pair: (pair[0].get("line_type") == "alternate", -pair[0]["seen"]))
+            first, extra = {}, []
+            for pair in entries:
+                family = catalog[pair[0]["book"]]["family"]
+                if family in first:
+                    extra.append(pair)
+                else:
+                    first[family] = pair
+            entries = (list(first.values()) + extra)[:PRICING_PER_MARKET]
+            trimmed = True
+        if count + len(entries) > PRICING_QUOTES:
+            trimmed = True
+            break
+        if len({catalog[q["book"]]["family"] for q, _ in entries}) < 2:
+            continue
+        prices, models = [], {}
+        for q, g in entries:
+            book, line = q["book"], g["line"]
+            used.add(book)
+            entry = {"book": book, "line": line, "over": q["over"], "under": q["under"],
+                     "seen_at": wb._iso(q["seen"]), "line_type": q.get("line_type"), **_price_origin(q)}
+            held = any(r["offer"].get("line") == line and (r.get("scout") or {}).get("chance_withheld")
+                       and book_rules.base_book(r["offer"].get("platform") or "") == catalog[book]["base"]
+                       for r in g["recs"])
+            if not q.get("new_price") and not held:
+                if line not in models:
+                    models[line] = _research_model(g, sport, m["stat"], now, released)
+                if models[line] is not None:
+                    entry["model"] = models[line]
+            prices.append(entry)
+        count += len(prices)
+        out.append(dict(m, quotes=prices))
+    return {"books": {b: catalog[b] for b in sorted(used)}, "markets": out, "trimmed": trimmed,
+            "gaps": sorted(flags) if not out else [], "source_max_age_s": CONSENSUS_MAX_AGE_S}
+
+
 def sheet(srv, sport, now):
     from gradecore import book_rules, devig, market_tools as mt
 
@@ -611,6 +791,11 @@ def sheet(srv, sport, now):
                               "age_s": None if y["seen"] is None else round(now - y["seen"], 1), "seen_at": wb._iso(y["seen"]), "source": y["source"],
                               "flags": leg_flags(y, "under"), "line_type": y.get("line_type")}])
             if clean and not fl:
+                if os.environ.get("SCOUT_RESEARCH_1220") != "0":
+                    # The classic sheet rounds for display. The optional worksheet must
+                    # round down *from the original price* before calculating cents.
+                    for leg, source in zip(row["legs"], (x, y)):
+                        leg.update(quote_odds=source[leg["side"]], **_price_origin(source))
                 arb.append(row)
                 break
             if not clean and fl:
@@ -637,6 +822,8 @@ def sheet(srv, sport, now):
             "arb_quotes_checked": leg_quotes, "arb_markets_checked": leg_lines, "ev": ev[:MAX_ROWS], "ev_model": ev_model[:MAX_ROWS], "closest": closest,
             "arbitrage": arb[:MAX_ROWS], "flagged": flagged[:MAX_ROWS], "excluded": excluded, "excluded_lines": excluded_lines,
             "sections_possible": possible, "lag": lag, "arb_window": window,
+            **({"pricing": _pricing_view(gs, sport, now, legs_ok)}
+               if sport in INTEGER_TOTALS and os.environ.get("SCOUT_RESEARCH_1220") != "0" else {}),
             "priced_by": [{"family": f, "books": [{"id": b, "label": l, "arb_leg": arb_eligible(b, sport)} for b, l in sorted(v)]}
                           for f, v in sorted(priced_by.items())],
             "arb_books": [{"id": b, "label": legs_ok[b]} for b in sorted(legs_ok, key=lambda b: (legs_ok[b], b))],

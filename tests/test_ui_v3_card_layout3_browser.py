@@ -239,7 +239,11 @@ def test_layout3_views_and_game_tab(browser, env, monkeypatch, sport, size):
                 if p.locator(sel).count():
                     want = k == t or (k == "game" and t == "results" and p.locator(sel + ".is-inline").count() > 0)
                     assert vis(p, sel) == want, (sport, t, k)
-            assert vis(p, "#hub-card-body") == (t not in ("results", "maps", "duo")), (sport, t)
+            extra = t in ("matchup", "history", "role", "odds", "weather", "shooting", "court", "lineups")
+            assert vis(p, "#hub-card-body") == (not extra and t not in ("results", "maps", "duo")), (sport, t)
+            assert vis(p, "#hub-detail > .v3p-extra") == extra
+            if extra:
+                assert vis(p, f'#hub-detail > .v3p-extra[data-panel="{t}"]')
             assert vis(p, "#hub-detail > .v3p-duo") == (t == "duo")
             no_h_scroll(p)
         # the game tab: this game's own measures
@@ -425,8 +429,27 @@ def test_layout3_states_at_every_width(browser, env, monkeypatch, size, theme):
         fonts = None
         for kind, sport in (("normal", "cs2"), ("thin", "nba"), ("empty", "lol"), ("push", "nba"), ("withheld", "nfl"), ("long", "nba")):
             p.unroute("**/api/upgrade/line?*")
+            p.unroute("**/api/upgrade/player-research?*")
             if kind != "normal":
                 p.route("**/api/upgrade/line?*", mutate(kind))
+                if kind in ("thin", "empty", "push"):
+                    # Give the supplemental feed the same synthetic sample as the
+                    # line doc. An unaltered second feed would undo this fixture.
+                    def research_sample(route, state=kind):
+                        response = route.fetch()
+                        if not response.ok:
+                            route.fulfill(response=response)
+                            return
+                        data = response.json()
+                        rows = data.get("series") or []
+                        if state == "push" and rows:
+                            url = route.request.url.replace("/player-research?", "/line?")
+                            rows[0]["value"] = float(route.fetch(url=url).json()["record"]["offer"]["line"])
+                        elif state != "push":
+                            data["series"] = rows[:2] if state == "thin" else []
+                        route.fulfill(response=response, json=data)
+
+                    p.route("**/api/upgrade/player-research?*", research_sample)
                 fresh(p)
             pick3(p, sport, WANT[sport][0])
             ready3(p)

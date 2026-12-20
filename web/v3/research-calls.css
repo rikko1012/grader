@@ -1,0 +1,70 @@
+/* A sortable ledger on desktop, compact event cards in the phone sheet. */
+#u-hub #hub-detail .rc-panel{container:rc / inline-size;box-sizing:border-box;min-width:0;max-width:100%;font:400 14px/1.4 var(--c-body);font-variant-numeric:tabular-nums;color:var(--c-text)}
+#u-hub #hub-detail .rc-panel *{box-sizing:border-box}
+#u-hub #hub-detail .rc-panel header{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;margin-bottom:12px}
+#u-hub #hub-detail .rc-panel :is(p,small){font:400 13px/1.45 var(--c-body);color:var(--c-muted);margin:0}
+#u-hub #hub-detail .rc-panel small{display:block;margin-top:2px}
+#u-hub #hub-detail .rc-panel b{font-weight:600;color:var(--c-text)}
+#u-hub #hub-detail .rc-panel .rc-note{margin:8px 0}
+#u-hub #hub-detail .rc-panel :is(select,button,a){min-height:44px;min-width:44px;touch-action:manipulation}
+#u-hub #hub-detail .rc-panel :is(select,button){border:1px solid var(--c-line2);border-radius:9px;background:var(--c-raise);color:var(--c-text);font:550 14px/1.25 var(--c-body);padding:0 12px}
+#u-hub #hub-detail .rc-panel :is(button,a,select):focus-visible{outline:2px solid var(--c-blue);outline-offset:-2px}
+#u-hub #hub-detail .rc-panel .rc-mode{display:flex;padding:3px;border-radius:11px;background:var(--sc-s2)}
+#u-hub #hub-detail .rc-panel .rc-mode button{border:0;background:transparent;color:var(--c-muted);border-radius:8px}
+#u-hub #hub-detail .rc-panel .rc-mode button[aria-pressed=true]{background:var(--c-raise);color:var(--c-text);box-shadow:var(--sc-ring)}
+#u-hub #hub-detail .rc-panel .rc-retry{display:flex;align-items:center;justify-content:space-between;gap:10px}
+#u-hub #hub-detail .rc-panel .rc-summary{display:grid;grid-template-columns:1.4fr 1fr 1fr;gap:1px;padding:12px 0;margin:14px 0;border-radius:11px;background:var(--sc-s2)}
+#u-hub #hub-detail .rc-panel .rc-summary>div{padding:0 12px;min-width:0}
+#u-hub #hub-detail .rc-panel .rc-summary>div+div{border-left:1px solid var(--c-line2)}
+#u-hub #hub-detail .rc-panel .rc-summary b{font:650 clamp(18px,4cqi,23px)/1.15 var(--c-body);letter-spacing:-.03em}
+#u-hub #hub-detail .rc-panel table{border-collapse:collapse;width:100%;table-layout:fixed;font:400 14px/1.4 var(--c-body);font-variant-numeric:tabular-nums}
+#u-hub #hub-detail .rc-panel :is(td,th){text-align:left;vertical-align:top;white-space:normal;overflow-wrap:anywhere;background:none;color:var(--c-text);border:0;font-size:14px}
+#u-hub #hub-detail .rc-panel :is(td,th):first-child{position:static;box-shadow:none}
+#u-hub #hub-detail .rc-panel th{padding:0}
+#u-hub #hub-detail .rc-panel th:first-child{width:32%}
+#u-hub #hub-detail .rc-panel th button{display:flex;gap:4px;align-items:center;padding:0;border:0;background:none;font-size:13px;color:var(--c-muted)}
+#u-hub #hub-detail .rc-panel th[aria-sort] button{color:var(--c-blue)}
+#u-hub #hub-detail .rc-panel td{border-top:1px solid var(--c-line);padding:12px 4px 12px 0}
+#u-hub #hub-detail .rc-panel .rc-yours td{padding:0 0 12px;border:0}
+#u-hub #hub-detail .rc-panel .rc-yours span{display:inline-block;border-left:3px solid var(--c-blue);padding:4px 10px;margin-right:6px;font-size:13px;background:color-mix(in srgb,var(--c-blue) 7%,transparent)}
+#u-hub #hub-detail .rc-panel [data-rc-action=more]{display:block;width:100%;margin-top:6px}
+#u-hub #hub-detail .rc-panel :is(.rc-key,[data-rc-sort]){display:none}
+#u-hub #hub-detail .rc-panel footer{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:4px 16px;margin-top:12px;border-top:1px solid var(--c-line);padding-top:8px}
+#u-hub #hub-detail .rc-panel footer p{flex:1 1 250px}
+#u-hub #hub-detail .rc-panel footer a{display:inline-flex;align-items:center;gap:4px;font-weight:600;color:var(--c-blue);font-size:13px}
+@container rc (max-width:552px){
+#u-hub #hub-detail .rc-panel .rc-mode{width:100%}
+#u-hub #hub-detail .rc-panel .rc-mode button{flex:1;padding:0 4px}
+#u-hub #hub-detail .rc-panel .rc-summary>div{padding:0 8px}
+#u-hub #hub-detail .rc-panel .rc-summary small{font-size:12px}
+#u-hub #hub-detail .rc-panel [data-rc-sort]{display:block;width:100%;max-width:100%;font-size:16px;font-weight:450;color:var(--c-text)!important;background-color:var(--c-raise)!important;-webkit-text-fill-color:var(--c-text);margin:10px 0}
+#u-hub #hub-detail .rc-panel :is(table,tbody,.rc-key){display:block}
+#u-hub #hub-detail .rc-panel thead{display:none}
+#u-hub #hub-detail .rc-panel tbody tr{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px 5px;align-items:start;border-top:1px solid var(--c-line);padding:13px 0}
+#u-hub #hub-detail .rc-panel tbody tr.rc-yours{display:block;padding:0;border:none}
+#u-hub #hub-detail .rc-panel tbody td{display:block;padding:0;border:0}
+#u-hub #hub-detail .rc-panel .rc-who{display:flex;align-items:baseline;flex-wrap:wrap;justify-content:space-between;gap:2px 10px;grid-column:1/-1}
+#u-hub #hub-detail .rc-panel .rc-who small{margin:0}
+#u-hub #hub-detail .rc-panel .rc-key{font-size:12px;margin:0 0 3px}
+#u-hub #hub-detail .rc-panel .rc-kind{font-size:12px}
+#u-hub #hub-detail .rc-panel footer{gap:2px}
+}
+@container rc (max-width:260px){
+#u-hub #hub-detail .rc-panel tbody tr{grid-template-columns:1fr}
+#u-hub #hub-detail .rc-panel .rc-summary{grid-template-columns:1fr 1fr}
+#u-hub #hub-detail .rc-panel .rc-summary>div:first-child{grid-column:1/-1;margin-bottom:10px}
+#u-hub #hub-detail .rc-panel .rc-summary>div:nth-child(2){border:0}
+}
+/* Marks add no focus targets and move with the existing result buttons. */
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-c2__plot.rc-marked{margin-top:42px;container:rc-plot / inline-size}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .rc-marked [data-rc-mark]{position:relative;overflow:visible}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .rc-marked [data-rc-mark]::after{content:attr(data-rc-mark);position:absolute;display:grid;place-items:center;top:-28px;left:50%;transform:translateX(-50%);width:min(20px,105%);height:20px;border-radius:6px;pointer-events:none;background:var(--sc-s2);color:var(--c-text);font:640 12px/1 var(--c-body)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .rc-marked .is-many [data-rc-mark]::after{font-size:10px}
+@container rc-plot (min-width:345px){
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .rc-marked .v3p-c2__bars[data-n="5"] [data-rc-mark]::after{content:attr(data-rc-full);width:100%;font-size:11px;letter-spacing:-.02em}
+}
+@container rc-plot (min-width:660px){
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .rc-marked .v3p-c2__bars[data-n="10"] [data-rc-mark]::after{content:attr(data-rc-full);width:100%;font-size:11px;letter-spacing:-.02em}
+}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .rc-marked [data-rc-mark][aria-pressed=true]::after{color:var(--c-blue);background:color-mix(in srgb,var(--c-blue) 12%,transparent)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .rc-legend{white-space:pre-line;font:500 13px/1.55 var(--c-body);color:var(--c-text);margin:10px 0 0}

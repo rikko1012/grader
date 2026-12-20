@@ -1,0 +1,250 @@
+/* Player splits share the card's type, colour and container breakpoints.
+   The panel and filter dialog stay inside the member card. */
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3:is([data-v3tab="matchup"],[data-v3tab="history"],[data-v3tab="odds"],[data-v3tab="role"],[data-v3tab="weather"],[data-v3tab="shooting"],[data-v3tab="court"],[data-v3tab="lineups"])>#hub-card-body{display:none!important}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3>:is(.v3p-extra,.v3p-market-links){min-width:0;max-width:100%}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3>.v3p-extra{margin-top:22px}
+@container v3card (min-width:900px){
+  html[data-ui-v3] #u-hub #hub-detail.v3p-l3>:is(.v3p-extra,.v3p-market-links){grid-column:2;margin-left:0}
+}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-c2>header{flex-wrap:wrap;align-items:center}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-c2>header>div:first-child{min-width:0;flex:1 1 180px;overflow-wrap:anywhere}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-c2__seg{background:var(--c-raise);padding:3px;gap:1px;border-color:var(--c-line)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-c2__seg button{min-height:42px;padding:0 8px;border-radius:7px;border:0}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-c2__seg button+button{border:0}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-c2__seg button[aria-pressed=true]{background:color-mix(in srgb,var(--c-blue) 12%,var(--c-raise));color:var(--c-blue)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-c2__seg button:focus-visible{outline-offset:-2px}
+@container v3card (max-width:540px){
+  html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-c2__seg{width:100%}
+  html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-c2__seg button{flex:1;min-width:0;min-height:44px}
+  html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-c2>header>div:first-child{flex-basis:100%}
+}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 :is(.v3s,.v3s-log){font:400 14px/1.45 var(--c-body);font-variant-numeric:tabular-nums;color:var(--c-text);text-align:left;overflow-wrap:anywhere}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s *{box-sizing:border-box}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 :is(.v3s,.v3s-log) button{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:44px;min-width:44px;width:auto;max-width:100%;padding:0 12px;background:none;color:var(--c-text);border:1px solid var(--c-line2);border-radius:10px;box-shadow:none;letter-spacing:normal;text-transform:none;font:500 14px/1.32 var(--c-body);cursor:pointer;touch-action:manipulation;white-space:normal}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s button:disabled{opacity:.5;cursor:default}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s button svg{flex:none;color:inherit}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s button:is(:hover,:active):not(:disabled),html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s button[aria-pressed=true],html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s button.v3s-filter{background:color-mix(in srgb,var(--c-blue) 11%,transparent);border-color:color-mix(in srgb,var(--c-blue) 52%,var(--c-line));color:var(--c-blue)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s button[aria-pressed=true]{box-shadow:inset 0 0 0 1px currentColor;font-weight:650}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s button.v3s-primary:not(:disabled){background:var(--c-blue);border-color:var(--c-blue);color:var(--c-blue-ink);font-weight:700}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s button.v3s-primary:active{filter:brightness(.9)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s :is(input,select){min-height:44px;border:1px solid var(--c-line2);border-radius:9px;background:var(--c-raise);color:var(--c-text);font:500 16px/1.2 var(--c-body);padding:8px 10px;min-width:0}
+/* The original hub forces a dark form background even in the light member theme. */
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s :is([data-split-line],[data-split-metric],[data-preset-name]){background-color:var(--c-raise)!important;color:var(--c-text)!important;border-color:var(--c-line2)!important;-webkit-text-fill-color:var(--c-text);color-scheme:dark}
+html[data-ui-v3][data-theme=light] #u-hub #hub-detail.v3p-l3 .v3s :is(input,select){color-scheme:light}
+@media(prefers-color-scheme:light){
+  html[data-ui-v3]:not([data-theme]) #u-hub #hub-detail.v3p-l3 .v3s :is(input,select){color-scheme:light}
+}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s input::placeholder{-webkit-text-fill-color:var(--c-muted);color:var(--c-muted)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-step{margin-left:auto;display:flex;flex-shrink:0;align-items:center;background:var(--c-raise);border-radius:10px;box-shadow:inset 0 0 0 1px var(--c-line2)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-step button{font-size:22px;font-weight:400;color:var(--c-blue);padding:0;border-color:transparent}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-step label{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;font-size:11px;line-height:1.1;color:var(--c-muted);padding:0}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-step input{box-sizing:border-box;appearance:textfield;-moz-appearance:textfield;width:62px;min-height:0;height:21px;text-align:center;font:650 16px/1 var(--c-body);padding:0;border:0;border-radius:3px;background:none}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-step input::-webkit-inner-spin-button,html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-step input::-webkit-outer-spin-button{-webkit-appearance:none;margin:0}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-chips{display:flex;flex-wrap:wrap;gap:6px}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-chips:not(:empty){margin:10px 0}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-chips button{background:var(--c-raise);font-size:13px;text-align:left;padding:5px 10px;min-height:40px;overflow-wrap:anywhere}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-chips button span{min-width:0}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-chips svg{width:15px;height:15px;color:var(--c-muted)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 :is(.v3s-offer,.v3s-more){display:flex;justify-content:space-between;align-items:center;gap:6px;color:var(--c-muted);font-size:13px}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 :is(.v3s-offer,.v3s-more) button,html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-chips button[data-split-action=clear]{flex:0 0 auto;padding:0 5px;color:var(--c-blue);font-size:13px;border:none;background:none}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-scope{font-size:13px;margin:8px 0 2px;color:var(--c-muted)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-readout{display:flex;align-items:baseline;flex-wrap:wrap;gap:4px 14px;margin:12px 0 4px;color:var(--c-muted);font-size:14px}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-readout b{color:var(--c-text);font-weight:650}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-readout .v3s-thin{color:color-mix(in srgb,var(--c-under) 78%,var(--c-text));font-weight:600;font-size:13px}
+@container v3card (max-width:460px){
+  html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-row{gap:6px}
+  html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-row>button{padding:0 8px;font-size:13px;gap:5px}
+  html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-step input{width:55px}
+}
+@container v3card (max-width:365px){
+  html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-row>button{padding:0 7px}
+  html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-row>button svg{display:none}
+}
+/* Preserve the chart's existing over/under colours and hatching. */
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-c2__bars{padding-right:64px}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-c2__bar i{position:relative}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-flag{display:block;position:absolute;left:50%;bottom:6px;transform:translateX(-50%);width:6px;height:6px;border-radius:50%;background:var(--c-text);box-shadow:0 0 0 1px var(--c-bg)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-c2__bars.is-many .v3p-c2__bar:not([aria-pressed=true]) b{visibility:hidden}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-c2__bars.is-many{gap:3px}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-scroll .v3p-c2__bars.is-many .v3p-c2__bar b{visibility:visible}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-c2__bar i:has(.v3s-part){display:flex;flex-direction:column-reverse;overflow:hidden}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-c2__bar i .v3s-part{display:block;box-sizing:border-box;flex:none;width:100%}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-c2__bar i .v3s-part+.v3s-part{border-bottom:2px solid var(--c-bg)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3p-c2__bar i .v3s-part:nth-child(even){background:color-mix(in srgb,var(--c-bg) 25%,transparent)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-scroll{overflow-x:auto;max-width:100%;padding:2px 0;overscroll-behavior-x:contain}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-scroll .v3p-c2__plot{margin-bottom:4px}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-scroll .v3p-c2__axis span{text-indent:0}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-scroll .v3p-c2__line em{position:sticky;display:block;width:max-content;margin-left:auto;left:auto;right:0;top:auto;transform:translateY(-100%)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-log>summary{min-height:44px;font-size:15px;font-weight:600}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-log .v3p-c2__scroll{max-height:min(66vh,510px);overflow:auto;overscroll-behavior:contain}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-log :is(th,td){padding:8px 16px 8px 0}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-log th{position:sticky;top:0;background:var(--c-bg);z-index:1}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-log th button{font-size:13px;color:var(--c-muted);padding:0 3px;border:0;text-align:left;white-space:nowrap;min-width:0}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-log th[aria-sort] button{color:var(--c-blue)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-log th button:focus-visible{outline-offset:-2px}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-log tbody tr:nth-child(odd){background:color-mix(in srgb,var(--c-text) 3%,transparent)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-log tbody td{font-size:13px}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-log tbody td:nth-child(3){font-weight:650}
+
+/* A native, focus-contained dialog. The readout and apply control stay in view. */
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 dialog.v3s-modal{position:fixed;inset:0;margin:auto;width:min(520px,calc(100vw - 32px));max-width:100vw;max-height:min(820px,90vh);max-height:min(820px,90dvh);height:auto;padding:0;background:var(--c-bg);border:1px solid var(--c-line2);border-radius:20px;color:var(--c-text);box-shadow:0 18px 70px #0005;overflow:hidden}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 dialog.v3s-modal[open]{display:flex;flex-direction:column}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 dialog.v3s-modal::backdrop{background:rgba(5,11,20,.6)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-modal>header,html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-modal>footer{background:var(--c-raise);flex:none;position:relative;padding:14px 20px;margin:0}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-modal>header{display:flex;justify-content:space-between;gap:12px;align-items:center;border-bottom:1px solid var(--c-line)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 :is(.v3s-modal,.v3s-panel) h4{font:700 21px/1.25 var(--c-head);letter-spacing:-.025em;color:var(--c-text)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-modal>header p{color:var(--c-muted);font-size:13px;margin-top:2px}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-modal>header button{padding:0;border-radius:50%;color:var(--c-muted)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-modal>footer{border-top:1px solid var(--c-line);padding-bottom:max(14px,env(safe-area-inset-bottom))}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-modal>footer .v3s-readout{margin:0 0 10px;font-size:13px;gap:3px 10px}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-modal>footer>div:last-child{display:flex;gap:12px}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-modal>footer button{padding:0 10px}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-modal>footer button[data-split-action=bookmark]{padding:0}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-modal .v3s-primary{flex:1}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-content{padding:16px 20px;overflow-y:auto;min-height:0;overscroll-behavior:contain}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-content>p.v3s-help{margin:0 0 12px}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-content p{font:400 13px/1.5 var(--c-body);color:var(--c-muted)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-content button[data-split-action=preview]{color:var(--c-blue);margin-bottom:6px}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-saved{display:flex;flex-wrap:wrap;gap:6px;margin:4px 0 10px}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-saved>div{display:inline-flex;max-width:100%;border:1px solid var(--c-line2);border-radius:10px;background:var(--c-raise)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-saved button{border:0;min-width:0;padding:0 10px;overflow-wrap:anywhere}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-saved button+button{flex:none;width:44px;border-left:1px solid var(--c-line);color:var(--c-muted)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-range{margin:14px 0 18px;padding:14px 16px 8px;background:var(--c-raise);border:1px solid var(--c-line);border-radius:13px}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-choose{display:flex;align-items:center;justify-content:space-between;gap:8px;font-weight:650;color:var(--c-text)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-choose select{max-width:66%;font-size:16px;appearance:auto;padding:0 6px}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-hist{height:68px;display:flex;align-items:flex-end;gap:3px;border-bottom:1px solid var(--c-line2);margin:16px 0 3px}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-hist span{flex:1;min-width:0;background:var(--c-blue);border-radius:4px 4px 0 0}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-hist .is-out{background:var(--c-line2)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-bounds label{display:grid;grid-template-columns:36px minmax(60px,1fr) minmax(48px,auto);gap:10px;align-items:center;font-size:13px;color:var(--c-muted)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-bounds input[type=range]{width:100%;margin:0;padding:0;accent-color:var(--c-blue);background:none;border:0;cursor:pointer;touch-action:pan-y}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-bounds output{font-weight:650;color:var(--c-text);text-align:right}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-content details{border-top:1px solid var(--c-line);padding:0;margin:0;background:none;border-radius:0}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-content summary{min-height:50px;display:flex;align-items:center;gap:8px;padding:0;font:600 15px/1.4 var(--c-body);color:var(--c-text);cursor:pointer}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-content summary::-webkit-details-marker{display:none}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-content summary span{font-size:12px;color:var(--c-muted)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-content summary::after{content:"";margin-left:auto;margin-right:5px;width:7px;height:7px;border-right:1.5px solid var(--c-muted);border-bottom:1.5px solid var(--c-muted);transform:rotate(45deg)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-content details[open]>summary::after{transform:rotate(-135deg)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-options{display:flex;flex-wrap:wrap;gap:7px;padding:4px 0 16px}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-options button{padding:5px 12px;overflow-wrap:anywhere}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-options small{color:var(--c-muted);font-size:12px}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-content details p{margin:-2px 0 8px}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-recipe{padding:16px 0;border-top:1px solid var(--c-line)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-recipe label{font-size:15px;font-weight:650}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-recipe>div{display:flex;gap:8px;margin:9px 0}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-recipe input{flex:1}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-recipe [data-save-status]{color:var(--c-blue);font-weight:600;margin-top:4px}
+@media(max-width:560px){
+  html[data-ui-v3] #u-hub #hub-detail.v3p-l3 dialog.v3s-modal{margin:auto auto 0;width:100vw;max-height:92dvh;max-height:calc(100dvh - max(14px,env(safe-area-inset-top)));border-radius:20px 20px 0 0;border-width:1px 0 0}
+  html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-modal>:is(header,footer,.v3s-content){padding-left:16px;padding-right:16px}
+  html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-content .v3s-range{padding-left:12px;padding-right:12px}
+}
+@media(max-height:540px){
+  html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-modal>header,html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-modal>footer{padding-top:6px;padding-bottom:6px}
+  html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-modal>header p{display:none}
+}
+/* Supplemental historical distributions */
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-panel{max-width:100%;padding-bottom:12px}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-panel>p{font-size:14px;color:var(--c-muted);margin:5px 0 14px;line-height:1.5}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-panel h5{font:650 17px/1.3 var(--c-head);letter-spacing:-.01em;color:var(--c-text);margin:24px 0 6px;padding-top:16px;border-top:1px solid var(--c-line)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:14px;margin:16px 0 20px}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-facts small{display:block;font-size:13px;color:var(--c-muted)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-facts b{display:block;font:650 21px/1.4 var(--c-head);font-variant-numeric:tabular-nums}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-table{max-width:100%;overflow:auto;margin:18px 0}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-panel table{width:100%;border-collapse:collapse;color:var(--c-text);font:400 14px/1.3 var(--c-body)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-panel table :is(th,td){border-bottom:1px solid var(--c-line);padding:7px 6px;text-align:right;white-space:nowrap}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-panel table th:first-child{text-align:left}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-panel th{font-weight:500}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-panel th:first-child{text-align:left}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-panel thead th{color:var(--c-muted);font-size:13px}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-panel .is-now{background:color-mix(in srgb,var(--c-blue) 10%,transparent)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-panel .is-now small{display:block;font-size:12px;color:var(--c-blue);font-weight:650}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-panel td button{border:0;padding:0 6px;color:var(--c-blue)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-meter{display:grid;grid-template-columns:minmax(66px,27%) minmax(40px,1fr) minmax(55px,auto);gap:12px;align-items:center;min-height:38px;line-height:1.3}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-meter>div{position:relative;height:9px;border-radius:3px;background:var(--c-line)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-meter i{display:block;height:100%;background:var(--c-blue);border-radius:3px}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-meter b{position:absolute;top:-4px;bottom:-4px;width:2px;background:var(--c-text)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-meter strong{text-align:right;font-weight:600}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-panel>p:last-child{font-size:13px;margin-top:20px}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-characters{max-height:405px}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-characters thead th{position:sticky;top:0;background:var(--c-bg);z-index:1}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-soccer-shots{display:grid;gap:12px;padding:0;margin:16px 0;list-style:none}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-soccer-shots li{display:grid;grid-template-columns:minmax(92px,30%) 1fr minmax(48px,auto);gap:12px;align-items:center}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-soccer-shots li small{display:block;font-size:12px;color:var(--c-muted)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-soccer-shots li strong{text-align:right;font-size:14px;font-weight:600}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-soccer-shots li>div span{display:block;background:color-mix(in srgb,var(--c-blue) 24%,transparent);height:10px;overflow:hidden;border-radius:3px}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-soccer-shots li>div i{display:block;background:var(--c-blue);height:100%}
+/* Keep the published price visible in the sheet. A dashed ring always marks
+   an estimate using the selected records. No grade or stake belongs to it. */
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-estimate:empty{display:none}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-estimate{flex:none;min-width:0;font-size:13px;line-height:1.4;color:var(--c-muted);font-variant-numeric:tabular-nums}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-estimate small{display:block;font-size:13px;line-height:1.4;color:var(--c-muted)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-estimate strong{color:var(--c-text);font-weight:650}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-estimate>.v3s-official{font-size:13px;line-height:1.45}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-estimate>.v3s-official strong{font-size:15px;margin-left:4px}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-modal>.v3s-estimate{padding:10px 20px;background:var(--c-bg);border-bottom:1px solid var(--c-line)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-tools>.v3s-estimate{margin-top:12px;padding:10px 12px;border:1px solid var(--c-line);border-radius:12px}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-estimate .v3s-verified{display:flex;align-items:center;gap:12px;min-width:0}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-estimate .v3s-official+*{margin-top:6px}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-verified>b{width:58px;height:58px;display:grid;place-items:center;flex:none;color:var(--c-text);font:650 14px/1.2 var(--c-head);font-variant-numeric:tabular-nums;letter-spacing:-.02em;white-space:nowrap;border:2px solid var(--c-blue);border-radius:50%}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-verified.is-sample>b{border-style:dashed}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-verified strong{font-size:14px}
+@media(max-height:580px){
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-modal>.v3s-estimate{padding:4px 14px;max-height:25dvh;overflow:auto}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-modal>.v3s-estimate .v3s-verified>b{width:auto;height:auto;border-width:1px;padding:4px;border-radius:6px}
+}
+/* Sport details size to the research column and use the active member theme. */
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-sport{container-type:inline-size}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-sport [data-split-action=explore]{margin-top:14px;color:var(--c-blue)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-sport :is(.v3s-team,.v3s-prices)>p{margin:0 0 12px;color:var(--c-muted)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-conditions{display:flex;flex-wrap:wrap;gap:10px;margin:18px 0}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-conditions>div{flex:1 1 86px;min-width:0;display:flex;flex-direction:column;gap:6px}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-conditions svg{color:var(--c-blue);width:24px;height:24px}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-conditions small{color:var(--c-muted);font-size:13px}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-conditions b{font:650 clamp(18px,5cqi,25px)/1.15 var(--c-head);font-variant-numeric:tabular-nums;letter-spacing:-.02em}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-shot-view{display:flex;flex-wrap:wrap;align-items:center;gap:16px;margin:18px 0}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-shot-view>div{flex:1 1 276px;min-width:0}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-court{flex:1 1 265px;min-width:0;max-width:365px;margin:0 auto}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-court svg{display:block;width:100%;height:auto}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-court figcaption{font-size:13px;color:var(--c-muted);text-align:center}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-markings>*{stroke:color-mix(in srgb,var(--c-muted) 62%,transparent);stroke-width:1.25;fill:none}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-markings rect{fill:color-mix(in srgb,var(--c-blue) 4%,transparent)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-zones rect{fill:var(--c-raise);stroke:color-mix(in srgb,var(--c-blue) 54%,transparent)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-zones text{fill:var(--c-blue);font:650 13px var(--c-body);font-variant-numeric:tabular-nums}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-shot-key{display:flex;gap:12px;flex-wrap:wrap;font-size:13px;color:var(--c-muted)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-shot-key span{display:inline-flex;align-items:center;gap:6px}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-shot-key span:before{content:'';display:block;width:14px;height:7px;border-radius:2px;background:var(--c-blue)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-shot-key span+span:before{width:2px;height:14px;background:var(--c-text)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-shot{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px 10px;margin-top:16px}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-shot :is(strong,b){font-weight:650}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-shot :is(span,small){font-size:13px;color:var(--c-muted)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-shot span b{color:var(--c-text)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-shot>div{flex-basis:100%;position:relative;background:var(--c-line);height:7px;border-radius:3px}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-shot>div i{display:block;height:100%;border-radius:3px;background:var(--c-blue)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-shot>div b{position:absolute;width:2px;top:-3px;bottom:-3px;transform:translateX(-1px);background:var(--c-text)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-sport table.v3s-tennis{table-layout:fixed;margin:18px 0}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-sport table.v3s-tennis :is(th,td){white-space:normal;padding:10px 4px}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-sport table.v3s-tennis thead th:not(:first-child){color:var(--c-text);font-weight:650}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-sport table.v3s-tennis th:first-child{width:35%;color:var(--c-muted);padding-left:0}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-sport table.v3s-tennis td{font-weight:600}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-prices .v3s-facts{grid-template-columns:repeat(3,minmax(0,1fr));text-align:center}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-prices .v3s-facts>div{display:flex;flex-direction:column}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-prices .v3s-facts small:first-child{flex:1}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-squads{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(295px,100%),1fr));gap:16px}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-team summary{display:flex;gap:6px;align-items:center;min-height:44px;cursor:pointer;font-weight:550;color:var(--c-blue)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-team summary:after{content:'+';font-size:20px;margin-left:auto}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-team details[open] summary:after{content:'−'}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-team :is(ul,li){list-style:none;margin:0;padding:0}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-players li,html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-team-form>div{display:flex;justify-content:space-between;align-items:center;gap:12px;border-bottom:1px solid var(--c-line);padding:10px 0}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-team-form{margin:0}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-team-form dd{margin:0;font-weight:650;flex:none}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-players small{font-size:13px;color:var(--c-muted);text-align:right}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-pitch{--field:color-mix(in srgb,var(--c-muted) 35%,transparent);position:relative;isolation:isolate;overflow:hidden;border:1px solid var(--field);border-radius:14px;background:linear-gradient(transparent calc(50% - .5px),var(--field) 50%,transparent calc(50% + .5px)),repeating-linear-gradient(0deg,color-mix(in srgb,var(--c-over) 7%,transparent) 0 12.5%,color-mix(in srgb,var(--c-over) 11%,transparent) 12.5% 25%);padding:12px 4px;display:grid;grid-template-rows:repeat(4,1fr);gap:14px;min-height:340px}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-pitch:before,html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-pitch:after{content:'';position:absolute;left:50%;width:48%;height:14%;border:1px solid var(--field);transform:translateX(-50%);z-index:-1}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-pitch:before{top:-1px}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-pitch:after{bottom:-1px}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-pitch ul{display:flex;gap:3px;justify-content:space-evenly;align-items:center}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-pitch li{flex:1;display:grid;justify-items:center;gap:5px;text-align:center;max-width:44%;font:550 12px/1.2 var(--c-body);text-wrap:balance}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-pitch li span{width:15px;height:15px;background:var(--c-blue);border:2px solid var(--c-bg);box-shadow:0 0 0 1px var(--c-blue);border-radius:50%}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-pitch ul:last-child li span{background:var(--c-text);box-shadow:0 0 0 1px var(--c-text)}

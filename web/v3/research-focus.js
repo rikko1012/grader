@@ -1,0 +1,219 @@
+/* Matchup research. Request a single visible tool. No saves and no recalculation of the official read. */
+(function(root){
+ 'use strict';
+ const V=root.ScoutV3;
+ const e=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+ const n=Number.isFinite, prob=x=>n(x)&&x>=0&&x<=1, pct=x=>prob(x)?(x*100).toFixed(1)+'%':'—';
+ const f=(x,d=1)=>n(x)?Number(x.toFixed(d)).toString():'—';
+ const signed=x=>n(x)?(x>0?'+':'')+f(x,2):'—';
+ const list=a=>Array.isArray(a)?a:[];
+ const mean=a=>a.length?a.reduce((a,b)=>a+b,0)/a.length:null;
+ const stat=r=>r.market.stat_label||r.market.stat;
+ const states=new WeakMap();
+ const tabs={matchup:'Series length',similar:'Against this team',role:'Role & results'};
+ let sequence=0;
+ const text=(main,small='')=>'<b>'+e(main)+'</b>'+(small?'<small>'+e(small)+'</small>':'');
+ const metric=(m,s)=>'<div>'+text(m,s)+'</div>';
+ const group=(...items)=>'<div class="rf-metrics">'+items.filter(Boolean).join('')+'</div>';
+ const note=x=>'<p>'+e(x)+'</p>';
+ const opts=(type,name,values,v)=>'<select data-rf-opt="'+type+'" aria-label="'+e(name)+'">'+values.map(([id,l])=>'<option value="'+e(id)+'"'+(v===String(id)?' selected':'')+'>'+e(l)+'</option>').join('')+'</select>';
+ const table=(labels,rows)=>'<div class="rx-scroll" tabindex="0" role="region" aria-label="'+e(labels.join(', '))+'"><table><thead><tr>'+labels.map(t=>'<th scope="col">'+e(t)+'</th>').join('')+'</tr></thead><tbody>'+rows.map(row=>'<tr>'+row.map(v=>'<td>'+v+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>';
+ const button=(k,txt,v='',extra='')=>'<button type="button" data-rf="'+k+'" value="'+e(v)+'" '+extra+'>'+e(txt)+'</button>';
+ function day(value){
+   const stamp=new Date(/^\d{4}-\d\d-\d\d$/.test(value)?value+'T12:00:00':value);
+   return n(+stamp)?stamp.toLocaleDateString(undefined,{month:'short',day:'numeric'}):'—';
+ }
+ function identity(r){
+   return {sport:r.sport,book:r.offer.platform,id:r.offer.offer_id,revision:r.offer.revision,
+     event:r.event.id,player:r.player.key,team:r.player.team,opponent:r.player.opponent,stat:r.market.stat,
+     period:r.market.period,line:r.offer.line,start:r.event.start_utc,lock:r.event.lock_utc||r.event.start_utc};
+ }
+ function same(s,doc,tab){
+   if(!doc?.anchor||doc.tab!==tab||!doc.data||typeof doc.data!=='object')return false;
+   const k=identity(s.ctx.r);
+   return k.revision&&k.event&&n(k.line)&&Object.keys(k).every(i=>(doc.anchor[i]??null)===(k[i]??null));
+ }
+ function pathModel(d,r,now){
+   if(!d||![3,5].includes(d.bo)||!prob(d.price?.p_team)||d.score?.bo!==d.bo||d.score?.basis!=='derived')return null;
+   if(r.event.best_of!=null&&+r.event.best_of!==d.bo)return null;
+   const at=Date.parse(d.price.seen_at),expiry=Date.parse(d.price.expires_at);
+   if(r.sport==='cs2'&&!(at<=now&&expiry>now))return null;
+   if(!(Date.parse(r.event.lock_utc||r.event.start_utc)>now))return null;
+   const need=(d.bo+1)/2, paths=[];
+   for(let lost=0;lost<need;lost++){
+     const win=d.score.scores?.[need+'-'+lost], loss=d.score.scores?.[lost+'-'+need];
+     if(!prob(win)||!prob(loss))return null;
+     paths.push({win,loss,maps:need+lost});
+   }
+   const exp=paths.reduce((sum,x)=>sum+(x.win+x.loss)*x.maps,0);
+   const won=paths.reduce((sum,x)=>sum+x.win,0), lost=paths.reduce((sum,x)=>sum+x.loss,0);
+   if(Math.abs(won+lost-1)>.001||Math.abs(won-d.price.p_team)>.002||!n(d.score.expected_maps)||Math.abs(exp-d.score.expected_maps)>.003)return null;
+   return {probLast:Math.min(1,paths.at(-1).win+paths.at(-1).loss),paths,exp:d.score.expected_maps,need};
+ }
+ function series(s,d){
+   const {r,header}=s.ctx, now=header.now?.()??Date.now();
+   const valid=pathModel(d,r,now);if(!valid)return '';
+   const {paths,exp,probLast,need}=valid;
+   const costs=d.price,team=r.player.team,opp=r.player.opponent;
+   const summary=group(metric(pct(probLast),'Reaches map '+d.bo),metric(f(exp,2),'Expected maps'),metric(pct(costs.p_team),team+' win chance'));
+   const bar=(x,sc)=>'<div><span>'+sc+'</span><span><i style="width:'+x*100+'%"></i></span><b>'+pct(x)+'</b></div>';
+   const breakdown='<div class="rf-paths"><div><b>'+e(team)+'</b>'+paths.map(({win},i)=>bar(win,need+'–'+i)).join('')+'</div><div><b>'+e(opp)+'</b>'+
+     paths.map(({loss},i)=>bar(loss,i+'–'+need)).join('')+'</div></div>';
+   const records=list(d.recent).filter(x=>!!x.opp&&prob(x.win_p)&&['W','L'].includes(x.result));
+   const near=records.length&&Number.isSafeInteger(d.n)&&d.n>=records.length&&Number.isSafeInteger(d.won)&&
+     d.won>=0&&d.won<=d.n&&prob(d.band)?'<details><summary>'+e(d.won+(d.won===1?' win':' wins')+' in '+d.n+' series at similar prices')+'</summary>'+
+     note('Within '+f(d.band*100)+' percentage points of this team’s series price. Showing '+records.length+' with complete records.')+
+     table(['Date','Opponent','Win chance','Result'],records.map(x=>[e(day(x.date)),e(x.opp),pct(x.win_p),text(x.result,x.score)]))+'</details>':'';
+   const impact=d.bo===3&&['maps13','maps1_3'].includes(r.market.period)?
+       'A 2–0 series finishes in two maps. This market can include a third.':
+       ['map1','maps12','maps1_2'].includes(r.market.period)?'Extra maps do not count toward this line.':'';
+   return '<h4>Does it go the distance?</h4>'+summary+breakdown+
+     note('Best of '+d.bo+' · '+(costs.source||'Series price')+(r.sport==='lol'?' saved with the forecast':'')+'. Estimates assume independent maps with the same win chance on each. '+impact)+near;
+ }
+ function peers(s,d){
+   const r=s.ctx.r, rows=list(d.rows).filter(x=>n(x.value)&&x.player&&x.date), o=s.filters;
+   if(!rows.length)return '';
+   const role=[...new Set(rows.map(x=>x.role).filter(x=>typeof x==='string'&&x))].sort();
+   const spots=[...new Set(rows.map(x=>x.spot).filter(x=>Number.isInteger(x)&&x>=1&&x<=5))].sort();
+   const price=rows.some(x=>prob(x.win_p));
+   const options=(role.length?opts('role','Filter by role',[['','All roles'],...role.map(x=>[x,x])],o.role):'')+
+     (spots.length?opts('spot','Filter by finish',[['','All finishes'],...spots.map(x=>[x,'Finished #'+x])],o.spot):'')+
+     (price?opts('odds','Prior win chance',[['','Any price'],['fav','Favorites'],['dog','Underdogs'],['even','40–60%']],o.odds):'');
+   const selected=rows.filter(x=>(!o.role||o.role===x.role)&&(!o.spot||String(x.spot)===o.spot)&&
+      (!o.odds||prob(x.win_p)&&(o.odds==='fav'?x.win_p>.5:o.odds==='dog'?x.win_p<.5:x.win_p>=.4&&x.win_p<=.6)));
+   const header='<h4>Players who faced '+e(r.player.opponent)+'</h4>'+
+     note(stat(r)+' · '+(r.market.period_label||r.market.period)+(n(d.days)?' · Last '+d.days+' days':'')+(d.trimmed?' · Latest results shown':''))+
+     (options?'<div class="rf-options">'+options+'</div>':'');
+   if(!selected.length)return header+note('No appearances match these filters.')+button('reset','Clear filters');
+   const priced=selected.filter(x=>n(x.line)), over=priced.filter(x=>x.value>x.line).length, under=priced.filter(x=>x.value<x.line).length;
+   const scored=selected.filter(x=>n(x.projection)), delta=mean(scored.map(x=>x.value-x.projection));
+   const stats=group(metric(f(mean(selected.map(x=>x.value)),2),'Avg. across '+selected.length+' appearances'),
+     priced.length?metric(over+' O · '+under+' U',priced.length+' saved lines · '+(priced.length-under-over)+' pushes'):'',
+     delta!=null?metric(signed(delta),'Avg. result − projection'):'');
+   const explain=delta!=null?note('Across '+scored.length+' saved projections in this sample, results averaged '+(delta===0?'exactly the projection':f(Math.abs(delta),2)+' '+(delta>0?'above':'below')+' the projection')+'.'+
+     (scored.length<8?' Small sample.':'')+' This comparison leaves the current grade unchanged.'):'';
+   const shown=selected.slice(0,s.count), log=table(['Player','Series','Result','Own line','Projection','Difference','Win chance'],
+     shown.map(x=>[text(x.player,[x.team,x.role].filter(Boolean).join(' · ')),text(day(x.date),x.spot?'Finished #'+x.spot:''),
+       text(f(x.value),n(x.line)?x.value>x.line?'Over':x.value<x.line?'Under':'Push':''),
+       text(f(x.line),x.book),f(x.projection),n(x.projection)?signed(x.value-x.projection):'—',pct(x.win_p)]));
+   return header+stats+explain+log+(shown.length<selected.length?button('more','Show more · '+shown.length+' of '+selected.length):'')+
+     note('Finish ranks each player within the team for this stat. Each appearance is counted once. Missing prices and forecasts stay blank.');
+ }
+
+ function role(s,d){
+   const r=s.ctx.r, games=d.games??d.maps;
+   const first=[d.role,d.role_change?'Recent role change':'',d.stand_in===true?'Stand-in':''].filter(x=>typeof x==='string'&&x);
+   const head=group(n(d.spot)&&n(d.of)?metric('#'+d.spot+' of '+d.of,'Team kill share rank'):'',
+     prob(d.kill_share)?metric(pct(d.kill_share),'Team kills'):'',
+     prob(d.kill_participation)?metric(pct(d.kill_participation),'Kill participation'):'',
+     n(d.gpm)?metric(f(d.gpm,0),'Gold / min'):'',n(d.cs_per_min)?metric(f(d.cs_per_min,2),'CS / min'):'',
+     n(d.kda)?metric(f(d.kda,2),'KDA'):'');
+   const records=list(d.heroes||d.champions).filter(x=>typeof (x.hero||x.champion)==='string'&&n(x.avg)&&Number.isInteger(x.games)&&x.games>0);
+   const gameLabel=r.sport==='dota'?'Hero':'Champion';
+   const log=records.length?'<h4>'+gameLabel+' results</h4>'+table([gameLabel,'Maps','Average per map'],records.map(x=>[text(x.hero||x.champion),x.games,f(x.avg,2)])):'';
+   const a=d.wins_losses?.win,b=d.wins_losses?.loss;
+   const compare=a?.n>0&&b?.n>0&&n(a.avg)&&n(b.avg)&&d.wins_losses?.line===r.offer.line;
+   let content='';
+   if(compare){
+     const marks=(group,label)=>[text(label,group.n+' series'),f(group.avg,2),group.over??'—',group.under??'—',group.push??'—'];
+     content='<h4>How much does a win matter?</h4>'+
+       note((r.market.period_label||r.market.period)+' · '+stat(r)+' against '+r.offer.line+' · last 12 months')+
+       table(['Team','Average','Over','Under','Push'],[marks(a,'Wins'),marks(b,'Losses')]);
+     const win=s.weight??50, total=(a.avg*win+b.avg*(100-win))/100;
+     content+='<div class="rf-test"><label>Try a win chance for '+e(r.player.team)+
+       '<output>'+win+'%</output><input type="range" data-rf-win min="0" max="100" step="1" value="'+win+'" /></label>'+
+       '<div><span>'+e(stat(r))+' at this mix</span><b>'+f(total,2)+'</b></div></div>'+
+       note('Start at a 50/50 split. Move the slider to blend these two historical averages. This does not change the projection, grade or stake.'+
+       (Math.min(a.n,b.n)<8?' One group has fewer than eight series.':''));
+   }
+   if(!content&&!records.length&&!first.length&&head===group())return '';
+   return '<h4>'+e(first.join(' · ')||'Role in the lineup')+'</h4>'+
+     note([n(games)?games+' maps':'',stat(r),'All maps'].filter(Boolean).join(' · '))+head+content+log;
+ }
+ function visible(s){
+   const {head,r,doc}=s.ctx;
+   if(!head.isConnected||head.__v3Card?.doc!==doc||head.__v3Card.member!==s.member||
+      states.get(doc)!==s||JSON.stringify(identity(r))!==s.id||head.parentElement?.dataset.v3tab!=='matchup')return null;
+   return head.parentElement.querySelector('[data-rf-panel="'+s.token+'"]');
+ }
+ function paint(s){
+   const el=visible(s);
+   if(!el)return;
+   const key=s.tab, data=s.cache.get(key), tabsToShow=s.names;
+   let body='';
+   if(data?.data)body=({matchup:series,similar:peers,role})[key](s,data.data);
+   if(!body&&s.waiting.has(key))body='<p role="status">Loading '+e(tabs[key].toLowerCase())+'…</p>';
+   else if(!body&&data?.retry)body=note('This source hasn’t returned yet.')+button('retry','Try again');
+   else if(!body&&data)body=note(({similar:'No verified games against this opponent for the selected market.',
+     matchup:'A series price and confirmed match format are needed to estimate map count.',role:'No matching role or lineup data for this period.'})[key]);
+   if(!body)body=note('Select a question to see the evidence for this line.');
+   const markup=(tabsToShow.length>1?'<div class="rf-tabs" role="group" aria-label="Matchup tools">'+tabsToShow.map(t=>button('tab',tabs[t],t,'aria-pressed="'+(key===t)+'"')).join('')+'</div>':'')+body;
+   if(el._rf===markup)return;
+   const focused=el.contains(document.activeElement)?document.activeElement:null;
+   el._rf=markup;el.innerHTML=markup;
+   if(focused){
+     const target=Array.from(el.querySelectorAll('button,select')).find(i=>focused.dataset.rfOpt?
+         i.dataset.rfOpt===focused.dataset.rfOpt:i.dataset.rf===focused.dataset.rf&&i.value===focused.value);
+     target?.focus({preventScroll:true});
+   }
+   el.onclick=event=>{
+     const b=event.target.closest('button[data-rf]');if(!b)return;
+     const x=b.dataset.rf;
+     if(x==='tab'&&s.names.includes(b.value)){s.tab=b.value;open(s);return;}
+     if(x==='retry'){s.cache.delete(s.tab);open(s);return;}
+     if(x==='more')s.count+=15;
+     if(x==='reset')s.filters=Object.create(null);
+     paint(s);
+   };
+   el.onchange=event=>{
+     const k=event.target.dataset.rfOpt;
+     if(!['odds','role','spot'].includes(k))return;
+     s.filters[k]=event.target.value;s.count=15;paint(s);
+   };
+   el.oninput=event=>{
+     const input=event.target;
+     if(!input.hasAttribute('data-rf-win')||s.tab!=='role')return;
+     const w=data?.data?.wins_losses;if(!w)return;
+     const win=input.valueAsNumber;s.weight=win;
+     el.querySelector('.rf-test output').textContent=win+'%';
+     el.querySelector('.rf-test b').textContent=f((win*w.win.avg+(100-win)*w.loss.avg)/100,2);
+   };
+ }
+ async function open(s){
+   if(!visible(s))return;
+   const {r,header}=s.ctx, k=s.tab, c=s.cache.get(k);
+   const now=header.now?.()??Date.now();
+   if(c&&c.expiry>now||s.waiting.has(k)){paint(s);return;}
+   s.cache.delete(k);s.waiting.add(k);paint(s);
+   const args=new URLSearchParams({sport:r.sport,tab:k,id:r.offer.offer_id,book:r.offer.platform,revision:r.offer.revision});
+   try{
+     const doc=await header.api('research-focus?'+args);
+     const expiry=k==='matchup'?Math.min(Date.parse(doc?.data?.price?.expires_at)||Infinity,Date.parse(r.event.lock_utc||r.event.start_utc)):Infinity;
+     if(same(s,doc,k))s.cache.set(k,{data:doc.data,expiry:Math.min(now+120000,expiry)});
+     else s.cache.set(k,{expiry:now+30000});
+     if(k==='matchup'&&expiry>now&&expiry-now<24*3600*1000){
+       clearTimeout(s.timer);
+       s.timer=setTimeout(()=>{if(s.tab===k&&visible(s))paint(s);},Math.max(20,expiry-(header.now?.()??Date.now())+25));
+     }
+   }catch(err){s.cache.set(k,{retry:err?.status!==404,expiry:now+12000});}
+   finally{s.waiting.delete(k);if(visible(s)&&k===s.tab)paint(s);}
+ }
+ function build(ctx){
+   const {doc,r,header}=ctx;
+   if(!header?.features?.focus_tools||!header.api||!r.offer?.revision||!r.player.key||!r.event.id||
+      !['cs2','lol','dota'].includes(r.sport)||doc!==header.doc)return '';
+   const id=JSON.stringify(identity(r));
+   let s=states.get(doc);
+   if(!s||s.id!==id||s.member!==header.member){
+     const names=r.sport==='dota'?['role']:['matchup','similar','role'];
+     s={id,ctx,names,token:++sequence,tab:r.sport==='dota'?'role':'similar',member:header.member,
+       waiting:new Set(),cache:new Map(),count:15,filters:Object.create(null)};
+     states.set(doc,s);
+   }
+   s.ctx=ctx;
+   queueMicrotask(()=>{if(visible(s))open(s);});
+   return '<section data-rf-panel="'+s.token+'" class="rf-panel" aria-label="Deeper matchup research"></section>';
+ }
+ if(typeof module==='object'&&module.exports)module.exports={identity,same,pathModel,series,peers,role};
+ else if(V)V.matchFocus=build;
+})(globalThis);

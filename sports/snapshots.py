@@ -230,6 +230,23 @@ def _stage(mem, name):
     sys.stderr.flush()
 
 
+def _research_inputs(league, players, injuries, events, now, markets=None, memberships=None):
+    """Leave room in the 300 MiB board job for the guarded player pass and final file encoding."""
+    if os.environ.get("SCOUT_RESEARCH_1220") == "0":
+        return {}, {}
+    from . import player_research_boxes, player_research_context
+    try:
+        if (_rss_mb() or 0) < 230:
+            ordered = player_research_boxes.priority(league, players, injuries, events, markets or {}, now, memberships or {})
+            rows = player_research_boxes.read(league, ordered, now)
+            if (_rss_mb() or 0) < 260:
+                return rows, player_research_context.read(league, events, now)
+        sys.stderr.write(f"  snapshots {league}: optional research skipped_memory\n")
+    except Exception as exc:  # an optional source cannot stop the ordinary files
+        sys.stderr.write(f"  snapshots {league}: optional research {type(exc).__name__}\n")
+    return {}, {}
+
+
 def _last_read(con, league, as_of):
     """platform -> newest re-confirmation of any current offer of this league. Walks records_feed_seen from the newest
     sighting per platform: the GROUP BY read every offer revision the league ever stored (2026-10-31: NBA build)."""
@@ -1362,6 +1379,11 @@ def build(con, league, now=None, base=None, history=True, results=True):
     av_held = {}
     lu = _line_usual_pass(league, now, events, teams, cur_team, team_players, inj_cur, av_desig, av_lineup,
                           all_inj_players, players, markets_rows, forecasts)
+    # Optional final-box context for the separate member research panel. Don't modify the history used for
+    # board hit rates, forecast features, player factors or grades. No database access on the HTTP request.
+    from . import player_research_boxes, player_research_context
+    research_boxes, research_context = (_research_inputs(league, pids, injuries, events, now, markets_rows, cur_team)
+                                        if history else ({}, {}))
     view_out = board_view.StreamWriter(root / "board_view.json",       # bv-1 hit rates, streamed per player
                                        {**base_meta, "part": "view", "rule": board_view.VERSION})
     for pid in pids:
@@ -1449,8 +1471,16 @@ def build(con, league, now=None, base=None, history=True, results=True):
             if lvu:
                 pfile["line_vs_usual"] = lvu
         _write(pl_dir / f"{safe_name(pid)}.json", pfile)
-        _write(hi_dir / f"{safe_name(pid)}.json", {**base_meta, "player_id": pid, "family": fam, "games": games})
+        try:
+            peers = (player_research_boxes.named_teammates(pid, mates_out, team_players.get(tid, ()), players)
+                     if league == "nba" and research_boxes else ())
+            extra_history = player_research_boxes.block(league, pid, games, peers, research_boxes)
+            extra_history.update(player_research_context.block(league, pid, next_ev, research_context))
+        except (ValueError, KeyError, TypeError, AttributeError, IndexError, OverflowError):
+            extra_history = {}
+        _write(hi_dir / f"{safe_name(pid)}.json", {**base_meta, "player_id": pid, "family": fam, "games": games, **extra_history})
         n_players += 1
+    del research_boxes, research_context
     sizes["board_view"] = view_out.close()
     # bp-1 (display only): one featured best prop per NBA player and game, from the guarded signals (grade_rules)
     manifest["grade_rules"] = {"sel": {"version": grade_rules.SEL_VERSION, "on": grade_rules.sel_on(league),

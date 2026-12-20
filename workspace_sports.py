@@ -14,6 +14,7 @@ each record as bytes: at most MAX_RECORDS records per league are held, every Pri
 the limit only the least useful sportsbook / exchange rows are left out, counted on the board, never in feed order)."""
 from offer_contracts.projection_hold import initial_reason, original_side_reason
 import board_parity
+import research_trends
 import card_grade_inputs
 import line_usual
 import offer_sides
@@ -119,6 +120,13 @@ _BOARD_BREAK = {
        for sport in ("soccer", "tennis") for part in ("", "research")},
     **{("/api/sports/newsports/board", sport, ""): {"until": 0.0}
        for sport in ("mlb", "nhl", "wnba", "cfb", "cbb", "cod", "valorant")},
+    # The optional directory refresh must not stall a player file or slip
+    # validation if a sports worker times out while loading its saved index.
+    **{("/api/sports/research-catalog", sport, ""): {"until": 0.0}
+       for sport in ("nba", "nfl", "soccer", "tennis", "mlb", "nhl", "wnba", "cfb", "cbb", "cod", "valorant")},
+    # B5 loads stored revisions only after a card is visible. A cold or slow
+    # archive must not block the player's current line or a live slip check.
+    **{("/api/sports/archive", league, ""): {"until": 0.0} for league in LEAGUES},
 }
 
 
@@ -126,6 +134,8 @@ def _hold(path, query):
     q = query or {}
     if path == "/api/sports/board":
         key = (path, q.get("league"), q.get("part", "primary"))
+    elif path == "/api/sports/archive":
+        key = (path, q.get("league"), "")
     elif path == "/api/sports/expansion/board" and q.get("research") == "1":
         key = (path, q.get("sport"), "research")
     else:
@@ -797,6 +807,7 @@ def record_of(lg, doc, m, q, view):
                      "validation": {"kind": "research", "label": "Grader grade" if grade else (one or HOLD_LABEL),
                                     "detail": "Grader grade. Stakes remain 0." if grade else reason}},
            "history": {"l5": _tally(a[4:8] if a else None), "l10": _tally(a[:4] if a else None), "l20": _tally((v.get("lines20") or {}).get(line_key(line))) if line is not None else None, "avg": None, "recent": None,
+                       **(research_trends.fields(v.get("recent20"), line, _tally(a[:4])) if a else {}),
                        **(_board_columns(v, line, opp) if workspace_h2h.board_enabled() else {})},
            "market_chance": {"p_over": mkc["po"], "p_under": mkc["pu"], "sources": mkc.get("n")} if mkc else None,
            "state": {"kind": "ok", "reason": None}}
@@ -1939,8 +1950,16 @@ def trim(doc, league=None):
     of each market, and each of the player's forecasts with its distribution ladder - values as served, nothing recomputed."""
     if "games" in doc:
         lg = {"basketball": "nba", "football": "nfl"}.get(doc.get("family"))      # B8: one team code
-        return {"games": [{"start_utc": g.get("start_utc"), "opponent": _team(g.get("opponent"), lg), "opp_id": (g.get("opponent") or {}).get("team_id"), "home": g.get("home"), "played": g.get("participation") == "played", "values": g.get("values") or {},
+        boxes = doc.get("research_boxes") if isinstance(doc.get("research_boxes"), dict) else {}
+        return {"player_id": doc.get("player_id"), "league": lg or league,
+                **({"research_context": doc["research_context"]} if isinstance(doc.get("research_context"), dict) else {}),
+                "games": [{"start_utc": g.get("start_utc"), "opponent": _team(g.get("opponent"), lg), "opp_id": (g.get("opponent") or {}).get("team_id"), "home": g.get("home"), "played": g.get("participation") == "played", "values": g.get("values") or {},
                            "season": g.get("season"), "season_type": g.get("season_type"),
+                           # The private, bounded player-file cache also serves player_research. Keep the original game
+                           # identity, team that night and scoped box values here. /line still selects its existing fields.
+                           "event_id": g.get("event_id"), "team": _team(g.get("team"), lg),
+                           "period_values": g.get("period_values") or {},
+                           **({"box": boxes[g["event_id"]]} if g.get("event_id") in boxes else {}),
                            "parts": {k: v for k, v in (g.get("parts") or {}).items() if k in OPP_PARTS and v is not None}} for g in (doc.get("games") or [])[:SPLIT_GAMES]]}
     f = doc.get("factors") or {}
     fcs = doc.get("forecasts") or {}

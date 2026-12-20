@@ -19,6 +19,7 @@ A leg is rebuilt from the snapshot on every check: client fields are compared, n
 import gzip
 import hashlib
 import json
+import research_trends
 import os
 import re
 import sys
@@ -327,7 +328,7 @@ def reset():
         _ST["sports"] = False
     _PRIVATE.clear()
     _SNAP.update(at=0.0, body=None, index={}, props={}, last={}, doc=None, gen=0, feeds={})
-    _HITS_DOC.update(body=None, at=0.0, ttl=HITS_TTL, key=None, cursor=0, rows={}, sigs={}, open=None, built_for=None)
+    _HITS_DOC.update(body=None, at=0.0, ttl=HITS_TTL, key=None, cursor=0, rows={}, sigs={}, open=None, built_for=None, published=None)
     _hits_reset()
     _SLIP_POOL.clear()
     _LAST_BANDS.clear()
@@ -1353,25 +1354,27 @@ def _context(srv, fc, saved=None):
     return {"rows": out}
 
 
-def _line_body(srv, book, rid):
-    x = _SNAP["index"].get((book, rid))
+def _line_body(srv, book, rid, snap=None):
+    snap = _SNAP if snap is None else snap
+    x = snap["index"].get((book, rid))
     if x is None:
         return 404, {"error": "not found"}
     tm = _Steps()
     try:
-        return _line_body_timed(srv, x, tm)
+        return _line_body_timed(srv, x, tm, snap)
     finally:
         tm.done("cs2")
 
 
-def _line_body_timed(srv, x, tm):
+def _line_body_timed(srv, x, tm, snap=None):
+    snap = _SNAP if snap is None else snap
     fc = forecast_for(srv, x)
     tm.mark("forecast")
     rec = record_of(x)
     prop_key = (rec["event"]["id"], rec["player"]["key"], x.get("prop"), x.get("scope") or "12")
     books = []
-    for bk, i in _SNAP["props"].get(prop_key, []):
-        o = _SNAP["index"].get((bk, i))
+    for bk, i in snap["props"].get(prop_key, []):
+        o = snap["index"].get((bk, i))
         if o is not None:
             r = record_of(o)
             books.append({"platform": bk, "platform_label": LABEL.get(bk, bk), "row_id": i, "key": r["key"], "line": o.get("line"), "line_type": line_type_of(o),
@@ -1412,7 +1415,7 @@ def _line_body_timed(srv, x, tm):
         hist["closing"] = closing                      # SCOUT_CLOSING_LINES: only when a past game has a saved closing line
     tm.mark("closing")
     if os.environ.get("SCOUT_LINE_HISTORY") == "1":     # lh-1 (workspace_linehist.py): every app's moves + closing markers, display only
-        _line_history(srv, x, prop_key, full, hist)
+        _line_history(srv, x, prop_key, full, hist, snap)
     tm.mark("line_history")
     card = _cs2_card(x, saved)
     tm.mark("cs2_card")
@@ -1524,12 +1527,13 @@ def _closing(srv, x, full):
         return None
 
 
-def _line_history(srv, x, prop_key, full, hist):
+def _line_history(srv, x, prop_key, full, hist, snap=None):
     """SCOUT_LINE_HISTORY: the card's line history (one line per app) and closing markers. Never breaks /line."""
     try:
         import workspace_linehist
         import closing_lines as cl
-        sib = [_SNAP["index"].get(k) for k in _SNAP["props"].get(prop_key, [])]
+        snap = _SNAP if snap is None else snap
+        sib = [snap["index"].get(k) for k in snap["props"].get(prop_key, [])]
         args = (cl.norm(_nick(x)), x.get("prop"), str(x.get("scope") or "12"), _book(x), line_type_of(x))
         lh = workspace_linehist.block(srv, x, sib, full, args)
         if lh:
@@ -1643,6 +1647,8 @@ def ui_1209_features():
 
 
 def get_me(h, srv, q, member, scratch, name):
+    import research_focus
+    import research_pool
     import workspace_alerts
     import workspace_market_edge
     expansion = [s for s in ('soccer', 'tennis') if os.getenv(f'SCOUT_{s.upper()}_ENABLED') == '1']
@@ -1674,6 +1680,9 @@ def get_me(h, srv, q, member, scratch, name):
                                      **({"genie": True} if os.environ.get("SCOUT_GENIE") == "1" else {}),
                                      **({"genie_persona": True} if os.environ.get("SCOUT_GENIE") == "1" and os.environ.get("SCOUT_GENIE_PERSONA") == "1" else {}),
                                      **_extra_books(), **board_parity.features(), **ui_1209_features(), **build_modes.features(sports),
+                                     **({"focus_tools": True} if research_focus.enabled() and _v3_request(h) else {}),
+                                     **({"view_build": [s for s in SLIP_SPORTS if sports.get(s)]}
+                                        if research_pool.enabled() and _v3_request(h) else {}),
                                      **({"pickem_ev": True} if os.getenv("SCOUT_PICKEM_EV", "").strip() == "1" else {}),
                                      **(workspace_market_edge.features() if workspace_market_edge.enabled() else {}),
                                      **({"board_h2h": _board_columns(srv)} if workspace_h2h.board_enabled() else {})}})
@@ -2037,10 +2046,22 @@ def _line_shared(h, srv, q):
     return _line_for(srv, sport, book, rid)
 
 
+def _research_cut(snap):
+    """A compact reference to this publication, never the board itself in a shared-cache key."""
+    if snap is None:
+        return None
+    gen, at = snap.get("gen"), snap.get("at")
+    if gen is not None or at is not None:
+        return gen, at
+    body = snap.get("body")
+    return hashlib.sha256(body).digest() if isinstance(body, bytes) else None
+
+
 def _line_for(srv, sport, book, rid):
     """(status, body bytes) of one line's research doc (shared single flight), or None when it is not on a board now."""
     import book_providers
     state = ()                                     # lw-1209: the NFL / NBA card's record + withheld-line state (line_state)
+    pin = os.environ.get("SCOUT_RESEARCH_1220") != "0"
     if book not in BOOKS and book in book_providers.providers() and str(rid).startswith("x-"):
         # audit 2026-11-05 A2/B4: an extra book's line (Sleeper, Dabble) opens the board player's research doc at its own line.
         # card-why 2026-11-06: NBA / NFL too; a FanDuel / BetRivers row of the sports board itself (no "x-" id) keeps its own doc
@@ -2050,15 +2071,24 @@ def _line_for(srv, sport, book, rid):
         import workspace_books
         fn = lambda: workspace_books.line_doc(srv, sport, book, rid)
     elif sport == "cs2":
-        if book not in BOOKS or snapshot(srv) is None or (book, rid) not in _SNAP["index"]:
+        # CS2 and LoL publish by replacing fields of the same mapping. Copy its
+        # outer shell before reading the revision, row, history and sibling lines.
+        snap = snapshot(srv) if book in BOOKS else None
+        if pin and snap is not None:
+            snap = dict(snap)
+            state = (_research_cut(snap),)
+        if snap is None or (book, rid) not in snap["index"]:
             return None
-        fn = lambda: _line_body(srv, book, rid)
+        fn = (lambda: _line_body(srv, book, rid, snap)) if pin else (lambda: _line_body(srv, book, rid))
     elif sport == "lol":
         mod = _adapter("lol")
         snap = mod.snapshot(srv)
+        if pin and snap is not None:
+            snap = dict(snap)
+            state = (_research_cut(snap),)
         if snap is None or (book, rid) not in snap["index"]:
             return None
-        fn = lambda: mod.line_doc(srv, book, rid)
+        fn = (lambda: mod.line_doc(srv, book, rid, snap=snap)) if pin else (lambda: mod.line_doc(srv, book, rid))
     else:
         mod = _adapter(sport)
         snap = mod.snapshot(srv, sport)
@@ -2075,6 +2105,10 @@ def _line_for(srv, sport, book, rid):
             # lw-1209 (NFL / NBA): the card key carries the record's revision, hold / withheld mark and the prop's withheld
             # lines, and the doc is built from that same snapshot - a held line never gets a ladder cached while it was unheld
             state = (mod.line_state(snap, book, rid, sport),)
+            fn = lambda: mod.line_doc(srv, sport, book, rid, snap=snap)
+        elif pin and (sport in NEW_SPORTS or sport in ("soccer", "tennis", "dota")):
+            snap = dict(snap)
+            state = (_research_cut(snap),)
             fn = lambda: mod.line_doc(srv, sport, book, rid, snap=snap)
         else:
             fn = lambda: mod.line_doc(srv, sport, book, rid)
@@ -2104,6 +2138,117 @@ def get_line(h, srv, q, member, scratch, name):
     if got is None:
         return h.send(404, {"error": "not found"})
     st, body = got
+    return h.send(st, body)
+
+
+def get_research_index(h, srv, q, member, scratch, name):
+    import research_index
+    sport = _sport_q(h, srv, q)
+    if not sport:
+        return h.send(404, {"error": "not found"})
+    return h.send_shared(("ws_research_index", sport), 200, research_index.snapshot(sport, time.time()))
+
+
+def get_community(h, srv, q, member, scratch, name):
+    """The last parameter is the signed-in name. It never controls which route is served."""
+    import research_index
+    allowed = tuple(sorted(sp for sp, on in access(h, srv, q).items() if on))
+    if scratch:
+        return h.send(200, {"minimum": 10, "rows": []})
+
+    def compute():
+        answer = research_index.community(store(), allowed, time.time())
+        return 200, json.dumps(answer, separators=(",", ":"), allow_nan=False).encode()
+
+    try:
+        st, data = srv.shared(("ws_community", allowed), compute, ttl=90, wait=3)
+    except Exception:
+        return h.send(503, {"error": "community_unavailable"}, headers={"Retry-After": "10"})
+    return h.send(st, data)
+
+
+def get_research_games(h, srv, q, member, scratch, name):
+    """The directory reads saved team prices only. Failure here cannot break /team-odds."""
+    import team_odds
+    sport = _sport_q(h, srv, q)
+    if sport not in team_odds.SPORTS or not team_odds.on():
+        return h.send(404, {"error": "not found"})
+    try:
+        import research_games
+        st, body = research_games.shared(srv, sport)
+    except Exception:
+        return h.send(503, {"error": "games_unavailable"}, headers={"Retry-After": "10"})
+    return h.send_shared(("ws_research_games", sport), st, body,
+                         headers={"X-Served-At": datetime.now(timezone.utc).isoformat(timespec="milliseconds")})
+
+
+_RESEARCH_READERS = threading.BoundedSemaphore(3)
+_RESEARCH_SPLIT_HITS = {}
+
+
+def get_player_split(h, srv, q, member, scratch, name):
+    return get_player_research(h, srv, q, member, scratch, name, split=True)
+
+
+def get_player_research(h, srv, q, member, scratch, name, *, split=False):
+    """Optional player research. Derive identity and cutoff from the same visible line as the card."""
+    if split:
+        import player_research_split
+        args = player_research_split.params(q)
+        if args is None:
+            return h.send(400, {"error": "invalid split"})
+        if not srv.studio_rate_ok(member, None, bucket=_RESEARCH_SPLIT_HITS, limit=120):
+            return h.send(429, {"error": "split_limit"}, headers={"Retry-After": "5"})
+    got = _line_shared(h, srv, q)
+    if got is None:
+        return h.send(404, {"error": "not found"})
+    st, raw = got
+    if st != 200:
+        return h.send(st, raw)
+    # Identical card revisions share a result. The document may also change with no line move.
+    key = ("ws_player_research", hashlib.sha256(raw).digest())
+
+    def compute():
+        if not _RESEARCH_READERS.acquire(blocking=False):
+            return 503, b'{"error":"busy"}'
+        try:
+            import player_research
+            source = json.loads(raw)
+            doc = player_research.for_line(srv, source)
+            if (source.get("record") or {}).get("sport") in ("cs2", "lol"):
+                import player_research_split
+                player_research_split.prepare(srv, source["record"], doc)
+            return 200, json.dumps(doc, allow_nan=False, separators=(",", ":")).encode()
+        finally:
+            _RESEARCH_READERS.release()
+
+    try:
+        st, body = srv.shared(key, compute, ttl=15, wait=3)
+        if st == 200 and (split or q.get("rev")):
+            data = json.loads(body)
+            ident = data.get("identity") or {}
+            if q.get("rev") != ident.get("revision") or (split and any(q.get(k) != ident.get(k) for k in ("sport", "id", "book"))):
+                return h.send(409, {"error": "offer_changed"})
+            if split:
+                rec = json.loads(raw)["record"]
+                if not player_research_split.current(srv, rec, data, args[0]):
+                    return h.send(409, {"error": "refresh_research"})
+                digest = hashlib.sha256(json.dumps(args, separators=(",", ":")).encode()).digest()
+                def calculate():
+                    if not _RESEARCH_READERS.acquire(blocking=False):
+                        return 503, b'{"error":"busy"}'
+                    try:
+                        out = player_research_split.estimate(srv, rec, data, *args)
+                        if out is None:
+                            return 409, b'{"error":"refresh_research"}'
+                        return 200, json.dumps(out, allow_nan=False, separators=(",", ":")).encode()
+                    finally:
+                        _RESEARCH_READERS.release()
+
+                # No member state or supplied stats in the shared copy. The chart token includes every row.
+                st, body = srv.shared(("ws_split", key[1], digest), calculate, ttl=120, wait=3)
+    except Exception:
+        return h.send(503, {"error": "research_unavailable"}, headers={"Retry-After": "5"})
     return h.send(st, body)
 
 
@@ -2369,10 +2514,18 @@ def _tally_of(ser, line, n):
 _HITS_EMPTY = b'{"rows":{},"complete":false}'
 
 
+def _hits_sig(x, cols):
+    """Book IDs and even an identical saved L10 can recur on a different player, fixture or period."""
+    return (x.get("line"), x.get("l10_n"), x.get("l10_over"), x.get("l10_push"),
+            x.get("player_id"), _nick(x), x.get("team_name") or x.get("team"),
+            x.get("opp_name") or x.get("opponent"), event_id(x)[0], x.get("start"),
+            x.get("prop"), x.get("scope") or "12", cols, os.environ.get("SCOUT_RESEARCH_1220") != "0")
+
+
 def _hits_key(snap):
     items = list(snap['index'].items())
-    key = tuple((book, rid, x.get('line'), x.get('l10_n'), x.get('l10_over'), x.get('l10_push')) for (book, rid), x in items)
     cols = workspace_h2h.board_enabled()              # SCOUT_BOARD_H2H: the H2H and Season columns ride on this same shared pass
+    key = tuple((book, rid, _hits_sig(x, cols)) for (book, rid), x in items)
     return items, (("h2h",) + key if cols else key), cols
 
 
@@ -2383,10 +2536,11 @@ def _hits_doc(srv, snap):
     Members' reads go through _hits_request (the background filler below runs these passes); this stays the one pass."""
     d = _HITS_DOC
     items, key, cols = _hits_key(snap)
-    if d.get('key') == key and d["body"] is not None and time.time() - d["at"] < d["ttl"]:
-        return d["body"]
+    published = d.get("published")
+    if published and published[0] == key and time.time() - d["at"] < d["ttl"]:
+        return published[1]
     if not d["lock"].acquire(blocking=False):
-        return d["body"] or _HITS_EMPTY
+        return _hits_open(snap)
     try:
         return _hits_pass(srv, items, key, cols, HITS_BUDGET_S, snap.get('index'))[0]
     finally:
@@ -2401,7 +2555,7 @@ def _hits_pass(srv, items, key, cols, budget, board=None):
     # pass, so on a busy board it rarely finished. Rows still on the board at the same line are KEPT; only new or moved rows
     # are read, missing ones first, and the pass walks that short list.
     if d.get('key') != key:
-        live = {f"{book}|{rid}": (x.get('line'), x.get('l10_n'), x.get('l10_over'), x.get('l10_push')) for (book, rid), x in items}
+        live = {f"{book}|{rid}": _hits_sig(x, cols) for (book, rid), x in items}
         sigs = d.get('sigs') or {}
         kept = {k: v for k, v in (d.get('rows') or {}).items() if k in live and sigs.get(k) == live[k]}
         d.update(key=key, cursor=0, rows=kept, sigs={k: sigs[k] for k in kept})
@@ -2434,7 +2588,7 @@ def _hits_pass(srv, items, key, cols, budget, board=None):
             if ser:
                 # l10: the HLTV count of the same series (the v3 CS2 row shows it, never the saved BO3.gg + HLTV L10, so row = card)
                 row = {"line": x.get('line'), "l5": _tally_of(ser, x.get("line"), 5), "l10": _tally_of(ser, x.get("line"), 10),
-                       "l20": _tally_of(ser, x.get("line"), 20)}
+                       "l20": _tally_of(ser, x.get("line"), 20), **research_trends.fields(ser, x.get("line"))}
                 if cols:                    # the history just read is passed on: one history read per row (700-load test)
                     hh = _core_h2h(srv, x, x.get("opp_name") or x.get("opponent"), x.get("line"), board=True, full=full)
                     if hh is CORE_PENDING:
@@ -2443,7 +2597,7 @@ def _hits_pass(srv, items, key, cols, budget, board=None):
                     else:
                         pend.discard(f"{book}|{rid}")
                     row.update(h2h=hh, season=workspace_h2h.board_season(ser, x.get("line")))
-                d.setdefault('sigs', {})[f"{book}|{rid}"] = (x.get('line'), x.get('l10_n'), x.get('l10_over'), x.get('l10_push'))
+                d.setdefault('sigs', {})[f"{book}|{rid}"] = _hits_sig(x, cols)
                 rows[f"{book}|{rid}"] = row
             else:
                 missing += 1
@@ -2457,7 +2611,9 @@ def _hits_pass(srv, items, key, cols, budget, board=None):
     body = json.dumps({"rows": rows, "complete": complete}, separators=(",", ":")).encode()
     if d["body"] == body:
         body = d["body"]                    # identical bytes: the same object, so nothing is compressed again
-    d.update(body=body, at=time.time(), ttl=HITS_TTL if complete else HITS_FILL_TTL, built_for=board)
+    # A reader during the next slice must check the signatures of these exact rows, not the in-progress pass.
+    d.update(body=body, at=time.time(), ttl=HITS_TTL if complete else HITS_FILL_TTL, built_for=board,
+             published=(key, body, rows, d.get("sigs", {})), open=None)
     return body, complete, missing
 
 
@@ -2541,7 +2697,8 @@ def _hits_kick(srv, snap):
             return
         f["kicked"] = idx
         key = _hits_key(snap)[1]
-        if key == f["done_key"] and key == _HITS_DOC.get("key") and time.time() - f["done_at"] < HITS_TTL:
+        published = _HITS_DOC.get("published")
+        if published and key == f["done_key"] and key == published[0] and time.time() - f["done_at"] < HITS_TTL:
             _HITS_DOC["built_for"] = idx                # the same rows as the copy just finished: nothing to read
             return
         f["wake"].set()
@@ -2561,15 +2718,24 @@ def _hits_reset():
         f["first"] = threading.Event()
 
 
-def _hits_open(body):
-    """The copy marked complete:false (made once per copy): the browser reads it again in HITS_RETRY instead of BOARD_KEEP."""
+def _hits_open(snap):
+    """Share an incomplete copy of just the still-matching rows while the next board fills."""
     d = _HITS_DOC
+    published, index = d.get("published"), snap.get("index")
+    if not published or not index:
+        return _HITS_EMPTY
     c = d.get("open")
-    if c and c[0] is body:
-        return c[1]
-    tail = b'"complete":true}'
-    out = body[:-len(tail)] + b'"complete":false}' if body.endswith(tail) else body
-    d["open"] = (body, out)
+    if c and c[0] is published and c[1] is index:
+        return c[2]
+    _, _, rows, sigs = published
+    cols = workspace_h2h.board_enabled()
+    kept = {}
+    for (book, rid), x in index.items():
+        k = f"{book}|{rid}"
+        if k in rows and sigs.get(k) == _hits_sig(x, cols):
+            kept[k] = rows[k]
+    out = json.dumps({"rows": kept, "complete": False}, separators=(",", ":")).encode() if kept else _HITS_EMPTY
+    d["open"] = (published, index, out)
     return out
 
 
@@ -2584,8 +2750,8 @@ def _hits_answer(srv, snap):
     body = _HITS_DOC["body"]
     if body is None:
         return ("ws_hits_open",), _HITS_EMPTY
-    if board is not snap.get("index"):
-        return ("ws_hits_open",), _hits_open(body)
+    if board is not snap.get("index") or board is not _HITS_DOC.get("built_for"):
+        return ("ws_hits_open",), _hits_open(snap)
     return ("ws_hits",), body
 
 
@@ -2860,12 +3026,12 @@ def _drop_untrackable(legs, why, index, by_book=None):
     return kept, why
 
 
-def _slip_pool(srv, sport, table, snap_at=None, stages=None, sources=None):
+def _slip_pool(srv, sport, table, snap_at=None, stages=None, sources=None, *, view_cuts=None):
     """(every pool leg of one sport, research legs included and flagged; exclusion counts), or None with no snapshot.
     snap_at: a dict that receives {sport: the snapshot's build time (ISO)} - the identity a generated batch carries (R1 2026-11-30).
     stages: a dict that receives {sport: {"books": {book: {source, invalid, why, untrack}}, "aged": {book: {reason: n}}}}, the
     per-platform counts Auto-build's eligibility explanation is built from (2026-11-30; counts only, the legs are the same without it)."""
-    snap = _sport_snap(srv, sport)
+    snap = _sport_snap(srv, sport) if view_cuts is None else view_cuts[sport]
     if snap is None:
         return None
     # Adapters swap index dictionaries while keeping the outer cache. Use
@@ -3367,20 +3533,26 @@ def _why_not_leg(snap, sport, book, rid):
     return code or "stale"                  # an eligible record outside the pool: its sport's age rule left it out
 
 
-def _generate(srv, o, ev_doc=None, log=True, mode=None):
+def _generate(srv, o, ev_doc=None, log=True, mode=None, view=None, *, view_cuts=None):
     """mode (bm-1, /generate with a build mode only): workspace_build_modes.settings' own; None = the batch as it always was."""
     now = datetime.now(timezone.utc)
     table = _slip_table(srv)
     legs, why, missing, filtered, snaps, stages, sources = [], {}, [], {}, {}, {}, {}
     stats = set(o.get("stats") or ())
     filtered_by_book, anchor_out = {}, None
+    if view is not None:
+        import research_pool
     anchor = mode.get("around") if mode else None
     for sport in o["sports"]:
-        got = _slip_pool(srv, sport, table, snaps, stages, sources)
+        got = (_slip_pool(srv, sport, table, snaps, stages, sources, view_cuts=view_cuts)
+               if view_cuts is not None else _slip_pool(srv, sport, table, snaps, stages, sources))
         if got is None:
             missing.append(sport)
             continue
         for l in got[0]:
+            if view is not None and not research_pool.accepts(view, o["platform"], l):
+                why["outside_view"] = why.get("outside_view", 0) + 1
+                continue
             st = sq._ts(l["start"])
             if st is None or (st - now).total_seconds() < sq.LEAD_S:
                 r = "started"
@@ -3442,6 +3614,12 @@ def _generate(srv, o, ev_doc=None, log=True, mode=None):
                     "markets": sorted(markets.values(), key=lambda x: (x["sport"], -x["legs"], x["stat"]))},
            "slips": [_wire_slip(s, srv, now) for s in b["slips"]], "shortage": b["shortage"], "search": b["search"],
            **({"mode": build_modes.public(mode, b.get("blocked"), b.get("other_app"))} if mode else {})}
+    if view is not None:
+        doc["view"] = {"requested": len(view), "eligible": len(mine)}
+        for slip in doc["slips"]:
+            slip["why"] = (slip["why"] or "").replace("on the board", "in this view")
+        if not mine:
+            doc["shortage"] = "No lines from this view still qualify. Check the latest lines or widen the view."
     # Check both complete entries against the same filtered pool. A table comparison
     # is research only. Never change the member's app, picks, receipts or grade.
     if (ev_doc is None and not mode and o.get("size") == 2 and "cs2" in o["sports"]
@@ -3583,7 +3761,25 @@ def get_build_games(h, srv, q, member, scratch, name):
     return h.send(st_, body)
 
 
-def get_generate(h, srv, q, member, scratch, name):
+def post_generate_view(h, srv, q, member, scratch, name, n):
+    """Run the usual eligibility, ranking, build and recheck flow on a narrower set."""
+    import research_pool
+    if not 0 < n <= research_pool.MAX_BYTES:
+        h.rfile.read(n)
+        return h.send(400, {"error": "Narrow the board to fewer lines."})
+    body = _read_json(h, srv, n)
+    if not body or "mode" in q or build_modes.asked(q):
+        return h.send(400, {"error": "Choose a filtered view."})
+    o, why = _gen_opts(q, access(h, srv, q))
+    if not o:
+        return h.send(400, {"error": why})
+    view = research_pool.parse(body, o)
+    if not view:
+        return h.send(400, {"error": "Refresh the board and try a smaller view."})
+    return get_generate(h, srv, q, member, scratch, name, view=view)
+
+
+def get_generate(h, srv, q, member, scratch, name, *, view=None):
     mode = None
     if build_modes.asked(q):
         try:
@@ -3600,16 +3796,31 @@ def get_generate(h, srv, q, member, scratch, name):
            o["research"], o["side"], o["awp_hs"], hashlib.sha256("\n".join(o["exclude"]).encode()).hexdigest()[:16] if o["exclude"] else "",
            ",".join(o["stats"]))
     t0, built, st_ = time.perf_counter(), [False], None
+    view_cuts = None
 
     def compute():
         built[0] = True
+        if view is not None:
+            return _generate(srv, o, view=view, view_cuts=view_cuts)
         return _generate(srv, o, mode=mode) if mode else _generate(srv, o)
     with _GEN_LOCK:
         _GEN_NOW[0] += 1
     try:
         if mode:
             key += build_modes.key_of(mode)
-        if mode and mode["mode"] in build_modes.OWN_STORE:
+        if view is not None:
+            import research_pool
+            # The same submitted view can outlive its source rows. Resolve only
+            # participating shared boards, before taking any builder slot or
+            # cache lock, then build from those very snapshots on a cache miss.
+            view_cuts = {}
+            for sport in o["sports"]:
+                snap = _sport_snap(srv, sport)
+                view_cuts[sport] = None if snap is None else dict(snap)
+            versions = tuple((s, _research_cut(cut)) for s, cut in view_cuts.items())
+            key += ("from_view", research_pool.fingerprint(view), versions)
+            st_, body = build_modes.kept(smoke_ns.shared_key(key), compute, GEN_TTL, wait_s=1.25)
+        elif mode and mode["mode"] in build_modes.OWN_STORE:
             st_, body = build_modes.kept(smoke_ns.shared_key(key), compute, GEN_TTL)
         else:
             st_, body = srv.shared(key, compute, ttl=GEN_TTL)
@@ -3619,7 +3830,7 @@ def get_generate(h, srv, q, member, scratch, name):
         with _GEN_LOCK:
             _GEN_NOW[0] -= 1
         GEN_TIMES.append({"at": round(time.time(), 1), "s": round(time.perf_counter() - t0, 3), "built": built[0], "ok": st_ == 200,
-                          "mode": mode["mode"] if mode else "top", "platform": o["platform"], "sports": ",".join(o["sports"]), "slips": o["count"], "picks": o["size"]})
+                          "mode": "from_view" if view is not None else mode["mode"] if mode else "top", "platform": o["platform"], "sports": ",".join(o["sports"]), "slips": o["count"], "picks": o["size"]})
     return h.send(st_, body)
 
 
@@ -4040,6 +4251,21 @@ def handle(h, srv, method, path, q, n=0, prefix=None):
         fn = REVIEW_ASK["GET" if method == "GET" else "POST"]
     if fn is None and name == "genie" and os.environ.get("SCOUT_GENIE") == "1":
         fn = GENIE["GET" if method == "GET" else "POST"]
+    if (fn is None and method == "GET" and name in ("player-research", "player-split", "research-index", "community", "research-games")
+            and os.environ.get("SCOUT_RESEARCH_1220") != "0" and _v3_request(h)):
+        fn = {"player-research": get_player_research, "player-split": get_player_split, "research-index": get_research_index,
+              "community": get_community, "research-games": get_research_games}[name]
+    if fn is None and name == "research-focus" and method == "GET" and _v3_request(h):
+        import research_focus
+        if research_focus.enabled():
+            fn = research_focus.get_focus
+    if (fn is None and name == "research-tickets" and method in ("GET", "POST")
+            and os.environ.get("SCOUT_RESEARCH_1220") != "0"
+            and os.environ.get("SCOUT_RESEARCH_TICKETS") != "0" and _v3_request(h)):
+        import team_odds
+        if team_odds.on():
+            import research_tickets
+            fn = research_tickets.get_tickets if method == "GET" else research_tickets.post_tickets
     if fn is None and method == "GET" and name == "player-maps" and _v3_request(h):
         fn = get_player_maps                         # v3 only: off, "player-maps" is the unknown-route answer
     if (fn is None and method == "GET" and name == "player-compare" and _v3_request(h)
@@ -4052,6 +4278,10 @@ def handle(h, srv, method, path, q, n=0, prefix=None):
     if fn is None and method == "GET" and name == "team-odds" and _v3_request(h):
         import team_odds
         fn = get_team_odds if team_odds.on() else None   # to-1 (SCOUT_TEAM_ODDS): off, "team-odds" is the unknown-route answer
+    if fn is None and method == "POST" and name == "generate-view" and _v3_request(h):
+        import research_pool
+        if research_pool.enabled():
+            fn = post_generate_view
     if fn is None and method == "POST" and name in FLAGGED_POST and board_parity.on(FLAGGED_POST[name][0]):
         fn = FLAGGED_POST[name][1]
     if fn is None:

@@ -21,6 +21,7 @@ estimate" rows do (_estimate); letters, stakes and slips stay the policy's alone
 """
 import hashlib
 import json
+import research_trends
 import math
 import os
 import re
@@ -279,6 +280,7 @@ def _past_tally(games, offer):
         xs = values[:size]
         h[f"l{size}"] = ({"n": len(xs), "over": sum(v > line for v in xs),
                           "under": sum(v < line for v in xs), "push": sum(v == line for v in xs)} if xs else None)
+    h.update(research_trends.fields(games, line, h["l10"]))
     return h
 
 
@@ -588,7 +590,7 @@ def _record(row, sport, shared=None):
                      "hold": {"short": "Model estimate", "reason": f"Model estimate from {sample} completed {unit} at the same stat and period."},
                      "validation": {"kind": "model_estimate", "label": "Model estimate",
                                     "detail": f"Model estimate from {sample} completed {unit} at the same stat and period."}},
-           "history": {**tally, "avg": h.get("avg"), "recent": None, "scope": o["scope"], "scope_label": period_label(o["scope"])},
+           "history": {**tally, **research_trends.fields(h.get("games"), o["line"], tally["l10"]), "avg": h.get("avg"), "recent": None, "scope": o["scope"], "scope_label": period_label(o["scope"])},
            "market_chance": None, "state": {"kind": "ok", "reason": None}, "research_only": True, "slip_ok": False}
     if g is not None:
         letter, stake, s, p = g
@@ -669,6 +671,8 @@ def _build(srv, sport):
                        "platforms": {k: {"label": v, "kind": "pickem"} for k, v in remote.LABEL.items()}},
                       separators=(",", ":")).encode()
     _SNAP[sport] = {"body": body, "index": index, "props": props, "at": now, "built_at": built, "feeds": feeds,
+                    **({"research_weather": doc["research_weather"]} if sport == "cfb" and doc.get("research_weather") else {}),
+                    **({"research_maps": doc["research_maps"]} if sport in ("valorant", "cod") and doc.get("research_maps") else {}),
                     "rows": len(records), "left": left}
     return 200, body
 
@@ -726,8 +730,8 @@ def _vlr_previous(row, games):
         return []
 
 
-def line_doc(srv, sport, book, rid):
-    snap = _SNAP.get(sport) or {}
+def line_doc(srv, sport, book, rid, snap=None):
+    snap = (_SNAP.get(sport) or {}) if snap is None else snap
     x = snap.get("index", {}).get((book, rid))
     if not x or _row_problem(x["row"], sport, time.time()):
         return 404, {"error": "offer_unavailable"}

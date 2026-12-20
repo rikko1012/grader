@@ -73,13 +73,13 @@ def _vlr_research(o, events, players, as_of):
     return {k: result[k] for k in ("event_id","player_id","team_id","opponent_id","source","source_start")}
 
 
-def attach(directory, sport, rows, as_of, room, seconds, *, metrics=None):
+def attach(directory, sport, rows, as_of, room, seconds, *, metrics=None, cfb_calendar=None, map_logs=None):
     """Attach matchups for all rows and game logs for rows without forecasts. Never displace an offer or make a pick."""
     with store.history_batch(reuse_nhl=(sport == "nhl"), reuse_cfb=(sport == "cfb")) as history:
-        return _attach(directory, sport, rows, as_of, room, seconds, history, metrics)
+        return _attach(directory, sport, rows, as_of, room, seconds, history, metrics, cfb_calendar, map_logs)
 
 
-def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None):
+def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None, cfb_calendar=None, map_logs=None):
     from . import splits
     path = directory / "history.db"
     split_db = directory / "splits" / "history.db"
@@ -97,6 +97,8 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None)
         large_cfb = cfb_window.enabled() and any("forecast" not in r for r in rows)
     end = started + min(seconds, 11.0) if cold or large_cfb else usual_end
     events, players = discover.load(directory, as_of)
+    if sport == "cfb" and cfb_calendar is not None:
+        cfb_calendar.extend(events[:512])  # references only, for the optional post-pass
     if not events or not players:
         return 0
     if sport == "cod":
@@ -255,6 +257,10 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None)
             games = [[g["event_id"], g["start"], g.get("opponent"), g["value"]] for g in card["games"]]
             if not games or any(g[0] == eid for g in games):
                 continue
+            if (map_logs is not None and maps and not extra and not shift and row.get("row_id")
+                    and o.get("revision") and len(map_logs) < 96):
+                # Keep bounded references for the optional final pass. No new history reads.
+                map_logs[row["row_id"]] = ([o["revision"], pid, eid, o["stat"], o["scope"]], card["games"][:20])
             if proof.get("opponent_id") is not None:
                 meetings = [g for g, raw in zip(games, card["games"]) if _against(raw, proof, tags)][:10]
                 if meetings:

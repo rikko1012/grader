@@ -1,0 +1,93 @@
+/* A collapsed local comparison above the board, using the board's own colors. */
+#u-hub .ru-stream {
+  --ru-line: var(--sc-edge, var(--u-line, #334051));
+  --ru-muted: var(--sc-muted, var(--u-muted, #a5afbd));
+  --ru-accent: var(--u-accent, #70c7ff);
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  color: var(--sc-text, var(--u-text, #f0f3f6));
+  background: var(--sc-s1, var(--u-panel, #101820));
+  margin: 6px 0 10px;
+  border: 1px solid var(--ru-line);
+  border-radius: 10px;
+  font: 400 14px/1.35 var(--sc-font, Outfit, sans-serif);
+  font-variant-numeric: tabular-nums;
+  container: updates / inline-size;
+}
+#u-hub .ru-stream * { box-sizing: border-box; min-width: 0; overflow-wrap: anywhere; }
+#u-hub .ru-stream summary,
+#u-hub .ru-stream button {
+  color: inherit;
+  background: transparent;
+  border: none;
+  border-radius: 8px;
+  font: inherit;
+  min-height: 44px;
+  text-align: left;
+  letter-spacing: normal;
+  text-transform: none;
+  white-space: normal;
+  cursor: pointer;
+}
+#u-hub .ru-stream summary {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font-weight: 600;
+  list-style: none;
+  padding: 8px 13px;
+}
+#u-hub .ru-stream summary::-webkit-details-marker { display: none; }
+#u-hub .ru-stream summary::after {
+  content: "";
+  flex: 0 0 7px;
+  width: 7px;
+  height: 7px;
+  margin: 0 2px 3px 4px;
+  border: solid var(--ru-muted);
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(45deg);
+}
+#u-hub .ru-stream[open] summary::after { transform: rotate(-135deg); margin-bottom: -3px; }
+#u-hub .ru-stream summary b {
+  margin-left: auto;
+  flex-shrink: 0;
+  color: var(--ru-accent);
+  font-size: 13px;
+  font-weight: 600;
+}
+#u-hub .ru-stream p { margin: 0; padding: 0 13px 10px; color: var(--ru-muted); font-size: 13px; }
+#u-hub .ru-stream .ru-change {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  height: auto;
+  gap: 10px;
+  padding: 12px 13px;
+  border-top: 1px solid var(--ru-line);
+  border-radius: 0;
+}
+#u-hub .ru-stream .ru-change > span { display: grid; gap: 2px; }
+#u-hub .ru-stream .ru-change > span + span { text-align: right; }
+#u-hub .ru-stream .ru-change b { color: var(--ru-accent); font-size: 13px; font-weight: 600; }
+#u-hub .ru-stream .ru-change :is(small, span span) { color: var(--ru-muted); font-size: 13px; }
+#u-hub .ru-stream .ru-pages {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 8px;
+  border-top: 1px solid var(--ru-line);
+}
+#u-hub .ru-stream .ru-pages button { padding: 5px 10px; color: var(--ru-accent); }
+#u-hub .ru-stream button:disabled { opacity: .52; cursor: default; }
+#u-hub .ru-stream :is(summary, button):focus-visible { outline: 2px solid var(--ru-accent); outline-offset: -3px; }
+@media (hover: hover) {
+  #u-hub .ru-stream :is(summary, button:not(:disabled)):hover { background: var(--sc-s2, #172336); }
+}
+@container updates (max-width: 440px) {
+  #u-hub .ru-stream .ru-change { display: grid; width: 100%; gap: 7px; }
+  #u-hub .ru-stream .ru-change > span + span { display: flex; flex-wrap: wrap; gap: 3px 10px; text-align: left; }
+  #u-hub .ru-stream summary { font-size: 13px; padding-inline: 10px; }
+}

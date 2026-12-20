@@ -229,7 +229,9 @@ export function mount(C) {
     // owner rules (no unsure labels; transient failures hide the line): a row whose source is stale, failed or held is left off, never labelled
     // games stay together: start time, then the game, then the player (a game header row opens each run)
     // never sort by an empty column: with no edge on any shown line, Edge sorting falls back to start time and the sort control says so
-    const f=boardFilter(), list=liveOf(boardSource()).filter(r=>matches(r,f));
+    const f=boardFilter(), pool=liveOf(boardSource());
+    H.research?.prepare(pool);
+    const list=pool.filter(r=>matches(r,f)&&(!H.research||H.research.matches(r)));
     const sort=SORT_KEYS.includes(H.sort)?H.sort:DEFAULT_SORT;
     H.sortFallback=(sort==='edge'&&!list.some(r=>edgeValue(r)!=null))||(sort==='medge'&&!list.some(r=>mxValue(r)!=null))||(sort==='hit'&&!list.some(r=>parOf(r)?.hit))||(WINDOWS.has(sort)&&!list.some(r=>sortValue(r,sort)!=null));
     H.sortBy=H.sortFallback?'start':sort;
@@ -248,6 +250,7 @@ export function mount(C) {
       ||(researched.size?Number(researched.has(gameKey(b)))-Number(researched.has(gameKey(a))):0)
       ||gameKey(a).localeCompare(gameKey(b))
       ||Number(!!a.view_only)-Number(!!b.view_only)||a.player.name.localeCompare(b.player.name);
+    if(H.research?.sorted(list))return list;
     if(FAST)return mapsFirst(sortFast(list,asc,start,researched));
     /* an empty cell (no side, no games at this line, no edge) sorts after every filled one, in either direction */
     const byValue=(x,y)=>x==null&&y==null?0:x==null?1:y==null?-1:(asc?x-y:y-x);
@@ -1120,8 +1123,10 @@ export function mount(C) {
     const s=m.get([xName(r.player.name),r.market.stat,r.market.period].join('|'));
     return !!s&&[...s].some(p=>p!==r.offer.platform);
   }
+  // Member app order is local to research and never filters model/pricing inputs.
+  function myBooks(rows,r){return H.research?.ordered(rows,r)||rows;}
   function compareCell(r) {
-    const all=C.siblings(r), others=all.filter(x=>key(x)!==key(r));
+    const all=myBooks(C.siblings(r),r), others=all.filter(x=>key(x)!==key(r));
     const lines=[...new Set(all.map(x=>x.offer.line))].sort((a,b)=>a-b), books=new Set(all.map(x=>x.offer.platform));
     let main, sub, full;
     if(!others.length) { const only=otherAppLists(r)?'':' only'; main=`${BOOK_SHORT[r.offer.platform]||r.offer.platform_label}${only}`; sub=priceSummary(r); full=`${r.offer.platform_label}${only} · ${sub}`; }
@@ -1446,7 +1451,7 @@ export function mount(C) {
         part(row(r,group),r);if(openPlayers.has(boardPlayerKey(r)))for(const x of group.slice(1))part(row(x),x);}
       putRows($('hub-rows'),parts);}
     if(!NEXT||H.loading&&!list.length)setText($('hub-count'),H.loading&&!list.length?'Loading lines…':`${players.length.toLocaleString()} ${players.length===1?'player':'players'} · ${list.length.toLocaleString()} ${list.length===1?'line':'lines'}`);
-    $('hub-clear').hidden=!activeFilters()&&H.book==='all'&&!H.q;
+    $('hub-clear').hidden=!activeFilters()&&H.book==='all'&&!H.q&&!H.research?.active();
     setHtml($('hub-chips'),filterChips());
     try{quick1209();}catch(e){/* the toolbar keeps its own controls */}
     if(!H.loading){const src=sourcesHtml();if($('hub-sources').innerHTML!==src)$('hub-sources').innerHTML=src;try{paintStudioSources();}catch(e){/* Slips keeps its own content */}}
@@ -1461,7 +1466,8 @@ export function mount(C) {
     $('hub-board-section').classList.toggle('h-by-game',games);
     $('hub-board-section').querySelectorAll('[data-hub="view"]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.id===(games?'games':'list'))));
     $('hub-games-body').hidden=!games;
-    if(games)paintGames(list);
+    if(games&&(!list.length||!H.research))paintGames(list);
+    if(H.research)try{H.research.paint(list);}catch(e){H.research.resetUI();if(games)paintGames(list);console.warn('Could not show additional board tools.');}
     $('hub-empty').hidden=games||list.length>0;
     if(H.loading)$('hub-empty').textContent='Loading the available boards…';
     else if(!list.length)$('hub-empty').innerHTML=emptyReasons();
@@ -1637,6 +1643,7 @@ export function mount(C) {
     const notes=allowed().filter(sp=>(H.sport==='all'||sp===H.sport)&&R.boards[sp]?.omitted?.records>0).map(sp=>{
       const b=R.boards[sp],loaded=b.recs.size,avail=loaded+b.omitted.records;
       return `${esc(SPORTS[sp]||sp.toUpperCase())}: ${n(loaded)} of ${n(avail)} lines loaded`;});
+    if(notes.length&&H.research)return `<details class="h-cut-note rx-coverage"><summary>${notes.join(' · ')}</summary><p>Every PrizePicks and Underdog line is here. A sportsbook's own tab loads the rest of its lines.</p></details>`;
     return notes.length?`<p class="h-extra-state h-cut-note" role="status">${notes.join(' · ')}. Every PrizePicks and Underdog line is here. A sportsbook's own tab loads the rest of its lines.</p>`:'';
   }
   /* an extra book's line in the full card (audit 2026-11-05 A2/B4): its own prices and Grader's read at this line, above the research */
@@ -1650,8 +1657,12 @@ export function mount(C) {
     const read=!said?null:x.same_line_as?`Same line as ${esc(x.same_line_as)}: ${said}`:s.line_chance&&s.side?`${said}, Grader’s chance at this line`:said;
     return `<section class="h-extra-detail"><div class="h-sec-head"><h4>${esc(o.platform_label)} · ${esc(o.line)}</h4><small>Read ${esc(o.seen_at?age(o.seen_at):'—')}</small></div><dl class="h-extra-kv"><div><dt>Over</dt><dd>${price('over')}</dd></div><div><dt>Under</dt><dd>${price('under')}</dd></div>${read?`<div><dt>Grader's read</dt><dd>${read}</dd></div>`:''}</dl>${s.line_chance?'<p class="h-history-note">Read from the same saved projection as this player\u2019s graded line. No letter or stake: those are set for the PrizePicks or Underdog entry only.</p>':''}</section>`;
   }
+  function paintTickets(){
+    try{window.ScoutTickets?.paint();}catch{/* Separate tickets cannot block the prop slip. */}
+  }
   function refreshSlip() {
     if(!isOpen()) return;
+    paintTickets();
     const box=$('hub-slip-content'), top=box.scrollTop;
     // Repainting retains focus by action identity, including while an asynchronous recheck finishes.
     const a=document.activeElement, u=box.contains(a)?a.dataset.u:null, id=u?a.dataset.id:null;
@@ -1841,7 +1852,7 @@ export function mount(C) {
       for(let i=0;i<3;i++) {
         const state=await api('state');
         try {
-          await api('state',{rev:state.rev,prefs:{...state.prefs,researchHub:{views:H.views,watch:H.watch,alerts:H.alerts,slipLines:H.slipLines,awpHs:H.awpHs,genEntry:H.genEntry,...(H.sortChosen?{sort:{key:H.sort,dir:H.sortDir}}:{}),...(H.parKeep?{parity:H.parKeep}:{})}}});
+          await api('state',{rev:state.rev,prefs:{...state.prefs,researchHub:{...(H.research?{apps:H.research.apps()}:state.prefs?.researchHub?.apps?{apps:state.prefs.researchHub.apps}:{}),views:H.views,watch:H.watch,alerts:H.alerts,slipLines:H.slipLines,awpHs:H.awpHs,genEntry:H.genEntry,...(H.sortChosen?{sort:{key:H.sort,dir:H.sortDir}}:{}),...(H.parKeep?{parity:H.parKeep}:{})}}});
           H.saveError=false; break;
         } catch(e) { if(e.status!==409||i===2) throw e; }
       }
@@ -1861,7 +1872,7 @@ export function mount(C) {
       }
       const clean = values => !Array.isArray(values)?[]:values.filter(v=>v&&typeof v.name==='string'&&v.filters&&typeof v.filters==='object').slice(0,12).map((v,i)=>{
         const f=v.filters;
-        return {id:typeof v.id==='string'?v.id.slice(0,100):'saved-'+i,name:v.name.slice(0,80),filters:{
+        return {id:typeof v.id==='string'?v.id.slice(0,100):'saved-'+i,name:v.name.slice(0,80),filters:{...(f.research&&H.research?{research:H.research.clean(f.research)}:{}),
           minGrade:gradeOrder.includes(f.minGrade)?f.minGrade:'all',freshOnly:f.freshOnly===true,soonOnly:f.soonOnly===true,movedOnly:f.movedOnly===true,
           sport:['all',...allowed()].includes(f.sport)?f.sport:'all',book:['all','prizepicks','underdog',...(EXTRA||[]).map(x=>x.id)].includes(f.book)?f.book:'all',
           q:typeof f.q==='string'?f.q.slice(0,100):'',side:['all','over','under'].includes(f.side)?f.side:'all',
@@ -1869,6 +1880,8 @@ export function mount(C) {
       });
       const mergeSaved=(saved,edited)=>[...clean(saved).filter(v=>!edited.some(e=>e.id===v.id)),...edited].slice(-12);
       H.views=mergeSaved(p.views,H.views);
+      H.pendingResearchApps=p.apps;
+      H.research?.setApps(p.apps);
       if(!earlyFields.has('sort')&&p.sort&&adoptSort(p.sort)){try{localStorage.setItem(SORT_LS(),JSON.stringify({key:H.sort,dir:H.sortDir}));}catch(e){}}
       /* only a choice made in the Goblins control counts (prefs.researchHub.slipLines). A batch saved before it existed carries the old
          Lines select's 'all' (its first option and default), which is not a choice to allow goblins, so it reads as No goblins; the
@@ -2129,7 +2142,7 @@ export function mount(C) {
       '<p>'+esc(basis+news)+'</p><p>'+esc('Based on '+p.games+' games.'+detail+' '+notes)+'</p></details>';
   }
   function decisionHtml(r) {
-    const side=H.histSide, line=r.offer.line, s=r.scout, quotes=C.siblings(r), on=C.onSlip(r);
+    const side=H.histSide, line=r.offer.line, s=r.scout, quotes=myBooks(C.siblings(r),r), on=C.onSlip(r);
     const marketOnly=r.sport==='soccer'&&r.offer.platform==='underdog'&&(!r.offer.over.offered||!r.offer.under.offered);
     const eligible=!r.extra&&!offFact(r)&&H.detailState==='ready'&&!unavailableReason(r)&&!C.started(r)&&r.offer[side].offered;   /* os-3: a line with no pick is never added */
     const de=r.dota_estimate&&!s.side?r.dota_estimate:null, chance=de?(num(de.chances?.[side])?de.chances[side]:null):C.printedChanceOf(r,side), cnote=de?null:C.chanceNote(r);   /* pb-2: the printed chance (excluding pushes on an excl_push record); Dota: the model estimate's offered-side chance */
@@ -2500,7 +2513,7 @@ export function mount(C) {
        FanDuel line and the board's own FanDuel record of it ("FanDuel 23.5" twice); the line the card is open on wins, then the board's own */
     const qk=q=>[q.offer.platform,q.offer.line,q.market.line_type==='alternate'?'alt':'std'].join('|'),firstQ=new Map();
     for(const q of C.siblings(r)){const k=qk(q),o=firstQ.get(k),on=x=>key(x)===H.detail||x===r;if(!o||(on(q)&&!on(o))||(!on(o)&&o.extra&&!q.extra))firstQ.set(k,q);}
-    const doc=H.detailDoc, quotes=C.siblings(r).filter(q=>firstQ.get(qk(q))===q);
+    const doc=H.detailDoc, quotes=myBooks(C.siblings(r).filter(q=>firstQ.get(qk(q))===q),r);
     const quoteText=(q,sd)=>{
       const o=q.offer[sd];
       if(!o.offered)return 'Not offered';
@@ -2629,7 +2642,27 @@ export function mount(C) {
     box.dataset.tab=H.cardTab;box.dataset.id=H.detail;
     // Use only the document accepted by researchRead for this open card. A hover
     // or rejected revision of the same offer can also reach the fetch observers.
-    if(V3UI())box.querySelector('.h-card-head').__v3Card={pid:r.player.id,doc:H.detailState==='ready'?H.detailDoc:null};
+    if(V3UI()){
+      const model={pid:r.player.id,doc:H.detailState==='ready'?H.detailDoc:null};
+      if(window.ScoutResearch){
+        const same=x=>x.sport===r.sport&&x.event.id===r.event.id&&x.player.key===r.player.key&&
+          (x.player.id==null||r.player.id==null||String(x.player.id)===String(r.player.id));
+        const current=new Map();
+        for(const list of [H.records,H.extraRecs||[]])for(const x of list){
+          if(same(x)&&!C.started(x)&&!unavailableReason(x))current.set(key(x),x);
+        }
+        model.member=R.me?.member;
+        model.features=R.me?.features||{};
+        model.api=path=>api(path);
+        model.mine=()=>model.member===R.me?.member?(T.mine?.receipts||[]):[];
+        model.ensureMine=()=>model.member===R.me?.member&&!T.mine&&T.mineState!=='loading'?C.loadMine():Promise.resolve();
+        model.usual=()=>PX().lvu?.(model.doc?.record||r,model.doc);
+        model.now=C.serverNow;
+        model.markets=myBooks([...current.values()],r);
+        model.offers=model.markets.filter(x=>x.market.stat===r.market.stat&&x.market.period===r.market.period);
+      }
+      box.querySelector('.h-card-head').__v3Card=model;
+    }
     if(wasTab===H.cardTab&&wasId===H.detail){$('hub-card-body').scrollTop=top;box.scrollTop=outer;}   /* H3: a short phone scrolls the whole card */
     if(H.cardTab==='overview')drawChart();
     restoreFocus();
@@ -2660,6 +2693,7 @@ export function mount(C) {
      Won and lost are counted together; pushes and voids are counted apart. No units, no returns. */
   function paintPicks() {
     const box=$('hub-picks-body');if(!box||H.section!=='picks')return;
+    paintTickets();
     const filters=$('hub-picks-section').querySelector('.h-pick-filters');
     if(!T.mine){filters.hidden=true;box.innerHTML=C.picksTab();return;}
     const all=T.mine.receipts||[];
@@ -2766,7 +2800,10 @@ export function mount(C) {
     const at=b.built_at||b.created_at;
     if(st.state==='historical')return 'Every game in this batch has started. It stays here for your reference; none of its slips can be opened.';
     if(st.state==='partly_started')return `${st.started} of ${st.total} picks have started. A slip with a started pick cannot be opened; the others are rechecked before they open.`;
-    if(st.state==='current')return `Built from the board at ${when(at)}. We recheck each slip when you open it.`;
+    if(st.state==='current'){
+      const fromView=String(b.note||'').match(/^(Props|Form|Line gaps|Community|Model vs\. market) · \d+ lines reviewed\./);
+      return (fromView?fromView[0]+' ':'')+'Built from the board at '+when(at)+'. We recheck each slip when you open it.';
+    }
     const moved=Object.values(st.legs).filter(l=>!['started','unchanged','unknown'].includes(l.state)).length;
     if(moved)return `${moved} ${moved===1?'pick has':'picks have'} changed since generation. Each slip is rechecked before it opens.`;
     if(!b.built_at)return 'Saved before batches recorded the server build time. Each slip is rechecked before it opens.';
@@ -3925,6 +3962,10 @@ export function mount(C) {
   function paintMarketResults(){
     const box=$('hub-market-results');if(!box)return;
     box.innerHTML=marketHTML();
+    if(V3UI()&&R.me.features?.market_tools&&window.ScoutPricing){
+      try{window.ScoutPricing.mount(box,{mode:mtMode(),doc:H.marketDoc,filters:H.mt,serverNow:C.serverNow,sports:SPORTS,loading:H.marketLoading,error:H.marketError});}
+      catch(e){console.warn('Price tools unavailable');}
+    }
     if(!['ev','arb'].includes(mtMode()))return;
     const arb=mtMode()==='arb', row=box.querySelector('[data-hub="price-draft"]');
     const ready=!!row&&!H.marketLoading&&!H.marketError;
@@ -4053,6 +4094,16 @@ export function mount(C) {
     const q=new URLSearchParams(m[2]||''),lg=q.get('lg');
     return q.get('sport')||(['nba','nfl'].includes(lg)?lg:null)||(location.pathname==='/sports'&&m[1]==='board'?'nba':null)||H.sport;
   }
+  function hubLayer(open) {
+    $('u-hub').hidden=!open; document.documentElement.classList.toggle('hub-open',open);
+    // Original content remains mounted, but keyboard/screen readers cannot enter the hidden layer.
+    for(const node of document.body.children) {
+      if(node.id==='u-hub'||node.classList.contains('u-dialog')||node.classList.contains('u-toast')||node.id==='u-tray-btn'||node.tagName==='SCRIPT') continue;
+      if(open&&!node.inert){node.dataset.hubInert='1';node.inert=true;}
+      if(!open&&node.dataset.hubInert){node.inert=false;delete node.dataset.hubInert;}
+    }
+  }
+  window.addEventListener('pageshow',e=>{if(e.persisted)route();});
   function route() {
     const query=new URLSearchParams(location.search),classic=query.get('view')==='classic'||query.has('slip')||query.has('p')||query.get('bv')==='1';
     const csBoard=/^#board(?:\/(?:all|prizepicks|underdog))?$/.test(location.hash);
@@ -4092,16 +4143,11 @@ export function mount(C) {
       else if((modern||scout)?.[1]==='games')H.game='all';
       H.routed=true;
     }
-    $('u-hub').hidden=!open; document.documentElement.classList.toggle('hub-open',open);
-    // Original content remains mounted, but keyboard/screen readers cannot enter the hidden layer.
-    for(const node of document.body.children) {
-      if(node.id==='u-hub'||node.classList.contains('u-dialog')||node.classList.contains('u-toast')||node.id==='u-tray-btn'||node.tagName==='SCRIPT') continue;
-      if(open&&!node.inert){node.dataset.hubInert='1';node.inert=true;}
-      if(!open&&node.dataset.hubInert){node.inert=false;delete node.dataset.hubInert;}
-    }
+    hubLayer(open);
     if(!open){window.scoutClassicMount?.();return;}   /* the classic CS2 page is built only when it is shown (audit 2026-11-05) */
     const target=modern?({slips:'studio',results:'record'}[modern[1]]||modern[1]):scout?scout[1]:slips?'studio':'board';
     if(target==='board')H.view='list';
+    H.research?.route(target);
     section(target,false);syncFields();paintBoard();refreshSlip();load();
   }
   /* the Filters and Views pop-overs and the phone's More sheet: one open at a time; a click outside or Escape closes it */
@@ -4141,7 +4187,7 @@ export function mount(C) {
     'share-card'(){C.shareSlip();},
     quick(id){if(!V2||!['freshOnly','soonOnly','movedOnly'].includes(id))return;H[id]=!H[id];H.page=0;paintBoard();},
     // By game keeps the board's filters: the games listed are the ones those filters show
-    'game-board'(id){H.game=id;H.view='list';H.page=0;section('board');$('hub-center').scrollTop=0;},
+    'game-board'(id){H.research?.home();H.game=id;H.view='list';H.page=0;section('board');$('hub-center').scrollTop=0;},
     'price-draft':id=>priceDraft(id), 'copy-price-draft':()=>priceDraft(priceDraftRequest,true), 'price-draft-copy':id=>priceDraft(id,true),
     'gen-fix'(id,el){if(U9A()||BM())return genFix(id,el);},
     'build-mode':buildMode, 'build-window':buildWindow, 'build-game':buildGame, 'build-around':buildAround,
@@ -4158,16 +4204,16 @@ export function mount(C) {
       if(sport!==H.sport){H.sport=sport;H.stat='all';H.league='all';H.game='all';}
       H.book=id;H.page=0;H.view='list';H.extraState=null;H.extraRecs=[];section('board');scrollTop();load(false);loadExtra();},
     'mt-jump'(){$('hub-market-tools')?.scrollIntoView({block:'start'});$('hub-market-tools')?.querySelector('h2')?.focus?.({preventScroll:true});},
-    'clear-filters'(){Object.assign(H,{book:'all',q:'',stat:'all',league:'all',side:'all',minGrade:'all',onlyDiff:false,watched:false,freshOnly:false,soonOnly:false,movedOnly:false,game:'all',page:0});paintBoard();},
+    'clear-filters'(){H.research?.clear();Object.assign(H,{book:'all',q:'',stat:'all',league:'all',side:'all',minGrade:'all',onlyDiff:false,watched:false,freshOnly:false,soonOnly:false,movedOnly:false,game:'all',page:0});paintBoard();},
     'filter-remove'(id){const defaults={q:'',book:'all',stat:'all',league:'all',side:'all',minGrade:'all',onlyDiff:false,watched:false,freshOnly:false,soonOnly:false,movedOnly:false};if(!Object.hasOwn(defaults,id))return;H[id]=defaults[id];H.page=0;paintBoard();$('hub-filters-toggle').focus({preventScroll:true});},
     'focus-board'(){const on=$('u-hub').classList.toggle('h-focus-board');$('hub-focus').setAttribute('aria-pressed',String(on));$('hub-focus').textContent=on?'Show slip':'Hide slip';fitBar();},
-    view(id){H.view=id==='games'?'games':'list';H.page=0;section('board');},
+    view(id){H.research?.home();H.view=id==='games'?'games':'list';H.page=0;section('board');},
     /* N14 (site audit 2026-11-06): opens Tools scrolled to its Alerts section (it opened at the top of Tools) */
     'manage-alerts'(){togglePop(null);section('tools');H.alertsJump=Date.now();jumpAlerts(true);},
     section(id){if(id==='board')H.view='list';if(id==='studio')H.studioTab='slip';section(id);},
     'studio-open'(id){H.studioTab=['slip','build','tracked'].includes(id)?id:'slip';section('studio');},
     'studio-tab'(id){if(!['slip','build','tracked'].includes(id))return;H.studioTab=id;paintStudio();if(id==='build')paintBatch();if(id==='tracked')C.loadMine();sectionFocus('studio-tab',id);},
-    sport(id){waitingSport=H.pendingOpen=H.pendingShare=null;H.sport=id;H.stat='all';H.league='all';H.game='all';H.page=0;H.view==='games'?section('games'):section('board');scrollTop();load(false,visibleSports(),true);},
+    sport(id){H.research?.sport();waitingSport=H.pendingOpen=H.pendingShare=null;H.sport=id;H.stat='all';H.league='all';H.game='all';H.page=0;H.view==='games'?section('games'):section('board');scrollTop();load(false,visibleSports(),true);},
     'sort-col'(id){if(!SORT_KEYS.includes(id))return;setSort(id,H.sortBy===id&&H.sort===id?(H.sortDir==='asc'?'desc':'asc'):sortDirOf(id));document.querySelector(`#hub-table [data-hub="sort-col"][data-id="${CSS.escape(id)}"]`)?.focus({preventScroll:true});},
     'sort-dir'(){setSort(H.sort,H.sortDir==='asc'?'desc':'asc');},
     'game-clear'(){H.game='all';H.page=0;paintBoard();$('hub-filters-toggle')?.focus({preventScroll:true});},
@@ -4200,7 +4246,7 @@ export function mount(C) {
       try{const w=navigator.clipboard?.writeText(url);if(!w)return manual();w.then(()=>C.say('Link copied. It opens this prop for any member, after sign-in too.'),manual);}catch(e){manual();}},
     watch(id){const r=rec(id);if(!r)return;const k=playerKey(r);H.watch=H.watch.includes(k)?H.watch.filter(x=>x!==k):[...H.watch,k].slice(-100);savePreferences();paintBoard();if(cardOpen())paintDetail();},
     diff(){H.onlyDiff=!H.onlyDiff;H.page=0;paintBoard();}, watched(){H.watched=!H.watched;H.page=0;paintBoard();},
-    refresh(){H.bookLinesAt=0;discoverSports(true);load(true);},   /* H4: refreshing keeps the open card (it closed it); load() reloads its research if its line moved */ tray(){H.studioTab='slip';section('studio');},receipts(){section('picks');},close(){const u=new URL(location.href);u.searchParams.set('view','classic');u.hash=PAGE_BACK;location.assign(u.href);},
+    refresh(){H.bookLinesAt=0;discoverSports(true);load(true);},   /* H4: refreshing keeps the open card (it closed it); load() reloads its research if its line moved */ tray(){H.studioTab='slip';section('studio');},receipts(){section('picks');},close(){const u=new URL(location.href);u.searchParams.set('view','classic');u.hash=PAGE_BACK;hubLayer(false);try{location.assign(u.href);}catch(e){hubLayer(true);throw e;}},
     'save-view'(){togglePop(null);openSave('view');}, 'save-alert'(){togglePop(null);openSave('alert');}, 'save-retry':savePreferences,
     'pick-older'(){C.loadOlderMine?.().then(paintPicks);},
     'pick-clear'(){H.pickSport='all';H.pickStatus='all';$('hub-pick-sport').value='all';$('hub-pick-status').value='all';paintPicks();},
@@ -4230,6 +4276,7 @@ export function mount(C) {
     'report-open'(){const r=rec(H.detail);if(!P('report')||!r)return;H.reportFor=r;$('hub-report-what').textContent=`${r.player.name} · ${r.market.stat_label} ${r.offer.line} · ${r.offer.platform_label}`;$('hub-report-reason').value='line';$('hub-report-note').value='';$('hub-report-dialog').showModal();$('hub-report-reason').focus();},
   };
   function setSort(k,dir) {
+    H.research?.resetOrder();
     if(!preferencesReady)earlyFields.add('sort');
     H.sort=k;H.sortDir=dir==='asc'?'asc':'desc';H.sortChosen=true;H.page=0;
     try{localStorage.setItem(SORT_LS(),JSON.stringify({key:H.sort,dir:H.sortDir}));}catch(e){/* the account copy still saves */}
@@ -4298,7 +4345,12 @@ export function mount(C) {
   const fitBar=()=>{const bar=document.querySelector('#u-hub .h-toolbar');if(!bar||!bar.offsetWidth)return;
     bar.classList.remove('h-bar-wrap');if(DESKTOP.matches&&bar.scrollWidth>bar.clientWidth+1)bar.classList.add('h-bar-wrap');};
   {const bar=document.querySelector('#u-hub .h-toolbar'),setBar=()=>{fitBar();if(bar.offsetHeight)$('u-hub').style.setProperty('--h-bar',bar.offsetHeight+'px');};
-    if(window.ResizeObserver){const ro=new ResizeObserver(setBar);ro.observe(bar);ro.observe($('hub-platform'));}setBar();   /* #23: the pill row grows as app counts arrive, the bar's own box does not */document.fonts?.ready?.then(setBar);}
+    if(window.ResizeObserver){
+      // ResizeObserver runs in layout. Changing wrap or grid height there
+      // re-enters the observer in WebKit. One fit after paint coalesces both.
+      let task=0;
+      const ro=new ResizeObserver(()=>{if(!task)task=requestAnimationFrame(()=>{task=0;setBar();});});
+      ro.observe(bar);ro.observe($('hub-platform'));}setBar();   /* #23: the pill row grows as app counts arrive, the bar's own box does not */document.fonts?.ready?.then(setBar);}
   if(EVB){$('hub-platform').insertAdjacentHTML('afterend','<button class="h-ev-link" data-hub="section" data-id="ev" title="Pick&#39;em legs the books price above what the entry needs">'+'EV</button>');fitBar();}
   if(TOKENS){
     // Skip link first in the hub (the classic page's own is inert under it) and one named account control in the top bar.
@@ -4402,6 +4454,10 @@ export function mount(C) {
     const name=$('hub-save-name').value.trim();if(!name)return;
     /* N6: a view or alert saved where Minimum grade is hidden (no letters on the tab) saves what the board applies there */
     const v={id:Date.now().toString(36),name,filters:{...filters(),minGrade:gradeFilterOn()?H.minGrade:'all'}};
+    if(H.research?.active()){
+      if(H.saveKind==='alert')return C.say('Advanced research filters apply to saved views. Clear them to create an alert with the board filters.');
+      v.filters.research=H.research.snapshot();
+    }
     if(H.saveKind==='alert'){H.alerts=[...H.alerts,v].slice(-12);checkAlerts();}else H.views=[...H.views,v].slice(-12);
     savePreferences();paintBoard();C.say(H.saveKind==='alert'?(BG?'Alert saved. Turn on Whop delivery under Alerts to get it when Grader is closed.':'Live highlight saved for this research screen.'):'Research view saved.');
   });
@@ -4473,7 +4529,7 @@ export function mount(C) {
   $('hub-minGrade').addEventListener('change',()=>{H.minGrade=$('hub-minGrade').value;H.page=0;paintBoard();});
   /* QOL 2026-11-07: a saved view on another sport opens that sport properly (its board is read and the address follows, so reload and
      Back keep it; before, the tab changed but the address and the read did not), the menu closes and a short note names the view */
-  $('hub-views').addEventListener('change',()=>{const i=$('hub-views').value;if(i==='')return;const v=H.views[Number(i)];if(v){const was=H.sport;H.minGrade='all';for(const k of filterKeys) if(k in v.filters)H[k]=v.filters[k];H.page=0;H.view='list';togglePop(null);section('board');if(H.sport!==was){scrollTop();load(false);}$('hub-views-toggle').focus({preventScroll:true});C.say(`Showing your saved view: ${v.name}`);}});
+  $('hub-views').addEventListener('change',()=>{const i=$('hub-views').value;if(i==='')return;const v=H.views[Number(i)];if(v){const was=H.sport;H.minGrade='all';for(const k of filterKeys) if(k in v.filters)H[k]=v.filters[k];H.research?.restore(v.filters.research);H.page=0;H.view='list';togglePop(null);section('board');if(H.sport!==was){scrollTop();load(false);}$('hub-views-toggle').focus({preventScroll:true});C.say(`Showing your saved view: ${v.name}`);}});
   $('hub-record-sport').addEventListener('change',showRecord);
   if(BM())for(const id of ['book','mix'])$('hub-generation-'+id).addEventListener('change',()=>{const m=H.bm.id,p=$('hub-generation-book').value,app=String(H.bm.around||'').split('|')[1];if(id==='mix')H.bmMix=null;
     /* a setting changed by hand that this build cannot use is said at once; the build never changes by itself */
@@ -4581,6 +4637,54 @@ export function mount(C) {
   setInterval(()=>{const box=$('hub-market-results'),tools=$('hub-market-tools');if(document.hidden||!mtSection()||!H.marketDoc||!box)return;
     if(tools&&tools.contains(document.activeElement)&&/^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement.tagName))return;
     const t=Date.parse(H.marketDoc.as_of);if(isOpen()&&!H.marketLoading&&(!Number.isFinite(t)||Date.now()-t>55000))actions['refresh-markets']();else if(!box.contains(document.activeElement))paintMarketResults();},60000);
+  function mountResearch(late=false){
+    if(H.research||!V3UI()||!window.ScoutResearch)return;
+    try{
+    H.research=window.ScoutResearch.create({H,R,C,SPORTS,api,esc,when,allowed,gradeOrder,SORT_KEYS,EXTRA,key,ready:()=>preferencesReady,
+      gameKey,playerKey,mxRow,section,unavailableReason,refresh:paintBoard,filters,savePreferences,openCard,actions,cardOpen,
+      async buildView(rows,options,progress,present,label){
+        if(bmBusy())return;
+        H.generating=true;bmBusyMark(true);
+        const submit=$('hub-generate');
+        submit.disabled=true;
+        try{
+          const tracked=await C.trackedProps();
+          if(!present())return;
+          const batch=await C.generateBatch([],options,progress,tracked,rows);
+          if(!present())return;
+          if(!batch.slips.length)throw new Error(batch.note||'No combinations passed the recheck. Try fewer picks or widen your view.');
+          batch.note=label+' · '+rows.length+' lines reviewed. '+(batch.note||'');
+          H.batch=batch;H.batchMine=true;H.batchSaved=false;H.batchCheck={};H.batchMsg={};H.genFailed=false;
+          H.studioTab='build';section('studio');paintBatch();
+          $('hub-generation-status').textContent='Built from '+label+'. Your open slip is unchanged.';
+          $('hub-generation-why').innerHTML='';
+          void saveBatch();
+          requestAnimationFrame(()=>{const b=$('hub-generated');if(H.section==='studio'&&b){b.tabIndex=-1;b.focus({preventScroll:true});b.scrollIntoView({block:'start'});}});
+          return true;
+        }finally{H.generating=false;submit.disabled=false;bmBusyMark(false);}
+      },
+      canBuild:(platform,sport)=>bmHas('game')&&!!BM()?.pair_sports?.[platform]?.includes(sport),async build(id,platform,sport){
+        if(!bmHas('game')||bmBusy())return;
+        H.studioTab='build';section('studio');
+        if(!bmSet('hub-generation-book',platform)||!bmTick([sport])){
+          C.say('This game is unavailable in Auto-build. Choose another matchup.');return;
+        }
+        const panel=$('hub-build-panel');panel.hidden=true;H.bmGames=[];
+        await buildMode('game');
+        if(H.section!=='studio'||H.studioTab!=='build'||panel.hidden||panel.dataset.for!=='game')return;
+        if(H.bmGames?.some(g=>g.id===id))buildGame(id);
+        else C.say('This game has no eligible combinations with the current Auto-build settings.');
+      }
+    });
+    if(late){
+      H.research.setApps(H.pendingResearchApps);
+      H.research.route(H.section);
+      if(isOpen()){syncFields();paintBoard();}
+    }
+    }catch(e){console.warn('Research views could not open.');}
+  }
+  mountResearch();
+  if(!H.research)window.addEventListener('scout:research-ready',()=>mountResearch(true),{once:true});
   restoreBoard();
   route();
   ensurePreferences().then(()=>{if(H.section==='board')paintBoard();else if(H.section==='alerts'||H.section==='tools')paintAlerts();});

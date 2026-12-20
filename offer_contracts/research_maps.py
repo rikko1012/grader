@@ -1,0 +1,140 @@
+"""Compact optional map labels shared between Sports and the member research reader."""
+import re
+import time
+from datetime import datetime
+
+
+MAX_OFFERS = 96
+MAX_BYTES = 192 * 1024
+_SOURCE = {"valorant": "valorant:vlr:", "cod": "cod:breakingpoint:"}
+
+
+def _label(value):
+    return (isinstance(value, str) and len(value) <= 36 and value.casefold() not in ("unknown", "tbd", "n/a", "none")
+            and re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9 ./'_-]*", value))
+
+
+def _positions(period):
+    if re.fullmatch(r"map[1-9]", period):
+        return [int(period[-1])]
+    if re.fullmatch(r"maps[1-7]_[1-7]", period):
+        a, b = int(period[4]), int(period[-1])
+        if b > a:
+            return list(range(a, b+1))
+    return []
+
+
+def _key(row):
+    offer = row["offer"]
+    proof = row["identity"] if "forecast" in row else row["research_log"]
+    return [offer["revision"], proof["player_id"], proof["event_id"], offer["stat"], offer["scope"]]
+
+
+def _past(sport, games, positions, current, now):
+    out = {}
+    for game in games[:20]:
+        eid = game["event_id"]
+        if eid in out or eid == current:
+            return {}
+        if not re.fullmatch(_SOURCE[sport] + r"[1-9]\d{0,17}", eid) or game.get("positions") != positions:
+            continue
+        start = datetime.fromisoformat(game["start"].replace("Z", "+00:00"))
+        known = datetime.fromisoformat(game["known_at"].replace("Z", "+00:00"))
+        contexts = game["context"]["map_contexts"]
+        if (not start < known <= now or len(contexts) != len(positions)
+                or any(c.get("completed") is not True or type(c.get("map_position")) is not int
+                       or c["map_position"] != n or not _label(c.get("map_name"))
+                       or not re.fullmatch(r"[1-9]\d{0,17}", str(c.get("map_id"))) for n, c in zip(positions, contexts))):
+            continue
+        agents = []
+        if sport == "valorant":
+            if len({str(c["map_id"]) for c in contexts}) != len(contexts):
+                continue
+            if all(isinstance(c.get("agents"), list) and len(c["agents"]) == 1
+                   and _label(c["agents"][0]) for c in contexts):
+                agents = [c["agents"][0] for c in contexts]
+        out[eid] = [game["start"], game["value"], [c["map_name"] for c in contexts], agents]
+    return out
+
+
+def collect(sport, source, now, deadline):
+    """Reuse only already resolved research.card results, excluding swaps, alternate identities and combos."""
+    out = {}
+    for rid, (key, games) in source.items():
+        if time.monotonic() >= deadline or len(out) >= MAX_OFFERS:
+            break
+        try:
+            revision, pid, eid, _, scope = key
+            pos = _positions(scope)
+            if not revision or not pos or not all(re.fullmatch(_SOURCE[sport] + r"[1-9]\d{0,17}", v) for v in (pid, eid)):
+                continue
+            data = _past(sport, games, pos, eid, now)
+            if data:
+                out[rid] = [key, data]
+        except (KeyError, TypeError, AttributeError, ValueError, OverflowError):
+            continue
+    return out
+
+
+def attach(doc, data, limit, encode):
+    """Map labels consume spare bytes only, after every offer, forecast and regular history."""
+    if not isinstance(data, dict) or not data or len(data) > MAX_OFFERS:
+        return
+    left = min(MAX_BYTES, limit - len(encode(doc)) - 128)  # member._canon always emits ASCII
+    keep = {}
+    for row in doc["rows"]:
+        if left < 128:
+            break
+        try:
+            rid = row["row_id"]
+            if rid not in data or data[rid][0] != _key(row):
+                continue
+            size = len(encode({rid: data[rid]}))
+            if size <= left:
+                keep[rid] = data[rid]
+                left -= size
+        except (TypeError, KeyError, IndexError, ValueError):
+            continue
+    if keep:
+        doc["research_maps"] = keep
+
+
+def merge(sport, data, raw, by):
+    """Attach names to the same historical observations. Never infer map stats from a series total."""
+    if not isinstance(data, dict) or len(data) > MAX_OFFERS:
+        return
+    try:
+        key, games = data[raw["row_id"]]
+        if key != _key(raw) or not isinstance(games, dict) or len(games) > 20:
+            return
+        pos = _positions(key[-1])
+        if not pos:
+            return
+        if "forecast" in raw:
+            past = [(g["event_id"], g["start"], g["value"]) for g in raw["history"]["games"][:20]]
+        else:
+            past = [(g[0], g[1], g[3]) for g in raw["research_log"]["games"][:20]]
+        for eid, start, value in past:
+            row = by.get(eid)
+            if not row or row.get("series_id") != eid or eid not in games:
+                continue
+            stamp, total, maps, agents = games[eid]
+            details = row.get("map_details")
+            if (stamp != start or type(total) not in (int, float) or total != value or total != row.get("value")
+                    or not isinstance(maps, list) or len(maps) != len(pos) or not all(map(_label, maps))
+                    or (details and [m["n"] for m in details] != pos)):
+                continue
+            row.update(maps=list(maps), maps_played=len(pos))
+            if sport == "valorant" and isinstance(agents, list) and len(agents) == len(pos) and all(map(_label, agents)):
+                row["agents"] = list(agents)
+                if len(set(agents)) == 1:
+                    row["agent"] = agents[0]
+            if details:
+                for i, d in enumerate(details):
+                    if sport == "cod" and d["name"] != f"Map {d['n']}":
+                        d["mode"] = d["name"]
+                    d["name"] = maps[i]
+                    if row.get("agents"):
+                        d["agent"] = row["agents"][i]
+    except (AttributeError, IndexError, KeyError, TypeError, ValueError):
+        return

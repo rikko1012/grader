@@ -27,6 +27,7 @@ import json
 import os
 import threading
 import time
+from dataclasses import replace
 from functools import lru_cache
 
 import workspace_books as wb
@@ -227,6 +228,27 @@ def quotes_of(rows, sport=None):
 _LEGS = {}
 
 
+def research_identity(r):
+    """An exact NBA/NFL price join. Never match the reused offer id alone."""
+    o, e, p, m = (r.get(k) or {} for k in ("offer", "event", "player", "market"))
+    parts = (r.get("sport"), o.get("platform"), o.get("offer_id"), o.get("revision"),
+             e.get("id"), p.get("key"), m.get("stat"), m.get("period"))
+    if any(type(value) not in (str, int) or value == "" for value in parts):
+        return None
+    return (*parts, o.get("line"))
+
+
+def _research_join(r, x):
+    """Match the grade record to the actual Sports index before exposing evidence.
+    An older snapshot without this identity can still power the existing EV view.
+    """
+    ident = research_identity(r)
+    if not ident or not x or x.get("started"):
+        return None
+    index = tuple(x.get(k) for k in ("p", "rid", "rev", "e", "pkey", "st", "scope", "l"))
+    return ident if index == ident[1:] else None
+
+
 def _legs(srv):
     """Every open standard pick'em leg the boards hold -> (token, [leg]). leg = dict with the record's display fields, its
     quotes (NBA / NFL) and the printed chances. Memoised per board generation (the token = each board body's identity) and
@@ -281,6 +303,9 @@ def _legs(srv):
             bk, stat, scope = books.get((app, o.get("offer_id")), ((), m.get("stat"), None))
             if scope is not None and wb._per(scope) != wb._per(m.get("period")):
                 bk = ()                            # book rows of another period never price this line
+            ident = None
+            if bk and ((s.get("feeds") or {}).get(app) or {}).get("state", "ok") == "ok":
+                ident = _research_join(r, (s.get("index") or {}).get((app, o.get("offer_id"))))
             for side in ("over", "under"):
                 so = o.get(side) or {}
                 if so.get("offered") is not True:
@@ -293,7 +318,7 @@ def _legs(srv):
                              "stat_label": m.get("stat_label"), "period_label": m.get("period_label"),
                              "unpriced_pp": payouts.unpriced_pp(o),
                              "multiplier": so.get("payout"), "p_model": sc.get("p_" + side), "p_model_other": sc.get("p_" + other),
-                             "p_shown": _shown_p(sc, side), "book_rows": bk})
+                             "p_shown": _shown_p(sc, side), "book_rows": bk, "_research_id": ident})
     with _LOCK:
         _LEGS["v"] = (token, now, legs)
     return token, legs
@@ -308,7 +333,7 @@ def _shown_p(sc, side):
     return sc.get("p_" + side)
 
 
-def _priced(srv, p, now):
+def _priced(srv, p, now, *, with_time=False):
     """The fair chance of every leg under these fair parameters, memoised per board generation (the entry type and the
     sports a member sees never re-price)."""
     from gradecore import ev_board, fair
@@ -317,25 +342,36 @@ def _priced(srv, p, now):
     with _LOCK:
         hit = _FAIR.get(fkey)
         if hit is not None and now - hit[0] < TTL:
-            return legs, hit[1]
+            return (legs, hit[1], hit[0]) if with_time else (legs, hit[1])
     # The same exact decimal pair recurs on both sides and across players and apps.
     # Keep only the solver's immutable (probability, method) within this scan. All
     # quote age, eligibility, line, and source checks still run on every leg.
     solve = lru_cache(maxsize=4096, typed=True)(fair.devig_side)
     opts = dict(_fair_opts(p), freshness=price_limits(), exact=True, _devig_side=solve)
+    off = {b for b, weight in (opts.get("weights") or {}).items() if weight == 0}
     out = {}
     for i, leg in enumerate(legs, 1):
         _yield(i)
         if leg["sport"] not in MARKET_SPORTS or not leg["book_rows"]:
             continue
-        res = ev_board.price_leg(quotes_of(leg["book_rows"], leg["sport"]), leg["side"], leg["line"], now, be=None, p_model=None,
+        quotes = quotes_of(leg["book_rows"], leg["sport"])
+        if off:
+            # These are fresh Quote objects, never a mutation of the board. An
+            # Off book cannot meet a minimum, satisfy a required book, shift a
+            # shared-family mean, or advance/shorten a generated slip's expiry.
+            quotes = [replace(q, excluded="weight 0") if q.book in off and not q.excluded else q for q in quotes]
+        res = ev_board.price_leg(quotes, leg["side"], leg["line"], now, be=None, p_model=None,
                                  p_model_other=None, reader=None, **opts)
+        if off and quotes and all(q.excluded == "weight 0" for q in quotes) and res["hidden"] != "required":
+            res["hidden"] = "weight"
         out[(leg["key"], leg["side"])] = (res["fair"], res["hidden"])
     with _LOCK:
         for k in [k for k, v in _FAIR.items() if now - v[0] >= TTL]:
             _FAIR.pop(k, None)
         _FAIR[fkey] = (now, out)
-    return legs, out
+    # A source's age is relative to the original pricing pass, not to a later
+    # read of its cached result. A caller showing an expiring comparison needs it.
+    return (legs, out, now) if with_time else (legs, out)
 
 
 # ------------------------------------------------------------------------------------------------------------- build

@@ -213,6 +213,11 @@
 
   /* board rows: name + sport tag in the row's button */
   function boardRows(scope) {
+    // The Form and Players views pass the same exact ids as the main board.
+    scope.querySelectorAll('#u-hub .rx-body .u-face[data-rx-portrait]').forEach(function (box) {
+      var sport = box.dataset.rxPortrait;
+      if (WITH[sport]) paint(box, face(sport, box.dataset.name, recordPid(box, box.dataset.faceId)));
+    });
     scope.querySelectorAll('#u-hub td.h-c-player').forEach(function (td) {
       var btn = td.querySelector(':scope > .h-player'); if (!btn) return;
       var b = btn.querySelector('b'), tr = td.closest('tr[data-record]');
@@ -306,9 +311,24 @@
     });
   }
 
+  function researchClubs(scope){
+    scope.querySelectorAll('#u-hub [data-rx-club]').forEach(function(slot){
+      var sport=slot.getAttribute('data-rx-sport'), club=slot.getAttribute('data-rx-club');
+      if(!WITH[sport] || !club)return;
+      var logo=teamLogo(sport,club);
+      if(!logo || typeof logo!=='string' || slot.dataset.last===logo)return;
+      slot.dataset.last=logo;
+      var im=D.createElement('img');
+      im.width=im.height=80;im.alt='';im.decoding='async';im.loading='lazy';im.referrerPolicy='no-referrer';
+      im.onload=function(){slot.classList.add('has-picture');};
+      im.onerror=function(){slot.classList.remove('has-picture');im.remove();};
+      im.src=logo;slot.replaceChildren(im);
+    });
+  }
   function pass() {
     timer = 0;
     try { boardRows(D); } catch (e) { /* pictures are optional */ }
+    try { researchClubs(D); } catch (e) { /* optional club badges */ }
     try { playerCard(D); } catch (e) { /* " */ }
     try { legs(D); } catch (e) { /* " */ }
     try { picks(D); } catch (e) { /* " */ }

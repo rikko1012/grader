@@ -60,7 +60,7 @@ function load() {
 }
 /* owner audit 2026-11-06 (T3): a saved view of Required books FanDuel + Polymarket and Sport NBA opened on "0 of 0 legs". A view
    whose filters (not the market) leave no priced leg is never saved, and never restored: the page opens on the defaults instead. */
-const serverFiltered = () => { const p = S.p, d = DEF_P(); return p.req.length > 0 || p.preset !== d.preset || p.min_books !== d.min_books || p.min_liq !== d.min_liq || p.max_width !== d.max_width; };
+const serverFiltered = () => { const p = S.p, d = DEF_P(); return p.req.length > 0 || p.preset !== d.preset || p.method !== d.method || p.min_books !== d.min_books || p.min_liq !== d.min_liq || p.max_width !== d.max_width; };
 const clientFiltered = () => { const f = S.f; return f.sport !== 'all' || !!f.q || f.lo !== '' || f.hi !== '' || !!f.quick; };
 function filtersHideAll(d) {
   if (!d || d.rows.some(keep)) return false;                 // a priced leg passes the filters (Only picks that beat the entry aside)
@@ -118,7 +118,8 @@ const MODEL_EV_HIDDEN = ['nba', 'nfl'];
    whole line); p_model stays the raw chance. A doc from before p_shown prints p_model, as it did. The
    chance filters read the same printed chance */
 const shownP = r => r.p_shown !== undefined ? r.p_shown : r.p_model;
-const REASON = {'different line': 'on another line', 'settlement rules differ': 'settles a sit-out differently from the app', stale: 'older than its limit', 'one-sided': 'one side priced only', wide: 'book cut too large', 'different line too far': 'line too far from the app\'s line',
+const METHOD_LABEL = {worst: 'Worst case', multiplicative: 'Multiplicative', power: 'Power', shin: 'Shin'};
+const REASON = {'weight 0': 'switched off in your settings', 'different line': 'on another line', 'settlement rules differ': 'settles a sit-out differently from the app', stale: 'older than its limit', 'one-sided': 'one side priced only', wide: 'book cut too large', 'different line too far': 'line too far from the app\'s line',
   'different line and no line-shift shape': 'different line, no shape for this stat', 'no valid quote time': 'no time on the price'};
 const reason = r => REASON[r] || (r.startsWith('exchange spread') ? 'buy-sell gap too wide' : r.includes('liquidity') ? 'less money on it than your minimum' : r);
 
@@ -152,8 +153,12 @@ function addBtn(r) {
   return `<button class="ev-add" data-ev="add" data-id="${esc(r.key)}" data-side="${esc(r.side)}" aria-label="Add ${esc(r.player)} ${esc(side(r.side))} ${esc(r.line)} to slip">+ Slip</button>`;
 }
 function sourcesHtml(r) {
+  const width = s => {
+    const info = s.kind === 'sportsbook' && window.ScoutPricing?.marketWidth?.(s.over, s.under);
+    return info ? `<small> · ${esc(info.width)}¢ width</small>` : '';
+  };
   const rows = r.sources.map(s => `<tr><td>${esc(s.label)}${s.kind === 'exchange' ? ' <small>exchange</small>' : ''}</td><td class="ev-num">${esc(s.line)}${s.shifted ? ` <small>read at ${esc(r.line)}</small>` : ''}</td>`
-    + `<td class="ev-num">${pct(s.p)}</td><td class="ev-num">${s.width == null ? '—' : s.kind === 'exchange' ? (s.width * 100).toFixed(0) + '¢ buy-sell gap' : (s.width * 100).toFixed(1) + '% book cut'}</td>`
+    + `<td class="ev-num">${pct(s.p)}</td><td class="ev-num">${s.width == null ? '—' : s.kind === 'exchange' ? (s.width * 100).toFixed(0) + '¢ buy-sell gap' : (s.width * 100).toFixed(1) + '% book cut'}${width(s)}</td>`
     + `<td class="ev-num">${typeof s.liquidity === 'number' ? '$' + Math.round(s.liquidity).toLocaleString() : '—'}</td><td class="ev-num">${age(s.age_s)}</td><td class="ev-num">${esc(s.weight)}</td></tr>`).join('');
   const out = (r.left_out || []).map(d => `<li>${esc(d.label)} ${esc(d.line)}: ${esc(reason(d.reason))}${typeof d.age_s === 'number' ? ' · ' + age(d.age_s) + ' old' : ''}</li>`).join('');
   return `<div class="ev-src"><table><thead><tr><th>Book</th><th>Line</th><th>${esc(side(r.side))} chance</th><th>Book cut</th><th>Money on it</th><th>Age</th><th>Counts as</th></tr></thead><tbody>${rows}</tbody></table>`
@@ -210,6 +215,7 @@ function chips(d) {
   p.req.forEach(b => out.push(['req:' + b, label(b) + ' required']));
   if (p.preset === 'sharp') out.push(['quick:sharp', 'Top books only']);
   if (p.preset === 'custom') out.push(['preset', 'Each book counted your way']);
+  if (p.method !== D.method) out.push(['method', METHOD_LABEL[p.method] || 'Custom method']);
   if (p.min_books !== D.min_books) out.push(['min_books', p.min_books === 1 ? '1 book is enough' : 'At least ' + p.min_books + ' independent books']);
   if (p.min_liq !== D.min_liq) out.push(['min_liq', 'At least $' + Number(p.min_liq).toLocaleString() + ' on an exchange price']);
   if (p.max_width !== D.max_width) out.push(['max_width', 'Book cut up to ' + (p.max_width * 100).toFixed(0) + '%']);
@@ -229,8 +235,18 @@ function chipsHtml(d) {
 }
 function filtersHtml(d) {
   const p = S.p, f = S.f, o = d.options, books = o.books || [];
+  const methods = window.ScoutPricing ? (o.methods || []).filter(name => Object.hasOwn(METHOD_LABEL, name)) : [];
   const sel = (id, label, opts, v) => `<label>${label}<select id="ev-${id}">${opts.map(([k, t]) => `<option value="${esc(k)}"${String(k) === String(v) ? ' selected' : ''}>${esc(t)}</option>`).join('')}</select></label>`;
-  const w = p.preset === 'custom' ? `<fieldset class="ev-weights"><legend>How much each book counts</legend>${books.map(b => sel('w-' + b.id, b.label, o.weight_choices.map(x => [x, x === 0 ? 'Off' : x + 'x']), p.w[b.id] ?? 1)).join('')}</fieldset>` : '';
+  const conflict = p.preset === 'custom' && p.req.some(id => p.w[id] === 0);
+  const w = p.preset === 'custom' ? `<fieldset class="ev-weights"><legend>How much each book counts</legend>${books.map(b =>
+    sel('w-' + b.id, b.label, o.weight_choices.filter(x => x > 0 || !p.req.includes(b.id) || p.w[b.id] === 0)
+      .map(x => [x, x === 0 ? 'Off' : x + 'x']), p.w[b.id] ?? 1)).join('')}</fieldset>
+    ${conflict ? '<p role="alert">A required book is off. Set its weight above zero or uncheck the requirement.</p>' : ''}` : '';
+  const advanced = methods.length ? `<button type="button" data-ev="advanced" aria-expanded="${!!S.advanced}" aria-controls="ev-fair-settings">Advanced pricing</button>
+    <div id="ev-fair-settings"${S.advanced ? '' : ' hidden'}>${S.advanced ? `<div class="ev-grid">${sel('method', 'Remove the vig', methods.map(m => [m, METHOD_LABEL[m]]), p.method)}</div>
+    <p>Worst case uses the lowest fair chance for this side across the supported methods. Only prices at the exact line count. A shared feed counts once. Uncheck a required book before setting it to Off.</p>
+    <p>Pick’em returns depend on the full entry. An unpublished payout has no calculated edge.${C.mtOn && window.ScoutPricing?.openValue ? ' For single-price Kelly sizing, use the sportsbook worksheet.' : ''}</p>
+    ${C.mtOn && window.ScoutPricing?.openValue ? '<button type="button" data-ev="sportsbook-pricing">Open sportsbook worksheet</button>' : ''}` : ''}</div>` : '';
   return `<details class="ev-drawer"${S.drawer ? ' open' : ''}><summary>Filters</summary><div class="ev-drawer-body">`
     + `<div class="ev-quick" role="group" aria-label="Quick filters">${[['sharp', 'Top books only'], ['favorites', 'Favorites'], ['longshots', 'Longshots']].map(([k, t]) => { const on = k === 'sharp' ? p.preset === 'sharp' : f.quick === k; return `<button data-ev="quick" data-id="${k}" aria-pressed="${on}">${on ? '<span aria-hidden="true">✓ </span>' : ''}${t}</button>`; }).join('')}`
     + `</div>`
@@ -240,7 +256,7 @@ function filtersHtml(d) {
     + sel('max_width', 'Largest book cut', o.max_width_choices.map(x => [x, (x * 100).toFixed(0) + '%']), p.max_width)
     + `<label>To hit from<input id="ev-lo" type="number" min="0" max="100" step="1" inputmode="numeric" value="${esc(f.lo)}" placeholder="0"></label>`
     + `<label>To hit up to<input id="ev-hi" type="number" min="0" max="100" step="1" inputmode="numeric" value="${esc(f.hi)}" placeholder="100"></label></div>`
-    + `<fieldset class="ev-req"><legend>Required books (up to 2)</legend>${books.map(b => `<label><input type="checkbox" data-ev-req="${esc(b.id)}"${p.req.includes(b.id) ? ' checked' : ''}${!p.req.includes(b.id) && p.req.length >= 2 ? ' disabled' : ''}> ${esc(b.label)}</label>`).join('') || '<span>No books right now</span>'}</fieldset>${w}`
+    + `<fieldset class="ev-req"><legend>Required books (up to 2)</legend>${books.map(b => `<label><input type="checkbox" data-ev-req="${esc(b.id)}"${p.req.includes(b.id) ? ' checked' : ''}${!p.req.includes(b.id) && (p.req.length >= 2 || p.preset === 'custom' && p.w[b.id] === 0) ? ' disabled' : ''}> ${esc(b.label)}</label>`).join('') || '<span>No books right now</span>'}</fieldset>${w}${advanced}`
     + `<div class="ev-drawer-foot"><button data-ev="save">Save as my view</button><button data-ev="reset">Reset</button><span id="ev-saved" role="status"></span></div></div></details>`;
 }
 /* QOL 2026-11-07: every redraw rebuilt the page and dropped keyboard focus (a press on "1 book ▾", "+ Slip", a filter chip or a
@@ -552,6 +568,7 @@ const CSS = '#u-hub .ev-avail{flex:1 1 100%;margin:0}#u-hub .ev-avail p{margin:0
   + '#u-hub .ev-chip-on{min-height:40px;border-radius:999px;padding:0 12px;border:1px solid var(--u-accent,#3b82f6);background:rgba(59,130,246,.12)}'
   + '#u-hub .ev-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px}#u-hub .ev-req,#u-hub .ev-weights{border:0;padding:0;margin:10px 0 0;display:flex;flex-wrap:wrap;gap:6px 14px}'
   + '#u-hub .ev-req legend,#u-hub .ev-weights legend{font-size:12px;color:var(--u-muted);margin-bottom:4px}#u-hub .ev-req label{min-height:40px;display:inline-flex;align-items:center;gap:6px}'
+  + '#u-hub [data-ev="advanced"],#u-hub [data-ev="sportsbook-pricing"],#u-hub .ev-weights select{min-height:42px}#u-hub [data-ev="advanced"]{margin-top:12px}#u-hub .ev-weights label{display:grid;gap:4px}#u-hub #ev-fair-settings{padding:12px 0 0;max-width:62ch}#u-hub #ev-fair-settings[hidden]{display:none}#u-hub #ev-fair-settings p{font-size:13px;color:var(--u-muted);line-height:1.5}'
   + '#u-hub .ev-drawer-foot{display:flex;gap:8px;align-items:center;margin-top:12px;flex-wrap:wrap}#u-hub .ev-drawer-foot span{color:var(--u-muted);font-size:12px}'
   + '#u-hub .ev-banner{padding:10px 12px;border-radius:8px;border:1px solid var(--u-line);background:var(--u-panel);margin:0 0 12px}#u-hub .ev-err{border-color:var(--u-warn,#d97706)}'
   + '#u-hub .ev-wrap h3{font-size:16px;margin:14px 0 6px}#u-hub .ev-wrap h3 small{font-weight:400;color:var(--u-muted);font-size:12px;margin-left:6px}'
@@ -572,6 +589,8 @@ const CSS = '#u-hub .ev-avail{flex:1 1 100%;margin:0}#u-hub .ev-avail p{margin:0
 function onClick(e) {
   const b = e.target.closest('[data-ev]'); if (!b || !box.contains(b) || b.disabled) return;
   const id = b.dataset.id, a = b.dataset.ev;
+  if (a === 'advanced') { S.drawer = true; S.advanced = !S.advanced; return render(); }
+  if (a === 'sportsbook-pricing' && C.mtOn) return window.ScoutPricing?.openValue?.();
   if (a === 'page') { const step = Number(b.dataset.step); if (b.dataset.kind === 'market') marketPage = Math.max(0, marketPage + step); else modelPage = Math.max(0, modelPage + step); return render(); }
   if (a === 'auto-add' || a === 'auto-copy' || a === 'auto-open') return autoAct(a, id);
   if (a === 'copy-generated' || a === 'open-generated') {
@@ -617,7 +636,7 @@ function onClick(e) {
     if (k === 'req') { S.p.req = S.p.req.filter(x => x !== v); return fetchDoc(); }
     if (k === 'quick' && v === 'sharp') { S.p.preset = 'equal'; S.p.min_books = 2; return fetchDoc(); }
     if (k === 'preset') { S.p.preset = D.preset; S.p.w = {}; return fetchDoc(); }
-    if (['min_books', 'min_liq', 'max_width'].includes(k)) { S.p[k] = D[k]; return fetchDoc(); }
+    if (['method', 'min_books', 'min_liq', 'max_width'].includes(k)) { S.p[k] = D[k]; return fetchDoc(); }
     if (k === 'quick') { S.f.quick = ''; return render(); }
     if (['sport', 'q', 'lo', 'hi'].includes(k)) { S.f[k] = F[k]; return render(); }
     return;
@@ -641,7 +660,12 @@ function onChange(e) {
   const t = e.target, id = t.id || '';
   if(id==='ev-slip-count'){slipCount=Number(t.value);return render();}
   if(id==='ev-no-repeats'){noRepeats=t.checked;return render();}
-  if (t.dataset.evReq) { const b = t.dataset.evReq; S.p.req = t.checked ? [...new Set([...S.p.req, b])].slice(0, 2) : S.p.req.filter(x => x !== b); S.drawer = true; return fetchDoc(); }
+  if (t.dataset.evReq) {
+    const b = t.dataset.evReq;
+    S.p.req = t.checked ? [...new Set([...S.p.req, b])].slice(0, 2) : S.p.req.filter(x => x !== b);
+    if (t.checked && S.p.preset !== 'custom' && S.p.w[b] === 0) S.p.w[b] = 1;
+    S.drawer = true; return fetchDoc();
+  }
   if (id === 'ev-entry') { const [en, n] = t.value.split('-'); S.p.entry = en; S.p.n = Number(n); return fetchDoc(); }
   if (id === 'ev-sport') { S.f.sport = t.value; return render(); }
   if (id === 'ev-lo' || id === 'ev-hi') { S.f[id.slice(3)] = t.value; S.drawer = true; return render(); }

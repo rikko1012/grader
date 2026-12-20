@@ -37,7 +37,7 @@ _RUN = {}                           # {key: [Event, answer or None]}
 _SLOTS = threading.BoundedSemaphore(RUNNING)
 
 
-def kept(key, compute, ttl):
+def kept(key, compute, ttl, *, wait_s=None):
     """compute() once per key: callers arriving while it runs wait for that answer. A failure is handed to those waiting and not kept."""
     now = time.monotonic()
     with _LOCK:
@@ -49,11 +49,11 @@ def kept(key, compute, ttl):
         if lead:
             run = _RUN[key] = [threading.Event(), None]
     if not lead:
-        if not run[0].wait(WAIT_S) or run[1] is None:
+        if not run[0].wait(WAIT_S if wait_s is None else wait_s) or run[1] is None:
             raise Busy()
         return run[1]
     try:
-        if not _SLOTS.acquire(timeout=WAIT_S):
+        if not _SLOTS.acquire(timeout=WAIT_S if wait_s is None else wait_s):
             raise Busy()
         try:
             run[1] = compute()[:2]

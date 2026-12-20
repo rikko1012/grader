@@ -9,6 +9,7 @@ behind one connection. Settlement is the LoL worker's own lol_settlements row fo
 module only says which side of it the member took. The stake is the member row's own (ua-1 on: the grade's stake, Lean 0.5U, with the
 model's own 0 kept as units_model; ua-1 off: 0 units)."""
 import board_parity
+import research_trends
 import card_grade_inputs
 import esports_stale
 import hashlib
@@ -255,7 +256,7 @@ def record_of(x, raw, values):
                        **({"units_model": x["units_model"]} if "units_model" in x else {}),
                        "stake_reason": x.get("stake_reason"), "hold": None, "model_version": x.get("model_version"), "forecast_at": x.get("forecast_at"), "validation": {"kind": "live"},
                        **({"letter_held": True} if x.get("letter_held") else {})}),
-            "history": {"l5": _tally(values, x.get("line"), 5), "l10": _tally(values, x.get("line"), 10), "l20": _tally(values, x.get("line"), 20),
+            "history": {**research_trends.fields(values, x.get("line")), "l5": _tally(values, x.get("line"), 5), "l10": _tally(values, x.get("line"), 10), "l20": _tally(values, x.get("line"), 20),
                         "avg": round(sum(v["value"] for v in values[:10]) / len(values[:10]), 1) if values else x.get("recent_per_game"), "recent": x.get("recent_games"),
                         **({"h2h": workspace_h2h.board_h2h(values, x.get("opponent"), x.get("line")),
                             "season": workspace_h2h.board_season(values, x.get("line"))} if workspace_h2h.board_enabled() else {})},
@@ -626,15 +627,16 @@ def context_of(member_row):
     return {"rows": rows, "drivers": [str(d) for d in member_row.get("drivers") or []][:6]}
 
 
-def line_doc(srv, book, rid):
-    x = _SNAP["index"].get((book, rid))
+def line_doc(srv, book, rid, snap=None):
+    snap = _SNAP if snap is None else snap
+    x = snap["index"].get((book, rid))
     if x is None:
         return 404, {"error": "not found"}
     rec = json.loads(x["rec"])
-    values = series_values(_SNAP["series"].get(x["pid"]), x["stat"], x["scope"], _bo((rec.get("event") or {}).get("best_of")), champs=True)
+    values = series_values(snap["series"].get(x["pid"]), x["stat"], x["scope"], _bo((rec.get("event") or {}).get("best_of")), champs=True)
     books = []
-    for bk, i in _SNAP["props"].get((x["eid"], x["pkey"], x["stat"], x["period"]), []):
-        o = _SNAP["index"].get((bk, i))
+    for bk, i in snap["props"].get((x["eid"], x["pkey"], x["stat"], x["period"]), []):
+        o = snap["index"].get((bk, i))
         if o is not None:
             r = json.loads(o["rec"])
             books.append({"platform": bk, "platform_label": r["offer"]["platform_label"], "row_id": i, "key": r["key"], "line": o["line"], "line_type": o["lt"], "over": r["offer"]["over"], "under": r["offer"]["under"],

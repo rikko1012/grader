@@ -1,0 +1,103 @@
+/* One history panel on the existing player card. Only the graph stretches;
+   labels, markers, cursor and pointer targets retain their natural size. */
+#u-hub #hub-detail .rt-panel{container:rt / inline-size;max-width:100%;min-width:0;box-sizing:border-box;font:400 14px/1.4 var(--c-body);font-variant-numeric:tabular-nums;color:var(--c-text)}
+#u-hub #hub-detail .rt-panel *{box-sizing:border-box}
+#u-hub #hub-detail .rt-panel h3{margin:0;letter-spacing:-.025em}
+#u-hub #hub-detail .rt-panel header{gap:10px}
+#u-hub #hub-detail .rt-panel :is(small,.rt-note,.rt-first,.rt-caption,.rt-axis,.rt-time){font:400 13px/1.45 var(--c-body);color:var(--c-muted);font-variant-numeric:tabular-nums}
+#u-hub #hub-detail .rt-panel :is(button,select){min-height:44px;min-width:44px;touch-action:manipulation}
+#u-hub #hub-detail .rt-panel button{padding:0 12px;border:1px solid var(--c-line2);background:transparent;color:var(--c-text);font:550 14px/1.25 var(--c-body)}
+#u-hub #hub-detail .rt-panel button:is(:hover,:active):not([aria-disabled=true]){background:var(--sc-s2)}
+#u-hub #hub-detail .rt-panel button[aria-disabled=true]{cursor:default}
+#u-hub #hub-detail .rt-panel :is(button,select,.rt-scrub):focus-visible{outline:2px solid var(--c-blue);outline-offset:-2px}
+#u-hub #hub-detail .rt-panel .rt-toggle{display:flex;padding:3px;border-radius:11px;background:var(--sc-s2)}
+#u-hub #hub-detail .rt-panel .rt-toggle button{border:0;border-radius:8px;color:var(--c-muted)}
+#u-hub #hub-detail .rt-panel .rt-toggle button[aria-pressed=true]{color:var(--c-text);background:var(--c-raise);box-shadow:var(--sc-ring)}
+#u-hub #hub-detail .rt-panel .rt-c0{--trace:var(--c-blue)}
+#u-hub #hub-detail .rt-panel .rt-c1{--trace:color-mix(in srgb,#f38c24 70%,var(--c-text))}
+#u-hub #hub-detail .rt-panel .rt-c2{--trace:color-mix(in srgb,#07aa88 73%,var(--c-text))}
+#u-hub #hub-detail .rt-panel .rt-c3{--trace:color-mix(in srgb,#ae60ef 70%,var(--c-text))}
+#u-hub #hub-detail .rt-panel .rt-c4{--trace:color-mix(in srgb,#dc4b82 72%,var(--c-text))}
+#u-hub #hub-detail .rt-panel .rt-c5{--trace:color-mix(in srgb,#71a924 74%,var(--c-text))}
+#u-hub #hub-detail .rt-panel .rt-c6{--trace:color-mix(in srgb,#18a3cf 70%,var(--c-text))}
+#u-hub #hub-detail .rt-panel .rt-c7{--trace:color-mix(in srgb,#df4f31 70%,var(--c-text))}
+#u-hub #hub-detail .rt-panel .rt-c8{--trace:color-mix(in srgb,#6d70ef 70%,var(--c-text))}
+#u-hub #hub-detail .rt-panel .rt-c9{--trace:color-mix(in srgb,#c69c0b 70%,var(--c-text))}
+#u-hub #hub-detail .rt-panel .is-over{--trace:var(--c-over)}
+#u-hub #hub-detail .rt-panel .is-under{--trace:var(--c-under)}
+#u-hub #hub-detail .rt-panel .rt-apps{display:flex;gap:6px;overflow-x:auto;max-width:100%;padding:2px 1px;scrollbar-width:thin;overscroll-behavior-inline:contain;margin:12px 0}
+#u-hub #hub-detail .rt-panel .rt-apps button{flex:none;white-space:nowrap;font-size:13px;padding:0 10px}
+#u-hub #hub-detail .rt-panel .rt-apps small{flex:none;white-space:nowrap;align-self:center;padding-right:4px;font-weight:550}
+#u-hub #hub-detail .rt-panel .rt-apps+.rt-apps{margin-top:-8px}
+#u-hub #hub-detail .rt-panel .rt-apps button[aria-pressed=true]{border-color:color-mix(in srgb,var(--trace) 55%,var(--c-line));background:color-mix(in srgb,var(--trace) 8%,transparent)}
+#u-hub #hub-detail .rt-panel .rt-apps button i{width:14px;height:4px;border-radius:2px;background:var(--trace)}
+#u-hub #hub-detail .rt-panel .rt-apps button[aria-pressed=false]{color:var(--c-muted)}
+#u-hub #hub-detail .rt-panel .rt-apps button[aria-pressed=false] i{border:1px solid var(--c-muted);background:transparent}
+#u-hub #hub-detail .rt-panel .rt-first{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:2px 10px;margin:10px 0}
+#u-hub #hub-detail .rt-panel .rt-first b{font-weight:650;color:var(--c-text)}
+#u-hub #hub-detail .rt-panel .rt-caption{display:flex;align-items:center;flex-wrap:wrap;gap:4px 8px;margin-bottom:12px}
+#u-hub #hub-detail .rt-panel .rt-caption b{font-weight:600;color:var(--c-text)}
+#u-hub #hub-detail .rt-panel .rt-caption select{width:auto;max-width:min(100%,280px);padding:4px 10px;border:1px solid var(--c-line2);border-radius:8px;color:var(--c-text)!important;background-color:var(--c-raise)!important;-webkit-text-fill-color:var(--c-text);font:500 16px/1.2 var(--c-body)}
+#u-hub #hub-detail .rt-panel .rt-sides{display:flex;align-items:center;gap:9px;margin-left:auto}
+#u-hub #hub-detail .rt-panel .rt-sides span{display:flex;align-items:center;gap:4px}
+#u-hub #hub-detail .rt-panel .rt-sides span:before{content:'';width:8px;height:8px;background:var(--trace);border-radius:50%}
+#u-hub #hub-detail .rt-panel .rt-chart{padding:5px 0 0 49px}
+#u-hub #hub-detail .rt-panel .rt-scale{position:relative}
+#u-hub #hub-detail .rt-panel .rt-plot{position:relative;user-select:none;-webkit-user-select:none}
+#u-hub #hub-detail .rt-panel .rt-prices{position:relative;height:clamp(142px,31cqi,208px)}
+#u-hub #hub-detail .rt-panel .rt-band{position:relative;margin-top:14px;height:52px}
+#u-hub #hub-detail .rt-panel .rt-axis{position:absolute;display:block;width:100%;height:0;text-indent:-48px;border-top:1px solid var(--c-line);line-height:0;font-size:12px;white-space:nowrap}
+#u-hub #hub-detail .rt-panel .rt-plot svg{position:absolute;width:100%;height:100%;inset:0;overflow:visible}
+#u-hub #hub-detail .rt-panel .rt-plot svg path{stroke:var(--trace);fill:none;stroke-width:2;stroke-linejoin:round;stroke-linecap:round}
+#u-hub #hub-detail .rt-panel .rt-plot svg .rt-fill{stroke:none;fill:var(--trace);fill-opacity:.12}
+#u-hub #hub-detail .rt-panel .rt-dot{position:absolute;width:8px;height:8px;border-radius:50%;transform:translate(-50%,-50%);background:var(--trace);box-shadow:0 0 0 1.5px var(--c-raise)}
+#u-hub #hub-detail .rt-panel .rt-dot:is(.is-start,.is-observed,.is-now){width:10px;height:10px}
+#u-hub #hub-detail .rt-panel .rt-dot.is-start{border:2px solid var(--trace);background:var(--c-raise)}
+#u-hub #hub-detail .rt-panel .rt-dot.is-pin{transform:translate(-50%,-50%) rotate(45deg);border-radius:1px;width:11px;height:11px;background:var(--c-text)}
+#u-hub #hub-detail .rt-panel .rt-hair{position:absolute;inset-block:0;width:1px;background:var(--c-muted);opacity:.7}
+#u-hub #hub-detail .rt-panel .rt-scrub{position:absolute;inset:-6px 0;cursor:crosshair;touch-action:pan-y pinch-zoom;user-select:none;-webkit-user-select:none;-webkit-tap-highlight-color:transparent;border-radius:5px}
+#u-hub #hub-detail .rt-panel .rt-time{display:flex;gap:8px;justify-content:space-between;margin-top:9px;font-size:12px}
+#u-hub #hub-detail .rt-panel .rt-time span+span{text-align:right}
+#u-hub #hub-detail .rt-panel .rt-time.is-single{justify-content:center}
+#u-hub #hub-detail .rt-panel .rt-controls{display:grid;grid-template-columns:44px minmax(0,1fr) 44px;align-items:center;gap:8px;margin:13px 0 10px;background:var(--sc-s2);border-radius:12px;padding:7px 4px}
+#u-hub #hub-detail .rt-panel .rt-controls button{padding:0;color:var(--c-blue);border:0}
+#u-hub #hub-detail .rt-panel .rt-controls button[aria-disabled=true]{opacity:.45;color:var(--c-muted)}
+#u-hub #hub-detail .rt-panel .rt-read{text-align:center;min-height:48px;display:flex;flex-direction:column;justify-content:center;gap:1px}
+#u-hub #hub-detail .rt-panel .rt-read strong{font-size:14px;font-weight:620;white-space:pre-line;text-wrap:balance}
+#u-hub #hub-detail .rt-panel .rt-note{margin:8px 0 12px}
+#u-hub #hub-detail .rt-panel .rt-openings>div{display:grid;grid-template-columns:minmax(0,1fr) minmax(84px,auto);gap:10px;align-items:center;padding:12px 0;border-top:1px solid var(--c-line)}
+#u-hub #hub-detail .rt-panel .rt-openings>div:last-child{padding-bottom:0}
+#u-hub #hub-detail .rt-panel .rt-openings>div>div:last-child{text-align:right}
+#u-hub #hub-detail .rt-panel .rt-openings :is(strong,b){font-weight:600}
+#u-hub #hub-detail .rt-panel :is(.rt-openings,.rt-log) small{display:block;margin-top:2px}
+#u-hub #hub-detail .rt-panel .rt-log{list-style:none;margin:0;padding:0}
+#u-hub #hub-detail .rt-panel .rt-log li{display:grid;grid-template-columns:86px minmax(0,1fr);gap:12px;align-items:start;padding:12px 0;border-top:1px solid var(--c-line)}
+#u-hub #hub-detail .rt-panel .rt-log li>div{padding-left:13px;border-left:3px solid var(--trace)}
+#u-hub #hub-detail .rt-panel .rt-log li :is(strong,span){display:block}
+#u-hub #hub-detail .rt-panel .rt-log li strong{font-weight:600;margin-bottom:2px}
+#u-hub #hub-detail .rt-panel .rt-usual{--trace:var(--c-line2);border-top:1px solid var(--c-line);margin-top:14px;padding-top:14px}
+#u-hub #hub-detail .rt-panel .rt-usual h4{margin:0 0 4px;font-size:16px;letter-spacing:-.02em}
+#u-hub #hub-detail .rt-panel .rt-usual p{margin:0 0 10px}
+#u-hub #hub-detail .rt-panel .rt-usual .rt-log li{grid-template-columns:90px minmax(0,1fr)}
+#u-hub #hub-detail .rt-panel .rt-usual time{white-space:nowrap;font-size:13px;color:var(--c-muted)}
+#u-hub #hub-detail .rt-panel .rt-error{display:flex;align-items:center;justify-content:space-between;gap:12px;border-top:1px solid var(--c-line);padding-top:10px;margin-top:10px;color:var(--c-muted)}
+@container rt (max-width:395px){
+#u-hub #hub-detail .rt-panel .rt-toggle button{font-size:13px;padding:0 8px}
+#u-hub #hub-detail .rt-panel .rt-caption{gap:4px 8px}
+#u-hub #hub-detail .rt-panel .rt-sides{margin:0}
+#u-hub #hub-detail .rt-panel .rt-caption:has(select){display:grid;grid-template-columns:auto minmax(0,1fr);gap:2px 10px}
+#u-hub #hub-detail .rt-panel .rt-caption select{width:100%;grid-area:1 / 2 / 3 / 3}
+#u-hub #hub-detail .rt-panel .rt-chart{padding-left:44px}
+#u-hub #hub-detail .rt-panel .rt-axis{text-indent:-44px}
+#u-hub #hub-detail .rt-panel .rt-controls{gap:4px;padding:8px 2px}
+#u-hub #hub-detail .rt-panel .rt-read strong{font-size:13px}
+#u-hub #hub-detail .rt-panel .rt-first{align-items:flex-start;flex-direction:column}
+#u-hub #hub-detail .rt-panel .rt-log li{grid-template-columns:73px minmax(0,1fr);gap:8px}
+}
+@container rt (max-width:250px){
+#u-hub #hub-detail .rt-panel .rt-caption:has(select){grid-template-columns:1fr auto;gap:6px 4px}
+#u-hub #hub-detail .rt-panel .rt-caption select{grid-area:2 / 1 / 3 / 3}
+#u-hub #hub-detail .rt-panel .rt-sides{gap:5px}
+#u-hub #hub-detail .rt-panel .rt-openings>div{grid-template-columns:minmax(0,1fr)}
+#u-hub #hub-detail .rt-panel .rt-openings>div>div:last-child{text-align:left}
+}

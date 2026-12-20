@@ -532,6 +532,14 @@ def fit_rows(doc, max_rows, max_bytes):
     rows.sort(key=lambda r: (str(r["offer"]["start"]), str(r["offer"]["platform"]), str(r["offer"]["offer_id"])))
 
 
+def add_weather(doc, data, max_bytes):
+    """Optional CFB calendar context always comes after inventory, joins and restored logs."""
+    if data:
+        size = len(_canon(data).encode())
+        if size <= 32_768 and size + 128 + len(_canon(doc).encode()) <= max_bytes:
+            doc["research_weather"] = data
+
+
 def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_BYTES, budget_s=BUDGET_S, clock=time.monotonic):
     """-> the snapshot doc of one sport (not written). Pure read of the offer files and the forecast receipts."""
     if sport not in NEW_SPORTS:
@@ -768,13 +776,18 @@ def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_B
         except Exception as exc:
             counts["rotation_unavailable"] = type(exc).__name__
         rotation.clear()
+    cfb_calendar, map_logs = [], {}
     if src_ok and rows and (root / sport / "history.db").exists():
         # Use spare bytes for exact-opponent meetings and map forecasts after every offer has its place.
         try:
             from . import member_research
             n = member_research.attach(root / sport, sport, rows, _iso(now),
                                        max_bytes - len(_canon(doc).encode()) - 128, budget_s - (clock() - t0),
-                                       **({"metrics":counts} if sport in ("nhl", "cfb") else {}))
+                                       **({"metrics":counts} if sport in ("nhl", "cfb") else {}),
+                                       **({"map_logs":map_logs} if sport in ("valorant", "cod") and
+                                          env.get("SCOUT_RESEARCH_1220") != "0" else {}),
+                                       **({"cfb_calendar":cfb_calendar} if sport == "cfb" and
+                                          env.get("SCOUT_RESEARCH_1220") != "0" else {}))
             if n:
                 counts["research_logs"] = n
             if sport in ("cod","valorant"):
@@ -808,6 +821,19 @@ def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_B
                                max_bytes - len(_canon(doc).encode()) - 512, budget_s - (clock() - t0))
         except Exception as exc:  # Never suppress the base publication or a research log.
             counts["workload_unavailable"] = type(exc).__name__
+    if cfb_calendar and budget_s - (clock() - t0) > .25:
+        try:
+            from .. import player_research_cfb
+            add_weather(doc, player_research_cfb.collect(cfb_calendar, rows, now.timestamp()), max_bytes)
+        except Exception:
+            pass  # A malformed calendar cannot affect the base publication.
+    if map_logs and budget_s - (clock() - t0) > .25:
+        try:
+            from offer_contracts import research_maps
+            data = research_maps.collect(sport, map_logs, now, time.monotonic() + .12)
+            research_maps.attach(doc, data, max_bytes, _canon)
+        except Exception:
+            pass  # Optional labels never displace or block offers.
     return doc
 
 
@@ -994,11 +1020,16 @@ def board(root, sport, env=None, now=None):
     art = (env.get(nsp.ARTIFACT_ENV) or "").strip()
     if art:
         nsp.load(art)                                   # stat per call (re-read when the file changes): the key below follows it
-    key = (doc["built_at"], id(doc), str(root), art, nsp._cache.get("key") if art else None)
+    research_on = env.get("SCOUT_RESEARCH_1220") != "0"
+    key = (doc["built_at"], id(doc), str(root), art, nsp._cache.get("key") if art else None, research_on)
     hit = _BOARD.get(sport)
     if hit is not None and hit[0] == key:
         return 200, hit[1]
-    body = _canon(regate(doc, env)).encode("utf-8")
+    public = regate(doc, env)
+    if not research_on:  # Also honor rollback while the file is still from the previous build.
+        public.pop("research_maps", None)
+        public.pop("research_weather", None)
+    body = _canon(public).encode("utf-8")
     _BOARD[sport] = (key, body)
     return 200, body
 

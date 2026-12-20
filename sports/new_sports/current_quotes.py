@@ -240,6 +240,8 @@ def _combine(sport, base, prior, captures, now):
     doc = {**(base or {}), "sport": sport, "schema": m.SCHEMA, "version": m.VERSION,
            "built_at": m._iso(latest), "expires_at": m._iso(latest + timedelta(seconds=m.SNAPSHOT_MAX_AGE_S)),
            "analysis_at": (base or {}).get("built_at"), "feeds": feeds, "rows": rows, "counts": counts}
+    doc.pop("research_weather", None)  # Leave every line and optional historical log its full budget.
+    doc.pop("research_maps", None)
     m.fit_rows(doc, m.MAX_ROWS, m.MAX_BYTES)
     counts.update(rows=len(rows), rows_joined=sum("forecast" in r for r in rows),
                   awaiting_analysis=sum(r.get("quote", {}).get("missing_reason") == "refresh_pending" for r in rows))
@@ -289,7 +291,8 @@ def current(root, sport, env, now=None):
         base = prior if m._fresh(prior, now) else None
         stamps = tuple((p, name, _stamp(directory / name)) for p, name in m.SNAPSHOTS)
         histories = env.get("SCOUT_QUOTE_HISTORY","1") != "0"
-        key = (str(directory), bool(base), stamps, histories, numbers)
+        research_on = env.get("SCOUT_RESEARCH_1220") != "0"
+        key = (str(directory), bool(base), stamps, histories, numbers, research_on)
         cached = _CACHE.get(sport)
         if cached and cached[0] == key and cached[1] is prior and m._fresh(cached[2], now):
             return cached[2]
@@ -311,6 +314,11 @@ def current(root, sport, env, now=None):
         result = _combine(sport, base, prior, captures, now) if captures else base
         if histories and captures and base and result and result["counts"].get("awaiting_analysis"):
             _restore(sport, result, {r["row_id"]:r for r in base["rows"]}, now)
+        if sport == "cfb" and captures and base and result and research_on:
+            m.add_weather(result, base.get("research_weather"), m.MAX_BYTES)
+        if sport in ("valorant", "cod") and captures and base and result and base.get("research_maps") and research_on:
+            from offer_contracts import research_maps
+            research_maps.attach(result, base["research_maps"], m.MAX_BYTES, m._canon)
         if result:
             _CACHE[sport] = (key, prior, result)
         else:

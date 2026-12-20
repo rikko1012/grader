@@ -232,8 +232,12 @@
       '<span class="sc-lg-short">' + V.esc(labels.join(' · ')) + ': past games on Grader’s side</span>' +
       '<span class="sc-key"><i class="g" aria-hidden="true"></i>60%+ <i aria-hidden="true"></i>40–59% <i class="p" aria-hidden="true"></i>under 40%</span>' +
       (et ? '<span class="sc-lg-edge" title="' + V.esc(et) + '">Edge: ' + V.esc(et.replace(/^(?:Grader|Scout) chance/, 'Grader chance (model estimate)')) + '</span>' : '');
+    if (et && host.parentElement.querySelector('.rx-bar')) {
+      var content = html.slice(html.indexOf('<span class="sc-lg-edge"'));
+      html = html.slice(0, html.length-content.length) + '<details class="rx-edge-note"><summary>How edge works</summary>'+content+'</details>';
+    }
     if (!lg) {
-      lg = document.createElement('p');
+      lg = document.createElement('div');
       lg.id = 'sc-bd-legend';
       lg.className = 'sc-bd-legend';
       host.insertAdjacentElement('afterend', lg);

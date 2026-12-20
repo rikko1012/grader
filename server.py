@@ -7941,6 +7941,11 @@ class Handler(BaseHTTPRequestHandler):
         # Saved lineup batches contain up to twelve slips. All other routes keep
         # their existing small-body limit; state still authenticates before read.
         post_limit = 128 * 1024 if u.path in (WORKSPACE_API + "state", UPGRADE_API + "state") else POST_MAX
+        if u.path in (WORKSPACE_API + "generate-view", UPGRADE_API + "generate-view"):
+            # Exact live offer references only. Enforce the cap before reading a byte.
+            import research_pool
+            if research_pool.enabled():
+                post_limit = research_pool.MAX_BYTES
         if n > post_limit:
             self.close_connection = True              # the unread body would corrupt a kept-alive connection
             return self.send(413, {"error": f"body over {post_limit} bytes"})
@@ -8231,6 +8236,9 @@ if __name__ == "__main__":
     if os.getenv("SCOUT_ROLE_AVERAGES", "1") == "1":
         threading.Thread(target=__import__("role_context").refresh_forever,
                          args=(sys.modules[__name__],), daemon=True, name="role-averages").start()
+    if os.environ.get("SCOUT_RESEARCH_1220") != "0" and ui_v3.ui_v3_default():
+        threading.Thread(target=__import__("research_index").run, args=(sys.modules[__name__],),
+                         daemon=True, name="research-index").start()
     threading.Thread(target=__import__("workspace_api").autobuild_warm_forever, args=(sys.modules[__name__],), daemon=True, name="autobuild-warm").start()
     # potd-1 (SCOUT_POTD): the Pick of the Day pass - chooses, freezes and settles each sport's POTD from the boards' own snapshots,
     # every few minutes, never on a member request (the route reads the frozen store only). Off = the thread idles.

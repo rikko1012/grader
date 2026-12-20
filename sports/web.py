@@ -83,6 +83,7 @@ ROUTES = {
     "/api/sports/admin/slips/build": ("sports.api_slips:admin_build", ADMIN, ("GET", "POST")),
     "/api/sports/admin/slips/log": ("sports.api_slips:admin_log", ADMIN, ("GET",)),
     "/api/sports/role-averages": ("sports.role_publish:snapshot", MEMBER, ("GET",)),
+    "/api/sports/research-catalog": ("sports.research_publish:snapshot", MEMBER, ("GET",)),
     "/api/sports/manifest": ("sports.api_board:manifest", MEMBER, ("GET",)),
     "/api/sports/slate": ("sports.api_board:slate", MEMBER, ("GET",)),
     "/api/sports/board": ("sports.api_board:board", MEMBER, ("GET",)),

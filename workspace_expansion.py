@@ -5,6 +5,7 @@ provider calls or history database reads occur in the main web process.
 """
 import hashlib
 import json
+import research_trends
 import math
 import os
 import time
@@ -1028,6 +1029,9 @@ def _build(srv, sport):
                 else:
                     linked_now.add(ok_)
             r = _record(o, research, forecast)
+            # Keep the forecast and decision document unchanged. Add optional display fields at presentation only.
+            if r['history'].get('scope') == r['market']['period']:
+                r['history'].update(research_trends.fields(member_games(research), o['line'], r['history'].get('l10')))
             if ok_ in soccer_clocks:
                 r['event']['start_utc'], r['event']['lock_utc'] = soccer_clocks[ok_]
             if schedule:
@@ -1202,8 +1206,8 @@ def _keeper_context(snap, offer, now):
     return rows
 
 
-def line_doc(srv, sport, book, rid):
-    snap = _SNAP.get(sport) or {}
+def line_doc(srv, sport, book, rid, snap=None):
+    snap = (_SNAP.get(sport) or {}) if snap is None else snap
     x = snap.get('index', {}).get((book, rid)) or snap.get('pending_cards', {}).get((book, rid))
     if not x or not _eligible(x['offer'], sport, time.time()):
         return 404, {'error': 'offer_unavailable'}

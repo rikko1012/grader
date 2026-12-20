@@ -1192,6 +1192,13 @@
       lab('v3p-gl', 'Grade', null);
       lab('v3p-sk', '<span>Stake</span><b class="sc-num">' + esc(sv || '—') + '</b>', null);
       if (hubStake) hubStake.classList.add('v3p-sr');
+      /* The compact held-letter grade includes its own units. On this layout
+         the explicit Stake cell already displays them and the hub label remains
+         available to assistive technology. Keep unrelated grade tags intact. */
+      if (L3) ch.querySelectorAll(':scope > .h-dec-pick .h-grade-tag').forEach(function (tag) {
+        var amount = tag.textContent.trim();
+        if (/^\d+(?:\.\d+)?U$/.test(amount)) tag.classList.toggle('v3p-hide', !!hubStake && amount === sv);
+      });
       if (!ch.querySelector(':scope > .h-dec-pick:not(.v3p-hide), :scope > .v3p-lean')) lab('v3p-nog', '—', null); else { var ng = ch.querySelector(':scope > .v3p-nog'); if (ng) ng.remove(); }
       /* layout 3: a line with no chance to show (no forecast, a held one) gets the hub's own words, not a grid of dashes */
       if (L3) { var cb3 = ch.querySelector(':scope > b'); var no3 = !cb3 || !/\d/.test(cb3.textContent || ''), pk3 = ch.querySelector(':scope > .h-dec-pick, :scope > .v3p-lean'); ch.classList.toggle('is-nochance', no3); var hid3 = pk3 && pk3.querySelector('.v3p-hide'), say3 = pk3 ? pk3.textContent.replace(hid3 ? hid3.textContent : '', '').trim() : ''; var me3 = ch.querySelector(':scope > .v3p-me'); ch.classList.toggle('is-void', no3 && !say3 && !(me3 && me3.textContent.trim())); }
@@ -1235,7 +1242,14 @@
     var n = box.querySelector(':scope > .' + cls.split(' ')[0]);
     if (n && n.__html === html && (!after || n.previousElementSibling === after)) return n;
     if (!n) n = el(cls, '');
-    if (n.__html !== html) { n.innerHTML = html; n.__html = html; }
+    if (n.__html !== html) {
+      /* iPhone's fixed Line Lab action is a sibling of the scrolling tablist.
+         Replacing a research tab must leave that action and its listener intact. */
+      if (cls === 'v3p-tabs3' && n.childElementCount > 1 && n.firstElementChild.classList.contains('v3p-tabs3__in')) {
+        n.firstElementChild.replaceWith(el('', html).firstElementChild);
+      } else n.innerHTML = html;
+      n.__html = html;
+    }
     if (after) { if (n.previousElementSibling !== after) after.after(n); } else if (box.lastElementChild !== n) box.appendChild(n);
     return n;
   }
@@ -1505,10 +1519,11 @@
   }
   /* the window on screen: the member's pick, else the hub's own History window (Overview), else 10; never more than the results on file */
   function chartN(id, all) {
-    var sizes = [5, 10, 20].filter(function (n, i, a) { return i === 0 || all.length > a[i - 1]; });
+    var sizes = L3 && V.splits ? [5, 10, 15, 20, 'all'] : [5, 10, 20].filter(function (n, i, a) { return i === 0 || all.length > a[i - 1]; });
     var want = CHN[id];
     if (!want) { var hb = document.querySelector('#hub-card-body [data-hub="history-window"][aria-pressed="true"]'); want = hb ? +hb.getAttribute('data-id') : 10; }
-    return {sizes: sizes, n: Math.min(sizes.indexOf(want) >= 0 ? want : sizes[sizes.length - 1], all.length)};
+    var chosen = sizes.indexOf(want) >= 0 ? want : sizes[sizes.length - 1];
+    return {sizes: sizes, chosen: chosen, n: chosen === 'all' ? all.length : Math.min(chosen, all.length)};
   }
   var STATE_WORD = {'is-hit': 'Hit', 'is-miss': 'Miss', 'is-push': 'Push', 'is-over': 'Over', 'is-under': 'Under'};
   /* The Underdog NFL line and actual components have different units. Never
@@ -1583,7 +1598,7 @@
       '<span>' + esc(unitOf(r, width)) + '</span><strong>Previous ' + width + '</strong></div>' + rows +
       '<p>Based on the last ' + (width * 2) + ' ' + esc(unitOf(r, width)) + ' on file.' + pushNote + '</p></section>';
   }
-  function chart2Html(r, doc, st, id) {
+  function chart2Html(r, doc, st, id, study) {
     var title = '<h4>Recent results</h4>';
     if (!doc) return '<section class="v3p-c2 is-loading" aria-busy="true" aria-label="Recent results">' + title + '<div class="v3p-c2__skel"></div></section>';
     var all = series(doc), line = lineNum(r.offer.line), side = sideOf(r, st), stat = L3 ? stat3(r) : r.market.stat_label || '', per = L3 ? per3(r) : r.market.period_label || '';
@@ -1591,7 +1606,16 @@
        period on the selection while labelling every result with its actual scope. */
     var rh = r.history || {};
     if (rh.scope && rh.scope_label && rh.scope !== r.market.period) per = rh.scope_label;
+    if (study) {
+      all = study.filtered;
+      line = study.line;
+      if (!study.comparable && study.scope) per = study.scope;
+    }
     var sub = '<p class="v3p-c2__ctx">' + esc([stat, per].filter(Boolean).join(', ')) + '</p>';
+    if (study && !all.length && study.rows.length) {
+      return '<section class="v3p-c2 is-empty" aria-label="Recent results"><header><div>' + title + sub + '</div></header>'
+        + V.splits.controls(study, []) + '<p class="v3p-c2__none">No results match these filters. Widen a range or clear the split.</p></section>';
+    }
     if (!all.length) {
       var paired = window.GraderPairForm && window.GraderPairForm.detail(doc.record);
       if (paired) return '<div class="v3p-c2">' + paired + '</div>';
@@ -1600,7 +1624,7 @@
       var why = doc.history && typeof doc.history.unavailable === 'string' ? doc.history.unavailable : 'No completed ' + unitOf(r, 2) + ' of ' + (stat || 'this stat') + (per ? ', ' + per : '') + ' on file.';
       return '<section class="v3p-c2 is-empty" aria-label="Recent results"><header><div>' + title + sub + '</div></header><p class="v3p-c2__none">' + esc(why) + '</p></section>';
     }
-    var thru = historyThrough(doc);
+    var thru = historyThrough(study ? {history: {series: study.rows}} : doc);
     if (thru) sub += '<p class="v3p-c2__ctx v3p-thru" data-v3p-thru>' + esc(thru) + '. No newer result on file.</p>';
     var w = chartN(id, all), n = w.n, sizes = w.sizes;
     var list = all.slice(0, n), vals = list.map(function (g) { return g.value; });
@@ -1611,47 +1635,57 @@
     var pick = r.sport === 'lol' && POOLSEL[id] && window.ScoutArt ? window.ScoutArt.key('champ', POOLSEL[id]) : null;
     var hasPick = function (g) { return (g.champs || []).some(function (c) { return c && window.ScoutArt.key('champ', c) === pick; }); };
     if (pick && !list.some(hasPick)) pick = null;
+    var stacked = false, marked = false;
     var bars = list.map(function (g, i) {
+      var parts = study && r.sport === 'cs2' && V.splits.segments(g);
+      var flag = study && V.splits.flags(g);
+      if (flag) marked = true;
+      if (parts) stacked = true;
       return '<button type="button" class="v3p-c2__bar ' + state(g.value) + (pick ? (hasPick(g) ? ' is-pool' : ' is-off') : '') + '" data-v3p-bar="' + i + '" aria-pressed="' + (i === sel) + '" style="--h:' + Math.max(3, g.value / hi * 100).toFixed(1) + '%"'
-        + ' aria-label="' + esc([shortDate(g.date), g.opponent ? 'vs ' + g.opponent : '', raw(g.value) + ' ' + stat, word(g.value)].filter(Boolean).join(', ')) + '"><b class="sc-num">' + esc(raw(g.value)) + '</b><i></i><small>' + esc(shortDate(g.date)) + '</small></button>';
+        + ' aria-label="' + esc([shortDate(g.date), g.opponent ? 'vs ' + g.opponent : '', raw(g.value) + ' ' + stat, word(g.value), parts && parts.label, flag].filter(Boolean).join(', ')) + '"><b class="sc-num">' + esc(raw(g.value)) + '</b><i>' + (parts ? parts.html : '') + (flag ? '<span class="v3s-flag" title="' + esc(flag) + '" aria-hidden="true"></span>' : '') + '</i><small>' + esc(shortDate(g.date)) + '</small></button>';
     }).reverse().join('');
     var t = line != null ? split(list, line) : null, avg = vals.reduce(function (a, b) { return a + b; }, 0) / vals.length, med = median(vals);
     var dp = vals.some(function (v) { return Math.abs(v * 10 - Math.round(v * 10)) > 1e-9; }) ? 2 : 1;
     var kpi = function (label, v) { return '<div><small>' + esc(label) + '</small><b class="sc-num">' + v + '</b></div>'; };
     var sum = [];
     if (t) {
-      if (side) sum.push(kpi(cap1(side) + ' ' + line, t.dec ? (side === 'over' ? t.over : t.under) + ' of ' + t.dec : '—'));
-      else sum.push(kpi('Over ' + line, String(t.over)), kpi('Under ' + line, String(t.under)));
+      if (side && !study) sum.push(kpi(cap1(side) + ' ' + line, t.dec ? (side === 'over' ? t.over : t.under) + ' of ' + t.dec : '—'));
+      else if (!side) sum.push(kpi('Over ' + line, String(t.over)), kpi('Under ' + line, String(t.under)));
       if (t.push) sum.push(kpi(t.push === 1 ? 'Push, not counted' : 'Pushes, not counted', String(t.push)));
     }
     sum.push(kpi('Average', esc(fx(avg, dp))), kpi('Median', esc(raw(med))));
-    var short = [5, 10, 20].indexOf(n) < 0 ? ', every result on file' : '';
+    var short = study ? (n === all.length ? (study.changed ? ', all matching results' : ', all available results') : '') : [5, 10, 20].indexOf(n) < 0 ? ', every result on file' : '';
     var detail;
     if (sel < 0) detail = '<div class="v3p-c2__detail is-hint" aria-live="polite"><p>Tap a bar to see that ' + esc(unitOf(r, 1)) + '.</p></div>';
     else {
       var g = list[sel], sc = state(g.value);
       var maps = (g.maps || []).map(function (m, i) { return g.values && g.values[i] != null ? mapName(m) + ' ' + raw(g.values[i]) : mapName(m); }).filter(Boolean);
-      detail = '<div class="v3p-c2__detail" aria-live="polite"><p class="v3p-c2__who"><b>' + esc(shortDate(g.date) || String(g.date || '')) + '</b>' + (g.opponent ? ' vs ' + esc(g.opponent) : '') + '</p>'
+      detail = '<div class="v3p-c2__detail" aria-live="polite"><p class="v3p-c2__who"><b>' + esc(shortDate(g.date) || String(g.date || '')) + '</b>' + (g.opponent ? ' vs ' + esc(g.opponent) : '') + (study && V.splits.flags(g) ? ' · ' + esc(V.splits.flags(g)) : '') + '</p>'
         + '<p class="v3p-c2__res"><b class="sc-num">' + esc(raw(g.value)) + '</b> ' + esc(stat) + (word(g.value) ? ' <span class="v3p-c2__st ' + sc + '">' + esc(word(g.value)) + '</span>' : '') + '</p>'
         + (g.champs && g.champs.some(Boolean)
           ? '<p class="v3p-c2__more">' + esc(per) + '</p><ul class="v3p-c2__games">' + (g.maps || []).map(function (m, i) { var c = g.champs[i]; return '<li>' + (c ? artHtml('champ', c, 'is-sm') : '') + '<span><small>' + esc(mapName(m)) + '</small><b>' + esc(c || '—') + '</b></span>' + (g.values && g.values[i] != null ? '<i class="sc-num">' + esc(raw(g.values[i])) + '</i>' : '') + '</li>'; }).join('') + '</ul></div>'
           : '<p class="v3p-c2__more">' + esc([per].concat(maps).filter(Boolean).join(' · ')) + '</p></div>');
     }
-    var seg = sizes.length > 1 ? '<div class="v3p-c2__seg" role="group" aria-label="Results shown">' + sizes.map(function (s) { return '<button type="button" data-v3p-n="' + s + '" aria-pressed="' + (Math.min(s, all.length) === n) + '">L' + s + '</button>'; }).join('') + '</div>' : '';
+    var seg = sizes.length > 1 ? '<div class="v3p-c2__seg" role="group" aria-label="Results shown">' + sizes.map(function (s) { return '<button type="button" data-v3p-n="' + s + '" aria-pressed="' + (s === w.chosen) + '">' + (s === 'all' ? 'All' : 'L' + s) + '</button>'; }).join('') + '</div>' : '';
     var leg = function (c, label) { return '<span><i class="' + c + '"></i>' + esc(label) + '</span>'; };
     var legend = line == null ? '' : L3 ? leg('is-over', 'Over ' + line) + leg('is-under', 'Under ' + line) + (t && t.push ? leg('is-push', 'Push') : '') : (side ? leg('is-hit', cap1(side) + ' ' + line) + leg('is-miss', (side === 'over' ? 'Under ' : 'Over ') + line) : leg('is-over', 'Over ' + line) + leg('is-under', 'Under ' + line)) + (t && t.push ? leg('is-push', 'Push') : '');
     var axis = '<div class="v3p-c2__axis" aria-hidden="true"><span style="--y:100%">' + esc(raw(hi)) + '</span><span style="--y:50%">' + esc(raw(hi / 2)) + '</span><span style="--y:0%">0</span></div>';
     return '<section class="v3p-c2" aria-label="Recent results against the line">'
       + '<header><div>' + title + sub + '</div>' + seg + '</header>'
+      + (study ? V.splits.controls(study, list) : '')
       + '<div class="v3p-c2__sum" aria-label="Last ' + n + ' ' + esc(unitOf(r, n)) + esc(short) + '">' + sum.join('') + '</div>'
-      + '<div class="v3p-c2__plot"' + (line != null ? ' style="--ln:' + (line / hi * 100).toFixed(1) + '%"' : '') + '>' + axis + (line != null ? '<span class="v3p-c2__line" aria-hidden="true"><em class="sc-num">' + esc(line) + '</em></span>' : '') + '<div class="v3p-c2__bars' + (n > 12 ? ' is-many' : n > 6 ? ' is-some' : '') + '" data-n="' + n + '">' + bars + '</div></div>'
-      + '<p class="v3p-c2__cap">Last ' + n + ' ' + esc(unitOf(r, n)) + esc(short) + ', oldest to newest' + (line != null ? ' · dashed line = ' + esc(line) : '') + '</p>'
-      + detail + (L3 && V.inspectLine ? V.inspectLine({r: r, doc: doc, line: line, side: side, list: list, sel: sel, stat: stat, period: per,
+      + (study && n > 20 ? '<div class="v3s-scroll" tabindex="0" role="region" aria-label="All results, scroll to view older games">' : '')
+      + '<div class="v3p-c2__plot"' + (line != null || n > 20 ? ' style="' + (line != null ? '--ln:' + (line / hi * 100).toFixed(1) + '%;' : '') + (n > 20 ? 'min-width:' + (n * 28 + 60) + 'px' : '') + '"' : '') + '>' + axis + (line != null ? '<span class="v3p-c2__line" aria-hidden="true"><em class="sc-num">' + esc(line) + '</em></span>' : '') + '<div class="v3p-c2__bars' + (n > 12 ? ' is-many' : n > 6 ? ' is-some' : '') + '" data-n="' + n + '">' + bars + '</div></div>'
+      + (study && n > 20 ? '</div>' : '')
+      + '<p class="v3p-c2__cap">Last ' + n + ' ' + esc(unitOf(r, n)) + esc(short) + ', oldest to newest' + (line != null ? ' · dashed line = ' + esc(line) : '') + (stacked ? ' · Maps stack from the bottom.' : '') + (marked ? ' · ● Long map or blowout' : '') + '</p>'
+      + detail + (L3 && V.inspectLine && !(study && study.changed) ? V.inspectLine({r: r, doc: doc, line: line, side: side, list: list, sel: sel, stat: stat, period: per,
           grade: !r.extra && doc.grade_inputs && doc.grade_inputs.sport === r.sport && sameBlock(r, doc.grade_inputs) ? doc.grade_inputs : null}) : '')
-      + (L3 ? '<details class="v3p-c2__tbl"><summary>View as a table</summary><div class="v3p-c2__scroll"><table><thead><tr><th>Date</th><th>Opponent</th><th>' + esc(per || 'Period') + '</th><th class="r">' + esc(stat) + '</th><th class="r">Result</th></tr></thead><tbody>'
+      + (study ? V.splits.log(study, list, stat) : L3 ? '<details class="v3p-c2__tbl"><summary>View as a table</summary><div class="v3p-c2__scroll"><table><thead><tr><th>Date</th><th>Opponent</th><th>' + esc(per || 'Period') + '</th><th class="r">' + esc(stat) + '</th><th class="r">Result</th></tr></thead><tbody>'
         + list.map(function (g) { return '<tr><td>' + esc(shortDate(g.date) || '') + '</td><td>' + esc(g.opponent || '—') + '</td><td>' + esc((g.maps || []).map(mapName).join(', ') || '—') + '</td><td class="r sc-num">' + esc(raw(g.value)) + '</td><td class="r">' + esc(line == null ? '—' : g.value === line ? 'Push' : g.value > line ? 'Over' : 'Under') + '</td></tr>'; }).join('') + '</tbody></table></div></details>' : '')
-      + '<p class="v3p-c2__foot"><span class="v3p-c2__legend">' + legend + '</span><span>Results use today’s line. The forecast is shown separately.</span></p></section>'
-      + formCompare3(r, all, line, side, n, stat, per);
+      + '<p class="v3p-c2__foot"><span class="v3p-c2__legend">' + legend + '</span><span>' + (study && study.changed ? 'Historical results only. Your selected offer and forecast are unchanged.' : line == null ? 'Historical results only.' : 'Results use today’s line. The forecast is shown separately.') + '</span></p></section>'
+      /* Form comparison belongs to the original card. Keep its approved sample
+         and its regulation-time label even when extra split rows are available. */
+      + (study && study.changed ? '' : formCompare3(r, study ? study.source : all, line, side, n, stat, per));
   }
   /* cl-2: what the results say. One finding that supports the side, one that works against it, one thing that is context or could
      change the read. Each says its sample. The projection, the chance and the letter are in the line panel once and are not repeated
@@ -1877,9 +1911,15 @@
       + '<details class="v3p-c2__tbl"><summary>View as a table</summary><div class="v3p-scroll3"><table><thead><tr><th>Date</th><th>Game</th><th>' + esc(stat) + '</th><th>' + (num(line) ? 'At ' + esc(line) : '') + '</th><th>' + esc(part) + '</th></tr></thead><tbody>' + rows + '</tbody></table></div></details>'
       + '<p class="v3p-o3__note">' + esc(RES3 + '. Past games only.') + '</p></section>';
   }
-  function tabs3Html(box, r, cur, g) {
+  var EXTRA_TABS = [['matchup', 'Matchup'], ['shooting', 'Shooting'], ['weather', 'Weather'], ['court', 'Opponent'],
+    ['lineups', 'Lineups'], ['odds', 'Odds'], ['role', 'Role'], ['history', 'Line history']];
+  function isExtraTab(key) { return EXTRA_TABS.some(function (tab) { return tab[0] === key; }); }
+  function tabs3Html(box, r, cur, g, panels) {
     var hubTabs = [].slice.call(box.querySelectorAll(':scope > .h-card-tabs [data-hub="card-tab"]')).map(function (b) { return [b.getAttribute('data-id'), b.textContent.trim()]; }).filter(function (t) { return t[0] && t[0] !== 'overview'; });
-    var list = [['results', 'Results']].concat(r.sport === 'cs2' ? [['maps', 'Maps']] : [], r.sport === 'cs2' && V.duos ? [['duo', 'Head-to-head']] : [], g ? [['game', g.label]] : [], [['evidence', 'Evidence']], hubTabs);
+    var more = EXTRA_TABS.filter(function (tab) { return panels[tab[0]]; }).map(function (tab) {
+      return [tab[0], panels[tab[0] + 'Label'] || tab[1]];
+    });
+    var list = [['results', 'Results']].concat(r.sport === 'cs2' ? [['maps', 'Maps']] : [], r.sport === 'cs2' && V.duos ? [['duo', 'Head-to-head']] : [], g ? [['game', g.label]] : [], more, [['evidence', 'Evidence']], hubTabs);
     return '<div class="v3p-tabs3__in" role="tablist" aria-label="Research">' + list.map(function (t) { return '<button type="button" role="tab" data-v3p-tab="' + esc(t[0]) + '" aria-selected="' + (t[0] === cur) + '">' + esc(t[1]) + '</button>'; }).join('') + '</div>';
   }
   /* evidence: what supports the side, what works against it, and context. Every item says its sample and whether it moved the grade. */
@@ -2066,6 +2106,35 @@
     var lead = put(box, 'v3p-lead', matchHtml(r, doc) + metaHtml(r, doc), head);
     var dec = box.querySelector(':scope > #hub-decision'), hubTabs = box.querySelector(':scope > .h-card-tabs');
     var cur = T3[id] || 'results', g = gameOf(r, doc);
+    var study = null, panels = {}, side = sideOf(r, st);
+    var focusedTab = box.contains(document.activeElement) && document.activeElement.getAttribute('data-v3p-tab');
+    /* Only enhance the accepted header doc. Prefetches and a previous offer must never
+       supply a player's comparisons. A failed extension cannot remove the base card. */
+    if (head.__v3Card && doc && doc === head.__v3Card.doc && keyOf(r) === id) {
+      if (V.splits) {
+        try {
+          study = V.splits.prepare({box: box, head: head, r: r, doc: doc, id: id, side: side, line: lineNum(r.offer.line),
+            source: series(doc), stat: stat3(r), period: per3(r), unit: unitOf(r, 2), fetch: nativeFetch,
+            teamOdds: TO[r.sport], priceText: toText, selectedIndex: CHSEL[id],
+            redraw: function (reset, showAll, selected) {
+              if (reset) delete CHSEL[id];
+              if (selected >= 0) CHSEL[id] = selected;
+              if (showAll) CHN[id] = 'all';
+              schedule();
+            }});
+          panels = V.splits.panels(study);
+        } catch (e) { study = null; }
+      }
+      if (V.playerExtras) {
+        try {
+          var extra = V.playerExtras({r: r, doc: doc, id: id, side: side, head: head,
+            sample: study ? {rows: study.rows, comparable: study.comparable, shown: function () { return study.shown || []; }} : null,
+            research: study && study.context, researchState: study ? study.researchState : 'empty'}) || {};
+          panels.matchup = extra.matchup; panels.history = extra.history; panels.markets = extra.markets;
+        } catch (e) { /* the core research tabs remain accessible */ }
+      }
+    } else if (V.splits) V.splits.release();
+    if (isExtraTab(cur) && !panels[cur]) cur = 'results';
     if (cur === 'maps' && r.sport !== 'cs2') cur = 'results';
     if (cur === 'duo' && (r.sport !== 'cs2' || !V.duos)) cur = 'results';
     if (cur === 'game' && !g) cur = 'results';
@@ -2074,18 +2143,33 @@
     var ht = box.dataset.tab || 'overview';
     if (cur === 'game') { if (g.hub !== ht) cur = ht === 'overview' ? 'results' : ht; }
     else if (ht !== 'overview') cur = ht;
-    else if (cur !== 'results' && cur !== 'maps' && cur !== 'evidence' && cur !== 'duo') cur = 'results';
+    else if (cur !== 'results' && cur !== 'maps' && cur !== 'evidence' && cur !== 'duo' && !isExtraTab(cur)) cur = 'results';
     T3[id] = cur; box.dataset.v3tab = cur; box.dataset.v3sport = r.sport || '';
     box.dataset.v3side = sideOf(r, st) || '';        /* chart colours: green = went the side on screen, red = missed it (owner 2026-12-04) */
     var strip0 = box.querySelector(':scope > .v3p-tabs3 > .v3p-tabs3__in'), left0 = strip0 ? strip0.scrollLeft : 0;
-    var tabs = put(box, 'v3p-tabs3', tabs3Html(box, r, cur, g), dec || lead);
+    var aboveTabs = dec || lead;
+    if (panels.markets) aboveTabs = put(box, 'v3p-market-links', panels.markets, aboveTabs);
+    else drop(box, 'v3p-market-links');
+    var tabs = put(box, 'v3p-tabs3', tabs3Html(box, r, cur, g, panels), aboveTabs);
     tabSeen3(tabs, strip0, left0);
+    if (focusedTab && strip0 !== tabs.firstElementChild) {
+      var found = tabs.querySelector('[data-v3p-tab="' + focusedTab + '"]');
+      if (found) found.focus({preventScroll: true});
+    }
     var afterTabs = tabs;
     if (cur === 'duo') {
       afterTabs = put(box, 'v3p-duo', '', tabs);
       V.duos.mount(afterTabs, r, hmUrl(r, doc), nativeFetch);
     } else drop(box, 'v3p-duo');
-    var anchor = put(box, 'v3p-top2', chart2Html(r, doc, st, id) + rolePanel(r, doc) + ev3Html(r, doc, st, id, true) + matchupPanel(doc), afterTabs);
+    if (isExtraTab(cur) && panels[cur]) {
+      afterTabs = put(box, 'v3p-extra', panels[cur], afterTabs);
+      afterTabs.dataset.panel = cur;
+      afterTabs.setAttribute('role', 'tabpanel');
+      afterTabs.setAttribute('aria-label', tabs.querySelector('[data-v3p-tab="' + cur + '"]').textContent);
+    } else drop(box, 'v3p-extra');
+    var snapshot = study && V.splits.capture(study);
+    var anchor = put(box, 'v3p-top2', chart2Html(r, doc, st, id, study) + rolePanel(r, doc) + ev3Html(r, doc, st, id, true) + matchupPanel(doc), afterTabs);
+    if (study) V.splits.restore(study, snapshot);
     var gh = prof3Html(r, doc) + opp3Html(r, doc);
     if (gh) { anchor = put(box, 'v3p-game3', gh, anchor); anchor.classList.toggle('is-inline', !g); } else drop(box, 'v3p-game3');
     if (cur === 'game') openFx(box);
@@ -2121,8 +2205,12 @@
   }
   function paint() {
     var cur = current();
-    if (!cur) return;
+    if (!cur) { if (V.splits) V.splits.release(); return; }
     var box = cur.box, doc = cur.doc, head = box.querySelector(':scope > .h-card-head');
+    if (!head || !doc) {
+      if (V.splits) V.splits.release();
+      drop(box, 'v3p-market-links'); drop(box, 'v3p-extra');
+    }
     if (!head) return;
     var id = box.dataset.id, r = doc ? doc.record : null;
     if (!r || r.sport !== 'cs2' || !L3) drop(box, 'v3p-duo');
@@ -2239,7 +2327,7 @@
     var box = document.getElementById('hub-detail'), id = box && box.dataset.id;
     if (!id) return;
     if (t.hasAttribute('data-v3p-n')) {
-      CHN[id] = +t.getAttribute('data-v3p-n'); CHSEL[id] = 0;
+      CHN[id] = t.getAttribute('data-v3p-n') === 'all' ? 'all' : +t.getAttribute('data-v3p-n'); CHSEL[id] = 0;
       var hw = box.querySelector('#hub-card-body [data-hub="history-window"][data-id="' + CHN[id] + '"]');
       if (hw && hw.getAttribute('aria-pressed') !== 'true') hw.click();
       paint();
@@ -2248,7 +2336,7 @@
     }
     if (t.hasAttribute('data-v3p-fold')) { e.preventDefault(); FOLD3 = !t.parentNode.open; paint(); return; }
     if (t.hasAttribute('data-v3p-tab')) {
-      var tb = t.getAttribute('data-v3p-tab'), own = tb === 'results' || tb === 'maps' || tb === 'duo' || tb === 'evidence', cg = tb === 'game' ? gameOf(cur3rec(box), cur3doc()) : null, hubTab = own ? 'overview' : cg ? cg.hub : tb;
+      var tb = t.getAttribute('data-v3p-tab'), own = tb === 'results' || tb === 'maps' || tb === 'duo' || tb === 'evidence' || isExtraTab(tb), cg = tb === 'game' ? gameOf(cur3rec(box), cur3doc()) : null, hubTab = own ? 'overview' : cg ? cg.hub : tb;
       var wasTop = box.scrollTop;
       T3[id] = tb;
       var hb = box.querySelector(':scope > .h-card-tabs [data-hub="card-tab"][data-id="' + hubTab + '"]');
@@ -2297,7 +2385,11 @@
       if (go) go.click();
     }
   }
-  var observer = typeof MutationObserver === 'function' ? new MutationObserver(schedule) : null;
+  var observer = typeof MutationObserver === 'function' ? new MutationObserver(function (changes) {
+    /* Dragging a split range updates a live preview inside the dialog. Only
+       applying the draft should rebuild the player's chart and official panels. */
+    if (changes.some(function (m) { return !m.target.closest || !m.target.closest('.v3s-modal'); })) schedule();
+  }) : null;
   V.onHub(function () {
     var box = document.getElementById('hub-detail');
     if (!box || box.__v3p) return;
