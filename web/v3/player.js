@@ -1132,9 +1132,10 @@
         base.offer.revision !== r.offer.revision || base.offer.offer_id !== r.offer.offer_id ||
         base.scout.forecast_at !== sc.forecast_at || base.scout.projection !== sc.projection) return '';
     var total = alt.total.toFixed(1), direction = +total > r.offer.line ? 'over' : +total < r.offer.line ? 'under' : '';
-    var note = direction && direction !== sc.side ? 'Opposite the graded side. ' : '';
+    var note = direction && direction !== sc.side ? 'Opposite the model lean. ' : '';
+    var reference = sc.letter_held ? 'Research only. Base projection ' : 'The grade uses ';
     return '<small>Map-weighted projection · <b class="sc-num">' + total + ' kills</b><br>' +
-      note + 'Uses predicted map order. The grade uses ' + sc.projection.toFixed(1) + ' kills.</small>';
+      note + 'Uses predicted map order. ' + reference + sc.projection.toFixed(1) + ' kills.</small>';
   }
   function paintLine(box, r, doc, st) {
     var dec = box.querySelector(':scope > #hub-decision'), sel = dec && dec.querySelector(':scope > .h-dec-line');

@@ -74,3 +74,20 @@ def test_expiry_and_immediate_rollback(graded, monkeypatch):
     monkeypatch.setenv("SCOUT_CS2_POSITION_DISPLAY", "1")
     monkeypatch.setattr(release.time, "time", lambda: trial.op.ts(trial.c.T) + 1800)
     assert release.comparison({o["id"]: g}, x, rec) is None
+
+
+def test_letter_containment_preserves_research_only(graded, monkeypatch):
+    g, o, pts = graded
+    monkeypatch.setattr(workspace_api.lc, "contained", lambda sport, prop: prop == "kills")
+    x = {**o, **g}
+    rec = workspace_api.record_of(x)
+    sc = rec["scout"]
+    assert sc["letter_held"] and sc["grade"] is None and sc["units"] == 0
+    original = copy.deepcopy(rec)
+    release.capture(g, o, pts)
+    board = {o["id"]: g}
+    assert release.comparison(board, x, rec)["total"] == pts[1]["candidate"]
+    assert rec == original
+    for bad in (dict(hold={"reason": "held"}), dict(chance_withheld=True),
+                dict(grade="A"), dict(units=.5), dict(side=None)):
+        assert release.comparison(board, x, dict(rec, scout={**sc, **bad})) is None

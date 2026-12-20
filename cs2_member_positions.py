@@ -50,7 +50,10 @@ def comparison(board, x, rec):
             or x.get("odds_type") not in (None, "standard")
             or not offer["over"]["offered"] or not offer["under"]["offered"]
             or sc.get("side") not in ("over", "under") or sc.get("hold") or sc.get("chance_withheld")
-            or sc.get("letter_held") or rec["state"]["kind"] != "ok"
+            # sel-1 withholds letters on kills, but explicitly preserves research
+            # totals. Fail closed on contradictory held decisions.
+            or (sc.get("letter_held") and (sc.get("grade") or sc.get("units") != 0))
+            or x.get("unavailable") or rec["state"]["kind"] != "ok"
             or any(x.get(k) != row.get(k) for k in (
                 "book", "graded_model", "graded_line", "graded_at", "player_id", "match_start",
                 "settle_slug", "proj", "side"))):
