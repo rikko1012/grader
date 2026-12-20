@@ -458,7 +458,62 @@ def _dota_split(h, srv, q):
     return _send(h, srv, key, _compute(fn), SPLIT_TTL)
 
 
+# ============================================================================================================ NBA / NFL
+
+def _sports_row(h, srv, q):
+    """(row, league) of a current NBA / NFL board row, or None. The player's file is read through the card's own shared read."""
+    import workspace_api as wa
+    lg = wa._sport_q(h, srv, q)
+    if lg not in ("nba", "nfl"):
+        return None
+    import workspace_sports as ws
+    book, rid = q.get("book"), q.get("id")
+    if not isinstance(book, str) or not book or len(book) > 40 or not isinstance(rid, str) or not wa._ID_RE.match(rid):
+        return None
+    if ws.snapshot(srv, lg) is None:
+        return None
+    x = ws._SNAP[lg]["index"].get((book, rid))
+    if x is None or not ws._PID_RE.match(str(x.get("pid") or "")):
+        return None
+    return x, lg
+
+
+def _sports_hist(srv, lg, x):
+    import workspace_sports as ws
+    hist = ws._player(srv, lg, x["pid"], "/api/sports/history")
+    if hist is None:
+        import research_cache
+        raise research_cache.Unavailable("sports history")
+    return hist
+
+
+def _sports_research(h, srv, q, tab):
+    import research_sports as S
+    got = _sports_row(h, srv, q)
+    if got is None:
+        return h.send(404, {"error": "not found"})
+    x, lg = got
+    key = ("ws_research", lg, tab, q["book"], q["id"], x.get("l"), x.get("st"), x.get("scope"))
+
+    def fn():
+        if tab != "gamelog":
+            return {"sport": lg, "available": False, "reason": S.UNAVAILABLE.get(tab, "Not available.")}
+        return S.gamelog(x, _sports_hist(srv, lg, x), lg)
+    return _send(h, srv, key, _compute(fn), TAB_TTL)
+
+
+def _sports_split(h, srv, q):
+    import research_sports as S
+    got = _sports_row(h, srv, q)
+    if got is None:
+        return h.send(404, {"error": "not found"})
+    x, lg = got
+    key = ("ws_research_split", lg, q["book"], q["id"], x.get("l"),
+           tuple(sorted((k, str(v)[:40]) for k, v in q.items() if k not in ("sport", "book", "id")))[:24])
+    return _send(h, srv, key, _compute(lambda: S.split(x, _sports_hist(srv, lg, x), dict(q), lg)), SPLIT_TTL)
+
+
 ROUTES = {"research": get_research, "research-split": get_split, "defense-rankings": get_rankings}
-_OTHER = {"lol": _lol_research, "dota": _dota_research}            # sport -> fn(h, srv, q, tab)
-_OTHER_SPLIT = {"lol": _lol_split, "dota": _dota_split}
+_OTHER = {"lol": _lol_research, "dota": _dota_research, "nba": _sports_research, "nfl": _sports_research}   # sport -> fn(h, srv, q, tab)
+_OTHER_SPLIT = {"lol": _lol_split, "dota": _dota_split, "nba": _sports_split, "nfl": _sports_split}
 _OTHER_RANK = {"lol": _lol_rankings}
