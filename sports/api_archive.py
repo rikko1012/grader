@@ -107,9 +107,10 @@ def series_of(revs):
 
 
 def read(con, league, event_id, player_id, stat, scope):
+    # newest first, then put back in time order: a busy prop over the cap loses its OLDEST revisions, never its newest moves
     rows = con.execute("SELECT source_key, platform, known_at, late, payload FROM records WHERE kind = 'offer' AND player_id = ? "
-                       "AND stat = ? AND event_id = ? ORDER BY known_at, rid LIMIT ?",
-                       (player_id, stat, event_id, OFFER_ROWS)).fetchall()
+                       "AND stat = ? AND event_id = ? ORDER BY known_at DESC, rid DESC LIMIT ?",
+                       (player_id, stat, event_id, OFFER_ROWS)).fetchall()[::-1]
     complete = len(rows) < OFFER_ROWS
     groups = {}
     for r in rows:
@@ -127,11 +128,12 @@ def read(con, league, event_id, player_id, stat, scope):
         pts = series_of(revs)
         if not pts:
             continue
-        opened = next(({"at": p["at"], "line": p["line"]} for p in pts if p["line"] is not None), None)
+        # the first stored sighting is the open time only when every revision was read
+        opened = next(({"at": p["at"], "line": p["line"]} for p in pts if p["line"] is not None), None) if complete else None
         series.append({"platform": platform, "kind": _kind(platform), "variant": variant, "opened": opened,
                        "moves": sum(1 for p in pts if p["kind"] == "move"), "points": downsample(pts)})
     fc = con.execute("SELECT known_at, payload FROM records WHERE kind = 'forecast' AND player_id = ? AND stat = ? AND event_id = ? "
-                     "AND late = 0 ORDER BY known_at, rid LIMIT ?", (player_id, stat, event_id, FC_ROWS)).fetchall()
+                     "AND late = 0 ORDER BY known_at DESC, rid DESC LIMIT ?", (player_id, stat, event_id, FC_ROWS)).fetchall()[::-1]
     complete = complete and len(fc) < FC_ROWS
     by_line = {}
     for r in fc:

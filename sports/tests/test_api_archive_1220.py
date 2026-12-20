@@ -98,3 +98,12 @@ def test_view_flag_and_bad_request(con, monkeypatch):
 
 def test_route_registered_member_only():
     assert web.ROUTES["/api/sports/archive"] == ("sports.api_archive:view", web.MEMBER, ("GET",))
+
+
+def test_over_the_cap_keeps_the_newest_and_says_so(con, monkeypatch):
+    _seed(con)
+    monkeypatch.setattr(AR, "OFFER_ROWS", 3)
+    doc = AR.read(con, "nba", "nba:espn:1", "nba:player:espn:3134907", "points", "full_game")
+    assert doc["complete"] is False
+    pp = next(s for s in doc["series"] if s["platform"] == "prizepicks")
+    assert pp["points"][-1]["line"] == 22.5 and pp["opened"] is None      # the newest move is kept; no open time claimed

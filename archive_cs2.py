@@ -39,7 +39,6 @@ SUMMARY_MIN = 5             # spec S14: the summary only from 5 settled counted 
 CALLS_CHECK_S = 300         # the P1 export is looked at again at most this often
 QUOTES_MAX = 20000          # ml_quotes rows read for one match
 BASELINE_MAX = 4000
-SOURCE_SWITCH = "2026-12-05T00:00:00+00:00"   # BO3.gg removed (HLTV-only): older pick-log player ids may be BO3.gg ids
 NO_EXACT_SCORE = "No book exact-score prices are stored."
 
 LABEL = {"underdog": "Underdog", "prizepicks": "PrizePicks"}
@@ -136,12 +135,15 @@ def printed(points, prop, mapper=None):
         except Exception:                                   # noqa: BLE001 - no layer = the logged chance, as the Record reads it
             mapper = None
     rows = [{"logged": p["at"], "prop": prop, "p": p["p_over"]} for p in points]
-    try:
-        mapped = (mapper({"rows": rows}) or {}).get("rows") if mapper else None
-    except Exception:                                       # noqa: BLE001
-        mapped = None
-    if not mapped or len(mapped) != len(points):
+    if mapper is None:
         mapped = rows
+    else:
+        try:
+            mapped = (mapper({"rows": rows}) or {}).get("rows")
+        except Exception:                                   # noqa: BLE001 - the layer is there but failed: no trail at all
+            return []
+        if mapped is None or len(mapped) != len(points):
+            return []
     out = []
     for p, m in zip(points, mapped):
         po = _num(m.get("p"))
@@ -206,14 +208,17 @@ def events(apps):
 
 
 def first_to_move(apps, poll_s=POLL_S):
-    """The app whose line moved first, or None. Only apps whose every move is stored count (full_series), each must have been
+    """The app whose line moved first, or None. Only each platform's own standard line counts (two distinct platforms needed),
+    only apps whose every move is stored count (full_series), each must have been
     seen open before that first move, and the next app's first move must come more than one poll window later (two moves
     closer than that: the stores cannot say which came first). {platform, line_type, label, at, from, to, dir, toward,
     followed: [{platform, label, at, lag_s}], basis}."""
-    firsts = []
+    firsts, platforms = [], set()
     for a in apps:
-        if not a.get("full_series"):
+        # one series per platform: its own standard line (a Goblin / Demon line of the same app is not another book)
+        if not a.get("full_series") or (a.get("line_type") or "standard") != "standard" or a["platform"] in platforms:
             continue
+        platforms.add(a["platform"])
         prev, first = None, None
         for p in a["points"]:
             if p.get("kind") == "move" and prev is not None and p.get("line") is not None and p["line"] != prev:
@@ -250,6 +255,18 @@ def _held(rec):
     return bool(sc.get("hold") or sc.get("chance_withheld"))
 
 
+def verify(rec, x, band):
+    """True when the newest saved point at the row's own line is the chance the row prints now (same side, same 0.1%). A row
+    that prints no chance, or prints one the saved trail does not end on (a later display layer, a member-typed line in the
+    log, a calibration table changed since), gets no band - never a number members were not shown."""
+    sc = (rec or {}).get("scout") or {}
+    if sc.get("p_side") is None or sc.get("side") not in ("over", "under"):
+        return False
+    line = _num(x.get("line"))
+    mine = [p for p in band if p["line"] == line]
+    return bool(mine) and mine[-1]["side"] == sc["side"] and abs(mine[-1]["p"] - round(float(sc["p_side"]), 3)) < 6e-4
+
+
 def line_doc(srv, x, siblings, now=None, reader=None):
     """tab=line for one CS2 board row. siblings = every app's row of this prop and maps (the row itself included or not)."""
     import workspace_api as wa
@@ -275,15 +292,19 @@ def line_doc(srv, x, siblings, now=None, reader=None):
     chance_ok = not held
     if chance_ok:
         con = None
+        if not wa._FC_SLOTS.acquire(timeout=1.0):          # the pick-log read slots are busy: a retry, never a band-less answer
+            raise RuntimeError("pick log read slots busy")
         try:
             con = reader() if reader else srv.picklog._read_db()
             for o, a in apps:
                 orec = wa.record_of(o)
-                if _held(orec):
+                if _held(orec) or o.get("state") == "SCOUT":
                     continue
                 pts = read_chance(con, wa._slug_of(o), o.get("player_id"), o.get("prop"), str(o.get("scope") or "12"),
                                   wa.line_type_of(o), wa._book(o))
-                a["chance"] = downsample(printed(pts, o.get("prop")))
+                posted = {p["line"] for p in a["points"] if p.get("line") is not None} | {a["current"]}
+                band = [p for p in printed(pts, o.get("prop")) if p["line"] in posted]
+                a["chance"] = downsample(band) if verify(orec, o, band) else []
         except Exception:                                   # noqa: BLE001 - no read = no band, never a guessed one
             chance_ok = False
             for _, a in apps:
@@ -291,6 +312,7 @@ def line_doc(srv, x, siblings, now=None, reader=None):
         finally:
             if con is not None:
                 con.close()
+            wa._FC_SLOTS.release()
     sc = rec["scout"]
     nowpt = None if held or sc.get("p_side") is None else {"at": _iso(now), "line": _num(x.get("line")), "side": sc.get("side"),
                                                             "p": round(float(sc["p_side"]), 3), "grade": sc.get("grade"),
@@ -306,18 +328,18 @@ def line_doc(srv, x, siblings, now=None, reader=None):
             "books": {"available": False, "series": [], "reason": "No sportsbook player-prop prices are stored for CS2."},
             "limits": {"points_per_series": MAX_POINTS, "events": MAX_EVENTS},
             "basis": {"chance": "The Grader's saved forecast at each regrade of each app's line (the chance members were shown "
-                                "then), never recomputed.",
+                                "then), never recomputed; shown only when the newest one is the chance the row prints now.",
                       "lines": "Every app's stored line moves; an app without a stored move log shows its opening and current line."}}
 
 
 # ================================================================================================================ calls (P1 index)
 
-_IDX = {"key": None, "checked": 0.0, "by_id": {}, "by_nick": {}, "nick_ids": {}, "at": None, "rule": None, "lock": threading.Lock()}
+_IDX = {"key": None, "checked": 0.0, "by_id": {}, "at": None, "rule": None, "lock": threading.Lock()}
 
 
 def reset():
     with _IDX["lock"]:
-        _IDX.update(key=None, checked=0.0, by_id={}, by_nick={}, nick_ids={}, at=None, rule=None)
+        _IDX.update(key=None, checked=0.0, by_id={}, at=None, rule=None)
 
 
 def _filtered(export):
@@ -394,15 +416,14 @@ def call_dict(t):
 
 
 def build_index(export, reader):
-    """{player id: [calls]}, {nick: [calls logged before the source switch]}, {nick: {player ids before it}} (newest first) from
-    the Record's export. reader() -> a pick-log read connection."""
+    """{pick-log player id: [calls]} (newest first) from the Record's export. reader() -> a pick-log read connection."""
     rows, pushes = _filtered(export)
     con = reader()
     try:
         meta = _meta_for(con, [r.get("forecast_id") for r in rows + pushes])
     finally:
         con.close()
-    by_id, by_nick, nick_ids = {}, {}, {}
+    by_id = {}
     for r, push in [(r, False) for r in rows] + [(r, True) for r in pushes]:
         m = meta.get(r.get("forecast_id"))
         if not m:
@@ -410,14 +431,9 @@ def build_index(export, reader):
         c = _compact(_call(r, push, m))
         if m.get("player_id") is not None:
             by_id.setdefault(str(m["player_id"]), []).append(c)
-        n = _norm(m.get("nick"))
-        if n and str(r.get("logged") or "") < SOURCE_SWITCH:
-            by_nick.setdefault(n, []).append(c)
-            nick_ids.setdefault(n, set()).add(str(m.get("player_id")))
-    for d in (by_id, by_nick):
-        for v in d.values():
-            v.sort(key=lambda c: (str(c.start or ""), str(c.logged or "")), reverse=True)
-    return by_id, by_nick, nick_ids
+    for v in by_id.values():
+        v.sort(key=lambda c: (str(c.start or ""), str(c.logged or "")), reverse=True)
+    return by_id
 
 
 def _export_key(srv):
@@ -447,6 +463,8 @@ def p1_index(srv, reader=None, now=None):
     if now - _IDX["checked"] < CALLS_CHECK_S and _IDX["key"] is not None:
         return _IDX
     if not _IDX["lock"].acquire(timeout=20):
+        if _IDX["key"] is None:                            # never built: a retry (503), never an empty list as an answer
+            raise RuntimeError("calls index is being built")
         return _IDX
     try:
         if now - _IDX["checked"] < CALLS_CHECK_S and _IDX["key"] is not None:
@@ -458,9 +476,9 @@ def p1_index(srv, reader=None, now=None):
             if key is None:
                 key = ("loaded", (export or {}).get("at"), len((export or {}).get("rows") or []), len((export or {}).get("pushes") or []))
             if key != _IDX["key"]:
-                by_id, by_nick, nick_ids = build_index(export, reader or srv.picklog._read_db)
+                by_id = build_index(export, reader or srv.picklog._read_db)
                 import results_stated as rs
-                _IDX.update(key=key, by_id=by_id, by_nick=by_nick, nick_ids=nick_ids, at=(export or {}).get("at"),
+                _IDX.update(key=key, by_id=by_id, at=(export or {}).get("at"),
                             rule=f"The favoured side when its printed chance was {round(rs.RULE * 100)}% or more")
             del export
         _IDX["checked"] = now
@@ -509,12 +527,9 @@ def calls_doc(srv, x, reader=None, now=None):
     import workspace_api as wa
     idx = p1_index(srv, reader, now)
     pid, nick = x.get("player_id"), wa._nick(x)
-    n = _norm(nick)
+    # by the pick log's player id only (a name match could attach a namesake's calls; older rows logged under another id stay
+    # unlinked - an under-count, never a wrong row)
     got = {id(c): c for c in idx["by_id"].get(str(pid), [])} if pid is not None else {}
-    olds = idx["nick_ids"].get(n) or set()
-    if len(olds) == 1:                                     # before the HLTV-only switch: one id behind this nick, read by name
-        for c in idx["by_nick"].get(n, []):
-            got.setdefault(id(c), c)
     calls = [call_dict(c) for c in sorted(got.values(), key=lambda c: (str(c.start or ""), str(c.logged or "")), reverse=True)]
     rd = reader or srv.picklog._read_db
     potd = _potd_keys(rd)

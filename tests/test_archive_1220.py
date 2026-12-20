@@ -283,10 +283,44 @@ def test_index_memory_at_live_size(picklog_db):
     export = _export_for(meta)
     tracemalloc.start()
     t0 = time.time()
-    by_id, by_nick, _ = A.build_index(export, picklog_db._read_db)
+    by_id = A.build_index(export, picklog_db._read_db)
     took = time.time() - t0
     cur, peak = tracemalloc.get_traced_memory()
     tracemalloc.stop()
     assert sum(len(v) for v in by_id.values()) == 17216
     print(f"index of 17,216 calls: {took:.2f}s, retained {cur / 1e6:.1f} MB, peak {peak / 1e6:.1f} MB")
     assert cur < 40e6
+
+
+def test_band_only_when_it_ends_on_the_printed_chance():
+    band = [{"at": "a", "line": 20.5, "side": "over", "p": 0.6}, {"at": "b", "line": 21.5, "side": "over", "p": 0.58}]
+    rec = {"scout": {"side": "over", "p_side": 0.5804}}
+    assert A.verify(rec, {"line": 21.5}, band)
+    assert not A.verify({"scout": {"side": "over", "p_side": 0.571}}, {"line": 21.5}, band)    # a later layer: no band
+    assert not A.verify({"scout": {"side": "under", "p_side": 0.58}}, {"line": 21.5}, band)
+    assert not A.verify({"scout": {"side": None, "p_side": None}}, {"line": 21.5}, band)       # prints no chance
+    assert not A.verify(rec, {"line": 22.5}, band)                                              # nothing saved at its line
+
+
+def test_a_failing_calibration_layer_gives_no_band():
+    pts = A.rows_to_points([(_iso(T0), 20.5, "More", 0.6, 0.6)])
+
+    def broken(export):
+        raise ValueError("artifact unreadable")
+    assert A.printed(pts, "kills", broken) == []
+
+
+def test_first_to_move_needs_two_platforms_not_two_line_types():
+    pp = _app("prizepicks", [(0, 25.5, "open"), (60, 24.5, "move")])
+    gob = _app("prizepicks", [(0, 22.5, "open"), (90, 21.5, "move")], lt="goblin")
+    assert A.first_to_move([pp, gob]) is None
+
+
+def test_calls_index_never_built_and_busy_is_a_retry(monkeypatch):
+    class Busy:
+        def acquire(self, timeout=None):
+            return False
+    A.reset()
+    monkeypatch.setitem(A._IDX, "lock", Busy())
+    with pytest.raises(RuntimeError):                     # -> the route's 503 with Retry-After, never an empty list cached
+        A.p1_index(object(), now=1.0)
