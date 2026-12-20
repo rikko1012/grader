@@ -1604,7 +1604,7 @@ def _build(srv, lg):
             continue
         rec, x = record_of(lg, d, m, q, view)
         board_parity.attach(rec)                    # 4.16 parity numbers, only while a SCOUT_PARITY_* row flag is on
-        payout_modifiers.attach(rec)                # pm-1: this line's modifier and each side's own break-even (display only)
+        payout_modifiers.attach(rec)                # pmod-1: this line's modifier and each side's own break-even (display only)
         records.append(rec)
         built.append((rec, x))
         counts[q["p"]] = counts.get(q["p"], 0) + 1

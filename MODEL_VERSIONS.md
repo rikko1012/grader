@@ -1,25 +1,26 @@
 # Grader versions (test week from the 2026-10-07 freeze)
 
-## 2026-12-20 · A3 coverage (claude/coverage-1220): tp-props-1, pm-1, mc-1, kes-1 - display only, no grading change
+## 2026-12-20 · A3 coverage (claude/coverage-1220): tp-props-1, pmod-1, mcol-1, kes-1 - display only, no grading change
 
 No model tag change. Nothing below moves a forecast, chance, side, letter or stake. Each flag is ON by default; `=0` rolls it back.
+(Tags pmod-1 / mcol-1, not pm-1 / mc-1: pm-1 is LOL_RECORD_PER_PROP below, mc-1 the sports consensus model.)
 
 - **tp-props-1** (`SCOUT_BOOK_THUNDERPICK`): Thunderpick player kill markets become priced Map 1 rows on the CS2 board's Thunderpick tab.
-  - Each row shows Grader's chance at the line and is held under cap-3.
-  - Rows have no stake and are not in slips.
-  - Only labels that state "(Incl. Overtime)" are read.
+  - Only the label "Player <nick> - Total Kills Over/Under (Incl. Overtime) - Map N" is read (2,616 of the 64,833 catalogue labels). Headshot, opening, AWP and deaths player markets are skipped under their own reasons and never read as kills.
+  - Each row shows Grader's chance at the line and is held under cap-3. Rows have no stake and are not in slips.
   - Map 2/3 are skipped (there is no board scope for them), and maps are never combined.
   - Smoke route: /admin/tp_props.json (counts, skip reasons with label samples).
-- **pm-1** (`SCOUT_PAYOUT_MODIFIERS`): each CS2, LoL, NBA/NFL and extra-book board record carries `payout`, with the line's modifier and each side's own break-even.
+- **pmod-1** (`SCOUT_PAYOUT_MODIFIERS`): each CS2, LoL, NBA/NFL and extra-book board record carries `payout`, with the line's modifier and each side's own break-even.
   - It is not attached on soccer, tennis, Dota or new-sport boards.
-  - PrizePicks goblin/demon get no break-even, because no payout is published.
+  - PrizePicks goblin, demon and promo get no break-even, because no payout is published.
   - Underdog modified multipliers use the assumed MODIFIER_RULE, labelled "assumed".
-- **Frozen check of a grading rule on modified payouts (R1):** not shipped, because there was no sample.
-  - 0 CS2 Underdog picks were logged at a multiplier other than 1.0x.
-  - Report: cs2_scout_ops/logs/upgrade_1220/a3_modifiers/RESULT.md.
-- **mc-1** (`SCOUT_MARKET_COLUMN`): /api/workspace/market-column for NBA/NFL. It shows:
-  - Kalshi/Polymarket implied % at the exact line, with cap-3.
-  - A fair % from the no-vig consensus of 2 or more independent book families, with the books named. It is never called Pinnacle.
+  - A line whose chance is withheld shows no edge; a book-tab row's block is rebuilt after its own record or price-age hold is applied.
+- **Frozen check of a grading rule on modified payouts (R1):** not shipped. The sample is zero by construction: `server.board_gradable` never grades an Underdog alternate, and `underdog.py` marks every modified line alternate, so no CS2 Underdog modified line is ever logged.
+  - Underdog first quotes: 24,397 saved at 1.0x on the picked side, 80 with no multiplier saved (reported separately).
+  - A test needs those lines graded in shadow first. Report: cs2_scout_ops/logs/upgrade_1220/a3_modifiers/RESULT.md.
+- **mcol-1** (`SCOUT_MARKET_COLUMN`): /api/workspace/market-column for NBA/NFL. It shows:
+  - Kalshi/Polymarket implied % at the exact line (bid and ask present, spread 5 pts or less, eligible or seen in the last 15 min), with cap-3.
+  - A fair % computed from the books at that exact line only: each book's own no-vig chance, one reading per book family, mean log-odds, 2 or more families, the books named. Pushes are excluded on both sides of the comparison. It is never called Pinnacle.
   - A flag at a gap of 5 pts or more.
 - **kes-1** (`SCOUT_KALSHI_ESPORTS_STATS`): admin-only discovery of Kalshi esports player-stat series. It feeds nothing.
 

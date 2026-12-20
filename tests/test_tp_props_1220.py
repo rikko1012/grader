@@ -15,14 +15,17 @@ def _mk(name, line, o, u, main=None):
 
 EVENT = {"source_event_id": "thunderpick:fx:1", "team1": "Vitality", "team2": "Spirit", "problem": None, "url": None,
          "markets": [
-             _mk("ZywOo Kills Over/Under (Incl. Overtime) - Map 1", "18.5", 1.85, 1.95),
-             _mk("ZywOo Kills Over/Under (Incl. Overtime) - Map 1", "20.5", 2.6, 1.45),
-             _mk("ZywOo Kills Over/Under (Incl. Overtime) - Map 2", "18.5", 1.9, 1.9),
-             _mk("donk Kills (Incl. Overtime) - Map 1\t", "21.5", 1.0, 1.0),           # suspended rung
-             _mk("apEX Kills - Map 1", "14.5", 1.9, 1.9),                              # overtime not stated
+             # label shapes exactly as the feed writes them (2026-12-20 catalogue; the double space after "Player" is real)
+             _mk("Player ZywOo - Total Kills Over/Under (Incl. Overtime) - Map 1", "18.5", 1.85, 1.95),
+             _mk("Player  ZywOo - Total Kills Over/Under (Incl. Overtime) - Map 1", "20.5", 2.6, 1.45),
+             _mk("Player ZywOo - Total Kills Over/Under (Incl. Overtime) - Map 2", "18.5", 1.9, 1.9),
+             _mk("Player donk - Total Kills Over/Under (Incl. Overtime) - Map 1", "21.5", 1.0, 1.0),           # suspended rung
+             _mk("Player apEX - Total Kills Over/Under - Map 1", "14.5", 1.9, 1.9),                           # overtime not stated
+             _mk("Player ZywOo - Total Headshot Kills Over/Under (Incl. Overtime) - Map 1", "9.5", 1.9, 1.9),
+             _mk("Player ZywOo - Total Opening Kills Over/Under (Incl. Overtime) - Map 1\t", "2.5", 1.9, 1.9),
+             _mk("Player ZywOo - Total AWP Kills Over/Under (Incl. Overtime) - Map 1\t", "7.5", 1.9, 1.9),
+             _mk("Player ZywOo - Total Deaths Over/Under (Incl. Overtime) - Map 1", "15.5", 1.9, 1.9),
              _mk("Vitality Total Kills (Incl. Overtime) - Map 1", "80.5", 1.9, 1.9),   # team total
-             _mk("ZywOo Total AWP kills 7.5 - map 1", None, 1.9, 1.9),
-             _mk("ZywOo Deaths Over/Under (Incl. Overtime) - Map 1", "15.5", 1.9, 1.9),
              _mk("Total Rounds - Map 1", "21.5", 1.9, 1.9),
          ]}
 
@@ -54,20 +57,42 @@ def setup_function():
 
 
 def test_labels_read_only_player_kills_with_overtime_stated():
-    assert tp_props.classify("ZywOo Kills Over/Under (Incl. Overtime) - Map 1") == ("ZywOo", 1)
-    assert tp_props.classify("m0NESY Kills (Incl. Overtime) - Map 3 ") == ("m0NESY", 3)
-    assert tp_props.classify("apEX Kills - Map 1") == (None, "overtime not stated")
+    assert tp_props.classify("Player ZywOo - Total Kills Over/Under (Incl. Overtime) - Map 1") == ("ZywOo", 1)
+    assert tp_props.classify("Player  Chr1zN - Total Kills Over/Under (Incl. Overtime) - Map 3 \t") == ("Chr1zN", 3)
+    assert tp_props.classify("Player apEX - Total Kills Over/Under - Map 1") == (None, "overtime not stated")
+    assert tp_props.classify("Player X - Total Headshot Kills Over/Under (Incl. Overtime) - Map 1") == (None, "headshot kills market")
+    assert tp_props.classify("Player X - Total Opening Kills Over/Under (Incl. Overtime) - Map 1\t") == (None, "opening / first kills market")
+    assert tp_props.classify("Player X - Total AWP Kills Over/Under (Incl. Overtime) - Map 2\t") == (None, "AWP kills market")
+    assert tp_props.classify("Player X - Total Deaths Over/Under (Incl. Overtime) - Map 1") == (None, "deaths market")
+    assert tp_props.classify("Player X - Total Headshot - Total Kills Over/Under (Incl. Overtime) - Map 1")[0] is None
     assert tp_props.classify("Aurora Gaming Total Kills (Incl. Overtime) - Map 1")[0] is None
-    assert tp_props.classify("ZywOo Total AWP kills 7.5 - map 1")[0] is None
-    assert tp_props.classify("9z Team total kills 0.5 in round 10 - map 1")[0] is None
-    assert tp_props.classify("Duel of player kills handicap -1.5 - map 1")[0] is None
+    assert tp_props.classify("Duel of player kills handicap -1.5 - Map 1")[0] is None
+    assert tp_props.classify("Map 1 - Player with most kills (incl. overtime)")[0] is None
     assert tp_props.classify("Total Rounds - Map 1") == (None, "not a kills market")
+
+
+def test_real_catalogue_slice_reads_only_total_kills_labels():
+    """370 real labels from the live market catalogue (tests/fixtures/thunderpick_labels_1220.json): every label read is a
+    "Player <nick> - Total Kills Over/Under (Incl. Overtime) - Map N" market; no headshot / opening / AWP / deaths label is."""
+    import json
+    import re
+    from pathlib import Path
+    labels = json.loads((Path(__file__).parent / "fixtures" / "thunderpick_labels_1220.json").read_text(encoding="utf-8"))["labels"]
+    read = [lab for lab in labels if tp_props.classify(lab)[0]]
+    kills = [lab for lab in labels if re.match(r"^\s*Player\s+\S+\s+-\s+Total Kills Over/Under \(Incl\. Overtime\) - Map \d\s*$", lab)]
+    assert read == kills and len(read) == 90
+    assert any("Player  " in lab for lab in read)                               # the feed's double space is read
+    for lab in read:
+        assert not re.search(r"headshot|opening|first|awp|death", lab, re.I)
+    reasons = {tp_props.classify(lab)[1] for lab in labels if not tp_props.classify(lab)[0]}
+    assert {"headshot kills market", "opening / first kills market", "AWP kills market", "deaths market"} <= reasons
 
 
 def test_parse_skips_suspended_and_counts_reasons():
     cands, skip = tp_props.parse_event(EVENT)
     assert {(c["who"], c["map"], c["line"]) for c in cands} == {("ZywOo", 1, 18.5), ("ZywOo", 1, 20.5), ("ZywOo", 2, 18.5)}
     assert skip["suspended or invalid price"] == 1 and skip["overtime not stated"] == 1
+    assert skip["headshot kills market"] == skip["opening / first kills market"] == skip["AWP kills market"] == 1
     c = next(c for c in cands if c["line"] == 18.5 and c["map"] == 1)
     io, iu = 1 / 1.85, 1 / 1.95
     assert abs(c["p_over"] - io / (io + iu)) < 1e-6 and abs(c["margin"] - (io + iu - 1)) < 1e-6
@@ -138,7 +163,7 @@ def test_build_rows_are_priced_display_rows_off_every_slip(monkeypatch):
 
 def test_build_cap3_holds_a_side_priced_past_65(monkeypatch):
     monkeypatch.setenv("SCOUT_BOOK_THUNDERPICK", "1")
-    ev = dict(EVENT, markets=[_mk("ZywOo Kills Over/Under (Incl. Overtime) - Map 1", "18.5", 1.25, 3.9)])
+    ev = dict(EVENT, markets=[_mk("Player ZywOo - Total Kills Over/Under (Incl. Overtime) - Map 1", "18.5", 1.25, 3.9)])
     p = FakePoller([ev], {"hltv:1": {"event": ev, "hltv_start": "2027-01-15T18:00:00+00:00"}})
     monkeypatch.setattr("thunderpick.POLLER", p)
     recs = [_board_rec("hltv:1", "ZywOo")]                              # same line as the board: copies its "over" read
@@ -172,9 +197,38 @@ def test_admin_view_never_requests(monkeypatch):
 
 def test_skip_reasons_carry_label_samples():
     samples = {}
-    e = {"markets": [_mk("s1mple Kills - Map 1", 18.5, 1.9, 1.9),
-                     {"name": "s1mple Kills Over/Under (Incl. Overtime) - Map 1", "base_line": 18.5, "is_main_line": True,
+    e = {"markets": [_mk("Player s1mple - Total Kills Over/Under - Map 1", 18.5, 1.9, 1.9),
+                     {"name": "Player s1mple - Total Kills Over/Under (Incl. Overtime) - Map 1", "base_line": 18.5, "is_main_line": True,
                       "selections": {"Yes": (1.9, 1.9), "No": (1.9, 1.9)}}]}
     tp_props.parse_event(e, samples)
-    assert samples["overtime not stated"] == ["s1mple Kills - Map 1"]
+    assert samples["overtime not stated"] == ["Player s1mple - Total Kills Over/Under - Map 1"]
     assert "selections: Yes, No" in samples["selections are not exactly Over / Under"][0]
+
+
+def test_unverified_feed_shapes_fail_closed():
+    """The live answer of 2026-12-20 carried no player market, so selection keys and baseLine of these markets are unseen:
+    anything but Over / Under with prices and a numeric line is a counted skip, never a row."""
+    lab = "Player ZywOo - Total Kills Over/Under (Incl. Overtime) - Map 1"
+    e = {"markets": [{"name": lab, "base_line": "18.5", "selections": {"Over 18.5": (1.9, 1.9), "Under 18.5": (1.9, 1.9)}},
+                     {"name": lab, "base_line": None, "selections": {"Over": (1.9, 1.9), "Under": (1.9, 1.9)}},
+                     {"name": lab, "base_line": "18.5", "selections": {"Over": (None, "x"), "Under": (1.9, 1.9)}},
+                     {"name": lab, "base_line": "18.5", "selections": {"Over": (1.9, 1.9)}}]}
+    cands, skip = tp_props.parse_event(e)
+    assert cands == [] and sum(skip.values()) == 4
+
+
+def test_relink_with_same_count_rebuilds_the_parse():
+    p = _poller()
+    assert [o["match_id"] for o in tp_props.snapshot(p)[0]] == ["hltv:1"]
+    p.matched = {"hltv:9": p.matched.pop("hltv:1")}                         # same count, another canonical match
+    assert [o["match_id"] for o in tp_props.snapshot(p)[0]] == ["hltv:9"]
+
+
+def test_event_with_only_odds_problems_still_reads_player_markets():
+    ev = dict(EVENT, problem="invalid or missing team odds")
+    p = FakePoller([ev], {"hltv:1": {"event": ev, "hltv_start": "2027-01-15T18:00:00+00:00"}})
+    assert len(tp_props.snapshot(p)[0]) == 1
+    tp_props.reset()
+    ev2 = dict(EVENT, problem="missing team name")
+    p2 = FakePoller([ev2], {"hltv:1": {"event": ev2, "hltv_start": "2027-01-15T18:00:00+00:00"}})
+    assert tp_props.snapshot(p2)[0] == []

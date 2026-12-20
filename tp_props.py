@@ -6,9 +6,12 @@ Read-only, no new request: every row comes from the Thunderpick poller's latest 
 market row (the 38 MB/h lesson in thunderpick.py). One parse per answer (keyed by the answer's sha), never per member.
 
 What is read (exact rules - anything else is skipped and counted by reason, never guessed):
-  label     "<player> Kills Over/Under (Incl. Overtime) - Map N" or "<player> Kills (Incl. Overtime) - Map N" (case-insensitive,
-            surrounding whitespace dropped). Labels that do not state overtime ("<player> Kills - Map N"), "Total Kills" (team
-            totals), AWP kills, deaths, duels, round markets: skipped - their settlement is not the kills count the grader models.
+  label     exactly "Player <nick> - Total Kills Over/Under (Incl. Overtime) - Map N" (case-insensitive; the feed's double space
+            after "Player" and trailing tab are whitespace). This is the feed's only player-kills shape: the 2026-12-20 market
+            catalogue (/admin/thunderpick.json market_types, 64,833 labels) holds 2,616 of them. The look-alike player markets
+            "- Total Headshot Kills", "- Total Opening Kills", "- Total AWP Kills" and "- Total Deaths" are skipped, each with its
+            own reason, and never fall through to kills (headshot kills are a separate stat: no rule reads them yet). Team
+            totals, duels, round markets and any label naming a first / opening kill: skipped.
   sides     exactly two selections, "Over" and "Under", both valid decimal odds (> 1.0: the feed's 1.0 / 1.0 is a suspended rung)
   line      baseLine a finite number
   match     the event must be linked to a canonical match by thunderpick's own matcher (POLLER.matched: exact HLTV names and maintained
@@ -28,16 +31,24 @@ chronological test). Kill switch: SCOUT_BOOK_THUNDERPICK=0 (server.DEFAULT_ON tu
 
 LoL / Dota / Valorant: thunderpick.PATHS polls esport/csgo only (2026-10-15 owner decision: no extra endpoint probes; the shared
 4/min budget already meets 429s), so no other game's player markets reach this server - not added here."""
+import hashlib
 import re
 import threading
 import time
 
 VERSION = "tp-props-1"
 SOURCE = "thunderpick"
-_LABEL = re.compile(r"^\s*(?P<who>.+?)\s+kills(?:\s+over/under)?\s+\(incl\.\s*overtime\)\s+-\s+map\s+(?P<n>\d)\s*$", re.I)
-_KILLISH = re.compile(r"\bkills?\b", re.I)
-_TEAMISH = re.compile(r"\btotal\s+(?:awp\s+)?kills\b|\bteam\s+total\b|\bduel\b|\brace\s+to\b|\bin\s+round\b", re.I)
-_NOT_OT = re.compile(r"^\s*(?P<who>.+?)\s+kills(?:\s+over/under)?\s+-\s+map\s+\d\s*$", re.I)
+# The one label shape read (checked first; nothing else can reach a kills row).
+_LABEL = re.compile(r"^\s*player\s+(?P<who>\S.*?)\s+-\s+total\s+kills\s+over/under\s+\(incl\.\s*overtime\)\s+-\s+map\s+(?P<n>\d)\s*$",
+                    re.I)
+_KILLISH = re.compile(r"\bkills?\b|\bdeaths?\b|\bheadshots?\b", re.I)
+# Look-alike markets, each skipped under its own reason (order matters: the most specific word first).
+_SKIP = (("headshot kills market", re.compile(r"\bhead\s*shots?\b", re.I)),
+         ("opening / first kills market", re.compile(r"\bopening\b|\bfirst\b", re.I)),
+         ("AWP kills market", re.compile(r"\bawp\b", re.I)),
+         ("deaths market", re.compile(r"\bdeaths?\b", re.I)),
+         ("team / round / duel kills market", re.compile(r"\bteam\b|\bduel\b|\brace\s+to\b|\bround\b|\bhandicap\b", re.I)),
+         ("overtime not stated", re.compile(r"^\s*player\s+.+?\s+-\s+total\s+kills\b(?!.*\(incl\.\s*overtime\))", re.I)))
 PERIOD = {1: "map1"}                        # Thunderpick map number -> CS2 board period (only Map 1 has a board scope)
 _LOCK = threading.Lock()
 _CACHE = {"sha": None, "at": None, "parsed": None}
@@ -65,18 +76,15 @@ def _line(v):
 
 def classify(label):
     """-> (player label, map number) for a player-kills label this module reads, else (None, skip reason)."""
-    lab = str(label or "").strip()
+    lab = str(label or "")
     m = _LABEL.match(lab)
-    if m and not _TEAMISH.search(lab):
-        return m.group("who").strip(), int(m.group("n"))
+    if m and " - " not in m.group("who"):           # one name segment only: never a "<x> - Total Headshot - ..." compound
+        return re.sub(r"\s+", " ", m.group("who")).strip(), int(m.group("n"))
     if not _KILLISH.search(lab):
         return None, "not a kills market"
-    if _TEAMISH.search(lab):
-        return None, "team / round / duel kills market"
-    if re.search(r"\bawp\b", lab, re.I):
-        return None, "AWP kills market"
-    if _NOT_OT.match(lab):
-        return None, "overtime not stated"
+    for why, rx in _SKIP:
+        if rx.search(lab):
+            return None, why
     return None, "kills label not read"
 
 
@@ -162,7 +170,9 @@ def snapshot(poller=None, now=None):
     with p.lock:
         d = p.data.get(ep) or {}
         matched = dict(p.matched)
-    key = (d.get("sha"), d.get("at"), len(matched))
+    # the parse is per answer AND per linking: a relink that keeps the count but moves an event to another match is a new key
+    links = sorted((str(mid), str((rec.get("event") or {}).get("source_event_id"))) for mid, rec in matched.items())
+    key = (d.get("sha"), d.get("at"), hashlib.sha1(repr(links).encode()).hexdigest())
     with _LOCK:
         if _CACHE["sha"] == key and _CACHE["parsed"] is not None:
             offers, cov = _CACHE["parsed"]
@@ -181,8 +191,8 @@ def snapshot(poller=None, now=None):
     samples = {}
     cov["skip_samples"] = samples
     for e in d.get("events") or ():
-        if e.get("problem"):
-            continue
+        if e.get("problem") and not set(str(e["problem"]).split("; ")) <= T._ODDS_PROBLEMS:
+            continue                                   # thunderpick links an event whose only problem is its team odds: so do we
         cov["events"] += 1
         cands, sk = parse_event(e, samples)
         for k, v in sk.items():

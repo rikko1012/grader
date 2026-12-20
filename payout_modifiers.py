@@ -1,4 +1,4 @@
-"""pm-1 (A3 coverage 2026-12-20, owner PDF "Payout modifiers: store each line's modifier and its own break-even; grade the
+"""pmod-1 (A3 coverage 2026-12-20, owner PDF "Payout modifiers: store each line's modifier and its own break-even; grade the
 Goblin/Demon line against its real payout, not the standard one"): every board record carries `payout` - the line's modifier per
 app and each side's OWN break-even, with the source of that number or the reason there is none.
 
@@ -6,11 +6,12 @@ Display / payload only: nothing here changes a side, chance, letter or stake (th
 payouts is cs2_scout_ops/logs/upgrade_1220/a3_modifiers/RESULT.md - see MODEL_VERSIONS.md for whether one shipped).
 
 Per app (side = over / under):
-  PrizePicks standard / promo   2-pick Power 3x published table (payout_reference / gradecore pickem_payouts.json, owner-verified
+  PrizePicks standard           2-pick Power 3x published table (payout_reference / gradecore pickem_payouts.json, owner-verified
                                 2026-11-05): per-pick break-even 3 ** -1/2 = 57.7%
-  PrizePicks goblin / demon     None - PrizePicks publishes no goblin / demon payout and its feed carries none (prizepicks.directions
-                                writes 1.0 = "offered", not a payout). The break-even is never guessed (grader.DEFAULTS pp_implied
-                                0.65 / 0.35 has no source).
+  PrizePicks goblin / demon /   None - PrizePicks publishes no goblin / demon payout and its feed carries none (prizepicks.directions
+  promo                         writes 1.0 = "offered", not a payout); a promo line is "a standard Over / Under line with a boosted
+                                payout" (prizepicks.py) whose boost is not published either. The break-even is never guessed
+                                (grader.DEFAULTS pp_implied 0.65 / 0.35 has no source).
   Underdog                      the side's payout_multiplier m (documented per-pick modifier, help article 13780101): m = 1.0 ->
                                 2-pick Standard 3.5x published, 3.5 ** -1/2 = 53.5%; m != 1.0 -> gradecore.payouts.modifier_break_even
                                 (2, m), labelled "assumed" (Underdog does not publish how modifiers combine: MODIFIER_RULE)
@@ -22,13 +23,16 @@ Flag: SCOUT_PAYOUT_MODIFIERS (ON unless "0"; "0" = no `payout` key anywhere, bod
 import math
 import os
 
-VERSION = "pm-1"
+VERSION = "pmod-1"                                 # not "pm-1": that tag is LOL_RECORD_PER_PROP (MODEL_VERSIONS.md)
 PP_POWER_2 = 3.0
 UD_STANDARD_2 = 3.5
 DFS_PAYOUT = ("sleeper", "hotstreak")
 DFS_PRICE = ("dabble",)
 LABEL = {"goblin": "Goblin", "demon": "Demon", "promo": "Promo", "standard": "Standard"}
-PP_PUBLISHED = ("standard", "promo", "over only", "under only")     # line types the Power table prices; anything else: no number
+PP_PUBLISHED = ("standard", "over only", "under only")     # line types the Power table prices; anything else: no number
+PP_UNPUBLISHED = {"goblin": "PrizePicks does not publish the payout of a goblin pick",
+                  "demon": "PrizePicks does not publish the payout of a demon pick",
+                  "promo": "PrizePicks does not publish the boosted payout of a promo pick"}
 # `basis` on a record is a short code (an NBA board carries ~7,000 records); the text for each code:
 LEGEND = {"pp_power2": "PrizePicks 2-pick Power 3x (published table, owner-verified 2026-11-05)",
           "ud_std2": "Underdog 2-pick Standard 3.5x (published)",
@@ -67,14 +71,12 @@ def classify(rec):
            "assumed": False, "reason": None}
     be, mult = out["break_even"], out["multiplier"]
     if plat == "prizepicks":
-        if lt in ("goblin", "demon"):
-            out.update(modifier=lt, label=LABEL[lt], reason=f"PrizePicks does not publish the payout of a {lt} pick")
+        if lt in PP_UNPUBLISHED:
+            out.update(modifier=lt, label=LABEL[lt], reason=PP_UNPUBLISHED[lt])
             return out
         if lt not in PP_PUBLISHED:                  # e.g. sports adapters' "unknown" odds_type: never priced as standard
             out.update(modifier=lt, label=lt.title(), reason="PrizePicks payout for this line type is not known")
             return out
-        if lt == "promo":
-            out.update(modifier="promo", label="Promo")
         v = PP_POWER_2 ** -0.5
         for s in ("over", "under"):
             if _side(rec, s) is not None:
@@ -135,8 +137,11 @@ def classify(rec):
 
 
 def side_edge(rec, block=None):
-    """Grader chance of its side minus that side's own break-even (pts as a fraction), or None. Display only."""
+    """Grader chance of its side minus that side's own break-even (pts as a fraction), or None. Display only. None on a line
+    whose chance is withheld (price age, role change, held projection): break-even + edge would print the hidden chance."""
     s = rec.get("scout") or {}
+    if s.get("chance_withheld"):
+        return None
     side, p = s.get("side"), s.get("p_side")
     b = (block or rec.get("payout") or {}).get("break_even") or {}
     if side not in ("over", "under") or not _num(p) or not _num(b.get(side)):
@@ -160,8 +165,13 @@ def compact(blk):
 
 
 def attach(rec):
-    """In place: rec["payout"] (flag on). Never raises: a record it cannot read gets no block."""
-    if not enabled() or not isinstance(rec, dict):
+    """In place: rec["payout"] (flag on). Never raises: a record it cannot read gets no block. Call it LAST, after every step
+    that can change the record's side, chance or hold (workspace_books._quote_row re-attaches after bt-1210 / po-1204): the
+    block is rebuilt from the record as it stands, and a block copied from another platform's record is dropped first."""
+    if not isinstance(rec, dict):
+        return rec
+    rec.pop("payout", None)
+    if not enabled():
         return rec
     try:
         blk = classify(rec)

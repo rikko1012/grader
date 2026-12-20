@@ -353,7 +353,7 @@ def derive(pid, label, kind, sport, recs, line, over, under, source_at, observed
         import dfs_platforms
         dfs_platforms.mark(r, pid)
     import payout_modifiers
-    payout_modifiers.attach(r)                        # pm-1: THIS book's modifier / break-even (the copied board block is replaced)
+    payout_modifiers.attach(r)                        # pmod-1: THIS book's modifier / break-even (the copied board block is dropped first)
     return r
 
 
@@ -654,6 +654,8 @@ def _quote_row(pid, label, kind, sport, got, k, b, t, now, read, own, cov):
     if plat != pid:                        # The Odds API: each book keeps its own name
         r["offer"]["platform_label"] = (b.get("platform_label") or plat) + " · The Odds API"
     cov["same_line"] += r["extra"]["same_line_as"] is not None
+    import payout_modifiers
+    payout_modifiers.attach(r)             # pmod-1: rebuilt after use_own / price_old changed the side or withheld the chance
     return r
 
 

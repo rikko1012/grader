@@ -2,7 +2,9 @@
 login): DISCOVERY of Kalshi's esports player-stat series (Kalshi's CFTC-filed rulebook lists an esports "player specific-stat
 performance over event timeframe" contract). Their tickers could not be verified from the build PC (no book / exchange requests
 from there), so none is hard-coded: the server lists Kalshi's Sports series once, keeps those whose title / tags name an esports
-title AND a player stat, and reads ONE page of open events of each (bounded) - counts and a few market titles only.
+title AND a player stat, and reads ONE page of open events of each (bounded) - counts and a few market titles only. Whether
+Kalshi files esports series under its "Sports" category is unverified, so the series list is read twice per discovery - with
+category=Sports and with no category filter - and the two are merged by ticker (each pass counted; one failing keeps the other).
 
 Nothing here feeds a board, a chance or a grade. Next step after the inventory: read the found series' rules (settlement scope:
 maps, overtime, voids), then map exact markets like sports/kalshi.py does for NBA, under its own check.
@@ -60,23 +62,38 @@ def summarize_events(doc):
             "more_pages": bool((doc or {}).get("cursor"))}
 
 
+LISTINGS = (("Sports", {"category": "Sports"}), ("all categories", {}))
+
+
 def discover(get=None, now=None):
     """One discovery (network). get(url, params) -> response with .json(); default kalshi._get (shared gate)."""
     import kalshi
     g = get or (lambda url, params: kalshi._get(url, None, params))
-    n = 0
-    doc = g(f"{kalshi.API}/series", {"category": "Sports"}).json()
-    n += 1
-    found = pick_series(doc)
-    for s in found[:MAX_SERIES]:
+    n, found, listed, errors = 0, {}, {}, {}
+    for name, params in LISTINGS:
+        try:
+            doc = g(f"{kalshi.API}/series", dict(params)).json()
+        except Exception as e:                       # noqa: BLE001 - one listing failing never hides the other
+            errors[name] = type(e).__name__
+            continue
+        finally:
+            n += 1
+        listed[name] = len((doc or {}).get("series") or [])
+        for s in pick_series(doc):
+            found.setdefault(s["ticker"], dict(s, listed_in=[]))["listed_in"].append(name)
+        del doc
+    if not listed:
+        raise RuntimeError("every series listing failed: " + ", ".join(f"{k} {v}" for k, v in errors.items()))
+    series = list(found.values())
+    for s in series[:MAX_SERIES]:
         try:
             s["events"] = summarize_events(g(f"{kalshi.API}/events", {"series_ticker": s["ticker"], "status": "open",
                                                                     "with_nested_markets": "true", "limit": 50}).json())
         except Exception as e:                       # noqa: BLE001 - one series failing never hides the others
             s["events"] = {"error": type(e).__name__}
         n += 1
-    return {"series_listed": len((doc or {}).get("series") or []), "esports_stat_series": found,
-            "truncated": len(found) > MAX_SERIES}, n
+    return {"series_listed": listed, "listing_errors": errors, "esports_stat_series": series,
+            "truncated": len(series) > MAX_SERIES}, n
 
 
 def status(get=None, now=None):

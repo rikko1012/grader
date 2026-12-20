@@ -36,12 +36,38 @@ def test_only_esports_player_stat_series_are_kept():
 def test_status_discovers_once_then_serves_the_cache():
     calls = []
     a = kes.status(get=fake_get(calls), now=1000.0)
-    assert a["inventory"]["esports_stat_series"][0]["events"]["markets"] == 2 and a["requests_sent"] == 3
+    assert a["inventory"]["esports_stat_series"][0]["events"]["markets"] == 2 and a["requests_sent"] == 4      # 2 listings + 2 series
     n = len(calls)
     kes.status(get=fake_get(calls), now=1000.0 + 60)
     assert len(calls) == n                                         # cached: no new request inside REFRESH_S
     kes.status(get=fake_get(calls), now=1000.0 + kes.REFRESH_S + 1)
     assert len(calls) == 2 * n
+
+
+def test_series_listed_with_and_without_the_sports_category():
+    """Review m6: Kalshi may not file esports series under "Sports" - one pass with the category, one without, merged by ticker."""
+    calls = []
+
+    def get(url, params):
+        calls.append((url, dict(params)))
+        if url.endswith("/series"):
+            if params.get("category") == "Sports":
+                return R({"series": []})
+            return R(FIX)
+        return R({"events": []})
+    inv, n = kes.discover(get=get)
+    assert [p for u, p in calls if u.endswith("/series")] == [{"category": "Sports"}, {}]
+    assert [s["ticker"] for s in inv["esports_stat_series"]] == ["KXTESTCS2KILLS", "KXTESTLOLKILLS"]
+    assert inv["esports_stat_series"][0]["listed_in"] == ["all categories"] and inv["series_listed"]["Sports"] == 0
+
+
+def test_one_listing_failing_keeps_the_other():
+    def get(url, params):
+        if url.endswith("/series") and not params:
+            raise RuntimeError("429")
+        return R(FIX) if url.endswith("/series") else R({"events": []})
+    inv, _ = kes.discover(get=get)
+    assert inv["listing_errors"] == {"all categories": "RuntimeError"} and len(inv["esports_stat_series"]) == 2
 
 
 def test_failure_keeps_last_inventory_and_waits_retry():

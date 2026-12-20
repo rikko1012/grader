@@ -75,6 +75,11 @@ for g in ("pp_standard", "ud_standard", "ud_modified", "goblin", "demon"):
     rows = [r for r in pop if r["grp"] == g]
     out["groups"][g] = {"all": summary(rows), "lettered": summary([r for r in rows if r["lettered"]])}
 
+# review M3 (report only, frozen groups unchanged): ud_standard includes picks whose first quote saved NO multiplier on the
+# picked side; they are counted here so "saved at 1.0x" is never claimed for them
+nom = [r for r in pop if r["book"] == "underdog" and r["m"] is None]
+out["ud_standard_no_multiplier_saved"] = {"all": summary(nom), "lettered": summary([r for r in nom if r["lettered"]])}
+
 # R1 on lettered UD modified picks
 ud = [r for r in pop if r["grp"] == "ud_modified" and r["lettered"]]
 for r in ud:

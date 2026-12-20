@@ -327,7 +327,7 @@ def _build(srv):
         values = series_values(series.get(pid), x.get("stat"), x.get("scope"), _bo(x.get("best_of")))
         rec = board_parity.attach(offer_sides.apply(record_of(x, r, values)))     # os-3 (offer_sides) + 4.16 parity numbers, only while a SCOUT_PARITY_* row flag is on
         import payout_modifiers
-        payout_modifiers.attach(rec)              # pm-1: this line's modifier and each side's own break-even (display only)
+        payout_modifiers.attach(rec)              # pmod-1: this line's modifier and each side's own break-even (display only)
         records.append(rec)
         ix = {"rec": json.dumps(rec, default=str, separators=(",", ":")).encode(), "market_key": r["market_key"], "sid": r["link"].get("sid"), "pid": pid, "raw_pid": r["link"].get("pid"), "fid": r["fid"], "fc_line": r["fc_line"],
               "line": x.get("line"), "stat": x.get("stat"), "scope": x.get("scope"), "scope_digits": "".join(str(n) for n in PERIOD.get(x.get("scope"), ("", "", ()))[2]), "period": rec["market"]["period"], "platform": x.get("platform"), "start": x.get("start"), "checked": x.get("line_checked"),
