@@ -1,4 +1,4 @@
-"""CBB only. Independently corroborate a missing Jr. in the Underdog feed.
+"""CBB only. Independently corroborate a missing Jr. (or Sr./II/III/IV/V) in the Underdog feed.
 
 Do not strip names globally. Bind the official surname to one unique jersey,
 role and scheduled game. No extra network requests or change to quote hashes.
@@ -8,6 +8,16 @@ import json
 import os
 import re
 from collections import Counter
+
+# sweep-1220 NS-3: Underdog also drops Sr. and roman-numeral suffixes (Bruce
+# Branch III, Isaac Williams IV). The same jersey, tip, matchup, role and
+# single-alias proof applies. SPORTS_CBB_SUFFIX_NUMBERS=0 restores Jr. only.
+_JR = (" Jr.",)
+_SUFFIXES = (" Jr.", " Sr.", " II", " III", " IV", " V")
+
+
+def suffixes():
+    return _SUFFIXES if os.environ.get("SPORTS_CBB_SUFFIX_NUMBERS", "1") == "1" else _JR
 
 
 def _number(value):
@@ -38,6 +48,7 @@ def provider_number(player, appearance, teams, unique):
 def official_numbers(athletes):
     """Keep the number only for a unique active roster member with a verified full name."""
     numbers = Counter(p["jersey"] for p in athletes if _number(p.get("jersey")))
+    endings = suffixes()
     result = {}
     for p in athletes:
         number = p.get("jersey")
@@ -45,7 +56,7 @@ def official_numbers(athletes):
             continue
         name = p.get("displayName")
         status = p.get("status")
-        if (isinstance(name, str) and name.endswith(" Jr.") and p.get("fullName") == name
+        if (isinstance(name, str) and name.endswith(endings) and p.get("fullName") == name
                 and p.get("firstName") and p.get("lastName")
                 and name == f"{p['firstName']} {p['lastName']}"
                 and isinstance(status, dict) and status.get("type") == "active"):
@@ -70,7 +81,8 @@ def proven(offer, event, index, candidate, sets, owners):
         return False
     name = offer.get("player")
     if (not isinstance(name, str) or len(name.split()) < 2
-            or candidate.get("name") != name + " Jr." or candidate.get("aliases") != [candidate["name"]]
+            or candidate.get("name") not in {name + s for s in suffixes()}
+            or candidate.get("aliases") != [candidate["name"]]
             or offer.get("role") not in ("G", "F", "C") or candidate.get("role") != offer["role"]):
         return False
     from .identity import key

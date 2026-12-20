@@ -28,6 +28,23 @@ def enabled():
     return os.environ.get("SCOUT_PERIOD_LISTINGS", "1") != "0"
 
 
+def canonical_names_on():
+    # sweep-1220 D9: a listing row bound to an ESPN player id shows the main board's name for that id.
+    return os.environ.get("SCOUT_LISTING_CANON_NAMES", "1") != "0"
+
+
+def _names(snap):
+    """player key -> the one display name the main board uses (display only; a key with two names keeps neither)."""
+    out = {}
+    if not canonical_names_on():
+        return out
+    for x in (snap or {}).get("index", {}).values():
+        k, n = x.get("pkey"), x.get("name")
+        if isinstance(k, str) and k and isinstance(n, str) and n and len(n) <= 160 and "|" not in n:
+            out[k] = n if out.get(k, n) == n else None
+    return {k: n for k, n in out.items() if n}
+
+
 def _ts(v):
     try:
         dt = datetime.fromisoformat(str(v).replace("Z", "+00:00"))
@@ -199,7 +216,7 @@ def _history(lg, r, proof, now, app=None):
     return lg + ":player:espn:" + str(pid), games, point
 
 
-def _record(lg, app, at, r, events, proof, now):
+def _record(lg, app, at, r, events, proof, now, names=None):
     key, start, gid, aid, who, club, opp, role, stat, label, period, line, o, u, combo = r[:15]
     lock = r[15] if len(r) == 16 else start
     if not _val(lock) or not now < lock <= start:
@@ -242,8 +259,12 @@ def _record(lg, app, at, r, events, proof, now):
     if lock < start and lock < _ts(event.get("lock_utc") or event.get("start_utc")):
         event = {**event, "lock_utc": _iso(lock)}
     pid, series, point = _history(lg, r, proof, now, app)
+    bound = pid is not None
     pid = pid or lg + ":" + app + ":" + aid
     pkey = core._norm(pid)
+    if bound and names:
+        # The app may drop a suffix or accents (Nikola Jokic, Marvin Harrison). Same id, same name.
+        who = names.get(pkey) or who
     side_kind = core.line_type_of(dict(p=app, v="standard", o=[_offered(o), _offered(u)]))
     rid = "i-" + hashlib.sha256(_dump([lg, app, key, aid, gid, stat, period])).hexdigest()[:24]
     revision = "d-" + core._hash(key, line, o, u, start, lock)
@@ -382,6 +403,7 @@ def build(lg, snap, src, now):
     ):
         proof = {}
     events = _maps(lg, snap)
+    names = _names(snap)
     index = (snap or {}).get("index", {})
     counts = {}
     stop = now + FRESH
@@ -418,7 +440,7 @@ def build(lg, snap, src, now):
                 x = index.get(orig)
                 if x and _skip(x, r, at, snap, app):
                     continue
-                item = _record(lg, app, at, r, events, proof, now)
+                item = _record(lg, app, at, r, events, proof, now, names)
                 if not item:
                     continue
                 rid, rec, series = item

@@ -89,6 +89,10 @@ def audit(root, sport, *, now=None, examples=3, deadline=None, clock=time.monoto
         events, players = [], []
         out["entities_error"] = f"{type(exc).__name__}: {str(exc)[:120]}"
     out["entities"] = {"events": len(events), "players": len(players)}
+    # sweep-1220 NS-2 / NS-3: whole provider events that no offer could map, and identity
+    # misses where the book name is a roster name without its Jr./Sr./II-V suffix.
+    stems = _suffix_stems(sport, players)
+    suffix_misses, mapped, unmapped = 0, set(), Counter()
     try:
         for i, (platform, o) in enumerate(offers):
             if deadline is not None and clock() >= deadline:
@@ -116,6 +120,7 @@ def audit(root, sport, *, now=None, examples=3, deadline=None, clock=time.monoto
                     chosen = r                              # the newest current-model receipt of this exact quote
                     break
             if chosen is not None:
+                mapped.add((platform, o.get("event_id")))
                 if chosen.get("status") != "ok":
                     put(f"refused:{chosen.get('status')}", o)
                     continue
@@ -129,12 +134,17 @@ def audit(root, sport, *, now=None, examples=3, deadline=None, clock=time.monoto
                 put("joined" if problem is None else f"join_failed:{problem}", o)
                 continue
             if receipts:
+                mapped.add((platform, o.get("event_id")))
                 put("join_failed:older_quote_only" if current_model else "join_failed:other_model", o)
                 continue
             proof = identity.resolve(o, events, players, now=at_iso)
             if not proof.get("resolved"):
                 put(f"refused:identity:{proof.get('reason')}", o)
+                unmapped[(platform, o.get("event_id"))] += 1
+                if stems and identity.key(o.get("player")) in stems:
+                    suffix_misses += 1
                 continue
+            mapped.add((platform, o.get("event_id")))
             _, qhash, _ = forecast.quote_of(o, now)
             key = f"{sport}|{o.get('platform')}|{o.get('offer_id')}|{o.get('line')}"
             hit = None
@@ -152,7 +162,32 @@ def audit(root, sport, *, now=None, examples=3, deadline=None, clock=time.monoto
             led.close()
     out["buckets"] = dict(buckets.most_common())
     out["examples"] = ex
+    whole = sorted(((n, k) for k, n in unmapped.items() if k not in mapped), key=lambda x: (-x[0], str(x[1])))
+    out["unmapped_events"] = {"events": len(whole), "offers": sum(n for n, _ in whole),
+                              "examples": [{"platform": k[0], "event_id": k[1], "offers": n} for n, k in whole[:examples]]}
+    if stems is not None:
+        out["suffix_name_misses"] = suffix_misses
     return out
+
+
+_SUFFIXES = (" jr.", " jr", " sr.", " sr", " ii", " iii", " iv", " v")
+
+
+def _suffix_stems(sport, players):
+    """Identity keys of roster names minus a generational suffix (CBB / CFB only; a count, never a join)."""
+    if sport not in ("cbb", "cfb"):
+        return None
+    from .identity import key
+    stems = set()
+    for p in players:
+        name = str(p.get("name") or "").strip()
+        low = name.casefold()
+        for s in _SUFFIXES:
+            if low.endswith(s) and len(name) > len(s):
+                stems.add(key(name[:-len(s)]))
+                break
+    stems.discard("")
+    return stems
 
 
 def last_shadow_report(root):
