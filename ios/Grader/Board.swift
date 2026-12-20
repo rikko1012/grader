@@ -9,6 +9,9 @@ enum PhoneBridge {
       if (location.protocol!=='https:' || !['cs2-scout.onrender.com','propsgrader.com','www.propsgrader.com'].includes(location.hostname)) return;
       const send = body => window.webkit.messageHandlers.propGraderResearch.postMessage(body);
       const text = s => String(s ?? '').slice(0,110);
+      document.addEventListener('click',e=>{
+        if(e.isTrusted && e.target.closest?.('a,button,[role="button"]'))send({action:'gesture'});
+      },true);
       function openLab(header) {
         const doc=header?.__v3Card?.doc, r=doc?.record;
         if (!header || !r?.player || !r?.offer || !r?.market || !Number.isFinite(r.offer.line)) {
@@ -16,8 +19,8 @@ enum PhoneBridge {
         }
         // Read only the card document accepted for this offer by the live site, when the user asks.
         const list=doc.history?.series?.length ? doc.history.series : doc.history?.hltv_series;
-        const samples=(Array.isArray(list)?list:[]).slice(0,20)
-          .filter(g=>Number.isFinite(g.value) && Math.abs(g.value)<=10000)
+        const samples=(Array.isArray(list)?list:[])
+          .filter(g=>Number.isFinite(g?.value) && Math.abs(g.value)<=10000).slice(0,20)
           .map(g=>({label:text([g.date,g.opponent].filter(Boolean).join(' · ')),value:g.value})).reverse();
         send({action:'lab',study:{title:text(r.player.name),subtitle:text([r.market.stat_label||r.market.stat,
           r.market.period_label||r.market.period,r.offer.platform_label||r.offer.platform].filter(Boolean).join(' · ')),
@@ -81,7 +84,8 @@ enum PhoneBridge {
         var script=install
 #if DEBUG && targetEnvironment(simulator)
         if ProcessInfo.processInfo.arguments.contains("--fixture"){
-            script=script.replacingOccurrences(of:"if (location.protocol",with:"if (location.hostname!=='127.0.0.1' && (location.protocol")
+            script=script.replacingOccurrences(of:"if (!e.isTrusted) return;",with:"if (!e.isTrusted && location.origin!=='http://127.0.0.1:8764') return;")
+                .replacingOccurrences(of:"if (location.protocol",with:"if (location.hostname!=='127.0.0.1' && (location.protocol")
                 .replacingOccurrences(of:"includes(location.hostname)) return;",with:"includes(location.hostname))) return;")
         }
 #endif

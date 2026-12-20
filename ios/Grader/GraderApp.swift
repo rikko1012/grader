@@ -110,7 +110,7 @@ struct SessionView:View {
         .alert("Sign out on this iPhone?",isPresented:$clear) {
             Button("Cancel",role:.cancel){}
             Button("Sign out",role:.destructive){Task{await live.reset()}}
-        } message:{Text("Clears local sessions and preferences on this phone. Your membership stays active.")}
+        } message:{Text("Clears sessions, preferences and unsynced drafts on this phone. Saved account data and your membership stay active.")}
         .alert(item:$live.dialog){d in
             if let decline=d.decline{
                 return Alert(title:Text("Prop Grader"),message:Text(d.message),primaryButton:.default(Text("Continue"),action:d.accept),secondaryButton:.cancel(Text("Cancel"),action:decline))

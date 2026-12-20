@@ -13,6 +13,11 @@ enum Site {
         guard let u else{return false}
         return https(u) && hosts.contains(u.host?.lowercased() ?? "")
     }
+    static func showsBack(_ u:URL) -> Bool {
+        if !firstParty(u) {return false}
+        let classic=URLComponents(url:u,resolvingAgainstBaseURL:false)?.queryItems?.contains(where:{$0.name=="view" && $0.value=="classic"}) ?? false
+        return classic || (!u.path.isEmpty && u.path != "/" && !u.path.hasPrefix("/auth/"))
+    }
     static func provider(_ u:URL) -> Bool {
         let host=u.host?.lowercased() ?? ""
         return https(u) && (host=="whop.com" || host.hasSuffix(".whop.com"))

@@ -11,6 +11,7 @@ import UniformTypeIdentifiers
               message.frameInfo.isMainFrame, let source=message.frameInfo.request.url,
               (Site.firstParty(source) || Site.testOrigin(source)),source.host==owner.web.url?.host,
               let body=message.body as? [String:Any] else{return}
+        if body["action"] as? String=="gesture"{owner.noteGesture();return}
         if body["action"] as? String=="settings"{owner.options=true;return}
         guard body["action"] as? String=="lab" else{return}
         if let input=body["study"] {
@@ -32,6 +33,9 @@ import UniformTypeIdentifiers
     private var lastSiteURL:URL?
     private var loaded=false
     private var inFlightLogin=false
+    private var signingOut=false
+    private var lastGesture:Date?
+    func noteGesture(){lastGesture=Date()}
     private var pending:String?
     private var recovery:Date?
     private var activeDownload:WKDownload?
@@ -69,8 +73,8 @@ import UniformTypeIdentifiers
         if flags.contains("--open-lab") {study = .empty}
         if flags.contains("--fixture") {
             let action=flags.first(where:{$0.hasPrefix("--screen=")})?.dropFirst(9) ?? "board"
-            guard ["board","card","slips","more","edge","picks","lines","lab","tools","cs2","sport","potd","maps","compact"].contains(String(action)) else{return}
-            load(URL(string:"http://127.0.0.1:8764/?screen=\(action)#/board?sport=\(action=="cs2" || action=="maps" ? "cs2":"nba")")!)
+            guard ["board","card","slips","more","edge","picks","lines","lab","tools","cs2","sport","potd","maps","compact","nfl","history","evidence","match","search"].contains(String(action)) else{return}
+            load(URL(string:"http://127.0.0.1:8764/?screen=\(action)#/board?sport=\(action=="cs2" || action=="maps" ? "cs2":(action=="nfl" ? "nfl":"nba"))")!)
             return
         }
 #endif
@@ -100,6 +104,7 @@ import UniformTypeIdentifiers
     @objc func refresh() {
         control.endRefreshing()
         issue=nil
+        if signingIn || signingOut || inFlightLogin {return}
         guard let url=web.url,Site.firstParty(url) || Site.testOrigin(url),!url.path.hasPrefix("/auth/") else{
             load(lastSiteURL ?? Site.publicRoot);return
         }
@@ -116,7 +121,7 @@ import UniformTypeIdentifiers
 
     func reset()async {
         web.stopLoading()
-        issue=nil;lastSiteURL=nil;signingIn=false;inFlightLogin=false;pending=nil
+        issue=nil;lastSiteURL=nil;signingIn=false;inFlightLogin=false;signingOut=false;pending=nil;lastGesture=nil
         study=nil;auxPage=false;dialog?.cancel();dialog=nil
         loading=true;web.isHidden=true
         // A new WKWebView drops in-memory back-forward snapshots of the prior account.
@@ -142,6 +147,7 @@ import UniformTypeIdentifiers
     }
     func cancelLogin() {
         inFlightLogin=false;signingIn=false;pending=nil;web.stopLoading()
+        web.navigationDelegate=nil;web.uiDelegate=nil;replaceBrowser()
         load(lastSiteURL ?? Site.publicRoot)
     }
     func retry(){
@@ -168,11 +174,10 @@ import UniformTypeIdentifiers
                     decisionHandler(.cancel);load(Site.login(for:pending ?? "board"));return
                 }
             }
-            if u.path=="/auth/logout" {
-                decisionHandler(.cancel)
-                Task {await reset()}
-                return
-            }
+            // The server expires its own cookie. An ordinary sign-out must preserve preferences
+            // and drafts. Replace just the navigation history after the server confirms sign-out.
+            if u.path=="/auth/logout" { signingOut=true;pending=nil;lastGesture=nil }
+
             if newWindow {decisionHandler(.cancel);w.load(action.request);return}
             decisionHandler(.allow);return
         }
@@ -185,8 +190,10 @@ import UniformTypeIdentifiers
         if u.scheme=="blob" && fromSite {decisionHandler(.download);return}
         // Only user-opened external links leave the app. Never forward a WebKit cookie or authorization header.
         decisionHandler(.cancel)
-        if fromSite && (userTap || newWindow || action.navigationType == .other) &&
+        let intentional=userTap || lastGesture.map{Date().timeIntervalSince($0)<2}==true
+        if fromSite && intentional &&
             (Site.https(u) || ["mailto","tel","prizepicks","underdog","discord"].contains(u.scheme?.lowercased() ?? "")) {
+            lastGesture=nil
             UIApplication.shared.open(u,options:[:]){[weak self] ok in
                 if !ok {self?.dialog=SiteDialog(message:"This destination could not be opened on this iPhone.",accept:{},decline:nil)}
             }
@@ -206,11 +213,23 @@ import UniformTypeIdentifiers
 
     func webView(_ w:WKWebView,didCommit navigation:WKNavigation!){
         guard w===web else{return}
-        issue=nil
+        issue=nil;loading=false
         if let u=w.url, Site.firstParty(u), !u.path.hasPrefix("/auth/"){
+            if signingOut {
+                signingOut=false
+                loading=true
+                Task { [weak self,weak w] in
+                    guard let self, let w, self.web===w else{return}
+                    let remains=await self.hasMemberSession()
+                    guard self.web===w else{return}
+                    if remains {self.failure("Sign-out did not finish. Reconnect and try again.");return}
+                    w.stopLoading();w.navigationDelegate=nil;w.uiDelegate=nil
+                    self.lastSiteURL=nil;self.replaceBrowser();self.load(Site.publicRoot)
+                }
+                return
+            }
             signingIn=false;inFlightLogin=false;pending=nil
-            let publicViews=["/terms","/privacy","/contact","/reviews","/record","/research"]
-            auxPage=publicViews.contains(u.path) || u.query?.contains("view=classic")==true
+            auxPage=Site.showsBack(u)
             if u.path=="/" && u.query==nil {lastSiteURL=u}
         }
     }
@@ -220,7 +239,7 @@ import UniformTypeIdentifiers
         if Site.firstParty(w.url),w.url?.path=="/",w.url?.query==nil{lastSiteURL=w.url}
     }
     private func failure(_ message:String) {
-        loading=false;issue=message;control.endRefreshing();signingIn=false;inFlightLogin=false
+        loading=false;issue=message;control.endRefreshing();signingIn=false;inFlightLogin=false;signingOut=false
     }
     private func navigationError(_ error:Error){
         let e=error as NSError
@@ -269,7 +288,16 @@ extension GraderSession:WKDownloadDelegate {
         activeDownload=download;downloadPath=path;completionHandler(path)
     }
     func downloadDidFinish(_ download:WKDownload) {
-        if download===activeDownload{share=downloadPath;downloadPath=nil;activeDownload=nil}
+        guard download===activeDownload else{return}
+        defer{downloadPath=nil;activeDownload=nil}
+        guard let path=downloadPath else{return}
+        let size=(try? path.resourceValues(forKeys:[.fileSizeKey]).fileSize) ?? 0
+        guard (1...25_000_000).contains(size),share==nil else{
+            try? FileManager.default.removeItem(at:path)
+            dialog=SiteDialog(message:"This file could not be shared. Try a smaller export.",accept:{},decline:nil)
+            return
+        }
+        share=path
     }
     func download(_ download:WKDownload,didFailWithError error:Error,resumeData:Data?){
         if download===activeDownload{if let downloadPath{try? FileManager.default.removeItem(at:downloadPath)};downloadPath=nil;activeDownload=nil}

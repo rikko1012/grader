@@ -3,6 +3,10 @@ import Foundation
     static func main() throws {
         precondition(Site.publicRoot.absoluteString=="https://propsgrader.com/")
         precondition(Site.board().absoluteString=="https://cs2-scout.onrender.com/#/board?sport=all")
+        precondition(Site.showsBack(URL(string:"https://propsgrader.com/terms")!))
+        precondition(Site.showsBack(URL(string:"https://propsgrader.com/?view=classic#moneylines")!))
+        precondition(!Site.showsBack(Site.board()))
+        precondition(!Site.showsBack(Site.login(for:"board")))
         precondition(Site.board("slips").fragment=="/slips?tab=build")
         for name in ["board","slips","edge","picks"] {
             let next=URLComponents(url:Site.login(for:name),resolvingAgainstBaseURL:false)!.queryItems!.first!
