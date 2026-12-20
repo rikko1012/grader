@@ -70,6 +70,8 @@ export function mount(C) {
   H.extraRecs=[];H.extraState=null;H.mx={};H.mxAt={};H.polledAt={};
   H.par={odds:'american',sizing:'quarter',bankroll:null};H.parKeep=null;
   window.GraderOddsFormat=()=>H.par.odds;   /* to-1: the card's match banner prints the member's Odds format */
+  /* tour-1220: what this page's /me answer already said (features, sports), read only, for the walkthrough and guide. No request. */
+  window.GraderMe=()=>({features:JSON.parse(JSON.stringify(R.me?.features||{})),sports:allowed(),labels:{...SPORTS},alerts:ALERT_WORD});
   /* owner 2026-11-05: a book shows in the Platform toggle only on a sport tab where it has lines right now. Extra books: the shared
      /book-lines counts (null until the first read, so extra buttons start hidden; a failed read keeps the last good copy). PrizePicks /
      Underdog: a row on the board for that sport (shown while the sport is still loading). */

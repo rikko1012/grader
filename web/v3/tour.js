@@ -1,0 +1,660 @@
+/* v3 tour.js - tour-1220 (owner 2026-11-20 "add a tutorial on what everything does to the site", 2026-12-20 "make a walk through for
+   the grader"). The last part of the member bundle (ui_v3.BUNDLES), left out entirely when SCOUT_TOUR=0 (ui_v3.tour_on).
+
+   Two things, display only (no request of its own, no grade, chance, side, stake or flag read or changed):
+   1. The walkthrough: a spotlight + coach card over the REAL member UI (sport tabs, a board row, its line chips, a player card and its
+      research tabs, the slip, the Edge tools, Pick of the Day, My picks, Public Record, More). A step whose element or feature is not on
+      this member's page is skipped. Desktop anchors to the header, phone to the bottom bar / More. Next / Back / Skip, a step counter,
+      Esc closes, focus stays in the card, each step is announced (aria-live), 44 px targets, reduced motion respected.
+      It opens by itself once per device (localStorage KEY, versioned: a later tour takes a new key), only over the plain board: never
+      over a deep link that opened a card or another section, an owner token link, a sign-in notice, an open sheet or dialog. The key is
+      written when it opens, so Skip, Esc, Finish or a reload never shows it again. From then on: More > Help > Take the tour.
+   2. "What everything does": a full guide inside the hub at #/tools?v3=guide (over the hub's Tools section, as Pick of the Day and
+      Moneylines do), every feature grouped, sections hidden when the feature is off for this member. Its wording follows the code it
+      describes (the hub's own member strings where they exist).
+
+   What this member has comes from what the page already loaded: window.GraderMe() (upgrade-hub.js: the /me features and sports, read
+   only) and the hub's own nodes (sidebar sections, quick filters, POTD entry). Nothing is fetched. Overlay nodes outside the hub are kept
+   live (ScoutV3._keepLive): the open hub makes every other child of <body> inert. */
+(function () {
+  'use strict';
+  var V = window.ScoutV3;
+  if (!V || !{cs2: 1, lol: 1, sports: 1, 'sports-results': 1}[V.page] || window.scoutTour) return;
+  var D = document, root = D.documentElement, esc = V.esc;
+  var KEY = 'scout-tour-v1';
+  var START_HASH = location.hash, START_SEARCH = location.search;
+  var GUIDE_HASH = '#/tools?v3=guide';
+  var ICON_TOUR = '<svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="M12.9 7.1l-1.7 4.1-4.1 1.7 1.7-4.1z"/></svg>';
+  var ICON_GUIDE = '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 4.5h4.5A1.5 1.5 0 0110 6v10a1.5 1.5 0 00-1.5-1.5H4zM16 4.5h-4.5A1.5 1.5 0 0010 6v10a1.5 1.5 0 011.5-1.5H16z"/></svg>';
+  var ICON_X = '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5.5 5.5l9 9M14.5 5.5l-9 9"/></svg>';
+
+  function $(id) { return D.getElementById(id); }
+  function hub() { var h = $('u-hub'); return h && !h.hidden ? h : null; }
+  function hubBtn(id) { return D.querySelector('#u-hub .h-sidebar [data-hub="section"][data-id="' + id + '"]'); }
+  function vis(el) {
+    if (!el || !el.isConnected || el.hidden || el.closest('[hidden]')) return false;
+    var r = el.getBoundingClientRect();
+    return r.width > 0 && r.height > 0;
+  }
+  function first(sels) { for (var i = 0; i < sels.length; i++) { var el = D.querySelector(sels[i]); if (vis(el)) return el; } return null; }
+  function reduced() { return matchMedia('(prefers-reduced-motion: reduce)').matches; }
+  function txt(el) { return el ? (el.textContent || '').replace(/\s+/g, ' ').trim() : ''; }
+  function list(a) { return a.length < 2 ? a.join('') : a.slice(0, -1).join(', ') + ' and ' + a[a.length - 1]; }
+  function wait(fn, ms) {
+    return new Promise(function (done) {
+      var end = Date.now() + (ms || 6000);
+      (function tick() {
+        var v = null;
+        try { v = fn(); } catch (e) { v = null; }
+        if (v || Date.now() > end) return done(v || null);
+        setTimeout(tick, 80);
+      })();
+    });
+  }
+  function me() {
+    var m = null;
+    try { m = typeof window.GraderMe === 'function' ? window.GraderMe() : null; } catch (e) { m = null; }
+    m = m && typeof m === 'object' ? m : {};
+    return {features: m.features && typeof m.features === 'object' ? m.features : {}, sports: Array.isArray(m.sports) ? m.sports : [],
+      labels: m.labels && typeof m.labels === 'object' ? m.labels : {}, alerts: m.alerts === 'Alerts' ? 'Alerts' : 'Live highlight'};
+  }
+  function sportNames(m) {
+    var news = m.features.new_sports && typeof m.features.new_sports === 'object' ? m.features.new_sports : {};
+    return m.sports.map(function (s) { return String(news[s] || m.labels[s] || s.toUpperCase()); });
+  }
+  function seen() { try { return localStorage.getItem(KEY); } catch (e) { return 'blocked'; } }
+  function markSeen() { try { localStorage.setItem(KEY, 'seen'); } catch (e) { /* storage blocked: it never opened by itself either */ } }
+
+  /* ------------------------------------------------------------------ what this member's page has (its own nodes, no request) */
+  function edgeTools() {
+    var out = [], more = D.querySelector('#hub-more');
+    if (hubBtn('ev')) out.push(['EV', 'Pick\u2019em legs whose chance from the books beats what the entry needs.']);
+    if (hubBtn('arb')) out.push(['Arbitrage', 'Lines where two books price the two sides of the same line differently enough to take one side at each.']);
+    if ($('hub-movedOnly')) out.push(['Line moves', 'Lines that moved from where they opened; each row shows the line it moved from.']);
+    if ($('hub-diff')) out.push(['Lines differ', 'Another book lists a different line for the same player, stat and maps or game. For an Over the lower line is the easier one, for an Under the higher one; payouts can differ.']);
+    if (hubBtn('books')) out.push(['Sportsbooks', 'Sportsbook prices for player props, game by game.']);
+    if (more && more.querySelector('[data-v3x-ml], a[href$="#moneylines"], a[href*="v3=moneylines"]')) out.push(['Moneylines', 'Series and game winners: compare upcoming games by team, source and time.']);
+    return out;
+  }
+  function potdOn() { return !!(window.scoutPotd || D.querySelector('[data-potd-open], [data-potd-nav]')); }
+  function cardLayout3() {
+    var v = null;
+    try { v = localStorage.getItem('scout-card-layout'); } catch (e) { v = null; }
+    return (v || String(window.scoutCardDefault || '1')) === '3';
+  }
+  var BM_NAME = {top: 'Top picks', corr: 'Correlated', game: 'One game', around: 'Build around a pick', soon: 'Starting soon', watch: 'My watchlist', mixed: 'Mixed sports'};
+  var BM_TEXT = {corr: 'Same-game picks that tend to go together.', top: 'Grader\u2019s top-ranked picks for your settings.', game: 'Every pick from one game you choose.',
+    around: 'Choose one pick. Every slip includes it.', soon: 'Only games starting in the next few hours.', watch: 'Only players you have starred.',
+    mixed: 'Two or more sports on every slip. PrizePicks.'};
+  function modes(m) {
+    var bm = m.features.build_modes && typeof m.features.build_modes === 'object' ? m.features.build_modes : null;
+    var got = bm && Array.isArray(bm.modes) ? bm.modes : [];
+    return ['corr', 'top', 'game', 'around', 'soon', 'watch', 'mixed'].filter(function (k) { return k === 'top' || got.indexOf(k) >= 0; });
+  }
+  var TAB_TEXT = {
+    results: 'Recent results against today\u2019s line, game by game, with L5, L10 and L20.',
+    overview: 'Why Grader leans the way it does, recent results and the key numbers.',
+    maps: 'The player\u2019s HLTV numbers map by map. Pick two maps to combine them.',
+    duo: 'The player next to each player on the other team: when they met and recent individual form.',
+    evidence: 'What supports Grader\u2019s side, what works against it, and context, each with its sample.',
+    lines: 'Every app and book with this player and stat, line by line.',
+    stats: 'The saved stats behind the projection, with their sample sizes.',
+    ask: 'The evidence guide for this line.',
+    game: 'Splits and setting for this sport: sides, roles, lanes or game parts.'
+  };
+
+  /* ------------------------------------------------------------------ board and card helpers (the hub's own controls) */
+  function boardShown() { var b = $('hub-board-section'); return !!(hub() && b && !b.hidden); }
+  function rows() { return [].slice.call(D.querySelectorAll('#hub-rows>tr[data-record]')).filter(vis); }
+  function cardOpen() { var c = $('hub-card'); return !!(c && !c.hidden && D.querySelector('#hub-detail>.h-card-head')); }
+  function ensureBoard() {
+    if (boardShown() && rows().length) return Promise.resolve(true);
+    var b = hubBtn('board');
+    if (!boardShown() && b) b.click();
+    return wait(function () { return boardShown() && rows().length; }, 8000);
+  }
+  function pickRow() {
+    var rs = rows().slice(0, 10);
+    var key = T.rowKey ? rows().filter(function (x) { return x.getAttribute('data-record') === T.rowKey; })[0] : null;
+    if (key) return key;
+    var r = rs.filter(function (x) { return /^cs2\|/.test(x.getAttribute('data-record') || '') && x.querySelector('.h-grade'); })[0]
+      || rs.filter(function (x) { return x.querySelector('.h-grade'); })[0] || rs[0] || null;
+    T.rowKey = r ? r.getAttribute('data-record') : null;
+    return r;
+  }
+  function openCard() {
+    if (cardOpen()) return Promise.resolve(true);
+    return ensureBoard().then(function () {
+      var r = pickRow(), b = r && r.querySelector('.h-player');
+      if (!b) return null;
+      T.openedCard = true;
+      b.click();
+      return wait(cardOpen, 10000);
+    });
+  }
+  function closeCard() {
+    if (!cardOpen()) return;
+    var b = D.querySelector('#hub-detail [data-hub="card-close"]');
+    if (b) b.click();
+  }
+  function cardTabs() {
+    var el = first(['#hub-detail>.v3p-tabs3>.v3p-tabs3__in', '#hub-detail>.h-card-tabs']);
+    return el && el.getBoundingClientRect().width > 40 ? el : null;          /* layout 3 keeps the hub's own strip at 1 px for screen readers */
+  }
+
+  /* ------------------------------------------------------------------ the steps */
+  var STEPS = [
+    {id: 'sports', title: 'Pick a sport', has: function () { return !!D.querySelector('#hub-sports'); },
+      prep: function () { closeCard(); return ensureBoard(); },
+      target: function () { return first(['#hub-sports']); },
+      body: function () {
+        var n = sportNames(me());
+        return '<p>These tabs switch the board between your sports. <b>All</b> shows every sport at once.</p>' + (n.length ? '<p>Your board covers ' + esc(list(n)) + '.</p>' : '');
+      }},
+    {id: 'row', title: 'Read a board row', has: function () { return !!D.querySelector('#hub-rows>tr[data-record]'); },
+      prep: function () { closeCard(); return ensureBoard(); },
+      target: function () { return pickRow(); },
+      body: function (el) {
+        var dir = el && el.querySelector('.h-direction'), g = el && el.querySelector('.h-grade'), st = el && el.querySelector('.sc-stake'), ln = el && el.querySelector('.h-c-line>b');
+        var lines = [];
+        var sd = dir ? (txt(dir.querySelector('b')) || txt(dir)).replace(/[\u25b2\u25bc]/g, '').trim() + ' ' + txt(dir.querySelector('span')) : '';
+        lines.push('<li><b>' + esc(sd.trim() || 'Over / Under %') + '</b> Grader\u2019s side and its model estimate of the chance that side comes in at this line.</li>');
+        lines.push('<li><b>' + esc(g ? txt(g) : 'Letter') + '</b> The grade: the higher the letter, the higher the chance. <b>Lean Over</b> or <b>Lean Under</b> is Grader\u2019s side on a line that does not earn a letter, with no stake.</li>');
+        lines.push('<li><b>' + esc(st ? txt(st) : 'Stake') + '</b> The units Grader puts on the pick. A letter can show 0U when a stake rule holds it; the card says why.</li>');
+        lines.push('<li><b>' + esc(ln ? (ln.firstChild && ln.firstChild.nodeType === 3 ? ln.firstChild.nodeValue.trim() : txt(ln)) : 'Line') + '</b> The line, the app it is on and when Grader last checked it. <b>Proj.</b> is Grader\u2019s projection.</li>');
+        var h2h = el && el.querySelector('.h-s-h2h'), szn = el && el.querySelector('.h-s-season');
+        if (el && el.querySelector('.h-strip')) lines.push('<li><b>L5 \u00b7 L10 \u00b7 L20' + (h2h ? ' \u00b7 H2H' : '') + (szn ? ' \u00b7 SZN' : '') + '</b> Past games that went Grader\u2019s side at this line.</li>');
+        return '<ul class="sc-tour__ul">' + lines.join('') + '</ul>';
+      }},
+    {id: 'chips', title: 'Line chips', has: function () { return !!D.querySelector('#hub-rows .h-bump, #hub-rows .h-gap'); },
+      prep: function () { closeCard(); return ensureBoard(); },
+      target: function () { return [].slice.call(D.querySelectorAll('#hub-rows .h-bump, #hub-rows .h-gap')).filter(vis)[0] || null; },
+      body: function () {
+        var out = [];
+        if (D.querySelector('#hub-rows .h-bump')) out.push('<li><b>\u25b2 / \u25bc Bump</b> The app opened this line at another number and moved it. The chip shows how far and where it opened.</li>');
+        if (D.querySelector('#hub-rows .h-gap')) out.push('<li><b>\u2260 Book line</b> Another book lists a different line for the same player and stat. For an Over the lower line is the easier one, for an Under the higher one; payouts can differ.</li>');
+        return '<ul class="sc-tour__ul">' + out.join('') + '</ul>';
+      }},
+    {id: 'card', title: 'Open a player card', has: function () { return !!D.querySelector('#hub-rows>tr[data-record] .h-player'); },
+      prep: function () { return openCard(); },
+      target: function () { return first(['#hub-detail>#hub-decision', '#hub-detail>.h-card-head']); },
+      body: function () {
+        return '<p>Tap a player to open the card: the match, the line on each app, Grader\u2019s side, chance, letter or Lean, stake and projection.</p>' +
+          '<p><b>Add</b> puts that side on your slip. The star adds the player to your watchlist.</p>';
+      }},
+    {id: 'tabs', title: 'Research tabs', has: function () { return !!D.querySelector('#hub-rows>tr[data-record] .h-player'); },
+      prep: function () { return openCard().then(function (ok) { return ok && wait(function () { return D.querySelector('#hub-detail>.v3p-tabs3>.v3p-tabs3__in') || (!cardLayout3() && cardTabs()); }, 8000).then(function (x) { return x || cardTabs(); }); }); },
+      target: function () { return cardTabs(); },
+      body: function (el) {
+        var g = me().features.genie === true, items = [];
+        [].slice.call((el || D).querySelectorAll('[data-v3p-tab], [data-hub="card-tab"]')).forEach(function (b) {
+          var k = b.getAttribute('data-v3p-tab') || b.getAttribute('data-id') || '', name = txt(b);
+          var t = k === 'ask' && g ? 'Ask a question about this line. Answers use its saved Grader data only.' : TAB_TEXT[k] || TAB_TEXT.game;
+          if (name && !items.some(function (x) { return x[0] === name; })) items.push([name, t]);
+        });
+        return '<ul class="sc-tour__ul">' + items.map(function (x) { return '<li><b>' + esc(x[0]) + '</b> ' + esc(x[1]) + '</li>'; }).join('') + '</ul>';
+      }},
+    {id: 'slip', title: 'Slip and Auto-build', has: function () { return true; },
+      prep: function () { closeCard(); return Promise.resolve(true); },
+      target: function () { return first(['.sc-v3-bar .sc-slip', '.sc-v3-tabs [data-v3-nav="slips"]']); },
+      body: function () {
+        var m = me(), ms = modes(m), link = m.features.book_links === true;
+        return '<p>Lines you add land on your slip, one entry per app. <b>Track</b> saves it to My picks at that line and chance; slip legs are rechecked before tracking. <b>Copy</b> copies the picks' +
+          (link ? '; <b>Open in PrizePicks</b> or <b>Open in Underdog</b> takes you to that app.' : '.') + '</p>' +
+          '<p><b>Auto-build</b> makes whole slips from graded picks for the app, sports and size you choose: ' + esc(list(ms.map(function (k) { return BM_NAME[k]; }))) + '. Review each slip before you use it.</p>';
+      }},
+    {id: 'edge', title: 'Edge tools', has: function () { return edgeTools().length > 0; },
+      prep: function () { closeCard(); return Promise.resolve(true); },
+      target: function () {
+        var d = [].slice.call(D.querySelectorAll('.sc-v3-bar .sc-nav .sc-nav__a--edge')).filter(vis);
+        return d.length ? d : first(['.sc-v3-tabs [data-v3-nav="edge"]', '.sc-v3-tabs [data-v3="more"]', '.sc-v3-bar [data-v3="more"]']);
+      },
+      body: function () {
+        var t = edgeTools(), ph = vis(D.querySelector('.sc-v3-tabs [data-v3-nav="edge"]'));
+        return '<ul class="sc-tour__ul">' + t.map(function (x) { return '<li><b>' + esc(x[0]) + '</b> ' + esc(x[1]) + '</li>'; }).join('') + '</ul>' +
+          (ph ? '<p>Edge opens the last one you used; the strip on top switches between them.</p>' : '<p>The rest of the Edge tools are in More.</p>');
+      }},
+    {id: 'potd', title: 'Pick of the Day', has: potdOn,
+      prep: function () { return Promise.resolve(true); },
+      target: function () { return first(['.sc-v3-bar [data-potd-nav]', '.sc-v3-tabs [data-v3="more"]', '.sc-v3-bar [data-v3="more"]']); },
+      body: function () {
+        var inBar = vis(D.querySelector('.sc-v3-bar [data-potd-nav]'));
+        return '<p>One standard PrizePicks line per sport each day, chosen by a fixed rule from graded lines with a positive stake. It stays fixed once posted and shows the result when the game is final.</p>' +
+          (inBar ? '' : '<p>Find it in More.</p>');
+      }},
+    {id: 'picks', title: 'My picks', has: function () { return true; },
+      prep: function () { return Promise.resolve(true); },
+      target: function () { return first(['.sc-v3-bar .sc-nav [data-v3-nav="picks"]', '.sc-v3-tabs [data-v3-nav="picks"]']); },
+      body: function () { return '<p>Your tracked picks, with the line and chance saved when you tracked. Each settles at that line; pushes are counted apart.</p>'; }},
+    {id: 'record', title: 'Public Record', has: function () { return !!hubBtn('record'); },
+      prep: function () { return Promise.resolve(true); },
+      target: function () { return first(['.sc-v3-bar .sc-nav [data-v3-nav="record"]', '.sc-v3-tabs [data-v3-nav="record"]', '.sc-v3-tabs [data-v3="more"]']); },
+      body: function (el) {
+        var inMore = el && el.getAttribute('data-v3') === 'more';
+        return '<p>Grader\u2019s stated chances beside actual outcomes, sport by sport.' + (inMore ? ' It is in More, under Grader.' : '') + '</p>';
+      }},
+    {id: 'more', title: 'More', last: true, has: function () { return true; },
+      prep: function () { return Promise.resolve(true); },
+      target: function () { return first(['.sc-v3-bar [data-v3="more"]', '.sc-v3-tabs [data-v3="more"]']); },
+      body: function () {
+        var desk = vis(D.querySelector('.sc-v3-bar .sc-nav [data-v3-nav="tools"]'));
+        return '<p>More holds everything not in the bar: ' + esc(me().alerts) + ', By game, Tracked slips, the classic board and the legal pages. ' +
+          (desk ? '<b>Tools</b> in the header' : '<b>All tools</b> in More') + ' holds your account and preferences.</p>' +
+          '<p>Under <b>Help</b> in More: <b>Take the tour</b> again, or <b>What everything does</b> for the full guide.</p>';
+      }}
+  ];
+
+  /* ------------------------------------------------------------------ the overlay */
+  var T = {on: false, i: -1, list: [], seq: 0, el: null, card: null, spot: null, live: null, from: null, rowKey: null, openedCard: false, raf: 0, auto: false};
+  function build() {
+    if (T.el) return;
+    var o = D.createElement('div');
+    o.className = 'sc-tour';
+    o.hidden = true;
+    o.innerHTML = '<div class="sc-tour__block" data-tour-block></div><div class="sc-tour__spot" aria-hidden="true"></div>' +
+      '<div class="sc-tour__card" role="dialog" aria-modal="true" aria-labelledby="sc-tour-t" aria-describedby="sc-tour-b">' +
+      '<div class="sc-tour__top"><span class="sc-tour__n" id="sc-tour-n"></span><button type="button" class="sc-tour__x" data-tour="skip" aria-label="Close the tour">' + ICON_X + '</button></div>' +
+      '<div class="sc-tour__bar" aria-hidden="true"><i></i></div><h2 class="sc-tour__t" id="sc-tour-t" tabindex="-1"></h2><div class="sc-tour__b" id="sc-tour-b"></div>' +
+      '<div class="sc-tour__acts"></div></div>';
+    D.body.appendChild(o);
+    var live = D.createElement('div');
+    live.className = 'sc-sr sc-tour__live';
+    live.setAttribute('role', 'status');
+    live.setAttribute('aria-live', 'polite');
+    D.body.appendChild(live);
+    if (V._keepLive) { V._keepLive(o); V._keepLive(live); }
+    T.el = o; T.card = o.querySelector('.sc-tour__card'); T.spot = o.querySelector('.sc-tour__spot'); T.live = live;
+    o.addEventListener('click', function (e) {
+      var b = e.target.closest('[data-tour]');
+      if (!b) return;
+      var a = b.getAttribute('data-tour');
+      if (a === 'next') go(1);
+      else if (a === 'back') go(-1);
+      else if (a === 'skip' || a === 'finish') close();
+      else if (a === 'guide') { close(); openGuide(); }
+    });
+  }
+  function acts(step, k, n) {
+    var back = k > 0 ? '<button type="button" class="sc-tour__btn" data-tour="back">Back</button>' : '';
+    if (step.last || k === n - 1) {
+      return '<button type="button" class="sc-tour__skip" data-tour="finish">Finish</button><span class="sc-tour__sp"></span>' + back +
+        '<button type="button" class="sc-tour__btn sc-tour__go" data-tour="guide">' + ICON_GUIDE + 'Open the guide</button>';
+    }
+    return '<button type="button" class="sc-tour__skip" data-tour="skip">Skip tour</button><span class="sc-tour__sp"></span>' + back +
+      '<button type="button" class="sc-tour__btn sc-tour__go" data-tour="next">Next</button>';
+  }
+  function rectOf(t) {
+    var els = Array.isArray(t) ? t : [t], r = null;
+    els.forEach(function (el) {
+      if (!vis(el)) return;
+      var b = el.getBoundingClientRect();
+      r = r ? {left: Math.min(r.left, b.left), top: Math.min(r.top, b.top), right: Math.max(r.right, b.right), bottom: Math.max(r.bottom, b.bottom)} : {left: b.left, top: b.top, right: b.right, bottom: b.bottom};
+    });
+    return r;
+  }
+  function bars() {
+    var top = 0, bottom = innerHeight, b = D.querySelector('.sc-v3-bar'), t = D.querySelector('.sc-v3-tabs');
+    if (vis(b)) top = Math.max(0, b.getBoundingClientRect().bottom);
+    if (vis(t)) bottom = Math.min(innerHeight, t.getBoundingClientRect().top);
+    return {top: top, bottom: bottom};
+  }
+  function inBars(t) {
+    var els = Array.isArray(t) ? t : [t];
+    return els.some(function (el) { return el && el.closest && el.closest('.sc-v3-bar, .sc-v3-tabs'); });
+  }
+  function scroller(el) {
+    for (var n = el && el.parentElement; n && n !== D.body; n = n.parentElement) {
+      var o = getComputedStyle(n).overflowY;
+      if ((o === 'auto' || o === 'scroll') && n.scrollHeight > n.clientHeight + 1) return n;
+    }
+    return D.scrollingElement || root;
+  }
+  function reveal(t) {
+    if (!t || inBars(t)) return;
+    var el = Array.isArray(t) ? t[0] : t, r = rectOf(t), b = bars();
+    if (!r) return;
+    if (innerWidth < 640) {                                    /* phone: the target goes just under the header, the card below it */
+      var ch = Math.min(T.card.offsetHeight || 420, innerHeight * 0.52) + 14;
+      if (r.top >= b.top + 8 && r.bottom <= b.bottom - 8 && (b.bottom - r.bottom >= ch || r.top - b.top >= ch)) return;
+      var sc = scroller(el), d = r.top - (b.top + 12);
+      if (sc && Math.abs(d) > 2) { sc.scrollTop += d; return; }
+    }
+    if (r.top >= b.top + 8 && r.bottom <= b.bottom - 8) return;
+    try { el.scrollIntoView({block: r.bottom - r.top > (b.bottom - b.top) * 0.6 ? 'start' : 'center', inline: 'nearest', behavior: reduced() ? 'auto' : 'smooth'}); }
+    catch (e) { el.scrollIntoView(); }
+  }
+  function place() {
+    T.raf = 0;
+    if (!T.on) return;
+    var step = T.list[T.i], t = step && step.target(), r = t && rectOf(t);
+    var vw = innerWidth, vh = innerHeight, pad = 6;
+    if (r) {
+      var L = Math.max(4, r.left - pad), Tp = Math.max(4, r.top - pad), R = Math.min(vw - 4, r.right + pad), B = Math.min(vh - 4, r.bottom + pad);
+      T.spot.hidden = B <= Tp || R <= L;
+      T.spot.style.cssText = 'left:' + L + 'px;top:' + Tp + 'px;width:' + Math.max(0, R - L) + 'px;height:' + Math.max(0, B - Tp) + 'px';
+    } else T.spot.hidden = true;
+    var c = T.card, cw = Math.min(400, vw - 24), b = bars();
+    c.style.width = cw + 'px';
+    var ch = c.offsetHeight, left, top;
+    if (vw < 640) {
+      left = (vw - cw) / 2;
+      var lo = b.top + 8, hi = b.bottom - 8 - ch;
+      if (!r) top = hi;
+      else if (r.top - 12 - ch >= lo && (r.top + r.bottom) / 2 > vh / 2) top = r.top - 12 - ch;
+      else if (r.bottom + 12 <= hi) top = r.bottom + 12;
+      else if (r.top - 12 - ch >= lo) top = r.top - 12 - ch;
+      else top = (r.top + r.bottom) / 2 > vh / 2 ? lo : hi;
+    } else if (!r) { left = vw - cw - 24; top = vh - ch - 24; }
+    else {
+      var cl = function (x) { return Math.max(16, Math.min(vw - cw - 16, x)); };
+      if (r.bottom + 14 + ch <= vh - 16) { top = r.bottom + 14; left = cl(r.left); }
+      else if (r.top - 14 - ch >= 16) { top = r.top - 14 - ch; left = cl(r.left); }
+      else if (r.right + 14 + cw <= vw - 16) { left = r.right + 14; top = Math.max(16, Math.min(vh - ch - 16, r.top)); }
+      else if (r.left - 14 - cw >= 16) { left = r.left - 14 - cw; top = Math.max(16, Math.min(vh - ch - 16, r.top)); }
+      else { left = vw - cw - 24; top = vh - ch - 24; }
+    }
+    c.style.left = Math.round(Math.max(8, left)) + 'px';
+    c.style.top = Math.round(Math.max(8, Math.min(vh - ch - 8, top))) + 'px';
+  }
+  function soon() { if (T.on && !T.raf) T.raf = requestAnimationFrame(place); }
+  function show(k, dir) {
+    var step = T.list[k], seq = ++T.seq;
+    T.card.setAttribute('aria-busy', 'true');
+    return Promise.resolve().then(function () { return step.prep(); }).then(function () {
+      if (seq !== T.seq || !T.on) return;
+      var t = step.target();
+      if (!t || (Array.isArray(t) && !t.length)) {            /* not on this member's page now: skip it, the count follows */
+        T.list.splice(k, 1);
+        if (!T.list.length) { close(); return; }
+        var nk = dir < 0 ? Math.max(0, k - 1) : Math.min(T.list.length - 1, k);
+        return show(nk, dir < 0 && k === 0 ? 1 : dir);
+      }
+      T.i = k;
+      reveal(t);
+      var n = T.list.length;
+      D.getElementById('sc-tour-n').textContent = 'Step ' + (k + 1) + ' of ' + n;
+      T.card.querySelector('.sc-tour__bar i').style.width = Math.round((k + 1) / n * 100) + '%';
+      D.getElementById('sc-tour-t').textContent = step.title;
+      D.getElementById('sc-tour-b').innerHTML = step.body(Array.isArray(t) ? t[0] : t);
+      T.card.querySelector('.sc-tour__acts').innerHTML = acts(step, k, n);
+      T.card.setAttribute('data-step', step.id);
+      T.card.removeAttribute('aria-busy');
+      root.setAttribute('data-tour-step', step.id);
+      T.live.textContent = 'Step ' + (k + 1) + ' of ' + n + ': ' + step.title;
+      place();
+      setTimeout(soon, reduced() ? 0 : 380);                 /* after a smooth scroll settles */
+      var go = T.card.querySelector('.sc-tour__go');
+      if (go) go.focus({preventScroll: true});
+    });
+  }
+  function go(dir) {
+    if (!T.on) return;
+    var k = T.i + dir;
+    if (k < 0 || k >= T.list.length) return;
+    show(k, dir);
+  }
+  function start(o) {
+    o = o || {};
+    if (T.on || !hub() || $('u-session')) return false;
+    build();
+    T.from = o.from || D.activeElement;
+    T.auto = !!o.auto; T.rowKey = null; T.openedCard = false;
+    T.list = STEPS.filter(function (s) { try { return s.has(); } catch (e) { return false; } });
+    if (!T.list.length) return false;
+    markSeen();
+    T.on = true; T.i = -1;
+    T.el.hidden = false;
+    root.classList.add('sc-tour-on');
+    show(0, 1);
+    return true;
+  }
+  function close() {
+    if (!T.on) return;
+    T.on = false; T.seq++;
+    T.el.hidden = true;
+    root.classList.remove('sc-tour-on');
+    root.removeAttribute('data-tour-step');
+    if (T.openedCard) closeCard();
+    T.openedCard = false;
+    markSeen();
+    T.live.textContent = 'Tour closed.';
+    var f = T.from; T.from = null;
+    if (f && f.isConnected && f !== D.body && vis(f)) { try { f.focus({preventScroll: true}); } catch (e) { /* not focusable */ } }
+  }
+  /* keys while the tour is open: Esc closes, Tab stays in the card, arrows step; nothing reaches the hub's own shortcuts underneath */
+  window.addEventListener('keydown', function (e) {
+    if (!T.on) return;
+    if (e.key === 'Escape' || e.key === 'Esc') { e.preventDefault(); e.stopImmediatePropagation(); close(); return; }
+    if (e.key === 'Tab') {
+      var f = [].slice.call(T.card.querySelectorAll('button:not([disabled]), a[href]')).filter(vis);
+      if (f.length) {
+        var a = D.activeElement, i = f.indexOf(a);
+        if (i < 0 || (e.shiftKey && i === 0) || (!e.shiftKey && i === f.length - 1)) { e.preventDefault(); (e.shiftKey ? f[f.length - 1] : f[0]).focus(); }
+      }
+      e.stopImmediatePropagation();
+      return;
+    }
+    var inCard = T.card.contains(e.target);
+    if ((e.key === 'ArrowRight' || e.key === 'ArrowLeft') && !(inCard && /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName))) { e.preventDefault(); go(e.key === 'ArrowRight' ? 1 : -1); }
+    if (!inCard) e.preventDefault();
+    e.stopImmediatePropagation();
+  }, true);
+  D.addEventListener('focusin', function (e) {
+    if (T.on && !T.card.contains(e.target)) { var g = T.card.querySelector('.sc-tour__go') || T.card.querySelector('button'); if (g) g.focus({preventScroll: true}); }
+  });
+  window.addEventListener('resize', soon, {passive: true});
+  D.addEventListener('scroll', soon, {passive: true, capture: true});
+  D.addEventListener('scout:session-ended', function () { close(); });
+
+  /* ------------------------------------------------------------------ opens by itself once per device, over the plain board only */
+  function boardHash(h) {
+    if (/[?&](?:open|tab|v3)=/.test(h)) return false;
+    return h === '' || h === '#' || h === '#all-sports' || /^#board(?:\/(?:all|prizepicks|underdog))?$/.test(h) || /^#\/board(?:\?[^#]*)?$/.test(h);
+  }
+  function quiet() {
+    var sheet = $('sc-v3-more'), a = D.activeElement;
+    return boardShown() && !cardOpen() && !$('u-session') && !(sheet && !sheet.hidden) && !D.querySelector('dialog[open]') &&
+      D.visibilityState === 'visible' && !(a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)) && !root.classList.contains('sc-v3-edge-on') &&
+      !!D.querySelector('#hub-rows>tr[data-record][data-sc="1"]') && boardHash(location.hash);
+  }
+  function autoOpen() {
+    if (V.page === 'sports-results' || seen() !== null || !boardHash(START_HASH) || /[?&](?:token|view)=/.test(START_SEARCH)) return;
+    var end = Date.now() + 60000, calm = 0;
+    (function tick() {
+      if (T.on || seen() !== null || Date.now() > end || !boardHash(location.hash)) return;
+      calm = quiet() ? calm + 1 : 0;
+      if (calm >= 3) { start({auto: true}); return; }
+      setTimeout(tick, 400);
+    })();
+  }
+
+  /* ------------------------------------------------------------------ "What everything does": #/tools?v3=guide inside the hub */
+  var G = {sec: null, on: false, opening: false};
+  function onGuideHash() { return /^#\/tools\?(?:.*&)?v3=guide(?:&|$)/.test(location.hash); }
+  function toolsSec() { return $('hub-tools-section'); }
+  function dl(items) {
+    return '<dl class="sc-guide__dl">' + items.filter(Boolean).map(function (x) { return '<div><dt>' + esc(x[0]) + '</dt><dd>' + esc(x[1]) + '</dd></div>'; }).join('') + '</dl>';
+  }
+  function guideSections() {
+    var m = me(), f = m.features, names = sportNames(m), cs2 = m.sports.indexOf('cs2') >= 0, ms = modes(m), edge = edgeTools();
+    var par = f.parity && typeof f.parity === 'object' ? f.parity : {}, h2hCols = !!f.board_h2h, quick = !!(f.ui_1209 && f.ui_1209.board), mx = !!f.market_edge;
+    var l3 = cardLayout3(), genie = f.genie === true, bg = m.alerts === 'Alerts', links = f.book_links === true, desk = vis(D.querySelector('.sc-v3-bar .sc-nav [data-v3-nav="tools"]'));
+    var esports = m.sports.filter(function (s) { return s !== 'nba' && s !== 'nfl'; }).length > 0, us = m.sports.indexOf('nba') >= 0 || m.sports.indexOf('nfl') >= 0;
+    var S = [];
+    S.push({id: 'sports', h: 'Sports covered', show: names.length > 0,
+      html: '<p>Your board covers ' + esc(list(names)) + '. Each sport has its own tab on the board, and <b>All</b> shows them together.</p>'});
+    S.push({id: 'board', h: 'Board', show: true, html: dl([
+      ['Sport tabs', 'Switch the board between your sports. All shows every sport at once.'],
+      ['Search', 'Find a player, team or game. The magnifier in the header jumps straight to it.'],
+      ['App buttons', 'Show the lines of one app (PP is PrizePicks, UD is Underdog), with how many lines it has on this board.'],
+      ['Filters', 'Narrow the board by stat, league, side, grade and more.'],
+      ['Views', 'Save your filters and sort to use again, and set up line ' + (bg ? 'alerts' : 'highlights') + '.'],
+      quick ? ['Quick filters', 'A grades, Starts within 1h and Line moved narrow the board in one tap; the number is how many lines match.'] : null,
+      ['Sort', 'Order the board by Grader chance, start time, recent results, line or player' + (h2hCols || par.edge ? ', or by Edge' : '') + '.'],
+      ['List and By game', 'List shows every line. By game shows the slate match by match; a game opens its own lines.'],
+      ['Line', 'The number to beat, the app it is on, and when Grader last checked it.'],
+      ['Proj.', 'Grader\u2019s projection for the stat.'],
+      ['Grader', 'Grader\u2019s side and its chance, with the grade letter or Lean and the stake.'],
+      ['L5 \u00b7 L10 \u00b7 L20' + (h2hCols ? ' \u00b7 H2H \u00b7 SZN' : ''), 'How many past games went Grader\u2019s side at this line: the last 5, 10 and 20' + (h2hCols ? ', against this opponent, and this season' : '') + '. Green is 60% or more, grey 40\u201359%, red under 40%.'],
+      h2hCols || par.edge ? ['Edge vs break-even', 'Grader\u2019s chance against what one pick needs on that app\u2019s entry. The note above the board says how each line is measured.'] : null,
+      mx ? ['Market edge', 'The sportsbooks\u2019 own chance, with their margin removed (two or more books), against what one pick needs. Esports player props have no sportsbook price, so they show a dash.'] : null,
+      ['Compare', 'Every app and book with this player and stat, and the best line on each side.'],
+      ['+ Add', 'Puts Grader\u2019s side on your slip.'],
+      ['Star', 'Adds the player to your watchlist.'],
+      ['+ more props', 'Opens the player\u2019s other lines on this board.'],
+      quick ? ['\u25b2 / \u25bc Bump', 'The app opened this line at another number and moved it. The chip shows how far it moved and where it opened.'] : null,
+      mx ? ['\u2260 Book line', 'Another book lists a different line for the same player and stat. For an Over the lower line is the easier one, for an Under the higher one; payouts can differ.'] : null
+    ])});
+    S.push({id: 'grades', h: 'Grades, chances, units and Lean', show: true, html: dl([
+      ['Grader chance', 'The model\u2019s estimate of the chance Grader\u2019s side comes in at this line. It is labelled Model estimate.'],
+      ['Grade letter', 'How strong that chance is: the higher the letter, the higher the chance. ' + (esports ? 'Esports, soccer and tennis use A+, A, A-, B+, B and B-. ' : '') + (us ? 'NBA and NFL use A, B and C.' : '')],
+      ['Stake', 'The units Grader puts on the pick, such as 0.5U or 1U. A graded pick can show Stake 0U when a stake rule holds it at zero; the card says why.'],
+      ['Lean Over / Lean Under', 'Grader\u2019s side and chance on a line that does not earn a letter: the chance is below the letter range, or that kind of pick has not earned letters on past results. A Lean has no stake.'],
+      ['No chance shown', 'When Grader holds a line, it shows no chance for it and the card says why. Rows marked Form or No grade show recent form only, with no pick and no stake.'],
+      ['Over only / Under only', 'The app offers one side of this line, so it cannot go on a slip.']
+    ])});
+    var tabs = l3 ? [['Results', TAB_TEXT.results]].concat(cs2 ? [['Maps (CS2)', TAB_TEXT.maps + ' Picking maps never changes the pick, chance or stake.']] : [], cs2 && V.duos ? [['Head-to-head (CS2)', TAB_TEXT.duo]] : [],
+      [['Sport tab', 'Sides & setting (CS2), Champions or Lane & team (LoL), Heroes & lanes (Dota 2), or game-part splits (NBA, NFL), when the card has them.'],
+        ['Evidence', TAB_TEXT.evidence], ['Lines', TAB_TEXT.lines], ['Stats', TAB_TEXT.stats]])
+      : [['Overview', TAB_TEXT.overview], ['Lines', TAB_TEXT.lines], ['Stats', TAB_TEXT.stats]];
+    tabs.push(['Ask', genie ? 'Ask a question about this line. Answers use its saved Grader data only.' : TAB_TEXT.ask]);
+    S.push({id: 'card', h: 'Player card', show: true, html: '<p>Tap a player on the board to open the card: the match and start time, the line on each app, Grader\u2019s side, chance, letter or Lean, stake and projection.</p>' + dl([
+      ['Add', 'Puts the side on screen on your slip.'],
+      ms.indexOf('around') >= 0 ? ['Build around this', 'Builds slips that all include this pick.'] : null,
+      ['Team odds', 'The match banner shows each team\u2019s match price while a current one is available, until the match starts. It never changes a grade.']
+    ].concat(tabs))});
+    S.push({id: 'cs2', h: 'Head-to-head and map history (CS2)', show: cs2, html: dl([
+      ['H2H', 'A past series counts as head-to-head when at least 3 of tonight\u2019s opponent\u2019s current players were on the other side, whatever the team was called then. Meetings with the same team count too.'],
+      ['Two maps combined', 'On the Maps tab, pick two maps to see the player\u2019s numbers on that pair. Research only: picking maps does not change the grade, chance or stake.'],
+      ['Two-map history', 'When the card shows it, it lists the last best-of-3 series that had both picked maps, the player\u2019s total on those two maps only, and Over, Under or Push at today\u2019s line. A Maps 1-2 line is compared only with series where those were maps 1 and 2.']
+    ])});
+    S.push({id: 'slips', h: 'Slips', show: true, html: dl([
+      ['Slip', 'Lines you add, one entry per app. Choose the entry type the app offers. Your slip follows your account across every sport.'],
+      ['Recheck', 'Slip legs are rechecked before tracking. Grader rechecks the exact line when you track.'],
+      ['Track', 'Saves the slip to My picks with each line and chance as they were when you tracked.'],
+      ['Copy', 'Copies the picks to paste into the app.'],
+      links ? ['Open in PrizePicks / Underdog', 'Takes you to that app from a checked slip.'] : null,
+      ['Tracked slips', 'The slips you tracked, in More under Slips.']
+    ])});
+    S.push({id: 'autobuild', h: 'Auto-build', show: true, html: '<p>Auto-build makes whole slips from PrizePicks and Underdog lines for the sports and entry size you choose. Review each slip before you add it.</p>' +
+      dl(ms.map(function (k) { return [BM_NAME[k], BM_TEXT[k]]; }).concat([['Line rule', 'Your goblin and demon rule (No goblins unless you change it) applies to every slip Grader builds or suggests.']])) +
+      (ms.indexOf('corr') >= 0 ? '<p>Linked picks tend to hit together and miss together.</p>' : '')});
+    S.push({id: 'edge', h: 'Edge tools', show: edge.length > 0, html: dl(edge)});
+    S.push({id: 'potd', h: 'Pick of the Day', show: potdOn(), html: '<p>One standard PrizePicks line per sport each day, chosen by a fixed rule: a graded line with a positive stake, not yet started, that passes the same saved-forecast check a tracked pick passes. It stays fixed once posted and shows the result when the game is final.</p>'});
+    S.push({id: 'picks', h: 'My picks', show: true, html: '<p>Your tracked picks, with the line and chance saved when you tracked. Each settles at that line; pushes are counted apart.</p>'});
+    S.push({id: 'record', h: 'Public Record', show: !!hubBtn('record'), html: '<p>Grader\u2019s stated chances beside actual outcomes. Different sport cohorts stay separate, and each card says its counting rule.</p>' +
+      (f.public_record ? '<p>It also has a shareable page.</p>' : '')});
+    S.push({id: 'genie', h: 'Genie', show: genie, html: '<p>On a player card, <b>Ask</b> takes a question about that line. Answers use the line\u2019s saved Grader data only. Questions have a daily limit that resets at midnight UTC.</p>'});
+    S.push({id: 'alerts', h: m.alerts, show: true, html: bg
+      ? '<p>Save a filter and Grader highlights new matching lines and line changes. You can also opt in to personal Whop notifications while Grader is closed; they use your Whop account for delivery and the consent expires after 30 days.</p>'
+      : '<p>Save a filter and Grader highlights new matching lines and line changes while this screen is open. Nothing is sent when it is closed.</p>'});
+    S.push({id: 'more', h: 'More, account and help', show: true, html: dl([
+      ['More', 'Everything not in the bar: Auto-build, Tracked slips, By game, ' + m.alerts + ', the classic board and the legal pages (Terms, Privacy, Contact).'],
+      [desk ? 'Tools' : 'All tools', 'Your account (signed in with Whop, Sign out) and preferences, plus every research tool outside the board.'],
+      ['Theme', 'The sun or moon button switches between light and dark.'],
+      ['Help', 'Take the tour and What everything does, in More, any time.']
+    ])});
+    return S.filter(function (s) { return s.show; });
+  }
+  function guideHtml() {
+    var S = guideSections();
+    return '<div class="sc-guide__head"><span class="sc-guide__eye">Prop Grader guide</span><h1 class="sc-guide__h" id="sc-guide-t" tabindex="-1">What everything does</h1>' +
+      '<p class="sc-guide__lead">Every part of Grader in plain words.</p><div class="sc-guide__acts"><button type="button" class="sc-guide__go" data-tour-start>' + ICON_TOUR + 'Take the tour</button></div></div>' +
+      '<div class="sc-guide__toc" role="navigation" aria-label="Guide sections">' + S.map(function (s) { return '<button type="button" data-guide-jump="' + s.id + '">' + esc(s.h) + '</button>'; }).join('') + '</div>' +
+      S.map(function (s) { return '<section class="sc-guide__s" id="sc-guide-' + s.id + '" aria-labelledby="sc-guide-h-' + s.id + '"><h2 id="sc-guide-h-' + s.id + '">' + esc(s.h) + '</h2>' + s.html + '</section>'; }).join('');
+  }
+  function buildGuide(h) {
+    var center = h.querySelector('#hub-center');
+    if (!center || $('sc-guide')) return;
+    var s = D.createElement('section');
+    s.id = 'sc-guide'; s.className = 'sc-guide'; s.hidden = true; s.setAttribute('aria-labelledby', 'sc-guide-t');
+    center.appendChild(s);
+    G.sec = s;
+    s.addEventListener('click', function (e) {
+      var j = e.target.closest('[data-guide-jump]');
+      if (j) { var to = $('sc-guide-' + j.getAttribute('data-guide-jump')); if (to) { to.scrollIntoView({block: 'start', behavior: reduced() ? 'auto' : 'smooth'}); var hh = to.querySelector('h2'); if (hh) { hh.setAttribute('tabindex', '-1'); hh.focus({preventScroll: true}); } } return; }
+      if (e.target.closest('[data-tour-start]')) start({from: e.target.closest('[data-tour-start]')});
+    });
+  }
+  function showGuide(on, focus) {
+    var h = $('u-hub');
+    if (!h || !G.sec) return;
+    on = !!on && !!toolsSec() && !toolsSec().hidden;
+    var was = G.on;
+    G.on = on;
+    if (h.classList.contains('sc-guide-on') !== on) h.classList.toggle('sc-guide-on', on);
+    if (G.sec.hidden === on) G.sec.hidden = !on;
+    if (on && (!was || focus)) {
+      G.sec.innerHTML = guideHtml();
+      if (focus) { var t = $('sc-guide-t'); if (t) t.focus({preventScroll: true}); var c = $('hub-center'); if (c) c.scrollTop = 0; window.scrollTo(0, 0); }
+    }
+  }
+  function openGuide() {
+    var tools = hubBtn('tools');
+    if (!tools || !hub()) { location.assign(location.pathname + GUIDE_HASH); return; }
+    G.opening = true;
+    try { if (toolsSec() && toolsSec().hidden) tools.click(); } finally { G.opening = false; }
+    if (!onGuideHash()) { try { history.pushState(null, '', location.pathname + location.search + GUIDE_HASH); } catch (e) { /* history blocked */ } }
+    showGuide(true, true);
+  }
+  function guideRoute() { setTimeout(function () { showGuide(onGuideHash()); }, 0); }
+  window.addEventListener('hashchange', guideRoute);
+  window.addEventListener('popstate', guideRoute);
+  D.addEventListener('click', function (e) {
+    if (!G.on || G.opening || !e.target.closest) return;
+    var nav = e.target.closest('#u-hub [data-hub="section"], #u-hub [data-hub="view"], #u-hub [data-hub="close"], .sc-v3-bar [data-v3-nav], .sc-v3-tabs [data-v3-nav], .sc-v3-bar [data-v3="search"], #sc-v3-more a, #sc-v3-more button, [data-potd-open], [data-potd-nav]');
+    if (nav && !nav.hasAttribute('data-v3-tour')) setTimeout(function () {
+      if (!onGuideHash()) showGuide(false);
+      else if (nav.getAttribute('data-id') === 'tools' || nav.getAttribute('data-v3-nav') === 'tools') { try { history.replaceState(null, '', location.pathname + location.search + '#/tools'); } catch (x) { /* blocked */ } showGuide(false); }
+    }, 0);
+  }, true);
+
+  /* ------------------------------------------------------------------ More > Help: "Take the tour" and "What everything does" */
+  function helpGroup() {
+    return '<div class="sc-more__g" role="group" aria-label="Help" data-v3-tour-group><div class="sc-more__h" aria-hidden="true">Help</div><div class="sc-more__list">' +
+      '<button type="button" class="sc-more__a" data-v3-tour="tour">' + ICON_TOUR + '<span>Take the tour</span></button>' +
+      '<button type="button" class="sc-more__a" data-v3-tour="guide">' + ICON_GUIDE + '<span>What everything does</span></button></div></div>';
+  }
+  function addHelp(sheet) {
+    if (!$('u-hub') || sheet.querySelector('[data-v3-tour-group]') || !sheet.querySelector('.sc-more__g')) return;
+    var legal = sheet.querySelector('.sc-more__g[aria-label="Legal"]'), tmp = D.createElement('div');
+    tmp.innerHTML = helpGroup();
+    sheet.insertBefore(tmp.firstChild, legal || null);
+  }
+  function watchSheet(sheet) {
+    if (sheet.__tour) return;
+    sheet.__tour = true;
+    addHelp(sheet);
+    new MutationObserver(function () { addHelp(sheet); }).observe(sheet, {childList: true});
+    sheet.addEventListener('click', function (e) {
+      var b = e.target.closest('[data-v3-tour]');
+      if (!b) return;
+      var what = b.getAttribute('data-v3-tour'), scrim = D.querySelector('.sc-v3-scrim'), from = D.querySelector('.sc-v3-tabs [data-v3="more"]');
+      if (!vis(from)) from = D.querySelector('.sc-v3-bar [data-v3="more"]');
+      if (scrim && !sheet.hidden) scrim.click();              /* the shell closes its own sheet (and gives focus back to More) */
+      if (what === 'guide') openGuide();
+      else setTimeout(function () { start({from: from}); }, 0);
+    });
+  }
+  function findSheet() { var s = $('sc-v3-more'); if (s) watchSheet(s); return !!s; }
+  if (!findSheet()) {
+    var mo = new MutationObserver(function () { if (findSheet()) mo.disconnect(); });
+    mo.observe(D.body, {childList: true});
+  }
+
+  /* ------------------------------------------------------------------ mount with the hub */
+  V.onHub(function (h) {
+    buildGuide(h);
+    new MutationObserver(function (ms) {
+      if (!G.sec) buildGuide(h);
+      var sw = null;
+      ms.forEach(function (m) { if (m.type === 'attributes' && m.target.id === 'hub-tools-section') sw = m.target.hidden ? 'off' : 'on'; });
+      if (G.on && (sw === 'off' || !onGuideHash())) showGuide(false);
+      else if (sw === 'on' && !G.on && onGuideHash()) showGuide(true);
+      if (T.on && $('u-session')) close();
+    }).observe(h, {subtree: true, childList: true, attributes: true, attributeFilter: ['hidden']});
+    guideRoute();
+    autoOpen();
+  });
+  window.scoutTour = {start: function () { return start({}); }, close: close, guide: openGuide, key: KEY};
+})();
