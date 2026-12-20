@@ -1905,6 +1905,11 @@ def _cap_team_key(rows):
     return key
 
 
+def _eligible_cap_enabled():
+    # The retired display-only stake floor is incompatible with binding holds.
+    return not units_all.enabled() and os.environ.get("CS2_CAP_ELIGIBLE_ONLY", "0").strip() == "1"
+
+
 def _cap_same_result(rows):
     """Bets on several players of one team, same side, in one match are one bet on that match's result
     (an upset or an overtime sinks them all). Their units together are capped at SAME_RESULT_CAP.
@@ -1915,8 +1920,21 @@ def _cap_same_result(rows):
     picks keep 0.5U and the rest become 0-unit Leans ('same-match cap')."""
     groups = {}
     team_of = _cap_team_key(rows) if os.environ.get("CS2_CAP_UNMAPPED_TEAM", "0").strip() == "1" else (lambda r: r.get("team"))
+    # Stage separately from the projection work. Removing a held row from the
+    # pool can increase a teammate's stake. Read containment once per board.
+    eligible_only = _eligible_cap_enabled()
+    if eligible_only:
+        from workspace_api import _role_held
+        holds = letter_containment.state("cs2")
     for r in rows:
         if (r.get("units") or 0) > 0 and not r.get("unavailable"):   # a side no longer offered is no current bet
+            if eligible_only and (not units_all.approved(r) or not r.get("side") or r.get("state") == "SCOUT"
+                                  or _role_held(r) or letter_containment.held(holds, r.get("prop"))):
+                # board_payload owns these copies. Preserve the original amount
+                # for forecast identity checks and leave the saved pick unchanged.
+                r.setdefault("units_full", r["units"])
+                r["units"] = 0.0
+                continue
             groups.setdefault((r.get("matchup"), r.get("start"), team_of(r), r.get("side")), []).append(r)
     q = 0.25
     for lst in groups.values():
@@ -3713,7 +3731,8 @@ _GB_LOCKS = {"underdog": threading.Lock(), "prizepicks": threading.Lock()}
 def graded_board(book, max_age=5.0):
     """board_payload(book), rebuilt by ONE thread at most every `max_age` seconds; everyone else gets that copy (700
     Build presses = one board rebuild, not 700)."""
-    ua = units_all.enabled()                      # ua-1 joins the key: a toggle never serves the other stakes' copy
+    # Containment affects the allocation only under the opt-in exposure rule.
+    ua = letter_containment.key("cs2") if _eligible_cap_enabled() else units_all.enabled()
     hit = _GB.get(book)
     if hit and time.time() - hit[0] <= max_age and hit[2:3] == (ua,):
         return hit[1]
