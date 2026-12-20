@@ -2064,6 +2064,11 @@ class Scheduler:
         stopping = self.stop_ev.is_set() or _service_draining()     # audit-1215 #10: no new run during a drain
         for name in due:
             spec = self.specs[name]
+            if name in self.running:
+                # sched-boot-1220 (1) review: started earlier in this tick by a Kalshi turn (_kalshi_before) - never
+                # admitted twice, no queued_since / deferral stamped on a running job. No other path starts a job other
+                # than the one being admitted, so with the flag off this never triggers.
+                continue
             if self._tennis_rescue(name, t):
                 continue
             if name in self.lane:
@@ -2111,7 +2116,7 @@ class Scheduler:
                 self.start(name)
                 continue
             if self._core_owed(name, waiting, t):
-                # sched-boot-1220 (2): the collectors / Kalshi read once after the boot before the archive's lock
+                # sched-boot-1220 (2): the pick'em collectors read once after the boot before the archive's lock
                 if JOBS[name]["queued_since"] is None:
                     JOBS[name]["queued_since"] = t
                 self._deferred(name, "core_first")
@@ -2159,7 +2164,10 @@ class Scheduler:
             fg = self._fit_gate(name) if may_pass else None
             if may_pass and fg is None:
                 if spec["cls"] == EXCLUSIVE and self._kalshi_before(name, waiting, t):
-                    # sched-boot-1220 (1, flag): Kalshi's read first; the exclusive job starts once it ends
+                    # sched-boot-1220 (1, flag): Kalshi's read first; the exclusive job starts once it ends. The hold
+                    # applies from THIS tick (review: with only self._kalshi_hold set, a heavy job later in the same
+                    # tick's queue took the free slot and model-forward waited its whole run - 389 s for results-public)
+                    kh = name
                     if JOBS[name]["queued_since"] is None:
                         JOBS[name]["queued_since"] = t
                     self._deferred(name, "kalshi_turn")

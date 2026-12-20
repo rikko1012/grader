@@ -158,6 +158,32 @@ def test_the_hold_ends_when_the_kalshi_run_overruns(mini):
     assert m.sch._kalshi_hold is None
 
 
+def test_the_turn_holds_from_its_own_tick(mini):
+    """Review: model-forward first in the queue (overdue), Kalshi and results-public due behind it. Before the fix the
+    hold applied only from the next tick, results-public (389 s) took the free heavy slot in the same tick and
+    model-forward started at 390 s instead of right after Kalshi; Kalshi, reached again in that tick while running,
+    was stamped queued / deferred 'lock' against itself."""
+    run = {"ingest-kalshi": 32.0, "model-forward": 600.0, "results-public": 389.0, "settle": 195.0}
+    m = mini(scheduler, set(run), run, flags={"SPORTS_SCHED_KALSHI_TURN": "1"})
+    m.run_until(1)
+    t = m.clock[0]
+    for n in run:
+        scheduler.JOBS[n]["next_start"] = t
+    scheduler.JOBS["model-forward"]["next_start"] = t - 3000
+    scheduler.JOBS["ingest-kalshi"]["recent_ran_s"] = [32.0]
+    assert m.sch.due()[0] == "model-forward"
+    m.sch.tick()
+    assert sorted(m.sch.running) == ["ingest-kalshi"] and m.sch._kalshi_hold == "model-forward"
+    k = scheduler.JOBS["ingest-kalshi"]
+    assert k["queued_since"] is None and sum(k["deferred_by"].values()) == 0
+    assert scheduler.JOBS["results-public"]["deferred_by"]["kalshi_turn"] == 1
+    m.clock[0] += 1.0
+    m.run_until(t - sim.T0 + 900)
+    mf = m.first("model-forward")
+    assert mf == pytest.approx(t - sim.T0 + 32, abs=1.5)
+    assert m.first("results-public") > mf and m.first("settle") > mf
+
+
 def test_flag_off_never_defers_for_a_kalshi_turn(mini):
     m = mini(scheduler, set(KT_RUN), KT_RUN, flags=OFF)
     _due(m, "ingest-kalshi", "model-forward", "settle")
