@@ -19,7 +19,7 @@ WITH recent AS (
     WHERE pid=? AND start_utc>=? AND start_utc<? ORDER BY start_utc DESC LIMIT 90
 )
 SELECT p.sid,p.gid,p.pid,p.tid,p.opp_tid,p.game_n,p.start_utc,p.kills,p.deaths,p.assists,p.cs,
-       p.champion,p.name_shown,p.damage,p.vision,p.gold,p.team_kills,p.role,p.win,
+       p.champion,p.name_shown,p.damage,p.vision,p.gold,p.team_kills,p.role,p.win,p.side,g.team1_side,
        s.team1,s.team2,s.team1_name,s.team2_name,s.score1,s.score2,s.tournament,s.best_of,
        g.team1 AS blue,g.team2 AS red,g.team1_kills,g.team2_kills,g.winner_tid
 FROM c_player_games p JOIN c_games g ON p.gid=g.gid AND p.game_n=g.game_n AND p.sid=g.sid
@@ -138,6 +138,16 @@ def _merge(row, maps, pid, prices):
     # column value. Those maps remain unreported and cannot supply a sum.
     for d, m in zip(row["map_details"], maps):
         d.update({k: m[k] for k in ("gold", "vision", "damage") if count(m.get(k))})
+        # Only the recorded player side. Do not infer it from a series team's order.
+        side, first_side = m.get("side"), m.get("team1_side")
+        if (side in ("Blue", "Red") and {m.get("blue"), m.get("red")} == {tid, opp}
+                and (first_side not in ("Blue", "Red") or (side == first_side) == (m["blue"] == tid))):
+            d["side"] = side
+    sides = [d.get("side") for d in row["map_details"]]
+    if sides and all(sides):
+        row["map_sides"] = sides
+        if len(set(sides)) == 1:
+            row["map_side"] = sides[0]
     for key in ("gold", "vision", "damage", "team_kills", "opponent_kills"):
         if all(count(m.get(key)) for m in maps):
             stats[key] = total(maps, key)

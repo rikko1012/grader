@@ -5,7 +5,7 @@ Rows carry *observed* values and context only. No zero for missing data, extrapo
 player prop probability as team odds. Optional sources can fail without suppressing the approved card history.
 """
 from collections import Counter, defaultdict
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 import json
 import math
 import re
@@ -104,6 +104,55 @@ def peek(srv, key):
     return _peek_shared(srv, key)
 
 
+def _game_books(srv, rec, price, now):
+    """Only matching warm ESPN game and team-price cuts. Never refresh a source for the card."""
+    import research_games as games
+    sport, event = rec["sport"], rec["event"]
+    eid, teams = event.get("id"), event.get("teams")
+    if (not isinstance(eid, str) or not re.fullmatch(sport + r":espn:[1-9]\d{0,17}", eid)
+            or price.get("teams") != teams or price.get("kind") != "american"):
+        return []
+    primary = games._book(sport, price, now)
+    raw = peek(srv, ("ws_game_books", sport))
+    if not primary or not isinstance(raw, (str, bytes)) or len(raw) > 512 * 1024:
+        return []
+    doc = json.loads(raw)
+    stamp, events = ts(doc.get("observed_at")), doc.get("events")
+    if (doc.get("source") != "ESPN" or doc.get("league") != sport or games._inactive(doc)
+            or doc.get("pending") or doc.get("error") or not isinstance(events, list) or len(events) > 96
+            or not stamp or not 0 <= (now-stamp).total_seconds() <= 1800):
+        return []
+    hits = [e for e in events if isinstance(e, dict) and e.get("id") == eid[len(sport)+1:]]
+    if len(hits) != 1:
+        return []
+    game = hits[0]
+    start, seen = ts(game.get("start_utc")), ts(game.get("seen_at"))
+    lock = ts(event.get("lock_utc") or event["start_utc"])
+    books = game.get("books")
+    # The card may use abbreviations. Both feeds use ESPN's ID and away/home order.
+    if (not seen or seen > stamp or not start or start != ts(event["start_utc"]) or not lock or lock <= now
+            or not isinstance(books, dict) or len(books) > 32
+            or any(games._name(t) == games._name(game.get(opposite)) for t, opposite in zip(teams, ("home", "away")))):
+        return []
+    listed, _ = games._espn(game, sport, primary, now)
+    labels = Counter(b.get("label") for b in books.values())
+    known = {b.get("label"): b.get("markets") or {} for b in books.values()}
+    out = []
+    for b in listed:
+        if labels[b["source"]] != 1:
+            continue
+        until = min(ts(b["expires_at"]), ts(price["expires_at"]), stamp+timedelta(minutes=30), start, lock)
+        if until <= now:
+            continue
+        row = dict(event_id=eid, teams=teams, kind="american", source=b["source"], prices=b["prices"],
+                   seen_at=seen.isoformat(), expires_at=until.isoformat())
+        for k, group, attr in (("spread", "spread", "lines"), ("total", "totals", "line")):
+            if k in b and not games._inactive(known[b["source"]][group]):
+                row[k] = {"prices": b[k]["prices"], attr: b[k][attr]}
+        out.append(row)
+    return out[:6] if any(b["source"] == price["source"] for b in out[:6]) else []
+
+
 def _odds(srv, rec, now):
     """The approved team-odds feed is loaded by the page already. No extra calls or stale prices."""
     import team_odds
@@ -142,9 +191,16 @@ def _odds(srv, rec, now):
     # The quoted midpoint is already a probability. Only a bookmaker price strip needs the margin removed.
     scale = 1 if kind == "chance" else sum(raw)
     quotes = {"team": prices[slot], "opponent": prices[1-slot], "draw": prices[2]} if len(raw) == 3 else None
+    game_books = []
+    if sport in ("nba", "nfl"):
+        try:
+            game_books = _game_books(srv, rec, row, now)
+        except (AttributeError, IndexError, TypeError, KeyError, ValueError, OverflowError, RecursionError):
+            pass
     return compact(win_pct=ratio(raw[slot], scale, 100), draw_pct=ratio(raw[2], scale, 100) if quotes else None,
                    opponent_pct=ratio(raw[1-slot], scale, 100), market_quotes=quotes,
-                   odds_source=text(row.get("source")), odds_kind=kind, odds_expires_at=min(start, expires).isoformat())
+                   game_books=game_books, odds_source=text(row.get("source")), odds_kind=kind,
+                   odds_seen_at=seen.isoformat(), odds_expires_at=min(start, expires).isoformat())
 
 
 def _exposure(row, attrs):
@@ -199,11 +255,19 @@ def _card_row(g, sport):
             details = []
             for m in splits:
                 d = {"n": m["position"], "name": text(m.get("mode")) or f"Map {m['position']}"}
+                if sport == "cod" and text(m.get("mode")):
+                    d["mode"] = text(m["mode"])
                 _exposure(m, d)
                 details.append(d)
             out.update(maps=[m["name"] for m in details], values=values, maps_played=len(details), map_details=details)
+            if sport == "cod" and all(d.get("mode") for d in details):
+                out["modes"] = [d["mode"] for d in details]
+                if len(set(out["modes"])) == 1:
+                    out["mode"] = out["modes"][0]
             if rounds := total(details, "rounds"):
                 out["rounds"] = rounds
+                if sport == "valorant" and all(count(d["rounds"]) and d["rounds"] > 0 for d in details):
+                    out["high_round"] = any(d["rounds"] >= 24 for d in details)
     if stats:
         out["stats"] = stats
     return out
@@ -307,20 +371,39 @@ def _sports(srv, rec, doc):
             if g.get("pl") is True and num(g.get("v")) and day(g.get("d"))]
 
 
+def _map_share(detail, team):
+    own = detail.get("kills")
+    if count(own) and count(team) and own <= team:
+        detail["team_kills"] = team
+        if team:
+            detail["share_pct"] = ratio(own, team, 100)
+
+
 def roster_stats(row, maps, pid):
     """One eligible series, one vote. A kill tie shares rank. Never assume a missing teammate contributed zero."""
     totals, label = Counter(), {}
-    for m in maps:
+    details = row.get("map_details") or []
+    complete = True
+    for i, m in enumerate(maps):
         members = m.get("roster") or {}
-        if len(members) != 5 or pid not in members or not all(count(x.get("kills")) for x in members.values()):
-            return None
-        if m.get("kills") != members[pid]["kills"]:
-            return None
-        if m.get("team_kills") is not None and sum(p["kills"] for p in members.values()) != m["team_kills"]:
-            return None
+        if (len(members) != 5 or pid not in members or not all(count(x.get("kills")) for x in members.values())
+                or not count(m.get("kills")) or m["kills"] != members[pid]["kills"]):
+            complete = False
+            continue
+        team = sum(p["kills"] for p in members.values())
+        if m.get("team_kills") is not None and (not count(m["team_kills"]) or team != m["team_kills"]):
+            complete = False
+            continue
+        # A substitution invalidates a series finish, not either complete map.
+        if (len(details) == len(maps) and details[i].get("kills") == m["kills"]
+                and details[i].get("n") == m.get("game_n", i+1)):
+            _map_share(details[i], team)
+            details[i]["finish"] = 1 + sum(v["kills"] > m["kills"] for v in members.values())
         for p, v in members.items():
             totals[p] += v["kills"]
             label[p] = text(v.get("name"))
+    if not complete or not maps:
+        return None
     own, team = totals[pid], sum(totals.values())
     row["stats"]["team_kills"] = team
     if team:
@@ -493,6 +576,8 @@ def _dota(rec, doc, result):
             team = text(first[pdata.TEAM1_NAME if first[pdata.TEAM] == first[pdata.TEAM1] else pdata.TEAM2_NAME])
             if team:
                 row["team"] = team
+            for detail, board in zip(d, extended):
+                _map_share(detail, board[pdata.TEAM_KILLS])
             for k, ix in (("team_kills", pdata.TEAM_KILLS), ("opponent_kills", pdata.OPP_KILLS)):
                 if all(count(r[ix]) for r in extended):
                     stats[k] = sum(r[ix] for r in extended)

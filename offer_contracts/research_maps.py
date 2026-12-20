@@ -14,6 +14,22 @@ def _label(value):
             and re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9 ./'_-]*", value))
 
 
+def _mode(value):
+    return isinstance(value, str) and len(value) <= 36 and _label(value.replace("&", " "))
+
+
+def _segments(values, n, total):
+    return (isinstance(values, list) and len(values) == n and type(total) in (int, float)
+            and all(type(v) in (int, float) and 0 <= v <= 1e6 for v in values)
+            and abs(sum(values) - total) < .0051)
+
+
+def _rounds(value):
+    if type(value) in (float, int) and 0 < value <= 200 and int(value) == value:
+        return int(value)
+    return None
+
+
 def _positions(period):
     if re.fullmatch(r"map[1-9]", period):
         return [int(period[-1])]
@@ -54,6 +70,17 @@ def _past(sport, games, positions, current, now):
                    and _label(c["agents"][0]) for c in contexts):
                 agents = [c["agents"][0] for c in contexts]
         out[eid] = [game["start"], game["value"], [c["map_name"] for c in contexts], agents]
+        stats = game.get("map_stats")
+        if (isinstance(stats, list) and len(stats) == len(positions)
+                and all(isinstance(m, (tuple, list)) and len(m) == 2 for m in stats)
+                and _segments([m[0] for m in stats], len(positions), game["value"])):
+            more = {"v": [m[0] for m in stats]}
+            rounds = [_rounds(m[1]) for m in stats]
+            if any(rounds):
+                more["r"] = rounds
+            if sport == "cod" and all(_mode(c.get("mode")) for c in contexts):
+                more["m"] = [c["mode"] for c in contexts]
+            out[eid].append(more)
     return out
 
 
@@ -99,8 +126,38 @@ def attach(doc, data, limit, encode):
         doc["research_maps"] = keep
 
 
+def _add_segments(sport, row, pos, more):
+    parts = more.get("v")
+    if not _segments(parts, len(pos), row["value"]):
+        return
+    details = row.get("map_details")
+    if (details or "values" in row) and row.get("values") != parts:
+        return
+    if not details:
+        details = [dict(n=n, name=name) for n, name in zip(pos, row["maps"])]
+        row.update(values=list(parts), map_details=details)
+    modes = more.get("m")
+    if (sport == "cod" and isinstance(modes, list) and len(modes) == len(pos) and all(map(_mode, modes))
+            and all(not d.get("mode") or d["mode"] == mode for d, mode in zip(details, modes))):
+        row["modes"] = list(modes)
+        if len(set(modes)) == 1:
+            row["mode"] = modes[0]
+        for d, mode in zip(details, modes):
+            d["mode"] = mode
+    rounds = more.get("r")
+    if isinstance(rounds, list) and len(rounds) == len(pos):
+        counts = [_rounds(r) for r in rounds]
+        if any(d.get("rounds") is not None and d["rounds"] != n for d, n in zip(details, counts)):
+            return
+        for d, n in zip(details, counts):
+            if n:
+                d["rounds"] = n
+        if sport == "valorant" and all(counts):
+            row.update(rounds=sum(counts), high_round=any(n >= 24 for n in counts))
+
+
 def merge(sport, data, raw, by):
-    """Attach names to the same historical observations. Never infer map stats from a series total."""
+    """Attach observed map facts only to the exact same historical target."""
     if not isinstance(data, dict) or len(data) > MAX_OFFERS:
         return
     try:
@@ -118,21 +175,25 @@ def merge(sport, data, raw, by):
             row = by.get(eid)
             if not row or row.get("series_id") != eid or eid not in games:
                 continue
-            stamp, total, maps, agents = games[eid]
+            stored = games[eid]
+            if not isinstance(stored, list) or len(stored) not in (4, 5):
+                continue
+            stamp, total, maps, agents = stored[:4]
             details = row.get("map_details")
             if (stamp != start or type(total) not in (int, float) or total != value or total != row.get("value")
                     or not isinstance(maps, list) or len(maps) != len(pos) or not all(map(_label, maps))
                     or (details and [m["n"] for m in details] != pos)):
                 continue
             row.update(maps=list(maps), maps_played=len(pos))
+            if len(stored) == 5 and isinstance(stored[4], dict):
+                _add_segments(sport, row, pos, stored[4])
+                details = row.get("map_details")
             if sport == "valorant" and isinstance(agents, list) and len(agents) == len(pos) and all(map(_label, agents)):
                 row["agents"] = list(agents)
                 if len(set(agents)) == 1:
                     row["agent"] = agents[0]
             if details:
                 for i, d in enumerate(details):
-                    if sport == "cod" and d["name"] != f"Map {d['n']}":
-                        d["mode"] = d["name"]
                     d["name"] = maps[i]
                     if row.get("agents"):
                         d["agent"] = row["agents"][i]

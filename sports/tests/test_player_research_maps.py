@@ -69,12 +69,18 @@ def test_captured_maps_in_member_supplement_only(tmp_path, monkeypatch, sport, m
     before = deepcopy(line)
     result = api.for_line(None, line)
     game, = result["series"]
-    assert game["maps"] == maps and game["maps_played"] == 2 and "values" not in game
+    assert game["maps"] == maps and game["maps_played"] == 2 and sum(game["values"]) == game["value"]
     assert game["value"] == row["research_log"]["games"][0][3]
     if sport == "valorant":
         assert game["agent"] == "neon" and game["agents"] == ["neon", "neon"]
+        assert game["values"] == [14, 23] and game["rounds"] == 37 and game["high_round"] is False
+        assert [d["rounds"] for d in game["map_details"]] == [18, 19] and "blowout" not in game
     else:
         assert "agents" not in game
+        assert game["modes"] == ["Hardpoint", "Search & Destroy"] and "mode" not in game
+        assert [d["mode"] for d in game["map_details"]] == game["modes"]
+        assert game["values"] == [23, 6] and "rounds" not in game and "high_round" not in game
+        assert "rounds" not in game["map_details"][0] and game["map_details"][1]["rounds"] == 11
     assert line == before and "maps" not in line["history"]["series"][0]
     before["record"]["offer"]["revision"] = "x"
     assert "maps" not in api.for_line(None, before)["series"][0]
@@ -131,3 +137,26 @@ def test_reused_offer_and_mismatched_observation_are_excluded(tmp_path):
     game["map_details"][1]["n"] = 2
     labels.merge("valorant", data, row, by)
     assert game["map_details"][1] == {"n": 2, "name": "Summit", "agent": "neon"}
+
+
+def test_map_segments_require_matching_positions_value_and_scope(tmp_path):
+    doc = _board(tmp_path, "valorant")
+    row, = doc["rows"]
+    data = doc["research_maps"]
+    key, history = data[row["row_id"]]
+    sid, = history
+    values = history[sid]
+    def result():
+        entry = {"series_id": sid, "value": values[1]}
+        labels.merge("valorant", data, row, {sid: entry})
+        return entry
+    values[4]["r"][0] = 24
+    assert result()["high_round"] is True
+    values[4]["r"][1] = True
+    assert "high_round" not in result() and "rounds" not in result()
+    for numbers in ([37], [True, 36], [15, 23], [-1, 38]):
+        values[4]["v"] = numbers
+        assert "values" not in result()
+    # Previous compact format remains valid, without inventing the per-map values.
+    values.pop()
+    assert result()["maps"] == ["Haven", "Summit"] and "values" not in result()

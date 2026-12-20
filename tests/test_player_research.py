@@ -141,6 +141,7 @@ def test_scoped_map_segments_preserve_real_modes_and_totals():
                    {"position": 2, "mode": "S&D", "volume": 11, "unit": "rounds", "value": 6}]}]}}
     row = research.for_line(None, doc)["series"][0]
     assert row["maps"] == ["Hardpoint", "S&D"] and row["values"] == [23, 6] and "rounds" not in row
+    assert row["modes"] == ["Hardpoint", "S&D"] and row["map_details"][1]["mode"] == "S&D"
     doc["history"]["series"][0]["splits"][1]["value"] = 5
     assert "maps" not in research.for_line(None, doc)["series"][0]
 
@@ -227,6 +228,8 @@ def test_dota_uses_only_available_scoped_maps_and_confirmed_full_boards(monkeypa
     first = research.for_line(None, doc)["series"][0]
     assert first["series_id"] == "1"
     assert first["values"] == [10, 5] and first["stats"]["kills"] == 15 and first["share_pct"] == 25
+    assert [m["share_pct"] for m in first["map_details"]] == [33.333, 16.667]
+    assert all(m["team_kills"] == 30 and "finish" not in m and "won" not in m for m in first["map_details"])
     assert first["stats"]["kill_spread"] == 10 and "result" not in first
     data["rows"][1] = row(1, 2, NOW - timedelta(days=1), kills=5, full=False)
     assert "share_pct" not in research.for_line(None, doc)["series"][0]
@@ -274,6 +277,8 @@ def test_cs2_verified_positions_and_team_scores_are_not_mixed(monkeypatch):
     assert row["opponent_rank"] == 15 and out["tonight"]["opponent_rank"] == 12 and out["tonight"]["lan"]
     assert row["stats"]["kills"] == 16 and row["stats"]["hs"] == 8 and row["stats"]["hs_pct"] == 50
     assert row["stats"]["team_kills"] == 120 and row["finish"] == 4
+    assert [(m["finish"], m["team_kills"], m["share_pct"], m["won"]) for m in row["map_details"]] == [
+        (4, 60, 13.333, True), (4, 60, 13.333, False)]
     assert row["share_pct"] == 13.333 and len(out["teammates"]) == 5
     assert sum(t["share_pct"] for t in out["teammates"]) == pytest.approx(100, abs=.003)
     assert len(out["matchup"]["similar"]) == 4 and all(v["name"] != "Ace" for v in out["matchup"]["similar"])
@@ -401,6 +406,7 @@ def test_saved_league_team_roles_and_pregame_market(monkeypatch, tmp_path):
                             champion,role,name_shown,damage,team_kills) VALUES (?,?,'old',?,?,?,2,3,200,'b','a',?,'Top',?,15000,15)""",
                             (str(n), str(k), n, before.isoformat(), k, f"Champ {n}", f"Player {k}"))
         at = (before - timedelta(minutes=3)).isoformat()
+        con.execute("UPDATE c_player_games SET side=CASE WHEN game_n=1 THEN 'Blue' ELSE 'Red' END")
         info = json.dumps({"team_win": {"market": {"p": .71, "found": True, "retrieved_at": at}, "elo": .85}})
         con.execute("""INSERT INTO lol_forecasts(forecast_at,sid,tid,opp_tid,series_start,inputs)
                        VALUES (?,'old','a','b',?,?)""", (at, before.isoformat(), info))
@@ -416,12 +422,18 @@ def test_saved_league_team_roles_and_pregame_market(monkeypatch, tmp_path):
     assert '"old"' not in json.dumps(out)
     assert row["stats"]["kills"] == 2 and row["stats"]["damage"] == 30000
     assert [m["damage"] for m in row["map_details"]] == [15000, 15000]
+    assert row["map_sides"] == ["Blue", "Red"] and "map_side" not in row
+    assert [m["side"] for m in row["map_details"]] == ["Blue", "Red"]
+    assert all((m["finish"], m["team_kills"], m["share_pct"]) == (5, 15, 6.667) for m in row["map_details"])
     assert all("vision" not in m and "healing" not in m for m in row["map_details"])
     with closing(sqlite3.connect(tmp_path / "lol.db")) as con, con:
         con.execute("UPDATE c_player_games SET damage=NULL WHERE game_n=1")
+        con.execute("UPDATE c_player_games SET side='Unknown' WHERE game_n=1")
     changed = research.for_line(srv, {"record": r, "history": {}})["series"][0]
     assert "damage" not in changed["stats"] and "damage" not in changed["map_details"][0]
     assert changed["map_details"][1]["damage"] == 15000
+    assert "map_sides" not in changed and "map_side" not in changed and "side" not in changed["map_details"][0]
+    assert changed["map_details"][1]["side"] == "Red"
     assert row["finish"] == 5 and row["win_pct"] == 71 and row["maps_won"] == 2
     assert row["team"] == "Alpha" and row["event"] == "Spring" and row["result"] == "W"
     assert row["champs"] == ["Champ 1", "Champ 2"] and len(out["teammates"]) == 5

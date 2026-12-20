@@ -27,7 +27,8 @@ MARKETS['cfb'].update({k:(k,) for k in ('rush_td','rec_td','longest_rush','longe
 LOG_ONLY={"nhl":{"minutes":("minutes",)}}
 
 
-def card(rows, sport, player_id, market, line, scope='full_game', positions=None, *, before,context_filter=None,known_by=None,game_limit=200):
+def card(rows, sport, player_id, market, line, scope='full_game', positions=None, *, before,context_filter=None,
+         known_by=None,game_limit=200,include_map_stats=False):
     """A line-specific log, actual denominators and data provenance for the existing card.
 
     before is the prop's start time. Current research can use records collected later
@@ -64,6 +65,12 @@ def card(rows, sport, player_id, market, line, scope='full_game', positions=None
     if positions is not None:
         if sport not in ('valorant','cod'):raise ValueError('maps only apply to esports')
         games=selected_series(selected,player_id,positions,'_target')
+        if include_map_stats:
+            # Reuse the selected revisions, never re-open history or reconstruct a map from its series total.
+            parts_by_map = {(r['event_id'], r['scope']): (r['stats']['_target'], r['stats'].get('rounds'))
+                            for r in selected if r['scope'] == f"map{r['context'].get('map_position')}"}
+            for game in games[:20]:
+                game['map_stats'] = [parts_by_map.get((game['event_id'], f'map{n}')) for n in positions]
     else:
         games=[{'event_id':r['event_id'],'start':r['start'],'opponent':r['opponent'],
                 'value':r['stats']['_target'],'known_at':r['known_at'],'context':r['context']} for r in selected if r['scope']==scope]

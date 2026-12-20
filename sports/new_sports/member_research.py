@@ -243,6 +243,7 @@ def _attach(directory, sport, rows, as_of, room, seconds, history, metrics=None,
             else:
                 card = research.card(prior_games(pid), sport, pid, o["stat"], o["line"], o["scope"],
                                      positions=maps, before=o["start"], known_by=as_of, game_limit=120,
+                                     include_map_stats=bool(maps and map_logs is not None and len(map_logs) < 96 and not shift),
                                      context_filter={"title_id": titles[eid]} if sport == "cod" else None)
             if sport == "cod":
                 mix = [m for m in map_mix(eid) if m["position"] in maps]
