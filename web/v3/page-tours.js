@@ -11,7 +11,7 @@
 
    Integration contract (Codex's research UI, codex/research-upgrade-1220): every step first looks for [data-tour-anchor="<tour>-<step>"],
    then the selectors below. Page detection reads .rx-tabs [data-rx="pane"][aria-pressed="true"][data-rid] (games, community, gaps),
-   the hub's #hub-games-body (By game), the Lines differ view (#/board?v3=differ), #hub-ev-section / #hub-price-worksheet and the open
+   the hub's By game view (#hub-games-body, #/games), Lines differ (#hub-diff pressed), #hub-ev-section / #hub-price-worksheet and the open
    card (#hub-detail>.h-card-head; Splits = .v3s-filter / .v3s-step). */
 (function () {
   'use strict';
@@ -45,12 +45,13 @@
       return sp || anchor('split', 'filters') ? 'split' : 'card';
     }
     var p = pane();
-    if (p === 'games' || shown('hub-games-body')) return 'games';
+    if (p === 'games' || shown('hub-games-body') || /^#\/games(?:[?&]|$)/.test(location.hash)) return 'games';
     if (p === 'community') return 'heat';
-    if (p === 'gaps' || /[?&]v3=differ(?:&|$)/.test(location.hash)) return 'discrepancies';
+    if (p === 'gaps') return 'discrepancies';
     if (shown('hub-price-worksheet') || shown('hub-ev-section')) return 'ev';
-    if (shown('hub-board-section')) return 'board';
-    return null;
+    if (!shown('hub-board-section')) return null;
+    var df = D.getElementById('hub-diff');                       /* Lines differ: a board filter, so only while the board is on screen */
+    return (df && df.getAttribute('aria-pressed') === 'true') || /[?&]v3=differ(?:&|$)/.test(location.hash) ? 'discrepancies' : 'board';
   }
   var NAME = {board: 'Board', card: 'Player card', games: 'Games', heat: 'Community', discrepancies: 'Lines differ', split: 'Splits', ev: 'EV'};
 

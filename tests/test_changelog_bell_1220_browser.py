@@ -327,3 +327,180 @@ def test_switch_off_no_bell_no_help(browser, seeded, monkeypatch):
         assert not p.errors, p.errors
     finally:
         c.close()
+
+
+def test_drop_pass_on_the_real_board_snapshot(seeded, monkeypatch):
+    """The background pass on the snapshot the board route itself builds (no hand-made records): both apps read with their feed
+    state, a first pass is a baseline, a new batch of PrizePicks lines is one stored drop that names Grader's best, and an Underdog
+    feed blip stores nothing."""
+    import server
+    from datetime import datetime, timedelta, timezone
+    from tests.workspace_fixture import iso, row
+    flags(monkeypatch)
+    monkeypatch.setattr(bell_feed, "_WATCH", {"w": bell_feed.Watcher(drop_min=4)})
+    monkeypatch.setattr(bell_feed, "_PARSED", {})
+    boards = bell_feed._boards(server)
+    pp, ud = boards[("cs2", "prizepicks")], boards[("cs2", "underdog")]
+    now = time.time()
+    assert pp[0] is True and ud[0] is True, (pp[0], ud[0])                                 # the board's own feed state
+    assert len(pp[1]) >= 5 and len(ud[1]) >= 4
+    assert sum(bell_feed._live(r, now) for r in pp[1]) == len(pp[1])                       # every fixture line is open and not started
+    assert all(bell_feed.row_key(r).startswith("cs2|prizepicks|") for r in pp[1])
+    assert bell_feed.pass_once(server, now) == []                                          # baseline after a start
+    s = iso(datetime.now(timezone.utc) + timedelta(hours=4))
+    seeded.rows += [row(f"pp:80{i}", "prizepicks", f"newp{i}", "Halcyon", "Norrland", 20.5 + i, "More", 0.66 + i / 100, 902, s) for i in range(5)]
+    seeded.feed_ok["underdog"] = False
+    seeded.seed(seeded.rows[-5:])
+    server._GB.clear()                                                                      # the next board read rebuilds (5 s copies)
+    server._RESULTS.clear()
+    got = bell_feed.pass_once(server, now + 130)
+    assert len(got) == 1 and (got[0]["sport"], got[0]["book"], got[0]["n"]) == ("cs2", "prizepicks", 5), got
+    assert got[0]["best"][0]["player"] == "newp4" and got[0]["best"][0]["p"] == 0.70 and got[0]["bplus"] >= 1, got[0]
+    assert [d["id"] for d in bell_feed.recent_drops(["cs2"], now + 140)] == [got[0]["id"]]
+
+
+def seed_settled(user="a-member"):
+    """One tracked CS2 leg that settled an hour ago (a hit), straight into the store as Track and the settler write it."""
+    from datetime import datetime, timedelta, timezone
+    import workspace_api
+    st, m = workspace_api.store(), workspace_api.member_key("whop:" + user)
+    now = datetime.now(timezone.utc)
+    t, s = (now - timedelta(hours=6)).isoformat(timespec="seconds"), (now - timedelta(hours=1)).isoformat(timespec="seconds")
+    payload = json.dumps({"player": "vargo", "stat_label": "Kills", "period_label": "Maps 1-2", "platform_label": "Underdog", "grade": "B",
+                          "displayed_p": 0.612, "scout_side": "over", "on_side": True})
+
+    def op(con):
+        con.execute("INSERT INTO slips(slip_id, member, tracked_at, platform, entry_type, sports, legs, rules_version, checks, scratch) "
+                    "VALUES(?,?,?,?,?,?,?,?,?,?)", ("s1", m, t, "underdog", "standard", '["cs2"]', 2, "r1", "null", 0))
+        con.execute("INSERT INTO receipts(receipt_id, member, slip_id, leg_no, tracked_at, sport, platform, row_id, offer_rev, side, line, "
+                    "line_type, pick_id, forecast_id, match_slug, match_id, match_key, nick, prop, scope, start_utc, model_version, scratch, payload, settle_key) "
+                    "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    ("s1-r0", m, "s1", 0, t, "cs2", "underdog", "ud:1", "rev1", "over", 38.5, "standard", 1000, "f0", "match-s1", None, "hltv-s1",
+                     "vargo", "kills", "12", None, "perf", 0, payload, None))
+        con.execute("INSERT INTO settlements(receipt_id, revision, result, actual, recorded_at) VALUES(?,?,?,?,?)", ("s1-r0", 1, "hit", 41.0, s))
+        st._bump(con, m)
+    st.submit(op)
+
+
+def test_desktop_every_item_kind_opens_its_row(browser, seeded, monkeypatch):
+    """A returning member with a saved view (CS2, B or better) and a starred player: a settled pick, Pick of the Day, the saved view's
+    new line, the starred player's new line and a board drop that matches the view each show with Grader's number; the drop that
+    matches is counted (a drop that matches nothing stays quiet); each opens its row or view."""
+    import server
+    import workspace_api
+    from datetime import datetime, timedelta, timezone
+    from tests.workspace_fixture import iso, row
+    flags(monkeypatch)
+    seed_settled()
+    c, p = member(browser, seeded, DESK, init=BASELINE_DONE + "if(!sessionStorage.getItem('bt')){sessionStorage.setItem('bt','1');"
+                  "localStorage.setItem('scout-bell-v1', JSON.stringify({base: {bell: 1, potd: 1, mine: 1}}));}")
+    try:
+        board(p, seeded)
+        pk = p.evaluate("(() => { const H = GraderBell(), r = H.records.find(r => r.player.name === 'brandr' && r.sport === 'cs2'); return H.playerKey(r); })()")
+        m = workspace_api.member_key("whop:a-member")
+        st = workspace_api.store()
+        cur = st.get_state(m)
+        res = st.put_state(m, cur["rev"], {"prefs": {**(cur.get("prefs") or {}), "researchHub": {
+            "alerts": [{"id": "a1", "name": "CS2 B or better", "filters": {"sport": "cs2", "minGrade": "B"}}], "watch": [pk]}}})
+        assert res["ok"], res
+        p.reload()
+        p.wait_for_selector(ROW, timeout=30000)
+        p.wait_for_function("!!window.scoutBell && GraderBell().alerts.length === 1 && GraderBell().watch.length === 1", timeout=20000)
+        p.evaluate("scoutBell.refresh()")                                                   # first sight of the starred player: a baseline
+        p.wait_for_timeout(500)
+        # a new batch: brandr (starred) gets a new graded line; it matches the saved view too
+        s = iso(datetime.now(timezone.utc) + timedelta(hours=4))
+        new = [row("pp:8101", "prizepicks", "brandr", "Norrland", "Halcyon", 9.5, "More", 0.664, 900, s, prop="hs", scope="12")]
+        new += [row(f"pp:82{i}", "prizepicks", f"qq{i}", "Vanta", "Kestrel Five", 10.5, "Less", 0.52, 903, s) for i in range(4)]
+        seeded.rows += new
+        seeded.seed(new)
+        server._GB.clear()
+        server._RESULTS.clear()
+        press(p, ".sc-v3-bar .sc-nav [data-v3-nav=board]", False)
+        p.evaluate("document.querySelector('[data-hub=refresh]') ? document.querySelector('[data-hub=refresh]').click() : null")
+        p.wait_for_function("GraderBell().records.some(r => r.offer.offer_id === 'pp:8101' || String(r.offer.offer_id).endsWith('8101'))", timeout=30000)
+        keys = p.evaluate("GraderBell().records.filter(r => r.sport === 'cs2' && r.offer.platform === 'prizepicks' && /8101$|82[0-3]$/.test(String(r.offer.offer_id)))")
+        assert len(keys) == 5, len(keys)
+        p.wait_for_function("GraderBell().notices.length >= 1", timeout=20000)
+        p.evaluate("scoutBell.refresh()")                                                   # view + starred items kept on this device
+        p.wait_for_function("JSON.parse(localStorage.getItem('scout-bell-v1')).items.length >= 1", timeout=10000)
+        bell_feed.record_drop("cs2", "prizepicks", keys, time.time())                       # what the background pass stores
+        p.reload()                                                                          # the bell doc is read again (5 min cadence)
+        p.wait_for_selector(ROW, timeout=30000)
+        p.wait_for_function("(() => { const n = document.querySelector('[data-v3-bell] .sc-bellbtn__n'); return n && !n.hidden; })()", timeout=15000)
+        bell_open(p, False)
+        p.wait_for_function("document.querySelectorAll('#sc-bell .sc-bi--drop').length === 1", timeout=15000)
+        kinds = p.evaluate("[...document.querySelectorAll('#sc-bell .sc-bi')].map(a => a.className.match(/sc-bi--(\\w+)/)[1])")
+        for k in ("settled", "potd", "drop"):
+            assert k in kinds, (k, kinds)
+        assert kinds.count("view") + kinds.count("follow") == 1, kinds                        # brandr's new line: starred and in the view, shown once                        # brandr's new line: starred and in the view, shown once
+        text = p.locator("#sc-bell .sc-bell__list").text_content()
+        assert "vargo Over 38.5 Kills went Over (41)" in text and "Tracked at 38.5 on Underdog" in text, text
+        assert "Your view · CS2 B or better" in text or "Starred player · new line" in text, text
+        drop = p.locator("#sc-bell .sc-bi--drop").first.text_content()
+        assert "5 new CS2 lines" in drop and "match CS2 B or better" in drop and "brandr Over 9.5" in drop and "66.4%" in drop, drop
+        assert p.evaluate("document.querySelector('#sc-bell .sc-bi--drop').classList.contains('is-new')")      # matched: counted
+        for bad in ("NaN", "undefined", "null", "0.0%", "[object"):
+            assert bad not in text, bad
+        shot(p, "desktop-bell-all-kinds")
+        # each opens its row or view
+        p.locator("#sc-bell .sc-bi--follow .sc-bi__t, #sc-bell .sc-bi--view .sc-bi__t").first.click()
+        p.wait_for_function("window.scoutTour.cardOpen()", timeout=15000)
+        assert "brandr" in p.locator("#hub-detail").text_content()
+        p.keyboard.press("Escape")
+        p.wait_for_function("!window.scoutTour.cardOpen()", timeout=10000)
+        bell_open(p, False)
+        p.locator("#sc-bell .sc-bi--settled .sc-bi__t").first.click()
+        p.wait_for_function("location.hash.indexOf('#/picks') === 0", timeout=10000)
+        assert not p.errors, p.errors
+    finally:
+        c.close()
+
+
+PROBE = "(() => { const t = window.scoutPageTours, id = t.page(); return {page: id, steps: id ? t.steps(id) : [], all: Object.fromEntries(Object.keys(t.tours).map(k => [k, t.steps(k)]))}; })()"
+
+
+def test_which_page_tours_show_on_this_build(browser, seeded, monkeypatch):
+    """The pages main has today: Board, Card, By game, Lines differ, EV. What each detects and which steps it can show (a step whose
+    element is not on the page is skipped). The Card tour runs to Done and leaves the member's card open. Codex's research panes
+    (Games cards, Community, Gaps, Splits, Pricing) carry the other steps; they show once that UI lands with these selectors."""
+    flags(monkeypatch)
+    c, p = member(browser, seeded, DESK)
+    seen = {}
+    try:
+        board(p, seeded)
+        seen["board"] = p.evaluate(PROBE)
+        p.locator(ROW + " .h-player, " + ROW + " [data-hub='open']").first.click()
+        p.wait_for_function("window.scoutTour.cardOpen()", timeout=15000)
+        p.wait_for_timeout(800)
+        seen["card"] = p.evaluate(PROBE)
+        if seen["card"]["steps"]:
+            press(p, ".sc-v3-bar [data-v3-help]", False)
+            press(p, '#sc-help [data-help="page"]', False)
+            steps = walk_page_tour(p, False, "desktop-card")
+            press(p, ".sc-tour__card [data-tour=finish]", False)
+            p.wait_for_selector(".sc-tour", state="hidden")
+            assert p.evaluate("window.scoutTour.cardOpen()"), "the card the member had open stays open"
+            seen["card"]["ran"] = steps
+        p.keyboard.press("Escape")
+        p.wait_for_function("!window.scoutTour.cardOpen()", timeout=10000)
+        for name, hash_ in (("bygame", "#/games"), ("differ", "#/board"), ("ev", "#/ev")):
+            p.goto(seeded.url + "/" + hash_)
+            p.wait_for_function("!!window.scoutPageTours", timeout=30000)
+            p.wait_for_timeout(1500)
+            if name == "differ":
+                p.evaluate("document.getElementById('hub-diff').click()")                   # the Lines differ filter (the shell's Edge strip presses it)
+                p.wait_for_timeout(800)
+            seen[name] = p.evaluate(PROBE)
+            if seen[name]["steps"]:
+                shot(p, f"desktop-page-{name}")
+        print("PAGE-TOURS", json.dumps({k: {kk: v[kk] for kk in ("page", "steps", "ran") if kk in v} for k, v in seen.items()}))
+        assert seen["board"]["page"] == "board" and seen["board"]["steps"] == ["filters", "row", "grade", "add"]
+        # main today (before Codex's research UI): what members can see now
+        assert (seen["card"]["page"], seen["card"]["steps"], seen["card"].get("ran")) == ("card", ["evidence"], ["evidence"]), seen["card"]
+        assert (seen["bygame"]["page"], seen["bygame"]["steps"]) == ("games", ["card", "props"]), seen["bygame"]
+        assert (seen["differ"]["page"], seen["differ"]["steps"]) == ("discrepancies", ["pair", "chance", "payout"]), seen["differ"]
+        assert (seen["ev"]["page"], seen["ev"]["steps"]) == ("ev", ["fair"]), seen["ev"]
+        assert not p.errors, p.errors
+    finally:
+        c.close()

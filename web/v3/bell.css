@@ -4,8 +4,8 @@
 
 /* ------------------------------------------------------------------ header buttons */
 html[data-ui-v3] .sc-v3-bar .sc-bellbtn,html[data-ui-v3] .sc-v3-bar .sc-helpbtn{position:relative}
-html[data-ui-v3] .sc-bellbtn__n{position:absolute;top:5px;right:4px;min-width:18px;height:18px;padding:0 5px;border-radius:9px;display:inline-grid;place-items:center;
-  background:var(--sc-accent-fill,var(--sc-accent));color:var(--sc-ink-on-accent,#05121A);font:700 11px/1 var(--sc-font);font-variant-numeric:tabular-nums;
+html[data-ui-v3] .sc-bellbtn__n{position:absolute;top:2px;left:calc(50% + 4px);min-width:16px;height:16px;padding:0 4px;border-radius:8px;pointer-events:none;display:inline-grid;place-items:center;
+  background:var(--sc-accent-fill,var(--sc-accent));color:var(--sc-ink-on-accent,#05121A);font:700 10px/1 var(--sc-font);font-variant-numeric:tabular-nums;
   box-shadow:0 0 0 2px var(--sc-bg)}
 html[data-ui-v3] .sc-bellbtn__n[hidden]{display:none}
 html[data-ui-v3] .sc-helpbtn b{font:700 17px/1 var(--sc-font)}

@@ -257,6 +257,7 @@ def srv(monkeypatch, tmp_path):
     monkeypatch.setenv("SCOUT_WB_POLISH", "1")
     monkeypatch.setenv("SCOUT_WB_ALERTS", "1")
     monkeypatch.setenv("CS2_DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(ThreadingHTTPServer, "request_queue_size", 2048)     # as server.py main: hundreds of connections at once
     monkeypatch.setattr(whop_auth, "enabled", lambda: True)
     monkeypatch.setattr(whop_auth, "session", lambda v: {"user": v[5:], "name": "Sam Kim", "ok": True} if v and v.startswith("good-") else None)
     monkeypatch.setattr(whop_auth, "cookie_valid", lambda v: bool(v and v.startswith("good-")))
@@ -372,3 +373,15 @@ def test_700_members_one_build(srv, monkeypatch):
     assert res == [(200,)] * 700
     assert len(built) == 1, len(built)
     assert took < 60, took
+
+
+def test_admin_tour_steps_over_http(srv, monkeypatch):
+    monkeypatch.setattr(server, "ADMIN_TOKEN", "test-admin-token")
+    bell_feed.count_tour("heat", ["crowd", "grader"], True, time.time(), srv["dir"])
+    st, doc, _ = req(srv, "GET", "/admin/tour_steps.json?token=test-admin-token", user=None)
+    assert st == 200 and next(t for t in doc["tours"] if t["tour"] == "heat")["finished"] == 1
+    assert doc["flags"] == {"polish": True, "alerts": True, "push": False, "discord": False} and "status" in doc["board_drops"]
+    unknown = req(srv, "GET", "/admin/no-such.json?token=test-admin-token", user=None)[:1]
+    assert req(srv, "GET", "/admin/tour_steps.json?token=wrong", user=None)[0] != 200
+    monkeypatch.setenv("SCOUT_WB_POLISH", "0")
+    assert req(srv, "GET", "/admin/tour_steps.json?token=test-admin-token", user=None)[:1] == unknown

@@ -223,8 +223,9 @@
     return out.slice(0, 15);
   }
   /* client items: saved-view matches (the hub's Live highlight notices) and new lines for starred players, kept on this device */
-  function keep(item) {
-    if (S.items.some(function (x) { return x.id === item.id; })) return;
+  function keep(item) {                                       /* one item per line: a starred player's line that also matches a view shows once */
+    var k = item.go && item.go.key;
+    if (S.items.some(function (x) { return x.id === item.id || (k && x.go && x.go.key === k && Math.abs((x.at || 0) - (item.at || 0)) < 216e5); })) return;
     S.items.unshift(item);
   }
   function collect() {
@@ -241,14 +242,15 @@
     });
     var watch = H.watch || [];
     if (watch.length) {
-      var now = Date.now();
+      var now = Date.now(), fresh = {};
       (H.records || []).forEach(function (r) {
         var pk = H.playerKey(r);
-        if (watch.indexOf(pk) < 0 || H.unavailable(r)) return;
+        if (watch.indexOf(pk) < 0) return;
         var k = H.key(r), list = S.follow[pk];
-        if (!list) { S.follow[pk] = [k]; return; }             /* first sight of this player on this device: a baseline */
+        if (!list || fresh[pk]) { (S.follow[pk] = list || []).push(k); fresh[pk] = 1; return; }   /* first sight on this device: every line now is a baseline */
         if (list.indexOf(k) >= 0) return;
-        list.push(k); if (list.length > 40) list.splice(0, list.length - 40);
+        list.push(k); if (list.length > 40) list.splice(0, list.length - 40);   /* a held or started line is known, never announced */
+        if (H.unavailable(r)) return;
         var x = numbers(r, H);
         keep({id: 'follow:' + k, kind: 'follow', at: now, head: 'Starred player \u00b7 new line',
           title: [x.player, x.side ? sideWord(x.side) : '', fmtLine(x.line), x.stat].filter(Boolean).join(' '), sub: x.app || '', n: x, go: {key: k}});
@@ -357,7 +359,7 @@
     B.btn.setAttribute('aria-expanded', String(on));
     D.documentElement.classList.toggle('sc-bell-on', on);
     if (on) {
-      if (!unread(alertItems()).length && unread(newsItems()).length) B.tab = 'news';
+      if (!alertItems().length && unread(newsItems()).length) B.tab = 'news';      /* nothing for this member yet: open on What's new */
       refresh(true); readTab(); paint(); place();
       var t = D.getElementById('sc-bell-t'); if (t) t.focus({preventScroll: true});
     } else { B.fresh = {}; paint(); try { B.btn.focus({preventScroll: true}); } catch (e) { /* gone */ } }
