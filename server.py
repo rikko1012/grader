@@ -1352,6 +1352,26 @@ def perf_input_check(now):
                   refused_in=[x.get("matchid") for x in (ref.get("in") or [])][:5] or None, resume_switch=st.get("resume_switch"))
 
 
+def _lag_attention(lag, now):
+    """fix-cs2-1220 D3: settlement_lag warns on open rows past 8 h that are NOT a deliberate rule_pending hold (PrizePicks
+    forfeit holds wait by design). Adds the split to the check; open_after_8h stays the full count. Any read failure, or a
+    split that does not cover exactly the same rows, keeps the previous rule (warn on any open row).
+    CS2_LAG_SPLIT_1220=0: the previous rule."""
+    n = lag.get("open_after_8h")
+    if not n or os.getenv("CS2_LAG_SPLIT_1220", "1").strip() == "0":
+        return n
+    try:
+        from forecast_feedback import lag_summary
+        sp = lag_summary.split(Path(picklog.DB), now=now)
+    except Exception:
+        return n
+    if not sp or sp.get("total") != n:
+        return n
+    lag.update(rule_pending=sp["rule_pending"], needs_attention=sp["needs_attention"],
+               awaiting_source_or_identity=sp["awaiting_source_or_identity"], unresolved_unheld=sp["unresolved_unheld"])
+    return sp["needs_attention"]
+
+
 def ops_checks(now=None):
     """Operational checks for /health (2026-10-18 release brief, section 5) - each reads the real input state, never a
     provider request: platform feed ages and failures, odds sources' upstream ages (a cache read never counts as a new
@@ -1442,7 +1462,7 @@ def ops_checks(now=None):
         out["memory"] = _check("warn", error=type(e).__name__)
     try:                                   # picks still open 8 h after their listed start (a BO3 is over well before)
         out["settlement_lag"] = dict(_check("ok"), **picklog.settlement_lag(now))
-        out["settlement_lag"]["state"] = "warn" if out["settlement_lag"].get("open_after_8h") else "ok"
+        out["settlement_lag"]["state"] = "warn" if _lag_attention(out["settlement_lag"], now) else "ok"
     except Exception as e:
         out["settlement_lag"] = _check("warn", error=type(e).__name__)
     try:                                   # audit 2026-11-28: age of the live cm-2 tables (Maps 1-2 kills / HS projections)
@@ -1662,6 +1682,41 @@ def closing_lines_status():
         return closing_lines.report_cached(picklog._read_db)
     except Exception:
         return None
+
+
+START_GAP_MIN_H = 1.0
+
+
+def cs2_start_gaps(min_h=START_GAP_MIN_H, limit=50):
+    """fix-cs2-1220 DEF-3 (admin diagnostics only, never on a member page): CS2 board lines whose platform's own listed start
+    differs from the graded match's start (HLTV next_match) by more than min_h hours - e.g. one platform listing a match 3 h
+    before HLTV and the other platform. Nothing here changes a lock, a grade or a display: each line still locks at the
+    EARLIER of the two (slip_builder.lock_time). Reads only the feeds' in-memory rows (never starts a feed read)."""
+    from slip_builder import _ts as _sb_ts               # aware UTC (a start without an offset = UTC), None when unreadable
+    groups = {}
+    feeds = (("underdog", lambda: underdog._BOARD.get("rows")), ("prizepicks", lambda: prizepicks._S.get("rows")))
+    for book, rows_of in feeds:
+        try:
+            rows = list(rows_of() or [])
+        except Exception:
+            continue
+        for r in rows:
+            try:
+                g = BOARD.get(r.get("id")) or {}
+                a, b = _sb_ts(r.get("start")), _sb_ts(g.get("match_start"))
+                if a is None or b is None or abs((a - b).total_seconds()) <= min_h * 3600:
+                    continue
+                match = g.get("settle_slug") or g.get("match_slug") or r.get("match_id")
+                k = (str(match), book, a.isoformat(timespec="minutes"), b.isoformat(timespec="minutes"))
+                if k not in groups:
+                    groups[k] = {"match": k[0], "book": book, "book_start": k[2], "graded_match_start": k[3],
+                                 "gap_h": round((a - b).total_seconds() / 3600, 2), "rows": 0}
+                groups[k]["rows"] += 1
+            except Exception:
+                continue
+    events = sorted(groups.values(), key=lambda e: (-abs(e["gap_h"]), e["match"], e["book"]))
+    return {"min_gap_h": min_h, "groups": len(events), "events": events[:limit],
+            "rule": "display / lock unchanged: each line locks at the earlier of its platform's start and the graded match's start"}
 
 
 def map1_results_status():
@@ -6303,7 +6358,8 @@ class Handler(BaseHTTPRequestHandler):
                     extra["closing_lines"] = closing_lines_status()
                 return self.send(200, dict(data, map1_results=map1_results_status(), map_chance_check=map_chance_check_status(),
                                            letter_containment=letter_containment.snapshot(), chance_calibration=esports_cal.status(),
-                                           dota_release=dota_release_status(), dota_estimates=dota_estimates_status(), **extra))
+                                           dota_release=dota_release_status(), dota_estimates=dota_estimates_status(),
+                                           cs2_start_gaps=cs2_start_gaps(), **extra))
             if u.path in ("/content-book", "/content-book.md"):
                 # the video creator's content book (owner 2026-10-19): the 1,000-idea library + today's real lines, built
                 # on every load from verified saved forecasts (posts.drafts). Admin token, or CONTENT_BOOK_KEY - a separate
@@ -6463,12 +6519,9 @@ class Handler(BaseHTTPRequestHandler):
                 # audit 2026-11-28: open picks past picklog.UNRESOLVED_AFTER_D (bounded page, read-only)
                 num = lambda k: int(q[k]) if (q.get(k) or "").isdigit() else None
                 if q.get("view") == "lag":
+                    # fix-cs2-1220 DEF-4: last complete report or 202 pending with the reason, never a bare 503
                     from forecast_feedback import lag_summary
-                    try:
-                        report = lag_summary.read(Path(picklog.DB))
-                    except Exception:
-                        return self.send(503, {"state": "unavailable"})
-                    return self.send(200, report)
+                    return self.send(*lag_summary.serve(Path(picklog.DB)))
                 return self.send(200, picklog.unresolved_page(after_id=num("after") or 0, limit=num("limit")))
             if u.path == "/admin/ev_log.json" and self.authed(q.get("token")):
                 # owner 2026-11-12: the record of what Best prices / Price check / the both-sides list showed (workspace_ev_log).
