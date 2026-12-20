@@ -36,6 +36,7 @@ CARD_EXPLANATION = ("Predictions for this sport are being evaluated against upco
 CHECK_S = 30.0
 
 _cache = {"key": None, "doc": None, "t": 0.0}
+_by_path = {}                                           # str(path) -> (stat key, doc, read time); valcod-1220
 body_digest = protocol.body_digest
 
 
@@ -71,16 +72,24 @@ def load(path):
         key = (str(p), st.st_mtime_ns, st.st_size)
     except OSError:
         key = (str(p), None, None)
-    if key == _cache["key"] and now - _cache["t"] < CHECK_S:
-        return _cache["doc"]
+    # valcod-1220: one slot per path (Valorant / CoD name one artifact per cohort) and the caller gets its OWN read, never
+    # whatever another thread just put in the shared slot. _cache keeps the last read for member.board's cache key; resetting
+    # _cache (t=0.0, as tests do) still forces a re-read.
+    hit = _by_path.get(str(p))
+    if hit is not None and hit[0] == key and now - hit[2] < CHECK_S and _cache["t"]:
+        return hit[1]
     doc = None
     if key[1] is not None and key[2] <= 8 * 1024 * 1024:
         try:
             doc = json.loads(p.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             doc = None
-    _cache.update(key=key, doc=doc if isinstance(doc, dict) else None, t=now)
-    return _cache["doc"]
+    doc = doc if isinstance(doc, dict) else None
+    if len(_by_path) >= 64:
+        _by_path.clear()
+    _by_path[str(p)] = (key, doc, now)
+    _cache.update(key=key, doc=doc, t=now)
+    return doc
 
 
 def status(sport, model_version, env=None, **cohort_kw):

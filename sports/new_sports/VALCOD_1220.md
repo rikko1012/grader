@@ -50,6 +50,16 @@ construction. For CoD Maps 1-2, 96% of series play a map 3 (Bo5), so almost noth
    - Pending receipts retry every 72 h or sooner, so the existing backlog settles without a backfill.
    - Still held: `start_changed` (the source start differs from the offer by more than 15 min). It is returned before the rule
      table, so it is outside this overlay.
+   - **Stamp:** a receipt an overlay rule decided carries `settle_overlay = valcod-settle-1220:<sha12 of the rule table>`.
+     Receipts the overlay did not change are byte-identical to ns-settle-1.
+   - **Trials see what they saw before.** counts-1, deployment-2, the opponent / workload trials, the residual challenger,
+     arrival hints and workload recovery hash settle.py only, so they skip stamped receipts (shadow.settle_one,
+     workload_recovery._reconcile). refresh_proof and early_finals stay on plain settle.py: on a stamped line they fail
+     closed (no early pick-up, no re-verification), which matches the skip.
+   - **Rollback reaches old results.** With `SCOUT_VALCOD_PP_RULES=0` (or `_UD_RULES=0`), that platform's stamped receipts
+     read as `rule_unverified` in the evaluator and leave member Track. The receipts stay (append-only); turning the switch
+     back on counts them again. Set the switch on both the worker and the web service. The ops side record
+     (`model_side_record`) still counts them.
 2. **valcod_release.py**, the first NS-REL-3 artifact producer (`SCOUT_VALCOD_RELEASE`). It runs every 30 min in the shadow
    worker, in spare time, for at most 20 s.
    - **Index:** forecast receipts are read incrementally by rowid, read-only, 400 per page. Selection is
@@ -60,53 +70,62 @@ construction. For CoD Maps 1-2, 96% of series play a map 3 (Bo5), so almost noth
    - **Reported only (no pass rule):** log loss of the model and the baseline, projection MAE and bias, and decided offers by
      the basis of the settlement rule they used (`registered_assumption` counts separately).
    - **Exclusions** are counted as the protocol lists them.
+   - **Index** also reads every sealed forecast segment once (captures archived before the first pass or while it was off).
    - **Output:** every cohort's look goes to `<DATA_DIR>/new_sports/valcod-release-looks/`, digest = protocol.body_digest.
-     The gate folder `valcod-release/` holds **only eligible** artifacts. A cohort that stops passing loses its file there.
+   - **Release rule (evaluator only; the frozen protocol is unchanged):** a cohort's artifact goes to the gate folder
+     `valcod-release/` only after **3 consecutive complete eligible looks, each at least 24 h and 50 settled offers after
+     the previous counted one**. Any complete failing look resets the streak and removes the file. The file is rewritten on
+     every complete passing look. This limits letters from one lucky look among the 30-minute re-tests; it is not a formal
+     correction for repeated looks.
+   - **Assumption check, reported only:** the Brier difference (with its CI) on offers an assumed rule helped settle and on
+     the rest. It is not a gate: for PrizePicks the no-assumption subset is the no-map-3 / no-overtime sample, biased by
+     construction.
+   - **Supplied clock:** a run with a supplied `now` writes looks marked `supplied_clock` (the gate refuses them) and never
+     touches the streak or the gate folder.
    - **Summary:** `valcod-release-summary.json`, ops `valcod_release`. It lists the counts, the failed thresholds,
      `letters_authorised` and **what is missing** per cohort (settled offers short of 300, events short of 60).
    - **Partial passes:** a pass that runs out of time (index behind, settlement read or scoring over budget) writes the
-     summary with that state (`complete: false`). It keeps the last complete look and runs again next cycle. A partial index
-     is never scored.
+     summary with that state (`complete: false`). It keeps the last complete look and retries after 5 minutes. A partial
+     index is never scored. It runs after counts-1 in the shadow worker.
 3. **VAL_GRADES / COD_GRADES**: each Valorant / CoD row's policy names its own cohort artifact.
    - The frozen gate (gradecore.new_sports_policy, ns-gp-1) re-derives every threshold, digest, protocol sha, cohort and model
      artifact.
    - A letter appears only for a cohort that passed. A failing or missing artifact leaves the row as today: "Model estimate",
      no letter. This is tested: the row policies of today's board are unchanged.
-   - **No separate owner step.** The protocol's verdict string is "eligible_for_owner_review". With the switch on, an
-     eligible cohort shows letters at once, following the owner rule "no shadow - ship live". `VAL_GRADES=0` /
-     `COD_GRADES=0` restores owner-review-only.
-   - member.board's cache key includes the artifacts' (name, mtime, size), so a withdrawn artifact removes letters at the next
-     board read. The directory scan is shared for 5 s.
+   - **No separate owner review of the artifact.** The protocol's verdict string is "eligible_for_owner_review". With the
+     switch on, a released cohort shows letters without that review, following the owner rule "no shadow - ship live".
+     `VAL_GRADES=0` / `COD_GRADES=0` restores owner-review-only. Members still see the sport only with
+     `SCOUT_NEWSPORT_MEMBER_VALORANT=1` / `SCOUT_NEWSPORT_MEMBER_COD=1`.
+   - **Expiry:** a gate file older than 6 h authorises nothing (stalled worker, held evaluator). `SCOUT_VALCOD_RELEASE=0`
+     stops letters at once.
+   - member.board's cache key includes the fresh artifacts' (name, mtime, size), so a withdrawn or expired artifact removes
+     letters at the next board read. The directory scan is shared for 5 s. The board passes its root to `regate` through
+     env (no signature change, so Codex's edits to the same function merge cleanly).
+   - The gate's artifact cache (gradecore.new_sports_policy.load) keeps one slot per path and returns each caller its own
+     read, so two cohorts' artifacts never cross under concurrent slip checks.
    - Slip-time validation uses the same per-cohort artifact.
-4. **valcod_context.py** and **workspace_valcod.py**: agent / map / mode data for the card filters (`SCOUT_VALCOD_CONTEXT`).
-   No UI was built.
-   - **Snapshot:** each row gets `valcod`, with per-series, per-map `[position, map, agent|mode, rounds, value]` for exactly the
-     series on the row, plus option counts. One indexed read per player, at most 8 s, inside the snapshot's byte room.
-   - **Real stores:** 60 Valorant players took 0.35 s at about 1.9 KB a row; 60 CoD players took 0.21 s at about 3.0 KB a row.
-     Map names arrive clean, with the trailing `mm:ss` cut.
-   - **Card document (line_doc):** each game in `history.series` gains `map_names`, `agents` (Valorant) or `modes` (CoD),
-     `rounds`, and the flags `overtime` / `high_round` / `blowout`. The fields `maps` / `values` are added only when they sum
-     exactly to the game value, which is Codex's `_card_row` contract. Receipt `splits` gain `map` / `agent` / `mode` /
-     `rounds`, copied and never mutated.
-   - `doc.filters` = `{maps, agents|modes, flags}`.
-   - High-round and blowout definitions:
-     - Valorant: high-round = a map reached 24+ rounds (13-11 or overtime); blowout = 18 rounds or fewer (13-5 or wider, the 8+ margin the CS2 card uses).
-     - CoD: S&D only; high-round = 10+ rounds; blowout = 7 or fewer.
-     - A flag is absent when its rounds are unknown. Missing is never false.
+4. **Card filter data: dropped in review.** It added fields to `/line` (WAVE_B_SPEC F6: `/line` bytes must not change) and
+   duplicated Codex's `offer_contracts/research_maps.py` (maps, agents, modes, rounds, `high_round` via
+   `/api/upgrade/player-research`). Definitions handed to Codex for `research_maps._add_segments`:
+   - Valorant overtime: a map with more than 24 rounds (regulation ends at 13-11 = 24).
+   - Valorant blowout: a map with 18 rounds or fewer (13-5 or wider, the CS2 card's 8+ margin).
+   - CoD Search & Destroy: high-round = 10 or more rounds; blowout = 7 or fewer. Other modes have no round count.
+   - A flag is absent when its rounds are unknown. Missing is never false.
 
-## How this compares with PickFinder
+## How this compares with the rival app
 
-PickFinder shows these lines without a model check. Here a Valorant or CoD letter can exist only for a cohort that passed a
+The rival app shows these lines without a model check. Here a Valorant or CoD letter can exist only for a cohort that passed a
 frozen forward test at real lines: event-clustered Brier against a market-free baseline, plus calibration. The test runs on a
 settlement that no longer drops overtime and three-map series, so the record that decides letters is unbiased.
 
-The filters use per-map agent, mode, overtime and blowout facts from the same verified history. They feed the existing card,
-history series and Auto-build guards. Nothing new is shown as a pick.
+The per-map agent / mode / round facts on the card come from Codex's research_maps over the same verified history.
 
 ## Not done, and why
 
-- **No letters today.** Every cohort is far below 300 settled offers and 60 events. The VCT offseason and almost no CoD
-  captures mean several weeks of forward lines at the least. Ops `valcod_release` shows the exact shortfall per cohort.
+- **No letters today.** Every cohort is far below 300 settled offers and 60 events. Events are the slower limit: ops shows
+  5 Valorant and 2 CoD events with selected standard lines in 30 days. At that pace 60 events is months away, not weeks;
+  the VCT season start will raise it, but the first possible release also needs the 3-look / 48 h streak after both
+  thresholds pass. Ops `valcod_release` shows the exact shortfall and passing looks per cohort.
 - **PrizePicks rules are an assumption, and this is the owner's call.** PrizePicks publishes no esports settlement page.
   The assumption feeds both the evidence the letters gate reads and the **member Track results**. member.settle_answers
   reads these receipts, so tracked PrizePicks Valorant / CoD lines held as unverified will now settle. Rollback:
@@ -116,6 +135,7 @@ history series and Auto-build guards. Nothing new is shown as a pick.
   a parser change (VLR match page map scores; BP series map results).
 - **Admin routes returned 401** to the read-only export: api/sports/admin/newsports/coverage, api/sports/status and
   api/sports/admin/model/grading-quality. Ops coverage was taken from api/sports/admin/ops.
-- **Archived forecast segments are not read.** The evaluator indexes the live forecast store only. Captures sealed into
-  archive segments before the first run are not scored, and that count is not reported yet.
+- **Settlement rescans every selected key each complete pass.** About 560 selected Valorant / CoD lines a month is about
+  1,100 side keys, 3 indexed batches per store or segment; outcomes are not cached because settle.record allows later
+  corrections. Revisit if a pass reports `budget_settlements`.
 - **No new collection was needed.** The PrizePicks (leagues 159 / 145) and Underdog collectors already capture both sports.

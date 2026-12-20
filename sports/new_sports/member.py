@@ -796,12 +796,6 @@ def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_B
                     if past:
                         counts["research_logs"]=n+later+past
                         counts["prior_players"]=past
-                try:                                    # valcod-1220: agent / map / mode per map (card filter data)
-                    from . import valcod_context
-                    counts["valcod_context"] = valcod_context.attach(root / sport, sport, rows, min(
-                        8.0, budget_s - (clock() - t0)), room=max_bytes - len(_canon(doc).encode()) - 128)
-                except Exception as exc:
-                    counts["valcod_context_unavailable"] = type(exc).__name__
         except Exception:  # Optional research can never block publication of the current board.
             counts["research_unavailable"] = 1
     if rescheduled and src_ok:
@@ -966,7 +960,7 @@ def _withheld(pol):
                 label="Model estimate")
 
 
-def regate(doc, env=None, root=None):                  # valcod-1220: root names the cohort artifacts
+def regate(doc, env=None):
     """A copy whose rows keep a letter / stake / slip_ok only where the CURRENT policy still authorises that row's exact
     cohort (remove only: nothing is ever added here)."""
     from gradecore import new_sports_policy as nsp
@@ -978,8 +972,8 @@ def regate(doc, env=None, root=None):                  # valcod-1220: root names
             o, f = row["offer"], row["forecast"]
             k = (doc["sport"], o["platform"], o["variant"], o["stat"], o["scope"], f["version"], f["artifact_sha256"])
             if k not in memo:
-                from .valcod_release import env_for     # valcod-1220: the same per-cohort env as _policy
-                cenv = env_for(root, k[0], {"platform": k[1], "variant": k[2], "stat": k[3], "scope": k[4]}, env)
+                from .valcod_release import env_for     # valcod-1220: the same per-cohort env as _policy (root via env)
+                cenv = env_for(None, k[0], {"platform": k[1], "variant": k[2], "stat": k[3], "scope": k[4]}, env)
                 memo[k] = nsp.status(k[0], k[5], cenv, platform=k[1], variant=k[2], stat=k[3], scope=k[4],
                                      model_artifact_sha256=k[6])["letters"]
             if not memo[k]:
@@ -1000,16 +994,18 @@ def board(root, sport, env=None, now=None):
     doc = current(root, sport, env, now)
     if doc is None:
         return 503, {"error": "board_unavailable"}
+    from .valcod_release import board_env, board_key as valcod_board_key    # valcod-1220
+    env = board_env(root, sport, env)                   # valcod-1220: regate reads THIS root's cohort artifacts
     from gradecore import new_sports_policy as nsp
     art = (env.get(nsp.ARTIFACT_ENV) or "").strip()
     if art:
         nsp.load(art)                                   # stat per call (re-read when the file changes): the key below follows it
-    from .valcod_release import fingerprint     # valcod-1220: a cohort artifact change re-encodes the board
-    key = (doc["built_at"], id(doc), str(root), art, nsp._cache.get("key") if art else None, fingerprint(root, sport, env))
+    key = (doc["built_at"], id(doc), str(root), art, nsp._cache.get("key") if art else None)
     hit = _BOARD.get(sport)
+    key += valcod_board_key(root, sport, env)           # valcod-1220: a new / changed / expired cohort artifact re-gates
     if hit is not None and hit[0] == key:
         return 200, hit[1]
-    body = _canon(regate(doc, env, root)).encode("utf-8")
+    body = _canon(regate(doc, env)).encode("utf-8")
     _BOARD[sport] = (key, body)
     return 200, body
 
@@ -1160,7 +1156,10 @@ def settle_answers(root, sport, ids):
                     or last.get("stat") != r.get("market") or last.get("scope") != r.get("period") \
                     or number(last.get("line")) != line:
                 continue
-            sides[side] = {"status": last["status"], "value": last.get("value"), "outcome": last.get("outcome"),
+            from .valcod_settle import withdrawn        # valcod-1220: a rolled-back overlay rule's results leave Track
+            if withdrawn(last):
+                continue
+            sides[side] ={"status": last["status"], "value": last.get("value"), "outcome": last.get("outcome"),
                            "receipt_id": last.get("id"), "seq": last.get("seq"), "settled_at": last.get("settled_at")}
         if sides:
             out[fid] = {"line": line, "sides": sides}
