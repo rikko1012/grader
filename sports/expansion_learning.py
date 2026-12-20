@@ -639,14 +639,22 @@ def cycle(sport,now=None,budget_s=20):
 
 def main():
     import argparse
+    started=time.monotonic()
     p=argparse.ArgumentParser(description=__doc__);p.add_argument('sport',choices=boards.SPORTS)
     args=p.parse_args()
     if not boards.enabled(args.sport):raise SystemExit('sport disabled')
     from .expansion_compact import bound_cache
     bound_cache()                   # drain-1119: archived results are read through a smaller file cache
     from . import storage_room
-    storage_room.apply(boards.root(args.sport).parent)      # the stores' write stops (SPORTS_EXPANSION_ROOM=0 = the old ones)
-    print(encode(cycle(args.sport)))
+    storage_room.apply(boards.root(args.sport).parent, args.sport)   # the stores' write stops (SPORTS_EXPANSION_ROOM=0 = the old ones)
+    result=cycle(args.sport)
+    # storage-1220: lossless rowid-preserving repack of the archived rows, AFTER the cycle and in its own window (the
+    # scheduler kills this job at 45 s); SPORTS_REPACK_1220=0 = no repack and the cycle's own status file unchanged.
+    from . import expansion_repack
+    if expansion_repack.enabled():
+        window=min(expansion_repack.budget_s(), max(0.0, expansion_repack.JOB_END_S-(time.monotonic()-started)))
+        result=expansion_repack.after_cycle(args.sport, result, budget=window)
+    print(encode(result))
 
 
 if __name__=='__main__':main()
