@@ -26,8 +26,9 @@ PREVIEW = "/preview/v3"                      # owner only: ?off=1 clears; /previ
 
 # Bundles: served at /v3/<name>. Order matters (tokens, then components, then the shell, then the page groups).
 BUNDLES = {
-    "member.css": ("tokens.css", "typography.css", "components.css", "shell.css", "board.css", "slips.css", "picks.css", "player.css", "player3.css", "line-inspector.css", "account.css", "views.css", "faces.css", "duos.css", "matchup.css", "matchup-card.css", "matchup-record.css"),
-    "member.js": ("shell.js", "board.js", "slips.js", "picks.js", "art.js", "line-inspector.js", "duos.js", "duo-card.js", "player.js", "account.js", "views.js", "faces.js"),
+    "member.css": ("tokens.css", "typography.css", "components.css", "shell.css", "board.css", "slips.css", "picks.css", "player.css", "player3.css", "line-inspector.css", "account.css", "views.css", "faces.css", "duos.css", "matchup.css", "matchup-card.css", "matchup-record.css", "tour.css"),
+    "member.js": ("shell.js", "board.js", "slips.js", "picks.js", "art.js", "line-inspector.js", "duos.js", "duo-card.js", "player.js", "account.js", "views.js", "faces.js",
+                  "tour.js"),
     "record.css": ("tokens.css", "typography.css", "components.css", "shell.css", "record.css", "matchup.css", "matchup-record.css"),
     "record.js": ("shell.js", "record.js"),
     "landing.css": ("tokens.css", "components.css", "shell.css", "landing.css"),
@@ -116,10 +117,24 @@ def route(path):
     return bundle(name), CTYPE["." + m.group(2)], ("v3", name)
 
 
+# tour-1220 (owner 2026-11-20 / 2026-12-20: "make a walk through for the grader"): the walkthrough + "What everything does" guide are the
+# last part of the member bundles (web/v3/tour.js, tour.css), so they need no route, request or page tag of their own and are cached and
+# versioned exactly as the rest of the bundle. SCOUT_TOUR=0 (read per request, no deploy) leaves them out: the member bundles are then the
+# earlier bytes, and the pages never carried a tag for them.
+TOUR_PARTS = ("tour.css", "tour.js")
+
+
+def tour_on():
+    """The walkthrough and guide for members: ON unless SCOUT_TOUR=0 / false / off / no."""
+    return os.environ.get("SCOUT_TOUR", "1").strip().lower() not in ("0", "false", "off", "no")
+
+
 def bundle(name):
     parts = BUNDLES[name]
     if name.startswith("member.") and os.environ.get("SCOUT_CS2_COMPARE") == "0":
         parts = tuple(p for p in parts if p not in ("duos.css", "duos.js", "duo-card.js"))
+    if not tour_on():
+        parts = tuple(p for p in parts if p not in TOUR_PARTS)
     mtimes = tuple((V3 / p).stat().st_mtime for p in parts)
     hit = _BUNDLE.get(name)
     if hit and hit[0] == mtimes:
