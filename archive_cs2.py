@@ -540,7 +540,7 @@ def calls_doc(srv, x, reader=None, now=None):
                    "avg_result": round(sum(acts) / len(acts), 2) if acts else None}
     return {"sport": "cs2", "version": VERSION, "tab": "calls", "as_of": idx.get("at"), "player": {"id": pid, "name": nick},
             "rule": idx.get("rule"), "calls": out, "total": len(calls), "trimmed": max(0, len(calls) - MAX_CALLS),
-            "summary": summary, "summary_min": SUMMARY_MIN, "record": {"sport": "cs2", "path": "/record?sport=cs2"},
+            "summary": summary, "summary_min": SUMMARY_MIN, "record": {"sport": "cs2", "path": "/record"},
             "basis": "The Public Record's own stored calls (same rows, same rule, pushes apart); a call under the rule is shown "
                      "as counted=false. Closing line = the app's line saved at lock."}
 
