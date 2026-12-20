@@ -1352,6 +1352,26 @@ def perf_input_check(now):
                   refused_in=[x.get("matchid") for x in (ref.get("in") or [])][:5] or None, resume_switch=st.get("resume_switch"))
 
 
+def _lag_attention(lag, now):
+    """fix-cs2-1220 D3: settlement_lag warns on open rows past 8 h that are NOT a deliberate rule_pending hold (PrizePicks
+    forfeit holds wait by design). Adds the split to the check; open_after_8h stays the full count. Any read failure, or a
+    split that does not cover exactly the same rows, keeps the previous rule (warn on any open row).
+    CS2_LAG_SPLIT_1220=0: the previous rule."""
+    n = lag.get("open_after_8h")
+    if not n or os.getenv("CS2_LAG_SPLIT_1220", "1").strip() == "0":
+        return n
+    try:
+        from forecast_feedback import lag_summary
+        sp = lag_summary.split(Path(picklog.DB), now=now)
+    except Exception:
+        return n
+    if not sp or sp.get("total") != n:
+        return n
+    lag.update(rule_pending=sp["rule_pending"], needs_attention=sp["needs_attention"],
+               awaiting_source_or_identity=sp["awaiting_source_or_identity"], unresolved_unheld=sp["unresolved_unheld"])
+    return sp["needs_attention"]
+
+
 def ops_checks(now=None):
     """Operational checks for /health (2026-10-18 release brief, section 5) - each reads the real input state, never a
     provider request: platform feed ages and failures, odds sources' upstream ages (a cache read never counts as a new
@@ -1442,7 +1462,7 @@ def ops_checks(now=None):
         out["memory"] = _check("warn", error=type(e).__name__)
     try:                                   # picks still open 8 h after their listed start (a BO3 is over well before)
         out["settlement_lag"] = dict(_check("ok"), **picklog.settlement_lag(now))
-        out["settlement_lag"]["state"] = "warn" if out["settlement_lag"].get("open_after_8h") else "ok"
+        out["settlement_lag"]["state"] = "warn" if _lag_attention(out["settlement_lag"], now) else "ok"
     except Exception as e:
         out["settlement_lag"] = _check("warn", error=type(e).__name__)
     try:                                   # audit 2026-11-28: age of the live cm-2 tables (Maps 1-2 kills / HS projections)
@@ -6463,12 +6483,9 @@ class Handler(BaseHTTPRequestHandler):
                 # audit 2026-11-28: open picks past picklog.UNRESOLVED_AFTER_D (bounded page, read-only)
                 num = lambda k: int(q[k]) if (q.get(k) or "").isdigit() else None
                 if q.get("view") == "lag":
+                    # fix-cs2-1220 DEF-4: last complete report or 202 pending with the reason, never a bare 503
                     from forecast_feedback import lag_summary
-                    try:
-                        report = lag_summary.read(Path(picklog.DB))
-                    except Exception:
-                        return self.send(503, {"state": "unavailable"})
-                    return self.send(200, report)
+                    return self.send(*lag_summary.serve(Path(picklog.DB)))
                 return self.send(200, picklog.unresolved_page(after_id=num("after") or 0, limit=num("limit")))
             if u.path == "/admin/ev_log.json" and self.authed(q.get("token")):
                 # owner 2026-11-12: the record of what Best prices / Price check / the both-sides list showed (workspace_ev_log).
