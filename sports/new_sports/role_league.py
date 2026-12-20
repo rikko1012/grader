@@ -42,7 +42,7 @@ def _check(deadline):
         raise TimeoutError("role history budget exhausted")
 
 
-def _streams(stack, path, sport, start, end, deadline, segments):
+def _streams(stack, path, sport, start, end, deadline, segments, after):
     # Match store.history's observation/import cutoff and rowid precedence.
     # Reuse its manifest and verified segments without a sport-sized temp copy.
     live = stack.enter_context(closing(receipt_archive._ro(path)))
@@ -63,11 +63,11 @@ def _streams(stack, path, sport, start, end, deadline, segments):
         condition = """ AND NOT EXISTS (SELECT 1 FROM import_availability i
             WHERE i.revision=o.revision AND i.imported_at>?)""" if imported else ""
         yield db.execute("""SELECT player,event,scope,observed,rowid,payload FROM observations o
-            WHERE sport=? AND start>=? AND start<? AND observed<=?""" + condition +
-                         " ORDER BY player", (sport, start, end, end) + ((end,) if imported else ()))
+            WHERE sport=? AND player>? AND start>=? AND start<? AND observed<=?""" + condition +
+                         " ORDER BY player", (sport, after, start, end, end) + ((end,) if imported else ()))
 
 
-def _observations(path, sport, at, deadline):
+def _observations(path, sport, at, deadline, page=None):
     prefix = sport + ":" + _SOURCES[sport] + ":"
     files = [path]
     extra = path.parent / "splits" / "history.db"
@@ -76,9 +76,16 @@ def _observations(path, sport, at, deadline):
     lo, hi = (at - timedelta(days=365)).isoformat(), at.isoformat()
     segments = []
     with ExitStack() as stack:
-        streams = [s for p in files for s in _streams(stack, p, sport, lo, hi, deadline, segments)]
-        for pid, rows in groupby(merge(*streams, key=itemgetter(0)), itemgetter(0)):
+        after = page.get("after", "") if page is not None else ""
+        streams = [s for p in files for s in _streams(stack, p, sport, lo, hi, deadline, segments, after)]
+        merged = stack.enter_context(closing(merge(*streams, key=itemgetter(0))))
+        last = None
+        for pid, rows in groupby(merged, itemgetter(0)):
             _check(deadline)
+            if page is not None and last and time.monotonic() >= deadline - 2:
+                page["next"] = last
+                break
+            last = pid
             if not pid.startswith(prefix):
                 continue
             latest = {}
@@ -113,6 +120,64 @@ def _values(stats, markets):
             yield stat, sum(stats[k] for k in parts)
 
 
+def _college_rosters(directory, at, deadline):
+    """discover.py's atomic ESPN roster snapshots, never provider names or offer labels."""
+    positions = {}
+    for file in (directory / "rosters").glob("*.json"):
+        _check(deadline)
+        try:
+            if not file.stem.isdigit() or file.stat().st_size > 2_000_000:
+                continue
+            raw = json.loads(file.read_bytes())
+            stamp = instant(raw["observed_at"])
+            team = raw["team"]
+            if (str(team["id"]) != file.stem or not team.get("history_tag")
+                    or not at - timedelta(days=365) <= stamp <= at):
+                continue
+            for p in raw["players"]:
+                if (p["sport"] != "cfb" or not p["id"].startswith("cfb:espn:")
+                        or str(p["team_id"]) != file.stem or instant(p["observed_at"]) != stamp):
+                    continue
+                key = (p["id"], team["history_tag"])
+                pos = _FOOTBALL.get(p.get("role"))
+                positions[key] = pos if key not in positions or positions[key] == pos else None
+        except (OSError, KeyError, TypeError, AttributeError, ValueError, OverflowError):
+            continue
+    return positions
+
+
+def _college_group(games, roster):
+    """A usage label is not an inferred football position. Do not call a rushing QB a RB."""
+    if not games:
+        return None
+    recent = games[0]
+    role = roster.get((recent["player_id"], recent["team"]))
+    if role:
+        return role, "position"
+    for r in games:
+        pos = _FOOTBALL.get(r["context"].get("position"))
+        if pos and r["team"] == recent["team"]:
+            return pos, "position"
+    usage = Counter()
+    for row in games[:10]:
+        stats = row["stats"]
+        for key, label in (("pass_att", "Pass attempts lead"), ("rush_att", "Carries lead"),
+                           ("rec", "Receptions lead")):
+            if _positive(stats.get(key)):
+                usage[label] += stats[key]
+    top = usage.most_common(2)
+    if top:
+        return ("Mixed offensive usage" if len(top) > 1 and top[0][1] == top[1][1]
+                else top[0][0]), "usage"
+    for row in games[:10]:
+        stats = row["stats"]
+        if any(_valid(stats.get(k)) for k in ("field_goals", "extra_points", "kicking_points")):
+            return "Kicking appearances", "usage"
+        if any(_valid(stats.get(k)) for k in ("tackles", "solo_tackles", "sacks")):
+            return "Defensive appearances", "usage"
+    return None
+
+
 def _box_groups(sport, games):
     positions = _POSITIONS[sport]
     for row in games:
@@ -141,11 +206,20 @@ def _box_groups(sport, games):
             yield positions[pos], row
 
 
-def _boxes(sport, games):
+def _boxes(sport, games, roster):
     buckets = defaultdict(list)
     details = {r["event_id"]: r for r in games if r["scope"] == splits.SCOPE}
-    for label, row in _box_groups(sport, games):
-        buckets[label].append(row)
+    kind = "position"
+    if sport == "cfb":
+        boxes = [r for r in games if r["scope"] == "full_game"]
+        group = _college_group(boxes, roster)
+        if not group:
+            return
+        label, kind = group
+        buckets[label] = boxes
+    else:
+        for label, row in _box_groups(sport, games):
+            buckets[label].append(row)
     # Use the most recently confirmed position. Two-way MLB players can
     # contribute independently as hitters and starting pitchers.
     markets = {**research.MARKETS[sport], **research.LOG_ONLY.get(sport, {})}
@@ -173,7 +247,7 @@ def _boxes(sport, games):
                 if (splits.whole(value) and (not stat.endswith("_scorer") or value in (0, 1))
                         and (value >= 0 or stat.endswith("_yds") or stat == "longest_completion")):
                     samples[stat + "|" + scope].append(value)
-        yield label, "position", samples
+        yield label, kind, samples
 
 
 def _esport_role(sport, maps):
@@ -242,7 +316,7 @@ def _maps(sport, games):
     return samples
 
 
-def build(path, sport, as_of, *, deadline=None):
+def build(path, sport, as_of, *, deadline=None, page=None):
     """Produce one JSON-ready snapshot or raise. A partial scan is never published."""
     _check(deadline)
     if sport not in _SOURCES:
@@ -251,11 +325,19 @@ def build(path, sport, as_of, *, deadline=None):
     doc = {"sport": sport, "as_of": at.isoformat(), "players": {}, "cohorts": {}}
     if sport == "mlb":
         doc["players_by_market"] = {}
+    if page is not None:
+        if sport in ("cod", "cfb") or deadline is None:
+            raise ValueError("single-pass role group")
+        if page.get("after"):
+            doc = page["partial"]
+            if doc["sport"] != sport or doc["as_of"] != at.isoformat():
+                raise ValueError("inconsistent cursor")
     latest_title = {}
     titles = {}
     scores = cod_extra.read_scores(Path(path).parent) if sport == "cod" else {}
+    roster = _college_rosters(Path(path).parent, at, deadline) if sport == "cfb" else {}
     try:
-        for pid, games in _observations(Path(path), sport, at, deadline):
+        for pid, games in _observations(Path(path), sport, at, deadline, page):
             if not games:
                 continue
             if sport in ("valorant", "cod"):
@@ -285,7 +367,7 @@ def build(path, sport, as_of, *, deadline=None):
                         samples["kd_ratio|series"] = [r["value"] for r in log]
                 groups = [(label, kind, samples)]
             else:
-                groups = _boxes(sport, games)
+                groups = _boxes(sport, games, roster)
             for label, kind, samples in groups:
                 if not samples:
                     continue
@@ -303,6 +385,9 @@ def build(path, sport, as_of, *, deadline=None):
     except sqlite3.OperationalError:
         _check(deadline)
         raise
+    if page is not None and page.get("next"):
+        page["partial"] = doc
+        return None
     if latest_title:
         current = max(latest_title, key=latest_title.get)
         doc["players"] = {p: k for p, k in doc["players"].items() if titles[p] == current}

@@ -40,8 +40,37 @@ def _build(sport, seconds):
     if not path.is_file():
         return None
     from .new_sports import role_league
-    return role_league.build(path, sport, datetime.now(timezone.utc).isoformat(),
-                             deadline=time.monotonic() + seconds)
+    at = datetime.now(timezone.utc)
+    deadline = time.monotonic() + seconds
+    if sport in ("cod", "cfb"):
+        return role_league.build(path, sport, at.isoformat(), deadline=deadline)
+    # Save only sums and counts between complete player groups. Long reads
+    # resume at the next player, with one frozen lookback and import cutoff.
+    checkpoint = folder() / (sport + ".progress")
+    page = {}
+    try:
+        if checkpoint.stat().st_size <= MAX_BYTES:
+            saved = json.loads(checkpoint.read_bytes())
+            prior = datetime.fromisoformat(saved["partial"]["as_of"])
+            if (saved["partial"]["sport"] == sport and saved.get("version") == 1
+                    and 0 <= (at - prior).total_seconds() < REFRESH):
+                page, at = saved, prior
+    except (OSError, ValueError, TypeError, KeyError):
+        pass
+    try:
+        item = role_league.build(path, sport, at.isoformat(), deadline=deadline, page=page)
+    except (KeyError, ValueError, TypeError):
+        checkpoint.unlink(missing_ok=True)
+        raise
+    if item is None and page.get("next"):
+        page.update(after=page.pop("next"), version=1)
+        data = json.dumps(page, separators=(",", ":"), allow_nan=False).encode()
+        if len(data) > MAX_BYTES:
+            raise ValueError("checkpoint over budget")
+        _write(checkpoint, data)
+        return None
+    checkpoint.unlink(missing_ok=True)
+    return item
 
 
 def _publish(path, sport, item):

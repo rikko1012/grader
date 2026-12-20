@@ -71,6 +71,25 @@ def test_nhl_confirmed_starts_only(tmp_path):
     assert market(result, "nhl:nhl:1", "saves") == dict(avg=1, games=1, players=1)
 
 
+def test_cfb_match_saved_roster_by_id_team_and_capture_time(tmp_path):
+    folder = tmp_path / "rosters"
+    folder.mkdir()
+    recent = game("cfb", 4, 2, {"pass_att": 22, "rush_att": 4})
+    player = dict(id=recent["player_id"], team_id="1", sport="cfb", role="QB", observed_at=AT.isoformat())
+    frame = dict(observed_at=AT.isoformat(), team=dict(id="1", history_tag="A"), players=[player])
+    def group():
+        (folder / "1.json").write_text(json.dumps(frame))
+        return roles._college_group([recent], roles._college_rosters(tmp_path, AT, None))
+    assert group() == ("Quarterbacks", "position")
+    player["team_id"] = "2"
+    assert group() == ("Pass attempts lead", "usage")
+    player["team_id"] = "1"
+    player["observed_at"] = (AT + timedelta(seconds=1)).isoformat()
+    assert group() == ("Pass attempts lead", "usage")
+    frame["observed_at"] = player["observed_at"]
+    assert group() == ("Pass attempts lead", "usage")
+
+
 def test_mlb_two_way_separates_starts_and_plate_appearances(tmp_path):
     path = tmp_path / "mlb/history.db"
     both = {"batters_faced": 12, "plate_appearances": 3, "pitcher_strikeouts": 5, "hits": 1}
@@ -118,3 +137,18 @@ def test_cod_verified_format_and_series_score(tmp_path):
                                   best_of=3, checked=AT.isoformat())}))
     result = roles.build(path, "cod", AT.isoformat())
     assert market(result, "cod:breakingpoint:1", "kd_ratio", "series")["avg"] == pytest.approx(20/3)
+
+
+def test_role_pages_equal_uninterrupted_scan(tmp_path):
+    path = tmp_path / "cbb/history.db"
+    store.append(path, [game("cbb", p, i, {"pts": p+i, "min": 22}, position="G")
+                        for i in range(1, 6) for p in (10, 2, 32)])
+    expected = roles.build(path, "cbb", AT.isoformat())
+    page = {}
+    for i in range(3):
+        batch = roles.build(path, "cbb", AT.isoformat(), deadline=roles.time.monotonic()+1, page=page)
+        if i < 2:
+            assert batch is None and len(page["partial"]["players"]) == i+1
+            page["after"] = page.pop("next")
+            page = json.loads(json.dumps(page))
+    assert batch == expected
