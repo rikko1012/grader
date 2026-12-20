@@ -428,7 +428,7 @@ def _hold_slots():
     return held
 
 
-def test_busy_slots_make_form_and_maps_a_retry_never_a_half_empty_tab(base, monkeypatch):
+def test_busy_slots_make_form_and_maps_a_retry_never_a_half_empty_tab(base, monkeypatch, tmp_path):
     """Form and maps catch a failed side as null; a busy read slot must instead be a 503 retry (a null side would be kept 90 s)."""
     from types import SimpleNamespace
     import research_api
@@ -437,7 +437,7 @@ def test_busy_slots_make_form_and_maps_a_retry_never_a_half_empty_tab(base, monk
     monkeypatch.setattr(R, "SLOT_WAIT", 0.05)
     monkeypatch.setattr(R, "FORM_LOADER", None)
     monkeypatch.setattr(R, "LEAGUE_LOADER", lambda a, b: (FX["league"]["def"], FX["league"]["events"], FX["league"]["ranks"]))
-    monkeypatch.setattr(R, "_league_path", lambda: str(Path(__file__).parent / "__no_such_dir__" / "league.json"))
+    monkeypatch.setattr(R, "_league_path", lambda: str(tmp_path / "league" / "league.json"))
     held = _hold_slots()
     try:
         with pytest.raises(research_cache.Busy):
