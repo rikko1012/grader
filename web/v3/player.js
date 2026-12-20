@@ -2386,9 +2386,9 @@
     }
   }
   var observer = typeof MutationObserver === 'function' ? new MutationObserver(function (changes) {
-    /* Dragging a split range updates a live preview inside the dialog. Only
-       applying the draft should rebuild the player's chart and official panels. */
-    if (changes.some(function (m) { return !m.target.closest || !m.target.closest('.v3s-modal'); })) schedule();
+    /* A draft range or an in-place game log sort does not change the chart.
+       Replacing a sorted table here can reset the reader's scroll position. */
+    if (changes.some(function (m) { return !m.target.closest || !m.target.closest('.v3s-modal,.v3s-log'); })) schedule();
   }) : null;
   V.onHub(function () {
     var box = document.getElementById('hub-detail');

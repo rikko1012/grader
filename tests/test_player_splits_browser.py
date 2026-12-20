@@ -64,6 +64,13 @@ FIXTURE = r"""
       return {...common,home:i%2===0,starter:i%4!==0,roof:i%2?'Open':'Closed',with_teammates:i%2?['First']:[],
         without_teammates:i%4===0?['First']:[],stats:{minutes:15+i,usage_pct:27+i/2,spread:i-12,qb_rating:96+i}};
     });
+    if (window.qaCase==='map-labels') rows.forEach((g,i)=>{
+      const names=[['Mirage','Inferno'],['Nuke','Mirage'],['Ancient','Dust2'],['Ancient','Nuke'],['Inferno','Dust2']];
+      const scores=[[24,18],[15,22],[23,22],[14,15],[21,22],[20,16],[13,18],[16,24],[24,22],[18,16]];
+      g.maps=names[i%names.length];g.values=scores[i%scores.length];g.value=g.stats.kills=g.values[0]+g.values[1];
+      g.map_details=g.maps.map((name,j)=>({n:j+1,name,kills:g.values[j],rounds:Math.floor(g.rounds/2)+(j?g.rounds%2:0)}));
+      if(i===20)g.value+=1; // A contradictory row must not draw the stack.
+    });
     const out = {identity:id,series:rows,source:r.sport==='cs2'?'HLTV':'Saved game logs',
       comparable:true,history_scope:r.market.period,matchup:{},tonight:{opponent_rank:8,lan:true,best_of:3,
       role:r.sport==='cs2'?'Entry':'',maps:r.sport==='cs2'?['Mirage']:undefined,win_pct:67,odds_expires_at:new Date(Date.now()+900000).toISOString()}};
@@ -258,11 +265,77 @@ def fit(p):
         return [...ctx.getImageData(0,0,1,1).data].slice(0,3).map(v=>v/255).map(v=>v<.04045?v/12.92:Math.pow((v+.055)/1.055,2.4))
           .reduce((sum,v,i)=>sum+[.2126,.7152,.0722][i]*v,.05);
       }
-      return [...document.querySelectorAll('[data-preset-name],[data-split-line],[data-split-metric],[data-rx-trial]')].filter(el=>{
+      return [...document.querySelectorAll('[data-preset-name],[data-split-line],[data-split-metric],[data-rx-trial],.v3s-jump select')].filter(el=>{
         const s=getComputedStyle(el), a=luminance(s.color), b=luminance(s.backgroundColor);
         return el.offsetWidth && Math.max(a,b)/Math.min(a,b)<4.5;
       }).map(el=>el.outerHTML);
     }""") == []
+
+
+@pytest.mark.parametrize('width,theme', [(320,'light'),(390,'dark'),(1280,'dark'),(1440,'light')])
+def test_map_labels_and_game_log_jump(browser,env,monkeypatch,width,theme):
+    c,p=open_fixture(browser,env,monkeypatch,{'width':width,'height':900},theme,mode='map-labels')
+    try:
+        suffix=f'{width}-{theme}'
+        box=p.locator('.v3p-c2')
+        box.evaluate("e=>e.scrollIntoView({block:'start'})")
+        last=box.locator('[data-v3p-bar="0"]')
+        assert last.locator('.v3s-part .v3s-slice strong').all_text_contents()==['24','18']
+        assert last.locator('.v3s-part .v3s-slice>span').all_text_contents()==['Mirage','Inferno']
+        assert 'M2 Inferno' in last.get_attribute('aria-label')
+        if width>=1200:
+            assert last.locator('.v3s-slice>span').first.is_visible()
+        assert box.locator('.v3s-slice').evaluate_all("""nodes=>nodes.every(el=>
+          !el.offsetWidth || (el.offsetWidth<=el.parentElement.clientWidth && el.offsetHeight<=el.parentElement.clientHeight))""")
+        assert box.locator('.v3s-scroll').evaluate("""el=>{
+          const bounds=el.getBoundingClientRect();
+          return [...el.querySelectorAll('[data-v3p-bar] small')].every(t=>getComputedStyle(t).visibility==='hidden' ||
+            (t.getBoundingClientRect().left>=bounds.left-1 && t.getBoundingClientRect().right<=bounds.right+1));
+        }""")
+        shot(p,'map-chart-'+suffix)
+        box.locator('[data-v3p-n="5"]').first.click()
+        assert last.locator('.v3s-slice strong').first.is_visible()
+        box.evaluate("e=>e.scrollIntoView({block:'start'})")
+        shot(p,'map-five-'+suffix)
+        box.locator('[data-v3p-n="all"]').first.click()
+        assert box.locator('[data-v3p-bar="20"] .v3s-part').count()==0
+        box.locator('.v3s-log summary').click()
+        log=box.locator('.v3s-log')
+        log.evaluate("e=>e.scrollIntoView({block:'start'})")
+        jump=log.locator('.v3s-jump select')
+        jump.wait_for()
+        assert jump.evaluate('e=>e.offsetHeight>=44')
+        jump.select_option(label='Opponent rank')
+        assert log.evaluate("""log=>{
+          const left=log.querySelector('td').getBoundingClientRect();
+          const target=log.querySelector('[data-field=opponent_rank]').getBoundingClientRect();
+          const viewport=log.querySelector('.v3p-c2__scroll');
+          return viewport.scrollLeft>0 && Math.abs(viewport.getBoundingClientRect().left-left.left)<2 &&
+            target.left>=left.right && target.right<=viewport.getBoundingClientRect().right;
+        }""")
+        y=log.bounding_box()['y']
+        assert log.locator('th').first.evaluate("e=>!['rgba(0, 0, 0, 0)','transparent'].includes(getComputedStyle(e).backgroundColor)")
+        log.locator('button[data-field=opponent_rank]').click()
+        assert log.locator('th[aria-sort]').get_attribute('aria-sort')=='ascending'
+        assert abs(log.bounding_box()['y']-y)<25
+        assert log.locator('tbody tr').first.get_attribute('data-v3s-row')=='0'
+        # Repeat on the exact target without the test runner scrolling it into
+        # view again. Any jump between clicks now misses the button and fails.
+        header=log.locator('button[data-field=opponent_rank]').bounding_box()
+        point=(header['x']+header['width']/2,header['y']+header['height']/2)
+        p.mouse.click(*point)
+        assert log.locator('tbody tr').first.get_attribute('data-v3s-row')=='23'
+        p.mouse.click(*point)
+        assert log.locator('tbody tr').first.get_attribute('data-v3s-row')=='0'
+        assert abs(log.bounding_box()['y']-y)<25
+        jump.select_option(label='Maps')
+        log.evaluate("e=>e.scrollIntoView({block:'start'})")
+        shot(p,'map-log-'+suffix)
+        jump.select_option(label='Date')
+        assert log.locator('.v3p-c2__scroll').evaluate('e=>e.scrollLeft<1')
+        fit(p)
+    finally:
+        c.close()
 
 
 def test_all_thin_price_bins_give_counts_and_usable_actions(browser,env,monkeypatch):

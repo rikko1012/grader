@@ -209,6 +209,7 @@
     if (!c) return;
     c.controller?.abort();
     c.chartResize?.disconnect();
+    c.logResize?.disconnect();
     clearTimeout(c.timer);
     clearTimeout(c.expiry);
     cancelEstimate(c);
@@ -555,12 +556,44 @@
     if (!isList(g.maps) || g.maps.length < 2 || !isList(g.values) || g.maps.length !== g.values.length || !(g.value > 0)
         || !g.values.every(x => num(x) && x >= 0) || Math.abs(g.values.reduce((a, b) => a + b, 0) - g.value) > 1e-6) return null;
     const names = g.maps.map((m, i) => 'M' + (i + 1) + (mapName(m) ? ' ' + mapName(m) : '') + ' · ' + g.values[i]);
-    const html = g.values.map((x, i) => x ? '<span class="v3s-part" style="height:' + (x * 100 / g.value).toFixed(4)
-      + '%" title="' + esc(names[i]) + '" aria-hidden="true"></span>' : '').join('');
+    const html = g.values.map((x, i) => {
+      if (!x) return '';
+      const value = String(x), name = mapName(g.maps[i]);
+      // The exact, full map label remains on the parent button and in its
+      // detail row, including on bars too short or narrow for interior text.
+      const tag = '<span class="v3s-slice' + (value.length > 2 ? ' is-wide' : '') + '"><strong>' + esc(value)
+        + '</strong>' + (name ? '<span>' + esc(name) + '</span>' : '') + '</span>';
+      return '<span class="v3s-part" style="height:' + (x * 100 / g.value).toFixed(4)
+        + '%" title="' + esc(names[i]) + '" aria-hidden="true">' + tag + '</span>';
+    }).join('');
     return {label: names.join(', '), html};
   }
   function flags(g) {
     return [g.high_round === true && 'Long map', g.blowout === true && 'Blowout'].filter(Boolean).join(' · ');
+  }
+  function compareLog(x, y, dir) {
+    const missingX = x == null || x === '', missingY = y == null || y === '';
+    if (missingX || missingY) return +missingX - +missingY;
+    return dir * (num(x) && num(y) ? x - y : String(x).localeCompare(String(y), 'en', {numeric:true}));
+  }
+  function sortLog(c, key) {
+    // Preserve the live scroll container, focus and chart. Replacing the
+    // entire player card when sorting a long table can jump to its top in iOS.
+    const table = c.logTable?.querySelector('table'), data = c.logData;
+    const column = data?.used.find(([k]) => k === key);
+    if (!table || !column || data.rows.length !== table.tBodies[0].rows.length) return;
+    c.sortDir = c.sortKey === key ? -c.sortDir : (['date', 'value'].includes(key) ? -1 : 1);
+    c.sortKey = key;
+    const body = table.tBodies[0], get = column[2], dir = c.sortDir;
+    const ordered = [...body.rows].map(row => ({row, i:+row.dataset.v3sRow, value:get(data.rows[+row.dataset.v3sRow])}));
+    ordered.sort((a,b) => compareLog(a.value, b.value, dir) || a.i - b.i);
+    body.replaceChildren(...ordered.map(x => x.row));
+    [...table.tHead.rows[0].cells].forEach((cell, i) => {
+      const [k, name] = data.used[i];
+      if (k === key) cell.setAttribute('aria-sort', dir === 1 ? 'ascending' : 'descending');
+      else cell.removeAttribute('aria-sort');
+      cell.firstElementChild.textContent = name + (k === key ? (dir === 1 ? ' ↑' : ' ↓') : '');
+    });
   }
   function log(c, rows, stat) {
     const columns = [
@@ -570,7 +603,9 @@
       ['at', 'At line', g => c.line == null ? '' : g.value === c.line ? 'Push' : g.value > c.line ? 'Over' : 'Under'],
       ['flags', 'Flags', flags]
     ];
-    for (const f of c.fields.values()) {
+    const first = ['maps', 'opponent_rank', 'rounds', 'win_pct'];
+    const byPriority = field => first.includes(field.key) ? first.indexOf(field.key) : first.length;
+    for (const f of [...c.fields.values()].sort((a, b) => byPriority(a) - byPriority(b))) {
       const k = f.key;
       if (['opponent', 'odds', 'high_round', 'blowout', 'value'].includes(k)) continue;
       if (k === 'maps') columns.push([k, f.label, g => (g.maps || []).map((m, i) => [mapName(m), num(g.values?.[i]) ? g.values[i] : ''].join(' ').trim()).join(' · ')]);
@@ -580,20 +615,54 @@
     const sort = used.find(([key]) => c.sortKey === key) || used[0];
     if (!sort) return '';
     const dir = sort[0] === c.sortKey ? c.sortDir : -1;
-    const ordered = rows.slice().sort((a, b) => {
-      const x = sort[2](a), y = sort[2](b), missingX = x == null || x === '', missingY = y == null || y === '';
-      if (missingX || missingY) return +missingX - +missingY;
-      return dir * (num(x) && num(y) ? x - y : String(x).localeCompare(String(y), 'en', {numeric: true}));
-    });
+    c.logData = {rows, used};
+    const ordered = rows.map((g, i) => ({g, i, value:sort[2](g)})).sort((a,b) => compareLog(a.value, b.value, dir) || a.i - b.i);
     const th = used.map(([k, name]) => '<th scope="col"' + (sort[0] === k ? ' aria-sort="' + (dir === 1 ? 'ascending' : 'descending') + '"' : '') + '>'
       + button('sort', esc(name) + (sort[0] === k ? (dir === 1 ? ' ↑' : ' ↓') : ''), 'data-field="' + esc(k) + '"') + '</th>').join('');
-    return '<details class="v3p-c2__tbl v3s-log"><summary>Game log · ' + rows.length + ' results</summary>'
+    const jump = '<label class="v3s-jump" hidden>Jump to column<select aria-label="Jump to game log column"><option value="">Choose a stat</option>'
+      + used.map(([, name], i) => '<option value="' + i + '">' + esc(name) + '</option>').join('') + '</select></label>';
+    return '<details class="v3p-c2__tbl v3s-log"><summary>Game log · ' + rows.length + (rows.length === 1 ? ' result' : ' results') + '</summary>' + jump
       + '<div class="v3p-c2__scroll" tabindex="0" role="region" aria-label="Sortable game log"><table><thead><tr>' + th + '</tr></thead><tbody>'
-      + ordered.map(g => '<tr>' + used.map(([k, , get]) => {
+      + ordered.map(({g,i}) => '<tr data-v3s-row="' + i + '">' + used.map(([k, , get]) => {
         const v = get(g);
         const val = v == null || v === '' ? '—' : esc(num(v) ? fmt(v) : v);
         return '<td class="sc-num">' + (k === 'at' ? '<span class="v3s-at is-' + v.toLowerCase() + '">' + val + '</span>' : val) + '</td>';
       }).join('') + '</tr>').join('') + '</tbody></table></div></details>';
+  }
+  function bindLog(c, table) {
+    if (table === c.logTable) return;
+    c.logTable = table;
+    c.logResize?.disconnect();
+    if (!table) return;
+    const scroll = table.querySelector('.v3p-c2__scroll'), jump = table.querySelector('.v3s-jump');
+    const picker = jump.querySelector('select'), columns = table.querySelectorAll('thead th');
+    const update = () => {
+      if (!table.open || !scroll.clientWidth) return;
+      jump.hidden = scroll.scrollWidth <= scroll.clientWidth + 1;
+      scroll.style.setProperty('--log-date', Math.ceil(columns[0].getBoundingClientRect().width) + 'px');
+    };
+    const show = (i, align) => {
+      if (!columns[i]) return;
+      if (i === 0) { scroll.scrollLeft = 0; return; }
+      const cell = columns[i].getBoundingClientRect(), left = columns[0].getBoundingClientRect().right;
+      if (align || cell.left < left || cell.right > scroll.getBoundingClientRect().right)
+        scroll.scrollLeft += cell.left - left;
+    };
+    picker.addEventListener('change', () => {
+      if (picker.value !== '') show(Number(picker.value), true);
+      picker.value = '';
+    });
+    scroll.addEventListener('focusin', e => {
+      const th = e.target.closest('th');
+      if (th) show(th.cellIndex, false);
+    });
+    table.addEventListener('toggle', update);
+    if (window.ResizeObserver) {
+      c.logResize = new ResizeObserver(update);
+      c.logResize.observe(scroll);
+      c.logResize.observe(scroll.querySelector('table'));
+    }
+    update();
   }
   // The card can repaint on an offer update. Decorate each new plot only once.
   // Preserve the original button, accessible label and per-map contents.
@@ -656,6 +725,12 @@
     const first = Math.max(0, Math.min(n - visible, Math.round(chart.scrollLeft / stride)));
     if (grid.first === first) return;
     grid.first = first;
+    // A date may extend beyond its bar. Suppress labels for the two
+    // off-screen neighbours rather than showing a clipped date at the edge.
+    for (const [i, label] of grid.shownDates) {
+      const visibility = i >= first && i < first + visible ? 'visible' : 'hidden';
+      if (label.style.visibility !== visibility) label.style.visibility = visibility;
+    }
     range.style.setProperty('--window-start', (100 * first / n) + '%');
     range.lastElementChild.firstChild.data = 'Swipe · ' + (first + 1) + '–' + (first + visible) + ' of ' + n;
   }
@@ -675,11 +750,16 @@
     const activeIndex = dates.findIndex(el => el.parentElement.getAttribute('aria-pressed') === 'true');
     const anchor = activeIndex < 0 ? n - 1 : activeIndex;
     const spacing = Math.max(1, Math.ceil((Math.max(...dates.map(el => el.offsetWidth)) + 7) / stride));
-    dates.forEach((el,i) => { el.style.visibility = (anchor - i) % spacing === 0 ? 'visible' : 'hidden'; });
+    const shownDates = [];
+    dates.forEach((el,i) => {
+      const show = (anchor - i) % spacing === 0;
+      if (show) shownDates.push([i, el]);
+      el.style.visibility = show ? 'visible' : 'hidden';
+    });
     const canScroll = chart.scrollWidth > width + 1;
     chart.tabIndex = canScroll ? 0 : -1;
     if (end) chart.scrollLeft = chart.scrollWidth;
-    Object.assign(chart.__grid, {stride, visible, first:null});
+    Object.assign(chart.__grid, {stride, visible, shownDates, first:null});
     range.hidden = !canScroll;
     range.style.setProperty('--window-size', (100 * visible / n) + '%');
     rangePosition(chart);
@@ -721,6 +801,7 @@
       table.open = true;
       table.querySelector('.v3p-c2__scroll').scrollLeft = old.left || 0;
     }
+    bindLog(c, table);
     if (c.chart !== chart) {
       c.chartResize?.disconnect();
       c.chart = chart;
@@ -1031,10 +1112,7 @@
       c.box.querySelector('[data-v3p-tab=results]')?.click();
       return;
     }
-    if (action === 'sort') {
-      c.sortDir = c.sortKey === key ? -c.sortDir : (['date', 'value'].includes(key) ? -1 : 1);
-      c.sortKey = key; c.redraw(); return;
-    }
+    if (action === 'sort') return sortLog(c, key);
     if (action === 'lower' || action === 'raise') {
       changeLine(c, +(c.line + (action === 'lower' ? -1 : 1) * stepSize(c)).toFixed(6));
       return;

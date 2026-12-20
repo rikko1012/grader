@@ -303,7 +303,7 @@ html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-estimate .v3s-verified>b{font:70
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-log .v3p-c2__scroll{border:1px solid var(--c-line);border-radius:12px;scrollbar-width:thin;scrollbar-color:var(--c-line2) transparent}
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-log .v3p-c2__scroll :is(td,th){padding:0 14px}
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-log .v3p-c2__scroll td{height:44px;white-space:nowrap}
-html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-log .v3p-c2__scroll th{background:var(--c-raise);box-shadow:0 1px 0 var(--c-line)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-log .v3p-c2__scroll th{background:var(--c-raise)!important;box-shadow:0 1px 0 var(--c-line)}
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-log .v3p-c2__scroll th button{padding:0;min-width:44px;justify-content:flex-start}
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-log .v3s-at{font-weight:600}
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-log .v3s-at.is-over{color:color-mix(in srgb,var(--c-over) 82%,var(--c-text))}
@@ -430,3 +430,31 @@ html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-ranks li b,html[data-ui-v3] #u-h
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-odds .v3s-table :is(td,th){padding-inline:2px;font-size:12px}
 html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-odds .v3s-table td button{padding-inline:0;font-size:13px}
 }
+
+/* Keep both scales readable. Compact map labels stay off very short segments. */
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 [data-split-chart] .v3p-c2__bar i .v3s-part{container:split-segment / size;display:grid;place-items:center}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 [data-split-chart] .v3s-slice{display:none;max-width:calc(100% - 4px);box-sizing:border-box;border-radius:5px;background:color-mix(in srgb,var(--c-bg) 96%,transparent);color:var(--c-text);font:500 11px/1.25 var(--c-body);font-variant-numeric:tabular-nums;letter-spacing:-.015em;text-align:center;pointer-events:none;position:relative;z-index:2}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 [data-split-chart] .v3s-slice strong{display:block;font:650 12px/1.25 var(--c-body);font-variant-numeric:tabular-nums}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 [data-split-chart] .v3s-slice>span{display:none;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+@container split-segment (min-width:25px) and (min-height:44px){
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 [data-split-chart] .v3s-slice:not(.is-wide){display:block;padding:2px 3px}
+}
+@container split-segment (min-width:44px) and (min-height:44px){
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 [data-split-chart] .v3s-slice.is-wide{display:block;padding:2px 3px}
+}
+@container split-segment (min-width:52px) and (min-height:64px){
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 [data-split-chart] .v3s-slice>span{display:block}
+}
+
+/* The first date stays visible when browsing a wide log of supporting stats. */
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-log>summary{gap:10px;list-style:none}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-log>summary::after{content:"";display:block;width:7px;height:7px;border:solid currentColor;border-width:0 1.5px 1.5px 0;transform:translateY(-2px) rotate(45deg)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-log[open]>summary::after{transform:translateY(2px) rotate(-135deg)}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-log .v3s-jump:not([hidden]){display:flex;gap:12px;align-items:center;justify-content:space-between;font-size:13px;font-weight:500;color:var(--c-muted);margin:0 0 10px}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-log .v3s-jump select{width:min(58%,260px);min-width:0;min-height:44px;padding:5px 8px;border:1px solid var(--c-line2)!important;border-radius:10px;color:var(--c-text)!important;-webkit-text-fill-color:var(--c-text);background-color:var(--c-raise)!important;font:500 16px/1.3 var(--c-body);cursor:pointer;color-scheme:inherit}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-log .v3s-jump select:focus-visible{outline:2px solid var(--c-blue);outline-offset:2px}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-log .v3p-c2__scroll{scroll-padding-inline-start:var(--log-date);isolation:isolate}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-log .v3p-c2__scroll table{border-collapse:separate;border-spacing:0}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-log .v3p-c2__scroll tr>:first-child{position:sticky;left:0;background:var(--c-raise);box-shadow:1px 0 0 var(--c-line);z-index:1}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-log .v3p-c2__scroll tr>th{z-index:2}
+html[data-ui-v3] #u-hub #hub-detail.v3p-l3 .v3s-log .v3p-c2__scroll tr>th:first-child{z-index:3;box-shadow:1px 1px 0 var(--c-line)}
