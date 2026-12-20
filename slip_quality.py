@@ -383,13 +383,13 @@ def _sports_push_basis(rec):
 
 
 def research_push_on():
-    """sp-1 (audit 2026-11-28, DEFAULT OFF, grade-moving: it changes rank_p and the all-hit chance a slip shows). An NBA / NFL leg's
-    ranked chance comes from its sport's chance band (pushes counted out) and never had the push chance taken off, while CS2 and
-    soccer / tennis legs do ("a push is not a win"), so on a whole-number Underdog line its all-hit chance is overstated by the push
-    share. SLIP_RESEARCH_PUSH=1 takes it off; unset or anything else = today's numbers byte for byte. Replay:
-    scripts/replay_research_push.py."""
+    """sp-1 (audit 2026-11-28; DEFAULT ON since 2026-12-20). An untyped NBA / NFL leg's ranked chance comes from its sport's chance
+    band (pushes counted out) and never had the push chance taken off, while CS2, Dota and soccer / tennis legs do ("a push is not
+    a win"), so on a whole-number line its all-hit chance was overstated by the push share. Typed records (chance_basis, the
+    SCOUT_BATCH_PUSH_BASIS path) already take it off once and never reach this branch. No grade, chance or stake change: only
+    rank_p and the slip's all-hit chance. Rollback SLIP_RESEARCH_PUSH=0. Replay: scripts/replay_research_push.py."""
     import os
-    return os.environ.get("SLIP_RESEARCH_PUSH") == "1"
+    return os.environ.get("SLIP_RESEARCH_PUSH", "1").strip().lower() not in ("0", "false", "off", "no")
 
 
 def make_leg(rec, table):
@@ -419,7 +419,7 @@ def make_leg(rec, table):
     elif (dota or rec["sport"] in EXPANSION_SPORTS) and _num(sc.get("p_push")) and 0 < sc["p_push"] < 1:
         q *= 1 - sc["p_push"]                       # soccer / tennis chances are stated on a non-push result; all_hit multiplies rank_p
     elif rec["sport"] in ("nba", "nfl") and research_push_on() and _num(sc.get("p_push")) and 0 < sc["p_push"] < 1:
-        q *= 1 - sc["p_push"]                       # sp-1 (default OFF): a whole-number NBA / NFL line's push is not a win either
+        q *= 1 - sc["p_push"]                       # sp-1 (default ON, =0 rollback): a whole-number NBA / NFL line's push is not a win either
     selection = {}
     if rec["sport"] in ("nba", "nfl") and rec.get("_ab_profile"):
         import auto_build_evidence

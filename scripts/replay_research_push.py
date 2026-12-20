@@ -1,4 +1,4 @@
-"""Replay of sp-1 (slip_quality.research_push_on, SLIP_RESEARCH_PUSH=1, default OFF): how many NBA / NFL pool legs and generated
+"""Replay of sp-1 (slip_quality.research_push_on, default ON since 2026-12-20, rollback SLIP_RESEARCH_PUSH=0): how many NBA / NFL pool legs and generated
 slips move when a whole-number line's push chance is taken off the ranked chance. Read-only, no network.
 
 usage: python scripts/replay_research_push.py <board.json> [<board.json> ...]

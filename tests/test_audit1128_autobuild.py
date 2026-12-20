@@ -422,18 +422,25 @@ def test_stake_rule_is_explicit_per_sport_and_capped_cs2_stays_out():
 
 # ------------------------------------------------------------------------------------------------ sp-1 NBA / NFL push (default OFF)
 
-def test_nba_push_chance_is_taken_off_only_behind_its_switch(monkeypatch):
+def test_nba_push_chance_is_taken_off_by_default_and_the_rollback_restores_it(monkeypatch):
+    """sp-1 default ON since unpark-1220; SLIP_RESEARCH_PUSH=0 is the rollback (the push is ignored as before)."""
     now = datetime.now(timezone.utc)
     r = rec("nba", side="under", p=0.6, p_push=0.15, line=3.0, now=now)
-    monkeypatch.delenv("SLIP_RESEARCH_PUSH", raising=False)
+    monkeypatch.setenv("SLIP_RESEARCH_PUSH", "0")
     off = sq.make_leg(r, None)
-    assert off["rank_p"] == sq.ranked_chance("nba", "points", "under", 0.6, 0.15, True, None)[0]      # today: push ignored
-    monkeypatch.setenv("SLIP_RESEARCH_PUSH", "1")
-    on = sq.make_leg(r, None)
+    assert off["rank_p"] == sq.ranked_chance("nba", "points", "under", 0.6, 0.15, True, None)[0]      # rollback: push ignored
+    monkeypatch.delenv("SLIP_RESEARCH_PUSH", raising=False)
+    on = sq.make_leg(r, None)                                                                         # default
+    assert sq.research_push_on()
     assert abs(on["rank_p"] - off["rank_p"] * 0.85) < 1e-12
     assert sq.all_hit([on]) < sq.all_hit([off])
-    monkeypatch.setenv("SLIP_RESEARCH_PUSH", "0")
-    assert sq.make_leg(r, None) == off
+    assert on["p"] == off["p"] == 0.6                                                                 # the printed chance never moves
+    for v in ("1", "on"):
+        monkeypatch.setenv("SLIP_RESEARCH_PUSH", v)
+        assert sq.make_leg(r, None) == on
+    for v in ("false", "off"):
+        monkeypatch.setenv("SLIP_RESEARCH_PUSH", v)
+        assert sq.make_leg(r, None) == off
 
 
 def test_a_league_that_never_answered_keeps_the_15_minute_table(monkeypatch):
