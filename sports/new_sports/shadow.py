@@ -301,12 +301,13 @@ def _int_cursor(led, name):
         return 0
 
 
-def _note_skipped(led, active, attempted, outcomes, report):
-    """svc-1220 (NS-6): count the runs in a row in which a sport with chosen quotes got NO attempt because the capture
-    budget ran out (cursor skipped_runs:<sport>); its first attempt clears it. A busy ledger keeps the previous value."""
+def _note_skipped(led, active, first, attempted, outcomes, report):
+    """svc-1220 (NS-6): skipped_runs:<sport> counts the runs in a row in which a sport with chosen quotes got NO attempt
+    because the capture budget ran out while another sport went first. Its first turn (`first`) or any attempt clears it.
+    A busy ledger keeps the previous value."""
     for sport in sorted(active):
         prev = _int_cursor(led, f"skipped_runs:{sport}")
-        if attempted[sport]:
+        if sport == first or attempted[sport]:
             nxt = 0
         elif outcomes[sport, "not_attempted_budget"]:
             nxt = prev + 1
@@ -601,18 +602,22 @@ def run(root, *, now=None, env=None, max_offers=MAX_OFFERS, max_settle=MAX_SETTL
             # slates have had a turn. Never postpone a league on its own first turn.
             ranked = [s for s in order if queues.get(s)]
             # svc-1220 (NS-6, live 2026-12-20 01:45 / 02:13Z: CBB not_attempted_budget 93 then 221, 0 forecasts, while
-            # NHL inserted 32 / 191): a sport whose whole turn the capture budget skipped last run (the cold-warm skip
-            # below or a spent share) is OWED one turn - it sorts right after the first sport and is exempt from the
-            # cold-warm skip once; the cursor clears on its first attempt. Sport-agnostic; the population read keeps its
-            # own deadline (pops.deadline) and the RSS guard. Rollback SCOUT_NS_OWED_TURN=0.
-            owed = set()
-            if ranked and env.get("SCOUT_NS_OWED_TURN", "1") == "1":
-                owed = {s for s in ranked[1:] if _int_cursor(led, f"skipped_runs:{s}") > 0}
-                if owed:
-                    report["owed_turn"] = sorted(owed)
+            # NHL inserted 32 / 191): a sport whose whole turn the capture budget skipped in the last run (the cold-warm
+            # skip below or a spent share) and that the rotation rescue did not move first is OWED its first turn: the
+            # oldest debt goes first this run - the same first turn every sport already gets in rotation (never skipped
+            # on its warm cost; an urgent CoD slate still goes before it). The debt clears once the sport had that
+            # first turn, whatever its outcome, so a population that never fits cannot hold the first place twice in a
+            # row. Sport-agnostic; the population read deadline and RSS guard are unchanged. Rollback SCOUT_NS_OWED_TURN=0.
+            owed_on = env.get("SCOUT_NS_OWED_TURN", "1") == "1"
             if ranked:
-                ranked[1:] = sorted(ranked[1:], key=lambda s: (s not in owed,
-                                                               float(_cursor(led,f"warm_seconds:{s}","0")) >= 20))
+                ranked[1:] = sorted(ranked[1:],key=lambda s:float(_cursor(led,f"warm_seconds:{s}","0")) >= 20)
+            if ranked and owed_on:
+                debt = {s: _int_cursor(led, f"skipped_runs:{s}") for s in ranked[1:]}
+                owed = max((s for s in ranked[1:] if debt[s] > 0), key=lambda s: debt[s], default=None)
+                if owed is not None:
+                    ranked.remove(owed)
+                    ranked.insert(0, owed)
+                    report["owed_turn"] = owed
             chosen.sort(key=lambda c: (-1 if priority and c[2] == "cod" else ranked.index(c[2]), c[0]))
             sports_left = Counter(c[2] for c in chosen)
             # Rotate past the first active sport, even if the process is killed
@@ -641,7 +646,7 @@ def run(root, *, now=None, env=None, max_offers=MAX_OFFERS, max_settle=MAX_SETTL
                     # Don't pay for a population that won't fit. A sport always
                     # gets its first turn regardless of the prior measurement.
                     cold = float(_cursor(led, f"warm_seconds:{sport}", "0"))
-                    if sport != first_active and sport not in owed and cold > 0 and remaining < cold * 1.15 + 2:
+                    if sport != first_active and cold > 0 and remaining < cold * 1.15 + 2:
                         share_end = elapsed[0]
                         halt = "budget"
                 elif not halt and elapsed[0] >= share_end:
@@ -717,7 +722,8 @@ def run(root, *, now=None, env=None, max_offers=MAX_OFFERS, max_settle=MAX_SETTL
                 if len(pending) >= 16:
                     commit_attempts()
             commit_attempts()
-            _note_skipped(led, {c[2] for c in chosen}, attempted, by_sport, report)
+            if owed_on:
+                _note_skipped(led, {c[2] for c in chosen}, first_active, attempted, by_sport, report)
             # Only after all receipts commit. A crash still leaves the normal
             # first-turn rotation above. Do not change an urgent CoD turn.
             if (not stop and not archive and not priority and not errors and cap["not_attempted_budget"]

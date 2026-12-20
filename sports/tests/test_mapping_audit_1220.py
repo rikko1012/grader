@@ -33,7 +33,8 @@ def test_complete_run_is_marked_complete_with_stage_timings(built):
     out = mapping_audit.run(con, "nba", now=NOW)
     con.close()
     assert out["complete"] is True and out["stopped_in"] is None
-    assert set(out["stage_s"]) >= {"reference", "slate", "no_game_identities", "no_game_offers"}
+    assert set(out["stage_s"]) >= {"reference", "slate_identities", "slate", "no_game_identities", "no_game_offers"}
+    assert out["slate_identities"] >= 1
     assert out["checks"]["player_unresolved"]["count"] == 1 and out["checks"]["event_unresolved"]["count"] == 1
     assert out["no_game_identities"] >= 1
 
@@ -57,20 +58,63 @@ def test_spent_budget_writes_an_incomplete_file_instead_of_being_killed(built):
     con.close()
     doc = json.loads((snapshots.snap_root() / "nba" / "mapping_audit.json").read_text(encoding="utf-8"))
     assert doc["complete"] is False and out["complete"] is False
-    assert doc["stopped_in"] in ("reference", "slate", "no_game_identities", "no_game_offers")
+    assert doc["stopped_in"] in ("reference", "slate_identities", "slate", "no_game_identities", "no_game_offers")
     assert doc["offers_checked"] == out["offers_checked"] and isinstance(doc["stage_s"], dict)
 
 
-def test_incomplete_or_missing_league_goes_first(tmp_path):
-    for lg, doc in (("nba", {"as_of": "2026-12-20T01:00:00Z", "complete": True}),
-                    ("nfl", {"as_of": "2026-12-20T02:00:00Z", "complete": False})):
-        (tmp_path / lg).mkdir()
-        (tmp_path / lg / "mapping_audit.json").write_text(json.dumps(doc), encoding="utf-8")
-    assert mapping_audit.order(["nba", "nfl"], tmp_path) == ["nfl", "nba"]
-    (tmp_path / "nfl" / "mapping_audit.json").write_text(json.dumps({"as_of": "2026-12-20T02:00:00Z"}),
-                                                          encoding="utf-8")    # an old file (no field) = complete
-    assert mapping_audit.order(["nfl", "nba"], tmp_path) == ["nba", "nfl"]      # the oldest complete file first
-    assert mapping_audit.order(["nba", "nfl", "cbb"], tmp_path)[0] == "cbb"     # no file: first
+def test_deadline_fires_inside_the_slate_seeks(built, monkeypatch):
+    """The slate's per-identity seeks are where a big league spends its time: the deadline must stop them and the file
+    must still be written (one-game slate)."""
+    calls = []
+    real = mapping_audit._Clock.check
+
+    def check(self):
+        calls.append(self.current)
+        if self.current == "slate":
+            raise mapping_audit.Deadline(self.current)
+        return real(self)
+    monkeypatch.setattr(mapping_audit._Clock, "check", check)
+    con = store.connect()
+    _seed(con)
+    out = mapping_audit.run(con, "nba", now=NOW, deadline=10 ** 12)
+    con.close()
+    doc = json.loads((snapshots.snap_root() / "nba" / "mapping_audit.json").read_text(encoding="utf-8"))
+    assert "slate" in calls and doc["complete"] is False and doc["stopped_in"] == "slate" == out["stopped_in"]
+    assert doc["offers_checked"] == 0
+
+
+def test_league_that_always_spends_the_budget_never_starves_the_other(tmp_path):
+    """Oldest as_of first, missing file first; a cut league's partial file moves its as_of on, so the other league goes
+    first next run."""
+    def write(lg, as_of, complete=True):
+        (tmp_path / lg).mkdir(exist_ok=True)
+        (tmp_path / lg / "mapping_audit.json").write_text(json.dumps({"as_of": as_of, "complete": complete}),
+                                                          encoding="utf-8")
+    assert mapping_audit.order(["nba", "nfl"], tmp_path) == ["nba", "nfl"]          # no files: given order
+    write("nba", "2026-12-20T01:00:00Z")
+    assert mapping_audit.order(["nba", "nfl"], tmp_path) == ["nfl", "nba"]          # no file first
+    write("nfl", "2026-12-20T02:00:00Z", complete=False)                            # NFL cut by the deadline
+    assert mapping_audit.order(["nba", "nfl"], tmp_path) == ["nba", "nfl"]          # the older NBA first next run
+    write("nba", "2026-12-20T03:00:00Z", complete=False)                            # NBA cut too
+    assert mapping_audit.order(["nba", "nfl"], tmp_path) == ["nfl", "nba"]          # alternates
+
+
+def test_index_read_equivalence_holds_with_the_deadline_clock(built):
+    """The existing equivalence (test_market_view) with a live, never-expiring deadline clock."""
+    from sports.snapshots import _latest, _slate_offers
+    con = store.connect()
+    _seed(con)
+    store.put(con, book("fanduel", "fd:moved", observed_at="2026-10-23T20:50:00Z"))
+    store.put(con, book("fanduel", "fd:moved", event_id=None, observed_at="2026-10-23T20:56:00Z"))
+    events = {e.event_id: e for _, e, _ in _latest(con, "event", "league = ?", ["nba"], NOW)}
+    upcoming = sorted(eid for eid, e in events.items() if (e.start_utc or "") > NOW)
+    ref = sorted(rid for rid, o, _m in _slate_offers(con, "nba", upcoming, NOW)
+                 if o.availability == "open" and o.event_id in upcoming)
+    got = sorted(rid for rid, o in mapping_audit._open_offers(con, "nba", events, NOW,
+                                                              mapping_audit._Clock(10 ** 12, Mono(0.001)))
+                 if o.event_id is not None)
+    con.close()
+    assert got == ref and len(ref) >= 1
 
 
 def test_main_budget_reaches_no_league_once_spent(built, monkeypatch, capsys):
@@ -97,6 +141,10 @@ def test_admin_route_shows_complete(built):
 
 def test_scheduler_passes_a_budget_under_the_kill(monkeypatch):
     monkeypatch.setenv("SPORTS_MEMORY_MB", "2048")
+    monkeypatch.delenv("SPORTS_MAPPING_AUDIT_BUDGET_S", raising=False)
     spec = scheduler.default_jobs()["mapping-audit"]
     argv = spec["argv"]
     assert "--budget-s" in argv and float(argv[argv.index("--budget-s") + 1]) + 30 <= spec["timeout_s"]
+    assert argv[argv.index("--budget-s") + 1] == str(mapping_audit.BUDGET_S)
+    monkeypatch.setenv("SPORTS_MAPPING_AUDIT_BUDGET_S", "0")                        # rollback: no in-child deadline
+    assert "--budget-s" not in scheduler.default_jobs()["mapping-audit"]["argv"]
