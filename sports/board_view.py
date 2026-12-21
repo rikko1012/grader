@@ -587,10 +587,12 @@ def sanity_check(mu, line, lean, l10=None, chances=(), last_at=None, now=None, p
     code = role_check(mu, line, chances) if role else None     # role=False: gradecheck's history (not shown then)
     if code:
         return code
+    if (played is not None and played <= 0) or (l10 is not None and l10[3] <= 0):
+        return "thin"
     if ((played is not None and played < THIN_MIN) or (l10 is not None and l10[3] < THIN_MIN)) \
             and not _ga_open("SPORTS_THIN_OPEN"):      # ga-1: a minimum-games hold (rollback SPORTS_THIN_OPEN=0)
         return "thin"
-    if last_at and now and not _ga_open("SPORTS_STALE_OPEN"):   # ga-1: data-age hold (rollback SPORTS_STALE_OPEN=0)
+    if last_at and now:
         gap = _days_between(last_at, now)
         if gap is not None and gap > STALE_DAYS:
             return "stale"
@@ -1286,6 +1288,15 @@ def quote_x_base(league, stat, po, pu, mu, line, mkc, l10=None, iv=None, raw=Non
     from gradecore import open_grades
     with open_grades.base():
         bx, bcode = _quote_x_gates(*args, **kw)
+    # A malformed distribution is never a valid fallback forecast. Some
+    # providers omit push mass, so only enforce the upper bound in that case.
+    probs = (po, pu) if model_pp is None else (po, pu, model_pp)
+    if (any(not _num(p) or p < 0 or p > 1 for p in probs)
+            or sum(probs) > 1.0002 or (model_pp is not None and sum(probs) < 0.9998)
+            or str(calfb or "").startswith("invalid-input")):
+        if bx.get("gr") in ("A", "B", "C"):
+            return {"b": "invalid", "t": "Invalid forecast", "v": SANITY_VERSION}, None
+        return bx, bcode
     x, code = _quote_x_gates(*args, **kw)
     if x == bx and code == bcode:
         return bx, bcode

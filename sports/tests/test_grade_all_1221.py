@@ -62,7 +62,6 @@ def test_switches_letters_only_and_master_closes_all(monkeypatch):
 LINE, MU = 7.5, 9.0
 CASES = {   # flag -> (quote_x_base kwargs, expected base hold code / mark)
     "SPORTS_THIN_OPEN": dict(view={"played": 1}),
-    "SPORTS_STALE_OPEN": dict(view={"played": 20, "to10": "2024-01-01T00:00:00Z"}, now="2026-12-21T00:00:00Z"),
     "SPORTS_L10_OPEN": dict(l10=[2, 8, 0, 10]),
     "SPORTS_CAP3_NOPRICE_OPEN": dict(platform="fanduel"),
     "SPORTS_CALFB_OPEN": dict(calfb="identity-prior"),
@@ -358,3 +357,15 @@ def test_expansion_carry_follows_the_base_rules():
     opened = ee.apply(_exp(), _fit(2, "failed"), {}, frozenset(), 5)
     assert ee.carry_ok(dict(opened, **_fit(2, "failed")), None, frozenset(), 5) is False
     assert ee.carry_ok(dict(_exp(), **_fit(8, "passed")), None, frozenset(), 5) is True
+
+
+@pytest.mark.parametrize("view", [{"played": 0}, {"played": 20, "to10": "2024-01-01T00:00:00Z"}])
+def test_empty_and_expired_stat_samples_stay_held(view):
+    x, _ = _q(view=view, now="2026-12-21T00:00:00Z")
+    assert x.get("b") in ("thin", "stale") and not x.get("ga") and not x.get("gr")
+
+
+@pytest.mark.parametrize("pu,pp", [(-.01, 0), (float("nan"), 0), (.25, -.01), (.75, 0), (.05, 0)])
+def test_invalid_mass_never_opens_a_letter(pu, pp):
+    x, _ = bv.quote_x_base("nba", "assists", .75, pu, 9., 5.5, None, view={"played": 1}, model_pp=pp)
+    assert x.get("gr") in (None, "Lean") and not x.get("ga")

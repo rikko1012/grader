@@ -40,7 +40,6 @@ SWITCHES = {
     # NBA / NFL (sports/)
     "SPORTS_SEL1_OPEN": "sel-1 off for letters: NBA points, NFL rec_yds/rush_att/rush_yds show their A-C letter (0U, no leg)",
     "SPORTS_THIN_OPEN": "sg-2 'thin' (<3 games with the stat) no longer holds the letter (0U, no leg)",
-    "SPORTS_STALE_OPEN": "sg-2 'stale' (newest game >365 days) no longer holds the letter (0U, no leg)",
     "SPORTS_L10_OPEN": "l10_contra (last-10 contradicts the side) no longer holds the letter (0U, no leg)",
     "SPORTS_CAP3_NOPRICE_OPEN": "cap-3 'no price to judge' arm: letter from the model chance (0U, no leg; priced-long arm stays)",
     "SPORTS_CONTAIN_OPEN": "containment pc-1 / daily verdict no longer contains letters (owner kill switches stay; 0U, no leg)",
