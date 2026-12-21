@@ -1847,20 +1847,25 @@ _BOOK_LINES_GOOD = {}                                 # (pid, sport) -> (count, 
 _BOOK_LINES_AT = {}                                   # (pid, sport) -> the last feed read time (ISO) a build reported
 
 
+def settlement_confirmed(book, sport):
+    """Shared web-side settlement registry for coverage and exact-line audits."""
+    from gradecore import book_rules
+    return book_rules.confirmed(book, sport)
+
+
 def _book_about(pid, p, sports):
     """audit-books-1210: what kind of line a book gives and which price tools may use it, from the tools' own gates (never a guess):
     group "reference" (ESPN-reported DraftKings props: no side, never a price input), "pickem" (a DFS app's multipliers / prices: shown
     on its tab, never a standalone bet, slips stay PrizePicks / Underdog) or "sportsbook". "priced" = the sports where this sportsbook's
     own prices can be a Price check single bet or a both-sides leg: a sports-service book whose price is comparable, not board-only,
     one a US member can place (workspace_markets.NOT_FOR_US) and whose own settlement rule was read (book_rules.confirmed)."""
-    from gradecore import book_rules
     import workspace_markets
     group = "reference" if p.get("source") == "espn_reference" else "pickem" if p.get("kind") == "pickem" else "sportsbook"
     priced = []
     if (group == "sportsbook" and p.get("source") == "sports_service" and p.get("price_comparable", True) is not False
             and not p.get("board_only") and pid not in workspace_markets.NOT_FOR_US):
         plats = p.get("platforms") or ([] if p.get("platform_prefix") else [pid])
-        priced = [s for s in p["sports"] if s in sports and (not plats or any(book_rules.confirmed(b, s) for b in plats))]
+        priced = [s for s in p["sports"] if s in sports and (not plats or any(settlement_confirmed(b, s) for b in plats))]
     return {"group": group, "priced": priced}
 
 

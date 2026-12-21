@@ -240,8 +240,8 @@ def _family(p):
 
 def _confirmed(p, sport):
     try:
-        from gradecore import book_rules
-        return bool(book_rules.confirmed(str(p or "").split(":")[-1].lower(), sport))
+        from workspace_api import settlement_confirmed
+        return bool(settlement_confirmed(str(p or "").split(":")[-1].lower(), sport))
     except Exception:                                  # noqa: BLE001 - no table: every book is unconfirmed (an exclusion)
         return False
 
