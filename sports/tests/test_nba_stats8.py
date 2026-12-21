@@ -248,6 +248,8 @@ def test_flag_off_writes_no_canonical_forecast_only_the_shadow(tmp_path, monkeyp
         assert rows[0]["platform"] == "prizepicks" and rows[0]["sides"] == "over,under"
         assert rows[0]["chosen_side"] in ("over", "under") and abs(rows[0]["p_over"] + rows[0]["p_under"]
                                                                    + rows[0]["p_push"] - 1) < 1e-9
+        pmf = rows[0]["pmf_json"]
+        assert ", " not in pmf and sum(json.loads(pmf)) == pytest.approx(1.0)
         # a second run with the same inputs keeps ONE row with the same id (shadow_id has no forecast_at). In this
         # Jan-2026 world the sm-2 recorder's 180-day retention may drop and re-insert it; in production it is ignored.
         sid = rows[0]["shadow_id"]

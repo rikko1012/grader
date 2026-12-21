@@ -12,6 +12,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from ..expansion_images import PLACEHOLDER_MARKS
+from ..pp_portraits import filename_letters
 from .offers import PP_LEAGUES
 
 SOURCES = {"cbb": "espn", "cfb": "espn", "wnba": "espn", "nhl": "nhl",
@@ -31,7 +32,7 @@ def _id(value):
 def _valid(sport, source, pid, url):
     if not _id(pid) or not isinstance(url, str) or len(url) > 500 or not url.isascii():
         return False
-    if (not url.startswith("https://") or any(ord(c) <= 32 or ord(c) == 127 for c in url)
+    if (not url.startswith("https://") or any(ord(c) < 32 or ord(c) == 127 for c in url)
             or any(mark in url.lower() for mark in (*PLACEHOLDER_MARKS, "placeholder", "default", "logo", "fallback"))):
         return False
     try:
@@ -39,6 +40,10 @@ def _valid(sport, source, pid, url):
     except ValueError:
         return False
     path = parts.path
+    if source == "prizepicks" and path.startswith("/images/manual/"):
+        return (parts.netloc == "static.prizepicks.com" and not parts.query and not parts.fragment
+                and ".." not in path and re.fullmatch(r"/images/manual/[A-Za-z0-9_ .'-]+\.(?:png|webp|jpg|jpeg)",
+                                                      path, re.I) is not None)
     if (parts.query or parts.fragment or ".." in path
             or not re.fullmatch(r"/[A-Za-z0-9_./-]+\.(?:png|webp|jpg|jpeg)", path, re.I)):
         return False
@@ -58,7 +63,7 @@ def _valid(sport, source, pid, url):
     return False
 
 
-def _pairs(body, sport, source):
+def _pairs(body, sport, source, owners):
     if source == "prizepicks":
         for row in body.get("included", ()):
             if not isinstance(row, dict) or row.get("type") != "new_player":
@@ -68,9 +73,11 @@ def _pairs(body, sport, source):
                 continue
             url = a.get("image_url")
             if isinstance(url, str) and "/images/manual/" in url:
+                if len(url) <= 500:
+                    owners[url].add(str(row.get("id")))  # even a mismatched filename can prove shared artwork
                 # Manual esports artwork often identifies a team even when only one line is listed.
                 stem = re.sub("[^a-z0-9]", "", Path(url).stem.lower())
-                if not stem or stem != re.sub("[^a-z0-9]", "", str(a.get("name") or "").lower()):
+                if not stem or stem != filename_letters(a.get("name") or ""):
                     continue
             yield row.get("id"), url
     elif source == "underdog":
@@ -110,7 +117,7 @@ def remember(directory, sport, source, body):
             return
         path = _path(directory, source)
         by_id, by_url = defaultdict(set), defaultdict(set)
-        for pid, url in _pairs(body, sport, source):
+        for pid, url in _pairs(body, sport, source, by_url):
             if _valid(sport, source, pid, url):
                 by_id[str(pid)].add(url)
                 by_url[url].add(str(pid))

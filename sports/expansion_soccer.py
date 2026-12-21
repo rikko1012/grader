@@ -158,6 +158,12 @@ def parse_summary(body, competition, source_event_id, observed_at):
             out.records.append(player)
             for source_stat, stat in STATS.items():
                 value=values.get(source_stat)
+                if stat == 'fouls_suffered' and value is not None:
+                    # The same observation feeds both history and result reviews. A duplicate
+                    # conflicting or fractional count is never an explicit match result.
+                    if not value.is_integer() or any(_number(s.get('value')) != value
+                            for s in row.get('stats') or [] if s.get('name') == source_stat):
+                        continue
                 if value is not None:
                     out.records.append(StatObservation(eid,'soccer',player.player_id,'player',scope,overtime,stat,
                         'count',value,'played','espn',str(source_event_id),True,observed_at,observed_at))

@@ -154,7 +154,8 @@ def test_batch_provider_hold_blocks_both_leagues_and_preserves_cursors(clk, monk
     assert len(clk.sent) == 2 and not window.stalled("nba", clk.t)
 
 
-def test_real_mixed_game_and_player_batch_worker(clk, monkeypatch):
+@pytest.mark.parametrize("hold_s", [0, 26, 65])
+def test_real_mixed_game_and_player_batch_worker(clk, monkeypatch, hold_s):
     setup_past(clk)
     events = captures()
     stub_cache(monkeypatch, events[0])
@@ -174,14 +175,28 @@ def test_real_mixed_game_and_player_batch_worker(clk, monkeypatch):
         assert not collect._share_games(db, league, [dict(schedule[0], start=h.T0)], now)
         assert not collect._share_games(db, league, schedule * 2, now)
     calls = []
+    if hold_s:
+        # A peer has imposed a hold at worker entry. Context work below takes 30s.
+        clk.t -= 30
+        with pytest.raises(net.HttpError):
+            clk.call(429, str(hold_s))
+        assert window.waiting({}, clk.t)
+    sent = len(clk.sent)
+    def context(*a):
+        if hold_s:
+            clk.t += 30
+        return {}
     def get(url, params, **kw):
+        clk.call()  # real pacing code, fake HTTP response
+        if "series_ticker" in params:
+            return {"events": [e for e in events[1:] if e["series_ticker"] == params["series_ticker"]], "cursor": ""}
         assert kw["tries"] == 1 and kw["timeout"] == 15
         assert set(params["tickers"].split(",")) == {e["event_ticker"] for e in events}
         calls.append(params)
         return {"events": events, "cursor": ""}
     monkeypatch.setattr(collect, "_now", lambda: now)
     monkeypatch.setattr(collect, "_games_window", lambda *a: schedule)
-    monkeypatch.setattr(collect, "_context", lambda *a: {})
+    monkeypatch.setattr(collect, "_context", context)
     monkeypatch.setattr(net, "get_json", get)
     from sports import game_books
     monkeypatch.setattr(game_books, "refresh", lambda *a: {})
@@ -192,6 +207,13 @@ def test_real_mixed_game_and_player_batch_worker(clk, monkeypatch):
     monkeypatch.setattr(worker, "_store_offers", save)
     with store.opened() as con:
         result = worker.ingest_league(con, league, ("espn", "games"))
+    if hold_s > 30:
+        assert len(clk.sent) == sent and not calls
+        assert "player_prices" not in result and not cycle.price_times()
+        assert window.waiting({}, clk.t)
+        return
+    assert (len(clk.sent) - sent, result.get("player_prices", {}).get("repriced", 0)) == (1, 7)
+    monkeypatch.setattr(collect, "_context", lambda *a: {})
     assert result["games"][league]["kalshi"] == {"matched": 102, "new_rows": 0, "requests": 1, "partial": True}
     assert result["player_prices"]["repriced"] == result["player_prices"]["inserted"] == 7
     assert len(calls) == 1 and not window.stalled(league, clk.t)

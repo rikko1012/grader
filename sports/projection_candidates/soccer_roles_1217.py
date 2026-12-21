@@ -60,7 +60,7 @@ def verified_scope(f):
     platform = f["platform"]
     settle = f.get("settlement_scope", "regulation")
     if rule and (rule.get("version") != scope.VERSION or rule.get("extra_time") not in ("none", "possible")
-                 or scope.settlement(platform, rule["extra_time"]) != settle):
+                 or scope.settlement(platform, rule["extra_time"], f) != settle):
         return None
     if settle == "regulation" and not f.get("extra_time"):
         return "regulation"

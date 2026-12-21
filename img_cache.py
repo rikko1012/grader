@@ -90,6 +90,7 @@ MAX_FILES = 20_000
 MAX_BYTES = 200_000_000
 MEM_BYTES = 6_000_000
 REFRESH_S = 7 * 86400                      # a stored picture is fetched again after a week (kept and served meanwhile)
+SOCCER_FRAMING_S = 1797850800              # 2026-12-21 11:00 UTC, known clipped single-player soccer thumbnails
 MISS_S = 6 * 3600                          # upstream said 404 / not an image: not asked again for 6 h
 FAIL_S = 600                               # timeout / 5xx / network: not asked again for 10 min
 HOST_GAP_S = 0.35                          # polite pacing per upstream host
@@ -292,7 +293,15 @@ def ready(key):
 
 def _stale(key):
     hit = _READY.get(key)
-    return bool(hit) and time.time() - hit[1] > REFRESH_S
+    if not hit:
+        return False
+    now = time.time()
+    # One paced refresh for existing clipped thumbnails. Serve the previous
+    # bytes until a replacement succeeds. Do not invalidate all sports.
+    return now - hit[1] > REFRESH_S or (
+        key[:2] == ("p", "soccer") and not key[2].startswith("duo")
+        and hit[1] < SOCCER_FRAMING_S <= now
+    )
 
 
 def enqueue(key):
@@ -433,9 +442,9 @@ def _jpeg_single_scan_baseline(raw, im):
     return False
 
 
-def encode(raw, kind, *, duo=False):
-    """Upstream bytes -> a small WEBP (bytes). Players: a square from the top centre (faces sit high in ESPN / BO3.gg art),
-    160 px. Logos: the whole mark centred on a transparent 128 px square. Raises Refused for anything that is not a picture."""
+def encode(raw, kind, *, duo=False, wide_cutout=False):
+    """Upstream bytes -> a small WEBP (bytes). Players: 160 px, preserving portrait height.
+    Logos: the whole mark centred on a transparent 128 px square. Raises Refused for anything that is not a picture."""
     from PIL import Image
     box = SIZE[kind]
     try:
@@ -478,12 +487,19 @@ def encode(raw, kind, *, duo=False):
         canvas = Image.new("RGBA", (box, box))
         canvas.paste(im, ((box - im.width) // 2, (box - im.height) // 2))
         im = canvas
+    elif kind == "p" and h > w:
+        # A top square of 80% of the width discarded nearly half a 300x436
+        # face. Preserve the entire portrait and pad only its sides.
+        width = round(w * box / h)
+        canvas = Image.new("RGBA", (box, box))
+        canvas.paste(im.resize((width, box), Image.LANCZOS), ((box - width) // 2, 0))
+        im = canvas
     elif kind == "p":
-        # portrait art (BO3.gg 354x455) and landscape art (ESPN 600x436): a top-centre square; square art (PrizePicks) whole
-        # (measured on real art 2026-11-20: 80% of the short side keeps head and shoulders, the face reads at 32 px)
-        side = int(min(w, h) * (0.8 if h >= w * 1.05 or w >= h * 1.05 else 1.0))
-        left, top = (w - side) // 2, 0
-        im = im.crop((left, top, left + side, top + side)).resize((box, box), Image.LANCZOS)
+        # ESPN's wide basketball/football cutouts have high faces and extra
+        # jersey below. Other sources keep their full vertical extent.
+        side = int(h * .8) if wide_cutout and w >= h * 1.05 else h
+        left = (w - side) // 2
+        im = im.crop((left, 0, left + side, side)).resize((box, box), Image.LANCZOS)
     else:
         im = logo_disc(im, box)
     out = io.BytesIO()
@@ -578,7 +594,11 @@ def fetch_one(key, get=None):
         try:
             raw = get(url)
             STATS["fetched"] += 1
-            data = encode(raw, key[0], duo=True) if key[2].startswith("duo") else encode(raw, key[0])
+            # Use the successful URL, not the key. Even ESPN IDs can have
+            # PrizePicks or Underdog fallback art with a different framing.
+            wide = key[1] in ("nba", "wnba", "nfl", "cbb", "cfb") and url.startswith(
+                "https://a.espncdn.com/i/headshots/")
+            data = encode(raw, key[0], duo=key[2].startswith("duo"), wide_cutout=wide)
         except Refused:
             failed[url] = MISS_S
             continue

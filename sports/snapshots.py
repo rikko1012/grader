@@ -1179,8 +1179,11 @@ def build(con, league, now=None, base=None, history=True, results=True):
             if scout_chance.is_scout_chance(q, forecasts, False):
                 q["sc"] = 1
         row["sc"] = sum(1 for q in row["quotes"] if q.get("sc"))
+        # Extra books can share the market's explicit coverage reason. Their lack of
+        # an individual forecast never implies a failed, stale or late target run.
+        uncovered = row.get("capability") in ("research_only", "unsupported")
         for q in row["quotes"]:
-            if q["platform"] in market_view.TARGET_BOARDS and not q.get("forecast_id") and not q.get("line_read"):
+            if (uncovered or q["platform"] in market_view.TARGET_BOARDS) and not q.get("forecast_id") and not q.get("line_read"):
                 q["no_fc"] = no_forecast_reason(row, q, run)
         if mv:
             mv_stats["rows"] += 1

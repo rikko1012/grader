@@ -525,7 +525,7 @@ def history_point_for(offer, entry):
     if offer.get('sport') == 'soccer' and scope == 'full_game':
         scope = 'regulation'
         if (identity.get('competition') not in REGULATION_LEAGUES and
-                expansion_scope.settlement(offer['platform'], (entry.get('scope_rule') or {}).get('extra_time')) != scope):
+                expansion_scope.settlement(offer['platform'], (entry.get('scope_rule') or {}).get('extra_time'), offer) != scope):
             return None
     if entry.get('scope') != scope or any(g.get('competition') for g in games):
         return None

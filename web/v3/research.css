@@ -1257,8 +1257,13 @@ html[data-ui-v3] dialog.rx-sheet .rx-exchange>div strong{font:720 22px/1.2 var(-
   @font-face{font-family:PGBoardDisplay;src:url("/v3/font/board-display.woff2") format("woff2");font-weight:700 800;font-style:normal;font-display:swap}
   @font-face{font-family:PGBoardStrong;src:url("/iphone/PGWSans-Semibold.woff2") format("woff2");font-weight:600 750;font-style:normal;font-display:swap}
 }
-@media screen and (max-width:480px){
+@media screen and (max-width:1100px){
   @font-face{font-family:Manrope;src:url("/v3/font/board-display.woff2") format("woff2");font-weight:790;font-style:normal;font-display:swap}
+  html[data-ui-v3][data-v3-page] #u-hub #hub-detail.v3p-l3 :is(.h-card-head h3,.v3p-sel3 h4,.v3p-match .sc-matchup__team b,.v3p-c2 h3){
+    font-family:var(--pg-title)!important;font-weight:790!important
+  }
+}
+@media screen and (max-width:480px){
   html[data-ui-v3][data-v3-page] #u-hub #hub-table .h-player b{
     font-family:var(--pg-title)!important;font-weight:790!important
   }
@@ -1293,7 +1298,6 @@ html[data-ui-v3] dialog.rx-sheet .rx-exchange>div strong{font:720 22px/1.2 var(-
 /* Give tablet and phone cards the same visual hierarchy when the board stacks. */
 @media screen and (min-width:481px) and (max-width:1100px){
   html[data-ui-v3][data-v3-page] #u-hub #hub-table .h-player b,
-  html[data-ui-v3][data-v3-page] #u-hub #hub-detail.v3p-l3 .h-card-head h3,
   html[data-ui-v3][data-v3-page] .sc-v3-bar .sc-brand{
     font-family:PGBoardDisplay,var(--pg-title)!important;font-weight:750!important
   }
@@ -1305,9 +1309,6 @@ html[data-ui-v3] dialog.rx-sheet .rx-exchange>div strong{font:720 22px/1.2 var(-
 /* Keep the name and line in the board's static Manrope weight on phones.
    Some mobile engines paint all weights of the variable face equally thin. */
 @media screen and (max-width:480px){
-  html[data-ui-v3][data-v3-page] #u-hub #hub-detail.v3p-l3 :is(.h-card-head h3,.v3p-sel3 h4,.v3p-match .sc-matchup__team b,.v3p-c2 h3){
-    font-weight:790!important
-  }
   html[data-ui-v3][data-v3-page] #u-hub #hub-detail.v3p-l3 #hub-decision :is(
     .h-dec-chance.v3p-cgs>b,.v3p-sk b,.h-grade-text,.h-model-band b,.v3p-cmp3 b,
     .h-side-toggle button[aria-pressed="true"],.h-dec-line select,.h-dec-add,.v3p-sel3__mk

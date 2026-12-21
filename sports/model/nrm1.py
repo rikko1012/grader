@@ -214,12 +214,16 @@ def _rows(hcon, shadow_path=None):
     if not p.exists():
         return [], None
     con = db(p)
-    first = con.execute("SELECT MIN(forecast_at) FROM shadow_forecasts WHERE model_version = ?", (VERSION,)).fetchone()[0]
-    raw = con.execute("SELECT f.stat, f.line, f.platform, f.forecast_at, f.event_start, f.p_over, f.p_under, f.p_push, "
-                      "i.ds1_game_id, i.ds1_player_id, i.live_p_over, i.live_p_under, i.live_p_push, i.multiplier, "
-                      "f.mean, i.sm1_mean FROM shadow_forecasts f JOIN nrm1_inputs i ON i.shadow_id = f.shadow_id "
-                      "WHERE f.model_version = ? AND f.forecast_at < f.event_start", (VERSION,)).fetchall()
-    con.close()
+    try:
+        first = con.execute("SELECT MIN(forecast_at) FROM shadow_forecasts WHERE model_version = ?",
+                            (VERSION,)).fetchone()[0]
+        raw = con.execute(
+            "SELECT f.stat, f.line, f.platform, f.forecast_at, f.event_start, f.p_over, f.p_under, f.p_push, "
+            "i.ds1_game_id, i.ds1_player_id, i.live_p_over, i.live_p_under, i.live_p_push, i.multiplier, "
+            "f.projection_mean, i.sm1_mean FROM shadow_forecasts f JOIN nrm1_inputs i ON i.shadow_id = f.shadow_id "
+            "WHERE f.model_version = ? AND f.forecast_at < f.event_start", (VERSION,)).fetchall()
+    finally:
+        con.close()
     last = {}
     for r in raw:
         if r[2] not in TARGETS or (first and (r[4] or "") <= first):          # A12 3: games after the first row
