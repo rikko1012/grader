@@ -28,6 +28,12 @@ WARN_SHARE, PAGE_SHARE = 0.85, 0.95
 MAX_BYTES = 4 * 1024 * 1024
 RANK = {"ok": 0, "warn": 1, "page": 2}
 _LOCK = threading.Lock()
+_RECEIPT_STOPS = {
+    "forecasts": "new sports forecast capture",
+    "settlements": "new sports settlement writes",
+    "ledger": "new sports forecast capture and settlement processing",
+}
+_RECEIPT_KEYS = frozenset("new_sports_" + name for name in _RECEIPT_STOPS)
 
 
 def on():
@@ -49,7 +55,9 @@ def load(path):
 def record(path, values, now=None):
     """Add one sample when the last is an hour old. Returns the history with the current sizes as its last entry."""
     now = time.time() if now is None else now
-    values = {k: round(float(v), 2) for k, v in values.items() if isinstance(v, (int, float)) and not isinstance(v, bool)}
+    # Keep the three decimals reported by the receipt writer, including near a write stop.
+    values = {k: round(float(v), 3 if k in _RECEIPT_KEYS else 2) for k, v in values.items()
+              if isinstance(v, (int, float)) and not isinstance(v, bool)}
     with _LOCK:
         rows = [r for r in load(path) if now - KEEP_DAYS * DAY <= r[0] <= now]
         if not rows or now - rows[-1][0] >= EVERY_S:
@@ -94,7 +102,8 @@ def check(samples, limits):
         share = mb / limit
         state = ("page" if share >= PAGE_SHARE or (days is not None and days < PAGE_DAYS) else
                  "warn" if share >= WARN_SHARE or (days is not None and days < WARN_DAYS) else "ok")
-        out[name] = {"mb": mb, "limit_mb": round(limit, 1), "share": round(share, 3), "mb_per_day": rate, "days_left": days,
+        out[name] = {"mb": mb, "limit_mb": round(limit, 3 if name in _RECEIPT_KEYS else 1),
+                     "share": round(share, 3), "mb_per_day": rate, "days_left": days,
                      "full_on": time.strftime("%Y-%m-%d", time.gmtime(now + days * DAY)) if days is not None and days < 3650 else None,
                      "state": state, "stops": stops}
     if "rewrite_reserve" in out and all(k in cur for k in (
@@ -155,10 +164,25 @@ def sports_limits(o, trial_cap, pg04_cap, markets_cap):
         put(f"{sport}_trials", other.get("opportunity-1214.db"), trial_cap * 0.8 / 1048576, "new forecast trial records")
         put(f"{sport}_calibration", other.get("pg04-forward-1213.db"), pg04_cap / 1048576 - 2, "forward calibration records")
         put(f"{sport}_markets", other.get("markets.db"), markets_cap / 1048576, "exchange price log")
-    shadow = o.get("new_sports_shadow") or {}
+    shadow = o.get("new_sports_shadow")
+    if not isinstance(shadow, dict):
+        shadow = {}
+    # Both values come from one runner summary, already in decimal MB. The
+    # writer accounts for reusable pages and applies its 90% write stop.
+    # Neither file sizes nor configured caps can stand in for a missing pair.
+    live, stops = shadow.get("store_live_mb"), shadow.get("store_write_stop_mb")
+    if isinstance(live, dict) and isinstance(stops, dict):
+        for name, reason in _RECEIPT_STOPS.items():
+            used, stop = live.get(name), stops.get(name)
+            # Same numeric bounds as capture_health.shadow_status.
+            if (type(used) in (int, float) and 0 <= used <= 1e10
+                    and type(stop) in (int, float) and 0.001 <= stop <= 1e10):
+                put("new_sports_" + name, used, stop, reason)
     for key, name in (("workload", "new_sports_trials"), ("one_side", "new_sports_one_side")):
-        b = (shadow.get(key) or {}).get("bytes")
-        put(name, b / 1048576 if isinstance(b, (int, float)) else None, trial_cap * 0.8 / 1048576, "new forecast trial records")
+        report = shadow.get(key)
+        b = report.get("bytes") if isinstance(report, dict) else None
+        if type(b) in (int, float) and 0 <= b <= 1e10:
+            put(name, b / 1048576, trial_cap * 0.8 / 1048576, "new forecast trial records")
     files = (o.get("new_sports_import") or {}).get("storage")
     for name, f in (files if isinstance(files, dict) else {}).items():
         if isinstance(f, dict):
