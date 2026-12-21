@@ -79,6 +79,7 @@ def _candidates(sport, snap, recs):
     mapping = sources.get("riot_ids") or {}
     verified = sources.get("verified") or {}
     index = snap.get("index") or {}
+    entries = {}
     ids, owners, groups = defaultdict(set), defaultdict(set), defaultdict(set)
     for r in recs:
         if r.get("sport") != sport:
@@ -94,6 +95,8 @@ def _candidates(sport, snap, recs):
                 continue
             source = str(pl.get("source_id") or "")
             key = ("dltv", source) if _ID.fullmatch(source) and verified.get(pid) == source else ("offer", pid)
+            if key[0] == "dltv" and isinstance(snap.get("player_src"), dict):
+                entries[pid] = snap["player_src"].get((book, offer["offer_id"]))
             pp_id = pid.removeprefix("pp-") if pid.startswith("pp-") else ""
         else:
             # The board id can be a hash of a name for unresolved players.
@@ -119,4 +122,12 @@ def _candidates(sport, snap, recs):
             pp_id = next(iter(ids[key]))
             if len(owners[pp_id]) == 1 and pp_id in pp:
                 out[pid] = (("p", sport, "pp" + pp_id), [pp[pp_id]])
+        if key[0] == "dltv" and len(ids[key]) <= 1 and entries.get(pid):
+            import img_cache as ic
+            import img_dota
+            if pid in out and not ic.missing(out[pid][0]):
+                continue  # keep the exact platform asset unless that source failed
+            hit = img_dota.lookup(key[1], entries.get(pid))
+            if hit:
+                out[pid] = hit
     return out
