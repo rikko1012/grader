@@ -448,10 +448,12 @@ def history_of(r, line):
     return games, {f"l{n}": tally(n) for n in (5, 10, 20)}
 
 
-def _policy(sport, offer, r, env):
+def _policy(sport, offer, r, env, root=None):    # valcod-1220: root names the cohort artifacts
     """gradecore.new_sports_policy.grade for this row's exact cohort (the receipt's own model version and artifact)."""
     from gradecore import new_sports_policy as nsp
     p = r["outcome_probs"]
+    from .valcod_release import env_for                 # valcod-1220: VAL_GRADES / COD_GRADES (this cohort's own artifact)
+    env = env_for(root, sport, offer, env)
     try:
         g = nsp.grade(sport, p["over"], p["under"], p["push"], tuple(offer["sides"]), offer["platform"], r["version"],
                       env=env, variant=offer["variant"], stat=offer["stat"], scope=offer["scope"],
@@ -679,7 +681,7 @@ def build(root, sport, *, now=None, env=None, max_rows=MAX_ROWS, max_bytes=MAX_B
                 unjoined("forecast_stale")
                 continue
             line = number(o["line"])
-            pol = _policy(sport, o, r, env)
+            pol = _policy(sport, o, r, env, root)       # valcod-1220
             if pol is None:
                 count("probabilities_invalid")
                 unjoined()
@@ -970,7 +972,9 @@ def regate(doc, env=None):
             o, f = row["offer"], row["forecast"]
             k = (doc["sport"], o["platform"], o["variant"], o["stat"], o["scope"], f["version"], f["artifact_sha256"])
             if k not in memo:
-                memo[k] = nsp.status(k[0], k[5], env, platform=k[1], variant=k[2], stat=k[3], scope=k[4],
+                from .valcod_release import env_for     # valcod-1220: the same per-cohort env as _policy (root via env)
+                cenv = env_for(None, k[0], {"platform": k[1], "variant": k[2], "stat": k[3], "scope": k[4]}, env)
+                memo[k] = nsp.status(k[0], k[5], cenv, platform=k[1], variant=k[2], stat=k[3], scope=k[4],
                                      model_artifact_sha256=k[6])["letters"]
             if not memo[k]:
                 row = dict(row, policy=_withheld(pol))
@@ -990,12 +994,15 @@ def board(root, sport, env=None, now=None):
     doc = current(root, sport, env, now)
     if doc is None:
         return 503, {"error": "board_unavailable"}
+    from .valcod_release import board_env, board_key as valcod_board_key    # valcod-1220
+    env = board_env(root, sport, env)                   # valcod-1220: regate reads THIS root's cohort artifacts
     from gradecore import new_sports_policy as nsp
     art = (env.get(nsp.ARTIFACT_ENV) or "").strip()
     if art:
         nsp.load(art)                                   # stat per call (re-read when the file changes): the key below follows it
     key = (doc["built_at"], id(doc), str(root), art, nsp._cache.get("key") if art else None)
     hit = _BOARD.get(sport)
+    key += valcod_board_key(root, sport, env)           # valcod-1220: a new / changed / expired cohort artifact re-gates
     if hit is not None and hit[0] == key:
         return 200, hit[1]
     body = _canon(regate(doc, env)).encode("utf-8")
@@ -1057,7 +1064,7 @@ def validate(root, sport, q, env=None, now=None):
     pol = _policy(sport, o, {"outcome_probs": {"over": row["forecast"]["p_over"], "under": row["forecast"]["p_under"],
                                                "push": row["forecast"]["p_push"]},
                              "version": row["forecast"]["version"], "artifact_sha256": row["forecast"]["artifact_sha256"]},
-                  env)
+                  env, root)                            # valcod-1220
     stored = row.get("policy") or {}
     if pol is None or not pol["slip_ok"] or not stored.get("slip_ok") or pol["letter"] != stored.get("letter") \
             or pol["chosen_side"] != stored.get("chosen_side"):
@@ -1149,7 +1156,10 @@ def settle_answers(root, sport, ids):
                     or last.get("stat") != r.get("market") or last.get("scope") != r.get("period") \
                     or number(last.get("line")) != line:
                 continue
-            sides[side] = {"status": last["status"], "value": last.get("value"), "outcome": last.get("outcome"),
+            from .valcod_settle import withdrawn        # valcod-1220: a rolled-back overlay rule's results leave Track
+            if withdrawn(last):
+                continue
+            sides[side] ={"status": last["status"], "value": last.get("value"), "outcome": last.get("outcome"),
                            "receipt_id": last.get("id"), "seq": last.get("seq"), "settled_at": last.get("settled_at")}
         if sides:
             out[fid] = {"line": line, "sides": sides}
