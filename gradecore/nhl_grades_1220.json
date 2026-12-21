@@ -1,0 +1,17 @@
+{
+ "schema": "nhl-grades-pass-1",
+ "protocol": "nhl-g-1220",
+ "protocol_sha256": "fa6109915a5f783997ab96df3c3f8ce77624cc9a6afde1ea15baf27b8e37c8e4",
+ "evidence": "gradecore/reports/nhl_grades_wf_1220.json",
+ "evidence_sha256": "376cb0cf8eb51923658218c9c129942318c767ea1e046ea6cddaf41687d46cca",
+ "run_at": "2026-12-20T23:04:32+00:00",
+ "rows": 3946,
+ "games": 44,
+ "model_version": "ns-base-3",
+ "model_artifact_sha256": "e0ca1d26d4b51d2a3457fb06603e9016087d891eb5fe7c13cd9520e856c7de63",
+ "scope": "full_game",
+ "variant": "standard",
+ "passing": [],
+ "note": "Zero markets admitted (44 games). Written by scripts/nhl_grades_wf_1220.py from passing_L; Underdog cannot pass (per-side payouts not saved).",
+ "evidence_sha256_basis": "LF line endings"
+}

@@ -13,6 +13,8 @@ environment variable SCOUT_NEWSPORTS_EVAL_ARTIFACT names a release-evaluation ar
 Anything malformed fails closed to withheld (never raises). Then the letter, stake and side come from the shared
 policy.grade_offer, unchanged. There is no owner-override switch here (unlike dota_policy): member visibility is decided
 separately by the owner through the per-sport board flags. Nothing in this module imports sports code.
+grades-nhl-1220: NHL has a second path - gradecore/nhl_grades.py (switch SPORTS_NHL_GRADES) letters only the exact cohorts
+in its walk-forward pass table (empty on 2026-12-20); anything else still needs NS-REL-3 above.
 """
 import json
 import math
@@ -85,6 +87,13 @@ def load(path):
 
 def status(sport, model_version, env=None, **cohort_kw):
     env = os.environ if env is None else env
+    # grades-nhl-1220 >>> NHL: letters for markets that passed nhl-g-1220 (gradecore/nhl_grades.py; SPORTS_NHL_GRADES=0 = off)
+    if sport == "nhl":
+        from . import nhl_grades
+        nhl = nhl_grades.status(model_version, env, **cohort_kw)
+        if nhl is not None:
+            return nhl
+    # <<< grades-nhl-1220
     path = (env.get(ARTIFACT_ENV) or "").strip()
     if not path:
         return {"policy": POLICY, "letters": False, "reasons": ["no registered evaluation named"]}
@@ -120,7 +129,12 @@ def grade(sport, p_over, p_under, p_push, offered_sides, book, model_version, en
     g = policy.grade_offer(po, pu, sides, book, variant=variant, flags=flags)
     gr = g["grade"]
     letter = gr.letter if gr is not None else None
+    stake, label = (gr.stake_units if gr is not None else 0.0), g["label"]
+    # grades-nhl-1220 >>> below the tested band of a passing NHL market: Lean, 0U (the chance and side are unchanged)
+    if st.get("min_chance") is not None and letter not in (None, policy.LEAN) and (g["chosen_p"] or 0) < st["min_chance"]:
+        letter, stake, label = policy.LEAN, 0.0, f"{policy.LEAN} {g['chosen_side'].capitalize()}"
+    # <<< grades-nhl-1220
     return {**base, "letters": True, "withheld": [], "chosen_side": g["chosen_side"], "chosen_p": g["chosen_p"],
-            "letter": letter, "stake_units": gr.stake_units if gr is not None else 0.0, "slip_ok": letter is not None,
-            "label": g["label"] if letter is not None else MEMBER_LABEL,
+            "letter": letter, "stake_units": stake, "slip_ok": letter is not None,
+            "label": label if letter is not None else MEMBER_LABEL,
             "reasons": list(gr.reasons) if gr is not None else [], "shared_policy": g["policy"]}

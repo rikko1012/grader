@@ -63,6 +63,36 @@ No model tag change. Nothing below moves a forecast, chance, side, letter or sta
   - A flag at a gap of 5 pts or more.
 - **kes-1** (`SCOUT_KALSHI_ESPORTS_STATS`): admin-only discovery of Kalshi esports player-stat series. It feeds nothing.
 
+## 2026-12-20 · grades-nhl-1220: NHL letter gate nhl-g-1220 (no NHL letters today) + nhl-g1 projection (not live)
+
+- **Gate** `gradecore/nhl_grades.py`, switch `SPORTS_NHL_GRADES` (ON by default, `=0` off). An NHL row gets a letter only when
+  its exact cohort (platform, stat, full game, standard, ns-base-3 + artifact `e0ca1d26...`) is in `gradecore/nhl_grades_1220.json`;
+  the entry's tested band is the lowest chance that may carry a letter (below it: Lean, 0U). Hook: two delimited
+  `grades-nhl-1220` hunks in `gradecore/new_sports_policy.py` (`status`, `grade`); every other cohort keeps the NS-REL-3 path.
+- **Test** (protocol frozen in commit 36aab7e5d before scoring, sha `fa610991...`; runner `scripts/nhl_grades_wf_1220.py`;
+  evidence `gradecore/reports/nhl_grades_wf_1220.json`): 3,946 props, 44 games, game-days Dec 14-19, last ns-base-3 receipt
+  before the start, settled from NHL box scores. Selection Dec 14-16, test Dec 17-19, bands 57% / 60%, pass = test lower bound
+  (game-grouped 95%) above 54.2% + selection >= 56% + beats the majority-side rule. **Result: zero markets pass, the table is
+  empty, no NHL row changes.** Nearest: PrizePicks shots on goal at 57%+ won 58.3% of 144 [50.8, 65.5]. Underdog cannot pass:
+  per-side payouts (often 0.6-0.8x on 0.5 Unders) were not saved with the receipts.
+- **nhl-g1** (`sports/new_sports/nhl_proj.py`): TOI x shrunk rate x opponent allowance, goalie saves = shots against x save
+  rate, negative binomial. Scored on the same rows; no market shows a win-rate gain over ns-base-3 whose interval excludes 0
+  (e.g. PrizePicks hits +3.3 pts [-0.6, +7.4], shots on goal -1.7 [-6.4, +3.0]); Brier lower on 11 of 12 markets (PrizePicks
+  points higher; blocked shots equal to 4 decimals). Not wired: the board keeps printing ns-base-3 chances.
+- **Review fixes (same day, remove-only, no row changes).** Addendum `gradecore/nhl_grades_protocol_1220_addendum.md` (written
+  after scoring; frozen protocol and its pass untouched): a market enters the table only if it passes AND its test half is not
+  >= 90% one side, its stated chance is within 5 points of its won rate, and EVERY pre-start revision (8,401 settled rows, not
+  only the last) also clears 54.2% game-grouped. The runner now writes the table itself from `passing_L` (CI checks equality),
+  stores the receipts folder relative to the ops folder, and adds a settlement cross-check: receipts' own results vs box
+  scores, per (game, player, stat): **1,436 of 1,440 match; 4 later corrections, all box +1 (3 shots on goal, 1 blocked
+  shots)** (the earlier 1,437 / 3 was off by one). Rerun: every pre-existing evidence field identical apart from `run_at` and
+  the folder name; still zero markets admitted. The live model's stated chances run high: PrizePicks shots on goal at 57%+
+  stated 64.6%, won 58.3%. Switch visible as `new.nhl_grades` in the sports runtime flags; `=0` rollback tested through
+  `member._policy` and `member.regate`.
+- **Caveats.** The test half was not fully unseen: Dec 17 is in it, and the proj-1217 study of Dec 15-17 lines was read before
+  the freeze. nhl-g1 (evidence only) builds its population as of game-day 10:00 UTC, which can include games after an earlier
+  receipt's time, and uses the latest stat correction; the next protocol fixes both and scores every revision as primary.
+
 ## 2026-12-20 · unpark-0-1220: CS2 correctness holds ON by default + settle-2399658 (owner: "No more shadow tests")
 
 - **CS2_NO_LEGACY** (cs2_holds.no_legacy) is ON by default: an old-pipeline grade made because the performance model failed for a non-transient reason is held like an HLTV blip (board keeps the last grade or hides the line, nothing logged). `CS2_NO_LEGACY=0` rolls back; a blank value keeps it on. Replay of the latest 1,000 saved forecasts (2026-12-19 06:27 to 12-20 00:58 UTC): perf-cm2 935, perf-2 58, perf-2-bo3 7, legacy 0, so no logged line changes today.

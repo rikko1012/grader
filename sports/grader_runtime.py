@@ -52,6 +52,10 @@ def inspect():
                                and os.getenv("SCOUT_H2H_TRIALS", "1") != "0"),
     }
     flags.update({"member." + s: member.member_on(s) for s in new_sports_policy.SPORTS})
+    # grades-nhl-1220 >>> NHL letter gate switch (gradecore/nhl_grades.enabled; read here from the env because PG-01 lets
+    # this status reader import only new_sports_policy + runtime_state from gradecore)
+    flags["new.nhl_grades"] = os.environ.get("SPORTS_NHL_GRADES", "1").strip().lower() not in ("0", "false", "no", "off")
+    # <<< grades-nhl-1220
     versions = {
         "nba": "sm-1",
         "nfl": "sm-1",
