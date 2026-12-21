@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
-from playwright import sync_api
+sync_api = pytest.importorskip("playwright.sync_api")      # int-1220g: offline CI jobs have no playwright
 
 import distinct_api
 import distinct_core
