@@ -43,3 +43,15 @@ def test_player_photo_hosts():
                 "https://dfpiiufxcciujugzjvgx.supabase.co/storage/v1/object/public/teams/logo.png",
                 "https://static.prizepicks.com:bad/p.png"):
         assert ic.safe_url(url) is None
+
+
+def test_nfl_only_same_league_athlete_headshot_for_unresolved_listing():
+    listed = "nfl:underdog:123"
+    canonical = "nfl:player:espn:451"
+    url = ic.espn_headshot("nfl", "712")
+    def candidates(pid, link):
+        return ix._candidates("nfl", {"player": {"id": pid}}, {pid: [link]})[0]
+    assert candidates(listed, url)[1] == [url]
+    assert candidates(listed, ic.espn_headshot("nba", "712")) == (None, None)
+    assert candidates(listed, url + "?other") == (None, None)
+    assert candidates(canonical, url)[1] == [ic.espn_headshot("nfl", "451")]

@@ -149,3 +149,39 @@ def test_malformed_unrelated_photo_cannot_drop_valid_player_images():
     body["included"].append({"type": "new_player", "id": "extra", "attributes": {"image_url": {}}})
     board_images.remember("nba", "prizepicks", body, batch)
     assert PID in board_images.for_board("nba", [{"player_id": PID}])
+
+
+@pytest.mark.parametrize("book", ["underdog", "prizepicks"])
+def test_espn_for_ungraded_rows_requires_identical_league_provider_player_and_game(book):
+    if book == "underdog":
+        body = fixture("ud_nba.json")
+        first = body["players"][0]
+        first.pop("image_url", None)
+        game = body["appearances"][0]["match_id"]
+        adapter = adapters.ud_offers
+    else:
+        body = fixture("pp_nba.json")
+        first = next(p for p in body["included"] if p["type"] == "new_player")
+        first["attributes"].pop("image_url", None)
+        game = body["data"][0]["relationships"]["game"]["data"]["id"]
+        adapter = adapters.pp_offers
+    batch = adapter(body, config.league("nba"), h.T0, h.resolver())
+    board_images.remember("nba", book, body, batch)
+    inv = board_images.Inventory(book)
+    inv.accept(first)
+    row = [None, None, str(game), first["id"]] + [None] * 10 + [0]
+    expected = {f"nba:{book}:{first['id']}": ["https://a.espncdn.com/i/headshots/nba/players/full/3134907.png"]}
+    assert inv.images("nba", [row]) == expected
+    assert inv.images("nfl", [row]) == {}
+    assert inv.images("nba", [row[:14] + [1]]) == {}
+    assert inv.images("nba", [row[:2] + ["other"] + row[3:]]) == {}
+    assert inv.images("nba", [row[:3] + ["other"] + row[4:]]) == {}
+    assert inv.images("nba", [row, row[:2] + ["other"] + row[3:]]) == {}
+    inv.accept(first)
+    assert inv.images("nba", [row]) == {}
+
+
+def test_manual_name_with_spaces_can_supply_exact_fallback_only():
+    url = "https://static.prizepicks.com/images/manual/Test Receiver2.png"
+    assert board_images._portrait("nfl", "prizepicks", {"image_url": url, "name": "Test Receiver"}) == url
+    assert not board_images._portrait("nfl", "prizepicks", {"image_url": url, "name": "Test Receiver Jr"})

@@ -13,7 +13,7 @@ PROVIDERS = ("underdog", "prizepicks")
 MAX_PLAYERS = 1500
 MAX_AGE_S = 24 * 3600
 MAX_BYTES = 512 * 1024
-_ASSET = r"[A-Za-z0-9_.-]+\.(?:webp|png|jpeg|jpg)"
+_ASSET = r"[A-Za-z0-9_ .'-]+\.(?:webp|png|jpeg|jpg)"
 _PP = re.compile(r"https://static\.prizepicks\.com/images/(?:manual/|players/(?:[A-Za-z0-9_-]+/)?)" + _ASSET)
 
 
@@ -73,6 +73,7 @@ class Inventory:
     def __init__(self, platform):
         self.platform = platform
         self.photos = {}
+        self.ambiguous = set()
         self.owner = {}
         self.failed = False
 
@@ -102,31 +103,56 @@ class Inventory:
             if url:
                 if self.owner.setdefault(url, key) != key:
                     self.owner[url] = None
-            self.photos[key] = None if key in self.photos else url
+            if key in self.photos:
+                self.ambiguous.add(key)
+            self.photos[key] = url
         except Exception:
             return
 
     def images(self, league, rows):
         if self.failed:
             return {}
-        result, used = {}, 0
+        # Reuse an exact app player + fixture ID already linked by the league
+        # ingest. No names, team shorthand or stat-title guesses. Background only.
+        try:
+            verified = cache.get("portrait-ids:" + self.platform, league, max_age_s=3600)
+            if not isinstance(verified, dict) or len(verified) > MAX_PLAYERS:
+                verified = {}
+        except Exception:
+            verified = {}
+        result, used, seen, conflict = {}, 0, {}, set()
         for row in rows:
             pid = row[3]
             url = self.photos.get((league, pid))
             key = f"{league}:{self.platform}:{pid}"
-            if (url and bool(row[14]) == ("/CMBO_group_" in url) and key not in result
+            if (league, pid) not in self.photos or (league, pid) in self.ambiguous:
+                continue
+            if (url and bool(row[14]) == ("/CMBO_group_" in url)
                     and self.owner.get(url) == (league, pid)):
-                used += len(url) + len(key) + 10
-                if used > MAX_BYTES:
-                    break
                 result[key] = [url]
-        return result
+            athlete = verified.get(pid)
+            if (not row[14] and isinstance(athlete, list) and len(athlete) == 2
+                    and athlete[0] == row[2] and isinstance(athlete[1], str)
+                    and re.fullmatch("[1-9][0-9]{0,11}", athlete[1])):
+                seen[key] = athlete[1]
+            else:
+                conflict.add(key)
+        for key, aid in seen.items():
+            if key not in conflict:
+                result.setdefault(key, []).append(f"https://a.espncdn.com/i/headshots/{league}/players/full/{aid}.png")
+        bounded = {}
+        for key, urls in result.items():
+            used += sum(len(url) + 4 for url in urls) + len(key) + 8
+            if used > MAX_BYTES:
+                break
+            bounded[key] = urls
+        return bounded
 
 
 def _provider(body, league, platform):
     """Map provider offer ID to player ID and player ID to photo URL, independently of offer eligibility."""
     lg = config.league(league)
-    links, urls = {}, {}
+    links, urls, games, eligible = {}, {}, {}, set()
     owners = defaultdict(set)
     if platform == "prizepicks":
         players = [item for item in body["included"] if item.get("type") == "new_player"]
@@ -137,14 +163,18 @@ def _provider(body, league, platform):
         for pid, player in _unique(players).items():
             a = player["attributes"]
             url = _portrait(league, platform, a)
-            if url and str(a.get("league_id")) == str(lg["pp"]) and len(owners[url]) == 1:
-                urls[pid] = url
+            if not a.get("combo") and str(a.get("league_id")) == str(lg["pp"]):
+                eligible.add(pid)
+                if url and len(owners[url]) == 1:
+                    urls[pid] = url
         for oid, offer in _unique(body["data"]).items():
             rel = offer.get("relationships") or {}
             player = (rel.get("new_player") or {}).get("data") or {}
             board = (rel.get("league") or {}).get("data") or {}
             if player.get("type") == "new_player" and str(board.get("id")) == str(lg["pp"]):
-                links[f"pp:{oid}"] = player.get("id")
+                if player.get("id") in eligible:
+                    links[f"pp:{oid}"] = player["id"]
+                    games[f"pp:{oid}"] = ((rel.get("game") or {}).get("data") or {}).get("id")
     else:
         for player in body["players"]:
             image = player.get("image_url")
@@ -152,15 +182,19 @@ def _provider(body, league, platform):
                 owners[image].add(player.get("id"))
         for pid, player in _unique(body["players"]).items():
             url = _portrait(league, platform, player)
-            if url and player.get("sport_id") == lg["ud"] and len(owners[url]) == 1:
-                urls[pid] = url
+            if player.get("sport_id") == lg["ud"]:
+                eligible.add(pid)
+                if url and len(owners[url]) == 1:
+                    urls[pid] = url
         apps = _unique(body["appearances"])
         for oid, offer in _unique(body["over_under_lines"]).items():
             stat = (offer.get("over_under") or {}).get("appearance_stat") or {}
             app = apps.get(stat.get("appearance_id")) or {}
             if app.get("match_type") == "Game" and stat.get("match_id", app.get("match_id")) == app.get("match_id"):
-                links[f"ud:{oid}"] = app.get("player_id")
-    return links, urls
+                if app.get("player_id") in eligible:
+                    links[f"ud:{oid}"] = app["player_id"]
+                    games[f"ud:{oid}"] = app.get("match_id")
+    return links, urls, games
 
 
 def remember(league, platform, body, batch):
@@ -168,8 +202,8 @@ def remember(league, platform, body, batch):
     if league not in ("nba", "nfl") or platform not in PROVIDERS:
         return
     try:
-        links, urls = _provider(body, league, platform)
-        sources, canonical = defaultdict(set), defaultdict(set)
+        links, urls, games = _provider(body, league, platform)
+        sources, canonical, events = defaultdict(set), defaultdict(set), defaultdict(set)
         for offer in batch.records:
             if (offer.platform != platform or offer.league != league or not offer.event_id
                     or not re.fullmatch(league + r":player:espn:\d+", offer.player_id or "")):
@@ -178,14 +212,23 @@ def remember(league, platform, body, batch):
             if provider_id:
                 sources[offer.player_id].add(provider_id)
                 canonical[provider_id].add(offer.player_id)
-        images = {}
+                events[provider_id].add((games[offer.offer_id], offer.event_id))
+        images, verified = {}, {}
         for pid, ids in sources.items():
             if len(ids) == 1:
                 provider_id, = ids
-                if provider_id in urls and len(canonical[provider_id]) == 1:
+                if len(canonical[provider_id]) != 1:
+                    continue
+                if provider_id in urls:
                     images[pid] = urls[provider_id]
+                if len(events[provider_id]) == 1:
+                    game, _ = next(iter(events[provider_id]))
+                    if game and len(str(game)) <= 90 and len(str(provider_id)) <= 90:
+                        verified[str(provider_id)] = [str(game), pid.rsplit(":", 1)[1]]
         if len(images) <= MAX_PLAYERS:
             cache.put("board-images:" + platform, league, images)
+        if len(verified) <= MAX_PLAYERS:
+            cache.put("portrait-ids:" + platform, league, verified)
     except Exception:
         pass  # Optional display data only.
 

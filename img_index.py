@@ -102,7 +102,9 @@ def _candidates(sport, rec, extra):
             links = (extra or {}).get(pid)
             if isinstance(links, list):
                 links = [u for u in links[:2] if isinstance(u, str) and "cmbo_group" not in u.lower() and
-                         u.startswith(("https://static.prizepicks.com/", "https://assets.underdogfantasy.com/player-images/"))
+                         (u.startswith(("https://static.prizepicks.com/", "https://assets.underdogfantasy.com/player-images/" + sport + "/"))
+                          or (not pkey and pid.startswith((sport + ":underdog:", sport + ":prizepicks:"))
+                              and re.fullmatch(r"https://a\.espncdn\.com/i/headshots/" + sport + r"/players/full/[1-9][0-9]{0,11}\.png", u)))
                          and ic.safe_url(u)]
                 if links:
                     if not pkey:
